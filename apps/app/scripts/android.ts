@@ -554,9 +554,8 @@ function checkNetworkSecurity({ file, aapt, aapt2, manifestReference, episodeCer
   const xml = execFileSync(aapt, ["dump", "xmltree", file, resourcePath], { encoding: "utf8" })
     .trimEnd().replace(/ \(line=\d+\)$/gm, "");
   const base = "E: network-security-config\n  E: base-config\n    A: cleartextTrafficPermitted=(type 0x12)";
-  const valid = episodeCertificate
-    ? xml.startsWith(`${base}0x0\n`) && !xml.includes("cleartextTrafficPermitted=(type 0x12)0xffffffff")
-    : xml === `${base}0xffffffff`;
+  const valid = !xml.includes("cleartextTrafficPermitted=(type 0x12)0xffffffff")
+    && (episodeCertificate ? xml.startsWith(`${base}0x0\n`) : xml === `${base}0x0`);
   if (!valid) throw new Error(`${path.basename(file)} has an unexpected network security configuration`);
 }
 

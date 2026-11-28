@@ -1,0 +1,115 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "DenyNonHipaaEligibleAwsServices",
+      "Effect": "Deny",
+      "NotAction": [
+        "acm:*",
+        "artifact:*",
+        "autoscaling:*",
+        "backup:*",
+        "bedrock:*",
+        "cloudtrail:*",
+        "cloudwatch:*",
+        "config:*",
+        "ec2:*",
+        "ecr:*",
+        "ecs:*",
+        "elasticloadbalancing:*",
+        "events:*",
+        "guardduty:*",
+        "iam:*",
+        "kms:*",
+        "logs:*",
+        "organizations:*",
+        "polly:*",
+        "rds:*",
+        "route53:*",
+        "s3:*",
+        "secretsmanager:*",
+        "securityhub:*",
+        "ses:*",
+        "sns:*",
+        "sqs:*",
+        "ssm:*",
+        "sts:*",
+        "support:*",
+        "tag:*",
+        "textract:*",
+        "transcribe:*",
+        "vpc-lattice:*",
+        "wafv2:*"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "DenyUnapprovedRegionsOutsideUsHipaa",
+      "Effect": "Deny",
+      "NotAction": [
+        "artifact:*",
+        "iam:*",
+        "organizations:*",
+        "route53:*",
+        "sts:*",
+        "support:*"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "StringNotEquals": {
+          "aws:RequestedRegion": [
+            "us-east-1",
+            "us-west-2"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "DenyUnencryptedRdsAndPublicDb",
+      "Effect": "Deny",
+      "Action": [
+        "rds:CreateDBInstance",
+        "rds:CreateDBCluster"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "BoolIfExists": {
+          "rds:StorageEncrypted": "false"
+        }
+      }
+    },
+    {
+      "Sid": "DenyS3UploadsWithoutKms",
+      "Effect": "Deny",
+      "Action": "s3:PutObject",
+      "Resource": "*",
+      "Condition": {
+        "StringNotEqualsIfExists": {
+          "s3:x-amz-server-side-encryption": "aws:kms"
+        }
+      }
+    },
+    {
+      "Sid": "DenyDisablingCoreSecurityAndAuditControls",
+      "Effect": "Deny",
+      "Action": [
+        "cloudtrail:DeleteTrail",
+        "cloudtrail:StopLogging",
+        "cloudtrail:UpdateTrail",
+        "config:DeleteConfigurationRecorder",
+        "config:StopConfigurationRecorder",
+        "ec2:DeleteFlowLogs",
+        "guardduty:DeleteDetector",
+        "guardduty:DisassociateFromMasterAccount",
+        "guardduty:StopMonitoringMembers",
+        "kms:DisableKeyRotation",
+        "kms:ScheduleKeyDeletion",
+        "s3:DeleteBucketPublicAccessBlock",
+        "s3:PutAccountPublicAccessBlock",
+        "s3:PutBucketPublicAccessBlock",
+        "securityhub:DisableSecurityHub"
+      ],
+      "Resource": "*"
+    }
+  ]
+}

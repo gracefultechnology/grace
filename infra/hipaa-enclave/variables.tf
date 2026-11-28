@@ -1,0 +1,139 @@
+variable "environment" {
+  description = "Deployment environment identifier for the HIPAA PHI enclave."
+  type        = string
+  default     = "prod"
+
+  validation {
+    condition     = contains(["staging", "prod"], var.environment)
+    error_message = "environment must be either staging or prod."
+  }
+}
+
+variable "aws_region" {
+  description = "Approved US HIPAA AWS region for the PHI enclave."
+  type        = string
+  default     = "us-east-1"
+
+  validation {
+    condition     = contains(["us-east-1", "us-west-2"], var.aws_region)
+    error_message = "aws_region must be an approved US HIPAA region (us-east-1 or us-west-2)."
+  }
+}
+
+variable "availability_zones" {
+  description = "At least two availability zones for Multi-AZ RDS and private enclave subnets."
+  type        = list(string)
+  default     = ["us-east-1a", "us-east-1b"]
+
+  validation {
+    condition     = length(var.availability_zones) >= 2
+    error_message = "At least two availability zones are required for Multi-AZ HIPAA resilience."
+  }
+}
+
+variable "vpc_cidr" {
+  description = "IPv4 CIDR block for the AWS Artifact $0-BAA PHI enclave VPC."
+  type        = string
+  default     = "10.42.0.0/16"
+}
+
+variable "compliance_account_role_arn" {
+  description = "IAM role ARN in the isolated Compliance AWS Account that owns the 6-year WORM audit bucket."
+  type        = string
+
+  validation {
+    condition     = can(regex("^arn:aws:iam::[0-9]{12}:role/.+$", var.compliance_account_role_arn))
+    error_message = "compliance_account_role_arn must be a valid AWS IAM role ARN in the separate Compliance account."
+  }
+}
+
+variable "api_acm_certificate_arn" {
+  description = "ACM TLS certificate ARN for api.graceforseniors.com terminated directly on the enclave ALB."
+  type        = string
+
+  validation {
+    condition     = can(regex("^arn:aws:acm:[a-z0-9-]+:[0-9]{12}:certificate/.+$", var.api_acm_certificate_arn))
+    error_message = "api_acm_certificate_arn must be a valid AWS ACM certificate ARN."
+  }
+}
+
+variable "api_ingress_cidrs" {
+  description = "IPv4 CIDR ranges permitted to reach the enclave TLS 1.3 ALB on port 443."
+  type        = list(string)
+  default     = ["0.0.0.0/0"]
+}
+
+variable "cloudflare_zone_id" {
+  description = "Cloudflare DNS zone ID for graceforseniors.com (Zone 0 static edge; api/rtc stay DNS-only gray-cloud)."
+  type        = string
+}
+
+variable "domain_name" {
+  description = "Apex domain served via Zone 0 Cloudflare DNS."
+  type        = string
+  default     = "graceforseniors.com"
+}
+
+variable "rds_instance_class" {
+  description = "RDS PostgreSQL instance class for the Multi-AZ PHI enclave database."
+  type        = string
+  default     = "db.r7g.large"
+}
+
+variable "rds_engine_version" {
+  description = "PostgreSQL engine version supporting pgvector and pgaudit."
+  type        = string
+  default     = "16.6"
+}
+
+variable "rds_allocated_storage_gb" {
+  description = "Initial encrypted gp3 storage allocation in GiB."
+  type        = number
+  default     = 100
+}
+
+variable "rds_max_allocated_storage_gb" {
+  description = "Maximum autoscaling encrypted gp3 storage in GiB."
+  type        = number
+  default     = 1000
+}
+
+variable "rds_database_name" {
+  description = "Primary PostgreSQL database name."
+  type        = string
+  default     = "grace_enclave"
+}
+
+variable "rds_master_username" {
+  description = "Bootstrap RDS master username; application runtime must use grace_app (NOBYPASSRLS)."
+  type        = string
+  default     = "grace_admin"
+}
+
+variable "worm_retention_days" {
+  description = "S3 Object Lock Compliance Mode retention in days (2192 days = 6 years + leap days for HIPAA)."
+  type        = number
+  default     = 2192
+
+  validation {
+    condition     = var.worm_retention_days >= 2192
+    error_message = "HIPAA audit logs require at least 2192 days (6 years + leap days) in Compliance Mode."
+  }
+}
+
+variable "attach_organization_scp" {
+  description = "Whether to create and attach the AWS Organizations HIPAA Service Control Policy to phi_enclave_ou_id."
+  type        = bool
+  default     = true
+}
+
+variable "phi_enclave_ou_id" {
+  description = "AWS Organizations OU ID (ou-xxxx-xxxxxxxx) containing the PHI Enclave AWS account(s)."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = !var.attach_organization_scp || can(regex("^ou-[0-9a-z]{4,32}-[a-z0-9]{8,32}$", var.phi_enclave_ou_id))
+    error_message = "phi_enclave_ou_id must be a valid AWS Organizations OU ID when attach_organization_scp is true."
+  }
+}

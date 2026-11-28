@@ -11,8 +11,12 @@ Grace's tablet: one indigo on lilac light and clear glass. A fixed 1280×800 pro
   inks, kept exactly by choice: `pale` for Grace's unspoken words, `outside-day` for days outside the month and
   `alert` on the week strip's Today. Each is marked `data-prototype-ink`, the one place axe skips contrast.
 - **Meaning.** `primary` (indigo) is the one next step, the selected label and the focus ring. `guide` is
-  Grace pointing; `ok` done; `alert` today and what is due; `info` a neutral notice (the link blue);
-  `destructive` a warning about safety. `input`, a control's edge, stands 3:1 on what it sits on.
+  Grace pointing; `ok` done; `alert` today and what is due; `info` a neutral notice and Grace delivery receipt;
+  `destructive` a warning about safety; `signal` (chartreuse, paired with `signal-foreground`) live signals,
+  today/now pills and unread dots; `stop-ink` (paired with `stop-ink-foreground`) is reserved exclusively for
+  Stop Sharing and Emergency Cancel controls; `visit` marks calendar visits; `espresso` is warm title ink;
+  `surface-subtle` and `ok-soft`, `warn-soft`, `info-soft`, `destructive-soft`, `lavender-soft` provide quiet
+  tinted fills. `input`, a control's edge, stands 3:1 on what it sits on.
 - **Shape.** `radius` is 12px (`rounded-sm` 8 … `rounded-xl` 16); named radii by role: `rounded-row` 22,
   `rounded-window` 26, `rounded-card` 30, `rounded-menu` 38, `rounded-full` for every button.
 - **Type.** Figtree. Every size is a `text-*` token: `text-body` 20, `text-body-lg` 22, `text-lead` 24 (Grace's
@@ -283,6 +287,18 @@ this prose into tokens. To change the design, describe it, and have the change w
 | `avatar-4` | oklch(0.653 0.03 274.4) | — |
 | `avatar-5` | oklch(0.589 0.116 44.4) | — |
 | `avatar-6` | oklch(0.565 0.129 307.2) | — |
+| `signal` | oklch(0.935 0.145 113.5) | oklch(0.892 0.145 113.5) |
+| `signal-foreground` | oklch(0.304 0.063 119.7) | oklch(0.245 0.052 119.7) |
+| `ok-soft` | oklch(0.941 0.029 159.9) | oklch(0.276 0.048 156.9) |
+| `warn-soft` | oklch(0.948 0.031 72.2) | oklch(0.292 0.052 69.6) |
+| `info-soft` | oklch(0.938 0.024 250.1) | oklch(0.278 0.048 261.1) |
+| `destructive-soft` | oklch(0.94 0.025 20.6) | oklch(0.278 0.062 25.3) |
+| `lavender-soft` | oklch(0.927 0.031 295.7) | oklch(0.286 0.048 291.7) |
+| `stop-ink` | oklch(0.191 0 0) | oklch(0.955 0 0) |
+| `stop-ink-foreground` | oklch(1 0 0) | oklch(0.191 0 0) |
+| `visit` | oklch(0.551 0.134 138.9) | oklch(0.768 0.134 138.9) |
+| `espresso` | oklch(0.347 0.038 49.7) | oklch(0.875 0.036 49.7) |
+| `surface-subtle` | oklch(0.954 0.014 299.8) | oklch(0.258 0.024 296.5) |
 
 | Token | Value |
 | --- | --- |

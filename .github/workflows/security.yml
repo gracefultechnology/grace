@@ -1,0 +1,213 @@
+name: security
+
+on:
+  push:
+    branches: [develop, develop-next, main]
+  pull_request:
+    branches: [develop, develop-next, main]
+  schedule:
+    - cron: '0 6 * * 0'
+  workflow_dispatch:
+
+concurrency:
+  group: security-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  codeql:
+    name: CodeQL (${{ matrix.language }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language:
+          - javascript-typescript
+          - java-kotlin
+          - actions
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v3
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+          queries: security-extended,security-and-quality
+
+      - name: Perform CodeQL analysis
+        uses: github/codeql-action/analyze@v3
+        with:
+          category: "/language:${{ matrix.language }}"
+
+  trivy:
+    name: Trivy (Dependencies & HIPAA IaC)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Scan dependencies and repository filesystem
+        uses: aquasecurity/trivy-action@0.30.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,secret
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          skip-dirs: vendor
+          format: sarif
+          output: trivy-fs.sarif
+          exit-code: '1'
+
+      - name: Upload Trivy filesystem SARIF
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: trivy-fs.sarif
+          category: trivy-fs
+
+      - name: Scan HIPAA enclave OpenTofu IaC
+        uses: aquasecurity/trivy-action@0.30.0
+        with:
+          scan-type: config
+          scan-ref: infra
+          severity: CRITICAL,HIGH
+          format: sarif
+          output: trivy-iac.sarif
+          exit-code: '1'
+
+      - name: Upload Trivy IaC SARIF
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: trivy-iac.sarif
+          category: trivy-iac
+
+  gitleaks:
+    name: Gitleaks Secret Scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - name: Checkout full git history
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Install Gitleaks CLI and run secret scan
+        shell: bash
+        env:
+          GITLEAKS_VERSION: 8.30.1
+        run: |
+          set -euo pipefail
+          ARCHIVE="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          BASE_URL="https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}"
+          curl -fsSL -o "${RUNNER_TEMP}/${ARCHIVE}" "${BASE_URL}/${ARCHIVE}"
+          curl -fsSL -o "${RUNNER_TEMP}/checksums.txt" "${BASE_URL}/gitleaks_${GITLEAKS_VERSION}_checksums.txt"
+          (cd "${RUNNER_TEMP}" && grep " ${ARCHIVE}\$" checksums.txt | sha256sum -c -)
+          tar -xzf "${RUNNER_TEMP}/${ARCHIVE}" -C "${RUNNER_TEMP}" gitleaks
+          "${RUNNER_TEMP}/gitleaks" git \
+            --redact \
+            --report-format sarif \
+            --report-path gitleaks.sarif \
+            --exit-code 1
+
+      - name: Upload Gitleaks SARIF
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: gitleaks.sarif
+          category: gitleaks
+
+  sbom-and-cosign:
+    name: CycloneDX SBOM & Sigstore Cosign Attestation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Generate CycloneDX SBOM with Syft
+        uses: anchore/sbom-action@v0
+        with:
+          path: .
+          format: cyclonedx-json
+          output-file: grace-sbom.cdx.json
+          upload-artifact: false
+
+      - name: Install Sigstore Cosign
+        uses: sigstore/cosign-installer@v3
+
+      - name: Sign and verify CycloneDX SBOM with Sigstore Cosign (OIDC keyless)
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        shell: bash
+        env:
+          COSIGN_YES: "true"
+        run: |
+          set -euo pipefail
+          cosign sign-blob \
+            --bundle grace-sbom.cdx.json.sigstore.json \
+            grace-sbom.cdx.json
+          cosign verify-blob \
+            --bundle grace-sbom.cdx.json.sigstore.json \
+            --certificate-identity-regexp "^https://github\\.com/${GITHUB_REPOSITORY}/\\.github/workflows/security\\.yml@" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            grace-sbom.cdx.json
+
+      - name: Attest CycloneDX SBOM provenance
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        uses: actions/attest-sbom@v2
+        with:
+          subject-path: grace-sbom.cdx.json
+          sbom-path: grace-sbom.cdx.json
+
+      - name: Upload SBOM and Cosign bundle
+        uses: actions/upload-artifact@v7
+        with:
+          name: grace-sbom-cyclonedx-${{ github.sha }}
+          path: |
+            grace-sbom.cdx.json
+            grace-sbom.cdx.json.sigstore.json
+          if-no-files-found: warn
+          retention-days: 90
+
+  enclave-iac-validate:
+    name: Validate HIPAA Enclave OpenTofu & SCP
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup OpenTofu
+        uses: opentofu/setup-opentofu@v1
+        with:
+          tofu_version: 1.9.0
+
+      - name: Format check and validate HIPAA enclave IaC
+        shell: bash
+        run: |
+          set -euo pipefail
+          tofu fmt -check -diff infra/hipaa-enclave
+          tofu -chdir=infra/hipaa-enclave init -backend=false -no-color
+          tofu -chdir=infra/hipaa-enclave validate -no-color
+          python3 -c 'import json; data = json.load(open("infra/hipaa-enclave/scp.json")); assert len(json.dumps(data, separators=(",", ":"))) <= 5120'
