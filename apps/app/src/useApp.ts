@@ -1058,6 +1058,14 @@ export function nextAppointment(registry: AccountsState, views: readonly Calenda
 const mailTones = [1, 2, 3, 4, 5, 6] as const;
 const toneOf = (key: string) => mailTones[[...key.trim().toLowerCase()].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) % 9973, 0) % mailTones.length];
 const mailContact = (name: string, address: string): MailContact => ({ name, tone: toneOf(address || name) });
+export const mailAddressParts = (text: string) => {
+  const [, display = "", address = text] = /^\s*"?([^"<]*?)"?\s*<([^>]+)>\s*$/.exec(text) ?? [];
+  return { display, address: address.trim() };
+};
+export const senderName = (from: string) => {
+  const { display, address } = mailAddressParts(from);
+  return display || address || "Unknown sender";
+};
 const mailSourcesOf = (boxes: readonly MailInstance[]): MailSource[] => boxes.map((b) => ({ account: b.id, mailbox: b.state }));
 
 export function homeMail(
@@ -1090,7 +1098,7 @@ export function homeMail(
 
 // spec/app/mailboxes.md, "A signed-in tablet’s Home Email card says No email added yet until Google mail may be read, then how many are new"
 export function managedHomeMail(cards: HomeCards | undefined, readable: boolean | undefined): Pick<HomeEmailCardProps, "messages" | "status" | "notConnected"> {
-  const messages: HomeMail[] = (cards?.mail ?? []).slice(0, 2).map((m) => ({ id: m.externalId, name: m.from || "Unknown sender", subject: m.subject || "No subject", unread: m.isUnread }));
+  const messages: HomeMail[] = (cards?.mail ?? []).slice(0, 2).map((m) => ({ id: m.externalId, ...mailContact(senderName(m.from), mailAddressParts(m.from).address), subject: m.subject || "No subject", unread: m.isUnread }));
   if (readable === undefined || (readable && cards?.mail === undefined)) return { messages };
   const status = managedHomeStatus(readable, cards?.unread ?? 0);
   switch (status.tag) {
