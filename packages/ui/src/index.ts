@@ -99,7 +99,6 @@ export * from "./components/RailPopover.tsx";
 export * from "./components/RefusedSignInDialog.tsx";
 export * from "./components/RemoveAccountDialog.tsx";
 export * from "./components/RetryNotice.tsx";
-export * from "./components/ScreenDim.tsx";
 export * from "./components/SecretField.tsx";
 export * from "./components/SegmentedControl.tsx";
 export * from "./components/SettingsAbout.tsx";

@@ -151,7 +151,6 @@ The parts below the screens copy these rules and lines of the prototype.
 | `MailAttachment` | `.a-att`, `.a-att .ft` (544–545) |
 | `Rail` | `.rail` (52, 305, 652) |
 | `RailPopover` | `.rpop` (506–515), drawn by `drawPop()` (1851) |
-| `ScreenDim` | `.axdim` (599) |
 
 ## Changing it
 

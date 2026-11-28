@@ -1,7 +1,7 @@
 // spec/app/index.md, "Story: Manage my saved passwords privately"
 // spec/app/wake.md, "Settings and the sleep screen say when wake detection is unavailable"
 // spec/app/shell.md, "Story: Reach everyday tasks from Home"; spec/app/mailboxes.md, "Story: See all my email in one place"; spec/app/calendars.md, "Home and the sleep screen show the next saved appointments"; spec/app/workspace.md, "Home, native controls and Close have explicit interruption semantics"; spec/app/deviceKeys.md, "Story: Step back inside Grace before leaving"
-import { AppWindow, AskGraceButton, besideRail, Button, CaptionStrip, type CaptionStripProps, HomeScreen, type HomeScreenProps, ListRow, PortalContainerProvider, Rail, RailButton, RailPopover, ScreenDim, SleepScreen, Slider, Spinner, TextScale, WifiSlash, cn } from "@repo/ui";
+import { AppWindow, AskGraceButton, besideRail, Button, CaptionStrip, type CaptionStripProps, HomeScreen, type HomeScreenProps, ListRow, PortalContainerProvider, Rail, RailButton, RailPopover, SleepScreen, Slider, Spinner, TextScale, WifiSlash, cn } from "@repo/ui";
 import { Effect, ManagedRuntime } from "effect";
 import { CalendarDays, Check, House, KeyRound, Mail, Settings as Gear, Volume2, VolumeX, Wifi } from "lucide-react";
 import { type ReactNode, Suspense, useCallback, useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -9,7 +9,7 @@ import { type Assistance, keyboardCaptionVisible } from "../gen/app__assistant.t
 import { activeTab, tabUrl } from "../gen/app__browser.ts";
 import type { Turn } from "../gen/app__conversation.ts";
 import { type BackAction, backAction, declineChoice } from "../gen/app__deviceKeys.ts";
-import { effectiveBrightness, muteChoice, textScalePercent, volumeChoice } from "../gen/app__preferences.ts";
+import { muteChoice, textScalePercent, volumeChoice } from "../gen/app__preferences.ts";
 import { managedReadAccountId, mayReadManaged, type Setup } from "../gen/app__setup.ts";
 import type { Connectivity, RailPopover as Popover, Surface } from "../gen/app__shell.ts";
 import { sleepHint } from "../gen/app__wake.ts";
@@ -29,7 +29,7 @@ import { NoticeBanner, Notices } from "./Notices.tsx";
 import { OverPage, PageBackdrop, PageMeasurer } from "./PageLayer.tsx";
 import { PasswordsApp } from "./PasswordsApp.tsx";
 import { Settings } from "./Settings.tsx";
-import { androidHost, devicePlugin, passwordClient, wifiPlugin } from "./surfacePlugin.ts";
+import { devicePlugin, passwordClient, wifiPlugin } from "./surfacePlugin.ts";
 import { homeFilesHint, homeFilesStatus, internetStatusShown, passwordsCard, type SavedPasswords } from "../gen/app__shell.ts";
 import {
   RuntimeContext,
@@ -215,13 +215,6 @@ function TextScaleBridge({ children }: { children: ReactNode }) {
 }
 
 const selectPreferencesSession = (workspace: Workspace | undefined) => workspace?.preferences.session;
-
-function ScreenDimBridge() {
-  const volume = useWorkspaceSelector(selectPreferencesSession);
-  const now = useMinute();
-  if (androidHost || !volume) return null;
-  return <ScreenDim brightness={effectiveBrightness(volume, now.getHours())} />;
-}
 
 const selectRailSlice = (workspace: Workspace | undefined) => {
   if (!workspace) return undefined;
@@ -727,7 +720,6 @@ function Screen() {
           <div ref={bindPortal} className="relative z-30 isolate" />
         </div>
         {slice.sleeping && <SleepOverlay />}
-        <ScreenDimBridge />
       </div>
     </TextScaleBridge>
   );
