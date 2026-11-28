@@ -21,6 +21,8 @@ const buttonVariants = cva(
         glass: cn(press, fades, "rounded-full bg-glass/10 text-grace-ink shadow-elevation-glass backdrop-blur-glass backdrop-brightness-106 backdrop-saturate-115 active:bg-glass/42 active:shadow-glass-pressed"),
         capsule: cn(sink, fades, "rounded-full bg-glass/82 text-grace-ink shadow-capsule active:bg-glass/95"),
         warn: cn(sink, "rounded-full bg-glass/82 text-destructive shadow-capsule active:bg-glass/95"),
+        tinted: cn(sink, "rounded-full bg-accent text-accent-foreground active:bg-accent/70 disabled:opacity-40 aria-disabled:opacity-40"),
+        "tinted-warn": cn(sink, "rounded-full bg-caution text-destructive active:bg-caution/70 disabled:opacity-40 aria-disabled:opacity-40"),
         prominent: "rounded-full bg-primary text-primary-foreground shadow-prominent disabled:opacity-40 aria-disabled:opacity-40",
         plain: cn(fades, "rounded-full bg-transparent text-chrome active:bg-chrome/8"),
       },
@@ -53,7 +55,8 @@ export type ButtonProps = ComponentProps<"button"> &
 
 /**
  * An action a person can take. Give one without text, such as an icon, an `aria-label`.
- * On the tablet: `glass`, `capsule` or `warn`, `prominent` and `plain`, at `pill` size, with a Lucide icon (22px, stroke 2.2) as a child.
+ * On the tablet, at `pill` size with a Lucide icon (22px, stroke 2.2) as a child: `prominent` for the one next step, `tinted` or
+ * `tinted-warn` for the others on a page or panel, `glass`, `capsule` or `warn` for controls floating over content, and `plain`.
  * @design packages/design-system/design.md#buttons
  */
 export function Button({ variant, size, loading = false, asChild = false, type = "button", disabled, className, children, ...props }: ButtonProps) {

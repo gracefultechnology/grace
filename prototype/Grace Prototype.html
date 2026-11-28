@@ -474,6 +474,37 @@ button:disabled{opacity:.45;cursor:not-allowed}
 .a-btn{display:inline-flex;align-items:center;gap:10px;height:64px;padding:0 26px 0 22px;border:0;border-radius:999px;font:700 20px/1 Figtree,Arial,sans-serif;color:#141414;background:rgba(59,47,99,.06);box-shadow:inset 0 0 0 1px rgba(59,47,99,.05),inset 0 1.5px 1px rgba(255,255,255,.95)}
 .a-btn.prom{background:#3B2F63;color:#fff;box-shadow:none}
 .a-btn.warn{color:#B3261E}
+
+/* Settings: Set up Grace steps, Grace's offer row, tinted secondary buttons (design.md#buttons, #grace-offers) */
+.a-prof{display:flex;align-items:center;gap:12px;min-height:92px;padding:0 12px;border-radius:22px;cursor:pointer;margin-bottom:6px}
+.a-prof.sel{background:#fff;box-shadow:0 1px 2px rgba(59,47,99,.08),0 4px 14px rgba(59,47,99,.12);color:#3B2F63}
+.a-prof .pn{font:700 21px/26px Figtree,Arial,sans-serif;white-space:nowrap}.a-prof .ps{font:500 20px/24px Figtree,Arial,sans-serif;color:#3F3B52;margin-top:2px}
+.a-prof .pav{flex:none;width:44px;height:44px;border-radius:50%;background:#8E7CC3;color:#fff;display:flex;align-items:center;justify-content:center;font:700 22px Figtree,Arial,sans-serif}
+.stp{display:flex;gap:18px;padding:22px;border-radius:24px;background:#F6F4FB;margin-top:14px;max-width:820px;box-sizing:border-box}
+.stp:first-child{margin-top:0}
+.stp.on{background:#fff;box-shadow:inset 0 0 0 2px #D6D0E4}
+.stp.done{align-items:center;padding:16px 22px}
+.stp .n{flex:none;width:48px;height:48px;border-radius:50%;background:#E2DEEC;color:#3F3B52;display:flex;align-items:center;justify-content:center;font:800 24px Figtree,Arial,sans-serif}
+.stp.on .n{background:#3B2F63;color:#fff}.stp.done .n{background:#1E7A46;color:#fff}
+.stp .b{flex:1;min-width:0}
+.stp .t{font:700 26px/32px Figtree,Arial,sans-serif;color:#1C2030}.stp.wait .t{color:#3F3B52}
+.stp .d{margin-top:6px;font:500 21px/29px Figtree,Arial,sans-serif;color:#3F3B52}
+.stp .row{display:flex;gap:12px;align-items:center;margin-top:16px;flex-wrap:wrap}
+.stp .v{flex:1;min-width:260px;max-width:420px;height:68px;box-sizing:border-box;padding:0 24px;border:0;outline:none;border-radius:999px;font:600 26px Figtree,Arial,sans-serif;color:#1C2030;background:#fff;box-shadow:inset 0 0 0 2px #8A8299}
+.stp .v:focus{box-shadow:inset 0 0 0 3px #3B2F63}
+.stp .v::placeholder{color:#6E6787;font-weight:500;letter-spacing:0;text-transform:none}
+.me-err{display:flex;gap:10px;align-items:center;margin-top:12px;font:700 21px/28px Figtree,Arial,sans-serif;color:#B3261E}
+.me-info{margin-top:14px;padding:16px 18px;border-radius:18px;background:#F1EEF9;font:500 21px/29px Figtree,Arial,sans-serif;color:#1C2030}
+.me-row{display:flex;align-items:center;gap:18px;min-height:88px;padding:14px 22px;box-sizing:border-box;border-radius:22px;background:#F6F4FB;max-width:820px;margin-top:10px}
+.me-row .rt{font:700 24px/30px Figtree,Arial,sans-serif;color:#1C2030}.me-row .rs{font:500 20px/26px Figtree,Arial,sans-serif;color:#3F3B52;margin-top:2px}
+.me-ok{display:inline-flex;align-items:center;gap:6px;height:40px;padding:0 18px 0 14px;border-radius:999px;font:700 20px Figtree,Arial,sans-serif;background:#E3F3EA;color:#1E6B3F;margin-left:auto}
+.g-row{display:flex;align-items:center;gap:16px;width:100%;max-width:820px;min-height:76px;margin-top:14px;padding:14px 20px;box-sizing:border-box;border:0;border-radius:22px;background:rgba(157,139,240,.12);text-align:left;cursor:pointer;font:700 22px/28px Figtree,Arial,sans-serif;color:#3B2F63}
+.g-row:active{background:rgba(157,139,240,.2)}
+.g-row .gt{flex:none;width:44px;height:44px;border-radius:12px;background:#9D8BF0;color:#fff;display:flex;align-items:center;justify-content:center}
+.lk-prog{display:flex;flex-direction:column;gap:8px;margin-top:16px}
+.lk-prog div{display:flex;align-items:center;gap:12px;font:600 21px/28px Figtree,Arial,sans-serif;color:#3F3B52}.lk-prog .ok{color:#1E6B3F}
+#awin .a-split .a-btn:not(.prom),.a-dlg .a-btn:not(.prom):not(.warn){background:#EFEBFB!important;color:#3B2F63!important;box-shadow:none!important}
+#awin .a-split .a-btn.warn,.a-dlg .a-btn.warn{background:#FBEAE8!important;color:#B3261E!important;box-shadow:none!important}
 /* week strip and segmented choices reuse Grace's menu options (selected = white with indigo ring) */
 .a-week{display:grid;grid-template-columns:repeat(7,1fr);gap:10px}
 .a-day{height:96px;border-radius:24px;background:#F6F4FB;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;position:relative}
@@ -1861,7 +1892,8 @@ const X={view:null,ts:'Normal',vol:60,muted:false,bright:100,wake:true,online:tr
   events:[{id:1,acct:'gmail',title:'Doctor’s appointment',day:addD(D0,1),start:600,end:660,where:'Main St clinic · 214 Main Street',who:'Dr. Patel',remind:'Day before',repeat:'Never',red:true,note:'From the clinic’s email · Visit form attached'},
           {id:2,acct:'gmail',title:'Lunch with Susan',day:addD(D0,3),start:720,end:810,where:'She’ll pick you up',remind:'1 hour before',repeat:'Never'},
           {id:3,title:'Hair appointment',day:addD(D0,5),start:900,end:960,where:'Linda’s salon',remind:'1 hour before',repeat:'Never'}],draft:null},
- acc:{list:[{id:'gmail',prov:'Gmail',name:'Gmail',addr:'margaret.h@gmail.com',color:'#8E7CC3',mail:true,cal:true,con:true,ok:true}],page:null,sheet:null,other:{name:'Margaret Hill',email:'',pw:'',in:'',out:'',show:false,err:''},dlg:null,syncing:null,last:{},gone:{},calBanX:false,busy:false},
+ me:{signed:true,sub:true,num:'(555) 201-4442',step:'done',input:'',code:'',sc:'',err:'',old:false,resent:false,noCode:false,dlg:false},
+ acc:{link:null,linkErr:'',list:[{id:'gmail',prov:'Gmail',name:'Gmail',addr:'margaret.h@gmail.com',color:'#8E7CC3',mail:true,cal:true,con:true,ok:true}],page:null,sheet:null,other:{name:'Margaret Hill',email:'',pw:'',in:'',out:'',show:false,err:''},dlg:null,syncing:null,last:{},gone:{},calBanX:false,busy:false},
  mail:{folder:'inbox',acct:null,q:'',read:null,viewer:null,pdf:null,compose:null,undo:null,
   items:[{id:'susan',from:'Susan',av:'susan',subj:'Photos from Lily’s recital',time:'2:15 PM',unread:true,folder:'inbox',body:'Hi Mom! Here are some photos from Lily’s piano recital. She played so well and was very proud. See you on Sunday. Love, Susan',photos:['stage','flowers','program']},
          {id:'clinic',from:'Main St Clinic',av:'clinic',subj:'Reminder: your appointment tomorrow at 10 am',time:'11:02 AM',unread:true,folder:'inbox',body:'Dear Margaret, this is a reminder of your appointment with Dr. Patel tomorrow at 10:00 am. Please fill in the attached form and bring it with you.',files:[{name:'Visit form.pdf',size:'2 pages'}]},
@@ -1954,7 +1986,7 @@ function hdr(title,o){o=o||{};const left=o.back?`<button class="pill main" data-
  const right=(o.actions||[]).map(a=>`<button class="pill main${a.prom?' prom':''}" data-ax="${a.k}"${a.dis?' aria-disabled="true"':''}>${a.ic?axi(a.ic,22,2.2):''}${esc(a.t)}</button>`).join('');
  /* same as Grace's window: two glass capsules floating over the content, which scrolls underneath */
  X._title=title;const lg=X.hdrMode==='large',ic=X.hdrMode==='icon';
- const AIC={calendar:'cal',email:'mail',files:'folder',settings:'gear'}[S.view]||'cal';
+ const AIC=o.icon||{calendar:'cal',email:'mail',files:'folder',settings:'gear'}[S.view]||'cal';
  const tl=ic?(left?`<span class="aptl">${esc(title)}</span>`:`<span class="aptl"><span class="apic">${axi(AIC,26,2)}</span>${esc(title)}</span>`):'';
  $('ahdr').innerHTML=`${left?`<div class="hgrp">${left}</div>`:''}${tl}<span style="flex:1"></span>${lg?`<span class="ctitle" aria-hidden="true">${esc(title)}</span>`:''}<div class="hgrp">${right}<button class="winx apx" data-ax="close" aria-label="Close ${esc(title)}">${axi('x',24,1.75)}</button></div>`;}
 
@@ -2149,8 +2181,15 @@ function accPage(){const A=X.acc,p=A.page,o=A.other;
   <div class="a-h2" style="margin:24px 0 10px">Use on this tablet</div>`+
   [['mail','Email','mail','Your inbox, sent emails and folders'],['cal','Calendar','cal','Appointments show in Calendar with yours'],['users','Contacts','con','Names and addresses when you write']].map(([i,t,k,d])=>`<div class="a-row" style="margin-top:10px;min-height:84px" data-ax="acsw:${a.id}:${k}"><span style="display:flex;color:#3B2F63">${axi(i,28,2)}</span><div><div class="a-ttl">${t}</div><div class="a-sub">${d}</div></div><span class="a-sw${a[k]?'':' off'}" style="margin-left:auto"></span></div>`).join('')+
   `<div class="a-btns" style="margin-top:22px"><button class="a-btn warn" data-ax="acrm:${a.id}">${axi('trash',22,2.2)}Remove from this tablet</button></div>`;
- if(!accs().length)return `<h3 class="a-h" style="font-size:30px;line-height:38px">Email & calendar</h3><div class="a-s" style="margin-top:6px">Sign in to the email you already use. Its emails, calendar and contacts come to the tablet. You sign in on your email company’s own page; Grace never sees your password.</div>`+provGrid();
- return `<h3 class="a-h" style="font-size:30px;line-height:38px">Email & calendar</h3><div class="a-h2" style="margin:18px 0 0">On this tablet</div>`+
+ if(!meDone())return `<div class="stp on" style="display:block"><div class="t">First, set up Grace</div><div class="d">Your email connects to your Grace account, so Grace needs to be set up before you can add it.</div><div class="a-btns" style="margin-top:16px"><button class="a-btn prom" data-ax="spage:Account">Set up Grace</button></div></div>`;
+ const offer=`<button class="g-row" data-ax="acgrace"><span class="gt"><svg width="24" height="24" viewBox="0 0 24 24" fill="#fff" aria-hidden="true"><path d="M12 2.5c.5 4.6 2.9 7 7.5 7.5-4.6.5-7 2.9-7.5 7.5-.5-4.6-2.9-7-7.5-7.5 4.6-.5 7-2.9 7.5-7.5z"/></svg></span><span style="flex:1">${A.linkErr?'Want Grace to walk you through it?':'Not sure how? Ask Grace to help.'}</span>${axi('chevR',28,2.4)}</button>`;
+ if(A.link){const pr=A.link.prog,ln=(ok,t)=>`<div class="${ok?'ok':''}"><span style="width:28px;text-align:center;font-weight:800">${ok?'✓':'…'}</span>${t}</div>`;
+  return `<div class="stp on" style="gap:24px"><div class="b"><div class="t">Finish on your phone</div><div class="d">We texted a link to ${esc(X.me.num)}.</div>
+   <ol style="margin:14px 0 0;padding:0;list-style:none;display:flex;flex-direction:column;gap:10px;font:500 22px/30px Figtree,Arial,sans-serif;color:#1C2030"><li><b style="color:#3B2F63">1</b>&nbsp; Tap the link in the text from Grace.</li><li><b style="color:#3B2F63">2</b>&nbsp; Choose your email, like Gmail or Yahoo.</li><li><b style="color:#3B2F63">3</b>&nbsp; Sign in, then tap Allow.</li></ol>
+   <div class="lk-prog">${ln(true,'Link texted to '+esc(X.me.num))}${ln(pr>=1,pr>=1?'You opened the link':'Waiting for you to open the link…')}${pr>=2?ln(false,'You’re on Google’s page. Sign in, then tap Allow.'):''}</div>
+   <div class="a-btns" style="margin-top:14px"><button class="a-btn" style="height:56px" data-ax="aclinkagain">Text me a new link</button><button class="a-btn" style="height:56px" data-ax="aclinkcancel">Cancel</button></div></div>${acPhone(pr)}</div>`+offer;}
+ if(!accs().length)return `<div class="stp on" style="display:block"><div class="t" style="font-size:28px;line-height:34px">Get your email and calendar here</div><div class="d">Grace reads them so she can help you. She never sends, deletes or changes anything unless you say so.</div><div class="d">We’ll text a link to ${esc(X.me.num)}. You’ll finish on your phone.</div>${A.linkErr?`<div class="me-err" role="alert">${esc(A.linkErr)}</div>`:''}<div class="a-btns" style="margin-top:20px"><button class="a-btn prom" data-ax="aclink">Text me the link</button></div></div>`+offer;
+ return `<div class="a-h2">On this tablet</div>`+
   accs().map(a=>`<div class="a-row" style="margin-top:10px;min-height:96px" data-ax="acopen:${a.id}" data-t="acc-${a.id}">${av(a.addr[0].toUpperCase()+':'+a.color)}<div style="min-width:0"><div class="a-ttl">${esc(a.addr)}</div><div class="a-sub">${esc(a.prov)} · ${a.ok?esc([a.mail&&'Email',a.cal&&'calendar',a.con&&'contacts'].filter(Boolean).join(', ').replace(/^./,c=>c.toUpperCase())||'Nothing turned on'):'Needs you to sign in again'}</div></div><span class="chev">${a.ok?axi('chevR',26,2.2):axi('alert',24,2.2)}</span></div>`).join('')+
   `<div class="a-btns" style="margin-top:14px"><button class="a-btn" data-ax="acadd" data-t="acadd">${axi('plus',22,2.4)}Add another email</button></div>`;}
 function acSheet(){const sh=X.acc.sheet;if(!sh)return '';const p=sh.prov,mk=`<div class="pvmark"><i>${p[0]}</i>${esc(p)}</div>`,chip=`<div class="pvchip"><b>${esc((sh.email||'?')[0].toUpperCase())}</b>${esc(sh.email)}</div>`;let b='';
@@ -2173,24 +2212,60 @@ function accConnect(prov,addr,name){const A=X.acc;let a=A.list.find(x=>x.addr.to
  axToast(esc(a.name)+' connected');axTell(`Margaret connected her ${a.name} email (${a.addr}) to the tablet. Its email${a.cal?', calendar':''} and contacts are now on the tablet.`,'You connected '+a.name+'.');return a;}
 function cap(s){return s.charAt(0).toUpperCase()+s.slice(1);}
 
+/* ---------- ACCOUNT (Settings › Account): Set up Grace in three steps, then a summary ---------- */
+function meDone(){return X.me.signed&&X.me.sub;}
+function meFmt(d){return d.length>6?`(${d.slice(0,3)}) ${d.slice(3,6)}-${d.slice(6)}`:d.length>3?`(${d.slice(0,3)}) ${d.slice(3)}`:d;}
+function meCheck(){return axi('check',24,3);}
+function mePage(){const M=X.me;
+ if(meDone())return `<div class="a-h2">Signed in</div>
+  <div class="me-row"><span style="display:flex;color:#3B2F63">${axi('users',28,2)}</span><div><div class="rt">${esc(M.num)}</div><div class="rs">Your mobile number</div></div></div>
+  <div class="me-row"><span style="display:flex;color:#3B2F63">${axi('check',28,2.4)}</span><div><div class="rt">Subscription</div><div class="rs">Grace is free. You won’t be charged.</div></div><span class="me-ok">Active</span></div>
+  <div class="a-btns" style="margin-top:22px"><button class="a-btn warn" data-ax="meout">Sign out</button></div>`;
+ const st=M.step,s1on=st==='num',s2on=st==='code',s3on=st==='sub';
+ const c1=s1on?`<div class="stp on"><span class="n">1</span><div class="b"><div class="t">Your mobile number</div><div class="d">We’ll text you a code to check it’s you. No password. New or already using Grace? Use your mobile number either way.</div>
+   <div class="row"><input class="v axin" data-axin="mewho" inputmode="tel" placeholder="Mobile number" value="${esc(M.input)}" autocomplete="off"><button class="a-btn prom" data-ax="mesend">Text me a code</button></div>${M.err?`<div class="me-err" role="alert">${esc(M.err)}</div>`:''}
+   <div class="a-btns" style="margin-top:14px"><button class="a-btn" style="height:56px" data-ax="meemail">No mobile phone? Use email instead</button></div></div></div>`
+  :`<div class="stp done"><span class="n">${meCheck()}</span><div class="b"><div class="t">${esc(M.num)}</div><div class="d" style="margin-top:0">Your mobile number</div></div>${s2on?'<button class="a-btn" style="height:56px" data-ax="mechange">Change</button>':''}</div>`;
+ const c2=s2on?`<div class="stp on"><span class="n">2</span><div class="b"><div class="t">Type the code from your text</div><div class="d">We texted 6 numbers to ${esc(M.num)}. Type them here.</div><div class="d" style="margin-top:4px;color:#1C2030">Grace will never call or text to ask for this code.</div>
+   <div class="row"><input class="v axin" style="letter-spacing:.14em" data-axin="mecode" inputmode="numeric" maxlength="6" placeholder="6 numbers" value="${esc(M.code)}" autocomplete="one-time-code"><button class="a-btn${M.old?'':' prom'}" data-ax="meok">Continue</button></div>${M.err?`<div class="me-err" role="alert">${esc(M.err)}</div>`:''}
+   <div class="a-btns" style="margin-top:14px;align-items:center">${M.old?'':'<span class="a-s">No text after a minute?</span>'}<button class="a-btn${M.old?' prom':''}" style="height:56px" data-ax="meresend">Text me a new code</button></div></div></div>`
+  :s3on?`<div class="stp done"><span class="n">${meCheck()}</span><div class="b"><div class="t">Signed in</div><div class="d" style="margin-top:0">We checked the code from your text.</div></div></div>`
+  :`<div class="stp wait"><span class="n">2</span><div class="b"><div class="t">Type the code</div><div class="d">We’ll text it to you in step 1.</div></div></div>`;
+ const c3=s3on?`<div class="stp on"><span class="n">3</span><div class="b"><div class="t">Your subscription code</div><div class="d">Grace is free, but she needs the code from the card that came with your tablet before she can talk with you. Just type the letters and numbers; the tablet adds the dashes.</div>
+   <div class="row"><input class="v axin" style="letter-spacing:.06em" data-axin="mesc" placeholder="XXXX-XXXX-XXXX-XXXX" value="${esc(M.sc)}" autocomplete="off" spellcheck="false"><button class="a-btn prom" data-ax="mescok">Use code</button></div>${M.err?`<div class="me-err" role="alert">${esc(M.err)}</div>`:''}
+   <div class="a-btns" style="margin-top:14px"><button class="a-btn" style="height:56px" data-ax="menocode">I don’t have a code</button></div>${M.noCode?'<div class="me-info">Ask the person who gave you this tablet, or call Grace Help. Grace can’t talk with you until the code is in. Everything you’ve done so far is saved.</div>':''}</div></div>`
+  :`<div class="stp wait"><span class="n">3</span><div class="b"><div class="t">Your subscription code</div><div class="d">The code on the card that came with your tablet. Skipped if it was bought online.</div></div></div>`;
+ return c1+c2+c3;}
+/* her phone, drawn beside the steps: tap it to play her side of the prototype */
+function acPhone(pr){const b='display:block;width:100%;box-sizing:border-box;margin-top:7px;padding:8px 10px;border:1px solid #C9CFD6;border-radius:8px;background:#fff;text-align:left;font:700 14px Arial,sans-serif;color:#1B2733;cursor:pointer';
+ const body=pr===0?`<div style="font:700 13px Arial,sans-serif;color:#4C5966">Messages · Grace</div><button style="${b};background:#E9E9EB;border:0;border-radius:16px;font-weight:400" data-ax="phone:1">Tap to connect your email to Grace: grace.link/K7Q2</button>`
+  :pr===1?`<div style="font:700 17px/21px Arial,sans-serif">Connect your email to Grace</div>${['Gmail','Yahoo','AOL','Outlook or Hotmail','Other email'].map(n=>`<button style="${b}" data-ax="phone:${n==='Gmail'?2:'other'}">${n}</button>`).join('')}`
+  :`<div style="font:700 13px Arial,sans-serif;color:#4C5966">accounts.google.com</div><div style="font:700 16px/20px Arial,sans-serif;margin-top:6px">Grace wants to read your email and calendar</div><button style="${b};margin-top:12px;background:#1A73E8;color:#fff;border:0;text-align:center" data-ax="phone:allow">Allow</button><button style="${b};text-align:center" data-ax="phone:cancel">Cancel</button>`;
+ return `<div style="flex:none;width:210px"><div style="font:700 16px Figtree,Arial,sans-serif;color:#3F3B52;margin:0 0 6px 6px">Her phone</div><div style="height:350px;box-sizing:border-box;border-radius:30px;background:#17151C;padding:10px"><div style="height:100%;box-sizing:border-box;border-radius:22px;background:#fff;padding:16px 12px;overflow:hidden;font-family:Arial,sans-serif;color:#1B2733">${body}</div></div></div>`;}
+function meDlg(){if(!X.me.dlg)return '';
+ return `<div class="a-scrim"><div class="a-dlg" role="dialog"><h3 class="a-h" style="font-size:28px;line-height:34px">Sign out of Grace?</h3><div class="a-b" style="margin-top:14px">Grace stops talking, and Email and Calendar stop updating, until someone sets her up again with a mobile number.</div><div class="a-btns"><button class="a-btn prom" data-ax="meoutno">Stay signed in</button><button class="a-btn warn" data-ax="meoutyes">Sign out</button></div></div></div>`;}
+
 /* ---------- SETTINGS ---------- */
-function setView(){const P=X.set.page;if(P==='Email & calendar'){const o=acHdr();hdr(o.title||'Settings',o);}else hdr('Settings',P==='Wi-Fi'&&X.wifi.join?{icon:'gear',back:['Wi-Fi','wcancel']}:{icon:'gear'});
- const nav=`<div class="a-nav">${[['type','Text size'],['sun','Brightness'],['spk','Grace’s voice'],['wifi','Wi-Fi'],['mail','Email & calendar'],['info','About this tablet']].map(([i,t])=>`<div class="a-ni${t===P?' sel':''}" data-ax="spage:${t}" data-t="nav-${t}">${axi(i,26,2)}${t}</div>`).join('')}</div>`;
+function setView(){const P=X.set.page,PIC={'Account':'users','Text size':'type','Brightness':'sun','Grace’s voice':'spk','Wi-Fi':'wifi','Email & calendar':'mail','About this tablet':'info'};
+ if(P==='Account')hdr(meDone()?'Account':'Set up Grace',{icon:'users'});else if(P==='Email & calendar'){const o=acHdr();hdr(o.title||'Email & calendar',o.title?o:{icon:'mail'});}else if(P==='Wi-Fi'&&X.wifi.join)hdr('Join '+X.wifi.join,{back:['Wi-Fi','wcancel']});else hdr(P,{icon:PIC[P]||'gear'});
+ const M=X.me,prof=`<div class="a-prof${P==='Account'?' sel':''}" data-ax="spage:Account" data-t="nav-Account"><span class="pav">${M.signed?'M':axi('users',26,2)}</span><div><div class="pn">${M.signed?esc(M.num):'Set up Grace'}</div><div class="ps">${meDone()?'Signed in to Grace':M.signed?'One more step':'So she can talk with you'}</div></div></div>`;
+ const nav=`<div class="a-nav">${prof}${[['type','Text size'],['sun','Brightness'],['spk','Grace’s voice'],['wifi','Wi-Fi'],['mail','Email & calendar'],['info','About this tablet']].map(([i,t])=>`<div class="a-ni${t===P?' sel':''}" data-ax="spage:${t}" data-t="nav-${t}">${axi(i,26,2)}${t}</div>`).join('')}</div>`;
  let r='';
- if(P==='Text size')r=`<h3 class="a-h" style="font-size:30px;line-height:38px">Text size</h3><div class="a-s" style="margin-top:6px">Changes the size of words everywhere on the tablet: Home, every app, websites, the left side and Grace’s messages.</div>
+ if(P==='Text size')r=`<div class="a-s">Changes the size of words everywhere on the tablet: Home, every app, websites, the left side and Grace’s messages.</div>
   <div class="a-panel" style="margin-top:22px;display:flex;flex-direction:column;gap:14px"><div style="font:700 26px/1.25 Figtree,Arial,sans-serif;color:#202124">Good morning, Margaret</div><div style="display:flex;align-items:center;gap:14px;padding:10px 16px;border-radius:18px;background:#fff;font:700 22px/1.25 Figtree,Arial,sans-serif;color:#202124"><span style="color:#D64545">${WK[addD(D0,1).getDay()].toUpperCase()} 10 am</span>Doctor’s appointment</div><div style="display:flex"><div class="gb" style="padding:12px 22px;border-radius:24px;background:#E6DEFF">Your doctor’s appointment is tomorrow at 10 am.</div></div></div>
   <div class="a-seg" style="margin-top:22px">${Object.keys(TS).map(t=>`<button class="spdo${t===X.ts?' sel':''}" data-ax="ts:${t}" data-t="ts-${t}">${t}</button>`).join('')}</div>`;
- if(P==='Brightness')r=`<h3 class="a-h" style="font-size:30px;line-height:38px">Brightness</h3><div class="a-s" style="margin-top:6px">How bright the screen is. Lower it in the evening if the screen feels glaring.</div>
+ if(P==='Brightness')r=`<div class="a-s">How bright the screen is. Lower it in the evening if the screen feels glaring.</div>
   <div class="a-panel" style="margin-top:22px"><div class="a-h" style="display:flex;align-items:center;gap:12px">${axi('sun',28,2)}Screen brightness<span class="a-s" style="margin-left:auto;font-weight:700">${X.bright}%</span></div>
   <div class="vol" style="margin-top:18px"><button class="rb" data-ax="br-" aria-label="Dimmer">${axi('minus',28,2.6)}</button><div class="tr" data-ax="brtrack"><b style="width:${X.bright}%"></b><i style="left:${X.bright}%"></i></div><button class="rb" data-ax="br+" aria-label="Brighter">${axi('plus',28,2.6)}</button></div></div>
   <div class="a-row" style="margin-top:14px;min-height:96px" data-ax="autobr"><div><div class="a-ttl">Dim the screen at night</div><div class="a-sub">From 9 pm to 7 am, easier on the eyes</div></div><span class="a-sw${X.autoBr===false?' off':''}"></span></div>`;
- if(P==='Grace’s voice'){const sp=S.speed;r=`<h3 class="a-h" style="font-size:30px;line-height:38px">Grace’s voice</h3>`+`<div class="a-row" style="margin-top:18px;min-height:76px"><div class="a-ttl">Hear Grace</div><button class="a-btn" style="margin-left:auto;height:52px" data-ax="tryvoice:Grace">${axi('play',20,2.2)}Play a sample</button></div>`+
+ if(P==='Grace’s voice'){const sp=S.speed;r=``+`<div class="a-row" style="margin-top:18px;min-height:76px"><div class="a-ttl">Hear Grace</div><button class="a-btn" style="margin-left:auto;height:52px" data-ax="tryvoice:Grace">${axi('play',20,2.2)}Play a sample</button></div>`+
   `<div class="a-h2" style="margin-top:20px">How fast she speaks</div><div class="a-seg" style="margin-top:10px">${[['Slower',.8],['Normal',1],['Faster',1.15]].map(([t,v])=>`<button class="spdo${Math.abs(sp-v)<.01?' sel':''}" data-ax="speed:${v}">${t}</button>`).join('')}</div>`+
   `<div class="a-row" style="margin-top:14px;min-height:76px" data-ax="sound"><div class="a-ttl">Grace speaks out loud</div><span class="a-sw${S.sound?'':' off'}"></span></div>`+
   `<div class="a-row" style="margin-top:10px;min-height:96px" data-ax="wake" data-t="wake"><div><div class="a-ttl">Listen for “Hey Grace”</div><div class="a-sub">Works any time, even when the screen is asleep. Turn off to use Ask Grace only.</div></div><span class="a-sw${X.wake?'':' off'}"></span></div>`;}
+ if(P==='Account')r=mePage();
  if(P==='Wi-Fi')r=wifiPage();
  if(P==='Email & calendar')r=accPage();
- if(P==='About this tablet')r=`<h3 class="a-h" style="font-size:30px;line-height:38px">About this tablet</h3><div class="a-panel" style="margin-top:18px"><div class="a-b">Grace tablet · Prototype</div><div class="a-s" style="margin-top:6px">Everything is up to date.</div></div>`;
+ if(P==='About this tablet')r=`<div class="a-panel" style="margin-top:18px"><div class="a-b">Grace tablet · Prototype</div><div class="a-s" style="margin-top:6px">Everything is up to date.</div></div>`;
  return `<div class="a-split">${nav}<div>${r}</div></div>`;}
 
 /* ---------- render hook (called from renderSite) ---------- */
@@ -2203,7 +2278,7 @@ function axRender(){const on=APPS.includes(S.view);$('awin').hidden=!on;
    const col=pg.querySelector('.a-split>div:last-child');(col||pg).insertAdjacentHTML('afterbegin',`<h1 class="lgt">${esc(t)}</h1>`);}
   pg.classList.toggle('hassplit',!!pg.querySelector('.a-split'));$('awin').classList.toggle('splitw',!!pg.querySelector('.a-split'));$('awin').classList.toggle('lgmode',X.hdrMode==='large');$('awin').classList.toggle('icmode',X.hdrMode==='icon');$('awin').classList.toggle('hasback',!!$('ahdr').querySelector('[aria-label="Back"]'));const sc=pg.querySelector('.a-split>div:last-child');if(sc){sc.addEventListener('scroll',lgtScroll,{passive:true});if(X._key===key&&X._colTop)sc.scrollTop=X._colTop;}
   lgtScroll();$('aov').innerHTML='';
-  $('axScrim').innerHTML=acSheet()||acDlg()||(S.view==='calendar'?calDlg():S.view==='settings'?(trustDlg()||portalSheet()):'');
+  $('axScrim').innerHTML=meDlg()||acSheet()||acDlg()||(S.view==='calendar'?calDlg():S.view==='settings'?(trustDlg()||portalSheet()):'');
   pg.scrollTop=X._key===key?st:0;X._key=key;
   if(focus){const el=pg.querySelector(`[data-axin="${focus}"]`);if(el){el.focus();try{el.setSelectionRange(selS,selS);}catch(e){}}}
   axGuide();}
@@ -2351,16 +2426,33 @@ function axClick(e){const t=e.target.closest('[data-ax]');if(!t)return;const [k,
   case 'undo':if(M.undo){mailOf(M.undo.id).folder=M.undo.folder;M.undo=null;$('axToast').classList.remove('on');}break;
   case 'spage':X.set.page=val;X.acc.page=null;break;
   case 'acgo':S.view='settings';X.set.page='Email & calendar';X.acc.page=null;break;
-  case 'acgrace':{if(!S.open){S.open=true;S.started=true;}S.expanded=false;render();ask('[Event] Margaret tapped Ask Grace for help connecting her email to the tablet. She signs in herself on her email company’s own page; you never see or type passwords or codes. If Settings › Email & calendar isn’t open, open it with "app":"settings:Email & calendar". Ask which email she uses, with chips like ["Gmail","Outlook or Hotmail","Yahoo","I’m not sure"]. If she’s not sure, ask her to read you the part of her address after the @.',true);return;}
+  case 'mesend':{const M=X.me,d=M.input.replace(/\D/g,'');M.err='';if(!d.length){M.err='Type your mobile number first.';break;}if(d.length!==10){M.err='That’s '+d.length+' numbers. A mobile number has 10, with the area code.';break;}M.num=meFmt(d);M.step='code';M.code='';M.old=false;M.resent=false;axToast('Code texted to '+esc(M.num));break;}
+  case 'meemail':axToast('Same steps, with the code sent by email instead.');return;
+  case 'mechange':Object.assign(X.me,{step:'num',code:'',err:'',old:false});break;
+  case 'meresend':Object.assign(X.me,{code:'',err:'',old:false,resent:true});axToast('New code texted to '+esc(X.me.num));break;
+  case 'meok':{const M=X.me,c=M.code;M.err='';if(c.length!==6){M.err='Type all 6 numbers from the text.';break;}if(c==='000000'){M.err=M.resent?'Those numbers don’t match. Use the code in your last text.':'Those numbers don’t match. Check your text and try again.';break;}if(c==='111111'){M.err='That code has expired. Codes only work for 5 minutes.';M.old=true;break;}M.signed=true;M.step='sub';axToast('You’re signed in. One more step.');break;}
+  case 'mescok':{const M=X.me,c=M.sc.replace(/-/g,'');M.err='';if(!c.length){M.err='Type the code from your card first.';break;}if(c.length!==16){M.err='That’s '+c.length+' of the 16 letters and numbers. Check the card for the rest.';break;}if(c.startsWith('0000')){M.err='That code didn’t work. Check it against the card and try again.';break;}M.sub=true;M.noCode=false;axToast('Your code worked. Grace is on.');break;}
+  case 'menocode':X.me.noCode=!X.me.noCode;break;
+  case 'meout':X.me.dlg=true;break;case 'meoutno':X.me.dlg=false;break;
+  case 'meoutyes':Object.assign(X.me,{signed:false,sub:false,step:'num',input:'',code:'',sc:'',err:'',dlg:false});X.acc.link=null;axToast('Signed out');break;
+  case 'aclink':X.acc.link={prog:0};X.acc.linkErr='';axToast('Link texted to '+esc(X.me.num));axTell('Margaret asked the tablet to text her a link to connect her email. She finishes on her phone: she taps the link, chooses her email company, signs in there and taps Allow. You never see her password.','You asked for the link.');break;
+  case 'aclinkagain':if(X.acc.link)X.acc.link.prog=0;axToast('New link texted. Only the newest one works.');break;
+  case 'aclinkcancel':X.acc.link=null;break;
+  case 'phone':{const A=X.acc;if(!A.link)return;
+   if(val==='allow'){const re=A.link.resign;A.link=null;if(re){const a=accOf(re);if(a)a.ok=true;axToast('Gmail is connected again');}else accConnect('Gmail','margaret.h@gmail.com');}
+   else if(val==='cancel'){A.link=null;A.linkErr='Your email wasn’t connected. You can try again.';axTell('On her phone, Margaret tapped Cancel on Google’s page, so her email isn’t connected. Explain kindly that Allow lets you read her email and calendar to help, and that you never send, delete or change anything unless she says so. Offer to text the link again.','Your email wasn’t connected.');}
+   else if(val==='other')axToast('This prototype plays Gmail. Tap Gmail.');
+   else A.link.prog=+val;break;}
+  case 'acgrace':{if(!S.open){S.open=true;S.started=true;}S.expanded=false;render();ask('[Event] Margaret tapped Ask Grace for help connecting her email to the tablet. The tablet texts a link to her mobile; on her phone she taps it, chooses her email company, signs in on that company’s own page and taps Allow. You never see or type passwords or codes. Walk her through it one step at a time, and offer to text the link again if it doesn’t arrive. If Settings › Email & calendar isn’t open, open it with "app":"settings:Email & calendar". Ask which email she uses, with chips like ["Gmail","Outlook or Hotmail","Yahoo","I’m not sure"]. If she’s not sure, ask her to read you the part of her address after the @.',true);return;}
   case 'calbanx':X.acc.calBanX=true;break;
   case 'acprov':if(val==='Other email'){X.acc.page='other';Object.assign(X.acc.other,{email:'',pw:'',in:'',out:'',err:'',show:false});}else{X.acc.sheet={prov:val,step:'email',email:'',pw:'',code:'',err:''};axTell(`Margaret chose ${val}. ${val}’s own sign-in page is open on the tablet; she types her own email address and password there.`,'You chose '+val+'.');}break;
-  case 'acadd':X.acc.page='add';break;
+  case 'acadd':X.acc.page=null;X.acc.link={prog:0};X.acc.linkErr='';axToast('Link texted to '+esc(X.me.num));break;
   case 'acopen':X.acc.page=val;break;
   case 'acback':{const A=X.acc;A.page=A.page==='servers'?'other':A.page==='other'?(accs().length?'add':null):null;A.busy=false;break;}
   case 'acsw':{const [id,k]=val.split(':'),a=accOf(id);if(a)a[k]=!a[k];break;}
   case 'acrm':X.acc.dlg=val;break;case 'acrmno':X.acc.dlg=null;break;
   case 'acrmyes':{const A=X.acc,a=accOf(A.dlg);A.dlg=null;if(!a)break;A.gone[a.addr.toLowerCase()]=a.id;A.list=A.list.filter(x=>x!==a);if(X.mail.acct===a.id)X.mail.acct=null;A.page=null;axToast(esc(a.name)+' removed from this tablet');axTell(`Margaret removed her ${a.name} email (${a.addr}) from the tablet. Its emails and appointments no longer show here; they are still safe with ${a.prov}.`,'You removed '+a.name+'.');break;}
-  case 'acresign':{const a=accOf(val);if(!a)return;if(a.prov==='Other email'){S.view='settings';X.set.page='Email & calendar';X.acc.page='other';Object.assign(X.acc.other,{email:a.addr,pw:'',err:''});}else X.acc.sheet={prov:a.prov,step:'pw',email:a.addr,pw:'',code:'',err:'',resign:a.id};break;}
+  case 'acresign':{const a=accOf(val);if(!a)return;S.view='settings';X.set.page='Email & calendar';X.acc.page=null;X.acc.link={prog:0,resign:a.id};axToast('Link texted to '+esc(X.me.num));break;}
   case 'pvcancel':X.acc.sheet=null;break;
   case 'pvforgot':X.acc.sheet.forgot=true;break;
   case 'pvnext':{const sh=X.acc.sheet;if(!sh)return;sh.err='';
@@ -2407,6 +2499,9 @@ document.addEventListener('click',e=>{if(e.target.closest('#awin,#axPop,#axBan,#
 document.addEventListener('input',e=>{const el=e.target.closest('[data-axin]');if(!el)return;const k=el.dataset.axin,v=el.value,M=X.mail;
  if(k==='title'||k==='where'){X.cal.form[k]=v;const s=$('ahdr').querySelector('[data-ax="formsave"]');if(s)s.setAttribute('aria-disabled',String(!X.cal.form.title.trim()));return;}
  if(k==='wpw'||k==='wuser'){X.wifi[k==='wpw'?'pw':'user']=v;const W=X.wifi,nt=W.nets.find(x=>x.n===W.join)||{},ok=W.portal?(W.user&&W.pw):(W.pw&&(!nt.acct||W.user));const b=document.querySelector('#apg [data-ax="wjoin"],#axScrim [data-ax="wportal"]');if(b){if(ok)b.removeAttribute('aria-disabled');else b.setAttribute('aria-disabled','true');}return;}
+ if(k==='mewho'){let d=v.replace(/\D/g,'');const pd=X.me.input.replace(/\D/g,'');if(d===pd&&v.length<X.me.input.length)d=d.slice(0,-1);if(d.length===11&&d[0]==='1')d=d.slice(1);d=d.slice(0,10);X.me.input=meFmt(d);X.me.err='';el.value=X.me.input;return;}
+ if(k==='mecode'){X.me.code=v.replace(/\D/g,'').slice(0,6);if(!X.me.old)X.me.err='';el.value=X.me.code;return;}
+ if(k==='mesc'){const cl=x=>x.toUpperCase().replace(/O/g,'0').replace(/[IL]/g,'1').replace(/[^0-9A-Z]/g,'');let c=cl(v);if(c===cl(X.me.sc)&&v.length<X.me.sc.length)c=c.slice(0,-1);c=c.slice(0,16);X.me.sc=c.replace(/(.{4})(?=.)/g,'$1-');X.me.err='';el.value=X.me.sc;return;}
  if(k==='pvemail'||k==='pvpw'||k==='pvcode'){X.acc.sheet[k.slice(2)]=v;return;}
  if(['acname','acemail2','acpw2','acin','acout'].includes(k)){const o=X.acc.other;o[{acname:'name',acemail2:'email',acpw2:'pw',acin:'in',acout:'out'}[k]]=v;const b=document.querySelector('#apg [data-ax="acnext"]'),c=document.querySelector('#apg [data-ax="acsrv"]');if(b){if(o.name&&/@.+\./.test(o.email)&&o.pw)b.removeAttribute('aria-disabled');else b.setAttribute('aria-disabled','true');}if(c){if(o.in&&o.out)c.removeAttribute('aria-disabled');else c.setAttribute('aria-disabled','true');}return;}
  if(k==='q'){M.q=v;render();return;}if(k==='pickq'){M.compose.pickq=v;render();return;}
