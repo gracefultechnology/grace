@@ -53,6 +53,7 @@ const origins: Record<PersonTurn["tag"], "Typed" | "Tapped"> = { SendDraft: "Typ
 const newsLimit = 50
 const replyTokenLimit = 2048
 const apology = "Sorry, I didn’t catch that. Could you say it again?"
+const openingLine = "Hi. What can I help with?"
 const noControls = "This conversation shows no controls under your reply. Never offer {kind:\"privateSignIn\"}. If the person asks to sign in, direct them to the website’s own sign-in form."
 const hostStarted = "(The person has not spoken: the tablet started this turn. Answer what it just told you happened.)"
 export const helpAsked = "(The person tapped Ask Grace: what they want help with is what the tablet just told you.)"
@@ -63,6 +64,18 @@ schema Choice { delta: Delta }
 schema Chunk { choices: Choice[] }
 
 error Unanswered { status: number }
+
+effect function greetEmptyChat(workspace: Workspaces.Shape) {
+  const empty = Stream.changes(Stream.map(workspace.changes, ({ assistant: { presentation, conversation: c } }) =>
+    presentation !== "Closed" && c.messages.length === 0 && c.turn === "Ready" && !c.voice))
+  try Stream.runForEach(Stream.filter(empty, (due) => due), effect () => {
+    const opened = workspace.send({ type: "interact", input: { tag: "HostTurn", turnOrigin: "OpeningLine" } }, "Host") catch () => undefined
+    if (opened === undefined) return
+    const { assistant: { conversation }, preferences } = opened.state
+    const greeting: Interaction = { tag: "Respond", token: conversation.generation, text: openingLine, isQuestion: true, answers: [], audible: audible(preferences.session) }
+    workspace.send({ type: "interact", input: greeting }, "Host") catch () => undefined
+  })
+}
 
 const client = Layer.mergeAll(FetchHttpClient.layer, Layer.succeed(HttpClient.TracerPropagationEnabled, false))
 function screened(text: string, answers: readonly string[], actions: readonly GraceAction[]) {
@@ -581,8 +594,8 @@ export const conversation = (link: CloudLink | undefined) => Layer.effect(Conver
     const { device } = try workspace.get()
     const availability = { connection: device.connectivity, reasoning: true, microphone: device.microphoneAllowed, observation: device.observationAllowed }
     workspace.send({ type: "setAvailability", availability }, "Host") catch () => undefined
-    const thinking = Stream.changes(Stream.map(workspace.changes, ({ assistant: { conversation: c } }) => c.turn === "Thinking" ? c.generation : -1))
-    try fork.scoped Stream.runDrain(Stream.switchMap(thinking, (token) => token < 0 ? Stream.empty : Stream.fromEffect(answer(link, token))))
+    const thinking = Stream.changes(Stream.map(workspace.changes, ({ assistant: { conversation: c } }) => c.turn === "Thinking" && c.origin !== "OpeningLine" ? c.generation : -1))
+    try fork.scoped Effect.all([greetEmptyChat(workspace), Stream.runDrain(Stream.switchMap(thinking, (token) => token < 0 ? Stream.empty : Stream.fromEffect(answer(link, token))))], { concurrency: "unbounded" })
   }
 
   return {

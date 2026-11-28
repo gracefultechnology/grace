@@ -9,7 +9,7 @@ import { expect, inject, it, onTestFinished, vi } from "vitest";
 import { cdp, commands, type Locator, page, userEvent } from "vitest/browser";
 import { allowedUse, chooseProvider, initial as initialAccounts, sheetResult } from "../gen/app__accounts.ts";
 import { activeTab, tabUrl } from "../gen/app__browser.ts";
-import { voiceDisclosure } from "../gen/app__conversation.ts";
+import { speechFailureText, voiceDisclosure } from "../gen/app__conversation.ts";
 import { defaults, effectiveBrightness } from "../gen/app__preferences.ts";
 import { machineOver, Machine as Workspaces, type GuidedCheckpoint } from "../gen/app__workspace.effect.vibe";
 import type { EmbeddedAgent } from "../src/agentPlugin.ts";
@@ -1331,6 +1331,8 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
   const voiceInput = "What time is it?";
   const voiceOutput = "It is noon.";
   let nextTranscript = voiceInput;
+  let partial = "";
+  let holdTurn = false;
   const replies: string[] = [];
   let holdComplete = false;
   let release = () => {};
@@ -1418,6 +1420,13 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
       if (value instanceof ArrayBuffer) {
         recordedFrames++;
         expect(value.byteLength % 2).toBe(0);
+        if (partial) {
+          this.receive({ t: "stt", event: { type: "start-of-turn", transcript: "" } });
+          this.receive({ t: "stt", event: { type: "transcript-update", transcript: partial } });
+          partial = "";
+          holdTurn = true;
+        }
+        if (holdTurn) return;
         if (nextTranscript) {
           this.receive({ t: "stt", event: { type: "start-of-turn", transcript: "" } });
           this.receive({ t: "stt", event: { type: "end-of-turn", transcript: nextTranscript } });
@@ -1596,20 +1605,29 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
       if (journey === "Talk and hear a reply") {
         replies.push(JSON.stringify({ text: "Review the plan.", isQuestion: false, answers: [], actions: [{ kind: "proposeReadPlan", steps: ["ReadBrowser"] }] }));
         nextTranscript = "Check the website I have open.";
+        partial = "Check the website";
         await press(talkControl);
+        await expect.element(page.getByRole("textbox", { name: "Message to Grace" })).toHaveValue("Check the website");
+        holdTurn = false;
         await expect.poll(() => [workspace().review.request.steps, workspace().assistant.conversation.messages.at(-1)?.text])
           .toEqual([[{ tag: "ReadBrowser" }], "Review the selected-item checks before starting."]);
         await expect.poll(() => [workspace().assistant.conversation.turn, captures.map((track) => track.readyState)]).toEqual(["Ready", ["ended", "ended"]]);
         await expect.poll(() => calls).toEqual([...speechSession, ...speechSession]);
+        speechLeaseUnavailable = true;
+        await press(talkControl);
+        await expect.element(page.getByText(speechFailureText("ServiceBusy"), { exact: true })).toBeVisible();
+        await expect.poll(() => [workspace().assistant.conversation.voice, workspace().device.microphoneAllowed]).toEqual([false, true]);
+        speechLeaseUnavailable = false;
         audio.mockRejectedValueOnce(new DOMException("Permission denied", "NotAllowedError"));
         await press(talkControl);
-        await expect.poll(() => audio.mock.calls.length).toBe(3);
+        await expect.poll(() => audio.mock.calls.length).toBe(4);
+        await expect.element(page.getByText(speechFailureText("MicrophoneProblem"), { exact: true })).toBeVisible();
         await expect.element(notice).not.toBeInTheDocument();
         accountId = firstAccount;
         await refresh();
         await press(talkControl);
         await expect.element(notice).toBeVisible();
-        expect(audio).toHaveBeenCalledTimes(3);
+        expect(audio).toHaveBeenCalledTimes(4);
         await press(notice.getByRole("button", { name: "Cancel" }));
         return;
       }
@@ -2902,6 +2920,8 @@ it("Talk or type without losing the conversation", async () => {
   const type = (text: string) => act(() => userEvent.type(field, `${text}{Enter}`));
 
   await act(() => userEvent.click(page.getByRole("button", { name: "Ask Grace" })));
+  // spec/app/conversation.md, "A turn may start without her words, marked with where it came from": an empty chat opens with Grace's greeting.
+  await expect.element(page.getByText("Hi. What can I help with?")).toBeVisible();
   // spec/app/conversation.md, "Send consumes one exact draft once and never submits a website form": the typed turn reaches Grace's agent, and her answer is written.
   await type("Hello Grace.");
   await expect.element(page.getByText(reply("Hello Grace."))).toBeVisible();

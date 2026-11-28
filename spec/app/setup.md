@@ -313,8 +313,9 @@ Every step up to the account is silent text. From the name step on, while
 set-up shows, Grace reads each line aloud and Talk is the dock's main
 button only while Grace can think and cloud speech reports it is available; otherwise the line
 stays written and Type is the main button. The Talk step is answered only
-while Grace speaks, and only once she has been heard, which also needs the
-microphone permission the system asks for; otherwise Not now is the way on.
+while Grace speaks, and only once she has been heard, which also needs
+microphone permission: Grace holds it as the tablet's device owner, and on a
+tablet she does not manage the system asks for it; otherwise Not now is the way on.
 
 ```quint
 pure def readsAloud(s: Setup): bool =
