@@ -18,7 +18,10 @@ function manualChunks(id: string): string | undefined {
 
 export default defineConfig({
   plugins: [vibelang(), react(), tailwindcss()],
-  resolve: { conditions: ["eliza-source", ...defaultClientConditions] },
+  resolve: {
+    dedupe: ["effect", "vibelang-runtime", "react", "react-dom"],
+    conditions: ["eliza-source", ...defaultClientConditions],
+  },
   build: {
     rollupOptions: {
       output: { manualChunks },

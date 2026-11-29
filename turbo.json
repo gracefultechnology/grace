@@ -71,7 +71,7 @@
       ]
     },
     "@grace/cloud#build": {
-      "dependsOn": ["//#gen"],
+      "dependsOn": ["//#gen", "^build"],
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/vendor/eliza/tsconfig.base.json",
@@ -389,6 +389,19 @@
         "//#build",
         "//#typecheck",
         "//#test",
+        "@repo/shared#build",
+        "@repo/shared#typecheck",
+        "@repo/shared#test",
+        "@repo/platform#build",
+        "@repo/platform#typecheck",
+        "@repo/platform#test",
+        "@repo/concierge#build",
+        "@repo/concierge#typecheck",
+        "@repo/concierge#test",
+        "@repo/companion#build",
+        "@repo/companion#typecheck",
+        "@repo/companion#test",
+        "@repo/companion#test:browser",
         "@repo/app#build",
         "@repo/app#typecheck",
         "@repo/app#test",
@@ -399,6 +412,14 @@
     "//#lint:js": {
       "dependsOn": [
         "@repo/design-system#build",
+        "@repo/shared#build",
+        "@repo/shared#typecheck",
+        "@repo/platform#build",
+        "@repo/platform#typecheck",
+        "@repo/concierge#build",
+        "@repo/concierge#typecheck",
+        "@repo/companion#typecheck",
+        "@repo/cli#typecheck",
         "@repo/app#typecheck",
         "@repo/benchmark#typecheck",
         "@grace/cloud#typecheck",

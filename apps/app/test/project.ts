@@ -40,7 +40,11 @@ export const graceTests = ({ root, commands, provide, browser = {}, reporters }:
         : entry);
     return {
       ...config,
-      resolve: { ...config.resolve, conditions: ["eliza-source", ...defaultClientConditions] },
+      resolve: {
+        ...config.resolve,
+        dedupe: [...(config.resolve?.dedupe ?? []), "effect", "vibelang-runtime", "react", "react-dom"],
+        conditions: ["eliza-source", ...defaultClientConditions],
+      },
       test: { ...config.test, ...(reporters && { reporters }), projects, provide, globalSetup: [fileURLToPath(new URL("setup.vibe", import.meta.url))] },
     };
   });

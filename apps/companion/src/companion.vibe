@@ -30,17 +30,14 @@ import {
   type VaultMode,
 } from "@repo/shared"
 import {
-  fallbackSeniorLabel,
   inkStopHex,
   resolvedSeniorLabel,
   semanticTokenHex,
   tabRoute,
   type CompanionTab,
-  type SemanticTokenRole,
 } from "../gen/companion.effect.vibe"
 import {
   Machine as NotificationsMachine,
-  Rejected as NotificationsRejected,
   initial as notificationsInitial,
   machine as notificationsMachine,
   sendAlertPush,
@@ -50,16 +47,13 @@ import {
 } from "../gen/companion__notifications.effect.vibe"
 import {
   Machine as RemoteHelpMachine,
-  Rejected as RemoteHelpRejected,
   initial as remoteHelpInitial,
   machine as remoteHelpMachine,
   type CompanionRemoteHelp,
   type HelpActor,
-  type RemoteMode,
 } from "../gen/companion__remoteHelp.effect.vibe"
 import {
   Machine as ServicesHubMachine,
-  Rejected as ServicesHubRejected,
   initial as servicesHubInitial,
   machine as servicesHubMachine,
   presentQuote,
@@ -69,7 +63,6 @@ import {
 } from "../gen/companion__servicesHub.effect.vibe"
 import {
   Machine as SharedCalendarMachine,
-  Rejected as SharedCalendarRejected,
   initial as sharedCalendarInitial,
   machine as sharedCalendarMachine,
   type CalendarRole,
@@ -81,7 +74,6 @@ import {
 } from "../gen/companion__sharedCalendar.effect.vibe"
 import {
   Machine as TodayDigestMachine,
-  Rejected as TodayDigestRejected,
   initial as todayDigestInitial,
   machine as todayDigestMachine,
   recordRhythm,
@@ -94,7 +86,6 @@ import {
 } from "../gen/companion__todayDigest.effect.vibe"
 import {
   Machine as VaultManagerMachine,
-  Rejected as VaultManagerRejected,
   initial as vaultManagerInitial,
   machine as vaultManagerMachine,
   reportAttestation,
@@ -116,18 +107,11 @@ import {
 
 export {
   NotificationsMachine,
-  NotificationsRejected,
   RemoteHelpMachine,
-  RemoteHelpRejected,
   ServicesHubMachine,
-  ServicesHubRejected,
   SharedCalendarMachine,
-  SharedCalendarRejected,
   TodayDigestMachine,
-  TodayDigestRejected,
   VaultManagerMachine,
-  VaultManagerRejected,
-  fallbackSeniorLabel,
   inkStopHex,
   notificationsInitial,
   remoteHelpInitial,
@@ -149,16 +133,12 @@ export type {
   CompanionSnapshot,
   CompanionTab,
   CompanionVaultManager,
-  ConciergeQuoteMeta,
   DocVisibility,
   EventKind,
   ExternalProvider,
   ExternalVisibility,
   HelpActor,
-  RemoteMode,
   RhythmKind,
-  RttTranscriptMessage,
-  SemanticTokenRole,
   ServiceDomain,
   ServicesHub,
   SharedCalendar,
@@ -169,7 +149,7 @@ export type {
   VisibilityLevel,
 }
 
-export error CompanionBridgeError {
+error CompanionBridgeError {
   plugin: string
   reason: string
 }

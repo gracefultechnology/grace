@@ -97,12 +97,12 @@ const TABLET_HOUSEHOLD_ID = "tablet-household"
 const DEFAULT_MUSIC_STATION = "Classical Morning Radio"
 const VOICE_STOP_SHARING = /\b(?:hey grace )?stop sharing\b/
 
-export function isLocalVoiceStopSharing(text: string): boolean {
+function isLocalVoiceStopSharing(text: string): boolean {
   const normalized = text.trim().toLowerCase().replace(/[^a-z\s]/g, " ").replace(/\s+/g, " ")
   return VOICE_STOP_SHARING.test(normalized)
 }
 
-export function isRemoteSessionStoppable(phase: RemoteSession["phase"]): boolean {
+function isRemoteSessionStoppable(phase: RemoteSession["phase"]): boolean {
   return phase === "AwaitingSeniorApproval" || phase === "Countdown10s" || phase === "RemoteActive"
 }
 
@@ -548,7 +548,7 @@ function makeConciergeAndMusicHandlers(
   }
 }
 
-export function carePlatformServicesLayer() {
+function carePlatformServicesLayer() {
   const sharedBase = Layer.mergeAll(
     careCircleLive(),
     auditLogLive(),

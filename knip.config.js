@@ -74,6 +74,37 @@ export default {
         "test/**/*.{ts,vibe,vibex}"
       ]
     },
+    "packages/shared": {
+      "entry": [
+        "src/index.vibe",
+        "src/browser.vibe",
+        "test/**/*.test.{ts,vibe}"
+      ],
+      "project": [
+        "src/**/*.{ts,vibe,vibex}",
+        "test/**/*.{ts,vibe,vibex}"
+      ]
+    },
+    "packages/platform": {
+      "entry": [
+        "src/index.vibe",
+        "test/**/*.test.{ts,vibe}"
+      ],
+      "project": [
+        "src/**/*.{ts,vibe,vibex}",
+        "test/**/*.{ts,vibe,vibex}"
+      ]
+    },
+    "packages/concierge": {
+      "entry": [
+        "src/index.vibe",
+        "test/**/*.test.{ts,vibe}"
+      ],
+      "project": [
+        "src/**/*.{ts,vibe,vibex}",
+        "test/**/*.{ts,vibe,vibex}"
+      ]
+    },
     "vibestack/studio": {
       "entry": [
         "src/main.vibe",
@@ -108,6 +139,18 @@ export default {
     "apps/benchmark": {
       "entry": [
         "test/**/*.test.ts"
+      ]
+    },
+    "apps/companion": {
+      "entry": [
+        "test/**/*.test.{ts,tsx,vibe}"
+      ],
+      "project": [
+        "src/**/*.{ts,tsx,vibe,vibex,css}",
+        "test/**/*.{ts,tsx,vibe,vibex}"
+      ],
+      "ignoreDependencies": [
+        "tailwindcss"
       ]
     },
     "apps/cloud": {

@@ -97,5 +97,3 @@ export function App({ runtime, initialTab = "TodayTab" }: AppProps) {
     </CompanionRuntimeContext>
   );
 }
-
-export default App;
