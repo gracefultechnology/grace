@@ -1,4 +1,5 @@
 // spec/concierge/medicationsAndRefills.md, "Story: Track verified medication schedules, adherence and non-SaMD drug lookups"; spec/concierge/outboundVoice.md, "Story: Place outbound calls from an A-attested shared pool without spoofing or a dedicated agent number"; spec/concierge/ridePlanning.md, "Story: Plan an appointment-linked ride with mobility buffers and zero driver PHI"; spec/concierge/groceryAndErrands.md, "Story: Build a shared grocery list and reviewable cart with clinical note isolation"; spec/concierge/billPayGuardrails.md, "Story: Dispatch portal or Checkbook.io payments with zero server PAN storage"; spec/concierge/homeServices.md, "Story: Vet home-service quotes without exposing address or personal phone"
+import { sha256Hex } from "@repo/shared"
 import { Option, Schema } from "effect"
 
 export const DEFAULT_RXNAV_BASE_URL = "https://rxnav.nlm.nih.gov"
@@ -10,6 +11,36 @@ export const RXCUI_VALIDATION_ERROR = "rxcui must contain digits only with zero 
 const RXCUI_PATTERN = /^\d{1,12}$/
 const NonBlankText = Schema.NonEmptyString.check(Schema.isPattern(/\S/))
 const GOOGLE_PLACES_FIELD_MASK = "places.id,places.displayName,places.primaryType,places.rating"
+
+/** @throws {never} */
+export function isSafePathSegmentId(value: string): boolean {
+  if (value.length === 0 || value === "." || value === "..") return false
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i)
+    if (code <= 0x20 || (code >= 0x7f && code <= 0x9f)) return false
+    const ch = value[i]
+    if (ch === "/" || ch === "\\" || ch === "%" || ch === "?" || ch === "#") return false
+  }
+  return !/\s/.test(value)
+}
+
+const SafePathSegmentId = Schema.NonEmptyString.check(Schema.makeFilter(isSafePathSegmentId))
+
+/** @throws {never} */
+export function parseHttpsUrl(raw: string | undefined): URL | undefined {
+  const trimmed = raw?.trim() ?? ""
+  if (trimmed === "") return undefined
+  const parsed = URL.parse(trimmed)
+  return parsed !== null && parsed.protocol === "https:" ? parsed : undefined
+}
+
+/** @throws {never} */
+export function deterministicIdempotencyKey(scope: string, parts: readonly (string | number)[]): string {
+  const canonical = [scope, ...parts.map((part) => String(part))]
+    .map((part) => `${String(part.length)}:${part}`)
+    .join("|")
+  return `grace-${scope}-${sha256Hex(canonical).slice(0, 32)}`
+}
 
 export type RxNormOpenFdaOptions = {
   readonly rxNavBaseUrl?: string
@@ -68,14 +99,14 @@ const OpenFdaLabelResponseSchema = Schema.Struct({
 
 const TelnyxDialResponseSchema = Schema.Struct({
   data: Schema.Struct({
-    call_control_id: NonBlankText,
+    call_control_id: SafePathSegmentId,
   }),
 })
 
 const RideDispatchResponseSchema = Schema.Struct({
-  trip_id: Schema.optionalKey(NonBlankText),
-  tripRef: Schema.optionalKey(NonBlankText),
-  id: Schema.optionalKey(NonBlankText),
+  trip_id: Schema.optionalKey(SafePathSegmentId),
+  tripRef: Schema.optionalKey(SafePathSegmentId),
+  id: Schema.optionalKey(SafePathSegmentId),
 })
 
 const GroceryOrderResponseSchema = Schema.Struct({
@@ -167,15 +198,22 @@ async function fetchJson(
     method: options.method,
     ...(options.headers === undefined ? {} : { headers: options.headers }),
     ...(options.body === undefined ? {} : { body: options.body }),
+    redirect: "error",
     signal: AbortSignal.timeout(options.timeoutMs),
   })
   if (response.status === 404 && options.allowNotFound === true) {
+    await response.body?.cancel().catch(() => undefined)
     return undefined
   }
   if (!response.ok) {
+    await response.body?.cancel().catch(() => undefined)
     throw new Error(`Upstream provider returned HTTP ${String(response.status)}`)
   }
-  return await response.json()
+  try {
+    return await response.json()
+  } catch {
+    throw new Error("Upstream provider returned invalid JSON")
+  }
 }
 
 function firstNonBlankText(values: readonly string[] | undefined): string | undefined {
@@ -259,6 +297,7 @@ export async function postBearerJson(
   payload: Readonly<Record<string, unknown>>,
   timeoutMs: number,
   fetchImpl?: typeof fetch,
+  extraHeaders?: Readonly<Record<string, string>>,
 ): Promise<unknown> {
   const url = buildHttpsUrl(config.apiUrl, endpointPath)
   return fetchJson(url, {
@@ -266,6 +305,7 @@ export async function postBearerJson(
     headers: {
       authorization: `Bearer ${config.apiKey}`,
       "content-type": "application/json",
+      ...extraHeaders,
     },
     body: JSON.stringify(payload),
     timeoutMs,
@@ -310,10 +350,18 @@ export async function postRideTrip(
 export async function postGroceryOrder(
   config: HttpEndpointConfig,
   payload: Readonly<Record<string, unknown>>,
+  idempotencyKey: string,
   timeoutMs: number,
   fetchImpl?: typeof fetch,
 ): Promise<string> {
-  const raw = await postBearerJson(config, "/v1/orders", payload, timeoutMs, fetchImpl)
+  const raw = await postBearerJson(
+    config,
+    "/v1/orders",
+    payload,
+    timeoutMs,
+    fetchImpl,
+    { "Idempotency-Key": idempotencyKey },
+  )
   const decoded = decodeGroceryOrderResponse(raw)
   const orderRef = Option.isSome(decoded)
     ? decoded.value.order_id ?? decoded.value.orderRef ?? decoded.value.id
@@ -329,10 +377,18 @@ export async function postBillPayment(
   config: HttpEndpointConfig,
   endpointPath: string,
   payload: Readonly<Record<string, unknown>>,
+  idempotencyKey: string,
   timeoutMs: number,
   fetchImpl?: typeof fetch,
 ): Promise<string> {
-  const raw = await postBearerJson(config, endpointPath, payload, timeoutMs, fetchImpl)
+  const raw = await postBearerJson(
+    config,
+    endpointPath,
+    payload,
+    timeoutMs,
+    fetchImpl,
+    { "Idempotency-Key": idempotencyKey },
+  )
   const decoded = decodeBillPaymentResponse(raw)
   const paymentRef = Option.isSome(decoded)
     ? decoded.value.paymentRef ?? decoded.value.check_id ?? decoded.value.id

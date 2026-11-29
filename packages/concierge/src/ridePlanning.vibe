@@ -216,15 +216,17 @@ export const ridePlanningFromMachine = Layer.effect(
                 reason: "Cannot dispatch without an active ride provider",
               })
             }
-            const receipt = try dispatchProvider.dispatchTrip({
-              provider,
-              pickupTimeMin: current.pickupTimeMin,
-              mobilityClass: current.mobilityClass,
-              driverNote: current.driverInstructions,
-            })
-            const next = try rideMachine.send({ type: "dispatchOutbound" }, by)
-            try Ref.set(activeTrip, receipt.tripRef)
-            return { state: next, receipt }
+            uninterruptible {
+              const receipt = try dispatchProvider.dispatchTrip({
+                provider,
+                pickupTimeMin: current.pickupTimeMin,
+                mobilityClass: current.mobilityClass,
+                driverNote: current.driverInstructions,
+              })
+              const next = try rideMachine.send({ type: "dispatchOutbound" }, by)
+              try Ref.set(activeTrip, receipt.tripRef)
+              return { state: next, receipt }
+            }
           },
         )
       },
@@ -252,17 +254,19 @@ export const ridePlanningFromMachine = Layer.effect(
             if (cancelledPrior !== undefined) {
               try Ref.set(activeTrip, undefined)
             }
-            const receipt = try dispatchProvider.dispatchTrip({
-              provider: fallbackProvider,
-              pickupTimeMin: current.pickupTimeMin,
-              mobilityClass: current.mobilityClass,
-              driverNote: current.driverInstructions,
-            })
-            const next = try rideMachine.send({ type: "failoverProvider" }, by)
-            try Ref.set(activeTrip, receipt.tripRef)
-            return cancelledPrior !== undefined
-              ? { state: next, receipt, cancelledPrior }
-              : { state: next, receipt }
+            uninterruptible {
+              const receipt = try dispatchProvider.dispatchTrip({
+                provider: fallbackProvider,
+                pickupTimeMin: current.pickupTimeMin,
+                mobilityClass: current.mobilityClass,
+                driverNote: current.driverInstructions,
+              })
+              const next = try rideMachine.send({ type: "failoverProvider" }, by)
+              try Ref.set(activeTrip, receipt.tripRef)
+              return cancelledPrior !== undefined
+                ? { state: next, receipt, cancelledPrior }
+                : { state: next, receipt }
+            }
           },
         )
       },
@@ -298,15 +302,17 @@ export const ridePlanningFromMachine = Layer.effect(
             }
             const returnPickupMin =
               current.appointmentTimeMin + current.appointmentRunningLateMin + DEFAULT_APPOINTMENT_DURATION_MIN
-            const receipt = try dispatchProvider.dispatchTrip({
-              provider,
-              pickupTimeMin: returnPickupMin,
-              mobilityClass: current.mobilityClass,
-              driverNote: current.driverInstructions,
-            })
-            const next = try rideMachine.send({ type: "triggerReadyToGoHome" }, by)
-            try Ref.set(activeTrip, receipt.tripRef)
-            return { state: next, receipt }
+            uninterruptible {
+              const receipt = try dispatchProvider.dispatchTrip({
+                provider,
+                pickupTimeMin: returnPickupMin,
+                mobilityClass: current.mobilityClass,
+                driverNote: current.driverInstructions,
+              })
+              const next = try rideMachine.send({ type: "triggerReadyToGoHome" }, by)
+              try Ref.set(activeTrip, receipt.tripRef)
+              return { state: next, receipt }
+            }
           },
         )
       },

@@ -18,6 +18,7 @@ import {
 } from "../gen/platform__zoneTwoBoundary.effect.vibe"
 import {
   type ZoneTwoProjectedPayload,
+  type ZoneTwoRefusalReason,
   detectPhiLeak,
   projectForZoneTwo,
 } from "./zoneTwoSchemas.ts"
@@ -66,6 +67,20 @@ function projectedPublicValue(projected: Extract<ZoneTwoProjectedPayload, { read
     when { vendor: "GooglePlacesVendor", let payload }: payload.placeCategoryQuery;
     when { vendor: "ApnsFcmVendor", let payload }: payload.category;
   }
+}
+
+function refusedProjectionForDecision(
+  vendor: ZoneTwoVendor,
+  decision: ScrubDecision,
+): Extract<ZoneTwoProjectedPayload, { readonly ok: false }> {
+  const mapped: { readonly decision: ZoneTwoRefusalReason; readonly detail: string } = match (decision) {
+    when "BlockedPhiDetected": { decision: "BlockedPhiDetected" as const, detail: "PHI detected in Zone-2 request" };
+    when "BlockedEmptyValue": { decision: "BlockedEmptyValue" as const, detail: "Zone-2 projected value is empty" };
+    when "BlockedUnallowlisted": { decision: "BlockedUnallowlisted" as const, detail: "Field kind is not allowlisted for Zone-2 vendor" };
+    when "ScrubIdle": { decision: "BlockedUnallowlisted" as const, detail: "Zone-2 boundary refused dispatch" };
+    when "DispatchedClean": { decision: "BlockedUnallowlisted" as const, detail: "Zone-2 boundary refused dispatch" };
+  }
+  return { ok: false as const, vendor, decision: mapped.decision, detail: mapped.detail }
 }
 
 export service ZoneTwoScrubberService {
@@ -136,7 +151,9 @@ export const zoneTwoScrubberFromMachine = Layer.effect(ZoneTwoScrubberService, e
           const attachedPhi = (req.attachedPhi ?? "") !== "" ? "phi_detected" : ""
           const publicValue = projectedPublicValue(projected).trim()
           const step = try sendBoundaryEvent(req.vendor, req.fieldKind, publicValue, attachedPhi, req.by)
-          return { step, projected }
+          return step.state.lastDecision === "DispatchedClean"
+            ? { step, projected }
+            : { step, projected: refusedProjectionForDecision(req.vendor, step.state.lastDecision) }
         }
         const blockField: FieldKind = projected.decision === "BlockedUnallowlisted"
           ? "UnlistedCustomField"

@@ -8,10 +8,13 @@ import {
   type HttpEndpointConfig,
   RXCUI_VALIDATION_ERROR,
   type RxNormOpenFdaOptions,
+  deterministicIdempotencyKey,
   fetchPlaidRollingAverage,
   fetchRxNormOpenFdaLabel,
+  isSafePathSegmentId,
   isValidRxCui,
   parseHttpTimeoutMs,
+  parseHttpsUrl,
   postBearerJson,
   postBillPayment,
   postGooglePlacesTextSearch,
@@ -103,6 +106,7 @@ export type GroceryCartSubmitRequest = {
   readonly totalCents: number
   readonly deliveryNote: string
   readonly substitution: SubstitutionPolicy
+  readonly idempotencyKey?: string
 }
 
 export type GrocerySubmissionReceipt = {
@@ -115,12 +119,14 @@ export type PortalPaymentRequest = {
   readonly payeeRef: string
   readonly amountCents: number
   readonly fundingTokenRef: string
+  readonly idempotencyKey?: string
 }
 
 export type CheckbookCheckRequest = {
   readonly payeeRef: string
   readonly amountCents: number
   readonly checkMode: CheckDeliveryMode
+  readonly idempotencyKey?: string
 }
 
 export type BillDispatchReceipt = {
@@ -539,6 +545,49 @@ effect function runProviderHttp<A>(
   })
 }
 
+const MAX_TRACKED_RIDE_TRIPS = 512
+
+function hasCompleteHttpsConfig(apiUrl: string | undefined, apiKey: string | undefined): boolean {
+  return parseHttpsUrl(apiUrl) !== undefined && (apiKey?.trim() ?? "") !== ""
+}
+
+effect function requireSafePathSegmentId(
+  provider: string,
+  operation: string,
+  field: string,
+  value: string,
+) {
+  if (!isSafePathSegmentId(value)) {
+    throw new ProviderBoundaryError({
+      provider,
+      operation,
+      reason: `${field} must be a safe opaque path segment identifier`,
+    })
+  }
+  return value
+}
+
+effect function resolveIdempotencyKey(
+  provider: string,
+  operation: string,
+  explicit: string | undefined,
+  scope: string,
+  parts: readonly (string | number)[],
+) {
+  if (explicit === undefined) {
+    return deterministicIdempotencyKey(scope, parts)
+  }
+  const clean = explicit.trim()
+  if (!isSafePathSegmentId(clean)) {
+    throw new ProviderBoundaryError({
+      provider,
+      operation,
+      reason: "idempotencyKey must be a safe non-empty header token",
+    })
+  }
+  return clean
+}
+
 effect function requireHttpsEndpointConfig(
   provider: string,
   operation: string,
@@ -546,12 +595,12 @@ effect function requireHttpsEndpointConfig(
   apiKey: string | undefined,
   missingReason: string,
 ): HttpEndpointConfig!ProviderBoundaryError {
-  const cleanUrl = apiUrl?.trim() ?? ""
+  const parsedUrl = parseHttpsUrl(apiUrl)
   const cleanKey = apiKey?.trim() ?? ""
-  if (!cleanUrl.startsWith("https://") || cleanKey === "") {
+  if (parsedUrl === undefined || cleanKey === "") {
     throw new ProviderBoundaryError({ provider, operation, reason: missingReason })
   }
-  return { apiUrl: cleanUrl, apiKey: cleanKey }
+  return { apiUrl: apiUrl?.trim() ?? parsedUrl.origin, apiKey: cleanKey }
 }
 
 effect function requirePositiveInt(
@@ -626,7 +675,7 @@ function makeOutboundVoiceProviderHttp(env: ConciergeProvidersHttpEnv, timeoutMs
       return { callRef, poolDid, attestation: req.attestation, brandedReason }
     },
     effect playDisclosure(callRef: string, disclosureText: string) {
-      const ref = try requireNonBlankField("TelnyxBaaVoiceProvider", "playDisclosure", "callRef", callRef)
+      const ref = try requireSafePathSegmentId("TelnyxBaaVoiceProvider", "playDisclosure", "callRef", callRef)
       const text = try requireNonBlankField("TelnyxBaaVoiceProvider", "playDisclosure", "disclosureText", disclosureText)
       const { config } = try requireTelnyxBaa("playDisclosure")
       try runProviderHttp("TelnyxBaaVoiceProvider", "playDisclosure", () =>
@@ -641,7 +690,7 @@ function makeOutboundVoiceProviderHttp(env: ConciergeProvidersHttpEnv, timeoutMs
       return { callRef: ref, disclosed: true as const, disclosureText: text }
     },
     effect setHoldMonitor(callRef: string, active: boolean) {
-      const ref = try requireNonBlankField("TelnyxBaaVoiceProvider", "setHoldMonitor", "callRef", callRef)
+      const ref = try requireSafePathSegmentId("TelnyxBaaVoiceProvider", "setHoldMonitor", "callRef", callRef)
       const { config } = try requireTelnyxBaa("setHoldMonitor")
       try runProviderHttp("TelnyxBaaVoiceProvider", "setHoldMonitor", () =>
         postBearerJson(
@@ -655,10 +704,10 @@ function makeOutboundVoiceProviderHttp(env: ConciergeProvidersHttpEnv, timeoutMs
       return { callRef: ref, holdMonitorActive: active }
     },
     effect bridgeConference(callRef: string, participantRef: string) {
-      const ref = try requireNonBlankField("TelnyxBaaVoiceProvider", "bridgeConference", "callRef", callRef)
+      const ref = try requireSafePathSegmentId("TelnyxBaaVoiceProvider", "bridgeConference", "callRef", callRef)
       const participant = try requireNonBlankField("TelnyxBaaVoiceProvider", "bridgeConference", "participantRef", participantRef)
-      const livekitUrl = env.LIVEKIT_BAA_URL?.trim() ?? ""
-      if (!livekitUrl.startsWith("https://")) {
+      const livekitSfu = parseHttpsUrl(env.LIVEKIT_BAA_URL)
+      if (livekitSfu === undefined) {
         throw new ProviderBoundaryError({
           provider: "LiveKitBaaSfu",
           operation: "bridgeConference",
@@ -670,7 +719,7 @@ function makeOutboundVoiceProviderHttp(env: ConciergeProvidersHttpEnv, timeoutMs
         postBearerJson(
           config,
           `/v2/calls/${encodeURIComponent(ref)}/actions/bridge`,
-          { call_control_id: participant, sfu_url: livekitUrl },
+          { call_control_id: participant, sfu_url: livekitSfu.origin },
           timeoutMs,
           fetchImpl,
         ),
@@ -678,7 +727,7 @@ function makeOutboundVoiceProviderHttp(env: ConciergeProvidersHttpEnv, timeoutMs
       return { callRef: ref, participantRef: participant, bridged: true as const }
     },
     effect leaveVoicemail(callRef: string, zeroPhiMessage: string) {
-      const ref = try requireNonBlankField("TelnyxBaaVoiceProvider", "leaveVoicemail", "callRef", callRef)
+      const ref = try requireSafePathSegmentId("TelnyxBaaVoiceProvider", "leaveVoicemail", "callRef", callRef)
       const message = try requireZeroPhiField("TelnyxBaaVoiceProvider", "leaveVoicemail", "zeroPhiMessage", zeroPhiMessage)
       const { config } = try requireTelnyxBaa("leaveVoicemail")
       try runProviderHttp("TelnyxBaaVoiceProvider", "leaveVoicemail", () =>
@@ -693,7 +742,7 @@ function makeOutboundVoiceProviderHttp(env: ConciergeProvidersHttpEnv, timeoutMs
       return { callRef: ref, message }
     },
     effect hangup(callRef: string) {
-      const ref = try requireNonBlankField("TelnyxBaaVoiceProvider", "hangup", "callRef", callRef)
+      const ref = try requireSafePathSegmentId("TelnyxBaaVoiceProvider", "hangup", "callRef", callRef)
       const { config } = try requireTelnyxBaa("hangup")
       try runProviderHttp("TelnyxBaaVoiceProvider", "hangup", () =>
         postBearerJson(config, `/v2/calls/${encodeURIComponent(ref)}/actions/hangup`, {}, timeoutMs, fetchImpl),
@@ -730,36 +779,71 @@ function makeRideDispatchProviderHttp(env: ConciergeProvidersHttpEnv, timeoutMs:
     )
   }
 
-  return Layer.succeed(RideDispatchProvider, {
-    effect dispatchTrip(req: RideDispatchRequest) {
-      try requirePositiveInt("RideDispatchProvider", "dispatchTrip", "pickupTimeMin", req.pickupTimeMin)
-      const driverNote = try requireZeroPhiField("RideDispatchProvider", "dispatchTrip", "driverNote", req.driverNote)
-      const config = try configForRide(req.provider, "dispatchTrip")
-      const tripRef = try runProviderHttp("RideDispatchProvider", "dispatchTrip", () =>
-        postRideTrip(
-          config,
-          { provider: req.provider, pickupTimeMin: req.pickupTimeMin, mobilityClass: req.mobilityClass, driverNote },
-          timeoutMs,
-          fetchImpl,
-        ),
-      )
-      return { tripRef, provider: req.provider, pickupTimeMin: req.pickupTimeMin, mobilityClass: req.mobilityClass }
+  return Layer.effect(
+    RideDispatchProvider,
+    effect {
+      const tripProviders = new Map<string, ActiveRideProvider>()
+
+      function recordTripProvider(tripRef: string, provider: ActiveRideProvider) {
+        tripProviders.delete(tripRef)
+        if (tripProviders.size >= MAX_TRACKED_RIDE_TRIPS) {
+          const oldest = tripProviders.keys().next().value
+          if (oldest !== undefined) tripProviders.delete(oldest)
+        }
+        tripProviders.set(tripRef, provider)
+      }
+
+      return {
+        effect dispatchTrip(req: RideDispatchRequest) {
+          try requirePositiveInt("RideDispatchProvider", "dispatchTrip", "pickupTimeMin", req.pickupTimeMin)
+          const driverNote = try requireZeroPhiField("RideDispatchProvider", "dispatchTrip", "driverNote", req.driverNote)
+          const config = try configForRide(req.provider, "dispatchTrip")
+          const tripRef = try runProviderHttp("RideDispatchProvider", "dispatchTrip", () =>
+            postRideTrip(
+              config,
+              { provider: req.provider, pickupTimeMin: req.pickupTimeMin, mobilityClass: req.mobilityClass, driverNote },
+              timeoutMs,
+              fetchImpl,
+            ),
+          )
+          recordTripProvider(tripRef, req.provider)
+          return { tripRef, provider: req.provider, pickupTimeMin: req.pickupTimeMin, mobilityClass: req.mobilityClass }
+        },
+        effect cancelTrip(tripRef: string) {
+          const ref = try requireSafePathSegmentId("RideDispatchProvider", "cancelTrip", "tripRef", tripRef)
+          const tracked = tripProviders.get(ref)
+          let provider: ActiveRideProvider
+          if (tracked !== undefined) {
+            provider = tracked
+          } else {
+            const hasUber = hasCompleteHttpsConfig(env.UBER_HEALTH_API_URL, env.UBER_HEALTH_API_KEY)
+            const hasLyft = hasCompleteHttpsConfig(env.LYFT_HEALTHCARE_API_URL, env.LYFT_HEALTHCARE_API_KEY)
+            if (hasUber && hasLyft) {
+              throw new ProviderBoundaryError({
+                provider: "RideDispatchProvider",
+                operation: "cancelTrip",
+                reason: "Cannot infer ride provider for untracked tripRef when both UberHealth and LyftHealthcare are configured",
+              })
+            }
+            if (!hasUber && !hasLyft) {
+              throw new ProviderBoundaryError({
+                provider: "RideDispatchProvider",
+                operation: "cancelTrip",
+                reason: "Ride provider HTTPS API URL and API key are required to cancel trips",
+              })
+            }
+            provider = hasUber ? "UberHealth" : "LyftHealthcare"
+          }
+          const config = try configForRide(provider, "cancelTrip")
+          try runProviderHttp("RideDispatchProvider", "cancelTrip", () =>
+            postBearerJson(config, `/v1/trips/${encodeURIComponent(ref)}/cancel`, {}, timeoutMs, fetchImpl),
+          )
+          tripProviders.delete(ref)
+          return { tripRef: ref, cancelled: true as const }
+        },
+      }
     },
-    effect cancelTrip(tripRef: string) {
-      const ref = try requireNonBlankField("RideDispatchProvider", "cancelTrip", "tripRef", tripRef)
-      const config = try requireHttpsEndpointConfig(
-        "RideDispatchProvider",
-        "cancelTrip",
-        env.UBER_HEALTH_API_URL ?? env.LYFT_HEALTHCARE_API_URL,
-        env.UBER_HEALTH_API_KEY ?? env.LYFT_HEALTHCARE_API_KEY,
-        "Ride provider HTTPS API URL and API key are required to cancel trips",
-      )
-      try runProviderHttp("RideDispatchProvider", "cancelTrip", () =>
-        postBearerJson(config, `/v1/trips/${encodeURIComponent(ref)}/cancel`, {}, timeoutMs, fetchImpl),
-      )
-      return { tripRef: ref, cancelled: true as const }
-    },
-  })
+  )
 }
 
 function makeGroceryMerchantProviderHttp(env: ConciergeProvidersHttpEnv, timeoutMs: number, fetchImpl?: typeof fetch) {
@@ -767,6 +851,13 @@ function makeGroceryMerchantProviderHttp(env: ConciergeProvidersHttpEnv, timeout
     effect submitCart(req: GroceryCartSubmitRequest) {
       try requirePositiveInt("GroceryMerchantProvider", "submitCart", "totalCents", req.totalCents)
       const deliveryNote = try requireZeroPhiField("GroceryMerchantProvider", "submitCart", "deliveryNote", req.deliveryNote)
+      const idempotencyKey = try resolveIdempotencyKey(
+        "GroceryMerchantProvider",
+        "submitCart",
+        req.idempotencyKey,
+        "grocery",
+        [req.channel, req.totalCents, deliveryNote, req.substitution],
+      )
       const config = try requireHttpsEndpointConfig(
         "GroceryMerchantProvider",
         "submitCart",
@@ -778,6 +869,7 @@ function makeGroceryMerchantProviderHttp(env: ConciergeProvidersHttpEnv, timeout
         postGroceryOrder(
           config,
           { channel: req.channel, totalCents: req.totalCents, deliveryNote, substitution: req.substitution },
+          idempotencyKey,
           timeoutMs,
           fetchImpl,
         ),
@@ -793,6 +885,13 @@ function makeBillPayProviderHttp(env: ConciergeProvidersHttpEnv, timeoutMs: numb
       const payeeRef = try requireNonBlankField("BillPayProvider", "dispatchPortalPayment", "payeeRef", req.payeeRef)
       const fundingTokenRef = try requireNonBlankField("BillPayProvider", "dispatchPortalPayment", "fundingTokenRef", req.fundingTokenRef)
       try requirePositiveInt("BillPayProvider", "dispatchPortalPayment", "amountCents", req.amountCents)
+      const idempotencyKey = try resolveIdempotencyKey(
+        "BillPayProvider",
+        "dispatchPortalPayment",
+        req.idempotencyKey,
+        "bill-portal",
+        [payeeRef, req.amountCents, fundingTokenRef],
+      )
       const config = try requireHttpsEndpointConfig(
         "BillPayProvider",
         "dispatchPortalPayment",
@@ -805,6 +904,7 @@ function makeBillPayProviderHttp(env: ConciergeProvidersHttpEnv, timeoutMs: numb
           config,
           "/v3/payment/portal",
           { payeeRef, amountCents: req.amountCents, fundingTokenRef },
+          idempotencyKey,
           timeoutMs,
           fetchImpl,
         ),
@@ -814,6 +914,13 @@ function makeBillPayProviderHttp(env: ConciergeProvidersHttpEnv, timeoutMs: numb
     effect dispatchCheckbookCheck(req: CheckbookCheckRequest) {
       const payeeRef = try requireNonBlankField("BillPayProvider", "dispatchCheckbookCheck", "payeeRef", req.payeeRef)
       try requirePositiveInt("BillPayProvider", "dispatchCheckbookCheck", "amountCents", req.amountCents)
+      const idempotencyKey = try resolveIdempotencyKey(
+        "BillPayProvider",
+        "dispatchCheckbookCheck",
+        req.idempotencyKey,
+        "bill-check",
+        [payeeRef, req.amountCents, req.checkMode],
+      )
       const config = try requireHttpsEndpointConfig(
         "BillPayProvider",
         "dispatchCheckbookCheck",
@@ -826,6 +933,7 @@ function makeBillPayProviderHttp(env: ConciergeProvidersHttpEnv, timeoutMs: numb
           config,
           req.checkMode === "PhysicalMailedCheck" ? "/v3/check/physical" : "/v3/check/digital",
           { recipient: payeeRef, amountCents: req.amountCents, deliveryMode: req.checkMode },
+          idempotencyKey,
           timeoutMs,
           fetchImpl,
         ),

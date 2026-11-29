@@ -23,6 +23,7 @@ import {
   isHomeHousehold,
   machine,
 } from "../gen/concierge__homeServices.effect.vibe"
+import { placeVoiceCallAndCommit } from "./auditedMachine.vibe"
 import {
   type OutboundVoiceError,
   OutboundVoicePoolService,
@@ -195,18 +196,20 @@ export const homeServicesFromMachine = Layer.effect(
                 detail: projected.ok ? "Google Places query blocked by Zone-2 PHI scrubber" : projected.detail,
               })
             }
-            const candidates = try places.searchCategory(cleanQuery)
-            const chosen = req.preferredVendorId !== undefined
-              ? candidates.find((c) => c.vendorId === req.preferredVendorId) ?? candidates[0]
-              : candidates[0]
-            if (chosen === undefined) {
-              throw new HomeServiceBoundaryBlocked({
-                reason: "NoPlaceCandidatesFound",
-                detail: "Google Places returned no vetted vendor candidates",
-              })
+            uninterruptible {
+              const candidates = try places.searchCategory(cleanQuery)
+              const chosen = req.preferredVendorId !== undefined
+                ? candidates.find((c) => c.vendorId === req.preferredVendorId) ?? candidates[0]
+                : candidates[0]
+              if (chosen === undefined) {
+                throw new HomeServiceBoundaryBlocked({
+                  reason: "NoPlaceCandidatesFound",
+                  detail: "Google Places returned no vetted vendor candidates",
+                })
+              }
+              const step = try homeMachine.send({ type: "selectGooglePlacesVendor", vendorId: chosen.vendorId }, req.by)
+              return { step, candidates, selected: chosen }
             }
-            const step = try homeMachine.send({ type: "selectGooglePlacesVendor", vendorId: chosen.vendorId }, req.by)
-            return { step, candidates, selected: chosen }
           },
         )
       },
@@ -231,18 +234,21 @@ export const homeServicesFromMachine = Layer.effect(
             if (!canPlaceVendorQuoteCall(current, summary, req.by)) {
               try homeMachine.send({ type: "placeVendorQuoteCall", jobSummary: summary }, req.by)
             }
-            const call = try voicePool.placeOutboundCall({
-              householdId: req.householdId,
-              ...(req.enclaveHouseholdId === undefined ? {} : { enclaveHouseholdId: req.enclaveHouseholdId }),
-              ...(req.kmsHouseholdId === undefined ? {} : { kmsHouseholdId: req.kmsHouseholdId }),
-              ...(req.baaExecuted === undefined ? {} : { baaExecuted: req.baaExecuted }),
-              poolDid: req.poolDid,
-              destinationRef: req.destinationRef,
-              brandedReason: "Home Service Quote Request",
-              phiDetail: "",
-              by: "ConciergeAi",
-            })
-            const step = try homeMachine.send({ type: "placeVendorQuoteCall", jobSummary: summary }, req.by)
+            const { call, committed: step } = try placeVoiceCallAndCommit(
+              voicePool,
+              {
+                householdId: req.householdId,
+                ...(req.enclaveHouseholdId === undefined ? {} : { enclaveHouseholdId: req.enclaveHouseholdId }),
+                ...(req.kmsHouseholdId === undefined ? {} : { kmsHouseholdId: req.kmsHouseholdId }),
+                ...(req.baaExecuted === undefined ? {} : { baaExecuted: req.baaExecuted }),
+                poolDid: req.poolDid,
+                destinationRef: req.destinationRef,
+                brandedReason: "Home Service Quote Request",
+                phiDetail: "",
+                by: "ConciergeAi",
+              },
+              () => homeMachine.send({ type: "placeVendorQuoteCall", jobSummary: summary }, req.by),
+            )
             return { step, call }
           },
         )

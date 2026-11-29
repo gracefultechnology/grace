@@ -4,7 +4,7 @@ import {
   type ZoneTwoRejected,
   ZoneTwoScrubberService,
 } from "@repo/platform"
-import { type AuditActor, type AuditLogRejected, AuditLogService } from "@repo/shared"
+import { type AuditActor, type AuditCategory, type AuditLogRejected, AuditLogService, type AuditResultKind } from "@repo/shared"
 import {
   type BillCarePlan,
   type BillGuardActor,
@@ -28,6 +28,8 @@ import {
   machine,
   requiresCoSign,
 } from "../gen/concierge__billPayGuardrails.effect.vibe"
+import { requireAuditHouseholdId, sendAuditedStep } from "./auditedMachine.vibe"
+import { deterministicIdempotencyKey } from "./providerHttp.ts"
 import {
   type BillDispatchReceipt,
   BillPayProvider,
@@ -147,6 +149,23 @@ export const billPayGuardrailFromMachine = Layer.effect(
       return try provider.fetchRollingAverageCents(cleanId)
     }
 
+    effect function sendBillAudited(
+      householdId: string,
+      event: BillEvent,
+      by: BillGuardActor,
+      category: AuditCategory,
+      actionCode: string,
+      resultKind: AuditResultKind = "AllowAudit",
+    ) {
+      const cleanHousehold = try requireAuditHouseholdId(audit, householdId, category, billAuditActor(by))
+      return try sendAuditedStep(
+        gate,
+        audit,
+        () => sendBillSafe(event, by),
+        () => ({ householdId: cleanHousehold, category, resultKind, actionCode, by: billAuditActor(by) }),
+      )
+    }
+
     return {
       effect state() {
         return try billMachine.get()
@@ -154,27 +173,18 @@ export const billPayGuardrailFromMachine = Layer.effect(
       effect fetchPlaidRollingAverage(householdOpaqueId: string) {
         return try gate.withPermits(1)(loadPlaidAverage(householdOpaqueId))
       },
-      effect configureBillPolicy(req: ConfigureBillPolicyRequest) {
-        return try gate.withPermits(1)(
-          effect {
-            const step = try sendBillSafe(
-              { type: "configureBillPolicy", autoLimitCents: req.autoLimitCents, carePlan: req.carePlan },
-              req.by,
-            )
-            try audit.append({
-              householdId: req.householdId,
-              category: "Auth",
-              resultKind: "AllowAudit",
-              actionCode: "bill_pay_policy_configured",
-              by: billAuditActor(req.by),
-            })
-            return step
-          },
-        )
-      },
+      configureBillPolicy: (req) =>
+        sendBillAudited(
+          req.householdId,
+          { type: "configureBillPolicy", autoLimitCents: req.autoLimitCents, carePlan: req.carePlan },
+          req.by,
+          "Auth",
+          "bill_pay_policy_configured",
+        ),
       effect evaluateBill(req: EvaluateBillRequest) {
         return try gate.withPermits(1)(
           effect {
+            const cleanHousehold = try requireAuditHouseholdId(audit, req.householdId, "Phi", billAuditActor(req.by))
             const payeeRef = req.payeeRef.trim()
             const fundingTokenRef = req.fundingTokenRef.trim()
             const baseEvent = {
@@ -198,17 +208,19 @@ export const billPayGuardrailFromMachine = Layer.effect(
               return try sendBillSafe({ ...baseEvent, rollingAvgCents: -1 }, req.by)
             }
             const rollingAvgCents = needsPlaid
-              ? try loadPlaidAverage(req.householdId)
+              ? try loadPlaidAverage(cleanHousehold)
               : req.rollingAvgCents
-            const step = try sendBillSafe({ ...baseEvent, rollingAvgCents }, req.by)
-            try audit.append({
-              householdId: req.householdId,
-              category: "Phi",
-              resultKind: step.state.spikeAnomaly ? "DenyAudit" : "AllowAudit",
-              actionCode: step.state.spikeAnomaly ? "bill_pay_spike_anomaly_flagged" : "bill_pay_evaluated",
-              by: billAuditActor(req.by),
-            })
-            return step
+            uninterruptible {
+              const step = try sendBillSafe({ ...baseEvent, rollingAvgCents }, req.by)
+              try audit.append({
+                householdId: cleanHousehold,
+                category: "Phi",
+                resultKind: step.state.spikeAnomaly ? "DenyAudit" : "AllowAudit",
+                actionCode: step.state.spikeAnomaly ? "bill_pay_spike_anomaly_flagged" : "bill_pay_evaluated",
+                by: billAuditActor(req.by),
+              })
+              return step
+            }
           },
         )
       },
@@ -217,39 +229,14 @@ export const billPayGuardrailFromMachine = Layer.effect(
           sendBillSafe({ type: "stageClientCard", rawPan: rawPan.trim() !== "" ? "[REDACTED_CARD_STAGED]" : "" }, by),
         )
       },
-      effect seniorApproveBill(householdId: string, by: BillGuardActor) {
-        return try gate.withPermits(1)(
-          effect {
-            const step = try sendBillSafe({ type: "seniorApproveBill" }, by)
-            try audit.append({
-              householdId,
-              category: "Auth",
-              resultKind: "AllowAudit",
-              actionCode: "bill_pay_senior_approved",
-              by: billAuditActor(by),
-            })
-            return step
-          },
-        )
-      },
-      effect caregiverCoSignBill(householdId: string, by: BillGuardActor) {
-        return try gate.withPermits(1)(
-          effect {
-            const step = try sendBillSafe({ type: "caregiverCoSignBill" }, by)
-            try audit.append({
-              householdId,
-              category: "Auth",
-              resultKind: "AllowAudit",
-              actionCode: "bill_pay_caregiver_cosigned",
-              by: billAuditActor(by),
-            })
-            return step
-          },
-        )
-      },
+      seniorApproveBill: (householdId, by) =>
+        sendBillAudited(householdId, { type: "seniorApproveBill" }, by, "Auth", "bill_pay_senior_approved"),
+      caregiverCoSignBill: (householdId, by) =>
+        sendBillAudited(householdId, { type: "caregiverCoSignBill" }, by, "Auth", "bill_pay_caregiver_cosigned"),
       effect dispatchPayment(householdId: string, by: BillGuardActor) {
         return try gate.withPermits(1)(
           effect {
+            const cleanHousehold = try requireAuditHouseholdId(audit, householdId, "Phi", billAuditActor(by))
             const current = try billMachine.get()
             if (!canDispatchPayment(current, by)) {
               try sendBillSafe({ type: "dispatchPayment" }, by)
@@ -263,57 +250,56 @@ export const billPayGuardrailFromMachine = Layer.effect(
                 reason: "Missing payment dispatch effect",
               })
             }
-            const receipt = try match (eff) {
-              when { tag: "DispatchPortalPay", let payeeRef, let amountCents, let fundingTokenRef }:
-                provider.dispatchPortalPayment({ payeeRef, amountCents, fundingTokenRef });
-              when { tag: "DispatchCheckbookCheck", let payeeRef, let amountCents, let checkMode }:
-                provider.dispatchCheckbookCheck({ payeeRef, amountCents, checkMode });
+            uninterruptible {
+              const receipt = try match (eff) {
+                when { tag: "DispatchPortalPay", let payeeRef, let amountCents, let fundingTokenRef }:
+                  provider.dispatchPortalPayment({
+                    payeeRef,
+                    amountCents,
+                    fundingTokenRef,
+                    idempotencyKey: deterministicIdempotencyKey("bill-portal", [
+                      cleanHousehold,
+                      payeeRef,
+                      amountCents,
+                      fundingTokenRef,
+                    ]),
+                  });
+                when { tag: "DispatchCheckbookCheck", let payeeRef, let amountCents, let checkMode }:
+                  provider.dispatchCheckbookCheck({
+                    payeeRef,
+                    amountCents,
+                    checkMode,
+                    idempotencyKey: deterministicIdempotencyKey("bill-check", [
+                      cleanHousehold,
+                      payeeRef,
+                      amountCents,
+                      checkMode,
+                    ]),
+                  });
+              }
+              const step = try sendBillSafe({ type: "dispatchPayment" }, by)
+              try audit.append({
+                householdId: cleanHousehold,
+                category: "Phi",
+                resultKind: "AllowAudit",
+                actionCode: receipt.rail === "OnlinePortal" ? "bill_pay_portal_dispatched" : "bill_pay_checkbook_dispatched",
+                by: billAuditActor(by),
+              })
+              return { step, receipt }
             }
-            const step = try sendBillSafe({ type: "dispatchPayment" }, by)
-            try audit.append({
-              householdId,
-              category: "Phi",
-              resultKind: "AllowAudit",
-              actionCode: receipt.rail === "OnlinePortal" ? "bill_pay_portal_dispatched" : "bill_pay_checkbook_dispatched",
-              by: billAuditActor(by),
-            })
-            return { step, receipt }
           },
         )
       },
-      effect confirmBillPayment(householdId: string, confirmationRef: string, by: BillGuardActor) {
-        return try gate.withPermits(1)(
-          effect {
-            const step = try sendBillSafe(
-              { type: "confirmBillPayment", confirmationRef: confirmationRef.trim() },
-              by,
-            )
-            try audit.append({
-              householdId,
-              category: "Phi",
-              resultKind: "AllowAudit",
-              actionCode: "bill_pay_observed_confirmed",
-              by: billAuditActor(by),
-            })
-            return step
-          },
-        )
-      },
-      effect haltBillPayment(householdId: string, by: BillGuardActor) {
-        return try gate.withPermits(1)(
-          effect {
-            const step = try sendBillSafe({ type: "haltBillPayment" }, by)
-            try audit.append({
-              householdId,
-              category: "Phi",
-              resultKind: "DenyAudit",
-              actionCode: "bill_pay_halted",
-              by: billAuditActor(by),
-            })
-            return step
-          },
-        )
-      },
+      confirmBillPayment: (householdId, confirmationRef, by) =>
+        sendBillAudited(
+          householdId,
+          { type: "confirmBillPayment", confirmationRef: confirmationRef.trim() },
+          by,
+          "Phi",
+          "bill_pay_observed_confirmed",
+        ),
+      haltBillPayment: (householdId, by) =>
+        sendBillAudited(householdId, { type: "haltBillPayment" }, by, "Phi", "bill_pay_halted", "DenyAudit"),
     }
   },
 )

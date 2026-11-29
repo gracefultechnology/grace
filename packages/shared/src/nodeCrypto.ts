@@ -82,7 +82,9 @@ export const nodeCryptoBackend: ct.CryptoBackend = {
             reject(err)
             return
           }
-          resolve(copyView(derived))
+          const out = copyView(derived)
+          zeroize(derived)
+          resolve(out)
         },
       )
     })

@@ -29,7 +29,7 @@ import {
   machine,
   requestPharmacyRefill as previewPharmacyRefill,
 } from "../gen/concierge__medicationsAndRefills.effect.vibe"
-import { sendAuditedStep } from "./auditedMachine.vibe"
+import { placeVoiceCallAndCommit, requireAuditHouseholdId, sendAuditedStep } from "./auditedMachine.vibe"
 import { type OutboundVoiceError, OutboundVoicePoolService } from "./outboundVoice.vibe"
 import {
   type DrugLabelInfo,
@@ -167,11 +167,12 @@ export const medicationsFromMachine = Layer.effect(
       actionCode: string,
       resultKind: AuditResultKind = "AllowAudit",
     ) {
+      const cleanHousehold = try requireAuditHouseholdId(audit, householdId, "Phi", medAuditActor(by))
       return try sendAuditedStep(
         gate,
         audit,
         () => medMachine.send(event, by),
-        () => ({ householdId, category: "Phi" as const, resultKind, actionCode, by: medAuditActor(by) }),
+        () => ({ householdId: cleanHousehold, category: "Phi" as const, resultKind, actionCode, by: medAuditActor(by) }),
       )
     }
 
@@ -197,6 +198,7 @@ export const medicationsFromMachine = Layer.effect(
       effect sendDoseReminder(householdId: string, by: MedActor) {
         return try gate.withPermits(1)(
           effect {
+            const cleanHousehold = try requireAuditHouseholdId(audit, householdId, "Phi", medAuditActor(by))
             const current = try medMachine.get()
             if (!canSendDoseReminder(current, by)) {
               return try medMachine.send({ type: "sendDoseReminder" }, by)
@@ -206,9 +208,11 @@ export const medicationsFromMachine = Layer.effect(
               proposedKind: "MedicationAdherenceReminder",
               by: "GraceRuntime",
             })
-            const step = try medMachine.send({ type: "sendDoseReminder" }, by)
-            try audit.append({ householdId, category: "Phi", resultKind: "AllowAudit", actionCode: "med_dose_reminder_sent", by: medAuditActor(by) })
-            return step
+            uninterruptible {
+              const step = try medMachine.send({ type: "sendDoseReminder" }, by)
+              try audit.append({ householdId: cleanHousehold, category: "Phi", resultKind: "AllowAudit", actionCode: "med_dose_reminder_sent", by: medAuditActor(by) })
+              return step
+            }
           },
         )
       },
@@ -219,6 +223,7 @@ export const medicationsFromMachine = Layer.effect(
       effect evaluateMedicationGuidance(req: EvaluateMedicationGuidanceRequest) {
         return try gate.withPermits(1)(
           effect {
+            const cleanHousehold = try requireAuditHouseholdId(audit, req.householdId, "Phi", medAuditActor(req.by))
             const proposedKind = proposedKindForClinicalAction(req.action)
             const evalReq = req.responseText !== undefined
               ? { queryText: req.queryText, proposedKind, responseText: req.responseText, by: "GraceRuntime" as const }
@@ -226,7 +231,7 @@ export const medicationsFromMachine = Layer.effect(
             const evaluated = try nonSamd.evaluateAndEmit(evalReq)
             if (!allowedNonSamdAction(req.action) || evaluated.outcome !== "emitted") {
               try audit.append({
-                householdId: req.householdId,
+                householdId: cleanHousehold,
                 category: "Phi",
                 resultKind: "DenyAudit",
                 actionCode: "med_non_samd_clinical_advice_blocked",
@@ -246,6 +251,7 @@ export const medicationsFromMachine = Layer.effect(
       effect lookupDrugInfo(req: LookupDrugRequest) {
         return try gate.withPermits(1)(
           effect {
+            const cleanHousehold = try requireAuditHouseholdId(audit, req.householdId, "Phi", medAuditActor(req.by))
             const queryRxCui = req.queryRxCui.trim()
             const validRxCui = isValidRxCui(queryRxCui)
             const current = try medMachine.get()
@@ -259,15 +265,17 @@ export const medicationsFromMachine = Layer.effect(
                 reason: RXCUI_VALIDATION_ERROR,
               })
             }
-            const label = try drugLookup.lookupByRxcui(queryRxCui)
-            try nonSamd.evaluateAndEmit({
-              queryText: "Read verbatim pharmacy drug label information",
-              proposedKind: "VerbatimPharmacyLabel",
-              by: "GraceRuntime",
-            })
-            const step = try medMachine.send({ type: "lookupDrugInfo", queryRxCui }, req.by)
-            try audit.append({ householdId: req.householdId, category: "Phi", resultKind: "AllowAudit", actionCode: "med_rxnorm_openfda_label_lookup", by: medAuditActor(req.by) })
-            return { step, label }
+            uninterruptible {
+              const label = try drugLookup.lookupByRxcui(queryRxCui)
+              try nonSamd.evaluateAndEmit({
+                queryText: "Read verbatim pharmacy drug label information",
+                proposedKind: "VerbatimPharmacyLabel",
+                by: "GraceRuntime",
+              })
+              const step = try medMachine.send({ type: "lookupDrugInfo", queryRxCui }, req.by)
+              try audit.append({ householdId: cleanHousehold, category: "Phi", resultKind: "AllowAudit", actionCode: "med_rxnorm_openfda_label_lookup", by: medAuditActor(req.by) })
+              return { step, label }
+            }
           },
         )
       },
@@ -276,9 +284,22 @@ export const medicationsFromMachine = Layer.effect(
       effect requestPharmacyRefill(householdId: string, by: MedActor, ivrCall?: PharmacyRefillIvrCall) {
         return try gate.withPermits(1)(
           effect {
+            const cleanHousehold = try requireAuditHouseholdId(audit, householdId, "Phi", medAuditActor(by))
             const current = try medMachine.get()
             if (!canRequestPharmacyRefill(current, by)) {
               return try medMachine.send({ type: "requestPharmacyRefill" }, by)
+            }
+            effect function commitRefillStep() {
+              const step = try medMachine.send({ type: "requestPharmacyRefill" }, by)
+              const escalated = step.state.refillStatus === "RefillHumanEscalated"
+              try audit.append({
+                householdId: cleanHousehold,
+                category: "Phi",
+                resultKind: escalated ? "DenyAudit" : "AllowAudit",
+                actionCode: escalated ? "med_refill_human_escalated" : "med_pharmacy_ivr_refill_requested",
+                by: medAuditActor(by),
+              })
+              return step
             }
             const preview = previewPharmacyRefill(current, by)
             if (ivrCall !== undefined && preview.refillStatus !== "RefillHumanEscalated") {
@@ -289,47 +310,48 @@ export const medicationsFromMachine = Layer.effect(
                   reason: "OutboundVoicePoolService is required to coordinate pharmacy IVR refill calls",
                 })
               }
-              try voicePoolOption.value.placeOutboundCall({
-                householdId,
-                ...(ivrCall.enclaveHouseholdId === undefined ? {} : { enclaveHouseholdId: ivrCall.enclaveHouseholdId }),
-                ...(ivrCall.kmsHouseholdId === undefined ? {} : { kmsHouseholdId: ivrCall.kmsHouseholdId }),
-                ...(ivrCall.baaExecuted === undefined ? {} : { baaExecuted: ivrCall.baaExecuted }),
-                poolDid: ivrCall.poolDid,
-                destinationRef: ivrCall.pharmacyRef,
-                brandedReason: "Pharmacy Refill Request",
-                phiDetail: current.rxCui,
-                by: "ConciergeAi",
-              })
+              const { committed } = try placeVoiceCallAndCommit(
+                voicePoolOption.value,
+                {
+                  householdId: cleanHousehold,
+                  ...(ivrCall.enclaveHouseholdId === undefined ? {} : { enclaveHouseholdId: ivrCall.enclaveHouseholdId }),
+                  ...(ivrCall.kmsHouseholdId === undefined ? {} : { kmsHouseholdId: ivrCall.kmsHouseholdId }),
+                  ...(ivrCall.baaExecuted === undefined ? {} : { baaExecuted: ivrCall.baaExecuted }),
+                  poolDid: ivrCall.poolDid,
+                  destinationRef: ivrCall.pharmacyRef,
+                  brandedReason: "Pharmacy Refill Request",
+                  phiDetail: current.rxCui,
+                  by: "ConciergeAi",
+                },
+                commitRefillStep,
+              )
+              return committed
             }
-            const step = try medMachine.send({ type: "requestPharmacyRefill" }, by)
-            const escalated = step.state.refillStatus === "RefillHumanEscalated"
-            try audit.append({
-              householdId,
-              category: "Phi",
-              resultKind: escalated ? "DenyAudit" : "AllowAudit",
-              actionCode: escalated ? "med_refill_human_escalated" : "med_pharmacy_ivr_refill_requested",
-              by: medAuditActor(by),
-            })
-            return step
+            uninterruptible {
+              return try commitRefillStep()
+            }
           },
         )
       },
       effect reportPharmacyResponse(req: ReportPharmacyResponseRequest) {
         return try gate.withPermits(1)(
           effect {
-            const step = try medMachine.send(
-              { type: "reportPharmacyResponse", observedCopay: req.observedCopay, confirmationRef: req.confirmationRef.trim() },
-              req.by,
-            )
-            const spiked = step.state.escalationReason === "CopaySpike"
-            try audit.append({
-              householdId: req.householdId,
-              category: "Phi",
-              resultKind: spiked ? "DenyAudit" : "AllowAudit",
-              actionCode: spiked ? "med_refill_copay_spike_escalated" : "med_refill_ready_for_pickup",
-              by: medAuditActor(req.by),
-            })
-            return step
+            const cleanHousehold = try requireAuditHouseholdId(audit, req.householdId, "Phi", medAuditActor(req.by))
+            uninterruptible {
+              const step = try medMachine.send(
+                { type: "reportPharmacyResponse", observedCopay: req.observedCopay, confirmationRef: req.confirmationRef.trim() },
+                req.by,
+              )
+              const spiked = step.state.escalationReason === "CopaySpike"
+              try audit.append({
+                householdId: cleanHousehold,
+                category: "Phi",
+                resultKind: spiked ? "DenyAudit" : "AllowAudit",
+                actionCode: spiked ? "med_refill_copay_spike_escalated" : "med_refill_ready_for_pickup",
+                by: medAuditActor(req.by),
+              })
+              return step
+            }
           },
         )
       },

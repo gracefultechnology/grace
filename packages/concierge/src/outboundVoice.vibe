@@ -31,6 +31,7 @@ import {
   machine,
   placeOutboundCall as previewPlaceOutboundCall,
 } from "../gen/concierge__outboundVoice.effect.vibe"
+import { requireAuditHouseholdId } from "./auditedMachine.vibe"
 import {
   type ConferenceBridgeReceipt,
   type DisclosureReceipt,
@@ -153,6 +154,16 @@ function consentAuditCode(choice: ConsentState): string {
   }
 }
 
+function redactVoiceRejected(err: OutboundVoiceRejected): OutboundVoiceRejected {
+  const safeState: OutboundCall = err.state.privatePhiContext === ""
+    ? err.state
+    : { ...err.state, privatePhiContext: "[REDACTED_PHI]" }
+  const safeEvent: VoiceEvent = err.event.type === "placeOutboundCall" && err.event.phiDetail !== ""
+    ? { ...err.event, phiDetail: "[REDACTED_PHI]" }
+    : err.event
+  return new OutboundVoiceRejected({ event: safeEvent, state: safeState, by: err.by })
+}
+
 export type OutboundVoiceError =
   | OutboundVoiceRejected
   | OutboundVoicePolicyError
@@ -190,13 +201,7 @@ export const outboundVoicePoolFromMachine = Layer.effect(
 
     effect function sendVoiceSafe(event: VoiceEvent, by: VoiceActor) {
       return callMachine.send(event, by) catch effect (err) => {
-        const safeState: OutboundCall = err.state.privatePhiContext === ""
-          ? err.state
-          : { ...err.state, privatePhiContext: "[REDACTED_PHI]" }
-        const safeEvent: VoiceEvent = err.event.type === "placeOutboundCall" && err.event.phiDetail !== ""
-          ? { ...err.event, phiDetail: "[REDACTED_PHI]" }
-          : err.event
-        throw new OutboundVoiceRejected({ event: safeEvent, state: safeState, by: err.by })
+        throw redactVoiceRejected(err)
       }
     }
 
@@ -209,25 +214,92 @@ export const outboundVoicePoolFromMachine = Layer.effect(
       return try audit.append({ householdId, category: "VoiceCall", resultKind, actionCode, by: voiceAuditActor(by) })
     }
 
+    effect function requireVoiceHousehold(householdId: string, by: VoiceActor) {
+      return try requireAuditHouseholdId(audit, householdId, "VoiceCall", voiceAuditActor(by))
+    }
+
+    effect function hangupBestEffort(callRef: string, context: string) {
+      provider.hangup(callRef) catch effect (hangupErr) => {
+        try logWarning(`Outbound voice cleanup hangup failed after ${context}`, { callRef, reason: hangupErr.reason })
+      }
+    }
+
+    effect function sendVoiceAudited(
+      householdId: string,
+      event: VoiceEvent,
+      by: VoiceActor,
+      actionCode: string,
+      resultKind: AuditResultKind = "AllowAudit",
+    ) {
+      return try gate.withPermits(1)(
+        effect {
+          const cleanHousehold = try requireVoiceHousehold(householdId, by)
+          uninterruptible {
+            const next = try sendVoiceSafe(event, by)
+            try logVoice(cleanHousehold, actionCode, by, resultKind)
+            return next
+          }
+        },
+      )
+    }
+
+    effect function commitWithCallRef<R>(
+      cleanHousehold: string,
+      event: VoiceEvent,
+      by: VoiceActor,
+      actionCode: string,
+      runProvider: (callRef: string) => R!ProviderBoundaryError,
+      clearRef = false,
+    ) {
+      const ref = try Ref.get(callRefState)
+      uninterruptible {
+        const receipt = ref !== undefined ? try runProvider(ref) : undefined
+        const next = try sendVoiceSafe(event, by)
+        if (clearRef && ref !== undefined) {
+          try Ref.set(callRefState, undefined)
+        }
+        try logVoice(cleanHousehold, actionCode, by)
+        return receipt !== undefined ? { state: next, receipt } : { state: next }
+      }
+    }
+
+    effect function gatedCallRefStep<R>(
+      householdId: string,
+      event: VoiceEvent,
+      by: VoiceActor,
+      guard: (current: OutboundCall, actor: VoiceActor) => boolean,
+      actionCode: string,
+      runProvider: (callRef: string) => R!ProviderBoundaryError,
+      clearRef = false,
+    ) {
+      return try gate.withPermits(1)(
+        effect {
+          const cleanHousehold = try requireVoiceHousehold(householdId, by)
+          if (!guard(try callMachine.get(), by)) {
+            try sendVoiceSafe(event, by)
+          }
+          return try commitWithCallRef(cleanHousehold, event, by, actionCode, runProvider, clearRef)
+        },
+      )
+    }
+
     return {
       state: () => callMachine.get(),
       activeCallRef: () => Ref.get(callRefState),
       effect placeOutboundCall(req: PlaceOutboundCallRequest) {
         return try gate.withPermits(1)(
           effect {
+            const cleanHousehold = try requireVoiceHousehold(req.householdId, req.by)
             const brandedReason = req.brandedReason.trim()
             if (detectPhiLeak(brandedReason)) {
-              try logVoice(req.householdId, "outbound_voice_branded_reason_phi_blocked", req.by, "DenyAudit")
+              try logVoice(cleanHousehold, "outbound_voice_branded_reason_phi_blocked", req.by, "DenyAudit")
               throw new OutboundVoicePolicyError({ violation: "PhiDetectedInBrandedReason", detail: "Branded Calling reason must contain zero PHI" })
             }
             const source = req.source ?? "SharedAttestedPoolDid"
             const attestation = req.attestation ?? "StirShakenA"
             const current = try callMachine.get()
             if (!canPlaceOutboundCall(current, source, attestation, brandedReason, req.by)) {
-              try sendVoiceSafe(
-                { type: "placeOutboundCall", source, attestation, brandedReason, phiDetail: "" },
-                req.by,
-              )
+              try sendVoiceSafe({ type: "placeOutboundCall", source, attestation, brandedReason, phiDetail: "" }, req.by)
             }
             try phiEnclave.admitPhiRoute({
               rlsHousehold: req.enclaveHouseholdId ?? 0,
@@ -238,125 +310,73 @@ export const outboundVoicePoolFromMachine = Layer.effect(
             })
             const phiMarker = req.phiDetail.trim() !== "" ? "[REDACTED_PHI]" : ""
             const preview = previewPlaceOutboundCall(current, source, attestation, brandedReason, phiMarker, req.by)
-            const receipt = try provider.dialFromSharedPool({
-              poolDid: req.poolDid,
-              attestation: "StirShakenA",
-              destinationRef: req.destinationRef,
-              brandedReason: preview.brandedReason,
-            })
-            const next = sendVoiceSafe(
-              { type: "placeOutboundCall", source, attestation, brandedReason, phiDetail: phiMarker },
-              req.by,
-            ) catch effect (err) => {
-              provider.hangup(receipt.callRef) catch effect (hangupErr) => {
-                try logWarning("Outbound voice cleanup hangup failed after machine rejection", {
-                  callRef: receipt.callRef,
-                  reason: hangupErr.reason,
+            return try Effect.uninterruptibleMask((restore) =>
+              effect {
+                const receipt = try provider.dialFromSharedPool({
+                  poolDid: req.poolDid,
+                  attestation: "StirShakenA",
+                  destinationRef: req.destinationRef,
+                  brandedReason: preview.brandedReason,
                 })
-              }
-              throw err
-            }
-            try Ref.set(callRefState, receipt.callRef)
-            try logVoice(req.householdId, "outbound_voice_pool_call_dialed", req.by, "AllowAudit")
-            return { state: next, receipt }
+                return try onInterrupt(
+                  effect {
+                    try restore(Effect.void)
+                    const next = sendVoiceSafe(
+                      { type: "placeOutboundCall", source, attestation, brandedReason, phiDetail: phiMarker },
+                      req.by,
+                    ) catch effect (err) => {
+                      try hangupBestEffort(receipt.callRef, "machine rejection")
+                      throw err
+                    }
+                    try Ref.set(callRefState, receipt.callRef)
+                    try logVoice(cleanHousehold, "outbound_voice_pool_call_dialed", req.by, "AllowAudit")
+                    return { state: next, receipt }
+                  },
+                  () => hangupBestEffort(receipt.callRef, "fiber interruption"),
+                )
+              },
+            )
           },
         )
       },
-      effect handlePoolInboundCall(householdId: string, inboundKind: InboundKind, by: VoiceActor) {
-        return try gate.withPermits(1)(
-          effect {
-            const next = try sendVoiceSafe({ type: "handlePoolInboundCall", inboundKind }, by)
-            const isCold = inboundKind === "ColdUnmatchedInbound"
-            try logVoice(householdId, isCold ? "outbound_voice_cold_inbound_rejected" : "outbound_voice_redial_72h_routed", by, isCold ? "DenyAudit" : "AllowAudit")
-            return next
-          },
-        )
-      },
+      handlePoolInboundCall: (householdId, inboundKind, by) =>
+        sendVoiceAudited(
+          householdId,
+          { type: "handlePoolInboundCall", inboundKind },
+          by,
+          inboundKind === "ColdUnmatchedInbound" ? "outbound_voice_cold_inbound_rejected" : "outbound_voice_redial_72h_routed",
+          inboundKind === "ColdUnmatchedInbound" ? "DenyAudit" : "AllowAudit",
+        ),
       effect deliverOpeningDisclosure(req: DeliverDisclosureRequest) {
         return try gate.withPermits(1)(
           effect {
-            const current = try callMachine.get()
-            if (!canDeliverOpeningDisclosure(current, req.by)) {
+            const cleanHousehold = try requireVoiceHousehold(req.householdId, req.by)
+            if (!canDeliverOpeningDisclosure(try callMachine.get(), req.by)) {
               try sendVoiceSafe({ type: "deliverOpeningDisclosure" }, req.by)
             }
             const disclosureText = (req.disclosureText ?? DEFAULT_OPENING_DISCLOSURE).trim()
             if (disclosureText === "") {
-              throw new ProviderBoundaryError({
-                provider: "OutboundVoiceProvider",
-                operation: "playDisclosure",
-                reason: "disclosureText must be non-empty",
-              })
+              throw new ProviderBoundaryError({ provider: "OutboundVoiceProvider", operation: "playDisclosure", reason: "disclosureText must be non-empty" })
             }
-            const ref = try Ref.get(callRefState)
-            const receipt = ref !== undefined ? try provider.playDisclosure(ref, disclosureText) : undefined
-            const next = try sendVoiceSafe({ type: "deliverOpeningDisclosure" }, req.by)
-            try logVoice(req.householdId, "outbound_voice_fcc_disclosure_delivered", req.by)
-            return receipt !== undefined ? { state: next, receipt } : { state: next }
+            return try commitWithCallRef(cleanHousehold, { type: "deliverOpeningDisclosure" }, req.by, "outbound_voice_fcc_disclosure_delivered", (ref) => provider.playDisclosure(ref, disclosureText))
           },
         )
       },
-      effect recordCalleeConsent(householdId: string, choice: ConsentState, by: VoiceActor) {
-        return try gate.withPermits(1)(
-          effect {
-            const next = try sendVoiceSafe({ type: "recordCalleeConsent", choice }, by)
-            try logVoice(householdId, consentAuditCode(choice), by, choice === "ConsentGranted" ? "AllowAudit" : "DenyAudit")
-            return next
-          },
-        )
-      },
-      effect enterHoldMonitor(householdId: string, by: VoiceActor) {
-        return try gate.withPermits(1)(
-          effect {
-            const current = try callMachine.get()
-            if (!canEnterHoldMonitor(current, by)) {
-              try sendVoiceSafe({ type: "enterHoldMonitor" }, by)
-            }
-            const ref = try Ref.get(callRefState)
-            const receipt = ref !== undefined ? try provider.setHoldMonitor(ref, true) : undefined
-            const next = try sendVoiceSafe({ type: "enterHoldMonitor" }, by)
-            try logVoice(householdId, "outbound_voice_hold_monitor_entered", by)
-            return receipt !== undefined ? { state: next, receipt } : { state: next }
-          },
-        )
-      },
-      effect advanceHoldTick(householdId: string, minutes: number, by: VoiceActor) {
-        return try gate.withPermits(1)(
-          effect {
-            const next = try sendVoiceSafe({ type: "advanceHoldTick", minutes }, by)
-            try logVoice(householdId, "outbound_voice_hold_monitor_tick", by)
-            return next
-          },
-        )
-      },
-      effect resumeFromHold(householdId: string, by: VoiceActor) {
-        return try gate.withPermits(1)(
-          effect {
-            const current = try callMachine.get()
-            if (!canResumeFromHold(current, by)) {
-              try sendVoiceSafe({ type: "resumeFromHold" }, by)
-            }
-            const ref = try Ref.get(callRefState)
-            const receipt = ref !== undefined ? try provider.setHoldMonitor(ref, false) : undefined
-            const next = try sendVoiceSafe({ type: "resumeFromHold" }, by)
-            try logVoice(householdId, "outbound_voice_resumed_from_hold", by)
-            return receipt !== undefined ? { state: next, receipt } : { state: next }
-          },
-        )
-      },
-      effect escalateCallToHuman(householdId: string, by: VoiceActor) {
-        return try gate.withPermits(1)(
-          effect {
-            const next = try sendVoiceSafe({ type: "escalateCallToHuman" }, by)
-            try logVoice(householdId, "outbound_voice_escalated_human", by)
-            return next
-          },
-        )
-      },
+      recordCalleeConsent: (householdId, choice, by) =>
+        sendVoiceAudited(householdId, { type: "recordCalleeConsent", choice }, by, consentAuditCode(choice), choice === "ConsentGranted" ? "AllowAudit" : "DenyAudit"),
+      enterHoldMonitor: (householdId, by) =>
+        gatedCallRefStep(householdId, { type: "enterHoldMonitor" }, by, canEnterHoldMonitor, "outbound_voice_hold_monitor_entered", (ref) => provider.setHoldMonitor(ref, true)),
+      advanceHoldTick: (householdId, minutes, by) =>
+        sendVoiceAudited(householdId, { type: "advanceHoldTick", minutes }, by, "outbound_voice_hold_monitor_tick"),
+      resumeFromHold: (householdId, by) =>
+        gatedCallRefStep(householdId, { type: "resumeFromHold" }, by, canResumeFromHold, "outbound_voice_resumed_from_hold", (ref) => provider.setHoldMonitor(ref, false)),
+      escalateCallToHuman: (householdId, by) =>
+        sendVoiceAudited(householdId, { type: "escalateCallToHuman" }, by, "outbound_voice_escalated_human"),
       effect bridgeWarmConference(req: BridgeWarmConferenceRequest) {
         return try gate.withPermits(1)(
           effect {
-            const current = try callMachine.get()
-            if (!canBridgeWarmConference(current, req.by)) {
+            const cleanHousehold = try requireVoiceHousehold(req.householdId, req.by)
+            if (!canBridgeWarmConference(try callMachine.get(), req.by)) {
               try sendVoiceSafe({ type: "bridgeWarmConference" }, req.by)
             }
             try phiEnclave.admitPhiRoute({
@@ -366,20 +386,17 @@ export const outboundVoicePoolFromMachine = Layer.effect(
               baaExecuted: req.baaExecuted === true,
               by: "HouseholdMember",
             })
-            const ref = try Ref.get(callRefState)
-            const receipt = ref !== undefined ? try provider.bridgeConference(ref, req.participantRef) : undefined
-            const next = try sendVoiceSafe({ type: "bridgeWarmConference" }, req.by)
-            try logVoice(req.householdId, "outbound_voice_warm_conference_bridged", req.by)
-            return receipt !== undefined ? { state: next, receipt } : { state: next }
+            return try commitWithCallRef(cleanHousehold, { type: "bridgeWarmConference" }, req.by, "outbound_voice_warm_conference_bridged", (ref) => provider.bridgeConference(ref, req.participantRef))
           },
         )
       },
       effect leaveZeroPhiVoicemail(req: LeaveVoicemailRequest) {
         return try gate.withPermits(1)(
           effect {
+            const cleanHousehold = try requireVoiceHousehold(req.householdId, req.by)
             const callbackDisplay = req.callbackDisplay.trim()
             if (detectPhiLeak(callbackDisplay)) {
-              try logVoice(req.householdId, "outbound_voice_voicemail_phi_blocked", req.by, "DenyAudit")
+              try logVoice(cleanHousehold, "outbound_voice_voicemail_phi_blocked", req.by, "DenyAudit")
               throw new OutboundVoicePolicyError({ violation: "PhiDetectedInVoicemail", detail: "Voicemail callback message must contain zero PHI" })
             }
             const current = try callMachine.get()
@@ -387,32 +404,12 @@ export const outboundVoicePoolFromMachine = Layer.effect(
               try sendVoiceSafe({ type: "leaveZeroPhiVoicemail", callbackDisplay }, req.by)
             }
             const preview = previewLeaveVoicemail(current, callbackDisplay, req.by)
-            const ref = try Ref.get(callRefState)
-            const receipt = ref !== undefined ? try provider.leaveVoicemail(ref, preview.voicemailMessage) : undefined
-            const next = try sendVoiceSafe({ type: "leaveZeroPhiVoicemail", callbackDisplay }, req.by)
-            try logVoice(req.householdId, "outbound_voice_zero_phi_voicemail_left", req.by)
-            return receipt !== undefined ? { state: next, receipt } : { state: next }
+            return try commitWithCallRef(cleanHousehold, { type: "leaveZeroPhiVoicemail", callbackDisplay }, req.by, "outbound_voice_zero_phi_voicemail_left", (ref) => provider.leaveVoicemail(ref, preview.voicemailMessage))
           },
         )
       },
-      effect endCall(householdId: string, by: VoiceActor) {
-        return try gate.withPermits(1)(
-          effect {
-            const current = try callMachine.get()
-            if (!canEndCall(current, by)) {
-              try sendVoiceSafe({ type: "endCall" }, by)
-            }
-            const ref = try Ref.get(callRefState)
-            const receipt = ref !== undefined ? try provider.hangup(ref) : undefined
-            const next = try sendVoiceSafe({ type: "endCall" }, by)
-            if (ref !== undefined) {
-              try Ref.set(callRefState, undefined)
-            }
-            try logVoice(householdId, "outbound_voice_call_ended", by)
-            return receipt !== undefined ? { state: next, receipt } : { state: next }
-          },
-        )
-      },
+      endCall: (householdId, by) =>
+        gatedCallRefStep(householdId, { type: "endCall" }, by, canEndCall, "outbound_voice_call_ended", (ref) => provider.hangup(ref), true),
     }
   },
 )

@@ -361,6 +361,7 @@ describe("VaultCryptoService Argon2id, HPKE/Ed25519, AES-256-GCM, and 72h Shamir
 
         try Effect.try(() => {
           assert.strictEqual(derivedA.byteLength, 32)
+          assert.strictEqual(derivedA.some((b) => b !== 0), true)
           assert.strictEqual(shared.bytesToHex(derivedA), shared.bytesToHex(derivedB))
           assert.strictEqual(shared.bytesToHex(derivedA), shared.bytesToHex(derivedViaVault))
           assert.strictEqual(allBytesHex.length, 512)

@@ -24,6 +24,7 @@ import {
   machine,
   submitGroceryCart as previewSubmitGroceryCart,
 } from "../gen/concierge__groceryAndErrands.effect.vibe"
+import { deterministicIdempotencyKey } from "./providerHttp.ts"
 import {
   GroceryMerchantProvider,
   type GrocerySubmissionReceipt,
@@ -192,19 +193,20 @@ export const groceryFromMachine = Layer.effect(
               try groceryMachine.send({ type: "submitGroceryCart" }, req.by)
             }
             if (current.channel === "InstacartIdp") {
-              if (
+              const hasInstacartMeta =
                 req.householdId !== undefined
                 || req.deliveryAddress !== undefined
                 || req.itemSkus !== undefined
-              ) {
+              const rawMeta = {
+                householdId: req.householdId,
+                deliveryAddress: req.deliveryAddress,
+                itemSkus: req.itemSkus,
+              }
+              effect function scrubInstacartMeta() {
                 const { step: scrubbed, projected } = try scrubber.scrubAndProject({
                   vendor: "InstacartVendor",
                   fieldKind: "DeliveryAddressField",
-                  rawPayload: {
-                    householdId: req.householdId,
-                    deliveryAddress: req.deliveryAddress,
-                    itemSkus: req.itemSkus,
-                  },
+                  rawPayload: rawMeta,
                   by: "ConciergeBroker",
                 })
                 if (!projected.ok || scrubbed.state.lastDecision !== "DispatchedClean") {
@@ -213,24 +215,34 @@ export const groceryFromMachine = Layer.effect(
                     detail: projected.ok ? "Instacart submission blocked by Zone-2 PHI scrubber" : projected.detail,
                   })
                 }
-              } else {
-                const scrubbedNote = try scrubber.scrubAndDispatch({
-                  vendor: "InstacartVendor",
-                  fieldKind: "DeliveryAddressField",
-                  publicValue: current.merchantOrderNotes,
-                  by: "ConciergeBroker",
-                })
-                if (scrubbedNote.state.lastDecision !== "DispatchedClean") {
-                  throw new GroceryPhiBlocked({
-                    decision: scrubbedNote.state.lastDecision,
-                    detail: "Instacart submission blocked by Zone-2 PHI scrubber",
-                  })
-                }
               }
+              if (hasInstacartMeta && !(try scrubber.projectPayload("InstacartVendor", rawMeta)).ok) {
+                try scrubInstacartMeta()
+              }
+              const scrubbedNote = try scrubber.scrubAndDispatch({
+                vendor: "InstacartVendor",
+                fieldKind: "DeliveryAddressField",
+                publicValue: current.merchantOrderNotes,
+                by: "ConciergeBroker",
+              })
+              if (scrubbedNote.state.lastDecision !== "DispatchedClean") {
+                throw new GroceryPhiBlocked({
+                  decision: scrubbedNote.state.lastDecision,
+                  detail: "Instacart submission blocked by Zone-2 PHI scrubber",
+                })
+              }
+              if (hasInstacartMeta) {
+                try scrubInstacartMeta()
+              }
+            } else if (detectPhiLeak(current.merchantOrderNotes)) {
+              throw new GroceryPhiBlocked({
+                decision: "BlockedPhiDetected",
+                detail: "Dietary medical diagnosis or PHI blocked from grocery delivery note",
+              })
             }
             const preview = previewSubmitGroceryCart(current, req.by)
             const emitted = preview.out[0]
-            const payload = emitted !== undefined
+            const basePayload = emitted !== undefined
               ? {
                   channel: emitted.channel,
                   totalCents: emitted.totalCents,
@@ -243,9 +255,20 @@ export const groceryFromMachine = Layer.effect(
                   deliveryNote: preview.state.merchantOrderNotes,
                   substitution: preview.state.substitutionPolicy,
                 }
-            const receipt = try merchant.submitCart(payload)
-            const step = try groceryMachine.send({ type: "submitGroceryCart" }, req.by)
-            return { step, receipt }
+            const idempotencyKey = deterministicIdempotencyKey("grocery", [
+              req.householdId?.trim() ?? "",
+              basePayload.channel,
+              basePayload.totalCents,
+              basePayload.deliveryNote,
+              basePayload.substitution,
+              req.deliveryAddress?.trim() ?? "",
+              ...(req.itemSkus ?? []),
+            ])
+            uninterruptible {
+              const receipt = try merchant.submitCart({ ...basePayload, idempotencyKey })
+              const step = try groceryMachine.send({ type: "submitGroceryCart" }, req.by)
+              return { step, receipt }
+            }
           },
         )
       },

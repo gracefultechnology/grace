@@ -25,6 +25,7 @@ import {
   PlaceSearchProvider,
   type PlaceOutboundCallRequest,
   type PlanRideRequest,
+  ProviderBoundaryError,
   RideDispatchProvider,
   RidePlanningService,
   allowedNonSamdAction,
@@ -33,6 +34,7 @@ import {
   conciergeLive,
   conciergeOrchestratorLive,
   conciergeProvidersMockLayer,
+  groceryInitial,
   groceryLive,
   homeServicesLive,
   humanDeskLive,
@@ -57,6 +59,30 @@ module node {
   }
 
   /** @throws {never} */
+  export function makeTextResponse(body: string, status = 200): Response {
+    return new Response(body, {
+      status,
+      headers: { "content-type": "text/plain" },
+    })
+  }
+
+  /** @throws {never} */
+  export function makeTrackedCancelResponse(status: number, onCancel: () => void): Response {
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("{\"error\":\"upstream\"}"))
+      },
+      cancel() {
+        onCancel()
+      },
+    })
+    return new Response(stream, {
+      status,
+      headers: { "content-type": "application/json" },
+    })
+  }
+
+  /** @throws {never} */
   export function requestUrlOf(input: RequestInfo | URL): string {
     if (typeof input === "string") return input
     if (input instanceof URL) return input.toString()
@@ -69,7 +95,13 @@ module node {
   }
 }
 
-import { makeJsonResponse, requestHeaderOf, requestUrlOf } from node
+import {
+  makeJsonResponse,
+  makeTextResponse,
+  makeTrackedCancelResponse,
+  requestHeaderOf,
+  requestUrlOf,
+} from node
 
 effect function assertDeep(got: unknown, want: unknown) {
   try Effect.try(() => assert.deepStrictEqual(got, want))
@@ -84,6 +116,18 @@ effect function captureErrorTag<A, E extends { readonly _tag: string }, R>(eff: 
 }
 
 const HOUSEHOLD = "hh_opaque_42"
+
+const ROUTINE_WATER_BILL = {
+  householdId: HOUSEHOLD,
+  payeeRef: "city-water",
+  amountCents: 6400,
+  rollingAvgCents: 6000,
+  payeeVerified: true,
+  portalSupported: true,
+  preferDigitalCheck: false,
+  fundingTokenRef: "tok-bank-02",
+  by: "BillSystem" as const,
+}
 
 function baseConciergeDeps(options?: Parameters<typeof makeConciergeProvidersMockLayer>[0]) {
   const providers = options !== undefined ? makeConciergeProvidersMockLayer(options) : conciergeProvidersMockLayer
@@ -986,6 +1030,43 @@ it.effect(
         )
         try assertDeep((try grocery.state()).phase, "CartBuilt")
       }
+
+      let phiMerchantCalls = 0
+      const phiGuardMerchant = Layer.succeed(GroceryMerchantProvider, {
+        effect submitCart(req) {
+          phiMerchantCalls += 1
+          return { orderRef: "unexpected-order", channel: req.channel, totalCents: req.totalCents }
+        },
+      })
+      const hydratedPhiInstacart = {
+        ...groceryInitial,
+        phase: "CartBuilt" as const,
+        channel: "InstacartIdp" as const,
+        itemCount: 2,
+        cartTotalCents: 3200,
+        seniorApproved: true,
+        merchantOrderNotes: "For diabetes chemotherapy diet, ring bell",
+      }
+      provide Layer.provideMerge(
+        groceryLive(hydratedPhiInstacart),
+        Layer.mergeAll(phiGuardMerchant, platformLive()),
+      ) {
+        const grocery = try GroceryService
+        const scrubber = try ZoneTwoScrubberService
+        const blockedTag = try captureErrorTag(
+          grocery.submitGroceryCart({
+            householdId: HOUSEHOLD,
+            deliveryAddress: "1200 Pine St",
+            itemSkus: ["sku-apples-1"],
+            by: "GroceryAgent",
+          }),
+        )
+        const scrubState = try scrubber.state()
+        try assertDeep(
+          [blockedTag, scrubState.lastDecision, scrubState.dispatchedCount, scrubState.blockedCount, phiMerchantCalls, (try grocery.state()).phase],
+          ["GroceryPhiBlocked", "BlockedPhiDetected", 0, 1, 0, "CartBuilt"],
+        )
+      }
     },
 )
 
@@ -1059,21 +1140,9 @@ it.effect(
         try assertDeep(sent.receipt.rail, "PhysicalMailedCheck")
       }
 
-      const routineWaterBill = {
-        householdId: HOUSEHOLD,
-        payeeRef: "city-water",
-        amountCents: 6400,
-        rollingAvgCents: 6000,
-        payeeVerified: true,
-        portalSupported: true,
-        preferDigitalCheck: false,
-        fundingTokenRef: "tok-bank-02",
-        by: "BillSystem" as const,
-      }
-
       provide Layer.provideMerge(billPayGuardrailLive(), baseConciergeDeps()) {
         const bills = try BillPayGuardrailService
-        try bills.evaluateBill(routineWaterBill)
+        try bills.evaluateBill(ROUTINE_WATER_BILL)
         try bills.stageClientCard("4242-4242-4242-4242", "SeniorOwner")
         const halted = try bills.haltBillPayment(HOUSEHOLD, "PrimaryCaregiver")
         try assertDeep([halted.state.phase, halted.state.clientCardBuffer], ["BillHalted", ""])
@@ -1105,7 +1174,7 @@ it.effect(
           ),
           "Rejected",
         )
-        try bills.evaluateBill(routineWaterBill)
+        try bills.evaluateBill(ROUTINE_WATER_BILL)
         try bills.seniorApproveBill(HOUSEHOLD, "SeniorOwner")
         try assertDeep(try captureErrorTag(bills.dispatchPayment(HOUSEHOLD, "BillSystem")), "ProviderBoundaryError")
         try assertDeep((try bills.state()).phase, "BillReadyToDispatch")
@@ -1533,6 +1602,499 @@ it.effect(
             { vendorId: "gplace-42", displayName: "Emerald City Plumbing", category: "plumber", ratingTenths: 49 },
             "places.id,places.displayName,places.primaryType,places.rating",
           ],
+        )
+      }
+    },
+)
+
+it.effect(
+  'HTTP concierge providers enforce ride vendor key isolation, dual-provider cancel routing, redirect blocking, invalid-JSON zero-leak, path-segment safety, body cancellation, and strict LiveKit URL checks (spec/concierge/ridePlanning.md, "Story: Track live ETA, fail over providers and preserve the flexible return leg"; spec/concierge/outboundVoice.md, "Story: Place outbound calls from an A-attested shared pool without spoofing or a dedicated agent number")',
+  () =>
+    effect {
+      let leakedCrossVendorCalls = 0
+      const noCallFetch: typeof fetch = () => {
+        leakedCrossVendorCalls += 1
+        return Promise.resolve(makeJsonResponse({}, 200))
+      }
+
+      provide makeConciergeProvidersHttpLayer(
+        { UBER_HEALTH_API_URL: "https://health.uber.example", LYFT_HEALTHCARE_API_KEY: "lyft-secret-only" },
+        noCallFetch,
+      ) {
+        const ride = try RideDispatchProvider
+        try assertDeep(try captureErrorTag(ride.cancelTrip("trip-cross-1")), "ProviderBoundaryError")
+      }
+
+      provide makeConciergeProvidersHttpLayer(
+        { UBER_HEALTH_API_KEY: "uber-secret-only", LYFT_HEALTHCARE_API_URL: "https://healthcare.lyft.example" },
+        noCallFetch,
+      ) {
+        const ride = try RideDispatchProvider
+        try assertDeep(try captureErrorTag(ride.cancelTrip("trip-cross-2")), "ProviderBoundaryError")
+      }
+      try assertDeep(leakedCrossVendorCalls, 0)
+
+      const dualTrace: Array<{ readonly url: string; readonly auth: string | null; readonly redirect: RequestRedirect | undefined }> = []
+      const dualRideFetch: typeof fetch = (input, init) => {
+        const url = requestUrlOf(input)
+        dualTrace.push({ url, auth: requestHeaderOf(init, "authorization"), redirect: init?.redirect })
+        if (url === "https://health.uber.example/v1/trips") {
+          return Promise.resolve(makeJsonResponse({ trip_id: "uber-trip-101" }))
+        }
+        if (url === "https://healthcare.lyft.example/v1/trips") {
+          return Promise.resolve(makeJsonResponse({ trip_id: "lyft-trip-202" }))
+        }
+        if (url.endsWith("/cancel")) {
+          return Promise.resolve(makeJsonResponse({ cancelled: true }))
+        }
+        return Promise.resolve(makeJsonResponse({ error: "unexpected" }, 500))
+      }
+
+      const dualRideEnv = {
+        UBER_HEALTH_API_URL: "https://health.uber.example",
+        UBER_HEALTH_API_KEY: "uber-secret-key",
+        LYFT_HEALTHCARE_API_URL: "https://healthcare.lyft.example",
+        LYFT_HEALTHCARE_API_KEY: "lyft-secret-key",
+      }
+
+      provide Layer.provideMerge(
+        ridePlanningLive(),
+        Layer.mergeAll(makeConciergeProvidersHttpLayer(dualRideEnv, dualRideFetch), platformLive()),
+      ) {
+        const rides = try RidePlanningService
+        const rawRide = try RideDispatchProvider
+        try rides.planRide(standardMedicalRideInput())
+        try rides.dispatchOutbound("RideOrchestrator")
+        try rides.failoverProvider("RideOrchestrator")
+        const humanFailTag = try captureErrorTag(rides.failoverProvider("RideOrchestrator"))
+        const untrackedCancelTag = try captureErrorTag(rawRide.cancelTrip("untracked-ride-999"))
+        try assertDeep(
+          [humanFailTag, untrackedCancelTag, dualTrace],
+          [
+            "ProviderBoundaryError",
+            "ProviderBoundaryError",
+            [
+              { url: "https://health.uber.example/v1/trips", auth: "Bearer uber-secret-key", redirect: "error" },
+              { url: "https://health.uber.example/v1/trips/uber-trip-101/cancel", auth: "Bearer uber-secret-key", redirect: "error" },
+              { url: "https://healthcare.lyft.example/v1/trips", auth: "Bearer lyft-secret-key", redirect: "error" },
+              { url: "https://healthcare.lyft.example/v1/trips/lyft-trip-202/cancel", auth: "Bearer lyft-secret-key", redirect: "error" },
+            ],
+          ],
+        )
+      }
+
+      let rawBodyCancel404 = false
+      let rawBodyCancel503 = false
+      let badIdFetches = 0
+      const hardeningFetch: typeof fetch = (input, init) => {
+        const url = requestUrlOf(input)
+        if (init?.redirect !== "error") {
+          return Promise.resolve(makeJsonResponse({ error: "missing redirect error mode" }, 500))
+        }
+        if (url.includes("/REST/rxcui/314076/properties.json")) {
+          return Promise.resolve(makeJsonResponse({ properties: { rxcui: "314076", name: "lisinopril 10 MG Oral Tablet" } }))
+        }
+        if (url.includes("openfda.rxcui")) {
+          return Promise.resolve(makeTrackedCancelResponse(404, () => { rawBodyCancel404 = true }))
+        }
+        if (url.endsWith("/v1/places:searchText")) {
+          return Promise.resolve(makeTrackedCancelResponse(503, () => { rawBodyCancel503 = true }))
+        }
+        if (url.endsWith("/v2/calls")) {
+          return Promise.resolve(makeTextResponse("<html>SECRET_PHI_DIAGNOSIS_9981</html>", 200))
+        }
+        if (url.endsWith("/v1/trips")) {
+          return Promise.resolve(makeJsonResponse({ trip_id: ".." }))
+        }
+        badIdFetches += 1
+        return Promise.resolve(makeJsonResponse({}, 200))
+      }
+
+      const hardeningEnv = {
+        TELNYX_BAA_EXECUTED: "true",
+        TELNYX_BAA_API_URL: "https://api.telnyx.com",
+        TELNYX_BAA_API_KEY: "telnyx-key",
+        TELNYX_CONNECTION_ID: "conn-1",
+        LIVEKIT_BAA_URL: "https://",
+        UBER_HEALTH_API_URL: "https://health.uber.example",
+        UBER_HEALTH_API_KEY: "uber-key",
+        GOOGLE_PLACES_API_KEY: "places-key",
+      }
+
+      provide makeConciergeProvidersHttpLayer(hardeningEnv, hardeningFetch) {
+        const drug = try DrugLookupProvider
+        const places = try PlaceSearchProvider
+        const voice = try OutboundVoiceProvider
+        const ride = try RideDispatchProvider
+
+        const label404 = try drug.lookupByRxcui("314076")
+        const places503Tag = try captureErrorTag(places.searchCategory("plumber near 98101"))
+
+        const invalidJsonReason = (effect {
+          try voice.dialFromSharedPool({
+            poolDid: "+18005550199",
+            attestation: "StirShakenA",
+            destinationRef: "+12065550100",
+            brandedReason: "Appointment Scheduling",
+          })
+          return "UNEXPECTED_OK"
+        }) catch (err) => match (err) {
+          when ProviderBoundaryError: err.reason;
+        }
+
+        const dotDotRideTag = try captureErrorTag(
+          ride.dispatchTrip({
+            provider: "UberHealth",
+            pickupTimeMin: 550,
+            mobilityClass: "Standard",
+            driverNote: "Front entrance",
+          }),
+        )
+
+        const badSegmentTags = [
+          try captureErrorTag(voice.hangup("..")),
+          try captureErrorTag(voice.playDisclosure(".", "Disclosure text")),
+          try captureErrorTag(voice.setHoldMonitor("call/evil", true)),
+          try captureErrorTag(voice.bridgeConference("call\\evil", "peer-1")),
+          try captureErrorTag(voice.leaveVoicemail("bad\nid", "Please call back.")),
+          try captureErrorTag(ride.cancelTrip("..")),
+          try captureErrorTag(ride.cancelTrip("trip%2fevil")),
+          try captureErrorTag(ride.cancelTrip("trip with space")),
+          try captureErrorTag(voice.bridgeConference("v3:valid-call-1", "peer-1")),
+        ]
+
+        try assertDeep(
+          [
+            label404.genericName,
+            rawBodyCancel404,
+            places503Tag,
+            rawBodyCancel503,
+            invalidJsonReason,
+            invalidJsonReason.includes("SECRET_PHI_DIAGNOSIS_9981"),
+            dotDotRideTag,
+            badSegmentTags,
+            badIdFetches,
+          ],
+          [
+            "lisinopril 10 MG Oral Tablet",
+            true,
+            "ProviderBoundaryError",
+            true,
+            "Upstream provider returned invalid JSON",
+            false,
+            "ProviderBoundaryError",
+            [
+              "ProviderBoundaryError",
+              "ProviderBoundaryError",
+              "ProviderBoundaryError",
+              "ProviderBoundaryError",
+              "ProviderBoundaryError",
+              "ProviderBoundaryError",
+              "ProviderBoundaryError",
+              "ProviderBoundaryError",
+              "ProviderBoundaryError",
+            ],
+            0,
+          ],
+        )
+      }
+
+      const dotDotTelnyxFetch: typeof fetch = () =>
+        Promise.resolve(makeJsonResponse({ data: { call_control_id: ".." } }))
+      provide makeConciergeProvidersHttpLayer(hardeningEnv, dotDotTelnyxFetch) {
+        const voice = try OutboundVoiceProvider
+        try assertDeep(
+          try captureErrorTag(
+            voice.dialFromSharedPool({
+              poolDid: "+18005550199",
+              attestation: "StirShakenA",
+              destinationRef: "+12065550100",
+              brandedReason: "Appointment Scheduling",
+            }),
+          ),
+          "ProviderBoundaryError",
+        )
+      }
+    },
+)
+
+it.effect(
+  'Concierge services reject blank householdId pre-provider, emit deterministic Idempotency-Key headers on financial/order POSTs, and hang up live calls on fiber interruption (spec/concierge/outboundVoice.md, "Story: Place outbound calls from an A-attested shared pool without spoofing or a dedicated agent number"; spec/concierge/billPayGuardrails.md, "Story: Dispatch portal or Checkbook.io payments with zero server PAN storage"; spec/concierge/groceryAndErrands.md, "Story: Enforce spend caps, caregiver co-sign and observed order confirmation")',
+  () =>
+    effect {
+      let blankGuardProviderCalls = 0
+      const blankGuardFetch: typeof fetch = () => {
+        blankGuardProviderCalls += 1
+        return Promise.resolve(makeJsonResponse({ error: "should not be called" }, 500))
+      }
+      const fullHttpEnv = {
+        TELNYX_BAA_EXECUTED: "true",
+        TELNYX_BAA_API_URL: "https://api.telnyx.com",
+        TELNYX_BAA_API_KEY: "telnyx-key",
+        TELNYX_CONNECTION_ID: "conn-1",
+        LIVEKIT_BAA_URL: "https://rtc.grace.example",
+        GROCERY_API_URL: "https://idp.instacart.example",
+        GROCERY_API_KEY: "instacart-key",
+        CHECKBOOK_API_URL: "https://api.checkbook.example",
+        CHECKBOOK_API_KEY: "checkbook-key",
+        PLAID_API_URL: "https://api.plaid.example",
+        PLAID_API_KEY: "plaid-key",
+        GOOGLE_PLACES_API_KEY: "places-key",
+      }
+
+      provide Layer.provideMerge(
+        conciergeLive(),
+        Layer.mergeAll(
+          makeConciergeProvidersHttpLayer(fullHttpEnv, blankGuardFetch),
+          auditLogLive(),
+          emergencyLive(),
+          platformLive(),
+        ),
+      ) {
+        const voice = try OutboundVoicePoolService
+        const bills = try BillPayGuardrailService
+        const meds = try MedicationsService
+        const home = try HomeServicesService
+
+        try bills.evaluateBill(ROUTINE_WATER_BILL)
+        try bills.seniorApproveBill(HOUSEHOLD, "SeniorOwner")
+
+        try meds.verifySchedule({
+          householdId: HOUSEHOLD,
+          rxCui: "314076",
+          daysSupply: 7,
+          refillsLeft: 2,
+          controlled: false,
+          expectedCopay: 1500,
+          patientId: "Patient Blank HH Guard",
+          by: "PrimaryCaregiver",
+        })
+
+        try home.openServiceRequest({
+          budgetCapCents: 35000,
+          hazard: "NoHazard",
+          homeAddress: "412 Maple Grove Lane Apt 3B",
+          by: "SeniorOwner",
+        })
+        try home.checkTrustedPros({ foundPro: true, vendorId: "trusted-plumber-1", by: "ConciergeAgent" })
+
+        const blankRejects = [
+          try captureErrorTag(voice.placeOutboundCall(voiceCallInput({ householdId: "   " }))),
+          try captureErrorTag(bills.dispatchPayment("   ", "BillSystem")),
+          try captureErrorTag(meds.lookupDrugInfo({ householdId: "   ", queryRxCui: "314076", by: "MedAssistant" })),
+          try captureErrorTag(
+            meds.requestPharmacyRefill("   ", "MedAssistant", {
+              enclaveHouseholdId: 1,
+              kmsHouseholdId: 1,
+              baaExecuted: true,
+              poolDid: "+18005550199",
+              pharmacyRef: "pharmacy-ivr-1",
+            }),
+          ),
+          try captureErrorTag(
+            home.placeVendorQuoteCall({
+              householdId: "   ",
+              enclaveHouseholdId: 1,
+              kmsHouseholdId: 1,
+              baaExecuted: true,
+              poolDid: "+18005550199",
+              destinationRef: "trusted-plumber-1",
+              jobSummary: "Kitchen faucet drip repair",
+              by: "ConciergeAgent",
+            }),
+          ),
+        ]
+        try assertDeep(
+          [
+            blankRejects,
+            blankGuardProviderCalls,
+            (try voice.state()).phase,
+            (try bills.state()).phase,
+            (try meds.state()).refillStatus,
+            (try home.state()).phase,
+          ],
+          [
+            ["Rejected", "Rejected", "Rejected", "Rejected", "Rejected"],
+            0,
+            "CallIdle",
+            "BillReadyToDispatch",
+            "RefillIdle",
+            "CollectingQuotes",
+          ],
+        )
+      }
+
+      const idempotencyLog: Array<{ readonly path: string; readonly key: string | null }> = []
+      let failFirstBill = true
+      let failFirstGrocery = true
+      const idempotencyFetch: typeof fetch = (input, init) => {
+        const url = requestUrlOf(input)
+        const key = requestHeaderOf(init, "Idempotency-Key")
+        if (url.endsWith("/v3/payment/portal")) {
+          idempotencyLog.push({ path: "/v3/payment/portal", key })
+          if (failFirstBill) {
+            failFirstBill = false
+            return Promise.resolve(makeJsonResponse({ error: "timeout" }, 503))
+          }
+          return Promise.resolve(makeJsonResponse({ paymentRef: "portal-pay-idem-1" }))
+        }
+        if (url.endsWith("/v3/check/physical")) {
+          idempotencyLog.push({ path: "/v3/check/physical", key })
+          return Promise.resolve(makeJsonResponse({ check_id: "chk-idem-2" }))
+        }
+        if (url.endsWith("/v1/orders")) {
+          idempotencyLog.push({ path: "/v1/orders", key })
+          if (failFirstGrocery) {
+            failFirstGrocery = false
+            return Promise.resolve(makeJsonResponse({ error: "timeout" }, 503))
+          }
+          return Promise.resolve(makeJsonResponse({ order_id: "groc-idem-1" }))
+        }
+        return Promise.resolve(makeJsonResponse({ error: "unexpected" }, 500))
+      }
+
+      provide Layer.provideMerge(
+        conciergeLive(),
+        Layer.mergeAll(
+          makeConciergeProvidersHttpLayer(fullHttpEnv, idempotencyFetch),
+          auditLogLive(),
+          emergencyLive(),
+          platformLive(),
+        ),
+      ) {
+        const bills = try BillPayGuardrailService
+        const grocery = try GroceryService
+
+        try bills.evaluateBill(ROUTINE_WATER_BILL)
+        try bills.seniorApproveBill(HOUSEHOLD, "SeniorOwner")
+        const firstBillFail = try captureErrorTag(bills.dispatchPayment(HOUSEHOLD, "BillSystem"))
+        const retryBillOk = try bills.dispatchPayment(HOUSEHOLD, "BillSystem")
+
+        try grocery.addListItems({ addedItems: 2, restricted: false, clinicalNote: "", by: "SeniorOwner" })
+        try grocery.buildReviewableCart({
+          channel: "InstacartIdp",
+          totalCents: 4200,
+          deliveryNote: "Leave bags on porch bench",
+          by: "GroceryAgent",
+        })
+        try grocery.approveGroceryCart("SeniorOwner")
+        const firstGrocFail = try captureErrorTag(
+          grocery.submitGroceryCart({
+            householdId: HOUSEHOLD,
+            deliveryAddress: "1200 Pine St",
+            itemSkus: ["sku-apples-1"],
+            by: "GroceryAgent",
+          }),
+        )
+        const retryGrocOk = try grocery.submitGroceryCart({
+          householdId: HOUSEHOLD,
+          deliveryAddress: "1200 Pine St",
+          itemSkus: ["sku-apples-1"],
+          by: "GroceryAgent",
+        })
+        const rawBill = try BillPayProvider
+        const checkIdem1 = try rawBill.dispatchCheckbookCheck({
+          payeeRef: "lawn-care-llc",
+          amountCents: 8500,
+          checkMode: "PhysicalMailedCheck",
+        })
+        const checkIdem2 = try rawBill.dispatchCheckbookCheck({
+          payeeRef: "lawn-care-llc",
+          amountCents: 8500,
+          checkMode: "PhysicalMailedCheck",
+        })
+
+        const billKey1 = idempotencyLog[0]?.key ?? ""
+        const billKey2 = idempotencyLog[1]?.key ?? ""
+        const grocKey1 = idempotencyLog[2]?.key ?? ""
+        const grocKey2 = idempotencyLog[3]?.key ?? ""
+        const checkKey1 = idempotencyLog[4]?.key ?? ""
+        const checkKey2 = idempotencyLog[5]?.key ?? ""
+        try assertDeep(
+          [
+            firstBillFail,
+            retryBillOk.receipt.paymentRef,
+            firstGrocFail,
+            retryGrocOk.receipt.orderRef,
+            checkIdem1.paymentRef,
+            checkIdem2.paymentRef,
+            billKey1.startsWith("grace-bill-portal-"),
+            billKey1 === billKey2,
+            grocKey1.startsWith("grace-grocery-"),
+            grocKey1 === grocKey2,
+            checkKey1.startsWith("grace-bill-check-"),
+            checkKey1 === checkKey2,
+            billKey1 !== grocKey1 && billKey1 !== checkKey1,
+          ],
+          [
+            "ProviderBoundaryError",
+            "portal-pay-idem-1",
+            "ProviderBoundaryError",
+            "groc-idem-1",
+            "chk-idem-2",
+            "chk-idem-2",
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+          ],
+        )
+      }
+
+      const dialStarted1 = try Deferred.make<void>()
+      const dialRelease1 = try Deferred.make<void>()
+      const hungUpCalls: string[] = []
+      let dialSeq = 0
+      const latchingVoiceProvider = Layer.succeed(OutboundVoiceProvider, {
+        effect dialFromSharedPool(req) {
+          dialSeq += 1
+          const callRef = `call-orphan-guard-${dialSeq}`
+          try Deferred.succeed(dialStarted1, undefined)
+          try Deferred.await(dialRelease1)
+          return {
+            callRef,
+            poolDid: req.poolDid,
+            attestation: req.attestation,
+            brandedReason: req.brandedReason,
+          }
+        },
+        effect playDisclosure(callRef, disclosureText) {
+          return { callRef, disclosed: true as const, disclosureText }
+        },
+        effect setHoldMonitor(callRef, active) {
+          return { callRef, holdMonitorActive: active }
+        },
+        effect bridgeConference(callRef, participantRef) {
+          return { callRef, participantRef, bridged: true as const }
+        },
+        effect leaveVoicemail(callRef, message) {
+          return { callRef, message }
+        },
+        effect hangup(callRef) {
+          hungUpCalls.push(callRef)
+          return { callRef, ended: true as const }
+        },
+      })
+
+      provide Layer.provideMerge(
+        outboundVoicePoolLive(),
+        Layer.mergeAll(latchingVoiceProvider, auditLogLive(), platformLive()),
+      ) {
+        const voice = try OutboundVoicePoolService
+        const callFiber = fork voice.placeOutboundCall(voiceCallInput({}))
+        try Deferred.await(dialStarted1)
+        const interruptFiber = fork Fiber.interrupt(callFiber)
+        try yieldNow
+        try yieldNow
+        try Deferred.succeed(dialRelease1, undefined)
+        const callExit = try Fiber.await(callFiber)
+        try join interruptFiber
+        try assertDeep(
+          [Exit.isFailure(callExit), hungUpCalls, (try voice.state()).phase, try voice.activeCallRef()],
+          [true, ["call-orphan-guard-1"], "CallIdle", undefined],
         )
       }
     },

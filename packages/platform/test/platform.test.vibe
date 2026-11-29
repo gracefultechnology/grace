@@ -307,6 +307,38 @@ it.effect('Zone-2 scrubber enforces strict per-vendor schemas and fails closed o
     )
     try expectEqual([projectedBlank.step.state.dispatchedCount, projectedBlank.step.state.blockedCount], [4, 7])
 
+    const projectedAttachedPhi = try scrubber.scrubAndProject({
+      vendor: "StripeVendor",
+      fieldKind: "OpaqueHouseholdIdField",
+      rawPayload: { householdId: "hh_opaque_01", planCode: "grace_care_plus" },
+      attachedPhi: "lisinopril_10mg",
+      by: "BillingBroker",
+    })
+    const projectedDisallowedKind = try scrubber.scrubAndProject({
+      vendor: "StripeVendor",
+      fieldKind: "UnlistedCustomField",
+      rawPayload: { householdId: "hh_opaque_01", planCode: "grace_care_plus" },
+      by: "BillingBroker",
+    })
+    const projectedPhiKind = try scrubber.scrubAndProject({
+      vendor: "StripeVendor",
+      fieldKind: "MedicalDiagnosisField",
+      rawPayload: { householdId: "hh_opaque_01", planCode: "grace_care_plus" },
+      by: "BillingBroker",
+    })
+    try expectEqual(
+      [
+        [projectedAttachedPhi.projected.ok, projectedAttachedPhi.projected.decision, projectedAttachedPhi.step.state.lastDecision],
+        [projectedDisallowedKind.projected.ok, projectedDisallowedKind.projected.decision, projectedDisallowedKind.step.state.lastDecision],
+        [projectedPhiKind.projected.ok, projectedPhiKind.projected.decision, projectedPhiKind.step.state.lastDecision],
+      ],
+      [
+        [false, "BlockedPhiDetected", "BlockedPhiDetected"],
+        [false, "BlockedUnallowlisted", "BlockedUnallowlisted"],
+        [false, "BlockedPhiDetected", "BlockedPhiDetected"],
+      ],
+    )
+
     const unauthorizedRejectExit = try exit(
       scrubber.scrubAndDispatch({
         vendor: "StripeVendor",
