@@ -117,13 +117,23 @@
         "guardduty:DisassociateFromMasterAccount",
         "guardduty:StopMonitoringMembers",
         "kms:DisableKeyRotation",
-        "kms:ScheduleKeyDeletion",
         "s3:DeleteBucketPublicAccessBlock",
         "s3:PutAccountPublicAccessBlock",
         "s3:PutBucketPublicAccessBlock",
         "securityhub:DisableSecurityHub"
       ],
       "Resource": "*"
+    },
+    {
+      "Sid": "DenyNonHouseholdKmsKeyDeletion",
+      "Effect": "Deny",
+      "Action": "kms:ScheduleKeyDeletion",
+      "Resource": "*",
+      "Condition": {
+        "StringNotEqualsIfExists": {
+          "aws:ResourceTag/GraceKeyScope": "household-hdek"
+        }
+      }
     }
   ]
 }

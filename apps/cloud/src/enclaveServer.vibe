@@ -1,13 +1,20 @@
 // spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"
-import { HttpServerResponse } from "effect/http"
 import { sha256HexUtf8 } from "./enclaveCrypto.ts"
 import {
   type EnclaveDependencies,
+  type EnclaveSession,
   handleCarrierEnclaveWebhook,
   handleEnclaveRequest,
 } from "./enclaveRoutes.vibe"
 import type { EnclaveDbClient, EnclaveEnv } from "./enclaveSchemas.ts"
-import { extractSessionToken, hostedSessionRequest } from "./workerRequest.ts"
+import {
+  attachResponseHeaders,
+  emptyResponse,
+  extractSessionToken,
+  generateRequestId,
+  hostedSessionRequest,
+  jsonResponse,
+} from "./workerRequest.ts"
 
 export interface EnclaveFetchOptions {
   readonly env: EnclaveEnv
@@ -16,58 +23,93 @@ export interface EnclaveFetchOptions {
   readonly nowMs?: () => number
 }
 
-function responseJson(status: number, payload: unknown, extraHeaders?: Readonly<Record<string, string>>): Response {
-  return HttpServerResponse.toWeb(
-    HttpServerResponse.jsonUnsafe(payload, {
-      status,
-      headers: {
-        "cache-control": "private, no-store",
-        ...(extraHeaders ?? {}),
-      },
-    }),
+const SECURITY_HEADERS: Readonly<Record<string, string>> = {
+  "strict-transport-security": "max-age=63072000; includeSubDomains; preload",
+  "x-content-type-options": "nosniff",
+  "x-frame-options": "DENY",
+  "referrer-policy": "no-referrer",
+  "cache-control": "private, no-store",
+}
+
+const REQUEST_ID_PATTERN = /^[A-Za-z0-9._-]{1,64}$/
+
+function resolveRequestId(request: Request): string {
+  const inbound = request.headers.get("x-request-id")?.trim()
+  if (inbound !== undefined && REQUEST_ID_PATTERN.test(inbound)) return inbound
+  return generateRequestId()
+}
+
+function responseJson(status: number, payload: unknown, requestId: string, extraHeaders?: Readonly<Record<string, string>>): Response {
+  return jsonResponse(status, payload, {
+    ...SECURITY_HEADERS,
+    "x-request-id": requestId,
+    ...(extraHeaders ?? {}),
+  })
+}
+
+function buildAllowedOrigins(env: EnclaveEnv): ReadonlySet<string> {
+  return new Set(
+    [env.WEB_ORIGIN, env.PUBLIC_API_ORIGIN].filter((value): value is string => typeof value === "string" && value.length > 0),
   )
 }
 
-function corsHeadersFor(request: Request, env: EnclaveEnv): { readonly foreign: boolean; readonly headers: Record<string, string> } {
+function corsHeadersFor(
+  request: Request,
+  allowedOrigins: ReadonlySet<string>,
+): { readonly foreign: boolean; readonly headers: Record<string, string> } {
   const origin = request.headers.get("origin")
-  const allowedOrigins = new Set<string>(
-    [env.WEB_ORIGIN, env.PUBLIC_API_ORIGIN].filter((value): value is string => typeof value === "string" && value.length > 0),
-  )
-  const foreign = origin !== null && allowedOrigins.size > 0 && !allowedOrigins.has(origin)
+  const foreign = origin !== null && (allowedOrigins.size === 0 || !allowedOrigins.has(origin))
   const headers: Record<string, string> = {
     vary: "Origin",
-    "cache-control": "private, no-store",
+    ...SECURITY_HEADERS,
   }
   if (origin !== null && !foreign) {
     headers["access-control-allow-origin"] = origin
     headers["access-control-allow-credentials"] = "true"
   }
   if (request.method === "OPTIONS") {
-    headers["access-control-allow-methods"] = "GET, POST, OPTIONS"
-    headers["access-control-allow-headers"] = "Authorization, Content-Type, Idempotency-Key"
+    headers["access-control-allow-methods"] = "GET, POST, DELETE, OPTIONS"
+    headers["access-control-allow-headers"] = "Authorization, Content-Type, Idempotency-Key, X-Request-Id"
   }
   return { foreign, headers }
 }
 
-function attachHeaders(response: Response, extra: Readonly<Record<string, string>>): Response {
-  return HttpServerResponse.toWeb(HttpServerResponse.setHeaders(HttpServerResponse.fromWeb(response), extra))
+function attachHeaders(response: Response, requestId: string, extra: Readonly<Record<string, string>>): Response {
+  return attachResponseHeaders(response, {
+    ...SECURITY_HEADERS,
+    ...extra,
+    "x-request-id": requestId,
+  })
 }
 
-async function resolveSessionAccount(db: EnclaveDbClient, token: string, nowMs: number): Promise<string | undefined> {
+function logServerError(event: string, requestId: string, route: string, cause: unknown): void {
+  const detail = cause instanceof Error ? cause.message : String(cause)
+  Effect.runSync(Effect.logError(JSON.stringify({ event, requestId, route, detail })))
+}
+
+async function resolveSessionAccount(db: EnclaveDbClient, token: string, nowMs: number): Promise<EnclaveSession | undefined> {
   const digest = sha256HexUtf8(token)
   const result = await db.query(
-    "SELECT s.user_id FROM sessions s JOIN accounts a ON a.key = s.user_id WHERE s.access_digest = $1 AND s.live = TRUE AND s.access_expires_at > $2 AND a.status = 'active' LIMIT 1",
+    "SELECT s.user_id, a.organization_id FROM sessions s JOIN accounts a ON a.key = s.user_id WHERE s.access_digest = $1 AND s.live = TRUE AND s.access_expires_at > $2 AND a.status = 'active' LIMIT 1",
     [digest, nowMs],
   )
-  const userId = result.rows[0]?.user_id
-  return typeof userId === "string" && userId.length > 0 ? userId : undefined
+  const row = result.rows[0]
+  const account = row?.user_id
+  const householdId = row?.organization_id
+  if (typeof account !== "string" || account.length === 0 || typeof householdId !== "string" || householdId.length === 0) {
+    return undefined
+  }
+  return { account, householdId }
 }
 
 export function createEnclaveFetchHandler(options: EnclaveFetchOptions): (request: Request) => Promise<Response> {
   const { env, db, deps = {} } = options
   const nowMs = options.nowMs ?? (() => Date.now())
+  const allowedOrigins = buildAllowedOrigins(env)
+  const webOrigin = env.WEB_ORIGIN ?? ""
 
   return async (request: Request): Promise<Response> => {
+    const requestId = resolveRequestId(request)
     const url = new URL(request.url)
     if (url.pathname === "/health" && request.method === "GET") {
       try {
@@ -76,9 +118,10 @@ export function createEnclaveFetchHandler(options: EnclaveFetchOptions): (reques
           status: "ok",
           zone: "zone-1-hipaa-phi-enclave",
           zoneMode: env.ENCLAVE_ZONE_MODE ?? "two-zone-hipaa",
-        })
-      } catch {
-        return responseJson(503, { status: "unhealthy", error: "enclave_database_error" })
+        }, requestId)
+      } catch (cause) {
+        logServerError("enclave_health_db_failed", requestId, "GET /health", cause)
+        return responseJson(503, { status: "unhealthy", error: "enclave_database_error" }, requestId)
       }
     }
 
@@ -86,53 +129,53 @@ export function createEnclaveFetchHandler(options: EnclaveFetchOptions): (reques
       return responseJson(403, {
         error: "orange_cloud_proxy_forbidden",
         zone: "zone-1-hipaa-phi-enclave",
-      })
+      }, requestId)
     }
 
-    const { foreign, headers: cors } = corsHeadersFor(request, env)
+    const { foreign, headers: cors } = corsHeadersFor(request, allowedOrigins)
     if (foreign) {
-      return responseJson(403, { error: "forbidden_origin" })
+      return responseJson(403, { error: "forbidden_origin" }, requestId)
     }
     if (request.method === "OPTIONS") {
-      return HttpServerResponse.toWeb(HttpServerResponse.empty({ status: 204, headers: cors }))
+      return emptyResponse(204, { ...cors, "x-request-id": requestId })
     }
 
-    const webOrigin = env.WEB_ORIGIN ?? ""
     const forwarded = webOrigin.length > 0 ? hostedSessionRequest(request, url, webOrigin) : request
 
     if (url.pathname === "/api/product/enclave/concierge/voice" && request.method === "POST" && forwarded.headers.has("x-grace-carrier-secret")) {
       const targetHousehold = forwarded.headers.get("x-grace-household-id")?.trim() ?? ""
       if (targetHousehold.length === 0) {
-        return responseJson(400, { error: "missing_carrier_household_id" }, cors)
+        return responseJson(400, { error: "missing_carrier_household_id" }, requestId, cors)
       }
-      const webhookResponse = await handleCarrierEnclaveWebhook(forwarded, env, db, targetHousehold, deps)
-      return attachHeaders(webhookResponse, cors)
+      const webhookResponse = await handleCarrierEnclaveWebhook(forwarded, env, db, targetHousehold)
+      return attachHeaders(webhookResponse, requestId, cors)
     }
 
     if (request.method !== "GET" && !forwarded.headers.has("origin") && !forwarded.headers.has("authorization")) {
-      return responseJson(403, { error: "origin_required" }, cors)
+      return responseJson(403, { error: "origin_required" }, requestId, cors)
     }
 
     if (!url.pathname.startsWith("/api/product/enclave/")) {
-      return responseJson(404, { error: "not_found" }, cors)
+      return responseJson(404, { error: "not_found" }, requestId, cors)
     }
 
     const token = extractSessionToken(forwarded)
     if (token === undefined) {
-      return responseJson(401, { error: "authentication_required" }, cors)
+      return responseJson(401, { error: "authentication_required" }, requestId, cors)
     }
 
-    let account: string | undefined
+    let session: EnclaveSession | undefined
     try {
-      account = await resolveSessionAccount(db, token, nowMs())
-    } catch {
-      return responseJson(503, { error: "enclave_database_error" }, cors)
+      session = await resolveSessionAccount(db, token, nowMs())
+    } catch (cause) {
+      logServerError("enclave_session_db_failed", requestId, `${request.method} ${url.pathname}`, cause)
+      return responseJson(503, { error: "enclave_database_error" }, requestId, cors)
     }
-    if (account === undefined) {
-      return responseJson(401, { error: "authentication_required" }, cors)
+    if (session === undefined) {
+      return responseJson(401, { error: "authentication_required" }, requestId, cors)
     }
 
-    const response = await handleEnclaveRequest(forwarded, env, db, account, deps)
-    return attachHeaders(response, cors)
+    const response = await handleEnclaveRequest(forwarded, url, env, db, session, deps)
+    return attachHeaders(response, requestId, cors)
   }
 }

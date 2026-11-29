@@ -67,3 +67,18 @@ output "hipaa_scp_policy_id" {
   description = "AWS Organizations Service Control Policy ID blocking non-BAA AWS services."
   value       = var.attach_organization_scp ? aws_organizations_policy.hipaa_enclave_guardrail[0].id : null
 }
+
+output "enclave_runtime_secret_arn" {
+  description = "AWS Secrets Manager ARN holding KMS-encrypted Zone-1 runtime secrets."
+  value       = aws_secretsmanager_secret.enclave_runtime.arn
+}
+
+output "enclave_ecs_cluster_arn" {
+  description = "ECS Fargate cluster ARN running the Zone-1 HIPAA PHI enclave API."
+  value       = aws_ecs_cluster.phi_enclave.arn
+}
+
+output "enclave_ecs_service_name" {
+  description = "ECS Fargate service name for the Zone-1 HIPAA PHI enclave API."
+  value       = aws_ecs_service.enclave_api.name
+}

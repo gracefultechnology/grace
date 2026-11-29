@@ -19,7 +19,7 @@ permissions:
 jobs:
   codeql:
     name: CodeQL (${{ matrix.language }})
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     permissions:
       actions: read
@@ -28,10 +28,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        language:
-          - javascript-typescript
-          - java-kotlin
-          - actions
+        include:
+          - language: javascript-typescript
+            os: ubuntu-24.04
+          - language: java-kotlin
+            os: ubuntu-24.04
+          - language: actions
+            os: ubuntu-24.04
+          - language: swift
+            os: macos-15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -67,7 +72,6 @@ jobs:
           scanners: vuln,secret
           severity: CRITICAL,HIGH
           ignore-unfixed: true
-          skip-dirs: vendor
           format: sarif
           output: trivy-fs.sarif
           exit-code: '1'
@@ -200,6 +204,38 @@ jobs:
             grace-sbom.cdx.json.sigstore.json
           if-no-files-found: warn
           retention-days: 90
+
+  enclave-check:
+    name: HIPAA Enclave Compliance Check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+          cache: pnpm
+
+      - name: Install dependencies and build enclave packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile
+          pnpm all //#gen @repo/shared#build @repo/platform#build
+
+      - name: Run strict enclave compliance check
+        shell: bash
+        run: |
+          set -euo pipefail
+          pnpm cli enclave check --strict --json
 
   enclave-iac-validate:
     name: Validate HIPAA Enclave OpenTofu & SCP

@@ -3,27 +3,55 @@ import {
   defaultCryptoBackend,
   minRetentionDays,
   verifyAuditChain,
+  type AuditActor,
+  type AuditCategory,
+  type AuditResultKind,
   type ChainedAuditRecord,
 } from "@repo/shared";
 import { Option, Schema } from "effect";
 import { defineCommand } from "../runner.ts";
-import { readUtf8File, requireNonEmptyFlag, requireSubcommand, writeHumanLines } from "./parse.ts";
+import { auditMeta } from "./descriptors.ts";
+import {
+  fetchEnclaveText,
+  parseEnclaveTargetUrl,
+  readUtf8File,
+  requireSubcommand,
+  writeHumanLines,
+} from "./parse.ts";
 
-const AUDIT_USAGE = "pnpm cli audit verify-chain --file <jsonl> [--expected-root <hex>] [--json]";
+const LIVE_AUDIT_TIMEOUT_MS = 15_000;
+
+const AUDIT_CATEGORIES = [
+  "Phi",
+  "Vault",
+  "RemoteControl",
+  "VoiceCall",
+  "Emergency",
+  "BreakGlass",
+  "Auth",
+] as const satisfies readonly [AuditCategory, ...AuditCategory[]];
+
+const AUDIT_RESULT_KINDS = [
+  "AllowAudit",
+  "DenyAudit",
+  "ErrorAudit",
+] as const satisfies readonly [AuditResultKind, ...AuditResultKind[]];
+
+const AUDIT_ACTORS = [
+  "AuditSenior",
+  "AuditPrimaryCaregiver",
+  "AuditCaregiver",
+  "AuditConcierge",
+  "AuditResponder",
+  "AuditEnclaveService",
+] as const satisfies readonly [AuditActor, ...AuditActor[]];
 
 const AuditRecordLineSchema = Schema.Struct({
   seq: Schema.Int,
   householdId: Schema.String,
-  category: Schema.Literals(["Phi", "Vault", "RemoteControl", "VoiceCall", "Emergency", "BreakGlass", "Auth"]),
-  resultKind: Schema.Literals(["AllowAudit", "DenyAudit", "ErrorAudit"]),
-  actor: Schema.Literals([
-    "AuditSenior",
-    "AuditPrimaryCaregiver",
-    "AuditCaregiver",
-    "AuditConcierge",
-    "AuditResponder",
-    "AuditEnclaveService",
-  ]),
+  category: Schema.Literals(AUDIT_CATEGORIES),
+  resultKind: Schema.Literals(AUDIT_RESULT_KINDS),
+  actor: Schema.Literals(AUDIT_ACTORS),
   actionCode: Schema.String,
   timestampIso: Schema.String,
   prevHashHex: Schema.String,
@@ -31,7 +59,14 @@ const AuditRecordLineSchema = Schema.Struct({
   retentionDays: Schema.optionalKey(Schema.Finite),
 });
 
+const LiveAuditChainResponseSchema = Schema.Struct({
+  retentionMinDays: Schema.Finite,
+  records: Schema.Array(AuditRecordLineSchema),
+});
+
 type ParsedAuditLine = typeof AuditRecordLineSchema.Type;
+const decodeAuditRecordLine = Schema.decodeUnknownOption(AuditRecordLineSchema);
+const decodeLiveAuditChainResponse = Schema.decodeUnknownOption(LiveAuditChainResponseSchema);
 
 interface AuditVerifyReport {
   readonly ok: boolean;
@@ -55,21 +90,67 @@ function parseAuditJsonl(content: string): ParseLinesOutcome {
     .filter((line) => line.length > 0);
   const records: ParsedAuditLine[] = [];
   for (let i = 0; i < rawLines.length; i++) {
-    const line = rawLines[i];
-    if (line === undefined) continue;
+    const line = rawLines[i] ?? "";
     let rawValue: unknown;
     try {
       rawValue = JSON.parse(line) as unknown;
     } catch {
       return { ok: false, lineNumber: i + 1, reason: "invalid_json_line" };
     }
-    const decoded = Schema.decodeUnknownOption(AuditRecordLineSchema)(rawValue);
+    const decoded = decodeAuditRecordLine(rawValue);
     if (Option.isNone(decoded)) {
       return { ok: false, lineNumber: i + 1, reason: "invalid_record_schema" };
     }
     records.push(decoded.value);
   }
   return { ok: true, records };
+}
+
+async function fetchLiveAuditRecords(
+  enclaveUrl: URL,
+  token: string,
+  expectedRoot: string | undefined,
+): Promise<
+  | { readonly ok: true; readonly records: readonly ParsedAuditLine[]; readonly retentionMinDays: number }
+  | { readonly ok: false; readonly message: string }
+> {
+  const endpoint = new URL("/api/product/enclave/audit/chain", enclaveUrl);
+  if (expectedRoot !== undefined) {
+    endpoint.searchParams.set("expectedRoot", expectedRoot);
+  }
+  const fetched = await fetchEnclaveText(
+    endpoint,
+    {
+      method: "GET",
+      headers: {
+        authorization: `Bearer ${token}`,
+        origin: enclaveUrl.origin,
+      },
+    },
+    LIVE_AUDIT_TIMEOUT_MS,
+  );
+  if (!fetched.ok) return fetched;
+  const { response, text } = fetched;
+  if (!response.ok && response.status !== 409) {
+    const detail = text.trim().slice(0, 500);
+    return {
+      ok: false,
+      message: `Zone-1 HIPAA enclave refused audit chain read (HTTP ${String(response.status)})${detail.length > 0 ? `: ${detail}` : "."}`,
+    };
+  }
+
+  let body: unknown;
+  try {
+    body = JSON.parse(text) as unknown;
+  } catch {
+    return { ok: false, message: "Zone-1 HIPAA enclave returned malformed JSON for audit chain." };
+  }
+
+  const decoded = decodeLiveAuditChainResponse(body);
+  if (Option.isNone(decoded)) {
+    return { ok: false, message: "Zone-1 HIPAA enclave returned an invalid audit chain payload." };
+  }
+  return { ok: true, records: decoded.value.records, retentionMinDays: decoded.value.retentionMinDays };
 }
 
 function countVerifiedBeforeBreak(records: readonly ChainedAuditRecord[], headHashHex: string): number {
@@ -102,26 +183,10 @@ function buildFailureReport(
 }
 
 export const auditCommand = defineCommand({
-  name: "audit",
-  summary: "Verify hash-chained HIPAA and SOC 2 WORM audit logs",
-  usage: AUDIT_USAGE,
-  flags: {
-    file: {
-      kind: "string",
-      short: "f",
-      description: "Path to hash-chained audit JSONL file",
-    },
-    "expected-root": {
-      kind: "string",
-      description: "Expected 64-char SHA-256 Merkle root hex digest",
-    },
-  },
-  run: ({ flags, positionals }, ctx) => {
-    const subError = requireSubcommand(positionals, "verify-chain", AUDIT_USAGE);
+  ...auditMeta,
+  run: async ({ flags, positionals }, ctx) => {
+    const subError = requireSubcommand(positionals, "verify-chain", auditMeta.usage);
     if (subError) return subError;
-
-    const fileFlag = requireNonEmptyFlag(flags.file, "file", AUDIT_USAGE);
-    if (!fileFlag.ok) return fileFlag.failure;
 
     const expectedRootRaw = flags["expected-root"];
     if (expectedRootRaw !== undefined && expectedRootRaw.trim().length === 0) {
@@ -129,29 +194,65 @@ export const auditCommand = defineCommand({
     }
     const expectedRoot = expectedRootRaw?.trim();
 
-    const loaded = readUtf8File(ctx.cwd, fileFlag.value);
-    if (!loaded.ok) return loaded.failure;
+    const fileRaw = flags.file?.trim() ?? "";
+    const enclaveUrlRaw = flags["enclave-url"]?.trim() ?? "";
+    if (fileRaw.length > 0 && enclaveUrlRaw.length > 0) {
+      return { ok: false, message: "Pass either --file or --enclave-url, not both.", exitCode: 2 };
+    }
+    if (fileRaw.length === 0 && enclaveUrlRaw.length === 0) {
+      return { ok: false, message: `Missing required --file or --enclave-url. Usage: ${auditMeta.usage}`, exitCode: 2 };
+    }
 
     const emitFail = (lines: readonly string[]) => {
       writeHumanLines(ctx, lines);
     };
 
-    const parsed = parseAuditJsonl(loaded.value.content);
-    if (!parsed.ok) {
-      const report: AuditVerifyReport = {
-        ok: false,
-        verifiedCount: 0,
-        headHashHex: GENESIS_AUDIT_HASH_HEX,
-        merkleRootHex: GENESIS_AUDIT_HASH_HEX,
-        expectedRootMatched: false,
-        minRetentionDays,
-        brokenAtSeq: parsed.lineNumber,
-        reason: parsed.reason,
-      };
-      return buildFailureReport(report, `Audit chain parse failed at line ${String(parsed.lineNumber)}: ${parsed.reason}`, emitFail);
+    let records: readonly ParsedAuditLine[];
+    let reportedRetentionFloor: number | undefined;
+    if (enclaveUrlRaw.length > 0) {
+      const targetUrl = parseEnclaveTargetUrl(enclaveUrlRaw);
+      if (targetUrl === undefined) {
+        return {
+          ok: false,
+          message: `Invalid --enclave-url "${enclaveUrlRaw}": expected an HTTPS Zone-1 origin (or localhost for testing).`,
+          exitCode: 2,
+        };
+      }
+      const token = (flags.token ?? process.env.GRACE_ENCLAVE_TOKEN ?? "").trim();
+      if (token.length === 0) {
+        return {
+          ok: false,
+          message: "Live audit verification requires --token or GRACE_ENCLAVE_TOKEN.",
+          exitCode: 2,
+        };
+      }
+      const fetched = await fetchLiveAuditRecords(targetUrl, token, expectedRoot);
+      if (!fetched.ok) {
+        return { ok: false, message: fetched.message, exitCode: 1 };
+      }
+      records = fetched.records;
+      reportedRetentionFloor = fetched.retentionMinDays;
+    } else {
+      const loaded = readUtf8File(ctx.cwd, fileRaw);
+      if (!loaded.ok) return loaded.failure;
+      const parsed = parseAuditJsonl(loaded.value.content);
+      if (!parsed.ok) {
+        const report: AuditVerifyReport = {
+          ok: false,
+          verifiedCount: 0,
+          headHashHex: GENESIS_AUDIT_HASH_HEX,
+          merkleRootHex: GENESIS_AUDIT_HASH_HEX,
+          expectedRootMatched: false,
+          minRetentionDays,
+          brokenAtSeq: parsed.lineNumber,
+          reason: parsed.reason,
+        };
+        return buildFailureReport(report, `Audit chain parse failed at line ${String(parsed.lineNumber)}: ${parsed.reason}`, emitFail);
+      }
+      records = parsed.records;
     }
 
-    if (parsed.records.length === 0) {
+    if (records.length === 0) {
       const report: AuditVerifyReport = {
         ok: false,
         verifiedCount: 0,
@@ -161,14 +262,14 @@ export const auditCommand = defineCommand({
         minRetentionDays,
         reason: "empty_audit_log",
       };
-      return buildFailureReport(report, "Audit log JSONL contains no records.", emitFail);
+      return buildFailureReport(report, "Audit log contains no records.", emitFail);
     }
 
-    const verification = verifyAuditChain(defaultCryptoBackend.sha256Hex, parsed.records, expectedRoot);
+    const verification = verifyAuditChain(defaultCryptoBackend.sha256Hex, records, expectedRoot);
     if (!verification.ok) {
       const verifiedCount = verification.reason === "merkle_root_mismatch"
         ? verification.count
-        : countVerifiedBeforeBreak(parsed.records, verification.headHashHex);
+        : countVerifiedBeforeBreak(records, verification.headHashHex);
       const report: AuditVerifyReport = {
         ok: false,
         verifiedCount,
@@ -182,12 +283,27 @@ export const auditCommand = defineCommand({
       return buildFailureReport(report, `Audit chain verification failed: ${verification.reason ?? "invalid_chain"}`, emitFail);
     }
 
-    const retentionViolation = parsed.records.find(
-      (record) => record.retentionDays !== undefined && record.retentionDays < minRetentionDays,
-    );
+    if (reportedRetentionFloor !== undefined && reportedRetentionFloor < minRetentionDays) {
+      const reason = `retention_below_floor_${String(reportedRetentionFloor)}`;
+      const report: AuditVerifyReport = {
+        ok: false,
+        verifiedCount: verification.count,
+        headHashHex: verification.headHashHex,
+        merkleRootHex: verification.merkleRootHex,
+        expectedRootMatched: verification.expectedRootMatched,
+        minRetentionDays,
+        reason,
+      };
+      return buildFailureReport(report, `Audit retention floor violation: ${reason}`, emitFail);
+    }
+
+    const retentionViolation = records
+      .flatMap((record) => (record.retentionDays !== undefined && record.retentionDays < minRetentionDays
+        ? [{ seq: record.seq, retentionDays: record.retentionDays }]
+        : []))
+      .at(0);
     if (retentionViolation !== undefined) {
-      const observedDays = retentionViolation.retentionDays ?? 0;
-      const reason = `retention_below_floor_${String(observedDays)}`;
+      const reason = `retention_below_floor_${String(retentionViolation.retentionDays)}`;
       const report: AuditVerifyReport = {
         ok: false,
         verifiedCount: verification.count,

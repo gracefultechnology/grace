@@ -137,3 +137,20 @@ variable "phi_enclave_ou_id" {
     error_message = "phi_enclave_ou_id must be a valid AWS Organizations OU ID when attach_organization_scp is true."
   }
 }
+
+variable "enclave_api_image" {
+  description = "Container image URI for the Zone-1 HIPAA PHI enclave API running on ECS Fargate."
+  type        = string
+  default     = "public.ecr.aws/docker/library/node:26-slim"
+}
+
+variable "enclave_api_desired_count" {
+  description = "Desired number of Multi-AZ Fargate tasks serving the Zone-1 PHI enclave API."
+  type        = number
+  default     = 2
+
+  validation {
+    condition     = var.enclave_api_desired_count >= 1
+    error_message = "enclave_api_desired_count must be at least 1."
+  }
+}

@@ -35,8 +35,10 @@ provider "aws" {
 provider "cloudflare" {}
 
 locals {
-  name_prefix = "grace-${var.environment}-phi"
-  az_count    = length(var.availability_zones)
+  name_prefix   = "grace-${var.environment}-phi"
+  az_count      = length(var.availability_zones)
+  api_subdomain = var.environment == "prod" ? "api" : "api-${var.environment}"
+  rtc_subdomain = var.environment == "prod" ? "rtc" : "rtc-${var.environment}"
 }
 
 data "aws_caller_identity" "enclave" {}
@@ -486,6 +488,18 @@ data "aws_iam_policy_document" "enclave_app_permissions" {
       aws_kms_key.document_vault.arn
     ]
   }
+
+  statement {
+    sid = "ReadEnclaveRuntimeSecrets"
+    actions = [
+      "secretsmanager:GetSecretValue",
+      "secretsmanager:DescribeSecret"
+    ]
+    resources = [
+      aws_secretsmanager_secret.enclave_runtime.arn,
+      aws_db_instance.phi_postgres.master_user_secret[0].secret_arn
+    ]
+  }
 }
 
 resource "aws_iam_role_policy" "enclave_app" {
@@ -630,6 +644,15 @@ resource "aws_vpc_security_group_egress_rule" "app_to_s3_gateway" {
   to_port           = 443
   ip_protocol       = "tcp"
   prefix_list_id    = aws_vpc_endpoint.s3.prefix_list_id
+}
+
+resource "aws_vpc_security_group_egress_rule" "app_https_nat_egress" {
+  security_group_id = aws_security_group.phi_app.id
+  description       = "Allow outbound TLS 443 via private NAT gateways to executed-BAA Telnyx, LiveKit, and scrubbed Zone-2 APIs"
+  from_port         = 443
+  to_port           = 443
+  ip_protocol       = "tcp"
+  cidr_ipv4         = "0.0.0.0/0"
 }
 
 resource "aws_vpc_security_group_ingress_rule" "rds_from_app" {
@@ -973,6 +996,29 @@ resource "aws_s3_bucket_policy" "document_vault_access_logs" {
   policy = data.aws_iam_policy_document.document_vault_access_logs_policy.json
 }
 
+resource "aws_s3_bucket_lifecycle_configuration" "document_vault_access_logs" {
+  bucket = aws_s3_bucket.document_vault_access_logs.id
+
+  rule {
+    id     = "expire-access-logs"
+    status = "Enabled"
+
+    filter {}
+
+    expiration {
+      days = 365
+    }
+
+    noncurrent_version_expiration {
+      noncurrent_days = 90
+    }
+
+    abort_incomplete_multipart_upload {
+      days_after_initiation = 7
+    }
+  }
+}
+
 resource "aws_s3_bucket" "document_vault" {
   bucket = "${local.name_prefix}-document-vault-${data.aws_caller_identity.enclave.account_id}"
 }
@@ -1027,6 +1073,10 @@ resource "aws_s3_bucket_lifecycle_configuration" "document_vault" {
     status = "Enabled"
 
     filter {}
+
+    noncurrent_version_expiration {
+      noncurrent_days = 90
+    }
 
     abort_incomplete_multipart_upload {
       days_after_initiation = 7
@@ -1258,6 +1308,30 @@ resource "aws_s3_bucket_policy" "compliance_audit_access_logs" {
   policy   = data.aws_iam_policy_document.compliance_audit_access_logs_policy.json
 }
 
+resource "aws_s3_bucket_lifecycle_configuration" "compliance_audit_access_logs" {
+  provider = aws.compliance
+  bucket   = aws_s3_bucket.compliance_audit_access_logs.id
+
+  rule {
+    id     = "expire-compliance-access-logs"
+    status = "Enabled"
+
+    filter {}
+
+    expiration {
+      days = 365
+    }
+
+    noncurrent_version_expiration {
+      noncurrent_days = 90
+    }
+
+    abort_incomplete_multipart_upload {
+      days_after_initiation = 7
+    }
+  }
+}
+
 resource "aws_s3_bucket" "compliance_audit_worm" {
   provider            = aws.compliance
   bucket              = "grace-${var.environment}-audit-worm-${data.aws_caller_identity.compliance.account_id}"
@@ -1434,9 +1508,124 @@ resource "aws_lb" "rtc_media" {
   enable_deletion_protection = true
 }
 
+resource "aws_secretsmanager_secret" "enclave_runtime" {
+  name                    = "grace/${var.environment}/enclave-runtime"
+  description             = "KMS-encrypted Zone-1 HIPAA enclave runtime credentials (Telnyx BAA, LiveKit BAA, carrier webhook secret)"
+  kms_key_id              = aws_kms_key.phi_data.arn
+  recovery_window_in_days = 30
+}
+
+resource "aws_cloudwatch_log_group" "enclave_api" {
+  name              = "/grace/${var.environment}/enclave-api"
+  retention_in_days = 365
+  kms_key_id        = aws_kms_key.enclave_logs.arn
+}
+
+resource "aws_iam_role" "enclave_ecs_execution" {
+  name               = "${local.name_prefix}-ecs-execution-role"
+  assume_role_policy = data.aws_iam_policy_document.ecs_task_assume.json
+}
+
+resource "aws_iam_role_policy_attachment" "enclave_ecs_execution" {
+  role       = aws_iam_role.enclave_ecs_execution.name
+  policy_arn = "arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
+}
+
+data "aws_iam_policy_document" "enclave_ecs_execution_secrets" {
+  statement {
+    sid = "ReadRuntimeSecretsAndDecrypt"
+    actions = [
+      "secretsmanager:GetSecretValue",
+      "kms:Decrypt"
+    ]
+    resources = [
+      aws_secretsmanager_secret.enclave_runtime.arn,
+      aws_kms_key.phi_data.arn
+    ]
+  }
+}
+
+resource "aws_iam_role_policy" "enclave_ecs_execution_secrets" {
+  name   = "${local.name_prefix}-ecs-execution-secrets"
+  role   = aws_iam_role.enclave_ecs_execution.id
+  policy = data.aws_iam_policy_document.enclave_ecs_execution_secrets.json
+}
+
+resource "aws_ecs_cluster" "phi_enclave" {
+  name = "${local.name_prefix}-cluster"
+
+  setting {
+    name  = "containerInsights"
+    value = "enabled"
+  }
+}
+
+resource "aws_ecs_task_definition" "enclave_api" {
+  family                   = "${local.name_prefix}-api"
+  requires_compatibilities = ["FARGATE"]
+  network_mode             = "awsvpc"
+  cpu                      = "1024"
+  memory                   = "2048"
+  execution_role_arn       = aws_iam_role.enclave_ecs_execution.arn
+  task_role_arn            = aws_iam_role.enclave_app.arn
+
+  container_definitions = jsonencode([
+    {
+      name                   = "enclave-api"
+      image                  = var.enclave_api_image
+      essential              = true
+      readonlyRootFilesystem = true
+      portMappings = [
+        {
+          containerPort = 8443
+          protocol      = "tcp"
+        }
+      ]
+      environment = [
+        { name = "ENCLAVE_ZONE_MODE", value = "two-zone-hipaa" },
+        { name = "ZONE1_BAA_EXECUTED", value = "true" },
+        { name = "AWS_REGION", value = data.aws_region.current.name },
+        { name = "AWS_ACCOUNT_ID", value = data.aws_caller_identity.enclave.account_id },
+        { name = "PORT", value = "8443" }
+      ]
+      logConfiguration = {
+        logDriver = "awslogs"
+        options = {
+          "awslogs-group"         = aws_cloudwatch_log_group.enclave_api.name
+          "awslogs-region"        = data.aws_region.current.name
+          "awslogs-stream-prefix" = "enclave-api"
+        }
+      }
+    }
+  ])
+}
+
+resource "aws_ecs_service" "enclave_api" {
+  name                              = "${local.name_prefix}-api"
+  cluster                           = aws_ecs_cluster.phi_enclave.id
+  task_definition                   = aws_ecs_task_definition.enclave_api.arn
+  desired_count                     = var.enclave_api_desired_count
+  launch_type                       = "FARGATE"
+  health_check_grace_period_seconds = 60
+
+  network_configuration {
+    subnets          = aws_subnet.private_app[*].id
+    security_groups  = [aws_security_group.phi_app.id]
+    assign_public_ip = false
+  }
+
+  load_balancer {
+    target_group_arn = aws_lb_target_group.phi_api.arn
+    container_name   = "enclave-api"
+    container_port   = 8443
+  }
+
+  depends_on = [aws_lb_listener.phi_api_https]
+}
+
 resource "cloudflare_record" "api_dns_only" {
   zone_id = var.cloudflare_zone_id
-  name    = "api"
+  name    = local.api_subdomain
   type    = "CNAME"
   content = aws_lb.phi_api.dns_name
   ttl     = 300
@@ -1446,7 +1635,7 @@ resource "cloudflare_record" "api_dns_only" {
 
 resource "cloudflare_record" "rtc_dns_only" {
   zone_id = var.cloudflare_zone_id
-  name    = "rtc"
+  name    = local.rtc_subdomain
   type    = "CNAME"
   content = aws_lb.rtc_media.dns_name
   ttl     = 300

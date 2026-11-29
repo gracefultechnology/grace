@@ -1,4 +1,5 @@
 // spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"; spec/app/conversation.md, "Story: Talk with Grace through her cloud voice"
+const UTF8_FATAL_DECODER = new TextDecoder("utf-8", { fatal: true })
 const SESSION_COOKIE = "__Host-eliza-session="
 const SESSION_TOKEN = /^eliza_session_[A-Za-z0-9_-]{43}$/
 const HOSTED_SESSION_ROUTES: ReadonlySet<string> = new Set<`${"GET" | "POST"} /${string}`>([
@@ -54,14 +55,6 @@ export function hostedSessionRequest(request: Request, url: URL, webOrigin: stri
 }
 
 /** @throws {never} */
-export function stripeWebhookRequest(request: Request, url: URL): Request {
-  if (request.method !== "POST" || url.pathname !== "/api/v1/billing/webhook") return request
-  const destination = new URL(url)
-  destination.pathname = "/api/stripe/webhook"
-  return new Request(destination, request)
-}
-
-/** @throws {never} */
 export function isReturnTemplate(pathname: string): boolean {
   try {
     return /^\/(?:return-to-app(?:\.connected)?|checkout-outcome\.(?:paid|canceled))\.html$/.test(decodeURI(pathname))
@@ -105,15 +98,10 @@ export async function readBoundedJsonBody(request: Request, maxBytes: number): P
     return { kind: "invalid", detail: "unreadable_body" }
   }
   if (totalBytes === 0) return { kind: "ok", value: {} }
-  const merged = new Uint8Array(totalBytes)
-  let offset = 0
-  for (const chunk of chunks) {
-    merged.set(chunk, offset)
-    offset += chunk.byteLength
-  }
+  const merged = chunks.length === 1 ? (chunks[0] ?? new Uint8Array()) : concatChunks(chunks, totalBytes)
   let rawText: string
   try {
-    rawText = new TextDecoder("utf-8", { fatal: true }).decode(merged)
+    rawText = UTF8_FATAL_DECODER.decode(merged)
   } catch {
     return { kind: "invalid", detail: "invalid_utf8" }
   }
@@ -123,4 +111,58 @@ export async function readBoundedJsonBody(request: Request, maxBytes: number): P
   } catch {
     return { kind: "invalid", detail: "invalid_json" }
   }
+}
+
+function concatChunks(chunks: readonly Uint8Array[], totalBytes: number): Uint8Array {
+  const merged = new Uint8Array(totalBytes)
+  let offset = 0
+  for (const chunk of chunks) {
+    merged.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return merged
+}
+
+/** @throws {never} */
+export function generateRequestId(): string {
+  return crypto.randomUUID()
+}
+
+/** @throws {never} */
+export function jsonResponse(
+  status: number,
+  payload: unknown,
+  headers?: Readonly<Record<string, string>>,
+): Response {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      ...(headers ?? {}),
+    },
+  })
+}
+
+/** @throws {never} */
+export function emptyResponse(
+  status: number,
+  headers?: Readonly<Record<string, string>>,
+): Response {
+  return new Response(null, headers === undefined ? { status } : { status, headers })
+}
+
+/** @throws {never} */
+export function attachResponseHeaders(
+  response: Response,
+  extra: Readonly<Record<string, string>>,
+): Response {
+  const headers = new Headers(response.headers)
+  for (const [key, value] of Object.entries(extra)) {
+    headers.set(key, value)
+  }
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  })
 }

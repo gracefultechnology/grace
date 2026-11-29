@@ -1,14 +1,10 @@
-import type { RegisteredCommand } from "../runner.ts";
-import { auditCommand } from "./audit.ts";
-import { drCommand } from "./dr.ts";
-import { enclaveCommand } from "./enclave.ts";
-import { privacyCommand } from "./privacy.ts";
-import { statusCommand } from "./status.ts";
+import { lazyCommand, type RegisteredCommand } from "../runner.ts";
+import { auditMeta, drMeta, enclaveMeta, privacyMeta, statusMeta } from "./descriptors.ts";
 
 export const commands: readonly RegisteredCommand[] = [
-  statusCommand,
-  auditCommand,
-  drCommand,
-  privacyCommand,
-  enclaveCommand,
+  lazyCommand(statusMeta, async () => (await import("./status.ts")).statusCommand),
+  lazyCommand(auditMeta, async () => (await import("./audit.ts")).auditCommand),
+  lazyCommand(drMeta, async () => (await import("./dr.ts")).drCommand),
+  lazyCommand(privacyMeta, async () => (await import("./privacy.ts")).privacyCommand),
+  lazyCommand(enclaveMeta, async () => (await import("./enclave.ts")).enclaveCommand),
 ];

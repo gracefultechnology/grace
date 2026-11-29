@@ -366,6 +366,48 @@ describe("project CLI", () => {
           minRetentionDays,
         },
       });
+
+      const auditServer = http.createServer((req, res) => {
+        if (req.url?.startsWith("/api/product/enclave/audit/chain") && req.headers.authorization === "Bearer audit_tok") {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ retentionMinDays: minRetentionDays, records }));
+          return;
+        }
+        res.writeHead(401, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: "authentication_required" }));
+      });
+      await new Promise<void>((resolve) => {
+        auditServer.listen(0, "127.0.0.1", () => resolve());
+      });
+      try {
+        const addr = auditServer.address();
+        if (addr === null || typeof addr === "string") throw new Error("Expected TCP address");
+        const liveAudit = await runRecorded(
+          [
+            "audit",
+            "verify-chain",
+            "--enclave-url",
+            `http://127.0.0.1:${String(addr.port)}`,
+            "--token",
+            "audit_tok",
+            "--expected-root",
+            merkleRootHex,
+            "--json",
+          ],
+          templateRoot,
+          dir,
+        );
+        expect(liveAudit.exitCode).toBe(0);
+        expect(parseJson(liveAudit.out)).toMatchObject({
+          ok: true,
+          command: "audit",
+          data: { ok: true, verifiedCount: 3, expectedRootMatched: true },
+        });
+      } finally {
+        await new Promise<void>((resolve, reject) => {
+          auditServer.close((err) => (err ? reject(err) : resolve()));
+        });
+      }
     });
   });
 
@@ -395,7 +437,6 @@ describe("project CLI", () => {
           hdekPresent: true,
           wormAuditIntact: true,
           wormRetentionDays: minRetentionDays,
-          signerPublicKeyPem,
         },
         privateKey,
       );
@@ -443,7 +484,6 @@ describe("project CLI", () => {
           hdekPresent: true,
           wormAuditIntact: true,
           wormRetentionDays: minRetentionDays,
-          signerPublicKeyPem: attackerPair.publicKey.export({ type: "spki", format: "pem" }).toString(),
         },
         attackerPair.privateKey,
       );
@@ -578,6 +618,16 @@ describe("project CLI", () => {
           ],
         },
       });
+
+      const { wormRetentionDays: _omitted, ...missingRetention } = passingManifest;
+      const missingRetentionPath = path.join(dir, "dr-no-retention.json");
+      fs.writeFileSync(missingRetentionPath, JSON.stringify(missingRetention, null, 2));
+      const missingRetentionRes = await runRecorded(
+        ["dr", "verify-restore", "--manifest", missingRetentionPath, "--trusted-key", trustedKeyPath, "--json"],
+        templateRoot,
+        dir,
+      );
+      expect(missingRetentionRes.exitCode).toBe(1);
     });
   });
 
@@ -811,7 +861,45 @@ describe("project CLI", () => {
       expect(driftedRlsCheck?.passed).toBe(false);
       expect(driftedRlsCheck?.detail).toContain("grace_current_invite_token_hash_fn");
       expect(driftedRlsCheck?.detail).toContain("grace_care_circle_members_rls_select");
+
+      fs.copyFileSync(path.join(templateRoot, "infra/hipaa-enclave/rds-rls.sql"), driftedRlsPath);
+      fs.writeFileSync(
+        path.join(warnRoot, "apps/cloud/wrangler.jsonc"),
+        `// Zone-0 JSONC comment\n{\n  /* block comment */\n  "name": "grace-zone0-edge-jsonc",\n  "workers_dev": false,\n  "preview_urls": false,\n  "vars": { "ENCLAVE_ZONE_MODE": "two-zone-hipaa", },\n}\n`,
+      );
+      const jsoncClean = await runRecorded(["enclave", "check", "--strict", "--json"], warnRoot, warnRoot);
+      expect(jsoncClean.exitCode).toBe(0);
     });
+
+    let emitCfRay = false;
+    const healthServer = http.createServer((req, res) => {
+      if (req.url === "/health") {
+        const headers: Record<string, string> = { "content-type": "application/json" };
+        if (emitCfRay) headers["cf-ray"] = "8a1b2c3d-IAD";
+        res.writeHead(200, headers);
+        res.end(JSON.stringify({ status: "ok", zone: "zone-1-hipaa-phi-enclave" }));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    await new Promise<void>((resolve) => {
+      healthServer.listen(0, "127.0.0.1", () => resolve());
+    });
+    try {
+      const addr = healthServer.address();
+      if (addr === null || typeof addr === "string") throw new Error("Expected TCP address");
+      const baseUrl = `http://127.0.0.1:${String(addr.port)}`;
+      const liveOk = await runRecorded(["enclave", "check", "--strict", "--enclave-url", baseUrl, "--json"]);
+      expect(liveOk.exitCode).toBe(0);
+      emitCfRay = true;
+      const liveCfFail = await runRecorded(["enclave", "check", "--strict", "--enclave-url", baseUrl, "--json"]);
+      expect(liveCfFail.exitCode).toBe(1);
+    } finally {
+      await new Promise<void>((resolve, reject) => {
+        healthServer.close((err) => (err ? reject(err) : resolve()));
+      });
+    }
   });
 
   test("executes directly on Node 26 via src/main.ts", () => {

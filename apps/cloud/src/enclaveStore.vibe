@@ -39,7 +39,12 @@ import {
   minRetentionDays,
   verifyAuditChain,
 } from "@repo/shared"
-import type { EnclaveDbClient } from "./enclaveSchemas.ts"
+import {
+  type EnclaveDbClient,
+  type EnclaveDbQueryable,
+  type EnclaveEnv,
+  resolveKmsKeyArn,
+} from "./enclaveSchemas.ts"
 
 export error EnclaveDbError {
   operation: string
@@ -66,7 +71,10 @@ export interface ResolvedCaller {
   readonly hdekStatus: HdekStatus
 }
 
+export type HouseholdLockMode = "exclusive" | "shared"
+
 export interface HouseholdTxOptions {
+  readonly lock?: HouseholdLockMode
   readonly allowShreddedReadOnly?: boolean
   readonly allowShredExecution?: boolean
   readonly inviteAcceptance?: {
@@ -77,10 +85,11 @@ export interface HouseholdTxOptions {
 
 export interface AuditPersistenceSink {
   dbFailure: EnclaveDbError | undefined
+  lastAuditSeq: number | undefined
 }
 
 export function createAuditPersistenceSink(): AuditPersistenceSink {
-  return { dbFailure: undefined }
+  return { dbFailure: undefined, lastAuditSeq: undefined }
 }
 
 export interface PersistedAuditAppend {
@@ -89,7 +98,13 @@ export interface PersistedAuditAppend {
   readonly actionCode: string
   readonly rawPayload?: string
   readonly sealBatch?: boolean
+  readonly includeSummary?: boolean
   readonly by: AuditActor
+}
+
+export interface AuditPage {
+  readonly afterSeq: number
+  readonly limit: number
 }
 
 interface MerkleBatchSummary {
@@ -116,15 +131,41 @@ interface VaultRecoveryRow {
 }
 
 interface PersistedVoiceState {
+  readonly callSeq: number | undefined
   readonly state: OutboundCall
   readonly callRef: string | undefined
+}
+
+interface PersistedDocumentRow {
+  readonly documentId: string
+  readonly docCategory: string
+  readonly versionNumber: number
+  readonly visibilityScope: string
+  readonly agentContextAllowed: boolean
+  readonly externalCallShareable: boolean
+  readonly highSensitivity: boolean
+  readonly indexedForRag: boolean
+  readonly quarantineStatus: string
+  readonly ciphertextHex: string
+}
+
+export interface DocumentUpsertInput {
+  readonly documentId: string
+  readonly docCategory: string
+  readonly visibilityScope: string
+  readonly agentContextAllowed: boolean
+  readonly externalCallShareable: boolean
+  readonly highSensitivity: boolean
+  readonly indexedForRag: boolean
+  readonly quarantineStatus: string
+  readonly ciphertextHex: string
 }
 
 function dbErrorDetail(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause)
 }
 
-export effect function dbQuery(db: EnclaveDbClient, sql: string, params: readonly unknown[] = []) {
+export effect function dbQuery(db: EnclaveDbQueryable, sql: string, params: readonly unknown[] = []) {
   return try tryPromise({
     try: () => db.query(sql, params),
     catch: (cause) => new EnclaveDbError({ operation: sql.slice(0, 48), detail: dbErrorDetail(cause) }),
@@ -149,42 +190,52 @@ function readBool(row: Readonly<Record<string, unknown>>, key: string, fallback 
   return typeof value === "boolean" ? value : fallback
 }
 
-function parseFromLiterals<T extends string>(value: string, allowed: readonly T[], fallback: T): T {
-  for (const item of allowed) {
-    if (item === value) return item
-  }
-  return fallback
+function isLiteral<T extends string>(value: string, allowed: ReadonlySet<T>): value is T {
+  const known: ReadonlySet<string> = allowed
+  return known.has(value)
 }
 
-const AUDIT_CATEGORIES: readonly AuditCategory[] = ["Phi", "Vault", "RemoteControl", "VoiceCall", "Emergency", "BreakGlass", "Auth"]
-const AUDIT_RESULTS: readonly AuditResultKind[] = ["AllowAudit", "DenyAudit", "ErrorAudit"]
-const AUDIT_ACTORS: readonly AuditActor[] = ["AuditSenior", "AuditPrimaryCaregiver", "AuditCaregiver", "AuditConcierge", "AuditResponder", "AuditEnclaveService"]
-const HDEK_STATUSES: readonly HdekStatus[] = ["HdekActive", "HdekShredPending", "HdekDestroyed"]
-const CARE_PLANS: readonly CarePlanMode[] = ["Independent", "Collaborative", "ManagedMemorySupport"]
-const VAULT_MODES: readonly VaultMode[] = ["SeniorFull", "SeniorAutofillOnly"]
-const ACTOR_ROLES: readonly ActorRole[] = ["SeniorOwner", "PrimaryCaregiver", "CaregiverEditor", "FamilyMember", "CareHelper", "ConciergeAgent", "EmergencyResponder"]
-const MEMBER_STATUSES: readonly MemberStatus[] = ["InvitedMember", "ActiveMember", "RevokedMember"]
-const RECOVERY_PHASES: readonly RecoveryPhase[] = ["RecoveryIdle", "RecoveryPending72h", "RecoveryVetoed", "RecoveryCompleted"]
-const SOS_TIERS: readonly SosTier[] = ["Tier0CaregiverAnd911", "Tier1UlDispatch"]
-const EMERGENCY_PHASES: readonly EmergencyPhase[] = ["Standby", "EmergencyActive", "EmergencyResolved"]
-const DISPATCH_SCOPES: readonly DispatchPayloadScope[] = ["NoDispatch", "MinimalDispatchOnly", "FullMedicalProfileWithBaa"]
-const EMERGENCY_ACTORS: readonly EmergencyActor[] = ["SosSenior", "SosPrimaryCaregiver", "SosConciergeDualApproved", "SosEmergencyResponder", "SosEnclaveHost"]
-const TASK_PHASES: readonly ConciergeTask["phase"][] = ["Intake", "Scoping", "AIExecuting", "AwaitingApproval", "HumanEscalated", "UncertainPending", "ObservedComplete", "Cancelled"]
-const CONTEXT_SLICES: readonly ConciergeTask["contextSlice"][] = ["NoSlice", "AppointmentSlice", "RideSlice", "GrocerySlice", "MedicationSlice", "BillSlice", "HomeServiceSlice"]
-const VOICE_PHASES: readonly CallPhase[] = ["CallIdle", "Dialing", "Disclosing", "ActiveConversation", "HoldMonitor", "WarmConference", "LeavingVoicemail", "HumanTransferred", "CallEnded"]
-const CALLER_ID_SOURCES: readonly CallerIdSource[] = ["NoCallerId", "SharedAttestedPoolDid", "SeniorPersonalNumber"]
-const ATTESTATION_LEVELS: readonly AttestationLevel[] = ["NoAttestation", "StirShakenA", "StirShakenB", "StirShakenC"]
-const CONSENT_STATES: readonly ConsentState[] = ["ConsentPending", "ConsentGranted", "ConsentNotesRefused", "ConsentAiRefused"]
-
-export effect function resolveAccountHousehold(db: EnclaveDbClient, account: string) {
-  const result = try dbQuery(db, "SELECT organization_id FROM accounts WHERE key = $1 AND status = 'active'", [account])
-  const row = result.rows[0]
-  if (row === undefined) return undefined
-  const orgId = readString(row, "organization_id")
-  return orgId.length > 0 ? orgId : undefined
+effect function decodeLiteral<T extends string>(row: Readonly<Record<string, unknown>>, key: string, allowed: ReadonlySet<T>) {
+  const value = row[key]
+  if (typeof value === "string" && isLiteral(value, allowed)) return value
+  throw new EnclaveDbError({ operation: "decode_row", detail: `invalid ${key}` })
 }
 
-effect function bootstrapNewHousehold(db: EnclaveDbClient, householdId: string, account: string) {
+effect function decodeText(row: Readonly<Record<string, unknown>>, key: string) {
+  const value = row[key]
+  if (typeof value === "string") return value
+  throw new EnclaveDbError({ operation: "decode_row", detail: `invalid ${key}` })
+}
+
+effect function decodeInt(row: Readonly<Record<string, unknown>>, key: string) {
+  const value = row[key]
+  if (typeof value === "number" && Number.isSafeInteger(value)) return value
+  if (typeof value === "bigint") return Number(value)
+  if (typeof value === "string" && /^-?\d+$/.test(value)) return Number(value)
+  throw new EnclaveDbError({ operation: "decode_row", detail: `invalid ${key}` })
+}
+
+const AUDIT_CATEGORIES: ReadonlySet<AuditCategory> = new Set(["Phi", "Vault", "RemoteControl", "VoiceCall", "Emergency", "BreakGlass", "Auth"])
+const AUDIT_RESULTS: ReadonlySet<AuditResultKind> = new Set(["AllowAudit", "DenyAudit", "ErrorAudit"])
+const AUDIT_ACTORS: ReadonlySet<AuditActor> = new Set(["AuditSenior", "AuditPrimaryCaregiver", "AuditCaregiver", "AuditConcierge", "AuditResponder", "AuditEnclaveService"])
+const HDEK_STATUSES: ReadonlySet<HdekStatus> = new Set(["HdekActive", "HdekShredPending", "HdekDestroyed"])
+const CARE_PLANS: ReadonlySet<CarePlanMode> = new Set(["Independent", "Collaborative", "ManagedMemorySupport"])
+const VAULT_MODES: ReadonlySet<VaultMode> = new Set(["SeniorFull", "SeniorAutofillOnly"])
+const ACTOR_ROLES: ReadonlySet<ActorRole> = new Set(["SeniorOwner", "PrimaryCaregiver", "CaregiverEditor", "FamilyMember", "CareHelper", "ConciergeAgent", "EmergencyResponder"])
+const MEMBER_STATUSES: ReadonlySet<MemberStatus> = new Set(["InvitedMember", "ActiveMember", "RevokedMember"])
+const RECOVERY_PHASES: ReadonlySet<RecoveryPhase> = new Set(["RecoveryIdle", "RecoveryPending72h", "RecoveryVetoed", "RecoveryCompleted"])
+const SOS_TIERS: ReadonlySet<SosTier> = new Set(["Tier0CaregiverAnd911", "Tier1UlDispatch"])
+const EMERGENCY_PHASES: ReadonlySet<EmergencyPhase> = new Set(["Standby", "EmergencyActive", "EmergencyResolved"])
+const DISPATCH_SCOPES: ReadonlySet<DispatchPayloadScope> = new Set(["NoDispatch", "MinimalDispatchOnly", "FullMedicalProfileWithBaa"])
+const EMERGENCY_ACTORS: ReadonlySet<EmergencyActor> = new Set(["SosSenior", "SosPrimaryCaregiver", "SosConciergeDualApproved", "SosEmergencyResponder", "SosEnclaveHost"])
+const TASK_PHASES: ReadonlySet<ConciergeTask["phase"]> = new Set(["Intake", "Scoping", "AIExecuting", "AwaitingApproval", "HumanEscalated", "UncertainPending", "ObservedComplete", "Cancelled"])
+const CONTEXT_SLICES: ReadonlySet<ConciergeTask["contextSlice"]> = new Set(["NoSlice", "AppointmentSlice", "RideSlice", "GrocerySlice", "MedicationSlice", "BillSlice", "HomeServiceSlice"])
+const VOICE_PHASES: ReadonlySet<CallPhase> = new Set(["CallIdle", "Dialing", "Disclosing", "ActiveConversation", "HoldMonitor", "WarmConference", "LeavingVoicemail", "HumanTransferred", "CallEnded"])
+const CALLER_ID_SOURCES: ReadonlySet<CallerIdSource> = new Set(["NoCallerId", "SharedAttestedPoolDid", "SeniorPersonalNumber"])
+const ATTESTATION_LEVELS: ReadonlySet<AttestationLevel> = new Set(["NoAttestation", "StirShakenA", "StirShakenB", "StirShakenC"])
+const CONSENT_STATES: ReadonlySet<ConsentState> = new Set(["ConsentPending", "ConsentGranted", "ConsentNotesRefused", "ConsentAiRefused"])
+
+effect function bootstrapNewHousehold(db: EnclaveDbQueryable, env: EnclaveEnv, householdId: string, account: string) {
   try dbQuery(db, "SELECT set_config('app.current_actor_role', 'EnclaveSystem', true)")
   try dbQuery(
     db,
@@ -194,7 +245,7 @@ effect function bootstrapNewHousehold(db: EnclaveDbClient, householdId: string, 
   try dbQuery(
     db,
     "INSERT INTO grace_household_keys (household_id, kms_key_arn) VALUES ($1, $2) ON CONFLICT (household_id) DO NOTHING",
-    [householdId, `arn:aws:kms:us-east-1:000000000000:alias/grace-hdek-${householdId}`],
+    [householdId, resolveKmsKeyArn(env, householdId)],
   )
   try dbQuery(
     db,
@@ -208,9 +259,11 @@ effect function bootstrapNewHousehold(db: EnclaveDbClient, householdId: string, 
   )
 }
 
-effect function lockHouseholdAndReadHdek(db: EnclaveDbClient, householdId: string) {
-  try dbQuery(db, "SELECT set_config('app.current_household_id', $1, true)", [householdId])
-  try dbQuery(db, "SELECT pg_advisory_xact_lock(hashtext($1))", [householdId])
+effect function lockHouseholdAndReadHdek(db: EnclaveDbQueryable, householdId: string, lock: HouseholdLockMode = "exclusive") {
+  const lockSql = lock === "shared"
+    ? "SELECT set_config('app.current_household_id', $1, true), pg_advisory_xact_lock_shared(hashtextextended($1, 0))"
+    : "SELECT set_config('app.current_household_id', $1, true), pg_advisory_xact_lock(hashtextextended($1, 0))"
+  try dbQuery(db, lockSql, [householdId])
   return (try dbQuery(
     db,
     "SELECT hdek_status FROM grace_household_keys WHERE household_id = $1 LIMIT 1",
@@ -218,11 +271,32 @@ effect function lockHouseholdAndReadHdek(db: EnclaveDbClient, householdId: strin
   )).rows[0]
 }
 
-effect function rollbackBestEffort(db: EnclaveDbClient) {
-  dbQuery(db, "ROLLBACK") catch () => undefined
+effect function setCallerRole(db: EnclaveDbQueryable, actorRole: ActorRole, isVaultExecutor: boolean) {
+  try dbQuery(
+    db,
+    "SELECT set_config('app.current_actor_role', $1, true), set_config('app.current_is_vault_executor', $2, true)",
+    [actorRole, isVaultExecutor ? "true" : "false"],
+  )
 }
 
-effect function runInDbTransaction<A, E, R>(db: EnclaveDbClient, body: () => A!E!R) {
+effect function syncBreakGlassGuc(db: EnclaveDbQueryable, householdId: string) {
+  const row = (try dbQuery(
+    db,
+    "SELECT EXISTS (SELECT 1 FROM grace_emergency_incidents WHERE household_id = $1 AND break_glass_active = TRUE AND break_glass_expires_at > NOW()) AS active",
+    [householdId],
+  )).rows[0]
+  const active = row !== undefined && readBool(row, "active", false)
+  try dbQuery(db, "SELECT set_config('app.break_glass_active', $1, true)", [active ? "true" : "false"])
+  return active
+}
+
+effect function rollbackWithLog(db: EnclaveDbQueryable) {
+  dbQuery(db, "ROLLBACK") catch effect (err) => {
+    try logError(JSON.stringify({ event: "enclave_rollback_failed", operation: err.operation, detail: err.detail }))
+  }
+}
+
+effect function runManualTransaction<A, E>(db: EnclaveDbQueryable, body: () => A!E) {
   try dbQuery(db, "BEGIN")
   let committed = false
   return try Effect.onExit(
@@ -232,20 +306,67 @@ effect function runInDbTransaction<A, E, R>(db: EnclaveDbClient, body: () => A!E
       committed = true
       return value
     },
-    (exitResult) => (!committed || Exit.isFailure(exitResult) ? rollbackBestEffort(db) : Effect.void),
+    (exitResult) => (!committed || Exit.isFailure(exitResult) ? rollbackWithLog(db) : Effect.void),
   )
 }
 
-effect function lockHouseholdRequireHdekStatus(db: EnclaveDbClient, householdId: string, missingReason: string) {
-  const keyRow = try lockHouseholdAndReadHdek(db, householdId)
+effect function fromExitValue<A, E>(exitResult: Exit.Exit<A, E>): A!E {
+  if (Exit.isSuccess(exitResult)) return exitResult.value
+  return try Effect.failCause(exitResult.cause)
+}
+
+effect function runInDbTransaction<A, E>(db: EnclaveDbClient, body: (tx: EnclaveDbQueryable) => A!E) {
+  if (db.withTransaction !== undefined) {
+    const withTransaction = db.withTransaction
+    let failedExit: Exit.Exit<A, E> | undefined
+    const outcome = tryPromise({
+      try: () =>
+        withTransaction(async (tx) => {
+          const exitResult = await runPromiseExit(body(tx))
+          if (Exit.isFailure(exitResult)) {
+            failedExit = exitResult
+            throw new Error("rollback_effect_failure")
+          }
+          return exitResult.value
+        }),
+      catch: (cause) =>
+        failedExit !== undefined
+          ? ({ kind: "effect_exit" as const, exit: failedExit })
+          : ({ kind: "db_error" as const, error: new EnclaveDbError({ operation: "transaction", detail: dbErrorDetail(cause) }) }),
+    })
+    return outcome catch effect (wrapped) => {
+      if (wrapped.kind === "effect_exit") {
+        return try fromExitValue(wrapped.exit)
+      }
+      throw wrapped.error
+    }
+  }
+  if (db.withClient !== undefined) {
+    const withClient = db.withClient
+    const exitResult = try tryPromise({
+      try: () => withClient((tx) => runPromiseExit(runManualTransaction(tx, () => body(tx)))),
+      catch: (cause) => new EnclaveDbError({ operation: "with_client", detail: dbErrorDetail(cause) }),
+    })
+    return try fromExitValue(exitResult)
+  }
+  return try runManualTransaction(db, () => body(db))
+}
+
+effect function lockHouseholdRequireHdekStatus(
+  db: EnclaveDbQueryable,
+  householdId: string,
+  missingReason: string,
+  lock: HouseholdLockMode = "exclusive",
+) {
+  const keyRow = try lockHouseholdAndReadHdek(db, householdId, lock)
   if (keyRow === undefined) {
     throw new CallerMembershipDenied({ householdId, reason: missingReason })
   }
-  return parseFromLiterals(readString(keyRow, "hdek_status"), HDEK_STATUSES, "HdekDestroyed")
+  return try decodeLiteral(keyRow, "hdek_status", HDEK_STATUSES)
 }
 
 effect function resolveInviteCaller(
-  db: EnclaveDbClient,
+  db: EnclaveDbQueryable,
   defaultHouseholdId: string,
   account: string,
   invite: { readonly memberId: string; readonly tokenHash: string },
@@ -274,10 +395,9 @@ effect function resolveInviteCaller(
   if (lockedInviteRow === undefined) {
     throw new CallerMembershipDenied({ householdId, reason: "invalid_invite_token" })
   }
-  const actorRole = parseFromLiterals(readString(lockedInviteRow, "actor_role"), ACTOR_ROLES, "FamilyMember")
+  const actorRole = try decodeLiteral(lockedInviteRow, "actor_role", ACTOR_ROLES)
   const isVaultExecutor = readBool(lockedInviteRow, "is_vault_executor", false)
-  try dbQuery(db, "SELECT set_config('app.current_actor_role', $1, true)", [actorRole])
-  try dbQuery(db, "SELECT set_config('app.current_is_vault_executor', $1, true)", [isVaultExecutor ? "true" : "false"])
+  try setCallerRole(db, actorRole, isVaultExecutor)
   const caller: ResolvedCaller = {
     householdId,
     accountKey: account,
@@ -294,6 +414,7 @@ effect function resolveShreddedCallerOrThrow(
   householdId: string,
   account: string,
   memberId: string,
+  actorRole: ActorRole,
   hdekStatus: HdekStatus,
   options: HouseholdTxOptions,
 ) {
@@ -304,7 +425,7 @@ effect function resolveShreddedCallerOrThrow(
     householdId,
     accountKey: account,
     memberId,
-    actorRole: "PrimaryCaregiver",
+    actorRole,
     memberStatus: "RevokedMember",
     isVaultExecutor: false,
     hdekStatus,
@@ -313,22 +434,22 @@ effect function resolveShreddedCallerOrThrow(
 }
 
 effect function resolveHouseholdCaller(
-  db: EnclaveDbClient,
+  db: EnclaveDbQueryable,
+  env: EnclaveEnv,
   defaultHouseholdId: string,
   account: string,
   options: HouseholdTxOptions,
 ) {
-  try dbQuery(db, "SELECT set_config('app.current_account_key', $1, true)", [account])
-  try dbQuery(db, "SELECT set_config('app.current_household_id', $1, true)", [defaultHouseholdId])
-  try dbQuery(db, "SELECT set_config('app.current_actor_role', 'AuthResolver', true)")
-  try dbQuery(db, "SELECT set_config('app.current_invite_token_hash', $1, true)", [options.inviteAcceptance?.tokenHash ?? ""])
-  try dbQuery(db, "SELECT set_config('app.current_is_vault_executor', 'false', true)")
-  try dbQuery(db, "SELECT set_config('app.break_glass_active', 'false', true)")
+  try dbQuery(
+    db,
+    "SELECT set_config('app.current_account_key', $1, true), set_config('app.current_household_id', $2, true), set_config('app.current_actor_role', 'AuthResolver', true), set_config('app.current_invite_token_hash', $3, true), set_config('app.current_is_vault_executor', 'false', true), set_config('app.break_glass_active', 'false', true)",
+    [account, defaultHouseholdId, options.inviteAcceptance?.tokenHash ?? ""],
+  )
 
   const activeMemberRow = (try dbQuery(
     db,
-    "SELECT household_id, member_id, actor_role, member_status, is_vault_executor FROM grace_care_circle_members WHERE account_key = $1 AND member_status = 'ActiveMember' ORDER BY (household_id = $2) DESC, updated_at DESC LIMIT 1",
-    [account, defaultHouseholdId],
+    "SELECT household_id, member_id, actor_role, member_status, is_vault_executor FROM grace_care_circle_members WHERE account_key = $1 AND member_status = 'ActiveMember' LIMIT 1",
+    [account],
   )).rows[0]
 
   if (options.inviteAcceptance !== undefined) {
@@ -343,9 +464,10 @@ effect function resolveHouseholdCaller(
 
   if (activeMemberRow !== undefined) {
     const householdId = readString(activeMemberRow, "household_id", defaultHouseholdId)
-    const hdekStatus = try lockHouseholdRequireHdekStatus(db, householdId, "household_key_missing")
+    const hdekStatus = try lockHouseholdRequireHdekStatus(db, householdId, "household_key_missing", options.lock)
     if (hdekStatus !== "HdekActive") {
-      return try resolveShreddedCallerOrThrow(householdId, account, readString(activeMemberRow, "member_id", "shredded"), hdekStatus, options)
+      const priorRole = try decodeLiteral(activeMemberRow, "actor_role", ACTOR_ROLES)
+      return try resolveShreddedCallerOrThrow(householdId, account, readString(activeMemberRow, "member_id", "shredded"), priorRole, hdekStatus, options)
     }
     const lockedMemberRow = (try dbQuery(
       db,
@@ -356,10 +478,12 @@ effect function resolveHouseholdCaller(
       throw new CallerMembershipDenied({ householdId, reason: "care_circle_member_revoked" })
     }
     const memberId = readString(lockedMemberRow, "member_id")
-    const actorRole = parseFromLiterals(readString(lockedMemberRow, "actor_role"), ACTOR_ROLES, "FamilyMember")
+    const actorRole = try decodeLiteral(lockedMemberRow, "actor_role", ACTOR_ROLES)
     const isVaultExecutor = readBool(lockedMemberRow, "is_vault_executor", false)
-    try dbQuery(db, "SELECT set_config('app.current_actor_role', $1, true)", [actorRole])
-    try dbQuery(db, "SELECT set_config('app.current_is_vault_executor', $1, true)", [isVaultExecutor ? "true" : "false"])
+    try setCallerRole(db, actorRole, isVaultExecutor)
+    if (actorRole === "EmergencyResponder") {
+      try syncBreakGlassGuc(db, householdId)
+    }
     const activeCaller: ResolvedCaller = {
       householdId,
       accountKey: account,
@@ -372,11 +496,11 @@ effect function resolveHouseholdCaller(
     return activeCaller
   }
 
-  const defaultKeyRow = try lockHouseholdAndReadHdek(db, defaultHouseholdId)
+  const defaultKeyRow = try lockHouseholdAndReadHdek(db, defaultHouseholdId, options.lock)
   if (defaultKeyRow !== undefined) {
-    const hdekStatus = parseFromLiterals(readString(defaultKeyRow, "hdek_status"), HDEK_STATUSES, "HdekDestroyed")
+    const hdekStatus = try decodeLiteral(defaultKeyRow, "hdek_status", HDEK_STATUSES)
     if (hdekStatus !== "HdekActive") {
-      return try resolveShreddedCallerOrThrow(defaultHouseholdId, account, "shredded", hdekStatus, options)
+      return try resolveShreddedCallerOrThrow(defaultHouseholdId, account, "shredded", "FamilyMember", hdekStatus, options)
     }
     const ownRevokedRow = (try dbQuery(
       db,
@@ -401,8 +525,8 @@ effect function resolveHouseholdCaller(
     })
   }
 
-  try bootstrapNewHousehold(db, defaultHouseholdId, account)
-  try dbQuery(db, "SELECT set_config('app.current_actor_role', 'PrimaryCaregiver', true)")
+  try bootstrapNewHousehold(db, env, defaultHouseholdId, account)
+  try setCallerRole(db, "PrimaryCaregiver", false)
   const bootstrappedCaller: ResolvedCaller = {
     householdId: defaultHouseholdId,
     accountKey: account,
@@ -415,61 +539,68 @@ effect function resolveHouseholdCaller(
   return bootstrappedCaller
 }
 
-export effect function withHouseholdTransaction<A, E, R>(
+export effect function withHouseholdTransaction<A, E>(
   db: EnclaveDbClient,
+  env: EnclaveEnv,
   defaultHouseholdId: string,
   account: string,
-  body: (caller: ResolvedCaller) => A!E!R,
+  body: (caller: ResolvedCaller, tx: EnclaveDbQueryable) => A!E,
   options: HouseholdTxOptions = {},
 ) {
-  return try runInDbTransaction(db, () => effect {
-    const caller = try resolveHouseholdCaller(db, defaultHouseholdId, account, options)
-    return try body(caller)
+  return try runInDbTransaction(db, (tx) => effect {
+    const caller = try resolveHouseholdCaller(tx, env, defaultHouseholdId, account, options)
+    return try body(caller, tx)
   })
 }
 
-export effect function withCarrierHouseholdTransaction<A, E, R>(
+export effect function withCarrierHouseholdTransaction<A, E>(
   db: EnclaveDbClient,
   householdId: string,
-  body: () => A!E!R,
+  body: (tx: EnclaveDbQueryable) => A!E,
 ) {
-  return try runInDbTransaction(db, () => effect {
-    try dbQuery(db, "SELECT set_config('app.current_actor_role', 'EnclaveSystem', true)")
-    const hdekStatus = try lockHouseholdRequireHdekStatus(db, householdId, "household_not_found")
+  return try runInDbTransaction(db, (tx) => effect {
+    try dbQuery(tx, "SELECT set_config('app.current_actor_role', 'EnclaveSystem', true)")
+    const hdekStatus = try lockHouseholdRequireHdekStatus(tx, householdId, "household_not_found")
     if (hdekStatus !== "HdekActive") {
       throw new HouseholdShreddedError({ householdId, hdekStatus })
     }
-    return try body()
+    return try body(tx)
   })
 }
 
-export effect function loadAuditRecords(db: EnclaveDbClient, householdId: string) {
-  const result = try dbQuery(
-    db,
-    "SELECT seq, household_id, category, result_kind, actor, action_code, timestamp_iso, prev_hash_hex, entry_hash_hex, retention_days FROM grace_audit_log WHERE household_id = $1 ORDER BY seq ASC",
-    [householdId],
-  )
+export effect function loadAuditRecords(db: EnclaveDbQueryable, householdId: string, page?: AuditPage) {
+  const result = page === undefined
+    ? try dbQuery(
+        db,
+        "SELECT seq, household_id, category, result_kind, actor, action_code, timestamp_iso, prev_hash_hex, entry_hash_hex, retention_days FROM grace_audit_log WHERE household_id = $1 ORDER BY seq ASC",
+        [householdId],
+      )
+    : try dbQuery(
+        db,
+        "SELECT seq, household_id, category, result_kind, actor, action_code, timestamp_iso, prev_hash_hex, entry_hash_hex, retention_days FROM grace_audit_log WHERE household_id = $1 AND seq > $2 ORDER BY seq ASC LIMIT $3",
+        [householdId, page.afterSeq, page.limit],
+      )
   const records: ChainedAuditRecord[] = []
   let maxRetention = minRetentionDays
   for (const row of result.rows) {
-    const retention = readInt(row, "retention_days", minRetentionDays)
+    const retention = try decodeInt(row, "retention_days")
     if (retention > maxRetention) maxRetention = retention
     records.push({
-      seq: readInt(row, "seq", records.length + 1),
-      householdId: readString(row, "household_id"),
-      category: parseFromLiterals(readString(row, "category"), AUDIT_CATEGORIES, "Auth"),
-      resultKind: parseFromLiterals(readString(row, "result_kind"), AUDIT_RESULTS, "AllowAudit"),
-      actor: parseFromLiterals(readString(row, "actor"), AUDIT_ACTORS, "AuditEnclaveService"),
-      actionCode: readString(row, "action_code"),
-      timestampIso: readString(row, "timestamp_iso"),
-      prevHashHex: readString(row, "prev_hash_hex", GENESIS_AUDIT_HASH_HEX),
-      entryHashHex: readString(row, "entry_hash_hex", GENESIS_AUDIT_HASH_HEX),
+      seq: try decodeInt(row, "seq"),
+      householdId: try decodeText(row, "household_id"),
+      category: try decodeLiteral(row, "category", AUDIT_CATEGORIES),
+      resultKind: try decodeLiteral(row, "result_kind", AUDIT_RESULTS),
+      actor: try decodeLiteral(row, "actor", AUDIT_ACTORS),
+      actionCode: try decodeText(row, "action_code"),
+      timestampIso: try decodeText(row, "timestamp_iso"),
+      prevHashHex: try decodeText(row, "prev_hash_hex"),
+      entryHashHex: try decodeText(row, "entry_hash_hex"),
     })
   }
   return { records: records as readonly ChainedAuditRecord[], retentionDays: maxRetention }
 }
 
-export effect function loadLatestMerkleBatch(db: EnclaveDbClient, householdId: string) {
+export effect function loadLatestMerkleBatch(db: EnclaveDbQueryable, householdId: string) {
   const result = try dbQuery(
     db,
     "SELECT batch_id, upto_seq, merkle_root_hex, retention_days, sealed_by FROM grace_audit_merkle_batches WHERE household_id = $1 ORDER BY batch_id DESC LIMIT 1",
@@ -478,27 +609,26 @@ export effect function loadLatestMerkleBatch(db: EnclaveDbClient, householdId: s
   const row = result.rows[0]
   if (row === undefined) return undefined
   const summary: MerkleBatchSummary = {
-    batchId: readInt(row, "batch_id", 1),
-    uptoSeq: readInt(row, "upto_seq", 0),
-    merkleRootHex: readString(row, "merkle_root_hex", GENESIS_AUDIT_HASH_HEX),
-    retentionDays: readInt(row, "retention_days", minRetentionDays),
-    sealedBy: readString(row, "sealed_by", "AuditEnclaveService"),
+    batchId: try decodeInt(row, "batch_id"),
+    uptoSeq: try decodeInt(row, "upto_seq"),
+    merkleRootHex: try decodeText(row, "merkle_root_hex"),
+    retentionDays: try decodeInt(row, "retention_days"),
+    sealedBy: try decodeText(row, "sealed_by"),
   }
   return summary
 }
 
-export effect function appendPersistedAudit(db: EnclaveDbClient, householdId: string, input: PersistedAuditAppend) {
+export effect function appendPersistedAudit(db: EnclaveDbQueryable, householdId: string, input: PersistedAuditAppend) {
   const headRow = (try dbQuery(
     db,
-    "SELECT seq, entry_hash_hex, retention_days FROM grace_audit_log WHERE household_id = $1 ORDER BY seq DESC LIMIT 1",
+    "SELECT l.seq, l.entry_hash_hex, l.retention_days, (SELECT h.audit_retention_days FROM grace_households h WHERE h.household_id = $1 LIMIT 1) AS hh_retention_days FROM grace_audit_log l WHERE l.household_id = $1 ORDER BY l.seq DESC LIMIT 1",
     [householdId],
   )).rows[0]
-  const lastSeq = headRow !== undefined ? readInt(headRow, "seq", 0) : 0
-  const prevHashHex = headRow !== undefined ? readString(headRow, "entry_hash_hex", GENESIS_AUDIT_HASH_HEX) : GENESIS_AUDIT_HASH_HEX
-  const retentionDays = Math.max(
-    minRetentionDays,
-    headRow !== undefined ? readInt(headRow, "retention_days", minRetentionDays) : minRetentionDays,
-  )
+  const lastSeq = headRow !== undefined ? try decodeInt(headRow, "seq") : 0
+  const prevHashHex = headRow !== undefined ? try decodeText(headRow, "entry_hash_hex") : GENESIS_AUDIT_HASH_HEX
+  const headRetention = headRow !== undefined ? try decodeInt(headRow, "retention_days") : minRetentionDays
+  const hhRetention = headRow !== undefined ? readInt(headRow, "hh_retention_days", minRetentionDays) : minRetentionDays
+  const retentionDays = Math.max(minRetentionDays, headRetention, hhRetention)
   const nextSeq = lastSeq + 1
   const nowMs = try Clock.currentTimeMillis
   const record = hashChainEntry(defaultCryptoBackend.sha256Hex, prevHashHex, {
@@ -526,13 +656,16 @@ export effect function appendPersistedAudit(db: EnclaveDbClient, householdId: st
       retentionDays,
     ],
   )
-  const latestBatch = try loadLatestMerkleBatch(db, householdId)
-  const batchCountRow = (try dbQuery(
-    db,
-    "SELECT COUNT(*)::int AS total FROM grace_audit_merkle_batches WHERE household_id = $1",
-    [householdId],
-  )).rows[0]
-  const priorMerkleCount = batchCountRow !== undefined ? readInt(batchCountRow, "total", 0) : 0
+  const needsSummary = input.sealBatch === true || input.includeSummary === true
+  const summaryRow = needsSummary
+    ? (try dbQuery(
+        db,
+        "SELECT COUNT(*)::int AS total, COALESCE(MAX(upto_seq), 0)::int AS sealed_seq FROM grace_audit_merkle_batches WHERE household_id = $1",
+        [householdId],
+      )).rows[0]
+    : undefined
+  const priorMerkleCount = summaryRow !== undefined ? readInt(summaryRow, "total", 0) : 0
+  const priorSealedSeq = summaryRow !== undefined ? readInt(summaryRow, "sealed_seq", 0) : 0
 
   if (input.sealBatch === true) {
     const hashRows = (try dbQuery(
@@ -540,16 +673,17 @@ export effect function appendPersistedAudit(db: EnclaveDbClient, householdId: st
       "SELECT entry_hash_hex FROM grace_audit_log WHERE household_id = $1 ORDER BY seq ASC",
       [householdId],
     )).rows
-    const merkleRootHex = computeMerkleRoot(
-      defaultCryptoBackend.sha256Hex,
-      hashRows.map((row) => readString(row, "entry_hash_hex", GENESIS_AUDIT_HASH_HEX)),
-    )
+    const hashes: string[] = []
+    for (const row of hashRows) {
+      hashes.push(try decodeText(row, "entry_hash_hex"))
+    }
+    const merkleRootHex = computeMerkleRoot(defaultCryptoBackend.sha256Hex, hashes)
     const inserted = try dbQuery(
       db,
       "INSERT INTO grace_audit_merkle_batches (household_id, upto_seq, merkle_root_hex, retention_days, sealed_by) VALUES ($1, $2, $3, $4, $5) RETURNING batch_id",
       [householdId, nextSeq, merkleRootHex, retentionDays, "AuditEnclaveService"],
     )
-    const batchId = inserted.rows[0] !== undefined ? readInt(inserted.rows[0], "batch_id", 1) : 1
+    const batchId = inserted.rows[0] !== undefined ? try decodeInt(inserted.rows[0], "batch_id") : 1
     const state: AuditLog = {
       entries: [],
       lastSeq: nextSeq,
@@ -576,13 +710,25 @@ export effect function appendPersistedAudit(db: EnclaveDbClient, householdId: st
     entries: [],
     lastSeq: nextSeq,
     headHash: nextSeq,
-    sealedSeq: latestBatch?.uptoSeq ?? 0,
+    sealedSeq: priorSealedSeq,
     merkleRoots: priorMerkleCount,
     retentionDays,
     ephemeralRaw: "",
   }
   const outcome: PersistedAuditOutcome = { record, state }
   return outcome
+}
+
+function emptyAuditState(retentionDays = minRetentionDays): AuditLog {
+  return {
+    entries: [],
+    lastSeq: 0,
+    headHash: 0,
+    sealedSeq: 0,
+    merkleRoots: 0,
+    retentionDays,
+    ephemeralRaw: "",
+  }
 }
 
 function auditDbRejected(
@@ -594,29 +740,20 @@ function auditDbRejected(
   if (sink !== undefined) {
     sink.dbFailure = dbErr
   }
-  return new AuditLogRejected({
-    event,
-    state: {
-      entries: [],
-      lastSeq: 0,
-      headHash: 0,
-      sealedSeq: 0,
-      merkleRoots: 0,
-      retentionDays: minRetentionDays,
-      ephemeralRaw: "",
-    },
-    by,
-  })
+  return new AuditLogRejected({ event, state: emptyAuditState(), by })
 }
 
-export function persistedAuditLogLayer(db: EnclaveDbClient, householdId: string, sink?: AuditPersistenceSink) {
+export function persistedAuditLogLayer(db: EnclaveDbQueryable, householdId: string, sink?: AuditPersistenceSink) {
   return Layer.succeed(AuditLogService, {
     effect state() {
       const result = dbQuery(
         db,
         "SELECT seq, retention_days FROM grace_audit_log WHERE household_id = $1 ORDER BY seq DESC LIMIT 1",
         [householdId],
-      ) catch () => ({ rows: [] as ReadonlyArray<Readonly<Record<string, unknown>>> })
+      ) catch effect (dbErr) => {
+        if (sink !== undefined) sink.dbFailure = dbErr
+        return try Effect.die(dbErr)
+      }
       const headRow = result.rows[0]
       const lastSeq = headRow !== undefined ? readInt(headRow, "seq", 0) : 0
       const retentionDays = Math.max(
@@ -634,10 +771,10 @@ export function persistedAuditLogLayer(db: EnclaveDbClient, householdId: string,
       }
     },
     effect chain() {
-      const loaded = loadAuditRecords(db, householdId) catch () => ({
-        records: [] as readonly ChainedAuditRecord[],
-        retentionDays: minRetentionDays,
-      })
+      const loaded = loadAuditRecords(db, householdId) catch effect (dbErr) => {
+        if (sink !== undefined) sink.dbFailure = dbErr
+        return try Effect.die(dbErr)
+      }
       return loaded.records
     },
     effect append(input) {
@@ -661,6 +798,9 @@ export function persistedAuditLogLayer(db: EnclaveDbClient, householdId: string,
           input.by,
         )
       }
+      if (sink !== undefined) {
+        sink.lastAuditSeq = outcome.record.seq
+      }
       return { state: outcome.state, out: [], record: outcome.record }
     },
     effect sealBatch(by) {
@@ -673,6 +813,9 @@ export function persistedAuditLogLayer(db: EnclaveDbClient, householdId: string,
       }
       const headRow = headResult.rows[0]
       const uptoSeq = headRow !== undefined ? readInt(headRow, "seq", 0) : 0
+      if (uptoSeq === 0) {
+        throw new AuditLogRejected({ event: { type: "sealMerkleBatch" }, state: emptyAuditState(), by })
+      }
       const retentionDays = Math.max(
         minRetentionDays,
         headRow !== undefined ? readInt(headRow, "retention_days", minRetentionDays) : minRetentionDays,
@@ -688,13 +831,21 @@ export function persistedAuditLogLayer(db: EnclaveDbClient, householdId: string,
         defaultCryptoBackend.sha256Hex,
         hashResult.rows.map((row) => readString(row, "entry_hash_hex", GENESIS_AUDIT_HASH_HEX)),
       )
+      const inserted = dbQuery(
+        db,
+        "WITH sealed AS (INSERT INTO grace_audit_merkle_batches (household_id, upto_seq, merkle_root_hex, retention_days, sealed_by) VALUES ($1, $2, $3, $4, $5) RETURNING batch_id) SELECT (SELECT COUNT(*)::int FROM grace_audit_merkle_batches WHERE household_id = $1) + 1 AS total FROM sealed",
+        [householdId, uptoSeq, merkleRootHex, retentionDays, by],
+      ) catch effect (dbErr) => {
+        throw auditDbRejected(sink, dbErr, { type: "sealMerkleBatch" }, by)
+      }
+      const merkleRoots = inserted.rows[0] !== undefined ? readInt(inserted.rows[0], "total", 1) : 1
       return {
         state: {
           entries: [],
           lastSeq: uptoSeq,
           headHash: uptoSeq,
           sealedSeq: uptoSeq,
-          merkleRoots: 1,
+          merkleRoots,
           retentionDays,
           ephemeralRaw: "",
         },
@@ -703,70 +854,101 @@ export function persistedAuditLogLayer(db: EnclaveDbClient, householdId: string,
         uptoSeq,
       }
     },
-    effect extendRetention(targetDays) {
+    effect extendRetention(targetDays, by) {
+      if (!Number.isSafeInteger(targetDays) || targetDays < minRetentionDays) {
+        throw new AuditLogRejected({ event: { type: "extendRetention", targetDays }, state: emptyAuditState(), by })
+      }
+      const updated = dbQuery(
+        db,
+        "UPDATE grace_households SET audit_retention_days = GREATEST(audit_retention_days, $2), updated_at = NOW() WHERE household_id = $1 RETURNING audit_retention_days",
+        [householdId, targetDays],
+      ) catch effect (dbErr) => {
+        throw auditDbRejected(sink, dbErr, { type: "extendRetention", targetDays }, by)
+      }
+      const persistedDays = updated.rows[0] !== undefined
+        ? readInt(updated.rows[0], "audit_retention_days", targetDays)
+        : Math.max(targetDays, minRetentionDays)
       return {
-        state: {
-          entries: [],
-          lastSeq: 0,
-          headHash: 0,
-          sealedSeq: 0,
-          merkleRoots: 0,
-          retentionDays: Math.max(targetDays, minRetentionDays),
-          ephemeralRaw: "",
-        },
+        state: emptyAuditState(persistedDays),
         out: [],
       }
     },
     effect verifyChain(expectedRootHex) {
-      const loaded = loadAuditRecords(db, householdId) catch () => ({
-        records: [] as readonly ChainedAuditRecord[],
-        retentionDays: minRetentionDays,
-      })
+      const loaded = loadAuditRecords(db, householdId) catch effect (dbErr) => {
+        if (sink !== undefined) sink.dbFailure = dbErr
+        return try Effect.die(dbErr)
+      }
       return verifyAuditChain(defaultCryptoBackend.sha256Hex, loaded.records, expectedRootHex)
     },
   })
 }
 
-export effect function loadPhiEnclaveState(db: EnclaveDbClient, householdId: string) {
-  const hhRow = (try dbQuery(
+export effect function loadPhiEnclaveState(db: EnclaveDbQueryable, householdId: string) {
+  const row = (try dbQuery(
     db,
-    "SELECT enclave_tenant_num, active_phi_stored FROM grace_households WHERE household_id = $1 LIMIT 1",
+    "SELECT h.enclave_tenant_num, h.active_phi_stored, h.audit_retention_days, k.kms_key_arn, k.hdek_status, k.hdek_version, k.backups_recoverable, k.identity_map_purged, (SELECT COALESCE(MAX(seq), 0)::int FROM grace_audit_log a WHERE a.household_id = h.household_id) AS total_audits FROM grace_households h LEFT JOIN grace_household_keys k ON k.household_id = h.household_id WHERE h.household_id = $1 LIMIT 1",
     [householdId],
   )).rows[0]
-  const keyRow = (try dbQuery(
-    db,
-    "SELECT kms_key_arn, hdek_status, hdek_version, backups_recoverable, identity_map_purged FROM grace_household_keys WHERE household_id = $1 LIMIT 1",
-    [householdId],
-  )).rows[0]
-  const auditRow = (try dbQuery(
-    db,
-    "SELECT COALESCE(MAX(seq), 0)::int AS total FROM grace_audit_log WHERE household_id = $1",
-    [householdId],
-  )).rows[0]
-  const ownerHousehold = hhRow !== undefined ? readInt(hhRow, "enclave_tenant_num", 1) : 1
-  const kmsKeyArn = keyRow !== undefined ? readString(keyRow, "kms_key_arn") : ""
-  const kmsBoundToHousehold = kmsKeyArn.endsWith(`:alias/grace-hdek-${householdId}`) || kmsKeyArn.includes(householdId)
+  if (row === undefined) {
+    throw new EnclaveDbError({ operation: "load_phi_enclave", detail: `household not found: ${householdId}` })
+  }
+  const ownerHousehold = try decodeInt(row, "enclave_tenant_num")
+  const kmsKeyArn = readString(row, "kms_key_arn")
+  const kmsBoundToHousehold = kmsKeyArn.length > 0 && kmsKeyArn.includes(householdId)
+  const hdekStatus: HdekStatus = row.hdek_status === null || row.hdek_status === undefined
+    ? "HdekDestroyed"
+    : try decodeLiteral(row, "hdek_status", HDEK_STATUSES)
   const state: PhiEnclave = {
     ...phiEnclaveInitial,
     ownerHousehold,
-    activePhiStored: hhRow !== undefined ? readBool(hhRow, "active_phi_stored", true) : true,
-    hdekStatus: keyRow !== undefined ? parseFromLiterals(readString(keyRow, "hdek_status"), HDEK_STATUSES, "HdekActive") : "HdekActive",
-    hdekVersion: keyRow !== undefined ? readInt(keyRow, "hdek_version", 1) : 1,
-    backupsRecoverable: keyRow !== undefined ? readBool(keyRow, "backups_recoverable", true) : true,
-    identityMapPurged: keyRow !== undefined ? readBool(keyRow, "identity_map_purged", false) : false,
-    wormAuditCount: Math.max(1, auditRow !== undefined ? readInt(auditRow, "total", 1) : 1),
-    wormRetentionDays: minWormRetentionDays,
+    activePhiStored: readBool(row, "active_phi_stored", false),
+    hdekStatus,
+    hdekVersion: readInt(row, "hdek_version", 1),
+    backupsRecoverable: readBool(row, "backups_recoverable", false),
+    identityMapPurged: readBool(row, "identity_map_purged", true),
+    wormAuditCount: Math.max(1, readInt(row, "total_audits", 1)),
+    wormRetentionDays: Math.max(minWormRetentionDays, readInt(row, "audit_retention_days", minWormRetentionDays)),
     wormPseudonymizedOnly: true,
   }
-  return { state, kmsBoundToHousehold }
+  return { state, kmsKeyArn, kmsBoundToHousehold }
 }
 
-export effect function loadCareCircleState(db: EnclaveDbClient, householdId: string) {
+export effect function loadHouseholdCarePlan(db: EnclaveDbQueryable, householdId: string) {
+  const row = (try dbQuery(
+    db,
+    "SELECT care_plan_mode FROM grace_households WHERE household_id = $1 LIMIT 1",
+    [householdId],
+  )).rows[0]
+  if (row === undefined) {
+    throw new EnclaveDbError({ operation: "load_care_plan", detail: `household not found: ${householdId}` })
+  }
+  return try decodeLiteral(row, "care_plan_mode", CARE_PLANS)
+}
+
+export effect function loadVaultHeader(db: EnclaveDbQueryable, householdId: string) {
+  const row = (try dbQuery(
+    db,
+    "SELECT vault_mode, vault_epoch FROM grace_households WHERE household_id = $1 LIMIT 1",
+    [householdId],
+  )).rows[0]
+  if (row === undefined) {
+    throw new EnclaveDbError({ operation: "load_vault_header", detail: `household not found: ${householdId}` })
+  }
+  return {
+    epoch: Math.max(1, try decodeInt(row, "vault_epoch")),
+    seniorVaultMode: try decodeLiteral(row, "vault_mode", VAULT_MODES),
+  }
+}
+
+export effect function loadCareCircleState(db: EnclaveDbQueryable, householdId: string) {
   const hhRow = (try dbQuery(
     db,
     "SELECT care_plan_mode, vault_mode, pending_caregiver_action, senior_veto_count, circle_revision FROM grace_households WHERE household_id = $1 LIMIT 1",
     [householdId],
   )).rows[0]
+  if (hhRow === undefined) {
+    throw new EnclaveDbError({ operation: "load_care_circle", detail: `household not found: ${householdId}` })
+  }
   const memberRows = (try dbQuery(
     db,
     "SELECT member_id, actor_role, member_status, pending_proposal, revision FROM grace_care_circle_members WHERE household_id = $1 ORDER BY created_at ASC, member_id ASC",
@@ -778,31 +960,31 @@ export effect function loadCareCircleState(db: EnclaveDbClient, householdId: str
   let maxMemberRevision = 0
   let anyPendingProposal = false
   for (const row of memberRows) {
-    const memberId = readString(row, "member_id")
+    const memberId = try decodeText(row, "member_id")
     if (memberId.length === 0) continue
     knownIds.push(memberId)
-    roles[`$${memberId}`] = parseFromLiterals(readString(row, "actor_role"), ACTOR_ROLES, "FamilyMember")
-    statuses[`$${memberId}`] = parseFromLiterals(readString(row, "member_status"), MEMBER_STATUSES, "InvitedMember")
+    roles[`$${memberId}`] = try decodeLiteral(row, "actor_role", ACTOR_ROLES)
+    statuses[`$${memberId}`] = try decodeLiteral(row, "member_status", MEMBER_STATUSES)
     const rev = readInt(row, "revision", 0)
     if (rev > maxMemberRevision) maxMemberRevision = rev
     if (readBool(row, "pending_proposal", false)) anyPendingProposal = true
   }
-  const hhRevision = hhRow !== undefined ? readInt(hhRow, "circle_revision", 0) : 0
+  const hhRevision = readInt(hhRow, "circle_revision", 0)
   const state: CareCircle = {
-    carePlan: hhRow !== undefined ? parseFromLiterals(readString(hhRow, "care_plan_mode"), CARE_PLANS, "Independent") : "Independent",
-    vaultMode: hhRow !== undefined ? parseFromLiterals(readString(hhRow, "vault_mode"), VAULT_MODES, "SeniorFull") : "SeniorFull",
+    carePlan: try decodeLiteral(hhRow, "care_plan_mode", CARE_PLANS),
+    vaultMode: try decodeLiteral(hhRow, "vault_mode", VAULT_MODES),
     knownIds,
     roles,
     statuses,
-    pendingCaregiverAction: (hhRow !== undefined && readBool(hhRow, "pending_caregiver_action", false)) || anyPendingProposal,
-    seniorVetoCount: hhRow !== undefined ? readInt(hhRow, "senior_veto_count", 0) : 0,
+    pendingCaregiverAction: readBool(hhRow, "pending_caregiver_action", false) || anyPendingProposal,
+    seniorVetoCount: readInt(hhRow, "senior_veto_count", 0),
     revision: Math.max(hhRevision, maxMemberRevision),
   }
   return state
 }
 
 export effect function persistCircleInvite(
-  db: EnclaveDbClient,
+  db: EnclaveDbQueryable,
   householdId: string,
   memberId: string,
   role: ActorRole,
@@ -824,7 +1006,7 @@ export effect function persistCircleInvite(
 }
 
 export effect function persistCircleAccept(
-  db: EnclaveDbClient,
+  db: EnclaveDbQueryable,
   householdId: string,
   memberId: string,
   revision: number,
@@ -842,7 +1024,7 @@ export effect function persistCircleAccept(
 }
 
 export effect function persistCircleRevokeAndRotateVault(
-  db: EnclaveDbClient,
+  db: EnclaveDbQueryable,
   householdId: string,
   memberId: string,
   revision: number,
@@ -869,7 +1051,7 @@ export effect function persistCircleRevokeAndRotateVault(
   )
 }
 
-export effect function persistCircleHouseholdSettings(db: EnclaveDbClient, householdId: string, state: CareCircle) {
+export effect function persistCircleHouseholdSettings(db: EnclaveDbQueryable, householdId: string, state: CareCircle) {
   try dbQuery(
     db,
     "UPDATE grace_households SET care_plan_mode = $1, vault_mode = $2, pending_caregiver_action = $3, senior_veto_count = $4, circle_revision = $5, updated_at = NOW() WHERE household_id = $6",
@@ -884,7 +1066,7 @@ export effect function persistCircleHouseholdSettings(db: EnclaveDbClient, house
   }
 }
 
-export effect function persistCircleEditorProposal(db: EnclaveDbClient, householdId: string, memberId: string, revision: number) {
+export effect function persistCircleEditorProposal(db: EnclaveDbQueryable, householdId: string, memberId: string, revision: number) {
   try dbQuery(
     db,
     "UPDATE grace_care_circle_members SET pending_proposal = TRUE, revision = $1, updated_at = NOW() WHERE household_id = $2 AND member_id = $3",
@@ -892,7 +1074,7 @@ export effect function persistCircleEditorProposal(db: EnclaveDbClient, househol
   )
 }
 
-effect function loadVaultRecoveryRow(db: EnclaveDbClient, householdId: string) {
+export effect function loadVaultRecoveryRow(db: EnclaveDbQueryable, householdId: string) {
   const row = (try dbQuery(
     db,
     "SELECT recovery_phase, enclave_share_ciphertext_hex, enclave_share_commitment_hex, executor_share_commitment_hex, CASE WHEN recovery_phase = 'RecoveryPending72h' AND initiated_at IS NOT NULL THEN GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (NOW() - initiated_at)) / 3600))::int ELSE 0 END AS wall_elapsed_hours, veto_count FROM grace_vault_recovery WHERE household_id = $1 LIMIT 1",
@@ -901,9 +1083,9 @@ effect function loadVaultRecoveryRow(db: EnclaveDbClient, householdId: string) {
   if (row === undefined) return undefined
   const execCommitment = readString(row, "executor_share_commitment_hex")
   const loaded: VaultRecoveryRow = {
-    recoveryPhase: parseFromLiterals(readString(row, "recovery_phase"), RECOVERY_PHASES, "RecoveryIdle"),
-    enclaveShareCiphertextHex: readString(row, "enclave_share_ciphertext_hex"),
-    enclaveShareCommitmentHex: readString(row, "enclave_share_commitment_hex"),
+    recoveryPhase: try decodeLiteral(row, "recovery_phase", RECOVERY_PHASES),
+    enclaveShareCiphertextHex: try decodeText(row, "enclave_share_ciphertext_hex"),
+    enclaveShareCommitmentHex: try decodeText(row, "enclave_share_commitment_hex"),
     executorShareCommitmentHex: execCommitment.length > 0 ? execCommitment : undefined,
     elapsedHours: readInt(row, "wall_elapsed_hours", 0),
     vetoCount: readInt(row, "veto_count", 0),
@@ -911,34 +1093,33 @@ effect function loadVaultRecoveryRow(db: EnclaveDbClient, householdId: string) {
   return loaded
 }
 
-export effect function loadSharedVaultState(db: EnclaveDbClient, householdId: string, includeEnvelopes = true) {
-  const hhRow = (try dbQuery(
-    db,
-    "SELECT vault_mode, vault_epoch FROM grace_households WHERE household_id = $1 LIMIT 1",
-    [householdId],
-  )).rows[0]
+export effect function loadSharedVaultState(db: EnclaveDbQueryable, householdId: string, includeEnvelopes = true) {
+  const header = try loadVaultHeader(db, householdId)
   const memberRows = (try dbQuery(
     db,
     "SELECT member_id, actor_role, member_status FROM grace_care_circle_members WHERE household_id = $1",
     [householdId],
   )).rows
-  const epoch = Math.max(1, hhRow !== undefined ? readInt(hhRow, "vault_epoch", 1) : 1)
+  const epoch = header.epoch
+  const activeMemberIds: string[] = []
   const revokedMemberIds: string[] = []
+  const memberEpoch: Record<string, number> = {}
   const memberRoles = new Map<string, { readonly role: ActorRole; readonly status: MemberStatus }>()
   for (const row of memberRows) {
-    const memberId = readString(row, "member_id")
+    const memberId = try decodeText(row, "member_id")
     if (memberId.length === 0) continue
-    const role = parseFromLiterals(readString(row, "actor_role"), ACTOR_ROLES, "FamilyMember")
-    const status = parseFromLiterals(readString(row, "member_status"), MEMBER_STATUSES, "RevokedMember")
+    const role = try decodeLiteral(row, "actor_role", ACTOR_ROLES)
+    const status = try decodeLiteral(row, "member_status", MEMBER_STATUSES)
     memberRoles.set(memberId, { role, status })
-    if (status === "RevokedMember") {
+    if (status === "ActiveMember" && (role === "SeniorOwner" || role === "PrimaryCaregiver")) {
+      activeMemberIds.push(memberId)
+      memberEpoch[`$${memberId}`] = epoch
+    } else if (status === "RevokedMember") {
       revokedMemberIds.push(memberId)
     }
   }
   let itemCount = 0
   let needsRotationCount = 0
-  const activeMemberIds: string[] = ["primary", "senior"]
-  const memberEpoch: Record<string, number> = { $primary: epoch, $senior: epoch }
   if (includeEnvelopes) {
     const envStats = (try dbQuery(
       db,
@@ -964,8 +1145,8 @@ export effect function loadSharedVaultState(db: EnclaveDbClient, householdId: st
   const recoveryPhase: RecoveryPhase = recovery?.recoveryPhase ?? "RecoveryIdle"
   const state: SharedVault = {
     epoch,
-    seniorVaultMode: hhRow !== undefined ? parseFromLiterals(readString(hhRow, "vault_mode"), VAULT_MODES, "SeniorAutofillOnly") : "SeniorAutofillOnly",
-    tabletPaired: true,
+    seniorVaultMode: header.seniorVaultMode,
+    tabletPaired: activeMemberIds.includes("senior"),
     activeMemberIds,
     revokedMemberIds,
     memberEpoch,
@@ -983,17 +1164,36 @@ export effect function loadSharedVaultState(db: EnclaveDbClient, householdId: st
   return { state, recovery, memberRoles }
 }
 
-export effect function loadConciergeTaskState(db: EnclaveDbClient, householdId: string, taskId: string) {
-  const row = (try dbQuery(
+export effect function loadVaultEnvelopes(db: EnclaveDbQueryable, householdId: string) {
+  const rows = (try dbQuery(
     db,
-    "SELECT phase, care_plan_mode, context_slice, budget_cap_cents, quoted_amount_cents, quote_present, quote_revision, approved_by_senior, approved_by_caregiver, caregiver_required, submitted, submission_count, uncertain_locked, provider_confirmation_ref, evidence_ref FROM grace_concierge_tasks WHERE household_id = $1 AND task_id = $2",
-    [householdId, taskId],
-  )).rows[0]
-  if (row === undefined) return orchestrationInitial
+    "SELECT item_id, envelope_kind, origin, vault_epoch, dek_iv_hex, wrapped_dek_hex, wrapped_dek_tag_hex, item_iv_hex, ciphertext_hex, auth_tag_hex, wrapped_kek_blob, needs_rotation FROM grace_vault_envelopes WHERE household_id = $1 ORDER BY envelope_kind ASC, item_id ASC",
+    [householdId],
+  )).rows
+  return rows.map((row) => ({
+    itemId: readString(row, "item_id"),
+    kind: readString(row, "envelope_kind"),
+    origin: readString(row, "origin"),
+    vaultEpoch: readInt(row, "vault_epoch", 1),
+    needsRotation: readBool(row, "needs_rotation", false),
+    ...(readString(row, "envelope_kind") === "wrappedKek"
+      ? { wrappedKekBlob: row.wrapped_kek_blob ?? null }
+      : {
+          dekIvHex: readString(row, "dek_iv_hex"),
+          wrappedDekHex: readString(row, "wrapped_dek_hex"),
+          wrappedDekTagHex: readString(row, "wrapped_dek_tag_hex"),
+          itemIvHex: readString(row, "item_iv_hex"),
+          ciphertextHex: readString(row, "ciphertext_hex"),
+          authTagHex: readString(row, "auth_tag_hex"),
+        }),
+  }))
+}
+
+effect function decodeConciergeTaskRow(row: Readonly<Record<string, unknown>>) {
   const state: ConciergeTask = {
-    phase: parseFromLiterals(readString(row, "phase"), TASK_PHASES, "Intake"),
-    carePlan: parseFromLiterals(readString(row, "care_plan_mode"), CARE_PLANS, "Independent"),
-    contextSlice: parseFromLiterals(readString(row, "context_slice"), CONTEXT_SLICES, "NoSlice"),
+    phase: try decodeLiteral(row, "phase", TASK_PHASES),
+    carePlan: try decodeLiteral(row, "care_plan_mode", CARE_PLANS),
+    contextSlice: try decodeLiteral(row, "context_slice", CONTEXT_SLICES),
     budgetCapCents: readInt(row, "budget_cap_cents", 0),
     quotedAmountCents: readInt(row, "quoted_amount_cents", 0),
     quotePresent: readBool(row, "quote_present", false),
@@ -1010,7 +1210,33 @@ export effect function loadConciergeTaskState(db: EnclaveDbClient, householdId: 
   return state
 }
 
-export effect function persistConciergeTaskState(db: EnclaveDbClient, householdId: string, taskId: string, state: ConciergeTask) {
+export effect function loadConciergeTaskState(db: EnclaveDbQueryable, householdId: string, taskId: string) {
+  const row = (try dbQuery(
+    db,
+    "SELECT phase, care_plan_mode, context_slice, budget_cap_cents, quoted_amount_cents, quote_present, quote_revision, approved_by_senior, approved_by_caregiver, caregiver_required, submitted, submission_count, uncertain_locked, provider_confirmation_ref, evidence_ref FROM grace_concierge_tasks WHERE household_id = $1 AND task_id = $2",
+    [householdId, taskId],
+  )).rows[0]
+  if (row === undefined) return orchestrationInitial
+  return try decodeConciergeTaskRow(row)
+}
+
+export effect function loadConciergeTasks(db: EnclaveDbQueryable, householdId: string) {
+  const rows = (try dbQuery(
+    db,
+    "SELECT task_id, phase, care_plan_mode, context_slice, budget_cap_cents, quoted_amount_cents, quote_present, quote_revision, approved_by_senior, approved_by_caregiver, caregiver_required, submitted, submission_count, uncertain_locked, provider_confirmation_ref, evidence_ref FROM grace_concierge_tasks WHERE household_id = $1 ORDER BY updated_at DESC, task_id ASC LIMIT 100",
+    [householdId],
+  )).rows
+  const tasks: Array<{ readonly taskId: string; readonly state: ConciergeTask }> = []
+  for (const row of rows) {
+    tasks.push({
+      taskId: try decodeText(row, "task_id"),
+      state: try decodeConciergeTaskRow(row),
+    })
+  }
+  return tasks as ReadonlyArray<{ readonly taskId: string; readonly state: ConciergeTask }>
+}
+
+export effect function persistConciergeTaskState(db: EnclaveDbQueryable, householdId: string, taskId: string, state: ConciergeTask) {
   try dbQuery(
     db,
     "INSERT INTO grace_concierge_tasks (household_id, task_id, phase, care_plan_mode, context_slice, budget_cap_cents, quoted_amount_cents, quote_present, quote_revision, approved_by_senior, approved_by_caregiver, caregiver_required, submitted, submission_count, uncertain_locked, provider_confirmation_ref, evidence_ref) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) ON CONFLICT (household_id, task_id) DO UPDATE SET phase = EXCLUDED.phase, care_plan_mode = EXCLUDED.care_plan_mode, context_slice = EXCLUDED.context_slice, budget_cap_cents = EXCLUDED.budget_cap_cents, quoted_amount_cents = EXCLUDED.quoted_amount_cents, quote_present = EXCLUDED.quote_present, quote_revision = EXCLUDED.quote_revision, approved_by_senior = EXCLUDED.approved_by_senior, approved_by_caregiver = EXCLUDED.approved_by_caregiver, caregiver_required = EXCLUDED.caregiver_required, submitted = EXCLUDED.submitted, submission_count = EXCLUDED.submission_count, uncertain_locked = EXCLUDED.uncertain_locked, provider_confirmation_ref = EXCLUDED.provider_confirmation_ref, evidence_ref = EXCLUDED.evidence_ref, updated_at = NOW()",
@@ -1036,28 +1262,20 @@ export effect function persistConciergeTaskState(db: EnclaveDbClient, householdI
   )
 }
 
-export effect function loadConciergeVoiceState(db: EnclaveDbClient, householdId: string) {
-  const row = (try dbQuery(
-    db,
-    "SELECT call_ref, phase, caller_id_source, attestation, branded_active, branded_reason, dedicated_agent_number_issued, opening_disclosure_played, consent, persistent_notes_enabled, raw_audio_retention_seconds, llm_active, hold_minutes, conference_bridged, voicemail_left, voicemail_message, inbound_rejected_count, redial_routed_count FROM grace_concierge_voice_calls WHERE household_id = $1 LIMIT 1",
-    [householdId],
-  )).rows[0]
-  if (row === undefined) {
-    const empty: PersistedVoiceState = { state: outboundVoiceInitial, callRef: undefined }
-    return empty
-  }
+effect function decodeVoiceCallRow(row: Readonly<Record<string, unknown>>): PersistedVoiceState!EnclaveDbError {
   const rawCallRef = readString(row, "call_ref")
-  const loaded: PersistedVoiceState = {
+  return {
+    callSeq: try decodeInt(row, "call_seq"),
     callRef: rawCallRef.length > 0 ? rawCallRef : undefined,
     state: {
-      phase: parseFromLiterals(readString(row, "phase"), VOICE_PHASES, "CallIdle"),
-      callerIdSource: parseFromLiterals(readString(row, "caller_id_source"), CALLER_ID_SOURCES, "NoCallerId"),
-      attestation: parseFromLiterals(readString(row, "attestation"), ATTESTATION_LEVELS, "NoAttestation"),
+      phase: try decodeLiteral(row, "phase", VOICE_PHASES),
+      callerIdSource: try decodeLiteral(row, "caller_id_source", CALLER_ID_SOURCES),
+      attestation: try decodeLiteral(row, "attestation", ATTESTATION_LEVELS),
       brandedActive: readBool(row, "branded_active", false),
       brandedReason: readString(row, "branded_reason"),
       dedicatedAgentNumberIssued: false,
       openingDisclosurePlayed: readBool(row, "opening_disclosure_played", false),
-      consent: parseFromLiterals(readString(row, "consent"), CONSENT_STATES, "ConsentPending"),
+      consent: try decodeLiteral(row, "consent", CONSENT_STATES),
       persistentNotesEnabled: readBool(row, "persistent_notes_enabled", false),
       rawAudioRetentionSeconds: 0,
       llmActive: readBool(row, "llm_active", false),
@@ -1070,41 +1288,80 @@ export effect function loadConciergeVoiceState(db: EnclaveDbClient, householdId:
       redialRoutedCount: readInt(row, "redial_routed_count", 0),
     },
   }
-  return loaded
+}
+
+export effect function loadConciergeVoiceState(db: EnclaveDbQueryable, householdId: string) {
+  const row = (try dbQuery(
+    db,
+    "SELECT call_seq, call_ref, phase, caller_id_source, attestation, branded_active, branded_reason, dedicated_agent_number_issued, opening_disclosure_played, consent, persistent_notes_enabled, raw_audio_retention_seconds, llm_active, hold_minutes, conference_bridged, voicemail_left, voicemail_message, inbound_rejected_count, redial_routed_count FROM grace_concierge_voice_calls WHERE household_id = $1 ORDER BY call_seq DESC LIMIT 1",
+    [householdId],
+  )).rows[0]
+  if (row === undefined) {
+    const empty: PersistedVoiceState = { callSeq: undefined, state: outboundVoiceInitial, callRef: undefined }
+    return empty
+  }
+  return try decodeVoiceCallRow(row)
+}
+
+export effect function loadConciergeVoiceHistory(db: EnclaveDbQueryable, householdId: string, limit = 25) {
+  const rows = (try dbQuery(
+    db,
+    "SELECT call_seq, call_ref, phase, caller_id_source, attestation, branded_active, branded_reason, dedicated_agent_number_issued, opening_disclosure_played, consent, persistent_notes_enabled, raw_audio_retention_seconds, llm_active, hold_minutes, conference_bridged, voicemail_left, voicemail_message, inbound_rejected_count, redial_routed_count FROM grace_concierge_voice_calls WHERE household_id = $1 ORDER BY call_seq DESC LIMIT $2",
+    [householdId, limit],
+  )).rows
+  const items: PersistedVoiceState[] = []
+  for (const row of rows) {
+    items.push(try decodeVoiceCallRow(row))
+  }
+  return items as readonly PersistedVoiceState[]
+}
+
+function voiceCallValues(callRef: string | undefined, state: OutboundCall): readonly unknown[] {
+  return [
+    callRef ?? null,
+    state.phase,
+    state.callerIdSource,
+    state.attestation,
+    state.brandedActive,
+    state.brandedReason,
+    state.openingDisclosurePlayed,
+    state.consent,
+    state.persistentNotesEnabled,
+    state.llmActive,
+    state.holdMinutes,
+    state.conferenceBridged,
+    state.voicemailLeft,
+    state.voicemailMessage,
+    state.inboundRejectedCount,
+    state.redialRoutedCount,
+  ]
 }
 
 export effect function persistConciergeVoiceState(
-  db: EnclaveDbClient,
+  db: EnclaveDbQueryable,
   householdId: string,
   state: OutboundCall,
   callRef: string | undefined,
+  callSeq: number | undefined,
 ) {
+  const fields = voiceCallValues(callRef, state)
+  if (callSeq === undefined) {
+    const inserted = try dbQuery(
+      db,
+      "INSERT INTO grace_concierge_voice_calls (household_id, call_ref, phase, caller_id_source, attestation, branded_active, branded_reason, dedicated_agent_number_issued, opening_disclosure_played, consent, persistent_notes_enabled, raw_audio_retention_seconds, llm_active, hold_minutes, conference_bridged, voicemail_left, voicemail_message, inbound_rejected_count, redial_routed_count) VALUES ($1, $2, $3, $4, $5, $6, $7, FALSE, $8, $9, $10, 0, $11, $12, $13, $14, $15, $16, $17) RETURNING call_seq",
+      [householdId, ...fields],
+    )
+    return inserted.rows[0] !== undefined ? try decodeInt(inserted.rows[0], "call_seq") : 1
+  }
   try dbQuery(
     db,
-    "INSERT INTO grace_concierge_voice_calls (household_id, call_ref, phase, caller_id_source, attestation, branded_active, branded_reason, dedicated_agent_number_issued, opening_disclosure_played, consent, persistent_notes_enabled, raw_audio_retention_seconds, llm_active, hold_minutes, conference_bridged, voicemail_left, voicemail_message, inbound_rejected_count, redial_routed_count) VALUES ($1, $2, $3, $4, $5, $6, $7, FALSE, $8, $9, $10, 0, $11, $12, $13, $14, $15, $16, $17) ON CONFLICT (household_id) DO UPDATE SET call_ref = EXCLUDED.call_ref, phase = EXCLUDED.phase, caller_id_source = EXCLUDED.caller_id_source, attestation = EXCLUDED.attestation, branded_active = EXCLUDED.branded_active, branded_reason = EXCLUDED.branded_reason, opening_disclosure_played = EXCLUDED.opening_disclosure_played, consent = EXCLUDED.consent, persistent_notes_enabled = EXCLUDED.persistent_notes_enabled, llm_active = EXCLUDED.llm_active, hold_minutes = EXCLUDED.hold_minutes, conference_bridged = EXCLUDED.conference_bridged, voicemail_left = EXCLUDED.voicemail_left, voicemail_message = EXCLUDED.voicemail_message, inbound_rejected_count = EXCLUDED.inbound_rejected_count, redial_routed_count = EXCLUDED.redial_routed_count, updated_at = NOW()",
-    [
-      householdId,
-      callRef ?? null,
-      state.phase,
-      state.callerIdSource,
-      state.attestation,
-      state.brandedActive,
-      state.brandedReason,
-      state.openingDisclosurePlayed,
-      state.consent,
-      state.persistentNotesEnabled,
-      state.llmActive,
-      state.holdMinutes,
-      state.conferenceBridged,
-      state.voicemailLeft,
-      state.voicemailMessage,
-      state.inboundRejectedCount,
-      state.redialRoutedCount,
-    ],
+    "UPDATE grace_concierge_voice_calls SET call_ref = $3, phase = $4, caller_id_source = $5, attestation = $6, branded_active = $7, branded_reason = $8, opening_disclosure_played = $9, consent = $10, persistent_notes_enabled = $11, llm_active = $12, hold_minutes = $13, conference_bridged = $14, voicemail_left = $15, voicemail_message = $16, inbound_rejected_count = $17, redial_routed_count = $18, updated_at = NOW() WHERE household_id = $1 AND call_seq = $2",
+    [householdId, callSeq, ...fields],
   )
+  return callSeq
 }
 
-export effect function loadEmergencyState(db: EnclaveDbClient, householdId: string) {
+export effect function loadEmergencyState(db: EnclaveDbQueryable, householdId: string) {
   const row = (try dbQuery(
     db,
     "SELECT incident_id, phase, sos_tier, executed_baa, direct_911_dialed, caregiver_critical_alert_sent, dispatch_scope, break_glass_active, break_glass_remaining_min, CASE WHEN break_glass_active AND break_glass_expires_at IS NOT NULL THEN GREATEST(0, CEIL(EXTRACT(EPOCH FROM (break_glass_expires_at - NOW())) / 60))::int ELSE 0 END AS wall_remaining_min, break_glass_reattestations, break_glass_holder, senior_banner_visible, review_pending FROM grace_emergency_incidents WHERE household_id = $1 ORDER BY incident_id DESC LIMIT 1",
@@ -1126,40 +1383,42 @@ export effect function loadEmergencyState(db: EnclaveDbClient, householdId: stri
       seniorBannerVisible: false,
       reviewPending: false,
     }
-    return idle
+    return { state: idle, breakGlassExpired: false }
   }
   const incidentId = readInt(row, "incident_id", 0)
   const storedActive = readBool(row, "break_glass_active", false)
   const wallRemaining = Math.min(maxBreakGlassMin, readInt(row, "wall_remaining_min", 0))
-  const expired = storedActive && wallRemaining <= 0
-  if (expired) {
-    dbQuery(
-      db,
-      "UPDATE grace_emergency_incidents SET break_glass_active = FALSE, break_glass_remaining_min = 0, break_glass_expires_at = NULL, updated_at = NOW() WHERE household_id = $1 AND incident_id = $2",
-      [householdId, incidentId],
-    ) catch () => undefined
-  }
-  const effectiveActive = storedActive && !expired
+  const breakGlassExpired = storedActive && wallRemaining <= 0
+  const effectiveActive = storedActive && !breakGlassExpired
   const loaded: Emergency = {
-    phase: parseFromLiterals(readString(row, "phase"), EMERGENCY_PHASES, "Standby"),
+    phase: try decodeLiteral(row, "phase", EMERGENCY_PHASES),
     incidentId,
-    tier: parseFromLiterals(readString(row, "sos_tier"), SOS_TIERS, "Tier0CaregiverAnd911"),
+    tier: try decodeLiteral(row, "sos_tier", SOS_TIERS),
     executedBaa: readBool(row, "executed_baa", false),
     direct911Dialed: readBool(row, "direct_911_dialed", false),
     caregiverCriticalAlertSent: readBool(row, "caregiver_critical_alert_sent", false),
-    dispatchScope: parseFromLiterals(readString(row, "dispatch_scope"), DISPATCH_SCOPES, "NoDispatch"),
+    dispatchScope: try decodeLiteral(row, "dispatch_scope", DISPATCH_SCOPES),
     breakGlassActive: effectiveActive,
     breakGlassRemainingMin: effectiveActive ? wallRemaining : 0,
     breakGlassReattestations: readInt(row, "break_glass_reattestations", 0),
-    breakGlassHolder: parseFromLiterals(readString(row, "break_glass_holder"), EMERGENCY_ACTORS, "SosPrimaryCaregiver"),
+    breakGlassHolder: try decodeLiteral(row, "break_glass_holder", EMERGENCY_ACTORS),
     seniorBannerVisible: readBool(row, "senior_banner_visible", false),
     reviewPending: readBool(row, "review_pending", false),
   }
-  return loaded
+  return { state: loaded, breakGlassExpired }
+}
+
+export effect function expireStaleBreakGlass(db: EnclaveDbQueryable, householdId: string, incidentId: number) {
+  try dbQuery(
+    db,
+    "UPDATE grace_emergency_incidents SET break_glass_active = FALSE, break_glass_remaining_min = 0, break_glass_expires_at = NULL, updated_at = NOW() WHERE household_id = $1 AND incident_id = $2",
+    [householdId, incidentId],
+  )
+  try dbQuery(db, "SELECT set_config('app.break_glass_active', 'false', true)")
 }
 
 export effect function persistEmergencyState(
-  db: EnclaveDbClient,
+  db: EnclaveDbQueryable,
   householdId: string,
   state: Emergency,
   refreshBreakGlassLease = false,
@@ -1188,4 +1447,59 @@ export effect function persistEmergencyState(
       state.reviewPending,
     ],
   )
+  try dbQuery(db, "SELECT set_config('app.break_glass_active', $1, true)", [state.breakGlassActive ? "true" : "false"])
+}
+
+export effect function loadDocuments(db: EnclaveDbQueryable, householdId: string) {
+  const rows = (try dbQuery(
+    db,
+    "SELECT document_id, doc_category, version_number, visibility_scope, agent_context_allowed, external_call_shareable, high_sensitivity, indexed_for_rag, quarantine_status, encode(ciphertext_blob, 'hex') AS ciphertext_hex FROM grace_documents WHERE household_id = $1 ORDER BY updated_at DESC, document_id ASC LIMIT 200",
+    [householdId],
+  )).rows
+  const docs: PersistedDocumentRow[] = []
+  for (const row of rows) {
+    docs.push({
+      documentId: try decodeText(row, "document_id"),
+      docCategory: try decodeText(row, "doc_category"),
+      versionNumber: readInt(row, "version_number", 1),
+      visibilityScope: try decodeText(row, "visibility_scope"),
+      agentContextAllowed: readBool(row, "agent_context_allowed", false),
+      externalCallShareable: readBool(row, "external_call_shareable", false),
+      highSensitivity: readBool(row, "high_sensitivity", false),
+      indexedForRag: readBool(row, "indexed_for_rag", false),
+      quarantineStatus: try decodeText(row, "quarantine_status"),
+      ciphertextHex: try decodeText(row, "ciphertext_hex"),
+    })
+  }
+  return docs as readonly PersistedDocumentRow[]
+}
+
+export effect function upsertDocument(db: EnclaveDbQueryable, householdId: string, input: DocumentUpsertInput) {
+  const quarantined = input.quarantineStatus === "QuarantinedSecret"
+  const row = (try dbQuery(
+    db,
+    "INSERT INTO grace_documents (household_id, document_id, doc_category, version_number, visibility_scope, agent_context_allowed, external_call_shareable, high_sensitivity, indexed_for_rag, quarantine_status, step_up_lease_until, ciphertext_blob) VALUES ($1, $2, $3, 1, $4, $5, $6, $7, $8, $9, NULL, decode($10, 'hex')) ON CONFLICT (household_id, document_id) DO UPDATE SET doc_category = EXCLUDED.doc_category, version_number = grace_documents.version_number + 1, visibility_scope = EXCLUDED.visibility_scope, agent_context_allowed = EXCLUDED.agent_context_allowed, external_call_shareable = EXCLUDED.external_call_shareable, high_sensitivity = EXCLUDED.high_sensitivity, indexed_for_rag = EXCLUDED.indexed_for_rag, quarantine_status = EXCLUDED.quarantine_status, step_up_lease_until = CASE WHEN EXCLUDED.quarantine_status = 'QuarantinedSecret' THEN NULL ELSE grace_documents.step_up_lease_until END, ciphertext_blob = EXCLUDED.ciphertext_blob, updated_at = NOW() RETURNING version_number",
+    [
+      householdId,
+      input.documentId,
+      input.docCategory,
+      input.visibilityScope,
+      quarantined ? false : input.agentContextAllowed,
+      quarantined ? false : input.externalCallShareable,
+      input.highSensitivity,
+      quarantined ? false : input.indexedForRag,
+      input.quarantineStatus,
+      input.ciphertextHex,
+    ],
+  )).rows[0]
+  return row !== undefined ? readInt(row, "version_number", 1) : 1
+}
+
+export effect function deleteDocument(db: EnclaveDbQueryable, householdId: string, documentId: string) {
+  const deleted = try dbQuery(
+    db,
+    "DELETE FROM grace_documents WHERE household_id = $1 AND document_id = $2 RETURNING document_id",
+    [householdId, documentId],
+  )
+  return deleted.rows.length > 0
 }

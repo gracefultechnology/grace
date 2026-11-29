@@ -6,6 +6,42 @@ export type ParsedValue<T> =
   | { readonly ok: true; readonly value: T }
   | { readonly ok: false; readonly failure: CommandResult<never> };
 
+export function isPlainRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export async function fetchEnclaveText(
+  endpoint: URL,
+  init: Omit<RequestInit, "signal">,
+  timeoutMs = 15_000,
+): Promise<{ readonly ok: true; readonly response: Response; readonly text: string } | { readonly ok: false; readonly message: string }> {
+  let response: Response;
+  try {
+    response = await fetch(endpoint, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+  } catch (error: unknown) {
+    const detail = error instanceof Error ? error.message : String(error);
+    return { ok: false, message: `Failed to reach Zone-1 HIPAA enclave at ${endpoint.toString()}: ${detail}` };
+  }
+  const text = await response.text().catch(() => "");
+  return { ok: true, response, text };
+}
+
+export function parseEnclaveTargetUrl(raw: string | undefined): URL | undefined {
+  const trimmed = raw?.trim() ?? "";
+  if (trimmed.length === 0) return undefined;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return undefined;
+  }
+  if (parsed.protocol === "https:") return parsed;
+  if (parsed.protocol === "http:" && (parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost")) {
+    return parsed;
+  }
+  return undefined;
+}
+
 export function requireSubcommand(
   positionals: readonly string[],
   expected: string,
@@ -86,14 +122,20 @@ export function readUtf8File(
   filePath: string,
 ): ParsedValue<{ readonly resolvedPath: string; readonly content: string }> {
   const resolvedPath = path.resolve(cwd, filePath);
-  if (!fs.existsSync(resolvedPath)) {
+  let fd: number;
+  try {
+    fd = fs.openSync(resolvedPath, fs.constants.O_RDONLY);
+  } catch {
     return { ok: false, failure: { ok: false, message: `File not found: ${resolvedPath}`, exitCode: 1 } };
   }
-  const stat = fs.statSync(resolvedPath);
-  if (!stat.isFile()) {
-    return { ok: false, failure: { ok: false, message: `Path is not a file: ${resolvedPath}`, exitCode: 1 } };
+  try {
+    if (!fs.fstatSync(fd).isFile()) {
+      return { ok: false, failure: { ok: false, message: `Path is not a file: ${resolvedPath}`, exitCode: 1 } };
+    }
+    return { ok: true, value: { resolvedPath, content: fs.readFileSync(fd, "utf8") } };
+  } finally {
+    fs.closeSync(fd);
   }
-  return { ok: true, value: { resolvedPath, content: fs.readFileSync(resolvedPath, "utf8") } };
 }
 
 export function isLowerSha256Hex(value: string): boolean {

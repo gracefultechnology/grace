@@ -2,11 +2,16 @@
 import type { BoundaryActor, CloudEndpoint, FieldKind, ZoneTwoProjectedPayload, ZoneTwoVendor } from "@repo/platform"
 import { Schema } from "effect"
 
-export interface EnclaveDbClient {
+export interface EnclaveDbQueryable {
   query(
     text: string,
     values?: readonly unknown[],
   ): Promise<{ readonly rows: ReadonlyArray<Readonly<Record<string, unknown>>> }>
+}
+
+export interface EnclaveDbClient extends EnclaveDbQueryable {
+  readonly withClient?: <T>(fn: (client: EnclaveDbQueryable) => Promise<T>) => Promise<T>
+  readonly withTransaction?: <T>(fn: (client: EnclaveDbQueryable) => Promise<T>) => Promise<T>
 }
 
 export interface EnclaveEnv {
@@ -18,8 +23,13 @@ export interface EnclaveEnv {
   readonly TELNYX_BAA_EXECUTED?: string
   readonly TELNYX_BAA_API_URL?: string
   readonly TELNYX_BAA_API_KEY?: string
+  readonly TELNYX_CONNECTION_ID?: string
+  readonly TELNYX_VOICE?: string
   readonly LIVEKIT_BAA_URL?: string
   readonly CARRIER_WEBHOOK_SECRET?: string
+  readonly AWS_REGION?: string
+  readonly AWS_ACCOUNT_ID?: string
+  readonly KMS_HDEK_ALIAS_PREFIX?: string
 }
 
 export const ZONE_ONE_BAA_ENDPOINTS: readonly CloudEndpoint[] = [
@@ -287,6 +297,51 @@ export const EmergencyBreakGlassBodySchema = Schema.Union([
   Schema.Struct({ action: Schema.Literal("reattest") }),
 ])
 
+const DocCategorySchema = Schema.Literals([
+  "InsuranceCard",
+  "MedicationSchedule",
+  "CareProviderContact",
+  "LegalDirective",
+  "HomeTroubleshootingGuide",
+  "CareRoutineAndLifeStory",
+  "CallAndServiceHistory",
+  "GeneralDocument",
+])
+
+const DocVisibilityScopeSchema = Schema.Literals(["SeniorAndCaregiver", "CaregiverOnly"])
+const DocQuarantineStatusSchema = Schema.Literals([
+  "PendingOcr",
+  "QuarantinedSecret",
+  "ExtractedUnverified",
+  "VerifiedDoc",
+  "ArchivedDoc",
+])
+
+export const DocumentUpsertBodySchema = Schema.Struct({
+  documentId: NonBlankText,
+  docCategory: DocCategorySchema,
+  visibilityScope: DocVisibilityScopeSchema,
+  agentContextAllowed: Schema.optionalKey(Schema.Boolean),
+  externalCallShareable: Schema.optionalKey(Schema.Boolean),
+  highSensitivity: Schema.optionalKey(Schema.Boolean),
+  indexedForRag: Schema.optionalKey(Schema.Boolean),
+  quarantineStatus: Schema.optionalKey(DocQuarantineStatusSchema),
+  ciphertextHex: HexCiphertext,
+})
+
+export const decodeAuditAppendBody = Schema.decodeUnknownOption(AuditAppendBodySchema)
+export const decodePhiRouteBody = Schema.decodeUnknownOption(PhiRouteBodySchema)
+export const decodeZoneTwoDispatchBody = Schema.decodeUnknownOption(ZoneTwoDispatchBodySchema)
+export const decodePrivacyShredBody = Schema.decodeUnknownOption(PrivacyShredBodySchema)
+export const decodeCareCircleBody = Schema.decodeUnknownOption(CareCircleBodySchema)
+export const decodeVaultEnvelopeBody = Schema.decodeUnknownOption(VaultEnvelopeBodySchema)
+export const decodeVaultRecoveryBody = Schema.decodeUnknownOption(VaultRecoveryBodySchema)
+export const decodeConciergeTaskBody = Schema.decodeUnknownOption(ConciergeTaskBodySchema)
+export const decodeConciergeVoiceBody = Schema.decodeUnknownOption(ConciergeVoiceBodySchema)
+export const decodeEmergencySosBody = Schema.decodeUnknownOption(EmergencySosBodySchema)
+export const decodeEmergencyBreakGlassBody = Schema.decodeUnknownOption(EmergencyBreakGlassBodySchema)
+export const decodeDocumentUpsertBody = Schema.decodeUnknownOption(DocumentUpsertBodySchema)
+
 const FORBIDDEN_VAULT_KEYS: ReadonlySet<string> = new Set([
   "plaintext",
   "plaintextsecret",
@@ -306,18 +361,29 @@ const FORBIDDEN_VAULT_KEYS: ReadonlySet<string> = new Set([
   "unencrypted",
 ])
 
+const FORBIDDEN_ACTOR_KEYS: ReadonlySet<string> = new Set(["by", "requestActor", "shredActor"])
+
 /** @throws {never} */
-export function resolveCloudEndpoint(raw: string): CloudEndpoint {
-  return RESOLVED_CLOUD_ENDPOINTS.get(raw) ?? "ZoneTwoVendorEndpoint"
+export function resolveKmsKeyArn(env: EnclaveEnv, householdId: string): string {
+  const prefix = env.KMS_HDEK_ALIAS_PREFIX?.trim() || "grace-hdek-"
+  const accountId = env.AWS_ACCOUNT_ID?.trim() ?? ""
+  const region = env.AWS_REGION?.trim() || "us-east-1"
+  if (/^[0-9]{12}$/.test(accountId) && accountId !== "000000000000") {
+    return `arn:aws:kms:${region}:${accountId}:alias/${prefix}${householdId}`
+  }
+  return `alias/${prefix}${householdId}`
+}
+
+/** @throws {never} */
+export function resolveCloudEndpoint(raw: string): CloudEndpoint | undefined {
+  return RESOLVED_CLOUD_ENDPOINTS.get(raw)
 }
 
 /** @throws {never} */
 export function findForbiddenSystemActorClaim(raw: unknown): string | undefined {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return undefined
-  const record = raw as Readonly<Record<string, unknown>>
-  for (const key of ["by", "requestActor", "shredActor"] as const) {
-    const value = record[key]
-    if (typeof value === "string" && FORBIDDEN_SYSTEM_ACTORS.has(value)) {
+  for (const [key, value] of Object.entries(raw)) {
+    if (FORBIDDEN_ACTOR_KEYS.has(key) && typeof value === "string" && FORBIDDEN_SYSTEM_ACTORS.has(value)) {
       return value
     }
   }
@@ -387,3 +453,10 @@ export function zoneTwoFieldForCleanProjection(
     }
   }
 }
+
+const TelnyxCallControlResponseSchema = Schema.Struct({
+  data: Schema.Struct({
+    call_control_id: Schema.NonEmptyString,
+  }),
+})
+export const decodeTelnyxCallControlResponse = Schema.decodeUnknownOption(TelnyxCallControlResponseSchema)

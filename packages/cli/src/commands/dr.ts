@@ -4,6 +4,7 @@ import path from "node:path";
 import { minRetentionDays, timingSafeEqualStrings } from "@repo/shared";
 import { Option, Schema } from "effect";
 import { defineCommand } from "../runner.ts";
+import { drMeta } from "./descriptors.ts";
 import {
   isLowerSha256Hex,
   parseNonNegativeNumberFlag,
@@ -13,11 +14,12 @@ import {
   writeHumanLines,
 } from "./parse.ts";
 
-const DR_USAGE = "pnpm cli dr verify-restore --manifest <json> --trusted-key <pem> [--max-rpo-minutes <n>] [--max-rto-minutes <n>] [--json]";
 const DEFAULT_MAX_RPO_MINUTES = 15;
 const DEFAULT_MAX_RTO_MINUTES = 60;
 
 const NonBlankText = Schema.NonEmptyString.check(Schema.isPattern(/\S/));
+
+const NO_FILE = -1;
 
 const DrRestoreManifestSchema = Schema.Struct({
   drillId: NonBlankText,
@@ -31,10 +33,11 @@ const DrRestoreManifestSchema = Schema.Struct({
   rlsForced: Schema.Boolean,
   hdekPresent: Schema.Boolean,
   wormAuditIntact: Schema.Boolean,
-  wormRetentionDays: Schema.optionalKey(Schema.Finite),
-  signerPublicKeyPem: Schema.optionalKey(NonBlankText),
+  wormRetentionDays: Schema.Finite,
   signatureHex: NonBlankText,
 });
+
+const decodeDrRestoreManifest = Schema.decodeUnknownOption(DrRestoreManifestSchema);
 
 export type DrRestoreManifest = typeof DrRestoreManifestSchema.Type;
 export type UnsignedDrRestoreManifest = Omit<DrRestoreManifest, "signatureHex">;
@@ -66,7 +69,7 @@ export function canonicalDrManifestPayload(manifest: UnsignedDrRestoreManifest):
     manifest.rlsForced,
     manifest.hdekPresent,
     manifest.wormAuditIntact,
-    manifest.wormRetentionDays ?? minRetentionDays,
+    manifest.wormRetentionDays,
   ]);
 }
 
@@ -85,10 +88,10 @@ function verifyManifestSignature(manifest: DrRestoreManifest, trustedPublicKeyPe
   }
 }
 
-function sha256FileStream(filePath: string): Promise<string> {
+function sha256FileStream(fd: number): Promise<string> {
   return new Promise((resolve, reject) => {
     const hash = crypto.createHash("sha256");
-    const stream = fs.createReadStream(filePath);
+    const stream = fs.createReadStream("", { fd, autoClose: true });
     stream.on("data", (chunk) => {
       hash.update(chunk);
     });
@@ -109,17 +112,28 @@ function resolveContainedBackupFile(manifestPath: string, backupFile: string): s
   } catch {
     return undefined;
   }
-  const resolvedBackup = path.resolve(realManifestDir, backupFile);
-  if (!fs.existsSync(resolvedBackup)) return undefined;
   let realBackup: string;
   try {
-    realBackup = fs.realpathSync(resolvedBackup);
+    realBackup = fs.realpathSync(path.resolve(realManifestDir, backupFile));
   } catch {
     return undefined;
   }
-  if (!realBackup.startsWith(`${realManifestDir}${path.sep}`)) return undefined;
-  if (!fs.statSync(realBackup).isFile()) return undefined;
-  return realBackup;
+  return realBackup.startsWith(`${realManifestDir}${path.sep}`) ? realBackup : undefined;
+}
+
+function sha256RegularFile(filePath: string): Promise<string | undefined> {
+  let fd = NO_FILE;
+  try {
+    fd = fs.openSync(filePath, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+    if (!fs.fstatSync(fd).isFile()) {
+      fs.closeSync(fd);
+      return Promise.resolve(undefined);
+    }
+  } catch {
+    if (fd !== NO_FILE) fs.closeSync(fd);
+    return Promise.resolve(undefined);
+  }
+  return sha256FileStream(fd);
 }
 
 async function verifyBackupChecksum(manifest: DrRestoreManifest, manifestPath: string): Promise<boolean> {
@@ -136,12 +150,8 @@ async function verifyBackupChecksum(manifest: DrRestoreManifest, manifestPath: s
   if (manifest.backupFile !== undefined) {
     const containedBackup = resolveContainedBackupFile(manifestPath, manifest.backupFile);
     if (containedBackup === undefined) return false;
-    try {
-      const digest = await sha256FileStream(containedBackup);
-      if (!timingSafeEqualStrings(manifest.backupChecksumSha256, digest)) return false;
-    } catch {
-      return false;
-    }
+    const digest = await sha256RegularFile(containedBackup).catch(() => undefined);
+    if (digest === undefined || !timingSafeEqualStrings(manifest.backupChecksumSha256, digest)) return false;
   }
 
   return true;
@@ -160,37 +170,15 @@ function formatDrLines(report: DrRestoreReport): readonly string[] {
 }
 
 export const drCommand = defineCommand({
-  name: "dr",
-  summary: "Verify signed disaster-recovery restore drill manifests",
-  usage: DR_USAGE,
-  flags: {
-    manifest: {
-      kind: "string",
-      short: "m",
-      description: "Path to signed DR restore drill manifest JSON",
-    },
-    "trusted-key": {
-      kind: "string",
-      short: "k",
-      description: "Path to external trusted Ed25519 signer public key PEM",
-    },
-    "max-rpo-minutes": {
-      kind: "string",
-      description: "Maximum allowed RPO in minutes (default: 15)",
-    },
-    "max-rto-minutes": {
-      kind: "string",
-      description: "Maximum allowed RTO in minutes (default: 60)",
-    },
-  },
+  ...drMeta,
   run: async ({ flags, positionals }, ctx) => {
-    const subError = requireSubcommand(positionals, "verify-restore", DR_USAGE);
+    const subError = requireSubcommand(positionals, "verify-restore", drMeta.usage);
     if (subError) return subError;
 
-    const manifestFlag = requireNonEmptyFlag(flags.manifest, "manifest", DR_USAGE);
+    const manifestFlag = requireNonEmptyFlag(flags.manifest, "manifest", drMeta.usage);
     if (!manifestFlag.ok) return manifestFlag.failure;
 
-    const trustedKeyFlag = requireNonEmptyFlag(flags["trusted-key"], "trusted-key", DR_USAGE);
+    const trustedKeyFlag = requireNonEmptyFlag(flags["trusted-key"], "trusted-key", drMeta.usage);
     if (!trustedKeyFlag.ok) return trustedKeyFlag.failure;
 
     const maxRpo = parseNonNegativeNumberFlag(flags["max-rpo-minutes"], DEFAULT_MAX_RPO_MINUTES, "max-rpo-minutes");
@@ -212,7 +200,7 @@ export const drCommand = defineCommand({
       return { ok: false, message: `Invalid JSON in DR manifest: ${loaded.value.resolvedPath}`, exitCode: 1 };
     }
 
-    const decoded = Schema.decodeUnknownOption(DrRestoreManifestSchema)(rawManifest);
+    const decoded = decodeDrRestoreManifest(rawManifest);
     if (Option.isNone(decoded)) {
       return { ok: false, message: `DR manifest schema validation failed: ${loaded.value.resolvedPath}`, exitCode: 1 };
     }
@@ -231,7 +219,7 @@ export const drCommand = defineCommand({
     if (!manifest.rlsForced) failures.push("rls_not_forced");
     if (!manifest.hdekPresent) failures.push("hdek_not_present");
 
-    const retentionOk = manifest.wormRetentionDays === undefined || manifest.wormRetentionDays >= minRetentionDays;
+    const retentionOk = manifest.wormRetentionDays >= minRetentionDays;
     if (!retentionOk) failures.push("worm_retention_below_floor");
     const wormAuditIntact = manifest.wormAuditIntact && retentionOk;
     if (!manifest.wormAuditIntact) failures.push("worm_audit_not_intact");

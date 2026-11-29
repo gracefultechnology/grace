@@ -1,0 +1,123 @@
+// spec/shared/documentVault.md, "Story: Upload, scan, quarantine, and share encrypted household documents under RLS"; spec/shared/emergencyResponse.md, "Story: Issue 15-minute Emergency Medical Break-Glass strictly barred from vault and billing"
+import { scanForLeakedSecrets } from "@repo/shared"
+import {
+  InvalidRequestBody,
+  auditedDeny,
+  decodeCiphertextBody,
+  enclaveJson,
+  resolveAuditActor,
+  withReadOnlyHousehold,
+} from "./enclaveRoutesShared.vibe"
+import {
+  type EnclaveDbClient,
+  type EnclaveEnv,
+  decodeDocumentUpsertBody,
+} from "./enclaveSchemas.ts"
+import {
+  appendPersistedAudit,
+  deleteDocument,
+  loadDocuments,
+  upsertDocument,
+  withHouseholdTransaction,
+} from "./enclaveStore.vibe"
+
+export effect function handleDocumentsGet(env: EnclaveEnv, db: EnclaveDbClient, defaultHouseholdId: string, account: string) {
+  return try withReadOnlyHousehold(db, env, defaultHouseholdId, account, (caller, tx) => effect {
+    const documents = try loadDocuments(tx, caller.householdId)
+    return enclaveJson(200, {
+      householdId: caller.householdId,
+      actorRole: caller.actorRole,
+      ciphertextOnly: true,
+      documents,
+    })
+  })
+}
+
+export effect function handleDocumentsPost(request: Request, env: EnclaveEnv, db: EnclaveDbClient, defaultHouseholdId: string, account: string) {
+  const parsed = try decodeCiphertextBody(
+    request,
+    env,
+    db,
+    defaultHouseholdId,
+    account,
+    "Phi",
+    "documents.plaintext_rejected",
+    decodeDocumentUpsertBody,
+    "schema_validation_failed",
+  )
+  if (!parsed.ok) return parsed.response
+  const body = parsed.body
+  return try withHouseholdTransaction(db, env, defaultHouseholdId, account, (caller, tx) => effect {
+    if (
+      caller.actorRole !== "SeniorOwner" &&
+      caller.actorRole !== "PrimaryCaregiver" &&
+      caller.actorRole !== "CaregiverEditor"
+    ) {
+      return try auditedDeny(tx, caller.householdId, "Phi", `documents.upsert.role_denied.${caller.actorRole}`, "AuditEnclaveService", 403, {
+        stored: false,
+        error: "document_actor_denied",
+        actorRole: caller.actorRole,
+      })
+    }
+    const scan = scanForLeakedSecrets(body.documentId)
+    const quarantineStatus = scan.secretDetected ? "QuarantinedSecret" : (body.quarantineStatus ?? "PendingOcr")
+    const versionNumber = try upsertDocument(tx, caller.householdId, {
+      documentId: body.documentId,
+      docCategory: body.docCategory,
+      visibilityScope: body.visibilityScope,
+      agentContextAllowed: body.agentContextAllowed ?? false,
+      externalCallShareable: body.externalCallShareable ?? false,
+      highSensitivity: body.highSensitivity ?? false,
+      indexedForRag: body.indexedForRag ?? false,
+      quarantineStatus,
+      ciphertextHex: body.ciphertextHex,
+    })
+    const audit = try appendPersistedAudit(tx, caller.householdId, {
+      category: "Phi",
+      resultKind: "AllowAudit",
+      actionCode: quarantineStatus === "QuarantinedSecret" ? "documents.quarantined_secret" : "documents.ciphertext_stored",
+      by: resolveAuditActor(caller.actorRole) ?? "AuditEnclaveService",
+    })
+    return enclaveJson(201, {
+      stored: true,
+      householdId: caller.householdId,
+      documentId: body.documentId,
+      docCategory: body.docCategory,
+      versionNumber,
+      quarantineStatus,
+      ciphertextOnly: true,
+      auditSeq: audit.record.seq,
+    })
+  })
+}
+
+export effect function handleDocumentsDelete(url: URL, env: EnclaveEnv, db: EnclaveDbClient, defaultHouseholdId: string, account: string) {
+  const documentId = url.searchParams.get("documentId")?.trim() ?? ""
+  if (documentId.length === 0) {
+    throw new InvalidRequestBody({ detail: "missing_document_id" })
+  }
+  return try withHouseholdTransaction(db, env, defaultHouseholdId, account, (caller, tx) => effect {
+    if (caller.actorRole !== "SeniorOwner" && caller.actorRole !== "PrimaryCaregiver") {
+      return try auditedDeny(tx, caller.householdId, "Phi", `documents.delete.role_denied.${caller.actorRole}`, "AuditEnclaveService", 403, {
+        deleted: false,
+        error: "document_actor_denied",
+      })
+    }
+    const deleted = try deleteDocument(tx, caller.householdId, documentId)
+    if (!deleted) {
+      return enclaveJson(404, { deleted: false, error: "document_not_found", documentId })
+    }
+    const audit = try appendPersistedAudit(tx, caller.householdId, {
+      category: "Phi",
+      resultKind: "AllowAudit",
+      actionCode: "documents.deleted",
+      by: resolveAuditActor(caller.actorRole) ?? "AuditEnclaveService",
+    })
+    return enclaveJson(200, {
+      deleted: true,
+      householdId: caller.householdId,
+      documentId,
+      auditSeq: audit.record.seq,
+    })
+  })
+}

@@ -49,6 +49,18 @@ export interface RegisteredCommand {
   readonly execute: (argv: readonly string[], ctx: CliContext) => Promise<CommandResult>;
 }
 
+export type CommandMeta = Omit<CommandSpec, "run">;
+
+export function lazyCommand(meta: CommandMeta, load: () => Promise<RegisteredCommand>): RegisteredCommand {
+  return {
+    name: meta.name,
+    summary: meta.summary,
+    ...(meta.usage !== undefined ? { usage: meta.usage } : {}),
+    flags: meta.flags ?? {},
+    execute: async (argv, ctx) => (await load()).execute(argv, ctx),
+  };
+}
+
 export interface RunCliOptions {
   readonly argv: readonly string[];
   readonly commands: readonly RegisteredCommand[];

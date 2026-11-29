@@ -41,6 +41,12 @@
         "//#gen",
         "^build"
       ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "!test/**",
+        "!vitest.config.ts",
+        "!*.md"
+      ],
       "outputs": [
         "dist/**",
         "generated/**",
@@ -74,6 +80,9 @@
       "dependsOn": ["//#gen", "^build"],
       "inputs": [
         "$TURBO_DEFAULT$",
+        "!test/**",
+        "!vitest.config.ts",
+        "!*.md",
         "$TURBO_ROOT$/vendor/eliza/tsconfig.base.json",
         "$TURBO_ROOT$/vendor/eliza/packages/{cloud,cloud-worker}/package.json",
         "$TURBO_ROOT$/vendor/eliza/packages/{cloud,cloud-worker}/tsconfig*.json",
@@ -106,6 +115,15 @@
     },
     "@repo/app#build": {
       "dependsOn": ["gen", "//#gen", "^build"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "!test/**",
+        "!vitest.config.ts",
+        "!*.md",
+        "!android/**",
+        "!aosp/**",
+        "!scripts/**"
+      ],
       "env": ["VITE_GRACE_CLOUD_*"],
       "outputs": ["dist/**"]
     },
@@ -475,8 +493,7 @@
         ".madgerc",
         ".jscpd.json"
       ],
-      "outputs": [],
-      "cache": false
+      "outputs": []
     },
     "dev": {
       "cache": false,
@@ -557,6 +574,7 @@
       "inputs": [
         "package.json",
         "src/**",
+        "!**/*.{stories,meta}.tsx",
         "styles.css",
         "tsconfig.json"
       ],
@@ -588,21 +606,28 @@
         "^build"
       ],
       "inputs": [
-        "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/package.json",
         "$TURBO_ROOT$/apps/*/package.json",
         "$TURBO_ROOT$/packages/*/package.json",
         "$TURBO_ROOT$/spec/**/*.md",
         "$TURBO_ROOT$/infra/hipaa-enclave/**",
-        "$TURBO_ROOT$/apps/app/android/res/xml/network_security.xml",
+        "$TURBO_ROOT$/apps/app/agent/**",
+        "$TURBO_ROOT$/apps/app/android/**",
+        "$TURBO_ROOT$/apps/app/aosp/**",
         "$TURBO_ROOT$/apps/app/scripts/android.ts",
         "$TURBO_ROOT$/apps/app/src/**",
+        "$TURBO_ROOT$/apps/app/*.ts",
+        "$TURBO_ROOT$/apps/benchmark/**",
         "$TURBO_ROOT$/apps/cloud/**",
         "$TURBO_ROOT$/apps/companion/**",
         "$TURBO_ROOT$/packages/**",
-        "!$TURBO_ROOT$/**/{node_modules,dist,.wrangler,.vibe,.cache,.spec-cache,.turbo,generated,storybook-static,.terraform}/**",
+        "!$TURBO_ROOT$/{apps,packages}/*/test/**",
+        "!$TURBO_ROOT$/packages/ui/src/**/*.{stories,meta}.tsx",
+        "!$TURBO_ROOT$/packages/ui/.storybook/**",
+        "!$TURBO_ROOT$/**/{node_modules,dist,.wrangler,.vibe,.cache,.spec-cache,.turbo,.vitest,generated,storybook-static,.terraform}/**",
         "!$TURBO_ROOT$/{apps,packages}/**/gen/**",
-        "!$TURBO_ROOT$/**/.DS_Store"
+        "!$TURBO_ROOT$/**/.DS_Store",
+        "$TURBO_DEFAULT$"
       ],
       "outputs": [
         ".cache/test-result-*.json"

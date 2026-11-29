@@ -1,0 +1,233 @@
+// spec/shared/emergencyResponse.md, "Story: Trigger unstoppable SOS with direct 911 fallback and BAA-gated dispatch"; spec/shared/emergencyResponse.md, "Story: Issue 15-minute Emergency Medical Break-Glass strictly barred from vault and billing"
+import {
+  type BreakGlassCapability,
+  type Emergency,
+  EmergencyRejected,
+  EmergencyService,
+  emergencyLive,
+  maxBreakGlassMin,
+} from "@repo/shared"
+import {
+  auditedDeny,
+  decodeBodyWith,
+  enclaveJson,
+  resolveAuditActor,
+  resolveEmergencyActor,
+  withReadOnlyHousehold,
+} from "./enclaveRoutesShared.vibe"
+import {
+  type EnclaveDbClient,
+  type EnclaveDbQueryable,
+  type EnclaveEnv,
+  decodeEmergencyBreakGlassBody,
+  decodeEmergencySosBody,
+} from "./enclaveSchemas.ts"
+import {
+  appendPersistedAudit,
+  expireStaleBreakGlass,
+  loadEmergencyState,
+  persistEmergencyState,
+  withHouseholdTransaction,
+} from "./enclaveStore.vibe"
+
+export effect function handleEmergencySosGet(env: EnclaveEnv, db: EnclaveDbClient, defaultHouseholdId: string, account: string) {
+  return try withReadOnlyHousehold(db, env, defaultHouseholdId, account, (caller, tx) => effect {
+    const emergencyActor = resolveEmergencyActor(caller.actorRole)
+    if (emergencyActor === undefined && caller.actorRole !== "CaregiverEditor") {
+      return try auditedDeny(tx, caller.householdId, "Emergency", "emergency.sos.read.role_denied", "AuditEnclaveService", 403, {
+        error: "emergency_sos_rejected",
+      })
+    }
+    const { state } = try loadEmergencyState(tx, caller.householdId)
+    return enclaveJson(200, {
+      householdId: caller.householdId,
+      incidentId: state.incidentId,
+      phase: state.phase,
+      tier: state.tier,
+      executedBaa: state.executedBaa,
+      dispatchScope: state.dispatchScope,
+      direct911Dialed: state.direct911Dialed,
+      caregiverCriticalAlertSent: state.caregiverCriticalAlertSent,
+      state,
+    })
+  })
+}
+
+export effect function handleEmergencySosPost(request: Request, env: EnclaveEnv, db: EnclaveDbClient, defaultHouseholdId: string, account: string) {
+  const body = try decodeBodyWith(request, decodeEmergencySosBody)
+  return try withHouseholdTransaction(db, env, defaultHouseholdId, account, (caller, tx) => effect {
+    const emergencyActor = resolveEmergencyActor(caller.actorRole)
+    if (emergencyActor === undefined) {
+      return try auditedDeny(tx, caller.householdId, "Emergency", `emergency.${body.action}.role_denied`, "AuditEnclaveService", 403, {
+        error: "emergency_sos_rejected",
+        action: body.action,
+      })
+    }
+    const { state: current, breakGlassExpired } = try loadEmergencyState(tx, caller.householdId)
+    if (breakGlassExpired) {
+      try expireStaleBreakGlass(tx, caller.householdId, current.incidentId)
+    }
+    const serverUlBaaExecuted = env.DISPATCH_UL_BAA_EXECUTED === "true"
+    provide emergencyLive(current) {
+      const emergency = try EmergencyService
+      return effect {
+        const next = match (body) {
+          when { action: "configureTier", let tier }: try emergency.configureTier(tier, serverUlBaaExecuted, emergencyActor);
+          when { action: "triggerSos" }: try emergency.triggerSos(emergencyActor);
+          when { action: "dial911" }: try emergency.dialLocal911Fallback(emergencyActor);
+          when { action: "resolve" }: try emergency.resolve(emergencyActor);
+          when { action: "completeReview" }: try emergency.completeReview(emergencyActor);
+        }
+        try persistEmergencyState(tx, caller.householdId, next, false)
+        const audit = try appendPersistedAudit(tx, caller.householdId, {
+          category: "Emergency",
+          resultKind: "AllowAudit",
+          actionCode: `emergency.${body.action}`,
+          by: resolveAuditActor(caller.actorRole) ?? "AuditEnclaveService",
+        })
+        return enclaveJson(body.action === "triggerSos" ? 201 : 200, {
+          householdId: caller.householdId,
+          action: body.action,
+          incidentId: next.incidentId,
+          phase: next.phase,
+          tier: next.tier,
+          executedBaa: next.executedBaa,
+          dispatchScope: next.dispatchScope,
+          direct911Dialed: next.direct911Dialed,
+          caregiverCriticalAlertSent: next.caregiverCriticalAlertSent,
+          state: next,
+          auditSeq: audit.record.seq,
+        })
+      } catch effect (err) => {
+        if (err instanceof EmergencyRejected) {
+          return try auditedDeny(tx, caller.householdId, "Emergency", `emergency.${body.action}.rejected`, "AuditEnclaveService", 403, {
+            error: "emergency_sos_rejected",
+            action: body.action,
+          })
+        }
+        throw err
+      }
+    }
+  })
+}
+
+effect function respondBreakGlassCapability(
+  db: EnclaveDbQueryable,
+  householdId: string,
+  capability: BreakGlassCapability,
+  allowed: boolean,
+  state: Emergency,
+  prefix: string,
+) {
+  const hardDenied = capability === "AccessPasswordVault" || capability === "ExecuteBillPayOrFinancial"
+  const actionCode = hardDenied ? `emergency.break_glass.hard_denied.${capability}` : `${prefix}.${capability}`
+  if (!allowed || hardDenied) {
+    return try auditedDeny(db, householdId, "BreakGlass", actionCode, "AuditResponder", 403, {
+      allowed: false,
+      ...(hardDenied ? { error: "break_glass_capability_hard_denied" } : {}),
+      capability,
+      breakGlassActive: state.breakGlassActive,
+      breakGlassRemainingMin: state.breakGlassRemainingMin,
+      maxBreakGlassMin,
+      state,
+    })
+  }
+  const audit = try appendPersistedAudit(db, householdId, {
+    category: "BreakGlass",
+    resultKind: "AllowAudit",
+    actionCode,
+    by: "AuditResponder",
+  })
+  return enclaveJson(200, {
+    allowed: true,
+    capability,
+    breakGlassActive: state.breakGlassActive,
+    breakGlassRemainingMin: state.breakGlassRemainingMin,
+    maxBreakGlassMin,
+    state,
+    auditSeq: audit.record.seq,
+  })
+}
+
+export effect function handleEmergencyBreakGlassGet(env: EnclaveEnv, db: EnclaveDbClient, defaultHouseholdId: string, account: string) {
+  return try withReadOnlyHousehold(db, env, defaultHouseholdId, account, (caller, tx) => effect {
+    if (resolveEmergencyActor(caller.actorRole) === undefined) {
+      return try auditedDeny(tx, caller.householdId, "BreakGlass", "emergency.break_glass.read.role_denied", "AuditEnclaveService", 403, {
+        error: "emergency_break_glass_rejected",
+      })
+    }
+    const { state } = try loadEmergencyState(tx, caller.householdId)
+    return enclaveJson(200, {
+      householdId: caller.householdId,
+      breakGlassActive: state.breakGlassActive,
+      breakGlassRemainingMin: state.breakGlassRemainingMin,
+      breakGlassReattestations: state.breakGlassReattestations,
+      breakGlassHolder: state.breakGlassHolder,
+      maxBreakGlassMin,
+      state,
+    })
+  })
+}
+
+export effect function handleEmergencyBreakGlassPost(request: Request, env: EnclaveEnv, db: EnclaveDbClient, defaultHouseholdId: string, account: string) {
+  const body = try decodeBodyWith(request, decodeEmergencyBreakGlassBody)
+  return try withHouseholdTransaction(db, env, defaultHouseholdId, account, (caller, tx) => effect {
+    const emergencyActor = resolveEmergencyActor(caller.actorRole)
+    if (emergencyActor === undefined) {
+      return try auditedDeny(tx, caller.householdId, "BreakGlass", `emergency.break_glass.${body.action}.role_denied`, "AuditEnclaveService", 403, {
+        allowed: false,
+        error: "emergency_break_glass_rejected",
+        action: body.action,
+      })
+    }
+    const { state: current, breakGlassExpired } = try loadEmergencyState(tx, caller.householdId)
+    if (breakGlassExpired) {
+      try expireStaleBreakGlass(tx, caller.householdId, current.incidentId)
+    }
+    provide emergencyLive(current) {
+      const emergency = try EmergencyService
+      return effect {
+        if (body.action === "invoke") {
+          const requestedCap: BreakGlassCapability = body.capability ?? "ReadEmergencyMedicalProfile"
+          if (requestedCap === "AccessPasswordVault" || requestedCap === "ExecuteBillPayOrFinancial") {
+            return try respondBreakGlassCapability(tx, caller.householdId, requestedCap, false, current, "emergency.break_glass.invoke")
+          }
+          const next = try emergency.invokeBreakGlass(emergencyActor)
+          try persistEmergencyState(tx, caller.householdId, next, true)
+          const allowed = try emergency.allows(requestedCap)
+          return try respondBreakGlassCapability(tx, caller.householdId, requestedCap, allowed, next, "emergency.break_glass.invoke")
+        }
+        if (body.action === "checkCapability") {
+          const allowed = try emergency.allows(body.capability)
+          return try respondBreakGlassCapability(tx, caller.householdId, body.capability, allowed, current, "emergency.break_glass.check")
+        }
+        const next = try emergency.reattestBreakGlass(emergencyActor)
+        try persistEmergencyState(tx, caller.householdId, next, true)
+        const audit = try appendPersistedAudit(tx, caller.householdId, {
+          category: "BreakGlass",
+          resultKind: "AllowAudit",
+          actionCode: "emergency.break_glass.reattest",
+          by: "AuditResponder",
+        })
+        return enclaveJson(200, {
+          householdId: caller.householdId,
+          action: "reattest",
+          breakGlassActive: next.breakGlassActive,
+          breakGlassRemainingMin: next.breakGlassRemainingMin,
+          maxBreakGlassMin,
+          state: next,
+          auditSeq: audit.record.seq,
+        })
+      } catch effect (err) => {
+        if (err instanceof EmergencyRejected) {
+          return try auditedDeny(tx, caller.householdId, "BreakGlass", `emergency.break_glass.${body.action}.rejected`, "AuditResponder", 403, {
+            allowed: false,
+            error: "emergency_break_glass_rejected",
+            action: body.action,
+          })
+        }
+        throw err
+      }
+    }
+  })
+}

@@ -4,11 +4,32 @@ import { isEndpointZoneOneBaa, projectForZoneTwo } from "@repo/platform";
 import { AuditLogService, auditLogLive, minRetentionDays } from "@repo/shared";
 import { Effect, Option, Schema } from "effect";
 import { defineCommand } from "../runner.ts";
-import { requireSubcommand, writeHumanLines } from "./parse.ts";
+import { enclaveMeta } from "./descriptors.ts";
+import {
+  isPlainRecord,
+  parseEnclaveTargetUrl,
+  requireSubcommand,
+  writeHumanLines,
+} from "./parse.ts";
 
-const ENCLAVE_USAGE = "pnpm cli enclave check [--strict] [--json]";
 const MAX_SCP_BYTES = 5120;
-const IGNORED_DIRS = new Set(["node_modules", "dist", ".wrangler", "gen", ".vibe", ".cache", "artifacts", "test", ".terraform"]);
+const LIVE_HEALTH_TIMEOUT_MS = 10_000;
+const IGNORED_DIRS: ReadonlySet<string> = new Set([
+  "node_modules",
+  "dist",
+  ".wrangler",
+  "gen",
+  ".vibe",
+  ".cache",
+  "artifacts",
+  "test",
+  ".terraform",
+  "storybook-static",
+  "generated",
+  ".turbo",
+  ".vitest",
+  ".spec-cache",
+]);
 const SCAN_EXTENSIONS = new Set([".ts", ".tsx", ".vibe", ".js", ".mjs", ".cjs", ".json", ".jsonc", ".sql", ".tf", ".yml", ".yaml", ".xml"]);
 const MIGRATION_FILES = [
   "0200_grace_households_rls.sql",
@@ -21,6 +42,13 @@ const ScpDocumentSchema = Schema.Struct({
   Version: Schema.NonEmptyString,
   Statement: Schema.NonEmptyArray(Schema.Unknown),
 });
+const decodeScpDocument = Schema.decodeUnknownOption(ScpDocumentSchema);
+
+const LiveHealthResponseSchema = Schema.Struct({
+  status: Schema.Literal("ok"),
+  zone: Schema.Literal("zone-1-hipaa-phi-enclave"),
+});
+const decodeLiveHealthResponse = Schema.decodeUnknownOption(LiveHealthResponseSchema);
 
 type EnclaveCheckArea =
   | "android-tls"
@@ -28,7 +56,8 @@ type EnclaveCheckArea =
   | "worm-audit"
   | "baa-routing"
   | "zone2-scrubber"
-  | "infra-iac";
+  | "infra-iac"
+  | "live-health";
 
 interface EnclaveCheckItem {
   readonly id: string;
@@ -68,16 +97,24 @@ function checkAndroidTls(rootDir: string): EnclaveCheckItem {
   return { id: "android-tls-no-cleartext", area: "android-tls", passed, detail, warnings: [] };
 }
 
-function extractCloudflareProxyByName(mainTf: string): ReadonlyMap<string, boolean> {
-  const result = new Map<string, boolean>();
-  const blockPattern = /resource\s+"cloudflare_record"\s+"[^"]+"\s*\{([\s\S]*?)\n\}/g;
+function extractCloudflareProxyByRole(mainTf: string): ReadonlyMap<"api" | "rtc", boolean> {
+  const result = new Map<"api" | "rtc", boolean>();
+  const blockPattern = /resource\s+"cloudflare_record"\s+"([^"]+)"\s*\{([\s\S]*?)\n\}/g;
   for (const match of mainTf.matchAll(blockPattern)) {
-    const body = match[1] ?? "";
-    const nameMatch = /\bname\s*=\s*"([^"]+)"/.exec(body);
+    const resourceName = match[1] ?? "";
+    const body = match[2] ?? "";
+    const nameLine = /\bname\s*=\s*([^\n]+)/.exec(body)?.[1] ?? "";
     const proxiedMatch = /\bproxied\s*=\s*(true|false)\b/.exec(body);
-    if (nameMatch?.[1] !== undefined && proxiedMatch?.[1] !== undefined) {
-      const name = nameMatch[1];
-      result.set(name, result.get(name) === true || proxiedMatch[1] === "true");
+    if (proxiedMatch?.[1] === undefined) continue;
+    const isProxied = proxiedMatch[1] === "true";
+    const key: "api" | "rtc" | undefined =
+      resourceName === "api_dns_only" || /"api(?:-[^"]*)?"/.test(nameLine) || /\bapi_subdomain\b/.test(nameLine)
+        ? "api"
+        : resourceName === "rtc_dns_only" || /"rtc(?:-[^"]*)?"/.test(nameLine) || /\brtc_subdomain\b/.test(nameLine)
+          ? "rtc"
+          : undefined;
+    if (key !== undefined) {
+      result.set(key, result.get(key) === true || isProxied);
     }
   }
   return result;
@@ -112,11 +149,10 @@ function checkAccessLogBucketUsesAes256(mainTf: string, resourceName: string): b
   return /\bsse_algorithm\s*=\s*"AES256"/.test(block[1]) && !/\bsse_algorithm\s*=\s*"aws:kms"/.test(block[1]);
 }
 
-function checkInfraIac(rootDir: string): EnclaveCheckItem {
+function checkInfraIac(rootDir: string, rlsSql: string | undefined): EnclaveCheckItem {
   const enclaveDir = path.join(rootDir, "infra/hipaa-enclave");
   const mainTf = readOptionalFile(path.join(enclaveDir, "main.tf"));
   const scpRaw = readOptionalFile(path.join(enclaveDir, "scp.json"));
-  const rlsSql = readOptionalFile(path.join(enclaveDir, "rds-rls.sql"));
   const variablesTf = readOptionalFile(path.join(enclaveDir, "variables.tf"));
   const warnings: string[] = [];
 
@@ -128,14 +164,14 @@ function checkInfraIac(rootDir: string): EnclaveCheckItem {
     try {
       const parsed: unknown = JSON.parse(scpRaw);
       scpCompactBytes = Buffer.byteLength(JSON.stringify(parsed), "utf8");
-      scpValid = Option.isSome(Schema.decodeUnknownOption(ScpDocumentSchema)(parsed)) && scpCompactBytes <= MAX_SCP_BYTES;
+      scpValid = Option.isSome(decodeScpDocument(parsed)) && scpCompactBytes <= MAX_SCP_BYTES;
       scpDeniesPublicRds = /"rds:PubliclyAccessible"\s*:\s*"true"/.test(scpRaw);
     } catch {
       scpValid = false;
     }
   }
 
-  const cfRecords = mainTf !== undefined ? extractCloudflareProxyByName(mainTf) : new Map<string, boolean>();
+  const cfRecords = mainTf !== undefined ? extractCloudflareProxyByRole(mainTf) : new Map<"api" | "rtc", boolean>();
   const apiGrayCloud = cfRecords.get("api") === false;
   const rtcGrayCloud = cfRecords.get("rtc") === false;
   const worm = mainTf !== undefined ? resolveWormRetentionDays(mainTf, variablesTf) : { modeOk: false, days: undefined };
@@ -260,6 +296,11 @@ function checkCareCircleInviteTokenInvariants(sql: string): readonly string[] {
       true,
     ],
     [
+      "revoked_account_key_idx",
+      /\bCREATE\s+INDEX\s+IF\s+NOT\s+EXISTS\s+idx_grace_care_circle_revoked_account_key\s+ON\s+grace_care_circle_members\s*\(\s*account_key\s*\)\s+WHERE\s+account_key\s+IS\s+NOT\s+NULL\s+AND\s+member_status\s*=\s*'RevokedMember'/i,
+      true,
+    ],
+    [
       "invite_token_hash_idx",
       /\bCREATE\s+UNIQUE\s+INDEX\s+IF\s+NOT\s+EXISTS\s+idx_grace_care_circle_invite_token_hash\s+ON\s+grace_care_circle_members\s*\(\s*invite_token_hash\s*\)\s+WHERE\s+invite_token_hash\s+IS\s+NOT\s+NULL/i,
       true,
@@ -310,8 +351,7 @@ function diffCareCirclePolicies(rlsSql: string, householdsSql: string): readonly
   return drifted;
 }
 
-function checkRlsMigrations(rootDir: string): EnclaveCheckItem {
-  const rlsSql = readOptionalFile(path.join(rootDir, "infra/hipaa-enclave/rds-rls.sql"));
+function checkRlsMigrations(rootDir: string, rlsSql: string | undefined): EnclaveCheckItem {
   const migrationsDir = path.join(rootDir, "apps/cloud/src/migrations");
   const migrationContents: string[] = [];
   const missingMigrations: string[] = [];
@@ -333,17 +373,24 @@ function checkRlsMigrations(rootDir: string): EnclaveCheckItem {
   const rlsMissingForce = rlsSql !== undefined ? tablesMissingForcedRls(rlsSql, rlsTables) : ["rds-rls.sql"];
   const rlsNoForAll = rlsSql !== undefined && !hasForAllPolicy(rlsSql);
   const rlsNoBypass = rlsSql !== undefined && /\bNOBYPASSRLS\b/i.test(rlsSql);
-  const rlsAuditWorm = rlsSql !== undefined && hasWormProtections(rlsSql, "audit_log");
+  const rlsNoLegacyUuidFn = rlsSql !== undefined && !/\bFUNCTION\s+app_current_household_id\s*\(\s*\)\s+RETURNS\s+UUID\b/i.test(rlsSql);
+  const rlsAuditWorm = rlsSql !== undefined
+    && hasWormProtections(rlsSql, "grace_audit_log")
+    && hasWormProtections(rlsSql, "grace_audit_merkle_batches");
   const rlsInviteMissing = rlsSql !== undefined ? checkCareCircleInviteTokenInvariants(rlsSql) : ["rds-rls.sql"];
+  const rlsVaultKindIdx = rlsSql !== undefined && /\bidx_grace_vault_envelopes_household_kind\b/i.test(rlsSql);
 
   const migTables = extractCreatedTables(combinedMigrations);
+  const tablesParity = [...rlsTables].sort().join(",") === [...migTables].sort().join(",");
   const migMissingForce = missingMigrations.length === 0 ? tablesMissingForcedRls(combinedMigrations, migTables) : missingMigrations;
   const migNoForAll = missingMigrations.length === 0 && !hasForAllPolicy(combinedMigrations);
   const migNoBypass = /\bNOBYPASSRLS\b/i.test(combinedMigrations);
   const migAuditWorm = hasWormProtections(combinedMigrations, "grace_audit_log")
     && hasWormProtections(combinedMigrations, "grace_audit_merkle_batches");
-  const migSeqGrant = /\bGRANT\s+USAGE\s*,\s*SELECT\s+ON\s+SEQUENCE\s+grace_audit_merkle_batches_batch_id_seq\s+TO\s+grace_app\b/i.test(combinedMigrations);
+  const migSeqGrant = /\bGRANT\s+USAGE\s*,\s*SELECT\s+ON\s+SEQUENCE\s+grace_audit_merkle_batches_batch_id_seq\s+TO\s+grace_app\b/i.test(combinedMigrations)
+    && /\bGRANT\s+USAGE\s*,\s*SELECT\s+ON\s+SEQUENCE\s+grace_enclave_tenant_num_seq\s+TO\s+grace_app\b/i.test(combinedMigrations);
   const migVaultHardDeny = /\bCREATE\s+POLICY\s+grace_vault_envelopes_rls_select\b[\s\S]*?app_current_actor_role\(\)\s+IN\s*\(\s*'SeniorOwner'\s*,\s*'PrimaryCaregiver'\s*,\s*'CaregiverEditor'\s*\)/i.test(combinedMigrations);
+  const migVaultKindIdx = /\bidx_grace_vault_envelopes_household_kind\b/i.test(combinedMigrations);
   const migInviteMissing = householdsSql !== undefined
     ? checkCareCircleInviteTokenInvariants(householdsSql)
     : ["0200_grace_households_rls.sql"];
@@ -355,10 +402,13 @@ function checkRlsMigrations(rootDir: string): EnclaveCheckItem {
     && missingMigrations.length === 0
     && rlsTables.length > 0
     && migTables.length > 0
+    && tablesParity
+    && rlsNoLegacyUuidFn
     && rlsMissingForce.length === 0
     && rlsNoForAll
     && rlsNoBypass
     && rlsAuditWorm
+    && rlsVaultKindIdx
     && rlsInviteMissing.length === 0
     && migMissingForce.length === 0
     && migNoForAll
@@ -366,12 +416,13 @@ function checkRlsMigrations(rootDir: string): EnclaveCheckItem {
     && migAuditWorm
     && migSeqGrant
     && migVaultHardDeny
+    && migVaultKindIdx
     && migInviteMissing.length === 0
     && policyDrift.length === 0;
 
   const detail = passed
-    ? `rds-rls.sql (${String(rlsTables.length)} tables) and 0200..0203 (${String(migTables.length)} tables) enforce FORCE RLS, split policies, grace_app NOBYPASSRLS + sequence grants, WORM BEFORE TRUNCATE, vault HARD DENY, and invite_token_hash RLS/index parity`
-    : `missingMig=[${missingMigrations.join(",")}] rlsMissingForce=[${rlsMissingForce.join(",")}] rlsNoForAll=${String(rlsNoForAll)} rlsWorm=${String(rlsAuditWorm)} rlsInviteMissing=[${rlsInviteMissing.join(",")}] migMissingForce=[${migMissingForce.join(",")}] migNoForAll=${String(migNoForAll)} migNoBypass=${String(migNoBypass)} migWorm=${String(migAuditWorm)} migSeqGrant=${String(migSeqGrant)} migVaultHardDeny=${String(migVaultHardDeny)} migInviteMissing=[${migInviteMissing.join(",")}] policyDrift=[${policyDrift.join(",")}]`;
+    ? `rds-rls.sql (${String(rlsTables.length)} tables) and 0200..0203 (${String(migTables.length)} tables) share unified grace_* schema with FORCE RLS, split policies, grace_app NOBYPASSRLS + sequence grants, WORM BEFORE TRUNCATE, vault HARD DENY, composite indexes, and invite_token_hash parity`
+    : `missingMig=[${missingMigrations.join(",")}] tablesParity=${String(tablesParity)} rlsNoLegacyUuid=${String(rlsNoLegacyUuidFn)} rlsMissingForce=[${rlsMissingForce.join(",")}] rlsNoForAll=${String(rlsNoForAll)} rlsWorm=${String(rlsAuditWorm)} rlsVaultKindIdx=${String(rlsVaultKindIdx)} rlsInviteMissing=[${rlsInviteMissing.join(",")}] migMissingForce=[${migMissingForce.join(",")}] migNoForAll=${String(migNoForAll)} migNoBypass=${String(migNoBypass)} migWorm=${String(migAuditWorm)} migSeqGrant=${String(migSeqGrant)} migVaultHardDeny=${String(migVaultHardDeny)} migVaultKindIdx=${String(migVaultKindIdx)} migInviteMissing=[${migInviteMissing.join(",")}] policyDrift=[${policyDrift.join(",")}]`;
   return { id: "rds-forced-rls-and-worm-trigger", area: "rls-migrations", passed, detail, warnings: [] };
 }
 
@@ -410,6 +461,33 @@ function scanDirectoryForPattern(
   return hits.sort();
 }
 
+function stripJsonc(source: string): string {
+  let out = "";
+  let index = 0;
+  while (index < source.length) {
+    const char = source[index];
+    const next = source[index + 1];
+    if (char === '"') {
+      const start = index;
+      index += 1;
+      while (index < source.length && source[index] !== '"') {
+        index += source[index] === "\\" ? 2 : 1;
+      }
+      index += 1;
+      out += source.slice(start, index);
+    } else if (char === "/" && next === "/") {
+      while (index < source.length && source[index] !== "\n") index += 1;
+    } else if (char === "/" && next === "*") {
+      const end = source.indexOf("*/", index + 2);
+      index = end === -1 ? source.length : end + 2;
+    } else {
+      out += char;
+      index += 1;
+    }
+  }
+  return out.replace(/,(\s*[}\]])/g, "$1");
+}
+
 function inspectWranglerTwoZone(rootDir: string): {
   readonly ok: boolean;
   readonly violations: readonly string[];
@@ -422,14 +500,13 @@ function inspectWranglerTwoZone(rootDir: string): {
   }
   let parsed: unknown;
   try {
-    parsed = JSON.parse(raw) as unknown;
+    parsed = JSON.parse(stripJsonc(raw)) as unknown;
   } catch {
-    return { ok: false, violations: ["invalid JSON in apps/cloud/wrangler.jsonc"], warnings: [] };
+    return { ok: false, violations: ["invalid JSONC in apps/cloud/wrangler.jsonc"], warnings: [] };
   }
-  if (typeof parsed !== "object" || parsed === null) {
+  if (!isPlainRecord(parsed)) {
     return { ok: false, violations: ["wrangler.jsonc root is not an object"], warnings: [] };
   }
-  const rootObj = parsed as Readonly<Record<string, unknown>>;
   const violations: string[] = [];
   const warnings: string[] = [];
 
@@ -437,10 +514,9 @@ function inspectWranglerTwoZone(rootDir: string): {
     const routes = block.routes;
     if (Array.isArray(routes)) {
       for (const route of routes) {
-        if (typeof route !== "object" || route === null) continue;
-        const r = route as Readonly<Record<string, unknown>>;
-        const pattern = typeof r.pattern === "string" ? r.pattern : "";
-        const customDomain = r.custom_domain === true;
+        if (!isPlainRecord(route)) continue;
+        const pattern = typeof route.pattern === "string" ? route.pattern : "";
+        const customDomain = route.custom_domain === true;
         if (/^(?:api|rtc)(?:[.-]|$)/i.test(pattern)) {
           violations.push(`${label}.routes forbids Zone-1 hostname "${pattern}" (custom_domain=${String(customDomain)})`);
         }
@@ -455,22 +531,20 @@ function inspectWranglerTwoZone(rootDir: string): {
     if (block.workers_dev === true || block.preview_urls === true) {
       warnings.push(`${label} enables workers_dev or preview_urls`);
     }
-    const vars = block.vars;
-    if (typeof vars === "object" && vars !== null) {
-      const varsRecord = vars as Readonly<Record<string, unknown>>;
+    if (isPlainRecord(block.vars)) {
       for (const forbiddenVar of ["CHAT_UPSTREAM_MODEL", "CARTESIA_VOICE_ID", "BLOOIO_API_KEY", "BLOOIO_SMS_CHANNEL_ID"]) {
-        if (Object.hasOwn(varsRecord, forbiddenVar)) {
+        if (Object.hasOwn(block.vars, forbiddenVar)) {
           violations.push(`${label}.vars contains forbidden non-BAA Zone-0 binding ${forbiddenVar}`);
         }
       }
     }
   };
 
-  inspectEnvBlock("root", rootObj);
-  if (typeof rootObj.env === "object" && rootObj.env !== null) {
-    for (const [envName, envValue] of Object.entries(rootObj.env as Readonly<Record<string, unknown>>)) {
-      if (typeof envValue === "object" && envValue !== null) {
-        inspectEnvBlock(`env.${envName}`, envValue as Readonly<Record<string, unknown>>);
+  inspectEnvBlock("root", parsed);
+  if (isPlainRecord(parsed.env)) {
+    for (const [envName, envValue] of Object.entries(parsed.env)) {
+      if (isPlainRecord(envValue)) {
+        inspectEnvBlock(`env.${envName}`, envValue);
       }
     }
   }
@@ -575,6 +649,44 @@ async function checkWormAudit(): Promise<EnclaveCheckItem> {
   return { id: "worm-audit-merkle-chain", area: "worm-audit", passed, detail, warnings: [] };
 }
 
+async function checkLiveEnclaveHealth(enclaveUrl: URL): Promise<EnclaveCheckItem> {
+  const endpoint = new URL("/health", enclaveUrl);
+  let response: Response;
+  try {
+    response = await fetch(endpoint, {
+      method: "GET",
+      signal: AbortSignal.timeout(LIVE_HEALTH_TIMEOUT_MS),
+    });
+  } catch (error: unknown) {
+    const detail = error instanceof Error ? error.message : String(error);
+    return {
+      id: "live-enclave-health-probe",
+      area: "live-health",
+      passed: false,
+      detail: `Failed to reach ${endpoint.toString()}: ${detail}`,
+      warnings: [],
+    };
+  }
+
+  const cfProxyDetected = response.headers.has("cf-ray")
+    || response.headers.has("cf-connecting-ip")
+    || (response.headers.get("server")?.toLowerCase().includes("cloudflare") ?? false);
+
+  let payloadOk: boolean;
+  try {
+    const body: unknown = await response.json();
+    payloadOk = Option.isSome(decodeLiveHealthResponse(body));
+  } catch {
+    payloadOk = false;
+  }
+
+  const passed = response.status === 200 && payloadOk && !cfProxyDetected;
+  const detail = passed
+    ? `Live Zone-1 ${endpoint.toString()} returned HTTP 200 zone-1-hipaa-phi-enclave with zero Cloudflare proxy headers`
+    : `status=${String(response.status)} payloadOk=${String(payloadOk)} cfProxyDetected=${String(cfProxyDetected)}`;
+  return { id: "live-enclave-health-probe", area: "live-health", passed, detail, warnings: [] };
+}
+
 function formatEnclaveLines(report: EnclaveCheckReport): readonly string[] {
   const passedCount = report.checks.filter((check) => check.passed).length;
   const header = `enclave check: ${report.ok ? "PASS" : "FAIL"}  (${String(passedCount)}/${String(report.checks.length)} passed, ${String(report.warnings.length)} warnings)`;
@@ -589,27 +701,36 @@ function formatEnclaveLines(report: EnclaveCheckReport): readonly string[] {
 }
 
 export const enclaveCommand = defineCommand({
-  name: "enclave",
-  summary: "Verify Sprint 0 HIPAA enclave, TLS, RLS, BAA, scrubber, and WORM invariants",
-  usage: ENCLAVE_USAGE,
-  flags: {
-    strict: {
-      kind: "boolean",
-      description: "Exit non-zero if any compliance check fails or any warning is present",
-    },
-  },
+  ...enclaveMeta,
   run: async ({ flags, positionals }, ctx) => {
-    const subError = requireSubcommand(positionals, "check", ENCLAVE_USAGE);
+    const subError = requireSubcommand(positionals, "check", enclaveMeta.usage);
     if (subError) return subError;
 
-    const checks: readonly EnclaveCheckItem[] = [
+    const enclaveUrlRaw = flags["enclave-url"]?.trim();
+    let liveUrl: URL | undefined;
+    if (enclaveUrlRaw !== undefined && enclaveUrlRaw.length > 0) {
+      liveUrl = parseEnclaveTargetUrl(enclaveUrlRaw);
+      if (liveUrl === undefined) {
+        return {
+          ok: false,
+          message: `Invalid --enclave-url "${enclaveUrlRaw}": expected an HTTPS Zone-1 origin (or localhost for testing).`,
+          exitCode: 2,
+        };
+      }
+    }
+
+    const rlsSql = readOptionalFile(path.join(ctx.rootDir, "infra/hipaa-enclave/rds-rls.sql"));
+    const checks: EnclaveCheckItem[] = [
       checkAndroidTls(ctx.rootDir),
-      checkInfraIac(ctx.rootDir),
-      checkRlsMigrations(ctx.rootDir),
+      checkInfraIac(ctx.rootDir, rlsSql),
+      checkRlsMigrations(ctx.rootDir, rlsSql),
       checkBaaRouting(ctx.rootDir),
       checkZoneTwoScrubber(),
       await checkWormAudit(),
     ];
+    if (liveUrl !== undefined) {
+      checks.push(await checkLiveEnclaveHealth(liveUrl));
+    }
 
     const warnings = checks.flatMap((check) => check.warnings);
     const allPassed = checks.every((check) => check.passed);

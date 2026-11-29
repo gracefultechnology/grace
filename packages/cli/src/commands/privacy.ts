@@ -7,9 +7,9 @@ import {
 import { AuditLogService, auditLogLive } from "@repo/shared";
 import { Effect, Layer, Option, Schema } from "effect";
 import { defineCommand } from "../runner.ts";
-import { parsePositiveIntFlag, requireSubcommand } from "./parse.ts";
+import { privacyMeta } from "./descriptors.ts";
+import { fetchEnclaveText, parseEnclaveTargetUrl, parsePositiveIntFlag, requireSubcommand } from "./parse.ts";
 
-const PRIVACY_USAGE = "pnpm cli privacy crypto-shred --household <int> [--actor <PrivacyOfficer|EnclaveSystem>] [--dry-run | --simulate | --enclave-url <url> --token <token>] [--json]";
 
 type ShredActor = "PrivacyOfficer" | "EnclaveSystem";
 type ShredMode = "dry-run" | "simulate" | "live";
@@ -41,26 +41,12 @@ const LiveShredResponseSchema = Schema.Struct({
     entryHashHex: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/)),
   }),
 });
+const decodeLiveShredResponse = Schema.decodeUnknownOption(LiveShredResponseSchema);
+const LIVE_SHRED_TIMEOUT_MS = 15_000;
 
 function parseShredActor(raw: string | undefined): ShredActor | undefined {
   if (raw === undefined) return "PrivacyOfficer";
   if (raw === "PrivacyOfficer" || raw === "EnclaveSystem") return raw;
-  return undefined;
-}
-
-function parseEnclaveTargetUrl(raw: string | undefined): URL | undefined {
-  const trimmed = raw?.trim() ?? "";
-  if (trimmed.length === 0) return undefined;
-  let parsed: URL;
-  try {
-    parsed = new URL(trimmed);
-  } catch {
-    return undefined;
-  }
-  if (parsed.protocol === "https:") return parsed;
-  if (parsed.protocol === "http:" && (parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost")) {
-    return parsed;
-  }
   return undefined;
 }
 
@@ -81,9 +67,9 @@ async function executeLiveEnclaveShred(
   opaqueHousehold: string,
 ): Promise<{ readonly ok: true; readonly report: CryptoShredReport } | { readonly ok: false; readonly message: string }> {
   const endpoint = new URL("/api/product/enclave/privacy/shred", enclaveUrl);
-  let response: Response;
-  try {
-    response = await fetch(endpoint, {
+  const fetched = await fetchEnclaveText(
+    endpoint,
+    {
       method: "POST",
       headers: {
         authorization: `Bearer ${token}`,
@@ -91,27 +77,27 @@ async function executeLiveEnclaveShred(
         "content-type": "application/json",
       },
       body: JSON.stringify({ confirmHouseholdId: opaqueHousehold }),
-    });
-  } catch (error: unknown) {
-    const detail = error instanceof Error ? error.message : String(error);
-    return { ok: false, message: `Failed to reach Zone-1 HIPAA enclave at ${endpoint.toString()}: ${detail}` };
+    },
+    LIVE_SHRED_TIMEOUT_MS,
+  );
+  if (!fetched.ok) return fetched;
+  const { response, text } = fetched;
+  if (!response.ok) {
+    const detail = text.trim().slice(0, 500);
+    return {
+      ok: false,
+      message: `Zone-1 HIPAA enclave refused crypto-shred (HTTP ${String(response.status)})${detail.length > 0 ? `: ${detail}` : "."}`,
+    };
   }
 
   let body: unknown;
   try {
-    body = (await response.json()) as unknown;
+    body = JSON.parse(text) as unknown;
   } catch {
     body = undefined;
   }
 
-  if (!response.ok) {
-    return {
-      ok: false,
-      message: `Zone-1 HIPAA enclave refused crypto-shred (HTTP ${String(response.status)}).`,
-    };
-  }
-
-  const decoded = Schema.decodeUnknownOption(LiveShredResponseSchema)(body);
+  const decoded = decodeLiveShredResponse(body);
   if (Option.isNone(decoded)) {
     return {
       ok: false,
@@ -140,47 +126,19 @@ async function executeLiveEnclaveShred(
 }
 
 export const privacyCommand = defineCommand({
-  name: "privacy",
-  summary: "Execute, simulate, or dry-run per-household H-DEK cryptographic shredding",
-  usage: PRIVACY_USAGE,
-  flags: {
-    household: {
-      kind: "string",
-      description: "Positive integer household identifier",
-    },
-    actor: {
-      kind: "string",
-      description: "Authorized shredding actor: PrivacyOfficer or EnclaveSystem",
-    },
-    "dry-run": {
-      kind: "boolean",
-      description: "Inspect household enclave readiness without destroying H-DEK",
-    },
-    simulate: {
-      kind: "boolean",
-      description: "Run an explicit in-memory state-machine simulation without touching live RDS/KMS",
-    },
-    "enclave-url": {
-      kind: "string",
-      description: "Zone-1 HIPAA enclave HTTPS origin (or GRACE_ENCLAVE_URL env var)",
-    },
-    token: {
-      kind: "string",
-      description: "Authenticated enclave bearer token (or GRACE_ENCLAVE_TOKEN env var)",
-    },
-  },
+  ...privacyMeta,
   run: async ({ flags, positionals }) => {
-    const subError = requireSubcommand(positionals, "crypto-shred", PRIVACY_USAGE);
+    const subError = requireSubcommand(positionals, "crypto-shred", privacyMeta.usage);
     if (subError) return subError;
 
-    const household = parsePositiveIntFlag(flags.household, "household", PRIVACY_USAGE);
+    const household = parsePositiveIntFlag(flags.household, "household", privacyMeta.usage);
     if (!household.ok) return household.failure;
 
     const actor = parseShredActor(flags.actor);
     if (actor === undefined) {
       return {
         ok: false,
-        message: `Invalid --actor "${flags.actor ?? ""}": expected PrivacyOfficer or EnclaveSystem.`,
+        message: `Invalid --actor "${String(flags.actor)}": expected PrivacyOfficer or EnclaveSystem.`,
         exitCode: 2,
       };
     }
