@@ -1,7 +1,7 @@
 import { assert, describe, it } from "@effect/vitest"
 import { NodeFileSystem } from "@effect/platform-node"
 import { Store, storeLayer, toText } from "@elizaos/cloud-worker"
-import { makeOutboundVoiceProviderMock } from "@repo/concierge"
+import { OutboundVoiceProvider, makeOutboundVoiceProviderMock } from "@repo/concierge"
 import { bytesToHex, defaultCryptoBackend, splitSecret2of2, zeroize } from "@repo/shared"
 import { HttpClientRequest, HttpClientResponse, HttpServerResponse } from "effect/http"
 import { sha256HexUtf8 } from "../src/enclaveCrypto.ts"
@@ -154,6 +154,8 @@ interface CallEnclaveOptions {
   readonly headers?: Readonly<Record<string, string>>
   readonly rawBody?: string
   readonly unauthenticated?: boolean
+  readonly txTracker?: { txDepth: number; rollbacks: number }
+  readonly failOnSqlIncludes?: string
 }
 
 effect function callEnclave(
@@ -171,16 +173,25 @@ effect function callEnclave(
       async query(text: string, values: readonly unknown[] = []) {
         const normalized = text.trim().toUpperCase()
         if (normalized === "BEGIN") {
+          if (options.txTracker !== undefined) options.txTracker.txDepth += 1
           await runPromise(tx.query("SAVEPOINT grace_enclave_tx"))
           return { rows: [] }
         }
         if (normalized === "COMMIT") {
           await runPromise(tx.query("RELEASE SAVEPOINT grace_enclave_tx"))
+          if (options.txTracker !== undefined) options.txTracker.txDepth -= 1
           return { rows: [] }
         }
         if (normalized === "ROLLBACK") {
           await runPromise(tx.query("ROLLBACK TO SAVEPOINT grace_enclave_tx"))
+          if (options.txTracker !== undefined) {
+            options.txTracker.txDepth -= 1
+            options.txTracker.rollbacks += 1
+          }
           return { rows: [] }
+        }
+        if (options.failOnSqlIncludes !== undefined && text.includes(options.failOnSqlIncludes)) {
+          throw new Error("injected_enclave_db_failure")
         }
         const rows = await runPromise(tx.query(text, values))
         return { rows }
@@ -697,37 +708,76 @@ describe(`Phase 2 Enclave Care Circle, Zero-Knowledge Vault, Concierge Voice, an
         action: "invite",
         memberId: "daughter_1",
         role: "CaregiverEditor",
-        accountKey: "acc_alpha_editor",
       })
       try expectDeep(invitedEditor.status, 201)
+      const editorInviteToken = String(invitedEditor.body.inviteToken ?? "")
+      try expectDeep(editorInviteToken.startsWith("grc_inv_"), true)
+
+      const invitedRowCheck = try store.transaction(effect (tx) => {
+        const rows = try tx.query(
+          "SELECT account_key, invite_token_hash IS NOT NULL AS has_hash FROM grace_care_circle_members WHERE household_id = 'hh_alpha' AND member_id = 'daughter_1'",
+        )
+        return rows[0]
+      })
+      try expectDeep([invitedRowCheck?.account_key, invitedRowCheck?.has_hash], [null, true])
+
+      const missingTokenAccept = try callEnclave(
+        "POST",
+        "/api/product/enclave/circle",
+        { action: "accept", memberId: "daughter_1" },
+        { account: "acc_alpha_editor" },
+      )
+      try expectDeep(missingTokenAccept.status, 400)
+
+      const forgedTokenAccept = try callEnclave(
+        "POST",
+        "/api/product/enclave/circle",
+        { action: "accept", memberId: "daughter_1", inviteToken: "grc_inv_" + "0".repeat(64) },
+        { account: "acc_alpha_editor" },
+      )
+      try expectDeep(forgedTokenAccept.status, 403)
 
       const wrongActorAccept = try callEnclave("POST", "/api/product/enclave/circle", {
         action: "accept",
         memberId: "daughter_1",
+        inviteToken: editorInviteToken,
       })
       try expectDeep(wrongActorAccept.status, 403)
 
       const acceptedEditor = try callEnclave(
         "POST",
         "/api/product/enclave/circle",
-        { action: "accept", memberId: "daughter_1" },
+        { action: "accept", memberId: "daughter_1", inviteToken: editorInviteToken },
         { account: "acc_alpha_editor" },
       )
       try expectDeep(acceptedEditor.status, 200)
 
+      const replayTokenAccept = try callEnclave(
+        "POST",
+        "/api/product/enclave/circle",
+        { action: "accept", memberId: "daughter_1", inviteToken: editorInviteToken },
+        { account: "acc_beta" },
+      )
+      try expectDeep(replayTokenAccept.status, 403)
+
       for (const invite of [
-        { memberId: "executor_1", role: "CaregiverEditor", accountKey: "acc_alpha_exec", isVaultExecutor: true },
-        { memberId: "concierge_1", role: "ConciergeAgent", accountKey: "acc_alpha_concierge" },
-        { memberId: "responder_1", role: "EmergencyResponder", accountKey: "acc_alpha_responder" },
-        { memberId: "family_1", role: "FamilyMember", accountKey: "acc_alpha_family" },
+        { memberId: "executor_1", role: "CaregiverEditor", account: "acc_alpha_exec", isVaultExecutor: true },
+        { memberId: "concierge_1", role: "ConciergeAgent", account: "acc_alpha_concierge" },
+        { memberId: "responder_1", role: "EmergencyResponder", account: "acc_alpha_responder" },
+        { memberId: "family_1", role: "FamilyMember", account: "acc_alpha_family" },
       ] as const) {
-        const inv = try callEnclave("POST", "/api/product/enclave/circle", { action: "invite", ...invite })
+        const inv = try callEnclave("POST", "/api/product/enclave/circle", {
+          action: "invite",
+          memberId: invite.memberId,
+          role: invite.role,
+          ...("isVaultExecutor" in invite ? { isVaultExecutor: invite.isVaultExecutor } : {}),
+        })
         try expectDeep(inv.status, 201)
         const acc = try callEnclave(
           "POST",
           "/api/product/enclave/circle",
-          { action: "accept", memberId: invite.memberId },
-          { account: invite.accountKey },
+          { action: "accept", memberId: invite.memberId, inviteToken: String(inv.body.inviteToken ?? "") },
+          { account: invite.account },
         )
         try expectDeep(acc.status, 200)
       }
@@ -940,6 +990,28 @@ describe(`Phase 2 Enclave Care Circle, Zero-Knowledge Vault, Concierge Voice, an
       )
       try expectDeep(taskIntake.status, 201)
 
+      const auditDbFailTracker = { txDepth: 0, rollbacks: 0 }
+      const taskAuditDbFailure = try callEnclave(
+        "POST",
+        "/api/product/enclave/concierge/tasks",
+        { action: "beginAiExecution", taskId: "task-ride-1" },
+        {
+          account: "acc_alpha_concierge",
+          txTracker: auditDbFailTracker,
+          failOnSqlIncludes: "INSERT INTO grace_audit_log",
+        },
+      )
+      try expectDeep(taskAuditDbFailure.status, 503)
+      try expectDeep(taskAuditDbFailure.body.error, "enclave_database_error")
+      try expectDeep([auditDbFailTracker.txDepth, auditDbFailTracker.rollbacks], [0, 1])
+      const taskPhaseAfterRollback = try store.transaction(effect (tx) => {
+        const rows = try tx.query(
+          "SELECT phase FROM grace_concierge_tasks WHERE household_id = 'hh_alpha' AND task_id = 'task-ride-1'",
+        )
+        return rows[0]?.phase
+      })
+      try expectDeep(taskPhaseAfterRollback, "Scoping")
+
       const baseVoiceDial = {
         action: "dial",
         poolDid: "+18005550199",
@@ -954,25 +1026,130 @@ describe(`Phase 2 Enclave Care Circle, Zero-Knowledge Vault, Concierge Voice, an
       )
       try expectDeep(voiceUnconfiguredFailClosed.status, 403)
 
+      const voiceTxTracker = { txDepth: 0, rollbacks: 0 }
+      const txDepthDuringProviderCalls: number[] = []
+      const trackingVoiceDeps: EnclaveDependencies = {
+        voiceProvider: Layer.succeed(OutboundVoiceProvider, {
+          effect dialFromSharedPool(req) {
+            txDepthDuringProviderCalls.push(voiceTxTracker.txDepth)
+            return { callRef: "tracked-call-1", poolDid: req.poolDid, attestation: req.attestation, brandedReason: req.brandedReason }
+          },
+          effect playDisclosure(callRef, disclosureText) {
+            txDepthDuringProviderCalls.push(voiceTxTracker.txDepth)
+            return { callRef, disclosed: true as const, disclosureText }
+          },
+          effect setHoldMonitor(callRef, active) {
+            txDepthDuringProviderCalls.push(voiceTxTracker.txDepth)
+            return { callRef, holdMonitorActive: active }
+          },
+          effect bridgeConference(callRef, participantRef) {
+            txDepthDuringProviderCalls.push(voiceTxTracker.txDepth)
+            return { callRef, participantRef, bridged: true as const }
+          },
+          effect leaveVoicemail(callRef, zeroPhiMessage) {
+            txDepthDuringProviderCalls.push(voiceTxTracker.txDepth)
+            return { callRef, message: zeroPhiMessage }
+          },
+          effect hangup(callRef) {
+            txDepthDuringProviderCalls.push(voiceTxTracker.txDepth)
+            return { callRef, ended: true as const }
+          },
+        }),
+      }
+
       const voiceDeps: EnclaveDependencies = { voiceProvider: makeOutboundVoiceProviderMock() }
-      const callVoice = (payload: Record<string, unknown>) =>
+      const callVoice = (payload: Record<string, unknown>, extra: Partial<CallEnclaveOptions> = {}) =>
         callEnclave("POST", "/api/product/enclave/concierge/voice", payload, {
           account: "acc_alpha_concierge",
           deps: voiceDeps,
+          ...extra,
         })
-      const voiceDialOnly = try callVoice(baseVoiceDial)
+      const voiceDialOnly = try callVoice(baseVoiceDial, { deps: trackingVoiceDeps, txTracker: voiceTxTracker })
       try expectDeep(voiceDialOnly.status, 200)
       try expectDeep((voiceDialOnly.body.state as Record<string, unknown>).phase, "Dialing")
 
-      const voiceVoicemail = try callVoice({
-        action: "voicemail",
-        callbackDisplay: "Please call Margaret back at 555-0142",
+      const countVoiceAllowAudits = (actionCode: string) =>
+        store.transaction(effect (tx) => {
+          const rows = try tx.query(
+            "SELECT seq FROM grace_audit_log WHERE household_id = 'hh_alpha' AND result_kind = 'AllowAudit' AND action_code = $1",
+            [actionCode],
+          )
+          return rows.length
+        })
+      const disclosureAuditBeforeFail = try countVoiceAllowAudits("outbound_voice_fcc_disclosure_delivered")
+      const voicemailAuditBeforeFail = try countVoiceAllowAudits("outbound_voice_zero_phi_voicemail_left")
+      const endAuditBeforeFail = try countVoiceAllowAudits("outbound_voice_call_ended")
+
+      const failedDisclose = try callVoice(
+        { action: "disclose" },
+        { deps: { voiceProvider: makeOutboundVoiceProviderMock({ failOperation: { playDisclosure: "Telnyx 503 unavailable" } }) } },
+      )
+      try expectDeep(failedDisclose.status, 503)
+      try expectDeep(failedDisclose.body.error, "outbound_voice_provider_error")
+
+      const failedVoicemail = try callVoice(
+        { action: "voicemail", callbackDisplay: "Please call Margaret back at 555-0142" },
+        { deps: { voiceProvider: makeOutboundVoiceProviderMock({ failOperation: { leaveVoicemail: "Telnyx 503 unavailable" } }) } },
+      )
+      try expectDeep(failedVoicemail.status, 503)
+      try expectDeep(failedVoicemail.body.error, "outbound_voice_provider_error")
+
+      const failedEnd = try callVoice(
+        { action: "end" },
+        { deps: { voiceProvider: makeOutboundVoiceProviderMock({ failOperation: { hangup: "Telnyx 503 unavailable" } }) } },
+      )
+      try expectDeep(failedEnd.status, 503)
+      try expectDeep(failedEnd.body.error, "outbound_voice_provider_error")
+
+      const stateAfterCarrierFailures = try store.transaction(effect (tx) => {
+        const rows = try tx.query(
+          "SELECT phase, opening_disclosure_played, voicemail_left FROM grace_concierge_voice_calls WHERE household_id = 'hh_alpha'",
+        )
+        return rows[0]
       })
+      try expectDeep(stateAfterCarrierFailures, {
+        phase: "Dialing",
+        opening_disclosure_played: false,
+        voicemail_left: false,
+      })
+      try expectDeep(try countVoiceAllowAudits("outbound_voice_fcc_disclosure_delivered"), disclosureAuditBeforeFail)
+      try expectDeep(try countVoiceAllowAudits("outbound_voice_zero_phi_voicemail_left"), voicemailAuditBeforeFail)
+      try expectDeep(try countVoiceAllowAudits("outbound_voice_call_ended"), endAuditBeforeFail)
+
+      const voiceDiscloseAuditFail = try callVoice(
+        { action: "disclose" },
+        { deps: trackingVoiceDeps, txTracker: voiceTxTracker, failOnSqlIncludes: "INSERT INTO grace_audit_log" },
+      )
+      try expectDeep(voiceDiscloseAuditFail.status, 503)
+      try expectDeep(voiceDiscloseAuditFail.body.error, "enclave_database_error")
+      try expectDeep(voiceTxTracker.rollbacks >= 1, true)
+      try expectDeep(try countVoiceAllowAudits("outbound_voice_fcc_disclosure_delivered"), disclosureAuditBeforeFail)
+
+      const voiceDiscloseOk = try callVoice({ action: "disclose" }, { deps: trackingVoiceDeps, txTracker: voiceTxTracker })
+      try expectDeep(voiceDiscloseOk.status, 200)
+      try expectDeep((voiceDiscloseOk.body.state as Record<string, unknown>).phase, "Disclosing")
+      try expectDeep(try countVoiceAllowAudits("outbound_voice_fcc_disclosure_delivered"), disclosureAuditBeforeFail + 1)
+
+      const voiceEndAfterDisclose = try callVoice({ action: "end" }, { deps: trackingVoiceDeps, txTracker: voiceTxTracker })
+      try expectDeep(voiceEndAfterDisclose.status, 200)
+
+      const voiceRedialForVoicemail = try callVoice(baseVoiceDial, { deps: trackingVoiceDeps, txTracker: voiceTxTracker })
+      try expectDeep(voiceRedialForVoicemail.status, 200)
+
+      const voiceVoicemail = try callVoice(
+        {
+          action: "voicemail",
+          callbackDisplay: "Please call Margaret back at 555-0142",
+        },
+        { deps: trackingVoiceDeps, txTracker: voiceTxTracker },
+      )
       try expectDeep(voiceVoicemail.status, 200)
       try expectDeep((voiceVoicemail.body.state as Record<string, unknown>).phase, "LeavingVoicemail")
 
-      const voiceEnded = try callVoice({ action: "end" })
+      const voiceEnded = try callVoice({ action: "end" }, { deps: trackingVoiceDeps, txTracker: voiceTxTracker })
       try expectDeep(voiceEnded.status, 200)
+      try expectDeep(txDepthDuringProviderCalls, [0, 0, 0, 0, 0, 0, 0])
+      try expectDeep(voiceTxTracker.txDepth, 0)
 
       const voiceDial = try callVoice({
         ...baseVoiceDial,
@@ -1107,6 +1284,71 @@ describe(`Phase 2 Enclave Care Circle, Zero-Knowledge Vault, Concierge Voice, an
       try expectDeep(bgExpiredCheck.body.allowed, false)
       try expectDeep(bgExpiredCheck.body.breakGlassActive, false)
       try expectDeep(bgExpiredCheck.body.breakGlassRemainingMin, 0)
+
+      const trapInvite = try callEnclave("POST", "/api/product/enclave/circle", {
+        action: "invite",
+        memberId: "trap_victim",
+        role: "FamilyMember",
+        accountKey: "acc_beta",
+      })
+      try expectDeep(trapInvite.status, 201)
+      const trapToken = String(trapInvite.body.inviteToken ?? "")
+      const trapBeforeRevoke = try store.transaction(effect (tx) => {
+        const rows = try tx.query(
+          "SELECT account_key FROM grace_care_circle_members WHERE household_id = 'hh_alpha' AND member_id = 'trap_victim'",
+        )
+        return rows[0]?.account_key
+      })
+      try expectDeep(trapBeforeRevoke, null)
+
+      const trapRevoked = try callEnclave("POST", "/api/product/enclave/circle", {
+        action: "revoke",
+        memberId: "trap_victim",
+      })
+      try expectDeep(trapRevoked.status, 200)
+
+      const revokedTrapAccept = try callEnclave(
+        "POST",
+        "/api/product/enclave/circle",
+        { action: "accept", memberId: "trap_victim", inviteToken: trapToken },
+        { account: "acc_beta" },
+      )
+      try expectDeep(revokedTrapAccept.status, 403)
+
+      const betaHealthUnblocked = try callEnclave("GET", "/api/product/enclave/health", undefined, { account: "acc_beta" })
+      try expectDeep(betaHealthUnblocked.status, 200)
+      try expectDeep(betaHealthUnblocked.body.householdId, "hh_beta")
+      try expectDeep(betaHealthUnblocked.body.actorRole, "PrimaryCaregiver")
+
+      const betaSosUnblocked = try callEnclave(
+        "POST",
+        "/api/product/enclave/emergency/sos",
+        { action: "triggerSos" },
+        { account: "acc_beta" },
+      )
+      try expectDeep(betaSosUnblocked.status, 201)
+      try expectDeep(betaSosUnblocked.body.phase, "EmergencyActive")
+
+      const oracleProbeExisting = try callEnclave("POST", "/api/product/enclave/circle", {
+        action: "invite",
+        memberId: "probe_existing",
+        role: "FamilyMember",
+        accountKey: "acc_beta",
+      })
+      const oracleProbeMissing = try callEnclave("POST", "/api/product/enclave/circle", {
+        action: "invite",
+        memberId: "probe_missing",
+        role: "FamilyMember",
+        accountKey: "acc_nonexistent_probe",
+      })
+      try expectDeep([oracleProbeExisting.status, oracleProbeMissing.status], [201, 201])
+      const activeAccountRedeemDenied = try callEnclave(
+        "POST",
+        "/api/product/enclave/circle",
+        { action: "accept", memberId: "probe_existing", inviteToken: String(oracleProbeExisting.body.inviteToken ?? "") },
+        { account: "acc_beta" },
+      )
+      try expectDeep(activeAccountRedeemDenied.status, 403)
     }
   })
 })

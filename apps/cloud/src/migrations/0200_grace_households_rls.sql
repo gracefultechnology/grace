@@ -37,6 +37,14 @@ AS $$
   SELECT NULLIF(current_setting('app.current_account_key', true), '');
 $$;
 
+CREATE OR REPLACE FUNCTION grace_current_invite_token_hash()
+RETURNS TEXT
+LANGUAGE sql
+STABLE
+AS $$
+  SELECT NULLIF(current_setting('app.current_invite_token_hash', true), '');
+$$;
+
 CREATE OR REPLACE FUNCTION grace_current_is_vault_executor()
 RETURNS BOOLEAN
 LANGUAGE sql
@@ -97,22 +105,31 @@ CREATE TABLE IF NOT EXISTS grace_care_circle_members (
     CHECK (member_status IN ('InvitedMember', 'ActiveMember', 'RevokedMember')),
   invited_by TEXT NOT NULL,
   account_key TEXT,
+  invite_token_hash TEXT CHECK (invite_token_hash IS NULL OR invite_token_hash ~ '^[0-9a-f]{64}$'),
   is_vault_executor BOOLEAN NOT NULL DEFAULT FALSE,
   pending_proposal BOOLEAN NOT NULL DEFAULT FALSE,
   revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 0),
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   PRIMARY KEY (household_id, member_id),
-  CHECK (NOT is_vault_executor OR actor_role NOT IN ('ConciergeAgent', 'EmergencyResponder'))
+  CHECK (NOT is_vault_executor OR actor_role NOT IN ('ConciergeAgent', 'EmergencyResponder')),
+  CHECK (member_status <> 'InvitedMember' OR (account_key IS NULL AND invite_token_hash IS NOT NULL)),
+  CHECK (member_status = 'InvitedMember' OR invite_token_hash IS NULL)
 );
 
+DROP INDEX IF EXISTS idx_grace_care_circle_household_account;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_grace_care_circle_household_account
   ON grace_care_circle_members (household_id, account_key)
-  WHERE account_key IS NOT NULL;
+  WHERE account_key IS NOT NULL AND member_status = 'ActiveMember';
 
-CREATE UNIQUE INDEX IF NOT EXISTS idx_grace_care_circle_account_key
+DROP INDEX IF EXISTS idx_grace_care_circle_account_key;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_grace_care_circle_active_account_key
   ON grace_care_circle_members (account_key)
-  WHERE account_key IS NOT NULL;
+  WHERE account_key IS NOT NULL AND member_status = 'ActiveMember';
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_grace_care_circle_invite_token_hash
+  ON grace_care_circle_members (invite_token_hash)
+  WHERE invite_token_hash IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS grace_household_keys (
   household_id TEXT PRIMARY KEY REFERENCES grace_households(household_id) ON DELETE CASCADE,
@@ -205,6 +222,14 @@ CREATE POLICY grace_care_circle_members_rls_select ON grace_care_circle_members
       app_current_actor_role() = 'AuthResolver'
       AND account_key IS NOT NULL
       AND account_key = grace_current_account_key()
+      AND member_status IN ('ActiveMember', 'RevokedMember')
+    )
+    OR (
+      app_current_actor_role() = 'AuthResolver'
+      AND member_status = 'InvitedMember'
+      AND account_key IS NULL
+      AND invite_token_hash IS NOT NULL
+      AND invite_token_hash = grace_current_invite_token_hash()
     )
   );
 DROP POLICY IF EXISTS grace_care_circle_members_rls_insert ON grace_care_circle_members;
@@ -215,7 +240,13 @@ CREATE POLICY grace_care_circle_members_rls_insert ON grace_care_circle_members
     household_id = grace_current_household_id()
     AND (
       app_current_actor_role() = 'EnclaveSystem'
-      OR (app_current_actor_role() IN ('SeniorOwner', 'PrimaryCaregiver') AND actor_role <> 'SeniorOwner')
+      OR (
+        app_current_actor_role() IN ('SeniorOwner', 'PrimaryCaregiver')
+        AND actor_role <> 'SeniorOwner'
+        AND member_status = 'InvitedMember'
+        AND account_key IS NULL
+        AND invite_token_hash IS NOT NULL
+      )
     )
   );
 DROP POLICY IF EXISTS grace_care_circle_members_rls_update ON grace_care_circle_members;
@@ -231,7 +262,15 @@ CREATE POLICY grace_care_circle_members_rls_update ON grace_care_circle_members
         app_current_actor_role() IN ('CaregiverEditor', 'FamilyMember', 'CareHelper', 'ConciergeAgent', 'EmergencyResponder')
         AND actor_role = app_current_actor_role()
         AND account_key = grace_current_account_key()
-        AND member_status IN ('InvitedMember', 'ActiveMember')
+        AND member_status = 'ActiveMember'
+      )
+      OR (
+        app_current_actor_role() IN ('PrimaryCaregiver', 'CaregiverEditor', 'FamilyMember', 'CareHelper', 'ConciergeAgent', 'EmergencyResponder')
+        AND actor_role = app_current_actor_role()
+        AND member_status = 'InvitedMember'
+        AND account_key IS NULL
+        AND invite_token_hash IS NOT NULL
+        AND invite_token_hash = grace_current_invite_token_hash()
       )
     )
   )
@@ -242,10 +281,11 @@ CREATE POLICY grace_care_circle_members_rls_update ON grace_care_circle_members
       OR (app_current_actor_role() = 'SeniorOwner' AND (actor_role <> 'SeniorOwner' OR member_status = 'ActiveMember'))
       OR (app_current_actor_role() = 'PrimaryCaregiver' AND actor_role <> 'SeniorOwner')
       OR (
-        app_current_actor_role() IN ('CaregiverEditor', 'FamilyMember', 'CareHelper', 'ConciergeAgent', 'EmergencyResponder')
+        app_current_actor_role() IN ('PrimaryCaregiver', 'CaregiverEditor', 'FamilyMember', 'CareHelper', 'ConciergeAgent', 'EmergencyResponder')
         AND actor_role = app_current_actor_role()
         AND account_key = grace_current_account_key()
         AND member_status = 'ActiveMember'
+        AND invite_token_hash IS NULL
       )
     )
   );

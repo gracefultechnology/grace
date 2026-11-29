@@ -130,17 +130,20 @@ export function projectForZoneTwo(vendor: ZoneTwoVendor, rawInput: unknown): Zon
   if (!isPlainRecord(rawInput)) {
     return refused(vendor, "BlockedUnallowlisted", "Zone-2 payload must be a plain object")
   }
-  const ownSnapshot: Record<string, unknown> = {}
+  const ownSnapshot = Object.create(null) as Record<string, unknown>
   for (const key of Object.keys(rawInput)) {
     ownSnapshot[key] = rawInput[key]
   }
   if (containsPhiInUnknown(ownSnapshot)) {
     return refused(vendor, "BlockedPhiDetected", "PHI key or clinical content detected in Zone-2 candidate")
   }
+  if (Object.hasOwn(rawInput, "__proto__")) {
+    return refused(vendor, "BlockedUnallowlisted", `Field "__proto__" is not allowlisted for ${vendor}`)
+  }
   const allowlist = ALLOWED_KEYS[vendor]
-  const cleanCandidate: Record<string, unknown> = {}
+  const cleanCandidate = Object.create(null) as Record<string, unknown>
   for (const key of Object.keys(ownSnapshot)) {
-    if (!allowlist.has(key)) {
+    if (key === "__proto__" || !allowlist.has(key)) {
       return refused(vendor, "BlockedUnallowlisted", `Field "${key}" is not allowlisted for ${vendor}`)
     }
     cleanCandidate[key] = ownSnapshot[key]

@@ -9,6 +9,8 @@ module node {
     readonly apiKey: string
   }
 
+  const TELNYX_HTTP_TIMEOUT_MS = 5_000
+
   /** @throws {Error} */
   export async function postTelnyxBaaJson(
     config: BaaVoiceHttpConfig,
@@ -26,6 +28,7 @@ module node {
         "content-type": "application/json",
       },
       body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(TELNYX_HTTP_TIMEOUT_MS),
     })
     if (!response.ok) {
       throw new Error(`Telnyx BAA API returned HTTP ${String(response.status)}`)

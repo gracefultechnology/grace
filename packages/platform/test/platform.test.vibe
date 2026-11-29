@@ -188,6 +188,20 @@ it.effect('Zone-2 scrubber enforces strict per-vendor schemas and fails closed o
     try expectEqual(projectForZoneTwo("StripeVendor", protoPoisoned).ok, false)
     try expectEqual(projectForZoneTwo("StripeVendor", protoPoisoned).decision, "BlockedUnallowlisted")
 
+    const jsonOwnProtoPhi: unknown = try Effect.try(() =>
+      JSON.parse('{"__proto__":{"medicalDiagnosis":"cancer"},"householdId":"hh_1","planCode":"grace_care_plus"}'),
+    )
+    const jsonOwnProtoPhiRes = projectForZoneTwo("StripeVendor", jsonOwnProtoPhi)
+    try expectEqual(jsonOwnProtoPhiRes.ok, false)
+    try expectEqual(jsonOwnProtoPhiRes.decision, "BlockedPhiDetected")
+
+    const jsonOwnProtoClean: unknown = try Effect.try(() =>
+      JSON.parse('{"__proto__":{"extra":"1"},"householdId":"hh_1","planCode":"grace_care_plus"}'),
+    )
+    const jsonOwnProtoCleanRes = projectForZoneTwo("StripeVendor", jsonOwnProtoClean)
+    try expectEqual(jsonOwnProtoCleanRes.ok, false)
+    try expectEqual(jsonOwnProtoCleanRes.decision, "BlockedUnallowlisted")
+
     try scrubber.stageZoneOnePhi("oncology_followup", "ConciergeBroker")
 
     const sentStripe = try scrubber.scrubAndDispatch({
