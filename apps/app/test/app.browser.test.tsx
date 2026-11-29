@@ -1483,6 +1483,11 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
     await act(() => Promise.resolve(root.render(<App runtime={runtime} />)));
     await expect.poll(() => workspace().device.reasoningAvailable).toBe(true);
     const press = (control: Locator) => act(() => userEvent.click(control));
+    const stopMic = async (ended: number) => {
+      await press(page.getByRole("switch", { name: "Mic on" }));
+      await expect.poll(() => [workspace().assistant.conversation.turn, captures.map((track) => track.readyState)])
+        .toEqual(["Ready", Array(ended).fill("ended")]);
+    };
     const notice = page.getByRole("dialog", { name: "Talk to Grace" });
     const continueTalk = notice.getByRole("button", { name: "Continue to Talk" });
     const talkControl = page.getByRole("button", { name: "Allow mic" }).or(page.getByRole("switch", { name: "Mic off" }));
@@ -1526,8 +1531,7 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
           tracks: captures.map((track) => track.readyState),
         }), { timeout: 10_000 }).toEqual({ turn: "Listening", messages: [voiceInput, voiceOutput], tracks: ["live"] });
       });
-      await press(page.getByRole("switch", { name: "Mic on" }));
-      await expect.poll(() => [workspace().assistant.conversation.turn, captures.map((track) => track.readyState)]).toEqual(["Ready", ["ended"]]);
+      await stopMic(1);
       await expect.poll(() => calls).toEqual(speechSession);
       expect(wake.chimes()).toBe(1);
       await press(button("Close Grace"));
@@ -1609,8 +1613,7 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
         await expect.poll(() => workspace().assistant.conversation.messages.map((turn) => turn.text)).toEqual([greeting, voiceInput, voiceOutput]);
         await expect.poll(() => [workspace().assistant.conversation.turn, captures.map((track) => track.readyState)]).toEqual(["Listening", ["live"]]);
       });
-      await press(page.getByRole("switch", { name: "Mic on" }));
-      await expect.poll(() => [workspace().assistant.conversation.turn, captures.map((track) => track.readyState)]).toEqual(["Ready", ["ended"]]);
+      await stopMic(1);
       await expect.poll(() => calls).toEqual(speechSession);
 
       if (journey === "Talk and hear a reply") {
@@ -1623,8 +1626,7 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
         await expect.poll(() => [workspace().review.request.steps, workspace().assistant.conversation.messages.at(-1)?.text])
           .toEqual([[{ tag: "ReadBrowser" }], "Review the selected-item checks before starting."]);
         await expect.poll(() => [workspace().assistant.conversation.turn, captures.map((track) => track.readyState)]).toEqual(["Listening", ["ended", "live"]]);
-        await press(page.getByRole("switch", { name: "Mic on" }));
-        await expect.poll(() => [workspace().assistant.conversation.turn, captures.map((track) => track.readyState)]).toEqual(["Ready", ["ended", "ended"]]);
+        await stopMic(2);
         await expect.poll(() => calls).toEqual([...speechSession, ...speechSession]);
         speechLeaseUnavailable = true;
         await press(talkControl);
@@ -1670,8 +1672,8 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
       nextTranscript = said[1];
       await expect.poll(() => texts()).toEqual([greeting, voiceInput, voiceOutput, said[0], question, said[1], done]);
       await expect.poll(() => [conversation().turn, conversation().voice, tracks()]).toEqual(["Listening", true, ["ended", "live"]]);
-      await press(page.getByRole("switch", { name: "Mic on" }));
-      await expect.poll(() => [conversation().turn, conversation().voice, tracks()]).toEqual(["Ready", false, ["ended", "ended"]]);
+      await stopMic(2);
+      expect(conversation().voice).toBe(false);
       await expect.poll(() => calls).toEqual([...speechSession, ...speechSession]);
 
       replies.push(asked);
@@ -1724,8 +1726,7 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
       await press(page.getByRole("button", { name: "Close Grace" }));
       await press(ask);
       await expect.poll(() => [conversation().turn, conversation().voice, tracks().at(-1)]).toEqual(["Listening", true, "live"]);
-      await press(page.getByRole("switch", { name: "Mic on" }));
-      await expect.poll(() => [conversation().turn, tracks()]).toEqual(["Ready", Array(8).fill("ended")]);
+      await stopMic(8);
       expect(texts()).toEqual(transcript);
 
       nextTranscript = "Where can I find my saved passwords?";
