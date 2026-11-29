@@ -1,0 +1,271 @@
+// spec/concierge/homeServices.md, "Story: Vet home-service quotes without exposing address or personal phone"; spec/concierge/homeServices.md, "Trusted Pros are checked before Google Places New and address stays withheld until caregiver approval"; spec/concierge/homeServices.md, "Story: Override vendor dispatch immediately on urgent home hazards"; spec/concierge/homeServices.md, "Any urgent hazard immediately activates SafetyOverrideActive and notifies emergency response"
+import {
+  type ScrubDecision,
+  type ZoneTwoRejected,
+  ZoneTwoScrubberService,
+  detectPhiLeak,
+} from "@repo/platform"
+import { type Emergency, type EmergencyRejected, EmergencyService } from "@repo/shared"
+import {
+  type HazardKind,
+  type HomeActor,
+  type HomeServiceDispatch,
+  type HomeServiceEffect,
+  type HomeServiceStep,
+  Machine,
+  Rejected as HomeServicesRejected,
+  type SecretHomeAddress,
+  type ServicePhase,
+  type VendorSource,
+  initial as homeServicesInitial,
+  isHomeCaregiver,
+  isHomeHousehold,
+  machine,
+} from "../gen/concierge__homeServices.effect.vibe"
+import {
+  type OutboundVoiceError,
+  OutboundVoicePoolService,
+  type PlacedOutboundCallResult,
+} from "./outboundVoice.vibe"
+import {
+  type PlaceCandidate,
+  PlaceSearchProvider,
+  type ProviderBoundaryError,
+} from "./providers.vibe"
+
+export { HomeServicesRejected, homeServicesInitial, isHomeCaregiver, isHomeHousehold }
+export type {
+  HazardKind,
+  HomeActor,
+  HomeServiceDispatch,
+  HomeServiceEffect,
+  HomeServiceStep,
+  SecretHomeAddress,
+  ServicePhase,
+  VendorSource,
+}
+
+export error HomeServiceBoundaryBlocked {
+  reason: ScrubDecision | "AddressLeakInQuoteSummary" | "NoPlaceCandidatesFound"
+  detail: string
+}
+
+export type OpenHomeServiceRequest = {
+  readonly budgetCapCents: number
+  readonly hazard: HazardKind
+  readonly homeAddress: SecretHomeAddress
+  readonly by: HomeActor
+}
+
+export type HomeServiceHazardResult = {
+  readonly step: HomeServiceStep
+  readonly emergencyState?: Emergency
+}
+
+export type CheckTrustedProsRequest = {
+  readonly foundPro: boolean
+  readonly vendorId: string
+  readonly by: HomeActor
+}
+
+export type SearchGooglePlacesVendorRequest = {
+  readonly categoryQuery: string
+  readonly preferredVendorId?: string
+  readonly by: HomeActor
+}
+
+export type SelectedGooglePlacesVendorResult = {
+  readonly step: HomeServiceStep
+  readonly candidates: readonly PlaceCandidate[]
+  readonly selected: PlaceCandidate
+}
+
+export type PlaceVendorQuoteCallRequest = {
+  readonly householdId: string
+  readonly enclaveHouseholdId?: number
+  readonly poolDid: string
+  readonly destinationRef: string
+  readonly jobSummary: string
+  readonly by: HomeActor
+}
+
+export type VendorQuoteCallResult = {
+  readonly step: HomeServiceStep
+  readonly call: PlacedOutboundCallResult
+}
+
+export type SearchGooglePlacesError =
+  | HomeServicesRejected
+  | HomeServiceBoundaryBlocked
+  | ProviderBoundaryError
+  | ZoneTwoRejected
+
+export service HomeServicesService {
+  static readonly key = "@repo/concierge/HomeServicesService"
+  state(): HomeServiceDispatch!!
+  openServiceRequest(req: OpenHomeServiceRequest): HomeServiceHazardResult!(HomeServicesRejected | EmergencyRejected)
+  checkTrustedPros(req: CheckTrustedProsRequest): HomeServiceStep!HomeServicesRejected
+  searchAndSelectGooglePlacesVendor(req: SearchGooglePlacesVendorRequest): SelectedGooglePlacesVendorResult!SearchGooglePlacesError
+  placeVendorQuoteCall(req: PlaceVendorQuoteCallRequest): VendorQuoteCallResult!(HomeServicesRejected | HomeServiceBoundaryBlocked | OutboundVoiceError)
+  recordVendorQuote(quotedCents: number, by: HomeActor): HomeServiceStep!HomeServicesRejected
+  approveVendorQuote(by: HomeActor): HomeServiceStep!HomeServicesRejected
+  releaseAddressAndDispatch(by: HomeActor): HomeServiceStep!HomeServicesRejected
+  completeService(invoiceRef: string, by: HomeActor): HomeServiceStep!HomeServicesRejected
+  cancelService(by: HomeActor): HomeServiceStep!HomeServicesRejected
+  triggerUrgentHazardOverride(hazard: HazardKind, by: HomeActor): HomeServiceHazardResult!(HomeServicesRejected | EmergencyRejected)
+}
+
+export const homeServicesFromMachine = Layer.effect(
+  HomeServicesService,
+  effect {
+    const homeMachine = try Machine
+    const places = try PlaceSearchProvider
+    const voicePool = try OutboundVoicePoolService
+    const scrubber = try ZoneTwoScrubberService
+    const emergency = try EmergencyService
+    const gate = try Semaphore.make(1)
+
+    effect function dispatchEmergencyOverride(by: HomeActor) {
+      const currentSos = try emergency.state()
+      if (currentSos.phase === "EmergencyActive") {
+        return currentSos
+      }
+      const sosActor = by === "PrimaryCaregiver" ? "SosPrimaryCaregiver" : "SosSenior"
+      return try emergency.triggerSos(sosActor)
+    }
+
+    return {
+      effect state() {
+        return try homeMachine.get()
+      },
+      effect openServiceRequest(req: OpenHomeServiceRequest) {
+        return try gate.withPermits(1)(
+          effect {
+            const step = try homeMachine.send(
+              {
+                type: "openServiceRequest",
+                budgetCapCents: req.budgetCapCents,
+                hazard: req.hazard,
+                homeAddress: req.homeAddress,
+              },
+              req.by,
+            )
+            const hasOverride = step.out.some((eff) => eff.tag === "TriggerEmergencySafetyOverride")
+            if (hasOverride) {
+              const emergencyState = try dispatchEmergencyOverride(req.by)
+              return { step, emergencyState }
+            }
+            return { step }
+          },
+        )
+      },
+      effect checkTrustedPros(req: CheckTrustedProsRequest) {
+        return try homeMachine.send(
+          { type: "checkTrustedPros", foundPro: req.foundPro, vendorId: req.vendorId.trim() },
+          req.by,
+        )
+      },
+      effect searchAndSelectGooglePlacesVendor(req: SearchGooglePlacesVendorRequest) {
+        return try gate.withPermits(1)(
+          effect {
+            const current = try homeMachine.get()
+            if (current.phase !== "SearchingGooglePlaces") {
+              try homeMachine.send({ type: "selectGooglePlacesVendor", vendorId: "" }, req.by)
+            }
+            const cleanQuery = req.categoryQuery.trim()
+            const scrubbed = try scrubber.scrubAndDispatch({
+              vendor: "GooglePlacesVendor",
+              fieldKind: "PlaceCategoryQueryField",
+              publicValue: cleanQuery,
+              by: "ConciergeBroker",
+            })
+            if (scrubbed.state.lastDecision !== "DispatchedClean") {
+              throw new HomeServiceBoundaryBlocked({
+                reason: scrubbed.state.lastDecision,
+                detail: "Google Places query blocked by Zone-2 PHI scrubber",
+              })
+            }
+            const projected = try scrubber.projectPayload("GooglePlacesVendor", { placeCategoryQuery: cleanQuery })
+            if (!projected.ok) {
+              throw new HomeServiceBoundaryBlocked({
+                reason: projected.decision,
+                detail: projected.detail,
+              })
+            }
+            const candidates = try places.searchCategory(cleanQuery)
+            const chosen = req.preferredVendorId !== undefined
+              ? candidates.find((c) => c.vendorId === req.preferredVendorId) ?? candidates[0]
+              : candidates[0]
+            if (chosen === undefined) {
+              throw new HomeServiceBoundaryBlocked({
+                reason: "NoPlaceCandidatesFound",
+                detail: "Google Places returned no vetted vendor candidates",
+              })
+            }
+            const step = try homeMachine.send({ type: "selectGooglePlacesVendor", vendorId: chosen.vendorId }, req.by)
+            return { step, candidates, selected: chosen }
+          },
+        )
+      },
+      effect placeVendorQuoteCall(req: PlaceVendorQuoteCallRequest) {
+        return try gate.withPermits(1)(
+          effect {
+            const current = try homeMachine.get()
+            const summary = req.jobSummary.trim()
+            if (detectPhiLeak(summary)) {
+              throw new HomeServiceBoundaryBlocked({
+                reason: "BlockedPhiDetected",
+                detail: "Quote call job summary must contain zero PHI",
+              })
+            }
+            const secretAddr = current.homeAddress.trim().toLowerCase()
+            if (secretAddr !== "" && summary.toLowerCase().includes(secretAddr)) {
+              throw new HomeServiceBoundaryBlocked({
+                reason: "AddressLeakInQuoteSummary",
+                detail: "Home street address must stay withheld prior to caregiver approval",
+              })
+            }
+            const step = try homeMachine.send({ type: "placeVendorQuoteCall", jobSummary: summary }, req.by)
+            const call = try voicePool.placeOutboundCall({
+              householdId: req.householdId,
+              enclaveHouseholdId: req.enclaveHouseholdId ?? 1,
+              poolDid: req.poolDid,
+              destinationRef: req.destinationRef,
+              brandedReason: "Home Service Quote Request",
+              phiDetail: "",
+              by: "ConciergeAi",
+            })
+            return { step, call }
+          },
+        )
+      },
+      effect recordVendorQuote(quotedCents: number, by: HomeActor) {
+        return try homeMachine.send({ type: "recordVendorQuote", quotedCents }, by)
+      },
+      effect approveVendorQuote(by: HomeActor) {
+        return try homeMachine.send({ type: "approveVendorQuote" }, by)
+      },
+      effect releaseAddressAndDispatch(by: HomeActor) {
+        return try homeMachine.send({ type: "releaseAddressAndDispatch" }, by)
+      },
+      effect completeService(invoiceRef: string, by: HomeActor) {
+        return try homeMachine.send({ type: "completeService", invoiceRef: invoiceRef.trim() }, by)
+      },
+      effect cancelService(by: HomeActor) {
+        return try homeMachine.send({ type: "cancelService" }, by)
+      },
+      effect triggerUrgentHazardOverride(hazard: HazardKind, by: HomeActor) {
+        return try gate.withPermits(1)(
+          effect {
+            const step = try homeMachine.send({ type: "triggerUrgentHazardOverride", hazard }, by)
+            const emergencyState = try dispatchEmergencyOverride(by)
+            return { step, emergencyState }
+          },
+        )
+      },
+    }
+  },
+)
+
+export const homeServicesLive = (start: HomeServiceDispatch = homeServicesInitial) =>
+  Layer.provide(homeServicesFromMachine, machine(start))

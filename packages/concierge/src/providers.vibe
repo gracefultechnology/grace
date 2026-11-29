@@ -1,0 +1,482 @@
+// spec/concierge/outboundVoice.md, "Story: Place outbound calls from an A-attested shared pool without spoofing or a dedicated agent number"; spec/concierge/medicationsAndRefills.md, "Story: Track verified medication schedules, adherence and non-SaMD drug lookups"; spec/concierge/ridePlanning.md, "Story: Plan an appointment-linked ride with mobility buffers and zero driver PHI"; spec/concierge/groceryAndErrands.md, "Story: Build a shared grocery list and reviewable cart with clinical note isolation"; spec/concierge/billPayGuardrails.md, "Story: Dispatch portal or Checkbook.io payments with zero server PAN storage"; spec/concierge/homeServices.md, "Story: Vet home-service quotes without exposing address or personal phone"
+import { detectPhiLeak } from "@repo/platform"
+import type { CheckDeliveryMode } from "../gen/concierge__billPayGuardrails.effect.vibe"
+import type { GroceryChannel, SubstitutionPolicy } from "../gen/concierge__groceryAndErrands.effect.vibe"
+import type { MobilityClass, RideProvider } from "../gen/concierge__ridePlanning.effect.vibe"
+
+export error ProviderBoundaryError {
+  provider: string
+  operation: string
+  reason: string
+}
+
+export type SharedPoolDialRequest = {
+  readonly poolDid: string
+  readonly attestation: "StirShakenA"
+  readonly destinationRef: string
+  readonly brandedReason: string
+}
+
+export type OutboundDialReceipt = {
+  readonly callRef: string
+  readonly poolDid: string
+  readonly attestation: "StirShakenA"
+  readonly brandedReason: string
+}
+
+export type DisclosureReceipt = {
+  readonly callRef: string
+  readonly disclosed: true
+  readonly disclosureText: string
+}
+
+export type HoldMonitorReceipt = {
+  readonly callRef: string
+  readonly holdMonitorActive: boolean
+}
+
+export type ConferenceBridgeReceipt = {
+  readonly callRef: string
+  readonly participantRef: string
+  readonly bridged: true
+}
+
+export type VoicemailReceipt = {
+  readonly callRef: string
+  readonly message: string
+}
+
+export type HangupReceipt = {
+  readonly callRef: string
+  readonly ended: true
+}
+
+export type DrugLabelInfo = {
+  readonly rxcui: string
+  readonly genericName: string
+  readonly labelSummary: string
+  readonly storageGuidance: string
+  readonly source: "RxNormOpenFda"
+}
+
+export type ActiveRideProvider = Exclude<RideProvider, "NoProvider">
+
+export type RideDispatchRequest = {
+  readonly provider: ActiveRideProvider
+  readonly pickupTimeMin: number
+  readonly mobilityClass: MobilityClass
+  readonly driverNote: string
+}
+
+export type RideDispatchReceipt = {
+  readonly tripRef: string
+  readonly provider: ActiveRideProvider
+  readonly pickupTimeMin: number
+  readonly mobilityClass: MobilityClass
+}
+
+export type RideCancelReceipt = {
+  readonly tripRef: string
+  readonly cancelled: true
+}
+
+export type GroceryCartSubmitRequest = {
+  readonly channel: GroceryChannel
+  readonly totalCents: number
+  readonly deliveryNote: string
+  readonly substitution: SubstitutionPolicy
+}
+
+export type GrocerySubmissionReceipt = {
+  readonly orderRef: string
+  readonly channel: GroceryChannel
+  readonly totalCents: number
+}
+
+export type PortalPaymentRequest = {
+  readonly payeeRef: string
+  readonly amountCents: number
+  readonly fundingTokenRef: string
+}
+
+export type CheckbookCheckRequest = {
+  readonly payeeRef: string
+  readonly amountCents: number
+  readonly checkMode: CheckDeliveryMode
+}
+
+export type BillDispatchReceipt = {
+  readonly paymentRef: string
+  readonly payeeRef: string
+  readonly amountCents: number
+  readonly rail: "OnlinePortal" | CheckDeliveryMode
+}
+
+export type PlaceCandidate = {
+  readonly vendorId: string
+  readonly displayName: string
+  readonly category: string
+  readonly ratingTenths: number
+}
+
+export service OutboundVoiceProvider {
+  static readonly key = "@repo/concierge/OutboundVoiceProvider"
+  dialFromSharedPool(req: SharedPoolDialRequest): OutboundDialReceipt!ProviderBoundaryError
+  playDisclosure(callRef: string, disclosureText: string): DisclosureReceipt!ProviderBoundaryError
+  setHoldMonitor(callRef: string, active: boolean): HoldMonitorReceipt!ProviderBoundaryError
+  bridgeConference(callRef: string, participantRef: string): ConferenceBridgeReceipt!ProviderBoundaryError
+  leaveVoicemail(callRef: string, zeroPhiMessage: string): VoicemailReceipt!ProviderBoundaryError
+  hangup(callRef: string): HangupReceipt!ProviderBoundaryError
+}
+
+export service DrugLookupProvider {
+  static readonly key = "@repo/concierge/DrugLookupProvider"
+  lookupByRxcui(rxcui: string): DrugLabelInfo!ProviderBoundaryError
+}
+
+export service RideDispatchProvider {
+  static readonly key = "@repo/concierge/RideDispatchProvider"
+  dispatchTrip(req: RideDispatchRequest): RideDispatchReceipt!ProviderBoundaryError
+  cancelTrip(tripRef: string): RideCancelReceipt!ProviderBoundaryError
+}
+
+export service GroceryMerchantProvider {
+  static readonly key = "@repo/concierge/GroceryMerchantProvider"
+  submitCart(req: GroceryCartSubmitRequest): GrocerySubmissionReceipt!ProviderBoundaryError
+}
+
+export service BillPayProvider {
+  static readonly key = "@repo/concierge/BillPayProvider"
+  dispatchPortalPayment(req: PortalPaymentRequest): BillDispatchReceipt!ProviderBoundaryError
+  dispatchCheckbookCheck(req: CheckbookCheckRequest): BillDispatchReceipt!ProviderBoundaryError
+  fetchRollingAverageCents(householdOpaqueId: string): number!ProviderBoundaryError
+}
+
+export service PlaceSearchProvider {
+  static readonly key = "@repo/concierge/PlaceSearchProvider"
+  searchCategory(query: string): readonly PlaceCandidate[]!ProviderBoundaryError
+}
+
+export type ConciergeProvidersMockOptions = {
+  readonly drugLabels?: Readonly<Record<string, DrugLabelInfo>>
+  readonly rollingAverageByHousehold?: Readonly<Record<string, number>>
+  readonly placesByQuery?: Readonly<Record<string, readonly PlaceCandidate[]>>
+  readonly failOperation?: Readonly<Record<string, string>>
+}
+
+const DEFAULT_DRUG_LABELS: Readonly<Record<string, DrugLabelInfo>> = {
+  "314076": {
+    rxcui: "314076",
+    genericName: "Lisinopril 10 MG Oral Tablet",
+    labelSummary: "Verbatim openFDA label reference for oral tablet medication.",
+    storageGuidance: "Store at controlled room temperature away from moisture.",
+    source: "RxNormOpenFda",
+  },
+}
+
+const DEFAULT_PLACES: readonly PlaceCandidate[] = [
+  {
+    vendorId: "gplaces-handyman-9",
+    displayName: "Neighborhood Home Repair",
+    category: "plumber",
+    ratingTenths: 48,
+  },
+]
+
+effect function ensureMockAllowed(
+  failOperation: Readonly<Record<string, string>> | undefined,
+  provider: string,
+  operation: string,
+) {
+  if (failOperation !== undefined && Object.hasOwn(failOperation, operation)) {
+    throw new ProviderBoundaryError({
+      provider,
+      operation,
+      reason: failOperation[operation] ?? "Injected provider failure",
+    })
+  }
+}
+
+effect function requireNonBlankField(
+  provider: string,
+  operation: string,
+  field: string,
+  value: string,
+) {
+  const trimmed = value.trim()
+  if (trimmed === "") {
+    throw new ProviderBoundaryError({
+      provider,
+      operation,
+      reason: `${field} must be non-empty`,
+    })
+  }
+  return trimmed
+}
+
+effect function requireZeroPhiField(
+  provider: string,
+  operation: string,
+  field: string,
+  value: string,
+) {
+  const clean = try requireNonBlankField(provider, operation, field, value)
+  if (detectPhiLeak(clean)) {
+    throw new ProviderBoundaryError({
+      provider,
+      operation,
+      reason: `PHI detected in ${field}`,
+    })
+  }
+  return clean
+}
+
+export const makeOutboundVoiceProviderMock = (options?: ConciergeProvidersMockOptions) =>
+  Layer.effect(
+    OutboundVoiceProvider,
+    effect {
+      const seqRef = try Ref.make(0)
+      return {
+        effect dialFromSharedPool(req: SharedPoolDialRequest) {
+          try ensureMockAllowed(options?.failOperation, "OutboundVoiceProvider", "dialFromSharedPool")
+          const poolDid = try requireNonBlankField("OutboundVoiceProvider", "dialFromSharedPool", "poolDid", req.poolDid)
+          try requireNonBlankField("OutboundVoiceProvider", "dialFromSharedPool", "destinationRef", req.destinationRef)
+          const brandedReason = try requireZeroPhiField(
+            "OutboundVoiceProvider",
+            "dialFromSharedPool",
+            "brandedReason",
+            req.brandedReason,
+          )
+          const seq = try Ref.updateAndGet(seqRef, (n) => n + 1)
+          return {
+            callRef: `voice-pool-call-${seq}`,
+            poolDid,
+            attestation: req.attestation,
+            brandedReason,
+          }
+        },
+        effect playDisclosure(callRef: string, disclosureText: string) {
+          try ensureMockAllowed(options?.failOperation, "OutboundVoiceProvider", "playDisclosure")
+          const ref = try requireNonBlankField("OutboundVoiceProvider", "playDisclosure", "callRef", callRef)
+          const text = try requireNonBlankField("OutboundVoiceProvider", "playDisclosure", "disclosureText", disclosureText)
+          return { callRef: ref, disclosed: true as const, disclosureText: text }
+        },
+        effect setHoldMonitor(callRef: string, active: boolean) {
+          try ensureMockAllowed(options?.failOperation, "OutboundVoiceProvider", "setHoldMonitor")
+          const ref = try requireNonBlankField("OutboundVoiceProvider", "setHoldMonitor", "callRef", callRef)
+          return { callRef: ref, holdMonitorActive: active }
+        },
+        effect bridgeConference(callRef: string, participantRef: string) {
+          try ensureMockAllowed(options?.failOperation, "OutboundVoiceProvider", "bridgeConference")
+          const ref = try requireNonBlankField("OutboundVoiceProvider", "bridgeConference", "callRef", callRef)
+          const participant = try requireNonBlankField(
+            "OutboundVoiceProvider",
+            "bridgeConference",
+            "participantRef",
+            participantRef,
+          )
+          return { callRef: ref, participantRef: participant, bridged: true as const }
+        },
+        effect leaveVoicemail(callRef: string, zeroPhiMessage: string) {
+          try ensureMockAllowed(options?.failOperation, "OutboundVoiceProvider", "leaveVoicemail")
+          const ref = try requireNonBlankField("OutboundVoiceProvider", "leaveVoicemail", "callRef", callRef)
+          const message = try requireZeroPhiField("OutboundVoiceProvider", "leaveVoicemail", "zeroPhiMessage", zeroPhiMessage)
+          return { callRef: ref, message }
+        },
+        effect hangup(callRef: string) {
+          try ensureMockAllowed(options?.failOperation, "OutboundVoiceProvider", "hangup")
+          const ref = try requireNonBlankField("OutboundVoiceProvider", "hangup", "callRef", callRef)
+          return { callRef: ref, ended: true as const }
+        },
+      }
+    },
+  )
+
+export const makeDrugLookupProviderMock = (options?: ConciergeProvidersMockOptions) =>
+  Layer.effect(
+    DrugLookupProvider,
+    effect {
+      const overrides = options?.drugLabels
+      return {
+        effect lookupByRxcui(rxcui: string) {
+          try ensureMockAllowed(options?.failOperation, "DrugLookupProvider", "lookupByRxcui")
+          const clean = try requireNonBlankField("DrugLookupProvider", "lookupByRxcui", "rxcui", rxcui)
+          if (!/^\d{1,12}$/.test(clean)) {
+            throw new ProviderBoundaryError({
+              provider: "DrugLookupProvider",
+              operation: "lookupByRxcui",
+              reason: "rxcui must contain digits only with zero patient identifiers",
+            })
+          }
+          if (overrides !== undefined && Object.hasOwn(overrides, clean)) {
+            const custom = overrides[clean]
+            if (custom !== undefined) return custom
+          }
+          if (Object.hasOwn(DEFAULT_DRUG_LABELS, clean)) {
+            const known = DEFAULT_DRUG_LABELS[clean]
+            if (known !== undefined) return known
+          }
+          return {
+            rxcui: clean,
+            genericName: `RxNorm Concept ${clean}`,
+            labelSummary: `Verbatim drug monograph summary for RxCUI ${clean}.`,
+            storageGuidance: "Store according to pharmacy container label.",
+            source: "RxNormOpenFda" as const,
+          }
+        },
+      }
+    },
+  )
+
+export const makeRideDispatchProviderMock = (options?: ConciergeProvidersMockOptions) =>
+  Layer.effect(
+    RideDispatchProvider,
+    effect {
+      const seqRef = try Ref.make(0)
+      return {
+        effect dispatchTrip(req: RideDispatchRequest) {
+          try ensureMockAllowed(options?.failOperation, "RideDispatchProvider", "dispatchTrip")
+          if (req.pickupTimeMin <= 0) {
+            throw new ProviderBoundaryError({
+              provider: "RideDispatchProvider",
+              operation: "dispatchTrip",
+              reason: "pickupTimeMin must be positive",
+            })
+          }
+          try requireZeroPhiField("RideDispatchProvider", "dispatchTrip", "driverNote", req.driverNote)
+          const seq = try Ref.updateAndGet(seqRef, (n) => n + 1)
+          return {
+            tripRef: `ride-${req.provider.toLowerCase()}-${seq}`,
+            provider: req.provider,
+            pickupTimeMin: req.pickupTimeMin,
+            mobilityClass: req.mobilityClass,
+          }
+        },
+        effect cancelTrip(tripRef: string) {
+          try ensureMockAllowed(options?.failOperation, "RideDispatchProvider", "cancelTrip")
+          const ref = try requireNonBlankField("RideDispatchProvider", "cancelTrip", "tripRef", tripRef)
+          return { tripRef: ref, cancelled: true as const }
+        },
+      }
+    },
+  )
+
+export const makeGroceryMerchantProviderMock = (options?: ConciergeProvidersMockOptions) =>
+  Layer.effect(
+    GroceryMerchantProvider,
+    effect {
+      const seqRef = try Ref.make(0)
+      return {
+        effect submitCart(req: GroceryCartSubmitRequest) {
+          try ensureMockAllowed(options?.failOperation, "GroceryMerchantProvider", "submitCart")
+          if (req.totalCents <= 0) {
+            throw new ProviderBoundaryError({
+              provider: "GroceryMerchantProvider",
+              operation: "submitCart",
+              reason: "totalCents must be positive",
+            })
+          }
+          try requireZeroPhiField("GroceryMerchantProvider", "submitCart", "deliveryNote", req.deliveryNote)
+          const seq = try Ref.updateAndGet(seqRef, (n) => n + 1)
+          return {
+            orderRef: `groc-${req.channel.toLowerCase()}-${seq}`,
+            channel: req.channel,
+            totalCents: req.totalCents,
+          }
+        },
+      }
+    },
+  )
+
+export const makeBillPayProviderMock = (options?: ConciergeProvidersMockOptions) =>
+  Layer.effect(
+    BillPayProvider,
+    effect {
+      const seqRef = try Ref.make(0)
+      const averages = options?.rollingAverageByHousehold
+      return {
+        effect dispatchPortalPayment(req: PortalPaymentRequest) {
+          try ensureMockAllowed(options?.failOperation, "BillPayProvider", "dispatchPortalPayment")
+          const payeeRef = try requireNonBlankField("BillPayProvider", "dispatchPortalPayment", "payeeRef", req.payeeRef)
+          try requireNonBlankField("BillPayProvider", "dispatchPortalPayment", "fundingTokenRef", req.fundingTokenRef)
+          if (req.amountCents <= 0) {
+            throw new ProviderBoundaryError({
+              provider: "BillPayProvider",
+              operation: "dispatchPortalPayment",
+              reason: "amountCents must be positive",
+            })
+          }
+          const seq = try Ref.updateAndGet(seqRef, (n) => n + 1)
+          return {
+            paymentRef: `portal-pay-${seq}`,
+            payeeRef,
+            amountCents: req.amountCents,
+            rail: "OnlinePortal" as const,
+          }
+        },
+        effect dispatchCheckbookCheck(req: CheckbookCheckRequest) {
+          try ensureMockAllowed(options?.failOperation, "BillPayProvider", "dispatchCheckbookCheck")
+          const payeeRef = try requireNonBlankField("BillPayProvider", "dispatchCheckbookCheck", "payeeRef", req.payeeRef)
+          if (req.amountCents <= 0) {
+            throw new ProviderBoundaryError({
+              provider: "BillPayProvider",
+              operation: "dispatchCheckbookCheck",
+              reason: "amountCents must be positive",
+            })
+          }
+          const seq = try Ref.updateAndGet(seqRef, (n) => n + 1)
+          return {
+            paymentRef: `chk-${seq}`,
+            payeeRef,
+            amountCents: req.amountCents,
+            rail: req.checkMode,
+          }
+        },
+        effect fetchRollingAverageCents(householdOpaqueId: string) {
+          try ensureMockAllowed(options?.failOperation, "BillPayProvider", "fetchRollingAverageCents")
+          const hh = try requireZeroPhiField(
+            "BillPayProvider",
+            "fetchRollingAverageCents",
+            "householdOpaqueId",
+            householdOpaqueId,
+          )
+          if (averages !== undefined && Object.hasOwn(averages, hh)) {
+            const configured = averages[hh]
+            if (configured !== undefined) return configured
+          }
+          return 10000
+        },
+      }
+    },
+  )
+
+export const makePlaceSearchProviderMock = (options?: ConciergeProvidersMockOptions) =>
+  Layer.effect(
+    PlaceSearchProvider,
+    effect {
+      const placesByQuery = options?.placesByQuery
+      return {
+        effect searchCategory(query: string) {
+          try ensureMockAllowed(options?.failOperation, "PlaceSearchProvider", "searchCategory")
+          const clean = try requireZeroPhiField("PlaceSearchProvider", "searchCategory", "query", query)
+          if (placesByQuery !== undefined && Object.hasOwn(placesByQuery, clean)) {
+            const matched = placesByQuery[clean]
+            if (matched !== undefined) return matched
+          }
+          return DEFAULT_PLACES
+        },
+      }
+    },
+  )
+
+export const makeConciergeProvidersMockLayer = (options?: ConciergeProvidersMockOptions) =>
+  Layer.mergeAll(
+    makeOutboundVoiceProviderMock(options),
+    makeDrugLookupProviderMock(options),
+    makeRideDispatchProviderMock(options),
+    makeGroceryMerchantProviderMock(options),
+    makeBillPayProviderMock(options),
+    makePlaceSearchProviderMock(options),
+  )
+
+export const conciergeProvidersMockLayer = makeConciergeProvidersMockLayer()

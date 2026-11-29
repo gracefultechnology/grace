@@ -1,0 +1,361 @@
+// spec/concierge/outboundVoice.md, "Story: Place outbound calls from an A-attested shared pool without spoofing or a dedicated agent number"; spec/concierge/outboundVoice.md, "Outbound calls use only the unpublished A-attested shared DID pool and retain zero seconds of raw audio"; spec/concierge/outboundVoice.md, "Story: Disclose AI identity and transcription consent before conversation"; spec/concierge/outboundVoice.md, "Mandatory AI and all-party transcription disclosure precedes any active conversation"; spec/concierge/outboundVoice.md, "Story: Handle clinic hold queues, warm conferences and zero-PHI voicemails"; spec/concierge/outboundVoice.md, "Hold-Monitor pauses LLM inference, warm conference bridges only after disclosure and voicemails exclude all PHI"
+import {
+  type CloudEndpoint,
+  type PhiEnclaveRejected,
+  PhiEnclaveService,
+  type PhiRouteDenied,
+  detectPhiLeak,
+} from "@repo/platform"
+import { type AuditActor, type AuditLogRejected, AuditLogService, type AuditResultKind } from "@repo/shared"
+import {
+  type AttestationLevel,
+  type CallPhase,
+  type CallerIdSource,
+  type ConsentState,
+  type InboundKind,
+  Machine,
+  type OutboundCall,
+  Rejected as OutboundVoiceRejected,
+  type SecretPhiCallDetail,
+  type VoiceActor,
+  canBridgeWarmConference,
+  canPlaceOutboundCall,
+  initial as outboundVoiceInitial,
+  machine,
+} from "../gen/concierge__outboundVoice.effect.vibe"
+import {
+  type ConferenceBridgeReceipt,
+  type DisclosureReceipt,
+  type HangupReceipt,
+  type HoldMonitorReceipt,
+  type OutboundDialReceipt,
+  OutboundVoiceProvider,
+  type ProviderBoundaryError,
+  type VoicemailReceipt,
+} from "./providers.vibe"
+
+export { OutboundVoiceRejected, outboundVoiceInitial }
+export type {
+  AttestationLevel,
+  CallPhase,
+  CallerIdSource,
+  ConsentState,
+  InboundKind,
+  OutboundCall,
+  SecretPhiCallDetail,
+  VoiceActor,
+}
+
+export const OPENING_DISCLOSURE_MAX_SECONDS = 3
+export const POOL_REDIAL_WINDOW_HOURS = 72
+export const MAX_HOLD_MONITOR_MINUTES = 25
+export const DEFAULT_OPENING_DISCLOSURE =
+  "Hello, this is Grace, an automated assistant calling with live transcription and zero audio recording. Say no to disable notes or request a person."
+
+export type OutboundVoicePolicyViolation = "PhiDetectedInBrandedReason" | "PhiDetectedInVoicemail"
+
+export error OutboundVoicePolicyError {
+  violation: OutboundVoicePolicyViolation
+  detail: string
+}
+
+export type PlaceOutboundCallRequest = {
+  readonly householdId: string
+  readonly enclaveHouseholdId?: number
+  readonly kmsHouseholdId?: number
+  readonly voiceEndpoint?: CloudEndpoint
+  readonly baaExecuted?: boolean
+  readonly source?: CallerIdSource
+  readonly attestation?: AttestationLevel
+  readonly poolDid: string
+  readonly destinationRef: string
+  readonly brandedReason: string
+  readonly phiDetail: SecretPhiCallDetail
+  readonly by: VoiceActor
+}
+
+export type PlacedOutboundCallResult = {
+  readonly state: OutboundCall
+  readonly receipt: OutboundDialReceipt
+}
+
+export type DeliverDisclosureRequest = {
+  readonly householdId: string
+  readonly disclosureText?: string
+  readonly by: VoiceActor
+}
+
+export type DeliverDisclosureResult = {
+  readonly state: OutboundCall
+  readonly receipt?: DisclosureReceipt
+}
+
+export type HoldMonitorToggleResult = {
+  readonly state: OutboundCall
+  readonly receipt?: HoldMonitorReceipt
+}
+
+export type BridgeWarmConferenceRequest = {
+  readonly householdId: string
+  readonly enclaveHouseholdId?: number
+  readonly participantRef: string
+  readonly by: VoiceActor
+}
+
+export type BridgeWarmConferenceResult = {
+  readonly state: OutboundCall
+  readonly receipt?: ConferenceBridgeReceipt
+}
+
+export type LeaveVoicemailRequest = {
+  readonly householdId: string
+  readonly callbackDisplay: string
+  readonly by: VoiceActor
+}
+
+export type LeaveVoicemailResult = {
+  readonly state: OutboundCall
+  readonly receipt?: VoicemailReceipt
+}
+
+export type EndCallResult = {
+  readonly state: OutboundCall
+  readonly receipt?: HangupReceipt
+}
+
+function voiceAuditActor(by: VoiceActor): AuditActor {
+  return match (by) {
+    when "SeniorOwner": "AuditSenior";
+    when "PrimaryCaregiver": "AuditPrimaryCaregiver";
+    when "ConciergeAi": "AuditConcierge";
+    when "ConciergeHuman": "AuditConcierge";
+    when "CalleeParty": "AuditEnclaveService";
+    when "CarrierSystem": "AuditEnclaveService";
+  }
+}
+
+function consentAuditCode(choice: ConsentState): string {
+  return match (choice) {
+    when "ConsentGranted": "outbound_voice_consent_granted";
+    when "ConsentNotesRefused": "outbound_voice_notes_refused_unrecorded";
+    when "ConsentAiRefused": "outbound_voice_ai_refused_human_transfer";
+    when "ConsentPending": "outbound_voice_consent_pending";
+  }
+}
+
+export type OutboundVoiceError =
+  | OutboundVoiceRejected
+  | OutboundVoicePolicyError
+  | ProviderBoundaryError
+  | PhiRouteDenied
+  | PhiEnclaveRejected
+  | AuditLogRejected
+
+export service OutboundVoicePoolService {
+  static readonly key = "@repo/concierge/OutboundVoicePoolService"
+  state(): OutboundCall!!
+  activeCallRef(): (string | undefined)!!
+  placeOutboundCall(req: PlaceOutboundCallRequest): PlacedOutboundCallResult!OutboundVoiceError
+  handlePoolInboundCall(householdId: string, inboundKind: InboundKind, by: VoiceActor): OutboundCall!(OutboundVoiceRejected | AuditLogRejected)
+  deliverOpeningDisclosure(req: DeliverDisclosureRequest): DeliverDisclosureResult!(OutboundVoiceRejected | ProviderBoundaryError | AuditLogRejected)
+  recordCalleeConsent(householdId: string, choice: ConsentState, by: VoiceActor): OutboundCall!(OutboundVoiceRejected | AuditLogRejected)
+  enterHoldMonitor(householdId: string, by: VoiceActor): HoldMonitorToggleResult!(OutboundVoiceRejected | ProviderBoundaryError | AuditLogRejected)
+  advanceHoldTick(householdId: string, minutes: number, by: VoiceActor): OutboundCall!(OutboundVoiceRejected | AuditLogRejected)
+  resumeFromHold(householdId: string, by: VoiceActor): HoldMonitorToggleResult!(OutboundVoiceRejected | ProviderBoundaryError | AuditLogRejected)
+  escalateCallToHuman(householdId: string, by: VoiceActor): OutboundCall!(OutboundVoiceRejected | AuditLogRejected)
+  bridgeWarmConference(req: BridgeWarmConferenceRequest): BridgeWarmConferenceResult!OutboundVoiceError
+  leaveZeroPhiVoicemail(req: LeaveVoicemailRequest): LeaveVoicemailResult!(OutboundVoiceRejected | OutboundVoicePolicyError | ProviderBoundaryError | AuditLogRejected)
+  endCall(householdId: string, by: VoiceActor): EndCallResult!(OutboundVoiceRejected | ProviderBoundaryError | AuditLogRejected)
+}
+
+export const outboundVoicePoolFromMachine = Layer.effect(
+  OutboundVoicePoolService,
+  effect {
+    const callMachine = try Machine
+    const provider = try OutboundVoiceProvider
+    const phiEnclave = try PhiEnclaveService
+    const audit = try AuditLogService
+    const callRefState = try Ref.make<string | undefined>(undefined)
+    const gate = try Semaphore.make(1)
+
+    effect function logVoice(
+      householdId: string,
+      actionCode: string,
+      by: VoiceActor,
+      resultKind: AuditResultKind = "AllowAudit",
+      rawPayload?: string,
+    ) {
+      const entry = rawPayload !== undefined
+        ? { householdId, category: "VoiceCall" as const, resultKind, actionCode, rawPayload, by: voiceAuditActor(by) }
+        : { householdId, category: "VoiceCall" as const, resultKind, actionCode, by: voiceAuditActor(by) }
+      return try audit.append(entry)
+    }
+
+    return {
+      state: () => callMachine.get(),
+      activeCallRef: () => Ref.get(callRefState),
+      effect placeOutboundCall(req: PlaceOutboundCallRequest) {
+        return try gate.withPermits(1)(
+          effect {
+            const brandedReason = req.brandedReason.trim()
+            if (detectPhiLeak(brandedReason)) {
+              try logVoice(req.householdId, "outbound_voice_branded_reason_phi_blocked", req.by, "DenyAudit")
+              throw new OutboundVoicePolicyError({ violation: "PhiDetectedInBrandedReason", detail: "Branded Calling reason must contain zero PHI" })
+            }
+            const source = req.source ?? "SharedAttestedPoolDid"
+            const attestation = req.attestation ?? "StirShakenA"
+            const current = try callMachine.get()
+            if (!canPlaceOutboundCall(current, source, attestation, brandedReason, req.by)) {
+              try callMachine.send(
+                { type: "placeOutboundCall", source, attestation, brandedReason, phiDetail: req.phiDetail },
+                req.by,
+              )
+            }
+            const enclaveHousehold = req.enclaveHouseholdId ?? 1
+            try phiEnclave.admitPhiRoute({
+              rlsHousehold: enclaveHousehold,
+              kmsHousehold: req.kmsHouseholdId ?? enclaveHousehold,
+              endpoint: req.voiceEndpoint ?? "TelnyxBaaSip",
+              baaExecuted: req.baaExecuted ?? true,
+              by: "HouseholdMember",
+            })
+            const next = try callMachine.send(
+              { type: "placeOutboundCall", source, attestation, brandedReason, phiDetail: req.phiDetail },
+              req.by,
+            )
+            const receipt = provider.dialFromSharedPool({
+              poolDid: req.poolDid,
+              attestation: "StirShakenA",
+              destinationRef: req.destinationRef,
+              brandedReason: next.brandedReason,
+            }) catch effect (err) => {
+              callMachine.send({ type: "endCall" }, "CarrierSystem") catch () => next
+              throw err
+            }
+            try Ref.set(callRefState, receipt.callRef)
+            try logVoice(req.householdId, "outbound_voice_pool_call_dialed", req.by, "AllowAudit", req.phiDetail)
+            return { state: next, receipt }
+          },
+        )
+      },
+      effect handlePoolInboundCall(householdId: string, inboundKind: InboundKind, by: VoiceActor) {
+        return try gate.withPermits(1)(
+          effect {
+            const next = try callMachine.send({ type: "handlePoolInboundCall", inboundKind }, by)
+            const isCold = inboundKind === "ColdUnmatchedInbound"
+            try logVoice(householdId, isCold ? "outbound_voice_cold_inbound_rejected" : "outbound_voice_redial_72h_routed", by, isCold ? "DenyAudit" : "AllowAudit")
+            return next
+          },
+        )
+      },
+      effect deliverOpeningDisclosure(req: DeliverDisclosureRequest) {
+        return try gate.withPermits(1)(
+          effect {
+            const next = try callMachine.send({ type: "deliverOpeningDisclosure" }, req.by)
+            const ref = try Ref.get(callRefState)
+            const receipt = ref !== undefined ? try provider.playDisclosure(ref, req.disclosureText ?? DEFAULT_OPENING_DISCLOSURE) : undefined
+            try logVoice(req.householdId, "outbound_voice_fcc_disclosure_delivered", req.by)
+            return receipt !== undefined ? { state: next, receipt } : { state: next }
+          },
+        )
+      },
+      effect recordCalleeConsent(householdId: string, choice: ConsentState, by: VoiceActor) {
+        return try gate.withPermits(1)(
+          effect {
+            const next = try callMachine.send({ type: "recordCalleeConsent", choice }, by)
+            try logVoice(householdId, consentAuditCode(choice), by, choice === "ConsentGranted" ? "AllowAudit" : "DenyAudit")
+            return next
+          },
+        )
+      },
+      effect enterHoldMonitor(householdId: string, by: VoiceActor) {
+        return try gate.withPermits(1)(
+          effect {
+            const next = try callMachine.send({ type: "enterHoldMonitor" }, by)
+            const ref = try Ref.get(callRefState)
+            const receipt = ref !== undefined ? try provider.setHoldMonitor(ref, true) : undefined
+            try logVoice(householdId, "outbound_voice_hold_monitor_entered", by)
+            return receipt !== undefined ? { state: next, receipt } : { state: next }
+          },
+        )
+      },
+      effect advanceHoldTick(householdId: string, minutes: number, by: VoiceActor) {
+        return try gate.withPermits(1)(
+          effect {
+            const next = try callMachine.send({ type: "advanceHoldTick", minutes }, by)
+            try logVoice(householdId, "outbound_voice_hold_monitor_tick", by)
+            return next
+          },
+        )
+      },
+      effect resumeFromHold(householdId: string, by: VoiceActor) {
+        return try gate.withPermits(1)(
+          effect {
+            const next = try callMachine.send({ type: "resumeFromHold" }, by)
+            const ref = try Ref.get(callRefState)
+            const receipt = ref !== undefined ? try provider.setHoldMonitor(ref, false) : undefined
+            try logVoice(householdId, "outbound_voice_resumed_from_hold", by)
+            return receipt !== undefined ? { state: next, receipt } : { state: next }
+          },
+        )
+      },
+      effect escalateCallToHuman(householdId: string, by: VoiceActor) {
+        return try gate.withPermits(1)(
+          effect {
+            const next = try callMachine.send({ type: "escalateCallToHuman" }, by)
+            try logVoice(householdId, "outbound_voice_escalated_human", by)
+            return next
+          },
+        )
+      },
+      effect bridgeWarmConference(req: BridgeWarmConferenceRequest) {
+        return try gate.withPermits(1)(
+          effect {
+            const current = try callMachine.get()
+            if (!canBridgeWarmConference(current, req.by)) {
+              try callMachine.send({ type: "bridgeWarmConference" }, req.by)
+            }
+            const hh = req.enclaveHouseholdId ?? 1
+            try phiEnclave.admitPhiRoute({ rlsHousehold: hh, kmsHousehold: hh, endpoint: "LiveKitBaaSfu", baaExecuted: true, by: "HouseholdMember" })
+            const next = try callMachine.send({ type: "bridgeWarmConference" }, req.by)
+            const ref = try Ref.get(callRefState)
+            const receipt = ref !== undefined ? try provider.bridgeConference(ref, req.participantRef) : undefined
+            try logVoice(req.householdId, "outbound_voice_warm_conference_bridged", req.by)
+            return receipt !== undefined ? { state: next, receipt } : { state: next }
+          },
+        )
+      },
+      effect leaveZeroPhiVoicemail(req: LeaveVoicemailRequest) {
+        return try gate.withPermits(1)(
+          effect {
+            const callbackDisplay = req.callbackDisplay.trim()
+            if (detectPhiLeak(callbackDisplay)) {
+              try logVoice(req.householdId, "outbound_voice_voicemail_phi_blocked", req.by, "DenyAudit")
+              throw new OutboundVoicePolicyError({ violation: "PhiDetectedInVoicemail", detail: "Voicemail callback message must contain zero PHI" })
+            }
+            const next = try callMachine.send({ type: "leaveZeroPhiVoicemail", callbackDisplay }, req.by)
+            const ref = try Ref.get(callRefState)
+            const receipt = ref !== undefined ? try provider.leaveVoicemail(ref, next.voicemailMessage) : undefined
+            try logVoice(req.householdId, "outbound_voice_zero_phi_voicemail_left", req.by)
+            return receipt !== undefined ? { state: next, receipt } : { state: next }
+          },
+        )
+      },
+      effect endCall(householdId: string, by: VoiceActor) {
+        return try gate.withPermits(1)(
+          effect {
+            const next = try callMachine.send({ type: "endCall" }, by)
+            const ref = try Ref.get(callRefState)
+            const receipt = ref !== undefined ? try provider.hangup(ref) : undefined
+            try Ref.set(callRefState, undefined)
+            try logVoice(householdId, "outbound_voice_call_ended", by)
+            return receipt !== undefined ? { state: next, receipt } : { state: next }
+          },
+        )
+      },
+    }
+  },
+)
+
+export const outboundVoicePoolLive = (start: OutboundCall = outboundVoiceInitial) =>
+  Layer.provide(outboundVoicePoolFromMachine, machine(start))

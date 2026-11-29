@@ -1,0 +1,249 @@
+// spec/concierge/groceryAndErrands.md, "Story: Build a shared grocery list and reviewable cart with clinical note isolation"; spec/concierge/groceryAndErrands.md, "Clinical dietary notes are statically isolated from merchant order payloads"; spec/concierge/groceryAndErrands.md, "Story: Enforce spend caps, caregiver co-sign and observed order confirmation"; spec/concierge/groceryAndErrands.md, "Orders above the spend cap or containing restricted items require caregiver co-sign before submission"
+import {
+  type ScrubDecision,
+  type ZoneTwoRejected,
+  ZoneTwoScrubberService,
+  detectPhiLeak,
+} from "@repo/platform"
+import {
+  type GroceryActor,
+  type GroceryChannel,
+  type GroceryEffect,
+  type GroceryOrder,
+  type GroceryPhase,
+  type GroceryStep,
+  Machine,
+  Rejected as GroceryRejected,
+  type SecretClinicalNote,
+  type SubstitutionPolicy,
+  canAddListItems,
+  canBuildReviewableCart,
+  canSubmitGroceryCart,
+  groceryApprovalMet,
+  initial as groceryInitial,
+  machine,
+} from "../gen/concierge__groceryAndErrands.effect.vibe"
+import {
+  GroceryMerchantProvider,
+  type GrocerySubmissionReceipt,
+  type ProviderBoundaryError,
+} from "./providers.vibe"
+
+export { GroceryRejected, groceryApprovalMet, groceryInitial }
+export type {
+  GroceryActor,
+  GroceryChannel,
+  GroceryEffect,
+  GroceryOrder,
+  GroceryPhase,
+  GroceryStep,
+  SecretClinicalNote,
+  SubstitutionPolicy,
+}
+
+export error GroceryPhiBlocked {
+  decision: ScrubDecision
+  detail: string
+}
+
+export type AddGroceryItemsRequest = {
+  readonly addedItems: number
+  readonly restricted: boolean
+  readonly clinicalNote: SecretClinicalNote
+  readonly by: GroceryActor
+}
+
+export type ConfigureGroceryPolicyRequest = {
+  readonly spendCapCents: number
+  readonly policy: SubstitutionPolicy
+  readonly by: GroceryActor
+}
+
+export type BuildGroceryCartRequest = {
+  readonly channel: GroceryChannel
+  readonly totalCents: number
+  readonly deliveryNote: string
+  readonly by: GroceryActor
+}
+
+export type SubmitGroceryCartRequest = {
+  readonly householdId?: string
+  readonly deliveryAddress?: string
+  readonly itemSkus?: readonly string[]
+  readonly by: GroceryActor
+}
+
+export type SubmittedGroceryCartResult = {
+  readonly step: GroceryStep
+  readonly receipt: GrocerySubmissionReceipt
+}
+
+export type GroceryServiceError = GroceryRejected | GroceryPhiBlocked | ProviderBoundaryError | ZoneTwoRejected
+
+export service GroceryService {
+  static readonly key = "@repo/concierge/GroceryService"
+  state(): GroceryOrder!!
+  addListItems(req: AddGroceryItemsRequest): GroceryStep!(GroceryRejected | ZoneTwoRejected)
+  configureGroceryPolicy(req: ConfigureGroceryPolicyRequest): GroceryStep!GroceryRejected
+  buildReviewableCart(req: BuildGroceryCartRequest): GroceryStep!(GroceryRejected | GroceryPhiBlocked | ZoneTwoRejected)
+  fallbackGroceryChannel(nextChannel: GroceryChannel, by: GroceryActor): GroceryStep!GroceryRejected
+  requestCoSign(by: GroceryActor): GroceryStep!GroceryRejected
+  approveGroceryCart(by: GroceryActor): GroceryStep!GroceryRejected
+  submitGroceryCart(req: SubmitGroceryCartRequest): SubmittedGroceryCartResult!GroceryServiceError
+  confirmGroceryOrder(receiptRef: string, by: GroceryActor): GroceryStep!GroceryRejected
+  cancelGroceryOrder(by: GroceryActor): GroceryStep!GroceryRejected
+}
+
+export const groceryFromMachine = Layer.effect(
+  GroceryService,
+  effect {
+    const groceryMachine = try Machine
+    const merchant = try GroceryMerchantProvider
+    const scrubber = try ZoneTwoScrubberService
+    const gate = try Semaphore.make(1)
+    return {
+      effect state() {
+        return try groceryMachine.get()
+      },
+      effect addListItems(req: AddGroceryItemsRequest) {
+        return try gate.withPermits(1)(
+          effect {
+            const current = try groceryMachine.get()
+            if (canAddListItems(current, req.addedItems, req.restricted, req.by) && req.clinicalNote.trim() !== "") {
+              try scrubber.stageZoneOnePhi(req.clinicalNote, "ConciergeBroker")
+            }
+            return try groceryMachine.send(
+              {
+                type: "addListItems",
+                addedItems: req.addedItems,
+                restricted: req.restricted,
+                clinicalNote: req.clinicalNote,
+              },
+              req.by,
+            )
+          },
+        )
+      },
+      effect configureGroceryPolicy(req: ConfigureGroceryPolicyRequest) {
+        return try groceryMachine.send(
+          { type: "configureGroceryPolicy", spendCapCents: req.spendCapCents, policy: req.policy },
+          req.by,
+        )
+      },
+      effect buildReviewableCart(req: BuildGroceryCartRequest) {
+        return try gate.withPermits(1)(
+          effect {
+            const deliveryNote = req.deliveryNote.trim()
+            const current = try groceryMachine.get()
+            if (!canBuildReviewableCart(current, req.channel, req.totalCents, deliveryNote, req.by)) {
+              return try groceryMachine.send(
+                { type: "buildReviewableCart", channel: req.channel, totalCents: req.totalCents, deliveryNote },
+                req.by,
+              )
+            }
+            if (req.channel === "InstacartIdp") {
+              const scrubbed = try scrubber.scrubAndDispatch({
+                vendor: "InstacartVendor",
+                fieldKind: "DeliveryAddressField",
+                publicValue: deliveryNote,
+                by: "ConciergeBroker",
+              })
+              if (scrubbed.state.lastDecision !== "DispatchedClean") {
+                throw new GroceryPhiBlocked({
+                  decision: scrubbed.state.lastDecision,
+                  detail: "Dietary medical diagnosis or PHI blocked from Instacart Zone-2 delivery note",
+                })
+              }
+            } else if (detectPhiLeak(deliveryNote)) {
+              throw new GroceryPhiBlocked({
+                decision: "BlockedPhiDetected",
+                detail: "Dietary medical diagnosis or PHI blocked from grocery delivery note",
+              })
+            }
+            return try groceryMachine.send(
+              {
+                type: "buildReviewableCart",
+                channel: req.channel,
+                totalCents: req.totalCents,
+                deliveryNote,
+              },
+              req.by,
+            )
+          },
+        )
+      },
+      effect fallbackGroceryChannel(nextChannel: GroceryChannel, by: GroceryActor) {
+        return try groceryMachine.send({ type: "fallbackGroceryChannel", nextChannel }, by)
+      },
+      effect requestCoSign(by: GroceryActor) {
+        return try groceryMachine.send({ type: "requestCoSign" }, by)
+      },
+      effect approveGroceryCart(by: GroceryActor) {
+        return try groceryMachine.send({ type: "approveGroceryCart" }, by)
+      },
+      effect submitGroceryCart(req: SubmitGroceryCartRequest) {
+        return try gate.withPermits(1)(
+          effect {
+            const current = try groceryMachine.get()
+            if (!canSubmitGroceryCart(current, req.by)) {
+              try groceryMachine.send({ type: "submitGroceryCart" }, req.by)
+            }
+            if (current.channel === "InstacartIdp") {
+              const scrubbedNote = try scrubber.scrubAndDispatch({
+                vendor: "InstacartVendor",
+                fieldKind: "DeliveryAddressField",
+                publicValue: current.merchantOrderNotes,
+                by: "ConciergeBroker",
+              })
+              if (scrubbedNote.state.lastDecision !== "DispatchedClean") {
+                throw new GroceryPhiBlocked({
+                  decision: scrubbedNote.state.lastDecision,
+                  detail: "Instacart submission blocked by Zone-2 PHI scrubber",
+                })
+              }
+              if (req.householdId !== undefined && req.deliveryAddress !== undefined && req.itemSkus !== undefined) {
+                const projected = try scrubber.projectPayload("InstacartVendor", {
+                  householdId: req.householdId,
+                  deliveryAddress: req.deliveryAddress,
+                  itemSkus: req.itemSkus,
+                })
+                if (!projected.ok) {
+                  throw new GroceryPhiBlocked({
+                    decision: projected.decision,
+                    detail: projected.detail,
+                  })
+                }
+              }
+            }
+            const step = try groceryMachine.send({ type: "submitGroceryCart" }, req.by)
+            const emitted = step.out[0]
+            const payload = emitted !== undefined
+              ? {
+                  channel: emitted.channel,
+                  totalCents: emitted.totalCents,
+                  deliveryNote: emitted.deliveryNote,
+                  substitution: emitted.substitution,
+                }
+              : {
+                  channel: step.state.channel,
+                  totalCents: step.state.cartTotalCents,
+                  deliveryNote: step.state.merchantOrderNotes,
+                  substitution: step.state.substitutionPolicy,
+                }
+            const receipt = try merchant.submitCart(payload)
+            return { step, receipt }
+          },
+        )
+      },
+      effect confirmGroceryOrder(receiptRef: string, by: GroceryActor) {
+        return try groceryMachine.send({ type: "confirmGroceryOrder", receiptRef: receiptRef.trim() }, by)
+      },
+      effect cancelGroceryOrder(by: GroceryActor) {
+        return try groceryMachine.send({ type: "cancelGroceryOrder" }, by)
+      },
+    }
+  },
+)
+
+export const groceryLive = (start: GroceryOrder = groceryInitial) =>
+  Layer.provide(groceryFromMachine, machine(start))

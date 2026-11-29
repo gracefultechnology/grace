@@ -1,0 +1,299 @@
+// spec/concierge/ridePlanning.md, "Story: Plan an appointment-linked ride with mobility buffers and zero driver PHI"; spec/concierge/ridePlanning.md, "Pickup times include travel, check-in and mobility boarding buffers while isolating medical notes"; spec/concierge/ridePlanning.md, "Story: Track live ETA, fail over providers and preserve the flexible return leg"; spec/concierge/ridePlanning.md, "Dispatch enforces fare caps, failover follows the deterministic chain and delays preserve the return leg"
+import {
+  type ScrubDecision,
+  type ZoneTwoRejected,
+  ZoneTwoScrubberService,
+  detectPhiLeak,
+} from "@repo/platform"
+import {
+  Machine,
+  type MobilityClass,
+  type MultiLegRide,
+  type OutboundLegPhase,
+  Rejected as RidePlanningRejected,
+  type ReturnLegPhase,
+  type RideActor,
+  type RideProvider,
+  type SecretMedicalNote,
+  type TripPurpose,
+  boardingBufferFor,
+  canPlanRide,
+  initial as ridePlanningInitial,
+  initialProviderFor,
+  machine,
+} from "../gen/concierge__ridePlanning.effect.vibe"
+import {
+  type ActiveRideProvider,
+  ProviderBoundaryError,
+  type RideCancelReceipt,
+  type RideDispatchReceipt,
+  RideDispatchProvider,
+} from "./providers.vibe"
+
+export { RidePlanningRejected, boardingBufferFor, initialProviderFor, ridePlanningInitial }
+export type {
+  MobilityClass,
+  MultiLegRide,
+  OutboundLegPhase,
+  ReturnLegPhase,
+  RideActor,
+  RideProvider,
+  SecretMedicalNote,
+  TripPurpose,
+}
+
+export error RidePhiBlocked {
+  decision: ScrubDecision
+  detail: string
+}
+
+export type PlanRideRequest = {
+  readonly householdId?: string
+  readonly deliveryAddress?: string
+  readonly purpose: TripPurpose
+  readonly mobilityClass: MobilityClass
+  readonly apptMin: number
+  readonly travelMin: number
+  readonly checkInMin: number
+  readonly roundTrip: boolean
+  readonly fareCapCents: number
+  readonly estFareCents: number
+  readonly driverNote: string
+  readonly medicalNote: SecretMedicalNote
+  readonly by: RideActor
+}
+
+export type DispatchedRideResult = {
+  readonly state: MultiLegRide
+  readonly receipt: RideDispatchReceipt
+  readonly cancelledPrior?: RideCancelReceipt
+}
+
+export type RidePlanningError = RidePlanningRejected | RidePhiBlocked | ProviderBoundaryError | ZoneTwoRejected
+
+function activeProviderOf(provider: RideProvider): ActiveRideProvider | undefined {
+  return match (provider) {
+    when "NoProvider": undefined;
+    when "UberHealth": "UberHealth";
+    when "LyftHealthcare": "LyftHealthcare";
+    when "HumanWav": "HumanWav";
+    when "ZoneTwoStandard": "ZoneTwoStandard";
+  }
+}
+
+export service RidePlanningService {
+  static readonly key = "@repo/concierge/RidePlanningService"
+  state(): MultiLegRide!!
+  activeTripRef(): (string | undefined)!!
+  planRide(req: PlanRideRequest): MultiLegRide!(RidePlanningRejected | RidePhiBlocked | ZoneTwoRejected)
+  approveOverCapRide(by: RideActor): MultiLegRide!RidePlanningRejected
+  dispatchOutbound(by: RideActor): DispatchedRideResult!(RidePlanningRejected | ProviderBoundaryError)
+  updateDriverEta(etaMin: number, by: RideActor): MultiLegRide!RidePlanningRejected
+  failoverProvider(by: RideActor): DispatchedRideResult!(RidePlanningRejected | ProviderBoundaryError)
+  markSeniorPickedUp(by: RideActor): MultiLegRide!RidePlanningRejected
+  completeOutbound(by: RideActor): MultiLegRide!RidePlanningRejected
+  recordAppointmentDelay(extraMin: number, by: RideActor): MultiLegRide!RidePlanningRejected
+  triggerReadyToGoHome(by: RideActor): DispatchedRideResult!(RidePlanningRejected | ProviderBoundaryError)
+  completeReturn(by: RideActor): MultiLegRide!RidePlanningRejected
+}
+
+export const ridePlanningFromMachine = Layer.effect(
+  RidePlanningService,
+  effect {
+    const rideMachine = try Machine
+    const dispatchProvider = try RideDispatchProvider
+    const scrubber = try ZoneTwoScrubberService
+    const activeTrip = try Ref.make<string | undefined>(undefined)
+    const gate = try Semaphore.make(1)
+    return {
+      effect state() {
+        return try rideMachine.get()
+      },
+      effect activeTripRef() {
+        return try Ref.get(activeTrip)
+      },
+      effect planRide(req: PlanRideRequest) {
+        return try gate.withPermits(1)(
+          effect {
+            const driverNote = req.driverNote.trim()
+            const event = {
+              type: "planRide" as const,
+              purpose: req.purpose,
+              mobilityClass: req.mobilityClass,
+              apptMin: req.apptMin,
+              travelMin: req.travelMin,
+              checkInMin: req.checkInMin,
+              roundTrip: req.roundTrip,
+              fareCapCents: req.fareCapCents,
+              estFareCents: req.estFareCents,
+              driverNote,
+              medicalNote: req.medicalNote,
+            }
+            const current = try rideMachine.get()
+            if (
+              !canPlanRide(
+                current,
+                req.purpose,
+                req.mobilityClass,
+                req.apptMin,
+                req.travelMin,
+                req.checkInMin,
+                req.roundTrip,
+                req.fareCapCents,
+                req.estFareCents,
+                driverNote,
+                req.by,
+              )
+            ) {
+              return try rideMachine.send(event, req.by)
+            }
+            const chosen = initialProviderFor(req.purpose, req.mobilityClass)
+            if (req.purpose === "NonMedicalErrand" && req.medicalNote.trim() !== "") {
+              try scrubber.stageZoneOnePhi(req.medicalNote, "ConciergeBroker")
+            }
+            if (chosen === "ZoneTwoStandard") {
+              const scrubbed = try scrubber.scrubAndDispatch({
+                vendor: "UberGuestVendor",
+                fieldKind: "CurbsideMobilityNoteField",
+                publicValue: driverNote,
+                by: "ConciergeBroker",
+              })
+              if (scrubbed.state.lastDecision !== "DispatchedClean") {
+                throw new RidePhiBlocked({
+                  decision: scrubbed.state.lastDecision,
+                  detail: "Non-medical Zone-2 ride note blocked by PHI scrubber",
+                })
+              }
+              if (req.householdId !== undefined && req.deliveryAddress !== undefined) {
+                const projected = try scrubber.projectPayload("UberGuestVendor", {
+                  householdId: req.householdId,
+                  deliveryAddress: req.deliveryAddress,
+                  curbsideMobilityNote: driverNote,
+                })
+                if (!projected.ok) {
+                  throw new RidePhiBlocked({
+                    decision: projected.decision,
+                    detail: projected.detail,
+                  })
+                }
+              }
+            } else if (detectPhiLeak(driverNote)) {
+              throw new RidePhiBlocked({
+                decision: "BlockedPhiDetected",
+                detail: "Driver instructions must never include medical diagnoses or clinical PHI",
+              })
+            }
+            return try rideMachine.send(event, req.by)
+          },
+        )
+      },
+      effect approveOverCapRide(by: RideActor) {
+        return try rideMachine.send({ type: "approveOverCapRide" }, by)
+      },
+      effect dispatchOutbound(by: RideActor) {
+        return try gate.withPermits(1)(
+          effect {
+            const next = try rideMachine.send({ type: "dispatchOutbound" }, by)
+            const provider = activeProviderOf(next.provider)
+            if (provider === undefined) {
+              throw new ProviderBoundaryError({
+                provider: "RideDispatchProvider",
+                operation: "dispatchTrip",
+                reason: "Cannot dispatch without an active ride provider",
+              })
+            }
+            const receipt = try dispatchProvider.dispatchTrip({
+              provider,
+              pickupTimeMin: next.pickupTimeMin,
+              mobilityClass: next.mobilityClass,
+              driverNote: next.driverInstructions,
+            })
+            try Ref.set(activeTrip, receipt.tripRef)
+            return { state: next, receipt }
+          },
+        )
+      },
+      effect updateDriverEta(etaMin: number, by: RideActor) {
+        return try rideMachine.send({ type: "updateDriverEta", etaMin }, by)
+      },
+      effect failoverProvider(by: RideActor) {
+        return try gate.withPermits(1)(
+          effect {
+            const next = try rideMachine.send({ type: "failoverProvider" }, by)
+            const priorRef = try Ref.get(activeTrip)
+            const cancelledPrior = priorRef !== undefined ? try dispatchProvider.cancelTrip(priorRef) : undefined
+            const provider = activeProviderOf(next.provider)
+            if (provider === undefined) {
+              throw new ProviderBoundaryError({
+                provider: "RideDispatchProvider",
+                operation: "dispatchTrip",
+                reason: "Failover resolved without an active provider",
+              })
+            }
+            const receipt = try dispatchProvider.dispatchTrip({
+              provider,
+              pickupTimeMin: next.pickupTimeMin,
+              mobilityClass: next.mobilityClass,
+              driverNote: next.driverInstructions,
+            })
+            try Ref.set(activeTrip, receipt.tripRef)
+            return cancelledPrior !== undefined
+              ? { state: next, receipt, cancelledPrior }
+              : { state: next, receipt }
+          },
+        )
+      },
+      effect markSeniorPickedUp(by: RideActor) {
+        return try rideMachine.send({ type: "markSeniorPickedUp" }, by)
+      },
+      effect completeOutbound(by: RideActor) {
+        return try gate.withPermits(1)(
+          effect {
+            const next = try rideMachine.send({ type: "completeOutbound" }, by)
+            try Ref.set(activeTrip, undefined)
+            return next
+          },
+        )
+      },
+      effect recordAppointmentDelay(extraMin: number, by: RideActor) {
+        return try rideMachine.send({ type: "recordAppointmentDelay", extraMin }, by)
+      },
+      effect triggerReadyToGoHome(by: RideActor) {
+        return try gate.withPermits(1)(
+          effect {
+            const next = try rideMachine.send({ type: "triggerReadyToGoHome" }, by)
+            const provider = activeProviderOf(next.provider)
+            if (provider === undefined) {
+              throw new ProviderBoundaryError({
+                provider: "RideDispatchProvider",
+                operation: "dispatchTrip",
+                reason: "Cannot dispatch return leg without an active ride provider",
+              })
+            }
+            const returnPickupMin = next.appointmentTimeMin + next.appointmentRunningLateMin + 30
+            const receipt = try dispatchProvider.dispatchTrip({
+              provider,
+              pickupTimeMin: returnPickupMin,
+              mobilityClass: next.mobilityClass,
+              driverNote: next.driverInstructions,
+            })
+            try Ref.set(activeTrip, receipt.tripRef)
+            return { state: next, receipt }
+          },
+        )
+      },
+      effect completeReturn(by: RideActor) {
+        return try gate.withPermits(1)(
+          effect {
+            const next = try rideMachine.send({ type: "completeReturn" }, by)
+            try Ref.set(activeTrip, undefined)
+            return next
+          },
+        )
+      },
+    }
+  },
+)
+
+export const ridePlanningLive = (start: MultiLegRide = ridePlanningInitial) =>
+  Layer.provide(ridePlanningFromMachine, machine(start))

@@ -1,0 +1,255 @@
+// spec/concierge/orchestration.md, "Story: Scope and execute a concierge request with explicit approval"; spec/concierge/orchestration.md, "No spend or submission occurs without approval of the current quote"; spec/concierge/orchestration.md, "Story: Lock uncertain outcomes and complete only on observed confirmation"; spec/concierge/orchestration.md, "Uncertain submissions block duplicate execution until an authoritative outcome is observed"
+import { type AuditActor, type AuditLogRejected, AuditLogService } from "@repo/shared"
+import {
+  type CarePlanMode,
+  type ConciergeActor,
+  type ConciergeTask,
+  type ContextSlice,
+  Machine,
+  type OrchestrationEffect,
+  type OrchestrationStep,
+  Rejected as OrchestrationRejected,
+  type TaskPhase,
+  approvalSatisfied,
+  initial as orchestrationInitial,
+  isCaregiverApprover,
+  isHouseholdAuthor,
+  machine,
+  needsCaregiverApproval,
+} from "../gen/concierge__orchestration.effect.vibe"
+
+export {
+  OrchestrationRejected,
+  approvalSatisfied,
+  isCaregiverApprover,
+  isHouseholdAuthor,
+  needsCaregiverApproval,
+  orchestrationInitial,
+}
+export type {
+  CarePlanMode,
+  ConciergeActor,
+  ConciergeTask,
+  ContextSlice,
+  OrchestrationEffect,
+  OrchestrationStep,
+  TaskPhase,
+}
+
+export type IntakeTaskRequest = {
+  readonly householdId: string
+  readonly carePlan: CarePlanMode
+  readonly vaultSlice: ContextSlice
+  readonly budgetCapCents: number
+  readonly requestsVault: boolean
+  readonly by: ConciergeActor
+}
+
+export type PresentQuoteRequest = {
+  readonly householdId: string
+  readonly amountCents: number
+  readonly evidenceRef: string
+  readonly by: ConciergeActor
+}
+
+export type QuoteRevisionRequest = {
+  readonly householdId: string
+  readonly rev: number
+  readonly by: ConciergeActor
+}
+
+export type ObserveOutcomeRequest = {
+  readonly householdId: string
+  readonly confirmed: boolean
+  readonly confirmationRef: string
+  readonly by: ConciergeActor
+}
+
+function toAuditActor(by: ConciergeActor): AuditActor {
+  return match (by) {
+    when "SeniorOwner": "AuditSenior";
+    when "PrimaryCaregiver": "AuditPrimaryCaregiver";
+    when "CaregiverEditor": "AuditCaregiver";
+    when "ConciergeAi": "AuditConcierge";
+    when "ConciergeHuman": "AuditConcierge";
+    when "ProviderObserver": "AuditEnclaveService";
+  }
+}
+
+export service ConciergeOrchestrator {
+  static readonly key = "@repo/concierge/ConciergeOrchestrator"
+  state(): ConciergeTask!!
+  intake(req: IntakeTaskRequest): OrchestrationStep!(OrchestrationRejected | AuditLogRejected)
+  beginAiExecution(householdId: string, by: ConciergeActor): OrchestrationStep!(OrchestrationRejected | AuditLogRejected)
+  presentQuote(req: PresentQuoteRequest): OrchestrationStep!(OrchestrationRejected | AuditLogRejected)
+  approveQuote(req: QuoteRevisionRequest): OrchestrationStep!(OrchestrationRejected | AuditLogRejected)
+  submitApprovedTask(req: QuoteRevisionRequest): OrchestrationStep!(OrchestrationRejected | AuditLogRejected)
+  escalateToHuman(householdId: string, by: ConciergeActor): OrchestrationStep!(OrchestrationRejected | AuditLogRejected)
+  observeProviderOutcome(req: ObserveOutcomeRequest): OrchestrationStep!(OrchestrationRejected | AuditLogRejected)
+  cancelTask(householdId: string, by: ConciergeActor): OrchestrationStep!(OrchestrationRejected | AuditLogRejected)
+}
+
+export const conciergeOrchestratorFromMachine = Layer.effect(
+  ConciergeOrchestrator,
+  effect {
+    const taskMachine = try Machine
+    const audit = try AuditLogService
+    const serial = try Semaphore.make(1)
+    return {
+      effect state() {
+        return try taskMachine.get()
+      },
+      effect intake(req: IntakeTaskRequest) {
+        return try serial.withPermits(1)(
+          effect {
+            if (req.requestsVault) {
+              try audit.append({
+                householdId: req.householdId,
+                category: "Vault",
+                resultKind: "DenyAudit",
+                actionCode: "concierge_intake_password_vault_refused",
+                by: toAuditActor(req.by),
+              })
+            }
+            const next = try taskMachine.send(
+              {
+                type: "intakeTask",
+                carePlan: req.carePlan,
+                vaultSlice: req.vaultSlice,
+                budgetCapCents: req.budgetCapCents,
+                requestsVault: req.requestsVault,
+              },
+              req.by,
+            )
+            try audit.append({
+              householdId: req.householdId,
+              category: "Phi",
+              resultKind: "AllowAudit",
+              actionCode: "concierge_task_intake",
+              by: toAuditActor(req.by),
+            })
+            return next
+          },
+        )
+      },
+      effect beginAiExecution(householdId: string, by: ConciergeActor) {
+        return try serial.withPermits(1)(
+          effect {
+            const next = try taskMachine.send({ type: "beginAiExecution" }, by)
+            try audit.append({
+              householdId,
+              category: "Phi",
+              resultKind: "AllowAudit",
+              actionCode: "concierge_ai_execution_started",
+              by: toAuditActor(by),
+            })
+            return next
+          },
+        )
+      },
+      effect presentQuote(req: PresentQuoteRequest) {
+        return try serial.withPermits(1)(
+          effect {
+            const next = try taskMachine.send(
+              { type: "presentQuote", amountCents: req.amountCents, evidenceRef: req.evidenceRef.trim() },
+              req.by,
+            )
+            try audit.append({
+              householdId: req.householdId,
+              category: "Phi",
+              resultKind: "AllowAudit",
+              actionCode: "concierge_quote_presented",
+              by: toAuditActor(req.by),
+            })
+            return next
+          },
+        )
+      },
+      effect approveQuote(req: QuoteRevisionRequest) {
+        return try serial.withPermits(1)(
+          effect {
+            const next = try taskMachine.send({ type: "approveQuote", rev: req.rev }, req.by)
+            try audit.append({
+              householdId: req.householdId,
+              category: "Auth",
+              resultKind: "AllowAudit",
+              actionCode: "concierge_quote_approved",
+              by: toAuditActor(req.by),
+            })
+            return next
+          },
+        )
+      },
+      effect submitApprovedTask(req: QuoteRevisionRequest) {
+        return try serial.withPermits(1)(
+          effect {
+            const next = try taskMachine.send({ type: "submitApprovedTask", rev: req.rev }, req.by)
+            try audit.append({
+              householdId: req.householdId,
+              category: "Phi",
+              resultKind: "AllowAudit",
+              actionCode: "concierge_task_submitted_uncertain_locked",
+              by: toAuditActor(req.by),
+            })
+            return next
+          },
+        )
+      },
+      effect escalateToHuman(householdId: string, by: ConciergeActor) {
+        return try serial.withPermits(1)(
+          effect {
+            const next = try taskMachine.send({ type: "escalateToHuman" }, by)
+            try audit.append({
+              householdId,
+              category: "Phi",
+              resultKind: "AllowAudit",
+              actionCode: "concierge_task_escalated_human",
+              by: toAuditActor(by),
+            })
+            return next
+          },
+        )
+      },
+      effect observeProviderOutcome(req: ObserveOutcomeRequest) {
+        return try serial.withPermits(1)(
+          effect {
+            const next = try taskMachine.send(
+              {
+                type: "observeProviderOutcome",
+                confirmed: req.confirmed,
+                confirmationRef: req.confirmationRef.trim(),
+              },
+              req.by,
+            )
+            try audit.append({
+              householdId: req.householdId,
+              category: "Phi",
+              resultKind: req.confirmed ? "AllowAudit" : "ErrorAudit",
+              actionCode: req.confirmed ? "concierge_outcome_observed_complete" : "concierge_outcome_failed_escalated",
+              by: toAuditActor(req.by),
+            })
+            return next
+          },
+        )
+      },
+      effect cancelTask(householdId: string, by: ConciergeActor) {
+        return try serial.withPermits(1)(
+          effect {
+            const next = try taskMachine.send({ type: "cancelTask" }, by)
+            try audit.append({
+              householdId,
+              category: "Phi",
+              resultKind: "AllowAudit",
+              actionCode: "concierge_task_cancelled",
+              by: toAuditActor(by),
+            })
+            return next
+          },
+        )
+      },
+    }
+  },
+)
+
+export const conciergeOrchestratorLive = (start: ConciergeTask = orchestrationInitial) =>
+  Layer.provide(conciergeOrchestratorFromMachine, machine(start))
