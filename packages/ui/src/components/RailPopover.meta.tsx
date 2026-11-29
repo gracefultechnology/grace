@@ -20,8 +20,8 @@ const volume: RailPopoverProps = {
   note: "Grace’s voice, videos and sounds all use this volume.",
   actions: (
     <>
-      <Button variant="capsule" size="pill"><PlayIcon className="size-5.5" />Test sound</Button>
-      <Button variant="capsule" size="pill"><SpeakerOffIcon className="size-5.5" />Mute</Button>
+      <Button variant="tinted" size="pill"><PlayIcon className="size-5.5" />Test sound</Button>
+      <Button variant="tinted" size="pill"><SpeakerOffIcon className="size-5.5" />Mute</Button>
     </>
   ),
 };
@@ -32,7 +32,7 @@ const wifi: RailPopoverProps = {
   top: 138,
   onClose: fn(),
   children: <ListRow className="mt-[18px] bg-glass/70" leading={<Check size={30} strokeWidth={2.6} aria-hidden className="shrink-0 text-ok" />} title="Home Network" subtitle="Strong signal" />,
-  actions: <Button variant="capsule" size="pill">Choose another network</Button>,
+  actions: <Button variant="tinted" size="pill">Choose another network</Button>,
 };
 
 export const meta: ComponentMeta<RailPopoverProps> = {

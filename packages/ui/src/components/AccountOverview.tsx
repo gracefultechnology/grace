@@ -71,7 +71,7 @@ export function AccountOverview({
         ) : null}
         <div className="flex flex-wrap gap-3">
           <Button variant="prominent" size="pill" disabled={busy} onClick={onStay}>Stay signed in</Button>
-          <Button variant="warn" size="pill" loading={busy} onClick={onConfirmSignOut}>{busy ? "Signing out…" : "Confirm sign out"}</Button>
+          <Button variant="tinted-warn" size="pill" loading={busy} onClick={onConfirmSignOut}>{busy ? "Signing out…" : "Confirm sign out"}</Button>
         </div>
         {status}
       </SettingsAccountPage>
@@ -89,7 +89,7 @@ export function AccountOverview({
           {problems[access]}
         </RetryNotice>
       )}
-      <Button variant="warn" size="pill" disabled={busy} onClick={onSignOut} className="self-start">Sign out</Button>
+      <Button variant="tinted-warn" size="pill" disabled={busy} onClick={onSignOut} className="self-start">Sign out</Button>
       {status}
       <AccountHelp support={support} />
     </SettingsAccountPage>

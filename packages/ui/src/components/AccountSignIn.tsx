@@ -69,8 +69,8 @@ export function AccountSignIn({ state, onContinue, onCancel, onCheckAgain, onLat
       {checking && !later ? null : (
         <div className="flex flex-wrap gap-3">
           {checking ? null : <Button variant="prominent" size="pill" loading={waiting} onClick={onContinue}>Continue with Google</Button>}
-          {waiting ? <Button variant="capsule" size="pill" onClick={onCancel}>Cancel</Button> : null}
-          {later ? <Button variant="capsule" size="pill" onClick={onLater}>Not now</Button> : null}
+          {waiting ? <Button variant="tinted" size="pill" onClick={onCancel}>Cancel</Button> : null}
+          {later ? <Button variant="tinted" size="pill" onClick={onLater}>Not now</Button> : null}
         </div>
       )}
     </SettingsAccountPage>

@@ -72,8 +72,8 @@ export function PasswordBackupConsent({ approval, account: originalAccount, prov
                 setCodeFailed(false);
                 if (!await signInForApproval(approval)) setCodeFailed(true);
               })}>Continue with Google</Button>}
-              {providers.email && <Button variant="capsule" size="pill" disabled={pending} onClick={() => setProvider("email")}>Use email</Button>}
-              {providers.sms && <Button variant="capsule" size="pill" disabled={pending} onClick={() => setProvider("sms")}>Use a text message</Button>}
+              {providers.email && <Button variant="tinted" size="pill" disabled={pending} onClick={() => setProvider("email")}>Use email</Button>}
+              {providers.sms && <Button variant="tinted" size="pill" disabled={pending} onClick={() => setProvider("sms")}>Use a text message</Button>}
               {!providers.google && !providers.email && !providers.sms && <p role="status">Sign-in is unavailable.</p>}
             </>
           )}
@@ -87,7 +87,7 @@ export function PasswordBackupConsent({ approval, account: originalAccount, prov
               <a href={status.href} rel="noreferrer">Return to Grace</a>
             </Button>
           )}
-          <Button variant="capsule" size="pill" disabled={pending} onClick={() => run(async () => {
+          <Button variant="tinted" size="pill" disabled={pending} onClick={() => run(async () => {
             await cancelPasswordApproval();
           })}>Cancel</Button>
         </div>

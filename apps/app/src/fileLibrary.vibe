@@ -175,6 +175,48 @@ effect function fillRemainingThumbs(
   }
 }
 
+effect function readHomePreview(port: NonNullable<FileStorage.Shape["port"]>, owner: string) {
+  const opened = Effect.flatMap(tryPromise(() => port.open()), Schema.decodeUnknownEffect(Lease)) catch () => undefined
+  if (!opened) return undefined
+  const catalog = Effect.flatMap(tryPromise(() => port.list({ lease: opened.lease })), Schema.decodeUnknownEffect(Catalog)) catch () => undefined
+  const entries = (catalog?.entries ?? []).slice(0, 250).map((entry) => savedFile(entry, owner, opened.lease))
+  const photos = entries.filter((entry) => entry.kind === "Photo").slice(0, 3)
+  const document = entries.find((entry) => entry.kind === "Pdf")
+  const thumbs = new Map(try loadMissingThumbs(port, opened.lease, photos, {}))
+  tryPromise(() => port.close(opened)) catch () => undefined
+  if (catalog === undefined) return undefined
+  return {
+    photos: photos.flatMap((entry) => { const src = thumbs.get(entry.id); return src ? [{ src, alt: entry.name }] : [] }),
+    document: document ? { name: document.name } : undefined,
+  }
+}
+
+effect function watchAttachmentImports(
+  port: NonNullable<FileStorage.Shape["port"]>,
+  latest: SubscriptionRef.SubscriptionRef<FileSnapshot>,
+  serial: Semaphore.Semaphore,
+  keep: (ready: Ready) => void!FilesRejected,
+) {
+  const desk = try Workspaces
+  const setup = try Setup
+  const links = Stream.callback<void>((events) => acquireRelease(
+    Effect.option(tryPromise(() => port.addListener?.("attachmentImportChanged", () => { Queue.offerUnsafe(events, undefined) }) ?? Promise.reject())),
+    (listener) => Option.isSome(listener) ? Effect.ignore(tryPromise(() => listener.value.remove())) : Effect.void,
+  ))
+  try fork.scoped Stream.runForEach(links, () => Effect.ignore(effect {
+    const requested = try readAttachmentImport(port)
+    if (!requested) return
+    const work = try Stream.runHead(Stream.filter(Stream.zipLatest(desk.changes, setup.changes), ([state, account]) =>
+      state.device.readiness === "Ready" && account.graceAccount.tag === "GraceDeviceSignedIn"))
+    if (Option.isNone(work) || !(try readAttachmentImport(port))) return
+    if (work.value[0].device.surface !== "Files") try desk.send({ type: "visit", destination: "Files" }, "Person")
+    else try serial.withPermit(effect {
+      const current = try SubscriptionRef.get(latest)
+      if (current.kind === "ready") try keep({ ...current, attachmentImport: try readAttachmentImport(port) })
+    })
+  }))
+}
+
 export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(FileLibrary, effect {
   const { port } = try FileStorage
   const desk = try Workspaces
@@ -388,24 +430,7 @@ export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(
     })
   }
 
-  if (port?.addListener) {
-    const links = Stream.callback<void>((events) => acquireRelease(
-      Effect.option(tryPromise(() => port.addListener?.("attachmentImportChanged", () => { Queue.offerUnsafe(events, undefined) }) ?? Promise.reject())),
-      (listener) => Option.isSome(listener) ? Effect.ignore(tryPromise(() => listener.value.remove())) : Effect.void,
-    ))
-    try fork.scoped Stream.runForEach(links, () => Effect.ignore(effect {
-      const requested = try readAttachmentImport(port)
-      if (!requested) return
-      const work = try Stream.runHead(Stream.filter(Stream.zipLatest(desk.changes, setup.changes), ([state, account]) =>
-        state.device.readiness === "Ready" && account.graceAccount.tag === "GraceDeviceSignedIn"))
-      if (Option.isNone(work) || !(try readAttachmentImport(port))) return
-      if (work.value[0].device.surface !== "Files") try desk.send({ type: "visit", destination: "Files" }, "Person")
-      else try serial.withPermit(effect {
-        const current = try SubscriptionRef.get(latest)
-        if (current.kind === "ready") try keep({ ...current, attachmentImport: try readAttachmentImport(port) })
-      })
-    }))
-  }
+  if (port?.addListener) try watchAttachmentImports(port, latest, serial, keep)
 
   const filesVisible = Stream.changes(Stream.map(desk.changes, (w) => w.device.surface === "Files" && w.device.readiness === "Ready"))
   const accountOwner = Stream.changes(Stream.map(setup.changes, (account) => filesAccount(account.graceAccount) ?? ""))
@@ -426,6 +451,19 @@ export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(
     if (prior.kind === "ready" && port) tryPromise(() => port.close({ lease: prior.lease })) catch () => undefined
     try SubscriptionRef.set(latest, { kind: !visible ? "out" : !owner ? "signedOut" : !port ? "unsupported" : "opening" })
     if (visible && owner && port) try fork.scoped serial.withPermit(openLibrary())
+  })
+
+  effect function previewHome(owner: string) {
+    if (!port) return
+    const next = try readHomePreview(port, owner)
+    const w = try desk.get()
+    if (next === undefined || w.device.surface !== "Home" || filesAccount((try setup.get()).graceAccount) !== owner) return
+    try SubscriptionRef.set(home, next)
+  }
+
+  const homeVisible = Stream.changes(Stream.map(desk.changes, (w) => w.device.surface === "Home" && w.device.readiness === "Ready"))
+  try fork.scoped Stream.runForEach(Stream.zipLatest(homeVisible, accountOwner), effect ([shown, owner]) => {
+    if (shown && owner && port) try fork.scoped previewHome(owner)
   })
   return {
     changes: SubscriptionRef.changes(latest),

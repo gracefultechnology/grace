@@ -159,7 +159,7 @@ export function MailApp({
                 {l.connect}
               </Button>
               {onAskGrace && (
-                <Button variant="capsule" size="pill" className={appButton} onClick={onAskGrace}>
+                <Button variant="tinted" size="pill" className={appButton} onClick={onAskGrace}>
                   {l.askGrace}
                 </Button>
               )}

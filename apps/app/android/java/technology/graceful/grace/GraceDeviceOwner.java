@@ -10,7 +10,7 @@ import android.os.Build;
 import android.os.UserManager;
 
 public final class GraceDeviceOwner extends DeviceAdminReceiver {
- private static final String[] HELD = { Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION };
+ private static final String[] HELD = { Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.RECORD_AUDIO };
  private static final String[] RESTRICTIONS = {
   UserManager.DISALLOW_CONFIG_LOCATION,
   UserManager.DISALLOW_DEBUGGING_FEATURES,

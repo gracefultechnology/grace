@@ -79,7 +79,7 @@ export function WifiNetworkRow({
             </svg>
           )}
           {failed ? (
-            <Button variant="capsule" size="pill" className="ml-5 h-13" onClick={onRetry}>
+            <Button variant="tinted" size="pill" className="ml-5 h-13" onClick={onRetry}>
               {retryLabel}
             </Button>
           ) : (

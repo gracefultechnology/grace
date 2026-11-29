@@ -4,7 +4,6 @@ import { cn } from "../lib/cn.ts";
 import { Button } from "./Button.tsx";
 import { guided, type Guide } from "./GuideAnchor.tsx";
 import { PageHeading, PageText } from "./PageHeading.tsx";
-import { SettingsPageHeading } from "./SettingsPageHeading.tsx";
 
 const defaultLabels = {
   title: "Email & calendar",
@@ -34,14 +33,13 @@ export type EmailAccountListProps = Omit<ComponentProps<"section">, "title"> & {
 export function EmailAccountList({ empty = false, children, onAdd, guide, labels, className, ...props }: EmailAccountListProps) {
   const words = { ...defaultLabels, ...labels };
   const add = (
-    <Button variant="capsule" size="pill" disabled={!onAdd} onClick={onAdd}>
+    <Button variant="tinted" size="pill" disabled={!onAdd} onClick={onAdd}>
       <Plus size={22} strokeWidth={2.4} aria-hidden />
       {words.add}
     </Button>
   );
   return (
     <section aria-label={words.title} className={cn("flex flex-col font-sans", className)} {...props}>
-      <SettingsPageHeading>{words.title}</SettingsPageHeading>
       {empty ? (
         <>
           <PageText tone="secondary" className="mt-1.5 max-w-[800px]">{words.introduction}</PageText>

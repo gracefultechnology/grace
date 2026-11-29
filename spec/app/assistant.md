@@ -488,6 +488,10 @@ pure def canServiceFailure(a: Assistant, token: int, text: str, by: C::Conversat
   isVisible(a) and C::canServiceFailure(a.conversation, token, text, by)
 pure def serviceFailure(a: Assistant, token: int, text: str, by: C::ConversationActor): Assistant =
   { ...a, conversation: C::serviceFailure(a.conversation, token, text, by) }
+pure def canSpeechFailure(a: Assistant, token: int, failure: C::SpeechFailure, by: C::ConversationActor): bool =
+  isVisible(a) and C::canSpeechFailure(a.conversation, token, failure, by)
+pure def speechFailure(a: Assistant, token: int, failure: C::SpeechFailure, by: C::ConversationActor): Assistant =
+  { ...a, conversation: C::speechFailure(a.conversation, token, failure, by) }
 pure def canPurgePrivate(a: Assistant, token: int, messageIndex: int, purgeDraft: bool, by: C::ConversationActor): bool =
   C::canPurgePrivate(a.conversation, token, messageIndex, purgeDraft, by)
 pure def purgePrivate(a: Assistant, token: int, messageIndex: int, purgeDraft: bool, by: C::ConversationActor): Assistant =

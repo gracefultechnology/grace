@@ -21,7 +21,7 @@ export function RetryNotice({ onRetry, retryLabel = "Try again", retrying = fals
     <Alert variant="caution" icon={<TriangleAlert size={26} strokeWidth={2.2} />} {...props}>
       <span className="min-w-0 flex-1">{children}</span>
       {onRetry && (
-        <Button variant="capsule" size="pill" className="h-13" loading={retrying} onClick={onRetry}>
+        <Button variant="tinted" size="pill" className="h-13" loading={retrying} onClick={onRetry}>
           {retryLabel}
         </Button>
       )}

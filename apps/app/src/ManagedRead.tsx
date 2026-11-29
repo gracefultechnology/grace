@@ -10,7 +10,7 @@ import { calendarGrid } from "./Calendar.tsx";
 import { createDayStarts, dayOf, instant, shownDays } from "./calendarWindow.vibe";
 import type { Navigation } from "../gen/app__calendarView.ts";
 import { webOrigin } from "./graceAccount.vibe";
-import { useManagedReadsSnapshot, useRuntime, useSetupSelector } from "./useApp.ts";
+import { senderName, useManagedReadsSnapshot, useRuntime, useSetupSelector } from "./useApp.ts";
 
 const calendarDay = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 const clock = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
@@ -75,7 +75,7 @@ function MailDraft({ accountId, email, grant, reply, open, onEditing }: {
       onChange={(event) => update({ text: event.target.value })} /></label>
     {saveFailed && <RetryNotice role="alert">This browser couldn’t keep the draft.</RetryNotice>}
     <div className="flex gap-3">
-      <Button type="button" variant="capsule" size="pill" onClick={() => edit(false)}>Close draft</Button>
+      <Button type="button" variant="tinted" size="pill" onClick={() => edit(false)}>Close draft</Button>
       <Button type="submit" variant="prominent" size="pill" disabled={!draft.text.trim()}>Review email</Button>
     </div>
   </form>;
@@ -86,12 +86,12 @@ function MailDraft({ accountId, email, grant, reply, open, onEditing }: {
     <PageText className="whitespace-pre-wrap break-words">{draft.text}</PageText>
     {step === "Review" ? (
       <div className="flex gap-3">
-        <Button variant="capsule" size="pill" disabled={pending} onClick={() => setStep("Edit")}>Edit draft</Button>
+        <Button variant="tinted" size="pill" disabled={pending} onClick={() => setStep("Edit")}>Edit draft</Button>
         <Button variant="prominent" size="pill" loading={pending} onClick={() => send(false)}>Confirm and send</Button>
       </div>
     ) : <>
       <RetryNotice role="status">Grace couldn’t confirm whether Gmail accepted this email. Check Sent before sending another copy.</RetryNotice>
-      {draft.grant === grant && <Button variant="capsule" size="pill" loading={pending} onClick={() => send(true)}>Check send status</Button>}
+      {draft.grant === grant && <Button variant="tinted" size="pill" loading={pending} onClick={() => send(true)}>Check send status</Button>}
     </>}
   </section>;
 }
@@ -172,8 +172,8 @@ function AppointmentEditor({ event, selectedDay, seriesFor, proposal, reviewing,
           : <PageText>{day(reviewing.event.startAt)} · {reviewedClock.format(reviewedStart)} to {day(reviewing.event.endAt)} · {reviewedClock.format(new Date(reviewing.event.endAt))}</PageText>)}
       <PageText>{shown?.location}</PageText>
       <div className="flex flex-wrap gap-3">
-        <Button variant="capsule" size="pill" disabled={pending} onClick={() => review(undefined)}>Back</Button>
-        <Button variant={removing ? "warn" : "prominent"} size="pill" loading={pending} onClick={() => write(reviewing)}>
+        <Button variant="tinted" size="pill" disabled={pending} onClick={() => review(undefined)}>Back</Button>
+        <Button variant={removing ? "tinted-warn" : "prominent"} size="pill" loading={pending} onClick={() => write(reviewing)}>
           {removing ? "Confirm removal" : "Confirm appointment"}
         </Button>
       </div>
@@ -192,8 +192,8 @@ function AppointmentEditor({ event, selectedDay, seriesFor, proposal, reviewing,
     {!event && <fieldset><legend>Repeats</legend><SegmentedControl aria-label="Repeats" size="sm" options={repeatOptions} value={repeat}
       onValueChange={(value) => { if (value === "Once" || value === "Weekly" || value === "Monthly") setRepeat(value); }} /></fieldset>}
     <div className="flex flex-wrap gap-3">
-      <Button type="button" variant="capsule" size="pill" onClick={close}>Cancel</Button>
-      {event?.etag && <Button type="button" variant="warn" size="pill" onClick={() => {
+      <Button type="button" variant="tinted" size="pill" onClick={close}>Cancel</Button>
+      {event?.etag && <Button type="button" variant="tinted-warn" size="pill" onClick={() => {
         if (event.etag) review({ kind: "appointment", action: "delete", id: event.externalId, version: event.etag, seriesFor });
       }}>Remove appointment</Button>}
       <Button type="submit" variant="prominent" size="pill" disabled={!valid}>Review appointment</Button>
@@ -228,7 +228,7 @@ function FolderList({ mail, choose, open, busy, children }: {
       }} />
       {search === mail.search && (formattedRows.length === 0
         ? <EmptyState title={search ? "No matching emails." : mail.folder === "inbox" ? "Your inbox is empty." : "No messages in this folder."} />
-        : formattedRows.map(({ row, time }) => <MailMessageRow key={row.externalId} from={{ name: row.from || "Unknown sender" }} subject={row.subject || "No subject"}
+        : formattedRows.map(({ row, time }) => <MailMessageRow key={row.externalId} from={{ name: senderName(row.from) }} subject={row.subject || "No subject"}
           time={time} unread={row.isUnread} onOpen={busy ? undefined : () => open(row.externalId)} />))}
     </div>
   </section>;
@@ -289,7 +289,7 @@ function Agenda({ calendar, today, move, open, busy, children }: {
   return <section data-sensitive="true" className="flex flex-col gap-4" aria-busy={busy || undefined}>
     <div className="flex flex-wrap items-center gap-3">
       <CalendarNav {...grid.nav} mode={week ? "week" : "month"} />
-      <Button variant="capsule" size="pill" onClick={() => move("Today", today)}>Today</Button>
+      <Button variant="tinted" size="pill" onClick={() => move("Today", today)}>Today</Button>
     </div>
     {week ? <CalendarWeekStrip days={grid.week} onSelect={grid.onSelectDay} /> : <CalendarMonth {...grid.month} onSelect={grid.onSelectDay} />}
     {children}
@@ -335,7 +335,7 @@ function WaitingView({ view, reason, pending, failed, run }: {
   if (reason === "native") {
     return <EmptyState title={view === "Email" ? "Google mail isn’t available right now" : "Google Calendar isn’t available right now"}>
       <Button variant="prominent" size="pill" loading={pending} onClick={() => run({ kind: "refresh" })}>Check again</Button>
-      {view === "Calendar" && <Button variant="capsule" size="pill" disabled={pending}
+      {view === "Calendar" && <Button variant="tinted" size="pill" disabled={pending}
         onClick={() => run({ kind: "enableReminders" })}>Allow tablet reminders</Button>}
       {failed && <RetryNotice role="alert">Grace couldn’t finish that request.</RetryNotice>}
     </EmptyState>;
@@ -351,7 +351,7 @@ function WaitingView({ view, reason, pending, failed, run }: {
   const title = reason === "mismatch" ? "Sign in with the Grace account on your tablet" :
     reason === "signedOut" ? "Sign in to Grace" : view === "Email" ? "Connect Google mail" : "Connect Google Calendar";
   return <EmptyState title={title}><Button variant="prominent" size="pill" disabled={pending}
-    onClick={() => run({ kind: "account" })}>Go to Account</Button></EmptyState>;
+    onClick={() => run({ kind: "account" })}>{reason === "connect" ? "Go to Email & calendar" : "Go to Account"}</Button></EmptyState>;
 }
 
 export function ManagedRead({ view, today }: { view: ReadView; today: number }) {
@@ -424,9 +424,9 @@ export function ManagedRead({ view, today }: { view: ReadView; today: number }) 
   const undoVersion = undo?.version;
   const showNotice = notice && <div className="flex flex-wrap items-center gap-3">
     <PageText role="status">{notice.text}</PageText>
-    {undo && undoVersion && <Button variant="capsule" size="pill" disabled={pending}
+    {undo && undoVersion && <Button variant="tinted" size="pill" disabled={pending}
       onClick={() => write({ kind: "undo", id: undo.itemId, version: undoVersion, prior: undo.operationId })}>Undo</Button>}
-    <Button variant="capsule" size="pill" disabled={pending} onClick={() => setWriteNotice(undefined)}>Dismiss</Button>
+    <Button variant="tinted" size="pill" disabled={pending} onClick={() => setWriteNotice(undefined)}>Dismiss</Button>
   </div>;
 
   if (snapshot.kind === "waiting" && snapshot.view === view && snapshot.reason !== "checking") {
@@ -442,9 +442,9 @@ export function ManagedRead({ view, today }: { view: ReadView; today: number }) 
     return <PageText role="status">{view === "Email" ? "Opening your inbox…" : "Opening your calendar…"}</PageText>;
   }
 
-  const back = <Button variant="capsule" size="pill" onClick={() => run({ kind: "back" })}>{snapshot.kind === "mail" ? `Back to ${folderNames[snapshot.folder]}` : "Back to calendar"}</Button>;
+  const back = <Button variant="tinted" size="pill" onClick={() => run({ kind: "back" })}>{snapshot.kind === "mail" ? `Back to ${folderNames[snapshot.folder]}` : "Back to calendar"}</Button>;
   const more = snapshot.next === null ? null :
-    <Button variant="capsule" size="pill" loading={pending} onClick={() => run({ kind: "more" })}>Load more</Button>;
+    <Button variant="tinted" size="pill" loading={pending} onClick={() => run({ kind: "more" })}>Load more</Button>;
   const retry = failed?.retry;
   const problem = failed && (failed.key === projection || failed.key === mailProjection) && <RetryNotice role="alert" retrying={pending} onRetry={retry && (() => run(retry))}>{failed.text}</RetryNotice>;
 
@@ -467,7 +467,7 @@ export function ManagedRead({ view, today }: { view: ReadView; today: number }) 
         {back}
         {showNotice}
         {problem}
-        {canTrash && trashVersion && <Button variant="warn" size="pill" loading={pending}
+        {canTrash && trashVersion && <Button variant="tinted-warn" size="pill" loading={pending}
           onClick={() => write({ kind: "trash", id: selected.message.externalId, version: trashVersion })}>{trash ? "Confirm move to Trash" : "Move to Trash"}</Button>}
         <PageHeading>{selected.message.subject || "No subject"}</PageHeading>
         <PageText>{selected.message.from || "Unknown sender"}</PageText>
@@ -480,7 +480,7 @@ export function ManagedRead({ view, today }: { view: ReadView; today: number }) 
         }) : "This email has no plain-text preview."}</PageText>
         {canFollow && reviewLink && <BrowserDialog title="Open this link?" tone="caution" onEscape={() => follow(reviewLink, "cancel")} actions={<>
           <Button variant="prominent" size="pill" onClick={() => follow(reviewLink, "cancel")}>Stay in email</Button>
-          <Button variant="capsule" size="pill" loading={pending} onClick={() => follow(reviewLink, "confirm")}>Open in Browser</Button>
+          <Button variant="tinted" size="pill" loading={pending} onClick={() => follow(reviewLink, "confirm")}>Open in Browser</Button>
         </>}><BrowserDialogText className="break-all">{reviewLink}</BrowserDialogText></BrowserDialog>}
         {leaseVersion !== undefined && selected.attachments.length > 0 && <PageText>Open attachments on Grace’s website.</PageText>}
         {leaseVersion === undefined && selected.attachments.length > 0 && <section aria-label="Attachments" aria-busy={pending || undefined} className="flex w-full flex-col gap-3">
@@ -493,7 +493,7 @@ export function ManagedRead({ view, today }: { view: ReadView; today: number }) 
           ))}
           {photos.length > 1 && selected.historyId && !isAndroid() && (snapshot.photosSaved
             ? <PageText role="status">{snapshot.photosSaved} photos saved to Files</PageText>
-            : <Button variant="capsule" size="pill" disabled={pending || photos.some((part) => !part.supported || part.size > 5 * 1024 * 1024)}
+            : <Button variant="tinted" size="pill" disabled={pending || photos.some((part) => !part.supported || part.size > 5 * 1024 * 1024)}
                 onClick={() => run({ kind: "savePhotos" })}>Save all photos to Files</Button>)}
           {snapshot.attachment && <section aria-label="Original attachment" className="flex flex-col items-start gap-3">
             <PageHeading>{snapshot.attachment.name}</PageHeading>
@@ -505,7 +505,7 @@ export function ManagedRead({ view, today }: { view: ReadView; today: number }) 
             </>}
             <div className="flex flex-wrap gap-3">
               {snapshot.attachment.mimeType === "application/pdf" &&
-                <Button asChild variant="capsule" size="pill">
+                <Button asChild variant="tinted" size="pill">
                   <a href={snapshot.attachment.url} target="_blank" rel="noopener noreferrer">Open PDF</a>
                 </Button>}
               <Button asChild variant="prominent" size="pill">
@@ -513,12 +513,12 @@ export function ManagedRead({ view, today }: { view: ReadView; today: number }) 
               </Button>
               {snapshot.attachment.file && !isAndroid() && (snapshot.attachment.file.saved
                 ? <PageText role="status">Saved to Files</PageText>
-                : <Button variant="capsule" size="pill" disabled={pending} onClick={() => run({ kind: "saveAttachment" })}>Save to Files</Button>)}
+                : <Button variant="tinted" size="pill" disabled={pending} onClick={() => run({ kind: "saveAttachment" })}>Save to Files</Button>)}
               {snapshot.attachment.deviceTransfer && isAndroid() &&
-                <Button variant="capsule" size="pill" asChild>
+                <Button variant="tinted" size="pill" asChild>
                   <a href={`${webOrigin}/android/files/import#${snapshot.attachment.deviceTransfer}`} referrerPolicy="no-referrer">Save to Grace Files</a>
                 </Button>}
-              <Button variant="capsule" size="pill" onClick={() => run({ kind: "closeAttachment" })}>Close attachment</Button>
+              <Button variant="tinted" size="pill" onClick={() => run({ kind: "closeAttachment" })}>Close attachment</Button>
             </div>
           </section>}
         </section>}
@@ -565,9 +565,9 @@ export function ManagedRead({ view, today }: { view: ReadView; today: number }) 
     <section data-sensitive="true" className="flex flex-col items-start gap-4">
       {back}
       {showNotice}
-      {canSchedule && event.etag && event.editable && <Button variant="capsule" size="pill"
+      {canSchedule && event.etag && event.editable && <Button variant="tinted" size="pill"
         onClick={() => setEditor({ key: projection, event })}>{event.seriesId ? "Change this occurrence" : "Change appointment"}</Button>}
-      {canSchedule && event.seriesId && event.editable && <Button variant="capsule" size="pill" loading={pending}
+      {canSchedule && event.seriesId && event.editable && <Button variant="tinted" size="pill" loading={pending}
         onClick={() => editSeries(event.externalId)}>Change entire series</Button>}
       <PageHeading>{event.title || "Untitled appointment"}</PageHeading>
       <PageText>{day(event.startAt)} · {start(event)}</PageText>
@@ -575,7 +575,7 @@ export function ManagedRead({ view, today }: { view: ReadView; today: number }) 
       {signedIn && event.editable && !event.isAllDay && event.etag && <fieldset>
         <legend>Reminder on Grace</legend>
         {([["One hour before", 60], ["One day before", 1440], ["Remove reminder", 0]] as const).map(([label, minutes]) =>
-          <Button key={minutes} variant="capsule" size="pill" disabled={pending} onClick={() => {
+          <Button key={minutes} variant="tinted" size="pill" disabled={pending} onClick={() => {
             if (event.etag) run({ kind: "reminder", id: event.externalId, version: event.etag, minutes });
           }}>{label}</Button>)}
       </fieldset>}

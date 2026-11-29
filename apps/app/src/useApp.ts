@@ -32,10 +32,11 @@ import { filesAccount } from "./files.vibe";
 import { ManagedReads, type HomeCards, type ManagedSnapshot } from "./managedReads.vibe";
 import type { AccountActions } from "./graceAccount.vibe";
 import { ReplyControls, type ReplyOffer } from "./replyControls.vibe";
-import { SpeechActions, type WakeStatus } from "./graceSpeech.vibe";
+import { SpeechActions, type Heard, type Spoken, type WakeStatus } from "./graceSpeech.vibe";
 import { Machine as PasswordView } from "../gen/app.effect.vibe";
 import type { PasswordGuide, PasswordView as PasswordViewState } from "../gen/app.ts";
 import { Passwords } from "./passwords.vibe";
+import type { SavedPasswords } from "../gen/app__shell.ts";
 import { type MailServers, type OtherDetails, SignIns } from "./accounts.vibe";
 import type { Agent } from "./agent.vibe";
 import { Keyboard } from "./app.vibe";
@@ -49,8 +50,8 @@ import { CarePlatform, type CarePlatformSnapshot } from "./carePlatform.vibe";
 import { PageHost } from "./page.vibe";
 import type { NoticeServices } from "./notices.vibe";
 import type { EntryDetails } from "../gen/app__calendar.ts";
-import { type CalendarSource, type CalRow, homeCalendarHint, homeCalendarStatus, type HomeCalendarStatus, shownReminders, tabletKey, upcoming } from "../gen/app__calendars.ts";
-import { type HomeMailStatus, type MailSource, type Row as MailRow, homeRows, homeStatus, showsMail } from "../gen/app__mailboxes.ts";
+import { type CalendarSource, type CalRow, homeCalendarHint, homeCalendarStatus, type HomeCalendarStatus, managedHomeCalendarStatus, shownReminders, tabletKey, upcoming } from "../gen/app__calendars.ts";
+import { type HomeMailStatus, type MailSource, type Row as MailRow, homeRows, homeStatus, managedHomeStatus, showsMail } from "../gen/app__mailboxes.ts";
 
 export type Runtime = ManagedRuntime.ManagedRuntime<Workspaces | PageLayers | WebsiteRequests | PageHost | Keyboard | Setup | AccountActions | ManagedReads | FileLibrary | SpeechActions | PasswordView | Passwords | ReplyControls | Agent | Conversation | BrowserGuide | GuidedRecovery | CalendarNews | Accounts | Proposal | Instances | SignIns | NoticeServices | Library | MailChoices | CarePlatform, never>;
 type RuntimeEnv = Runtime extends ManagedRuntime.ManagedRuntime<infer Env, never> ? Env : never;
@@ -253,13 +254,17 @@ const fileLibraryChanges = Stream.unwrap(Effect.map(FileLibrary, (files) => file
 const fileLibraryHomeChanges = Stream.unwrap(Effect.map(FileLibrary, (files) => files.home));
 const managedReadsChanges = Stream.unwrap(Effect.map(ManagedReads, (reads) => reads.state));
 const managedHomeChanges = Stream.unwrap(Effect.map(ManagedReads, (reads) => reads.home));
+const savedPasswordsChanges = Stream.unwrap(Effect.map(Passwords, (passwords) => passwords.saved));
 const replyOfferChanges = Stream.unwrap(Effect.map(ReplyControls, (controls) => controls.state));
 const wakeStatusChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => SubscriptionRef.changes(speech.wakeStatus)));
 const carePlatformChanges = Stream.unwrap(Effect.map(CarePlatform, (care) => care.changes));
+const heardChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => SubscriptionRef.changes(speech.heard)));
+const spokenChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => SubscriptionRef.changes(speech.spoken)));
 
 const workspaceStores = new WeakMap<Runtime, ValueStore<Workspace | undefined>>();
 const setupStores = new WeakMap<Runtime, ValueStore<SetupState | undefined>>();
 const passwordViewStores = new WeakMap<Runtime, ValueStore<PasswordViewState | undefined>>();
+const savedPasswordsStores = new WeakMap<Runtime, ValueStore<SavedPasswords>>();
 const pageLayerStores = new WeakMap<Runtime, ValueStore<PageLayer | undefined>>();
 const accountsStores = new WeakMap<Runtime, ValueStore<AccountsState | undefined>>();
 const keyboardStores = new WeakMap<Runtime, ValueStore<number>>();
@@ -271,6 +276,8 @@ const managedHomeStores = new WeakMap<Runtime, ValueStore<HomeCards | undefined>
 const replyOfferStores = new WeakMap<Runtime, ValueStore<ReplyOffer | undefined>>();
 const wakeStatusStores = new WeakMap<Runtime, ValueStore<WakeStatus>>();
 const carePlatformStores = new WeakMap<Runtime, ValueStore<CarePlatformSnapshot>>();
+const heardStores = new WeakMap<Runtime, ValueStore<Heard>>();
+const spokenStores = new WeakMap<Runtime, ValueStore<Spoken>>();
 const minuteStores = new WeakMap<Runtime, SubscriptionStore<Date>>();
 const pageHostCache = new WeakMap<Runtime, PageHost["Service"]>();
 const instancesCache = new WeakMap<Runtime, Instances["Service"]>();
@@ -290,6 +297,14 @@ function filesStoreFor(runtime: Runtime) {
 
 function wakeStatusStoreFor(runtime: Runtime) {
   return createReadStreamStore(wakeStatusStores, runtime, () => runtime.runSync(Effect.flatMap(SpeechActions, (speech) => SubscriptionRef.get(speech.wakeStatus))), wakeStatusChanges);
+}
+
+function heardStoreFor(runtime: Runtime) {
+  return createReadStreamStore(heardStores, runtime, () => runtime.runSync(Effect.flatMap(SpeechActions, (speech) => SubscriptionRef.get(speech.heard))), heardChanges);
+}
+
+function spokenStoreFor(runtime: Runtime) {
+  return createReadStreamStore(spokenStores, runtime, () => runtime.runSync(Effect.flatMap(SpeechActions, (speech) => SubscriptionRef.get(speech.spoken))), spokenChanges);
 }
 
 function fileLibraryStoreFor(runtime: Runtime) {
@@ -536,6 +551,8 @@ export function usePasswordGuide() {
 const pointings: Record<GuidanceKind, GuidePointing["kind"]> = { Look: "point", Tap: "instruction", Done: "confirm" };
 const compact = { type: "interact", input: { tag: "Resize", expanded: false } } as const;
 const askedForHelp = { type: "interact", input: { tag: "HostTurn", turnOrigin: "AskedForHelp" } } as const;
+export const canAskGrace = (workspace: Workspace) =>
+  enabled(workspace, { type: "openGrace" }, "Person") || enabled(workspace, compact, "Person") || enabled(workspace, askedForHelp, "Person");
 
 export function guideOn<Target extends string>(workspace: Workspace | undefined, idOf: (target: string) => Target | undefined, onClose?: () => void): Guide<Target> | undefined {
   if (workspace === undefined || !guidanceVisible(workspace) || !guidanceMayShow(workspace.assistant)) return undefined;
@@ -581,8 +598,6 @@ export function workspaceActionsFor(runtime: Runtime): WorkspaceActions {
     return sendRaw(event, by);
   };
   const help = async (need: Help) => {
-    for (const event of [{ type: "openGrace" }, compact] as const)
-      if (enabled(current(), event, "Person")) await send(event);
     await runtime.runPromise(Effect.flatMap(Effect.service(Conversation), (c) => c.help(need)));
   };
   const actions: WorkspaceActions = {
@@ -626,7 +641,7 @@ export function useWorkspace() {
       send: actions.send,
       guide: <Target extends string>(idOf: (target: string) => Target | undefined) =>
         guideOn(workspace, idOf, workspace && offer({ type: "interact", input: { tag: "DismissGuidance", revision: workspace.assistant.guidance.revision } })),
-      askGrace: (need: Help) => can({ type: "openGrace" }) || can(compact) || can(askedForHelp) ? () => void actions.help(need) : undefined,
+      askGrace: (need: Help) => workspace !== undefined && canAskGrace(workspace) ? () => void actions.help(need) : undefined,
       current: actions.current,
       say: actions.say,
       startReadReview: actions.startReadReview,
@@ -778,8 +793,23 @@ export function useWakeStatus(): WakeStatus {
   return useSyncExternalStore(store.subscribe, store.get, store.get);
 }
 
+export function useHeard(): Heard {
+  const store = heardStoreFor(useRuntime());
+  return useSyncExternalStore(store.subscribe, store.get, store.get);
+}
+
+export function useSpoken(): Spoken {
+  const store = spokenStoreFor(useRuntime());
+  return useSyncExternalStore(store.subscribe, store.get, store.get);
+}
+
 export function useFileLibrarySnapshot(): FileSnapshot {
   const store = fileLibraryStoreFor(useRuntime());
+  return useSyncExternalStore(store.subscribe, store.get, store.get);
+}
+
+export function useSavedPasswords(): SavedPasswords {
+  const store = createValueStreamStore<SavedPasswords>(savedPasswordsStores, useRuntime(), "SavedUnknown", savedPasswordsChanges);
   return useSyncExternalStore(store.subscribe, store.get, store.get);
 }
 
@@ -1071,7 +1101,7 @@ export function homeCalendar(
   return {
     events: homeEvents(registry, views, now, actions),
     status: status === "CalendarLastUpdated" ? lastUpdated(oldest("calendar", accounts, updated), now) : calendarStatusText[status],
-    hint: homeCalendarHint(status) ? "Ask Grace to add an appointment." : undefined,
+    hint: homeCalendarHint(status) ? "Ask Grace to add to your calendar." : undefined,
   };
 }
 
@@ -1104,6 +1134,14 @@ export function nextAppointment(registry: AccountsState, views: readonly Calenda
 const mailTones = [1, 2, 3, 4, 5, 6] as const;
 const toneOf = (key: string) => mailTones[[...key.trim().toLowerCase()].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) % 9973, 0) % mailTones.length];
 const mailContact = (name: string, address: string): MailContact => ({ name, tone: toneOf(address || name) });
+export const mailAddressParts = (text: string) => {
+  const [, display = "", address = text] = /^\s*"?([^"<]*?)"?\s*<([^>]+)>\s*$/.exec(text) ?? [];
+  return { display, address: address.trim() };
+};
+export const senderName = (from: string) => {
+  const { display, address } = mailAddressParts(from);
+  return display || address || "Unknown sender";
+};
 const mailSourcesOf = (boxes: readonly MailInstance[]): MailSource[] => boxes.map((b) => ({ account: b.id, mailbox: b.state }));
 
 export function homeMail(
@@ -1132,6 +1170,34 @@ export function homeMail(
       return _exhaustive;
     }
   }
+}
+
+// spec/app/mailboxes.md, "A signed-in tablet’s Home Email card says No email added yet until Google mail may be read, then how many are new"
+export function managedHomeMail(cards: HomeCards | undefined, readable: boolean | undefined): Pick<HomeEmailCardProps, "messages" | "status" | "notConnected"> {
+  const messages: HomeMail[] = (cards?.mail ?? []).slice(0, 2).map((m) => ({ id: m.externalId, ...mailContact(senderName(m.from), mailAddressParts(m.from).address), subject: m.subject || "No subject", unread: m.isUnread }));
+  if (readable === undefined || (readable && cards?.mail === undefined)) return { messages };
+  const status = managedHomeStatus(readable, cards?.unread ?? 0);
+  switch (status.tag) {
+    case "NoEmailAdded": return { messages, notConnected: true };
+    case "NewCount": return { messages, status: `${status.count} new` };
+    case "AllCaughtUp": return { messages, status: "All caught up" };
+    case "LastUpdated": return { messages };
+    default: {
+      const _exhaustive: never = status;
+      return _exhaustive;
+    }
+  }
+}
+
+// spec/app/calendars.md, "A signed-in tablet’s Home calendar card says what is planned from its Google calendar"
+export function managedHomeCalendar(starts: readonly number[] | undefined, readable: boolean | undefined, now: number): { status?: string; hint?: string } {
+  if (readable === undefined || (readable && starts === undefined)) return {};
+  const today = dayOf(now);
+  const status = managedHomeCalendarStatus(readable ? [...(starts ?? [])] : [], midnight(today), midnight(today + 1));
+  return {
+    status: status === "CalendarLastUpdated" ? undefined : calendarStatusText[status],
+    hint: homeCalendarHint(status) ? "Ask Grace to add to your calendar." : undefined,
+  };
 }
 
 const escapedSvg = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");

@@ -78,7 +78,7 @@ export function ProviderGrid({ providers = allProviders, onChoose, bare = false,
             <p className="m-0 text-body leading-[30px] font-bold text-chrome">{words.helpTitle}</p>
             <p className="m-0 text-body leading-[26px] font-medium text-muted-foreground">{words.helpText}</p>
           </div>
-          {onAskGrace && <Button variant="capsule" size="pill" onClick={onAskGrace}>{words.askGrace}</Button>}
+          {onAskGrace && <Button variant="tinted" size="pill" onClick={onAskGrace}>{words.askGrace}</Button>}
         </Panel>
       )}
     </div>

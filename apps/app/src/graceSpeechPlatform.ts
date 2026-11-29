@@ -148,6 +148,8 @@ export function gracePlayback() {
   level.connect(audio.destination);
   const sources = new Set<AudioBufferSourceNode>();
   let tail = 0;
+  let begin: number | undefined;
+  let total = 0;
   let finished: (() => void) | undefined;
 
   const cancel = () => {
@@ -159,6 +161,8 @@ export function gracePlayback() {
     }
     sources.clear();
     tail = 0;
+    begin = undefined;
+    total = 0;
   };
 
   return {
@@ -176,6 +180,8 @@ export function gracePlayback() {
       level.gain.value = volume;
       const start = Math.max(audio.currentTime, tail);
       tail = start + buffer.duration / speed;
+      begin ??= start;
+      total += buffer.duration / speed;
       sources.add(source);
       source.onended = () => {
         sources.delete(source);
@@ -187,6 +193,9 @@ export function gracePlayback() {
         }
       };
       source.start(start);
+    },
+    progress() {
+      return { played: begin === undefined ? 0 : Math.min(total, Math.max(0, audio.currentTime - begin)), total };
     },
     whenDrained(complete: () => void) {
       if (sources.size === 0) complete();

@@ -75,12 +75,12 @@ export function WebsiteMessageDialog({ kind, site, message, defaultText = "", on
         leaving ? (
           <>
             <Button variant="prominent" size="pill" onClick={() => answer(false)}>{labels.stay}</Button>
-            <Button variant="capsule" size="pill" onClick={() => answer(true)}>{labels.leave}</Button>
+            <Button variant="tinted" size="pill" onClick={() => answer(true)}>{labels.leave}</Button>
           </>
         ) : (
           <>
             <Button variant="prominent" size="pill" onClick={() => answer(true)}>{labels.ok}</Button>
-            {kind !== "alert" && <Button variant="capsule" size="pill" onClick={() => answer(false)}>{labels.cancel}</Button>}
+            {kind !== "alert" && <Button variant="tinted" size="pill" onClick={() => answer(false)}>{labels.cancel}</Button>}
           </>
         )
       }

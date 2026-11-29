@@ -8,7 +8,7 @@ const trash = <svg aria-hidden width={22} height={22} viewBox="0 0 24 24" fill="
 const children = (
   <>
     <DialogTrigger asChild>
-      <Button variant="warn" size="pill">
+      <Button variant="tinted-warn" size="pill">
         {trash}
         Delete
       </Button>
@@ -17,12 +17,12 @@ const children = (
       <DialogTitle>Delete Doctor’s appointment?</DialogTitle>
       <p className="text-body-lg leading-[30px] text-muted-foreground">Saturday, November 14 at 10 am.</p>
       <div className="mt-4 flex flex-col gap-3">
-        <Button variant="warn" size="pill" className="w-full">
+        <Button variant="tinted-warn" size="pill" className="w-full">
           {trash}
           Delete it
         </Button>
         <DialogClose asChild>
-          <Button variant="capsule" size="pill" className="w-full">Keep it</Button>
+          <Button variant="tinted" size="pill" className="w-full">Keep it</Button>
         </DialogClose>
       </div>
     </DialogContent>

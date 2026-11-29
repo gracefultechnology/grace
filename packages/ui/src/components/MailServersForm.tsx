@@ -99,12 +99,12 @@ export function MailServersForm({
           {connecting ? "Connecting…" : "Connect"}
         </Button>
         {onLookUp && (
-          <Button variant="capsule" size="pill" loading={lookup === "looking"} disabled={connecting} onClick={onLookUp}>
+          <Button variant="tinted" size="pill" loading={lookup === "looking"} disabled={connecting} onClick={onLookUp}>
             {lookup === "looking" ? "Looking them up…" : "Look them up"}
           </Button>
         )}
-        {onCancel && <Button variant="capsule" size="pill" onClick={onCancel}>Cancel</Button>}
-        {onAskGrace && <Button variant="capsule" size="pill" onClick={onAskGrace}>Ask Grace</Button>}
+        {onCancel && <Button variant="tinted" size="pill" onClick={onCancel}>Cancel</Button>}
+        {onAskGrace && <Button variant="tinted" size="pill" onClick={onAskGrace}>Ask Grace</Button>}
       </div>
     </form>
   );

@@ -32,11 +32,17 @@ and `origin` says who started the current turn: the person, with her words or
 with an Ask Grace button, or the host for a page event, a report of what was
 done elsewhere or Grace's opening line.
 
-The Mic switch starts off. An exchange ends when Grace's spoken reply is not a
-question, when no word is heard for eight seconds, or when the person taps
-Stop listening, Type or Pause. This is the owner's choice for the MVP and differs from the prototype, whose switch
-stays on: with recognition in the cloud, an open microphone would send the
-room's sound to the service for as long as Grace's window is open.
+Grace is voice-first: the Mic switch is on by default, as in the prototype
+(owner decision, November 23). Once the person has agreed to the voice notice
+and the microphone is allowed, opening Grace starts listening
+([workspace](./workspace.md)) and she then says her opening line inside that
+same voice exchange, so one speech connection serves her greeting and the
+answer; in a voice exchange she keeps listening after each reply. Listening stops when no word is
+heard for eight seconds, after a second unusable utterance, on a speech
+failure, or when the person turns the switch off, taps Type or Pause; Talk
+turns it on again. Recognition is in the cloud, so the eight-second limit
+bounds how long the room's sound reaches the service when nobody speaks.
+`voice` stays false until listening starts.
 
 ```quint
 type ConversationActor = ConversationUser | ConversationRuntime
@@ -68,8 +74,10 @@ pure def appended(author: MessageAuthor, text: str, c: Conversation): Conversati
 
 ### Talk or an enabled human wake phrase explicitly starts a voice exchange
 
-Opening Grace, receiving a typed response, tapping an answer and moving a
-window never activate the microphone. The workspace also invokes this entry
+Receiving a typed response, tapping an answer and moving a window never
+activate the microphone; opening Grace does only through the workspace's
+opening rule, which the host invokes once per opening with the same checks as
+Talk. The workspace also invokes this entry
 after an authenticated enabled “Hey Grace” detection, including from sleep;
 that separate wake lifecycle never grants website or payment authority. The
 [wake host](./wake.md) processes the wake phrase locally. Both entry points reset the
@@ -165,14 +173,14 @@ of unanswered questions. The language service must make `isQuestion` truthful
 and ask only that decision. Every reply is written in the transcript. It is
 also spoken when the person's voice output is on (`audible`), whether they
 spoke or typed (prototype 1325); with voice output off it is only written.
-Speaking never turns the microphone on. When Grace asks a question aloud in a
-voice exchange, she keeps listening for the answer once her speech ends, under
-the same generation, so the person can simply answer; the microphone was
-already on so that she could be interrupted. A muted or interrupted question
-closes the microphone and keeps its written answer choices. Any other reply
-ends the voice exchange when it ends. A written-only reply, a reply to a typed message,
-Repeat and a paused reply never keep listening; there she answers by Talk, an
-answer chip or typing. Grace's single request to say an unusable utterance
+Speaking never turns the microphone on. In a voice exchange Grace keeps
+listening once her spoken reply ends, under the same generation, so the person
+can simply go on talking or answer her question; the microphone was already on
+so that she could be interrupted. A written-only reply in a voice exchange
+keeps listening at once. A reply whose speech was muted or interrupted closes
+the microphone and keeps its written answer choices. A reply to a typed
+message, Repeat and a paused reply never keep listening; there she answers by
+Talk, an answer chip or typing. Grace's single request to say an unusable utterance
 again is such a question.
 
 ```quint
@@ -181,23 +189,23 @@ pure def canRespond(c: Conversation, token: int, text: str, isQuestion: bool, an
   offersAnswers(answers, isQuestion)
 pure def respond(c: Conversation, token: int, text: str, isQuestion: bool, answers: List[str], audible: bool, by: ConversationActor): Conversation =
   { ...appended(GraceMessage, text, c), question: isQuestion, answers: answers,
-    turn: if (audible) Speaking else Ready, voice: audible and c.voice }
+    turn: if (audible) Speaking else if (c.voice) Listening else Ready }
 pure def stepSpeakingNeverOpensTheMicrophone(before: Conversation, via: str, after: Conversation): bool =
   (via == "respond" or via == "repeatReply" or via == "resumeSpeech") implies (after.voice implies before.voice)
 
 pure def canFinishSpeech(c: Conversation, token: int, played: bool, by: ConversationActor): bool =
   by == ConversationRuntime and c.turn == Speaking and token == c.generation
-pure def awaitsAnAnswer(c: Conversation, played: bool): bool = played and c.voice and c.question
+pure def keepsListening(c: Conversation, played: bool): bool = played and c.voice
 pure def finishSpeech(c: Conversation, token: int, played: bool, by: ConversationActor): Conversation =
-  { ...c, turn: if (awaitsAnAnswer(c, played)) Listening else Ready, voice: awaitsAnAnswer(c, played) }
-pure def lawOnlyASpokenQuestionKeepsTheMicrophoneOpen(c: Conversation, token: int, text: str, isQuestion: bool, answers: List[str], audible: bool, played: bool, by: ConversationActor): bool =
+  { ...c, turn: if (keepsListening(c, played)) Listening else Ready, voice: keepsListening(c, played) }
+pure def lawAVoiceExchangeKeepsListening(c: Conversation, token: int, text: str, isQuestion: bool, answers: List[str], audible: bool, played: bool, by: ConversationActor): bool =
   val replied = respond(c, token, text, isQuestion, answers, audible, by)
   val finished = finishSpeech(c, token, played, by)
   (canRespond(c, token, text, isQuestion, answers, by) implies
-    replied.turn != Listening and (replied.voice implies replied.turn == Speaking)) and
+    replied.voice == c.voice and replied.turn == (if (audible) Speaking else if (c.voice) Listening else Ready)) and
   (canFinishSpeech(c, token, played, by) implies
-    finished.voice == (played and c.voice and c.question) and
-    finished.turn == (if (played and c.voice and c.question) Listening else Ready) and
+    finished.voice == (played and c.voice) and
+    finished.turn == (if (played and c.voice) Listening else Ready) and
     finished.generation == c.generation and finished.question == c.question and finished.answers == c.answers)
 ```
 
@@ -504,9 +512,11 @@ pure def stepOnlyTalkOpensTheMicrophone(before: Conversation, via: str, after: C
 ### Listening waits eight seconds for her first word
 
 The host reports Silence once no word has been heard for eight seconds after
-listening began, whether Talk began it or the end of Grace's spoken question
-did. The cloud service decides when a statement has ended; a
-statement that continues is not cut off by this limit.
+the speech service is ready to hear her, whether Talk, opening Grace or the end
+of Grace's spoken reply began listening. A service that is not ready within twenty
+seconds is a ServiceBusy failure, written as its sentence, not a silence. The
+cloud service decides when a statement has ended; a statement that continues is
+not cut off by this limit.
 
 ```quint
 pure val firstWordLimitMs = 8000
@@ -593,26 +603,31 @@ pure def sometimesReplyStreamed(c: Conversation): bool = c.streamed >= 2 and c.t
 ### A turn may start without her words, marked with where it came from
 
 A page event, a report of what was done on another surface and Grace's
-opening line start a turn that is not hers. The opening line is the
-prototype's greeting by her first name, "What can I help with?", and comes
-only when the transcript is empty. Her tap on an Ask Grace button, such as
-Email's or Settings' "Ask Grace to help", starts a turn that is hers, marked
+opening line start a turn that is not hers. The opening line greets her when
+she opens Grace: a hello for the time of day when the transcript is empty, and
+"Welcome back" when there are earlier messages and Grace was closed for at
+least five minutes; a quicker reopening has no greeting. The host chooses it
+and starts it once per opening. Her tap on an Ask Grace button, such as
+Email's or Settings' "Ask Grace to help" or Home Calendar's "Ask Grace to
+add to your calendar.", starts a turn that is hers, marked
 `AskedForHelp`: only she can start it, and the host tells Grace what she
 asked help with. Any of these turns adds no message in her name, retires an
 open question without answering it, and starts only while Grace is idle with
-the microphone off. Whether the current turn was hers is what the request
+the microphone off; the opening line may also start while she listens in a
+voice exchange that has heard nothing yet, and keeps that exchange. Whether the current turn was hers is what the request
 record reads: Ask Grace is a tap of hers, and nothing the host starts is.
 
 ```quint
 pure def canHostTurn(c: Conversation, origin: TurnOrigin, by: ConversationActor): bool =
   (if (origin == AskedForHelp) by == ConversationUser else by == ConversationRuntime) and
-  origin != HerRequest and c.turn == Ready and not(c.voice) and
-  (origin == OpeningLine implies c.messages.length() == 0)
+  origin != HerRequest and
+  ((c.turn == Ready and not(c.voice)) or (origin == OpeningLine and c.turn == Listening and c.voice))
 pure def hostTurn(c: Conversation, origin: TurnOrigin, by: ConversationActor): Conversation =
   { ...c, turn: Thinking, generation: c.generation + 1, streamed: 0, origin: origin,
     question: false, answers: List() }
 pure def stepHostTurnsNeverSpeakForHer(before: Conversation, via: str, after: Conversation): bool =
-  via == "hostTurn" implies after.messages == before.messages and after.origin != HerRequest and not(after.voice)
+  via == "hostTurn" implies after.messages == before.messages and after.origin != HerRequest and
+    (after.voice implies after.origin == OpeningLine and before.voice)
 pure def sometimesOpeningLine(c: Conversation): bool =
   c.origin == OpeningLine and c.messages.length() == 1 and c.turn != Thinking
 pure def sometimesAskedForHelp(c: Conversation): bool = c.origin == AskedForHelp and c.turn == Thinking

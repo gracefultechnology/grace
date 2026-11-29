@@ -1,3 +1,4 @@
+import { expect, within } from "storybook/test";
 import type { ComponentMeta } from "vibestack/stories";
 import type { FilesCardProps } from "./FilesCard.tsx";
 
@@ -28,4 +29,12 @@ export const meta: ComponentMeta<FilesCardProps> = {
   },
   states: { Empty: { ...filesEmpty, className: "h-[560px] w-[520px]" } },
   decorator: (story) => <div className="bg-gradient-frame-soft p-12">{story()}</div>,
+  play: {
+    Empty: async ({ canvasElement }: { canvasElement: HTMLElement }) => {
+      const hint = within(canvasElement).getByText("Photos you save from email will appear here.");
+      const frame = hint.parentElement;
+      await expect(frame?.className).toContain("border-dashed");
+      await expect(frame?.querySelector("svg")).not.toBeNull();
+    },
+  },
 };

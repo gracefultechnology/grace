@@ -1,4 +1,4 @@
-// spec/app/surface.md, "Story: Use the website under Grace's controls"; spec/app/websiteRequests.md, "Story: Decide what a website may use"; spec/app/websiteRequests.md, "Story: Stay signed in to my websites"; spec/app/deviceKeys.md, "Story: Step back inside Grace before leaving"; spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/browser.md, "A load that ends at another address records where the page really is"; spec/app/workspace.md, "A read plan offered in chat waits for the person to start it"; spec/app/browser.md, "The padlock shows only on a page that loaded over a secure connection"
+// spec/app/surface.md, "Story: Use the website under Grace's controls"; spec/app/websiteRequests.md, "Story: Decide what a website may use"; spec/app/websiteRequests.md, "Story: Stay signed in to my websites"; spec/app/deviceKeys.md, "Story: Step back inside Grace before leaving"; spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/browser.md, "A load that ends at another address records where the page really is"; spec/app/workspace.md, "A read plan offered in chat waits for the person to start it"; spec/app/browser.md, "The padlock shows only on a page that loaded over a secure connection"; spec/app/shell.md, "Passwords offers Grace’s help while none are saved, then says only that some are kept on this tablet"; spec/app/shell.md, "Files says No photos yet, and how photos arrive while it holds nothing"
 // The native page plugin is native code and cannot run in a browser: it is faked once, at its boundary.
 // Each routing request waits until the test answers it, as the native router answers after a round trip.
 import { Effect, Fiber, Latch, Layer, ManagedRuntime, Option, Result, Schema } from "effect";
@@ -9,7 +9,7 @@ import { expect, inject, it, onTestFinished, vi } from "vitest";
 import { cdp, commands, type Locator, page, userEvent } from "vitest/browser";
 import { allowedUse, chooseProvider, initial as initialAccounts, sheetResult } from "../gen/app__accounts.ts";
 import { activeTab, tabUrl } from "../gen/app__browser.ts";
-import { voiceDisclosure } from "../gen/app__conversation.ts";
+import { speechFailureText, voiceDisclosure } from "../gen/app__conversation.ts";
 import { defaults, effectiveBrightness } from "../gen/app__preferences.ts";
 import { machineOver, Machine as Workspaces, type GuidedCheckpoint } from "../gen/app__workspace.effect.vibe";
 import type { EmbeddedAgent } from "../src/agentPlugin.ts";
@@ -19,7 +19,7 @@ import character from "../agent/character.json" with { type: "json" };
 import { App } from "../src/App.tsx";
 import { PasswordBackupConsent } from "../src/PasswordBackupConsent.tsx";
 import { application } from "../src/app.vibe";
-import { Conversation } from "../src/conversation.vibe";
+import { Conversation, openingLine } from "../src/conversation.vibe";
 import { guidedRecovery, GuidedRecovery } from "../src/guidedRecovery.vibe";
 import { FileCatalog, FileLease, FileStorage } from "../src/files.vibe";
 import { AccountActions, apiOrigin } from "../src/graceAccount.vibe";
@@ -32,6 +32,7 @@ import { pageCommand } from "@elizaos/os/browser/runtime/page-command.mjs";
 import readVisiblePage from "@elizaos/os/android/browser-surface/resources/read-page.js?raw";
 import { actOnScreen, browserAccountResponse, browserBillingSnapshot, fixtureListener, mount, signInToGrace, tapHomeCalendar, tabletView, wakeBoundary } from "./screen.tsx";
 import "../src/main.css";
+const hello = () => openingLine("New", new Date().getHours());
 
 type Rect = { x: number; y: number; width: number; height: number };
 type Call = { method: string; options: Record<string, unknown>; graceShown: boolean };
@@ -683,6 +684,7 @@ it('Manage my saved passwords privately (spec/app/index.md, "Story: Manage my sa
       : { ...foregroundVault, available: false, locked: true, reason: "unsupported" }),
     lock: () => { lockRequests += 1; return Promise.resolve(); },
     unlock,
+    anySaved: () => Promise.resolve(true),
     list: () => Promise.resolve([
       { id: "first-login", revision: edited ? 5 : 4, updatedAt: 1, label: "Utility account", username: edited ? "New account" : "Pat", bindings: [] },
       ...(phoneRevision === undefined ? [] : [{ id: "phone", revision: phoneRevision, updatedAt: 2, label: "Phone account", username: phoneRevision === 1 ? "Original" : "Updated on Android", bindings: [] }]),
@@ -772,7 +774,8 @@ it('Manage my saved passwords privately (spec/app/index.md, "Story: Manage my sa
   await expect.poll(() => lockRequests).toBeGreaterThan(locksBeforeClose);
   const nextPage = page.getByRole("button", { name: "More apps" });
   await act(() => userEvent.click(nextPage));
-  const passwordsCard = page.getByRole("button", { name: "Passwords", exact: true });
+  const passwordsCard = page.getByRole("button", { name: /^Passwords\b/ });
+  await expect.element(page.getByText("Kept only on this tablet")).toBeVisible();
   await expect.element(passwordsCard).not.toBeInTheDocument();
   await act(() => userEvent.click(nextPage));
   await act(() => userEvent.click(page.getByRole("button", { name: "Previous page" })));
@@ -1155,7 +1158,7 @@ it(`Open a control from the agent reply (spec/app/workspace.md, "Story: Open an 
       return Promise.resolve();
     });
     const state = () => runtime.runSync(Effect.flatMap(Workspaces, (machine) => machine.get())).assistant.conversation;
-    await expect.poll(() => state().messages.map((message) => message.text)).toEqual(["What can you do?", "Would you like a quick introduction?"]);
+    await expect.poll(() => state().messages.map((message) => message.text)).toEqual([hello(), "What can you do?", "Would you like a quick introduction?"]);
     await act(() => userEvent.click(page.getByRole("button", { name: "Tell me more" })));
     await expect.poll(() => sentTurn(requests[1]?.body).said).toBe("Tell me more");
     await act(() => {
@@ -1329,6 +1332,8 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
   const voiceInput = "What time is it?";
   const voiceOutput = "It is noon.";
   let nextTranscript = voiceInput;
+  let partial = "";
+  let holdTurn = false;
   const replies: string[] = [];
   let holdComplete = false;
   let release = () => {};
@@ -1416,6 +1421,13 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
       if (value instanceof ArrayBuffer) {
         recordedFrames++;
         expect(value.byteLength % 2).toBe(0);
+        if (partial) {
+          this.receive({ t: "stt", event: { type: "start-of-turn", transcript: "" } });
+          this.receive({ t: "stt", event: { type: "transcript-update", transcript: partial } });
+          partial = "";
+          holdTurn = true;
+        }
+        if (holdTurn) return;
         if (nextTranscript) {
           this.receive({ t: "stt", event: { type: "start-of-turn", transcript: "" } });
           this.receive({ t: "stt", event: { type: "end-of-turn", transcript: nextTranscript } });
@@ -1462,9 +1474,20 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
   const root = createRoot(host);
   try {
     const workspace = () => runtime.runSync(Effect.flatMap(Workspaces, (machine) => machine.get()));
+    const greeting = hello();
+    const greeted = async () => {
+      await expect.poll(() => [workspace().assistant.conversation.turn, workspace().assistant.conversation.messages.map((turn) => turn.text)]).toEqual(["Ready", [greeting]]);
+      calls.splice(0);
+      phrases.splice(0);
+    };
     await act(() => Promise.resolve(root.render(<App runtime={runtime} />)));
     await expect.poll(() => workspace().device.reasoningAvailable).toBe(true);
     const press = (control: Locator) => act(() => userEvent.click(control));
+    const stopMic = async (ended: number) => {
+      await press(page.getByRole("switch", { name: "Mic on" }));
+      await expect.poll(() => [workspace().assistant.conversation.turn, captures.map((track) => track.readyState)])
+        .toEqual(["Ready", Array(ended).fill("ended")]);
+    };
     const notice = page.getByRole("dialog", { name: "Talk to Grace" });
     const continueTalk = notice.getByRole("button", { name: "Continue to Talk" });
     const talkControl = page.getByRole("button", { name: "Allow mic" }).or(page.getByRole("switch", { name: "Mic off" }));
@@ -1506,8 +1529,9 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
           turn: workspace().assistant.conversation.turn,
           messages: workspace().assistant.conversation.messages.map((turn) => turn.text),
           tracks: captures.map((track) => track.readyState),
-        }), { timeout: 10_000 }).toEqual({ turn: "Ready", messages: [voiceInput, voiceOutput], tracks: ["ended"] });
+        }), { timeout: 10_000 }).toEqual({ turn: "Listening", messages: [voiceInput, voiceOutput], tracks: ["live"] });
       });
+      await stopMic(1);
       await expect.poll(() => calls).toEqual(speechSession);
       expect(wake.chimes()).toBe(1);
       await press(button("Close Grace"));
@@ -1568,6 +1592,7 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
       await expect.element(page.getByText(voiceDisclosure, { exact: true })).toBeVisible();
       await press(page.getByRole("button", { name: "Close Settings", exact: true }));
       await press(ask);
+      await greeted();
       await press(talkControl);
       await expect.element(notice.getByText(voiceDisclosure)).toBeVisible();
       await press(notice.getByRole("button", { name: "Cancel" }));
@@ -1585,29 +1610,39 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
       await expect.poll(() => sentTurn(requests[0]?.body).said, { timeout: 30000 }).toBe(voiceInput);
       await act(async () => {
         await expect.poll(() => recordedFrames).toBeGreaterThan(0);
-        await expect.poll(() => workspace().assistant.conversation.messages.map((turn) => turn.text)).toEqual([voiceInput, voiceOutput]);
-        await expect.poll(() => workspace().assistant.conversation.turn).toBe("Ready");
-        await expect.poll(() => captures.map((track) => track.readyState)).toEqual(["ended"]);
+        await expect.poll(() => workspace().assistant.conversation.messages.map((turn) => turn.text)).toEqual([greeting, voiceInput, voiceOutput]);
+        await expect.poll(() => [workspace().assistant.conversation.turn, captures.map((track) => track.readyState)]).toEqual(["Listening", ["live"]]);
       });
+      await stopMic(1);
       await expect.poll(() => calls).toEqual(speechSession);
 
       if (journey === "Talk and hear a reply") {
         replies.push(JSON.stringify({ text: "Review the plan.", isQuestion: false, answers: [], actions: [{ kind: "proposeReadPlan", steps: ["ReadBrowser"] }] }));
         nextTranscript = "Check the website I have open.";
+        partial = "Check the website";
         await press(talkControl);
+        await expect.element(page.getByRole("textbox", { name: "Message to Grace" })).toHaveValue("Check the website");
+        holdTurn = false;
         await expect.poll(() => [workspace().review.request.steps, workspace().assistant.conversation.messages.at(-1)?.text])
           .toEqual([[{ tag: "ReadBrowser" }], "Review the selected-item checks before starting."]);
-        await expect.poll(() => [workspace().assistant.conversation.turn, captures.map((track) => track.readyState)]).toEqual(["Ready", ["ended", "ended"]]);
+        await expect.poll(() => [workspace().assistant.conversation.turn, captures.map((track) => track.readyState)]).toEqual(["Listening", ["ended", "live"]]);
+        await stopMic(2);
         await expect.poll(() => calls).toEqual([...speechSession, ...speechSession]);
+        speechLeaseUnavailable = true;
+        await press(talkControl);
+        await expect.element(page.getByText(speechFailureText("ServiceBusy"), { exact: true })).toBeVisible();
+        await expect.poll(() => [workspace().assistant.conversation.voice, workspace().device.microphoneAllowed]).toEqual([false, true]);
+        speechLeaseUnavailable = false;
         audio.mockRejectedValueOnce(new DOMException("Permission denied", "NotAllowedError"));
         await press(talkControl);
-        await expect.poll(() => audio.mock.calls.length).toBe(3);
+        await expect.poll(() => audio.mock.calls.length).toBe(4);
+        await expect.element(page.getByText(speechFailureText("MicrophoneProblem"), { exact: true })).toBeVisible();
         await expect.element(notice).not.toBeInTheDocument();
         accountId = firstAccount;
         await refresh();
         await press(talkControl);
         await expect.element(notice).toBeVisible();
-        expect(audio).toHaveBeenCalledTimes(3);
+        expect(audio).toHaveBeenCalledTimes(4);
         await press(notice.getByRole("button", { name: "Cancel" }));
         return;
       }
@@ -1635,8 +1670,10 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
       expect(audio).toHaveBeenCalledTimes(2);
       await expect.element(page.getByRole("button", { name: chips[0] })).toBeEnabled();
       nextTranscript = said[1];
-      await expect.poll(() => texts()).toEqual([voiceInput, voiceOutput, said[0], question, said[1], done]);
-      await expect.poll(() => [conversation().turn, conversation().voice, tracks()]).toEqual(["Ready", false, ["ended", "ended"]]);
+      await expect.poll(() => texts()).toEqual([greeting, voiceInput, voiceOutput, said[0], question, said[1], done]);
+      await expect.poll(() => [conversation().turn, conversation().voice, tracks()]).toEqual(["Listening", true, ["ended", "live"]]);
+      await stopMic(2);
+      expect(conversation().voice).toBe(false);
       await expect.poll(() => calls).toEqual([...speechSession, ...speechSession]);
 
       replies.push(asked);
@@ -1685,11 +1722,18 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
       await expect.poll(() => calls).toEqual(sessions);
       const transcript = texts();
 
+      // spec/app/workspace.md, "Home, native controls and Close have explicit interruption semantics"
+      await press(page.getByRole("button", { name: "Close Grace" }));
+      await press(ask);
+      await expect.poll(() => [conversation().turn, conversation().voice, tracks().at(-1)]).toEqual(["Listening", true, "live"]);
+      await stopMic(8);
+      expect(texts()).toEqual(transcript);
+
       nextTranscript = "Where can I find my saved passwords?";
       await talk();
       await expect.element(page.getByRole("button", { name: "Close Passwords" })).toBeVisible();
-      await expect.poll(() => tracks()).toEqual(Array(8).fill("ended"));
-      await expect.poll(() => calls).toEqual([...sessions, ...speechSession]);
+      await expect.poll(() => tracks()).toEqual(Array(9).fill("ended"));
+      await expect.poll(() => calls).toEqual([...sessions, ...speechSession, ...speechSession]);
       expect(texts()).toEqual(transcript);
       expect(requests.map(({ body }) => sentTurn(body).said)).toEqual([voiceInput, ...said]);
       expect(created).toHaveLength(1);
@@ -1700,6 +1744,7 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
     if (journey === "Keep private card inputs out of chat") {
       nextTranscript = "";
       await press(ask);
+      await greeted();
       await press(talkControl);
       await press(continueTalk);
       await expect.poll(() => recordedFrames).toBeGreaterThan(0);
@@ -1718,7 +1763,7 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
       await press(continueTalk);
       await expect.poll(() => captures.map((track) => track.readyState)).toEqual(["ended", "ended"]);
       await expect.poll(() => calls).toEqual([...speechSession, ...speechSession]);
-      expect(workspace().assistant.conversation.messages.map((turn) => turn.text)).toEqual([]);
+      expect(workspace().assistant.conversation.messages.map((turn) => turn.text)).toEqual([greeting]);
       expect(requests).toEqual([]);
       const draft = page.getByRole("textbox", { name: "Message to Grace" });
       await act(() => userEvent.fill(draft, "fixture arbitrary credential"));
@@ -2035,6 +2080,9 @@ it('Return to owned Google mail and calendar (spec/app/setup.md, "Story: Read th
   try {
     await view.render();
     await tap("Go to Account");
+    await act(() => page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Email & calendar" }).click());
+    await expect.element(page.getByText("First, set up Grace. Then your email and calendar can come here.", { exact: true })).toBeVisible();
+    await act(() => page.getByRole("button", { name: "Set up Grace", exact: true }).nth(1).click());
     await tap("Use email");
     await act(() => userEvent.type(page.getByRole("textbox", { name: "Email address" }), person.email));
     await tap("Send code");
@@ -2306,7 +2354,7 @@ it('Return to owned Google mail and calendar (spec/app/setup.md, "Story: Read th
     await tap("Settings");
     await act(() => page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Email & calendar" }).click());
     await expect.element(page.getByText(person.email, { exact: true })).toBeVisible();
-    await expect.element(page.getByRole("button", { name: "Manage connections in Grace account" })).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Manage connections in Grace account" })).not.toBeInTheDocument();
     await expect.element(page.getByText("previous@example.test", { exact: true })).not.toBeInTheDocument();
     await tap("Close Settings");
     await tap("Page 2");
@@ -2473,6 +2521,11 @@ it('Find a saved file and replace the request before Files loads (spec/app/files
     },
   }));
   await mount(runtime);
+  await expect.poll(() => reads.length).toBe(1);
+  await act(async () => {
+    reads[0].resolve({ entries: [previous] });
+    await reads[0].promise;
+  });
   const workspace = await runtime.runPromise(Workspaces);
   await expect.poll(() => runtime.runSync(workspace.get()).device.reasoningAvailable).toBe(true);
   const tap = (name: string) => act(() => userEvent.click(page.getByRole("button", { name, exact: true })));
@@ -2491,25 +2544,25 @@ it('Find a saved file and replace the request before Files loads (spec/app/files
   await tap("Find in Files");
   await expect.element(page.getByRole("button", { name: "Find in Files", exact: true })).not.toBeInTheDocument();
   expect(runtime.runSync(workspace.get()).device.surface).toBe("Home");
-  expect(reads).toHaveLength(0);
+  expect(reads).toHaveLength(1);
   ownerScope = "a".repeat(64);
   await offer(1);
-  expect(reads).toHaveLength(0);
+  expect(reads).toHaveLength(1);
   await tap("Find in Files");
-  await expect.poll(() => reads.length).toBe(2);
+  await expect.poll(() => reads.length).toBe(3);
   await act(() => userEvent.fill(page.getByRole("textbox", { name: "Find a file" }), "Garden notes"));
   await tap("Find");
-  await expect.poll(() => reads.length).toBe(3);
+  await expect.poll(() => reads.length).toBe(4);
   await act(async () => {
-    reads[2].resolve({ entries: [current] });
-    await reads[2].promise;
+    reads[3].resolve({ entries: [current] });
+    await reads[3].promise;
   });
   const result = page.getByRole("button", { name: /Garden notes/ });
   const resultIsSelected = () => Boolean(result.query()?.closest('[aria-current="true"]'));
   await expect.poll(resultIsSelected).toBe(true);
   await act(async () => {
-    reads[0].resolve({ entries: [previous] });
     reads[1].resolve({ entries: [previous] });
+    reads[2].resolve({ entries: [previous] });
     await Promise.all(reads.map((read) => read.promise));
   });
   await expect.poll(resultIsSelected).toBe(true);
@@ -2574,6 +2627,7 @@ it('Remove the chosen saved photo (spec/app/files.md, "Story: Save, share and re
   await signInToGrace(runtime);
   await act(() => runtime.runPromise(Effect.flatMap(Workspaces, (workspace) =>
     workspace.send({ type: "chooseHomePage", page: "FilesCard" }, "Person"))));
+  await expect.poll(() => document.querySelector(`img[alt="${photo.name}"]`)).not.toBeNull();
   await act(() => userEvent.click(page.getByRole("button", { name: /^Files\b/ })));
   const tap = (name: string) => act(() => userEvent.click(page.getByRole("button", { name, exact: true })));
   await tap("Garden.jpg");
@@ -2587,6 +2641,7 @@ it('Remove the chosen saved photo (spec/app/files.md, "Story: Save, share and re
 
   const handoff = () => act(() => { incoming = request; notify(); return Promise.resolve(); });
   await tap("Close Files");
+  await expect.element(page.getByText("No photos yet")).toBeVisible();
   await handoff();
   await tap("Cancel");
   expect(transfers).toEqual([]);
@@ -2618,6 +2673,7 @@ it('Use a standalone vault and private typed guidance (spec/app/index.md, "Story
       needsMigration = false;
       return Promise.resolve({ unlockRemainingMs: null });
     },
+    anySaved: () => needsMigration ? Promise.reject(new Error("The vault is locked")) : Promise.resolve(true),
     list: () => Promise.resolve([saved]),
     openEditor: (input) => {
       expect(input).toEqual({ entryId: "first-login", expectedRevision: 4 });
@@ -2665,15 +2721,15 @@ it('Use a standalone vault and private typed guidance (spec/app/index.md, "Story
   await expect.element(page.getByRole("button", { name: "Page 1", exact: true })).toHaveAttribute("aria-current", "true");
   await swipe("left");
   await expect.element(filesPage).toHaveAttribute("aria-current", "true");
-  await expect.element(page.getByRole("button", { name: "Passwords", exact: true })).not.toBeInTheDocument();
+  await expect.element(page.getByRole("button", { name: /^Passwords\b/ })).not.toBeInTheDocument();
   await swipe("left");
   await expect.element(page.getByRole("button", { name: "Page 3", exact: true })).toHaveAttribute("aria-current", "true");
   await expect.element(page.getByRole("button", { name: /^Files\b/ })).toBeVisible();
-  await expect.element(page.getByRole("button", { name: "Passwords", exact: true })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: /^Passwords\b/ })).toBeVisible();
   await swipe("right");
   await expect.element(filesPage).toHaveAttribute("aria-current", "true");
   await act(() => userEvent.click(page.getByRole("button", { name: "More apps" })));
-  await act(() => userEvent.click(page.getByRole("button", { name: "Passwords", exact: true })));
+  await act(() => userEvent.click(page.getByRole("button", { name: /^Passwords\b/ })));
   await expect.element(page.getByRole("button", { name: "Add password" })).toBeEnabled();
   await act(() => userEvent.click(page.getByRole("button", { name: "Close Passwords" })));
   await act(() => userEvent.click(page.getByRole("button", { name: "Ask Grace" })));
@@ -2892,6 +2948,8 @@ it("Talk or type without losing the conversation", async () => {
   const type = (text: string) => act(() => userEvent.type(field, `${text}{Enter}`));
 
   await act(() => userEvent.click(page.getByRole("button", { name: "Ask Grace" })));
+  // spec/app/conversation.md, "A turn may start without her words, marked with where it came from"
+  await expect.element(page.getByText(hello())).toBeVisible();
   // spec/app/conversation.md, "Send consumes one exact draft once and never submits a website form": the typed turn reaches Grace's agent, and her answer is written.
   await type("Hello Grace.");
   await expect.element(page.getByText(reply("Hello Grace."))).toBeVisible();

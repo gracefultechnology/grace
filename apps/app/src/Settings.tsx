@@ -1,6 +1,6 @@
 // spec/app/shell.md, "Settings and rail popovers preserve the surface underneath"; spec/app/websiteRequests.md, "Story: Stay signed in to my websites"; spec/app/websiteRequests.md, "Website sign-ins last across tabs and Close browser until browsing data is cleared after one confirmation"; spec/app/accounts.md, "Story: Connect the email I already use"
 // spec/app/wake.md, "Settings and the sleep screen say when wake detection is unavailable"
-import { Alert, Button, Dialog, DialogContent, DialogTitle, EmptyState, ListRow, PageHeading, PageText, RetryNotice, SettingsAbout, SettingsApp, type SettingsAppProps, SettingsBrightness, SettingsTextSize, SettingsVoice, Spinner, type SettingsPage as PageName, type WakeState } from "@repo/ui";
+import { Alert, Button, Dialog, DialogContent, DialogTitle, EmptyState, ListRow, PageText, RetryNotice, SettingsAbout, SettingsApp, type SettingsAppProps, SettingsBrightness, SettingsTextSize, SettingsVoice, Spinner, type SettingsPage as PageName, type WakeState } from "@repo/ui";
 import { Effect } from "effect";
 import { CircleAlert, Trash, X } from "lucide-react";
 import { type ComponentProps, useState } from "react";
@@ -12,7 +12,7 @@ import { enabled } from "../gen/app__workspace.ts";
 import { appointmentWeekday, type HostedAppointment, hostedAppointmentDisplay } from "./Calendar.tsx";
 import { dayOf, relative } from "./calendar.vibe";
 import { EmailAccounts } from "./EmailAccounts.tsx";
-import { GraceAccountSettings } from "./GraceAccountSettings.tsx";
+import { GoogleConnection, GraceAccountSettings, isSetUp } from "./GraceAccountSettings.tsx";
 import { SpeechActions, type VoiceNotice } from "./graceSpeech.vibe";
 import { surfaceOwner } from "./managedReads.vibe";
 import { retryPreferences, sampleVoice } from "./preferences.vibe";
@@ -44,8 +44,7 @@ function firstNameFromEmail(email: string | undefined): string | undefined {
 
 const selectSettingsSetup = (setup: Setup | undefined) => ({
   owner: surfaceOwner(setup, window.location.hash),
-  connectedEmail: setup?.graceAccount.tag === "GraceSignedIn" && setup.googleLink.tag === "GoogleLinkConnected"
-    ? setup.googleLink.email : undefined,
+  setUp: setup === undefined || isSetUp(setup.graceAccount),
   accountEmail: setup?.graceAccount.tag === "GraceSignedIn" && setup.graceAccount.email
     ? setup.graceAccount.email
     : setup?.googleLink.tag === "GoogleLinkConnected" && setup.googleLink.email
@@ -54,15 +53,13 @@ const selectSettingsSetup = (setup: Setup | undefined) => ({
 });
 
 function EmailCalendarSettingsPage({ frame, choose }: { frame: Omit<SettingsAppProps, "children">; choose: (name: PageName) => void }) {
-  const { owner, connectedEmail } = useSetupSelector(selectSettingsSetup, shallowEqual);
+  const { owner } = useSetupSelector(selectSettingsSetup, shallowEqual);
+  const { askGrace } = useWorkspace();
   if (owner === "Ours") return <EmailAccounts {...frame} />;
   return (
     <SettingsApp {...frame}>
-      <PageHeading>Email &amp; calendar</PageHeading>
-      {owner === "Undecided" ? <ListRow role="status" className="mt-6" leading={<Spinner size="lg" aria-hidden />} title="Getting your email and calendar…" /> : <>
-        {connectedEmail && <PageText>{connectedEmail}</PageText>}
-        <Button variant="prominent" size="pill" onClick={() => choose("account")}>Manage connections in Grace account</Button>
-      </>}
+      {owner === "Undecided" ? <ListRow role="status" leading={<Spinner size="lg" aria-hidden />} title="Getting your email and calendar…" /> :
+        <GoogleConnection onSetUp={() => choose("account")} onAskGrace={askGrace("connectEmail")} />}
     </SettingsApp>
   );
 }
@@ -126,8 +123,8 @@ function AboutSettingsPage() {
           <DialogTitle>Clear browsing data?</DialogTitle>
           <p className="m-0 mt-2 text-body-lg leading-[30px] text-muted-foreground">You will be signed out of every website.</p>
           <div className="mt-6 flex flex-col gap-3">
-            <Button variant="warn" size="pill" className="w-full" onClick={() => clear(true)}>Clear</Button>
-            <Button variant="capsule" size="pill" className="w-full" onClick={() => clear(false)}>Cancel</Button>
+            <Button variant="tinted-warn" size="pill" className="w-full" onClick={() => clear(true)}>Clear</Button>
+            <Button variant="tinted" size="pill" className="w-full" onClick={() => clear(false)}>Cancel</Button>
           </div>
         </DialogContent>
       </Dialog>
@@ -169,7 +166,7 @@ function VoiceSettings({ preferences, preview, personName, sampleAllowed }: {
 export function Settings({ hostedAppointment, ...props }: Pick<ComponentProps<"div">, "inert" | "aria-hidden"> & { hostedAppointment?: HostedAppointment }) {
   const { workspace, can, current, send, guide } = useWorkspace();
   const runtime = useRuntime();
-  const { owner, accountEmail } = useSetupSelector(selectSettingsSetup, shallowEqual);
+  const { owner, accountEmail, setUp } = useSetupSelector(selectSettingsSetup, shallowEqual);
   const { accounts } = useAccounts();
   if (!workspace) return null;
   const page = workspace.device.settingsPage;
@@ -189,6 +186,7 @@ export function Settings({ hostedAppointment, ...props }: Pick<ComponentProps<"d
   const frame: Omit<SettingsAppProps, "children"> = {
     pages,
     page: names[page],
+    labels: { account: setUp ? "Account" : "Set up Grace" },
     onPageChange: choose,
     guide: guide((target) => navTargets.get(target)),
     onClose: () => { if (can({ type: "returnToApplication" })) void send({ type: "returnToApplication" }); },
@@ -218,7 +216,7 @@ export function Settings({ hostedAppointment, ...props }: Pick<ComponentProps<"d
       ) : page === "VoiceSettings" ? (
         <>
           <VoiceSettings preferences={preferences} preview={preview} personName={personName} sampleAllowed={can({ type: "samplePreferences" })} />
-          {can(sleepDevice) && <Button variant="capsule" size="pill" className="mt-4" onClick={() => void send(sleepDevice)}>Show sleep screen</Button>}
+          {can(sleepDevice) && <Button variant="tinted" size="pill" className="mt-4" onClick={() => void send(sleepDevice)}>Show sleep screen</Button>}
         </>
       ) : page === "NetworkSettings" ? (
         <Wifi />

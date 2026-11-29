@@ -83,7 +83,7 @@ export function OutcomeCheckCard({ site, title, message, onCheck, onOpenSite, on
                 </Button>
               )}
               {onOpenSite && (
-                <Button variant="capsule" size="pill" onClick={onOpenSite}>
+                <Button variant="tinted" size="pill" onClick={onOpenSite}>
                   {fill(labels.open)}
                 </Button>
               )}

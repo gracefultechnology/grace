@@ -31,7 +31,7 @@ export const FileDocumentRow = memo(function FileDocumentRow({ name, detail, kin
         <div className="truncate text-body-lg leading-[30px] font-bold text-chrome">{name}</div>
         {detail ? <div className="mt-0.5 truncate text-body leading-[26px] font-medium text-muted-foreground">{detail}</div> : null}
       </div>
-      <Button variant="capsule" size="pill" className="ml-auto flex-none pr-[26px] pl-[22px] leading-none" aria-label={`${openLabel} ${name}`} onClick={onOpen}>
+      <Button variant="tinted" size="pill" className="ml-auto flex-none pr-[26px] pl-[22px] leading-none" aria-label={`${openLabel} ${name}`} onClick={onOpen}>
         {openLabel}
       </Button>
     </div>

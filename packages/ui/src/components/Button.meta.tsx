@@ -1,4 +1,4 @@
-import { ArrowUp, Pen, Trash, X } from "lucide-react";
+import { Pen, Trash, X } from "lucide-react";
 import { expect, fn, userEvent, within } from "storybook/test";
 import type { ComponentMeta } from "vibestack/stories";
 import type { ButtonProps } from "./Button.tsx";
@@ -41,11 +41,11 @@ export const meta: ComponentMeta<ButtonProps> = {
     AsChild: link(),
     "Disabled link": { ...disabledLink, disabled: true },
     "Loading link": { ...loadingLink, loading: true },
-    Empty: { size: "icon", "aria-label": "Add", children: undefined },
     Glass: { variant: "glass", size: "pill", children: <>{pause}Pause</> },
-    "Prominent pill": { variant: "prominent", size: "pill", children: <><ArrowUp size={24} strokeWidth={2.4} aria-hidden />Send</> },
     Prominent: { variant: "prominent", size: "compact", children: <><Pen size={22} strokeWidth={2.2} aria-hidden />Write</> },
     Warn: { variant: "warn", size: "pill", children: <><Trash size={22} strokeWidth={2.2} aria-hidden />Delete</> },
+    Tinted: { variant: "tinted", size: "pill", children: "Text me a new link" },
+    "Tinted warn": { variant: "tinted-warn", size: "pill", children: "Sign out" },
     Plain: { variant: "plain", size: "compact-icon", "aria-label": "Close Email", children: <X size={24} strokeWidth={1.75} aria-hidden /> },
   },
   decorator: (story) => <div className="bg-gradient-frame p-6">{story()}</div>,

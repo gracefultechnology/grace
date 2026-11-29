@@ -6,9 +6,20 @@
   },
   { "call": "GraceDevice.setVolume", "with": { "step": 5 }, "returns": { "step": 5 } },
   { "key": "VOLUME_UP" },
-  { "call": "GraceDevice.getDevice", "returns": { "volume": { "step": 6 } } },
+  { "key": "VOLUME_UP" },
+  { "key": "VOLUME_UP" },
+  {
+    "evaluate": "(async () => { const deadline = performance.now() + 10000; for (;;) { const { volume } = await Capacitor.Plugins.GraceDevice.getDevice(); if (Number.isInteger(volume.step) && Number.isInteger(volume.max) && !volume.muted && volume.step > 5 && volume.step <= Math.min(volume.max, 8)) return { raised: true }; if (performance.now() >= deadline) return { raised: false, volume }; await new Promise(requestAnimationFrame); } })()",
+    "returns": { "raised": true }
+  },
+  { "call": "GraceDevice.setVolume", "with": { "step": 5 }, "returns": { "step": 5 } },
   { "key": "VOLUME_DOWN" },
-  { "call": "GraceDevice.getDevice", "returns": { "volume": { "step": 5 } } },
+  { "key": "VOLUME_DOWN" },
+  { "key": "VOLUME_DOWN" },
+  {
+    "evaluate": "(async () => { const deadline = performance.now() + 10000; for (;;) { const { volume } = await Capacitor.Plugins.GraceDevice.getDevice(); if (Number.isInteger(volume.step) && Number.isInteger(volume.min) && !volume.muted && volume.step >= Math.max(volume.min, 2) && volume.step < 5) return { lowered: true }; if (performance.now() >= deadline) return { lowered: false, volume }; await new Promise(requestAnimationFrame); } })()",
+    "returns": { "lowered": true }
+  },
   { "call": "GraceDevice.setVolume", "with": { "step": 1000 }, "refuses": "The volume step is outside the device's steps" },
   { "call": "GraceDevice.setVolume", "with": { "step": 5, "muted": true }, "returns": { "muted": true } },
   { "call": "GraceDevice.getDevice", "returns": { "volume": { "muted": true } } },

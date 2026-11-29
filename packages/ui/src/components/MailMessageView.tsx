@@ -272,7 +272,7 @@ export function MailMessageView({
                 guided(
                   guide,
                   "saveall",
-                  <Button variant="capsule" size="pill" className={appButton} aria-busy={saveAllStatus === "saving" || undefined} disabled={saveAllStatus === "saving"} onClick={onSaveAll}>
+                  <Button variant="tinted" size="pill" className={appButton} aria-busy={saveAllStatus === "saving" || undefined} disabled={saveAllStatus === "saving"} onClick={onSaveAll}>
                     {pendingMark(saveAllStatus === "saving", <mailIcons.down {...pill} />)}
                     {l.saveAll}
                   </Button>,

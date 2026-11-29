@@ -1,3 +1,4 @@
+// spec/app/mailboxes.md, "A signed-in tablet’s Home Email card says No email added yet until Google mail may be read, then how many are new"; spec/app/calendars.md, "A signed-in tablet’s Home calendar card says what is planned from its Google calendar"; spec/app/notices.md, "Home shows one banner, for the first cause: no Wi-Fi, a signed-out account, no email, then a reminder"
 import { Effect, Latch, ManagedRuntime, Schema } from "effect";
 import { act } from "react";
 import { expect, it, onTestFinished, vi } from "vitest";
@@ -9,23 +10,63 @@ import "../src/main.css";
 
 actOnScreen();
 
-it('Redeem and connect Google in Grace (spec/app/setup.md, "Story: Sign in to Grace and manage my subscription")', async () => {
+const signedInTablet = (accountId: string, leaseVersion: string) => ({
+  status: () => Promise.resolve({ kind: "signedIn" as const, voiceDisclosureScope: "verified-owner", mailLease: { accountId, leaseVersion } }),
+  beginSignIn: () => Promise.reject(new Error("Already signed in on this device")),
+  cleanupLegacySignIn: () => Promise.reject(new Error("Already signed in on this device")),
+  signOut: () => Promise.resolve(),
+  addListener: () => Promise.resolve({ remove: () => Promise.resolve() }),
+});
+
+it.each(["confirmed", "interrupted"] as const)('Redeem and reconnect Google (%s) (spec/app/setup.md, "Google mail and calendar access requires separate consent for the Grace account")', async (response) => {
   const original = location.href;
   history.replaceState(null, "", "#account");
   const account = { id: "membership-owner", email: "member@example.test" };
   const now = Date.now();
-  const granted = { id: "grace-grant", effectiveFrom: now, effectiveUntil: now + 183 * 86400000 };
+  const granted = { id: "grace-grant", planKey: "pro_monthly", effectiveFrom: now, effectiveUntil: null } as const;
+  let signedIn = false;
   let grant: typeof granted | null = null;
-  const Redemption = Schema.Struct({ code: Schema.String, idempotencyKey: Schema.NonEmptyString });
+  const Redemption = Schema.Struct({
+    code: Schema.String, idempotencyKey: Schema.NonEmptyString, expectedAccountId: Schema.NonEmptyString,
+  });
   const readRedemption = Schema.decodeUnknownSync(Redemption);
   const redemption: Array<typeof Redemption.Type> = [];
   const charges: string[] = [];
+  const googlePermissions = { mail: true, calendar: true, sendMail: true, trashMail: true, writeCalendar: true };
+  const authorizeUrl = "https://accounts.google.com/o/oauth2/v2/auth?state=grace-test";
+  const webPermissions: unknown[] = [];
+  const googleReturns: string[] = [];
+  let hasWebGoogleAccess = false;
+  const browser = cdp();
+  const consentPage = async ({ request, requestId }: { request: { url: string }; requestId: string }) => {
+    await browser.send("Fetch.fulfillRequest", { requestId, responseCode: 204 });
+    googleReturns.push(request.url);
+  };
+  browser.on("Fetch.requestPaused", consentPage);
+  await browser.send("Fetch.enable", { patterns: [{ urlPattern: authorizeUrl }] });
+  onTestFinished(async () => {
+    browser.off("Fetch.requestPaused", consentPage);
+    await browser.send("Fetch.disable");
+  });
   const network = window.fetch.bind(window);
   const service = vi.spyOn(window, "fetch").mockImplementation(async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : input, location.href);
     switch (url.pathname) {
-      case "/api/auth/session": return Response.json({ account });
-      case "/api/v1/eliza/google/status": return Response.json({ accountId: account.id, provider: "google", side: "owner", mode: "cloud_managed", configured: false, connected: false, grantedCapabilities: [], identity: null });
+      case "/api/auth/session": return Response.json({ account: signedIn ? account : null });
+      case "/api/auth/refresh": return new Response(null, { status: 401 });
+      case "/api/auth/providers": return Response.json({ google: true, email: true, sms: false });
+      case "/api/auth/email/send": return Response.json({ sent: true });
+      case "/api/auth/email/verify":
+        signedIn = true;
+        return Response.json({ account });
+      case "/api/v1/eliza/google/status": return Response.json({
+        accountId: account.id, provider: "google", side: "owner", mode: "cloud_managed", configured: true,
+        connected: hasWebGoogleAccess, grantedCapabilities: hasWebGoogleAccess ? ["google.gmail.triage"] : [],
+        identity: hasWebGoogleAccess ? { email: account.email } : null, connectionId: hasWebGoogleAccess ? "web-google" : null,
+      });
+      case "/api/v1/eliza/google/connect/initiate":
+        webPermissions.push(await new Response(init?.body).json());
+        return Response.json({ authorizeUrl });
       case "/api/v1/billing/limits": return Response.json(browserBillingSnapshot(grant));
       case "/api/v1/subscriptions/plans": return Response.json({ plans: [{ key: "plus_monthly" }] });
       case "/api/v1/subscriptions/checkout":
@@ -36,6 +77,7 @@ it('Redeem and connect Google in Grace (spec/app/setup.md, "Story: Sign in to Gr
         redemption.push(readRedemption(submitted));
         if (redemption.length === 1) return Response.json({ error: "grant_code_invalid" }, { status: 400 });
         grant = granted;
+        if (response === "interrupted") return Response.error();
         const { data } = browserBillingSnapshot(grant);
         return Response.json({ replayed: false, grant: data.grant, entitlement: { plan: data.plan } });
       }
@@ -47,6 +89,13 @@ it('Redeem and connect Google in Grace (spec/app/setup.md, "Story: Sign in to Gr
   try {
     await first.render();
     const code = page.getByRole("textbox", { name: "Membership code" });
+    await expect.element(code).not.toBeInTheDocument();
+    await act(() => userEvent.click(page.getByRole("button", { name: "Use email" })));
+    await act(() => userEvent.fill(page.getByRole("textbox", { name: "Email address" }), account.email));
+    await act(() => userEvent.click(page.getByRole("button", { name: "Send code" })));
+    await act(() => userEvent.fill(page.getByRole("textbox", { name: "Sign-in code" }), "123456"));
+    await act(() => userEvent.click(page.getByRole("button", { name: "Sign in", exact: true })));
+    await expect.element(page.getByText(account.email, { exact: true })).toBeVisible();
     const redeem = page.getByRole("button", { name: "Redeem code" });
     await act(() => userEvent.fill(code, "FFFF-FFFF-FFFF-FFFF"));
     await act(() => userEvent.click(redeem));
@@ -55,22 +104,46 @@ it('Redeem and connect Google in Grace (spec/app/setup.md, "Story: Sign in to Gr
     await act(() => userEvent.fill(code, "1234-5678-90ab-cdef"));
     await act(() => userEvent.click(redeem));
     await expect.element(page.getByText("Active", { exact: true })).toBeVisible();
+    await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
     await expect.element(page.getByRole("button", { name: "Subscribe", exact: true })).not.toBeInTheDocument();
-    expect(redemption.map(({ code }) => code)).toEqual(["FFFFFFFFFFFFFFFF", "1234567890ABCDEF"]);
+    expect(redemption.map(({ code, expectedAccountId }) => [code, expectedAccountId])).toEqual([
+      ["FFFFFFFFFFFFFFFF", account.id], ["1234567890ABCDEF", account.id],
+    ]);
     expect(new Set(redemption.map(({ idempotencyKey }) => idempotencyKey)).size).toBe(2);
     expect(charges).toEqual([]);
   } finally {
     await first.dispose();
   }
-  const reopened = tabletView(ManagedRuntime.make(application(undefined)));
+  await page.viewport(420, 850);
+  const webRuntime = ManagedRuntime.make(application(undefined));
+  const reopened = tabletView(webRuntime);
   try {
     await reopened.render();
     await expect.element(page.getByText("Active", { exact: true })).toBeVisible();
     await expect.element(page.getByRole("button", { name: "Redeem code" })).not.toBeInTheDocument();
+    await expect.element(page.getByRole("button", { name: "Connect Gmail and Calendar" })).not.toBeInTheDocument();
+    await act(() => userEvent.click(page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Email & calendar" })));
+    await act(() => userEvent.click(page.getByRole("button", { name: "Connect Gmail and Calendar" })));
+    await expect.poll(() => googleReturns.length).toBe(1);
+    hasWebGoogleAccess = true;
+    await act(() => webRuntime.runPromise(Effect.flatMap(AccountActions, (actions) => actions.run({ kind: "refresh" }))));
+    await act(() => userEvent.click(page.getByRole("button", { name: "Reconnect Google" })));
+    await expect.poll(() => googleReturns.length).toBe(2);
+    expect(webPermissions).toEqual([
+      { ...googlePermissions, expectedEmail: "" }, { ...googlePermissions, expectedEmail: account.email },
+    ]);
+    expect(googleReturns).toEqual([authorizeUrl, authorizeUrl]);
+    const settings = page.getByRole("navigation", { name: "Settings" });
+    const textSize = settings.getByRole("button", { name: "Text size", exact: true });
+    await act(() => userEvent.click(textSize));
+    await expect.element(textSize).toHaveAttribute("aria-current", "page");
+    await act(() => userEvent.click(settings.getByRole("button", { name: "Account", exact: true })));
+    await expect.element(page.getByText("Active", { exact: true })).toBeVisible();
   } finally {
     await reopened.dispose();
   }
 
+  await page.viewport(1280, 800);
   const device = { id: "tablet-owner", email: "tablet@example.test" };
   const leaseVersion = "active-tablet-lease";
   let deviceGrant: typeof granted | null = null;
@@ -81,11 +154,7 @@ it('Redeem and connect Google in Grace (spec/app/setup.md, "Story: Sign in to Gr
   const tablet = tabletView(ManagedRuntime.make(application(undefined, undefined, {
     native: true,
     account: {
-      status: () => Promise.resolve({ kind: "signedIn", voiceDisclosureScope: "verified-owner", mailLease: { accountId: device.id, leaseVersion } }),
-      beginSignIn: () => Promise.reject(new Error("Already signed in on this device")),
-      cleanupLegacySignIn: () => Promise.reject(new Error("Already signed in on this device")),
-      signOut: () => Promise.resolve(),
-      addListener: () => Promise.resolve({ remove: () => Promise.resolve() }),
+      ...signedInTablet(device.id, leaseVersion),
       readGoogle: (request) => {
         expect(request).toMatchObject({ accountId: device.id, leaseVersion, route: "status" });
         return body({ accountId: device.id, provider: "google", side: "owner", mode: "cloud_managed", configured: true, connected,
@@ -93,9 +162,9 @@ it('Redeem and connect Google in Grace (spec/app/setup.md, "Story: Sign in to Gr
           grantedCapabilities: connected ? ["google.gmail.triage"] : [] });
       },
       connectGoogle: (request) => {
-        expect(request).toEqual({ accountId: device.id, mail: true, calendar: false, sendMail: false, trashMail: false, writeCalendar: false });
+        expect(request).toEqual({ accountId: device.id, ...googlePermissions });
         consentAttempts += 1;
-        if (consentAttempts === 1) return Promise.resolve({ kind: "cancelled" });
+        if (consentAttempts !== 2) return Promise.resolve({ kind: "cancelled" });
         connected = true;
         return Promise.resolve({ kind: "connected" });
       },
@@ -107,12 +176,14 @@ it('Redeem and connect Google in Grace (spec/app/setup.md, "Story: Sign in to Gr
       accountRequest: (request) => {
         if (request.action === "profile") return body({ success: true, data: device });
         expect(request.accountId).toBe(device.id);
-        if (request.action === "plans") return body({ plans: [{ key: "plus_monthly" }] });
-        if (request.action === "billing") return body(browserBillingSnapshot(deviceGrant));
-        tabletCodes.push(readRedemption(request).code);
-        deviceGrant = granted;
-        const { data } = browserBillingSnapshot(deviceGrant);
-        return body({ replayed: false, grant: data.grant, entitlement: { plan: data.plan } });
+        if (request.action === "redeem") {
+          tabletCodes.push(request.code);
+          deviceGrant = granted;
+          if (response === "interrupted") return Promise.reject(new Error("Redemption response was interrupted"));
+          const { data } = browserBillingSnapshot(deviceGrant);
+          return body({ replayed: false, grant: data.grant, entitlement: { plan: data.plan } });
+        }
+        return body(request.action === "plans" ? { plans: [{ key: "plus_monthly" }] } : browserBillingSnapshot(deviceGrant));
       },
     },
   })));
@@ -123,14 +194,19 @@ it('Redeem and connect Google in Grace (spec/app/setup.md, "Story: Sign in to Gr
   await act(() => userEvent.fill(page.getByRole("textbox", { name: "Membership code" }), "face-face-face-face"));
   await act(() => userEvent.click(page.getByRole("button", { name: "Redeem code" })));
   await expect.element(page.getByText("Active", { exact: true })).toBeVisible();
-  const googleLink = page.getByRole("button", { name: "Continue to Google" });
+  await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
+  await act(() => userEvent.click(page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Email & calendar" })));
+  const googleLink = page.getByRole("button", { name: "Connect Gmail and Calendar" });
+  const reconnect = page.getByRole("button", { name: "Reconnect Google" });
   const disconnect = page.getByRole("button", { name: "Disconnect Google" });
-  await act(() => userEvent.click(page.getByRole("checkbox", { name: "Read Gmail" })));
   await act(() => userEvent.click(googleLink));
   await expect.element(googleLink).toBeEnabled();
   await expect.element(disconnect).not.toBeInTheDocument();
   await act(() => userEvent.click(googleLink));
   await expect.element(disconnect).toBeEnabled();
+  await act(() => userEvent.click(reconnect));
+  await expect.element(disconnect).toBeEnabled();
+  expect(consentAttempts).toBe(3);
   await act(() => userEvent.click(disconnect));
   await expect.element(disconnect).not.toBeInTheDocument();
   expect({ tabletCodes, webRedemptions: redemption.length, charges, location: location.href }).toEqual({
@@ -322,7 +398,7 @@ it('Retry tablet sign-in inside Grace (spec/app/setup.md, "Google sign-in stays 
   const button = (name: string) => page.getByRole("button", { name, exact: true });
   const startingLocation = window.location.href;
   await act(() => userEvent.click(button("Settings")));
-  await act(() => userEvent.click(button("Account")));
+  await act(() => userEvent.click(button("Set up Grace")));
   const clear = button("Clear old sign-in");
   const confirm = button("Confirm clearing old sign-in");
   const signIn = button("Sign in with Google");
@@ -374,7 +450,7 @@ it('Keep the old account while upgrading mail access (spec/app/setup.md, "An enr
   const now = new Date();
   const start = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 12);
   let labels = ["SPAM"];
-  const mail = { externalId: "welcome", from: "Ana", subject: "Mail kept after sign-in", receivedAt: now.toISOString(), isUnread: true };
+  const mail = { externalId: "welcome", from: "Ana Ruiz <ana@example.test>", subject: "Mail kept after sign-in", receivedAt: now.toISOString(), isUnread: true };
   const appointment = { externalId: "checkup", title: "Calendar kept after sign-in", description: "Bring your notes.",
     location: "Clinic", startAt: start.toISOString(), endAt: new Date(start.getTime() + 3600000).toISOString(), isAllDay: false, editable: true, etag: "confirmed" };
   const status = () => ({
@@ -486,6 +562,10 @@ it('Keep the old account while upgrading mail access (spec/app/setup.md, "An enr
   await expect.element(page.getByText(/The original message stayed linked/)).toBeVisible();
   await expect.element(button("Move to Trash")).not.toBeInTheDocument();
   await click("Home");
+  await expect.element(page.getByRole("button", { name: /^Email 1 new/ })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: /^Email 1 new/ }).getByText(/^\s*Ana\sRuiz\s*$/)).toBeVisible();
+  await expect.element(page.getByRole("button", { name: /^Email 1 new/ })).not.toHaveTextContent("ana@example.test");
+  await expect.element(page.getByRole("button", { name: /^Calendar Today/ })).toBeVisible();
   await open("Calendar");
   await act(() => userEvent.click(page.getByRole("button", { name: /Calendar kept after sign-in/ })));
   await expect.element(page.getByText("Bring your notes.")).toBeVisible();
@@ -539,4 +619,37 @@ it('Keep the old account while upgrading mail access (spec/app/setup.md, "An enr
   await act(() => userEvent.click(link));
   await expect.element(address).toHaveValue(destination);
   expect(new Set(reads)).toEqual(new Set(["status", "gmail/triage", "gmail/read", "calendar/feed"]));
+});
+
+it("A signed-in tablet asks to add email on Home until Google mail may be read", async () => {
+  const accountId = "banner-owner";
+  const leaseVersion = "banner-lease";
+  let connected = false;
+  const result = (body: unknown) => Promise.resolve({ status: 200, body: JSON.stringify(body) });
+  const runtime = ManagedRuntime.make(application(undefined, undefined, {
+    native: true,
+    account: {
+      ...signedInTablet(accountId, leaseVersion),
+      readGoogle: (input) => {
+        if (input.route === "status") return result({
+          accountId, provider: "google", side: "owner", mode: "cloud_managed", configured: true, connected,
+          identity: connected ? { email: "reader@example.test" } : null, connectionId: connected ? "banner-google" : null,
+          grantedCapabilities: connected ? ["google.gmail.triage", "google.calendar.read"] : [],
+        });
+        if (input.route === "gmail/triage") return result({ accountId, messages: [], nextPageToken: null });
+        return result({ accountId, events: [], nextPageToken: null });
+      },
+    },
+  }));
+  const view = tabletView(runtime);
+  onTestFinished(() => view.dispose());
+  await view.render();
+  const banner = page.getByRole("status").filter({ hasText: "Add your email" });
+  await expect.element(page.getByRole("button", { name: /^Email No email added yet/ })).toBeVisible();
+  await expect.element(banner).toBeVisible();
+  await expect.element(banner.getByRole("button", { name: "Add email" })).toBeEnabled();
+  connected = true;
+  await act(() => runtime.runPromise(Effect.flatMap(AccountActions, (actions) => actions.run({ kind: "refresh" }))));
+  await expect.element(page.getByRole("button", { name: /^Email All caught up/ })).toBeVisible();
+  await expect.element(banner).not.toBeInTheDocument();
 });

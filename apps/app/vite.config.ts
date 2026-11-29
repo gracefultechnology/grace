@@ -34,5 +34,6 @@ export default defineConfig({
   },
   preview: {
     proxy: {},
+    strictPort: false,
   },
 });

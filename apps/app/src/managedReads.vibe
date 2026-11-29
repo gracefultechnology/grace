@@ -15,6 +15,7 @@ import { webView } from "./surfacePlugin.ts"
 
 export type ReadView = "Email" | "Calendar"
 const retained = "grace-hosted-read"
+const accountPages: readonly string[] = ["AccountSettings", "EmailCalendarSettings"]
 const idField = Schema.NonEmptyString
 const dateField = Schema.String.check(Schema.makeFilter((text) => Number.isFinite(Date.parse(text))))
 schema Intent { view: "Email" | "Calendar"; returning: boolean; owner?: string; occurrence?: string }
@@ -182,6 +183,11 @@ export function surfaceOwner(setup: Pick<SetupState, "graceAccount" | "googleLin
   return account.tag === "GraceDeviceSignedIn" || account.tag === "GraceSignedIn" && setup.googleLink.tag !== "GoogleLinkUnknown" ? "Hosted" : "Ours"
 }
 
+export function managedMailMissing(setup: Pick<SetupState, "graceAccount" | "googleLink">): boolean {
+  const link = setup.googleLink
+  return (link.tag === "GoogleLinkReady" || link.tag === "GoogleLinkConnected") && !mayReadManaged(setup.graceAccount, link, "ManagedEmail")
+}
+
 export type GuidedAuthority = { device: string; connected: string | undefined }
 
 function managedGuidedOwner(accountId: string, email: string): string {
@@ -206,7 +212,7 @@ export function guidedOwner(authority: GuidedAuthority, steps: readonly GuidedSt
   }) ? authority.connected : authority.device
 }
 
-export type HomeCards = { accountId: string; grant: string; mail: readonly MailRow[]; events: readonly EventRow[] }
+export type HomeCards = { accountId: string; grant: string; mail: readonly MailRow[] | undefined; unread: number; events: readonly EventRow[] | undefined }
 
 export service ManagedReads {
   readonly state: Stream.Stream<ManagedSnapshot>
@@ -412,30 +418,27 @@ effect function watchHomeCards(native: boolean, pending: Ref.Ref<ReadIntent | un
   const authorization = try AccountActions
   const setup = try Setup
   const desk = try Workspaces
-  if (!native) {
-    const homeScopes = Stream.changesWith(Stream.mapEffect(Stream.zipLatest(deskView, setup.changes),
-      effect ([view, account]) => {
-        if (view.surface !== "Home" || view.readiness !== "Ready") return undefined
-        const intent = try Ref.get(pending)
-        return [try scopeOf(native, "Email", account, intent), try scopeOf(native, "Calendar", account, intent)]
-          .filter((scope): scope is ReadyScope => scope.kind === "ready")
-      }), sameReadyScopes)
-    try fork.scoped Stream.runDrain(Stream.switchMap(homeScopes, (selected) => Stream.fromEffect(effect {
-      try SubscriptionRef.set(cards, undefined)
-      const one = selected?.[0]
-      if (!one || !selected) return
-      const loaded = try Effect.forEach(selected, effect (scope) => {
-        return fetchPage(authorization, scope, undefined, undefined, range(try Clock.currentTimeMillis)) catch () => undefined
-      }, { concurrency: 2 })
-      const account = try setup.get()
-      if (account.graceAccount.tag !== "GraceSignedIn" || account.graceAccount.accountId !== one.accountId ||
-        account.googleLink.tag !== "GoogleLinkConnected" || account.googleLink.grant !== one.grant ||
-        (try desk.get()).device.surface !== "Home") return
-      try SubscriptionRef.set(cards, { accountId: one.accountId, grant: one.grant,
-        mail: loaded.find((page) => page?.kind === "mail")?.rows ?? [],
-        events: loaded.find((page) => page?.kind === "calendar")?.rows ?? [] })
-    })))
-  }
+  const homeScopes = Stream.changesWith(Stream.mapEffect(Stream.zipLatest(deskView, setup.changes),
+    effect ([view, account]) => {
+      if (view.surface !== "Home" || view.readiness !== "Ready") return undefined
+      const intent = try Ref.get(pending)
+      return [try scopeOf(native, "Email", account, intent), try scopeOf(native, "Calendar", account, intent)]
+        .filter((scope): scope is ReadyScope => scope.kind === "ready")
+    }), sameReadyScopes)
+  try fork.scoped Stream.runDrain(Stream.switchMap(homeScopes, (selected) => Stream.fromEffect(effect {
+    try SubscriptionRef.set(cards, undefined)
+    const one = selected?.[0]
+    if (!one || !selected) return
+    const loaded = try Effect.forEach(selected, effect (scope) => {
+      return fetchPage(authorization, scope, undefined, undefined, range(try Clock.currentTimeMillis)) catch () => undefined
+    }, { concurrency: 2 })
+    const current = try scopeOf(native, one.view, try setup.get(), try Ref.get(pending))
+    if (!sameScope(current, one) || (try desk.get()).device.surface !== "Home") return
+    const mail = loaded.find((page) => page?.kind === "mail")
+    try SubscriptionRef.set(cards, { accountId: one.accountId, grant: one.grant, mail: mail?.rows,
+      unread: mail?.counts?.inboxUnread ?? mail?.rows.filter((row) => row.isUnread).length ?? 0,
+      events: loaded.find((page) => page?.kind === "calendar")?.rows })
+  })))
   return cards
 }
 
@@ -471,8 +474,8 @@ function intentReconciler(pending: Ref.Ref<ReadIntent | undefined>) {
       (previousView.surface !== view.surface || previousView.settingsPage !== view.settingsPage)) {
       const leftTarget = !currentIntent.returning && previousView.surface === currentIntent.view && view.surface !== currentIntent.view
       const leftAccountReturn = currentIntent.returning &&
-        previousView.surface === "DeviceSettings" && previousView.settingsPage === "AccountSettings" &&
-        view.surface !== currentIntent.view && (view.surface !== "DeviceSettings" || view.settingsPage !== "AccountSettings")
+        previousView.surface === "DeviceSettings" && accountPages.includes(previousView.settingsPage) &&
+        view.surface !== currentIntent.view && (view.surface !== "DeviceSettings" || !accountPages.includes(view.settingsPage))
       if (leftTarget || leftAccountReturn) try saveIntent(pending, undefined)
     }
     previousView = { surface: view.surface, settingsPage: view.settingsPage }
@@ -895,7 +898,7 @@ export const managedReads = (native: boolean) => Layer.effect(ManagedReads, effe
       if ((try desk.get()).device.surface !== "Home" || scope.kind !== "ready" ||
         scope.accountId !== row.accountId || scope.grant !== row.grant ||
         home?.accountId !== row.accountId || home.grant !== row.grant ||
-        !home.events.some((event) => event.externalId === row.id && (event.etag ?? null) === row.version)) return false
+        !home.events?.some((event) => event.externalId === row.id && (event.etag ?? null) === row.version)) return false
       try Ref.set(pending, { ...before, view: "Calendar", returning: false, occurrence: undefined, homeOccurrence: row })
       const visited = desk.send({ type: "visit", destination: "Calendar" }, "Person") catch () => undefined
       if (visited === undefined) try Ref.set(pending, before)
@@ -913,7 +916,7 @@ export const managedReads = (native: boolean) => Layer.effect(ManagedReads, effe
       if (scope.kind !== "waiting" || !["signedOut", "connect", "mismatch", "leaseUpgrade"].includes(scope.reason)) return false
       const kept = try Ref.get(pending)
       if (!native) try saveIntent(pending, { view: scope.view, owner: kept?.owner, occurrence: kept?.occurrence, returning: true })
-      try desk.send({ type: "chooseSettingsPage", page: "AccountSettings" }, "Person")
+      try desk.send({ type: "chooseSettingsPage", page: scope.reason === "connect" ? "EmailCalendarSettings" : "AccountSettings" }, "Person")
       return true
     }
     if (command.kind === "refresh") {
@@ -992,7 +995,7 @@ export const managedReads = (native: boolean) => Layer.effect(ManagedReads, effe
     }
     try fork.scoped Stream.runForEach(Stream.zipLatest(deskView, setup.changes), effect ([view, account]) => {
       const next = try Ref.get(pending)
-      if (next?.returning && view.surface === "DeviceSettings" && view.settingsPage === "AccountSettings") {
+      if (next?.returning && view.surface === "DeviceSettings" && accountPages.includes(view.settingsPage)) {
         const scope = try scopeOf(native, next.view, account, next)
         if (scope.kind !== "ready" && (scope.kind !== "waiting" || scope.reason !== "connectorUnavailable")) return
         const opened = desk.send({ type: "visit", destination: next.view }, "Person") catch () => undefined

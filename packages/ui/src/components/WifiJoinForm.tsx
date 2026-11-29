@@ -123,7 +123,7 @@ export function WifiJoinForm({
             invalid={!!error}
             className="h-16 flex-1 aria-invalid:shadow-capsule aria-invalid:focus:shadow-field-focus"
           />
-          <Button variant="capsule" size="pill" className="pr-[26px] pl-[22px]" onClick={() => onShowPasswordChange?.(!showPassword)}>
+          <Button variant="tinted" size="pill" className="pr-[26px] pl-[22px]" onClick={() => onShowPasswordChange?.(!showPassword)}>
             {showPassword ? hideLabel : showLabel}
           </Button>
         </div>
@@ -133,11 +133,11 @@ export function WifiJoinForm({
           <Wifi size={22} strokeWidth={2.2} aria-hidden />
           {joinLabel}
         </Button>
-        <Button variant="capsule" size="pill" className="pr-[26px] pl-[22px]" onClick={onCancel}>
+        <Button variant="tinted" size="pill" className="pr-[26px] pl-[22px]" onClick={onCancel}>
           {cancelLabel}
         </Button>
         {askGrace && (
-          <Button variant="capsule" size="pill" className="pr-[26px] pl-[22px]" onClick={onAskGrace}>
+          <Button variant="tinted" size="pill" className="pr-[26px] pl-[22px]" onClick={onAskGrace}>
             {askGraceLabel}
           </Button>
         )}

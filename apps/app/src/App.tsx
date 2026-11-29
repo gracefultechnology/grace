@@ -1,7 +1,7 @@
 // spec/app/index.md, "Story: Manage my saved passwords privately"
 // spec/app/wake.md, "Settings and the sleep screen say when wake detection is unavailable"
 // spec/app/shell.md, "Story: Reach everyday tasks from Home"; spec/app/mailboxes.md, "Story: See all my email in one place"; spec/app/calendars.md, "Home and the sleep screen show the next saved appointments"; spec/app/workspace.md, "Home, native controls and Close have explicit interruption semantics"; spec/app/deviceKeys.md, "Story: Step back inside Grace before leaving"
-import { AppWindow, AskGraceButton, besideRail, Button, CaptionStrip, type CaptionStripProps, Dialog, DialogContent, DialogTitle, HomeScreen, type HomeScreenProps, type HomeServiceCardProps, ListRow, type MailPhoto, PortalContainerProvider, Rail, RailButton, RailPopover, ScreenDim, SleepScreen, Slider, Spinner, StopSafeZonePill, TextScale, WifiSlash, cn } from "@repo/ui";
+import { AppWindow, AskGraceButton, besideRail, Button, CaptionStrip, type CaptionStripProps, Dialog, DialogContent, DialogTitle, HomeScreen, type HomeScreenProps, type HomeServiceCardProps, ListRow, type MailPhoto, PortalContainerProvider, Rail, RailButton, RailPopover, SleepScreen, Slider, Spinner, StopSafeZonePill, TextScale, WifiSlash, cn } from "@repo/ui";
 import { Effect, ManagedRuntime } from "effect";
 import { CalendarDays, Check, House, KeyRound, Mail, Settings as Gear, Volume2, VolumeX, Wifi } from "lucide-react";
 import { lazy, type ReactNode, Suspense, use, useCallback, useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -9,8 +9,8 @@ import { type Assistance, keyboardCaptionVisible } from "../gen/app__assistant.t
 import { activeTab, tabUrl } from "../gen/app__browser.ts";
 import type { Turn } from "../gen/app__conversation.ts";
 import { type BackAction, backAction, declineChoice } from "../gen/app__deviceKeys.ts";
-import { effectiveBrightness, muteChoice, textScalePercent, volumeChoice } from "../gen/app__preferences.ts";
-import type { Setup } from "../gen/app__setup.ts";
+import { muteChoice, textScalePercent, volumeChoice } from "../gen/app__preferences.ts";
+import { managedReadAccountId, mayReadManaged, type Setup } from "../gen/app__setup.ts";
 import type { Connectivity, RailPopover as Popover, Surface } from "../gen/app__shell.ts";
 import { sleepHint } from "../gen/app__wake.ts";
 import { type Event as WebsiteEvent, type WebsiteRequests, presented } from "../gen/app__websiteRequests.ts";
@@ -30,13 +30,17 @@ import { NoticeBanner, Notices } from "./Notices.tsx";
 import { OverPage, PageBackdrop, PageMeasurer } from "./PageLayer.tsx";
 import { PasswordsApp } from "./PasswordsApp.tsx";
 import { Settings } from "./Settings.tsx";
-import { androidHost, devicePlugin, passwordClient, wifiPlugin } from "./surfacePlugin.ts";
+import { devicePlugin, passwordClient, wifiPlugin } from "./surfacePlugin.ts";
 import { homeFilesHint, homeFilesStatus, internetStatusShown, passwordsCard, type SavedPasswords } from "../gen/app__shell.ts";
 import {
   RuntimeContext,
   type Runtime,
+  canAskGrace,
   homeCalendar,
   homeMail,
+  managedHomeCalendar,
+  useSavedPasswords,
+  managedHomeMail,
   isRuntimePrimed,
   nextAppointment,
   primeRuntime,
@@ -93,7 +97,7 @@ const railDate = new Intl.DateTimeFormat(undefined, { weekday: "short", month: "
 const sleepDate = new Intl.DateTimeFormat(undefined, { weekday: "long", month: "long", day: "numeric" });
 
 const managedNext = (cards: HomeCards | undefined, now: Date) => {
-  const next = cards?.events[0];
+  const next = cards?.events?.[0];
   if (!next) return undefined;
   const at = hostedAppointmentDate(next).getTime();
   return `${relative(dayOf(at), dayOf(now.getTime()))}: ${next.title || "Untitled appointment"}, ${next.isAllDay ? "All day" : timeLabel(at)}`;
@@ -189,11 +193,19 @@ function clockParts(now: Date) {
 
 type HomeCardIdentity = { readonly accountId: string; readonly grant: string } | undefined;
 const selectHomeCardIdentity = (setup: Setup | undefined): HomeCardIdentity =>
-  setup?.graceAccount.tag === "GraceSignedIn" && setup.googleLink.tag === "GoogleLinkConnected"
-    ? { accountId: setup.graceAccount.accountId, grant: setup.googleLink.grant }
+  setup !== undefined && managedReadAccountId(setup.graceAccount) !== "" && setup.googleLink.tag === "GoogleLinkConnected"
+    ? { accountId: managedReadAccountId(setup.graceAccount), grant: setup.googleLink.grant }
     : undefined;
 const sameHomeCardIdentity = (a: HomeCardIdentity, b: HomeCardIdentity) =>
   a === b || (a !== undefined && b !== undefined && a.accountId === b.accountId && a.grant === b.grant);
+
+type ManagedReadable = { readonly mail: boolean; readonly calendar: boolean } | undefined;
+const selectManagedReadable = (setup: Setup | undefined): ManagedReadable =>
+  setup?.googleLink.tag === "GoogleLinkReady" || setup?.googleLink.tag === "GoogleLinkConnected"
+    ? { mail: mayReadManaged(setup.graceAccount, setup.googleLink, "ManagedEmail"), calendar: mayReadManaged(setup.graceAccount, setup.googleLink, "ManagedCalendar") }
+    : undefined;
+const sameManagedReadable = (a: ManagedReadable, b: ManagedReadable) =>
+  a === b || (a !== undefined && b !== undefined && a.mail === b.mail && a.calendar === b.calendar);
 
 function useHomeCards(): HomeCards | undefined {
   const identity = useSetupSelector(selectHomeCardIdentity, sameHomeCardIdentity);
@@ -213,13 +225,6 @@ function TextScaleBridge({ children }: { children: ReactNode }) {
 }
 
 const selectPreferencesSession = (workspace: Workspace | undefined) => workspace?.preferences.session;
-
-function ScreenDimBridge() {
-  const volume = useWorkspaceSelector(selectPreferencesSession);
-  const now = useMinute();
-  if (androidHost || !volume) return null;
-  return <ScreenDim brightness={effectiveBrightness(volume, now.getHours())} />;
-}
 
 const selectRailSlice = (workspace: Workspace | undefined) => {
   if (!workspace) return undefined;
@@ -346,7 +351,7 @@ function VolumePopover({ anchor }: { anchor: number }) {
     <RailPopover className="left-3" top={top} arrowTop={arrowTop} icon={volume.muted ? <VolumeX size={30} strokeWidth={2} /> : <Volume2 size={30} strokeWidth={2} />} title="Volume"
       value={volume.muted ? "Muted" : `${volume.volume}%`} onClose={() => { if (enabled(current(), dismissPopoverEvent, "Person")) void send(dismissPopoverEvent); }}
       note={volume.muted ? "Grace will show her words on screen while you’re muted." : "Grace’s voice, videos and sounds all use this volume."}
-      actions={<Button variant={volume.muted ? "prominent" : "capsule"} size="pill" disabled={!canMuteToggle} onClick={() => {
+      actions={<Button variant={volume.muted ? "prominent" : "tinted"} size="pill" disabled={!canMuteToggle} onClick={() => {
         const now = current();
         const event: WorkspaceEvent = { type: "changePreferences", settings: muteChoice(now.preferences.session, !now.preferences.session.muted) };
         if (enabled(now, event, "Person")) void send(event);
@@ -381,7 +386,7 @@ function WifiPopover({ anchor, wifiSsid }: { anchor: number; wifiSsid: string | 
       value={wifiWords[slice.connectivity]} onClose={() => { if (enabled(current(), dismissPopoverEvent, "Person")) void send(dismissPopoverEvent); }}
       note={online ? undefined : "Email and the internet need it. Grace can help you reconnect."}
       actions={online ? (
-        <Button variant="capsule" size="pill" disabled={!slice.canNetworkSettings} onClick={() => void send(networkSettingsEvent)}>Choose another network</Button>
+        <Button variant="tinted" size="pill" disabled={!slice.canNetworkSettings} onClick={() => void send(networkSettingsEvent)}>Choose another network</Button>
       ) : (
         <Button variant="prominent" size="pill" disabled={!slice.canNetworkSettings} onClick={() => void send(networkSettingsEvent)}><Wifi aria-hidden size={22} strokeWidth={2.2} />Fix Wi-Fi</Button>
       )}>
@@ -428,7 +433,7 @@ function RailSection({ onGoHome }: { onGoHome: () => void }) {
   });
   return (
     <>
-      <Rail aria-label="Rail" battery={battery} time={time} period={period}
+      <Rail aria-label="Rail" className={slice.surface === "DeviceSettings" ? "max-sm:hidden" : undefined} battery={battery} time={time} period={period}
         date={railDate.format(now)}
         status={<RailButton icon={slice.online ? <Wifi {...tile} /> : <WifiSlash />} label="Wi-Fi" aria-label={slice.online ? "Wi-Fi" : "Wi-Fi, not connected"} {...toggle("WifiPopover", slice.canWifi)} />}
         footer={<RailButton icon={<Gear {...tile} />} label="Settings" selected={!popoverOpen && !slice.covered && slice.surface === "DeviceSettings"} disabled={!slice.canSettings} onClick={() => void send(visitSettings)} />}
@@ -518,18 +523,17 @@ const selectHomeSlice = (workspace: Workspace | undefined) => {
     canBrowser: enabled(workspace, visitBrowser, "Person"),
     canFiles: enabled(workspace, visitFiles, "Person"),
     canPasswords: enabled(workspace, visitPasswords, "Person"),
+    canAskGrace: canAskGrace(workspace),
   };
 };
 
-const savedPasswords: SavedPasswords = { tag: "CountUnknown" };
-
-// spec/app/shell.md, "Passwords offers Grace’s help while none are saved, then shows only how many"
+// spec/app/shell.md, "Passwords offers Grace’s help while none are saved, then says only that some are kept on this tablet"
 function passwordsProps(saved: SavedPasswords, open: { disabled: boolean; onClick: () => void }): NonNullable<HomeScreenProps["passwords"]> {
   const view = passwordsCard(saved);
-  switch (view.tag) {
+  switch (view) {
     case "PlainPasswords": return open;
     case "OfferToSave": return { ...open, status: "None saved yet", offer: { message: "Grace offers to save them as you sign in", action: "Add one", onAction: open.disabled ? undefined : open.onClick } };
-    case "ShowsSaved": return { ...open, status: `${view.count} saved, only on this tablet`, onAdd: open.disabled ? undefined : open.onClick };
+    case "KeptOnTablet": return { ...open, status: "Kept only on this tablet", onAdd: open.disabled ? undefined : open.onClick };
     default: {
       const _exhaustive: never = view;
       return _exhaustive;
@@ -572,6 +576,8 @@ function HomeScreenConnected({
   filesCard,
   passwords,
   serviceCards,
+  readable,
+  onAskGrace,
   extraPage,
   onExtraPageChange,
   onPageChange,
@@ -596,6 +602,8 @@ function HomeScreenConnected({
   filesCard: HomeScreenProps["files"];
   passwords: HomeScreenProps["passwords"];
   serviceCards: readonly HomeServiceCardProps[];
+  readable: ManagedReadable;
+  onAskGrace: (() => void) | undefined;
   extraPage: number;
   onExtraPageChange: (next: number) => void;
   onPageChange: (page: Workspace["device"]["homePage"]) => boolean;
@@ -613,6 +621,7 @@ function HomeScreenConnected({
     ...(ours && accounts
       ? homeCalendar(accounts, calendars, slice.online, nowMs, updated, slice.canCalendar ? calendarActions : undefined)
       : {
+          ...owner === "Hosted" ? managedHomeCalendar(cards?.events?.map((event) => hostedAppointmentDate(event).getTime()), readable?.calendar, nowMs) : {},
           events: (cards?.events ?? []).slice(0, 3).map((event, index) => {
             const { date, time } = hostedAppointmentDisplay(event);
             return {
@@ -628,21 +637,15 @@ function HomeScreenConnected({
           }),
         }),
     ...visitProps.calendar,
-  }), [weekday, day, ours, accounts, calendars, slice.online, nowMs, updated, slice.canCalendar, calendarActions, cards, runtime, visitProps.calendar]);
+    onAskGrace,
+  }), [weekday, day, ours, owner, accounts, calendars, slice.online, nowMs, updated, slice.canCalendar, calendarActions, cards, readable, runtime, visitProps.calendar, onAskGrace]);
 
   const emailProps = useMemo<HomeScreenProps["email"]>(() => ({
     ...(ours && accounts
       ? homeMail(accounts, boxes, read, slice.online, nowMs, updated)
-      : {
-          messages: (owner === "Hosted" ? cards?.mail ?? [] : []).slice(0, 2).map((message) => ({
-            id: message.externalId,
-            name: message.from || "Unknown sender",
-            subject: message.subject || "No subject",
-            unread: message.isUnread,
-          })),
-        }),
+      : owner === "Hosted" ? managedHomeMail(cards, readable?.mail) : { messages: [] }),
     ...visitProps.email,
-  }), [ours, accounts, boxes, read, slice.online, nowMs, updated, owner, cards, visitProps.email]);
+  }), [ours, accounts, boxes, read, slice.online, nowMs, updated, owner, cards, readable, visitProps.email]);
 
   return (
     <HomeScreen className="inset-0"
@@ -666,12 +669,14 @@ function HomeScreenConnected({
 function HomeSurface({ top, bottom, docked, keyboard, covered, extraPage, onExtraPageChange }: { top: number; bottom: number; docked: boolean; keyboard: number; covered: boolean; extraPage: number; onExtraPageChange: (next: number) => void }) {
   const runtime = useRuntime();
   const slice = useWorkspaceSelector(selectHomeSlice, sameOptionalSlice);
-  const { current, send } = useWorkspaceActions();
+  const { current, send, help } = useWorkspaceActions();
   const homeCare = useCarePlatformSelector(selectHomeCare, shallowEqual);
   const careActions = useCarePlatformActions();
   const owner = useSetupSelector(selectOwner);
   const cards = useHomeCards();
+  const readable = useSetupSelector(selectManagedReadable, sameManagedReadable);
   const files = useFilesHome();
+  const saved = useSavedPasswords();
   const { accounts } = useAccounts();
   const accountIds = useAccountIds();
   const calKeys = useCalendarKeys();
@@ -728,8 +733,8 @@ function HomeSurface({ top, bottom, docked, keyboard, covered, extraPage, onExtr
   }), [photos, filesDocument, hasFiles, visitProps.files]);
 
   const passwordsCardProps = useMemo(
-    () => passwordsProps(savedPasswords, visitProps.passwords),
-    [visitProps.passwords],
+    () => passwordsProps(saved, visitProps.passwords),
+    [saved, visitProps.passwords],
   );
 
   if (!slice) return null;
@@ -759,6 +764,8 @@ function HomeSurface({ top, bottom, docked, keyboard, covered, extraPage, onExtr
             filesCard={filesCardProps}
             passwords={passwordsCardProps}
             serviceCards={serviceCards}
+            readable={readable}
+            onAskGrace={slice.canAskGrace ? () => void help("addToCalendar") : undefined}
             extraPage={extraPage}
             onExtraPageChange={onExtraPageChange}
             onPageChange={onPageChange}
@@ -777,7 +784,7 @@ function CalendarSurface({ covered }: { covered: boolean }) {
 function SettingsSurface({ covered }: { covered: boolean }) {
   const owner = useSetupSelector(selectOwner);
   const cards = useHomeCards();
-  return <Settings {...under(covered)} hostedAppointment={owner === "Hosted" ? cards?.events[0] : undefined} />;
+  return <Settings {...under(covered)} hostedAppointment={owner === "Hosted" ? cards?.events?.[0] : undefined} />;
 }
 
 function ManagedSurface({ surface, covered }: { surface: "Email" | "Calendar"; covered: boolean }) {
@@ -977,7 +984,7 @@ function ActiveSurface({ surface, bottom, docked, keyboard, covered, sleeping, e
       {surface === "Browser" && <div className={cn(lifted, besideRail, "pointer-events-none z-[1]")} style={boxStyle}><Browser {...under(covered)} /></div>}
       {surface === "Calendar" && ours && <OverPage className={cn(lifted, besideRail, "z-[2]")} style={boxStyle}><CalendarSurface covered={covered} /></OverPage>}
       {surface === "Email" && ours && <OverPage className={cn(lifted, besideRail, "z-[2]")} style={boxStyle}><Email {...under(covered)} /></OverPage>}
-      {surface === "DeviceSettings" && <OverPage className={cn(lifted, besideRail, "z-[2]")} style={boxStyle}><SettingsSurface covered={covered} /></OverPage>}
+      {surface === "DeviceSettings" && <OverPage className={cn(lifted, besideRail, "z-[2] max-sm:left-1.5")} style={boxStyle}><SettingsSurface covered={covered} /></OverPage>}
       {surface === "Passwords" && <OverPage className={cn(lifted, besideRail, "z-[2]")} style={boxStyle}><PasswordsSurface covered={covered} /></OverPage>}
       {surface === "Files" && <OverPage className={cn(lifted, besideRail, "z-[2]")} style={boxStyle}><FilesSurface covered={covered} /></OverPage>}
       {!ours && (surface === "Email" || surface === "Calendar") && <OverPage className={cn(lifted, besideRail, "z-[2]")} style={boxStyle}><ManagedSurface surface={surface} covered={covered} /></OverPage>}
@@ -1140,7 +1147,6 @@ function Screen() {
         </div>
         <RemoteApprovalOverlay />
         <RemoteStopSafeZone />
-        <ScreenDimBridge />
       </div>
     </TextScaleBridge>
   );

@@ -1,8 +1,16 @@
 import { lazyCommand, type RegisteredCommand } from "../runner.ts";
+import { benchmarkCommand } from "./benchmark.ts";
+import { deployCommand } from "./deploy.ts";
 import { auditMeta, drMeta, enclaveMeta, privacyMeta, statusMeta } from "./descriptors.ts";
+import { verifyLiveCommand } from "./verify-live.ts";
+import { walkthroughCommand } from "./walkthrough.ts";
 
 export const commands: readonly RegisteredCommand[] = [
   lazyCommand(statusMeta, async () => (await import("./status.ts")).statusCommand),
+  deployCommand,
+  verifyLiveCommand,
+  walkthroughCommand,
+  benchmarkCommand,
   lazyCommand(auditMeta, async () => (await import("./audit.ts")).auditCommand),
   lazyCommand(drMeta, async () => (await import("./dr.ts")).drCommand),
   lazyCommand(privacyMeta, async () => (await import("./privacy.ts")).privacyCommand),

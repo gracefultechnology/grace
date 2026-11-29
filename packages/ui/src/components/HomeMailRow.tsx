@@ -5,7 +5,7 @@ import { Panel } from "./Panel.tsx";
 import { UnreadDot } from "./UnreadDot.tsx";
 
 export type HomeMailRowProps = Omit<ComponentProps<"div">, "children"> & {
-  /** Who sent it. */
+  /** Who sent it, cut to one line. */
   name: string;
   /** The subject, cut to one line unless `wrap`. */
   subject: string;
@@ -34,10 +34,10 @@ export function HomeMailRow({ name, subject, src, tone, icon, unread = false, un
       <Avatar name={name} src={src} tone={tone} size={52} className="ring-3 ring-glass/90">
         {icon}
       </Avatar>
-      <div className="min-w-0 [overflow-wrap:break-word] hyphens-auto">
-        <b className="block text-body-lg leading-7">
-          {name}
-          {unread && <> <UnreadDot label={unreadLabel} className="ml-1.5 size-2.5 align-middle" /></>}
+      <div className="min-w-0 flex-1 [overflow-wrap:break-word] hyphens-auto">
+        <b className="flex items-center gap-2.5 text-body-lg leading-7">
+          <span className="min-w-0 truncate">{name}</span>
+          {unread && <UnreadDot label={unreadLabel} className="size-2.5 shrink-0" />}
         </b>
         <span className={cn("block text-body leading-[26px] text-muted-foreground", !wrap && "truncate")}>{subject}</span>
       </div>

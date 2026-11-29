@@ -367,7 +367,8 @@ after Grace may be shown. Unlocking alone does not resume the task.
 
 Discovered by requirements review: applying the same pause to Restart retained
 an executable pre-crash task, contrary to ANDROID 09. Restart clears the active
-task, conversation, unsent chat draft and guidance, and retires website work.
+task, conversation, unsent chat draft and guidance, any question a website was
+asking her and her last answer to one, and retires website work.
 The prototype's Restart also returns Home with a fresh blank browser tab
 (1765–1767). Recent destinations remain; native cookie/session restoration is
 not evidence of authentication and must be reobserved. Callback generations
@@ -517,6 +518,13 @@ Choosing Home or Settings moves expanded chat into the lower pane, including
 when the selected surface is already open. Compact chat stays compact and
 closed chat stays closed.
 
+The Mic switch is on by default ([conversation](./conversation.md)): once per
+opening, before her opening line, the host starts listening as Talk would
+unless she is typing in the chat (an unsent draft stays as it is), under the same checks and only while the conversation it saw is
+current, ready and quiet and no wake exchange is open. The host does so only
+when the person has already agreed to the voice notice; otherwise the switch
+waits for Talk.
+
 ```quint
 pure def makeRoomForRail(revealControls: bool, w: Workspace): Workspace =
   if (revealControls and w.assistant.presentation == A::Expanded)
@@ -559,6 +567,10 @@ pure def canTalk(w: Workspace, by: WorkspaceActor): bool =
   A::canTalk(w.assistant, C::ConversationUser)
 pure def talk(w: Workspace, by: WorkspaceActor): Workspace =
   afterInteraction(A::talk(w.assistant, C::ConversationUser), w.assistant.keyboard != A::NoKeyboard or w.browser.editingAddress, false, w)
+pure def canListenOnOpen(w: Workspace, token: int, by: WorkspaceActor): bool =
+  by == Host and token == w.assistant.conversation.generation and w.assistant.conversation.turn == C::Ready and
+  not(w.assistant.conversation.voice) and w.wake.phase == W::Dormant and canTalk(w, Person)
+pure def listenOnOpen(w: Workspace, token: int, by: WorkspaceActor): Workspace = talk(w, Person)
 pure def canPurgePrivate(w: Workspace, token: int, messageIndex: int, purgeDraft: bool, by: WorkspaceActor): bool =
   by == Host and A::canPurgePrivate(w.assistant, token, messageIndex, purgeDraft, C::ConversationRuntime)
 pure def purgePrivate(w: Workspace, token: int, messageIndex: int, purgeDraft: bool, by: WorkspaceActor): Workspace = {

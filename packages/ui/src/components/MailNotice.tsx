@@ -25,7 +25,7 @@ export function MailNotice({ children, actionLabel, onAction, className, ...prop
     <Alert variant="caution" className={cn(hasAction && "py-3", className)} {...props}>
       <span className="min-w-0">{children}</span>
       {hasAction && (
-        <Button variant="capsule" size="compact" className={cn("ml-auto", appButton, "text-grace-ink")} onClick={onAction}>
+        <Button variant="tinted" size="compact" className={cn("ml-auto", appButton)} onClick={onAction}>
           {actionLabel}
         </Button>
       )}

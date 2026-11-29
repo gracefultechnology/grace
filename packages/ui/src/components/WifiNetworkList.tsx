@@ -4,7 +4,6 @@ import { Button } from "./Button.tsx";
 import { EmptyState } from "./EmptyState.tsx";
 import { ListRow } from "./ListRow.tsx";
 import { PageHeading, PageText } from "./PageHeading.tsx";
-import { SettingsPageHeading } from "./SettingsPageHeading.tsx";
 import { WifiSlash } from "./Rail.tsx";
 import { Spinner } from "./Spinner.tsx";
 import { WifiNetworkRow } from "./WifiNetworkRow.tsx";
@@ -107,7 +106,6 @@ export function WifiNetworkList({
   const shown = expanded ? networks : networks.slice(0, limit);
   return (
     <section aria-label={title} className={cn("font-sans", className)} {...props}>
-      <SettingsPageHeading>{title}</SettingsPageHeading>
       {status === "off" ? (
         <ListRow
           className="mt-[18px]"
@@ -161,7 +159,7 @@ export function WifiNetworkList({
                 ))}
               </div>
               {networks.length > limit && (
-                <Button variant="capsule" size="pill" className="mt-3.5" onClick={() => onExpandedChange?.(!expanded)}>
+                <Button variant="tinted" size="pill" className="mt-3.5" onClick={() => onExpandedChange?.(!expanded)}>
                   {expanded ? showFewerLabel : showMoreLabel.replace("{count}", String(networks.length - limit))}
                 </Button>
               )}

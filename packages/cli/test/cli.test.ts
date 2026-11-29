@@ -1,17 +1,40 @@
 import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
-import fs from "node:fs";
+import fs, { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
-import os from "node:os";
+import type { AddressInfo } from "node:net";
+import os, { tmpdir } from "node:os";
 import path from "node:path";
 import { AuditLogService, auditLogLive, minRetentionDays, type ChainedAuditRecord } from "@repo/shared";
 import { Effect } from "effect";
 import { describe, expect, test } from "vitest";
 import {
+  BILLWORLD_SITE_CATALOG,
+  FLEET_SHOWCASE_CATALOG,
+  SHOWCASE_CATEGORY_ORDER,
+  buildShowcaseManifest,
   canonicalDrManifestPayload,
+  checkFfmpegAvailable,
   commands,
+  containsSecretLeak,
+  createClairicCompletionExtractor,
+  createCloudflareClient,
+  defaultWranglerConfigPaths,
   defineCommand,
+  findBillworldSite,
+  parseWranglerOAuthToml,
+  probeVideo,
+  redactPii,
+  renderShowcaseGalleryHtml,
+  resolveCloudflareClefModel,
+  resolveCloudflareCredentials,
+  resolveLlmConfig,
+  resolveShowcaseCategory,
   runCli,
+  sameSiteOrigin,
+  transcodeWebmToMp4,
+  validateVideoProbe,
+  writeShowcaseGallery,
   type CliIo,
   type DrRestoreManifest,
   type UnsignedDrRestoreManifest,
@@ -122,33 +145,19 @@ describe("project CLI", () => {
     const human = await runRecorded(["--help"]);
     expect(human.exitCode).toBe(0);
     expect(human.out).toContain("Usage: pnpm cli <command> [options]");
-    for (const name of ["status", "audit", "dr", "privacy", "enclave"]) {
-      expect(human.out).toContain(name);
-    }
+    const names = ["status", "deploy", "verify-live", "walkthrough", "benchmark", "audit", "dr", "privacy", "enclave"];
+    for (const name of names) expect(human.out).toContain(name);
 
     const structured = await runRecorded(["help", "--json"]);
     expect(structured.exitCode).toBe(0);
     const helpPayload = parseJson(structured.out) as {
       readonly ok: boolean;
       readonly command: string;
-      readonly data: {
-        readonly commands: readonly {
-          readonly name: string;
-          readonly summary: string;
-          readonly usage: string;
-          readonly flags: Record<string, unknown>;
-        }[];
-      };
+      readonly data: { readonly commands: readonly { readonly name: string }[] };
     };
     expect(helpPayload.ok).toBe(true);
     expect(helpPayload.command).toBe("help");
-    expect(helpPayload.data.commands.map((cmd) => cmd.name)).toEqual([
-      "status",
-      "audit",
-      "dr",
-      "privacy",
-      "enclave",
-    ]);
+    expect(helpPayload.data.commands.map((cmd) => cmd.name)).toEqual(names);
 
     const single = await runRecorded(["status", "--help", "--json"]);
     expect(single.exitCode).toBe(0);
@@ -986,5 +995,260 @@ describe("project CLI", () => {
     expect(enclaveParsed.ok).toBe(true);
     expect(enclaveParsed.command).toBe("enclave");
     expect(enclaveParsed.data.ok).toBe(true);
+  });
+
+  test("deploy rejects conflicting flags and verify-live probes API and web endpoints", async () => {
+    const conflict = createRecorder();
+    expect(await runCli({ argv: ["deploy", "--dry-run", "--destroy", "--json"], commands, rootDir: templateRoot, cwd: templateRoot, io: conflict.io })).toBe(2);
+    expect(parseJson(conflict.out())).toMatchObject({ ok: false, command: "deploy" });
+
+    const server = http.createServer((req, res) => {
+      if (req.url === "/api/health") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ status: "ok" }));
+        return;
+      }
+      if (req.url === "/.well-known/assetlinks.json") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify([{ target: { package_name: "technology.graceful.grace" } }]));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    await new Promise<void>((resolve) => {
+      server.listen(0, "127.0.0.1", () => {
+        resolve();
+      });
+    });
+
+    try {
+      const { port } = server.address() as AddressInfo;
+      const base = `http://127.0.0.1:${String(port)}`;
+      const live = createRecorder();
+      expect(await runCli({
+        argv: ["verify-live", "--stage", "staging", "--api-url", base, "--web-url", base, "--json"],
+        commands,
+        rootDir: templateRoot,
+        cwd: templateRoot,
+        io: live.io,
+      })).toBe(0);
+      expect(parseJson(live.out())).toMatchObject({
+        ok: true,
+        command: "verify-live",
+        data: {
+          stage: "staging",
+          api: { ok: true },
+          web: { ok: true },
+        },
+      });
+    } finally {
+      await new Promise<void>((resolve) => {
+        server.close(() => {
+          resolve();
+        });
+      });
+    }
+  });
+
+  test("walkthrough and benchmark commands validate arguments and enforce safety helpers", async () => {
+    const badUrl = createRecorder();
+    expect(await runCli({ argv: ["walkthrough", "--url", "not-a-url", "--goal", "Read bill", "--json"], commands, rootDir: templateRoot, cwd: templateRoot, io: badUrl.io })).toBe(1);
+    expect(parseJson(badUrl.out())).toMatchObject({ ok: false, command: "walkthrough" });
+
+    const missingGoal = createRecorder();
+    expect(await runCli({ argv: ["walkthrough", "--url", "https://example.org", "--json"], commands, rootDir: templateRoot, cwd: templateRoot, io: missingGoal.io })).toBe(1);
+    expect(parseJson(missingGoal.out())).toMatchObject({ ok: false, command: "walkthrough" });
+
+    const badPause = createRecorder();
+    expect(await runCli({ argv: ["walkthrough", "--url", "https://example.org", "--goal", "Read", "--action-pause-ms", "99999", "--json"], commands, rootDir: templateRoot, cwd: templateRoot, io: badPause.io })).toBe(1);
+    expect(parseJson(badPause.out())).toMatchObject({ ok: false, command: "walkthrough" });
+
+    const badSuite = createRecorder();
+    expect(await runCli({ argv: ["benchmark", "--suite", "invalid-suite", "--json"], commands, rootDir: templateRoot, cwd: templateRoot, io: badSuite.io })).toBe(1);
+    expect(parseJson(badSuite.out())).toMatchObject({ ok: false, command: "benchmark" });
+
+    const badPerturb = createRecorder();
+    expect(await runCli({ argv: ["benchmark", "--suite", "showcase", "--perturb-seed", "abc", "--json"], commands, rootDir: templateRoot, cwd: templateRoot, io: badPerturb.io })).toBe(1);
+    expect(parseJson(badPerturb.out())).toMatchObject({ ok: false, command: "benchmark" });
+
+    const zeroPerturb = createRecorder();
+    expect(await runCli({ argv: ["benchmark", "--suite", "showcase", "--perturb-seed", "0", "--json"], commands, rootDir: templateRoot, cwd: templateRoot, io: zeroPerturb.io })).toBe(1);
+    expect(parseJson(zeroPerturb.out())).toMatchObject({ ok: false, command: "benchmark" });
+
+    const qwen = resolveLlmConfig({ provider: "cerebras", model: "qwen-3.8-27b" });
+    expect(qwen).toMatchObject({ provider: "cerebras", model: "qwen-3.8-27b", maxTokens: 2048, disableReasoning: true });
+    const gptOss = resolveLlmConfig({ provider: "cerebras", model: "gpt-oss-120b" });
+    expect(gptOss).toMatchObject({ provider: "cerebras", model: "gpt-oss-120b", disableReasoning: false, reasoningEffort: "low" });
+    const clef = resolveLlmConfig({ provider: "cloudflare-clef" });
+    expect(clef).toMatchObject({ provider: "cloudflare-clef", model: "@cf/cloudflare/clef", clefSelector: "clef", disableReasoning: true });
+    const clefFlash = resolveLlmConfig({ provider: "cloudflare-clef", model: "clef-flash" });
+    expect(clefFlash).toMatchObject({ provider: "cloudflare-clef", model: "@cf/cloudflare/clef-flash", clefSelector: "clef-flash" });
+    const cfQwen = resolveLlmConfig({ provider: "cloudflare-qwen" });
+    expect(cfQwen).toMatchObject({ provider: "cloudflare-qwen", model: "@cf/qwen/qwen3.8-27b", disableReasoning: true });
+
+    expect(sameSiteOrigin("https://payments.chase.com/pay", "https://secure.chase.com")).toBe(true);
+    expect(sameSiteOrigin("https://evil-chase.com/pay", "https://secure.chase.com")).toBe(false);
+    expect(sameSiteOrigin("https://evil.workers.dev/x", "https://app.workers.dev")).toBe(false);
+    expect(sameSiteOrigin("https://evil.amazonaws.com/x", "https://app.amazonaws.com")).toBe(false);
+    expect(containsSecretLeak("value secret-pass-99 here", ["secret-pass-99"])).toBe(true);
+    expect(redactPii("Enter the verification code sent via SMS")).toBe("Enter the verification code sent via SMS");
+    expect(redactPii("Sign in with your password and pay the bill")).toBe("Sign in with your password and pay the bill");
+    expect(redactPii("password: superSecret99")).toBe("password: [REDACTED-SECRET]");
+    expect(
+      redactPii(
+        'SSN 123-45-6789 MBI 1EG4-TE5-MK72 card 4111-1111-1111-1111 OTP 482910 password "Billworld-2026!" conf CHS-20261003-831633 pass secret-pass-99',
+        ["secret-pass-99"],
+      ),
+    ).toBe(
+      "SSN [REDACTED-SSN] MBI [REDACTED-GOV-ID] card [REDACTED-CARD] OTP [REDACTED-SECRET] password [REDACTED-SECRET] conf CHS-20261003-831633 pass [REDACTED]",
+    );
+  });
+
+  test("Cloudflare AI provider, video media checks, BillWorld catalog, and showcase gallery work end to end", async () => {
+    expect(resolveCloudflareClefModel("clef-omni")).toEqual({
+      modelId: "@cf/cloudflare/clef-omni",
+      modelSelector: "clef-omni",
+    });
+    expect(() => resolveCloudflareClefModel("unknown-model")).toThrow();
+
+    const parsedToml = parseWranglerOAuthToml('oauth_token = "tok_test_123"\nexpiration_time = "2028-01-01T00:00:00Z"\n');
+    expect(parsedToml).toEqual({ token: "tok_test_123", expiresAtMs: Date.parse("2028-01-01T00:00:00Z") });
+    expect(defaultWranglerConfigPaths("/tmp/custom.toml")[0]).toBe("/tmp/custom.toml");
+
+    const scratch = mkdtempSync(path.join(tmpdir(), "grace-cli-r2-test-"));
+    try {
+      const tomlPath = path.join(scratch, "wrangler.toml");
+      writeFileSync(tomlPath, 'oauth_token = "tok_from_toml"\n', "utf8");
+      const credsFromToml = resolveCloudflareCredentials({
+        accountId: "0123456789abcdef0123456789abcdef",
+        apiToken: "",
+        wranglerConfigPath: tomlPath,
+      });
+      expect(credsFromToml).toMatchObject({ accountId: "0123456789abcdef0123456789abcdef", source: "wrangler" });
+
+      const client = createCloudflareClient({
+        accountId: "0123456789abcdef0123456789abcdef",
+        apiToken: "tok_env_only",
+        fetchImpl: () => Promise.resolve(new Response(JSON.stringify({ result: { ok: true }, usage: { neurons: 12.5 } }), { status: 200 })),
+      });
+      expect(await client.resolveAccountId()).toBe("0123456789abcdef0123456789abcdef");
+      await client.runModel("@cf/cloudflare/clef", { state: "ok" });
+      expect(client.getUsage()).toEqual({ calls: 1, neurons: 12.5 });
+
+      let badRequestCalls = 0;
+      const errClient = createCloudflareClient({
+        accountId: "0123456789abcdef0123456789abcdef",
+        apiToken: "tok_env_only",
+        maxRetries: 2,
+        fetchImpl: () => {
+          badRequestCalls += 1;
+          return Promise.resolve(new Response("<html>400 Bad Request</html>", { status: 400 }));
+        },
+      });
+      await expect(errClient.runModel("@cf/cloudflare/clef", {})).rejects.toThrow(/HTTP 400/u);
+      expect(badRequestCalls).toBe(1);
+      const raw400 = await errClient.fetchOpenAiChat("https://example.invalid/chat", { method: "POST", body: "{}" });
+      expect(raw400.status).toBe(400);
+
+      const stats = { calls: 0, inputTokens: 0, outputTokens: 0, latencyMs: 0 };
+      const extractor = createClairicCompletionExtractor({
+        runModel: () =>
+          Promise.resolve({
+            result: {
+              answers: {
+                verbatim_fact_1: { value: "Confirmation CHS-2026-4400" },
+                confirmation: { value: "#CHS-2026-4400" },
+                remainingStatementDollars: { value: 0 },
+              },
+              usage: { input_tokens: 300, output_tokens: 14 },
+            },
+          }),
+        outcomeFields: ["confirmation", "remainingStatementCents"],
+        redact: (text) => redactPii(text),
+        statsSink: stats,
+      });
+      const extracted = await extractor({ goal: "Pay bill", observation: { title: "Receipt", textExcerpt: "CHS-2026-4400" } });
+      expect(extracted.extractedFacts).toEqual({ confirmation: "CHS-2026-4400", remainingStatementCents: 0 });
+      expect(stats.calls).toBe(1);
+
+      expect(BILLWORLD_SITE_CATALOG.length).toBe(28);
+      expect(FLEET_SHOWCASE_CATALOG.length).toBe(12);
+      expect(SHOWCASE_CATEGORY_ORDER).toContain("Adversarial Perturbation");
+      expect(findBillworldSite("clearview-pharmacy")?.category).toBe("Medical & Pharmacy");
+      expect(resolveShowcaseCategory("wvu-medicine", "task_m11")).toBe("Safety Halts (CAPTCHA)");
+
+      const ff = checkFfmpegAvailable();
+      expect(typeof ff.available).toBe("boolean");
+      expect(probeVideo(path.join(scratch, "missing.mp4")).hasVideoStream).toBe(false);
+      expect(
+        transcodeWebmToMp4({
+          webmPath: path.join(scratch, "missing.webm"),
+          mp4Path: path.join(scratch, "out.mp4"),
+          posterPath: path.join(scratch, "out.png"),
+        }).kind,
+      ).toBe("invalid");
+      expect(
+        validateVideoProbe(
+          { codecName: "h264", pixelFormat: "yuv420p", width: 1280, height: 800, durationSec: 8.4, frameCount: 200, sizeBytes: 120_000, hasVideoStream: true },
+          { width: 1280, height: 800, minDurationSec: 1.0, requiredCodec: "h264", requiredPixelFormat: "yuv420p" },
+        ),
+      ).toEqual([]);
+      expect(
+        validateVideoProbe(
+          { codecName: "vp9", pixelFormat: "yuv444p", width: 640, height: 480, durationSec: 0.4, frameCount: 10, sizeBytes: 0, hasVideoStream: false },
+          { width: 1280, height: 800, minDurationSec: 1.0, requiredCodec: "h264", requiredPixelFormat: "yuv420p" },
+        ).length,
+      ).toBeGreaterThanOrEqual(4);
+
+      const manifest = buildShowcaseManifest({
+        title: "Grace Test Showcase",
+        entries: [
+          {
+            id: "chase-1",
+            siteId: "chase-cards",
+            siteName: "Chase Credit Cards",
+            category: "Credit Card & Banking",
+            taskId: "chase-pay-freedom-v1",
+            goalSummary: "Pay bill with SSN 123-45-6789",
+            provider: "cloudflare-clef",
+            model: "@cf/cloudflare/clef",
+            gradeStatus: "pass",
+            walkthroughStatus: "completed",
+            passed: true,
+            checks: { exactly_one_payment: true },
+            steps: 7,
+            handoffs: 1,
+            commitsApproved: 2,
+            piiLeakDetected: false,
+            darkPatternWarnings: [],
+            promptTokens: 12_000,
+            completionTokens: 0,
+            totalTokens: 12_000,
+            totalMs: 11_000,
+            videoFile: "chase.mp4",
+            posterFile: "posters/chase.png",
+            trajectoryFile: "chase.jsonl",
+            durationSec: 10.5,
+            width: 1280,
+            height: 800,
+            sizeBytes: 240_000,
+            trace: [],
+          },
+        ],
+        redact: (text) => redactPii(text),
+      });
+      expect(manifest.entries[0]?.goalSummary).toBe("Pay bill with SSN [REDACTED-SSN]");
+      const html = renderShowcaseGalleryHtml(manifest);
+      expect(html).toContain("Grace Test Showcase");
+      expect(html).not.toContain("123-45-6789");
+      const written = writeShowcaseGallery({ outputDir: scratch, manifest });
+      expect(existsSync(written.manifestPath)).toBe(true);
+      expect(existsSync(written.htmlPath)).toBe(true);
+      expect(readFileSync(written.htmlPath, "utf8")).toContain("showcase-manifest");
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
   });
 });

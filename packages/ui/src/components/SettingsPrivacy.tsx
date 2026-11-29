@@ -141,14 +141,14 @@ export function SettingsPrivacy({
                 title={detail.label}
                 subtitle={detail.site ? `${detail.value} · ${detail.site}` : detail.value}
                 trailing={
-                  <Button variant="capsule" size="pill" className="h-13" aria-label={`${l.remove} ${detail.label}`} onClick={() => onRemove?.(detail.id)}>
+                  <Button variant="tinted" size="pill" className="h-13" aria-label={`${l.remove} ${detail.label}`} onClick={() => onRemove?.(detail.id)}>
                     {l.remove}
                   </Button>
                 }
               />
             ))}
           </div>
-          <Button variant="warn" size="pill" className="mt-3.5" onClick={onClearAll}>
+          <Button variant="tinted-warn" size="pill" className="mt-3.5" onClick={onClearAll}>
             {l.clearAll}
           </Button>
         </>
@@ -158,7 +158,7 @@ export function SettingsPrivacy({
         title={l.clearBrowsing}
         subtitle={<span className="whitespace-normal">{l.clearBrowsingHint}</span>}
         trailing={
-          <Button variant="warn" size="pill" className="h-13" loading={clearing === "running"} onClick={onClearBrowsing}>
+          <Button variant="tinted-warn" size="pill" className="h-13" loading={clearing === "running"} onClick={onClearBrowsing}>
             {l.clear}
           </Button>
         }
@@ -219,10 +219,10 @@ function Confirm({ open, title, text, confirm, onConfirm, dismiss, onDismiss }: 
         <DialogTitle>{title}</DialogTitle>
         <BrowserDialogText className="mt-2">{text}</BrowserDialogText>
         <DialogActions>
-          <Button variant="warn" size="pill" onClick={onConfirm}>
+          <Button variant="tinted-warn" size="pill" onClick={onConfirm}>
             {confirm}
           </Button>
-          <Button variant="capsule" size="pill" onClick={onDismiss}>
+          <Button variant="tinted" size="pill" onClick={onDismiss}>
             {dismiss}
           </Button>
         </DialogActions>

@@ -132,10 +132,10 @@ export function TaskCard({
             {ask === "stop" ? l.stopQuestion : l.removeQuestion}
           </p>
           <div className="flex flex-wrap gap-3">
-            <Button variant="warn" size="pill" aria-describedby={titleId} loading={stopping} onClick={ask === "stop" ? onConfirmStop : onConfirmRemove}>
+            <Button variant="tinted-warn" size="pill" aria-describedby={titleId} loading={stopping} onClick={ask === "stop" ? onConfirmStop : onConfirmRemove}>
               {ask === "stop" ? l.confirmStop : l.confirmRemove}
             </Button>
-            <Button variant="capsule" size="pill" aria-describedby={titleId} disabled={stopping} onClick={onKeep}>
+            <Button variant="tinted" size="pill" aria-describedby={titleId} disabled={stopping} onClick={onKeep}>
               {l.keep}
             </Button>
           </div>
@@ -147,17 +147,17 @@ export function TaskCard({
               {l.resume}
             </Button>
           ) : (
-            <Button variant="capsule" size="pill" aria-describedby={titleId} disabled={pending} onClick={onAsk}>
+            <Button variant="tinted" size="pill" aria-describedby={titleId} disabled={pending} onClick={onAsk}>
               {l.ask}
             </Button>
           )}
           {!done && (
-            <Button variant="capsule" size="pill" aria-describedby={titleId} disabled={pending || ended} onClick={onStop}>
+            <Button variant={status === "paused" ? "capsule" : "tinted"} size="pill" aria-describedby={titleId} disabled={pending || ended} onClick={onStop}>
               {l.stop}
             </Button>
           )}
           {done && onRemove && (
-            <Button variant="capsule" size="pill" aria-describedby={titleId} onClick={onRemove}>
+            <Button variant="tinted" size="pill" aria-describedby={titleId} onClick={onRemove}>
               {l.remove}
             </Button>
           )}

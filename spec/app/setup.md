@@ -313,8 +313,9 @@ Every step up to the account is silent text. From the name step on, while
 set-up shows, Grace reads each line aloud and Talk is the dock's main
 button only while Grace can think and cloud speech reports it is available; otherwise the line
 stays written and Type is the main button. The Talk step is answered only
-while Grace speaks, and only once she has been heard, which also needs the
-microphone permission the system asks for; otherwise Not now is the way on.
+while Grace speaks, and only once she has been heard, which also needs
+microphone permission: Grace holds it as the tablet's device owner, and on a
+tablet she does not manage the system asks for it; otherwise Not now is the way on.
 
 ```quint
 pure def readsAloud(s: Setup): bool =
@@ -483,7 +484,8 @@ Settings opens Account even without a network connection. The device uses
 the Grace service's authenticated account and subscription response. An
 account from another service, a checkout return, or a browser tab's sign-in
 does not establish a Grace session or an active subscription. If the check
-fails, or the web account's plan could not be read, offer to check again.
+fails, or the plan of the signed-in web account or tablet could not be read,
+offer to check again.
 Account details are private to the device UI. A current subscription never
 offers checkout. A previously registered customer may both manage their
 account and subscribe again when the service reports checkout is available.
@@ -496,7 +498,9 @@ confirms the tablet sign-in in the browser.
 Each source reports through its own event. The tablet's own Grace session
 reports whether this tablet is signed in, signed out, or needs to clear a
 previous sign-in whose owner could not be verified because the credential
-expired or the service rejected it. The Grace service's
+expired or the service rejected it. Signed in, it also reports its
+account's ID, address and plan when it could read them; signed out, whether
+its service offers email sign-in. The Grace service's
 authenticated response reports only the web account, its plan and its Google
 connection; either may report that the account could not be checked. A signed-in web
 account or a tablet whose acknowledged mail lease names the signed-in owner
@@ -715,12 +719,14 @@ pure val deviceValues: Set[S::Shell] = Set(
 
 ### A signed-in account with an inactive subscription can redeem a membership code
 
-When the Grace service offers billing, Grace sends the entered code to the
-authenticated service. After the attempt, Grace reads the same account's
-subscription again and shows the reported plan. A valid code grants access
-without opening checkout. The tablet uses its own enrolled account and keeps
-the code entry and result in Account settings. A code cannot redeem against
-the browser's session when the person started on the tablet.
+When the Grace service offers billing, Grace sends the entered code and the
+account shown at submission to the authenticated service. The service refuses
+a request if the signed-in account has changed. After the attempt, Grace reads
+the same account's subscription again and shows the reported plan even if the
+redemption response was interrupted. A valid code grants access without opening
+checkout. The tablet uses its own enrolled account and keeps the code entry and
+result in Account settings. A code cannot redeem against the browser's session
+when the person started on the tablet.
 
 ```quint
 pure def mayRedeemMembershipCode(account: GraceAccount): bool =
@@ -812,14 +818,22 @@ pure def lawAMailLeaseUpgradeKeepsTheTabletSignedIn(account: GraceAccount): bool
 
 ### Google mail and calendar access requires separate consent for the Grace account
 
-Grace shows Google connection controls on the signed-in web account or on
-an enrolled tablet that can read Google status for that account. The person
-chooses mail, calendar or both. On a phone-only web account the person names
-the Google address to connect. The cloud checks the confirmed Google identity
-against the Grace account and discloses only the resulting connection.
-The web flow returns to the web account. The tablet presents Google's consent
-and returns to Account settings. Declining consent leaves the existing link
-as it was.
+When the cloud reports the Google connector is available, Grace offers a
+connection on the signed-in web account or on an enrolled tablet that knows
+its account's address and whose mail lease names that account. Connecting or
+reconnecting asks Google for the Gmail and Calendar permissions Grace uses.
+The person chooses what to allow on Google's consent screen. Grace enables
+only the features covered by those permissions. An existing link can be
+reconnected to ask again or disconnected to end access.
+
+Settings offers the connection on Email & calendar, beside Ask Grace to help,
+never on Account; until the tablet is signed in, Email & calendar offers Set
+up Grace instead. On a phone-only web account, the person names the Google
+address the first time and Grace reuses the connected address on reconnect.
+Cloud verifies the Google identity against the Grace account and discloses
+only the resulting connection. Consent returns to the web account or to the
+tablet's Email & calendar settings that started it. Cancelling leaves the
+existing link as it was.
 
 ```quint
 type GoogleLink = GoogleLinkUnknown | GoogleLinkUnavailable | GoogleLinkReady | GoogleLinkConnected({ email: str, mail: bool, calendar: bool, grant: str, sendMail: bool, trashMail: bool, writeCalendar: bool })

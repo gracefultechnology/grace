@@ -14,7 +14,7 @@ import { OverPage } from "./PageLayer.tsx";
 import { passwordDirection } from "./passwords.vibe";
 import { VoiceNoticeDialog } from "./VoiceNoticeDialog.tsx";
 import { mayOfferTalk, SpeechActions, type VoiceNotice } from "./graceSpeech.vibe";
-import { useDraft, useKeyboardHeight, usePasswordGuide, useReplyControlsSnapshot, useRuntime, useSetupSelector, useWorkspace, useWorkspaceSelector } from "./useApp.ts";
+import { useDraft, useHeard, useKeyboardHeight, useSpoken, usePasswordGuide, useReplyControlsSnapshot, useRuntime, useSetupSelector, useWorkspace, useWorkspaceSelector } from "./useApp.ts";
 import { privateFormRecovery } from "./nativePage.vibe";
 import { guidedAuthority, guidedOwner } from "./managedReads.vibe";
 
@@ -116,12 +116,31 @@ function GraceVoice({ expanded }: { expanded: boolean }) {
   );
 }
 
-const Transcript = memo(function Transcript({ messages }: { messages: Workspace["assistant"]["conversation"]["messages"] }) {
+function spokenSplit(text: string, fraction: number) {
+  if (fraction >= 1) return { said: text, rest: "" };
+  const reached = text.indexOf(" ", Math.floor(text.length * fraction));
+  const cut = fraction <= 0 ? 0 : reached < 0 ? text.length : reached;
+  return { said: text.slice(0, cut), rest: text.slice(cut).trim() };
+}
+
+const Transcript = memo(function Transcript({ messages, speaking, thinking }: {
+  messages: Workspace["assistant"]["conversation"]["messages"];
+  speaking: number | undefined;
+  thinking: boolean;
+}) {
+  const last = messages.length - 1;
   return (
     <>
-      {messages.map((message, index) =>
+      {messages.map((message, index) => {
         // eslint-disable-next-line @eslint-react/no-array-index-key -- the transcript only grows at its end
-        message.author === "HumanMessage" ? <Said key={index}>{message.text}</Said> : <Answered key={index}>{message.text}</Answered>)}
+        if (message.author === "HumanMessage") return <Said key={index}>{message.text}</Said>;
+        // eslint-disable-next-line @eslint-react/no-array-index-key -- the transcript only grows at its end
+        if (index !== last || speaking === undefined) return <Answered key={index}>{message.text}</Answered>;
+        const { said, rest } = spokenSplit(message.text, speaking);
+        // eslint-disable-next-line @eslint-react/no-array-index-key -- the transcript only grows at its end
+        return <GraceBubble key={index} activity="speaking" rest={rest}>{said || undefined}</GraceBubble>;
+      })}
+      {thinking && <GraceBubble activity="thinking" activityLabel="Grace is thinking" />}
     </>
   );
 });
@@ -143,17 +162,18 @@ type ComposerProps = {
   current: () => Workspace;
   requestGuide: (revision: number) => Promise<boolean>;
   say: ReturnType<typeof useWorkspace>["say"];
+  heard: string | undefined;
 };
 
 function GraceComposer({
   conversationDraft, generation, typing, expanded, localCommands, reasoningAvailable, turn, voice,
-  canTalk, needsMicPermission, talk, interact, editDraft, current, requestGuide, say,
+  canTalk, needsMicPermission, talk, interact, editDraft, current, requestGuide, say, heard,
 }: ComposerProps) {
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const pendingEditRef = useRef<Promise<unknown>>(Promise.resolve());
   const [draft, setDraft] = useDraft(conversationDraft, typing, generation);
   return (
-    <GraceDock value={draft} placeholder={localCommands ? "Type a Passwords command" : undefined} maxLines={expanded ? 6 : 4} mic={voice}
+    <GraceDock value={heard ?? draft} listening={heard !== undefined} placeholder={localCommands ? "Type a Passwords command" : undefined} maxLines={expanded ? 6 : 4} mic={voice}
       quiet={((localCommands || !reasoningAvailable) && passwordDirection(draft) === "NoPasswordGuide") || turn === "Thinking"}
       micUnavailable={!canTalk ? (localCommands ? "Type a Passwords command" : "Type your request") : needsMicPermission ? "Allow the microphone to talk to Grace" : undefined}
       onFixMic={needsMicPermission ? () => talk() : undefined} fixMicLabel={needsMicPermission ? "Allow mic" : undefined}
@@ -191,6 +211,8 @@ function GracePanel({ open, onClosed, onHeightChange }: { open: boolean; onClose
   const [stepCheck, setStepCheck] = useState<{ key: string; result?: GuidedCheck }>();
   const [linkFeedback, setLinkFeedback] = useState<{ key: string; attempt: symbol; result?: BrowserGuidance }>();
   const keyboard = useKeyboardHeight();
+  const heard = useHeard();
+  const spoken = useSpoken();
   const cancelVoiceNotice = useCallback(() => setVoiceNotice(undefined), []);
 
   const reviewSteps = workspace?.review.request.steps;
@@ -344,10 +366,13 @@ function GracePanel({ open, onClosed, onHeightChange }: { open: boolean; onClose
           <GraceComposer conversationDraft={conversation.draft} generation={conversation.generation} typing={assistant.keyboard === "ChatKeyboard"} expanded={expanded}
             localCommands={localCommands} reasoningAvailable={device.reasoningAvailable} turn={conversation.turn} voice={conversation.voice}
             canTalk={canTalk} needsMicPermission={needsMicPermission} talk={talk} interact={interact} editDraft={editDraft}
-            current={current} requestGuide={guide.request} say={say} />
+            current={current} requestGuide={guide.request} say={say}
+            heard={heard?.token === conversation.generation && conversation.turn === "Listening" ? heard.words : undefined} />
         }>
         <GraceMessages compact={!expanded}>
-          <Transcript messages={conversation.messages} />
+          <Transcript messages={conversation.messages}
+            speaking={conversation.turn === "Speaking" && conversation.messages.at(-1)?.author === "GraceMessage" ? (spoken?.token === conversation.generation ? spoken.fraction : 0) : undefined}
+            thinking={conversation.turn === "Thinking" && conversation.origin !== "OpeningLine"} />
           {currentOffer && currentOffer.labels.length > 0 && (
             <AnswerChips>{currentOffer.labels.map((offerLabel, index) =>
               <AnswerChip key={offerLabel} onClick={() => chooseReply(currentOffer.id, index)}>{offerLabel}</AnswerChip>)}</AnswerChips>

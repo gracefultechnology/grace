@@ -14,7 +14,7 @@ import { EmailCompose } from "./EmailCompose.tsx";
 import { chooseMailLink, type LinkChoice } from "./mailLink.vibe";
 import { messageLinkParts } from "./messageLinks.vibe";
 import { headerFor, queuedAt, recipientsOf } from "./mail.vibe";
-import { type MailInstance, type MailWriter, mailThumbnail, useAccountIds, useAccounts, useFiles, useMail, useMailContent, useMailFile, useMailHeld, useMinute, useRuntime, useWorkspace, WithMailboxes } from "./useApp.ts";
+import { type MailInstance, type MailWriter, mailAddressParts, mailThumbnail, useAccountIds, useAccounts, useFiles, useMail, useMailContent, useMailFile, useMailHeld, useMinute, useRuntime, useWorkspace, WithMailboxes } from "./useApp.ts";
 
 type Covered = { inert?: boolean; "aria-hidden"?: boolean };
 type Read = (id: number, ref: string) => MailContent | undefined;
@@ -77,14 +77,10 @@ function when(at: number, nowMs: number, todayStart: number, yesterdayStart: num
   return mailDay.format(at);
 }
 
-const parts = (text: string) => {
-  const [, display = "", address = text] = /^\s*"?([^"<]*?)"?\s*<([^>]+)>\s*$/.exec(text) ?? [];
-  return { display, address: address.trim() };
-};
-const addressOf = (text: string) => parts(text).address;
+const addressOf = (text: string) => mailAddressParts(text).address;
 
 function named(text: string, nameOf: (address: string) => string) {
-  const { display, address } = parts(text);
+  const { display, address } = mailAddressParts(text);
   const known = nameOf(address);
   return known !== address ? known : display || known;
 }
@@ -284,7 +280,7 @@ function Mail({ registry, accountCan, accountSend, boxes, ...props }: MailProps)
         backLabel={backTo[m.folder]} onBack={offer(opening, { type: "showInbox" })} {...frame} />
       {ready && m.link.status === "LinkHeld" && <BrowserDialog title="Open this link?" tone="caution" onEscape={() => follow(m.link.link, "cancel")} actions={<>
         <Button variant="prominent" size="pill" onClick={() => follow(m.link.link, "cancel")}>Stay in email</Button>
-        <Button variant="capsule" size="pill" onClick={() => follow(m.link.link, "confirm")}>Open in Browser</Button>
+        <Button variant="tinted" size="pill" onClick={() => follow(m.link.link, "confirm")}>Open in Browser</Button>
       </>}><BrowserDialogText className="break-all">{m.link.link}</BrowserDialogText></BrowserDialog>}
       {unopenedLink === linkSource && <Toast placement="screen">This link couldn’t open.</Toast>}
       {toast}
