@@ -10,6 +10,14 @@ import "../src/main.css";
 
 actOnScreen();
 
+const signedInTablet = (accountId: string, leaseVersion: string) => ({
+  status: () => Promise.resolve({ kind: "signedIn" as const, voiceDisclosureScope: "verified-owner", mailLease: { accountId, leaseVersion } }),
+  beginSignIn: () => Promise.reject(new Error("Already signed in on this device")),
+  cleanupLegacySignIn: () => Promise.reject(new Error("Already signed in on this device")),
+  signOut: () => Promise.resolve(),
+  addListener: () => Promise.resolve({ remove: () => Promise.resolve() }),
+});
+
 it.each(["confirmed", "interrupted"] as const)('Redeem and reconnect Google (%s) (spec/app/setup.md, "Google mail and calendar access requires separate consent for the Grace account")', async (response) => {
   const original = location.href;
   history.replaceState(null, "", "#account");
@@ -144,11 +152,7 @@ it.each(["confirmed", "interrupted"] as const)('Redeem and reconnect Google (%s)
   const tablet = tabletView(ManagedRuntime.make(application(undefined, undefined, {
     native: true,
     account: {
-      status: () => Promise.resolve({ kind: "signedIn", voiceDisclosureScope: "verified-owner", mailLease: { accountId: device.id, leaseVersion } }),
-      beginSignIn: () => Promise.reject(new Error("Already signed in on this device")),
-      cleanupLegacySignIn: () => Promise.reject(new Error("Already signed in on this device")),
-      signOut: () => Promise.resolve(),
-      addListener: () => Promise.resolve({ remove: () => Promise.resolve() }),
+      ...signedInTablet(device.id, leaseVersion),
       readGoogle: (request) => {
         expect(request).toMatchObject({ accountId: device.id, leaseVersion, route: "status" });
         return body({ accountId: device.id, provider: "google", side: "owner", mode: "cloud_managed", configured: true, connected,
@@ -622,11 +626,7 @@ it("A signed-in tablet asks to add email on Home until Google mail may be read",
   const runtime = ManagedRuntime.make(application(undefined, undefined, {
     native: true,
     account: {
-      status: () => Promise.resolve({ kind: "signedIn", voiceDisclosureScope: "verified-owner", mailLease: { accountId, leaseVersion } }),
-      beginSignIn: () => Promise.reject(new Error("Already signed in on this device")),
-      cleanupLegacySignIn: () => Promise.reject(new Error("Already signed in on this device")),
-      signOut: () => Promise.resolve(),
-      addListener: () => Promise.resolve({ remove: () => Promise.resolve() }),
+      ...signedInTablet(accountId, leaseVersion),
       readGoogle: (input) => {
         if (input.route === "status") return result({
           accountId, provider: "google", side: "owner", mode: "cloud_managed", configured: true, connected,
