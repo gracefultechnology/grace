@@ -45,6 +45,7 @@ export service Conversation {
   checkGuidedRead(): GuidedCheck!!
   confirmSortName(correction: GuidedNameCorrection): boolean!!
   help(need: Help): void!!
+  greet(): void!!
   startReadReview(revision: number): boolean!!
   resumeReadPlan(): boolean!!
 }
@@ -65,10 +66,22 @@ schema Chunk { choices: Choice[] }
 
 error Unanswered { status: number }
 
-effect function greetEmptyChat(workspace: Workspaces.Shape) {
+effect function openForHelp(workspace: Workspaces.Shape, helping: Ref.Ref<boolean>, need: Help, accounts: Effect.Effect<Parameters<typeof helpWith>[1]>, ask: (context: string) => Effect.Effect<boolean>) {
+  const text = helpWith(need, try accounts)
+  const context = try Effect.orDie(Effect.try(() => withhold({ text, passwords: [] })))
+  try Ref.set(helping, true)
+  try Effect.ensuring(effect {
+    workspace.send({ type: "openGrace" }, "Person") catch () => undefined
+    workspace.send({ type: "interact", input: { tag: "Resize", expanded: false } }, "Person") catch () => undefined
+    try ask(context)
+  }, Ref.set(helping, false))
+}
+
+effect function greetEmptyChat(workspace: Workspaces.Shape, helping: Ref.Ref<boolean>) {
   const empty = Stream.changes(Stream.map(workspace.changes, ({ assistant: { presentation, conversation: c } }) =>
     presentation !== "Closed" && c.messages.length === 0 && c.turn === "Ready" && !c.voice))
   try Stream.runForEach(Stream.filter(empty, (due) => due), effect () => {
+    if (try Ref.get(helping)) return
     const opened = workspace.send({ type: "interact", input: { tag: "HostTurn", turnOrigin: "OpeningLine" } }, "Host") catch () => undefined
     if (opened === undefined) return
     const { assistant: { conversation }, preferences } = opened.state
@@ -478,6 +491,7 @@ export const conversation = (link: CloudLink | undefined) => Layer.effect(Conver
   const guide = try BrowserGuide
   const managed = try ManagedReads
   const accepting = try Semaphore.make(1)
+  const helping = try Ref.make(false)
   const asked = try Ref.make<{ generation: number; source: TurnSource } | undefined>(undefined)
   const last = try Ref.make<Last>({ notDone: [], unread: [] })
   const told = try Ref.make<{ readonly next: number; readonly items: readonly { readonly seq: number; readonly text: string }[] }>({ next: 0, items: [] })
@@ -595,7 +609,7 @@ export const conversation = (link: CloudLink | undefined) => Layer.effect(Conver
     const availability = { connection: device.connectivity, reasoning: true, microphone: device.microphoneAllowed, observation: device.observationAllowed }
     workspace.send({ type: "setAvailability", availability }, "Host") catch () => undefined
     const thinking = Stream.changes(Stream.map(workspace.changes, ({ assistant: { conversation: c } }) => c.turn === "Thinking" && c.origin !== "OpeningLine" ? c.generation : -1))
-    try fork.scoped Effect.all([greetEmptyChat(workspace), Stream.runDrain(Stream.switchMap(thinking, (token) => token < 0 ? Stream.empty : Stream.fromEffect(answer(link, token))))], { concurrency: "unbounded" })
+    try fork.scoped Effect.all([greetEmptyChat(workspace, helping), Stream.runDrain(Stream.switchMap(thinking, (token) => token < 0 ? Stream.empty : Stream.fromEffect(answer(link, token))))], { concurrency: "unbounded" })
   }
 
   return {
@@ -723,10 +737,7 @@ export const conversation = (link: CloudLink | undefined) => Layer.effect(Conver
     },
     say: (input) => take(input, { origin: origins[input.tag] }),
     hear: (input) => take(input, { origin: "Spoken" }, "Host"),
-    help: effect (need) => {
-      const text = helpWith(need, try registry.get())
-      const context = try Effect.orDie(Effect.try(() => withhold({ text, passwords: [] })))
-      try take(askedForHelp, { origin: "AskedForHelp", context })
-    }
+    help: (need) => openForHelp(workspace, helping, need, registry.get(), (context) => take(askedForHelp, { origin: "AskedForHelp", context })),
+    greet: () => greetEmptyChat(workspace, helping)
   }
 }).pipe(Layer.provide(Layer.merge(client, Digest.layerWebCrypto)))

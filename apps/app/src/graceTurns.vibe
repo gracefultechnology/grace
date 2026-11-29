@@ -120,6 +120,7 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
     Queue.offerUnsafe(queue, initial)
   })
   try fork.scoped Stream.runForEach(statuses, setReady)
+  try fork.scoped turns.greet()
 
   const thinking = Stream.changes(Stream.map(workspace.changes, (state) => {
     const conversation = state.assistant.conversation

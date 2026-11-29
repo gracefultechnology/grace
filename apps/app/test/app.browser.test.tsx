@@ -1157,7 +1157,7 @@ it(`Open a control from the agent reply (spec/app/workspace.md, "Story: Open an 
       return Promise.resolve();
     });
     const state = () => runtime.runSync(Effect.flatMap(Workspaces, (machine) => machine.get())).assistant.conversation;
-    await expect.poll(() => state().messages.map((message) => message.text)).toEqual(["What can you do?", "Would you like a quick introduction?"]);
+    await expect.poll(() => state().messages.map((message) => message.text)).toEqual(["Hi. What can I help with?", "What can you do?", "Would you like a quick introduction?"]);
     await act(() => userEvent.click(page.getByRole("button", { name: "Tell me more" })));
     await expect.poll(() => sentTurn(requests[1]?.body).said).toBe("Tell me more");
     await act(() => {
@@ -1224,7 +1224,7 @@ it(`Open a control from the agent reply (spec/app/workspace.md, "Story: Open an 
     await expect.element(askGrace).toHaveAttribute("aria-pressed", "true");
     await expect.element(input).toBeVisible();
     await act(() => runtime.runPromise(Effect.flatMap(Workspaces, (machine) => machine.send({ type: "newConversation" }, "Person"))));
-    await expect.poll(() => state().messages).toEqual([]);
+    await expect.poll(() => state().messages.map((message) => message.text)).toEqual(["Hi. What can I help with?"]);
     const startedOver = requests.length;
     const review = page.getByRole("region", { name: "Review read plan" });
     const plan = page.getByRole("region", { name: "Task plan" });
@@ -1473,6 +1473,12 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
   const root = createRoot(host);
   try {
     const workspace = () => runtime.runSync(Effect.flatMap(Workspaces, (machine) => machine.get()));
+    const greeting = "Hi. What can I help with?";
+    const greeted = async () => {
+      await expect.poll(() => [workspace().assistant.conversation.turn, workspace().assistant.conversation.messages.map((turn) => turn.text)]).toEqual(["Ready", [greeting]]);
+      calls.splice(0);
+      phrases.splice(0);
+    };
     await act(() => Promise.resolve(root.render(<App runtime={runtime} />)));
     await expect.poll(() => workspace().device.reasoningAvailable).toBe(true);
     const press = (control: Locator) => act(() => userEvent.click(control));
@@ -1581,6 +1587,7 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
       await expect.element(page.getByText(voiceDisclosure, { exact: true })).toBeVisible();
       await press(page.getByRole("button", { name: "Close Settings", exact: true }));
       await press(ask);
+      await greeted();
       await press(talkControl);
       await expect.element(notice.getByText(voiceDisclosure)).toBeVisible();
       await press(notice.getByRole("button", { name: "Cancel" }));
@@ -1598,7 +1605,7 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
       await expect.poll(() => sentTurn(requests[0]?.body).said, { timeout: 30000 }).toBe(voiceInput);
       await act(async () => {
         await expect.poll(() => recordedFrames).toBeGreaterThan(0);
-        await expect.poll(() => workspace().assistant.conversation.messages.map((turn) => turn.text)).toEqual([voiceInput, voiceOutput]);
+        await expect.poll(() => workspace().assistant.conversation.messages.map((turn) => turn.text)).toEqual([greeting, voiceInput, voiceOutput]);
         await expect.poll(() => [workspace().assistant.conversation.turn, captures.map((track) => track.readyState)]).toEqual(["Listening", ["live"]]);
       });
       await press(page.getByRole("switch", { name: "Mic on" }));
@@ -1660,7 +1667,7 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
       expect(audio).toHaveBeenCalledTimes(2);
       await expect.element(page.getByRole("button", { name: chips[0] })).toBeEnabled();
       nextTranscript = said[1];
-      await expect.poll(() => texts()).toEqual([voiceInput, voiceOutput, said[0], question, said[1], done]);
+      await expect.poll(() => texts()).toEqual([greeting, voiceInput, voiceOutput, said[0], question, said[1], done]);
       await expect.poll(() => [conversation().turn, conversation().voice, tracks()]).toEqual(["Listening", true, ["ended", "live"]]);
       await press(page.getByRole("switch", { name: "Mic on" }));
       await expect.poll(() => [conversation().turn, conversation().voice, tracks()]).toEqual(["Ready", false, ["ended", "ended"]]);
@@ -1735,6 +1742,7 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
     if (journey === "Keep private card inputs out of chat") {
       nextTranscript = "";
       await press(ask);
+      await greeted();
       await press(talkControl);
       await press(continueTalk);
       await expect.poll(() => recordedFrames).toBeGreaterThan(0);
@@ -1753,7 +1761,7 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
       await press(continueTalk);
       await expect.poll(() => captures.map((track) => track.readyState)).toEqual(["ended", "ended"]);
       await expect.poll(() => calls).toEqual([...speechSession, ...speechSession]);
-      expect(workspace().assistant.conversation.messages.map((turn) => turn.text)).toEqual([]);
+      expect(workspace().assistant.conversation.messages.map((turn) => turn.text)).toEqual([greeting]);
       expect(requests).toEqual([]);
       const draft = page.getByRole("textbox", { name: "Message to Grace" });
       await act(() => userEvent.fill(draft, "fixture arbitrary credential"));

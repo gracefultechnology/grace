@@ -565,8 +565,6 @@ export function workspaceActionsFor(runtime: Runtime): WorkspaceActions {
     return sendRaw(event, by);
   };
   const help = async (need: Help) => {
-    for (const event of [{ type: "openGrace" }, compact] as const)
-      if (enabled(current(), event, "Person")) await send(event);
     await runtime.runPromise(Effect.flatMap(Effect.service(Conversation), (c) => c.help(need)));
   };
   const actions: WorkspaceActions = {
