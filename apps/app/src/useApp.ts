@@ -520,6 +520,8 @@ export function usePasswordGuide() {
 const pointings: Record<GuidanceKind, GuidePointing["kind"]> = { Look: "point", Tap: "instruction", Done: "confirm" };
 const compact = { type: "interact", input: { tag: "Resize", expanded: false } } as const;
 const askedForHelp = { type: "interact", input: { tag: "HostTurn", turnOrigin: "AskedForHelp" } } as const;
+export const canAskGrace = (workspace: Workspace) =>
+  enabled(workspace, { type: "openGrace" }, "Person") || enabled(workspace, compact, "Person") || enabled(workspace, askedForHelp, "Person");
 
 export function guideOn<Target extends string>(workspace: Workspace | undefined, idOf: (target: string) => Target | undefined, onClose?: () => void): Guide<Target> | undefined {
   if (workspace === undefined || !guidanceVisible(workspace) || !guidanceMayShow(workspace.assistant)) return undefined;
@@ -610,7 +612,7 @@ export function useWorkspace() {
       send: actions.send,
       guide: <Target extends string>(idOf: (target: string) => Target | undefined) =>
         guideOn(workspace, idOf, workspace && offer({ type: "interact", input: { tag: "DismissGuidance", revision: workspace.assistant.guidance.revision } })),
-      askGrace: (need: Help) => can({ type: "openGrace" }) || can(compact) || can(askedForHelp) ? () => void actions.help(need) : undefined,
+      askGrace: (need: Help) => workspace !== undefined && canAskGrace(workspace) ? () => void actions.help(need) : undefined,
       current: actions.current,
       say: actions.say,
       startReadReview: actions.startReadReview,
@@ -1036,7 +1038,7 @@ export function homeCalendar(
   return {
     events: homeEvents(registry, views, now, actions),
     status: status === "CalendarLastUpdated" ? lastUpdated(oldest("calendar", accounts, updated), now) : calendarStatusText[status],
-    hint: homeCalendarHint(status) ? "Ask Grace to add an appointment." : undefined,
+    hint: homeCalendarHint(status) ? "Ask Grace to add to your calendar." : undefined,
   };
 }
 
@@ -1131,7 +1133,7 @@ export function managedHomeCalendar(starts: readonly number[] | undefined, reada
   const status = managedHomeCalendarStatus(readable ? [...(starts ?? [])] : [], midnight(today), midnight(today + 1));
   return {
     status: status === "CalendarLastUpdated" ? undefined : calendarStatusText[status],
-    hint: homeCalendarHint(status) ? "Ask Grace to add an appointment." : undefined,
+    hint: homeCalendarHint(status) ? "Ask Grace to add to your calendar." : undefined,
   };
 }
 
