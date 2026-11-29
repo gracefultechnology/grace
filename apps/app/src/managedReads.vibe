@@ -15,6 +15,7 @@ import { webView } from "./surfacePlugin.ts"
 
 export type ReadView = "Email" | "Calendar"
 const retained = "grace-hosted-read"
+const accountPages: readonly string[] = ["AccountSettings", "EmailCalendarSettings"]
 const idField = Schema.NonEmptyString
 const dateField = Schema.String.check(Schema.makeFilter((text) => Number.isFinite(Date.parse(text))))
 schema Intent { view: "Email" | "Calendar"; returning: boolean; owner?: string; occurrence?: string }
@@ -473,8 +474,8 @@ function intentReconciler(pending: Ref.Ref<ReadIntent | undefined>) {
       (previousView.surface !== view.surface || previousView.settingsPage !== view.settingsPage)) {
       const leftTarget = !currentIntent.returning && previousView.surface === currentIntent.view && view.surface !== currentIntent.view
       const leftAccountReturn = currentIntent.returning &&
-        previousView.surface === "DeviceSettings" && previousView.settingsPage === "AccountSettings" &&
-        view.surface !== currentIntent.view && (view.surface !== "DeviceSettings" || view.settingsPage !== "AccountSettings")
+        previousView.surface === "DeviceSettings" && accountPages.includes(previousView.settingsPage) &&
+        view.surface !== currentIntent.view && (view.surface !== "DeviceSettings" || !accountPages.includes(view.settingsPage))
       if (leftTarget || leftAccountReturn) try saveIntent(pending, undefined)
     }
     previousView = { surface: view.surface, settingsPage: view.settingsPage }
@@ -915,7 +916,7 @@ export const managedReads = (native: boolean) => Layer.effect(ManagedReads, effe
       if (scope.kind !== "waiting" || !["signedOut", "connect", "mismatch", "leaseUpgrade"].includes(scope.reason)) return false
       const kept = try Ref.get(pending)
       if (!native) try saveIntent(pending, { view: scope.view, owner: kept?.owner, occurrence: kept?.occurrence, returning: true })
-      try desk.send({ type: "chooseSettingsPage", page: "AccountSettings" }, "Person")
+      try desk.send({ type: "chooseSettingsPage", page: scope.reason === "connect" ? "EmailCalendarSettings" : "AccountSettings" }, "Person")
       return true
     }
     if (command.kind === "refresh") {
@@ -994,7 +995,7 @@ export const managedReads = (native: boolean) => Layer.effect(ManagedReads, effe
     }
     try fork.scoped Stream.runForEach(Stream.zipLatest(deskView, setup.changes), effect ([view, account]) => {
       const next = try Ref.get(pending)
-      if (next?.returning && view.surface === "DeviceSettings" && view.settingsPage === "AccountSettings") {
+      if (next?.returning && view.surface === "DeviceSettings" && accountPages.includes(view.settingsPage)) {
         const scope = try scopeOf(native, next.view, account, next)
         if (scope.kind !== "ready" && (scope.kind !== "waiting" || scope.reason !== "connectorUnavailable")) return
         const opened = desk.send({ type: "visit", destination: next.view }, "Person") catch () => undefined

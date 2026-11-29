@@ -121,6 +121,8 @@ it.each(["confirmed", "interrupted"] as const)('Redeem and reconnect Google (%s)
     await reopened.render();
     await expect.element(page.getByText("Active", { exact: true })).toBeVisible();
     await expect.element(page.getByRole("button", { name: "Redeem code" })).not.toBeInTheDocument();
+    await expect.element(page.getByRole("button", { name: "Connect Gmail and Calendar" })).not.toBeInTheDocument();
+    await act(() => userEvent.click(page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Email & calendar" })));
     await act(() => userEvent.click(page.getByRole("button", { name: "Connect Gmail and Calendar" })));
     await expect.poll(() => googleReturns.length).toBe(1);
     hasWebGoogleAccess = true;
@@ -193,6 +195,7 @@ it.each(["confirmed", "interrupted"] as const)('Redeem and reconnect Google (%s)
   await act(() => userEvent.click(page.getByRole("button", { name: "Redeem code" })));
   await expect.element(page.getByText("Active", { exact: true })).toBeVisible();
   await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
+  await act(() => userEvent.click(page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Email & calendar" })));
   const googleLink = page.getByRole("button", { name: "Connect Gmail and Calendar" });
   const reconnect = page.getByRole("button", { name: "Reconnect Google" });
   const disconnect = page.getByRole("button", { name: "Disconnect Google" });
@@ -395,7 +398,7 @@ it('Retry tablet sign-in inside Grace (spec/app/setup.md, "Google sign-in stays 
   const button = (name: string) => page.getByRole("button", { name, exact: true });
   const startingLocation = window.location.href;
   await act(() => userEvent.click(button("Settings")));
-  await act(() => userEvent.click(button("Account")));
+  await act(() => userEvent.click(button("Set up Grace")));
   const clear = button("Clear old sign-in");
   const confirm = button("Confirm clearing old sign-in");
   const signIn = button("Sign in with Google");

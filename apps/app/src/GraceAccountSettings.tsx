@@ -1,21 +1,91 @@
 // spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"; spec/app/setup.md, "An enrolled tablet offers one sign-in to update mail and calendar access"; spec/app/setup.md, "Google sign-in stays with the surface that started it"; spec/app/setup.md, "Google mail and calendar access requires separate consent for the Grace account"
-import { AccountFacts, Button, Input, PageHeading, PageText, RetryNotice } from "@repo/ui";
+import { AccountFacts, Button, Dialog, DialogContent, DialogTitle, GraceOffer, Input, PageText, RetryNotice } from "@repo/ui";
 import { Effect, Exit } from "effect";
 import { useId, useState, useTransition } from "react";
 import { useMachine } from "../gen/app__setup.react.ts";
-import { accountDetails, hasActiveSubscription, mayBeginDeviceSignIn, mayBeginMailLeaseUpgrade, mayCancelMailLeaseUpgrade, mayCheckAccountAgain, mayCleanupLegacySignIn, mayOfferGoogleLink, mayOpenBillingPortal, mayRedeemMembershipCode, mayStartCheckout, mayUseTabletEmailCode, showsMailLeaseUpgrade, showsTabletSignIn } from "../gen/app__setup.ts";
+import { accountDetails, type GraceAccount, hasActiveSubscription, mayBeginDeviceSignIn, mayBeginMailLeaseUpgrade, mayCancelMailLeaseUpgrade, mayCheckAccountAgain, mayCleanupLegacySignIn, mayOfferGoogleLink, mayOpenBillingPortal, mayRedeemMembershipCode, mayStartCheckout, mayUseTabletEmailCode, showsMailLeaseUpgrade, showsTabletSignIn } from "../gen/app__setup.ts";
 import { AccountActions, type Operation } from "./graceAccount.vibe";
 import { useRuntime } from "./useApp.ts";
 import { GraceSignInCode } from "./GraceSignInCode.tsx";
 
-/** @model spec/app/setup.md */
-export function GraceAccountSettings() {
+function useAccountOperations() {
   const runtime = useRuntime();
   const setup = useMachine(runtime).state;
-  const snapshot = setup?.graceAccount;
-  const link = setup?.googleLink;
   const [pending, startTransition] = useTransition();
   const [failed, setFailed] = useState<Operation["kind"]>();
+  const run = (operation: Operation, onSuccess?: () => void) => startTransition(async () => {
+    setFailed(undefined);
+    const result = await runtime.runPromiseExit(Effect.flatMap(AccountActions, (actions) => actions.run(operation)));
+    if (Exit.isSuccess(result) && result.value) onSuccess?.();
+    else setFailed(operation.kind);
+  });
+  return { setup, pending, failed, run };
+}
+
+export function isSetUp(account: GraceAccount | undefined): boolean {
+  return account?.tag !== "GraceSignedOut" && account?.tag !== "GraceDeviceSignedOut";
+}
+
+/** @model spec/app/setup.md */
+export function GoogleConnection({ onSetUp, onAskGrace }: { onSetUp: () => void; onAskGrace?: () => void }) {
+  const { setup, pending, failed, run } = useAccountOperations();
+  const addressId = useId();
+  const account = setup?.graceAccount;
+  const link = setup?.googleLink;
+  if (account === undefined || link === undefined || account.tag === "CheckingAccount" || link.tag === "GoogleLinkUnknown") {
+    return <PageText role="status">Checking your account…</PageText>;
+  }
+  const member = accountDetails(account);
+  const offered = member.tag === "TabletAccountKnown" && mayOfferGoogleLink(account, link);
+  const connected = link.tag === "GoogleLinkConnected";
+  return (
+    <section data-sensitive="true" aria-busy={pending || undefined} className="flex flex-col items-start gap-5">
+      {failed && <RetryNotice role="alert">{failed === "disconnectGoogle" ? "Grace couldn’t disconnect Google. Try again." : "Google didn’t connect. Check which account you chose and try again."}</RetryNotice>}
+      {!isSetUp(account) ? (
+        <>
+          <PageText>First, set up Grace. Then your email and calendar can come here.</PageText>
+          <Button variant="prominent" size="pill" onClick={onSetUp}>Set up Grace</Button>
+        </>
+      ) : connected ? (
+        <>
+          <AccountFacts facts={[{ label: "Google connected", value: link.email }]} />
+          {offered && (
+            <div className="flex max-w-full flex-wrap gap-3">
+              <Button variant="tinted" size="pill" disabled={pending} onClick={() => run({ kind: "connectGoogle", expectedEmail: link.email })}>Reconnect Google</Button>
+              <Button variant="tinted-warn" size="pill" disabled={pending} onClick={() => run({ kind: "disconnectGoogle" })}>Disconnect Google</Button>
+            </div>
+          )}
+        </>
+      ) : offered ? (
+        <>
+          <PageText>Get your email and calendar here.</PageText>
+          <form className="flex max-w-full flex-col items-start gap-3" onSubmit={(event) => {
+            event.preventDefault();
+            const address = new FormData(event.currentTarget).get("google-email");
+            run({ kind: "connectGoogle", expectedEmail: typeof address === "string" ? address.trim() : "" });
+          }}>
+            {account.tag === "GraceSignedIn" && member.email === "" && (
+              <>
+                <label htmlFor={addressId}>Google email address</label>
+                <Input id={addressId} name="google-email" type="email" autoComplete="email" disabled={pending} required />
+              </>
+            )}
+            <Button type="submit" variant="prominent" size="pill" disabled={pending}
+              className="max-sm:h-auto max-sm:min-h-16 max-sm:max-w-full max-sm:px-4 max-sm:whitespace-normal">Connect Gmail and Calendar</Button>
+          </form>
+          {onAskGrace && <GraceOffer layout="row" className="w-full" message="Not sure how? Ask Grace to help." onAction={onAskGrace} />}
+        </>
+      ) : (
+        <PageText role="status">Email and calendar can’t connect right now.</PageText>
+      )}
+    </section>
+  );
+}
+
+/** @model spec/app/setup.md */
+export function GraceAccountSettings() {
+  const { setup, pending, failed, run: operate } = useAccountOperations();
+  const snapshot = setup?.graceAccount;
   const [returnFailed, setReturnFailed] = useState(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.get("authError") === "google_failed") return "Google sign-in didn’t finish.";
@@ -24,18 +94,14 @@ export function GraceAccountSettings() {
   });
   const [confirmation, setConfirmation] = useState<"signOut" | "cleanupLegacySignIn">();
   const [provider, setProvider] = useState<"email" | "sms">();
-  const googleAddressId = useId();
   const membershipCodeId = useId();
-  const run = (operation: Operation, onSuccess?: () => void) => startTransition(async () => {
-    setFailed(undefined);
+  const run = (operation: Operation, onSuccess?: () => void) => {
     setReturnFailed("");
-    const result = await runtime.runPromiseExit(Effect.flatMap(AccountActions, (actions) => actions.run(operation)));
-    if (Exit.isSuccess(result) && result.value) {
+    operate(operation, () => {
       setConfirmation(undefined);
       onSuccess?.();
-    }
-    else setFailed(operation.kind);
-  });
+    });
+  };
   const tabletRequested = setup !== undefined && showsTabletSignIn(setup.tabletSignIn);
   const signedIn = snapshot?.tag === "GraceSignedIn";
   const member = snapshot === undefined ? undefined : accountDetails(snapshot);
@@ -45,13 +111,11 @@ export function GraceAccountSettings() {
   const canRetry = snapshot !== undefined && mayCheckAccountAgain(snapshot);
   const active = snapshot !== undefined && hasActiveSubscription(snapshot);
   const failureMessage = failed === "signIn" || failed === "beginLeaseUpgrade" ? "Google sign-in didn’t finish. Try again." :
-    failed === "connectGoogle" ? "Google didn’t connect. Check which account you chose and try again." :
     failed === "sendCode" ? "Grace couldn’t send a sign-in code. Try again." :
     failed === "verifyCode" ? "Grace couldn’t verify your sign-in. Check the latest code or go back to sign in with Google." :
     failed === "redeemMembershipCode" ? "Grace couldn’t redeem that code. Check it and try again." : "Grace couldn’t finish that request. Try again.";
   return (
     <section data-sensitive="true" aria-busy={pending || undefined} className="flex flex-col items-start gap-5">
-      <PageHeading>Grace account</PageHeading>
       {returnFailed && <RetryNotice role="alert">{returnFailed}</RetryNotice>}
       {failed && (failed !== "authorizeDevice" || tabletRequested) && <RetryNotice role="alert">{failureMessage}</RetryNotice>}
       {snapshot === undefined || snapshot.tag === "CheckingAccount" ? <PageText role="status">Checking your account…</PageText> : null}
@@ -122,40 +186,26 @@ export function GraceAccountSettings() {
               <Button type="submit" variant="tinted" size="pill" disabled={pending || confirmingSignOut}>Redeem code</Button>
             </form>
           )}
-          {link?.tag === "GoogleLinkConnected" && <AccountFacts facts={[{ label: "Google connected", value: link.email }]} />}
-          {link !== undefined && mayOfferGoogleLink(snapshot, link) && (
-            <form key={`google-${member.accountId}`} className="flex max-w-full flex-col items-start gap-3" onSubmit={(event) => {
-              event.preventDefault();
-              const address = new FormData(event.currentTarget).get("google-email");
-              run({ kind: "connectGoogle", expectedEmail: typeof address === "string" ? address.trim() : "" });
-            }}>
-              {signedIn && member.email === "" && link.tag === "GoogleLinkReady" && (
-                <>
-                  <label htmlFor={googleAddressId}>Google email address</label>
-                  <Input id={googleAddressId} name="google-email" type="email" autoComplete="email" disabled={pending || confirmingSignOut} required />
-                </>
-              )}
-              <div className="flex max-w-full flex-wrap gap-3">
-                <Button type="submit" variant="tinted" size="pill" disabled={pending || confirmingSignOut}
-                  className="max-sm:h-auto max-sm:min-h-16 max-sm:max-w-full max-sm:px-4 max-sm:whitespace-normal">
-                  {link.tag === "GoogleLinkConnected" ? "Reconnect Google" : "Connect Gmail and Calendar"}
-                </Button>
-                {link.tag === "GoogleLinkConnected" && (
-                  <Button type="button" variant="tinted" size="pill" disabled={pending || confirmingSignOut} onClick={() => run({ kind: "disconnectGoogle" })}>Disconnect Google</Button>
-                )}
-              </div>
-            </form>
-          )}
         </>
       )}
-      {accountAction && (confirmingSignOut ? (
-        <div className="flex flex-wrap gap-3">
-          <Button variant="tinted" size="pill" disabled={pending} onClick={() => setConfirmation(undefined)}>{needsCleanup ? "Cancel" : "Stay signed in"}</Button>
-          <Button variant="tinted-warn" size="pill" disabled={pending} onClick={() => run({ kind: accountAction })}>{needsCleanup ? "Confirm clearing old sign-in" : "Confirm sign out"}</Button>
-        </div>
-      ) : (
-        <Button variant="tinted-warn" size="pill" disabled={pending} onClick={() => setConfirmation(accountAction)}>{needsCleanup ? "Clear old sign-in" : "Sign out"}</Button>
-      ))}
+      {accountAction && (
+        <>
+          <Button variant="tinted-warn" size="pill" disabled={pending} onClick={() => setConfirmation(accountAction)}>{needsCleanup ? "Clear old sign-in" : "Sign out"}</Button>
+          <Dialog open={confirmingSignOut} onOpenChange={(open) => { if (!open && !pending) setConfirmation(undefined); }}>
+            <DialogContent className="gap-0">
+              <DialogTitle>{needsCleanup ? "Clear the old sign-in?" : "Sign out of Grace?"}</DialogTitle>
+              <p className="m-0 mt-2 text-body-lg leading-[30px] text-muted-foreground">
+                {needsCleanup ? "Then you can set up Grace again." : "Grace can’t talk with you or read your email and calendar until you set her up again."}
+              </p>
+              {failed === accountAction && <RetryNotice role="alert" className="mt-4">{failureMessage}</RetryNotice>}
+              <div className="mt-6 flex flex-col gap-3">
+                <Button variant="tinted-warn" size="pill" className="w-full" loading={pending} onClick={() => run({ kind: accountAction })}>{needsCleanup ? "Confirm clearing old sign-in" : "Confirm sign out"}</Button>
+                <Button variant="tinted" size="pill" className="w-full" disabled={pending} onClick={() => setConfirmation(undefined)}>{needsCleanup ? "Cancel" : "Stay signed in"}</Button>
+              </div>
+            </DialogContent>
+          </Dialog>
+        </>
+      )}
     </section>
   );
 }

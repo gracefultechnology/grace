@@ -56,7 +56,8 @@ rail's buttons, segmented choices and menu options. No outlines.
 App windows float 6px from the rail and the screen edges, `rounded-window`, white with `shadow-float`. A window
 fills the place it is given; `ScreenSlot` (`besideRail`) is that place on the screen, for windows and Grace alike. The
 header is two glass capsules over the scrolling content; the title sits on the ✕'s row. Split apps keep
-their side list (`sidebar`) still while the page beside it scrolls. One margin: 24px.
+their side list (`sidebar`) still while the page beside it scrolls. Settings' header names the open page with its
+icon ("Wi-Fi", "Account"), never "Settings", and the page repeats no title of its own. One margin: 24px.
 
 ## Grace
 

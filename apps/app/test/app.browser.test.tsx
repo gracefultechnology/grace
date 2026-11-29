@@ -2326,7 +2326,7 @@ it('Return to owned Google mail and calendar (spec/app/setup.md, "Story: Read th
     await tap("Settings");
     await act(() => page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Email & calendar" }).click());
     await expect.element(page.getByText(person.email, { exact: true })).toBeVisible();
-    await expect.element(page.getByRole("button", { name: "Manage connections in Grace account" })).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Manage connections in Grace account" })).not.toBeInTheDocument();
     await expect.element(page.getByText("previous@example.test", { exact: true })).not.toBeInTheDocument();
     await tap("Close Settings");
     await tap("Page 2");
