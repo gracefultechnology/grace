@@ -1,7 +1,20 @@
 import { execFileSync } from "node:child_process";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { AuditLogService, auditLogLive, minRetentionDays, type ChainedAuditRecord } from "@repo/shared";
+import { Effect } from "effect";
 import { describe, expect, test } from "vitest";
-import { commands, defineCommand, runCli, type CliIo } from "../src/index.ts";
+import {
+  canonicalDrManifestPayload,
+  commands,
+  defineCommand,
+  runCli,
+  type CliIo,
+  type DrRestoreManifest,
+  type UnsignedDrRestoreManifest,
+} from "../src/index.ts";
 
 const templateRoot = path.resolve(import.meta.dirname, "../../..");
 const mainPath = path.resolve(import.meta.dirname, "../src/main.ts");
@@ -27,39 +40,118 @@ function parseJson(raw: string): unknown {
   return JSON.parse(raw) as unknown;
 }
 
+async function runRecorded(argv: readonly string[], rootDir = templateRoot, cwd = templateRoot) {
+  const recorder = createRecorder();
+  const exitCode = await runCli({ argv, commands, rootDir, cwd, io: recorder.io });
+  return { exitCode, out: recorder.out(), err: recorder.err() };
+}
+
+function withTempDir<T>(fn: (dir: string) => Promise<T>): Promise<T> {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "grace-cli-test-"));
+  return fn(dir).finally(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+}
+
+function discoverExpectedWorkspacePackages(rootDir: string): readonly string[] {
+  const names: string[] = [];
+  for (const container of ["apps", "packages"] as const) {
+    const dir = path.join(rootDir, container);
+    if (!fs.existsSync(dir)) continue;
+    const entries = fs
+      .readdirSync(dir, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      const manifestPath = path.join(dir, entry.name, "package.json");
+      if (!fs.existsSync(manifestPath)) continue;
+      const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8")) as { readonly name?: string };
+      names.push(typeof manifest.name === "string" && manifest.name.length > 0 ? manifest.name : `${container}/${entry.name}`);
+    }
+  }
+  return names;
+}
+
+function signDrManifest(
+  unsigned: UnsignedDrRestoreManifest,
+  privateKey: crypto.KeyObject,
+): DrRestoreManifest {
+  const signatureHex = crypto
+    .sign(null, Buffer.from(canonicalDrManifestPayload(unsigned), "utf8"), privateKey)
+    .toString("hex");
+  return { ...unsigned, signatureHex };
+}
+
+async function createSampleAuditChain(): Promise<{
+  readonly records: readonly ChainedAuditRecord[];
+  readonly merkleRootHex: string;
+}> {
+  const program = Effect.gen(function* () {
+    const audit = yield* AuditLogService;
+    yield* audit.append({
+      householdId: "hh_101",
+      category: "Phi",
+      resultKind: "AllowAudit",
+      actionCode: "phi.read.profile",
+      by: "AuditPrimaryCaregiver",
+    });
+    yield* audit.append({
+      householdId: "hh_101",
+      category: "Vault",
+      resultKind: "AllowAudit",
+      actionCode: "vault.envelope.grant",
+      by: "AuditPrimaryCaregiver",
+    });
+    yield* audit.append({
+      householdId: "hh_101",
+      category: "Emergency",
+      resultKind: "AllowAudit",
+      actionCode: "sos.dispatch.started",
+      by: "AuditResponder",
+    });
+    const sealed = yield* audit.sealBatch("AuditEnclaveService");
+    const records = yield* audit.chain();
+    return { records, merkleRootHex: sealed.merkleRootHex };
+  });
+  return Effect.runPromise(Effect.provide(program, auditLogLive()));
+}
+
 describe("project CLI", () => {
   test("lists registered commands in human and JSON help output", async () => {
-    const human = createRecorder();
-    expect(await runCli({ argv: ["--help"], commands, rootDir: templateRoot, cwd: templateRoot, io: human.io })).toBe(0);
-    expect(human.out()).toContain("Usage: pnpm cli <command> [options]");
-    expect(human.out()).toContain("status");
+    const human = await runRecorded(["--help"]);
+    expect(human.exitCode).toBe(0);
+    expect(human.out).toContain("Usage: pnpm cli <command> [options]");
+    for (const name of ["status", "audit", "dr", "privacy", "enclave"]) {
+      expect(human.out).toContain(name);
+    }
 
-    const structured = createRecorder();
-    expect(await runCli({ argv: ["help", "--json"], commands, rootDir: templateRoot, cwd: templateRoot, io: structured.io })).toBe(0);
-    expect(parseJson(structured.out())).toEqual({
-      ok: true,
-      command: "help",
-      data: {
-        commands: [
-          {
-            name: "status",
-            summary: "Inspect workspace packages, specs, and generated outputs",
-            usage: "pnpm cli status [--package <name|path>] [--json]",
-            flags: {
-              package: {
-                kind: "string",
-                short: "p",
-                description: "Filter to one workspace package by name or relative path",
-              },
-            },
-          },
-        ],
-      },
-    });
+    const structured = await runRecorded(["help", "--json"]);
+    expect(structured.exitCode).toBe(0);
+    const helpPayload = parseJson(structured.out) as {
+      readonly ok: boolean;
+      readonly command: string;
+      readonly data: {
+        readonly commands: readonly {
+          readonly name: string;
+          readonly summary: string;
+          readonly usage: string;
+          readonly flags: Record<string, unknown>;
+        }[];
+      };
+    };
+    expect(helpPayload.ok).toBe(true);
+    expect(helpPayload.command).toBe("help");
+    expect(helpPayload.data.commands.map((cmd) => cmd.name)).toEqual([
+      "status",
+      "audit",
+      "dr",
+      "privacy",
+      "enclave",
+    ]);
 
-    const single = createRecorder();
-    expect(await runCli({ argv: ["status", "--help", "--json"], commands, rootDir: templateRoot, cwd: templateRoot, io: single.io })).toBe(0);
-    expect(parseJson(single.out())).toEqual({
+    const single = await runRecorded(["status", "--help", "--json"]);
+    expect(single.exitCode).toBe(0);
+    expect(parseJson(single.out)).toEqual({
       ok: true,
       command: "help",
       data: {
@@ -78,9 +170,9 @@ describe("project CLI", () => {
   });
 
   test("status inspects workspace packages and specs and supports filtering", async () => {
-    const all = createRecorder();
-    expect(await runCli({ argv: ["status", "--json"], commands, rootDir: templateRoot, cwd: templateRoot, io: all.io })).toBe(0);
-    const parsed = parseJson(all.out()) as {
+    const all = await runRecorded(["status", "--json"]);
+    expect(all.exitCode).toBe(0);
+    const parsed = parseJson(all.out) as {
       readonly ok: boolean;
       readonly command: string;
       readonly data: {
@@ -92,11 +184,23 @@ describe("project CLI", () => {
     expect(parsed.ok).toBe(true);
     expect(parsed.command).toBe("status");
     expect(parsed.data.specs).toContain("spec/index.md");
-    expect(parsed.data.packages.map((pkg) => pkg.name)).toEqual(["@repo/app", "@repo/benchmark", "@grace/cloud", "@repo/cli", "@repo/design-system", "@repo/ui"]);
+    const packageNames = parsed.data.packages.map((pkg) => pkg.name);
+    expect(packageNames).toEqual(discoverExpectedWorkspacePackages(templateRoot));
+    expect(packageNames).toEqual(
+      expect.arrayContaining([
+        "@repo/app",
+        "@grace/cloud",
+        "@repo/cli",
+        "@repo/design-system",
+        "@repo/platform",
+        "@repo/shared",
+        "@repo/ui",
+      ]),
+    );
 
-    const filtered = createRecorder();
-    expect(await runCli({ argv: ["status", "-p", "@repo/app", "--json"], commands, rootDir: templateRoot, cwd: templateRoot, io: filtered.io })).toBe(0);
-    const filteredParsed = parseJson(filtered.out()) as {
+    const filtered = await runRecorded(["status", "-p", "@repo/app", "--json"]);
+    expect(filtered.exitCode).toBe(0);
+    const filteredParsed = parseJson(filtered.out) as {
       readonly ok: boolean;
       readonly command: string;
       readonly data: {
@@ -109,29 +213,29 @@ describe("project CLI", () => {
       { name: "@repo/app", path: "apps/app" },
     ]);
 
-    const missing = createRecorder();
-    expect(await runCli({ argv: ["status", "--package", "@repo/missing", "--json"], commands, rootDir: templateRoot, cwd: templateRoot, io: missing.io })).toBe(1);
-    const missingParsed = parseJson(missing.out()) as { readonly ok: boolean; readonly command: string; readonly error: string };
+    const missing = await runRecorded(["status", "--package", "@repo/missing", "--json"]);
+    expect(missing.exitCode).toBe(1);
+    const missingParsed = parseJson(missing.out) as { readonly ok: boolean; readonly command: string; readonly error: string };
     expect(missingParsed.ok).toBe(false);
     expect(missingParsed.command).toBe("status");
     expect(missingParsed.error).toContain("@repo/missing");
 
-    const empty = createRecorder();
-    expect(await runCli({ argv: ["status", "--package", "", "--json"], commands, rootDir: templateRoot, cwd: templateRoot, io: empty.io })).toBe(1);
-    const emptyParsed = parseJson(empty.out()) as { readonly ok: boolean; readonly command: string; readonly error: string };
+    const empty = await runRecorded(["status", "--package", "", "--json"]);
+    expect(empty.exitCode).toBe(1);
+    const emptyParsed = parseJson(empty.out) as { readonly ok: boolean; readonly command: string; readonly error: string };
     expect(emptyParsed.ok).toBe(false);
     expect(emptyParsed.command).toBe("status");
     expect(emptyParsed.error).toContain('Unknown workspace package ""');
   });
 
   test("returns exit code 2 on unknown commands and unknown flags", async () => {
-    const unknownCmd = createRecorder();
-    expect(await runCli({ argv: ["nope"], commands, rootDir: templateRoot, cwd: templateRoot, io: unknownCmd.io })).toBe(2);
-    expect(unknownCmd.err()).toContain('Unknown command "nope"');
+    const unknownCmd = await runRecorded(["nope"]);
+    expect(unknownCmd.exitCode).toBe(2);
+    expect(unknownCmd.err).toContain('Unknown command "nope"');
 
-    const unknownFlag = createRecorder();
-    expect(await runCli({ argv: ["status", "--bogus", "--json"], commands, rootDir: templateRoot, cwd: templateRoot, io: unknownFlag.io })).toBe(2);
-    expect(parseJson(unknownFlag.out())).toMatchObject({
+    const unknownFlag = await runRecorded(["status", "--bogus", "--json"]);
+    expect(unknownFlag.exitCode).toBe(2);
+    expect(parseJson(unknownFlag.out)).toMatchObject({
       ok: false,
       command: "status",
     });
@@ -184,20 +288,333 @@ describe("project CLI", () => {
     expect(recorded.out()).toBe("ok:HELLO WORLD\n");
   });
 
+  test("audit verify-chain validates intact hash chains and rejects tampered or low-retention logs", async () => {
+    await withTempDir(async (dir) => {
+      const { records, merkleRootHex } = await createSampleAuditChain();
+      const validFile = path.join(dir, "audit-valid.jsonl");
+      fs.writeFileSync(validFile, `${records.map((entry) => JSON.stringify(entry)).join("\n")}\n`);
+
+      const validJson = await runRecorded(["audit", "verify-chain", "--file", validFile, "--expected-root", merkleRootHex, "--json"], templateRoot, dir);
+      expect(validJson.exitCode).toBe(0);
+      expect(parseJson(validJson.out)).toEqual({
+        ok: true,
+        command: "audit",
+        data: {
+          ok: true,
+          verifiedCount: 3,
+          headHashHex: records[2]?.entryHashHex,
+          merkleRootHex,
+          expectedRootMatched: true,
+          minRetentionDays,
+        },
+      });
+
+      const humanPass = await runRecorded(["audit", "verify-chain", "--file", validFile], templateRoot, dir);
+      expect(humanPass.exitCode).toBe(0);
+      expect(humanPass.out).toContain("audit verify-chain: PASS");
+
+      const wrongRoot = await runRecorded(["audit", "verify-chain", "--file", validFile, "--expected-root", "f".repeat(64), "--json"], templateRoot, dir);
+      expect(wrongRoot.exitCode).toBe(1);
+      expect(parseJson(wrongRoot.out)).toMatchObject({
+        ok: false,
+        command: "audit",
+        data: {
+          ok: false,
+          verifiedCount: 3,
+          expectedRootMatched: false,
+          minRetentionDays,
+          reason: "merkle_root_mismatch",
+        },
+      });
+
+      const tamperedRecords = records.map((entry, idx) =>
+        idx === 1 ? { ...entry, actionCode: "vault.tampered.read" } : entry,
+      );
+      const tamperedFile = path.join(dir, "audit-tampered.jsonl");
+      fs.writeFileSync(tamperedFile, `${tamperedRecords.map((entry) => JSON.stringify(entry)).join("\n")}\n`);
+
+      const tampered = await runRecorded(["audit", "verify-chain", "--file", tamperedFile, "--json"], templateRoot, dir);
+      expect(tampered.exitCode).toBe(1);
+      expect(parseJson(tampered.out)).toMatchObject({
+        ok: false,
+        command: "audit",
+        data: {
+          ok: false,
+          verifiedCount: 1,
+          brokenAtSeq: 2,
+          reason: "entry_hash_mismatch",
+          minRetentionDays,
+        },
+      });
+
+      const shortRetentionFile = path.join(dir, "audit-short-retention.jsonl");
+      const shortRetentionLines = records.map((entry, idx) =>
+        idx === 0 ? { ...entry, retentionDays: 365 } : { ...entry, retentionDays: 2555 },
+      );
+      fs.writeFileSync(shortRetentionFile, `${shortRetentionLines.map((entry) => JSON.stringify(entry)).join("\n")}\n`);
+
+      const shortRetention = await runRecorded(["audit", "verify-chain", "--file", shortRetentionFile, "--json"], templateRoot, dir);
+      expect(shortRetention.exitCode).toBe(1);
+      expect(parseJson(shortRetention.out)).toMatchObject({
+        ok: false,
+        command: "audit",
+        data: {
+          ok: false,
+          brokenAtSeq: 1,
+          reason: "retention_below_floor_365",
+          minRetentionDays,
+        },
+      });
+    });
+  });
+
+  test("dr verify-restore validates signed DR drill manifests and fails on RPO/RTO or control violations", async () => {
+    await withTempDir(async (dir) => {
+      const { publicKey, privateKey } = crypto.generateKeyPairSync("ed25519");
+      const signerPublicKeyPem = publicKey.export({ type: "spki", format: "pem" }).toString();
+      const backupPayload = Buffer.from("encrypted-grace-rds-snapshot-v1", "utf8");
+      const backupFileName = "enclave-backup.bin";
+      fs.writeFileSync(path.join(dir, backupFileName), backupPayload);
+      const backupChecksumSha256 = crypto.createHash("sha256").update(backupPayload).digest("hex");
+
+      const passingManifest = signDrManifest(
+        {
+          drillId: "drill-2026-q4-01",
+          backupId: "rds-snap-20261129",
+          executedAtIso: "2026-11-29T01:00:00.000Z",
+          rpoMinutes: 8,
+          rtoMinutes: 32,
+          backupChecksumSha256,
+          restoredChecksumSha256: backupChecksumSha256,
+          backupFile: backupFileName,
+          rlsForced: true,
+          hdekPresent: true,
+          wormAuditIntact: true,
+          wormRetentionDays: minRetentionDays,
+          signerPublicKeyPem,
+        },
+        privateKey,
+      );
+      const passPath = path.join(dir, "dr-pass.json");
+      fs.writeFileSync(passPath, JSON.stringify(passingManifest, null, 2));
+
+      const passed = await runRecorded(
+        ["dr", "verify-restore", "--manifest", passPath, "--max-rpo-minutes", "15", "--max-rto-minutes", "60", "--json"],
+        templateRoot,
+        dir,
+      );
+      expect(passed.exitCode).toBe(0);
+      expect(parseJson(passed.out)).toEqual({
+        ok: true,
+        command: "dr",
+        data: {
+          ok: true,
+          rpoMinutes: 8,
+          rtoMinutes: 32,
+          maxRpoMinutes: 15,
+          maxRtoMinutes: 60,
+          checksumValid: true,
+          rlsForced: true,
+          hdekPresent: true,
+          wormAuditIntact: true,
+          failures: [],
+        },
+      });
+
+      const boundsExceeded = await runRecorded(
+        ["dr", "verify-restore", "--manifest", passPath, "--max-rpo-minutes", "5", "--max-rto-minutes", "20", "--json"],
+        templateRoot,
+        dir,
+      );
+      expect(boundsExceeded.exitCode).toBe(1);
+      expect(parseJson(boundsExceeded.out)).toMatchObject({
+        ok: false,
+        command: "dr",
+        data: {
+          ok: false,
+          rpoMinutes: 8,
+          rtoMinutes: 32,
+          maxRpoMinutes: 5,
+          maxRtoMinutes: 20,
+          checksumValid: true,
+          failures: ["rpo_exceeds_limit", "rto_exceeds_limit"],
+        },
+      });
+
+      const tamperedManifest: DrRestoreManifest = {
+        ...passingManifest,
+        restoredChecksumSha256: "0".repeat(64),
+        rlsForced: false,
+        hdekPresent: false,
+        wormAuditIntact: false,
+      };
+      const failPath = path.join(dir, "dr-fail.json");
+      fs.writeFileSync(failPath, JSON.stringify(tamperedManifest, null, 2));
+
+      const failed = await runRecorded(["dr", "verify-restore", "--manifest", failPath, "--json"], templateRoot, dir);
+      expect(failed.exitCode).toBe(1);
+      expect(parseJson(failed.out)).toMatchObject({
+        ok: false,
+        command: "dr",
+        data: {
+          ok: false,
+          checksumValid: false,
+          rlsForced: false,
+          hdekPresent: false,
+          wormAuditIntact: false,
+          failures: [
+            "invalid_manifest_signature",
+            "invalid_backup_checksum",
+            "rls_not_forced",
+            "hdek_not_present",
+            "worm_audit_not_intact",
+          ],
+        },
+      });
+    });
+  });
+
+  test("privacy crypto-shred supports dry-run and live H-DEK destruction while preserving 2192-day WORM audit", async () => {
+    const dryRun = await runRecorded(["privacy", "crypto-shred", "--household", "42", "--dry-run", "--json"]);
+    expect(dryRun.exitCode).toBe(0);
+    const dryData = parseJson(dryRun.out) as {
+      readonly ok: boolean;
+      readonly command: string;
+      readonly data: {
+        readonly householdId: number;
+        readonly dryRun: boolean;
+        readonly hdekStatus: string;
+        readonly activePhiStored: boolean;
+        readonly backupsRecoverable: boolean;
+        readonly identityMapPurged: boolean;
+        readonly wormRetentionDays: number;
+        readonly wormPseudonymizedOnly: boolean;
+        readonly auditSeq: number;
+        readonly auditHashHex: string;
+      };
+    };
+    expect(dryData.ok).toBe(true);
+    expect(dryData.command).toBe("privacy");
+    expect(dryData.data).toMatchObject({
+      householdId: 42,
+      dryRun: true,
+      hdekStatus: "HdekActive",
+      activePhiStored: true,
+      backupsRecoverable: true,
+      identityMapPurged: false,
+      wormRetentionDays: minRetentionDays,
+      wormPseudonymizedOnly: true,
+      auditSeq: 1,
+    });
+    expect(dryData.data.auditHashHex).toMatch(/^[0-9a-f]{64}$/);
+
+    const live = await runRecorded(["privacy", "crypto-shred", "--household", "42", "--actor", "EnclaveSystem", "--json"]);
+    expect(live.exitCode).toBe(0);
+    const liveData = parseJson(live.out) as typeof dryData;
+    expect(liveData.ok).toBe(true);
+    expect(liveData.data).toMatchObject({
+      householdId: 42,
+      dryRun: false,
+      hdekStatus: "HdekDestroyed",
+      activePhiStored: false,
+      backupsRecoverable: false,
+      identityMapPurged: true,
+      wormRetentionDays: minRetentionDays,
+      wormPseudonymizedOnly: true,
+      auditSeq: 2,
+    });
+    expect(liveData.data.auditHashHex).toMatch(/^[0-9a-f]{64}$/);
+
+    const badHousehold = await runRecorded(["privacy", "crypto-shred", "--household", "0", "--json"]);
+    expect(badHousehold.exitCode).toBe(2);
+
+    const badActor = await runRecorded(["privacy", "crypto-shred", "--household", "42", "--actor", "CaregiverAdmin", "--json"]);
+    expect(badActor.exitCode).toBe(2);
+  });
+
+  test("enclave check passes all Sprint 0 and compliance invariants on the live workspace and fails on broken workspaces", async () => {
+    const live = await runRecorded(["enclave", "check", "--strict", "--json"]);
+    expect(live.exitCode).toBe(0);
+    const parsed = parseJson(live.out) as {
+      readonly ok: boolean;
+      readonly command: string;
+      readonly data: {
+        readonly ok: boolean;
+        readonly checks: readonly {
+          readonly id: string;
+          readonly area: string;
+          readonly passed: boolean;
+          readonly detail: string;
+        }[];
+      };
+    };
+    expect(parsed.ok).toBe(true);
+    expect(parsed.command).toBe("enclave");
+    expect(parsed.data.ok).toBe(true);
+    expect(parsed.data.checks.map((check) => check.area)).toEqual([
+      "android-tls",
+      "infra-iac",
+      "rls-migrations",
+      "baa-routing",
+      "zone2-scrubber",
+      "worm-audit",
+    ]);
+    expect(parsed.data.checks.every((check) => check.passed)).toBe(true);
+
+    await withTempDir(async (brokenRoot) => {
+      fs.mkdirSync(path.join(brokenRoot, "apps/app/android/res/xml"), { recursive: true });
+      fs.writeFileSync(
+        path.join(brokenRoot, "apps/app/android/res/xml/network_security.xml"),
+        '<network-security-config><base-config cleartextTrafficPermitted="true" /></network-security-config>',
+      );
+      fs.mkdirSync(path.join(brokenRoot, "apps/app/src"), { recursive: true });
+      fs.mkdirSync(path.join(brokenRoot, "apps/cloud/src"), { recursive: true });
+      fs.writeFileSync(path.join(brokenRoot, "apps/cloud/src/leak.ts"), 'export const vendor = "blooio";\n');
+
+      const broken = await runRecorded(["enclave", "check", "--strict", "--json"], brokenRoot, brokenRoot);
+      expect(broken.exitCode).toBe(1);
+      const brokenParsed = parseJson(broken.out) as typeof parsed;
+      expect(brokenParsed.ok).toBe(false);
+      expect(brokenParsed.data.ok).toBe(false);
+      const byArea = Object.fromEntries(brokenParsed.data.checks.map((check) => [check.area, check.passed]));
+      expect(byArea).toEqual({
+        "android-tls": false,
+        "infra-iac": false,
+        "rls-migrations": false,
+        "baa-routing": false,
+        "zone2-scrubber": true,
+        "worm-audit": true,
+      });
+    });
+  });
+
   test("executes directly on Node 26 via src/main.ts", () => {
-    const stdout = execFileSync(process.execPath, [mainPath, "status", "--json"], {
+    const statusOut = execFileSync(process.execPath, [mainPath, "status", "--json"], {
       cwd: templateRoot,
       encoding: "utf8",
     });
-    const parsed = parseJson(stdout) as {
+    const statusParsed = parseJson(statusOut) as {
       readonly ok: boolean;
       readonly command: string;
       readonly data: {
         readonly packages: readonly { readonly name: string }[];
       };
     };
-    expect(parsed.ok).toBe(true);
-    expect(parsed.command).toBe("status");
-    expect(parsed.data.packages.map((pkg) => pkg.name)).toContain("@repo/cli");
+    expect(statusParsed.ok).toBe(true);
+    expect(statusParsed.command).toBe("status");
+    expect(statusParsed.data.packages.map((pkg) => pkg.name)).toContain("@repo/cli");
+
+    const enclaveOut = execFileSync(process.execPath, [mainPath, "enclave", "check", "--json"], {
+      cwd: templateRoot,
+      encoding: "utf8",
+    });
+    const enclaveParsed = parseJson(enclaveOut) as {
+      readonly ok: boolean;
+      readonly command: string;
+      readonly data: { readonly ok: boolean };
+    };
+    expect(enclaveParsed.ok).toBe(true);
+    expect(enclaveParsed.command).toBe("enclave");
+    expect(enclaveParsed.data.ok).toBe(true);
   });
 });

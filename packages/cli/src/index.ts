@@ -1,3 +1,8 @@
+export {
+  canonicalDrManifestPayload,
+  type DrRestoreManifest,
+  type UnsignedDrRestoreManifest,
+} from "./commands/dr.ts";
 export { commands } from "./commands/index.ts";
 export {
   defineCommand,
