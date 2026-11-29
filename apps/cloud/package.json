@@ -4,7 +4,7 @@
   "type": "module",
   "private": true,
   "scripts": {
-    "build": "(node -e \"process.exit(process.env.TURBO_HASH ? 0 : 1)\" || pnpm -w all //#gen) && pnpm --dir ../../vendor/eliza --filter @elizaos/cloud --filter @repo/design-system run build && pnpm --dir ../../vendor/eliza --filter @elizaos/cloud-worker run build && vibelang -p tsconfig.json",
+    "build": "(node -e \"process.exit(process.env.TURBO_HASH ? 0 : 1)\" || pnpm -w all //#gen) && pnpm --dir ../../vendor/eliza --filter @elizaos/cloud --filter @repo/design-system run build && pnpm --dir ../../vendor/eliza --filter @elizaos/cloud-worker run build && vibelang -p tsconfig.json && node -e \"const fs=require('node:fs');fs.mkdirSync('dist/src/migrations',{recursive:true});for(const f of fs.readdirSync('src/migrations').filter(n=>n.endsWith('.sql')))fs.copyFileSync('src/migrations/'+f,'dist/src/migrations/'+f)\"",
     "typecheck": "vibelang --noEmit -p .",
     "test": "vitest run",
     "dev": "pnpm build && wrangler dev --local --port 8787",
@@ -14,6 +14,9 @@
   },
   "dependencies": {
     "@elizaos/cloud-worker": "link:../../vendor/eliza/packages/cloud-worker",
+    "@repo/concierge": "workspace:*",
+    "@repo/platform": "workspace:*",
+    "@repo/shared": "workspace:*",
     "effect": "4.1.1",
     "vibelang-runtime": "0.0.13",
     "@effect/platform-node": "4.1.1"
