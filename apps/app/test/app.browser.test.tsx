@@ -2920,7 +2920,7 @@ it("Talk or type without losing the conversation", async () => {
   const type = (text: string) => act(() => userEvent.type(field, `${text}{Enter}`));
 
   await act(() => userEvent.click(page.getByRole("button", { name: "Ask Grace" })));
-  // spec/app/conversation.md, "A turn may start without her words, marked with where it came from": an empty chat opens with Grace's greeting.
+  // spec/app/conversation.md, "A turn may start without her words, marked with where it came from"
   await expect.element(page.getByText("Hi. What can I help with?")).toBeVisible();
   // spec/app/conversation.md, "Send consumes one exact draft once and never submits a website form": the typed turn reaches Grace's agent, and her answer is written.
   await type("Hello Grace.");
