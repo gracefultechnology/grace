@@ -221,9 +221,10 @@ shows at a time, the first of:
 - an account whose shown Email or Calendar needs her to sign in again: "<Name> needs you
   to sign in" over "Until you do, new email and appointments won't come
   in.", with Sign in, which opens that account's sign-in;
-- no email shows its mail, because none was added or each one's Email is
-  off: "Add your email" over "Then your messages, appointments and photos
-  show up here.", with Add email, which opens Settings › Email & calendar;
+- no email shows its mail, because none was added, each one's Email is
+  off, or a signed-in tablet's Grace account may not read Google mail:
+  "Add your email" over "Then your messages, appointments and photos show
+  up here.", with Add email, which opens Settings › Email & calendar;
 - the reminder that came due first and is not yet dismissed, with its
   event's title, day, time and place, See details and Dismiss.
 

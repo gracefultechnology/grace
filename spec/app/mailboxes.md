@@ -155,7 +155,9 @@ faded rows, while that account may not read Google mail. Once it may, and
 the inbox has been read, it shows the inbox’s first two emails and says "N
 new", the inbox’s unread count, or "All caught up". It says nothing while
 the inbox is being read or could not be read, never "No email added yet" or
-"All caught up" for an inbox it has not read.
+"All caught up" for an inbox it has not read. While the card says "No email
+added yet", Home's banner says "Add your email", as it does for a tablet with
+no email of its own.
 
 ```quint
 pure def managedHomeStatus(readable: bool, unread: int): HomeMailStatus =
