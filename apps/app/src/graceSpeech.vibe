@@ -426,7 +426,7 @@ effect function watchFirstWord(workspace: Workspaces.Shape, heardIn: Ref.Ref<num
   const listening = Stream.changes(Stream.map(workspace.changes, ({ assistant: { conversation }, wake }) =>
     wake.phase === "Dormant" && conversation.voice && conversation.turn === "Listening" ? conversation.generation : null))
   try Stream.runDrain(Stream.switchMap(listening, (token) => token === null ? Stream.empty : Stream.fromEffect(effect {
-    const readyInTime = (timeout(Stream.runHead(Stream.filter(SubscriptionRef.changes(connected), (ready) => ready)), "10 seconds") |> Effect.as(%, true)) catch () => false
+    const readyInTime = (timeout(Stream.runHead(Stream.filter(SubscriptionRef.changes(connected), (ready) => ready)), "20 seconds") |> Effect.as(%, true)) catch () => false
     if (!readyInTime) return try tellFailure(workspace, "ServiceBusy")
     try Effect.sleep(firstWordLimitMs)
     if ((try Ref.get(heardIn)) !== token) workspace.send({ type: "interact", input: { tag: "Silence", token } }, "Host") catch () => undefined

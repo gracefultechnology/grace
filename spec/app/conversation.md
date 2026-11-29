@@ -512,7 +512,7 @@ pure def stepOnlyTalkOpensTheMicrophone(before: Conversation, via: str, after: C
 
 The host reports Silence once no word has been heard for eight seconds after
 the speech service is ready to hear her, whether Talk, opening Grace or the end
-of Grace's spoken reply began listening. A service that is not ready within ten
+of Grace's spoken reply began listening. A service that is not ready within twenty
 seconds is a ServiceBusy failure, written as its sentence, not a silence. The
 cloud service decides when a statement has ended; a statement that continues is
 not cut off by this limit.
