@@ -725,7 +725,7 @@ describe("project CLI", () => {
     );
     expect(rewritten.some((h) => h.name.toLowerCase() === "x-frame-options")).toBe(false);
     expect(rewritten.find((h) => h.name.toLowerCase() === "content-security-policy")?.value).toBe(
-      "default-src 'self'; frame-ancestors https://127.0.0.1:54321",
+      "default-src 'self'; frame-ancestors 'self' https://127.0.0.1:54321",
     );
   });
 

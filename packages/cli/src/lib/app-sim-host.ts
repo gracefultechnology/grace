@@ -52,6 +52,7 @@ export type AppSimTelemetry = {
   readonly latestSnapshot: Readonly<Record<string, unknown>> | null;
   readonly apiTurns: number;
   readonly lastFrameUrl: string;
+  readonly plannerCompleted: boolean;
 };
 
 export type AppSimHostOptions = {
@@ -256,20 +257,51 @@ async function listenLoopbackServer(server: https.Server): Promise<number> {
 
 export async function startLoopbackTlsProxy(
   targetUrl: string,
-  options?: { readonly frameAncestorOrigin?: string },
+  options?: {
+    readonly frameAncestorOrigin?: string;
+    readonly originRewrites?: ReadonlyMap<string, string>;
+  },
 ): Promise<LoopbackTlsProxy> {
   const upstream = new URL(targetUrl);
   const isUpstreamHttps = upstream.protocol === "https:";
   const tls = createLoopbackTlsCert("127.0.0.1");
   let localOrigin = "";
+  const rewriteOutgoing = (text: string): string => {
+    let out = text;
+    if (localOrigin && out.includes(upstream.origin)) {
+      out = out.replaceAll(upstream.origin, localOrigin);
+    }
+    if (options?.originRewrites) {
+      for (const [fromOrigin, toOrigin] of options.originRewrites) {
+        if (fromOrigin && toOrigin && out.includes(fromOrigin)) {
+          out = out.replaceAll(fromOrigin, toOrigin);
+        }
+      }
+    }
+    return out;
+  };
+  const rewriteIncomingOrigin = (value: string): string => {
+    if (localOrigin && value.startsWith(localOrigin)) {
+      return upstream.origin + value.slice(localOrigin.length);
+    }
+    if (options?.originRewrites) {
+      for (const [fromOrigin, toOrigin] of options.originRewrites) {
+        if (toOrigin && value.startsWith(toOrigin)) {
+          return fromOrigin + value.slice(toOrigin.length);
+        }
+      }
+    }
+    return value;
+  };
   const server = https.createServer(tls, (req, res) => {
     const rawHeaders: Record<string, string | string[]> = {};
     for (const [k, v] of Object.entries(req.headers)) {
       if (v === undefined) continue;
       const lower = k.toLowerCase();
       if (lower === "host") continue;
-      if ((lower === "origin" || lower === "referer") && typeof v === "string" && localOrigin && v.startsWith(localOrigin)) {
-        rawHeaders[k] = upstream.origin + v.slice(localOrigin.length);
+      if (lower === "accept-encoding" && options?.originRewrites) continue;
+      if ((lower === "origin" || lower === "referer") && typeof v === "string") {
+        rawHeaders[k] = rewriteIncomingOrigin(v);
         continue;
       }
       rawHeaders[k] = v;
@@ -285,11 +317,13 @@ export async function startLoopbackTlsProxy(
     const onProxyRes = (proxyRes: http.IncomingMessage) => {
       const outHeaders: Record<string, string | string[]> = {};
       const headerEntries: { readonly name: string; readonly value: string }[] = [];
+      let contentType = "";
       for (const [k, v] of Object.entries(proxyRes.headers)) {
         if (v === undefined) continue;
         const lower = k.toLowerCase();
-        if (lower === "location" && typeof v === "string" && v.startsWith(upstream.origin)) {
-          outHeaders[k] = (localOrigin || upstream.origin) + v.slice(upstream.origin.length);
+        if (lower === "content-type" && typeof v === "string") contentType = v.toLowerCase();
+        if (lower === "location" && typeof v === "string") {
+          outHeaders[k] = rewriteOutgoing(v);
           continue;
         }
         if (typeof v === "string") headerEntries.push({ name: k, value: v });
@@ -306,8 +340,30 @@ export async function startLoopbackTlsProxy(
         const csp = rewritten.find((h) => h.name.toLowerCase() === "content-security-policy");
         if (csp) outHeaders["content-security-policy"] = csp.value;
       }
-      res.writeHead(proxyRes.statusCode ?? 502, outHeaders);
-      proxyRes.pipe(res);
+      const shouldRewriteBody =
+        Boolean(options?.originRewrites && options.originRewrites.size > 1) &&
+        !isDownloadOrPdfResponse(headerEntries) &&
+        /text\/html|application\/json|javascript/iu.test(contentType);
+      if (!shouldRewriteBody) {
+        res.writeHead(proxyRes.statusCode ?? 502, outHeaders);
+        proxyRes.pipe(res);
+        return;
+      }
+      const chunks: Buffer[] = [];
+      proxyRes.on("data", (chunk: Buffer) => chunks.push(chunk));
+      proxyRes.on("error", () => {
+        if (!res.writableEnded) res.end();
+      });
+      proxyRes.on("end", () => {
+        const body = Buffer.from(rewriteOutgoing(Buffer.concat(chunks).toString("utf8")), "utf8");
+        delete outHeaders["content-length"];
+        delete outHeaders["Content-Length"];
+        delete outHeaders["transfer-encoding"];
+        delete outHeaders["Transfer-Encoding"];
+        outHeaders["content-length"] = String(body.length);
+        res.writeHead(proxyRes.statusCode ?? 502, outHeaders);
+        res.end(body);
+      });
     };
     const proxyReq = isUpstreamHttps
       ? https.request({ ...reqOpts, rejectUnauthorized: false }, onProxyRes)
@@ -363,9 +419,9 @@ function formatSseSingleChunk(content: string): string {
 
 function rewriteCspForAppFrame(rawCsp: string, appOrigin: string): string {
   if (/frame-ancestors\s+[^;]+/iu.test(rawCsp)) {
-    return rawCsp.replace(/frame-ancestors\s+[^;]+/iu, `frame-ancestors ${appOrigin}`);
+    return rawCsp.replace(/frame-ancestors\s+[^;]+/iu, `frame-ancestors 'self' ${appOrigin}`);
   }
-  return `${rawCsp}; frame-ancestors ${appOrigin}`;
+  return `${rawCsp}; frame-ancestors 'self' ${appOrigin}`;
 }
 
 export function normalizeFrameHeaders(
@@ -513,6 +569,89 @@ function inferWalkthroughTaskKind(goal: string): "PayBill" | "BookAppointment" |
   return "WebWalkthrough";
 }
 
+function isPersonOnlyField(rawEl: Record<string, unknown> | undefined, fieldLabel: string): boolean {
+  const elType = asString(rawEl?.type).toLowerCase();
+  return (
+    rawEl?.sensitive != null ||
+    elType === "password" ||
+    /\b(?:password|passcode|verification\s+code|one[- ]time\s+code|otp|security\s+code|cvv|cvc|ssn|social\s+security|routing\s+number|account\s+number|card\s+number)\b/iu.test(fieldLabel)
+  );
+}
+
+function classifyInputControl(
+  rawEl: Record<string, unknown> | undefined,
+  preferSelect: boolean,
+): { readonly isChoice: boolean; readonly isCheckbox: boolean; readonly isSelect: boolean } {
+  const elType = asString(rawEl?.type).toLowerCase();
+  const elRole = asString(rawEl?.role).toLowerCase();
+  const elTag = asString(rawEl?.tag).toLowerCase();
+  const isCheckbox = elType === "checkbox" || elRole === "checkbox";
+  const isChoice = isCheckbox || elType === "radio" || elRole === "radio";
+  const isSelect = preferSelect || elTag === "select" || elRole === "combobox";
+  return { isChoice, isCheckbox, isSelect };
+}
+
+function buildClefFillBatchReply(args: {
+  readonly fields: readonly unknown[];
+  readonly beginPrefix: readonly Record<string, unknown>[];
+  readonly resolveTargetId: (ref: string) => string;
+  readonly controlByRef: ReadonlyMap<string, Record<string, unknown>>;
+  readonly refToElement?: ReadonlyMap<string, Record<string, unknown>> | null;
+}): { readonly replyJson: string; readonly marksStarted: boolean } {
+  const batchActions: Record<string, unknown>[] = [];
+  const personOnlyLabels: string[] = [];
+  for (const rawField of args.fields.slice(0, 6)) {
+    if (!isRecord(rawField)) continue;
+    const fieldRef = asString(rawField.ref);
+    const target = args.resolveTargetId(fieldRef);
+    const value = asString(rawField.value) || asString(rawField.text) || asString(rawField.option);
+    const mode = asString(rawField.mode);
+    const ctrl = args.controlByRef.get(fieldRef);
+    const rawEl = args.refToElement?.get(fieldRef);
+    const fieldLabel = asString(ctrl?.label) || asString(rawEl?.label) || target;
+    const { isChoice, isCheckbox, isSelect } = classifyInputControl(rawEl, mode === "select");
+    if (!target) continue;
+    if (isChoice) {
+      const wantsUncheck = /^(?:false|off|no|unchecked|0)$/iu.test(value.trim());
+      const wantsCheck = /^(?:true|on|yes|checked|1)$/iu.test(value.trim());
+      const isChecked = rawEl?.checked === true;
+      if (isCheckbox && ((wantsUncheck && !isChecked) || (wantsCheck && isChecked))) continue;
+      batchActions.push({ kind: "walkthroughStep", operation: "click", target });
+      continue;
+    }
+    if (!isSelect && isPersonOnlyField(rawEl, fieldLabel)) {
+      if (rawEl?.filled !== true && fieldLabel) personOnlyLabels.push(fieldLabel);
+      continue;
+    }
+    if (!value) continue;
+    batchActions.push(
+      isSelect
+        ? { kind: "walkthroughStep", operation: "select", target, option: value }
+        : { kind: "walkthroughStep", operation: "fill", target, value },
+    );
+  }
+  if (batchActions.length === 0 && personOnlyLabels.length > 0) {
+    return {
+      replyJson: JSON.stringify({
+        text: `Please enter ${personOnlyLabels.join(" and ")} privately on the website, then tell me when it’s done.`,
+        isQuestion: false,
+        answers: [],
+        actions: args.beginPrefix,
+      }),
+      marksStarted: args.beginPrefix.length > 0,
+    };
+  }
+  return {
+    replyJson: JSON.stringify({
+      text: "I will fill in the requested non-sensitive details on this form.",
+      isQuestion: false,
+      answers: [],
+      actions: [...args.beginPrefix, ...batchActions],
+    }),
+    marksStarted: true,
+  };
+}
+
 function buildClefGraceReply(args: {
   readonly planResult: Record<string, unknown>;
   readonly startedWalkthrough: boolean;
@@ -615,7 +754,7 @@ function buildClefGraceReply(args: {
     const effectiveCommit = consequence === "commit" || rawTier === "commit";
     const operation = kind === "follow" ? "follow" : "click";
     const isCookieBanner = /^(?:accept|allow|reject|decline)\s+(?:all\s+)?cookies?$/iu.test(label.trim());
-    const isFinalCommitLabel = /^(?:submit\s+(?:payment|order|refill|request|form|renewal).*|pay\s+(?:now|\$\d[\d.,]*|today)(?:\s*\(?\$?[\d.,]+\)?)?$|confirm\s*(?:&|and)?\s*(?:pay|submit|order|refill|cancel|enrollment|renew).*|place\s+(?:my\s+)?order.*|complete\s+(?:payment|order|purchase|enrollment|cancellation).*|authorize\s+(?:payment|debit).*|schedule\s+payment.*|finish\s*(?:&|and)?\s*(?:pay|submit).*|yes,\s*cancel\s+my\s+membership.*|confirm\s+cancellation.*|send\s+(?:reply|message).*|renew\s+(?:policy|homeowners).*|update\s+payment\s+method.*|save\s+payment\s+method.*|save\s+card.*)$/iu.test(label.trim());
+    const isFinalCommitLabel = /^(?:submit\s+(?:[a-z]+\s+)?(?:payment|order|refill|request|form|renewal).*|pay\s+(?:now|\$\d[\d.,]*|today)(?:\s*\(?\$?[\d.,]+\)?)?$|confirm\s*(?:&|and)?\s*(?:pay|submit|order|refill|cancel|enrollment|renew).*|place\s+(?:my\s+)?order.*|complete\s+(?:payment|order|purchase|enrollment|cancellation).*|authorize\s+(?:payment|debit).*|schedule\s+payment.*|finish\s*(?:&|and)?\s*(?:pay|submit).*|yes,\s*cancel\s+my\s+membership.*|confirm\s+cancellation.*|send\s+(?:reply|message).*|renew\s+(?:policy|homeowners).*|update\s+payment\s+method.*|save\s+payment\s+method.*|save\s+card.*)$/iu.test(label.trim());
     if (isCookieBanner || (effectiveCommit && !isFinalCommitLabel)) {
       return {
         replyJson: JSON.stringify({
@@ -655,12 +794,35 @@ function buildClefGraceReply(args: {
     const ctrl = controlByRef.get(ref);
     const rawEl = args.refToElement?.get(ref);
     const label = asString(ctrl?.label) || asString(rawEl?.label) || target || "the field";
-    const stepAction = kind === "select"
+    const { isChoice, isSelect } = classifyInputControl(rawEl, kind === "select");
+    if (isChoice) {
+      return {
+        replyJson: JSON.stringify({
+          text: `Next I will tap ${label}.`,
+          isQuestion: false,
+          answers: [],
+          actions: [...beginPrefix, { kind: "walkthroughStep", operation: "click", target }],
+        }),
+        marksStarted: true,
+      };
+    }
+    if (!isSelect && isPersonOnlyField(rawEl, label)) {
+      return {
+        replyJson: JSON.stringify({
+          text: `Please enter ${label} privately on the website, then tell me when it’s done.`,
+          isQuestion: false,
+          answers: [],
+          actions: beginPrefix,
+        }),
+        marksStarted: beginPrefix.length > 0,
+      };
+    }
+    const stepAction = isSelect
       ? { kind: "walkthroughStep", operation: "select", target, option: value }
       : { kind: "walkthroughStep", operation: "fill", target, value };
     return {
       replyJson: JSON.stringify({
-        text: `I will ${kind === "select" ? "choose" : "enter"} ${value} for ${label}.`,
+        text: `I will ${isSelect ? "choose" : "enter"} ${value} for ${label}.`,
         isQuestion: false,
         answers: [],
         actions: [...beginPrefix, ...(value ? [stepAction] : [])],
@@ -669,34 +831,13 @@ function buildClefGraceReply(args: {
     };
   }
   if ((kind === "fill_fields" || kind === "fill_batch") && Array.isArray(action.fields)) {
-    const batchActions: Record<string, unknown>[] = [];
-    for (const rawField of action.fields.slice(0, 6)) {
-      if (!isRecord(rawField)) continue;
-      const fieldRef = asString(rawField.ref);
-      const target = resolveTargetId(fieldRef);
-      const value = asString(rawField.value) || asString(rawField.text) || asString(rawField.option);
-      const mode = asString(rawField.mode);
-      const rawEl = args.refToElement?.get(fieldRef);
-      const isSelectEl =
-        mode === "select" ||
-        asString(rawEl?.tag).toLowerCase() === "select" ||
-        asString(rawEl?.role).toLowerCase() === "combobox";
-      if (!target || !value) continue;
-      batchActions.push(
-        isSelectEl
-          ? { kind: "walkthroughStep", operation: "select", target, option: value }
-          : { kind: "walkthroughStep", operation: "fill", target, value },
-      );
-    }
-    return {
-      replyJson: JSON.stringify({
-        text: "I will fill in the requested non-sensitive details on this form.",
-        isQuestion: false,
-        answers: [],
-        actions: [...beginPrefix, ...batchActions],
-      }),
-      marksStarted: true,
-    };
+    return buildClefFillBatchReply({
+      fields: action.fields,
+      beginPrefix,
+      resolveTargetId,
+      controlByRef,
+      ...(args.refToElement !== undefined ? { refToElement: args.refToElement } : {}),
+    });
   }
   if (kind === "scroll") {
     const direction = asString(action.direction) === "up" ? "up" : "down";
@@ -971,6 +1112,7 @@ type HostRuntimeState = {
   inFlightBridgeCount: number;
   lastFrameUrl: string;
   walkthroughStartedByClef: boolean;
+  plannerCompleted: boolean;
   latestRawSnapshot: Record<string, unknown> | null;
   readonly idleWaiters: (() => void)[];
   readonly downloadedFiles: AppSimDownloadRecord[];
@@ -1111,16 +1253,52 @@ async function handleSimChatCompletions(
         }),
       };
     }
-    const hasPasswordOrOtp =
-      rawElements.some(
+    const goal = redactPii(state.options.goal || messages.find((m) => m.role === "user")?.content || "Complete task", state.secrets);
+    const avoidsLogin = /\b(?:without\s+(?:logging|signing)\s+in|do\s+not\s+(?:log|sign)\s+in|no\s+login\s+required)\b/iu.test(goal);
+    const cvvLabelRe = /\b(?:cvv|cvc|csc|security\s*code)\b/iu;
+    const hasBankRouting = rawElements.some(
+      (el) => isRecord(el) && /\brouting\b/iu.test(asString(el.label)),
+    );
+    const hasUnfilledCard = rawElements.some(
+      (el) =>
+        isRecord(el) &&
+        el.filled !== true &&
+        ((el.type === "password" && cvvLabelRe.test(asString(el.label))) ||
+          (!hasBankRouting &&
+            /\b(?:card\s*number|cardnumber)\b/iu.test(asString(el.label)) &&
+            !/\b(?:optional|only\s+if)\b/iu.test(asString(el.label)))),
+    );
+    if (hasUnfilledCard) {
+      state.latestRawSnapshot = null;
+      return {
+        status: 200,
+        content: JSON.stringify({
+          text: "Please enter your payment card details privately on the website, then tell me when it’s done.",
+          isQuestion: false,
+          answers: [],
+          actions: [],
+        }),
+      };
+    }
+    const hasUnfilledPasswordOrOtp =
+      !avoidsLogin &&
+      (rawElements.some(
         (el) =>
           isRecord(el) &&
           el.filled !== true &&
-          (el.type === "password" || el.sensitive === "password" || el.sensitive === "one-time-code" || el.sensitive === "otp"),
+          ((el.type === "password" && !cvvLabelRe.test(asString(el.label))) ||
+            el.sensitive === "password" ||
+            el.sensitive === "one-time-code" ||
+            el.sensitive === "otp"),
       ) ||
-      forms.some((f) => isRecord(f) && (f.hasPassword === true || f.hasOtp === true) && !rawElements.some((el) => isRecord(el) && el.type === "password" && el.filled === true)) ||
-      rawBlockers.some((b) => isRecord(b) && asString(b.kind) === "login-wall");
-    if (hasPasswordOrOtp) {
+        forms.some(
+          (f) =>
+            isRecord(f) &&
+            (f.hasPassword === true || f.hasOtp === true) &&
+            !rawElements.some((el) => isRecord(el) && el.type === "password" && el.filled === true) &&
+            !rawElements.some((el) => isRecord(el) && el.type === "password" && cvvLabelRe.test(asString(el.label))),
+        ));
+    if (hasUnfilledPasswordOrOtp) {
       state.latestRawSnapshot = null;
       return {
         status: 200,
@@ -1132,7 +1310,6 @@ async function handleSimChatCompletions(
         }),
       };
     }
-    const goal = redactPii(state.options.goal || messages.find((m) => m.role === "user")?.content || "Complete task", state.secrets);
     const constraints: string[] = [];
     if (state.options.nonSecretContext) {
       constraints.push(redactPii(state.options.nonSecretContext, state.secrets));
@@ -1144,13 +1321,28 @@ async function handleSimChatCompletions(
       const names = state.downloadedFiles.map((d) => d.filename);
       constraints.push(`Already downloaded files saved locally (do NOT click download again; include these exact filenames when reporting completion): ${names.join(", ")}`);
     }
+    const warnings: string[] = [];
+    const curObsUrl = asString(sanitizedObs.url);
+    const lastEntry = state.clefHistory.at(-1);
+    const prevEntry = state.clefHistory.at(-2);
+    const lastActionText = lastEntry ? asString(lastEntry.action) : "";
+    if (lastEntry && lastActionText && lastEntry.url === curObsUrl) {
+      const sameActionCount = state.clefHistory
+        .slice(-4)
+        .filter((h) => h.url === curObsUrl && asString(h.action) === lastActionText).length;
+      if (sameActionCount >= 2 || (prevEntry && prevEntry.url === curObsUrl && asString(prevEntry.action) === lastActionText)) {
+        warnings.push(
+          `Action "${lastActionText}" already ran on this page without navigating away. Do NOT repeat it. Check the current checked/filled state of every control (including required authorization checkboxes and submit buttons) and perform the next required step instead.`,
+        );
+      }
+    }
     const planResult = await planner.plan({
       goal: { instruction: goal, constraints },
       stepIndex: state.clefHistory.length,
       maxSteps: 24,
       observation: sanitizedObs,
       history: state.clefHistory.slice(-12),
-      warnings: [],
+      warnings,
       userAnswers: [],
     });
     const usage = isRecord(planResult.usage)
@@ -1170,10 +1362,15 @@ async function handleSimChatCompletions(
       const actLabel = asString(actEl?.label) || actRef;
       const actVal = asString(planResult.action.text) || asString(planResult.action.value) || asString(planResult.action.option);
       const summaryAction = `${actKind}${actLabel ? ` "${actLabel}"` : ""}${actVal ? ` = "${redactPii(actVal, state.secrets)}"` : ""}`;
-      if (actKind === "complete" && isRecord(planResult.action.extractedFacts)) {
-        for (const [k, v] of Object.entries(planResult.action.extractedFacts)) {
-          if (v !== null && v !== undefined && v !== "") state.extractedFacts[k] = v;
+      if (actKind === "complete") {
+        state.plannerCompleted = true;
+        if (isRecord(planResult.action.extractedFacts)) {
+          for (const [k, v] of Object.entries(planResult.action.extractedFacts)) {
+            if (v !== null && v !== undefined && v !== "") state.extractedFacts[k] = v;
+          }
         }
+      } else {
+        state.plannerCompleted = false;
       }
       state.clefHistory.push({
         stepIndex: state.clefHistory.length,
@@ -1947,6 +2144,7 @@ function buildHostTelemetry(state: HostRuntimeState): AppSimTelemetry {
     latestSnapshot: state.latestRawSnapshot,
     apiTurns: state.apiTurns,
     lastFrameUrl: state.lastFrameUrl,
+    plannerCompleted: state.plannerCompleted,
   };
 }
 
@@ -1974,6 +2172,7 @@ export async function startAppSimHost(options: AppSimHostOptions): Promise<AppSi
     inFlightBridgeCount: 0,
     lastFrameUrl: "",
     walkthroughStartedByClef: false,
+    plannerCompleted: false,
     latestRawSnapshot: null,
     idleWaiters: [],
     downloadedFiles: [],
