@@ -16,7 +16,8 @@ User controls and trusted service results have distinct variants and retain
 their original actor checks; a turn the host starts is a trusted service
 variant, and the same variant carries the person's Ask Grace as her own turn.
 Grace's cloud agent and speech service produce replies and speech results. The
-trusted tablet runtime also reports local microphone failures. No model on the
+trusted tablet runtime also reports local microphone failures, and reports each
+speech failure by its kind so the conversation writes that kind's sentence. No model on the
 tablet recognises or speaks. Runtime text is never a user choice. A complete
 human utterance keeps its audio provenance and current generation. Open,
 Close, Talk, privacy removal, task replacement and a new conversation have
@@ -36,7 +37,7 @@ type Interaction = TypeIntoChat | StopVoice | ReadLatest | ShowChat | DismissKey
   | Hear({ token: int, text: str, owner: C::AudioOwner })
   | BargeIn({ token: int, spoken: int, owner: C::AudioOwner })
   | Respond({ token: int, text: str, isQuestion: bool, answers: List[str], audible: bool }) | FinishSpeech({ token: int, played: bool })
-  | ServiceFailure({ token: int, text: str }) | Silence({ token: int })
+  | ServiceFailure({ token: int, text: str }) | SpeechFailure({ token: int, failure: C::SpeechFailure }) | Silence({ token: int })
   | UnusableSpeech({ token: int, owner: C::AudioOwner })
   | DismissGuidance({ revision: int }) | ShowGuidance({ revision: int })
   | HostTurn({ turnOrigin: C::TurnOrigin })
@@ -63,6 +64,7 @@ pure def canInteract(a: A::Assistant, input: Interaction, by: C::ConversationAct
   | Respond(data) => A::canRespond(a, data.token, data.text, data.isQuestion, data.answers, by)
   | FinishSpeech(data) => A::canFinishSpeech(a, data.token, data.played, by)
   | ServiceFailure(data) => A::canServiceFailure(a, data.token, data.text, by)
+  | SpeechFailure(data) => A::canSpeechFailure(a, data.token, data.failure, by)
   | Silence(data) => A::canSilence(a, data.token, by)
   | UnusableSpeech(data) => A::canUnusableSpeech(a, data.token, data.owner, by)
   | HostTurn(data) => A::canHostTurn(a, data.turnOrigin, by)
@@ -89,6 +91,7 @@ pure def interact(a: A::Assistant, input: Interaction, by: C::ConversationActor)
   | Respond(data) => A::respond(a, data.token, data.text, data.isQuestion, data.answers, data.audible, by)
   | FinishSpeech(data) => A::finishSpeech(a, data.token, data.played, by)
   | ServiceFailure(data) => A::serviceFailure(a, data.token, data.text, by)
+  | SpeechFailure(data) => A::speechFailure(a, data.token, data.failure, by)
   | Silence(data) => A::silence(a, data.token, by)
   | UnusableSpeech(data) => A::unusableSpeech(a, data.token, data.owner, by)
   | HostTurn(data) => A::hostTurn(a, data.turnOrigin, by)
@@ -166,7 +169,8 @@ pure val inputValues = Set(DismissGuidance({ revision: 1 }), ShowGuidance({ revi
   Respond({ token: 2, text: "Pay it?", isQuestion: true, answers: List("Yes"), audible: true }),
   BargeIn({ token: 1, spoken: 2, owner: C::HumanAudio }),
   FinishSpeech({ token: 1, played: true }), FinishSpeech({ token: 2, played: false }),
-  ServiceFailure({ token: 1, text: "Voice is unavailable." }), Silence({ token: 1 }),
+  ServiceFailure({ token: 1, text: "Voice is unavailable." }), SpeechFailure({ token: 1, failure: C::ServiceBusy }),
+  SpeechFailure({ token: 0, failure: C::MicrophoneProblem }), Silence({ token: 1 }),
   UnusableSpeech({ token: 1, owner: C::HumanAudio }), UnusableSpeech({ token: 2, owner: C::HumanAudio }),
   HostTurn({ turnOrigin: C::PageEvent }), HostTurn({ turnOrigin: C::HerRequest }))
 ```

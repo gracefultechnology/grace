@@ -32,7 +32,7 @@ import { filesAccount } from "./files.vibe";
 import { ManagedReads, type HomeCards, type ManagedSnapshot } from "./managedReads.vibe";
 import type { AccountActions } from "./graceAccount.vibe";
 import { ReplyControls, type ReplyOffer } from "./replyControls.vibe";
-import { SpeechActions, type WakeStatus } from "./graceSpeech.vibe";
+import { SpeechActions, type Heard, type WakeStatus } from "./graceSpeech.vibe";
 import { Machine as PasswordView } from "../gen/app.effect.vibe";
 import type { PasswordGuide, PasswordView as PasswordViewState } from "../gen/app.ts";
 import { Passwords } from "./passwords.vibe";
@@ -256,6 +256,7 @@ const managedHomeChanges = Stream.unwrap(Effect.map(ManagedReads, (reads) => rea
 const savedPasswordsChanges = Stream.unwrap(Effect.map(Passwords, (passwords) => passwords.saved));
 const replyOfferChanges = Stream.unwrap(Effect.map(ReplyControls, (controls) => controls.state));
 const wakeStatusChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => SubscriptionRef.changes(speech.wakeStatus)));
+const heardChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => SubscriptionRef.changes(speech.heard)));
 
 const workspaceStores = new WeakMap<Runtime, ValueStore<Workspace | undefined>>();
 const setupStores = new WeakMap<Runtime, ValueStore<SetupState | undefined>>();
@@ -271,6 +272,7 @@ const managedReadsStores = new WeakMap<Runtime, ValueStore<ManagedSnapshot>>();
 const managedHomeStores = new WeakMap<Runtime, ValueStore<HomeCards | undefined>>();
 const replyOfferStores = new WeakMap<Runtime, ValueStore<ReplyOffer | undefined>>();
 const wakeStatusStores = new WeakMap<Runtime, ValueStore<WakeStatus>>();
+const heardStores = new WeakMap<Runtime, ValueStore<Heard>>();
 const minuteStores = new WeakMap<Runtime, SubscriptionStore<Date>>();
 const pageHostCache = new WeakMap<Runtime, PageHost["Service"]>();
 const instancesCache = new WeakMap<Runtime, Instances["Service"]>();
@@ -289,6 +291,10 @@ function filesStoreFor(runtime: Runtime) {
 
 function wakeStatusStoreFor(runtime: Runtime) {
   return createReadStreamStore(wakeStatusStores, runtime, () => runtime.runSync(Effect.flatMap(SpeechActions, (speech) => SubscriptionRef.get(speech.wakeStatus))), wakeStatusChanges);
+}
+
+function heardStoreFor(runtime: Runtime) {
+  return createReadStreamStore(heardStores, runtime, () => runtime.runSync(Effect.flatMap(SpeechActions, (speech) => SubscriptionRef.get(speech.heard))), heardChanges);
 }
 
 function fileLibraryStoreFor(runtime: Runtime) {
@@ -753,6 +759,11 @@ export function useFiles(): LibraryFiles {
 
 export function useWakeStatus(): WakeStatus {
   const store = wakeStatusStoreFor(useRuntime());
+  return useSyncExternalStore(store.subscribe, store.get, store.get);
+}
+
+export function useHeard(): Heard {
+  const store = heardStoreFor(useRuntime());
   return useSyncExternalStore(store.subscribe, store.get, store.get);
 }
 
