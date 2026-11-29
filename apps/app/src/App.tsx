@@ -34,6 +34,7 @@ import { homeFilesHint, homeFilesStatus, internetStatusShown, passwordsCard, typ
 import {
   RuntimeContext,
   type Runtime,
+  canAskGrace,
   homeCalendar,
   homeMail,
   managedHomeCalendar,
@@ -429,6 +430,7 @@ const selectHomeSlice = (workspace: Workspace | undefined) => {
     canBrowser: enabled(workspace, visitBrowser, "Person"),
     canFiles: enabled(workspace, visitFiles, "Person"),
     canPasswords: enabled(workspace, visitPasswords, "Person"),
+    canAskGrace: canAskGrace(workspace),
   };
 };
 
@@ -450,7 +452,7 @@ function passwordsProps(saved: SavedPasswords, open: { disabled: boolean; onClic
 function HomeSurface({ bottom, docked, keyboard, covered }: { bottom: number; docked: boolean; keyboard: number; covered: boolean }) {
   const runtime = useRuntime();
   const slice = useWorkspaceSelector(selectHomeSlice, sameOptionalSlice);
-  const { current, send } = useWorkspaceActions();
+  const { current, send, help } = useWorkspaceActions();
   const owner = useSetupSelector(selectOwner);
   const cards = useHomeCards();
   const readable = useSetupSelector(selectManagedReadable, sameManagedReadable);
@@ -516,6 +518,7 @@ function HomeSurface({ bottom, docked, keyboard, covered }: { bottom: number; do
                 }),
               },
               ...visitProps.calendar,
+              onAskGrace: slice.canAskGrace ? () => void help("addToCalendar") : undefined,
             }}
             email={{
               ...ours && accounts ? homeMail(accounts, boxes, read, slice.online, nowMs, updated)

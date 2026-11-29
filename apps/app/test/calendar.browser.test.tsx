@@ -118,7 +118,7 @@ it('Browse (spec/app/calendars.md, "Story: See every calendar together and know 
 
   // spec/app/calendars.md, "Home and the sleep screen show the next saved appointments"; spec/app/calendars.md, "Home’s calendar card says Last updated only while it can’t update, and otherwise what is planned"
   await expect.element(homeCalendarLauncher()).toHaveAccessibleName("Calendar Nothing planned");
-  await expect.element(page.getByText("Ask Grace to add an appointment.")).toBeVisible();
+  await expect.element(page.getByText("Ask Grace to add to your calendar.")).toBeVisible();
   await expect.element(eyePreview).not.toBeInTheDocument();
   await reachable(true);
   await tapHomeCalendar();
@@ -302,6 +302,15 @@ const opensOn = async (title: string, n: number) => {
   await expect.element(dated(n)).toBeVisible();
   await click("Back to Calendar");
 };
+
+it('Ask Grace to add to my calendar from Home (spec/app/calendars.md, "Home’s calendar card says Last updated only while it can’t update, and otherwise what is planned")', async () => {
+  const { card, run } = await start({ down: true });
+  const offer = card.getByRole("button", { name: "Ask Grace to add to your calendar." });
+  await expect.element(homeCalendarLauncher()).toHaveAccessibleName("Calendar Nothing planned");
+  await act(() => userEvent.click(offer));
+  await expect.element(page.getByRole("region", { name: "Grace" })).toBeVisible();
+  expect((await run(Effect.flatMap(Effect.service(Workspaces), (w) => w.get()))).device.surface).toBe("Home");
+});
 
 it('Add, change and delete on the tablet (spec/app/calendarView.md, "Story: Delete this occurrence or the whole repeating event")', async () => {
   const { eyeDay, toEyeWeek, run, agree, ask, proposal } = await start();

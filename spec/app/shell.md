@@ -179,9 +179,9 @@ what each card says.
 ### Files says No photos yet, and how photos arrive while it holds nothing
 
 With no photos the Files card keeps dashed frames where photos go and says
-"No photos yet". With no photos and no document it also says, under its
-download mark, "Photos you save from email will appear here." A card with
-photos shows them and no hint.
+"No photos yet". With no photos and no document it also says, as plain
+text inside the large empty frame under its picture mark, "Photos you save
+from email will appear here." A card with photos shows them and no hint.
 
 ```quint
 type HomeFilesStatus = NoPhotosYet | ShowsPhotos

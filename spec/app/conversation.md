@@ -596,7 +596,8 @@ A page event, a report of what was done on another surface and Grace's
 opening line start a turn that is not hers. The opening line is the
 prototype's greeting by her first name, "What can I help with?", and comes
 only when the transcript is empty. Her tap on an Ask Grace button, such as
-Email's or Settings' "Ask Grace to help", starts a turn that is hers, marked
+Email's or Settings' "Ask Grace to help" or Home Calendar's "Ask Grace to
+add to your calendar.", starts a turn that is hers, marked
 `AskedForHelp`: only she can start it, and the host tells Grace what she
 asked help with. Any of these turns adds no message in her name, retires an
 open question without answering it, and starts only while Grace is idle with
