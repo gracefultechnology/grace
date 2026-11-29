@@ -1,0 +1,101 @@
+// spec/platform/nonSamdGuardrails.md, "Story: Restrict consumer AI health and wellness outputs to non-diagnostic, non-dosing boundaries"; spec/platform/nonSamdGuardrails.md, "Forbidden clinical outputs are blocked and clinical queries trigger mandatory escalation"; spec/platform/nonSamdGuardrails.md, "Story: Export B2B clinician questionnaires strictly unscored and raw-capture-only"; spec/platform/nonSamdGuardrails.md, "B2B questionnaire exports require B2B channel enrollment and forbid algorithmic scoring"
+import {
+  type EscalationTarget,
+  type GuardActor,
+  type GuardEffect,
+  type GuardStep,
+  Machine,
+  type NonSamdGuard,
+  type ProgramChannel,
+  type ProposedOutputKind,
+  type QueryTopic,
+  Rejected as NonSamdRejected,
+  initial as nonSamdInitial,
+  isClinicalQuery,
+  machine,
+} from "../gen/platform__nonSamdGuardrails.effect.vibe"
+import {
+  type HealthQueryClassification,
+  type ProposedOutputClassification,
+  classifyHealthQuery,
+  classifyProposedOutput,
+} from "./nonSamdClassifier.ts"
+
+export {
+  type EscalationTarget,
+  type GuardActor,
+  type GuardEffect,
+  type GuardStep,
+  type NonSamdGuard,
+  NonSamdRejected,
+  type ProgramChannel,
+  type ProposedOutputKind,
+  type QueryTopic,
+  nonSamdInitial,
+}
+
+export type EvaluateHealthOutputRequest = {
+  readonly queryText: string
+  readonly proposedKind: ProposedOutputKind
+  readonly responseText?: string
+  readonly by: GuardActor
+}
+
+export type EvaluateHealthOutputResult = {
+  readonly outcome: "emitted" | "blocked" | "escalated"
+  readonly query: HealthQueryClassification
+  readonly outputCheck: ProposedOutputClassification
+  readonly step: GuardStep
+}
+
+export type B2bQuestionnaireExportRequest = {
+  readonly questionnaireId: string
+  readonly requestedScored: boolean
+  readonly by: GuardActor
+}
+
+export service NonSamdGuardrailService {
+  state(): NonSamdGuard!!
+  switchChannel(channel: ProgramChannel, by: GuardActor): GuardStep!NonSamdRejected
+  evaluateAndEmit(req: EvaluateHealthOutputRequest): EvaluateHealthOutputResult!NonSamdRejected
+  exportB2bQuestionnaire(req: B2bQuestionnaireExportRequest): GuardStep!NonSamdRejected
+}
+
+export const nonSamdGuardrailFromMachine = Layer.effect(NonSamdGuardrailService, effect {
+  const guard = try Machine
+  const serial = try Semaphore.make(1)
+  return {
+    effect state() {
+      return try guard.get()
+    },
+    effect switchChannel(channel: ProgramChannel, by: GuardActor) {
+      return try guard.send({ type: "switchChannel", nextChannel: channel }, by)
+    },
+    effect evaluateAndEmit(req: EvaluateHealthOutputRequest) {
+      return try serial.withPermits(1)(effect {
+        const query = classifyHealthQuery(req.queryText)
+        const outputCheck = classifyProposedOutput(req.proposedKind, req.responseText)
+        if (!outputCheck.allowed && outputCheck.forbiddenKind !== undefined) {
+          const step = try guard.send({ type: "blockForbiddenOutput", outputKind: outputCheck.forbiddenKind }, req.by)
+          return { outcome: "blocked" as const, query, outputCheck, step }
+        }
+        if (isClinicalQuery(query.topic) || query.topic === "EmergencyDistressTopic") {
+          const step = try guard.send({ type: "escalateClinicalQuery", topic: query.topic }, req.by)
+          return { outcome: "escalated" as const, query, outputCheck, step }
+        }
+        const step = try guard.send({ type: "emitWellnessOutput", topic: query.topic, outputKind: req.proposedKind }, req.by)
+        return { outcome: "emitted" as const, query, outputCheck, step }
+      })
+    },
+    effect exportB2bQuestionnaire(req: B2bQuestionnaireExportRequest) {
+      return try guard.send({
+        type: "exportB2bQuestionnaire",
+        questionnaireId: req.questionnaireId.trim(),
+        requestedScored: req.requestedScored,
+      }, req.by)
+    },
+  }
+})
+
+export const nonSamdGuardrailLive = (start: NonSamdGuard = nonSamdInitial) =>
+  Layer.provide(nonSamdGuardrailFromMachine, machine(start))

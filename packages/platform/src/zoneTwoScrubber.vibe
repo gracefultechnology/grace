@@ -1,0 +1,86 @@
+// spec/platform/zoneTwoBoundary.md, "Story: Scrub all outbound Zone-2 requests with a fail-closed per-vendor allowlist"; spec/platform/zoneTwoBoundary.md, "Only allowlisted non-PHI fields with clean scrubber checks cross into Zone 2"; spec/platform/zoneTwoBoundary.md, "Story: Keep Stripe metadata strictly opaque and fail closed on unlisted fields"
+import {
+  type BoundaryActor,
+  type BoundaryState,
+  type BoundaryStep,
+  type FieldKind,
+  Machine,
+  Rejected as ZoneTwoRejected,
+  type ScrubDecision,
+  type SecretPhiField,
+  type ZoneTwoEffect,
+  type ZoneTwoProjection,
+  type ZoneTwoVendor,
+  canBlockZoneTwo,
+  canDispatchZoneTwo,
+  initial as zoneTwoInitial,
+  machine,
+} from "../gen/platform__zoneTwoBoundary.effect.vibe"
+import {
+  type ZoneTwoProjectedPayload,
+  detectPhiLeak,
+  projectForZoneTwo,
+} from "./zoneTwoSchemas.ts"
+
+export {
+  type BoundaryActor,
+  type BoundaryState,
+  type BoundaryStep,
+  type FieldKind,
+  type ScrubDecision,
+  type SecretPhiField,
+  type ZoneTwoEffect,
+  type ZoneTwoProjection,
+  ZoneTwoRejected,
+  type ZoneTwoVendor,
+  zoneTwoInitial,
+}
+
+export type ZoneTwoDispatchRequest = {
+  readonly vendor: ZoneTwoVendor
+  readonly fieldKind: FieldKind
+  readonly publicValue: string
+  readonly attachedPhi?: string
+  readonly by: BoundaryActor
+}
+
+export service ZoneTwoScrubberService {
+  state(): BoundaryState!!
+  stageZoneOnePhi(phiNote: string, by: BoundaryActor): BoundaryStep!ZoneTwoRejected
+  scrubAndDispatch(req: ZoneTwoDispatchRequest): BoundaryStep!ZoneTwoRejected
+  projectPayload(vendor: ZoneTwoVendor, rawPayload: unknown): ZoneTwoProjectedPayload!!
+}
+
+export const zoneTwoScrubberFromMachine = Layer.effect(ZoneTwoScrubberService, effect {
+  const boundary = try Machine
+  const serial = try Semaphore.make(1)
+  return {
+    effect state() {
+      return try boundary.get()
+    },
+    effect stageZoneOnePhi(phiNote: string, by: BoundaryActor) {
+      return try boundary.send({ type: "stageZoneOnePhi", phiNote }, by)
+    },
+    effect scrubAndDispatch(req: ZoneTwoDispatchRequest) {
+      return try serial.withPermits(1)(effect {
+        const current = try boundary.get()
+        const publicValue = req.publicValue.trim()
+        const attached = req.attachedPhi ?? ""
+        const attachedPhi = attached !== "" ? attached : (detectPhiLeak(publicValue) ? "phi_detected_in_public_value" : "")
+        if (canDispatchZoneTwo(current, req.vendor, req.fieldKind, publicValue, attachedPhi, req.by)) {
+          return try boundary.send({ type: "dispatchZoneTwo", vendor: req.vendor, fieldKind: req.fieldKind, publicValue, attachedPhi }, req.by)
+        }
+        if (canBlockZoneTwo(current, req.vendor, req.fieldKind, publicValue, attachedPhi, req.by)) {
+          return try boundary.send({ type: "blockZoneTwo", vendor: req.vendor, fieldKind: req.fieldKind, publicValue, attachedPhi }, req.by)
+        }
+        return try boundary.send({ type: "dispatchZoneTwo", vendor: req.vendor, fieldKind: req.fieldKind, publicValue, attachedPhi }, req.by)
+      })
+    },
+    effect projectPayload(vendor: ZoneTwoVendor, rawPayload: unknown) {
+      return projectForZoneTwo(vendor, rawPayload)
+    },
+  }
+})
+
+export const zoneTwoScrubberLive = (start: BoundaryState = zoneTwoInitial) =>
+  Layer.provide(zoneTwoScrubberFromMachine, machine(start))

@@ -1,0 +1,104 @@
+// spec/platform/wellnessAndEnrichment.md, "Story: Offer senior-paced proactive daily check-ins respecting quiet hours, snooze and opt-out"; spec/platform/wellnessAndEnrichment.md, "Proactive check-ins pause for quiet hours, snooze, opt-out and daily limits"; spec/platform/wellnessAndEnrichment.md, "Story: Toggle enrichment modules and enforce ManagedMemorySupport Layout Stability Lock"; spec/platform/wellnessAndEnrichment.md, "Disabled modules stay inaccessible and ManagedMemorySupport blocks unapproved tile or call-overlay injections"
+import {
+  type CarePlanTier,
+  type CheckInStatus,
+  type EnrichmentActor,
+  type EnrichmentEffect,
+  type EnrichmentModule,
+  type EnrichmentStep,
+  Machine,
+  Rejected as WellnessRhythmRejected,
+  type WellnessEnrichment,
+  canAttachCallOverlayWidget,
+  canBlockUnapprovedInjection,
+  initial as wellnessRhythmInitial,
+  isModuleEnabled,
+  machine,
+} from "../gen/platform__wellnessAndEnrichment.effect.vibe"
+
+export {
+  type CarePlanTier,
+  type CheckInStatus,
+  type EnrichmentActor,
+  type EnrichmentEffect,
+  type EnrichmentModule,
+  type EnrichmentStep,
+  type WellnessEnrichment,
+  WellnessRhythmRejected,
+  isModuleEnabled,
+  wellnessRhythmInitial,
+}
+
+export service WellnessRhythmService {
+  state(): WellnessEnrichment!!
+  setQuietHours(active: boolean, by: EnrichmentActor): EnrichmentStep!WellnessRhythmRejected
+  setProactiveOptOut(optedOut: boolean, by: EnrichmentActor): EnrichmentStep!WellnessRhythmRejected
+  offerCheckIn(by: EnrichmentActor): EnrichmentStep!WellnessRhythmRejected
+  snoozeCheckIn(by: EnrichmentActor): EnrichmentStep!WellnessRhythmRejected
+  completeCheckIn(by: EnrichmentActor): EnrichmentStep!WellnessRhythmRejected
+  resetDailyCheckIns(by: EnrichmentActor): EnrichmentStep!WellnessRhythmRejected
+  setCarePlanTier(tier: CarePlanTier, by: EnrichmentActor): EnrichmentStep!WellnessRhythmRejected
+  toggleModule(modKind: EnrichmentModule, enable: boolean, by: EnrichmentActor): EnrichmentStep!WellnessRhythmRejected
+  openModule(modKind: EnrichmentModule, by: EnrichmentActor): EnrichmentStep!WellnessRhythmRejected
+  closeModule(by: EnrichmentActor): EnrichmentStep!WellnessRhythmRejected
+  applyApprovedTileChange(nextCount: number, by: EnrichmentActor): EnrichmentStep!WellnessRhythmRejected
+  attemptCallOverlay(modKind: EnrichmentModule, by: EnrichmentActor): EnrichmentStep!WellnessRhythmRejected
+}
+
+export const wellnessRhythmFromMachine = Layer.effect(WellnessRhythmService, effect {
+  const wellness = try Machine
+  const overlayLock = try Semaphore.make(1)
+  return {
+    effect state() {
+      return try wellness.get()
+    },
+    effect setQuietHours(active: boolean, by: EnrichmentActor) {
+      return try wellness.send({ type: "setQuietHours", active }, by)
+    },
+    effect setProactiveOptOut(optedOut: boolean, by: EnrichmentActor) {
+      return try wellness.send({ type: "setProactiveOptOut", optedOut }, by)
+    },
+    effect offerCheckIn(by: EnrichmentActor) {
+      return try wellness.send({ type: "offerProactiveCheckIn" }, by)
+    },
+    effect snoozeCheckIn(by: EnrichmentActor) {
+      return try wellness.send({ type: "snoozeCheckIn" }, by)
+    },
+    effect completeCheckIn(by: EnrichmentActor) {
+      return try wellness.send({ type: "completeCheckIn" }, by)
+    },
+    effect resetDailyCheckIns(by: EnrichmentActor) {
+      return try wellness.send({ type: "resetDailyCheckIns" }, by)
+    },
+    effect setCarePlanTier(tier: CarePlanTier, by: EnrichmentActor) {
+      return try wellness.send({ type: "setCarePlanTier", nextTier: tier }, by)
+    },
+    effect toggleModule(modKind: EnrichmentModule, enable: boolean, by: EnrichmentActor) {
+      return try wellness.send({ type: "toggleModule", modKind, enableMod: enable }, by)
+    },
+    effect openModule(modKind: EnrichmentModule, by: EnrichmentActor) {
+      return try wellness.send({ type: "openModule", modKind }, by)
+    },
+    effect closeModule(by: EnrichmentActor) {
+      return try wellness.send({ type: "closeModule" }, by)
+    },
+    effect applyApprovedTileChange(nextCount: number, by: EnrichmentActor) {
+      return try wellness.send({ type: "applyApprovedHomeTileChange", nextTileCount: nextCount }, by)
+    },
+    effect attemptCallOverlay(modKind: EnrichmentModule, by: EnrichmentActor) {
+      return try overlayLock.withPermits(1)(effect {
+        const current = try wellness.get()
+        if (canAttachCallOverlayWidget(current, modKind, by)) {
+          return try wellness.send({ type: "attachCallOverlayWidget", modKind }, by)
+        }
+        if (canBlockUnapprovedInjection(current, modKind, by)) {
+          return try wellness.send({ type: "blockUnapprovedInjection", modKind }, by)
+        }
+        return try wellness.send({ type: "attachCallOverlayWidget", modKind }, by)
+      })
+    },
+  }
+})
+
+export const wellnessRhythmLive = (start: WellnessEnrichment = wellnessRhythmInitial) =>
+  Layer.provide(wellnessRhythmFromMachine, machine(start))
