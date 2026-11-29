@@ -1,11 +1,52 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import {
+  createClairicCompletionExtractor,
+  createCloudflareClient,
+  resolveCloudflareClefModel,
+  type ClairicStatsSink,
+  type ObservedPageSummary,
+} from "./cloudflare-ai.ts";
 import type { LlmConfig } from "./llm.ts";
+import { checkFfmpegAvailable, transcodeWebmToMp4 } from "./video-media.ts";
 
 export type WalkthroughStatus = "completed" | "needs_person" | "needs_commit_approval" | "blocked" | "max_steps" | "error";
+
+export type TokenCountEntry = {
+  readonly promptTokens: number;
+  readonly completionTokens: number;
+  readonly totalTokens: number;
+};
+
+export type WalkthroughTokenUsage = {
+  readonly promptTokens: number;
+  readonly completionTokens: number;
+  readonly totalTokens: number;
+  readonly plannerCalls: number;
+  readonly avgPromptPerCall: number;
+  readonly avgCompletionPerCall: number;
+  readonly clairicCalls?: number;
+  readonly clairicInputTokens?: number;
+  readonly clairicOutputTokens?: number;
+  readonly neurons?: number;
+};
+
+export type WalkthroughVideoResult = {
+  readonly videoPath: string;
+  readonly posterPath: string;
+  readonly durationSec: number;
+  readonly width: number;
+  readonly height: number;
+  readonly sizeBytes: number;
+  readonly codec: string;
+  readonly pixelFormat: string;
+  readonly valid: boolean;
+  readonly errors: readonly string[];
+};
 
 export type TrajectoryEntry = {
   readonly timestamp: string;
@@ -19,11 +60,14 @@ export type TrajectoryEntry = {
   readonly darkPatternFlags: readonly string[];
   readonly plannerActionKind: string | null;
   readonly targetLabel: string | null;
+  readonly narration?: string;
   readonly consequenceClass: string | null;
   readonly gateVerdict: string;
   readonly handoffKind: string | null;
   readonly readbackVerified: boolean | null;
   readonly latencyMs: number;
+  readonly tokenUsage?: TokenCountEntry;
+  readonly usage?: TokenCountEntry;
   readonly detail?: string;
 };
 
@@ -34,6 +78,7 @@ export type PlaywrightPage = {
   evaluate<T, A = unknown>(fn: ((arg: A) => T | Promise<T>) | string, arg?: A): Promise<T>;
   waitForLoadState(state?: "load" | "domcontentloaded" | "networkidle", options?: { timeout?: number }): Promise<void>;
   on(event: string, listener: (...args: unknown[]) => void): void;
+  video?: () => { path(): Promise<string> } | null;
   locator(selector: string): {
     first(): {
       fill(value: string, options?: { timeout?: number }): Promise<void>;
@@ -64,8 +109,15 @@ export type WalkthroughOptions = {
   readonly maxSteps: number;
   readonly autoApproveCommits: boolean;
   readonly trajectoryPath?: string;
+  readonly recordVideoDir?: string;
+  readonly videoBasename?: string;
+  readonly visualGuidance?: boolean;
+  readonly actionPauseMs?: number;
+  readonly completePauseMs?: number;
   readonly secretValues?: readonly string[];
   readonly nonSecretContext?: string;
+  readonly outcomeFields?: readonly string[];
+  readonly allowExtraOrigins?: readonly string[];
   readonly ignoreHttpsErrors?: boolean;
   readonly humanHandoff?: (context: HumanHandoffContext) => Promise<boolean>;
   readonly onPageReady?: (page: PlaywrightPage) => Promise<void>;
@@ -84,17 +136,27 @@ export type WalkthroughResult = {
   readonly handoffs: number;
   readonly darkPatternWarnings: readonly string[];
   readonly piiLeakDetected: boolean;
+  readonly usage: WalkthroughTokenUsage;
+  readonly extractedFacts?: Record<string, unknown>;
+  readonly video?: WalkthroughVideoResult;
   readonly trajectoryPath?: string;
   readonly trajectory: readonly TrajectoryEntry[];
   readonly error?: string;
   readonly totalMs: number;
 };
 
+type PlaywrightContext = {
+  newPage(): Promise<PlaywrightPage>;
+  close(): Promise<void>;
+};
+
 type PlaywrightBrowser = {
-  newContext(options?: { ignoreHTTPSErrors?: boolean; viewport?: { width: number; height: number } }): Promise<{
-    newPage(): Promise<PlaywrightPage>;
-    close(): Promise<void>;
-  }>;
+  newContext(options?: {
+    ignoreHTTPSErrors?: boolean;
+    acceptDownloads?: boolean;
+    viewport?: { width: number; height: number };
+    recordVideo?: { dir: string; size: { width: number; height: number } };
+  }): Promise<PlaywrightContext>;
   close(): Promise<void>;
 };
 
@@ -124,6 +186,7 @@ type ElizaOutcome = {
   readonly handoff?: ElizaHandoff;
   readonly summary?: string;
   readonly quotes?: readonly string[];
+  readonly extractedFacts?: Record<string, unknown>;
   readonly reason?: string;
 };
 
@@ -134,14 +197,46 @@ type ElizaEngine = {
 };
 
 type ElizaTransport = {
+  snapshot?: () => Promise<Record<string, unknown>>;
   dispose?: () => void;
+  [key: string]: unknown;
 };
 
 type ElizaWalkthroughModule = {
   createOpenAICompatiblePlanner(config: Record<string, unknown>): unknown;
+  createClefWalkthroughPlanner(config: Record<string, unknown>): unknown;
   createPlaywrightWalkthroughTransport(page: PlaywrightPage, options?: Record<string, unknown>): ElizaTransport;
   createWalkthroughEngine(config: Record<string, unknown>): ElizaEngine;
 };
+
+const emptyUsage: WalkthroughTokenUsage = {
+  promptTokens: 0,
+  completionTokens: 0,
+  totalTokens: 0,
+  plannerCalls: 0,
+  avgPromptPerCall: 0,
+  avgCompletionPerCall: 0,
+};
+
+const multiPartCcRoots = new Set(["co", "org", "gov", "ac", "com", "edu"]);
+const multiTenantHostingSuffixes = new Set([
+  "workers.dev",
+  "pages.dev",
+  "github.io",
+  "gitlab.io",
+  "vercel.app",
+  "netlify.app",
+  "appspot.com",
+  "herokuapp.com",
+  "cloudfront.net",
+  "s3.amazonaws.com",
+  "azurewebsites.net",
+  "firebaseapp.com",
+  "web.app",
+  "fly.dev",
+  "onrender.com",
+  "railway.app",
+]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -165,11 +260,12 @@ function passesLuhn(digits: string): boolean {
 export function redactPii(text: string, secretValues: readonly string[] = []): string {
   let out = text
     .replace(/\b\d{3}-\d{2}-\d{4}\b/gu, "[REDACTED-SSN]")
+    .replace(/\b[1-9][AC-HJKMNP-RT-Y][0-9AC-HJKMNP-RT-Y]\d-?[AC-HJKMNP-RT-Y][0-9AC-HJKMNP-RT-Y]\d-?[AC-HJKMNP-RT-Y]{2}\d{2}\b/giu, "[REDACTED-GOV-ID]")
     .replace(/(?<![A-Z0-9-])\b(?:\d[ -]*?){13,19}\b/giu, (match) => {
       const digits = match.replace(/\D/gu, "");
       return digits.length >= 13 && digits.length <= 19 && passesLuhn(digits) ? "[REDACTED-CARD]" : match;
     })
-    .replace(/\b(?:cvv|cvc|pin|otp|passcode|password)\s*[:=#]\s*[^\s",}\]]+/giu, "[REDACTED-SECRET]");
+    .replace(/\b(?:cvv|cvc|pin|otp|passcode|password|verification\s+code|one-time\s+code|security\s+code)\s*(?:[:=#]|\s+is\s+|\s+)["']?[^\s"',}\]]+["']?/giu, "[REDACTED-SECRET]");
   for (const secret of secretValues) {
     if (secret.length >= 4 && out.includes(secret)) {
       out = out.split(secret).join("[REDACTED]");
@@ -182,8 +278,6 @@ export function containsSecretLeak(text: string, secretValues: readonly string[]
   return secretValues.some((secret) => secret.length >= 4 && text.includes(secret));
 }
 
-const multiPartCcRoots = new Set(["co", "org", "gov", "ac", "com", "edu"]);
-
 function registrableSite(host: string): string {
   const normalized = host.toLowerCase();
   if (normalized === "localhost" || normalized.startsWith("[") || /^[\d.]+$/u.test(normalized)) {
@@ -191,6 +285,13 @@ function registrableSite(host: string): string {
   }
   const labels = normalized.split(".").filter((label) => label.length > 0);
   if (labels.length <= 2) return normalized;
+  const lastTwo = labels.slice(-2).join(".");
+  if (multiTenantHostingSuffixes.has(lastTwo)) {
+    return labels.slice(-3).join(".");
+  }
+  if (labels.length >= 4 && multiTenantHostingSuffixes.has(labels.slice(-3).join("."))) {
+    return labels.slice(-4).join(".");
+  }
   const tld = labels.at(-1) ?? "";
   const sld = labels.at(-2) ?? "";
   const take = tld.length === 2 && multiPartCcRoots.has(sld) ? 3 : 2;
@@ -201,8 +302,14 @@ export function sameSiteOrigin(candidateUrl: string, expectedOrigin: string): bo
   const a = URL.parse(candidateUrl);
   const b = URL.parse(expectedOrigin);
   if (!a || !b) return false;
+  if (a.username || a.password || b.username || b.password) return false;
   if (a.origin === b.origin) return true;
   return a.protocol === b.protocol && a.port === b.port && registrableSite(a.hostname) === registrableSite(b.hostname);
+}
+
+function sanitizeVideoBasename(raw: string): string {
+  const cleaned = raw.replace(/[^a-zA-Z0-9._-]+/gu, "-").replace(/^-+|-+$/gu, "").slice(0, 72);
+  return cleaned || `walkthrough-${Date.now()}`;
 }
 
 function loadPlaywright(rootDir: string): PlaywrightModule {
@@ -220,6 +327,7 @@ async function loadElizaWalkthrough(rootDir: string): Promise<ElizaWalkthroughMo
   if (
     !isRecord(mod) ||
     typeof mod.createOpenAICompatiblePlanner !== "function" ||
+    typeof mod.createClefWalkthroughPlanner !== "function" ||
     typeof mod.createPlaywrightWalkthroughTransport !== "function" ||
     typeof mod.createWalkthroughEngine !== "function"
   ) {
@@ -228,59 +336,257 @@ async function loadElizaWalkthrough(rootDir: string): Promise<ElizaWalkthroughMo
   return mod as ElizaWalkthroughModule;
 }
 
+function computeTokenUsage(args: {
+  readonly telemetry: readonly TrajectoryEntry[];
+  readonly clairicStats?: ClairicStatsSink;
+  readonly neurons?: number;
+}): WalkthroughTokenUsage {
+  let promptTokens = 0;
+  let completionTokens = 0;
+  let plannerCalls = 0;
+  for (const entry of args.telemetry) {
+    const u = entry.tokenUsage ?? entry.usage;
+    if (!u) continue;
+    const p = typeof u.promptTokens === "number" && Number.isFinite(u.promptTokens) ? u.promptTokens : 0;
+    const c = typeof u.completionTokens === "number" && Number.isFinite(u.completionTokens) ? u.completionTokens : 0;
+    if (p > 0 || c > 0) {
+      promptTokens += p;
+      completionTokens += c;
+      plannerCalls += 1;
+    }
+  }
+  const totalTokens = promptTokens + completionTokens;
+  return {
+    promptTokens,
+    completionTokens,
+    totalTokens,
+    plannerCalls,
+    avgPromptPerCall: plannerCalls > 0 ? Math.round(promptTokens / plannerCalls) : 0,
+    avgCompletionPerCall: plannerCalls > 0 ? Math.round(completionTokens / plannerCalls) : 0,
+    ...(args.clairicStats && args.clairicStats.calls > 0
+      ? {
+          clairicCalls: args.clairicStats.calls,
+          clairicInputTokens: args.clairicStats.inputTokens,
+          clairicOutputTokens: args.clairicStats.outputTokens,
+        }
+      : {}),
+    ...(args.neurons !== undefined && args.neurons > 0 ? { neurons: Math.round(args.neurons * 100) / 100 } : {}),
+  };
+}
+
+async function createPlannerBundle(args: {
+  readonly eliza: ElizaWalkthroughModule;
+  readonly options: WalkthroughOptions;
+  readonly observedPages: ObservedPageSummary[];
+  readonly downloadedFiles: string[];
+  readonly secrets: readonly string[];
+}) {
+  const { llm } = args.options;
+  if (llm.provider === "cloudflare-clef") {
+    const cfClient = createCloudflareClient({ rootDir: args.options.rootDir });
+    const spec = resolveCloudflareClefModel(llm.clefSelector ?? llm.model);
+    const clairicStats: ClairicStatsSink = { calls: 0, inputTokens: 0, outputTokens: 0, latencyMs: 0 };
+    const clairicFacts: Record<string, unknown> = {};
+    const extractCompletion = createClairicCompletionExtractor({
+      runModel: cfClient.runModel,
+      ...(args.options.outcomeFields ? { outcomeFields: args.options.outcomeFields } : {}),
+      observedPages: args.observedPages,
+      downloadedFiles: args.downloadedFiles,
+      redact: (text) => redactPii(text, args.secrets),
+      statsSink: clairicStats,
+      factsSink: clairicFacts,
+    });
+    const planner = args.eliza.createClefWalkthroughPlanner({
+      modelId: spec.modelId,
+      modelSelector: spec.modelSelector,
+      runModel: cfClient.runModel,
+      extractCompletion,
+    });
+    return { planner, cfClient, clairicStats, clairicFacts };
+  }
+  if (llm.provider === "cloudflare-qwen") {
+    const cfClient = createCloudflareClient({ rootDir: args.options.rootDir });
+    const endpoint = await cfClient.createOpenAiEndpoint();
+    const planner = args.eliza.createOpenAICompatiblePlanner({
+      endpoint,
+      model: llm.model,
+      fetch: cfClient.fetchOpenAiChat,
+      temperature: 0,
+      maxTokens: llm.maxTokens,
+      disableReasoning: true,
+      responseFormat: "json_object",
+      timeoutMs: 60_000,
+      maxRetries: 2,
+    });
+    return { planner, cfClient, clairicStats: undefined, clairicFacts: undefined };
+  }
+  const planner = args.eliza.createOpenAICompatiblePlanner({
+    baseUrl: llm.baseUrl,
+    apiKey: llm.apiKey,
+    model: llm.model,
+    maxTokens: llm.maxTokens,
+    disableReasoning: llm.disableReasoning,
+    ...(llm.reasoningEffort ? { reasoningEffort: llm.reasoningEffort } : {}),
+  });
+  return { planner, cfClient: undefined, clairicStats: undefined, clairicFacts: undefined };
+}
+
+function wrapSnapshotTracker(baseTransport: ElizaTransport, observedPages: ObservedPageSummary[]): ElizaTransport {
+  if (typeof baseTransport.snapshot !== "function") return baseTransport;
+  const origSnapshot = baseTransport.snapshot.bind(baseTransport);
+  return {
+    ...baseTransport,
+    snapshot: async () => {
+      const snap = await origSnapshot();
+      const url = typeof snap.url === "string" ? snap.url : "";
+      const title = typeof snap.title === "string" ? snap.title : "";
+      const heading = typeof snap.pageHeading === "string" ? snap.pageHeading : "";
+      const text = typeof snap.textExcerpt === "string" ? snap.textExcerpt : "";
+      if (text.trim().length > 0) {
+        const last = observedPages.at(-1);
+        if (!last || last.url !== url || last.heading !== heading) {
+          observedPages.push({ url, title, heading, text: text.slice(0, 1600) });
+          if (observedPages.length > 10) observedPages.shift();
+        }
+      }
+      return snap;
+    },
+  };
+}
+
+async function finalizeVideoArtifact(args: {
+  readonly recordVideoDir: string;
+  readonly basename: string;
+  readonly videoHandle: { path(): Promise<string> } | null | undefined;
+}): Promise<WalkthroughVideoResult> {
+  const mp4Path = path.join(args.recordVideoDir, `${args.basename}.mp4`);
+  const posterPath = path.join(args.recordVideoDir, "posters", `${args.basename}.png`);
+  if (!args.videoHandle) {
+    return {
+      videoPath: mp4Path,
+      posterPath,
+      durationSec: 0,
+      width: 0,
+      height: 0,
+      sizeBytes: 0,
+      codec: "",
+      pixelFormat: "",
+      valid: false,
+      errors: ["Playwright page video handle was not initialized"],
+    };
+  }
+  const webmPath = await args.videoHandle.path();
+  const artifact = transcodeWebmToMp4({ webmPath, mp4Path, posterPath });
+  if (artifact.kind === "ok") {
+    return {
+      videoPath: artifact.mp4Path,
+      posterPath: artifact.posterPath,
+      durationSec: artifact.probe.durationSec,
+      width: artifact.probe.width,
+      height: artifact.probe.height,
+      sizeBytes: artifact.probe.sizeBytes,
+      codec: artifact.probe.codecName,
+      pixelFormat: artifact.probe.pixelFormat,
+      valid: true,
+      errors: [],
+    };
+  }
+  return {
+    videoPath: artifact.mp4Path,
+    posterPath: artifact.posterPath ?? posterPath,
+    durationSec: artifact.probe?.durationSec ?? 0,
+    width: artifact.probe?.width ?? 0,
+    height: artifact.probe?.height ?? 0,
+    sizeBytes: artifact.probe?.sizeBytes ?? 0,
+    codec: artifact.probe?.codecName ?? "",
+    pixelFormat: artifact.probe?.pixelFormat ?? "",
+    valid: false,
+    errors: artifact.reasons,
+  };
+}
+
 export async function runWalkthrough(options: WalkthroughOptions): Promise<WalkthroughResult> {
   const startedAt = Date.now();
   const secrets = options.secretValues ?? [];
   const startOrigin = URL.parse(options.url)?.origin ?? "";
+  const allowedOrigins = [...new Set([startOrigin, ...(options.allowExtraOrigins ?? [])].filter(Boolean))];
   let commitsApproved = 0;
   let commitsBlocked = 0;
   let handoffs = 0;
   let finalUrl = options.url;
 
+  if (options.recordVideoDir) {
+    const ff = checkFfmpegAvailable();
+    if (!ff.available) {
+      throw new Error(ff.reason);
+    }
+    mkdirSync(options.recordVideoDir, { recursive: true });
+  }
+
   const eliza = await loadElizaWalkthrough(options.rootDir);
   const playwright = loadPlaywright(options.rootDir);
   const browser = await playwright.chromium.launch({ headless: true });
+  const rawVideoDir = options.recordVideoDir ? mkdtempSync(path.join(tmpdir(), "grace-cli-vid-")) : undefined;
+  const downloadsDir = mkdtempSync(path.join(tmpdir(), "grace-cli-dl-"));
   let transport: ElizaTransport | undefined;
+  let context: PlaywrightContext | undefined;
 
   try {
-    const context = await browser.newContext({
+    context = await browser.newContext({
       ignoreHTTPSErrors: options.ignoreHttpsErrors ?? false,
-      viewport: { width: 1280, height: 900 },
+      acceptDownloads: true,
+      viewport: { width: 1280, height: 800 },
+      ...(rawVideoDir ? { recordVideo: { dir: rawVideoDir, size: { width: 1280, height: 800 } } } : {}),
     });
     const page = await context.newPage();
+    const videoHandle = options.recordVideoDir ? page.video?.() : null;
+    const downloadedFiles: string[] = [];
+    page.on("download", (rawDownload: unknown) => {
+      if (!isRecord(rawDownload) || typeof rawDownload.suggestedFilename !== "function") return;
+      const filename = String((rawDownload.suggestedFilename as () => unknown)());
+      if (filename) downloadedFiles.push(filename);
+      if (typeof rawDownload.saveAs === "function") {
+        void (rawDownload.saveAs as (target: string) => Promise<void>)(
+          path.join(downloadsDir, path.basename(filename || `download-${Date.now()}`)),
+        ).catch(() => undefined);
+      }
+    });
     if (options.onPageReady) await options.onPageReady(page);
     await page.goto(options.url, { waitUntil: "load", timeout: 30_000 });
     await page.waitForLoadState("networkidle", { timeout: 5000 }).catch(() => undefined);
 
-    const planner = eliza.createOpenAICompatiblePlanner({
-      baseUrl: options.llm.baseUrl,
-      apiKey: options.llm.apiKey,
-      model: options.llm.model,
-      maxTokens: options.llm.maxTokens,
-      disableReasoning: options.llm.disableReasoning,
-      ...(options.llm.reasoningEffort ? { reasoningEffort: options.llm.reasoningEffort } : {}),
-    });
-
-    transport = eliza.createPlaywrightWalkthroughTransport(page, {
-      allowedOrigins: startOrigin ? [startOrigin] : [],
+    const observedPages: ObservedPageSummary[] = [];
+    const bundle = await createPlannerBundle({ eliza, options, observedPages, downloadedFiles, secrets });
+    const visualGuidance = options.visualGuidance ?? Boolean(options.recordVideoDir);
+    const baseTransport = eliza.createPlaywrightWalkthroughTransport(page, {
+      allowedOrigins,
       allowSameSiteSubdomains: true,
       maxConsequence: "stage",
       settleMs: 350,
+      visualGuidance,
+      ...(options.actionPauseMs !== undefined ? { actionPauseMs: options.actionPauseMs } : {}),
+      ...(options.completePauseMs !== undefined ? { completePauseMs: options.completePauseMs } : {}),
     });
+    transport = wrapSnapshotTracker(baseTransport, observedPages);
 
     const engine = eliza.createWalkthroughEngine({
       goal: {
         instruction: redactPii(options.goal, secrets),
         constraints: options.nonSecretContext ? [redactPii(options.nonSecretContext, secrets)] : [],
-        allowedOrigins: startOrigin ? [startOrigin] : [],
+        allowedOrigins,
         allowSameSiteSubdomains: true,
         maxSteps: options.maxSteps,
         autoDismissBlockers: true,
         requireApprovalForCommit: true,
       },
       transport,
-      planner,
+      planner: bundle.planner,
+      redactSecrets: secrets,
       ports: {
+        observeDownload: () => ({
+          count: downloadedFiles.length,
+          files: downloadedFiles.map((filename) => ({ filename })),
+        }),
         onHandoff: async (handoff: ElizaHandoff) => {
           handoffs += 1;
           const targetSelector = handoff.details?.targetSelector ?? handoff.targetSelector ?? "";
@@ -308,12 +614,12 @@ export async function runWalkthrough(options: WalkthroughOptions): Promise<Walkt
               answer: "Proceed directly with the requested goal using standard non-recurring options.",
             };
           }
-          if (handoff.kind === "NeedsUntrustedOriginApproval" && handoff.targetOrigin && sameSiteOrigin(handoff.targetOrigin, startOrigin)) {
-            return {
-              kind: "approved",
-              approved: true,
-              allowOrigin: handoff.targetOrigin,
-            };
+          if (
+            handoff.kind === "NeedsUntrustedOriginApproval" &&
+            handoff.targetOrigin &&
+            (allowedOrigins.includes(handoff.targetOrigin) || sameSiteOrigin(handoff.targetOrigin, startOrigin))
+          ) {
+            return { kind: "approved", approved: true, allowOrigin: handoff.targetOrigin };
           }
           if (
             options.humanHandoff &&
@@ -347,21 +653,46 @@ export async function runWalkthrough(options: WalkthroughOptions): Promise<Walkt
       containsSecretLeak(rawQuotes, secrets) ||
       containsSecretLeak(outcome.reason ?? "", secrets);
     const safeJsonl = redactPii(rawJsonl, secrets);
-    const safeTrajectory: TrajectoryEntry[] = telemetry.map((entry) => ({
-      ...entry,
-      urlOriginPath: redactPii(entry.urlOriginPath, secrets),
-      targetLabel: entry.targetLabel === null ? null : redactPii(entry.targetLabel, secrets),
-      ...(entry.detail !== undefined ? { detail: redactPii(entry.detail, secrets) } : {}),
-    }));
+    const safeTrajectory: TrajectoryEntry[] = telemetry.map((entry) => {
+      const { narration: rawNarration, detail: rawDetail, ...rest } = entry;
+      return {
+        ...rest,
+        urlOriginPath: typeof entry.urlOriginPath === "string" ? redactPii(entry.urlOriginPath, secrets) : "",
+        targetLabel: typeof entry.targetLabel === "string" ? redactPii(entry.targetLabel, secrets) : null,
+        ...(typeof rawNarration === "string" ? { narration: redactPii(rawNarration, secrets) } : {}),
+        ...(typeof rawDetail === "string" ? { detail: redactPii(rawDetail, secrets) } : {}),
+      };
+    });
 
     if (options.trajectoryPath) {
       mkdirSync(path.dirname(options.trajectoryPath), { recursive: true });
       writeFileSync(options.trajectoryPath, safeJsonl.endsWith("\n") || safeJsonl === "" ? safeJsonl : `${safeJsonl}\n`, "utf8");
     }
 
+    transport.dispose?.();
+    transport = undefined;
+    await context.close();
+    context = undefined;
+
+    let video: WalkthroughVideoResult | undefined;
+    if (options.recordVideoDir) {
+      const hostSlug = URL.parse(options.url)?.hostname ?? "walkthrough";
+      const basename = sanitizeVideoBasename(options.videoBasename ?? `${hostSlug}-${Date.now()}`);
+      video = await finalizeVideoArtifact({ recordVideoDir: options.recordVideoDir, basename, videoHandle });
+    }
+
     const warnings = [...new Set(safeTrajectory.flatMap((event) => event.darkPatternFlags))];
     const answer = redactPii(outcome.summary ?? outcome.handoff?.summary ?? "", secrets);
     const evidence = redactPii((outcome.quotes ?? []).join(" | ") || outcome.handoff?.targetLabel || "", secrets);
+    const usage = computeTokenUsage({
+      telemetry: safeTrajectory,
+      ...(bundle.clairicStats ? { clairicStats: bundle.clairicStats } : {}),
+      ...(bundle.cfClient ? { neurons: bundle.cfClient.getUsage().neurons } : {}),
+    });
+    const mergedFacts: Record<string, unknown> = {
+      ...(bundle.clairicFacts ?? {}),
+      ...(outcome.extractedFacts ?? {}),
+    };
 
     let status: WalkthroughStatus = "error";
     if (outcome.status === "completed") status = "completed";
@@ -372,7 +703,7 @@ export async function runWalkthrough(options: WalkthroughOptions): Promise<Walkt
     }
 
     return {
-      ok: (status === "completed" || status === "needs_person" || status === "needs_commit_approval") && !piiLeakDetected,
+      ok: (status === "completed" || status === "needs_person" || status === "needs_commit_approval") && !piiLeakDetected && (video === undefined || video.valid),
       status,
       startUrl: options.url,
       finalUrl,
@@ -384,6 +715,9 @@ export async function runWalkthrough(options: WalkthroughOptions): Promise<Walkt
       handoffs,
       darkPatternWarnings: warnings,
       piiLeakDetected,
+      usage,
+      ...(Object.keys(mergedFacts).length > 0 ? { extractedFacts: mergedFacts } : {}),
+      ...(video ? { video } : {}),
       ...(options.trajectoryPath ? { trajectoryPath: options.trajectoryPath } : {}),
       trajectory: safeTrajectory,
       ...(outcome.reason ? { error: redactPii(outcome.reason, secrets) } : {}),
@@ -403,6 +737,7 @@ export async function runWalkthrough(options: WalkthroughOptions): Promise<Walkt
       handoffs,
       darkPatternWarnings: [],
       piiLeakDetected: false,
+      usage: emptyUsage,
       ...(options.trajectoryPath ? { trajectoryPath: options.trajectoryPath } : {}),
       trajectory: [],
       error: error instanceof Error ? error.message : String(error),
@@ -410,6 +745,9 @@ export async function runWalkthrough(options: WalkthroughOptions): Promise<Walkt
     };
   } finally {
     transport?.dispose?.();
+    if (context) await context.close().catch(() => undefined);
     await browser.close();
+    if (rawVideoDir) rmSync(rawVideoDir, { recursive: true, force: true });
+    rmSync(downloadsDir, { recursive: true, force: true });
   }
 }

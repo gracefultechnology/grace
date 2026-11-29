@@ -83,7 +83,7 @@ concurrency:
 env:
   TURBO_TELEMETRY_DISABLED: "1"
   GRACE_BILLWORLD_SELECTED_COHORT: ${{ inputs.billworld_cohort }}
-  GRACE_BILLWORLD_REVISION: 49df47ee0bac8f53c94e11669f621340796b39bd
+  GRACE_BILLWORLD_REVISION: 95a2815e4f5e6ee3e6bd5e3a523e8f151e502b89
 
 permissions:
   contents: read

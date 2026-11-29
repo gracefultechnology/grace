@@ -1,4 +1,6 @@
-export type LlmProvider = "cerebras" | "openai" | "ollama";
+import { resolveCloudflareClefModel } from "./cloudflare-ai.ts";
+
+export type LlmProvider = "cerebras" | "openai" | "ollama" | "cloudflare-clef" | "cloudflare-qwen";
 
 export type LlmConfig = {
   readonly provider: LlmProvider;
@@ -8,16 +10,28 @@ export type LlmConfig = {
   readonly maxTokens: number;
   readonly disableReasoning: boolean;
   readonly reasoningEffort?: "low" | "medium" | "high";
+  readonly clefSelector?: "clef" | "clef-flash" | "clef-omni";
 };
 
 function parseLlmProvider(raw: string | undefined): LlmProvider {
-  if (raw === "cerebras" || raw === "openai" || raw === "ollama") return raw;
+  if (
+    raw === "cerebras" ||
+    raw === "openai" ||
+    raw === "ollama" ||
+    raw === "cloudflare-clef" ||
+    raw === "cloudflare-qwen"
+  ) {
+    return raw;
+  }
   if (raw === undefined || raw === "") {
     if (process.env.CEREBRAS_API_KEY) return "cerebras";
+    if (process.env.CLOUDFLARE_API_TOKEN || process.env.CF_API_TOKEN) return "cloudflare-clef";
     if (process.env.OPENAI_API_KEY) return "openai";
     return "ollama";
   }
-  throw new Error(`Unsupported LLM provider "${raw}". Expected cerebras, openai, or ollama.`);
+  throw new Error(
+    `Unsupported LLM provider "${raw}". Expected cerebras, openai, ollama, cloudflare-clef, or cloudflare-qwen.`,
+  );
 }
 
 export function resolveLlmConfig(options: {
@@ -38,6 +52,29 @@ export function resolveLlmConfig(options: {
       maxTokens: options.maxTokens ?? 2048,
       disableReasoning: !isGptOss,
       ...(isGptOss ? { reasoningEffort: "low" as const } : {}),
+    };
+  }
+  if (provider === "cloudflare-clef") {
+    const spec = resolveCloudflareClefModel(options.model ?? process.env.GRACE_LLM_MODEL);
+    return {
+      provider,
+      baseUrl: (options.baseUrl ?? "https://api.cloudflare.com/client/v4").replace(/\/+$/u, ""),
+      apiKey: "",
+      model: spec.modelId,
+      maxTokens: options.maxTokens ?? 1024,
+      disableReasoning: true,
+      clefSelector: spec.modelSelector,
+    };
+  }
+  if (provider === "cloudflare-qwen") {
+    const model = options.model ?? process.env.GRACE_LLM_MODEL ?? "@cf/qwen/qwen3.8-27b";
+    return {
+      provider,
+      baseUrl: (options.baseUrl ?? "https://api.cloudflare.com/client/v4").replace(/\/+$/u, ""),
+      apiKey: "",
+      model,
+      maxTokens: options.maxTokens ?? 1024,
+      disableReasoning: true,
     };
   }
   if (provider === "openai") {

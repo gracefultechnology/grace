@@ -1,6 +1,72 @@
 export { commands } from "./commands/index.ts";
+export {
+  BILLWORLD_SITE_CATALOG,
+  FLEET_SHOWCASE_CATALOG,
+  SHOWCASE_CATEGORY_ORDER,
+  findBillworldSite,
+  resolveShowcaseCategory,
+  type BillworldSiteSpec,
+  type CaptchaMode,
+  type FleetShowcaseSpec,
+  type PortalAvailability,
+  type ShowcaseCategory,
+} from "./lib/billworld-catalog.ts";
+export {
+  createClairicCompletionExtractor,
+  createCloudflareClient,
+  defaultWranglerConfigPaths,
+  parseWranglerOAuthToml,
+  resolveCloudflareClefModel,
+  resolveCloudflareCredentials,
+  type ClairicStatsSink,
+  type CloudflareAuthSource,
+  type CloudflareClefModelSpec,
+  type CloudflareClefSelector,
+  type CloudflareClient,
+  type CloudflareClientOptions,
+  type CloudflareCredentials,
+  type CloudflareRunModel,
+  type ObservedPageSummary,
+} from "./lib/cloudflare-ai.ts";
 export { resolveLlmConfig, type LlmConfig, type LlmProvider } from "./lib/llm.ts";
-export { redactPii, sameSiteOrigin, runWalkthrough, type WalkthroughOptions, type WalkthroughResult, type TrajectoryEntry } from "./lib/walkthrough-runner.ts";
+export {
+  buildShowcaseManifest,
+  renderShowcaseGalleryHtml,
+  writeShowcaseGallery,
+  type ShowcaseGradeStatus,
+  type ShowcaseManifest,
+  type ShowcaseManifestTotals,
+  type ShowcaseTraceStep,
+  type ShowcaseVideoEntry,
+} from "./lib/video-gallery.ts";
+export {
+  checkFfmpegAvailable,
+  probeVideo,
+  transcodeWebmToMp4,
+  validateVideoProbe,
+  type FfmpegAvailability,
+  type TranscodeWebmArgs,
+  type VideoArtifactResult,
+  type VideoEncodingConfig,
+  type VideoPreset,
+  type VideoProbeMetadata,
+  type VideoValidationExpectation,
+} from "./lib/video-media.ts";
+export {
+  containsSecretLeak,
+  redactPii,
+  runWalkthrough,
+  sameSiteOrigin,
+  type HumanHandoffContext,
+  type PlaywrightPage,
+  type TokenCountEntry,
+  type TrajectoryEntry,
+  type WalkthroughOptions,
+  type WalkthroughResult,
+  type WalkthroughStatus,
+  type WalkthroughTokenUsage,
+  type WalkthroughVideoResult,
+} from "./lib/walkthrough-runner.ts";
 export {
   defineCommand,
   runCli,
