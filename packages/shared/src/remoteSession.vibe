@@ -1,0 +1,73 @@
+// spec/shared/remoteSession.md, "Story: Request consent-gated remote screen sharing by care plan mode"; spec/shared/remoteSession.md, "Story: Enforce hardware FLAG_SECURE redaction, stale-tap rejection, and safe-zone exclusion"; spec/shared/remoteSession.md, "Story: Guarantee unstoppable sub-150ms local senior kill switches"
+
+import {
+  Machine,
+  machine,
+  Rejected,
+  assistedCountdownSec,
+  maxKillTeardownMs,
+  type CommandStatus,
+  type KillTrigger,
+  type RemoteActor,
+  type RemoteCarePlan,
+  type RemoteCommand,
+  type RemoteControlMode,
+  type RemoteSession,
+  type RemoteSessionPhase,
+} from "../gen/shared__remoteSession.effect.vibe"
+
+export { Rejected as RemoteSessionRejected, assistedCountdownSec, maxKillTeardownMs }
+export type {
+  CommandStatus,
+  KillTrigger,
+  RemoteActor,
+  RemoteCarePlan,
+  RemoteCommand,
+  RemoteControlMode,
+  RemoteSession,
+  RemoteSessionPhase,
+}
+
+export service RemoteSessionService {
+  static readonly key = "@repo/shared/RemoteSessionService"
+  state(): RemoteSession!!
+  configureCarePlan(plan: RemoteCarePlan, by: RemoteActor): RemoteSession!Rejected
+  requestSession(mode: RemoteControlMode, by: RemoteActor): RemoteSession!Rejected
+  approveSession(mode: RemoteControlMode, by: RemoteActor): RemoteSession!Rejected
+  tickCountdown(elapsedSec: number, by: RemoteActor): RemoteSession!Rejected
+  enterProtectedSurface(by: RemoteActor): RemoteSession!Rejected
+  leaveProtectedSurface(by: RemoteActor): RemoteSession!Rejected
+  advanceViewport(by: RemoteActor): RemoteSession!Rejected
+  dispatchCommand(cmd: RemoteCommand, by: RemoteActor): CommandStatus!Rejected
+  localKillSwitch(trigger: KillTrigger, teardownMs: number, by: RemoteActor): RemoteSession!Rejected
+  disconnect(by: RemoteActor): RemoteSession!Rejected
+}
+
+export const remoteSessionLive = (start?: RemoteSession) =>
+  Layer.provide(
+    Layer.effect(
+      RemoteSessionService,
+      effect {
+        const m = try Machine
+        return {
+          state: () => m.get(),
+          configureCarePlan: (plan, by) => m.send({ type: "configureCarePlan", plan }, by),
+          requestSession: (mode, by) => m.send({ type: "requestSession", mode }, by),
+          approveSession: (approvedMode, by) => m.send({ type: "seniorApproveSession", approvedMode }, by),
+          tickCountdown: (elapsedSec, by) => m.send({ type: "tickCountdown", elapsedSec }, by),
+          enterProtectedSurface: (by) => m.send({ type: "enterProtectedSurface" }, by),
+          leaveProtectedSurface: (by) => m.send({ type: "leaveProtectedSurface" }, by),
+          advanceViewport: (by) => m.send({ type: "advanceViewport" }, by),
+          dispatchCommand: (cmd, by) =>
+            effect {
+              const next = try m.send({ type: "dispatchRemoteCommand", cmd }, by)
+              return next.lastCommandStatus
+            },
+          localKillSwitch: (trigger, teardownMs, by) =>
+            m.send({ type: "seniorLocalKillSwitch", trigger, teardownMs }, by),
+          disconnect: (by) => m.send({ type: "caregiverDisconnect" }, by),
+        }
+      },
+    ),
+    machine(start),
+  )

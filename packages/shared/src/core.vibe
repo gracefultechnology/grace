@@ -1,0 +1,60 @@
+export * from "./sha256.ts"
+export * from "./shamir.ts"
+export * from "./quarantine.ts"
+export * from "./merkle.ts"
+export * from "./cryptoTypes.ts"
+export * from "./careCircle.vibe"
+export {
+  AuditLogService,
+  AuditLogRejected,
+  minRetentionDays,
+  type AppendAuditInput,
+  type AppendAuditOutput,
+  type AuditActor,
+  type AuditCategory,
+  type AuditEffect,
+  type AuditEntry,
+  type AuditLog,
+  type AuditResultKind,
+  type AuditStepResult,
+  type SealBatchOutput,
+  type SecretAuditPayload,
+} from "./auditLog.vibe"
+export {
+  VaultCryptoService,
+  VaultCryptoRejected,
+  VaultCryptoError,
+  UnsupportedBrowserKdf,
+  recoveryDelayHours,
+  type CompletedRecoveryResult,
+  type GrantedMemberEnvelope,
+  type RecoveryPhase,
+  type SecretVaultItem,
+  type SharedVault,
+  type SplitRecoveryKeyResult,
+  type StoredVaultItemResult,
+  type VaultActor,
+  type VaultEffect,
+  type VaultStepResult,
+} from "./vaultCrypto.vibe"
+export * from "./documentVault.vibe"
+export * from "./remoteSession.vibe"
+export * from "./calling.vibe"
+export * from "./emergency.vibe"
+
+import { createAuditLogLive, type AuditLog } from "./auditLog.vibe"
+import { createVaultCryptoLive, type SharedVault } from "./vaultCrypto.vibe"
+import type { CryptoBackend, NativeCryptoDelegate } from "./cryptoTypes.ts"
+
+export function bindCryptoExports(
+  defaultBackend: CryptoBackend,
+  makeBackend: (delegate?: NativeCryptoDelegate) => CryptoBackend,
+) {
+  return {
+    defaultCryptoBackend: defaultBackend,
+    createCryptoBackend: makeBackend,
+    auditLogLive: (crypto: CryptoBackend = defaultBackend, start?: AuditLog) => createAuditLogLive(crypto, start),
+    vaultCryptoLive: (backend: CryptoBackend = defaultBackend, start?: SharedVault) =>
+      createVaultCryptoLive(backend, start),
+  }
+}

@@ -1,0 +1,91 @@
+// spec/shared/calling.md, "Story: Place trusted-circle 1:1 and group calls without a dedicated agent phone number"; spec/shared/calling.md, "Story: Enforce consented trusted Drop-In with audible countdown and senior reject"
+
+import {
+  Machine,
+  machine,
+  Rejected,
+  maxCallParticipants,
+  dropInCountdownSec,
+  type CallActor,
+  type CallMedia,
+  type CallPhase,
+  type CallStepResult,
+  type CaptionMode,
+  type FamilyCall,
+  type SecretCallContext,
+  type VoipEffect,
+} from "../gen/shared__calling.effect.vibe"
+
+export { Rejected as CallingRejected, maxCallParticipants, dropInCountdownSec }
+export type {
+  CallActor,
+  CallMedia,
+  CallPhase,
+  CallStepResult,
+  CaptionMode,
+  FamilyCall,
+  SecretCallContext,
+  VoipEffect,
+}
+
+export interface OutboundCallInput {
+  readonly callerId: string
+  readonly media: CallMedia
+  readonly privateContext: SecretCallContext
+  readonly by: CallActor
+}
+
+export service CallingService {
+  static readonly key = "@repo/shared/CallingService"
+  state(): FamilyCall!!
+  ringTrusted(input: OutboundCallInput): CallStepResult!Rejected
+  answer(by: CallActor): CallStepResult!Rejected
+  joinGroup(memberId: string, by: CallActor): CallStepResult!Rejected
+  setCaptionMode(mode: CaptionMode, by: CallActor): CallStepResult!Rejected
+  rejectOrEnd(by: CallActor): CallStepResult!Rejected
+  grantDropInConsent(memberId: string, by: CallActor): CallStepResult!Rejected
+  revokeDropInConsent(memberId: string, by: CallActor): CallStepResult!Rejected
+  startDropIn(input: OutboundCallInput): CallStepResult!Rejected
+  tickDropInCountdown(elapsedSec: number, by: CallActor): CallStepResult!Rejected
+}
+
+export const callingLive = (start?: FamilyCall) =>
+  Layer.provide(
+    Layer.effect(
+      CallingService,
+      effect {
+        const m = try Machine
+        return {
+          state: () => m.get(),
+          ringTrusted: (input) =>
+            m.send(
+              {
+                type: "ringTrustedCall",
+                callerId: input.callerId,
+                media: input.media,
+                privateContext: input.privateContext,
+              },
+              input.by,
+            ),
+          answer: (by) => m.send({ type: "answerCall" }, by),
+          joinGroup: (memberId, by) => m.send({ type: "joinGroupCall", memberId }, by),
+          setCaptionMode: (mode, by) => m.send({ type: "setCaptionMode", mode }, by),
+          rejectOrEnd: (by) => m.send({ type: "rejectOrEndCall" }, by),
+          grantDropInConsent: (memberId, by) => m.send({ type: "grantDropInConsent", memberId }, by),
+          revokeDropInConsent: (memberId, by) => m.send({ type: "revokeDropInConsent", memberId }, by),
+          startDropIn: (input) =>
+            m.send(
+              {
+                type: "startConsentedDropIn",
+                callerId: input.callerId,
+                media: input.media,
+                privateContext: input.privateContext,
+              },
+              input.by,
+            ),
+          tickDropInCountdown: (elapsedSec, by) => m.send({ type: "tickDropInCountdown", elapsedSec }, by),
+        }
+      },
+    ),
+    machine(start),
+  )

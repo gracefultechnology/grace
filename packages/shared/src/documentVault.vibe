@@ -1,0 +1,146 @@
+// spec/shared/documentVault.md, "Story: Ingest, sanitize, quarantine secrets, and verify household documents"; spec/shared/documentVault.md, "Story: Enforce five visibility scopes and 15-minute step-up read leases"
+
+import {
+  Machine,
+  machine,
+  Rejected,
+  visibleToSeniorPrompt,
+  eligibleForAgentRetrieval,
+  eligibleForExternalCall,
+  existencePointerOnly,
+  maxStepUpLeaseMin,
+  type DocActor,
+  type DocCategory,
+  type DocStatus,
+  type DocVisibility,
+  type DocumentVault,
+} from "../gen/shared__documentVault.effect.vibe"
+import { scanForLeakedSecrets, type SecretScanResult } from "./quarantine.ts"
+
+export {
+  Rejected as DocumentVaultRejected,
+  visibleToSeniorPrompt,
+  eligibleForAgentRetrieval,
+  eligibleForExternalCall,
+  existencePointerOnly,
+  maxStepUpLeaseMin,
+}
+export type { DocActor, DocCategory, DocStatus, DocVisibility, DocumentVault }
+
+export interface IngestDocumentInput {
+  readonly category: DocCategory
+  readonly visibility: DocVisibility
+  readonly highSensitivity: boolean
+  readonly rawText?: string
+  readonly by: DocActor
+}
+
+export interface IngestDocumentResult {
+  readonly state: DocumentVault
+  readonly preScan: SecretScanResult
+}
+
+export interface SanitizeDocumentResult {
+  readonly state: DocumentVault
+  readonly scan: SecretScanResult
+}
+
+export interface VerifyDocumentInput {
+  readonly allowAgentContext: boolean
+  readonly allowExternalCall: boolean
+  readonly by: DocActor
+}
+
+export interface UpdateScopesInput {
+  readonly visibility: DocVisibility
+  readonly allowAgentContext: boolean
+  readonly allowExternalCall: boolean
+  readonly highSensitivity: boolean
+  readonly by: DocActor
+}
+
+export interface DocumentRetrievalFlags {
+  readonly visibleToSeniorPrompt: boolean
+  readonly eligibleForAgentRetrieval: boolean
+  readonly eligibleForExternalCall: boolean
+  readonly existencePointerOnly: boolean
+}
+
+export service DocumentVaultService {
+  static readonly key = "@repo/shared/DocumentVaultService"
+  state(): DocumentVault!!
+  ingest(input: IngestDocumentInput): IngestDocumentResult!Rejected
+  sanitizeAndOcr(rawText: string, by: DocActor): SanitizeDocumentResult!Rejected
+  verify(input: VerifyDocumentInput): DocumentVault!Rejected
+  updateScopes(input: UpdateScopesInput): DocumentVault!Rejected
+  grantStepUpLease(durationMin: number, by: DocActor): DocumentVault!Rejected
+  tickStepUpLease(elapsedMin: number, by: DocActor): DocumentVault!Rejected
+  archive(by: DocActor): DocumentVault!Rejected
+  retrievalFlags(forSeniorChat?: boolean): DocumentRetrievalFlags!!
+}
+
+export const documentVaultLive = (start?: DocumentVault) =>
+  Layer.provide(
+    Layer.effect(
+      DocumentVaultService,
+      effect {
+        const m = try Machine
+        return {
+          state: () => m.get(),
+          ingest: (input) =>
+            effect {
+              const state = try m.send(
+                {
+                  type: "ingestDocument",
+                  category: input.category,
+                  visibility: input.visibility,
+                  highSensitivity: input.highSensitivity,
+                },
+                input.by,
+              )
+              return { state, preScan: scanForLeakedSecrets(input.rawText ?? "") }
+            },
+          sanitizeAndOcr: (rawText, by) =>
+            effect {
+              const scan = scanForLeakedSecrets(rawText)
+              const state = try m.send({ type: "completeSanitizeAndOcr", secretDetected: scan.secretDetected }, by)
+              return { state, scan }
+            },
+          verify: (input) =>
+            m.send(
+              {
+                type: "verifyExtraction",
+                allowAgentContext: input.allowAgentContext,
+                allowExternalCall: input.allowExternalCall,
+              },
+              input.by,
+            ),
+          updateScopes: (input) =>
+            m.send(
+              {
+                type: "updateScopes",
+                visibility: input.visibility,
+                allowAgentContext: input.allowAgentContext,
+                allowExternalCall: input.allowExternalCall,
+                highSensitivity: input.highSensitivity,
+              },
+              input.by,
+            ),
+          grantStepUpLease: (durationMin, by) => m.send({ type: "grantStepUpLease", durationMin }, by),
+          tickStepUpLease: (elapsedMin, by) => m.send({ type: "tickStepUpLease", elapsedMin }, by),
+          archive: (by) => m.send({ type: "archiveDocument" }, by),
+          retrievalFlags: (forSeniorChat = false) =>
+            effect {
+              const current = try m.get()
+              return {
+                visibleToSeniorPrompt: visibleToSeniorPrompt(current),
+                eligibleForAgentRetrieval: eligibleForAgentRetrieval(current, forSeniorChat),
+                eligibleForExternalCall: eligibleForExternalCall(current),
+                existencePointerOnly: existencePointerOnly(current),
+              }
+            },
+        }
+      },
+    ),
+    machine(start),
+  )

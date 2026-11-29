@@ -1,0 +1,104 @@
+// spec/shared/documentVault.md, "Quarantined secret documents are never indexed and only verified documents enter agent retrieval"
+
+export type SecretLeakKind =
+  | "password_sheet"
+  | "pin_code"
+  | "payment_card_pan"
+  | "card_cvv"
+  | "ssn"
+  | "recovery_seed"
+  | "api_token"
+
+export interface SecretScanResult {
+  readonly secretDetected: boolean
+  readonly matchedKinds: readonly SecretLeakKind[]
+}
+
+const PASSWORD_SHEET_PATTERNS: readonly RegExp[] = [
+  /\b(?:password|passcode|passphrase|passwd|pwd|master\s+key|login\s+secret)\s*[:=#-]\s*\S{3,}/i,
+  /(?:^|\n)\s*(?:my\s+)?passwords?\s*(?:sheet|list|book)\b/i,
+]
+
+const PIN_CODE_PATTERNS: readonly RegExp[] = [
+  /\b(?:atm|bank|card|debit|credit|vault|unlock|security|voice(?:mail)?)\s+pin\b[\s:#=-]*\d{4,8}\b/i,
+  /\bpin(?:\s+code|\s+number)?\s*[:=#-]\s*\d{4,8}\b/i,
+]
+
+const CARD_CVV_PATTERNS: readonly RegExp[] = [
+  /\b(?:cvv2?|cvc2?|cid|csc|card\s+security\s+code)\s*[:=#-]?\s*\d{3,4}\b/i,
+]
+
+const SSN_HYPHEN_PATTERN = /\b(?!000|666|9\d\d)(\d{3})-(?!00)(\d{2})-(?!0000)(\d{4})\b/
+const SSN_LABELED_PATTERN = /\b(?:ssn|social\s+security(?:\s+number)?)\s*[:=#-]?\s*\d{3}[-\s]?\d{2}[-\s]?\d{4}\b/i
+
+const RECOVERY_SEED_PATTERNS: readonly RegExp[] = [
+  /\b(?:seed\s+phrase|recovery\s+phrase|mnemonic(?:\s+phrase)?|backup\s+words|shamir\s+share)\b/i,
+  /\b1\.\s*[a-z]{3,12}\b[\s\S]{0,400}\b12\.\s*[a-z]{3,12}\b/i,
+]
+
+const API_TOKEN_PATTERNS: readonly RegExp[] = [
+  /\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{16,}\b/,
+  /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b/,
+  /\bgithub_pat_[A-Za-z0-9_]{20,}\b/,
+  /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/,
+  /\bAKIA[0-9A-Z]{16}\b/,
+  /\bAIza[0-9A-Za-z_-]{35}\b/,
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
+  /\b(?:api[_\s-]?key|access[_\s-]?token|secret[_\s-]?key|bearer)\s*[:=]\s*[A-Za-z0-9._~+/=-]{16,}/i,
+]
+
+const PAN_CANDIDATE_PATTERN = /(?<![0-9])([3-6](?:[\d -]{11,22}\d))(?![0-9])/g
+
+/** @throws {never} */
+export function isLuhnValid(digits: string): boolean {
+  if (!/^\d{13,19}$/.test(digits) || /^0+$/.test(digits)) {
+    return false
+  }
+  let sum = 0
+  let doubleDigit = false
+  for (let i = digits.length - 1; i >= 0; i--) {
+    let digit = digits.charCodeAt(i) - 48
+    if (doubleDigit) {
+      digit *= 2
+      if (digit > 9) {
+        digit -= 9
+      }
+    }
+    sum += digit
+    doubleDigit = !doubleDigit
+  }
+  return sum % 10 === 0
+}
+
+function hasPaymentCardPan(text: string): boolean {
+  PAN_CANDIDATE_PATTERN.lastIndex = 0
+  let match = PAN_CANDIDATE_PATTERN.exec(text)
+  while (match !== null) {
+    const digits = match[1].replace(/[^\d]/g, "")
+    if (isLuhnValid(digits)) {
+      return true
+    }
+    match = PAN_CANDIDATE_PATTERN.exec(text)
+  }
+  return false
+}
+
+function matchesAny(text: string, patterns: readonly RegExp[]): boolean {
+  return patterns.some((pattern) => pattern.test(text))
+}
+
+/** @throws {never} */
+export function scanForLeakedSecrets(text: string): SecretScanResult {
+  const matchedKinds: SecretLeakKind[] = []
+  if (matchesAny(text, PASSWORD_SHEET_PATTERNS)) matchedKinds.push("password_sheet")
+  if (matchesAny(text, PIN_CODE_PATTERNS)) matchedKinds.push("pin_code")
+  if (hasPaymentCardPan(text)) matchedKinds.push("payment_card_pan")
+  if (matchesAny(text, CARD_CVV_PATTERNS)) matchedKinds.push("card_cvv")
+  if (SSN_HYPHEN_PATTERN.test(text) || SSN_LABELED_PATTERN.test(text)) matchedKinds.push("ssn")
+  if (matchesAny(text, RECOVERY_SEED_PATTERNS)) matchedKinds.push("recovery_seed")
+  if (matchesAny(text, API_TOKEN_PATTERNS)) matchedKinds.push("api_token")
+  return {
+    secretDetected: matchedKinds.length > 0,
+    matchedKinds,
+  }
+}

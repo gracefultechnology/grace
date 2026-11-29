@@ -1,0 +1,141 @@
+// spec/shared/auditLog.md, "Story: Append tamper-evident audit records for every sensitive event"; spec/shared/auditLog.md, "Story: Guarantee zero secrets or raw PHI enter public audit entries"; spec/shared/auditLog.md, "Story: Enforce immutable 6-year HIPAA WORM retention floor"
+
+import {
+  Machine,
+  machine,
+  Rejected,
+  minRetentionDays,
+  type AuditActor,
+  type AuditCategory,
+  type AuditEffect,
+  type AuditEntry,
+  type AuditLog,
+  type AuditResultKind,
+  type AuditStepResult,
+  type SecretAuditPayload,
+} from "../gen/shared__auditLog.effect.vibe"
+import type { CryptoBackend } from "./cryptoTypes.ts"
+import {
+  GENESIS_AUDIT_HASH_HEX,
+  computeMerkleRoot,
+  formatIsoTimestamp,
+  hashChainEntry,
+  verifyAuditChain,
+  type AuditChainVerification,
+  type ChainedAuditRecord,
+} from "./merkle.ts"
+
+export { Rejected as AuditLogRejected, minRetentionDays }
+export type {
+  AuditActor,
+  AuditCategory,
+  AuditEffect,
+  AuditEntry,
+  AuditLog,
+  AuditResultKind,
+  AuditStepResult,
+  SecretAuditPayload,
+}
+
+export interface AppendAuditInput {
+  readonly householdId: string
+  readonly category: AuditCategory
+  readonly resultKind: AuditResultKind
+  readonly actionCode: string
+  readonly rawPayload?: SecretAuditPayload
+  readonly by: AuditActor
+}
+
+export interface AppendAuditOutput {
+  readonly state: AuditLog
+  readonly out: readonly AuditEffect[]
+  readonly record: ChainedAuditRecord
+}
+
+export interface SealBatchOutput {
+  readonly state: AuditLog
+  readonly out: readonly AuditEffect[]
+  readonly merkleRootHex: string
+  readonly uptoSeq: number
+}
+
+export service AuditLogService {
+  static readonly key = "@repo/shared/AuditLogService"
+  state(): AuditLog!!
+  chain(): readonly ChainedAuditRecord[]!!
+  append(input: AppendAuditInput): AppendAuditOutput!Rejected
+  sealBatch(by: AuditActor): SealBatchOutput!Rejected
+  extendRetention(targetDays: number, by: AuditActor): AuditStepResult!Rejected
+  verifyChain(expectedRootHex?: string): AuditChainVerification!!
+}
+
+export const createAuditLogLive = (crypto: CryptoBackend, start?: AuditLog) =>
+  Layer.provide(
+    Layer.effect(
+      AuditLogService,
+      effect {
+        const m = try Machine
+        const lock = try Semaphore.make(1)
+        const recordsRef = try Ref.make<readonly ChainedAuditRecord[]>([])
+        return {
+          state: () => m.get(),
+          chain: () => Ref.get(recordsRef),
+          append: (input) =>
+            lock.withPermits(1)(
+              effect {
+                const appended = try m.send(
+                  {
+                    type: "appendAudit",
+                    category: input.category,
+                    resultKind: input.resultKind,
+                    actionCode: input.actionCode,
+                    rawPayload: input.rawPayload ?? "",
+                  },
+                  input.by,
+                )
+                const purged = try m.send({ type: "purgeEphemeralRaw" }, "AuditEnclaveService")
+                const nowMs = try Clock.currentTimeMillis
+                const existing = try Ref.get(recordsRef)
+                const prevHashHex =
+                  existing.length > 0 ? existing[existing.length - 1].entryHashHex : GENESIS_AUDIT_HASH_HEX
+                const record = hashChainEntry(crypto.sha256Hex, prevHashHex, {
+                  seq: appended.state.lastSeq,
+                  householdId: input.householdId,
+                  category: input.category,
+                  resultKind: input.resultKind,
+                  actor: input.by,
+                  actionCode: input.actionCode,
+                  timestampIso: formatIsoTimestamp(nowMs),
+                })
+                try Ref.set(recordsRef, [...existing, record])
+                return { state: purged.state, out: appended.out, record }
+              },
+            ),
+          sealBatch: (by) =>
+            lock.withPermits(1)(
+              effect {
+                const sealed = try m.send({ type: "sealMerkleBatch" }, by)
+                const records = try Ref.get(recordsRef)
+                const merkleRootHex = computeMerkleRoot(
+                  crypto.sha256Hex,
+                  records.slice(0, sealed.state.sealedSeq).map((entry) => entry.entryHashHex),
+                )
+                return {
+                  state: sealed.state,
+                  out: sealed.out,
+                  merkleRootHex,
+                  uptoSeq: sealed.state.sealedSeq,
+                }
+              },
+            ),
+          extendRetention: (targetDays, by) => m.send({ type: "extendRetention", targetDays }, by),
+          verifyChain: (expectedRootHex) =>
+            effect {
+              const records = try Ref.get(recordsRef)
+              return verifyAuditChain(crypto.sha256Hex, records, expectedRootHex)
+            },
+        }
+      },
+    ),
+    machine(start),
+  )

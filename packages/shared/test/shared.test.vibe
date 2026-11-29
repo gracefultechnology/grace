@@ -1,0 +1,571 @@
+import { assert, describe, it } from "@effect/vitest"
+import * as shared from "../src/index.vibe"
+import * as browserShared from "../src/browser.vibe"
+
+// spec/shared/careCircle.md, "Story: Invite and verify members of the senior's care circle"; spec/shared/careCircle.md, "Story: Enforce role permissions and senior autonomy veto"; spec/shared/careCircle.md, "Story: Change care plan mode and vault protection mode with proper authority"
+describe("CareCircleService RBAC, care modes, and senior autonomy veto", () => {
+  it.effect("enforces invite lifecycle, role boundaries, senior veto, and revocation", () =>
+    effect {
+      provide shared.careCircleLive() {
+        const circle = try shared.CareCircleService
+        try circle.invite("editor1", "CaregiverEditor", "PrimaryCaregiver")
+        try circle.invite("concierge1", "ConciergeAgent", "PrimaryCaregiver")
+
+        const pendingCanView = try circle.canAct("editor1", "ViewDigest")
+        try Effect.try(() => assert.strictEqual(pendingCanView, false))
+
+        try circle.accept("editor1", "CaregiverEditor")
+        try circle.accept("concierge1", "ConciergeAgent")
+
+        const editorPerms = {
+          digest: try circle.canAct("editor1", "ViewDigest"),
+          vault: try circle.canAct("editor1", "ManageVault"),
+          spend: try circle.canAct("editor1", "ApproveSpend"),
+          audit: try circle.canAct("editor1", "ViewAuditLog"),
+        }
+        const conciergePerms = {
+          remote: try circle.canAct("concierge1", "RequestRemoteHelp"),
+          vault: try circle.canAct("concierge1", "ManageVault"),
+          spend: try circle.canAct("concierge1", "ApproveSpend"),
+        }
+        try Effect.try(() => {
+          assert.deepStrictEqual(editorPerms, { digest: true, vault: true, spend: false, audit: false })
+          assert.deepStrictEqual(conciergePerms, { remote: true, vault: false, spend: false })
+        })
+
+        const primaryCannotLeaveIndependent = try exit(circle.changeCarePlan("ManagedMemorySupport", "PrimaryCaregiver"))
+        try Effect.try(() => assert.strictEqual(Exit.isFailure(primaryCannotLeaveIndependent), true))
+
+        const managed = try circle.changeCarePlan("ManagedMemorySupport", "SeniorOwner")
+        const autofillOnly = try circle.setVaultMode("SeniorAutofillOnly", "PrimaryCaregiver")
+        try Effect.try(() => {
+          assert.strictEqual(managed.carePlan, "ManagedMemorySupport")
+          assert.strictEqual(autofillOnly.vaultMode, "SeniorAutofillOnly")
+        })
+
+        const proposed = try circle.proposeAction("CaregiverEditor")
+        const vetoed = try circle.seniorVeto("SeniorOwner")
+        try Effect.try(() => {
+          assert.strictEqual(proposed.pendingCaregiverAction, true)
+          assert.strictEqual(vetoed.pendingCaregiverAction, false)
+          assert.strictEqual(vetoed.seniorVetoCount, 1)
+        })
+
+        try circle.revoke("editor1", "PrimaryCaregiver")
+        const revokedCanView = try circle.canAct("editor1", "ViewDigest")
+        const cannotRevokeSenior = try exit(circle.revoke("senior", "PrimaryCaregiver"))
+        try Effect.try(() => {
+          assert.strictEqual(revokedCanView, false)
+          assert.strictEqual(Exit.isFailure(cannotRevokeSenior), true)
+        })
+      }
+    },
+  )
+})
+
+// spec/shared/auditLog.md, "Story: Append tamper-evident audit records for every sensitive event"; spec/shared/auditLog.md, "Story: Guarantee zero secrets or raw PHI enter public audit entries"; spec/shared/auditLog.md, "Story: Enforce immutable 6-year HIPAA WORM retention floor"
+describe("AuditLogService SHA-256 hash chain, Merkle sealing, secret purge, and 6-year retention", () => {
+  it.effect("appends hash-chained entries, purges raw payloads, seals Merkle roots, and detects tampering", () =>
+    effect {
+      provide shared.auditLogLive() {
+        const audit = try shared.AuditLogService
+        const secretPhi = "SECRET-PHI-PATIENT-DIAGNOSIS-991"
+        const first = try audit.append({
+          householdId: "hh-101",
+          category: "Phi",
+          resultKind: "AllowAudit",
+          actionCode: "phi.read",
+          rawPayload: secretPhi,
+          by: "AuditPrimaryCaregiver",
+        })
+        const second = try audit.append({
+          householdId: "hh-101",
+          category: "BreakGlass",
+          resultKind: "AllowAudit",
+          actionCode: "sos.break_glass.invoke",
+          rawPayload: "SECRET-EMERGENCY-NOTE",
+          by: "AuditResponder",
+        })
+
+        const sealed = try audit.sealBatch("AuditEnclaveService")
+        const verified = try audit.verifyChain(sealed.merkleRootHex)
+        const records = try audit.chain()
+
+        const tamperedRecords = [
+          records[0],
+          { ...records[1], actionCode: "tampered.action" },
+        ]
+        const tamperCheck = shared.verifyAuditChain(shared.defaultCryptoBackend.sha256Hex, tamperedRecords, sealed.merkleRootHex)
+        const wrongRootCheck = shared.verifyAuditChain(shared.defaultCryptoBackend.sha256Hex, records, "f".repeat(64))
+
+        const dropRetention = try exit(audit.extendRetention(2191, "AuditPrimaryCaregiver"))
+        const extended = try audit.extendRetention(3650, "AuditPrimaryCaregiver")
+
+        try Effect.try(() => {
+          assert.strictEqual(first.state.ephemeralRaw, "")
+          assert.strictEqual(second.state.ephemeralRaw, "")
+          assert.strictEqual(JSON.stringify(records).includes(secretPhi), false)
+          assert.strictEqual(first.record.prevHashHex, shared.GENESIS_AUDIT_HASH_HEX)
+          assert.strictEqual(second.record.prevHashHex, first.record.entryHashHex)
+          assert.strictEqual(sealed.uptoSeq, 2)
+          assert.strictEqual(verified.ok, true)
+          assert.strictEqual(verified.expectedRootMatched, true)
+          assert.strictEqual(tamperCheck.ok, false)
+          assert.strictEqual(tamperCheck.brokenAtSeq, 2)
+          assert.strictEqual(tamperCheck.reason, "entry_hash_mismatch")
+          assert.strictEqual(wrongRootCheck.ok, false)
+          assert.strictEqual(wrongRootCheck.reason, "merkle_root_mismatch")
+          assert.strictEqual(Exit.isFailure(dropRetention), true)
+          assert.strictEqual(extended.state.retentionDays, 3650)
+          assert.strictEqual(shared.sha256Hex(""), shared.defaultCryptoBackend.sha256Hex(""))
+          assert.strictEqual(shared.sha256Hex("abc"), shared.defaultCryptoBackend.sha256Hex("abc"))
+          assert.strictEqual(
+            shared.sha256Hex("abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+          )
+        })
+      }
+    },
+  )
+})
+
+// spec/shared/vaultCrypto.md, "Story: Pair the senior tablet and enforce zero-knowledge secret isolation"; spec/shared/vaultCrypto.md, "Story: Rotate vault epoch on member revocation and flag external credentials"; spec/shared/vaultCrypto.md, "Story: Execute or veto 72-hour 2-of-2 Shamir Executor Vault Recovery"
+describe("VaultCryptoService Argon2id, HPKE/Ed25519, AES-256-GCM, and 72h Shamir recovery", () => {
+  it.effect("runs real Node Argon2id, HPKE/Ed25519 wrapping, AES-256-GCM item sealing, revocation, and Shamir 2-of-2 recovery", () =>
+    effect {
+      provide shared.vaultCryptoLive() {
+        const vault = try shared.VaultCryptoService
+        const nonce = try Effect.try(() => shared.defaultCryptoBackend.randomBytes(16))
+        const derivedA = try vault.deriveKey("grace-caregiver-passphrase", nonce, shared.MOBILE_FLOOR_ARGON2_PROFILE)
+        const derivedB = try vault.deriveKey("grace-caregiver-passphrase", nonce, shared.MOBILE_FLOOR_ARGON2_PROFILE)
+        const weakProfileFail = try exit(
+          vault.deriveKey("grace-caregiver-passphrase", nonce, {
+            variant: "argon2id",
+            memory: 1024,
+            passes: 1,
+            parallelism: 1,
+            tagLength: 32,
+          }),
+        )
+
+        const grantorKeys = try tryPromise(() => shared.defaultCryptoBackend.generateEd25519KeyPair())
+        const editorKeys = try tryPromise(() => shared.defaultCryptoBackend.generateX25519KeyPair())
+        const householdKek = try Effect.try(() => shared.defaultCryptoBackend.randomBytes(32))
+
+        const wrapped = try tryPromise(() =>
+          shared.defaultCryptoBackend.wrapHouseholdKek({
+            householdId: "hh-101",
+            memberId: "editor1",
+            epoch: 1,
+            householdKek,
+            recipientPublicKeyDer: editorKeys.publicKeyDer,
+            grantorKeyPair: grantorKeys,
+          }),
+        )
+        const unwrappedNode = try tryPromise(() =>
+          shared.defaultCryptoBackend.unwrapHouseholdKek({
+            envelope: wrapped,
+            recipientPrivateKeyDer: editorKeys.privateKeyDer,
+            expectedGrantorPublicKeyDer: grantorKeys.publicKeyDer,
+          }),
+        )
+        const unwrappedBrowser = try tryPromise(() =>
+          browserShared.defaultCryptoBackend.unwrapHouseholdKek({
+            envelope: wrapped,
+            recipientPrivateKeyDer: editorKeys.privateKeyDer,
+            expectedGrantorPublicKeyDer: grantorKeys.publicKeyDer,
+          }),
+        )
+        const tamperedSig = try exit(
+          tryPromise(() =>
+            shared.defaultCryptoBackend.unwrapHouseholdKek({
+              envelope: { ...wrapped, signatureHex: "00".repeat(64) },
+              recipientPrivateKeyDer: editorKeys.privateKeyDer,
+              expectedGrantorPublicKeyDer: grantorKeys.publicKeyDer,
+            }),
+          ),
+        )
+
+        try vault.pairSeniorTablet("VaultPrimaryCaregiver")
+        try vault.grantMemberKey("editor1", wrapped, "VaultPrimaryCaregiver")
+
+        const secretValue = "bank-secret-password-7712"
+        const storedOne = try vault.storeSealedItem("item-1", "https://bank.example", secretValue, householdKek, "VaultPrimaryCaregiver")
+        const storedTwo = try vault.storeSealedItem("item-2", "https://bank.example", secretValue, householdKek, "VaultPrimaryCaregiver")
+        const openedBytes = try vault.openSealedItem(storedOne.sealed, householdKek)
+        const openedByBrowser = try tryPromise(() =>
+          browserShared.defaultCryptoBackend.openVaultItem({ sealed: storedOne.sealed, householdKek }),
+        )
+        const truncatedTagDenied = try exit(
+          vault.openSealedItem({ ...storedOne.sealed, authTagHex: storedOne.sealed.authTagHex.slice(0, 8) }, householdKek),
+        )
+        const wrappedByBrowser = try tryPromise(() =>
+          browserShared.defaultCryptoBackend.wrapHouseholdKek({
+            householdId: "hh-101",
+            memberId: "editor1",
+            epoch: 1,
+            householdKek,
+            recipientPublicKeyDer: editorKeys.publicKeyDer,
+            grantorKeyPair: grantorKeys,
+          }),
+        )
+        const browserWrapUnwrappedByNode = try tryPromise(() =>
+          shared.defaultCryptoBackend.unwrapHouseholdKek({
+            envelope: wrappedByBrowser,
+            recipientPrivateKeyDer: editorKeys.privateKeyDer,
+            expectedGrantorPublicKeyDer: grantorKeys.publicKeyDer,
+          }),
+        )
+
+        const autofillRes = try vault.autofill("https://bank.example", "VaultSenior")
+        const blockedReveal = try exit(vault.reveal("VaultSenior"))
+        const conciergeDenied = try exit(
+          vault.storeSealedItem("item-bad", "https://bank.example", "x", householdKek, "VaultConcierge"),
+        )
+        const responderDenied = try exit(vault.reveal("VaultResponder"))
+
+        try vault.setSeniorVaultMode("SeniorFull", "VaultPrimaryCaregiver")
+        const seniorRevealed = try vault.reveal("VaultSenior")
+
+        const rotated = try vault.revokeMemberAndRotateEpoch("editor1", "VaultPrimaryCaregiver")
+        const clearedOne = try vault.clearRotatedFlag("VaultPrimaryCaregiver")
+
+        const split = try vault.splitRecoveryKey(householdKek)
+        const tamperedShareRejected = try exit(
+          vault.initiateRecovery(
+            { ...split.executorShare, bytes: new Uint8Array(split.executorShare.bytes.map((b) => b ^ 1)) },
+            "VaultExecutor",
+          ),
+        )
+        try vault.initiateRecovery(split.executorShare, "VaultExecutor")
+        try vault.advanceRecoveryClock(24, "VaultEnclave")
+        const earlyComplete = try exit(vault.completeRecovery("VaultEnclave"))
+        const vetoed = try vault.vetoRecovery("VaultSenior")
+
+        try vault.initiateRecovery(split.executorShare, "VaultExecutor")
+        try vault.advanceRecoveryClock(72, "VaultEnclave")
+        const completed = try vault.completeRecovery("VaultEnclave")
+
+        try Effect.try(() => {
+          assert.strictEqual(derivedA.byteLength, 32)
+          assert.strictEqual(shared.bytesToHex(derivedA), shared.bytesToHex(derivedB))
+          assert.strictEqual(Exit.isFailure(weakProfileFail), true)
+          assert.strictEqual(shared.bytesToHex(unwrappedNode), shared.bytesToHex(householdKek))
+          assert.strictEqual(shared.bytesToHex(unwrappedBrowser), shared.bytesToHex(householdKek))
+          assert.strictEqual(Exit.isFailure(tamperedSig), true)
+          assert.notStrictEqual(storedOne.sealed.ciphertextHex, storedTwo.sealed.ciphertextHex)
+          assert.strictEqual(shared.bytesToUtf8(openedBytes), secretValue)
+          assert.strictEqual(shared.bytesToUtf8(openedByBrowser), secretValue)
+          assert.strictEqual(Exit.isFailure(truncatedTagDenied), true)
+          assert.strictEqual(shared.bytesToHex(browserWrapUnwrappedByNode), shared.bytesToHex(householdKek))
+          assert.strictEqual(Exit.isFailure(tamperedShareRejected), true)
+          assert.strictEqual(JSON.stringify(storedOne.sealed).includes(secretValue), false)
+          assert.strictEqual(autofillRes.out.some((eff) => eff.tag === "NativeAutofill"), true)
+          assert.strictEqual(autofillRes.out.some((eff) => eff.tag === "NativeReveal"), false)
+          assert.strictEqual(Exit.isFailure(blockedReveal), true)
+          assert.strictEqual(Exit.isFailure(conciergeDenied), true)
+          assert.strictEqual(Exit.isFailure(responderDenied), true)
+          assert.strictEqual(seniorRevealed.out.some((eff) => eff.tag === "NativeReveal"), true)
+          assert.strictEqual(rotated.state.epoch, 2)
+          assert.strictEqual(rotated.state.needsRotationCount, 2)
+          assert.strictEqual(clearedOne.state.needsRotationCount, 1)
+          assert.strictEqual(Exit.isFailure(earlyComplete), true)
+          assert.strictEqual(vetoed.state.recoveryPhase, "RecoveryVetoed")
+          assert.strictEqual(vetoed.state.recoveryVetoCount, 1)
+          assert.strictEqual(completed.step.state.recoveryPhase, "RecoveryCompleted")
+          assert.strictEqual(shared.bytesToHex(completed.recoveredKek), shared.bytesToHex(householdKek))
+        })
+      }
+    },
+  )
+
+  it.effect("fails with typed UnsupportedBrowserKdf without native delegate and succeeds with delegate", () =>
+    effect {
+      const nonce = try Effect.try(() => browserShared.defaultCryptoBackend.randomBytes(16))
+      provide browserShared.vaultCryptoLive() {
+        const browserVault = try browserShared.VaultCryptoService
+        const outcome = browserVault.deriveKey("passphrase", nonce) catch (err) => err._tag
+        try Effect.try(() => assert.strictEqual(outcome, "UnsupportedBrowserKdf"))
+      }
+
+      const delegated = browserShared.createCryptoBackend({
+        kdf: (passphrase, salt, profile) => shared.defaultCryptoBackend.kdf(passphrase, salt, profile),
+      })
+      provide browserShared.vaultCryptoLive(delegated) {
+        const delegatedVault = try browserShared.VaultCryptoService
+        const key = try delegatedVault.deriveKey("passphrase", nonce, shared.MOBILE_FLOOR_ARGON2_PROFILE)
+        try Effect.try(() => assert.strictEqual(key.byteLength, 32))
+      }
+    },
+  )
+})
+
+// spec/shared/documentVault.md, "Story: Ingest, sanitize, quarantine secrets, and verify household documents"; spec/shared/documentVault.md, "Story: Enforce five visibility scopes and 15-minute step-up read leases"
+describe("DocumentVaultService secret-leak quarantine, visibility scopes, and 15-minute step-up lease", () => {
+  it.effect("quarantines leaked credentials and enforces caregiver-only and step-up lease retrieval gates", () =>
+    effect {
+      provide shared.documentVaultLive() {
+        const docs = try shared.DocumentVaultService
+        const leakedSample = [
+          "My Password Sheet",
+          "Password: MyBankLogin99!",
+          "ATM PIN: 4829",
+          "Card 4111 1111 1111 1111 CVV 731",
+          "SSN 123-45-6789",
+          "Recovery Phrase: alpha bravo charlie",
+          `Token ${["sk", "live", "51H9xYzAbCdEfGhIjKlMnOpQr"].join("_")}`,
+        ].join("\n")
+
+        try docs.ingest({
+          category: "GeneralDocument",
+          visibility: "SeniorAndCaregiver",
+          highSensitivity: false,
+          rawText: leakedSample,
+          by: "DocSenior",
+        })
+        const quarantined = try docs.sanitizeAndOcr(leakedSample, "DocEnclavePipeline")
+        const quarantinedFlags = try docs.retrievalFlags(true)
+
+        const shortVisaScan = shared.scanForLeakedSecrets("Visa 4222222222222")
+        try Effect.try(() => {
+          assert.strictEqual(shortVisaScan.secretDetected, true)
+          assert.deepStrictEqual(shortVisaScan.matchedKinds, ["payment_card_pan"])
+          assert.strictEqual(quarantined.scan.secretDetected, true)
+          assert.deepStrictEqual(quarantined.scan.matchedKinds, [
+            "password_sheet",
+            "pin_code",
+            "payment_card_pan",
+            "card_cvv",
+            "ssn",
+            "recovery_seed",
+            "api_token",
+          ])
+          assert.strictEqual(quarantined.state.docStatus, "QuarantinedSecret")
+          assert.strictEqual(quarantined.state.indexedForRag, false)
+          assert.strictEqual(quarantinedFlags.eligibleForExternalCall, false)
+        })
+
+        const cleanInsurance = "BlueCross PPO Member ID XYZ-99412 Group 44810 Copay $25"
+        try docs.ingest({
+          category: "InsuranceCard",
+          visibility: "SeniorAndCaregiver",
+          highSensitivity: false,
+          rawText: cleanInsurance,
+          by: "DocPrimaryCaregiver",
+        })
+        const cleanOcr = try docs.sanitizeAndOcr(cleanInsurance, "DocEnclavePipeline")
+        try docs.verify({ allowAgentContext: true, allowExternalCall: true, by: "DocPrimaryCaregiver" })
+        const verifiedFlags = try docs.retrievalFlags(true)
+
+        try docs.updateScopes({
+          visibility: "CaregiverOnly",
+          allowAgentContext: true,
+          allowExternalCall: false,
+          highSensitivity: true,
+          by: "DocPrimaryCaregiver",
+        })
+        const pointerFlags = try docs.retrievalFlags(false)
+        const seniorBlockedFlags = try docs.retrievalFlags(true)
+        const overCapLease = try exit(docs.grantStepUpLease(20, "DocPrimaryCaregiver"))
+        try docs.grantStepUpLease(15, "DocPrimaryCaregiver")
+        const leasedCaregiverFlags = try docs.retrievalFlags(false)
+        const leasedSeniorFlags = try docs.retrievalFlags(true)
+        try docs.tickStepUpLease(15, "DocEnclavePipeline")
+        const expiredFlags = try docs.retrievalFlags(false)
+        const archived = try docs.archive("DocPrimaryCaregiver")
+
+        try Effect.try(() => {
+          assert.strictEqual(cleanOcr.scan.secretDetected, false)
+          assert.strictEqual(cleanOcr.state.docStatus, "ExtractedUnverified")
+          assert.strictEqual(verifiedFlags.visibleToSeniorPrompt, true)
+          assert.strictEqual(verifiedFlags.eligibleForExternalCall, true)
+          assert.strictEqual(pointerFlags.existencePointerOnly, true)
+          assert.strictEqual(pointerFlags.eligibleForAgentRetrieval, false)
+          assert.strictEqual(seniorBlockedFlags.visibleToSeniorPrompt, false)
+          assert.strictEqual(Exit.isFailure(overCapLease), true)
+          assert.strictEqual(leasedCaregiverFlags.eligibleForAgentRetrieval, true)
+          assert.strictEqual(leasedSeniorFlags.eligibleForAgentRetrieval, false)
+          assert.strictEqual(expiredFlags.existencePointerOnly, true)
+          assert.strictEqual(archived.docStatus, "ArchivedDoc")
+        })
+      }
+    },
+  )
+})
+
+// spec/shared/remoteSession.md, "Story: Request consent-gated remote screen sharing by care plan mode"; spec/shared/remoteSession.md, "Story: Enforce hardware FLAG_SECURE redaction, stale-tap rejection, and safe-zone exclusion"; spec/shared/remoteSession.md, "Story: Guarantee unstoppable sub-150ms local senior kill switches"
+describe("RemoteSessionService FLAG_SECURE redaction, stale-tap rejection, and sub-150ms kill switches", () => {
+  it.effect("enforces consent modes, FLAG_SECURE blocking, safe-zone exclusion, and sub-150ms local kill switches", () =>
+    effect {
+      provide shared.remoteSessionLive() {
+        const remote = try shared.RemoteSessionService
+        const conciergeTakeoverDenied = try exit(remote.requestSession("ActiveTakeover", "RemoteConcierge"))
+        try remote.requestSession("ActiveTakeover", "RemotePrimaryCaregiver")
+        const active = try remote.approveSession("ActiveTakeover", "RemoteSenior")
+
+        const accepted = try remote.dispatchCommand(
+          { targetViewportEpoch: active.viewportEpoch, hitsStopSafeZone: false, requestsInputInjection: true },
+          "RemotePrimaryCaregiver",
+        )
+        const safeZoneDenied = try remote.dispatchCommand(
+          { targetViewportEpoch: active.viewportEpoch, hitsStopSafeZone: true, requestsInputInjection: true },
+          "RemotePrimaryCaregiver",
+        )
+
+        const protectedState = try remote.enterProtectedSurface("RemoteTabletHost")
+        const protectedBlocked = try remote.dispatchCommand(
+          { targetViewportEpoch: protectedState.viewportEpoch, hitsStopSafeZone: false, requestsInputInjection: true },
+          "RemotePrimaryCaregiver",
+        )
+        const unredacted = try remote.leaveProtectedSurface("RemoteTabletHost")
+        const staleBlocked = try remote.dispatchCommand(
+          { targetViewportEpoch: active.viewportEpoch, hitsStopSafeZone: false, requestsInputInjection: true },
+          "RemotePrimaryCaregiver",
+        )
+
+        const slowKillDenied = try exit(remote.localKillSwitch("StopSafeZonePill", 150, "RemoteSenior"))
+        const killed = try remote.localKillSwitch("HardwareVolumeChord1s", 42, "RemoteSenior")
+
+        try remote.configureCarePlan("ManagedMemorySupport", "RemoteSenior")
+        const counting = try remote.requestSession("CoPilotPointer", "RemotePrimaryCaregiver")
+        const activeCountdown = try remote.tickCountdown(10, "RemoteTabletHost")
+        const disconnected = try remote.disconnect("RemotePrimaryCaregiver")
+
+        try Effect.try(() => {
+          assert.strictEqual(Exit.isFailure(conciergeTakeoverDenied), true)
+          assert.strictEqual(accepted, "AcceptedCommand")
+          assert.strictEqual(safeZoneDenied, "RejectedSafeZonePill")
+          assert.strictEqual(protectedState.videoRedacted, true)
+          assert.strictEqual(protectedBlocked, "RejectedProtectedSurface")
+          assert.strictEqual(unredacted.videoRedacted, false)
+          assert.strictEqual(staleBlocked, "RejectedStaleViewport")
+          assert.strictEqual(Exit.isFailure(slowKillDenied), true)
+          assert.strictEqual(killed.phase, "RemoteEnded")
+          assert.strictEqual(killed.lastKillTeardownMs, 42)
+          assert.strictEqual(counting.phase, "Countdown10s")
+          assert.strictEqual(activeCountdown.phase, "RemoteActive")
+          assert.strictEqual(disconnected.phase, "RemoteEnded")
+        })
+      }
+    },
+  )
+})
+
+// spec/shared/calling.md, "Story: Place trusted-circle 1:1 and group calls without a dedicated agent phone number"; spec/shared/calling.md, "Story: Enforce consented trusted Drop-In with audible countdown and senior reject"
+describe("CallingService zero-PHI VoIP push, group RTT captions, and consented Drop-In", () => {
+  it.effect("blocks strangers, strips PHI from VoIP pushes, supports group RTT, and enforces Drop-In countdown and revocation", () =>
+    effect {
+      provide shared.callingLive() {
+        const calls = try shared.CallingService
+        const strangerDenied = try exit(
+          calls.ringTrusted({
+            callerId: "stranger1",
+            media: "VideoCall",
+            privateContext: "sensitive-note",
+            by: "CallStranger",
+          }),
+        )
+
+        const rung = try calls.ringTrusted({
+          callerId: "primary",
+          media: "VideoCall",
+          privateContext: "PRIVATE-BLOOD-PRESSURE-CHECK",
+          by: "CallTrustedMember",
+        })
+        try calls.answer("CallSenior")
+        const joined = try calls.joinGroup("family1", "CallTrustedMember")
+        const rtt = try calls.setCaptionMode("CaregiverRtt", "CallTrustedMember")
+        try calls.rejectOrEnd("CallSenior")
+
+        const unconsentedDropIn = try exit(
+          calls.startDropIn({
+            callerId: "family1",
+            media: "VoiceOnly",
+            privateContext: "drop-in",
+            by: "CallTrustedMember",
+          }),
+        )
+        try calls.grantDropInConsent("family1", "CallSenior")
+        const dropInStart = try calls.startDropIn({
+          callerId: "family1",
+          media: "VideoCall",
+          privateContext: "PRIVATE-DROPIN-NOTE",
+          by: "CallTrustedMember",
+        })
+        const revokedMidCountdown = try calls.revokeDropInConsent("family1", "CallSenior")
+
+        try calls.startDropIn({
+          callerId: "primary",
+          media: "VideoCall",
+          privateContext: "morning",
+          by: "CallTrustedMember",
+        })
+        const connectedDropIn = try calls.tickDropInCountdown(10, "CallSignalingHost")
+
+        try Effect.try(() => {
+          assert.strictEqual(Exit.isFailure(strangerDenied), true)
+          assert.strictEqual(rung.state.dedicatedAgentPhoneNumberAssigned, false)
+          assert.deepStrictEqual(rung.out, [{ tag: "VoipPushSent", callId: 1, opaqueCategory: "incoming_call" }])
+          assert.strictEqual(JSON.stringify(rung.out).includes("BLOOD-PRESSURE"), false)
+          assert.strictEqual(joined.state.activeParticipants.length, 3)
+          assert.strictEqual(rtt.state.rttActive, true)
+          assert.strictEqual(Exit.isFailure(unconsentedDropIn), true)
+          assert.strictEqual(dropInStart.state.phase, "DropInCountdown")
+          assert.strictEqual(dropInStart.state.countdownSec, 10)
+          assert.strictEqual(revokedMidCountdown.state.phase, "CallEnded")
+          assert.strictEqual(connectedDropIn.state.phase, "CallConnected")
+        })
+      }
+    },
+  )
+})
+
+// spec/shared/emergencyResponse.md, "Story: Trigger unstoppable SOS with direct 911 fallback and BAA-gated dispatch"; spec/shared/emergencyResponse.md, "Story: Issue 15-minute Emergency Medical Break-Glass strictly barred from vault and billing"
+describe("EmergencyService SOS, BAA-gated Tier 1 dispatch, and 15m Medical Break-Glass", () => {
+  it.effect("enforces unstoppable 911 fallback, BAA gating, 15m Break-Glass expiry, and hard deny on vault and billing", () =>
+    effect {
+      provide shared.emergencyLive() {
+        const emergency = try shared.EmergencyService
+        const tier0 = try emergency.triggerSos("SosSenior")
+        const bg = try emergency.invokeBreakGlass("SosEmergencyResponder")
+
+        const medAllowed = try emergency.allows("ReadEmergencyMedicalProfile")
+        const dnrAllowed = try emergency.allows("ReadDnrPolstAndInsurance")
+        const vaultDenied = try emergency.allows("AccessPasswordVault")
+        const billingDenied = try emergency.allows("ExecuteBillPayOrFinancial")
+
+        const reattested = try emergency.reattestBreakGlass("SosEmergencyResponder")
+        const secondReattestDenied = try exit(emergency.reattestBreakGlass("SosEmergencyResponder"))
+        const expired = try emergency.tickBreakGlassClock(15, "SosEnclaveHost")
+        const resolved = try emergency.resolve("SosPrimaryCaregiver")
+        const reviewed = try emergency.completeReview("SosPrimaryCaregiver")
+
+        try emergency.configureTier("Tier1UlDispatch", false, "SosPrimaryCaregiver")
+        const tier1NoBaa = try emergency.triggerSos("SosSenior")
+        const fallback911 = try emergency.dialLocal911Fallback("SosSenior")
+        try emergency.resolve("SosSenior")
+
+        try emergency.configureTier("Tier1UlDispatch", true, "SosPrimaryCaregiver")
+        const tier1WithBaa = try emergency.triggerSos("SosSenior")
+
+        try Effect.try(() => {
+          assert.strictEqual(tier0.direct911Dialed, true)
+          assert.strictEqual(bg.breakGlassActive, true)
+          assert.strictEqual(bg.breakGlassRemainingMin, 15)
+          assert.strictEqual(medAllowed, true)
+          assert.strictEqual(dnrAllowed, true)
+          assert.strictEqual(vaultDenied, false)
+          assert.strictEqual(billingDenied, false)
+          assert.strictEqual(reattested.breakGlassReattestations, 1)
+          assert.strictEqual(Exit.isFailure(secondReattestDenied), true)
+          assert.strictEqual(expired.breakGlassActive, false)
+          assert.strictEqual(resolved.phase, "EmergencyResolved")
+          assert.strictEqual(reviewed.reviewPending, false)
+          assert.strictEqual(tier1NoBaa.dispatchScope, "MinimalDispatchOnly")
+          assert.strictEqual(fallback911.direct911Dialed, true)
+          assert.strictEqual(tier1WithBaa.dispatchScope, "FullMedicalProfileWithBaa")
+        })
+      }
+    },
+  )
+})
