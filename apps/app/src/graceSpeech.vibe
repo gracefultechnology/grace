@@ -401,6 +401,25 @@ effect function endSpeech(workspace: Workspaces.Shape, cause: unknown) {
   workspace.send({ type: "interact", input: turn === "Listening" ? { tag: "Silence", token } : { tag: "FinishSpeech", token, played: false } }, "Host") catch () => undefined
 }
 
+effect function finishGuide(views: PasswordViews.Shape, ticket: number | undefined, result: GuideMic) {
+  if (ticket !== undefined) views.send({ type: "finishGuideMic", ticket, result }, "PasswordsHost") catch () => undefined
+}
+
+effect function listenOnEachOpening(workspace: Workspaces.Shape, listen: (token: number) => Effect.Effect<unknown, unknown>) {
+  let openedNow = true
+  const openings = Stream.changes(Stream.map(workspace.changes, ({ assistant: { presentation, keyboard, conversation: c }, wake }) =>
+    presentation === "Closed" ? -2 : keyboard !== "NoKeyboard" || c.draft !== "" || c.voice ? -3 :
+      c.turn === "Ready" && c.messages.length > 0 && wake.phase === "Dormant" ? c.generation : -1))
+  try Stream.runForEach(openings, effect (token) => {
+    if (token === -2) openedNow = true
+    else if (token === -3) openedNow = false
+    else if (token >= 0 && openedNow) {
+      openedNow = false
+      try Effect.ignore(listen(token))
+    }
+  })
+}
+
 effect function tellFailure(workspace: Workspaces.Shape, failure: SpeechFailure) {
   const token = (try workspace.get()).assistant.conversation.generation
   workspace.send({ type: "interact", input: { tag: "SpeechFailure", token, failure } }, "Host") catch () => undefined
@@ -639,11 +658,54 @@ export const graceSpeech = (native: boolean, wake?: WakePort) => Layer.effect(Sp
     }
   })
   try addFinalizer(() => closeMic())
-  effect function finishGuide(ticket: number | undefined, result: GuideMic) {
-    if (ticket !== undefined) views.send({ type: "finishGuideMic", ticket, result }, "PasswordsHost") catch () => undefined
-  }
+  const listen = (acknowledged?: VoiceNotice, onOpen?: number) => opening.withPermits(1)(effect {
+    const state = try workspace.get()
+    if (!mayOfferTalk(state) || state.assistant.presentation === "Closed" || state.assistant.conversation.voice || !(try pageVisible())) return undefined
+    const guide = localPasswordCommands(state.device)
+    if (onOpen !== undefined && (state.assistant.conversation.generation !== onOpen || !state.device.microphoneAllowed || guide)) return undefined
+    const scope = try voiceNoticeScope(native, setup)
+    if (guide && !scope) {
+      const pending = views.send({ type: "startGuideMic" }, "PasswordsPerson") catch () => undefined
+      try finishGuide(views, pending?.guideMicEpoch, "GuideMicUnavailable")
+      return undefined
+    }
+    const notice = try noticeFor(guide ? "command" : "talk", scope, acknowledged)
+    if (notice) return onOpen === undefined ? notice : undefined
+    const pending = guide ? (views.send({ type: "startGuideMic" }, "PasswordsPerson") catch () => undefined) : undefined
+    if (guide && pending === undefined) return undefined
+    if (!(try pauseWake())) {
+      try finishGuide(views, pending?.guideMicEpoch, "GuideMicUnavailable")
+      return undefined
+    }
+    const opened = tryPromise((signal) => openMicrophone(signal)) catch () => null
+    if (opened === null) {
+      try finishGuide(views, pending?.guideMicEpoch, "GuideMicUnavailable")
+      try reportMic(false)
+      if (!guide) try tellFailure(workspace, "MicrophoneProblem")
+      try syncWake()
+      return undefined
+    }
+    const current = try workspace.get()
+    if (!mayOfferTalk(current) || !(try pageVisible()) || localPasswordCommands(current.device) !== guide || current.device.contextVersion !== state.device.contextVersion || current.assistant.presentation === "Closed" || (try voiceNoticeScope(native, setup)) !== scope) {
+      try finishGuide(views, pending?.guideMicEpoch, "GuideMicIdle")
+      try Effect.ignore(tryPromise(() => opened.close()))
+      try syncWake()
+      return undefined
+    }
+    try reportMic(true)
+    const accepted = ((onOpen === undefined ? workspace.send({ type: "talk" }, "Person") : workspace.send({ type: "listenOnOpen", token: onOpen }, "Host")) |> Effect.as(%, true)) catch () => false
+    if (accepted) try setMic({ microphone: opened, guide: scope && pending ? { person: scope, ticket: pending.guideMicEpoch } : undefined })
+    else {
+      try finishGuide(views, pending?.guideMicEpoch, "GuideMicUnavailable")
+      try Effect.ignore(tryPromise(() => opened.close()))
+      try syncWake()
+    }
+    return undefined
+  })
+  try fork.scoped listenOnEachOpening(workspace, (token) => listen(undefined, token))
   return {
     wakeStatus, heard,
+    talk: (acknowledged) => listen(acknowledged),
     setUpWake: (acknowledged) => effect {
       if (!wake || !(try SubscriptionRef.get(wakeStatus)).available) return undefined
       if (!(try wakeDisclosed())) {
@@ -658,48 +720,5 @@ export const graceSpeech = (native: boolean, wake?: WakePort) => Layer.effect(Sp
       })
       return undefined
     },
-    talk: (acknowledged) => opening.withPermits(1)(effect {
-      const state = try workspace.get()
-      if (!mayOfferTalk(state) || state.assistant.presentation === "Closed" || state.assistant.conversation.voice || !(try pageVisible())) return undefined
-      const scope = try voiceNoticeScope(native, setup)
-      const guide = localPasswordCommands(state.device)
-      if (guide && !scope) {
-        const pending = views.send({ type: "startGuideMic" }, "PasswordsPerson") catch () => undefined
-        try finishGuide(pending?.guideMicEpoch, "GuideMicUnavailable")
-        return undefined
-      }
-      const notice = try noticeFor(guide ? "command" : "talk", scope, acknowledged)
-      if (notice) return notice
-      const pending = guide ? (views.send({ type: "startGuideMic" }, "PasswordsPerson") catch () => undefined) : undefined
-      if (guide && pending === undefined) return undefined
-      if (!(try pauseWake())) {
-        try finishGuide(pending?.guideMicEpoch, "GuideMicUnavailable")
-        return undefined
-      }
-      const opened = tryPromise((signal) => openMicrophone(signal)) catch () => null
-      if (opened === null) {
-        try finishGuide(pending?.guideMicEpoch, "GuideMicUnavailable")
-        try reportMic(false)
-        if (!guide) try tellFailure(workspace, "MicrophoneProblem")
-        try syncWake()
-        return undefined
-      }
-      const current = try workspace.get()
-      if (!mayOfferTalk(current) || !(try pageVisible()) || localPasswordCommands(current.device) !== guide || current.device.contextVersion !== state.device.contextVersion || current.assistant.presentation === "Closed" || (try voiceNoticeScope(native, setup)) !== scope) {
-        try finishGuide(pending?.guideMicEpoch, "GuideMicIdle")
-        try Effect.ignore(tryPromise(() => opened.close()))
-        try syncWake()
-        return undefined
-      }
-      try reportMic(true)
-      const accepted = (workspace.send({ type: "talk" }, "Person") |> Effect.as(%, true)) catch () => false
-      if (accepted) try setMic({ microphone: opened, guide: scope && pending ? { person: scope, ticket: pending.guideMicEpoch } : undefined })
-      else {
-        try finishGuide(pending?.guideMicEpoch, "GuideMicUnavailable")
-        try Effect.ignore(tryPromise(() => opened.close()))
-        try syncWake()
-      }
-      return undefined
-    })
   }
 })
