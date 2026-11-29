@@ -2055,6 +2055,9 @@ it('Return to owned Google mail and calendar (spec/app/setup.md, "Story: Read th
   try {
     await view.render();
     await tap("Go to Account");
+    await act(() => page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Email & calendar" }).click());
+    await expect.element(page.getByText("First, set up Grace. Then your email and calendar can come here.", { exact: true })).toBeVisible();
+    await act(() => page.getByRole("button", { name: "Set up Grace", exact: true }).nth(1).click());
     await tap("Use email");
     await act(() => userEvent.type(page.getByRole("textbox", { name: "Email address" }), person.email));
     await tap("Send code");

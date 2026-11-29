@@ -23,7 +23,7 @@ function useAccountOperations() {
 }
 
 export function isSetUp(account: GraceAccount | undefined): boolean {
-  return account?.tag !== "GraceSignedOut" && account?.tag !== "GraceDeviceSignedOut";
+  return account?.tag !== "GraceSignedOut" && account?.tag !== "GraceDeviceSignedOut" && account?.tag !== "GraceDeviceSignInNeedsCleanup";
 }
 
 /** @model spec/app/setup.md */
@@ -32,7 +32,7 @@ export function GoogleConnection({ onSetUp, onAskGrace }: { onSetUp: () => void;
   const addressId = useId();
   const account = setup?.graceAccount;
   const link = setup?.googleLink;
-  if (account === undefined || link === undefined || account.tag === "CheckingAccount" || link.tag === "GoogleLinkUnknown") {
+  if (account === undefined || link === undefined || account.tag === "CheckingAccount") {
     return <PageText role="status">Checking your account…</PageText>;
   }
   const member = accountDetails(account);
