@@ -147,6 +147,140 @@ effect function setupEnclaveDatabase() {
   return { appliedFirst, appliedSecond }
 }
 
+effect function loadPgliteRdsRlsSql() {
+  const fs = try FileSystem.FileSystem
+  const rawRlsSql = try fs.readFileString(`${import.meta.dirname}/../../../infra/hipaa-enclave/rds-rls.sql`)
+  return rawRlsSql
+    .replace(/CREATE EXTENSION IF NOT EXISTS (?:pgcrypto|vector|pgaudit);/g, "")
+    .replace(/\n\s*embedding\s+VECTOR\(1024\),/g, "")
+    .replace(/CREATE INDEX IF NOT EXISTS idx_document_vault_embedding_hnsw[\s\S]*?;/g, "")
+}
+
+effect function verifyCareCircleInviteTokenRls(householdId: string) {
+  const store = try Store
+  const validTokenHash = sha256HexUtf8(`grc_inv_${householdId}_valid`)
+  const wrongTokenHash = sha256HexUtf8(`grc_inv_${householdId}_wrong`)
+  const primaryAcc = `acc_primary_${householdId}`
+  const invitedAcc = `acc_editor_${householdId}`
+
+  const meta = try store.transaction(effect (tx) => {
+    const roleRows = try tx.query("SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = 'grace_app'")
+    const tableRows = try tx.query(
+      "SELECT relrowsecurity, relforcerowsecurity FROM pg_class WHERE relname = 'grace_care_circle_members'",
+    )
+    const idxRows = try tx.query(
+      "SELECT indexname FROM pg_indexes WHERE tablename = 'grace_care_circle_members' ORDER BY indexname",
+    )
+    return {
+      rolsuper: roleRows[0]?.rolsuper,
+      rolbypassrls: roleRows[0]?.rolbypassrls,
+      rls: tableRows[0]?.relrowsecurity,
+      forced: tableRows[0]?.relforcerowsecurity,
+      indexes: idxRows.map((row) => toText(row.indexname)),
+    }
+  })
+  try expectDeep([meta.rolsuper, meta.rolbypassrls, meta.rls, meta.forced], [false, false, true, true])
+  try expectDeep(meta.indexes.includes("idx_grace_care_circle_active_account_key"), true)
+  try expectDeep(meta.indexes.includes("idx_grace_care_circle_invite_token_hash"), true)
+  try expectDeep(meta.indexes.includes("idx_grace_care_circle_account_key"), false)
+
+  try store.transaction(effect (tx) => {
+    try tx.query(
+      "INSERT INTO grace_households (household_id, account_key, organization_id) VALUES ($1, $2, $1) ON CONFLICT DO NOTHING",
+      [householdId, primaryAcc],
+    )
+    try tx.query(
+      "INSERT INTO grace_care_circle_members (household_id, member_id, actor_role, member_status, invited_by, account_key) VALUES ($1, 'primary', 'PrimaryCaregiver', 'ActiveMember', 'system', $2) ON CONFLICT DO NOTHING",
+      [householdId, primaryAcc],
+    )
+  })
+
+  effect function attemptCaregiverInsert(
+    memberId: string,
+    status: string,
+    accountKey: string | null,
+    tokenHash: string | null,
+  ) {
+    return try exit(store.transaction(effect (tx) => {
+      try tx.query("SET LOCAL ROLE grace_app")
+      try tx.query("SELECT set_config('app.current_household_id', $1, true)", [householdId])
+      try tx.query("SELECT set_config('app.current_actor_role', 'PrimaryCaregiver', true)")
+      try tx.query(
+        "INSERT INTO grace_care_circle_members (household_id, member_id, actor_role, member_status, invited_by, account_key, invite_token_hash) VALUES ($1, $2, 'CaregiverEditor', $3, 'primary', $4, $5)",
+        [householdId, memberId, status, accountKey, tokenHash],
+      )
+    }))
+  }
+
+  effect function authResolverLookup(accountKey: string, tokenHash: string) {
+    return try store.transaction(effect (tx) => {
+      try tx.query("SET LOCAL ROLE grace_app")
+      try tx.query("SELECT set_config('app.current_household_id', '', true)")
+      try tx.query("SELECT set_config('app.current_actor_role', 'AuthResolver', true)")
+      try tx.query("SELECT set_config('app.current_account_key', $1, true)", [accountKey])
+      try tx.query("SELECT set_config('app.current_invite_token_hash', $1, true)", [tokenHash])
+      const rows = try tx.query("SELECT member_id FROM grace_care_circle_members ORDER BY member_id")
+      return rows.map((row) => toText(row.member_id))
+    })
+  }
+
+  effect function attemptEditorAccept(tokenHash: string, clearHash: boolean) {
+    return try exit(store.transaction(effect (tx) => {
+      try tx.query("SET LOCAL ROLE grace_app")
+      try tx.query("SELECT set_config('app.current_household_id', $1, true)", [householdId])
+      try tx.query("SELECT set_config('app.current_actor_role', 'CaregiverEditor', true)")
+      try tx.query("SELECT set_config('app.current_account_key', $1, true)", [invitedAcc])
+      try tx.query("SELECT set_config('app.current_invite_token_hash', $1, true)", [tokenHash])
+      const sql = clearHash
+        ? "UPDATE grace_care_circle_members SET member_status = 'ActiveMember', account_key = $2, invite_token_hash = NULL WHERE household_id = $1 AND member_id = 'inv_editor' RETURNING member_status, account_key, invite_token_hash"
+        : "UPDATE grace_care_circle_members SET member_status = 'ActiveMember', account_key = $2 WHERE household_id = $1 AND member_id = 'inv_editor' RETURNING member_status, account_key, invite_token_hash"
+      return try tx.query(sql, [householdId, invitedAcc])
+    }))
+  }
+
+  const insertWithAccountBlocked = try attemptCaregiverInsert("bad_acct", "InvitedMember", invitedAcc, validTokenHash)
+  const insertWithoutTokenBlocked = try attemptCaregiverInsert("bad_null", "InvitedMember", null, null)
+  const insertActiveBlocked = try attemptCaregiverInsert("bad_active", "ActiveMember", invitedAcc, null)
+  const insertValidInvite = try attemptCaregiverInsert("inv_editor", "InvitedMember", null, validTokenHash)
+  try expectDeep(
+    [
+      Exit.isFailure(insertWithAccountBlocked),
+      Exit.isFailure(insertWithoutTokenBlocked),
+      Exit.isFailure(insertActiveBlocked),
+      Exit.isSuccess(insertValidInvite),
+    ],
+    [true, true, true, true],
+  )
+
+  try expectDeep(
+    [
+      try authResolverLookup("", wrongTokenHash),
+      try authResolverLookup("", validTokenHash),
+      try authResolverLookup(invitedAcc, ""),
+    ],
+    [[], ["inv_editor"], []],
+  )
+
+  const acceptWithWrongToken = try attemptEditorAccept(wrongTokenHash, true)
+  const acceptKeepingHashBlocked = try attemptEditorAccept(validTokenHash, false)
+  const acceptValid = try attemptEditorAccept(validTokenHash, true)
+  try expectDeep(Exit.isSuccess(acceptWithWrongToken) ? acceptWithWrongToken.value : null, [])
+  try expectDeep(Exit.isFailure(acceptKeepingHashBlocked), true)
+  try expectDeep(
+    Exit.isSuccess(acceptValid) ? acceptValid.value : null,
+    [{ member_status: "ActiveMember", account_key: invitedAcc, invite_token_hash: null }],
+  )
+
+  try expectDeep(
+    [
+      try authResolverLookup("", validTokenHash),
+      try authResolverLookup(invitedAcc, ""),
+      try authResolverLookup(primaryAcc, ""),
+    ],
+    [[], ["inv_editor"], ["primary"]],
+  )
+}
+
 interface CallEnclaveOptions {
   readonly account?: string
   readonly env?: EnclaveEnv
@@ -413,18 +547,16 @@ describe('Phase 2 HIPAA Enclave SQL migrations, forced RLS, and WORM immutabilit
     }
   })
 
-  it.effect("executes infra/hipaa-enclave/rds-rls.sql in PGlite and enforces split role policies under grace_app NOBYPASSRLS", () => effect {
+  it.effect("executes infra/hipaa-enclave/rds-rls.sql and 0200..0203 in both orderings plus legacy upgrade in PGlite and enforces grace_app NOBYPASSRLS", () => effect {
     provide Layer.mergeAll(NodeFileSystem.layer, storeLayer({ kind: "pglite", file: undefined })) {
-      const fs = try FileSystem.FileSystem
       const store = try Store
-      const rawRlsSql = try fs.readFileString(`${import.meta.dirname}/../../../infra/hipaa-enclave/rds-rls.sql`)
-      const pgliteSql = rawRlsSql
-        .replace(/CREATE EXTENSION IF NOT EXISTS (?:pgcrypto|vector|pgaudit);/g, "")
-        .replace(/\n\s*embedding\s+VECTOR\(1024\),/g, "")
-        .replace(/CREATE INDEX IF NOT EXISTS idx_document_vault_embedding_hnsw[\s\S]*?;/g, "")
+      const pgliteSql = try loadPgliteRdsRlsSql()
       try store.transaction(effect (tx) => {
         try tx.script(pgliteSql)
       })
+      const appliedAfterRds = try applyGraceMigrations(1795640000000, graceMigrationsDirectory())
+      try expectDeep(appliedAfterRds.length, 4)
+
       const hhUuid = "00000000-0000-4000-8000-000000000001"
       const seniorId = "00000000-0000-4000-8000-000000000010"
       const primaryId = "00000000-0000-4000-8000-000000000011"
@@ -492,6 +624,73 @@ describe('Phase 2 HIPAA Enclave SQL migrations, forced RLS, and WORM immutabilit
         try tx.query("TRUNCATE TABLE audit_log")
       }))
       try expectDeep(Exit.isFailure(truncateAuditBlocked), true)
+
+      try verifyCareCircleInviteTokenRls("hh_rds_first")
+    }
+
+    provide Layer.mergeAll(NodeFileSystem.layer, storeLayer({ kind: "pglite", file: undefined })) {
+      const store = try Store
+      const appliedFirst = try applyGraceMigrations(1795640000000, graceMigrationsDirectory())
+      try expectDeep(appliedFirst.length, 4)
+      const pgliteSql = try loadPgliteRdsRlsSql()
+      try store.transaction(effect (tx) => {
+        try tx.script(pgliteSql)
+      })
+      try verifyCareCircleInviteTokenRls("hh_migrations_first")
+    }
+
+    provide Layer.mergeAll(NodeFileSystem.layer, storeLayer({ kind: "pglite", file: undefined })) {
+      const store = try Store
+      try store.transaction(effect (tx) => {
+        try tx.script(`
+          CREATE TABLE grace_households (
+            household_id TEXT PRIMARY KEY,
+            account_key TEXT,
+            organization_id TEXT,
+            care_plan_mode TEXT NOT NULL DEFAULT 'Independent',
+            vault_mode TEXT NOT NULL DEFAULT 'SeniorFull',
+            vault_epoch INTEGER NOT NULL DEFAULT 1,
+            enclave_tenant_num INTEGER NOT NULL DEFAULT 1,
+            active_phi_stored BOOLEAN NOT NULL DEFAULT TRUE,
+            senior_veto_count INTEGER NOT NULL DEFAULT 0,
+            pending_caregiver_action BOOLEAN NOT NULL DEFAULT FALSE,
+            circle_revision INTEGER NOT NULL DEFAULT 0,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+          );
+          CREATE TABLE grace_care_circle_members (
+            household_id TEXT NOT NULL REFERENCES grace_households(household_id) ON DELETE CASCADE,
+            member_id TEXT NOT NULL,
+            actor_role TEXT NOT NULL,
+            member_status TEXT NOT NULL,
+            invited_by TEXT NOT NULL,
+            account_key TEXT,
+            is_vault_executor BOOLEAN NOT NULL DEFAULT FALSE,
+            pending_proposal BOOLEAN NOT NULL DEFAULT FALSE,
+            revision INTEGER NOT NULL DEFAULT 1,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            PRIMARY KEY (household_id, member_id)
+          );
+          CREATE UNIQUE INDEX idx_grace_care_circle_household_account
+            ON grace_care_circle_members (household_id, account_key)
+            WHERE account_key IS NOT NULL;
+          CREATE UNIQUE INDEX idx_grace_care_circle_account_key
+            ON grace_care_circle_members (account_key)
+            WHERE account_key IS NOT NULL;
+          INSERT INTO grace_households (household_id, account_key, organization_id)
+            VALUES ('hh_legacy_upgrade', 'acc_primary_hh_legacy_upgrade', 'hh_legacy_upgrade');
+          INSERT INTO grace_care_circle_members (household_id, member_id, actor_role, member_status, invited_by, account_key)
+            VALUES ('hh_legacy_upgrade', 'primary', 'PrimaryCaregiver', 'ActiveMember', 'system', 'acc_primary_hh_legacy_upgrade');
+        `)
+      })
+      const upgraded = try applyGraceMigrations(1795640000000, graceMigrationsDirectory())
+      try expectDeep(upgraded.length, 4)
+      const pgliteSql = try loadPgliteRdsRlsSql()
+      try store.transaction(effect (tx) => {
+        try tx.script(pgliteSql)
+      })
+      try verifyCareCircleInviteTokenRls("hh_legacy_upgrade")
     }
   })
 })

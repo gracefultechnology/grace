@@ -192,17 +192,139 @@ function hasWormProtections(sql: string, tableName: string): boolean {
   return rowTrig && truncTrig && revoke;
 }
 
+const CARE_CIRCLE_POLICY_NAMES = [
+  "grace_care_circle_members_rls_select",
+  "grace_care_circle_members_rls_insert",
+  "grace_care_circle_members_rls_update",
+  "grace_care_circle_members_rls_delete",
+] as const;
+
+function extractPolicyStatement(sql: string, tableName: string, policyName: string): string | undefined {
+  const pattern = new RegExp(`\\bCREATE\\s+POLICY\\s+${policyName}\\s+ON\\s+${tableName}\\b[\\s\\S]*?;`, "i");
+  const match = pattern.exec(sql);
+  if (!match?.[0]) return undefined;
+  return match[0].replace(/\s+/g, " ").trim();
+}
+
+function checkCareCircleInviteTokenInvariants(sql: string): readonly string[] {
+  const missing: string[] = [];
+  const rules: readonly (readonly [string, RegExp, boolean])[] = [
+    [
+      "grace_current_invite_token_hash_fn",
+      /\bCREATE\s+OR\s+REPLACE\s+FUNCTION\s+grace_current_invite_token_hash\s*\(\s*\)\s+RETURNS\s+TEXT\b[\s\S]*?current_setting\(\s*'app\.current_invite_token_hash'\s*,\s*true\s*\)/i,
+      true,
+    ],
+    [
+      "invite_token_hash_column_upgrade",
+      /\bALTER\s+TABLE\s+grace_care_circle_members\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+invite_token_hash\s+TEXT\b/i,
+      true,
+    ],
+    [
+      "invite_token_hash_format_check",
+      /invite_token_hash\s+IS\s+NULL\s+OR\s+invite_token_hash\s*~\s*'\^\[0-9a-f\]\{64\}\$'/i,
+      true,
+    ],
+    [
+      "invited_requires_token_check",
+      /member_status\s*<>\s*'InvitedMember'\s+OR\s*\(\s*account_key\s+IS\s+NULL\s+AND\s+invite_token_hash\s+IS\s+NOT\s+NULL\s*\)/i,
+      true,
+    ],
+    [
+      "non_invited_clears_token_check",
+      /member_status\s*=\s*'InvitedMember'\s+OR\s+invite_token_hash\s+IS\s+NULL/i,
+      true,
+    ],
+    [
+      "drop_legacy_household_account_idx",
+      /\bDROP\s+INDEX\s+IF\s+EXISTS\s+idx_grace_care_circle_household_account\b/i,
+      true,
+    ],
+    [
+      "active_household_account_idx",
+      /\bCREATE\s+UNIQUE\s+INDEX\s+IF\s+NOT\s+EXISTS\s+idx_grace_care_circle_household_account\s+ON\s+grace_care_circle_members\s*\(\s*household_id\s*,\s*account_key\s*\)\s+WHERE\s+account_key\s+IS\s+NOT\s+NULL\s+AND\s+member_status\s*=\s*'ActiveMember'/i,
+      true,
+    ],
+    [
+      "drop_legacy_account_key_idx",
+      /\bDROP\s+INDEX\s+IF\s+EXISTS\s+idx_grace_care_circle_account_key\b/i,
+      true,
+    ],
+    [
+      "no_legacy_account_key_idx",
+      /\bCREATE\s+UNIQUE\s+INDEX\b[^;]*\bidx_grace_care_circle_account_key\b/i,
+      false,
+    ],
+    [
+      "active_account_key_idx",
+      /\bCREATE\s+UNIQUE\s+INDEX\s+IF\s+NOT\s+EXISTS\s+idx_grace_care_circle_active_account_key\s+ON\s+grace_care_circle_members\s*\(\s*account_key\s*\)\s+WHERE\s+account_key\s+IS\s+NOT\s+NULL\s+AND\s+member_status\s*=\s*'ActiveMember'/i,
+      true,
+    ],
+    [
+      "invite_token_hash_idx",
+      /\bCREATE\s+UNIQUE\s+INDEX\s+IF\s+NOT\s+EXISTS\s+idx_grace_care_circle_invite_token_hash\s+ON\s+grace_care_circle_members\s*\(\s*invite_token_hash\s*\)\s+WHERE\s+invite_token_hash\s+IS\s+NOT\s+NULL/i,
+      true,
+    ],
+  ];
+  for (const [label, pattern, shouldMatch] of rules) {
+    if (pattern.test(sql) !== shouldMatch) {
+      missing.push(label);
+    }
+  }
+  const selectPolicy = extractPolicyStatement(sql, "grace_care_circle_members", "grace_care_circle_members_rls_select");
+  if (
+    selectPolicy === undefined
+    || !selectPolicy.includes("invite_token_hash = grace_current_invite_token_hash()")
+    || !selectPolicy.includes("member_status IN ('ActiveMember', 'RevokedMember')")
+  ) {
+    missing.push("rls_select_invite_token_policy");
+  }
+  const insertPolicy = extractPolicyStatement(sql, "grace_care_circle_members", "grace_care_circle_members_rls_insert");
+  if (
+    insertPolicy === undefined
+    || !insertPolicy.includes("member_status = 'InvitedMember'")
+    || !insertPolicy.includes("account_key IS NULL")
+    || !insertPolicy.includes("invite_token_hash IS NOT NULL")
+  ) {
+    missing.push("rls_insert_invite_token_policy");
+  }
+  const updatePolicy = extractPolicyStatement(sql, "grace_care_circle_members", "grace_care_circle_members_rls_update");
+  if (
+    updatePolicy === undefined
+    || !updatePolicy.includes("invite_token_hash = grace_current_invite_token_hash()")
+    || !updatePolicy.includes("invite_token_hash IS NULL")
+  ) {
+    missing.push("rls_update_invite_token_policy");
+  }
+  return missing;
+}
+
+function diffCareCirclePolicies(rlsSql: string, householdsSql: string): readonly string[] {
+  const drifted: string[] = [];
+  for (const policyName of CARE_CIRCLE_POLICY_NAMES) {
+    const rlsPolicy = extractPolicyStatement(rlsSql, "grace_care_circle_members", policyName);
+    const migPolicy = extractPolicyStatement(householdsSql, "grace_care_circle_members", policyName);
+    if (rlsPolicy === undefined || migPolicy === undefined || rlsPolicy !== migPolicy) {
+      drifted.push(policyName);
+    }
+  }
+  return drifted;
+}
+
 function checkRlsMigrations(rootDir: string): EnclaveCheckItem {
   const rlsSql = readOptionalFile(path.join(rootDir, "infra/hipaa-enclave/rds-rls.sql"));
   const migrationsDir = path.join(rootDir, "apps/cloud/src/migrations");
   const migrationContents: string[] = [];
   const missingMigrations: string[] = [];
+  let householdsSql: string | undefined;
   for (const fileName of MIGRATION_FILES) {
     const content = readOptionalFile(path.join(migrationsDir, fileName));
     if (content === undefined) {
       missingMigrations.push(fileName);
     } else {
       migrationContents.push(content);
+      if (fileName === "0200_grace_households_rls.sql") {
+        householdsSql = content;
+      }
     }
   }
   const combinedMigrations = migrationContents.join("\n");
@@ -212,6 +334,7 @@ function checkRlsMigrations(rootDir: string): EnclaveCheckItem {
   const rlsNoForAll = rlsSql !== undefined && !hasForAllPolicy(rlsSql);
   const rlsNoBypass = rlsSql !== undefined && /\bNOBYPASSRLS\b/i.test(rlsSql);
   const rlsAuditWorm = rlsSql !== undefined && hasWormProtections(rlsSql, "audit_log");
+  const rlsInviteMissing = rlsSql !== undefined ? checkCareCircleInviteTokenInvariants(rlsSql) : ["rds-rls.sql"];
 
   const migTables = extractCreatedTables(combinedMigrations);
   const migMissingForce = missingMigrations.length === 0 ? tablesMissingForcedRls(combinedMigrations, migTables) : missingMigrations;
@@ -221,6 +344,12 @@ function checkRlsMigrations(rootDir: string): EnclaveCheckItem {
     && hasWormProtections(combinedMigrations, "grace_audit_merkle_batches");
   const migSeqGrant = /\bGRANT\s+USAGE\s*,\s*SELECT\s+ON\s+SEQUENCE\s+grace_audit_merkle_batches_batch_id_seq\s+TO\s+grace_app\b/i.test(combinedMigrations);
   const migVaultHardDeny = /\bCREATE\s+POLICY\s+grace_vault_envelopes_rls_select\b[\s\S]*?app_current_actor_role\(\)\s+IN\s*\(\s*'SeniorOwner'\s*,\s*'PrimaryCaregiver'\s*,\s*'CaregiverEditor'\s*\)/i.test(combinedMigrations);
+  const migInviteMissing = householdsSql !== undefined
+    ? checkCareCircleInviteTokenInvariants(householdsSql)
+    : ["0200_grace_households_rls.sql"];
+  const policyDrift = rlsSql !== undefined && householdsSql !== undefined
+    ? diffCareCirclePolicies(rlsSql, householdsSql)
+    : CARE_CIRCLE_POLICY_NAMES;
 
   const passed = rlsSql !== undefined
     && missingMigrations.length === 0
@@ -230,16 +359,19 @@ function checkRlsMigrations(rootDir: string): EnclaveCheckItem {
     && rlsNoForAll
     && rlsNoBypass
     && rlsAuditWorm
+    && rlsInviteMissing.length === 0
     && migMissingForce.length === 0
     && migNoForAll
     && migNoBypass
     && migAuditWorm
     && migSeqGrant
-    && migVaultHardDeny;
+    && migVaultHardDeny
+    && migInviteMissing.length === 0
+    && policyDrift.length === 0;
 
   const detail = passed
-    ? `rds-rls.sql (${String(rlsTables.length)} tables) and 0200..0203 (${String(migTables.length)} tables) enforce FORCE RLS, split policies, grace_app NOBYPASSRLS + sequence grants, WORM BEFORE TRUNCATE, and vault HARD DENY`
-    : `missingMig=[${missingMigrations.join(",")}] rlsMissingForce=[${rlsMissingForce.join(",")}] rlsNoForAll=${String(rlsNoForAll)} rlsWorm=${String(rlsAuditWorm)} migMissingForce=[${migMissingForce.join(",")}] migNoForAll=${String(migNoForAll)} migNoBypass=${String(migNoBypass)} migWorm=${String(migAuditWorm)} migSeqGrant=${String(migSeqGrant)} migVaultHardDeny=${String(migVaultHardDeny)}`;
+    ? `rds-rls.sql (${String(rlsTables.length)} tables) and 0200..0203 (${String(migTables.length)} tables) enforce FORCE RLS, split policies, grace_app NOBYPASSRLS + sequence grants, WORM BEFORE TRUNCATE, vault HARD DENY, and invite_token_hash RLS/index parity`
+    : `missingMig=[${missingMigrations.join(",")}] rlsMissingForce=[${rlsMissingForce.join(",")}] rlsNoForAll=${String(rlsNoForAll)} rlsWorm=${String(rlsAuditWorm)} rlsInviteMissing=[${rlsInviteMissing.join(",")}] migMissingForce=[${migMissingForce.join(",")}] migNoForAll=${String(migNoForAll)} migNoBypass=${String(migNoBypass)} migWorm=${String(migAuditWorm)} migSeqGrant=${String(migSeqGrant)} migVaultHardDeny=${String(migVaultHardDeny)} migInviteMissing=[${migInviteMissing.join(",")}] policyDrift=[${policyDrift.join(",")}]`;
   return { id: "rds-forced-rls-and-worm-trigger", area: "rls-migrations", passed, detail, warnings: [] };
 }
 

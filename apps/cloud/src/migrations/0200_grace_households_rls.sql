@@ -105,7 +105,9 @@ CREATE TABLE IF NOT EXISTS grace_care_circle_members (
     CHECK (member_status IN ('InvitedMember', 'ActiveMember', 'RevokedMember')),
   invited_by TEXT NOT NULL,
   account_key TEXT,
-  invite_token_hash TEXT CHECK (invite_token_hash IS NULL OR invite_token_hash ~ '^[0-9a-f]{64}$'),
+  invite_token_hash TEXT
+    CONSTRAINT chk_grace_care_circle_invite_token_hash_format
+    CHECK (invite_token_hash IS NULL OR invite_token_hash ~ '^[0-9a-f]{64}$'),
   is_vault_executor BOOLEAN NOT NULL DEFAULT FALSE,
   pending_proposal BOOLEAN NOT NULL DEFAULT FALSE,
   revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 0),
@@ -113,9 +115,46 @@ CREATE TABLE IF NOT EXISTS grace_care_circle_members (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   PRIMARY KEY (household_id, member_id),
   CHECK (NOT is_vault_executor OR actor_role NOT IN ('ConciergeAgent', 'EmergencyResponder')),
-  CHECK (member_status <> 'InvitedMember' OR (account_key IS NULL AND invite_token_hash IS NOT NULL)),
-  CHECK (member_status = 'InvitedMember' OR invite_token_hash IS NULL)
+  CONSTRAINT chk_grace_care_circle_invited_token_required
+    CHECK (member_status <> 'InvitedMember' OR (account_key IS NULL AND invite_token_hash IS NOT NULL)),
+  CONSTRAINT chk_grace_care_circle_non_invited_token_null
+    CHECK (member_status = 'InvitedMember' OR invite_token_hash IS NULL)
 );
+
+ALTER TABLE grace_care_circle_members
+  ADD COLUMN IF NOT EXISTS invite_token_hash TEXT;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conrelid = 'grace_care_circle_members'::regclass
+      AND conname = 'chk_grace_care_circle_invite_token_hash_format'
+  ) THEN
+    ALTER TABLE grace_care_circle_members
+      ADD CONSTRAINT chk_grace_care_circle_invite_token_hash_format
+      CHECK (invite_token_hash IS NULL OR invite_token_hash ~ '^[0-9a-f]{64}$');
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conrelid = 'grace_care_circle_members'::regclass
+      AND conname = 'chk_grace_care_circle_invited_token_required'
+  ) THEN
+    ALTER TABLE grace_care_circle_members
+      ADD CONSTRAINT chk_grace_care_circle_invited_token_required
+      CHECK (member_status <> 'InvitedMember' OR (account_key IS NULL AND invite_token_hash IS NOT NULL));
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conrelid = 'grace_care_circle_members'::regclass
+      AND conname = 'chk_grace_care_circle_non_invited_token_null'
+  ) THEN
+    ALTER TABLE grace_care_circle_members
+      ADD CONSTRAINT chk_grace_care_circle_non_invited_token_null
+      CHECK (member_status = 'InvitedMember' OR invite_token_hash IS NULL);
+  END IF;
+END
+$$;
 
 DROP INDEX IF EXISTS idx_grace_care_circle_household_account;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_grace_care_circle_household_account
@@ -123,10 +162,12 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_grace_care_circle_household_account
   WHERE account_key IS NOT NULL AND member_status = 'ActiveMember';
 
 DROP INDEX IF EXISTS idx_grace_care_circle_account_key;
+DROP INDEX IF EXISTS idx_grace_care_circle_active_account_key;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_grace_care_circle_active_account_key
   ON grace_care_circle_members (account_key)
   WHERE account_key IS NOT NULL AND member_status = 'ActiveMember';
 
+DROP INDEX IF EXISTS idx_grace_care_circle_invite_token_hash;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_grace_care_circle_invite_token_hash
   ON grace_care_circle_members (invite_token_hash)
   WHERE invite_token_hash IS NOT NULL;

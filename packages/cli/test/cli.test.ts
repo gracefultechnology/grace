@@ -800,6 +800,17 @@ describe("project CLI", () => {
       const strictData = parseJson(strict.out) as typeof parsed;
       expect(strictData.ok).toBe(false);
       expect(strictData.data.warnings.length).toBeGreaterThan(0);
+
+      const driftedRlsPath = path.join(warnRoot, "infra/hipaa-enclave/rds-rls.sql");
+      const driftedRlsSql = fs.readFileSync(driftedRlsPath, "utf8").replaceAll("grace_current_invite_token_hash", "grace_stale_fn");
+      fs.writeFileSync(driftedRlsPath, driftedRlsSql);
+      const drifted = await runRecorded(["enclave", "check", "--json"], warnRoot, warnRoot);
+      expect(drifted.exitCode).toBe(1);
+      const driftedData = parseJson(drifted.out) as typeof parsed;
+      const driftedRlsCheck = driftedData.data.checks.find((check) => check.area === "rls-migrations");
+      expect(driftedRlsCheck?.passed).toBe(false);
+      expect(driftedRlsCheck?.detail).toContain("grace_current_invite_token_hash_fn");
+      expect(driftedRlsCheck?.detail).toContain("grace_care_circle_members_rls_select");
     });
   });
 
