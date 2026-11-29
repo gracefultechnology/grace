@@ -115,14 +115,22 @@ export function careStep(action: CareAction, s: CarePlatformSnapshot): CareStep 
   const canTake = verified && (s.medications.doseStatus === "DoseReminded" || s.medications.doseStatus === "DoseSnoozed")
   const canSnooze = verified && s.medications.doseStatus === "DoseReminded" && s.medications.snoozeCount < 2
   const canRefill = verified && s.medications.refillStatus === "RefillIdle" && s.medications.daysSupplyRemaining <= 7
-  const canCheckIn = !s.wellness.quietHoursActive && !s.wellness.proactiveOptOut && s.wellness.checkInsToday < s.wellness.dailyCheckInCap
+  const canOfferCheckIn =
+    !s.wellness.quietHoursActive &&
+    !s.wellness.proactiveOptOut &&
+    s.wellness.checkInStatus !== "CheckInPrompted" &&
+    s.wellness.checkInStatus !== "CheckInSnoozed" &&
+    s.wellness.checkInsToday < s.wellness.dailyCheckInCap
+  const canCheckIn =
+    s.wellness.checkInStatus === "CheckInPrompted" ||
+    ((s.wellness.checkInStatus === "CheckInIdle" || s.wellness.checkInStatus === "CheckInCompleted") && canOfferCheckIn)
   const canHazard = s.homeService.phase !== "SafetyOverrideActive" && s.homeService.phase !== "ServiceCompleted" && s.homeService.phase !== "ServiceCancelled"
   return match (action) {
     when { kind: "ringFamily", let member, let media }: careActionStep("CallFamily", (media === "VideoCall" ? "Video call " : "Call ") + memberLabel[member], (care) => care.ringFamilyMember(member, media), { available: canRing && s.call.trustedIds.includes(member) });
     when { kind: "answerCall" }: careActionStep("CallFamily", "Answer the call", (care) => care.answerFamilyCall(), { available: s.call.phase === "Ringing" });
     when { kind: "setCaptions", let mode }: careActionStep("CallFamily", captionLabel[mode], (care) => care.setFamilyCaptionMode(mode), { openSurface: false, available: s.call.phase === "CallConnected" && mode !== s.call.captionMode });
     when { kind: "endCall" }: careActionStep("CallFamily", "End the call", (care) => care.endFamilyCall(), { openSurface: false, available: calling });
-    when { kind: "manageDropIn", let member }: careActionStep("CallFamily", (s.call.dropInConsentedIds.includes(member) ? "Stop Drop-In from " : "Allow Drop-In from ") + memberLabel[member], (care) => care.toggleDropInConsent(member), { available: s.call.trustedIds.includes(member) });
+    when { kind: "manageDropIn", let member, let allow }: careActionStep("CallFamily", (allow ? "Allow Drop-In from " : "Stop Drop-In from ") + memberLabel[member], (care) => care.setDropInConsent(member, allow), { available: s.call.trustedIds.includes(member) && s.call.dropInConsentedIds.includes(member) !== allow });
     when { kind: "startSosCountdown" }: careActionStep("EmergencyHelp", "Start emergency SOS", (care) => care.startSosCountdown(), { available: s.emergency.phase !== "EmergencyActive" && s.sosCountdownSec === null });
     when { kind: "cancelSosCountdown" }: careActionStep("EmergencyHelp", "Cancel emergency SOS", (care) => care.cancelSosCountdown(), { openSurface: false, available: s.sosCountdownSec !== null });
     when { kind: "dialLocal911" }: careActionStep("EmergencyHelp", "Dial 911", dialCare911, { available: !s.emergency.direct911Dialed });
@@ -141,7 +149,7 @@ export function careStep(action: CareAction, s: CarePlatformSnapshot): CareStep 
     when { kind: "openMusic" }: careActionStep("Music", "Open Music", (care) => care.snapshot());
     when { kind: "playStation", let station }: careActionStep("Music", "Play " + station, (care) => care.openMusicProgram(station, station === "Classic Short Stories" ? "AudiobooksAndPodcastsModule" : "RadioAndMusicModule"), { available: enrichmentEnabled(s.wellness, station === "Classic Short Stories" ? "AudiobooksAndPodcastsModule" : "RadioAndMusicModule") });
     when { kind: "stopMusic" }: careActionStep("Music", "Stop the music", (care) => care.stopMusicProgram(), { openSurface: false, available: s.wellness.activeModuleOpen });
-    when { kind: "toggleEnrichment", let module, let enable }: careActionStep("Music", (enable ? "Turn on " : "Turn off ") + moduleLabel[module], (care) => care.toggleEnrichmentModule(module, enable), { available: enrichmentEnabled(s.wellness, module) !== enable });
+    when { kind: "toggleEnrichment", let module, let enable }: careActionStep("Music", (enable ? "Turn on " : "Turn off ") + moduleLabel[module], (care) => care.toggleEnrichmentModule(module, enable), { available: s.wellness.carePlan === "IndependentTier" && enrichmentEnabled(s.wellness, module) !== enable });
     when { kind: "approveRemoteHelp", let mode }: careActionStep("EmergencyHelp", "Approve screen sharing", (care) => care.approveRemoteHelp(mode), { openSurface: false, available: s.remote.phase === "AwaitingSeniorApproval" && s.remote.requestedMode === mode });
     when { kind: "stopRemoteSharing" }: careActionStep("EmergencyHelp", "Stop sharing my screen", (care) => care.killRemoteSession("LocalVoiceStopCommand"), { openSurface: false, available: isRemoteSessionStoppable(s.remote.phase) });
   }
@@ -344,8 +352,8 @@ export const replyControls = Layer.effect(ReplyControls, effect {
           if ((try desk.get()).device.surface !== "Home") try desk.send({ type: "visit", destination: "Home" }, "Person")
           try care.openServiceSurface(planned.surface)
         }
-        try planned.run(care)
-        return true
+        const after = try planned.run(care)
+        return after.lastNotice === null
       }
     }
   }

@@ -23,6 +23,7 @@ import {
   careCircleLive,
   documentVaultLive,
   emergencyLive,
+  maxKillTeardownMs,
   remoteSessionLive,
   vaultCryptoLive,
   zeroize,
@@ -44,6 +45,8 @@ import {
 } from "../gen/companion.effect.vibe"
 import {
   Machine as NotificationsMachine,
+  canFetchUnlockedDetail,
+  canSetQuietHours,
   initial as notificationsInitial,
   machine as notificationsMachine,
   sendAlertPush,
@@ -54,6 +57,12 @@ import {
 import {
   Machine as RemoteHelpMachine,
   biometricFresh,
+  canAnswerFamilyCall,
+  canCompleteBiometricStepUp,
+  canRequestScreenSession,
+  canStartFamilyCall,
+  canStopScreenSession,
+  canUpgradeRemoteMode,
   initial as remoteHelpInitial,
   machine as remoteHelpMachine,
   type CompanionRemoteHelp,
@@ -456,6 +465,7 @@ type RecordAuditFn = (
 ) => void!(AuditLogRejected | EnclaveRequestError)
 
 type PublishFn = () => CompanionSnapshot!!
+type WithPublishFn = <E>(action: void!E) => CompanionSnapshot!E
 type SyncClockFn = () => void!!
 type ArmBiometricFn = () => void!!
 
@@ -555,16 +565,19 @@ const makeCompanionShellLayer = (bridge: CompanionNativeBridge, cryptoBackend: C
         })
       }
 
-      effect function expireBiometric(remainingSec: number) {
-        try sleep(Duration.seconds(remainingSec))
-        try syncHelpClock()
+      effect function expireBiometric() {
+        while (true) {
+          const help = try helpMachine.get()
+          if (!biometricFresh(help)) return
+          const elapsed = Math.max(0, help.clockSec - help.biometricVerifiedAt)
+          const remainingSec = Math.max(1, BIOMETRIC_TTL_SEC - elapsed)
+          try sleep(Duration.seconds(remainingSec))
+          try syncHelpClock()
+        }
       }
 
       effect function armBiometricExpiry() {
-        const help = try helpMachine.get()
-        const elapsed = help.biometricVerifiedAt >= 0 ? Math.max(0, help.clockSec - help.biometricVerifiedAt) : 0
-        const remainingSec = Math.max(1, BIOMETRIC_TTL_SEC - elapsed)
-        try FiberHandle.run(biometricExpiry, expireBiometric(remainingSec))
+        try FiberHandle.run(biometricExpiry, expireBiometric())
       }
 
       if (biometricFresh(try helpMachine.get())) {
@@ -580,6 +593,12 @@ const makeCompanionShellLayer = (bridge: CompanionNativeBridge, cryptoBackend: C
         return next
       }
 
+      const withPublish: WithPublishFn = (action) =>
+        Effect.tapCause(
+          Effect.andThen(action, publish()),
+          () => Effect.asVoid(publish()),
+        )
+
       const todayAndNotify = makeTodayAndNotifyActions(
         bridge,
         todayMachine,
@@ -590,6 +609,7 @@ const makeCompanionShellLayer = (bridge: CompanionNativeBridge, cryptoBackend: C
         enclave,
         recordAudit,
         publish,
+        withPublish,
       )
       const calendarAndServices = makeCalendarAndServicesActions(
         calendarMachine,
@@ -601,6 +621,7 @@ const makeCompanionShellLayer = (bridge: CompanionNativeBridge, cryptoBackend: C
         sources.quoteMetaRef,
         recordAudit,
         publish,
+        withPublish,
       )
       const remoteHelpActions = makeRemoteHelpActions(
         bridge,
@@ -610,6 +631,7 @@ const makeCompanionShellLayer = (bridge: CompanionNativeBridge, cryptoBackend: C
         syncHelpClock,
         armBiometricExpiry,
         publish,
+        withPublish,
       )
       const callAndEmergency = makeCallAndEmergencyActions(
         bridge,
@@ -623,6 +645,7 @@ const makeCompanionShellLayer = (bridge: CompanionNativeBridge, cryptoBackend: C
         syncHelpClock,
         recordAudit,
         publish,
+        withPublish,
       )
       const vaultAndCircle = makeVaultAndCircleActions(
         bridge,
@@ -635,6 +658,7 @@ const makeCompanionShellLayer = (bridge: CompanionNativeBridge, cryptoBackend: C
         sources.shamirShareRef,
         recordAudit,
         publish,
+        withPublish,
       )
       const docsAndAudit = makeDocumentAndAuditActions(
         bridge,
@@ -643,6 +667,7 @@ const makeCompanionShellLayer = (bridge: CompanionNativeBridge, cryptoBackend: C
         sources.audit,
         recordAudit,
         publish,
+        withPublish,
       )
 
       return {
@@ -692,6 +717,7 @@ function makeTodayAndNotifyActions(
   enclave: EnclaveClient.Shape,
   recordAudit: RecordAuditFn,
   publish: PublishFn,
+  withPublish: WithPublishFn,
 ) {
   return {
     effect recordWellnessEntry(kind: Exclude<RhythmKind, "DiagnosticScore">, level: VisibilityLevel, minuteOfDay: number) {
@@ -726,56 +752,65 @@ function makeTodayAndNotifyActions(
       return try publish()
     },
     effect recordMedicationOutcome(outcome: "taken" | "snooze" | "missed") {
-      const currentMed = try meds.state()
-      if (currentMed.doseStatus === "DosePending" || currentMed.doseStatus === "DoseSnoozed") {
-        try meds.sendDoseReminder(HOUSEHOLD_ID, "MedAssistant")
-      }
-      if (outcome === "taken") {
-        try meds.recordDoseTaken(HOUSEHOLD_ID, "SeniorOwner")
-        const today = try todayMachine.get()
-        if (canRecordRhythm(today, "PillsLogged", "SummaryOnly", 510, "TabletHost")) {
-          try todayMachine.send({ type: "recordRhythm", kind: "PillsLogged", level: "SummaryOnly", minuteOfDay: 510 }, "TabletHost")
+      return try withPublish(effect {
+        const currentMed = try meds.state()
+        if (currentMed.doseStatus === "DosePending" || currentMed.doseStatus === "DoseSnoozed") {
+          try meds.sendDoseReminder(HOUSEHOLD_ID, "MedAssistant")
         }
-        return try publish()
-      }
-      if (outcome === "snooze") {
-        try meds.snoozeDose(HOUSEHOLD_ID, "SeniorOwner")
-        return try publish()
-      }
-      try meds.escalateMissedDose(HOUSEHOLD_ID, "MedAssistant")
-      const step = try notifyMachine.send(
-        {
-          type: "sendAlertPush",
-          eventId: "ev-missed-dose",
-          tier: "ClinicalAlert",
-          source: "HealthNotice",
-          phiSnippet: "Missed scheduled morning dose inside enclave",
-        },
-        "EnclaveNotifier",
-      )
-      try dispatchLatestOpaquePush(bridge, step.state.queuedPushes)
-      return try publish()
+        if (outcome === "taken") {
+          try meds.recordDoseTaken(HOUSEHOLD_ID, "SeniorOwner")
+          const today = try todayMachine.get()
+          if (canRecordRhythm(today, "PillsLogged", "SummaryOnly", 510, "TabletHost")) {
+            try todayMachine.send({ type: "recordRhythm", kind: "PillsLogged", level: "SummaryOnly", minuteOfDay: 510 }, "TabletHost")
+          }
+          return
+        }
+        if (outcome === "snooze") {
+          try meds.snoozeDose(HOUSEHOLD_ID, "SeniorOwner")
+          return
+        }
+        try meds.escalateMissedDose(HOUSEHOLD_ID, "MedAssistant")
+        const step = try notifyMachine.send(
+          {
+            type: "sendAlertPush",
+            eventId: "ev-missed-dose",
+            tier: "ClinicalAlert",
+            source: "HealthNotice",
+            phiSnippet: "Missed scheduled morning dose inside enclave",
+          },
+          "EnclaveNotifier",
+        )
+        try dispatchLatestOpaquePush(bridge, step.state.queuedPushes)
+      })
     },
     effect sendZeroPhiPush(tier: AlertTier, source: AlertSource, eventId: string, enclaveNote: string) {
-      const step = try notifyMachine.send(
-        { type: "sendAlertPush", eventId, tier, source, phiSnippet: enclaveNote },
-        "EnclaveNotifier",
-      )
-      const publicCategory = tier === "EmergencyCritical" ? "sos_alert" : "care_update"
-      try scrubber.scrubAndDispatch({
-        vendor: "ApnsFcmVendor",
-        fieldKind: "GenericPushCategoryField",
-        publicValue: publicCategory,
-        by: "PushBroker",
+      return try withPublish(effect {
+        const step = try notifyMachine.send(
+          { type: "sendAlertPush", eventId, tier, source, phiSnippet: enclaveNote },
+          "EnclaveNotifier",
+        )
+        const publicCategory = tier === "EmergencyCritical" ? "sos_alert" : "care_update"
+        try scrubber.scrubAndDispatch({
+          vendor: "ApnsFcmVendor",
+          fieldKind: "GenericPushCategoryField",
+          publicValue: publicCategory,
+          by: "PushBroker",
+        })
+        try enclave.dispatchZoneTwoPush(eventId, publicCategory)
+        try dispatchLatestOpaquePush(bridge, step.state.queuedPushes)
+        try recordAudit("Auth", "AllowAudit", `push_${tier.toLowerCase()}_zero_phi`, "AuditEnclaveService")
       })
-      try enclave.dispatchZoneTwoPush(publicCategory)
-      try dispatchLatestOpaquePush(bridge, step.state.queuedPushes)
-      try recordAudit("Auth", "AllowAudit", `push_${tier.toLowerCase()}_zero_phi`, "AuditEnclaveService")
-      return try publish()
     },
     effect setQuietHours(quiet: boolean) {
-      try notifyMachine.send({ type: "setQuietHours", quiet }, "CompanionUser")
+      const current = try notifyMachine.get()
+      if (!canSetQuietHours(current, quiet, "CompanionUser")) {
+        throw new CompanionBridgeError({
+          plugin: "GraceAlerts",
+          reason: quiet ? "Quiet hours are already enabled" : "Quiet hours are already disabled",
+        })
+      }
       try bridgeCall("GraceAlerts", () => bridge.alerts.setQuietHours({ active: quiet }))
+      try notifyMachine.send({ type: "setQuietHours", quiet }, "CompanionUser")
       return try publish()
     },
     effect setDeviceUnlocked(unlocked: boolean) {
@@ -783,13 +818,20 @@ function makeTodayAndNotifyActions(
       return try publish()
     },
     effect fetchUnlockedAlertDetail() {
-      const next = try notifyMachine.send({ type: "fetchUnlockedDetail" }, "CompanionUser")
-      const latest = next.state.queuedPushes[next.state.queuedPushes.length - 1]
+      const current = try notifyMachine.get()
+      if (!canFetchUnlockedDetail(current, "CompanionUser")) {
+        throw new CompanionBridgeError({
+          plugin: "GraceAlerts",
+          reason: "Unlock the device to read alert details",
+        })
+      }
+      const latest = current.queuedPushes[current.queuedPushes.length - 1]
       if (latest !== undefined) {
         try bridgeCall("GraceAlerts", () =>
           bridge.alerts.fetchUnlockedEnclaveSummary({ eventId: latest.eventId }),
         )
       }
+      try notifyMachine.send({ type: "fetchUnlockedDetail" }, "CompanionUser")
       return try publish()
     },
   }
@@ -805,30 +847,31 @@ function makeCalendarAndServicesActions(
   quoteMetaRef: Ref.Ref<ConciergeQuoteMeta>,
   recordAudit: RecordAuditFn,
   publish: PublishFn,
+  withPublish: WithPublishFn,
 ) {
-  effect function commitQuoteApproval() {
+  effect function applyQuoteApproval() {
     const current = try servicesMachine.get()
     if (current.phase === "AwaitingCoSign") {
       try servicesMachine.send({ type: "coSignApprove" }, "PrimaryCaregiver")
     } else {
       try servicesMachine.send({ type: "approveWithinThreshold" }, "PrimaryCaregiver")
     }
-    try recordAudit("Auth", "AllowAudit", "concierge_quote_approved", "AuditPrimaryCaregiver")
   }
   return {
     effect createCalendarEvent(input: CreateCalendarEventInput) {
-      try calendarMachine.send(
-        {
-          type: "createSharedEvent",
-          kind: input.kind,
-          title: input.title.trim(),
-          knownPlace: input.knownPlace.trim(),
-          tellSenior: input.tellSenior,
-        },
-        input.by,
-      )
-      try recordAudit("Auth", "AllowAudit", "calendar_event_created", "AuditPrimaryCaregiver")
-      return try publish()
+      return try withPublish(effect {
+        try calendarMachine.send(
+          {
+            type: "createSharedEvent",
+            kind: input.kind,
+            title: input.title.trim(),
+            knownPlace: input.knownPlace.trim(),
+            tellSenior: input.tellSenior,
+          },
+          input.by,
+        )
+        try recordAudit("Auth", "AllowAudit", "calendar_event_created", "AuditPrimaryCaregiver")
+      })
     },
     effect confirmGraceCalendarDelivery() {
       try calendarMachine.send({ type: "recordGraceDelivery" }, "GraceAssistant")
@@ -839,14 +882,15 @@ function makeCalendarAndServicesActions(
       return try publish()
     },
     effect deleteCalendarEvent(reason: string, by: CalendarRole) {
-      try calendarMachine.send({ type: "deleteSharedEvent", reason: reason.trim() }, by)
-      try recordAudit(
-        "Auth",
-        "AllowAudit",
-        "calendar_event_deleted",
-        by === "PrimaryCaregiver" ? "AuditPrimaryCaregiver" : "AuditCaregiver",
-      )
-      return try publish()
+      return try withPublish(effect {
+        try calendarMachine.send({ type: "deleteSharedEvent", reason: reason.trim() }, by)
+        try recordAudit(
+          "Auth",
+          "AllowAudit",
+          "calendar_event_deleted",
+          by === "PrimaryCaregiver" ? "AuditPrimaryCaregiver" : "AuditCaregiver",
+        )
+      })
     },
     effect connectExternalCalendar(provider: ExternalProvider, direction: SyncDirection) {
       try calendarMachine.send({ type: "connectExternalSync", provider, direction }, "PrimaryCaregiver")
@@ -872,18 +916,29 @@ function makeCalendarAndServicesActions(
       return try publish()
     },
     effect approveActiveQuote() {
-      try commitQuoteApproval()
-      return try publish()
+      return try withPublish(effect {
+        try applyQuoteApproval()
+        try recordAudit("Auth", "AllowAudit", "concierge_quote_approved", "AuditPrimaryCaregiver")
+      })
     },
     effect approveAndDispatchActiveQuote(etaMinutes: number) {
-      try commitQuoteApproval()
-      try servicesMachine.send({ type: "dispatchService", etaMinutes }, "ConciergeEngine")
-      return try publish()
+      if (etaMinutes < 0) {
+        throw new CompanionBridgeError({
+          plugin: "GraceServices",
+          reason: "ETA minutes must be non-negative",
+        })
+      }
+      return try withPublish(effect {
+        try applyQuoteApproval()
+        try servicesMachine.send({ type: "dispatchService", etaMinutes }, "ConciergeEngine")
+        try recordAudit("Auth", "AllowAudit", "concierge_quote_approved", "AuditPrimaryCaregiver")
+      })
     },
     effect declineActiveQuote() {
-      try servicesMachine.send({ type: "rejectQuote" }, "PrimaryCaregiver")
-      try recordAudit("Auth", "DenyAudit", "concierge_quote_declined", "AuditPrimaryCaregiver")
-      return try publish()
+      return try withPublish(effect {
+        try servicesMachine.send({ type: "rejectQuote" }, "PrimaryCaregiver")
+        try recordAudit("Auth", "DenyAudit", "concierge_quote_declined", "AuditPrimaryCaregiver")
+      })
     },
     effect dispatchActiveQuote(etaMinutes: number) {
       try servicesMachine.send({ type: "dispatchService", etaMinutes }, "ConciergeEngine")
@@ -894,24 +949,26 @@ function makeCalendarAndServicesActions(
       return try publish()
     },
     effect changeCarePlan(nextMode: CarePlanMode) {
-      try todayMachine.send({ type: "changeCarePlanMode", nextMode }, "PrimaryCaregiver")
-      const circleState = try circle.state()
-      if (circleState.carePlan !== nextMode) {
-        try circle.changeCarePlan(nextMode, "SeniorOwner")
-      }
-      const remoteState = try remoteSession.state()
-      if ((remoteState.phase === "RemoteIdle" || remoteState.phase === "RemoteEnded") && remoteState.carePlan !== nextMode) {
-        try remoteSession.configureCarePlan(nextMode, "RemoteSenior")
-      }
-      try enclave.syncCareCircle({ action: "changeCarePlan", targetPlan: nextMode })
-      try recordAudit("Auth", "AllowAudit", `care_plan_${nextMode}`, "AuditPrimaryCaregiver")
-      return try publish()
+      return try withPublish(effect {
+        try todayMachine.send({ type: "changeCarePlanMode", nextMode }, "PrimaryCaregiver")
+        const circleState = try circle.state()
+        if (circleState.carePlan !== nextMode) {
+          try circle.changeCarePlan(nextMode, "SeniorOwner")
+        }
+        const remoteState = try remoteSession.state()
+        if ((remoteState.phase === "RemoteIdle" || remoteState.phase === "RemoteEnded") && remoteState.carePlan !== nextMode) {
+          try remoteSession.configureCarePlan(nextMode, "RemoteSenior")
+        }
+        try enclave.syncCareCircle({ action: "changeCarePlan", targetPlan: nextMode })
+        try recordAudit("Auth", "AllowAudit", `care_plan_${nextMode}`, "AuditPrimaryCaregiver")
+      })
     },
     effect renameSenior(nextName: string) {
-      const cleaned = nextName.trim()
-      try todayMachine.send({ type: "renameSeniorProfile", nextName: cleaned }, "PrimaryCaregiver")
-      try recordAudit("Auth", "AllowAudit", "senior_profile_renamed", "AuditPrimaryCaregiver")
-      return try publish()
+      return try withPublish(effect {
+        const cleaned = nextName.trim()
+        try todayMachine.send({ type: "renameSeniorProfile", nextName: cleaned }, "PrimaryCaregiver")
+        try recordAudit("Auth", "AllowAudit", "senior_profile_renamed", "AuditPrimaryCaregiver")
+      })
     },
   }
 }
@@ -924,10 +981,18 @@ function makeRemoteHelpActions(
   syncHelpClock: SyncClockFn,
   armBiometricExpiry: ArmBiometricFn,
   publish: PublishFn,
+  withPublish: WithPublishFn,
 ) {
   return {
     effect completeHelpBiometric(by: HelpActor) {
       try syncHelpClock()
+      const current = try helpMachine.get()
+      if (!canCompleteBiometricStepUp(current, by)) {
+        throw new CompanionBridgeError({
+          plugin: "GraceVault",
+          reason: "Biometric verification is not allowed for this role",
+        })
+      }
       const auth = try bridgeCall("GraceVault", () =>
         bridge.vault.authenticateBiometric({ reason: "Verify caregiver identity for remote help" }),
       )
@@ -943,139 +1008,183 @@ function makeRemoteHelpActions(
     },
     effect requestRemoteScreen(mode: ActiveViewerMode, preAuthorizedManaged: boolean, by: HelpActor) {
       try syncHelpClock()
-      try helpMachine.send({ type: "requestScreenSession", mode, preAuthorizedManaged }, by)
+      const current = try helpMachine.get()
+      if (!canRequestScreenSession(current, mode, preAuthorizedManaged, by)) {
+        throw new CompanionBridgeError({
+          plugin: "GraceRtc",
+          reason: "Fresh biometric verification is required before starting remote screen help",
+        })
+      }
       try bridgeCall("GraceRtc", () =>
         bridge.rtc.openViewerSession({ mode, preAuthorized: preAuthorizedManaged }),
       )
-      const remoteActor = by === "CaregiverEditor" ? "RemoteCaregiverEditor" : "RemotePrimaryCaregiver"
-      const sessionState = try remoteSession.state()
-      if (
-        sessionState.phase === "AwaitingSeniorApproval" ||
-        sessionState.phase === "Countdown10s" ||
-        sessionState.phase === "RemoteActive"
-      ) {
-        try remoteSession.disconnect(sessionState.requester)
-      }
-      try remoteSession.requestSession(mode, remoteActor)
-      return try publish()
+      return try withPublish(effect {
+        try helpMachine.send({ type: "requestScreenSession", mode, preAuthorizedManaged }, by)
+        const remoteActor = by === "CaregiverEditor" ? "RemoteCaregiverEditor" : "RemotePrimaryCaregiver"
+        const sessionState = try remoteSession.state()
+        if (
+          sessionState.phase === "AwaitingSeniorApproval" ||
+          sessionState.phase === "Countdown10s" ||
+          sessionState.phase === "RemoteActive"
+        ) {
+          try remoteSession.disconnect(sessionState.requester)
+        }
+        try remoteSession.requestSession(mode, remoteActor)
+      })
     },
     effect acceptRemoteScreen() {
-      const current = try helpMachine.get()
-      try helpMachine.send({ type: "acceptScreenSession" }, "SeniorTablet")
-      const approvedMode = current.requestedMode === "NoRemoteMode" ? "ViewOnly" : current.requestedMode
-      const sessionState = try remoteSession.state()
-      if (sessionState.phase === "AwaitingSeniorApproval") {
-        try remoteSession.approveSession(approvedMode, "RemoteSenior")
-      } else if (sessionState.phase === "Countdown10s") {
-        try remoteSession.tickCountdown(10, "RemoteTabletHost")
-      }
-      return try publish()
+      return try withPublish(effect {
+        const current = try helpMachine.get()
+        try helpMachine.send({ type: "acceptScreenSession" }, "SeniorTablet")
+        const approvedMode = current.requestedMode === "NoRemoteMode" ? "ViewOnly" : current.requestedMode
+        const sessionState = try remoteSession.state()
+        if (sessionState.phase === "AwaitingSeniorApproval") {
+          try remoteSession.approveSession(approvedMode, "RemoteSenior")
+        } else if (sessionState.phase === "Countdown10s") {
+          try remoteSession.tickCountdown(10, "RemoteTabletHost")
+        }
+      })
     },
     effect upgradeRemoteMode(mode: ActiveViewerMode, by: HelpActor) {
       try syncHelpClock()
-      try helpMachine.send({ type: "upgradeRemoteMode", mode }, by)
-      const remoteActor = by === "CaregiverEditor" ? "RemoteCaregiverEditor" : "RemotePrimaryCaregiver"
-      const sessionState = try remoteSession.state()
-      if (
-        sessionState.phase === "RemoteActive" ||
-        sessionState.phase === "AwaitingSeniorApproval" ||
-        sessionState.phase === "Countdown10s"
-      ) {
-        try remoteSession.disconnect(sessionState.requester)
-      }
-      const requested = try remoteSession.requestSession(mode, remoteActor)
-      if (requested.phase === "Countdown10s") {
-        try remoteSession.tickCountdown(10, "RemoteTabletHost")
-      } else if (requested.phase === "AwaitingSeniorApproval") {
-        try remoteSession.approveSession(mode, "RemoteSenior")
+      const current = try helpMachine.get()
+      if (!canUpgradeRemoteMode(current, mode, by)) {
+        throw new CompanionBridgeError({
+          plugin: "GraceRtc",
+          reason: "Fresh biometric verification is required to change remote control mode",
+        })
       }
       try bridgeCall("GraceRtc", () => bridge.rtc.upgradeViewerMode({ mode }))
-      return try publish()
+      return try withPublish(effect {
+        try helpMachine.send({ type: "upgradeRemoteMode", mode }, by)
+        const remoteActor = by === "CaregiverEditor" ? "RemoteCaregiverEditor" : "RemotePrimaryCaregiver"
+        const sessionState = try remoteSession.state()
+        if (
+          sessionState.phase === "RemoteActive" ||
+          sessionState.phase === "AwaitingSeniorApproval" ||
+          sessionState.phase === "Countdown10s"
+        ) {
+          try remoteSession.disconnect(sessionState.requester)
+        }
+        const requested = try remoteSession.requestSession(mode, remoteActor)
+        if (requested.phase === "Countdown10s") {
+          try remoteSession.tickCountdown(10, "RemoteTabletHost")
+        } else if (requested.phase === "AwaitingSeniorApproval") {
+          try remoteSession.approveSession(mode, "RemoteSenior")
+        }
+      })
     },
     effect sendCoPilotPointer(x: number, y: number) {
-      const help = try helpMachine.get()
-      if (
-        help.remotePhase !== "LiveScreenSession" ||
-        (help.activeMode !== "CoPilotPointer" && help.activeMode !== "ActiveTakeover")
-      ) {
-        throw new CompanionBridgeError({
-          plugin: "GraceRtc",
-          reason: "Guide pointer requires an active screen help session",
-        })
-      }
-      const session = try remoteSession.state()
-      const verdict = try remoteSession.dispatchCommand(
-        { targetViewportEpoch: session.viewportEpoch, hitsStopSafeZone: false, requestsInputInjection: false },
-        session.requester,
-      )
-      if (verdict !== "AcceptedCommand") {
-        throw new CompanionBridgeError({
-          plugin: "GraceRtc",
-          reason: "Could not place pointer while screen is protected",
-        })
-      }
-      try bridgeCall("GraceRtc", () =>
-        bridge.rtc.sendPointerCoord({ x, y, viewportEpoch: session.viewportEpoch }),
-      )
-      return try publish()
+      return try withPublish(effect {
+        const help = try helpMachine.get()
+        if (
+          help.remotePhase !== "LiveScreenSession" ||
+          (help.activeMode !== "CoPilotPointer" && help.activeMode !== "ActiveTakeover")
+        ) {
+          throw new CompanionBridgeError({
+            plugin: "GraceRtc",
+            reason: "Guide pointer requires an active screen help session",
+          })
+        }
+        const session = try remoteSession.state()
+        const verdict = try remoteSession.dispatchCommand(
+          { targetViewportEpoch: session.viewportEpoch, hitsStopSafeZone: false, requestsInputInjection: false },
+          session.requester,
+        )
+        if (verdict !== "AcceptedCommand") {
+          throw new CompanionBridgeError({
+            plugin: "GraceRtc",
+            reason: "Could not place pointer while screen is protected",
+          })
+        }
+        try bridgeCall("GraceRtc", () =>
+          bridge.rtc.sendPointerCoord({ x, y, viewportEpoch: session.viewportEpoch }),
+        )
+      })
     },
     effect sendTakeoverTap(x: number, y: number) {
-      const help = try helpMachine.get()
-      if (help.remotePhase !== "LiveScreenSession") {
-        throw new CompanionBridgeError({
-          plugin: "GraceRtc",
-          reason: "Remote touch requires an active screen sharing session",
-        })
-      }
-      const session = try remoteSession.state()
-      const verdict = try remoteSession.dispatchCommand(
-        { targetViewportEpoch: session.viewportEpoch, hitsStopSafeZone: false, requestsInputInjection: true },
-        session.requester,
-      )
-      if (verdict !== "AcceptedCommand" || help.activeMode !== "ActiveTakeover") {
-        throw new CompanionBridgeError({
-          plugin: "GraceRtc",
-          reason: "Remote touch is blocked right now",
-        })
-      }
-      try bridgeCall("GraceRtc", () =>
-        bridge.rtc.sendTakeoverTap({ x, y, viewportEpoch: session.viewportEpoch }),
-      )
-      return try publish()
+      return try withPublish(effect {
+        const help = try helpMachine.get()
+        if (help.remotePhase !== "LiveScreenSession") {
+          throw new CompanionBridgeError({
+            plugin: "GraceRtc",
+            reason: "Remote touch requires an active screen sharing session",
+          })
+        }
+        const session = try remoteSession.state()
+        const verdict = try remoteSession.dispatchCommand(
+          { targetViewportEpoch: session.viewportEpoch, hitsStopSafeZone: false, requestsInputInjection: true },
+          session.requester,
+        )
+        if (verdict !== "AcceptedCommand" || help.activeMode !== "ActiveTakeover") {
+          throw new CompanionBridgeError({
+            plugin: "GraceRtc",
+            reason: "Remote touch is blocked right now",
+          })
+        }
+        try bridgeCall("GraceRtc", () =>
+          bridge.rtc.sendTakeoverTap({ x, y, viewportEpoch: session.viewportEpoch }),
+        )
+      })
     },
     effect toggleProtectedSurface(active: boolean) {
-      try helpMachine.send(
-        {
-          type: "receiveSidebandUpdate",
-          taskStatus: active ? "SidebandProtectedRedacted" : "SidebandViewingHome",
-        },
-        "SeniorTablet",
-      )
-      if (active) {
-        try remoteSession.enterProtectedSurface("RemoteTabletHost")
-      } else {
-        const session = try remoteSession.state()
-        if (session.protectedSurfaceCount > 0) {
-          try remoteSession.leaveProtectedSurface("RemoteTabletHost")
+      return try withPublish(effect {
+        try helpMachine.send(
+          {
+            type: "receiveSidebandUpdate",
+            taskStatus: active ? "SidebandProtectedRedacted" : "SidebandViewingHome",
+          },
+          "SeniorTablet",
+        )
+        if (active) {
+          try remoteSession.enterProtectedSurface("RemoteTabletHost")
+        } else {
+          const session = try remoteSession.state()
+          if (session.protectedSurfaceCount > 0) {
+            try remoteSession.leaveProtectedSurface("RemoteTabletHost")
+          }
         }
-      }
-      return try publish()
+      })
     },
     effect stopRemoteScreen(by: HelpActor) {
-      try helpMachine.send({ type: "stopScreenSession" }, by)
-      const stopped = try bridgeCall("GraceRtc", () =>
-        bridge.rtc.stopViewerSession({ reason: "StopSafeZonePill" }),
-      )
-      const session = try remoteSession.state()
-      if (
-        session.phase === "AwaitingSeniorApproval" ||
-        session.phase === "Countdown10s" ||
-        session.phase === "RemoteActive"
-      ) {
-        try remoteSession.localKillSwitch("StopSafeZonePill", stopped.teardownMs, "RemoteSenior")
+      const current = try helpMachine.get()
+      if (!canStopScreenSession(current, by)) {
+        throw new CompanionBridgeError({
+          plugin: "GraceRtc",
+          reason: "There is no active screen sharing session to stop",
+        })
       }
-      try recordAudit("RemoteControl", "AllowAudit", "remote_session_stopped_safe_zone", "AuditSenior")
-      return try publish()
+      return try withPublish(effect {
+        let bridgeError: CompanionBridgeError | undefined = undefined
+        const stopped = bridgeCall("GraceRtc", () =>
+          bridge.rtc.stopViewerSession({ reason: "StopSafeZonePill" }),
+        ) catch (error) => {
+          bridgeError = error
+          return { stopped: false, teardownMs: 0 }
+        }
+        try helpMachine.send({ type: "stopScreenSession" }, by)
+        const session = try remoteSession.state()
+        if (
+          session.phase === "AwaitingSeniorApproval" ||
+          session.phase === "Countdown10s" ||
+          session.phase === "RemoteActive"
+        ) {
+          const withinSla = stopped.teardownMs > 0 && stopped.teardownMs < maxKillTeardownMs
+          const killed = withinSla
+            ? Effect.as(remoteSession.localKillSwitch("StopSafeZonePill", stopped.teardownMs, "RemoteSenior"), true) catch () => false
+            : false
+          if (!killed) {
+            try remoteSession.disconnect(session.requester)
+          }
+        }
+        try recordAudit(
+          "RemoteControl",
+          "AllowAudit",
+          stopped.teardownMs >= maxKillTeardownMs ? "remote_session_stopped_sla_breach" : "remote_session_stopped_safe_zone",
+          "AuditSenior",
+        )
+        if (bridgeError !== undefined) throw bridgeError
+      })
     },
   }
 }
@@ -1092,32 +1201,41 @@ function makeCallAndEmergencyActions(
   syncHelpClock: SyncClockFn,
   recordAudit: RecordAuditFn,
   publish: PublishFn,
+  withPublish: WithPublishFn,
 ) {
   return {
     effect startTrustedCall(media: CallMedia) {
       const callId = "call-trusted-1"
-      try helpMachine.send({ type: "startFamilyCall" }, "PrimaryCaregiver")
-      try bridgeCall("GraceVoip", () => bridge.voip.startTrustedCall({ callId, media }))
-      try Ref.set(activeCallIdRef, callId)
-      const callState = try calling.state()
-      if (callState.phase === "CallIdle" || callState.phase === "CallEnded") {
-        try calling.ringTrusted({
-          callerId: "primary",
-          media,
-          privateContext: "family-checkin",
-          by: "CallTrustedMember",
+      const current = try helpMachine.get()
+      if (!canStartFamilyCall(current, "PrimaryCaregiver")) {
+        throw new CompanionBridgeError({
+          plugin: "GraceVoip",
+          reason: "A family call is already active",
         })
       }
-      const notifyState = try notifyMachine.get()
-      if (notifyState.activeIncomingCallId === "") {
-        try notifyMachine.send({ type: "startIncomingCall", callId }, "CallSignaler")
-      }
-      const voipStep = try notifyMachine.send(
-        { type: "sendVoipCallPush", eventId: "ev-voip-1", callId },
-        "CallSignaler",
-      )
-      try dispatchLatestOpaquePush(bridge, voipStep.state.queuedPushes)
-      return try publish()
+      try bridgeCall("GraceVoip", () => bridge.voip.startTrustedCall({ callId, media }))
+      return try withPublish(effect {
+        try helpMachine.send({ type: "startFamilyCall" }, "PrimaryCaregiver")
+        try Ref.set(activeCallIdRef, callId)
+        const callState = try calling.state()
+        if (callState.phase === "CallIdle" || callState.phase === "CallEnded") {
+          try calling.ringTrusted({
+            callerId: "primary",
+            media,
+            privateContext: "family-checkin",
+            by: "CallTrustedMember",
+          })
+        }
+        const notifyState = try notifyMachine.get()
+        if (notifyState.activeIncomingCallId === "") {
+          try notifyMachine.send({ type: "startIncomingCall", callId }, "CallSignaler")
+        }
+        const voipStep = try notifyMachine.send(
+          { type: "sendVoipCallPush", eventId: "ev-voip-1", callId },
+          "CallSignaler",
+        )
+        try dispatchLatestOpaquePush(bridge, voipStep.state.queuedPushes)
+      })
     },
     effect answerTrustedCall() {
       const callId = try Ref.get(activeCallIdRef)
@@ -1127,13 +1245,21 @@ function makeCallAndEmergencyActions(
           reason: "There is no incoming call to answer",
         })
       }
-      try helpMachine.send({ type: "answerFamilyCall" }, "SeniorTablet")
-      try bridgeCall("GraceVoip", () => bridge.voip.answerCall({ callId }))
-      const callState = try calling.state()
-      if (callState.phase === "Ringing" || callState.phase === "DropInCountdown") {
-        try calling.answer("CallSenior")
+      const current = try helpMachine.get()
+      if (!canAnswerFamilyCall(current, "SeniorTablet")) {
+        throw new CompanionBridgeError({
+          plugin: "GraceVoip",
+          reason: "There is no ringing call to answer",
+        })
       }
-      return try publish()
+      try bridgeCall("GraceVoip", () => bridge.voip.answerCall({ callId }))
+      return try withPublish(effect {
+        try helpMachine.send({ type: "answerFamilyCall" }, "SeniorTablet")
+        const callState = try calling.state()
+        if (callState.phase === "Ringing" || callState.phase === "DropInCountdown") {
+          try calling.answer("CallSenior")
+        }
+      })
     },
     effect sendRttMessage(text: string) {
       const cleaned = text.trim()
@@ -1150,11 +1276,12 @@ function makeCallAndEmergencyActions(
       const delivered = try bridgeCall("GraceVoip", () =>
         bridge.voip.sendRttMessage({ callId, text: cleaned }),
       )
-      if (callState.phase === "CallConnected" && callState.captionMode !== "CaregiverRtt") {
-        try calling.setCaptionMode("CaregiverRtt", "CallTrustedMember")
-      }
-      try Ref.update(rttRef, (items) => [...items, { seq: delivered.seq, sender: "Caregiver" as const, text: cleaned }])
-      return try publish()
+      return try withPublish(effect {
+        if (callState.phase === "CallConnected" && callState.captionMode !== "CaregiverRtt") {
+          try calling.setCaptionMode("CaregiverRtt", "CallTrustedMember")
+        }
+        try Ref.update(rttRef, (items) => [...items, { seq: delivered.seq, sender: "Caregiver" as const, text: cleaned }])
+      })
     },
     effect setDropInConsent(granted: boolean) {
       const callState = try calling.state()
@@ -1168,19 +1295,31 @@ function makeCallAndEmergencyActions(
     },
     effect startTrustedDropIn() {
       const callId = "call-dropin-1"
-      try calling.startDropIn({
-        callerId: "primary",
-        media: "VideoCall",
-        privateContext: "consented-dropin",
-        by: "CallTrustedMember",
-      })
-      try bridgeCall("GraceVoip", () => bridge.voip.startDropIn({ callId, countdownSec: 10 }))
-      try Ref.set(activeCallIdRef, callId)
-      const helpState = try helpMachine.get()
-      if (helpState.callState === "CallIdle") {
-        try helpMachine.send({ type: "startFamilyCall" }, "PrimaryCaregiver")
+      const callState = try calling.state()
+      const canDropIn =
+        (callState.phase === "CallIdle" || callState.phase === "CallEnded") &&
+        callState.trustedIds.includes("primary") &&
+        callState.dropInConsentedIds.includes("primary")
+      if (!canDropIn) {
+        throw new CompanionBridgeError({
+          plugin: "GraceVoip",
+          reason: "Allow Drop-In consent before starting a Drop-In call",
+        })
       }
-      return try publish()
+      try bridgeCall("GraceVoip", () => bridge.voip.startDropIn({ callId, countdownSec: 10 }))
+      return try withPublish(effect {
+        try calling.startDropIn({
+          callerId: "primary",
+          media: "VideoCall",
+          privateContext: "consented-dropin",
+          by: "CallTrustedMember",
+        })
+        try Ref.set(activeCallIdRef, callId)
+        const helpState = try helpMachine.get()
+        if (helpState.callState === "CallIdle") {
+          try helpMachine.send({ type: "startFamilyCall" }, "PrimaryCaregiver")
+        }
+      })
     },
     effect endTrustedCall() {
       const callId = try Ref.get(activeCallIdRef)
@@ -1191,66 +1330,70 @@ function makeCallAndEmergencyActions(
         })
       }
       try bridgeCall("GraceVoip", () => bridge.voip.endCall({ callId }))
-      try Ref.set(activeCallIdRef, null)
-      const helpState = try helpMachine.get()
-      if (helpState.callState !== "CallIdle") {
-        try helpMachine.send({ type: "endFamilyCall" }, "PrimaryCaregiver")
-      }
-      const callState = try calling.state()
-      if (
-        callState.phase === "Ringing" ||
-        callState.phase === "DropInCountdown" ||
-        callState.phase === "CallConnected"
-      ) {
-        try calling.rejectOrEnd("CallTrustedMember")
-      }
-      const notifyState = try notifyMachine.get()
-      if (notifyState.activeIncomingCallId !== "") {
-        try notifyMachine.send({ type: "endIncomingCall" }, "CallSignaler")
-      }
-      return try publish()
+      return try withPublish(effect {
+        try Ref.set(activeCallIdRef, null)
+        const helpState = try helpMachine.get()
+        if (helpState.callState !== "CallIdle") {
+          try helpMachine.send({ type: "endFamilyCall" }, "PrimaryCaregiver")
+        }
+        const callState = try calling.state()
+        if (
+          callState.phase === "Ringing" ||
+          callState.phase === "DropInCountdown" ||
+          callState.phase === "CallConnected"
+        ) {
+          try calling.rejectOrEnd("CallTrustedMember")
+        }
+        const notifyState = try notifyMachine.get()
+        if (notifyState.activeIncomingCallId !== "") {
+          try notifyMachine.send({ type: "endIncomingCall" }, "CallSignaler")
+        }
+      })
     },
     effect triggerEmergencySos() {
-      try helpMachine.send({ type: "triggerEmergencyResponse" }, "SeniorTablet")
-      const emergencyState = try emergency.state()
-      if (emergencyState.phase !== "EmergencyActive") {
-        try emergency.triggerSos("SosSenior")
-      }
-      const sosStep = try notifyMachine.send(
-        {
-          type: "sendAlertPush",
-          eventId: "ev-sos-active",
-          tier: "EmergencyCritical",
-          source: "SosIncident",
-          phiSnippet: "Active SOS triggered on senior tablet",
-        },
-        "EnclaveNotifier",
-      )
-      try dispatchLatestOpaquePush(bridge, sosStep.state.queuedPushes)
-      try enclave.syncEmergencySos("triggerSos")
-      try recordAudit("Emergency", "AllowAudit", "emergency_sos_triggered", "AuditSenior")
-      return try publish()
+      return try withPublish(effect {
+        try helpMachine.send({ type: "triggerEmergencyResponse" }, "SeniorTablet")
+        const emergencyState = try emergency.state()
+        if (emergencyState.phase !== "EmergencyActive") {
+          try emergency.triggerSos("SosSenior")
+        }
+        const sosStep = try notifyMachine.send(
+          {
+            type: "sendAlertPush",
+            eventId: "ev-sos-active",
+            tier: "EmergencyCritical",
+            source: "SosIncident",
+            phiSnippet: "Active SOS triggered on senior tablet",
+          },
+          "EnclaveNotifier",
+        )
+        try dispatchLatestOpaquePush(bridge, sosStep.state.queuedPushes)
+        try enclave.syncEmergencySos("triggerSos")
+        try recordAudit("Emergency", "AllowAudit", "emergency_sos_triggered", "AuditSenior")
+      })
     },
     effect openEmergencyBreakGlass() {
-      try syncHelpClock()
-      try helpMachine.send({ type: "openEmergencyMedicalProfile" }, "PrimaryCaregiver")
-      const emergencyState = try emergency.state()
-      if (emergencyState.phase === "EmergencyActive" && !emergencyState.breakGlassActive) {
-        try emergency.invokeBreakGlass("SosPrimaryCaregiver")
-      }
-      try enclave.syncEmergencyBreakGlass()
-      try recordAudit("BreakGlass", "AllowAudit", "emergency_medical_break_glass_15m", "AuditPrimaryCaregiver")
-      return try publish()
+      return try withPublish(effect {
+        try syncHelpClock()
+        try helpMachine.send({ type: "openEmergencyMedicalProfile" }, "PrimaryCaregiver")
+        const emergencyState = try emergency.state()
+        if (emergencyState.phase === "EmergencyActive" && !emergencyState.breakGlassActive) {
+          try emergency.invokeBreakGlass("SosPrimaryCaregiver")
+        }
+        try enclave.syncEmergencyBreakGlass()
+        try recordAudit("BreakGlass", "AllowAudit", "emergency_medical_break_glass_15m", "AuditPrimaryCaregiver")
+      })
     },
     effect resolveEmergencySos() {
-      try helpMachine.send({ type: "resolveEmergencyResponse" }, "PrimaryCaregiver")
-      const emergencyState = try emergency.state()
-      if (emergencyState.phase === "EmergencyActive") {
-        try emergency.resolve("SosPrimaryCaregiver")
-      }
-      try enclave.syncEmergencySos("resolve")
-      try recordAudit("Emergency", "AllowAudit", "emergency_sos_resolved", "AuditPrimaryCaregiver")
-      return try publish()
+      return try withPublish(effect {
+        try helpMachine.send({ type: "resolveEmergencyResponse" }, "PrimaryCaregiver")
+        const emergencyState = try emergency.state()
+        if (emergencyState.phase === "EmergencyActive") {
+          try emergency.resolve("SosPrimaryCaregiver")
+        }
+        try enclave.syncEmergencySos("resolve")
+        try recordAudit("Emergency", "AllowAudit", "emergency_sos_resolved", "AuditPrimaryCaregiver")
+      })
     },
   }
 }
@@ -1277,6 +1420,7 @@ function makeVaultAndCircleActions(
   shamirShareRef: Ref.Ref<ShamirShare | undefined>,
   recordAudit: RecordAuditFn,
   publish: PublishFn,
+  withPublish: WithPublishFn,
 ) {
   return {
     effect verifyVaultAttestation() {
@@ -1325,38 +1469,40 @@ function makeVaultAndCircleActions(
           secretPayload: input.secretInput,
         }),
       )
-      const kek = try Ref.get(kekRef)
-      try vaultCrypto.storeSealedItem(
-        itemId,
-        "https://portal.household.example",
-        input.secretInput,
-        kek,
-        "VaultPrimaryCaregiver",
-      )
-      try vaultMachine.send(
-        {
-          type: "savePasswordItem",
+      return try withPublish(effect {
+        const kek = try Ref.get(kekRef)
+        try vaultCrypto.storeSealedItem(
           itemId,
-          label,
-          secretInput: input.secretInput,
-          shareWithMember: input.shareWithMember,
-        },
-        "PrimaryCaregiver",
-      )
-      try recordAudit("Vault", "AllowAudit", "vault_password_sealed", "AuditPrimaryCaregiver")
-      return try publish()
+          "https://portal.household.example",
+          input.secretInput,
+          kek,
+          "VaultPrimaryCaregiver",
+        )
+        try vaultMachine.send(
+          {
+            type: "savePasswordItem",
+            itemId,
+            label,
+            secretInput: input.secretInput,
+            shareWithMember: input.shareWithMember,
+          },
+          "PrimaryCaregiver",
+        )
+        try recordAudit("Vault", "AllowAudit", "vault_password_sealed", "AuditPrimaryCaregiver")
+      })
     },
     effect setSeniorVaultMode(mode: VaultMode) {
       try requireVaultGate(vaultMachine, "Changing tablet password mode")
-      try vaultCrypto.setSeniorVaultMode(mode, "VaultPrimaryCaregiver")
-      const circleState = try circle.state()
-      if (circleState.vaultMode !== mode) {
-        const actor = circleState.carePlan === "Independent" ? "SeniorOwner" : "PrimaryCaregiver"
-        try circle.setVaultMode(mode, actor)
-      }
-      try enclave.syncCareCircle({ action: "setVaultMode", targetVaultMode: mode })
-      try recordAudit("Vault", "AllowAudit", `vault_mode_${mode}`, "AuditPrimaryCaregiver")
-      return try publish()
+      return try withPublish(effect {
+        try vaultCrypto.setSeniorVaultMode(mode, "VaultPrimaryCaregiver")
+        const circleState = try circle.state()
+        if (circleState.vaultMode !== mode) {
+          const actor = circleState.carePlan === "Independent" ? "SeniorOwner" : "PrimaryCaregiver"
+          try circle.setVaultMode(mode, actor)
+        }
+        try enclave.syncCareCircle({ action: "setVaultMode", targetVaultMode: mode })
+        try recordAudit("Vault", "AllowAudit", `vault_mode_${mode}`, "AuditPrimaryCaregiver")
+      })
     },
     effect revokeCareCircleMember() {
       const current = try vaultMachine.get()
@@ -1366,21 +1512,22 @@ function makeVaultAndCircleActions(
           reason: "Unlock the vault to remove caregiver access",
         })
       }
-      const oldKek = try Ref.get(kekRef)
-      try grantMemberKeyIfMissing(vaultCrypto, cryptoBackend, oldKek)
-      const freshKek = try Effect.orDie(Effect.try({ try: () => cryptoBackend.randomBytes(32), catch: (e) => e }))
-      try vaultCrypto.revokeMemberAndRotateEpoch(SECONDARY_MEMBER_ID, "VaultPrimaryCaregiver")
-      const nextSplit = try vaultCrypto.splitRecoveryKey(freshKek)
-      const step = try vaultMachine.send({ type: "revokeMemberAccess" }, "PrimaryCaregiver")
-      try Ref.set(kekRef, freshKek)
-      try Ref.set(shamirShareRef, nextSplit.executorShare)
-      zeroize(oldKek)
-      if (try circle.canAct(SECONDARY_MEMBER_ID, "ViewDigest")) {
-        try circle.revoke(SECONDARY_MEMBER_ID, "PrimaryCaregiver")
-      }
-      try enclave.syncCareCircle({ action: "revoke", memberId: SECONDARY_MEMBER_ID })
-      try recordAudit("Vault", "AllowAudit", `member_revoked_kek_epoch_${step.state.vaultEpoch}`, "AuditPrimaryCaregiver")
-      return try publish()
+      return try withPublish(effect {
+        const oldKek = try Ref.get(kekRef)
+        try grantMemberKeyIfMissing(vaultCrypto, cryptoBackend, oldKek)
+        const freshKek = try Effect.orDie(Effect.try({ try: () => cryptoBackend.randomBytes(32), catch: (e) => e }))
+        try vaultCrypto.revokeMemberAndRotateEpoch(SECONDARY_MEMBER_ID, "VaultPrimaryCaregiver")
+        const nextSplit = try vaultCrypto.splitRecoveryKey(freshKek)
+        const step = try vaultMachine.send({ type: "revokeMemberAccess" }, "PrimaryCaregiver")
+        try Ref.set(kekRef, freshKek)
+        try Ref.set(shamirShareRef, nextSplit.executorShare)
+        zeroize(oldKek)
+        if (try circle.canAct(SECONDARY_MEMBER_ID, "ViewDigest")) {
+          try circle.revoke(SECONDARY_MEMBER_ID, "PrimaryCaregiver")
+        }
+        try enclave.syncCareCircle({ action: "revoke", memberId: SECONDARY_MEMBER_ID })
+        try recordAudit("Vault", "AllowAudit", `member_revoked_kek_epoch_${step.state.vaultEpoch}`, "AuditPrimaryCaregiver")
+      })
     },
     effect rotateFlaggedPassword(secretInput: string) {
       const current = try vaultMachine.get()
@@ -1397,34 +1544,36 @@ function makeVaultAndCircleActions(
           secretPayload: secretInput,
         }),
       )
-      const kek = try Ref.get(kekRef)
-      try vaultCrypto.storeSealedItem(
-        current.item.itemId,
-        "https://portal.household.example",
-        secretInput,
-        kek,
-        "VaultPrimaryCaregiver",
-      )
-      try vaultMachine.send({ type: "rotateFlaggedPassword", secretInput }, "PrimaryCaregiver")
-      const cryptoState = try vaultCrypto.state()
-      if (cryptoState.needsRotationCount > 0) {
-        try vaultCrypto.clearRotatedFlag("VaultPrimaryCaregiver")
-      }
-      try recordAudit("Vault", "AllowAudit", "vault_flagged_password_rotated", "AuditPrimaryCaregiver")
-      return try publish()
+      return try withPublish(effect {
+        const kek = try Ref.get(kekRef)
+        try vaultCrypto.storeSealedItem(
+          current.item.itemId,
+          "https://portal.household.example",
+          secretInput,
+          kek,
+          "VaultPrimaryCaregiver",
+        )
+        try vaultMachine.send({ type: "rotateFlaggedPassword", secretInput }, "PrimaryCaregiver")
+        const cryptoState = try vaultCrypto.state()
+        if (cryptoState.needsRotationCount > 0) {
+          try vaultCrypto.clearRotatedFlag("VaultPrimaryCaregiver")
+        }
+        try recordAudit("Vault", "AllowAudit", "vault_flagged_password_rotated", "AuditPrimaryCaregiver")
+      })
     },
     effect initiateShamirRecovery() {
       try requireVaultGate(vaultMachine, "Starting 72-hour account recovery")
-      let share = try Ref.get(shamirShareRef)
-      if (share === undefined) {
-        const kek = try Ref.get(kekRef)
-        const split = try vaultCrypto.splitRecoveryKey(kek)
-        share = split.executorShare
-        try Ref.set(shamirShareRef, share)
-      }
-      try vaultCrypto.initiateRecovery(share, "VaultExecutor")
-      try recordAudit("Vault", "AllowAudit", "shamir_72h_recovery_initiated", "AuditPrimaryCaregiver")
-      return try publish()
+      return try withPublish(effect {
+        let share = try Ref.get(shamirShareRef)
+        if (share === undefined) {
+          const kek = try Ref.get(kekRef)
+          const split = try vaultCrypto.splitRecoveryKey(kek)
+          share = split.executorShare
+          try Ref.set(shamirShareRef, share)
+        }
+        try vaultCrypto.initiateRecovery(share, "VaultExecutor")
+        try recordAudit("Vault", "AllowAudit", "shamir_72h_recovery_initiated", "AuditPrimaryCaregiver")
+      })
     },
     effect advanceShamirClock(deltaHours: number) {
       try requireVaultGate(vaultMachine, "Advancing account recovery window")
@@ -1433,9 +1582,10 @@ function makeVaultAndCircleActions(
     },
     effect vetoShamirRecovery() {
       try requireVaultGate(vaultMachine, "Cancelling account recovery")
-      try vaultCrypto.vetoRecovery("VaultSenior")
-      try recordAudit("Vault", "DenyAudit", "shamir_recovery_vetoed_instantly", "AuditSenior")
-      return try publish()
+      return try withPublish(effect {
+        try vaultCrypto.vetoRecovery("VaultSenior")
+        try recordAudit("Vault", "DenyAudit", "shamir_recovery_vetoed_instantly", "AuditSenior")
+      })
     },
   }
 }
@@ -1447,59 +1597,71 @@ function makeDocumentAndAuditActions(
   audit: AuditLogService.Shape,
   recordAudit: RecordAuditFn,
   publish: PublishFn,
+  withPublish: WithPublishFn,
 ) {
   return {
     effect scanVaultDocument(docId: string, extractedText: string) {
-      const scanned = try bridgeCall("GraceScanner", () =>
-        bridge.scanner.scanDocumentText({ docId: docId.trim(), extractedText }),
-      )
-      try vaultMachine.send({ type: "scanDocument", docId: scanned.docId, ocrResult: scanned.ocrResult }, "PrimaryCaregiver")
-      try docVault.ingest({
-        category: "InsuranceCard",
-        visibility: "CaregiverOnly",
-        highSensitivity: true,
-        rawText: extractedText,
-        by: "DocPrimaryCaregiver",
-      })
-      try docVault.sanitizeAndOcr(extractedText, "DocEnclavePipeline")
-      try recordAudit(
-        "Vault",
-        scanned.scan.secretDetected ? "DenyAudit" : "AllowAudit",
-        scanned.scan.secretDetected ? "doc_secret_leak_quarantined" : "doc_scanned_unverified",
-        "AuditPrimaryCaregiver",
-      )
-      return try publish()
-    },
-    effect verifyVaultDocument() {
-      try vaultMachine.send({ type: "verifyScannedDocument" }, "PrimaryCaregiver")
-      const docState = try docVault.state()
-      if (docState.docStatus === "ExtractedUnverified") {
-        try docVault.verify({ allowAgentContext: false, allowExternalCall: false, by: "DocPrimaryCaregiver" })
-      }
-      return try publish()
-    },
-    effect updateVaultDocScopes(input: UpdateDocScopesInput) {
-      try vaultMachine.send(
-        {
-          type: "updateDocumentScopes",
-          visibility: input.visibility,
-          allowAgent: input.allowAgent,
-          allowExternalCall: input.allowExternalCall,
-          requireHighSensitivity: input.requireHighSensitivity,
-        },
-        "PrimaryCaregiver",
-      )
-      const docState = try docVault.state()
-      if (docState.docStatus === "VerifiedDoc") {
-        try docVault.updateScopes({
-          visibility: input.visibility,
-          allowAgentContext: input.allowAgent,
-          allowExternalCall: input.allowExternalCall,
-          highSensitivity: input.requireHighSensitivity,
-          by: "DocPrimaryCaregiver",
+      try requireVaultGate(vaultMachine, "Scanning a document")
+      const cleanedId = docId.trim()
+      if (cleanedId === "") {
+        throw new CompanionBridgeError({
+          plugin: "GraceScanner",
+          reason: "Enter a document name before scanning",
         })
       }
-      return try publish()
+      const scanned = try bridgeCall("GraceScanner", () =>
+        bridge.scanner.scanDocumentText({ docId: cleanedId, extractedText }),
+      )
+      return try withPublish(effect {
+        try vaultMachine.send({ type: "scanDocument", docId: scanned.docId, ocrResult: scanned.ocrResult }, "PrimaryCaregiver")
+        try docVault.ingest({
+          category: "InsuranceCard",
+          visibility: "CaregiverOnly",
+          highSensitivity: true,
+          rawText: extractedText,
+          by: "DocPrimaryCaregiver",
+        })
+        try docVault.sanitizeAndOcr(extractedText, "DocEnclavePipeline")
+        try recordAudit(
+          "Vault",
+          scanned.scan.secretDetected ? "DenyAudit" : "AllowAudit",
+          scanned.scan.secretDetected ? "doc_secret_leak_quarantined" : "doc_scanned_unverified",
+          "AuditPrimaryCaregiver",
+        )
+      })
+    },
+    effect verifyVaultDocument() {
+      return try withPublish(effect {
+        try vaultMachine.send({ type: "verifyScannedDocument" }, "PrimaryCaregiver")
+        const docState = try docVault.state()
+        if (docState.docStatus === "ExtractedUnverified") {
+          try docVault.verify({ allowAgentContext: false, allowExternalCall: false, by: "DocPrimaryCaregiver" })
+        }
+      })
+    },
+    effect updateVaultDocScopes(input: UpdateDocScopesInput) {
+      return try withPublish(effect {
+        try vaultMachine.send(
+          {
+            type: "updateDocumentScopes",
+            visibility: input.visibility,
+            allowAgent: input.allowAgent,
+            allowExternalCall: input.allowExternalCall,
+            requireHighSensitivity: input.requireHighSensitivity,
+          },
+          "PrimaryCaregiver",
+        )
+        const docState = try docVault.state()
+        if (docState.docStatus === "VerifiedDoc") {
+          try docVault.updateScopes({
+            visibility: input.visibility,
+            allowAgentContext: input.allowAgent,
+            allowExternalCall: input.allowExternalCall,
+            highSensitivity: input.requireHighSensitivity,
+            by: "DocPrimaryCaregiver",
+          })
+        }
+      })
     },
     effect inspectHouseholdAuditLog() {
       try vaultMachine.send({ type: "inspectAuditLog" }, "PrimaryCaregiver")

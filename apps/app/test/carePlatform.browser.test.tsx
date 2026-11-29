@@ -4,9 +4,12 @@ import { act } from "react";
 import { expect, it } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
+import { Agent } from "../src/agent.vibe";
 import { application } from "../src/app.vibe";
 import { CarePlatform } from "../src/carePlatform.vibe";
 import type { WakePort } from "../src/graceSpeechPlatform.ts";
+import type { CareAction } from "../src/reply.schema.ts";
+import { careStep, ReplyControls } from "../src/replyControls.vibe";
 import type { PrivateViewKind, PrivateViewPlugin, RemoteKillSwitchEvent, RemoteKillTrigger } from "../src/surfacePlugin.ts";
 import { actOnScreen, mount } from "./screen.tsx";
 import "../src/main.css";
@@ -293,4 +296,136 @@ it('Remote approval overlay, hardware-back, WakePort stop, and quote gate (spec/
   await act(() => userEvent.click(page.getByRole("button", { name: "Request Home Help Quote" })));
   await expect.element(page.getByText(/Waiting for caregiver approval/i)).toBeVisible();
   expect(page.getByRole("button", { name: /Approve Quote/ }).query()).toBeNull();
+});
+
+it('Agent refuses consent care actions while ReplyControls tap executes (spec/shared/remoteSession.md, "Story: Request consent-gated remote screen sharing by care plan mode")', async () => {
+  const runtime = ManagedRuntime.make(application(undefined));
+  await mount(runtime);
+
+  await act(() => runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.requestRemoteHelp("ActiveTakeover"))));
+  const ws = await runtime.runPromise(Effect.flatMap(Workspaces, (machine) => machine.get()));
+  const request = { generation: ws.assistant.conversation.generation, workVersion: ws.assistant.workVersion, origin: "Typed" as const };
+
+  const refusedOutcomes = await runtime.runPromise(
+    Effect.flatMap(Agent, (agent) =>
+      agent.apply(
+        [
+          { kind: "approveRemoteHelp", mode: "ActiveTakeover" },
+          { kind: "manageDropIn", member: "family1", allow: true },
+          { kind: "dialLocal911" },
+          { kind: "startSosCountdown" },
+          { kind: "ringFamily", member: "primary", media: "VideoCall" },
+          { kind: "toggleEnrichment", module: "GamesModule", enable: false },
+        ],
+        request,
+      ),
+    ),
+  );
+  expect(refusedOutcomes.map((item) => item.outcome)).toEqual([
+    "OwnerRefused",
+    "OwnerRefused",
+    "OwnerRefused",
+    "OwnerRefused",
+    "OwnerRefused",
+    "OwnerRefused",
+  ]);
+  const snapAfterRefusal = await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()));
+  expect(snapAfterRefusal.remote.phase).toBe("AwaitingSeniorApproval");
+  expect(snapAfterRefusal.call.dropInConsentedIds).not.toContain("family1");
+  expect(snapAfterRefusal.emergency.direct911Dialed).toBe(false);
+  expect(snapAfterRefusal.sosCountdownSec).toBeNull();
+  expect(snapAfterRefusal.call.phase).toBe("CallIdle");
+  expect(snapAfterRefusal.wellness.gamesEnabled).toBe(true);
+
+  await act(() => runtime.runPromise(Effect.gen(function* () {
+    const machine = yield* Workspaces;
+    const current = yield* machine.get();
+    yield* machine.send({
+      type: "setAvailability",
+      availability: {
+        connection: "Online",
+        reasoning: true,
+        microphone: current.device.microphoneAllowed,
+        observation: current.device.observationAllowed,
+      },
+    }, "Host");
+    yield* machine.send({ type: "openGrace" }, "Person");
+    yield* machine.send({ type: "interact", input: { tag: "TypeIntoChat" } }, "Person");
+    yield* machine.send({ type: "interact", input: { tag: "EditDraft", text: "Allow drop-in for family 1 and approve screen help" } }, "Person");
+    const drafted = yield* machine.get();
+    yield* machine.send({ type: "interact", input: { tag: "SendDraft", revision: drafted.assistant.conversation.draftRevision } }, "Person");
+    const thinking = yield* machine.get();
+    yield* machine.send({
+      type: "interact",
+      input: { tag: "Respond", token: thinking.assistant.conversation.generation, text: "Tap a button below.", isQuestion: false, answers: [], audible: false },
+    }, "Host");
+  })));
+
+  const offerAndGet = (actions: readonly CareAction[]) =>
+    act(() => runtime.runPromise(
+      Effect.gen(function* () {
+        const controls = yield* ReplyControls;
+        const machine = yield* Workspaces;
+        const scene = yield* controls.capture();
+        const response = yield* machine.get();
+        yield* controls.offer(scene, response, actions);
+        return yield* controls.get();
+      }),
+    ));
+
+  const offeredApprove = await offerAndGet([
+    { kind: "approveRemoteHelp", mode: "ActiveTakeover" },
+    { kind: "manageDropIn", member: "family1", allow: true },
+  ]);
+  expect(offeredApprove?.labels).toEqual(["Approve screen sharing", "Allow Drop-In from Family Member 1"]);
+
+  const choseApprove = await act(() => runtime.runPromise(
+    Effect.flatMap(ReplyControls, (controls) => controls.choose(offeredApprove!.id, 0)),
+  ));
+  expect(choseApprove).toBe(true);
+  const afterApprove = await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()));
+  expect(afterApprove.remote.phase).toBe("RemoteActive");
+  expect(afterApprove.remote.grantedMode).toBe("ActiveTakeover");
+
+  const offeredDropIn = await offerAndGet([{ kind: "manageDropIn", member: "family1", allow: true }]);
+  const choseDropIn = await act(() => runtime.runPromise(
+    Effect.flatMap(ReplyControls, (controls) => controls.choose(offeredDropIn!.id, 0)),
+  ));
+  expect(choseDropIn).toBe(true);
+  const afterGrant = await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()));
+  expect(afterGrant.call.dropInConsentedIds).toContain("family1");
+
+  const afterIdempotentRetry = await act(() => runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.setDropInConsent("family1", true))));
+  expect(afterIdempotentRetry.call.dropInConsentedIds).toContain("family1");
+  const afterExplicitRevoke = await act(() => runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.setDropInConsent("family1", false))));
+  expect(afterExplicitRevoke.call.dropInConsentedIds).not.toContain("family1");
+
+  const snoozedSnap = await act(() => runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snoozeMorningCheckIn())));
+  expect(careStep({ kind: "morningCheckIn", mood: "Feeling Well" }, snoozedSnap).available).toBe(false);
+  expect(careStep(
+    { kind: "morningCheckIn", mood: "Feeling Well" },
+    {
+      ...snoozedSnap,
+      wellness: { ...snoozedSnap.wellness, checkInStatus: "CheckInPrompted", checkInsToday: snoozedSnap.wellness.dailyCheckInCap },
+    },
+  ).available).toBe(true);
+  expect(careStep({ kind: "toggleEnrichment", module: "AudiobooksAndPodcastsModule", enable: false }, snoozedSnap).available).toBe(false);
+  expect(careStep(
+    { kind: "toggleEnrichment", module: "AudiobooksAndPodcastsModule", enable: true },
+    { ...snoozedSnap, wellness: { ...snoozedSnap.wellness, carePlan: "ManagedMemorySupport", audiobooksEnabled: false } },
+  ).available).toBe(false);
+  expect(careStep(
+    { kind: "toggleEnrichment", module: "AudiobooksAndPodcastsModule", enable: false },
+    { ...snoozedSnap, wellness: { ...snoozedSnap.wellness, carePlan: "IndependentTier" } },
+  ).available).toBe(true);
+  const wsAfterTurn = await runtime.runPromise(Effect.flatMap(Workspaces, (machine) => machine.get()));
+  const snoozedOutcome = await runtime.runPromise(
+    Effect.flatMap(Agent, (agent) =>
+      agent.apply(
+        [{ kind: "morningCheckIn", mood: "Feeling Well" }],
+        { generation: wsAfterTurn.assistant.conversation.generation, workVersion: wsAfterTurn.assistant.workVersion, origin: "Typed" },
+      ),
+    ),
+  );
+  expect(snoozedOutcome.map((item) => item.outcome)).toEqual(["OwnerRefused"]);
 });

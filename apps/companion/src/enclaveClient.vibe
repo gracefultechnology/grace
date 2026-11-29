@@ -63,7 +63,7 @@ export service EnclaveClient {
   syncCareCircle(input: EnclaveCircleAction): void!EnclaveRequestError
   syncEmergencySos(action: EnclaveEmergencyAction): void!EnclaveRequestError
   syncEmergencyBreakGlass(): void!EnclaveRequestError
-  dispatchZoneTwoPush(publicCategory: string): void!EnclaveRequestError
+  dispatchZoneTwoPush(eventId: string, publicCategory: string): void!EnclaveRequestError
 }
 
 export function configuredEnclaveOrigin(): string {
@@ -128,15 +128,23 @@ function makeRemoteEnclaveLayer(origin: string): Layer.Layer<EnclaveClient, neve
 
       effect function execute(endpoint: string, request: HttpClientRequest.HttpClientRequest) {
         const prepared = HttpClientRequest.setHeader(request, "accept", "application/json")
-        const response = Effect.provideService(
-          http.execute(prepared),
-          HttpClient.TracerPropagationEnabled,
-          false,
+        const response = timeout(
+          Effect.provideService(
+            http.execute(prepared),
+            HttpClient.TracerPropagationEnabled,
+            false,
+          ),
+          "10 seconds",
         ) catch effect (cause) => {
+          const timedOut = typeof cause === "object" && cause !== null && "_tag" in cause && cause._tag === "TimeoutError"
           throw new EnclaveRequestError({
             endpoint,
             status: 0,
-            reason: cause instanceof Error ? cause.message : "Could not reach the household enclave",
+            reason: timedOut
+              ? "Household enclave request timed out"
+              : cause instanceof Error && cause.message.trim() !== ""
+                ? cause.message
+                : "Could not reach the household enclave",
           })
         }
         if (response.status < 200 || response.status >= 300) {
@@ -190,10 +198,10 @@ function makeRemoteEnclaveLayer(origin: string): Layer.Layer<EnclaveClient, neve
         effect syncEmergencyBreakGlass() {
           try postJson("/api/product/enclave/emergency/break-glass", { action: "invoke" })
         },
-        effect dispatchZoneTwoPush(publicCategory: string) {
+        effect dispatchZoneTwoPush(eventId: string, publicCategory: string) {
           try postJson("/api/product/enclave/zone2/dispatch", {
             vendor: "ApnsFcmVendor",
-            payload: { category: publicCategory },
+            payload: { eventId, category: publicCategory },
           })
         },
       }

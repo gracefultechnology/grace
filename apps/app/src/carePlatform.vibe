@@ -125,7 +125,7 @@ export service CarePlatform {
   joinFamilyGroup(memberId: string): CarePlatformSnapshot!!
   setFamilyCaptionMode(mode: CaptionMode): CarePlatformSnapshot!!
   endFamilyCall(): CarePlatformSnapshot!!
-  toggleDropInConsent(memberId: string): CarePlatformSnapshot!!
+  setDropInConsent(memberId: string, allow: boolean): CarePlatformSnapshot!!
   startConsentedDropIn(callerId: string, media: CallMedia): CarePlatformSnapshot!!
   verifyDefaultMedicationSchedule(): CarePlatformSnapshot!!
   takeMedicationNow(): CarePlatformSnapshot!!
@@ -326,8 +326,20 @@ effect function executeKillSwitch(
     const measured = Math.max(1, Math.round((try Clock.currentTimeMillis) - startedAt))
     const reported = nativeTeardownMs !== undefined && nativeTeardownMs > 0 ? Math.round(nativeTeardownMs) : undefined
     const teardownMs = reported ?? measured
-    deps.remote.localKillSwitch(trigger, teardownMs, "RemoteSenior") catch effect (error) =>
-      try logError("Remote kill switch rejected (teardown " + String(teardownMs) + "ms)", error)
+    const slaBreached = teardownMs >= maxKillTeardownMs
+    let killRecorded = false
+    if (!slaBreached) {
+      killRecorded = Effect.as(deps.remote.localKillSwitch(trigger, teardownMs, "RemoteSenior"), true) catch effect (error) => {
+        try logError("Remote kill switch rejected (teardown " + String(teardownMs) + "ms)", error)
+        return false
+      }
+    } else {
+      try logError("Remote kill switch SLA breach (teardown " + String(teardownMs) + "ms >= " + String(maxKillTeardownMs) + "ms)", { trigger, teardownMs })
+    }
+    if (!killRecorded) {
+      deps.remote.disconnect(before.requester) catch effect (error) =>
+        try logError("Remote kill fallback disconnect failed", error)
+    }
     if (nativePromise !== undefined) {
       const running = nativePromise
       try fork.in(scope) effect {
@@ -336,13 +348,22 @@ effect function executeKillSwitch(
           return undefined
         }
         if (outcome !== undefined && outcome.teardownMs >= maxKillTeardownMs) {
-          try logWarning("Remote kill native teardown exceeded 150ms", outcome.teardownMs)
+          try logError("Remote kill native teardown exceeded 150ms SLA", outcome.teardownMs)
+          deps.audit.append({
+            householdId: TABLET_HOUSEHOLD_ID,
+            category: "RemoteControl",
+            resultKind: "AllowAudit",
+            actionCode: "tablet_remote_kill_sla_breach_" + trigger,
+            by: "AuditSenior",
+          }) catch effect (error) => try logWarning("Remote kill SLA audit entry was not recorded", error)
         }
       }
     } else if (terminator === undefined && nativeTeardownMs === undefined && before.videoRedacted) {
       try fork.in(scope) applyRemoteRedaction(privacy, false)
     }
-    const actionCode = "tablet_remote_kill_" + trigger
+    const actionCode = slaBreached || !killRecorded
+      ? "tablet_remote_kill_sla_breach_" + trigger
+      : "tablet_remote_kill_" + trigger
     deps.audit.append({
       householdId: TABLET_HOUSEHOLD_ID,
       category: "RemoteControl",
@@ -552,10 +573,11 @@ function makeCallAndMedHandlers(
     endFamilyCall: () => run(effect () => {
       try deps.calling.rejectOrEnd("CallSenior")
     }),
-    toggleDropInConsent: (memberId: string) => run(effect () => {
+    setDropInConsent: (memberId: string, allow: boolean) => run(effect () => {
       const current = try deps.calling.state()
-      if (current.dropInConsentedIds.includes(memberId)) try deps.calling.revokeDropInConsent(memberId, "CallSenior")
-      else try deps.calling.grantDropInConsent(memberId, "CallSenior")
+      const consented = current.dropInConsentedIds.includes(memberId)
+      if (allow && !consented) try deps.calling.grantDropInConsent(memberId, "CallSenior")
+      else if (!allow && consented) try deps.calling.revokeDropInConsent(memberId, "CallSenior")
     }),
     startConsentedDropIn: (callerId: string, media: CallMedia) => run(effect () => {
       try deps.calling.startDropIn({ callerId, media, privateContext: "", by: "CallTrustedMember" })
@@ -681,8 +703,8 @@ function makeConciergeAndMusicHandlers(
       try deps.wellness.closeModule("SeniorParticipant")
     }),
     toggleEnrichmentModule: (modKind: EnrichmentModule, enable: boolean) => run(effect () => {
-      try deps.wellness.toggleModule(modKind, enable, "PrimaryAdmin")
-    }),
+      try deps.wellness.toggleModule(modKind, enable, "SeniorParticipant")
+    }, "Only your caregiver can change this setting in your current care plan"),
     openHomeServiceRequest: () => run(effect () => {
       try openHomeRequest(deps)
     }),
@@ -721,7 +743,7 @@ function makeConciergeAndMusicHandlers(
   }
 }
 
-function carePlatformServicesLayer() {
+function carePlatformServicesLayer(initialWellness?: WellnessEnrichment) {
   const sharedBase = Layer.mergeAll(
     auditLogLive(),
     remoteSessionLive(),
@@ -732,7 +754,7 @@ function carePlatformServicesLayer() {
     phiEnclaveLive(),
     zoneTwoScrubberLive(),
     nonSamdGuardrailLive(),
-    wellnessRhythmLive(),
+    wellnessRhythmLive(initialWellness),
   )
   const voicePoolLayer = outboundVoicePoolLive()
   const careConcierge = Layer.mergeAll(
@@ -899,5 +921,5 @@ const carePlatformFromServices = (privacy: PrivateViewPlugin | undefined) => Lay
   },
 )
 
-export const carePlatform = (privacy: PrivateViewPlugin | undefined = undefined) =>
-  Layer.provide(carePlatformFromServices(privacy), carePlatformServicesLayer())
+export const carePlatform = (privacy: PrivateViewPlugin | undefined = undefined, initialWellness?: WellnessEnrichment) =>
+  Layer.provide(carePlatformFromServices(privacy), carePlatformServicesLayer(initialWellness))

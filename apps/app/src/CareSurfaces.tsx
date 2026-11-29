@@ -115,7 +115,7 @@ function CallFamilyView({ run }: { run: RunCareAction }) {
               <div key={member.id} className="flex flex-col gap-2">
                 <span className="text-control text-muted-foreground">{member.name}</span>
                 <Button variant={consented ? "capsule" : "outline"} size="compact" aria-label={`${consented ? "Turn off" : "Allow"} Drop-In for ${member.name}`}
-                  onClick={() => void run((care) => care.toggleDropInConsent(member.id))}>
+                  onClick={() => void run((care) => care.setDropInConsent(member.id, !consented))}>
                   {consented ? "Turn Off Drop-In" : "Allow Drop-In"}
                 </Button>
               </div>

@@ -51,6 +51,14 @@ function normalizeEnclaveOrigin(raw: string | undefined): string {
 }
 
 const configuredEnclaveOrigin = normalizeEnclaveOrigin(import.meta.env.VITE_ENCLAVE_API_ORIGIN)
+const enclaveHttpLayer = Layer.provide(
+  FetchHttpClient.layer,
+  Layer.succeed(FetchHttpClient.RequestInit, {
+    credentials: "include",
+    cache: "no-store",
+    redirect: "error",
+  }),
+)
 
 export function createEnclaveClient(
   originOverride?: string,
@@ -85,7 +93,7 @@ export function createEnclaveClient(
       const raw: unknown = try tryPromise(() => response.json())
       return try decoder(raw)
     }
-    provide FetchHttpClient.layer, HttpClient.TracerPropagationEnabled = false {
+    provide enclaveHttpLayer, HttpClient.TracerPropagationEnabled = false {
       const http = try HttpClient.HttpClient
       const base = HttpClientRequest.setHeader(HttpClientRequest.make(method)(origin + path), "Accept", "application/json")
       const request = body === undefined ? base : HttpClientRequest.bodyJsonUnsafe(base, body)

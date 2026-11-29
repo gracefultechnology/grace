@@ -35,7 +35,7 @@ const careActions = [
   action("answerCall", {}),
   action("setCaptions", { mode: of<CaptionMode>()(["CaptionsOff", "AsrAuto", "CaregiverRtt"]) }),
   action("endCall", {}),
-  action("manageDropIn", { member: Member }),
+  action("manageDropIn", { member: Member, allow: Schema.Boolean }),
   action("startSosCountdown", {}),
   action("cancelSosCountdown", {}),
   action("dialLocal911", {}),

@@ -128,6 +128,8 @@ it('Exercises all 5 companion tabs end to end (spec/companion/index.md, "Story: 
   const cancelEmergencyBtn = page.getByRole("button", { name: "Cancel Emergency" });
   await expect.element(cancelEmergencyBtn).toBeVisible();
   const pillRect = cancelEmergencyBtn.element().getBoundingClientRect();
+  const navRect = document.querySelector("nav[aria-label='Companion navigation']")!.getBoundingClientRect();
+  expect(pillRect.bottom).toBeLessThanOrEqual(navRect.top);
   const topHits = document.elementsFromPoint(pillRect.left + pillRect.width / 2, pillRect.top + pillRect.height / 2);
   expect(topHits[0]?.closest("[data-safe-zone='emergency-cancel']")).not.toBeNull();
   await cancelEmergencyBtn.click();

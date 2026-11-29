@@ -16,7 +16,8 @@ import {
   tabRoute,
   type CompanionTab,
 } from "../src/companion.vibe"
-import { EnclaveClient, enclaveClientFromHttp, enclaveClientLive } from "../src/enclaveClient.vibe"
+import { EnclaveClient, EnclaveRequestError, enclaveClientFromHttp, enclaveClientLive } from "../src/enclaveClient.vibe"
+import { biometricFresh } from "../gen/companion__remoteHelp.effect.vibe"
 import { createCompanionNativeBridge } from "../src/nativePlugins.ts"
 
 it.effect(
@@ -496,10 +497,17 @@ it.effect(
       )
 
       const requests: string[] = []
+      const zoneTwoBodies: unknown[] = []
       const fakeHttp = Layer.succeed(
         HttpClient.HttpClient,
         HttpClient.make((req) => {
           requests.push(`${req.method} ${req.url}`)
+          if (req.url.endsWith("/zone2/dispatch") && req.body._tag === "Uint8Array") {
+            const parsed = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown))(
+              new TextDecoder().decode(req.body.body),
+            )
+            if (Option.isSome(parsed)) zoneTwoBodies.push(parsed.value)
+          }
           const payload = req.url.endsWith("/health")
             ? { status: "ok" }
             : req.url.endsWith("/audit/chain")
@@ -520,11 +528,31 @@ it.effect(
         try shell.changeCarePlan("Independent")
         try shell.triggerEmergencySos()
         try shell.resolveEmergencySos()
+        try shell.sendZeroPhiPush("EmergencyCritical", "SosIncident", "ev-sos-42", "Sensitive enclave detail")
         try Effect.try(() => {
           assert.strictEqual(health.enabled, true)
           assert.strictEqual(health.status, "ok")
           assert.strictEqual(chain.length, 0)
         })
+      }
+
+      const hangingHttp = Layer.succeed(
+        HttpClient.HttpClient,
+        HttpClient.make(() => Effect.never),
+      )
+      const timeoutEnclave = Layer.provide(enclaveClientFromHttp("https://enclave.grace.example"), hangingHttp)
+      let timeoutError: EnclaveRequestError | undefined = undefined
+      provide timeoutEnclave {
+        const client = try EnclaveClient
+        const pending = try fork client.checkHealth()
+        try TestClock.adjust("11 seconds")
+        const timedExit = try Fiber.await(pending)
+        if (Exit.isFailure(timedExit)) {
+          const squashed = Cause.squash(timedExit.cause)
+          if (squashed instanceof EnclaveRequestError) {
+            timeoutError = squashed
+          }
+        }
       }
 
       provide enclaveClientLive("") {
@@ -552,6 +580,158 @@ it.effect(
         assert.strictEqual(requests.includes("POST https://enclave.grace.example/api/product/enclave/circle"), true)
         assert.strictEqual(requests.includes("POST https://enclave.grace.example/api/product/enclave/emergency/sos"), true)
         assert.strictEqual(requests.includes("POST https://enclave.grace.example/api/product/enclave/audit"), true)
+        assert.strictEqual(requests.includes("POST https://enclave.grace.example/api/product/enclave/zone2/dispatch"), true)
+        assert.deepStrictEqual(zoneTwoBodies, [
+          {
+            vendor: "ApnsFcmVendor",
+            payload: { eventId: "ev-sos-42", category: "sos_alert" },
+          },
+        ])
+        assert.strictEqual(timeoutError?.status, 0)
+        assert.strictEqual(timeoutError?.endpoint, "/api/product/enclave/health")
+        assert.strictEqual(timeoutError?.reason.includes("timed out"), true)
       })
+    },
+)
+
+it.effect(
+  'Native bridge and enclave failures never wedge calls, remote help, quotes, or snapshots and biometric expiry re-arms cleanly (spec/companion/remoteHelp.md, "Story: Launch biometric-gated remote screen sharing with live task-state sideband"; spec/companion/servicesHub.md, "Story: Enforce caregiver co-sign above spend thresholds and protect home-service addresses"; spec/companion/vaultManager.md, "Story: Gate all vault operations on biometrics and device attestation while isolating raw secrets")',
+  () =>
+    effect {
+      const base = createCompanionNativeBridge(false)
+      let failVoipStart = true
+      let failRtcOpen = true
+      let failQuietHours = true
+      let failEnclave = false
+
+      const bridge = {
+        ...base,
+        voip: {
+          ...base.voip,
+          startTrustedCall: (opts: { readonly callId: string; readonly media: "VoiceOnly" | "VideoCall" }) =>
+            failVoipStart
+              ? Promise.reject(new Error("GraceVoip unavailable"))
+              : base.voip.startTrustedCall(opts),
+          startDropIn: (opts: { readonly callId: string; readonly countdownSec: number }) =>
+            failVoipStart
+              ? Promise.reject(new Error("GraceVoip drop-in unavailable"))
+              : base.voip.startDropIn(opts),
+        },
+        rtc: {
+          ...base.rtc,
+          openViewerSession: (opts: { readonly mode: "ViewOnly" | "CoPilotPointer" | "ActiveTakeover"; readonly preAuthorized: boolean }) =>
+            failRtcOpen
+              ? Promise.reject(new Error("GraceRtc unavailable"))
+              : base.rtc.openViewerSession(opts),
+        },
+        alerts: {
+          ...base.alerts,
+          setQuietHours: (opts: { readonly active: boolean }) =>
+            failQuietHours
+              ? Promise.reject(new Error("GraceAlerts unavailable"))
+              : base.alerts.setQuietHours(opts),
+        },
+      }
+
+      const flakyHttp = Layer.succeed(
+        HttpClient.HttpClient,
+        HttpClient.make((req) =>
+          failEnclave
+            ? Effect.succeed(
+                HttpClientResponse.fromWeb(req, HttpServerResponse.toWeb(HttpServerResponse.jsonUnsafe({ error: "offline" }, { status: 503 }))),
+              )
+            : Effect.succeed(
+                HttpClientResponse.fromWeb(req, HttpServerResponse.toWeb(HttpServerResponse.jsonUnsafe({ ok: true }, { status: 200 }))),
+              ),
+        ),
+      )
+      const flakyEnclave = Layer.provide(enclaveClientFromHttp("https://enclave.grace.example"), flakyHttp)
+
+      provide companionApplication({ bridge, enclaveLayer: flakyEnclave }) {
+        const shell = try CompanionShell
+        const help = try RemoteHelpMachine
+        const services = try ServicesHubMachine
+        const notify = try NotificationsMachine
+
+        const failedCall = try exit(shell.startTrustedCall("VideoCall"))
+        const helpAfterFailedCall = try help.get()
+        const failedDropIn = try exit(shell.startTrustedDropIn())
+        const snapAfterFailedDropIn = try shell.snapshot()
+
+        failVoipStart = false
+        try shell.startTrustedCall("VideoCall")
+        try shell.endTrustedCall()
+        const helpAfterRecoveredCall = try help.get()
+
+        try shell.completeHelpBiometric("PrimaryCaregiver")
+        const failedRemote = try exit(shell.requestRemoteScreen("ActiveTakeover", false, "PrimaryCaregiver"))
+        const helpAfterFailedRemote = try help.get()
+        const snapAfterFailedRemote = try shell.snapshot()
+
+        failRtcOpen = false
+        try shell.requestRemoteScreen("ActiveTakeover", false, "PrimaryCaregiver")
+        const helpAfterRecoveredRemote = try help.get()
+        try shell.stopRemoteScreen("SeniorTablet")
+
+        const failedQuiet = try exit(shell.setQuietHours(true))
+        const notifyAfterFailedQuiet = try notify.get()
+        failQuietHours = false
+        try shell.setQuietHours(true)
+        const notifyAfterRecoveredQuiet = try notify.get()
+
+        try shell.startConciergeRequest("HomeHandyman")
+        try shell.inspectActiveQuote()
+        const auditBeforeFail = (try shell.snapshot()).auditChain.length
+        failEnclave = true
+        const failedQuoteSync = try exit(shell.approveAndDispatchActiveQuote(15))
+        const servicesAfterFailedSync = try services.get()
+        const snapAfterFailedQuoteSync = try shell.snapshot()
+
+        const failedPlanSync = try exit(shell.changeCarePlan("Independent"))
+        const snapAfterFailedPlanSync = try shell.snapshot()
+
+        try shell.verifyVaultAttestation()
+        try shell.unlockVault()
+        const failedRevokeSync = try exit(shell.revokeCareCircleMember())
+        const snapAfterFailedRevokeSync = try shell.snapshot()
+
+        try shell.completeHelpBiometric("PrimaryCaregiver")
+        try TestClock.adjust("120 seconds")
+        const freshAt120 = biometricFresh(try help.get())
+        try TestClock.adjust("1 second")
+        const freshAt121 = biometricFresh(try help.get())
+
+        try Effect.try(() => {
+          assert.strictEqual(Exit.isFailure(failedCall), true)
+          assert.strictEqual(helpAfterFailedCall.callState, "CallIdle")
+          assert.strictEqual(Exit.isFailure(failedDropIn), true)
+          assert.strictEqual(snapAfterFailedDropIn.calling.phase, "CallIdle")
+          assert.strictEqual(helpAfterRecoveredCall.callState, "CallIdle")
+
+          assert.strictEqual(Exit.isFailure(failedRemote), true)
+          assert.strictEqual(helpAfterFailedRemote.remotePhase, "IdleHelp")
+          assert.strictEqual(snapAfterFailedRemote.remoteSession.phase, "RemoteIdle")
+          assert.strictEqual(helpAfterRecoveredRemote.remotePhase, "RequestedScreen")
+
+          assert.strictEqual(Exit.isFailure(failedQuiet), true)
+          assert.strictEqual(notifyAfterFailedQuiet.quietHoursActive, false)
+          assert.strictEqual(notifyAfterRecoveredQuiet.quietHoursActive, true)
+
+          assert.strictEqual(Exit.isFailure(failedQuoteSync), true)
+          assert.strictEqual(servicesAfterFailedSync.phase, "Dispatched")
+          assert.strictEqual(servicesAfterFailedSync.etaMinutes, 15)
+          assert.strictEqual(servicesAfterFailedSync.addressReleasedToVendor, true)
+          assert.strictEqual(snapAfterFailedQuoteSync.auditChain.length > auditBeforeFail, true)
+
+          assert.strictEqual(Exit.isFailure(failedPlanSync), true)
+          assert.strictEqual(snapAfterFailedPlanSync.careCircle.carePlan, "Independent")
+
+          assert.strictEqual(Exit.isFailure(failedRevokeSync), true)
+          assert.strictEqual(snapAfterFailedRevokeSync.vaultCrypto.epoch, 2)
+
+          assert.strictEqual(freshAt120, true)
+          assert.strictEqual(freshAt121, false)
+        })
+      }
     },
 )

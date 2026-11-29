@@ -142,7 +142,7 @@ function CompanionSafeZoneOverlay() {
   return (
     <div
       data-companion-safe-zone-overlay
-      className="pointer-events-none fixed right-0 bottom-24 left-0 z-40 mx-auto flex w-full max-w-2xl flex-col items-end gap-2 px-4"
+      className="pointer-events-none fixed right-0 bottom-28 left-0 z-40 mx-auto flex w-full max-w-2xl flex-col items-end gap-2 px-4"
     >
       {error ? (
         <Alert variant="caution" className="pointer-events-auto w-full">
