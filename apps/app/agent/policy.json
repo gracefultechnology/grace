@@ -132,6 +132,62 @@
           "fill"
         ],
         "becomes": "spec/app/workspace.md begin, and the task's fill only after her yes to the chosen terms"
+      },
+      "GRACE_CALL": {
+        "returns": [
+          "ringFamily",
+          "answerCall",
+          "setCaptions",
+          "endCall",
+          "manageDropIn"
+        ],
+        "becomes": "spec/shared/calling.md trusted-circle LiveKit video and voice calls, live ASR or caregiver RTT captions, and consented 10-second Drop-In with zero dedicated agent phone number and zero-PHI VoIP pushes"
+      },
+      "GRACE_EMERGENCY": {
+        "returns": [
+          "startSosCountdown",
+          "cancelSosCountdown",
+          "dialLocal911",
+          "viewBreakGlassStatus"
+        ],
+        "becomes": "spec/shared/emergencyResponse.md unstoppable SOS, direct local 911 fallback, BAA-gated dispatch, and 15-minute read-only Medical Break-Glass strictly hard-denied on Password Vault and billing"
+      },
+      "GRACE_MEDICATIONS": {
+        "returns": [
+          "remindDose",
+          "recordDoseTaken",
+          "snoozeDose",
+          "lookupVerbatimLabel",
+          "requestRefill",
+          "morningCheckIn"
+        ],
+        "becomes": "spec/concierge/medicationsAndRefills.md and spec/platform/nonSamdGuardrails.md verified medication reminders, identity-stripped RxNorm and openFDA label lookups, T-7 pharmacy refills, and Non-SaMD morning check-ins; never adjusts dosage or diagnoses"
+      },
+      "GRACE_CONCIERGE": {
+        "returns": [
+          "planAppointmentRide",
+          "readyToGoHome",
+          "addGroceryItem",
+          "requestHomeServiceQuote",
+          "reportHomeHazard"
+        ],
+        "becomes": "spec/concierge/ridePlanning.md, spec/concierge/groceryAndErrands.md, spec/concierge/homeServices.md, and spec/platform/zoneTwoBoundary.md fail-closed Zone-2 scrubbed rides, shared groceries, vetted home quotes withholding street address until caregiver approval, and urgent hazard SOS overrides"
+      },
+      "GRACE_ENRICHMENT": {
+        "returns": [
+          "openMusic",
+          "playStation",
+          "stopMusic",
+          "toggleEnrichment"
+        ],
+        "becomes": "spec/platform/wellnessAndEnrichment.md ad-free music, radio, audiobooks, and gentle stretch honoring household toggles and ManagedMemorySupport Layout Stability Lock"
+      },
+      "GRACE_REMOTE_HELP": {
+        "returns": [
+          "approveRemoteHelp",
+          "stopRemoteSharing"
+        ],
+        "becomes": "spec/shared/remoteSession.md consent-gated remote screen sharing, hardware FLAG_SECURE redaction, stale-tap rejection, and unstoppable sub-150ms local senior kill switches"
       }
     },
     "upstream": {

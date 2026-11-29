@@ -3,7 +3,11 @@ package technology.graceful.grace;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.os.Build;
+import android.os.SystemClock;
+import android.view.View;
 import android.view.WindowManager;
+import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
@@ -11,13 +15,46 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 
 @CapacitorPlugin(name = "GracePrivateView")
 public final class PrivateViewPlugin extends Plugin {
+ private static final String ACTION_TERMINATE_REMOTE_SESSION = "technology.graceful.grace.ACTION_TERMINATE_REMOTE_SESSION";
  private boolean vault;
  private boolean browser;
  private boolean account;
+ private boolean remoteRedacted;
+
+ private void applyWindowProtection(Activity current) {
+  boolean protectedView = vault || browser || account || remoteRedacted;
+  if (protectedView) current.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+  else current.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+   current.getWindow().getDecorView().setAccessibilityDataSensitive(
+    protectedView ? View.ACCESSIBILITY_DATA_SENSITIVE_YES : View.ACCESSIBILITY_DATA_SENSITIVE_AUTO);
+  }
+ }
+
+ private long performLocalRemoteTeardown(Activity current, String trigger) {
+  long startedAt = SystemClock.elapsedRealtime();
+  remoteRedacted = false;
+  applyWindowProtection(current);
+  Intent teardown = new Intent(ACTION_TERMINATE_REMOTE_SESSION)
+   .setPackage(current.getPackageName())
+   .putExtra("trigger", trigger);
+  current.sendBroadcast(teardown);
+  return Math.max(1L, SystemClock.elapsedRealtime() - startedAt);
+ }
+
+ void emitHardwareKillSwitch() {
+  Activity current = getActivity();
+  if (current == null || current.isFinishing() || current.isDestroyed()) return;
+  long teardownMs = performLocalRemoteTeardown(current, "HardwareVolumeChord1s");
+  notifyListeners("remoteKillSwitch", new JSObject()
+   .put("trigger", "HardwareVolumeChord1s")
+   .put("teardownMs", teardownMs));
+ }
+
  @PluginMethod public void protect(PluginCall call) {
   String view = call.getString("view");
   Boolean active = call.getBoolean("active");
-  if (active == null || !("vault".equals(view) || "browser".equals(view) || "account".equals(view))) {
+  if (active == null || !("vault".equals(view) || "browser".equals(view) || "account".equals(view) || "remoteRedacted".equals(view))) {
    call.reject("Invalid private view");
    return;
   }
@@ -35,11 +72,33 @@ public final class PrivateViewPlugin extends Plugin {
    switch (view) {
     case "vault" -> vault = active;
     case "browser" -> browser = active;
-    default -> account = active;
+    case "account" -> account = active;
+    default -> remoteRedacted = active;
    }
-   if (vault || browser || account) current.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-   else current.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+   applyWindowProtection(current);
    call.resolve();
+  });
+ }
+
+ @PluginMethod public void terminateRemoteSession(PluginCall call) {
+  String trigger = call.getString("trigger");
+  if (!("StopSafeZonePill".equals(trigger) || "HardwareVolumeChord1s".equals(trigger) || "LocalVoiceStopCommand".equals(trigger))) {
+   call.reject("Invalid kill trigger");
+   return;
+  }
+  Activity activity = getActivity();
+  if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
+   call.reject("Private view is unavailable");
+   return;
+  }
+  activity.runOnUiThread(() -> {
+   Activity current = getActivity();
+   if (current == null || current.isFinishing() || current.isDestroyed()) {
+    call.reject("Private view is unavailable");
+    return;
+   }
+   long teardownMs = performLocalRemoteTeardown(current, trigger);
+   call.resolve(new JSObject().put("teardownMs", teardownMs));
   });
  }
 

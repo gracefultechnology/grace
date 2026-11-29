@@ -4,6 +4,7 @@ import { act } from "react";
 import { afterAll, beforeAll, beforeEach, assert, expect, inject, it, onTestFinished } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { application } from "../src/app.vibe";
+import { helpAsked } from "../src/conversation.vibe";
 import type { WiFiPlugin } from "../src/surfacePlugin.ts";
 import { client, expire, otherPassword, outage, ownerName, reply, sentMail, signIn } from "./cloud.vibe";
 import { actOnScreen, browserAccountResponse, tabletView } from "./screen.tsx";
@@ -290,6 +291,7 @@ it("Connect the email I already use", async () => {
   await tap(servers.getByRole("button", { name: "Ask Grace" }));
   const composer = page.getByRole("textbox", { name: "Message to Grace" });
   await expect.element(composer).toBeVisible();
+  await expect.element(page.getByText(reply(helpAsked))).toBeVisible();
   const asked = "What are mail servers?";
   await act(() => userEvent.type(composer, `${asked}{Enter}`));
   await expect.element(page.getByText(reply(asked))).toBeVisible();

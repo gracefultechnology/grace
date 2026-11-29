@@ -45,13 +45,14 @@ import { Conversation, type PersonTurn } from "./conversation.vibe";
 import type { MailContent } from "./connector.vibe";
 import { Instances, type Updated } from "./instances.vibe";
 import { type Board, Mail } from "./mail.vibe";
+import { CarePlatform, type CarePlatformSnapshot } from "./carePlatform.vibe";
 import { PageHost } from "./page.vibe";
 import type { NoticeServices } from "./notices.vibe";
 import type { EntryDetails } from "../gen/app__calendar.ts";
 import { type CalendarSource, type CalRow, homeCalendarHint, homeCalendarStatus, type HomeCalendarStatus, shownReminders, tabletKey, upcoming } from "../gen/app__calendars.ts";
 import { type HomeMailStatus, type MailSource, type Row as MailRow, homeRows, homeStatus, showsMail } from "../gen/app__mailboxes.ts";
 
-export type Runtime = ManagedRuntime.ManagedRuntime<Workspaces | PageLayers | WebsiteRequests | PageHost | Keyboard | Setup | AccountActions | ManagedReads | FileLibrary | SpeechActions | PasswordView | Passwords | ReplyControls | Agent | Conversation | BrowserGuide | GuidedRecovery | CalendarNews | Accounts | Proposal | Instances | SignIns | NoticeServices | Library | MailChoices, never>;
+export type Runtime = ManagedRuntime.ManagedRuntime<Workspaces | PageLayers | WebsiteRequests | PageHost | Keyboard | Setup | AccountActions | ManagedReads | FileLibrary | SpeechActions | PasswordView | Passwords | ReplyControls | Agent | Conversation | BrowserGuide | GuidedRecovery | CalendarNews | Accounts | Proposal | Instances | SignIns | NoticeServices | Library | MailChoices | CarePlatform, never>;
 type RuntimeEnv = Runtime extends ManagedRuntime.ManagedRuntime<infer Env, never> ? Env : never;
 
 export const RuntimeContext = createContext<Runtime | null>(null);
@@ -254,6 +255,7 @@ const managedReadsChanges = Stream.unwrap(Effect.map(ManagedReads, (reads) => re
 const managedHomeChanges = Stream.unwrap(Effect.map(ManagedReads, (reads) => reads.home));
 const replyOfferChanges = Stream.unwrap(Effect.map(ReplyControls, (controls) => controls.state));
 const wakeStatusChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => SubscriptionRef.changes(speech.wakeStatus)));
+const carePlatformChanges = Stream.unwrap(Effect.map(CarePlatform, (care) => care.changes));
 
 const workspaceStores = new WeakMap<Runtime, ValueStore<Workspace | undefined>>();
 const setupStores = new WeakMap<Runtime, ValueStore<SetupState | undefined>>();
@@ -268,9 +270,11 @@ const managedReadsStores = new WeakMap<Runtime, ValueStore<ManagedSnapshot>>();
 const managedHomeStores = new WeakMap<Runtime, ValueStore<HomeCards | undefined>>();
 const replyOfferStores = new WeakMap<Runtime, ValueStore<ReplyOffer | undefined>>();
 const wakeStatusStores = new WeakMap<Runtime, ValueStore<WakeStatus>>();
+const carePlatformStores = new WeakMap<Runtime, ValueStore<CarePlatformSnapshot>>();
 const minuteStores = new WeakMap<Runtime, SubscriptionStore<Date>>();
 const pageHostCache = new WeakMap<Runtime, PageHost["Service"]>();
 const instancesCache = new WeakMap<Runtime, Instances["Service"]>();
+const carePlatformCache = new WeakMap<Runtime, CarePlatform["Service"]>();
 
 function pageHostFor(runtime: Runtime): PageHost["Service"] {
   const known = pageHostCache.get(runtime);
@@ -306,6 +310,18 @@ function managedHomeStoreFor(runtime: Runtime) {
 
 function replyOfferStoreFor(runtime: Runtime) {
   return createReadStreamStore(replyOfferStores, runtime, () => runtime.runSync(Effect.flatMap(ReplyControls, (controls) => controls.get())), replyOfferChanges);
+}
+
+function carePlatformServiceFor(runtime: Runtime): CarePlatform["Service"] {
+  const known = carePlatformCache.get(runtime);
+  if (known) return known;
+  const service = runtime.runSync(Effect.service(CarePlatform));
+  carePlatformCache.set(runtime, service);
+  return service;
+}
+
+function carePlatformStoreFor(runtime: Runtime) {
+  return createReadStreamStore(carePlatformStores, runtime, () => runtime.runSync(carePlatformServiceFor(runtime).snapshot()), carePlatformChanges);
 }
 
 function workspaceStoreFor(runtime: Runtime) {
@@ -353,6 +369,8 @@ export async function primeRuntime(runtime: Runtime): Promise<void> {
     managedSnapshot,
     managedHome,
     replyOffer,
+    careService,
+    careSnapshot,
   ] = await runtime.runPromise(
     Effect.all([
       Effect.flatMap(Effect.service(Workspaces), (m) => m.get()),
@@ -372,6 +390,8 @@ export async function primeRuntime(runtime: Runtime): Promise<void> {
       Effect.flatMap(ManagedReads, (reads) => reads.get()),
       Effect.flatMap(ManagedReads, (reads) => reads.homeCards()),
       Effect.flatMap(ReplyControls, (controls) => controls.get()),
+      Effect.service(CarePlatform),
+      Effect.flatMap(CarePlatform, (care) => care.snapshot()),
     ]),
   );
   pageHostCache.set(runtime, pageHost);
@@ -380,6 +400,7 @@ export async function primeRuntime(runtime: Runtime): Promise<void> {
   else mailServiceCache.set(runtime, null);
   calendarNewsCache.set(runtime, Option.getOrUndefined(calendarNews) ?? null);
   instancesCache.set(runtime, instances);
+  carePlatformCache.set(runtime, careService);
   workspaceStoreFor(runtime).seed(workspace);
   setupStoreFor(runtime).seed(setup);
   passwordViewStoreFor(runtime).seed(passwordView);
@@ -392,6 +413,7 @@ export async function primeRuntime(runtime: Runtime): Promise<void> {
   managedReadsStoreFor(runtime).seed(managedSnapshot);
   managedHomeStoreFor(runtime).seed(managedHome);
   replyOfferStoreFor(runtime).seed(replyOffer);
+  carePlatformStoreFor(runtime).seed(careSnapshot);
   primedRuntimes.add(runtime);
 }
 
@@ -776,6 +798,24 @@ export function useManagedHomeCardsSnapshot(): HomeCards | undefined {
 export function useReplyControlsSnapshot(): ReplyOffer | undefined {
   const store = replyOfferStoreFor(useRuntime());
   return useSyncExternalStore(store.subscribe, store.get, store.get);
+}
+
+export function carePlatformActionsFor(runtime: Runtime) {
+  const care = carePlatformServiceFor(runtime);
+  return {
+    current: () => runtime.runSync(care.snapshot()),
+    run: <A>(action: (service: CarePlatform["Service"]) => Effect.Effect<A>) => runtime.runPromise(action(care)),
+  };
+}
+
+export function useCarePlatformSnapshot(): CarePlatformSnapshot {
+  const store = carePlatformStoreFor(useRuntime());
+  return useSyncExternalStore(store.subscribe, store.get, store.get);
+}
+
+export function useCarePlatformActions() {
+  const runtime = useRuntime();
+  return useMemo(() => carePlatformActionsFor(runtime), [runtime]);
 }
 
 type NestedProps<T> = { ids: readonly number[]; use: (id: number) => T | undefined; children: (all: readonly T[]) => ReactNode };

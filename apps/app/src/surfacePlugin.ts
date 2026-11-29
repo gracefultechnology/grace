@@ -16,11 +16,16 @@ export const passwordClient = Capacitor.isPluginAvailable("ElizaPasswords")
   ? createPasswordsClient(registerPlugin<ElizaPasswordsPlugin>("ElizaPasswords")) : undefined;
 
 export type PrivateVerificationApp = "email" | "messages";
+export type PrivateViewKind = "vault" | "browser" | "account" | "remoteRedacted";
+export type RemoteKillTrigger = "StopSafeZonePill" | "HardwareVolumeChord1s" | "LocalVoiceStopCommand";
+export type RemoteKillSwitchEvent = { readonly trigger: RemoteKillTrigger; readonly teardownMs: number };
 
-type PrivateViewPlugin = {
-  protect(input: { view: "vault" | "browser" | "account"; active: boolean }): Promise<void>;
+export type PrivateViewPlugin = {
+  protect(input: { view: PrivateViewKind; active: boolean }): Promise<void>;
   setHostSurface?(input: { transparent: boolean }): Promise<void>;
   openVerificationApp(input: { app: PrivateVerificationApp }): Promise<void>;
+  terminateRemoteSession?(input: { trigger: RemoteKillTrigger }): Promise<{ teardownMs: number }>;
+  addListener?(event: "remoteKillSwitch", listener: (event: RemoteKillSwitchEvent) => void): Promise<PluginListenerHandle>;
 };
 
 export type OpenPrivateVerificationApp = PrivateViewPlugin["openVerificationApp"];

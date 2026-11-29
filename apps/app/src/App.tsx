@@ -1,7 +1,7 @@
 // spec/app/index.md, "Story: Manage my saved passwords privately"
 // spec/app/wake.md, "Settings and the sleep screen say when wake detection is unavailable"
 // spec/app/shell.md, "Story: Reach everyday tasks from Home"; spec/app/mailboxes.md, "Story: See all my email in one place"; spec/app/calendars.md, "Home and the sleep screen show the next saved appointments"; spec/app/workspace.md, "Home, native controls and Close have explicit interruption semantics"; spec/app/deviceKeys.md, "Story: Step back inside Grace before leaving"
-import { AppWindow, AskGraceButton, besideRail, Button, CaptionStrip, type CaptionStripProps, HomeScreen, type HomeScreenProps, ListRow, PortalContainerProvider, Rail, RailButton, RailPopover, ScreenDim, SleepScreen, Slider, Spinner, TextScale, WifiSlash, cn } from "@repo/ui";
+import { AppWindow, AskGraceButton, besideRail, Button, CaptionStrip, type CaptionStripProps, HomeScreen, type HomeScreenProps, ListRow, PortalContainerProvider, Rail, RailButton, RailPopover, ScreenDim, SleepScreen, Slider, Spinner, StopSafeZonePill, TextScale, WifiSlash, cn } from "@repo/ui";
 import { Effect, ManagedRuntime } from "effect";
 import { CalendarDays, Check, House, KeyRound, Mail, Settings as Gear, Volume2, VolumeX, Wifi } from "lucide-react";
 import { type ReactNode, Suspense, useCallback, useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -20,6 +20,8 @@ import { application } from "./app.vibe";
 import { Browser } from "./Browser.tsx";
 import { appointmentWeekday, Calendar, hostedAppointmentDate, hostedAppointmentDisplay } from "./Calendar.tsx";
 import { dayOf, relative, timeLabel } from "./calendar.vibe";
+import { type CareServiceSurface, isRemoteStopPillVisible } from "./carePlatform.vibe";
+import { buildHomeServiceCards, CareSurfaceOverlay } from "./CareSurfaces.tsx";
 import { Email } from "./Email.tsx";
 import { Files } from "./Files.tsx";
 import { Grace } from "./Grace.tsx";
@@ -46,6 +48,8 @@ import {
   useAccounts,
   useCalendarActions,
   useCalendarKeys,
+  useCarePlatformActions,
+  useCarePlatformSnapshot,
   useFilesHome,
   useKeyboardHeight,
   useMailContent,
@@ -58,6 +62,7 @@ import {
   useWakeStatus,
   useWorkspaceActions,
   useWorkspaceSelector,
+  carePlatformActionsFor,
   websiteRequestActionsFor,
   WithCalendars,
   WithMailboxes,
@@ -445,10 +450,12 @@ function passwordsProps(saved: SavedPasswords, open: { disabled: boolean; onClic
 }
 
 // spec/app/surface.md, "A Grace control is drawn over the page only after the host routes its rect to Grace"; spec/app/shell.md, "Home cards open their named surface without activating a microphone or controller"; spec/app/shell.md, "Files says No photos yet, and how photos arrive while it holds nothing"; spec/app/shell.md, "Offline, Internet has no status and still opens the browser"; spec/app/calendars.md, "Home’s calendar card says Last updated only while it can’t update, and otherwise what is planned"; spec/app/mailboxes.md, "The Home Email card says No email added yet, Last updated only while it can’t update, or how many are new"
-function HomeSurface({ bottom, docked, keyboard, covered }: { bottom: number; docked: boolean; keyboard: number; covered: boolean }) {
+function HomeSurface({ bottom, docked, keyboard, covered, extraPage, onExtraPageChange }: { bottom: number; docked: boolean; keyboard: number; covered: boolean; extraPage: number; onExtraPageChange: (next: number) => void }) {
   const runtime = useRuntime();
   const slice = useWorkspaceSelector(selectHomeSlice, sameOptionalSlice);
   const { current, send } = useWorkspaceActions();
+  const careSnapshot = useCarePlatformSnapshot();
+  const careActions = useCarePlatformActions();
   const owner = useSetupSelector(selectOwner);
   const cards = useHomeCards();
   const files = useFilesHome();
@@ -462,10 +469,17 @@ function HomeSurface({ bottom, docked, keyboard, covered }: { bottom: number; do
   const onPageChange = useCallback((page: Workspace["device"]["homePage"]) => {
     const event: WorkspaceEvent = { type: "chooseHomePage", page };
     const allowed = enabled(current(), event, "Person");
-    if (allowed) void send(event);
+    if (allowed) {
+      onExtraPageChange(0);
+      void send(event);
+    }
     return allowed;
-  }, [current, send]);
+  }, [current, send, onExtraPageChange]);
   const openSurface = useCallback((destination: Surface) => () => void send({ type: "visit", destination }), [send]);
+  const openCareSurface = useCallback((destination: CareServiceSurface) => {
+    void careActions.run((care) => care.openServiceSurface(destination));
+  }, [careActions]);
+  const serviceCards = useMemo(() => buildHomeServiceCards(careSnapshot, openCareSurface), [careSnapshot, openCareSurface]);
   const visitProps = useMemo(() => ({
     calendar: { disabled: !(slice?.canCalendar ?? false), onClick: openSurface("Calendar") },
     email: { disabled: !(slice?.canEmail ?? false), onClick: openSurface("Email") },
@@ -532,6 +546,9 @@ function HomeSurface({ bottom, docked, keyboard, covered }: { bottom: number; do
               ...visitProps.files,
             }}
             passwords={passwordsProps(savedPasswords, visitProps.passwords)}
+            serviceCards={serviceCards}
+            extraPage={extraPage}
+            onExtraPageChange={onExtraPageChange}
             page={slice.homePage}
             onPageChange={onPageChange} />
         )}</WithCalendars>
@@ -582,12 +599,33 @@ function FilesSurface({ covered }: { covered: boolean }) {
   return <Files {...under(covered)} onClose={onClose} />;
 }
 
-function ActiveSurface({ surface, bottom, docked, keyboard, covered, sleeping }: { surface: Surface; bottom: number; docked: boolean; keyboard: number; covered: boolean; sleeping: boolean }) {
+function RemoteStopSafeZone() {
+  const { remote } = useCarePlatformSnapshot();
+  const { run } = useCarePlatformActions();
+  if (!isRemoteStopPillVisible(remote.phase)) return null;
+  return (
+    <OverPage className="fixed top-4 right-5 z-50">
+      <StopSafeZonePill
+        kind="stop-sharing"
+        countdown={remote.phase === "Countdown10s" ? `${remote.countdownRemainingSec}s` : undefined}
+        onClick={() => void run((care) => care.killRemoteSession("StopSafeZonePill"))}
+      />
+    </OverPage>
+  );
+}
+
+function ActiveSurface({ surface, bottom, docked, keyboard, covered, sleeping, extraPage, onExtraPageChange }: { surface: Surface; bottom: number; docked: boolean; keyboard: number; covered: boolean; sleeping: boolean; extraPage: number; onExtraPageChange: (next: number) => void }) {
   const owner = useSetupSelector(selectOwner);
+  const { activeSurface } = useCarePlatformSnapshot();
   if (sleeping && surface !== "Browser") return null;
   const ours = owner === "Ours";
   const boxStyle = { bottom, contain: "layout style" } as const;
-  if (surface === "Home") return <HomeSurface bottom={bottom} docked={docked} keyboard={keyboard} covered={covered} />;
+  if (surface === "Home") {
+    if (activeSurface !== null) {
+      return <OverPage className={cn(lifted, besideRail, "z-[2]")} style={boxStyle}><CareSurfaceOverlay surface={activeSurface} covered={covered} /></OverPage>;
+    }
+    return <HomeSurface bottom={bottom} docked={docked} keyboard={keyboard} covered={covered} extraPage={extraPage} onExtraPageChange={onExtraPageChange} />;
+  }
   return (
     <>
       {surface === "Browser" && <div className={cn(lifted, besideRail, "pointer-events-none z-[1]")} style={boxStyle}><Browser {...under(covered)} /></div>}
@@ -655,6 +693,7 @@ function Screen() {
   const slice = useWorkspaceSelector(selectScreenSlice, sameOptionalSlice);
   const keyboard = useKeyboardHeight();
   const [graceHeight, setGraceHeight] = useState(260);
+  const [extraPage, setExtraPage] = useState(0);
   const [portalContainer, setPortalContainer] = useState<HTMLDivElement | null>(null);
   const [portalActive, setPortalActive] = useState(false);
   const portalContainerRef = useRef<HTMLDivElement | null>(null);
@@ -672,12 +711,18 @@ function Screen() {
     if (!element) return;
     const actions = workspaceActionsFor(runtime);
     const website = websiteRequestActionsFor(runtime);
+    const care = carePlatformActionsFor(runtime);
     const back = (event: Event) => {
       const modals = portalContainerRef.current?.querySelectorAll<HTMLElement>('[role="dialog"], [role="alertdialog"], [role="menu"]');
       const modal = modals?.item(modals.length - 1);
       if (modal) {
         event.preventDefault();
         modal.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+        return;
+      }
+      if (care.current().activeSurface !== null) {
+        event.preventDefault();
+        void care.run((service) => service.closeServiceSurface());
         return;
       }
       const now = actions.current();
@@ -688,9 +733,12 @@ function Screen() {
       if (action === "PrivatePageBack") return void actions.stepPrivate(now.browser.selected, "HistoryBack");
       if (action === "CancelClearData" || action === "DismissWebsiteRequest") return void website.send(websiteBackEvents[action](requests));
       if (action === "DismissAddress" && document.activeElement instanceof HTMLElement) document.activeElement.blur();
+      if (action === "ShowMainCards") setExtraPage(0);
       void actions.send(backEvents[action]);
     };
     const home = () => {
+      setExtraPage(0);
+      if (care.current().activeSurface !== null) void care.run((service) => service.closeServiceSurface());
       if (enabled(actions.current(), visitHome, "Person")) void actions.send(visitHome);
     };
     window.addEventListener("hardware-back", back);
@@ -712,7 +760,7 @@ function Screen() {
           <PortalContainerProvider container={portalContainer}>
             <PageBackdrop className="absolute inset-0 bg-gradient-frame-soft" />
             <RailSection />
-            <ActiveSurface surface={slice.surface} bottom={bottom} docked={slice.docked} keyboard={keyboard} covered={slice.covered} sleeping={slice.sleeping} />
+            <ActiveSurface surface={slice.surface} bottom={bottom} docked={slice.docked} keyboard={keyboard} covered={slice.covered} sleeping={slice.sleeping} extraPage={extraPage} onExtraPageChange={setExtraPage} />
             {!slice.privateSurface && !slice.sleeping && <Notices above={toastAbove} />}
             {slice.showCaption && <CaptionSection keyboard={keyboard} />}
             {!slice.privateSurface && !slice.websiteKeyboard && !slice.sleeping && <Grace onHeightChange={setGraceHeight} />}
@@ -721,6 +769,7 @@ function Screen() {
           <div ref={bindPortal} className="relative z-30 isolate" />
         </div>
         {slice.sleeping && <SleepOverlay />}
+        <RemoteStopSafeZone />
         <ScreenDimBridge />
       </div>
     </TextScaleBridge>

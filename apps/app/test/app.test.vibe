@@ -1,4 +1,4 @@
-// spec/app/surface.md, "Story: Use the website under Grace's controls"; spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/accounts.md, "Story: Connect the email I already use"; spec/app/accounts.md, "Story: Choose what each email brings and take it off the tablet"; spec/app/email.md, "Story: Read an email and its original attachment"; spec/app/emailItem.md, "Story: Find and open the email I intend"; spec/app/emailItem.md, "Story: Delete a message and recover it safely"; spec/app/email.md, "Story: Write or reply and confirm before sending"; spec/app/email.md, "An email sent while offline waits in Outbox and goes once, by itself, when the tablet is back online"; spec/app/calendarView.md, "Story: Browse my calendar and open an exact occurrence"; spec/app/calendar.md, "Story: Add and correct an appointment or bill reminder"; spec/app/email.md, "A scam warning needs current evidence and holds that message's links"; spec/app/setup.md, "Story: Read the Google mail and calendar I connected"
+// spec/app/surface.md, "Story: Use the website under Grace's controls"; spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/accounts.md, "Story: Connect the email I already use"; spec/app/accounts.md, "Story: Choose what each email brings and take it off the tablet"; spec/app/email.md, "Story: Read an email and its original attachment"; spec/app/emailItem.md, "Story: Find and open the email I intend"; spec/app/emailItem.md, "Story: Delete a message and recover it safely"; spec/app/email.md, "Story: Write or reply and confirm before sending"; spec/app/email.md, "An email sent while offline waits in Outbox and goes once, by itself, when the tablet is back online"; spec/app/calendarView.md, "Story: Browse my calendar and open an exact occurrence"; spec/app/calendar.md, "Story: Add and correct an appointment or bill reminder"; spec/app/email.md, "A scam warning needs current evidence and holds that message's links"; spec/app/setup.md, "Story: Read the Google mail and calendar I connected"; spec/shared/calling.md, "Story: Place trusted-circle 1:1 and group calls without a dedicated agent phone number"; spec/shared/remoteSession.md, "Story: Guarantee unstoppable sub-150ms local senior kill switches"; spec/concierge/ridePlanning.md, "Story: Track live ETA, fail over providers and preserve the flexible return leg"; spec/concierge/homeServices.md, "Story: Override vendor dispatch immediately on urgent home hazards"
 import { assert, it } from "@effect/vitest"
 import { Digest } from "effect/crypto"
 import { ExperimentalNodeLocks } from "vibelang-runtime/experimental/platform-node"
@@ -8,6 +8,8 @@ import { googleRequest } from "../../../vendor/eliza/packages/cloud-worker/src/g
 import { approveSave, beginEdit, create, edit, initial as noEntry, save, saveFailed, type Calendar } from "../gen/app__calendar.effect.vibe"
 import { canStoreCreated, initial as noView, storeCreated } from "../gen/app__calendarView.effect.vibe"
 import { machine as accountsMachine } from "../gen/app__accounts.effect.vibe"
+import { machine as workspacesMachine } from "../gen/app__workspace.effect.vibe"
+import { CarePlatform, carePlatform } from "../src/carePlatform.vibe"
 import { instances, Instances, tablet } from "../src/instances.vibe"
 import type { Folder } from "../gen/app__emailItem.effect.vibe"
 import { accountRequests, googleChanges, googleReads, googleRoute } from "../src/cloudRequests.vibe"
@@ -685,4 +687,59 @@ it.live("Read the Google mail and calendar I connected: the pinned Eliza Cloud r
     return error === "route_not_found" ? [method + " " + path] : []
   })
   try Effect.try(() => assert.deepStrictEqual({ unrouted: unrouted.flat(), providerCalls }, { unrouted: [], providerCalls: [] }))
+})
+
+it.live('Tablet care platform composes calling, rides, groceries, home hazard override and sub-150ms kill switches (spec/shared/calling.md, "Story: Place trusted-circle 1:1 and group calls without a dedicated agent phone number")', () => effect {
+  provide Layer.provideMerge(carePlatform(undefined), workspacesMachine()) {
+    const care = try CarePlatform
+    const called = try care.ringFamilyMember("primary", "VideoCall")
+    const rtt = try care.setFamilyCaptionMode("CaregiverRtt")
+    try care.planAppointmentWavRide()
+    try care.dispatchAppointmentRide()
+    const failedOver = try care.failoverRideProvider()
+    try care.completeOutboundRide()
+    const returnRide = try care.triggerReadyToGoHome()
+    try care.addSharedGroceryItems(2, false)
+    try care.buildSharedGroceryCart(4200)
+    try care.approveSharedGroceryCart()
+    const groceryDone = try care.submitSharedGroceryCart()
+    try care.openHomeServiceRequest()
+    try care.vetHomeServiceVendor()
+    const quoted = try care.collectHomeServiceQuote()
+    const hazard = try care.triggerHomeHazardOverride("GasLeak")
+    try care.requestRemoteHelp("ViewOnly")
+    const voiceStopped = try care.handleLocalVoiceStop("Hey Grace, stop sharing")
+    const finalSnap = try care.snapshot()
+    try Effect.try(() => assert.deepStrictEqual({
+      callPhase: called.call.phase,
+      noAgentNumber: called.call.dedicatedAgentPhoneNumberAssigned,
+      rttActive: rtt.call.rttActive,
+      rideFailoverProvider: failedOver.ride.provider,
+      returnPhase: returnRide.ride.returnPhase,
+      groceryPhase: groceryDone.grocery.phase,
+      addressWithheldOnQuote: quoted.homeService.addressReleased,
+      hazardPhase: hazard.homeService.phase,
+      emergencyTriggeredByHazard: hazard.emergency.phase,
+      breakGlassVaultDenied: finalSnap.breakGlass.passwordVault,
+      breakGlassBillingDenied: finalSnap.breakGlass.billPayFinancial,
+      voiceStopped,
+      remotePhase: finalSnap.remote.phase,
+      teardownUnder150: finalSnap.remote.lastKillTeardownMs > 0 && finalSnap.remote.lastKillTeardownMs < 150,
+    }, {
+      callPhase: "CallConnected",
+      noAgentNumber: false,
+      rttActive: true,
+      rideFailoverProvider: "LyftHealthcare",
+      returnPhase: "ReturnDispatched",
+      groceryPhase: "SubmittedToMerchant",
+      addressWithheldOnQuote: false,
+      hazardPhase: "SafetyOverrideActive",
+      emergencyTriggeredByHazard: "EmergencyActive",
+      breakGlassVaultDenied: false,
+      breakGlassBillingDenied: false,
+      voiceStopped: true,
+      remotePhase: "RemoteEnded",
+      teardownUnder150: true,
+    }))
+  }
 })

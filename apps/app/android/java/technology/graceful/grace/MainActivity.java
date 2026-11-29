@@ -11,6 +11,8 @@ import android.net.Uri;
 import android.net.wifi.WifiInfo;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.Display;
 import android.view.KeyEvent;
 import android.view.WindowManager;
@@ -32,10 +34,29 @@ import ai.eliza.plugins.passwords.PasswordsPlugin;
 public class MainActivity extends ElizaBridgeActivity {
  private static final String HARDWARE_BACK = "window.dispatchEvent(new Event('hardware-back',{cancelable:true}))";
  private static final String LAUNCHER_HOME = "window.dispatchEvent(new Event('launcher-home'))";
+ private static final long KILL_CHORD_HOLD_MS = 1000L;
 
  private final NetworkChange defaultNetwork = new NetworkChange();
+ private final Handler mainHandler = new Handler(Looper.getMainLooper());
  private volatile WifiNetworkChange wifiNetwork;
  private boolean hostTransparent;
+ private boolean volumeUpPressed;
+ private boolean volumeDownPressed;
+ private boolean killChordTriggered;
+ private final Runnable fireHardwareKillChord = () -> {
+  if (!volumeUpPressed || !volumeDownPressed || killChordTriggered) return;
+  killChordTriggered = true;
+  var bridge = getBridge();
+  var handle = bridge == null ? null : bridge.getPlugin("GracePrivateView");
+  if (handle != null && handle.getInstance() instanceof PrivateViewPlugin privacy) privacy.emitHardwareKillSwitch();
+ };
+
+ private void clearVolumeChord() {
+  volumeUpPressed = false;
+  volumeDownPressed = false;
+  killChordTriggered = false;
+  mainHandler.removeCallbacks(fireHardwareKillChord);
+ }
 
  private class NetworkChange extends ConnectivityManager.NetworkCallback {
   private final ConcurrentHashMap<Network, String> states = new ConcurrentHashMap<>();
@@ -168,6 +189,7 @@ public class MainActivity extends ElizaBridgeActivity {
  }
 
  @Override public void onStop() {
+  clearVolumeChord();
   ConnectivityManager connectivity = getSystemService(ConnectivityManager.class);
   WifiNetworkChange wifi = wifiNetwork;
   wifiNetwork = null;
@@ -205,10 +227,25 @@ public class MainActivity extends ElizaBridgeActivity {
  @Override public boolean dispatchKeyEvent(KeyEvent event) {
   int key = event.getKeyCode();
   if (key != KeyEvent.KEYCODE_VOLUME_UP && key != KeyEvent.KEYCODE_VOLUME_DOWN) return super.dispatchKeyEvent(event);
-  if (event.getAction() == KeyEvent.ACTION_DOWN) {
+  int action = event.getAction();
+  if (action == KeyEvent.ACTION_DOWN) {
+   if (key == KeyEvent.KEYCODE_VOLUME_UP) volumeUpPressed = true;
+   else volumeDownPressed = true;
+   if (volumeUpPressed && volumeDownPressed) {
+    if (!killChordTriggered && event.getRepeatCount() == 0) {
+     mainHandler.removeCallbacks(fireHardwareKillChord);
+     mainHandler.postDelayed(fireHardwareKillChord, KILL_CHORD_HOLD_MS);
+    }
+    return true;
+   }
    var bridge = getBridge();
    var handle = bridge == null ? null : bridge.getPlugin("GraceDevice");
    if (handle != null && handle.getInstance() instanceof GraceDevicePlugin device) device.stepVolume(key == KeyEvent.KEYCODE_VOLUME_UP);
+  } else if (action == KeyEvent.ACTION_UP) {
+   if (key == KeyEvent.KEYCODE_VOLUME_UP) volumeUpPressed = false;
+   else volumeDownPressed = false;
+   mainHandler.removeCallbacks(fireHardwareKillChord);
+   if (!volumeUpPressed && !volumeDownPressed) killChordTriggered = false;
   }
   return true;
  }

@@ -11,6 +11,13 @@ import android.os.UserManager;
 
 public final class GraceDeviceOwner extends DeviceAdminReceiver {
  private static final String[] HELD = { Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION };
+ private static final String[] RESTRICTIONS = {
+  UserManager.DISALLOW_CONFIG_LOCATION,
+  UserManager.DISALLOW_DEBUGGING_FEATURES,
+  UserManager.DISALLOW_USB_FILE_TRANSFER,
+  UserManager.DISALLOW_SAFE_BOOT,
+  UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES_GLOBALLY
+ };
 
  static boolean manages(Context context) {
   return context.getSystemService(DevicePolicyManager.class).isDeviceOwnerApp(context.getPackageName());
@@ -24,7 +31,9 @@ public final class GraceDeviceOwner extends DeviceAdminReceiver {
    policy.setPermissionGrantState(admin, context.getPackageName(), permission, DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED);
   }
   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) policy.setLocationEnabled(admin, true);
-  policy.addUserRestriction(admin, UserManager.DISALLOW_CONFIG_LOCATION);
+  for (String restriction : RESTRICTIONS) {
+   policy.addUserRestriction(admin, restriction);
+  }
  }
 
  @Override public void onEnabled(Context context, Intent intent) { apply(context); }
