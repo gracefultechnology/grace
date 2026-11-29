@@ -1,0 +1,50 @@
+{
+  "name": "@repo/companion",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/App.tsx"
+  },
+  "scripts": {
+    "dev": "vite",
+    "start": "(node -e \"import('node:fs').then((fs) => process.exit(process.env.TURBO_HASH && fs.existsSync('dist/index.html') ? 0 : 1))\" || pnpm -s build) && vite preview --host 127.0.0.1 --port 4174",
+    "build": "(node -e \"process.exit(process.env.TURBO_HASH ? 0 : 1)\" || (pnpm -w gen --owner companion && pnpm --filter @repo/design-system build)) && vite build",
+    "typecheck": "vibelang --noEmit -p .",
+    "test": "vitest run",
+    "test:browser": "vitest run --project browser"
+  },
+  "dependencies": {
+    "@capacitor/core": "8.5.2",
+    "@repo/concierge": "workspace:*",
+    "@repo/design-system": "workspace:*",
+    "@repo/platform": "workspace:*",
+    "@repo/shared": "workspace:*",
+    "@repo/ui": "workspace:*",
+    "effect": "4.1.1",
+    "lucide-react": "catalog:",
+    "react": "catalog:",
+    "react-dom": "catalog:",
+    "vibelang-runtime": "0.0.13"
+  },
+  "devDependencies": {
+    "@antithesishq/bombadil": "0.7.10",
+    "@capacitor/cli": "8.5.2",
+    "@effect/vitest": "4.1.1",
+    "@tailwindcss/vite": "catalog:",
+    "@types/node": "catalog:",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "@vitejs/plugin-react": "catalog:",
+    "@vitest/browser-playwright": "catalog:",
+    "happy-dom": "catalog:",
+    "playwright": "catalog:",
+    "tailwindcss": "catalog:",
+    "typescript": "catalog:",
+    "vibelang": "0.0.13",
+    "vibelang-vite": "0.0.13",
+    "vibestack": "workspace:*",
+    "vite": "catalog:",
+    "vitest": "catalog:"
+  }
+}
