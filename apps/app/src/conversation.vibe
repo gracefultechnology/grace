@@ -72,7 +72,7 @@ effect function greetEmptyChat(workspace: Workspaces.Shape) {
     const opened = workspace.send({ type: "interact", input: { tag: "HostTurn", turnOrigin: "OpeningLine" } }, "Host") catch () => undefined
     if (opened === undefined) return
     const { assistant: { conversation }, preferences } = opened.state
-    const greeting: Interaction = { tag: "Respond", token: conversation.generation, text: openingLine, isQuestion: true, answers: [], audible: audible(preferences.session) }
+    const greeting: Interaction = { tag: "Respond", token: conversation.generation, text: openingLine, isQuestion: false, answers: [], audible: audible(preferences.session) }
     workspace.send({ type: "interact", input: greeting }, "Host") catch () => undefined
   })
 }

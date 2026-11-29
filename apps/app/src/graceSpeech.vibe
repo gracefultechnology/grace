@@ -396,8 +396,8 @@ effect function voiceNoticeScope(native: boolean, setup: Setup.Shape) {
 }
 
 effect function endSpeech(workspace: Workspaces.Shape, cause: unknown) {
-  if (!(cause instanceof SpeechEnded)) return try tellFailure(workspace, cause instanceof SpeechUnavailable ? cause.failure : "ServiceBusy")
-  const { generation: token, turn } = (try workspace.get()).assistant.conversation
+  const { generation: token, turn, voice } = (try workspace.get()).assistant.conversation
+  if (voice && !(cause instanceof SpeechEnded)) return try tellFailure(workspace, cause instanceof SpeechUnavailable ? cause.failure : "ServiceBusy")
   workspace.send({ type: "interact", input: turn === "Listening" ? { tag: "Silence", token } : { tag: "FinishSpeech", token, played: false } }, "Host") catch () => undefined
 }
 
