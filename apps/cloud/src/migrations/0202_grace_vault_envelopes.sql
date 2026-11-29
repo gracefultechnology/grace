@@ -17,6 +17,10 @@ CREATE TABLE IF NOT EXISTS grace_vault_envelopes (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   PRIMARY KEY (household_id, item_id),
   CHECK (
+    (envelope_kind = 'wrappedKek' AND item_id LIKE 'kek:%')
+    OR (envelope_kind = 'sealedItem' AND item_id NOT LIKE 'kek:%')
+  ),
+  CHECK (
     (
       envelope_kind = 'sealedItem'
       AND dek_iv_hex IS NOT NULL
@@ -53,15 +57,100 @@ CREATE INDEX IF NOT EXISTS idx_grace_vault_envelopes_household_epoch
 ALTER TABLE grace_vault_envelopes ENABLE ROW LEVEL SECURITY;
 ALTER TABLE grace_vault_envelopes FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS grace_vault_envelopes_rls_isolation ON grace_vault_envelopes;
-CREATE POLICY grace_vault_envelopes_rls_isolation ON grace_vault_envelopes
-  FOR ALL
-  USING (household_id = NULLIF(current_setting('app.current_household_id', true), ''))
-  WITH CHECK (household_id = NULLIF(current_setting('app.current_household_id', true), ''));
+DROP POLICY IF EXISTS grace_vault_envelopes_rls_select ON grace_vault_envelopes;
+CREATE POLICY grace_vault_envelopes_rls_select ON grace_vault_envelopes
+  FOR SELECT
+  TO grace_app
+  USING (
+    household_id = grace_current_household_id()
+    AND app_current_actor_role() IN ('SeniorOwner', 'PrimaryCaregiver', 'CaregiverEditor')
+  );
+DROP POLICY IF EXISTS grace_vault_envelopes_rls_insert ON grace_vault_envelopes;
+CREATE POLICY grace_vault_envelopes_rls_insert ON grace_vault_envelopes
+  FOR INSERT
+  TO grace_app
+  WITH CHECK (
+    household_id = grace_current_household_id()
+    AND app_current_actor_role() IN ('SeniorOwner', 'PrimaryCaregiver', 'CaregiverEditor')
+  );
+DROP POLICY IF EXISTS grace_vault_envelopes_rls_update ON grace_vault_envelopes;
+CREATE POLICY grace_vault_envelopes_rls_update ON grace_vault_envelopes
+  FOR UPDATE
+  TO grace_app
+  USING (
+    household_id = grace_current_household_id()
+    AND app_current_actor_role() IN ('SeniorOwner', 'PrimaryCaregiver', 'CaregiverEditor')
+  )
+  WITH CHECK (
+    household_id = grace_current_household_id()
+    AND app_current_actor_role() IN ('SeniorOwner', 'PrimaryCaregiver', 'CaregiverEditor')
+  );
+DROP POLICY IF EXISTS grace_vault_envelopes_rls_delete ON grace_vault_envelopes;
+CREATE POLICY grace_vault_envelopes_rls_delete ON grace_vault_envelopes
+  FOR DELETE
+  TO grace_app
+  USING (
+    household_id = grace_current_household_id()
+    AND app_current_actor_role() IN ('EnclaveSystem', 'PrivacyOfficer', 'SeniorOwner', 'PrimaryCaregiver')
+  );
 
 ALTER TABLE grace_vault_recovery ENABLE ROW LEVEL SECURITY;
 ALTER TABLE grace_vault_recovery FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS grace_vault_recovery_rls_isolation ON grace_vault_recovery;
-CREATE POLICY grace_vault_recovery_rls_isolation ON grace_vault_recovery
-  FOR ALL
-  USING (household_id = NULLIF(current_setting('app.current_household_id', true), ''))
-  WITH CHECK (household_id = NULLIF(current_setting('app.current_household_id', true), ''));
+DROP POLICY IF EXISTS grace_vault_recovery_rls_select ON grace_vault_recovery;
+CREATE POLICY grace_vault_recovery_rls_select ON grace_vault_recovery
+  FOR SELECT
+  TO grace_app
+  USING (
+    household_id = grace_current_household_id()
+    AND (
+      app_current_actor_role() IN ('SeniorOwner', 'PrimaryCaregiver', 'CaregiverEditor', 'EnclaveSystem')
+      OR (
+        grace_current_is_vault_executor()
+        AND app_current_actor_role() NOT IN ('ConciergeAgent', 'EmergencyResponder')
+      )
+    )
+  );
+DROP POLICY IF EXISTS grace_vault_recovery_rls_insert ON grace_vault_recovery;
+CREATE POLICY grace_vault_recovery_rls_insert ON grace_vault_recovery
+  FOR INSERT
+  TO grace_app
+  WITH CHECK (
+    household_id = grace_current_household_id()
+    AND app_current_actor_role() IN ('PrimaryCaregiver', 'EnclaveSystem')
+  );
+DROP POLICY IF EXISTS grace_vault_recovery_rls_update ON grace_vault_recovery;
+CREATE POLICY grace_vault_recovery_rls_update ON grace_vault_recovery
+  FOR UPDATE
+  TO grace_app
+  USING (
+    household_id = grace_current_household_id()
+    AND (
+      app_current_actor_role() IN ('SeniorOwner', 'PrimaryCaregiver', 'EnclaveSystem')
+      OR (
+        grace_current_is_vault_executor()
+        AND app_current_actor_role() NOT IN ('ConciergeAgent', 'EmergencyResponder')
+      )
+    )
+  )
+  WITH CHECK (
+    household_id = grace_current_household_id()
+    AND (
+      app_current_actor_role() IN ('SeniorOwner', 'PrimaryCaregiver', 'EnclaveSystem')
+      OR (
+        grace_current_is_vault_executor()
+        AND app_current_actor_role() NOT IN ('ConciergeAgent', 'EmergencyResponder')
+      )
+    )
+  );
+DROP POLICY IF EXISTS grace_vault_recovery_rls_delete ON grace_vault_recovery;
+CREATE POLICY grace_vault_recovery_rls_delete ON grace_vault_recovery
+  FOR DELETE
+  TO grace_app
+  USING (
+    household_id = grace_current_household_id()
+    AND app_current_actor_role() IN ('EnclaveSystem', 'PrivacyOfficer')
+  );
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON grace_vault_envelopes, grace_vault_recovery TO grace_app;
+REVOKE TRUNCATE ON grace_vault_envelopes, grace_vault_recovery FROM grace_app, PUBLIC;

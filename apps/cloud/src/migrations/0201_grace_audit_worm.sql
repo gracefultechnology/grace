@@ -53,10 +53,22 @@ CREATE TRIGGER trg_grace_audit_log_worm_immutable
   FOR EACH ROW
   EXECUTE FUNCTION grace_enforce_worm_immutability();
 
+DROP TRIGGER IF EXISTS trg_grace_audit_log_worm_no_truncate ON grace_audit_log;
+CREATE TRIGGER trg_grace_audit_log_worm_no_truncate
+  BEFORE TRUNCATE ON grace_audit_log
+  FOR EACH STATEMENT
+  EXECUTE FUNCTION grace_enforce_worm_immutability();
+
 DROP TRIGGER IF EXISTS trg_grace_audit_merkle_batches_worm_immutable ON grace_audit_merkle_batches;
 CREATE TRIGGER trg_grace_audit_merkle_batches_worm_immutable
   BEFORE UPDATE OR DELETE ON grace_audit_merkle_batches
   FOR EACH ROW
+  EXECUTE FUNCTION grace_enforce_worm_immutability();
+
+DROP TRIGGER IF EXISTS trg_grace_audit_merkle_batches_worm_no_truncate ON grace_audit_merkle_batches;
+CREATE TRIGGER trg_grace_audit_merkle_batches_worm_no_truncate
+  BEFORE TRUNCATE ON grace_audit_merkle_batches
+  FOR EACH STATEMENT
   EXECUTE FUNCTION grace_enforce_worm_immutability();
 
 ALTER TABLE grace_audit_log ENABLE ROW LEVEL SECURITY;
@@ -64,19 +76,72 @@ ALTER TABLE grace_audit_log FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS grace_audit_log_rls_select ON grace_audit_log;
 CREATE POLICY grace_audit_log_rls_select ON grace_audit_log
   FOR SELECT
-  USING (household_id = NULLIF(current_setting('app.current_household_id', true), ''));
+  TO grace_app
+  USING (
+    household_id = grace_current_household_id()
+    AND app_current_actor_role() IN (
+      'AuthResolver',
+      'EnclaveSystem',
+      'PrivacyOfficer',
+      'SeniorOwner',
+      'PrimaryCaregiver',
+      'CaregiverEditor',
+      'FamilyMember',
+      'CareHelper',
+      'ConciergeAgent',
+      'EmergencyResponder'
+    )
+  );
 DROP POLICY IF EXISTS grace_audit_log_rls_insert ON grace_audit_log;
 CREATE POLICY grace_audit_log_rls_insert ON grace_audit_log
   FOR INSERT
-  WITH CHECK (household_id = NULLIF(current_setting('app.current_household_id', true), ''));
+  TO grace_app
+  WITH CHECK (
+    household_id = grace_current_household_id()
+    AND app_current_actor_role() IN (
+      'AuthResolver',
+      'EnclaveSystem',
+      'PrivacyOfficer',
+      'SeniorOwner',
+      'PrimaryCaregiver',
+      'CaregiverEditor',
+      'FamilyMember',
+      'CareHelper',
+      'ConciergeAgent',
+      'EmergencyResponder'
+    )
+  );
 
 ALTER TABLE grace_audit_merkle_batches ENABLE ROW LEVEL SECURITY;
 ALTER TABLE grace_audit_merkle_batches FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS grace_audit_merkle_batches_rls_select ON grace_audit_merkle_batches;
 CREATE POLICY grace_audit_merkle_batches_rls_select ON grace_audit_merkle_batches
   FOR SELECT
-  USING (household_id = NULLIF(current_setting('app.current_household_id', true), ''));
+  TO grace_app
+  USING (
+    household_id = grace_current_household_id()
+    AND app_current_actor_role() IN (
+      'AuthResolver',
+      'EnclaveSystem',
+      'PrivacyOfficer',
+      'SeniorOwner',
+      'PrimaryCaregiver',
+      'CaregiverEditor',
+      'FamilyMember',
+      'CareHelper',
+      'ConciergeAgent',
+      'EmergencyResponder'
+    )
+  );
 DROP POLICY IF EXISTS grace_audit_merkle_batches_rls_insert ON grace_audit_merkle_batches;
 CREATE POLICY grace_audit_merkle_batches_rls_insert ON grace_audit_merkle_batches
   FOR INSERT
-  WITH CHECK (household_id = NULLIF(current_setting('app.current_household_id', true), ''));
+  TO grace_app
+  WITH CHECK (
+    household_id = grace_current_household_id()
+    AND app_current_actor_role() IN ('EnclaveSystem', 'PrivacyOfficer', 'SeniorOwner', 'PrimaryCaregiver')
+  );
+
+GRANT SELECT, INSERT ON grace_audit_log, grace_audit_merkle_batches TO grace_app;
+GRANT USAGE, SELECT ON SEQUENCE grace_audit_merkle_batches_batch_id_seq TO grace_app;
+REVOKE UPDATE, DELETE, TRUNCATE ON grace_audit_log, grace_audit_merkle_batches FROM grace_app, PUBLIC;

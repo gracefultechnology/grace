@@ -95,6 +95,7 @@ CREATE TABLE IF NOT EXISTS grace_emergency_incidents (
   break_glass_active BOOLEAN NOT NULL DEFAULT FALSE,
   break_glass_remaining_min INTEGER NOT NULL DEFAULT 0
     CHECK (break_glass_remaining_min >= 0 AND break_glass_remaining_min <= 15),
+  break_glass_expires_at TIMESTAMPTZ,
   break_glass_reattestations INTEGER NOT NULL DEFAULT 0 CHECK (break_glass_reattestations >= 0),
   break_glass_holder TEXT NOT NULL DEFAULT 'SosPrimaryCaregiver'
     CHECK (break_glass_holder IN (
@@ -111,6 +112,43 @@ CREATE TABLE IF NOT EXISTS grace_emergency_incidents (
   PRIMARY KEY (household_id, incident_id)
 );
 
+CREATE TABLE IF NOT EXISTS grace_concierge_voice_calls (
+  household_id TEXT PRIMARY KEY REFERENCES grace_households(household_id) ON DELETE CASCADE,
+  call_ref TEXT,
+  phase TEXT NOT NULL DEFAULT 'CallIdle'
+    CHECK (phase IN (
+      'CallIdle',
+      'Dialing',
+      'Disclosing',
+      'ActiveConversation',
+      'HoldMonitor',
+      'WarmConference',
+      'LeavingVoicemail',
+      'HumanTransferred',
+      'CallEnded'
+    )),
+  caller_id_source TEXT NOT NULL DEFAULT 'NoCallerId'
+    CHECK (caller_id_source IN ('NoCallerId', 'SharedAttestedPoolDid', 'SeniorPersonalNumber')),
+  attestation TEXT NOT NULL DEFAULT 'NoAttestation'
+    CHECK (attestation IN ('NoAttestation', 'StirShakenA', 'StirShakenB', 'StirShakenC')),
+  branded_active BOOLEAN NOT NULL DEFAULT FALSE,
+  branded_reason TEXT NOT NULL DEFAULT '',
+  dedicated_agent_number_issued BOOLEAN NOT NULL DEFAULT FALSE CHECK (dedicated_agent_number_issued = FALSE),
+  opening_disclosure_played BOOLEAN NOT NULL DEFAULT FALSE,
+  consent TEXT NOT NULL DEFAULT 'ConsentPending'
+    CHECK (consent IN ('ConsentPending', 'ConsentGranted', 'ConsentNotesRefused', 'ConsentAiRefused')),
+  persistent_notes_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+  raw_audio_retention_seconds INTEGER NOT NULL DEFAULT 0 CHECK (raw_audio_retention_seconds = 0),
+  llm_active BOOLEAN NOT NULL DEFAULT FALSE,
+  hold_minutes INTEGER NOT NULL DEFAULT 0 CHECK (hold_minutes >= 0 AND hold_minutes <= 25),
+  conference_bridged BOOLEAN NOT NULL DEFAULT FALSE,
+  voicemail_left BOOLEAN NOT NULL DEFAULT FALSE,
+  voicemail_message TEXT NOT NULL DEFAULT '',
+  inbound_rejected_count INTEGER NOT NULL DEFAULT 0 CHECK (inbound_rejected_count >= 0),
+  redial_routed_count INTEGER NOT NULL DEFAULT 0 CHECK (redial_routed_count >= 0),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 CREATE INDEX IF NOT EXISTS idx_grace_documents_household_status
   ON grace_documents (household_id, quarantine_status, visibility_scope);
 
@@ -120,23 +158,204 @@ CREATE INDEX IF NOT EXISTS idx_grace_concierge_tasks_household_phase
 ALTER TABLE grace_documents ENABLE ROW LEVEL SECURITY;
 ALTER TABLE grace_documents FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS grace_documents_rls_isolation ON grace_documents;
-CREATE POLICY grace_documents_rls_isolation ON grace_documents
-  FOR ALL
-  USING (household_id = NULLIF(current_setting('app.current_household_id', true), ''))
-  WITH CHECK (household_id = NULLIF(current_setting('app.current_household_id', true), ''));
+DROP POLICY IF EXISTS grace_documents_rls_select ON grace_documents;
+CREATE POLICY grace_documents_rls_select ON grace_documents
+  FOR SELECT
+  TO grace_app
+  USING (
+    household_id = grace_current_household_id()
+    AND (
+      CASE app_current_actor_role()
+        WHEN 'PrimaryCaregiver' THEN true
+        WHEN 'CaregiverEditor' THEN true
+        WHEN 'SeniorOwner' THEN visibility_scope = 'SeniorAndCaregiver'
+        WHEN 'FamilyMember' THEN visibility_scope = 'SeniorAndCaregiver' AND NOT high_sensitivity
+        WHEN 'CareHelper' THEN visibility_scope = 'SeniorAndCaregiver' AND doc_category IN ('HomeTroubleshootingGuide', 'CareRoutineAndLifeStory')
+        WHEN 'ConciergeAgent' THEN
+          agent_context_allowed = true
+          AND quarantine_status = 'VerifiedDoc'
+          AND NOT high_sensitivity
+        WHEN 'EmergencyResponder' THEN
+          app_current_break_glass_active() = true
+          AND quarantine_status = 'VerifiedDoc'
+          AND doc_category IN ('MedicationSchedule', 'LegalDirective', 'InsuranceCard', 'CareProviderContact')
+        WHEN 'EnclaveSystem' THEN true
+        ELSE false
+      END
+    )
+  );
+DROP POLICY IF EXISTS grace_documents_rls_insert ON grace_documents;
+CREATE POLICY grace_documents_rls_insert ON grace_documents
+  FOR INSERT
+  TO grace_app
+  WITH CHECK (
+    household_id = grace_current_household_id()
+    AND app_current_actor_role() IN ('SeniorOwner', 'PrimaryCaregiver', 'CaregiverEditor')
+  );
+DROP POLICY IF EXISTS grace_documents_rls_update ON grace_documents;
+CREATE POLICY grace_documents_rls_update ON grace_documents
+  FOR UPDATE
+  TO grace_app
+  USING (
+    household_id = grace_current_household_id()
+    AND app_current_actor_role() IN ('SeniorOwner', 'PrimaryCaregiver', 'CaregiverEditor')
+  )
+  WITH CHECK (
+    household_id = grace_current_household_id()
+    AND app_current_actor_role() IN ('SeniorOwner', 'PrimaryCaregiver', 'CaregiverEditor')
+  );
+DROP POLICY IF EXISTS grace_documents_rls_delete ON grace_documents;
+CREATE POLICY grace_documents_rls_delete ON grace_documents
+  FOR DELETE
+  TO grace_app
+  USING (
+    household_id = grace_current_household_id()
+    AND app_current_actor_role() IN ('EnclaveSystem', 'PrivacyOfficer', 'SeniorOwner', 'PrimaryCaregiver')
+  );
 
 ALTER TABLE grace_concierge_tasks ENABLE ROW LEVEL SECURITY;
 ALTER TABLE grace_concierge_tasks FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS grace_concierge_tasks_rls_isolation ON grace_concierge_tasks;
-CREATE POLICY grace_concierge_tasks_rls_isolation ON grace_concierge_tasks
-  FOR ALL
-  USING (household_id = NULLIF(current_setting('app.current_household_id', true), ''))
-  WITH CHECK (household_id = NULLIF(current_setting('app.current_household_id', true), ''));
+DROP POLICY IF EXISTS grace_concierge_tasks_rls_select ON grace_concierge_tasks;
+CREATE POLICY grace_concierge_tasks_rls_select ON grace_concierge_tasks
+  FOR SELECT
+  TO grace_app
+  USING (
+    household_id = grace_current_household_id()
+    AND app_current_actor_role() IN (
+      'SeniorOwner',
+      'PrimaryCaregiver',
+      'CaregiverEditor',
+      'FamilyMember',
+      'CareHelper',
+      'ConciergeAgent',
+      'EnclaveSystem'
+    )
+  );
+DROP POLICY IF EXISTS grace_concierge_tasks_rls_insert ON grace_concierge_tasks;
+CREATE POLICY grace_concierge_tasks_rls_insert ON grace_concierge_tasks
+  FOR INSERT
+  TO grace_app
+  WITH CHECK (
+    household_id = grace_current_household_id()
+    AND app_current_actor_role() IN ('SeniorOwner', 'PrimaryCaregiver', 'CaregiverEditor', 'ConciergeAgent')
+  );
+DROP POLICY IF EXISTS grace_concierge_tasks_rls_update ON grace_concierge_tasks;
+CREATE POLICY grace_concierge_tasks_rls_update ON grace_concierge_tasks
+  FOR UPDATE
+  TO grace_app
+  USING (
+    household_id = grace_current_household_id()
+    AND app_current_actor_role() IN ('SeniorOwner', 'PrimaryCaregiver', 'CaregiverEditor', 'ConciergeAgent')
+  )
+  WITH CHECK (
+    household_id = grace_current_household_id()
+    AND app_current_actor_role() IN ('SeniorOwner', 'PrimaryCaregiver', 'CaregiverEditor', 'ConciergeAgent')
+  );
+DROP POLICY IF EXISTS grace_concierge_tasks_rls_delete ON grace_concierge_tasks;
+CREATE POLICY grace_concierge_tasks_rls_delete ON grace_concierge_tasks
+  FOR DELETE
+  TO grace_app
+  USING (
+    household_id = grace_current_household_id()
+    AND app_current_actor_role() IN ('EnclaveSystem', 'PrivacyOfficer', 'SeniorOwner', 'PrimaryCaregiver')
+  );
 
 ALTER TABLE grace_emergency_incidents ENABLE ROW LEVEL SECURITY;
 ALTER TABLE grace_emergency_incidents FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS grace_emergency_incidents_rls_isolation ON grace_emergency_incidents;
-CREATE POLICY grace_emergency_incidents_rls_isolation ON grace_emergency_incidents
-  FOR ALL
-  USING (household_id = NULLIF(current_setting('app.current_household_id', true), ''))
-  WITH CHECK (household_id = NULLIF(current_setting('app.current_household_id', true), ''));
+DROP POLICY IF EXISTS grace_emergency_incidents_rls_select ON grace_emergency_incidents;
+CREATE POLICY grace_emergency_incidents_rls_select ON grace_emergency_incidents
+  FOR SELECT
+  TO grace_app
+  USING (
+    household_id = grace_current_household_id()
+    AND app_current_actor_role() IN (
+      'SeniorOwner',
+      'PrimaryCaregiver',
+      'CaregiverEditor',
+      'ConciergeAgent',
+      'EmergencyResponder',
+      'EnclaveSystem'
+    )
+  );
+DROP POLICY IF EXISTS grace_emergency_incidents_rls_insert ON grace_emergency_incidents;
+CREATE POLICY grace_emergency_incidents_rls_insert ON grace_emergency_incidents
+  FOR INSERT
+  TO grace_app
+  WITH CHECK (
+    household_id = grace_current_household_id()
+    AND app_current_actor_role() IN ('SeniorOwner', 'PrimaryCaregiver', 'ConciergeAgent', 'EmergencyResponder', 'EnclaveSystem')
+  );
+DROP POLICY IF EXISTS grace_emergency_incidents_rls_update ON grace_emergency_incidents;
+CREATE POLICY grace_emergency_incidents_rls_update ON grace_emergency_incidents
+  FOR UPDATE
+  TO grace_app
+  USING (
+    household_id = grace_current_household_id()
+    AND app_current_actor_role() IN ('SeniorOwner', 'PrimaryCaregiver', 'ConciergeAgent', 'EmergencyResponder', 'EnclaveSystem')
+  )
+  WITH CHECK (
+    household_id = grace_current_household_id()
+    AND app_current_actor_role() IN ('SeniorOwner', 'PrimaryCaregiver', 'ConciergeAgent', 'EmergencyResponder', 'EnclaveSystem')
+  );
+DROP POLICY IF EXISTS grace_emergency_incidents_rls_delete ON grace_emergency_incidents;
+CREATE POLICY grace_emergency_incidents_rls_delete ON grace_emergency_incidents
+  FOR DELETE
+  TO grace_app
+  USING (
+    household_id = grace_current_household_id()
+    AND app_current_actor_role() IN ('EnclaveSystem', 'PrivacyOfficer')
+  );
+
+ALTER TABLE grace_concierge_voice_calls ENABLE ROW LEVEL SECURITY;
+ALTER TABLE grace_concierge_voice_calls FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS grace_concierge_voice_calls_rls_select ON grace_concierge_voice_calls;
+CREATE POLICY grace_concierge_voice_calls_rls_select ON grace_concierge_voice_calls
+  FOR SELECT
+  TO grace_app
+  USING (
+    household_id = grace_current_household_id()
+    AND app_current_actor_role() IN ('SeniorOwner', 'PrimaryCaregiver', 'CaregiverEditor', 'ConciergeAgent', 'EnclaveSystem')
+  );
+DROP POLICY IF EXISTS grace_concierge_voice_calls_rls_insert ON grace_concierge_voice_calls;
+CREATE POLICY grace_concierge_voice_calls_rls_insert ON grace_concierge_voice_calls
+  FOR INSERT
+  TO grace_app
+  WITH CHECK (
+    household_id = grace_current_household_id()
+    AND app_current_actor_role() IN ('SeniorOwner', 'PrimaryCaregiver', 'ConciergeAgent', 'EnclaveSystem')
+  );
+DROP POLICY IF EXISTS grace_concierge_voice_calls_rls_update ON grace_concierge_voice_calls;
+CREATE POLICY grace_concierge_voice_calls_rls_update ON grace_concierge_voice_calls
+  FOR UPDATE
+  TO grace_app
+  USING (
+    household_id = grace_current_household_id()
+    AND app_current_actor_role() IN ('SeniorOwner', 'PrimaryCaregiver', 'ConciergeAgent', 'EnclaveSystem')
+  )
+  WITH CHECK (
+    household_id = grace_current_household_id()
+    AND app_current_actor_role() IN ('SeniorOwner', 'PrimaryCaregiver', 'ConciergeAgent', 'EnclaveSystem')
+  );
+DROP POLICY IF EXISTS grace_concierge_voice_calls_rls_delete ON grace_concierge_voice_calls;
+CREATE POLICY grace_concierge_voice_calls_rls_delete ON grace_concierge_voice_calls
+  FOR DELETE
+  TO grace_app
+  USING (
+    household_id = grace_current_household_id()
+    AND app_current_actor_role() IN ('EnclaveSystem', 'PrivacyOfficer')
+  );
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON
+  grace_documents,
+  grace_concierge_tasks,
+  grace_emergency_incidents,
+  grace_concierge_voice_calls
+TO grace_app;
+REVOKE TRUNCATE ON
+  grace_documents,
+  grace_concierge_tasks,
+  grace_emergency_incidents,
+  grace_concierge_voice_calls
+FROM grace_app, PUBLIC;

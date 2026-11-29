@@ -1,18 +1,83 @@
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'grace_app') THEN
+    CREATE ROLE grace_app
+      NOSUPERUSER
+      NOCREATEDB
+      NOCREATEROLE
+      NOINHERIT
+      LOGIN
+      NOBYPASSRLS;
+  ELSE
+    ALTER ROLE grace_app
+      NOSUPERUSER
+      NOCREATEDB
+      NOCREATEROLE
+      NOINHERIT
+      NOBYPASSRLS;
+  END IF;
+END
+$$;
+
+GRANT USAGE ON SCHEMA public TO grace_app;
+
+CREATE OR REPLACE FUNCTION grace_current_household_id()
+RETURNS TEXT
+LANGUAGE sql
+STABLE
+AS $$
+  SELECT NULLIF(current_setting('app.current_household_id', true), '');
+$$;
+
+CREATE OR REPLACE FUNCTION grace_current_account_key()
+RETURNS TEXT
+LANGUAGE sql
+STABLE
+AS $$
+  SELECT NULLIF(current_setting('app.current_account_key', true), '');
+$$;
+
+CREATE OR REPLACE FUNCTION grace_current_is_vault_executor()
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+AS $$
+  SELECT COALESCE(NULLIF(current_setting('app.current_is_vault_executor', true), '')::boolean, false);
+$$;
+
+CREATE OR REPLACE FUNCTION app_current_actor_role()
+RETURNS TEXT
+LANGUAGE sql
+STABLE
+AS $$
+  SELECT NULLIF(current_setting('app.current_actor_role', true), '');
+$$;
+
+CREATE OR REPLACE FUNCTION app_current_break_glass_active()
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+AS $$
+  SELECT COALESCE(NULLIF(current_setting('app.break_glass_active', true), '')::boolean, false);
+$$;
+
 CREATE TABLE IF NOT EXISTS grace_households (
   household_id TEXT PRIMARY KEY,
-  account_key TEXT NOT NULL,
-  organization_id TEXT NOT NULL,
+  account_key TEXT,
+  organization_id TEXT,
   care_plan_mode TEXT NOT NULL DEFAULT 'Independent'
     CHECK (care_plan_mode IN ('Independent', 'Collaborative', 'ManagedMemorySupport')),
   vault_mode TEXT NOT NULL DEFAULT 'SeniorFull'
     CHECK (vault_mode IN ('SeniorFull', 'SeniorAutofillOnly')),
+  vault_epoch INTEGER NOT NULL DEFAULT 1 CHECK (vault_epoch >= 1),
   enclave_tenant_num INTEGER NOT NULL DEFAULT 1 CHECK (enclave_tenant_num > 0),
   active_phi_stored BOOLEAN NOT NULL DEFAULT TRUE,
   senior_veto_count INTEGER NOT NULL DEFAULT 0 CHECK (senior_veto_count >= 0),
   pending_caregiver_action BOOLEAN NOT NULL DEFAULT FALSE,
   circle_revision INTEGER NOT NULL DEFAULT 0 CHECK (circle_revision >= 0),
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CHECK (active_phi_stored = TRUE OR (account_key IS NULL AND organization_id IS NULL))
 );
 
 CREATE TABLE IF NOT EXISTS grace_care_circle_members (
@@ -31,11 +96,23 @@ CREATE TABLE IF NOT EXISTS grace_care_circle_members (
   member_status TEXT NOT NULL
     CHECK (member_status IN ('InvitedMember', 'ActiveMember', 'RevokedMember')),
   invited_by TEXT NOT NULL,
+  account_key TEXT,
+  is_vault_executor BOOLEAN NOT NULL DEFAULT FALSE,
+  pending_proposal BOOLEAN NOT NULL DEFAULT FALSE,
   revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 0),
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  PRIMARY KEY (household_id, member_id)
+  PRIMARY KEY (household_id, member_id),
+  CHECK (NOT is_vault_executor OR actor_role NOT IN ('ConciergeAgent', 'EmergencyResponder'))
 );
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_grace_care_circle_household_account
+  ON grace_care_circle_members (household_id, account_key)
+  WHERE account_key IS NOT NULL;
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_grace_care_circle_account_key
+  ON grace_care_circle_members (account_key)
+  WHERE account_key IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS grace_household_keys (
   household_id TEXT PRIMARY KEY REFERENCES grace_households(household_id) ON DELETE CASCADE,
@@ -53,23 +130,192 @@ CREATE TABLE IF NOT EXISTS grace_household_keys (
 ALTER TABLE grace_households ENABLE ROW LEVEL SECURITY;
 ALTER TABLE grace_households FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS grace_households_rls_isolation ON grace_households;
-CREATE POLICY grace_households_rls_isolation ON grace_households
-  FOR ALL
-  USING (household_id = NULLIF(current_setting('app.current_household_id', true), ''))
-  WITH CHECK (household_id = NULLIF(current_setting('app.current_household_id', true), ''));
+DROP POLICY IF EXISTS grace_households_rls_select ON grace_households;
+CREATE POLICY grace_households_rls_select ON grace_households
+  FOR SELECT
+  TO grace_app
+  USING (
+    household_id = grace_current_household_id()
+    AND app_current_actor_role() IN (
+      'AuthResolver',
+      'EnclaveSystem',
+      'PrivacyOfficer',
+      'SeniorOwner',
+      'PrimaryCaregiver',
+      'CaregiverEditor',
+      'FamilyMember',
+      'CareHelper',
+      'ConciergeAgent',
+      'EmergencyResponder'
+    )
+  );
+DROP POLICY IF EXISTS grace_households_rls_insert ON grace_households;
+CREATE POLICY grace_households_rls_insert ON grace_households
+  FOR INSERT
+  TO grace_app
+  WITH CHECK (
+    household_id = grace_current_household_id()
+    AND app_current_actor_role() IN ('EnclaveSystem', 'SeniorOwner', 'PrimaryCaregiver')
+  );
+DROP POLICY IF EXISTS grace_households_rls_update ON grace_households;
+CREATE POLICY grace_households_rls_update ON grace_households
+  FOR UPDATE
+  TO grace_app
+  USING (
+    household_id = grace_current_household_id()
+    AND app_current_actor_role() IN ('EnclaveSystem', 'PrivacyOfficer', 'SeniorOwner', 'PrimaryCaregiver')
+  )
+  WITH CHECK (
+    household_id = grace_current_household_id()
+    AND app_current_actor_role() IN ('EnclaveSystem', 'PrivacyOfficer', 'SeniorOwner', 'PrimaryCaregiver')
+  );
+DROP POLICY IF EXISTS grace_households_rls_delete ON grace_households;
+CREATE POLICY grace_households_rls_delete ON grace_households
+  FOR DELETE
+  TO grace_app
+  USING (
+    household_id = grace_current_household_id()
+    AND app_current_actor_role() IN ('EnclaveSystem', 'PrivacyOfficer')
+  );
 
 ALTER TABLE grace_care_circle_members ENABLE ROW LEVEL SECURITY;
 ALTER TABLE grace_care_circle_members FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS grace_care_circle_members_rls_isolation ON grace_care_circle_members;
-CREATE POLICY grace_care_circle_members_rls_isolation ON grace_care_circle_members
-  FOR ALL
-  USING (household_id = NULLIF(current_setting('app.current_household_id', true), ''))
-  WITH CHECK (household_id = NULLIF(current_setting('app.current_household_id', true), ''));
+DROP POLICY IF EXISTS grace_care_circle_members_rls_select ON grace_care_circle_members;
+CREATE POLICY grace_care_circle_members_rls_select ON grace_care_circle_members
+  FOR SELECT
+  TO grace_app
+  USING (
+    (
+      household_id = grace_current_household_id()
+      AND app_current_actor_role() IN (
+        'AuthResolver',
+        'EnclaveSystem',
+        'PrivacyOfficer',
+        'SeniorOwner',
+        'PrimaryCaregiver',
+        'CaregiverEditor',
+        'FamilyMember',
+        'CareHelper',
+        'ConciergeAgent',
+        'EmergencyResponder'
+      )
+    )
+    OR (
+      app_current_actor_role() = 'AuthResolver'
+      AND account_key IS NOT NULL
+      AND account_key = grace_current_account_key()
+    )
+  );
+DROP POLICY IF EXISTS grace_care_circle_members_rls_insert ON grace_care_circle_members;
+CREATE POLICY grace_care_circle_members_rls_insert ON grace_care_circle_members
+  FOR INSERT
+  TO grace_app
+  WITH CHECK (
+    household_id = grace_current_household_id()
+    AND (
+      app_current_actor_role() = 'EnclaveSystem'
+      OR (app_current_actor_role() IN ('SeniorOwner', 'PrimaryCaregiver') AND actor_role <> 'SeniorOwner')
+    )
+  );
+DROP POLICY IF EXISTS grace_care_circle_members_rls_update ON grace_care_circle_members;
+CREATE POLICY grace_care_circle_members_rls_update ON grace_care_circle_members
+  FOR UPDATE
+  TO grace_app
+  USING (
+    household_id = grace_current_household_id()
+    AND (
+      app_current_actor_role() IN ('EnclaveSystem', 'SeniorOwner')
+      OR (app_current_actor_role() = 'PrimaryCaregiver' AND actor_role <> 'SeniorOwner')
+      OR (
+        app_current_actor_role() IN ('CaregiverEditor', 'FamilyMember', 'CareHelper', 'ConciergeAgent', 'EmergencyResponder')
+        AND actor_role = app_current_actor_role()
+        AND account_key = grace_current_account_key()
+        AND member_status IN ('InvitedMember', 'ActiveMember')
+      )
+    )
+  )
+  WITH CHECK (
+    household_id = grace_current_household_id()
+    AND (
+      app_current_actor_role() = 'EnclaveSystem'
+      OR (app_current_actor_role() = 'SeniorOwner' AND (actor_role <> 'SeniorOwner' OR member_status = 'ActiveMember'))
+      OR (app_current_actor_role() = 'PrimaryCaregiver' AND actor_role <> 'SeniorOwner')
+      OR (
+        app_current_actor_role() IN ('CaregiverEditor', 'FamilyMember', 'CareHelper', 'ConciergeAgent', 'EmergencyResponder')
+        AND actor_role = app_current_actor_role()
+        AND account_key = grace_current_account_key()
+        AND member_status = 'ActiveMember'
+      )
+    )
+  );
+DROP POLICY IF EXISTS grace_care_circle_members_rls_delete ON grace_care_circle_members;
+CREATE POLICY grace_care_circle_members_rls_delete ON grace_care_circle_members
+  FOR DELETE
+  TO grace_app
+  USING (
+    household_id = grace_current_household_id()
+    AND (
+      app_current_actor_role() IN ('EnclaveSystem', 'PrivacyOfficer')
+      OR (app_current_actor_role() IN ('SeniorOwner', 'PrimaryCaregiver') AND actor_role <> 'SeniorOwner')
+    )
+  );
 
 ALTER TABLE grace_household_keys ENABLE ROW LEVEL SECURITY;
 ALTER TABLE grace_household_keys FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS grace_household_keys_rls_isolation ON grace_household_keys;
-CREATE POLICY grace_household_keys_rls_isolation ON grace_household_keys
-  FOR ALL
-  USING (household_id = NULLIF(current_setting('app.current_household_id', true), ''))
-  WITH CHECK (household_id = NULLIF(current_setting('app.current_household_id', true), ''));
+DROP POLICY IF EXISTS grace_household_keys_rls_select ON grace_household_keys;
+CREATE POLICY grace_household_keys_rls_select ON grace_household_keys
+  FOR SELECT
+  TO grace_app
+  USING (
+    household_id = grace_current_household_id()
+    AND app_current_actor_role() IN (
+      'AuthResolver',
+      'EnclaveSystem',
+      'PrivacyOfficer',
+      'SeniorOwner',
+      'PrimaryCaregiver',
+      'CaregiverEditor',
+      'FamilyMember',
+      'CareHelper',
+      'ConciergeAgent',
+      'EmergencyResponder'
+    )
+  );
+DROP POLICY IF EXISTS grace_household_keys_rls_insert ON grace_household_keys;
+CREATE POLICY grace_household_keys_rls_insert ON grace_household_keys
+  FOR INSERT
+  TO grace_app
+  WITH CHECK (
+    household_id = grace_current_household_id()
+    AND app_current_actor_role() IN ('EnclaveSystem', 'PrivacyOfficer')
+  );
+DROP POLICY IF EXISTS grace_household_keys_rls_update ON grace_household_keys;
+CREATE POLICY grace_household_keys_rls_update ON grace_household_keys
+  FOR UPDATE
+  TO grace_app
+  USING (
+    household_id = grace_current_household_id()
+    AND app_current_actor_role() IN ('EnclaveSystem', 'PrivacyOfficer')
+  )
+  WITH CHECK (
+    household_id = grace_current_household_id()
+    AND app_current_actor_role() IN ('EnclaveSystem', 'PrivacyOfficer')
+  );
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON grace_households, grace_care_circle_members TO grace_app;
+GRANT SELECT, INSERT, UPDATE ON grace_household_keys TO grace_app;
+REVOKE DELETE, TRUNCATE ON grace_household_keys FROM grace_app, PUBLIC;
+REVOKE TRUNCATE ON grace_households, grace_care_circle_members FROM grace_app, PUBLIC;
+
+DO $$
+BEGIN
+  IF to_regclass('public.accounts') IS NOT NULL THEN
+    EXECUTE 'GRANT SELECT ON TABLE public.accounts TO grace_app';
+  END IF;
+  IF to_regclass('public.sessions') IS NOT NULL THEN
+    EXECUTE 'GRANT SELECT ON TABLE public.sessions TO grace_app';
+  END IF;
+END
+$$;

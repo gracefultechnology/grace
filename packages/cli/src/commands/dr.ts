@@ -13,7 +13,7 @@ import {
   writeHumanLines,
 } from "./parse.ts";
 
-const DR_USAGE = "pnpm cli dr verify-restore --manifest <json> [--max-rpo-minutes <n>] [--max-rto-minutes <n>] [--json]";
+const DR_USAGE = "pnpm cli dr verify-restore --manifest <json> --trusted-key <pem> [--max-rpo-minutes <n>] [--max-rto-minutes <n>] [--json]";
 const DEFAULT_MAX_RPO_MINUTES = 15;
 const DEFAULT_MAX_RTO_MINUTES = 60;
 
@@ -32,7 +32,7 @@ const DrRestoreManifestSchema = Schema.Struct({
   hdekPresent: Schema.Boolean,
   wormAuditIntact: Schema.Boolean,
   wormRetentionDays: Schema.optionalKey(Schema.Finite),
-  signerPublicKeyPem: NonBlankText,
+  signerPublicKeyPem: Schema.optionalKey(NonBlankText),
   signatureHex: NonBlankText,
 });
 
@@ -70,13 +70,14 @@ export function canonicalDrManifestPayload(manifest: UnsignedDrRestoreManifest):
   ]);
 }
 
-function verifyManifestSignature(manifest: DrRestoreManifest): boolean {
+function verifyManifestSignature(manifest: DrRestoreManifest, trustedPublicKeyPem: string): boolean {
   if (!/^(?:[\da-f]{2})+$/i.test(manifest.signatureHex)) return false;
   try {
+    const trustedKey = crypto.createPublicKey(trustedPublicKeyPem);
     return crypto.verify(
       null,
       Buffer.from(canonicalDrManifestPayload(manifest), "utf8"),
-      manifest.signerPublicKeyPem,
+      trustedKey,
       Buffer.from(manifest.signatureHex, "hex"),
     );
   } catch {
@@ -84,7 +85,44 @@ function verifyManifestSignature(manifest: DrRestoreManifest): boolean {
   }
 }
 
-function verifyBackupChecksum(manifest: DrRestoreManifest, manifestPath: string): boolean {
+function sha256FileStream(filePath: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const hash = crypto.createHash("sha256");
+    const stream = fs.createReadStream(filePath);
+    stream.on("data", (chunk) => {
+      hash.update(chunk);
+    });
+    stream.on("error", reject);
+    stream.on("end", () => {
+      resolve(hash.digest("hex"));
+    });
+  });
+}
+
+function resolveContainedBackupFile(manifestPath: string, backupFile: string): string | undefined {
+  if (backupFile.includes("\0") || path.isAbsolute(backupFile)) return undefined;
+  const normalized = path.posix.normalize(backupFile.replaceAll("\\", "/"));
+  if (normalized === ".." || normalized.startsWith("../") || normalized.startsWith("/")) return undefined;
+  let realManifestDir: string;
+  try {
+    realManifestDir = fs.realpathSync(path.dirname(manifestPath));
+  } catch {
+    return undefined;
+  }
+  const resolvedBackup = path.resolve(realManifestDir, backupFile);
+  if (!fs.existsSync(resolvedBackup)) return undefined;
+  let realBackup: string;
+  try {
+    realBackup = fs.realpathSync(resolvedBackup);
+  } catch {
+    return undefined;
+  }
+  if (!realBackup.startsWith(`${realManifestDir}${path.sep}`)) return undefined;
+  if (!fs.statSync(realBackup).isFile()) return undefined;
+  return realBackup;
+}
+
+async function verifyBackupChecksum(manifest: DrRestoreManifest, manifestPath: string): Promise<boolean> {
   if (!isLowerSha256Hex(manifest.backupChecksumSha256)) return false;
   const hasRestored = manifest.restoredChecksumSha256 !== undefined;
   const hasFile = manifest.backupFile !== undefined;
@@ -96,10 +134,14 @@ function verifyBackupChecksum(manifest: DrRestoreManifest, manifestPath: string)
   }
 
   if (manifest.backupFile !== undefined) {
-    const resolvedBackup = path.resolve(path.dirname(manifestPath), manifest.backupFile);
-    if (!fs.existsSync(resolvedBackup) || !fs.statSync(resolvedBackup).isFile()) return false;
-    const digest = crypto.createHash("sha256").update(fs.readFileSync(resolvedBackup)).digest("hex");
-    if (!timingSafeEqualStrings(manifest.backupChecksumSha256, digest)) return false;
+    const containedBackup = resolveContainedBackupFile(manifestPath, manifest.backupFile);
+    if (containedBackup === undefined) return false;
+    try {
+      const digest = await sha256FileStream(containedBackup);
+      if (!timingSafeEqualStrings(manifest.backupChecksumSha256, digest)) return false;
+    } catch {
+      return false;
+    }
   }
 
   return true;
@@ -127,6 +169,11 @@ export const drCommand = defineCommand({
       short: "m",
       description: "Path to signed DR restore drill manifest JSON",
     },
+    "trusted-key": {
+      kind: "string",
+      short: "k",
+      description: "Path to external trusted Ed25519 signer public key PEM",
+    },
     "max-rpo-minutes": {
       kind: "string",
       description: "Maximum allowed RPO in minutes (default: 15)",
@@ -136,12 +183,15 @@ export const drCommand = defineCommand({
       description: "Maximum allowed RTO in minutes (default: 60)",
     },
   },
-  run: ({ flags, positionals }, ctx) => {
+  run: async ({ flags, positionals }, ctx) => {
     const subError = requireSubcommand(positionals, "verify-restore", DR_USAGE);
     if (subError) return subError;
 
     const manifestFlag = requireNonEmptyFlag(flags.manifest, "manifest", DR_USAGE);
     if (!manifestFlag.ok) return manifestFlag.failure;
+
+    const trustedKeyFlag = requireNonEmptyFlag(flags["trusted-key"], "trusted-key", DR_USAGE);
+    if (!trustedKeyFlag.ok) return trustedKeyFlag.failure;
 
     const maxRpo = parseNonNegativeNumberFlag(flags["max-rpo-minutes"], DEFAULT_MAX_RPO_MINUTES, "max-rpo-minutes");
     if (!maxRpo.ok) return maxRpo.failure;
@@ -151,6 +201,9 @@ export const drCommand = defineCommand({
 
     const loaded = readUtf8File(ctx.cwd, manifestFlag.value);
     if (!loaded.ok) return loaded.failure;
+
+    const trustedKey = readUtf8File(ctx.cwd, trustedKeyFlag.value);
+    if (!trustedKey.ok) return trustedKey.failure;
 
     let rawManifest: unknown;
     try {
@@ -167,13 +220,13 @@ export const drCommand = defineCommand({
     const manifest = decoded.value;
     const failures: string[] = [];
 
-    if (!verifyManifestSignature(manifest)) failures.push("invalid_manifest_signature");
+    if (!verifyManifestSignature(manifest, trustedKey.value.content)) failures.push("invalid_manifest_signature");
     if (manifest.rpoMinutes < 0) failures.push("negative_rpo_minutes");
     else if (manifest.rpoMinutes > maxRpo.value) failures.push("rpo_exceeds_limit");
     if (manifest.rtoMinutes < 0) failures.push("negative_rto_minutes");
     else if (manifest.rtoMinutes > maxRto.value) failures.push("rto_exceeds_limit");
 
-    const checksumValid = verifyBackupChecksum(manifest, loaded.value.resolvedPath);
+    const checksumValid = await verifyBackupChecksum(manifest, loaded.value.resolvedPath);
     if (!checksumValid) failures.push("invalid_backup_checksum");
     if (!manifest.rlsForced) failures.push("rls_not_forced");
     if (!manifest.hdekPresent) failures.push("hdek_not_present");

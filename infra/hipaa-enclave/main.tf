@@ -517,10 +517,17 @@ data "aws_iam_policy_document" "audit_sealer_permissions" {
     sid = "EncryptWithComplianceAuditCmk"
     actions = [
       "kms:Encrypt",
+      "kms:Decrypt",
       "kms:GenerateDataKey",
       "kms:DescribeKey"
     ]
     resources = [aws_kms_key.compliance_audit.arn]
+
+    condition {
+      test     = "StringEquals"
+      variable = "kms:ViaService"
+      values   = ["s3.${data.aws_region.current.name}.amazonaws.com"]
+    }
   }
 }
 
@@ -814,6 +821,11 @@ resource "aws_db_parameter_group" "phi_postgres" {
     name  = "log_min_duration_statement"
     value = "1000"
   }
+
+  parameter {
+    name  = "log_parameter_max_length"
+    value = "0"
+  }
 }
 
 data "aws_iam_policy_document" "rds_monitoring_assume" {
@@ -906,10 +918,8 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "document_vault_ac
 
   rule {
     apply_server_side_encryption_by_default {
-      sse_algorithm     = "aws:kms"
-      kms_master_key_id = aws_kms_key.enclave_logs.arn
+      sse_algorithm = "AES256"
     }
-    bucket_key_enabled = true
   }
 }
 
@@ -1121,6 +1131,7 @@ data "aws_iam_policy_document" "kms_compliance_audit" {
     sid = "AllowEnclaveAuditSealerEncryption"
     actions = [
       "kms:Encrypt",
+      "kms:Decrypt",
       "kms:GenerateDataKey",
       "kms:DescribeKey"
     ]
@@ -1129,6 +1140,12 @@ data "aws_iam_policy_document" "kms_compliance_audit" {
     principals {
       type        = "AWS"
       identifiers = [aws_iam_role.audit_sealer.arn]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "kms:ViaService"
+      values   = ["s3.${data.aws_region.current.name}.amazonaws.com"]
     }
   }
 }
@@ -1185,10 +1202,8 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "compliance_audit_
 
   rule {
     apply_server_side_encryption_by_default {
-      sse_algorithm     = "aws:kms"
-      kms_master_key_id = aws_kms_key.compliance_audit.arn
+      sse_algorithm = "AES256"
     }
-    bucket_key_enabled = true
   }
 }
 
@@ -1389,7 +1404,7 @@ resource "aws_lb_target_group" "phi_api" {
   health_check {
     enabled             = true
     protocol            = "HTTPS"
-    path                = "/healthz"
+    path                = "/health"
     matcher             = "200"
     healthy_threshold   = 2
     unhealthy_threshold = 3

@@ -1,5 +1,5 @@
 // spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/platform/zoneTwoBoundary.md, "Story: Scrub all outbound Zone-2 requests with a fail-closed per-vendor allowlist"; spec/shared/auditLog.md, "Story: Append tamper-evident audit records for every sensitive event"; spec/shared/careCircle.md, "Story: Invite and verify members of the senior's care circle"; spec/shared/vaultCrypto.md, "Story: Pair the senior tablet and enforce zero-knowledge secret isolation"; spec/shared/emergencyResponse.md, "Story: Issue 15-minute Emergency Medical Break-Glass strictly barred from vault and billing"; spec/concierge/orchestration.md, "Story: Scope and execute a concierge request with explicit approval"; spec/concierge/outboundVoice.md, "Story: Place outbound calls from an A-attested shared pool without spoofing or a dedicated agent number"
-import type { CloudEndpoint, FieldKind, ZoneTwoProjectedPayload } from "@repo/platform"
+import type { BoundaryActor, CloudEndpoint, FieldKind, ZoneTwoProjectedPayload, ZoneTwoVendor } from "@repo/platform"
 import { Schema } from "effect"
 
 export interface EnclaveDbClient {
@@ -11,6 +11,15 @@ export interface EnclaveDbClient {
 
 export interface EnclaveEnv {
   readonly ENCLAVE_ZONE_MODE?: string
+  readonly WEB_ORIGIN?: string
+  readonly PUBLIC_API_ORIGIN?: string
+  readonly ZONE1_BAA_EXECUTED?: string
+  readonly DISPATCH_UL_BAA_EXECUTED?: string
+  readonly TELNYX_BAA_EXECUTED?: string
+  readonly TELNYX_BAA_API_URL?: string
+  readonly TELNYX_BAA_API_KEY?: string
+  readonly LIVEKIT_BAA_URL?: string
+  readonly CARRIER_WEBHOOK_SECRET?: string
 }
 
 export const ZONE_ONE_BAA_ENDPOINTS: readonly CloudEndpoint[] = [
@@ -38,6 +47,16 @@ const RESOLVED_CLOUD_ENDPOINTS: ReadonlyMap<string, CloudEndpoint> = new Map<str
   ["ZoneTwoVendorEndpoint", "ZoneTwoVendorEndpoint"],
 ])
 
+const FORBIDDEN_SYSTEM_ACTORS: ReadonlySet<string> = new Set([
+  "EnclaveSystem",
+  "PrivacyOfficer",
+  "VaultEnclave",
+  "SosEnclaveHost",
+  "AuditEnclaveService",
+  "ProviderObserver",
+  "CarrierSystem",
+])
+
 const NonBlankText = Schema.NonEmptyString.check(Schema.isPattern(/\S/))
 const Hex12Bytes = Schema.String.check(Schema.isPattern(/^[0-9a-f]{24}$/))
 const Hex16Bytes = Schema.String.check(Schema.isPattern(/^[0-9a-f]{32}$/))
@@ -49,14 +68,6 @@ const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 
 const AuditCategorySchema = Schema.Literals(["Phi", "Vault", "RemoteControl", "VoiceCall", "Emergency", "BreakGlass", "Auth"])
 const AuditResultKindSchema = Schema.Literals(["AllowAudit", "DenyAudit", "ErrorAudit"])
-const AuditActorSchema = Schema.Literals([
-  "AuditSenior",
-  "AuditPrimaryCaregiver",
-  "AuditCaregiver",
-  "AuditConcierge",
-  "AuditResponder",
-  "AuditEnclaveService",
-])
 
 export const AuditAppendBodySchema = Schema.Struct({
   category: AuditCategorySchema,
@@ -64,17 +75,11 @@ export const AuditAppendBodySchema = Schema.Struct({
   actionCode: NonBlankText,
   rawPayload: Schema.optionalKey(Schema.String),
   sealBatch: Schema.optionalKey(Schema.Boolean),
-  by: AuditActorSchema,
 })
 
-const EnclaveActorSchema = Schema.Literals(["HouseholdMember", "CaregiverAdmin", "PrivacyOfficer", "EnclaveSystem"])
-
 export const PhiRouteBodySchema = Schema.Struct({
-  rlsHousehold: PositiveInt,
-  kmsHousehold: PositiveInt,
   endpoint: NonBlankText,
-  baaExecuted: Schema.Boolean,
-  by: EnclaveActorSchema,
+  targetHousehold: Schema.optionalKey(PositiveInt),
 })
 
 const ZoneTwoVendorSchema = Schema.Literals([
@@ -86,37 +91,15 @@ const ZoneTwoVendorSchema = Schema.Literals([
   "ApnsFcmVendor",
 ])
 
-const BoundaryActorSchema = Schema.Literals(["ConciergeBroker", "BillingBroker", "PushBroker"])
-
-const FieldKindSchema = Schema.Literals([
-  "OpaqueHouseholdIdField",
-  "GenericPlanCodeField",
-  "OpaqueEventIdField",
-  "GenericPushCategoryField",
-  "DeliveryAddressField",
-  "CurbsideMobilityNoteField",
-  "ItemSkuListField",
-  "PlaceCategoryQueryField",
-  "MedicalDiagnosisField",
-  "MedicationNameField",
-  "ClinicSpecialtyField",
-  "UnlistedCustomField",
-])
-
 export const ZoneTwoDispatchBodySchema = Schema.Struct({
   vendor: ZoneTwoVendorSchema,
   payload: Schema.Unknown,
-  fieldKind: Schema.optionalKey(FieldKindSchema),
-  publicValue: Schema.optionalKey(Schema.String),
   attachedPhi: Schema.optionalKey(Schema.String),
   zoneOnePhi: Schema.optionalKey(Schema.String),
-  by: Schema.optionalKey(BoundaryActorSchema),
 })
 
 export const PrivacyShredBodySchema = Schema.Struct({
-  targetHousehold: Schema.optionalKey(PositiveInt),
-  requestActor: Schema.optionalKey(EnclaveActorSchema),
-  shredActor: Schema.optionalKey(EnclaveActorSchema),
+  confirmHouseholdId: Schema.optionalKey(NonBlankText),
 })
 
 const ActorRoleSchema = Schema.Literals([
@@ -132,23 +115,19 @@ const CarePlanModeSchema = Schema.Literals(["Independent", "Collaborative", "Man
 const VaultModeSchema = Schema.Literals(["SeniorFull", "SeniorAutofillOnly"])
 
 export const CareCircleBodySchema = Schema.Union([
-  Schema.Struct({ action: Schema.Literal("invite"), memberId: NonBlankText, role: ActorRoleSchema, by: ActorRoleSchema }),
-  Schema.Struct({ action: Schema.Literal("accept"), memberId: NonBlankText, by: ActorRoleSchema }),
-  Schema.Struct({ action: Schema.Literal("revoke"), memberId: NonBlankText, by: ActorRoleSchema }),
-  Schema.Struct({ action: Schema.Literal("changeCarePlan"), targetPlan: CarePlanModeSchema, by: ActorRoleSchema }),
-  Schema.Struct({ action: Schema.Literal("setVaultMode"), targetVaultMode: VaultModeSchema, by: ActorRoleSchema }),
-  Schema.Struct({ action: Schema.Literal("proposeAction"), by: ActorRoleSchema }),
-  Schema.Struct({ action: Schema.Literal("seniorVeto"), by: ActorRoleSchema }),
-])
-
-const VaultActorSchema = Schema.Literals([
-  "VaultSenior",
-  "VaultPrimaryCaregiver",
-  "VaultCaregiverEditor",
-  "VaultExecutor",
-  "VaultConcierge",
-  "VaultResponder",
-  "VaultEnclave",
+  Schema.Struct({
+    action: Schema.Literal("invite"),
+    memberId: NonBlankText,
+    role: ActorRoleSchema,
+    accountKey: Schema.optionalKey(NonBlankText),
+    isVaultExecutor: Schema.optionalKey(Schema.Boolean),
+  }),
+  Schema.Struct({ action: Schema.Literal("accept"), memberId: NonBlankText }),
+  Schema.Struct({ action: Schema.Literal("revoke"), memberId: NonBlankText }),
+  Schema.Struct({ action: Schema.Literal("changeCarePlan"), targetPlan: CarePlanModeSchema }),
+  Schema.Struct({ action: Schema.Literal("setVaultMode"), targetVaultMode: VaultModeSchema }),
+  Schema.Struct({ action: Schema.Literal("proposeAction") }),
+  Schema.Struct({ action: Schema.Literal("seniorVeto") }),
 ])
 
 const WrappedKekEnvelopeSchema = Schema.Struct({
@@ -176,13 +155,11 @@ export const VaultEnvelopeBodySchema = Schema.Union([
     itemIvHex: Hex12Bytes,
     ciphertextHex: HexCiphertext,
     authTagHex: Hex16Bytes,
-    by: VaultActorSchema,
   }),
   Schema.Struct({
     kind: Schema.Literal("wrappedKek"),
     memberId: NonBlankText,
     envelope: WrappedKekEnvelopeSchema,
-    by: VaultActorSchema,
   }),
 ])
 
@@ -197,37 +174,20 @@ export const VaultRecoveryBodySchema = Schema.Union([
     action: Schema.Literal("escrow"),
     enclaveShareCiphertextHex: HexCiphertext,
     enclaveShareCommitmentHex: Hex32Bytes,
-    by: VaultActorSchema,
+    executorMemberId: Schema.optionalKey(NonBlankText),
   }),
   Schema.Struct({
     action: Schema.Literal("initiate"),
     executorShare: ShamirShareBodySchema,
-    by: VaultActorSchema,
-  }),
-  Schema.Struct({
-    action: Schema.Literal("advance"),
-    deltaHours: PositiveInt,
-    by: VaultActorSchema,
   }),
   Schema.Struct({
     action: Schema.Literal("veto"),
-    by: VaultActorSchema,
   }),
   Schema.Struct({
     action: Schema.Literal("complete"),
-    executorShare: Schema.optionalKey(ShamirShareBodySchema),
-    enclaveShare: Schema.optionalKey(ShamirShareBodySchema),
-    by: VaultActorSchema,
+    executorShare: ShamirShareBodySchema,
+    enclaveShare: ShamirShareBodySchema,
   }),
-])
-
-const ConciergeActorSchema = Schema.Literals([
-  "SeniorOwner",
-  "PrimaryCaregiver",
-  "CaregiverEditor",
-  "ConciergeAi",
-  "ConciergeHuman",
-  "ProviderObserver",
 ])
 
 const ContextSliceSchema = Schema.Literals([
@@ -244,41 +204,23 @@ export const ConciergeTaskBodySchema = Schema.Union([
   Schema.Struct({
     action: Schema.Literal("intake"),
     taskId: NonBlankText,
-    carePlan: CarePlanModeSchema,
     vaultSlice: ContextSliceSchema,
     budgetCapCents: NonNegativeInt,
     requestsVault: Schema.optionalKey(Schema.Boolean),
-    by: ConciergeActorSchema,
   }),
-  Schema.Struct({ action: Schema.Literal("beginAiExecution"), taskId: NonBlankText, by: ConciergeActorSchema }),
+  Schema.Struct({ action: Schema.Literal("beginAiExecution"), taskId: NonBlankText }),
   Schema.Struct({
     action: Schema.Literal("presentQuote"),
     taskId: NonBlankText,
     amountCents: NonNegativeInt,
     evidenceRef: NonBlankText,
-    by: ConciergeActorSchema,
   }),
-  Schema.Struct({ action: Schema.Literal("approveQuote"), taskId: NonBlankText, rev: PositiveInt, by: ConciergeActorSchema }),
-  Schema.Struct({ action: Schema.Literal("submitApprovedTask"), taskId: NonBlankText, rev: PositiveInt, by: ConciergeActorSchema }),
-  Schema.Struct({ action: Schema.Literal("escalateToHuman"), taskId: NonBlankText, by: ConciergeActorSchema }),
-  Schema.Struct({
-    action: Schema.Literal("observeProviderOutcome"),
-    taskId: NonBlankText,
-    confirmed: Schema.Boolean,
-    confirmationRef: Schema.String,
-    by: ConciergeActorSchema,
-  }),
-  Schema.Struct({ action: Schema.Literal("cancelTask"), taskId: NonBlankText, by: ConciergeActorSchema }),
+  Schema.Struct({ action: Schema.Literal("approveQuote"), taskId: NonBlankText, rev: PositiveInt }),
+  Schema.Struct({ action: Schema.Literal("submitApprovedTask"), taskId: NonBlankText, rev: PositiveInt }),
+  Schema.Struct({ action: Schema.Literal("escalateToHuman"), taskId: NonBlankText }),
+  Schema.Struct({ action: Schema.Literal("cancelTask"), taskId: NonBlankText }),
 ])
 
-const VoiceActorSchema = Schema.Literals([
-  "SeniorOwner",
-  "PrimaryCaregiver",
-  "ConciergeAi",
-  "ConciergeHuman",
-  "CalleeParty",
-  "CarrierSystem",
-])
 const CallerIdSourceSchema = Schema.Literals(["NoCallerId", "SharedAttestedPoolDid", "SeniorPersonalNumber"])
 const AttestationLevelSchema = Schema.Literals(["NoAttestation", "StirShakenA", "StirShakenB", "StirShakenC"])
 const InboundKindSchema = Schema.Literals(["ColdUnmatchedInbound", "MatchedRedialWindow"])
@@ -293,37 +235,32 @@ export const ConciergeVoiceBodySchema = Schema.Union([
     phiDetail: Schema.optionalKey(Schema.String),
     source: Schema.optionalKey(CallerIdSourceSchema),
     attestation: Schema.optionalKey(AttestationLevelSchema),
-    baaExecuted: Schema.optionalKey(Schema.Boolean),
-    enclaveHouseholdId: Schema.optionalKey(PositiveInt),
-    kmsHouseholdId: Schema.optionalKey(PositiveInt),
     deliverDisclosure: Schema.optionalKey(Schema.Boolean),
     disclosureText: Schema.optionalKey(NonBlankText),
     consentChoice: Schema.optionalKey(ConsentStateSchema),
-    by: VoiceActorSchema,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("disclose"),
+    disclosureText: Schema.optionalKey(NonBlankText),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("consent"),
+    consentChoice: ConsentStateSchema,
   }),
   Schema.Struct({
     action: Schema.Literal("inbound"),
     inboundKind: InboundKindSchema,
-    by: VoiceActorSchema,
   }),
   Schema.Struct({
     action: Schema.Literal("voicemail"),
-    poolDid: NonBlankText,
-    destinationRef: NonBlankText,
-    brandedReason: NonBlankText,
     callbackDisplay: NonBlankText,
-    by: VoiceActorSchema,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("end"),
   }),
 ])
 
 const SosTierSchema = Schema.Literals(["Tier0CaregiverAnd911", "Tier1UlDispatch"])
-const EmergencyActorSchema = Schema.Literals([
-  "SosSenior",
-  "SosPrimaryCaregiver",
-  "SosConciergeDualApproved",
-  "SosEmergencyResponder",
-  "SosEnclaveHost",
-])
 const BreakGlassCapabilitySchema = Schema.Literals([
   "ReadEmergencyMedicalProfile",
   "ReadDnrPolstAndInsurance",
@@ -332,26 +269,23 @@ const BreakGlassCapabilitySchema = Schema.Literals([
 ])
 
 export const EmergencySosBodySchema = Schema.Union([
-  Schema.Struct({ action: Schema.Literal("configureTier"), tier: SosTierSchema, executedBaa: Schema.Boolean, by: EmergencyActorSchema }),
-  Schema.Struct({ action: Schema.Literal("triggerSos"), by: EmergencyActorSchema }),
-  Schema.Struct({ action: Schema.Literal("dial911"), by: EmergencyActorSchema }),
-  Schema.Struct({ action: Schema.Literal("resolve"), by: EmergencyActorSchema }),
-  Schema.Struct({ action: Schema.Literal("completeReview"), by: EmergencyActorSchema }),
+  Schema.Struct({ action: Schema.Literal("configureTier"), tier: SosTierSchema }),
+  Schema.Struct({ action: Schema.Literal("triggerSos") }),
+  Schema.Struct({ action: Schema.Literal("dial911") }),
+  Schema.Struct({ action: Schema.Literal("resolve") }),
+  Schema.Struct({ action: Schema.Literal("completeReview") }),
 ])
 
 export const EmergencyBreakGlassBodySchema = Schema.Union([
   Schema.Struct({
     action: Schema.Literal("invoke"),
-    by: EmergencyActorSchema,
     capability: Schema.optionalKey(BreakGlassCapabilitySchema),
   }),
   Schema.Struct({
     action: Schema.Literal("checkCapability"),
     capability: BreakGlassCapabilitySchema,
-    by: EmergencyActorSchema,
   }),
-  Schema.Struct({ action: Schema.Literal("reattest"), by: EmergencyActorSchema }),
-  Schema.Struct({ action: Schema.Literal("tick"), elapsedMin: PositiveInt, by: EmergencyActorSchema }),
+  Schema.Struct({ action: Schema.Literal("reattest") }),
 ])
 
 const FORBIDDEN_VAULT_KEYS: ReadonlySet<string> = new Set([
@@ -376,6 +310,38 @@ const FORBIDDEN_VAULT_KEYS: ReadonlySet<string> = new Set([
 /** @throws {never} */
 export function resolveCloudEndpoint(raw: string): CloudEndpoint {
   return RESOLVED_CLOUD_ENDPOINTS.get(raw) ?? "ZoneTwoVendorEndpoint"
+}
+
+/** @throws {never} */
+export function findForbiddenSystemActorClaim(raw: unknown): string | undefined {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return undefined
+  const record = raw as Readonly<Record<string, unknown>>
+  for (const key of ["by", "requestActor", "shredActor"] as const) {
+    const value = record[key]
+    if (typeof value === "string" && FORBIDDEN_SYSTEM_ACTORS.has(value)) {
+      return value
+    }
+  }
+  return undefined
+}
+
+/** @throws {never} */
+export function brokerForZoneTwoVendor(vendor: ZoneTwoVendor): BoundaryActor {
+  switch (vendor) {
+    case "StripeVendor":
+    case "PlaidVendor":
+      return "BillingBroker"
+    case "InstacartVendor":
+    case "UberGuestVendor":
+    case "GooglePlacesVendor":
+      return "ConciergeBroker"
+    case "ApnsFcmVendor":
+      return "PushBroker"
+    default: {
+      const _exhaustive: never = vendor
+      return _exhaustive
+    }
+  }
 }
 
 /** @throws {never} */
@@ -421,9 +387,4 @@ export function zoneTwoFieldForCleanProjection(
       return _exhaustive
     }
   }
-}
-
-/** @throws {Error} */
-export function parseJsonStrict(raw: string): unknown {
-  return JSON.parse(raw)
 }

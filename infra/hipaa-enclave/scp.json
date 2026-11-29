@@ -79,6 +79,20 @@
       }
     },
     {
+      "Sid": "DenyPublicRdsInstances",
+      "Effect": "Deny",
+      "Action": [
+        "rds:CreateDBInstance",
+        "rds:ModifyDBInstance"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "Bool": {
+          "rds:PubliclyAccessible": "true"
+        }
+      }
+    },
+    {
       "Sid": "DenyS3UploadsWithoutKms",
       "Effect": "Deny",
       "Action": "s3:PutObject",

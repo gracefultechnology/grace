@@ -1,0 +1,153 @@
+// spec/concierge/outboundVoice.md, "Story: Place outbound calls from an A-attested shared pool without spoofing or a dedicated agent number"; spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"
+import { OutboundVoiceProvider, ProviderBoundaryError, type SharedPoolDialRequest } from "@repo/concierge"
+import { detectPhiLeak } from "@repo/platform"
+import type { EnclaveEnv } from "./enclaveSchemas.ts"
+
+module node {
+  export interface BaaVoiceHttpConfig {
+    readonly apiUrl: string
+    readonly apiKey: string
+  }
+
+  /** @throws {Error} */
+  export async function postTelnyxBaaJson(
+    config: BaaVoiceHttpConfig,
+    endpointPath: string,
+    payload: Readonly<Record<string, unknown>>,
+  ): Promise<Readonly<Record<string, unknown>>> {
+    const target = new URL(endpointPath, config.apiUrl)
+    if (target.protocol !== "https:") {
+      throw new Error("Telnyx BAA endpoint must use HTTPS")
+    }
+    const response = await fetch(target, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${config.apiKey}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(payload),
+    })
+    if (!response.ok) {
+      throw new Error(`Telnyx BAA API returned HTTP ${String(response.status)}`)
+    }
+    const parsed: unknown = await response.json().catch(() => ({}))
+    return typeof parsed === "object" && parsed !== null ? (parsed as Readonly<Record<string, unknown>>) : {}
+  }
+}
+
+import { postTelnyxBaaJson, type BaaVoiceHttpConfig } from node
+
+function resolveBaaVoiceConfig(env: EnclaveEnv): BaaVoiceHttpConfig | undefined {
+  if (env.TELNYX_BAA_EXECUTED !== "true") return undefined
+  const apiUrl = env.TELNYX_BAA_API_URL?.trim() ?? ""
+  const apiKey = env.TELNYX_BAA_API_KEY?.trim() ?? ""
+  if (!apiUrl.startsWith("https://") || apiKey.length === 0) return undefined
+  return { apiUrl, apiKey }
+}
+
+effect function requireVoiceConfig(env: EnclaveEnv, operation: string) {
+  const config = resolveBaaVoiceConfig(env)
+  if (config === undefined) {
+    throw new ProviderBoundaryError({
+      provider: "TelnyxBaaVoiceProvider",
+      operation,
+      reason: "Executed-BAA Telnyx/LiveKit voice provider is not configured",
+    })
+  }
+  return config
+}
+
+effect function callTelnyx(
+  env: EnclaveEnv,
+  operation: string,
+  endpointPath: string,
+  payload: Readonly<Record<string, unknown>>,
+) {
+  const config = try requireVoiceConfig(env, operation)
+  return try tryPromise({
+    try: () => postTelnyxBaaJson(config, endpointPath, payload),
+    catch: (cause) =>
+      new ProviderBoundaryError({
+        provider: "TelnyxBaaVoiceProvider",
+        operation,
+        reason: cause instanceof Error ? cause.message : String(cause),
+      }),
+  })
+}
+
+export function makeBaaOutboundVoiceProvider(env: EnclaveEnv) {
+  return Layer.succeed(OutboundVoiceProvider, {
+    effect dialFromSharedPool(req: SharedPoolDialRequest) {
+      const reason = req.brandedReason.trim()
+      if (reason.length === 0 || detectPhiLeak(reason)) {
+        throw new ProviderBoundaryError({
+          provider: "TelnyxBaaVoiceProvider",
+          operation: "dialFromSharedPool",
+          reason: "brandedReason must be non-empty and contain zero PHI",
+        })
+      }
+      const data = try callTelnyx(env, "dialFromSharedPool", "/v2/calls", {
+        from: req.poolDid,
+        to: req.destinationRef,
+        attestation: req.attestation,
+        branded_reason: reason,
+        record_audio: false,
+      })
+      const callRef = typeof data.call_control_id === "string" && data.call_control_id.length > 0
+        ? data.call_control_id
+        : `telnyx-baa-${req.destinationRef}`
+      return {
+        callRef,
+        poolDid: req.poolDid,
+        attestation: req.attestation,
+        brandedReason: reason,
+      }
+    },
+    effect playDisclosure(callRef: string, disclosureText: string) {
+      try callTelnyx(env, "playDisclosure", `/v2/calls/${encodeURIComponent(callRef)}/actions/speak`, {
+        payload: disclosureText,
+        record_audio: false,
+      })
+      return { callRef, disclosed: true as const, disclosureText }
+    },
+    effect setHoldMonitor(callRef: string, active: boolean) {
+      try callTelnyx(env, "setHoldMonitor", `/v2/calls/${encodeURIComponent(callRef)}/actions/hold_monitor`, {
+        active,
+      })
+      return { callRef, holdMonitorActive: active }
+    },
+    effect bridgeConference(callRef: string, participantRef: string) {
+      const livekitUrl = env.LIVEKIT_BAA_URL?.trim() ?? ""
+      if (!livekitUrl.startsWith("https://")) {
+        throw new ProviderBoundaryError({
+          provider: "LiveKitBaaSfu",
+          operation: "bridgeConference",
+          reason: "Executed-BAA LiveKit SFU URL is not configured",
+        })
+      }
+      try callTelnyx(env, "bridgeConference", `/v2/calls/${encodeURIComponent(callRef)}/actions/bridge`, {
+        participant_ref: participantRef,
+        sfu_url: livekitUrl,
+      })
+      return { callRef, participantRef, bridged: true as const }
+    },
+    effect leaveVoicemail(callRef: string, zeroPhiMessage: string) {
+      const message = zeroPhiMessage.trim()
+      if (message.length === 0 || detectPhiLeak(message)) {
+        throw new ProviderBoundaryError({
+          provider: "TelnyxBaaVoiceProvider",
+          operation: "leaveVoicemail",
+          reason: "Voicemail message must be non-empty and contain zero PHI",
+        })
+      }
+      try callTelnyx(env, "leaveVoicemail", `/v2/calls/${encodeURIComponent(callRef)}/actions/voicemail`, {
+        message,
+      })
+      return { callRef, message }
+    },
+    effect hangup(callRef: string) {
+      try callTelnyx(env, "hangup", `/v2/calls/${encodeURIComponent(callRef)}/actions/hangup`, {})
+      return { callRef, ended: true as const }
+    },
+  })
+}

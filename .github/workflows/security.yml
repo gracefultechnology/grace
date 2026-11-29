@@ -48,8 +48,8 @@ jobs:
         with:
           category: "/language:${{ matrix.language }}"
 
-  trivy:
-    name: Trivy (Dependencies & HIPAA IaC)
+  trivy-fs:
+    name: Trivy (Dependencies & Secrets)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -73,11 +73,22 @@ jobs:
           exit-code: '1'
 
       - name: Upload Trivy filesystem SARIF
-        if: always()
+        if: always() && hashFiles('trivy-fs.sarif') != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         uses: github/codeql-action/upload-sarif@v3
         with:
           sarif_file: trivy-fs.sarif
           category: trivy-fs
+
+  trivy-iac:
+    name: Trivy (HIPAA Enclave IaC)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
 
       - name: Scan HIPAA enclave OpenTofu IaC
         uses: aquasecurity/trivy-action@0.30.0
@@ -90,7 +101,7 @@ jobs:
           exit-code: '1'
 
       - name: Upload Trivy IaC SARIF
-        if: always()
+        if: always() && hashFiles('trivy-iac.sarif') != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         uses: github/codeql-action/upload-sarif@v3
         with:
           sarif_file: trivy-iac.sarif
@@ -128,7 +139,7 @@ jobs:
             --exit-code 1
 
       - name: Upload Gitleaks SARIF
-        if: always()
+        if: always() && hashFiles('gitleaks.sarif') != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         uses: github/codeql-action/upload-sarif@v3
         with:
           sarif_file: gitleaks.sarif
