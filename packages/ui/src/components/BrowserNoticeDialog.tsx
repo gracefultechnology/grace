@@ -96,7 +96,7 @@ export function BrowserNoticeDialog({ title, message, onClose, closeLabel = "Clo
               {actionLabel}
             </Button>
           )}
-          <Button variant={retry ? "capsule" : "prominent"} size="pill" onClick={onClose}>
+          <Button variant={retry ? "tinted" : "prominent"} size="pill" onClick={onClose}>
             {closeLabel}
           </Button>
         </>

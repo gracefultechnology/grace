@@ -92,13 +92,13 @@ export function CalendarEventDetail({
                 {glyph === "bell" && due && (
                   <span className="ml-auto flex gap-3">
                     {onSnoozeReminder && (
-                      <Button variant="capsule" size="compact" onClick={onSnoozeReminder}>
+                      <Button variant="tinted" size="compact" onClick={onSnoozeReminder}>
                         <AlarmClockPlus aria-hidden size={22} strokeWidth={2.2} />
                         {snoozeReminderLabel}
                       </Button>
                     )}
                     {onDismissReminder && (
-                      <Button variant="capsule" size="compact" onClick={onDismissReminder}>
+                      <Button variant="tinted" size="compact" onClick={onDismissReminder}>
                         <X aria-hidden size={22} strokeWidth={2.2} />
                         {dismissReminderLabel}
                       </Button>
@@ -114,13 +114,13 @@ export function CalendarEventDetail({
       {(onEdit ?? onDelete) && (
         <div className="mt-[22px] flex flex-wrap gap-3">
           {onEdit && (
-            <Button variant="capsule" size="pill" className="pr-[26px] pl-[22px] leading-none transition-none" onClick={onEdit}>
+            <Button variant="tinted" size="pill" className="pr-[26px] pl-[22px] leading-none transition-none" onClick={onEdit}>
               <CalendarGlyph name="pencil" size={22} />
               {editLabel}
             </Button>
           )}
           {onDelete && (
-            <Button variant="warn" size="pill" className="pr-[26px] pl-[22px] leading-none transition-none" onClick={onDelete}>
+            <Button variant="tinted-warn" size="pill" className="pr-[26px] pl-[22px] leading-none transition-none" onClick={onDelete}>
               <CalendarGlyph name="trash" size={22} />
               {deleteLabel}
             </Button>

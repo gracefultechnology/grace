@@ -126,8 +126,8 @@ function AboutSettingsPage() {
           <DialogTitle>Clear browsing data?</DialogTitle>
           <p className="m-0 mt-2 text-body-lg leading-[30px] text-muted-foreground">You will be signed out of every website.</p>
           <div className="mt-6 flex flex-col gap-3">
-            <Button variant="warn" size="pill" className="w-full" onClick={() => clear(true)}>Clear</Button>
-            <Button variant="capsule" size="pill" className="w-full" onClick={() => clear(false)}>Cancel</Button>
+            <Button variant="tinted-warn" size="pill" className="w-full" onClick={() => clear(true)}>Clear</Button>
+            <Button variant="tinted" size="pill" className="w-full" onClick={() => clear(false)}>Cancel</Button>
           </div>
         </DialogContent>
       </Dialog>
@@ -218,7 +218,7 @@ export function Settings({ hostedAppointment, ...props }: Pick<ComponentProps<"d
       ) : page === "VoiceSettings" ? (
         <>
           <VoiceSettings preferences={preferences} preview={preview} personName={personName} sampleAllowed={can({ type: "samplePreferences" })} />
-          {can(sleepDevice) && <Button variant="capsule" size="pill" className="mt-4" onClick={() => void send(sleepDevice)}>Show sleep screen</Button>}
+          {can(sleepDevice) && <Button variant="tinted" size="pill" className="mt-4" onClick={() => void send(sleepDevice)}>Show sleep screen</Button>}
         </>
       ) : page === "NetworkSettings" ? (
         <Wifi />

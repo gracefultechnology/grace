@@ -60,7 +60,7 @@ export function MailAttachChooser({ source, items, failed, refused, onChoose, on
             )}
         </div>
         <DialogActions>
-          <Button variant="capsule" size="pill" onClick={onCancel}>Cancel</Button>
+          <Button variant="tinted" size="pill" onClick={onCancel}>Cancel</Button>
         </DialogActions>
       </DialogContent>
     </Dialog>

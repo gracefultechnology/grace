@@ -58,7 +58,7 @@ export function WebsiteDownloadDialog({ offer, onSave, onDecline, open = true, l
             <Download size={22} strokeWidth={2.2} aria-hidden />
             {labels.save}
           </Button>
-          <Button variant="capsule" size="pill" onClick={onDecline}>{labels.decline}</Button>
+          <Button variant="tinted" size="pill" onClick={onDecline}>{labels.decline}</Button>
         </>
       }
     >

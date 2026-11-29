@@ -57,7 +57,7 @@ export function WebsiteFileRequestDialog({ site, accept = "any", onChoose, onCan
             <FolderOpen size={22} strokeWidth={2.2} aria-hidden />
             {labels.choose}
           </Button>
-          <Button variant="capsule" size="pill" onClick={onCancel}>{labels.cancel}</Button>
+          <Button variant="tinted" size="pill" onClick={onCancel}>{labels.cancel}</Button>
         </>
       }
     >

@@ -54,7 +54,7 @@ export function CalendarPickerField({ label, value, icon, choices, selected, ope
           <span className="flex shrink-0">{icon}</span>
           <span className="min-w-0 flex-1 truncate py-1 leading-none">{value}</span>
           <Popover.Trigger asChild>
-            <Button variant="capsule" size="compact" className="-mr-[18px] h-12 px-[18px] text-control leading-none transition-none disabled:text-grace-ink" aria-label={`${changeLabel} ${label}`} disabled={disabled}>
+            <Button variant="tinted" size="compact" className="-mr-[18px] h-12 px-[18px] text-control leading-none transition-none disabled:text-grace-ink" aria-label={`${changeLabel} ${label}`} disabled={disabled}>
               {changeLabel}
             </Button>
           </Popover.Trigger>

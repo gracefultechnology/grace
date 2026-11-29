@@ -92,7 +92,7 @@ export function SetupStep({ progress, line, speaking = false, content, action, n
         <div className={cn("flex flex-none flex-col items-end gap-3 px-4 pt-2", dock == null ? "pb-2" : "pb-24")}>
           <div className="flex flex-wrap justify-end gap-3">
             {notNow ? (
-              <Button variant="capsule" size="pill" aria-describedby={costId} onClick={notNow.onNotNow}>
+              <Button variant="tinted" size="pill" aria-describedby={costId} onClick={notNow.onNotNow}>
                 Not now
               </Button>
             ) : null}

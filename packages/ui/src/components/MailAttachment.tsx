@@ -46,7 +46,7 @@ export function MailAttachment({ name, detail, kind = "PDF", onOpen, openLabel =
         )}
       </div>
       {(onOpen || openDisabled) && (
-        <Button variant="capsule" size="pill" className={cn(appButton, "ml-auto")} onClick={onOpen} disabled={openDisabled}>
+        <Button variant="tinted" size="pill" className={cn(appButton, "ml-auto")} onClick={onOpen} disabled={openDisabled}>
           {openLabel}
         </Button>
       )}

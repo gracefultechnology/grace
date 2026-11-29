@@ -131,18 +131,18 @@ function SignInHelp({ visit, openVerificationApp, canWatch, openInbox, dismiss }
     <section ref={watchPanel} aria-label="Sign-in help" className="pointer-events-auto flex flex-col gap-2 bg-card px-4 py-2 text-body text-label-ink">
       <p>Choose a saved login from Android or type it on the website. Enter verification codes and submit only on the website that asked for them.</p>
       <div className="flex flex-wrap gap-2">
-        {canWatch && openInbox && <Button variant="capsule" size="pill" disabled={handoff === "opening"} onClick={() => {
+        {canWatch && openInbox && <Button variant="tinted" size="pill" disabled={handoff === "opening"} onClick={() => {
           if (document.hidden) return;
           stop();
           dismiss();
           openInbox(visit);
         }}>Open Grace Email</Button>}
-        <Button variant="capsule" size="pill" disabled={handoff === "opening"} onClick={() => openApp("email")}>Open email app</Button>
-        <Button variant="capsule" size="pill" disabled={handoff === "opening"} onClick={() => openApp("messages")}>Open messages</Button>
+        <Button variant="tinted" size="pill" disabled={handoff === "opening"} onClick={() => openApp("email")}>Open email app</Button>
+        <Button variant="tinted" size="pill" disabled={handoff === "opening"} onClick={() => openApp("messages")}>Open messages</Button>
         {canWatch && (arrival === "starting" || arrival === "waiting" || arrival === "arrived" ?
-          <Button variant="capsule" size="pill" onClick={stop}>Stop watching</Button> :
-          <Button variant="capsule" size="pill" disabled={handoff === "opening"} onClick={start}>Watch for new mail</Button>)}
-        <Button variant="capsule" size="pill" onClick={() => { stop(); dismiss(); }}>Dismiss</Button>
+          <Button variant="tinted" size="pill" onClick={stop}>Stop watching</Button> :
+          <Button variant="tinted" size="pill" disabled={handoff === "opening"} onClick={start}>Watch for new mail</Button>)}
+        <Button variant="tinted" size="pill" onClick={() => { stop(); dismiss(); }}>Dismiss</Button>
       </div>
       <p>Use the account or authenticator the website named, or check on another device. Return to this tab to finish signing in.</p>
       {arrival !== undefined && <p role="status">{arrivalMessages[arrival]}</p>}

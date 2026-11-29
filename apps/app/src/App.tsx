@@ -265,7 +265,7 @@ function VolumePopover({ anchor }: { anchor: number }) {
     <RailPopover className="left-3" top={top} arrowTop={arrowTop} icon={volume.muted ? <VolumeX size={30} strokeWidth={2} /> : <Volume2 size={30} strokeWidth={2} />} title="Volume"
       value={volume.muted ? "Muted" : `${volume.volume}%`} onClose={() => { if (enabled(current(), dismissPopoverEvent, "Person")) void send(dismissPopoverEvent); }}
       note={volume.muted ? "Grace will show her words on screen while you’re muted." : "Grace’s voice, videos and sounds all use this volume."}
-      actions={<Button variant={volume.muted ? "prominent" : "capsule"} size="pill" disabled={!canMuteToggle} onClick={() => {
+      actions={<Button variant={volume.muted ? "prominent" : "tinted"} size="pill" disabled={!canMuteToggle} onClick={() => {
         const now = current();
         const event: WorkspaceEvent = { type: "changePreferences", settings: muteChoice(now.preferences.session, !now.preferences.session.muted) };
         if (enabled(now, event, "Person")) void send(event);
@@ -300,7 +300,7 @@ function WifiPopover({ anchor, wifiSsid }: { anchor: number; wifiSsid: string | 
       value={wifiWords[slice.connectivity]} onClose={() => { if (enabled(current(), dismissPopoverEvent, "Person")) void send(dismissPopoverEvent); }}
       note={online ? undefined : "Email and the internet need it. Grace can help you reconnect."}
       actions={online ? (
-        <Button variant="capsule" size="pill" disabled={!slice.canNetworkSettings} onClick={() => void send(networkSettingsEvent)}>Choose another network</Button>
+        <Button variant="tinted" size="pill" disabled={!slice.canNetworkSettings} onClick={() => void send(networkSettingsEvent)}>Choose another network</Button>
       ) : (
         <Button variant="prominent" size="pill" disabled={!slice.canNetworkSettings} onClick={() => void send(networkSettingsEvent)}><Wifi aria-hidden size={22} strokeWidth={2.2} />Fix Wi-Fi</Button>
       )}>

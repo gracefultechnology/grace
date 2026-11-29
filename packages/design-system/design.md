@@ -38,9 +38,13 @@ controls; Grace's window is solid white at both sizes, with glass controls over 
 
 ## Buttons
 
-Three kinds only, all 64px tall and fully round: glass (`shadow-elevation-glass`), prominent (flat `primary`, the
-one next step) and plain (no fill, for ✕). Pressed: scale 1.05 and a brighter glass. Icon-only buttons are
-round. Disabled text is `grace-ink` at 38%.
+All 64px tall and fully round. Prominent (flat `primary`) is the one next step, at most one on a screen. On a page
+or a `panel`, every other action is tinted, as iOS tints its secondary buttons: `accent` fill, `accent-foreground`
+label, no edge or shadow; one that removes or ends something is `tinted-warn` (`caution` fill, `destructive` label).
+A control floating over content, such as a header's or the browser toolbar's, is glass (`shadow-elevation-glass`)
+or capsule (`shadow-capsule`), with `warn` for its destructive form. Plain (no fill) is for ✕. Pressed: tinted and
+capsule sink to 0.97, glass and prominent grow to 1.05. Icon-only buttons are round. Disabled text is `grace-ink` at
+38%; a disabled tinted or prominent button fades to 40%.
 
 ## Selected
 
@@ -69,8 +73,10 @@ works, `guide` for "your turn", `ok` when done. A target off screen becomes a gl
 
 Wherever Grace teaches what she can do, her mark is the sparkle (Lucide `Sparkle`), in `lavender`, her own colour,
 as on the Ask Grace orb and her speaking bars. `GraceOffer` is the full form: the sparkle on a solid `lavender` tile,
-one line in `primary` on `lavender/20`, and at most one prominent step. A hint with no step is the sparkle in a white
-note. Plum stays for what needs the person: the dark `Banner` (sign in again, connect email inside an app) is never
+one line in `primary` on `lavender/20`, and at most one prominent step. Beside a page's own next step it is a row
+instead (`layout="row"`): the whole row is the step, on `lavender/12`, with the step folded into the line ("Not sure
+how? Ask Grace to help.") and a chevron, so the page keeps one prominent button. A hint with no step is the sparkle in
+a white note. Plum stays for what needs the person: the dark `Banner` (sign in again, connect email inside an app) is never
 an offer.
 
 ## Empty states

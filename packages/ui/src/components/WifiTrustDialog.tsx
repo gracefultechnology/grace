@@ -72,8 +72,8 @@ export function WifiTrustDialog({
             <Check size={22} strokeWidth={2.4} aria-hidden />
             {trustLabel}
           </Button>
-          <Button variant="capsule" size="pill" onClick={onAskGrace}>{askGraceLabel}</Button>
-          <Button variant="capsule" size="pill" onClick={onCancel}>{cancelLabel}</Button>
+          <Button variant="tinted" size="pill" onClick={onAskGrace}>{askGraceLabel}</Button>
+          <Button variant="tinted" size="pill" onClick={onCancel}>{cancelLabel}</Button>
         </DialogActions>
       </DialogContent>
     </Dialog>

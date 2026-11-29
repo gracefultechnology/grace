@@ -65,7 +65,7 @@ function OpenLogins({ entries, selected, choose, act, guide, finishGuide }: Open
   if (entry) {
     return (
       <div className="flex flex-col items-start gap-4">
-        <Button variant="capsule" size="pill" onClick={() => { returnFocusRef.current = entry.id; choose(""); }}>All passwords</Button>
+        <Button variant="tinted" size="pill" onClick={() => { returnFocusRef.current = entry.id; choose(""); }}>All passwords</Button>
         <h2 ref={focusEntryHeading} tabIndex={-1} className="text-title-lg font-bold">{entry.label}</h2>
         {entry.username && <p className="text-body-lg">{entry.username}</p>}
         <ul aria-label="Websites and apps" className="text-body text-muted-foreground">
@@ -74,21 +74,21 @@ function OpenLogins({ entries, selected, choose, act, guide, finishGuide }: Open
         <div className="flex flex-wrap gap-3">
           <div className="relative">
             {guide === "ShowPasswordGuide" && <GuideRing motion="tap" tight />}
-            <Button variant="capsule" size="pill" onClick={() => { finishGuide(); act({ kind: "Show", id: entry.id, revision: entry.revision }); }}>Show password</Button>
+            <Button variant="tinted" size="pill" onClick={() => { finishGuide(); act({ kind: "Show", id: entry.id, revision: entry.revision }); }}>Show password</Button>
           </div>
           <div className="relative">
             {guide === "CopyPasswordGuide" && <GuideRing motion="tap" tight />}
-            <Button variant="capsule" size="pill" onClick={() => { finishGuide(); act({ kind: "Copy", id: entry.id, revision: entry.revision }); }}>Copy password</Button>
+            <Button variant="tinted" size="pill" onClick={() => { finishGuide(); act({ kind: "Copy", id: entry.id, revision: entry.revision }); }}>Copy password</Button>
           </div>
-          <Button variant="capsule" size="pill" onClick={() => act({ kind: "Edit", id: entry.id, revision: entry.revision })}>Edit</Button>
+          <Button variant="tinted" size="pill" onClick={() => act({ kind: "Edit", id: entry.id, revision: entry.revision })}>Edit</Button>
           <Dialog key={entry.id}>
-            <DialogTrigger asChild><Button variant="capsule" size="pill">Delete</Button></DialogTrigger>
+            <DialogTrigger asChild><Button variant="tinted" size="pill">Delete</Button></DialogTrigger>
             <DialogContent>
               <DialogTitle>Delete this saved password?</DialogTitle>
               <p className="text-body">This will remove {entry.label} from Passwords.</p>
               <DialogActions>
-                <DialogClose asChild><Button variant="capsule" size="pill">Cancel</Button></DialogClose>
-                <DialogClose asChild><Button variant="capsule" size="pill" onClick={() => act({ kind: "Delete", id: entry.id, revision: entry.revision })}>Delete saved password</Button></DialogClose>
+                <DialogClose asChild><Button variant="tinted" size="pill">Cancel</Button></DialogClose>
+                <DialogClose asChild><Button variant="tinted" size="pill" onClick={() => act({ kind: "Delete", id: entry.id, revision: entry.revision })}>Delete saved password</Button></DialogClose>
               </DialogActions>
             </DialogContent>
           </Dialog>
@@ -99,8 +99,8 @@ function OpenLogins({ entries, selected, choose, act, guide, finishGuide }: Open
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-3">
-        <Button variant="capsule" size="pill" onClick={() => act({ kind: "Add" })}><Plus aria-hidden /> Add password</Button>
-        <Button variant="capsule" size="pill" onClick={() => act({ kind: "Autofill" })}>Set up autofill in Android</Button>
+        <Button variant="tinted" size="pill" onClick={() => act({ kind: "Add" })}><Plus aria-hidden /> Add password</Button>
+        <Button variant="tinted" size="pill" onClick={() => act({ kind: "Autofill" })}>Set up autofill in Android</Button>
         {entries.length > 0 && (
           <div className="relative">
             {guide === "FindPasswordGuide" && <GuideRing motion="tap" tight />}
@@ -114,7 +114,7 @@ function OpenLogins({ entries, selected, choose, act, guide, finishGuide }: Open
         <ul ref={focusReturning} aria-label="Saved sign-ins" className="flex flex-col gap-3">
           {matching.map(({ id, label, username, bindings }) => (
             <li key={id}>
-              <Button data-login-id={id} variant="capsule" size="pill" className="w-full justify-start" onClick={() => choose(id)}>
+              <Button data-login-id={id} variant="tinted" size="pill" className="w-full justify-start" onClick={() => choose(id)}>
                 <KeyRound aria-hidden className="shrink-0" />
                 <span className="min-w-0 flex-1 truncate text-left">{label || bindings[0]?.display || "Saved sign-in"}{username && <span className="ml-3 text-muted-foreground">{username}</span>}</span>
                 <ChevronRight aria-hidden className="shrink-0" />
@@ -144,13 +144,13 @@ export function PasswordsApp() {
       {(!vault || vault.tag === "ClosedPasswords" || vault.tag === "CheckingVault") && <p role="status" className="text-body">Checking Passwords…</p>}
       {vault?.tag === "UnavailableVault" && (
         <EmptyState title={vaultMessage[vault.reason]}>
-          {vault.reason === "LegacyAuthorization" && <Button variant="capsule" size="pill" onClick={() => act({ kind: "Unlock" })}>Open saved passwords</Button>}
+          {vault.reason === "LegacyAuthorization" && <Button variant="tinted" size="pill" onClick={() => act({ kind: "Unlock" })}>Open saved passwords</Button>}
         </EmptyState>
       )}
       {vault?.tag === "LockedVault" && <p role="status" className="text-body">Waiting for Passwords…</p>}
       {vault?.tag === "OpenVault" && <OpenLogins entries={vault.entries} selected={vault.selected} choose={choose} act={act} guide={guide} finishGuide={finishGuide} />}
       {state && state.notice !== "QuietVault" && <p role="status" className="text-body">{noticeText[state.notice]}</p>}
-      {state?.backupReady && <Button className="self-start" variant="capsule" size="pill" onClick={() => act({ kind: "Backup" })}>Backup and recovery</Button>}
+      {state?.backupReady && <Button className="self-start" variant="tinted" size="pill" onClick={() => act({ kind: "Backup" })}>Backup and recovery</Button>}
     </div>
   );
 }

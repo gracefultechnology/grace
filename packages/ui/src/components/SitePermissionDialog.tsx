@@ -71,7 +71,7 @@ export function SitePermissionDialog({ site, devices, waiting = false, onAllow, 
           <Button variant="prominent" size="pill" loading={waiting} onClick={onAllow}>
             {labels.allow}
           </Button>
-          <Button variant="capsule" size="pill" disabled={waiting} onClick={onDeny}>{labels.deny}</Button>
+          <Button variant="tinted" size="pill" disabled={waiting} onClick={onDeny}>{labels.deny}</Button>
         </>
       }
     >

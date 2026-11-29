@@ -52,7 +52,7 @@ export function EmailAccountPage({ address, provider, status, uses, colour, onUs
             {company} · {connected ? "Connected" : "Needs you to sign in again"}
           </span>
         }
-        trailing={!connected && onSignInAgain && <Button variant="capsule" size="pill" onClick={onSignInAgain}>Sign in again</Button>}
+        trailing={!connected && onSignInAgain && <Button variant="tinted" size="pill" onClick={onSignInAgain}>Sign in again</Button>}
       />
       <PageHeading level="section" className="mt-6">Use on this tablet</PageHeading>
       <div className="mt-2.5 flex flex-col gap-2.5">
@@ -70,7 +70,7 @@ export function EmailAccountPage({ address, provider, status, uses, colour, onUs
         ))}
       </div>
       {onRemove && (
-        <Button variant="warn" size="pill" className="mt-[22px] self-start" onClick={onRemove}>
+        <Button variant="tinted-warn" size="pill" className="mt-[22px] self-start" onClick={onRemove}>
           <Trash2 size={22} strokeWidth={2.2} aria-hidden />
           Remove from this tablet
         </Button>

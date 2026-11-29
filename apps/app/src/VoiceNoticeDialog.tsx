@@ -15,7 +15,7 @@ export function VoiceNoticeDialog({ notice, continueWith, cancel }: {
         <DialogTitle>{wake ? "Set up “Hey Grace”" : "Talk to Grace"}</DialogTitle>
         <PageText>{wake ? "Grace listens for “Hey Grace” on this tablet. After Grace wakes, what you say goes to Grace’s cloud service to be understood." : voiceDisclosure}</PageText>
         {notice?.use === "command" && <PageText>Say a Passwords command, such as “Open Passwords.” Keep saved passwords and codes private. Grace uses this recording to recognize the command.</PageText>}
-        <Button variant="capsule" size="pill" onClick={() => { if (notice) continueWith(notice); }}>{wake ? "Continue" : "Continue to Talk"}</Button>
+        <Button variant="tinted" size="pill" onClick={() => { if (notice) continueWith(notice); }}>{wake ? "Continue" : "Continue to Talk"}</Button>
         <Button variant="plain" size="pill" onClick={cancel}>Cancel</Button>
       </DialogContent>
     </Dialog>

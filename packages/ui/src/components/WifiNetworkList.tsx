@@ -161,7 +161,7 @@ export function WifiNetworkList({
                 ))}
               </div>
               {networks.length > limit && (
-                <Button variant="capsule" size="pill" className="mt-3.5" onClick={() => onExpandedChange?.(!expanded)}>
+                <Button variant="tinted" size="pill" className="mt-3.5" onClick={() => onExpandedChange?.(!expanded)}>
                   {expanded ? showFewerLabel : showMoreLabel.replace("{count}", String(networks.length - limit))}
                 </Button>
               )}

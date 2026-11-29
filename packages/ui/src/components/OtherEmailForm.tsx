@@ -101,7 +101,7 @@ export function OtherEmailForm({ defaultName = "", defaultAddress = "", problem,
         <Button type="submit" variant="prominent" size="pill" loading={checking} disabled={!ready}>
           {checking ? "Checking…" : "Next"}
         </Button>
-        {onCancel && <Button variant="capsule" size="pill" onClick={onCancel}>Cancel</Button>}
+        {onCancel && <Button variant="tinted" size="pill" onClick={onCancel}>Cancel</Button>}
       </div>
     </form>
   );

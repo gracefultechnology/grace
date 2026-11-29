@@ -53,7 +53,7 @@ function Question({ request, said, answer }: { request: WebsiteRequest; said: st
       {asked.words && <p className="text-body break-words whitespace-pre-line text-muted-foreground">{asked.words}</p>}
       {prompt && <TextField label="Your answer" value={text} onChange={(e) => setText(e.target.value)} />}
       <CardFooter>
-        {!alert && <Button variant="capsule" size="pill" onClick={() => answer(false, "")}>{asked.no}</Button>}
+        {!alert && <Button variant="tinted" size="pill" onClick={() => answer(false, "")}>{asked.no}</Button>}
         {asked.yes && <Button variant="prominent" size="pill" onClick={() => answer(true, prompt ? text : "")}>{asked.yes}</Button>}
       </CardFooter>
     </Card>

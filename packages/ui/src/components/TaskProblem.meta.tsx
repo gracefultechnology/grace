@@ -6,7 +6,7 @@ import type { TaskProblemProps } from "./TaskProblem.tsx";
 const answers = (way: string) => (
   <>
     <Button variant="prominent" size="pill" onClick={fn()}>{way}</Button>
-    <Button variant="capsule" size="pill" onClick={fn()}>Pause</Button>
+    <Button variant="tinted" size="pill" onClick={fn()}>Pause</Button>
   </>
 );
 
