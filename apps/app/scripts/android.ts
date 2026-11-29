@@ -1098,11 +1098,16 @@ async function touch(serial: typeof EmulatorSerial.Type, grace: Awaited<ReturnTy
 const surfaceTests = "ai.eliza.plugins.browsersurface.test";
 const gradleProject = (output: string, cloudProfile: CloudProfile) => cloudProfile === standaloneProfile ? androidPaths.project : `${output}/gradle`;
 
+function unpin(serial: typeof EmulatorSerial.Type) {
+  return shell(serial, "am task lock stop");
+}
+
 async function onDevice(serial: typeof EmulatorSerial.Type, pid: string, step: OnDevice, cloudProfile: CloudProfile) {
   if ("instrumented" in step) {
     const apk = path.join(app, gradleProject(apkOutput(cloudProfile), cloudProfile), "build/modules/eliza-browser-surface/outputs/apk/androidTest/debug/eliza-browser-surface-debug-androidTest.apk");
     await adb(["-s", serial, "install", "-r", "-t", apk], 600);
     await shell(serial, `appops set ${surfaceTests} SYSTEM_ALERT_WINDOW allow`);
+    await unpin(serial);
     const report = await shell(serial, `am instrument -w -e class ${step.instrumented} ${surfaceTests}/androidx.test.runner.AndroidJUnitRunner`, 900);
     process.stdout.write(report);
     if (!/^OK \(\d+ tests?\)\s*$/m.test(report)) throw new Error(`${step.instrumented} did not pass on ${serial}`);
@@ -1137,12 +1142,14 @@ async function onDevice(serial: typeof EmulatorSerial.Type, pid: string, step: O
     return;
   }
   if ("notification" in step) {
+    await unpin(serial);
     await shell(serial, "am start -W -a android.settings.SETTINGS", 120);
     const posted = `dumpsys notification --noredact | grep -A60 "pkg=${identity.appId}" | grep -qF "android.title=String (${step.notification})"`;
     await shell(serial, `until ${posted}; do sleep 1; done`, 300);
     await shell(serial, `am start -W -n ${activity}`, 120);
     return;
   }
+  await unpin(serial);
   await shell(serial, `am start -W -a ${step.leaveFor}`, 120);
   await shell(serial, `am kill ${identity.appId}`);
   const survivor = (await shell(serial, `pidof ${identity.appId}`).catch(() => "")).trim();

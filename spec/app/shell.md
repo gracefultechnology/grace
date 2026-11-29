@@ -315,3 +315,87 @@ rather than repeating the shell's rules.
 pure def validShell(s: Shell): bool =
   alwaysContextVersionIsNonnegative(s) and alwaysReturnDestinationIsAnApplication(s)
 ```
+
+## Story: Keep the tablet to Grace
+
+> As an older adult, if a caller talks me into opening an app store, Android's
+> settings, a screen recorder or a screen-sharing app, the tablet does not
+> let me get there, so I cannot be walked into handing it over. I can still
+> restart it, wake it through its lock screen and always get back to Grace.
+
+On a tablet Grace manages as Android's device owner, she pins her own task
+(Android's lock task mode) and keeps the status bar off, so the notification
+shade and Quick Settings, with Screen record and Cast, never open. A
+tablet she does not manage, such as a developer's phone, is left as Android
+set it up: Grace has no right to lock it.
+
+### A managed tablet opens only Grace and the web browser
+
+Android starts nothing outside Grace's own task except Grace and the web
+browser. Activities Grace starts inside her task, such as the camera, the
+document picker, the Google consent sheet and Android's autofill picker,
+still open and return to her. The browser stays open to Grace because
+Grace account sign-in, Google consent on the web, billing and approval of
+a password backup open there, and Back or Home returns to Grace from it.
+The app store, Android's settings and every other app never open, so
+nothing new can be installed or set up from them; an app store keeps
+updating the apps already installed in the background. A website's link to
+another app does not open it, and a private sign-in's Open email app or Open
+messages app [says the app could not
+open](./browserControls.md#only-the-person-can-open-a-verification-app-from-the-current-private-tab),
+while Open Grace Email still shows the connected inbox.
+
+```quint
+type AndroidApp = GraceApp | WebBrowser | AppStore | AndroidSettings | OtherApps
+type SystemControl = PowerMenu | LockScreen | HomeButton | Notifications | QuickSettings | RecentApps
+type TabletRestriction = NoSafeMode | NoUnknownApps | NoLocationChange | NoUsbDebugging
+type Lockdown = { pinned: bool, opens: Set[AndroidApp], keeps: Set[SystemControl], restricts: Set[TabletRestriction] }
+pure val unmanagedTablet: Lockdown = {
+  pinned: false, opens: Set(GraceApp, WebBrowser, AppStore, AndroidSettings, OtherApps),
+  keeps: Set(PowerMenu, LockScreen, HomeButton, Notifications, QuickSettings, RecentApps), restricts: Set(),
+}
+pure val managedTablet: Lockdown = {
+  pinned: true, opens: Set(GraceApp, WebBrowser), keeps: Set(PowerMenu, LockScreen, HomeButton),
+  restricts: Set(NoSafeMode, NoUnknownApps, NoLocationChange),
+}
+pure def lockdown(managed: bool): Lockdown = if (managed) managedTablet else unmanagedTablet
+pure def leavesGrace(app: AndroidApp): bool = app == AppStore or app == AndroidSettings or app == OtherApps
+pure def lawAManagedTabletOpensOnlyGraceAndTheBrowser(managed: bool, app: AndroidApp): bool =
+  managed implies (lockdown(managed).pinned and (lockdown(managed).opens.contains(app) iff not(leavesGrace(app))))
+pure val appValues: Set[AndroidApp] = Set(GraceApp, WebBrowser, AppStore, AndroidSettings, OtherApps)
+```
+
+### The person keeps the power menu, the lock screen and Home, and nothing that shares the screen
+
+While Grace is pinned, the power button's menu still restarts or turns off
+the tablet, a lock screen set on the tablet still asks for its PIN, and Home
+returns to Grace from the browser. The notification shade, Quick Settings
+and recent apps are gone, on the lock screen too, so Screen record and Cast
+cannot be reached.
+
+```quint
+pure def sharesOrLeaves(control: SystemControl): bool =
+  control == Notifications or control == QuickSettings or control == RecentApps
+pure def lawAManagedTabletKeepsOnlyWhatCannotShareTheScreen(managed: bool, control: SystemControl): bool =
+  managed implies (lockdown(managed).keeps.contains(control) iff not(sharesOrLeaves(control)))
+pure val controlValues: Set[SystemControl] = Set(PowerMenu, LockScreen, HomeButton, Notifications, QuickSettings, RecentApps)
+```
+
+### Safe mode and apps from outside an app store are refused, and support keeps USB debugging
+
+A managed tablet cannot restart into safe mode, which would start Android
+without Grace, and refuses to install an app downloaded from a website or
+sent in a message. Location stays on for Wi-Fi, as [network
+joining](./network.md) says. USB debugging is not restricted: it can only be
+turned on from Android's settings, which never open, and it is how a
+developer or support person with the tablet in hand reaches it, ends the pin
+(`adb shell am task lock stop`, until Grace next comes to the front) and
+installs a new build. Every build of Grace, debug or release, locks the
+tablet the same way. A tablet Grace does not manage is restricted in
+nothing.
+
+```quint
+pure def lawSafeModeAndUnknownAppsAreRefusedAndDebuggingKept(managed: bool): bool =
+  (managed implies lockdown(managed).restricts == Set(NoSafeMode, NoUnknownApps, NoLocationChange)) and
+  (not(managed) implies (not(lockdown(managed).pinned) and lockdown(managed).restricts == Set()))
+```
