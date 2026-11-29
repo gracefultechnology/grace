@@ -137,16 +137,17 @@ export function makeBaaOutboundVoiceProvider(env: EnclaveEnv) {
       return { callRef, holdMonitorActive: active }
     },
     effect bridgeConference(callRef: string, participantRef: string) {
-      const livekitUrl = env.LIVEKIT_BAA_URL?.trim() ?? ""
-      if (!livekitUrl.startsWith("https://")) {
+      const parsedSfu = URL.parse(env.LIVEKIT_BAA_URL?.trim() ?? "")
+      if (parsedSfu === null || parsedSfu.protocol !== "https:") {
         throw new ProviderBoundaryError({
           provider: "LiveKitBaaSfu",
           operation: "bridgeConference",
-          reason: "Executed-BAA LiveKit SFU URL is not configured",
+          reason: "Valid HTTPS LiveKit BAA SFU URL is not configured",
         })
       }
       try callTelnyx(env, "bridgeConference", `/v2/calls/${encodeURIComponent(callRef)}/actions/bridge`, {
         call_control_id: participantRef,
+        sfu_url: parsedSfu.origin,
       })
       return { callRef, participantRef, bridged: true as const }
     },
