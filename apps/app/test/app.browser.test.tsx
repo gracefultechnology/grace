@@ -19,7 +19,7 @@ import character from "../agent/character.json" with { type: "json" };
 import { App } from "../src/App.tsx";
 import { PasswordBackupConsent } from "../src/PasswordBackupConsent.tsx";
 import { application } from "../src/app.vibe";
-import { Conversation } from "../src/conversation.vibe";
+import { Conversation, openingLine } from "../src/conversation.vibe";
 import { guidedRecovery, GuidedRecovery } from "../src/guidedRecovery.vibe";
 import { FileCatalog, FileLease, FileStorage } from "../src/files.vibe";
 import { AccountActions, apiOrigin } from "../src/graceAccount.vibe";
@@ -32,6 +32,7 @@ import { pageCommand } from "@elizaos/os/browser/runtime/page-command.mjs";
 import readVisiblePage from "@elizaos/os/android/browser-surface/resources/read-page.js?raw";
 import { actOnScreen, browserAccountResponse, browserBillingSnapshot, fixtureListener, mount, signInToGrace, tapHomeCalendar, tabletView, wakeBoundary } from "./screen.tsx";
 import "../src/main.css";
+const hello = () => openingLine("New", new Date().getHours());
 
 type Rect = { x: number; y: number; width: number; height: number };
 type Call = { method: string; options: Record<string, unknown>; graceShown: boolean };
@@ -1157,7 +1158,7 @@ it(`Open a control from the agent reply (spec/app/workspace.md, "Story: Open an 
       return Promise.resolve();
     });
     const state = () => runtime.runSync(Effect.flatMap(Workspaces, (machine) => machine.get())).assistant.conversation;
-    await expect.poll(() => state().messages.map((message) => message.text)).toEqual(["Hi. What can I help with?", "What can you do?", "Would you like a quick introduction?"]);
+    await expect.poll(() => state().messages.map((message) => message.text)).toEqual([hello(), "What can you do?", "Would you like a quick introduction?"]);
     await act(() => userEvent.click(page.getByRole("button", { name: "Tell me more" })));
     await expect.poll(() => sentTurn(requests[1]?.body).said).toBe("Tell me more");
     await act(() => {
@@ -1224,7 +1225,7 @@ it(`Open a control from the agent reply (spec/app/workspace.md, "Story: Open an 
     await expect.element(askGrace).toHaveAttribute("aria-pressed", "true");
     await expect.element(input).toBeVisible();
     await act(() => runtime.runPromise(Effect.flatMap(Workspaces, (machine) => machine.send({ type: "newConversation" }, "Person"))));
-    await expect.poll(() => state().messages.map((message) => message.text)).toEqual(["Hi. What can I help with?"]);
+    await expect.poll(() => state().messages).toEqual([]);
     const startedOver = requests.length;
     const review = page.getByRole("region", { name: "Review read plan" });
     const plan = page.getByRole("region", { name: "Task plan" });
@@ -1473,7 +1474,7 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
   const root = createRoot(host);
   try {
     const workspace = () => runtime.runSync(Effect.flatMap(Workspaces, (machine) => machine.get()));
-    const greeting = "Hi. What can I help with?";
+    const greeting = hello();
     const greeted = async () => {
       await expect.poll(() => [workspace().assistant.conversation.turn, workspace().assistant.conversation.messages.map((turn) => turn.text)]).toEqual(["Ready", [greeting]]);
       calls.splice(0);
@@ -2944,7 +2945,7 @@ it("Talk or type without losing the conversation", async () => {
 
   await act(() => userEvent.click(page.getByRole("button", { name: "Ask Grace" })));
   // spec/app/conversation.md, "A turn may start without her words, marked with where it came from"
-  await expect.element(page.getByText("Hi. What can I help with?")).toBeVisible();
+  await expect.element(page.getByText(hello())).toBeVisible();
   // spec/app/conversation.md, "Send consumes one exact draft once and never submits a website form": the typed turn reaches Grace's agent, and her answer is written.
   await type("Hello Grace.");
   await expect.element(page.getByText(reply("Hello Grace."))).toBeVisible();
