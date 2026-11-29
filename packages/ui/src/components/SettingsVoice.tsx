@@ -4,7 +4,6 @@ import { cn } from "../lib/cn.ts";
 import { Button } from "./Button.tsx";
 import { ListRow } from "./ListRow.tsx";
 import { PageHeading } from "./PageHeading.tsx";
-import { SettingsPageHeading } from "./SettingsPageHeading.tsx";
 import { SegmentedControl, type SegmentedOption } from "./SegmentedControl.tsx";
 import { SettingsSwitchRow } from "./SettingsSwitchRow.tsx";
 
@@ -62,7 +61,6 @@ export function SettingsVoice({
   const reason = wakeReasons[wake];
   return (
     <section aria-label="Grace’s voice" className={cn("font-sans", className)} {...props}>
-      <SettingsPageHeading>Grace’s voice</SettingsPageHeading>
       {onPlaySample && <ListRow
         className="mt-[18px] min-h-[76px]"
         title="Hear Grace"

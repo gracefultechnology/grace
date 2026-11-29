@@ -1,8 +1,7 @@
-import { Sparkle } from "lucide-react";
 import { cn } from "../lib/cn.ts";
 import { CalendarIcon } from "./CalendarIcon.tsx";
 import { HomeEventRow, type HomeEventRowProps } from "./HomeEventRow.tsx";
-import { HomeWaiting } from "./HomeWaiting.tsx";
+import { GraceOffer } from "./GraceOffer.tsx";
 import { LauncherCard, type LauncherCardProps, LauncherRows } from "./LauncherCard.tsx";
 import { PlaceholderRows } from "./PlaceholderRows.tsx";
 
@@ -17,8 +16,10 @@ export type HomeCalendarCardProps = Omit<LauncherCardProps, "title" | "children"
   day: number | string;
   /** The next events, soonest first; three fit. One with `onClick` opens it. With none, faded rows keep the card's shape. */
   events: HomeEvent[];
-  /** With no events, what Grace can do, under her sparkle: "Ask Grace to add an appointment." */
+  /** With no events, Grace's offer under her sparkle: "Ask Grace to add to your calendar." */
   hint?: string;
+  /** Opens Grace to add to the calendar: the hint is its own button beside the card's. */
+  onAskGrace?: () => void;
   /** A narrow column above Grace's compact window: a smaller page at the corner and a 26px title. */
   compact?: boolean;
 };
@@ -26,12 +27,12 @@ export type HomeCalendarCardProps = Omit<LauncherCardProps, "title" | "children"
 /**
  * Home's Calendar card: today on a tear-off page at its corner, and the next three events, the soonest in rose. The
  * card opens Calendar and each event opens itself: its rows are buttons beside the card's, never inside it. With
- * nothing coming, faded rows and, given one, Grace's hint.
+ * nothing coming, faded rows and, given one, Grace's offer, its own button that opens her.
  * @model spec/app/calendarView.md
  * @design packages/design-system/design.md#glass
  * @design packages/design-system/design.md#empty-states
  */
-export function HomeCalendarCard({ title = "Calendar", weekday, day, events, hint, compact = false, className, ...props }: HomeCalendarCardProps) {
+export function HomeCalendarCard({ title = "Calendar", weekday, day, events, hint, onAskGrace, compact = false, className, ...props }: HomeCalendarCardProps) {
   return (
     <div role="group" aria-label={title} className={cn("relative", className)}>
       <LauncherCard
@@ -52,7 +53,7 @@ export function HomeCalendarCard({ title = "Calendar", weekday, day, events, hin
         ) : (
           <>
             <PlaceholderRows className="pt-1" />
-            {hint && <HomeWaiting message={hint} icon={<Sparkle aria-hidden size={26} strokeWidth={2} className="text-lavender" />} className="mt-auto" />}
+            {hint && <GraceOffer layout="line" message={hint} onAction={onAskGrace} className="mt-auto" />}
           </>
         )}
       </div>

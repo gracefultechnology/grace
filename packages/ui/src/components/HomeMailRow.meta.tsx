@@ -1,3 +1,4 @@
+import { expect } from "storybook/test";
 import type { ComponentMeta } from "vibestack/stories";
 import { susan } from "./Avatar.meta.tsx";
 import type { HomeMailRowProps } from "./HomeMailRow.tsx";
@@ -17,6 +18,16 @@ export const meta: ComponentMeta<HomeMailRowProps> = {
       unread: true,
     },
     Wrap: { wrap: true, className: "w-[290px]" },
+    Address: { name: "signin@auth.graceforseniors.com", src: undefined, tone: 2, subject: "Your sign-in code" },
+  },
+  play: {
+    Address: async ({ canvasElement }: { canvasElement: HTMLElement }) => {
+      const sender = canvasElement.querySelector("b");
+      const dot = sender?.lastElementChild?.getBoundingClientRect();
+      const row = canvasElement.querySelector("b")?.closest("div")?.parentElement?.getBoundingClientRect();
+      await expect(sender?.getBoundingClientRect().height).toBeLessThanOrEqual(28);
+      await expect(dot?.right).toBeLessThanOrEqual(row?.right ?? 0);
+    },
   },
   decorator: (story) => <div className="w-[470px] bg-gradient-frame-soft px-[22px] py-6">{story()}</div>,
 };

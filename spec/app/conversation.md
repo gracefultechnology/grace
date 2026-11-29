@@ -608,7 +608,8 @@ she opens Grace: a hello for the time of day when the transcript is empty, and
 "Welcome back" when there are earlier messages and Grace was closed for at
 least five minutes; a quicker reopening has no greeting. The host chooses it
 and starts it once per opening. Her tap on an Ask Grace button, such as
-Email's or Settings' "Ask Grace to help", starts a turn that is hers, marked
+Email's or Settings' "Ask Grace to help" or Home Calendar's "Ask Grace to
+add to your calendar.", starts a turn that is hers, marked
 `AskedForHelp`: only she can start it, and the host tells Grace what she
 asked help with. Any of these turns adds no message in her name, retires an
 open question without answering it, and starts only while Grace is idle with

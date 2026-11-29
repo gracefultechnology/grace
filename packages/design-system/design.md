@@ -56,7 +56,8 @@ rail's buttons, segmented choices and menu options. No outlines.
 App windows float 6px from the rail and the screen edges, `rounded-window`, white with `shadow-float`. A window
 fills the place it is given; `ScreenSlot` (`besideRail`) is that place on the screen, for windows and Grace alike. The
 header is two glass capsules over the scrolling content; the title sits on the ✕'s row. Split apps keep
-their side list (`sidebar`) still while the page beside it scrolls. One margin: 24px.
+their side list (`sidebar`) still while the page beside it scrolls. Settings' header names the open page with its
+icon ("Wi-Fi", "Account"), never "Settings", and the page repeats no title of its own. One margin: 24px.
 
 ## Grace
 
@@ -75,8 +76,11 @@ Wherever Grace teaches what she can do, her mark is the sparkle (Lucide `Sparkle
 as on the Ask Grace orb and her speaking bars. `GraceOffer` is the full form: the sparkle on a solid `lavender` tile,
 one line in `primary` on `lavender/20`, and at most one prominent step. Beside a page's own next step it is a row
 instead (`layout="row"`): the whole row is the step, on `lavender/12`, with the step folded into the line ("Not sure
-how? Ask Grace to help.") and a chevron, so the page keeps one prominent button. A hint with no step is the sparkle in
-a white note. Plum stays for what needs the person: the dark `Banner` (sign in again, connect email inside an app) is never
+how? Ask Grace to help.") and a chevron, so the page keeps one prominent button. Inside a card, a hint that opens
+Grace is a `line` (`layout="line"`): the whole line is the step, the sparkle and her words in `primary` on
+`lavender/20`, with no tile or chevron so it reads as one quiet line ("Ask Grace to add to your calendar."). A hint
+with no step is the sparkle in a white note; a hint that only says how a card fills stays plain text in its empty
+space, like Files' "Photos you save from email will appear here." Plum stays for what needs the person: the dark `Banner` (sign in again, connect email inside an app) is never
 an offer.
 
 ## Empty states

@@ -4,7 +4,6 @@ import { Button } from "./Button.tsx";
 import { EmptyState } from "./EmptyState.tsx";
 import { ListRow } from "./ListRow.tsx";
 import { PageHeading, PageText } from "./PageHeading.tsx";
-import { SettingsPageHeading } from "./SettingsPageHeading.tsx";
 import { WifiSlash } from "./Rail.tsx";
 import { Spinner } from "./Spinner.tsx";
 import { WifiNetworkRow } from "./WifiNetworkRow.tsx";
@@ -107,7 +106,6 @@ export function WifiNetworkList({
   const shown = expanded ? networks : networks.slice(0, limit);
   return (
     <section aria-label={title} className={cn("font-sans", className)} {...props}>
-      <SettingsPageHeading>{title}</SettingsPageHeading>
       {status === "off" ? (
         <ListRow
           className="mt-[18px]"

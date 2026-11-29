@@ -1,7 +1,6 @@
 import type { ComponentProps } from "react";
 import { cn } from "../lib/cn.ts";
 import { PageText } from "./PageHeading.tsx";
-import { SettingsPageHeading } from "./SettingsPageHeading.tsx";
 import { Panel } from "./Panel.tsx";
 import { SettingsSwitchRow } from "./SettingsSwitchRow.tsx";
 import { Slider } from "./Slider.tsx";
@@ -71,7 +70,6 @@ export function SettingsBrightness({
 }: SettingsBrightnessProps) {
   return (
     <section aria-label={title} className={cn("font-sans", className)} {...props}>
-      <SettingsPageHeading>{title}</SettingsPageHeading>
       <PageText tone="secondary" className="mt-1.5">{description}</PageText>
       <Panel className="mt-[22px]">
         <div className="flex items-center gap-3 text-title-sm leading-8 font-bold text-chrome">

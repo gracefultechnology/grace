@@ -1,4 +1,4 @@
-// spec/app/mailboxes.md, "A signed-in tablet’s Home Email card says No email added yet until Google mail may be read, then how many are new"; spec/app/calendars.md, "A signed-in tablet’s Home calendar card says what is planned from its Google calendar"
+// spec/app/mailboxes.md, "A signed-in tablet’s Home Email card says No email added yet until Google mail may be read, then how many are new"; spec/app/calendars.md, "A signed-in tablet’s Home calendar card says what is planned from its Google calendar"; spec/app/notices.md, "Home shows one banner, for the first cause: no Wi-Fi, a signed-out account, no email, then a reminder"
 import { Effect, Latch, ManagedRuntime, Schema } from "effect";
 import { act } from "react";
 import { expect, it, onTestFinished, vi } from "vitest";
@@ -9,6 +9,14 @@ import { actOnScreen, browserBillingSnapshot, tabletView } from "./screen.tsx";
 import "../src/main.css";
 
 actOnScreen();
+
+const signedInTablet = (accountId: string, leaseVersion: string) => ({
+  status: () => Promise.resolve({ kind: "signedIn" as const, voiceDisclosureScope: "verified-owner", mailLease: { accountId, leaseVersion } }),
+  beginSignIn: () => Promise.reject(new Error("Already signed in on this device")),
+  cleanupLegacySignIn: () => Promise.reject(new Error("Already signed in on this device")),
+  signOut: () => Promise.resolve(),
+  addListener: () => Promise.resolve({ remove: () => Promise.resolve() }),
+});
 
 it.each(["confirmed", "interrupted"] as const)('Redeem and reconnect Google (%s) (spec/app/setup.md, "Google mail and calendar access requires separate consent for the Grace account")', async (response) => {
   const original = location.href;
@@ -113,6 +121,8 @@ it.each(["confirmed", "interrupted"] as const)('Redeem and reconnect Google (%s)
     await reopened.render();
     await expect.element(page.getByText("Active", { exact: true })).toBeVisible();
     await expect.element(page.getByRole("button", { name: "Redeem code" })).not.toBeInTheDocument();
+    await expect.element(page.getByRole("button", { name: "Connect Gmail and Calendar" })).not.toBeInTheDocument();
+    await act(() => userEvent.click(page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Email & calendar" })));
     await act(() => userEvent.click(page.getByRole("button", { name: "Connect Gmail and Calendar" })));
     await expect.poll(() => googleReturns.length).toBe(1);
     hasWebGoogleAccess = true;
@@ -144,11 +154,7 @@ it.each(["confirmed", "interrupted"] as const)('Redeem and reconnect Google (%s)
   const tablet = tabletView(ManagedRuntime.make(application(undefined, undefined, {
     native: true,
     account: {
-      status: () => Promise.resolve({ kind: "signedIn", voiceDisclosureScope: "verified-owner", mailLease: { accountId: device.id, leaseVersion } }),
-      beginSignIn: () => Promise.reject(new Error("Already signed in on this device")),
-      cleanupLegacySignIn: () => Promise.reject(new Error("Already signed in on this device")),
-      signOut: () => Promise.resolve(),
-      addListener: () => Promise.resolve({ remove: () => Promise.resolve() }),
+      ...signedInTablet(device.id, leaseVersion),
       readGoogle: (request) => {
         expect(request).toMatchObject({ accountId: device.id, leaseVersion, route: "status" });
         return body({ accountId: device.id, provider: "google", side: "owner", mode: "cloud_managed", configured: true, connected,
@@ -189,6 +195,7 @@ it.each(["confirmed", "interrupted"] as const)('Redeem and reconnect Google (%s)
   await act(() => userEvent.click(page.getByRole("button", { name: "Redeem code" })));
   await expect.element(page.getByText("Active", { exact: true })).toBeVisible();
   await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
+  await act(() => userEvent.click(page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Email & calendar" })));
   const googleLink = page.getByRole("button", { name: "Connect Gmail and Calendar" });
   const reconnect = page.getByRole("button", { name: "Reconnect Google" });
   const disconnect = page.getByRole("button", { name: "Disconnect Google" });
@@ -391,7 +398,7 @@ it('Retry tablet sign-in inside Grace (spec/app/setup.md, "Google sign-in stays 
   const button = (name: string) => page.getByRole("button", { name, exact: true });
   const startingLocation = window.location.href;
   await act(() => userEvent.click(button("Settings")));
-  await act(() => userEvent.click(button("Account")));
+  await act(() => userEvent.click(button("Set up Grace")));
   const clear = button("Clear old sign-in");
   const confirm = button("Confirm clearing old sign-in");
   const signIn = button("Sign in with Google");
@@ -612,4 +619,37 @@ it('Keep the old account while upgrading mail access (spec/app/setup.md, "An enr
   await act(() => userEvent.click(link));
   await expect.element(address).toHaveValue(destination);
   expect(new Set(reads)).toEqual(new Set(["status", "gmail/triage", "gmail/read", "calendar/feed"]));
+});
+
+it("A signed-in tablet asks to add email on Home until Google mail may be read", async () => {
+  const accountId = "banner-owner";
+  const leaseVersion = "banner-lease";
+  let connected = false;
+  const result = (body: unknown) => Promise.resolve({ status: 200, body: JSON.stringify(body) });
+  const runtime = ManagedRuntime.make(application(undefined, undefined, {
+    native: true,
+    account: {
+      ...signedInTablet(accountId, leaseVersion),
+      readGoogle: (input) => {
+        if (input.route === "status") return result({
+          accountId, provider: "google", side: "owner", mode: "cloud_managed", configured: true, connected,
+          identity: connected ? { email: "reader@example.test" } : null, connectionId: connected ? "banner-google" : null,
+          grantedCapabilities: connected ? ["google.gmail.triage", "google.calendar.read"] : [],
+        });
+        if (input.route === "gmail/triage") return result({ accountId, messages: [], nextPageToken: null });
+        return result({ accountId, events: [], nextPageToken: null });
+      },
+    },
+  }));
+  const view = tabletView(runtime);
+  onTestFinished(() => view.dispose());
+  await view.render();
+  const banner = page.getByRole("status").filter({ hasText: "Add your email" });
+  await expect.element(page.getByRole("button", { name: /^Email No email added yet/ })).toBeVisible();
+  await expect.element(banner).toBeVisible();
+  await expect.element(banner.getByRole("button", { name: "Add email" })).toBeEnabled();
+  connected = true;
+  await act(() => runtime.runPromise(Effect.flatMap(AccountActions, (actions) => actions.run({ kind: "refresh" }))));
+  await expect.element(page.getByRole("button", { name: /^Email All caught up/ })).toBeVisible();
+  await expect.element(banner).not.toBeInTheDocument();
 });

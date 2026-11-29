@@ -1,7 +1,6 @@
-import { Download, ImageIcon } from "lucide-react";
+import { ImageIcon } from "lucide-react";
 import { FileIcon } from "../icons.tsx";
 import { cn, withKeys } from "../lib/cn.ts";
-import { HomeWaiting } from "./HomeWaiting.tsx";
 import { LauncherCard, type LauncherCardProps } from "./LauncherCard.tsx";
 import { Panel } from "./Panel.tsx";
 
@@ -20,7 +19,7 @@ export type FilesCardProps = Omit<LauncherCardProps, "title" | "children" | "art
   photos: FilesCardPhoto[];
   /** The newest document, in a row at the bottom. */
   document?: FilesCardDocument;
-  /** With no photos and no document, how files arrive: "Photos you save from email will appear here." */
+  /** With no photos and no document, how files arrive, as plain text inside the large empty frame: "Photos you save from email will appear here." */
   hint?: string;
   /** A narrow column above Grace's compact window: the large photo keeps to 150px. */
   compact?: boolean;
@@ -28,7 +27,7 @@ export type FilesCardProps = Omit<LauncherCardProps, "title" | "children" | "art
 
 /**
  * Home's Files card: the newest photos, one large over two, and the newest document. With no photos, dashed frames
- * keep the photos' places, and an empty library says how files arrive.
+ * keep the photos' places, and an empty library says how files arrive inside the large one.
  * @model spec/app/files.md
  * @design packages/design-system/design.md#glass
  * @design packages/design-system/design.md#empty-states
@@ -48,15 +47,15 @@ export function FilesCard({ title = "Files", photos, document, hint, compact = f
           shown.map(photo)
         ) : (
           <>
-            <span className={cn("col-span-2 flex items-center justify-center rounded-photo text-pale", frame)}>
-              <ImageIcon aria-hidden size={44} strokeWidth={1.6} />
+            <span className={cn("col-span-2 flex flex-col items-center justify-center gap-3.5 rounded-photo px-10 text-center text-pale", frame)}>
+              <ImageIcon aria-hidden size={compact ? 36 : 44} strokeWidth={1.6} className="flex-none" />
+              {hint && !document && <span className="text-body-lg leading-7 font-medium text-muted-foreground">{hint}</span>}
             </span>
             <span className={cn("rounded-xl", frame)} />
             <span className={cn("rounded-xl", frame)} />
           </>
         )}
       </span>
-      {hint && !shown.length && !document && <HomeWaiting message={hint} icon={<Download aria-hidden size={26} strokeWidth={2} />} className="mt-auto" />}
       {document && (
         <Panel variant="white" className="mt-auto flex flex-none items-center gap-4 px-3.5 py-2.5">
           <span className="flex h-[52px] w-11 flex-none flex-col items-center justify-center gap-0.5 rounded-md bg-card text-mark leading-none font-extrabold text-destructive shadow-badge">

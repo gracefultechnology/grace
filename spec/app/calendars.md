@@ -148,8 +148,11 @@ state when that account's Email is off. Only then does it say "Last updated". Ot
 says "Today" when a shown upcoming appointment starts today, "Nothing today"
 when the next is on a later day, and "Nothing planned" when none is coming
 (`prototype/Grace Prototype.html:1942–1945`). With nothing planned, faded rows
-keep the card’s shape and Grace’s hint under her sparkle reads "Ask Grace to
-add an appointment."; the card has no hint while it can’t update, since the
+keep the card’s shape and Grace’s offer, her sparkle on a lavender row, reads
+"Ask Grace to add to your calendar.". The offer is its own button beside the
+card's: tapping it opens Grace to help add something to the calendar, a turn
+that is hers ([Conversation](./conversation.md)), while the rest of the card
+opens Calendar. The card has no offer while it can’t update, since the
 banner speaks for it. The tablet’s own calendar needs no internet, so with
 only it showing the card never says "Last updated".
 
@@ -181,8 +184,8 @@ When Grace reads the calendar through the person’s Grace account instead of
 the tablet’s own accounts, the Home calendar card says what its upcoming
 appointments hold, as the tablet’s own card does: "Today" when one starts
 today, "Nothing today" when the next is on a later day, and "Nothing
-planned", with faded rows and Grace’s hint "Ask Grace to add an
-appointment.", when none is coming or that account may not read Google
+planned", with faded rows and Grace’s offer "Ask Grace to add to your
+calendar.", when none is coming or that account may not read Google
 Calendar. It says nothing while the calendar is being read or could not be
 read, and never "Last updated".
 
