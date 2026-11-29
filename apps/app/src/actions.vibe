@@ -21,7 +21,9 @@ import { looker, type Scene, screen } from "./context.vibe"
 import { dayOf, hour, day as dayLength, instant } from "./calendar.vibe"
 import { Instances, tablet } from "./instances.vibe"
 import { Mail } from "./mail.vibe"
-import type { Remind } from "./reply.schema.ts"
+import type { CareAction, Remind } from "./reply.schema.ts"
+import { CarePlatform } from "./carePlatform.vibe"
+import { careStep, isCareAction } from "./replyControls.vibe"
 import { dayNumber } from "./schedule.ts"
 
 type Planned = { readonly commands: readonly AgentAction[]; readonly showsEmail: boolean }
@@ -217,6 +219,7 @@ export const agent = Layer.effect(Agent, effect {
   const proposals = try Proposal
   const shelf = try Instances
   const helper = try Effect.serviceOption(Mail)
+  const care = try CarePlatform
   const look = try looker()
 
   effect function run(planned: readonly Step[]): Outcome!! {
@@ -342,12 +345,26 @@ export const agent = Layer.effect(Agent, effect {
     return try sent(workspace.send({ type: "offerReadReview", offer }, "Host"))
   }
 
+  effect function careDone(action: CareAction, request: Request, s: Scene): Outcome!! {
+    if (!mayAct(request, momentOf(s))) return "NotHerTurn"
+    const planned = careStep(action, try care.snapshot())
+    if (!planned.available) return "OwnerRefused"
+    if (planned.openSurface) {
+      const visited = try run(visitSteps("Home", s.workspace))
+      if (visited !== "Applied") return visited
+      try care.openServiceSurface(planned.surface)
+    }
+    try planned.run(care)
+    return "Applied"
+  }
+
   effect function perform(action: GraceAction, request: Request & { authority?: GuidedAuthority }): Done!! {
     if (mailActions.has(action.kind)) {
       try Effect.forEach(shownOf(try look()), (source) => settled(source.account), { concurrency: "unbounded", discard: true })
     }
     const s = try look()
     const stamp = try Clock.currentTimeMillis
+    if (isCareAction(action)) return { outcome: try careDone(action, request, s), showsEmail: false }
     if (action.kind === "proposeReadPlan") return { outcome: try readPlan(action, s, request, `${stamp.toString(36)}-${(try Random.nextInt).toString(36)}`), showsEmail: false }
     const planned = try plan(action, s, request, stamp, helper)
     if (planned === "NotFound" || planned === "NotYetAvailable") return { outcome: planned, showsEmail: false }

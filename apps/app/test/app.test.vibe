@@ -9,7 +9,9 @@ import { approveSave, beginEdit, create, edit, initial as noEntry, save, saveFai
 import { canStoreCreated, initial as noView, storeCreated } from "../gen/app__calendarView.effect.vibe"
 import { machine as accountsMachine } from "../gen/app__accounts.effect.vibe"
 import { machine as workspacesMachine } from "../gen/app__workspace.effect.vibe"
+import { accountReadResponse } from "../src/accountPlugin.ts"
 import { CarePlatform, carePlatform } from "../src/carePlatform.vibe"
+import { createEnclaveClient, EnclaveRequestError } from "../src/enclaveClient.vibe"
 import type { PrivateViewPlugin } from "../src/surfacePlugin.ts"
 import { instances, Instances, tablet } from "../src/instances.vibe"
 import type { Folder } from "../gen/app__emailItem.effect.vibe"
@@ -806,4 +808,58 @@ it.live('Tablet enforces SeniorOwner-only grocery/quote gates, completes kill sw
       disabledMusicHasNotice: true,
     }))
   }
+})
+
+it.live('Zone-1 enclave client skips network calls when unconfigured and syncs typed payloads when configured (spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation")', () => effect {
+  const seen: string[] = []
+  const fakeFetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+    seen.push((init?.method ?? "GET") + " " + url)
+    if (url.endsWith("/api/product/enclave/health")) {
+      return accountReadResponse(200, JSON.stringify({ status: "ok", zoneMode: "two-zone-hipaa", enclaveHostZone: "zone-1-aws-alb" }))
+    }
+    if (url.endsWith("/api/product/enclave/emergency/break-glass")) {
+      return accountReadResponse(403, JSON.stringify({ error: "rejected" }))
+    }
+    return accountReadResponse(200, JSON.stringify({ ok: true }))
+  }
+  const idle = createEnclaveClient("", fakeFetch)
+  const insecure = createEnclaveClient("http://enclave.example.com", fakeFetch)
+  const active = createEnclaveClient("https://enclave.grace.test/", fakeFetch)
+
+  const idleHealth = try idle.checkHealth()
+  const idleAudit = try idle.appendAudit({ category: "RemoteControl", resultKind: "AllowAudit", actionCode: "test_noop" })
+  const health = try active.checkHealth()
+  const auditSent = try active.appendAudit({ category: "RemoteControl", resultKind: "AllowAudit", actionCode: "tablet_remote_kill" })
+  const sosSent = try active.syncEmergencySos("triggerSos")
+  const bgError = active.syncEmergencyBreakGlass() catch (error) => error instanceof EnclaveRequestError ? error.status : -1
+
+  try Effect.try(() => assert.deepStrictEqual({
+    idleConfigured: idle.configured,
+    insecureConfigured: insecure.configured,
+    activeConfigured: active.configured,
+    idleHealth,
+    idleAudit,
+    healthStatus: health?.status,
+    auditSent,
+    sosSent,
+    bgError,
+    seen,
+  }, {
+    idleConfigured: false,
+    insecureConfigured: false,
+    activeConfigured: true,
+    idleHealth: undefined,
+    idleAudit: false,
+    healthStatus: "ok",
+    auditSent: true,
+    sosSent: true,
+    bgError: 403,
+    seen: [
+      "GET https://enclave.grace.test/api/product/enclave/health",
+      "POST https://enclave.grace.test/api/product/enclave/audit",
+      "POST https://enclave.grace.test/api/product/enclave/emergency/sos",
+      "POST https://enclave.grace.test/api/product/enclave/emergency/break-glass",
+    ],
+  }))
 })

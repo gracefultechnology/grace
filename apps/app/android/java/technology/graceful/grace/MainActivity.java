@@ -217,7 +217,10 @@ public class MainActivity extends ElizaBridgeActivity {
 
  @Override public void onWindowFocusChanged(boolean hasFocus) {
   super.onWindowFocusChanged(hasFocus);
-  if (!hasFocus) return;
+  if (!hasFocus) {
+   clearVolumeChord();
+   return;
+  }
   ManagedCalendarReminders.open(this);
   WindowInsetsControllerCompat bars = WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
   bars.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);

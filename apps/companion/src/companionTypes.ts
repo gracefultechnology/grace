@@ -11,7 +11,9 @@ import type {
   SharedVault,
 } from "@repo/shared";
 import type { ApprovalCategory, ApprovalLineItem } from "@repo/ui";
+import type { EventKind } from "../gen/companion__sharedCalendar.ts";
 import type { ServiceDomain } from "../gen/companion__servicesHub.ts";
+import type { CarePlanMode } from "../gen/companion__todayDigest.ts";
 
 export interface RttTranscriptMessage {
   readonly seq: number;
@@ -42,7 +44,7 @@ export interface HouseholdScheduleEntry {
   readonly timeLabel: string;
   readonly title: string;
   readonly location: string;
-  readonly kind: "Appointment" | "FamilyVisit" | "Reminder";
+  readonly kind: EventKind;
   readonly transportLabel: string;
 }
 
@@ -63,7 +65,6 @@ export interface CompanionSnapshot {
   readonly shamirArmed: boolean;
   readonly zoneTwoLastDecision: ScrubDecision;
   readonly quoteMeta: ConciergeQuoteMeta;
-  readonly statusMessage: string;
 }
 
 export const HOUSEHOLD_SCHEDULE_BASELINE: readonly HouseholdScheduleEntry[] = [
@@ -121,47 +122,101 @@ export function formatMinuteOfDay(minuteOfDay: number): string {
 }
 
 /** @throws {never} */
+export function careModeLabel(mode: CarePlanMode): string {
+  switch (mode) {
+    case "Independent":
+      return "Independent";
+    case "Collaborative":
+      return "Collaborative";
+    case "ManagedMemorySupport":
+      return "Managed Care";
+  }
+}
+
+const AUDIT_ACTION_LABELS: Readonly<Record<string, string>> = {
+  companion_session_initialized: "Companion session started",
+  calendar_event_created: "Shared calendar event added",
+  calendar_event_deleted: "Shared calendar event removed",
+  concierge_quote_approved: "Concierge quote approved",
+  concierge_quote_declined: "Concierge quote declined",
+  senior_profile_renamed: "Display name updated",
+  remote_session_stopped_safe_zone: "Screen sharing stopped",
+  emergency_sos_triggered: "Emergency alert started",
+  emergency_medical_break_glass_15m: "Emergency medical info opened",
+  emergency_sos_resolved: "Emergency ended",
+  vault_password_sealed: "Password saved to vault",
+  vault_flagged_password_rotated: "Password updated",
+  shamir_72h_recovery_initiated: "72-hour account recovery started",
+  shamir_recovery_vetoed_instantly: "Account recovery cancelled",
+  doc_secret_leak_quarantined: "Document held back due to sensitive password",
+  doc_scanned_unverified: "Document added for review",
+};
+
+/** @throws {never} */
+export function formatAuditAction(actionCode: string): string {
+  const known = AUDIT_ACTION_LABELS[actionCode];
+  if (known) return known;
+  if (actionCode.startsWith("care_plan_")) return "Care plan updated";
+  if (actionCode.startsWith("vault_mode_")) return "Tablet password setting updated";
+  if (actionCode.startsWith("member_revoked_")) return "Caregiver access removed";
+  if (actionCode.startsWith("push_")) return "Private notification sent";
+  return actionCode.replaceAll("_", " ");
+}
+
+/** @throws {never} */
 export function quoteMetaForDomain(domain: ServiceDomain, spendThresholdCents: number): ConciergeQuoteMeta {
   switch (domain) {
-    case "BillPayment":
+    case "BillPayment": {
+      const quotedCents = 14500;
       return {
         category: "bill",
-        title: "Municipal Water & Electric Bill",
-        vendor: "Civic Utilities Portal",
-        quotedCents: 14500,
+        title: "Water & Electric Bill",
+        vendor: "Civic Utilities",
+        quotedCents,
         items: [
           { id: "water", label: "Water & Sewer (Monthly)", amount: "$52.00" },
           { id: "electric", label: "Electric Delivery & Usage", amount: "$93.00" },
         ],
-        anomalyLabel: `45% above avg · Over ${formatCents(spendThresholdCents)} cap`,
-        privacyNote: "Zero card PAN stored; funding uses tokenized Checkbook/Portal rail with Zone-2 Plaid average check.",
+        anomalyLabel:
+          quotedCents > spendThresholdCents
+            ? `45% above average · Over ${formatCents(spendThresholdCents)} limit`
+            : "45% above average",
+        privacyNote: "Card details stay private and are never stored on the device.",
       };
-    case "GroceryOrder":
+    }
+    case "GroceryOrder": {
+      const quotedCents = 7850;
       return {
         category: "grocery",
-        title: "Weekly Fresh Groceries Basket",
-        vendor: "Greenleaf Market (Instacart)",
-        quotedCents: 7850,
+        title: "Weekly Fresh Groceries",
+        vendor: "Greenleaf Market",
+        quotedCents,
         items: [
           { id: "produce", label: "Fresh fruit, oatmeal & greens", amount: "$34.50" },
           { id: "pantry", label: "Low-sodium soup & dairy", amount: "$29.00" },
           { id: "delivery", label: "Curbside drop-off & service fee", amount: "$15.00" },
         ],
-        anomalyLabel: `Over ${formatCents(spendThresholdCents)} cap`,
-        privacyNote: "Clinical dietary notes stripped before Zone-2 merchant submission.",
+        anomalyLabel:
+          quotedCents > spendThresholdCents ? `Over ${formatCents(spendThresholdCents)} limit` : undefined,
+        privacyNote: "No health or dietary notes are shared with the store.",
       };
-    case "RideTrip":
+    }
+    case "RideTrip": {
+      const quotedCents = 2800;
       return {
         category: "ride",
-        title: "Round-Trip Clinic Ride (Walker Buffer)",
-        vendor: "Uber Health (BAA)",
-        quotedCents: 2800,
+        title: "Round-Trip Clinic Ride",
+        vendor: "Uber Health",
+        quotedCents,
         items: [
-          { id: "outbound", label: "Outbound + 15m boarding buffer", amount: "$14.00" },
-          { id: "return", label: "Flexible Ready-to-Go-Home leg", amount: "$14.00" },
+          { id: "outbound", label: "Outbound with 15 min boarding buffer", amount: "$14.00" },
+          { id: "return", label: "Flexible return trip", amount: "$14.00" },
         ],
-        privacyNote: "Driver receives curbside mobility note only; appointment diagnosis stays isolated in Zone 1.",
+        anomalyLabel:
+          quotedCents > spendThresholdCents ? `Over ${formatCents(spendThresholdCents)} limit` : undefined,
+        privacyNote: "Driver sees pickup notes only; medical details stay private.",
       };
+    }
     case "HomeHandyman":
       return {
         category: "home-service",
@@ -172,26 +227,30 @@ export function quoteMetaForDomain(domain: ServiceDomain, spendThresholdCents: n
           { id: "parts", label: "Stainless grab bar & fixtures", amount: "$19.00" },
           { id: "labor", label: "Vetted technician visit (1 hr)", amount: "$25.00" },
         ],
-        anomalyLabel: "Home vendor requires caregiver co-sign",
-        privacyNote: "Street address and phone stay withheld until PrimaryCaregiver approves this quote.",
+        anomalyLabel: "Requires caregiver approval",
+        privacyNote: "Address and phone stay hidden until you approve this quote.",
       };
-    case "RxRefill":
+    case "RxRefill": {
+      const quotedCents = 1500;
       return {
-        category: "ride",
-        title: "T-7 Day Pharmacy Refill Coordination",
+        category: "pharmacy",
+        title: "Pharmacy Refill Coordination",
         vendor: "Oakwood Pharmacy",
-        quotedCents: 1500,
-        items: [{ id: "copay", label: "Verified maintenance copay", amount: "$15.00" }],
-        privacyNote: "RxNorm label lookup sends only numeric RxCUI with zero patient identity.",
+        quotedCents,
+        items: [{ id: "copay", label: "Estimated copay", amount: "$15.00" }],
+        anomalyLabel:
+          quotedCents > spendThresholdCents ? `Over ${formatCents(spendThresholdCents)} limit` : undefined,
+        privacyNote: "Only the prescription reference is checked; personal identity stays private.",
       };
+    }
     case "ClinicBooking":
       return {
-        category: "ride",
-        title: "Outpatient Check-In Scheduling",
-        vendor: "Riverside Clinic Desk",
+        category: "appointment",
+        title: "Clinic Appointment Scheduling",
+        vendor: "Riverside Clinic",
         quotedCents: 0,
-        items: [{ id: "booking", label: "Standard clinic appointment slot", amount: "$0.00" }],
-        privacyNote: "Outbound shared pool call discloses Grace assistant within 3 seconds.",
+        items: [{ id: "booking", label: "Standard clinic appointment", amount: "$0.00" }],
+        privacyNote: "Grace introduces itself as an automated assistant on calls.",
       };
   }
 }

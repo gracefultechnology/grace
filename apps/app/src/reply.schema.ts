@@ -8,6 +8,9 @@ import type { DeleteScope } from "../gen/app__calendarView.effect.vibe"
 import type { Folder } from "../gen/app__emailItem.effect.vibe"
 import type { GuidedStep } from "../gen/app__workspace.effect.vibe"
 import type { FileTab } from "../gen/app__files.effect.vibe"
+import type { HazardKind } from "@repo/concierge"
+import type { EnrichmentModule } from "@repo/platform"
+import type { CallMedia, CaptionMode, RemoteControlMode } from "@repo/shared"
 
 const Words = Schema.Trimmed.check(Schema.isMinLength(1))
 const Day = Schema.String.annotate({ description: "a date written YYYY-MM-DD" }).check(
@@ -24,6 +27,42 @@ const appointment = {
 }
 const action = <const Kind extends string, const Fields extends Schema.Struct.Fields>(kind: Kind, fields: Fields) =>
   Schema.Struct({ kind: Schema.Literal(kind), ...fields })
+
+const Member = Schema.Literals(["primary", "family1", "family2"]).annotate({ description: "a trusted circle member id" })
+const Stations = ["Classical Morning Radio", "Golden Jazz Playlist", "Classic Short Stories", "Gentle Seated Stretch"] as const
+const careActions = [
+  action("ringFamily", { member: Member, media: of<CallMedia>()(["VoiceOnly", "VideoCall"]) }),
+  action("answerCall", {}),
+  action("setCaptions", { mode: of<CaptionMode>()(["CaptionsOff", "AsrAuto", "CaregiverRtt"]) }),
+  action("endCall", {}),
+  action("manageDropIn", { member: Member }),
+  action("startSosCountdown", {}),
+  action("cancelSosCountdown", {}),
+  action("dialLocal911", {}),
+  action("viewBreakGlassStatus", {}),
+  action("remindDose", {}),
+  action("recordDoseTaken", {}),
+  action("snoozeDose", {}),
+  action("lookupVerbatimLabel", {}),
+  action("requestRefill", {}),
+  action("morningCheckIn", { mood: Schema.Literals(["Feeling Well", "A Little Tired", "Need Check-In"]) }),
+  action("planAppointmentRide", {}),
+  action("readyToGoHome", {}),
+  action("addGroceryItem", { count: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 20 }))) }),
+  action("requestHomeServiceQuote", {}),
+  action("reportHomeHazard", { hazard: of<Exclude<HazardKind, "NoHazard">>()(["GasLeak", "ActiveFlood", "ElectricalFire"]) }),
+  action("openMusic", {}),
+  action("playStation", { station: Schema.Literals(Stations) }),
+  action("stopMusic", {}),
+  action("toggleEnrichment", {
+    module: of<EnrichmentModule>()(["GamesModule", "RadioAndMusicModule", "AudiobooksAndPodcastsModule", "LifeStoryMemoirModule", "UtilityToolboxModule"]),
+    enable: Schema.Boolean,
+  }),
+  action("approveRemoteHelp", { mode: of<RemoteControlMode>()(["ViewOnly", "CoPilotPointer", "ActiveTakeover"]) }),
+  action("stopRemoteSharing", {}),
+] as const
+
+export type CareAction = (typeof careActions)[number]["Type"]
 
 export const Action = Schema.Union([
   action("open", { surface: of<Surface>()(["Home", "Calendar", "Email", "Browser", "Files", "DeviceSettings"]) }),
@@ -83,6 +122,7 @@ export const Action = Schema.Union([
     }),
   ])) }),
   action("fill", {}),
+  ...careActions,
 ])
 
 const [fewest, most] = [2, 3]

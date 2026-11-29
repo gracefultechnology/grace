@@ -1,4 +1,4 @@
-import { useId, type ComponentProps, type MouseEvent, type ReactNode } from "react";
+import { useId, useState, type ComponentProps, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { Eye, Hand, Lock, Monitor, MousePointerClick } from "lucide-react";
 import { cn, focusRing } from "../lib/cn.ts";
 import { SignalBadge, type SignalBadgeTone } from "./SignalBadge.tsx";
@@ -19,10 +19,8 @@ export type RemoteMirrorFrameProps = Omit<ComponentProps<"section">, "children">
   mode: RemoteMirrorMode;
   /** Lifecycle phase of the screen mirror session; defaults to `"Live"`. */
   phase?: RemoteMirrorPhase;
-  /** True when the senior tablet is showing a hardware `FLAG_SECURE` screen such as Passwords. */
+  /** True when the senior is on a private screen, such as Passwords, that is hidden from the helper. */
   protectedSurface?: boolean;
-  /** Monotonic viewport epoch number used for stale-tap protection. */
-  viewportEpoch?: number;
   /** Sanitized live task-state sideband summary reported by the senior tablet. */
   sidebandSummary?: string;
   /** Senior's display name for dynamic status copy; falls back to `"Care recipient"`. */
@@ -47,6 +45,15 @@ const modeLabels: Record<RemoteMirrorMode, { label: string; tone: SignalBadgeTon
   ActiveTakeover: { label: "Active Takeover", tone: "warn" },
 };
 
+const phaseLabels: Record<RemoteMirrorPhase, string> = { Idle: "Not sharing", Requested: "Waiting", Countdown: "Starting", Live: "Live" };
+
+const arrowSteps: Record<string, RemotePointerCoord> = {
+  ArrowLeft: { x: -1, y: 0 },
+  ArrowRight: { x: 1, y: 0 },
+  ArrowUp: { x: 0, y: -1 },
+  ArrowDown: { x: 0, y: 1 },
+};
+
 const clampPercent = (value: number) => Math.max(0, Math.min(100, Math.round(value)));
 
 function coordFromClick(event: MouseEvent<HTMLButtonElement>, fallback?: RemotePointerCoord): RemotePointerCoord {
@@ -62,7 +69,8 @@ function coordFromClick(event: MouseEvent<HTMLButtonElement>, fallback?: RemoteP
 /**
  * Live remote screen mirror viewport for the caregiver companion Help & Screen view.
  * Renders `ViewOnly`, interactive `CoPilotPointer` ring placement, `ActiveTakeover` tap dispatch,
- * waiting/countdown phases, and the opaque hardware `FLAG_SECURE` blackout privacy slate (`Protected Screen`).
+ * waiting/countdown phases, and the opaque privacy slate (`Protected Screen`) shown while the senior is on a private view.
+ * The mirrored surface also answers to the arrow keys (Shift for bigger steps) and Enter, and shows a ring where the next touch lands.
  * @model spec/companion/remoteHelp.md
  * @design packages/design-system/design.md#windows
  */
@@ -70,7 +78,6 @@ export function RemoteMirrorFrame({
   mode,
   phase = "Live",
   protectedSurface = false,
-  viewportEpoch = 1,
   sidebandSummary,
   seniorName,
   countdownSec = 10,
@@ -88,19 +95,36 @@ export function RemoteMirrorFrame({
   const live = phase === "Live";
   const interactive = live && !protectedSurface && (mode === "CoPilotPointer" || mode === "ActiveTakeover");
   const ModeIcon = mode === "ActiveTakeover" ? Hand : mode === "CoPilotPointer" ? MousePointerClick : Eye;
+  const hintId = useId();
+  const [aim, setAim] = useState<RemotePointerCoord | undefined>(undefined);
+  const aimed = mode === "CoPilotPointer" ? (pointer ?? aim) : (aim ?? pointer);
+  const copilotRing = mode === "CoPilotPointer" ? (pointer ?? aim) : undefined;
+  const takeoverRing = mode === "ActiveTakeover" ? (aim ?? pointer) : undefined;
 
   const handleSurfaceClick = (event: MouseEvent<HTMLButtonElement>) => {
-    const coord = coordFromClick(event, pointer);
+    const coord = coordFromClick(event, aimed);
+    setAim(coord);
     if (mode === "CoPilotPointer") onPointerPlace?.(coord);
     else if (mode === "ActiveTakeover") onTakeoverTap?.(coord);
   };
 
+  const handleSurfaceKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
+    const step = arrowSteps[event.key];
+    if (!step) return;
+    event.preventDefault();
+    const size = event.shiftKey ? 10 : 5;
+    const from = aimed ?? { x: 50, y: 50 };
+    const next = { x: clampPercent(from.x + step.x * size), y: clampPercent(from.y + step.y * size) };
+    setAim(next);
+    if (mode === "CoPilotPointer") onPointerPlace?.(next);
+  };
+
   const waitingHeadline =
     phase === "Countdown"
-      ? `Starting in ${countdownSec}s`
+      ? `Starting in ${countdownSec} ${countdownSec === 1 ? "second" : "seconds"}`
       : phase === "Requested"
         ? `Waiting for ${resolvedSenior} to approve`
-        : "No active screen share";
+        : "Not sharing right now";
 
   return (
     <section
@@ -115,11 +139,11 @@ export function RemoteMirrorFrame({
           </h3>
           {live ? (
             <SignalBadge tone="signal" size="sm" dot>
-              Live · Epoch #{viewportEpoch}
+              Live
             </SignalBadge>
           ) : (
             <SignalBadge tone="neutral" size="sm">
-              {phase}
+              {phaseLabels[phase]}
             </SignalBadge>
           )}
         </div>
@@ -145,12 +169,9 @@ export function RemoteMirrorFrame({
             className="flex size-full flex-col items-center justify-center gap-2.5 bg-sleep p-6 text-center text-sleep-ink"
           >
             <Lock aria-hidden size={32} strokeWidth={2.2} className="text-signal" />
-            <SignalBadge tone="signal" size="sm">
-              FLAG_SECURE
-            </SignalBadge>
             <p className="m-0 text-body leading-7 font-bold text-sleep-ink">Protected Screen</p>
             <p className="m-0 max-w-[34ch] text-detail leading-5 text-sleep-date">
-              {resolvedSenior} opened a private view. Video is blacked out and remote input is blocked.
+              {resolvedSenior} is on a private screen, so it is hidden from you. Touch is paused until they leave it.
             </p>
           </div>
         ) : (
@@ -164,32 +185,43 @@ export function RemoteMirrorFrame({
                 </p>
                 <p className="mt-1 mb-0 text-detail leading-5 text-muted-foreground">
                   {mode === "CoPilotPointer"
-                    ? `Tap anywhere in the frame to place the Co-Pilot ring for ${resolvedSenior}.`
+                    ? `Tap anywhere to show ${resolvedSenior} where to look. Arrow keys work too.`
                     : mode === "ActiveTakeover"
-                      ? "Tap the mirrored surface to send a controlled touch."
-                      : "View-only mode — remote touch injection is off."}
+                      ? "Tap the screen to touch it for them. Arrow keys work too, then press Enter."
+                      : "You can watch, but not touch."}
                 </p>
               </div>
             )}
-            {mode === "CoPilotPointer" && pointer ? (
+            {copilotRing ? (
               <span
                 aria-hidden
                 data-copilot-ring
-                style={{ left: `${clampPercent(pointer.x)}%`, top: `${clampPercent(pointer.y)}%` }}
+                style={{ left: `${clampPercent(copilotRing.x)}%`, top: `${clampPercent(copilotRing.y)}%` }}
                 className="pointer-events-none absolute size-9 -translate-x-1/2 -translate-y-1/2 rounded-full border-4 border-guide bg-guide/20 shadow-elevation-guide"
               />
             ) : null}
-            {interactive ? (
-              <button
-                type="button"
-                aria-label={
-                  mode === "CoPilotPointer"
-                    ? `Place Co-Pilot pointer on ${resolvedSenior}'s screen`
-                    : `Tap ${resolvedSenior}'s screen in Active Takeover`
-                }
-                onClick={handleSurfaceClick}
-                className={cn(focusRing, "absolute inset-0 min-h-11 min-w-11 cursor-crosshair rounded-tile bg-transparent")}
+            {takeoverRing ? (
+              <span
+                aria-hidden
+                data-takeover-ring
+                style={{ left: `${clampPercent(takeoverRing.x)}%`, top: `${clampPercent(takeoverRing.y)}%` }}
+                className="pointer-events-none absolute size-11 -translate-x-1/2 -translate-y-1/2 rounded-full border-4 border-primary bg-primary/20 shadow-elevation-guide"
               />
+            ) : null}
+            {interactive ? (
+              <>
+                <button
+                  type="button"
+                  aria-label={mode === "CoPilotPointer" ? `Point at a spot on ${resolvedSenior}'s screen` : `Tap ${resolvedSenior}'s screen`}
+                  aria-describedby={hintId}
+                  onClick={handleSurfaceClick}
+                  onKeyDown={handleSurfaceKeyDown}
+                  className={cn(focusRing, "absolute inset-0 min-h-11 min-w-11 cursor-crosshair rounded-tile bg-transparent")}
+                />
+                <span id={hintId} className="sr-only">
+                  Use the arrow keys to move, hold Shift to move further, then press Enter to {mode === "CoPilotPointer" ? "point" : "tap"}.
+                </span>
+              </>
             ) : null}
           </div>
         )}

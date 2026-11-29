@@ -32,6 +32,8 @@ export const graceTests = ({ root, commands, provide, browser = {}, reporters }:
             optimizeDeps: { ...entry.optimizeDeps, include: [...(entry.optimizeDeps?.include ?? []), "effect/crypto", "effect/References", "effect/testing", "pdf-lib"] },
             test: {
               ...entry.test,
+              fileParallelism: true,
+              maxWorkers: 3,
               ...(browser.include && { include: browser.include }),
               ...(browser.globalSetup && { globalSetup: browser.globalSetup }),
               browser: { ...entry.test.browser, connectTimeout: 180_000, commands },

@@ -7,7 +7,7 @@ import { OverPage } from "./PageLayer.tsx";
 import { useWebsiteRequests } from "./useApp.ts";
 
 export function site(address: string): string {
-  try { return new URL(address).hostname; } catch { return address; }
+  return URL.parse(address)?.hostname ?? address;
 }
 
 function devices(kinds: Kinds): string {

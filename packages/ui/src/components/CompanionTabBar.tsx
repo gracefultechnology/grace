@@ -79,7 +79,7 @@ export function CompanionTabBar({
             onClick={() => onSelectTab(tab.id)}
             className={cn(
               focusRing,
-              "relative flex min-h-14 min-w-11 cursor-pointer flex-col items-center justify-center gap-1 rounded-tab px-1.5 py-2 text-center transition-colors duration-press ease-css-default",
+              "relative flex min-h-14 min-w-11 cursor-pointer flex-col items-center justify-center gap-1 rounded-tab px-1 py-2 text-center transition-colors duration-press ease-css-default",
               selected
                 ? "bg-lavender-soft font-bold text-primary shadow-sm"
                 : "font-medium text-muted-foreground hover:bg-surface-subtle hover:text-foreground",
@@ -96,8 +96,13 @@ export function CompanionTabBar({
                 </span>
               ) : null}
             </span>
-            <span className="max-w-full truncate text-mark leading-4">{tab.label}</span>
-            {count > 0 ? <span className="sr-only"> {badgeText}</span> : null}
+            <span className="max-w-full text-mark leading-4 text-balance wrap-break-word">{tab.label}</span>
+            {count > 0 ? (
+              <span className="sr-only">
+                {" "}
+                {count > 99 ? "more than 99 alerts" : count === 1 ? "1 alert" : `${count} alerts`}
+              </span>
+            ) : null}
           </button>
         );
       })}

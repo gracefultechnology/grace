@@ -1,0 +1,234 @@
+// spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"; spec/companion/notifications.md, "Push payloads carry only opaque categories and hold PHI inside the enclave until device unlock"
+import type {
+  AuditCategory,
+  AuditResultKind,
+  CarePlanMode,
+  VaultMode,
+} from "@repo/shared"
+import * as FetchHttpClient from "effect/http/FetchHttpClient"
+
+export error EnclaveRequestError {
+  endpoint: string
+  status: number
+  reason: string
+}
+
+export interface EnclaveAuditAppendInput {
+  readonly category: AuditCategory
+  readonly resultKind: AuditResultKind
+  readonly actionCode: string
+  readonly sealBatch?: boolean
+}
+
+export type EnclaveCircleAction =
+  | { readonly action: "changeCarePlan"; readonly targetPlan: CarePlanMode }
+  | { readonly action: "setVaultMode"; readonly targetVaultMode: VaultMode }
+  | { readonly action: "revoke"; readonly memberId: string }
+
+export type EnclaveEmergencyAction = "triggerSos" | "resolve"
+
+export interface EnclaveHealthResponse {
+  readonly status: string
+  readonly enabled: boolean
+}
+
+schema EnclaveHealthBody {
+  readonly status: string
+}
+
+schema EnclaveAuditRecordBody {
+  readonly seq: number
+  readonly householdId: string
+  readonly category: string
+  readonly resultKind: string
+  readonly actor: string
+  readonly actionCode: string
+  readonly timestampIso: string
+  readonly prevHashHex: string
+  readonly entryHashHex: string
+}
+
+schema EnclaveAuditChainBody {
+  readonly records: readonly EnclaveAuditRecordBody[]
+}
+
+export type EnclaveAuditChainRecord = EnclaveAuditRecordBody
+
+export service EnclaveClient {
+  static readonly key = "@repo/companion/EnclaveClient"
+  readonly enabled: boolean
+  checkHealth(): EnclaveHealthResponse!EnclaveRequestError
+  appendAudit(input: EnclaveAuditAppendInput): void!EnclaveRequestError
+  fetchAuditChain(): readonly EnclaveAuditChainRecord[]!EnclaveRequestError
+  syncCareCircle(input: EnclaveCircleAction): void!EnclaveRequestError
+  syncEmergencySos(action: EnclaveEmergencyAction): void!EnclaveRequestError
+  syncEmergencyBreakGlass(): void!EnclaveRequestError
+  dispatchZoneTwoPush(publicCategory: string): void!EnclaveRequestError
+}
+
+export function configuredEnclaveOrigin(): string {
+  const raw = import.meta.env.VITE_ENCLAVE_API_ORIGIN
+  return typeof raw === "string" ? raw.trim() : ""
+}
+
+type ParsedOrigin =
+  | { readonly kind: "unconfigured" }
+  | { readonly kind: "valid"; readonly origin: string }
+  | { readonly kind: "invalid"; readonly reason: string }
+
+function parseEnclaveOrigin(raw: string): ParsedOrigin {
+  const trimmed = raw.trim()
+  if (trimmed === "") return { kind: "unconfigured" }
+  const parsed = URL.parse(trimmed)
+  if (parsed === null) {
+    return { kind: "invalid", reason: "Configured enclave origin is not a valid URL" }
+  }
+  const isLoopback = parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost"
+  if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && isLoopback)) {
+    return { kind: "invalid", reason: "Household enclave origin must use HTTPS" }
+  }
+  return { kind: "valid", origin: parsed.origin }
+}
+
+const localEnclaveShape: EnclaveClient.Shape = {
+  enabled: false,
+  checkHealth: () => Effect.succeed({ status: "local", enabled: false }),
+  appendAudit: () => Effect.void,
+  fetchAuditChain: () => Effect.succeed([]),
+  syncCareCircle: () => Effect.void,
+  syncEmergencySos: () => Effect.void,
+  syncEmergencyBreakGlass: () => Effect.void,
+  dispatchZoneTwoPush: () => Effect.void,
+}
+
+function makeMisconfiguredEnclaveShape(reason: string): EnclaveClient.Shape {
+  const reject = (endpoint: string) =>
+    Effect.fail(new EnclaveRequestError({ endpoint, status: 0, reason }))
+  return {
+    enabled: true,
+    checkHealth: () => reject("/api/product/enclave/health"),
+    appendAudit: () => reject("/api/product/enclave/audit"),
+    fetchAuditChain: () => reject("/api/product/enclave/audit/chain"),
+    syncCareCircle: () => reject("/api/product/enclave/circle"),
+    syncEmergencySos: () => reject("/api/product/enclave/emergency/sos"),
+    syncEmergencyBreakGlass: () => reject("/api/product/enclave/emergency/break-glass"),
+    dispatchZoneTwoPush: () => reject("/api/product/enclave/zone2/dispatch"),
+  }
+}
+
+function enclaveClientLocal(): Layer.Layer<EnclaveClient> {
+  return Layer.succeed(EnclaveClient, localEnclaveShape)
+}
+
+function makeRemoteEnclaveLayer(origin: string): Layer.Layer<EnclaveClient, never, HttpClient.HttpClient> {
+  return Layer.effect(
+    EnclaveClient,
+    effect {
+      const http = try HttpClient.HttpClient
+
+      effect function execute(endpoint: string, request: HttpClientRequest.HttpClientRequest) {
+        const prepared = HttpClientRequest.setHeader(request, "accept", "application/json")
+        const response = Effect.provideService(
+          http.execute(prepared),
+          HttpClient.TracerPropagationEnabled,
+          false,
+        ) catch effect (cause) => {
+          throw new EnclaveRequestError({
+            endpoint,
+            status: 0,
+            reason: cause instanceof Error ? cause.message : "Could not reach the household enclave",
+          })
+        }
+        if (response.status < 200 || response.status >= 300) {
+          throw new EnclaveRequestError({
+            endpoint,
+            status: response.status,
+            reason: `Household enclave rejected the request (${response.status})`,
+          })
+        }
+        return response
+      }
+
+      effect function postJson(endpoint: string, body: unknown) {
+        const request = HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.post(`${origin}${endpoint}`), body)
+        try execute(endpoint, request)
+      }
+
+      return {
+        enabled: true,
+        effect checkHealth() {
+          const endpoint = "/api/product/enclave/health"
+          const response = try execute(endpoint, HttpClientRequest.get(`${origin}${endpoint}`))
+          const raw = response.json catch effect () => {
+            throw new EnclaveRequestError({ endpoint, status: response.status, reason: "Invalid enclave health response" })
+          }
+          const decoded = Schema.decodeUnknownEffect(EnclaveHealthBody)(raw) catch effect () => {
+            throw new EnclaveRequestError({ endpoint, status: response.status, reason: "Unexpected enclave health payload" })
+          }
+          return { status: decoded.status, enabled: true }
+        },
+        effect appendAudit(input: EnclaveAuditAppendInput) {
+          try postJson("/api/product/enclave/audit", input)
+        },
+        effect fetchAuditChain() {
+          const endpoint = "/api/product/enclave/audit/chain"
+          const response = try execute(endpoint, HttpClientRequest.get(`${origin}${endpoint}`))
+          const raw = response.json catch effect () => {
+            throw new EnclaveRequestError({ endpoint, status: response.status, reason: "Invalid audit chain response" })
+          }
+          const decoded = Schema.decodeUnknownEffect(EnclaveAuditChainBody)(raw) catch effect () => {
+            throw new EnclaveRequestError({ endpoint, status: response.status, reason: "Unexpected audit chain payload" })
+          }
+          return decoded.records
+        },
+        effect syncCareCircle(input: EnclaveCircleAction) {
+          try postJson("/api/product/enclave/circle", input)
+        },
+        effect syncEmergencySos(action: EnclaveEmergencyAction) {
+          try postJson("/api/product/enclave/emergency/sos", { action })
+        },
+        effect syncEmergencyBreakGlass() {
+          try postJson("/api/product/enclave/emergency/break-glass", { action: "invoke" })
+        },
+        effect dispatchZoneTwoPush(publicCategory: string) {
+          try postJson("/api/product/enclave/zone2/dispatch", {
+            vendor: "ApnsFcmVendor",
+            payload: { category: publicCategory },
+          })
+        },
+      }
+    },
+  )
+}
+
+export function enclaveClientFromHttp(origin: string): Layer.Layer<EnclaveClient, never, HttpClient.HttpClient> {
+  const parsed = parseEnclaveOrigin(origin)
+  if (parsed.kind === "unconfigured") {
+    return Layer.succeed(EnclaveClient, localEnclaveShape)
+  }
+  if (parsed.kind === "invalid") {
+    return Layer.succeed(EnclaveClient, makeMisconfiguredEnclaveShape(parsed.reason))
+  }
+  return makeRemoteEnclaveLayer(parsed.origin)
+}
+
+export function enclaveClientLive(origin: string = configuredEnclaveOrigin()): Layer.Layer<EnclaveClient> {
+  const parsed = parseEnclaveOrigin(origin)
+  if (parsed.kind === "unconfigured") {
+    return enclaveClientLocal()
+  }
+  if (parsed.kind === "invalid") {
+    return Layer.succeed(EnclaveClient, makeMisconfiguredEnclaveShape(parsed.reason))
+  }
+  return Layer.provide(
+    makeRemoteEnclaveLayer(parsed.origin),
+    Layer.provide(
+      FetchHttpClient.layer,
+      Layer.succeed(FetchHttpClient.RequestInit, {
+        credentials: "include",
+        cache: "no-store",
+        redirect: "error",
+      }),
+    ),
+  )
+}

@@ -1,11 +1,11 @@
 import { useId, type ComponentProps } from "react";
-import { AlertTriangle, Car, Check, Receipt, ShieldCheck, ShoppingBasket, Wrench, X, type LucideIcon } from "lucide-react";
+import { AlertTriangle, CalendarCheck, Car, Check, Pill, Receipt, ShieldCheck, ShoppingBasket, Wrench, X, type LucideIcon } from "lucide-react";
 import { cn, withKeys } from "../lib/cn.ts";
 import { Button } from "./Button.tsx";
 import { Panel } from "./Panel.tsx";
 import { SignalBadge, type SignalBadgeTone } from "./SignalBadge.tsx";
 
-export type ApprovalCategory = "bill" | "grocery" | "ride" | "home-service";
+export type ApprovalCategory = "bill" | "grocery" | "ride" | "home-service" | "pharmacy" | "appointment";
 
 export type ApprovalLineItem = {
   /** Stable identifier for the line item; defaults to `label` when omitted. */
@@ -25,11 +25,11 @@ export type ApprovalCardProps = Omit<ComponentProps<"article">, "title"> & {
   vendor: string;
   /** Formatted total amount awaiting co-sign approval, such as `"$145.00"`. */
   amount: string;
-  /** Optional anomaly or spend-cap badge text, such as `"42% above average"` or `"Over $50 cap"`. */
+  /** Optional badge text shown only when something needs a closer look, such as `"42% above average"` or `"Over $50 cap"`; leave it out when the amount is within the cap. */
   anomalyLabel?: string;
   /** Optional itemized quote breakdown displayed before approval. */
   items?: readonly ApprovalLineItem[];
-  /** Zone-2 privacy boundary note describing what data is scrubbed or withheld from the vendor. */
+  /** One plain sentence on what stays private from the vendor. */
   privacyNote?: string;
   /** When true, Approve stays disabled until the itemized quote has been inspected (`inspected`). */
   requireInspection?: boolean;
@@ -56,12 +56,14 @@ const categoryMeta: Record<ApprovalCategory, { label: string; tone: SignalBadgeT
   grocery: { label: "Groceries", tone: "ok", icon: ShoppingBasket },
   ride: { label: "Ride", tone: "lavender", icon: Car },
   "home-service": { label: "Home Service", tone: "warn", icon: Wrench },
+  pharmacy: { label: "Pharmacy", tone: "info", icon: Pill },
+  appointment: { label: "Appointment", tone: "lavender", icon: CalendarCheck },
 };
 
 /**
- * Caregiver co-sign approval card for bills, groceries, rides, and vetted home service quotes.
+ * Caregiver co-sign approval card for bills, groceries, rides, pharmacy refills, appointments, and vetted home service quotes.
  * Presents the formatted amount, anomaly or spend-cap warning badge, itemized quote lines,
- * Zone-2 privacy boundary note, and `>= 44px` Approve and Decline controls.
+ * privacy note, and `>= 44px` Approve and Decline controls.
  * @model spec/companion/servicesHub.md
  * @design packages/design-system/design.md#windows
  */

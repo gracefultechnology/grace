@@ -54,11 +54,15 @@ const { signing } = profile;
 const keystore = signing.storeFile;
 
 const Reasons = Schema.Record(Schema.String, Schema.String);
+const GracePolicyAction = Schema.Struct({
+  returns: Schema.NonEmptyArray(Schema.NonEmptyString),
+  becomes: Schema.NonEmptyString,
+});
 const Policy = Schema.Struct({
   model: Schema.NonEmptyString,
   plugins: Schema.Struct({ load: Reasons, refuse: Reasons }),
   actions: Schema.Struct({
-    grace: Schema.Record(Schema.String, Schema.Unknown),
+    grace: Schema.Record(Schema.String, GracePolicyAction),
     upstream: Schema.Struct({ allow: Reasons, refuse: Reasons, plannerTools: Reasons, refusedSubactionsOf: Schema.Array(Schema.String) }),
   }),
 });
@@ -66,6 +70,8 @@ const policy = Schema.decodeUnknownSync(Policy)(readJson(path.join(app, "agent/p
 const pluginLoad = Object.keys(policy.plugins.load);
 if (pluginLoad.some((name) => Object.hasOwn(policy.plugins.refuse, name)))
   throw new Error("Grace's device policy cannot load a plugin it refuses");
+if (Object.keys(policy.actions.grace).some((name) => Object.hasOwn(policy.actions.upstream.refuse, name)))
+  throw new Error("Grace's device policy cannot allow a Grace action it refuses");
 const Abi = Schema.Literals(["arm64-v8a", "x86_64"]);
 type Abi = typeof Abi.Type;
 const wakeModel = {
@@ -408,7 +414,7 @@ function writeAgentData(directory: string, agentOrigin: string) {
   writeJson(path.join(directory, "host.json"), { ...host, cloud: { baseUrl: agentOrigin, smallModel: policy.model, largeModel: policy.model } });
   writeJson(path.join(directory, "policy.json"), {
     schema: 1,
-    actions: { allowed: policy.actions.upstream.allow, refused: policy.actions.upstream.refuse },
+    actions: { allowed: policy.actions.upstream.allow, refused: policy.actions.upstream.refuse, grace: policy.actions.grace },
     plugins: { load: pluginLoad },
   });
 }

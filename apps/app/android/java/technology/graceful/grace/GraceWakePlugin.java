@@ -201,7 +201,7 @@ public final class GraceWakePlugin extends Plugin {
  }
 
  private boolean ready() {
-  return !destroyed && available() && resumed && chime == null && permitted() && !keyguard.isKeyguardLocked();
+  return !destroyed && available() && resumed && (chime == null || remoteStopArmed) && permitted() && !keyguard.isKeyguardLocked();
  }
 
  private void reconcile() {
@@ -249,7 +249,7 @@ public final class GraceWakePlugin extends Plugin {
     var bridge = getBridge();
     var handle = bridge == null ? null : bridge.getPlugin("GracePrivateView");
     if (handle != null && handle.getInstance() instanceof PrivateViewPlugin privacy) {
-     privacy.emitLocalKillSwitch("LocalVoiceStopCommand");
+     privacy.tearDownLocalSharing("LocalVoiceStopCommand");
     }
     notifyListeners("localVoiceStop", new JSObject().put("phrase", "Hey Grace, stop sharing"));
    } else if (GraceWakeDetector.WAKE_KEYWORD.equals(keyword) && generation != null && generation == session.generation && ready() && !playbackActive()) {

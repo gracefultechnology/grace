@@ -1,0 +1,124 @@
+// spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"
+import type { AuditCategory, AuditResultKind } from "@repo/shared"
+
+const HealthResponse = Schema.Struct({
+  status: Schema.Literal("ok"),
+  zoneMode: Schema.String,
+  enclaveHostZone: Schema.String,
+})
+
+const SyncAckResponse = Schema.Struct({
+  ok: Schema.optionalKey(Schema.Boolean),
+  status: Schema.optionalKey(Schema.String),
+})
+
+const decodeHealth = Schema.decodeUnknownEffect(HealthResponse)
+const decodeSyncAck = Schema.decodeUnknownEffect(SyncAckResponse)
+
+export type EnclaveHealth = Schema.Schema.Type<typeof HealthResponse>
+export type EnclaveSosAction = "triggerSos" | "dial911" | "resolve"
+export type EnclaveAuditInput = {
+  readonly category: AuditCategory
+  readonly resultKind: AuditResultKind
+  readonly actionCode: string
+  readonly sealBatch?: boolean
+}
+
+export error EnclaveRequestError {
+  readonly path: string
+  readonly status: number
+}
+
+export type EnclaveFetcher = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
+
+export type EnclaveSyncClient = {
+  readonly configured: boolean
+  readonly origin: string
+  checkHealth(): (EnclaveHealth | undefined)!unknown
+  appendAudit(body: EnclaveAuditInput): boolean!unknown
+  syncEmergencySos(action: EnclaveSosAction): boolean!unknown
+  syncEmergencyBreakGlass(): boolean!unknown
+}
+
+function normalizeEnclaveOrigin(raw: string | undefined): string {
+  const trimmed = (raw ?? "").trim().replace(/\/+$/, "")
+  if (trimmed === "") return ""
+  const parsed = URL.parse(trimmed)
+  if (parsed === null || parsed.username !== "" || parsed.password !== "") return ""
+  const loopback = parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1" || parsed.hostname === "::1" || parsed.hostname === "[::1]"
+  if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && loopback)) return ""
+  return parsed.origin
+}
+
+const configuredEnclaveOrigin = normalizeEnclaveOrigin(import.meta.env.VITE_ENCLAVE_API_ORIGIN)
+
+export function createEnclaveClient(
+  originOverride?: string,
+  fetcher?: EnclaveFetcher,
+): EnclaveSyncClient {
+  const origin = originOverride === undefined ? configuredEnclaveOrigin : normalizeEnclaveOrigin(originOverride)
+  const configured = origin !== ""
+
+  effect function sendJson<A>(
+    path: string,
+    method: "GET" | "POST",
+    decoder: (input: unknown) => A!unknown,
+    body?: Record<string, unknown>,
+  ): A!unknown {
+    if (fetcher !== undefined) {
+      const hasBody = body !== undefined
+      const requestInit: RequestInit = {
+        method,
+        credentials: "include",
+        cache: "no-store",
+        redirect: "error",
+        headers: hasBody
+          ? { "Content-Type": "application/json", Accept: "application/json" }
+          : { Accept: "application/json" },
+        ...(hasBody ? { body: JSON.stringify(body) } : {}),
+      }
+      const response = try timeout(
+        tryPromise((signal) => fetcher(origin + path, { ...requestInit, signal })),
+        "10 seconds",
+      )
+      if (!response.ok) throw new EnclaveRequestError({ path, status: response.status })
+      const raw: unknown = try tryPromise(() => response.json())
+      return try decoder(raw)
+    }
+    provide FetchHttpClient.layer, HttpClient.TracerPropagationEnabled = false {
+      const http = try HttpClient.HttpClient
+      const base = HttpClientRequest.setHeader(HttpClientRequest.make(method)(origin + path), "Accept", "application/json")
+      const request = body === undefined ? base : HttpClientRequest.bodyJsonUnsafe(base, body)
+      const response = try timeout(http.execute(request), "10 seconds")
+      if (response.status < 200 || response.status >= 300) {
+        throw new EnclaveRequestError({ path, status: response.status })
+      }
+      const raw: unknown = try response.json
+      return try decoder(raw)
+    }
+  }
+
+  return {
+    configured,
+    origin,
+    checkHealth: () => effect {
+      if (!configured) return undefined
+      return try sendJson("/api/product/enclave/health", "GET", decodeHealth)
+    },
+    appendAudit: (body) => effect {
+      if (!configured) return false
+      try sendJson("/api/product/enclave/audit", "POST", decodeSyncAck, body)
+      return true
+    },
+    syncEmergencySos: (action) => effect {
+      if (!configured) return false
+      try sendJson("/api/product/enclave/emergency/sos", "POST", decodeSyncAck, { action })
+      return true
+    },
+    syncEmergencyBreakGlass: () => effect {
+      if (!configured) return false
+      try sendJson("/api/product/enclave/emergency/break-glass", "POST", decodeSyncAck, { action: "invoke" })
+      return true
+    },
+  }
+}

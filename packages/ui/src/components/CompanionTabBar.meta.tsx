@@ -18,6 +18,6 @@ export const meta: ComponentMeta<CompanionTabBarProps> = {
   },
   decorator: (story) => <div className="max-w-[430px] bg-surface-subtle p-4">{story()}</div>,
   play: {
-    Default: tapCalls("Services 2", selectTab, { args: ["ServicesTab"], rest: true }),
+    Default: tapCalls("Services 2 alerts", selectTab, { args: ["ServicesTab"], rest: true }),
   },
 };

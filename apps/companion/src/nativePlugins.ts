@@ -125,6 +125,54 @@ const nativeGraceVault = registerPlugin<GraceVaultPlugin>("GraceVault");
 const nativeGraceScanner = registerPlugin<GraceScannerPlugin>("GraceScanner");
 const nativeGraceAlerts = registerPlugin<GraceAlertsPlugin>("GraceAlerts");
 
+function rejectUnavailableNative(plugin: string): Promise<never> {
+  return Promise.reject(new Error(`Native plugin ${plugin} is unavailable; refusing insecure fallback`));
+}
+
+function createUnavailableVoipPlugin(): GraceVoipPlugin {
+  return {
+    startTrustedCall: () => rejectUnavailableNative("GraceVoip"),
+    answerCall: () => rejectUnavailableNative("GraceVoip"),
+    sendRttMessage: () => rejectUnavailableNative("GraceVoip"),
+    startDropIn: () => rejectUnavailableNative("GraceVoip"),
+    endCall: () => rejectUnavailableNative("GraceVoip"),
+  };
+}
+
+function createUnavailableRtcPlugin(): GraceRtcPlugin {
+  return {
+    getCapabilities: () => rejectUnavailableNative("GraceRtc"),
+    openViewerSession: () => rejectUnavailableNative("GraceRtc"),
+    upgradeViewerMode: () => rejectUnavailableNative("GraceRtc"),
+    sendPointerCoord: () => rejectUnavailableNative("GraceRtc"),
+    sendTakeoverTap: () => rejectUnavailableNative("GraceRtc"),
+    stopViewerSession: () => rejectUnavailableNative("GraceRtc"),
+  };
+}
+
+function createUnavailableVaultPlugin(): GraceVaultPlugin {
+  return {
+    verifyDeviceAttestation: () => rejectUnavailableNative("GraceVault"),
+    authenticateBiometric: () => rejectUnavailableNative("GraceVault"),
+    sealSecretPayload: () => rejectUnavailableNative("GraceVault"),
+    deriveArgon2Key: () => rejectUnavailableNative("GraceVault"),
+  };
+}
+
+function createUnavailableScannerPlugin(): GraceScannerPlugin {
+  return {
+    scanDocumentText: () => rejectUnavailableNative("GraceScanner"),
+  };
+}
+
+function createUnavailableAlertsPlugin(): GraceAlertsPlugin {
+  return {
+    dispatchOpaquePush: () => rejectUnavailableNative("GraceAlerts"),
+    setQuietHours: () => rejectUnavailableNative("GraceAlerts"),
+    fetchUnlockedEnclaveSummary: () => rejectUnavailableNative("GraceAlerts"),
+  };
+}
+
 function deriveWebPreviewKeyHex(passphraseHex: string, nonceHex: string, passes: number): string {
   const seed = utf8ToBytes(`grace-companion-kdf-v1:${passphraseHex}:${nonceHex}`);
   let digest = sha256Bytes(seed);
@@ -209,16 +257,15 @@ export function createCompanionNativeBridge(native = Capacitor.isNativePlatform(
   if (!native) return createWebFallbackBridge();
   return {
     isNative: true,
-    voip: nativeGraceVoip,
-    rtc: nativeGraceRtc,
-    vault: nativeGraceVault,
-    scanner: nativeGraceScanner,
-    alerts: nativeGraceAlerts,
+    voip: Capacitor.isPluginAvailable("GraceVoip") ? nativeGraceVoip : createUnavailableVoipPlugin(),
+    rtc: Capacitor.isPluginAvailable("GraceRtc") ? nativeGraceRtc : createUnavailableRtcPlugin(),
+    vault: Capacitor.isPluginAvailable("GraceVault") ? nativeGraceVault : createUnavailableVaultPlugin(),
+    scanner: Capacitor.isPluginAvailable("GraceScanner") ? nativeGraceScanner : createUnavailableScannerPlugin(),
+    alerts: Capacitor.isPluginAvailable("GraceAlerts") ? nativeGraceAlerts : createUnavailableAlertsPlugin(),
   };
 }
 
-/** @throws {never} */
-export function createGraceVaultCryptoDelegate(bridge: CompanionNativeBridge): NativeCryptoDelegate {
+function makeVaultCryptoDelegate(bridge: CompanionNativeBridge): NativeCryptoDelegate {
   return {
     async kdf(
       passphrase: Uint8Array | string,
@@ -240,5 +287,5 @@ export function createGraceVaultCryptoDelegate(bridge: CompanionNativeBridge): N
 
 /** @throws {never} */
 export function createCompanionCryptoBackend(bridge: CompanionNativeBridge): CryptoBackend {
-  return createCryptoBackend(createGraceVaultCryptoDelegate(bridge));
+  return createCryptoBackend(makeVaultCryptoDelegate(bridge));
 }

@@ -16,6 +16,7 @@ import {
   tabRoute,
   type CompanionTab,
 } from "../src/companion.vibe"
+import { EnclaveClient, enclaveClientFromHttp, enclaveClientLive } from "../src/enclaveClient.vibe"
 import { createCompanionNativeBridge } from "../src/nativePlugins.ts"
 
 it.effect(
@@ -139,8 +140,7 @@ it.effect(
         try shell.startConciergeRequest("HomeHandyman")
         const beforeHandymanApproval = try services.get()
         try shell.inspectActiveQuote()
-        try shell.approveActiveQuote()
-        try shell.dispatchActiveQuote(20)
+        try shell.approveAndDispatchActiveQuote(20)
         const afterHandymanDispatch = try services.get()
 
         try Effect.try(() => {
@@ -149,6 +149,8 @@ it.effect(
           assert.strictEqual(afterBill.caregiverCoSigned, true)
           assert.strictEqual(beforeHandymanApproval.phase, "AwaitingCoSign")
           assert.strictEqual(beforeHandymanApproval.addressReleasedToVendor, false)
+          assert.strictEqual(afterHandymanDispatch.phase, "Dispatched")
+          assert.strictEqual(afterHandymanDispatch.etaMinutes, 20)
           assert.strictEqual(afterHandymanDispatch.vendorApproved, true)
           assert.strictEqual(afterHandymanDispatch.addressReleasedToVendor, true)
         })
@@ -168,7 +170,8 @@ it.effect(
         try shell.completeHelpBiometric("PrimaryCaregiver")
         try shell.requestRemoteScreen("CoPilotPointer", false, "PrimaryCaregiver")
         try shell.acceptRemoteScreen()
-        try shell.sendCoPilotPointer(35, 60)
+        const snapBeforePointer = try shell.snapshot()
+        const snapAfterPointer = try shell.sendCoPilotPointer(35, 60)
         try shell.upgradeRemoteMode("ActiveTakeover", "PrimaryCaregiver")
         try shell.toggleProtectedSurface(true)
         const redacted = try help.get()
@@ -188,6 +191,7 @@ it.effect(
 
         try Effect.try(() => {
           assert.strictEqual(Exit.isFailure(staleRequest), true)
+          assert.strictEqual(snapBeforePointer.breakGlass, snapAfterPointer.breakGlass)
           assert.strictEqual(redacted.companionAccessibilityServiceBound, false)
           assert.strictEqual(redacted.sidebandProtectedRedacted, true)
           assert.strictEqual(stoppedHelp.remotePhase, "IdleHelp")
@@ -469,5 +473,85 @@ it.effect(
           assert.strictEqual(vaultAfterRotate.item.needsRotation, false)
         })
       }
+    },
+)
+
+it.effect(
+  'Native bridge fails closed without plugins and Zone-1 enclave client syncs only when configured (spec/companion/vaultManager.md, "Biometric unlock and verified attestation gate every vault session and password mutation"; spec/companion/notifications.md, "Push payloads carry only opaque categories and hold PHI inside the enclave until device unlock")',
+  () =>
+    effect {
+      const nativeBridge = createCompanionNativeBridge(true)
+      const attestExit = try exit(tryPromise(() => nativeBridge.vault.verifyDeviceAttestation()))
+      const bioExit = try exit(tryPromise(() => nativeBridge.vault.authenticateBiometric({ reason: "test" })))
+      const kdfExit = try exit(
+        tryPromise(() =>
+          nativeBridge.vault.deriveArgon2Key({
+            passphraseHex: "736563726574",
+            nonceHex: "00112233445566778899aabbccddeeff",
+            memory: 65536,
+            passes: 3,
+            parallelism: 4,
+          }),
+        ),
+      )
+
+      const requests: string[] = []
+      const fakeHttp = Layer.succeed(
+        HttpClient.HttpClient,
+        HttpClient.make((req) => {
+          requests.push(`${req.method} ${req.url}`)
+          const payload = req.url.endsWith("/health")
+            ? { status: "ok" }
+            : req.url.endsWith("/audit/chain")
+              ? { records: [] }
+              : { ok: true }
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(req, HttpServerResponse.toWeb(HttpServerResponse.jsonUnsafe(payload, { status: 200 }))),
+          )
+        }),
+      )
+      const remoteEnclave = Layer.provide(enclaveClientFromHttp("https://enclave.grace.example"), fakeHttp)
+
+      provide companionApplication({ enclaveLayer: remoteEnclave }) {
+        const shell = try CompanionShell
+        const client = try EnclaveClient
+        const health = try client.checkHealth()
+        const chain = try client.fetchAuditChain()
+        try shell.changeCarePlan("Independent")
+        try shell.triggerEmergencySos()
+        try shell.resolveEmergencySos()
+        try Effect.try(() => {
+          assert.strictEqual(health.enabled, true)
+          assert.strictEqual(health.status, "ok")
+          assert.strictEqual(chain.length, 0)
+        })
+      }
+
+      provide enclaveClientLive("") {
+        const localClient = try EnclaveClient
+        const localHealth = try localClient.checkHealth()
+        try Effect.try(() => {
+          assert.strictEqual(localClient.enabled, false)
+          assert.strictEqual(localHealth.status, "local")
+        })
+      }
+
+      provide enclaveClientLive("http://insecure.example.com") {
+        const badClient = try EnclaveClient
+        const badHealth = try exit(badClient.checkHealth())
+        try Effect.try(() => {
+          assert.strictEqual(Exit.isFailure(badHealth), true)
+        })
+      }
+
+      try Effect.try(() => {
+        assert.strictEqual(Exit.isFailure(attestExit), true)
+        assert.strictEqual(Exit.isFailure(bioExit), true)
+        assert.strictEqual(Exit.isFailure(kdfExit), true)
+        assert.strictEqual(requests.includes("GET https://enclave.grace.example/api/product/enclave/health"), true)
+        assert.strictEqual(requests.includes("POST https://enclave.grace.example/api/product/enclave/circle"), true)
+        assert.strictEqual(requests.includes("POST https://enclave.grace.example/api/product/enclave/emergency/sos"), true)
+        assert.strictEqual(requests.includes("POST https://enclave.grace.example/api/product/enclave/audit"), true)
+      })
     },
 )

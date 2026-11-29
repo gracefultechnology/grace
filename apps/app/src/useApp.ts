@@ -320,8 +320,8 @@ function carePlatformServiceFor(runtime: Runtime): CarePlatform["Service"] {
   return service;
 }
 
-function carePlatformStoreFor(runtime: Runtime) {
-  return createReadStreamStore(carePlatformStores, runtime, () => runtime.runSync(carePlatformServiceFor(runtime).snapshot()), carePlatformChanges);
+function carePlatformStoreFor(runtime: Runtime): ValueStore<CarePlatformSnapshot> {
+  return carePlatformStores.get(runtime) ?? createValueStreamStore(carePlatformStores, runtime, runtime.runSync(carePlatformServiceFor(runtime).snapshot()), carePlatformChanges);
 }
 
 function workspaceStoreFor(runtime: Runtime) {
@@ -370,7 +370,6 @@ export async function primeRuntime(runtime: Runtime): Promise<void> {
     managedHome,
     replyOffer,
     careService,
-    careSnapshot,
   ] = await runtime.runPromise(
     Effect.all([
       Effect.flatMap(Effect.service(Workspaces), (m) => m.get()),
@@ -391,7 +390,6 @@ export async function primeRuntime(runtime: Runtime): Promise<void> {
       Effect.flatMap(ManagedReads, (reads) => reads.homeCards()),
       Effect.flatMap(ReplyControls, (controls) => controls.get()),
       Effect.service(CarePlatform),
-      Effect.flatMap(CarePlatform, (care) => care.snapshot()),
     ]),
   );
   pageHostCache.set(runtime, pageHost);
@@ -413,7 +411,6 @@ export async function primeRuntime(runtime: Runtime): Promise<void> {
   managedReadsStoreFor(runtime).seed(managedSnapshot);
   managedHomeStoreFor(runtime).seed(managedHome);
   replyOfferStoreFor(runtime).seed(replyOffer);
-  carePlatformStoreFor(runtime).seed(careSnapshot);
   primedRuntimes.add(runtime);
 }
 
@@ -428,13 +425,19 @@ function minuteStoreFor(runtime: Runtime): SubscriptionStore<Date> {
     for (const listener of listeners) listener();
   };
   const store: SubscriptionStore<Date> = {
-    get: () => current,
+    get: () => {
+      const nowMs = Date.now();
+      if (Math.floor(nowMs / 60_000) !== Math.floor(current.getTime() / 60_000)) {
+        current = new Date(nowMs);
+      }
+      return current;
+    },
     subscribe: (listener) => {
       listeners.add(listener);
       if (!stop) {
         current = new Date();
         const delay = Math.max(1_000, 60_000 - (current.getTime() % 60_000));
-        const fiber = Effect.runFork(
+        const fiber = runtime.runFork(
           Effect.flatMap(
             Effect.sleep(Duration.millis(delay)),
             () => Effect.andThen(
@@ -800,7 +803,9 @@ export function useReplyControlsSnapshot(): ReplyOffer | undefined {
   return useSyncExternalStore(store.subscribe, store.get, store.get);
 }
 
-export function carePlatformActionsFor(runtime: Runtime) {
+const carePlatformActions = new WeakMap<Runtime, ReturnType<typeof makeCarePlatformActions>>();
+
+function makeCarePlatformActions(runtime: Runtime) {
   const care = carePlatformServiceFor(runtime);
   return {
     current: () => runtime.runSync(care.snapshot()),
@@ -808,9 +813,12 @@ export function carePlatformActionsFor(runtime: Runtime) {
   };
 }
 
-export function useCarePlatformSnapshot(): CarePlatformSnapshot {
-  const store = carePlatformStoreFor(useRuntime());
-  return useSyncExternalStore(store.subscribe, store.get, store.get);
+export function carePlatformActionsFor(runtime: Runtime) {
+  const known = carePlatformActions.get(runtime);
+  if (known) return known;
+  const actions = makeCarePlatformActions(runtime);
+  carePlatformActions.set(runtime, actions);
+  return actions;
 }
 
 export function useCarePlatformSelector<T>(
@@ -821,8 +829,7 @@ export function useCarePlatformSelector<T>(
 }
 
 export function useCarePlatformActions() {
-  const runtime = useRuntime();
-  return useMemo(() => carePlatformActionsFor(runtime), [runtime]);
+  return carePlatformActionsFor(useRuntime());
 }
 
 type NestedProps<T> = { ids: readonly number[]; use: (id: number) => T | undefined; children: (all: readonly T[]) => ReactNode };

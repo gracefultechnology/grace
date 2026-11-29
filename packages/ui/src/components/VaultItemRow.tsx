@@ -1,5 +1,5 @@
 import type { ComponentProps } from "react";
-import { FileText, KeyRound, Lock, RefreshCw, ShieldAlert, ShieldCheck } from "lucide-react";
+import { FileText, KeyRound, RefreshCw, ShieldAlert, ShieldCheck } from "lucide-react";
 import { cn, withKeys } from "../lib/cn.ts";
 import { Button } from "./Button.tsx";
 import { SignalBadge, type SignalBadgeTone } from "./SignalBadge.tsx";
@@ -7,28 +7,26 @@ import { SignalBadge, type SignalBadgeTone } from "./SignalBadge.tsx";
 export type VaultItemKind = "password" | "document";
 
 export type VaultScopeBadge = {
-  /** Short sharing or visibility scope label, such as `"Caregiver Only"` or `"Agent Context"`. */
+  /** Short sharing or visibility label, such as `"Caregiver only"` or `"Grace can use"`. */
   readonly label: string;
   /** Semantic tone for the scope badge; defaults to `"neutral"`. */
   readonly tone?: SignalBadgeTone;
 };
 
 export type VaultItemRowProps = Omit<ComponentProps<"div">, "title" | "children"> & {
-  /** Whether this row displays a zero-knowledge password entry or a scoped household document. */
+  /** Whether this row is a saved password or a household document. */
   kind: VaultItemKind;
   /** Non-secret item label, never a plaintext credential. */
   title: string;
-  /** Optional non-secret metadata line such as username, vault epoch, or document category. */
+  /** Optional non-secret detail line such as a username or document category. */
   subtitle?: string;
-  /** Explicit sharing and visibility scope pills for this vault item. */
+  /** Who can see this item, shown as small labels. */
   scopes?: readonly VaultScopeBadge[];
-  /** Flags a credential previously viewable by a revoked member that requires external rotation. */
+  /** Flags a password a removed member could once see, which should be changed on the website. */
   needsRotation?: boolean;
-  /** Indicates anti-scam `SeniorAutofillOnly` mode where the senior autofills without plaintext reveal. */
+  /** Shows an "Autofill only" label: the senior signs in with autofill and never sees the password. */
   seniorAutofillOnly?: boolean;
-  /** Indicates hardware `FLAG_SECURE` screen-capture protection on this entry. */
-  flagSecure?: boolean;
-  /** Indicates a scanned document quarantined away from OCR/RAG due to a detected secret leak. */
+  /** Marks a scanned document held back because it appears to contain a password. */
   quarantined?: boolean;
   /** Optional trailing action button label, such as `"Rotate"` or `"Scopes"`. */
   actionLabel?: string;
@@ -37,9 +35,9 @@ export type VaultItemRowProps = Omit<ComponentProps<"div">, "title" | "children"
 };
 
 /**
- * Zero-knowledge password or scoped document row for the Vault & Circle screen.
- * Displays non-secret metadata, explicit sharing scope badges, `needsRotation` alerts,
- * `SeniorAutofillOnly` anti-scam badges, `FLAG_SECURE` protection indicators, and secret quarantine states.
+ * Saved password or household document row for the Vault & Circle screen.
+ * Displays non-secret details, who can see the item, a change-password alert,
+ * an "Autofill only" label, and a held-back state for documents that contain a password.
  * @model spec/companion/vaultManager.md
  * @design packages/design-system/design.md#windows
  */
@@ -50,7 +48,6 @@ export function VaultItemRow({
   scopes = [],
   needsRotation = false,
   seniorAutofillOnly = false,
-  flagSecure = false,
   quarantined = false,
   actionLabel,
   onAction,
@@ -84,26 +81,21 @@ export function VaultItemRow({
       <div className="min-w-0 flex-1">
         <div className="truncate text-control leading-6 font-bold text-foreground">{title}</div>
         {subtitle ? <div className="mt-0.5 truncate text-detail leading-5 font-medium text-muted-foreground">{subtitle}</div> : null}
-        {(needsRotation || quarantined || seniorAutofillOnly || flagSecure || scopes.length > 0) && (
+        {(needsRotation || quarantined || seniorAutofillOnly || scopes.length > 0) && (
           <div className="mt-2 flex flex-wrap items-center gap-1.5">
             {needsRotation ? (
               <SignalBadge tone="warn" size="sm" icon={<RefreshCw size={13} strokeWidth={2.2} />}>
-                Needs rotation
+                Change password
               </SignalBadge>
             ) : null}
             {quarantined ? (
               <SignalBadge tone="destructive" size="sm" icon={<ShieldAlert size={13} strokeWidth={2.2} />}>
-                Quarantined secret
+                Held back: contains a password
               </SignalBadge>
             ) : null}
             {seniorAutofillOnly ? (
               <SignalBadge tone="info" size="sm" icon={<ShieldCheck size={13} strokeWidth={2.2} />}>
-                SeniorAutofillOnly
-              </SignalBadge>
-            ) : null}
-            {flagSecure ? (
-              <SignalBadge tone="lavender" size="sm" icon={<Lock size={13} strokeWidth={2.2} />}>
-                FLAG_SECURE
+                Autofill only
               </SignalBadge>
             ) : null}
             {withKeys(scopes, (scope) => scope.label).map(({ item, key }) => (

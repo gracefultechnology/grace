@@ -115,14 +115,14 @@ it('Reach all six Home service cards past Page 3 while preserving Pages 1-3 and 
   }
   await act(() => userEvent.click(page.getByRole("button", { name: /^Emergency Help\b/ })));
   await expect.element(page.getByRole("region", { name: "Emergency Help", exact: true })).toBeVisible();
-  await act(() => userEvent.click(page.getByRole("button", { name: "Start 10s SOS Countdown" })));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Call for Help (10s)" })));
   await expect.element(page.getByRole("button", { name: /Cancel Emergency/ })).toBeVisible();
   await act(() => userEvent.click(page.getByRole("button", { name: /Cancel Emergency/ })));
-  await act(() => userEvent.click(page.getByRole("button", { name: "Direct 911 Fallback" })));
-  await act(() => userEvent.click(page.getByRole("button", { name: "Activate 15m Break-Glass" })));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Call 911 Now" })));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Share Medical Info (15 min)" })));
   await act(() => userEvent.click(page.getByRole("button", { name: "Close Emergency Help" })));
   await expect.element(page.getByRole("alert")).toBeVisible();
-  await expect.element(page.getByText(/Emergency SOS Active/)).toBeVisible();
+  await expect.element(page.getByText(/Emergency Active/)).toBeVisible();
 
   await act(() => userEvent.click(rail.getByRole("button", { name: "Settings", exact: true })));
   await expect.element(page.getByRole("button", { name: "Close Settings", exact: true })).toBeVisible();
@@ -162,11 +162,10 @@ it('Reach all six Home service cards past Page 3 while preserving Pages 1-3 and 
   }
   await act(() => userEvent.click(page.getByRole("button", { name: /^Medications\b/ })));
   await expect.element(page.getByRole("region", { name: "Medications", exact: true })).toBeVisible();
-  await act(() => userEvent.click(page.getByRole("button", { name: "Verify Schedule" })));
-  expect(page.getByRole("button", { name: "Read Verbatim Label" }).element().getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
+  expect(page.getByRole("button", { name: "Read Pharmacy Label" }).element().getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
   expect(page.getByRole("button", { name: "Snooze Check-In" }).element().getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
   await act(() => userEvent.click(page.getByRole("button", { name: "Mark Taken" })));
-  await act(() => userEvent.click(page.getByRole("button", { name: "Request T-7 Refill" })));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Request Refill" })));
   await act(() => userEvent.click(page.getByRole("button", { name: "Feeling Well" })));
   const snapMeds = await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()));
   expect(snapMeds.medications.doseStatus).toBe("DoseTaken");
@@ -290,9 +289,8 @@ it('Remote approval overlay, hardware-back, WakePort stop, and quote gate (spec/
   await expect.poll(async () => (await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()))).remote.phase).toBe("RemoteEnded");
 
   await act(() => runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.openServiceSurface("HomeAndConcierge"))));
-  await act(() => userEvent.click(page.getByRole("button", { name: "Request Vetted Quote" })));
-  await act(() => userEvent.click(page.getByRole("button", { name: "Find Vetted Pro" })));
-  await act(() => userEvent.click(page.getByRole("button", { name: "Collect Quote via Pool" })));
-  await expect.element(page.getByText(/Waiting for Caregiver Approval/)).toBeVisible();
+  await expect.element(page.getByRole("region", { name: "Home & Concierge", exact: true })).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Request Home Help Quote" })));
+  await expect.element(page.getByText(/Waiting for caregiver approval/i)).toBeVisible();
   expect(page.getByRole("button", { name: /Approve Quote/ }).query()).toBeNull();
 });

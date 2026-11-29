@@ -6,15 +6,18 @@ import {
   Input,
   Label,
   Panel,
+  SecretField,
   SegmentedControl,
   SignalBadge,
   VaultItemRow,
-  type VaultScopeBadge,
+  type SecretFieldHandle,
+  type SecretFieldLabels,
+  type SegmentedOption,
 } from "@repo/ui";
-import { Exit } from "effect";
 import {
+  ChevronDown,
+  ChevronUp,
   FileCheck2,
-  FileWarning,
   Fingerprint,
   History,
   KeyRound,
@@ -22,89 +25,193 @@ import {
   ShieldCheck,
   UserMinus,
 } from "lucide-react";
-import { useState } from "react";
-import { vaultGateOpen } from "../../gen/companion__vaultManager.ts";
+import { useId, useMemo, useRef, useState } from "react";
+import {
+  canInspectAuditLog,
+  canLockVault,
+  canRevokeMemberAccess,
+  canScanDocument,
+  canUnlockVault,
+  canUpdateDocumentScopes,
+  canVerifyScannedDocument,
+  vaultGateOpen,
+  type OcrStatus,
+} from "../../gen/companion__vaultManager.ts";
 import {
   resolvedSeniorLabel,
   type CompanionSnapshot,
+  type CompanionVaultManager,
   type DocVisibility,
-  type VaultMode,
+  type TodayDigest,
 } from "../companion.vibe";
+import { formatAuditAction } from "../companionTypes.ts";
 import {
-  useCompanionAction,
+  shallowEqual,
+  useActionFeedback,
   useCompanionSelector,
-  useTodayDigest,
-  useVaultManager,
+  useTodayDigestSelector,
+  useVaultManagerSelector,
 } from "../useCompanion.ts";
 
-const selectVaultCrypto = (snapshot: CompanionSnapshot) => snapshot.vaultCrypto;
-const selectAuditChain = (snapshot: CompanionSnapshot) => snapshot.auditChain;
-const selectAuditVerified = (snapshot: CompanionSnapshot) => snapshot.auditVerified;
+const selectSeniorName = (today: TodayDigest) => today.seniorName;
+const selectSeniorVaultMode = (snapshot: CompanionSnapshot) => snapshot.vaultCrypto.seniorVaultMode;
+const selectRecovery = (snapshot: CompanionSnapshot) => ({
+  recoveryPhase: snapshot.vaultCrypto.recoveryPhase,
+  recoveryElapsedHours: snapshot.vaultCrypto.recoveryElapsedHours,
+});
+const selectAuditLog = (snapshot: CompanionSnapshot) => ({
+  auditChain: snapshot.auditChain,
+  auditVerified: snapshot.auditVerified,
+});
 
-function DocumentVaultSection() {
-  const { state: vault, can } = useVaultManager();
-  const runAction = useCompanionAction();
+const selectVaultGate = (vault: CompanionVaultManager) => ({
+  attestation: vault.attestation,
+  biometricUnlocked: vault.biometricUnlocked,
+  vaultOpen: vaultGateOpen(vault),
+  canUnlock: canUnlockVault(vault, "PrimaryCaregiver"),
+  canLock: canLockVault(vault, "PrimaryCaregiver"),
+});
 
-  const canScanClean = can(
-    { type: "scanDocument", docId: "doc-insurance-1", ocrResult: "ExtractedUnverified" },
+const selectPasswordSection = (vault: CompanionVaultManager) => ({
+  memberActive: vault.memberActive,
+  item: vault.item,
+});
+
+const selectDocumentSection = (vault: CompanionVaultManager) => ({
+  doc: vault.doc,
+  canScanClean: canScanDocument(vault, "doc-insurance-1", "ExtractedUnverified", "PrimaryCaregiver"),
+  canVerify: canVerifyScannedDocument(vault, "PrimaryCaregiver"),
+  canToggleVisibility: canUpdateDocumentScopes(
+    vault,
+    vault.doc.visibility === "SeniorAndCaregiver" ? "CaregiverOnly" : "SeniorAndCaregiver",
+    vault.doc.agentContextAllowed,
+    vault.doc.externalCallShareable,
+    vault.doc.highSensitivityRequired,
     "PrimaryCaregiver",
-  );
-  const canScanLeak = can(
-    { type: "scanDocument", docId: "doc-leak-test", ocrResult: "QuarantinedSecret" },
+  ),
+  canToggleAgent: canUpdateDocumentScopes(
+    vault,
+    vault.doc.visibility,
+    !vault.doc.agentContextAllowed,
+    !vault.doc.agentContextAllowed ? vault.doc.externalCallShareable : false,
+    vault.doc.highSensitivityRequired,
     "PrimaryCaregiver",
-  );
-  const canVerify = can({ type: "verifyScannedDocument" }, "PrimaryCaregiver");
+  ),
+  canToggleExternalCall: canUpdateDocumentScopes(
+    vault,
+    vault.doc.visibility,
+    vault.doc.agentContextAllowed,
+    !vault.doc.externalCallShareable,
+    vault.doc.highSensitivityRequired,
+    "PrimaryCaregiver",
+  ),
+  canToggleHighSensitivity: canUpdateDocumentScopes(
+    vault,
+    vault.doc.visibility,
+    vault.doc.agentContextAllowed,
+    vault.doc.externalCallShareable,
+    !vault.doc.highSensitivityRequired,
+    "PrimaryCaregiver",
+  ),
+});
 
-  const doc = vault.doc;
+const selectCircleAndAudit = (vault: CompanionVaultManager) => ({
+  memberActive: vault.memberActive,
+  auditLogOpen: vault.auditLogOpen,
+  canRevoke: canRevokeMemberAccess(vault, "PrimaryCaregiver"),
+  canInspectAudit: canInspectAuditLog(vault, "PrimaryCaregiver"),
+});
+
+const VAULT_MODE_OPTIONS: SegmentedOption[] = [
+  { value: "SeniorAutofillOnly", label: "Autofill Only" },
+  { value: "SeniorFull", label: "Full Access" },
+];
+
+const SAVE_SECRET_LABELS: Partial<SecretFieldLabels> = {
+  placeholder: "Enter password",
+};
+
+const ROTATE_SECRET_LABELS: Partial<SecretFieldLabels> = {
+  placeholder: "Enter new password",
+  send: "Update Password",
+};
+
+function docStatusLabel(status: OcrStatus): string {
+  switch (status) {
+    case "VerifiedDoc":
+      return "Confirmed";
+    case "ExtractedUnverified":
+      return "Needs review";
+    case "QuarantinedSecret":
+      return "Held back for safety";
+    case "DocNone":
+      return "";
+  }
+}
+
+function recoveryStatusLabel(phase: CompanionSnapshot["vaultCrypto"]["recoveryPhase"], elapsedHours: number): string {
+  switch (phase) {
+    case "RecoveryPending72h":
+      return `In progress (${elapsedHours}h of 72h)`;
+    case "RecoveryVetoed":
+      return "Cancelled";
+    case "RecoveryCompleted":
+      return "Completed";
+    case "RecoveryIdle":
+      return "Ready";
+  }
+}
+
+function auditCategoryLabel(category: string): string {
+  switch (category) {
+    case "Auth":
+      return "Account";
+    case "Vault":
+      return "Vault";
+    case "Emergency":
+      return "Emergency";
+    case "BreakGlass":
+      return "Medical info";
+    case "RemoteControl":
+      return "Screen help";
+    default:
+      return "Activity";
+  }
+}
+
+function DocumentVaultSection({ seniorLabel }: { readonly seniorLabel: string }) {
+  const {
+    doc,
+    canScanClean,
+    canVerify,
+    canToggleVisibility,
+    canToggleAgent,
+    canToggleExternalCall,
+    canToggleHighSensitivity,
+  } = useVaultManagerSelector(selectDocumentSection, shallowEqual);
+  const { error, run } = useActionFeedback();
+
   const updateScope = (
     visibility: DocVisibility,
     allowAgent: boolean,
     allowExternalCall: boolean,
     requireHighSensitivity: boolean,
   ) => {
-    if (
-      can(
-        {
-          type: "updateDocumentScopes",
-          visibility,
-          allowAgent,
-          allowExternalCall,
-          requireHighSensitivity,
-        },
-        "PrimaryCaregiver",
-      )
-    ) {
-      void runAction((shell) =>
-        shell.updateVaultDocScopes({
-          visibility,
-          allowAgent,
-          allowExternalCall,
-          requireHighSensitivity,
-        }),
-      );
-    }
+    void run((shell) =>
+      shell.updateVaultDocScopes({
+        visibility,
+        allowAgent,
+        allowExternalCall,
+        requireHighSensitivity,
+      }),
+    );
   };
 
-  const scopeBadges: VaultScopeBadge[] =
-    doc.ocrStatus === "DocNone"
-      ? []
-      : [
-          {
-            label: doc.visibility === "SeniorAndCaregiver" ? "Senior + Caregiver" : "Caregiver Only",
-            tone: doc.visibility === "SeniorAndCaregiver" ? "ok" : "neutral",
-          },
-          { label: doc.agentContextAllowed ? "Agent Context: On" : "Agent Context: Off", tone: doc.agentContextAllowed ? "info" : "neutral" },
-          { label: doc.externalCallShareable ? "External Call: On" : "External Call: Off", tone: doc.externalCallShareable ? "warn" : "neutral" },
-          { label: doc.highSensitivityRequired ? "Step-Up Lease: 15m" : "Standard Access", tone: "lavender" },
-          { label: `OCR: ${doc.ocrStatus}`, tone: doc.ocrStatus === "VerifiedDoc" ? "ok" : "neutral" },
-        ];
-
   return (
-    <section aria-label="Document vault and five scopes" className="flex flex-col gap-3 rounded-card border border-border bg-card p-5 shadow-float">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="m-0 text-body font-bold text-foreground">Document Vault &amp; 5 Scopes</h2>
-        <SignalBadge tone="info" size="sm">OCR Quarantine Guard</SignalBadge>
-      </div>
+    <section aria-label="Household documents" className="flex flex-col gap-3 rounded-card border border-border bg-card p-5 shadow-float">
+      <h2 className="m-0 text-body font-bold text-foreground">Household Documents</h2>
+
+      {error ? <Alert variant="caution">{error}</Alert> : null}
 
       <div className="flex flex-wrap gap-2">
         <Button
@@ -113,7 +220,7 @@ function DocumentVaultSection() {
           disabled={!canScanClean}
           className="min-h-11 rounded-full"
           onClick={() =>
-            void runAction((shell) =>
+            void run((shell) =>
               shell.scanVaultDocument("doc-insurance-1", "Medicare Supplement Card Member Group 88412"),
             )
           }
@@ -121,58 +228,32 @@ function DocumentVaultSection() {
           <FileCheck2 aria-hidden size={16} />
           Scan Insurance Card
         </Button>
-        <Button
-          variant="outline"
-          size="md"
-          disabled={!canScanLeak}
-          className="min-h-11 rounded-full border-destructive/35 text-destructive"
-          onClick={() =>
-            void runAction((shell) =>
-              shell.scanVaultDocument("doc-leak-test", "Bank Password: BlueHorse99 PIN: 4829"),
-            )
-          }
-        >
-          <FileWarning aria-hidden size={16} />
-          Test Secret-Leak Quarantine
-        </Button>
-        <Button
-          variant="prominent"
-          size="md"
-          disabled={!canVerify}
-          className="min-h-11 rounded-full"
-          onClick={() => void runAction((shell) => shell.verifyVaultDocument())}
-        >
-          Verify OCR
-        </Button>
+        {canVerify ? (
+          <Button
+            variant="prominent"
+            size="md"
+            className="min-h-11 rounded-full"
+            onClick={() => void run((shell) => shell.verifyVaultDocument())}
+          >
+            Confirm Details
+          </Button>
+        ) : null}
       </div>
 
       {doc.ocrStatus !== "DocNone" ? (
         <div className="flex flex-col gap-3">
           <VaultItemRow
             kind="document"
-            title={doc.docId === "doc-leak-test" ? "Quarantined Password Sheet" : "Household Insurance Card"}
-            subtitle={`Document ID: ${doc.docId}`}
+            title={doc.ocrStatus === "QuarantinedSecret" ? "Held-Back Document" : "Insurance Card"}
+            subtitle={docStatusLabel(doc.ocrStatus)}
             quarantined={doc.ocrStatus === "QuarantinedSecret"}
-            flagSecure={doc.highSensitivityRequired}
-            scopes={scopeBadges}
           />
           <div className="grid grid-cols-1 gap-2 rounded-tile bg-surface-subtle p-3.5 sm:grid-cols-2">
             <label className="flex min-h-11 cursor-pointer items-center gap-2.5 text-detail font-semibold text-foreground">
               <Checkbox
-                aria-label="Share document with senior"
+                aria-label={`Share document with ${seniorLabel}`}
                 checked={doc.visibility === "SeniorAndCaregiver"}
-                disabled={
-                  !can(
-                    {
-                      type: "updateDocumentScopes",
-                      visibility: doc.visibility === "SeniorAndCaregiver" ? "CaregiverOnly" : "SeniorAndCaregiver",
-                      allowAgent: doc.agentContextAllowed,
-                      allowExternalCall: doc.externalCallShareable,
-                      requireHighSensitivity: doc.highSensitivityRequired,
-                    },
-                    "PrimaryCaregiver",
-                  )
-                }
+                disabled={!canToggleVisibility}
                 onCheckedChange={(checked) =>
                   updateScope(
                     checked === true ? "SeniorAndCaregiver" : "CaregiverOnly",
@@ -182,24 +263,13 @@ function DocumentVaultSection() {
                   )
                 }
               />
-              <span>Senior &amp; Caregiver</span>
+              <span>Share with {seniorLabel}</span>
             </label>
             <label className="flex min-h-11 cursor-pointer items-center gap-2.5 text-detail font-semibold text-foreground">
               <Checkbox
-                aria-label="Allow agent context"
+                aria-label="Allow Grace to reference"
                 checked={doc.agentContextAllowed}
-                disabled={
-                  !can(
-                    {
-                      type: "updateDocumentScopes",
-                      visibility: doc.visibility,
-                      allowAgent: !doc.agentContextAllowed,
-                      allowExternalCall: !doc.agentContextAllowed ? doc.externalCallShareable : false,
-                      requireHighSensitivity: doc.highSensitivityRequired,
-                    },
-                    "PrimaryCaregiver",
-                  )
-                }
+                disabled={!canToggleAgent}
                 onCheckedChange={(checked) =>
                   updateScope(
                     doc.visibility,
@@ -209,24 +279,13 @@ function DocumentVaultSection() {
                   )
                 }
               />
-              <span>Grace Agent Context</span>
+              <span>Allow Grace to reference</span>
             </label>
             <label className="flex min-h-11 cursor-pointer items-center gap-2.5 text-detail font-semibold text-foreground">
               <Checkbox
-                aria-label="Allow external call sharing"
+                aria-label="Allow on calls"
                 checked={doc.externalCallShareable}
-                disabled={
-                  !can(
-                    {
-                      type: "updateDocumentScopes",
-                      visibility: doc.visibility,
-                      allowAgent: doc.agentContextAllowed,
-                      allowExternalCall: !doc.externalCallShareable,
-                      requireHighSensitivity: doc.highSensitivityRequired,
-                    },
-                    "PrimaryCaregiver",
-                  )
-                }
+                disabled={!canToggleExternalCall}
                 onCheckedChange={(checked) =>
                   updateScope(
                     doc.visibility,
@@ -236,24 +295,13 @@ function DocumentVaultSection() {
                   )
                 }
               />
-              <span>External Call Shareable</span>
+              <span>Allow on calls</span>
             </label>
             <label className="flex min-h-11 cursor-pointer items-center gap-2.5 text-detail font-semibold text-foreground">
               <Checkbox
-                aria-label="Require high sensitivity step-up"
+                aria-label="Require Face ID to view"
                 checked={doc.highSensitivityRequired}
-                disabled={
-                  !can(
-                    {
-                      type: "updateDocumentScopes",
-                      visibility: doc.visibility,
-                      allowAgent: doc.agentContextAllowed,
-                      allowExternalCall: doc.externalCallShareable,
-                      requireHighSensitivity: !doc.highSensitivityRequired,
-                    },
-                    "PrimaryCaregiver",
-                  )
-                }
+                disabled={!canToggleHighSensitivity}
                 onCheckedChange={(checked) =>
                   updateScope(
                     doc.visibility,
@@ -263,7 +311,7 @@ function DocumentVaultSection() {
                   )
                 }
               />
-              <span>High-Sensitivity 15m Lease</span>
+              <span>Require Face ID</span>
             </label>
           </div>
         </div>
@@ -272,344 +320,338 @@ function DocumentVaultSection() {
   );
 }
 
-function ShamirAndCircleSection({ seniorLabel }: { readonly seniorLabel: string }) {
-  const { state: vault, can } = useVaultManager();
-  const recovery = useCompanionSelector(selectVaultCrypto);
-  const auditChain = useCompanionSelector(selectAuditChain);
-  const auditVerified = useCompanionSelector(selectAuditVerified);
-  const runAction = useCompanionAction();
+function CareCircleAndActivitySection({ seniorLabel }: { readonly seniorLabel: string }) {
+  const { memberActive, auditLogOpen, canRevoke, canInspectAudit } = useVaultManagerSelector(
+    selectCircleAndAudit,
+    shallowEqual,
+  );
+  const { recoveryPhase, recoveryElapsedHours } = useCompanionSelector(selectRecovery, shallowEqual);
+  const { auditChain, auditVerified } = useCompanionSelector(selectAuditLog, shallowEqual);
+  const { error, run } = useActionFeedback();
+  const [recoveryOpen, setRecoveryOpen] = useState(false);
 
-  const vaultOpen = vaultGateOpen(vault);
-  const canInitiateRecovery =
-    vaultOpen && (recovery.recoveryPhase === "RecoveryIdle" || recovery.recoveryPhase === "RecoveryVetoed");
-  const recoveryPending = recovery.recoveryPhase === "RecoveryPending72h";
-  const canRevoke = can({ type: "revokeMemberAccess" }, "PrimaryCaregiver");
-  const canInspectAudit = can({ type: "inspectAuditLog" }, "PrimaryCaregiver");
+  const canInitiateRecovery = recoveryPhase === "RecoveryIdle" || recoveryPhase === "RecoveryVetoed";
+  const recoveryPending = recoveryPhase === "RecoveryPending72h";
+  const recentAuditEntries = useMemo(() => auditChain.slice(-6), [auditChain]);
 
   return (
     <>
-      <section aria-label="72-hour Shamir executor recovery" className="flex flex-col gap-3 rounded-card border border-border bg-card p-5 shadow-float">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="m-0 text-body font-bold text-foreground">72h Shamir Executor Recovery</h2>
-          <SignalBadge
-            tone={recoveryPending ? "warn" : recovery.recoveryPhase === "RecoveryVetoed" ? "ok" : "neutral"}
-            size="sm"
-          >
-            {recovery.recoveryPhase} · {recovery.recoveryElapsedHours}h / 72h
-          </SignalBadge>
-        </div>
+      <section aria-label="Care circle" className="flex flex-col gap-3 rounded-card border border-border bg-card p-5 shadow-float">
+        <h2 className="m-0 text-body font-bold text-foreground">Care Circle</h2>
 
-        <div className="flex flex-wrap gap-2">
-          <Button
-            variant="outline"
-            size="md"
-            disabled={!canInitiateRecovery}
-            className="min-h-11 rounded-full"
-            onClick={() => void runAction((shell) => shell.initiateShamirRecovery())}
-          >
-            Initiate 72h Recovery
-          </Button>
-          <Button
-            variant="outline"
-            size="md"
-            disabled={!vaultOpen || !recoveryPending}
-            className="min-h-11 rounded-full"
-            onClick={() => void runAction((shell) => shell.advanceShamirClock(24))}
-          >
-            Advance +24h
-          </Button>
-          <Button
-            variant="destructive"
-            size="md"
-            disabled={!vaultOpen || !recoveryPending}
-            className="min-h-11 rounded-full"
-            onClick={() => void runAction((shell) => shell.vetoShamirRecovery())}
-          >
-            Instant Veto Recovery
-          </Button>
-        </div>
-        {recovery.recoveryVetoCount > 0 ? (
-          <Alert variant="ok">
-            Executor recovery vetoed instantly ({recovery.recoveryVetoCount} veto recorded).
-          </Alert>
-        ) : null}
-      </section>
-
-      <section aria-label="Care circle roles" className="flex flex-col gap-3 rounded-card border border-border bg-card p-5 shadow-float">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="m-0 text-body font-bold text-foreground">Care Circle Roles</h2>
-          <SignalBadge tone="lavender" size="sm">KEK Epoch #{vault.vaultEpoch}</SignalBadge>
-        </div>
+        {error ? <Alert variant="caution">{error}</Alert> : null}
 
         <div className="flex flex-col gap-2">
           <Panel variant="tinted" className="flex items-center justify-between rounded-tile px-4 py-3">
-            <span className="text-control font-bold text-foreground">{seniorLabel} · SeniorOwner</span>
-            <SignalBadge tone="ok" size="sm">Active · Veto Authority</SignalBadge>
+            <span className="text-control font-bold text-foreground">{seniorLabel}</span>
+            <SignalBadge tone="ok" size="sm">Owner</SignalBadge>
           </Panel>
           <Panel variant="tinted" className="flex items-center justify-between rounded-tile px-4 py-3">
             <span className="text-control font-bold text-foreground">Primary Caregiver</span>
-            <SignalBadge tone="ok" size="sm">Active · Co-Sign</SignalBadge>
+            <SignalBadge tone="ok" size="sm">Active</SignalBadge>
           </Panel>
           <Panel variant="tinted" className="flex flex-wrap items-center justify-between gap-2 rounded-tile px-4 py-3">
-            <span className="text-control font-bold text-foreground">Caregiver Editor</span>
+            <span className="text-control font-bold text-foreground">Caregiver</span>
             <div className="flex items-center gap-2">
-              <SignalBadge tone={vault.memberActive ? "ok" : "destructive"} size="sm">
-                {vault.memberActive ? "ActiveMember" : "Revoked"}
+              <SignalBadge tone={memberActive ? "ok" : "destructive"} size="sm">
+                {memberActive ? "Active" : "Removed"}
               </SignalBadge>
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={!canRevoke}
-                className="min-h-11 rounded-full border-destructive/35 text-destructive"
-                onClick={() => void runAction((shell) => shell.revokeCareCircleMember())}
-              >
-                <UserMinus aria-hidden size={15} />
-                Revoke &amp; Rotate KEK
-              </Button>
+              {memberActive ? (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={!canRevoke}
+                  className="min-h-11 rounded-full border-destructive/35 text-destructive"
+                  onClick={() => void run((shell) => shell.revokeCareCircleMember())}
+                >
+                  <UserMinus aria-hidden size={15} />
+                  Remove Access
+                </Button>
+              ) : null}
             </div>
           </Panel>
         </div>
+
+        <div className="flex flex-col gap-2.5 pt-1">
+          <Button
+            variant="outline"
+            size="sm"
+            className="min-h-11 self-start rounded-full"
+            onClick={() => setRecoveryOpen((open) => !open)}
+          >
+            {recoveryOpen ? <ChevronUp aria-hidden size={15} /> : <ChevronDown aria-hidden size={15} />}
+            Account Recovery (72h)
+          </Button>
+          {recoveryOpen ? (
+            <div className="flex flex-col gap-2.5 rounded-tile bg-surface-subtle p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-detail font-semibold text-foreground">Recovery status</span>
+                <SignalBadge
+                  tone={recoveryPending ? "warn" : recoveryPhase === "RecoveryVetoed" ? "ok" : "neutral"}
+                  size="sm"
+                >
+                  {recoveryStatusLabel(recoveryPhase, recoveryElapsedHours)}
+                </SignalBadge>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  variant="outline"
+                  size="md"
+                  disabled={!canInitiateRecovery}
+                  className="min-h-11 rounded-full"
+                  onClick={() => void run((shell) => shell.initiateShamirRecovery())}
+                >
+                  Start 72-Hour Recovery
+                </Button>
+                {recoveryPending ? (
+                  <Button
+                    variant="destructive"
+                    size="md"
+                    className="min-h-11 rounded-full"
+                    onClick={() => void run((shell) => shell.vetoShamirRecovery())}
+                  >
+                    Cancel Recovery
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
+        </div>
       </section>
 
-      <section aria-label="Household audit log" className="flex flex-col gap-3 rounded-card border border-border bg-card p-5 shadow-float">
+      <section aria-label="Activity log" className="flex flex-col gap-3 rounded-card border border-border bg-card p-5 shadow-float">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="m-0 text-body font-bold text-foreground">Household Audit Log</h2>
+          <h2 className="m-0 text-body font-bold text-foreground">Activity Log</h2>
           <SignalBadge tone={auditVerified ? "ok" : "destructive"} size="sm" icon={<History size={14} />}>
-            {auditVerified ? "SHA-256 Chain Verified" : "Chain Alert"}
+            {auditVerified ? "Verified" : "Check needed"}
           </SignalBadge>
         </div>
 
-        <div className="flex flex-wrap gap-2">
-          <Button
-            variant="outline"
-            size="md"
-            disabled={!canInspectAudit}
-            className="min-h-11 rounded-full"
-            onClick={() => void runAction((shell) => shell.inspectHouseholdAuditLog())}
-          >
-            Inspect Audit Log ({vault.auditInspectionCount})
-          </Button>
-          <Button
-            variant="outline"
-            size="md"
-            disabled={!vaultOpen}
-            className="min-h-11 rounded-full"
-            onClick={() => void runAction((shell) => shell.sealAuditBatch())}
-          >
-            Seal Merkle Batch
-          </Button>
-        </div>
+        <Button
+          variant="outline"
+          size="md"
+          disabled={!canInspectAudit}
+          className="min-h-11 self-start rounded-full"
+          onClick={() => void run((shell) => shell.inspectHouseholdAuditLog())}
+        >
+          View Activity Log
+        </Button>
 
-        {vault.auditLogOpen ? (
+        {auditLogOpen ? (
           <div className="flex flex-col gap-1.5">
-            {auditChain.slice(-6).map((entry) => (
+            {recentAuditEntries.map((entry) => (
               <div
                 key={entry.seq}
                 className="flex flex-wrap items-center justify-between gap-2 rounded-tile bg-surface-subtle px-3.5 py-2 text-detail"
               >
-                <span className="font-semibold text-foreground">
-                  #{entry.seq} · {entry.actionCode}
-                </span>
-                <span className="font-mono text-mark text-muted-foreground">
-                  {entry.category} · {entry.entryHashHex.slice(0, 10)}
-                </span>
+                <span className="font-semibold text-foreground">{formatAuditAction(entry.actionCode)}</span>
+                <span className="text-mark text-muted-foreground">{auditCategoryLabel(entry.category)}</span>
               </div>
             ))}
           </div>
-        ) : (
-          <Alert variant="info">
-            Unlock the vault and tap Inspect Audit Log to review immutable household activity.
-          </Alert>
-        )}
+        ) : null}
       </section>
     </>
   );
 }
 
-export function VaultCircleTab() {
-  const { state: vault, can } = useVaultManager();
-  const { state: today } = useTodayDigest();
-  const vaultCrypto = useCompanionSelector(selectVaultCrypto);
-  const runAction = useCompanionAction();
+function SharedPasswordsSection({ seniorLabel }: { readonly seniorLabel: string }) {
+  const { memberActive, item } = useVaultManagerSelector(selectPasswordSection, shallowEqual);
+  const seniorVaultMode = useCompanionSelector(selectSeniorVaultMode);
+  const { error, run } = useActionFeedback();
 
-  const seniorLabel = resolvedSeniorLabel(today.seniorName);
+  const vaultModeLabelId = useId();
+  const saveSecretRef = useRef<SecretFieldHandle>(null);
   const [itemLabel, setItemLabel] = useState("Utility Portal");
-  const [secretDraft, setSecretDraft] = useState("");
-  const [rotationDraft, setRotationDraft] = useState("");
-  const [shareWithEditor, setShareWithEditor] = useState(true);
+  const [saveSecretFilled, setSaveSecretFilled] = useState(false);
+  const [shareWithCaregiver, setShareWithCaregiver] = useState(true);
 
-  const vaultOpen = vaultGateOpen(vault);
-  const canUnlock = can({ type: "unlockVault" }, "PrimaryCaregiver");
-  const canLock = can({ type: "lockVault" }, "PrimaryCaregiver");
-  const canSave = can(
-    {
-      type: "savePasswordItem",
-      itemId: "login-utility",
-      label: itemLabel.trim(),
-      secretInput: secretDraft,
-      shareWithMember: shareWithEditor && vault.memberActive,
-    },
-    "PrimaryCaregiver",
+  const canSaveNow = itemLabel.trim() !== "" && saveSecretFilled;
+  const itemScopes = useMemo(
+    () => [{ label: item.viewableByMember ? "Shared with caregiver" : "Primary only", tone: "lavender" as const }],
+    [item.viewableByMember],
   );
-  const canRotate = can(
-    { type: "rotateFlaggedPassword", secretInput: rotationDraft },
-    "PrimaryCaregiver",
-  );
-  const seniorVaultMode: VaultMode = vaultCrypto.seniorVaultMode;
+
+  const handleSaveSecret = (secret: string) => {
+    void run((shell) =>
+      shell.saveVaultPassword({
+        itemId: "login-utility",
+        label: itemLabel,
+        secretInput: secret,
+        shareWithMember: shareWithCaregiver && memberActive,
+      }),
+    );
+  };
+
+  const handleRotateSecret = (secret: string) => {
+    void run((shell) => shell.rotateFlaggedPassword(secret));
+  };
 
   return (
-    <div data-companion-tab="vault-circle" className="flex flex-col gap-4">
-      <section aria-label="E2EE password vault" className="flex flex-col gap-3 rounded-card border border-border bg-card p-5 shadow-float">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="m-0 text-body font-bold text-foreground">Zero-Knowledge Password Vault</h2>
-          <div className="flex items-center gap-2">
-            <SignalBadge tone={vault.attestation === "AttestationVerified" ? "ok" : "warn"} size="sm" icon={<ShieldCheck size={14} />}>
-              {vault.attestation === "AttestationVerified" ? "Attested" : vault.attestation}
-            </SignalBadge>
-            <SignalBadge tone={vault.biometricUnlocked ? "signal" : "neutral"} size="sm">
-              {vault.biometricUnlocked ? "Unlocked" : "Locked"}
-            </SignalBadge>
-          </div>
-        </div>
+    <section aria-label="Shared passwords" className="flex flex-col gap-3 rounded-card border border-border bg-card p-5 shadow-float">
+      <h2 className="m-0 text-body font-bold text-foreground">Shared Passwords</h2>
 
-        <div className="flex flex-wrap gap-2">
+      {error ? <Alert variant="caution">{error}</Alert> : null}
+
+      <div className="flex flex-col gap-1.5">
+        <Label id={vaultModeLabelId}>{seniorLabel}&rsquo;s tablet password access</Label>
+        <SegmentedControl
+          aria-labelledby={vaultModeLabelId}
+          size="sm"
+          value={seniorVaultMode}
+          onValueChange={(next) => {
+            if ((next === "SeniorAutofillOnly" || next === "SeniorFull") && next !== seniorVaultMode) {
+              void run((shell) => shell.setSeniorVaultMode(next));
+            }
+          }}
+          options={VAULT_MODE_OPTIONS}
+        />
+      </div>
+
+      <div className="flex flex-col gap-3 rounded-tile bg-surface-subtle p-4">
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="vault-item-label">Account name</Label>
+          <Input
+            id="vault-item-label"
+            placeholder="Utility Portal"
+            value={itemLabel}
+            onChange={(event) => setItemLabel(event.currentTarget.value)}
+            className="h-12 text-detail"
+          />
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="vault-item-secret">Password</Label>
+          <SecretField
+            id="vault-item-secret"
+            label="Password"
+            send={false}
+            handle={saveSecretRef}
+            labels={SAVE_SECRET_LABELS}
+            onFilledChange={setSaveSecretFilled}
+            onSubmit={handleSaveSecret}
+          />
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <label className="flex min-h-11 cursor-pointer items-center gap-2.5 text-detail font-semibold text-foreground">
+            <Checkbox
+              aria-label="Share with Caregiver"
+              checked={shareWithCaregiver && memberActive}
+              disabled={!memberActive}
+              onCheckedChange={(checked) => setShareWithCaregiver(checked === true)}
+            />
+            <span>Share with Caregiver</span>
+          </label>
           <Button
             variant="prominent"
             size="md"
-            disabled={!canUnlock}
+            disabled={!canSaveNow}
             className="min-h-11 rounded-full"
-            onClick={() => void runAction((shell) => shell.unlockVault())}
+            onClick={() => saveSecretRef.current?.submit()}
           >
-            <Fingerprint aria-hidden size={17} />
-            Biometric Unlock
-          </Button>
-          <Button
-            variant="outline"
-            size="md"
-            disabled={!canLock}
-            className="min-h-11 rounded-full"
-            onClick={() => void runAction((shell) => shell.lockVault())}
-          >
-            <Lock aria-hidden size={16} />
-            Lock Vault
+            <KeyRound aria-hidden size={16} />
+            Save Password
           </Button>
         </div>
+      </div>
 
-        <div className="flex flex-col gap-1.5">
-          <Label>Senior tablet password mode ({seniorLabel})</Label>
-          <SegmentedControl
-            aria-label="Senior vault protection mode"
-            size="sm"
-            disabled={!vaultOpen}
-            value={seniorVaultMode}
-            onValueChange={(next) => {
-              if (vaultOpen && (next === "SeniorAutofillOnly" || next === "SeniorFull") && next !== seniorVaultMode) {
-                void runAction((shell) => shell.setSeniorVaultMode(next));
-              }
-            }}
-            options={[
-              { value: "SeniorAutofillOnly", label: "Autofill Only" },
-              { value: "SeniorFull", label: "Senior Full" },
-            ]}
+      {item.hasItem ? (
+        <div className="flex flex-col gap-2.5">
+          <VaultItemRow
+            kind="password"
+            title={item.label}
+            subtitle={item.viewableByMember ? "Shared with caregiver" : "Primary caregiver only"}
+            needsRotation={item.needsRotation}
+            seniorAutofillOnly={seniorVaultMode === "SeniorAutofillOnly"}
+            scopes={itemScopes}
           />
-        </div>
-
-        <div className="flex flex-col gap-2.5 rounded-tile bg-surface-subtle p-4">
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            <Input
-              aria-label="Credential label"
-              placeholder="Utility Portal"
-              value={itemLabel}
-              onChange={(event) => setItemLabel(event.currentTarget.value)}
-              className="h-12 text-detail"
-            />
-            <Input
-              aria-label="Credential secret"
-              type="password"
-              placeholder="Enter password to seal"
-              value={secretDraft}
-              onChange={(event) => setSecretDraft(event.currentTarget.value)}
-              className="h-12 text-detail"
-            />
-          </div>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <label className="flex min-h-11 cursor-pointer items-center gap-2.5 text-detail font-semibold text-foreground">
-              <Checkbox
-                aria-label="Share with CaregiverEditor"
-                checked={shareWithEditor && vault.memberActive}
-                disabled={!vault.memberActive}
-                onCheckedChange={(checked) => setShareWithEditor(checked === true)}
+          {item.needsRotation ? (
+            <div className="flex flex-col gap-2 rounded-tile bg-warn-soft/45 p-3">
+              <Label htmlFor="vault-rotate-secret">New password for {item.label}</Label>
+              <SecretField
+                id="vault-rotate-secret"
+                label={`New password for ${item.label}`}
+                send={true}
+                labels={ROTATE_SECRET_LABELS}
+                onSubmit={handleRotateSecret}
               />
-              <span>Share with CaregiverEditor</span>
-            </label>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+export function VaultCircleTab() {
+  const { attestation, vaultOpen, canUnlock, canLock } = useVaultManagerSelector(selectVaultGate, shallowEqual);
+  const seniorName = useTodayDigestSelector(selectSeniorName);
+  const { error, run } = useActionFeedback();
+
+  const seniorLabel = resolvedSeniorLabel(seniorName);
+
+  if (!vaultOpen) {
+    return (
+      <div data-companion-tab="vault-circle" className="flex flex-col gap-4">
+        {error ? <Alert variant="caution">{error}</Alert> : null}
+
+        <section aria-label="Unlock household vault" className="flex flex-col gap-4 rounded-card border border-border bg-card p-6 shadow-float">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="m-0 text-body font-bold text-foreground">Household Vault</h2>
+            <SignalBadge tone={attestation === "AttestationVerified" ? "ok" : "warn"} size="sm" icon={<ShieldCheck size={14} />}>
+              {attestation === "AttestationVerified" ? "Device Verified" : "Needs Verification"}
+            </SignalBadge>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {attestation !== "AttestationVerified" ? (
+              <Button
+                variant="outline"
+                size="md"
+                className="min-h-12 rounded-full"
+                onClick={() => void run((shell) => shell.verifyVaultAttestation())}
+              >
+                <ShieldCheck aria-hidden size={18} />
+                Verify Device
+              </Button>
+            ) : null}
             <Button
               variant="prominent"
               size="md"
-              disabled={!canSave}
-              className="min-h-11 rounded-full"
-              onClick={() => {
-                const payload = secretDraft;
-                void runAction((shell) =>
-                  shell.saveVaultPassword({
-                    itemId: "login-utility",
-                    label: itemLabel,
-                    secretInput: payload,
-                    shareWithMember: shareWithEditor && vault.memberActive,
-                  }),
-                ).then((exit) => {
-                  if (Exit.isSuccess(exit)) setSecretDraft("");
-                });
-              }}
+              disabled={!canUnlock}
+              className="min-h-12 rounded-full text-control font-bold"
+              onClick={() => void run((shell) => shell.unlockVault())}
             >
-              <KeyRound aria-hidden size={16} />
-              Seal Credential
+              <Fingerprint aria-hidden size={18} />
+              Unlock Vault
             </Button>
           </div>
-        </div>
+        </section>
+      </div>
+    );
+  }
 
-        {vault.item.hasItem ? (
-          <div className="flex flex-col gap-2.5">
-            <VaultItemRow
-              kind="password"
-              title={vault.item.label}
-              subtitle={`Epoch #${vault.item.itemEpoch} · Rev ${vault.item.revision}`}
-              needsRotation={vault.item.needsRotation}
-              seniorAutofillOnly={seniorVaultMode === "SeniorAutofillOnly"}
-              flagSecure={true}
-              scopes={[{ label: vault.item.viewableByMember ? "Shared with Editor" : "Primary Only", tone: "lavender" }]}
-            />
-            {vault.item.needsRotation ? (
-              <div className="flex flex-wrap items-center gap-2 rounded-tile bg-warn-soft/45 p-3">
-                <Input
-                  aria-label="Rotated credential secret"
-                  type="password"
-                  placeholder="Enter new rotated password"
-                  value={rotationDraft}
-                  onChange={(event) => setRotationDraft(event.currentTarget.value)}
-                  className="h-12 min-w-44 flex-1 text-detail"
-                />
-                <Button
-                  variant="prominent"
-                  size="md"
-                  disabled={!canRotate}
-                  className="min-h-11 rounded-full"
-                  onClick={() => {
-                    const secret = rotationDraft;
-                    void runAction((shell) => shell.rotateFlaggedPassword(secret)).then((exit) => {
-                      if (Exit.isSuccess(exit)) setRotationDraft("");
-                    });
-                  }}
-                >
-                  Rotate {vault.item.label}
-                </Button>
-              </div>
-            ) : null}
-          </div>
-        ) : null}
-      </section>
+  return (
+    <div data-companion-tab="vault-circle" className="flex flex-col gap-4">
+      {error ? <Alert variant="caution">{error}</Alert> : null}
 
-      <DocumentVaultSection />
-      <ShamirAndCircleSection seniorLabel={seniorLabel} />
+      <div className="flex items-center justify-between gap-2 rounded-card border border-border bg-card px-5 py-3 shadow-float">
+        <SignalBadge tone="signal" size="sm" dot>
+          Unlocked
+        </SignalBadge>
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={!canLock}
+          className="min-h-11 rounded-full"
+          onClick={() => void run((shell) => shell.lockVault())}
+        >
+          <Lock aria-hidden size={15} />
+          Lock
+        </Button>
+      </div>
+
+      <SharedPasswordsSection seniorLabel={seniorLabel} />
+      <DocumentVaultSection seniorLabel={seniorLabel} />
+      <CareCircleAndActivitySection seniorLabel={seniorLabel} />
     </div>
   );
 }

@@ -85,6 +85,10 @@ type Slot = keyof typeof slots;
 type Pose = { transform: string; away: number; side: 1 | -1; level: 0 | 1 | 2; hidden: boolean };
 type CardPose = { rect: SlotRect; frame: HTMLElement; face: HTMLElement; turning: Turning; transform?: string; level?: number; hidden?: boolean };
 type Rail = { stage: HTMLElement; cards: CardPose[] };
+type CardFrame = { left: number; top: number | string; width: number; height: number | string };
+type CardView = { full: boolean; rest: number; viewWidth: number };
+
+const EMPTY_SERVICES: readonly HomeServiceCardProps[] = [];
 type Swipe = { pointer: number; x: number; k: number; from: number; shift: number; moved: boolean; at: number; speed: number };
 
 function serviceSlotOf(index: number, hasPasswords: boolean): SlotRect {
@@ -187,6 +191,19 @@ function paint({ cards }: Rail, full: boolean, shift: number) {
   }
 }
 
+function placeCard(key: string, frame: CardFrame, content: ReactNode, { full, rest, viewWidth }: CardView) {
+  const resting = frame.left - rest;
+  const offPage = resting >= viewWidth || resting + frame.width <= 0;
+  return (
+    <div key={key} aria-hidden={offPage || undefined} inert={offPage} data-offpage={offPage || undefined} className="group/card absolute" style={frame}>
+      <div data-home-card={key} className="size-full origin-top-left backface-hidden transition-transform duration-slow ease-out-cubic will-change-transform group-data-dragging/home:transition-none motion-reduce:transition-none">
+        {content}
+        {full && <span aria-hidden {...turnsFar} className={cn("pointer-events-none absolute inset-0 rounded-card bg-linear-to-r from-glass/0 from-30% to-glass/70 to-90% data-[side=left]:bg-linear-to-l", turnsFar.className)} />}
+      </div>
+    </div>
+  );
+}
+
 /**
  * Home: the greeting, the launcher cards in one carousel that turns them away round its edges like the side of a drum,
  * the pager, and a banner when there is news. Each page shows two neighbouring sections and the next steps on by one:
@@ -237,7 +254,7 @@ export function HomeScreen({
   const columnStep = (stageWidth - STAGE.rail + columnGap) / COLUMNS_IN_VIEW;
   const viewWidth = compact ? COLUMNS_IN_VIEW * columnStep - columnGap : VIEW;
   const hasPasswords = Boolean(passwords);
-  const serviceList = serviceCards ?? [];
+  const serviceList = serviceCards ?? EMPTY_SERVICES;
   const extraCount = Math.ceil(serviceList.length / 2);
   const lastBasePage: HomePage = hasPasswords ? "PasswordsCard" : "FilesCard";
   const shown = pages.slice(0, pages.indexOf(lastBasePage) + 1);
@@ -269,18 +286,20 @@ export function HomeScreen({
   const swipeRef = useRef<Swipe | null>(null);
   const swipedRef = useRef(false);
   const lastLayoutRef = useRef<HomeLayout | undefined>(undefined);
+  const clearRail = useCallback((node: HTMLDivElement | null) => {
+    if (!node) return;
+    railRef.current = null;
+    lastLayoutRef.current = "greeting";
+  }, []);
   const settle = useCallback((stage: HTMLDivElement | null) => {
-    if (!stage) {
-      railRef.current = null;
-      return;
-    }
+    if (!stage) return;
     const entering = railRef.current?.stage !== stage;
     const layoutChanged = lastLayoutRef.current !== undefined && lastLayoutRef.current !== layout;
     lastLayoutRef.current = layout;
     const rail = entering || layoutChanged || !railRef.current ? railOf(stage, slotRects) : railRef.current;
     railRef.current = rail;
     if (entering || layoutChanged) {
-      delete rail.stage.dataset.turning;
+      delete stage.dataset.turning;
       paint(rail, full, rest);
     } else {
       turnTo(rail, full, rest);
@@ -301,7 +320,7 @@ export function HomeScreen({
   const startDrag = (event: PointerEvent<HTMLDivElement>) => {
     if (!event.isPrimary || event.button !== 0) return;
     swipedRef.current = false;
-    if (layout === "greeting" || (event.target as Element).closest("[data-home-pager] button")) return;
+    if (layout === "greeting" || (event.target instanceof Element && event.target.closest("[data-home-pager] button"))) return;
     const home = event.currentTarget;
     const ratio = measured && home.offsetWidth ? measured.width / home.offsetWidth : (home.getBoundingClientRect().width / home.offsetWidth) || 1;
     const k = ratio * scale;
@@ -355,34 +374,28 @@ export function HomeScreen({
     files: useMemo(() => <FilesCard {...files} compact={compact} className={cn("size-full", files.className)} />, [files, compact]),
     passwords: useMemo(() => passwords && <PasswordsCard {...passwords} compact={compact} className={cn("size-full", passwords.className)} />, [passwords, compact]),
   };
-  const placeCard = (key: string, frame: { left: number; top: number | string; width: number; height: number | string }, content: ReactNode) => {
-    const resting = frame.left - rest;
-    const offPage = resting >= viewWidth || resting + frame.width <= 0;
-    return (
-      <div key={key} aria-hidden={offPage || undefined} inert={offPage} data-offpage={offPage || undefined} className="group/card absolute" style={frame}>
-        <div data-home-card={key} className="size-full origin-top-left backface-hidden transition-transform duration-slow ease-out-cubic will-change-transform group-data-dragging/home:transition-none motion-reduce:transition-none">
-          {content}
-          {full && <span aria-hidden {...turnsFar} className={cn("pointer-events-none absolute inset-0 rounded-card bg-linear-to-r from-glass/0 from-30% to-glass/70 to-90% data-[side=left]:bg-linear-to-l", turnsFar.className)} />}
-        </div>
-      </div>
-    );
-  };
+  const view: CardView = { full, rest, viewWidth };
   const place = (slot: Slot) =>
     placeCard(
       slot,
       full ? { left: slots[slot].x, top: slots[slot].top, width: slots[slot].w, height: slots[slot].h } : { left: columns[slot] * columnStep, top: 0, width: columnStep - columnGap, height: "100%" },
       cards[slot],
+      view,
     );
-  const placeService = (card: HomeServiceCardProps, index: number) => {
-    const rect = serviceSlotOf(index, hasPasswords);
-    const col = Math.floor(index / 2);
-    const row = index % 2;
-    const paired = row === 1 || index + 1 < serviceList.length;
-    const frame = full
-      ? { left: rect.x, top: rect.top, width: rect.w, height: rect.h }
-      : { left: (baseLastColumn + 1 + col) * columnStep, top: paired ? (row === 0 ? 0 : "calc(50% + 6px)") : 0, width: columnStep - columnGap, height: paired ? "calc(50% - 6px)" : "100%" };
-    return placeCard(`service-${index}`, frame, <HomeServiceCard {...card} compact={compact} className={cn("size-full", card.className)} />);
-  };
+  const services = useMemo(
+    () =>
+      serviceList.map((card, index) => {
+        const rect = serviceSlotOf(index, hasPasswords);
+        const col = Math.floor(index / 2);
+        const row = index % 2;
+        const paired = row === 1 || index + 1 < serviceList.length;
+        const frame = full
+          ? { left: rect.x, top: rect.top, width: rect.w, height: rect.h }
+          : { left: (baseLastColumn + 1 + col) * columnStep, top: paired ? (row === 0 ? 0 : "calc(50% + 6px)") : 0, width: columnStep - columnGap, height: paired ? "calc(50% - 6px)" : "100%" };
+        return placeCard(`service-${index}`, frame, <HomeServiceCard {...card} compact={compact} className={cn("size-full", card.className)} />, { full, rest, viewWidth });
+      }),
+    [serviceList, hasPasswords, full, compact, columnStep, baseLastColumn, rest, viewWidth],
+  );
   return (
     <div
       ref={measure}
@@ -397,7 +410,7 @@ export function HomeScreen({
       className={cn("absolute inset-1.5 z-[1] touch-none overflow-hidden font-sans", className)}
       {...props}
     >
-      <div className="absolute top-0 left-0" style={{ width: stageWidth, height: full ? STAGE.height : availableHeight / scale, transformOrigin: `${STAGE.rail}px 0`, scale: String(scale), translate: `${x}px 0` }}>
+      <div ref={layout === "greeting" ? clearRail : undefined} className="absolute top-0 left-0" style={{ width: stageWidth, height: full ? STAGE.height : availableHeight / scale, transformOrigin: `${STAGE.rail}px 0`, scale: String(scale), translate: `${x}px 0` }}>
         {!compact && <HomeGreeting greeting={greeting} name={name} line={line} compact={!full} className={cn("absolute left-[182px]", full ? "top-[34px]" : "top-[22px]")} />}
         {!compact && banner ? <div className="absolute top-4 right-5 left-[614px] z-[310]">{banner}</div> : null}
         {layout !== "greeting" && (
@@ -410,7 +423,7 @@ export function HomeScreen({
             className={cn("group/home absolute", full ? "top-40 left-[182px] h-[560px] w-[1042px]" : "top-2 right-0 bottom-0 left-[138px] overflow-x-clip overflow-y-visible")}>
             {(["calendar", "email", "internet", "files"] as const).map(place)}
             {passwords && place("passwords")}
-            {serviceList.map(placeService)}
+            {services}
           </div>
         )}
         <HomePager data-home-pager page={activeIndex} count={totalPages} compact={compact} arrows={layout !== "greeting"} onPageChange={(i) => { navigateTo(i, true); }} {...pager} />

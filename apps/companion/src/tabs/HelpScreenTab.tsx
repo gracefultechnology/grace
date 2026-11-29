@@ -2,10 +2,6 @@
 import {
   Alert,
   Button,
-  Dialog,
-  DialogActions,
-  DialogContent,
-  DialogTitle,
   Input,
   Panel,
   RemoteMirrorFrame,
@@ -17,8 +13,6 @@ import {
 } from "@repo/ui";
 import { Exit } from "effect";
 import {
-  EyeOff,
-  Fingerprint,
   MessageSquare,
   Phone,
   PhoneOff,
@@ -27,28 +21,66 @@ import {
   Video,
 } from "lucide-react";
 import { useState } from "react";
-import { biometricFresh, type SidebandTask } from "../../gen/companion__remoteHelp.ts";
+import {
+  biometricFresh,
+  canEndFamilyCall,
+  canStartFamilyCall,
+  type SidebandTask,
+} from "../../gen/companion__remoteHelp.ts";
 import {
   resolvedSeniorLabel,
   type CompanionRemoteHelp,
   type CompanionSnapshot,
+  type TodayDigest,
 } from "../companion.vibe";
 import type { ActiveViewerMode } from "../nativePlugins.ts";
 import {
-  useCompanionAction,
+  shallowEqual,
+  useActionFeedback,
   useCompanionSelector,
-  useRemoteHelp,
-  useTodayDigest,
+  useRemoteHelpSelector,
+  useTodayDigestSelector,
 } from "../useCompanion.ts";
 
 const selectCalling = (snapshot: CompanionSnapshot) => snapshot.calling;
 const selectRttMessages = (snapshot: CompanionSnapshot) => snapshot.rttMessages;
 const selectBreakGlass = (snapshot: CompanionSnapshot) => snapshot.breakGlass;
-const selectViewportEpoch = (snapshot: CompanionSnapshot) => snapshot.remoteSession.viewportEpoch;
 
-type PendingBiometricIntent =
-  | { readonly kind: "remote"; readonly mode: ActiveViewerMode; readonly upgrade: boolean }
-  | { readonly kind: "break-glass" };
+const selectSeniorCareContext = (today: TodayDigest) => ({
+  seniorName: today.seniorName,
+  careMode: today.careMode,
+});
+
+const selectMirrorState = (help: CompanionRemoteHelp) => ({
+  remotePhase: help.remotePhase,
+  activeMode: help.activeMode,
+  requestedMode: help.requestedMode,
+  sidebandTask: help.sidebandTask,
+  sidebandProtectedRedacted: help.sidebandProtectedRedacted,
+  managedCountdownSec: help.managedCountdownSec,
+  freshBiometric: biometricFresh(help),
+});
+
+const selectCallView = (help: CompanionRemoteHelp) => ({
+  callState: help.callState,
+  canStartCall: canStartFamilyCall(help, "PrimaryCaregiver"),
+  canEndCall: canEndFamilyCall(help, "PrimaryCaregiver"),
+});
+
+const selectEmergencyView = (help: CompanionRemoteHelp) => ({
+  emergencyState: help.emergencyState,
+  remainingMin: help.emergencyBreakGlassRemainingMin,
+  freshBiometric: biometricFresh(help),
+});
+
+const REMOTE_MODE_CONTROLS: readonly {
+  readonly mode: ActiveViewerMode;
+  readonly label: string;
+}[] = [
+  { mode: "ViewOnly", label: "View Screen" },
+  { mode: "CoPilotPointer", label: "Guide Pointer" },
+  { mode: "ActiveTakeover", label: "Take Control" },
+];
 
 function mirrorPhaseOf(phase: CompanionRemoteHelp["remotePhase"]): RemoteMirrorPhase {
   switch (phase) {
@@ -63,8 +95,8 @@ function mirrorPhaseOf(phase: CompanionRemoteHelp["remotePhase"]): RemoteMirrorP
   }
 }
 
-function mirrorModeOf(help: CompanionRemoteHelp): RemoteMirrorMode {
-  const mode = help.activeMode !== "NoRemoteMode" ? help.activeMode : help.requestedMode;
+function mirrorModeOf(activeMode: CompanionRemoteHelp["activeMode"], requestedMode: CompanionRemoteHelp["requestedMode"]): RemoteMirrorMode {
+  const mode = activeMode !== "NoRemoteMode" ? activeMode : requestedMode;
   return mode === "NoRemoteMode" ? "ViewOnly" : mode;
 }
 
@@ -77,33 +109,57 @@ function sidebandSummaryOf(task: SidebandTask): string {
     case "SidebandStuckOnSignIn":
       return "Paused on sign-in prompt";
     case "SidebandProtectedRedacted":
-      return "Protected screen (FLAG_SECURE)";
+      return "Private screen";
     case "SidebandIdle":
-      return "Viewer-only client ready";
+      return "Ready to connect";
+  }
+}
+
+function callStatusLabel(
+  callState: CompanionRemoteHelp["callState"],
+  callingPhase: CompanionSnapshot["calling"]["phase"],
+): string {
+  if (callingPhase === "DropInCountdown") return "Drop-In (10s)";
+  switch (callState) {
+    case "CallActive":
+      return "On call";
+    case "CallRinging":
+      return "Ringing";
+    case "CallIdle":
+      return "Ready";
+  }
+}
+
+function emergencyStatusLabel(state: CompanionRemoteHelp["emergencyState"]): string {
+  switch (state) {
+    case "SosIdle":
+      return "Standby";
+    case "SosTriggered":
+    case "SosBreakGlassViewing":
+      return "Emergency Active";
   }
 }
 
 function TrustedCallingSection({ seniorLabel }: { readonly seniorLabel: string }) {
-  const { state: help, can } = useRemoteHelp();
+  const { callState, canStartCall, canEndCall } = useRemoteHelpSelector(selectCallView, shallowEqual);
   const calling = useCompanionSelector(selectCalling);
   const rttMessages = useCompanionSelector(selectRttMessages);
-  const runAction = useCompanionAction();
+  const { error, run } = useActionFeedback();
   const [rttDraft, setRttDraft] = useState("");
 
-  const canStartCall = can({ type: "startFamilyCall" }, "PrimaryCaregiver");
-  const canAnswerCall = can({ type: "answerFamilyCall" }, "SeniorTablet");
-  const canEndCall = can({ type: "endFamilyCall" }, "PrimaryCaregiver");
   const dropInConsented = calling.dropInConsentedIds.includes("primary");
-  const callActive = help.callState !== "CallIdle" || calling.phase === "DropInCountdown";
+  const callActive = callState !== "CallIdle" || calling.phase === "DropInCountdown";
 
   return (
-    <section aria-label="Trusted circle calling" className="flex flex-col gap-3 rounded-card border border-border bg-card p-5 shadow-float">
+    <section aria-label="Family calling" className="flex flex-col gap-3 rounded-card border border-border bg-card p-5 shadow-float">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="m-0 text-body font-bold text-foreground">Trusted-Circle Calling &amp; RTT</h2>
-        <SignalBadge tone={help.callState === "CallActive" ? "signal" : "info"} size="sm" dot={help.callState === "CallActive"}>
-          {calling.phase === "DropInCountdown" ? "Drop-In 10s" : help.callState}
+        <h2 className="m-0 text-body font-bold text-foreground">Family Calling</h2>
+        <SignalBadge tone={callState === "CallActive" ? "signal" : "info"} size="sm" dot={callState === "CallActive"}>
+          {callStatusLabel(callState, calling.phase)}
         </SignalBadge>
       </div>
+
+      {error ? <Alert variant="caution">{error}</Alert> : null}
 
       <div className="flex flex-wrap gap-2">
         <Button
@@ -111,7 +167,7 @@ function TrustedCallingSection({ seniorLabel }: { readonly seniorLabel: string }
           size="md"
           disabled={!canStartCall}
           className="min-h-11 rounded-full"
-          onClick={() => void runAction((shell) => shell.startTrustedCall("VideoCall"))}
+          onClick={() => void run((shell) => shell.startTrustedCall("VideoCall"))}
         >
           <Video aria-hidden size={17} />
           Video Call {seniorLabel}
@@ -121,78 +177,73 @@ function TrustedCallingSection({ seniorLabel }: { readonly seniorLabel: string }
           size="md"
           disabled={!canStartCall}
           className="min-h-11 rounded-full"
-          onClick={() => void runAction((shell) => shell.startTrustedCall("VoiceOnly"))}
+          onClick={() => void run((shell) => shell.startTrustedCall("VoiceOnly"))}
         >
           <Phone aria-hidden size={17} />
           Voice Call
         </Button>
-        <Button
-          variant="outline"
-          size="md"
-          disabled={!canAnswerCall}
-          className="min-h-11 rounded-full"
-          onClick={() => void runAction((shell) => shell.answerTrustedCall())}
-        >
-          Answer on Tablet
-        </Button>
-        <Button
-          variant="outline"
-          size="md"
-          disabled={!canEndCall}
-          className="min-h-11 rounded-full border-destructive/35 text-destructive"
-          onClick={() => void runAction((shell) => shell.endTrustedCall())}
-        >
-          <PhoneOff aria-hidden size={17} />
-          End Call
-        </Button>
+        {callActive ? (
+          <Button
+            variant="outline"
+            size="md"
+            disabled={!canEndCall}
+            className="min-h-11 rounded-full border-destructive/35 text-destructive"
+            onClick={() => void run((shell) => shell.endTrustedCall())}
+          >
+            <PhoneOff aria-hidden size={17} />
+            End Call
+          </Button>
+        ) : null}
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-tile bg-surface-subtle px-3.5 py-2">
         <label className="flex min-h-11 cursor-pointer items-center gap-2.5">
           <Switch
             size="sm"
-            aria-label="Trusted Drop-In consent"
+            aria-label="Allow Drop-In"
             checked={dropInConsented}
-            onCheckedChange={(checked) => void runAction((shell) => shell.setDropInConsent(checked))}
+            onCheckedChange={(checked) => void run((shell) => shell.setDropInConsent(checked))}
           />
-          <span className="text-detail font-semibold text-foreground">Consented Drop-In</span>
+          <span className="text-detail font-semibold text-foreground">Allow Drop-In</span>
         </label>
         <Button
           variant="outline"
           size="sm"
           disabled={!dropInConsented || callActive}
           className="min-h-11 rounded-full"
-          onClick={() => void runAction((shell) => shell.startTrustedDropIn())}
+          onClick={() => void run((shell) => shell.startTrustedDropIn())}
         >
           <Radio aria-hidden size={15} />
           Start Drop-In
         </Button>
       </div>
 
-      <div className="flex items-center gap-2">
-        <Input
-          aria-label="Real-time text message"
-          placeholder="Send Real-Time Text (RTT) caption"
-          value={rttDraft}
-          onChange={(event) => setRttDraft(event.currentTarget.value)}
-          className="h-12 flex-1 text-detail"
-        />
-        <Button
-          variant="outline"
-          size="md"
-          disabled={!callActive || rttDraft.trim() === ""}
-          className="min-h-12 rounded-full"
-          onClick={() => {
-            const text = rttDraft;
-            void runAction((shell) => shell.sendRttMessage(text)).then((exit) => {
-              if (Exit.isSuccess(exit)) setRttDraft("");
-            });
-          }}
-        >
-          <MessageSquare aria-hidden size={16} />
-          Send RTT
-        </Button>
-      </div>
+      {callActive ? (
+        <div className="flex items-center gap-2">
+          <Input
+            aria-label="Live typing message"
+            placeholder={`Type a live message for ${seniorLabel}`}
+            value={rttDraft}
+            onChange={(event) => setRttDraft(event.currentTarget.value)}
+            className="h-12 flex-1 text-detail"
+          />
+          <Button
+            variant="outline"
+            size="md"
+            disabled={rttDraft.trim() === ""}
+            className="min-h-12 rounded-full"
+            onClick={() => {
+              const text = rttDraft;
+              void run((shell) => shell.sendRttMessage(text)).then((exit) => {
+                if (Exit.isSuccess(exit)) setRttDraft("");
+              });
+            }}
+          >
+            <MessageSquare aria-hidden size={16} />
+            Send
+          </Button>
+        </div>
+      ) : null}
 
       {rttMessages.length > 0 ? (
         <Panel variant="tinted" className="flex flex-col gap-1.5 rounded-tile px-4 py-3">
@@ -207,84 +258,82 @@ function TrustedCallingSection({ seniorLabel }: { readonly seniorLabel: string }
   );
 }
 
-function EmergencySection({
-  onRequestBreakGlass,
-}: {
-  readonly onRequestBreakGlass: () => void;
-}) {
-  const { state: help, can } = useRemoteHelp();
+function EmergencySection() {
+  const { emergencyState, remainingMin, freshBiometric } = useRemoteHelpSelector(selectEmergencyView, shallowEqual);
   const breakGlass = useCompanionSelector(selectBreakGlass);
-  const runAction = useCompanionAction();
+  const { error, run } = useActionFeedback();
 
-  const canTrigger = can({ type: "triggerEmergencyResponse" }, "SeniorTablet");
-  const breakGlassOpen = help.emergencyState === "SosBreakGlassViewing";
+  const breakGlassOpen = emergencyState === "SosBreakGlassViewing";
+
+  const openMedicalInfo = () => {
+    if (!freshBiometric) {
+      void run((shell) => shell.completeHelpBiometric("PrimaryCaregiver")).then((exit) => {
+        if (Exit.isSuccess(exit)) {
+          void run((shell) => shell.openEmergencyBreakGlass());
+        }
+      });
+      return;
+    }
+    void run((shell) => shell.openEmergencyBreakGlass());
+  };
 
   return (
-    <section aria-label="Emergency SOS and Break-Glass" className="flex flex-col gap-3 rounded-card border border-border bg-card p-5 shadow-float">
+    <section aria-label="Emergency help" className="flex flex-col gap-3 rounded-card border border-border bg-card p-5 shadow-float">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="m-0 text-body font-bold text-foreground">Emergency SOS &amp; Medical Break-Glass</h2>
+        <h2 className="m-0 text-body font-bold text-foreground">Emergency</h2>
         <SignalBadge
-          tone={help.emergencyState === "SosIdle" ? "ok" : "destructive"}
+          tone={emergencyState === "SosIdle" ? "ok" : "destructive"}
           size="sm"
           icon={<ShieldAlert size={14} />}
         >
-          {help.emergencyState}
+          {emergencyStatusLabel(emergencyState)}
         </SignalBadge>
       </div>
 
-      {help.emergencyState === "SosIdle" ? (
-        <Button
-          variant="destructive"
-          size="md"
-          disabled={!canTrigger}
-          className="min-h-12 rounded-full text-control font-bold"
-          onClick={() => void runAction((shell) => shell.triggerEmergencySos())}
-        >
-          Trigger Emergency SOS
-        </Button>
+      {error ? <Alert variant="caution">{error}</Alert> : null}
+
+      {emergencyState === "SosIdle" ? (
+        <p className="m-0 text-detail text-muted-foreground">
+          For life-threatening emergencies, call 911 directly.
+        </p>
       ) : (
         <div className="flex flex-col gap-3">
-          <Alert variant="caution">
-            Active Emergency SOS · Critical alert routed with 15-minute read-only Medical Break-Glass.
-          </Alert>
-
           {!breakGlassOpen ? (
-            <div className="flex flex-wrap items-center gap-2.5">
-              <Button
-                variant="prominent"
-                size="md"
-                className="min-h-12 rounded-full"
-                onClick={onRequestBreakGlass}
-              >
-                Open 15m Medical Break-Glass
-              </Button>
-            </div>
-          ) : null}
-
-          {breakGlassOpen ? (
+            <Button
+              variant="prominent"
+              size="md"
+              className="min-h-12 self-start rounded-full"
+              onClick={openMedicalInfo}
+            >
+              View Medical Info (15 min)
+            </Button>
+          ) : (
             <Panel variant="tinted" className="flex flex-col gap-2 rounded-tile px-4 py-3">
-              <div className="flex items-center justify-between">
-                <span className="text-control font-bold text-foreground">Emergency Medical Profile (Read-Only)</span>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-control font-bold text-foreground">Emergency Medical Info</span>
                 <SignalBadge tone="warn" size="sm">
-                  {help.emergencyBreakGlassRemainingMin}m remaining
+                  {remainingMin} min left
                 </SignalBadge>
               </div>
-              <div className="grid grid-cols-2 gap-2 text-detail">
-                <SignalBadge tone={breakGlass.readEmergencyMedical ? "ok" : "neutral"} size="sm">
-                  Medical Summary: Allowed
-                </SignalBadge>
-                <SignalBadge tone={breakGlass.readDnrAndInsurance ? "ok" : "neutral"} size="sm">
-                  DNR &amp; Insurance: Allowed
-                </SignalBadge>
-                <SignalBadge tone="destructive" size="sm">
-                  Password Vault: {breakGlass.accessPasswordVault ? "Allowed" : "HARD DENIED"}
-                </SignalBadge>
-                <SignalBadge tone="destructive" size="sm">
-                  Bill Pay / Finance: {breakGlass.executeBillPay ? "Allowed" : "HARD DENIED"}
-                </SignalBadge>
+              <div className="flex flex-wrap gap-2">
+                {breakGlass.readEmergencyMedical ? (
+                  <SignalBadge tone="ok" size="sm">
+                    Medical Summary
+                  </SignalBadge>
+                ) : null}
+                {breakGlass.readDnrAndInsurance ? (
+                  <SignalBadge tone="ok" size="sm">
+                    DNR &amp; Insurance
+                  </SignalBadge>
+                ) : null}
               </div>
+              <p className="m-0 text-detail text-muted-foreground">
+                {!breakGlass.accessPasswordVault && !breakGlass.executeBillPay
+                  ? "Medical info only — passwords and billing stay locked."
+                  : "Read-only medical summary."}
+              </p>
             </Panel>
-          ) : null}
+          )}
         </div>
       )}
     </section>
@@ -292,179 +341,88 @@ function EmergencySection({
 }
 
 export function HelpScreenTab() {
-  const { state: help, can } = useRemoteHelp();
-  const { state: today } = useTodayDigest();
-  const viewportEpoch = useCompanionSelector(selectViewportEpoch);
-  const runAction = useCompanionAction();
+  const {
+    remotePhase,
+    activeMode,
+    requestedMode,
+    sidebandTask,
+    sidebandProtectedRedacted,
+    managedCountdownSec,
+    freshBiometric,
+  } = useRemoteHelpSelector(selectMirrorState, shallowEqual);
+  const { seniorName, careMode } = useTodayDigestSelector(selectSeniorCareContext, shallowEqual);
+  const { error, run } = useActionFeedback();
 
-  const seniorLabel = resolvedSeniorLabel(today.seniorName);
+  const seniorLabel = resolvedSeniorLabel(seniorName);
   const [pointer, setPointer] = useState<RemotePointerCoord>({ x: 50, y: 50 });
-  const [bioIntent, setBioIntent] = useState<PendingBiometricIntent | null>(null);
 
-  const freshBiometric = biometricFresh(help);
-  const preAuthorized = today.careMode === "ManagedMemorySupport";
-  const canAccept = can({ type: "acceptScreenSession" }, "SeniorTablet");
-  const canToggleRedaction = can(
-    {
-      type: "receiveSidebandUpdate",
-      taskStatus: help.sidebandProtectedRedacted ? "SidebandViewingHome" : "SidebandProtectedRedacted",
-    },
-    "SeniorTablet",
-  );
+  const preAuthorized = careMode === "ManagedMemorySupport";
 
   const launchOrUpgrade = (mode: ActiveViewerMode) => {
-    const upgrade = help.remotePhase === "LiveScreenSession";
-    if (!freshBiometric) {
-      setBioIntent({ kind: "remote", mode, upgrade });
-      return;
-    }
-    if (upgrade) {
-      if (can({ type: "upgradeRemoteMode", mode }, "PrimaryCaregiver")) {
-        void runAction((shell) => shell.upgradeRemoteMode(mode, "PrimaryCaregiver"));
-      }
-      return;
-    }
-    if (can({ type: "requestScreenSession", mode, preAuthorizedManaged: preAuthorized }, "PrimaryCaregiver")) {
-      void runAction((shell) => shell.requestRemoteScreen(mode, preAuthorized, "PrimaryCaregiver"));
-    }
-  };
-
-  const handleBreakGlassClick = () => {
-    if (!freshBiometric) {
-      setBioIntent({ kind: "break-glass" });
-      return;
-    }
-    if (can({ type: "openEmergencyMedicalProfile" }, "PrimaryCaregiver")) {
-      void runAction((shell) => shell.openEmergencyBreakGlass());
-    }
-  };
-
-  const confirmBiometricStepUp = () => {
-    const pending = bioIntent;
-    setBioIntent(null);
-    void runAction((shell) => shell.completeHelpBiometric("PrimaryCaregiver")).then((exit) => {
-      if (!Exit.isSuccess(exit) || !pending) return;
-      if (pending.kind === "break-glass") {
-        void runAction((shell) => shell.openEmergencyBreakGlass());
-        return;
-      }
-      if (pending.upgrade) {
-        void runAction((shell) => shell.upgradeRemoteMode(pending.mode, "PrimaryCaregiver"));
+    const upgrade = remotePhase === "LiveScreenSession";
+    const proceed = () => {
+      if (upgrade) {
+        void run((shell) => shell.upgradeRemoteMode(mode, "PrimaryCaregiver"));
       } else {
-        void runAction((shell) => shell.requestRemoteScreen(pending.mode, preAuthorized, "PrimaryCaregiver"));
+        void run((shell) => shell.requestRemoteScreen(mode, preAuthorized, "PrimaryCaregiver"));
       }
-    });
+    };
+    if (!freshBiometric) {
+      void run((shell) => shell.completeHelpBiometric("PrimaryCaregiver")).then((exit) => {
+        if (Exit.isSuccess(exit)) proceed();
+      });
+      return;
+    }
+    proceed();
   };
 
   return (
     <div data-companion-tab="help-screen" className="flex flex-col gap-4">
+      {error ? <Alert variant="caution">{error}</Alert> : null}
+
       <RemoteMirrorFrame
-        mode={mirrorModeOf(help)}
-        phase={mirrorPhaseOf(help.remotePhase)}
-        protectedSurface={help.sidebandProtectedRedacted}
-        viewportEpoch={viewportEpoch}
-        sidebandSummary={sidebandSummaryOf(help.sidebandTask)}
+        mode={mirrorModeOf(activeMode, requestedMode)}
+        phase={mirrorPhaseOf(remotePhase)}
+        protectedSurface={sidebandProtectedRedacted}
+        sidebandSummary={sidebandSummaryOf(sidebandTask)}
         seniorName={seniorLabel}
-        countdownSec={help.managedCountdownSec || 10}
+        countdownSec={managedCountdownSec > 0 ? managedCountdownSec : 10}
         pointer={pointer}
         onPointerPlace={(coord) => {
           setPointer(coord);
-          void runAction((shell) => shell.sendCoPilotPointer(coord.x, coord.y));
+          void run((shell) => shell.sendCoPilotPointer(coord.x, coord.y));
         }}
         onTakeoverTap={(coord) => {
           setPointer(coord);
-          void runAction((shell) => shell.sendTakeoverTap(coord.x, coord.y));
+          void run((shell) => shell.sendTakeoverTap(coord.x, coord.y));
         }}
         footer={
-          <div className="flex w-full flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap gap-2">
-              {(["ViewOnly", "CoPilotPointer", "ActiveTakeover"] as const).map((mode) => {
-                const active = help.activeMode === mode;
-                const locked =
-                  help.remotePhase === "RequestedScreen" ||
-                  help.remotePhase === "CountdownManaged" ||
-                  active;
-                return (
-                  <Button
-                    key={mode}
-                    variant={active ? "primary" : "outline"}
-                    size="sm"
-                    disabled={locked}
-                    className="min-h-11 rounded-full"
-                    onClick={() => launchOrUpgrade(mode)}
-                  >
-                    {mode === "ViewOnly"
-                      ? "View Only"
-                      : mode === "CoPilotPointer"
-                        ? "Co-Pilot Pointer"
-                        : "Active Takeover"}
-                  </Button>
-                );
-              })}
-              {canAccept ? (
+          <div className="flex w-full flex-wrap items-center gap-2">
+            {REMOTE_MODE_CONTROLS.map(({ mode, label }) => {
+              const active = activeMode === mode;
+              const locked =
+                remotePhase === "RequestedScreen" ||
+                remotePhase === "CountdownManaged" ||
+                active;
+              return (
                 <Button
-                  variant="prominent"
+                  key={mode}
+                  variant={active ? "primary" : "outline"}
                   size="sm"
+                  disabled={locked}
                   className="min-h-11 rounded-full"
-                  onClick={() => void runAction((shell) => shell.acceptRemoteScreen())}
+                  onClick={() => launchOrUpgrade(mode)}
                 >
-                  Approve on {seniorLabel}&rsquo;s Tablet
+                  {label}
                 </Button>
-              ) : null}
-              {canToggleRedaction ? (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="min-h-11 rounded-full"
-                  onClick={() =>
-                    void runAction((shell) => shell.toggleProtectedSurface(!help.sidebandProtectedRedacted))
-                  }
-                >
-                  <EyeOff aria-hidden size={15} />
-                  {help.sidebandProtectedRedacted ? "Exit FLAG_SECURE" : "Simulate FLAG_SECURE"}
-                </Button>
-              ) : null}
-            </div>
+              );
+            })}
           </div>
         }
       />
 
       <TrustedCallingSection seniorLabel={seniorLabel} />
-      <EmergencySection onRequestBreakGlass={handleBreakGlassClick} />
-
-      <Dialog open={bioIntent !== null} onOpenChange={(open) => { if (!open) setBioIntent(null); }}>
-        <DialogContent closeLabel="Close biometric step-up">
-          <DialogTitle>Biometric Step-Up Required</DialogTitle>
-          <Panel variant="tinted" className="flex items-center gap-3 rounded-tile px-4 py-3">
-            <Fingerprint aria-hidden size={26} className="shrink-0 text-primary" />
-            <span className="text-detail font-medium text-foreground">
-              Verify with Face ID, Touch ID, or device biometrics to authorize{" "}
-              {bioIntent?.kind === "break-glass"
-                ? "15-minute Emergency Medical Break-Glass"
-                : bioIntent?.mode ?? "remote assistance"}
-              .
-            </span>
-          </Panel>
-          <DialogActions>
-            <Button
-              variant="prominent"
-              size="md"
-              className="min-h-12 rounded-full text-control font-bold"
-              onClick={confirmBiometricStepUp}
-            >
-              Verify Biometrics &amp; Continue
-            </Button>
-            <Button
-              variant="outline"
-              size="md"
-              className="min-h-12 rounded-full"
-              onClick={() => setBioIntent(null)}
-            >
-              Cancel
-            </Button>
-          </DialogActions>
-        </DialogContent>
-      </Dialog>
+      <EmergencySection />
     </div>
   );
 }

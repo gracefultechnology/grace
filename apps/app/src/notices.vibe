@@ -162,13 +162,17 @@ const host = (wifi: WiFiPlugin | undefined, reminderPort?: ReminderPlugin) => La
         if ((try notices.get()).place === "Background") return
         const current = new Set(received.reminders.map((reminder) => reminder.id))
         for (const [subject, id] of known) if (!current.has(id)) try remove(subject)
+        const knownIds = new Set(known.values())
         for (const reminder of received.reminders) {
-          if ([...known.values()].includes(reminder.id)) continue
+          if (knownIds.has(reminder.id)) continue
           const label = reminderLabel(reminder)
           let subject = label
           for (let i = 2; known.has(subject); i++) subject = label + " (" + i + ")"
           const admitted = notices.send({ type: "remind", subject }, "App") catch () => undefined
-          if (admitted !== undefined) known.set(subject, reminder.id)
+          if (admitted !== undefined) {
+            known.set(subject, reminder.id)
+            knownIds.add(reminder.id)
+          }
         }
       })
     })

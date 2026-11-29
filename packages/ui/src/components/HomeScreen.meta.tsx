@@ -26,7 +26,7 @@ const withServiceCards: HomeScreenProps = {
   serviceCards: [
     callFamilyCard,
     medicationsCard,
-    { title: "Rides & Groceries", status: "Pickup 10:15 am", badge: "WAV Ready", actionLabel: "Open" },
+    { title: "Rides & Groceries", status: "Pickup 10:15 am", badge: "Wheelchair-ready", actionLabel: "Open" },
     emergencyHelpCard,
     { title: "Music", status: "Classic Jazz Radio", badge: "Ready", actionLabel: "Listen" },
     { title: "Home & Concierge", status: "1 vetted quote ready", badge: "1 quote", actionLabel: "Review" },

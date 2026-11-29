@@ -1,5 +1,5 @@
 {
-  "model": "qwen-3.8-27b",
+  "model": "anthropic.claude-sonnet-4-bedrock-baa",
   "plugins": {
     "load": {},
     "refuse": {
