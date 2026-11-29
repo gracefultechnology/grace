@@ -66,6 +66,8 @@ const columns: Record<keyof typeof slots, number> = { calendar: 0, email: 1, int
 const COLUMNS_IN_VIEW = 3;
 const columnShifts: Record<HomePage, number> = { MainCards: 0, FilesCard: columns.files + 1 - COLUMNS_IN_VIEW, PasswordsCard: columns.passwords + 1 - COLUMNS_IN_VIEW };
 const RADIUS = 400;
+/** How far in from its near edge the eye stays for a card turning off the left, so it narrows to a strip that ends at the rail's inner edge rather than hanging across the rail. */
+const LEFT_EYE = 1500;
 const STAGE = { width: 1268, height: 788, rail: 138 };
 
 type Slot = keyof typeof slots;
@@ -97,7 +99,8 @@ function drum({ x, top, w }: (typeof slots)[Slot], shift: number): Pose {
   const nearTo = past > 0 ? (onRight ? VIEW + RADIUS * Math.sin(phi) : -RADIUS * Math.sin(phi)) : nearFlat;
   const depth = past > 0 ? -RADIUS * (1 - Math.cos(phi)) : 0;
   const angle = side * ((theta * 180) / Math.PI);
-  const pivot = VIEW / 2 + shift - x;
+  const eye = onRight ? VIEW / 2 + shift : Math.max(VIEW / 2 + shift, nearTo + LEFT_EYE);
+  const pivot = eye - x;
   const level = 280 - top;
   const near = onRight ? 0 : w;
   return {
