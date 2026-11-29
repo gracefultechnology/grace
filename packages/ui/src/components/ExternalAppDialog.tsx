@@ -94,7 +94,7 @@ export function ExternalAppDialog({ kind, target, canOpen, onContinue, onCancel,
       actions={
         <>
           <Button variant="prominent" size="pill" onClick={onContinue}>{labels.continue}</Button>
-          <Button variant="capsule" size="pill" onClick={onCancel}>{labels.cancel}</Button>
+          <Button variant="tinted" size="pill" onClick={onCancel}>{labels.cancel}</Button>
         </>
       }
     >

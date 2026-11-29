@@ -58,8 +58,8 @@ export function GraceAccountSettings() {
       {snapshot?.tag === "GraceSignedOut" && (provider === undefined ? (
         <div className="flex flex-wrap gap-3">
           {snapshot.google && <Button variant="prominent" size="pill" disabled={pending} onClick={() => run({ kind: "signIn" })}>Continue with Google</Button>}
-          {snapshot.emailCode && <Button variant="capsule" size="pill" disabled={pending} onClick={() => setProvider("email")}>Use email</Button>}
-          {snapshot.smsCode && <Button variant="capsule" size="pill" disabled={pending} onClick={() => setProvider("sms")}>Use a text message</Button>}
+          {snapshot.emailCode && <Button variant="tinted" size="pill" disabled={pending} onClick={() => setProvider("email")}>Use email</Button>}
+          {snapshot.smsCode && <Button variant="tinted" size="pill" disabled={pending} onClick={() => setProvider("sms")}>Use a text message</Button>}
           {!snapshot.google && !snapshot.emailCode && !snapshot.smsCode && <RetryNotice role="status" retrying={pending} onRetry={() => run({ kind: "refresh" })}>Sign-in is unavailable.</RetryNotice>}
         </div>
       ) : (
@@ -72,7 +72,7 @@ export function GraceAccountSettings() {
       ) : (
         <div className="flex flex-wrap gap-3">
           <Button variant="prominent" size="pill" disabled={pending} onClick={() => run({ kind: "signIn" })}>Sign in with Google</Button>
-          {mayUseTabletEmailCode(snapshot) && <Button variant="capsule" size="pill" disabled={pending} onClick={() => setProvider("email")}>Use email</Button>}
+          {mayUseTabletEmailCode(snapshot) && <Button variant="tinted" size="pill" disabled={pending} onClick={() => setProvider("email")}>Use email</Button>}
         </div>
       ))}
       {tabletRequested && (
@@ -80,7 +80,7 @@ export function GraceAccountSettings() {
           <PageText>Sign in on your tablet{signedIn && snapshot.email ? ` as ${snapshot.email}` : ""}?</PageText>
           <div className="flex flex-wrap gap-3">
             {signedIn && <Button variant="prominent" size="pill" disabled={pending} onClick={() => run({ kind: "authorizeDevice", expectedAccountId: snapshot.accountId })}>Sign in on tablet</Button>}
-            <Button variant="capsule" size="pill" onClick={() => run({ kind: "cancelDevice" })}>Cancel tablet sign-in</Button>
+            <Button variant="tinted" size="pill" onClick={() => run({ kind: "cancelDevice" })}>Cancel tablet sign-in</Button>
           </div>
         </>
       )}
@@ -91,7 +91,7 @@ export function GraceAccountSettings() {
               <PageText role="status">{snapshot.mailLeaseUpgrade.tag === "LeaseUpgradeAcknowledgmentPending" ? "Finishing sign-in…" : "Sign in again to use email and calendar."}</PageText>
               {mayBeginMailLeaseUpgrade(snapshot) && <Button variant="prominent" size="pill" disabled={pending || confirmingSignOut}
                 onClick={() => run({ kind: "beginLeaseUpgrade" })}>Sign in again</Button>}
-              {mayCancelMailLeaseUpgrade(snapshot) && <Button variant="capsule" size="pill"
+              {mayCancelMailLeaseUpgrade(snapshot) && <Button variant="tinted" size="pill"
                 onClick={() => run({ kind: "cancelLeaseUpgrade" })}>Cancel</Button>}
             </>
           ) : member?.tag === "TabletAccountUnavailable" && <PageText role="status">This tablet is signed in.</PageText>}
@@ -119,7 +119,7 @@ export function GraceAccountSettings() {
               <label htmlFor={membershipCodeId}>Membership code</label>
               <Input id={membershipCodeId} name="membership-code" autoComplete="off" autoCapitalize="characters" spellCheck={false}
                 disabled={pending || confirmingSignOut} required />
-              <Button type="submit" variant="capsule" size="pill" disabled={pending || confirmingSignOut}>Redeem code</Button>
+              <Button type="submit" variant="tinted" size="pill" disabled={pending || confirmingSignOut}>Redeem code</Button>
             </form>
           )}
           {link?.tag === "GoogleLinkConnected" && <AccountFacts facts={[{ label: "Google connected", value: link.email }]} />}
@@ -136,12 +136,12 @@ export function GraceAccountSettings() {
                 </>
               )}
               <div className="flex max-w-full flex-wrap gap-3">
-                <Button type="submit" variant="capsule" size="pill" disabled={pending || confirmingSignOut}
+                <Button type="submit" variant="tinted" size="pill" disabled={pending || confirmingSignOut}
                   className="max-sm:h-auto max-sm:min-h-16 max-sm:max-w-full max-sm:px-4 max-sm:whitespace-normal">
                   {link.tag === "GoogleLinkConnected" ? "Reconnect Google" : "Connect Gmail and Calendar"}
                 </Button>
                 {link.tag === "GoogleLinkConnected" && (
-                  <Button type="button" variant="capsule" size="pill" disabled={pending || confirmingSignOut} onClick={() => run({ kind: "disconnectGoogle" })}>Disconnect Google</Button>
+                  <Button type="button" variant="tinted" size="pill" disabled={pending || confirmingSignOut} onClick={() => run({ kind: "disconnectGoogle" })}>Disconnect Google</Button>
                 )}
               </div>
             </form>
@@ -150,11 +150,11 @@ export function GraceAccountSettings() {
       )}
       {accountAction && (confirmingSignOut ? (
         <div className="flex flex-wrap gap-3">
-          <Button variant="capsule" size="pill" disabled={pending} onClick={() => setConfirmation(undefined)}>{needsCleanup ? "Cancel" : "Stay signed in"}</Button>
-          <Button variant="warn" size="pill" disabled={pending} onClick={() => run({ kind: accountAction })}>{needsCleanup ? "Confirm clearing old sign-in" : "Confirm sign out"}</Button>
+          <Button variant="tinted" size="pill" disabled={pending} onClick={() => setConfirmation(undefined)}>{needsCleanup ? "Cancel" : "Stay signed in"}</Button>
+          <Button variant="tinted-warn" size="pill" disabled={pending} onClick={() => run({ kind: accountAction })}>{needsCleanup ? "Confirm clearing old sign-in" : "Confirm sign out"}</Button>
         </div>
       ) : (
-        <Button variant="warn" size="pill" disabled={pending} onClick={() => setConfirmation(accountAction)}>{needsCleanup ? "Clear old sign-in" : "Sign out"}</Button>
+        <Button variant="tinted-warn" size="pill" disabled={pending} onClick={() => setConfirmation(accountAction)}>{needsCleanup ? "Clear old sign-in" : "Sign out"}</Button>
       ))}
     </section>
   );

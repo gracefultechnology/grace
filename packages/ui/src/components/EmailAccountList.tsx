@@ -34,7 +34,7 @@ export type EmailAccountListProps = Omit<ComponentProps<"section">, "title"> & {
 export function EmailAccountList({ empty = false, children, onAdd, guide, labels, className, ...props }: EmailAccountListProps) {
   const words = { ...defaultLabels, ...labels };
   const add = (
-    <Button variant="capsule" size="pill" disabled={!onAdd} onClick={onAdd}>
+    <Button variant="tinted" size="pill" disabled={!onAdd} onClick={onAdd}>
       <Plus size={22} strokeWidth={2.4} aria-hidden />
       {words.add}
     </Button>

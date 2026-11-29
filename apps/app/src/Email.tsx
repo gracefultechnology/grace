@@ -280,7 +280,7 @@ function Mail({ registry, accountCan, accountSend, boxes, ...props }: MailProps)
         backLabel={backTo[m.folder]} onBack={offer(opening, { type: "showInbox" })} {...frame} />
       {ready && m.link.status === "LinkHeld" && <BrowserDialog title="Open this link?" tone="caution" onEscape={() => follow(m.link.link, "cancel")} actions={<>
         <Button variant="prominent" size="pill" onClick={() => follow(m.link.link, "cancel")}>Stay in email</Button>
-        <Button variant="capsule" size="pill" onClick={() => follow(m.link.link, "confirm")}>Open in Browser</Button>
+        <Button variant="tinted" size="pill" onClick={() => follow(m.link.link, "confirm")}>Open in Browser</Button>
       </>}><BrowserDialogText className="break-all">{m.link.link}</BrowserDialogText></BrowserDialog>}
       {unopenedLink === linkSource && <Toast placement="screen">This link couldn’t open.</Toast>}
       {toast}

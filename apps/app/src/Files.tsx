@@ -125,7 +125,7 @@ export function Files({ onClose, ...cover }: Pick<ComponentProps<"div">, "inert"
     return <AppWindow {...cover} title="Save attachment to Files?" icon={<Folder aria-hidden />}>
       <div className="flex flex-wrap gap-3">
         <Button variant="prominent" size="pill" disabled={waiting} onClick={() => run({ kind: "confirmAttachment", request })}>Save attachment</Button>
-        <Button variant="capsule" size="pill" disabled={waiting} onClick={() => run({ kind: "cancelAttachment", request })}>Cancel</Button>
+        <Button variant="tinted" size="pill" disabled={waiting} onClick={() => run({ kind: "cancelAttachment", request })}>Cancel</Button>
       </div>
       {waiting && <PageText role="status">Saving attachment…</PageText>}
       {failed && <PageText role="status">The attachment couldn’t be saved.</PageText>}
@@ -158,7 +158,7 @@ export function Files({ onClose, ...cover }: Pick<ComponentProps<"div">, "inert"
         <div className="flex gap-3">
           {([-1, 1] as const).map((direction) => {
             const turn = waiting ? undefined : offered(model, { type: "movePage", direction }, () => run({ kind: "page", direction }));
-            return <Button key={direction} variant="capsule" size="pill" disabled={!turn} onClick={turn}>{direction < 0 ? "Previous page" : "Next page"}</Button>;
+            return <Button key={direction} variant="tinted" size="pill" disabled={!turn} onClick={turn}>{direction < 0 ? "Previous page" : "Next page"}</Button>;
           })}
         </div>
         {readySnapshot.image?.startsWith("data:application/pdf;") ?

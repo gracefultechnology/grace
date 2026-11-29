@@ -57,22 +57,22 @@ export function RemoveAccountDialog({ name, keeper, waiting = 0, discarding = 0,
         )}
         <DialogActions>
           {discarding > 0 && (
-            <Button variant="warn" size="pill" disabled={!onDiscard} onClick={onDiscard}>
+            <Button variant="tinted-warn" size="pill" disabled={!onDiscard} onClick={onDiscard}>
               <Trash2 size={22} strokeWidth={2.2} aria-hidden />
               Discard {counted} and remove
             </Button>
           )}
           {discarding === 0 && waiting > 0 && onRemoveAnyway && (
-            <Button variant="warn" size="pill" onClick={onRemoveAnyway}>Remove anyway</Button>
+            <Button variant="tinted-warn" size="pill" onClick={onRemoveAnyway}>Remove anyway</Button>
           )}
           {discarding === 0 && waiting === 0 && (
-            <Button variant="warn" size="pill" disabled={!onRemove} onClick={onRemove}>
+            <Button variant="tinted-warn" size="pill" disabled={!onRemove} onClick={onRemove}>
               <Trash2 size={22} strokeWidth={2.2} aria-hidden />
               Remove from tablet
             </Button>
           )}
           <DialogClose asChild>
-            <Button variant="capsule" size="pill" onClick={onKeep}>Keep it</Button>
+            <Button variant="tinted" size="pill" onClick={onKeep}>Keep it</Button>
           </DialogClose>
         </DialogActions>
       </DialogContent>

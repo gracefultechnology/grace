@@ -88,7 +88,7 @@ export function MailFromMenu({ accounts, selected, onSelect, open, onOpenChange,
       open={open}
       onOpenChange={onOpenChange}
       trigger={
-        <Button variant="capsule" size="compact" className={cn(appButton, "h-14 gap-2.5 px-5 data-[state=open]:text-primary")}>
+        <Button variant="tinted" size="compact" className={cn(appButton, "h-14 gap-2.5 px-5 data-[state=open]:text-primary")}>
           {accounts.find((account) => account.id === selected)?.address}
           <ChevronDown size={20} strokeWidth={2.2} aria-hidden />
         </Button>
@@ -306,7 +306,7 @@ export function MailCompose({
           </>
         ) : onOpenCc && (
           <Line label={l.ccBcc}>
-            <Button variant="capsule" size="compact" className={cn(appButton, "h-[52px] gap-2.5 px-5")} onClick={onOpenCc}>
+            <Button variant="tinted" size="compact" className={cn(appButton, "h-[52px] gap-2.5 px-5")} onClick={onOpenCc}>
               <Plus size={20} strokeWidth={2.4} aria-hidden />
               {l.add}
             </Button>
@@ -371,7 +371,7 @@ export function MailCompose({
               open={attachOpen}
               onOpenChange={onAttachOpenChange}
               trigger={
-                <Button variant="capsule" size="pill" className={cn(appButton, "data-[state=open]:text-primary")}>
+                <Button variant="tinted" size="pill" className={cn(appButton, "data-[state=open]:text-primary")}>
                   <mailIcons.clip size={22} strokeWidth={2.2} aria-hidden />
                   {l.attach}
                 </Button>

@@ -86,7 +86,7 @@ export function BillOffer({ company, amount, due, site, confirmed = false, statu
           <Button variant="prominent" size="pill" onClick={onConfirm}>
             {l.yes}
           </Button>
-          <Button variant="capsule" size="pill" onClick={onDismiss}>
+          <Button variant="tinted" size="pill" onClick={onDismiss}>
             {l.notNow}
           </Button>
         </div>

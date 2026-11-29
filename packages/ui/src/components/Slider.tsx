@@ -46,7 +46,7 @@ export function Slider({ value, defaultValue = 50, onValueChange, onStep, min = 
   const end = "text-chrome active:scale-96";
   return (
     <div className={cn("flex items-center gap-3", disabled && "opacity-40", className)} {...props}>
-      <Button variant="capsule" size="pill-icon" aria-label={decreaseLabel} disabled={disabled} onClick={() => stepBy(-step)} className={end}>
+      <Button variant="tinted" size="pill-icon" aria-label={decreaseLabel} disabled={disabled} onClick={() => stepBy(-step)} className={end}>
         <Minus size={28} strokeWidth={2.6} aria-hidden />
       </Button>
       <SliderPrimitive.Root
@@ -70,7 +70,7 @@ export function Slider({ value, defaultValue = 50, onValueChange, onStep, min = 
           <span className="absolute -top-5 -left-5 size-10 rounded-full bg-card shadow-thumb group-focus-visible:ring-2 group-focus-visible:ring-ring" />
         </SliderPrimitive.Thumb>
       </SliderPrimitive.Root>
-      <Button variant="capsule" size="pill-icon" aria-label={increaseLabel} disabled={disabled} onClick={() => stepBy(step)} className={end}>
+      <Button variant="tinted" size="pill-icon" aria-label={increaseLabel} disabled={disabled} onClick={() => stepBy(step)} className={end}>
         <Plus size={28} strokeWidth={2.6} aria-hidden />
       </Button>
     </div>

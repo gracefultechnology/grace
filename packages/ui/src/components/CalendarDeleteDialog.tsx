@@ -42,7 +42,7 @@ const defaultLabels = {
  */
 export function CalendarDeleteDialog({ title, description, repeating = false, onDelete, onKeep, error, pending = false, labels = defaultLabels, className, ...props }: CalendarDeleteDialogProps) {
   const choice = (remove: (scope: CalendarDeleteScope) => void, scope: CalendarDeleteScope, label: string) => (
-    <Button key={scope} variant="warn" size="pill" className="leading-none transition-none" loading={pending} onClick={() => remove(scope)}>
+    <Button key={scope} variant="tinted-warn" size="pill" className="leading-none transition-none" loading={pending} onClick={() => remove(scope)}>
       {!pending && <CalendarGlyph name="trash" size={22} />}
       {label}
     </Button>
@@ -67,7 +67,7 @@ export function CalendarDeleteDialog({ title, description, repeating = false, on
           <DialogActions>
             {onDelete && (repeating ? [choice(onDelete, "occurrence", labels.occurrence), choice(onDelete, "series", labels.series)] : choice(onDelete, "occurrence", labels.one))}
             {onKeep && (
-              <Button variant="capsule" size="pill" className="leading-none transition-none" disabled={pending} onClick={onKeep}>
+              <Button variant="tinted" size="pill" className="leading-none transition-none" disabled={pending} onClick={onKeep}>
                 {labels.keep}
               </Button>
             )}

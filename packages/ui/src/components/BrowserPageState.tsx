@@ -63,7 +63,7 @@ export function BrowserPageState({ kind, site = "", message, onRetry, onBack, on
   const action = {
     failed: onRetry && <Button variant="prominent" size="pill" onClick={onRetry}><RotateCw {...glyph} />{labels.retry}</Button>,
     offline: onFixWifi && <Button variant="prominent" size="pill" onClick={onFixWifi}><Wifi {...glyph} />{labels.fixWifi}</Button>,
-    blocked: onBack && <Button variant="capsule" size="pill" onClick={onBack}><ArrowLeft {...glyph} />{labels.back}</Button>,
+    blocked: onBack && <Button variant="tinted" size="pill" onClick={onBack}><ArrowLeft {...glyph} />{labels.back}</Button>,
     checking: null,
   }[kind];
   return (

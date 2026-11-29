@@ -136,10 +136,10 @@ export function NewTabPage({
         <DialogContent className="gap-0 text-left">
           <DialogTitle>{labels.confirmTitle}</DialogTitle>
           <div className="mt-6 flex flex-col gap-3">
-            <Button variant="warn" size="pill" className="w-full" onClick={onConfirmClear}>
+            <Button variant="tinted-warn" size="pill" className="w-full" onClick={onConfirmClear}>
               {labels.confirm}
             </Button>
-            <Button variant="capsule" size="pill" className="w-full" onClick={onCancelClear}>
+            <Button variant="tinted" size="pill" className="w-full" onClick={onCancelClear}>
               {labels.cancel}
             </Button>
           </div>

@@ -67,7 +67,7 @@ export function SettingsVoice({
         className="mt-[18px] min-h-[76px]"
         title="Hear Grace"
         trailing={
-          <Button variant="capsule" size="pill" className="h-13 pr-[26px] pl-[22px]" onClick={onPlaySample}>
+          <Button variant="tinted" size="pill" className="h-13 pr-[26px] pl-[22px]" onClick={onPlaySample}>
             <PlayIcon className="size-5" />
             Play a sample
           </Button>
@@ -85,7 +85,7 @@ export function SettingsVoice({
         disabled={wake === "unavailable" || onWakeChange === undefined}
       />
       {onFixWake && (wake === "needsSetup" || wake === "noMicrophone") && (
-        <Button variant="capsule" size="pill" className="mt-3.5" onClick={onFixWake}>
+        <Button variant="tinted" size="pill" className="mt-3.5" onClick={onFixWake}>
           {wake === "needsSetup" ? "Set up “Hey Grace”" : "Allow microphone"}
         </Button>
       )}

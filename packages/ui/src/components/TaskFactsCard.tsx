@@ -96,7 +96,7 @@ export function TaskFactsCard({ who, account, rows, existing, onOpen, onRecheck,
             </Button>
           )}
           {onRecheck && (
-            <Button variant="capsule" size="pill" onClick={onRecheck}>
+            <Button variant="tinted" size="pill" onClick={onRecheck}>
               {labels.recheck}
             </Button>
           )}

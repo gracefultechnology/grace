@@ -53,7 +53,7 @@ export function PaymentAmountChoice({ value, onValueChange, problem, readBack, f
         <Button variant="prominent" size="pill" disabled={!readBack || !!problem} loading={busy} onClick={onUse}>
           {l.use}
         </Button>
-        <Button variant="capsule" size="pill" onClick={onKeep}>
+        <Button variant="tinted" size="pill" onClick={onKeep}>
           {l.keep}
         </Button>
       </div>
