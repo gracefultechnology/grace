@@ -64,6 +64,19 @@ function asNumber(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value) ? value : 0;
 }
 
+function tryParseJson(raw: string): unknown {
+  try {
+    return JSON.parse(raw) as unknown;
+  } catch {
+    return null;
+  }
+}
+
+function combinedSignal(callerSignal: AbortSignal | null | undefined, timeoutMs: number): AbortSignal {
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  return callerSignal ? AbortSignal.any([callerSignal, timeoutSignal]) : timeoutSignal;
+}
+
 export function resolveCloudflareClefModel(raw?: string): CloudflareClefModelSpec {
   const normalized = (raw ?? "").trim().toLowerCase();
   if (normalized === "" || normalized === "clef" || normalized === "@cf/cloudflare/clef") {
@@ -237,11 +250,12 @@ export function createCloudflareClient(options: CloudflareClientOptions = {}): C
           lastError = `HTTP ${String(res.status)}`;
           continue;
         }
-        const parsed: unknown = await res.json();
+        const rawText = await res.text();
+        const parsed = tryParseJson(rawText);
         if (!res.ok) {
           const detail = isRecord(parsed) && parsed.errors !== undefined
             ? JSON.stringify(parsed.errors).slice(0, 220)
-            : `status ${String(res.status)}`;
+            : rawText.trim().slice(0, 220) || `status ${String(res.status)}`;
           throw new Error(`Cloudflare Workers AI HTTP ${String(res.status)}: ${detail}`);
         }
         if (!isRecord(parsed)) {
@@ -259,7 +273,7 @@ export function createCloudflareClient(options: CloudflareClientOptions = {}): C
         return parsed;
       } catch (error) {
         lastError = error instanceof Error ? error.message : String(error);
-        if (attempt < maxRetries && !/HTTP 400|HTTP 404|HTTP 422/u.test(lastError)) {
+        if (attempt < maxRetries && !/HTTP 4\d\d/u.test(lastError)) {
           continue;
         }
         throw error;
@@ -298,14 +312,42 @@ export function createCloudflareClient(options: CloudflareClientOptions = {}): C
   };
 
   const fetchOpenAiChat = async (url: string, init?: RequestInit): Promise<Response> => {
-    const rawBody = typeof init?.body === "string" ? init.body : "{}";
-    const parsedBody: unknown = JSON.parse(rawBody);
-    const bodyObj = isRecord(parsedBody) ? parsedBody : {};
-    const data = await requestJson(url, "POST", bodyObj);
-    return new Response(JSON.stringify(data), {
-      status: 200,
-      headers: { "content-type": "application/json" },
-    });
+    let refreshedAuth = false;
+    for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+      const creds = getCreds(refreshedAuth);
+      refreshedAuth = false;
+      const headers = new Headers(init?.headers);
+      headers.set("Authorization", `Bearer ${creds.token}`);
+      if (!headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+      const res = await fetchImpl(url, {
+        ...init,
+        method: init?.method ?? "POST",
+        headers,
+        signal: combinedSignal(init?.signal, timeoutMs),
+      });
+      if ((res.status === 401 || res.status === 403) && creds.source === "wrangler" && attempt < maxRetries) {
+        refreshedAuth = true;
+        continue;
+      }
+      if (retryableStatuses.has(res.status) && attempt < maxRetries) {
+        continue;
+      }
+      if (res.ok) {
+        totalCalls += 1;
+        const rawText = await res.text();
+        const parsed = tryParseJson(rawText);
+        if (isRecord(parsed) && isRecord(parsed.usage) && typeof parsed.usage.neurons === "number") {
+          totalNeurons += asNumber(parsed.usage.neurons);
+        }
+        return new Response(rawText, {
+          status: res.status,
+          statusText: res.statusText,
+          headers: res.headers,
+        });
+      }
+      return res;
+    }
+    throw new Error("Cloudflare Workers AI OpenAI chat request failed after retries.");
   };
 
   return {

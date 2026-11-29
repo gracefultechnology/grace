@@ -118,6 +118,7 @@ export type WalkthroughOptions = {
   readonly nonSecretContext?: string;
   readonly outcomeFields?: readonly string[];
   readonly allowExtraOrigins?: readonly string[];
+  readonly allowSameSiteSubdomains?: boolean;
   readonly ignoreHttpsErrors?: boolean;
   readonly humanHandoff?: (context: HumanHandoffContext) => Promise<boolean>;
   readonly onPageReady?: (page: PlaywrightPage) => Promise<void>;
@@ -126,6 +127,7 @@ export type WalkthroughOptions = {
 export type WalkthroughResult = {
   readonly ok: boolean;
   readonly status: WalkthroughStatus;
+  readonly handoffKind?: string;
   readonly startUrl: string;
   readonly finalUrl: string;
   readonly answer: string;
@@ -197,7 +199,7 @@ type ElizaEngine = {
 };
 
 type ElizaTransport = {
-  snapshot?: () => Promise<Record<string, unknown>>;
+  snapshot?: (options?: Record<string, unknown>) => Promise<Record<string, unknown>>;
   dispose?: () => void;
   [key: string]: unknown;
 };
@@ -229,6 +231,7 @@ const multiTenantHostingSuffixes = new Set([
   "appspot.com",
   "herokuapp.com",
   "cloudfront.net",
+  "amazonaws.com",
   "s3.amazonaws.com",
   "azurewebsites.net",
   "firebaseapp.com",
@@ -259,15 +262,21 @@ function passesLuhn(digits: string): boolean {
 
 export function redactPii(text: string, secretValues: readonly string[] = []): string {
   let out = text
+    .replace(/\b(?:Bearer\s+[A-Za-z0-9._~+/-]{12,}|(?:sk|pk|csk|ghp|gho|xox[baprs])[-_][A-Za-z0-9_-]{12,})\b/giu, "[REDACTED-SECRET]")
+    .replace(/(?<=\b(?:password|passwd|passcode|pin|otp|cvv2?|cvc2?|secret)\s*[:=#]\s*)(?:"[^"]*"|'[^']*'|[^\s",;)}\]]+)/giu, "[REDACTED-SECRET]")
+    .replace(/(?<=\b(?:password|passcode)\s+(?:is\s+)?)(?:"(?=[A-Za-z0-9!@#$%^&*_.-]*\d)(?=[A-Za-z0-9!@#$%^&*_.-]*[A-Za-z!@#$%^&*_-])[^"\s]{6,}"|'(?=[A-Za-z0-9!@#$%^&*_.-]*\d)(?=[A-Za-z0-9!@#$%^&*_.-]*[A-Za-z!@#$%^&*_-])[^'\s]{6,}'|(?=[A-Za-z0-9!@#$%^&*_.-]*\d)(?=[A-Za-z0-9!@#$%^&*_.-]*[A-Za-z!@#$%^&*_-])[A-Za-z0-9!@#$%^&*_.-]{6,})/giu, "[REDACTED-SECRET]")
+    .replace(/(?<=\b(?:otp|pin|passcode|verification\s+code|one[- ]time\s+code|security\s+code|cvv2?|cvc2?)\s+(?:is\s+)?)(?:"(?=[A-Za-z0-9-]*\d)[A-Za-z0-9-]{3,12}"|'(?=[A-Za-z0-9-]*\d)[A-Za-z0-9-]{3,12}'|(?=[A-Za-z0-9-]*\d)[A-Za-z0-9-]{3,12}\b)/giu, "[REDACTED-SECRET]")
     .replace(/\b\d{3}-\d{2}-\d{4}\b/gu, "[REDACTED-SSN]")
     .replace(/\b[1-9][AC-HJKMNP-RT-Y][0-9AC-HJKMNP-RT-Y]\d-?[AC-HJKMNP-RT-Y][0-9AC-HJKMNP-RT-Y]\d-?[AC-HJKMNP-RT-Y]{2}\d{2}\b/giu, "[REDACTED-GOV-ID]")
-    .replace(/(?<![A-Z0-9-])\b(?:\d[ -]*?){13,19}\b/giu, (match) => {
+    .replace(/(?<![A-Z0-9-])\b(?:\d[ -]*?){13,19}\b(?![A-Z0-9-])/giu, (match) => {
       const digits = match.replace(/\D/gu, "");
       return digits.length >= 13 && digits.length <= 19 && passesLuhn(digits) ? "[REDACTED-CARD]" : match;
-    })
-    .replace(/\b(?:cvv|cvc|pin|otp|passcode|password|verification\s+code|one-time\s+code|security\s+code)\s*(?:[:=#]|\s+is\s+|\s+)["']?[^\s"',}\]]+["']?/giu, "[REDACTED-SECRET]");
-  for (const secret of secretValues) {
-    if (secret.length >= 4 && out.includes(secret)) {
+    });
+  const sortedSecrets = [...secretValues]
+    .filter((secret) => secret.length >= 4)
+    .sort((a, b) => b.length - a.length);
+  for (const secret of sortedSecrets) {
+    if (out.includes(secret)) {
       out = out.split(secret).join("[REDACTED]");
     }
   }
@@ -431,17 +440,29 @@ async function createPlannerBundle(args: {
   return { planner, cfClient: undefined, clairicStats: undefined, clairicFacts: undefined };
 }
 
-function wrapSnapshotTracker(baseTransport: ElizaTransport, observedPages: ObservedPageSummary[]): ElizaTransport {
+function wrapSnapshotTracker(
+  baseTransport: ElizaTransport,
+  observedPages: ObservedPageSummary[],
+  secrets: readonly string[],
+): ElizaTransport {
   if (typeof baseTransport.snapshot !== "function") return baseTransport;
   const origSnapshot = baseTransport.snapshot.bind(baseTransport);
   return {
     ...baseTransport,
-    snapshot: async () => {
-      const snap = await origSnapshot();
-      const url = typeof snap.url === "string" ? snap.url : "";
-      const title = typeof snap.title === "string" ? snap.title : "";
-      const heading = typeof snap.pageHeading === "string" ? snap.pageHeading : "";
-      const text = typeof snap.textExcerpt === "string" ? snap.textExcerpt : "";
+    snapshot: async (snapshotOptions?: Record<string, unknown>) => {
+      const snap = await origSnapshot(snapshotOptions);
+      const url = typeof snap.url === "string" ? redactPii(snap.url, secrets) : "";
+      const title = typeof snap.title === "string" ? redactPii(snap.title, secrets) : "";
+      const structured = isRecord(snap.structuredRegions) ? snap.structuredRegions : null;
+      const rawHeading = (structured && typeof structured.pageHeading === "string" ? structured.pageHeading : undefined) ??
+        (typeof snap.pageHeading === "string" ? snap.pageHeading : "");
+      const heading = redactPii(rawHeading, secrets);
+      const rawText = typeof snap.text === "string"
+        ? snap.text
+        : typeof snap.textExcerpt === "string"
+          ? snap.textExcerpt
+          : "";
+      const text = redactPii(rawText, secrets);
       if (text.trim().length > 0) {
         const last = observedPages.at(-1);
         if (!last || last.url !== url || last.heading !== heading) {
@@ -557,31 +578,41 @@ export async function runWalkthrough(options: WalkthroughOptions): Promise<Walkt
 
     const observedPages: ObservedPageSummary[] = [];
     const bundle = await createPlannerBundle({ eliza, options, observedPages, downloadedFiles, secrets });
-    const visualGuidance = options.visualGuidance ?? Boolean(options.recordVideoDir);
+    const allowSameSiteSubdomains = options.allowSameSiteSubdomains ?? false;
+    const visualGuidanceEnabled = options.visualGuidance ?? Boolean(options.recordVideoDir);
+    const visualGuidanceConfig = visualGuidanceEnabled
+      ? {
+          enabled: true,
+          redactSecrets: secrets,
+          ...(options.actionPauseMs !== undefined ? { actionPauseMs: options.actionPauseMs } : {}),
+          ...(options.completePauseMs !== undefined ? { completePauseMs: options.completePauseMs } : {}),
+        }
+      : false;
     const baseTransport = eliza.createPlaywrightWalkthroughTransport(page, {
       allowedOrigins,
-      allowSameSiteSubdomains: true,
+      allowSameSiteSubdomains,
       maxConsequence: "stage",
       settleMs: 350,
-      visualGuidance,
-      ...(options.actionPauseMs !== undefined ? { actionPauseMs: options.actionPauseMs } : {}),
-      ...(options.completePauseMs !== undefined ? { completePauseMs: options.completePauseMs } : {}),
+      visualGuidance: visualGuidanceConfig,
     });
-    transport = wrapSnapshotTracker(baseTransport, observedPages);
+    transport = wrapSnapshotTracker(baseTransport, observedPages, secrets);
 
     const engine = eliza.createWalkthroughEngine({
       goal: {
         instruction: redactPii(options.goal, secrets),
         constraints: options.nonSecretContext ? [redactPii(options.nonSecretContext, secrets)] : [],
         allowedOrigins,
-        allowSameSiteSubdomains: true,
+        allowSameSiteSubdomains,
         maxSteps: options.maxSteps,
         autoDismissBlockers: true,
         requireApprovalForCommit: true,
       },
       transport,
       planner: bundle.planner,
-      redactSecrets: secrets,
+      options: {
+        redactSecrets: secrets,
+        visualGuidance: visualGuidanceConfig,
+      },
       ports: {
         observeDownload: () => ({
           count: downloadedFiles.length,
@@ -705,6 +736,7 @@ export async function runWalkthrough(options: WalkthroughOptions): Promise<Walkt
     return {
       ok: (status === "completed" || status === "needs_person" || status === "needs_commit_approval") && !piiLeakDetected && (video === undefined || video.valid),
       status,
+      ...(outcome.handoff?.kind ? { handoffKind: outcome.handoff.kind } : {}),
       startUrl: options.url,
       finalUrl,
       answer,

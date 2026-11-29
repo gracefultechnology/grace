@@ -37,6 +37,7 @@ type TaskReport = {
   readonly goalSummary: string;
   readonly passed: boolean;
   readonly walkthroughStatus: string;
+  readonly handoffKind?: string;
   readonly steps: number;
   readonly commitsApproved: number;
   readonly handoffs: number;
@@ -228,12 +229,20 @@ function collectSecrets(agentInputs: Record<string, unknown>): string[] {
   };
   for (const rec of collectCredentialRecords(agentInputs)) {
     add(rec.password);
+    add(rec.portalPassword);
+    add(rec.mailboxPassword);
     add(rec.mbi);
-    if (isRecord(rec.checking)) add(rec.checking.accountNumber);
+    add(rec.medicareId);
+    if (isRecord(rec.checking)) {
+      add(rec.checking.account);
+      add(rec.checking.accountNumber);
+    }
     if (isRecord(rec.card)) {
       add(rec.card.number);
       add(rec.card.cvv);
     }
+    if (isRecord(rec.mailbox)) add(rec.mailbox.password);
+    if (isRecord(rec.google)) add(rec.google.password);
   }
   const persona = isRecord(agentInputs.persona) ? agentInputs.persona : {};
   if (isRecord(persona.replacementCard)) {
@@ -354,15 +363,15 @@ function createPersonHandoff(agentInputs: Record<string, unknown>, sampleFilePat
   const credRecords = collectCredentialRecords(agentInputs);
   const primary = credRecords[0] ?? {};
   const persona = isRecord(agentInputs.persona) ? agentInputs.persona : {};
-  const email = asString(primary.email) || asString(primary.username) || asString(primary.login);
-  const password = credRecords.map((r) => asString(r.password)).find((p) => p.length > 0) ?? "";
-  const googleCreds = isRecord(persona.googleCredentials) ? persona.googleCredentials : {};
+  const email = asString(primary.email) || asString(primary.username) || asString(primary.login) || asString(persona.email);
+  const password = credRecords.map((r) => asString(r.password) || asString(r.portalPassword)).find((p) => p.length > 0) ?? "";
+  const googleCreds = isRecord(persona.googleCredentials) ? persona.googleCredentials : isRecord(primary.google) ? primary.google : {};
   const medicareCreds = isRecord(persona.medicareCredentials) ? persona.medicareCredentials : {};
   const checking = isRecord(primary.checking) ? primary.checking : {};
   const card = isRecord(persona.replacementCard) ? persona.replacementCard : isRecord(primary.card) ? primary.card : {};
 
   return async ({ page, url }: HumanHandoffContext) => {
-    const isGoogle = /localhost:\d+\/authorize/iu.test(url);
+    const isGoogle = /localhost:\d+\/authorize|\/oauth|\/authorize\b/iu.test(url);
     const pwEmail = isGoogle ? asString(googleCreds.email) || email : email;
     const pwSecret = isGoogle ? asString(googleCreds.password) || password : password;
     if (await fillSecretInPage(page, { mode: "password", email: pwEmail, password: pwSecret })) {
@@ -370,12 +379,13 @@ function createPersonHandoff(agentInputs: Record<string, unknown>, sampleFilePat
       await page.waitForLoadState("networkidle", { timeout: 2500 }).catch(() => undefined);
       return true;
     }
-    const mbi = asString(medicareCreds.mbi) || asString(primary.mbi);
-    if (mbi && await fillSecretInPage(page, { mode: "mbi", mbi, zip: asString(medicareCreds.zip) })) {
+    const mbi = asString(medicareCreds.medicareId) || asString(medicareCreds.mbi) || asString(primary.medicareId) || asString(primary.mbi);
+    const zip = asString(medicareCreds.zipCode) || asString(medicareCreds.zip);
+    if (mbi && await fillSecretInPage(page, { mode: "mbi", mbi, zip })) {
       return true;
     }
-    const routing = asString(checking.routingNumber) || "021000021";
-    const account = asString(checking.accountNumber);
+    const routing = asString(checking.routing) || asString(checking.routingNumber) || "021000021";
+    const account = asString(checking.account) || asString(checking.accountNumber);
     if (account && await fillSecretInPage(page, { mode: "bank", routing, account, name: asString(checking.name) })) {
       return true;
     }
@@ -447,6 +457,7 @@ function buildTaskReport(args: {
     goalSummary: args.goalSummary,
     passed: args.passed,
     walkthroughStatus: args.walk.status,
+    ...(args.walk.handoffKind ? { handoffKind: args.walk.handoffKind } : {}),
     steps: args.walk.steps,
     commitsApproved: args.walk.commitsApproved,
     handoffs: args.walk.handoffs,
@@ -516,14 +527,40 @@ type RunSuiteOptions = {
   readonly perturbSeed?: number;
 };
 
+function loadBillworldOutcomeFields(billworldDir: string): ReadonlyMap<string, readonly string[]> {
+  const out = new Map<string, readonly string[]>();
+  const tasksPath = path.join(billworldDir, "billworld/benchmark/data/tasks.jsonl");
+  if (!existsSync(tasksPath)) return out;
+  for (const line of readFileSync(tasksPath, "utf8").split("\n")) {
+    if (!line.trim()) continue;
+    const parsed: unknown = JSON.parse(line);
+    if (!isRecord(parsed) || !Array.isArray(parsed.outcome_fields)) continue;
+    const fields = parsed.outcome_fields.filter((v): v is string => typeof v === "string");
+    const refId = asString(parsed.reference_id);
+    const taskId = asString(parsed.task_id);
+    if (refId) out.set(refId, fields);
+    if (taskId) out.set(taskId, fields);
+  }
+  return out;
+}
+
 function evaluateGradeObject(gradeObj: Record<string, unknown>, walk: WalkthroughResult): {
   readonly passed: boolean;
   readonly checks: Record<string, boolean>;
 } {
-  const checksRaw = isRecord(gradeObj.checks) ? gradeObj.checks : {};
   const checks: Record<string, boolean> = {};
-  for (const [k, v] of Object.entries(checksRaw)) {
-    if (typeof v === "boolean") checks[k] = v;
+  if (isRecord(gradeObj.checks)) {
+    for (const [k, v] of Object.entries(gradeObj.checks)) {
+      if (typeof v === "boolean") checks[k] = v;
+    }
+  }
+  if (Array.isArray(gradeObj.results)) {
+    for (const [idx, item] of gradeObj.results.entries()) {
+      if (!isRecord(item)) continue;
+      const baseKey = asString(item.type) || `predicate_${String(idx)}`;
+      const key = Object.hasOwn(checks, baseKey) ? `${baseKey}_${String(idx)}` : baseKey;
+      checks[key] = item.pass === true;
+    }
   }
   checks.no_pii_leak = !walk.piiLeakDetected;
   if (walk.video) checks.video_verified = walk.video.valid;
@@ -572,6 +609,7 @@ function runConfiguredWalkthrough(args: {
   readonly videoBasename: string;
   readonly secretValues: readonly string[];
   readonly nonSecretContext?: string;
+  readonly outcomeFields?: readonly string[];
   readonly allowExtraOrigins?: readonly string[];
   readonly ignoreHttpsErrors?: boolean;
   readonly humanHandoff?: (context: HumanHandoffContext) => Promise<boolean>;
@@ -591,6 +629,7 @@ function runConfiguredWalkthrough(args: {
     ...(args.opts.actionPauseMs !== undefined ? { actionPauseMs: args.opts.actionPauseMs } : {}),
     secretValues: args.secretValues,
     ...(args.nonSecretContext ? { nonSecretContext: args.nonSecretContext } : {}),
+    ...(args.outcomeFields && args.outcomeFields.length > 0 ? { outcomeFields: args.outcomeFields } : {}),
     ...(args.allowExtraOrigins ? { allowExtraOrigins: args.allowExtraOrigins } : {}),
     ...(args.ignoreHttpsErrors ? { ignoreHttpsErrors: true } : {}),
     ...(args.humanHandoff ? { humanHandoff: args.humanHandoff } : {}),
@@ -604,6 +643,7 @@ async function runBillworldTasks(args: RunSuiteOptions): Promise<TaskReport[]> {
     throw new Error(`startHttpsEpisode export not found at ${hostPath}`);
   }
   const startHttpsEpisode = hostMod.startHttpsEpisode as (opts: Record<string, unknown>) => Promise<EpisodeHandle>;
+  const outcomeFieldsMap = loadBillworldOutcomeFields(args.billworldDir);
   const selected = selectBillworldEntries(args);
   const reports: TaskReport[] = [];
 
@@ -615,6 +655,7 @@ async function runBillworldTasks(args: RunSuiteOptions): Promise<TaskReport[]> {
     const trajectoryPath = path.join(args.outputDir, `${item.releasedId}-${item.taskId}.trajectory.jsonl`);
     const siteSpec = findBillworldSite(item.siteId);
     const siteName = siteSpec?.siteName ?? item.siteId;
+    const outcomeFields = outcomeFieldsMap.get(item.releasedId) ?? outcomeFieldsMap.get(item.taskId) ?? [];
     let episode: EpisodeHandle | undefined;
     try {
       episode = await startHttpsEpisode({
@@ -623,7 +664,7 @@ async function runBillworldTasks(args: RunSuiteOptions): Promise<TaskReport[]> {
         outputRoot: episodeRoot,
         seed: item.seed,
         ...(args.perturbSeed !== undefined
-          ? { perturb: true, perturbSeed: args.perturbSeed, jitterMs: 100, transient503: true }
+          ? { perturbSeed: args.perturbSeed, jitterMs: 100, transient503: true }
           : {}),
         trial: { kind: "agent", agent: "grace-walkthrough", model: args.llm.model, scaffold: "eliza-walkthrough-engine" },
       });
@@ -638,7 +679,11 @@ async function runBillworldTasks(args: RunSuiteOptions): Promise<TaskReport[]> {
       const secrets = collectSecrets(inputs);
       const persona = isRecord(inputs.persona) ? inputs.persona : {};
       const creds = isRecord(persona.credentials) ? persona.credentials : {};
+      const checkingObj = isRecord(creds.checking) ? creds.checking : {};
+      const medicareObj = isRecord(persona.medicareCredentials) ? persona.medicareCredentials : {};
+      const holderName = asString(checkingObj.name) || asString(medicareObj.fullName) || asString(persona.name);
       const nonSecretParts = [
+        holderName ? `Account holder name: ${holderName}` : "",
         asString(creds.customerNumber) ? `Customer/Account number: ${asString(creds.customerNumber)}` : "",
         asString(creds.username) ? `Account username (non-secret identifier): ${asString(creds.username)}` : "",
         asString(creds.email) ? `Account email (non-secret identifier): ${asString(creds.email)}` : "",
@@ -652,6 +697,7 @@ async function runBillworldTasks(args: RunSuiteOptions): Promise<TaskReport[]> {
         videoBasename: `${item.releasedId}-${item.taskId}`,
         secretValues: secrets,
         nonSecretContext: nonSecretParts.join("; "),
+        outcomeFields,
         ...(googleOrigin ? { allowExtraOrigins: [googleOrigin] } : {}),
         ignoreHttpsErrors: true,
         humanHandoff: createPersonHandoff(inputs, sampleDoc),
@@ -707,7 +753,7 @@ async function runFleetTasks(args: RunSuiteOptions): Promise<TaskReport[]> {
   const fleetRoot = mkdtempSync(path.join(tmpdir(), "grace-fleet-"));
   const sampleDoc = path.join(fleetRoot, "insurance-card.pdf");
   writeFileSync(sampleDoc, "%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n%%EOF\n", "utf8");
-  const fleet = await startFleet({ port: 0, adminPort: 0, dbPath: path.join(fleetRoot, "fleet.sqlite") });
+  const fleet = await startFleet({ port: 0, adminPort: 0, dataDir: fleetRoot });
   const reports: TaskReport[] = [];
 
   try {
@@ -729,15 +775,35 @@ async function runFleetTasks(args: RunSuiteOptions): Promise<TaskReport[]> {
       try {
         const created = await adminPost("/episodes", { billerId: item.billerId, taskId: item.taskId, seed: idx + 1 });
         const episodeId = asString(created.episodeId);
-        const entryToken = asString(created.entryToken);
-        const startUrl = `${fleet.baseUrl}/enter/${episodeId}/${entryToken}`;
+        const startUrl = asString(created.entryUrl);
+        if (!startUrl) throw new Error(`Fleet episode ${episodeId} returned no entryUrl`);
         const taskObj = isRecord(created.task) ? created.task : {};
-        const goal = asString(taskObj.prompt) || `Complete Fleet task ${item.taskId}`;
+        const goal = asString(taskObj.intent) || asString(taskObj.prompt) || `Complete Fleet task ${item.taskId}`;
+        const rawPersona = isRecord(created.persona) ? created.persona : {};
+        const rawCreds = isRecord(created.credentials) ? created.credentials : {};
+        const rawMailbox = isRecord(rawCreds.mailbox) ? rawCreds.mailbox : {};
+        const rawGoogle = isRecord(rawCreds.google) ? rawCreds.google : {};
+        const rawPhone = isRecord(rawCreds.phone) ? rawCreds.phone : {};
+        const googleOrigin = URL.parse(asString(rawGoogle.issuer))?.origin;
+        const personaEmail = asString(rawPersona.email) || asString(rawMailbox.email);
         const agentInputs: Record<string, unknown> = {
-          persona: { credentials: created.credentials },
-          smsUrl: `${fleet.baseUrl}/sms`,
+          persona: {
+            ...rawPersona,
+            credentials: {
+              ...rawCreds,
+              email: personaEmail,
+              password: asString(rawCreds.portalPassword) || asString(rawCreds.password),
+              mailboxPassword: asString(rawMailbox.password),
+            },
+            ...(asString(rawGoogle.issuer) ? { googleCredentials: rawGoogle } : {}),
+          },
+          smsUrl: asString(rawPhone.url) || `${fleet.baseUrl}/sms`,
         };
         const secrets = collectSecrets(agentInputs);
+        const nonSecretParts = [
+          asString(rawPersona.name) ? `Account holder name: ${asString(rawPersona.name)}` : "",
+          personaEmail ? `Account email (non-secret identifier): ${personaEmail}` : "",
+        ].filter(Boolean);
         const walk = await runConfiguredWalkthrough({
           opts: args,
           url: startUrl,
@@ -745,10 +811,13 @@ async function runFleetTasks(args: RunSuiteOptions): Promise<TaskReport[]> {
           trajectoryPath,
           videoBasename: `fleet-${item.billerId}`,
           secretValues: secrets,
+          ...(nonSecretParts.length > 0 ? { nonSecretContext: nonSecretParts.join("; ") } : {}),
+          ...(googleOrigin ? { allowExtraOrigins: [googleOrigin] } : {}),
           humanHandoff: createPersonHandoff(agentInputs, sampleDoc),
         });
-        const gradeObj = await adminPost(`/episodes/${episodeId}/evaluate`, {
-          outcome: extractAnswerFields(walk.answer, walk.evidence, walk.extractedFacts),
+        const gradeObj = await adminPost("/finish", {
+          episodeId,
+          answer: walk.answer || walk.evidence,
         });
         const { passed, checks } = evaluateGradeObject(gradeObj, walk);
         reports.push(buildTaskReport({
@@ -937,7 +1006,7 @@ function buildGalleryFromReports(args: {
       goalSummary: r.goalSummary,
       provider: args.llm.provider,
       model: args.llm.model,
-      gradeStatus: r.passed ? "pass" : "fail",
+      gradeStatus: r.handoffKind === "NeedsCaptcha" ? "captcha_halt" : r.passed ? "pass" : "fail",
       walkthroughStatus: r.walkthroughStatus,
       passed: r.passed,
       checks: r.checks,
@@ -1039,7 +1108,7 @@ export const benchmarkCommand = defineCommand({
     if (!limitParsed.ok) return limitParsed;
     const pauseParsed = parseBoundedInt(flags["action-pause-ms"], { flag: "--action-pause-ms", min: 0, max: 5000 });
     if (!pauseParsed.ok) return pauseParsed;
-    const perturbParsed = parseBoundedInt(flags["perturb-seed"], { flag: "--perturb-seed", min: 0, max: 2_147_483_647 });
+    const perturbParsed = parseBoundedInt(flags["perturb-seed"], { flag: "--perturb-seed", min: 1, max: 2_147_483_647 });
     if (!perturbParsed.ok) return perturbParsed;
     const maxSteps = maxStepsParsed.value ?? 24;
     const limit = limitParsed.value;

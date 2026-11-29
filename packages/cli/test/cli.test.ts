@@ -300,6 +300,10 @@ describe("project CLI", () => {
     expect(await runCli({ argv: ["benchmark", "--suite", "showcase", "--perturb-seed", "abc", "--json"], commands, rootDir: templateRoot, cwd: templateRoot, io: badPerturb.io })).toBe(1);
     expect(parseJson(badPerturb.out())).toMatchObject({ ok: false, command: "benchmark" });
 
+    const zeroPerturb = createRecorder();
+    expect(await runCli({ argv: ["benchmark", "--suite", "showcase", "--perturb-seed", "0", "--json"], commands, rootDir: templateRoot, cwd: templateRoot, io: zeroPerturb.io })).toBe(1);
+    expect(parseJson(zeroPerturb.out())).toMatchObject({ ok: false, command: "benchmark" });
+
     const qwen = resolveLlmConfig({ provider: "cerebras", model: "qwen-3.8-27b" });
     expect(qwen).toMatchObject({ provider: "cerebras", model: "qwen-3.8-27b", maxTokens: 2048, disableReasoning: true });
     const gptOss = resolveLlmConfig({ provider: "cerebras", model: "gpt-oss-120b" });
@@ -314,14 +318,18 @@ describe("project CLI", () => {
     expect(sameSiteOrigin("https://payments.chase.com/pay", "https://secure.chase.com")).toBe(true);
     expect(sameSiteOrigin("https://evil-chase.com/pay", "https://secure.chase.com")).toBe(false);
     expect(sameSiteOrigin("https://evil.workers.dev/x", "https://app.workers.dev")).toBe(false);
+    expect(sameSiteOrigin("https://evil.amazonaws.com/x", "https://app.amazonaws.com")).toBe(false);
     expect(containsSecretLeak("value secret-pass-99 here", ["secret-pass-99"])).toBe(true);
+    expect(redactPii("Enter the verification code sent via SMS")).toBe("Enter the verification code sent via SMS");
+    expect(redactPii("Sign in with your password and pay the bill")).toBe("Sign in with your password and pay the bill");
+    expect(redactPii("password: superSecret99")).toBe("password: [REDACTED-SECRET]");
     expect(
       redactPii(
         'SSN 123-45-6789 MBI 1EG4-TE5-MK72 card 4111-1111-1111-1111 OTP 482910 password "Billworld-2026!" conf CHS-20261003-831633 pass secret-pass-99',
         ["secret-pass-99"],
       ),
     ).toBe(
-      "SSN [REDACTED-SSN] MBI [REDACTED-GOV-ID] card [REDACTED-CARD] [REDACTED-SECRET] [REDACTED-SECRET] conf CHS-20261003-831633 pass [REDACTED]",
+      "SSN [REDACTED-SSN] MBI [REDACTED-GOV-ID] card [REDACTED-CARD] OTP [REDACTED-SECRET] password [REDACTED-SECRET] conf CHS-20261003-831633 pass [REDACTED]",
     );
   });
 
@@ -355,6 +363,21 @@ describe("project CLI", () => {
       expect(await client.resolveAccountId()).toBe("0123456789abcdef0123456789abcdef");
       await client.runModel("@cf/cloudflare/clef", { state: "ok" });
       expect(client.getUsage()).toEqual({ calls: 1, neurons: 12.5 });
+
+      let badRequestCalls = 0;
+      const errClient = createCloudflareClient({
+        accountId: "0123456789abcdef0123456789abcdef",
+        apiToken: "tok_env_only",
+        maxRetries: 2,
+        fetchImpl: () => {
+          badRequestCalls += 1;
+          return Promise.resolve(new Response("<html>400 Bad Request</html>", { status: 400 }));
+        },
+      });
+      await expect(errClient.runModel("@cf/cloudflare/clef", {})).rejects.toThrow(/HTTP 400/u);
+      expect(badRequestCalls).toBe(1);
+      const raw400 = await errClient.fetchOpenAiChat("https://example.invalid/chat", { method: "POST", body: "{}" });
+      expect(raw400.status).toBe(400);
 
       const stats = { calls: 0, inputTokens: 0, outputTokens: 0, latencyMs: 0 };
       const extractor = createClairicCompletionExtractor({
