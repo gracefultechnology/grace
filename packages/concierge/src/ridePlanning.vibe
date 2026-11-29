@@ -74,6 +74,8 @@ export type DispatchedRideResult = {
 
 export type RidePlanningError = RidePlanningRejected | RidePhiBlocked | ProviderBoundaryError | ZoneTwoRejected
 
+const DEFAULT_APPOINTMENT_DURATION_MIN = 30
+
 function activeProviderOf(provider: RideProvider): ActiveRideProvider | undefined {
   return match (provider) {
     when "NoProvider": undefined;
@@ -155,28 +157,34 @@ export const ridePlanningFromMachine = Layer.effect(
               try scrubber.stageZoneOnePhi(req.medicalNote, "ConciergeBroker")
             }
             if (chosen === "ZoneTwoStandard") {
-              const scrubbed = try scrubber.scrubAndDispatch({
-                vendor: "UberGuestVendor",
-                fieldKind: "CurbsideMobilityNoteField",
-                publicValue: driverNote,
-                by: "ConciergeBroker",
-              })
-              if (scrubbed.state.lastDecision !== "DispatchedClean") {
-                throw new RidePhiBlocked({
-                  decision: scrubbed.state.lastDecision,
-                  detail: "Non-medical Zone-2 ride note blocked by PHI scrubber",
+              if (req.householdId !== undefined || req.deliveryAddress !== undefined) {
+                const { step: scrubbed, projected } = try scrubber.scrubAndProject({
+                  vendor: "UberGuestVendor",
+                  fieldKind: "CurbsideMobilityNoteField",
+                  rawPayload: {
+                    householdId: req.householdId,
+                    deliveryAddress: req.deliveryAddress,
+                    curbsideMobilityNote: driverNote,
+                  },
+                  by: "ConciergeBroker",
                 })
-              }
-              if (req.householdId !== undefined && req.deliveryAddress !== undefined) {
-                const projected = try scrubber.projectPayload("UberGuestVendor", {
-                  householdId: req.householdId,
-                  deliveryAddress: req.deliveryAddress,
-                  curbsideMobilityNote: driverNote,
-                })
-                if (!projected.ok) {
+                if (!projected.ok || scrubbed.state.lastDecision !== "DispatchedClean") {
                   throw new RidePhiBlocked({
-                    decision: projected.decision,
-                    detail: projected.detail,
+                    decision: projected.ok ? scrubbed.state.lastDecision : projected.decision,
+                    detail: projected.ok ? "Non-medical Zone-2 ride note blocked by PHI scrubber" : projected.detail,
+                  })
+                }
+              } else {
+                const scrubbed = try scrubber.scrubAndDispatch({
+                  vendor: "UberGuestVendor",
+                  fieldKind: "CurbsideMobilityNoteField",
+                  publicValue: driverNote,
+                  by: "ConciergeBroker",
+                })
+                if (scrubbed.state.lastDecision !== "DispatchedClean") {
+                  throw new RidePhiBlocked({
+                    decision: scrubbed.state.lastDecision,
+                    detail: "Non-medical Zone-2 ride note blocked by PHI scrubber",
                   })
                 }
               }
@@ -288,7 +296,8 @@ export const ridePlanningFromMachine = Layer.effect(
                 reason: "Cannot dispatch return leg without an active ride provider",
               })
             }
-            const returnPickupMin = current.appointmentTimeMin + current.appointmentRunningLateMin + 30
+            const returnPickupMin =
+              current.appointmentTimeMin + current.appointmentRunningLateMin + DEFAULT_APPOINTMENT_DURATION_MIN
             const receipt = try dispatchProvider.dispatchTrip({
               provider,
               pickupTimeMin: returnPickupMin,

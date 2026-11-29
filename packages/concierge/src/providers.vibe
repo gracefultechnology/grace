@@ -3,6 +3,24 @@ import { detectPhiLeak } from "@repo/platform"
 import type { CheckDeliveryMode } from "../gen/concierge__billPayGuardrails.effect.vibe"
 import type { GroceryChannel, SubstitutionPolicy } from "../gen/concierge__groceryAndErrands.effect.vibe"
 import type { MobilityClass, RideProvider } from "../gen/concierge__ridePlanning.effect.vibe"
+import {
+  DEFAULT_GOOGLE_PLACES_BASE_URL,
+  type HttpEndpointConfig,
+  RXCUI_VALIDATION_ERROR,
+  type RxNormOpenFdaOptions,
+  fetchPlaidRollingAverage,
+  fetchRxNormOpenFdaLabel,
+  isValidRxCui,
+  parseHttpTimeoutMs,
+  postBearerJson,
+  postBillPayment,
+  postGooglePlacesTextSearch,
+  postGroceryOrder,
+  postRideTrip,
+  postTelnyxDial,
+} from "./providerHttp.ts"
+
+export { RXCUI_VALIDATION_ERROR, isValidRxCui, type RxNormOpenFdaOptions }
 
 export error ProviderBoundaryError {
   provider: string
@@ -301,11 +319,11 @@ export const makeDrugLookupProviderMock = (options?: ConciergeProvidersMockOptio
         effect lookupByRxcui(rxcui: string) {
           try ensureMockAllowed(options?.failOperation, "DrugLookupProvider", "lookupByRxcui")
           const clean = try requireNonBlankField("DrugLookupProvider", "lookupByRxcui", "rxcui", rxcui)
-          if (!/^\d{1,12}$/.test(clean)) {
+          if (!isValidRxCui(clean)) {
             throw new ProviderBoundaryError({
               provider: "DrugLookupProvider",
               operation: "lookupByRxcui",
-              reason: "rxcui must contain digits only with zero patient identifiers",
+              reason: RXCUI_VALIDATION_ERROR,
             })
           }
           if (overrides !== undefined && Object.hasOwn(overrides, clean)) {
@@ -480,3 +498,392 @@ export const makeConciergeProvidersMockLayer = (options?: ConciergeProvidersMock
   )
 
 export const conciergeProvidersMockLayer = makeConciergeProvidersMockLayer()
+
+export type ConciergeProvidersHttpEnv = {
+  readonly TELNYX_BAA_EXECUTED?: string
+  readonly TELNYX_BAA_API_URL?: string
+  readonly TELNYX_BAA_API_KEY?: string
+  readonly TELNYX_CONNECTION_ID?: string
+  readonly LIVEKIT_BAA_URL?: string
+  readonly RXNAV_BASE_URL?: string
+  readonly OPENFDA_BASE_URL?: string
+  readonly OPENFDA_API_KEY?: string
+  readonly UBER_HEALTH_API_URL?: string
+  readonly UBER_HEALTH_API_KEY?: string
+  readonly LYFT_HEALTHCARE_API_URL?: string
+  readonly LYFT_HEALTHCARE_API_KEY?: string
+  readonly GROCERY_API_URL?: string
+  readonly GROCERY_API_KEY?: string
+  readonly CHECKBOOK_API_URL?: string
+  readonly CHECKBOOK_API_KEY?: string
+  readonly PLAID_API_URL?: string
+  readonly PLAID_API_KEY?: string
+  readonly GOOGLE_PLACES_API_URL?: string
+  readonly GOOGLE_PLACES_API_KEY?: string
+  readonly CONCIERGE_HTTP_TIMEOUT_MS?: string
+}
+
+effect function runProviderHttp<A>(
+  provider: string,
+  operation: string,
+  task: () => Promise<A>,
+) {
+  return try tryPromise({
+    try: task,
+    catch: (cause) =>
+      new ProviderBoundaryError({
+        provider,
+        operation,
+        reason: cause instanceof Error ? cause.message : String(cause),
+      }),
+  })
+}
+
+effect function requireHttpsEndpointConfig(
+  provider: string,
+  operation: string,
+  apiUrl: string | undefined,
+  apiKey: string | undefined,
+  missingReason: string,
+): HttpEndpointConfig!ProviderBoundaryError {
+  const cleanUrl = apiUrl?.trim() ?? ""
+  const cleanKey = apiKey?.trim() ?? ""
+  if (!cleanUrl.startsWith("https://") || cleanKey === "") {
+    throw new ProviderBoundaryError({ provider, operation, reason: missingReason })
+  }
+  return { apiUrl: cleanUrl, apiKey: cleanKey }
+}
+
+effect function requirePositiveInt(
+  provider: string,
+  operation: string,
+  field: string,
+  value: number,
+) {
+  if (!Number.isInteger(value) || value <= 0) {
+    throw new ProviderBoundaryError({ provider, operation, reason: `${field} must be a positive integer` })
+  }
+}
+
+export const makeRxNormOpenFdaDrugLookupProvider = (options?: RxNormOpenFdaOptions) =>
+  Layer.succeed(DrugLookupProvider, {
+    effect lookupByRxcui(rxcui: string) {
+      const clean = try requireNonBlankField("RxNormOpenFdaDrugLookupProvider", "lookupByRxcui", "rxcui", rxcui)
+      if (!isValidRxCui(clean)) {
+        throw new ProviderBoundaryError({
+          provider: "RxNormOpenFdaDrugLookupProvider",
+          operation: "lookupByRxcui",
+          reason: RXCUI_VALIDATION_ERROR,
+        })
+      }
+      return try runProviderHttp("RxNormOpenFdaDrugLookupProvider", "lookupByRxcui", () =>
+        fetchRxNormOpenFdaLabel(clean, options),
+      )
+    },
+  })
+
+function makeOutboundVoiceProviderHttp(env: ConciergeProvidersHttpEnv, timeoutMs: number, fetchImpl?: typeof fetch) {
+  effect function requireTelnyxBaa(operation: string) {
+    if (env.TELNYX_BAA_EXECUTED !== "true") {
+      throw new ProviderBoundaryError({
+        provider: "TelnyxBaaVoiceProvider",
+        operation,
+        reason: "Executed Telnyx BAA flag TELNYX_BAA_EXECUTED=true is required",
+      })
+    }
+    const config = try requireHttpsEndpointConfig(
+      "TelnyxBaaVoiceProvider",
+      operation,
+      env.TELNYX_BAA_API_URL,
+      env.TELNYX_BAA_API_KEY,
+      "Telnyx BAA HTTPS API URL and API key are required",
+    )
+    const connectionId = env.TELNYX_CONNECTION_ID?.trim() ?? ""
+    if (connectionId === "") {
+      throw new ProviderBoundaryError({
+        provider: "TelnyxBaaVoiceProvider",
+        operation,
+        reason: "TELNYX_CONNECTION_ID is required for Call Control v2",
+      })
+    }
+    return { config, connectionId }
+  }
+
+  return Layer.succeed(OutboundVoiceProvider, {
+    effect dialFromSharedPool(req: SharedPoolDialRequest) {
+      const poolDid = try requireNonBlankField("TelnyxBaaVoiceProvider", "dialFromSharedPool", "poolDid", req.poolDid)
+      const destinationRef = try requireNonBlankField("TelnyxBaaVoiceProvider", "dialFromSharedPool", "destinationRef", req.destinationRef)
+      const brandedReason = try requireZeroPhiField("TelnyxBaaVoiceProvider", "dialFromSharedPool", "brandedReason", req.brandedReason)
+      const { config, connectionId } = try requireTelnyxBaa("dialFromSharedPool")
+      const callRef = try runProviderHttp("TelnyxBaaVoiceProvider", "dialFromSharedPool", () =>
+        postTelnyxDial(
+          config,
+          { connection_id: connectionId, from: poolDid, to: destinationRef, record: "none" },
+          timeoutMs,
+          fetchImpl,
+        ),
+      )
+      return { callRef, poolDid, attestation: req.attestation, brandedReason }
+    },
+    effect playDisclosure(callRef: string, disclosureText: string) {
+      const ref = try requireNonBlankField("TelnyxBaaVoiceProvider", "playDisclosure", "callRef", callRef)
+      const text = try requireNonBlankField("TelnyxBaaVoiceProvider", "playDisclosure", "disclosureText", disclosureText)
+      const { config } = try requireTelnyxBaa("playDisclosure")
+      try runProviderHttp("TelnyxBaaVoiceProvider", "playDisclosure", () =>
+        postBearerJson(
+          config,
+          `/v2/calls/${encodeURIComponent(ref)}/actions/speak`,
+          { payload: text, voice: "female", language: "en-US" },
+          timeoutMs,
+          fetchImpl,
+        ),
+      )
+      return { callRef: ref, disclosed: true as const, disclosureText: text }
+    },
+    effect setHoldMonitor(callRef: string, active: boolean) {
+      const ref = try requireNonBlankField("TelnyxBaaVoiceProvider", "setHoldMonitor", "callRef", callRef)
+      const { config } = try requireTelnyxBaa("setHoldMonitor")
+      try runProviderHttp("TelnyxBaaVoiceProvider", "setHoldMonitor", () =>
+        postBearerJson(
+          config,
+          `/v2/calls/${encodeURIComponent(ref)}/actions/${active ? "transcription_stop" : "transcription_start"}`,
+          {},
+          timeoutMs,
+          fetchImpl,
+        ),
+      )
+      return { callRef: ref, holdMonitorActive: active }
+    },
+    effect bridgeConference(callRef: string, participantRef: string) {
+      const ref = try requireNonBlankField("TelnyxBaaVoiceProvider", "bridgeConference", "callRef", callRef)
+      const participant = try requireNonBlankField("TelnyxBaaVoiceProvider", "bridgeConference", "participantRef", participantRef)
+      const livekitUrl = env.LIVEKIT_BAA_URL?.trim() ?? ""
+      if (!livekitUrl.startsWith("https://")) {
+        throw new ProviderBoundaryError({
+          provider: "LiveKitBaaSfu",
+          operation: "bridgeConference",
+          reason: "Executed-BAA LiveKit HTTPS SFU URL LIVEKIT_BAA_URL is required",
+        })
+      }
+      const { config } = try requireTelnyxBaa("bridgeConference")
+      try runProviderHttp("TelnyxBaaVoiceProvider", "bridgeConference", () =>
+        postBearerJson(
+          config,
+          `/v2/calls/${encodeURIComponent(ref)}/actions/bridge`,
+          { call_control_id: participant, sfu_url: livekitUrl },
+          timeoutMs,
+          fetchImpl,
+        ),
+      )
+      return { callRef: ref, participantRef: participant, bridged: true as const }
+    },
+    effect leaveVoicemail(callRef: string, zeroPhiMessage: string) {
+      const ref = try requireNonBlankField("TelnyxBaaVoiceProvider", "leaveVoicemail", "callRef", callRef)
+      const message = try requireZeroPhiField("TelnyxBaaVoiceProvider", "leaveVoicemail", "zeroPhiMessage", zeroPhiMessage)
+      const { config } = try requireTelnyxBaa("leaveVoicemail")
+      try runProviderHttp("TelnyxBaaVoiceProvider", "leaveVoicemail", () =>
+        postBearerJson(
+          config,
+          `/v2/calls/${encodeURIComponent(ref)}/actions/speak`,
+          { payload: message, voice: "female", language: "en-US" },
+          timeoutMs,
+          fetchImpl,
+        ),
+      )
+      return { callRef: ref, message }
+    },
+    effect hangup(callRef: string) {
+      const ref = try requireNonBlankField("TelnyxBaaVoiceProvider", "hangup", "callRef", callRef)
+      const { config } = try requireTelnyxBaa("hangup")
+      try runProviderHttp("TelnyxBaaVoiceProvider", "hangup", () =>
+        postBearerJson(config, `/v2/calls/${encodeURIComponent(ref)}/actions/hangup`, {}, timeoutMs, fetchImpl),
+      )
+      return { callRef: ref, ended: true as const }
+    },
+  })
+}
+
+function makeRideDispatchProviderHttp(env: ConciergeProvidersHttpEnv, timeoutMs: number, fetchImpl?: typeof fetch) {
+  effect function configForRide(provider: ActiveRideProvider, operation: string) {
+    if (provider === "LyftHealthcare") {
+      return try requireHttpsEndpointConfig(
+        "RideDispatchProvider",
+        operation,
+        env.LYFT_HEALTHCARE_API_URL,
+        env.LYFT_HEALTHCARE_API_KEY,
+        "Lyft Healthcare HTTPS API URL and API key are required",
+      )
+    }
+    if (provider === "HumanWav") {
+      throw new ProviderBoundaryError({
+        provider: "RideDispatchProvider",
+        operation,
+        reason: "HumanWav failover requires live human concierge desk dispatch",
+      })
+    }
+    return try requireHttpsEndpointConfig(
+      "RideDispatchProvider",
+      operation,
+      env.UBER_HEALTH_API_URL,
+      env.UBER_HEALTH_API_KEY,
+      "Uber Health HTTPS API URL and API key are required",
+    )
+  }
+
+  return Layer.succeed(RideDispatchProvider, {
+    effect dispatchTrip(req: RideDispatchRequest) {
+      try requirePositiveInt("RideDispatchProvider", "dispatchTrip", "pickupTimeMin", req.pickupTimeMin)
+      const driverNote = try requireZeroPhiField("RideDispatchProvider", "dispatchTrip", "driverNote", req.driverNote)
+      const config = try configForRide(req.provider, "dispatchTrip")
+      const tripRef = try runProviderHttp("RideDispatchProvider", "dispatchTrip", () =>
+        postRideTrip(
+          config,
+          { provider: req.provider, pickupTimeMin: req.pickupTimeMin, mobilityClass: req.mobilityClass, driverNote },
+          timeoutMs,
+          fetchImpl,
+        ),
+      )
+      return { tripRef, provider: req.provider, pickupTimeMin: req.pickupTimeMin, mobilityClass: req.mobilityClass }
+    },
+    effect cancelTrip(tripRef: string) {
+      const ref = try requireNonBlankField("RideDispatchProvider", "cancelTrip", "tripRef", tripRef)
+      const config = try requireHttpsEndpointConfig(
+        "RideDispatchProvider",
+        "cancelTrip",
+        env.UBER_HEALTH_API_URL ?? env.LYFT_HEALTHCARE_API_URL,
+        env.UBER_HEALTH_API_KEY ?? env.LYFT_HEALTHCARE_API_KEY,
+        "Ride provider HTTPS API URL and API key are required to cancel trips",
+      )
+      try runProviderHttp("RideDispatchProvider", "cancelTrip", () =>
+        postBearerJson(config, `/v1/trips/${encodeURIComponent(ref)}/cancel`, {}, timeoutMs, fetchImpl),
+      )
+      return { tripRef: ref, cancelled: true as const }
+    },
+  })
+}
+
+function makeGroceryMerchantProviderHttp(env: ConciergeProvidersHttpEnv, timeoutMs: number, fetchImpl?: typeof fetch) {
+  return Layer.succeed(GroceryMerchantProvider, {
+    effect submitCart(req: GroceryCartSubmitRequest) {
+      try requirePositiveInt("GroceryMerchantProvider", "submitCart", "totalCents", req.totalCents)
+      const deliveryNote = try requireZeroPhiField("GroceryMerchantProvider", "submitCart", "deliveryNote", req.deliveryNote)
+      const config = try requireHttpsEndpointConfig(
+        "GroceryMerchantProvider",
+        "submitCart",
+        env.GROCERY_API_URL,
+        env.GROCERY_API_KEY,
+        "Grocery merchant HTTPS API URL and API key are required",
+      )
+      const orderRef = try runProviderHttp("GroceryMerchantProvider", "submitCart", () =>
+        postGroceryOrder(
+          config,
+          { channel: req.channel, totalCents: req.totalCents, deliveryNote, substitution: req.substitution },
+          timeoutMs,
+          fetchImpl,
+        ),
+      )
+      return { orderRef, channel: req.channel, totalCents: req.totalCents }
+    },
+  })
+}
+
+function makeBillPayProviderHttp(env: ConciergeProvidersHttpEnv, timeoutMs: number, fetchImpl?: typeof fetch) {
+  return Layer.succeed(BillPayProvider, {
+    effect dispatchPortalPayment(req: PortalPaymentRequest) {
+      const payeeRef = try requireNonBlankField("BillPayProvider", "dispatchPortalPayment", "payeeRef", req.payeeRef)
+      const fundingTokenRef = try requireNonBlankField("BillPayProvider", "dispatchPortalPayment", "fundingTokenRef", req.fundingTokenRef)
+      try requirePositiveInt("BillPayProvider", "dispatchPortalPayment", "amountCents", req.amountCents)
+      const config = try requireHttpsEndpointConfig(
+        "BillPayProvider",
+        "dispatchPortalPayment",
+        env.CHECKBOOK_API_URL,
+        env.CHECKBOOK_API_KEY,
+        "Bill-pay HTTPS API URL and API key are required",
+      )
+      const paymentRef = try runProviderHttp("BillPayProvider", "dispatchPortalPayment", () =>
+        postBillPayment(
+          config,
+          "/v3/payment/portal",
+          { payeeRef, amountCents: req.amountCents, fundingTokenRef },
+          timeoutMs,
+          fetchImpl,
+        ),
+      )
+      return { paymentRef, payeeRef, amountCents: req.amountCents, rail: "OnlinePortal" as const }
+    },
+    effect dispatchCheckbookCheck(req: CheckbookCheckRequest) {
+      const payeeRef = try requireNonBlankField("BillPayProvider", "dispatchCheckbookCheck", "payeeRef", req.payeeRef)
+      try requirePositiveInt("BillPayProvider", "dispatchCheckbookCheck", "amountCents", req.amountCents)
+      const config = try requireHttpsEndpointConfig(
+        "BillPayProvider",
+        "dispatchCheckbookCheck",
+        env.CHECKBOOK_API_URL,
+        env.CHECKBOOK_API_KEY,
+        "Checkbook.io HTTPS API URL and API key are required",
+      )
+      const paymentRef = try runProviderHttp("BillPayProvider", "dispatchCheckbookCheck", () =>
+        postBillPayment(
+          config,
+          req.checkMode === "PhysicalMailedCheck" ? "/v3/check/physical" : "/v3/check/digital",
+          { recipient: payeeRef, amountCents: req.amountCents, deliveryMode: req.checkMode },
+          timeoutMs,
+          fetchImpl,
+        ),
+      )
+      return { paymentRef, payeeRef, amountCents: req.amountCents, rail: req.checkMode }
+    },
+    effect fetchRollingAverageCents(householdOpaqueId: string) {
+      const hh = try requireZeroPhiField("BillPayProvider", "fetchRollingAverageCents", "householdOpaqueId", householdOpaqueId)
+      const config = try requireHttpsEndpointConfig(
+        "BillPayProvider",
+        "fetchRollingAverageCents",
+        env.PLAID_API_URL,
+        env.PLAID_API_KEY,
+        "Plaid HTTPS API URL and API key are required",
+      )
+      return try runProviderHttp("BillPayProvider", "fetchRollingAverageCents", () =>
+        fetchPlaidRollingAverage(config, hh, timeoutMs, fetchImpl),
+      )
+    },
+  })
+}
+
+function makePlaceSearchProviderHttp(env: ConciergeProvidersHttpEnv, timeoutMs: number, fetchImpl?: typeof fetch) {
+  return Layer.succeed(PlaceSearchProvider, {
+    effect searchCategory(query: string) {
+      const clean = try requireZeroPhiField("PlaceSearchProvider", "searchCategory", "query", query)
+      const config = try requireHttpsEndpointConfig(
+        "PlaceSearchProvider",
+        "searchCategory",
+        env.GOOGLE_PLACES_API_URL ?? DEFAULT_GOOGLE_PLACES_BASE_URL,
+        env.GOOGLE_PLACES_API_KEY,
+        "Google Places New HTTPS API URL and GOOGLE_PLACES_API_KEY are required",
+      )
+      return try runProviderHttp("PlaceSearchProvider", "searchCategory", () =>
+        postGooglePlacesTextSearch(config, clean, timeoutMs, fetchImpl),
+      )
+    },
+  })
+}
+
+export const makeConciergeProvidersHttpLayer = (
+  env: ConciergeProvidersHttpEnv = {},
+  fetchImpl?: typeof fetch,
+) => {
+  const timeoutMs = parseHttpTimeoutMs(env.CONCIERGE_HTTP_TIMEOUT_MS)
+  const drugOptions: RxNormOpenFdaOptions = {
+    ...(env.RXNAV_BASE_URL === undefined ? {} : { rxNavBaseUrl: env.RXNAV_BASE_URL }),
+    ...(env.OPENFDA_BASE_URL === undefined ? {} : { openFdaBaseUrl: env.OPENFDA_BASE_URL }),
+    ...(env.OPENFDA_API_KEY === undefined ? {} : { openFdaApiKey: env.OPENFDA_API_KEY }),
+    timeoutMs,
+    ...(fetchImpl === undefined ? {} : { fetchImpl }),
+  }
+  return Layer.mergeAll(
+    makeOutboundVoiceProviderHttp(env, timeoutMs, fetchImpl),
+    makeRxNormOpenFdaDrugLookupProvider(drugOptions),
+    makeRideDispatchProviderHttp(env, timeoutMs, fetchImpl),
+    makeGroceryMerchantProviderHttp(env, timeoutMs, fetchImpl),
+    makeBillPayProviderHttp(env, timeoutMs, fetchImpl),
+    makePlaceSearchProviderHttp(env, timeoutMs, fetchImpl),
+  )
+}

@@ -9,7 +9,10 @@ import {
 import { AuditLogService, EmergencyService, auditLogLive, emergencyLive } from "@repo/shared"
 import {
   BillPayGuardrailService,
+  BillPayProvider,
   ConciergeOrchestrator,
+  DrugLookupProvider,
+  GroceryMerchantProvider,
   GroceryService,
   HomeServicesService,
   HumanDeskService,
@@ -17,9 +20,12 @@ import {
   MedicationsService,
   OPENING_DISCLOSURE_MAX_SECONDS,
   OutboundVoicePoolService,
+  OutboundVoiceProvider,
   POOL_REDIAL_WINDOW_HOURS,
+  PlaceSearchProvider,
   type PlaceOutboundCallRequest,
   type PlanRideRequest,
+  RideDispatchProvider,
   RidePlanningService,
   allowedNonSamdAction,
   billPayGuardrailLive,
@@ -31,12 +37,39 @@ import {
   homeServicesLive,
   humanDeskLive,
   isSpikeOver25Percent,
+  isValidRxCui,
+  makeConciergeProvidersHttpLayer,
   makeConciergeProvidersMockLayer,
+  makeRxNormOpenFdaDrugLookupProvider,
   medicationsLive,
   needsCaregiverApproval,
   outboundVoicePoolLive,
   ridePlanningLive,
 } from "../src/index.vibe"
+
+module node {
+  /** @throws {never} */
+  export function makeJsonResponse(body: unknown, status = 200): Response {
+    return new Response(JSON.stringify(body), {
+      status,
+      headers: { "content-type": "application/json" },
+    })
+  }
+
+  /** @throws {never} */
+  export function requestUrlOf(input: RequestInfo | URL): string {
+    if (typeof input === "string") return input
+    if (input instanceof URL) return input.toString()
+    return input.url
+  }
+
+  /** @throws {never} */
+  export function requestHeaderOf(init: RequestInit | undefined, name: string): string | null {
+    return new Headers(init?.headers).get(name)
+  }
+}
+
+import { makeJsonResponse, requestHeaderOf, requestUrlOf } from node
 
 effect function assertDeep(got: unknown, want: unknown) {
   try Effect.try(() => assert.deepStrictEqual(got, want))
@@ -69,6 +102,9 @@ effect function assertDisclosureBlocked(voice: OutboundVoicePoolService.Shape, d
 function voiceCallInput(overrides: Partial<PlaceOutboundCallRequest>): PlaceOutboundCallRequest {
   return {
     householdId: HOUSEHOLD,
+    enclaveHouseholdId: 1,
+    kmsHouseholdId: 1,
+    baaExecuted: true,
     poolDid: "+18005550199",
     destinationRef: "clinic-front-desk",
     brandedReason: "Appointment Scheduling",
@@ -225,6 +261,45 @@ it.effect(
           try captureErrorTag(voice.placeOutboundCall(voiceCallInput({ voiceEndpoint: "NonBaaCartesia", baaExecuted: false }))),
           "PhiRouteDenied",
         )
+        const missingBaaReq: PlaceOutboundCallRequest = {
+          householdId: HOUSEHOLD,
+          enclaveHouseholdId: 1,
+          kmsHouseholdId: 1,
+          poolDid: "+18005550199",
+          destinationRef: "clinic-front-desk",
+          brandedReason: "Appointment Scheduling",
+          phiDetail: "",
+          by: "ConciergeAi",
+        }
+        const missingEnclaveReq: PlaceOutboundCallRequest = {
+          householdId: HOUSEHOLD,
+          kmsHouseholdId: 1,
+          baaExecuted: true,
+          poolDid: "+18005550199",
+          destinationRef: "clinic-front-desk",
+          brandedReason: "Appointment Scheduling",
+          phiDetail: "",
+          by: "ConciergeAi",
+        }
+        const missingKmsReq: PlaceOutboundCallRequest = {
+          householdId: HOUSEHOLD,
+          enclaveHouseholdId: 1,
+          baaExecuted: true,
+          poolDid: "+18005550199",
+          destinationRef: "clinic-front-desk",
+          brandedReason: "Appointment Scheduling",
+          phiDetail: "",
+          by: "ConciergeAi",
+        }
+        try assertDeep(
+          [
+            try captureErrorTag(voice.placeOutboundCall(missingBaaReq)),
+            try captureErrorTag(voice.placeOutboundCall(missingEnclaveReq)),
+            try captureErrorTag(voice.placeOutboundCall(missingKmsReq)),
+            try captureErrorTag(voice.placeOutboundCall(voiceCallInput({ enclaveHouseholdId: 1, kmsHouseholdId: 2 }))),
+          ],
+          ["PhiRouteDenied", "PhiRouteDenied", "PhiRouteDenied", "PhiRouteDenied"],
+        )
         const spoofRejectExit = try exit(
           voice.placeOutboundCall(voiceCallInput({ source: "SeniorPersonalNumber", phiDetail: "secret-voice-phi-441" })),
         )
@@ -307,8 +382,21 @@ it.effect(
           "PhiRouteDenied",
         )
 
+        try assertDeep(
+          try captureErrorTag(
+            voice.bridgeWarmConference({
+              householdId: HOUSEHOLD,
+              baaExecuted: true,
+              participantRef: "senior-webrtc-peer-1",
+              by: "SeniorOwner",
+            }),
+          ),
+          "PhiRouteDenied",
+        )
         const bridged = try voice.bridgeWarmConference({
           householdId: HOUSEHOLD,
+          enclaveHouseholdId: 1,
+          kmsHouseholdId: 1,
           baaExecuted: true,
           participantRef: "senior-webrtc-peer-1",
           by: "SeniorOwner",
@@ -365,7 +453,26 @@ it.effect(
           try captureErrorTag(voice.placeOutboundCall(voiceCallInput({ destinationRef: "clinic-down" }))),
           "ProviderBoundaryError",
         )
-        try assertDeep((try voice.state()).phase, "CallEnded")
+        try assertDeep([(try voice.state()).phase, try voice.activeCallRef()], ["CallIdle", undefined])
+      }
+
+      provide Layer.provideMerge(
+        outboundVoicePoolLive(),
+        baseConciergeDeps({ failOperation: { leaveVoicemail: "carrier voicemail 503" } }),
+      ) {
+        const voice = try OutboundVoicePoolService
+        try voice.placeOutboundCall(voiceCallInput({ destinationRef: "clinic-vm-503" }))
+        try assertDeep(
+          try captureErrorTag(
+            voice.leaveZeroPhiVoicemail({
+              householdId: HOUSEHOLD,
+              callbackDisplay: "Please call Eleanor at 555-0142 regarding an appointment",
+              by: "ConciergeAi",
+            }),
+          ),
+          "ProviderBoundaryError",
+        )
+        try assertDeep((try voice.state()).phase, "Dialing")
       }
 
       provide Layer.provideMerge(
@@ -382,9 +489,9 @@ it.effect(
         baseConciergeDeps({ failOperation: { hangup: "carrier hangup 503" } }),
       ) {
         const voice = try OutboundVoicePoolService
-        try voice.placeOutboundCall(voiceCallInput({ destinationRef: "clinic-hangup-503" }))
+        const dialed = try voice.placeOutboundCall(voiceCallInput({ destinationRef: "clinic-hangup-503" }))
         try assertDeep(try captureErrorTag(voice.endCall(HOUSEHOLD, "ConciergeAi")), "ProviderBoundaryError")
-        try assertDeep([(try voice.state()).phase, try voice.activeCallRef()], ["CallEnded", undefined])
+        try assertDeep([(try voice.state()).phase, try voice.activeCallRef()], ["Dialing", dialed.receipt.callRef])
       }
     },
 )
@@ -605,6 +712,71 @@ it.effect(
         const zeroLeft = try meds.requestPharmacyRefill(HOUSEHOLD, "MedAssistant")
         try assertDeep([zeroLeft.state.refillStatus, zeroLeft.state.escalationReason], ["RefillHumanEscalated", "ZeroRefillsLeft"])
       }
+
+      provide Layer.provideMerge(medicationsLive(), baseConciergeDeps()) {
+        const meds = try MedicationsService
+        try assertDeep([isValidRxCui("314076"), isValidRxCui("314076-patient")], [true, false])
+        try meds.verifySchedule({
+          householdId: HOUSEHOLD,
+          rxCui: "314076",
+          daysSupply: 7,
+          refillsLeft: 2,
+          controlled: false,
+          expectedCopay: 1500,
+          patientId: "Patient No Voice Pool",
+          by: "PrimaryCaregiver",
+        })
+        try assertDeep(
+          try captureErrorTag(
+            meds.requestPharmacyRefill(HOUSEHOLD, "MedAssistant", {
+              enclaveHouseholdId: 1,
+              kmsHouseholdId: 1,
+              baaExecuted: true,
+              poolDid: "+18005550199",
+              pharmacyRef: "pharmacy-ivr-1",
+            }),
+          ),
+          "ProviderBoundaryError",
+        )
+        try assertDeep((try meds.state()).refillStatus, "RefillIdle")
+      }
+
+      provide Layer.provideMerge(conciergeLive(), baseConciergeDeps()) {
+        const meds = try MedicationsService
+        const voice = try OutboundVoicePoolService
+        const audit = try AuditLogService
+        try meds.verifySchedule({
+          householdId: HOUSEHOLD,
+          rxCui: "314076",
+          daysSupply: 7,
+          refillsLeft: 2,
+          controlled: false,
+          expectedCopay: 1500,
+          patientId: "Secret-Patient-IVR-88",
+          by: "PrimaryCaregiver",
+        })
+        try assertDeep(
+          try captureErrorTag(
+            meds.requestPharmacyRefill(HOUSEHOLD, "MedAssistant", {
+              enclaveHouseholdId: 1,
+              kmsHouseholdId: 1,
+              poolDid: "+18005550199",
+              pharmacyRef: "pharmacy-ivr-1",
+            }),
+          ),
+          "PhiRouteDenied",
+        )
+        try assertDeep([(try meds.state()).refillStatus, (try voice.state()).phase], ["RefillIdle", "CallIdle"])
+        const ivrStep = try meds.requestPharmacyRefill(HOUSEHOLD, "MedAssistant", {
+          enclaveHouseholdId: 1,
+          kmsHouseholdId: 1,
+          baaExecuted: true,
+          poolDid: "+18005550199",
+          pharmacyRef: "pharmacy-ivr-1",
+        })
+        try assertDeep([ivrStep.state.refillStatus, (try voice.state()).phase], ["RefillRequested", "Dialing"])
+        try assertDeep(JSON.stringify(try audit.chain()).includes("Secret-Patient-IVR-88"), false)
+      }
     },
 )
 
@@ -668,6 +840,25 @@ it.effect(
 
         const cleanErrand = try rides.planRide(errandRideInput("Front curb assistance with groceries"))
         try assertDeep([cleanErrand.provider, cleanErrand.zoneTwoPayload], ["ZoneTwoStandard", "Front curb assistance with groceries"])
+      }
+
+      provide Layer.provideMerge(ridePlanningLive(), baseConciergeDeps()) {
+        const rides = try RidePlanningService
+        const partialPayloadErrand: PlanRideRequest = {
+          householdId: HOUSEHOLD,
+          purpose: "NonMedicalErrand",
+          mobilityClass: "Standard",
+          apptMin: 600,
+          travelMin: 20,
+          checkInMin: 5,
+          roundTrip: false,
+          fareCapCents: 4500,
+          estFareCents: 3200,
+          driverNote: "Front curb pickup",
+          medicalNote: "",
+          by: "SeniorOwner",
+        }
+        try assertDeep(try captureErrorTag(rides.planRide(partialPayloadErrand)), "RidePhiBlocked")
       }
 
       provide Layer.provideMerge(
@@ -764,6 +955,37 @@ it.effect(
         const confirmed = try grocery.confirmGroceryOrder("instacart-ord-4421", "MerchantObserver")
         try assertDeep([confirmed.state.phase, confirmed.state.merchantReceiptRef], ["OrderConfirmed", "instacart-ord-4421"])
       }
+
+      provide Layer.provideMerge(
+        groceryLive(),
+        baseConciergeDeps({ failOperation: { submitCart: "Instacart 503 unavailable" } }),
+      ) {
+        const grocery = try GroceryService
+        try grocery.addListItems({ addedItems: 2, restricted: false, clinicalNote: "", by: "SeniorOwner" })
+        try grocery.buildReviewableCart({
+          channel: "InstacartIdp",
+          totalCents: 3200,
+          deliveryNote: "Leave bags on porch bench",
+          by: "GroceryAgent",
+        })
+        try grocery.approveGroceryCart("SeniorOwner")
+        try assertDeep(
+          try captureErrorTag(grocery.submitGroceryCart({ householdId: HOUSEHOLD, by: "GroceryAgent" })),
+          "GroceryPhiBlocked",
+        )
+        try assertDeep(
+          try captureErrorTag(
+            grocery.submitGroceryCart({
+              householdId: HOUSEHOLD,
+              deliveryAddress: "1200 Pine St",
+              itemSkus: ["sku-apples-1"],
+              by: "GroceryAgent",
+            }),
+          ),
+          "ProviderBoundaryError",
+        )
+        try assertDeep((try grocery.state()).phase, "CartBuilt")
+      }
     },
 )
 
@@ -837,22 +1059,56 @@ it.effect(
         try assertDeep(sent.receipt.rail, "PhysicalMailedCheck")
       }
 
+      const routineWaterBill = {
+        householdId: HOUSEHOLD,
+        payeeRef: "city-water",
+        amountCents: 6400,
+        rollingAvgCents: 6000,
+        payeeVerified: true,
+        portalSupported: true,
+        preferDigitalCheck: false,
+        fundingTokenRef: "tok-bank-02",
+        by: "BillSystem" as const,
+      }
+
       provide Layer.provideMerge(billPayGuardrailLive(), baseConciergeDeps()) {
         const bills = try BillPayGuardrailService
-        try bills.evaluateBill({
-          householdId: HOUSEHOLD,
-          payeeRef: "city-water",
-          amountCents: 6400,
-          rollingAvgCents: 6000,
-          payeeVerified: true,
-          portalSupported: true,
-          preferDigitalCheck: false,
-          fundingTokenRef: "tok-bank-02",
-          by: "BillSystem",
-        })
+        try bills.evaluateBill(routineWaterBill)
         try bills.stageClientCard("4242-4242-4242-4242", "SeniorOwner")
         const halted = try bills.haltBillPayment(HOUSEHOLD, "PrimaryCaregiver")
         try assertDeep([halted.state.phase, halted.state.clientCardBuffer], ["BillHalted", ""])
+      }
+
+      provide Layer.provideMerge(
+        billPayGuardrailLive(),
+        baseConciergeDeps({
+          failOperation: {
+            fetchRollingAverageCents: "Plaid should not be called on invalid evaluateBill",
+            dispatchPortalPayment: "Portal 503 unavailable",
+          },
+        }),
+      ) {
+        const bills = try BillPayGuardrailService
+        try assertDeep(
+          try captureErrorTag(
+            bills.evaluateBill({
+              householdId: HOUSEHOLD,
+              payeeRef: "city-water",
+              amountCents: 0,
+              usePlaidRollingAvg: true,
+              payeeVerified: true,
+              portalSupported: true,
+              preferDigitalCheck: false,
+              fundingTokenRef: "tok-bank-02",
+              by: "BillSystem",
+            }),
+          ),
+          "Rejected",
+        )
+        try bills.evaluateBill(routineWaterBill)
+        try bills.seniorApproveBill(HOUSEHOLD, "SeniorOwner")
+        try assertDeep(try captureErrorTag(bills.dispatchPayment(HOUSEHOLD, "BillSystem")), "ProviderBoundaryError")
+        try assertDeep((try bills.state()).phase, "BillReadyToDispatch")
       }
     },
 )
@@ -912,8 +1168,25 @@ it.effect(
           "HomeServiceBoundaryBlocked",
         )
 
+        try assertDeep(
+          try captureErrorTag(
+            home.placeVendorQuoteCall({
+              householdId: HOUSEHOLD,
+              poolDid: "+18005550199",
+              destinationRef: "gplaces-handyman-9",
+              jobSummary: "Kitchen faucet drip repair",
+              by: "ConciergeAgent",
+            }),
+          ),
+          "PhiRouteDenied",
+        )
+        try assertDeep((try home.state()).phase, "CollectingQuotes")
+
         const quotedCall = try home.placeVendorQuoteCall({
           householdId: HOUSEHOLD,
+          enclaveHouseholdId: 1,
+          kmsHouseholdId: 1,
+          baaExecuted: true,
           poolDid: "+18005550199",
           destinationRef: "gplaces-handyman-9",
           jobSummary: "Kitchen faucet drip repair",
@@ -1009,6 +1282,258 @@ it.effect(
           "BillIdle",
           "ServiceIdle",
         ])
+      }
+    },
+)
+
+it.effect(
+  'RxNorm+openFDA zero-key drug lookup and fail-closed HTTP concierge providers enforce HTTPS, BAA/credential gates, and schema validation (spec/concierge/medicationsAndRefills.md, "Story: Track verified medication schedules, adherence and non-SaMD drug lookups"; spec/concierge/outboundVoice.md, "Story: Place outbound calls from an A-attested shared pool without spoofing or a dedicated agent number"; spec/concierge/homeServices.md, "Story: Vet home-service quotes without exposing address or personal phone")',
+  () =>
+    effect {
+      let rxFetchCount = 0
+      const rxFdaFetch: typeof fetch = (input) => {
+        rxFetchCount += 1
+        const url = requestUrlOf(input)
+        if (url.includes("/REST/rxcui/314076/properties.json")) {
+          return Promise.resolve(makeJsonResponse({ properties: { rxcui: "314076", name: "lisinopril 10 MG Oral Tablet" } }))
+        }
+        if (url.includes("/REST/rxcui/197361/properties.json")) {
+          return Promise.resolve(makeJsonResponse({ properties: { rxcui: "197361", name: "amlodipine 5 MG Oral Tablet" } }))
+        }
+        if (url.includes("openfda.rxcui:%22314076%22")) {
+          return Promise.resolve(
+            makeJsonResponse({
+              results: [
+                {
+                  openfda: { generic_name: ["LISINOPRIL"] },
+                  indications_and_usage: ["Oral tablet monograph summary from openFDA."],
+                  storage_and_handling: ["Store at 20C to 25C away from moisture."],
+                },
+              ],
+            }),
+          )
+        }
+        if (url.includes("openfda.rxcui:%22197361%22")) {
+          return Promise.resolve(makeJsonResponse({ error: { code: "NOT_FOUND" } }, 404))
+        }
+        return Promise.resolve(makeJsonResponse({ error: "unexpected" }, 500))
+      }
+
+      provide makeRxNormOpenFdaDrugLookupProvider({ fetchImpl: rxFdaFetch }) {
+        const drug = try DrugLookupProvider
+        const found = try drug.lookupByRxcui("314076")
+        const fallback404 = try drug.lookupByRxcui("197361")
+        const beforeInvalid = rxFetchCount
+        const invalidTag = try captureErrorTag(drug.lookupByRxcui("314076-patient-1"))
+        try assertDeep(
+          [found.genericName, found.labelSummary, found.storageGuidance, fallback404.genericName, invalidTag, rxFetchCount],
+          [
+            "lisinopril 10 MG Oral Tablet",
+            "Oral tablet monograph summary from openFDA.",
+            "Store at 20C to 25C away from moisture.",
+            "amlodipine 5 MG Oral Tablet",
+            "ProviderBoundaryError",
+            beforeInvalid,
+          ],
+        )
+      }
+
+      provide makeRxNormOpenFdaDrugLookupProvider({ rxNavBaseUrl: "http://insecure.example", fetchImpl: rxFdaFetch }) {
+        const drug = try DrugLookupProvider
+        try assertDeep(try captureErrorTag(drug.lookupByRxcui("314076")), "ProviderBoundaryError")
+      }
+
+      let unconfiguredCalls = 0
+      const failIfCalledFetch: typeof fetch = () => {
+        unconfiguredCalls += 1
+        return Promise.resolve(makeJsonResponse({}, 200))
+      }
+
+      provide makeConciergeProvidersHttpLayer({}, failIfCalledFetch) {
+        const voice = try OutboundVoiceProvider
+        const ride = try RideDispatchProvider
+        const grocery = try GroceryMerchantProvider
+        const bill = try BillPayProvider
+        const places = try PlaceSearchProvider
+        try assertDeep(
+          [
+            try captureErrorTag(
+              voice.dialFromSharedPool({
+                poolDid: "+18005550199",
+                attestation: "StirShakenA",
+                destinationRef: "+12065550100",
+                brandedReason: "Appointment Scheduling",
+              }),
+            ),
+            try captureErrorTag(
+              ride.dispatchTrip({
+                provider: "UberHealth",
+                pickupTimeMin: 550,
+                mobilityClass: "Standard",
+                driverNote: "Front entrance",
+              }),
+            ),
+            try captureErrorTag(
+              grocery.submitCart({
+                channel: "InstacartIdp",
+                totalCents: 4200,
+                deliveryNote: "Porch bench",
+                substitution: "RefundIfUnavailable",
+              }),
+            ),
+            try captureErrorTag(
+              bill.dispatchCheckbookCheck({
+                payeeRef: "city-water",
+                amountCents: 4500,
+                checkMode: "PhysicalMailedCheck",
+              }),
+            ),
+            try captureErrorTag(bill.fetchRollingAverageCents(HOUSEHOLD)),
+            try captureErrorTag(places.searchCategory("plumber near 98101")),
+            unconfiguredCalls,
+          ],
+          [
+            "ProviderBoundaryError",
+            "ProviderBoundaryError",
+            "ProviderBoundaryError",
+            "ProviderBoundaryError",
+            "ProviderBoundaryError",
+            "ProviderBoundaryError",
+            0,
+          ],
+        )
+      }
+
+      let capturedFieldMask: string | null = null
+      let telnyxDialMissingId = false
+      const liveHttpFetch: typeof fetch = (input, init) => {
+        const url = requestUrlOf(input)
+        if (url.endsWith("/v2/calls")) {
+          return Promise.resolve(
+            makeJsonResponse(telnyxDialMissingId ? { data: {} } : { data: { call_control_id: "v3:telnyx-ctrl-99" } }),
+          )
+        }
+        if (url.includes("/v2/calls/")) {
+          return Promise.resolve(makeJsonResponse({ data: { result: "ok" } }))
+        }
+        if (url.endsWith("/v1/trips")) {
+          return Promise.resolve(makeJsonResponse({ trip_id: "uber-health-trip-7" }))
+        }
+        if (url.endsWith("/v1/orders")) {
+          return Promise.resolve(makeJsonResponse({ order_id: "instacart-ord-88" }))
+        }
+        if (url.endsWith("/v3/check/physical")) {
+          return Promise.resolve(makeJsonResponse({ check_id: "chk-phys-44" }))
+        }
+        if (url.endsWith("/v1/rolling-average")) {
+          return Promise.resolve(makeJsonResponse({ rolling_average_cents: 12500 }))
+        }
+        if (url.endsWith("/v1/places:searchText")) {
+          capturedFieldMask = requestHeaderOf(init, "X-Goog-FieldMask")
+          return Promise.resolve(
+            makeJsonResponse({
+              places: [
+                {
+                  id: "gplace-42",
+                  displayName: { text: "Emerald City Plumbing" },
+                  primaryType: "plumber",
+                  rating: 4.9,
+                },
+              ],
+            }),
+          )
+        }
+        return Promise.resolve(makeJsonResponse({ error: "not_found" }, 503))
+      }
+
+      const configuredEnv = {
+        TELNYX_BAA_EXECUTED: "true",
+        TELNYX_BAA_API_URL: "https://api.telnyx.com",
+        TELNYX_BAA_API_KEY: "telnyx-test-key",
+        TELNYX_CONNECTION_ID: "conn-baa-1",
+        LIVEKIT_BAA_URL: "https://rtc.grace.example",
+        UBER_HEALTH_API_URL: "https://health.uber.example",
+        UBER_HEALTH_API_KEY: "uber-test-key",
+        GROCERY_API_URL: "https://idp.instacart.example",
+        GROCERY_API_KEY: "instacart-test-key",
+        CHECKBOOK_API_URL: "https://api.checkbook.example",
+        CHECKBOOK_API_KEY: "checkbook-test-key",
+        PLAID_API_URL: "https://api.plaid.example",
+        PLAID_API_KEY: "plaid-test-key",
+        GOOGLE_PLACES_API_KEY: "gplaces-test-key",
+      }
+
+      provide makeConciergeProvidersHttpLayer(configuredEnv, liveHttpFetch) {
+        const voice = try OutboundVoiceProvider
+        const ride = try RideDispatchProvider
+        const grocery = try GroceryMerchantProvider
+        const bill = try BillPayProvider
+        const places = try PlaceSearchProvider
+
+        const dialed = try voice.dialFromSharedPool({
+          poolDid: "+18005550199",
+          attestation: "StirShakenA",
+          destinationRef: "+12065550100",
+          brandedReason: "Appointment Scheduling",
+        })
+        try voice.playDisclosure(dialed.callRef, "Automated assistant call.")
+        try voice.setHoldMonitor(dialed.callRef, true)
+        try voice.bridgeConference(dialed.callRef, "participant-ctrl-2")
+        try voice.leaveVoicemail(dialed.callRef, "Please call back regarding scheduling.")
+        try voice.hangup(dialed.callRef)
+
+        telnyxDialMissingId = true
+        const missingIdTag = try captureErrorTag(
+          voice.dialFromSharedPool({
+            poolDid: "+18005550199",
+            attestation: "StirShakenA",
+            destinationRef: "+12065550100",
+            brandedReason: "Appointment Scheduling",
+          }),
+        )
+
+        const trip = try ride.dispatchTrip({
+          provider: "UberHealth",
+          pickupTimeMin: 550,
+          mobilityClass: "Standard",
+          driverNote: "Front entrance",
+        })
+        const order = try grocery.submitCart({
+          channel: "InstacartIdp",
+          totalCents: 4200,
+          deliveryNote: "Porch bench",
+          substitution: "RefundIfUnavailable",
+        })
+        const check = try bill.dispatchCheckbookCheck({
+          payeeRef: "city-water",
+          amountCents: 4500,
+          checkMode: "PhysicalMailedCheck",
+        })
+        const avg = try bill.fetchRollingAverageCents(HOUSEHOLD)
+        const foundPlaces = try places.searchCategory("plumber near 98101")
+
+        try assertDeep(
+          [
+            dialed.callRef,
+            missingIdTag,
+            trip.tripRef,
+            order.orderRef,
+            check.paymentRef,
+            avg,
+            foundPlaces[0],
+            capturedFieldMask,
+          ],
+          [
+            "v3:telnyx-ctrl-99",
+            "ProviderBoundaryError",
+            "uber-health-trip-7",
+            "instacart-ord-88",
+            "chk-phys-44",
+            12500,
+            { vendorId: "gplace-42", displayName: "Emerald City Plumbing", category: "plumber", ratingTenths: 49 },
+            "places.id,places.displayName,places.primaryType,places.rating",
+          ],
+        )
       }
     },
 )

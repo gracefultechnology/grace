@@ -24,7 +24,7 @@ export const conciergeLive = () => {
     conciergeOrchestratorLive(),
     voicePoolLayer,
     humanDeskLive(),
-    medicationsLive(),
+    Layer.provide(medicationsLive(), voicePoolLayer),
     ridePlanningLive(),
     groceryLive(),
     billPayGuardrailLive(),

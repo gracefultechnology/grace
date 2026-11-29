@@ -17,7 +17,7 @@ import {
   type SecretHomeAddress,
   type ServicePhase,
   type VendorSource,
-  canSelectGooglePlacesVendor,
+  canPlaceVendorQuoteCall,
   initial as homeServicesInitial,
   isHomeCaregiver,
   isHomeHousehold,
@@ -84,6 +84,8 @@ export type SelectedGooglePlacesVendorResult = {
 export type PlaceVendorQuoteCallRequest = {
   readonly householdId: string
   readonly enclaveHouseholdId?: number
+  readonly kmsHouseholdId?: number
+  readonly baaExecuted?: boolean
   readonly poolDid: string
   readonly destinationRef: string
   readonly jobSummary: string
@@ -172,27 +174,25 @@ export const homeServicesFromMachine = Layer.effect(
         return try gate.withPermits(1)(
           effect {
             const current = try homeMachine.get()
-            if (!canSelectGooglePlacesVendor(current, "probe", req.by)) {
-              try homeMachine.send({ type: "selectGooglePlacesVendor", vendorId: "probe" }, req.by)
+            if (
+              current.phase !== "SearchingGooglePlaces"
+              || !current.trustedProsChecked
+              || current.trustedProAvailable
+              || req.by !== "ConciergeAgent"
+            ) {
+              try homeMachine.send({ type: "selectGooglePlacesVendor", vendorId: "" }, req.by)
             }
             const cleanQuery = req.categoryQuery.trim()
-            const scrubbed = try scrubber.scrubAndDispatch({
+            const { step: scrubbed, projected } = try scrubber.scrubAndProject({
               vendor: "GooglePlacesVendor",
               fieldKind: "PlaceCategoryQueryField",
-              publicValue: cleanQuery,
+              rawPayload: { placeCategoryQuery: cleanQuery },
               by: "ConciergeBroker",
             })
-            if (scrubbed.state.lastDecision !== "DispatchedClean") {
+            if (!projected.ok || scrubbed.state.lastDecision !== "DispatchedClean") {
               throw new HomeServiceBoundaryBlocked({
-                reason: scrubbed.state.lastDecision,
-                detail: "Google Places query blocked by Zone-2 PHI scrubber",
-              })
-            }
-            const projected = try scrubber.projectPayload("GooglePlacesVendor", { placeCategoryQuery: cleanQuery })
-            if (!projected.ok) {
-              throw new HomeServiceBoundaryBlocked({
-                reason: projected.decision,
-                detail: projected.detail,
+                reason: projected.ok ? scrubbed.state.lastDecision : projected.decision,
+                detail: projected.ok ? "Google Places query blocked by Zone-2 PHI scrubber" : projected.detail,
               })
             }
             const candidates = try places.searchCategory(cleanQuery)
@@ -228,16 +228,21 @@ export const homeServicesFromMachine = Layer.effect(
                 detail: "Home street address must stay withheld prior to caregiver approval",
               })
             }
-            const step = try homeMachine.send({ type: "placeVendorQuoteCall", jobSummary: summary }, req.by)
+            if (!canPlaceVendorQuoteCall(current, summary, req.by)) {
+              try homeMachine.send({ type: "placeVendorQuoteCall", jobSummary: summary }, req.by)
+            }
             const call = try voicePool.placeOutboundCall({
               householdId: req.householdId,
-              enclaveHouseholdId: req.enclaveHouseholdId ?? 1,
+              ...(req.enclaveHouseholdId === undefined ? {} : { enclaveHouseholdId: req.enclaveHouseholdId }),
+              ...(req.kmsHouseholdId === undefined ? {} : { kmsHouseholdId: req.kmsHouseholdId }),
+              ...(req.baaExecuted === undefined ? {} : { baaExecuted: req.baaExecuted }),
               poolDid: req.poolDid,
               destinationRef: req.destinationRef,
               brandedReason: "Home Service Quote Request",
               phiDetail: "",
               by: "ConciergeAi",
             })
+            const step = try homeMachine.send({ type: "placeVendorQuoteCall", jobSummary: summary }, req.by)
             return { step, call }
           },
         )

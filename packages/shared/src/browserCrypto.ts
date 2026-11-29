@@ -178,11 +178,9 @@ export function createBrowserCryptoBackend(delegate?: ct.NativeCryptoDelegate): 
       ct.assertEnvelopeScope(envelope)
       if (delegate?.unwrapHouseholdKek !== undefined) {
         const householdKek = await delegate.unwrapHouseholdKek(input)
-        try {
-          ct.assertValidKeyBytes(householdKek, "unwrapped delegated browser householdKek")
-        } catch (cause) {
+        if (householdKek.byteLength !== 32) {
           zeroize(householdKek)
-          throw cause
+          throw new Error("unwrapped delegated browser householdKek must be exactly 32 bytes")
         }
         return householdKek
       }

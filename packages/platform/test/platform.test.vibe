@@ -267,6 +267,46 @@ it.effect('Zone-2 scrubber enforces strict per-vendor schemas and fails closed o
     try expectEqual(blockedEmpty.state.dispatchedCount, 3)
     try expectEqual(blockedEmpty.state.blockedCount, 4)
 
+    const projectedClean = try scrubber.scrubAndProject({
+      vendor: "GooglePlacesVendor",
+      fieldKind: "PlaceCategoryQueryField",
+      rawPayload: { placeCategoryQuery: "plumber near 98101" },
+      by: "ConciergeBroker",
+    })
+    const projectedPhi = try scrubber.scrubAndProject({
+      vendor: "GooglePlacesVendor",
+      fieldKind: "PlaceCategoryQueryField",
+      rawPayload: { placeCategoryQuery: "oncology clinic near 98101" },
+      by: "ConciergeBroker",
+    })
+    const projectedUnlisted = try scrubber.scrubAndProject({
+      vendor: "PlaidVendor",
+      fieldKind: "OpaqueHouseholdIdField",
+      rawPayload: { householdId: "hh_opaque_01", extra: "disallowed" },
+      by: "BillingBroker",
+    })
+    const projectedBlank = try scrubber.scrubAndProject({
+      vendor: "PlaidVendor",
+      fieldKind: "OpaqueHouseholdIdField",
+      rawPayload: { householdId: "   " },
+      by: "BillingBroker",
+    })
+    try expectEqual(
+      [
+        [projectedClean.projected.ok, projectedClean.step.state.lastDecision],
+        [projectedPhi.projected.ok, projectedPhi.step.state.lastDecision],
+        [projectedUnlisted.projected.ok, projectedUnlisted.step.state.lastDecision],
+        [projectedBlank.projected.ok, projectedBlank.step.state.lastDecision],
+      ],
+      [
+        [true, "DispatchedClean"],
+        [false, "BlockedPhiDetected"],
+        [false, "BlockedUnallowlisted"],
+        [false, "BlockedEmptyValue"],
+      ],
+    )
+    try expectEqual([projectedBlank.step.state.dispatchedCount, projectedBlank.step.state.blockedCount], [4, 7])
+
     const unauthorizedRejectExit = try exit(
       scrubber.scrubAndDispatch({
         vendor: "StripeVendor",

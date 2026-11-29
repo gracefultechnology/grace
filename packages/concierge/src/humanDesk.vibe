@@ -1,10 +1,11 @@
 // spec/concierge/humanDesk.md, "Story: Verify FIDO2 and VDI posture and grant JIT task-scoped context"; spec/concierge/humanDesk.md, "Claiming a ticket requires verified FIDO2 and VDI posture, and JIT context exists only for an assigned open ticket"; spec/concierge/humanDesk.md, "Story: Revoke context immediately on close or reassignment and hard-deny Shared Password Vault"; spec/concierge/humanDesk.md, "Ticket close, reassignment and posture loss revoke context immediately and Shared Password Vault is always hard-denied"
-import { type AuditActor, type AuditLogRejected, AuditLogService } from "@repo/shared"
+import { type AuditActor, type AuditCategory, type AuditLogRejected, AuditLogService, type AuditResultKind } from "@repo/shared"
 import {
   type AccessDecision,
   type AuthPosture,
   type ContextScope,
   type DeskActor,
+  type Event as DeskEvent,
   type HumanConciergeSession,
   Machine,
   Rejected as HumanDeskRejected,
@@ -14,6 +15,7 @@ import {
   initial as humanDeskInitial,
   machine,
 } from "../gen/concierge__humanDesk.effect.vibe"
+import { sendAuditedStep } from "./auditedMachine.vibe"
 
 export { HumanDeskRejected, evaluateDeskAccess, humanDeskInitial }
 export type {
@@ -79,6 +81,29 @@ export const humanDeskFromMachine = Layer.effect(
     const deskMachine = try Machine
     const audit = try AuditLogService
     const lock = try Semaphore.make(1)
+
+    effect function sendAudited(
+      householdId: string,
+      event: DeskEvent,
+      by: DeskActor,
+      category: AuditCategory,
+      actionCode: string,
+      resultKind: AuditResultKind | ((next: HumanConciergeSession) => AuditResultKind) = "AllowAudit",
+    ) {
+      return try sendAuditedStep(
+        lock,
+        audit,
+        () => deskMachine.send(event, by),
+        (next) => ({
+          householdId,
+          category,
+          resultKind: typeof resultKind === "function" ? resultKind(next) : resultKind,
+          actionCode,
+          by: deskAuditActor(by),
+        }),
+      )
+    }
+
     return {
       effect state() {
         return try deskMachine.get()
@@ -87,134 +112,50 @@ export const humanDeskFromMachine = Layer.effect(
         const current = try deskMachine.get()
         return evaluateDeskAccess(current, target, reqAgent, reqTicket)
       },
-      effect verifyAgentPosture(req: VerifyAgentPostureRequest) {
-        return try lock.withPermits(1)(
-          effect {
-            const next = try deskMachine.send(
-              {
-                type: "verifyAgentPosture",
-                agentId: req.agentId.trim(),
-                fido2Ok: req.fido2Ok,
-                vdiOk: req.vdiOk,
-              },
-              req.by,
-            )
-            try audit.append({
-              householdId: req.householdId,
-              category: "Auth",
-              resultKind: next.authPosture === "Fido2AndVdiVerified" ? "AllowAudit" : "DenyAudit",
-              actionCode: "human_desk_posture_verified",
-              by: deskAuditActor(req.by),
-            })
-            return next
-          },
-        )
-      },
-      effect claimEscalatedTicket(req: ClaimEscalatedTicketRequest) {
-        return try lock.withPermits(1)(
-          effect {
-            const next = try deskMachine.send({ type: "claimEscalatedTicket", ticketId: req.ticketId.trim() }, req.by)
-            try audit.append({
-              householdId: req.householdId,
-              category: "Auth",
-              resultKind: "AllowAudit",
-              actionCode: "human_desk_ticket_claimed",
-              by: deskAuditActor(req.by),
-            })
-            return next
-          },
-        )
-      },
-      effect grantJitTaskContext(householdId: string, by: DeskActor) {
-        return try lock.withPermits(1)(
-          effect {
-            const next = try deskMachine.send({ type: "grantJitTaskContext" }, by)
-            try audit.append({
-              householdId,
-              category: "Phi",
-              resultKind: "AllowAudit",
-              actionCode: "human_desk_jit_context_granted",
-              by: deskAuditActor(by),
-            })
-            return next
-          },
-        )
-      },
+      verifyAgentPosture: (req) =>
+        sendAudited(
+          req.householdId,
+          { type: "verifyAgentPosture", agentId: req.agentId.trim(), fido2Ok: req.fido2Ok, vdiOk: req.vdiOk },
+          req.by,
+          "Auth",
+          "human_desk_posture_verified",
+          (next) => (next.authPosture === "Fido2AndVdiVerified" ? "AllowAudit" : "DenyAudit"),
+        ),
+      claimEscalatedTicket: (req) =>
+        sendAudited(
+          req.householdId,
+          { type: "claimEscalatedTicket", ticketId: req.ticketId.trim() },
+          req.by,
+          "Auth",
+          "human_desk_ticket_claimed",
+        ),
+      grantJitTaskContext: (householdId, by) =>
+        sendAudited(householdId, { type: "grantJitTaskContext" }, by, "Phi", "human_desk_jit_context_granted"),
       effect requestPasswordVaultAccess(householdId: string, by: DeskActor) {
-        return try lock.withPermits(1)(
-          effect {
-            const next = try deskMachine.send({ type: "requestPasswordVaultAccess" }, by)
-            try audit.append({
-              householdId,
-              category: "Vault",
-              resultKind: "DenyAudit",
-              actionCode: "human_desk_shared_password_vault_hard_denied",
-              by: deskAuditActor(by),
-            })
-            return { state: next, decision: "AccessDenied" as const }
-          },
+        const next = try sendAudited(
+          householdId,
+          { type: "requestPasswordVaultAccess" },
+          by,
+          "Vault",
+          "human_desk_shared_password_vault_hard_denied",
+          "DenyAudit",
         )
+        return { state: next, decision: "AccessDenied" as const }
       },
-      effect reassignTicket(req: ReassignTicketRequest) {
-        return try lock.withPermits(1)(
-          effect {
-            const next = try deskMachine.send({ type: "reassignTicket", newAgentId: req.newAgentId.trim() }, req.by)
-            try audit.append({
-              householdId: req.householdId,
-              category: "Phi",
-              resultKind: "AllowAudit",
-              actionCode: "human_desk_ticket_reassigned_context_revoked",
-              by: deskAuditActor(req.by),
-            })
-            return next
-          },
-        )
-      },
-      effect closeTicket(householdId: string, by: DeskActor) {
-        return try lock.withPermits(1)(
-          effect {
-            const next = try deskMachine.send({ type: "closeTicket" }, by)
-            try audit.append({
-              householdId,
-              category: "Phi",
-              resultKind: "AllowAudit",
-              actionCode: "human_desk_ticket_closed_context_revoked",
-              by: deskAuditActor(by),
-            })
-            return next
-          },
-        )
-      },
-      effect revokePosture(householdId: string, by: DeskActor) {
-        return try lock.withPermits(1)(
-          effect {
-            const next = try deskMachine.send({ type: "revokePosture" }, by)
-            try audit.append({
-              householdId,
-              category: "Auth",
-              resultKind: "DenyAudit",
-              actionCode: "human_desk_posture_revoked",
-              by: deskAuditActor(by),
-            })
-            return next
-          },
-        )
-      },
-      effect resetClosedSession(householdId: string, by: DeskActor) {
-        return try lock.withPermits(1)(
-          effect {
-            const next = try deskMachine.send({ type: "resetClosedSession" }, by)
-            try audit.append({
-              householdId,
-              category: "Auth",
-              resultKind: "AllowAudit",
-              actionCode: "human_desk_closed_session_reset",
-              by: deskAuditActor(by),
-            })
-            return next
-          },
-        )
-      },
+      reassignTicket: (req) =>
+        sendAudited(
+          req.householdId,
+          { type: "reassignTicket", newAgentId: req.newAgentId.trim() },
+          req.by,
+          "Phi",
+          "human_desk_ticket_reassigned_context_revoked",
+        ),
+      closeTicket: (householdId, by) =>
+        sendAudited(householdId, { type: "closeTicket" }, by, "Phi", "human_desk_ticket_closed_context_revoked"),
+      revokePosture: (householdId, by) =>
+        sendAudited(householdId, { type: "revokePosture" }, by, "Auth", "human_desk_posture_revoked", "DenyAudit"),
+      resetClosedSession: (householdId, by) =>
+        sendAudited(householdId, { type: "resetClosedSession" }, by, "Auth", "human_desk_closed_session_reset"),
     }
   },
 )

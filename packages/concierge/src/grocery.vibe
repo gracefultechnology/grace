@@ -22,6 +22,7 @@ import {
   groceryApprovalMet,
   initial as groceryInitial,
   machine,
+  submitGroceryCart as previewSubmitGroceryCart,
 } from "../gen/concierge__groceryAndErrands.effect.vibe"
 import {
   GroceryMerchantProvider,
@@ -191,34 +192,44 @@ export const groceryFromMachine = Layer.effect(
               try groceryMachine.send({ type: "submitGroceryCart" }, req.by)
             }
             if (current.channel === "InstacartIdp") {
-              const scrubbedNote = try scrubber.scrubAndDispatch({
-                vendor: "InstacartVendor",
-                fieldKind: "DeliveryAddressField",
-                publicValue: current.merchantOrderNotes,
-                by: "ConciergeBroker",
-              })
-              if (scrubbedNote.state.lastDecision !== "DispatchedClean") {
-                throw new GroceryPhiBlocked({
-                  decision: scrubbedNote.state.lastDecision,
-                  detail: "Instacart submission blocked by Zone-2 PHI scrubber",
+              if (
+                req.householdId !== undefined
+                || req.deliveryAddress !== undefined
+                || req.itemSkus !== undefined
+              ) {
+                const { step: scrubbed, projected } = try scrubber.scrubAndProject({
+                  vendor: "InstacartVendor",
+                  fieldKind: "DeliveryAddressField",
+                  rawPayload: {
+                    householdId: req.householdId,
+                    deliveryAddress: req.deliveryAddress,
+                    itemSkus: req.itemSkus,
+                  },
+                  by: "ConciergeBroker",
                 })
-              }
-              if (req.householdId !== undefined && req.deliveryAddress !== undefined && req.itemSkus !== undefined) {
-                const projected = try scrubber.projectPayload("InstacartVendor", {
-                  householdId: req.householdId,
-                  deliveryAddress: req.deliveryAddress,
-                  itemSkus: req.itemSkus,
-                })
-                if (!projected.ok) {
+                if (!projected.ok || scrubbed.state.lastDecision !== "DispatchedClean") {
                   throw new GroceryPhiBlocked({
-                    decision: projected.decision,
-                    detail: projected.detail,
+                    decision: projected.ok ? scrubbed.state.lastDecision : projected.decision,
+                    detail: projected.ok ? "Instacart submission blocked by Zone-2 PHI scrubber" : projected.detail,
+                  })
+                }
+              } else {
+                const scrubbedNote = try scrubber.scrubAndDispatch({
+                  vendor: "InstacartVendor",
+                  fieldKind: "DeliveryAddressField",
+                  publicValue: current.merchantOrderNotes,
+                  by: "ConciergeBroker",
+                })
+                if (scrubbedNote.state.lastDecision !== "DispatchedClean") {
+                  throw new GroceryPhiBlocked({
+                    decision: scrubbedNote.state.lastDecision,
+                    detail: "Instacart submission blocked by Zone-2 PHI scrubber",
                   })
                 }
               }
             }
-            const step = try groceryMachine.send({ type: "submitGroceryCart" }, req.by)
-            const emitted = step.out[0]
+            const preview = previewSubmitGroceryCart(current, req.by)
+            const emitted = preview.out[0]
             const payload = emitted !== undefined
               ? {
                   channel: emitted.channel,
@@ -227,12 +238,13 @@ export const groceryFromMachine = Layer.effect(
                   substitution: emitted.substitution,
                 }
               : {
-                  channel: step.state.channel,
-                  totalCents: step.state.cartTotalCents,
-                  deliveryNote: step.state.merchantOrderNotes,
-                  substitution: step.state.substitutionPolicy,
+                  channel: preview.state.channel,
+                  totalCents: preview.state.cartTotalCents,
+                  deliveryNote: preview.state.merchantOrderNotes,
+                  substitution: preview.state.substitutionPolicy,
                 }
             const receipt = try merchant.submitCart(payload)
+            const step = try groceryMachine.send({ type: "submitGroceryCart" }, req.by)
             return { step, receipt }
           },
         )

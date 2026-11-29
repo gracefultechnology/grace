@@ -172,29 +172,47 @@ export function bytesToUtf8(bytes: Uint8Array): string {
   return utf8Decoder.decode(bytes)
 }
 
+const HEX_LUT: readonly string[] = Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, "0"))
+
+function hexNibble(code: number): number {
+  if (code >= 48 && code <= 57) return code - 48
+  if (code >= 65 && code <= 70) return code - 55
+  if (code >= 97 && code <= 102) return code - 87
+  return -1
+}
+
 /** @throws {never} */
 export function bytesToHex(bytes: Uint8Array): string {
   let out = ""
-  for (const b of bytes) {
-    out += b.toString(16).padStart(2, "0")
+  for (let i = 0; i < bytes.length; i++) {
+    out += HEX_LUT[bytes[i]]
   }
   return out
 }
 
 /** @throws {Error} */
 export function hexToBytes(hex: string): Uint8Array {
-  if (hex.length % 2 !== 0 || !/^[0-9a-fA-F]*$/.test(hex)) {
+  if ((hex.length & 1) !== 0) {
     throw new Error("Invalid hex encoding")
   }
-  const out = new Uint8Array(hex.length / 2)
-  for (let i = 0; i < out.length; i++) {
-    out[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16)
+  const byteLength = hex.length >>> 1
+  const out = new Uint8Array(byteLength)
+  for (let i = 0; i < byteLength; i++) {
+    const hi = hexNibble(hex.charCodeAt(i * 2))
+    const lo = hexNibble(hex.charCodeAt(i * 2 + 1))
+    if (hi < 0 || lo < 0) {
+      throw new Error("Invalid hex encoding")
+    }
+    out[i] = (hi << 4) | lo
   }
   return out
 }
 
 /** @throws {never} */
 export function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  if (bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength && bytes.buffer instanceof ArrayBuffer) {
+    return bytes.buffer
+  }
   const copy = new Uint8Array(bytes.byteLength)
   copy.set(bytes)
   return copy.buffer

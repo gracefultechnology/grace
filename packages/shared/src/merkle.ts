@@ -84,21 +84,37 @@ export function computeMerkleRoot(
 }
 
 function brokenAuditResult(
-  hashHex: (input: string) => string,
-  records: readonly ChainedAuditRecord[],
+  count: number,
   headHashHex: string,
+  merkleRootHex: string,
   brokenAtSeq: number | undefined,
   reason: string,
 ): AuditChainVerification {
   return {
     ok: false,
-    count: records.length,
+    count,
     headHashHex,
-    merkleRootHex: computeMerkleRoot(hashHex, records.map((entry) => entry.entryHashHex)),
+    merkleRootHex,
     expectedRootMatched: false,
     ...(brokenAtSeq === undefined ? {} : { brokenAtSeq }),
     reason,
   }
+}
+
+function brokenChainAt(
+  hashHex: (input: string) => string,
+  records: readonly ChainedAuditRecord[],
+  headHashHex: string,
+  brokenAtSeq: number,
+  reason: string,
+): AuditChainVerification {
+  return brokenAuditResult(
+    records.length,
+    headHashHex,
+    computeMerkleRoot(hashHex, records.map((entry) => entry.entryHashHex)),
+    brokenAtSeq,
+    reason,
+  )
 }
 
 /** @throws {never} */
@@ -112,23 +128,23 @@ export function verifyAuditChain(
     const record = records[i]
     const expectedSeq = i + 1
     if (record.seq !== expectedSeq) {
-      return brokenAuditResult(hashHex, records, prevHashHex, record.seq, `expected_seq_${expectedSeq}`)
+      return brokenChainAt(hashHex, records, prevHashHex, record.seq, `expected_seq_${expectedSeq}`)
     }
     if (record.actionCode.length === 0 || record.householdId.length === 0 || record.timestampIso.length === 0) {
-      return brokenAuditResult(hashHex, records, prevHashHex, record.seq, "empty_required_field")
+      return brokenChainAt(hashHex, records, prevHashHex, record.seq, "empty_required_field")
     }
     if (record.prevHashHex !== prevHashHex) {
-      return brokenAuditResult(hashHex, records, prevHashHex, record.seq, "prev_hash_mismatch")
+      return brokenChainAt(hashHex, records, prevHashHex, record.seq, "prev_hash_mismatch")
     }
     const recomputed = hashHex(canonicalAuditPayload(record))
     if (record.entryHashHex !== recomputed) {
-      return brokenAuditResult(hashHex, records, prevHashHex, record.seq, "entry_hash_mismatch")
+      return brokenChainAt(hashHex, records, prevHashHex, record.seq, "entry_hash_mismatch")
     }
     prevHashHex = record.entryHashHex
   }
   const merkleRootHex = computeMerkleRoot(hashHex, records.map((entry) => entry.entryHashHex))
   if (expectedRootHex !== undefined && merkleRootHex !== expectedRootHex) {
-    return brokenAuditResult(hashHex, records, prevHashHex, undefined, "merkle_root_mismatch")
+    return brokenAuditResult(records.length, prevHashHex, merkleRootHex, undefined, "merkle_root_mismatch")
   }
   return {
     ok: true,

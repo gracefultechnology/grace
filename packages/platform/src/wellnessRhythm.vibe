@@ -88,13 +88,10 @@ export const wellnessRhythmFromMachine = Layer.effect(WellnessRhythmService, eff
     effect attemptCallOverlay(modKind: EnrichmentModule, by: EnrichmentActor) {
       return try overlayLock.withPermits(1)(effect {
         const current = try wellness.get()
-        if (canAttachCallOverlayWidget(current, modKind, by)) {
-          return try wellness.send({ type: "attachCallOverlayWidget", modKind }, by)
-        }
-        if (canBlockUnapprovedInjection(current, modKind, by)) {
-          return try wellness.send({ type: "blockUnapprovedInjection", modKind }, by)
-        }
-        return try wellness.send({ type: "attachCallOverlayWidget", modKind }, by)
+        const eventType = !canAttachCallOverlayWidget(current, modKind, by) && canBlockUnapprovedInjection(current, modKind, by)
+          ? "blockUnapprovedInjection" as const
+          : "attachCallOverlayWidget" as const
+        return try wellness.send({ type: eventType, modKind }, by)
       })
     },
   }

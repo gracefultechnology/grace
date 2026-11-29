@@ -55,13 +55,20 @@ export type ZoneTwoProjectedPayload =
   | { readonly ok: false; readonly vendor: ZoneTwoVendor; readonly decision: ZoneTwoRefusalReason; readonly detail: string }
 
 const ALLOWED_KEYS: Readonly<Record<ZoneTwoVendor, ReadonlySet<string>>> = {
-  StripeVendor: new Set(["householdId", "planCode"]),
-  PlaidVendor: new Set(["householdId"]),
-  InstacartVendor: new Set(["householdId", "deliveryAddress", "itemSkus"]),
-  UberGuestVendor: new Set(["householdId", "deliveryAddress", "curbsideMobilityNote"]),
-  GooglePlacesVendor: new Set(["placeCategoryQuery"]),
-  ApnsFcmVendor: new Set(["eventId", "category"]),
+  StripeVendor: new Set(Object.keys(StripeProjectionSchema.fields)),
+  PlaidVendor: new Set(Object.keys(PlaidProjectionSchema.fields)),
+  InstacartVendor: new Set(Object.keys(InstacartProjectionSchema.fields)),
+  UberGuestVendor: new Set(Object.keys(UberGuestProjectionSchema.fields)),
+  GooglePlacesVendor: new Set(Object.keys(GooglePlacesProjectionSchema.fields)),
+  ApnsFcmVendor: new Set(Object.keys(ApnsFcmProjectionSchema.fields)),
 }
+
+const decodeStripeProjection = Schema.decodeUnknownOption(StripeProjectionSchema)
+const decodePlaidProjection = Schema.decodeUnknownOption(PlaidProjectionSchema)
+const decodeInstacartProjection = Schema.decodeUnknownOption(InstacartProjectionSchema)
+const decodeUberGuestProjection = Schema.decodeUnknownOption(UberGuestProjectionSchema)
+const decodeGooglePlacesProjection = Schema.decodeUnknownOption(GooglePlacesProjectionSchema)
+const decodeApnsFcmProjection = Schema.decodeUnknownOption(ApnsFcmProjectionSchema)
 
 const PHI_KEY_PATTERN = /(?:^|[^a-z])(?:phi|hipaa|dx|rx|rxcui|ndc|icd|mrn|ssn|dob|date of birth|diagnosis|diagnoses|medication|medications|prescription|dosage|symptom|symptoms|clinical|medical|clinic|specialty|doctor|physician|patient|oncology|cardiology|neurology|dementia|alzheimer|condition|allergy|allergies|lab|vitals)(?:$|[^a-z])/i
 
@@ -130,57 +137,58 @@ export function projectForZoneTwo(vendor: ZoneTwoVendor, rawInput: unknown): Zon
   if (!isPlainRecord(rawInput)) {
     return refused(vendor, "BlockedUnallowlisted", "Zone-2 payload must be a plain object")
   }
-  const ownSnapshot = Object.create(null) as Record<string, unknown>
-  for (const key of Object.keys(rawInput)) {
-    ownSnapshot[key] = rawInput[key]
-  }
-  if (containsPhiInUnknown(ownSnapshot)) {
-    return refused(vendor, "BlockedPhiDetected", "PHI key or clinical content detected in Zone-2 candidate")
-  }
-  if (Object.hasOwn(rawInput, "__proto__")) {
-    return refused(vendor, "BlockedUnallowlisted", `Field "__proto__" is not allowlisted for ${vendor}`)
-  }
   const allowlist = ALLOWED_KEYS[vendor]
-  const cleanCandidate = Object.create(null) as Record<string, unknown>
-  for (const key of Object.keys(ownSnapshot)) {
-    if (key === "__proto__" || !allowlist.has(key)) {
-      return refused(vendor, "BlockedUnallowlisted", `Field "${key}" is not allowlisted for ${vendor}`)
+  const snapshot = Object.create(null) as Record<string, unknown>
+  let unallowlistedKey: string | undefined
+  for (const key of Object.keys(rawInput)) {
+    const value = rawInput[key]
+    if (PHI_KEY_PATTERN.test(normalizeTokenText(key)) || containsPhiInUnknown(value)) {
+      return refused(vendor, "BlockedPhiDetected", "PHI key or clinical content detected in Zone-2 candidate")
     }
-    cleanCandidate[key] = ownSnapshot[key]
+    if (!allowlist.has(key)) {
+      if (unallowlistedKey === undefined) {
+        unallowlistedKey = key
+      }
+      continue
+    }
+    snapshot[key] = value
+  }
+  if (unallowlistedKey !== undefined) {
+    return refused(vendor, "BlockedUnallowlisted", `Field "${unallowlistedKey}" is not allowlisted for ${vendor}`)
   }
   switch (vendor) {
     case "StripeVendor": {
-      const decoded = Schema.decodeUnknownOption(StripeProjectionSchema)(cleanCandidate)
+      const decoded = decodeStripeProjection(snapshot)
       return Option.isSome(decoded)
         ? { ok: true, vendor, decision: "DispatchedClean", payload: decoded.value }
         : refused(vendor, "BlockedEmptyValue", "Stripe projection requires non-blank householdId and planCode")
     }
     case "PlaidVendor": {
-      const decoded = Schema.decodeUnknownOption(PlaidProjectionSchema)(cleanCandidate)
+      const decoded = decodePlaidProjection(snapshot)
       return Option.isSome(decoded)
         ? { ok: true, vendor, decision: "DispatchedClean", payload: decoded.value }
         : refused(vendor, "BlockedEmptyValue", "Plaid projection requires non-blank householdId")
     }
     case "InstacartVendor": {
-      const decoded = Schema.decodeUnknownOption(InstacartProjectionSchema)(cleanCandidate)
+      const decoded = decodeInstacartProjection(snapshot)
       return Option.isSome(decoded)
         ? { ok: true, vendor, decision: "DispatchedClean", payload: decoded.value }
         : refused(vendor, "BlockedEmptyValue", "Instacart projection requires non-blank householdId, deliveryAddress, and itemSkus")
     }
     case "UberGuestVendor": {
-      const decoded = Schema.decodeUnknownOption(UberGuestProjectionSchema)(cleanCandidate)
+      const decoded = decodeUberGuestProjection(snapshot)
       return Option.isSome(decoded)
         ? { ok: true, vendor, decision: "DispatchedClean", payload: decoded.value }
         : refused(vendor, "BlockedEmptyValue", "Uber Guest projection requires non-blank householdId and deliveryAddress")
     }
     case "GooglePlacesVendor": {
-      const decoded = Schema.decodeUnknownOption(GooglePlacesProjectionSchema)(cleanCandidate)
+      const decoded = decodeGooglePlacesProjection(snapshot)
       return Option.isSome(decoded)
         ? { ok: true, vendor, decision: "DispatchedClean", payload: decoded.value }
         : refused(vendor, "BlockedEmptyValue", "Google Places projection requires non-blank placeCategoryQuery")
     }
     case "ApnsFcmVendor": {
-      const decoded = Schema.decodeUnknownOption(ApnsFcmProjectionSchema)(cleanCandidate)
+      const decoded = decodeApnsFcmProjection(snapshot)
       return Option.isSome(decoded)
         ? { ok: true, vendor, decision: "DispatchedClean", payload: decoded.value }
         : refused(vendor, "BlockedEmptyValue", "APNs/FCM projection requires non-blank eventId and category")

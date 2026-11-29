@@ -63,13 +63,20 @@ function isPaymentCardBinPrefix(digits: string): boolean {
 
 /** @throws {never} */
 export function isLuhnValid(digits: string): boolean {
-  if (!/^\d{13,19}$/.test(digits) || /^0+$/.test(digits)) {
+  if (digits.length < 13 || digits.length > 19) {
     return false
   }
   let sum = 0
   let doubleDigit = false
+  let nonZero = false
   for (let i = digits.length - 1; i >= 0; i--) {
     let digit = digits.charCodeAt(i) - 48
+    if (digit < 0 || digit > 9) {
+      return false
+    }
+    if (digit !== 0) {
+      nonZero = true
+    }
     if (doubleDigit) {
       digit *= 2
       if (digit > 9) {
@@ -79,7 +86,7 @@ export function isLuhnValid(digits: string): boolean {
     sum += digit
     doubleDigit = !doubleDigit
   }
-  return sum % 10 === 0
+  return nonZero && sum % 10 === 0
 }
 
 function hasPaymentCardPan(text: string): boolean {
@@ -88,6 +95,10 @@ function hasPaymentCardPan(text: string): boolean {
   while (match !== null) {
     const tokens = match[0].split(/[ -]+/)
     for (let start = 0; start < tokens.length; start++) {
+      const firstChar = tokens[start].charCodeAt(0)
+      if (!(firstChar >= 50 && firstChar <= 54)) {
+        continue
+      }
       let digits = ""
       for (let end = start; end < tokens.length; end++) {
         digits += tokens[end]

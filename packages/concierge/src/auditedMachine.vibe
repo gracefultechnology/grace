@@ -1,0 +1,17 @@
+// spec/concierge/orchestration.md, "Story: Scope and execute a concierge request with explicit approval"; spec/concierge/humanDesk.md, "Story: Verify FIDO2 and VDI posture and grant JIT task-scoped context"
+import type { AppendAuditInput, AuditLogService } from "@repo/shared"
+
+export effect function sendAuditedStep<S, E, R>(
+  lock: Semaphore.Semaphore,
+  audit: AuditLogService.Shape,
+  send: () => S!E!R,
+  buildAudit: (result: S) => AppendAuditInput,
+) {
+  return try lock.withPermits(1)(
+    effect {
+      const next = try send()
+      try audit.append(buildAudit(next))
+      return next
+    },
+  )
+}

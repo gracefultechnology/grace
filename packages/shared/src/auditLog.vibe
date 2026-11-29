@@ -80,10 +80,10 @@ export const createAuditLogLive = (
       effect {
         const m = try Machine
         const lock = try Semaphore.make(1)
-        const recordsRef = try Ref.make<readonly ChainedAuditRecord[]>([...initialRecords])
+        const records: ChainedAuditRecord[] = [...initialRecords]
         return {
           state: () => m.get(),
-          chain: () => Ref.get(recordsRef),
+          chain: () => sync(() => records.slice()),
           append: (input) =>
             lock.withPermits(1)(
               effect {
@@ -102,9 +102,8 @@ export const createAuditLogLive = (
                   )
                   const purged = try m.send({ type: "purgeEphemeralRaw" }, "AuditEnclaveService")
                   const nowMs = try Clock.currentTimeMillis
-                  const existing = try Ref.get(recordsRef)
                   const prevHashHex =
-                    existing.length > 0 ? existing[existing.length - 1].entryHashHex : GENESIS_AUDIT_HASH_HEX
+                    records.length > 0 ? records[records.length - 1].entryHashHex : GENESIS_AUDIT_HASH_HEX
                   const record = hashChainEntry(crypto.sha256Hex, prevHashHex, {
                     seq: appended.state.lastSeq,
                     householdId,
@@ -114,7 +113,7 @@ export const createAuditLogLive = (
                     actionCode,
                     timestampIso: formatIsoTimestamp(nowMs),
                   })
-                  try Ref.set(recordsRef, [...existing, record])
+                  records.push(record)
                   return { state: purged.state, out: appended.out, record }
                 }
               },
@@ -123,7 +122,6 @@ export const createAuditLogLive = (
             lock.withPermits(1)(
               effect {
                 const sealed = try m.send({ type: "sealMerkleBatch" }, by)
-                const records = try Ref.get(recordsRef)
                 const merkleRootHex = computeMerkleRoot(
                   crypto.sha256Hex,
                   records.slice(0, sealed.state.sealedSeq).map((entry) => entry.entryHashHex),
@@ -138,10 +136,7 @@ export const createAuditLogLive = (
             ),
           extendRetention: (targetDays, by) => lock.withPermits(1)(m.send({ type: "extendRetention", targetDays }, by)),
           verifyChain: (expectedRootHex) =>
-            effect {
-              const records = try Ref.get(recordsRef)
-              return verifyAuditChain(crypto.sha256Hex, records, expectedRootHex)
-            },
+            sync(() => verifyAuditChain(crypto.sha256Hex, records, expectedRootHex)),
         }
       },
     ),

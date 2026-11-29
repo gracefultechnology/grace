@@ -1,5 +1,7 @@
 // spec/shared/auditLog.md, "Each appended entry advances the sequence monotonically and chains to the prior head hash"
 
+import { bytesToHex } from "./cryptoTypes.ts"
+
 const SHA256_K = new Uint32Array([
   0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
   0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
@@ -104,12 +106,7 @@ export function sha256Bytes(input: Uint8Array | string): Uint8Array {
 
 /** @throws {never} */
 export function sha256Hex(input: Uint8Array | string): string {
-  const digest = sha256Bytes(input)
-  let hex = ""
-  for (const byte of digest) {
-    hex += byte.toString(16).padStart(2, "0")
-  }
-  return hex
+  return bytesToHex(sha256Bytes(input))
 }
 
 /** @throws {never} */

@@ -1,7 +1,7 @@
 // spec/shared/vaultCrypto.md, "Plaintext secrets stay strictly inside SecretVaultItem and never leak to public state or unauthorized roles"
 
 import {
-  argon2Sync,
+  argon2,
   createCipheriv,
   createDecipheriv,
   createHash,
@@ -20,14 +20,6 @@ import { zeroize } from "./shamir.ts"
 
 function copyView(source: ArrayBufferView): Uint8Array {
   return new Uint8Array(source.buffer.slice(source.byteOffset, source.byteOffset + source.byteLength))
-}
-
-function resolveSync<T>(fn: () => T): Promise<T> {
-  try {
-    return Promise.resolve(fn())
-  } catch (cause) {
-    return Promise.reject(cause instanceof Error ? cause : new Error(String(cause)))
-  }
 }
 
 function aesGcmEncrypt(key: Uint8Array, plaintext: Uint8Array, aad: Uint8Array): ct.AesGcmParts {
@@ -72,18 +64,27 @@ function generateNodeKeyPair(kind: "x25519" | "ed25519"): { readonly publicKeyDe
 
 export const nodeCryptoBackend: ct.CryptoBackend = {
   kdf(passphrase, nonce, profile = ct.STANDARD_ARGON2_PROFILE): Promise<Uint8Array> {
-    return resolveSync(() => {
+    return new Promise<Uint8Array>((resolve, reject) => {
       ct.assertValidArgon2Profile(profile)
       ct.assertValidKdfNonce(nonce)
-      const derived = argon2Sync("argon2id", {
-        message: passphrase,
-        nonce,
-        memory: profile.memory,
-        passes: profile.passes,
-        parallelism: profile.parallelism,
-        tagLength: profile.tagLength,
-      })
-      return copyView(derived)
+      argon2(
+        "argon2id",
+        {
+          message: passphrase,
+          nonce,
+          memory: profile.memory,
+          passes: profile.passes,
+          parallelism: profile.parallelism,
+          tagLength: profile.tagLength,
+        },
+        (err, derived) => {
+          if (err !== null) {
+            reject(err)
+            return
+          }
+          resolve(copyView(derived))
+        },
+      )
     })
   },
 
@@ -99,15 +100,19 @@ export const nodeCryptoBackend: ct.CryptoBackend = {
   },
 
   generateX25519KeyPair(): Promise<ct.X25519KeyPair> {
-    return resolveSync(() => generateNodeKeyPair("x25519"))
+    return new Promise<ct.X25519KeyPair>((resolve) => {
+      resolve(generateNodeKeyPair("x25519"))
+    })
   },
 
   generateEd25519KeyPair(): Promise<ct.Ed25519KeyPair> {
-    return resolveSync(() => generateNodeKeyPair("ed25519"))
+    return new Promise<ct.Ed25519KeyPair>((resolve) => {
+      resolve(generateNodeKeyPair("ed25519"))
+    })
   },
 
   wrapHouseholdKek(input): Promise<ct.WrappedKekEnvelope> {
-    return resolveSync(() => {
+    return new Promise<ct.WrappedKekEnvelope>((resolve) => {
       ct.assertWrapScope(input)
       const ephemeral = generateKeyPairSync("x25519")
       const ephemeralPublicKeyHex = ct.bytesToHex(copyView(ephemeral.publicKey.export({ type: "spki", format: "der" })))
@@ -123,7 +128,7 @@ export const nodeCryptoBackend: ct.CryptoBackend = {
         const unsigned = ct.buildUnsignedKekEnvelope(input, ephemeralPublicKeyHex, sealed)
         const grantorKey = createPrivateKey({ key: Buffer.from(input.grantorKeyPair.privateKeyDer), format: "der", type: "pkcs8" })
         const signature = sign(null, ct.kekSignatureTranscript(unsigned), grantorKey)
-        return { ...unsigned, signatureHex: ct.bytesToHex(signature) }
+        resolve({ ...unsigned, signatureHex: ct.bytesToHex(signature) })
       } finally {
         zeroize(sharedSecret)
         zeroize(wrapKey)
@@ -132,7 +137,7 @@ export const nodeCryptoBackend: ct.CryptoBackend = {
   },
 
   unwrapHouseholdKek(input): Promise<Uint8Array> {
-    return resolveSync(() => {
+    return new Promise<Uint8Array>((resolve) => {
       const { envelope } = input
       ct.assertEnvelopeScope(envelope)
       if (!timingSafeEqualStrings(envelope.grantorPublicKeyHex, ct.bytesToHex(input.expectedGrantorPublicKeyDer))) {
@@ -156,7 +161,7 @@ export const nodeCryptoBackend: ct.CryptoBackend = {
           ct.kekAad(envelope.householdId, envelope.memberId, envelope.epoch, envelope.ephemeralPublicKeyHex),
         )
         ct.assertValidKeyBytes(householdKek, "unwrapped householdKek")
-        return householdKek
+        resolve(householdKek)
       } finally {
         zeroize(sharedSecret)
         zeroize(wrapKey)
@@ -165,13 +170,13 @@ export const nodeCryptoBackend: ct.CryptoBackend = {
   },
 
   sealVaultItem(input): Promise<ct.SealedVaultCiphertext> {
-    return resolveSync(() => {
+    return new Promise<ct.SealedVaultCiphertext>((resolve) => {
       ct.assertSealScope(input)
       const itemDek = copyView(nodeRandomBytes(32))
       try {
         const wrappedDek = aesGcmEncrypt(input.householdKek, itemDek, ct.dekAad(input.itemId, input.origin, input.epoch))
         const sealedItem = aesGcmEncrypt(itemDek, input.plaintext, ct.itemAad(input.itemId, input.origin, input.epoch))
-        return ct.buildSealedVaultCiphertext(input, wrappedDek, sealedItem)
+        resolve(ct.buildSealedVaultCiphertext(input, wrappedDek, sealedItem))
       } finally {
         zeroize(itemDek)
       }
@@ -179,7 +184,7 @@ export const nodeCryptoBackend: ct.CryptoBackend = {
   },
 
   openVaultItem(input): Promise<Uint8Array> {
-    return resolveSync(() => {
+    return new Promise<Uint8Array>((resolve) => {
       if (input.sealed.version !== 1) throw new Error("Unsupported sealed vault item version")
       ct.assertValidKeyBytes(input.householdKek, "householdKek")
       const { sealed } = input
@@ -192,12 +197,14 @@ export const nodeCryptoBackend: ct.CryptoBackend = {
       )
       try {
         ct.assertValidKeyBytes(itemDek, "unwrapped itemDek")
-        return aesGcmDecrypt(
-          itemDek,
-          sealed.itemIvHex,
-          sealed.ciphertextHex,
-          sealed.authTagHex,
-          ct.itemAad(sealed.itemId, sealed.origin, sealed.epoch),
+        resolve(
+          aesGcmDecrypt(
+            itemDek,
+            sealed.itemIvHex,
+            sealed.ciphertextHex,
+            sealed.authTagHex,
+            ct.itemAad(sealed.itemId, sealed.origin, sealed.epoch),
+          ),
         )
       } finally {
         zeroize(itemDek)

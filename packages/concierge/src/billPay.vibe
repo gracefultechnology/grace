@@ -19,9 +19,11 @@ import {
   Rejected as BillPayRejected,
   type SecretCardPan,
   type ServerBillRecord,
-  canEvaluateBill,
+  canDispatchPayment,
   channelForPayee,
+  dispatchPayment as previewDispatchPayment,
   initial as billPayInitial,
+  isBillHousehold,
   isSpikeOver25Percent,
   machine,
   requiresCoSign,
@@ -130,23 +132,16 @@ export const billPayGuardrailFromMachine = Layer.effect(
 
     effect function loadPlaidAverage(householdOpaqueId: string) {
       const cleanId = householdOpaqueId.trim()
-      const scrubbed = try scrubber.scrubAndDispatch({
+      const { step: scrubbed, projected } = try scrubber.scrubAndProject({
         vendor: "PlaidVendor",
         fieldKind: "OpaqueHouseholdIdField",
-        publicValue: cleanId,
+        rawPayload: { householdId: cleanId },
         by: "BillingBroker",
       })
-      if (scrubbed.state.lastDecision !== "DispatchedClean") {
+      if (!projected.ok || scrubbed.state.lastDecision !== "DispatchedClean") {
         throw new BillPayBoundaryBlocked({
-          decision: scrubbed.state.lastDecision,
-          detail: "Plaid household identifier failed Zone-2 scrubbing",
-        })
-      }
-      const projected = try scrubber.projectPayload("PlaidVendor", { householdId: cleanId })
-      if (!projected.ok) {
-        throw new BillPayBoundaryBlocked({
-          decision: projected.decision,
-          detail: projected.detail,
+          decision: projected.ok ? scrubbed.state.lastDecision : projected.decision,
+          detail: projected.ok ? "Plaid household identifier failed Zone-2 scrubbing" : projected.detail,
         })
       }
       return try provider.fetchRollingAverageCents(cleanId)
@@ -191,24 +186,18 @@ export const billPayGuardrailFromMachine = Layer.effect(
               preferDigitalCheck: req.preferDigitalCheck,
               fundingTokenRef,
             }
+            const needsPlaid = req.usePlaidRollingAvg === true || req.rollingAvgCents === undefined
             const current = try billMachine.get()
-            const preCheckAvg = req.rollingAvgCents ?? 0
-            if (
-              !canEvaluateBill(
-                current,
-                payeeRef,
-                req.amountCents,
-                preCheckAvg,
-                req.payeeVerified,
-                req.portalSupported,
-                req.preferDigitalCheck,
-                fundingTokenRef,
-                req.by,
-              )
-            ) {
-              return try sendBillSafe({ ...baseEvent, rollingAvgCents: preCheckAvg }, req.by)
+            const canPrecheck =
+              current.phase === "BillIdle"
+              && payeeRef !== ""
+              && req.amountCents > 0
+              && fundingTokenRef !== ""
+              && (req.by === "BillSystem" || isBillHousehold(req.by))
+            if (needsPlaid && !canPrecheck) {
+              return try sendBillSafe({ ...baseEvent, rollingAvgCents: -1 }, req.by)
             }
-            const rollingAvgCents = req.usePlaidRollingAvg === true || req.rollingAvgCents === undefined
+            const rollingAvgCents = needsPlaid
               ? try loadPlaidAverage(req.householdId)
               : req.rollingAvgCents
             const step = try sendBillSafe({ ...baseEvent, rollingAvgCents }, req.by)
@@ -261,8 +250,12 @@ export const billPayGuardrailFromMachine = Layer.effect(
       effect dispatchPayment(householdId: string, by: BillGuardActor) {
         return try gate.withPermits(1)(
           effect {
-            const step = try sendBillSafe({ type: "dispatchPayment" }, by)
-            const eff = step.out[0]
+            const current = try billMachine.get()
+            if (!canDispatchPayment(current, by)) {
+              try sendBillSafe({ type: "dispatchPayment" }, by)
+            }
+            const preview = previewDispatchPayment(current, by)
+            const eff = preview.out[0]
             if (eff === undefined) {
               throw new ProviderBoundaryError({
                 provider: "BillPayProvider",
@@ -276,6 +269,7 @@ export const billPayGuardrailFromMachine = Layer.effect(
               when { tag: "DispatchCheckbookCheck", let payeeRef, let amountCents, let checkMode }:
                 provider.dispatchCheckbookCheck({ payeeRef, amountCents, checkMode });
             }
+            const step = try sendBillSafe({ type: "dispatchPayment" }, by)
             try audit.append({
               householdId,
               category: "Phi",

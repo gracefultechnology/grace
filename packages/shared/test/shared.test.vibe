@@ -91,13 +91,31 @@ describe("AuditLogService SHA-256 hash chain, Merkle sealing, secret purge, and 
           const sealed = try audit.sealBatch("AuditEnclaveService")
           const verified = try audit.verifyChain(sealed.merkleRootHex)
           const records = try audit.chain()
+          const recordsSnapshot = try audit.chain()
 
           const tamperedRecords = [
             records[0],
             { ...records[1], actionCode: "tampered.action" },
           ]
           const tamperCheck = shared.verifyAuditChain(shared.defaultCryptoBackend.sha256Hex, tamperedRecords, sealed.merkleRootHex)
-          const wrongRootCheck = shared.verifyAuditChain(shared.defaultCryptoBackend.sha256Hex, records, "f".repeat(64))
+          let matchHashCalls = 0
+          const matchCountCheck = shared.verifyAuditChain(
+            (input) => {
+              matchHashCalls += 1
+              return shared.defaultCryptoBackend.sha256Hex(input)
+            },
+            records,
+            sealed.merkleRootHex,
+          )
+          let mismatchHashCalls = 0
+          const wrongRootCheck = shared.verifyAuditChain(
+            (input) => {
+              mismatchHashCalls += 1
+              return shared.defaultCryptoBackend.sha256Hex(input)
+            },
+            records,
+            "f".repeat(64),
+          )
 
           const dropRetention = try exit(audit.extendRetention(2191, "AuditPrimaryCaregiver"))
           const extended = try audit.extendRetention(3650, "AuditPrimaryCaregiver")
@@ -142,8 +160,13 @@ describe("AuditLogService SHA-256 hash chain, Merkle sealing, secret purge, and 
             assert.strictEqual(tamperCheck.ok, false)
             assert.strictEqual(tamperCheck.brokenAtSeq, 2)
             assert.strictEqual(tamperCheck.reason, "entry_hash_mismatch")
+            assert.strictEqual(matchCountCheck.ok, true)
             assert.strictEqual(wrongRootCheck.ok, false)
             assert.strictEqual(wrongRootCheck.reason, "merkle_root_mismatch")
+            assert.strictEqual(wrongRootCheck.merkleRootHex, sealed.merkleRootHex)
+            assert.strictEqual(mismatchHashCalls, matchHashCalls)
+            assert.notStrictEqual(records, recordsSnapshot)
+            assert.deepStrictEqual(records, recordsSnapshot)
             assert.strictEqual(Exit.isFailure(dropRetention), true)
             assert.strictEqual(extended.state.retentionDays, 3650)
             assert.strictEqual(Exit.isFailure(blankActionRejected), true)
@@ -194,8 +217,23 @@ describe("VaultCryptoService Argon2id, HPKE/Ed25519, AES-256-GCM, and 72h Shamir
       provide shared.vaultCryptoLive() {
         const vault = try shared.VaultCryptoService
         const nonce = try Effect.try(() => shared.defaultCryptoBackend.randomBytes(16))
-        const derivedA = try vault.deriveKey("grace-caregiver-passphrase", nonce, shared.MOBILE_FLOOR_ARGON2_PROFILE)
-        const derivedB = try vault.deriveKey("grace-caregiver-passphrase", nonce, shared.MOBILE_FLOOR_ARGON2_PROFILE)
+        const [derivedA, derivedB] = try tryPromise(() =>
+          Promise.all([
+            shared.defaultCryptoBackend.kdf("grace-caregiver-passphrase", nonce, shared.MOBILE_FLOOR_ARGON2_PROFILE),
+            shared.defaultCryptoBackend.kdf("grace-caregiver-passphrase", nonce, shared.MOBILE_FLOOR_ARGON2_PROFILE),
+          ]),
+        )
+        const derivedViaVault = try vault.deriveKey("grace-caregiver-passphrase", nonce, shared.MOBILE_FLOOR_ARGON2_PROFILE)
+        const allByteValues = Uint8Array.from({ length: 256 }, (_, idx) => idx)
+        const allBytesHex = shared.bytesToHex(allByteValues)
+        const decodedLower = try Effect.try(() => shared.hexToBytes(allBytesHex))
+        const decodedUpper = try Effect.try(() => shared.hexToBytes(allBytesHex.toUpperCase()))
+        const decodedEmpty = try Effect.try(() => shared.hexToBytes(""))
+        const oddHexFail = try exit(Effect.try(() => shared.hexToBytes("abc")))
+        const badCharHexFail = try exit(Effect.try(() => shared.hexToBytes("0g")))
+        const exactBuf = shared.toArrayBuffer(allByteValues)
+        const subView = allByteValues.subarray(4, 12)
+        const copiedSubBuf = shared.toArrayBuffer(subView)
         const weakProfileFail = try exit(
           vault.deriveKey("grace-caregiver-passphrase", nonce, {
             variant: "argon2id",
@@ -324,6 +362,18 @@ describe("VaultCryptoService Argon2id, HPKE/Ed25519, AES-256-GCM, and 72h Shamir
         try Effect.try(() => {
           assert.strictEqual(derivedA.byteLength, 32)
           assert.strictEqual(shared.bytesToHex(derivedA), shared.bytesToHex(derivedB))
+          assert.strictEqual(shared.bytesToHex(derivedA), shared.bytesToHex(derivedViaVault))
+          assert.strictEqual(allBytesHex.length, 512)
+          assert.strictEqual(allBytesHex.startsWith("000102"), true)
+          assert.strictEqual(allBytesHex.endsWith("fdfeff"), true)
+          assert.deepStrictEqual(decodedLower, allByteValues)
+          assert.deepStrictEqual(decodedUpper, allByteValues)
+          assert.strictEqual(decodedEmpty.byteLength, 0)
+          assert.strictEqual(Exit.isFailure(oddHexFail), true)
+          assert.strictEqual(Exit.isFailure(badCharHexFail), true)
+          assert.strictEqual(exactBuf, allByteValues.buffer)
+          assert.notStrictEqual(copiedSubBuf, allByteValues.buffer)
+          assert.deepStrictEqual(new Uint8Array(copiedSubBuf), subView)
           assert.strictEqual(Exit.isFailure(weakProfileFail), true)
           assert.strictEqual(Exit.isFailure(emptyHouseholdGrantDenied), true)
           assert.strictEqual(shared.bytesToHex(unwrappedNode), shared.bytesToHex(householdKek))
@@ -479,7 +529,14 @@ describe("DocumentVaultService secret-leak quarantine, visibility scopes, and 15
         const prefixedPhonePanScan = shared.scanForLeakedSecrets("555-1234 4111-1111-1111-1111")
         const trailingDigitsPanScan = shared.scanForLeakedSecrets("4111 1111 1111 1111 30301")
         const mastercard2SeriesScan = shared.scanForLeakedSecrets("Card 2221 0000 0000 0009")
+        const nonBinDigitsScan = shared.scanForLeakedSecrets("Order 1111 1111 1111 1114 and 8000 0000 0000 0002")
         try Effect.try(() => {
+          assert.strictEqual(shared.isLuhnValid("4111111111111111"), true)
+          assert.strictEqual(shared.isLuhnValid("0000000000000000"), false)
+          assert.strictEqual(shared.isLuhnValid("411111111111111a"), false)
+          assert.strictEqual(shared.isLuhnValid("411111111111"), false)
+          assert.strictEqual(shared.isLuhnValid("41111111111111111111"), false)
+          assert.strictEqual(nonBinDigitsScan.secretDetected, false)
           assert.strictEqual(shortVisaScan.secretDetected, true)
           assert.deepStrictEqual(shortVisaScan.matchedKinds, ["payment_card_pan"])
           assert.strictEqual(prefixedZipPanScan.secretDetected, true)

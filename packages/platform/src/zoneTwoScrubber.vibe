@@ -44,10 +44,35 @@ export type ZoneTwoDispatchRequest = {
   readonly by: BoundaryActor
 }
 
+export type ZoneTwoProjectedDispatchRequest = {
+  readonly vendor: ZoneTwoVendor
+  readonly fieldKind: FieldKind
+  readonly rawPayload: unknown
+  readonly attachedPhi?: string
+  readonly by: BoundaryActor
+}
+
+export type ZoneTwoProjectedDispatchResult = {
+  readonly step: BoundaryStep
+  readonly projected: ZoneTwoProjectedPayload
+}
+
+function projectedPublicValue(projected: Extract<ZoneTwoProjectedPayload, { readonly ok: true }>): string {
+  return match (projected) {
+    when { vendor: "StripeVendor", let payload }: payload.householdId;
+    when { vendor: "PlaidVendor", let payload }: payload.householdId;
+    when { vendor: "InstacartVendor", let payload }: payload.deliveryAddress;
+    when { vendor: "UberGuestVendor", let payload }: payload.curbsideMobilityNote ?? payload.deliveryAddress;
+    when { vendor: "GooglePlacesVendor", let payload }: payload.placeCategoryQuery;
+    when { vendor: "ApnsFcmVendor", let payload }: payload.category;
+  }
+}
+
 export service ZoneTwoScrubberService {
   state(): BoundaryState!!
   stageZoneOnePhi(phiNote: string, by: BoundaryActor): BoundaryStep!ZoneTwoRejected
   scrubAndDispatch(req: ZoneTwoDispatchRequest): BoundaryStep!ZoneTwoRejected
+  scrubAndProject(req: ZoneTwoProjectedDispatchRequest): ZoneTwoProjectedDispatchResult!ZoneTwoRejected
   projectPayload(vendor: ZoneTwoVendor, rawPayload: unknown): ZoneTwoProjectedPayload!!
 }
 
@@ -60,6 +85,26 @@ export const zoneTwoScrubberFromMachine = Layer.effect(ZoneTwoScrubberService, e
       ? err.state
       : { ...err.state, zoneOnePhiContext: "[REDACTED_PHI]" }
     return new ZoneTwoRejected({ event: err.event, state: safeState, by: err.by })
+  }
+
+  effect function sendBoundaryEvent(
+    vendor: ZoneTwoVendor,
+    fieldKind: FieldKind,
+    safePublicValue: string,
+    attachedPhi: string,
+    by: BoundaryActor,
+  ) {
+    const current = try boundary.get()
+    const eventType = !canDispatchZoneTwo(current, vendor, fieldKind, safePublicValue, attachedPhi, by)
+      && canBlockZoneTwo(current, vendor, fieldKind, safePublicValue, attachedPhi, by)
+      ? "blockZoneTwo" as const
+      : "dispatchZoneTwo" as const
+    return boundary.send(
+      { type: eventType, vendor, fieldKind, publicValue: safePublicValue, attachedPhi },
+      by,
+    ) catch effect (err) => {
+      throw scrubRejected(err)
+    }
   }
 
   return {
@@ -77,22 +122,33 @@ export const zoneTwoScrubberFromMachine = Layer.effect(ZoneTwoScrubberService, e
     },
     effect scrubAndDispatch(req: ZoneTwoDispatchRequest) {
       return try serial.withPermits(1)(effect {
-        const current = try boundary.get()
         const publicValue = req.publicValue.trim()
         const phiInPublic = detectPhiLeak(publicValue)
         const attachedPhi = (req.attachedPhi ?? "") !== "" || phiInPublic ? "phi_detected" : ""
         const safePublicValue = phiInPublic ? "[REDACTED_PHI]" : publicValue
-        const eventType = canDispatchZoneTwo(current, req.vendor, req.fieldKind, safePublicValue, attachedPhi, req.by)
-          ? "dispatchZoneTwo" as const
-          : canBlockZoneTwo(current, req.vendor, req.fieldKind, safePublicValue, attachedPhi, req.by)
-            ? "blockZoneTwo" as const
-            : "dispatchZoneTwo" as const
-        return boundary.send(
-          { type: eventType, vendor: req.vendor, fieldKind: req.fieldKind, publicValue: safePublicValue, attachedPhi },
-          req.by,
-        ) catch effect (err) => {
-          throw scrubRejected(err)
+        return try sendBoundaryEvent(req.vendor, req.fieldKind, safePublicValue, attachedPhi, req.by)
+      })
+    },
+    effect scrubAndProject(req: ZoneTwoProjectedDispatchRequest) {
+      return try serial.withPermits(1)(effect {
+        const projected = projectForZoneTwo(req.vendor, req.rawPayload)
+        if (projected.ok) {
+          const attachedPhi = (req.attachedPhi ?? "") !== "" ? "phi_detected" : ""
+          const publicValue = projectedPublicValue(projected).trim()
+          const step = try sendBoundaryEvent(req.vendor, req.fieldKind, publicValue, attachedPhi, req.by)
+          return { step, projected }
         }
+        const blockField: FieldKind = projected.decision === "BlockedUnallowlisted"
+          ? "UnlistedCustomField"
+          : req.fieldKind
+        const attachedPhi = projected.decision === "BlockedPhiDetected" || (req.attachedPhi ?? "") !== ""
+          ? "phi_detected"
+          : ""
+        const safePublicValue = projected.decision === "BlockedEmptyValue"
+          ? ""
+          : "[REDACTED_PHI]"
+        const step = try sendBoundaryEvent(req.vendor, blockField, safePublicValue, attachedPhi, req.by)
+        return { step, projected }
       })
     },
     effect projectPayload(vendor: ZoneTwoVendor, rawPayload: unknown) {

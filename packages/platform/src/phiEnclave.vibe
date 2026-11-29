@@ -24,6 +24,7 @@ export {
   type HdekStatus,
   type PhiEnclave,
   PhiEnclaveRejected,
+  isExecutedBaaZoneOne as isEndpointZoneOneBaa,
   minWormRetentionDays,
   phiEnclaveInitial,
 }
@@ -54,10 +55,6 @@ export error PhiRouteDenied {
   reason: PhiRouteDenialReason
   state: PhiEnclave
   out: readonly EnclaveEffect[]
-}
-
-export function isEndpointZoneOneBaa(ep: CloudEndpoint): boolean {
-  return isExecutedBaaZoneOne(ep)
 }
 
 function classifyDenialReason(current: PhiEnclave, req: PhiRouteRequest): PhiRouteDenialReason {
@@ -99,25 +96,15 @@ export const phiEnclaveFromMachine = Layer.effect(PhiEnclaveService, effect {
           }, req.by)
         }
         const reason = classifyDenialReason(current, req)
-        if (canRejectUnsafeRoute(current, req.rlsHousehold, req.kmsHousehold, req.endpoint, req.baaExecuted, "EnclaveSystem")) {
-          const denied = try enclave.send({
-            type: "rejectUnsafeRoute",
-            rlsHousehold: req.rlsHousehold,
-            kmsHousehold: req.kmsHousehold,
-            endpoint: req.endpoint,
-            baaExecuted: req.baaExecuted,
-          }, "EnclaveSystem")
-          throw new PhiRouteDenied({
-            endpoint: req.endpoint,
-            rlsHousehold: req.rlsHousehold,
-            kmsHousehold: req.kmsHousehold,
-            baaExecuted: req.baaExecuted,
-            by: req.by,
-            reason,
-            state: denied.state,
-            out: denied.out,
-          })
-        }
+        const denied = canRejectUnsafeRoute(current, req.rlsHousehold, req.kmsHousehold, req.endpoint, req.baaExecuted, "EnclaveSystem")
+          ? try enclave.send({
+              type: "rejectUnsafeRoute",
+              rlsHousehold: req.rlsHousehold,
+              kmsHousehold: req.kmsHousehold,
+              endpoint: req.endpoint,
+              baaExecuted: req.baaExecuted,
+            }, "EnclaveSystem")
+          : { state: current, out: [] as readonly EnclaveEffect[] }
         throw new PhiRouteDenied({
           endpoint: req.endpoint,
           rlsHousehold: req.rlsHousehold,
@@ -125,8 +112,8 @@ export const phiEnclaveFromMachine = Layer.effect(PhiEnclaveService, effect {
           baaExecuted: req.baaExecuted,
           by: req.by,
           reason,
-          state: current,
-          out: [],
+          state: denied.state,
+          out: denied.out,
         })
       })
     },
@@ -139,7 +126,7 @@ export const phiEnclaveFromMachine = Layer.effect(PhiEnclaveService, effect {
     effect executeCryptoShred(targetHousehold: number, by: EnclaveActor) {
       return try gate.withPermits(1)(enclave.send({ type: "executeCryptoShred", targetHousehold }, by))
     },
-    isEndpointZoneOneBaa,
+    isEndpointZoneOneBaa: isExecutedBaaZoneOne,
   }
 })
 
