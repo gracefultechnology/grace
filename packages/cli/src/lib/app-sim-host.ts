@@ -615,7 +615,7 @@ function buildClefGraceReply(args: {
     const effectiveCommit = consequence === "commit" || rawTier === "commit";
     const operation = kind === "follow" ? "follow" : "click";
     const isCookieBanner = /^(?:accept|allow|reject|decline)\s+(?:all\s+)?cookies?$/iu.test(label.trim());
-    const isFinalCommitLabel = /\b(?:submit\s+(?:payment|order|refill|request|form|renewal)|pay\s+(?:now|\$\d|today)|confirm\s*(?:&|and)?\s*(?:pay|submit|order|refill|cancel|enrollment|renew)|place\s+(?:my\s+)?order|complete\s+(?:payment|order|purchase|enrollment|cancellation)|authorize\s+(?:payment|debit)|schedule\s+payment|finish\s*(?:&|and)?\s*(?:pay|submit)|yes,\s*cancel\s+my\s+membership|confirm\s+cancellation|send\s+(?:reply|message)|renew\s+(?:policy|homeowners)|update\s+payment\s+method|save\s+payment\s+method)\b/iu.test(label.trim());
+    const isFinalCommitLabel = /^(?:submit\s+(?:payment|order|refill|request|form|renewal).*|pay\s+(?:now|\$\d[\d.,]*|today)(?:\s*\(?\$?[\d.,]+\)?)?$|confirm\s*(?:&|and)?\s*(?:pay|submit|order|refill|cancel|enrollment|renew).*|place\s+(?:my\s+)?order.*|complete\s+(?:payment|order|purchase|enrollment|cancellation).*|authorize\s+(?:payment|debit).*|schedule\s+payment.*|finish\s*(?:&|and)?\s*(?:pay|submit).*|yes,\s*cancel\s+my\s+membership.*|confirm\s+cancellation.*|send\s+(?:reply|message).*|renew\s+(?:policy|homeowners).*|update\s+payment\s+method.*|save\s+payment\s+method.*|save\s+card.*)$/iu.test(label.trim());
     if (isCookieBanner || (effectiveCommit && !isFinalCommitLabel)) {
       return {
         replyJson: JSON.stringify({
@@ -1113,9 +1113,12 @@ async function handleSimChatCompletions(
     }
     const hasPasswordOrOtp =
       rawElements.some(
-        (el) => isRecord(el) && (el.type === "password" || el.sensitive === "password" || el.sensitive === "one-time-code" || el.sensitive === "otp"),
+        (el) =>
+          isRecord(el) &&
+          el.filled !== true &&
+          (el.type === "password" || el.sensitive === "password" || el.sensitive === "one-time-code" || el.sensitive === "otp"),
       ) ||
-      forms.some((f) => isRecord(f) && (f.hasPassword === true || f.hasOtp === true)) ||
+      forms.some((f) => isRecord(f) && (f.hasPassword === true || f.hasOtp === true) && !rawElements.some((el) => isRecord(el) && el.type === "password" && el.filled === true)) ||
       rawBlockers.some((b) => isRecord(b) && asString(b.kind) === "login-wall");
     if (hasPasswordOrOtp) {
       state.latestRawSnapshot = null;

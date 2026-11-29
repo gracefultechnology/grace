@@ -348,9 +348,10 @@ async function runDeepDomOp(
       const hasCaptcha =
         /\b(?:verify you are human|i am not a robot|complete the captcha|captcha verification|recaptcha|hcaptcha|turnstile)\b/iu.test(bodyText) ||
         all.some((el) => el instanceof HTMLElement && visible(el) && /captcha|recaptcha|hcaptcha|turnstile/iu.test(`${el.id} ${el.className?.toString?.() ?? ""}`));
+      const hasPasswordInput = inputs.some((el) => el.type === "password" && !/\b(?:cvv|cvc|csc|security\s*code)\b/iu.test(hintOf(el)));
       return {
         hasCaptcha,
-        hasPasswordInput: inputs.some((el) => el.type === "password"),
+        hasPasswordInput,
         hasOtpInput: inputs.some((el) => el.type !== "password" && /\b(code|otp|verify|verification|mfa|2fa|one[- ]time)\b/iu.test(hintOf(el)) && el.value.trim() === ""),
         hasMbiInput: inputs.some((el) => /\b(mbi|medicare|beneficiary)\b/iu.test(hintOf(el)) && el.value.trim() === ""),
         hasBankInput: inputs.some((el) => /\b(routing|account\s*number)\b/iu.test(hintOf(el)) && el.value.trim() === ""),
@@ -450,7 +451,7 @@ async function runDeepDomOp(
     }
 
     if (arg.mode === "password") {
-      const pw = inputs.find((el) => el.type === "password");
+      const pw = inputs.find((el) => el.type === "password" && !/\b(?:cvv|cvc|csc|security\s*code)\b/iu.test(hintOf(el)));
       if (!pw || !arg.password) return false;
       const user = inputs.find((el) =>
         el !== pw && (el.type === "email" || el.type === "text" || el.type === "tel") && el.value.trim() === "");
@@ -540,6 +541,16 @@ export async function completePrivateEntryInTarget(args: {
   const pwEmail = isGoogle ? asString(googleCreds.email) || email : email;
   const pwUsername = isGoogle ? asString(googleCreds.email) || username : username;
   const pwSecret = isGoogle ? asString(googleCreds.password) || password : password;
+  const cardNum = asString(card.number);
+  if (cardNum && await fillSecretInTarget(args.target, {
+    mode: "card",
+    number: cardNum,
+    exp: asString(card.expiry) || asString(card.exp),
+    cvv: asString(card.cvv) || asString(card.securityCode),
+    name: asString(card.name),
+  })) {
+    return true;
+  }
   if (pwSecret && await fillSecretInTarget(args.target, { mode: "password", email: pwEmail, username: pwUsername, password: pwSecret })) {
     return true;
   }
@@ -551,16 +562,6 @@ export async function completePrivateEntryInTarget(args: {
   const routing = asString(checking.routing) || asString(checking.routingNumber) || "021000021";
   const account = asString(checking.account) || asString(checking.accountNumber);
   if (account && await fillSecretInTarget(args.target, { mode: "bank", routing, account, name: asString(checking.name) })) {
-    return true;
-  }
-  const cardNum = asString(card.number);
-  if (cardNum && await fillSecretInTarget(args.target, {
-    mode: "card",
-    number: cardNum,
-    exp: asString(card.expiry) || asString(card.exp),
-    cvv: asString(card.cvv) || asString(card.securityCode),
-    name: asString(card.name),
-  })) {
     return true;
   }
   const otpCode = await fetchLatestOtpCode(args.agentInputs);
@@ -645,10 +646,13 @@ export function classifyVisibleGracePrompt(snapshot: GraceUiSnapshot): VisibleGr
               : sig.hasFileInput
                 ? "file"
                 : undefined;
-  if (activePrivateField && (snapshot.hasTaskProblem || resumeBtn !== undefined || privateSignInHintRe.test(lastGrace))) {
+  if (
+    (activePrivateField && (snapshot.hasTaskProblem || resumeBtn !== undefined || privateSignInHintRe.test(lastGrace))) ||
+    /^please\s+sign\s+in\s+privately\b/iu.test(lastGrace.trim())
+  ) {
     return {
       kind: "private_handoff",
-      handoffKind: activePrivateField,
+      handoffKind: activePrivateField ?? "password",
       ...(resumeBtn ? { resumeButton: resumeBtn } : {}),
       graceText: lastGrace,
     };
@@ -1189,6 +1193,7 @@ export async function runAppSimWalkthrough(options: AppSimWalkthroughOptions): P
 
     let repeatedPromptCount = 0;
     let lastGracePromptText = "";
+    let postOutcomeFollowupSent = false;
 
     while (turns < options.maxTurns) {
       const ui = await waitForGraceTurnSettled(page, host.waitForIdleApi, prevSig, 60_000);
@@ -1228,6 +1233,13 @@ export async function runAppSimWalkthrough(options: AppSimWalkthroughOptions): P
         break;
       }
       if (prompt.kind === "completed") {
+        if (ui.hasOutcomeCard && !postOutcomeFollowupSent && turns + 2 < options.maxTurns) {
+          postOutcomeFollowupSent = true;
+          prevSig = snapshotSignature(ui);
+          await sendGraceChatMessage(page, "Thank you — please verify the final confirmation number and account balance if requested, or let me know if everything is complete.");
+          turns += 1;
+          continue;
+        }
         status = "completed";
         finalAnswer = redactPii(prompt.graceText, secrets);
         if (dwellMs > 0) await page.waitForTimeout(Math.max(800, dwellMs));
