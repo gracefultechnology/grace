@@ -483,7 +483,8 @@ Settings opens Account even without a network connection. The device uses
 the Grace service's authenticated account and subscription response. An
 account from another service, a checkout return, or a browser tab's sign-in
 does not establish a Grace session or an active subscription. If the check
-fails, or the web account's plan could not be read, offer to check again.
+fails, or the plan of the signed-in web account or tablet could not be read,
+offer to check again.
 Account details are private to the device UI. A current subscription never
 offers checkout. A previously registered customer may both manage their
 account and subscribe again when the service reports checkout is available.
@@ -496,7 +497,9 @@ confirms the tablet sign-in in the browser.
 Each source reports through its own event. The tablet's own Grace session
 reports whether this tablet is signed in, signed out, or needs to clear a
 previous sign-in whose owner could not be verified because the credential
-expired or the service rejected it. The Grace service's
+expired or the service rejected it. Signed in, it also reports its
+account's ID, address and plan when it could read them; signed out, whether
+its service offers email sign-in. The Grace service's
 authenticated response reports only the web account, its plan and its Google
 connection; either may report that the account could not be checked. A signed-in web
 account or a tablet whose acknowledged mail lease names the signed-in owner
@@ -814,8 +817,9 @@ pure def lawAMailLeaseUpgradeKeepsTheTabletSignedIn(account: GraceAccount): bool
 
 ### Google mail and calendar access requires separate consent for the Grace account
 
-Grace offers a connection on the signed-in web account or on an enrolled
-tablet that can read Google status for that account. Connecting or
+When the cloud reports the Google connector is available, Grace offers a
+connection on the signed-in web account or on an enrolled tablet that knows
+its account's address and whose mail lease names that account. Connecting or
 reconnecting asks Google for the Gmail and Calendar permissions Grace uses.
 The person chooses what to allow on Google's consent screen. Grace enables
 only the features covered by those permissions. An existing link can be

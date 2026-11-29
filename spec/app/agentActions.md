@@ -292,7 +292,8 @@ where [an appointment from an email](./calendars.md) is allowed: the email is
 open in a shown account and not flagged, the appointment names it, goes to
 that account's calendar or else the tablet's, and no
 calendar holds one from it and no question about it is waiting. When one is
-already there or already asked, she is told so.
+already there or already asked, she is told so, as she is when it would repeat
+on an email account's calendar.
 
 ```quint
 pure def routeFromMessage(w: World, request: R::Request, account: int, seed: V::EntrySeed): Route =
