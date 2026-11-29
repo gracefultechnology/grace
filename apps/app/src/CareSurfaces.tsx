@@ -1,4 +1,5 @@
 // spec/app/shell.md, "Story: Reach everyday tasks from Home"; spec/shared/calling.md, "Story: Place trusted-circle 1:1 and group calls without a dedicated agent phone number"; spec/shared/emergencyResponse.md, "Story: Trigger unstoppable SOS with direct 911 fallback and BAA-gated dispatch"; spec/shared/emergencyResponse.md, "Story: Issue 15-minute Emergency Medical Break-Glass strictly barred from vault and billing"; spec/shared/remoteSession.md, "Story: Guarantee unstoppable sub-150ms local senior kill switches"; spec/concierge/medicationsAndRefills.md, "Story: Track verified medication schedules, adherence and non-SaMD drug lookups"; spec/concierge/ridePlanning.md, "Story: Plan an appointment-linked ride with mobility buffers and zero driver PHI"; spec/concierge/groceryAndErrands.md, "Story: Build a shared grocery list and reviewable cart with clinical note isolation"; spec/concierge/homeServices.md, "Story: Vet home-service quotes without exposing address or personal phone"; spec/platform/wellnessAndEnrichment.md, "Story: Toggle enrichment modules and enforce ManagedMemorySupport Layout Stability Lock"
+import { isModuleEnabled } from "@repo/platform";
 import { AppWindow, Button, type HomeServiceCardProps, ListRow, Panel, SignalBadge, StopSafeZonePill } from "@repo/ui";
 import { Car, Check, Flame, Headphones, Music, Phone, PhoneCall, PhoneOff, Pill, Radio, ShieldAlert, ShieldCheck, ShoppingBasket, Sparkles, Video, Wrench } from "lucide-react";
 import type { ReactNode } from "react";
@@ -174,7 +175,7 @@ function CallFamilyView({ snapshot, run }: { snapshot: CarePlatformSnapshot; run
                   <SignalBadge tone="ok" size="sm">In Call</SignalBadge>
                 )}
               </div>
-              <Button variant="outline" size="md" onClick={() => void run((care) => care.toggleDropInConsent(member.id))}>
+              <Button variant="outline" size="compact" onClick={() => void run((care) => care.toggleDropInConsent(member.id))}>
                 {consented ? "Revoke Drop-In" : "Allow Drop-In"}
               </Button>
             </Panel>
@@ -190,6 +191,18 @@ function MedicationsView({ snapshot, run }: { snapshot: CarePlatformSnapshot; ru
   const verified = medications.scheduleStatus === "ScheduleVerified";
   const canTakeOrSnooze = medications.doseStatus === "DoseReminded" || medications.doseStatus === "DoseSnoozed";
   const canRefill = verified && medications.refillStatus === "RefillIdle" && medications.daysSupplyRemaining <= 7;
+  const canOfferCheckIn =
+    !wellness.quietHoursActive &&
+    !wellness.proactiveOptOut &&
+    wellness.checkInStatus !== "CheckInPrompted" &&
+    wellness.checkInStatus !== "CheckInSnoozed" &&
+    wellness.checkInsToday < wellness.dailyCheckInCap;
+  const canCompleteMorningCheckIn =
+    wellness.checkInStatus === "CheckInPrompted" ||
+    ((wellness.checkInStatus === "CheckInIdle" || wellness.checkInStatus === "CheckInCompleted") && canOfferCheckIn);
+  const canSnoozeMorningCheckIn =
+    wellness.checkInStatus === "CheckInPrompted" ||
+    (wellness.checkInStatus === "CheckInIdle" && canOfferCheckIn);
 
   return (
     <div className="flex flex-col gap-5">
@@ -226,7 +239,7 @@ function MedicationsView({ snapshot, run }: { snapshot: CarePlatformSnapshot; ru
               <Button variant="capsule" size="compact" disabled={!canRefill} onClick={() => void run((care) => care.requestMedicationRefill())}>
                 {medications.refillStatus === "RefillRequested" ? "Refill Requested" : "Request T-7 Refill"}
               </Button>
-              <Button variant="outline" size="md" onClick={() => void run((care) => care.lookupMedicationLabel())}>
+              <Button variant="outline" size="compact" onClick={() => void run((care) => care.lookupMedicationLabel())}>
                 Read Verbatim Label
               </Button>
             </>
@@ -250,11 +263,12 @@ function MedicationsView({ snapshot, run }: { snapshot: CarePlatformSnapshot; ru
         <div className="flex flex-wrap gap-3">
           {MORNING_MOODS.map((mood) => (
             <Button key={mood} variant={morningMood === mood ? "prominent" : "capsule"} size="compact"
+              disabled={!canCompleteMorningCheckIn}
               onClick={() => void run((care) => care.completeMorningCheckIn(mood))}>
               <Sparkles size={20} aria-hidden />{mood}
             </Button>
           ))}
-          <Button variant="outline" size="md" onClick={() => void run((care) => care.snoozeMorningCheckIn())}>
+          <Button variant="outline" size="compact" disabled={!canSnoozeMorningCheckIn} onClick={() => void run((care) => care.snoozeMorningCheckIn())}>
             Snooze Check-In
           </Button>
         </div>
@@ -337,9 +351,20 @@ function RidesGroceriesView({ snapshot, run }: { snapshot: CarePlatformSnapshot;
           )}
           {(grocery.phase === "CartBuilt" || grocery.phase === "AwaitingCoSign") && (
             <>
-              <Button variant="capsule" size="compact" onClick={() => void run((care) => care.approveSharedGroceryCart())}>
-                Approve Cart
-              </Button>
+              {grocery.caregiverRequired && !grocery.caregiverCoSigned ? (
+                grocery.phase === "CartBuilt" ? (
+                  <Button variant="capsule" size="compact" onClick={() => void run((care) => care.requestSharedGroceryCoSign())}>
+                    Request Caregiver Co-Sign
+                  </Button>
+                ) : (
+                  <SignalBadge tone="warn">Waiting for Caregiver Co-Sign</SignalBadge>
+                )
+              ) : (
+                <Button variant="capsule" size="compact" disabled={grocery.seniorApproved || grocery.caregiverCoSigned}
+                  onClick={() => void run((care) => care.approveSharedGroceryCart())}>
+                  {grocery.seniorApproved || grocery.caregiverCoSigned ? "Approved" : "Approve Cart"}
+                </Button>
+              )}
               <Button variant="prominent" size="compact" disabled={!canSubmitGrocery}
                 onClick={() => void run((care) => care.submitSharedGroceryCart())}>
                 Submit Order
@@ -447,6 +472,7 @@ function MusicView({ snapshot, run }: { snapshot: CarePlatformSnapshot; run: Run
 
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
         {MUSIC_PROGRAMS.map((item) => {
+          const moduleEnabled = isModuleEnabled(wellness, item.modKind);
           const selected = wellness.activeModuleOpen && activeMusicStation === item.label;
           return (
             <Panel key={item.id} variant="white" className="flex items-center justify-between gap-3 p-5">
@@ -458,8 +484,9 @@ function MusicView({ snapshot, run }: { snapshot: CarePlatformSnapshot; run: Run
                 </div>
               </div>
               <Button variant={selected ? "prominent" : "capsule"} size="compact"
+                disabled={!moduleEnabled}
                 onClick={() => void run((care) => care.openMusicProgram(item.label, item.modKind))}>
-                {selected ? "Playing" : "Play"}
+                {!moduleEnabled ? "Disabled" : selected ? "Playing" : "Play"}
               </Button>
             </Panel>
           );
@@ -471,6 +498,10 @@ function MusicView({ snapshot, run }: { snapshot: CarePlatformSnapshot; run: Run
 
 function HomeConciergeView({ snapshot, run }: { snapshot: CarePlatformSnapshot; run: RunCareAction }) {
   const { homeService } = snapshot;
+  const canTriggerHazard =
+    homeService.phase !== "SafetyOverrideActive" &&
+    homeService.phase !== "ServiceCompleted" &&
+    homeService.phase !== "ServiceCancelled";
 
   return (
     <div className="flex flex-col gap-5">
@@ -505,9 +536,9 @@ function HomeConciergeView({ snapshot, run }: { snapshot: CarePlatformSnapshot; 
             </Button>
           )}
           {homeService.phase === "QuotePendingApproval" && (
-            <Button variant="prominent" size="compact" onClick={() => void run((care) => care.approveHomeServiceQuote())}>
-              {`Approve Quote (${formatDollars(homeService.quotedCents)})`}
-            </Button>
+            <SignalBadge tone="warn">
+              {`Waiting for Caregiver Approval (${formatDollars(homeService.quotedCents)})`}
+            </SignalBadge>
           )}
           {homeService.phase === "QuoteApproved" && (
             <Button variant="prominent" size="compact" onClick={() => void run((care) => care.dispatchApprovedHomePro())}>
@@ -522,6 +553,7 @@ function HomeConciergeView({ snapshot, run }: { snapshot: CarePlatformSnapshot; 
         <div className="flex flex-wrap gap-3">
           {(["GasLeak", "ActiveFlood", "ElectricalFire"] as const).map((hazard) => (
             <Button key={hazard} variant="destructive" size="compact"
+              disabled={!canTriggerHazard}
               onClick={() => void run((care) => care.triggerHomeHazardOverride(hazard))}>
               <Flame size={20} aria-hidden />
               {hazard === "GasLeak" ? "Gas Leak" : hazard === "ActiveFlood" ? "Active Flood" : "Electrical Fire"}

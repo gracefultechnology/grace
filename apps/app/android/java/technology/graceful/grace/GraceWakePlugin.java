@@ -39,6 +39,7 @@ public final class GraceWakePlugin extends Plugin {
  private GraceWakeDetector detector;
  private GraceWakeDetector.Capture capture;
  private Long generation;
+ private boolean remoteStopArmed;
  private MediaPlayer chime;
  private boolean modelReady;
  private boolean captureFailed;
@@ -109,6 +110,19 @@ public final class GraceWakePlugin extends Plugin {
   }
   onMain(() -> {
    generation = number.longValue();
+   reconcile();
+   call.resolve();
+  });
+ }
+
+ @PluginMethod public void setRemoteStopArmed(PluginCall call) {
+  Boolean active = call.getBoolean("active");
+  if (active == null) {
+   call.reject("Invalid remote stop flag", "invalid-remote-stop");
+   return;
+  }
+  onMain(() -> {
+   remoteStopArmed = active;
    reconcile();
    call.resolve();
   });
@@ -190,26 +204,28 @@ public final class GraceWakePlugin extends Plugin {
  }
 
  private void reconcile() {
-  Long wanted = ready() ? generation : null;
+  Long wanted = ready() ? (generation != null ? generation : (remoteStopArmed ? -1L : null)) : null;
   if (capture != null) {
-   if (wanted == null || capture.generation != wanted) capture.cancelled = true;
+   if (wanted == null || capture.generation != wanted || capture.listenStopPhrase != remoteStopArmed) {
+    capture.cancelled = true;
+   }
   } else if (wanted != null) {
-   var next = new GraceWakeDetector.Capture(wanted);
+   var next = new GraceWakeDetector.Capture(wanted, remoteStopArmed);
    capture = next;
    worker.execute(() -> process(next));
   }
  }
 
  private void process(GraceWakeDetector.Capture session) {
-  boolean detected = false;
+  String keyword = null;
   boolean failed = false;
   try {
-   detected = detector.listen(session, this::playbackActive);
+   keyword = detector.listen(session, this::playbackActive);
   } catch (RuntimeException | LinkageError failure) {
    failed = !session.cancelled;
    if (failed) Log.w("GraceWake", "Local keyword capture stopped", failure);
   } finally {
-   boolean heard = detected;
+   String heard = keyword;
    boolean unavailable = failed;
    onMain(() -> complete(session, heard, unavailable));
   }
@@ -219,15 +235,23 @@ public final class GraceWakePlugin extends Plugin {
   return audio.isMusicActive();
  }
 
- private void complete(GraceWakeDetector.Capture session, boolean heard, boolean failed) {
+ private void complete(GraceWakeDetector.Capture session, String keyword, boolean failed) {
   capture = null;
   for (PluginCall stop : stops) stop.resolve();
   stops.clear();
-  if (!session.cancelled && generation != null && generation == session.generation) {
+  if (!session.cancelled) {
    if (failed && permitted()) {
     captureFailed = true;
     notifyListeners("wakeStatus", currentStatus());
-   } else if (heard && ready() && !playbackActive()) {
+   } else if (GraceWakeDetector.STOP_SHARING_KEYWORD.equals(keyword) && remoteStopArmed) {
+    remoteStopArmed = false;
+    var bridge = getBridge();
+    var handle = bridge == null ? null : bridge.getPlugin("GracePrivateView");
+    if (handle != null && handle.getInstance() instanceof PrivateViewPlugin privacy) {
+     privacy.emitLocalKillSwitch("LocalVoiceStopCommand");
+    }
+    notifyListeners("localVoiceStop", new JSObject().put("phrase", "Hey Grace, stop sharing"));
+   } else if (GraceWakeDetector.WAKE_KEYWORD.equals(keyword) && generation != null && generation == session.generation && ready() && !playbackActive()) {
     generation = null;
     notifyListeners("wakeDetected", new JSObject().put("generation", session.generation));
    }

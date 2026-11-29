@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import {
   resolvedSeniorLabel,
+  type CompanionSnapshot,
   type CompanionTab,
   type RhythmKind,
   type StuckTaskKind,
@@ -22,10 +23,12 @@ import {
 import { formatMinuteOfDay } from "../companionTypes.ts";
 import {
   useCompanionAction,
-  useCompanionSnapshot,
+  useCompanionSelector,
   useNotifications,
   useTodayDigest,
 } from "../useCompanion.ts";
+
+const selectMedication = (snapshot: CompanionSnapshot) => snapshot.medication;
 
 export interface TodayTabProps {
   readonly onOpenTab: (tab: CompanionTab) => void;
@@ -73,9 +76,8 @@ function RhythmIcon({ kind }: { readonly kind: RhythmKind }) {
 }
 
 function MedicationAdherenceSection() {
-  const snapshot = useCompanionSnapshot();
+  const med = useCompanionSelector(selectMedication);
   const runAction = useCompanionAction();
-  const med = snapshot.medication;
   const medPending = med.doseStatus === "DoseReminded" || med.doseStatus === "DoseSnoozed";
 
   return (
@@ -198,7 +200,7 @@ function LockScreenPreviewSection() {
       ) : null}
 
       <div className="grid grid-cols-2 gap-2">
-        <div className="flex items-center justify-between rounded-tile bg-surface-subtle px-3 py-2.5">
+        <label className="flex min-h-11 cursor-pointer items-center justify-between rounded-tile bg-surface-subtle px-3 py-2">
           <span className="text-detail font-semibold text-foreground">Quiet hours</span>
           <Switch
             size="sm"
@@ -207,8 +209,8 @@ function LockScreenPreviewSection() {
             disabled={!canToggleQuiet}
             onCheckedChange={(checked) => void runAction((shell) => shell.setQuietHours(checked))}
           />
-        </div>
-        <div className="flex items-center justify-between rounded-tile bg-surface-subtle px-3 py-2.5">
+        </label>
+        <label className="flex min-h-11 cursor-pointer items-center justify-between rounded-tile bg-surface-subtle px-3 py-2">
           <span className="flex items-center gap-1.5 text-detail font-semibold text-foreground">
             {notifications.deviceUnlocked ? <Unlock aria-hidden size={15} /> : <Lock aria-hidden size={15} />}
             Unlocked
@@ -220,7 +222,7 @@ function LockScreenPreviewSection() {
             disabled={!canToggleUnlock}
             onCheckedChange={(checked) => void runAction((shell) => shell.setDeviceUnlocked(checked))}
           />
-        </div>
+        </label>
       </div>
 
       <div className="flex flex-wrap gap-2">
@@ -332,7 +334,7 @@ export function TodayTab({ onOpenTab }: TodayTabProps) {
           </Alert>
         ) : null}
 
-        <div className="flex items-center justify-between gap-3 rounded-tile bg-surface-subtle px-3.5 py-2.5">
+        <label className="flex min-h-11 cursor-pointer items-center justify-between gap-3 rounded-tile bg-surface-subtle px-3.5 py-2">
           <span className="text-detail font-semibold text-foreground">Activity sharing</span>
           <Switch
             size="sm"
@@ -341,7 +343,7 @@ export function TodayTab({ onOpenTab }: TodayTabProps) {
             disabled={!canToggleSharing}
             onCheckedChange={(checked) => void runAction((shell) => shell.setSharingEnabled(checked))}
           />
-        </div>
+        </label>
       </section>
 
       <section aria-label="Grace daily digest" className="flex flex-col gap-3 rounded-card border border-border bg-card p-5 shadow-float">

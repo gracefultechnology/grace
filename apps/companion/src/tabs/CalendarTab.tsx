@@ -13,7 +13,9 @@ import {
   SegmentedControl,
   SignalBadge,
   Textarea,
+  withKeys,
 } from "@repo/ui";
+import { Exit } from "effect";
 import { CalendarCheck2, Car, CheckCircle2, Cloud, MapPin, Search, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { suggestedTransportFor } from "../../gen/companion__sharedCalendar.ts";
@@ -185,9 +187,9 @@ function ExternalSyncSection() {
               Test Personal Caregiver Event
             </Button>
           </div>
-          {calendar.externalItems.map((ext) => (
+          {withKeys(calendar.externalItems, (ext) => `${ext.extId}-${ext.visibility}`).map(({ item: ext, key }) => (
             <div
-              key={`${ext.extId}-${ext.visibility}`}
+              key={key}
               className="flex items-center justify-between rounded-tile bg-surface-subtle px-3.5 py-2 text-detail"
             >
               <span className="font-semibold text-foreground">{ext.extId}</span>
@@ -295,8 +297,8 @@ export function CalendarTab() {
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-tile bg-surface-subtle px-3.5 py-2.5">
-              <label className="flex cursor-pointer items-center gap-3 text-control font-bold text-foreground">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-tile bg-surface-subtle px-3.5 py-2">
+              <label className="flex min-h-11 cursor-pointer items-center gap-3 text-control font-bold text-foreground">
                 <Checkbox
                   aria-label={`Tell ${seniorLabel}`}
                   checked={tellSenior}
@@ -330,8 +332,9 @@ export function CalendarTab() {
                     tellSenior,
                     by: authorRole,
                   }),
-                );
-                setTitle("");
+                ).then((exit) => {
+                  if (Exit.isSuccess(exit)) setTitle("");
+                });
               }}
             >
               <CalendarCheck2 aria-hidden size={18} />
@@ -441,8 +444,9 @@ export function CalendarTab() {
               disabled={!canDeleteNow}
               className="min-h-12 rounded-full text-control font-bold"
               onClick={() => {
-                void runAction((shell) => shell.deleteCalendarEvent(deleteReason, deleteActor));
-                setDeleteDialogOpen(false);
+                void runAction((shell) => shell.deleteCalendarEvent(deleteReason, deleteActor)).then((exit) => {
+                  if (Exit.isSuccess(exit)) setDeleteDialogOpen(false);
+                });
               }}
             >
               Confirm Delete

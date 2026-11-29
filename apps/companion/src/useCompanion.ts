@@ -29,21 +29,24 @@ export function useCompanionRuntime(): CompanionRuntime {
 
 interface SnapshotStore {
   readonly get: () => CompanionSnapshot;
+  readonly seed: (snapshot: CompanionSnapshot) => void;
   readonly subscribe: (notify: () => void) => () => void;
 }
 
 const snapshotStores = new WeakMap<CompanionRuntime, SnapshotStore>();
+const primedRuntimes = new WeakSet<CompanionRuntime>();
+const primingPromises = new WeakMap<CompanionRuntime, Promise<void>>();
 
-function snapshotStoreFor(runtime: CompanionRuntime): SnapshotStore {
-  const existing = snapshotStores.get(runtime);
-  if (existing) return existing;
-
-  let current = runtime.runSync(Effect.flatMap(Effect.service(CompanionShell), (shell) => shell.snapshot()));
+function createSnapshotStore(runtime: CompanionRuntime, initial: CompanionSnapshot): SnapshotStore {
+  let current = initial;
   const listeners = new Set<() => void>();
   let stop: (() => void) | undefined;
 
   const store: SnapshotStore = {
     get: () => current,
+    seed: (snapshot) => {
+      current = snapshot;
+    },
     subscribe: (notify) => {
       listeners.add(notify);
       if (!stop) {
@@ -75,9 +78,68 @@ function snapshotStoreFor(runtime: CompanionRuntime): SnapshotStore {
   return store;
 }
 
-export function useCompanionSnapshot(): CompanionSnapshot {
-  const store = snapshotStoreFor(useCompanionRuntime());
-  return useSyncExternalStore(store.subscribe, store.get, store.get);
+export function isCompanionRuntimePrimed(runtime: CompanionRuntime): boolean {
+  return primedRuntimes.has(runtime);
+}
+
+export function primeCompanionRuntime(runtime: CompanionRuntime): Promise<void> {
+  if (primedRuntimes.has(runtime)) return Promise.resolve();
+  const inFlight = primingPromises.get(runtime);
+  if (inFlight) return inFlight;
+
+  const promise = runtime
+    .runPromise(Effect.flatMap(Effect.service(CompanionShell), (shell) => shell.snapshot()))
+    .then(
+      (snapshot) => {
+        const existing = snapshotStores.get(runtime);
+        if (existing) existing.seed(snapshot);
+        else createSnapshotStore(runtime, snapshot);
+        primedRuntimes.add(runtime);
+        primingPromises.delete(runtime);
+      },
+      (error: unknown) => {
+        primingPromises.delete(runtime);
+        throw error;
+      },
+    );
+  primingPromises.set(runtime, promise);
+  return promise;
+}
+
+function usePrimedSnapshotStore(): SnapshotStore {
+  const runtime = useCompanionRuntime();
+  if (!primedRuntimes.has(runtime)) {
+    use(primeCompanionRuntime(runtime));
+  }
+  const store = snapshotStores.get(runtime);
+  if (!store) throw new Error("Companion snapshot store missing after runtime priming");
+  return store;
+}
+
+export function useCompanionSelector<T>(
+  select: (snapshot: CompanionSnapshot) => T,
+  equals: (a: T, b: T) => boolean = Object.is,
+): T {
+  const store = usePrimedSnapshotStore();
+  const getSelected = useMemo(() => {
+    let has = false;
+    let lastSnapshot: CompanionSnapshot;
+    let lastValue: T;
+    return () => {
+      const snapshot = store.get();
+      if (has && Object.is(lastSnapshot, snapshot)) return lastValue;
+      const next = select(snapshot);
+      if (has && equals(lastValue, next)) {
+        lastSnapshot = snapshot;
+        return lastValue;
+      }
+      has = true;
+      lastSnapshot = snapshot;
+      lastValue = next;
+      return next;
+    };
+  }, [store, select, equals]);
+  return useSyncExternalStore(store.subscribe, getSelected, getSelected);
 }
 
 export function useCompanionAction() {

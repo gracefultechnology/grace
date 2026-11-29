@@ -1,10 +1,11 @@
-// spec/app/shell.md, "Story: Reach everyday tasks from Home"; spec/shared/remoteSession.md, "Story: Guarantee unstoppable sub-150ms local senior kill switches"; spec/shared/remoteSession.md, "Story: Enforce hardware FLAG_SECURE redaction, stale-tap rejection, and safe-zone exclusion"; spec/shared/emergencyResponse.md, "Story: Issue 15-minute Emergency Medical Break-Glass strictly barred from vault and billing"; spec/concierge/medicationsAndRefills.md, "Story: Track verified medication schedules, adherence and non-SaMD drug lookups"; spec/platform/wellnessAndEnrichment.md, "Story: Toggle enrichment modules and enforce ManagedMemorySupport Layout Stability Lock"
+// spec/app/shell.md, "Story: Reach everyday tasks from Home"; spec/app/deviceKeys.md, "Story: Step back inside Grace before leaving"; spec/shared/remoteSession.md, "Story: Request consent-gated remote screen sharing by care plan mode"; spec/shared/remoteSession.md, "Story: Guarantee unstoppable sub-150ms local senior kill switches"; spec/shared/remoteSession.md, "Story: Enforce hardware FLAG_SECURE redaction, stale-tap rejection, and safe-zone exclusion"; spec/shared/emergencyResponse.md, "Story: Issue 15-minute Emergency Medical Break-Glass strictly barred from vault and billing"; spec/concierge/medicationsAndRefills.md, "Story: Track verified medication schedules, adherence and non-SaMD drug lookups"; spec/concierge/homeServices.md, "Trusted Pros are checked before Google Places New and address stays withheld until caregiver approval"; spec/platform/wellnessAndEnrichment.md, "Story: Toggle enrichment modules and enforce ManagedMemorySupport Layout Stability Lock"
 import { Effect, ManagedRuntime } from "effect";
 import { act } from "react";
 import { expect, it } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { application } from "../src/app.vibe";
 import { CarePlatform } from "../src/carePlatform.vibe";
+import type { WakePort } from "../src/graceSpeechPlatform.ts";
 import type { PrivateViewKind, PrivateViewPlugin, RemoteKillSwitchEvent, RemoteKillTrigger } from "../src/surfacePlugin.ts";
 import { actOnScreen, mount } from "./screen.tsx";
 import "../src/main.css";
@@ -93,15 +94,24 @@ it('Reach all six Home service cards past Page 3 while preserving Pages 1-3 and 
 
   await act(() => userEvent.click(page.getByRole("button", { name: /^Music\b/ })));
   await expect.element(page.getByRole("region", { name: "Music", exact: true })).toBeVisible();
+  await expect.element(rail.getByRole("button", { name: "Home", exact: true })).not.toHaveAttribute("aria-current", "true");
+  await act(() => userEvent.click(rail.getByRole("button", { name: "Volume", exact: true })));
+  await expect.element(page.getByRole("button", { name: "Quieter", exact: true })).toBeVisible();
+  expect(await pressHardwareBack()).toBe(true);
+  await expect.element(page.getByRole("button", { name: "Quieter", exact: true })).not.toBeInTheDocument();
+  await expect.element(page.getByRole("region", { name: "Music", exact: true })).toBeVisible();
   const playButtons = page.getByRole("button", { name: "Play", exact: true });
   await act(() => userEvent.click(playButtons.nth(2)));
   const snapAfterMusic = await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()));
   expect(snapAfterMusic.wellness.activeModuleOpen).toBe(true);
   expect(snapAfterMusic.activeMusicStation).toBe("Classic Short Stories");
-  expect(await pressHardwareBack()).toBe(true);
+  await act(() => userEvent.click(rail.getByRole("button", { name: "Home", exact: true })));
   await expect.element(page.getByRole("region", { name: "Music", exact: true })).not.toBeInTheDocument();
+  await expect.element(page.getByRole("button", { name: "Page 1", exact: true })).toHaveAttribute("aria-current", "true");
 
-  await act(() => userEvent.click(page.getByRole("button", { name: "Previous page" })));
+  for (let step = 0; step < 4; step += 1) {
+    await act(() => userEvent.click(next));
+  }
   await act(() => userEvent.click(page.getByRole("button", { name: /^Emergency Help\b/ })));
   await expect.element(page.getByRole("region", { name: "Emergency Help", exact: true })).toBeVisible();
   await act(() => userEvent.click(page.getByRole("button", { name: "Start 10s SOS Countdown" })));
@@ -109,6 +119,10 @@ it('Reach all six Home service cards past Page 3 while preserving Pages 1-3 and 
   await act(() => userEvent.click(page.getByRole("button", { name: /Cancel Emergency/ })));
   await act(() => userEvent.click(page.getByRole("button", { name: "Direct 911 Fallback" })));
   await act(() => userEvent.click(page.getByRole("button", { name: "Activate 15m Break-Glass" })));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Close Emergency Help" })));
+  await expect.element(page.getByRole("alert")).toBeVisible();
+  await expect.element(page.getByText(/Emergency SOS Active/)).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Open Emergency Help" })));
   const snapEmergency = await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()));
   expect(snapEmergency.emergency.phase).toBe("EmergencyActive");
   expect(snapEmergency.emergency.breakGlassActive).toBe(true);
@@ -125,6 +139,8 @@ it('Reach all six Home service cards past Page 3 while preserving Pages 1-3 and 
   await act(() => userEvent.click(page.getByRole("button", { name: /^Medications\b/ })));
   await expect.element(page.getByRole("region", { name: "Medications", exact: true })).toBeVisible();
   await act(() => userEvent.click(page.getByRole("button", { name: "Verify Schedule" })));
+  expect(page.getByRole("button", { name: "Read Verbatim Label" }).element().getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
+  expect(page.getByRole("button", { name: "Snooze Check-In" }).element().getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
   await act(() => userEvent.click(page.getByRole("button", { name: "Mark Taken" })));
   await act(() => userEvent.click(page.getByRole("button", { name: "Request T-7 Refill" })));
   await act(() => userEvent.click(page.getByRole("button", { name: "Feeling Well" })));
@@ -177,4 +193,55 @@ it('Kill active and counting-down remote sessions under 150ms via StopSafeZonePi
   expect(afterVoice.remote.phase).toBe("RemoteEnded");
   expect(afterVoice.remote.killCount).toBe(3);
   expect(afterVoice.remote.lastKillTeardownMs).toBeLessThan(150);
+});
+
+it("Renders remote approval overlay, handles offline WakePort voice stop, and enforces caregiver-only Home quote approval", async () => {
+  const listeners = new Map<string, (value: unknown) => void>();
+  const armedStates: boolean[] = [];
+  const wake: WakePort = {
+    status: () => Promise.resolve({ available: true, permitted: true }),
+    requestPermission: () => Promise.resolve({ available: true, permitted: true }),
+    configure: () => Promise.resolve(),
+    setRemoteStopArmed: ({ active }) => {
+      armedStates.push(active);
+      return Promise.resolve();
+    },
+    chime: () => Promise.resolve(),
+    addListener: (event, callback) => {
+      listeners.set(event, callback);
+      return Promise.resolve({
+        remove: () => {
+          listeners.delete(event);
+          return Promise.resolve();
+        },
+      });
+    },
+  };
+  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: false, wake }));
+  await mount(runtime);
+
+  await act(() => runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.requestRemoteHelp("CoPilotPointer"))));
+  await expect.element(page.getByRole("dialog", { name: "Remote Help Request" })).toBeVisible();
+  await expect.poll(() => armedStates.includes(true)).toBe(true);
+  await act(() => userEvent.click(page.getByRole("button", { name: "Decline" })));
+  await expect.element(page.getByRole("dialog", { name: "Remote Help Request" })).not.toBeInTheDocument();
+  const afterDecline = await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()));
+  expect(afterDecline.remote.phase).toBe("RemoteEnded");
+
+  await act(() => runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.requestRemoteHelp("ViewOnly"))));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Approve Sharing" })));
+  await expect.element(page.getByRole("button", { name: "Stop Sharing" })).toBeVisible();
+
+  await act(() => {
+    listeners.get("localVoiceStop")?.({ phrase: "Hey Grace, stop sharing" });
+    return Promise.resolve();
+  });
+  await expect.poll(async () => (await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()))).remote.phase).toBe("RemoteEnded");
+
+  await act(() => runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.openServiceSurface("HomeAndConcierge"))));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Request Vetted Quote" })));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Find Vetted Pro" })));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Collect Quote via Pool" })));
+  await expect.element(page.getByText(/Waiting for Caregiver Approval/)).toBeVisible();
+  expect(page.getByRole("button", { name: /Approve Quote/ }).query()).toBeNull();
 });

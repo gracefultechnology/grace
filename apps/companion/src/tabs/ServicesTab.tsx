@@ -13,15 +13,18 @@ import { Car, CheckCircle2, Receipt, Shield, ShoppingBasket, Wrench } from "luci
 import { useState } from "react";
 import {
   resolvedSeniorLabel,
+  type CompanionSnapshot,
   type ServiceDomain,
 } from "../companion.vibe";
 import { formatCents } from "../companionTypes.ts";
 import {
   useCompanionAction,
-  useCompanionSnapshot,
+  useCompanionSelector,
   useServicesHub,
   useTodayDigest,
 } from "../useCompanion.ts";
+
+const selectQuoteMeta = (snapshot: CompanionSnapshot) => snapshot.quoteMeta;
 
 const SERVICE_VERTICALS: readonly {
   readonly domain: ServiceDomain;
@@ -49,7 +52,7 @@ function VerticalIcon({ domain }: { readonly domain: ServiceDomain }) {
 export function ServicesTab() {
   const { state: services, can: canServices } = useServicesHub();
   const { state: today, can: canToday } = useTodayDigest();
-  const snapshot = useCompanionSnapshot();
+  const quoteMeta = useCompanionSelector(selectQuoteMeta);
   const runAction = useCompanionAction();
 
   const seniorLabel = resolvedSeniorLabel(today.seniorName);
@@ -100,13 +103,13 @@ export function ServicesTab() {
 
       {inApprovalPhase ? (
         <ApprovalCard
-          category={snapshot.quoteMeta.category}
-          title={snapshot.quoteMeta.title}
-          vendor={snapshot.quoteMeta.vendor}
+          category={quoteMeta.category}
+          title={quoteMeta.title}
+          vendor={quoteMeta.vendor}
           amount={formatCents(services.quotedCents)}
-          anomalyLabel={snapshot.quoteMeta.anomalyLabel}
-          items={snapshot.quoteMeta.items}
-          privacyNote={snapshot.quoteMeta.privacyNote}
+          anomalyLabel={quoteMeta.anomalyLabel}
+          items={quoteMeta.items}
+          privacyNote={quoteMeta.privacyNote}
           requireInspection={true}
           inspected={services.quoteInspected}
           approveLabel={services.phase === "AwaitingCoSign" ? "Co-Sign & Approve" : "Approve"}
@@ -117,7 +120,7 @@ export function ServicesTab() {
       ) : (
         <section aria-label="Active concierge task" className="flex flex-col gap-3 rounded-card border border-border bg-card p-5 shadow-float">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="m-0 text-control font-bold text-foreground">{snapshot.quoteMeta.title}</h3>
+            <h3 className="m-0 text-control font-bold text-foreground">{quoteMeta.title}</h3>
             <SignalBadge
               tone={
                 services.phase === "CompletedService"
@@ -134,7 +137,7 @@ export function ServicesTab() {
           </div>
           <Panel variant="tinted" className="flex flex-wrap items-center justify-between gap-2 rounded-tile px-4 py-3">
             <span className="text-detail font-medium text-foreground">
-              {snapshot.quoteMeta.vendor} · {formatCents(services.quotedCents)}
+              {quoteMeta.vendor} · {formatCents(services.quotedCents)}
             </span>
             <SignalBadge tone={services.addressReleasedToVendor ? "warn" : "ok"} size="sm">
               {services.domain === "HomeHandyman"

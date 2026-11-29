@@ -6,8 +6,9 @@ export interface WakePort {
   status(): Promise<unknown>;
   requestPermission(): Promise<unknown>;
   configure(input: { generation: number | null }): Promise<void>;
+  setRemoteStopArmed?(input: { active: boolean }): Promise<void>;
   chime(): Promise<void>;
-  addListener(event: "wakeDetected" | "wakeStatus", callback: (value: unknown) => void): Promise<{ remove(): Promise<void> }>;
+  addListener(event: "wakeDetected" | "wakeStatus" | "localVoiceStop", callback: (value: unknown) => void): Promise<{ remove(): Promise<void> }>;
 }
 
 export const wakePlugin = Capacitor.isPluginAvailable("GraceWake")

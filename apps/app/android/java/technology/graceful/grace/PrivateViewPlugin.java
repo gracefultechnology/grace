@@ -43,11 +43,15 @@ public final class PrivateViewPlugin extends Plugin {
  }
 
  void emitHardwareKillSwitch() {
+  emitLocalKillSwitch("HardwareVolumeChord1s");
+ }
+
+ void emitLocalKillSwitch(String trigger) {
   Activity current = getActivity();
   if (current == null || current.isFinishing() || current.isDestroyed()) return;
-  long teardownMs = performLocalRemoteTeardown(current, "HardwareVolumeChord1s");
+  long teardownMs = performLocalRemoteTeardown(current, trigger);
   notifyListeners("remoteKillSwitch", new JSObject()
-   .put("trigger", "HardwareVolumeChord1s")
+   .put("trigger", trigger)
    .put("teardownMs", teardownMs));
  }
 

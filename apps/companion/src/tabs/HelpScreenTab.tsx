@@ -10,12 +10,12 @@ import {
   Panel,
   RemoteMirrorFrame,
   SignalBadge,
-  StopSafeZonePill,
   Switch,
   type RemoteMirrorMode,
   type RemoteMirrorPhase,
   type RemotePointerCoord,
 } from "@repo/ui";
+import { Exit } from "effect";
 import {
   EyeOff,
   Fingerprint,
@@ -31,14 +31,20 @@ import { biometricFresh, type SidebandTask } from "../../gen/companion__remoteHe
 import {
   resolvedSeniorLabel,
   type CompanionRemoteHelp,
+  type CompanionSnapshot,
 } from "../companion.vibe";
 import type { ActiveViewerMode } from "../nativePlugins.ts";
 import {
   useCompanionAction,
-  useCompanionSnapshot,
+  useCompanionSelector,
   useRemoteHelp,
   useTodayDigest,
 } from "../useCompanion.ts";
+
+const selectCalling = (snapshot: CompanionSnapshot) => snapshot.calling;
+const selectRttMessages = (snapshot: CompanionSnapshot) => snapshot.rttMessages;
+const selectBreakGlass = (snapshot: CompanionSnapshot) => snapshot.breakGlass;
+const selectViewportEpoch = (snapshot: CompanionSnapshot) => snapshot.remoteSession.viewportEpoch;
 
 type PendingBiometricIntent =
   | { readonly kind: "remote"; readonly mode: ActiveViewerMode; readonly upgrade: boolean }
@@ -79,22 +85,23 @@ function sidebandSummaryOf(task: SidebandTask): string {
 
 function TrustedCallingSection({ seniorLabel }: { readonly seniorLabel: string }) {
   const { state: help, can } = useRemoteHelp();
-  const snapshot = useCompanionSnapshot();
+  const calling = useCompanionSelector(selectCalling);
+  const rttMessages = useCompanionSelector(selectRttMessages);
   const runAction = useCompanionAction();
   const [rttDraft, setRttDraft] = useState("");
 
   const canStartCall = can({ type: "startFamilyCall" }, "PrimaryCaregiver");
   const canAnswerCall = can({ type: "answerFamilyCall" }, "SeniorTablet");
   const canEndCall = can({ type: "endFamilyCall" }, "PrimaryCaregiver");
-  const dropInConsented = snapshot.calling.dropInConsentedIds.includes("primary");
-  const callActive = help.callState !== "CallIdle" || snapshot.calling.phase === "DropInCountdown";
+  const dropInConsented = calling.dropInConsentedIds.includes("primary");
+  const callActive = help.callState !== "CallIdle" || calling.phase === "DropInCountdown";
 
   return (
     <section aria-label="Trusted circle calling" className="flex flex-col gap-3 rounded-card border border-border bg-card p-5 shadow-float">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="m-0 text-body font-bold text-foreground">Trusted-Circle Calling &amp; RTT</h2>
         <SignalBadge tone={help.callState === "CallActive" ? "signal" : "info"} size="sm" dot={help.callState === "CallActive"}>
-          {snapshot.calling.phase === "DropInCountdown" ? "Drop-In 10s" : help.callState}
+          {calling.phase === "DropInCountdown" ? "Drop-In 10s" : help.callState}
         </SignalBadge>
       </div>
 
@@ -140,8 +147,8 @@ function TrustedCallingSection({ seniorLabel }: { readonly seniorLabel: string }
         </Button>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-tile bg-surface-subtle px-3.5 py-2.5">
-        <div className="flex items-center gap-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-tile bg-surface-subtle px-3.5 py-2">
+        <label className="flex min-h-11 cursor-pointer items-center gap-2.5">
           <Switch
             size="sm"
             aria-label="Trusted Drop-In consent"
@@ -149,7 +156,7 @@ function TrustedCallingSection({ seniorLabel }: { readonly seniorLabel: string }
             onCheckedChange={(checked) => void runAction((shell) => shell.setDropInConsent(checked))}
           />
           <span className="text-detail font-semibold text-foreground">Consented Drop-In</span>
-        </div>
+        </label>
         <Button
           variant="outline"
           size="sm"
@@ -173,12 +180,13 @@ function TrustedCallingSection({ seniorLabel }: { readonly seniorLabel: string }
         <Button
           variant="outline"
           size="md"
-          disabled={rttDraft.trim() === ""}
+          disabled={!callActive || rttDraft.trim() === ""}
           className="min-h-12 rounded-full"
           onClick={() => {
             const text = rttDraft;
-            setRttDraft("");
-            void runAction((shell) => shell.sendRttMessage(text));
+            void runAction((shell) => shell.sendRttMessage(text)).then((exit) => {
+              if (Exit.isSuccess(exit)) setRttDraft("");
+            });
           }}
         >
           <MessageSquare aria-hidden size={16} />
@@ -186,9 +194,9 @@ function TrustedCallingSection({ seniorLabel }: { readonly seniorLabel: string }
         </Button>
       </div>
 
-      {snapshot.rttMessages.length > 0 ? (
+      {rttMessages.length > 0 ? (
         <Panel variant="tinted" className="flex flex-col gap-1.5 rounded-tile px-4 py-3">
-          {snapshot.rttMessages.map((msg) => (
+          {rttMessages.map((msg) => (
             <div key={msg.seq} className="text-detail text-foreground">
               <span className="font-bold">{msg.sender}:</span> {msg.text}
             </div>
@@ -205,11 +213,10 @@ function EmergencySection({
   readonly onRequestBreakGlass: () => void;
 }) {
   const { state: help, can } = useRemoteHelp();
-  const snapshot = useCompanionSnapshot();
+  const breakGlass = useCompanionSelector(selectBreakGlass);
   const runAction = useCompanionAction();
 
   const canTrigger = can({ type: "triggerEmergencyResponse" }, "SeniorTablet");
-  const canResolve = can({ type: "resolveEmergencyResponse" }, "PrimaryCaregiver");
   const breakGlassOpen = help.emergencyState === "SosBreakGlassViewing";
 
   return (
@@ -241,8 +248,8 @@ function EmergencySection({
             Active Emergency SOS · Critical alert routed with 15-minute read-only Medical Break-Glass.
           </Alert>
 
-          <div className="flex flex-wrap items-center gap-2.5">
-            {!breakGlassOpen ? (
+          {!breakGlassOpen ? (
+            <div className="flex flex-wrap items-center gap-2.5">
               <Button
                 variant="prominent"
                 size="md"
@@ -251,14 +258,8 @@ function EmergencySection({
               >
                 Open 15m Medical Break-Glass
               </Button>
-            ) : null}
-            <StopSafeZonePill
-              kind="emergency-cancel"
-              size="compact"
-              disabled={!canResolve}
-              onClick={() => void runAction((shell) => shell.resolveEmergencySos())}
-            />
-          </div>
+            </div>
+          ) : null}
 
           {breakGlassOpen ? (
             <Panel variant="tinted" className="flex flex-col gap-2 rounded-tile px-4 py-3">
@@ -269,17 +270,17 @@ function EmergencySection({
                 </SignalBadge>
               </div>
               <div className="grid grid-cols-2 gap-2 text-detail">
-                <SignalBadge tone={snapshot.breakGlass.readEmergencyMedical ? "ok" : "neutral"} size="sm">
+                <SignalBadge tone={breakGlass.readEmergencyMedical ? "ok" : "neutral"} size="sm">
                   Medical Summary: Allowed
                 </SignalBadge>
-                <SignalBadge tone={snapshot.breakGlass.readDnrAndInsurance ? "ok" : "neutral"} size="sm">
+                <SignalBadge tone={breakGlass.readDnrAndInsurance ? "ok" : "neutral"} size="sm">
                   DNR &amp; Insurance: Allowed
                 </SignalBadge>
                 <SignalBadge tone="destructive" size="sm">
-                  Password Vault: {snapshot.breakGlass.accessPasswordVault ? "Allowed" : "HARD DENIED"}
+                  Password Vault: {breakGlass.accessPasswordVault ? "Allowed" : "HARD DENIED"}
                 </SignalBadge>
                 <SignalBadge tone="destructive" size="sm">
-                  Bill Pay / Finance: {snapshot.breakGlass.executeBillPay ? "Allowed" : "HARD DENIED"}
+                  Bill Pay / Finance: {breakGlass.executeBillPay ? "Allowed" : "HARD DENIED"}
                 </SignalBadge>
               </div>
             </Panel>
@@ -293,7 +294,7 @@ function EmergencySection({
 export function HelpScreenTab() {
   const { state: help, can } = useRemoteHelp();
   const { state: today } = useTodayDigest();
-  const snapshot = useCompanionSnapshot();
+  const viewportEpoch = useCompanionSelector(selectViewportEpoch);
   const runAction = useCompanionAction();
 
   const seniorLabel = resolvedSeniorLabel(today.seniorName);
@@ -303,7 +304,6 @@ export function HelpScreenTab() {
   const freshBiometric = biometricFresh(help);
   const preAuthorized = today.careMode === "ManagedMemorySupport";
   const canAccept = can({ type: "acceptScreenSession" }, "SeniorTablet");
-  const canStop = can({ type: "stopScreenSession" }, "SeniorTablet");
   const canToggleRedaction = can(
     {
       type: "receiveSidebandUpdate",
@@ -342,8 +342,8 @@ export function HelpScreenTab() {
   const confirmBiometricStepUp = () => {
     const pending = bioIntent;
     setBioIntent(null);
-    void runAction((shell) => shell.completeHelpBiometric("PrimaryCaregiver")).then(() => {
-      if (!pending) return;
+    void runAction((shell) => shell.completeHelpBiometric("PrimaryCaregiver")).then((exit) => {
+      if (!Exit.isSuccess(exit) || !pending) return;
       if (pending.kind === "break-glass") {
         void runAction((shell) => shell.openEmergencyBreakGlass());
         return;
@@ -362,7 +362,7 @@ export function HelpScreenTab() {
         mode={mirrorModeOf(help)}
         phase={mirrorPhaseOf(help.remotePhase)}
         protectedSurface={help.sidebandProtectedRedacted}
-        viewportEpoch={snapshot.remoteSession.viewportEpoch}
+        viewportEpoch={viewportEpoch}
         sidebandSummary={sidebandSummaryOf(help.sidebandTask)}
         seniorName={seniorLabel}
         countdownSec={help.managedCountdownSec || 10}
@@ -425,13 +425,6 @@ export function HelpScreenTab() {
                 </Button>
               ) : null}
             </div>
-            {canStop ? (
-              <StopSafeZonePill
-                kind="stop-sharing"
-                size="compact"
-                onClick={() => void runAction((shell) => shell.stopRemoteScreen("SeniorTablet"))}
-              />
-            ) : null}
           </div>
         }
       />

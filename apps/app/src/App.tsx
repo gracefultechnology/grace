@@ -304,8 +304,9 @@ function WifiPopover({ anchor, wifiSsid }: { anchor: number; wifiSsid: string | 
 }
 
 // spec/app/shell.md, "Settings and rail popovers preserve the surface underneath"
-function RailSection() {
+function RailSection({ onGoHome }: { onGoHome: () => void }) {
   const slice = useWorkspaceSelector(selectRailSlice, sameOptionalSlice);
+  const { activeSurface } = useCarePlatformSnapshot();
   const now = useMinute();
   const battery = useBattery();
   const { current, send } = useWorkspaceActions();
@@ -345,7 +346,7 @@ function RailSection() {
         status={<RailButton icon={slice.online ? <Wifi {...tile} /> : <WifiSlash />} label="Wi-Fi" aria-label={slice.online ? "Wi-Fi" : "Wi-Fi, not connected"} {...toggle("WifiPopover", slice.canWifi)} />}
         footer={<RailButton icon={<Gear {...tile} />} label="Settings" selected={!popoverOpen && !slice.covered && slice.surface === "DeviceSettings"} disabled={!slice.canSettings} onClick={() => void send(visitSettings)} />}
         ask={slice.privateSurface ? undefined : <AskGraceButton selected={!slice.websiteKeyboard && slice.graceOpen} glow={slice.graceOpen ? "off" : "rest"} onClick={() => { if (slice.canOpenGrace) void send(openGraceEvent); }} />}>
-        <RailButton icon={<House {...tile} />} label="Home" selected={!popoverOpen && !slice.covered && slice.surface === "Home"} disabled={!slice.canHome} onClick={() => void send(visitHome)} />
+        <RailButton icon={<House {...tile} />} label="Home" selected={!popoverOpen && !slice.covered && slice.surface === "Home" && activeSurface === null} disabled={!slice.canHome} onClick={onGoHome} />
         <RailButton icon={slice.muted ? <VolumeX {...tile} /> : <Volume2 {...tile} />} label="Volume" {...toggle("VolumePopover", slice.canVolume)} />
       </Rail>
       {popoverOpen && (
@@ -450,7 +451,7 @@ function passwordsProps(saved: SavedPasswords, open: { disabled: boolean; onClic
 }
 
 // spec/app/surface.md, "A Grace control is drawn over the page only after the host routes its rect to Grace"; spec/app/shell.md, "Home cards open their named surface without activating a microphone or controller"; spec/app/shell.md, "Files says No photos yet, and how photos arrive while it holds nothing"; spec/app/shell.md, "Offline, Internet has no status and still opens the browser"; spec/app/calendars.md, "Home’s calendar card says Last updated only while it can’t update, and otherwise what is planned"; spec/app/mailboxes.md, "The Home Email card says No email added yet, Last updated only while it can’t update, or how many are new"
-function HomeSurface({ bottom, docked, keyboard, covered, extraPage, onExtraPageChange }: { bottom: number; docked: boolean; keyboard: number; covered: boolean; extraPage: number; onExtraPageChange: (next: number) => void }) {
+function HomeSurface({ top, bottom, docked, keyboard, covered, extraPage, onExtraPageChange }: { top: number; bottom: number; docked: boolean; keyboard: number; covered: boolean; extraPage: number; onExtraPageChange: (next: number) => void }) {
   const runtime = useRuntime();
   const slice = useWorkspaceSelector(selectHomeSlice, sameOptionalSlice);
   const { current, send } = useWorkspaceActions();
@@ -499,7 +500,7 @@ function HomeSurface({ bottom, docked, keyboard, covered, extraPage, onExtraPage
   const photos = files?.photos ?? [];
 
   return (
-    <OverPage className={cn(lifted, "left-1.5")} style={{ bottom: 6, contain: "layout style" }}>
+    <OverPage className={cn(lifted, "left-1.5")} style={{ top, bottom: 6, contain: "layout style" }}>
       <WithMailboxes ids={accountIds}>{(boxes) => (
         <WithCalendars keys={calKeys}>{(calendars) => (
           <HomeScreen className="inset-0"
@@ -600,11 +601,11 @@ function FilesSurface({ covered }: { covered: boolean }) {
 }
 
 function RemoteStopSafeZone() {
-  const { remote } = useCarePlatformSnapshot();
+  const { remote, emergency } = useCarePlatformSnapshot();
   const { run } = useCarePlatformActions();
   if (!isRemoteStopPillVisible(remote.phase)) return null;
   return (
-    <OverPage className="fixed top-4 right-5 z-50">
+    <OverPage className={cn("fixed right-5 z-50", emergency.seniorBannerVisible ? "top-22" : "top-4")}>
       <StopSafeZonePill
         kind="stop-sharing"
         countdown={remote.phase === "Countdown10s" ? `${remote.countdownRemainingSec}s` : undefined}
@@ -614,17 +615,100 @@ function RemoteStopSafeZone() {
   );
 }
 
+function RemoteApprovalOverlay() {
+  const { remote } = useCarePlatformSnapshot();
+  const { run } = useCarePlatformActions();
+  if (remote.phase !== "AwaitingSeniorApproval") return null;
+  const modeLabel = remote.requestedMode === "ActiveTakeover"
+    ? "Active Control"
+    : remote.requestedMode === "CoPilotPointer"
+      ? "Co-Pilot Pointer"
+      : "View Only";
+  const requesterLabel = remote.requester === "RemotePrimaryCaregiver"
+    ? "Primary Caregiver"
+    : remote.requester === "RemoteCaregiverEditor"
+      ? "Caregiver Editor"
+      : "Grace Concierge";
+  return (
+    <OverPage className="fixed inset-0 z-50 flex items-center justify-center bg-scrim/32 p-6">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="remote-approval-title"
+        className="flex w-full max-w-[560px] flex-col gap-4 rounded-screen bg-card p-8 text-foreground shadow-dialog"
+      >
+        <h2 id="remote-approval-title" className="m-0 text-title-lg leading-[38px] font-bold text-chrome">
+          Remote Help Request
+        </h2>
+        <p className="m-0 text-body text-foreground">
+          {requesterLabel} wants to start {modeLabel} screen sharing.
+        </p>
+        <div className="mt-2 flex flex-wrap items-center gap-3">
+          <Button
+            variant="prominent"
+            size="pill"
+            onClick={() => void run((care) => care.approveRemoteHelp(remote.requestedMode))}
+          >
+            Approve Sharing
+          </Button>
+          <StopSafeZonePill
+            kind="stop-sharing"
+            label="Decline"
+            onClick={() => void run((care) => care.killRemoteSession("StopSafeZonePill"))}
+          />
+        </div>
+      </div>
+    </OverPage>
+  );
+}
+
+function EmergencySeniorBanner() {
+  const { emergency, activeSurface } = useCarePlatformSnapshot();
+  const { run } = useCarePlatformActions();
+  if (!emergency.seniorBannerVisible) return null;
+  return (
+    <OverPage className={cn("fixed top-1.5 right-1.5 z-[45]", besideRail)}>
+      <div
+        role="alert"
+        data-emergency-senior-banner
+        className="flex min-h-[64px] flex-wrap items-center justify-between gap-3 rounded-window border border-destructive/40 bg-destructive px-5 py-2 text-destructive-foreground shadow-prominent"
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-body font-bold">
+            {emergency.breakGlassActive
+              ? `Emergency SOS Active · Medical Break-Glass (${emergency.breakGlassRemainingMin}m)`
+              : "Emergency SOS Active"}
+          </span>
+          {emergency.direct911Dialed ? (
+            <span className="text-detail font-semibold">· Direct 911 Dialed</span>
+          ) : null}
+        </div>
+        {activeSurface !== "EmergencyHelp" ? (
+          <Button
+            variant="capsule"
+            size="compact"
+            onClick={() => void run((care) => care.openServiceSurface("EmergencyHelp"))}
+          >
+            Open Emergency Help
+          </Button>
+        ) : null}
+      </div>
+    </OverPage>
+  );
+}
+
 function ActiveSurface({ surface, bottom, docked, keyboard, covered, sleeping, extraPage, onExtraPageChange }: { surface: Surface; bottom: number; docked: boolean; keyboard: number; covered: boolean; sleeping: boolean; extraPage: number; onExtraPageChange: (next: number) => void }) {
   const owner = useSetupSelector(selectOwner);
-  const { activeSurface } = useCarePlatformSnapshot();
+  const { activeSurface, emergency } = useCarePlatformSnapshot();
   if (sleeping && surface !== "Browser") return null;
   const ours = owner === "Ours";
-  const boxStyle = { bottom, contain: "layout style" } as const;
+  const top = emergency.seniorBannerVisible ? 76 : 6;
+  const boxStyle = { top, bottom, contain: "layout style" } as const;
   if (surface === "Home") {
     if (activeSurface !== null) {
       return <OverPage className={cn(lifted, besideRail, "z-[2]")} style={boxStyle}><CareSurfaceOverlay surface={activeSurface} covered={covered} /></OverPage>;
     }
-    return <HomeSurface bottom={bottom} docked={docked} keyboard={keyboard} covered={covered} extraPage={extraPage} onExtraPageChange={onExtraPageChange} />;
+    return <HomeSurface top={top} bottom={bottom} docked={docked} keyboard={keyboard} covered={covered} extraPage={extraPage} onExtraPageChange={onExtraPageChange} />;
   }
   return (
     <>
@@ -707,6 +791,13 @@ function Screen() {
     observer.observe(element, { childList: true });
     return () => { observer.disconnect(); };
   }, []);
+  const goHome = useCallback(() => {
+    const actions = workspaceActionsFor(runtime);
+    const care = carePlatformActionsFor(runtime);
+    setExtraPage(0);
+    if (care.current().activeSurface !== null) void care.run((service) => service.closeServiceSurface());
+    if (enabled(actions.current(), visitHome, "Person")) void actions.send(visitHome);
+  }, [runtime]);
   const bindKeys = useCallback((element: HTMLDivElement | null) => {
     if (!element) return;
     const actions = workspaceActionsFor(runtime);
@@ -720,34 +811,39 @@ function Screen() {
         modal.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
         return;
       }
-      if (care.current().activeSurface !== null) {
+      const now = actions.current();
+      if (now.device.readiness !== "Ready") return;
+      const requests = website.current();
+      const action = backAction(now.device, now.assistant, now.browser, requests, actions.privateHistory(now.browser.selected));
+      if (action === "CancelClearData" || action === "DismissWebsiteRequest") {
+        event.preventDefault();
+        void website.send(websiteBackEvents[action](requests));
+        return;
+      }
+      if (action === "DismissPopover" || action === "DismissAddress" || action === "DismissKeyboard" || action === "CollapseGrace") {
+        event.preventDefault();
+        if (action === "DismissAddress" && document.activeElement instanceof HTMLElement) document.activeElement.blur();
+        void actions.send(backEvents[action]);
+        return;
+      }
+      if (now.device.surface === "Home" && care.current().activeSurface !== null) {
         event.preventDefault();
         void care.run((service) => service.closeServiceSurface());
         return;
       }
-      const now = actions.current();
-      const requests = website.current();
-      const action = backAction(now.device, now.assistant, now.browser, requests, actions.privateHistory(now.browser.selected));
       if (action === "Unconsumed") return;
       event.preventDefault();
       if (action === "PrivatePageBack") return void actions.stepPrivate(now.browser.selected, "HistoryBack");
-      if (action === "CancelClearData" || action === "DismissWebsiteRequest") return void website.send(websiteBackEvents[action](requests));
-      if (action === "DismissAddress" && document.activeElement instanceof HTMLElement) document.activeElement.blur();
       if (action === "ShowMainCards") setExtraPage(0);
       void actions.send(backEvents[action]);
     };
-    const home = () => {
-      setExtraPage(0);
-      if (care.current().activeSurface !== null) void care.run((service) => service.closeServiceSurface());
-      if (enabled(actions.current(), visitHome, "Person")) void actions.send(visitHome);
-    };
     window.addEventListener("hardware-back", back);
-    window.addEventListener("launcher-home", home);
+    window.addEventListener("launcher-home", goHome);
     return () => {
       window.removeEventListener("hardware-back", back);
-      window.removeEventListener("launcher-home", home);
+      window.removeEventListener("launcher-home", goHome);
     };
-  }, [runtime]);
+  }, [runtime, goHome]);
 
   if (!slice) return null;
   const bottom = keyboard + (slice.docked ? 6 + graceHeight + 6 : slice.showCaption ? 6 + 80 + 6 : 6);
@@ -759,7 +855,7 @@ function Screen() {
         <div className="contents" {...under(slice.sleeping)}>
           <PortalContainerProvider container={portalContainer}>
             <PageBackdrop className="absolute inset-0 bg-gradient-frame-soft" />
-            <RailSection />
+            <RailSection onGoHome={goHome} />
             <ActiveSurface surface={slice.surface} bottom={bottom} docked={slice.docked} keyboard={keyboard} covered={slice.covered} sleeping={slice.sleeping} extraPage={extraPage} onExtraPageChange={setExtraPage} />
             {!slice.privateSurface && !slice.sleeping && <Notices above={toastAbove} />}
             {slice.showCaption && <CaptionSection keyboard={keyboard} />}
@@ -769,6 +865,8 @@ function Screen() {
           <div ref={bindPortal} className="relative z-30 isolate" />
         </div>
         {slice.sleeping && <SleepOverlay />}
+        <EmergencySeniorBanner />
+        <RemoteApprovalOverlay />
         <RemoteStopSafeZone />
         <ScreenDimBridge />
       </div>

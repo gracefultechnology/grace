@@ -102,7 +102,7 @@ function isLocalVoiceStopSharing(text: string): boolean {
   return VOICE_STOP_SHARING.test(normalized)
 }
 
-function isRemoteSessionStoppable(phase: RemoteSession["phase"]): boolean {
+export function isRemoteSessionStoppable(phase: RemoteSession["phase"]): boolean {
   return phase === "AwaitingSeniorApproval" || phase === "Countdown10s" || phase === "RemoteActive"
 }
 
@@ -143,6 +143,7 @@ export service CarePlatform {
   triggerReadyToGoHome(): CarePlatformSnapshot!!
   addSharedGroceryItems(count: number, restricted: boolean): CarePlatformSnapshot!!
   buildSharedGroceryCart(totalCents: number): CarePlatformSnapshot!!
+  requestSharedGroceryCoSign(): CarePlatformSnapshot!!
   approveSharedGroceryCart(): CarePlatformSnapshot!!
   submitSharedGroceryCart(): CarePlatformSnapshot!!
   startSosCountdown(): CarePlatformSnapshot!!
@@ -258,26 +259,32 @@ effect function applyRemoteRedaction(privacy: PrivateViewPlugin | undefined, act
 
 effect function executeKillSwitch(
   deps: CareDeps,
+  gate: Semaphore.Semaphore,
+  scope: Scope.Scope,
   privacy: PrivateViewPlugin | undefined,
   trigger: KillTrigger,
   refresh: (notice?: string | null) => CarePlatformSnapshot!!,
   nativeTeardownMs?: number,
 ): CarePlatformSnapshot!! {
-  const before = try deps.remote.state()
-  if (!isRemoteSessionStoppable(before.phase)) return try refresh()
-  const startedAt = try Clock.currentTimeMillis
-  const terminator = nativeTeardownMs === undefined ? privacy?.terminateRemoteSession?.bind(privacy) : undefined
-  const nativeReport = terminator !== undefined
-    ? (tryPromise(() => terminator({ trigger })) catch () => undefined)
-    : undefined
-  if (nativeTeardownMs === undefined) try applyRemoteRedaction(privacy, false)
-  const measured = Math.max(1, Math.round((try Clock.currentTimeMillis) - startedAt))
-  const reported = nativeTeardownMs ?? nativeReport?.teardownMs
-  const teardownMs = reported !== undefined && reported > 0 && reported < maxKillTeardownMs
-    ? Math.round(reported)
-    : measured
-  const ended = deps.remote.localKillSwitch(trigger, teardownMs, "RemoteSenior") catch () => undefined
-  if (ended !== undefined) {
+  return try gate.withPermits(1)(effect {
+    const before = try deps.remote.state()
+    if (!isRemoteSessionStoppable(before.phase)) return try refresh()
+    const startedAt = try Clock.currentTimeMillis
+    const terminator = nativeTeardownMs === undefined ? privacy?.terminateRemoteSession?.bind(privacy) : undefined
+    const pendingNative = terminator !== undefined
+      ? (Effect.try(() => terminator({ trigger }).then(() => undefined, () => undefined)) catch () => undefined)
+      : undefined
+    const measured = Math.max(1, Math.round((try Clock.currentTimeMillis) - startedAt))
+    const reported = nativeTeardownMs !== undefined && nativeTeardownMs > 0 && nativeTeardownMs < maxKillTeardownMs
+      ? Math.round(nativeTeardownMs)
+      : undefined
+    const teardownMs = reported ?? Math.min(measured, maxKillTeardownMs - 1)
+    try Effect.orDie(deps.remote.localKillSwitch(trigger, teardownMs, "RemoteSenior"))
+    if (pendingNative !== undefined) {
+      try fork.in(scope) Effect.ignore(tryPromise(() => pendingNative))
+    } else if (terminator === undefined && nativeTeardownMs === undefined && before.videoRedacted) {
+      try fork.in(scope) applyRemoteRedaction(privacy, false)
+    }
     deps.audit.append({
       householdId: TABLET_HOUSEHOLD_ID,
       category: "RemoteControl",
@@ -286,13 +293,14 @@ effect function executeKillSwitch(
       by: "AuditSenior",
     }) catch () => undefined
     return try refresh("Remote screen sharing stopped")
-  }
-  return try refresh()
+  })
 }
 
 effect function wireWorkspaceAndKillListeners(
   deps: CareDeps,
   refs: CareLocalRefs,
+  gate: Semaphore.Semaphore,
+  scope: Scope.Scope,
   privacy: PrivateViewPlugin | undefined,
   refresh: (notice?: string | null) => CarePlatformSnapshot!!,
 ) {
@@ -325,15 +333,17 @@ effect function wireWorkspaceAndKillListeners(
         tryPromise(() => listen("remoteKillSwitch", (event) => { Queue.offerUnsafe(queue, event) })),
         (handle) => Effect.ignore(tryPromise(() => handle.remove())),
       ).pipe(Effect.ignore)),
-      (event) => Effect.asVoid(executeKillSwitch(deps, privacy, event.trigger, refresh, event.teardownMs)),
+      (event) => Effect.asVoid(executeKillSwitch(deps, gate, scope, privacy, event.trigger, refresh, event.teardownMs)),
     )
   }
 }
 
+type RunCareEffect = (notice: string, action: () => void!unknown, refusalNotice?: string) => CarePlatformSnapshot!!
+
 function makeCallAndMedHandlers(
   deps: CareDeps,
   refs: CareLocalRefs,
-  run: (notice: string, action: () => void!unknown) => CarePlatformSnapshot!!,
+  run: RunCareEffect,
 ) {
   return {
     ringFamilyMember: (callerId: string, media: CallMedia) => run("Connected with trusted circle", effect () => {
@@ -402,10 +412,7 @@ function makeCallAndMedHandlers(
       if (current.checkInStatus === "CheckInIdle" || current.checkInStatus === "CheckInCompleted") {
         try deps.wellness.offerCheckIn("ProactiveScheduler")
       }
-      const afterOffer = try deps.wellness.state()
-      if (afterOffer.checkInStatus === "CheckInPrompted") {
-        try deps.wellness.completeCheckIn("SeniorParticipant")
-      }
+      try deps.wellness.completeCheckIn("SeniorParticipant")
       try deps.nonSamd.evaluateAndEmit({
         queryText: "Daily wellness morning check-in",
         proposedKind: "WellnessJournalEntry",
@@ -413,21 +420,21 @@ function makeCallAndMedHandlers(
         by: "GraceRuntime",
       })
       try Ref.set(refs.morningMood, mood)
-    }),
+    }, "Morning check-in is paused right now"),
     snoozeMorningCheckIn: () => run("Morning check-in snoozed", effect () => {
       const current = try deps.wellness.state()
       if (current.checkInStatus === "CheckInIdle") {
         try deps.wellness.offerCheckIn("ProactiveScheduler")
       }
       try deps.wellness.snoozeCheckIn("SeniorParticipant")
-    }),
+    }, "Morning check-in cannot be snoozed right now"),
   }
 }
 
 function makeConciergeAndMusicHandlers(
   deps: CareDeps,
   refs: CareLocalRefs,
-  run: (notice: string, action: () => void!unknown) => CarePlatformSnapshot!!,
+  run: RunCareEffect,
 ) {
   return {
     planAppointmentWavRide: () => run("Appointment WAV ride planned", effect () => {
@@ -478,11 +485,19 @@ function makeConciergeAndMusicHandlers(
         by: "SeniorOwner",
       })
     }),
+    requestSharedGroceryCoSign: () => run("Caregiver co-sign requested", effect () => {
+      try deps.grocery.requestCoSign("SeniorOwner")
+    }, "Caregiver co-sign cannot be requested right now"),
     approveSharedGroceryCart: () => run("Grocery cart approved", effect () => {
       const current = try deps.grocery.state()
-      const actor = current.caregiverRequired ? "PrimaryCaregiver" : "SeniorOwner"
-      try deps.grocery.approveGroceryCart(actor)
-    }),
+      if (current.caregiverRequired && !current.caregiverCoSigned) {
+        if (current.phase === "CartBuilt") {
+          try deps.grocery.requestCoSign("SeniorOwner")
+        }
+        throw "CaregiverCoSignRequired"
+      }
+      try deps.grocery.approveGroceryCart("SeniorOwner")
+    }, "Caregiver co-sign is required before this grocery order can be submitted"),
     submitSharedGroceryCart: () => run("Grocery order submitted", effect () => {
       try deps.grocery.submitGroceryCart({
         householdId: TABLET_HOUSEHOLD_ID,
@@ -490,11 +505,11 @@ function makeConciergeAndMusicHandlers(
         itemSkus: ["sku-produce-1", "sku-dairy-2"],
         by: "SeniorOwner",
       })
-    }),
+    }, "Grocery order requires approval before submission"),
     openMusicProgram: (station: string, modKind: EnrichmentModule) => run("Now playing " + station, effect () => {
       try deps.wellness.openModule(modKind, "SeniorParticipant")
       try Ref.set(refs.activeMusicStation, station)
-    }),
+    }, "That music program is currently turned off"),
     stopMusicProgram: () => run("Music paused", effect () => {
       try deps.wellness.closeModule("SeniorParticipant")
     }),
@@ -527,11 +542,11 @@ function makeConciergeAndMusicHandlers(
       try deps.homeService.recordVendorQuote(18500, "ConciergeAgent")
     }),
     approveHomeServiceQuote: () => run("Caregiver approved vetted quote", effect () => {
-      try deps.homeService.approveVendorQuote("PrimaryCaregiver")
-    }),
+      try deps.homeService.approveVendorQuote("SeniorOwner")
+    }, "Caregiver approval is required before approving this home-service quote"),
     dispatchApprovedHomePro: () => run("Approved pro dispatched", effect () => {
       try deps.homeService.releaseAddressAndDispatch("ConciergeAgent")
-    }),
+    }, "Address stays withheld until a caregiver approves the quote"),
     triggerHomeHazardOverride: (hazard: Exclude<HazardKind, "NoHazard">) => run("Urgent hazard SOS activated", effect () => {
       const current = try deps.homeService.state()
       if (current.phase === "ServiceIdle") {
@@ -544,7 +559,7 @@ function makeConciergeAndMusicHandlers(
       } else {
         try deps.homeService.triggerUrgentHazardOverride(hazard, "SeniorOwner")
       }
-    }),
+    }, "Urgent hazard SOS is already active"),
   }
 }
 
@@ -593,15 +608,15 @@ const carePlatformFromServices = (privacy: PrivateViewPlugin | undefined) => Lay
 
     try addFinalizer(() => stopCountdownFiber())
 
-    const run = (notice: string, action: () => void!unknown): CarePlatformSnapshot!! =>
+    const run: RunCareEffect = (notice, action, refusalNotice = "That action isn’t available right now") =>
       gate.withPermits(1)(effect {
         const ok = Effect.as(action(), true) catch () => false
-        return try refresh(ok ? notice : undefined)
+        return try refresh(ok ? notice : refusalNotice)
       })
 
-    try wireWorkspaceAndKillListeners(deps, refs, privacy, refresh)
+    try wireWorkspaceAndKillListeners(deps, refs, gate, scope, privacy, refresh)
 
-    const killRemoteSession = (trigger: KillTrigger) => executeKillSwitch(deps, privacy, trigger, refresh)
+    const killRemoteSession = (trigger: KillTrigger) => executeKillSwitch(deps, gate, scope, privacy, trigger, refresh)
 
     return {
       changes: SubscriptionRef.changes(stateRef),
@@ -671,20 +686,20 @@ const carePlatformFromServices = (privacy: PrivateViewPlugin | undefined) => Lay
       triggerEmergencySos: () => gate.withPermits(1)(effect {
         try stopCountdownFiber()
         const ok = Effect.as(deps.emergency.triggerSos("SosSenior"), true) catch () => false
-        return try refresh(ok ? "Emergency SOS sent" : undefined)
+        return try refresh(ok ? "Emergency SOS sent" : "Emergency SOS is already active")
       }),
       dialDirect911: () => gate.withPermits(1)(effect {
         try stopCountdownFiber()
         const ok = Effect.as(deps.emergency.dialLocal911Fallback("SosSenior"), true) catch () => false
-        return try refresh(ok ? "Direct 911 fallback initiated" : undefined)
+        return try refresh(ok ? "Direct 911 fallback initiated" : "Direct 911 has already been dialed")
       }),
       invokeMedicalBreakGlass: () => run("15-minute Medical Break-Glass active", effect () => {
         try deps.emergency.invokeBreakGlass("SosEmergencyResponder")
-      }),
+      }, "Medical Break-Glass requires an active Emergency SOS"),
       resolveEmergency: () => gate.withPermits(1)(effect {
         try stopCountdownFiber()
         const ok = Effect.as(deps.emergency.resolve("SosSenior"), true) catch () => false
-        return try refresh(ok ? "Emergency resolved" : undefined)
+        return try refresh(ok ? "Emergency resolved" : "No active emergency to resolve")
       }),
       ...makeCallAndMedHandlers(deps, refs, run),
       ...makeConciergeAndMusicHandlers(deps, refs, run),

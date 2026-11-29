@@ -10,6 +10,7 @@ import { canStoreCreated, initial as noView, storeCreated } from "../gen/app__ca
 import { machine as accountsMachine } from "../gen/app__accounts.effect.vibe"
 import { machine as workspacesMachine } from "../gen/app__workspace.effect.vibe"
 import { CarePlatform, carePlatform } from "../src/carePlatform.vibe"
+import type { PrivateViewPlugin } from "../src/surfacePlugin.ts"
 import { instances, Instances, tablet } from "../src/instances.vibe"
 import type { Folder } from "../gen/app__emailItem.effect.vibe"
 import { accountRequests, googleChanges, googleReads, googleRoute } from "../src/cloudRequests.vibe"
@@ -740,6 +741,69 @@ it.live('Tablet care platform composes calling, rides, groceries, home hazard ov
       voiceStopped: true,
       remotePhase: "RemoteEnded",
       teardownUnder150: true,
+    }))
+  }
+})
+
+it.live('Tablet enforces SeniorOwner-only grocery/quote gates, completes kill switch under 150ms despite slow native IPC, and surfaces refusal notices (spec/shared/remoteSession.md, "Story: Guarantee unstoppable sub-150ms local senior kill switches"; spec/concierge/groceryAndErrands.md, "Orders above the spend cap or containing restricted items require caregiver co-sign before submission"; spec/concierge/homeServices.md, "Trusted Pros are checked before Google Places New and address stays withheld until caregiver approval")', () => effect {
+  const slowPrivacy: PrivateViewPlugin = {
+    protect: () => Promise.resolve(),
+    openVerificationApp: () => Promise.resolve(),
+    terminateRemoteSession: () => Promise.resolve({ teardownMs: 280 }),
+  }
+  provide Layer.provideMerge(carePlatform(slowPrivacy), workspacesMachine()) {
+    const care = try CarePlatform
+    try care.requestRemoteHelp("ActiveTakeover")
+    try care.approveRemoteHelp("ActiveTakeover")
+    const killed = try care.killRemoteSession("StopSafeZonePill")
+
+    try care.addSharedGroceryItems(3, true)
+    try care.buildSharedGroceryCart(15000)
+    const refusedGrocery = try care.approveSharedGroceryCart()
+    const refusedSubmit = try care.submitSharedGroceryCart()
+
+    try care.openHomeServiceRequest()
+    try care.vetHomeServiceVendor()
+    try care.collectHomeServiceQuote()
+    const refusedQuote = try care.approveHomeServiceQuote()
+    const refusedDispatch = try care.dispatchApprovedHomePro()
+
+    try care.snoozeMorningCheckIn()
+    const refusedCheckIn = try care.completeMorningCheckIn("Feeling Well")
+
+    try care.toggleEnrichmentModule("AudiobooksAndPodcastsModule", false)
+    const refusedMusic = try care.openMusicProgram("Classic Short Stories", "AudiobooksAndPodcastsModule")
+
+    try Effect.try(() => assert.deepStrictEqual({
+      killedPhase: killed.remote.phase,
+      killedCount: killed.remote.killCount,
+      killedUnder150: killed.remote.lastKillTeardownMs > 0 && killed.remote.lastKillTeardownMs < 150,
+      groceryPhase: refusedGrocery.grocery.phase,
+      groceryCoSigned: refusedGrocery.grocery.caregiverCoSigned,
+      grocerySubmittedPhase: refusedSubmit.grocery.phase,
+      quotePhase: refusedQuote.homeService.phase,
+      quoteCaregiverApproved: refusedQuote.homeService.caregiverApprovedQuote,
+      quoteAddressReleased: refusedDispatch.homeService.addressReleased,
+      quoteHasRefusalNotice: refusedQuote.lastNotice !== null,
+      snoozedMood: refusedCheckIn.morningMood,
+      snoozedStatus: refusedCheckIn.wellness.checkInStatus,
+      disabledMusicOpen: refusedMusic.wellness.activeModuleOpen,
+      disabledMusicHasNotice: refusedMusic.lastNotice !== null,
+    }, {
+      killedPhase: "RemoteEnded",
+      killedCount: 1,
+      killedUnder150: true,
+      groceryPhase: "AwaitingCoSign",
+      groceryCoSigned: false,
+      grocerySubmittedPhase: "AwaitingCoSign",
+      quotePhase: "QuotePendingApproval",
+      quoteCaregiverApproved: false,
+      quoteAddressReleased: false,
+      quoteHasRefusalNotice: true,
+      snoozedMood: null,
+      snoozedStatus: "CheckInSnoozed",
+      disabledMusicOpen: false,
+      disabledMusicHasNotice: true,
     }))
   }
 })
