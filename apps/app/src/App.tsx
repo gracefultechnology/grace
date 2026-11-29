@@ -20,7 +20,7 @@ import { application } from "./app.vibe";
 import { Browser } from "./Browser.tsx";
 import { appointmentWeekday, Calendar, hostedAppointmentDate, hostedAppointmentDisplay } from "./Calendar.tsx";
 import { dayOf, relative, timeLabel } from "./calendar.vibe";
-import { type CareServiceSurface, isRemoteStopPillVisible } from "./carePlatform.vibe";
+import { type CarePlatformSnapshot, type CareServiceSurface, isRemoteStopPillVisible } from "./carePlatform.vibe";
 import { buildHomeServiceCards, CareSurfaceOverlay } from "./CareSurfaces.tsx";
 import { Email } from "./Email.tsx";
 import { Files } from "./Files.tsx";
@@ -49,6 +49,7 @@ import {
   useCalendarActions,
   useCalendarKeys,
   useCarePlatformActions,
+  useCarePlatformSelector,
   useCarePlatformSnapshot,
   useFilesHome,
   useKeyboardHeight,
@@ -118,6 +119,7 @@ const toggleVolumeEvent: WorkspaceEvent = { type: "togglePopover", popover: "Vol
 const dismissPopoverEvent: WorkspaceEvent = { type: "dismissPopover" };
 const networkSettingsEvent: WorkspaceEvent = { type: "chooseSettingsPage", page: "NetworkSettings" };
 const showChatEvent: WorkspaceEvent = { type: "interact", input: { tag: "ShowChat" } };
+const wakeDeviceEvent: WorkspaceEvent = { type: "changeLifecycle", lifecycle: "WakeDevice" };
 
 type BatteryManager = EventTarget & { readonly level: number };
 type BatteryNavigator = Navigator & { readonly getBattery?: () => Promise<BatteryManager> };
@@ -654,7 +656,7 @@ function RemoteApprovalOverlay() {
           <StopSafeZonePill
             kind="stop-sharing"
             label="Decline"
-            onClick={() => void run((care) => care.killRemoteSession("StopSafeZonePill"))}
+            onClick={() => void run((care) => care.declineRemoteHelp())}
           />
         </div>
       </div>
@@ -662,10 +664,30 @@ function RemoteApprovalOverlay() {
   );
 }
 
+const selectEmergencyBannerSlice = (workspace: Workspace | undefined) => workspace && {
+  readiness: workspace.device.readiness,
+  surface: workspace.device.surface,
+};
+
 function EmergencySeniorBanner() {
   const { emergency, activeSurface } = useCarePlatformSnapshot();
   const { run } = useCarePlatformActions();
+  const { current, send } = useWorkspaceActions();
+  const slice = useWorkspaceSelector(selectEmergencyBannerSlice, sameOptionalSlice);
+  const openEmergencyHelp = useCallback(() => {
+    void (async () => {
+      if (canChangeLifecycle(current(), "WakeDevice", "Host")) {
+        await send(wakeDeviceEvent, "Host");
+      }
+      const afterWake = current();
+      if ((afterWake.device.surface !== "Home" || afterWake.device.railPopover !== "NoPopover") && enabled(afterWake, visitHome, "Person")) {
+        await send(visitHome);
+      }
+      await run((care) => care.openServiceSurface("EmergencyHelp"));
+    })();
+  }, [current, send, run]);
   if (!emergency.seniorBannerVisible) return null;
+  const showOpenButton = slice === undefined || slice.readiness === "Sleeping" || slice.surface !== "Home" || activeSurface !== "EmergencyHelp";
   return (
     <OverPage className={cn("fixed top-1.5 right-1.5 z-[45]", besideRail)}>
       <div
@@ -683,11 +705,11 @@ function EmergencySeniorBanner() {
             <span className="text-detail font-semibold">· Direct 911 Dialed</span>
           ) : null}
         </div>
-        {activeSurface !== "EmergencyHelp" ? (
+        {showOpenButton ? (
           <Button
             variant="capsule"
             size="compact"
-            onClick={() => void run((care) => care.openServiceSurface("EmergencyHelp"))}
+            onClick={openEmergencyHelp}
           >
             Open Emergency Help
           </Button>
@@ -738,7 +760,7 @@ function SleepOverlay() {
   const { time } = clockParts(now);
   const wakeHint = sleepHint(wakeEnabled, wakeStatus.armed);
   const wake = useCallback(() => {
-    if (canChangeLifecycle(current(), "WakeDevice", "Host")) void send({ type: "changeLifecycle", lifecycle: "WakeDevice" }, "Host");
+    if (canChangeLifecycle(current(), "WakeDevice", "Host")) void send(wakeDeviceEvent, "Host");
   }, [current, send]);
   const renderSleep = (next: string | undefined) => (
     <SleepScreen role="button" tabIndex={0} aria-label="Wake Grace" aria-description={wakeHint}
@@ -771,10 +793,13 @@ const selectScreenSlice = (workspace: Workspace | undefined) => {
   };
 };
 
+const selectRemoteApprovalOpen = (snapshot: CarePlatformSnapshot) => snapshot.remote.phase === "AwaitingSeniorApproval";
+
 // spec/app/deviceKeys.md, "Back closes the nearest open thing first and leaves only from a resting Home"; spec/app/deviceKeys.md, "After launcher Home only Grace's own window is left for Back"; spec/app/assistant.md, "Story: Keep control of one task across windows and pauses"
 function Screen() {
   const runtime = useRuntime();
   const slice = useWorkspaceSelector(selectScreenSlice, sameOptionalSlice);
+  const remoteApprovalOpen = useCarePlatformSelector(selectRemoteApprovalOpen);
   const keyboard = useKeyboardHeight();
   const [graceHeight, setGraceHeight] = useState(260);
   const [extraPage, setExtraPage] = useState(0);
@@ -804,6 +829,11 @@ function Screen() {
     const website = websiteRequestActionsFor(runtime);
     const care = carePlatformActionsFor(runtime);
     const back = (event: Event) => {
+      if (care.current().remote.phase === "AwaitingSeniorApproval") {
+        event.preventDefault();
+        void care.run((service) => service.declineRemoteHelp());
+        return;
+      }
       const modals = portalContainerRef.current?.querySelectorAll<HTMLElement>('[role="dialog"], [role="alertdialog"], [role="menu"]');
       const modal = modals?.item(modals.length - 1);
       if (modal) {
@@ -852,7 +882,7 @@ function Screen() {
   return (
     <TextScaleBridge>
       <div ref={bindKeys} data-benchmark-observable={slice.benchmarkObservable} className="fixed inset-0 overflow-clip font-sans text-foreground select-none">
-        <div className="contents" {...under(slice.sleeping)}>
+        <div className="contents" {...under(slice.sleeping || remoteApprovalOpen)}>
           <PortalContainerProvider container={portalContainer}>
             <PageBackdrop className="absolute inset-0 bg-gradient-frame-soft" />
             <RailSection onGoHome={goHome} />
@@ -864,8 +894,10 @@ function Screen() {
           {portalActive && <OverPage aria-hidden className="fixed inset-0 z-[29] pointer-events-none" />}
           <div ref={bindPortal} className="relative z-30 isolate" />
         </div>
-        {slice.sleeping && <SleepOverlay />}
-        <EmergencySeniorBanner />
+        <div className="contents" {...under(remoteApprovalOpen)}>
+          {slice.sleeping && <SleepOverlay />}
+          <EmergencySeniorBanner />
+        </div>
         <RemoteApprovalOverlay />
         <RemoteStopSafeZone />
         <ScreenDimBridge />

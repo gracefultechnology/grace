@@ -3,6 +3,7 @@ import { Effect, ManagedRuntime } from "effect";
 import { act } from "react";
 import { expect, it } from "vitest";
 import { page, userEvent } from "vitest/browser";
+import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
 import { application } from "../src/app.vibe";
 import { CarePlatform } from "../src/carePlatform.vibe";
 import type { WakePort } from "../src/graceSpeechPlatform.ts";
@@ -122,7 +123,28 @@ it('Reach all six Home service cards past Page 3 while preserving Pages 1-3 and 
   await act(() => userEvent.click(page.getByRole("button", { name: "Close Emergency Help" })));
   await expect.element(page.getByRole("alert")).toBeVisible();
   await expect.element(page.getByText(/Emergency SOS Active/)).toBeVisible();
+
+  await act(() => userEvent.click(rail.getByRole("button", { name: "Settings", exact: true })));
+  await expect.element(page.getByRole("button", { name: "Close Settings", exact: true })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Open Emergency Help" })).toBeVisible();
   await act(() => userEvent.click(page.getByRole("button", { name: "Open Emergency Help" })));
+  await expect.element(page.getByRole("region", { name: "Emergency Help", exact: true })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Open Emergency Help" })).not.toBeInTheDocument();
+
+  await act(() => userEvent.click(rail.getByRole("button", { name: "Settings", exact: true })));
+  await expect.element(page.getByRole("button", { name: "Close Settings", exact: true })).toBeVisible();
+  await act(() => runtime.runPromise(Effect.flatMap(Workspaces, (machine) =>
+    machine.send({ type: "changeLifecycle", lifecycle: "SleepDevice" }, "Host"))));
+  await expect.element(page.getByRole("button", { name: "Wake Grace", exact: true })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Open Emergency Help" })).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Open Emergency Help" })));
+  await expect.element(page.getByRole("button", { name: "Wake Grace", exact: true })).not.toBeInTheDocument();
+  await expect.element(page.getByRole("region", { name: "Emergency Help", exact: true })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Open Emergency Help" })).not.toBeInTheDocument();
+  const wsAfterBanner = await runtime.runPromise(Effect.flatMap(Workspaces, (machine) => machine.get()));
+  expect(wsAfterBanner.device.readiness).toBe("Ready");
+  expect(wsAfterBanner.device.surface).toBe("Home");
+
   const snapEmergency = await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()));
   expect(snapEmergency.emergency.phase).toBe("EmergencyActive");
   expect(snapEmergency.emergency.breakGlassActive).toBe(true);
@@ -135,7 +157,9 @@ it('Reach all six Home service cards past Page 3 while preserving Pages 1-3 and 
   await act(() => userEvent.click(page.getByRole("button", { name: "End Emergency" })));
   await act(() => userEvent.click(page.getByRole("button", { name: "Close Emergency Help" })));
 
-  await act(() => userEvent.click(page.getByRole("button", { name: "Previous page" })));
+  for (let step = 0; step < 3; step += 1) {
+    await act(() => userEvent.click(next));
+  }
   await act(() => userEvent.click(page.getByRole("button", { name: /^Medications\b/ })));
   await expect.element(page.getByRole("region", { name: "Medications", exact: true })).toBeVisible();
   await act(() => userEvent.click(page.getByRole("button", { name: "Verify Schedule" })));
@@ -195,7 +219,7 @@ it('Kill active and counting-down remote sessions under 150ms via StopSafeZonePi
   expect(afterVoice.remote.lastKillTeardownMs).toBeLessThan(150);
 });
 
-it("Renders remote approval overlay, handles offline WakePort voice stop, and enforces caregiver-only Home quote approval", async () => {
+it('Remote approval overlay, hardware-back, WakePort stop, and quote gate (spec/app/deviceKeys.md, "Story: Step back inside Grace before leaving")', async () => {
   const listeners = new Map<string, (value: unknown) => void>();
   const armedStates: boolean[] = [];
   const wake: WakePort = {
@@ -220,11 +244,38 @@ it("Renders remote approval overlay, handles offline WakePort voice stop, and en
   const runtime = ManagedRuntime.make(application(undefined, undefined, { native: false, wake }));
   await mount(runtime);
 
+  const rail = page.getByRole("navigation", { name: "Rail" });
+  await act(() => userEvent.click(rail.getByRole("button", { name: "Settings", exact: true })));
+  await expect.element(page.getByRole("button", { name: "Close Settings", exact: true })).toBeVisible();
+
   await act(() => runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.requestRemoteHelp("CoPilotPointer"))));
-  await expect.element(page.getByRole("dialog", { name: "Remote Help Request" })).toBeVisible();
+  const approvalDialog = page.getByRole("dialog", { name: "Remote Help Request" });
+  await expect.element(approvalDialog).toBeVisible();
   await expect.poll(() => armedStates.includes(true)).toBe(true);
+  const settingsBtn = document.querySelector<HTMLElement>('button[aria-label="Close Settings"]');
+  expect(settingsBtn?.closest("[inert]")).not.toBeNull();
+  const railEl = document.querySelector<HTMLElement>('nav[aria-label="Rail"]');
+  expect(railEl?.closest("[inert]")).not.toBeNull();
+
+  const approveBtn = approvalDialog.getByRole("button", { name: "Approve Sharing" }).element();
+  if (approveBtn instanceof HTMLElement) approveBtn.focus();
+  await act(() => userEvent.tab());
+  expect(document.activeElement?.closest('[role="dialog"]')).not.toBeNull();
+  await act(() => userEvent.tab());
+  expect(document.activeElement?.closest("[inert]")).toBeNull();
+
+  expect(await pressHardwareBack()).toBe(true);
+  await expect.element(approvalDialog).not.toBeInTheDocument();
+  const afterBackDecline = await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()));
+  expect(afterBackDecline.remote.phase).toBe("RemoteEnded");
+  await expect.element(page.getByRole("button", { name: "Close Settings", exact: true })).toBeVisible();
+  expect(document.querySelector<HTMLElement>('button[aria-label="Close Settings"]')?.closest("[inert]")).toBeNull();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Close Settings", exact: true })));
+
+  await act(() => runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.requestRemoteHelp("CoPilotPointer"))));
+  await expect.element(approvalDialog).toBeVisible();
   await act(() => userEvent.click(page.getByRole("button", { name: "Decline" })));
-  await expect.element(page.getByRole("dialog", { name: "Remote Help Request" })).not.toBeInTheDocument();
+  await expect.element(approvalDialog).not.toBeInTheDocument();
   const afterDecline = await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()));
   expect(afterDecline.remote.phase).toBe("RemoteEnded");
 

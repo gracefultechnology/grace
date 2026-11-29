@@ -813,6 +813,13 @@ export function useCarePlatformSnapshot(): CarePlatformSnapshot {
   return useSyncExternalStore(store.subscribe, store.get, store.get);
 }
 
+export function useCarePlatformSelector<T>(
+  select: (snapshot: CarePlatformSnapshot) => T,
+  equals: (a: T, b: T) => boolean = Object.is,
+): T {
+  return useStoreSelector(carePlatformStoreFor(useRuntime()), select, equals);
+}
+
 export function useCarePlatformActions() {
   const runtime = useRuntime();
   return useMemo(() => carePlatformActionsFor(runtime), [runtime]);

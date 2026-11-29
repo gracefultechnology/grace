@@ -97,9 +97,9 @@ public final class GraceWakePlugin extends Plugin {
   if (value == JSONObject.NULL) {
    onMain(() -> {
     generation = null;
-    if (capture == null) call.resolve();
-    else stops.add(call);
     reconcile();
+    if (capture != null && capture.cancelled) stops.add(call);
+    else call.resolve();
    });
    return;
   }
@@ -124,7 +124,8 @@ public final class GraceWakePlugin extends Plugin {
   onMain(() -> {
    remoteStopArmed = active;
    reconcile();
-   call.resolve();
+   if (!active && capture != null && capture.cancelled) stops.add(call);
+   else call.resolve();
   });
  }
 

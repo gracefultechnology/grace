@@ -119,6 +119,7 @@ export service CarePlatform {
   configureRemoteCarePlan(plan: RemoteCarePlan): CarePlatformSnapshot!!
   requestRemoteHelp(mode: RemoteControlMode, by?: RemoteActor): CarePlatformSnapshot!!
   approveRemoteHelp(mode: RemoteControlMode): CarePlatformSnapshot!!
+  declineRemoteHelp(): CarePlatformSnapshot!!
   tickRemoteCountdown(elapsedSec: number): CarePlatformSnapshot!!
   killRemoteSession(trigger: KillTrigger): CarePlatformSnapshot!!
   ringFamilyMember(callerId: string, media: CallMedia): CarePlatformSnapshot!!
@@ -265,10 +266,11 @@ effect function executeKillSwitch(
   trigger: KillTrigger,
   refresh: (notice?: string | null) => CarePlatformSnapshot!!,
   nativeTeardownMs?: number,
+  onlyPhase?: RemoteSession["phase"],
 ): CarePlatformSnapshot!! {
   return try gate.withPermits(1)(effect {
     const before = try deps.remote.state()
-    if (!isRemoteSessionStoppable(before.phase)) return try refresh()
+    if (!isRemoteSessionStoppable(before.phase) || (onlyPhase !== undefined && before.phase !== onlyPhase)) return try refresh()
     const startedAt = try Clock.currentTimeMillis
     const terminator = nativeTeardownMs === undefined ? privacy?.terminateRemoteSession?.bind(privacy) : undefined
     const pendingNative = terminator !== undefined
@@ -321,8 +323,15 @@ effect function wireWorkspaceAndKillListeners(
       changed = true
     }
     if ((state.device.surface !== "Home" || state.device.readiness === "Sleeping") && (try Ref.get(refs.activeSurface)) !== null) {
-      try Ref.set(refs.activeSurface, null)
-      changed = true
+      const cleared = try gate.withPermits(1)(effect {
+        const live = try workspace.get()
+        if ((live.device.surface !== "Home" || live.device.readiness === "Sleeping") && (try Ref.get(refs.activeSurface)) !== null) {
+          try Ref.set(refs.activeSurface, null)
+          return true
+        }
+        return false
+      })
+      if (cleared) changed = true
     }
     if (changed) try refresh()
   })
@@ -646,6 +655,7 @@ const carePlatformFromServices = (privacy: PrivateViewPlugin | undefined) => Lay
         const next = try deps.remote.approveSession(mode, "RemoteSenior")
         if (next.videoRedacted) try applyRemoteRedaction(privacy, true)
       }),
+      declineRemoteHelp: () => executeKillSwitch(deps, gate, scope, privacy, "StopSafeZonePill", refresh, undefined, "AwaitingSeniorApproval"),
       tickRemoteCountdown: (elapsedSec) => run("Remote countdown updated", effect () => {
         const next = try deps.remote.tickCountdown(elapsedSec, "RemoteTabletHost")
         if (next.videoRedacted) try applyRemoteRedaction(privacy, true)

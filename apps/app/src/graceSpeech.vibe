@@ -30,6 +30,16 @@ effect function stopGraceAfterVoiceKill(workspace: Workspaces.Shape) {
   workspace.send({ type: "closeGrace" }, "Person") catch () => undefined
 }
 
+const wakeShutdownTimeout = "2 seconds"
+
+effect function reportMicAllowed(workspace: Workspaces.Shape, allowed: boolean) {
+  const { device } = try workspace.get()
+  if (device.microphoneAllowed !== allowed) {
+    const availability = { connection: device.connectivity, reasoning: device.reasoningAvailable, observation: device.observationAllowed, microphone: allowed }
+    workspace.send({ type: "setAvailability", availability }, "Host") catch () => undefined
+  }
+}
+
 effect function wireRemoteVoiceStop(wake: WakePort, workspace: Workspaces.Shape, care: CarePlatform.Shape) {
   const stopEvents = Stream.callback<unknown>((queue) => acquireRelease(
     tryPromise(() => wake.addListener("localVoiceStop", (value) => { Queue.offerUnsafe(queue, value) })),
@@ -42,14 +52,6 @@ effect function wireRemoteVoiceStop(wake: WakePort, workspace: Workspaces.Shape,
       try stopGraceAfterVoiceKill(workspace)
     }
   })
-  const armRemoteStop = wake.setRemoteStopArmed?.bind(wake)
-  if (armRemoteStop !== undefined) {
-    const remoteStopNeeded = Stream.changes(Stream.map(care.changes, (snap) => isRemoteSessionStoppable(snap.remote.phase)))
-    try fork.scoped Stream.runForEach(remoteStopNeeded, (active) =>
-      Effect.ignore(tryPromise(() => armRemoteStop({ active }))),
-    )
-    try addFinalizer(() => Effect.ignore(tryPromise(() => armRemoteStop({ active: false }))))
-  }
 }
 
 error SpeechUnavailable
@@ -455,44 +457,53 @@ effect function noticeFor(use: Exclude<VoiceUse, "wake">, scope: string | undefi
   return undefined
 }
 
-export const graceSpeech = (native: boolean, wake?: WakePort) => Layer.effect(SpeechActions, effect {
-  const workspace = try Workspaces
-  const setup = try Setup
-  const views = try PasswordViews
-  const mic = try Ref.make<VoiceCapture | null>(null)
-  let activeMic: VoiceCapture | null = null
-  const setMic = (next: VoiceCapture | null) => effect { activeMic = next; try Ref.set(mic, next) }
-  const heardIn = try Ref.make<number | null>(null)
-  const readyWake = try Ref.make<number | null>(null)
-  const opening = try Semaphore.make(1)
+effect function startWakeControl(
+  wake: WakePort | undefined,
+  workspace: Workspaces.Shape,
+  care: CarePlatform.Shape,
+  mic: Ref.Ref<VoiceCapture | null>,
+  setMic: (next: VoiceCapture | null) => void!!,
+  opening: Semaphore.Semaphore,
+) {
   const wakeStatus = try SubscriptionRef.make(noWake)
+  const armRemoteStop = wake?.setRemoteStopArmed?.bind(wake)
   let arm: WakeArm | undefined
   let nextArm = 0
-  effect function closeMic() {
-    activeMic = null
-    const current = try Ref.getAndSet(mic, null)
-    if (current) try Effect.ignore(tryPromise(() => current.microphone.close()))
-  }
-  effect function reportMic(allowed: boolean) {
-    const { device } = try workspace.get()
-    if (device.microphoneAllowed !== allowed) {
-      const availability = { connection: device.connectivity, reasoning: device.reasoningAvailable, observation: device.observationAllowed, microphone: allowed }
-      workspace.send({ type: "setAvailability", availability }, "Host") catch () => undefined
-    }
-  }
-  effect function pauseWake() {
+  let nativeRemoteStop = false
+  effect function disarmWake() {
     if (!wake || !arm) return true
     try SubscriptionRef.update(wakeStatus, (status) => ({ ...status, armed: false }))
     const stopped = (tryPromise(() => wake.configure({ generation: null })) |> Effect.as(%, true)) catch () => false
     if (stopped) arm = undefined
     return stopped
   }
+  effect function suspendRemoteStop() {
+    if (armRemoteStop === undefined || !nativeRemoteStop) return true
+    const disarmed = (tryPromise(() => armRemoteStop({ active: false })) |> Effect.as(%, true)) catch () => false
+    if (disarmed) nativeRemoteStop = false
+    return disarmed
+  }
+  effect function pauseForMic() {
+    if (!wake) return true
+    const stopSuspended = try suspendRemoteStop()
+    const wakeDisarmed = try disarmWake()
+    return stopSuspended && wakeDisarmed
+  }
+  effect function syncRemoteStop(micOpen: boolean) {
+    if (armRemoteStop === undefined) return
+    const wanted = !micOpen && isRemoteSessionStoppable((try care.snapshot()).remote.phase)
+    if (wanted === nativeRemoteStop) return
+    const updated = (tryPromise(() => armRemoteStop({ active: wanted })) |> Effect.as(%, true)) catch () => false
+    if (updated) nativeRemoteStop = wanted
+  }
   effect function syncWake() {
     if (!wake) return
+    const micOpen = (try Ref.get(mic)) !== null
+    try syncRemoteStop(micOpen)
     const status = try SubscriptionRef.get(wakeStatus)
     const state = try workspace.get()
-    if (!eligibleWake(state, status) || !(try pageVisible()) || (try Ref.get(mic)) !== null) {
-      try pauseWake()
+    if (!eligibleWake(state, status) || !(try pageVisible()) || micOpen) {
+      try disarmWake()
       return
     }
     if (arm?.interaction === state.wake.generation) return
@@ -507,7 +518,7 @@ export const graceSpeech = (native: boolean, wake?: WakePort) => Layer.effect(Sp
     const previous = try SubscriptionRef.get(wakeStatus)
     const disclosed = try wakeDisclosed()
     try SubscriptionRef.set(wakeStatus, { ...status, disclosed, armed: previous.armed && status.available && status.permitted })
-    if (status.available || previous.available) try reportMic(status.permitted && (try pageVisible()))
+    if (status.available || previous.available) try reportMicAllowed(workspace, status.permitted && (try pageVisible()))
   }
   effect function startWake(value: unknown) {
     if (!wake) return
@@ -531,6 +542,10 @@ export const graceSpeech = (native: boolean, wake?: WakePort) => Layer.effect(Sp
     const exchange = accepted.state.wake
     const current = try workspace.get()
     if (current.wake.generation !== exchange.generation || !current.assistant.conversation.voice || !(try pageVisible())) return
+    if (!(try suspendRemoteStop())) {
+      try failWake(workspace, exchange, speechFailureText("MicrophoneProblem"))
+      return
+    }
     const opened = timeout(tryPromise((signal) => openMicrophone(signal)), "4 seconds") catch () => null
     if (opened === null) {
       try failWake(workspace, exchange, speechFailureText("MicrophoneProblem"))
@@ -544,9 +559,15 @@ export const graceSpeech = (native: boolean, wake?: WakePort) => Layer.effect(Sp
     try setMic({ microphone: opened })
   }
   if (wake !== undefined) {
-    try wireRemoteVoiceStop(wake, workspace, try CarePlatform)
+    try wireRemoteVoiceStop(wake, workspace, care)
     const nativeUpdates = Stream.callback<WakeUpdate>((queue) => Effect.ignore(effect {
-      try tryPromise(() => wake.configure({ generation: null }))
+      try opening.withPermits(1)(effect {
+        if (armRemoteStop !== undefined) {
+          try Effect.ignore(timeout(tryPromise(() => armRemoteStop({ active: false })), wakeShutdownTimeout))
+          nativeRemoteStop = false
+        }
+        try Effect.ignore(timeout(tryPromise(() => wake.configure({ generation: null })), wakeShutdownTimeout))
+      })
       for (const [event, kind] of [["wakeDetected", "detection"], ["wakeStatus", "status"]] as const) {
         try acquireRelease(
           tryPromise(() => wake.addListener(event, (value) => { Queue.offerUnsafe(queue, { kind, value }) })),
@@ -556,9 +577,11 @@ export const graceSpeech = (native: boolean, wake?: WakePort) => Layer.effect(Sp
       const value = tryPromise(() => wake.status()) catch () => undefined
       Queue.offerUnsafe(queue, { kind: "status", value })
     }))
+    const remoteStopNeeded = Stream.changes(Stream.map(care.changes, (snap) => isRemoteSessionStoppable(snap.remote.phase)))
     const changes = Stream.mergeAll([
       nativeUpdates,
       Stream.map(workspace.changes, (): WakeUpdate => ({ kind: "reconcile" })),
+      Stream.map(remoteStopNeeded, (): WakeUpdate => ({ kind: "reconcile" })),
       Stream.mapEffect(Stream.fromEventListener(webView.document, "visibilitychange"), effect (): WakeUpdate!! => {
         const value = tryPromise(() => wake.status()) catch () => undefined
         return { kind: "status", value }
@@ -569,8 +592,35 @@ export const graceSpeech = (native: boolean, wake?: WakePort) => Layer.effect(Sp
       if (update.kind === "detection") try startWake(update.value)
       try syncWake()
     })))
-    try addFinalizer(() => Effect.ignore(tryPromise(() => wake.configure({ generation: null }))))
   }
+  return { wakeStatus, pauseForMic, syncWake, updateWakeStatus }
+}
+
+export const graceSpeech = (native: boolean, wake?: WakePort) => Layer.effect(SpeechActions, effect {
+  const workspace = try Workspaces
+  const setup = try Setup
+  const views = try PasswordViews
+  const care = try CarePlatform
+  const mic = try Ref.make<VoiceCapture | null>(null)
+  let activeMic: VoiceCapture | null = null
+  const setMic = (next: VoiceCapture | null): void!! => effect { activeMic = next; try Ref.set(mic, next) }
+  const heardIn = try Ref.make<number | null>(null)
+  const readyWake = try Ref.make<number | null>(null)
+  const opening = try Semaphore.make(1)
+  effect function closeMic() {
+    activeMic = null
+    const current = try Ref.getAndSet(mic, null)
+    if (current) try Effect.ignore(tryPromise(() => current.microphone.close()))
+  }
+  if (wake !== undefined) {
+    try addFinalizer(() => Effect.ignore(timeout(tryPromise(() => wake.configure({ generation: null })), wakeShutdownTimeout)))
+    const disarmRemote = wake.setRemoteStopArmed?.bind(wake)
+    if (disarmRemote !== undefined) {
+      try addFinalizer(() => Effect.ignore(timeout(tryPromise(() => disarmRemote({ active: false })), wakeShutdownTimeout)))
+    }
+  }
+  try addFinalizer(() => closeMic())
+  const control = try startWakeControl(wake, workspace, care, mic, setMic, opening)
   try fork.scoped watchWakeTimers(workspace, readyWake, heardIn)
   let speechActive = false
   let wasWanted = false
@@ -602,7 +652,7 @@ export const graceSpeech = (native: boolean, wake?: WakePort) => Layer.effect(Sp
       }
       const token = latest.assistant.conversation.generation
       workspace.send({ type: "interact", input: { tag: "FinishSpeech", token, played: false } }, "Host") catch () => undefined
-      if (latest.assistant.conversation.voice) try reportMic(false)
+      if (latest.assistant.conversation.voice) try reportMicAllowed(workspace, false)
     }
   }, sync(() => {
     if (speechEpoch === session) speechActive = false
@@ -624,8 +674,8 @@ export const graceSpeech = (native: boolean, wake?: WakePort) => Layer.effect(Sp
       const current = try workspace.get()
       if (current.assistant.conversation.voice && mayOfferTalk(current)) return
       try closeMic()
-      if (current.assistant.conversation.voice) try reportMic(false)
-      try syncWake()
+      if (current.assistant.conversation.voice) try reportMicAllowed(workspace, false)
+      try control.syncWake()
     })
   })
   try fork.scoped Stream.runForEach(Stream.fromEventListener(webView.document, "visibilitychange"), effect () => {
@@ -633,20 +683,19 @@ export const graceSpeech = (native: boolean, wake?: WakePort) => Layer.effect(Sp
       try opening.withPermits(1)(effect {
         if (!(try pageVisible())) {
           try closeMic()
-          try reportMic(false)
-          try syncWake()
+          try reportMicAllowed(workspace, false)
+          try control.syncWake()
         }
       })
     }
   })
-  try addFinalizer(() => closeMic())
   effect function finishGuide(ticket: number | undefined, result: GuideMic) {
     if (ticket !== undefined) views.send({ type: "finishGuideMic", ticket, result }, "PasswordsHost") catch () => undefined
   }
   return {
-    wakeStatus,
+    wakeStatus: control.wakeStatus,
     setUpWake: (acknowledged) => effect {
-      if (!wake || !(try SubscriptionRef.get(wakeStatus)).available) return undefined
+      if (!wake || !(try SubscriptionRef.get(control.wakeStatus)).available) return undefined
       if (!(try wakeDisclosed())) {
         if (acknowledged?.use !== "wake") return { use: "wake", scope: undefined }
         const saved = Effect.try(() => { webView.window.localStorage.setItem(wakeDisclosureKey, voiceDisclosure); return true }) catch () => false
@@ -654,8 +703,8 @@ export const graceSpeech = (native: boolean, wake?: WakePort) => Layer.effect(Sp
       }
       const value = tryPromise(() => wake.requestPermission()) catch () => undefined
       try opening.withPermits(1)(effect {
-        try updateWakeStatus(value)
-        try syncWake()
+        try control.updateWakeStatus(value)
+        try control.syncWake()
       })
       return undefined
     },
@@ -673,31 +722,32 @@ export const graceSpeech = (native: boolean, wake?: WakePort) => Layer.effect(Sp
       if (notice) return notice
       const pending = guide ? (views.send({ type: "startGuideMic" }, "PasswordsPerson") catch () => undefined) : undefined
       if (guide && pending === undefined) return undefined
-      if (!(try pauseWake())) {
+      if (!(try control.pauseForMic())) {
         try finishGuide(pending?.guideMicEpoch, "GuideMicUnavailable")
+        try control.syncWake()
         return undefined
       }
       const opened = tryPromise((signal) => openMicrophone(signal)) catch () => null
       if (opened === null) {
         try finishGuide(pending?.guideMicEpoch, "GuideMicUnavailable")
-        try reportMic(false)
-        try syncWake()
+        try reportMicAllowed(workspace, false)
+        try control.syncWake()
         return undefined
       }
       const current = try workspace.get()
       if (!mayOfferTalk(current) || !(try pageVisible()) || localPasswordCommands(current.device) !== guide || current.device.contextVersion !== state.device.contextVersion || current.assistant.presentation === "Closed" || (try voiceNoticeScope(native, setup)) !== scope) {
         try finishGuide(pending?.guideMicEpoch, "GuideMicIdle")
         try Effect.ignore(tryPromise(() => opened.close()))
-        try syncWake()
+        try control.syncWake()
         return undefined
       }
-      try reportMic(true)
+      try reportMicAllowed(workspace, true)
       const accepted = (workspace.send({ type: "talk" }, "Person") |> Effect.as(%, true)) catch () => false
       if (accepted) try setMic({ microphone: opened, guide: scope && pending ? { person: scope, ticket: pending.guideMicEpoch } : undefined })
       else {
         try finishGuide(pending?.guideMicEpoch, "GuideMicUnavailable")
         try Effect.ignore(tryPromise(() => opened.close()))
-        try syncWake()
+        try control.syncWake()
       }
       return undefined
     })
