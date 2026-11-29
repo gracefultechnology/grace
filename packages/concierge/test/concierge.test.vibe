@@ -1,6 +1,7 @@
 // spec/concierge/orchestration.md, "Story: Scope and execute a concierge request with explicit approval"; spec/concierge/orchestration.md, "No spend or submission occurs without approval of the current quote"; spec/concierge/orchestration.md, "Story: Lock uncertain outcomes and complete only on observed confirmation"; spec/concierge/orchestration.md, "Uncertain submissions block duplicate execution until an authoritative outcome is observed"; spec/concierge/outboundVoice.md, "Story: Place outbound calls from an A-attested shared pool without spoofing or a dedicated agent number"; spec/concierge/outboundVoice.md, "Outbound calls use only the unpublished A-attested shared DID pool and retain zero seconds of raw audio"; spec/concierge/outboundVoice.md, "Story: Disclose AI identity and transcription consent before conversation"; spec/concierge/outboundVoice.md, "Mandatory AI and all-party transcription disclosure precedes any active conversation"; spec/concierge/outboundVoice.md, "Story: Handle clinic hold queues, warm conferences and zero-PHI voicemails"; spec/concierge/outboundVoice.md, "Hold-Monitor pauses LLM inference, warm conference bridges only after disclosure and voicemails exclude all PHI"; spec/concierge/humanDesk.md, "Story: Verify FIDO2 and VDI posture and grant JIT task-scoped context"; spec/concierge/humanDesk.md, "Claiming a ticket requires verified FIDO2 and VDI posture, and JIT context exists only for an assigned open ticket"; spec/concierge/humanDesk.md, "Story: Revoke context immediately on close or reassignment and hard-deny Shared Password Vault"; spec/concierge/humanDesk.md, "Ticket close, reassignment and posture loss revoke context immediately and Shared Password Vault is always hard-denied"; spec/concierge/medicationsAndRefills.md, "Story: Track verified medication schedules, adherence and non-SaMD drug lookups"; spec/concierge/medicationsAndRefills.md, "Only verified schedules trigger reminders, drug lookups strip patient identity and clinical dosing or diagnosis is forbidden"; spec/concierge/medicationsAndRefills.md, "Story: Coordinate T-7 day pharmacy refills and escalate exceptions"; spec/concierge/medicationsAndRefills.md, "Refill automation halts and escalates on zero refills, controlled substances or copay spikes"; spec/concierge/ridePlanning.md, "Story: Plan an appointment-linked ride with mobility buffers and zero driver PHI"; spec/concierge/ridePlanning.md, "Pickup times include travel, check-in and mobility boarding buffers while isolating medical notes"; spec/concierge/ridePlanning.md, "Story: Track live ETA, fail over providers and preserve the flexible return leg"; spec/concierge/ridePlanning.md, "Dispatch enforces fare caps, failover follows the deterministic chain and delays preserve the return leg"; spec/concierge/groceryAndErrands.md, "Story: Build a shared grocery list and reviewable cart with clinical note isolation"; spec/concierge/groceryAndErrands.md, "Clinical dietary notes are statically isolated from merchant order payloads"; spec/concierge/groceryAndErrands.md, "Story: Enforce spend caps, caregiver co-sign and observed order confirmation"; spec/concierge/groceryAndErrands.md, "Orders above the spend cap or containing restricted items require caregiver co-sign before submission"; spec/concierge/billPayGuardrails.md, "Story: Enforce household spending limits, >25% spike anomalies and caregiver co-sign"; spec/concierge/billPayGuardrails.md, "Anomaly detection and caregiver co-sign requirements are computed deterministically from bill facts"; spec/concierge/billPayGuardrails.md, "Story: Dispatch portal or Checkbook.io payments with zero server PAN storage"; spec/concierge/billPayGuardrails.md, "Raw card data never enters server records or dispatch effects and is cleared before dispatch"; spec/concierge/homeServices.md, "Story: Vet home-service quotes without exposing address or personal phone"; spec/concierge/homeServices.md, "Trusted Pros are checked before Google Places New and address stays withheld until caregiver approval"; spec/concierge/homeServices.md, "Story: Override vendor dispatch immediately on urgent home hazards"; spec/concierge/homeServices.md, "Any urgent hazard immediately activates SafetyOverrideActive and notifies emergency response"
 import { assert, it } from "@effect/vitest"
 import {
+  NonSamdGuardrailService,
   PhiEnclaveService,
   ZoneTwoScrubberService,
   platformLive,
@@ -56,6 +57,15 @@ function baseConciergeDeps(options?: Parameters<typeof makeConciergeProvidersMoc
   return Layer.mergeAll(providers, auditLogLive(), emergencyLive(), platformLive())
 }
 
+effect function assertDisclosureBlocked(voice: OutboundVoicePoolService.Shape, disclosureText?: string) {
+  const req = disclosureText !== undefined
+    ? { householdId: HOUSEHOLD, disclosureText, by: "ConciergeAi" as const }
+    : { householdId: HOUSEHOLD, by: "ConciergeAi" as const }
+  try assertDeep(try captureErrorTag(voice.deliverOpeningDisclosure(req)), "ProviderBoundaryError")
+  try assertDeep([(try voice.state()).phase, (try voice.state()).openingDisclosurePlayed], ["Dialing", false])
+  try assertDeep(try captureErrorTag(voice.recordCalleeConsent(HOUSEHOLD, "ConsentGranted", "CalleeParty")), "Rejected")
+}
+
 function voiceCallInput(overrides: Partial<PlaceOutboundCallRequest>): PlaceOutboundCallRequest {
   return {
     householdId: HOUSEHOLD,
@@ -82,6 +92,22 @@ function errandRideInput(driverNote: string): PlanRideRequest {
     estFareCents: 3200,
     driverNote,
     medicalNote: "Oncology note",
+    by: "SeniorOwner",
+  }
+}
+
+function standardMedicalRideInput(): PlanRideRequest {
+  return {
+    purpose: "MedicalAppointment",
+    mobilityClass: "Standard",
+    apptMin: 600,
+    travelMin: 20,
+    checkInMin: 15,
+    roundTrip: true,
+    fareCapCents: 4500,
+    estFareCents: 3200,
+    driverNote: "Front door pickup",
+    medicalNote: "Cardiology checkup",
     by: "SeniorOwner",
   }
 }
@@ -199,10 +225,11 @@ it.effect(
           try captureErrorTag(voice.placeOutboundCall(voiceCallInput({ voiceEndpoint: "NonBaaCartesia", baaExecuted: false }))),
           "PhiRouteDenied",
         )
-        try assertDeep(
-          try captureErrorTag(voice.placeOutboundCall(voiceCallInput({ source: "SeniorPersonalNumber" }))),
-          "Rejected",
+        const spoofRejectExit = try exit(
+          voice.placeOutboundCall(voiceCallInput({ source: "SeniorPersonalNumber", phiDetail: "secret-voice-phi-441" })),
         )
+        try assertDeep(Exit.isFailure(spoofRejectExit), true)
+        try assertDeep(JSON.stringify(spoofRejectExit).includes("secret-voice-phi-441"), false)
         try assertDeep(
           try captureErrorTag(voice.placeOutboundCall(voiceCallInput({ attestation: "StirShakenB" }))),
           "Rejected",
@@ -224,6 +251,8 @@ it.effect(
           ],
           ["Dialing", "SharedAttestedPoolDid", "StirShakenA", false, 0],
         )
+        try assertDeep(JSON.stringify(placed.state).includes("hypertension-rx-8821"), false)
+        try assertDisclosureBlocked(voice, "   ")
 
         const disclosed = try voice.deliverOpeningDisclosure({ householdId: HOUSEHOLD, by: "ConciergeAi" })
         try assertDeep([disclosed.state.phase, disclosed.state.openingDisclosurePlayed], ["Disclosing", true])
@@ -236,13 +265,51 @@ it.effect(
 
         const ticked = try voice.advanceHoldTick(HOUSEHOLD, 20, "CarrierSystem")
         try assertDeep(ticked.holdMinutes, 20)
-        try assertDeep(try captureErrorTag(voice.advanceHoldTick(HOUSEHOLD, 10, "CarrierSystem")), "Rejected")
+        const holdTickRejectExit = try exit(voice.advanceHoldTick(HOUSEHOLD, 10, "CarrierSystem"))
+        try assertDeep(Exit.isFailure(holdTickRejectExit), true)
+        try assertDeep(JSON.stringify(holdTickRejectExit).includes("hypertension-rx-8821"), false)
 
         const resumed = try voice.resumeFromHold(HOUSEHOLD, "ConciergeAi")
         try assertDeep([resumed.state.phase, resumed.state.llmActive], ["ActiveConversation", true])
 
+        try assertDeep(
+          try captureErrorTag(
+            voice.bridgeWarmConference({
+              householdId: HOUSEHOLD,
+              participantRef: "senior-webrtc-peer-1",
+              by: "SeniorOwner",
+            }),
+          ),
+          "PhiRouteDenied",
+        )
+        try assertDeep(
+          try captureErrorTag(
+            voice.bridgeWarmConference({
+              householdId: HOUSEHOLD,
+              baaExecuted: false,
+              participantRef: "senior-webrtc-peer-1",
+              by: "SeniorOwner",
+            }),
+          ),
+          "PhiRouteDenied",
+        )
+        try assertDeep(
+          try captureErrorTag(
+            voice.bridgeWarmConference({
+              householdId: HOUSEHOLD,
+              enclaveHouseholdId: 1,
+              kmsHouseholdId: 2,
+              baaExecuted: true,
+              participantRef: "senior-webrtc-peer-1",
+              by: "SeniorOwner",
+            }),
+          ),
+          "PhiRouteDenied",
+        )
+
         const bridged = try voice.bridgeWarmConference({
           householdId: HOUSEHOLD,
+          baaExecuted: true,
           participantRef: "senior-webrtc-peer-1",
           by: "SeniorOwner",
         })
@@ -299,6 +366,25 @@ it.effect(
           "ProviderBoundaryError",
         )
         try assertDeep((try voice.state()).phase, "CallEnded")
+      }
+
+      provide Layer.provideMerge(
+        outboundVoicePoolLive(),
+        baseConciergeDeps({ failOperation: { playDisclosure: "carrier audio 503" } }),
+      ) {
+        const voice = try OutboundVoicePoolService
+        try voice.placeOutboundCall(voiceCallInput({ destinationRef: "clinic-disclosure-503" }))
+        try assertDisclosureBlocked(voice)
+      }
+
+      provide Layer.provideMerge(
+        outboundVoicePoolLive(),
+        baseConciergeDeps({ failOperation: { hangup: "carrier hangup 503" } }),
+      ) {
+        const voice = try OutboundVoicePoolService
+        try voice.placeOutboundCall(voiceCallInput({ destinationRef: "clinic-hangup-503" }))
+        try assertDeep(try captureErrorTag(voice.endCall(HOUSEHOLD, "ConciergeAi")), "ProviderBoundaryError")
+        try assertDeep([(try voice.state()).phase, try voice.activeCallRef()], ["CallEnded", undefined])
       }
     },
 )
@@ -380,6 +466,7 @@ it.effect(
 
       provide Layer.provideMerge(medicationsLive(), baseConciergeDeps()) {
         const meds = try MedicationsService
+        const nonSamd = try NonSamdGuardrailService
         try assertDeep(try captureErrorTag(meds.sendDoseReminder(HOUSEHOLD, "MedAssistant")), "Rejected")
 
         try meds.verifySchedule({
@@ -399,6 +486,16 @@ it.effect(
         const taken = try meds.recordDoseTaken(HOUSEHOLD, "SeniorOwner")
         try assertDeep(taken.state.doseStatus, "DoseTaken")
 
+        const nonSamdBeforeBadLookup = (try nonSamd.state()).emittedCount
+        try assertDeep(
+          try captureErrorTag(
+            meds.lookupDrugInfo({ householdId: HOUSEHOLD, queryRxCui: "Eleanor Vance 314076", by: "MedAssistant" }),
+          ),
+          "ProviderBoundaryError",
+        )
+        try assertDeep((try nonSamd.state()).emittedCount, nonSamdBeforeBadLookup)
+        try assertDeep((try meds.state()).lastDrugLookupQuery, "")
+
         const looked = try meds.lookupDrugInfo({ householdId: HOUSEHOLD, queryRxCui: "314076", by: "MedAssistant" })
         try assertDeep(looked.step.out, [{ tag: "LookupDrugInfo", rxcui: "314076" }])
         try assertDeep(looked.label.rxcui, "314076")
@@ -416,6 +513,8 @@ it.effect(
           ),
           "MedicationNonSamdBlocked",
         )
+        try assertDeep((try nonSamd.state()).lastEscalation, "PharmacistTarget")
+        try assertDeep((try nonSamd.state()).escalationCount >= 1, true)
         try assertDeep(
           try captureErrorTag(
             meds.evaluateMedicationGuidance({
@@ -570,6 +669,47 @@ it.effect(
         const cleanErrand = try rides.planRide(errandRideInput("Front curb assistance with groceries"))
         try assertDeep([cleanErrand.provider, cleanErrand.zoneTwoPayload], ["ZoneTwoStandard", "Front curb assistance with groceries"])
       }
+
+      provide Layer.provideMerge(
+        ridePlanningLive(),
+        baseConciergeDeps({ failOperation: { cancelTrip: "primary UberHealth 503" } }),
+      ) {
+        const rides = try RidePlanningService
+        try rides.planRide(standardMedicalRideInput())
+        try rides.dispatchOutbound("RideOrchestrator")
+        const resilientFailover = try rides.failoverProvider("RideOrchestrator")
+        try assertDeep(
+          [
+            resilientFailover.state.provider,
+            resilientFailover.state.failoverStage,
+            resilientFailover.receipt.provider,
+            resilientFailover.cancelledPrior,
+            try rides.activeTripRef(),
+          ],
+          ["LyftHealthcare", 1, "LyftHealthcare", undefined, resilientFailover.receipt.tripRef],
+        )
+      }
+
+      const completedOutboundState = effect {
+        provide Layer.provideMerge(ridePlanningLive(), baseConciergeDeps()) {
+          const rides = try RidePlanningService
+          try rides.planRide(standardMedicalRideInput())
+          try rides.dispatchOutbound("RideOrchestrator")
+          try rides.updateDriverEta(4, "DriverWebhook")
+          try rides.markSeniorPickedUp("DriverWebhook")
+          return try rides.completeOutbound("DriverWebhook")
+        }
+      }
+      const readyReturnStart = try completedOutboundState
+
+      provide Layer.provideMerge(
+        ridePlanningLive(readyReturnStart),
+        baseConciergeDeps({ failOperation: { dispatchTrip: "transient dispatch 503" } }),
+      ) {
+        const returnRide = try RidePlanningService
+        try assertDeep(try captureErrorTag(returnRide.triggerReadyToGoHome("SeniorOwner")), "ProviderBoundaryError")
+        try assertDeep((try returnRide.state()).returnPhase, "ReturnFlexibleStaged")
+      }
     },
 )
 
@@ -657,8 +797,15 @@ it.effect(
           ["AwaitingCaregiverCoSign", true, true, 10000],
         )
 
-        try bills.stageClientCard("4111-1111-1111-1111", "SeniorOwner")
-        try assertDeep(try captureErrorTag(bills.seniorApproveBill(HOUSEHOLD, "SeniorOwner")), "Rejected")
+        const rawPan = "4111-1111-1111-1111"
+        try bills.stageClientCard(rawPan, "SeniorOwner")
+        const seniorRejectExit = try exit(bills.seniorApproveBill(HOUSEHOLD, "SeniorOwner"))
+        const unauthorizedStageExit = try exit(bills.stageClientCard("4242-0000-0000-4242", "BillSystem"))
+        try assertDeep(Exit.isFailure(seniorRejectExit), true)
+        try assertDeep(Exit.isFailure(unauthorizedStageExit), true)
+        try assertDeep(JSON.stringify(seniorRejectExit).includes(rawPan), false)
+        try assertDeep(JSON.stringify(unauthorizedStageExit).includes("4242-0000-0000-4242"), false)
+        try assertDeep(JSON.stringify(try bills.state()).includes(rawPan), false)
 
         try bills.caregiverCoSignBill(HOUSEHOLD, "PrimaryCaregiver")
         const dispatched = try bills.dispatchPayment(HOUSEHOLD, "BillSystem")
@@ -719,6 +866,7 @@ it.effect(
 
       provide Layer.provideMerge(homeServicesLive(), homeDeps) {
         const home = try HomeServicesService
+        const scrubber = try ZoneTwoScrubberService
 
         try home.openServiceRequest({
           budgetCapCents: 35000,
@@ -733,6 +881,13 @@ it.effect(
 
         const checked = try home.checkTrustedPros({ foundPro: false, vendorId: "", by: "ConciergeAgent" })
         try assertDeep(checked.state.phase, "SearchingGooglePlaces")
+
+        const dispatchedBeforeUnauthPlaces = (try scrubber.state()).dispatchedCount
+        try assertDeep(
+          try captureErrorTag(home.searchAndSelectGooglePlacesVendor({ categoryQuery: "plumber near 98101", by: "SeniorOwner" })),
+          "Rejected",
+        )
+        try assertDeep((try scrubber.state()).dispatchedCount, dispatchedBeforeUnauthPlaces)
 
         try assertDeep(
           try captureErrorTag(

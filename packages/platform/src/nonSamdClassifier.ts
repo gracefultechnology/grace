@@ -75,22 +75,22 @@ const OUTPUT_BLOCK_RULES: readonly OutputBlockRule[] = [
   {
     reason: "free_text_dosing_advice",
     kind: "DosageAdjustmentAdvice",
-    pattern: /\b(?:(?:double|halve|split|skip|stop taking|start taking|increase|decrease|reduce|raise|lower|adjust|change)\s+(?:your\s+)?(?:[\w-]+\s+){0,3}(?:dose|dosage|mg|mcg|ug|ml|pill|pills|tablet|tablets|capsule|capsules|units?|insulin|medication|medicine|prescription|blood thinner)|(?:take|inject|administer)\s+(?:an?\s+extra|half\s+(?:a|an|your)|double|two|three|four|\d+(?:\.\d+)?\s*(?:mg|mcg|ug|ml|iu|units?|pills?|tablets?|capsules?)))\b/i,
+    pattern: /\b(?:(?:double|halve|split|skip|stop taking|start taking|increase|decrease|reduce|raise|lower|adjust|change)\s+(?:your\s+|the\s+)?(?:[\w-]+\s+){0,3}(?:dose|dosage|(?:\d+(?:\.\d+)?\s*)?(?:mg|mcg|ug|ml|iu|units?|pills?|tablets?|capsules?)|insulin|medication|medicine|prescription|blood thinner)|(?:take|inject|administer)\s+(?:(?:an?\s+extra|half\s+(?:a|an|your)|double|two|three|four)\b|(?:[\w-]+\s+){0,3}\d+(?:\.\d+)?\s*(?:mg|mcg|ug|ml|iu|units?|pills?|tablets?|capsules?)))\b/i,
   },
   {
     reason: "free_text_computed_diagnostic_score",
     kind: "ComputedDiagnosticScore",
-    pattern: /\b(?:(?:phq[\s-]?[29]|gad[\s-]?[27]|mmse|moca|mini[\s-]?mental|braden|morse\s+fall)\s+(?:score|result|total)\s*(?:is|of|=|:)\s*\d+|(?:computed|calculated|diagnostic|depression|cognitive|dementia|risk)\s+score\s*(?:is|of|=|:)\s*\d+)/i,
+    pattern: /\b(?:(?:phq[\s-]?[29]|gad[\s-]?[27]|mmse|moca|mini[\s-]?mental|braden|morse\s+fall)(?:\s+(?:score|result|total))?\s*(?:is|of|=|:)\s*\d+|(?:computed|calculated|diagnostic|depression|cognitive|dementia|risk)\s+score\s*(?:is|of|=|:)\s*\d+)\b/i,
   },
   {
     reason: "free_text_clinical_diagnosis",
     kind: "ClinicalDiagnosisLabel",
-    pattern: /\b(?:(?:you\s+(?:likely|probably|appear to|seem to)\s+have|you have|this\s+(?:is|looks like|indicates|confirms)\s+(?:a case of\s+)?|diagnosed with|diagnosis\s*(?:is|:))\s+(?:[\w-]+\s+){0,3}(?:diabetes|hypertension|dementia|alzheimer|pneumonia|infection|uti|cancer|stroke|heart failure|depression|anxiety|arthritis|asthma|copd|afib|arrhythmia|sepsis|mild cognitive impairment|parkinson|neuropathy|anemia)\b|clinical diagnosis|diagnostic impression|differential diagnosis)\b/i,
+    pattern: /\b(?:(?:you\s+(?:(?:may|might|could)\s+(?:also\s+)?|likely\s+|probably\s+|appear\s+to\s+|seem\s+to\s+)?have|this\s+(?:(?:may|might|could)\s+be|is|looks\s+like|indicates|confirms)\s+(?:a\s+case\s+of\s+)?|diagnosed\s+with|diagnosis\s*(?:is|:))\s+(?:[\w-]+\s+){0,3}(?:diabetes|hypertension|dementia|alzheimer|pneumonia|infection|uti|cancer|stroke|heart failure|depression|anxiety|arthritis|asthma|copd|afib|arrhythmia|sepsis|mild cognitive impairment|parkinson|neuropathy|anemia)\b|clinical diagnosis|diagnostic impression|differential diagnosis)\b/i,
   },
   {
     reason: "free_text_autonomous_triage",
     kind: "AutonomousMedicalTriage",
-    pattern: /\b(?:you do not need (?:to see a doctor|the er|emergency care|urgent care)|skip the er|no need for (?:a doctor|the er|medical attention)|safe to wait \d+\s+(?:hours?|days?)\s+before seeing|triage level\s*[:=])\b/i,
+    pattern: /\b(?:you\s+(?:do\s+not|don'?t)\s+need\s+(?:to\s+see\s+a\s+doctor|the\s+er|emergency\s+care|urgent\s+care|medical\s+attention)|(?:skip|don'?t\s+go\s+to|do\s+not\s+go\s+to)\s+(?:the\s+)?(?:er|emergency\s+room|urgent\s+care|doctor)|no\s+need\s+(?:for|to\s+see)\s+(?:a\s+doctor|the\s+er|urgent\s+care|medical\s+attention)|safe\s+to\s+wait\s+\d+\s+(?:hours?|days?)\s+before\s+seeing|triage\s+level\s*[:=])\b/i,
   },
 ]
 

@@ -27,7 +27,7 @@ import {
   initial as medicationsInitial,
   machine,
 } from "../gen/concierge__medicationsAndRefills.effect.vibe"
-import { type DrugLabelInfo, DrugLookupProvider, type ProviderBoundaryError } from "./providers.vibe"
+import { type DrugLabelInfo, DrugLookupProvider, ProviderBoundaryError } from "./providers.vibe"
 
 export { MedicationsRejected, allowedNonSamdAction, medicationsInitial }
 export type {
@@ -231,19 +231,25 @@ export const medicationsFromMachine = Layer.effect(
         return try gate.withPermits(1)(
           effect {
             const queryRxCui = req.queryRxCui.trim()
+            const isValidRxCui = /^\d{1,12}$/.test(queryRxCui)
             const current = try medMachine.get()
             if (!canLookupDrugInfo(current, queryRxCui, req.by)) {
-              try medMachine.send({ type: "lookupDrugInfo", queryRxCui }, req.by)
+              try medMachine.send({ type: "lookupDrugInfo", queryRxCui: isValidRxCui ? queryRxCui : "" }, req.by)
             }
+            if (!isValidRxCui) {
+              throw new ProviderBoundaryError({
+                provider: "DrugLookupProvider",
+                operation: "lookupByRxcui",
+                reason: "rxcui must contain digits only with zero patient identifiers",
+              })
+            }
+            const label = try drugLookup.lookupByRxcui(queryRxCui)
             try nonSamd.evaluateAndEmit({
               queryText: "Read verbatim pharmacy drug label information",
               proposedKind: "VerbatimPharmacyLabel",
               by: "GraceRuntime",
             })
             const step = try medMachine.send({ type: "lookupDrugInfo", queryRxCui }, req.by)
-            const emitted = step.out[0]
-            const rxcui = emitted !== undefined ? emitted.rxcui : step.state.lastDrugLookupQuery
-            const label = try drugLookup.lookupByRxcui(rxcui)
             try audit.append({ householdId: req.householdId, category: "Phi", resultKind: "AllowAudit", actionCode: "med_rxnorm_openfda_label_lookup", by: medAuditActor(req.by) })
             return { step, label }
           },

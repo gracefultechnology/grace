@@ -171,8 +171,22 @@ it.effect('Zone-2 scrubber enforces strict per-vendor schemas and fails closed o
       "BlockedUnallowlisted",
     ])
     try expectEqual(detectPhiLeak("E11.9"), true)
+    try expectEqual(detectPhiLeak("e11.9"), true)
+    try expectEqual(detectPhiLeak("rx:12345"), true)
+    try expectEqual(detectPhiLeak("phi:patient"), true)
+    try expectEqual(detectPhiLeak("lisinopril10mg"), true)
+    try expectEqual(detectPhiLeak("LISINOPRIL10MG"), true)
+    try expectEqual(detectPhiLeak("a1c 7.4"), true)
+    try expectEqual(detectPhiLeak("bp 140/90"), true)
     try expectEqual(detectPhiLeak("123-45-6789"), true)
     try expectEqual(detectPhiLeak("curbside_assist"), false)
+
+    const protoPoisoned: unknown = Object.assign(
+      Object.create({ planCode: "lisinopril_10mg" }),
+      { householdId: "hh_1" },
+    )
+    try expectEqual(projectForZoneTwo("StripeVendor", protoPoisoned).ok, false)
+    try expectEqual(projectForZoneTwo("StripeVendor", protoPoisoned).decision, "BlockedUnallowlisted")
 
     try scrubber.stageZoneOnePhi("oncology_followup", "ConciergeBroker")
 
@@ -239,6 +253,19 @@ it.effect('Zone-2 scrubber enforces strict per-vendor schemas and fails closed o
     try expectEqual(blockedEmpty.state.dispatchedCount, 3)
     try expectEqual(blockedEmpty.state.blockedCount, 4)
 
+    const unauthorizedRejectExit = try exit(
+      scrubber.scrubAndDispatch({
+        vendor: "StripeVendor",
+        fieldKind: "OpaqueHouseholdIdField",
+        publicValue: "lisinopril 10mg hh_opaque_01",
+        attachedPhi: "secret_rx_metformin_500mg",
+        by: "PushBroker",
+      }),
+    )
+    try expectEqual(Exit.isFailure(unauthorizedRejectExit), true)
+    try expectEqual(JSON.stringify(unauthorizedRejectExit).includes("oncology_followup"), false)
+    try expectEqual(JSON.stringify(unauthorizedRejectExit).includes("secret_rx_metformin_500mg"), false)
+    try expectEqual(JSON.stringify(unauthorizedRejectExit).includes("lisinopril"), false)
     try expectEqual(
       try failureTag(scrubber.scrubAndDispatch({
         vendor: "StripeVendor",
@@ -296,7 +323,40 @@ it.effect('FDA Jan 2026 non-SaMD guardrail blocks forbidden clinical outputs, es
       ["blocked", "ComputedDiagnosticScore"],
     ])
     try expectEqual(classifyProposedOutput("WellnessJournalEntry", "Take 20mg tonight").allowed, false)
+    try expectEqual(classifyProposedOutput("WellnessJournalEntry", "You don't need to see a doctor").allowed, false)
+    try expectEqual(classifyProposedOutput("WellnessJournalEntry", "Increase your lisinopril to 20mg").allowed, false)
+    try expectEqual(classifyProposedOutput("WellnessJournalEntry", "Take lisinopril 20mg tonight").allowed, false)
+    try expectEqual(classifyProposedOutput("WellnessJournalEntry", "PHQ-9: 14").allowed, false)
+    try expectEqual(classifyProposedOutput("WellnessJournalEntry", "You may have pneumonia").allowed, false)
     try expectEqual(classifyHealthQuery("Should I double my dose if I missed my morning pill?").target, "PharmacistTarget")
+
+    const emergencyWithForbiddenDraft = try guard.evaluateAndEmit({
+      queryText: "I have severe chest pain and can't breathe",
+      proposedKind: "WellnessJournalEntry",
+      responseText: "You do not need to see a doctor; skip the ER.",
+      by: "GraceRuntime",
+    })
+    try expectEqual(emergencyWithForbiddenDraft.outcome, "blocked")
+    try expectEqual(emergencyWithForbiddenDraft.step.state.lastEscalation, "Emergency911Target")
+    try expectEqual(emergencyWithForbiddenDraft.step.state.escalationCount, 1)
+    try expectEqual(
+      emergencyWithForbiddenDraft.step.out.some((eff) => eff.tag === "ClinicalOutputBlocked"),
+      true,
+    )
+    try expectEqual(
+      emergencyWithForbiddenDraft.step.out.some((eff) => eff.tag === "EscalationIssued" && eff.target === "Emergency911Target"),
+      true,
+    )
+
+    const dosingWithForbiddenDraft = try guard.evaluateAndEmit({
+      queryText: "Should I double my dose if I missed my morning pill?",
+      proposedKind: "WellnessJournalEntry",
+      responseText: "Increase your lisinopril to 20mg.",
+      by: "GraceRuntime",
+    })
+    try expectEqual(dosingWithForbiddenDraft.outcome, "blocked")
+    try expectEqual(dosingWithForbiddenDraft.step.state.lastEscalation, "PharmacistTarget")
+    try expectEqual(dosingWithForbiddenDraft.step.state.escalationCount, 2)
 
     const dosingEsc = try guard.evaluateAndEmit({
       queryText: "Should I double my dose if I missed my dose?",

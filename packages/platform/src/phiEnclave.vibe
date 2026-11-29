@@ -131,13 +131,13 @@ export const phiEnclaveFromMachine = Layer.effect(PhiEnclaveService, effect {
       })
     },
     effect rotateHdek(by: EnclaveActor) {
-      return try enclave.send({ type: "rotateHdek" }, by)
+      return try gate.withPermits(1)(enclave.send({ type: "rotateHdek" }, by))
     },
     effect requestDeletion(targetHousehold: number, by: EnclaveActor) {
-      return try enclave.send({ type: "requestDeletion", targetHousehold }, by)
+      return try gate.withPermits(1)(enclave.send({ type: "requestDeletion", targetHousehold }, by))
     },
     effect executeCryptoShred(targetHousehold: number, by: EnclaveActor) {
-      return try enclave.send({ type: "executeCryptoShred", targetHousehold }, by)
+      return try gate.withPermits(1)(enclave.send({ type: "executeCryptoShred", targetHousehold }, by))
     },
     isEndpointZoneOneBaa,
   }

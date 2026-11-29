@@ -51,9 +51,13 @@ function gfInv(value: number): number {
 
 function shareCommitment(index: 1 | 2, bytes: Uint8Array): string {
   const payload = new Uint8Array(bytes.byteLength + 1)
-  payload[0] = index
-  payload.set(bytes, 1)
-  return sha256Hex(payload)
+  try {
+    payload[0] = index
+    payload.set(bytes, 1)
+    return sha256Hex(payload)
+  } finally {
+    zeroize(payload)
+  }
 }
 
 /** @throws {never} */

@@ -45,6 +45,7 @@ export * from "./emergency.vibe"
 import { createAuditLogLive, type AuditLog } from "./auditLog.vibe"
 import { createVaultCryptoLive, type SharedVault } from "./vaultCrypto.vibe"
 import type { CryptoBackend, NativeCryptoDelegate } from "./cryptoTypes.ts"
+import type { ChainedAuditRecord } from "./merkle.ts"
 
 export function bindCryptoExports(
   defaultBackend: CryptoBackend,
@@ -53,7 +54,11 @@ export function bindCryptoExports(
   return {
     defaultCryptoBackend: defaultBackend,
     createCryptoBackend: makeBackend,
-    auditLogLive: (crypto: CryptoBackend = defaultBackend, start?: AuditLog) => createAuditLogLive(crypto, start),
+    auditLogLive: (
+      crypto: CryptoBackend = defaultBackend,
+      start?: AuditLog,
+      initialRecords: readonly ChainedAuditRecord[] = [],
+    ) => createAuditLogLive(crypto, start, initialRecords),
     vaultCryptoLive: (backend: CryptoBackend = defaultBackend, start?: SharedVault) =>
       createVaultCryptoLive(backend, start),
   }

@@ -140,8 +140,19 @@ export function createBrowserCryptoBackend(delegate?: ct.NativeCryptoDelegate): 
     },
 
     async wrapHouseholdKek(input): Promise<ct.WrappedKekEnvelope> {
-      if (delegate?.wrapHouseholdKek !== undefined) return delegate.wrapHouseholdKek(input)
       ct.assertWrapScope(input)
+      if (delegate?.wrapHouseholdKek !== undefined) {
+        const envelope = await delegate.wrapHouseholdKek(input)
+        ct.assertEnvelopeScope(envelope)
+        if (
+          envelope.householdId !== input.householdId ||
+          envelope.memberId !== input.memberId ||
+          envelope.epoch !== input.epoch
+        ) {
+          throw new Error("Delegated KEK envelope scope mismatch")
+        }
+        return envelope
+      }
       const subtle = webCrypto().subtle
       const ephemeral = await subtle.generateKey({ name: "X25519" }, true, ["deriveBits"])
       if (!("publicKey" in ephemeral) || !("privateKey" in ephemeral)) {
@@ -163,9 +174,18 @@ export function createBrowserCryptoBackend(delegate?: ct.NativeCryptoDelegate): 
     },
 
     async unwrapHouseholdKek(input): Promise<Uint8Array> {
-      if (delegate?.unwrapHouseholdKek !== undefined) return delegate.unwrapHouseholdKek(input)
       const { envelope } = input
       ct.assertEnvelopeScope(envelope)
+      if (delegate?.unwrapHouseholdKek !== undefined) {
+        const householdKek = await delegate.unwrapHouseholdKek(input)
+        try {
+          ct.assertValidKeyBytes(householdKek, "unwrapped delegated browser householdKek")
+        } catch (cause) {
+          zeroize(householdKek)
+          throw cause
+        }
+        return householdKek
+      }
       if (!timingSafeEqualStrings(envelope.grantorPublicKeyHex, ct.bytesToHex(input.expectedGrantorPublicKeyDer))) {
         throw new Error("Browser KEK envelope grantor public key mismatch")
       }

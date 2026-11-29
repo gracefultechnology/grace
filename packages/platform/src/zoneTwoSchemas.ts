@@ -72,21 +72,32 @@ const PHI_VALUE_PATTERNS: readonly RegExp[] = [
   /\b(?:prescription|medication|dosage|diagnosis|prognosis|rxcui|icd\s*10|mrn|medicare|medicaid|patient id|date of birth|dob)\b/i,
   /\b\d+(?:\.\d+)?\s*(?:mg|mcg|ug|ml|iu|units?)\b/i,
   /\b(?:a1c|hba1c|inr|egfr|spo2|blood pressure|blood sugar|glucose|bp\s+\d{2,3}\/\d{2,3})\b/i,
-  /\b[A-TV-Z]\d{2}\.\d{1,4}\b/,
+  /\b[A-TV-Z]\d{2}\.\d{1,4}\b/i,
   /\b\d{3}-\d{2}-\d{4}\b/,
   /(?:^|\s)(?:dx|rx|phi)\s+[a-z0-9]/i,
+]
+
+const RAW_PHI_PATTERNS: readonly RegExp[] = [
+  /\b\d{3}-\d{2}-\d{4}\b/,
+  /\b[A-TV-Z]\d{2}\.\d{1,4}\b/i,
+  /\bbp\s+\d{2,3}\/\d{2,3}\b/i,
+  /\b(?:a1c|hba1c|spo2)\b/i,
 ]
 
 function normalizeTokenText(raw: string): string {
   return raw
     .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
-    .replace(/[_-]+/g, " ")
+    .replace(/([a-zA-Z])(\d)/g, "$1 $2")
+    .replace(/(\d)([a-zA-Z])/g, "$1 $2")
+    .replace(/[_:/=-]+/g, " ")
     .replace(/\s+/g, " ")
     .trim()
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false
+  const proto: unknown = Object.getPrototypeOf(value)
+  return proto === Object.prototype || proto === null
 }
 
 function containsPhiInUnknown(value: unknown): boolean {
@@ -109,7 +120,7 @@ function refused(vendor: ZoneTwoVendor, decision: ZoneTwoRefusalReason, detail: 
 export function detectPhiLeak(text: string): boolean {
   const trimmed = text.trim()
   if (trimmed === "") return false
-  if (/\b\d{3}-\d{2}-\d{4}\b/.test(trimmed) || /\b[A-TV-Z]\d{2}\.\d{1,4}\b/.test(trimmed)) return true
+  if (RAW_PHI_PATTERNS.some((pattern) => pattern.test(trimmed))) return true
   const normalized = normalizeTokenText(trimmed)
   return PHI_VALUE_PATTERNS.some((pattern) => pattern.test(normalized))
 }
@@ -119,49 +130,54 @@ export function projectForZoneTwo(vendor: ZoneTwoVendor, rawInput: unknown): Zon
   if (!isPlainRecord(rawInput)) {
     return refused(vendor, "BlockedUnallowlisted", "Zone-2 payload must be a plain object")
   }
-  if (containsPhiInUnknown(rawInput)) {
+  const ownSnapshot: Record<string, unknown> = {}
+  for (const key of Object.keys(rawInput)) {
+    ownSnapshot[key] = rawInput[key]
+  }
+  if (containsPhiInUnknown(ownSnapshot)) {
     return refused(vendor, "BlockedPhiDetected", "PHI key or clinical content detected in Zone-2 candidate")
   }
   const allowlist = ALLOWED_KEYS[vendor]
-  const keys = Object.keys(rawInput)
-  for (const key of keys) {
+  const cleanCandidate: Record<string, unknown> = {}
+  for (const key of Object.keys(ownSnapshot)) {
     if (!allowlist.has(key)) {
       return refused(vendor, "BlockedUnallowlisted", `Field "${key}" is not allowlisted for ${vendor}`)
     }
+    cleanCandidate[key] = ownSnapshot[key]
   }
   switch (vendor) {
     case "StripeVendor": {
-      const decoded = Schema.decodeUnknownOption(StripeProjectionSchema)(rawInput)
+      const decoded = Schema.decodeUnknownOption(StripeProjectionSchema)(cleanCandidate)
       return Option.isSome(decoded)
         ? { ok: true, vendor, decision: "DispatchedClean", payload: decoded.value }
         : refused(vendor, "BlockedEmptyValue", "Stripe projection requires non-blank householdId and planCode")
     }
     case "PlaidVendor": {
-      const decoded = Schema.decodeUnknownOption(PlaidProjectionSchema)(rawInput)
+      const decoded = Schema.decodeUnknownOption(PlaidProjectionSchema)(cleanCandidate)
       return Option.isSome(decoded)
         ? { ok: true, vendor, decision: "DispatchedClean", payload: decoded.value }
         : refused(vendor, "BlockedEmptyValue", "Plaid projection requires non-blank householdId")
     }
     case "InstacartVendor": {
-      const decoded = Schema.decodeUnknownOption(InstacartProjectionSchema)(rawInput)
+      const decoded = Schema.decodeUnknownOption(InstacartProjectionSchema)(cleanCandidate)
       return Option.isSome(decoded)
         ? { ok: true, vendor, decision: "DispatchedClean", payload: decoded.value }
         : refused(vendor, "BlockedEmptyValue", "Instacart projection requires non-blank householdId, deliveryAddress, and itemSkus")
     }
     case "UberGuestVendor": {
-      const decoded = Schema.decodeUnknownOption(UberGuestProjectionSchema)(rawInput)
+      const decoded = Schema.decodeUnknownOption(UberGuestProjectionSchema)(cleanCandidate)
       return Option.isSome(decoded)
         ? { ok: true, vendor, decision: "DispatchedClean", payload: decoded.value }
         : refused(vendor, "BlockedEmptyValue", "Uber Guest projection requires non-blank householdId and deliveryAddress")
     }
     case "GooglePlacesVendor": {
-      const decoded = Schema.decodeUnknownOption(GooglePlacesProjectionSchema)(rawInput)
+      const decoded = Schema.decodeUnknownOption(GooglePlacesProjectionSchema)(cleanCandidate)
       return Option.isSome(decoded)
         ? { ok: true, vendor, decision: "DispatchedClean", payload: decoded.value }
         : refused(vendor, "BlockedEmptyValue", "Google Places projection requires non-blank placeCategoryQuery")
     }
     case "ApnsFcmVendor": {
-      const decoded = Schema.decodeUnknownOption(ApnsFcmProjectionSchema)(rawInput)
+      const decoded = Schema.decodeUnknownOption(ApnsFcmProjectionSchema)(cleanCandidate)
       return Option.isSome(decoded)
         ? { ok: true, vendor, decision: "DispatchedClean", payload: decoded.value }
         : refused(vendor, "BlockedEmptyValue", "APNs/FCM projection requires non-blank eventId and category")

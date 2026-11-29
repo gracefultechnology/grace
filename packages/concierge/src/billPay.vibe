@@ -13,6 +13,7 @@ import {
   type BillPayEffect,
   type BillPayPolicy,
   type CheckDeliveryMode,
+  type Event as BillEvent,
   Machine,
   type PayChannel,
   Rejected as BillPayRejected,
@@ -115,6 +116,18 @@ export const billPayGuardrailFromMachine = Layer.effect(
     const audit = try AuditLogService
     const gate = try Semaphore.make(1)
 
+    effect function sendBillSafe(event: BillEvent, by: BillGuardActor) {
+      return billMachine.send(event, by) catch effect (err) => {
+        const safeState: BillPayPolicy = err.state.clientCardBuffer === ""
+          ? err.state
+          : { ...err.state, clientCardBuffer: "[REDACTED_CARD_STAGED]" }
+        const safeEvent: BillEvent = err.event.type === "stageClientCard" && err.event.rawPan !== ""
+          ? { ...err.event, rawPan: "[REDACTED_CARD_STAGED]" }
+          : err.event
+        throw new BillPayRejected({ event: safeEvent, state: safeState, by: err.by })
+      }
+    }
+
     effect function loadPlaidAverage(householdOpaqueId: string) {
       const cleanId = householdOpaqueId.trim()
       const scrubbed = try scrubber.scrubAndDispatch({
@@ -149,7 +162,7 @@ export const billPayGuardrailFromMachine = Layer.effect(
       effect configureBillPolicy(req: ConfigureBillPolicyRequest) {
         return try gate.withPermits(1)(
           effect {
-            const step = try billMachine.send(
+            const step = try sendBillSafe(
               { type: "configureBillPolicy", autoLimitCents: req.autoLimitCents, carePlan: req.carePlan },
               req.by,
             )
@@ -193,12 +206,12 @@ export const billPayGuardrailFromMachine = Layer.effect(
                 req.by,
               )
             ) {
-              return try billMachine.send({ ...baseEvent, rollingAvgCents: preCheckAvg }, req.by)
+              return try sendBillSafe({ ...baseEvent, rollingAvgCents: preCheckAvg }, req.by)
             }
             const rollingAvgCents = req.usePlaidRollingAvg === true || req.rollingAvgCents === undefined
               ? try loadPlaidAverage(req.householdId)
               : req.rollingAvgCents
-            const step = try billMachine.send({ ...baseEvent, rollingAvgCents }, req.by)
+            const step = try sendBillSafe({ ...baseEvent, rollingAvgCents }, req.by)
             try audit.append({
               householdId: req.householdId,
               category: "Phi",
@@ -211,12 +224,14 @@ export const billPayGuardrailFromMachine = Layer.effect(
         )
       },
       effect stageClientCard(rawPan: SecretCardPan, by: BillGuardActor) {
-        return try billMachine.send({ type: "stageClientCard", rawPan }, by)
+        return try gate.withPermits(1)(
+          sendBillSafe({ type: "stageClientCard", rawPan: rawPan.trim() !== "" ? "[REDACTED_CARD_STAGED]" : "" }, by),
+        )
       },
       effect seniorApproveBill(householdId: string, by: BillGuardActor) {
         return try gate.withPermits(1)(
           effect {
-            const step = try billMachine.send({ type: "seniorApproveBill" }, by)
+            const step = try sendBillSafe({ type: "seniorApproveBill" }, by)
             try audit.append({
               householdId,
               category: "Auth",
@@ -231,7 +246,7 @@ export const billPayGuardrailFromMachine = Layer.effect(
       effect caregiverCoSignBill(householdId: string, by: BillGuardActor) {
         return try gate.withPermits(1)(
           effect {
-            const step = try billMachine.send({ type: "caregiverCoSignBill" }, by)
+            const step = try sendBillSafe({ type: "caregiverCoSignBill" }, by)
             try audit.append({
               householdId,
               category: "Auth",
@@ -246,7 +261,7 @@ export const billPayGuardrailFromMachine = Layer.effect(
       effect dispatchPayment(householdId: string, by: BillGuardActor) {
         return try gate.withPermits(1)(
           effect {
-            const step = try billMachine.send({ type: "dispatchPayment" }, by)
+            const step = try sendBillSafe({ type: "dispatchPayment" }, by)
             const eff = step.out[0]
             if (eff === undefined) {
               throw new ProviderBoundaryError({
@@ -275,7 +290,7 @@ export const billPayGuardrailFromMachine = Layer.effect(
       effect confirmBillPayment(householdId: string, confirmationRef: string, by: BillGuardActor) {
         return try gate.withPermits(1)(
           effect {
-            const step = try billMachine.send(
+            const step = try sendBillSafe(
               { type: "confirmBillPayment", confirmationRef: confirmationRef.trim() },
               by,
             )
@@ -293,7 +308,7 @@ export const billPayGuardrailFromMachine = Layer.effect(
       effect haltBillPayment(householdId: string, by: BillGuardActor) {
         return try gate.withPermits(1)(
           effect {
-            const step = try billMachine.send({ type: "haltBillPayment" }, by)
+            const step = try sendBillSafe({ type: "haltBillPayment" }, by)
             try audit.append({
               householdId,
               category: "Phi",

@@ -28,9 +28,12 @@ export interface AuditChainVerification {
   readonly reason?: string
 }
 
+const MAX_VALID_EPOCH_MS = 8_640_000_000_000_000
+
 /** @throws {never} */
 export function formatIsoTimestamp(epochMs: number): string {
-  return new Date(Number.isFinite(epochMs) ? epochMs : 0).toISOString()
+  const safeEpochMs = Number.isFinite(epochMs) && Math.abs(epochMs) <= MAX_VALID_EPOCH_MS ? epochMs : 0
+  return new Date(safeEpochMs).toISOString()
 }
 
 /** @throws {never} */
@@ -72,8 +75,8 @@ export function computeMerkleRoot(
     const nextLevel: string[] = []
     for (let i = 0; i < level.length; i += 2) {
       const left = level[i]
-      const right = level[i + 1] ?? left
-      nextLevel.push(hashHex(`node:${left}:${right}`))
+      const right = level[i + 1]
+      nextLevel.push(right === undefined ? hashHex(`odd:${left}`) : hashHex(`node:${left}:${right}`))
     }
     level = nextLevel
   }

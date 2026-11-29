@@ -54,26 +54,45 @@ export service ZoneTwoScrubberService {
 export const zoneTwoScrubberFromMachine = Layer.effect(ZoneTwoScrubberService, effect {
   const boundary = try Machine
   const serial = try Semaphore.make(1)
+
+  function scrubRejected(err: ZoneTwoRejected): ZoneTwoRejected {
+    const safeState: BoundaryState = err.state.zoneOnePhiContext === ""
+      ? err.state
+      : { ...err.state, zoneOnePhiContext: "[REDACTED_PHI]" }
+    return new ZoneTwoRejected({ event: err.event, state: safeState, by: err.by })
+  }
+
   return {
     effect state() {
       return try boundary.get()
     },
     effect stageZoneOnePhi(phiNote: string, by: BoundaryActor) {
-      return try boundary.send({ type: "stageZoneOnePhi", phiNote }, by)
+      return try serial.withPermits(1)(
+        effect {
+          return boundary.send({ type: "stageZoneOnePhi", phiNote: phiNote.trim() !== "" ? "[REDACTED_PHI]" : "" }, by) catch effect (err) => {
+            throw scrubRejected(err)
+          }
+        },
+      )
     },
     effect scrubAndDispatch(req: ZoneTwoDispatchRequest) {
       return try serial.withPermits(1)(effect {
         const current = try boundary.get()
         const publicValue = req.publicValue.trim()
-        const attached = req.attachedPhi ?? ""
-        const attachedPhi = attached !== "" ? attached : (detectPhiLeak(publicValue) ? "phi_detected_in_public_value" : "")
-        if (canDispatchZoneTwo(current, req.vendor, req.fieldKind, publicValue, attachedPhi, req.by)) {
-          return try boundary.send({ type: "dispatchZoneTwo", vendor: req.vendor, fieldKind: req.fieldKind, publicValue, attachedPhi }, req.by)
+        const phiInPublic = detectPhiLeak(publicValue)
+        const attachedPhi = (req.attachedPhi ?? "") !== "" || phiInPublic ? "phi_detected" : ""
+        const safePublicValue = phiInPublic ? "[REDACTED_PHI]" : publicValue
+        const eventType = canDispatchZoneTwo(current, req.vendor, req.fieldKind, safePublicValue, attachedPhi, req.by)
+          ? "dispatchZoneTwo" as const
+          : canBlockZoneTwo(current, req.vendor, req.fieldKind, safePublicValue, attachedPhi, req.by)
+            ? "blockZoneTwo" as const
+            : "dispatchZoneTwo" as const
+        return boundary.send(
+          { type: eventType, vendor: req.vendor, fieldKind: req.fieldKind, publicValue: safePublicValue, attachedPhi },
+          req.by,
+        ) catch effect (err) => {
+          throw scrubRejected(err)
         }
-        if (canBlockZoneTwo(current, req.vendor, req.fieldKind, publicValue, attachedPhi, req.by)) {
-          return try boundary.send({ type: "blockZoneTwo", vendor: req.vendor, fieldKind: req.fieldKind, publicValue, attachedPhi }, req.by)
-        }
-        return try boundary.send({ type: "dispatchZoneTwo", vendor: req.vendor, fieldKind: req.fieldKind, publicValue, attachedPhi }, req.by)
       })
     },
     effect projectPayload(vendor: ZoneTwoVendor, rawPayload: unknown) {

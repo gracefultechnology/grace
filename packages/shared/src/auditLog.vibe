@@ -69,46 +69,54 @@ export service AuditLogService {
   verifyChain(expectedRootHex?: string): AuditChainVerification!!
 }
 
-export const createAuditLogLive = (crypto: CryptoBackend, start?: AuditLog) =>
+export const createAuditLogLive = (
+  crypto: CryptoBackend,
+  start?: AuditLog,
+  initialRecords: readonly ChainedAuditRecord[] = [],
+) =>
   Layer.provide(
     Layer.effect(
       AuditLogService,
       effect {
         const m = try Machine
         const lock = try Semaphore.make(1)
-        const recordsRef = try Ref.make<readonly ChainedAuditRecord[]>([])
+        const recordsRef = try Ref.make<readonly ChainedAuditRecord[]>([...initialRecords])
         return {
           state: () => m.get(),
           chain: () => Ref.get(recordsRef),
           append: (input) =>
             lock.withPermits(1)(
               effect {
-                const appended = try m.send(
-                  {
-                    type: "appendAudit",
+                const householdId = input.householdId.trim()
+                const actionCode = householdId === "" ? "" : input.actionCode.trim()
+                uninterruptible {
+                  const appended = try m.send(
+                    {
+                      type: "appendAudit",
+                      category: input.category,
+                      resultKind: input.resultKind,
+                      actionCode,
+                      rawPayload: "",
+                    },
+                    input.by,
+                  )
+                  const purged = try m.send({ type: "purgeEphemeralRaw" }, "AuditEnclaveService")
+                  const nowMs = try Clock.currentTimeMillis
+                  const existing = try Ref.get(recordsRef)
+                  const prevHashHex =
+                    existing.length > 0 ? existing[existing.length - 1].entryHashHex : GENESIS_AUDIT_HASH_HEX
+                  const record = hashChainEntry(crypto.sha256Hex, prevHashHex, {
+                    seq: appended.state.lastSeq,
+                    householdId,
                     category: input.category,
                     resultKind: input.resultKind,
-                    actionCode: input.actionCode,
-                    rawPayload: input.rawPayload ?? "",
-                  },
-                  input.by,
-                )
-                const purged = try m.send({ type: "purgeEphemeralRaw" }, "AuditEnclaveService")
-                const nowMs = try Clock.currentTimeMillis
-                const existing = try Ref.get(recordsRef)
-                const prevHashHex =
-                  existing.length > 0 ? existing[existing.length - 1].entryHashHex : GENESIS_AUDIT_HASH_HEX
-                const record = hashChainEntry(crypto.sha256Hex, prevHashHex, {
-                  seq: appended.state.lastSeq,
-                  householdId: input.householdId,
-                  category: input.category,
-                  resultKind: input.resultKind,
-                  actor: input.by,
-                  actionCode: input.actionCode,
-                  timestampIso: formatIsoTimestamp(nowMs),
-                })
-                try Ref.set(recordsRef, [...existing, record])
-                return { state: purged.state, out: appended.out, record }
+                    actor: input.by,
+                    actionCode,
+                    timestampIso: formatIsoTimestamp(nowMs),
+                  })
+                  try Ref.set(recordsRef, [...existing, record])
+                  return { state: purged.state, out: appended.out, record }
+                }
               },
             ),
           sealBatch: (by) =>
@@ -128,7 +136,7 @@ export const createAuditLogLive = (crypto: CryptoBackend, start?: AuditLog) =>
                 }
               },
             ),
-          extendRetention: (targetDays, by) => m.send({ type: "extendRetention", targetDays }, by),
+          extendRetention: (targetDays, by) => lock.withPermits(1)(m.send({ type: "extendRetention", targetDays }, by)),
           verifyChain: (expectedRootHex) =>
             effect {
               const records = try Ref.get(recordsRef)

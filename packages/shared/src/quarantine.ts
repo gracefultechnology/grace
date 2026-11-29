@@ -47,7 +47,19 @@ const API_TOKEN_PATTERNS: readonly RegExp[] = [
   /\b(?:api[_\s-]?key|access[_\s-]?token|secret[_\s-]?key|bearer)\s*[:=]\s*[A-Za-z0-9._~+/=-]{16,}/i,
 ]
 
-const PAN_CANDIDATE_PATTERN = /(?<![0-9])([3-6](?:[\d -]{11,22}\d))(?![0-9])/g
+const DIGIT_GROUP_RUN_PATTERN = /\d+(?:[ -]+\d+)*/g
+
+function isPaymentCardBinPrefix(digits: string): boolean {
+  const first = digits.charCodeAt(0)
+  if (first >= 51 && first <= 54) {
+    return true
+  }
+  if (first === 50 && digits.length >= 4) {
+    const bin4 = Number.parseInt(digits.slice(0, 4), 10)
+    return bin4 >= 2221 && bin4 <= 2720
+  }
+  return false
+}
 
 /** @throws {never} */
 export function isLuhnValid(digits: string): boolean {
@@ -71,14 +83,23 @@ export function isLuhnValid(digits: string): boolean {
 }
 
 function hasPaymentCardPan(text: string): boolean {
-  PAN_CANDIDATE_PATTERN.lastIndex = 0
-  let match = PAN_CANDIDATE_PATTERN.exec(text)
+  DIGIT_GROUP_RUN_PATTERN.lastIndex = 0
+  let match = DIGIT_GROUP_RUN_PATTERN.exec(text)
   while (match !== null) {
-    const digits = match[1].replace(/[^\d]/g, "")
-    if (isLuhnValid(digits)) {
-      return true
+    const tokens = match[0].split(/[ -]+/)
+    for (let start = 0; start < tokens.length; start++) {
+      let digits = ""
+      for (let end = start; end < tokens.length; end++) {
+        digits += tokens[end]
+        if (digits.length > 19) {
+          break
+        }
+        if (digits.length >= 13 && isPaymentCardBinPrefix(digits) && isLuhnValid(digits)) {
+          return true
+        }
+      }
     }
-    match = PAN_CANDIDATE_PATTERN.exec(text)
+    match = DIGIT_GROUP_RUN_PATTERN.exec(text)
   }
   return false
 }

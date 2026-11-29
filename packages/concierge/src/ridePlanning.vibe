@@ -17,7 +17,10 @@ import {
   type SecretMedicalNote,
   type TripPurpose,
   boardingBufferFor,
+  canDispatchOutbound,
+  canFailoverProvider,
   canPlanRide,
+  canTriggerReadyToGoHome,
   initial as ridePlanningInitial,
   initialProviderFor,
   machine,
@@ -188,13 +191,16 @@ export const ridePlanningFromMachine = Layer.effect(
         )
       },
       effect approveOverCapRide(by: RideActor) {
-        return try rideMachine.send({ type: "approveOverCapRide" }, by)
+        return try gate.withPermits(1)(rideMachine.send({ type: "approveOverCapRide" }, by))
       },
       effect dispatchOutbound(by: RideActor) {
         return try gate.withPermits(1)(
           effect {
-            const next = try rideMachine.send({ type: "dispatchOutbound" }, by)
-            const provider = activeProviderOf(next.provider)
+            const current = try rideMachine.get()
+            if (!canDispatchOutbound(current, by)) {
+              try rideMachine.send({ type: "dispatchOutbound" }, by)
+            }
+            const provider = activeProviderOf(current.provider)
             if (provider === undefined) {
               throw new ProviderBoundaryError({
                 provider: "RideDispatchProvider",
@@ -204,38 +210,47 @@ export const ridePlanningFromMachine = Layer.effect(
             }
             const receipt = try dispatchProvider.dispatchTrip({
               provider,
-              pickupTimeMin: next.pickupTimeMin,
-              mobilityClass: next.mobilityClass,
-              driverNote: next.driverInstructions,
+              pickupTimeMin: current.pickupTimeMin,
+              mobilityClass: current.mobilityClass,
+              driverNote: current.driverInstructions,
             })
+            const next = try rideMachine.send({ type: "dispatchOutbound" }, by)
             try Ref.set(activeTrip, receipt.tripRef)
             return { state: next, receipt }
           },
         )
       },
       effect updateDriverEta(etaMin: number, by: RideActor) {
-        return try rideMachine.send({ type: "updateDriverEta", etaMin }, by)
+        return try gate.withPermits(1)(rideMachine.send({ type: "updateDriverEta", etaMin }, by))
       },
       effect failoverProvider(by: RideActor) {
         return try gate.withPermits(1)(
           effect {
-            const next = try rideMachine.send({ type: "failoverProvider" }, by)
+            const current = try rideMachine.get()
+            if (!canFailoverProvider(current, by)) {
+              try rideMachine.send({ type: "failoverProvider" }, by)
+            }
+            const fallbackProvider = current.provider === "UberHealth" ? "LyftHealthcare" as const : "HumanWav" as const
             const priorRef = try Ref.get(activeTrip)
-            const cancelledPrior = priorRef !== undefined ? try dispatchProvider.cancelTrip(priorRef) : undefined
-            const provider = activeProviderOf(next.provider)
-            if (provider === undefined) {
-              throw new ProviderBoundaryError({
-                provider: "RideDispatchProvider",
-                operation: "dispatchTrip",
-                reason: "Failover resolved without an active provider",
-              })
+            const cancelledPrior = priorRef !== undefined
+              ? dispatchProvider.cancelTrip(priorRef) catch effect (err) => {
+                  try logWarning("Primary ride cancelTrip failed during failover", {
+                    priorRef,
+                    reason: err.reason,
+                  })
+                  return undefined
+                }
+              : undefined
+            if (cancelledPrior !== undefined) {
+              try Ref.set(activeTrip, undefined)
             }
             const receipt = try dispatchProvider.dispatchTrip({
-              provider,
-              pickupTimeMin: next.pickupTimeMin,
-              mobilityClass: next.mobilityClass,
-              driverNote: next.driverInstructions,
+              provider: fallbackProvider,
+              pickupTimeMin: current.pickupTimeMin,
+              mobilityClass: current.mobilityClass,
+              driverNote: current.driverInstructions,
             })
+            const next = try rideMachine.send({ type: "failoverProvider" }, by)
             try Ref.set(activeTrip, receipt.tripRef)
             return cancelledPrior !== undefined
               ? { state: next, receipt, cancelledPrior }
@@ -244,7 +259,7 @@ export const ridePlanningFromMachine = Layer.effect(
         )
       },
       effect markSeniorPickedUp(by: RideActor) {
-        return try rideMachine.send({ type: "markSeniorPickedUp" }, by)
+        return try gate.withPermits(1)(rideMachine.send({ type: "markSeniorPickedUp" }, by))
       },
       effect completeOutbound(by: RideActor) {
         return try gate.withPermits(1)(
@@ -256,13 +271,16 @@ export const ridePlanningFromMachine = Layer.effect(
         )
       },
       effect recordAppointmentDelay(extraMin: number, by: RideActor) {
-        return try rideMachine.send({ type: "recordAppointmentDelay", extraMin }, by)
+        return try gate.withPermits(1)(rideMachine.send({ type: "recordAppointmentDelay", extraMin }, by))
       },
       effect triggerReadyToGoHome(by: RideActor) {
         return try gate.withPermits(1)(
           effect {
-            const next = try rideMachine.send({ type: "triggerReadyToGoHome" }, by)
-            const provider = activeProviderOf(next.provider)
+            const current = try rideMachine.get()
+            if (!canTriggerReadyToGoHome(current, by)) {
+              try rideMachine.send({ type: "triggerReadyToGoHome" }, by)
+            }
+            const provider = activeProviderOf(current.provider)
             if (provider === undefined) {
               throw new ProviderBoundaryError({
                 provider: "RideDispatchProvider",
@@ -270,13 +288,14 @@ export const ridePlanningFromMachine = Layer.effect(
                 reason: "Cannot dispatch return leg without an active ride provider",
               })
             }
-            const returnPickupMin = next.appointmentTimeMin + next.appointmentRunningLateMin + 30
+            const returnPickupMin = current.appointmentTimeMin + current.appointmentRunningLateMin + 30
             const receipt = try dispatchProvider.dispatchTrip({
               provider,
               pickupTimeMin: returnPickupMin,
-              mobilityClass: next.mobilityClass,
-              driverNote: next.driverInstructions,
+              mobilityClass: current.mobilityClass,
+              driverNote: current.driverInstructions,
             })
+            const next = try rideMachine.send({ type: "triggerReadyToGoHome" }, by)
             try Ref.set(activeTrip, receipt.tripRef)
             return { state: next, receipt }
           },

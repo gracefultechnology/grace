@@ -17,6 +17,7 @@ import {
   type SecretHomeAddress,
   type ServicePhase,
   type VendorSource,
+  canSelectGooglePlacesVendor,
   initial as homeServicesInitial,
   isHomeCaregiver,
   isHomeHousehold,
@@ -160,17 +161,19 @@ export const homeServicesFromMachine = Layer.effect(
         )
       },
       effect checkTrustedPros(req: CheckTrustedProsRequest) {
-        return try homeMachine.send(
-          { type: "checkTrustedPros", foundPro: req.foundPro, vendorId: req.vendorId.trim() },
-          req.by,
+        return try gate.withPermits(1)(
+          homeMachine.send(
+            { type: "checkTrustedPros", foundPro: req.foundPro, vendorId: req.vendorId.trim() },
+            req.by,
+          ),
         )
       },
       effect searchAndSelectGooglePlacesVendor(req: SearchGooglePlacesVendorRequest) {
         return try gate.withPermits(1)(
           effect {
             const current = try homeMachine.get()
-            if (current.phase !== "SearchingGooglePlaces") {
-              try homeMachine.send({ type: "selectGooglePlacesVendor", vendorId: "" }, req.by)
+            if (!canSelectGooglePlacesVendor(current, "probe", req.by)) {
+              try homeMachine.send({ type: "selectGooglePlacesVendor", vendorId: "probe" }, req.by)
             }
             const cleanQuery = req.categoryQuery.trim()
             const scrubbed = try scrubber.scrubAndDispatch({
@@ -240,19 +243,19 @@ export const homeServicesFromMachine = Layer.effect(
         )
       },
       effect recordVendorQuote(quotedCents: number, by: HomeActor) {
-        return try homeMachine.send({ type: "recordVendorQuote", quotedCents }, by)
+        return try gate.withPermits(1)(homeMachine.send({ type: "recordVendorQuote", quotedCents }, by))
       },
       effect approveVendorQuote(by: HomeActor) {
-        return try homeMachine.send({ type: "approveVendorQuote" }, by)
+        return try gate.withPermits(1)(homeMachine.send({ type: "approveVendorQuote" }, by))
       },
       effect releaseAddressAndDispatch(by: HomeActor) {
-        return try homeMachine.send({ type: "releaseAddressAndDispatch" }, by)
+        return try gate.withPermits(1)(homeMachine.send({ type: "releaseAddressAndDispatch" }, by))
       },
       effect completeService(invoiceRef: string, by: HomeActor) {
-        return try homeMachine.send({ type: "completeService", invoiceRef: invoiceRef.trim() }, by)
+        return try gate.withPermits(1)(homeMachine.send({ type: "completeService", invoiceRef: invoiceRef.trim() }, by))
       },
       effect cancelService(by: HomeActor) {
-        return try homeMachine.send({ type: "cancelService" }, by)
+        return try gate.withPermits(1)(homeMachine.send({ type: "cancelService" }, by))
       },
       effect triggerUrgentHazardOverride(hazard: HazardKind, by: HomeActor) {
         return try gate.withPermits(1)(

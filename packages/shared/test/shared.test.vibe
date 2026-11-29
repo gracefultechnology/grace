@@ -67,62 +67,120 @@ describe("CareCircleService RBAC, care modes, and senior autonomy veto", () => {
 describe("AuditLogService SHA-256 hash chain, Merkle sealing, secret purge, and 6-year retention", () => {
   it.effect("appends hash-chained entries, purges raw payloads, seals Merkle roots, and detects tampering", () =>
     effect {
-      provide shared.auditLogLive() {
-        const audit = try shared.AuditLogService
-        const secretPhi = "SECRET-PHI-PATIENT-DIAGNOSIS-991"
-        const first = try audit.append({
-          householdId: "hh-101",
-          category: "Phi",
-          resultKind: "AllowAudit",
-          actionCode: "phi.read",
-          rawPayload: secretPhi,
-          by: "AuditPrimaryCaregiver",
-        })
-        const second = try audit.append({
-          householdId: "hh-101",
-          category: "BreakGlass",
-          resultKind: "AllowAudit",
-          actionCode: "sos.break_glass.invoke",
-          rawPayload: "SECRET-EMERGENCY-NOTE",
-          by: "AuditResponder",
-        })
+      const hydrated = try effect {
+        provide shared.auditLogLive() {
+          const audit = try shared.AuditLogService
+          const secretPhi = "SECRET-PHI-PATIENT-DIAGNOSIS-991"
+          const first = try audit.append({
+            householdId: "hh-101",
+            category: "Phi",
+            resultKind: "AllowAudit",
+            actionCode: "phi.read",
+            rawPayload: secretPhi,
+            by: "AuditPrimaryCaregiver",
+          })
+          const second = try audit.append({
+            householdId: "hh-101",
+            category: "BreakGlass",
+            resultKind: "AllowAudit",
+            actionCode: "sos.break_glass.invoke",
+            rawPayload: "SECRET-EMERGENCY-NOTE",
+            by: "AuditResponder",
+          })
 
-        const sealed = try audit.sealBatch("AuditEnclaveService")
-        const verified = try audit.verifyChain(sealed.merkleRootHex)
-        const records = try audit.chain()
+          const sealed = try audit.sealBatch("AuditEnclaveService")
+          const verified = try audit.verifyChain(sealed.merkleRootHex)
+          const records = try audit.chain()
 
-        const tamperedRecords = [
-          records[0],
-          { ...records[1], actionCode: "tampered.action" },
-        ]
-        const tamperCheck = shared.verifyAuditChain(shared.defaultCryptoBackend.sha256Hex, tamperedRecords, sealed.merkleRootHex)
-        const wrongRootCheck = shared.verifyAuditChain(shared.defaultCryptoBackend.sha256Hex, records, "f".repeat(64))
+          const tamperedRecords = [
+            records[0],
+            { ...records[1], actionCode: "tampered.action" },
+          ]
+          const tamperCheck = shared.verifyAuditChain(shared.defaultCryptoBackend.sha256Hex, tamperedRecords, sealed.merkleRootHex)
+          const wrongRootCheck = shared.verifyAuditChain(shared.defaultCryptoBackend.sha256Hex, records, "f".repeat(64))
 
-        const dropRetention = try exit(audit.extendRetention(2191, "AuditPrimaryCaregiver"))
-        const extended = try audit.extendRetention(3650, "AuditPrimaryCaregiver")
-
-        try Effect.try(() => {
-          assert.strictEqual(first.state.ephemeralRaw, "")
-          assert.strictEqual(second.state.ephemeralRaw, "")
-          assert.strictEqual(JSON.stringify(records).includes(secretPhi), false)
-          assert.strictEqual(first.record.prevHashHex, shared.GENESIS_AUDIT_HASH_HEX)
-          assert.strictEqual(second.record.prevHashHex, first.record.entryHashHex)
-          assert.strictEqual(sealed.uptoSeq, 2)
-          assert.strictEqual(verified.ok, true)
-          assert.strictEqual(verified.expectedRootMatched, true)
-          assert.strictEqual(tamperCheck.ok, false)
-          assert.strictEqual(tamperCheck.brokenAtSeq, 2)
-          assert.strictEqual(tamperCheck.reason, "entry_hash_mismatch")
-          assert.strictEqual(wrongRootCheck.ok, false)
-          assert.strictEqual(wrongRootCheck.reason, "merkle_root_mismatch")
-          assert.strictEqual(Exit.isFailure(dropRetention), true)
-          assert.strictEqual(extended.state.retentionDays, 3650)
-          assert.strictEqual(shared.sha256Hex(""), shared.defaultCryptoBackend.sha256Hex(""))
-          assert.strictEqual(shared.sha256Hex("abc"), shared.defaultCryptoBackend.sha256Hex("abc"))
-          assert.strictEqual(
-            shared.sha256Hex("abc"),
-            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+          const dropRetention = try exit(audit.extendRetention(2191, "AuditPrimaryCaregiver"))
+          const extended = try audit.extendRetention(3650, "AuditPrimaryCaregiver")
+          const blankActionRaw = "SECRET-REJECTED-ACTION-PHI-884"
+          const blankActionRejected = try exit(
+            audit.append({
+              householdId: "hh-101",
+              category: "Phi",
+              resultKind: "DenyAudit",
+              actionCode: "",
+              rawPayload: blankActionRaw,
+              by: "AuditPrimaryCaregiver",
+            }),
           )
+          const blankHouseholdRejected = try exit(
+            audit.append({
+              householdId: "   ",
+              category: "Phi",
+              resultKind: "DenyAudit",
+              actionCode: "phi.read",
+              rawPayload: "SECRET-BLANK-HH-PHI-992",
+              by: "AuditPrimaryCaregiver",
+            }),
+          )
+          const postRejectChain = try audit.verifyChain()
+          const hydratedState = try audit.state()
+          const hydratedRecords = try audit.chain()
+
+          const oddRoot3 = shared.computeMerkleRoot(shared.defaultCryptoBackend.sha256Hex, ["a", "b", "c"])
+          const evenRoot4 = shared.computeMerkleRoot(shared.defaultCryptoBackend.sha256Hex, ["a", "b", "c", "c"])
+          const outOfRangeIso = shared.formatIsoTimestamp(1e20)
+
+          try Effect.try(() => {
+            assert.strictEqual(first.state.ephemeralRaw, "")
+            assert.strictEqual(second.state.ephemeralRaw, "")
+            assert.strictEqual(JSON.stringify(records).includes(secretPhi), false)
+            assert.strictEqual(first.record.prevHashHex, shared.GENESIS_AUDIT_HASH_HEX)
+            assert.strictEqual(second.record.prevHashHex, first.record.entryHashHex)
+            assert.strictEqual(sealed.uptoSeq, 2)
+            assert.strictEqual(verified.ok, true)
+            assert.strictEqual(verified.expectedRootMatched, true)
+            assert.strictEqual(tamperCheck.ok, false)
+            assert.strictEqual(tamperCheck.brokenAtSeq, 2)
+            assert.strictEqual(tamperCheck.reason, "entry_hash_mismatch")
+            assert.strictEqual(wrongRootCheck.ok, false)
+            assert.strictEqual(wrongRootCheck.reason, "merkle_root_mismatch")
+            assert.strictEqual(Exit.isFailure(dropRetention), true)
+            assert.strictEqual(extended.state.retentionDays, 3650)
+            assert.strictEqual(Exit.isFailure(blankActionRejected), true)
+            assert.strictEqual(JSON.stringify(blankActionRejected).includes(blankActionRaw), false)
+            assert.strictEqual(Exit.isFailure(blankHouseholdRejected), true)
+            assert.strictEqual(JSON.stringify(blankHouseholdRejected).includes("SECRET-BLANK-HH-PHI-992"), false)
+            assert.strictEqual(postRejectChain.ok, true)
+            assert.strictEqual(postRejectChain.count, 2)
+            assert.notStrictEqual(oddRoot3, evenRoot4)
+            assert.strictEqual(outOfRangeIso, "1970-01-01T00:00:00.000Z")
+            assert.strictEqual(shared.sha256Hex(""), shared.defaultCryptoBackend.sha256Hex(""))
+            assert.strictEqual(shared.sha256Hex("abc"), shared.defaultCryptoBackend.sha256Hex("abc"))
+            assert.strictEqual(
+              shared.sha256Hex("abc"),
+              "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+            )
+          })
+          return { state: hydratedState, records: hydratedRecords }
+        }
+      }
+
+      provide shared.auditLogLive(shared.defaultCryptoBackend, hydrated.state, hydrated.records) {
+        const resumedAudit = try shared.AuditLogService
+        const third = try resumedAudit.append({
+          householdId: "hh-101",
+          category: "Auth",
+          resultKind: "AllowAudit",
+          actionCode: "auth.hydrated",
+          by: "AuditEnclaveService",
+        })
+        const resumedSealed = try resumedAudit.sealBatch("AuditEnclaveService")
+        const resumedCheck = try resumedAudit.verifyChain(resumedSealed.merkleRootHex)
+        try Effect.try(() => {
+          assert.strictEqual(third.record.seq, 3)
+          assert.strictEqual(third.record.prevHashHex, hydrated.records[1].entryHashHex)
+          assert.strictEqual(resumedCheck.ok, true)
+          assert.strictEqual(resumedCheck.count, 3)
         })
       }
     },
@@ -187,11 +245,21 @@ describe("VaultCryptoService Argon2id, HPKE/Ed25519, AES-256-GCM, and 72h Shamir
         )
 
         try vault.pairSeniorTablet("VaultPrimaryCaregiver")
+        const emptyHouseholdGrantDenied = try exit(
+          vault.grantMemberKey("editor1", { ...wrapped, householdId: "" }, "VaultPrimaryCaregiver"),
+        )
         try vault.grantMemberKey("editor1", wrapped, "VaultPrimaryCaregiver")
 
         const secretValue = "bank-secret-password-7712"
         const storedOne = try vault.storeSealedItem("item-1", "https://bank.example", secretValue, householdKek, "VaultPrimaryCaregiver")
         const storedTwo = try vault.storeSealedItem("item-2", "https://bank.example", secretValue, householdKek, "VaultPrimaryCaregiver")
+        const aadOriginSealed = try vault.storeSealedItem("acct:1", "https://trusted.example", secretValue, householdKek, "VaultPrimaryCaregiver")
+        const aadSwapDenied = try exit(
+          vault.openSealedItem(
+            { ...aadOriginSealed.sealed, itemId: "acct", origin: "1:https://trusted.example" },
+            householdKek,
+          ),
+        )
         const openedBytes = try vault.openSealedItem(storedOne.sealed, householdKek)
         const openedByBrowser = try tryPromise(() =>
           browserShared.defaultCryptoBackend.openVaultItem({ sealed: storedOne.sealed, householdKek }),
@@ -219,10 +287,12 @@ describe("VaultCryptoService Argon2id, HPKE/Ed25519, AES-256-GCM, and 72h Shamir
 
         const autofillRes = try vault.autofill("https://bank.example", "VaultSenior")
         const blockedReveal = try exit(vault.reveal("VaultSenior"))
+        const conciergeSecret = "concierge-rejected-secret-9921"
         const conciergeDenied = try exit(
-          vault.storeSealedItem("item-bad", "https://bank.example", "x", householdKek, "VaultConcierge"),
+          vault.storeSealedItem("item-bad", "https://bank.example", conciergeSecret, householdKek, "VaultConcierge"),
         )
         const responderDenied = try exit(vault.reveal("VaultResponder"))
+        const stateAfterStore = try vault.state()
 
         try vault.setSeniorVaultMode("SeniorFull", "VaultPrimaryCaregiver")
         const seniorRevealed = try vault.reveal("VaultSenior")
@@ -230,7 +300,12 @@ describe("VaultCryptoService Argon2id, HPKE/Ed25519, AES-256-GCM, and 72h Shamir
         const rotated = try vault.revokeMemberAndRotateEpoch("editor1", "VaultPrimaryCaregiver")
         const clearedOne = try vault.clearRotatedFlag("VaultPrimaryCaregiver")
 
+        const [shortShare] = try Effect.try(() =>
+          shared.splitSecret2of2(new Uint8Array(16).fill(7), shared.defaultCryptoBackend.randomBytes),
+        )
+        const unescrowedRecoveryDenied = try exit(vault.initiateRecovery(shortShare, "VaultExecutor"))
         const split = try vault.splitRecoveryKey(householdKek)
+        const mismatchedLengthRecoveryDenied = try exit(vault.initiateRecovery(shortShare, "VaultExecutor"))
         const tamperedShareRejected = try exit(
           vault.initiateRecovery(
             { ...split.executorShare, bytes: new Uint8Array(split.executorShare.bytes.map((b) => b ^ 1)) },
@@ -250,16 +325,25 @@ describe("VaultCryptoService Argon2id, HPKE/Ed25519, AES-256-GCM, and 72h Shamir
           assert.strictEqual(derivedA.byteLength, 32)
           assert.strictEqual(shared.bytesToHex(derivedA), shared.bytesToHex(derivedB))
           assert.strictEqual(Exit.isFailure(weakProfileFail), true)
+          assert.strictEqual(Exit.isFailure(emptyHouseholdGrantDenied), true)
           assert.strictEqual(shared.bytesToHex(unwrappedNode), shared.bytesToHex(householdKek))
           assert.strictEqual(shared.bytesToHex(unwrappedBrowser), shared.bytesToHex(householdKek))
           assert.strictEqual(Exit.isFailure(tamperedSig), true)
+          assert.strictEqual(Exit.isFailure(aadSwapDenied), true)
           assert.notStrictEqual(storedOne.sealed.ciphertextHex, storedTwo.sealed.ciphertextHex)
           assert.strictEqual(shared.bytesToUtf8(openedBytes), secretValue)
           assert.strictEqual(shared.bytesToUtf8(openedByBrowser), secretValue)
           assert.strictEqual(Exit.isFailure(truncatedTagDenied), true)
           assert.strictEqual(shared.bytesToHex(browserWrapUnwrappedByNode), shared.bytesToHex(householdKek))
+          assert.strictEqual(Exit.isFailure(unescrowedRecoveryDenied), true)
+          assert.strictEqual(Exit.isFailure(mismatchedLengthRecoveryDenied), true)
           assert.strictEqual(Exit.isFailure(tamperedShareRejected), true)
           assert.strictEqual(JSON.stringify(storedOne.sealed).includes(secretValue), false)
+          assert.strictEqual(JSON.stringify(storedOne.step).includes(secretValue), false)
+          assert.strictEqual(JSON.stringify(stateAfterStore).includes(secretValue), false)
+          assert.strictEqual(JSON.stringify(conciergeDenied).includes(secretValue), false)
+          assert.strictEqual(JSON.stringify(conciergeDenied).includes(conciergeSecret), false)
+          assert.strictEqual(JSON.stringify(responderDenied).includes(secretValue), false)
           assert.strictEqual(autofillRes.out.some((eff) => eff.tag === "NativeAutofill"), true)
           assert.strictEqual(autofillRes.out.some((eff) => eff.tag === "NativeReveal"), false)
           assert.strictEqual(Exit.isFailure(blockedReveal), true)
@@ -267,13 +351,37 @@ describe("VaultCryptoService Argon2id, HPKE/Ed25519, AES-256-GCM, and 72h Shamir
           assert.strictEqual(Exit.isFailure(responderDenied), true)
           assert.strictEqual(seniorRevealed.out.some((eff) => eff.tag === "NativeReveal"), true)
           assert.strictEqual(rotated.state.epoch, 2)
-          assert.strictEqual(rotated.state.needsRotationCount, 2)
-          assert.strictEqual(clearedOne.state.needsRotationCount, 1)
+          assert.strictEqual(rotated.state.needsRotationCount, 3)
+          assert.strictEqual(clearedOne.state.needsRotationCount, 2)
           assert.strictEqual(Exit.isFailure(earlyComplete), true)
           assert.strictEqual(vetoed.state.recoveryPhase, "RecoveryVetoed")
           assert.strictEqual(vetoed.state.recoveryVetoCount, 1)
           assert.strictEqual(completed.step.state.recoveryPhase, "RecoveryCompleted")
           assert.strictEqual(shared.bytesToHex(completed.recoveredKek), shared.bytesToHex(householdKek))
+        })
+      }
+    },
+  )
+
+  it.effect("keeps RecoveryPending72h intact when completeRecovery lacks 2-of-2 shares", () =>
+    effect {
+      const pending72hState = try effect {
+        provide shared.vaultCryptoLive() {
+          const vault = try shared.VaultCryptoService
+          const kek = try Effect.try(() => shared.defaultCryptoBackend.randomBytes(32))
+          const split = try vault.splitRecoveryKey(kek)
+          try vault.initiateRecovery(split.executorShare, "VaultExecutor")
+          try vault.advanceRecoveryClock(72, "VaultEnclave")
+          return try vault.state()
+        }
+      }
+      provide shared.vaultCryptoLive(shared.defaultCryptoBackend, pending72hState) {
+        const hydratedVault = try shared.VaultCryptoService
+        const failedHydratedComplete = try exit(hydratedVault.completeRecovery("VaultEnclave"))
+        const stateAfterFailedComplete = try hydratedVault.state()
+        try Effect.try(() => {
+          assert.strictEqual(Exit.isFailure(failedHydratedComplete), true)
+          assert.strictEqual(stateAfterFailedComplete.recoveryPhase, "RecoveryPending72h")
         })
       }
     },
@@ -290,11 +398,51 @@ describe("VaultCryptoService Argon2id, HPKE/Ed25519, AES-256-GCM, and 72h Shamir
 
       const delegated = browserShared.createCryptoBackend({
         kdf: (passphrase, salt, profile) => shared.defaultCryptoBackend.kdf(passphrase, salt, profile),
+        wrapHouseholdKek: (input) => shared.defaultCryptoBackend.wrapHouseholdKek(input),
+        unwrapHouseholdKek: () => new Uint8Array(16),
       })
+      const grantorKeys = try tryPromise(() => shared.defaultCryptoBackend.generateEd25519KeyPair())
+      const recipientKeys = try tryPromise(() => shared.defaultCryptoBackend.generateX25519KeyPair())
+      const kek = try Effect.try(() => shared.defaultCryptoBackend.randomBytes(32))
+      const badDelegateWrap = try exit(
+        tryPromise(() =>
+          delegated.wrapHouseholdKek({
+            householdId: "",
+            memberId: "editor1",
+            epoch: 1,
+            householdKek: kek,
+            recipientPublicKeyDer: recipientKeys.publicKeyDer,
+            grantorKeyPair: grantorKeys,
+          }),
+        ),
+      )
+      const validDelegateWrapped = try tryPromise(() =>
+        delegated.wrapHouseholdKek({
+          householdId: "hh-101",
+          memberId: "editor1",
+          epoch: 1,
+          householdKek: kek,
+          recipientPublicKeyDer: recipientKeys.publicKeyDer,
+          grantorKeyPair: grantorKeys,
+        }),
+      )
+      const badDelegateUnwrap = try exit(
+        tryPromise(() =>
+          delegated.unwrapHouseholdKek({
+            envelope: validDelegateWrapped,
+            recipientPrivateKeyDer: recipientKeys.privateKeyDer,
+            expectedGrantorPublicKeyDer: grantorKeys.publicKeyDer,
+          }),
+        ),
+      )
       provide browserShared.vaultCryptoLive(delegated) {
         const delegatedVault = try browserShared.VaultCryptoService
         const key = try delegatedVault.deriveKey("passphrase", nonce, shared.MOBILE_FLOOR_ARGON2_PROFILE)
-        try Effect.try(() => assert.strictEqual(key.byteLength, 32))
+        try Effect.try(() => {
+          assert.strictEqual(key.byteLength, 32)
+          assert.strictEqual(Exit.isFailure(badDelegateWrap), true)
+          assert.strictEqual(Exit.isFailure(badDelegateUnwrap), true)
+        })
       }
     },
   )
@@ -327,9 +475,21 @@ describe("DocumentVaultService secret-leak quarantine, visibility scopes, and 15
         const quarantinedFlags = try docs.retrievalFlags(true)
 
         const shortVisaScan = shared.scanForLeakedSecrets("Visa 4222222222222")
+        const prefixedZipPanScan = shared.scanForLeakedSecrets("Zip 30301 4111 1111 1111 1111")
+        const prefixedPhonePanScan = shared.scanForLeakedSecrets("555-1234 4111-1111-1111-1111")
+        const trailingDigitsPanScan = shared.scanForLeakedSecrets("4111 1111 1111 1111 30301")
+        const mastercard2SeriesScan = shared.scanForLeakedSecrets("Card 2221 0000 0000 0009")
         try Effect.try(() => {
           assert.strictEqual(shortVisaScan.secretDetected, true)
           assert.deepStrictEqual(shortVisaScan.matchedKinds, ["payment_card_pan"])
+          assert.strictEqual(prefixedZipPanScan.secretDetected, true)
+          assert.deepStrictEqual(prefixedZipPanScan.matchedKinds, ["payment_card_pan"])
+          assert.strictEqual(prefixedPhonePanScan.secretDetected, true)
+          assert.deepStrictEqual(prefixedPhonePanScan.matchedKinds, ["payment_card_pan"])
+          assert.strictEqual(trailingDigitsPanScan.secretDetected, true)
+          assert.deepStrictEqual(trailingDigitsPanScan.matchedKinds, ["payment_card_pan"])
+          assert.strictEqual(mastercard2SeriesScan.secretDetected, true)
+          assert.deepStrictEqual(mastercard2SeriesScan.matchedKinds, ["payment_card_pan"])
           assert.strictEqual(quarantined.scan.secretDetected, true)
           assert.deepStrictEqual(quarantined.scan.matchedKinds, [
             "password_sheet",

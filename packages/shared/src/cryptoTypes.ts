@@ -202,17 +202,17 @@ export function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
 
 /** @throws {never} */
 export function kekHpkeSalt(householdId: string): Uint8Array {
-  return utf8ToBytes(`grace-hpke-salt-v1:${householdId}`)
+  return utf8ToBytes(JSON.stringify(["grace-hpke-salt-v1", householdId]))
 }
 
 /** @throws {never} */
 export function kekHpkeInfo(householdId: string, memberId: string, epoch: number): Uint8Array {
-  return utf8ToBytes(`grace-hpke-kek-v1:${householdId}:${memberId}:${epoch}`)
+  return utf8ToBytes(JSON.stringify(["grace-hpke-kek-v1", householdId, memberId, epoch]))
 }
 
 /** @throws {never} */
 export function kekAad(householdId: string, memberId: string, epoch: number, ephemeralPublicKeyHex: string): Uint8Array {
-  return utf8ToBytes(`grace-kek-aad-v1:${householdId}:${memberId}:${epoch}:${ephemeralPublicKeyHex}`)
+  return utf8ToBytes(JSON.stringify(["grace-kek-aad-v1", householdId, memberId, epoch, ephemeralPublicKeyHex]))
 }
 
 /** @throws {never} */
@@ -235,12 +235,12 @@ export function kekSignatureTranscript(envelope: Omit<WrappedKekEnvelope, "signa
 
 /** @throws {never} */
 export function dekAad(itemId: string, origin: string, epoch: number): Uint8Array {
-  return utf8ToBytes(`grace-dek-v1:${itemId}:${origin}:${epoch}`)
+  return utf8ToBytes(JSON.stringify(["grace-dek-v1", itemId, origin, epoch]))
 }
 
 /** @throws {never} */
 export function itemAad(itemId: string, origin: string, epoch: number): Uint8Array {
-  return utf8ToBytes(`grace-item-v1:${itemId}:${origin}:${epoch}`)
+  return utf8ToBytes(JSON.stringify(["grace-item-v1", itemId, origin, epoch]))
 }
 
 export interface AesGcmParts {
