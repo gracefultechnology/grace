@@ -10,7 +10,7 @@ import { calendarGrid } from "./Calendar.tsx";
 import { createDayStarts, dayOf, instant, shownDays } from "./calendarWindow.vibe";
 import type { Navigation } from "../gen/app__calendarView.ts";
 import { webOrigin } from "./graceAccount.vibe";
-import { useManagedReadsSnapshot, useRuntime, useSetupSelector } from "./useApp.ts";
+import { senderName, useManagedReadsSnapshot, useRuntime, useSetupSelector } from "./useApp.ts";
 
 const calendarDay = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 const clock = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
@@ -228,7 +228,7 @@ function FolderList({ mail, choose, open, busy, children }: {
       }} />
       {search === mail.search && (formattedRows.length === 0
         ? <EmptyState title={search ? "No matching emails." : mail.folder === "inbox" ? "Your inbox is empty." : "No messages in this folder."} />
-        : formattedRows.map(({ row, time }) => <MailMessageRow key={row.externalId} from={{ name: row.from || "Unknown sender" }} subject={row.subject || "No subject"}
+        : formattedRows.map(({ row, time }) => <MailMessageRow key={row.externalId} from={{ name: senderName(row.from) }} subject={row.subject || "No subject"}
           time={time} unread={row.isUnread} onOpen={busy ? undefined : () => open(row.externalId)} />))}
     </div>
   </section>;

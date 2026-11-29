@@ -443,7 +443,7 @@ it('Keep the old account while upgrading mail access (spec/app/setup.md, "An enr
   const now = new Date();
   const start = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 12);
   let labels = ["SPAM"];
-  const mail = { externalId: "welcome", from: "Ana", subject: "Mail kept after sign-in", receivedAt: now.toISOString(), isUnread: true };
+  const mail = { externalId: "welcome", from: "Ana Ruiz <ana@example.test>", subject: "Mail kept after sign-in", receivedAt: now.toISOString(), isUnread: true };
   const appointment = { externalId: "checkup", title: "Calendar kept after sign-in", description: "Bring your notes.",
     location: "Clinic", startAt: start.toISOString(), endAt: new Date(start.getTime() + 3600000).toISOString(), isAllDay: false, editable: true, etag: "confirmed" };
   const status = () => ({
@@ -556,6 +556,8 @@ it('Keep the old account while upgrading mail access (spec/app/setup.md, "An enr
   await expect.element(button("Move to Trash")).not.toBeInTheDocument();
   await click("Home");
   await expect.element(page.getByRole("button", { name: /^Email 1 new/ })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: /^Email 1 new/ }).getByText(/^\s*Ana\sRuiz\s*$/)).toBeVisible();
+  await expect.element(page.getByRole("button", { name: /^Email 1 new/ })).not.toHaveTextContent("ana@example.test");
   await expect.element(page.getByRole("button", { name: /^Calendar Today/ })).toBeVisible();
   await open("Calendar");
   await act(() => userEvent.click(page.getByRole("button", { name: /Calendar kept after sign-in/ })));
