@@ -1407,6 +1407,31 @@ type PageBridgeContext = {
   stepCounter: number;
 };
 
+function redactNestedStrings(value: unknown, secrets: readonly string[], skipKeys: ReadonlySet<string>): unknown {
+  if (typeof value === "string") return redactPii(value, secrets);
+  if (Array.isArray(value)) return value.map((item) => redactNestedStrings(item, secrets, skipKeys));
+  if (!isRecord(value)) return value;
+  const out: Record<string, unknown> = {};
+  for (const [key, item] of Object.entries(value)) {
+    out[key] = skipKeys.has(key) ? item : redactNestedStrings(item, secrets, skipKeys);
+  }
+  return out;
+}
+
+const snapshotStructuralKeys = new Set([
+  "id",
+  "snapshotId",
+  "targetSelector",
+  "selector",
+  "tag",
+  "role",
+  "type",
+  "actionTier",
+  "consequence",
+  "sensitive",
+  "kind",
+]);
+
 async function handleControlPageBridge(
   bridge: PageBridgeContext,
   surfaceId: string,
@@ -1503,8 +1528,9 @@ async function handleControlPageBridge(
     const rawText = redactPii(asString(resultObj.text), state.secrets);
     const title = redactPii(asString(resultObj.title), state.secrets);
     const url = redactPii(asString(resultObj.url) || frame.url, state.secrets);
+    const redactedResult = redactNestedStrings(resultObj, state.secrets, snapshotStructuralKeys);
     const enriched: Record<string, unknown> = {
-      ...resultObj,
+      ...(isRecord(redactedResult) ? redactedResult : resultObj),
       snapshotId,
       ...(typeof resultObj.text === "string" ? { text: rawText } : {}),
       ...(typeof resultObj.title === "string" ? { title } : {}),
