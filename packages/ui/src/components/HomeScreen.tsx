@@ -68,11 +68,14 @@ const columnShifts: Record<HomePage, number> = { MainCards: 0, FilesCard: column
 const RADIUS = 400;
 /** How far in from its near edge the eye stays for a card turning off the left, so it narrows to a strip that ends at the rail's inner edge rather than hanging across the rail. */
 const LEFT_EYE = 1500;
+/** A card turning off the left fades out over its last `fade` px in view and is gone with `gone` px still in, so a page never rests on a strip of the card before it. */
+const LEFT_FADE = { gone: 24, fade: 120 };
+const leftShown = (right: number) => Math.min(1, Math.max(0, (right - LEFT_FADE.gone) / LEFT_FADE.fade));
 const STAGE = { width: 1268, height: 788, rail: 138 };
 
 type Slot = keyof typeof slots;
-type Pose = { transform: string; away: number; side: 1 | -1; level: 0 | 1 | 2 };
-type CardPose = { slot: Slot; frame: HTMLElement; face: HTMLElement; turning: Turning; transform?: string; level?: number };
+type Pose = { transform: string; away: number; side: 1 | -1; level: 0 | 1 | 2; shown: number };
+type CardPose = { slot: Slot; frame: HTMLElement; face: HTMLElement; turning: Turning; transform?: string; level?: number; shown?: number };
 type Rail = { stage: HTMLElement; cards: CardPose[] };
 type Swipe = { pointer: number; x: number; k: number; from: number; shift: number; moved: boolean; at: number; speed: number };
 
@@ -90,6 +93,7 @@ function drum({ x, top, w }: (typeof slots)[Slot], shift: number): Pose {
       away: 0,
       side,
       level: 2,
+      shown: 1,
       transform: `translate3d(${(-shift).toFixed(1)}px, 0, 0)`,
     };
   }
@@ -107,11 +111,12 @@ function drum({ x, top, w }: (typeof slots)[Slot], shift: number): Pose {
     away: Math.min(1, theta / 0.9),
     side,
     level: past > 0 ? 0 : over > 0 ? 1 : 2,
+    shown: onRight ? 1 : leftShown(right),
     transform: `translate(${pivot.toFixed(1)}px, ${level}px) perspective(1200px) translateX(${(-shift + nearTo - nearFlat).toFixed(1)}px) translateZ(${depth.toFixed(1)}px) translateX(${(near - pivot).toFixed(1)}px) rotateY(${angle.toFixed(2)}deg) translate(${-near}px, ${-level}px)`,
   };
 }
 
-const poseAt = (full: boolean, slot: Slot, shift: number): Pose => (full ? drum(slots[slot], shift) : { transform: `translate3d(${(-shift).toFixed(1)}px, 0, 0)`, away: 0, side: 1, level: 2 });
+const poseAt = (full: boolean, slot: Slot, shift: number): Pose => (full ? drum(slots[slot], shift) : { transform: `translate3d(${(-shift).toFixed(1)}px, 0, 0)`, away: 0, side: 1, level: 2, shown: 1 });
 
 function railOf(stage: HTMLElement): Rail {
   const cards = [...stage.querySelectorAll<HTMLElement>("[data-home-card]")].flatMap((face) => {
@@ -133,7 +138,11 @@ function turnTo(rail: Rail, full: boolean, shift: number) {
 
 function paint({ cards }: Rail, full: boolean, shift: number) {
   for (const card of cards) {
-    const { transform, away, side, level } = poseAt(full, card.slot, shift);
+    const { transform, away, side, level, shown } = poseAt(full, card.slot, shift);
+    if (card.shown !== shown) {
+      card.shown = shown;
+      card.face.style.opacity = shown === 1 ? "" : shown.toFixed(3);
+    }
     if (card.transform !== transform) {
       card.transform = transform;
       card.face.style.transform = transform;
@@ -151,7 +160,8 @@ function paint({ cards }: Rail, full: boolean, shift: number) {
  * the pager, and a banner when there is news. Each page shows two neighbouring sections and the next steps on by one:
  * Calendar with Email and Internet, Email and Internet with Files, then Files with Passwords. Above Grace's compact
  * window the cards stand in narrow columns that slide flat, three to a page. With the keyboard up as well, only the
- * greeting stays. It lies under the rail, which is glass, so a card rolling off the left shows through it. Place it on the
+ * greeting stays. It lies under the rail, which is glass, so a card rolling off the left shows through it as it turns and fades
+ * out, and a page never rests on a strip of the card before it. Place it on the
  * `TabletScreen` beside the `Rail`. A swipe moves the cards by their transforms until it settles on a page: the
  * nearest, or the next one in the direction of a quick flick. The far side of a turning card dims under one haze
  * that only fades, so the card's content is in the page once and nothing repaints.
@@ -261,10 +271,10 @@ export function HomeScreen({ greeting, name, line, banner, calendar, email, inte
   const place = (slot: Slot) => {
     const frame = full ? { left: slots[slot].x, top: slots[slot].top, width: slots[slot].w, height: slots[slot].h } : { left: columns[slot] * columnStep, top: 0, width: columnStep - columnGap, height: "100%" };
     const resting = frame.left - rest;
-    const offPage = resting >= viewWidth || resting + frame.width <= 0;
+    const offPage = resting >= viewWidth || resting + frame.width <= (full ? LEFT_FADE.gone : 0);
     return (
       <div key={slot} aria-hidden={offPage || undefined} inert={offPage} data-offpage={offPage || undefined} className="group/card absolute" style={frame}>
-        <div data-home-card={slot} className="size-full origin-top-left backface-hidden transition-transform duration-slow ease-out-cubic will-change-transform group-data-dragging/home:transition-none motion-reduce:transition-none">
+        <div data-home-card={slot} className="size-full origin-top-left backface-hidden transition-[transform,opacity] duration-slow ease-out-cubic will-change-transform group-data-dragging/home:transition-none motion-reduce:transition-none">
           {cards[slot]}
           {full && <span aria-hidden {...turnsFar} className={cn("pointer-events-none absolute inset-0 rounded-card bg-linear-to-r from-glass/0 from-30% to-glass/70 to-90% data-[side=left]:bg-linear-to-l", turnsFar.className)} />}
         </div>
