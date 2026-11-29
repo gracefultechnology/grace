@@ -8,7 +8,7 @@ import type { Action } from "./reply.schema.ts"
 export type GraceAction = typeof Action.Type
 import type { GuidedAuthority } from "./managedReads.vibe"
 
-export type Outcome = "Applied" | "NotYetAvailable" | "NotFound" | Refusal
+export type Outcome = "Applied" | "NotYetAvailable" | "NotFound" | "NeedsPerson" | "NeedsCommitApproval" | "BlockedOrigin" | Refusal
 export type Applied = { readonly action: GraceAction; readonly outcome: Outcome }
 
 export service Agent { apply(actions: readonly GraceAction[], request: Request & { authority?: GuidedAuthority }): readonly Applied[]!! }

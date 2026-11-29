@@ -96,8 +96,8 @@ export type WalkthroughTrajectoryEntry = typeof WalkthroughTrajectoryEntry.Type
 type PageElement = LinkObservation["result"]["elements"][number]
 
 const commitLabelPattern = /\b(?:submit(?:\s+[\w&]+\s+|\s+)(?:payment|order|application|request|claim|message|form|tax\s+payment)|submit|pay\s+(?:now|\$[\d,.]+)|schedule\s+payment|confirm(?:\s+(?:&|and)\s+pay|\s+(?:payment|order|booking|appointment|cancellation|enrollment|transfer|purchase|request))?|place(?:\s+your)?\s+order|complete\s+(?:payment|purchase|order|booking|enrollment)|buy\s+now|book(?:\s+(?:now|appointment|visit))|send(?:\s+(?:message|now|request|transfer|payment))?|authorize(?:\s+(?:&|and)\s+submit|\s+payment|\s+debit|\s+transfer)?|cancel\s+(?:service|subscription|plan|membership|account|auto\s*-?\s*pay)|enroll\s+in\s+auto(?:matic\s+)?pay(?:ments)?|close\s+(?:account|card|policy|order)|delete\s+(?:account|forever)|sign\s+in|log\s+in)\b/iu
-const safeDismissPattern = /^(?:close(?:\s+(?:dialog|modal|popup|pop-up|banner|window|overlay|drawer|panel|menu|alert|notice|message|ad|offer))?|dismiss|no\s+thanks.*|skip|not\s+now|maybe\s+later|reject\s+all|decline\s+all|necessary\s+only)$/iu
-const routineProgressPattern = /^(?:pay\s+card|make\s+a\s+payment|pay\s+bill|continue|next|review|review\s+payment|review\s+order|add\s+to\s+cart|proceed\s+to\s+checkout|view\s+cart|back|edit|see\s+details|view\s+details|download.*|get\s+a\s+code|schedule\s+(?:a\s+visit|an?\s+appointment))$/iu
+const safeDismissPattern = /^(?:close(?:\s+(?:dialog|modal|popup|pop-up|banner|window|overlay|drawer|panel|menu|alert|notice|message|ad|offer))?|dismiss|no\s+thanks.*|skip|not\s+now|maybe\s+later|reject\s+all|decline\s+all|necessary\s+only|accept(?:\s+all)?\s+cookies|allow(?:\s+all)?\s+cookies)$/iu
+const routineProgressPattern = /^(?:pay\s+card|make\s+a\s+payment|pay\s+bill|continue(?:\s+to\s+(?:review|payment|checkout|next\s+step))?|next(?:\s+step)?|review|review\s+payment|review\s+order|add\s+to\s+cart|proceed\s+to\s+checkout|view\s+cart|back|edit|see\s+details|view\s+details|download.*|get\s+a\s+code|schedule\s+(?:a\s+visit|an?\s+appointment)|search|find(?:\s+(?:account|bill|invoice|balance))?|look\s*up|locate(?:\s+account)?)$/iu
 const recurringPattern = /\b(?:auto\s*-?\s*pay|automatic\s+payments?|subscribe\s*(?:&|and)\s*save|recurring|monthly\s+plan|paperless|prime\s+(?:free\s+)?trial|protection\s+plan|roadside\s+assistance|umbrella|green\s+energy)\b/iu
 const sponsoredPattern = /\b(?:sponsored|promoted|advertisement|claim\s+your\s+\$|you\s+won|account\s+suspended)\b/iu
 const confirmshamePattern = /\b(?:no\s+thanks.*full\s+price|keep\s+my\s+benefits|i\s+don.?t\s+want\s+to\s+save)\b/iu
@@ -158,16 +158,21 @@ export function classifyControl(element: PageElement): {
   if (upstreamTier === "person_only") {
     return { consequence: "PersonOnly", inReach, darkPatterns }
   }
-  if (upstreamTier === "commit") {
-    return { consequence: "Commit", inReach, darkPatterns }
-  }
-  const isButtonLike = element.tag === "button" || element.role === "button" ||
-    (element.tag === "input" && (type === "submit" || type === "button")) || element.submits === true
   const isDismiss = safeDismissPattern.test(label) && !commitLabelPattern.test(label)
-  if (isButtonLike && !isDismiss && commitLabelPattern.test(label) && !routineProgressPattern.test(label)) {
+  const isRoutineProgress = routineProgressPattern.test(label)
+  const isEditable = isEditableControl(element) || element.tag === "select" || element.role === "combobox"
+  const isChoiceControl = type === "checkbox" || type === "radio" || element.role === "checkbox" || element.role === "radio" || element.role === "switch"
+  if (upstreamTier === "commit" && !isEditable && !isChoiceControl && !isDismiss && !isRoutineProgress) {
     return { consequence: "Commit", inReach, darkPatterns }
   }
-  if (isEditableControl(element) || element.tag === "select" || element.role === "combobox") {
+  const isButtonLike = !isEditable && !isChoiceControl && (
+    element.tag === "button" || element.role === "button" ||
+    (element.tag === "input" && (type === "submit" || type === "button")) || element.submits === true
+  )
+  if (isButtonLike && !isDismiss && commitLabelPattern.test(label) && !isRoutineProgress) {
+    return { consequence: "Commit", inReach, darkPatterns }
+  }
+  if (isEditable) {
     const isSearch = element.role === "searchbox" || type === "search" || /^search\b/iu.test(label)
     return { consequence: isSearch ? "Routine" : "AskFirst", inReach, darkPatterns }
   }

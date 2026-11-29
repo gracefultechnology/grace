@@ -47,12 +47,13 @@ import type { MailContent } from "./connector.vibe";
 import { Instances, type Updated } from "./instances.vibe";
 import { type Board, Mail } from "./mail.vibe";
 import { PageHost } from "./page.vibe";
+import { Walkthrough } from "./walkthrough.vibe";
 import type { NoticeServices } from "./notices.vibe";
 import type { EntryDetails } from "../gen/app__calendar.ts";
 import { type CalendarSource, type CalRow, homeCalendarHint, homeCalendarStatus, type HomeCalendarStatus, managedHomeCalendarStatus, shownReminders, tabletKey, upcoming } from "../gen/app__calendars.ts";
 import { type HomeMailStatus, type MailSource, type Row as MailRow, homeRows, homeStatus, managedHomeStatus, showsMail } from "../gen/app__mailboxes.ts";
 
-export type Runtime = ManagedRuntime.ManagedRuntime<Workspaces | PageLayers | WebsiteRequests | PageHost | Keyboard | Setup | AccountActions | ManagedReads | FileLibrary | SpeechActions | PasswordView | Passwords | ReplyControls | Agent | Conversation | BrowserGuide | GuidedRecovery | CalendarNews | Accounts | Proposal | Instances | SignIns | NoticeServices | Library | MailChoices, never>;
+export type Runtime = ManagedRuntime.ManagedRuntime<Workspaces | PageLayers | WebsiteRequests | PageHost | Keyboard | Setup | AccountActions | ManagedReads | FileLibrary | SpeechActions | PasswordView | Passwords | ReplyControls | Agent | Conversation | BrowserGuide | GuidedRecovery | Walkthrough | CalendarNews | Accounts | Proposal | Instances | SignIns | NoticeServices | Library | MailChoices, never>;
 type RuntimeEnv = Runtime extends ManagedRuntime.ManagedRuntime<infer Env, never> ? Env : never;
 
 export const RuntimeContext = createContext<Runtime | null>(null);
@@ -547,6 +548,11 @@ type WorkspaceActions = {
   readonly checkGuidedRead: () => ReturnType<Conversation["Service"]["checkGuidedRead"]> extends Effect.Effect<infer A, unknown, unknown> ? Promise<A> : never;
   readonly pointAtReadLink: (onMenu: (guidance: BrowserGuidance) => void) => Promise<BrowserGuidance>;
   readonly confirmGuidedName: (correction: GuidedNameCorrection) => Promise<boolean>;
+  readonly continueWalkthrough: () => Promise<boolean>;
+  readonly approveWalkthroughCommitment: () => Promise<boolean>;
+  readonly declineWalkthroughCommitment: () => Promise<boolean>;
+  readonly checkCommitmentOutcome: () => Promise<boolean>;
+  readonly retryCommitmentSave: () => Promise<boolean>;
   readonly privateHistory: (tab: number) => ReturnType<typeof historyFor>;
   readonly stepPrivate: (tab: number, direction: HistoryDirection) => Promise<boolean>;
   readonly navigatePrivate: (tab: number, address: string) => Promise<boolean>;
@@ -587,6 +593,11 @@ export function workspaceActionsFor(runtime: Runtime): WorkspaceActions {
     confirmGuidedName: (correction: GuidedNameCorrection) => runtime.runPromise(correction.witness.tag === "LocatedSortCategory"
       ? Effect.flatMap(Effect.service(Conversation), (conversation) => conversation.confirmSortName(correction))
       : Effect.flatMap(Effect.service(BrowserGuide), (guide) => guide.confirmName(correction))),
+    continueWalkthrough: () => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.continueTask())),
+    approveWalkthroughCommitment: () => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.approveCommitment())),
+    declineWalkthroughCommitment: () => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.declineCommitment())),
+    checkCommitmentOutcome: () => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.checkCommitmentOutcome())),
+    retryCommitmentSave: () => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.retryCommitmentSave())),
     privateHistory: (tab: number) => runtime.runSync(Effect.flatMap(Effect.service(PageLayers), (layer) => Effect.map(layer.get(), (state) => historyFor(state, tab)))),
     stepPrivate: (tab: number, direction: HistoryDirection) => runtime.runPromise(Effect.flatMap(Effect.service(PageHost), (host) => host.stepPrivate(tab, direction))),
     navigatePrivate: (tab: number, address: string) => runtime.runPromise(Effect.flatMap(Effect.service(PageHost), (host) => host.navigatePrivate(tab, address))),
@@ -624,6 +635,11 @@ export function useWorkspace() {
       checkGuidedRead: actions.checkGuidedRead,
       pointAtReadLink: actions.pointAtReadLink,
       confirmGuidedName: actions.confirmGuidedName,
+      continueWalkthrough: actions.continueWalkthrough,
+      approveWalkthroughCommitment: actions.approveWalkthroughCommitment,
+      declineWalkthroughCommitment: actions.declineWalkthroughCommitment,
+      checkCommitmentOutcome: actions.checkCommitmentOutcome,
+      retryCommitmentSave: actions.retryCommitmentSave,
       privateHistory: actions.privateHistory,
       stepPrivate: actions.stepPrivate,
       navigatePrivate: actions.navigatePrivate,
