@@ -4,18 +4,18 @@ import {
   phiEnclaveInitial,
   phiEnclaveLive,
 } from "@repo/platform";
-import { AuditLogService, auditLogLive } from "@repo/shared";
+import { AuditLogService, auditLogLive, defaultCryptoBackend } from "@repo/shared";
 import { Effect, Layer, Option, Schema } from "effect";
 import { defineCommand } from "../runner.ts";
 import { privacyMeta } from "./descriptors.ts";
-import { fetchEnclaveText, parseEnclaveTargetUrl, parsePositiveIntFlag, requireSubcommand } from "./parse.ts";
+import { fetchEnclaveText, parseEnclaveTargetUrl, parseHouseholdFlag, requireSubcommand } from "./parse.ts";
 
 
 type ShredActor = "PrivacyOfficer" | "EnclaveSystem";
 type ShredMode = "dry-run" | "simulate" | "live";
 
 interface CryptoShredReport {
-  readonly householdId: number;
+  readonly householdId: number | string;
   readonly mode: ShredMode;
   readonly dryRun: boolean;
   readonly simulated: boolean;
@@ -63,7 +63,7 @@ function formatShredLines(report: CryptoShredReport): readonly string[] {
 async function executeLiveEnclaveShred(
   enclaveUrl: URL,
   token: string,
-  householdId: number,
+  householdId: number | string,
   opaqueHousehold: string,
 ): Promise<{ readonly ok: true; readonly report: CryptoShredReport } | { readonly ok: false; readonly message: string }> {
   const endpoint = new URL("/api/product/enclave/privacy/shred", enclaveUrl);
@@ -73,7 +73,6 @@ async function executeLiveEnclaveShred(
       method: "POST",
       headers: {
         authorization: `Bearer ${token}`,
-        origin: enclaveUrl.origin,
         "content-type": "application/json",
       },
       body: JSON.stringify({ confirmHouseholdId: opaqueHousehold }),
@@ -125,13 +124,18 @@ async function executeLiveEnclaveShred(
   };
 }
 
+function deriveOwnerHouseholdNum(householdId: string): number {
+  const digest = defaultCryptoBackend.sha256Hex(householdId);
+  return 1 + (Number.parseInt(digest.slice(0, 8), 16) % 1_000_000);
+}
+
 export const privacyCommand = defineCommand({
   ...privacyMeta,
   run: async ({ flags, positionals }) => {
     const subError = requireSubcommand(positionals, "crypto-shred", privacyMeta.usage);
     if (subError) return subError;
 
-    const household = parsePositiveIntFlag(flags.household, "household", privacyMeta.usage);
+    const household = parseHouseholdFlag(flags.household, "household", privacyMeta.usage, deriveOwnerHouseholdNum);
     if (!household.ok) return household.failure;
 
     const actor = parseShredActor(flags.actor);
@@ -153,8 +157,7 @@ export const privacyCommand = defineCommand({
       };
     }
 
-    const householdId = household.value;
-    const opaqueHousehold = `hh_${String(householdId)}`;
+    const { reportId: householdId, confirmHouseholdId: opaqueHousehold, numericOwnerHousehold } = household.value;
 
     if (!dryRun && !simulate) {
       const targetUrl = parseEnclaveTargetUrl(flags["enclave-url"] ?? process.env.GRACE_ENCLAVE_URL);
@@ -174,7 +177,7 @@ export const privacyCommand = defineCommand({
       return { ok: true, data: liveResult.report, lines: formatShredLines(liveResult.report) };
     }
 
-    const initialEnclave = { ...phiEnclaveInitial, ownerHousehold: householdId };
+    const initialEnclave = { ...phiEnclaveInitial, ownerHousehold: numericOwnerHousehold };
     const program = Effect.gen(function* () {
       const phi = yield* PhiEnclaveService;
       const audit = yield* AuditLogService;
@@ -193,7 +196,7 @@ export const privacyCommand = defineCommand({
         return { state, record: appended.record, verified };
       }
 
-      yield* phi.requestDeletion(householdId, "PrivacyOfficer");
+      yield* phi.requestDeletion(numericOwnerHousehold, "PrivacyOfficer");
       yield* audit.append({
         householdId: opaqueHousehold,
         category: "Phi",
@@ -201,7 +204,7 @@ export const privacyCommand = defineCommand({
         actionCode: "privacy.deletion_requested_simulated",
         by: "AuditEnclaveService",
       });
-      const shredded = yield* phi.executeCryptoShred(householdId, actor);
+      const shredded = yield* phi.executeCryptoShred(numericOwnerHousehold, actor);
       const appended = yield* audit.append({
         householdId: opaqueHousehold,
         category: "Phi",

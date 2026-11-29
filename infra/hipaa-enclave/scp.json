@@ -134,6 +134,20 @@
           "aws:ResourceTag/GraceKeyScope": "household-hdek"
         }
       }
+    },
+    {
+      "Sid": "DenyTamperingGraceKeyScopeTag",
+      "Effect": "Deny",
+      "Action": [
+        "kms:TagResource",
+        "kms:UntagResource"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "ForAnyValue:StringEqualsIgnoreCase": {
+          "aws:TagKeys": "GraceKeyScope"
+        }
+      }
     }
   ]
 }

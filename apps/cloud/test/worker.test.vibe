@@ -2,14 +2,77 @@ import { assert, describe, it } from "@effect/vitest"
 import { NodeFileSystem } from "@effect/platform-node"
 import { Store, storeLayer, toText } from "@elizaos/cloud-worker"
 import { OutboundVoiceProvider, makeOutboundVoiceProviderMock } from "@repo/concierge"
-import { bytesToHex, defaultCryptoBackend, splitSecret2of2, zeroize } from "@repo/shared"
+import { AuditLogService, bytesToHex, defaultCryptoBackend, splitSecret2of2, zeroize } from "@repo/shared"
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse, HttpServerResponse } from "effect/http"
 import { sha256HexUtf8 } from "../src/enclaveCrypto.ts"
 import { type EnclaveDependencies, type EnclaveDbClient, type EnclaveEnv } from "../src/enclaveRoutes.vibe"
+import { MAX_ENCLAVE_BODY_BYTES, isKmsKeyBoundToHousehold } from "../src/enclaveSchemas.ts"
 import { createEnclaveFetchHandler } from "../src/enclaveServer.vibe"
+import { persistedAuditLogLayer } from "../src/enclaveStore.vibe"
 import { applyGraceMigrations, graceMigrationsDirectory } from "../src/graceMigrations.vibe"
 import { createPoolEnclaveDbClient, createStoreEnclaveDbClient, startEnclaveHttpServer } from "../src/server.vibe"
 import worker, { hostedSessionRequest } from "../src/worker.vibe"
+
+module node {
+  import http from "node:http"
+
+  /** @throws {never} */
+  export function postOversizedBody(
+    baseUrl: string,
+    mode: "content-length" | "chunked",
+    totalBytes: number,
+  ): Promise<{ readonly status: number; readonly error: string }> {
+    const target = new URL("/api/product/enclave/audit", baseUrl)
+    const payload = Buffer.alloc(totalBytes, 0x61)
+    return new Promise((resolve) => {
+      const headers: http.OutgoingHttpHeaders =
+        mode === "content-length"
+          ? { "content-type": "application/json", "content-length": String(totalBytes) }
+          : { "content-type": "application/json", "transfer-encoding": "chunked" }
+      const req = http.request(
+        {
+          hostname: target.hostname,
+          port: Number(target.port),
+          path: target.pathname,
+          method: "POST",
+          headers,
+        },
+        (res) => {
+          const chunks: Buffer[] = []
+          res.on("data", (chunk: Buffer) => {
+            chunks.push(chunk)
+          })
+          res.on("end", () => {
+            const raw = Buffer.concat(chunks).toString("utf8")
+            let errorCode = ""
+            try {
+              const parsed = JSON.parse(raw) as Readonly<Record<string, unknown>>
+              if (typeof parsed.error === "string") errorCode = parsed.error
+            } catch {
+              errorCode = ""
+            }
+            resolve({ status: res.statusCode ?? 0, error: errorCode })
+          })
+          res.on("error", () => {
+            resolve({ status: res.statusCode ?? 0, error: "" })
+          })
+        },
+      )
+      req.on("error", () => undefined)
+      if (mode === "content-length") {
+        req.end(payload)
+      } else {
+        const chunkSize = 16 * 1024
+        for (let offset = 0; offset < payload.byteLength; offset += chunkSize) {
+          req.write(payload.subarray(offset, Math.min(offset + chunkSize, payload.byteLength)))
+        }
+        req.end()
+      }
+    })
+  }
+}
+
+import { postOversizedBody } from node
 
 schema Vars {
   PUBLIC_API_ORIGIN: string
@@ -72,6 +135,8 @@ const sessionTokens: Readonly<Record<string, string>> = {
   acc_alpha_responder: "eliza_session_" + "r".repeat(43),
   acc_alpha_family: "eliza_session_" + "f".repeat(43),
   acc_beta: "eliza_session_" + "b".repeat(43),
+  acc_race_a: "eliza_session_" + "1".repeat(43),
+  acc_race_b: "eliza_session_" + "2".repeat(43),
   acc_suspended: "eliza_session_" + "z".repeat(43),
 }
 
@@ -131,6 +196,8 @@ effect function setupEnclaveDatabase() {
       ["acc_alpha_responder", "hh_alpha_responder", "active"],
       ["acc_alpha_family", "hh_alpha_family", "active"],
       ["acc_beta", "hh_beta", "active"],
+      ["acc_race_a", "hh_race_bootstrap", "active"],
+      ["acc_race_b", "hh_race_bootstrap", "active"],
       ["acc_suspended", "hh_suspended", "suspended"],
     ]
     for (const [key, orgId, status] of accounts) {
@@ -147,6 +214,22 @@ effect function setupEnclaveDatabase() {
     try tx.query("GRANT SELECT ON TABLE accounts, sessions TO grace_app")
   })
   return { appliedFirst, appliedSecond }
+}
+
+effect function loadLegacyPrePass2Migrations() {
+  const fs = try FileSystem.FileSystem
+  const dir = graceMigrationsDirectory()
+  const names = [
+    "0200_grace_households_rls.sql",
+    "0201_grace_audit_worm.sql",
+    "0202_grace_vault_envelopes.sql",
+    "0203_grace_documents_concierge.sql",
+  ] as const
+  const scripts: Array<{ readonly name: string; readonly sql: string }> = []
+  for (const name of names) {
+    scripts.push({ name, sql: try fs.readFileString(`${dir}/${name}`) })
+  }
+  return { dir, scripts: scripts as ReadonlyArray<{ readonly name: string; readonly sql: string }> }
 }
 
 effect function loadPgliteRdsRlsSql() {
@@ -412,7 +495,7 @@ it.effect('Keep the signed-in browser session for a voice exchange (spec/app/con
 })
 
 describe('Phase 2 HIPAA Enclave SQL migrations, forced RLS, and WORM immutability (spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/shared/auditLog.md, "Story: Enforce immutable 6-year HIPAA WORM retention floor")', () => {
-  it.effect("applies 0200-0203 SQL migrations idempotently and enforces grace_app NOBYPASSRLS, role-aware vault HARD DENY, and WORM BEFORE TRUNCATE", () => effect {
+  it.effect("applies 0200-0204 SQL migrations idempotently and enforces grace_app NOBYPASSRLS, role-aware vault HARD DENY, and WORM BEFORE TRUNCATE", () => effect {
     provide Layer.mergeAll(NodeFileSystem.layer, storeLayer({ kind: "pglite", file: undefined })) {
       const store = try Store
       const { appliedFirst, appliedSecond } = try setupEnclaveDatabase()
@@ -421,6 +504,7 @@ describe('Phase 2 HIPAA Enclave SQL migrations, forced RLS, and WORM immutabilit
         "0201_grace_audit_worm.sql",
         "0202_grace_vault_envelopes.sql",
         "0203_grace_documents_concierge.sql",
+        "0204_grace_pass2_enclave_upgrades.sql",
       ])
       try expectDeep(appliedSecond, [])
 
@@ -536,7 +620,7 @@ describe('Phase 2 HIPAA Enclave SQL migrations, forced RLS, and WORM immutabilit
     }
   })
 
-  it.effect("executes infra/hipaa-enclave/rds-rls.sql and 0200..0203 in both orderings plus legacy upgrade in PGlite and enforces grace_app NOBYPASSRLS", () => effect {
+  it.effect("executes infra/hipaa-enclave/rds-rls.sql and 0200..0204 in both orderings plus pre-Pass-2 legacy upgrades in PGlite and enforces grace_app NOBYPASSRLS", () => effect {
     provide Layer.mergeAll(NodeFileSystem.layer, storeLayer({ kind: "pglite", file: undefined })) {
       const store = try Store
       const pgliteSql = try loadPgliteRdsRlsSql()
@@ -544,7 +628,7 @@ describe('Phase 2 HIPAA Enclave SQL migrations, forced RLS, and WORM immutabilit
         try tx.script(pgliteSql)
       })
       const appliedAfterRds = try applyGraceMigrations(1795640000000, graceMigrationsDirectory())
-      try expectDeep(appliedAfterRds.length, 4)
+      try expectDeep(appliedAfterRds.length, 5)
 
       const hhId = "hh_rds_consolidated"
       try store.transaction(effect (tx) => {
@@ -598,7 +682,7 @@ describe('Phase 2 HIPAA Enclave SQL migrations, forced RLS, and WORM immutabilit
     provide Layer.mergeAll(NodeFileSystem.layer, storeLayer({ kind: "pglite", file: undefined })) {
       const store = try Store
       const appliedFirst = try applyGraceMigrations(1795640000000, graceMigrationsDirectory())
-      try expectDeep(appliedFirst.length, 4)
+      try expectDeep(appliedFirst.length, 5)
       const pgliteSql = try loadPgliteRdsRlsSql()
       try store.transaction(effect (tx) => {
         try tx.script(pgliteSql)
@@ -652,12 +736,92 @@ describe('Phase 2 HIPAA Enclave SQL migrations, forced RLS, and WORM immutabilit
         `)
       })
       const upgraded = try applyGraceMigrations(1795640000000, graceMigrationsDirectory())
-      try expectDeep(upgraded.length, 4)
+      try expectDeep(upgraded.length, 5)
       const pgliteSql = try loadPgliteRdsRlsSql()
       try store.transaction(effect (tx) => {
         try tx.script(pgliteSql)
       })
       try verifyCareCircleInviteTokenRls("hh_legacy_upgrade")
+    }
+
+    provide Layer.mergeAll(NodeFileSystem.layer, storeLayer({ kind: "pglite", file: undefined })) {
+      const store = try Store
+      const { dir, scripts: legacyScripts } = try loadLegacyPrePass2Migrations()
+      try store.transaction(effect (tx) => {
+        try tx.query("CREATE TABLE IF NOT EXISTS schema_migrations (name text PRIMARY KEY, applied_at bigint NOT NULL)")
+        for (const item of legacyScripts) {
+          try tx.script(item.sql)
+          try tx.query("INSERT INTO schema_migrations (name, applied_at) VALUES ($1, $2)", [item.name, 1795630000000])
+        }
+        try tx.query(
+          "INSERT INTO grace_households (household_id, account_key, organization_id, enclave_tenant_num) VALUES ('hh_pre_p2_a', 'acc_a', 'hh_pre_p2_a', 1), ('hh_pre_p2_b', 'acc_b', 'hh_pre_p2_b', 1)",
+        )
+        try tx.query(
+          "INSERT INTO grace_concierge_voice_calls (household_id, call_ref, phase) VALUES ('hh_pre_p2_a', 'legacy-call-1', 'CallEnded')",
+        )
+        try tx.query(
+          "INSERT INTO grace_documents (household_id, document_id, doc_category, visibility_scope, agent_context_allowed, indexed_for_rag, quarantine_status, ciphertext_blob) VALUES ('hh_pre_p2_a', 'legacy-unverified', 'GeneralDocument', 'SeniorAndCaregiver', TRUE, TRUE, 'PendingOcr', decode('deadbeef','hex'))",
+        )
+      })
+      const appliedPass2Only = try applyGraceMigrations(1795640000000, dir)
+      try expectDeep(appliedPass2Only, ["0204_grace_pass2_enclave_upgrades.sql"])
+
+      const upgradedCheck = try store.transaction(effect (tx) => {
+        try tx.query("INSERT INTO grace_households (household_id, account_key, organization_id) VALUES ('hh_pre_p2_c', 'acc_c', 'hh_pre_p2_c')")
+        const tenantNums = (try tx.query("SELECT enclave_tenant_num, audit_retention_days FROM grace_households ORDER BY enclave_tenant_num ASC")).map((row) => ({
+          num: row.enclave_tenant_num,
+          retention: row.audit_retention_days,
+        }))
+        try tx.query("INSERT INTO grace_concierge_voice_calls (household_id, call_ref, phase) VALUES ('hh_pre_p2_a', 'post-upgrade-call-2', 'Dialing')")
+        const callCount = (try tx.query("SELECT call_seq, call_ref FROM grace_concierge_voice_calls WHERE household_id = 'hh_pre_p2_a' ORDER BY call_seq ASC")).length
+        const docRow = (try tx.query("SELECT indexed_for_rag, agent_context_allowed, quarantine_count FROM grace_documents WHERE household_id = 'hh_pre_p2_a' AND document_id = 'legacy-unverified'"))[0]
+        return { tenantNums, callCount, docRow }
+      })
+      try expectDeep(upgradedCheck.tenantNums, [
+        { num: 1, retention: 2192 },
+        { num: 2, retention: 2192 },
+        { num: 3, retention: 2192 },
+      ])
+      try expectDeep(upgradedCheck.callCount, 2)
+      try expectDeep([upgradedCheck.docRow?.indexed_for_rag, upgradedCheck.docRow?.agent_context_allowed, upgradedCheck.docRow?.quarantine_count], [false, false, 0])
+
+      const lowHouseholdRetentionBlocked = try exit(store.transaction(effect (tx) => {
+        try tx.query("UPDATE grace_households SET audit_retention_days = 100 WHERE household_id = 'hh_pre_p2_a'")
+      }))
+      const unverifiedRagBlocked = try exit(store.transaction(effect (tx) => {
+        try tx.query(
+          "INSERT INTO grace_documents (household_id, document_id, doc_category, visibility_scope, agent_context_allowed, indexed_for_rag, quarantine_status, ciphertext_blob) VALUES ('hh_pre_p2_a', 'bad-rag', 'GeneralDocument', 'SeniorAndCaregiver', TRUE, TRUE, 'ExtractedUnverified', decode('deadbeef','hex'))",
+        )
+      }))
+      try expectDeep([Exit.isFailure(lowHouseholdRetentionBlocked), Exit.isFailure(unverifiedRagBlocked)], [true, true])
+
+      const pgliteSql = try loadPgliteRdsRlsSql()
+      try store.transaction(effect (tx) => {
+        try tx.script(pgliteSql)
+      })
+    }
+
+    provide Layer.mergeAll(NodeFileSystem.layer, storeLayer({ kind: "pglite", file: undefined })) {
+      const store = try Store
+      const { scripts: legacyScripts } = try loadLegacyPrePass2Migrations()
+      const pgliteSql = try loadPgliteRdsRlsSql()
+      try store.transaction(effect (tx) => {
+        for (const item of legacyScripts) {
+          try tx.script(item.sql)
+        }
+        try tx.query(
+          "INSERT INTO grace_households (household_id, account_key, organization_id, enclave_tenant_num) VALUES ('hh_rds_dup_1', 'acc_r1', 'hh_rds_dup_1', 1), ('hh_rds_dup_2', 'acc_r2', 'hh_rds_dup_2', 1)",
+        )
+        try tx.query(
+          "INSERT INTO grace_concierge_voice_calls (household_id, call_ref, phase) VALUES ('hh_rds_dup_1', 'legacy-rds-call', 'CallEnded')",
+        )
+        try tx.script(pgliteSql)
+      })
+      const directRdsUpgradeNums = try store.transaction(effect (tx) => {
+        const rows = try tx.query("SELECT enclave_tenant_num FROM grace_households ORDER BY enclave_tenant_num ASC")
+        return rows.map((row) => row.enclave_tenant_num)
+      })
+      try expectDeep(directRdsUpgradeNums, [1, 2])
     }
   })
 })
@@ -770,6 +934,63 @@ describe(`Phase 2 HIPAA Enclave routes: health, audit chain, PHI routing, Zone-2
       try expectDeep(chainPage2.status, 200)
       try expectDeep((chainPage2.body.records as ReadonlyArray<unknown>).length, 1)
 
+      const chainPageWithRootRejected = try callEnclave("GET", `/api/product/enclave/audit/chain?afterSeq=0&limit=1&expectedRoot=${rootHex}`)
+      try expectDeep(chainPageWithRootRejected.status, 400)
+      try expectDeep(chainPageWithRootRejected.body.detail, "expected_root_not_supported_with_pagination")
+
+      try expectDeep(isKmsKeyBoundToHousehold("alias/grace-hdek-hh_10", "hh_1"), false)
+      try expectDeep(isKmsKeyBoundToHousehold("alias/grace-hdek-hh_1", "hh_1"), true)
+      try expectDeep(isKmsKeyBoundToHousehold("arn:aws:kms:us-east-1:123456789012:alias/grace-hdek-hh_10", "hh_1"), false)
+      try expectDeep(isKmsKeyBoundToHousehold("arn:aws:kms:us-east-1:123456789012:alias/grace-hdek-hh_1", "hh_1"), true)
+
+      const retCheck = try store.transaction(effect (tx) => {
+        try tx.query("INSERT INTO grace_households (household_id, account_key, organization_id, audit_retention_days) VALUES ('hh_ret_probe', 'acc_ret', 'hh_ret_probe', 3000)")
+        const queryable = {
+          query: (sql: string, params: readonly unknown[] = []) =>
+            runPromise(
+              effect {
+                const rows = try tx.query(sql, params)
+                return { rows }
+              },
+            ),
+        }
+        provide persistedAuditLogLayer(queryable, "hh_ret_probe") {
+          const auditSvc = try AuditLogService
+          const appended = try auditSvc.append({
+            householdId: "hh_ret_probe",
+            category: "Auth",
+            resultKind: "AllowAudit",
+            actionCode: "retention.zero_row_probe",
+            by: "AuditEnclaveService",
+          })
+          const sealed = try auditSvc.sealBatch("AuditEnclaveService")
+          const stateAfterSeal = try auditSvc.state()
+          try tx.query("SET LOCAL ROLE grace_app")
+          try tx.query("SELECT set_config('app.current_household_id', 'hh_ret_probe', true), set_config('app.current_actor_role', 'FamilyMember', true)")
+          const familyExtendExit = try exit(auditSvc.extendRetention(4000, "AuditEnclaveService"))
+          return {
+            appendedRetention: appended.state.retentionDays,
+            sealedRetention: sealed.state.retentionDays,
+            stateAfterSeal,
+            familyExtendFailed: Exit.isFailure(familyExtendExit),
+          }
+        }
+      })
+      try expectDeep(retCheck.appendedRetention, 3000)
+      try expectDeep(retCheck.sealedRetention, 3000)
+      try expectDeep([retCheck.stateAfterSeal.lastSeq, retCheck.stateAfterSeal.sealedSeq, retCheck.stateAfterSeal.merkleRoots, retCheck.stateAfterSeal.retentionDays], [1, 1, 1, 3000])
+      try expectDeep(retCheck.familyExtendFailed, true)
+
+      try store.transaction(effect (tx) => {
+        try tx.query("UPDATE grace_households SET audit_retention_days = 2500 WHERE household_id = 'hh_alpha'")
+      })
+      const extendedPageChain = try callEnclave("GET", "/api/product/enclave/audit/chain?afterSeq=0&limit=1")
+      try expectDeep(extendedPageChain.status, 200)
+      try expectDeep(extendedPageChain.body.retentionMinDays, 2500)
+      try store.transaction(effect (tx) => {
+        try tx.query("UPDATE grace_households SET audit_retention_days = 2192 WHERE household_id = 'hh_alpha'")
+      })
+
       const phiAllowed = try callEnclave("POST", "/api/product/enclave/phi/route", {
         endpoint: "AwsBedrockZdr",
       })
@@ -845,6 +1066,48 @@ describe(`Phase 2 HIPAA Enclave routes: health, audit chain, PHI routing, Zone-2
       try expectDeep(zone2Unallowlisted.body.dispatched, false)
       const unallowlistedOut = zone2Unallowlisted.body.out as ReadonlyArray<Record<string, unknown>>
       try expectDeep(unallowlistedOut.every((eff) => eff.tag === "ZoneTwoEgressBlocked"), true)
+
+      const shredUnconfigured = try callEnclave("POST", "/api/product/enclave/privacy/shred", {})
+      try expectDeep(shredUnconfigured.status, 503)
+      try expectDeep(shredUnconfigured.body.error, "crypto_shred_unavailable")
+
+      const shredPartialS3 = try callEnclave(
+        "POST",
+        "/api/product/enclave/privacy/shred",
+        {},
+        {
+          deps: {
+            cryptoShredPort: {
+              async shredHousehold() {
+                return { kmsScheduledDeletion: true, s3ObjectsPurged: false }
+              },
+            },
+          },
+        },
+      )
+      try expectDeep(shredPartialS3.status, 503)
+      try expectDeep(shredPartialS3.body.error, "crypto_shred_unavailable")
+
+      const shredPartialKms = try callEnclave(
+        "POST",
+        "/api/product/enclave/privacy/shred",
+        {},
+        {
+          deps: {
+            cryptoShredPort: {
+              async shredHousehold() {
+                return { kmsScheduledDeletion: false, s3ObjectsPurged: true }
+              },
+            },
+          },
+        },
+      )
+      try expectDeep(shredPartialKms.status, 503)
+      try expectDeep(shredPartialKms.body.error, "crypto_shred_unavailable")
+
+      const preShredStillActive = try callEnclave("GET", "/api/product/enclave/health")
+      try expectDeep(preShredStillActive.status, 200)
+      try expectDeep(preShredStillActive.body.hdekStatus, "HdekActive")
 
       const shredCalls: Array<{ readonly householdId: string; readonly kmsKeyArn: string }> = []
       const shredded = try callEnclave(
@@ -924,13 +1187,39 @@ describe(`Phase 2 HIPAA Enclave routes: health, audit chain, PHI routing, Zone-2
             const liveHealthBody = (try liveHealthRes.json) as Record<string, unknown>
             try expectDeep(liveHealthBody.zone, "zone-1-hipaa-phi-enclave")
           }
+          const oversizedContentLength = try promise(() => postOversizedBody(running.url, "content-length", MAX_ENCLAVE_BODY_BYTES + 1024))
+          try expectDeep(oversizedContentLength, { status: 413, error: "payload_too_large" })
+
+          const oversizedChunked = try promise(() => postOversizedBody(running.url, "chunked", MAX_ENCLAVE_BODY_BYTES + 4096))
+          try expectDeep(oversizedChunked, { status: 413, error: "payload_too_large" })
+
+          const partialTlsExit = try exit(
+            tryPromise({
+              try: () =>
+                startEnclaveHttpServer({
+                  env: defaultEnclaveEnv,
+                  db: storeDb,
+                  config: { host: "127.0.0.1", port: 0, tlsCertPath: "/nonexistent/cert.pem" },
+                }),
+              catch: (err) => (err instanceof Error ? err.message : String(err)),
+            }),
+          )
+          try expectDeep(Exit.isFailure(partialTlsExit), true)
+
           let checkedOutReleases = 0
+          const poolReleaseArgs: Array<Error | boolean | undefined> = []
           const poolDb = createPoolEnclaveDbClient({
             query: (sql, params) => storeDb.query(sql, params),
             connect: async () => ({
-              query: (sql, params) => storeDb.query(sql, params),
-              release: () => {
+              query: (sql, params) => {
+                if (sql.trim().toUpperCase() === "ROLLBACK") {
+                  return Promise.reject(new Error("simulated_rollback_failure"))
+                }
+                return storeDb.query(sql, params)
+              },
+              release: (err?: Error | boolean) => {
                 checkedOutReleases += 1
+                poolReleaseArgs.push(err)
               },
             }),
           })
@@ -939,8 +1228,22 @@ describe(`Phase 2 HIPAA Enclave routes: health, audit chain, PHI routing, Zone-2
           if (withClient !== undefined) {
             const poolCheck = try promise(() => withClient((client) => client.query("SELECT 1 AS ok")))
             try expectDeep(poolCheck.rows[0]?.ok, 1)
+            const failedRollbackExit = try exit(
+              tryPromise({
+                try: () =>
+                  withClient(async (client) => {
+                    await client.query("BEGIN")
+                    await client.query("ROLLBACK").catch(() => undefined)
+                    return "rollback_swallowed"
+                  }),
+                catch: (err) => String(err),
+              }),
+            )
+            try expectDeep(Exit.isSuccess(failedRollbackExit), true)
           }
-          try expectDeep(checkedOutReleases, 1)
+          try expectDeep(checkedOutReleases, 2)
+          try expectDeep(poolReleaseArgs[0], undefined)
+          try expectDeep(poolReleaseArgs[1] instanceof Error, true)
         },
         promise(() => running.close()),
       )
@@ -1179,6 +1482,15 @@ describe(`Phase 2 Enclave Care Circle, Zero-Knowledge Vault, Concierge Voice, an
       zeroize(shareA.bytes)
       zeroize(shareB.bytes)
 
+      const seniorExecutorRejected = try callEnclave("POST", "/api/product/enclave/vault/recovery", {
+        action: "escrow",
+        enclaveShareCiphertextHex: shareBHex,
+        enclaveShareCommitmentHex: shareB.commitmentHex,
+        executorMemberId: "senior",
+      })
+      try expectDeep(seniorExecutorRejected.status, 403)
+      try expectDeep(seniorExecutorRejected.body.error, "vault_recovery_executor_invalid")
+
       const escrowed = try callEnclave("POST", "/api/product/enclave/vault/recovery", {
         action: "escrow",
         enclaveShareCiphertextHex: shareBHex,
@@ -1186,6 +1498,10 @@ describe(`Phase 2 Enclave Care Circle, Zero-Knowledge Vault, Concierge Voice, an
         executorMemberId: "executor_1",
       })
       try expectDeep(escrowed.status, 201)
+
+      const familyRecoveryReadDenied = try callEnclave("GET", "/api/product/enclave/vault/recovery", undefined, { account: "acc_alpha_family" })
+      try expectDeep(familyRecoveryReadDenied.status, 403)
+      try expectDeep(familyRecoveryReadDenied.body.error, "vault_recovery_rejected")
 
       const initiated = try callEnclave(
         "POST",
@@ -1487,14 +1803,240 @@ describe(`Phase 2 Enclave Care Circle, Zero-Knowledge Vault, Concierge Voice, an
       })
       try expectDeep(voiceSpoofDenied.status, 403)
 
+      const orphanedHangups: string[] = []
+      const conflictingDialProvider = Layer.succeed(OutboundVoiceProvider, {
+        effect dialFromSharedPool(input) {
+          try Effect.orDie(
+            store.transaction(effect (tx) => {
+              try tx.query(
+                "INSERT INTO grace_concierge_voice_calls (household_id, call_ref, phase, caller_id_source, attestation, branded_active, branded_reason) VALUES ('hh_alpha', 'call-winner-1', 'Dialing', 'SharedAttestedPoolDid', 'StirShakenA', TRUE, 'Appointment')",
+              )
+            }),
+          )
+          return {
+            callRef: "call-orphan-1",
+            poolDid: input.poolDid,
+            attestation: "StirShakenA" as const,
+            brandedReason: input.brandedReason,
+          }
+        },
+        effect playDisclosure(callRef, disclosureText) {
+          return { callRef, disclosed: true as const, disclosureText }
+        },
+        effect setHoldMonitor(callRef, holdMonitorActive) {
+          return { callRef, holdMonitorActive }
+        },
+        effect bridgeConference(callRef, participantRef) {
+          return { callRef, participantRef, bridged: true as const }
+        },
+        effect leaveVoicemail(callRef, message) {
+          return { callRef, message }
+        },
+        effect hangup(callRef) {
+          orphanedHangups.push(callRef)
+          return { callRef, ended: true as const }
+        },
+      })
+      const conflictHandler = createEnclaveFetchHandler({
+        env: { ...defaultEnclaveEnv, TELNYX_BAA_EXECUTED: "true" },
+        db: createStoreEnclaveDbClient(store),
+        deps: { voiceProvider: conflictingDialProvider },
+      })
+      const conflictReq = HttpClientRequest.bodyText(
+        HttpClientRequest.make("POST")(`${enclaveOrigin}/api/product/enclave/concierge/voice`, {
+          headers: {
+            authorization: `Bearer ${sessionTokens.acc_alpha_concierge ?? ""}`,
+            origin: webOriginDefault,
+          },
+        }),
+        JSON.stringify(baseVoiceDial),
+        "application/json",
+      )
+      const conflictWebReq = try HttpClientRequest.toWeb(conflictReq)
+      const dialConflictRes = try promise(() => conflictHandler(conflictWebReq))
+      const dialConflictBody = (try promise(() => dialConflictRes.json())) as Record<string, unknown>
+      try expectDeep(dialConflictRes.status, 409)
+      try expectDeep(dialConflictBody.error, "outbound_voice_state_conflict")
+      try expectDeep(orphanedHangups, ["call-orphan-1"])
+      try store.transaction(effect (tx) => {
+        try tx.query("UPDATE grace_concierge_voice_calls SET phase = 'CallEnded', call_ref = NULL WHERE household_id = 'hh_alpha' AND call_ref = 'call-winner-1'")
+      })
+
       const docStored = try callEnclave("POST", "/api/product/enclave/documents", {
+        action: "ingest",
         documentId: "med-list-1",
         docCategory: "MedicationSchedule",
         visibilityScope: "SeniorAndCaregiver",
         quarantineStatus: "VerifiedDoc",
+        indexedForRag: true,
+        agentContextAllowed: true,
+        externalCallShareable: true,
         ciphertextHex: "deadbeefcafebabe",
       })
       try expectDeep(docStored.status, 201)
+      try expectDeep(docStored.body.quarantineStatus, "ExtractedUnverified")
+      try expectDeep(docStored.body.indexedForRag, false)
+      try expectDeep(docStored.body.agentContextAllowed, false)
+      try expectDeep(docStored.body.externalCallShareable, false)
+
+      const seniorVerifyDenied = try callEnclave(
+        "POST",
+        "/api/product/enclave/documents",
+        { action: "verify", documentId: "med-list-1", allowAgentContext: true, allowExternalCall: false },
+        { account: "acc_alpha_senior" },
+      )
+      try expectDeep(seniorVerifyDenied.status, 403)
+
+      const seniorCaregiverOnlyDenied = try callEnclave(
+        "POST",
+        "/api/product/enclave/documents",
+        {
+          action: "ingest",
+          documentId: "senior-bad-scope",
+          docCategory: "GeneralDocument",
+          visibilityScope: "CaregiverOnly",
+          ciphertextHex: "cafebabe",
+        },
+        { account: "acc_alpha_senior" },
+      )
+      try expectDeep(seniorCaregiverOnlyDenied.status, 403)
+
+      const cgPrivateDoc = try callEnclave("POST", "/api/product/enclave/documents", {
+        action: "ingest",
+        documentId: "caregiver-private-1",
+        docCategory: "GeneralDocument",
+        visibilityScope: "CaregiverOnly",
+        ciphertextHex: "cafebabe",
+      })
+      try expectDeep(cgPrivateDoc.status, 201)
+
+      const seniorCollideDenied = try callEnclave(
+        "POST",
+        "/api/product/enclave/documents",
+        {
+          action: "ingest",
+          documentId: "caregiver-private-1",
+          docCategory: "GeneralDocument",
+          visibilityScope: "SeniorAndCaregiver",
+          ciphertextHex: "deadbeef",
+        },
+        { account: "acc_alpha_senior" },
+      )
+      try expectDeep(seniorCollideDenied.status, 403)
+
+      const seniorDeleteCgOnlyNotFound = try callEnclave(
+        "DELETE",
+        "/api/product/enclave/documents?documentId=caregiver-private-1",
+        undefined,
+        { account: "acc_alpha_senior" },
+      )
+      try expectDeep(seniorDeleteCgOnlyNotFound.status, 404)
+
+      const quarantinedDoc = try callEnclave("POST", "/api/product/enclave/documents", {
+        action: "ingest",
+        documentId: "bank-scan-1",
+        docCategory: "GeneralDocument",
+        visibilityScope: "SeniorAndCaregiver",
+        scanText: "atm pin: 4829",
+        ciphertextHex: "deadbeef",
+      })
+      try expectDeep(quarantinedDoc.status, 201)
+      try expectDeep(quarantinedDoc.body.quarantineStatus, "QuarantinedSecret")
+      try expectDeep(quarantinedDoc.body.quarantineCount, 1)
+      try expectDeep(quarantinedDoc.body.indexedForRag, false)
+      try expectDeep(quarantinedDoc.body.agentContextAllowed, false)
+      try expectDeep(quarantinedDoc.body.externalCallShareable, false)
+
+      const unquarantineIngestBlocked = try callEnclave("POST", "/api/product/enclave/documents", {
+        action: "ingest",
+        documentId: "bank-scan-1",
+        docCategory: "GeneralDocument",
+        visibilityScope: "SeniorAndCaregiver",
+        ciphertextHex: "cafebabe",
+      })
+      try expectDeep(unquarantineIngestBlocked.status, 403)
+      try expectDeep(unquarantineIngestBlocked.body.error, "document_quarantined_immutable")
+
+      const unquarantineVerifyBlocked = try callEnclave("POST", "/api/product/enclave/documents", {
+        action: "verify",
+        documentId: "bank-scan-1",
+        allowAgentContext: true,
+        allowExternalCall: false,
+      })
+      try expectDeep(unquarantineVerifyBlocked.status, 403)
+
+      const medVerified = try callEnclave("POST", "/api/product/enclave/documents", {
+        action: "verify",
+        documentId: "med-list-1",
+        allowAgentContext: true,
+        allowExternalCall: false,
+      })
+      try expectDeep(medVerified.status, 200)
+      try expectDeep(medVerified.body.quarantineStatus, "VerifiedDoc")
+      try expectDeep(medVerified.body.indexedForRag, true)
+      try expectDeep(medVerified.body.agentContextAllowed, true)
+
+      const highSensIngest = try callEnclave("POST", "/api/product/enclave/documents", {
+        action: "ingest",
+        documentId: "living-will-1",
+        docCategory: "LegalDirective",
+        visibilityScope: "SeniorAndCaregiver",
+        highSensitivity: true,
+        ciphertextHex: "feedface",
+      })
+      try expectDeep(highSensIngest.status, 201)
+      const highSensVerify = try callEnclave("POST", "/api/product/enclave/documents", {
+        action: "verify",
+        documentId: "living-will-1",
+        allowAgentContext: true,
+        allowExternalCall: false,
+      })
+      try expectDeep(highSensVerify.status, 200)
+      try expectDeep(highSensVerify.body.existencePointerOnly, true)
+
+      const conciergeBeforeLease = try callEnclave("GET", "/api/product/enclave/documents", undefined, { account: "acc_alpha_concierge" })
+      try expectDeep(conciergeBeforeLease.status, 200)
+      try expectDeep(
+        (conciergeBeforeLease.body.documents as ReadonlyArray<Record<string, unknown>>).map((doc) => doc.documentId),
+        ["med-list-1"],
+      )
+
+      const overlongLeaseDenied = try callEnclave("POST", "/api/product/enclave/documents", {
+        action: "grantStepUpLease",
+        documentId: "living-will-1",
+        durationMin: 20,
+      })
+      try expectDeep(overlongLeaseDenied.status, 403)
+
+      const leasedHighSens = try callEnclave("POST", "/api/product/enclave/documents", {
+        action: "grantStepUpLease",
+        documentId: "living-will-1",
+        durationMin: 15,
+      })
+      try expectDeep(leasedHighSens.status, 200)
+      try expectDeep(leasedHighSens.body.stepUpLeaseRemainingMin, 15)
+      try expectDeep(leasedHighSens.body.stepUpLeaseUntil !== null, true)
+
+      const conciergeDuringLease = try callEnclave("GET", "/api/product/enclave/documents", undefined, { account: "acc_alpha_concierge" })
+      try expectDeep(conciergeDuringLease.status, 200)
+      const leasedIds = (conciergeDuringLease.body.documents as ReadonlyArray<Record<string, unknown>>).map((doc) => String(doc.documentId)).sort()
+      try expectDeep(leasedIds, ["living-will-1", "med-list-1"])
+
+      const archivedHighSens = try callEnclave("POST", "/api/product/enclave/documents", {
+        action: "archive",
+        documentId: "living-will-1",
+      })
+      try expectDeep(archivedHighSens.status, 200)
+      try expectDeep(archivedHighSens.body.quarantineStatus, "ArchivedDoc")
+      try expectDeep(archivedHighSens.body.indexedForRag, false)
+      try expectDeep(archivedHighSens.body.stepUpLeaseUntil, null)
+
+      const conciergeAfterArchive = try callEnclave("GET", "/api/product/enclave/documents", undefined, { account: "acc_alpha_concierge" })
+      try expectDeep(conciergeAfterArchive.status, 200)
+      try expectDeep(
+        (conciergeAfterArchive.body.documents as ReadonlyArray<Record<string, unknown>>).map((doc) => doc.documentId),
+        ["med-list-1"],
+      )
 
       const responderDocsBeforeBg = try callEnclave("GET", "/api/product/enclave/documents", undefined, { account: "acc_alpha_responder" })
       try expectDeep(responderDocsBeforeBg.status, 200)
@@ -1668,6 +2210,42 @@ describe(`Phase 2 Enclave Care Circle, Zero-Knowledge Vault, Concierge Voice, an
         { account: "acc_beta" },
       )
       try expectDeep(activeAccountRedeemDenied.status, 403)
+
+      const concurrentAuditDenials = try Effect.all(
+        [
+          callEnclave("GET", "/api/product/enclave/vault/envelopes", undefined, { account: "acc_alpha_concierge" }),
+          callEnclave("GET", "/api/product/enclave/vault/envelopes", undefined, { account: "acc_alpha_concierge" }),
+          callEnclave("GET", "/api/product/enclave/vault/envelopes", undefined, { account: "acc_alpha_concierge" }),
+        ],
+        { concurrency: "unbounded" },
+      )
+      try expectDeep(
+        concurrentAuditDenials.map((res) => res.status),
+        [403, 403, 403],
+      )
+      const denialSeqs = concurrentAuditDenials.map((res) => Number(res.body.auditSeq))
+      try expectDeep(new Set(denialSeqs).size, 3)
+
+      const chainAfterConcurrentDenials = try callEnclave("GET", "/api/product/enclave/audit/chain")
+      try expectDeep(chainAfterConcurrentDenials.status, 200)
+      try expectDeep((chainAfterConcurrentDenials.body.verification as Record<string, unknown>).ok, true)
+
+      const bootstrapRace = try Effect.all(
+        [
+          callEnclave("GET", "/api/product/enclave/health", undefined, { account: "acc_race_a" }),
+          callEnclave("GET", "/api/product/enclave/health", undefined, { account: "acc_race_b" }),
+        ],
+        { concurrency: "unbounded" },
+      )
+      const bootstrapStatuses = bootstrapRace.map((res) => res.status).sort((a, b) => a - b)
+      try expectDeep(bootstrapStatuses, [200, 403])
+      const raceMembers = try store.transaction(effect (tx) => {
+        const rows = try tx.query(
+          "SELECT account_key FROM grace_care_circle_members WHERE household_id = 'hh_race_bootstrap' AND member_status = 'ActiveMember' AND account_key IS NOT NULL",
+        )
+        return rows.map((row) => toText(row.account_key))
+      })
+      try expectDeep(raceMembers.length, 1)
     }
   })
 })

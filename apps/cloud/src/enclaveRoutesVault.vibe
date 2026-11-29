@@ -235,7 +235,12 @@ export effect function handleVaultEnvelopesPost(request: Request, env: EnclaveEn
 
 export effect function handleVaultRecoveryGet(env: EnclaveEnv, db: EnclaveDbClient, defaultHouseholdId: string, account: string) {
   return try withReadOnlyHousehold(db, env, defaultHouseholdId, account, (caller, tx) => effect {
-    if (caller.actorRole === "ConciergeAgent" || caller.actorRole === "EmergencyResponder") {
+    const canReadRecovery =
+      caller.actorRole === "SeniorOwner" ||
+      caller.actorRole === "PrimaryCaregiver" ||
+      caller.actorRole === "CaregiverEditor" ||
+      (caller.isVaultExecutor && caller.actorRole !== "ConciergeAgent" && caller.actorRole !== "EmergencyResponder")
+    if (!canReadRecovery) {
       return try auditedDeny(tx, caller.householdId, "Vault", `vault.recovery.read_denied.${caller.actorRole}`, "AuditEnclaveService", 403, {
         error: "vault_recovery_rejected",
       })
@@ -282,6 +287,7 @@ export effect function handleVaultRecoveryPost(request: Request, env: EnclaveEnv
         if (
           execMember === undefined ||
           execMember.status !== "ActiveMember" ||
+          execMember.role === "SeniorOwner" ||
           execMember.role === "ConciergeAgent" ||
           execMember.role === "EmergencyResponder"
         ) {

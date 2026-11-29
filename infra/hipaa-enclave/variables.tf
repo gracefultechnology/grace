@@ -63,6 +63,17 @@ variable "api_ingress_cidrs" {
   default     = ["0.0.0.0/0"]
 }
 
+variable "baa_egress_cidrs" {
+  description = "Explicit IPv4 CIDR allowlist for outbound TLS 443 via private NAT to executed-BAA Telnyx, LiveKit, and scrubbed Zone-2 API endpoints (0.0.0.0/0 is forbidden)."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for cidr in var.baa_egress_cidrs : cidr != "0.0.0.0/0" && can(cidrhost(cidr, 0))])
+    error_message = "baa_egress_cidrs must contain valid non-wildcard IPv4 CIDRs (0.0.0.0/0 is forbidden)."
+  }
+}
+
 variable "cloudflare_zone_id" {
   description = "Cloudflare DNS zone ID for graceforseniors.com (Zone 0 static edge; api/rtc stay DNS-only gray-cloud)."
   type        = string

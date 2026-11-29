@@ -1,11 +1,12 @@
 // spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/shared/auditLog.md, "Story: Append tamper-evident audit records for every sensitive event"
 import type { ConciergeActor, OutboundVoiceProvider } from "@repo/concierge"
 import type { EnclaveActor } from "@repo/platform"
-import type { ActorRole, AuditActor, AuditCategory, EmergencyActor, VaultActor } from "@repo/shared"
+import type { ActorRole, AuditActor, AuditCategory, DocActor, EmergencyActor, VaultActor } from "@repo/shared"
 import {
   type EnclaveDbClient,
   type EnclaveDbQueryable,
   type EnclaveEnv,
+  MAX_ENCLAVE_BODY_BYTES,
   findForbiddenSystemActorClaim,
   findForbiddenVaultPlaintextKeys,
 } from "./enclaveSchemas.ts"
@@ -22,6 +23,10 @@ export error PayloadTooLarge {
 
 export error SystemActorForbidden {
   claimed: string
+}
+
+export error CryptoShredUnavailable {
+  reason: string
 }
 
 export interface EnclaveSession {
@@ -45,8 +50,6 @@ export interface EnclaveDependencies {
   readonly voiceProvider?: Layer.Layer<OutboundVoiceProvider>
   readonly cryptoShredPort?: CryptoShredPort
 }
-
-const MAX_ENCLAVE_BODY_BYTES = 128 * 1024
 
 export function enclaveJson(status: number, payload: unknown): Response {
   return jsonResponse(status, payload, { "cache-control": "private, no-store" })
@@ -178,6 +181,18 @@ export function resolveEmergencyActor(role: ActorRole): EmergencyActor | undefin
     when "CaregiverEditor": undefined;
     when "FamilyMember": undefined;
     when "CareHelper": undefined;
+  }
+}
+
+export function resolveDocumentActor(role: ActorRole): DocActor | undefined {
+  return match (role) {
+    when "SeniorOwner": "DocSenior";
+    when "PrimaryCaregiver": "DocPrimaryCaregiver";
+    when "CaregiverEditor": "DocCaregiverEditor";
+    when "ConciergeAgent": "DocConciergeAgent";
+    when "FamilyMember": undefined;
+    when "CareHelper": undefined;
+    when "EmergencyResponder": undefined;
   }
 }
 

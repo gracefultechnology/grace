@@ -25,6 +25,7 @@ import {
 } from "@repo/shared"
 import { generateInviteToken, sha256HexUtf8 } from "./enclaveCrypto.ts"
 import {
+  CryptoShredUnavailable,
   type EnclaveDependencies,
   InvalidRequestBody,
   auditedDeny,
@@ -50,7 +51,6 @@ import {
 } from "./enclaveSchemas.ts"
 import {
   type AuditPage,
-  EnclaveDbError,
   appendPersistedAudit,
   dbQuery,
   loadAuditRecords,
@@ -200,6 +200,9 @@ function verifyAuditPage(anchorHashHex: string, afterSeq: number, records: reado
 export effect function handleAuditChain(url: URL, env: EnclaveEnv, db: EnclaveDbClient, defaultHouseholdId: string, account: string) {
   const expectedRoot = url.searchParams.get("expectedRoot") ?? undefined
   const page = try parseAuditPage(url)
+  if (page !== undefined && expectedRoot !== undefined) {
+    throw new InvalidRequestBody({ detail: "expected_root_not_supported_with_pagination" })
+  }
   return try withHouseholdTransaction(
     db,
     env,
@@ -250,7 +253,7 @@ export effect function handlePhiRoute(request: Request, env: EnclaveEnv, db: Enc
     throw new InvalidRequestBody({ detail: "unknown_cloud_endpoint" })
   }
   return try withHouseholdTransaction(db, env, defaultHouseholdId, account, (caller, tx) => effect {
-    const { state: enclaveState, kmsBoundToHousehold } = try loadPhiEnclaveState(tx, caller.householdId)
+    const { state: enclaveState, kmsBoundToHousehold } = try loadPhiEnclaveState(tx, caller.householdId, env)
     const serverRlsHousehold = body.targetHousehold ?? enclaveState.ownerHousehold
     const serverKmsHousehold = kmsBoundToHousehold ? enclaveState.ownerHousehold : enclaveState.ownerHousehold + 1
     const serverBaaExecuted = isZoneOneBaaConfigured(env) && isEndpointZoneOneBaa(resolvedEndpoint)
@@ -412,23 +415,28 @@ export effect function handlePrivacyShred(
           error: "privacy_shred_household_mismatch",
         })
       }
-      const { state: enclaveState, kmsKeyArn } = try loadPhiEnclaveState(tx, caller.householdId)
+      const { state: enclaveState, kmsKeyArn } = try loadPhiEnclaveState(tx, caller.householdId, env)
       provide phiEnclaveLive(enclaveState) {
         const phi = try PhiEnclaveService
         return effect {
           try phi.requestDeletion(enclaveState.ownerHousehold, "CaregiverAdmin")
           const shredded = try phi.executeCryptoShred(enclaveState.ownerHousehold, "EnclaveSystem")
           const shredPort = deps.cryptoShredPort
-          const externalShred = shredPort !== undefined
-            ? try tryPromise({
-                try: () => shredPort.shredHousehold({ householdId: caller.householdId, kmsKeyArn }),
-                catch: (cause) =>
-                  new EnclaveDbError({
-                    operation: "crypto_shred_port",
-                    detail: cause instanceof Error ? cause.message : String(cause),
-                  }),
-              })
-            : undefined
+          if (shredPort === undefined) {
+            throw new CryptoShredUnavailable({ reason: "crypto_shred_port_unconfigured" })
+          }
+          const externalShred = try tryPromise({
+            try: () => shredPort.shredHousehold({ householdId: caller.householdId, kmsKeyArn }),
+            catch: (cause) =>
+              new CryptoShredUnavailable({
+                reason: cause instanceof Error ? cause.message : String(cause),
+              }),
+          })
+          if (externalShred.kmsScheduledDeletion !== true || externalShred.s3ObjectsPurged !== true) {
+            throw new CryptoShredUnavailable({
+              reason: `crypto_shred_incomplete:kms=${String(externalShred.kmsScheduledDeletion)},s3=${String(externalShred.s3ObjectsPurged)}`,
+            })
+          }
           try dbQuery(tx, "SELECT set_config('app.current_actor_role', 'EnclaveSystem', true)")
           try dbQuery(tx, "DELETE FROM grace_documents WHERE household_id = $1", [caller.householdId])
           try dbQuery(tx, "DELETE FROM grace_vault_envelopes WHERE household_id = $1", [caller.householdId])
@@ -462,7 +470,7 @@ export effect function handlePrivacyShred(
             identityMapPurged: shredded.state.identityMapPurged,
             wormRetentionDays: shredded.state.wormRetentionDays,
             wormAuditPreserved: true,
-            ...(externalShred === undefined ? {} : { externalShred }),
+            externalShred,
             auditRecord: audit.record,
             ...(audit.merkleBatch === undefined ? {} : { merkleBatch: audit.merkleBatch }),
             state: shredded.state,

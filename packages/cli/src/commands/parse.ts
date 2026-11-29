@@ -86,35 +86,70 @@ export function parseNonNegativeNumberFlag(
   return { ok: true, value };
 }
 
-export function parsePositiveIntFlag(
+export interface ParsedHouseholdId {
+  readonly reportId: number | string;
+  readonly confirmHouseholdId: string;
+  readonly numericOwnerHousehold: number;
+}
+
+export function parseHouseholdFlag(
   raw: string | undefined,
   flagName: string,
   usage: string,
-): ParsedValue<number> {
+  deriveNumericId: (householdId: string) => number,
+): ParsedValue<ParsedHouseholdId> {
   const required = requireNonEmptyFlag(raw, flagName, usage);
   if (!required.ok) return required;
-  if (!/^[1-9]\d*$/.test(required.value)) {
+  const trimmed = required.value;
+  if (/^\d+$/.test(trimmed)) {
+    if (!/^[1-9]\d*$/.test(trimmed)) {
+      return {
+        ok: false,
+        failure: {
+          ok: false,
+          message: `Invalid --${flagName} "${trimmed}": numeric household IDs must be positive integers.`,
+          exitCode: 2,
+        },
+      };
+    }
+    const value = Number(trimmed);
+    if (!Number.isSafeInteger(value) || value < 1) {
+      return {
+        ok: false,
+        failure: {
+          ok: false,
+          message: `Invalid --${flagName} "${trimmed}": exceeds safe integer range.`,
+          exitCode: 2,
+        },
+      };
+    }
+    return {
+      ok: true,
+      value: {
+        reportId: value,
+        confirmHouseholdId: `hh_${String(value)}`,
+        numericOwnerHousehold: value,
+      },
+    };
+  }
+  if (!/^[A-Za-z][A-Za-z0-9._:-]{1,127}$/.test(trimmed)) {
     return {
       ok: false,
       failure: {
         ok: false,
-        message: `Invalid --${flagName} "${required.value}": expected a positive integer.`,
+        message: `Invalid --${flagName} "${trimmed}": expected a positive integer or opaque household identifier (e.g. hh_custom).`,
         exitCode: 2,
       },
     };
   }
-  const value = Number(required.value);
-  if (!Number.isSafeInteger(value) || value < 1) {
-    return {
-      ok: false,
-      failure: {
-        ok: false,
-        message: `Invalid --${flagName} "${required.value}": exceeds safe integer range.`,
-        exitCode: 2,
-      },
-    };
-  }
-  return { ok: true, value };
+  return {
+    ok: true,
+    value: {
+      reportId: trimmed,
+      confirmHouseholdId: trimmed,
+      numericOwnerHousehold: deriveNumericId(trimmed),
+    },
+  };
 }
 
 export function readUtf8File(

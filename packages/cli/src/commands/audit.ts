@@ -124,7 +124,6 @@ async function fetchLiveAuditRecords(
       method: "GET",
       headers: {
         authorization: `Bearer ${token}`,
-        origin: enclaveUrl.origin,
       },
     },
     LIVE_AUDIT_TIMEOUT_MS,

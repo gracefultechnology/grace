@@ -1,25 +1,73 @@
-// spec/shared/documentVault.md, "Story: Upload, scan, quarantine, and share encrypted household documents under RLS"; spec/shared/emergencyResponse.md, "Story: Issue 15-minute Emergency Medical Break-Glass strictly barred from vault and billing"
-import { scanForLeakedSecrets } from "@repo/shared"
+// spec/shared/documentVault.md, "Story: Ingest, sanitize, quarantine secrets, and verify household documents"; spec/shared/documentVault.md, "Story: Enforce five visibility scopes and 15-minute step-up read leases"; spec/shared/emergencyResponse.md, "Story: Issue 15-minute Emergency Medical Break-Glass strictly barred from vault and billing"
+import {
+  DocumentVaultRejected,
+  DocumentVaultService,
+  type DocumentVault,
+  documentVaultLive,
+  eligibleForAgentRetrieval,
+  eligibleForExternalCall,
+  existencePointerOnly,
+  visibleToSeniorPrompt,
+} from "@repo/shared"
 import {
   InvalidRequestBody,
   auditedDeny,
   decodeCiphertextBody,
   enclaveJson,
   resolveAuditActor,
+  resolveDocumentActor,
   withReadOnlyHousehold,
 } from "./enclaveRoutesShared.vibe"
 import {
   type EnclaveDbClient,
   type EnclaveEnv,
-  decodeDocumentUpsertBody,
+  decodeDocumentActionBody,
 } from "./enclaveSchemas.ts"
 import {
   appendPersistedAudit,
   deleteDocument,
+  insertIngestedDocument,
+  loadDocumentForIngestCheck,
+  loadDocumentRow,
   loadDocuments,
-  upsertDocument,
+  persistDocumentState,
+  updateIngestedDocument,
   withHouseholdTransaction,
 } from "./enclaveStore.vibe"
+
+function documentResponsePayload(
+  householdId: string,
+  documentId: string,
+  action: string,
+  state: DocumentVault,
+  stepUpLeaseUntil: string | null,
+  auditSeq: number,
+  stored?: boolean,
+) {
+  return {
+    ...(stored === undefined ? {} : { stored }),
+    action,
+    householdId,
+    documentId,
+    docCategory: state.category,
+    versionNumber: state.versionNumber,
+    visibilityScope: state.visibility,
+    quarantineStatus: state.docStatus,
+    quarantineCount: state.quarantineCount,
+    indexedForRag: state.indexedForRag,
+    agentContextAllowed: state.agentContextAllowed,
+    externalCallShareable: state.externalCallShareable,
+    highSensitivity: state.highSensitivity,
+    stepUpLeaseRemainingMin: state.stepUpLeaseRemainingMin,
+    stepUpLeaseUntil,
+    visibleToSeniorPrompt: visibleToSeniorPrompt(state),
+    eligibleForAgentRetrieval: eligibleForAgentRetrieval(state, false),
+    eligibleForExternalCall: eligibleForExternalCall(state),
+    existencePointerOnly: existencePointerOnly(state),
+    ciphertextOnly: true,
+    auditSeq,
+  }
+}
 
 export effect function handleDocumentsGet(env: EnclaveEnv, db: EnclaveDbClient, defaultHouseholdId: string, account: string) {
   return try withReadOnlyHousehold(db, env, defaultHouseholdId, account, (caller, tx) => effect {
@@ -42,52 +90,160 @@ export effect function handleDocumentsPost(request: Request, env: EnclaveEnv, db
     account,
     "Phi",
     "documents.plaintext_rejected",
-    decodeDocumentUpsertBody,
+    decodeDocumentActionBody,
     "schema_validation_failed",
   )
   if (!parsed.ok) return parsed.response
   const body = parsed.body
   return try withHouseholdTransaction(db, env, defaultHouseholdId, account, (caller, tx) => effect {
-    if (
-      caller.actorRole !== "SeniorOwner" &&
-      caller.actorRole !== "PrimaryCaregiver" &&
-      caller.actorRole !== "CaregiverEditor"
-    ) {
-      return try auditedDeny(tx, caller.householdId, "Phi", `documents.upsert.role_denied.${caller.actorRole}`, "AuditEnclaveService", 403, {
+    const docActor = resolveDocumentActor(caller.actorRole)
+    if (docActor === undefined) {
+      return try auditedDeny(tx, caller.householdId, "Phi", `documents.actor_denied.${caller.actorRole}`, "AuditEnclaveService", 403, {
         stored: false,
         error: "document_actor_denied",
         actorRole: caller.actorRole,
       })
     }
-    const scan = scanForLeakedSecrets(body.documentId)
-    const quarantineStatus = scan.secretDetected ? "QuarantinedSecret" : (body.quarantineStatus ?? "PendingOcr")
-    const versionNumber = try upsertDocument(tx, caller.householdId, {
-      documentId: body.documentId,
-      docCategory: body.docCategory,
-      visibilityScope: body.visibilityScope,
-      agentContextAllowed: body.agentContextAllowed ?? false,
-      externalCallShareable: body.externalCallShareable ?? false,
-      highSensitivity: body.highSensitivity ?? false,
-      indexedForRag: body.indexedForRag ?? false,
-      quarantineStatus,
-      ciphertextHex: body.ciphertextHex,
-    })
-    const audit = try appendPersistedAudit(tx, caller.householdId, {
-      category: "Phi",
-      resultKind: "AllowAudit",
-      actionCode: quarantineStatus === "QuarantinedSecret" ? "documents.quarantined_secret" : "documents.ciphertext_stored",
-      by: resolveAuditActor(caller.actorRole) ?? "AuditEnclaveService",
-    })
-    return enclaveJson(201, {
-      stored: true,
-      householdId: caller.householdId,
-      documentId: body.documentId,
-      docCategory: body.docCategory,
-      versionNumber,
-      quarantineStatus,
-      ciphertextOnly: true,
-      auditSeq: audit.record.seq,
-    })
+    if (
+      body.action !== "verify" &&
+      body.action !== "updateScopes" &&
+      body.action !== "grantStepUpLease" &&
+      body.action !== "archive"
+    ) {
+      const existing = try loadDocumentForIngestCheck(tx, caller.householdId, body.documentId, caller)
+      if (existing !== undefined && existing.state.docStatus === "QuarantinedSecret") {
+        return try auditedDeny(tx, caller.householdId, "Phi", "documents.ingest.quarantined_immutable", "AuditEnclaveService", 403, {
+          stored: false,
+          error: "document_quarantined_immutable",
+          documentId: body.documentId,
+        })
+      }
+      if (
+        existing !== undefined &&
+        (caller.actorRole === "ConciergeAgent" ||
+          (caller.actorRole === "SeniorOwner" && existing.state.visibility === "CaregiverOnly"))
+      ) {
+        return try auditedDeny(tx, caller.householdId, "Phi", "documents.ingest.visibility_denied", "AuditEnclaveService", 403, {
+          stored: false,
+          error: "document_transition_denied",
+          action: "ingest",
+          documentId: body.documentId,
+        })
+      }
+      const scanInput =
+        body.scanText !== undefined && body.scanText.length > 0
+          ? `${body.documentId} ${body.scanText}`
+          : body.documentId
+      provide documentVaultLive(existing?.state) {
+        const vault = try DocumentVaultService
+        return effect {
+          try vault.ingest({
+            category: body.docCategory,
+            visibility: body.visibilityScope,
+            highSensitivity: body.highSensitivity ?? false,
+            rawText: scanInput,
+            by: docActor,
+          })
+          const sanitized = try vault.sanitizeAndOcr(scanInput, "DocEnclavePipeline")
+          if (existing === undefined) {
+            try insertIngestedDocument(tx, caller.householdId, body.documentId, sanitized.state, body.ciphertextHex)
+          } else {
+            try updateIngestedDocument(tx, caller.householdId, body.documentId, sanitized.state, body.ciphertextHex)
+          }
+          const audit = try appendPersistedAudit(tx, caller.householdId, {
+            category: "Phi",
+            resultKind: "AllowAudit",
+            actionCode: sanitized.state.docStatus === "QuarantinedSecret" ? "documents.quarantined_secret" : "documents.ingested",
+            by: resolveAuditActor(caller.actorRole) ?? "AuditEnclaveService",
+          })
+          return enclaveJson(
+            201,
+            documentResponsePayload(caller.householdId, body.documentId, "ingest", sanitized.state, null, audit.record.seq, true),
+          )
+        } catch effect (err) => {
+          if (err instanceof DocumentVaultRejected) {
+            return try auditedDeny(tx, caller.householdId, "Phi", "documents.ingest.rejected", "AuditEnclaveService", 403, {
+              stored: false,
+              error: "document_transition_denied",
+              action: "ingest",
+              documentId: body.documentId,
+            })
+          }
+          throw err
+        }
+      }
+    }
+
+    const transition = body
+    const actionAllowedForActor =
+      transition.action === "verify"
+        ? docActor === "DocPrimaryCaregiver" || docActor === "DocCaregiverEditor"
+        : transition.action === "grantStepUpLease"
+          ? docActor === "DocPrimaryCaregiver"
+          : docActor === "DocPrimaryCaregiver" || docActor === "DocSenior"
+    if (!actionAllowedForActor) {
+      return try auditedDeny(tx, caller.householdId, "Phi", `documents.${transition.action}.role_denied.${caller.actorRole}`, "AuditEnclaveService", 403, {
+        error: "document_transition_denied",
+        action: transition.action,
+        actorRole: caller.actorRole,
+      })
+    }
+
+    const existing = try loadDocumentRow(tx, caller.householdId, transition.documentId)
+    if (existing === undefined) {
+      return enclaveJson(404, { error: "document_not_found", documentId: transition.documentId })
+    }
+
+    provide documentVaultLive(existing.state) {
+      const vault = try DocumentVaultService
+      return effect {
+        const next = match (transition) {
+          when { action: "verify", let allowAgentContext, let allowExternalCall }:
+            try vault.verify({ allowAgentContext, allowExternalCall, by: docActor });
+          when { action: "updateScopes", let visibilityScope, let allowAgentContext, let allowExternalCall, let highSensitivity }:
+            try vault.updateScopes({
+              visibility: visibilityScope,
+              allowAgentContext,
+              allowExternalCall,
+              highSensitivity,
+              by: docActor,
+            });
+          when { action: "grantStepUpLease", let durationMin }:
+            try vault.grantStepUpLease(durationMin, docActor);
+          when { action: "archive" }:
+            try vault.archive(docActor);
+        }
+        const persisted = try persistDocumentState(
+          tx,
+          caller.householdId,
+          transition.documentId,
+          next,
+          transition.action === "grantStepUpLease" ? transition.durationMin : undefined,
+        )
+        if (!persisted.updated) {
+          return enclaveJson(404, { error: "document_not_found", documentId: transition.documentId })
+        }
+        const audit = try appendPersistedAudit(tx, caller.householdId, {
+          category: "Phi",
+          resultKind: "AllowAudit",
+          actionCode: `documents.${transition.action}`,
+          by: resolveAuditActor(caller.actorRole) ?? "AuditEnclaveService",
+        })
+        return enclaveJson(
+          200,
+          documentResponsePayload(caller.householdId, transition.documentId, transition.action, next, persisted.stepUpLeaseUntil, audit.record.seq),
+        )
+      } catch effect (err) => {
+        if (err instanceof DocumentVaultRejected) {
+          return try auditedDeny(tx, caller.householdId, "Phi", `documents.${transition.action}.rejected`, "AuditEnclaveService", 403, {
+            error: "document_transition_denied",
+            action: transition.action,
+            documentId: transition.documentId,
+          })
+        }
+        throw err
+      }
+    }
   })
 }
 

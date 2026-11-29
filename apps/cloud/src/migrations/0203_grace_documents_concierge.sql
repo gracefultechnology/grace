@@ -113,8 +113,7 @@ CREATE TABLE IF NOT EXISTS grace_emergency_incidents (
 );
 
 CREATE TABLE IF NOT EXISTS grace_concierge_voice_calls (
-  household_id TEXT NOT NULL REFERENCES grace_households(household_id) ON DELETE CASCADE,
-  call_seq BIGSERIAL,
+  household_id TEXT PRIMARY KEY REFERENCES grace_households(household_id) ON DELETE CASCADE,
   call_ref TEXT,
   phase TEXT NOT NULL DEFAULT 'CallIdle'
     CHECK (phase IN (
@@ -147,13 +146,8 @@ CREATE TABLE IF NOT EXISTS grace_concierge_voice_calls (
   voicemail_message TEXT NOT NULL DEFAULT '',
   inbound_rejected_count INTEGER NOT NULL DEFAULT 0 CHECK (inbound_rejected_count >= 0),
   redial_routed_count INTEGER NOT NULL DEFAULT 0 CHECK (redial_routed_count >= 0),
-  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  PRIMARY KEY (household_id, call_seq)
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
-
-CREATE INDEX IF NOT EXISTS idx_grace_concierge_voice_calls_household_seq
-  ON grace_concierge_voice_calls (household_id, call_seq DESC);
 
 CREATE INDEX IF NOT EXISTS idx_grace_documents_household_status
   ON grace_documents (household_id, quarantine_status, visibility_scope);
@@ -359,7 +353,6 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON
   grace_emergency_incidents,
   grace_concierge_voice_calls
 TO grace_app;
-GRANT USAGE, SELECT ON SEQUENCE grace_concierge_voice_calls_call_seq_seq TO grace_app;
 REVOKE TRUNCATE ON
   grace_documents,
   grace_concierge_tasks,

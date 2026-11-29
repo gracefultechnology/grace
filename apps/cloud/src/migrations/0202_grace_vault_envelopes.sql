@@ -54,9 +54,6 @@ CREATE TABLE IF NOT EXISTS grace_vault_recovery (
 CREATE INDEX IF NOT EXISTS idx_grace_vault_envelopes_household_epoch
   ON grace_vault_envelopes (household_id, vault_epoch);
 
-CREATE INDEX IF NOT EXISTS idx_grace_vault_envelopes_household_kind
-  ON grace_vault_envelopes (household_id, envelope_kind);
-
 ALTER TABLE grace_vault_envelopes ENABLE ROW LEVEL SECURITY;
 ALTER TABLE grace_vault_envelopes FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS grace_vault_envelopes_rls_isolation ON grace_vault_envelopes;

@@ -367,7 +367,9 @@ describe("project CLI", () => {
         },
       });
 
+      let auditReceivedOrigin: string | undefined = "sentinel";
       const auditServer = http.createServer((req, res) => {
+        auditReceivedOrigin = req.headers.origin;
         if (req.url?.startsWith("/api/product/enclave/audit/chain") && req.headers.authorization === "Bearer audit_tok") {
           res.writeHead(200, { "content-type": "application/json" });
           res.end(JSON.stringify({ retentionMinDays: minRetentionDays, records }));
@@ -398,6 +400,7 @@ describe("project CLI", () => {
           dir,
         );
         expect(liveAudit.exitCode).toBe(0);
+        expect(auditReceivedOrigin).toBeUndefined();
         expect(parseJson(liveAudit.out)).toMatchObject({
           ok: true,
           command: "audit",
@@ -694,21 +697,31 @@ describe("project CLI", () => {
 
     let receivedAuth = "";
     let receivedPath = "";
+    let receivedOrigin: string | undefined = "sentinel";
+    const receivedBodies: unknown[] = [];
     const server = http.createServer((req, res) => {
       receivedAuth = req.headers.authorization ?? "";
       receivedPath = req.url ?? "";
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end(
-        JSON.stringify({
-          hdekStatus: "HdekDestroyed",
-          activePhiStored: false,
-          backupsRecoverable: false,
-          identityMapPurged: true,
-          wormRetentionDays: minRetentionDays,
-          wormAuditPreserved: true,
-          auditRecord: { seq: 9, entryHashHex: "a".repeat(64) },
-        }),
-      );
+      receivedOrigin = req.headers.origin;
+      const chunks: Buffer[] = [];
+      req.on("data", (chunk: Buffer) => {
+        chunks.push(chunk);
+      });
+      req.on("end", () => {
+        receivedBodies.push(JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown);
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            hdekStatus: "HdekDestroyed",
+            activePhiStored: false,
+            backupsRecoverable: false,
+            identityMapPurged: true,
+            wormRetentionDays: minRetentionDays,
+            wormAuditPreserved: true,
+            auditRecord: { seq: 9, entryHashHex: "a".repeat(64) },
+          }),
+        );
+      });
     });
     await new Promise<void>((resolve) => {
       server.listen(0, "127.0.0.1", () => resolve());
@@ -730,6 +743,8 @@ describe("project CLI", () => {
       expect(live.exitCode).toBe(0);
       expect(receivedPath).toBe("/api/product/enclave/privacy/shred");
       expect(receivedAuth).toBe("Bearer eliza_session_test_token");
+      expect(receivedOrigin).toBeUndefined();
+      expect(receivedBodies[0]).toEqual({ confirmHouseholdId: "hh_42" });
       const liveData = parseJson(live.out) as typeof dryData;
       expect(liveData.data).toMatchObject({
         householdId: 42,
@@ -744,14 +759,52 @@ describe("project CLI", () => {
         auditSeq: 9,
         auditHashHex: "a".repeat(64),
       });
+
+      const liveStringHousehold = await runRecorded([
+        "privacy",
+        "crypto-shred",
+        "--household",
+        "hh_custom",
+        "--enclave-url",
+        `http://127.0.0.1:${String(address.port)}`,
+        "--token",
+        "eliza_session_test_token",
+        "--json",
+      ]);
+      expect(liveStringHousehold.exitCode).toBe(0);
+      expect(receivedBodies[1]).toEqual({ confirmHouseholdId: "hh_custom" });
+      expect(parseJson(liveStringHousehold.out)).toMatchObject({
+        ok: true,
+        command: "privacy",
+        data: { householdId: "hh_custom", mode: "live", hdekStatus: "HdekDestroyed" },
+      });
     } finally {
       await new Promise<void>((resolve, reject) => {
         server.close((err) => (err ? reject(err) : resolve()));
       });
     }
 
+    const dryStringHousehold = await runRecorded(["privacy", "crypto-shred", "--household", "hh_custom", "--dry-run", "--json"]);
+    expect(dryStringHousehold.exitCode).toBe(0);
+    expect(parseJson(dryStringHousehold.out)).toMatchObject({
+      ok: true,
+      command: "privacy",
+      data: { householdId: "hh_custom", mode: "dry-run", hdekStatus: "HdekActive" },
+    });
+
+    const simStringHousehold = await runRecorded(["privacy", "crypto-shred", "--household", "hh_custom", "--simulate", "--json"]);
+    expect(simStringHousehold.exitCode).toBe(0);
+    expect(parseJson(simStringHousehold.out)).toMatchObject({
+      ok: true,
+      command: "privacy",
+      data: { householdId: "hh_custom", mode: "simulate", hdekStatus: "HdekDestroyed" },
+    });
+
     const badHousehold = await runRecorded(["privacy", "crypto-shred", "--household", "0", "--json"]);
     expect(badHousehold.exitCode).toBe(2);
+
+    const invalidStringHousehold = await runRecorded(["privacy", "crypto-shred", "--household", "bad household!", "--json"]);
+    expect(invalidStringHousehold.exitCode).toBe(2);
 
     const badActor = await runRecorded(["privacy", "crypto-shred", "--household", "42", "--actor", "CaregiverAdmin", "--json"]);
     expect(badActor.exitCode).toBe(2);
@@ -865,11 +918,14 @@ describe("project CLI", () => {
       fs.copyFileSync(path.join(templateRoot, "infra/hipaa-enclave/rds-rls.sql"), driftedRlsPath);
       fs.writeFileSync(
         path.join(warnRoot, "apps/cloud/wrangler.jsonc"),
-        `// Zone-0 JSONC comment\n{\n  /* block comment */\n  "name": "grace-zone0-edge-jsonc",\n  "workers_dev": false,\n  "preview_urls": false,\n  "vars": { "ENCLAVE_ZONE_MODE": "two-zone-hipaa", },\n}\n`,
+        `// Zone-0 JSONC comment\n{\n  /* block comment */\n  "name": "grace-zone0-edge-jsonc",\n  "workers_dev": false,\n  "preview_urls": false,\n  "vars": { "ENCLAVE_ZONE_MODE": "two-zone-hipaa", "KEEP_BRACE": "a,}", "KEEP_BRACKET": "b,]", "KEEP_URL": "https://example.test/x,}", },\n}\n`,
       );
       const jsoncClean = await runRecorded(["enclave", "check", "--strict", "--json"], warnRoot, warnRoot);
       expect(jsoncClean.exitCode).toBe(0);
     });
+
+    const emptyEnclaveUrl = await runRecorded(["enclave", "check", "--enclave-url", "", "--json"]);
+    expect(emptyEnclaveUrl.exitCode).toBe(2);
 
     let emitCfRay = false;
     const healthServer = http.createServer((req, res) => {

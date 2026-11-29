@@ -520,7 +520,7 @@ effect function prepareVoiceActionInTx(
   ) {
     return try rejectVoicePrepared(db, householdId)
   }
-  const { state: enclaveState, kmsBoundToHousehold } = try loadPhiEnclaveState(db, householdId)
+  const { state: enclaveState, kmsBoundToHousehold } = try loadPhiEnclaveState(db, householdId, env)
   const baaExecuted = env.TELNYX_BAA_EXECUTED === "true"
   if (!baaExecuted || !isEndpointZoneOneBaa("TelnyxBaaSip") || enclaveState.hdekStatus !== "HdekActive" || !kmsBoundToHousehold) {
     const reason = !baaExecuted
@@ -609,12 +609,29 @@ effect function executeExternalVoicePlan(
   }
 }
 
+effect function hangupOrphanedDialCall(callRef: string, env: EnclaveEnv, deps: EnclaveDependencies) {
+  const providerLayer = deps.voiceProvider ?? makeBaaOutboundVoiceProvider(env)
+  provide providerLayer {
+    const provider = try OutboundVoiceProvider
+    provider.hangup(callRef) catch effect (hangupErr) => {
+      try Effect.logWarning(
+        JSON.stringify({
+          event: "voice_orphaned_dial_hangup_failed",
+          callRef,
+          reason: hangupErr.reason,
+        }),
+      )
+    }
+  }
+}
+
 effect function commitVoiceActionInTx(
   body: typeof ConciergeVoiceBodySchema.Type,
   plan: VoiceExternalPlan,
   receipts: VoiceExternalReceipts,
   db: EnclaveDbQueryable,
   householdId: string,
+  env: EnclaveEnv,
 ) {
   const persisted = try loadConciergeVoiceState(db, householdId)
   const expectedCallRef =
@@ -628,7 +645,7 @@ effect function commitVoiceActionInTx(
       error: "outbound_voice_state_conflict",
     })
   }
-  const phiLoaded = body.action === "dial" ? try loadPhiEnclaveState(db, householdId) : undefined
+  const phiLoaded = body.action === "dial" ? try loadPhiEnclaveState(db, householdId, env) : undefined
   const enclaveState = phiLoaded?.state ?? phiEnclaveInitial
   const startCall = voiceStartCall(body, persisted.state)
   const auditSink = createAuditPersistenceSink()
@@ -741,9 +758,19 @@ export effect function handleConciergeVoicePost(
       }),
     )
   }
-  return try withHouseholdTransaction(db, env, defaultHouseholdId, account, (caller, tx) =>
-    commitVoiceActionInTx(body, prepared.plan, externalOutcome.receipts, tx, caller.householdId),
-  )
+  const dialedCallRef = prepared.plan.kind === "dial" ? externalOutcome.receipts.dial?.callRef : undefined
+  const committed = (withHouseholdTransaction(db, env, defaultHouseholdId, account, (caller, tx) =>
+    commitVoiceActionInTx(body, prepared.plan, externalOutcome.receipts, tx, caller.householdId, env),
+  )) catch effect (err) => {
+    if (dialedCallRef !== undefined) {
+      try hangupOrphanedDialCall(dialedCallRef, env, deps)
+    }
+    throw err
+  }
+  if (dialedCallRef !== undefined && committed.status >= 400) {
+    try hangupOrphanedDialCall(dialedCallRef, env, deps)
+  }
+  return committed
 }
 
 export effect function handleCarrierVoiceWebhook(

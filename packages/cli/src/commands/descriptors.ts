@@ -2,7 +2,7 @@ import type { CommandMeta } from "../runner.ts";
 
 const AUDIT_USAGE = "pnpm cli audit verify-chain (--file <jsonl> | --enclave-url <url> --token <token>) [--expected-root <hex>] [--json]";
 const DR_USAGE = "pnpm cli dr verify-restore --manifest <json> --trusted-key <pem> [--max-rpo-minutes <n>] [--max-rto-minutes <n>] [--json]";
-const PRIVACY_USAGE = "pnpm cli privacy crypto-shred --household <int> [--actor <PrivacyOfficer|EnclaveSystem>] [--dry-run | --simulate | --enclave-url <url> --token <token>] [--json]";
+const PRIVACY_USAGE = "pnpm cli privacy crypto-shred --household <id> [--actor <PrivacyOfficer|EnclaveSystem>] [--dry-run | --simulate | --enclave-url <url> --token <token>] [--json]";
 const ENCLAVE_USAGE = "pnpm cli enclave check [--strict] [--enclave-url <url>] [--json]";
 
 export const statusMeta = {
@@ -76,7 +76,7 @@ export const privacyMeta = {
   flags: {
     household: {
       kind: "string",
-      description: "Positive integer household identifier",
+      description: "Household identifier (positive integer such as 42 or opaque ID such as hh_custom)",
     },
     actor: {
       kind: "string",

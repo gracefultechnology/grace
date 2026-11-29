@@ -32,6 +32,8 @@ export interface EnclaveEnv {
   readonly KMS_HDEK_ALIAS_PREFIX?: string
 }
 
+export const MAX_ENCLAVE_BODY_BYTES = 128 * 1024
+
 export const ZONE_ONE_BAA_ENDPOINTS: readonly CloudEndpoint[] = [
   "AwsRdsPostgres",
   "AwsS3KmsCmek",
@@ -309,25 +311,41 @@ const DocCategorySchema = Schema.Literals([
 ])
 
 const DocVisibilityScopeSchema = Schema.Literals(["SeniorAndCaregiver", "CaregiverOnly"])
-const DocQuarantineStatusSchema = Schema.Literals([
-  "PendingOcr",
-  "QuarantinedSecret",
-  "ExtractedUnverified",
-  "VerifiedDoc",
-  "ArchivedDoc",
-])
 
-export const DocumentUpsertBodySchema = Schema.Struct({
-  documentId: NonBlankText,
-  docCategory: DocCategorySchema,
-  visibilityScope: DocVisibilityScopeSchema,
-  agentContextAllowed: Schema.optionalKey(Schema.Boolean),
-  externalCallShareable: Schema.optionalKey(Schema.Boolean),
-  highSensitivity: Schema.optionalKey(Schema.Boolean),
-  indexedForRag: Schema.optionalKey(Schema.Boolean),
-  quarantineStatus: Schema.optionalKey(DocQuarantineStatusSchema),
-  ciphertextHex: HexCiphertext,
-})
+export const DocumentActionBodySchema = Schema.Union([
+  Schema.Struct({
+    action: Schema.optionalKey(Schema.Literal("ingest")),
+    documentId: NonBlankText,
+    docCategory: DocCategorySchema,
+    visibilityScope: DocVisibilityScopeSchema,
+    highSensitivity: Schema.optionalKey(Schema.Boolean),
+    scanText: Schema.optionalKey(Schema.String),
+    ciphertextHex: HexCiphertext,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("verify"),
+    documentId: NonBlankText,
+    allowAgentContext: Schema.Boolean,
+    allowExternalCall: Schema.Boolean,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("updateScopes"),
+    documentId: NonBlankText,
+    visibilityScope: DocVisibilityScopeSchema,
+    allowAgentContext: Schema.Boolean,
+    allowExternalCall: Schema.Boolean,
+    highSensitivity: Schema.Boolean,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("grantStepUpLease"),
+    documentId: NonBlankText,
+    durationMin: PositiveInt,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("archive"),
+    documentId: NonBlankText,
+  }),
+])
 
 export const decodeAuditAppendBody = Schema.decodeUnknownOption(AuditAppendBodySchema)
 export const decodePhiRouteBody = Schema.decodeUnknownOption(PhiRouteBodySchema)
@@ -340,7 +358,7 @@ export const decodeConciergeTaskBody = Schema.decodeUnknownOption(ConciergeTaskB
 export const decodeConciergeVoiceBody = Schema.decodeUnknownOption(ConciergeVoiceBodySchema)
 export const decodeEmergencySosBody = Schema.decodeUnknownOption(EmergencySosBodySchema)
 export const decodeEmergencyBreakGlassBody = Schema.decodeUnknownOption(EmergencyBreakGlassBodySchema)
-export const decodeDocumentUpsertBody = Schema.decodeUnknownOption(DocumentUpsertBodySchema)
+export const decodeDocumentActionBody = Schema.decodeUnknownOption(DocumentActionBodySchema)
 
 const FORBIDDEN_VAULT_KEYS: ReadonlySet<string> = new Set([
   "plaintext",
@@ -372,6 +390,16 @@ export function resolveKmsKeyArn(env: EnclaveEnv, householdId: string): string {
     return `arn:aws:kms:${region}:${accountId}:alias/${prefix}${householdId}`
   }
   return `alias/${prefix}${householdId}`
+}
+
+/** @throws {never} */
+export function isKmsKeyBoundToHousehold(kmsKeyArn: string, householdId: string, env?: EnclaveEnv): boolean {
+  if (kmsKeyArn.length === 0 || householdId.length === 0) return false
+  const prefix = env?.KMS_HDEK_ALIAS_PREFIX?.trim() || "grace-hdek-"
+  const expectedAlias = `alias/${prefix}${householdId}`
+  if (kmsKeyArn === expectedAlias) return true
+  if (env !== undefined && kmsKeyArn === resolveKmsKeyArn(env, householdId)) return true
+  return kmsKeyArn.endsWith(`/${prefix}${householdId}`) || kmsKeyArn.endsWith(`:${expectedAlias}`)
 }
 
 /** @throws {never} */

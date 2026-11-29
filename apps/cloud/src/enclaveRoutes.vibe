@@ -28,6 +28,7 @@ import {
   handleEmergencySosPost,
 } from "./enclaveRoutesEmergency.vibe"
 import {
+  CryptoShredUnavailable,
   type EnclaveDependencies,
   type EnclaveSession,
   InvalidRequestBody,
@@ -91,10 +92,10 @@ effect function dispatchEnclaveRoute(
   return enclaveJson(404, { error: "not_found" })
 }
 
-function logEnclaveFailure(route: string, error: string, operation: string, detail: string, status: number) {
+function logEnclaveFailure(route: string, error: string, operation: string, detail: string, status: number, clientError = error) {
   return Effect.as(
     Effect.logError(JSON.stringify({ event: "enclave_request_failed", route, error, operation, detail, status })),
-    enclaveJson(status, { error: status === 503 ? "enclave_database_error" : error }),
+    enclaveJson(status, { error: clientError }),
   )
 }
 
@@ -108,11 +109,12 @@ function runEnclaveResponse<E>(route: string, run: () => Response!E): Promise<Re
           when HouseholdShreddedError: enclaveJson(403, { error: "household_shredded", reason: "HdekNotActive", hdekStatus: err.hdekStatus });
           when CallerMembershipDenied: enclaveJson(403, { error: "care_circle_membership_denied", reason: err.reason });
           when InvalidRequestBody: enclaveJson(400, { error: "invalid_request", detail: err.detail });
+          when CryptoShredUnavailable: try logEnclaveFailure(route, "crypto_shred_unavailable", "crypto_shred_port", err.reason, 503);
           when EnclaveDbError: try logEnclaveFailure(route, "enclave_database_error", err.operation, err.detail, 503);
           default: try logEnclaveFailure(route, "enclave_transition_rejected", "typed_error", String(err), 403);
         }
       },
-      (defect) => logEnclaveFailure(route, "enclave_defect", "defect", String(defect), 503),
+      (defect) => logEnclaveFailure(route, "enclave_defect", "defect", String(defect), 503, "enclave_database_error"),
     ),
   )
 }

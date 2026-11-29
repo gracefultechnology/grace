@@ -69,8 +69,6 @@ AS $$
   SELECT COALESCE(NULLIF(current_setting('app.break_glass_active', true), '')::boolean, false);
 $$;
 
-CREATE SEQUENCE IF NOT EXISTS grace_enclave_tenant_num_seq AS INTEGER;
-
 CREATE TABLE IF NOT EXISTS grace_households (
   household_id TEXT PRIMARY KEY,
   account_key TEXT,
@@ -80,19 +78,15 @@ CREATE TABLE IF NOT EXISTS grace_households (
   vault_mode TEXT NOT NULL DEFAULT 'SeniorFull'
     CHECK (vault_mode IN ('SeniorFull', 'SeniorAutofillOnly')),
   vault_epoch INTEGER NOT NULL DEFAULT 1 CHECK (vault_epoch >= 1),
-  enclave_tenant_num INTEGER NOT NULL DEFAULT nextval('grace_enclave_tenant_num_seq') CHECK (enclave_tenant_num > 0),
+  enclave_tenant_num INTEGER NOT NULL DEFAULT 1 CHECK (enclave_tenant_num > 0),
   active_phi_stored BOOLEAN NOT NULL DEFAULT TRUE,
   senior_veto_count INTEGER NOT NULL DEFAULT 0 CHECK (senior_veto_count >= 0),
   pending_caregiver_action BOOLEAN NOT NULL DEFAULT FALSE,
   circle_revision INTEGER NOT NULL DEFAULT 0 CHECK (circle_revision >= 0),
-  audit_retention_days INTEGER NOT NULL DEFAULT 2192 CHECK (audit_retention_days >= 2192),
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   CHECK (active_phi_stored = TRUE OR (account_key IS NULL AND organization_id IS NULL))
 );
-
-ALTER TABLE grace_households
-  ADD COLUMN IF NOT EXISTS audit_retention_days INTEGER NOT NULL DEFAULT 2192;
 
 CREATE TABLE IF NOT EXISTS grace_care_circle_members (
   household_id TEXT NOT NULL REFERENCES grace_households(household_id) ON DELETE CASCADE,
@@ -177,16 +171,6 @@ DROP INDEX IF EXISTS idx_grace_care_circle_invite_token_hash;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_grace_care_circle_invite_token_hash
   ON grace_care_circle_members (invite_token_hash)
   WHERE invite_token_hash IS NOT NULL;
-
-CREATE INDEX IF NOT EXISTS idx_grace_care_circle_revoked_account_key
-  ON grace_care_circle_members (account_key)
-  WHERE account_key IS NOT NULL AND member_status = 'RevokedMember';
-
-ALTER SEQUENCE grace_enclave_tenant_num_seq OWNED BY grace_households.enclave_tenant_num;
-ALTER TABLE grace_households ALTER COLUMN enclave_tenant_num SET DEFAULT nextval('grace_enclave_tenant_num_seq');
-SELECT setval('grace_enclave_tenant_num_seq', GREATEST((SELECT COALESCE(MAX(enclave_tenant_num), 0) FROM grace_households), 1), (SELECT COUNT(*) > 0 FROM grace_households));
-CREATE UNIQUE INDEX IF NOT EXISTS idx_grace_households_enclave_tenant_num
-  ON grace_households (enclave_tenant_num);
 
 CREATE TABLE IF NOT EXISTS grace_household_keys (
   household_id TEXT PRIMARY KEY REFERENCES grace_households(household_id) ON DELETE CASCADE,
@@ -402,7 +386,6 @@ CREATE POLICY grace_household_keys_rls_update ON grace_household_keys
   );
 
 GRANT SELECT, INSERT, UPDATE, DELETE ON grace_households, grace_care_circle_members TO grace_app;
-GRANT USAGE, SELECT ON SEQUENCE grace_enclave_tenant_num_seq TO grace_app;
 GRANT SELECT, INSERT, UPDATE ON grace_household_keys TO grace_app;
 REVOKE DELETE, TRUNCATE ON grace_household_keys FROM grace_app, PUBLIC;
 REVOKE TRUNCATE ON grace_households, grace_care_circle_members FROM grace_app, PUBLIC;

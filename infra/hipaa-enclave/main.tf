@@ -37,6 +37,7 @@ provider "cloudflare" {}
 locals {
   name_prefix   = "grace-${var.environment}-phi"
   az_count      = length(var.availability_zones)
+  app_subdomain = var.environment == "prod" ? "app" : "app-${var.environment}"
   api_subdomain = var.environment == "prod" ? "api" : "api-${var.environment}"
   rtc_subdomain = var.environment == "prod" ? "rtc" : "rtc-${var.environment}"
 }
@@ -229,6 +230,10 @@ resource "aws_kms_key" "enclave_logs" {
   deletion_window_in_days = 30
   enable_key_rotation     = true
   policy                  = data.aws_iam_policy_document.kms_enclave_logs.json
+
+  tags = {
+    GraceKeyScope = "enclave-infrastructure"
+  }
 }
 
 resource "aws_kms_alias" "enclave_logs" {
@@ -335,6 +340,10 @@ resource "aws_kms_key" "phi_data" {
   deletion_window_in_days = 30
   enable_key_rotation     = true
   policy                  = data.aws_iam_policy_document.kms_phi_data.json
+
+  tags = {
+    GraceKeyScope = "enclave-infrastructure"
+  }
 }
 
 resource "aws_kms_alias" "phi_data" {
@@ -411,6 +420,10 @@ resource "aws_kms_key" "document_vault" {
   deletion_window_in_days = 30
   enable_key_rotation     = true
   policy                  = data.aws_iam_policy_document.kms_document_vault.json
+
+  tags = {
+    GraceKeyScope = "enclave-infrastructure"
+  }
 }
 
 resource "aws_kms_alias" "document_vault" {
@@ -423,6 +436,10 @@ resource "aws_kms_key" "audit_merkle_signing" {
   customer_master_key_spec = "ECC_NIST_P256"
   key_usage                = "SIGN_VERIFY"
   deletion_window_in_days  = 30
+
+  tags = {
+    GraceKeyScope = "enclave-infrastructure"
+  }
 }
 
 resource "aws_kms_alias" "audit_merkle_signing" {
@@ -647,12 +664,13 @@ resource "aws_vpc_security_group_egress_rule" "app_to_s3_gateway" {
 }
 
 resource "aws_vpc_security_group_egress_rule" "app_https_nat_egress" {
+  for_each          = toset(var.baa_egress_cidrs)
   security_group_id = aws_security_group.phi_app.id
-  description       = "Allow outbound TLS 443 via private NAT gateways to executed-BAA Telnyx, LiveKit, and scrubbed Zone-2 APIs"
+  description       = "Allow outbound TLS 443 via private NAT gateways to explicitly allowlisted executed-BAA Telnyx, LiveKit, and scrubbed Zone-2 APIs"
   from_port         = 443
   to_port           = 443
   ip_protocol       = "tcp"
-  cidr_ipv4         = "0.0.0.0/0"
+  cidr_ipv4         = each.value
 }
 
 resource "aws_vpc_security_group_ingress_rule" "rds_from_app" {
@@ -1206,6 +1224,10 @@ resource "aws_kms_key" "compliance_audit" {
   deletion_window_in_days = 30
   enable_key_rotation     = true
   policy                  = data.aws_iam_policy_document.kms_compliance_audit.json
+
+  tags = {
+    GraceKeyScope = "enclave-infrastructure"
+  }
 }
 
 resource "aws_kms_alias" "compliance_audit" {
@@ -1510,7 +1532,7 @@ resource "aws_lb" "rtc_media" {
 
 resource "aws_secretsmanager_secret" "enclave_runtime" {
   name                    = "grace/${var.environment}/enclave-runtime"
-  description             = "KMS-encrypted Zone-1 HIPAA enclave runtime credentials (Telnyx BAA, LiveKit BAA, carrier webhook secret)"
+  description             = "KMS-encrypted Zone-1 HIPAA enclave runtime credentials (grace_app DATABASE_URL, internal TLS PEM cert/key, Telnyx BAA, LiveKit BAA, carrier webhook secret)"
   kms_key_id              = aws_kms_key.phi_data.arn
   recovery_window_in_days = 30
 }
@@ -1533,15 +1555,18 @@ resource "aws_iam_role_policy_attachment" "enclave_ecs_execution" {
 
 data "aws_iam_policy_document" "enclave_ecs_execution_secrets" {
   statement {
-    sid = "ReadRuntimeSecretsAndDecrypt"
-    actions = [
-      "secretsmanager:GetSecretValue",
-      "kms:Decrypt"
-    ]
+    sid     = "ReadRuntimeAndRdsSecrets"
+    actions = ["secretsmanager:GetSecretValue"]
     resources = [
       aws_secretsmanager_secret.enclave_runtime.arn,
-      aws_kms_key.phi_data.arn
+      aws_db_instance.phi_postgres.master_user_secret[0].secret_arn
     ]
+  }
+
+  statement {
+    sid       = "DecryptRuntimeSecrets"
+    actions   = ["kms:Decrypt"]
+    resources = [aws_kms_key.phi_data.arn]
   }
 }
 
@@ -1586,7 +1611,22 @@ resource "aws_ecs_task_definition" "enclave_api" {
         { name = "ZONE1_BAA_EXECUTED", value = "true" },
         { name = "AWS_REGION", value = data.aws_region.current.name },
         { name = "AWS_ACCOUNT_ID", value = data.aws_caller_identity.enclave.account_id },
-        { name = "PORT", value = "8443" }
+        { name = "PORT", value = "8443" },
+        { name = "WEB_ORIGIN", value = "https://${local.app_subdomain}.${var.domain_name}" },
+        { name = "PUBLIC_API_ORIGIN", value = "https://${local.api_subdomain}.${var.domain_name}" },
+        { name = "RDS_HOST", value = aws_db_instance.phi_postgres.address },
+        { name = "RDS_PORT", value = tostring(aws_db_instance.phi_postgres.port) },
+        { name = "RDS_DATABASE", value = var.rds_database_name },
+        { name = "DOCUMENT_VAULT_BUCKET", value = aws_s3_bucket.document_vault.bucket }
+      ]
+      secrets = [
+        { name = "DATABASE_URL", valueFrom = "${aws_secretsmanager_secret.enclave_runtime.arn}:DATABASE_URL::" },
+        { name = "TLS_CERT_PEM", valueFrom = "${aws_secretsmanager_secret.enclave_runtime.arn}:TLS_CERT_PEM::" },
+        { name = "TLS_KEY_PEM", valueFrom = "${aws_secretsmanager_secret.enclave_runtime.arn}:TLS_KEY_PEM::" },
+        { name = "TELNYX_BAA_API_KEY", valueFrom = "${aws_secretsmanager_secret.enclave_runtime.arn}:TELNYX_BAA_API_KEY::" },
+        { name = "TELNYX_CONNECTION_ID", valueFrom = "${aws_secretsmanager_secret.enclave_runtime.arn}:TELNYX_CONNECTION_ID::" },
+        { name = "LIVEKIT_BAA_URL", valueFrom = "${aws_secretsmanager_secret.enclave_runtime.arn}:LIVEKIT_BAA_URL::" },
+        { name = "CARRIER_WEBHOOK_SECRET", valueFrom = "${aws_secretsmanager_secret.enclave_runtime.arn}:CARRIER_WEBHOOK_SECRET::" }
       ]
       logConfiguration = {
         logDriver = "awslogs"

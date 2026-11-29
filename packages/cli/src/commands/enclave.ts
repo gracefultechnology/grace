@@ -36,6 +36,7 @@ const MIGRATION_FILES = [
   "0201_grace_audit_worm.sql",
   "0202_grace_vault_envelopes.sql",
   "0203_grace_documents_concierge.sql",
+  "0204_grace_pass2_enclave_upgrades.sql",
 ] as const;
 
 const ScpDocumentSchema = Schema.Struct({
@@ -159,6 +160,7 @@ function checkInfraIac(rootDir: string, rlsSql: string | undefined): EnclaveChec
   const filesExist = mainTf !== undefined && scpRaw !== undefined && rlsSql !== undefined;
   let scpValid = false;
   let scpDeniesPublicRds = false;
+  let scpDeniesKeyScopeTag = false;
   let scpCompactBytes = -1;
   if (scpRaw !== undefined) {
     try {
@@ -166,6 +168,9 @@ function checkInfraIac(rootDir: string, rlsSql: string | undefined): EnclaveChec
       scpCompactBytes = Buffer.byteLength(JSON.stringify(parsed), "utf8");
       scpValid = Option.isSome(decodeScpDocument(parsed)) && scpCompactBytes <= MAX_SCP_BYTES;
       scpDeniesPublicRds = /"rds:PubliclyAccessible"\s*:\s*"true"/.test(scpRaw);
+      scpDeniesKeyScopeTag = /"kms:TagResource"/.test(scpRaw)
+        && /"kms:UntagResource"/.test(scpRaw)
+        && /"aws:TagKeys"\s*:\s*"GraceKeyScope"/.test(scpRaw);
     } catch {
       scpValid = false;
     }
@@ -187,14 +192,15 @@ function checkInfraIac(rootDir: string, rlsSql: string | undefined): EnclaveChec
   const passed = filesExist
     && scpValid
     && scpDeniesPublicRds
+    && scpDeniesKeyScopeTag
     && apiGrayCloud
     && rtcGrayCloud
     && wormOk
     && accessLogsAes256
     && logParamZero;
   const detail = passed
-    ? `IaC valid, scp.json=${String(scpCompactBytes)}B<=${String(MAX_SCP_BYTES)}B with rds:PubliclyAccessible deny, api/rtc proxied=false, COMPLIANCE=${String(worm.days)}d, access-logs AES256, log_parameter_max_length=0`
-    : `files=${String(filesExist)} scpValid=${String(scpValid)}(${String(scpCompactBytes)}B) publicRdsDeny=${String(scpDeniesPublicRds)} apiGray=${String(apiGrayCloud)} rtcGray=${String(rtcGrayCloud)} wormOk=${String(wormOk)} accessLogsAes256=${String(accessLogsAes256)} logParamZero=${String(logParamZero)}`;
+    ? `IaC valid, scp.json=${String(scpCompactBytes)}B<=${String(MAX_SCP_BYTES)}B with rds:PubliclyAccessible and GraceKeyScope tag-tamper deny, api/rtc proxied=false, COMPLIANCE=${String(worm.days)}d, access-logs AES256, log_parameter_max_length=0`
+    : `files=${String(filesExist)} scpValid=${String(scpValid)}(${String(scpCompactBytes)}B) publicRdsDeny=${String(scpDeniesPublicRds)} keyScopeTagDeny=${String(scpDeniesKeyScopeTag)} apiGray=${String(apiGrayCloud)} rtcGray=${String(rtcGrayCloud)} wormOk=${String(wormOk)} accessLogsAes256=${String(accessLogsAes256)} logParamZero=${String(logParamZero)}`;
   return { id: "hipaa-enclave-iac", area: "infra-iac", passed, detail, warnings };
 }
 
@@ -233,6 +239,13 @@ const CARE_CIRCLE_POLICY_NAMES = [
   "grace_care_circle_members_rls_insert",
   "grace_care_circle_members_rls_update",
   "grace_care_circle_members_rls_delete",
+] as const;
+
+const DOCUMENT_POLICY_NAMES = [
+  "grace_documents_rls_select",
+  "grace_documents_rls_insert",
+  "grace_documents_rls_update",
+  "grace_documents_rls_delete",
 ] as const;
 
 function extractPolicyStatement(sql: string, tableName: string, policyName: string): string | undefined {
@@ -339,11 +352,16 @@ function checkCareCircleInviteTokenInvariants(sql: string): readonly string[] {
   return missing;
 }
 
-function diffCareCirclePolicies(rlsSql: string, householdsSql: string): readonly string[] {
+function diffTablePolicies(
+  rlsSql: string,
+  migSql: string,
+  tableName: string,
+  policyNames: readonly string[],
+): readonly string[] {
   const drifted: string[] = [];
-  for (const policyName of CARE_CIRCLE_POLICY_NAMES) {
-    const rlsPolicy = extractPolicyStatement(rlsSql, "grace_care_circle_members", policyName);
-    const migPolicy = extractPolicyStatement(householdsSql, "grace_care_circle_members", policyName);
+  for (const policyName of policyNames) {
+    const rlsPolicy = extractPolicyStatement(rlsSql, tableName, policyName);
+    const migPolicy = extractPolicyStatement(migSql, tableName, policyName);
     if (rlsPolicy === undefined || migPolicy === undefined || rlsPolicy !== migPolicy) {
       drifted.push(policyName);
     }
@@ -356,6 +374,7 @@ function checkRlsMigrations(rootDir: string, rlsSql: string | undefined): Enclav
   const migrationContents: string[] = [];
   const missingMigrations: string[] = [];
   let householdsSql: string | undefined;
+  let pass2UpgradeSql: string | undefined;
   for (const fileName of MIGRATION_FILES) {
     const content = readOptionalFile(path.join(migrationsDir, fileName));
     if (content === undefined) {
@@ -364,6 +383,8 @@ function checkRlsMigrations(rootDir: string, rlsSql: string | undefined): Enclav
       migrationContents.push(content);
       if (fileName === "0200_grace_households_rls.sql") {
         householdsSql = content;
+      } else if (fileName === "0204_grace_pass2_enclave_upgrades.sql") {
+        pass2UpgradeSql = content;
       }
     }
   }
@@ -379,6 +400,7 @@ function checkRlsMigrations(rootDir: string, rlsSql: string | undefined): Enclav
     && hasWormProtections(rlsSql, "grace_audit_merkle_batches");
   const rlsInviteMissing = rlsSql !== undefined ? checkCareCircleInviteTokenInvariants(rlsSql) : ["rds-rls.sql"];
   const rlsVaultKindIdx = rlsSql !== undefined && /\bidx_grace_vault_envelopes_household_kind\b/i.test(rlsSql);
+  const rlsDocVerifiedCheck = rlsSql !== undefined && /\bchk_grace_documents_verified_retrieval_flags\b/i.test(rlsSql);
 
   const migTables = extractCreatedTables(combinedMigrations);
   const tablesParity = [...rlsTables].sort().join(",") === [...migTables].sort().join(",");
@@ -388,15 +410,21 @@ function checkRlsMigrations(rootDir: string, rlsSql: string | undefined): Enclav
   const migAuditWorm = hasWormProtections(combinedMigrations, "grace_audit_log")
     && hasWormProtections(combinedMigrations, "grace_audit_merkle_batches");
   const migSeqGrant = /\bGRANT\s+USAGE\s*,\s*SELECT\s+ON\s+SEQUENCE\s+grace_audit_merkle_batches_batch_id_seq\s+TO\s+grace_app\b/i.test(combinedMigrations)
-    && /\bGRANT\s+USAGE\s*,\s*SELECT\s+ON\s+SEQUENCE\s+grace_enclave_tenant_num_seq\s+TO\s+grace_app\b/i.test(combinedMigrations);
+    && /\bGRANT\s+USAGE\s*,\s*SELECT\s+ON\s+SEQUENCE\s+grace_enclave_tenant_num_seq\s+TO\s+grace_app\b/i.test(combinedMigrations)
+    && /\bGRANT\s+USAGE\s*,\s*SELECT\s+ON\s+SEQUENCE\s+grace_concierge_voice_calls_call_seq_seq\s+TO\s+grace_app\b/i.test(combinedMigrations);
   const migVaultHardDeny = /\bCREATE\s+POLICY\s+grace_vault_envelopes_rls_select\b[\s\S]*?app_current_actor_role\(\)\s+IN\s*\(\s*'SeniorOwner'\s*,\s*'PrimaryCaregiver'\s*,\s*'CaregiverEditor'\s*\)/i.test(combinedMigrations);
   const migVaultKindIdx = /\bidx_grace_vault_envelopes_household_kind\b/i.test(combinedMigrations);
-  const migInviteMissing = householdsSql !== undefined
-    ? checkCareCircleInviteTokenInvariants(householdsSql)
-    : ["0200_grace_households_rls.sql"];
-  const policyDrift = rlsSql !== undefined && householdsSql !== undefined
-    ? diffCareCirclePolicies(rlsSql, householdsSql)
+  const migDocVerifiedCheck = /\bchk_grace_documents_verified_retrieval_flags\b/i.test(combinedMigrations);
+  const migInviteMissing = missingMigrations.length === 0
+    ? checkCareCircleInviteTokenInvariants(combinedMigrations)
+    : missingMigrations;
+  const careCirclePolicyDrift = rlsSql !== undefined && householdsSql !== undefined
+    ? diffTablePolicies(rlsSql, householdsSql, "grace_care_circle_members", CARE_CIRCLE_POLICY_NAMES)
     : CARE_CIRCLE_POLICY_NAMES;
+  const documentPolicyDrift = rlsSql !== undefined && pass2UpgradeSql !== undefined
+    ? diffTablePolicies(rlsSql, pass2UpgradeSql, "grace_documents", DOCUMENT_POLICY_NAMES)
+    : DOCUMENT_POLICY_NAMES;
+  const policyDrift = [...careCirclePolicyDrift, ...documentPolicyDrift];
 
   const passed = rlsSql !== undefined
     && missingMigrations.length === 0
@@ -409,6 +437,7 @@ function checkRlsMigrations(rootDir: string, rlsSql: string | undefined): Enclav
     && rlsNoBypass
     && rlsAuditWorm
     && rlsVaultKindIdx
+    && rlsDocVerifiedCheck
     && rlsInviteMissing.length === 0
     && migMissingForce.length === 0
     && migNoForAll
@@ -417,12 +446,13 @@ function checkRlsMigrations(rootDir: string, rlsSql: string | undefined): Enclav
     && migSeqGrant
     && migVaultHardDeny
     && migVaultKindIdx
+    && migDocVerifiedCheck
     && migInviteMissing.length === 0
     && policyDrift.length === 0;
 
   const detail = passed
-    ? `rds-rls.sql (${String(rlsTables.length)} tables) and 0200..0203 (${String(migTables.length)} tables) share unified grace_* schema with FORCE RLS, split policies, grace_app NOBYPASSRLS + sequence grants, WORM BEFORE TRUNCATE, vault HARD DENY, composite indexes, and invite_token_hash parity`
-    : `missingMig=[${missingMigrations.join(",")}] tablesParity=${String(tablesParity)} rlsNoLegacyUuid=${String(rlsNoLegacyUuidFn)} rlsMissingForce=[${rlsMissingForce.join(",")}] rlsNoForAll=${String(rlsNoForAll)} rlsWorm=${String(rlsAuditWorm)} rlsVaultKindIdx=${String(rlsVaultKindIdx)} rlsInviteMissing=[${rlsInviteMissing.join(",")}] migMissingForce=[${migMissingForce.join(",")}] migNoForAll=${String(migNoForAll)} migNoBypass=${String(migNoBypass)} migWorm=${String(migAuditWorm)} migSeqGrant=${String(migSeqGrant)} migVaultHardDeny=${String(migVaultHardDeny)} migVaultKindIdx=${String(migVaultKindIdx)} migInviteMissing=[${migInviteMissing.join(",")}] policyDrift=[${policyDrift.join(",")}]`;
+    ? `rds-rls.sql (${String(rlsTables.length)} tables) and 0200..0204 (${String(migTables.length)} tables) share unified grace_* schema with FORCE RLS, split policies, grace_app NOBYPASSRLS + sequence grants, WORM BEFORE TRUNCATE, vault HARD DENY, document vault checks, composite indexes, and invite_token_hash parity`
+    : `missingMig=[${missingMigrations.join(",")}] tablesParity=${String(tablesParity)} rlsNoLegacyUuid=${String(rlsNoLegacyUuidFn)} rlsMissingForce=[${rlsMissingForce.join(",")}] rlsNoForAll=${String(rlsNoForAll)} rlsWorm=${String(rlsAuditWorm)} rlsVaultKindIdx=${String(rlsVaultKindIdx)} rlsDocCheck=${String(rlsDocVerifiedCheck)} rlsInviteMissing=[${rlsInviteMissing.join(",")}] migMissingForce=[${migMissingForce.join(",")}] migNoForAll=${String(migNoForAll)} migNoBypass=${String(migNoBypass)} migWorm=${String(migAuditWorm)} migSeqGrant=${String(migSeqGrant)} migVaultHardDeny=${String(migVaultHardDeny)} migVaultKindIdx=${String(migVaultKindIdx)} migDocCheck=${String(migDocVerifiedCheck)} migInviteMissing=[${migInviteMissing.join(",")}] policyDrift=[${policyDrift.join(",")}]`;
   return { id: "rds-forced-rls-and-worm-trigger", area: "rls-migrations", passed, detail, warnings: [] };
 }
 
@@ -461,31 +491,58 @@ function scanDirectoryForPattern(
   return hits.sort();
 }
 
+function scanJsonStringEnd(source: string, quoteStart: number): number {
+  let index = quoteStart + 1;
+  while (index < source.length && source[index] !== '"') {
+    index += source[index] === "\\" ? 2 : 1;
+  }
+  return Math.min(source.length, index + 1);
+}
+
 function stripJsonc(source: string): string {
-  let out = "";
+  let noComments = "";
   let index = 0;
   while (index < source.length) {
     const char = source[index];
     const next = source[index + 1];
     if (char === '"') {
-      const start = index;
-      index += 1;
-      while (index < source.length && source[index] !== '"') {
-        index += source[index] === "\\" ? 2 : 1;
-      }
-      index += 1;
-      out += source.slice(start, index);
+      const end = scanJsonStringEnd(source, index);
+      noComments += source.slice(index, end);
+      index = end;
     } else if (char === "/" && next === "/") {
       while (index < source.length && source[index] !== "\n") index += 1;
     } else if (char === "/" && next === "*") {
       const end = source.indexOf("*/", index + 2);
       index = end === -1 ? source.length : end + 2;
     } else {
-      out += char;
+      noComments += char;
       index += 1;
     }
   }
-  return out.replace(/,(\s*[}\]])/g, "$1");
+  let out = "";
+  let pos = 0;
+  while (pos < noComments.length) {
+    const char = noComments[pos];
+    if (char === '"') {
+      const end = scanJsonStringEnd(noComments, pos);
+      out += noComments.slice(pos, end);
+      pos = end;
+    } else if (char === ",") {
+      let lookahead = pos + 1;
+      while (lookahead < noComments.length && /\s/.test(noComments[lookahead] ?? "")) {
+        lookahead += 1;
+      }
+      const nextToken = noComments[lookahead];
+      if (nextToken !== "}" && nextToken !== "]") {
+        out += ",";
+      }
+      pos += 1;
+    } else {
+      out += char;
+      pos += 1;
+    }
+  }
+  return out;
 }
 
 function inspectWranglerTwoZone(rootDir: string): {
@@ -706,14 +763,15 @@ export const enclaveCommand = defineCommand({
     const subError = requireSubcommand(positionals, "check", enclaveMeta.usage);
     if (subError) return subError;
 
-    const enclaveUrlRaw = flags["enclave-url"]?.trim();
+    const enclaveUrlFlag = flags["enclave-url"];
     let liveUrl: URL | undefined;
-    if (enclaveUrlRaw !== undefined && enclaveUrlRaw.length > 0) {
+    if (enclaveUrlFlag !== undefined) {
+      const enclaveUrlRaw = enclaveUrlFlag.trim();
       liveUrl = parseEnclaveTargetUrl(enclaveUrlRaw);
       if (liveUrl === undefined) {
         return {
           ok: false,
-          message: `Invalid --enclave-url "${enclaveUrlRaw}": expected an HTTPS Zone-1 origin (or localhost for testing).`,
+          message: `Invalid --enclave-url "${enclaveUrlFlag}": expected an HTTPS Zone-1 origin (or localhost for testing).`,
           exitCode: 2,
         };
       }
