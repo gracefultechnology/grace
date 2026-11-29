@@ -49,6 +49,7 @@ export * from "./components/GraceCursor.tsx";
 export * from "./components/GraceDock.tsx";
 export * from "./components/GraceHeader.tsx";
 export * from "./components/GraceMessages.tsx";
+export * from "./components/GraceOffer.tsx";
 export * from "./components/GraceOrb.tsx";
 export * from "./components/GraceVoiceMenu.tsx";
 export * from "./components/GraceWindow.tsx";

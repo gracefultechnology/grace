@@ -826,12 +826,14 @@ The person chooses what to allow on Google's consent screen. Grace enables
 only the features covered by those permissions. An existing link can be
 reconnected to ask again or disconnected to end access.
 
-On a phone-only web account, the person names the Google address the first
-time and Grace reuses the connected address on reconnect. Cloud verifies
-the Google identity against the Grace account and discloses only the
-resulting connection. Consent returns to the web account or to the tablet's
-Account settings that started it. Cancelling leaves the existing link as it
-was.
+Settings offers the connection on Email & calendar, beside Ask Grace to help,
+never on Account; until the tablet is signed in, Email & calendar offers Set
+up Grace instead. On a phone-only web account, the person names the Google
+address the first time and Grace reuses the connected address on reconnect.
+Cloud verifies the Google identity against the Grace account and discloses
+only the resulting connection. Consent returns to the web account or to the
+tablet's Email & calendar settings that started it. Cancelling leaves the
+existing link as it was.
 
 ```quint
 type GoogleLink = GoogleLinkUnknown | GoogleLinkUnavailable | GoogleLinkReady | GoogleLinkConnected({ email: str, mail: bool, calendar: bool, grant: str, sendMail: bool, trashMail: bool, writeCalendar: bool })

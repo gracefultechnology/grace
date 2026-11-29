@@ -8,7 +8,9 @@ Files with Passwords on the last. The person can move through these pages
 with arrows or horizontal swipes, and with page dots when Home fills the
 screen. The rail keeps Ask
 Grace available and provides separate Home and Close browser controls. Apps
-use icon headers. Settings contains Text size, Brightness, Grace's voice, Wi-Fi,
+use icon headers; Settings' header names the open page with its icon, never
+"Settings", and the Account page is named Set up Grace until the tablet is
+signed in. Settings contains Text size, Brightness, Grace's voice, Wi-Fi,
 Account, Email & calendar and About this tablet; Volume and Wi-Fi also open rail
 popovers over the current app.
 

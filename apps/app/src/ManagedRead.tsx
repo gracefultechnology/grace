@@ -351,7 +351,7 @@ function WaitingView({ view, reason, pending, failed, run }: {
   const title = reason === "mismatch" ? "Sign in with the Grace account on your tablet" :
     reason === "signedOut" ? "Sign in to Grace" : view === "Email" ? "Connect Google mail" : "Connect Google Calendar";
   return <EmptyState title={title}><Button variant="prominent" size="pill" disabled={pending}
-    onClick={() => run({ kind: "account" })}>Go to Account</Button></EmptyState>;
+    onClick={() => run({ kind: "account" })}>{reason === "connect" ? "Go to Email & calendar" : "Go to Account"}</Button></EmptyState>;
 }
 
 export function ManagedRead({ view, today }: { view: ReadView; today: number }) {
