@@ -519,7 +519,8 @@ when the selected surface is already open. Compact chat stays compact and
 closed chat stays closed.
 
 The Mic switch is on by default ([conversation](./conversation.md)): once per
-opening, before her opening line, the host starts listening as Talk would, under the same checks and only while the conversation it saw is
+opening, before her opening line, the host starts listening as Talk would
+unless she is typing in the chat (an unsent draft stays as it is), under the same checks and only while the conversation it saw is
 current, ready and quiet and no wake exchange is open. The host does so only
 when the person has already agreed to the voice notice; otherwise the switch
 waits for Talk.

@@ -428,9 +428,8 @@ const greetAgainAfterMs = 5 * 60_000
 effect function onEachOpening(workspace: Workspaces.Shape, listen: (token: number) => Effect.Effect<unknown, unknown>, greet: (kind: Greeting) => Effect.Effect<unknown, unknown>) {
   let openedNow = true
   let closedAt: number | undefined
-  const openings = Stream.changes(Stream.map(workspace.changes, ({ assistant: { presentation, keyboard, conversation: c }, wake }) =>
-    presentation === "Closed" ? -2 : keyboard !== "NoKeyboard" || c.draft !== "" || c.voice || c.turn !== "Ready" ? -3 :
-      wake.phase === "Dormant" ? c.generation : -1))
+  const openings = Stream.changes(Stream.map(workspace.changes, ({ assistant: { presentation, conversation: c }, wake }) =>
+    presentation === "Closed" ? -2 : c.voice || c.turn !== "Ready" ? -3 : wake.phase === "Dormant" ? c.generation : -1))
   try Stream.runForEach(openings, effect (token) => {
     if (token === -2) {
       if (!openedNow) closedAt = try Clock.currentTimeMillis
@@ -439,9 +438,9 @@ effect function onEachOpening(workspace: Workspaces.Shape, listen: (token: numbe
     else if (token >= 0 && openedNow) {
       openedNow = false
       const now = try Clock.currentTimeMillis
-      const { messages } = (try workspace.get()).assistant.conversation
+      const { conversation: { messages }, keyboard } = (try workspace.get()).assistant
       const kind: Greeting | undefined = messages.length === 0 ? "New" : closedAt === undefined || now - closedAt >= greetAgainAfterMs ? "Returning" : undefined
-      try Effect.ignore(listen(token))
+      if (keyboard === "NoKeyboard") try Effect.ignore(listen(token))
       if (kind !== undefined) try Effect.ignore(greet(kind))
     }
   })
