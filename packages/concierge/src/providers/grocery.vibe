@@ -1,0 +1,66 @@
+// spec/concierge/groceryAndErrands.md, "Story: Build a shared grocery list and reviewable cart with clinical note isolation"
+import type { GroceryChannel, SubstitutionPolicy } from "../../gen/concierge__groceryAndErrands.effect.vibe"
+import {
+  type ProviderBoundaryError,
+  requireZeroPhiField,
+  requirePositiveInt,
+  requireHttpsEndpointConfig,
+  resolveIdempotencyKey,
+  runProviderHttp,
+} from "./boundary.vibe"
+import {
+  postGroceryOrder,
+} from "../providerHttp.ts"
+import type { ConciergeProvidersHttpEnv } from "./env.ts"
+
+export type GroceryCartSubmitRequest = {
+  readonly channel: GroceryChannel
+  readonly totalCents: number
+  readonly deliveryNote: string
+  readonly substitution: SubstitutionPolicy
+  readonly idempotencyKey?: string
+}
+
+export type GrocerySubmissionReceipt = {
+  readonly orderRef: string
+  readonly channel: GroceryChannel
+  readonly totalCents: number
+}
+
+export service GroceryMerchantProvider {
+  static readonly key = "@repo/concierge/GroceryMerchantProvider"
+  submitCart(req: GroceryCartSubmitRequest): GrocerySubmissionReceipt!ProviderBoundaryError
+}
+
+export function makeGroceryMerchantProviderHttp(env: ConciergeProvidersHttpEnv, timeoutMs: number, fetchImpl?: typeof fetch) {
+  return Layer.succeed(GroceryMerchantProvider, {
+    effect submitCart(req: GroceryCartSubmitRequest) {
+      try requirePositiveInt("GroceryMerchantProvider", "submitCart", "totalCents", req.totalCents)
+      const deliveryNote = try requireZeroPhiField("GroceryMerchantProvider", "submitCart", "deliveryNote", req.deliveryNote)
+      const idempotencyKey = try resolveIdempotencyKey(
+        "GroceryMerchantProvider",
+        "submitCart",
+        req.idempotencyKey,
+        "grocery",
+        [req.channel, req.totalCents, deliveryNote, req.substitution],
+      )
+      const config = try requireHttpsEndpointConfig(
+        "GroceryMerchantProvider",
+        "submitCart",
+        env.GROCERY_API_URL,
+        env.GROCERY_API_KEY,
+        "Grocery merchant HTTPS API URL and API key are required",
+      )
+      const orderRef = try runProviderHttp("GroceryMerchantProvider", "submitCart", () =>
+        postGroceryOrder(
+          config,
+          { channel: req.channel, totalCents: req.totalCents, deliveryNote, substitution: req.substitution },
+          idempotencyKey,
+          timeoutMs,
+          fetchImpl,
+        ),
+      )
+      return { orderRef, channel: req.channel, totalCents: req.totalCents }
+    },
+  })
+}

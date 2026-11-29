@@ -1,4 +1,4 @@
-// spec/app/surface.md, "Story: Use the website under Grace's controls"; spec/app/shell.md, "Story: Reach everyday tasks from Home"
+// spec/app/surface.md, "Story: Use the website under Grace's controls"; spec/app/shell.md, "Story: Reach everyday tasks from Home"; spec/shared/emergencyResponse.md, "Story: Trigger unstoppable SOS with direct 911 fallback and BAA-gated dispatch"
 // The Capacitor bindings of the plugins MainActivity registers. Their types are the plugins' own
 // (definitions.ts); none of their runtime code is bundled. Beside them, what the WebView itself knows of the network.
 import { Capacitor, registerPlugin } from "@capacitor/core";
@@ -20,10 +20,13 @@ export type PrivateViewKind = "vault" | "browser" | "account" | "remoteRedacted"
 export type RemoteKillTrigger = "StopSafeZonePill" | "HardwareVolumeChord1s" | "LocalVoiceStopCommand";
 export type RemoteKillSwitchEvent = { readonly trigger: RemoteKillTrigger; readonly teardownMs: number };
 
+export type EmergencyDialStatus = "opened" | "unavailable";
+
 export type PrivateViewPlugin = {
   protect(input: { view: PrivateViewKind; active: boolean }): Promise<void>;
   setHostSurface?(input: { transparent: boolean }): Promise<void>;
   openVerificationApp(input: { app: PrivateVerificationApp }): Promise<void>;
+  dialEmergency?(): Promise<{ readonly status: EmergencyDialStatus }>;
   terminateRemoteSession?(input: { trigger: RemoteKillTrigger }): Promise<{ teardownMs: number }>;
   addListener?(event: "remoteKillSwitch", listener: (event: RemoteKillSwitchEvent) => void): Promise<PluginListenerHandle>;
 };

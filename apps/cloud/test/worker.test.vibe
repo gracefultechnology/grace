@@ -1,7 +1,7 @@
 import { assert, describe, it } from "@effect/vitest"
 import { NodeFileSystem } from "@effect/platform-node"
 import { Store, storeLayer, toText } from "@elizaos/cloud-worker"
-import { OutboundVoiceProvider, makeOutboundVoiceProviderMock } from "@repo/concierge"
+import { OutboundVoiceProvider, ProviderBoundaryError } from "@repo/concierge"
 import { AuditLogService, bytesToHex, defaultCryptoBackend, splitSecret2of2, zeroize } from "@repo/shared"
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse, HttpServerResponse } from "effect/http"
 import { sha256HexUtf8 } from "../src/enclaveCrypto.ts"
@@ -1647,7 +1647,20 @@ describe(`Phase 2 Enclave Care Circle, Zero-Knowledge Vault, Concierge Voice, an
         }),
       }
 
-      const voiceDeps: EnclaveDependencies = { voiceProvider: makeOutboundVoiceProviderMock() }
+      const voiceCarrier = (down?: string) => {
+        const answered = <A>(operation: string, receipt: A) => operation === down
+          ? Effect.fail(new ProviderBoundaryError({ provider: "OutboundVoiceProvider", operation, reason: "Telnyx 503 unavailable" }))
+          : Effect.succeed(receipt)
+        return Layer.succeed(OutboundVoiceProvider, {
+          dialFromSharedPool: ({ poolDid, attestation, brandedReason }) => answered("dialFromSharedPool", { callRef: "voice-pool-call-1", poolDid, attestation, brandedReason }),
+          playDisclosure: (callRef, disclosureText) => answered("playDisclosure", { callRef, disclosed: true as const, disclosureText }),
+          setHoldMonitor: (callRef, holdMonitorActive) => answered("setHoldMonitor", { callRef, holdMonitorActive }),
+          bridgeConference: (callRef, participantRef) => answered("bridgeConference", { callRef, participantRef, bridged: true as const }),
+          leaveVoicemail: (callRef, message) => answered("leaveVoicemail", { callRef, message }),
+          hangup: (callRef) => answered("hangup", { callRef, ended: true as const }),
+        })
+      }
+      const voiceDeps: EnclaveDependencies = { voiceProvider: voiceCarrier() }
       const voiceBaaEnv: EnclaveEnv = { ...defaultEnclaveEnv, TELNYX_BAA_EXECUTED: "true" }
       const voiceInjectedWithoutBaaDenied = try callEnclave(
         "POST",
@@ -1683,21 +1696,21 @@ describe(`Phase 2 Enclave Care Circle, Zero-Knowledge Vault, Concierge Voice, an
 
       const failedDisclose = try callVoice(
         { action: "disclose" },
-        { deps: { voiceProvider: makeOutboundVoiceProviderMock({ failOperation: { playDisclosure: "Telnyx 503 unavailable" } }) } },
+        { deps: { voiceProvider: voiceCarrier("playDisclosure") } },
       )
       try expectDeep(failedDisclose.status, 503)
       try expectDeep(failedDisclose.body.error, "outbound_voice_provider_error")
 
       const failedVoicemail = try callVoice(
         { action: "voicemail", callbackDisplay: "Please call Margaret back at 555-0142" },
-        { deps: { voiceProvider: makeOutboundVoiceProviderMock({ failOperation: { leaveVoicemail: "Telnyx 503 unavailable" } }) } },
+        { deps: { voiceProvider: voiceCarrier("leaveVoicemail") } },
       )
       try expectDeep(failedVoicemail.status, 503)
       try expectDeep(failedVoicemail.body.error, "outbound_voice_provider_error")
 
       const failedEnd = try callVoice(
         { action: "end" },
-        { deps: { voiceProvider: makeOutboundVoiceProviderMock({ failOperation: { hangup: "Telnyx 503 unavailable" } }) } },
+        { deps: { voiceProvider: voiceCarrier("hangup") } },
       )
       try expectDeep(failedEnd.status, 503)
       try expectDeep(failedEnd.body.error, "outbound_voice_provider_error")

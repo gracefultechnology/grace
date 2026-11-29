@@ -17,7 +17,9 @@ import {
   type SecretHomeAddress,
   type ServicePhase,
   type VendorSource,
+  canOpenServiceRequest,
   canPlaceVendorQuoteCall,
+  canTriggerUrgentHazardOverride,
   initial as homeServicesInitial,
   isHomeCaregiver,
   isHomeHousehold,
@@ -117,6 +119,7 @@ export service HomeServicesService {
   completeService(invoiceRef: string, by: HomeActor): HomeServiceStep!HomeServicesRejected
   cancelService(by: HomeActor): HomeServiceStep!HomeServicesRejected
   triggerUrgentHazardOverride(hazard: HazardKind, by: HomeActor): HomeServiceHazardResult!(HomeServicesRejected | EmergencyRejected)
+  resolveSafetyOverride(by: HomeActor): HomeServiceStep!HomeServicesRejected
 }
 
 export const homeServicesFromMachine = Layer.effect(
@@ -138,6 +141,14 @@ export const homeServicesFromMachine = Layer.effect(
       return try emergency.triggerSos(sosActor)
     }
 
+    effect function afterEmergencyResponse(by: HomeActor, report: HomeServiceStep!HomeServicesRejected) {
+      uninterruptible {
+        const emergencyState = try dispatchEmergencyOverride(by)
+        const step = try report
+        return { step, emergencyState }
+      }
+    }
+
     return {
       effect state() {
         return try homeMachine.get()
@@ -145,7 +156,7 @@ export const homeServicesFromMachine = Layer.effect(
       effect openServiceRequest(req: OpenHomeServiceRequest) {
         return try gate.withPermits(1)(
           effect {
-            const step = try homeMachine.send(
+            const open = homeMachine.send(
               {
                 type: "openServiceRequest",
                 budgetCapCents: req.budgetCapCents,
@@ -154,12 +165,10 @@ export const homeServicesFromMachine = Layer.effect(
               },
               req.by,
             )
-            const hasOverride = step.out.some((eff) => eff.tag === "TriggerEmergencySafetyOverride")
-            if (hasOverride) {
-              const emergencyState = try dispatchEmergencyOverride(req.by)
-              return { step, emergencyState }
-            }
-            return { step }
+            const allowed = canOpenServiceRequest(try homeMachine.get(), req.budgetCapCents, req.hazard, req.by)
+            return req.hazard !== "NoHazard" && allowed
+              ? try afterEmergencyResponse(req.by, open)
+              : { step: try open }
           },
         )
       },
@@ -271,11 +280,15 @@ export const homeServicesFromMachine = Layer.effect(
       effect triggerUrgentHazardOverride(hazard: HazardKind, by: HomeActor) {
         return try gate.withPermits(1)(
           effect {
-            const step = try homeMachine.send({ type: "triggerUrgentHazardOverride", hazard }, by)
-            const emergencyState = try dispatchEmergencyOverride(by)
-            return { step, emergencyState }
+            const trigger = homeMachine.send({ type: "triggerUrgentHazardOverride", hazard }, by)
+            return canTriggerUrgentHazardOverride(try homeMachine.get(), hazard, by)
+              ? try afterEmergencyResponse(by, trigger)
+              : { step: try trigger }
           },
         )
+      },
+      effect resolveSafetyOverride(by: HomeActor) {
+        return try gate.withPermits(1)(homeMachine.send({ type: "resolveSafetyOverride" }, by))
       },
     }
   },

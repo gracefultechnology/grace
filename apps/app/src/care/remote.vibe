@@ -1,0 +1,180 @@
+// spec/shared/remoteSession.md, "Story: Request consent-gated remote screen sharing by care plan mode"; spec/shared/remoteSession.md, "Story: Enforce hardware FLAG_SECURE redaction, stale-tap rejection, and safe-zone exclusion"; spec/shared/remoteSession.md, "Story: Guarantee unstoppable sub-150ms local senior kill switches"
+import { type KillTrigger, type RemoteActor, type RemoteControlMode, type RemoteSession, type RemoteSessionService, maxKillTeardownMs } from "@repo/shared"
+import { Machine as Workspaces, privateSurfaceActive } from "../../gen/app__workspace.effect.vibe"
+import type { EnclaveSyncClient } from "../enclaveClient.vibe"
+import type { PrivateViewPlugin, RemoteKillSwitchEvent } from "../surfacePlugin.ts"
+import type { CarePlatformSnapshot, CareServiceSurface, RefreshCare, RunCareEffect } from "./model.vibe"
+
+export type RemoteHelpRequest = { readonly mode: RemoteControlMode; readonly by: Exclude<RemoteActor, "RemoteSenior" | "RemoteTabletHost"> }
+
+const VOICE_STOP_SHARING = /\b(?:hey grace )?stop sharing\b/
+
+function isLocalVoiceStopSharing(text: string): boolean {
+  const normalized = text.trim().toLowerCase().replace(/[^a-z\s]/g, " ").replace(/\s+/g, " ")
+  return VOICE_STOP_SHARING.test(normalized)
+}
+
+export function isRemoteSessionStoppable(phase: RemoteSession["phase"]): boolean {
+  return phase === "AwaitingSeniorApproval" || phase === "Countdown10s" || phase === "RemoteActive"
+}
+
+export function isRemoteStopPillVisible(phase: RemoteSession["phase"]): boolean {
+  return phase === "Countdown10s" || phase === "RemoteActive"
+}
+
+export effect function applyRemoteRedaction(privacy: PrivateViewPlugin | undefined, active: boolean) {
+  if (privacy !== undefined) {
+    tryPromise(() => privacy.protect({ view: "remoteRedacted", active })) catch effect (error) =>
+      try logWarning("Remote screen redaction change failed", error)
+  }
+}
+
+export effect function executeKillSwitch(
+  remote: RemoteSessionService.Shape,
+  gate: Semaphore.Semaphore,
+  scope: Scope.Scope,
+  privacy: PrivateViewPlugin | undefined,
+  enclave: EnclaveSyncClient,
+  trigger: KillTrigger,
+  refresh: RefreshCare,
+  nativeTeardownMs?: number,
+  onlyPhase?: RemoteSession["phase"],
+): CarePlatformSnapshot!! {
+  return try gate.withPermits(1)(effect {
+    const before = try remote.state()
+    if (!isRemoteSessionStoppable(before.phase) || (onlyPhase !== undefined && before.phase !== onlyPhase)) return try refresh()
+    const startedAt = try Clock.currentTimeMillis
+    const terminator = nativeTeardownMs === undefined ? privacy?.terminateRemoteSession?.bind(privacy) : undefined
+    const nativePromise: Promise<{ teardownMs: number }> | undefined = terminator === undefined
+      ? undefined
+      : Effect.try(() => terminator({ trigger })) catch effect (error) => {
+          try logWarning("Remote kill native teardown could not start", error)
+          return undefined
+        }
+    const measured = Math.max(1, Math.round((try Clock.currentTimeMillis) - startedAt))
+    const reported = nativeTeardownMs !== undefined && nativeTeardownMs > 0 ? Math.round(nativeTeardownMs) : undefined
+    const teardownMs = reported ?? measured
+    const slaBreached = teardownMs >= maxKillTeardownMs
+    let killRecorded = false
+    if (!slaBreached) {
+      killRecorded = Effect.as(remote.localKillSwitch(trigger, teardownMs, "RemoteSenior"), true) catch effect (error) => {
+        try logError("Remote kill switch rejected (teardown " + String(teardownMs) + "ms)", error)
+        return false
+      }
+    } else {
+      try logError("Remote kill switch SLA breach (teardown " + String(teardownMs) + "ms >= " + String(maxKillTeardownMs) + "ms)", { trigger, teardownMs })
+    }
+    if (!killRecorded) {
+      remote.disconnect(before.requester) catch effect (error) =>
+        try logError("Remote kill fallback disconnect failed", error)
+    }
+    if (nativePromise !== undefined) {
+      const running = nativePromise
+      try fork.in(scope) effect {
+        const outcome: { teardownMs: number } | undefined = tryPromise(() => running) catch effect (error) => {
+          try logWarning("Remote kill native teardown failed", error)
+          return undefined
+        }
+        if (outcome !== undefined && outcome.teardownMs >= maxKillTeardownMs) {
+          try logError("Remote kill native teardown exceeded 150ms SLA", outcome.teardownMs)
+          enclave.appendAudit({ category: "RemoteControl", resultKind: "AllowAudit", actionCode: "tablet_remote_kill_sla_breach_" + trigger }) catch effect (error) =>
+            try logWarning("Enclave remote kill audit sync failed", error)
+        }
+      }
+    } else if (terminator === undefined && nativeTeardownMs === undefined && before.videoRedacted) {
+      try fork.in(scope) applyRemoteRedaction(privacy, false)
+    }
+    const actionCode = slaBreached || !killRecorded
+      ? "tablet_remote_kill_sla_breach_" + trigger
+      : "tablet_remote_kill_" + trigger
+    if (enclave.configured) {
+      try fork.in(scope) effect {
+        enclave.appendAudit({ category: "RemoteControl", resultKind: "AllowAudit", actionCode }) catch effect (error) =>
+          try logWarning("Enclave remote kill audit sync failed", error)
+      }
+    }
+    return try refresh(null)
+  })
+}
+
+export effect function wireWorkspaceAndKillListeners(
+  remote: RemoteSessionService.Shape,
+  activeSurface: Ref.Ref<CareServiceSurface | null>,
+  gate: Semaphore.Semaphore,
+  scope: Scope.Scope,
+  privacy: PrivateViewPlugin | undefined,
+  enclave: EnclaveSyncClient,
+  refresh: RefreshCare,
+  inbound: Stream.Stream<RemoteHelpRequest>,
+) {
+  const workspace = try Workspaces
+  let protectedMirrored = false
+  try fork.scoped Stream.runForEach(workspace.changes, effect (state) => {
+    const isPrivate = privateSurfaceActive(state)
+    let changed = false
+    if (isPrivate && !protectedMirrored) {
+      protectedMirrored = true
+      const entered = remote.enterProtectedSurface("RemoteTabletHost") catch () => undefined
+      if (entered?.videoRedacted) try applyRemoteRedaction(privacy, true)
+      changed = true
+    } else if (!isPrivate && protectedMirrored) {
+      protectedMirrored = false
+      const left = remote.leaveProtectedSurface("RemoteTabletHost") catch () => undefined
+      if (!left?.videoRedacted) try applyRemoteRedaction(privacy, false)
+      changed = true
+    }
+    if ((state.device.surface !== "Home" || state.device.readiness === "Sleeping") && (try Ref.get(activeSurface)) !== null) {
+      const cleared = try gate.withPermits(1)(effect {
+        const live = try workspace.get()
+        if ((live.device.surface !== "Home" || live.device.readiness === "Sleeping") && (try Ref.get(activeSurface)) !== null) {
+          try Ref.set(activeSurface, null)
+          return true
+        }
+        return false
+      })
+      if (cleared) changed = true
+    }
+    if (changed) try refresh()
+  })
+  try fork.scoped Stream.runForEach(inbound, (request) => gate.withPermits(1)(effect {
+    remote.requestSession(request.mode, request.by) catch effect (error) => try logWarning("Remote help request refused", error)
+    try refresh(null)
+  }))
+  const listen = privacy?.addListener?.bind(privacy)
+  if (listen !== undefined) {
+    try fork.scoped Stream.runForEach(
+      Stream.callback<RemoteKillSwitchEvent>((queue) => acquireRelease(
+        tryPromise(() => listen("remoteKillSwitch", (event) => { Queue.offerUnsafe(queue, event) })),
+        (handle) => Effect.ignore(tryPromise(() => handle.remove())),
+      ).pipe(Effect.ignore)),
+      (event) => Effect.asVoid(executeKillSwitch(remote, gate, scope, privacy, enclave, event.trigger, refresh, event.teardownMs)),
+    )
+  }
+}
+
+export function remoteHandlers(
+  remote: RemoteSessionService.Shape,
+  gate: Semaphore.Semaphore,
+  scope: Scope.Scope,
+  privacy: PrivateViewPlugin | undefined,
+  enclave: EnclaveSyncClient,
+  refresh: RefreshCare,
+  run: RunCareEffect,
+) {
+  const killRemoteSession = (trigger: KillTrigger) => executeKillSwitch(remote, gate, scope, privacy, enclave, trigger, refresh)
+  return {
+    handleLocalVoiceStop: (text: string) => effect {
+      if (!isLocalVoiceStopSharing(text)) return false
+      const current = try remote.state()
+      if (!isRemoteSessionStoppable(current.phase)) return false
+      try killRemoteSession("LocalVoiceStopCommand")
+      return true
+    },
+    approveRemoteHelp: (mode: RemoteControlMode) => run(effect () => {
+      const next = try remote.approveSession(mode, "RemoteSenior")
+      if (next.videoRedacted) try applyRemoteRedaction(privacy, true)
+    }),
+    declineRemoteHelp: () => executeKillSwitch(remote, gate, scope, privacy, enclave, "StopSafeZonePill", refresh, undefined, "AwaitingSeniorApproval"),
+    killRemoteSession,
+  }
+}

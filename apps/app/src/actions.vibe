@@ -53,11 +53,9 @@ const mailActions: ReadonlySet<GraceAction["kind"]> = new Set([
 ])
 const tapOnlyCareActions: ReadonlySet<CareAction["kind"]> = new Set([
   "approveRemoteHelp",
-  "manageDropIn",
   "dialLocal911",
   "cancelSosCountdown",
   "startSosCountdown",
-  "ringFamily",
 ])
 
 function civil(day: string) {

@@ -33,21 +33,21 @@ import {
   boardingBufferFor,
   conciergeLive,
   conciergeOrchestratorLive,
-  conciergeProvidersMockLayer,
   groceryInitial,
   groceryLive,
+  homeServicesInitial,
   homeServicesLive,
   humanDeskLive,
   isSpikeOver25Percent,
   isValidRxCui,
   makeConciergeProvidersHttpLayer,
-  makeConciergeProvidersMockLayer,
   makeRxNormOpenFdaDrugLookupProvider,
   medicationsLive,
   needsCaregiverApproval,
   outboundVoicePoolLive,
   ridePlanningLive,
 } from "../src/index.vibe"
+import { conciergeProvidersMockLayer, makeConciergeProvidersMockLayer } from "./providerMocks.vibe"
 
 module node {
   /** @throws {never} */
@@ -1305,7 +1305,19 @@ it.effect(
             sosState.direct911Dialed,
             sosState.caregiverCriticalAlertSent,
           ],
-          ["SafetyOverrideActive", true, "EmergencyActive", "EmergencyActive", true, true],
+          ["SafetyOverrideActive", true, "EmergencyActive", "EmergencyActive", false, true],
+        )
+        try assertDeep((try home.resolveSafetyOverride("SeniorOwner")).state, homeServicesInitial)
+        const again = try home.triggerUrgentHazardOverride("ElectricalFire", "SeniorOwner")
+        try assertDeep(
+          [again.step.state.phase, again.step.state.hazard, again.emergencyState?.incidentId],
+          ["SafetyOverrideActive", "ElectricalFire", 1],
+        )
+        try emergency.resolve("SosSenior")
+        const reportedAgain = try home.triggerUrgentHazardOverride("GasLeak", "SeniorOwner")
+        try assertDeep(
+          [reportedAgain.step.state.hazard, reportedAgain.emergencyState?.phase, reportedAgain.emergencyState?.incidentId],
+          ["GasLeak", "EmergencyActive", 2],
         )
       }
 

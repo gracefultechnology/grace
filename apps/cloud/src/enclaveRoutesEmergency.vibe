@@ -74,7 +74,7 @@ export effect function handleEmergencySosPost(request: Request, env: EnclaveEnv,
         const next = match (body) {
           when { action: "configureTier", let tier }: try emergency.configureTier(tier, serverUlBaaExecuted, emergencyActor);
           when { action: "triggerSos" }: try emergency.triggerSos(emergencyActor);
-          when { action: "dial911" }: try emergency.dialLocal911Fallback(emergencyActor);
+          when { action: "dial911" }: try Effect.andThen(emergency.dialLocal911Fallback(emergencyActor), emergency.record911Dialed("DialerOpened", emergencyActor));
           when { action: "resolve" }: try emergency.resolve(emergencyActor);
           when { action: "completeReview" }: try emergency.completeReview(emergencyActor);
         }

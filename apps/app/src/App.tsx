@@ -21,6 +21,7 @@ import { Browser } from "./Browser.tsx";
 import { appointmentWeekday, Calendar, hostedAppointmentDate, hostedAppointmentDisplay } from "./Calendar.tsx";
 import { dayOf, relative, timeLabel } from "./calendar.vibe";
 import { type CarePlatformSnapshot, type CareServiceSurface, isRemoteStopPillVisible } from "./carePlatform.vibe";
+import { deliveryWords, dialWords } from "./care/words.ts";
 import { Email } from "./Email.tsx";
 import { Files } from "./Files.tsx";
 import { Grace } from "./Grace.tsx";
@@ -266,78 +267,43 @@ const selectCanVisitHome = (w: Workspace | undefined) =>
 
 const selectCareSurfaceOpen = (snapshot: CarePlatformSnapshot) => snapshot.activeSurface !== null;
 
-const selectHomeCare = ({ call, medications, ride, grocery, emergency, wellness, homeService, sosCountdownSec, activeMusicStation }: CarePlatformSnapshot) =>
-  ({ call, medications, ride, grocery, emergency, wellness, homeService, sosCountdownSec, activeMusicStation });
+const selectHomeCare = ({ emergency, sosCountdownSec, sosDelivery }: CarePlatformSnapshot) => ({ emergency, sosCountdownSec, sosDelivery });
 
 type HomeCare = ReturnType<typeof selectHomeCare>;
 
+const plannedServices: readonly { surface: CareServiceSurface; title: string }[] = [
+  { surface: "CallFamily", title: "Call Family" },
+  { surface: "Medications", title: "Medications" },
+  { surface: "RidesAndGroceries", title: "Rides & Groceries" },
+  { surface: "Music", title: "Music" },
+  { surface: "HomeAndConcierge", title: "Home & Concierge" },
+];
+
 function buildHomeServiceCards(
-  { call, medications, ride, grocery, emergency, wellness, homeService, sosCountdownSec, activeMusicStation }: HomeCare,
+  { emergency, sosCountdownSec, sosDelivery }: HomeCare,
   openSurface: (surface: CareServiceSurface) => void,
 ): readonly HomeServiceCardProps[] {
-  const callStatus = call.phase === "CallConnected" ? "On a call" : call.phase === "Ringing" ? "Incoming call" : call.phase === "DropInCountdown" ? "Drop-In starting" : "Family and friends only";
-  const medStatus = medications.doseStatus === "DoseTaken" ? "Today’s dose taken" : medications.doseStatus === "DoseSnoozed" ? "Reminder snoozed" : medications.doseStatus === "DoseReminded" ? "Time for your dose" : "Daily reminders";
-  const rideStatus = ride.provider === "NoProvider"
-    ? (grocery.itemCount > 0 ? `${grocery.itemCount} grocery items` : "Rides and groceries")
-    : ride.outboundPhase === "OutboundCompleted"
-      ? (ride.returnPhase === "ReturnFlexibleStaged" ? "Ready to go home" : "Arrived")
-      : ride.outboundPhase === "OutboundPlanned" ? "Ride booked" : "Driver on the way";
-  const emergencyStatus = emergency.phase === "EmergencyActive" ? "Help is on the way" : sosCountdownSec !== null ? `Sending in ${sosCountdownSec}s` : "Call 911 or alert family";
-  const homeStatus = homeService.phase === "SafetyOverrideActive" ? "Urgent help requested" : homeService.phase === "QuotePendingApproval" ? "Waiting for approval" : "Trusted local pros";
+  const active = emergency.phase === "EmergencyActive";
+  const cards: readonly HomeServiceCardProps[] = plannedServices.map(({ surface, title }) => ({
+    title,
+    status: "Not set up",
+    rows: [],
+    actionLabel: "Open",
+    onClick: () => openSurface(surface),
+  }));
   return [
-    {
-      title: "Call Family",
-      status: callStatus,
-      badge: call.phase === "CallConnected" ? "Live" : undefined,
-      badgeTone: "signal",
-      rows: [{ id: "call-circle", label: "Video and voice", detail: "With captions" }],
-      actionLabel: call.phase === "CallConnected" ? "Open Call" : "Call",
-      onClick: () => openSurface("CallFamily"),
-    },
-    {
-      title: "Medications",
-      status: medStatus,
-      badge: medications.refillStatus === "RefillRequested" ? "Refill sent" : undefined,
-      badgeTone: medications.doseStatus === "DoseTaken" ? "ok" : "lavender",
-      rows: [{ id: "med-summary", label: "Daily schedule", detail: "Take, snooze or refill" }],
-      actionLabel: "Open",
-      onClick: () => openSurface("Medications"),
-    },
-    {
-      title: "Rides & Groceries",
-      status: rideStatus,
-      rows: [{ id: "rides-summary", label: "Accessible rides", detail: "And a shared grocery list" }],
-      actionLabel: "Open",
-      onClick: () => openSurface("RidesAndGroceries"),
-    },
+    ...cards.slice(0, 3),
     {
       title: "Emergency Help",
-      status: emergencyStatus,
-      badge: emergency.phase === "EmergencyActive" ? "Active" : undefined,
+      status: active ? deliveryWords[sosDelivery] : sosCountdownSec !== null ? `Sending in ${sosCountdownSec}s` : "Call 911 or send an alert",
+      badge: active ? "Active" : undefined,
       badgeTone: "destructive",
       tone: "emergency",
-      rows: [{ id: "sos-summary", label: "Send SOS or call 911", detail: "Your passwords and billing stay locked" }],
+      rows: [{ id: "sos-summary", label: "Send SOS or call 911", detail: "Gas leak, flood or fire too" }],
       actionLabel: "Emergency",
       onClick: () => openSurface("EmergencyHelp"),
     },
-    {
-      title: "Music",
-      status: wellness.activeModuleOpen ? "Now playing" : "Ad-free listening",
-      badge: wellness.activeModuleOpen ? "Playing" : undefined,
-      badgeTone: "ok",
-      rows: [{ id: "music-summary", label: activeMusicStation, detail: "Radio, playlists and audiobooks" }],
-      actionLabel: "Listen",
-      onClick: () => openSurface("Music"),
-    },
-    {
-      title: "Home & Concierge",
-      status: homeStatus,
-      badge: homeService.phase === "SafetyOverrideActive" ? "Urgent" : undefined,
-      badgeTone: "destructive",
-      rows: [{ id: "home-summary", label: "Quotes from vetted pros", detail: "Your address stays private" }],
-      actionLabel: "Open",
-      onClick: () => openSurface("HomeAndConcierge"),
-    },
+    ...cards.slice(3),
   ];
 }
 
@@ -843,6 +809,7 @@ const selectRemoteApprovalSlice = (snapshot: CarePlatformSnapshot) => ({
   phase: snapshot.remote.phase,
   requestedMode: snapshot.remote.requestedMode,
   requester: snapshot.remote.requester,
+  emergencyActive: snapshot.emergency.phase === "EmergencyActive",
 });
 
 function RemoteApprovalOverlay() {
@@ -880,6 +847,9 @@ function RemoteApprovalOverlay() {
             label="Decline"
             onClick={() => void run((care) => care.declineRemoteHelp())}
           />
+          {slice.emergencyActive && (
+            <Button variant="warn" size="pill" onClick={() => void run((care) => care.call911())}>Call 911</Button>
+          )}
         </div>
       </DialogContent>
     </Dialog>
@@ -893,9 +863,8 @@ const selectEmergencyBannerSlice = (workspace: Workspace | undefined) => workspa
 
 const selectEmergencySeniorSlice = (snapshot: CarePlatformSnapshot) => ({
   seniorBannerVisible: snapshot.emergency.seniorBannerVisible,
-  breakGlassActive: snapshot.emergency.breakGlassActive,
-  breakGlassRemainingMin: snapshot.emergency.breakGlassRemainingMin,
-  direct911Dialed: snapshot.emergency.direct911Dialed,
+  sosDelivery: snapshot.sosDelivery,
+  lastDial: snapshot.lastDial,
   onEmergencySurface: snapshot.activeSurface === "EmergencyHelp",
 });
 
@@ -923,27 +892,18 @@ function EmergencySeniorBanner() {
       <div
         role="alert"
         data-emergency-senior-banner
-        className="flex min-h-[64px] flex-wrap items-center justify-between gap-3 rounded-window border border-destructive/40 bg-destructive px-5 py-2 text-destructive-foreground shadow-prominent"
+        className="pointer-events-auto flex min-h-[64px] flex-wrap items-center justify-between gap-3 rounded-window border border-destructive/40 bg-destructive px-5 py-2 text-destructive-foreground shadow-prominent"
       >
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-body font-bold">
-            {care.breakGlassActive
-              ? `Emergency Active · Medical info shared (${care.breakGlassRemainingMin} min)`
-              : "Emergency Active"}
+            Emergency Active · {deliveryWords[care.sosDelivery]}
           </span>
-          {care.direct911Dialed ? (
-            <span className="text-detail font-semibold">· 911 called</span>
-          ) : null}
+          {care.lastDial && <span className="text-detail font-semibold">{dialWords[care.lastDial]}</span>}
         </div>
-        {showOpenButton ? (
-          <Button
-            variant="capsule"
-            size="compact"
-            onClick={openEmergencyHelp}
-          >
-            Open Emergency Help
-          </Button>
-        ) : null}
+        <div className="flex flex-wrap gap-3">
+          <Button variant="warn" size="compact" onClick={() => void run((service) => service.call911())}>Call 911</Button>
+          {showOpenButton && <Button variant="capsule" size="compact" onClick={openEmergencyHelp}>Open Emergency Help</Button>}
+        </div>
       </div>
     </OverPage>
   );

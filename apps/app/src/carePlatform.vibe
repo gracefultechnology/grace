@@ -1,111 +1,20 @@
-// spec/shared/calling.md, "Story: Place trusted-circle 1:1 and group calls without a dedicated agent phone number"; spec/shared/calling.md, "Story: Enforce consented trusted Drop-In with audible countdown and senior reject"; spec/shared/emergencyResponse.md, "Story: Trigger unstoppable SOS with direct 911 fallback and BAA-gated dispatch"; spec/shared/emergencyResponse.md, "Story: Issue 15-minute Emergency Medical Break-Glass strictly barred from vault and billing"; spec/shared/remoteSession.md, "Story: Enforce hardware FLAG_SECURE redaction, stale-tap rejection, and safe-zone exclusion"; spec/shared/remoteSession.md, "Story: Guarantee unstoppable sub-150ms local senior kill switches"; spec/platform/nonSamdGuardrails.md, "Story: Restrict consumer AI health and wellness outputs to non-diagnostic, non-dosing boundaries"; spec/platform/wellnessAndEnrichment.md, "Story: Offer senior-paced proactive daily check-ins respecting quiet hours, snooze and opt-out"; spec/platform/wellnessAndEnrichment.md, "Story: Toggle enrichment modules and enforce ManagedMemorySupport Layout Stability Lock"; spec/concierge/medicationsAndRefills.md, "Story: Track verified medication schedules, adherence and non-SaMD drug lookups"; spec/concierge/medicationsAndRefills.md, "Story: Coordinate T-7 day pharmacy refills and escalate exceptions"; spec/concierge/ridePlanning.md, "Story: Plan an appointment-linked ride with mobility buffers and zero driver PHI"; spec/concierge/ridePlanning.md, "Story: Track live ETA, fail over providers and preserve the flexible return leg"; spec/concierge/groceryAndErrands.md, "Story: Build a shared grocery list and reviewable cart with clinical note isolation"; spec/concierge/homeServices.md, "Story: Vet home-service quotes without exposing address or personal phone"; spec/concierge/homeServices.md, "Story: Override vendor dispatch immediately on urgent home hazards"
-import {
-  type DrugLabelInfo,
-  GroceryService,
-  type GroceryOrder,
-  type HazardKind,
-  type HomeServiceDispatch,
-  HomeServicesService,
-  type MedicationRoutine,
-  MedicationsService,
-  type MultiLegRide,
-  type OutboundCall,
-  OutboundVoicePoolService,
-  RidePlanningService,
-  groceryLive,
-  homeServicesLive,
-  makeConciergeProvidersMockLayer,
-  medicationsLive,
-  outboundVoicePoolLive,
-  ridePlanningLive,
-} from "@repo/concierge"
-import {
-  type EnrichmentModule,
-  type NonSamdGuard,
-  NonSamdGuardrailService,
-  type WellnessEnrichment,
-  WellnessRhythmService,
-  nonSamdGuardrailLive,
-  phiEnclaveLive,
-  wellnessRhythmLive,
-  zoneTwoScrubberLive,
-} from "@repo/platform"
-import {
-  AuditLogService,
-  type CallMedia,
-  CallingService,
-  type CaptionMode,
-  type Emergency,
-  EmergencyService,
-  type FamilyCall,
-  type KillTrigger,
-  type RemoteActor,
-  type RemoteCarePlan,
-  type RemoteControlMode,
-  type RemoteSession,
-  RemoteSessionService,
-  auditLogLive,
-  callingLive,
-  emergencyLive,
-  maxKillTeardownMs,
-  remoteSessionLive,
-} from "@repo/shared"
-import { Machine as Workspaces, privateSurfaceActive } from "../gen/app__workspace.effect.vibe"
+// spec/shared/emergencyResponse.md, "Story: Trigger unstoppable SOS with direct 911 fallback and BAA-gated dispatch"; spec/shared/remoteSession.md, "Story: Enforce hardware FLAG_SECURE redaction, stale-tap rejection, and safe-zone exclusion"; spec/shared/remoteSession.md, "Story: Guarantee unstoppable sub-150ms local senior kill switches"; spec/platform/nonSamdGuardrails.md, "Story: Restrict consumer AI health and wellness outputs to non-diagnostic, non-dosing boundaries"; spec/platform/wellnessAndEnrichment.md, "Story: Offer senior-paced proactive daily check-ins respecting quiet hours, snooze and opt-out"
+import { NonSamdGuardrailService, WellnessRhythmService, nonSamdGuardrailLive, wellnessRhythmLive } from "@repo/platform"
+import { EmergencyService, type KillTrigger, type RemoteControlMode, type RemoteSession, RemoteSessionService, emergencyLive, remoteSessionLive } from "@repo/shared"
+import type { CarePlatformSnapshot, CareServiceSurface, RunCareEffect, UrgentHazard } from "./care/model.vibe"
+import { type RemoteHelpRequest, remoteHandlers, wireWorkspaceAndKillListeners } from "./care/remote.vibe"
+import { makeSosRefs, sosHandlers } from "./care/sos.vibe"
+import { wellnessHandlers } from "./care/wellness.vibe"
 import { createEnclaveClient, type EnclaveSyncClient } from "./enclaveClient.vibe"
-import type { PrivateViewPlugin, RemoteKillSwitchEvent } from "./surfacePlugin.ts"
+import type { PrivateViewPlugin } from "./surfacePlugin.ts"
 
-export type CareServiceSurface =
-  | "CallFamily"
-  | "Medications"
-  | "RidesAndGroceries"
-  | "EmergencyHelp"
-  | "Music"
-  | "HomeAndConcierge"
+export type { CarePlatformSnapshot, CareServiceSurface, RemoteHelpRequest }
+export { isRemoteSessionStoppable, isRemoteStopPillVisible } from "./care/remote.vibe"
 
-export type BreakGlassAccessSnapshot = {
-  readonly medicalProfile: boolean
-  readonly dnrPolst: boolean
-  readonly passwordVault: boolean
-  readonly billPayFinancial: boolean
-}
-
-export type CarePlatformSnapshot = {
-  readonly activeSurface: CareServiceSurface | null
-  readonly auditCount: number
-  readonly remote: RemoteSession
-  readonly call: FamilyCall
-  readonly emergency: Emergency
-  readonly breakGlass: BreakGlassAccessSnapshot
-  readonly nonSamd: NonSamdGuard
-  readonly wellness: WellnessEnrichment
-  readonly medications: MedicationRoutine
-  readonly ride: MultiLegRide
-  readonly grocery: GroceryOrder
-  readonly homeService: HomeServiceDispatch
-  readonly outboundVoice: OutboundCall
-  readonly sosCountdownSec: number | null
-  readonly lastDrugLabel: DrugLabelInfo | null
-  readonly activeMusicStation: string
-  readonly morningMood: string | null
-  readonly lastNotice: string | null
-}
-
-const TABLET_HOUSEHOLD_ID = "tablet-household"
-const TABLET_ENCLAVE_HOUSEHOLD_ID = 1
-const DEFAULT_MUSIC_STATION = "Classical Morning Radio"
-const VOICE_STOP_SHARING = /\b(?:hey grace )?stop sharing\b/
-
-function isLocalVoiceStopSharing(text: string): boolean {
-  const normalized = text.trim().toLowerCase().replace(/[^a-z\s]/g, " ").replace(/\s+/g, " ")
-  return VOICE_STOP_SHARING.test(normalized)
-}
-
-export function isRemoteSessionStoppable(phase: RemoteSession["phase"]): boolean {
-  return phase === "AwaitingSeniorApproval" || phase === "Countdown10s" || phase === "RemoteActive"
-}
-
-export function isRemoteStopPillVisible(phase: RemoteSession["phase"]): boolean {
-  return phase === "Countdown10s" || phase === "RemoteActive"
+export type CareBoundary = {
+  readonly enclave?: EnclaveSyncClient
+  readonly remoteSession?: RemoteSession
+  readonly remoteRequests?: Stream.Stream<RemoteHelpRequest>
 }
 
 export service CarePlatform {
@@ -114,702 +23,62 @@ export service CarePlatform {
   openServiceSurface(surface: CareServiceSurface): CarePlatformSnapshot!!
   closeServiceSurface(): CarePlatformSnapshot!!
   handleLocalVoiceStop(text: string): boolean!!
-  configureRemoteCarePlan(plan: RemoteCarePlan): CarePlatformSnapshot!!
-  requestRemoteHelp(mode: RemoteControlMode, by?: RemoteActor): CarePlatformSnapshot!!
   approveRemoteHelp(mode: RemoteControlMode): CarePlatformSnapshot!!
   declineRemoteHelp(): CarePlatformSnapshot!!
-  tickRemoteCountdown(elapsedSec: number): CarePlatformSnapshot!!
   killRemoteSession(trigger: KillTrigger): CarePlatformSnapshot!!
-  ringFamilyMember(callerId: string, media: CallMedia): CarePlatformSnapshot!!
-  answerFamilyCall(): CarePlatformSnapshot!!
-  joinFamilyGroup(memberId: string): CarePlatformSnapshot!!
-  setFamilyCaptionMode(mode: CaptionMode): CarePlatformSnapshot!!
-  endFamilyCall(): CarePlatformSnapshot!!
-  setDropInConsent(memberId: string, allow: boolean): CarePlatformSnapshot!!
-  startConsentedDropIn(callerId: string, media: CallMedia): CarePlatformSnapshot!!
-  verifyDefaultMedicationSchedule(): CarePlatformSnapshot!!
-  takeMedicationNow(): CarePlatformSnapshot!!
-  sendMedicationReminder(): CarePlatformSnapshot!!
-  recordMedicationTaken(): CarePlatformSnapshot!!
-  snoozeMedication(): CarePlatformSnapshot!!
-  lookupMedicationLabel(): CarePlatformSnapshot!!
-  requestMedicationRefill(): CarePlatformSnapshot!!
   completeMorningCheckIn(mood: string): CarePlatformSnapshot!!
   snoozeMorningCheckIn(): CarePlatformSnapshot!!
-  planAppointmentWavRide(): CarePlatformSnapshot!!
-  bookAccessibleRide(): CarePlatformSnapshot!!
-  headHomeFromAppointment(): CarePlatformSnapshot!!
-  reviewGroceryCart(totalCents: number): CarePlatformSnapshot!!
-  placeGroceryOrder(): CarePlatformSnapshot!!
-  requestHomeHelpQuote(): CarePlatformSnapshot!!
-  dispatchAppointmentRide(): CarePlatformSnapshot!!
-  failoverRideProvider(): CarePlatformSnapshot!!
-  completeOutboundRide(): CarePlatformSnapshot!!
-  triggerReadyToGoHome(): CarePlatformSnapshot!!
-  addSharedGroceryItems(count: number, restricted: boolean): CarePlatformSnapshot!!
-  buildSharedGroceryCart(totalCents: number): CarePlatformSnapshot!!
-  requestSharedGroceryCoSign(): CarePlatformSnapshot!!
-  approveSharedGroceryCart(): CarePlatformSnapshot!!
-  submitSharedGroceryCart(): CarePlatformSnapshot!!
   startSosCountdown(): CarePlatformSnapshot!!
   cancelSosCountdown(): CarePlatformSnapshot!!
   triggerEmergencySos(): CarePlatformSnapshot!!
-  dialDirect911(): CarePlatformSnapshot!!
-  invokeMedicalBreakGlass(): CarePlatformSnapshot!!
+  retryEmergencySos(): CarePlatformSnapshot!!
+  reportHomeHazard(hazard: UrgentHazard): CarePlatformSnapshot!!
+  call911(): CarePlatformSnapshot!!
   resolveEmergency(): CarePlatformSnapshot!!
-  openMusicProgram(station: string, modKind: EnrichmentModule): CarePlatformSnapshot!!
-  stopMusicProgram(): CarePlatformSnapshot!!
-  toggleEnrichmentModule(modKind: EnrichmentModule, enable: boolean): CarePlatformSnapshot!!
-  openHomeServiceRequest(): CarePlatformSnapshot!!
-  vetHomeServiceVendor(): CarePlatformSnapshot!!
-  collectHomeServiceQuote(): CarePlatformSnapshot!!
-  approveHomeServiceQuote(): CarePlatformSnapshot!!
-  dispatchApprovedHomePro(): CarePlatformSnapshot!!
-  triggerHomeHazardOverride(hazard: Exclude<HazardKind, "NoHazard">): CarePlatformSnapshot!!
 }
 
-type CareDeps = {
-  readonly audit: AuditLogService.Shape
-  readonly remote: RemoteSessionService.Shape
-  readonly calling: CallingService.Shape
-  readonly emergency: EmergencyService.Shape
-  readonly nonSamd: NonSamdGuardrailService.Shape
-  readonly wellness: WellnessRhythmService.Shape
-  readonly medications: MedicationsService.Shape
-  readonly ride: RidePlanningService.Shape
-  readonly grocery: GroceryService.Shape
-  readonly homeService: HomeServicesService.Shape
-  readonly outboundVoice: OutboundVoicePoolService.Shape
-}
+const snapshotKeys = [
+  "activeSurface", "remote", "emergency", "sosCountdownSec", "sosDelivery", "lastDial", "hazard", "nonSamd", "wellness", "morningMood", "lastNotice",
+] as const satisfies readonly (keyof CarePlatformSnapshot)[]
 
-type CareLocalRefs = {
-  readonly activeSurface: Ref.Ref<CareServiceSurface | null>
-  readonly sosCountdown: Ref.Ref<number | null>
-  readonly lastDrugLabel: Ref.Ref<DrugLabelInfo | null>
-  readonly activeMusicStation: Ref.Ref<string>
-  readonly morningMood: Ref.Ref<string | null>
-  readonly lastNotice: Ref.Ref<string | null>
-}
-
-effect function buildSnapshot(deps: CareDeps, refs: CareLocalRefs): CarePlatformSnapshot!! {
-  const read = try all({
-    activeSurface: Ref.get(refs.activeSurface),
-    audit: deps.audit.state(),
-    remote: deps.remote.state(),
-    call: deps.calling.state(),
-    emergency: deps.emergency.state(),
-    medicalProfile: deps.emergency.allows("ReadEmergencyMedicalProfile"),
-    dnrPolst: deps.emergency.allows("ReadDnrPolstAndInsurance"),
-    passwordVault: deps.emergency.allows("AccessPasswordVault"),
-    billPayFinancial: deps.emergency.allows("ExecuteBillPayOrFinancial"),
-    nonSamd: deps.nonSamd.state(),
-    wellness: deps.wellness.state(),
-    medications: deps.medications.state(),
-    ride: deps.ride.state(),
-    grocery: deps.grocery.state(),
-    homeService: deps.homeService.state(),
-    outboundVoice: deps.outboundVoice.state(),
-    sosCountdownSec: Ref.get(refs.sosCountdown),
-    lastDrugLabel: Ref.get(refs.lastDrugLabel),
-    activeMusicStation: Ref.get(refs.activeMusicStation),
-    morningMood: Ref.get(refs.morningMood),
-    lastNotice: Ref.get(refs.lastNotice),
-  }, { concurrency: "unbounded" })
-  return {
-    activeSurface: read.activeSurface,
-    auditCount: read.audit.lastSeq,
-    remote: read.remote,
-    call: read.call,
-    emergency: read.emergency,
-    breakGlass: {
-      medicalProfile: read.medicalProfile,
-      dnrPolst: read.dnrPolst,
-      passwordVault: read.passwordVault,
-      billPayFinancial: read.billPayFinancial,
-    },
-    nonSamd: read.nonSamd,
-    wellness: read.wellness,
-    medications: read.medications,
-    ride: read.ride,
-    grocery: read.grocery,
-    homeService: read.homeService,
-    outboundVoice: read.outboundVoice,
-    sosCountdownSec: read.sosCountdownSec,
-    lastDrugLabel: read.lastDrugLabel,
-    activeMusicStation: read.activeMusicStation,
-    morningMood: read.morningMood,
-    lastNotice: read.lastNotice,
-  }
-}
-
-function sameBreakGlass(x: BreakGlassAccessSnapshot, y: BreakGlassAccessSnapshot): boolean {
-  return x.medicalProfile === y.medicalProfile && x.dnrPolst === y.dnrPolst && x.passwordVault === y.passwordVault && x.billPayFinancial === y.billPayFinancial
-}
-
-function sameSnapshot(a: CarePlatformSnapshot, b: CarePlatformSnapshot): boolean {
-  return a.activeSurface === b.activeSurface &&
-    a.auditCount === b.auditCount &&
-    Object.is(a.remote, b.remote) &&
-    Object.is(a.call, b.call) &&
-    Object.is(a.emergency, b.emergency) &&
-    Object.is(a.breakGlass, b.breakGlass) &&
-    Object.is(a.nonSamd, b.nonSamd) &&
-    Object.is(a.wellness, b.wellness) &&
-    Object.is(a.medications, b.medications) &&
-    Object.is(a.ride, b.ride) &&
-    Object.is(a.grocery, b.grocery) &&
-    Object.is(a.homeService, b.homeService) &&
-    Object.is(a.outboundVoice, b.outboundVoice) &&
-    a.sosCountdownSec === b.sosCountdownSec &&
-    Object.is(a.lastDrugLabel, b.lastDrugLabel) &&
-    a.activeMusicStation === b.activeMusicStation &&
-    a.morningMood === b.morningMood &&
-    a.lastNotice === b.lastNotice
-}
-
-effect function collectCareDeps() {
-  return {
-    audit: try AuditLogService,
-    remote: try RemoteSessionService,
-    calling: try CallingService,
-    emergency: try EmergencyService,
-    nonSamd: try NonSamdGuardrailService,
-    wellness: try WellnessRhythmService,
-    medications: try MedicationsService,
-    ride: try RidePlanningService,
-    grocery: try GroceryService,
-    homeService: try HomeServicesService,
-    outboundVoice: try OutboundVoicePoolService,
-  }
-}
-
-effect function makeLocalRefs(): CareLocalRefs!! {
-  return {
-    activeSurface: try Ref.make<CareServiceSurface | null>(null),
-    sosCountdown: try Ref.make<number | null>(null),
-    lastDrugLabel: try Ref.make<DrugLabelInfo | null>(null),
-    activeMusicStation: try Ref.make(DEFAULT_MUSIC_STATION),
-    morningMood: try Ref.make<string | null>(null),
-    lastNotice: try Ref.make<string | null>(null),
-  }
-}
-
-effect function applyRemoteRedaction(privacy: PrivateViewPlugin | undefined, active: boolean) {
-  if (privacy !== undefined) {
-    tryPromise(() => privacy.protect({ view: "remoteRedacted", active })) catch effect (error) =>
-      try logWarning("Remote screen redaction change failed", error)
-  }
-}
-
-effect function executeKillSwitch(
-  deps: CareDeps,
-  gate: Semaphore.Semaphore,
-  scope: Scope.Scope,
-  privacy: PrivateViewPlugin | undefined,
-  enclave: EnclaveSyncClient,
-  trigger: KillTrigger,
-  refresh: (notice?: string | null) => CarePlatformSnapshot!!,
-  nativeTeardownMs?: number,
-  onlyPhase?: RemoteSession["phase"],
-): CarePlatformSnapshot!! {
-  return try gate.withPermits(1)(effect {
-    const before = try deps.remote.state()
-    if (!isRemoteSessionStoppable(before.phase) || (onlyPhase !== undefined && before.phase !== onlyPhase)) return try refresh()
-    const startedAt = try Clock.currentTimeMillis
-    const terminator = nativeTeardownMs === undefined ? privacy?.terminateRemoteSession?.bind(privacy) : undefined
-    const nativePromise: Promise<{ teardownMs: number }> | undefined = terminator === undefined
-      ? undefined
-      : Effect.try(() => terminator({ trigger })) catch effect (error) => {
-          try logWarning("Remote kill native teardown could not start", error)
-          return undefined
-        }
-    const measured = Math.max(1, Math.round((try Clock.currentTimeMillis) - startedAt))
-    const reported = nativeTeardownMs !== undefined && nativeTeardownMs > 0 ? Math.round(nativeTeardownMs) : undefined
-    const teardownMs = reported ?? measured
-    const slaBreached = teardownMs >= maxKillTeardownMs
-    let killRecorded = false
-    if (!slaBreached) {
-      killRecorded = Effect.as(deps.remote.localKillSwitch(trigger, teardownMs, "RemoteSenior"), true) catch effect (error) => {
-        try logError("Remote kill switch rejected (teardown " + String(teardownMs) + "ms)", error)
-        return false
-      }
-    } else {
-      try logError("Remote kill switch SLA breach (teardown " + String(teardownMs) + "ms >= " + String(maxKillTeardownMs) + "ms)", { trigger, teardownMs })
-    }
-    if (!killRecorded) {
-      deps.remote.disconnect(before.requester) catch effect (error) =>
-        try logError("Remote kill fallback disconnect failed", error)
-    }
-    if (nativePromise !== undefined) {
-      const running = nativePromise
-      try fork.in(scope) effect {
-        const outcome: { teardownMs: number } | undefined = tryPromise(() => running) catch effect (error) => {
-          try logWarning("Remote kill native teardown failed", error)
-          return undefined
-        }
-        if (outcome !== undefined && outcome.teardownMs >= maxKillTeardownMs) {
-          try logError("Remote kill native teardown exceeded 150ms SLA", outcome.teardownMs)
-          deps.audit.append({
-            householdId: TABLET_HOUSEHOLD_ID,
-            category: "RemoteControl",
-            resultKind: "AllowAudit",
-            actionCode: "tablet_remote_kill_sla_breach_" + trigger,
-            by: "AuditSenior",
-          }) catch effect (error) => try logWarning("Remote kill SLA audit entry was not recorded", error)
-        }
-      }
-    } else if (terminator === undefined && nativeTeardownMs === undefined && before.videoRedacted) {
-      try fork.in(scope) applyRemoteRedaction(privacy, false)
-    }
-    const actionCode = slaBreached || !killRecorded
-      ? "tablet_remote_kill_sla_breach_" + trigger
-      : "tablet_remote_kill_" + trigger
-    deps.audit.append({
-      householdId: TABLET_HOUSEHOLD_ID,
-      category: "RemoteControl",
-      resultKind: "AllowAudit",
-      actionCode,
-      by: "AuditSenior",
-    }) catch effect (error) => try logWarning("Remote kill audit entry was not recorded", error)
-    if (enclave.configured) {
-      try fork.in(scope) effect {
-        enclave.appendAudit({ category: "RemoteControl", resultKind: "AllowAudit", actionCode }) catch effect (error) =>
-          try logWarning("Enclave remote kill audit sync failed", error)
-      }
-    }
-    return try refresh(null)
-  })
-}
-
-effect function wireWorkspaceAndKillListeners(
-  deps: CareDeps,
-  refs: CareLocalRefs,
-  gate: Semaphore.Semaphore,
-  scope: Scope.Scope,
-  privacy: PrivateViewPlugin | undefined,
-  enclave: EnclaveSyncClient,
-  refresh: (notice?: string | null) => CarePlatformSnapshot!!,
-) {
-  const workspace = try Workspaces
-  let protectedMirrored = false
-  try fork.scoped Stream.runForEach(workspace.changes, effect (state) => {
-    const isPrivate = privateSurfaceActive(state)
-    let changed = false
-    if (isPrivate && !protectedMirrored) {
-      protectedMirrored = true
-      const entered = deps.remote.enterProtectedSurface("RemoteTabletHost") catch () => undefined
-      if (entered?.videoRedacted) try applyRemoteRedaction(privacy, true)
-      changed = true
-    } else if (!isPrivate && protectedMirrored) {
-      protectedMirrored = false
-      const left = deps.remote.leaveProtectedSurface("RemoteTabletHost") catch () => undefined
-      if (!left?.videoRedacted) try applyRemoteRedaction(privacy, false)
-      changed = true
-    }
-    if ((state.device.surface !== "Home" || state.device.readiness === "Sleeping") && (try Ref.get(refs.activeSurface)) !== null) {
-      const cleared = try gate.withPermits(1)(effect {
-        const live = try workspace.get()
-        if ((live.device.surface !== "Home" || live.device.readiness === "Sleeping") && (try Ref.get(refs.activeSurface)) !== null) {
-          try Ref.set(refs.activeSurface, null)
-          return true
-        }
-        return false
-      })
-      if (cleared) changed = true
-    }
-    if (changed) try refresh()
-  })
-  const listen = privacy?.addListener?.bind(privacy)
-  if (listen !== undefined) {
-    try fork.scoped Stream.runForEach(
-      Stream.callback<RemoteKillSwitchEvent>((queue) => acquireRelease(
-        tryPromise(() => listen("remoteKillSwitch", (event) => { Queue.offerUnsafe(queue, event) })),
-        (handle) => Effect.ignore(tryPromise(() => handle.remove())),
-      ).pipe(Effect.ignore)),
-      (event) => Effect.asVoid(executeKillSwitch(deps, gate, scope, privacy, enclave, event.trigger, refresh, event.teardownMs)),
-    )
-  }
-}
-
-effect function verifyAndRemindMedication(deps: CareDeps) {
-  const current = try deps.medications.state()
-  if (current.scheduleStatus === "ScheduleUnverified") {
-    try deps.medications.verifySchedule({
-      householdId: TABLET_HOUSEHOLD_ID,
-      rxCui: "314076",
-      daysSupply: 7,
-      refillsLeft: 2,
-      controlled: false,
-      expectedCopay: 1000,
-      patientId: "household-member-1",
-      by: "SeniorOwner",
-    })
-  }
-  const next = try deps.medications.state()
-  if (next.doseStatus === "DosePending" || next.doseStatus === "DoseSnoozed") {
-    try deps.medications.sendDoseReminder(TABLET_HOUSEHOLD_ID, "MedAssistant")
-  }
-}
-
-effect function planAppointmentRide(deps: CareDeps) {
-  try deps.ride.planRide({
-    purpose: "MedicalAppointment",
-    mobilityClass: "WheelchairAccessible",
-    apptMin: 600,
-    travelMin: 20,
-    checkInMin: 15,
-    roundTrip: true,
-    fareCapCents: 4500,
-    estFareCents: 3200,
-    driverNote: "Front entrance pickup with foldable mobility aid",
-    medicalNote: "Routine clinic follow-up",
-    by: "SeniorOwner",
-  })
-}
-
-effect function dispatchRide(deps: CareDeps) {
-  try deps.ride.dispatchOutbound("SeniorOwner")
-  try deps.ride.updateDriverEta(6, "DriverWebhook")
-}
-
-effect function arriveAtAppointment(deps: CareDeps) {
-  const current = try deps.ride.state()
-  if (current.outboundPhase === "OutboundDispatched") try deps.ride.updateDriverEta(2, "DriverWebhook")
-  try deps.ride.markSeniorPickedUp("DriverWebhook")
-  try deps.ride.completeOutbound("DriverWebhook")
-}
-
-effect function addGroceries(deps: CareDeps, count: number, restricted: boolean) {
-  try deps.grocery.addListItems({
-    addedItems: count,
-    restricted,
-    clinicalNote: "Low-sodium pantry preference kept private",
-    by: "SeniorOwner",
-  })
-}
-
-effect function buildGroceryCart(deps: CareDeps, totalCents: number) {
-  try deps.grocery.buildReviewableCart({
-    channel: "InstacartIdp",
-    totalCents,
-    deliveryNote: "Leave grocery bags by the front porch bench",
-    by: "SeniorOwner",
-  })
-}
-
-effect function approveGroceryCartForOrder(deps: CareDeps) {
-  const current = try deps.grocery.state()
-  if (current.caregiverRequired && !current.caregiverCoSigned) {
-    if (current.phase === "CartBuilt") {
-      try deps.grocery.requestCoSign("SeniorOwner")
-    }
-    throw "CaregiverCoSignRequired"
-  }
-  try deps.grocery.approveGroceryCart("SeniorOwner")
-}
-
-effect function submitGroceryOrder(deps: CareDeps) {
-  try deps.grocery.submitGroceryCart({
-    householdId: TABLET_HOUSEHOLD_ID,
-    deliveryAddress: "Porch delivery",
-    itemSkus: ["sku-produce-1", "sku-dairy-2"],
-    by: "SeniorOwner",
-  })
-}
-
-effect function openHomeRequest(deps: CareDeps) {
-  try deps.homeService.openServiceRequest({
-    budgetCapCents: 25000,
-    hazard: "NoHazard",
-    homeAddress: "412 Oak Terrace",
-    by: "SeniorOwner",
-  })
-}
-
-effect function vetHomeVendor(deps: CareDeps) {
-  const current = try deps.homeService.state()
-  if (current.phase === "CheckingTrustedPros") {
-    try deps.homeService.checkTrustedPros({ foundPro: false, vendorId: "", by: "ConciergeAgent" })
-  }
-  try deps.homeService.searchAndSelectGooglePlacesVendor({ categoryQuery: "plumber", by: "ConciergeAgent" })
-}
-
-effect function collectHomeQuote(deps: CareDeps) {
-  const quoteCall = {
-    householdId: TABLET_HOUSEHOLD_ID,
-    enclaveHouseholdId: TABLET_ENCLAVE_HOUSEHOLD_ID,
-    kmsHouseholdId: TABLET_ENCLAVE_HOUSEHOLD_ID,
-    baaExecuted: true,
-    poolDid: "+15550109900",
-    destinationRef: "vendor-plumbing-desk",
-    jobSummary: "Kitchen faucet leak estimate requested",
-    by: "ConciergeAgent" as const,
-  }
-  try deps.homeService.placeVendorQuoteCall(quoteCall)
-  try deps.homeService.recordVendorQuote(18500, "ConciergeAgent")
-}
-
-type RunCareEffect = (action: () => void!unknown, refusalNotice?: string) => CarePlatformSnapshot!!
-
-function makeCallAndMedHandlers(
-  deps: CareDeps,
-  refs: CareLocalRefs,
-  run: RunCareEffect,
-) {
-  return {
-    ringFamilyMember: (callerId: string, media: CallMedia) => run(effect () => {
-      try deps.calling.ringTrusted({ callerId, media, privateContext: "", by: "CallTrustedMember" })
-      try deps.calling.answer("CallSenior")
-    }),
-    answerFamilyCall: () => run(effect () => {
-      try deps.calling.answer("CallSenior")
-    }),
-    joinFamilyGroup: (memberId: string) => run(effect () => {
-      try deps.calling.joinGroup(memberId, "CallTrustedMember")
-    }),
-    setFamilyCaptionMode: (mode: CaptionMode) => run(effect () => {
-      try deps.calling.setCaptionMode(mode, "CallSenior")
-    }),
-    endFamilyCall: () => run(effect () => {
-      try deps.calling.rejectOrEnd("CallSenior")
-    }),
-    setDropInConsent: (memberId: string, allow: boolean) => run(effect () => {
-      const current = try deps.calling.state()
-      const consented = current.dropInConsentedIds.includes(memberId)
-      if (allow && !consented) try deps.calling.grantDropInConsent(memberId, "CallSenior")
-      else if (!allow && consented) try deps.calling.revokeDropInConsent(memberId, "CallSenior")
-    }),
-    startConsentedDropIn: (callerId: string, media: CallMedia) => run(effect () => {
-      try deps.calling.startDropIn({ callerId, media, privateContext: "", by: "CallTrustedMember" })
-    }),
-    verifyDefaultMedicationSchedule: () => run(effect () => {
-      try verifyAndRemindMedication(deps)
-    }),
-    takeMedicationNow: () => run(effect () => {
-      try verifyAndRemindMedication(deps)
-      try deps.medications.recordDoseTaken(TABLET_HOUSEHOLD_ID, "SeniorOwner")
-    }),
-    sendMedicationReminder: () => run(effect () => {
-      try deps.medications.sendDoseReminder(TABLET_HOUSEHOLD_ID, "MedAssistant")
-    }),
-    recordMedicationTaken: () => run(effect () => {
-      try deps.medications.recordDoseTaken(TABLET_HOUSEHOLD_ID, "SeniorOwner")
-    }),
-    snoozeMedication: () => run(effect () => {
-      try verifyAndRemindMedication(deps)
-      try deps.medications.snoozeDose(TABLET_HOUSEHOLD_ID, "SeniorOwner")
-    }),
-    lookupMedicationLabel: () => run(effect () => {
-      const current = try deps.medications.state()
-      const rxCui = current.rxCui !== "" ? current.rxCui : "314076"
-      const found = try deps.medications.lookupDrugInfo({ householdId: TABLET_HOUSEHOLD_ID, queryRxCui: rxCui, by: "SeniorOwner" })
-      try Ref.set(refs.lastDrugLabel, found.label)
-    }),
-    requestMedicationRefill: () => run(effect () => {
-      try deps.medications.requestPharmacyRefill(TABLET_HOUSEHOLD_ID, "SeniorOwner")
-    }),
-    completeMorningCheckIn: (mood: string) => run(effect () => {
-      const current = try deps.wellness.state()
-      if (current.checkInStatus === "CheckInIdle" || current.checkInStatus === "CheckInCompleted") {
-        try deps.wellness.offerCheckIn("ProactiveScheduler")
-      }
-      try deps.wellness.completeCheckIn("SeniorParticipant")
-      try deps.nonSamd.evaluateAndEmit({
-        queryText: "Daily wellness morning check-in",
-        proposedKind: "WellnessJournalEntry",
-        responseText: "Thank you for sharing how your morning feels.",
-        by: "GraceRuntime",
-      })
-      try Ref.set(refs.morningMood, mood)
-    }, "Morning check-in is paused right now"),
-    snoozeMorningCheckIn: () => run(effect () => {
-      const current = try deps.wellness.state()
-      if (current.checkInStatus === "CheckInIdle") {
-        try deps.wellness.offerCheckIn("ProactiveScheduler")
-      }
-      try deps.wellness.snoozeCheckIn("SeniorParticipant")
-    }, "Morning check-in cannot be snoozed right now"),
-  }
-}
-
-function makeConciergeAndMusicHandlers(
-  deps: CareDeps,
-  refs: CareLocalRefs,
-  run: RunCareEffect,
-) {
-  return {
-    planAppointmentWavRide: () => run(effect () => {
-      try planAppointmentRide(deps)
-    }),
-    bookAccessibleRide: () => run(effect () => {
-      try planAppointmentRide(deps)
-      try dispatchRide(deps)
-    }),
-    dispatchAppointmentRide: () => run(effect () => {
-      try dispatchRide(deps)
-    }),
-    failoverRideProvider: () => run(effect () => {
-      try deps.ride.failoverProvider("RideOrchestrator")
-      try deps.ride.updateDriverEta(8, "DriverWebhook")
-    }),
-    completeOutboundRide: () => run(effect () => {
-      try arriveAtAppointment(deps)
-    }),
-    triggerReadyToGoHome: () => run(effect () => {
-      try deps.ride.triggerReadyToGoHome("SeniorOwner")
-    }),
-    headHomeFromAppointment: () => run(effect () => {
-      const current = try deps.ride.state()
-      if (current.outboundPhase !== "OutboundCompleted") try arriveAtAppointment(deps)
-      try deps.ride.triggerReadyToGoHome("SeniorOwner")
-    }),
-    addSharedGroceryItems: (count: number, restricted: boolean) => run(effect () => {
-      try addGroceries(deps, count, restricted)
-    }),
-    buildSharedGroceryCart: (totalCents: number) => run(effect () => {
-      try buildGroceryCart(deps, totalCents)
-    }),
-    requestSharedGroceryCoSign: () => run(effect () => {
-      try deps.grocery.requestCoSign("SeniorOwner")
-    }, "Caregiver co-sign cannot be requested right now"),
-    approveSharedGroceryCart: () => run(effect () => {
-      try approveGroceryCartForOrder(deps)
-    }, "Caregiver co-sign is required before this grocery order can be submitted"),
-    submitSharedGroceryCart: () => run(effect () => {
-      try submitGroceryOrder(deps)
-    }, "Grocery order requires approval before submission"),
-    reviewGroceryCart: (totalCents: number) => run(effect () => {
-      const listed = try deps.grocery.state()
-      if (listed.phase === "ListBuilding") {
-        if (listed.itemCount === 0) try addGroceries(deps, 3, false)
-        try buildGroceryCart(deps, totalCents)
-      }
-    }),
-    placeGroceryOrder: () => run(effect () => {
-      const listed = try deps.grocery.state()
-      if (listed.phase === "ListBuilding") {
-        if (listed.itemCount === 0) try addGroceries(deps, 3, false)
-        try buildGroceryCart(deps, 6400)
-      }
-      const built = try deps.grocery.state()
-      if (!built.seniorApproved && !built.caregiverCoSigned) try approveGroceryCartForOrder(deps)
-      try submitGroceryOrder(deps)
-    }, "Your caregiver needs to approve this order first"),
-    openMusicProgram: (station: string, modKind: EnrichmentModule) => run(effect () => {
-      try deps.wellness.openModule(modKind, "SeniorParticipant")
-      try Ref.set(refs.activeMusicStation, station)
-    }, "That music program is currently turned off"),
-    stopMusicProgram: () => run(effect () => {
-      try deps.wellness.closeModule("SeniorParticipant")
-    }),
-    toggleEnrichmentModule: (modKind: EnrichmentModule, enable: boolean) => run(effect () => {
-      try deps.wellness.toggleModule(modKind, enable, "SeniorParticipant")
-    }, "Only your caregiver can change this setting in your current care plan"),
-    openHomeServiceRequest: () => run(effect () => {
-      try openHomeRequest(deps)
-    }),
-    vetHomeServiceVendor: () => run(effect () => {
-      try vetHomeVendor(deps)
-    }),
-    collectHomeServiceQuote: () => run(effect () => {
-      try collectHomeQuote(deps)
-    }),
-    requestHomeHelpQuote: () => run(effect () => {
-      const idle = try deps.homeService.state()
-      if (idle.phase === "ServiceIdle") try openHomeRequest(deps)
-      const opened = try deps.homeService.state()
-      if (opened.phase === "CheckingTrustedPros" || opened.phase === "SearchingGooglePlaces") try vetHomeVendor(deps)
-      try collectHomeQuote(deps)
-    }),
-    approveHomeServiceQuote: () => run(effect () => {
-      try deps.homeService.approveVendorQuote("SeniorOwner")
-    }, "Caregiver approval is required before approving this home-service quote"),
-    dispatchApprovedHomePro: () => run(effect () => {
-      try deps.homeService.releaseAddressAndDispatch("ConciergeAgent")
-    }, "Address stays withheld until a caregiver approves the quote"),
-    triggerHomeHazardOverride: (hazard: Exclude<HazardKind, "NoHazard">) => run(effect () => {
-      const current = try deps.homeService.state()
-      if (current.phase === "ServiceIdle") {
-        try deps.homeService.openServiceRequest({
-          budgetCapCents: 25000,
-          hazard,
-          homeAddress: "412 Oak Terrace",
-          by: "SeniorOwner",
-        })
-      } else {
-        try deps.homeService.triggerUrgentHazardOverride(hazard, "SeniorOwner")
-      }
-    }, "Urgent hazard SOS is already active"),
-  }
-}
-
-function carePlatformServicesLayer(initialWellness?: WellnessEnrichment) {
-  const sharedBase = Layer.mergeAll(
-    auditLogLive(),
-    remoteSessionLive(),
-    callingLive(),
-    emergencyLive(),
-  )
-  const platformBase = Layer.mergeAll(
-    phiEnclaveLive(),
-    zoneTwoScrubberLive(),
-    nonSamdGuardrailLive(),
-    wellnessRhythmLive(initialWellness),
-  )
-  const voicePoolLayer = outboundVoicePoolLive()
-  const careConcierge = Layer.mergeAll(
-    voicePoolLayer,
-    medicationsLive(),
-    ridePlanningLive(),
-    groceryLive(),
-    Layer.provide(homeServicesLive(), voicePoolLayer),
-  )
-  return Layer.provideMerge(
-    careConcierge,
-    Layer.mergeAll(sharedBase, platformBase, makeConciergeProvidersMockLayer()),
-  )
-}
-
-const carePlatformFromServices = (privacy: PrivateViewPlugin | undefined) => Layer.effect(
+const carePlatformFromServices = (privacy: PrivateViewPlugin | undefined, boundary: CareBoundary) => Layer.effect(
   CarePlatform,
   effect {
-    const deps = try collectCareDeps()
-    const refs = try makeLocalRefs()
+    const remote = try RemoteSessionService
+    const emergency = try EmergencyService
+    const nonSamd = try NonSamdGuardrailService
+    const wellness = try WellnessRhythmService
+    const activeSurface = try Ref.make<CareServiceSurface | null>(null)
+    const morningMood = try Ref.make<string | null>(null)
+    const lastNotice = try Ref.make<string | null>(null)
+    const sos = try makeSosRefs()
     const scope = try Scope.Scope
     const gate = try Semaphore.make(1)
-    const enclave = createEnclaveClient()
-    let countdownFiber: Fiber.Fiber<void, never> | undefined = undefined
-    let countdownToken = 0
-    const initialSnap = try buildSnapshot(deps, refs)
-    const stateRef = try SubscriptionRef.make(initialSnap)
+    const enclave = boundary.enclave ?? createEnclaveClient()
+    const read = all({
+      activeSurface: Ref.get(activeSurface),
+      remote: remote.state(),
+      emergency: emergency.state(),
+      sosCountdownSec: Ref.get(sos.countdown),
+      sosDelivery: Ref.get(sos.delivery),
+      lastDial: Ref.get(sos.lastDial),
+      hazard: Ref.get(sos.hazard),
+      nonSamd: nonSamd.state(),
+      wellness: wellness.state(),
+      morningMood: Ref.get(morningMood),
+      lastNotice: Ref.get(lastNotice),
+    })
+    const initial: CarePlatformSnapshot = try read
+    const stateRef = try SubscriptionRef.make(initial)
 
     effect function refresh(notice?: string | null): CarePlatformSnapshot!! {
-      if (notice !== undefined) try Ref.set(refs.lastNotice, notice)
-      const read = try buildSnapshot(deps, refs)
+      if (notice !== undefined) try Ref.set(lastNotice, notice)
+      const built: CarePlatformSnapshot = try read
       const previous = try SubscriptionRef.get(stateRef)
-      const built = sameBreakGlass(previous.breakGlass, read.breakGlass) ? { ...read, breakGlass: previous.breakGlass } : read
-      if (sameSnapshot(previous, built)) return previous
+      if (snapshotKeys.every((key) => Object.is(previous[key], built[key]))) return previous
       try SubscriptionRef.set(stateRef, built)
       return built
     }
-
-    effect function stopCountdownFiber() {
-      countdownToken += 1
-      const active = countdownFiber
-      countdownFiber = undefined
-      if (active !== undefined) try Fiber.interrupt(active)
-      try Ref.set(refs.sosCountdown, null)
-    }
-
-    effect function syncSos(action: "triggerSos" | "dial911" | "resolve") {
-      if (!enclave.configured) return
-      try fork.in(scope) effect {
-        enclave.syncEmergencySos(action) catch effect (error) =>
-          try logWarning("Enclave emergency sync failed", error)
-      }
-    }
-
-    try addFinalizer(() => stopCountdownFiber())
 
     const run: RunCareEffect = (action, refusalNotice = "That action isn’t available right now") =>
       gate.withPermits(1)(effect {
@@ -817,109 +86,28 @@ const carePlatformFromServices = (privacy: PrivateViewPlugin | undefined) => Lay
         return try refresh(ok ? null : refusalNotice)
       })
 
-    try wireWorkspaceAndKillListeners(deps, refs, gate, scope, privacy, enclave, refresh)
-
-    const killRemoteSession = (trigger: KillTrigger) => executeKillSwitch(deps, gate, scope, privacy, enclave, trigger, refresh)
+    try wireWorkspaceAndKillListeners(remote, activeSurface, gate, scope, privacy, enclave, refresh, boundary.remoteRequests ?? Stream.empty)
 
     return {
       changes: SubscriptionRef.changes(stateRef),
       snapshot: () => SubscriptionRef.get(stateRef),
       openServiceSurface: (surface) => gate.withPermits(1)(effect {
-        try Ref.set(refs.activeSurface, surface)
+        try Ref.set(activeSurface, surface)
         return try refresh(null)
       }),
       closeServiceSurface: () => gate.withPermits(1)(effect {
-        try Ref.set(refs.activeSurface, null)
+        try Ref.set(activeSurface, null)
         return try refresh(null)
       }),
-      handleLocalVoiceStop: (text) => effect {
-        if (!isLocalVoiceStopSharing(text)) return false
-        const current = try deps.remote.state()
-        if (!isRemoteSessionStoppable(current.phase)) return false
-        try killRemoteSession("LocalVoiceStopCommand")
-        return true
-      },
-      configureRemoteCarePlan: (plan) => run(effect () => {
-        try deps.remote.configureCarePlan(plan, "RemoteSenior")
-      }),
-      requestRemoteHelp: (mode, by = "RemotePrimaryCaregiver") => run(effect () => {
-        try deps.remote.requestSession(mode, by)
-      }),
-      approveRemoteHelp: (mode) => run(effect () => {
-        const next = try deps.remote.approveSession(mode, "RemoteSenior")
-        if (next.videoRedacted) try applyRemoteRedaction(privacy, true)
-      }),
-      declineRemoteHelp: () => executeKillSwitch(deps, gate, scope, privacy, enclave, "StopSafeZonePill", refresh, undefined, "AwaitingSeniorApproval"),
-      tickRemoteCountdown: (elapsedSec) => run(effect () => {
-        const next = try deps.remote.tickCountdown(elapsedSec, "RemoteTabletHost")
-        if (next.videoRedacted) try applyRemoteRedaction(privacy, true)
-      }),
-      killRemoteSession,
-      startSosCountdown: () => gate.withPermits(1)(effect {
-        const current = try deps.emergency.state()
-        if (current.phase === "EmergencyActive") return try refresh()
-        try stopCountdownFiber()
-        const myToken = countdownToken
-        try Ref.set(refs.sosCountdown, 10)
-        const snap = try refresh(null)
-        countdownFiber = try fork.in(scope) effect {
-          for (let sec = 9; sec >= 0; sec -= 1) {
-            try sleep("1 second")
-            const keepGoing = try gate.withPermits(1)(effect {
-              if (countdownToken !== myToken) return false
-              if (sec > 0) {
-                try Ref.set(refs.sosCountdown, sec)
-                try refresh(null)
-                return true
-              }
-              try Ref.set(refs.sosCountdown, null)
-              countdownFiber = undefined
-              const sent = Effect.as(deps.emergency.triggerSos("SosSenior"), true) catch () => false
-              if (sent) try syncSos("triggerSos")
-              try refresh(null)
-              return false
-            })
-            if (!keepGoing) return
-          }
-        }
-        return snap
-      }),
-      cancelSosCountdown: () => gate.withPermits(1)(effect {
-        try stopCountdownFiber()
-        return try refresh(null)
-      }),
-      triggerEmergencySos: () => gate.withPermits(1)(effect {
-        try stopCountdownFiber()
-        const ok = Effect.as(deps.emergency.triggerSos("SosSenior"), true) catch () => false
-        if (ok) try syncSos("triggerSos")
-        return try refresh(ok ? null : "Emergency SOS is already active")
-      }),
-      dialDirect911: () => gate.withPermits(1)(effect {
-        try stopCountdownFiber()
-        const ok = Effect.as(deps.emergency.dialLocal911Fallback("SosSenior"), true) catch () => false
-        if (ok) try syncSos("dial911")
-        return try refresh(ok ? null : "Direct 911 has already been dialed")
-      }),
-      invokeMedicalBreakGlass: () => run(effect () => {
-        try deps.emergency.invokeBreakGlass("SosEmergencyResponder")
-        if (enclave.configured) {
-          try fork.in(scope) effect {
-            enclave.syncEmergencyBreakGlass() catch effect (error) =>
-              try logWarning("Enclave medical info sync failed", error)
-          }
-        }
-      }, "Medical info sharing requires an active emergency"),
-      resolveEmergency: () => gate.withPermits(1)(effect {
-        try stopCountdownFiber()
-        const ok = Effect.as(deps.emergency.resolve("SosSenior"), true) catch () => false
-        if (ok) try syncSos("resolve")
-        return try refresh(ok ? null : "No active emergency to resolve")
-      }),
-      ...makeCallAndMedHandlers(deps, refs, run),
-      ...makeConciergeAndMusicHandlers(deps, refs, run),
+      ...remoteHandlers(remote, gate, scope, privacy, enclave, refresh, run),
+      ...wellnessHandlers(wellness, nonSamd, morningMood, run),
+      ...(try sosHandlers(emergency, sos, gate, privacy, enclave, refresh)),
     }
   },
 )
 
-export const carePlatform = (privacy: PrivateViewPlugin | undefined = undefined, initialWellness?: WellnessEnrichment) =>
-  Layer.provide(carePlatformFromServices(privacy), carePlatformServicesLayer(initialWellness))
+export const carePlatform = (privacy: PrivateViewPlugin | undefined = undefined, boundary: CareBoundary = {}) =>
+  Layer.provide(
+    carePlatformFromServices(privacy, boundary),
+    Layer.mergeAll(remoteSessionLive(boundary.remoteSession), emergencyLive(), nonSamdGuardrailLive(), wellnessRhythmLive()),
+  )

@@ -1,4 +1,4 @@
-// spec/app/surface.md, "Story: Use the website under Grace's controls"; spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/accounts.md, "Story: Connect the email I already use"; spec/app/accounts.md, "Story: Choose what each email brings and take it off the tablet"; spec/app/email.md, "Story: Read an email and its original attachment"; spec/app/emailItem.md, "Story: Find and open the email I intend"; spec/app/emailItem.md, "Story: Delete a message and recover it safely"; spec/app/email.md, "Story: Write or reply and confirm before sending"; spec/app/email.md, "An email sent while offline waits in Outbox and goes once, by itself, when the tablet is back online"; spec/app/calendarView.md, "Story: Browse my calendar and open an exact occurrence"; spec/app/calendar.md, "Story: Add and correct an appointment or bill reminder"; spec/app/email.md, "A scam warning needs current evidence and holds that message's links"; spec/app/setup.md, "Story: Read the Google mail and calendar I connected"; spec/shared/calling.md, "Story: Place trusted-circle 1:1 and group calls without a dedicated agent phone number"; spec/shared/remoteSession.md, "Story: Guarantee unstoppable sub-150ms local senior kill switches"; spec/concierge/ridePlanning.md, "Story: Track live ETA, fail over providers and preserve the flexible return leg"; spec/concierge/homeServices.md, "Story: Override vendor dispatch immediately on urgent home hazards"
+// spec/app/surface.md, "Story: Use the website under Grace's controls"; spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/accounts.md, "Story: Connect the email I already use"; spec/app/accounts.md, "Story: Choose what each email brings and take it off the tablet"; spec/app/email.md, "Story: Read an email and its original attachment"; spec/app/emailItem.md, "Story: Find and open the email I intend"; spec/app/emailItem.md, "Story: Delete a message and recover it safely"; spec/app/email.md, "Story: Write or reply and confirm before sending"; spec/app/email.md, "An email sent while offline waits in Outbox and goes once, by itself, when the tablet is back online"; spec/app/calendarView.md, "Story: Browse my calendar and open an exact occurrence"; spec/app/calendar.md, "Story: Add and correct an appointment or bill reminder"; spec/app/email.md, "A scam warning needs current evidence and holds that message's links"; spec/app/setup.md, "Story: Read the Google mail and calendar I connected"; spec/shared/remoteSession.md, "Story: Guarantee unstoppable sub-150ms local senior kill switches"; spec/concierge/homeServices.md, "Story: Override vendor dispatch immediately on urgent home hazards"
 import { assert, it } from "@effect/vitest"
 import { Digest } from "effect/crypto"
 import { ExperimentalNodeLocks } from "vibelang-runtime/experimental/platform-node"
@@ -10,8 +10,7 @@ import { canStoreCreated, initial as noView, storeCreated } from "../gen/app__ca
 import { machine as accountsMachine } from "../gen/app__accounts.effect.vibe"
 import { machine as workspacesMachine } from "../gen/app__workspace.effect.vibe"
 import { accountReadResponse } from "../src/accountPlugin.ts"
-import { wellnessRhythmInitial } from "@repo/platform"
-import { CarePlatform, carePlatform } from "../src/carePlatform.vibe"
+import { CarePlatform, carePlatform, type RemoteHelpRequest } from "../src/carePlatform.vibe"
 import { createEnclaveClient, EnclaveRequestError } from "../src/enclaveClient.vibe"
 import { Reply } from "../src/reply.schema.ts"
 import type { PrivateViewPlugin, RemoteKillSwitchEvent } from "../src/surfacePlugin.ts"
@@ -694,54 +693,48 @@ it.live("Read the Google mail and calendar I connected: the pinned Eliza Cloud r
   try Effect.try(() => assert.deepStrictEqual({ unrouted: unrouted.flat(), providerCalls }, { unrouted: [], providerCalls: [] }))
 })
 
-it.live('Tablet care platform composes calling, rides, groceries, home hazard override and sub-150ms kill switches (spec/shared/calling.md, "Story: Place trusted-circle 1:1 and group calls without a dedicated agent phone number")', () => effect {
-  provide Layer.provideMerge(carePlatform(undefined), workspacesMachine()) {
+effect function requestAndAwait(care: CarePlatform.Shape, requests: Queue.Queue<RemoteHelpRequest>, mode: RemoteHelpRequest["mode"]) {
+  try Queue.offer(requests, { mode, by: "RemotePrimaryCaregiver" as const })
+  try Stream.runHead(Stream.filter(care.changes, (snap) => snap.remote.phase === "AwaitingSeniorApproval"))
+}
+
+it.live('Tablet sends a home hazard through SOS without waiting on the server, and stops sharing by local voice (spec/concierge/homeServices.md, "Story: Override vendor dispatch immediately on urgent home hazards"; spec/shared/emergencyResponse.md, "SOS and direct 911 can never be blocked and Tier 1 medical profiles require an executed BAA")', () => effect {
+  const silent = createEnclaveClient("https://enclave.grace.test", () => new Promise<Response>(() => undefined))
+  let dials = 0
+  const privacy: PrivateViewPlugin = {
+    protect: () => Promise.resolve(),
+    openVerificationApp: () => Promise.resolve(),
+    dialEmergency: () => {
+      dials += 1
+      return Promise.resolve({ status: "opened" as const })
+    },
+  }
+  const requests = try Queue.unbounded<RemoteHelpRequest>()
+  provide Layer.provideMerge(carePlatform(privacy, { enclave: silent, remoteRequests: Stream.fromQueue(requests) }), workspacesMachine()) {
     const care = try CarePlatform
-    const called = try care.ringFamilyMember("primary", "VideoCall")
-    const rtt = try care.setFamilyCaptionMode("CaregiverRtt")
-    try care.planAppointmentWavRide()
-    try care.dispatchAppointmentRide()
-    const failedOver = try care.failoverRideProvider()
-    try care.completeOutboundRide()
-    const returnRide = try care.triggerReadyToGoHome()
-    try care.addSharedGroceryItems(2, false)
-    try care.buildSharedGroceryCart(4200)
-    try care.approveSharedGroceryCart()
-    const groceryDone = try care.submitSharedGroceryCart()
-    try care.openHomeServiceRequest()
-    try care.vetHomeServiceVendor()
-    const quoted = try care.collectHomeServiceQuote()
-    const hazard = try care.triggerHomeHazardOverride("GasLeak")
-    try care.requestRemoteHelp("ViewOnly")
+    const hazard = try care.reportHomeHazard("GasLeak")
+    const autoDialed = try Stream.runHead(Stream.filter(care.changes, (snap) => snap.lastDial === "opened"))
+    const redialed = try care.call911()
+    const ended = try care.resolveEmergency()
+    const again = try care.reportHomeHazard("ElectricalFire")
+    try requestAndAwait(care, requests, "ViewOnly")
     const voiceStopped = try care.handleLocalVoiceStop("Hey Grace, stop sharing")
     const finalSnap = try care.snapshot()
     try Effect.try(() => assert.deepStrictEqual({
-      callPhase: called.call.phase,
-      noAgentNumber: called.call.dedicatedAgentPhoneNumberAssigned,
-      rttActive: rtt.call.rttActive,
-      rideFailoverProvider: failedOver.ride.provider,
-      returnPhase: returnRide.ride.returnPhase,
-      groceryPhase: groceryDone.grocery.phase,
-      addressWithheldOnQuote: quoted.homeService.addressReleased,
-      hazardPhase: hazard.homeService.phase,
-      emergencyTriggeredByHazard: hazard.emergency.phase,
-      breakGlassVaultDenied: finalSnap.breakGlass.passwordVault,
-      breakGlassBillingDenied: finalSnap.breakGlass.billPayFinancial,
+      hazard: [hazard.emergency.phase, hazard.hazard, hazard.sosDelivery, hazard.emergency.direct911Dialed],
+      autoDialed: Option.isSome(autoDialed) && autoDialed.value.emergency.direct911Dialed,
+      redialed: [redialed.emergency.incidentId, redialed.sosDelivery, dials >= 2],
+      ended: [ended.emergency.phase, ended.hazard, ended.lastDial],
+      again: [again.emergency.phase, again.hazard, again.emergency.incidentId],
       voiceStopped,
       remotePhase: finalSnap.remote.phase,
       teardownUnder150: finalSnap.remote.lastKillTeardownMs > 0 && finalSnap.remote.lastKillTeardownMs < 150,
     }, {
-      callPhase: "CallConnected",
-      noAgentNumber: false,
-      rttActive: true,
-      rideFailoverProvider: "LyftHealthcare",
-      returnPhase: "ReturnDispatched",
-      groceryPhase: "SubmittedToMerchant",
-      addressWithheldOnQuote: false,
-      hazardPhase: "SafetyOverrideActive",
-      emergencyTriggeredByHazard: "EmergencyActive",
-      breakGlassVaultDenied: false,
-      breakGlassBillingDenied: false,
+      hazard: ["EmergencyActive", "GasLeak", "Pending", false],
+      autoDialed: true,
+      redialed: [1, "Pending", true],
+      ended: ["EmergencyResolved", null, null],
+      again: ["EmergencyActive", "ElectricalFire", 2],
       voiceStopped: true,
       remotePhase: "RemoteEnded",
       teardownUnder150: true,
@@ -749,7 +742,7 @@ it.live('Tablet care platform composes calling, rides, groceries, home hazard ov
   }
 })
 
-it.live('Tablet enforces SeniorOwner-only grocery/quote gates, tier-locked enrichment toggles, kill-switch SLA breach termination, and refusal notices (spec/shared/remoteSession.md, "Story: Guarantee unstoppable sub-150ms local senior kill switches"; spec/concierge/groceryAndErrands.md, "Orders above the spend cap or containing restricted items require caregiver co-sign before submission"; spec/concierge/homeServices.md, "Trusted Pros are checked before Google Places New and address stays withheld until caregiver approval"; spec/platform/wellnessAndEnrichment.md, "Story: Toggle enrichment modules and enforce ManagedMemorySupport Layout Stability Lock")', () => effect {
+it.live('Tablet ends a session whose kill switch breaches its SLA, audits it, and refuses a snoozed check-in (spec/shared/remoteSession.md, "Story: Guarantee unstoppable sub-150ms local senior kill switches"; spec/platform/wellnessAndEnrichment.md, "Story: Offer senior-paced proactive daily check-ins respecting quiet hours, snooze and opt-out")', () => effect {
   const listenerReady = try Deferred.make<(event: RemoteKillSwitchEvent) => void>()
   const slowPrivacy: PrivateViewPlugin = {
     protect: () => Promise.resolve(),
@@ -767,36 +760,31 @@ it.live('Tablet enforces SeniorOwner-only grocery/quote gates, tier-locked enric
     }
   })
 
-  provide Layer.provide(Layer.provideMerge(carePlatform(slowPrivacy), workspacesMachine()), Logger.layer([captureLogger])) {
+  const breachAudited = try Deferred.make<string>()
+  const enclave = createEnclaveClient("https://enclave.grace.test", async (_input, init) => {
+    const sent = typeof init?.body === "string" ? init.body : ""
+    if (sent.includes("tablet_remote_kill_sla_breach_HardwareVolumeChord1s")) Deferred.doneUnsafe(breachAudited, Effect.succeed(sent))
+    return accountReadResponse(200, JSON.stringify({ ok: true }))
+  })
+  const requests = try Queue.unbounded<RemoteHelpRequest>()
+  provide Layer.provide(Layer.provideMerge(carePlatform(slowPrivacy, { enclave, remoteRequests: Stream.fromQueue(requests) }), workspacesMachine()), Logger.layer([captureLogger])) {
     const care = try CarePlatform
     const emitKill = try Deferred.await(listenerReady)
-    try care.requestRemoteHelp("ActiveTakeover")
+    try requestAndAwait(care, requests, "ActiveTakeover")
     try care.approveRemoteHelp("ActiveTakeover")
     const killed = try care.killRemoteSession("StopSafeZonePill")
 
-    try care.requestRemoteHelp("ActiveTakeover")
+    try requestAndAwait(care, requests, "ActiveTakeover")
     try care.approveRemoteHelp("ActiveTakeover")
-    const auditBeforeSla = (try care.snapshot()).auditCount
     try Effect.try(() => emitKill({ trigger: "HardwareVolumeChord1s", teardownMs: 250 }))
     const afterSlaBreach = try Stream.runHead(
       Stream.filter(care.changes, (snap) => snap.remote.phase === "RemoteEnded"),
     )
 
-    try care.addSharedGroceryItems(3, true)
-    try care.buildSharedGroceryCart(15000)
-    const refusedGrocery = try care.approveSharedGroceryCart()
-    const refusedSubmit = try care.submitSharedGroceryCart()
-
-    try care.openHomeServiceRequest()
-    try care.vetHomeServiceVendor()
-    try care.collectHomeServiceQuote()
-    const refusedQuote = try care.approveHomeServiceQuote()
-    const refusedDispatch = try care.dispatchApprovedHomePro()
+    const audit = try Deferred.await(breachAudited)
 
     try care.snoozeMorningCheckIn()
     const refusedCheckIn = try care.completeMorningCheckIn("Feeling Well")
-
-    const refusedCollabToggle = try care.toggleEnrichmentModule("AudiobooksAndPodcastsModule", false)
 
     try Effect.try(() => assert.deepStrictEqual({
       killedPhase: killed.remote.phase,
@@ -804,98 +792,27 @@ it.live('Tablet enforces SeniorOwner-only grocery/quote gates, tier-locked enric
       killedUnder150: killed.remote.lastKillTeardownMs > 0 && killed.remote.lastKillTeardownMs < 150,
       slaEndedPhase: Option.isSome(afterSlaBreach) ? afterSlaBreach.value.remote.phase : "missing",
       slaEndedMode: Option.isSome(afterSlaBreach) ? afterSlaBreach.value.remote.grantedMode : "missing",
-      slaAuditIncremented: Option.isSome(afterSlaBreach) && afterSlaBreach.value.auditCount > auditBeforeSla,
+      slaAudited: audit.includes("RemoteControl"),
       slaErrorLogged: errorLogs.some((entry) => entry.includes("SLA breach") && entry.includes("250ms")),
-      groceryPhase: refusedGrocery.grocery.phase,
-      groceryCoSigned: refusedGrocery.grocery.caregiverCoSigned,
-      grocerySubmittedPhase: refusedSubmit.grocery.phase,
-      quotePhase: refusedQuote.homeService.phase,
-      quoteCaregiverApproved: refusedQuote.homeService.caregiverApprovedQuote,
-      quoteAddressReleased: refusedDispatch.homeService.addressReleased,
-      quoteHasRefusalNotice: refusedQuote.lastNotice !== null,
       snoozedMood: refusedCheckIn.morningMood,
       snoozedStatus: refusedCheckIn.wellness.checkInStatus,
-      collabAudiobooksStillOn: refusedCollabToggle.wellness.audiobooksEnabled,
-      collabToggleRefusedNotice: refusedCollabToggle.lastNotice !== null,
     }, {
       killedPhase: "RemoteEnded",
       killedCount: 1,
       killedUnder150: true,
       slaEndedPhase: "RemoteEnded",
       slaEndedMode: "ViewOnly",
-      slaAuditIncremented: true,
+      slaAudited: true,
       slaErrorLogged: true,
-      groceryPhase: "AwaitingCoSign",
-      groceryCoSigned: false,
-      grocerySubmittedPhase: "AwaitingCoSign",
-      quotePhase: "QuotePendingApproval",
-      quoteCaregiverApproved: false,
-      quoteAddressReleased: false,
-      quoteHasRefusalNotice: true,
       snoozedMood: null,
       snoozedStatus: "CheckInSnoozed",
-      collabAudiobooksStillOn: true,
-      collabToggleRefusedNotice: true,
     }))
   }
 
-  provide Layer.provideMerge(
-    carePlatform(undefined, {
-      ...wellnessRhythmInitial,
-      carePlan: "ManagedMemorySupport",
-      layoutLocked: true,
-      audiobooksEnabled: false,
-    }),
-    workspacesMachine(),
-  ) {
-    const care = try CarePlatform
-    const refusedManagedEnable = try care.toggleEnrichmentModule("AudiobooksAndPodcastsModule", true)
-    const refusedMusic = try care.openMusicProgram("Classic Short Stories", "AudiobooksAndPodcastsModule")
-    try Effect.try(() => assert.deepStrictEqual({
-      managedStillDisabled: refusedManagedEnable.wellness.audiobooksEnabled,
-      managedHasNotice: refusedManagedEnable.lastNotice !== null,
-      disabledMusicOpen: refusedMusic.wellness.activeModuleOpen,
-      disabledMusicHasNotice: refusedMusic.lastNotice !== null,
-    }, {
-      managedStillDisabled: false,
-      managedHasNotice: true,
-      disabledMusicOpen: false,
-      disabledMusicHasNotice: true,
-    }))
-  }
-
-  provide Layer.provideMerge(
-    carePlatform(undefined, { ...wellnessRhythmInitial, carePlan: "IndependentTier" }),
-    workspacesMachine(),
-  ) {
-    const care = try CarePlatform
-    const disabled = try care.toggleEnrichmentModule("AudiobooksAndPodcastsModule", false)
-    const refusedMusic = try care.openMusicProgram("Classic Short Stories", "AudiobooksAndPodcastsModule")
-    const reenabled = try care.toggleEnrichmentModule("AudiobooksAndPodcastsModule", true)
-    const dropInMissingAllow = try Schema.decodeUnknownEffect(Reply)(
-      JSON.stringify({ text: "Drop-in", isQuestion: false, answers: [], actions: [{ kind: "manageDropIn", member: "family1" }] }),
-    )
-    const dropInExplicitAllow = try Schema.decodeUnknownEffect(Reply)(
-      JSON.stringify({ text: "Drop-in", isQuestion: false, answers: [], actions: [{ kind: "manageDropIn", member: "family1", allow: true }] }),
-    )
-    try Effect.try(() => assert.deepStrictEqual({
-      disabledState: disabled.wellness.audiobooksEnabled,
-      disabledNotice: disabled.lastNotice,
-      refusedMusicOpen: refusedMusic.wellness.activeModuleOpen,
-      refusedMusicHasNotice: refusedMusic.lastNotice !== null,
-      reenabledState: reenabled.wellness.audiobooksEnabled,
-      dropInMissingAllowCount: dropInMissingAllow.actions.length,
-      dropInExplicitAllowCount: dropInExplicitAllow.actions.length,
-    }, {
-      disabledState: false,
-      disabledNotice: null,
-      refusedMusicOpen: false,
-      refusedMusicHasNotice: true,
-      reenabledState: true,
-      dropInMissingAllowCount: 0,
-      dropInExplicitAllowCount: 1,
-    }))
-  }
+  const offered = try Schema.decodeUnknownEffect(Reply)(JSON.stringify({ text: "Help", isQuestion: false, answers: [], actions: [
+    { kind: "reportHomeHazard" }, { kind: "reportHomeHazard", hazard: "GasLeak" }, { kind: "ringFamily", member: "primary", media: "VideoCall" },
+  ] }))
+  try Effect.try(() => assert.deepStrictEqual(offered.actions, [{ kind: "reportHomeHazard", hazard: "GasLeak" }]))
 })
 
 it.live('Zone-1 enclave client skips network calls when unconfigured and sends credentials, no-store, and error redirect via FetchHttpClient (spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation")', () => effect {

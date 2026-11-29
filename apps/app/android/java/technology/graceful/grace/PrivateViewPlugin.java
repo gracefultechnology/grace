@@ -3,6 +3,7 @@ package technology.graceful.grace;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Looper;
@@ -22,11 +23,9 @@ public final class PrivateViewPlugin extends Plugin {
  private boolean browser;
  private boolean account;
  private boolean remoteRedacted;
- private boolean phiDocs;
- private boolean payment;
 
  private void applyWindowProtection(Activity current) {
-  boolean protectedView = vault || browser || account || remoteRedacted || phiDocs || payment;
+  boolean protectedView = vault || browser || account || remoteRedacted;
   if (protectedView) current.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
   else current.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -81,7 +80,7 @@ public final class PrivateViewPlugin extends Plugin {
  @PluginMethod public void protect(PluginCall call) {
   String view = call.getString("view");
   Boolean active = call.getBoolean("active");
-  if (active == null || !("vault".equals(view) || "browser".equals(view) || "account".equals(view) || "remoteRedacted".equals(view) || "phi_docs".equals(view) || "payment".equals(view))) {
+  if (active == null || !("vault".equals(view) || "browser".equals(view) || "account".equals(view) || "remoteRedacted".equals(view))) {
    call.reject("Invalid private view");
    return;
   }
@@ -100,8 +99,6 @@ public final class PrivateViewPlugin extends Plugin {
     case "vault" -> vault = active;
     case "browser" -> browser = active;
     case "account" -> account = active;
-    case "phi_docs" -> phiDocs = active;
-    case "payment" -> payment = active;
     default -> remoteRedacted = active;
    }
    applyWindowProtection(current);
@@ -153,6 +150,11 @@ public final class PrivateViewPlugin extends Plugin {
   });
  }
 
+ private boolean canCall(Activity current) {
+  return current.getPackageManager().hasSystemFeature(Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+   ? PackageManager.FEATURE_TELEPHONY_CALLING : PackageManager.FEATURE_TELEPHONY);
+ }
+
  @PluginMethod public void dialEmergency(PluginCall call) {
   Activity activity = getActivity();
   if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
@@ -162,6 +164,10 @@ public final class PrivateViewPlugin extends Plugin {
   activity.runOnUiThread(() -> {
    Activity current = getActivity();
    if (current == null || current.isFinishing() || current.isDestroyed()) {
+    call.resolve(new JSObject().put("status", "unavailable"));
+    return;
+   }
+   if (!canCall(current)) {
     call.resolve(new JSObject().put("status", "unavailable"));
     return;
    }

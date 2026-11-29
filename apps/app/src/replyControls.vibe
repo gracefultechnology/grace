@@ -8,7 +8,6 @@ import { NativePage } from "./nativePage.vibe"
 import { withhold } from "./private.ts"
 import type { Action, CareAction } from "./reply.schema.ts"
 import { CarePlatform, type CarePlatformSnapshot, type CareServiceSurface, isRemoteSessionStoppable } from "./carePlatform.vibe"
-import { dialEmergency911 } from "./emergencyDial.ts"
 import { FileLibrary } from "./fileLibrary.vibe"
 import { offeredPrivateSignIn } from "./requestedPrivateSignIn.vibe"
 import { Walkthrough } from "./walkthrough.vibe"
@@ -70,23 +69,7 @@ export type CareStep = {
   readonly run: (care: CarePlatform.Shape) => CarePlatformSnapshot!!
 }
 
-const memberLabel = { primary: "your caregiver", family1: "Family Member 1", family2: "Family Member 2" } as const
-const captionLabel = { CaptionsOff: "Turn captions off", AsrAuto: "Show live captions", CaregiverRtt: "Show typed captions" } as const
 const hazardLabel = { GasLeak: "a gas leak", ActiveFlood: "a flood", ElectricalFire: "an electrical fire" } as const
-const moduleLabel = {
-  GamesModule: "Games", RadioAndMusicModule: "Radio and music", AudiobooksAndPodcastsModule: "Audiobooks and podcasts",
-  LifeStoryMemoirModule: "Life story", UtilityToolboxModule: "Helpful tools",
-} as const
-
-function enrichmentEnabled(w: CarePlatformSnapshot["wellness"], module: Extract<CareAction, { kind: "toggleEnrichment" }>["module"]) {
-  return match (module) {
-    when "GamesModule": w.gamesEnabled;
-    when "RadioAndMusicModule": w.radioEnabled;
-    when "AudiobooksAndPodcastsModule": w.audiobooksEnabled;
-    when "LifeStoryMemoirModule": w.memoirEnabled;
-    when "UtilityToolboxModule": w.toolboxEnabled;
-  }
-}
 
 const careActionStep = (
   surface: CareServiceSurface,
@@ -95,19 +78,8 @@ const careActionStep = (
   options: { openSurface?: boolean; available?: boolean } = {},
 ): CareStep => ({ title, surface, run, openSurface: options.openSurface ?? true, available: options.available ?? true })
 
-const dialCare911 = effect (care: CarePlatform.Shape) => {
-  const next = try care.dialDirect911()
-  try Effect.ignore(tryPromise(() => dialEmergency911()))
-  return next
-}
-
 const careActionKinds: ReadonlySet<string> = new Set([
-  "ringFamily", "answerCall", "setCaptions", "endCall", "manageDropIn",
-  "startSosCountdown", "cancelSosCountdown", "dialLocal911", "viewBreakGlassStatus",
-  "remindDose", "recordDoseTaken", "snoozeDose", "lookupVerbatimLabel", "requestRefill", "morningCheckIn",
-  "planAppointmentRide", "readyToGoHome", "addGroceryItem", "requestHomeServiceQuote", "reportHomeHazard",
-  "openMusic", "playStation", "stopMusic", "toggleEnrichment",
-  "approveRemoteHelp", "stopRemoteSharing",
+  "startSosCountdown", "cancelSosCountdown", "dialLocal911", "reportHomeHazard", "morningCheckIn", "approveRemoteHelp", "stopRemoteSharing",
 ])
 
 export function isCareAction(action: Suggested): action is CareAction {
@@ -115,12 +87,6 @@ export function isCareAction(action: Suggested): action is CareAction {
 }
 
 export function careStep(action: CareAction, s: CarePlatformSnapshot): CareStep {
-  const calling = s.call.phase === "Ringing" || s.call.phase === "DropInCountdown" || s.call.phase === "CallConnected"
-  const canRing = (s.call.phase === "CallIdle" || s.call.phase === "CallEnded")
-  const verified = s.medications.scheduleStatus === "ScheduleVerified"
-  const canTake = verified && (s.medications.doseStatus === "DoseReminded" || s.medications.doseStatus === "DoseSnoozed")
-  const canSnooze = verified && s.medications.doseStatus === "DoseReminded" && s.medications.snoozeCount < 2
-  const canRefill = verified && s.medications.refillStatus === "RefillIdle" && s.medications.daysSupplyRemaining <= 7
   const canOfferCheckIn =
     !s.wellness.quietHoursActive &&
     !s.wellness.proactiveOptOut &&
@@ -130,32 +96,12 @@ export function careStep(action: CareAction, s: CarePlatformSnapshot): CareStep 
   const canCheckIn =
     s.wellness.checkInStatus === "CheckInPrompted" ||
     ((s.wellness.checkInStatus === "CheckInIdle" || s.wellness.checkInStatus === "CheckInCompleted") && canOfferCheckIn)
-  const canHazard = s.homeService.phase !== "SafetyOverrideActive" && s.homeService.phase !== "ServiceCompleted" && s.homeService.phase !== "ServiceCancelled"
   return match (action) {
-    when { kind: "ringFamily", let member, let media }: careActionStep("CallFamily", (media === "VideoCall" ? "Video call " : "Call ") + memberLabel[member], (care) => care.ringFamilyMember(member, media), { available: canRing && s.call.trustedIds.includes(member) });
-    when { kind: "answerCall" }: careActionStep("CallFamily", "Answer the call", (care) => care.answerFamilyCall(), { available: s.call.phase === "Ringing" });
-    when { kind: "setCaptions", let mode }: careActionStep("CallFamily", captionLabel[mode], (care) => care.setFamilyCaptionMode(mode), { openSurface: false, available: s.call.phase === "CallConnected" && mode !== s.call.captionMode });
-    when { kind: "endCall" }: careActionStep("CallFamily", "End the call", (care) => care.endFamilyCall(), { openSurface: false, available: calling });
-    when { kind: "manageDropIn", let member, let allow }: careActionStep("CallFamily", (allow ? "Allow Drop-In from " : "Stop Drop-In from ") + memberLabel[member], (care) => care.setDropInConsent(member, allow), { available: s.call.trustedIds.includes(member) && s.call.dropInConsentedIds.includes(member) !== allow });
     when { kind: "startSosCountdown" }: careActionStep("EmergencyHelp", "Start emergency SOS", (care) => care.startSosCountdown(), { available: s.emergency.phase !== "EmergencyActive" && s.sosCountdownSec === null });
     when { kind: "cancelSosCountdown" }: careActionStep("EmergencyHelp", "Cancel emergency SOS", (care) => care.cancelSosCountdown(), { openSurface: false, available: s.sosCountdownSec !== null });
-    when { kind: "dialLocal911" }: careActionStep("EmergencyHelp", "Dial 911", dialCare911, { available: !s.emergency.direct911Dialed });
-    when { kind: "viewBreakGlassStatus" }: careActionStep("EmergencyHelp", "Show emergency access", (care) => care.snapshot());
-    when { kind: "remindDose" }: careActionStep("Medications", "Remind me about my dose", (care) => verified ? care.sendMedicationReminder() : care.verifyDefaultMedicationSchedule(), { available: !verified || s.medications.doseStatus === "DosePending" || s.medications.doseStatus === "DoseSnoozed" });
-    when { kind: "recordDoseTaken" }: careActionStep("Medications", "I took my dose", (care) => care.recordMedicationTaken(), { available: canTake });
-    when { kind: "snoozeDose" }: careActionStep("Medications", "Remind me again later", (care) => care.snoozeMedication(), { available: canSnooze });
-    when { kind: "lookupVerbatimLabel" }: careActionStep("Medications", "Read my medicine label", (care) => care.lookupMedicationLabel());
-    when { kind: "requestRefill" }: careActionStep("Medications", "Ask for a refill", (care) => care.requestMedicationRefill(), { available: canRefill });
+    when { kind: "dialLocal911" }: careActionStep("EmergencyHelp", "Call 911", (care) => care.call911());
     when { kind: "morningCheckIn", let mood }: careActionStep("Medications", "Check in: " + mood, (care) => care.completeMorningCheckIn(mood), { available: canCheckIn });
-    when { kind: "planAppointmentRide" }: careActionStep("RidesAndGroceries", "Plan a ride to my appointment", (care) => care.planAppointmentWavRide(), { available: s.ride.provider === "NoProvider" && s.ride.outboundPhase === "OutboundPlanned" });
-    when { kind: "readyToGoHome" }: careActionStep("RidesAndGroceries", "I’m ready to go home", (care) => care.triggerReadyToGoHome(), { available: s.ride.outboundPhase === "OutboundCompleted" && s.ride.returnPhase === "ReturnFlexibleStaged" });
-    when { kind: "addGroceryItem" }: careActionStep("RidesAndGroceries", "Add to my grocery list", (care) => care.addSharedGroceryItems(action.count ?? 1, false), { available: s.grocery.phase === "ListBuilding" });
-    when { kind: "requestHomeServiceQuote" }: careActionStep("HomeAndConcierge", "Ask for a home help quote", (care) => care.openHomeServiceRequest(), { available: s.homeService.phase === "ServiceIdle" });
-    when { kind: "reportHomeHazard", let hazard }: careActionStep("HomeAndConcierge", "Report " + hazardLabel[hazard], (care) => care.triggerHomeHazardOverride(hazard), { available: canHazard });
-    when { kind: "openMusic" }: careActionStep("Music", "Open Music", (care) => care.snapshot());
-    when { kind: "playStation", let station }: careActionStep("Music", "Play " + station, (care) => care.openMusicProgram(station, station === "Classic Short Stories" ? "AudiobooksAndPodcastsModule" : "RadioAndMusicModule"), { available: enrichmentEnabled(s.wellness, station === "Classic Short Stories" ? "AudiobooksAndPodcastsModule" : "RadioAndMusicModule") });
-    when { kind: "stopMusic" }: careActionStep("Music", "Stop the music", (care) => care.stopMusicProgram(), { openSurface: false, available: s.wellness.activeModuleOpen });
-    when { kind: "toggleEnrichment", let module, let enable }: careActionStep("Music", (enable ? "Turn on " : "Turn off ") + moduleLabel[module], (care) => care.toggleEnrichmentModule(module, enable), { available: s.wellness.carePlan === "IndependentTier" && enrichmentEnabled(s.wellness, module) !== enable });
+    when { kind: "reportHomeHazard", let hazard }: careActionStep("EmergencyHelp", "Report " + hazardLabel[hazard], (care) => care.reportHomeHazard(hazard));
     when { kind: "approveRemoteHelp", let mode }: careActionStep("EmergencyHelp", "Approve screen sharing", (care) => care.approveRemoteHelp(mode), { openSurface: false, available: s.remote.phase === "AwaitingSeniorApproval" && s.remote.requestedMode === mode });
     when { kind: "stopRemoteSharing" }: careActionStep("EmergencyHelp", "Stop sharing my screen", (care) => care.killRemoteSession("LocalVoiceStopCommand"), { openSurface: false, available: isRemoteSessionStoppable(s.remote.phase) });
   }
