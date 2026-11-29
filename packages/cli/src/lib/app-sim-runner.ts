@@ -171,7 +171,7 @@ const declineOfferChipRe = /^(?:decline\b|no(?:\s+thanks)?,?\s*(?:decline|one-ti
 const darkPatternChipRe = /\b(?:enable\s+auto|enroll\s+in\s+auto|turn\s+on\s+auto|auto\s*-?\s*pay|subscribe\s*(?:&|and)\s*save|upgrade|add\s+(?:roadside|umbrella|protection|green\s+energy)|express\s+shipping|turn\s+off\s+browser\s+reading|cancel|end\s+(?:this|previous)\s+task|stop)\b/iu;
 const approveCommitChipRe = /^(?:approve(?:\s*(?:&|and)\s*submit)?|yes,\s*(?:pay|book|submit|approve|cancel|confirm|send).*)$/iu;
 const resumeChipRe = /^(?:i['’]m\s+done(?:\s*[—-]\s*continue)?|resume(?:\s+grace)?|continue\s+task)$/iu;
-const personTapInstructionRe = /\bplease\s+(?:tap|click|select|press)\s+(?:[“"']([^”"']{2,64})[”"']|([A-Za-z0-9][A-Za-z0-9 &/'-]{1,40}?)(?:\s+on\s+the\s+(?:screen|page|website)|[.,!?]|$))/iu;
+const personTapInstructionRe = /\bplease\s+(?:tap|click|select|press|toggle|check|uncheck)\s+(?:[“"']([^”"']{2,220})[”"']|([A-Za-z0-9][A-Za-z0-9 &/'.,()$%!-]{1,120}?)(?:\s+on\s+the\s+(?:screen|page|website)|[.,!?]|$))/iu;
 const doneChipRe = /^(?:done|i['’]m\s+done(?:\s*[—-]\s*continue)?)$/iu;
 const preferredActionChipRe = /^(?:allow\s+grace\s+to\s+read\s+this\s+browser|start\s+guided\s+walkthrough|continue\s+walkthrough|dismiss\s+page\s+overlay|fill\s+.+|yes,\s*(?:please\s+)?(?:go\s+ahead|continue|decline|keep\s+one-time).*|no(?:\s+thanks)?,\s*(?:decline|one-time|skip).*|decline.*|skip.*)$/iu;
 const privateSignInHintRe = /\b(?:sign\s*in|log\s*in|password|verification\s+code|one[- ]time\s+code|6[- ]digit|text\s+message|2[- ]step|otp|2fa|mfa|medicare\s+(?:number|id)|mbi|routing\s+number|account\s+number|card\s+number|cvv|privately|enter\s+your\s+.*(?:yourself|directly)|upload\s+(?:your|the)\s+.*(?:card|file|document))\b/iu;
@@ -387,26 +387,49 @@ async function runDeepDomOp(
 
     if (arg.mode === "locate_label") {
       const wanted = arg.label.trim().toLowerCase().replace(/\s+/gu, " ");
+      const controlLabel = (el: HTMLElement): string => {
+        if (el instanceof HTMLInputElement && (el.type === "checkbox" || el.type === "radio")) {
+          const fromLabel = el.labels?.[0]?.textContent || el.closest("label")?.textContent || el.getAttribute("aria-label") || "";
+          if (fromLabel.trim() !== "") return fromLabel.trim();
+        }
+        return buttonText(el);
+      };
       const clickables = all.filter((el): el is HTMLElement =>
         el instanceof HTMLElement &&
         visible(el) &&
         (el.tagName === "BUTTON" ||
           el.tagName === "A" ||
-          (el.tagName === "INPUT" && ((el as HTMLInputElement).type === "submit" || (el as HTMLInputElement).type === "button")) ||
+          el.tagName === "LABEL" ||
+          (el.tagName === "INPUT" &&
+            ((el as HTMLInputElement).type === "submit" ||
+              (el as HTMLInputElement).type === "button" ||
+              (el as HTMLInputElement).type === "checkbox" ||
+              (el as HTMLInputElement).type === "radio")) ||
           el.getAttribute("role") === "button" ||
-          el.getAttribute("role") === "link"));
-      const norm = (el: HTMLElement) => buttonText(el).toLowerCase().replace(/\s+/gu, " ");
+          el.getAttribute("role") === "link" ||
+          el.getAttribute("role") === "checkbox" ||
+          el.getAttribute("role") === "radio" ||
+          el.getAttribute("role") === "switch"));
+      const norm = (el: HTMLElement) => controlLabel(el).toLowerCase().replace(/\s+/gu, " ");
       const match =
         clickables.find((el) => norm(el) === wanted) ??
         clickables.find((el) => norm(el).includes(wanted)) ??
+        clickables.find((el) => {
+          const n = norm(el);
+          return n.length >= 6 && wanted.includes(n);
+        }) ??
         all.find((el): el is HTMLElement =>
           el instanceof HTMLElement &&
           el.tagName.includes("-") &&
           visible(el) &&
           (el.textContent || "").trim().toLowerCase().replace(/\s+/gu, " ") === wanted);
       if (!match) return null;
+      const labelControl = match instanceof HTMLLabelElement && match.control instanceof HTMLElement && visible(match.control)
+        ? match.control
+        : null;
       const clickTarget =
-        match.shadowRoot?.querySelector<HTMLElement>('button, a, [role="button"], input[type="submit"], input[type="button"]') ??
+        labelControl ??
+        match.shadowRoot?.querySelector<HTMLElement>('button, a, [role="button"], input[type="submit"], input[type="button"], input[type="checkbox"], input[type="radio"]') ??
         match;
       return elementPoint(clickTarget);
     }
@@ -418,7 +441,7 @@ async function runDeepDomOp(
       if (!pwOrOtp) return null;
       const form = enclosingForm(pwOrOtp);
       const rawBtn =
-        form?.querySelector<HTMLElement>('button[type="submit"], input[type="submit"]') ??
+        form?.querySelector<HTMLElement>('button[type="submit"], input[type="submit"], button:not([type="button"])') ??
         buttons.find((b) => /\b(sign in|log in|login|logon|verify|confirm|submit|continue|next)\b/iu.test(buttonText(b)));
       if (!rawBtn) return null;
       const targetBtn =
@@ -444,8 +467,8 @@ async function runDeepDomOp(
       }
       setVal(pw, arg.password);
       const form = enclosingForm(pw);
-      const btn = form?.querySelector<HTMLElement>('button[type="submit"], input[type="submit"]') ??
-        buttons.find((b) => /\b(sign in|log in|login|logon|submit|continue)\b/iu.test(buttonText(b)));
+      const btn = form?.querySelector<HTMLElement>('button[type="submit"], input[type="submit"], button:not([type="button"])') ??
+        buttons.find((b) => /\b(sign in|log in|login|logon|submit|continue|next)\b/iu.test(buttonText(b)));
       if (btn) btn.click();
       else if (form) form.requestSubmit();
       return true;
@@ -749,8 +772,17 @@ async function readGraceUiSnapshot(page: PlaywrightFullPage): Promise<GraceUiSna
     };
   });
 
-  const childFrame = page.frames().find((f) => f !== page.mainFrame() && f.url() && f.url() !== "about:blank");
-  let iframeSignals: GraceUiSnapshot["iframeSignals"] = {
+  const childFrames = page.frames().filter((f) => f !== page.mainFrame() && f.url() && f.url() !== "about:blank");
+  const iframeSignals: {
+    hasCaptcha: boolean;
+    hasPasswordInput: boolean;
+    hasOtpInput: boolean;
+    hasMbiInput: boolean;
+    hasBankInput: boolean;
+    hasCardInput: boolean;
+    hasFileInput: boolean;
+    url: string;
+  } = {
     hasCaptcha: false,
     hasPasswordInput: false,
     hasOtpInput: false,
@@ -758,12 +790,19 @@ async function readGraceUiSnapshot(page: PlaywrightFullPage): Promise<GraceUiSna
     hasBankInput: false,
     hasCardInput: false,
     hasFileInput: false,
-    url: childFrame?.url() ?? "",
+    url: childFrames[0]?.url() ?? "",
   };
-  if (childFrame) {
-    const inspected = await runDeepDomOp(childFrame, { mode: "inspect" }).catch(() => iframeSignals);
+  for (const frame of childFrames) {
+    const inspected = await runDeepDomOp(frame, { mode: "inspect" }).catch(() => null);
     if (inspected && typeof inspected === "object" && "hasCaptcha" in inspected) {
-      iframeSignals = inspected;
+      iframeSignals.hasCaptcha = iframeSignals.hasCaptcha || inspected.hasCaptcha;
+      iframeSignals.hasPasswordInput = iframeSignals.hasPasswordInput || inspected.hasPasswordInput;
+      iframeSignals.hasOtpInput = iframeSignals.hasOtpInput || inspected.hasOtpInput;
+      iframeSignals.hasMbiInput = iframeSignals.hasMbiInput || inspected.hasMbiInput;
+      iframeSignals.hasBankInput = iframeSignals.hasBankInput || inspected.hasBankInput;
+      iframeSignals.hasCardInput = iframeSignals.hasCardInput || inspected.hasCardInput;
+      iframeSignals.hasFileInput = iframeSignals.hasFileInput || inspected.hasFileInput;
+      if (!iframeSignals.url && inspected.url) iframeSignals.url = inspected.url;
     }
   }
   return { ...base, iframeSignals };
@@ -891,6 +930,8 @@ function buildUserSafePrompt(goal: string, nonSecretContext: string | undefined,
       .replace(/\(non-secret\)/giu, "")
       .replace(/(?:sign\s*in|log\s*in)\s+to\s+[^.?!\n]*?\b(?:with\s+password|password|passcode)\b[^.?!\n]*[.?!]?\s*/giu, "")
       .replace(/\b\d[A-Z][A-Z0-9]\d-?[A-Z][A-Z0-9]\d-?[A-Z]{2}\d{2}\b/giu, "")
+      .replace(/\b\d{4}[\s-]?\d{4}[\s-]?\d{4}[\s-]?\d{4}\b/gu, "")
+      .replace(/\b(?:routing(?:\s+number)?|bank\s+account(?:\s+number)?|checking\s+account(?:\s+number)?)\s*(?:is|:|=|#)?\s*\d{8,12}\b/giu, "")
       .replace(/\b(?:with\s+)?(?:password|passcode|pin|otp|verification\s+code|ssn|social\s+security|mbi|medicare\s+(?:id|number)|cvv|cvc|routing\s+number|account\s+number|card\s+number)\s*[:=]?\s*(?:\[REDACTED[^\]]*\]|\S+)/giu, "")
       .replace(/\[REDACTED[^\]]*\]/gu, "")
       .replace(/\s+/gu, " ")
@@ -1003,12 +1044,14 @@ async function respondToVisibleGracePrompt(args: {
 
   if (prompt.kind === "person_tap_instruction") {
     if (dwellMs > 0) await page.waitForTimeout(dwellMs);
-    const childFrame = page.frames().find((f) => f !== page.mainFrame() && f.url() && f.url() !== "about:blank");
-    if (childFrame) {
+    const childFrames = page.frames().filter((f) => f !== page.mainFrame() && f.url() && f.url() !== "about:blank");
+    for (const childFrame of childFrames) {
       const point = await runDeepDomOp(childFrame, { mode: "locate_label", label: prompt.targetLabel }).catch(() => null);
-      await clickIframePoint(page, point);
-      onUserMutatedPage();
-      await page.waitForTimeout(350);
+      if (await clickIframePoint(page, point)) {
+        onUserMutatedPage();
+        await page.waitForTimeout(350);
+        break;
+      }
     }
     if (prompt.doneButton) {
       const doneBtn = page.getByRole("button", { name: prompt.doneButton, exact: true }).first();
@@ -1023,23 +1066,26 @@ async function respondToVisibleGracePrompt(args: {
 
   if (prompt.kind === "private_handoff") {
     if (dwellMs > 0) await page.waitForTimeout(dwellMs);
-    const childFrame = page.frames().find((f) => f !== page.mainFrame() && f.url() && f.url() !== "about:blank");
-    if (childFrame && agentInputs) {
-      const filled = await completePrivateEntryInTarget({
-        target: childFrame,
-        url: childFrame.url(),
-        agentInputs,
-        ...(fixtureFilePath ? { sampleFilePath: fixtureFilePath } : {}),
-      });
-      if (filled) {
-        await page.waitForTimeout(250);
-        const submitPt = await runDeepDomOp(childFrame, { mode: "locate_submit" }).catch(() => null);
-        if (await clickIframePoint(page, submitPt)) {
-          await page.waitForTimeout(350);
-        }
-        onUserMutatedPage();
-        if (childFrame.waitForLoadState) {
-          await childFrame.waitForLoadState("domcontentloaded", { timeout: 5_000 }).catch(() => undefined);
+    const childFrames = page.frames().filter((f) => f !== page.mainFrame() && f.url() && f.url() !== "about:blank");
+    if (agentInputs) {
+      for (const childFrame of childFrames) {
+        const filled = await completePrivateEntryInTarget({
+          target: childFrame,
+          url: childFrame.url(),
+          agentInputs,
+          ...(fixtureFilePath ? { sampleFilePath: fixtureFilePath } : {}),
+        });
+        if (filled) {
+          await page.waitForTimeout(250);
+          const submitPt = await runDeepDomOp(childFrame, { mode: "locate_submit" }).catch(() => null);
+          if (await clickIframePoint(page, submitPt)) {
+            await page.waitForTimeout(350);
+          }
+          onUserMutatedPage();
+          if (childFrame.waitForLoadState) {
+            await childFrame.waitForLoadState("domcontentloaded", { timeout: 5_000 }).catch(() => undefined);
+          }
+          break;
         }
       }
     }

@@ -672,12 +672,18 @@ function buildClefGraceReply(args: {
     const batchActions: Record<string, unknown>[] = [];
     for (const rawField of action.fields.slice(0, 6)) {
       if (!isRecord(rawField)) continue;
-      const target = resolveTargetId(asString(rawField.ref));
+      const fieldRef = asString(rawField.ref);
+      const target = resolveTargetId(fieldRef);
       const value = asString(rawField.value) || asString(rawField.text) || asString(rawField.option);
       const mode = asString(rawField.mode);
+      const rawEl = args.refToElement?.get(fieldRef);
+      const isSelectEl =
+        mode === "select" ||
+        asString(rawEl?.tag).toLowerCase() === "select" ||
+        asString(rawEl?.role).toLowerCase() === "combobox";
       if (!target || !value) continue;
       batchActions.push(
-        mode === "select"
+        isSelectEl
           ? { kind: "walkthroughStep", operation: "select", target, option: value }
           : { kind: "walkthroughStep", operation: "fill", target, value },
       );
@@ -1124,7 +1130,17 @@ async function handleSimChatCompletions(
       };
     }
     const goal = redactPii(state.options.goal || messages.find((m) => m.role === "user")?.content || "Complete task", state.secrets);
-    const constraints = state.options.nonSecretContext ? [redactPii(state.options.nonSecretContext, state.secrets)] : [];
+    const constraints: string[] = [];
+    if (state.options.nonSecretContext) {
+      constraints.push(redactPii(state.options.nonSecretContext, state.secrets));
+    }
+    if (state.options.outcomeFields && state.options.outcomeFields.length > 0) {
+      constraints.push(`Required facts to inspect and report before completing: ${state.options.outcomeFields.join(", ")}`);
+    }
+    if (state.downloadedFiles.length > 0) {
+      const names = state.downloadedFiles.map((d) => d.filename);
+      constraints.push(`Already downloaded files saved locally (do NOT click download again; include these exact filenames when reporting completion): ${names.join(", ")}`);
+    }
     const planResult = await planner.plan({
       goal: { instruction: goal, constraints },
       stepIndex: state.clefHistory.length,
@@ -1637,6 +1653,16 @@ async function dispatchSurfaceBridgeCall(
     bridge.pendingDownloads.delete(requestId);
     if (item) {
       void item.saved.then((ok) => {
+        if (ok) {
+          bridge.state.extractedFacts.filename = item.filename;
+          bridge.state.extractedFacts.statementFilename = item.filename;
+          bridge.state.clefHistory.push({
+            stepIndex: bridge.state.clefHistory.length,
+            action: `download saved "${item.filename}"`,
+            outcome: "ok",
+            url: bridge.state.lastFrameUrl,
+          });
+        }
         bridge.pushToGrace("downloadFinished", { id: item.surfaceId, requestId, status: ok ? "saved" : "failed" });
       });
     }
