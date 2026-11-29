@@ -203,12 +203,12 @@
         "719ac97f1855"
       ],
       "Story: Enter a website and understand loading or failure / A page that moves by itself keeps the address the person is typing": [
-        "6b9fcc6b3ccc",
+        "6c3164898c7a",
         "fa5210468358",
         "52af27bb37d0"
       ],
       "Story: Enter a website and understand loading or failure / A tab whose page moves by itself while I am not looking at it records where it went": [
-        "1b0f86d898bf",
+        "b42d5b8d4e05",
         "8be5724abf5e",
         "b79559b761b8"
       ],
@@ -1506,7 +1506,7 @@
         "ad1700a95bee"
       ],
       "Story: Leave and return without hidden work / Device changes and permission changes stop work before the new context is used": [
-        "9972c7fb865d",
+        "fbd13af4a6b6",
         "b1915865488b",
         "e27054790abc"
       ],
@@ -1974,7 +1974,7 @@
         "03cf6d5b6670"
       ],
       "Story: Ask Grace about my calendar / An appointment from an email is asked only as the calendar rules allow": [
-        "01f60f87483b",
+        "51b0db00f5e5",
         "74fd5f7e8707",
         "37c95a7c838d"
       ],
@@ -2710,7 +2710,7 @@
         "50d6a8c9e095"
       ],
       "Story: Sign in to Grace and manage my subscription / Subscription actions belong to the Grace account that is signed in": [
-        "cca8eb664206",
+        "a5d3aea7fccf",
         "0bbc11bf15c1",
         "967854c15d9f"
       ],
@@ -2735,7 +2735,7 @@
         "d197939e7b74"
       ],
       "Story: Sign in to Grace and manage my subscription / Google mail and calendar access requires separate consent for the Grace account": [
-        "f8ec9399b1a9",
+        "1f0c4f15c329",
         "d2e766b93df1",
         "6ffd7cd86c95"
       ],

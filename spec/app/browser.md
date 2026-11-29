@@ -308,7 +308,8 @@ thrown away, and the address bar keeps editing until the person submits it
 or dismisses it. A host-observed start at the same address, or without an
 observable new address, reports an empty destination. A completed visit
 then starts a fresh load at its retained address and clears the padlock.
-Its history, forward entries and address edit survive.
+Its history, forward entries and address edit survive. A private sign-in tab
+never records a move to another address; it can only restart at its own.
 
 ```quint
 pure def restartableVisit(t: Tab): bool = tabUrl(t) != "" and t.load != Blank and t.load != Loading
@@ -340,7 +341,8 @@ while it is loading, the move is refused and the load under way reports its
 result with the address it ended at, which the entry it started then records
 (a load that ends at another address, below). When an unselected page restarts without
 a new observable address, it drops the prior connection mark and retains
-its history and load outcome until a new load can be correlated.
+its history and load outcome until a new load can be correlated. A private
+sign-in tab, selected or not, records no move to another address.
 
 ```quint
 pure def canTabMoved(b: Browser, id: int, url: str): bool =

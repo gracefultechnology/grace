@@ -367,7 +367,8 @@ after Grace may be shown. Unlocking alone does not resume the task.
 
 Discovered by requirements review: applying the same pause to Restart retained
 an executable pre-crash task, contrary to ANDROID 09. Restart clears the active
-task, conversation, unsent chat draft and guidance, and retires website work.
+task, conversation, unsent chat draft and guidance, any question a website was
+asking her and her last answer to one, and retires website work.
 The prototype's Restart also returns Home with a fresh blank browser tab
 (1765–1767). Recent destinations remain; native cookie/session restoration is
 not evidence of authentication and must be reobserved. Callback generations
