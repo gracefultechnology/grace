@@ -447,6 +447,18 @@ time moves the event by the same change of date and local time in its
 timezone, never by a fixed number of hours, so every occurrence keeps her local
 time across a daylight-saving change.
 
+```quint
+pure val tabletCalendarId: str = "tablet"
+pure def keepsRepetition(v: CalendarView): bool = v.calendarId == tabletCalendarId
+pure def repetitionAllowed(v: CalendarView, c: C::Calendar, details: C::EntryDetails): bool =
+  keepsRepetition(v) or details.recurrence == (if (c.hasSaved) c.committed.recurrence else C::Once)
+pure def lawAccountCalendarStartsNoRepetition(v: CalendarView, entry: EntrySeed): bool =
+  (not(keepsRepetition(v)) and freshEntryAllowed(v, entry)) implies entry.details.recurrence == C::Once
+pure def lawAccountCalendarKeepsItsRepetition(v: CalendarView, c: C::Calendar, details: C::EntryDetails): bool =
+  (not(keepsRepetition(v)) and c.hasSaved and repetitionAllowed(v, c, details)) implies
+    details.recurrence == c.committed.recurrence
+```
+
 ### A repeating appointment renamed at the company stays one repeating appointment
 
 When the company renames a whole repeating appointment, changing its title,
@@ -482,18 +494,6 @@ pure def lawRenameKeepsEveryOccurrenceInSeries(v: CalendarView, incoming: C::Cal
     (seriesAt(after, incoming.committed.seriesId).version == seriesVersion and
       after.entries.every(c => (c.hasSaved and c.phase != C::Deleted and c.committed.seriesId == incoming.committed.seriesId) implies
         sameSeriesFields(c.committed, incoming.committed)))
-```
-
-```quint
-pure val tabletCalendarId: str = "tablet"
-pure def keepsRepetition(v: CalendarView): bool = v.calendarId == tabletCalendarId
-pure def repetitionAllowed(v: CalendarView, c: C::Calendar, details: C::EntryDetails): bool =
-  keepsRepetition(v) or details.recurrence == (if (c.hasSaved) c.committed.recurrence else C::Once)
-pure def lawAccountCalendarStartsNoRepetition(v: CalendarView, entry: EntrySeed): bool =
-  (not(keepsRepetition(v)) and freshEntryAllowed(v, entry)) implies entry.details.recurrence == C::Once
-pure def lawAccountCalendarKeepsItsRepetition(v: CalendarView, c: C::Calendar, details: C::EntryDetails): bool =
-  (not(keepsRepetition(v)) and c.hasSaved and repetitionAllowed(v, c, details)) implies
-    details.recurrence == c.committed.recurrence
 ```
 
 ### A change at the company names the revision it read and never overwrites a newer one
