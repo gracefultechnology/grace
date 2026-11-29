@@ -1,4 +1,4 @@
-import { fn } from "storybook/test";
+import { expect, fn, userEvent, within } from "storybook/test";
 import type { ComponentMeta } from "vibestack/stories";
 import { tapCalls } from "./Button.meta.tsx";
 import { Banner } from "./Banner.tsx";
@@ -9,6 +9,7 @@ import { files, filesEmpty } from "./FilesCard.meta.tsx";
 import { calendar, calendarEmpty } from "./HomeCalendarCard.meta.tsx";
 import { email, emailOffline } from "./HomeEmailCard.meta.tsx";
 import type { HomeScreenProps } from "./HomeScreen.tsx";
+import { callFamilyCard, emergencyHelpCard, medicationsCard } from "./HomeServiceCard.meta.tsx";
 import { internet, internetOffline } from "./InternetCard.meta.tsx";
 import { passwords, passwordsEmpty } from "./PasswordsCard.meta.tsx";
 import { Rail } from "./Rail.tsx";
@@ -18,6 +19,19 @@ import { TabletScreen } from "./TabletScreen.tsx";
 const onPageChange = fn();
 
 const home: HomeScreenProps = { greeting: "Good evening", name: "Margaret", line: "Here’s your day", calendar, email, internet, files, passwords, onPageChange };
+
+const withServiceCards: HomeScreenProps = {
+  ...home,
+  page: "PasswordsCard",
+  serviceCards: [
+    callFamilyCard,
+    medicationsCard,
+    { title: "Rides & Groceries", status: "Pickup 10:15 am", badge: "WAV Ready", actionLabel: "Open" },
+    emergencyHelpCard,
+    { title: "Music", status: "Classic Jazz Radio", badge: "Ready", actionLabel: "Listen" },
+    { title: "Home & Concierge", status: "1 vetted quote ready", badge: "1 quote", actionLabel: "Review" },
+  ],
+};
 
 const newTablet: HomeScreenProps = { ...home, calendar: calendarEmpty, email: { ...email, notConnected: true, messages: [] }, files: filesEmpty, passwords: passwordsEmpty,
   banner: <Banner icon={<Mail aria-hidden size={30} strokeWidth={2} />} title="Add your email" line="Then your messages, appointments and photos show up here." actions={<Button variant="prominent" size="compact">Add email</Button>} />,
@@ -45,6 +59,7 @@ export const meta: ComponentMeta<HomeScreenProps> = {
       ...home,
       banner: <Banner {...reminder} />,
     },
+    "With Service Cards": withServiceCards,
   },
   states: { Offline: offline },
   decorator: (story) => (
@@ -60,5 +75,15 @@ export const meta: ComponentMeta<HomeScreenProps> = {
   play: {
     Default: tapCalls("More apps", onPageChange, { args: ["FilesCard"], rest: true }),
     "Compact Page Files": tapCalls("Previous page", onPageChange, { args: ["MainCards"], rest: true }),
+    "With Service Cards": async ({ canvasElement }: { canvasElement: HTMLElement }) => {
+      const canvas = within(canvasElement);
+      await expect(canvas.getByRole("button", { name: "Page 3" }).getAttribute("aria-current")).toBe("true");
+      await userEvent.click(canvas.getByRole("button", { name: "More apps" }));
+      await expect(canvas.getByRole("button", { name: "Page 4" }).getAttribute("aria-current")).toBe("true");
+      await expect(canvas.getByRole("button", { name: /^Call Family\b/ })).toBeTruthy();
+      await userEvent.click(canvas.getByRole("button", { name: "Previous page" }));
+      await expect(canvas.getByRole("button", { name: "Page 3" }).getAttribute("aria-current")).toBe("true");
+      (document.activeElement as HTMLElement | null)?.blur();
+    },
   },
 };
