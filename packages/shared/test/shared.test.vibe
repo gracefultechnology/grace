@@ -745,6 +745,9 @@ describe("EmergencyService SOS, BAA-gated Tier 1 dispatch, and 15m Medical Break
       provide shared.emergencyLive() {
         const emergency = try shared.EmergencyService
         const tier0 = try emergency.triggerSos("SosSenior")
+        const noDialer = try emergency.record911Dialed("DialerUnavailable", "SosSenior")
+        const opened = try emergency.record911Dialed("DialerOpened", "SosSenior")
+        const redialed = try emergency.dialLocal911Fallback("SosSenior")
         const bg = try emergency.invokeBreakGlass("SosEmergencyResponder")
 
         const medAllowed = try emergency.allows("ReadEmergencyMedicalProfile")
@@ -767,7 +770,11 @@ describe("EmergencyService SOS, BAA-gated Tier 1 dispatch, and 15m Medical Break
         const tier1WithBaa = try emergency.triggerSos("SosSenior")
 
         try Effect.try(() => {
-          assert.strictEqual(tier0.direct911Dialed, true)
+          assert.deepStrictEqual(
+            [tier0, noDialer, opened, redialed].map((state) => state.direct911Dialed),
+            [false, false, true, true],
+          )
+          assert.strictEqual(redialed.incidentId, tier0.incidentId)
           assert.strictEqual(bg.breakGlassActive, true)
           assert.strictEqual(bg.breakGlassRemainingMin, 15)
           assert.strictEqual(medAllowed, true)
@@ -780,7 +787,7 @@ describe("EmergencyService SOS, BAA-gated Tier 1 dispatch, and 15m Medical Break
           assert.strictEqual(resolved.phase, "EmergencyResolved")
           assert.strictEqual(reviewed.reviewPending, false)
           assert.strictEqual(tier1NoBaa.dispatchScope, "MinimalDispatchOnly")
-          assert.strictEqual(fallback911.direct911Dialed, true)
+          assert.strictEqual(fallback911.direct911Dialed, false)
           assert.strictEqual(tier1WithBaa.dispatchScope, "FullMedicalProfileWithBaa")
         })
       }

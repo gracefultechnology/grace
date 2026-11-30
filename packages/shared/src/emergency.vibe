@@ -6,7 +6,9 @@ import {
   Rejected,
   breakGlassAllows,
   maxBreakGlassMin,
+  sosOpensDialer,
   type BreakGlassCapability,
+  type Dial911Result,
   type DispatchPayloadScope,
   type Emergency,
   type EmergencyActor,
@@ -14,8 +16,8 @@ import {
   type SosTier,
 } from "../gen/shared__emergencyResponse.effect.vibe"
 
-export { Rejected as EmergencyRejected, breakGlassAllows, maxBreakGlassMin }
-export type { BreakGlassCapability, DispatchPayloadScope, Emergency, EmergencyActor, EmergencyPhase, SosTier }
+export { Rejected as EmergencyRejected, breakGlassAllows, maxBreakGlassMin, sosOpensDialer }
+export type { BreakGlassCapability, Dial911Result, DispatchPayloadScope, Emergency, EmergencyActor, EmergencyPhase, SosTier }
 
 export service EmergencyService {
   static readonly key = "@repo/shared/EmergencyService"
@@ -23,6 +25,7 @@ export service EmergencyService {
   configureTier(tier: SosTier, executedBaa: boolean, by: EmergencyActor): Emergency!Rejected
   triggerSos(by: EmergencyActor): Emergency!Rejected
   dialLocal911Fallback(by: EmergencyActor): Emergency!Rejected
+  record911Dialed(result: Dial911Result, by: EmergencyActor): Emergency!Rejected
   invokeBreakGlass(by: EmergencyActor): Emergency!Rejected
   reattestBreakGlass(by: EmergencyActor): Emergency!Rejected
   tickBreakGlassClock(elapsedMin: number, by: EmergencyActor): Emergency!Rejected
@@ -42,6 +45,7 @@ export const emergencyLive = (start?: Emergency) =>
           configureTier: (tier, executedBaa, by) => m.send({ type: "configureSosTier", tier, executedBaa }, by),
           triggerSos: (by) => m.send({ type: "triggerSos" }, by),
           dialLocal911Fallback: (by) => m.send({ type: "dialLocal911Fallback" }, by),
+          record911Dialed: (result, by) => m.send({ type: "record911Dialed", result }, by),
           invokeBreakGlass: (by) => m.send({ type: "invokeMedicalBreakGlass" }, by),
           reattestBreakGlass: (by) => m.send({ type: "reattestMedicalBreakGlass" }, by),
           tickBreakGlassClock: (elapsedMin, by) => m.send({ type: "tickBreakGlassClock", elapsedMin }, by),
