@@ -48,7 +48,7 @@ variable "compliance_account_role_arn" {
 }
 
 variable "api_acm_certificate_arn" {
-  description = "ACM TLS certificate ARN for api.graceforseniors.com terminated directly on the enclave ALB."
+  description = "ACM TLS certificate ARN for the enclave hostname (enclave.graceforseniors.com) terminated directly on the enclave ALB."
   type        = string
 
   validation {
@@ -75,7 +75,7 @@ variable "baa_egress_cidrs" {
 }
 
 variable "cloudflare_zone_id" {
-  description = "Cloudflare DNS zone ID for graceforseniors.com (Zone 0 static edge; api/rtc stay DNS-only gray-cloud)."
+  description = "Cloudflare DNS zone ID for graceforseniors.com (Zone 0 static edge; the enclave hostname stays DNS-only gray-cloud)."
   type        = string
 }
 
@@ -92,7 +92,7 @@ variable "rds_instance_class" {
 }
 
 variable "rds_engine_version" {
-  description = "PostgreSQL engine version supporting pgvector and pgaudit."
+  description = "PostgreSQL engine version supporting pgaudit."
   type        = string
   default     = "16.6"
 }
@@ -150,9 +150,13 @@ variable "phi_enclave_ou_id" {
 }
 
 variable "enclave_api_image" {
-  description = "Container image URI for the Zone-1 HIPAA PHI enclave API running on ECS Fargate."
+  description = "ECR image for the Zone-1 enclave, pinned by digest."
   type        = string
-  default     = "public.ecr.aws/docker/library/node:26-slim"
+
+  validation {
+    condition     = can(regex("^[0-9]{12}\\.dkr\\.ecr\\.[a-z0-9-]+\\.amazonaws\\.com/[^@]+@sha256:[0-9a-f]{64}$", var.enclave_api_image))
+    error_message = "enclave_api_image must be an ECR image pinned by sha256 digest."
+  }
 }
 
 variable "enclave_api_desired_count" {
@@ -163,5 +167,62 @@ variable "enclave_api_desired_count" {
   validation {
     condition     = var.enclave_api_desired_count >= 1
     error_message = "enclave_api_desired_count must be at least 1."
+  }
+}
+
+variable "org_management_role_arn" {
+  description = "IAM role ARN in the AWS Organizations management account that owns the Service Control Policy."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = !var.attach_organization_scp || can(regex("^arn:aws:iam::[0-9]{12}:role/.+$", var.org_management_role_arn))
+    error_message = "org_management_role_arn must be a role in the management account when attach_organization_scp is true."
+  }
+}
+
+variable "deploy_role_arn" {
+  description = "IAM role ARN that applies this stack; the Service Control Policy lets only it tag keys and set public access blocks."
+  type        = string
+
+  validation {
+    condition     = can(regex("^arn:aws:iam::[0-9]{12}:role/.+$", var.deploy_role_arn))
+    error_message = "deploy_role_arn must be a valid AWS IAM role ARN."
+  }
+}
+
+variable "zone1_baa_executed" {
+  description = "Whether the AWS BAA covering Zone 1 has been executed."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
+variable "telnyx_baa_executed" {
+  description = "Whether the Telnyx BAA has been executed; outbound voice stays off until it is."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
+variable "telnyx_baa_api_url" {
+  description = "Telnyx API origin covered by the executed BAA."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.telnyx_baa_executed ? can(regex("^https://[a-z0-9.-]+$", var.telnyx_baa_api_url)) : var.telnyx_baa_api_url == ""
+    error_message = "telnyx_baa_api_url must be an https URL exactly when telnyx_baa_executed is true."
+  }
+}
+
+variable "livekit_baa_url" {
+  description = "LiveKit SFU URL covered by an executed BAA, or null when calling is not set up."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.livekit_baa_url == null || can(regex("^https://[a-z0-9.-]+$", var.livekit_baa_url))
+    error_message = "livekit_baa_url must be an https URL or null."
   }
 }

@@ -1,0 +1,160 @@
+// spec/platform/phiEnclave.md, "Story: Cryptographically shred a household's H-DEK on deletion while keeping 6-year WORM audits"; spec/shared/auditLog.md, "Story: Enforce immutable 6-year HIPAA WORM retention floor"
+import { assert, describe, it } from "@effect/vitest"
+import { NodeFileSystem } from "@effect/platform-node"
+import { Store, storeLayer, toText } from "@elizaos/cloud-worker"
+import { HttpClientRequest } from "effect/http"
+import { handleEnclaveRequest } from "../../src/enclaveRoutes.vibe"
+import { applyGraceMigrations, graceMigrationsDirectory, revokeGraceAppCloudReads, setGraceAppCredential } from "../../src/graceMigrations.vibe"
+import { createStoreEnclaveDbClient } from "../../src/server.vibe"
+
+const household = "hh_schema"
+const member = { account: "acc_schema_primary", householdId: household }
+const vaultColumns = "(household_id, item_id, envelope_kind, origin, dek_iv_hex, wrapped_dek_hex, wrapped_dek_tag_hex, item_iv_hex, ciphertext_hex, auth_tag_hex)"
+
+effect function expectDeep(actual: unknown, expected: unknown) {
+  try Effect.try(() => assert.deepStrictEqual(actual, expected))
+}
+
+effect function run(sql: string, params: readonly unknown[] = []) {
+  const store = try Store
+  return try store.transaction(effect (tx) => try tx.query(sql, params))
+}
+
+effect function connectedAs<A, E, R>(role: string, body: A!E!R) {
+  try run(`SET SESSION AUTHORIZATION ${role}`)
+  const result = try body
+  try run("SET SESSION AUTHORIZATION postgres")
+  return result
+}
+
+effect function runAs(role: string, householdId: string, sql: string, params: readonly unknown[] = []) {
+  const store = try Store
+  return try store.transaction(effect (tx) => {
+    try tx.query("SET LOCAL ROLE grace_app")
+    try tx.query("SELECT set_config('app.current_household_id', $1, true), set_config('app.current_actor_role', $2, true)", [householdId, role])
+    return try tx.query(sql, params)
+  })
+}
+
+effect function ownDatabase() {
+  try run("CREATE ROLE grace_owner LOGIN CREATEROLE NOSUPERUSER NOBYPASSRLS")
+  const database = toText((try run("SELECT current_database() AS name"))[0]?.name)
+  try run(`ALTER DATABASE "${database}" OWNER TO grace_owner`)
+}
+
+effect function applyFirstFour() {
+  const fs = try FileSystem.FileSystem
+  const directory = try fs.makeTempDirectoryScoped()
+  const names = (try fs.readDirectory(graceMigrationsDirectory())).filter((name) => /^020[0-3]_/.test(name)).sort()
+  for (const name of names) {
+    try fs.copyFile(`${graceMigrationsDirectory()}/${name}`, `${directory}/${name}`)
+  }
+  try applyGraceMigrations(1, directory)
+}
+
+effect function post(path: string, body: unknown, shred = false) {
+  const store = try Store
+  const url = new URL(`https://enclave.example.test/api/product/enclave/${path}`)
+  const request = try HttpClientRequest.toWeb(try HttpClientRequest.post(url).pipe(HttpClientRequest.bodyJson(body)))
+  return try promise(() => handleEnclaveRequest(
+    request,
+    url,
+    { ENCLAVE_ZONE_MODE: "two-zone-hipaa", WEB_ORIGIN: "https://app.example.test", PUBLIC_API_ORIGIN: "https://api.example.test", ZONE1_BAA_EXECUTED: "true" },
+    createStoreEnclaveDbClient(store),
+    member,
+    shred ? { cryptoShredPort: { shredHousehold: () => Promise.resolve({ kmsScheduledDeletion: true, s3ObjectsPurged: true }) } } : {},
+  ))
+}
+
+describe('The enclave schema (spec/platform/phiEnclave.md, "Story: Cryptographically shred a household\'s H-DEK on deletion while keeping 6-year WORM audits"; spec/shared/auditLog.md, "Story: Enforce immutable 6-year HIPAA WORM retention floor")', () => {
+  it.effect("migrates as an owner that cannot bypass RLS, holds the audit chain, and a shred empties every household table", () => effect {
+    provide Layer.mergeAll(NodeFileSystem.layer, storeLayer({ kind: "pglite", file: undefined })) {
+      try ownDatabase()
+      try connectedAs("grace_owner", scoped(applyFirstFour()))
+      for (const name of ["hh_old_a", "hh_old_b"]) {
+        try runAs("EnclaveSystem", name, "INSERT INTO grace_households (household_id, account_key) VALUES ($1, $1)", [name])
+      }
+      try runAs("PrimaryCaregiver", "hh_old_a", "INSERT INTO grace_documents (household_id, document_id, doc_category, visibility_scope, agent_context_allowed, indexed_for_rag, quarantine_status, ciphertext_blob) VALUES ('hh_old_a', 'doc', 'GeneralDocument', 'SeniorAndCaregiver', TRUE, TRUE, 'PendingOcr', 'x')")
+
+      try expectDeep(try connectedAs("grace_owner", applyGraceMigrations(2)), ["0204_grace_pass2_enclave_upgrades.sql", "0205_grace_enclave_hardening.sql", "0206_grace_household_creation_closed.sql"])
+      try expectDeep(try connectedAs("grace_owner", applyGraceMigrations(3)), [])
+      try expectDeep(
+        try run("SELECT bool_and(relrowsecurity AND relforcerowsecurity) AS forced FROM pg_class WHERE relname LIKE 'grace\\_%' AND relkind = 'r'"),
+        [{ forced: true }],
+      )
+      try expectDeep(
+        [
+          try runAs("EnclaveSystem", "hh_old_a", "SELECT enclave_tenant_num AS num FROM grace_households"),
+          try runAs("EnclaveSystem", "hh_old_b", "SELECT enclave_tenant_num AS num FROM grace_households"),
+          try runAs("EnclaveSystem", "hh_old_a", "SELECT indexed_for_rag, agent_context_allowed FROM grace_documents"),
+        ],
+        [[{ num: 1 }], [{ num: 2 }], [{ indexed_for_rag: false, agent_context_allowed: false }]],
+      )
+
+      const badCredential = try exit(setGraceAppCredential("postgres://grace_owner:secret@db/grace"))
+      try expectDeep(Exit.isFailure(badCredential), true)
+      try connectedAs("grace_owner", setGraceAppCredential("postgres://grace_app:a%20pass%27word@db/grace"))
+      const stored = toText((try run("SELECT rolpassword AS secret FROM pg_authid WHERE rolname = 'grace_app'"))[0]?.secret)
+      try expectDeep(/^SCRAM-SHA-256\$4096:[^$]+\$[^:]+:.+$/.test(stored ?? ""), true)
+
+      try run("INSERT INTO grace_households (household_id, account_key) VALUES ($1, $2)", [household, member.account])
+      try run("INSERT INTO grace_household_keys (household_id, kms_key_arn) VALUES ($1, 'alias/grace-hdek-' || $1)", [household])
+      try run("INSERT INTO grace_care_circle_members (household_id, member_id, actor_role, member_status, invited_by, account_key) VALUES ($1, 'primary', 'PrimaryCaregiver', 'ActiveMember', 'test', $2)", [household, member.account])
+      try expectDeep((try connectedAs("grace_app", post("audit", { category: "Auth", resultKind: "AllowAudit", actionCode: "schema.seed", sealBatch: true }))).status, 201)
+
+      const badEntry = "INSERT INTO grace_audit_log (household_id, seq, category, result_kind, actor, action_code, timestamp_iso, prev_hash_hex, entry_hash_hex) VALUES ($1, (SELECT MAX(seq) + $2::int FROM grace_audit_log), 'Auth', 'AllowAudit', 'AuditSenior', 'forged', 'now', $3, repeat('b', 64))"
+      const head = toText((try run("SELECT entry_hash_hex AS hash FROM grace_audit_log ORDER BY seq DESC LIMIT 1"))[0]?.hash)
+      const seal = "INSERT INTO grace_audit_merkle_batches (household_id, upto_seq, merkle_root_hex, sealed_by) VALUES ($1, 1, repeat('a', 64), 'PrimaryCaregiver')"
+      const refused = [
+        try exit(runAs("PrimaryCaregiver", household, badEntry, [household, 2, head])),
+        try exit(runAs("PrimaryCaregiver", household, badEntry, [household, 1, "0".repeat(64)])),
+        try exit(runAs("PrimaryCaregiver", household, seal, [household])),
+      ]
+      try expectDeep(refused.map(Exit.isFailure), [true, true, true])
+      try expectDeep(try runAs("ConciergeAgent", household, "SELECT item_id FROM grace_vault_envelopes"), [])
+
+      const audit = [household, 1, "c".repeat(64)]
+      const temporary = "CREATE TEMP TABLE grace_audit_log (household_id text, seq bigint, entry_hash_hex text)"
+      try expectDeep(Exit.isFailure(try exit(runAs("PrimaryCaregiver", household, temporary))), true)
+      const database = toText((try run("SELECT current_database() AS name"))[0]?.name)
+      try run(`GRANT TEMPORARY ON DATABASE "${database}" TO grace_app`)
+      try runAs("PrimaryCaregiver", household, temporary)
+      try runAs("PrimaryCaregiver", household, "INSERT INTO pg_temp.grace_audit_log SELECT household_id, MAX(seq), $2::text FROM public.grace_audit_log WHERE household_id = $1 GROUP BY household_id", [household, audit[2]])
+      try expectDeep(Exit.isFailure(try exit(runAs("PrimaryCaregiver", household, badEntry.replaceAll("grace_audit_log", "public.grace_audit_log"), audit))), true)
+      try run("DROP TABLE pg_temp.grace_audit_log")
+      try run(`REVOKE TEMPORARY ON DATABASE "${database}" FROM grace_app`)
+
+      try run("CREATE TABLE accounts (id text)")
+      try run("CREATE TABLE sessions (id text)")
+      try run("GRANT SELECT ON accounts, sessions TO grace_app")
+      try revokeGraceAppCloudReads()
+      try expectDeep(try run("SELECT has_table_privilege('grace_app', 'accounts', 'SELECT') AS accounts, has_table_privilege('grace_app', 'sessions', 'SELECT') AS sessions"), [{ accounts: false, sessions: false }])
+
+      const hex = "ab".repeat(16)
+      const iv = "ab".repeat(12)
+      try run(`INSERT INTO grace_vault_envelopes ${vaultColumns} VALUES ($1, 'bank', 'sealedItem', 'https://bank.test', $2, $3, $3, $2, $3, $3)`, [household, iv, hex])
+      try run("INSERT INTO grace_vault_recovery (household_id, enclave_share_ciphertext_hex, enclave_share_commitment_hex) VALUES ($1, 'ab', repeat('a', 64))", [household])
+      try run("INSERT INTO grace_documents (household_id, document_id, doc_category, visibility_scope, ciphertext_blob) VALUES ($1, 'doc', 'GeneralDocument', 'CaregiverOnly', 'x')", [household])
+      try run("INSERT INTO grace_concierge_tasks (household_id, task_id, phase, care_plan_mode, context_slice, budget_cap_cents) VALUES ($1, 'task', 'Intake', 'Independent', 'NoSlice', 0)", [household])
+      try run("INSERT INTO grace_concierge_voice_calls (household_id, call_ref) VALUES ($1, 'call')", [household])
+      try run("INSERT INTO grace_emergency_incidents (household_id, incident_id, phase, sos_tier, dispatch_scope) VALUES ($1, 1, 'Standby', 'Tier0CaregiverAnd911', 'NoDispatch')", [household])
+
+      const kept = ["grace_audit_log", "grace_audit_merkle_batches", "grace_household_keys", "grace_households"]
+      const purged = (try run("SELECT table_name AS name FROM information_schema.columns WHERE column_name = 'household_id' AND table_schema = 'public' ORDER BY 1"))
+        .map((row) => toText(row.name) ?? "")
+        .filter((name) => !kept.includes(name))
+      effect function rowCounts() {
+        const counts: Record<string, unknown> = {}
+        for (const name of purged) {
+          counts[name] = (try run(`SELECT COUNT(*) > 0 AS present FROM ${name} WHERE household_id = $1`, [household]))[0]?.present
+        }
+        return counts
+      }
+      try expectDeep(try rowCounts(), Object.fromEntries(purged.map((name) => [name, true])))
+
+      try expectDeep((try connectedAs("grace_app", post("privacy/shred", {}, true))).status, 200)
+      try expectDeep(try rowCounts(), Object.fromEntries(purged.map((name) => [name, false])))
+      try expectDeep((try run("SELECT COUNT(*) > 1 AS kept FROM grace_audit_log WHERE household_id = $1", [household]))[0]?.kept, true)
+    }
+  })
+})

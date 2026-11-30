@@ -87,8 +87,8 @@ function publicVoiceSnapshot(state: OutboundCall) {
   }
 }
 
-export effect function handleConciergeTasksGet(env: EnclaveEnv, db: EnclaveDbClient, defaultHouseholdId: string, account: string) {
-  return try withReadOnlyHousehold(db, env, defaultHouseholdId, account, (caller, tx) => effect {
+export effect function handleConciergeTasksGet(db: EnclaveDbClient, account: string) {
+  return try withReadOnlyHousehold(db, account, (caller, tx) => effect {
     if (caller.actorRole === "EmergencyResponder") {
       return try auditedDeny(tx, caller.householdId, "Phi", "concierge.task.list.role_denied", "AuditEnclaveService", 403, {
         error: "concierge_task_rejected",
@@ -102,9 +102,9 @@ export effect function handleConciergeTasksGet(env: EnclaveEnv, db: EnclaveDbCli
   })
 }
 
-export effect function handleConciergeTasksPost(request: Request, env: EnclaveEnv, db: EnclaveDbClient, defaultHouseholdId: string, account: string) {
+export effect function handleConciergeTasksPost(request: Request, db: EnclaveDbClient, account: string) {
   const body = try decodeBodyWith(request, decodeConciergeTaskBody)
-  return try withHouseholdTransaction(db, env, defaultHouseholdId, account, (caller, tx) => effect {
+  return try withHouseholdTransaction(db, account, (caller, tx) => effect {
     const taskState = try loadConciergeTaskState(tx, caller.householdId, body.taskId)
     const conciergeActor = resolveConciergeActor(caller.actorRole, taskState.phase)
     if (conciergeActor === undefined) {
@@ -703,8 +703,8 @@ effect function commitVoiceActionInTx(
   }
 }
 
-export effect function handleConciergeVoiceGet(env: EnclaveEnv, db: EnclaveDbClient, defaultHouseholdId: string, account: string) {
-  return try withReadOnlyHousehold(db, env, defaultHouseholdId, account, (caller, tx) => effect {
+export effect function handleConciergeVoiceGet(db: EnclaveDbClient, account: string) {
+  return try withReadOnlyHousehold(db, account, (caller, tx) => effect {
     if (caller.actorRole === "EmergencyResponder" || caller.actorRole === "FamilyMember" || caller.actorRole === "CareHelper") {
       return try auditedDeny(tx, caller.householdId, "VoiceCall", "concierge.voice.read.role_denied", "AuditEnclaveService", 403, {
         error: "outbound_voice_rejected",
@@ -730,15 +730,12 @@ export effect function handleConciergeVoicePost(
   request: Request,
   env: EnclaveEnv,
   db: EnclaveDbClient,
-  defaultHouseholdId: string,
   account: string,
   deps: EnclaveDependencies,
 ) {
   const body = try decodeBodyWith(request, decodeConciergeVoiceBody)
   const prepared = try withHouseholdTransaction(
     db,
-    env,
-    defaultHouseholdId,
     account,
     (caller, tx) => prepareVoiceActionInTx(body, env, tx, caller.householdId, caller.actorRole),
     body.action === "consent" ? {} : { lock: "shared" },
@@ -751,7 +748,7 @@ export effect function handleConciergeVoicePost(
     return { ok: true as const, receipts }
   }) catch (err) => ({ ok: false as const, error: err })
   if (!externalOutcome.ok) {
-    return try withHouseholdTransaction(db, env, defaultHouseholdId, account, (caller, tx) =>
+    return try withHouseholdTransaction(db, account, (caller, tx) =>
       auditedDeny(tx, caller.householdId, "VoiceCall", "concierge.voice.provider_boundary_blocked", "AuditEnclaveService", 503, {
         error: "outbound_voice_provider_error",
         reason: externalOutcome.error.reason,
@@ -759,7 +756,7 @@ export effect function handleConciergeVoicePost(
     )
   }
   const dialedCallRef = prepared.plan.kind === "dial" ? externalOutcome.receipts.dial?.callRef : undefined
-  const committed = (withHouseholdTransaction(db, env, defaultHouseholdId, account, (caller, tx) =>
+  const committed = (withHouseholdTransaction(db, account, (caller, tx) =>
     commitVoiceActionInTx(body, prepared.plan, externalOutcome.receipts, tx, caller.householdId, env),
   )) catch effect (err) => {
     if (dialedCallRef !== undefined) {
