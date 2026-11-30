@@ -65,14 +65,14 @@ final class GraceCloudSpeech {
  }
 
  private JSONObject bootstrap(CloudDeviceAccount.Session owner, long generation, long deadline, String path, JSONObject body) throws Exception {
-  for (int attempt = 0; ; attempt++) {
-   if (!current(owner, generation, deadline)) throw new IOException("Speech request expired");
+  while (current(owner, generation, deadline)) {
    try { return post(owner, path, body); }
    catch (AdmissionWarming waiting) {
-    if (attempt == 3) throw waiting;
+    if (deadline - System.nanoTime() <= TimeUnit.SECONDS.toNanos(1)) throw waiting;
     Thread.sleep(1000);
    }
   }
+  throw new IOException("Speech request expired");
  }
 
  void disclosure(PluginCall call, Callable<CloudDeviceAccount.Session> session) {

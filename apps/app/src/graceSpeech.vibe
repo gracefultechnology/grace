@@ -38,6 +38,7 @@ type OpeningCapture = Ref.Ref<Deferred.Deferred<void> | undefined>
 type WakeArm = { generation: number; interaction: number }
 type WakeUpdate = { kind: "status"; value: unknown } | { kind: "detection"; value: unknown } | { kind: "reconcile" }
 const wakeDisclosureKey = "grace/voice-disclosure/wake"
+const speechStartupLimit = "20 seconds"
 const wakeServiceUnavailable = "I can’t reach my voice service right now. You can still type."
 const noWake: WakeStatus = { available: false, permitted: false, disclosed: false, armed: false }
 export type VoiceNotice = { scope: string | undefined; use: VoiceUse }
@@ -84,16 +85,13 @@ effect function cloudPost(path: string, body: object) {
     method: "POST", credentials: "include", cache: "no-store", redirect: "error",
     headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal
   }))
-  const response = try timeout(effect {
-    let result = try post()
-    if (path === route + "/consent" || path === route + "/session") {
-      for (let attempt = 0; attempt < 3 && result.status === 503 && result.headers.get("x-eliza-admission") === "warming" && result.headers.get("retry-after") === "1"; attempt++) {
-        try Effect.sleep("1 second")
-        result = try post()
-      }
+  let response = try post()
+  if (path === route + "/consent" || path === route + "/session") {
+    while (response.status === 503 && response.headers.get("x-eliza-admission") === "warming" && response.headers.get("retry-after") === "1") {
+      try Effect.sleep("1 second")
+      response = try post()
     }
-    return result
-  }, "10 seconds")
+  }
   if (!response.ok) throw new SpeechUnavailable({ failure: refusal(response.status) })
   return try tryPromise(() => response.json())
 }
@@ -102,7 +100,7 @@ effect function mint(native: boolean) {
   if (native) {
     if (!accountPlugin) throw busy()
     const plugin = accountPlugin
-    return try Schema.decodeUnknownEffect(Lease)(try timeout(tryPromise(() => plugin.startSpeech()), "20 seconds"))
+    return try Schema.decodeUnknownEffect(Lease)(try tryPromise(() => plugin.startSpeech()))
   }
   const consent = try Schema.decodeUnknownEffect(Consent)(try cloudPost(route + "/consent", {}))
   return try Schema.decodeUnknownEffect(Lease)(try cloudPost(route + "/session", { consentNonce: consent.consentNonce }))
@@ -117,7 +115,7 @@ function revoke(native: boolean, lease: typeof Lease.Type) {
 }
 
 effect function checkedLease(native: boolean) {
-  const lease = try mint(native)
+  const lease = try timeout(mint(native), speechStartupLimit)
   const verified = effect {
     const url = try Effect.try(() => new URL(lease.wsUrl))
     const expected = try Effect.try(() => new URL(apiOrigin || "http://localhost:8787"))
@@ -324,7 +322,7 @@ effect function runSpeech(native: boolean, workspace: Workspaces.Shape, mic: Ref
     }
     if (!sameCard(latestWorkspace)) throw new SpeechEnded()
     if (frame.kind === "open") {
-      try wire(socket, { t: "hello", token: lease.token, errorReasons: true })
+      try wire(socket, { t: "hello", token: lease.token, errorReasons: true, extend: true })
       return
     }
     if (frame.kind === "closed") throw ready ? new SpeechEnded() : busy()
@@ -460,7 +458,7 @@ effect function onEachOpening(workspace: Workspaces.Shape, listen: (token: numbe
 
 effect function waitForSpeech(connected: SpeechReadiness, wakeGeneration?: number) {
   const matching = Stream.filter(SubscriptionRef.changes(connected), (ready) => ready !== null && (wakeGeneration === undefined || ready === wakeGeneration))
-  return (timeout(Stream.runHead(matching), "20 seconds") |> Effect.as(%, true)) catch () => false
+  return (timeout(Stream.runHead(matching), speechStartupLimit) |> Effect.as(%, true)) catch () => false
 }
 
 effect function watchFirstWord(workspace: Workspaces.Shape, heardIn: Ref.Ref<number | null>, connected: SpeechReadiness) {

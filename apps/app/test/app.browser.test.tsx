@@ -1333,7 +1333,7 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
   const secondAccount = crypto.randomUUID();
   let accountId: string | undefined = firstAccount;
   let speechLeaseUnavailable = false;
-  const warming = new Set<string>();
+  const warming = new Map<string, number>();
   let relayReady: Latch.Latch | undefined;
   const calls: string[] = [];
   const voiceInput = "What time is it?";
@@ -1387,7 +1387,11 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
     if (pathname === "/api/v1/billing/limits" || pathname === "/api/v1/eliza/google/status") return new Response(null, { status: 404 });
     if (!pathname.startsWith(speechPath)) return originalFetch(input, options);
     calls.push(pathname);
-    if (warming.delete(pathname)) return new Response(null, { status: 503, headers: { "x-eliza-admission": "warming", "Retry-After": "1" } });
+    const remaining = warming.get(pathname) ?? 0;
+    if (remaining > 0) {
+      warming.set(pathname, remaining - 1);
+      return new Response(null, { status: 503, headers: { "x-eliza-admission": "warming", "Retry-After": "1" } });
+    }
     if (pathname.endsWith("/consent")) return Response.json({ consentNonce: sessionId });
     if (pathname.endsWith("/session")) {
       expect(options?.body).toBe(JSON.stringify({ consentNonce: sessionId }));
@@ -1408,6 +1412,12 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
   class FixtureSocket extends EventTarget {
     readyState = 0;
     bufferedAmount = 0;
+    extendsWhileFunded = false;
+
+    finishWindow() {
+      if (this.extendsWhileFunded) this.receive({ t: "extended", expiresAt: new Date(Date.now() + 60_000).toISOString() });
+      else this.close();
+    }
 
     constructor(url: string) {
       super();
@@ -1447,6 +1457,7 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
       if (typeof command !== "object" || command === null || !("t" in command)) return;
       if (command.t === "hello" && "token" in command) {
         expect(command.token).toBe(token);
+        this.extendsWhileFunded = "extend" in command && command.extend === true;
         const ready = () => this.receive({ t: "ready", version: 1, sampleRate: 16000, channels: 1 });
         if (relayReady) void Effect.runPromise(relayReady.await).then(ready);
         else ready();
@@ -1548,13 +1559,17 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
       const beforeSilence = recordedFrames;
       relayReady = Latch.makeUnsafe();
       const [consent, mint] = [speechPath + "/consent", speechPath + "/session"];
-      warming.add(consent);
-      warming.add(mint);
+      warming.set(consent, 1);
+      warming.set(mint, 4);
       await hearWake();
       await expect.poll(() => calls).toEqual([...speechSession, consent]);
       await act(() => runtime.runPromise(TestClock.adjust("1 second")));
-      await expect.poll(() => calls).toEqual([...speechSession, consent, consent, mint]);
-      await act(() => runtime.runPromise(TestClock.adjust("1 second")));
+      const bootstrapCalls = [...speechSession, consent, consent, mint];
+      for (let attempt = 0; attempt < 4; attempt++) {
+        await expect.poll(() => calls).toEqual(bootstrapCalls);
+        await act(() => runtime.runPromise(TestClock.adjust("1 second")));
+        bootstrapCalls.push(mint);
+      }
       await expect.poll(() => sockets.length).toBe(2);
       await act(() => runtime.runPromise(TestClock.adjust("9 seconds")));
       expect([workspace().wake.phase, recordedFrames, captures.at(-1)?.readyState]).toEqual(["AwaitingSpeech", beforeSilence, "live"]);
@@ -1571,7 +1586,7 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
       await expect.element(button("Close Grace")).not.toBeInTheDocument();
       await expect.poll(wake.armed).not.toBeNull();
       expect(requests.map(({ body }) => sentTurn(body).said)).toEqual([voiceInput]);
-      const settledCalls = [...speechSession, consent, consent, mint, mint, speechSession[2]];
+      const settledCalls = [...bootstrapCalls, speechSession[2]];
       await expect.poll(() => calls).toEqual(settledCalls);
       speechLeaseUnavailable = true;
       await hearWake();
@@ -1604,6 +1619,9 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
       await answer(1, { text: writtenReply });
       await expect.poll(() => [workspace().assistant.conversation.turn, finishes, captures.at(-1)?.readyState])
         .toEqual(["Speaking", priorFinishes + 1, "live"]);
+      await act(() => runtime.runPromise(TestClock.adjust("61 seconds")));
+      await act(() => Promise.resolve(sockets.at(-1)?.finishWindow()));
+      await expect.poll(() => [workspace().assistant.conversation.turn, captures.at(-1)?.readyState]).toEqual(["Speaking", "live"]);
       await act(() => Promise.resolve(disconnect()));
       await expect.poll(() => [workspace().assistant.conversation.turn, workspace().assistant.conversation.voice, captures.at(-1)?.readyState])
         .toEqual(["Ready", false, "ended"]);
