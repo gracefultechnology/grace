@@ -65,11 +65,12 @@
       }
     },
     {
-      "Sid": "DenyUnencryptedRdsAndPublicDb",
+      "Sid": "DenyUnencryptedRds",
       "Effect": "Deny",
       "Action": [
         "rds:CreateDBInstance",
-        "rds:CreateDBCluster"
+        "rds:CreateDBCluster",
+        "rds:RestoreDBInstanceFromS3"
       ],
       "Resource": "*",
       "Condition": {
@@ -83,7 +84,11 @@
       "Effect": "Deny",
       "Action": [
         "rds:CreateDBInstance",
-        "rds:ModifyDBInstance"
+        "rds:CreateDBInstanceReadReplica",
+        "rds:ModifyDBInstance",
+        "rds:RestoreDBInstanceFromDBSnapshot",
+        "rds:RestoreDBInstanceFromS3",
+        "rds:RestoreDBInstanceToPointInTime"
       ],
       "Resource": "*",
       "Condition": {
@@ -98,7 +103,10 @@
       "Action": "s3:PutObject",
       "Resource": "*",
       "Condition": {
-        "StringNotEqualsIfExists": {
+        "Null": {
+          "s3:x-amz-server-side-encryption": "false"
+        },
+        "StringNotEquals": {
           "s3:x-amz-server-side-encryption": "aws:kms"
         }
       }
@@ -117,12 +125,25 @@
         "guardduty:DisassociateFromMasterAccount",
         "guardduty:StopMonitoringMembers",
         "kms:DisableKeyRotation",
-        "s3:DeleteBucketPublicAccessBlock",
-        "s3:PutAccountPublicAccessBlock",
-        "s3:PutBucketPublicAccessBlock",
-        "securityhub:DisableSecurityHub"
+        "organizations:LeaveOrganization",
+        "securityhub:DisableSecurityHub",
+        "wafv2:DisassociateWebACL"
       ],
       "Resource": "*"
+    },
+    {
+      "Sid": "DenyChangingPublicAccessBlocks",
+      "Effect": "Deny",
+      "Action": [
+        "s3:PutAccountPublicAccessBlock",
+        "s3:PutBucketPublicAccessBlock"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "ArnNotLike": {
+          "aws:PrincipalArn": "${deploy_role_arn}"
+        }
+      }
     },
     {
       "Sid": "DenyNonHouseholdKmsKeyDeletion",
@@ -146,6 +167,9 @@
       "Condition": {
         "ForAnyValue:StringEqualsIgnoreCase": {
           "aws:TagKeys": "GraceKeyScope"
+        },
+        "ArnNotLike": {
+          "aws:PrincipalArn": "${deploy_role_arn}"
         }
       }
     }

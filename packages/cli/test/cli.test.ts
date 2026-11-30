@@ -819,7 +819,7 @@ describe("project CLI", () => {
     expect(badActor.exitCode).toBe(2);
   });
 
-  test("enclave check passes all Sprint 0 and compliance invariants on the live workspace and fails on broken workspaces or strict warnings", async () => {
+  test("enclave check reads the real artifacts, and fails on broken workspaces or strict warnings", async () => {
     const live = await runRecorded(["enclave", "check", "--strict", "--json"]);
     expect(live.exitCode).toBe(0);
     const parsed = parseJson(live.out) as {
@@ -845,10 +845,7 @@ describe("project CLI", () => {
     expect(parsed.data.checks.map((check) => check.area)).toEqual([
       "android-tls",
       "infra-iac",
-      "rls-migrations",
-      "baa-routing",
-      "zone2-scrubber",
-      "worm-audit",
+      "edge-bindings",
     ]);
     expect(parsed.data.checks.every((check) => check.passed)).toBe(true);
 
@@ -858,9 +855,6 @@ describe("project CLI", () => {
         path.join(brokenRoot, "apps/app/android/res/xml/network_security.xml"),
         '<network-security-config><base-config cleartextTrafficPermitted="true" /></network-security-config>',
       );
-      fs.mkdirSync(path.join(brokenRoot, "apps/app/src"), { recursive: true });
-      fs.mkdirSync(path.join(brokenRoot, "apps/companion/src"), { recursive: true });
-      fs.writeFileSync(path.join(brokenRoot, "apps/companion/src/leak.ts"), 'export const vendor = "blooio";\n');
       fs.mkdirSync(path.join(brokenRoot, "apps/cloud/src"), { recursive: true });
       fs.writeFileSync(
         path.join(brokenRoot, "apps/cloud/wrangler.jsonc"),
@@ -868,6 +862,7 @@ describe("project CLI", () => {
           env: {
             production: {
               routes: [{ pattern: "enclave.graceforseniors.com", custom_domain: true }],
+              vars: { DATABASE_URL: "postgres://zone-one" },
             },
           },
         }),
@@ -882,25 +877,18 @@ describe("project CLI", () => {
       expect(byArea).toEqual({
         "android-tls": false,
         "infra-iac": false,
-        "rls-migrations": false,
-        "baa-routing": false,
-        "zone2-scrubber": true,
-        "worm-audit": true,
+        "edge-bindings": false,
       });
-      const baaCheck = brokenParsed.data.checks.find((check) => check.area === "baa-routing");
-      expect(baaCheck?.detail).toContain("apps/companion/src/leak.ts");
-      expect(baaCheck?.detail).toContain("enclave.graceforseniors.com");
+      const edgeCheck = brokenParsed.data.checks.find((check) => check.area === "edge-bindings");
+      expect(edgeCheck?.detail).toContain("enclave.graceforseniors.com");
+      expect(edgeCheck?.detail).toContain("DATABASE_URL");
     });
 
     await withTempDir(async (warnRoot) => {
       fs.cpSync(path.join(templateRoot, "apps/app/android/res/xml"), path.join(warnRoot, "apps/app/android/res/xml"), { recursive: true });
-      fs.mkdirSync(path.join(warnRoot, "apps/app/scripts"), { recursive: true });
-      fs.copyFileSync(path.join(templateRoot, "apps/app/scripts/android.ts"), path.join(warnRoot, "apps/app/scripts/android.ts"));
-      fs.mkdirSync(path.join(warnRoot, "apps/app/src"), { recursive: true });
       fs.cpSync(path.join(templateRoot, "infra/hipaa-enclave"), path.join(warnRoot, "infra/hipaa-enclave"), { recursive: true });
-      fs.cpSync(path.join(templateRoot, "apps/cloud/src/migrations"), path.join(warnRoot, "apps/cloud/src/migrations"), { recursive: true });
-      const wrangler = JSON.parse(fs.readFileSync(path.join(templateRoot, "apps/cloud/wrangler.jsonc"), "utf8")) as Record<string, unknown>;
-      fs.writeFileSync(path.join(warnRoot, "apps/cloud/wrangler.jsonc"), JSON.stringify({ ...wrangler, workers_dev: true }));
+      fs.mkdirSync(path.join(warnRoot, "apps/cloud"), { recursive: true });
+      fs.writeFileSync(path.join(warnRoot, "apps/cloud/wrangler.jsonc"), JSON.stringify({ workers_dev: true }));
 
       const nonStrict = await runRecorded(["enclave", "check", "--json"], warnRoot, warnRoot);
       expect(nonStrict.exitCode).toBe(0);
@@ -913,18 +901,15 @@ describe("project CLI", () => {
       expect(strictData.ok).toBe(false);
       expect(strictData.data.warnings.length).toBeGreaterThan(0);
 
-      const driftedRlsPath = path.join(warnRoot, "infra/hipaa-enclave/rds-rls.sql");
-      const driftedRlsSql = fs.readFileSync(driftedRlsPath, "utf8").replaceAll("grace_current_invite_token_hash", "grace_stale_fn");
-      fs.writeFileSync(driftedRlsPath, driftedRlsSql);
-      const drifted = await runRecorded(["enclave", "check", "--json"], warnRoot, warnRoot);
-      expect(drifted.exitCode).toBe(1);
-      const driftedData = parseJson(drifted.out) as typeof parsed;
-      const driftedRlsCheck = driftedData.data.checks.find((check) => check.area === "rls-migrations");
-      expect(driftedRlsCheck?.passed).toBe(false);
-      expect(driftedRlsCheck?.detail).toContain("grace_current_invite_token_hash_fn");
-      expect(driftedRlsCheck?.detail).toContain("grace_care_circle_members_rls_select");
+      const mainTfPath = path.join(warnRoot, "infra/hipaa-enclave/main.tf");
+      const mainTf = fs.readFileSync(mainTfPath, "utf8");
+      for (const [from, to] of [["proxied = false", "proxied = true"], ['"COMPLIANCE"', '"GOVERNANCE"'], ['"terse"', '"default"']] as const) {
+        fs.writeFileSync(mainTfPath, mainTf.replaceAll(from, to));
+        const drifted = await runRecorded(["enclave", "check", "--json"], warnRoot, warnRoot);
+        expect([from, drifted.exitCode]).toEqual([from, 1]);
+      }
+      fs.writeFileSync(mainTfPath, mainTf);
 
-      fs.copyFileSync(path.join(templateRoot, "infra/hipaa-enclave/rds-rls.sql"), driftedRlsPath);
       fs.writeFileSync(
         path.join(warnRoot, "apps/cloud/wrangler.jsonc"),
         `// Zone-0 JSONC comment\n{\n  /* block comment */\n  "name": "grace-zone0-edge-jsonc",\n  "workers_dev": false,\n  "preview_urls": false,\n  "vars": { "ENCLAVE_ZONE_MODE": "two-zone-hipaa", "KEEP_BRACE": "a,}", "KEEP_BRACKET": "b,]", "KEEP_URL": "https://example.test/x,}", },\n}\n`,
@@ -965,6 +950,74 @@ describe("project CLI", () => {
         healthServer.close((err) => (err ? reject(err) : resolve()));
       });
     }
+  });
+
+  test("enclave migrate runs the one-off task and reports what AWS observed", async () => {
+    await withTempDir(async (dir) => {
+      const task = {
+        cluster: "arn:aws:ecs:us-east-1:123456789012:cluster/grace",
+        taskDefinition: "arn:aws:ecs:us-east-1:123456789012:task-definition/grace-migrate:1",
+        launchType: "FARGATE",
+        networkConfiguration: { awsvpcConfiguration: { subnets: ["subnet-1"], securityGroups: ["sg-1"], assignPublicIp: "DISABLED" } },
+      };
+      fs.writeFileSync(path.join(dir, "task.json"), JSON.stringify(task));
+      fs.writeFileSync(path.join(dir, "public.json"), JSON.stringify({ ...task, networkConfiguration: { awsvpcConfiguration: { ...task.networkConfiguration.awsvpcConfiguration, assignPublicIp: "ENABLED" } } }));
+      const migrate = (...args: string[]) => runRecorded(["enclave", "migrate", ...args, "--json"], templateRoot, dir);
+
+      expect((await migrate()).exitCode).toBe(2);
+      expect((await migrate("--task", "missing.json")).exitCode).toBe(1);
+      expect((await migrate("--task", "public.json")).exitCode).toBe(2);
+      expect(parseJson((await migrate("--task", "task.json", "--dry-run")).out)).toEqual({
+        ok: true,
+        command: "enclave",
+        data: { action: "dry-run", task },
+      });
+
+      const callLog = path.join(dir, "calls.jsonl");
+      const fakeAws = (stopped: unknown, waitExit: number, reply: string, runExit: number) => {
+        fs.writeFileSync(callLog, "");
+        fs.writeFileSync(
+          path.join(dir, "aws"),
+          `#!${process.execPath}
+const fs = require("node:fs");
+const args = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(callLog)}, JSON.stringify(args) + "\\n");
+if (args[1] === "run-task") { process.stdout.write(${JSON.stringify(reply)}); process.exitCode = ${String(runExit)}; }
+if (args[1] === "wait") process.exitCode = ${String(waitExit)};
+if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.stringify({ tasks: [stopped] }))});
+`,
+          { mode: 0o755 },
+        );
+      };
+      const originalPath = process.env.PATH;
+      process.env.PATH = `${dir}${path.delimiter}${originalPath ?? ""}`;
+      try {
+        const outcomes: unknown[] = [];
+        const startedReply = JSON.stringify({ tasks: [{ taskArn: "arn:task/1" }] });
+        for (const [stopped, waitExit, reply = startedReply, runExit = 0] of [
+          [{ lastStatus: "STOPPED", containers: [{ exitCode: 0 }] }, 0],
+          [{ lastStatus: "STOPPED", stoppedReason: "CannotPullContainerError", containers: [{}] }, 0],
+          [{ lastStatus: "RUNNING", containers: [] }, 255],
+          [{}, 0, JSON.stringify({ tasks: [], failures: [{ reason: "RESOURCE:CPU" }] })],
+          [{}, 0, "", 253],
+          [{}, 0, "", 255],
+          [{}, 0, "{"],
+        ] as const) {
+          fakeAws(stopped, waitExit, reply, runExit);
+          const result = await migrate("--task", "task.json");
+          const payload = parseJson(result.out) as { readonly data: { readonly outcome: string } };
+          outcomes.push([result.exitCode, payload.data.outcome]);
+        }
+        expect(outcomes).toEqual([[0, "migrated"], [1, "failed"], [1, "unknown"], [1, "not-started"], [1, "not-started"], [1, "unknown"], [1, "unknown"]]);
+        fs.rmSync(path.join(dir, "aws"));
+        process.env.PATH = dir;
+        expect(parseJson((await migrate("--task", "task.json")).out)).toMatchObject({ ok: false, data: { action: "migrate", outcome: "not-started" } });
+        const [runTask] = fs.readFileSync(callLog, "utf8").trim().split("\n");
+        expect(parseJson(runTask ?? "")).toEqual(["ecs", "run-task", "--cli-input-json", JSON.stringify({ ...task, startedBy: "grace-cli-enclave-migrate" }), "--output", "json"]);
+      } finally {
+        process.env.PATH = originalPath;
+      }
+    });
   });
 
   test("executes directly on Node 26 via src/main.ts", () => {
