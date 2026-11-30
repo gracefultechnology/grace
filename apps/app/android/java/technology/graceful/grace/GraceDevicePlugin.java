@@ -37,7 +37,9 @@ public class GraceDevicePlugin extends Plugin {
  private final BroadcastReceiver reports = new BroadcastReceiver() {
   @Override public void onReceive(Context context, Intent intent) {
    String action = intent.getAction();
-   if (VOLUME_CHANGED.equals(action) || MUTE_CHANGED.equals(action)) {
+   if (GraceDeviceOwner.LOCK_TASK_CHANGED.equals(action)) {
+    getBridge().triggerWindowJSEvent("android-lock-task-changed");
+   } else if (VOLUME_CHANGED.equals(action) || MUTE_CHANGED.equals(action)) {
     if (intent.getIntExtra(STREAM_TYPE, MEDIA) == MEDIA) notifyListeners("volume", volume());
    } else notifyListeners("screen", new JSObject().put("on", Intent.ACTION_SCREEN_ON.equals(action)));
   }
@@ -49,6 +51,7 @@ public class GraceDevicePlugin extends Plugin {
   changes.addAction(Intent.ACTION_SCREEN_OFF);
   changes.addAction(VOLUME_CHANGED);
   changes.addAction(MUTE_CHANGED);
+  changes.addAction(GraceDeviceOwner.LOCK_TASK_CHANGED);
   ContextCompat.registerReceiver(getContext(), reports, changes, ContextCompat.RECEIVER_NOT_EXPORTED);
  }
 
@@ -71,6 +74,7 @@ public class GraceDevicePlugin extends Plugin {
    call.resolve(new JSObject()
     .put("volume", volume())
     .put("brightness", brightness(activity))
+    .put("lockTaskActive", GraceDeviceOwner.pinned(activity))
     .put("battery", battery())
     .put("screenOn", getContext().getSystemService(PowerManager.class).isInteractive()));
   });
