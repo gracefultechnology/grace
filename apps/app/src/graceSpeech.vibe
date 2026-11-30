@@ -14,7 +14,6 @@ import { webView } from "./surfacePlugin.ts"
 const route = "/api/v1/voice/speech"
 const leaseToken = /^(?:[A-Za-z0-9_-]{43}|[a-f0-9]{64})$/
 
-schema Consent { consentNonce: string }
 schema Lease { version: 1; sessionId: string; token: string; expiresAt: string; wsUrl: string }
 schema Transcript { type: string; transcript?: string }
 schema Ready { t: "ready"; version: 1; sampleRate: 16000; channels: 1 }
@@ -86,7 +85,7 @@ effect function cloudPost(path: string, body: object) {
     headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal
   }))
   let response = try post()
-  if (path === route + "/consent" || path === route + "/session") {
+  if (path === route + "/session") {
     while (response.status === 503 && response.headers.get("x-eliza-admission") === "warming" && response.headers.get("retry-after") === "1") {
       try Effect.sleep("1 second")
       response = try post()
@@ -102,8 +101,7 @@ effect function mint(native: boolean) {
     const plugin = accountPlugin
     return try Schema.decodeUnknownEffect(Lease)(try tryPromise(() => plugin.startSpeech()))
   }
-  const consent = try Schema.decodeUnknownEffect(Consent)(try cloudPost(route + "/consent", {}))
-  return try Schema.decodeUnknownEffect(Lease)(try cloudPost(route + "/session", { consentNonce: consent.consentNonce }))
+  return try Schema.decodeUnknownEffect(Lease)(try cloudPost(route + "/session", { consent: true }))
 }
 
 function revoke(native: boolean, lease: typeof Lease.Type) {
