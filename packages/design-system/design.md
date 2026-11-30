@@ -65,6 +65,11 @@ Grace's window: header (her name, Pause, Voice), the conversation, and the answe
 Mic). Her bubbles are `bubble` with a tail; Margaret's are `user-ink`. Answer chips are Margaret's words
 not yet said: white, outlined in her ink, with her tail. While she speaks, `lavender` bars move.
 
+The conversation scrolls to the window's edges, under the header and the answer row, as on iOS. Near each edge a
+soft scroll edge blurs it progressively, stronger toward the edge and fading out with no line, under a light
+`background` veil. Her capsules and the answer field are Liquid Glass (`shadow-liquid-glass`, `blur-liquid`): clear,
+bright glass lit from above, the field a little more opaque so its words stay easy to read.
+
 ## Guidance
 
 Grace points with a `guide` ring in the margin around the target and a label beside it: indigo while she
@@ -305,6 +310,7 @@ this prose into tokens. To change the design, describe it, and have the change w
 | `shadow.elevation-glass` | inset 0 0 0 1px color-mix(in srgb, var(--glass) 75%, transparent), inset 0 1.5px 1px color-mix(in srgb, var(--glass) 95%, transparent), inset 0 -1px 1px color-mix(in srgb, var(--glass) 35%, transparent) |
 | `shadow.glass-pressed` | inset 0 0 0 1px color-mix(in srgb, var(--glass) 75%, transparent), inset 0 1.5px 1px color-mix(in srgb, var(--glass) 95%, transparent), inset 0 -1px 1px color-mix(in srgb, var(--glass) 35%, transparent), inset 0 0 0 1.5px color-mix(in srgb, var(--glass) 70%, transparent), 0 6px 18px color-mix(in srgb, var(--primary) 14%, transparent) |
 | `shadow.capsule` | inset 0 0 0 1px color-mix(in srgb, var(--glass) 90%, transparent), inset 0 1.5px 1px var(--glass), 0 0 0 1px color-mix(in srgb, var(--primary) 10%, transparent), 0 4px 14px color-mix(in srgb, var(--primary) 12%, transparent) |
+| `shadow.liquid-glass` | inset 0 1.5px 0.5px color-mix(in srgb, var(--glass) 95%, transparent), inset 0 -1px 1px color-mix(in srgb, var(--glass) 55%, transparent), inset 0 0 0 1px color-mix(in srgb, var(--glass) 45%, transparent), inset 0 -10px 18px -12px color-mix(in srgb, var(--primary) 10%, transparent), 0 0 0 0.5px color-mix(in srgb, var(--primary) 10%, transparent), 0 8px 24px color-mix(in srgb, var(--primary) 12%, transparent), 0 2px 4px color-mix(in srgb, var(--primary) 6%, transparent) |
 | `shadow.raised` | 0 1px 2px color-mix(in srgb, var(--primary) 8%, transparent), 0 4px 14px color-mix(in srgb, var(--primary) 12%, transparent) |
 | `shadow.prominent` | 0 1px 2px color-mix(in srgb, var(--primary) 10%, transparent), 0 4px 14px color-mix(in srgb, var(--primary) 18%, transparent) |
 | `shadow.elevation-panel` | 0 2px 10px color-mix(in srgb, var(--shade) 8%, transparent) |
@@ -393,6 +399,7 @@ this prose into tokens. To change the design, describe it, and have the change w
 | `text.clock` | 9.375rem |
 | `blur.glass` | 1.5px |
 | `blur.soft` | 3px |
+| `blur.liquid` | 12px |
 | `blur.mist` | 14px |
 | `blur.capsule` | 16px |
 | `blur.nav` | 18px |

@@ -1,5 +1,6 @@
 [
   { "call": "GraceAccount.status", "returns": { "kind": "signedOut" } },
+  { "call": "GraceAccount.prepareSpeech", "returns": { "ready": false } },
   {
     "call": "GraceAccount.startSpeech",
     "refuses": "Speech is unavailable"
