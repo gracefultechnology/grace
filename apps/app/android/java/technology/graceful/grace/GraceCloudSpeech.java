@@ -90,9 +90,7 @@ final class GraceCloudSpeech {
    CloudDeviceAccount.Session owner = null;
    try {
     owner = GracePasswordsOwner.stableSession(context);
-    String nonce = bootstrap(owner, generation, deadline, "/consent", new JSONObject()).getString("consentNonce");
-    if (!validSpeechId(nonce)) throw new IOException("Invalid speech consent");
-    var session = bootstrap(owner, generation, deadline, "/session", new JSONObject().put("consentNonce", nonce));
+    var session = bootstrap(owner, generation, deadline, "/session", new JSONObject().put("consent", true));
     String id = session.getString("sessionId");
     if (!validSpeechId(id)) throw new IOException("Invalid speech session");
     minted = id;

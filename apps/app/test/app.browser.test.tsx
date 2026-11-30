@@ -1411,9 +1411,8 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
       warming.set(pathname, remaining - 1);
       return new Response(null, { status: 503, headers: { "x-eliza-admission": "warming", "Retry-After": "1" } });
     }
-    if (pathname.endsWith("/consent")) return Response.json({ consentNonce: sessionId });
     if (pathname.endsWith("/session")) {
-      expect(options?.body).toBe(JSON.stringify({ consentNonce: sessionId }));
+      expect(options?.body).toBe(JSON.stringify({ consent: true }));
       if (speechLeaseUnavailable) return new Response(null, { status: 503 });
       return Response.json({
         version: 1,
@@ -1532,7 +1531,9 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
     const continueTalk = notice.getByRole("button", { name: "Continue to Talk" });
     const talkControl = page.getByRole("button", { name: "Allow mic" }).or(page.getByRole("switch", { name: "Mic off" }));
     const ask = page.getByRole("button", { name: "Ask Grace" });
-    const speechSession = [speechPath + "/consent", speechPath + "/session", speechPath + "/session/" + sessionId + "/revoke"];
+    const mint = speechPath + "/session";
+    const revoke = mint + "/" + sessionId + "/revoke";
+    const speechSession = [mint, revoke];
     const choosePage = (page: "MainCards" | "PasswordsCard") => runtime.runPromise(Effect.flatMap(Workspaces, (machine) =>
       machine.send({ type: "chooseHomePage", page }, "Person")));
     const refresh = () => act(async () => { await runtime.runPromise(Effect.flatMap(AccountActions, (account) => account.run({ kind: "refresh" }))); });
@@ -1577,13 +1578,9 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
       await press(button("Close Grace"));
       const beforeSilence = recordedFrames;
       relayReady = Latch.makeUnsafe();
-      const [consent, mint] = [speechPath + "/consent", speechPath + "/session"];
-      warming.set(consent, 1);
       warming.set(mint, 4);
       await hearWake();
-      await expect.poll(() => calls).toEqual([...speechSession, consent]);
-      await act(() => runtime.runPromise(TestClock.adjust("1 second")));
-      const bootstrapCalls = [...speechSession, consent, consent, mint];
+      const bootstrapCalls = [...speechSession, mint];
       for (let attempt = 0; attempt < 4; attempt++) {
         await expect.poll(() => calls).toEqual(bootstrapCalls);
         await act(() => runtime.runPromise(TestClock.adjust("1 second")));
@@ -1605,11 +1602,11 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
       await expect.element(button("Close Grace")).not.toBeInTheDocument();
       await expect.poll(wake.armed).not.toBeNull();
       expect(requests.map(({ body }) => sentTurn(body).said)).toEqual([voiceInput]);
-      const settledCalls = [...bootstrapCalls, speechSession[2]];
+      const settledCalls = [...bootstrapCalls, revoke];
       await expect.poll(() => calls).toEqual(settledCalls);
       speechLeaseUnavailable = true;
       await hearWake();
-      const unavailableCalls = [...settledCalls, consent, mint];
+      const unavailableCalls = [...settledCalls, mint];
       await expect.poll(() => calls).toEqual(unavailableCalls);
       await expect.element(page.getByText(/voice service.*type/i)).toBeVisible();
       await expect.poll(() => ({
@@ -4505,7 +4502,7 @@ it('Use signed-in selections in a reviewed plan (spec/app/workspace.md, "Story: 
       case "/api/auth/providers": return respond({ google: false, email: true, sms: false });
       case "/api/v1/billing/limits": return respond(browserBillingSnapshot());
       case "/api/v1/subscriptions/plans": return respond({ plans: [{ key: "plus_monthly" }] });
-      case "/api/v1/voice/speech/consent": return respond({}, 503);
+      case "/api/v1/voice/speech/session": return respond({}, 503);
       case "/api/v1/eliza/google/status": return !statusAvailable ? respond({}, 503) : respond({
         accountId: person.id, provider: "google", side: "owner", mode: "cloud_managed", configured: connected, connected,
         identity: connected ? { email: person.email } : null, connectionId: connected ? grant : null,
