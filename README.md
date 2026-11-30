@@ -41,7 +41,7 @@ and an initialized database before its health endpoint can report ready.
 | Tablet mail and calendar lease | The Grace Worker uses a deployment-specific 32-byte base64 `DEVICE_LEASE_SEAL_KEY` to recover an interrupted native enrollment or renewal. New enrollments receive leases when this binding is configured. Existing browser sign-in and hosted views work without this binding. |
 | Subscriptions | Grace Plus costs USD 30 per month. The production configuration maps `plus_monthly` to its dedicated live product and price in Eliza Labs. Bind `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` to Grace and enable the hosted customer portal. Register `https://api.graceforseniors.com/api/v1/billing/webhook` for checkout completion, subscription changes, paid invoices, refunds and dispute changes. The Worker verifies the event signature, retrieves the customer's current subscription and applies each paid invoice once. [Grace Plus in Stripe](https://dashboard.stripe.com/acct_1SRAVOJjh0QG9ZAX/products/prod_VeHYVJT4exsbJE) |
 | Inference | The hosted Worker loads `apps/cloud/profile.json` and sends chat completions to Cerebras using `qwen-3.8-27b` and the `CEREBRAS_API_KEY` secret. Set account-facing chat prices with `elizaos-cloud prices set`. [Cerebras model catalog](https://api.cerebras.ai/public/v1/models) |
-| Inference cache | Each environment has a private Redis service on Railway and its own authenticated HTTPS gateway. Bind `INFERENCE_CACHE_REST_URL` and `INFERENCE_CACHE_REST_TOKEN` on that environment’s Worker. Redis uses a persistent volume with append-only writes, fsync on every write, and eviction disabled. The Worker checks account access, pricing, budget and retries in one cache operation. Background work validates access against PostgreSQL and settles usage. Keep the cache and its database together during recovery. After cutover, rolling back to a version that directly creates PostgreSQL inference holds requires reconciling outstanding cached usage first. |
+| Inference cache | Each environment has a private Redis service on Railway and its own authenticated HTTPS gateway. Bind `INFERENCE_CACHE_REST_URL` and `INFERENCE_CACHE_REST_TOKEN` on that environment’s Worker. Redis uses a persistent volume with append-only writes, fsync on every write, and eviction disabled. Chat, transcription and speech synthesis read account access, pricing, quota and retry state in one read-only cache operation. Provider dispatch and response delivery proceed while account revalidation, rate counts and usage settlement run independently. Keep the cache and its database together during recovery. After cutover, rolling back to a version that directly creates PostgreSQL inference holds requires reconciling outstanding cached usage first. |
 | Browser guidance | Grace imports the decision client from `@elizaos/cloud`. The signed-in browser or tablet sends page candidates to the Grace API at `POST /api/v1/decisions`. The upstream Worker uses Grace’s `AI` binding to select a candidate with Clef Flash. Grace checks the current page again and highlights the link for the person to tap. |
 | Speech | The Worker uses its Grace-specific `CARTESIA_API_KEY` in the Eliza organization and Julia – Gentle Guide, a stock English voice. The organization's Startup model overage costs USD 45 per million credits. At three credits per second of transcription and one per character of synthesis, Grace meters 135 and 45 microdollars respectively. Each account can start up to 120 one-minute speech sessions per rolling day, carrying forward the previous integration's 120-minute ceiling. |
 | Android | Register the Grace app package, release signer SHA-256 fingerprint, HTTPS return URLs and `credentialTtlMs: 604800000` (seven days) in `NATIVE_CLIENT_REGISTRY`, and select its `NATIVE_CLIENT_ID`. The app host serves the resulting Digital Asset Links document. Only the native app receives the inference credential. |
@@ -68,6 +68,46 @@ database, Cloudflare bindings, provider registrations and launch journeys are re
 The Worker reads the environment's `CLOUD_PROFILE` binding at startup. The profile's
 API origin, web origin and database identity must match the Worker bindings.
 Register the native client in the same database with `elizaos-cloud client apply`.
+
+Before switching Grace to the read-only Worker, prepare the new release and finish
+prepaid ticket reconciliation. Keep the old scheduled reconciliation running
+until it has settled and pruned every ticket. Apply the pinned database migrations with
+the ordinary migration command. The Worker Redis user needs its existing commands
+plus `MGET`, `ZCARD`, `ZREMRANGEBYSCORE`, `ZREVRANGE` and `ZSCORE` on the
+single deployment namespace returned by `inferenceCacheFor`. The separate
+`replay-inventory` Redis user has `SCAN` on this dedicated cache and `GET` on
+the previous ledger and archived epoch. With the reviewed environment's database
+and inference cache bindings, run
+`pnpm --filter @grace/cloud migrate --pause-prepaid-tickets`.
+It verifies the previous cache epoch and refuses while any ticket needs
+reconciliation. It commits the SQL reservation fence before it closes the
+previous cache admission. A retry completes an interrupted pause. Other API routes continue. From the private Redis service, export
+the paused epoch's request key names to a protected local file. Set
+`namespace` to `{admission:<CLOUD_IDENTITY_DIGEST>}:` for that environment and
+run these commands there with output redirected to that file:
+
+```sh
+set -eu
+export REDISCLI_AUTH="$(printf 'grace-replay-inventory:%s' "$CACHE_PASSWORD" | sha256sum | cut -c 1-64)"
+test -z "$(redis-cli --user replay-inventory --raw GET "${namespace}ledger")"
+epoch=$(redis-cli --user replay-inventory --raw GET "${namespace}retired-ledger")
+test -n "$epoch"
+printf '%sinventory:%s:paused:begin\n' "$namespace" "$epoch"
+redis-cli --raw --user replay-inventory --scan --pattern "${namespace}request:*"
+printf '%sinventory:%s:paused:complete\n' "$namespace" "$epoch"
+```
+
+Protect the exported receipt names with file mode `0600`. Set `CLOUD_ENVIRONMENT`,
+`DATABASE_URL`, `INFERENCE_CACHE_REST_URL` and `INFERENCE_CACHE_REST_TOKEN` for
+the same environment and run
+`pnpm --filter @grace/cloud migrate --retire-prepaid-tickets /path/to/receipt-keys`.
+The operation checks the database identity and confirms the previous cache admission
+is paused. It imports and verifies client replay receipts, keeps settled realtime
+speech windows in their original SQL audit rows and rotates the SQL epoch so a
+previous Worker cannot reactivate it. A retry resumes the same transfer. Keep traffic paused if the transfer
+fails. After it succeeds, send traffic only to the read-only Worker and run
+its scheduled accounting against the same database and cache. Redeploying the
+prepaid Worker requires a separate recovery of its admission epoch and SQL fence.
 
 Drain active speech relay connections before applying the `speech-v2` Wrangler
 migration. It retires the `SpeechRelayCoordinator` namespace. The retired class

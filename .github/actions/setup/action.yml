@@ -31,6 +31,14 @@ runs:
   steps:
     - id: setup-pnpm
       uses: pnpm/action-setup@v6
+    - name: Install Redis for the Grace Cloud release checks
+      if: runner.os == 'Linux' && (inputs.job == 'deploy-verify' || inputs.job == 'deploy-cloud')
+      shell: bash
+      run: |
+        if ! command -v redis-server >/dev/null || ! command -v redis-cli >/dev/null; then
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y --no-install-recommends redis-server redis-tools
+        fi
     - id: restore-dafny
       if: inputs.verification == 'true' && !startsWith(inputs.job, 'simulate-')
       continue-on-error: true

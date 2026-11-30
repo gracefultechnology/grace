@@ -129,7 +129,9 @@ export default {
         "test/**/*.{ts,vibe,vibex}"
       ],
       "ignoreBinaries": [
-        "pg_config"
+        "pg_config",
+        "redis-cli",
+        "redis-server"
       ]
     }
   }
