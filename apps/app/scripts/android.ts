@@ -45,7 +45,10 @@ const NativeHost = Schema.Struct({
     appDependency: Schema.optional(Schema.Boolean), relocateBuild: Schema.optional(Schema.Boolean),
   })),
   embeddedAgent: Schema.Struct({ host: SourceReference, character: SourceReference, policy: SourceReference }),
-  sourceSets: Schema.Struct({ main: Schema.Struct({ java: Schema.Array(SourceReference), res: Schema.Array(SourceReference) }) }),
+  sourceSets: Schema.Struct({
+    main: Schema.Struct({ java: Schema.Array(SourceReference), res: Schema.Array(SourceReference) }),
+    androidTest: Schema.Struct({ java: Schema.Array(SourceReference) }),
+  }),
 });
 const profile = Schema.decodeUnknownSync(Schema.StructWithRest(NativeHost, [Schema.Record(Schema.String, Schema.Unknown)]))(
   readJson(path.join(app, "android/host.json")),
