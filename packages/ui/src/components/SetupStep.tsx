@@ -80,16 +80,16 @@ export function SetupStep({ progress, line, speaking = false, content, action, n
       {...props}
     >
       {progress ? (
-        <div className="flex flex-none flex-col px-4 pt-[88px]">
+        <div className="flex flex-none flex-col px-8 pt-[104px]">
           <ProgressStrip {...progress} />
         </div>
       ) : null}
-      <div className={cn("flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4", answered || dock == null ? "pb-4" : "pb-24", progress ? "pt-6" : "pt-[88px]")}>
+      <div className={cn("flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-8", answered || dock == null ? "pb-8" : "pb-28", progress ? "pt-6" : "pt-[104px]")}>
         <GraceBubble activity={speaking ? "speaking" : undefined}>{line}</GraceBubble>
         {content}
       </div>
       {answered ? (
-        <div className={cn("flex flex-none flex-col items-end gap-3 px-4 pt-2", dock == null ? "pb-2" : "pb-24")}>
+        <div className={cn("flex flex-none flex-col items-end gap-3 px-8 pt-2", dock == null ? "pb-6" : "pb-28")}>
           <div className="flex flex-wrap justify-end gap-3">
             {notNow ? (
               <Button variant="tinted" size="pill" aria-describedby={costId} onClick={notNow.onNotNow}>
