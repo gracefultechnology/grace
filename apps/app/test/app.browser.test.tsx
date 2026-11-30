@@ -1755,10 +1755,12 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
       await Effect.runPromise(heldWorklet.requested.await);
       await expect.element(page.getByRole("region", { name: "Grace", exact: true }).getByText(welcome)).toBeVisible();
       expect(conversation().answers).toEqual(chips);
+      await expect.poll(() => [phrases.at(-1), conversation().turn]).toEqual([welcome, "Speaking"]);
       heldWorklet.release.openUnsafe();
       heldWorklet = undefined;
       await expect.poll(() => [conversation().turn, conversation().voice, tracks().at(-1)]).toEqual(["Listening", true, "live"]);
       await stopMic(8);
+      await expect.poll(() => calls).toEqual([...sessions, ...speechSession]);
       expect(texts()).toEqual(transcript);
 
       nextTranscript = "Where can I find my saved passwords?";
@@ -2971,7 +2973,7 @@ it('Refresh an email-only sign-in before approving a password backup (spec/app/s
   ]);
 });
 
-it('Open hosted chat, retry a warming request, and leave an account during a reply (spec/app/conversation.md, "Story: Talk or type without losing the conversation")', async () => {
+it('Open hosted chat and switch accounts (spec/app/conversation.md, "Story: Talk or type without losing the conversation")', async () => {
   let owner: string | undefined;
   const posts: { account: string | null; key: string | null; credentials: RequestCredentials; authorization: string | null }[] = [];
   const interrupted = Promise.withResolvers<void>();
@@ -2988,14 +2990,16 @@ it('Open hosted chat, retry a warming request, and leave an account during a rep
       const request = new Request(input instanceof Request ? input : url, init);
       posts.push({ account: request.headers.get("x-eliza-account-id"), key: request.headers.get("idempotency-key"),
         credentials: request.credentials, authorization: request.headers.get("authorization") });
-      if (posts.length === 1) return new Response(null, { status: 503, headers: { "x-eliza-admission": "warming", "retry-after": "1" } });
-      if (posts.length === 2) {
+      const warming = { status: 503, headers: { "x-eliza-admission": "warming", "retry-after": "1" } };
+      if (posts.length === 1) return new Response(null, warming);
+      if (posts.length === 2) return Response.json({ error: { code: "service_unavailable" } }, warming);
+      if (posts.length === 3) {
         const content = JSON.stringify({ text: "I can hear you here.", isQuestion: false, answers: [], actions: [] });
         const delta = JSON.stringify({ choices: [{ delta: { content } }] });
         return new Response(`data: ${delta}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });
       }
       return new Promise<Response>((_, reject) => {
-        request.signal.addEventListener("abort", () => { interrupted.resolve(); reject(request.signal.reason); }, { once: true });
+        request.signal.addEventListener("abort", () => { interrupted.resolve(); reject(new DOMException("Chat request aborted", "AbortError")); }, { once: true });
       });
     }
     if (url.pathname.startsWith("/api/")) return new Response(null, { status: 404 });
@@ -3015,13 +3019,16 @@ it('Open hosted chat, retry a warming request, and leave an account during a rep
   await refresh();
   await expect.poll(() => workspace().device.reasoningAvailable).toBe(true);
   await send("Can you hear me?");
+  await expect.poll(() => posts.length, { timeout: 15000 }).toBe(3);
   await expect.element(page.getByText("I can hear you here.", { exact: true })).toBeVisible();
-  expect(posts).toHaveLength(2);
-  expect(posts[0]).toEqual({ account: owner, key: expect.stringMatching(/^[0-9a-f-]{36}$/), credentials: "include", authorization: null });
-  expect(posts[1]).toEqual(posts[0]);
+
+  const [first] = posts;
+  expect([first.account, first.credentials, first.authorization]).toEqual([owner, "include", null]);
+  expect(first.key).toMatch(/^[0-9a-f-]{36}$/);
+  expect(posts.slice(1)).toEqual([first, first]);
   await send("A private second question.");
-  await expect.poll(() => posts.length).toBe(3);
-  expect(posts[2].key).not.toBe(posts[0].key);
+  await expect.poll(() => posts.length).toBe(4);
+  expect(posts[3].key).not.toBe(first.key);
   owner = undefined;
   await refresh();
   await interrupted.promise;
