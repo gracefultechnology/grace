@@ -145,6 +145,28 @@
         "668bd22f2547",
         "317ec5a3c3de",
         "709588e75a8d"
+      ],
+      "## Story: Keep the tablet to Grace": [
+        "d4a4b068350c"
+      ],
+      "Story: Keep the tablet to Grace / A pinned tablet starts only Grace and the web browser": [
+        "2d9bd8e64655",
+        "e2208cb2f3ae"
+      ],
+      "Story: Keep the tablet to Grace / A pinned tablet keeps the power menu, the lock screen and Home, and nothing that shares the screen": [
+        "2ba2888eefdf",
+        "463af9e95767",
+        "e12c44bec007"
+      ],
+      "Story: Keep the tablet to Grace / A managed tablet refuses safe mode and apps from outside an app store": [
+        "cc9e5c42717b",
+        "1a1c040a6c62",
+        "e12c44bec007"
+      ],
+      "Story: Keep the tablet to Grace / Support with the tablet in hand can unpin Grace until she next starts": [
+        "32b4b35646cf",
+        "ed42c3e336bf",
+        "e12c44bec007"
       ]
     },
     "spec/app/browser.md": {

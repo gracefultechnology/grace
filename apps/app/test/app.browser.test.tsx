@@ -673,13 +673,15 @@ async function revealAndEditPassword(isShown: () => boolean) {
   await expect.element(page.getByText("New account", { exact: true })).toBeVisible();
 }
 
-it('Manage my saved passwords privately (spec/app/index.md, "Story: Manage my saved passwords privately")', async () => {
+it('Manage my saved passwords privately (spec/app/index.md, "Story: Manage my saved passwords privately"; spec/app/shell.md, "A pinned tablet starts only Grace and the web browser")', async () => {
   let lockRequests = 0;
   let edited = false;
   let shown = false;
   let copied = false;
   let phoneRevision: number | undefined;
   let recoveryOpened = false;
+  let pinned = true;
+  let autofillOpened = false;
   let ownerAvailable = true;
   let ownerChanged: (() => void) | undefined;
   const unlock = vi.fn(() => Promise.reject(new Error("The foreground vault must open directly")));
@@ -719,9 +721,16 @@ it('Manage my saved passwords privately (spec/app/index.md, "Story: Manage my sa
       copied = true;
       return Promise.resolve({ clearsAfterMs: 45_000 });
     },
-    openAutofillSettings: () => Promise.resolve({ destination: "autofill-picker" }),
+    openAutofillSettings: () => { autofillOpened = true; return Promise.resolve({ destination: "autofill-picker" }); },
   };
-  const runtime = ManagedRuntime.make(application(undefined, undefined, undefined, vault, {
+  const runtime = ManagedRuntime.make(application(undefined, undefined, {
+    native: false,
+    display: {
+      getDevice: () => Promise.resolve({ lockTaskActive: pinned }),
+      setBrightness: () => Promise.resolve(),
+      setVolume: () => Promise.resolve(),
+    },
+  }, vault, {
     addListener: (_name, notify) => {
       ownerChanged = notify;
       return Promise.resolve({ remove: () => Promise.resolve() });
@@ -736,6 +745,16 @@ it('Manage my saved passwords privately (spec/app/index.md, "Story: Manage my sa
   await act(() => { ownerChanged?.(); return Promise.resolve(); });
   await expect.element(guide).not.toBeInTheDocument();
   await expect.element(page.getByRole("button", { name: "Add password" })).toBeEnabled();
+  const autofill = page.getByRole("button", { name: "Set up autofill in Android" });
+  await expect.element(autofill).not.toBeInTheDocument();
+  pinned = false;
+  window.dispatchEvent(new Event("android-lock-task-changed"));
+  await expect.element(autofill).toBeEnabled();
+  await act(() => userEvent.click(autofill));
+  await expect.poll(() => autofillOpened).toBe(true);
+  pinned = true;
+  window.dispatchEvent(new Event("android-lock-task-changed"));
+  await expect.element(autofill).not.toBeInTheDocument();
   const search = page.getByRole("searchbox", { name: "Find a saved password" });
   const login = page.getByRole("button", { name: /Utility account/ });
   await act(() => search.fill("missing"));
