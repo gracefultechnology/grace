@@ -45,7 +45,7 @@ export service Conversation {
   checkGuidedRead(): GuidedCheck!!
   confirmSortName(correction: GuidedNameCorrection): boolean!!
   help(need: Help): void!!
-  greet(kind: Greeting): void!!
+  greet(token: number): (number | undefined)!!
   startReadReview(revision: number): boolean!!
   resumeReadPlan(): boolean!!
 }
@@ -54,11 +54,6 @@ const origins: Record<PersonTurn["tag"], "Typed" | "Tapped"> = { SendDraft: "Typ
 const newsLimit = 50
 const replyTokenLimit = 2048
 const apology = "Sorry, I didn’t catch that. Could you say it again?"
-export type Greeting = "New" | "Returning"
-export function openingLine(kind: Greeting, hour: number) {
-  if (kind === "Returning") return "Welcome back. What else can I help with?"
-  return `${hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening"}. What can I help with?`
-}
 const noControls = "This conversation shows no controls under your reply. Never offer {kind:\"privateSignIn\"}. If the person asks to sign in, direct them to the website’s own sign-in form."
 const hostStarted = "(The person has not spoken: the tablet started this turn. Answer what it just told you happened.)"
 export const helpAsked = "(The person tapped Ask Grace: what they want help with is what the tablet just told you.)"
@@ -81,14 +76,11 @@ effect function openForHelp(workspace: Workspaces.Shape, helping: Ref.Ref<boolea
   }, Ref.set(helping, false))
 }
 
-effect function greet(workspace: Workspaces.Shape, helping: Ref.Ref<boolean>, kind: Greeting) {
-  if (try Ref.get(helping)) return
+effect function greet(workspace: Workspaces.Shape, helping: Ref.Ref<boolean>, token: number) {
+  if (try Ref.get(helping)) return undefined
   const hour = new Date(try Clock.currentTimeMillis).getHours()
-  const opened = workspace.send({ type: "interact", input: { tag: "HostTurn", turnOrigin: "OpeningLine" } }, "Host") catch () => undefined
-  if (opened === undefined) return
-  const { assistant: { conversation }, preferences } = opened.state
-  const greeting: Interaction = { tag: "Respond", token: conversation.generation, text: openingLine(kind, hour), isQuestion: false, answers: [], audible: audible(preferences.session) }
-  workspace.send({ type: "interact", input: greeting }, "Host") catch () => undefined
+  const opened = workspace.send({ type: "greetOnOpen", token, hour }, "Host") catch () => undefined
+  return opened?.state.assistant.conversation.generation
 }
 
 const client = Layer.mergeAll(FetchHttpClient.layer, Layer.succeed(HttpClient.TracerPropagationEnabled, false))
@@ -103,7 +95,7 @@ function screened(text: string, answers: readonly string[], actions: readonly Gr
 
 effect function ask(link: CloudLink, messages: readonly { role: string; content: string }[]) {
   const request = HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.post(`${link.url}/api/v1/chat/completions`), {
-    model: link.model ?? policy.model, messages, max_completion_tokens: replyTokenLimit, stream: true, response_format: { type: "json_object" }
+    model: link.model ?? policy.model, messages, reasoning_effort: "none", max_completion_tokens: replyTokenLimit, stream: true, response_format: { type: "json_object" }
   })
   const response = try HttpClient.execute(HttpClientRequest.bearerToken(request, link.key))
   if (response.status !== 200) throw new Unanswered({ status: response.status })
@@ -609,7 +601,7 @@ export const conversation = (link: CloudLink | undefined) => Layer.effect(Conver
     const { device } = try workspace.get()
     const availability = { connection: device.connectivity, reasoning: true, microphone: device.microphoneAllowed, observation: device.observationAllowed }
     workspace.send({ type: "setAvailability", availability }, "Host") catch () => undefined
-    const thinking = Stream.changes(Stream.map(workspace.changes, ({ assistant: { conversation: c } }) => c.turn === "Thinking" && c.origin !== "OpeningLine" ? c.generation : -1))
+    const thinking = Stream.changes(Stream.map(workspace.changes, ({ assistant: { conversation: c } }) => c.turn === "Thinking" ? c.generation : -1))
     try fork.scoped Stream.runDrain(Stream.switchMap(thinking, (token) => token < 0 ? Stream.empty : Stream.fromEffect(answer(link, token))))
   }
 
@@ -739,6 +731,6 @@ export const conversation = (link: CloudLink | undefined) => Layer.effect(Conver
     say: (input) => take(input, { origin: origins[input.tag] }),
     hear: (input) => take(input, { origin: "Spoken" }, "Host"),
     help: (need) => openForHelp(workspace, helping, need, registry.get(), (context) => take(askedForHelp, { origin: "AskedForHelp", context })),
-    greet: (kind) => greet(workspace, helping, kind)
+    greet: (token) => greet(workspace, helping, token)
   }
 }).pipe(Layer.provide(Layer.merge(client, Digest.layerWebCrypto)))

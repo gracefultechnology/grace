@@ -519,9 +519,10 @@ when the selected surface is already open. Compact chat stays compact and
 closed chat stays closed.
 
 The Mic switch is on by default ([conversation](./conversation.md)): once per
-opening, before her opening line, the host starts listening as Talk would
-unless she is typing in the chat (an unsent draft stays as it is), under the same checks and only while the conversation it saw is
-current, ready and quiet and no wake exchange is open. The host does so only
+opening, the tablet writes her greeting immediately. When voice output and the
+cloud are available it can also speak. Capture may join that greeting after
+the microphone is ready, under the same checks as Talk, only while the
+opening is current, she is not typing and no wake exchange is open. The host does so only
 when the person has already agreed to the voice notice; otherwise the switch
 waits for Talk.
 
@@ -567,10 +568,24 @@ pure def canTalk(w: Workspace, by: WorkspaceActor): bool =
   A::canTalk(w.assistant, C::ConversationUser)
 pure def talk(w: Workspace, by: WorkspaceActor): Workspace =
   afterInteraction(A::talk(w.assistant, C::ConversationUser), w.assistant.keyboard != A::NoKeyboard or w.browser.editingAddress, false, w)
+pure def canGreetOnOpen(w: Workspace, token: int, hour: int, by: WorkspaceActor): bool =
+  by == Host and w.device.readiness == S::Ready and not(privateSurfaceActive(w)) and not(localPasswordCommands(w.device)) and
+  A::isVisible(w.assistant) and w.wake.phase == W::Dormant and
+  C::canGreet(w.assistant.conversation, token, hour, false, C::ConversationRuntime)
+pure def greetOnOpen(w: Workspace, token: int, hour: int, by: WorkspaceActor): Workspace =
+  val speak = R::audible(w.preferences.session) and w.device.connectivity == S::Online and
+    S::mayRequestReasoning(w.device)
+  { ...w, assistant: { ...w.assistant, conversation: C::greet(w.assistant.conversation, token, hour, speak, C::ConversationRuntime) } }
 pure def canListenOnOpen(w: Workspace, token: int, by: WorkspaceActor): bool =
-  by == Host and token == w.assistant.conversation.generation and w.assistant.conversation.turn == C::Ready and
-  not(w.assistant.conversation.voice) and w.wake.phase == W::Dormant and canTalk(w, Person)
-pure def listenOnOpen(w: Workspace, token: int, by: WorkspaceActor): Workspace = talk(w, Person)
+  val c = w.assistant.conversation
+  by == Host and token == c.generation and c.origin == C::OpeningLine and
+  (c.turn == C::Ready or c.turn == C::Speaking) and not(c.voice) and w.assistant.keyboard == A::NoKeyboard and
+  w.wake.phase == W::Dormant and canTalk(w, Person)
+pure def listenOnOpen(w: Workspace, token: int, by: WorkspaceActor): Workspace =
+  val c = w.assistant.conversation
+  if (c.turn == C::Speaking)
+    { ...w, assistant: { ...w.assistant, conversation: { ...c, voice: true, unusable: 0 } } }
+  else talk(w, Person)
 pure def canPurgePrivate(w: Workspace, token: int, messageIndex: int, purgeDraft: bool, by: WorkspaceActor): bool =
   by == Host and A::canPurgePrivate(w.assistant, token, messageIndex, purgeDraft, C::ConversationRuntime)
 pure def purgePrivate(w: Workspace, token: int, messageIndex: int, purgeDraft: bool, by: WorkspaceActor): Workspace = {
@@ -950,15 +965,15 @@ pure val eval_witness_canWakeReturn = (
   ("changeLifecycle", StartupSucceeded, Host),
   ("setAvailability", { connection: S::Online, reasoning: true, microphone: true, observation: false }, Host),
   ("detectWake", { ...W::exampleDetection, generation: 2 }, Host),
-  ("wakeNoSpeech", { generation: 3, conversationVersion: 1, now: 8000 }, Host),
-  ("wakeReturn", { generation: 3, conversationVersion: 2, now: 16000 }, Host)
+  ("wakeNoSpeech", { generation: 3, conversationVersion: 1, startedAt: 0, now: 8000 }, Host),
+  ("wakeReturn", { generation: 3, conversationVersion: 2, startedAt: 8000, now: 16000 }, Host)
 )
 
 pure val eval_witness_sometimesWakeExplainsSilence = (
   ("changeLifecycle", StartupSucceeded, Host),
   ("setAvailability", { connection: S::Online, reasoning: true, microphone: true, observation: false }, Host),
   ("detectWake", { ...W::exampleDetection, generation: 2 }, Host),
-  ("wakeNoSpeech", { generation: 3, conversationVersion: 1, now: 8000 }, Host)
+  ("wakeNoSpeech", { generation: 3, conversationVersion: 1, startedAt: 0, now: 8000 }, Host)
 )
 
 pure val eval_witness_canCancelWake = (
@@ -2811,10 +2826,10 @@ pure val detectionValues = Set(
   { ...W::exampleDetection, generation: 2, conversationVersion: 4, prior: W::WasExpanded },
   { ...W::exampleDetection, generation: 0, context: { ...W::availableContext, enabled: false } })
 pure val timerValues = Set(
-  { generation: 3, conversationVersion: 1, now: 8000 }, { generation: 3, conversationVersion: 2, now: 16000 },
-  { generation: 4, conversationVersion: 1, now: 8000 }, { generation: 4, conversationVersion: 2, now: 16000 },
-  { generation: 3, conversationVersion: 4, now: 8000 }, { generation: 3, conversationVersion: 5, now: 16000 },
-  { generation: 4, conversationVersion: 5, now: 8000 }, { generation: 4, conversationVersion: 6, now: 16000 })
+  { generation: 3, conversationVersion: 1, startedAt: 0, now: 8000 }, { generation: 3, conversationVersion: 2, startedAt: 8000, now: 16000 },
+  { generation: 4, conversationVersion: 1, startedAt: 0, now: 8000 }, { generation: 4, conversationVersion: 2, startedAt: 8000, now: 16000 },
+  { generation: 3, conversationVersion: 4, startedAt: 0, now: 8000 }, { generation: 3, conversationVersion: 5, startedAt: 8000, now: 16000 },
+  { generation: 4, conversationVersion: 5, startedAt: 0, now: 8000 }, { generation: 4, conversationVersion: 6, startedAt: 8000, now: 16000 })
 pure val settingsValues = R::settingsValues
 pure val inputValues = I::inputValues.union(Set(
   I::EditDraft({ text: "Check this open website, read the clinic email I open, and guide me through adding its appointment to my calendar." }),

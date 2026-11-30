@@ -372,7 +372,7 @@ function GracePanel({ open, onClosed, onHeightChange }: { open: boolean; onClose
         <GraceMessages compact={!expanded}>
           <Transcript messages={conversation.messages}
             speaking={conversation.turn === "Speaking" && conversation.messages.at(-1)?.author === "GraceMessage" ? (spoken?.token === conversation.generation ? spoken.fraction : 0) : undefined}
-            thinking={conversation.turn === "Thinking" && conversation.origin !== "OpeningLine"} />
+            thinking={conversation.turn === "Thinking"} />
           {currentOffer && currentOffer.labels.length > 0 && (
             <AnswerChips>{currentOffer.labels.map((offerLabel, index) =>
               <AnswerChip key={offerLabel} onClick={() => chooseReply(currentOffer.id, index)}>{offerLabel}</AnswerChip>)}</AnswerChips>

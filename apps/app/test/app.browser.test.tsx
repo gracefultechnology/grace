@@ -9,7 +9,7 @@ import { expect, inject, it, onTestFinished, vi } from "vitest";
 import { cdp, commands, type Locator, page, userEvent } from "vitest/browser";
 import { allowedUse, chooseProvider, initial as initialAccounts, sheetResult } from "../gen/app__accounts.ts";
 import { activeTab, tabUrl } from "../gen/app__browser.ts";
-import { speechFailureText, voiceDisclosure } from "../gen/app__conversation.ts";
+import { openingLine, speechFailureText, voiceDisclosure } from "../gen/app__conversation.ts";
 import { defaults, effectiveBrightness } from "../gen/app__preferences.ts";
 import { machineOver, Machine as Workspaces, type GuidedCheckpoint } from "../gen/app__workspace.effect.vibe";
 import type { EmbeddedAgent } from "../src/agentPlugin.ts";
@@ -19,7 +19,7 @@ import character from "../agent/character.json" with { type: "json" };
 import { App } from "../src/App.tsx";
 import { PasswordBackupConsent } from "../src/PasswordBackupConsent.tsx";
 import { application } from "../src/app.vibe";
-import { Conversation, openingLine } from "../src/conversation.vibe";
+import { Conversation } from "../src/conversation.vibe";
 import { guidedRecovery, GuidedRecovery } from "../src/guidedRecovery.vibe";
 import { FileCatalog, FileLease, FileStorage } from "../src/files.vibe";
 import { AccountActions, apiOrigin } from "../src/graceAccount.vibe";
@@ -32,7 +32,7 @@ import { pageCommand } from "@elizaos/os/browser/runtime/page-command.mjs";
 import readVisiblePage from "@elizaos/os/android/browser-surface/resources/read-page.js?raw";
 import { actOnScreen, browserAccountResponse, browserBillingSnapshot, fixtureListener, mount, signInToGrace, tapHomeCalendar, tabletView, wakeBoundary } from "./screen.tsx";
 import "../src/main.css";
-const hello = () => openingLine("New", new Date().getHours());
+const hello = () => openingLine(false, new Date().getHours());
 
 type Rect = { x: number; y: number; width: number; height: number };
 type Call = { method: string; options: Record<string, unknown>; graceShown: boolean };
@@ -605,15 +605,21 @@ it("Use the website under Grace's controls", async () => {
 
 
 it('Use Home and Settings above Grace (spec/app/shell.md, "Story: Reach everyday tasks from Home")', async () => {
-  // spec/app/assistant.md, "Story: Keep control of one task across windows and pauses"
+  // spec/app/assistant.md, "Story: Keep control of one task across windows and pauses"; spec/app/conversation.md, "A turn may start without her words, marked with where it came from"
   const runtime = ManagedRuntime.make(application(undefined));
   await mount(runtime);
   const button = (name: string) => page.getByRole("button", { name, exact: true });
   const tap = (name: string) => act(() => userEvent.click(button(name)));
 
+  const workspace = () => runtime.runSync(Effect.flatMap(Workspaces, (machine) => machine.get()));
+  expect(workspace().device.reasoningAvailable).toBe(false);
   await tap("Ask Grace");
+  await expect.element(page.getByRole("region", { name: "Grace", exact: true }).getByText(hello())).toBeVisible();
   await tap("Close Grace");
   await tap("Ask Grace");
+  await expect.poll(() => workspace().assistant.conversation.messages.map((message) => message.text)).toEqual([
+    hello(), "Welcome back. What else can I help with?",
+  ]);
   await expect.element(button("Collapse")).toBeVisible();
   await tap("Home");
   await expect.element(button("Expand")).toBeVisible();
@@ -652,7 +658,6 @@ it('Use Home and Settings above Grace (spec/app/shell.md, "Story: Reach everyday
   await tap("Expand");
   await act(() => runtime.runPromise(Effect.flatMap(Workspaces, (machine) =>
     machine.send({ type: "visit", destination: "Passwords" }, "Person"))));
-  const workspace = () => runtime.runSync(Effect.flatMap(Workspaces, (machine) => machine.get()));
   expect(workspace()).toMatchObject({ device: { surface: "Passwords" }, assistant: { presentation: "Expanded" } });
   expect(await pressBack()).toBe(true);
   await expect.element(page.getByRole("button", { name: /^Internet\b/ })).toBeVisible();
@@ -1328,6 +1333,7 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
   const secondAccount = crypto.randomUUID();
   let accountId: string | undefined = firstAccount;
   let speechLeaseUnavailable = false;
+  let relayReady: Latch.Latch | undefined;
   const calls: string[] = [];
   const voiceInput = "What time is it?";
   const voiceOutput = "It is noon.";
@@ -1439,7 +1445,9 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
       if (typeof command !== "object" || command === null || !("t" in command)) return;
       if (command.t === "hello" && "token" in command) {
         expect(command.token).toBe(token);
-        this.receive({ t: "ready", version: 1, sampleRate: 16000, channels: 1 });
+        const ready = () => this.receive({ t: "ready", version: 1, sampleRate: 16000, channels: 1 });
+        if (relayReady) void Effect.runPromise(relayReady.await).then(ready);
+        else ready();
       } else if (command.t === "tts" && "text" in command && typeof command.text === "string" && "id" in command && typeof command.id === "string") {
         phrases.push(command.text);
         const id = new TextEncoder().encode(command.id);
@@ -1536,10 +1544,17 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
       expect(wake.chimes()).toBe(1);
       await press(button("Close Grace"));
       const beforeSilence = recordedFrames;
+      relayReady = Latch.makeUnsafe();
       await hearWake();
+      await expect.poll(() => sockets.length).toBe(2);
+      await act(() => runtime.runPromise(TestClock.adjust("9 seconds")));
+      expect([workspace().wake.phase, recordedFrames, captures.at(-1)?.readyState]).toEqual(["AwaitingSpeech", beforeSilence, "live"]);
+      relayReady.openUnsafe();
+      relayReady = undefined;
       await expect.poll(() => recordedFrames).toBeGreaterThan(beforeSilence);
-      expect(workspace().assistant.conversation.voice).toBe(true);
-      await act(() => runtime.runPromise(TestClock.adjust("8 seconds")));
+      await act(() => runtime.runPromise(TestClock.adjust("7 seconds")));
+      expect([workspace().wake.phase, workspace().assistant.conversation.voice]).toEqual(["AwaitingSpeech", true]);
+      await act(() => runtime.runPromise(TestClock.adjust("1 second")));
       await expect.poll(() => workspace().wake.phase).toBe("SilenceNotice");
       await expect.poll(() => captures.map((track) => track.readyState)).toEqual(["ended", "ended"]);
       await expect.element(button("Close Grace")).toBeVisible();
@@ -1720,11 +1735,18 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
       holdComplete = false;
       const sessions = Array.from({ length: 7 }).flatMap(() => speechSession);
       await expect.poll(() => calls).toEqual(sessions);
-      const transcript = texts();
+      const welcome = "Welcome back. What else can I help with?";
+      const transcript = [...texts(), welcome];
 
       // spec/app/workspace.md, "Home, native controls and Close have explicit interruption semantics"
       await press(page.getByRole("button", { name: "Close Grace" }));
+      heldWorklet = { requested: Latch.makeUnsafe(), release: Latch.makeUnsafe() };
       await press(ask);
+      await Effect.runPromise(heldWorklet.requested.await);
+      await expect.element(page.getByRole("region", { name: "Grace", exact: true }).getByText(welcome)).toBeVisible();
+      expect(conversation().answers).toEqual(chips);
+      heldWorklet.release.openUnsafe();
+      heldWorklet = undefined;
       await expect.poll(() => [conversation().turn, conversation().voice, tracks().at(-1)]).toEqual(["Listening", true, "live"]);
       await stopMic(8);
       expect(texts()).toEqual(transcript);
@@ -1738,7 +1760,7 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
       expect(requests.map(({ body }) => sentTurn(body).said)).toEqual([voiceInput, ...said]);
       expect(created).toHaveLength(1);
       expect(refused).toEqual([]);
-      expect(phrases).toEqual([voiceOutput, question, done, ...Array.from({ length: 5 }, () => question)]);
+      expect(phrases).toEqual([voiceOutput, question, done, ...Array.from({ length: 5 }, () => question), welcome]);
       return;
     }
     if (journey === "Keep private card inputs out of chat") {
@@ -1811,6 +1833,7 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
     for (const person of [firstAccount, secondAccount]) {
       for (const suffix of ["", "/command"]) localStorage.removeItem("grace/voice-disclosure/web/" + person + suffix);
     }
+    relayReady?.openUnsafe();
     heldWorklet?.release.openUnsafe();
     for (const track of captures) track.stop();
     await Promise.all(microphones.map((microphone) => microphone.close()));
