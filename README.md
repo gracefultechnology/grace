@@ -69,38 +69,42 @@ The Worker reads the environment's `CLOUD_PROFILE` binding at startup. The profi
 API origin, web origin and database identity must match the Worker bindings.
 Register the native client in the same database with `elizaos-cloud client apply`.
 
-When retiring the prepaid inference Worker, pause its traffic and scheduled jobs
-and finish its ticket reconciliation. Apply the pinned database migrations with
+Before switching Grace to the read-only Worker, prepare the new release and finish
+prepaid ticket reconciliation. Keep the old scheduled reconciliation running
+until it has settled and pruned every ticket. Apply the pinned database migrations with
 the ordinary migration command. The Worker Redis user needs its existing commands
 plus `MGET`, `ZCARD`, `ZREMRANGEBYSCORE`, `ZREVRANGE` and `ZSCORE` on the
 single deployment namespace returned by `inferenceCacheFor`. The separate
 `replay-inventory` Redis user has `SCAN` on this dedicated cache and `GET` on
-the previous ledger and archived epoch. From the private Redis service, export
-the previous epoch's request key names to a protected local file. Set
+the previous ledger and archived epoch. With the reviewed environment's database
+and inference cache bindings, run
+`pnpm --filter @grace/cloud migrate --pause-prepaid-tickets`.
+It verifies the previous cache epoch and refuses while any ticket needs
+reconciliation. It commits the SQL reservation fence before it closes the
+previous cache admission. A retry completes an interrupted pause. Other API routes continue. From the private Redis service, export
+the paused epoch's request key names to a protected local file. Set
 `namespace` to `{admission:<CLOUD_IDENTITY_DIGEST>}:` for that environment and
 run these commands there with output redirected to that file:
 
 ```sh
 set -eu
 export REDISCLI_AUTH="$(printf 'grace-replay-inventory:%s' "$CACHE_PASSWORD" | sha256sum | cut -c 1-64)"
-epoch=$(redis-cli --user replay-inventory --raw GET "${namespace}ledger")
-if [ -z "$epoch" ]; then
-  epoch=$(redis-cli --user replay-inventory --raw GET "${namespace}retired-ledger")
-fi
-printf '%sinventory:%s:begin\n' "$namespace" "$epoch"
+test -z "$(redis-cli --user replay-inventory --raw GET "${namespace}ledger")"
+epoch=$(redis-cli --user replay-inventory --raw GET "${namespace}retired-ledger")
+test -n "$epoch"
+printf '%sinventory:%s:paused:begin\n' "$namespace" "$epoch"
 redis-cli --raw --user replay-inventory --scan --pattern "${namespace}request:*"
-printf '%sinventory:%s:complete\n' "$namespace" "$epoch"
+printf '%sinventory:%s:paused:complete\n' "$namespace" "$epoch"
 ```
 
 Protect the exported receipt names with file mode `0600`. Set `CLOUD_ENVIRONMENT`,
 `DATABASE_URL`, `INFERENCE_CACHE_REST_URL` and `INFERENCE_CACHE_REST_TOKEN` for
 the same environment and run
 `pnpm --filter @grace/cloud migrate --retire-prepaid-tickets /path/to/receipt-keys`.
-The operation checks the reviewed database identity and cache epoch. It waits
-for settled, pruned tickets by refusing while any are outstanding. It closes old
-cache admission, imports and verifies client replay receipts, keeps settled
-realtime speech windows in their original SQL audit rows and fences the old
-SQL writer. A retry resumes the same transfer. Keep traffic paused if the transfer
+The operation checks the database identity and confirms the previous cache admission
+is paused. It imports and verifies client replay receipts, keeps settled realtime
+speech windows in their original SQL audit rows and rotates the SQL epoch so a
+previous Worker cannot reactivate it. A retry resumes the same transfer. Keep traffic paused if the transfer
 fails. After it succeeds, send traffic only to the read-only Worker and run
 its scheduled accounting against the same database and cache. Redeploying the
 prepaid Worker requires a separate recovery of its admission epoch and SQL fence.

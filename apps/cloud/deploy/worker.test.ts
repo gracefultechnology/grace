@@ -268,6 +268,7 @@ test('retire prepaid speech and chat after preserving each account’s receipts 
     INSERT INTO cached_service_tickets VALUES ('a','customer','chat','${requests}chat:${hello}','{"kind":"known","actual":9}',1,1),
       ('b','customer','tts','${requests}tts:${speak}','{"kind":"release"}',NULL,NULL),
       ('c','customer','stt','${namespace}speech:session:6d4cfe57-163f-445d-a55e-1cb07e213d9c:1:stt','{"kind":"known","actual":4}',1,1)`);
+  let stopInterrupted = false;
   const rest = http.createServer(async (request, response) => {
     try {
       if (request.headers.authorization !== "Bearer fixture") throw new Error("Invalid fixture token");
@@ -275,6 +276,11 @@ test('retire prepaid speech and chat after preserving each account’s receipts 
       for await (const chunk of request) chunks.push(Buffer.from(chunk));
       const args: unknown = JSON.parse(Buffer.concat(chunks).toString("utf8"));
       if (!Array.isArray(args) || !args.every((arg): arg is string | number => typeof arg === "string" || typeof arg === "number")) throw new Error("Invalid Redis command");
+      if (stopInterrupted && args[0] === "EVAL") {
+        stopInterrupted = false;
+        response.writeHead(503).end();
+        return;
+      }
       response.writeHead(200, { "content-type": "application/json" });
       response.end(JSON.stringify({ result: await cache.command(args) }));
     } catch {
@@ -287,22 +293,42 @@ test('retire prepaid speech and chat after preserving each account’s receipts 
   const address = rest.address();
   if (!address || typeof address === "string") throw new Error("Missing fixture cache port");
   const inventory = path.join(directory, "receipt-keys");
-  const marker = namespace + "inventory:epoch-a";
+  const marker = namespace + "inventory:epoch-a:paused";
   fs.writeFileSync(inventory, [marker + ":begin", requests + "tts:" + retry, marker + ":complete", ""].join("\n"), { mode: 0o600 });
-  const retire = () => promisify(execFile)(process.execPath, ["dist/src/migrate.js", "--retire-prepaid-tickets", inventory], {
+  const cutover = (...args: readonly string[]) => promisify(execFile)(process.execPath, ["dist/src/migrate.js", ...args], {
     cwd: cloudDir, env: { ...process.env, CLOUD_ENVIRONMENT: "staging", DATABASE_URL: pg.url,
       INFERENCE_CACHE_REST_URL: `http://127.0.0.1:${address.port}`, INFERENCE_CACHE_REST_TOKEN: "fixture" },
   });
   yield* Effect.promise(() => cache.command(["SET", namespace + "ledger", "epoch-a"]));
   yield* Effect.promise(() => cache.command(["SET", namespace + "sealed", "epoch-a"]));
   yield* Effect.promise(() => cache.command(["SET", requests + "tts:" + retry, "historical-repeat"]));
-  yield* Effect.promise(() => expect(retire()).rejects.toThrow());
+  const pause = () => cutover("--pause-prepaid-tickets");
+  const retire = () => cutover("--retire-prepaid-tickets", inventory);
+  yield* Effect.promise(() => expect(pause()).rejects.toThrow());
   expect(yield* Effect.promise(() => cache.command(["GET", namespace + "ledger"]))).toBe("epoch-a");
   pg.sql("UPDATE cached_service_tickets SET reconciled_at=1,cache_pruned_at=1 WHERE hold_key='b'");
-  yield* Effect.promise(retire);
+  yield* Effect.promise(() => expect(retire()).rejects.toThrow());
+  yield* Effect.promise(() => cache.command(["SET", namespace + "ledger", "later-epoch"]));
+  yield* Effect.promise(() => expect(pause()).rejects.toThrow());
+  const late = "INSERT INTO cached_service_tickets(hold_key,organization_id,service) VALUES ('late','customer','chat')";
+  pg.sql("BEGIN; " + late + "; ROLLBACK");
+  yield* Effect.promise(() => cache.command(["SET", namespace + "ledger", "epoch-a"]));
+  stopInterrupted = true;
+  yield* Effect.promise(() => expect(pause()).rejects.toThrow());
+  expect(() => pg.sql(late)).toThrow();
+  yield* Effect.promise(pause);
+  yield* Effect.promise(pause);
+  expect(pg.sql("SELECT sealed FROM cached_admission_cutover")).toBe("t");
+  expect(yield* Effect.promise(() => cache.command(["MGET", namespace + "ledger", namespace + "sealed", namespace + "retired-ledger"]))).toEqual([null, null, "epoch-a"]);
   yield* Effect.promise(retire);
   expect(pg.sql("SELECT count(*) FROM cached_service_tickets WHERE reconciled_at IS NOT NULL")).toBe("3");
+  const retiredEpoch = pg.sql("SELECT epoch FROM cached_admission_cutover");
+  expect(retiredEpoch).not.toBe("epoch-a");
+  yield* Effect.promise(() => cache.command(["SET", namespace + "sealed", retiredEpoch]));
   expect(() => pg.sql("UPDATE cached_admission_cutover SET sealed=true")).toThrow();
+  const activate = "if redis.call('GET',KEYS[1]..'sealed') ~= ARGV[1] then return 0 end redis.call('SET',KEYS[1]..'ledger',ARGV[1]); return 1";
+  expect(yield* Effect.promise(() => cache.command(["EVAL", activate, 1, namespace, "epoch-a"]))).toBe(0);
+  yield* Effect.promise(retire);
   expect(yield* Effect.promise(() => cache.command(["GET", namespace + "ledger"]))).toBeNull();
   expect(yield* Effect.promise(() => cache.command(["HGET", legacyInferenceReplayKey(cache, "customer", "inference"), hello]))).toBe("chargeable");
   expect(yield* Effect.promise(() => cache.command(["HMGET", legacyInferenceReplayKey(cache, "customer", "speech"), speak, retry]))).toEqual(["free", "chargeable"]);

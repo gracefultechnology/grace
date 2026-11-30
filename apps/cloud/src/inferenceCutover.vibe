@@ -16,13 +16,16 @@ for n,key in ipairs(KEYS) do
 end
 return 1`
 
-const stopOldAdmission = `
+const assertOldEpoch = `
 local epoch=redis.call('GET',KEYS[1])
 local previous=redis.call('GET',KEYS[2])
 local sealed=redis.call('GET',KEYS[3])
-if (epoch and epoch~=ARGV[1]) or (previous and previous~=ARGV[1]) or (sealed and sealed~=ARGV[1]) then return 0 end
-if ARGV[2]=='sealed' and not epoch and not previous then return 0 end
-if epoch or sealed then redis.call('SET',KEYS[2],epoch or sealed,'NX'); redis.call('DEL',KEYS[1],KEYS[3]) end
+if (epoch and epoch~=ARGV[1]) or (previous and previous~=ARGV[1]) or (sealed and sealed~=ARGV[1] and sealed~=ARGV[2]) then return 0 end
+if not epoch and not previous then return 0 end
+`
+const stopOldAdmission = assertOldEpoch + `
+redis.call('SET',KEYS[2],ARGV[1],'NX')
+redis.call('DEL',KEYS[1],KEYS[3])
 return 1`
 
 const storedState = Schema.decodeUnknownEffect(Schema.Literals(["historical", "historical-repeat"]))
@@ -51,25 +54,37 @@ effect function copyPage(cache: InferenceCache, page: ReadonlyArray<Replay>) {
   if (result !== 1) throw new CutoverRefused({ problem: "a replay state disagrees with an earlier import" })
 }
 
-export effect function retirePrepaidTickets(cache: InferenceCache, digest: string, environment: "staging" | "production", inventory: string) {
+type Cutover = { readonly kind: "pause" } | { readonly kind: "retire"; readonly inventory: string }
+
+export effect function cutOverPrepaidTickets(cache: InferenceCache, digest: string, environment: "staging" | "production", action: Cutover) {
   const namespace = `{admission:${digest}}:`
   const requests = namespace + "request:"
   const windows = namespace + "speech:session:"
-  return try (try Store).transaction(effect (tx) => {
+  const result = try (try Store).transaction(effect (tx) => {
     try tx.query("SELECT pg_advisory_xact_lock(4242001)")
     const identity = try readIdentity(tx)
     if (identity.kind !== "identified" || identity.digest !== digest || identity.environment !== environment) throw new CutoverRefused({ problem: "the database identity does not match the deployment" })
     try tx.query("LOCK TABLE cached_admission_cutover, cached_service_tickets IN ACCESS EXCLUSIVE MODE")
     const unfinished = try tx.query("SELECT 1 FROM cached_service_tickets WHERE reconciled_at IS NULL OR cache_pruned_at IS NULL LIMIT 1")
     if (unfinished.length !== 0) throw new CutoverRefused({ problem: "the previous Worker still has unsettled or unpruned tickets" })
-    const cutover = (try tx.query("SELECT epoch,sealed FROM cached_admission_cutover WHERE singleton"))[0]
-    if (cutover && (typeof cutover.epoch !== "string" || typeof cutover.sealed !== "boolean")) throw new CutoverRefused({ problem: "the previous database epoch is unreadable" })
-    const epoch = typeof cutover?.epoch === "string" ? cutover.epoch : ""
-    const lines = inventory.trimEnd().split(/\r?\n/)
-    const marker = namespace + "inventory:" + epoch
+    const cutover = (try tx.query("SELECT epoch,EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='cached_admission_cutover'::regclass AND conname='grace_prepaid_admission_retired') AS retired FROM cached_admission_cutover WHERE singleton"))[0]
+    if (typeof cutover?.epoch !== "string" || cutover.epoch.length === 0 || typeof cutover.retired !== "boolean") throw new CutoverRefused({ problem: "the previous database epoch is unreadable" })
+    const epoch = cutover.retired && cutover.epoch.startsWith("retired:") ? cutover.epoch.slice("retired:".length) : cutover.epoch
+    const retiredEpoch = "retired:" + epoch
+    const stopped = try tx.query("SELECT 1 FROM pg_constraint WHERE conrelid='cached_service_tickets'::regclass AND conname='grace_prepaid_issuance_retired' AND contype='c' AND convalidated")
+    if (action.kind === "pause") {
+      const epochArgs = [3, namespace + "ledger", namespace + "retired-ledger", namespace + "sealed", epoch, cutover.retired ? retiredEpoch : ""]
+      if (try command(cache, ["EVAL_RO", assertOldEpoch + "return 1", ...epochArgs]) !== 1) throw new CutoverRefused({ problem: "the previous cache epoch does not match the database" })
+      if (stopped.length === 0) try tx.query("ALTER TABLE cached_service_tickets ADD CONSTRAINT grace_prepaid_issuance_retired CHECK (reconciled_at IS NOT NULL AND cache_pruned_at IS NOT NULL)")
+      return { phase: "prepared" as const, epochArgs }
+    }
+    if (stopped.length === 0) throw new CutoverRefused({ problem: "pause previous ticket issuance before exporting its replay inventory" })
+    const lines = action.inventory.trimEnd().split(/\r?\n/)
+    const marker = namespace + "inventory:" + epoch + ":paused"
     if (lines.shift() !== marker + ":begin" || lines.pop() !== marker + ":complete") throw new CutoverRefused({ problem: "the receipt inventory is incomplete or belongs to a different epoch" })
     if (lines.some((key) => !key.startsWith(requests) || !fingerprint.test(key.slice(requests.length)))) throw new CutoverRefused({ problem: "the receipt inventory includes an unrecognized key" })
-    if (try command(cache, ["EVAL", stopOldAdmission, 3, namespace + "ledger", namespace + "retired-ledger", namespace + "sealed", epoch, cutover?.sealed === true ? "sealed" : "open"]) !== 1) throw new CutoverRefused({ problem: "the previous cache epoch has changed" })
+    const epochs = try Schema.decodeUnknownEffect(Schema.Tuple([Schema.NullOr(Schema.String), Schema.NullOr(Schema.String)]))(try command(cache, ["MGET", namespace + "ledger", namespace + "retired-ledger"]))
+    if (epochs[0] !== null || epochs[1] !== epoch) throw new CutoverRefused({ problem: "the previous cache admission is no longer paused" })
     let stored = 0
     let archivedWindowReceipts = 0
     let last = ""
@@ -106,9 +121,11 @@ export effect function retirePrepaidTickets(cache: InferenceCache, digest: strin
       }
       try copyPage(cache, imported)
     }
-    try tx.query("UPDATE cached_admission_cutover SET sealed=false WHERE singleton AND sealed")
-    const fence = try tx.query("SELECT 1 FROM pg_constraint WHERE conrelid='cached_admission_cutover'::regclass AND conname='grace_prepaid_admission_retired'")
-    if (fence.length === 0) try tx.query("ALTER TABLE cached_admission_cutover ADD CONSTRAINT grace_prepaid_admission_retired CHECK (NOT sealed)")
-    return { settledReceipts: stored, archivedWindowReceipts, cachedFingerprints: lines.length }
+    try tx.query("UPDATE cached_admission_cutover SET epoch=$1,sealed=false WHERE singleton AND (sealed OR epoch<>$1)", [retiredEpoch])
+    if (!cutover.retired) try tx.query("ALTER TABLE cached_admission_cutover ADD CONSTRAINT grace_prepaid_admission_retired CHECK (NOT sealed)")
+    return { phase: "retired" as const, settledReceipts: stored, archivedWindowReceipts, cachedFingerprints: lines.length }
   })
+  if (result.phase === "retired") return result
+  if (try command(cache, ["EVAL", stopOldAdmission, ...result.epochArgs]) !== 1) throw new CutoverRefused({ problem: "the previous cache epoch has changed" })
+  return { phase: "paused" as const }
 }

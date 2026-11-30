@@ -1,6 +1,6 @@
 // spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"
 import { Stdio } from "effect/Stdio"
-import { retirePrepaidTickets } from "./inferenceCutover.vibe"
+import { cutOverPrepaidTickets } from "./inferenceCutover.vibe"
 import { inferenceCacheFor, migrate, readIdentity, Store, storeLayer } from "@elizaos/cloud-worker"
 import { NodeServices } from "@effect/platform-node"
 
@@ -37,13 +37,15 @@ const migration = effect {
   provide storeLayer({ kind: "pg", url }) {
     if (args.length > 0) {
       const [command, inventory] = args
-      if (command !== "--retire-prepaid-tickets" || !inventory || args.length !== 2) throw new EnvironmentMismatch()
+      const pause = command === "--pause-prepaid-tickets" && args.length === 1
+      if (!pause && (command !== "--retire-prepaid-tickets" || !inventory || args.length !== 2)) throw new EnvironmentMismatch()
       const cache = inferenceCacheFor({ ...vars, CLOUD_PROFILE: try fs.readFileString("profile.json"),
         INFERENCE_CACHE_URL: Redacted.value(try Config.Redacted("INFERENCE_CACHE_REST_URL")),
         INFERENCE_CACHE_TOKEN: Redacted.value(try Config.Redacted("INFERENCE_CACHE_REST_TOKEN")) })
       if (!cache) throw new EnvironmentMismatch()
-      const imported = try retirePrepaidTickets(cache, options.digest, environment, try fs.readFileString(inventory))
-      try annotateLogs(logInfo("Grace prepaid tickets retired"), { environment, ...imported })
+      const action = pause ? { kind: "pause" as const } : { kind: "retire" as const, inventory: try fs.readFileString(inventory) }
+      const result = try cutOverPrepaidTickets(cache, options.digest, environment, action)
+      try annotateLogs(logInfo(result.phase === "paused" ? "Grace prepaid ticket issuance paused" : "Grace prepaid tickets retired"), { environment, ...result })
       return
     }
     const store = try Store
