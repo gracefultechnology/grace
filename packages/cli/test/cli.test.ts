@@ -867,7 +867,7 @@ describe("project CLI", () => {
         JSON.stringify({
           env: {
             production: {
-              routes: [{ pattern: "api.graceforseniors.com", custom_domain: true }],
+              routes: [{ pattern: "enclave.graceforseniors.com", custom_domain: true }],
             },
           },
         }),
@@ -889,7 +889,7 @@ describe("project CLI", () => {
       });
       const baaCheck = brokenParsed.data.checks.find((check) => check.area === "baa-routing");
       expect(baaCheck?.detail).toContain("apps/companion/src/leak.ts");
-      expect(baaCheck?.detail).toContain("api.graceforseniors.com");
+      expect(baaCheck?.detail).toContain("enclave.graceforseniors.com");
     });
 
     await withTempDir(async (warnRoot) => {

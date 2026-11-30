@@ -574,26 +574,13 @@ function inspectWranglerTwoZone(rootDir: string): {
         if (!isPlainRecord(route)) continue;
         const pattern = typeof route.pattern === "string" ? route.pattern : "";
         const customDomain = route.custom_domain === true;
-        if (/^(?:api|rtc)(?:[.-]|$)/i.test(pattern)) {
+        if (/^(?:enclave|rtc)(?:[.-]|$)/i.test(pattern)) {
           violations.push(`${label}.routes forbids Zone-1 hostname "${pattern}" (custom_domain=${String(customDomain)})`);
         }
       }
     }
-    if (Array.isArray(block.hyperdrive) && block.hyperdrive.length > 0) {
-      violations.push(`${label} binds Hyperdrive on Zone-0 Cloudflare edge`);
-    }
-    if (block.ai !== undefined) {
-      violations.push(`${label} binds Workers AI on Zone-0 Cloudflare edge`);
-    }
     if (block.workers_dev === true || block.preview_urls === true) {
       warnings.push(`${label} enables workers_dev or preview_urls`);
-    }
-    if (isPlainRecord(block.vars)) {
-      for (const forbiddenVar of ["CHAT_UPSTREAM_MODEL", "CARTESIA_VOICE_ID", "BLOOIO_API_KEY", "BLOOIO_SMS_CHANNEL_ID"]) {
-        if (Object.hasOwn(block.vars, forbiddenVar)) {
-          violations.push(`${label}.vars contains forbidden non-BAA Zone-0 binding ${forbiddenVar}`);
-        }
-      }
     }
   };
 

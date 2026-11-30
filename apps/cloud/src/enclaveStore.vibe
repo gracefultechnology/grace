@@ -318,66 +318,34 @@ effect function syncBreakGlassGuc(db: EnclaveDbQueryable, householdId: string) {
   return active
 }
 
-effect function rollbackWithLog(db: EnclaveDbQueryable) {
-  dbQuery(db, "ROLLBACK") catch effect (err) => {
-    try logError(JSON.stringify({ event: "enclave_rollback_failed", operation: err.operation, detail: err.detail }))
-  }
-}
-
-effect function runManualTransaction<A, E>(db: EnclaveDbQueryable, body: () => A!E) {
-  try dbQuery(db, "BEGIN")
-  let committed = false
-  return try Effect.onExit(
-    effect {
-      const value = try body()
-      try dbQuery(db, "COMMIT")
-      committed = true
-      return value
-    },
-    (exitResult) => (!committed || Exit.isFailure(exitResult) ? rollbackWithLog(db) : Effect.void),
-  )
-}
-
 effect function fromExitValue<A, E>(exitResult: Exit.Exit<A, E>): A!E {
   if (Exit.isSuccess(exitResult)) return exitResult.value
   return try Effect.failCause(exitResult.cause)
 }
 
 effect function runInDbTransaction<A, E>(db: EnclaveDbClient, body: (tx: EnclaveDbQueryable) => A!E) {
-  if (db.withTransaction !== undefined) {
-    const withTransaction = db.withTransaction
-    let failedExit: Exit.Exit<A, E> | undefined
-    const outcome = tryPromise({
-      try: () =>
-        withTransaction(async (tx) => {
-          const exitResult = await runPromiseExit(body(tx))
-          if (Exit.isFailure(exitResult)) {
-            failedExit = exitResult
-            throw new Error("rollback_effect_failure")
-          }
-          return exitResult.value
-        }),
-      catch: (cause) =>
-        failedExit !== undefined
-          ? ({ kind: "effect_exit" as const, exit: failedExit })
-          : ({ kind: "db_error" as const, error: new EnclaveDbError({ operation: "transaction", detail: dbErrorDetail(cause) }) }),
-    })
-    return outcome catch effect (wrapped) => {
-      if (wrapped.kind === "effect_exit") {
-        return try fromExitValue(wrapped.exit)
-      }
-      throw wrapped.error
+  let failedExit: Exit.Exit<A, E> | undefined
+  const outcome = tryPromise({
+    try: () =>
+      db.withTransaction(async (tx) => {
+        const exitResult = await runPromiseExit(body(tx))
+        if (Exit.isFailure(exitResult)) {
+          failedExit = exitResult
+          throw new Error("rollback_effect_failure")
+        }
+        return exitResult.value
+      }),
+    catch: (cause) =>
+      failedExit !== undefined
+        ? ({ kind: "effect_exit" as const, exit: failedExit })
+        : ({ kind: "db_error" as const, error: new EnclaveDbError({ operation: "transaction", detail: dbErrorDetail(cause) }) }),
+  })
+  return outcome catch effect (wrapped) => {
+    if (wrapped.kind === "effect_exit") {
+      return try fromExitValue(wrapped.exit)
     }
+    throw wrapped.error
   }
-  if (db.withClient !== undefined) {
-    const withClient = db.withClient
-    const exitResult = try tryPromise({
-      try: () => withClient((tx) => runPromiseExit(runManualTransaction(tx, () => body(tx)))),
-      catch: (cause) => new EnclaveDbError({ operation: "with_client", detail: dbErrorDetail(cause) }),
-    })
-    return try fromExitValue(exitResult)
-  }
-  return try runManualTransaction(db, () => body(db))
 }
 
 effect function lockHouseholdRequireHdekStatus(

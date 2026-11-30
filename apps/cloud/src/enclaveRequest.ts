@@ -1,0 +1,111 @@
+// spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"
+const UTF8_FATAL_DECODER = new TextDecoder("utf-8", { fatal: true })
+
+/** @throws {never} */
+export function bearerToken(request: Request): string | undefined {
+  return /^Bearer (eliza_(?:session|mobile)_[A-Za-z0-9_-]{43,64})$/.exec(request.headers.get("authorization") ?? "")?.[1]
+}
+
+export type BoundedJsonResult =
+  | { readonly kind: "ok"; readonly value: unknown }
+  | { readonly kind: "too_large" }
+  | { readonly kind: "invalid"; readonly detail: string }
+
+/** @throws {never} */
+export async function readBoundedJsonBody(request: Request, maxBytes: number): Promise<BoundedJsonResult> {
+  const contentLength = request.headers.get("content-length")
+  if (contentLength !== null && /^\d+$/.test(contentLength.trim())) {
+    if (Number(contentLength.trim()) > maxBytes) {
+      return { kind: "too_large" }
+    }
+  }
+  if (request.body === null) {
+    return { kind: "ok", value: {} }
+  }
+  const reader = request.body.getReader()
+  const chunks: Uint8Array[] = []
+  let totalBytes = 0
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      if (value === undefined) continue
+      totalBytes += value.byteLength
+      if (totalBytes > maxBytes) {
+        await reader.cancel().catch(() => undefined)
+        return { kind: "too_large" }
+      }
+      chunks.push(value)
+    }
+  } catch {
+    return { kind: "invalid", detail: "unreadable_body" }
+  }
+  if (totalBytes === 0) return { kind: "ok", value: {} }
+  const merged = chunks.length === 1 ? (chunks[0] ?? new Uint8Array()) : concatChunks(chunks, totalBytes)
+  let rawText: string
+  try {
+    rawText = UTF8_FATAL_DECODER.decode(merged)
+  } catch {
+    return { kind: "invalid", detail: "invalid_utf8" }
+  }
+  if (rawText.trim().length === 0) return { kind: "ok", value: {} }
+  try {
+    return { kind: "ok", value: JSON.parse(rawText) as unknown }
+  } catch {
+    return { kind: "invalid", detail: "invalid_json" }
+  }
+}
+
+function concatChunks(chunks: readonly Uint8Array[], totalBytes: number): Uint8Array {
+  const merged = new Uint8Array(totalBytes)
+  let offset = 0
+  for (const chunk of chunks) {
+    merged.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return merged
+}
+
+/** @throws {never} */
+export function generateRequestId(): string {
+  return crypto.randomUUID()
+}
+
+/** @throws {never} */
+export function jsonResponse(
+  status: number,
+  payload: unknown,
+  headers?: Readonly<Record<string, string>>,
+): Response {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      ...(headers ?? {}),
+    },
+  })
+}
+
+/** @throws {never} */
+export function emptyResponse(
+  status: number,
+  headers?: Readonly<Record<string, string>>,
+): Response {
+  return new Response(null, headers === undefined ? { status } : { status, headers })
+}
+
+/** @throws {never} */
+export function attachResponseHeaders(
+  response: Response,
+  extra: Readonly<Record<string, string>>,
+): Response {
+  const headers = new Headers(response.headers)
+  for (const [key, value] of Object.entries(extra)) {
+    headers.set(key, value)
+  }
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  })
+}

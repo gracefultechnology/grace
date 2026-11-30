@@ -11,7 +11,7 @@ import {
   findForbiddenVaultPlaintextKeys,
 } from "./enclaveSchemas.ts"
 import { type ResolvedCaller, appendPersistedAudit, withHouseholdTransaction } from "./enclaveStore.vibe"
-import { jsonResponse, readBoundedJsonBody } from "./workerRequest.ts"
+import { jsonResponse, readBoundedJsonBody } from "./enclaveRequest.ts"
 
 export error InvalidRequestBody {
   detail: string

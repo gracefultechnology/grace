@@ -2,32 +2,17 @@
 import { Store, parseStoreLocation, storeLayer } from "@elizaos/cloud-worker"
 import type { EnclaveDependencies } from "./enclaveRoutes.vibe"
 import type { CryptoShredPort } from "./enclaveRoutesShared.vibe"
-import type { EnclaveDbClient, EnclaveDbQueryable, EnclaveEnv } from "./enclaveSchemas.ts"
-import { createEnclaveFetchHandler } from "./enclaveServer.vibe"
+import { EnclaveServerEnvSchema, type EnclaveDbClient, type EnclaveDbQueryable, type EnclaveEnv } from "./enclaveSchemas.ts"
+import { enclaveFetchHandler, enclaveHttpLayer } from "./enclaveServer.vibe"
 
 module node {
   import fs from "node:fs"
   import http from "node:http"
   import https from "node:https"
   import { Readable } from "node:stream"
+  import { pathToFileURL } from "node:url"
   import type { ReadableStream as WebReadableStream } from "node:stream/web"
-  import { MAX_ENCLAVE_BODY_BYTES, type EnclaveDbClient, type EnclaveEnv } from "./enclaveSchemas.ts"
-
-  export interface CheckedOutPoolClient {
-    query(
-      text: string,
-      values?: readonly unknown[],
-    ): Promise<{ readonly rows: ReadonlyArray<Readonly<Record<string, unknown>>> }>
-    release(err?: Error | boolean): void | Promise<void>
-  }
-
-  export interface PgPoolLike {
-    query(
-      text: string,
-      values?: readonly unknown[],
-    ): Promise<{ readonly rows: ReadonlyArray<Readonly<Record<string, unknown>>> }>
-    connect(): Promise<CheckedOutPoolClient>
-  }
+  import { MAX_ENCLAVE_BODY_BYTES } from "./enclaveSchemas.ts"
 
   export interface EnclaveNodeServerConfig {
     readonly host: string
@@ -49,50 +34,6 @@ module node {
     constructor(maxBytes: number) {
       super("payload_too_large")
       this.maxBytes = maxBytes
-    }
-  }
-
-  function toError(cause: unknown): Error {
-    return cause instanceof Error ? cause : new Error(String(cause))
-  }
-
-  /** @throws {never} */
-  export function createPoolEnclaveDbClient(pool: PgPoolLike): EnclaveDbClient {
-    return {
-      query: (text, values = []) => pool.query(text, values),
-      withClient: async (fn) => {
-        const client = await pool.connect()
-        let discardError: Error | undefined
-        let inTransaction = false
-        try {
-          return await fn({
-            query: async (text, values = []) => {
-              const trimmed = text.trim().toUpperCase()
-              if (trimmed === "BEGIN") inTransaction = true
-              try {
-                const res = await client.query(text, values)
-                if (trimmed === "COMMIT" || trimmed === "ROLLBACK") inTransaction = false
-                return res
-              } catch (err) {
-                if (trimmed === "ROLLBACK" || trimmed === "COMMIT") {
-                  discardError = toError(err)
-                }
-                throw err
-              }
-            },
-          })
-        } catch (err) {
-          if (inTransaction && discardError === undefined) {
-            discardError = toError(err)
-          }
-          throw err
-        } finally {
-          if (inTransaction && discardError === undefined) {
-            discardError = new Error("enclave_unclosed_transaction")
-          }
-          await (discardError !== undefined ? client.release(discardError) : client.release())
-        }
-      },
     }
   }
 
@@ -335,62 +276,31 @@ module node {
   }
 
   /** @throws {never} */
-  export function readProcessEnclaveEnv(): EnclaveEnv & {
-    readonly DATABASE_URL?: string
-    readonly HOST?: string
-    readonly PORT?: string
-    readonly TLS_CERT_PATH?: string
-    readonly TLS_KEY_PATH?: string
-    readonly TLS_CERT_PEM?: string
-    readonly TLS_KEY_PEM?: string
-  } {
-    const env = process.env
-    return {
-      ...(env.ENCLAVE_ZONE_MODE !== undefined ? { ENCLAVE_ZONE_MODE: env.ENCLAVE_ZONE_MODE } : {}),
-      ...(env.WEB_ORIGIN !== undefined ? { WEB_ORIGIN: env.WEB_ORIGIN } : {}),
-      ...(env.PUBLIC_API_ORIGIN !== undefined ? { PUBLIC_API_ORIGIN: env.PUBLIC_API_ORIGIN } : {}),
-      ...(env.ZONE1_BAA_EXECUTED !== undefined ? { ZONE1_BAA_EXECUTED: env.ZONE1_BAA_EXECUTED } : {}),
-      ...(env.DISPATCH_UL_BAA_EXECUTED !== undefined ? { DISPATCH_UL_BAA_EXECUTED: env.DISPATCH_UL_BAA_EXECUTED } : {}),
-      ...(env.TELNYX_BAA_EXECUTED !== undefined ? { TELNYX_BAA_EXECUTED: env.TELNYX_BAA_EXECUTED } : {}),
-      ...(env.TELNYX_BAA_API_URL !== undefined ? { TELNYX_BAA_API_URL: env.TELNYX_BAA_API_URL } : {}),
-      ...(env.TELNYX_BAA_API_KEY !== undefined ? { TELNYX_BAA_API_KEY: env.TELNYX_BAA_API_KEY } : {}),
-      ...(env.TELNYX_CONNECTION_ID !== undefined ? { TELNYX_CONNECTION_ID: env.TELNYX_CONNECTION_ID } : {}),
-      ...(env.TELNYX_VOICE !== undefined ? { TELNYX_VOICE: env.TELNYX_VOICE } : {}),
-      ...(env.LIVEKIT_BAA_URL !== undefined ? { LIVEKIT_BAA_URL: env.LIVEKIT_BAA_URL } : {}),
-      ...(env.CARRIER_WEBHOOK_SECRET !== undefined ? { CARRIER_WEBHOOK_SECRET: env.CARRIER_WEBHOOK_SECRET } : {}),
-      ...(env.AWS_REGION !== undefined ? { AWS_REGION: env.AWS_REGION } : {}),
-      ...(env.AWS_ACCOUNT_ID !== undefined ? { AWS_ACCOUNT_ID: env.AWS_ACCOUNT_ID } : {}),
-      ...(env.KMS_HDEK_ALIAS_PREFIX !== undefined ? { KMS_HDEK_ALIAS_PREFIX: env.KMS_HDEK_ALIAS_PREFIX } : {}),
-      ...(env.DATABASE_URL !== undefined ? { DATABASE_URL: env.DATABASE_URL } : {}),
-      ...(env.HOST !== undefined ? { HOST: env.HOST } : {}),
-      ...(env.PORT !== undefined ? { PORT: env.PORT } : {}),
-      ...(env.TLS_CERT_PATH !== undefined ? { TLS_CERT_PATH: env.TLS_CERT_PATH } : {}),
-      ...(env.TLS_KEY_PATH !== undefined ? { TLS_KEY_PATH: env.TLS_KEY_PATH } : {}),
-      ...(env.TLS_CERT_PEM !== undefined ? { TLS_CERT_PEM: env.TLS_CERT_PEM } : {}),
-      ...(env.TLS_KEY_PEM !== undefined ? { TLS_KEY_PEM: env.TLS_KEY_PEM } : {}),
-    }
+  export function processEnvironment(): Readonly<Record<string, string | undefined>> {
+    return process.env
   }
 
   /** @throws {never} */
   export function isDirectServerExecution(moduleUrl: string): boolean {
     const entry = process.argv[1]
-    if (entry === undefined) return false
-    return moduleUrl.endsWith(entry) || entry.endsWith("/server.js") || entry.endsWith("/server.vibe")
+    return entry !== undefined && moduleUrl === pathToFileURL(entry).href
   }
 }
 
 import {
-  createPoolEnclaveDbClient,
   installShutdownSignals,
   isDirectServerExecution,
   listenEnclaveHttpServer,
-  readProcessEnclaveEnv,
+  processEnvironment,
   type EnclaveNodeServerConfig,
-  type PgPoolLike,
   type RunningEnclaveServer,
 } from node
 
-export { createPoolEnclaveDbClient, type EnclaveNodeServerConfig, type PgPoolLike, type RunningEnclaveServer }
+export { type EnclaveNodeServerConfig, type RunningEnclaveServer }
+
+error UntrustedDatabaseRole {
+  role: string
+}
 
 error StoreTransactionCallbackError {
   cause: unknown
@@ -439,55 +349,51 @@ export interface StartEnclaveServerOptions {
   readonly deps?: EnclaveDependencies
 }
 
-export async function startEnclaveHttpServer(options: StartEnclaveServerOptions): Promise<RunningEnclaveServer> {
-  const handler = createEnclaveFetchHandler({
-    env: options.env,
-    db: options.db,
-    ...(options.deps === undefined ? {} : { deps: options.deps }),
-  })
-  return listenEnclaveHttpServer(options.config, handler, (cause) => {
-    const detail = cause instanceof Error ? cause.message : String(cause)
-    Effect.runSync(Effect.logError(JSON.stringify({ event: "enclave_http_request_error", detail })))
-  })
+effect function requireTenantRole(db: EnclaveDbClient) {
+  const { rows } = try tryPromise(() => db.query(
+    "SELECT current_user::text AS role, session_user::text AS login, rolsuper, rolbypassrls FROM pg_roles WHERE rolname = session_user",
+  ))
+  const found = rows[0]
+  if (found?.role !== "grace_app" || found.login !== "grace_app" || found.rolsuper !== false || found.rolbypassrls !== false) {
+    throw new UntrustedDatabaseRole({ role: String(found?.login) })
+  }
 }
 
-async function bootZoneOneEnclaveServer(): Promise<void> {
-  const procEnv = readProcessEnclaveEnv()
-  const databaseUrl = procEnv.DATABASE_URL?.trim() ?? ""
-  const location = await runPromise(parseStoreLocation(databaseUrl))
-  const runtime = ManagedRuntime.make(storeLayer(location))
-  const store = await runtime.runPromise(effect {
-    return try Store
-  })
-  const db = createStoreEnclaveDbClient(store)
-  const port = Number(procEnv.PORT ?? "8443")
-  const host = procEnv.HOST ?? "0.0.0.0"
-  Effect.runSync(
-    Effect.logWarning(
-      JSON.stringify({
-        event: "enclave_crypto_shred_port_unconfigured",
-        behavior: "fail_closed_503",
-      }),
-    ),
-  )
-  const server = await startEnclaveHttpServer({
-    env: procEnv,
+export effect function startEnclaveHttpServer(options: StartEnclaveServerOptions) {
+  try requireTenantRole(options.db)
+  const handler = try enclaveFetchHandler(options)
+  return try tryPromise(() => listenEnclaveHttpServer(options.config, handler, (cause) => {
+    const detail = cause instanceof Error ? cause.message : String(cause)
+    Effect.runSync(Effect.logError(JSON.stringify({ event: "enclave_http_request_error", detail })))
+  }))
+}
+
+effect function bootZoneOneEnclaveServer(env: typeof EnclaveServerEnvSchema.Type) {
+  const db = createStoreEnclaveDbClient(try Store)
+  try logWarning(JSON.stringify({ event: "enclave_crypto_shred_port_unconfigured", behavior: "fail_closed_503" }))
+  const server = try startEnclaveHttpServer({
+    env,
     db,
-    deps: {
-      cryptoShredPort: createFailClosedCryptoShredPort(),
-    },
+    deps: { cryptoShredPort: createFailClosedCryptoShredPort() },
     config: {
-      host,
-      port: Number.isSafeInteger(port) && port >= 0 ? port : 8443,
-      ...(procEnv.TLS_CERT_PATH !== undefined ? { tlsCertPath: procEnv.TLS_CERT_PATH } : {}),
-      ...(procEnv.TLS_KEY_PATH !== undefined ? { tlsKeyPath: procEnv.TLS_KEY_PATH } : {}),
-      ...(procEnv.TLS_CERT_PEM !== undefined ? { tlsCertPem: procEnv.TLS_CERT_PEM } : {}),
-      ...(procEnv.TLS_KEY_PEM !== undefined ? { tlsKeyPem: procEnv.TLS_KEY_PEM } : {}),
+      host: env.HOST ?? "0.0.0.0",
+      port: env.PORT ?? 8443,
+      ...(env.TLS_CERT_PATH !== undefined ? { tlsCertPath: env.TLS_CERT_PATH } : {}),
+      ...(env.TLS_KEY_PATH !== undefined ? { tlsKeyPath: env.TLS_KEY_PATH } : {}),
+      ...(env.TLS_CERT_PEM !== undefined ? { tlsCertPem: env.TLS_CERT_PEM } : {}),
+      ...(env.TLS_KEY_PEM !== undefined ? { tlsKeyPem: env.TLS_KEY_PEM } : {}),
     },
   })
-  Effect.runSync(
-    Effect.logInfo(JSON.stringify({ event: "enclave_server_listening", url: server.url, zone: "zone-1-hipaa-phi-enclave" })),
-  )
+  try logInfo(JSON.stringify({ event: "enclave_server_listening", url: server.url, zone: "zone-1-hipaa-phi-enclave" }))
+  return server
+}
+
+async function runZoneOneEnclaveServer(): Promise<void> {
+  const env = await runPromise(Schema.decodeUnknownEffect(EnclaveServerEnvSchema)(processEnvironment()))
+  const location = await runPromise(parseStoreLocation(env.DATABASE_URL))
+  const runtime = ManagedRuntime.make(Layer.merge(storeLayer(location), enclaveHttpLayer))
+  const stop = onError(bootZoneOneEnclaveServer(env), () => runtime.disposeEffect)
+  const server = await runtime.runPromise(stop)
   installShutdownSignals(async () => {
     Effect.runSync(Effect.logInfo(JSON.stringify({ event: "enclave_server_stopping" })))
     await server.close()
@@ -496,5 +402,5 @@ async function bootZoneOneEnclaveServer(): Promise<void> {
 }
 
 if (isDirectServerExecution(import.meta.url)) {
-  await bootZoneOneEnclaveServer()
+  await runZoneOneEnclaveServer()
 }

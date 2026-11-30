@@ -61,8 +61,8 @@ verification and a security assessment.
 
 The deployment targets `app.graceforseniors.com` for Grace and
 `api.graceforseniors.com` for its API. The marketing site retains the apex.
-Use `pnpm --filter @grace/cloud bundle` to build the UI and dry-run the Worker.
-The production command is `pnpm --filter @grace/cloud deploy` after the Grace
+Use `pnpm --filter @grace/cloud bundle` to build the Worker and each stage's UI.
+The production command is `ALCHEMY_STAGE=production pnpm --filter @grace/cloud deploy:alchemy` after the Grace
 database, Cloudflare bindings, provider registrations and launch journeys are ready.
 The Worker reads the environment's `CLOUD_PROFILE` binding at startup. The profile's
 API origin, web origin and database identity must match the Worker bindings.
