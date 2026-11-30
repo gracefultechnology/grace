@@ -41,8 +41,8 @@ function fitted(section: HTMLElement): number {
 }
 
 /**
- * Grace's window: the header and the answer row float over her conversation, which scrolls beneath them
- * (prototype `#gwin`, `.chat-white`). Its size changes in one layout. Growing, it is laid out at its new size at once;
+ * Grace's window: the header and the answer row float over her conversation, which scrolls beneath them with no fade,
+ * blurred only by the capsules' own glass (prototype `#gwin`, `.chat-white`). Its size changes in one layout. Growing, it is laid out at its new size at once;
  * until what holds it is `data-settled` there (the `settles` group) it shows its header over its answer row, as the
  * compact window did, and then its top edge rises. Shrinking, the edge falls first and the layout follows. Only two
  * transforms move, the window's and the conversation's against it, so the conversation and the answer row stay where
@@ -158,10 +158,6 @@ export function GraceWindow({ size = "expanded", open = true, onClosed, height, 
       style={{ ...vars, height: expanded ? expandedHeight : compactHeight, ...style }}
       {...props}
     >
-      <span
-        aria-hidden
-        className="pointer-events-none absolute inset-x-0 top-0 z-[1] h-[100px] rounded-t-window bg-linear-to-b from-background/55 via-background/15 via-70% to-transparent backdrop-blur-soft group-data-moving/grace:backdrop-blur-none"
-      />
       {header}
       <div
         className={cn(
@@ -173,15 +169,7 @@ export function GraceWindow({ size = "expanded", open = true, onClosed, height, 
         )}
       >
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{children}</div>
-        {dock != null && (
-          <>
-            <span
-              aria-hidden
-              className={cn("pointer-events-none absolute inset-x-0 bottom-0 z-[1] rounded-b-window bg-linear-to-t from-background/75 via-background/35 via-60% to-transparent backdrop-blur-fade group-data-moving/grace:backdrop-blur-none", expanded ? "h-[120px]" : "h-[110px]")}
-            />
-            <div ref={dockRef} className="absolute inset-x-4 bottom-4 z-[2]">{dock}</div>
-          </>
-        )}
+        {dock != null && <div ref={dockRef} className="absolute inset-x-4 bottom-4 z-[2]">{dock}</div>}
       </div>
     </section>
   );
