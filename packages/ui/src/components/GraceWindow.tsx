@@ -41,8 +41,9 @@ function fitted(section: HTMLElement): number {
 }
 
 /**
- * Grace's window: the header and the answer row float over her conversation, which scrolls beneath them with no fade,
- * blurred only by the capsules' own glass (prototype `#gwin`, `.chat-white`). Its size changes in one layout. Growing, it is laid out at its new size at once;
+ * Grace's window: the header and the answer row float over her conversation, which scrolls beneath them to the window's
+ * edges, softened by a progressive blur near each edge and blurred again by the capsules' glass (prototype `#gwin`,
+ * `.chat-white`, with the iOS soft scroll edge). Its size changes in one layout. Growing, it is laid out at its new size at once;
  * until what holds it is `data-settled` there (the `settles` group) it shows its header over its answer row, as the
  * compact window did, and then its top edge rises. Shrinking, the edge falls first and the layout follows. Only two
  * transforms move, the window's and the conversation's against it, so the conversation and the answer row stay where
@@ -158,10 +159,11 @@ export function GraceWindow({ size = "expanded", open = true, onClosed, height, 
       style={{ ...vars, height: expanded ? expandedHeight : compactHeight, ...style }}
       {...props}
     >
+      <SoftEdge side="top" />
       {header}
       <div
         className={cn(
-          "absolute inset-0 flex flex-col p-4",
+          "absolute inset-0 flex flex-col",
           (rising || falling) && "will-change-transform",
           rising && "group-data-settled/settles:animate-grace-rise-hold",
           growing && "group-[:not([data-settled])]/settles:[transform:translateY(calc(-1*var(--grace-travel)))]",
@@ -169,8 +171,45 @@ export function GraceWindow({ size = "expanded", open = true, onClosed, height, 
         )}
       >
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{children}</div>
-        {dock != null && <div ref={dockRef} className="absolute inset-x-4 bottom-4 z-[2]">{dock}</div>}
+        {dock != null && (
+          <>
+            <SoftEdge side="bottom" />
+            <div ref={dockRef} className="absolute inset-x-4 bottom-4 z-[2]">{dock}</div>
+          </>
+        )}
       </div>
     </section>
+  );
+}
+
+/** Blur in px, and where its mask holds full strength and where it has faded out, from the window's edge. */
+const EDGE_LAYERS = [
+  [1, 60, 100],
+  [2, 45, 80],
+  [4, 32, 62],
+  [8, 20, 46],
+  [14, 8, 32],
+] as const;
+
+/**
+ * The soft scroll edge under Grace's header or answer row, as iOS draws it: stacked blurs that grow stronger toward the
+ * window's edge and fade out with no line, under a light veil of the window's colour. Hidden while the window moves.
+ */
+function SoftEdge({ side }: { side: "top" | "bottom" }) {
+  const toward = side === "top" ? "to bottom" : "to top";
+  return (
+    <div aria-hidden className={cn("pointer-events-none absolute inset-x-0 z-[1] h-[136px] group-data-moving/grace:hidden", side === "top" ? "top-0" : "bottom-0")}>
+      {EDGE_LAYERS.map(([blur, full, gone]) => {
+        const mask = `linear-gradient(${toward}, #000 0, #000 ${full}%, transparent ${gone}%)`;
+        return (
+          <span
+            key={blur}
+            className="absolute inset-0"
+            style={{ backdropFilter: `blur(${blur}px)`, WebkitBackdropFilter: `blur(${blur}px)`, maskImage: mask, WebkitMaskImage: mask }}
+          />
+        );
+      })}
+      <span className={cn("absolute inset-0 from-background/62 via-background/20 via-35% to-transparent", side === "top" ? "bg-linear-to-b" : "bg-linear-to-t")} />
+    </div>
   );
 }
