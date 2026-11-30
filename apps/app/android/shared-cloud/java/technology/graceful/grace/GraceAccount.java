@@ -589,6 +589,7 @@ public final class GraceAccount extends ElizaSignInPlugin {
    }
   });
  }
+ @PluginMethod public void prepareSpeech(PluginCall call) { speech.prepare(call); }
  @PluginMethod public void startSpeech(PluginCall call) { speech.start(call); }
  @PluginMethod public void stopSpeech(PluginCall call) { speech.stop(call); }
 

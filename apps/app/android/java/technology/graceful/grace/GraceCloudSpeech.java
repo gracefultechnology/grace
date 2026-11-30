@@ -14,6 +14,7 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Pattern;
 import javax.net.ssl.HttpsURLConnection;
 import org.json.JSONObject;
@@ -23,6 +24,12 @@ final class GraceCloudSpeech {
  private static final Pattern SPEECH_ID = Pattern.compile("(?i)[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}");
  private static final class AdmissionWarming extends IOException {}
  private static final ExecutorService AUDIO = Executors.newSingleThreadExecutor();
+ // A session minted ahead lives one minute; it is handed to Talk only while this much of it is left,
+ // and minted again once less than READY_REFRESH is left, so a mic start never waits for consent and mint.
+ private static final long READY_HANDOFF_SECONDS = 25;
+ private static final long READY_REFRESH_SECONDS = 35;
+ private record Prepared(CloudDeviceAccount.Session owner, long generation, JSObject lease, Instant expires) {}
+ private final AtomicReference<Prepared> prepared = new AtomicReference<>();
  private final Context context;
 
  GraceCloudSpeech(Context context) { this.context = context.getApplicationContext(); }
@@ -82,32 +89,64 @@ final class GraceCloudSpeech {
   });
  }
 
+ private JSObject mint(CloudDeviceAccount.Session owner, long generation, long deadline) throws Exception {
+  String minted = null;
+  try {
+   String nonce = bootstrap(owner, generation, deadline, "/consent", new JSONObject()).getString("consentNonce");
+   if (!validSpeechId(nonce)) throw new IOException("Invalid speech consent");
+   var session = bootstrap(owner, generation, deadline, "/session", new JSONObject().put("consentNonce", nonce));
+   String id = session.getString("sessionId");
+   if (!validSpeechId(id)) throw new IOException("Invalid speech session");
+   minted = id;
+   String token = session.getString("token"), expires = session.getString("expiresAt");
+   String socket = "wss://" + URI.create(BuildConfig.CLOUD_API_ORIGIN).getRawAuthority() + ROUTE + "/ws?sessionId=" + id;
+   if (session.getInt("version") != 1 || !socket.equals(session.getString("wsUrl")) ||
+       !validSpeechToken(token) || !Instant.parse(expires).isAfter(Instant.now()) || !current(owner, generation, deadline))
+    throw new IOException("Invalid speech session");
+   return new JSObject().put("version", 1).put("sessionId", id).put("token", token).put("expiresAt", expires).put("wsUrl", socket);
+  } catch (Exception unavailable) {
+   if (minted != null) {
+    try { revoke(owner, minted); } catch (Exception ignored) { }
+   }
+   throw unavailable;
+  }
+ }
+
+ private Prepared usable(CloudDeviceAccount.Session owner, long generation, long secondsLeft) {
+  var ready = prepared.get();
+  if (ready == null) return null;
+  if (ready.owner().equals(owner) && ready.generation() == generation && ready.expires().isAfter(Instant.now().plusSeconds(secondsLeft))) return ready;
+  prepared.compareAndSet(ready, null);
+  return null;
+ }
+
+ // Mints a session ahead of Talk. It opens no socket and sends no audio; an unused one retires at its deadline.
+ void prepare(PluginCall call) {
+  long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+  long generation = GracePasswordsOwner.generation();
+  AUDIO.execute(() -> {
+   try {
+    var owner = GracePasswordsOwner.stableSession(context);
+    if (owner == null || PasswordSurfaces.visible()) { prepared.set(null); call.resolve(new JSObject().put("ready", false)); return; }
+    if (usable(owner, generation, READY_REFRESH_SECONDS) == null) {
+     var lease = mint(owner, generation, deadline);
+     prepared.set(new Prepared(owner, generation, lease, Instant.parse(lease.getString("expiresAt"))));
+    }
+    call.resolve(new JSObject().put("ready", true));
+   } catch (Exception unavailable) { call.reject("Speech is unavailable"); }
+  });
+ }
+
  void start(PluginCall call) {
   long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
   long generation = GracePasswordsOwner.generation();
   AUDIO.execute(() -> {
-   String minted = null;
-   CloudDeviceAccount.Session owner = null;
    try {
-    owner = GracePasswordsOwner.stableSession(context);
-    String nonce = bootstrap(owner, generation, deadline, "/consent", new JSONObject()).getString("consentNonce");
-    if (!validSpeechId(nonce)) throw new IOException("Invalid speech consent");
-    var session = bootstrap(owner, generation, deadline, "/session", new JSONObject().put("consentNonce", nonce));
-    String id = session.getString("sessionId");
-    if (!validSpeechId(id)) throw new IOException("Invalid speech session");
-    minted = id;
-    String token = session.getString("token"), expires = session.getString("expiresAt");
-    String socket = "wss://" + URI.create(BuildConfig.CLOUD_API_ORIGIN).getRawAuthority() + ROUTE + "/ws?sessionId=" + id;
-    if (session.getInt("version") != 1 || !socket.equals(session.getString("wsUrl")) ||
-        !validSpeechToken(token) || !Instant.parse(expires).isAfter(Instant.now()) || !current(owner, generation, deadline))
-     throw new IOException("Invalid speech session");
-    call.resolve(new JSObject().put("version", 1).put("sessionId", id).put("token", token).put("expiresAt", expires).put("wsUrl", socket));
-   } catch (Exception unavailable) {
-    if (owner != null && minted != null) {
-     try { revoke(owner, minted); } catch (Exception ignored) { }
-    }
-    call.reject("Speech is unavailable");
-   }
+    var owner = GracePasswordsOwner.stableSession(context);
+    var ready = current(owner, generation, deadline) ? usable(owner, generation, READY_HANDOFF_SECONDS) : null;
+    if (ready != null && prepared.compareAndSet(ready, null)) { call.resolve(ready.lease()); return; }
+    call.resolve(mint(owner, generation, deadline));
+   } catch (Exception unavailable) { call.reject("Speech is unavailable"); }
   });
  }
 

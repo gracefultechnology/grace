@@ -508,7 +508,13 @@ exchange. The session closes when the exchange ends. Her audio is sent only whil
 while Grace listens, while Grace speaks with the microphone on so that she can
 be interrupted, and while Grace waits for the answer to a question she asked
 aloud in it. No reply, finished speech, failure or turn the
-host starts turns the microphone on.
+host starts turns the microphone on. So that listening begins at once, the
+tablet may hold one speech session ready ahead of Talk or opening Grace: only
+while Grace is in front, she has touched the tablet in the last two minutes,
+the microphone works, the voice notice was agreed and no Passwords screen is
+showing. A session held ready opens no connection and carries no audio; it is
+used for at most one exchange, and one too near its end is left unused to
+expire.
 
 ```quint
 pure def sendsHerVoice(c: Conversation): bool = c.voice and (c.turn == Listening or c.turn == Speaking)
