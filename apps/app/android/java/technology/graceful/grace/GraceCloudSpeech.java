@@ -10,19 +10,22 @@ import java.io.IOException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 import javax.net.ssl.HttpsURLConnection;
 import org.json.JSONObject;
 
-final class GraceSharedSpeech {
+final class GraceCloudSpeech {
  private static final String ROUTE = "/api/v1/voice/speech";
  private static final Pattern SPEECH_ID = Pattern.compile("(?i)[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}");
+ private static final class AdmissionWarming extends IOException {}
  private static final ExecutorService AUDIO = Executors.newSingleThreadExecutor();
  private final Context context;
 
- GraceSharedSpeech(Context context) { this.context = context.getApplicationContext(); }
+ GraceCloudSpeech(Context context) { this.context = context.getApplicationContext(); }
 
  private static JSONObject post(CloudDeviceAccount.Session owner, String path, JSONObject body) throws Exception {
   var connection = (HttpsURLConnection) URI.create(BuildConfig.CLOUD_API_ORIGIN + ROUTE + path).toURL().openConnection();
@@ -41,7 +44,10 @@ final class GraceSharedSpeech {
     connection.setFixedLengthStreamingMode(bytes.length);
     try (var output = connection.getOutputStream()) { output.write(bytes); }
    }
-   if (connection.getResponseCode() != 200) throw new IOException("Cloud speech is unavailable");
+   int status = connection.getResponseCode();
+   if (status == 503 && "warming".equals(connection.getHeaderField("x-eliza-admission")) && "1".equals(connection.getHeaderField("Retry-After")))
+    throw new AdmissionWarming();
+   if (status != 200) throw new IOException("Cloud speech is unavailable");
    try (var input = connection.getInputStream(); var output = new ByteArrayOutputStream()) {
     byte[] bytes = new byte[2048];
     int count;
@@ -54,28 +60,46 @@ final class GraceSharedSpeech {
   } finally { connection.disconnect(); }
  }
 
- private boolean current(CloudDeviceAccount.Session owner, long generation) throws Exception {
-  return !PasswordSurfaces.visible() && owner != null && owner.equals(GracePasswordsOwner.stableSession(context)) && generation == GracePasswordsOwner.generation();
+ private boolean current(CloudDeviceAccount.Session owner, long generation, long deadline) throws Exception {
+  return System.nanoTime() - deadline < 0 && !PasswordSurfaces.visible() && owner != null && owner.equals(GracePasswordsOwner.stableSession(context)) && generation == GracePasswordsOwner.generation();
+ }
+
+ private JSONObject bootstrap(CloudDeviceAccount.Session owner, long generation, long deadline, String path, JSONObject body) throws Exception {
+  for (int attempt = 0; ; attempt++) {
+   if (!current(owner, generation, deadline)) throw new IOException("Speech request expired");
+   try { return post(owner, path, body); }
+   catch (AdmissionWarming waiting) {
+    if (attempt == 3) throw waiting;
+    Thread.sleep(1000);
+   }
+  }
+ }
+
+ void disclosure(PluginCall call, Callable<CloudDeviceAccount.Session> session) {
+  AUDIO.execute(() -> {
+   try { call.resolve(GracePasswordsOwner.accountStatus(session.call())); }
+   catch (Exception unavailable) { call.reject("Device speech owner is unavailable"); }
+  });
  }
 
  void start(PluginCall call) {
+  long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+  long generation = GracePasswordsOwner.generation();
   AUDIO.execute(() -> {
    String minted = null;
    CloudDeviceAccount.Session owner = null;
    try {
-    long generation = GracePasswordsOwner.generation();
     owner = GracePasswordsOwner.stableSession(context);
-    if (!current(owner, generation)) throw new IOException("Account changed");
-    String nonce = post(owner, "/consent", new JSONObject()).getString("consentNonce");
-    if (!validSpeechId(nonce) || !current(owner, generation)) throw new IOException("Invalid speech consent");
-    var session = post(owner, "/session", new JSONObject().put("consentNonce", nonce));
+    String nonce = bootstrap(owner, generation, deadline, "/consent", new JSONObject()).getString("consentNonce");
+    if (!validSpeechId(nonce)) throw new IOException("Invalid speech consent");
+    var session = bootstrap(owner, generation, deadline, "/session", new JSONObject().put("consentNonce", nonce));
     String id = session.getString("sessionId");
     if (!validSpeechId(id)) throw new IOException("Invalid speech session");
     minted = id;
     String token = session.getString("token"), expires = session.getString("expiresAt");
     String socket = "wss://" + URI.create(BuildConfig.CLOUD_API_ORIGIN).getRawAuthority() + ROUTE + "/ws?sessionId=" + id;
     if (session.getInt("version") != 1 || !socket.equals(session.getString("wsUrl")) ||
-        !token.matches("[A-Za-z0-9_-]{43}") || !Instant.parse(expires).isAfter(Instant.now()) || !current(owner, generation))
+        !validSpeechToken(token) || !Instant.parse(expires).isAfter(Instant.now()) || !current(owner, generation, deadline))
      throw new IOException("Invalid speech session");
     call.resolve(new JSObject().put("version", 1).put("sessionId", id).put("token", token).put("expiresAt", expires).put("wsUrl", socket));
    } catch (Exception unavailable) {
@@ -85,6 +109,10 @@ final class GraceSharedSpeech {
     call.reject("Speech is unavailable");
    }
   });
+ }
+
+ private static boolean validSpeechToken(String token) {
+  return token.matches("[A-Za-z0-9_-]{43}") || BuildConfig.CLOUD_PROFILE.startsWith("standalone-") && token.matches("[a-f0-9]{64}");
  }
 
  private static boolean validSpeechId(String value) { return value != null && SPEECH_ID.matcher(value).matches(); }

@@ -79,10 +79,20 @@ function microphoneGeneration(state: Workspace) {
 }
 
 effect function cloudPost(path: string, body: object) {
-  const response = try timeout(tryPromise((signal) => webView.window.fetch(apiOrigin + path, {
-    method: "POST", credentials: "include", cache: "no-store",
+  const post = () => tryPromise((signal) => webView.window.fetch(apiOrigin + path, {
+    method: "POST", credentials: "include", cache: "no-store", redirect: "error",
     headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal
-  })), "10 seconds")
+  }))
+  const response = try timeout(effect {
+    let result = try post()
+    if (path === route + "/consent" || path === route + "/session") {
+      for (let attempt = 0; attempt < 3 && result.status === 503 && result.headers.get("x-eliza-admission") === "warming" && result.headers.get("retry-after") === "1"; attempt++) {
+        try Effect.sleep("1 second")
+        result = try post()
+      }
+    }
+    return result
+  }, "10 seconds")
   if (!response.ok) throw new SpeechUnavailable({ failure: refusal(response.status) })
   return try tryPromise(() => response.json())
 }
@@ -408,7 +418,7 @@ effect function voiceNoticeScope(native: boolean, setup: Setup.Shape) {
   }
   const plugin = accountPlugin
   if (!plugin) return undefined
-  const status = tryPromise(() => plugin.status()) catch () => undefined
+  const status = tryPromise(() => plugin.speechDisclosure()) catch () => undefined
   return status?.kind === "signedIn" && typeof status.voiceDisclosureScope === "string" && /^[a-f0-9]{64}$/.test(status.voiceDisclosureScope)
     ? "device/" + status.voiceDisclosureScope : undefined
 }
@@ -520,7 +530,7 @@ export const graceSpeech = (native: boolean, wake?: WakePort) => Layer.effect(Sp
   const opening = try Semaphore.make(1)
   const wakeStatus = try SubscriptionRef.make(noWake)
   const heard = try SubscriptionRef.make<Heard>(undefined)
-  const connected: SpeechReadiness = try SubscriptionRef.make<number | "Talk" | null>(null)
+  const connected = try SubscriptionRef.make<number | "Talk" | null>(null)
   const spoken = try SubscriptionRef.make<Spoken>(undefined)
   const replies = try Conversation
   let arm: WakeArm | undefined

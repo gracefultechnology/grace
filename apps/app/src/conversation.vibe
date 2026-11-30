@@ -13,11 +13,11 @@ import type { Interaction } from "../gen/app__interaction.effect.vibe"
 import { openSource, showsMail, told as mailTold } from "../gen/app__mailboxes.effect.vibe"
 import { audible } from "../gen/app__preferences.effect.vibe"
 import type { Origin } from "../gen/app__request.effect.vibe"
-import { Machine as Setup } from "../gen/app__setup.effect.vibe"
+import { Machine as Setup, webAccountId } from "../gen/app__setup.effect.vibe"
 import { allowsManagedGuidedReading, canConfirmGuidedNameCorrection, guidedDetails, guidedLinkObserved, hasNext, Machine as Workspaces, mayGuideReadLink, needsRecoveredPublicTab, nextOutcome, priorGuidedMail, privateSurfaceActive, publicResultLoad, resumeAvailable, replyControlContext, replyControlsCurrent, usedSource, type Event, type GuidedEvidenceUse, type GuidedMail, type GuidedNameCorrection, type GuidedObservation, type GuidedStep } from "../gen/app__workspace.effect.vibe"
 import { Agent, type GraceAction } from "./agent.vibe"
 import { BrowserGuide } from "./browserGuide.vibe"
-import { browserSessionScope, nativeBrowserGuideLease } from "./graceAccount.vibe"
+import { apiOrigin, browserSessionScope, nativeBrowserGuideLease } from "./graceAccount.vibe"
 import { CalendarNews } from "./calendar.vibe"
 import { confidentialMail, type Help, helpWith, type Last, looker, render, sendable, type Scene, toldOfAccounts, toldOfCalendar, toldOfMail, vocabulary } from "./context.vibe"
 import { followAccounts, Instances, tablet } from "./instances.vibe"
@@ -32,6 +32,7 @@ import { statementRead } from "./statement.vibe"
 import { Walkthrough } from "./walkthrough.vibe"
 
 export type CloudLink = { readonly url: string; readonly key: string; readonly model?: string }
+type ChatAccess = CloudLink | { readonly accountId: string }
 export type GuidedCheck = "Confirmed" | "NotFound" | "Several" | "Past" | "Changed" | "Covered" | "Used" | "PrivateForm" | "Refused" | "CategoryOffered"
 export type PersonTurn = Extract<Interaction, { tag: "SendDraft" | "ChooseAnswer" }>
 export type SpokenTurn = Extract<Interaction, { tag: "Hear" }>
@@ -111,11 +112,22 @@ function screened(text: string, answers: readonly string[], actions: readonly Gr
   }
 }
 
-effect function ask(link: CloudLink, messages: readonly { role: string; content: string }[]) {
-  const request = HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.post(`${link.url}/api/v1/chat/completions`), {
-    model: link.model ?? policy.model, messages, reasoning_effort: "none", max_completion_tokens: replyTokenLimit, stream: true, response_format: { type: "json_object" }
+effect function ask(access: ChatAccess, messages: readonly { role: string; content: string }[]) {
+  const hosted = "accountId" in access
+  const origin = hosted ? apiOrigin || webView.window.location.origin : access.url
+  const request = HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.post(`${origin}/api/v1/chat/completions`), {
+    model: hosted ? policy.model : access.model ?? policy.model, messages, reasoning_effort: "none", max_completion_tokens: replyTokenLimit, stream: true, response_format: { type: "json_object" }
   })
-  const response = try HttpClient.execute(HttpClientRequest.bearerToken(request, link.key))
+  const id = try Effect.try(() => webView.window.crypto.randomUUID())
+  const authenticated = hosted ? HttpClientRequest.setHeader(request, "x-eliza-account-id", access.accountId) : HttpClientRequest.bearerToken(request, access.key)
+  const dispatch = Effect.provideService(HttpClient.execute(HttpClientRequest.setHeader(authenticated, "idempotency-key", id)), FetchHttpClient.RequestInit,
+    { credentials: hosted ? "include" : "omit", cache: "no-store", redirect: "error" })
+  let response = try dispatch
+  for (let attempt = 0; attempt < 2 && response.status === 503 && response.headers["x-eliza-admission"] === "warming" && response.headers["retry-after"] === "1"; attempt++) {
+    try Stream.runDrain(response.stream)
+    try sleep("1 second")
+    response = try dispatch
+  }
   if (response.status !== 200) throw new Unanswered({ status: response.status })
   const lines = Stream.filter(Stream.splitLines(Stream.decodeText(response.stream)), (line) => line.startsWith("data: ") && line !== "data: [DONE]")
   const chunks = Stream.mapEffect(lines, (line) => Schema.decodeUnknownEffect(Schema.fromJsonString(Chunk))(line.slice("data: ".length)))
@@ -494,7 +506,7 @@ effect function followNews<S>(scope: Scope.Scope, changes: Stream.Stream<S>, tel
   })
 }
 
-export const conversation = (link: CloudLink | undefined) => Layer.effect(Conversation, effect {
+export const conversation = (link: CloudLink | "browser" | undefined) => Layer.effect(Conversation, effect {
   const website = try WebsiteTask
   const workspace = try Workspaces
   const agent = try Agent
@@ -523,7 +535,7 @@ export const conversation = (link: CloudLink | undefined) => Layer.effect(Conver
     })
   }
 
-  if (link !== undefined) {
+  if (link !== undefined && link !== "browser") {
     try fork.in(scope) followAccounts(Stream.map(registry.changes, ({ accounts }) => accounts), effect ({ id }) => {
       const box = try shelf.mail(id)
       return try followNews(scope, box.changes, tell, effect (was, after) => {
@@ -551,7 +563,7 @@ export const conversation = (link: CloudLink | undefined) => Layer.effect(Conver
     workspace.send({ type: "interact", input: { tag: "ServiceFailure", token, text: apology } }, "Host") catch () => undefined
   }
 
-  effect function answer(link: CloudLink, token: number) {
+  effect function answer(access: ChatAccess, token: number) {
     if (Option.isSome(walkthrough)) try walkthrough.value.observe()
     const scene = try look()
     const w = scene.workspace
@@ -570,7 +582,9 @@ export const conversation = (link: CloudLink | undefined) => Layer.effect(Conver
     const { origin } = w.assistant.conversation
     const started = origin === "HerRequest" ? [] : [{ role: "user", content: origin === "AskedForHelp" ? helpAsked : hostStarted }]
     if (privateSurfaceActive(try workspace.get())) return
-    const said = Effect.timeout(ask(link, [system, ...outgoing, ...started]), "60 seconds") catch () => undefined
+    if ("accountId" in access && webAccountId((try setup.get()).graceAccount) !== access.accountId) return
+    const said = Effect.timeout(ask(access, [system, ...outgoing, ...started]), "60 seconds") catch () => undefined
+    if ("accountId" in access && webAccountId((try setup.get()).graceAccount) !== access.accountId) return
     const reply = try decoded(said)
     if (said === undefined || reply === undefined) return try fail(token, w.assistant.workVersion)
     const unread = try Effect.orDie(Effect.try(() => unreadable(said)))
@@ -614,12 +628,39 @@ export const conversation = (link: CloudLink | undefined) => Layer.effect(Conver
     }))
   }
 
-  if (link !== undefined) {
+  effect function availability(reasoning: boolean) {
     const { device } = try workspace.get()
-    const availability = { connection: device.connectivity, reasoning: true, microphone: device.microphoneAllowed, observation: device.observationAllowed }
+    if (device.reasoningAvailable === reasoning) return
+    const availability = { connection: device.connectivity, reasoning, microphone: device.microphoneAllowed, observation: device.observationAllowed }
     workspace.send({ type: "setAvailability", availability }, "Host") catch () => undefined
+  }
+
+  function replies(access: ChatAccess) {
     const thinking = Stream.changes(Stream.map(workspace.changes, ({ assistant: { conversation: c } }) => c.turn === "Thinking" ? c.generation : -1))
-    try fork.scoped Stream.runDrain(Stream.switchMap(thinking, (token) => token < 0 ? Stream.empty : Stream.fromEffect(answer(link, token))))
+    return Stream.switchMap(thinking, (token) => token < 0 ? Stream.empty : Stream.fromEffect(answer(access, token)))
+  }
+
+  if (link === "browser") {
+    const previous = try Ref.make("")
+    const accounts = Stream.changes(Stream.map(setup.changes, ({ graceAccount }) => graceAccount.tag === "GraceSignedOut" ? "" : webAccountId(graceAccount) || undefined))
+    try fork.scoped Stream.runDrain(Stream.switchMap(accounts, (accountId) => Stream.unwrap(effect {
+      const owner = try Ref.get(previous)
+      if (accountId !== undefined && owner !== "" && owner !== accountId) {
+        try Ref.set(asked, undefined)
+        try Ref.set(last, { notDone: [], unread: [] })
+        const { assistant } = try workspace.get()
+        if (assistant.conversation.messages.length > 0 || assistant.conversation.draft !== "" || assistant.taskId !== "") {
+          try workspace.send({ type: "changeLifecycle", lifecycle: "RestartDevice" }, "Host")
+          try workspace.send({ type: "changeLifecycle", lifecycle: "StartupSucceeded" }, "Host")
+        }
+      }
+      if (accountId !== undefined) try Ref.set(previous, accountId)
+      try availability(Boolean(accountId))
+      return accountId ? replies({ accountId }) : Stream.empty
+    })))
+  } else if (link !== undefined) {
+    try availability(true)
+    try fork.scoped Stream.runDrain(replies(link))
   }
 
   return {

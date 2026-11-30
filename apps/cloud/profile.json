@@ -102,7 +102,7 @@
             {
               "title": "Services that process information for Grace",
               "paragraphs": [
-                "Grace uses Cloudflare for hosting, infrastructure, email delivery and cloud AI, Railway for the Grace Cloud database, Cartesia for cloud speech, Stripe for billing, and Google for sign-in and the Google connections you enable. These services process information needed for those features. Grace may also disclose information when legally required or necessary to protect people or address a security incident, subject to applicable restrictions."
+                "Grace uses Cloudflare for hosting, infrastructure, email delivery and cloud AI, Railway for the Grace Cloud database and cache, Cerebras for chat responses, Cartesia for cloud speech, Stripe for billing, and Google for sign-in and the Google connections you enable. These services process information needed for those features. Grace may also disclose information when legally required or necessary to protect people or address a security incident, subject to applicable restrictions."
               ]
             },
             {
