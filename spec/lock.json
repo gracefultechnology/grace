@@ -269,7 +269,7 @@
         "f08a9ecf46f9"
       ],
       "Story: Talk or type without losing the conversation / A conversation starts ready with its microphone off": [
-        "d1472372a044",
+        "731b7f8f582e",
         "4d86f0731a0f"
       ],
       "Story: Talk or type without losing the conversation / Talk or an enabled human wake phrase explicitly starts a voice exchange": [
@@ -374,8 +374,8 @@
         "55fbe57d656b",
         "25a493f15de0"
       ],
-      "Story: Talk with Grace through her cloud voice / Listening waits eight seconds for her first word": [
-        "a1f5af7fd7b0",
+      "Story: Talk with Grace through her cloud voice / Listening waits for her first word for as long as Grace is open": [
+        "196192e76fe2",
         "aa0e7e3d9c27"
       ],
       "Story: Talk with Grace through her cloud voice / Her words show as she says them and are never a request": [
