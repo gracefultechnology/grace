@@ -84,7 +84,7 @@ if [ -z "$epoch" ]; then
   epoch=$(redis-cli --user replay-inventory --raw GET "${namespace}retired-ledger")
 fi
 printf '%sinventory:%s:begin\n' "$namespace" "$epoch"
-redis-cli --user replay-inventory --scan --pattern "${namespace}request:*"
+redis-cli --raw --user replay-inventory --scan --pattern "${namespace}request:*"
 printf '%sinventory:%s:complete\n' "$namespace" "$epoch"
 ```
 
