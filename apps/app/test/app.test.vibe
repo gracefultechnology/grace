@@ -410,7 +410,7 @@ it.live("Write or reply and confirm before sending: contacts resolve, drafts kee
         sends: [["Sent", true], ["Sent", true]], same: true,
         sent: ["Re: Lunch on Sunday?"], answered: [["family", "Yes please.", true]],
         looked: ["Sent", "SendUnknown"], never: { resultStatus: "SendUnknown", evidence: "" },
-        offline: { resultStatus: "SendUnknown", evidence: "not-dispatched" },
+        offline: { resultStatus: "SendFailed", evidence: "unavailable:503" },
         later: ["SendUnknown", "Sent", "Sent"], again: true,
         copied: "Sent",
         unsendable: { resultStatus: "SendFailed", evidence: "refused:422" },
@@ -440,8 +440,22 @@ it.live("Browse my calendar and open an exact occurrence, and add and correct an
       try outage(cloud, secret, false, "pagedFeed")
       const occurrences = (found: readonly Published[]) => found.map((p) => [p.incoming.identity.occurrenceId, p.incoming.phase])
       const paged = [occurrences(try feed([])), occurrences(try feed(imported.map((p) => p.incoming)))]
+      const partly = effect (entries: Calendar[]) => {
+        const found: Published[] = []
+        const ended = Effect.as(Stream.runForEach(calendar.feed(view(entries)), (p) => sync(() => { found.push(p) })), "Complete") catch (cause) => cause._tag
+        return [ended, occurrences(found)] as const
+      }
+      const cuts = []
+      for (const fault of ["cutFeed", "repeatedFeed"] as const) {
+        try outage(cloud, secret, false, fault)
+        cuts.push(try partly([]), try partly(imported.map((p) => p.incoming)))
+      }
       try outage(cloud, secret, false)
-      try Effect.try(() => assert.deepStrictEqual({ paged, several: imported.length > 1 }, { paged: [occurrences(imported), []], several: true }))
+      const first = occurrences(imported).slice(0, 1)
+      try Effect.try(() => assert.deepStrictEqual({ paged, cuts, several: imported.length > 1 }, {
+        paged: [occurrences(imported), []], several: true,
+        cuts: [["Unreachable", first], ["Unreachable", []], ["ProviderRefused", first], ["ProviderRefused", []]]
+      }))
       const found = (id: string) => imported.find((p) => p.incoming.identity.occurrenceId === id)
       const eyeCheck = found("eye-check")?.incoming ?? noEntry
       const start = now + day

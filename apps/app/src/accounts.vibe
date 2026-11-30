@@ -5,7 +5,7 @@ import { type GraceAccount, Machine as Setup } from "../gen/app__setup.effect.vi
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
 import { Connector, type OtherForm, type SecretPassword, type ShownPage } from "./connector.vibe"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
-import { compatibleStore, Instances } from "./instances.vibe"
+import { compatibleStore, heldInMemory, Instances } from "./instances.vibe"
 import { Resolved, serversIn, serversListed, validHostname } from "./mailSettings.ts"
 
 const restarted = Layer.effectDiscard(effect {
@@ -43,11 +43,11 @@ function validProposal(text: string) {
 }
 
 const accountStorage = Layer.unwrap(effect {
-  return Layer.provide(storedAccounts(stateKey), compatibleStore(try KeyValueStore.KeyValueStore, stateKey, (text) => Effect.succeed(upgradedAccounts(text))))
+  return Layer.provide(storedAccounts(stateKey), compatibleStore(try KeyValueStore.KeyValueStore, stateKey, (text) => Effect.succeed(upgradedAccounts(text)), heldInMemory))
 })
 
 const proposalStorage = Layer.unwrap(effect {
-  return Layer.provide(storedProposal(proposalKey), compatibleStore(try KeyValueStore.KeyValueStore, proposalKey, (text) => Effect.succeed(validProposal(text))))
+  return Layer.provide(storedProposal(proposalKey), compatibleStore(try KeyValueStore.KeyValueStore, proposalKey, (text) => Effect.succeed(validProposal(text)), heldInMemory))
 })
 
 export const accounts = Layer.mergeAll(Layer.provideMerge(restarted, accountStorage), proposalStorage)

@@ -162,11 +162,26 @@ data Dispatched {
   Superseded
 }
 
-effect function dispatch(account: Account, mail: MailConnection, library: Library.Shape, box: MailMachine.Shape, m: Mailbox, online: boolean) {
-  const operationId = `send-${account.id}-${(try Clock.currentTimeMillis).toString(36)}-${(try Random.nextInt).toString(36)}`
+type Reach = {
+  failed: boolean
+  attempt: { readonly revision: number; readonly operationId: string } | undefined
+  readonly tries: Map<string, number>
+  readonly refusals: Map<string, number>
+}
+
+const maxRefusals = 10
+
+effect function attemptOf(account: Account, m: Mailbox, reach: Reach) {
+  if (reach.attempt?.revision !== m.revision || m.issuedSends.includes(reach.attempt.operationId))
+    reach.attempt = { revision: m.revision, operationId: `send-${account.id}-${(try Clock.currentTimeMillis).toString(36)}-${(try Random.nextInt).toString(36)}` }
+  return reach.attempt.operationId
+}
+
+effect function dispatch(account: Account, mail: MailConnection, library: Library.Shape, box: MailMachine.Shape, m: Mailbox, online: boolean, reach: Reach) {
+  const operationId = try attemptOf(account, m, reach)
   const recipientValid = recipientsValid(m.draft)
   const approved = (now: Mailbox) => now.sendStatus === "Reviewing" && now.approvedRevision === m.revision && now.revision === m.revision
-  const stop = effect () => box.send({ type: "interrupt" }, "MailHost") catch () => undefined
+  const stop = effect () => Effect.as(box.send({ type: "interrupt" }, "MailHost"), true) catch () => false
   if (!recipientValid || !m.canSend) {
     try stop()
     return Dispatched.Superseded()
@@ -178,8 +193,7 @@ effect function dispatch(account: Account, mail: MailConnection, library: Librar
   const begun = box.send(begin, "MailHost", approved) catch () => undefined
   if (begun === undefined) {
     if (!approved(try box.get())) return Dispatched.Superseded()
-    try stop()
-    return Dispatched.Unkept()
+    return (try stop()) ? Dispatched.Unkept() : Dispatched.Superseded()
   }
   if (ready === undefined) return Dispatched.Queued()
   const sent = try failedOnSignIn(ready.send)
@@ -188,28 +202,38 @@ effect function dispatch(account: Account, mail: MailConnection, library: Librar
   return Dispatched.Started()
 }
 
-effect function flush(box: MailMachine.Shape, mail: MailConnection, library: Library.Shape, m: Mailbox) {
+effect function flush(box: MailMachine.Shape, mail: MailConnection, library: Library.Shape, m: Mailbox, reach: Reach, nudged: boolean) {
+  const triesOf = (q: QueuedSend) => reach.tries.get(q.operationId) ?? 0
   const answered = effect (q: QueuedSend, result: SendOutcome) => box.send({ type: "queuedResult", operationId: q.operationId, ...result, persisted: true }, "MailConnector") catch () => undefined
-  for (const q of m.outbox) {
+  for (const q of m.outbox.toSorted((a, b) => triesOf(a) - triesOf(b))) {
     if (q.status === "Waiting") {
+      const refusals = reach.refusals.get(q.operationId) ?? 0
+      if (refusals > 0 && !nudged) continue
+      reach.tries.set(q.operationId, triesOf(q) + 1)
       const ready = try mail.prepare(q.operationId, q.snapshot, try library.contents(q.snapshot.attachments))
-      if (ready === undefined) return false
+      if (ready === undefined) {
+        reach.failed = true
+        return
+      }
+      if (ready.unavailable && refusals + 1 < maxRefusals) {
+        reach.refusals.set(q.operationId, refusals + 1)
+        continue
+      }
       const begun = box.send({ type: "dispatchQueued", operationId: q.operationId, reachable: true }, "MailHost") catch () => undefined
       if (begun === undefined) continue
       const sent = try failedOnSignIn(ready.send)
       try answered(q, sent.result)
       if (sent.expired) {
         try expired(box)
-        return true
+        return
       }
     }
     if (q.status === "DispatchUnknown" || q.status === "Dispatching") {
       const found = try outcome(box, mail.lookup(q.operationId))
-      if (found === undefined) return true
+      if (found === undefined) return
       if (found.resultStatus !== "SendUnknown") try answered(q, found)
     }
   }
-  return true
 }
 
 effect function attachTo(box: MailMachine.Shape, launched: Mailbox, asset: SavedFile, library: Library.Shape) {
@@ -310,19 +334,17 @@ function prunedBoard(board: Board, a: Registry): Partial<Board> | undefined {
   const dropUndeleted = [...board.undeleted].some((id) => !active.has(id))
   const dropReplies = [...board.replies.keys()].some((id) => !active.has(id))
   const dropUnsendable = [...board.unsendable.keys()].some((id) => !active.has(id))
+  const dropUnkept = [...board.unkept.keys()].some((id) => !active.has(id))
   const dropPeople = board.people !== undefined && board.people.sources !== sources
-  if (!dropNote && !dropUndeleted && !dropReplies && !dropUnsendable && !dropPeople) return undefined
+  if (!dropNote && !dropUndeleted && !dropReplies && !dropUnsendable && !dropUnkept && !dropPeople) return undefined
   return {
     ...dropNote ? { note: undefined } : {},
     ...dropUndeleted ? { undeleted: new Set([...board.undeleted].filter((id) => active.has(id))) } : {},
     ...dropReplies ? { replies: new Map([...board.replies].filter(([id]) => active.has(id))) } : {},
     ...dropUnsendable ? { unsendable: new Map([...board.unsendable].filter(([id]) => active.has(id))) } : {},
+    ...dropUnkept ? { unkept: new Map([...board.unkept].filter(([id]) => active.has(id))) } : {},
     ...dropPeople ? { people: undefined } : {},
   }
-}
-
-function marked(known: ReadonlyMap<number, number>, id: number, revision: number | undefined) {
-  return new Map([...known, ...revision === undefined ? [] : [[id, revision] as const]].filter(([key]) => key !== id || revision !== undefined))
 }
 
 export const mailing = Layer.effect(Mail, effect {
@@ -344,7 +366,13 @@ export const mailing = Layer.effect(Mail, effect {
   const nameOf = (to: string, replied?: Replied) => nameIn(board.people?.contacts ?? [], shelf, to, replied)
   const undeleted = (id: number, failed: boolean) => { if (board.undeleted.has(id) !== failed) post({ undeleted: new Set(failed ? [...board.undeleted, id] : [...board.undeleted].filter((x) => x !== id)) }) }
   const refused = (id: number, unsendable: readonly Unsendable[]) => { if (keyOf(board.unsendable.get(id) ?? []) !== keyOf(unsendable)) post({ unsendable: new Map(board.unsendable).set(id, unsendable) }) }
-  const unkept = (id: number, revision: number | undefined) => { if (board.unkept.get(id) !== revision) post({ unkept: marked(board.unkept, id, revision) }) }
+  const unkept = (id: number, revision: number | undefined) => {
+    if (board.unkept.get(id) === revision) return
+    const next = new Map(board.unkept)
+    if (revision === undefined) next.delete(id)
+    else next.set(id, revision)
+    post({ unkept: next })
+  }
   const reachable = effect () => (try workspace.get()).device.connectivity === "Online"
   const ownedMailbox = (id: number) => ownedIn(registry, shelf, id)
   const connectionOf = (account: Account) => connector.mail({ provider: account.provider, address: account.address })
@@ -423,7 +451,7 @@ export const mailing = Layer.effect(Mail, effect {
     }
   }
 
-  effect function drive(account: Account, mail: MailConnection, box: MailMachine.Shape, reach: { failed: boolean }) {
+  effect function drive(account: Account, mail: MailConnection, box: MailMachine.Shape, reach: Reach, nudged: boolean) {
     let m = try box.get()
     if (terminalUnsaved(m)) {
       box.send({ type: "persistSendResult", operationId: m.operationId, persisted: true }, "MailHost") catch () => undefined
@@ -438,9 +466,9 @@ export const mailing = Layer.effect(Mail, effect {
     if (!needsOnlineWork && !needsStore) return
     const online = needsOnlineWork ? try reachable() : false
     if (m.connection === "Connected" && m.sendStatus === "Reviewing" && m.approvedRevision === m.revision && !draftStoreBusy(m)) {
-      const dispatched = try dispatch(account, mail, library, box, m, online && !reach.failed)
+      const dispatched = try dispatch(account, mail, library, box, m, online && !reach.failed, reach)
       unkept(account.id, dispatched._tag === "Unkept" ? m.revision : undefined)
-      if (dispatched._tag === "Queued") reach.failed = true
+      if (dispatched._tag === "Queued" && online) reach.failed = true
       m = try box.get()
     }
     if (m.connection === "Connected" && (m.draftStorage === "DraftSaving" || m.draftStorage === "DraftDeleting")) {
@@ -459,7 +487,7 @@ export const mailing = Layer.effect(Mail, effect {
         m = try box.get()
       }
     }
-    if (!reach.failed && m.outbox.some((q) => q.status !== "DispatchFailed") && !(try flush(box, mail, library, m))) reach.failed = true
+    if (!reach.failed && m.outbox.some((q) => q.status !== "DispatchFailed")) try flush(box, mail, library, m, reach, nudged)
   }
 
   effect function watch(account: Account, box: MailMachine.Shape) {
@@ -468,13 +496,13 @@ export const mailing = Layer.effect(Mail, effect {
     if (first.composeVisible) try fork.in(scope) people()
     for (const record of undoable(first)) try closeUndo(box, record)
     const seen = try Ref.make(first)
-    const reach = { failed: false }
+    const reach: Reach = { failed: false, attempt: undefined, tries: new Map(), refusals: new Map() }
     const states = Stream.map(box.changes, (m): Mailbox | undefined => m)
     const nudged = Stream.map(nudges(workspace, () => webView.hidden()), (): Mailbox | undefined => undefined)
     const work = Stream.mapEffect(Stream.merge(states, nudged), effect (emitted) => {
       if (emitted !== undefined) try heard(account, mail, box, try Ref.getAndSet(seen, emitted), emitted)
       else reach.failed = false
-      try drive(account, mail, box, reach)
+      try drive(account, mail, box, reach, emitted === undefined)
     })
     return try fork.in(scope) Stream.runDrain(Stream.merge(work, draftCounts(mail, box)))
   }
@@ -495,6 +523,11 @@ export const mailing = Layer.effect(Mail, effect {
     const { account, box, m } = owned
     const header = headerFor(board, shelf.held(id, m.messageRef), id, m) ?? (connectionOf(account).header(m.messageRef, m.generation) catch () => undefined)
     if (header !== undefined) box.send({ type: "replyToMessage", header }, "MailHost") catch () => undefined
+  }
+
+  effect function confirmSend(id: number, revision: number) {
+    unkept(id, undefined)
+    if (!(try confirmSendOf(shelf, id, revision))) unkept(id, revision)
   }
 
   effect function moveDraft(from: number, to: number) {
@@ -572,7 +605,7 @@ export const mailing = Layer.effect(Mail, effect {
 
   return {
     reply: (id) => asBuilt(reply(id)),
-    confirmSend: (id, revision) => asBuilt(Effect.map(confirmSendOf(shelf, id, revision), (kept) => unkept(id, kept ? undefined : revision))),
+    confirmSend: (id, revision) => asBuilt(confirmSend(id, revision)),
     moveDraft: (from, to) => asBuilt(moveDraft(from, to)),
     save: (id, refs) => asBuilt(save(id, refs)),
     attach: (id, asset) => asBuilt(attach(id, asset)),

@@ -53,10 +53,11 @@ async function start(withAccounts = true, tabletCalendar?: CalendarView) {
   const digest = async (purpose: string) => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(purpose + credentialId))), (byte) => byte.toString(16).padStart(2, "0")).join("");
   const scope = { accountId: credentialId, owner: await digest("files/owner"), session: await digest("files/session") };
   let signedIn = false;
+  let network: (url: URL, method: string) => Promise<Response> | undefined = () => undefined;
   const fetchOriginal = window.fetch.bind(window);
   const browserSession = vi.spyOn(window, "fetch").mockImplementation((input, init) => {
     const url = new URL(input instanceof Request ? input.url : input, location.href);
-    if (url.origin !== location.origin) return fetchOriginal(input, init);
+    if (url.origin !== location.origin) return network(url, init?.method ?? "GET") ?? fetchOriginal(input, init);
     const account = browserAccountResponse(url, signedIn ? credentialId : undefined);
     if (account) return Promise.resolve(account);
     if (url.pathname === "/api/product/files/scope") return Promise.resolve(Response.json(signedIn ? scope : {}, { status: signedIn ? 200 : 401 }));
@@ -85,10 +86,18 @@ async function start(withAccounts = true, tabletCalendar?: CalendarView) {
     await forgotten(scope.owner);
     localStorage.clear();
   });
+  const restart = async (between: () => void) => {
+    await view.dispose();
+    between();
+    runtime = open();
+    view = tabletView(runtime);
+    await view.render();
+  };
   return {
     secret,
+    restart,
+    network: (fault: typeof network = () => undefined) => { network = fault; },
     restartFromEarlierMailbox: async (account: number) => {
-      await view.dispose();
       const key = `mail/${account}`;
       const raw = localStorage.getItem(key);
       if (raw === null) throw new Error("Missing the saved mailbox");
@@ -97,10 +106,7 @@ async function start(withAccounts = true, tabletCalendar?: CalendarView) {
       const { draftsTotal: _, bill: _bill, ...earlier } = box;
       expect(box.messageRef).not.toBe("");
       const oldBill = { ref: "prior-invoice", origin: "https://billing.example", account: "prior-utility", confirmed: true };
-      localStorage.setItem(key, JSON.stringify({ ...earlier, bill: oldBill }));
-      runtime = open();
-      view = tabletView(runtime);
-      await view.render();
+      await restart(() => localStorage.setItem(key, JSON.stringify({ ...earlier, bill: oldBill })));
       const restored = await runtime.runPromise(Effect.gen(function*() {
         const mail = yield* (yield* Instances).mail(account);
         return yield* mail.get();
@@ -913,9 +919,8 @@ it('Settle a hidden mailbox send (spec/app/mailboxes.md, "A switched-off or remo
 }, 120_000);
 
 it('Review an unsent reply (spec/app/email.md, "Only the current approved draft may dispatch and an unknown send cannot retry")', async () => {
-  const { secret, host, company, restartFromEarlierMailbox } = await start();
+  const { secret, host, company, network, restartFromEarlierMailbox } = await start();
   await replyToClinic();
-  await act(() => userEvent.fill(words(), "Please call me tomorrow."));
   const send = page.getByRole("button", { name: "Send", exact: true });
   const operations = async () => (await company()).changes.filter((c) => c.receipt.kind === "send");
   const title = "Re: Reminder: your appointment tomorrow at 10 am";
@@ -931,36 +936,108 @@ it('Review an unsent reply (spec/app/email.md, "Only the current approved draft 
     onTestFinished(() => full.mockRestore());
     return full;
   };
+  const back = page.getByRole("button", { name: "Back to Main St Clinic’s email" });
+  const notice = page.getByText(/the tablet couldn’t keep a copy/);
+  const retry = page.getByRole("button", { name: "Try again" });
   const full = refusing(() => true);
-  await click(send);
-  await expect.element(page.getByText(/the tablet couldn’t keep a copy/)).toBeVisible();
-  expect(await operations()).toEqual([]);
+  // spec/app/email.md, "Back preserves the exact draft and storage failure leaves it recoverable"
+  await act(() => userEvent.fill(words(), "Please call me tomorrow."));
+  await expect.element(page.getByText(/couldn’t keep your latest changes/)).toBeVisible();
+  await click(back);
+  await expect.element(words()).toHaveValue("Please call me tomorrow.");
   full.mockRestore();
-  // spec/app/email.md, "An email sent while offline waits in Outbox and goes once, by itself, when the tablet is back online"
-  await Effect.runPromise(Effect.provide(outage(cloud, secret, true), client));
+  await click(retry);
+  await expect.poll(() => state()?.draft.body).toBe("Please call me tomorrow.");
+  await expect.element(page.getByText(/couldn’t keep your latest changes/)).not.toBeInTheDocument();
+  const shut = refusing(() => true);
   await click(send);
-  await expect.element(page.getByText("Waiting in Outbox until you’re back online")).toBeVisible();
+  await expect.element(notice).toBeVisible();
   expect(await operations()).toEqual([]);
-  await Effect.runPromise(Effect.provide(outage(cloud, secret, false), client));
+  shut.mockRestore();
+  const issuing = refusing((value) => value.includes('"sendStatus":"Sending"'));
+  await click(retry);
+  await expect.poll(async () => (await operations()).map((c) => c.receipt.state)).toEqual(["prepared"]);
+  await expect.element(notice).toBeVisible();
+  await expect.element(send).toBeEnabled();
+  expect(await sentCopies()).toEqual([]);
+  issuing.mockRestore();
+  const stuck = refusing((value) => !value.includes('"sendStatus":"Reviewing"'));
+  await click(send);
+  await expect.poll(() => state()?.sendStatus).toBe("Reviewing");
+  await expect.poll(() => stuck.mock.results.some((result) => result.type === "throw")).toBe(true);
+  await expect.element(send).toBeDisabled();
+  await expect.element(notice).not.toBeInTheDocument();
+  await expect.element(back).not.toBeInTheDocument();
+  stuck.mockRestore();
   await host("Offline");
   await host("Online");
   await expect.poll(sentCopies, { timeout: 15_000 }).toHaveLength(1);
+  expect(await operations()).toHaveLength(1);
   await expect.poll(() => state()?.outbox, { timeout: 15_000 }).toEqual([]);
   const replyAgain = async (body: string) => {
     await opened(/Main St Clinic/, "Reminder: your appointment tomorrow at 10 am");
     await click(page.getByRole("button", { name: "Reply" }));
     await act(() => userEvent.fill(words(), body));
   };
+  // spec/app/email.md, "A draft is editable and a reply stays attached to its source message"
+  await replyAgain("I’ll bring my daughter.");
+  let answer: () => void = () => undefined;
+  const waiting = new Promise<void>((resolve) => { answer = resolve; });
+  const preparing: string[] = [];
+  network((url, method) => {
+    if (method !== "GET" || !url.pathname.endsWith("/read")) return undefined;
+    preparing.push(url.pathname);
+    return waiting.then(() => { network(); return fetch(url, { headers: { authorization: `Bearer ${secret}` } }); });
+  });
+  await click(send);
+  await expect.poll(() => preparing.length).toBeGreaterThan(0);
+  await expect.element(back).not.toBeInTheDocument();
+  await click(page.getByRole("button", { name: "Close Email", exact: true }));
+  answer();
+  await expect.poll(sentCopies, { timeout: 15_000 }).toHaveLength(2);
+  await expect.poll(() => state()?.sendStatus).toBe("Sent");
+  await click(page.getByRole("button", { name: /^Email/ }));
+  await replyAgain("Please save me a seat.");
+  // spec/app/email.md, "An email sent while offline waits in Outbox and goes once, by itself, when the tablet is back online"
+  network(() => Promise.resolve(new Response("<h1>Sign in to this Wi-Fi</h1>", { headers: { "content-type": "text/html" } })));
+  await click(send);
+  await expect.poll(() => state()?.outbox.map((q) => q.status)).toEqual(["Waiting"]);
+  network();
+  await host("Offline");
+  await host("Online");
+  await expect.poll(sentCopies, { timeout: 15_000 }).toHaveLength(3);
+  await expect.poll(() => state()?.outbox, { timeout: 15_000 }).toEqual([]);
+  await host("Offline");
+  await replyAgain("This one is refused.");
+  await click(send);
+  await writeTo("Susan");
+  await act(() => userEvent.fill(subject(), "Behind it"));
+  await click(send);
+  await expect.poll(() => state()?.outbox.map((q) => q.status)).toEqual(["Waiting", "Waiting"]);
+  network((url, method) => method === "GET" && url.pathname.endsWith("/read") ? Promise.resolve(Response.json({ error: "provider_invalid_response" }, { status: 502 })) : undefined);
+  await host("Online");
+  await expect.poll(() => state()?.outbox.map((q) => q.snapshot.content.body), { timeout: 15_000 }).toEqual(["This one is refused."]);
+  for (let tried = 0; tried < 40 && state()?.outbox[0]?.status === "Waiting"; tried += 1) {
+    await host("Offline");
+    await host("Online");
+    await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+  }
+  await expect.poll(() => state()?.outbox.map((q) => [q.status, q.evidence]), { timeout: 15_000 }).toEqual([["DispatchFailed", "unavailable:502"]]);
+  network();
+  expect(await sentCopies()).toHaveLength(3);
   await replyAgain("And please bring the form.");
   const unsaved = refusing((value) => value.includes('"sendStatus":"Sent"'));
   await click(send);
-  await expect.poll(sentCopies).toHaveLength(2);
+  await expect.poll(sentCopies).toHaveLength(4);
   expect(state()).toMatchObject({ sendStatus: "Sending" });
+  await expect.poll(() => unsaved.mock.results.some((result) => result.type === "throw")).toBe(true);
+  await click(email(/Prize Desk/));
+  await expect.element(page.getByRole("heading", { name: "A message for Grace" })).not.toBeInTheDocument();
   unsaved.mockRestore();
   await host("Offline");
   await host("Online");
   await expect.poll(state, { timeout: 15_000 }).toMatchObject({ sendStatus: "Sent", sendResultSaved: true });
-  expect(await sentCopies()).toHaveLength(2);
+  expect(await sentCopies()).toHaveLength(4);
   const previous = (await operations()).length;
   await replyAgain("Please call me tomorrow.");
   await Effect.runPromise(Effect.provide(outage(cloud, secret, false, "dispatch"), client));
@@ -979,9 +1056,9 @@ it('Review an unsent reply (spec/app/email.md, "Only the current approved draft 
   await host("Online");
   await expect.poll(async () => (await company()).sendLookups.includes("missing")).toBe(true);
   await expect.element(send).toBeDisabled();
-  expect(await sentCopies()).toHaveLength(2);
+  expect(await sentCopies()).toHaveLength(4);
   expect(await operations()).toHaveLength(previous + 1);
-}, 120_000);
+}, 300_000);
 
 it('Open a link from the email I chose (spec/app/handoffs.md, "A link Email released opens in a new Browser tab, and no other link does")', async () => {
   // spec/app/email.md, "A scam warning needs current evidence and holds that message's links"
@@ -1046,7 +1123,7 @@ it('Open a link from the email I chose (spec/app/handoffs.md, "A link Email rele
 });
 
 it("Delete a message and recover it safely", async () => {
-  const { secret, company, host } = await start();
+  const { secret, company, restart } = await start();
   const provider = (fault?: "changeResponse" | "itemChanged") => Effect.runPromise(Effect.provide(outage(cloud, secret, false, fault), client));
   const prize = email(/Prize Desk/);
   const undo = page.getByRole("button", { name: "Undo" });
@@ -1074,11 +1151,13 @@ it("Delete a message and recover it safely", async () => {
   await provider("changeResponse");
   await click(page.getByRole("button", { name: "Delete" }));
   await expect.poll(labels).toEqual([["TRASH"]]);
+  await expect.poll(() => parseMail(JSON.parse(localStorage.getItem("mail/1") ?? "null"))?.messages.find((r) => r.identity.ref === "instruction")?.status).toBe("ChangeUnknown");
+  await restart(() => localStorage.removeItem("held/1"));
   await provider();
+  await click(page.getByRole("button", { name: /^Email/ }));
   await click(row("Trash"));
-  await host("Offline");
-  await host("Online");
   await expect.element(prize).toBeVisible();
+  expect((await company()).changes.filter((c) => c.receipt.kind === "trash")).toHaveLength(1);
   await opened(/Prize Desk/, "A message for Grace");
   await click(page.getByRole("button", { name: "Restore" }));
   await expect.poll(labels).toEqual([["INBOX"]]);

@@ -556,7 +556,7 @@ account. For a new email, From starts at the account last used to send to
 that recipient while its Email is on, otherwise at the email account that
 has sent the most, the first in the list on a tie. She can change it. Only
 an email the provider confirmed as sent counts, once however many people it
-went to, and each of them is remembered with the account it came from.
+went to, and each person in To is remembered with the account it came from.
 
 ```quint
 pure def canNoteSent(a: Accounts, recipients: List[str], id: int, by: AccountActor): bool =

@@ -57,6 +57,9 @@ export service Instances {
   readonly remember: (id: number, held: Held, observed?: ObservedRead) => void
   readonly file: (id: number, asset: SavedFile) => Attached | undefined
   readonly hold: (id: number, asset: SavedFile, file: Attached) => void
+  readonly changeVersion: (id: number, change: string) => string | undefined
+  claimChange(id: number, change: string, version: string): boolean!!
+  settleChange(id: number, change: string): void!!
   readonly updated: (kind: Updated, id: number) => number | undefined
   stamp(kind: Updated, id: number): void!!
 }
@@ -70,8 +73,12 @@ const calendarKey = (key: number) => `calendar/${key}`
 const heldKey = (id: number) => `held/${id}`
 const updatedKey = (kind: Updated, id: number) => `${kind}-updated/${id}`
 const contentKey = (id: number, ref: string) => `${id}/${ref}`
-const keyPattern = /^(?:mail|calendar|held|mail-updated|calendar-updated)\/(\d+)$/
+const changesKey = (id: number) => `changes/${id}`
+const keyPattern = /^(?:mail|calendar|held|changes|mail-updated|calendar-updated)\/(\d+)$/
 const decodeHeld = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Array(Held)))
+const ChangeVersions = Schema.Record(Schema.String, Schema.String)
+type ChangeVersions = typeof ChangeVersions.Type
+const decodeChanges = Schema.decodeUnknownEffect(Schema.fromJsonString(ChangeVersions))
 const decodeMailRecord = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)))
 
 function currentMailRecord(text: string) {
@@ -124,12 +131,16 @@ function reviewedRead(known: Held | undefined, content: MailContent, observed: O
     known.read.evidence === suspicion ? known.read : undefined
 }
 
-function unsavedResult(text: string) {
-  const box = Option.getOrUndefined(decodeMailRecord(text))
-  return box !== undefined && (box.sendStatus === "Sent" || box.sendStatus === "SendFailed") && box.sendResultSaved === false
+function unsavedResult(text: string, stored: string | undefined) {
+  const [box, before] = [text, stored ?? ""].map((raw) => Option.getOrUndefined(decodeMailRecord(raw)))
+  return box !== undefined && before !== undefined && box.operationId === before.operationId &&
+    (before.sendStatus === "Sending" || before.sendStatus === "SendUnknown") &&
+    (box.sendStatus === "Sent" || box.sendStatus === "SendFailed") && box.sendResultSaved === false
 }
 
-export function compatibleStore<E>(store: KeyValueStore.KeyValueStore, key: string, upgrade: (raw: string) => (string | undefined)!E, held: (value: string) => boolean = () => true) {
+export const heldInMemory = () => true
+
+export function compatibleStore<E>(store: KeyValueStore.KeyValueStore, key: string, upgrade: (raw: string) => (string | undefined)!E, held: (value: string, stored: string | undefined) => boolean) {
   let last: { raw: string; compatible: string | undefined } | undefined
   let unsaved: string | undefined
   return Layer.succeed(KeyValueStore.KeyValueStore, {
@@ -148,7 +159,7 @@ export function compatibleStore<E>(store: KeyValueStore.KeyValueStore, key: stri
     set: effect (name: string, value: string | Uint8Array) => {
       if (name !== key || typeof value !== "string") return try store.set(name, value)
       const saved = Effect.as(store.set(name, value), true) catch effect (cause) => {
-        if (!held(value)) throw cause
+        if (!held(value, unsaved === undefined ? last?.raw : undefined)) throw cause
         return false
       }
       unsaved = saved ? undefined : value
@@ -183,6 +194,7 @@ export const instances = Layer.effect(Instances, effect {
   const contents = new Map<string, Held>()
   const files = new Map<string, Attached>()
   const updates = new Map<string, number>()
+  const changes = new Map<number, ChangeVersions>()
   try Effect.addFinalizer(() => effect {
     for (const scope of (try SynchronizedRef.get(attached)).values()) try Scope.close(scope, Exit.void)
     for (const runtime of [...mailRuntimes.values(), ...calendarRuntimes.values()]) try runtime.disposeEffect
@@ -207,7 +219,10 @@ export const instances = Layer.effect(Instances, effect {
     const roomier: KeyValueStore.KeyValueStore = {
       ...store,
       set: effect (name: string, value: string | Uint8Array) => store.set(name, value) catch effect () => {
-        store.remove(heldKey(id)) catch () => undefined
+        for (const list of lightened(id)) {
+          if (!(try saveHeld(id, list))) break
+          if (Effect.as(store.set(name, value), true) catch () => false) return
+        }
         try store.set(name, value)
       }
     }
@@ -220,7 +235,7 @@ export const instances = Layer.effect(Instances, effect {
   }
   const openCalendar = (account: number) => effect {
     const key = calendarKey(account)
-    const compatible = compatibleStore(store, key, (text) => Effect.succeed(upgradedCalendar(text, account)))
+    const compatible = compatibleStore(store, key, (text) => Effect.succeed(upgradedCalendar(text, account)), heldInMemory)
     return (Effect.provide(effect { return try CalendarMachine }, Layer.provide(storedCalendar(key), compatible)) catch () => undefined)
       ?? (try Effect.provide(effect { return try CalendarMachine }, calendarMachine()))
   }
@@ -228,21 +243,31 @@ export const instances = Layer.effect(Instances, effect {
   const calendar = (key: number) => ensure(calendars, key, openCalendar(key))
   const heldOf = (id: number) => [...contents].filter(([key]) => key.startsWith(contentKey(id, "")))
 
-  effect function persistHeld(id: number) {
-    const items = heldOf(id).map(([, held]) => held)
-    effect function save(list: readonly Held[]) {
-      return Effect.as(store.set(heldKey(id), JSON.stringify(list)), true) catch () => false
-    }
-    if (try save(items)) return
-    const newestFirst = items.toSorted((a, b) => b.content.receivedAt - a.content.receivedAt)
+  effect function saveHeld(id: number, list: readonly Held[]) {
+    return Effect.as(store.set(heldKey(id), JSON.stringify(list)), true) catch () => false
+  }
+
+  function lightened(id: number) {
+    const newestFirst = heldOf(id).map(([, held]) => held).toSorted((a, b) => b.content.receivedAt - a.content.receivedAt)
     const stripBody = (h: Held): Held => h.content.body === "" ? h : { ...h, content: { ...h.content, body: "" } }
-    for (const keepBodies of [Math.floor(newestFirst.length / 2), 0]) {
-      if (try save(newestFirst.map((h, i) => i < keepBodies ? h : stripBody(h)))) return
-    }
-    const headersOnly = newestFirst.map(stripBody)
+    return [Math.floor(newestFirst.length / 2), 0].map((bodies) => newestFirst.map((h, i) => i < bodies ? h : stripBody(h)))
+  }
+
+  effect function persistHeld(id: number) {
+    const lighter = lightened(id)
+    for (const list of [heldOf(id).map(([, held]) => held), ...lighter]) if (try saveHeld(id, list)) return
+    const headersOnly = lighter[1]
     for (let limit = Math.floor(headersOnly.length / 2); limit > 0; limit = Math.floor(limit / 2)) {
-      if (try save(headersOnly.slice(0, limit))) return
+      if (try saveHeld(id, headersOnly.slice(0, limit))) return
     }
+  }
+
+  const changesOf = (id: number) => changes.get(id) ?? {}
+
+  effect function keepChanges(id: number, next: ChangeVersions) {
+    const saved = Effect.as(store.set(changesKey(id), JSON.stringify(next)), true) catch () => false
+    if (saved) changes.set(id, next)
+    return saved
   }
 
   effect function forget(id: number) {
@@ -258,7 +283,8 @@ export const instances = Layer.effect(Instances, effect {
       for (const [key] of heldOf(id)) contents.delete(key)
       for (const key of [...files.keys()].filter((k) => k.startsWith(contentKey(id, "")))) files.delete(key)
       for (const key of [updatedKey("mail", id), updatedKey("calendar", id)]) updates.delete(key)
-      for (const key of [mailKey(id), calendarKey(id), heldKey(id), updatedKey("mail", id), updatedKey("calendar", id)]) store.remove(key) catch () => undefined
+      changes.delete(id)
+      for (const key of [mailKey(id), calendarKey(id), heldKey(id), changesKey(id), updatedKey("mail", id), updatedKey("calendar", id)]) store.remove(key) catch () => undefined
       return new Map([...all].filter(([k]) => k !== id))
     })
   }
@@ -291,6 +317,8 @@ export const instances = Layer.effect(Instances, effect {
       const at = Number(store.get(key) catch () => undefined)
       if (Number.isSafeInteger(at) && at > 0) updates.set(key, at)
     }
+    const pendingChanges = store.get(changesKey(id)) catch () => undefined
+    if (pendingChanges !== undefined) changes.set(id, decodeChanges(pendingChanges) catch () => ({}))
     const text = store.get(heldKey(id)) catch () => undefined
     const found = text === undefined ? [] : decodeHeld(text) catch () => []
     for (const held of found) contents.set(contentKey(id, held.content.ref), held)
@@ -337,6 +365,12 @@ export const instances = Layer.effect(Instances, effect {
       })
     },
     file: (id, asset) => files.get(contentKey(id, asset.sourceRef)),
+    changeVersion: (id, change) => changesOf(id)[change],
+    claimChange: (id, change, version) => keepChanges(id, { ...changesOf(id), [change]: version }),
+    settleChange: effect (id, change) => {
+      const { [change]: settled, ...rest } = changesOf(id)
+      if (settled !== undefined) try keepChanges(id, rest)
+    },
     hold: (id, asset, file) => { files.set(contentKey(id, asset.sourceRef), file) },
     updated: (kind, id) => updates.get(updatedKey(kind, id)),
     stamp: effect (kind, id) => {
@@ -355,12 +389,6 @@ export const reading = (hidden: () => boolean) => Layer.effectDiscard(effect {
   const shelf = try Instances
   const connector = try Connector
   const workspace = try Workspaces
-
-  function remembered(id: number, m: Mailbox, content: MailContent): MailContent {
-    const known = shelf.content(id, content.ref)
-    const { pending } = messageRecord(m, content.ref)
-    return known === undefined || pending === "NoMessageChange" ? content : { ...content, version: known.version }
-  }
 
   effect function begin(account: Account, box: MailMachine.Shape) {
     effect {
@@ -414,14 +442,14 @@ export const reading = (hidden: () => boolean) => Layer.effectDiscard(effect {
         const revisionOf = (ref: string) => hasMessage(m, ref) ? messageRecord(m, ref).revision : -1
         try Stream.runForEach(mail.list(scope, revisionOf), effect (found) => {
           const accepted = Effect.as(box.send({ type: "receiveMessage", scope, listing: found.receipt }, "MailConnector"), true) catch () => false
-          if (accepted) shelf.remember(id, { content: remembered(id, try box.get(), found.content) })
+          if (accepted) shelf.remember(id, { content: found.content })
         })
         try shelf.stamp("mail", id)
         return read(m.generation)
       };
       when "OpenMessage": effect {
         const opened = try mail.read(m.requestedRef, m.generation)
-        shelf.remember(id, { content: remembered(id, try box.get(), opened.content), assets: opened.receipt.succeeded ? opened.receipt.assets : undefined }, { kind: "opened", receipt: opened.receipt })
+        shelf.remember(id, { content: opened.content, assets: opened.receipt.succeeded ? opened.receipt.assets : undefined }, { kind: "opened", receipt: opened.receipt })
         const missing = opened.receipt.assets.filter((file) => file.kind === "Photo" && shelf.file(id, file) === undefined)
         try Effect.forEach(missing, effect (file) => {
           const got = mail.attachment(file, opened.content.version) catch () => undefined
@@ -466,15 +494,18 @@ export const reading = (hidden: () => boolean) => Layer.effectDiscard(effect {
     try shelf.keep(id, new Set((try box.get()).messages.map((r) => r.identity.ref)))
   }
 
-  effect function settle(id: number, mail: MailConnection, box: MailMachine.Shape, sent: Set<string>, tried: Set<string>) {
+  effect function settle(id: number, mail: MailConnection, box: MailMachine.Shape, sent: Set<string>) {
     const m = try box.get()
     if (m.connection !== "Connected") return
     for (const record of m.messages) {
       const key = `${record.identity.ref}@${record.revision}`
       if (record.pending === "NoMessageChange" || sent.has(key)) continue
-      const op = { identity: record.identity, change: record.pending, revision: record.revision, version: shelf.content(id, record.identity.ref)?.version ?? "", tried: tried.has(key) || record.status === "ChangeUnknown" }
+      const asked = shelf.changeVersion(id, key)
+      if (asked === undefined && record.status === "ChangeUnknown") continue
+      const version = asked ?? shelf.content(id, record.identity.ref)?.version ?? ""
+      if (asked === undefined && !(try shelf.claimChange(id, key, version))) continue
+      const op = { identity: record.identity, change: record.pending, revision: record.revision, version, tried: asked !== undefined }
       sent.add(key)
-      tried.add(key)
       const completed = try ensuring(effect {
         const receipt: ChangeReceipt | undefined = mail.change(op) catch () => undefined
         if (receipt === undefined) {
@@ -483,6 +514,7 @@ export const reading = (hidden: () => boolean) => Layer.effectDiscard(effect {
         }
         const settledChange = box.send({ type: "completeMessageChange", messageReceipt: receipt }, "MailConnector") catch () => undefined
         if (settledChange === undefined) return false
+        if (receipt.result !== "ChangeUnknown") try shelf.settleChange(id, key)
         if (receipt.result === "ChangeIdle") try revise(id, mail, box, op, receipt.evidence)
         return true
       }, sync(() => { sent.delete(key) }))
@@ -494,7 +526,6 @@ export const reading = (hidden: () => boolean) => Layer.effectDiscard(effect {
   effect function watch(account: Account, box: MailMachine.Shape) {
     const mail = connector.mail({ provider: account.provider, address: account.address })
     const sent = new Set<string>()
-    const tried = new Set((try box.get()).messages.filter((r) => r.pending !== "NoMessageChange").map((r) => `${r.identity.ref}@${r.revision}`))
     const reads = box.changes.pipe(
       Stream.filter((m: Mailbox) => m.readStatus === "Reading"),
       Stream.changesWith((a: Mailbox, b: Mailbox) => a.generation === b.generation),
@@ -503,7 +534,7 @@ export const reading = (hidden: () => boolean) => Layer.effectDiscard(effect {
     const work = Stream.merge(Stream.map(box.changes, () => "changed" as const), Stream.map(nudges(workspace, hidden), () => "nudged" as const))
     const changes = Stream.runForEach(work, effect (why) => {
       if (why === "nudged") sent.clear()
-      try settle(account.id, mail, box, sent, tried)
+      try settle(account.id, mail, box, sent)
     })
     try.all [Stream.runDrain(reads), changes]
   }
