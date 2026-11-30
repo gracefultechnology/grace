@@ -9,8 +9,8 @@ with arrows or horizontal swipes, and with page dots when Home fills the
 screen. The rail keeps Ask
 Grace available and provides separate Home and Close browser controls. Apps
 use icon headers; Settings' header names the open page with its icon, never
-"Settings", and the Account page is named Set up Grace until the tablet is
-signed in. Settings contains Text size, Brightness, Grace's voice, Wi-Fi,
+"Settings", and the Account page is named Set up Grace while nobody is
+signed in to Grace, which [set-up](./setup.md) decides. Settings contains Text size, Brightness, Grace's voice, Wi-Fi,
 Account, Email & calendar and About this tablet; Volume and Wi-Fi also open rail
 popovers over the current app.
 
@@ -168,8 +168,9 @@ pure def sometimesEmailCalendarSettingsIsReachable(s: Shell): bool =
 > she can do where a card has nothing yet.
 
 Each card keeps its shape when empty: faded rows where rows would be, dashed
-frames where photos go. A status says what is true in a few words; a hint,
-under Grace’s sparkle, says what she can do. Email’s and Calendar’s statuses
+frames where photos go. A status says what is true in a few words. Grace’s
+offer, beside her sparkle, says what she can do; Files’ hint is not an
+offer, so it has no sparkle and says only how photos arrive. Email’s and Calendar’s statuses
 are [Email across accounts](./mailboxes.md)’s and
 [Calendars across accounts](./calendars.md)’s; one banner at a time, first
 no Wi-Fi, then a signed-out email, then no email added, is
