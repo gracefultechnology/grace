@@ -3,10 +3,12 @@ import type { CallMedia } from "@repo/shared"
 import { canEndFamilyCall, canStartFamilyCall, type Machine } from "../../gen/companion__remoteHelp.effect.vibe"
 import { FAMILY_ROLES, newId, type HouseholdSession } from "../companionTypes.ts"
 import type { CompanionNativeBridge } from "../nativePlugins.ts"
-import { ActionRefused, actorFor, bridgeCall, ensureAllowed } from "./session.vibe"
+import { ActionRefused, actorFor, bridgeCall, ensureAllowed, unlessBusy } from "./session.vibe"
 
 export effect function makeCallActions(session: HouseholdSession, bridge: CompanionNativeBridge, help: Machine.Shape) {
   const activeCallId = try Ref.make<string | undefined>(undefined)
+
+  const starting = try Semaphore.make(1)
 
   effect function currentCall() {
     const callId = try Ref.get(activeCallId)
@@ -17,12 +19,17 @@ export effect function makeCallActions(session: HouseholdSession, bridge: Compan
   return {
     effect startTrustedCall(media: CallMedia) {
       const by = try actorFor(session, "calls", FAMILY_ROLES)
-      try ensureAllowed(canStartFamilyCall(try help.get(), by), "A family call is already active")
-      const callId = newId()
-      const started = try bridgeCall("GraceVoip", () => bridge.voip.startTrustedCall({ callId, media }))
-      try ensureAllowed(started.accepted, "The call couldn't be started.")
-      try help.send({ type: "startFamilyCall" }, by)
-      try Ref.set(activeCallId, callId)
+      return try unlessBusy(starting, effect {
+        try ensureAllowed(canStartFamilyCall(try help.get(), by), "A family call is already active")
+        const callId = newId()
+        const started = try bridgeCall("GraceVoip", () => bridge.voip.startTrustedCall({ callId, media }))
+        try ensureAllowed(started.accepted, "The call couldn't be started.")
+        try Effect.tapError(
+          help.send({ type: "startFamilyCall" }, by),
+          () => Effect.ignore(bridgeCall("GraceVoip", () => bridge.voip.endCall({ callId }))),
+        )
+        try Ref.set(activeCallId, callId)
+      })
     },
     effect sendRttMessage(text: string) {
       try actorFor(session, "calls", FAMILY_ROLES)

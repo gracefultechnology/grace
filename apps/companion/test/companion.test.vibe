@@ -548,6 +548,9 @@ it.effect(
     effect {
       const base = permissiveNativeBridge()
       let failNative = true
+      let hangStop = false
+      let teardownMs = 38
+      let opened = 0
       const rejectWhileDown = <A>(run: () => Promise<A>): Promise<A> =>
         failNative ? Promise.reject(new Error("plugin down")) : run()
       const bridge = {
@@ -560,9 +563,14 @@ it.effect(
         },
         rtc: {
           ...base.rtc,
-          openViewerSession: (opts: { readonly mode: "ViewOnly" | "CoPilotPointer" | "ActiveTakeover" }) =>
-            rejectWhileDown(() => base.rtc.openViewerSession(opts)),
-          stopViewerSession: (opts: { readonly reason: string }) => rejectWhileDown(() => base.rtc.stopViewerSession(opts)),
+          openViewerSession: (opts: { readonly mode: "ViewOnly" | "CoPilotPointer" | "ActiveTakeover" }) => {
+            opened += 1
+            return rejectWhileDown(() => base.rtc.openViewerSession(opts))
+          },
+          stopViewerSession: () =>
+            hangStop
+              ? new Promise<never>(() => undefined)
+              : rejectWhileDown(() => Promise.resolve({ stopped: true, teardownMs })),
         },
         alerts: {
           setQuietHours: (opts: { readonly active: boolean }) => rejectWhileDown(() => base.alerts.setQuietHours(opts)),
@@ -597,6 +605,32 @@ it.effect(
         try shell.stopRemoteScreen()
         const helpAfterRecovery = try help.get()
 
+        for (const measured of [149, 150, 0]) {
+          teardownMs = measured
+          try shell.requestRemoteScreen("ViewOnly")
+          try shell.stopRemoteScreen()
+        }
+        teardownMs = 38
+        try shell.requestRemoteScreen("ViewOnly")
+        hangStop = true
+        const hungStop = try fork refusal(shell.stopRemoteScreen())
+        try TestClock.adjust("6 seconds")
+        const hungReason = try Fiber.join(hungStop)
+        const helpAfterHungStop = try help.get()
+        hangStop = false
+        fixture.status = 503
+        const unrecordedStop = try refusal(shell.stopRemoteScreen())
+        const helpAfterUnrecordedStop = try help.get()
+        const openedBefore = opened
+        const blockedByRecord = try exit(shell.requestRemoteScreen("ViewOnly"))
+        const openedWhileUnrecorded = opened - openedBefore
+        fixture.status = 200
+        try shell.requestRemoteScreen("ViewOnly")
+        const stopCodes = fixture.bodies.map((body) =>
+          typeof body === "object" && body !== null && "actionCode" in body ? body.actionCode : body,
+        )
+        try shell.stopRemoteScreen()
+
         try today.send({ type: "changeCarePlanMode", nextMode: "Collaborative" }, "SeniorOwner")
         try today.send({ type: "recordRhythm", kind: "MealLogged", level: "DetailedTimeline", minuteOfDay: 720 }, "TabletHost")
         try help.send({ type: "triggerEmergencyResponse" }, "SeniorTablet")
@@ -627,6 +661,23 @@ it.effect(
           assert.strictEqual(helpAfterFailedStops.remotePhase, "RequestedScreen")
           assert.strictEqual(helpAfterRecovery.callState, "CallIdle")
           assert.strictEqual(helpAfterRecovery.remotePhase, "IdleHelp")
+          assert.deepStrictEqual(stopCodes, [
+            "remote_session_stopped_sla_breach",
+            "remote_session_stopped_safe_zone",
+            "remote_session_stopped_safe_zone",
+            "remote_session_stopped_sla_breach",
+            "remote_session_stopped_sla_breach",
+            "remote_session_stopped_sla_breach",
+            "remote_session_stopped_safe_zone",
+            "remote_session_stopped_safe_zone",
+            "remote_session_stopped_safe_zone",
+          ])
+          assert.strictEqual(hungReason, "Screen sharing couldn't be stopped. Try again.")
+          assert.strictEqual(helpAfterHungStop.remotePhase, "RequestedScreen")
+          assert.strictEqual(unrecordedStop, "Screen sharing stopped, but the household log couldn't be updated.")
+          assert.strictEqual(helpAfterUnrecordedStop.remotePhase, "IdleHelp")
+          assert.strictEqual(Exit.isFailure(blockedByRecord), true)
+          assert.strictEqual(openedWhileUnrecorded, 0)
           assert.strictEqual(Exit.isFailure(failedPlan), true)
           assert.strictEqual(todayAfterFailedPlan.careMode, "Collaborative")
           assert.strictEqual(todayAfterFailedPlan.entries.length, 1)
@@ -637,6 +688,96 @@ it.effect(
           assert.strictEqual(Exit.isFailure(failedLog), true)
           assert.strictEqual(vaultAfterFailures.item.hasItem, false)
           assert.strictEqual(vaultAfterFailures.auditLogOpen, false)
+        })
+      }
+    },
+)
+
+it.effect(
+  'A double tap starts one native call and one viewer, and a refused start leaves neither open (spec/companion/remoteHelp.md, "Story: Place trusted family calls and coordinate emergency response"; spec/companion/remoteHelp.md, "Story: Launch biometric-gated remote screen sharing with live task-state sideband")',
+  () =>
+    effect {
+      const base = permissiveNativeBridge()
+      const native: string[] = []
+      let entered = Promise.withResolvers<void>()
+      let release = Promise.withResolvers<void>()
+      const held = <A>(run: () => Promise<A>): Promise<A> => {
+        entered.resolve()
+        return release.promise.then(run)
+      }
+      const bridge = {
+        ...base,
+        voip: {
+          ...base.voip,
+          startTrustedCall: (opts: { readonly callId: string; readonly media: "VoiceOnly" | "VideoCall" }) => {
+            native.push("startCall")
+            return held(() => base.voip.startTrustedCall(opts))
+          },
+          endCall: (opts: { readonly callId: string }) => {
+            native.push("endCall")
+            return base.voip.endCall(opts)
+          },
+        },
+        rtc: {
+          ...base.rtc,
+          openViewerSession: (opts: { readonly mode: "ViewOnly" | "CoPilotPointer" | "ActiveTakeover" }) => {
+            native.push("openViewer")
+            return held(() => base.rtc.openViewerSession(opts))
+          },
+          stopViewerSession: (opts: { readonly reason: string }) => {
+            native.push("stopViewer")
+            return base.rtc.stopViewerSession(opts)
+          },
+        },
+      }
+      provide connected(enclaveFixture(), bridge) {
+        const shell = try CompanionShell
+        const help = try RemoteHelpMachine
+        entered = Promise.withResolvers<void>()
+        release = Promise.withResolvers<void>()
+        const call = try fork refusal(shell.startTrustedCall("VideoCall"))
+        try tryPromise(() => entered.promise)
+        const callAgain = try fork refusal(shell.startTrustedCall("VideoCall"))
+        try Effect.yieldNow
+        release.resolve()
+        const callTaps = [try Fiber.join(call), try Fiber.join(callAgain)]
+        try shell.endTrustedCall()
+
+        entered = Promise.withResolvers<void>()
+        release = Promise.withResolvers<void>()
+        const viewer = try fork refusal(shell.requestRemoteScreen("ViewOnly"))
+        try tryPromise(() => entered.promise)
+        const viewerAgain = try fork refusal(shell.requestRemoteScreen("ViewOnly"))
+        try Effect.yieldNow
+        release.resolve()
+        const viewerTaps = [try Fiber.join(viewer), try Fiber.join(viewerAgain)]
+        try shell.stopRemoteScreen()
+
+        const doubleTap = native.splice(0)
+
+        entered = Promise.withResolvers<void>()
+        release = Promise.withResolvers<void>()
+        const lateCall = try fork exit(shell.startTrustedCall("VideoCall"))
+        try tryPromise(() => entered.promise)
+        try help.send({ type: "startFamilyCall" }, "PrimaryCaregiver")
+        release.resolve()
+        const refusedCall = try Fiber.join(lateCall)
+
+        entered = Promise.withResolvers<void>()
+        release = Promise.withResolvers<void>()
+        const lateViewer = try fork exit(shell.requestRemoteScreen("ViewOnly"))
+        try tryPromise(() => entered.promise)
+        try help.send({ type: "requestScreenSession", mode: "ViewOnly", preAuthorizedManaged: false }, "PrimaryCaregiver")
+        release.resolve()
+        const refusedViewer = try Fiber.join(lateViewer)
+
+        try Effect.try(() => {
+          assert.deepStrictEqual(callTaps, ["succeeded", "That's already in progress."])
+          assert.deepStrictEqual(viewerTaps, ["succeeded", "That's already in progress."])
+          assert.deepStrictEqual(doubleTap, ["startCall", "endCall", "openViewer", "stopViewer"])
+          assert.strictEqual(Exit.isFailure(refusedCall), true)
+          assert.strictEqual(Exit.isFailure(refusedViewer), true)
+          assert.deepStrictEqual(native, ["startCall", "endCall", "openViewer", "stopViewer"])
         })
       }
     },

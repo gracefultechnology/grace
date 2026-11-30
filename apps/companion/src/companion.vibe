@@ -33,7 +33,7 @@ export type CompanionActions =
   & ActionsOf<typeof makeCircleActions>
   & ActionsOf<typeof makeVaultActions>
   & ActionsOf<typeof makeDocumentActions>
-  & ActionsOf<typeof makeRemoteActions>
+  & EffectActionsOf<typeof makeRemoteActions>
   & EffectActionsOf<typeof makeCallActions>
   & ActionsOf<typeof makeEmergencyActions>
   & ActionsOf<typeof makeServiceActions>
@@ -57,7 +57,7 @@ const companionShellLive = (bridge: CompanionNativeBridge) =>
         ...makeCircleActions(session, try TodayDigestMachine, enclave),
         ...makeVaultActions(session, bridge, vault, enclave),
         ...makeDocumentActions(session, bridge, vault),
-        ...makeRemoteActions(session, bridge, help, enclave, stepUp),
+        ...(try makeRemoteActions(session, bridge, help, enclave, stepUp)),
         ...(try makeCallActions(session, bridge, help)),
         ...makeEmergencyActions(session, help, enclave, stepUp),
         ...makeServiceActions(session, try ServicesHubMachine),

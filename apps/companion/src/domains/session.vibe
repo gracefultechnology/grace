@@ -10,7 +10,7 @@ import {
 import { NativePluginUnavailable } from "../nativePlugins.ts"
 
 export error ActionRefused { reason: string }
-export error CompanionBridgeError { plugin: string; reason: string }
+error CompanionBridgeError { plugin: string; reason: string }
 
 export service CompanionSession {
   static readonly key = "@repo/companion/CompanionSession"
@@ -31,6 +31,12 @@ export effect function actorFor<R extends CaregiverRole>(
 
 export effect function ensureAllowed(allowed: boolean, reason: string): void!ActionRefused {
   if (!allowed) throw new ActionRefused({ reason })
+}
+
+export effect function unlessBusy<A, E>(gate: Semaphore.Semaphore, action: A!E): A!(E | ActionRefused) {
+  const done = try gate.withPermitsIfAvailable(1)(action)
+  if (Option.isNone(done)) throw new ActionRefused({ reason: "That's already in progress." })
+  return done.value
 }
 
 export function bridgeCall<A>(plugin: string, run: () => Promise<A>) {

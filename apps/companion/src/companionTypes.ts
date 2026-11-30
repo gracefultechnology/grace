@@ -96,6 +96,7 @@ export function serviceLabel(domain: ServiceDomain): string {
 
 const AUDIT_ACTION_LABELS: Readonly<Record<string, string>> = {
   remote_session_stopped_safe_zone: "Screen sharing stopped",
+  remote_session_stopped_sla_breach: "Screen sharing stop was slow or unconfirmed",
   vault_password_sealed: "Password saved to vault",
   vault_flagged_password_rotated: "Password updated",
 };
