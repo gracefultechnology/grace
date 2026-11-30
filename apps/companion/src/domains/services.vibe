@@ -1,0 +1,17 @@
+// spec/companion/servicesHub.md, "Story: Track active concierge requests and inspect itemized quotes"
+import type { Machine, ServiceDomain } from "../../gen/companion__servicesHub.effect.vibe"
+import { EDITOR_ROLES, PRIMARY_ROLES, type HouseholdSession } from "../companionTypes.ts"
+import { actorFor } from "./session.vibe"
+
+export function makeServiceActions(session: HouseholdSession, services: Machine.Shape) {
+  return {
+    effect requestService(domain: ServiceDomain) {
+      const by = try actorFor(session, "services", EDITOR_ROLES)
+      try services.send({ type: "requestService", domain }, by)
+    },
+    effect declineQuote() {
+      const by = try actorFor(session, "services", PRIMARY_ROLES)
+      try services.send({ type: "rejectQuote" }, by)
+    },
+  }
+}

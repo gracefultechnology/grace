@@ -17,56 +17,31 @@ import {
   type SegmentedOption,
 } from "@repo/ui";
 import { Exit } from "effect";
-import { CalendarCheck2, Car, CheckCircle2, ChevronDown, ChevronUp, Cloud, MapPin, Plus, Search, Trash2 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { CalendarCheck2, Car, CheckCircle2, ChevronDown, ChevronUp, Cloud, MapPin, Plus, Trash2 } from "lucide-react";
+import { useState } from "react";
+import { resolvedSeniorLabel } from "../../gen/companion.ts";
 import {
-  canConnectExternalSync,
   canCreateSharedEvent,
   canDeleteSharedEvent,
-  canSyncExternalItem,
   suggestedTransportFor,
-  type GraceReceipt,
-  type TransportKind,
-} from "../../gen/companion__sharedCalendar.ts";
-import {
-  resolvedSeniorLabel,
   type CalendarRole,
   type EventKind,
   type ExternalProvider,
+  type GraceReceipt,
   type SharedCalendar,
-  type TodayDigest,
-} from "../companion.vibe";
-import { HOUSEHOLD_SCHEDULE_BASELINE, type HouseholdScheduleEntry } from "../companionTypes.ts";
-import {
-  shallowEqual,
-  useActionFeedback,
-  useCalendarSelector,
-  useTodayDigestSelector,
-} from "../useCompanion.ts";
-
-type CalendarViewRange = "day" | "week" | "month";
+  type TransportKind,
+} from "../../gen/companion__sharedCalendar.ts";
+import type { TodayDigest } from "../../gen/companion__todayDigest.ts";
+import { EDITOR_ROLES, FAMILY_ROLES, areaConnected, roleIn } from "../companionTypes.ts";
+import { NotConnected } from "../NotConnected.tsx";
+import { shallowEqual, useActionFeedback, useCalendarSelector, useSession, useTodayDigestSelector } from "../useCompanion.ts";
 
 const KNOWN_PLACES = ["Riverside Clinic", "Downtown Lab", "Community Center"] as const;
-
-const VIEW_RANGE_OPTIONS: SegmentedOption[] = [
-  { value: "day", label: "Day" },
-  { value: "week", label: "Week" },
-  { value: "month", label: "Month" },
-];
 
 const EVENT_KIND_OPTIONS: SegmentedOption[] = [
   { value: "Appointment", label: "Appointment" },
   { value: "FamilyVisit", label: "Visit" },
   { value: "Reminder", label: "Reminder" },
-];
-
-const EXTERNAL_PROVIDERS: readonly {
-  readonly provider: ExternalProvider;
-  readonly label: string;
-}[] = [
-  { provider: "GoogleCal", label: "Google Calendar" },
-  { provider: "AppleIcloud", label: "Apple iCloud" },
-  { provider: "OutlookM365", label: "Outlook" },
 ];
 
 const selectSeniorName = (today: TodayDigest) => today.seniorName;
@@ -75,19 +50,9 @@ const selectExternalSync = (calendar: SharedCalendar) => ({
   syncConnected: calendar.syncConnected,
   syncProvider: calendar.syncProvider,
   externalItems: calendar.externalItems,
-  canConnectGoogle: canConnectExternalSync(calendar, "GoogleCal", "BothWays", "PrimaryCaregiver"),
-  canConnectApple: canConnectExternalSync(calendar, "AppleIcloud", "BothWays", "PrimaryCaregiver"),
-  canConnectOutlook: canConnectExternalSync(calendar, "OutlookM365", "BothWays", "PrimaryCaregiver"),
-  canSyncShared: canSyncExternalItem(calendar, "ext-shared-clinic", "SharedWithSenior", "PrimaryCaregiver"),
 });
 
 const selectCalendarMain = (calendar: SharedCalendar) => calendar;
-
-function matchesViewRange(dayOffset: number, range: CalendarViewRange): boolean {
-  if (range === "day") return dayOffset === 0;
-  if (range === "week") return dayOffset <= 6;
-  return true;
-}
 
 function providerLabel(provider: ExternalProvider): string {
   switch (provider) {
@@ -166,22 +131,7 @@ function historyChangeLabel(changeKind: string, actor: CalendarRole, seniorLabel
 }
 
 function ExternalSyncSection() {
-  const {
-    syncConnected,
-    syncProvider,
-    externalItems,
-    canConnectGoogle,
-    canConnectApple,
-    canConnectOutlook,
-    canSyncShared,
-  } = useCalendarSelector(selectExternalSync, shallowEqual);
-  const { error, run } = useActionFeedback();
-
-  const canConnectFor = (provider: ExternalProvider): boolean => {
-    if (provider === "GoogleCal") return canConnectGoogle;
-    if (provider === "AppleIcloud") return canConnectApple;
-    return canConnectOutlook;
-  };
+  const { syncConnected, syncProvider, externalItems } = useCalendarSelector(selectExternalSync, shallowEqual);
 
   return (
     <section aria-label="External calendar sync" className="flex flex-col gap-3 rounded-card border border-border bg-card p-5 shadow-float">
@@ -192,40 +142,8 @@ function ExternalSyncSection() {
         </SignalBadge>
       </div>
 
-      {error ? <Alert variant="caution">{error}</Alert> : null}
-
-      {!syncConnected ? (
-        <div className="flex flex-wrap gap-2">
-          {EXTERNAL_PROVIDERS.map(({ provider, label }) => (
-            <Button
-              key={provider}
-              variant="outline"
-              size="md"
-              disabled={!canConnectFor(provider)}
-              className="min-h-11 rounded-full"
-              onClick={() => void run((shell) => shell.connectExternalCalendar(provider, "BothWays"))}
-            >
-              Connect {label}
-            </Button>
-          ))}
-        </div>
-      ) : (
+      {externalItems.length > 0 ? (
         <div className="flex flex-col gap-2.5">
-          <div className="flex flex-wrap gap-2">
-            <Button
-              variant="outline"
-              size="md"
-              disabled={!canSyncShared}
-              className="min-h-11 rounded-full"
-              onClick={() =>
-                void run((shell) =>
-                  shell.syncExternalCalendarItem("ext-shared-clinic", "SharedWithSenior"),
-                )
-              }
-            >
-              Sync Shared Events
-            </Button>
-          </div>
           {withKeys(externalItems, (ext) => `${ext.extId}-${ext.visibility}`).map(({ item: ext, key }) => (
             <div
               key={key}
@@ -240,35 +158,30 @@ function ExternalSyncSection() {
             </div>
           ))}
         </div>
-      )}
+      ) : null}
     </section>
   );
 }
 
 function SharedEventComposer({
   calendar,
+  author,
   seniorLabel,
   onSaved,
 }: {
   readonly calendar: SharedCalendar;
+  readonly author: CalendarRole;
   readonly seniorLabel: string;
   readonly onSaved: () => void;
 }) {
   const { error, run } = useActionFeedback();
   const [eventKind, setEventKind] = useState<EventKind>("Appointment");
   const [title, setTitle] = useState("");
-  const [knownPlace, setKnownPlace] = useState("Riverside Clinic");
+  const [knownPlace, setKnownPlace] = useState("");
   const [tellSenior, setTellSenior] = useState(true);
 
   const inferredTransport = suggestedTransportFor(knownPlace.trim());
-  const canCreate = canCreateSharedEvent(
-    calendar,
-    eventKind,
-    title.trim(),
-    knownPlace.trim(),
-    tellSenior,
-    "PrimaryCaregiver",
-  );
+  const canCreate = canCreateSharedEvent(calendar, eventKind, title.trim(), knownPlace.trim(), tellSenior, author);
 
   return (
     <div className="flex flex-col gap-3 rounded-tile border border-border bg-surface-subtle p-4">
@@ -295,7 +208,7 @@ function SharedEventComposer({
         <Label htmlFor="cal-event-title">Event title</Label>
         <Input
           id="cal-event-title"
-          placeholder="Dr. Patel Follow-Up"
+          placeholder="Appointment or visit"
           value={title}
           onChange={(event) => setTitle(event.currentTarget.value)}
           className="h-12 text-detail"
@@ -306,7 +219,7 @@ function SharedEventComposer({
         <Label htmlFor="cal-event-place">Location</Label>
         <Input
           id="cal-event-place"
-          placeholder="Riverside Clinic"
+          placeholder="Clinic or address"
           value={knownPlace}
           onChange={(event) => setKnownPlace(event.currentTarget.value)}
           className="h-12 text-detail"
@@ -347,7 +260,6 @@ function SharedEventComposer({
               title,
               knownPlace,
               tellSenior,
-              by: "PrimaryCaregiver",
             }),
           ).then((exit) => {
             if (Exit.isSuccess(exit)) {
@@ -365,45 +277,21 @@ function SharedEventComposer({
 }
 
 export function CalendarTab() {
+  const session = useSession();
   const calendar = useCalendarSelector(selectCalendarMain);
   const seniorName = useTodayDigestSelector(selectSeniorName);
   const { error, run } = useActionFeedback();
 
   const seniorLabel = resolvedSeniorLabel(seniorName);
-  const [viewRange, setViewRange] = useState<CalendarViewRange>("week");
-  const [searchQuery, setSearchQuery] = useState("");
   const [composerOpen, setComposerOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [deleteReason, setDeleteReason] = useState("");
 
-  const needsDeleteReason = calendar.phase === "ActiveEvent" && calendar.author !== "PrimaryCaregiver";
-  const canConfirmDelete = canDeleteSharedEvent(calendar, deleteReason.trim(), "PrimaryCaregiver");
-
-  const visibleSchedule = useMemo(() => {
-    const trimmedQuery = searchQuery.trim().toLowerCase();
-    const liveEntry: readonly HouseholdScheduleEntry[] =
-      calendar.phase === "ActiveEvent"
-        ? [
-            {
-              id: "shared-active-event",
-              dayOffset: 0,
-              timeLabel: "Today",
-              title: calendar.title,
-              location: calendar.knownPlace || "Home",
-              kind: calendar.kind,
-              transportLabel: transportLabel(calendar.inferredTransport),
-            },
-          ]
-        : [];
-    return [...liveEntry, ...HOUSEHOLD_SCHEDULE_BASELINE].filter(
-      (item) =>
-        matchesViewRange(item.dayOffset, viewRange) &&
-        (trimmedQuery === "" ||
-          item.title.toLowerCase().includes(trimmedQuery) ||
-          item.location.toLowerCase().includes(trimmedQuery)),
-    );
-  }, [calendar.inferredTransport, calendar.kind, calendar.knownPlace, calendar.phase, calendar.title, searchQuery, viewRange]);
+  const author = roleIn(session, "calendar", EDITOR_ROLES);
+  const remover = roleIn(session, "calendar", FAMILY_ROLES);
+  const needsDeleteReason = calendar.phase === "ActiveEvent" && calendar.author !== remover;
+  const canConfirmDelete = remover !== undefined && canDeleteSharedEvent(calendar, deleteReason.trim(), remover);
 
   const handleDeleteClick = () => {
     if (needsDeleteReason) {
@@ -411,8 +299,16 @@ export function CalendarTab() {
       setDeleteDialogOpen(true);
       return;
     }
-    void run((shell) => shell.deleteCalendarEvent("", "PrimaryCaregiver"));
+    void run((shell) => shell.deleteCalendarEvent(""));
   };
+
+  if (!areaConnected(session, "calendar")) {
+    return (
+      <div data-companion-tab="calendar" className="flex flex-col gap-4">
+        <NotConnected />
+      </div>
+    );
+  }
 
   return (
     <div data-companion-tab="calendar" className="flex flex-col gap-4">
@@ -421,7 +317,7 @@ export function CalendarTab() {
       <section aria-label="Schedule" className="flex flex-col gap-3 rounded-card border border-border bg-card p-5 shadow-float">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="m-0 text-body font-bold text-foreground">Shared Schedule</h2>
-          {calendar.phase === "NoEvent" ? (
+          {calendar.phase === "NoEvent" && author !== undefined ? (
             <Button
               variant={composerOpen ? "outline" : "prominent"}
               size="sm"
@@ -434,86 +330,49 @@ export function CalendarTab() {
           ) : null}
         </div>
 
-        {calendar.phase === "NoEvent" && composerOpen ? (
+        {calendar.phase === "NoEvent" && author !== undefined && composerOpen ? (
           <SharedEventComposer
             calendar={calendar}
+            author={author}
             seniorLabel={seniorLabel}
             onSaved={() => setComposerOpen(false)}
           />
         ) : null}
 
-        <SegmentedControl
-          aria-label="Calendar view range"
-          size="sm"
-          value={viewRange}
-          onValueChange={(next) => {
-            if (next === "day" || next === "week" || next === "month") setViewRange(next);
-          }}
-          options={VIEW_RANGE_OPTIONS}
-        />
-
-        <div className="relative flex items-center">
-          <Search aria-hidden size={18} className="pointer-events-none absolute left-4 text-muted-foreground" />
-          <Input
-            aria-label="Search calendar events"
-            placeholder="Search appointments or visits"
-            value={searchQuery}
-            onChange={(event) => setSearchQuery(event.currentTarget.value)}
-            className="h-12 pl-11 text-detail"
-          />
-        </div>
-
-        {visibleSchedule.length === 0 ? (
-          <Alert variant="info">No matching events found.</Alert>
-        ) : (
-          <ul className="m-0 flex list-none flex-col gap-2 p-0">
-            {visibleSchedule.map((entry) => {
-              const isSharedLive = entry.id === "shared-active-event";
-              return (
-                <li
-                  key={entry.id}
-                  className="flex flex-col gap-2.5 rounded-row border border-border bg-panel px-4 py-3"
+        {calendar.phase === "ActiveEvent" ? (
+          <div className="flex flex-col gap-2.5 rounded-row border border-border bg-panel px-4 py-3">
+            <span
+              className={
+                calendar.kind === "FamilyVisit"
+                  ? "text-control font-bold text-visit"
+                  : "text-control font-bold text-foreground"
+              }
+            >
+              {calendar.title}
+            </span>
+            <span className="flex items-center gap-1.5 text-detail text-muted-foreground">
+              <MapPin aria-hidden size={14} /> {calendar.knownPlace || "Home"} · {transportLabel(calendar.inferredTransport)}
+            </span>
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+              <SignalBadge tone="info" size="sm" icon={<CheckCircle2 size={14} />}>
+                {receiptLabel(calendar.graceReceipt, seniorLabel)}
+              </SignalBadge>
+              {remover !== undefined ? (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="min-h-11 rounded-full border-destructive/35 text-destructive"
+                  onClick={handleDeleteClick}
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-col">
-                      <span
-                        className={
-                          entry.kind === "FamilyVisit"
-                            ? "text-control font-bold text-visit"
-                            : "text-control font-bold text-foreground"
-                        }
-                      >
-                        {entry.title}
-                      </span>
-                      <span className="flex items-center gap-1.5 text-detail text-muted-foreground">
-                        <MapPin aria-hidden size={14} /> {entry.location} · {entry.transportLabel}
-                      </span>
-                    </div>
-                    <SignalBadge tone={entry.kind === "FamilyVisit" ? "ok" : "info"} size="sm">
-                      {entry.timeLabel}
-                    </SignalBadge>
-                  </div>
-                  {isSharedLive ? (
-                    <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                      <SignalBadge tone="info" size="sm" icon={<CheckCircle2 size={14} />}>
-                        {receiptLabel(calendar.graceReceipt, seniorLabel)}
-                      </SignalBadge>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="min-h-11 rounded-full border-destructive/35 text-destructive"
-                        onClick={handleDeleteClick}
-                      >
-                        <Trash2 aria-hidden size={15} />
-                        Delete Event
-                      </Button>
-                    </div>
-                  ) : null}
-                </li>
-              );
-            })}
-          </ul>
-        )}
+                  <Trash2 aria-hidden size={15} />
+                  Delete Event
+                </Button>
+              ) : null}
+            </div>
+          </div>
+        ) : calendar.phase === "NoEvent" ? (
+          <Alert variant="info">No shared events yet.</Alert>
+        ) : null}
 
         {calendar.phase === "DeletedEvent" ? (
           <Panel variant="tinted" className="flex flex-wrap items-center justify-between gap-2 rounded-tile px-4 py-3">
@@ -580,7 +439,7 @@ export function CalendarTab() {
               disabled={!canConfirmDelete}
               className="min-h-12 rounded-full text-control font-bold"
               onClick={() => {
-                void run((shell) => shell.deleteCalendarEvent(deleteReason, "PrimaryCaregiver")).then((exit) => {
+                void run((shell) => shell.deleteCalendarEvent(deleteReason)).then((exit) => {
                   if (Exit.isSuccess(exit)) setDeleteDialogOpen(false);
                 });
               }}

@@ -1,0 +1,46 @@
+// spec/companion/remoteHelp.md, "Story: Place trusted family calls and coordinate emergency response"
+import type { CallMedia } from "@repo/shared"
+import { canEndFamilyCall, canStartFamilyCall, type Machine } from "../../gen/companion__remoteHelp.effect.vibe"
+import { FAMILY_ROLES, newId, type HouseholdSession } from "../companionTypes.ts"
+import type { CompanionNativeBridge } from "../nativePlugins.ts"
+import { ActionRefused, actorFor, bridgeCall, ensureAllowed } from "./session.vibe"
+
+export effect function makeCallActions(session: HouseholdSession, bridge: CompanionNativeBridge, help: Machine.Shape) {
+  const activeCallId = try Ref.make<string | undefined>(undefined)
+
+  effect function currentCall() {
+    const callId = try Ref.get(activeCallId)
+    if (callId === undefined) throw new ActionRefused({ reason: "There is no active call." })
+    return callId
+  }
+
+  return {
+    effect startTrustedCall(media: CallMedia) {
+      const by = try actorFor(session, "calls", FAMILY_ROLES)
+      try ensureAllowed(canStartFamilyCall(try help.get(), by), "A family call is already active")
+      const callId = newId()
+      const started = try bridgeCall("GraceVoip", () => bridge.voip.startTrustedCall({ callId, media }))
+      try ensureAllowed(started.accepted, "The call couldn't be started.")
+      try help.send({ type: "startFamilyCall" }, by)
+      try Ref.set(activeCallId, callId)
+    },
+    effect sendRttMessage(text: string) {
+      try actorFor(session, "calls", FAMILY_ROLES)
+      const cleaned = text.trim()
+      try ensureAllowed(cleaned !== "", "Type a message first.")
+      const callId = try currentCall()
+      try ensureAllowed((try help.get()).callState === "CallActive", "Live typing requires an active call")
+      const sent = try bridgeCall("GraceVoip", () => bridge.voip.sendRttMessage({ callId, text: cleaned }))
+      try ensureAllowed(sent.delivered, "That message wasn't delivered.")
+      return { seq: sent.seq, text: cleaned }
+    },
+    effect endTrustedCall() {
+      const by = try actorFor(session, "calls", FAMILY_ROLES)
+      const callId = try currentCall()
+      const ended = try bridgeCall("GraceVoip", () => bridge.voip.endCall({ callId }))
+      try ensureAllowed(ended.ended, "The call couldn't be ended. Try again.")
+      try Ref.set(activeCallId, undefined)
+      if (canEndFamilyCall(try help.get(), by)) try help.send({ type: "endFamilyCall" }, by)
+    },
+  }
+}

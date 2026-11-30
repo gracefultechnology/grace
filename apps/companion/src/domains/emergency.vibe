@@ -1,0 +1,29 @@
+// spec/companion/remoteHelp.md, "Trusted calls connect circle members and emergency break-glass stays bounded to 15 minutes during SOS"
+import { canOpenEmergencyMedicalProfile, canResolveEmergencyResponse, type Machine } from "../../gen/companion__remoteHelp.effect.vibe"
+import { PRIMARY_ROLES, type HouseholdSession } from "../companionTypes.ts"
+import type { EnclaveClient } from "../enclaveClient.vibe"
+import type { BiometricStepUp } from "./biometric.vibe"
+import { actorFor, ensureAllowed } from "./session.vibe"
+
+export function makeEmergencyActions(
+  session: HouseholdSession,
+  help: Machine.Shape,
+  enclave: EnclaveClient.Shape,
+  stepUp: BiometricStepUp,
+) {
+  return {
+    effect openEmergencyBreakGlass() {
+      const by = try actorFor(session, "emergency", PRIMARY_ROLES)
+      try stepUp(by)
+      try ensureAllowed(canOpenEmergencyMedicalProfile(try help.get(), by), "There is no active emergency.")
+      try enclave.openBreakGlass()
+      try help.send({ type: "openEmergencyMedicalProfile" }, by)
+    },
+    effect resolveEmergencySos() {
+      const by = try actorFor(session, "emergency", PRIMARY_ROLES)
+      try ensureAllowed(canResolveEmergencyResponse(try help.get(), by), "There is no active emergency.")
+      try enclave.resolveEmergency()
+      try help.send({ type: "resolveEmergencyResponse" }, by)
+    },
+  }
+}

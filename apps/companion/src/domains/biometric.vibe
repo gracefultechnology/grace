@@ -1,0 +1,33 @@
+// spec/companion/remoteHelp.md, "Launching or upgrading remote screen help requires a fresh biometric step-up and authorized role"
+import { biometricFresh, type HelpActor, type Machine } from "../../gen/companion__remoteHelp.effect.vibe"
+import type { CompanionNativeBridge } from "../nativePlugins.ts"
+import { bridgeCall, ensureAllowed } from "./session.vibe"
+
+export effect function makeBiometricStepUp(bridge: CompanionNativeBridge, help: Machine.Shape) {
+  const syncedNanos = try Ref.make(try Clock.currentTimeNanos)
+  const gate = try Semaphore.make(1)
+
+  effect function syncClock() {
+    try gate.withPermits(1)(effect {
+      const last = try Ref.get(syncedNanos)
+      const elapsedSec = ((try Clock.currentTimeNanos) - last) / 1_000_000_000n
+      if (elapsedSec > 0n) {
+        try Ref.set(syncedNanos, last + elapsedSec * 1_000_000_000n)
+        try Effect.orDie(help.send({ type: "advanceClock", deltaSec: Number(elapsedSec) }, "CompanionHost"))
+      }
+    })
+  }
+
+  return effect (by: Exclude<HelpActor, "SeniorTablet" | "CompanionHost">) => {
+    try syncClock()
+    if (biometricFresh(try help.get())) return
+    const auth = try bridgeCall("GraceVault", () =>
+      bridge.vault.authenticateBiometric({ reason: "Verify it's you before helping" }),
+    )
+    try ensureAllowed(auth.verified, "Biometric verification was cancelled or failed")
+    try syncClock()
+    try help.send({ type: "completeBiometricStepUp" }, by)
+  }
+}
+
+export type BiometricStepUp = Effect.Success<ReturnType<typeof makeBiometricStepUp>>

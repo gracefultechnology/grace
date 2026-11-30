@@ -1,0 +1,18 @@
+// spec/companion/notifications.md, "Story: Route four alert tiers with zero marketing spam and zero PHI on push relays"
+import { canSetQuietHours, type Machine } from "../../gen/companion__notifications.effect.vibe"
+import type { CompanionNativeBridge } from "../nativePlugins.ts"
+import { bridgeCall, ensureAllowed } from "./session.vibe"
+
+export function makeNotificationActions(bridge: CompanionNativeBridge, notifications: Machine.Shape) {
+  return {
+    effect setQuietHours(quiet: boolean) {
+      try ensureAllowed(
+        canSetQuietHours(try notifications.get(), quiet, "CompanionUser"),
+        quiet ? "Quiet hours are already on." : "Quiet hours are already off.",
+      )
+      const set = try bridgeCall("GraceAlerts", () => bridge.alerts.setQuietHours({ active: quiet }))
+      try ensureAllowed(set.active === quiet, "Quiet hours couldn't be changed on this device.")
+      try notifications.send({ type: "setQuietHours", quiet }, "CompanionUser")
+    },
+  }
+}

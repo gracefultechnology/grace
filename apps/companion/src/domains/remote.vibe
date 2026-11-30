@@ -1,0 +1,46 @@
+// spec/companion/remoteHelp.md, "Story: Launch biometric-gated remote screen sharing with live task-state sideband"
+import {
+  canRequestScreenSession,
+  canStopScreenSession,
+  roleMayUseMode,
+  type Machine,
+} from "../../gen/companion__remoteHelp.effect.vibe"
+import { FAMILY_ROLES, type HouseholdSession } from "../companionTypes.ts"
+import type { EnclaveClient } from "../enclaveClient.vibe"
+import type { ActiveViewerMode, CompanionNativeBridge } from "../nativePlugins.ts"
+import type { BiometricStepUp } from "./biometric.vibe"
+import { actorFor, bridgeCall, ensureAllowed } from "./session.vibe"
+
+export function makeRemoteActions(
+  session: HouseholdSession,
+  bridge: CompanionNativeBridge,
+  help: Machine.Shape,
+  enclave: EnclaveClient.Shape,
+  stepUp: BiometricStepUp,
+) {
+  return {
+    effect requestRemoteScreen(mode: ActiveViewerMode) {
+      const by = try actorFor(session, "remote", FAMILY_ROLES)
+      try ensureAllowed(roleMayUseMode(by, mode), "Your role in this household can't do that.")
+      try stepUp(by)
+      try ensureAllowed(
+        canRequestScreenSession(try help.get(), mode, false, by),
+        "A screen session is already open.",
+      )
+      try bridgeCall("GraceRtc", () => bridge.rtc.openViewerSession({ mode }))
+      try help.send({ type: "requestScreenSession", mode, preAuthorizedManaged: false }, by)
+    },
+    effect stopRemoteScreen() {
+      const by = try actorFor(session, "remote", FAMILY_ROLES)
+      try ensureAllowed(canStopScreenSession(try help.get(), by), "There is no active screen sharing session to stop")
+      const ended = try bridgeCall("GraceRtc", () => bridge.rtc.stopViewerSession({ reason: "StopSafeZonePill" }))
+      try ensureAllowed(ended.stopped, "Screen sharing couldn't be stopped. Try again.")
+      try help.send({ type: "stopScreenSession" }, by)
+      try enclave.appendAudit({
+        category: "RemoteControl",
+        resultKind: "AllowAudit",
+        actionCode: "remote_session_stopped_safe_zone",
+      })
+    },
+  }
+}

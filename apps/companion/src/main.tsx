@@ -1,15 +1,13 @@
 // spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"
-import { Capacitor } from "@capacitor/core";
 import { RetryNotice } from "@repo/ui";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { App, createCompanionRuntime, createDemoCompanionStarts, primeCompanionRuntime } from "./App.tsx";
+import { App, createCompanionRuntime, primeCompanion } from "./App.tsx";
 import "./main.css";
 
 const container = document.getElementById("root");
 if (container) {
   const root = createRoot(container);
-  const native = Capacitor.isNativePlatform();
 
   const renderBootError = (retry: () => void) => {
     root.render(
@@ -24,15 +22,12 @@ if (container) {
   };
 
   const start = () => {
-    const runtime = createCompanionRuntime({
-      native,
-      starts: createDemoCompanionStarts(),
-    });
-    void primeCompanionRuntime(runtime).then(
-      () => {
+    const runtime = createCompanionRuntime();
+    void primeCompanion(runtime).then(
+      (companion) => {
         root.render(
           <StrictMode>
-            <App runtime={runtime} />
+            <App companion={companion} />
           </StrictMode>,
         );
       },

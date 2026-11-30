@@ -466,15 +466,9 @@ importers:
       '@capacitor/core':
         specifier: 8.5.2
         version: 8.5.2
-      '@repo/concierge':
-        specifier: workspace:*
-        version: link:../../packages/concierge
       '@repo/design-system':
         specifier: workspace:*
         version: link:../../packages/design-system
-      '@repo/platform':
-        specifier: workspace:*
-        version: link:../../packages/platform
       '@repo/shared':
         specifier: workspace:*
         version: link:../../packages/shared
