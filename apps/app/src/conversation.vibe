@@ -17,7 +17,7 @@ import { Machine as Setup, webAccountId } from "../gen/app__setup.effect.vibe"
 import { allowsManagedGuidedReading, canConfirmGuidedNameCorrection, guidedDetails, guidedLinkObserved, hasNext, Machine as Workspaces, mayGuideReadLink, needsRecoveredPublicTab, nextOutcome, priorGuidedMail, privateSurfaceActive, publicResultLoad, resumeAvailable, replyControlContext, replyControlsCurrent, usedSource, type Event, type GuidedEvidenceUse, type GuidedMail, type GuidedNameCorrection, type GuidedObservation, type GuidedStep } from "../gen/app__workspace.effect.vibe"
 import { Agent, type GraceAction } from "./agent.vibe"
 import { BrowserGuide } from "./browserGuide.vibe"
-import { apiOrigin, browserSessionScope, nativeBrowserGuideLease } from "./graceAccount.vibe"
+import { accountFetch, apiOrigin, browserSessionScope, nativeBrowserGuideLease } from "./graceAccount.vibe"
 import { CalendarNews } from "./calendar.vibe"
 import { confidentialMail, type Help, helpWith, type Last, looker, render, sendable, type Scene, toldOfAccounts, toldOfCalendar, toldOfMail, vocabulary } from "./context.vibe"
 import { followAccounts, Instances, tablet } from "./instances.vibe"
@@ -120,8 +120,9 @@ effect function ask(access: ChatAccess, messages: readonly { role: string; conte
   })
   const id = try Effect.try(() => webView.window.crypto.randomUUID())
   const authenticated = hosted ? HttpClientRequest.setHeader(request, "x-eliza-account-id", access.accountId) : HttpClientRequest.bearerToken(request, access.key)
-  const dispatch = Effect.provideService(HttpClient.execute(HttpClientRequest.setHeader(authenticated, "idempotency-key", id)), FetchHttpClient.RequestInit,
-    { credentials: hosted ? "include" : "omit", cache: "no-store", redirect: "error" })
+  const execute = HttpClient.execute(HttpClientRequest.setHeader(authenticated, "idempotency-key", id))
+  const dispatch = hosted ? Effect.provideService(execute, FetchHttpClient.Fetch, accountFetch) :
+    Effect.provideService(execute, FetchHttpClient.RequestInit, { credentials: "omit", cache: "no-store", redirect: "error" })
   let response = try dispatch
   for (let attempt = 0; attempt < 2 && response.status === 503 && response.headers["x-eliza-admission"] === "warming" && response.headers["retry-after"] === "1"; attempt++) {
     try Effect.ignore(Stream.runDrain(response.stream))
@@ -506,6 +507,42 @@ effect function followNews<S>(scope: Scope.Scope, changes: Stream.Stream<S>, tel
   })
 }
 
+effect function followChatAccess(link: CloudLink | "browser" | undefined, setup: Setup.Shape, workspace: Workspaces.Shape, answer: (access: ChatAccess, token: number) => void!!HttpClient.HttpClient, forget: Effect.Effect<void>) {
+  effect function availability(reasoning: boolean) {
+    const { device } = try workspace.get()
+    if (device.reasoningAvailable === reasoning) return
+    const availability = { connection: device.connectivity, reasoning, microphone: device.microphoneAllowed, observation: device.observationAllowed }
+    workspace.send({ type: "setAvailability", availability }, "Host") catch () => undefined
+  }
+
+  function replies(access: ChatAccess) {
+    const thinking = Stream.changes(Stream.map(workspace.changes, ({ assistant: { conversation: c } }) => c.turn === "Thinking" ? c.generation : -1))
+    return Stream.switchMap(thinking, (token) => token < 0 ? Stream.empty : Stream.fromEffect(answer(access, token)))
+  }
+
+  if (link === "browser") {
+    const previous = try Ref.make("")
+    const accounts = Stream.changes(Stream.map(setup.changes, ({ graceAccount }) => graceAccount.tag === "GraceSignedOut" ? "" : webAccountId(graceAccount) || undefined))
+    try fork.scoped Stream.runDrain(Stream.switchMap(accounts, (accountId) => Stream.unwrap(effect {
+      const owner = try Ref.get(previous)
+      if (accountId !== undefined && owner !== "" && owner !== accountId) {
+        try forget
+        const { assistant } = try workspace.get()
+        if (assistant.conversation.messages.length > 0 || assistant.conversation.draft !== "" || assistant.taskId !== "") {
+          try workspace.send({ type: "changeLifecycle", lifecycle: "RestartDevice" }, "Host")
+          try workspace.send({ type: "changeLifecycle", lifecycle: "StartupSucceeded" }, "Host")
+        }
+      }
+      if (accountId !== undefined) try Ref.set(previous, accountId)
+      try availability(Boolean(accountId))
+      return accountId ? replies({ accountId }) : Stream.empty
+    })))
+  } else if (link !== undefined) {
+    try availability(true)
+    try fork.scoped Stream.runDrain(replies(link))
+  }
+}
+
 export const conversation = (link: CloudLink | "browser" | undefined) => Layer.effect(Conversation, effect {
   const website = try WebsiteTask
   const workspace = try Workspaces
@@ -628,40 +665,10 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
     }))
   }
 
-  effect function availability(reasoning: boolean) {
-    const { device } = try workspace.get()
-    if (device.reasoningAvailable === reasoning) return
-    const availability = { connection: device.connectivity, reasoning, microphone: device.microphoneAllowed, observation: device.observationAllowed }
-    workspace.send({ type: "setAvailability", availability }, "Host") catch () => undefined
-  }
-
-  function replies(access: ChatAccess) {
-    const thinking = Stream.changes(Stream.map(workspace.changes, ({ assistant: { conversation: c } }) => c.turn === "Thinking" ? c.generation : -1))
-    return Stream.switchMap(thinking, (token) => token < 0 ? Stream.empty : Stream.fromEffect(answer(access, token)))
-  }
-
-  if (link === "browser") {
-    const previous = try Ref.make("")
-    const accounts = Stream.changes(Stream.map(setup.changes, ({ graceAccount }) => graceAccount.tag === "GraceSignedOut" ? "" : webAccountId(graceAccount) || undefined))
-    try fork.scoped Stream.runDrain(Stream.switchMap(accounts, (accountId) => Stream.unwrap(effect {
-      const owner = try Ref.get(previous)
-      if (accountId !== undefined && owner !== "" && owner !== accountId) {
-        try Ref.set(asked, undefined)
-        try Ref.set(last, { notDone: [], unread: [] })
-        const { assistant } = try workspace.get()
-        if (assistant.conversation.messages.length > 0 || assistant.conversation.draft !== "" || assistant.taskId !== "") {
-          try workspace.send({ type: "changeLifecycle", lifecycle: "RestartDevice" }, "Host")
-          try workspace.send({ type: "changeLifecycle", lifecycle: "StartupSucceeded" }, "Host")
-        }
-      }
-      if (accountId !== undefined) try Ref.set(previous, accountId)
-      try availability(Boolean(accountId))
-      return accountId ? replies({ accountId }) : Stream.empty
-    })))
-  } else if (link !== undefined) {
-    try availability(true)
-    try fork.scoped Stream.runDrain(replies(link))
-  }
+  try followChatAccess(link, setup, workspace, answer, effect {
+    try Ref.set(asked, undefined)
+    try Ref.set(last, { notDone: [], unread: [] })
+  })
 
   return {
     turnSource,
