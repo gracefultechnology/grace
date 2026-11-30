@@ -71,9 +71,27 @@ Register the native client in the same database with `elizaos-cloud client apply
 
 When retiring the prepaid inference Worker, pause its traffic and scheduled jobs
 and finish its ticket reconciliation. Apply the pinned database migrations with
-the ordinary migration command. Set `CLOUD_ENVIRONMENT`, `DATABASE_URL`,
-`INFERENCE_CACHE_REST_URL` and `INFERENCE_CACHE_REST_TOKEN` for the same Grace
-environment, then run `pnpm --filter @grace/cloud migrate --retire-prepaid-tickets`.
+the ordinary migration command. From the private Railway Redis service, export
+the previous epoch's request key names to a protected local file. Set
+`namespace` to `{admission:<CLOUD_IDENTITY_DIGEST>}:` for that environment and
+run these commands there with output redirected to that file:
+
+```sh
+set -eu
+export REDISCLI_AUTH="$(printf 'grace-replay-inventory:%s' "$CACHE_PASSWORD" | sha256sum | cut -c 1-64)"
+epoch=$(redis-cli --user replay-inventory --raw GET "${namespace}ledger")
+if [ -z "$epoch" ]; then
+  epoch=$(redis-cli --user replay-inventory --raw GET "${namespace}retired-ledger")
+fi
+printf '%sinventory:%s:begin\n' "$namespace" "$epoch"
+redis-cli --user replay-inventory --scan --pattern "${namespace}request:*"
+printf '%sinventory:%s:complete\n' "$namespace" "$epoch"
+```
+
+Protect the exported receipt names with file mode `0600`. Set `CLOUD_ENVIRONMENT`,
+`DATABASE_URL`, `INFERENCE_CACHE_REST_URL` and `INFERENCE_CACHE_REST_TOKEN` for
+the same environment and run
+`pnpm --filter @grace/cloud migrate --retire-prepaid-tickets /path/to/receipt-keys`.
 The operation checks the reviewed database identity and cache epoch. It waits
 for settled, pruned tickets by refusing while any are outstanding. It closes old
 cache admission, imports and verifies legacy replay receipts and fences the old

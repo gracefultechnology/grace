@@ -35,12 +35,14 @@ const migration = effect {
   const now = try Clock.currentTimeMillis
   const options = { digest: vars.CLOUD_IDENTITY_DIGEST, environment, now }
   provide storeLayer({ kind: "pg", url }) {
-    if (args.includes("--retire-prepaid-tickets")) {
+    if (args.length > 0) {
+      const [command, inventory] = args
+      if (command !== "--retire-prepaid-tickets" || !inventory || args.length !== 2) throw new EnvironmentMismatch()
       const cache = inferenceCacheFor({ ...vars, CLOUD_PROFILE: try fs.readFileString("profile.json"),
         INFERENCE_CACHE_URL: Redacted.value(try Config.Redacted("INFERENCE_CACHE_REST_URL")),
         INFERENCE_CACHE_TOKEN: Redacted.value(try Config.Redacted("INFERENCE_CACHE_REST_TOKEN")) })
       if (!cache) throw new EnvironmentMismatch()
-      const imported = try retirePrepaidTickets(cache, options.digest, environment)
+      const imported = try retirePrepaidTickets(cache, options.digest, environment, try fs.readFileString(inventory))
       try annotateLogs(logInfo("Grace prepaid tickets retired"), { environment, ...imported })
       return
     }
