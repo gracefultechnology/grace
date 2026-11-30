@@ -1305,7 +1305,7 @@ it.effect(
             sosState.direct911Dialed,
             sosState.caregiverCriticalAlertSent,
           ],
-          ["SafetyOverrideActive", true, "EmergencyActive", "EmergencyActive", true, true],
+          ["SafetyOverrideActive", true, "EmergencyActive", "EmergencyActive", false, true],
         )
       }
 

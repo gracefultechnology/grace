@@ -1,0 +1,100 @@
+import { Store, cloudLayer, prepare } from "@elizaos/cloud-worker"
+import { NodeFileSystem } from "@effect/platform-node"
+import { FetchHttpClient, HttpClient, HttpClientRequest, HttpServer } from "effect/http"
+import { sha256HexUtf8 } from "../../src/enclaveCrypto.ts"
+import { ElizaUserSchema } from "../../src/enclaveSchemas.ts"
+
+export interface CloudAccount {
+  readonly account: string
+  readonly organization: string
+  readonly token: string
+  readonly status: "active" | "deleting"
+}
+
+schema SignedIn { accessToken: string; refreshToken: string }
+schema Inbox { text: string }
+schema Refreshed { accessToken: string }
+
+const codeVerifier = "v".repeat(64)
+const codeChallenge = "w1TpKUdYE9hUAcNSeeSRFioHDxfUxuHho_JHAfZ_vDM"
+
+effect function post(url: string, body: unknown) {
+  return try HttpClient.execute(HttpClientRequest.post(url).pipe(HttpClientRequest.bodyJsonUnsafe(body)))
+}
+
+effect function seedAccounts(accounts: readonly CloudAccount[]) {
+  const store = try Store
+  const now = try Clock.currentTimeMillis
+  const expires = now + 3_600_000
+  try store.transaction(effect (tx) => {
+    try tx.query("ALTER TABLE accounts DROP CONSTRAINT accounts_organization_id_key")
+    for (const { account, organization, token, status } of accounts) {
+      try tx.query("INSERT INTO organizations (id, name, created_at) VALUES ($1, $1, $2) ON CONFLICT DO NOTHING", [organization, now])
+      try tx.query("INSERT INTO accounts (key, state, revision, organization_id, status, created_at, updated_at) VALUES ($1, '{}', 1, $2, $3, $4, $4)", [account, organization, status, now])
+      try tx.query(
+        "INSERT INTO sessions (key, user_id, state, revision, access_digest, refresh_digest, live, access_expires_at, refresh_expires_at, auth_at, updated_at) VALUES ($1, $1, '{\"epoch\": 0}', 1, $2, $3, true, $4, $4, $5, $5)",
+        [account, sha256HexUtf8(token), sha256HexUtf8(`refresh ${token}`), expires, now],
+      )
+    }
+  })
+}
+
+effect function seedDeviceKey(account: string, key: string) {
+  const store = try Store
+  const now = try Clock.currentTimeMillis
+  const expires = now + 3_600_000
+  const state = { flatDeviceGrant: "FlatTokenStarted" }
+  try store.transaction((tx) => tx.query(
+    "INSERT INTO device_grants (key, state, revision, user_id, client_id, phase, credential_id, secret_digest, code_expires_at, key_expires_at, issued_at, updated_at) VALUES ($1, $2::jsonb, 1, $1, 'test-client', 'active', $1, $3, $4, $4, $5, $5)",
+    [account, JSON.stringify(state), sha256HexUtf8(key), expires, now],
+  ))
+}
+
+export async function startElizaCloud(accounts: readonly CloudAccount[]) {
+  const fixtures = `${import.meta.dirname}/../../../../vendor/eliza/packages/cloud-worker/test/fixtures`
+  const { options, secrets } = await runPromise(Effect.provide(effect {
+    const fs = try FileSystem.FileSystem
+    const profile = try Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown))(try fs.readFileString(`${fixtures}/profile.json`))
+    const secrets = Object.fromEntries((try fs.readFileString(`${fixtures}/secrets.env`)).split("\n").flatMap((line) => {
+      const at = line.indexOf("=")
+      return at > 0 ? [[line.slice(0, at), line.slice(at + 1)]] : []
+    }))
+    return { options: try prepare({ profile, environment: "staging", store: "pglite" }), secrets }
+  }, NodeFileSystem.layer))
+  const configured = Layer.provide(cloudLayer(options), ConfigProvider.layer(ConfigProvider.fromEnvRecord(secrets)))
+  const runtime = ManagedRuntime.make(Layer.merge(configured, FetchHttpClient.layer))
+  await runtime.runPromise(seedAccounts(accounts))
+  const url = await runtime.runPromise(effect {
+    const { address } = try HttpServer.HttpServer
+    return "port" in address ? `http://127.0.0.1:${String(address.port)}` : ""
+  })
+  return {
+    url,
+    close: () => runtime.dispose(),
+    signIn: (email: string) => runtime.runPromise(effect {
+      const identity = { email, clientId: "app.test" }
+      try post(`${url}/api/v1/auth/email/code/send`, { ...identity, codeChallenge, codeChallengeMethod: "S256" })
+      const inbox = try (try HttpClient.get(`${url}/api/test/inbox/${encodeURIComponent(email)}`)).json
+      const { text } = try Schema.decodeUnknownEffect(Inbox)(inbox)
+      const code = /\b\d{6}\b/.exec(text)?.[0] ?? ""
+      const answer = try post(`${url}/api/v1/auth/email/code/verify`, { ...identity, code, codeVerifier })
+      return try Schema.decodeUnknownEffect(SignedIn)(try answer.json)
+    }),
+    refresh: (refreshToken: string) => runtime.runPromise(effect {
+      const answer = try post(`${url}/api/v1/auth/refresh`, { refreshToken })
+      return answer.status === 200 ? (try Schema.decodeUnknownEffect(Refreshed)(try answer.json)).accessToken : undefined
+    }),
+    deviceKey: (account: string, key: string) => runtime.runPromise(seedDeviceKey(account, key)),
+    statusOf: (token: string) => runtime.runPromise(effect {
+      return (try HttpClient.execute(HttpClientRequest.get(`${url}/api/v1/user`).pipe(HttpClientRequest.bearerToken(token)))).status
+    }),
+    accountOf: (token: string) => runtime.runPromise(effect {
+      const answer = try HttpClient.execute(HttpClientRequest.get(`${url}/api/v1/user`).pipe(HttpClientRequest.bearerToken(token)))
+      return (try Schema.decodeUnknownEffect(ElizaUserSchema)(try answer.json)).data.id
+    }),
+    logout: (accessToken: string) => runtime.runPromise(effect {
+      const request = HttpClientRequest.post(`${url}/api/v1/auth/logout`).pipe(HttpClientRequest.bearerToken(accessToken))
+      return (try HttpClient.execute(request)).status
+    }),
+  }
+}

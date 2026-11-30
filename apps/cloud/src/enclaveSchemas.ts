@@ -10,27 +10,55 @@ export interface EnclaveDbQueryable {
 }
 
 export interface EnclaveDbClient extends EnclaveDbQueryable {
-  readonly withClient?: <T>(fn: (client: EnclaveDbQueryable) => Promise<T>) => Promise<T>
-  readonly withTransaction?: <T>(fn: (client: EnclaveDbQueryable) => Promise<T>) => Promise<T>
+  readonly withTransaction: <T>(fn: (client: EnclaveDbQueryable) => Promise<T>) => Promise<T>
 }
 
-export interface EnclaveEnv {
-  readonly ENCLAVE_ZONE_MODE?: string
-  readonly WEB_ORIGIN?: string
-  readonly PUBLIC_API_ORIGIN?: string
-  readonly ZONE1_BAA_EXECUTED?: string
-  readonly DISPATCH_UL_BAA_EXECUTED?: string
-  readonly TELNYX_BAA_EXECUTED?: string
-  readonly TELNYX_BAA_API_URL?: string
-  readonly TELNYX_BAA_API_KEY?: string
-  readonly TELNYX_CONNECTION_ID?: string
-  readonly TELNYX_VOICE?: string
-  readonly LIVEKIT_BAA_URL?: string
-  readonly CARRIER_WEBHOOK_SECRET?: string
-  readonly AWS_REGION?: string
-  readonly AWS_ACCOUNT_ID?: string
-  readonly KMS_HDEK_ALIAS_PREFIX?: string
-}
+const ExecutedBaa = Schema.Literals(["true", "false"])
+const ServiceOrigin = Schema.String.check(
+  Schema.isPattern(/^(?:https:\/\/[a-z0-9.-]+|http:\/\/(?:localhost|127\.0\.0\.1))(?::\d{1,5})?$/),
+)
+
+export const EnclaveEnvSchema = Schema.Struct({
+  ENCLAVE_ZONE_MODE: Schema.optionalKey(Schema.String),
+  WEB_ORIGIN: ServiceOrigin,
+  PUBLIC_API_ORIGIN: ServiceOrigin,
+  ZONE1_BAA_EXECUTED: Schema.optionalKey(ExecutedBaa),
+  DISPATCH_UL_BAA_EXECUTED: Schema.optionalKey(ExecutedBaa),
+  TELNYX_BAA_EXECUTED: Schema.optionalKey(ExecutedBaa),
+  TELNYX_BAA_API_URL: Schema.optionalKey(Schema.String),
+  TELNYX_BAA_API_KEY: Schema.optionalKey(Schema.String),
+  TELNYX_CONNECTION_ID: Schema.optionalKey(Schema.String),
+  TELNYX_VOICE: Schema.optionalKey(Schema.String),
+  LIVEKIT_BAA_URL: Schema.optionalKey(Schema.String),
+  CARRIER_WEBHOOK_SECRET: Schema.optionalKey(Schema.String),
+  AWS_REGION: Schema.optionalKey(Schema.String),
+  AWS_ACCOUNT_ID: Schema.optionalKey(Schema.String),
+  KMS_HDEK_ALIAS_PREFIX: Schema.optionalKey(Schema.String),
+})
+
+export type EnclaveEnv = typeof EnclaveEnvSchema.Type
+
+export const EnclaveServerEnvSchema = Schema.Struct({
+  ...EnclaveEnvSchema.fields,
+  DATABASE_URL: Schema.NonEmptyString,
+  HOST: Schema.optionalKey(Schema.NonEmptyString),
+  PORT: Schema.optionalKey(Schema.NumberFromString.check(Schema.isInt(), Schema.isBetween({ minimum: 0, maximum: 65535 }))),
+  TLS_CERT_PATH: Schema.optionalKey(Schema.String),
+  TLS_KEY_PATH: Schema.optionalKey(Schema.String),
+  TLS_CERT_PEM: Schema.optionalKey(Schema.String),
+  TLS_KEY_PEM: Schema.optionalKey(Schema.String),
+})
+
+export const ElizaUserSchema = Schema.Struct({
+  success: Schema.Literal(true),
+  data: Schema.Struct({ id: Schema.NonEmptyString }),
+})
+
+export const isElizaRefusal = Schema.is(Schema.Struct({
+  error: Schema.NonEmptyString,
+  errorDescription: Schema.NonEmptyString,
+  retryable: Schema.Boolean,
+}))
 
 export const MAX_ENCLAVE_BODY_BYTES = 128 * 1024
 
@@ -282,7 +310,10 @@ const BreakGlassCapabilitySchema = Schema.Literals([
 export const EmergencySosBodySchema = Schema.Union([
   Schema.Struct({ action: Schema.Literal("configureTier"), tier: SosTierSchema }),
   Schema.Struct({ action: Schema.Literal("triggerSos") }),
-  Schema.Struct({ action: Schema.Literal("dial911") }),
+  Schema.Struct({
+    action: Schema.Literal("dial911"),
+    result: Schema.optionalKey(Schema.Literals(["DialerOpened", "DialerUnavailable"])),
+  }),
   Schema.Struct({ action: Schema.Literal("resolve") }),
   Schema.Struct({ action: Schema.Literal("completeReview") }),
 ])
@@ -357,6 +388,7 @@ export const decodeVaultRecoveryBody = Schema.decodeUnknownOption(VaultRecoveryB
 export const decodeConciergeTaskBody = Schema.decodeUnknownOption(ConciergeTaskBodySchema)
 export const decodeConciergeVoiceBody = Schema.decodeUnknownOption(ConciergeVoiceBodySchema)
 export const decodeEmergencySosBody = Schema.decodeUnknownOption(EmergencySosBodySchema)
+export const isCallForHelp = Schema.is(Schema.Struct({ action: Schema.Literals(["triggerSos", "dial911"]) }))
 export const decodeEmergencyBreakGlassBody = Schema.decodeUnknownOption(EmergencyBreakGlassBodySchema)
 export const decodeDocumentActionBody = Schema.decodeUnknownOption(DocumentActionBodySchema)
 

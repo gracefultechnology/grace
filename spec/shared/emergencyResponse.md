@@ -12,7 +12,7 @@ During an active SOS incident, authorized responders or caregivers may invoke a 
 
 ### SOS and direct 911 can never be blocked and Tier 1 medical profiles require an executed BAA
 
-`SosSenior` can always trigger SOS from any non-active phase and can always invoke direct local 911 fallback regardless of tier configuration, BAA status, or pending reviews. In `Tier1UlDispatch`, triggering SOS transmits `FullMedicalProfileWithBaa` only when `executedBaa` is true; otherwise dispatch is restricted to `MinimalDispatchOnly` (location, name, callback, and SOS flag).
+`SosSenior` can always trigger SOS from any non-active phase and can always reach for 911 again, through the whole emergency, regardless of tier configuration, BAA status, pending reviews, an unreachable server, or a dialer she already opened. Her own Tier 0 SOS opens the tablet's 911 dialer as well (`sosOpensDialer`). `direct911Dialed` says only that the tablet observed its dialer open on 911, through `record911Dialed(DialerOpened)`: asking for SOS or 911 never sets it, a tablet without a dialer reports `DialerUnavailable`, and an open dialer is worded as opened, never as a call. In `Tier1UlDispatch`, triggering SOS transmits `FullMedicalProfileWithBaa` only when `executedBaa` is true; otherwise dispatch is restricted to `MinimalDispatchOnly` (location, name, callback, and SOS flag).
 
 ```quint
 type SosTier = Tier0CaregiverAnd911 | Tier1UlDispatch
@@ -28,6 +28,7 @@ type EmergencyActor =
   | SosConciergeDualApproved
   | SosEmergencyResponder
   | SosEnclaveHost
+type Dial911Result = DialerOpened | DialerUnavailable
 type DispatchPayloadScope = NoDispatch | MinimalDispatchOnly | FullMedicalProfileWithBaa
 type Emergency = {
   phase: EmergencyPhase,
@@ -75,11 +76,14 @@ pure def configureSosTier(e: Emergency, tier: SosTier, executedBaa: bool, by: Em
 pure def canTriggerSos(e: Emergency, by: EmergencyActor): bool =
   (by == SosSenior or by == SosPrimaryCaregiver) and e.phase != EmergencyActive
 
+pure def sosOpensDialer(e: Emergency, by: EmergencyActor): bool =
+  by == SosSenior and e.tier == Tier0CaregiverAnd911
+
 pure def triggerSos(e: Emergency, by: EmergencyActor): Emergency = {
   ...e,
   phase: EmergencyActive,
   incidentId: e.incidentId + 1,
-  direct911Dialed: e.tier == Tier0CaregiverAnd911,
+  direct911Dialed: false,
   caregiverCriticalAlertSent: true,
   dispatchScope:
     if (e.tier == Tier1UlDispatch)
@@ -93,17 +97,27 @@ pure def triggerSos(e: Emergency, by: EmergencyActor): Emergency = {
 }
 
 pure def canDialLocal911Fallback(e: Emergency, by: EmergencyActor): bool =
-  by == SosSenior and not(e.direct911Dialed)
+  by == SosSenior
 
 pure def dialLocal911Fallback(e: Emergency, by: EmergencyActor): Emergency = {
   ...e,
   phase: EmergencyActive,
   incidentId: if (e.phase == EmergencyActive) e.incidentId else e.incidentId + 1,
-  direct911Dialed: true,
   caregiverCriticalAlertSent: true,
   seniorBannerVisible: true,
   reviewPending: true
 }
+
+pure def canRecord911Dialed(e: Emergency, result: Dial911Result, by: EmergencyActor): bool =
+  by == SosSenior and e.phase == EmergencyActive
+
+pure def record911Dialed(e: Emergency, result: Dial911Result, by: EmergencyActor): Emergency = {
+  ...e,
+  direct911Dialed: e.direct911Dialed or result == DialerOpened
+}
+
+pure def stepDialFlagFollowsObservedDialer(before: Emergency, via: str, after: Emergency): bool =
+  (after.direct911Dialed and not(before.direct911Dialed)) implies via == "record911Dialed"
 
 pure def alwaysTier1MedicalProfileRequiresExecutedBaa(e: Emergency): bool =
   (e.dispatchScope == FullMedicalProfileWithBaa implies
@@ -114,7 +128,7 @@ pure def alwaysTier1MedicalProfileRequiresExecutedBaa(e: Emergency): bool =
 
 pure def lawCaregiverGateNeverBlocksSosOr911(e: Emergency): bool =
   (e.phase != EmergencyActive implies canTriggerSos(e, SosSenior)) and
-    (not(e.direct911Dialed) implies canDialLocal911Fallback(e, SosSenior))
+    canDialLocal911Fallback(e, SosSenior)
 
 pure def sometimesTier0SosAndLocal911(e: Emergency): bool =
   e.phase == EmergencyActive and e.tier == Tier0CaregiverAnd911 and e.direct911Dialed
@@ -237,8 +251,10 @@ pure val eValues = Set(
   triggerSos(initial, SosSenior),
   invokeMedicalBreakGlass(triggerSos(initial, SosSenior), SosEmergencyResponder)
 )
-pure val eval_witness_sometimesTier0SosAndLocal911 =
-  ("triggerSos", SosSenior)
+pure val eval_witness_sometimesTier0SosAndLocal911 = (
+  ("triggerSos", SosSenior),
+  ("record911Dialed", DialerOpened, SosSenior)
+)
 pure val eval_witness_sometimesTier1MinimalDispatchWithoutBaa = (
   ("configureSosTier", Tier1UlDispatch, false, SosPrimaryCaregiver),
   ("triggerSos", SosSenior)

@@ -80,11 +80,9 @@ function publicZoneTwoSnapshot(state: BoundaryState) {
   }
 }
 
-export effect function handleHealth(env: EnclaveEnv, db: EnclaveDbClient, defaultHouseholdId: string, account: string) {
+export effect function handleHealth(env: EnclaveEnv, db: EnclaveDbClient, account: string) {
   const result = try withHouseholdTransaction(
     db,
-    env,
-    defaultHouseholdId,
     account,
     (caller, tx) => effect {
       const rlsRow = (try dbQuery(tx, "SELECT current_setting('app.current_household_id', true) AS active_household, current_setting('app.current_actor_role', true) AS active_role")).rows[0]
@@ -92,7 +90,7 @@ export effect function handleHealth(env: EnclaveEnv, db: EnclaveDbClient, defaul
       const activeRole = typeof rlsRow?.active_role === "string" ? rlsRow.active_role : ""
       return { caller, activeRls, activeRole }
     },
-    { allowShreddedReadOnly: true, lock: "shared" },
+    { lock: "shared" },
   )
   const allZoneOneVerified = ZONE_ONE_BAA_ENDPOINTS.every((ep) => isEndpointZoneOneBaa(ep))
   const orangeProxyBlocked = !isEndpointZoneOneBaa("CloudflareOrangeProxy")
@@ -101,7 +99,7 @@ export effect function handleHealth(env: EnclaveEnv, db: EnclaveDbClient, defaul
     zoneMode: env.ENCLAVE_ZONE_MODE ?? "two-zone-hipaa",
     enclaveHostZone: "zone-1-aws-alb",
     householdId: result.caller.householdId,
-    actorRole: result.caller.hdekStatus === "HdekActive" ? result.caller.actorRole : null,
+    actorRole: result.caller.actorRole,
     hdekStatus: result.caller.hdekStatus,
     rlsEnforced: result.activeRls === result.caller.householdId && result.activeRole.length > 0,
     rlsActiveHousehold: result.activeRls,
@@ -115,9 +113,9 @@ export effect function handleHealth(env: EnclaveEnv, db: EnclaveDbClient, defaul
   })
 }
 
-export effect function handleAuditPost(request: Request, env: EnclaveEnv, db: EnclaveDbClient, defaultHouseholdId: string, account: string) {
+export effect function handleAuditPost(request: Request, db: EnclaveDbClient, account: string) {
   const body = try decodeBodyWith(request, decodeAuditAppendBody)
-  return try withHouseholdTransaction(db, env, defaultHouseholdId, account, (caller, tx) => effect {
+  return try withHouseholdTransaction(db, account, (caller, tx) => effect {
     const auditActor = resolveAuditActor(caller.actorRole)
     if (auditActor === undefined) {
       return try auditedDeny(tx, caller.householdId, "Auth", "audit.append.role_denied", "AuditEnclaveService", 403, {
@@ -197,7 +195,7 @@ function verifyAuditPage(anchorHashHex: string, afterSeq: number, records: reado
   return { ok: true, count: records.length, headHashHex: prevHashHex }
 }
 
-export effect function handleAuditChain(url: URL, env: EnclaveEnv, db: EnclaveDbClient, defaultHouseholdId: string, account: string) {
+export effect function handleAuditChain(url: URL, db: EnclaveDbClient, account: string) {
   const expectedRoot = url.searchParams.get("expectedRoot") ?? undefined
   const page = try parseAuditPage(url)
   if (page !== undefined && expectedRoot !== undefined) {
@@ -205,11 +203,9 @@ export effect function handleAuditChain(url: URL, env: EnclaveEnv, db: EnclaveDb
   }
   return try withHouseholdTransaction(
     db,
-    env,
-    defaultHouseholdId,
     account,
     (caller, tx) => effect {
-      if (caller.hdekStatus === "HdekActive" && caller.actorRole !== "SeniorOwner" && caller.actorRole !== "PrimaryCaregiver") {
+      if (caller.actorRole !== "SeniorOwner" && caller.actorRole !== "PrimaryCaregiver") {
         return try auditedDeny(tx, caller.householdId, "Auth", "audit.chain.role_denied", "AuditEnclaveService", 403, {
           error: "audit_chain_denied",
         })
@@ -242,17 +238,17 @@ export effect function handleAuditChain(url: URL, env: EnclaveEnv, db: EnclaveDb
         records: loaded.records,
       })
     },
-    { allowShreddedReadOnly: true, lock: "shared" },
+    { lock: "shared" },
   )
 }
 
-export effect function handlePhiRoute(request: Request, env: EnclaveEnv, db: EnclaveDbClient, defaultHouseholdId: string, account: string) {
+export effect function handlePhiRoute(request: Request, env: EnclaveEnv, db: EnclaveDbClient, account: string) {
   const body = try decodeBodyWith(request, decodePhiRouteBody)
   const resolvedEndpoint = resolveCloudEndpoint(body.endpoint)
   if (resolvedEndpoint === undefined) {
     throw new InvalidRequestBody({ detail: "unknown_cloud_endpoint" })
   }
-  return try withHouseholdTransaction(db, env, defaultHouseholdId, account, (caller, tx) => effect {
+  return try withHouseholdTransaction(db, account, (caller, tx) => effect {
     const { state: enclaveState, kmsBoundToHousehold } = try loadPhiEnclaveState(tx, caller.householdId, env)
     const serverRlsHousehold = body.targetHousehold ?? enclaveState.ownerHousehold
     const serverKmsHousehold = kmsBoundToHousehold ? enclaveState.ownerHousehold : enclaveState.ownerHousehold + 1
@@ -302,10 +298,10 @@ export effect function handlePhiRoute(request: Request, env: EnclaveEnv, db: Enc
   })
 }
 
-export effect function handleZoneTwoDispatch(request: Request, env: EnclaveEnv, db: EnclaveDbClient, defaultHouseholdId: string, account: string) {
+export effect function handleZoneTwoDispatch(request: Request, db: EnclaveDbClient, account: string) {
   const body = try decodeBodyWith(request, decodeZoneTwoDispatchBody)
   const actor = brokerForZoneTwoVendor(body.vendor)
-  return try withHouseholdTransaction(db, env, defaultHouseholdId, account, (caller, tx) => effect {
+  return try withHouseholdTransaction(db, account, (caller, tx) => effect {
     provide zoneTwoScrubberLive() {
       const scrubber = try ZoneTwoScrubberService
       return effect {
@@ -387,23 +383,14 @@ export effect function handlePrivacyShred(
   request: Request,
   env: EnclaveEnv,
   db: EnclaveDbClient,
-  defaultHouseholdId: string,
   account: string,
   deps: EnclaveDependencies,
 ) {
   const body = try decodeBodyWith(request, decodePrivacyShredBody)
   return try withHouseholdTransaction(
     db,
-    env,
-    defaultHouseholdId,
     account,
     (caller, tx) => effect {
-      if (caller.hdekStatus !== "HdekActive") {
-        return try auditedDeny(tx, caller.householdId, "Phi", "privacy.hdek.crypto_shred_rejected", "AuditEnclaveService", 409, {
-          error: "privacy_shred_rejected",
-          hdekStatus: caller.hdekStatus,
-        })
-      }
       if (caller.actorRole !== "SeniorOwner" && caller.actorRole !== "PrimaryCaregiver") {
         return try auditedDeny(tx, caller.householdId, "Phi", "privacy.hdek.crypto_shred_role_denied", "AuditEnclaveService", 403, {
           error: "privacy_shred_forbidden",
@@ -487,15 +474,12 @@ export effect function handlePrivacyShred(
         }
       }
     },
-    { allowShredExecution: true },
   )
 }
 
-export effect function handleCircleGet(env: EnclaveEnv, db: EnclaveDbClient, defaultHouseholdId: string, account: string) {
+export effect function handleCircleGet(db: EnclaveDbClient, account: string) {
   return try withHouseholdTransaction(
     db,
-    env,
-    defaultHouseholdId,
     account,
     (caller, tx) => effect {
       const state = try loadCareCircleState(tx, caller.householdId)
@@ -516,7 +500,7 @@ export effect function handleCircleGet(env: EnclaveEnv, db: EnclaveDbClient, def
   )
 }
 
-export effect function handleCirclePost(request: Request, env: EnclaveEnv, db: EnclaveDbClient, defaultHouseholdId: string, account: string) {
+export effect function handleCirclePost(request: Request, db: EnclaveDbClient, account: string) {
   const body = try decodeBodyWith(request, decodeCareCircleBody)
   const inviteTokenHash = body.action === "accept" ? sha256HexUtf8(body.inviteToken) : undefined
   const txOptions =
@@ -525,8 +509,6 @@ export effect function handleCirclePost(request: Request, env: EnclaveEnv, db: E
       : {}
   return try withHouseholdTransaction(
     db,
-    env,
-    defaultHouseholdId,
     account,
     (caller, tx) => effect {
       if (body.action === "accept") {
