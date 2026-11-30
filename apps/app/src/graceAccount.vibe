@@ -10,10 +10,6 @@ import { accountPlugin, accountReadResponse, type AccountBridge, type TabletAcco
 import type { AccountRequest, accountRequests, TabletGoogleRead } from "./cloudRequests.vibe"
 import { privateViewPlugin, webView } from "./surfacePlugin.ts"
 
-export function isSetUp(account: GraceAccount | undefined): boolean {
-  return account?.tag !== "GraceSignedOut" && account?.tag !== "GraceDeviceSignedOut" && account?.tag !== "GraceDeviceSignInNeedsCleanup"
-}
-
 const filesScope = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/))
 const Session = Schema.Struct({ account: Schema.NullOr(Schema.Struct({ id: Schema.NonEmptyString, email: Schema.NullOr(Schema.String) })) })
 const DeviceAccountStatus = Schema.Struct({
