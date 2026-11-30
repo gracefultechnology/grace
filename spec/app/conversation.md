@@ -509,7 +509,14 @@ exchange. The session closes when the exchange ends. Her audio is sent only whil
 while Grace listens, while Grace speaks with the microphone on so that she can
 be interrupted, and while Grace waits for the answer to a question she asked
 aloud in it. No reply, finished speech, failure or turn the
-host starts turns the microphone on.
+host starts turns the microphone on. To shorten the wait when she opens Grace
+or taps Talk, the tablet may prepare one session for the signed-in person
+who agreed to the voice notice. Preparation requires Grace in the foreground,
+a touch in the last two minutes, an available microphone, and both the speech
+exchange and Passwords closed. If the account changes before preparation,
+the incoming person needs their own consent. A prepared session opens no
+audio connection. Only its owner can use it, for one exchange, while it has
+enough time left to connect.
 
 ```quint
 pure def sendsHerVoice(c: Conversation): bool = c.voice and (c.turn == Listening or c.turn == Speaking)

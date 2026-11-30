@@ -423,6 +423,7 @@ public final class GraceAccount extends Plugin {
  @PluginMethod public void speechDisclosure(PluginCall call) {
   speech.disclosure(call, () -> GracePasswordsOwner.stableSession(getContext()));
  }
+ @PluginMethod public void prepareSpeech(PluginCall call) { speech.prepare(call); }
  @PluginMethod public void startSpeech(PluginCall call) { speech.start(call); }
  @PluginMethod public void stopSpeech(PluginCall call) { speech.stop(call); }
 

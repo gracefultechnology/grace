@@ -45,6 +45,8 @@ export type Heard = { token: number; words: string } | undefined
 export type Spoken = { token: number; fraction: number } | undefined
 
 const charsPerSecond = 14
+const readyCheck = "5 seconds"
+const readyAfterTouchMs = 2 * 60_000
 const busy = () => new SpeechUnavailable({ failure: "ServiceBusy" })
 
 function refusal(status: number): SpeechFailure {
@@ -414,16 +416,18 @@ effect function runSpeech(native: boolean, workspace: Workspaces.Shape, mic: Ref
   })
 }
 
-effect function voiceNoticeScope(native: boolean, setup: Setup.Shape) {
-  if (!native) {
-    const { graceAccount } = try setup.get()
-    return graceAccount.tag === "GraceSignedIn" ? "web/" + graceAccount.accountId : undefined
-  }
+effect function deviceVoiceNoticeScope() {
   const plugin = accountPlugin
   if (!plugin) return undefined
   const status = tryPromise(() => plugin.speechDisclosure()) catch () => undefined
-  return status?.kind === "signedIn" && typeof status.voiceDisclosureScope === "string" && /^[a-f0-9]{64}$/.test(status.voiceDisclosureScope)
-    ? "device/" + status.voiceDisclosureScope : undefined
+  if (status?.kind !== "signedIn" || typeof status.voiceDisclosureScope !== "string" || !/^[a-f0-9]{64}$/.test(status.voiceDisclosureScope)) return undefined
+  return { voiceDisclosureScope: status.voiceDisclosureScope, storageScope: "device/" + status.voiceDisclosureScope }
+}
+
+effect function voiceNoticeScope(native: boolean, setup: Setup.Shape) {
+  if (native) return (try deviceVoiceNoticeScope())?.storageScope
+  const { graceAccount } = try setup.get()
+  return graceAccount.tag === "GraceSignedIn" ? "web/" + graceAccount.accountId : undefined
 }
 
 effect function endSpeech(workspace: Workspaces.Shape, cause: unknown) {
@@ -489,6 +493,35 @@ effect function watchWakeTimers(workspace: Workspaces.Shape, connected: SpeechRe
     if (session.phase === "SilenceNotice") workspace.send({ type: "wakeReturn", timer }, "Host") catch () => undefined
     else if ((try Ref.get(heardIn)) !== session.conversationVersion) workspace.send({ type: "wakeNoSpeech", timer }, "Host") catch () => undefined
   })))
+}
+
+// spec/app/conversation.md, "Talk and the wake phrase open cloud capture only for the current exchange"
+effect function keepSpeechReady(workspace: Workspaces.Shape) {
+  const plugin = accountPlugin
+  if (!plugin?.prepareSpeech) return
+  const prepare = plugin.prepareSpeech.bind(plugin)
+  const touches = Stream.filter(Stream.fromEventListener<PointerEvent>(webView.document, "pointerdown"), (event) => event.isTrusted)
+  try Stream.runHead(touches)
+  let touchedAt = try Clock.currentTimeMillis
+  try fork.scoped Stream.runForEach(touches, effect () => {
+    touchedAt = try Clock.currentTimeMillis
+  })
+  const canPrepare = effect () => {
+    const state = try workspace.get()
+    const now = try Clock.currentTimeMillis
+    return now >= touchedAt && now - touchedAt <= readyAfterTouchMs && (try pageVisible()) &&
+      state.device.readiness === "Ready" && mayOfferTalk(state) && state.device.microphoneAllowed &&
+      !speechWanted(state) && !localPasswordCommands(state.device)
+  }
+  try Effect.forever(effect {
+    if (try canPrepare()) {
+      const scope = try deviceVoiceNoticeScope()
+      if (scope && (try noticeFor("talk", scope.storageScope)) === undefined && (try canPrepare())) {
+        try Effect.ignore(timeout(tryPromise(() => prepare({ voiceDisclosureScope: scope.voiceDisclosureScope })), "20 seconds"))
+      }
+    }
+    try Effect.sleep(readyCheck)
+  })
 }
 
 effect function wakeDisclosed() {
@@ -764,6 +797,7 @@ export const graceSpeech = (native: boolean, wake?: WakePort) => Layer.effect(Sp
     return undefined
   })
   try fork.scoped onEachOpening(workspace, (token) => listen(undefined, token), replies, openingCapture)
+  if (native) try fork.scoped keepSpeechReady(workspace)
   return {
     wakeStatus, heard, spoken,
     talk: (acknowledged) => listen(acknowledged),
