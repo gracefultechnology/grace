@@ -58,6 +58,24 @@ const noControls = "This conversation shows no controls under your reply. Never 
 const hostStarted = "(The person has not spoken: the tablet started this turn. Answer what it just told you happened.)"
 export const helpAsked = "(The person tapped Ask Grace: what they want help with is what the tablet just told you.)"
 const askedForHelp = { tag: "HostTurn", turnOrigin: "AskedForHelp" } as const
+const walkthroughActionKinds: ReadonlySet<GraceAction["kind"]> = new Set([
+  "beginTask", "walkthroughStep", "dismissBlocker", "fill", "stageCommitment", "approveCommitment", "declineCommitment",
+])
+
+function conversationResponse(
+  unavailableSave: boolean,
+  offeredRead: boolean,
+  offered: boolean | undefined,
+  hasWalkthrough: boolean,
+  text: string,
+  isQuestion: boolean,
+  answers: readonly string[],
+) {
+  if (unavailableSave) return { text: "I can check your mail and calendar, but I can’t save an appointment from that plan.", isQuestion: false, answers: [] }
+  if (offeredRead) return { text: offered ? "Review the selected-item checks before starting." : "I could not prepare that read plan.", isQuestion: false, answers: [] }
+  if (hasWalkthrough) return { text, isQuestion: false, answers: [] }
+  return { text, isQuestion, answers: [...answers] }
+}
 
 schema Delta { content?: string }
 schema Choice { delta: Delta }
@@ -575,16 +593,15 @@ export const conversation = (link: CloudLink | undefined) => Layer.effect(Conver
     const offered = planned?.some((result) => result.outcome === "Applied") &&
       current.assistant.workVersion === workVersion && review.generation === token && review.workVersion === workVersion &&
       review.request.owner === guidedOwner(guidedAuthority(try setup.get(), webView.window.location.hash), review.request.steps)
-    const response = unavailableSave
-      ? { text: "I can check your mail and calendar, but I can’t save an appointment from that plan.", isQuestion: false, answers: [] }
-      : offeredRead
-      ? { text: offered ? "Review the selected-item checks before starting." : "I could not prepare that read plan.", isQuestion: false, answers: [] }
-      : { text, isQuestion, answers: [...answers] }
-    const responded = workspace.send({ type: "interact", input: { tag: "Respond", token, ...response, audible: offeredRead || unavailableSave ? false : audible(current.preferences.session) } }, "Host") catch () => undefined
+    const hasWalkthrough = actions.some((action) => walkthroughActionKinds.has(action.kind))
+    const stagesCommitment = actions.some((action) => action.kind === "stageCommitment")
+    const response = conversationResponse(unavailableSave, offeredRead, offered, hasWalkthrough, text, isQuestion, answers)
+    const responded = workspace.send({ type: "interact", input: { tag: "Respond", token, ...response, audible: offeredRead || unavailableSave || stagesCommitment ? false : audible(current.preferences.session) } }, "Host") catch () => undefined
     if (responded === undefined) return
     try Ref.update(told, ({ next, items }) => ({ next, items: items.filter((item) => item.seq > seen) }))
     if (unavailableSave) return
     const applied = planned ?? (try agent.apply(actions, requested))
+    if (Option.isSome(walkthrough) && hasWalkthrough && (try workspace.get()).execution.phase === "NeedObservation") try walkthrough.value.observe()
     try Ref.set(last, { notDone: applied.filter((a) => a.outcome !== "Applied"), unread })
   }
 

@@ -1,10 +1,16 @@
 // spec/app/assistant.md, "Story: Keep control of one task across windows and pauses"; spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/workspace.md, "Story: Follow one reviewed plan across apps"
-import { AnswerChip, AnswerChips, besideRail, cn, GraceBubble, GraceDock, GraceHeader, GraceMessages, GraceVoiceMenu, type GraceVoiceMenuProps, GraceWindow, PageText, useReducedMotion, UserBubble } from "@repo/ui";
+import {
+  AnswerChip, AnswerChips, besideRail, billCheckLabels, billReviewLabels, bookingCheckLabels, bookingReviewLabels,
+  cn, GraceActionLine, GraceBubble, GraceDock, GraceHeader, GraceMessages, GraceVoiceMenu, type GraceVoiceMenuProps,
+  GraceWindow, OutcomeCheckCard, type OutcomeCheckLabels, PageText, type PaymentStatus, paymentStatusLabels,
+  TaskProblem, TaskReviewCard, type TaskReviewLabels, type TaskReviewRow, useReducedMotion, UserBubble, WorkingLabel,
+} from "@repo/ui";
 import { Effect, Exit } from "effect";
 import { memo, useCallback, useMemo, useRef, useState } from "react";
+import type { Outcome as CommitmentOutcome } from "../gen/app__commitment.ts";
 import type { Pace } from "../gen/app__preferences.ts";
 import type { Setup } from "../gen/app__setup.ts";
-import { currentGuidedNameCorrection, enabled, guidanceVisible, guidedDetails, hasNext, localPasswordCommands, mayGuideReadLink, needsRecoveredPublicTab, nextOutcome, priorGuidedMail, resumeAvailable, type Event as WorkspaceEvent, type GuidedStep, type Workspace } from "../gen/app__workspace.ts";
+import { canApproveCommitment, currentGuidedNameCorrection, enabled, guidanceVisible, guidedDetails, hasNext, localPasswordCommands, mayGuideReadLink, needsRecoveredPublicTab, nextOutcome, priorGuidedMail, resumeAvailable, type Event as WorkspaceEvent, type GuidedStep, type Workspace } from "../gen/app__workspace.ts";
 import type { Interaction } from "../gen/app__interaction.ts";
 import { ReplyControls, replyOfferIsVisible } from "./replyControls.vibe";
 import { CalendarNews } from "./calendar.vibe";
@@ -198,8 +204,284 @@ function GraceComposer({
   );
 }
 
+const walkthroughReviewLabels: TaskReviewLabels = {
+  heading: "Review {who}",
+  note: "Nothing is submitted until you approve.",
+  stale: "These details changed",
+};
+
+const walkthroughCheckLabels: OutcomeCheckLabels = {
+  ...billCheckLabels,
+  message: "Please don’t submit again until you’ve checked {site}.",
+  status: {
+    ...paymentStatusLabels,
+    completed: "Completed",
+    name: "Action",
+  },
+};
+
+const commitmentStatuses: Record<CommitmentOutcome, PaymentStatus> = {
+  NotSubmitted: "unknown",
+  Unknown: "unknown",
+  Pending: "pending",
+  Scheduled: "scheduled",
+  Accepted: "accepted",
+  Completed: "completed",
+  VerifiedFailure: "failed",
+  Returned: "returned",
+};
+
+function siteHost(origin: string): string {
+  return URL.parse(origin)?.hostname || origin || "the website";
+}
+
+function formatMoney(minor: number, currency: string): string {
+  const code = currency || "USD";
+  try {
+    return new Intl.NumberFormat("en-US", { style: "currency", currency: code }).format(minor / 100);
+  } catch {
+    return `$${(minor / 100).toFixed(2)}`;
+  }
+}
+
+function reviewRowsFor(proposal: Workspace["commitment"]["proposal"]): TaskReviewRow[] {
+  switch (proposal.tag) {
+    case "WalkthroughTerms": {
+      const wt = proposal.walkthrough;
+      return [
+        { label: "Action", value: wt.summary },
+        ...(wt.priced ? [{ label: "Amount", value: formatMoney(wt.cost, wt.currency || "USD") }] : []),
+        { label: "Frequency", value: wt.recurring ? "Recurring" : "One-time" },
+        ...(wt.shares.length > 0 ? [{ label: "Details shared", value: wt.shares.join(", ") }] : []),
+      ];
+    }
+    case "PayTerms": {
+      const pay = proposal.pay;
+      return [
+        { label: "Amount", value: formatMoney(pay.amount, pay.currency) },
+        { label: "Fee", value: formatMoney(pay.fee, pay.currency) },
+        { label: "From", value: pay.funding },
+      ];
+    }
+    case "BookTerms": {
+      const book = proposal.book;
+      return [
+        { label: "Visit", value: book.service },
+        ...(book.slot.venue ? [{ label: "Where", value: book.slot.venue }] : []),
+        ...(book.priced ? [{ label: "Cost", value: formatMoney(book.cost, book.currency || "USD") }] : []),
+      ];
+    }
+    case "NoTerms":
+      return [];
+  }
+}
+
+type WalkthroughSectionProps = {
+  workspace: Workspace;
+  canAbandon: boolean;
+  onContinue: () => void;
+  onAbandon: () => void;
+};
+
+function WalkthroughSection({ workspace, canAbandon, onContinue, onAbandon }: WalkthroughSectionProps) {
+  const { assistant, execution, commitment } = workspace;
+  if (execution.phase === "Idle") return null;
+  if (assistant.activity === "UserWait" || execution.phase === "Blocked") {
+    return (
+      <TaskProblem
+        text={assistant.checkpoint || execution.reason || "Complete this private step on the website."}
+        question="Let me know when you're ready for Grace to continue."
+        actions={
+          <AnswerChips>
+            <AnswerChip onClick={onContinue}>I'm done — continue</AnswerChip>
+            {canAbandon && <AnswerChip onClick={onAbandon}>End this task</AnswerChip>}
+          </AnswerChips>
+        }
+      />
+    );
+  }
+  if (assistant.activity === "DoingWork") {
+    return <WorkingLabel text={assistant.checkpoint || "Working on the website"} />;
+  }
+  if (assistant.activity === "Paused") {
+    return (
+      <>
+        <WorkingLabel paused text={assistant.checkpoint || "Walkthrough"} pausedText="Paused" />
+        <AnswerChips>
+          {resumeAvailable(workspace, "Person") && <AnswerChip onClick={onContinue}>Continue task</AnswerChip>}
+          {canAbandon && <AnswerChip onClick={onAbandon}>End this task</AnswerChip>}
+        </AnswerChips>
+      </>
+    );
+  }
+  if (commitment.stage === "Guarded" || commitment.stage === "Authorized" || commitment.stage === "Checking") {
+    return null;
+  }
+  const summary = assistant.checkpoint || assistant.goal;
+  return summary ? <GraceActionLine tone="record">{summary}</GraceActionLine> : null;
+}
+
+type CommitmentSectionProps = {
+  workspace: Workspace;
+  onApprove: () => void;
+  onDecline: () => void;
+  onCheckOutcome: () => void;
+  onRetrySave: () => void;
+};
+
+function CommitmentSection({ workspace, onApprove, onDecline, onCheckOutcome, onRetrySave }: CommitmentSectionProps) {
+  const { commitment, device, browser, assistant } = workspace;
+  if (commitment.stage === "Empty" || commitment.stage === "Draft" || commitment.stage === "Reviewed") return null;
+  const host = siteHost(commitment.key.origin);
+  if (commitment.stage === "Guarded" || commitment.stage === "Authorized") {
+    const tokens = {
+      deviceVersion: device.contextVersion,
+      browserRevision: browser.revision,
+      taskVersion: assistant.workVersion,
+      revision: commitment.revision,
+      attempt: commitment.attempt,
+    };
+    const approvable = canApproveCommitment(workspace, tokens, "Person");
+    const labels = commitment.key.kind === "BillPay"
+      ? billReviewLabels
+      : commitment.key.kind === "AppointmentBooking"
+        ? bookingReviewLabels
+        : walkthroughReviewLabels;
+    return (
+      <>
+        <TaskReviewCard who={host} rows={reviewRowsFor(commitment.proposal)} stale={!commitment.fresh} labels={labels} />
+        <AnswerChips>
+          <AnswerChip disabled={!approvable} onClick={onApprove}>Approve & submit</AnswerChip>
+          <AnswerChip onClick={onDecline}>Cancel</AnswerChip>
+        </AnswerChips>
+      </>
+    );
+  }
+  const baseLabels = commitment.key.kind === "BillPay"
+    ? billCheckLabels
+    : commitment.key.kind === "AppointmentBooking"
+      ? bookingCheckLabels
+      : walkthroughCheckLabels;
+  const labels: OutcomeCheckLabels = {
+    ...baseLabels,
+    status: {
+      ...baseLabels.status,
+      scheduled: commitment.key.kind === "AppointmentBooking" ? "Booked" : "Scheduled",
+      completed: commitment.key.kind === "BillPay" ? "Paid" : "Completed",
+    },
+  };
+  const resolved = commitment.stage === "Resolved" && !commitment.saveError;
+  return (
+    <OutcomeCheckCard
+      site={host}
+      labels={labels}
+      title={resolved ? "Submission recorded" : undefined}
+      message={commitment.saveError
+        ? "The website recorded the result, but saving it locally didn’t work."
+        : commitment.evidence || undefined}
+      onCheck={commitment.stage === "Checking" ? onCheckOutcome : undefined}
+      onRetrySave={commitment.saveError ? onRetrySave : undefined}
+      result={resolved ? {
+        status: commitmentStatuses[commitment.result],
+        company: host,
+        reference: commitment.reference || undefined,
+      } : undefined}
+    />
+  );
+}
+
+type GuidedPlanSectionProps = {
+  plan: Workspace["plan"];
+  status: string | null;
+  expanded: boolean;
+  keyedPlanSteps: readonly { step: GuidedStep; key: string }[];
+  next: number;
+  currentStep: GuidedStep | undefined;
+  recoveryInstruction: string | undefined;
+  stepKind: GuidedStep["tag"];
+  recoveredSave: Extract<Workspace["plan"]["saveRecovery"], { tag: "GuidedSaveReconcile" }> | undefined;
+  showCalendarAction: boolean;
+  canAbandon: boolean;
+  onOpenCalendar: () => void;
+  onAbandon: () => void;
+};
+
+function GuidedPlanSection({
+  plan, status, expanded, keyedPlanSteps, next, currentStep, recoveryInstruction,
+  stepKind, recoveredSave, showCalendarAction, canAbandon, onOpenCalendar, onAbandon,
+}: GuidedPlanSectionProps) {
+  return (
+    <section aria-label="Task plan" className="flex flex-col gap-2 rounded-window bg-bubble px-5 py-2.5 text-grace-ink">
+      {status && <p className="text-body font-medium">{status}</p>}
+      {expanded ? (
+        <>
+          <blockquote className="text-body">{plan.originalAsk}</blockquote>
+          <ol className="flex flex-col gap-2">
+            {keyedPlanSteps.map(({ step, key }, index) => {
+              const displayed = index === next && currentStep ? currentStep : step;
+              return <li key={key} aria-current={index === next ? "step" : undefined}>
+                {index < next ? plan.receipts[index]?.evidence : index === next && recoveryInstruction ? recoveryInstruction : stepInstruction(displayed)}
+              </li>;
+            })}
+          </ol>
+        </>
+      ) : <p aria-current={currentStep ? "step" : undefined}>{recoveryInstruction ?? (stepKind === "SaveMailAppointment" && plan.savedOccurrence ? "Check the appointment saved to your calendar." : currentStep ? stepInstruction(currentStep) : plan.receipts.at(-1)?.evidence)}</p>}
+      {recoveredSave && <AnswerChips>
+        {showCalendarAction && <AnswerChip onClick={onOpenCalendar}>Open Calendar</AnswerChip>}
+        {canAbandon && <AnswerChip onClick={onAbandon}>End this task</AnswerChip>}
+      </AnswerChips>}
+    </section>
+  );
+}
+
+function recoveryInstructionFor(
+  plan: Workspace["plan"],
+  currentStep: GuidedStep | undefined,
+  recoveredSave: Extract<Workspace["plan"]["saveRecovery"], { tag: "GuidedSaveReconcile" }> | undefined,
+  reopenMail: boolean,
+): string | undefined {
+  if (recoveredSave) {
+    return recoveredSave.occurrence
+      ? "Open the saved appointment in Calendar to check it."
+      : "The save was interrupted. Check your calendar before asking to save this appointment again.";
+  }
+  if (reopenMail) return "Reopen the original email and check it before reviewing the appointment.";
+  if (needsRecoveredPublicTab(plan) && (currentStep?.tag === "SearchPublicSite" || currentStep?.tag === "SortPublicListing")) {
+    return `Open a public page on ${currentStep.origin} in Internet. Allow Grace to read it, then choose Resume Grace.`;
+  }
+  return undefined;
+}
+
+function ReadPlanReviewSection({
+  goal,
+  keyedReviewSteps,
+  failed,
+  onStart,
+}: {
+  goal: string;
+  keyedReviewSteps: readonly { step: GuidedStep; key: string }[];
+  failed: boolean;
+  onStart: () => void;
+}) {
+  return (
+    <section aria-label="Review read plan" className="flex flex-col gap-2 rounded-window bg-bubble px-5 py-2.5 text-grace-ink">
+      <blockquote className="text-body">{goal}</blockquote>
+      <p className="text-body">I can check the items you open. These checks leave any requested changes for separate review.</p>
+      <ol aria-label="Read plan" className="list-decimal pl-6">
+        {keyedReviewSteps.map(({ step, key }) =>
+          <li key={key}>{step.tag === "SortPublicListing" || step.tag === "ReadLatestRecord" || step.tag === "SearchPublicSite" ? stepInstruction(step) : guidedDetails(step).subject}</li>)}
+      </ol>
+      {failed && <p role="status">Grace couldn’t start this plan. Check your account and device storage, then try again.</p>}
+      <AnswerChips><AnswerChip onClick={onStart}>Start read plan</AnswerChip></AnswerChips>
+    </section>
+  );
+}
+
 function GracePanel({ open, onClosed, onHeightChange }: { open: boolean; onClosed: () => void; onHeightChange: (height: number) => void }) {
-  const { workspace, can, send, say, current, checkGuidedRead, pointAtReadLink, confirmGuidedName, startReadReview, resumeReadPlan } = useWorkspace();
+  const {
+    workspace, can, send, say, current, checkGuidedRead, pointAtReadLink, confirmGuidedName, startReadReview, resumeReadPlan,
+    continueWalkthrough, approveWalkthroughCommitment, declineWalkthroughCommitment, checkCommitmentOutcome, retryCommitmentSave,
+  } = useWorkspace();
   const guide = usePasswordGuide();
   const runtime = useRuntime();
   const [voiceNotice, setVoiceNotice] = useState<VoiceNotice>();
@@ -253,8 +535,9 @@ function GracePanel({ open, onClosed, onHeightChange }: { open: boolean; onClose
     ? savePlan ? "Planned checks complete" : "Read checks complete"
     : null;
   const stop = { type: "stop" } as const;
-  const paused = hasPlan && ownsPlan && resumeAvailable(workspace, "Person");
-  const pausable = hasPlan && ownsPlan && assistant.activity !== "Paused" && can(stop);
+  const activeWalkthrough = workspace.execution.phase !== "Idle" && !hasPlan;
+  const paused = ((hasPlan && ownsPlan) || activeWalkthrough) && resumeAvailable(workspace, "Person");
+  const pausable = ((hasPlan && ownsPlan) || activeWalkthrough) && assistant.activity !== "Paused" && can(stop);
   const stepKind = currentStep?.tag ?? "SurfaceOutcome";
   const details = currentStep && guidedDetails(currentStep);
   const recoveredSave = stepKind === "SaveMailAppointment" && plan.saveRecovery.tag === "GuidedSaveReconcile" ? plan.saveRecovery : undefined;
@@ -274,12 +557,7 @@ function GracePanel({ open, onClosed, onHeightChange }: { open: boolean; onClose
       void send(collapse);
     }
   };
-  const recoveryInstruction = recoveredSave ? recoveredSave.occurrence
-    ? "Open the saved appointment in Calendar to check it."
-    : "The save was interrupted. Check your calendar before asking to save this appointment again."
-    : reopenMail ? "Reopen the original email and check it before reviewing the appointment."
-    : needsRecoveredPublicTab(plan) && (currentStep?.tag === "SearchPublicSite" || currentStep?.tag === "SortPublicListing")
-      ? `Open a public page on ${currentStep.origin} in Internet. Allow Grace to read it, then choose Resume Grace.` : undefined;
+  const recoveryInstruction = recoveryInstructionFor(plan, currentStep, recoveredSave, reopenMail);
   const canCheck = ownsPlan && label && (checkSurface !== "Browser" || device.observationAllowed) &&
     checkSurface === device.surface &&
     (assistant.activity === "ReadyForStep" || assistant.activity === "Rechecking") && assistant.replacementId === "" &&
@@ -349,14 +627,18 @@ function GracePanel({ open, onClosed, onHeightChange }: { open: boolean; onClose
   const showGuide: Interaction = { tag: "ShowGuidance", revision: assistant.guidance.revision };
   const nudge = expanded && guidanceVisible(workspace) && assistant.keyboard !== "ChatKeyboard" && conversation.turn !== "Thinking" && conversation.turn !== "Speaking";
 
+  const busy = conversation.turn === "Thinking" || assistant.activity === "DoingWork";
+
   // spec/app/surface.md, "A Grace control is drawn over the page only after the host routes its rect to Grace"
   return (
     <OverPage aria-hidden={!open || undefined} className={cn(besideRail, "pointer-events-none z-[3]")} style={{ bottom: 6 + keyboard }}>
       <GraceWindow size={expanded ? "expanded" : "compact"} open={open} onClosed={onClosed} onHeightChange={onHeightChange}
+        aria-busy={busy || undefined}
         expandedHeight={`calc(100dvh - ${12 + keyboard}px)`}
         header={
           <GraceHeader pause={paused ? "paused" : pausable ? "live" : conversation.turn === "Paused" ? "paused" : conversation.turn === "Speaking" ? "live" : "idle"}
-            onPause={() => pausable ? void send(stop) : interact({ tag: "PauseSpeech" })} onResume={() => paused ? void resumeReadPlan() : interact({ tag: "ResumeSpeech" })}
+            onPause={() => pausable ? void send(stop) : interact({ tag: "PauseSpeech" })}
+            onResume={() => paused ? void (hasPlan ? resumeReadPlan() : continueWalkthrough()) : interact({ tag: "ResumeSpeech" })}
             voice={<GraceVoice expanded={expanded} />}
             showGuide={can({ type: "interact", input: showGuide })} onShowGuide={() => interact(showGuide)}
             expanded={expanded} onExpandedChange={(larger) => interact({ tag: "Resize", expanded: larger })} nudge={nudge}
@@ -386,46 +668,18 @@ function GracePanel({ open, onClosed, onHeightChange }: { open: boolean; onClose
               </AnswerChip>
             </AnswerChips>
           )}
-          {showReview && (
-            <section aria-label="Review read plan" className="flex flex-col gap-2 rounded-window bg-bubble px-5 py-2.5 text-grace-ink">
-              <blockquote className="text-body">{review.request.goal}</blockquote>
-              <p className="text-body">I can check the items you open. These checks leave any requested changes for separate review.</p>
-              <ol aria-label="Read plan" className="list-decimal pl-6">
-                {keyedReviewSteps.map(({ step, key }) =>
-                  <li key={key}>{step.tag === "SortPublicListing" || step.tag === "ReadLatestRecord" || step.tag === "SearchPublicSite" ? stepInstruction(step) : guidedDetails(step).subject}</li>)}
-              </ol>
-              {startFailure === review.revision && <p role="status">Grace couldn’t start this plan. Check your account and device storage, then try again.</p>}
-              <AnswerChips><AnswerChip onClick={() => {
-                setStartFailure(undefined);
-                void startReadReview(review.revision).then((started) => { if (!started) setStartFailure(review.revision); }, () => setStartFailure(review.revision));
-              }}>Start read plan</AnswerChip></AnswerChips>
-            </section>
-          )}
+          {showReview && <ReadPlanReviewSection goal={review.request.goal} keyedReviewSteps={keyedReviewSteps} failed={startFailure === review.revision}
+            onStart={() => {
+              setStartFailure(undefined);
+              void startReadReview(review.revision).then((started) => { if (!started) setStartFailure(review.revision); }, () => setStartFailure(review.revision));
+            }} />}
           {endFailure === scopeKey && can(abandon) && <GraceBubble role="status" aria-label="End task result">This task is still open. Try ending it again.</GraceBubble>}
-          {hasPlan && !ownsPlan && can(abandon) && (
-            <AnswerChips><AnswerChip onClick={endTask}>End previous task</AnswerChip></AnswerChips>
-          )}
+          {hasPlan && !ownsPlan && can(abandon) && <AnswerChips><AnswerChip onClick={endTask}>End previous task</AnswerChip></AnswerChips>}
           {hasPlan && ownsPlan && (
-            <section aria-label="Task plan" className="flex flex-col gap-2 rounded-window bg-bubble px-5 py-2.5 text-grace-ink">
-              {status && <p className="text-body font-medium">{status}</p>}
-              {expanded ? (
-                <>
-                  <blockquote className="text-body">{plan.originalAsk}</blockquote>
-                  <ol className="flex flex-col gap-2">
-                    {keyedPlanSteps.map(({ step, key }, index) => {
-                      const displayed = index === next && currentStep ? currentStep : step;
-                      return <li key={key} aria-current={index === next ? "step" : undefined}>
-                        {index < next ? plan.receipts[index]?.evidence : index === next && recoveryInstruction ? recoveryInstruction : stepInstruction(displayed)}
-                      </li>;
-                    })}
-                  </ol>
-                </>
-              ) : <p aria-current={currentStep ? "step" : undefined}>{recoveryInstruction ?? (stepKind === "SaveMailAppointment" && plan.savedOccurrence ? "Check the appointment saved to your calendar." : currentStep ? stepInstruction(currentStep) : plan.receipts.at(-1)?.evidence)}</p>}
-              {recoveredSave && <AnswerChips>
-                {device.surface !== "Calendar" && can(calendar) && <AnswerChip onClick={() => void openRecoveryCalendar()}>Open Calendar</AnswerChip>}
-                {can(abandon) && <AnswerChip onClick={endTask}>End this task</AnswerChip>}
-              </AnswerChips>}
-            </section>
+            <GuidedPlanSection plan={plan} status={status} expanded={expanded} keyedPlanSteps={keyedPlanSteps} next={next}
+              currentStep={currentStep} recoveryInstruction={recoveryInstruction} stepKind={stepKind} recoveredSave={recoveredSave}
+              showCalendarAction={device.surface !== "Calendar" && can(calendar)} canAbandon={can(abandon)}
+              onOpenCalendar={() => void openRecoveryCalendar()} onAbandon={endTask} />
           )}
           {feedback?.result && <GraceBubble role="status" aria-label={feedback.result.kind === "Menu" ? "Open submenu guidance" : feedback.result.kind === "Link" ? "Link guide result" : feedback.result.kind === "RecordUnavailable" ? "Record check unavailable" : "Link unavailable"}>{feedback.result.words}</GraceBubble>}
           {failed && <GraceBubble role="status" aria-label={details?.surface === "Browser" ? "Page check result" : "Task check result"}>{failed}</GraceBubble>}
@@ -436,11 +690,10 @@ function GracePanel({ open, onClosed, onHeightChange }: { open: boolean; onClose
             {guideKey && <AnswerChip disabled={checking || (feedback !== undefined && (feedback.result === undefined || feedback.result.kind === "Menu"))} onClick={showLink}>{feedback?.result?.kind === "Unavailable" && feedback.result.tryAnotherMenu ? "Try another menu" : "Show me the link"}</AnswerChip>}
             <AnswerChip disabled={checking} onClick={check}>{label}</AnswerChip>
           </AnswerChips>}
-          {answers.length > 0 && (
-            <AnswerChips>
-              {answers.map((text) => <AnswerChip key={text} onClick={() => void say({ tag: "ChooseAnswer", token: conversation.generation, text })}>{text}</AnswerChip>)}
-            </AnswerChips>
-          )}
+          {!hasPlan && <WalkthroughSection workspace={workspace} canAbandon={can(abandon)} onContinue={() => void continueWalkthrough()} onAbandon={endTask} />}
+          <CommitmentSection workspace={workspace} onApprove={() => void approveWalkthroughCommitment()} onDecline={() => void declineWalkthroughCommitment()}
+            onCheckOutcome={() => void checkCommitmentOutcome()} onRetrySave={() => void retryCommitmentSave()} />
+          {answers.length > 0 && <AnswerChips>{answers.map((text) => <AnswerChip key={text} onClick={() => void say({ tag: "ChooseAnswer", token: conversation.generation, text })}>{text}</AnswerChip>)}</AnswerChips>}
         </GraceMessages>
       </GraceWindow>
       <VoiceNoticeDialog notice={voiceNotice} continueWith={talk} cancel={cancelVoiceNotice} />
