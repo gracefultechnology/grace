@@ -2977,9 +2977,25 @@ it('Open hosted chat and switch accounts (spec/app/conversation.md, "Story: Talk
   let owner: string | undefined;
   const posts: { account: string | null; key: string | null; credentials: RequestCredentials; authorization: string | null }[] = [];
   const interrupted = Promise.withResolvers<void>();
+  const discovery = Promise.withResolvers<Response>();
+  const loggedOut = Promise.withResolvers<void>();
+  const billingStarted = Promise.withResolvers<void>();
+  const billingReleased = Promise.withResolvers<void>();
+  let signInDiscoveryUnavailable = false;
   const originalFetch = window.fetch.bind(window);
   const network = vi.spyOn(window, "fetch").mockImplementation(async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : input, location.href);
+    if (url.pathname === "/api/auth/logout") {
+      owner = undefined;
+      signInDiscoveryUnavailable = true;
+      loggedOut.resolve();
+      return new Response(null, { status: 204 });
+    }
+    if (url.pathname === "/api/auth/providers" && signInDiscoveryUnavailable) return discovery.promise;
+    if (url.pathname === "/api/v1/billing/limits" && owner === "hosted-account-c") {
+      billingStarted.resolve();
+      await billingReleased.promise;
+    }
     const accountResponse = browserAccountResponse(url, owner);
     if (accountResponse) return accountResponse;
     if (url.pathname === "/api/v1/billing/limits") return Response.json(browserBillingSnapshot({
@@ -3029,14 +3045,35 @@ it('Open hosted chat and switch accounts (spec/app/conversation.md, "Story: Talk
   await send("A private second question.");
   await expect.poll(() => posts.length).toBe(4);
   expect(posts[3].key).not.toBe(first.key);
-  owner = undefined;
-  await refresh();
-  await interrupted.promise;
-  await expect.poll(() => [workspace().device.reasoningAvailable, workspace().assistant.conversation.messages]).toEqual([false, []]);
+  await act(async () => {
+    const signingOut = runtime.runPromise(Effect.flatMap(AccountActions, (account) => account.run({ kind: "signOut" })));
+    await loggedOut.promise;
+    try {
+      await expect.poll(() => [workspace().device.reasoningAvailable, workspace().assistant.conversation.messages]).toEqual([false, []]);
+      await interrupted.promise;
+    } finally {
+      discovery.resolve(new Response(null, { status: 503 }));
+    }
+    expect(await signingOut).toBe(true);
+  });
   owner = "hosted-account-b";
   await refresh();
   await expect.poll(() => workspace().device.reasoningAvailable).toBe(true);
   expect(workspace().assistant.conversation.messages).toEqual([]);
+  await act(() => userEvent.click(page.getByRole("button", { name: "Ask Grace", exact: true })));
+  await send("Private to account B.");
+  await expect.poll(() => posts.length).toBe(5);
+  owner = "hosted-account-c";
+  await act(async () => {
+    const switching = runtime.runPromise(Effect.flatMap(AccountActions, (account) => account.run({ kind: "refresh" })));
+    await billingStarted.promise;
+    try {
+      await expect.poll(() => workspace().assistant.conversation.messages).toEqual([]);
+    } finally {
+      billingReleased.resolve();
+    }
+    expect(await switching).toBe(true);
+  });
 }, 60000);
 
 it("Talk or type without losing the conversation", async () => {
