@@ -586,6 +586,13 @@ pure def listenOnOpen(w: Workspace, token: int, by: WorkspaceActor): Workspace =
   if (c.turn == C::Speaking)
     { ...w, assistant: { ...w.assistant, conversation: { ...c, voice: true, unusable: 0 } } }
   else talk(w, Person)
+pure val eval_witness_canListenOnOpen = (
+  ("setAvailability", { connection: S::Online, reasoning: true, microphone: true, observation: false }, Host),
+  ("changeLifecycle", StartupSucceeded, Host),
+  ("openGrace", Person),
+  ("greetOnOpen", 0, 9, Host),
+  ("listenOnOpen", 1, Host)
+)
 pure def canPurgePrivate(w: Workspace, token: int, messageIndex: int, purgeDraft: bool, by: WorkspaceActor): bool =
   by == Host and A::canPurgePrivate(w.assistant, token, messageIndex, purgeDraft, C::ConversationRuntime)
 pure def purgePrivate(w: Workspace, token: int, messageIndex: int, purgeDraft: bool, by: WorkspaceActor): Workspace = {
