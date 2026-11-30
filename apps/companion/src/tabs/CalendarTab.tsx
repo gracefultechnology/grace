@@ -17,26 +17,22 @@ import {
   type SegmentedOption,
 } from "@repo/ui";
 import { Exit } from "effect";
-import { CalendarCheck2, Car, CheckCircle2, ChevronDown, ChevronUp, Cloud, MapPin, Plus, Trash2 } from "lucide-react";
+import { CalendarCheck2, CheckCircle2, ChevronDown, ChevronUp, Cloud, MapPin, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { resolvedSeniorLabel } from "../../gen/companion.ts";
 import {
   canCreateSharedEvent,
   canDeleteSharedEvent,
-  suggestedTransportFor,
   type CalendarRole,
   type EventKind,
   type ExternalProvider,
   type GraceReceipt,
   type SharedCalendar,
-  type TransportKind,
 } from "../../gen/companion__sharedCalendar.ts";
 import type { TodayDigest } from "../../gen/companion__todayDigest.ts";
 import { EDITOR_ROLES, FAMILY_ROLES, areaConnected, roleIn } from "../companionTypes.ts";
 import { NotConnected } from "../NotConnected.tsx";
 import { shallowEqual, useActionFeedback, useCalendarSelector, useSession, useTodayDigestSelector } from "../useCompanion.ts";
-
-const KNOWN_PLACES = ["Riverside Clinic", "Downtown Lab", "Community Center"] as const;
 
 const EVENT_KIND_OPTIONS: SegmentedOption[] = [
   { value: "Appointment", label: "Appointment" },
@@ -64,21 +60,6 @@ function providerLabel(provider: ExternalProvider): string {
       return "Outlook";
     case "IcsFeed":
       return "Calendar Feed";
-  }
-}
-
-function transportLabel(transport: TransportKind): string {
-  switch (transport) {
-    case "FamilyDriver":
-      return "Family driver";
-    case "TaxiRide":
-      return "Taxi ride";
-    case "BusRoute":
-      return "Bus route";
-    case "Walks":
-      return "Walking";
-    case "NoTransport":
-      return "At home";
   }
 }
 
@@ -180,17 +161,11 @@ function SharedEventComposer({
   const [knownPlace, setKnownPlace] = useState("");
   const [tellSenior, setTellSenior] = useState(true);
 
-  const inferredTransport = suggestedTransportFor(knownPlace.trim());
   const canCreate = canCreateSharedEvent(calendar, eventKind, title.trim(), knownPlace.trim(), tellSenior, author);
 
   return (
     <div className="flex flex-col gap-3 rounded-tile border border-border bg-surface-subtle p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-control font-bold text-foreground">New Shared Event</span>
-        <SignalBadge tone="info" size="sm" icon={<Car size={14} />}>
-          {transportLabel(inferredTransport)}
-        </SignalBadge>
-      </div>
+      <span className="text-control font-bold text-foreground">New Shared Event</span>
 
       {error ? <Alert variant="caution">{error}</Alert> : null}
 
@@ -224,19 +199,6 @@ function SharedEventComposer({
           onChange={(event) => setKnownPlace(event.currentTarget.value)}
           className="h-12 text-detail"
         />
-        <div className="flex flex-wrap gap-1.5">
-          {KNOWN_PLACES.map((place) => (
-            <Button
-              key={place}
-              variant={knownPlace === place ? "primary" : "outline"}
-              size="sm"
-              className="min-h-11 rounded-full"
-              onClick={() => setKnownPlace(place)}
-            >
-              {place}
-            </Button>
-          ))}
-        </div>
       </div>
 
       <label className="flex min-h-11 cursor-pointer items-center gap-3 rounded-tile bg-card px-3.5 py-2 text-control font-bold text-foreground">
@@ -350,9 +312,11 @@ export function CalendarTab() {
             >
               {calendar.title}
             </span>
-            <span className="flex items-center gap-1.5 text-detail text-muted-foreground">
-              <MapPin aria-hidden size={14} /> {calendar.knownPlace || "Home"} · {transportLabel(calendar.inferredTransport)}
-            </span>
+            {calendar.knownPlace ? (
+              <span className="flex items-center gap-1.5 text-detail text-muted-foreground">
+                <MapPin aria-hidden size={14} /> {calendar.knownPlace}
+              </span>
+            ) : null}
             <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
               <SignalBadge tone="info" size="sm" icon={<CheckCircle2 size={14} />}>
                 {receiptLabel(calendar.graceReceipt, seniorLabel)}

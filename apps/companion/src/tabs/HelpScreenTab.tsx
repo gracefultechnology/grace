@@ -4,13 +4,13 @@ import type { TodayDigest } from "../../gen/companion__todayDigest.ts";
 import { NotConnected } from "../NotConnected.tsx";
 import { areaConnected } from "../companionTypes.ts";
 import { useSession, useTodayDigestSelector } from "../useCompanion.ts";
-import { CallsSection } from "./CallsSection.tsx";
+import { CallsSection, type CallTranscript } from "./CallsSection.tsx";
 import { EmergencySection } from "./EmergencySection.tsx";
 import { RemoteSection } from "./RemoteSection.tsx";
 
 const selectSeniorName = (today: TodayDigest) => today.seniorName;
 
-export function HelpScreenTab() {
+export function HelpScreenTab(transcript: CallTranscript) {
   const session = useSession();
   const seniorLabel = resolvedSeniorLabel(useTodayDigestSelector(selectSeniorName));
   const connected = areaConnected(session, "remote") && areaConnected(session, "calls") && areaConnected(session, "emergency");
@@ -19,7 +19,7 @@ export function HelpScreenTab() {
     <div data-companion-tab="help-screen" className="flex flex-col gap-4">
       {connected ? null : <NotConnected />}
       <RemoteSection seniorLabel={seniorLabel} />
-      <CallsSection seniorLabel={seniorLabel} />
+      <CallsSection seniorLabel={seniorLabel} {...transcript} />
       <EmergencySection />
     </div>
   );

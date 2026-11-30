@@ -4,7 +4,7 @@ import { EDITOR_ROLES, PRIMARY_ROLES, newId, type HouseholdSession } from "../co
 import type { CompanionNativeBridge } from "../nativePlugins.ts"
 import { actorFor, bridgeCall, ensureAllowed } from "./session.vibe"
 
-export interface DocumentScopesInput {
+interface DocumentScopesInput {
   readonly visibility: DocVisibility
   readonly allowAgent: boolean
   readonly allowExternalCall: boolean

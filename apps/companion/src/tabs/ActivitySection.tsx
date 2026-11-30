@@ -29,7 +29,7 @@ function auditCategoryLabel(category: string): string {
 export function ActivitySection() {
   const auditLogOpen = useVaultManagerSelector(selectAuditLogOpen);
   const { error, run } = useActionFeedback();
-  const [records, setRecords] = useState<readonly EnclaveAuditChainRecord[]>([]);
+  const [records, setRecords] = useState<readonly EnclaveAuditChainRecord[]>();
 
   return (
     <section aria-label="Activity log" className="flex flex-col gap-3 rounded-card border border-border bg-card p-5 shadow-float">
@@ -50,8 +50,9 @@ export function ActivitySection() {
         View Activity Log
       </Button>
 
-      {auditLogOpen ? (
+      {auditLogOpen && records !== undefined ? (
         <div className="flex flex-col gap-1.5">
+          {records.length === 0 ? <p className="m-0 text-detail text-muted-foreground">No activity recorded.</p> : null}
           {records.map((entry) => (
             <div
               key={entry.seq}

@@ -3,7 +3,7 @@ import type { EventKind, Machine } from "../../gen/companion__sharedCalendar.eff
 import { EDITOR_ROLES, FAMILY_ROLES, type HouseholdSession } from "../companionTypes.ts"
 import { actorFor } from "./session.vibe"
 
-export interface CreateCalendarEventInput {
+interface CreateCalendarEventInput {
   readonly kind: EventKind
   readonly title: string
   readonly knownPlace: string

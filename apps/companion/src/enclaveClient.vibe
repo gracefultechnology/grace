@@ -47,7 +47,7 @@ export service EnclaveClient {
   openBreakGlass(): void!EnclaveRequestError
 }
 
-export function configuredEnclaveOrigin(): string {
+function configuredEnclaveOrigin(): string {
   const raw = import.meta.env.VITE_ENCLAVE_API_ORIGIN
   return typeof raw === "string" ? raw.trim() : ""
 }

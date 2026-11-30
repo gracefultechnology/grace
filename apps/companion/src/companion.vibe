@@ -103,7 +103,6 @@ export effect function readCompanion() {
 }
 
 export {
-  CompanionSession,
   NotificationsMachine,
   RemoteHelpMachine,
   ServicesHubMachine,

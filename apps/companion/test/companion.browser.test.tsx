@@ -104,6 +104,8 @@ it('Exercises all 5 companion tabs end to end (spec/companion/index.md, "Story: 
     "vault-circle",
   ]);
 
+  await expect.element(page.getByText("No report from this tablet yet.")).toBeVisible();
+  expect(document.body.textContent).not.toMatch(/\d%|Offline|ago/);
   await runtime.runPromise(
     Effect.flatMap(TodayDigestMachine, (m) =>
       Effect.all([
@@ -118,6 +120,7 @@ it('Exercises all 5 companion tabs end to end (spec/companion/index.md, "Story: 
   );
   await expect.element(header).toHaveTextContent("Arthur");
   await expect.element(page.getByText("Needs help")).toBeVisible();
+  await expect.element(page.getByText("62%")).toBeVisible();
   await expect.element(page.getByRole("switch", { name: "Activity sharing" })).not.toBeInTheDocument();
   await expect.element(page.getByRole("button", { name: "Dismiss" })).not.toBeInTheDocument();
 
@@ -147,9 +150,11 @@ it('Exercises all 5 companion tabs end to end (spec/companion/index.md, "Story: 
   await page.getByRole("button", { name: /^Calendar/ }).click();
   await page.getByRole("button", { name: "Add Event" }).click();
   await expect.element(page.getByRole("checkbox", { name: "Tell Arthur" })).toBeVisible();
+  expect(document.body.textContent).not.toMatch(/Riverside|Downtown Lab|Community Center|At home/);
   await userEvent.type(page.getByLabelText("Event title"), "Dr. Patel Checkup");
   await page.getByRole("button", { name: "Save Shared Event" }).click();
   await expect.element(page.getByText("Dr. Patel Checkup")).toBeVisible();
+  expect(document.body.textContent).not.toMatch(/At home|Family driver|Home ·/);
   await runtime.runPromise(Effect.flatMap(SharedCalendarMachine, (m) => m.send({ type: "recordGraceDelivery" }, "GraceAssistant")));
   await expect.element(page.getByText("Grace told Arthur")).toBeVisible();
   await page.getByRole("button", { name: "Delete Event" }).click();
@@ -191,12 +196,15 @@ it('Exercises all 5 companion tabs end to end (spec/companion/index.md, "Story: 
   await expect.element(sendBtn).toBeEnabled();
   await sendBtn.click();
   await expect.element(page.getByText(/Ready to help/)).toBeVisible();
+  await page.getByRole("button", { name: /^Today/ }).click();
+  await page.getByRole("button", { name: /^Help & Screen/ }).click();
+  await expect.element(page.getByText(/Ready to help/)).toBeVisible();
   await page.getByRole("button", { name: "End Call" }).click();
   await expect.element(page.getByRole("button", { name: "End Call" })).not.toBeInTheDocument();
 
   await runtime.runPromise(Effect.flatMap(RemoteHelpMachine, (m) => m.send({ type: "triggerEmergencyResponse" }, "SeniorTablet")));
-  await page.getByRole("button", { name: "View Medical Info (15 min)" }).click();
-  await expect.element(page.getByText("Medical info only — passwords and billing stay locked.")).toBeVisible();
+  await page.getByRole("button", { name: "Request Medical Access (15 min)" }).click();
+  await expect.element(page.getByText("Medical access was granted for 15 minutes. Viewing it in this app isn’t set up yet.")).toBeVisible();
   const cancelEmergencyBtn = page.getByRole("button", { name: "Cancel Emergency" });
   await expect.element(cancelEmergencyBtn).toBeVisible();
   const pillRect = cancelEmergencyBtn.element().getBoundingClientRect();
@@ -205,23 +213,16 @@ it('Exercises all 5 companion tabs end to end (spec/companion/index.md, "Story: 
   const topHits = document.elementsFromPoint(pillRect.left + pillRect.width / 2, pillRect.top + pillRect.height / 2);
   expect(topHits[0]?.closest("[data-safe-zone='emergency-cancel']")).not.toBeNull();
   await cancelEmergencyBtn.click();
-  await expect.element(page.getByText("Standby")).toBeVisible();
+  await expect.element(page.getByText("Emergency Active")).not.toBeInTheDocument();
+  await expect.element(page.getByText("Standby")).not.toBeInTheDocument();
 
   await page.getByRole("button", { name: /^Vault & Circle/ }).click();
   await page.getByRole("button", { name: "Unlock Vault" }).click();
   await expect.element(page.getByText("Unlocked")).toBeVisible();
 
-  await userEvent.type(page.getByLabelText("Account name"), "Utility Portal");
-  await userEvent.type(page.getByLabelText("Password"), "top-secret-password");
-  await page.getByRole("button", { name: "Save Password" }).click();
-  await expect.element(page.getByText("Utility Portal")).toBeVisible();
-
-  await runtime.runPromise(Effect.flatMap(VaultManagerMachine, (m) => m.send({ type: "revokeMemberAccess" }, "PrimaryCaregiver")));
-  await userEvent.type(page.getByLabelText("New password for Utility Portal"), "fresh-rotated-pass-99");
-  await page.getByRole("button", { name: "Update Password" }).click();
-  await expect.element(page.getByLabelText("New password for Utility Portal")).not.toBeInTheDocument();
-  const vaultAfterRotate = await runtime.runPromise(Effect.flatMap(VaultManagerMachine, (m) => m.get()));
-  expect(vaultAfterRotate.item.needsRotation).toBe(false);
+  await expect.element(page.getByText("Sharing passwords isn’t set up yet.")).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Save Password" })).not.toBeInTheDocument();
+  await expect.element(page.getByText("Shared with caregiver")).not.toBeInTheDocument();
 
   await page.getByRole("button", { name: "Scan Document" }).click();
   await expect.element(page.getByText("Scanned Document")).toBeVisible();
@@ -232,6 +233,12 @@ it('Exercises all 5 companion tabs end to end (spec/companion/index.md, "Story: 
   );
   await expect.element(page.getByText("Held-Back Document")).toBeVisible();
 
+  await page.getByRole("button", { name: "View Activity Log" }).click();
+  await expect.element(page.getByText("Password saved to vault")).toBeVisible();
+  await page.getByRole("button", { name: /^Today/ }).click();
+  await page.getByRole("button", { name: /^Vault & Circle/ }).click();
+  await expect.element(page.getByRole("region", { name: "Activity log" })).toBeVisible();
+  await expect.element(page.getByText("No activity recorded.")).not.toBeInTheDocument();
   await page.getByRole("button", { name: "View Activity Log" }).click();
   await expect.element(page.getByText("Password saved to vault")).toBeVisible();
 });

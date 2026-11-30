@@ -117,11 +117,15 @@ it.effect(
 
         try shell.changeCarePlan("Independent")
         const afterIndependent = try today.get()
+        const samePlan = try refusal(shell.changeCarePlan("Independent"))
         try today.send({ type: "setSharingEnabled", allowSharing: false }, "SeniorOwner")
         const afterPause = try today.get()
 
         try Effect.try(() => {
           assert.strictEqual(fresh.seniorName, "")
+          assert.strictEqual(fresh.tabletReported, false)
+          assert.strictEqual(withStuck.tabletReported, true)
+          assert.strictEqual(samePlan, "That plan is already on.")
           assert.deepStrictEqual(fresh.entries, [])
           assert.strictEqual(canChangeCarePlanMode(fresh, "Collaborative", "PrimaryCaregiver"), false)
           assert.strictEqual(Exit.isFailure(refusedWhileIndependent), true)
@@ -283,7 +287,7 @@ it.effect(
 )
 
 it.effect(
-  'Vault manager gates on attestation and biometrics, seals natively, rotates flagged passwords, quarantines secrets and reads the household chain (spec/companion/vaultManager.md, "Story: Gate all vault operations on biometrics and device attestation while isolating raw secrets"; spec/companion/vaultManager.md, "Story: Scan, verify and configure 5-scope document sharing and inspect the household audit log")',
+  'Vault manager gates on attestation and biometrics, stores no password, quarantines secrets and reads the household chain (spec/companion/vaultManager.md, "Story: Gate all vault operations on biometrics and device attestation while isolating raw secrets"; spec/companion/vaultManager.md, "Story: Scan, verify and configure 5-scope document sharing and inspect the household audit log")',
   () =>
     effect {
       const fixture = enclaveFixture()
@@ -309,13 +313,6 @@ it.effect(
         const lockedScan = try exit(shell.scanDocument())
         const lockedLog = try exit(shell.readActivityLog())
         try shell.unlockVault()
-        try shell.saveVaultPassword({ label: "Utility Portal", secretInput: "secret-pass-value", shareWithMember: true })
-        const saved = try vault.get()
-        try vault.send({ type: "revokeMemberAccess" }, "PrimaryCaregiver")
-        const afterRevoke = try vault.get()
-        try shell.rotateFlaggedPassword("rotated-secret-value")
-        const afterRotate = try vault.get()
-
         try shell.scanDocument()
         try shell.verifyDocument()
         try shell.updateDocumentScopes({
@@ -336,11 +333,6 @@ it.effect(
           assert.strictEqual(Exit.isFailure(unverifiedUnlock), true)
           assert.strictEqual(Exit.isFailure(lockedScan), true)
           assert.strictEqual(Exit.isFailure(lockedLog), true)
-          assert.notStrictEqual(saved.item.itemId, "")
-          assert.strictEqual(afterRevoke.vaultEpoch, 2)
-          assert.strictEqual(afterRevoke.item.needsRotation, true)
-          assert.strictEqual(afterRotate.item.needsRotation, false)
-          assert.strictEqual(afterRotate.item.itemId, saved.item.itemId)
           assert.strictEqual(afterVerifiedDoc.doc.externalCallShareable, true)
           assert.strictEqual(afterLeak.doc.ocrStatus, "QuarantinedSecret")
           assert.strictEqual(afterLeak.doc.agentContextAllowed, false)
@@ -348,7 +340,8 @@ it.effect(
           assert.deepStrictEqual(records, [])
           assert.strictEqual(afterLog.auditLogOpen, true)
           assert.strictEqual(fixture.requests.includes(`GET ${ORIGIN}/audit/chain`), true)
-          assert.strictEqual(fixture.bodies.some((body) => JSON.stringify(body).includes("secret")), false)
+          assert.deepStrictEqual(fixture.bodies, [])
+          assert.deepStrictEqual(Object.keys(shell).filter((action) => /password/i.test(action)), [])
         })
       }
     },
@@ -360,7 +353,6 @@ it.effect(
     effect {
       const base = permissiveNativeBridge()
       let bioVerified = false
-      let failSeal = false
       let prompts = 0
       const bridge = {
         ...base,
@@ -370,8 +362,6 @@ it.effect(
             prompts += 1
             return Promise.resolve({ verified: bioVerified, verifiedAtEpochSec: 1 })
           },
-          sealSecretPayload: (opts: { readonly itemId: string; readonly epoch: number; readonly secretPayload: string }) =>
-            failSeal ? Promise.reject(new Error("StrongBox busy")) : base.vault.sealSecretPayload(opts),
         },
       }
 
@@ -384,10 +374,6 @@ it.effect(
         const deniedUnlock = try exit(shell.unlockVault())
         const helpAfterDeny = try help.get()
         const vaultAfterDeny = try vault.get()
-        const lockedSave = try exit(
-          shell.saveVaultPassword({ label: "Portal", secretInput: "secret-0", shareWithMember: false }),
-        )
-
         bioVerified = true
         try shell.requestRemoteScreen("ViewOnly")
         try shell.stopRemoteScreen()
@@ -404,25 +390,11 @@ it.effect(
 
         bioVerified = true
         try shell.unlockVault()
-        failSeal = true
-        const failedSave = try exit(
-          shell.saveVaultPassword({ label: "Fail Portal", secretInput: "secret-1", shareWithMember: true }),
-        )
-        const vaultAfterFailedSave = try vault.get()
-        failSeal = false
-        try shell.saveVaultPassword({ label: "Bank Portal", secretInput: "secret-2", shareWithMember: true })
-        try vault.send({ type: "revokeMemberAccess" }, "PrimaryCaregiver")
-        failSeal = true
-        const failedRotate = try exit(shell.rotateFlaggedPassword("new-secret-3"))
-        const vaultAfterFailedRotate = try vault.get()
-        failSeal = false
-        try shell.rotateFlaggedPassword("new-secret-3")
-        const vaultAfterRotate = try vault.get()
+        const vaultAfterUnlock = try vault.get()
 
         try Effect.try(() => {
           assert.strictEqual(Exit.isFailure(deniedHelp), true)
           assert.strictEqual(Exit.isFailure(deniedUnlock), true)
-          assert.strictEqual(Exit.isFailure(lockedSave), true)
           assert.strictEqual(helpAfterDeny.biometricVerifiedAt, -1)
           assert.strictEqual(helpAfterDeny.remotePhase, "IdleHelp")
           assert.strictEqual(vaultAfterDeny.biometricUnlocked, false)
@@ -431,11 +403,7 @@ it.effect(
           assert.strictEqual(Exit.isFailure(expired), true)
           assert.strictEqual(helpAfterExpiry.clockSec >= 121, true)
           assert.strictEqual(biometricFresh(helpAfterExpiry), false)
-          assert.strictEqual(Exit.isFailure(failedSave), true)
-          assert.strictEqual(vaultAfterFailedSave.item.hasItem, false)
-          assert.strictEqual(Exit.isFailure(failedRotate), true)
-          assert.strictEqual(vaultAfterFailedRotate.item.needsRotation, true)
-          assert.strictEqual(vaultAfterRotate.item.needsRotation, false)
+          assert.strictEqual(vaultAfterUnlock.biometricUnlocked, true)
         })
       }
     },
@@ -641,9 +609,6 @@ it.effect(
         const failedBreakGlass = try exit(shell.openEmergencyBreakGlass())
         const failedResolve = try exit(shell.resolveEmergencySos())
         const helpAfterFailedResolve = try help.get()
-        const failedSave = try exit(
-          shell.saveVaultPassword({ label: "Portal", secretInput: "secret-1", shareWithMember: false }),
-        )
         const failedLog = try exit(shell.readActivityLog())
         const vaultAfterFailures = try vault.get()
 
@@ -684,9 +649,7 @@ it.effect(
           assert.strictEqual(Exit.isFailure(failedBreakGlass), true)
           assert.strictEqual(Exit.isFailure(failedResolve), true)
           assert.strictEqual(helpAfterFailedResolve.emergencyState, "SosTriggered")
-          assert.strictEqual(Exit.isFailure(failedSave), true)
           assert.strictEqual(Exit.isFailure(failedLog), true)
-          assert.strictEqual(vaultAfterFailures.item.hasItem, false)
           assert.strictEqual(vaultAfterFailures.auditLogOpen, false)
         })
       }

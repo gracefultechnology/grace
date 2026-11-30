@@ -18,13 +18,9 @@ export function EmergencySection() {
     <section aria-label="Emergency help" className="flex flex-col gap-3 rounded-card border border-border bg-card p-5 shadow-float">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="m-0 text-body font-bold text-foreground">Emergency</h2>
-        {connected ? (
-          <SignalBadge
-            tone={emergencyState === "SosIdle" ? "ok" : "destructive"}
-            size="sm"
-            icon={<ShieldAlert size={14} />}
-          >
-            {emergencyState === "SosIdle" ? "Standby" : "Emergency Active"}
+        {connected && emergencyState !== "SosIdle" ? (
+          <SignalBadge tone="destructive" size="sm" icon={<ShieldAlert size={14} />}>
+            Emergency Active
           </SignalBadge>
         ) : null}
       </div>
@@ -40,12 +36,12 @@ export function EmergencySection() {
           className="min-h-12 self-start rounded-full"
           onClick={() => void run((shell) => shell.openEmergencyBreakGlass())}
         >
-          View Medical Info (15 min)
+          Request Medical Access (15 min)
         </Button>
       ) : null}
 
       {emergencyState === "SosBreakGlassViewing" ? (
-        <p className="m-0 text-detail text-foreground">Medical info only — passwords and billing stay locked.</p>
+        <p className="m-0 text-detail text-foreground">Medical access was granted for 15 minutes. Viewing it in this app isn&rsquo;t set up yet.</p>
       ) : null}
     </section>
   );

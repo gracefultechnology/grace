@@ -18,6 +18,7 @@ import type { TodayDigest } from "../gen/companion__todayDigest.ts";
 import type { CompanionVaultManager } from "../gen/companion__vaultManager.ts";
 import { createCompanionRuntime } from "./companion.vibe";
 import { FAMILY_ROLES, PRIMARY_ROLES, areaConnected, careModeLabel, roleIn } from "./companionTypes.ts";
+import type { CallTranscript } from "./tabs/CallsSection.tsx";
 import { TodayTab } from "./tabs/TodayTab.tsx";
 import {
   CompanionContext,
@@ -195,6 +196,7 @@ function CompanionTabBarConnected({
 
 function CompanionShellView({ initialTab }: { readonly initialTab: CompanionTab }) {
   const [activeTab, setActiveTab] = useState<CompanionTab>(initialTab);
+  const [sentMessages, setSentMessages] = useState<CallTranscript["sentMessages"]>([]);
 
   return (
     <div
@@ -209,7 +211,7 @@ function CompanionShellView({ initialTab }: { readonly initialTab: CompanionTab 
             {activeTab === "TodayTab" ? <TodayTab onOpenTab={setActiveTab} /> : null}
             {activeTab === "CalendarTab" ? <CalendarTab /> : null}
             {activeTab === "ServicesTab" ? <ServicesTab /> : null}
-            {activeTab === "HelpScreenTab" ? <HelpScreenTab /> : null}
+            {activeTab === "HelpScreenTab" ? <HelpScreenTab sentMessages={sentMessages} setSentMessages={setSentMessages} /> : null}
             {activeTab === "VaultCircleTab" ? <VaultCircleTab /> : null}
           </Suspense>
         </main>

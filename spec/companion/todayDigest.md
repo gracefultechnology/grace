@@ -38,6 +38,7 @@ type TodayDigest = {
   sharingEnabled: bool,
   entries: List[DigestEntry],
   nextSeq: int,
+  tabletReported: bool,
   health: TabletHealth,
   diagnosticScoresShown: int
 }
@@ -48,6 +49,7 @@ pure val initial: TodayDigest = {
   sharingEnabled: true,
   entries: List(),
   nextSeq: 1,
+  tabletReported: false,
   health: { batteryPct: 0, wifi: WifiOffline, lastSeenMin: 0, stuckTask: NoStuckTask },
   diagnosticScoresShown: 0
 }
@@ -82,7 +84,7 @@ pure def lawDiagnosticScoreAlwaysRefused(d: TodayDigest, level: VisibilityLevel,
   not(canRecordRhythm(d, DiagnosticScore, level, minuteOfDay, TabletHost))
 ```
 
-### The senior's display name is dynamic and never blank
+### The senior's display name is dynamic and, once known, never blanked
 
 Updating the senior profile changes the displayed name used across Today headers and timelines while rejecting empty labels, so a name once known is never blanked.
 
@@ -103,7 +105,7 @@ pure def stepDisplayNameNeverBlanked(before: TodayDigest, after: TodayDigest): b
 
 ### Tablet health telemetry stays bounded and respects sharing privacy
 
-Health reports update battery percentage (`0` to `100`), Wi-Fi status, monotonic last-seen time, and active stuck-task alerts. While the senior has paused activity sharing, stuck-task details are withheld so only basic device readiness remains visible. Either the senior or the tablet host clears a stuck-task banner once resolved.
+Health reports update battery percentage (`0` to `100`), Wi-Fi status, monotonic last-seen time, and active stuck-task alerts. While the senior has paused activity sharing, stuck-task details are withheld so only basic device readiness remains visible. Until the tablet's first report arrives nothing is known about it, so no battery, Wi-Fi or last-seen value is shown. Either the senior or the tablet host clears a stuck-task banner once resolved.
 
 ```quint
 pure def canUpdateTabletHealth(d: TodayDigest, batteryPct: int, wifi: WifiStatus, lastSeenMin: int, stuckTask: StuckTaskKind, by: DigestActor): bool =
@@ -111,13 +113,19 @@ pure def canUpdateTabletHealth(d: TodayDigest, batteryPct: int, wifi: WifiStatus
   lastSeenMin >= d.health.lastSeenMin and (stuckTask == NoStuckTask or d.sharingEnabled)
 
 pure def updateTabletHealth(d: TodayDigest, batteryPct: int, wifi: WifiStatus, lastSeenMin: int, stuckTask: StuckTaskKind, by: DigestActor): TodayDigest =
-  { ...d, health: { batteryPct: batteryPct, wifi: wifi, lastSeenMin: lastSeenMin, stuckTask: stuckTask } }
+  { ...d, tabletReported: true, health: { batteryPct: batteryPct, wifi: wifi, lastSeenMin: lastSeenMin, stuckTask: stuckTask } }
 
 pure def canClearStuckTask(d: TodayDigest, by: DigestActor): bool =
   (by == TabletHost or by == SeniorOwner) and d.health.stuckTask != NoStuckTask
 
 pure def clearStuckTask(d: TodayDigest, by: DigestActor): TodayDigest =
   { ...d, health: { ...d.health, stuckTask: NoStuckTask } }
+
+pure def alwaysStuckTaskWasReported(d: TodayDigest): bool =
+  d.health.stuckTask != NoStuckTask implies d.tabletReported
+
+pure def stepTabletReportNeverForgotten(before: TodayDigest, after: TodayDigest): bool =
+  before.tabletReported implies after.tabletReported
 
 pure def alwaysTabletHealthBoundsValid(d: TodayDigest): bool =
   d.health.batteryPct >= 0 and d.health.batteryPct <= 100 and

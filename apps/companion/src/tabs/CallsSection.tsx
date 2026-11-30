@@ -3,7 +3,7 @@ import type { CallMedia } from "@repo/shared";
 import { Alert, Button, Input, Panel, SignalBadge } from "@repo/ui";
 import { Exit } from "effect";
 import { MessageSquare, Phone, PhoneOff, Video } from "lucide-react";
-import { useState } from "react";
+import { useState, type Dispatch, type SetStateAction } from "react";
 import { canEndFamilyCall, canStartFamilyCall, type CompanionRemoteHelp } from "../../gen/companion__remoteHelp.ts";
 import { FAMILY_ROLES, areaConnected, roleIn } from "../companionTypes.ts";
 import { useActionFeedback, useRemoteHelpSelector, useSession } from "../useCompanion.ts";
@@ -26,12 +26,20 @@ function callStatusLabel(callState: CompanionRemoteHelp["callState"]): string {
   }
 }
 
-export function CallsSection({ seniorLabel }: { readonly seniorLabel: string }) {
+export interface CallTranscript {
+  readonly sentMessages: readonly SentMessage[];
+  readonly setSentMessages: Dispatch<SetStateAction<readonly SentMessage[]>>;
+}
+
+export function CallsSection({
+  seniorLabel,
+  sentMessages,
+  setSentMessages,
+}: CallTranscript & { readonly seniorLabel: string }) {
   const session = useSession();
   const help = useRemoteHelpSelector(selectHelp);
   const { error, run } = useActionFeedback();
   const [rttDraft, setRttDraft] = useState("");
-  const [sentMessages, setSentMessages] = useState<readonly SentMessage[]>([]);
   const role = roleIn(session, "calls", FAMILY_ROLES);
 
   if (!areaConnected(session, "calls")) return null;
@@ -41,8 +49,9 @@ export function CallsSection({ seniorLabel }: { readonly seniorLabel: string }) 
   const canEndCall = role !== undefined && canEndFamilyCall(help, role);
 
   const startCall = (media: CallMedia) => {
-    setSentMessages([]);
-    void run((shell) => shell.startTrustedCall(media));
+    void run((shell) => shell.startTrustedCall(media)).then((exit) => {
+      if (Exit.isSuccess(exit)) setSentMessages([]);
+    });
   };
 
   return (
