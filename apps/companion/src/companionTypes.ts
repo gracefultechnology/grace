@@ -28,7 +28,6 @@ export const NOT_CONNECTED = "Not connected to a household yet.";
 export const PRIMARY_ROLES = ["PrimaryCaregiver"] as const;
 export const EDITOR_ROLES = ["PrimaryCaregiver", "CaregiverEditor"] as const;
 export const FAMILY_ROLES = ["PrimaryCaregiver", "CaregiverEditor", "FamilyMember"] as const;
-export const CAREGIVER_ROLES = ["PrimaryCaregiver", "CaregiverEditor", "FamilyMember", "CareHelper"] as const;
 
 /** @throws {never} */
 export function areaConnected(session: HouseholdSession, area: HouseholdArea): boolean {
