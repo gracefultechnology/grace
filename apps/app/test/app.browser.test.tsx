@@ -1742,7 +1742,10 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
       nextTranscript = said[2];
       await talk();
       await expect.poll(() => [conversation().turn, texts().at(-1)]).toEqual(["Listening", question]);
-      await expect.poll(() => [conversation().turn, conversation().voice, tracks()], { timeout: 12_000 }).toEqual(["Ready", false, ["ended", "ended", "ended"]]);
+      // spec/app/conversation.md, "Listening waits for her first word for as long as Grace is open"
+      await Effect.runPromise(Effect.sleep("9 seconds"));
+      expect([conversation().turn, conversation().voice, tracks()]).toEqual(["Listening", true, ["ended", "ended", "live"]]);
+      await stopMic(3);
       expect([texts().slice(-2), conversation().question, conversation().answers]).toEqual([[said[2], question], true, chips]);
       await expect.element(page.getByRole("button", { name: chips[1] })).toBeEnabled();
 
