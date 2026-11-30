@@ -1,10 +1,11 @@
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs, { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import os, { tmpdir } from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
 import { AuditLogService, auditLogLive, minRetentionDays, type ChainedAuditRecord } from "@repo/shared";
 import { Effect } from "effect";
 import { describe, expect, test } from "vitest";
@@ -39,8 +40,13 @@ import {
   type DrRestoreManifest,
   type UnsignedDrRestoreManifest,
 } from "../src/index.ts";
+import { readSource, serve } from "../src/tour/apps.ts";
+import { playVideo, stillProblem } from "../src/tour/footage.ts";
+import { launchBrowser, morningZone, recordTake } from "../src/tour/recorder.ts";
+import type { Expectation, Step, Steps, Target } from "../src/tour/scenes.ts";
 
 const templateRoot = path.resolve(import.meta.dirname, "../../..");
+const TAKES_AT_ONCE = 8;
 const mainPath = path.resolve(import.meta.dirname, "../src/main.ts");
 
 function createRecorder(): { readonly io: CliIo; readonly out: () => string; readonly err: () => string } {
@@ -62,6 +68,48 @@ function createRecorder(): { readonly io: CliIo; readonly out: () => string; rea
 
 function parseJson(raw: string): unknown {
   return JSON.parse(raw) as unknown;
+}
+
+const git = (cwd: string, ...args: readonly string[]) => promisify(execFile)("git", ["-c", "user.name=t", "-c", "user.email=t@example.test", "-c", "protocol.file.allow=always", ...args], { cwd });
+
+async function commitAll(cwd: string, message: string): Promise<string> {
+  await git(cwd, "add", "-A");
+  await git(cwd, "commit", "-q", "--allow-empty", "-m", message);
+  return (await git(cwd, "rev-parse", "HEAD")).stdout.trim();
+}
+
+async function tourProject(dir: string): Promise<void> {
+  const write = (file: string, body: string, mode?: number) => {
+    const target = path.join(dir, file);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, body, mode === undefined ? {} : { mode });
+  };
+  write(".gitignore", "node_modules\ndist\n");
+  for (const name of ["shared", "platform", "concierge"]) {
+    write(`packages/${name}/src.js`, "export {}");
+    write(`packages/${name}/dist/src.js`, "export {}");
+    write(`packages/${name}/gen/model.ts`, "export {}");
+    write(`packages/${name}/node_modules/.bin/vibelang`, `#!/usr/bin/env node
+      const out = process.argv.at(-1);
+      require("node:fs").mkdirSync(out, { recursive: true });
+      require("node:fs").copyFileSync("src.js", out + "/src.js");`, 0o755);
+  }
+  write("packages/design-system/generated/tokens.css", "");
+  for (const [name, body] of [
+    ["app", '<nav aria-label="Rail"><button aria-current="page">Page 1</button></nav>'],
+    ["companion", '<nav aria-label="Companion navigation"><button aria-current="page">Today</button></nav><p>Margaret paused on a website prompt</p>'],
+  ] as const) {
+    write(`apps/${name}/index.html`, `<!doctype html><meta name="viewport" content="width=device-width">${body}`);
+    write(`apps/${name}/gen/model.ts`, "export {}");
+    write(`apps/${name}/node_modules/vite/bin/vite.js`, `
+      const fs = require("node:fs");
+      const out = process.argv[process.argv.indexOf("--outDir") + 1];
+      fs.mkdirSync(out, { recursive: true });
+      if (Object.keys(process.env).some((name) => name.startsWith("VITE_"))) throw new Error("built with VITE_ settings");
+      fs.copyFileSync("index.html", out + "/index.html");`);
+  }
+  await git(dir, "init", "-q");
+  await commitAll(dir, "project");
 }
 
 async function runRecorded(argv: readonly string[], rootDir = templateRoot, cwd = templateRoot) {
@@ -145,7 +193,7 @@ describe("project CLI", () => {
     const human = await runRecorded(["--help"]);
     expect(human.exitCode).toBe(0);
     expect(human.out).toContain("Usage: pnpm cli <command> [options]");
-    const names = ["status", "deploy", "verify-live", "walkthrough", "benchmark", "audit", "dr", "privacy", "enclave"];
+    const names = ["status", "deploy", "verify-live", "walkthrough", "benchmark", "audit", "dr", "privacy", "enclave", "tour"];
     for (const name of names) expect(human.out).toContain(name);
 
     const structured = await runRecorded(["help", "--json"]);
@@ -1019,6 +1067,419 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
       }
     });
   });
+
+  test("tour refuses unsafe inputs and never reports an unproven scene as recorded", async () => {
+    await withTempDir(async (dir) => {
+      const used = path.join(dir, "used");
+      fs.mkdirSync(used);
+      fs.writeFileSync(path.join(used, "keep.txt"), "mine");
+      const nonEmpty = await runRecorded(["tour", "--out", used, "--json"]);
+      const unknown = await runRecorded(["tour", "--out", path.join(dir, "new"), "--scenes", "9.9"]);
+      const missing = await runRecorded(["tour"]);
+      expect([nonEmpty.exitCode, unknown.exitCode, missing.exitCode]).toEqual([2, 2, 2]);
+      expect(fs.readdirSync(used)).toEqual(["keep.txt"]);
+      expect(fs.existsSync(path.join(dir, "new"))).toBe(false);
+
+      const nothing = await runRecorded(["tour", "--out", path.join(dir, "new"), "--scenes", "5.2"]);
+      const underFile = await runRecorded(["tour", "--out", path.join(used, "keep.txt", "sub")]);
+      expect([nothing.exitCode, underFile.exitCode]).toEqual([2, 2]);
+
+      const canary: string[] = [];
+      const outside = http.createServer((request, response) => {
+        canary.push(request.url ?? "");
+        response.end();
+      });
+      outside.on("upgrade", (request, socket) => {
+        canary.push(request.url ?? "");
+        socket.destroy();
+      });
+      outside.on("connection", () => canary.push("connection"));
+      await new Promise<void>((resolve) => {
+        outside.listen(0, "127.0.0.1", resolve);
+      });
+      const address = outside.address();
+      if (address === null || typeof address === "string") throw new Error("no port");
+      const other = `127.0.0.1:${String(address.port)}`;
+      const says = (word: string) => `said.textContent='${word}'`;
+      const overlay = (css: string) => `document.body.insertAdjacentHTML('beforeend', '<div style="position:fixed;inset:0;${css}"></div>')`;
+      const stripes = "background:repeating-linear-gradient(silver 0 6px,black 6px 12px)";
+      const actions: readonly (readonly [string, string])[] = [
+        ["Works", says("Done")],
+        ["Dead", ""],
+        ["Late", `new Animation(new KeyframeEffect(said, null, 9000)).play(); said.animate([], 9000).onfinish = () => { ${says("Done")} }`],
+        ["Flash", `${says("Done")}; said.animate([], 600).onfinish = () => { ${says("Oops")} }`],
+        ["Ghost", `${says("Done")}; said.style.opacity = 0`],
+        ["Faint", `${says("Done")}; said.style.opacity = 0.12`],
+        ["Cover", `[...document.querySelectorAll('p')].filter((p) => p.textContent === 'Banner').forEach((p) => p.remove()); document.body.insertAdjacentHTML('beforeend', '<div style="position:fixed;inset:0;background:silver"></div>')`],
+        ["White", `${says("Done")}; said.style.color = 'white'`],
+        ["Clipped", `box.innerHTML = '<div style=height:200px></div><p>Done</p>'`],
+        ["Blank", "document.body.innerHTML=''"],
+        ["Leave", "location.href='/nope'"],
+        ["Reload", "location.reload()"],
+        ["Missing", `${says("Done")}; fetch('/missing.css')`],
+        ["Throws", `${says("Done")}; console.error('boundary')`],
+        ["Outside", `fetch('http://${other}/fetch').catch(() => { ${says("Done")} })`],
+        ["Shared", `new SharedWorker('/shared.js'); ${says("Done")}`],
+        ["Socket", `new Worker('/socket.js'); ${says("Done")}`],
+        ["Turn", `${says("Done")}; new RTCPeerConnection({ iceServers: [{ urls: 'turn:${other}?transport=tcp', username: 'a', credential: 'b' }] })`],
+        ["Pair", `box.innerHTML = '<p>Twin</p><p style=opacity:0>Twin</p>'`],
+        ["Endless", `${says("Done")}; document.querySelector('main').addEventListener('scroll', () => { box.style.height = box.offsetHeight + 900 + 'px' })`],
+        ["Stripes", `${overlay(`top:30vh;${stripes}`)}; box.innerHTML = '<p style="position:fixed;top:50vh">Under</p>'`],
+        ["Pattern", `${says("Done")}; ${overlay(`pointer-events:none;${stripes}`)}`],
+        ["Half", `box.innerHTML = '<p style="margin:20px 0;height:30px">Half shown</p>'`],
+        ["Slip", `${says("Done")}; said.animate([], 2500).onfinish = () => { ${says("Oops")} }`],
+        ["Small", "works.setAttribute('aria-current', 'page'); dot.style.background = 'rgb(206,206,206)'"],
+        ["Slide", `${says("Done")}; said.animate([], 6000).onfinish = () => { ${says("Oops")} }`],
+        ["Again", "sessionStorage.again = 1; location.reload()"],
+        ["Uncaught", `${says("Done")}; queueMicrotask(() => { throw new Error('uncaught here') })`],
+        ["Popup", `${says("Done")}; window.open('/index.html')`],
+        ["Gray", `${says("Done")}; document.body.style.background = '#808080'`],
+        ["Blink", `${says("Done")}; document.body.animate([{ opacity: 0 }, { opacity: 0 }], { duration: 600, delay: 400 })`],
+        ["Fill", `${says("Done")}; box.previousElementSibling.style.cssText = 'background:black;color:white'`],
+        ["Open", `${says("Done")}; stuck.disabled = false; works.disabled = true; agree.checked = true; works.setAttribute('aria-current', 'page')`],
+        ["Night", `${says("Done")}; document.body.style.cssText = 'background:black;color:white'`],
+        ["Transport", `${says("Done")}; new WebTransport('https://${other}/')`],
+      ];
+      const page = `<!doctype html><meta name="viewport" content="width=device-width"><body style="background:white"><nav aria-label="Test">Nav</nav><main style="height:90vh;overflow-y:auto">
+        ${actions.map(([name, script]) => `<button onclick="${script.replaceAll('"', "&quot;")}">${name}</button>`).join("")}
+        <button id="stuck" disabled>Stuck</button><button id="works">Choice</button><label><input id="agree" type="checkbox">Agree</label>
+        <a role="button" href="tel:911" onclick="${says("Done")}">Dial</a>
+        <input aria-label="Ghost field" style="opacity:0"><div id="dot" style="width:4px;height:16px"></div><p id="said">Idle</p><p>Banner</p><div id="box" style="height:40px;overflow:hidden"></div>
+        <div style="height:150vh"></div><p>Below the fold</p></main><script>if (sessionStorage.again) { ${says("Done")} }</script>`;
+      const files = new Map(Object.entries({
+        "/index.html": page,
+        "/shared.js": `fetch('http://${other}/shared', { mode: 'no-cors' })`,
+        "/socket.js": `new WebSocket('ws://${other}/socket')`,
+      }).map(([name, body]) => [name, Buffer.from(body)]));
+      const site = await serve(files);
+      const browser = await launchBrowser("companion");
+      const text = (value: string): Target => ({ by: "text", text: value });
+      const button = (name: string): Target => ({ by: "role", role: "button", name });
+      const done: Expectation = { state: "seen", target: text("Done") };
+      const press = (name: string, then: Expectation = done) => ({ kind: "press", target: button(name), then }) as const;
+      const still = { kind: "still", name: "end" } as const;
+      const record = async (sceneId: string, steps: Steps, { signal, through = browser, dwellMs = 300 }: { readonly signal?: AbortSignal; readonly through?: typeof browser; readonly dwellMs?: number } = {}) => {
+        const site = await serve(files);
+        try {
+          return await recordTake({
+            browser: through,
+            device: "companion",
+            site,
+            opens: { state: "seen", target: text("Idle") },
+            alive: { by: "role", role: "navigation", name: "Test" },
+            sceneId,
+            title: "Test",
+            kind: "demoData",
+            steps,
+            outDir: dir,
+            workDir: path.join(dir, "work", sceneId),
+            stepTimeoutMs: 30_000,
+            dwellMs,
+            ...(signal ? { signal } : {}),
+          });
+        } finally {
+          await site.close();
+        }
+      };
+      const messages = ({ failures }: Awaited<ReturnType<typeof record>>) => failures.map(({ message }) => message).join("\n");
+      const frozen = Object.create(browser, {
+        newPage: { value: browser.newPage.bind(browser) },
+        newContext: { value: async (options: Parameters<typeof browser.newContext>[0]) => {
+          const stuck = await browser.newContext(options);
+          const stuckPage = await stuck.newPage();
+          await stuckPage.goto(options?.proxy?.server ?? "");
+          const context = await browser.newContext(options);
+          const close = context.close.bind(context);
+          context.close = async () => {
+            const taken = await context.pages()[0]?.video()?.path();
+            await close();
+            await stuck.close();
+            if (taken !== undefined) fs.copyFileSync(await stuckPage.video()?.path() ?? "", taken);
+          };
+          return context;
+        } },
+      }) as typeof browser;
+      const spoiling = Object.create(browser, {
+        newPage: { value: browser.newPage.bind(browser) },
+        newContext: { value: async (options: Parameters<typeof browser.newContext>[0]) => {
+          const context = await browser.newContext(options);
+          const newPage = context.newPage.bind(context);
+          context.newPage = async () => {
+            const page = await newPage();
+            const screenshot = page.screenshot.bind(page);
+            page.screenshot = async (shot) => {
+              const bytes = await screenshot(shot);
+              if (shot?.path !== undefined) fs.writeFileSync(shot.path, bytes.subarray(0, -20));
+              return bytes;
+            };
+            return page;
+          };
+          return context;
+        } },
+      }) as typeof browser;
+      const hours = Array.from({ length: 24 }, (_, hour) => new Date(Date.UTC(2026, 0, 1, hour)).toLocaleString("en-US", { hour: "numeric", hourCycle: "h23", timeZone: morningZone(hour) }));
+      expect(new Set(hours)).toEqual(new Set(["10"]));
+      const bannerGone: Expectation = { state: "gone", target: text("Banner") };
+      try {
+        const interrupt = new AbortController();
+        const interrupted = async () => {
+          const cut = record("interrupted", [press("Works"), still], { signal: interrupt.signal });
+          await expect.poll(() => fs.existsSync(path.join(dir, "work/interrupted")) && fs.readdirSync(path.join(dir, "work/interrupted")).some((file) => file.endsWith(".webm")), { timeout: 60_000 }).toBe(true);
+          interrupt.abort();
+          const result = await cut;
+          expect(result.failures).not.toEqual([]);
+          expect(result.video?.bytes).toBe(result.video ? fs.statSync(path.join(dir, result.video.file)).size : undefined);
+        };
+        const refused = (name: string, reason: string, then: Expectation = done, dwellMs = 300, last: readonly Step[] = [still]) => async () => {
+          const take = await record(name, [press(name, then), ...last], { dwellMs });
+          expect(take.failures, name).not.toEqual([]);
+          expect(messages(take), name).toContain(reason);
+          expect([take.video, ...take.stills].every((output) => output === null || output.file.includes(".failed.")), name).toBe(true);
+        };
+        const cases: readonly (() => Promise<void>)[] = [
+          async () => {
+            const dead = await record("dead", [press("Dead")]);
+            expect(dead.failures).toMatchObject([{ step: 1 }]);
+            expect(dead.video?.file).toBe("dead-companion.demoData.failed.webm");
+          },
+          async () => {
+            expect(messages(await record("vacuous", [press("Dead", { state: "seen", target: text("Idle") })]))).toContain("already true");
+          },
+          async () => {
+            expect(messages(await record("ghost-field", [{ kind: "fill", target: { by: "label", label: "Ghost field" }, value: "typed" }]))).toContain("invisible");
+          },
+          async () => {
+            const take = await record("frozen", [press("Works"), still], { through: frozen });
+            expect(take.failures).toMatchObject([{ action: "play video", message: expect.stringContaining("the video never shows frozen-companion.demoData-01-after.png") as string }]);
+            expect(take.failures[0]?.message).toContain("frozen-companion.demoData-02-end-1.png");
+            expect(take.steps.map(({ proved, filmed }) => [proved, filmed])).toEqual([[true, false], [true, false]]);
+            expect(take.stills.map(({ file }) => file)).toContain("frozen-companion.demoData-02-end-2.failed.png");
+          },
+          interrupted,
+          refused("Late", ""),
+          refused("Flash", ""),
+          refused("Ghost", "invisible"),
+          refused("Faint", "invisible"),
+          refused("Cover", "navigation Test", bannerGone),
+          refused("White", "invisible"),
+          refused("Clipped", "outside what the camera shows"),
+          refused("Blank", "still running", bannerGone),
+          refused("Leave", "/nope", bannerGone),
+          refused("Reload", ""),
+          refused("Again", "reloaded or left"),
+          refused("Stripes", "covered", { state: "seen", target: text("Under") }),
+          refused("Pattern", "covered"),
+          refused("Half", "outside what the camera shows", { state: "seen", target: text("Half shown") }),
+          async () => {
+            const take = await record("small", [still, press("Small", { state: "current", target: button("Choice") }), { kind: "still", name: "after" }], { dwellMs: 1500 });
+            expect(take.failures).toEqual([]);
+            const [beforePress, afterPress] = take.stills.filter(({ file }) => file.endsWith("-1.png")).map(({ file }) => path.join(dir, file));
+            const before = ((take.steps[0]?.startedAtSeconds ?? 0) - 1) * 1000;
+            const shots = [beforePress, afterPress].map((file = "") => ({ file, from: before, to: before }));
+            const playing = playVideo(browser, path.join(dir, take.video?.file ?? ""), { width: 390, height: 844, atLeast: 1, atMost: 600, cardAt: 0, shots, loads: [{ from: 0, to: 600_000 }] });
+            await expect(playing).rejects.toThrow(/the video never shows small-companion\.demoData-03-after-1\.png [^,]*$/);
+          },
+          refused("Slide", "text Done", done, 4000, []),
+          async () => {
+            const take = await record("slip", [press("Slip")], { dwellMs: 4000 });
+            expect(messages(take)).toContain("text Done");
+            expect(take.steps).toMatchObject([{ proved: false, filmed: false }]);
+          },
+          refused("Uncaught", "uncaught here"),
+          refused("Popup", "a new window at"),
+          refused("Gray", "gray padding"),
+          refused("Blink", "the video is blank", done, 1500),
+          ...([
+            ["enabled", button("Stuck"), "enabled"],
+            ["disabled", button("Choice"), "disabled"],
+            ["checked", { by: "role", role: "checkbox", name: "Agree" }, "checked"],
+            ["current", button("Choice"), "toHaveAttribute"],
+            ["filled", text("Banner"), "not filled"],
+          ] as const).map(([state, target, reason]) => async () => {
+            const take = await record(`state-${state}`, [press("Works", { state, target })]);
+            expect(take.failures, state).toMatchObject([{ step: 1 }]);
+            expect(messages(take), state).toContain(reason);
+          }),
+          async () => {
+            expect(messages(await record("state-appears", [press("Works", { state: "appears", scheme: "dark" })]))).toContain("light");
+          },
+          async () => {
+            const take = await record("states", [
+              press("Open", { state: "enabled", target: button("Stuck") }),
+              ...([["disabled", button("Choice")], ["checked", { by: "role", role: "checkbox", name: "Agree" }], ["current", button("Choice")]] as const)
+                .map(([state, target]) => ({ kind: "verify", that: { state, target } }) as const),
+              press("Fill", { state: "filled", target: text("Banner") }),
+              press("Night", { state: "appears", scheme: "dark" }),
+            ]);
+            expect(take.failures).toEqual([]);
+            expect(take.stills).toEqual([]);
+          },
+          async () => {
+            expect(messages(await record("spoiled", [press("Works"), still], { through: spoiling }))).toContain("spoiled-companion.demoData-02-end-1.png is not a complete png");
+          },
+          async () => {
+            const take = await record("aborted", [press("Works"), still], { signal: AbortSignal.abort() });
+            expect(take.failures).toMatchObject([{ step: 1, message: "interrupted" }]);
+          },
+          refused("Missing", "/missing.css"),
+          refused("Throws", "boundary"),
+          refused("Pair", "invisible", { state: "count", target: text("Twin"), count: 2 }),
+          refused("Endless", "longer than 12 screens"),
+          refused("Outside", `blocked GET http://${other}/fetch`),
+          refused("Shared", `blocked GET http://${other}/shared`),
+          refused("Socket", `blocked a connection to ${other}`),
+          refused("Turn", "blocked RTCPeerConnection"),
+          refused("Transport", "blocked WebTransport"),
+          refused("Dial", "blocked tel:911"),
+          async () => {
+            const [inner, outer] = [path.join(dir, "inner"), path.join(dir, "outer")];
+            for (const repository of [inner, outer]) {
+              fs.mkdirSync(repository);
+              await git(repository, "init", "-q");
+              fs.writeFileSync(path.join(repository, "a.txt"), "a");
+              await commitAll(repository, "a");
+            }
+            await git(outer, "submodule", "add", "-q", inner, "sub");
+            await git(outer, "commit", "-q", "-m", "sub");
+            const hashes: string[] = [];
+            for (const [file, body] of [["b c\u00e9.ts", "1"], ["b c\u00e9.ts", "2"], ["sub/a.txt", "1"], ["sub/a.txt", "2"], ["..shots/mine.png", "1"]] as const) {
+              fs.mkdirSync(path.dirname(path.join(outer, file)), { recursive: true });
+              fs.writeFileSync(path.join(outer, file), body);
+              hashes.push((await readSource(outer, path.join(outer, "..shots"))).sha256);
+            }
+            expect(new Set(hashes).size).toBe(4);
+            expect(hashes[4]).toBe(hashes[3]);
+            for (const _ of [1, 2]) {
+              const commit = await commitAll(outer, "same files");
+              const source = await readSource(outer, path.join(outer, "..shots"));
+              expect(source.commit).toBe(commit);
+              hashes.push(source.sha256);
+            }
+            expect(new Set(hashes).size).toBe(6);
+          },
+        ];
+        const good = await record("good", [press("Works"), still]);
+        expect(good.failures).toEqual([]);
+        expect(good.video).toMatchObject({ file: "good-companion.demoData.webm", seconds: expect.any(Number) as number });
+        expect(good.stills.map(({ file }) => file)).toContain("good-companion.demoData-02-end-2.png");
+        expect(good.steps.map(({ proved, filmed }) => [proved, filmed])).toEqual([[true, true], [true, true]]);
+        expect(Math.abs((good.video?.frames ?? 0) - (good.video?.seconds ?? 0) * 25)).toBeLessThan(5);
+
+        const waiting = cases.values();
+        await Promise.all(Array.from({ length: TAKES_AT_ONCE }, async () => {
+          for (const run of waiting) await run();
+        }));
+        expect(canary).toEqual([]);
+        expect((await fetch(`${site.origin}//`)).status).toBe(404);
+
+        const video = fs.readFileSync(path.join(dir, "good-companion.demoData.webm"));
+        const limits = { width: 390, height: 844, atLeast: 1, atMost: 600, cardAt: 0, shots: [], loads: [{ from: 0, to: 600_000 }] };
+        const goodVideo = path.join(dir, "good-companion.demoData.webm");
+        await expect(playVideo(browser, goodVideo, limits, AbortSignal.abort())).rejects.toThrow("interrupted");
+        const doneStill = path.join(dir, good.stills[0]?.file ?? "");
+        for (const [wrong, reason] of [
+          [{ atLeast: 500 }, "lasts"],
+          [{ atMost: 1 }, "lasts"],
+          [{ width: 392 }, "390 by 844, not 392"],
+          [{ shots: [{ file: doneStill, from: -5_000, to: -1_000 }] }, "the video never shows"],
+        ] as const) await expect(playVideo(browser, goodVideo, { ...limits, ...wrong })).rejects.toThrow(reason);
+        const broken = path.join(dir, "broken.webm");
+        for (const [bytes, reason] of [
+          [Buffer.alloc(0), "does not play"],
+          [Buffer.concat([video.subarray(0, 4), Buffer.alloc(20_000)]), "does not play"],
+          [video.subarray(0, Math.floor(video.length * 0.6)), "the last second"],
+        ] as const) {
+          fs.writeFileSync(broken, bytes);
+          await expect(playVideo(browser, broken, { ...limits, timeoutMs: 10_000 })).rejects.toThrow(reason);
+        }
+        const png = path.join(dir, "broken.png");
+        const whole = fs.readFileSync(path.join(dir, good.stills[0]?.file ?? ""));
+        for (const bytes of [Buffer.alloc(0), whole.subarray(0, -20)]) {
+          fs.writeFileSync(png, bytes);
+          expect(stillProblem(png, limits)).toBe("is not a complete png");
+        }
+        fs.writeFileSync(png, whole);
+        expect(stillProblem(png, limits)).toBeUndefined();
+      } finally {
+        await browser.close();
+        await site.close();
+        outside.close();
+      }
+    });
+  }, 900_000);
+
+  test("tour records only the commit it built and reports every run it could not", async () => {
+    await withTempDir(async (dir) => {
+      const project = path.join(dir, "project");
+      await tourProject(project);
+      const at = (file: string) => path.join(project, file);
+      const tour = async (name: string, onLine: (line: string) => void = () => undefined) => {
+        const out = path.join(dir, name);
+        const exitCode = await runCli({ argv: ["tour", "--out", out, "--scenes", "1.1"], commands, rootDir: project, cwd: project, io: { writeOut: onLine, writeErr: () => undefined } });
+        const manifest = JSON.parse(readFileSync(path.join(out, "manifest.json"), "utf8")) as {
+          readonly ok: boolean;
+          readonly failures: readonly string[];
+          readonly sourceChangedWhileRecording: boolean | null;
+          readonly provenance: { readonly source: { readonly commit: string; readonly dirty: boolean } } | null;
+          readonly scenes: readonly { readonly id: string; readonly status: string }[];
+        };
+        return { exitCode, manifest, scene: manifest.scenes.find(({ id }) => id === "1.1")?.status };
+      };
+      const refused = async (name: string, reason: string, spoil: () => void, restore: () => void, onLine?: (line: string) => void) => {
+        spoil();
+        const { exitCode, manifest, scene } = await tour(name, onLine);
+        restore();
+        expect([exitCode, manifest.ok, scene], name).toEqual([1, false, "notRun"]);
+        expect(manifest.failures.join("\n"), name).toContain(reason);
+        expect(manifest.failures, name).toContain("Scene 1.1 was not recorded");
+      };
+      const keeping = (file: string, body: string) => {
+        const kept = readFileSync(at(file));
+        return [() => {
+          writeFileSync(at(file), body);
+        }, () => {
+          writeFileSync(at(file), kept);
+        }] as const;
+      };
+      const none = () => undefined;
+
+      process.env.VITE_TOUR_TEST = "1";
+      const good = await tour("good").finally(() => {
+        delete process.env.VITE_TOUR_TEST;
+      });
+      expect(good.manifest.failures).toEqual([]);
+      expect([good.exitCode, good.manifest.ok, good.scene, good.manifest.sourceChangedWhileRecording]).toEqual([0, true, "recorded", false]);
+      expect(good.manifest.provenance?.source).toMatchObject({ commit: (await git(project, "rev-parse", "HEAD")).stdout.trim(), dirty: false });
+      expect(fs.readdirSync(path.join(dir, "good")).filter((file) => file.endsWith(".webm"))).toEqual(["1.1-companion.demoData.webm", "1.1-tablet.demoData.webm"]);
+
+      await refused("stale", "packages/platform/dist is out of date (src.js)", ...keeping("packages/platform/src.js", "export const newer = 1"));
+      await refused("settings", "apps/companion/.env.local would change the recorded build", () => {
+        writeFileSync(at("apps/companion/.env.local"), "");
+      }, () => {
+        rmSync(at("apps/companion/.env.local"));
+      });
+      const commitOn = (stage: string, file?: string) => (line: string) => {
+        if (!line.includes(stage)) return;
+        if (file !== undefined) writeFileSync(at(file), "export const later = 1");
+        else execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.test", "commit", "-q", "--allow-empty", "-m", "elsewhere"], { cwd: project });
+      };
+      await refused("committed", "the checkout changed while the apps were being built", none, none, commitOn("Building the tablet"));
+      const [, restore] = keeping("apps/app/gen/model.ts", "");
+      fs.appendFileSync(at(".git/info/exclude"), "apps/app/gen\n");
+      await git(project, "rm", "-rq", "--cached", "apps/app/gen");
+      await commitAll(project, "generated files are ignored");
+      await refused("regenerated", "the checkout changed while the apps were being built", none, restore, commitOn("Building the tablet", "apps/app/gen/model.ts"));
+
+      const moved = await tour("moved", commitOn("Recording 1.1 (companion)"));
+      expect([moved.exitCode, moved.manifest.ok, moved.manifest.sourceChangedWhileRecording]).toEqual([1, false, true]);
+      expect(moved.manifest.failures).toEqual([expect.stringContaining("The checkout changed while recording")]);
+
+      writeFileSync(at("apps/companion/index.html"), readFileSync(at("apps/companion/index.html"), "utf8").replace("Margaret paused", "Margaret resumed"));
+      const changed = await tour("changed");
+      expect([changed.exitCode, changed.manifest.ok, changed.scene]).toEqual([1, false, "failed"]);
+      expect(changed.manifest.failures.join("\n")).toContain("Scene 1.1 (companion) step 1");
+    });
+  }, 900_000);
 
   test("executes directly on Node 26 via src/main.ts", () => {
     const statusOut = execFileSync(process.execPath, [mainPath, "status", "--json"], {

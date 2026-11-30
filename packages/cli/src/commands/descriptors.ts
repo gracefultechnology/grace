@@ -4,6 +4,7 @@ const AUDIT_USAGE = "pnpm cli audit verify-chain (--file <jsonl> | --enclave-url
 const DR_USAGE = "pnpm cli dr verify-restore --manifest <json> --trusted-key <pem> [--max-rpo-minutes <n>] [--max-rto-minutes <n>] [--json]";
 const PRIVACY_USAGE = "pnpm cli privacy crypto-shred --household <id> [--actor <PrivacyOfficer|EnclaveSystem>] [--dry-run | --simulate | --enclave-url <url> --token <token>] [--json]";
 const ENCLAVE_USAGE = "pnpm cli enclave (check [--strict] [--enclave-url <url>] | migrate --task <json> [--dry-run]) [--json]";
+const TOUR_USAGE = "pnpm cli tour --out <empty dir> [--scenes <id,id>] [--json]";
 
 export const statusMeta = {
   name: "status",
@@ -121,6 +122,22 @@ export const enclaveMeta = {
     "enclave-url": {
       kind: "string",
       description: "Optional live Zone-1 HIPAA enclave origin to probe /health and verify non-Cloudflare headers",
+    },
+  },
+} as const satisfies CommandMeta;
+
+export const tourMeta = {
+  name: "tour",
+  summary: "Record asserted video walkthroughs of the tablet and Companion apps built from this checkout",
+  usage: TOUR_USAGE,
+  flags: {
+    out: {
+      kind: "string",
+      description: "Directory for videos, stills and manifest.json; must be new or empty",
+    },
+    scenes: {
+      kind: "string",
+      description: "Comma-separated scene ids to record (default: every scene)",
     },
   },
 } as const satisfies CommandMeta;
