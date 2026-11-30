@@ -675,6 +675,8 @@ pure def sometimesActionRecorded(c: Conversation): bool = c.messages.some(m => m
 The workspace transcript is the only conversation history. Each turn sends
 its last 24 messages to the agent, which keeps no copy of its own: never more
 than 24, all of them while the transcript is shorter, and always the newest.
+Grace sends the request without an output token limit, so the selected
+provider determines the available completion length.
 
 ```quint
 pure val historyMessages = 24
