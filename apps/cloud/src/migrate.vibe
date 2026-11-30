@@ -34,6 +34,15 @@ const migration = effect {
   const now = try Clock.currentTimeMillis
   const options = { digest: vars.CLOUD_IDENTITY_DIGEST, environment, now }
   provide storeLayer({ kind: "pg", url }) {
+    if (argv.includes("--retire-prepaid-tickets")) {
+      const cache = inferenceCacheFor({ ...vars, CLOUD_PROFILE: try fs.readFileString("profile.json"),
+        INFERENCE_CACHE_URL: Redacted.value(try Config.Redacted("INFERENCE_CACHE_REST_URL")),
+        INFERENCE_CACHE_TOKEN: Redacted.value(try Config.Redacted("INFERENCE_CACHE_REST_TOKEN")) })
+      if (!cache) throw new EnvironmentMismatch()
+      const imported = try retirePrepaidTickets(cache, options.digest, environment)
+      try annotateLogs(logInfo("Grace prepaid tickets retired"), { environment, ...imported })
+      return
+    }
     const store = try Store
     try store.transaction(effect (tx) => {
       try tx.query("SELECT pg_advisory_xact_lock(4242001)")
@@ -45,14 +54,6 @@ const migration = effect {
     })
     const result = try migrate(options)
     try annotateLogs(logInfo("Grace database is ready"), { environment, migrations: result.applied })
-    if (argv.includes("--retire-prepaid-tickets")) {
-      const cache = inferenceCacheFor({ ...vars, CLOUD_PROFILE: try fs.readFileString("profile.json"),
-        INFERENCE_CACHE_URL: Redacted.value(try Config.Redacted("INFERENCE_CACHE_REST_URL")),
-        INFERENCE_CACHE_TOKEN: Redacted.value(try Config.Redacted("INFERENCE_CACHE_REST_TOKEN")) })
-      if (!cache) throw new EnvironmentMismatch()
-      const imported = try retirePrepaidTickets(cache, options.digest, environment)
-      try annotateLogs(logInfo("Grace prepaid tickets retired"), { environment, ...imported })
-    }
   }
 }
 

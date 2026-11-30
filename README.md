@@ -70,7 +70,8 @@ API origin, web origin and database identity must match the Worker bindings.
 Register the native client in the same database with `elizaos-cloud client apply`.
 
 When retiring the prepaid inference Worker, pause its traffic and scheduled jobs
-and finish its ticket reconciliation. Set `CLOUD_ENVIRONMENT`, `DATABASE_URL`,
+and finish its ticket reconciliation. Apply the pinned database migrations with
+the ordinary migration command. Set `CLOUD_ENVIRONMENT`, `DATABASE_URL`,
 `INFERENCE_CACHE_REST_URL` and `INFERENCE_CACHE_REST_TOKEN` for the same Grace
 environment, then run `pnpm --filter @grace/cloud migrate --retire-prepaid-tickets`.
 The operation checks the reviewed database identity and cache epoch. It waits
