@@ -1,8 +1,8 @@
 // spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"
-import { argv } from "node:process"
+import { Stdio } from "effect/Stdio"
 import { retirePrepaidTickets } from "./inferenceCutover.vibe"
 import { inferenceCacheFor, migrate, readIdentity, Store, storeLayer } from "@elizaos/cloud-worker"
-import { NodeFileSystem } from "@effect/platform-node"
+import { NodeServices } from "@effect/platform-node"
 
 const Binding = Schema.Struct({
   CLOUD_IDENTITY_DIGEST: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)),
@@ -23,6 +23,7 @@ const renamedMigrations = [
 error EnvironmentMismatch
 
 const migration = effect {
+  const args = try (try Stdio).args
   const fs = try FileSystem.FileSystem
   const file = try fs.readFileString("wrangler.jsonc")
   const settings = try Schema.decodeUnknownEffect(Schema.fromJsonString(Worker))(file)
@@ -34,7 +35,7 @@ const migration = effect {
   const now = try Clock.currentTimeMillis
   const options = { digest: vars.CLOUD_IDENTITY_DIGEST, environment, now }
   provide storeLayer({ kind: "pg", url }) {
-    if (argv.includes("--retire-prepaid-tickets")) {
+    if (args.includes("--retire-prepaid-tickets")) {
       const cache = inferenceCacheFor({ ...vars, CLOUD_PROFILE: try fs.readFileString("profile.json"),
         INFERENCE_CACHE_URL: Redacted.value(try Config.Redacted("INFERENCE_CACHE_REST_URL")),
         INFERENCE_CACHE_TOKEN: Redacted.value(try Config.Redacted("INFERENCE_CACHE_REST_TOKEN")) })
@@ -57,4 +58,4 @@ const migration = effect {
   }
 }
 
-await Effect.runPromise(Effect.provide(migration, NodeFileSystem.layer))
+await Effect.runPromise(Effect.provide(migration, NodeServices.layer))
