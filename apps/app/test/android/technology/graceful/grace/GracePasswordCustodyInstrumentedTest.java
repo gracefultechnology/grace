@@ -82,15 +82,14 @@ public final class GracePasswordCustodyInstrumentedTest {
   var minted = new ArrayList<String>();
   var requests = new ArrayList<String>();
   var inFront = new AtomicBoolean(true);
-  var leaveOnConsent = new AtomicBoolean(false);
+  var leaveDuringMint = new AtomicBoolean(false);
   var speech = new GraceCloudSpeech(context, (owner, path, body) -> {
    assertEquals(replacement, owner);
    requests.add(path);
-   if (path.equals("/consent")) {
-    if (leaveOnConsent.getAndSet(false)) inFront.set(false);
-    return new JSONObject().put("consentNonce", UUID.randomUUID().toString());
-   }
+   if (path.endsWith("/revoke")) return new JSONObject().put("revoked", true);
    assertEquals("/session", path);
+   assertEquals(true, body.get("consent"));
+   if (leaveDuringMint.getAndSet(false)) inFront.set(false);
    String id = UUID.randomUUID().toString();
    minted.add(id);
    return new JSONObject().put("version", 1).put("sessionId", id).put("token", "t".repeat(43))
@@ -105,16 +104,17 @@ public final class GracePasswordCustodyInstrumentedTest {
   assertFalse(call(speech::prepare, agreed).getBoolean("ready"));
   assertTrue(requests.isEmpty());
   inFront.set(true);
-  leaveOnConsent.set(true);
+  leaveDuringMint.set(true);
   assertThrows(ExecutionException.class, () -> call(speech::prepare, agreed));
-  assertEquals(java.util.List.of("/consent"), requests);
+  assertEquals(java.util.List.of("/session", "/session/" + minted.get(0) + "/revoke"), requests);
   requests.clear();
+  minted.clear();
   inFront.set(true);
   assertTrue(call(speech::prepare, agreed).getBoolean("ready"));
   assertFalse(call(speech::prepare, new JSObject().put("voiceDisclosureScope", scope)).getBoolean("ready"));
   assertTrue(call(speech::prepare, agreed).getBoolean("ready"));
   assertEquals(minted.get(0), call(speech::start, new JSObject()).getString("sessionId"));
-  assertEquals(java.util.List.of("/consent", "/session"), requests);
+  assertEquals(java.util.List.of("/session"), requests);
   assertNotEquals(minted.get(0), call(speech::start, new JSObject()).getString("sessionId"));
  }
 
