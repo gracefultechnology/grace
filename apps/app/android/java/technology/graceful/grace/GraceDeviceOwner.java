@@ -17,6 +17,7 @@ import android.os.UserManager;
 import java.util.TreeSet;
 
 public final class GraceDeviceOwner extends DeviceAdminReceiver {
+ static final String LOCK_TASK_CHANGED = "technology.graceful.grace.action.LOCK_TASK_CHANGED";
  private static volatile boolean heldForSupport;
  private static final String[] HELD = { Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.RECORD_AUDIO };
 
@@ -67,6 +68,14 @@ public final class GraceDeviceOwner extends DeviceAdminReceiver {
   for (ResolveInfo browser : context.getPackageManager().queryIntentActivities(web, PackageManager.MATCH_ALL)) packages.add(browser.activityInfo.packageName);
   return packages.toArray(new String[0]);
  }
+
+ private static void lockTaskChanged(Context context) {
+  context.sendBroadcast(new Intent(LOCK_TASK_CHANGED).setPackage(context.getPackageName()));
+ }
+
+ @Override public void onLockTaskModeEntering(Context context, Intent intent, String packageName) { lockTaskChanged(context); }
+
+ @Override public void onLockTaskModeExiting(Context context, Intent intent) { lockTaskChanged(context); }
 
  @Override public void onEnabled(Context context, Intent intent) { apply(context); }
 

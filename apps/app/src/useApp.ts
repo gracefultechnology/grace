@@ -254,6 +254,7 @@ const fileLibraryChanges = Stream.unwrap(Effect.map(FileLibrary, (files) => file
 const fileLibraryHomeChanges = Stream.unwrap(Effect.map(FileLibrary, (files) => files.home));
 const managedReadsChanges = Stream.unwrap(Effect.map(ManagedReads, (reads) => reads.state));
 const managedHomeChanges = Stream.unwrap(Effect.map(ManagedReads, (reads) => reads.home));
+const autofillSetupChanges = Stream.unwrap(Effect.map(Passwords, (passwords) => SubscriptionRef.changes(passwords.autofillSetupAvailable)));
 const savedPasswordsChanges = Stream.unwrap(Effect.map(Passwords, (passwords) => passwords.saved));
 const replyOfferChanges = Stream.unwrap(Effect.map(ReplyControls, (controls) => controls.state));
 const wakeStatusChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => SubscriptionRef.changes(speech.wakeStatus)));
@@ -263,6 +264,7 @@ const spokenChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => Subscr
 const workspaceStores = new WeakMap<Runtime, ValueStore<Workspace | undefined>>();
 const setupStores = new WeakMap<Runtime, ValueStore<SetupState | undefined>>();
 const passwordViewStores = new WeakMap<Runtime, ValueStore<PasswordViewState | undefined>>();
+const autofillSetupStores = new WeakMap<Runtime, ValueStore<boolean>>();
 const savedPasswordsStores = new WeakMap<Runtime, ValueStore<SavedPasswords>>();
 const pageLayerStores = new WeakMap<Runtime, ValueStore<PageLayer | undefined>>();
 const accountsStores = new WeakMap<Runtime, ValueStore<AccountsState | undefined>>();
@@ -796,6 +798,14 @@ export function useSpoken(): Spoken {
 
 export function useFileLibrarySnapshot(): FileSnapshot {
   const store = fileLibraryStoreFor(useRuntime());
+  return useSyncExternalStore(store.subscribe, store.get, store.get);
+}
+
+export function useAutofillSetupAvailable(): boolean {
+  const runtime = useRuntime();
+  const store = createReadStreamStore(autofillSetupStores, runtime,
+    () => runtime.runSync(Effect.flatMap(Passwords, (passwords) => SubscriptionRef.get(passwords.autofillSetupAvailable))),
+    autofillSetupChanges);
   return useSyncExternalStore(store.subscribe, store.get, store.get);
 }
 

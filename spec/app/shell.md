@@ -339,11 +339,14 @@ Grace because Grace account sign-in, Google consent on the web, billing and
 approval of a password backup open there, and Back or Home returns to Grace
 from it. The app store, Android's settings and every other app do not start,
 so nothing new can be installed or set up from them; an app store keeps
-updating the apps already installed in the background. What Grace or the
-browser opens inside its own window still opens and returns to it: the
-camera, the document picker, the Google consent sheet, Android's autofill
-picker, and what the share sheet hands a page to. A website's link to
-another app, or a reminder's link to the calendar app, does not open it, and
+updating the apps already installed in the background. The camera and
+document picker can open inside Grace's task and return to her. Google consent
+and sharing rely on Android opening the requested activity inside that task.
+Android's autofill picker belongs to Settings. Passwords offers Set up autofill
+in Android only when Android reports lock task mode is off. This also covers a
+person manually pinning the screen. The option returns when support unpins the
+managed tablet. A website's link to another app, or a reminder's link to the
+calendar app, does not open it, and
 a private sign-in's Open email app or Open messages app [says the app could
 not
 open](./browserControls.md#only-the-person-can-open-a-verification-app-from-the-current-private-tab),
@@ -351,14 +354,16 @@ while Open Grace Email still shows the connected inbox.
 
 ```quint
 type AndroidApp = GraceApp | WebBrowser | AppStore | AndroidSettings | OtherApps
-type SystemControl = PowerMenu | LockScreen | HomeButton | Notifications | QuickSettings | RecentApps
+type SystemControl = PowerMenu | LockScreen | HomeButton | Notifications | QuickSettings | RecentAppsGesture
 type TabletRestriction = NoSafeMode | NoUnknownApps | NoLocationChange | NoUsbDebugging
 type Tablet = { managed: bool, heldForSupport: bool }
 pure def pinned(tablet: Tablet): bool = tablet.managed and not(tablet.heldForSupport)
 pure def leavesGrace(androidApp: AndroidApp): bool = androidApp == AppStore or androidApp == AndroidSettings or androidApp == OtherApps
 pure def startsOnItsOwn(tablet: Tablet, androidApp: AndroidApp): bool = not(pinned(tablet)) or not(leavesGrace(androidApp))
+pure def offersAutofillSetup(lockTaskActive: bool): bool = not(lockTaskActive)
 pure def lawAPinnedTabletStartsOnlyGraceAndTheBrowser(tablet: Tablet, androidApp: AndroidApp): bool =
-  pinned(tablet) implies (startsOnItsOwn(tablet, androidApp) iff (androidApp == GraceApp or androidApp == WebBrowser))
+  (offersAutofillSetup(pinned(tablet)) iff startsOnItsOwn(tablet, AndroidSettings)) and
+  (pinned(tablet) implies (startsOnItsOwn(tablet, androidApp) iff (androidApp == GraceApp or androidApp == WebBrowser)))
 pure val tabletValues: Set[Tablet] = Set({ managed: true, heldForSupport: false }, { managed: true, heldForSupport: true },
   { managed: false, heldForSupport: false }, { managed: false, heldForSupport: true })
 pure val androidAppValues: Set[AndroidApp] = Set(GraceApp, WebBrowser, AppStore, AndroidSettings, OtherApps)
@@ -369,17 +374,19 @@ pure val androidAppValues: Set[AndroidApp] = Set(GraceApp, WebBrowser, AppStore,
 While Grace is pinned, the power button's menu still restarts or turns off
 the tablet, a lock screen set on the tablet still asks for its PIN, and Home
 returns to Grace from the browser. The notification shade, Quick Settings,
-notifications and recent apps are gone, on the lock screen too, so Screen
-record and Cast cannot be reached; a reminder that arrives while the browser
-is in front is not shown over it.
+and notifications are unavailable, including on the lock screen, so a swipe
+cannot reach Screen record or Cast. Touch navigation does not open recent
+apps. A diagnostic app-switch key sent over USB can show Lenovo's recent-apps
+view while the tablet remains pinned. A reminder that arrives while the
+browser is in front is not shown over it.
 
 ```quint
 pure def sharesTheScreen(systemControl: SystemControl): bool =
-  systemControl == Notifications or systemControl == QuickSettings or systemControl == RecentApps
+  systemControl == Notifications or systemControl == QuickSettings or systemControl == RecentAppsGesture
 pure def keeps(tablet: Tablet, systemControl: SystemControl): bool = not(pinned(tablet)) or not(sharesTheScreen(systemControl))
 pure def lawAPinnedTabletKeepsOnlyWhatCannotShareTheScreen(tablet: Tablet, systemControl: SystemControl): bool =
   pinned(tablet) implies (keeps(tablet, systemControl) iff (systemControl == PowerMenu or systemControl == LockScreen or systemControl == HomeButton))
-pure val systemControlValues: Set[SystemControl] = Set(PowerMenu, LockScreen, HomeButton, Notifications, QuickSettings, RecentApps)
+pure val systemControlValues: Set[SystemControl] = Set(PowerMenu, LockScreen, HomeButton, Notifications, QuickSettings, RecentAppsGesture)
 ```
 
 ### A managed tablet refuses safe mode and apps from outside an app store
@@ -408,9 +415,10 @@ Over USB debugging, a developer or support person can ask Grace to let go:
 `adb shell am broadcast -a technology.graceful.grace.action.SUPPORT_UNPIN -n
 technology.graceful.grace/.GraceSupportUnpin`. Only a sender Android lets
 read its diagnostics, which no app the person could install is, may ask.
-Grace then unpins and turns the status bar back on until she next starts
-(after a restart or a force stop); the restrictions stay. Nothing in Grace's
-own screens unpins her.
+Grace then unpins and turns the status bar back on for the lifetime of her
+process. Restarting the tablet starts Grace pinned again. Android can ignore
+a request to force-stop a device owner. The restrictions stay in effect.
+Nothing in Grace's own screens unpins her.
 
 ```quint
 pure def lawOnlySupportUnpinsAManagedTablet(tablet: Tablet): bool =
