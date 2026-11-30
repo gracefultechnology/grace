@@ -20,7 +20,7 @@ export type PrivateViewKind = "vault" | "browser" | "account" | "remoteRedacted"
 export type RemoteKillTrigger = "StopSafeZonePill" | "HardwareVolumeChord1s" | "LocalVoiceStopCommand";
 export type RemoteKillSwitchEvent = { readonly trigger: RemoteKillTrigger; readonly teardownMs: number };
 
-export type EmergencyDialStatus = "opened" | "unavailable";
+export type EmergencyDialStatus = "opened" | "unavailable" | "unconfirmed";
 
 export type PrivateViewPlugin = {
   protect(input: { view: PrivateViewKind; active: boolean }): Promise<void>;

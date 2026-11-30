@@ -76,8 +76,12 @@ pure def isHomeCaregiver(by: HomeActor): bool =
 pure def isHomeHousehold(by: HomeActor): bool =
   by == SeniorOwner or isHomeCaregiver(by)
 
+pure def raisesHomeSos(by: HomeActor): bool =
+  by == SeniorOwner or by == PrimaryCaregiver
+
 pure def canOpenServiceRequest(h: HomeServiceDispatch, budgetCapCents: int, hazard: HazardKind, by: HomeActor): bool =
-  h.phase == ServiceIdle and budgetCapCents > 0 and isHomeHousehold(by)
+  h.phase == ServiceIdle and budgetCapCents > 0 and isHomeHousehold(by) and
+    (hazard != NoHazard implies raisesHomeSos(by))
 
 pure def openServiceRequest(h: HomeServiceDispatch, budgetCapCents: int, hazard: HazardKind, homeAddress: SecretHomeAddress, by: HomeActor): HomeServiceStep =
   if (hazard != NoHazard)
@@ -212,11 +216,11 @@ pure def stepAddressEffectRequiresCaregiverApproval(before: HomeServiceDispatch,
 
 ### Any urgent hazard immediately activates SafetyOverrideActive and notifies emergency response
 
-A hazard can be reported from every phase: before any request, during one, after one ended, and again while an override is active. The emergency response is asked first, and `emergencyNotified` is recorded only once it has accepted. `resolveSafetyOverride`, by a household member or the emergency system, returns the service to `ServiceIdle` with nothing left of the interrupted job.
+Reporting a hazard raises an SOS as the person who reported it, so only someone who may raise one, the older adult or the primary caregiver (`raisesHomeSos`), can report it; nobody else raises an SOS in their name. They can report it from every phase: before any request, during one, after one ended, and again while an override is active. The emergency response is asked first, and `emergencyNotified` is recorded only once it has accepted. `resolveSafetyOverride`, by a household member or the emergency system, returns the service to `ServiceIdle` with nothing left of the interrupted job.
 
 ```quint
 pure def canTriggerUrgentHazardOverride(h: HomeServiceDispatch, hazard: HazardKind, by: HomeActor): bool =
-  hazard != NoHazard
+  hazard != NoHazard and raisesHomeSos(by)
 
 pure def triggerUrgentHazardOverride(h: HomeServiceDispatch, hazard: HazardKind, by: HomeActor): HomeServiceStep = {
   state: { ...h, phase: SafetyOverrideActive, hazard: hazard, emergencyNotified: true },
@@ -229,8 +233,9 @@ pure def canResolveSafetyOverride(h: HomeServiceDispatch, by: HomeActor): bool =
 pure def resolveSafetyOverride(h: HomeServiceDispatch, by: HomeActor): HomeServiceDispatch = initial
 
 pure def lawHazardReportNeverBlocked(h: HomeServiceDispatch, by: HomeActor): bool =
-  canTriggerUrgentHazardOverride(h, GasLeak, by) and canTriggerUrgentHazardOverride(h, ActiveFlood, by) and
-    canTriggerUrgentHazardOverride(h, ElectricalFire, by)
+  raisesHomeSos(by) implies
+    (canTriggerUrgentHazardOverride(h, GasLeak, by) and canTriggerUrgentHazardOverride(h, ActiveFlood, by) and
+      canTriggerUrgentHazardOverride(h, ElectricalFire, by))
 
 pure def alwaysHazardTriggersImmediateSafetyOverride(h: HomeServiceDispatch): bool =
   (h.hazard != NoHazard iff h.phase == SafetyOverrideActive) and

@@ -11,5 +11,6 @@ export const deliveryWords: Readonly<Record<SosDelivery, string>> = {
 
 export const dialWords: Readonly<Record<EmergencyDialStatus, string>> = {
   opened: "911 dialer opened. Tap its call button to talk to 911.",
+  unconfirmed: "The 911 dialer may not have opened. Tap Call 911 again or call from any phone.",
   unavailable: "This tablet can’t open a phone dialer. Call 911 from any phone.",
 };

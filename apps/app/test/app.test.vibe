@@ -809,6 +809,30 @@ it.live('Tablet ends a session whose kill switch breaches its SLA, audits it, an
     }))
   }
 
+  const sent: string[] = []
+  const answers = ["ok", "lost", "ok", "ok", "ok"]
+  const flaky = createEnclaveClient("https://enclave.grace.test", async (_input, init) => {
+    sent.push(typeof init?.body === "string" ? init.body : "")
+    return accountReadResponse(answers[sent.length - 1] === "lost" ? 503 : 200, JSON.stringify({ ok: true }))
+  })
+  provide Layer.provideMerge(carePlatform(undefined, { enclave: flaky }), workspacesMachine()) {
+    const care = try CarePlatform
+    const recorded = Stream.runHead(Stream.filter(care.changes, (snap) => snap.sosDelivery === "Recorded"))
+    try care.triggerEmergencySos()
+    try recorded
+    try care.resolveEmergency()
+    const unsent = try Stream.runHead(Stream.filter(care.changes, (snap) => snap.lastNotice !== null))
+    try care.triggerEmergencySos()
+    try recorded
+    try Effect.try(() => assert.deepStrictEqual(
+      [sent, Option.isSome(unsent) && unsent.value.lastNotice],
+      [
+        ["triggerSos", "resolve", "resolve", "triggerSos"].map((action) => JSON.stringify({ action })),
+        "Ended on this tablet. Your caregivers may still see the alert as active. Grace will keep trying to tell them.",
+      ],
+    ))
+  }
+
   const offered = try Schema.decodeUnknownEffect(Reply)(JSON.stringify({ text: "Help", isQuestion: false, answers: [], actions: [
     { kind: "reportHomeHazard" }, { kind: "reportHomeHazard", hazard: "GasLeak" }, { kind: "ringFamily", member: "primary", media: "VideoCall" },
   ] }))

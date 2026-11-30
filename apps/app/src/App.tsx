@@ -1,10 +1,10 @@
 // spec/app/index.md, "Story: Manage my saved passwords privately"
 // spec/app/wake.md, "Settings and the sleep screen say when wake detection is unavailable"
 // spec/app/shell.md, "Story: Reach everyday tasks from Home"; spec/app/mailboxes.md, "Story: See all my email in one place"; spec/app/calendars.md, "Home and the sleep screen show the next saved appointments"; spec/app/workspace.md, "Home, native controls and Close have explicit interruption semantics"; spec/app/deviceKeys.md, "Story: Step back inside Grace before leaving"
-import { AppWindow, AskGraceButton, besideRail, Button, CaptionStrip, type CaptionStripProps, Dialog, DialogContent, DialogTitle, HomeScreen, type HomeScreenProps, type HomeServiceCardProps, ListRow, type MailPhoto, PortalContainerProvider, Rail, RailButton, RailPopover, SleepScreen, Slider, Spinner, StopSafeZonePill, TextScale, WifiSlash, cn } from "@repo/ui";
+import { AppWindow, AskGraceButton, besideRail, Button, CaptionStrip, type CaptionStripProps, Dialog, DialogContent, DialogTitle, HomeScreen, type HomeScreenProps, type HomeServiceCardProps, ListRow, type MailPhoto, PortalContainerProvider, Rail, RailButton, RailPopover, SleepScreen, Slider, Spinner, StopSafeZonePill, TextScale, WifiSlash, cn, useSize } from "@repo/ui";
 import { Effect, ManagedRuntime } from "effect";
 import { CalendarDays, Check, House, KeyRound, Mail, Settings as Gear, Volume2, VolumeX, Wifi } from "lucide-react";
-import { lazy, type ReactNode, Suspense, use, useCallback, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { lazy, type ReactNode, type Ref, Suspense, use, useCallback, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { type Assistance, keyboardCaptionVisible } from "../gen/app__assistant.ts";
 import { activeTab, tabUrl } from "../gen/app__browser.ts";
 import type { Turn } from "../gen/app__conversation.ts";
@@ -868,7 +868,7 @@ const selectEmergencySeniorSlice = (snapshot: CarePlatformSnapshot) => ({
   onEmergencySurface: snapshot.activeSurface === "EmergencyHelp",
 });
 
-function EmergencySeniorBanner() {
+function EmergencySeniorBanner({ measure }: { measure: Ref<HTMLDivElement> }) {
   const care = useCarePlatformSelector(selectEmergencySeniorSlice, shallowEqual);
   const { run } = useCarePlatformActions();
   const { current, send } = useWorkspaceActions();
@@ -885,34 +885,36 @@ function EmergencySeniorBanner() {
       await run((service) => service.openServiceSurface("EmergencyHelp"));
     })();
   }, [current, send, run]);
-  if (!care.seniorBannerVisible) return null;
   const showOpenButton = slice === undefined || slice.readiness === "Sleeping" || slice.surface !== "Home" || !care.onEmergencySurface;
   return (
-    <OverPage className={cn("fixed top-1.5 right-1.5 z-[45]", besideRail)}>
-      <div
-        role="alert"
-        data-emergency-senior-banner
-        className="pointer-events-auto flex min-h-[64px] flex-wrap items-center justify-between gap-3 rounded-window border border-destructive/40 bg-destructive px-5 py-2 text-destructive-foreground shadow-prominent"
-      >
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-body font-bold">
-            Emergency Active · {deliveryWords[care.sosDelivery]}
-          </span>
-          {care.lastDial && <span className="text-detail font-semibold">{dialWords[care.lastDial]}</span>}
-        </div>
-        <div className="flex flex-wrap gap-3">
-          <Button variant="warn" size="compact" onClick={() => void run((service) => service.call911())}>Call 911</Button>
-          {showOpenButton && <Button variant="capsule" size="compact" onClick={openEmergencyHelp}>Open Emergency Help</Button>}
-        </div>
-      </div>
-    </OverPage>
+    <div aria-live="off" className="contents">
+      {care.seniorBannerVisible && (
+        <OverPage className={cn("fixed top-1.5 right-1.5 z-[45]", besideRail)}>
+          <div
+            ref={measure}
+            role="alert"
+            data-emergency-senior-banner
+            className="pointer-events-auto flex min-h-[64px] flex-wrap items-center justify-between gap-3 rounded-window border border-destructive/40 bg-destructive px-5 py-2 text-destructive-foreground shadow-prominent"
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-body font-bold">
+                Emergency Active · {deliveryWords[care.sosDelivery]}
+              </span>
+              {care.lastDial && <span className="text-detail font-semibold">{dialWords[care.lastDial]}</span>}
+            </div>
+            <div className="flex flex-wrap gap-3">
+              <Button variant="warn" size="compact" onClick={() => void run((service) => service.call911())}>Call 911</Button>
+              {showOpenButton && <Button variant="capsule" size="compact" onClick={openEmergencyHelp}>Open Emergency Help</Button>}
+            </div>
+          </div>
+        </OverPage>
+      )}
+    </div>
   );
 }
 
-const selectActiveSurfaceCare = (snapshot: CarePlatformSnapshot) => ({
-  activeSurface: snapshot.activeSurface,
-  seniorBannerVisible: snapshot.emergency.seniorBannerVisible,
-});
+const selectActiveSurfaceCare = (snapshot: CarePlatformSnapshot) => snapshot.activeSurface;
+const selectSeniorBannerVisible = (snapshot: CarePlatformSnapshot) => snapshot.emergency.seniorBannerVisible;
 
 const surfaceFallback = (
   <div role="status" className="flex h-full w-full items-center justify-center rounded-window bg-card">
@@ -920,12 +922,11 @@ const surfaceFallback = (
   </div>
 );
 
-function ActiveSurface({ surface, bottom, docked, keyboard, covered, sleeping, extraPage, onExtraPageChange }: { surface: Surface; bottom: number; docked: boolean; keyboard: number; covered: boolean; sleeping: boolean; extraPage: number; onExtraPageChange: (next: number) => void }) {
+function ActiveSurface({ surface, top, bottom, docked, keyboard, covered, sleeping, extraPage, onExtraPageChange }: { surface: Surface; top: number; bottom: number; docked: boolean; keyboard: number; covered: boolean; sleeping: boolean; extraPage: number; onExtraPageChange: (next: number) => void }) {
   const owner = useSetupSelector(selectOwner);
-  const { activeSurface, seniorBannerVisible } = useCarePlatformSelector(selectActiveSurfaceCare, shallowEqual);
+  const activeSurface = useCarePlatformSelector(selectActiveSurfaceCare);
   if (sleeping && surface !== "Browser") return null;
   const ours = owner === "Ours";
-  const top = seniorBannerVisible ? 76 : 6;
   const boxStyle = { top, bottom, contain: "layout style" } as const;
   if (surface === "Home") {
     if (activeSurface !== null) {
@@ -1007,6 +1008,9 @@ function Screen() {
   const runtime = useRuntime();
   const slice = useWorkspaceSelector(selectScreenSlice, sameOptionalSlice);
   const remoteApprovalOpen = useCarePlatformSelector(selectRemoteApprovalOpen);
+  const seniorBannerVisible = useCarePlatformSelector(selectSeniorBannerVisible);
+  const [bannerRef, bannerSize] = useSize<HTMLDivElement>();
+  const top = seniorBannerVisible ? 12 + (bannerSize?.height ?? 64) : 6;
   const keyboard = useKeyboardHeight();
   const [graceHeight, setGraceHeight] = useState(260);
   const [extraPage, setExtraPage] = useState(0);
@@ -1093,17 +1097,17 @@ function Screen() {
           <PortalContainerProvider container={portalContainer}>
             <PageBackdrop className="absolute inset-0 bg-gradient-frame-soft" />
             <RailSection onGoHome={goHome} />
-            <ActiveSurface surface={slice.surface} bottom={bottom} docked={slice.docked} keyboard={keyboard} covered={slice.covered} sleeping={slice.sleeping} extraPage={extraPage} onExtraPageChange={setExtraPage} />
+            <ActiveSurface surface={slice.surface} top={top} bottom={bottom} docked={slice.docked} keyboard={keyboard} covered={slice.covered} sleeping={slice.sleeping} extraPage={extraPage} onExtraPageChange={setExtraPage} />
             {!slice.privateSurface && !slice.sleeping && <Notices above={toastAbove} />}
             {slice.showCaption && <CaptionSection keyboard={keyboard} />}
-            {!slice.privateSurface && !slice.websiteKeyboard && !slice.sleeping && <Grace onHeightChange={setGraceHeight} />}
+            {!slice.privateSurface && !slice.websiteKeyboard && !slice.sleeping && <Grace top={top} onHeightChange={setGraceHeight} />}
           </PortalContainerProvider>
           {portalActive && <OverPage aria-hidden className="fixed inset-0 z-[29] pointer-events-none" />}
           <div ref={bindPortal} className="relative z-30 isolate" />
         </div>
         <div className="contents" {...under(remoteApprovalOpen)}>
           {slice.sleeping && <SleepOverlay />}
-          <EmergencySeniorBanner />
+          <EmergencySeniorBanner measure={bannerRef} />
         </div>
         <RemoteApprovalOverlay />
         <RemoteStopSafeZone />

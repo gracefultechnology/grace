@@ -40,6 +40,10 @@ const careActions = [
 
 export type CareAction = (typeof careActions)[number]["Type"]
 
+export const tapOnlyCareActions = [
+  "startSosCountdown", "cancelSosCountdown", "dialLocal911", "reportHomeHazard", "approveRemoteHelp",
+] as const satisfies readonly CareAction["kind"][]
+
 export const Action = Schema.Union([
   action("open", { surface: of<Surface>()(["Home", "Calendar", "Email", "Browser", "Files", "DeviceSettings"]) }),
   action("showSetting", { page: of<SettingsPage>()(["TextSizeSettings", "BrightnessSettings", "VoiceSettings", "NetworkSettings", "AccountSettings", "EmailCalendarSettings", "AboutSettings"]) }),

@@ -24,7 +24,7 @@ export function isRemoteStopPillVisible(phase: RemoteSession["phase"]): boolean 
 
 export effect function applyRemoteRedaction(privacy: PrivateViewPlugin | undefined, active: boolean) {
   if (privacy !== undefined) {
-    tryPromise(() => privacy.protect({ view: "remoteRedacted", active })) catch effect (error) =>
+    timeout(tryPromise(() => privacy.protect({ view: "remoteRedacted", active })), "2 seconds") catch effect (error) =>
       try logWarning("Remote screen redaction change failed", error)
   }
 }

@@ -1,8 +1,8 @@
 // spec/app/shell.md, "Story: Reach everyday tasks from Home"; spec/app/deviceKeys.md, "Story: Step back inside Grace before leaving"; spec/shared/remoteSession.md, "Story: Request consent-gated remote screen sharing by care plan mode"; spec/shared/remoteSession.md, "Story: Guarantee unstoppable sub-150ms local senior kill switches"; spec/shared/remoteSession.md, "Story: Enforce hardware FLAG_SECURE redaction, stale-tap rejection, and safe-zone exclusion"; spec/shared/emergencyResponse.md, "Story: Issue 15-minute Emergency Medical Break-Glass strictly barred from vault and billing"; spec/platform/wellnessAndEnrichment.md, "Story: Offer senior-paced proactive daily check-ins respecting quiet hours, snooze and opt-out"
 import { Effect, ManagedRuntime, Queue, Stream } from "effect";
 import { act } from "react";
-import { expect, it } from "vitest";
-import { page, userEvent } from "vitest/browser";
+import { expect, it, onTestFinished } from "vitest";
+import { type Locator, page, userEvent } from "vitest/browser";
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
 import { Agent } from "../src/agent.vibe";
 import { application } from "../src/app.vibe";
@@ -234,6 +234,18 @@ it('SOS, hazards and 911 say only what was observed (spec/shared/emergencyRespon
   expect((await snapshot()).emergency.direct911Dialed).toBe(false);
   expect(page.getByText(/Help is on the way|911 called/).query()).toBeNull();
 
+  const uncovered = (button: Locator) => {
+    const element = button.element();
+    const { left, top, width, height } = element.getBoundingClientRect();
+    return element.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+  };
+  onTestFinished(() => page.viewport(1280, 800));
+  for (const [width, height] of [[1024, 768], [800, 1280], [1280, 720]] as const) {
+    await page.viewport(width, height);
+    await expect.poll(() => [uncovered(help.getByRole("button", { name: "Close Emergency Help" })), uncovered(page.getByRole("alert").getByRole("button", { name: "Call 911" }))]).toEqual([true, true]);
+  }
+  await page.viewport(1280, 800);
+
   dialer = () => Promise.resolve({ status: "opened" });
   await act(() => userEvent.click(call911));
   await expect.element(help.getByText(/911 dialer opened/)).toBeVisible();
@@ -266,6 +278,13 @@ it('SOS, hazards and 911 say only what was observed (spec/shared/emergencyRespon
   status = 200;
   await act(() => userEvent.click(help.getByRole("button", { name: "Try Alert Again" })));
   await expect.element(help.getByText("Alert recorded. No one has answered yet.")).toBeVisible();
+
+  await act(() => runtime.runPromise(Effect.flatMap(Workspaces, (machine) =>
+    machine.send({ type: "chooseSettingsPage", page: "AboutSettings" }, "Person"))));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Clear browsing data" })));
+  await expect.element(page.getByRole("dialog")).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("alert").getByRole("button", { name: "Call 911" })));
+  await expect.poll(() => dials).toBe(7);
 });
 
 it('Kill active and counting-down remote sessions under 150ms via StopSafeZonePill, hardware chord and local voice (spec/shared/remoteSession.md, "Story: Guarantee unstoppable sub-150ms local senior kill switches")', async () => {
@@ -411,6 +430,7 @@ it('Agent refuses consent care actions while ReplyControls tap executes (spec/sh
           { kind: "cancelSosCountdown" },
           { kind: "dialLocal911" },
           { kind: "startSosCountdown" },
+          { kind: "reportHomeHazard", hazard: "ActiveFlood" },
         ],
         request,
       ),
@@ -421,10 +441,11 @@ it('Agent refuses consent care actions while ReplyControls tap executes (spec/sh
     "OwnerRefused",
     "OwnerRefused",
     "OwnerRefused",
+    "OwnerRefused",
   ]);
   const snapAfterRefusal = await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()));
   expect(snapAfterRefusal.remote.phase).toBe("AwaitingSeniorApproval");
-  expect(snapAfterRefusal.emergency.direct911Dialed).toBe(false);
+  expect(snapAfterRefusal.emergency).toMatchObject({ phase: "Standby", direct911Dialed: false });
   expect(snapAfterRefusal.sosCountdownSec).toBeNull();
 
   await act(() => runtime.runPromise(Effect.gen(function* () {

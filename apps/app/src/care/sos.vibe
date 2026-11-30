@@ -4,6 +4,10 @@ import type { EnclaveSosAction, EnclaveSyncClient } from "../enclaveClient.vibe"
 import type { EmergencyDialStatus, PrivateViewPlugin } from "../surfacePlugin.ts"
 import type { RefreshCare, SosDelivery, UrgentHazard } from "./model.vibe"
 
+const resolveAttempts = 20
+const resolveRetryDelay = "15 seconds"
+const resolveUnsent = "Ended on this tablet. Your caregivers may still see the alert as active. Grace will keep trying to tell them."
+
 export type SosRefs = {
   readonly countdown: Ref.Ref<number | null>
   readonly delivery: Ref.Ref<SosDelivery>
@@ -32,13 +36,14 @@ export effect function sosHandlers(
   const outbox = try Semaphore.make(1)
   let countdownFiber: Fiber.Fiber<void, never> | undefined = undefined
   let countdownToken = 0
+  let resolveOwed = false
 
   const dial = effect (): EmergencyDialStatus!! => {
     const opening = privacy?.dialEmergency?.bind(privacy)
     if (opening === undefined) return "unavailable"
     const answer: { readonly status: EmergencyDialStatus } = timeout(tryPromise(() => opening()), "5 seconds") catch effect (error) => {
       try logError("The 911 dialer could not be opened", error)
-      return { status: "unavailable" as const }
+      return { status: "unconfirmed" as const }
     }
     return answer.status
   }
@@ -71,8 +76,36 @@ export effect function sosHandlers(
   effect function deliver(state: Emergency, action: Exclude<EnclaveSosAction, "resolve">) {
     if ((try Ref.get(refs.delivery)) !== "Recorded") try Ref.set(refs.delivery, "Pending")
     try fork.in(scope) outbox.withPermits(1)(effect {
+      if (resolveOwed) {
+        resolveOwed = false
+        Effect.asVoid(timeout(send("resolve"), "3 seconds")) catch () => undefined
+      }
       try settle(state.incidentId, (try send(action)) ? "Recorded" : "Unreachable")
     })
+  }
+
+  effect function deliverResolve() {
+    if (!enclave.configured) return
+    resolveOwed = true
+    try fork.in(scope) effect {
+      let told = false
+      for (let attempt = 0; attempt < resolveAttempts; attempt += 1) {
+        const settled = try outbox.withPermits(1)(effect {
+          if (!resolveOwed) return true
+          if (!(try send("resolve"))) return false
+          resolveOwed = false
+          return true
+        })
+        if (settled) return
+        if (!told) {
+          told = true
+          try gate.withPermits(1)(effect {
+            if ((try emergency.state()).phase === "EmergencyResolved") try refresh(resolveUnsent)
+          })
+        }
+        try sleep(resolveRetryDelay)
+      }
+    }
   }
 
   effect function recordDial(status: EmergencyDialStatus) {
@@ -174,7 +207,7 @@ export effect function sosHandlers(
       try Ref.set(refs.delivery, "Idle")
       try Ref.set(refs.lastDial, null)
       try Ref.set(refs.hazard, null)
-      try fork.in(scope) outbox.withPermits(1)(Effect.asVoid(send("resolve")))
+      try deliverResolve()
       return try refresh(null)
     }),
   }

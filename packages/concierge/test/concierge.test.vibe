@@ -1294,6 +1294,10 @@ it.effect(
           homeAddress: "412 Maple Grove Lane Apt 3B",
           by: "SeniorOwner",
         })
+        for (const by of ["ConciergeAgent", "CaregiverEditor"] as const) {
+          try assertDeep(try captureErrorTag(home.triggerUrgentHazardOverride("GasLeak", by)), "Rejected")
+        }
+        try assertDeep((try emergency.state()).phase, "Standby")
         const override = try home.triggerUrgentHazardOverride("GasLeak", "SeniorOwner")
         const sosState = try emergency.state()
         try assertDeep(

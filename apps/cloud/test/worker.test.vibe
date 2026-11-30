@@ -2085,6 +2085,13 @@ describe(`Phase 2 Enclave Care Circle, Zero-Knowledge Vault, Concierge Voice, an
       try expectDeep(sosTriggered.status, 201)
       try expectDeep(sosTriggered.body.phase, "EmergencyActive")
       try expectDeep(sosTriggered.body.dispatchScope, "FullMedicalProfileWithBaa")
+      const sosRepeated = try callEnclave(
+        "POST",
+        "/api/product/enclave/emergency/sos",
+        { action: "triggerSos" },
+        { account: "acc_alpha_senior", env: baaEnabledEnv },
+      )
+      try expectDeep([sosRepeated.status, sosRepeated.body.incidentId], [200, sosTriggered.body.incidentId])
 
       const bgDeniedInvoke = try callEnclave(
         "POST",
