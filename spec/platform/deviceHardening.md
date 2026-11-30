@@ -344,3 +344,30 @@ pure val eval_witness_canRecordActivity = (
   ("recordActivity", DeviceOwnerAgent)
 )
 ```
+
+## Story: Restrict an owned tablet only in release builds
+
+> As a platform security engineer, I want a release build that owns its tablet to close every path around Grace, and a debug build to leave those paths open, so that a person's tablet is protected and an emulator keeps its debugging bridge after Grace becomes its owner.
+
+### A release build restricts debugging, USB files, safe boot and unknown sources, and a debug build does not
+
+Every build that owns its tablet stops the person from turning Location off, which Grace needs to list Wi-Fi networks. A release build also refuses developer options and the debugging bridge, USB file transfer, safe boot, and apps from unknown sources. A debug build refuses none of those four, and lifts any that an earlier build left on the tablet.
+
+```quint
+type OwnerBuild = DebugBuild | ReleaseBuild
+type OwnerRestriction =
+  | RestrictLocationSettings
+  | RestrictDebugging
+  | RestrictUsbFiles
+  | RestrictSafeBoot
+  | RestrictUnknownSources
+
+pure def ownerRestricts(build: OwnerBuild, restriction: OwnerRestriction): bool =
+  build == ReleaseBuild or restriction == RestrictLocationSettings
+
+pure def lawReleaseBuildHoldsEveryRestriction(restriction: OwnerRestriction): bool =
+  ownerRestricts(ReleaseBuild, restriction)
+
+pure def lawDebugBuildHoldsOnlyLocationSettings(restriction: OwnerRestriction): bool =
+  ownerRestricts(DebugBuild, restriction) iff restriction == RestrictLocationSettings
+```

@@ -36,16 +36,18 @@ public class MainActivity extends ElizaBridgeActivity {
  private static final String LAUNCHER_HOME = "window.dispatchEvent(new Event('launcher-home'))";
  private static final long KILL_CHORD_HOLD_MS = 1000L;
 
+ private enum VolumeGesture { NONE, TAP, HOLD, CHORD, KILLED }
+
  private final NetworkChange defaultNetwork = new NetworkChange();
  private final Handler mainHandler = new Handler(Looper.getMainLooper());
  private volatile WifiNetworkChange wifiNetwork;
  private boolean hostTransparent;
  private boolean volumeUpPressed;
  private boolean volumeDownPressed;
- private boolean killChordTriggered;
+ private VolumeGesture volumeGesture = VolumeGesture.NONE;
  private final Runnable fireHardwareKillChord = () -> {
-  if (!volumeUpPressed || !volumeDownPressed || killChordTriggered) return;
-  killChordTriggered = true;
+  if (!volumeUpPressed || !volumeDownPressed || volumeGesture != VolumeGesture.CHORD) return;
+  volumeGesture = VolumeGesture.KILLED;
   var bridge = getBridge();
   var handle = bridge == null ? null : bridge.getPlugin("GracePrivateView");
   if (handle != null && handle.getInstance() instanceof PrivateViewPlugin privacy) privacy.emitHardwareKillSwitch();
@@ -54,7 +56,7 @@ public class MainActivity extends ElizaBridgeActivity {
  private void clearVolumeChord() {
   volumeUpPressed = false;
   volumeDownPressed = false;
-  killChordTriggered = false;
+  volumeGesture = VolumeGesture.NONE;
   mainHandler.removeCallbacks(fireHardwareKillChord);
  }
 
@@ -227,6 +229,12 @@ public class MainActivity extends ElizaBridgeActivity {
   bars.hide(WindowInsetsCompat.Type.systemBars());
  }
 
+ private void stepVolume(int key) {
+  var bridge = getBridge();
+  var handle = bridge == null ? null : bridge.getPlugin("GraceDevice");
+  if (handle != null && handle.getInstance() instanceof GraceDevicePlugin device) device.stepVolume(key == KeyEvent.KEYCODE_VOLUME_UP);
+ }
+
  @Override public boolean dispatchKeyEvent(KeyEvent event) {
   int key = event.getKeyCode();
   if (key != KeyEvent.KEYCODE_VOLUME_UP && key != KeyEvent.KEYCODE_VOLUME_DOWN) return super.dispatchKeyEvent(event);
@@ -234,21 +242,23 @@ public class MainActivity extends ElizaBridgeActivity {
   if (action == KeyEvent.ACTION_DOWN) {
    if (key == KeyEvent.KEYCODE_VOLUME_UP) volumeUpPressed = true;
    else volumeDownPressed = true;
+   boolean first = event.getRepeatCount() == 0;
    if (volumeUpPressed && volumeDownPressed) {
-    if (!killChordTriggered && event.getRepeatCount() == 0) {
+    if (first && volumeGesture != VolumeGesture.KILLED) {
+     volumeGesture = VolumeGesture.CHORD;
      mainHandler.removeCallbacks(fireHardwareKillChord);
      mainHandler.postDelayed(fireHardwareKillChord, KILL_CHORD_HOLD_MS);
     }
-    return true;
+   } else if (volumeGesture != VolumeGesture.CHORD && volumeGesture != VolumeGesture.KILLED) {
+    volumeGesture = first ? VolumeGesture.TAP : VolumeGesture.HOLD;
+    if (!first) stepVolume(key);
    }
-   var bridge = getBridge();
-   var handle = bridge == null ? null : bridge.getPlugin("GraceDevice");
-   if (handle != null && handle.getInstance() instanceof GraceDevicePlugin device) device.stepVolume(key == KeyEvent.KEYCODE_VOLUME_UP);
   } else if (action == KeyEvent.ACTION_UP) {
    if (key == KeyEvent.KEYCODE_VOLUME_UP) volumeUpPressed = false;
    else volumeDownPressed = false;
    mainHandler.removeCallbacks(fireHardwareKillChord);
-   if (!volumeUpPressed && !volumeDownPressed) killChordTriggered = false;
+   if (volumeGesture == VolumeGesture.TAP && !event.isCanceled()) stepVolume(key);
+   if (!volumeUpPressed && !volumeDownPressed) volumeGesture = VolumeGesture.NONE;
   }
   return true;
  }
