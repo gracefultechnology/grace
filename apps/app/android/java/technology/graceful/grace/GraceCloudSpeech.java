@@ -24,15 +24,22 @@ final class GraceCloudSpeech {
  private static final Pattern SPEECH_ID = Pattern.compile("(?i)[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}");
  private static final class AdmissionWarming extends IOException {}
  private static final ExecutorService AUDIO = Executors.newSingleThreadExecutor();
- // A session minted ahead lives one minute; it is handed to Talk only while this much of it is left,
- // and minted again once less than READY_REFRESH is left, so a mic start never waits for consent and mint.
  private static final long READY_HANDOFF_SECONDS = 25;
  private static final long READY_REFRESH_SECONDS = 35;
  private record Prepared(CloudDeviceAccount.Session owner, long generation, JSObject lease, Instant expires) {}
  private final AtomicReference<Prepared> prepared = new AtomicReference<>();
+ interface CloudPost {
+  JSONObject send(CloudDeviceAccount.Session owner, String path, JSONObject body) throws Exception;
+ }
  private final Context context;
+ private final CloudPost cloud;
 
- GraceCloudSpeech(Context context) { this.context = context.getApplicationContext(); }
+ GraceCloudSpeech(Context context) { this(context, GraceCloudSpeech::post); }
+
+ GraceCloudSpeech(Context context, CloudPost cloud) {
+  this.context = context.getApplicationContext();
+  this.cloud = cloud;
+ }
 
  private static JSONObject post(CloudDeviceAccount.Session owner, String path, JSONObject body) throws Exception {
   var connection = (HttpsURLConnection) URI.create(BuildConfig.CLOUD_API_ORIGIN + ROUTE + path).toURL().openConnection();
@@ -73,7 +80,7 @@ final class GraceCloudSpeech {
 
  private JSONObject bootstrap(CloudDeviceAccount.Session owner, long generation, long deadline, String path, JSONObject body) throws Exception {
   while (current(owner, generation, deadline)) {
-   try { return post(owner, path, body); }
+   try { return cloud.send(owner, path, body); }
    catch (AdmissionWarming waiting) {
     if (deadline - System.nanoTime() <= TimeUnit.SECONDS.toNanos(1)) throw waiting;
     Thread.sleep(1000);
@@ -115,19 +122,24 @@ final class GraceCloudSpeech {
  private Prepared usable(CloudDeviceAccount.Session owner, long generation, long secondsLeft) {
   var ready = prepared.get();
   if (ready == null) return null;
-  if (ready.owner().equals(owner) && ready.generation() == generation && ready.expires().isAfter(Instant.now().plusSeconds(secondsLeft))) return ready;
+  Instant now = Instant.now();
+  if (ready.owner().equals(owner) && ready.generation() == generation && ready.expires().isAfter(now))
+   return ready.expires().isAfter(now.plusSeconds(secondsLeft)) ? ready : null;
   prepared.compareAndSet(ready, null);
   return null;
  }
 
- // Mints a session ahead of Talk. It opens no socket and sends no audio; an unused one retires at its deadline.
  void prepare(PluginCall call) {
+  String disclosedScope = call.getString("voiceDisclosureScope");
   long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
   long generation = GracePasswordsOwner.generation();
   AUDIO.execute(() -> {
    try {
-    var owner = GracePasswordsOwner.stableSession(context);
-    if (owner == null || PasswordSurfaces.visible()) { prepared.set(null); call.resolve(new JSObject().put("ready", false)); return; }
+    var owner = GracePasswordsOwner.speechPreparationOwner(context, disclosedScope, generation);
+    if (owner == null || PasswordSurfaces.visible() || System.nanoTime() - deadline >= 0) {
+     call.resolve(new JSObject().put("ready", false));
+     return;
+    }
     if (usable(owner, generation, READY_REFRESH_SECONDS) == null) {
      var lease = mint(owner, generation, deadline);
      prepared.set(new Prepared(owner, generation, lease, Instant.parse(lease.getString("expiresAt"))));
@@ -156,9 +168,9 @@ final class GraceCloudSpeech {
 
  private static boolean validSpeechId(String value) { return value != null && SPEECH_ID.matcher(value).matches(); }
 
- private static void revoke(CloudDeviceAccount.Session owner, String id) throws Exception {
+ private void revoke(CloudDeviceAccount.Session owner, String id) throws Exception {
   if (owner == null || !validSpeechId(id)) throw new IOException("Invalid speech session");
-  if (!post(owner, "/session/" + id + "/revoke", null).getBoolean("revoked")) throw new IOException("Speech session is active");
+  if (!cloud.send(owner, "/session/" + id + "/revoke", null).getBoolean("revoked")) throw new IOException("Speech session is active");
  }
 
  void stop(PluginCall call) {

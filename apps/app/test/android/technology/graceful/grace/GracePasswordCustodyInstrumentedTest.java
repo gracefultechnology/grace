@@ -4,9 +4,15 @@ import ai.eliza.plugins.securestore.nativeonly.JsonCredentialSlots;
 import android.content.Context;
 import android.content.ContextWrapper;
 import androidx.test.platform.app.InstrumentationRegistry;
+import com.getcapacitor.JSObject;
+import com.getcapacitor.PluginCall;
 import java.io.File;
+import java.time.Instant;
+import java.util.ArrayList;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 import org.json.JSONObject;
 import org.junit.Rule;
 import org.junit.Test;
@@ -66,7 +72,42 @@ public final class GracePasswordCustodyInstrumentedTest {
   sessions.write("credential", credential.put("organizationId", UUID.randomUUID().toString()).toString());
   completeVerifiedSignIn(context);
   assertFalse(GracePasswordsOwner.admitted(context));
-  assertNotEquals(scope, GraceAccount.projection(GracePasswordsOwner.stableSession(context)).getString("voiceDisclosureScope"));
+  var replacement = GracePasswordsOwner.stableSession(context);
+  var currentScope = GraceAccount.projection(replacement).getString("voiceDisclosureScope");
+  assertNotEquals(scope, currentScope);
+
+  var minted = new ArrayList<String>();
+  var requests = new ArrayList<String>();
+  var speech = new GraceCloudSpeech(context, (owner, path, body) -> {
+   assertEquals(replacement, owner);
+   requests.add(path);
+   if (path.equals("/consent")) return new JSONObject().put("consentNonce", UUID.randomUUID().toString());
+   assertEquals("/session", path);
+   String id = UUID.randomUUID().toString();
+   minted.add(id);
+   return new JSONObject().put("version", 1).put("sessionId", id).put("token", "t".repeat(43))
+     .put("expiresAt", Instant.now().plusSeconds(60).toString())
+     .put("wsUrl", BuildConfig.CLOUD_API_ORIGIN.replace("https://", "wss://") + "/api/v1/voice/speech/ws?sessionId=" + id);
+  });
+  assertFalse(call(speech::prepare, new JSObject().put("voiceDisclosureScope", scope)).getBoolean("ready"));
+  assertFalse(call(speech::prepare, new JSObject()).getBoolean("ready"));
+  assertTrue(requests.isEmpty());
+  var agreed = new JSObject().put("voiceDisclosureScope", currentScope);
+  assertTrue(call(speech::prepare, agreed).getBoolean("ready"));
+  assertFalse(call(speech::prepare, new JSObject().put("voiceDisclosureScope", scope)).getBoolean("ready"));
+  assertTrue(call(speech::prepare, agreed).getBoolean("ready"));
+  assertEquals(minted.get(0), call(speech::start, new JSObject()).getString("sessionId"));
+  assertEquals(java.util.List.of("/consent", "/session"), requests);
+  assertNotEquals(minted.get(0), call(speech::start, new JSObject()).getString("sessionId"));
+ }
+
+ private static JSObject call(Consumer<PluginCall> method, JSObject input) throws Exception {
+  var result = new CompletableFuture<JSObject>();
+  method.accept(new PluginCall(null, "GraceAccount", "fixture", "speech", input) {
+   @Override public void resolve(JSObject value) { result.complete(value); }
+   @Override public void reject(String message) { result.completeExceptionally(new IllegalStateException(message)); }
+  });
+  return result.get(10, TimeUnit.SECONDS);
  }
 
  private static void completeVerifiedSignIn(Context context) throws Exception {
