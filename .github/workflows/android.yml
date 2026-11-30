@@ -61,8 +61,10 @@ jobs:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper/dists
-          key: gradle-${{ runner.os }}-${{ runner.arch }}-jdk21-${{ hashFiles('apps/app/node_modules/@capacitor/android/package.json', 'apps/app/node_modules/@capacitor/android/capacitor/build.gradle', 'apps/app/android/host.json', 'vendor/eliza/packages/os/android/host-templates/**', 'vendor/eliza/packages/os/android/*/build.gradle') }}-outputs
-          restore-keys: gradle-${{ runner.os }}-${{ runner.arch }}-jdk21-
+          key: gradle-v2-${{ runner.os }}-${{ runner.arch }}-jdk21-${{ matrix.abi }}-${{ hashFiles('apps/app/node_modules/@capacitor/android/package.json', 'apps/app/node_modules/@capacitor/android/capacitor/build.gradle', 'apps/app/android/host.json', 'vendor/eliza/packages/os/android/build-consumer.mjs', 'vendor/eliza/packages/os/android/host-templates/**', 'vendor/eliza/packages/os/android/*/*.gradle') }}
+          restore-keys: |
+            gradle-v2-${{ runner.os }}-${{ runner.arch }}-jdk21-${{ matrix.abi }}-
+            gradle-${{ runner.os }}-${{ runner.arch }}-jdk21-
       - id: android-sdk
         run: |
           [[ -r $ANDROID_HOME/platforms/android-36/android.jar && -x $ANDROID_HOME/platform-tools/adb ]] || exit 0
