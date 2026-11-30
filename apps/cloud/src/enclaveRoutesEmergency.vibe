@@ -30,8 +30,8 @@ import {
   withHouseholdTransaction,
 } from "./enclaveStore.vibe"
 
-export effect function handleEmergencySosGet(env: EnclaveEnv, db: EnclaveDbClient, defaultHouseholdId: string, account: string) {
-  return try withReadOnlyHousehold(db, env, defaultHouseholdId, account, (caller, tx) => effect {
+export effect function handleEmergencySosGet(db: EnclaveDbClient, account: string) {
+  return try withReadOnlyHousehold(db, account, (caller, tx) => effect {
     const emergencyActor = resolveEmergencyActor(caller.actorRole)
     if (emergencyActor === undefined && caller.actorRole !== "CaregiverEditor") {
       return try auditedDeny(tx, caller.householdId, "Emergency", "emergency.sos.read.role_denied", "AuditEnclaveService", 403, {
@@ -53,9 +53,9 @@ export effect function handleEmergencySosGet(env: EnclaveEnv, db: EnclaveDbClien
   })
 }
 
-export effect function handleEmergencySosPost(request: Request, env: EnclaveEnv, db: EnclaveDbClient, defaultHouseholdId: string, account: string) {
+export effect function handleEmergencySosPost(request: Request, env: EnclaveEnv, db: EnclaveDbClient, account: string) {
   const body = try decodeBodyWith(request, decodeEmergencySosBody)
-  return try withHouseholdTransaction(db, env, defaultHouseholdId, account, (caller, tx) => effect {
+  return try withHouseholdTransaction(db, account, (caller, tx) => effect {
     const emergencyActor = resolveEmergencyActor(caller.actorRole)
     if (emergencyActor === undefined) {
       return try auditedDeny(tx, caller.householdId, "Emergency", `emergency.${body.action}.role_denied`, "AuditEnclaveService", 403, {
@@ -74,7 +74,9 @@ export effect function handleEmergencySosPost(request: Request, env: EnclaveEnv,
         const next = match (body) {
           when { action: "configureTier", let tier }: try emergency.configureTier(tier, serverUlBaaExecuted, emergencyActor);
           when { action: "triggerSos" }: try emergency.triggerSos(emergencyActor);
-          when { action: "dial911" }: try emergency.dialLocal911Fallback(emergencyActor);
+          when { action: "dial911" }: body.result === undefined
+            ? try emergency.dialLocal911Fallback(emergencyActor)
+            : try Effect.andThen(emergency.dialLocal911Fallback(emergencyActor), emergency.record911Dialed(body.result, emergencyActor));
           when { action: "resolve" }: try emergency.resolve(emergencyActor);
           when { action: "completeReview" }: try emergency.completeReview(emergencyActor);
         }
@@ -82,7 +84,7 @@ export effect function handleEmergencySosPost(request: Request, env: EnclaveEnv,
         const audit = try appendPersistedAudit(tx, caller.householdId, {
           category: "Emergency",
           resultKind: "AllowAudit",
-          actionCode: `emergency.${body.action}`,
+          actionCode: body.action === "dial911" && body.result !== undefined ? `emergency.dial911.${body.result}` : `emergency.${body.action}`,
           by: resolveAuditActor(caller.actorRole) ?? "AuditEnclaveService",
         })
         return enclaveJson(body.action === "triggerSos" ? 201 : 200, {
@@ -149,8 +151,8 @@ effect function respondBreakGlassCapability(
   })
 }
 
-export effect function handleEmergencyBreakGlassGet(env: EnclaveEnv, db: EnclaveDbClient, defaultHouseholdId: string, account: string) {
-  return try withReadOnlyHousehold(db, env, defaultHouseholdId, account, (caller, tx) => effect {
+export effect function handleEmergencyBreakGlassGet(db: EnclaveDbClient, account: string) {
+  return try withReadOnlyHousehold(db, account, (caller, tx) => effect {
     if (resolveEmergencyActor(caller.actorRole) === undefined) {
       return try auditedDeny(tx, caller.householdId, "BreakGlass", "emergency.break_glass.read.role_denied", "AuditEnclaveService", 403, {
         error: "emergency_break_glass_rejected",
@@ -169,9 +171,9 @@ export effect function handleEmergencyBreakGlassGet(env: EnclaveEnv, db: Enclave
   })
 }
 
-export effect function handleEmergencyBreakGlassPost(request: Request, env: EnclaveEnv, db: EnclaveDbClient, defaultHouseholdId: string, account: string) {
+export effect function handleEmergencyBreakGlassPost(request: Request, db: EnclaveDbClient, account: string) {
   const body = try decodeBodyWith(request, decodeEmergencyBreakGlassBody)
-  return try withHouseholdTransaction(db, env, defaultHouseholdId, account, (caller, tx) => effect {
+  return try withHouseholdTransaction(db, account, (caller, tx) => effect {
     const emergencyActor = resolveEmergencyActor(caller.actorRole)
     if (emergencyActor === undefined) {
       return try auditedDeny(tx, caller.householdId, "BreakGlass", `emergency.break_glass.${body.action}.role_denied`, "AuditEnclaveService", 403, {

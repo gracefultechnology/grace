@@ -1,4 +1,7 @@
 // spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"
+import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
+import { RateLimiter } from "effect/persistence"
+import { attachResponseHeaders, emptyResponse, generateRequestId, jsonResponse, readBoundedJsonBody, sessionToken } from "./enclaveRequest.ts"
 import { sha256HexUtf8 } from "./enclaveCrypto.ts"
 import {
   type EnclaveDependencies,
@@ -6,21 +9,34 @@ import {
   handleCarrierEnclaveWebhook,
   handleEnclaveRequest,
 } from "./enclaveRoutes.vibe"
-import type { EnclaveDbClient, EnclaveEnv } from "./enclaveSchemas.ts"
-import {
-  attachResponseHeaders,
-  emptyResponse,
-  extractSessionToken,
-  generateRequestId,
-  hostedSessionRequest,
-  jsonResponse,
-} from "./workerRequest.ts"
+import { ElizaUserSchema, MAX_ENCLAVE_BODY_BYTES, type EnclaveDbClient, type EnclaveEnv, isCallForHelp, isElizaRefusal } from "./enclaveSchemas.ts"
 
 export interface EnclaveFetchOptions {
   readonly env: EnclaveEnv
   readonly db: EnclaveDbClient
   readonly deps?: EnclaveDependencies
-  readonly nowMs?: () => number
+}
+
+error SessionRefused
+error IdentityBusy {
+  retryAfterSeconds: string
+}
+error IdentityUnavailable {
+  detail: string
+}
+error NotTheElizaCloud {
+  status: number
+}
+
+const ENCLAVE_PATH = "/api/product/enclave/"
+const REQUESTS_PER_MINUTE = 120
+const HELP_CALLS_PER_MINUTE = 30
+const REMEMBERED_CALLERS = 10_000
+const HELP_WITHOUT_ELIZA_MS = Duration.toMillis("15 minutes")
+
+interface RememberedCaller {
+  readonly session: EnclaveSession
+  readonly until: number
 }
 
 const SECURITY_HEADERS: Readonly<Record<string, string>> = {
@@ -48,9 +64,7 @@ function responseJson(status: number, payload: unknown, requestId: string, extra
 }
 
 function buildAllowedOrigins(env: EnclaveEnv): ReadonlySet<string> {
-  return new Set(
-    [env.WEB_ORIGIN, env.PUBLIC_API_ORIGIN].filter((value): value is string => typeof value === "string" && value.length > 0),
-  )
+  return new Set([env.WEB_ORIGIN, env.PUBLIC_API_ORIGIN])
 }
 
 function corsHeadersFor(
@@ -58,7 +72,7 @@ function corsHeadersFor(
   allowedOrigins: ReadonlySet<string>,
 ): { readonly foreign: boolean; readonly headers: Record<string, string> } {
   const origin = request.headers.get("origin")
-  const foreign = origin !== null && (allowedOrigins.size === 0 || !allowedOrigins.has(origin))
+  const foreign = origin !== null && !allowedOrigins.has(origin)
   const headers: Record<string, string> = {
     vary: "Origin",
     ...SECURITY_HEADERS,
@@ -82,100 +96,140 @@ function attachHeaders(response: Response, requestId: string, extra: Readonly<Re
   })
 }
 
-function logServerError(event: string, requestId: string, route: string, cause: unknown): void {
-  const detail = cause instanceof Error ? cause.message : String(cause)
-  Effect.runSync(Effect.logError(JSON.stringify({ event, requestId, route, detail })))
+effect function logServerError(event: string, requestId: string, route: string, detail: string) {
+  try logError(JSON.stringify({ event, requestId, route, detail }))
 }
 
-async function resolveSessionAccount(db: EnclaveDbClient, token: string, nowMs: number): Promise<EnclaveSession | undefined> {
-  const digest = sha256HexUtf8(token)
-  const result = await db.query(
-    "SELECT s.user_id, a.organization_id FROM sessions s JOIN accounts a ON a.key = s.user_id WHERE s.access_digest = $1 AND s.live = TRUE AND s.access_expires_at > $2 AND a.status = 'active' LIMIT 1",
-    [digest, nowMs],
-  )
-  const row = result.rows[0]
-  const account = row?.user_id
-  const householdId = row?.organization_id
-  if (typeof account !== "string" || account.length === 0 || typeof householdId !== "string" || householdId.length === 0) {
+effect function askEliza(elizaOrigin: string, token?: string) {
+  const bare = HttpClientRequest.acceptJson(HttpClientRequest.get(`${elizaOrigin}/api/v1/user`))
+  const request = token === undefined ? bare : HttpClientRequest.bearerToken(bare, token)
+  const asked = effect {
+    provide HttpClient.TracerPropagationEnabled = false, FetchHttpClient.RequestInit = { redirect: "manual" } {
+      const response = try (try HttpClient.HttpClient).execute(request)
+      const body: unknown = response.json catch effect () => undefined
+      return { status: response.status, retryAfter: response.headers["retry-after"], body }
+    }
+  }
+  return timeout(asked, "5 seconds") catch effect (failure) => { throw new IdentityUnavailable({ detail: failure._tag }) }
+}
+
+function refusesSession(answer: { readonly status: number; readonly body: unknown }): boolean {
+  return (answer.status === 401 || answer.status === 403) && isElizaRefusal(answer.body)
+}
+
+export effect function requireIdentityService(elizaOrigin: string) {
+  const answer = askEliza(elizaOrigin) catch effect (unreachable) => {
+    try logError(JSON.stringify({ event: "enclave_identity_unreachable_at_start", detail: unreachable.detail }))
     return undefined
   }
-  return { account, householdId }
+  if (answer === undefined || refusesSession(answer)) return
+  const saysNothingOfTheAddress = answer.status === 403 || answer.status === 429 || answer.status >= 500
+  if (!saysNothingOfTheAddress) throw new NotTheElizaCloud({ status: answer.status })
+  try logError(JSON.stringify({ event: "enclave_identity_unavailable_at_start", status: answer.status }))
 }
 
-export function createEnclaveFetchHandler(options: EnclaveFetchOptions): (request: Request) => Promise<Response> {
-  const { env, db, deps = {} } = options
-  const nowMs = options.nowMs ?? (() => Date.now())
-  const allowedOrigins = buildAllowedOrigins(env)
-  const webOrigin = env.WEB_ORIGIN ?? ""
+effect function identifyCaller(elizaOrigin: string, token: string) {
+  const answer = try askEliza(elizaOrigin, token)
+  if (refusesSession(answer)) throw new SessionRefused()
+  if (answer.status === 429) throw new IdentityBusy({ retryAfterSeconds: answer.retryAfter ?? "60" })
+  if (answer.status !== 200) throw new IdentityUnavailable({ detail: `status ${String(answer.status)}` })
+  const user = Schema.decodeUnknownEffect(ElizaUserSchema)(answer.body) catch effect () => { throw new IdentityUnavailable({ detail: "unreadable_user" }) }
+  return { account: user.data.id } satisfies EnclaveSession
+}
 
-  return async (request: Request): Promise<Response> => {
-    const requestId = resolveRequestId(request)
-    const url = new URL(request.url)
-    if (url.pathname === "/health" && request.method === "GET") {
-      try {
-        await db.query("SELECT 1")
-        return responseJson(200, {
-          status: "ok",
-          zone: "zone-1-hipaa-phi-enclave",
-          zoneMode: env.ENCLAVE_ZONE_MODE ?? "two-zone-hipaa",
-        }, requestId)
-      } catch (cause) {
-        logServerError("enclave_health_db_failed", requestId, "GET /health", cause)
-        return responseJson(503, { status: "unhealthy", error: "enclave_database_error" }, requestId)
-      }
-    }
-
-    if (request.headers.has("cf-ray") || request.headers.has("cf-connecting-ip")) {
-      return responseJson(403, {
-        error: "orange_cloud_proxy_forbidden",
-        zone: "zone-1-hipaa-phi-enclave",
-      }, requestId)
-    }
-
-    const { foreign, headers: cors } = corsHeadersFor(request, allowedOrigins)
-    if (foreign) {
-      return responseJson(403, { error: "forbidden_origin" }, requestId)
-    }
-    if (request.method === "OPTIONS") {
-      return emptyResponse(204, { ...cors, "x-request-id": requestId })
-    }
-
-    const forwarded = webOrigin.length > 0 ? hostedSessionRequest(request, url, webOrigin) : request
-
-    if (url.pathname === "/api/product/enclave/concierge/voice" && request.method === "POST" && forwarded.headers.has("x-grace-carrier-secret")) {
-      const targetHousehold = forwarded.headers.get("x-grace-household-id")?.trim() ?? ""
-      if (targetHousehold.length === 0) {
-        return responseJson(400, { error: "missing_carrier_household_id" }, requestId, cors)
-      }
-      const webhookResponse = await handleCarrierEnclaveWebhook(forwarded, env, db, targetHousehold)
-      return attachHeaders(webhookResponse, requestId, cors)
-    }
-
-    if (request.method !== "GET" && !forwarded.headers.has("origin") && !forwarded.headers.has("authorization")) {
-      return responseJson(403, { error: "origin_required" }, requestId, cors)
-    }
-
-    if (!url.pathname.startsWith("/api/product/enclave/")) {
-      return responseJson(404, { error: "not_found" }, requestId, cors)
-    }
-
-    const token = extractSessionToken(forwarded)
-    if (token === undefined) {
-      return responseJson(401, { error: "authentication_required" }, requestId, cors)
-    }
-
-    let session: EnclaveSession | undefined
-    try {
-      session = await resolveSessionAccount(db, token, nowMs())
-    } catch (cause) {
-      logServerError("enclave_session_db_failed", requestId, `${request.method} ${url.pathname}`, cause)
-      return responseJson(503, { error: "enclave_database_error" }, requestId, cors)
-    }
-    if (session === undefined) {
-      return responseJson(401, { error: "authentication_required" }, requestId, cors)
-    }
-
-    const response = await handleEnclaveRequest(forwarded, url, env, db, session, deps)
-    return attachHeaders(response, requestId, cors)
+effect function admitAccount(account: string, callsForHelp: boolean) {
+  const limiter = try RateLimiter.RateLimiter
+  limiter.consume({ algorithm: "token-bucket", window: "1 minute", limit: callsForHelp ? HELP_CALLS_PER_MINUTE : REQUESTS_PER_MINUTE, key: JSON.stringify([account, callsForHelp]) }) catch effect (failure) => {
+    if (failure.reason._tag !== "RateLimitExceeded") throw new IdentityUnavailable({ detail: failure.message })
+    throw new IdentityBusy({ retryAfterSeconds: String(Math.max(1, Math.ceil(Duration.toSeconds(failure.reason.retryAfter)))) })
   }
+}
+
+effect function asksForHelp(request: Request, route: string) {
+  if (route !== "POST /api/product/enclave/emergency/sos") return false
+  const body = try promise(() => readBoundedJsonBody(request.clone(), MAX_ENCLAVE_BODY_BYTES))
+  return body.kind === "ok" && isCallForHelp(body.value)
+}
+
+function remember(callers: Map<string, RememberedCaller>, caller: string, session: EnclaveSession, now: number): void {
+  callers.delete(caller)
+  callers.set(caller, { session, until: now + HELP_WITHOUT_ELIZA_MS })
+  const oldest = callers.keys().next().value
+  if (callers.size > REMEMBERED_CALLERS && oldest !== undefined) callers.delete(oldest)
+}
+
+effect function enclaveSession(elizaOrigin: string, token: string, callsForHelp: boolean, callers: Map<string, RememberedCaller>) {
+  const caller = sha256HexUtf8(token)
+  const asked = effect {
+    const session = try identifyCaller(elizaOrigin, token)
+    remember(callers, caller, session, try Clock.currentTimeMillis)
+    return session
+  }
+  const session = asked catch effect (failure) => {
+    if (failure._tag === "SessionRefused") callers.delete(caller)
+    const known = callers.get(caller)
+    if (!callsForHelp || known === undefined || known.until <= (try Clock.currentTimeMillis)) throw failure
+    try logWarning(JSON.stringify({ event: "enclave_help_without_identity", reason: failure._tag }))
+    return known.session
+  }
+  try admitAccount(session.account, callsForHelp)
+  return session
+}
+
+effect function respond(request: Request, options: EnclaveFetchOptions, allowedOrigins: ReadonlySet<string>, callers: Map<string, RememberedCaller>) {
+  const { env, db, deps = {} } = options
+  const requestId = resolveRequestId(request)
+  const url = new URL(request.url)
+  const route = `${request.method} ${url.pathname}`
+  if (route === "GET /health") {
+    const probe = tryPromise(() => db.query("SELECT 1"))
+    return map(probe, () => responseJson(200, {
+      status: "ok",
+      zone: "zone-1-hipaa-phi-enclave",
+      zoneMode: env.ENCLAVE_ZONE_MODE ?? "two-zone-hipaa",
+    }, requestId)) catch effect (cause) => {
+      try logServerError("enclave_health_db_failed", requestId, route, String(cause.cause))
+      return responseJson(503, { status: "unhealthy", error: "enclave_database_error" }, requestId)
+    }
+  }
+
+  if (request.headers.has("cf-ray") || request.headers.has("cf-connecting-ip")) {
+    return responseJson(403, { error: "orange_cloud_proxy_forbidden", zone: "zone-1-hipaa-phi-enclave" }, requestId)
+  }
+
+  const { foreign, headers: cors } = corsHeadersFor(request, allowedOrigins)
+  if (foreign) return responseJson(403, { error: "forbidden_origin" }, requestId)
+  if (request.method === "OPTIONS") return emptyResponse(204, { ...cors, "x-request-id": requestId })
+  if (!url.pathname.startsWith(ENCLAVE_PATH)) return responseJson(404, { error: "not_found" }, requestId, cors)
+
+  if (route === "POST /api/product/enclave/concierge/voice" && request.headers.has("x-grace-carrier-secret")) {
+    const targetHousehold = request.headers.get("x-grace-household-id")?.trim() ?? ""
+    if (targetHousehold.length === 0) return responseJson(400, { error: "missing_carrier_household_id" }, requestId, cors)
+    const webhookResponse = try promise(() => handleCarrierEnclaveWebhook(request, env, db, targetHousehold))
+    return attachHeaders(webhookResponse, requestId, cors)
+  }
+
+  const token = sessionToken(request)
+  if (token === undefined) return responseJson(401, { error: "authentication_required" }, requestId, cors)
+  const admitted = effect {
+    const session = try enclaveSession(env.PUBLIC_API_ORIGIN, token, try asksForHelp(request, route), callers)
+    return attachHeaders(try promise(() => handleEnclaveRequest(request, url, env, db, session, deps)), requestId, cors)
+  }
+  return admitted catch effect (refused) => match (refused) {
+    when SessionRefused: responseJson(401, { error: "authentication_required" }, requestId, cors);
+    when IdentityBusy: responseJson(429, { error: "too_many_requests" }, requestId, { ...cors, "retry-after": refused.retryAfterSeconds });
+    when IdentityUnavailable: do {
+      try logServerError("enclave_identity_unavailable", requestId, route, refused.detail);
+      responseJson(503, { error: "identity_unavailable" }, requestId, cors);
+    };
+  }
+}
+
+export const enclaveHttpLayer = Layer.merge(FetchHttpClient.layer, Layer.provide(RateLimiter.layer, RateLimiter.layerStoreMemory))
+
+export effect function enclaveFetchHandler(options: EnclaveFetchOptions) {
+  const context = try Effect.context<HttpClient.HttpClient | RateLimiter.RateLimiter>()
+  const allowedOrigins = buildAllowedOrigins(options.env)
+  const callers = new Map<string, RememberedCaller>()
+  return (request: Request): Promise<Response> => Effect.runPromiseWith(context)(respond(request, options, allowedOrigins, callers))
 }

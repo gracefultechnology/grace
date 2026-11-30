@@ -59,7 +59,7 @@ effect function post(path: string, body: unknown, shred = false) {
   return try promise(() => handleEnclaveRequest(
     request,
     url,
-    { ENCLAVE_ZONE_MODE: "two-zone-hipaa", ZONE1_BAA_EXECUTED: "true" },
+    { ENCLAVE_ZONE_MODE: "two-zone-hipaa", WEB_ORIGIN: "https://app.example.test", PUBLIC_API_ORIGIN: "https://api.example.test", ZONE1_BAA_EXECUTED: "true" },
     createStoreEnclaveDbClient(store),
     member,
     shred ? { cryptoShredPort: { shredHousehold: () => Promise.resolve({ kmsScheduledDeletion: true, s3ObjectsPurged: true }) } } : {},
@@ -76,7 +76,7 @@ describe('The enclave schema (spec/platform/phiEnclave.md, "Story: Cryptographic
       }
       try runAs("PrimaryCaregiver", "hh_old_a", "INSERT INTO grace_documents (household_id, document_id, doc_category, visibility_scope, agent_context_allowed, indexed_for_rag, quarantine_status, ciphertext_blob) VALUES ('hh_old_a', 'doc', 'GeneralDocument', 'SeniorAndCaregiver', TRUE, TRUE, 'PendingOcr', 'x')")
 
-      try expectDeep(try connectedAs("grace_owner", applyGraceMigrations(2)), ["0204_grace_pass2_enclave_upgrades.sql", "0205_grace_enclave_hardening.sql"])
+      try expectDeep(try connectedAs("grace_owner", applyGraceMigrations(2)), ["0204_grace_pass2_enclave_upgrades.sql", "0205_grace_enclave_hardening.sql", "0206_grace_household_creation_closed.sql"])
       try expectDeep(try connectedAs("grace_owner", applyGraceMigrations(3)), [])
       try expectDeep(
         try run("SELECT bool_and(relrowsecurity AND relforcerowsecurity) AS forced FROM pg_class WHERE relname LIKE 'grace\\_%' AND relkind = 'r'"),
@@ -97,6 +97,9 @@ describe('The enclave schema (spec/platform/phiEnclave.md, "Story: Cryptographic
       const stored = toText((try run("SELECT rolpassword AS secret FROM pg_authid WHERE rolname = 'grace_app'"))[0]?.secret)
       try expectDeep(/^SCRAM-SHA-256\$4096:[^$]+\$[^:]+:.+$/.test(stored ?? ""), true)
 
+      try run("INSERT INTO grace_households (household_id, account_key) VALUES ($1, $2)", [household, member.account])
+      try run("INSERT INTO grace_household_keys (household_id, kms_key_arn) VALUES ($1, 'alias/grace-hdek-' || $1)", [household])
+      try run("INSERT INTO grace_care_circle_members (household_id, member_id, actor_role, member_status, invited_by, account_key) VALUES ($1, 'primary', 'PrimaryCaregiver', 'ActiveMember', 'test', $2)", [household, member.account])
       try expectDeep((try connectedAs("grace_app", post("audit", { category: "Auth", resultKind: "AllowAudit", actionCode: "schema.seed", sealBatch: true }))).status, 201)
 
       const badEntry = "INSERT INTO grace_audit_log (household_id, seq, category, result_kind, actor, action_code, timestamp_iso, prev_hash_hex, entry_hash_hex) VALUES ($1, (SELECT MAX(seq) + $2::int FROM grace_audit_log), 'Auth', 'AllowAudit', 'AuditSenior', 'forged', 'now', $3, repeat('b', 64))"

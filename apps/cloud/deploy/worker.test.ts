@@ -167,6 +167,11 @@ test("boots Grace Cloud in local workerd and serves assetlinks, SPA assets, CSP,
   const unknownOrigin = yield* Effect.promise(() => requestWithHost(url, "foreign.example.test", "/"));
   expect(unknownOrigin.status).toBe(404);
 
+  for (const host of [apiHost, webHost]) {
+    const enclave = yield* Effect.promise(() => requestWithHost(url, host, "/api/product/enclave/health"));
+    expect(enclave.status).toBe(403);
+  }
+
   const health = yield* Effect.promise(() => requestWithHost(url, apiHost, "/api/health"));
   expect([200, 503]).toContain(health.status);
 }));

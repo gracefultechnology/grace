@@ -25,7 +25,6 @@ import {
 } from "./enclaveRoutesShared.vibe"
 import {
   type EnclaveDbClient,
-  type EnclaveEnv,
   decodeVaultEnvelopeBody,
   decodeVaultRecoveryBody,
 } from "./enclaveSchemas.ts"
@@ -51,8 +50,8 @@ function isVaultRolePermitted(actor: VaultActor | undefined): actor is Exclude<V
   return actor !== undefined && actor !== "VaultConcierge" && actor !== "VaultResponder"
 }
 
-export effect function handleVaultEnvelopesGet(env: EnclaveEnv, db: EnclaveDbClient, defaultHouseholdId: string, account: string) {
-  return try withReadOnlyHousehold(db, env, defaultHouseholdId, account, (caller, tx) => effect {
+export effect function handleVaultEnvelopesGet(db: EnclaveDbClient, account: string) {
+  return try withReadOnlyHousehold(db, account, (caller, tx) => effect {
     if (!isVaultRolePermitted(resolveVaultActor(caller.actorRole))) {
       return try auditedDeny(tx, caller.householdId, "Vault", `vault.envelope.read_denied.${caller.actorRole}`, "AuditEnclaveService", 403, {
         error: "vault_actor_denied",
@@ -71,12 +70,10 @@ export effect function handleVaultEnvelopesGet(env: EnclaveEnv, db: EnclaveDbCli
   })
 }
 
-export effect function handleVaultEnvelopesPost(request: Request, env: EnclaveEnv, db: EnclaveDbClient, defaultHouseholdId: string, account: string) {
+export effect function handleVaultEnvelopesPost(request: Request, db: EnclaveDbClient, account: string) {
   const parsed = try decodeCiphertextBody(
     request,
-    env,
     db,
-    defaultHouseholdId,
     account,
     "Vault",
     "vault.envelope.plaintext_rejected",
@@ -85,7 +82,7 @@ export effect function handleVaultEnvelopesPost(request: Request, env: EnclaveEn
   )
   if (!parsed.ok) return parsed.response
   const body = parsed.body
-  return try withHouseholdTransaction(db, env, defaultHouseholdId, account, (caller, tx) => effect {
+  return try withHouseholdTransaction(db, account, (caller, tx) => effect {
     const vaultActor = resolveVaultActor(caller.actorRole)
     if (!isVaultRolePermitted(vaultActor)) {
       return try auditedDeny(tx, caller.householdId, "Vault", `vault.envelope.actor_denied.${caller.actorRole}`, "AuditEnclaveService", 403, {
@@ -233,8 +230,8 @@ export effect function handleVaultEnvelopesPost(request: Request, env: EnclaveEn
   })
 }
 
-export effect function handleVaultRecoveryGet(env: EnclaveEnv, db: EnclaveDbClient, defaultHouseholdId: string, account: string) {
-  return try withReadOnlyHousehold(db, env, defaultHouseholdId, account, (caller, tx) => effect {
+export effect function handleVaultRecoveryGet(db: EnclaveDbClient, account: string) {
+  return try withReadOnlyHousehold(db, account, (caller, tx) => effect {
     const canReadRecovery =
       caller.actorRole === "SeniorOwner" ||
       caller.actorRole === "PrimaryCaregiver" ||
@@ -259,9 +256,9 @@ export effect function handleVaultRecoveryGet(env: EnclaveEnv, db: EnclaveDbClie
   })
 }
 
-export effect function handleVaultRecoveryPost(request: Request, env: EnclaveEnv, db: EnclaveDbClient, defaultHouseholdId: string, account: string) {
+export effect function handleVaultRecoveryPost(request: Request, db: EnclaveDbClient, account: string) {
   const body = try decodeBodyWith(request, decodeVaultRecoveryBody)
-  return try withHouseholdTransaction(db, env, defaultHouseholdId, account, (caller, tx) => effect {
+  return try withHouseholdTransaction(db, account, (caller, tx) => effect {
     if (caller.actorRole === "ConciergeAgent" || caller.actorRole === "EmergencyResponder") {
       return try auditedDeny(tx, caller.householdId, "Vault", `vault.recovery.actor_denied.${caller.actorRole}`, "AuditEnclaveService", 403, {
         error: "vault_recovery_rejected",
