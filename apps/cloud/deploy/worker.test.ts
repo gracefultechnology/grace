@@ -266,7 +266,8 @@ test('retire prepaid speech and chat after preserving each account’s receipts 
     CREATE TABLE cached_service_tickets(hold_key text PRIMARY KEY,organization_id text,service text,request_fingerprint text,receipt text,reconciled_at bigint,cache_pruned_at bigint);
     INSERT INTO cached_admission_cutover VALUES (true,'epoch-a',true);
     INSERT INTO cached_service_tickets VALUES ('a','customer','chat','${requests}chat:${hello}','{"kind":"known","actual":9}',1,1),
-      ('b','customer','tts','${requests}tts:${speak}','{"kind":"release"}',NULL,NULL)`);
+      ('b','customer','tts','${requests}tts:${speak}','{"kind":"release"}',NULL,NULL),
+      ('c','customer','stt','${namespace}speech:session:6d4cfe57-163f-445d-a55e-1cb07e213d9c:1:stt','{"kind":"known","actual":4}',1,1)`);
   const rest = http.createServer(async (request, response) => {
     try {
       if (request.headers.authorization !== "Bearer fixture") throw new Error("Invalid fixture token");
@@ -300,7 +301,7 @@ test('retire prepaid speech and chat after preserving each account’s receipts 
   pg.sql("UPDATE cached_service_tickets SET reconciled_at=1,cache_pruned_at=1 WHERE hold_key='b'");
   yield* Effect.promise(retire);
   yield* Effect.promise(retire);
-  expect(pg.sql("SELECT count(*) FROM cached_service_tickets WHERE reconciled_at IS NOT NULL")).toBe("2");
+  expect(pg.sql("SELECT count(*) FROM cached_service_tickets WHERE reconciled_at IS NOT NULL")).toBe("3");
   expect(() => pg.sql("UPDATE cached_admission_cutover SET sealed=true")).toThrow();
   expect(yield* Effect.promise(() => cache.command(["GET", namespace + "ledger"]))).toBeNull();
   expect(yield* Effect.promise(() => cache.command(["HGET", legacyInferenceReplayKey(cache, "customer", "inference"), hello]))).toBe("chargeable");

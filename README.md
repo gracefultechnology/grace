@@ -98,7 +98,8 @@ the same environment and run
 `pnpm --filter @grace/cloud migrate --retire-prepaid-tickets /path/to/receipt-keys`.
 The operation checks the reviewed database identity and cache epoch. It waits
 for settled, pruned tickets by refusing while any are outstanding. It closes old
-cache admission, imports and verifies legacy replay receipts and fences the old
+cache admission, imports and verifies client replay receipts, keeps settled
+realtime speech windows in their original SQL audit rows and fences the old
 SQL writer. A retry resumes the same transfer. Keep traffic paused if the transfer
 fails. After it succeeds, send traffic only to the read-only Worker and run
 its scheduled accounting against the same database and cache. Redeploying the

@@ -30,6 +30,7 @@ const paidReceipts = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({
   hold_key: Schema.String, organization_id: Schema.String, service: Schema.Literals(["chat", "tts", "stt"]),
   request_fingerprint: Schema.String, state: Schema.Literals(["free", "chargeable"])
 })))
+const windowReceipt = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:[1-9][0-9]*:(stt|tts)$/
 const fingerprint = /^(.+):(chat|tts|stt):([a-f0-9]{64})$/
 
 interface Replay { readonly key: string; readonly digest: string; readonly state: "free" | "chargeable" }
@@ -53,6 +54,7 @@ effect function copyPage(cache: InferenceCache, page: ReadonlyArray<Replay>) {
 export effect function retirePrepaidTickets(cache: InferenceCache, digest: string, environment: "staging" | "production", inventory: string) {
   const namespace = `{admission:${digest}}:`
   const requests = namespace + "request:"
+  const windows = namespace + "speech:session:"
   return try (try Store).transaction(effect (tx) => {
     try tx.query("SELECT pg_advisory_xact_lock(4242001)")
     const identity = try readIdentity(tx)
@@ -69,6 +71,7 @@ export effect function retirePrepaidTickets(cache: InferenceCache, digest: strin
     if (lines.some((key) => !key.startsWith(requests) || !fingerprint.test(key.slice(requests.length)))) throw new CutoverRefused({ problem: "the receipt inventory includes an unrecognized key" })
     if (try command(cache, ["EVAL", stopOldAdmission, 3, namespace + "ledger", namespace + "retired-ledger", namespace + "sealed", epoch, cutover?.sealed === true ? "sealed" : "open"]) !== 1) throw new CutoverRefused({ problem: "the previous cache epoch has changed" })
     let stored = 0
+    let archivedWindowReceipts = 0
     let last = ""
     for (;;) {
       const page = try paidReceipts(try tx.query(`SELECT hold_key,organization_id,service,request_fingerprint,
@@ -78,12 +81,18 @@ export effect function retirePrepaidTickets(cache: InferenceCache, digest: strin
         FROM cached_service_tickets WHERE hold_key>$1 AND request_fingerprint IS NOT NULL ORDER BY hold_key LIMIT 128`, [last]))
       const imported: Replay[] = []
       for (const row of page) {
-        if (!row.request_fingerprint.startsWith(`${requests}${row.organization_id}:${row.service}:`)) throw new CutoverRefused({ problem: "a settled receipt belongs to a different account or service" })
-        imported.push(try replay(cache, requests, row.request_fingerprint, row.state))
         last = row.hold_key
+        if (row.request_fingerprint.startsWith(windows)) {
+          const window = windowReceipt.exec(row.request_fingerprint.slice(windows.length))
+          if (window?.[1] !== row.service) throw new CutoverRefused({ problem: "a settled speech window has an unrecognized identity or service" })
+          archivedWindowReceipts += 1
+        } else {
+          if (!row.request_fingerprint.startsWith(`${requests}${row.organization_id}:${row.service}:`)) throw new CutoverRefused({ problem: "a settled receipt belongs to a different account or service" })
+          imported.push(try replay(cache, requests, row.request_fingerprint, row.state))
+        }
       }
       try copyPage(cache, imported)
-      stored += page.length
+      stored += imported.length
       if (page.length < 128) break
     }
     for (let offset = 0; offset < lines.length; offset += 128) {
@@ -100,6 +109,6 @@ export effect function retirePrepaidTickets(cache: InferenceCache, digest: strin
     try tx.query("UPDATE cached_admission_cutover SET sealed=false WHERE singleton AND sealed")
     const fence = try tx.query("SELECT 1 FROM pg_constraint WHERE conrelid='cached_admission_cutover'::regclass AND conname='grace_prepaid_admission_retired'")
     if (fence.length === 0) try tx.query("ALTER TABLE cached_admission_cutover ADD CONSTRAINT grace_prepaid_admission_retired CHECK (NOT sealed)")
-    return { settledReceipts: stored, cachedFingerprints: lines.length }
+    return { settledReceipts: stored, archivedWindowReceipts, cachedFingerprints: lines.length }
   })
 }
