@@ -2,8 +2,8 @@
 const UTF8_FATAL_DECODER = new TextDecoder("utf-8", { fatal: true })
 
 /** @throws {never} */
-export function bearerToken(request: Request): string | undefined {
-  return /^Bearer (eliza_(?:session|mobile)_[A-Za-z0-9_-]{43,64})$/.exec(request.headers.get("authorization") ?? "")?.[1]
+export function sessionToken(request: Request): string | undefined {
+  return /^Bearer (eliza_session_[A-Za-z0-9_-]{43})$/.exec(request.headers.get("authorization") ?? "")?.[1]
 }
 
 export type BoundedJsonResult =
@@ -32,7 +32,7 @@ export async function readBoundedJsonBody(request: Request, maxBytes: number): P
       if (value === undefined) continue
       totalBytes += value.byteLength
       if (totalBytes > maxBytes) {
-        await reader.cancel().catch(() => undefined)
+        void reader.cancel().catch(() => undefined)
         return { kind: "too_large" }
       }
       chunks.push(value)

@@ -379,6 +379,7 @@ export const decodeVaultRecoveryBody = Schema.decodeUnknownOption(VaultRecoveryB
 export const decodeConciergeTaskBody = Schema.decodeUnknownOption(ConciergeTaskBodySchema)
 export const decodeConciergeVoiceBody = Schema.decodeUnknownOption(ConciergeVoiceBodySchema)
 export const decodeEmergencySosBody = Schema.decodeUnknownOption(EmergencySosBodySchema)
+export const isCallForHelp = Schema.is(Schema.Struct({ action: Schema.Literals(["triggerSos", "dial911"]) }))
 export const decodeEmergencyBreakGlassBody = Schema.decodeUnknownOption(EmergencyBreakGlassBodySchema)
 export const decodeDocumentActionBody = Schema.decodeUnknownOption(DocumentActionBodySchema)
 

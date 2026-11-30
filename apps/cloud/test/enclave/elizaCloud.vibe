@@ -38,6 +38,17 @@ effect function seedAccounts(accounts: readonly CloudAccount[]) {
   })
 }
 
+effect function seedDeviceKey(account: string, key: string) {
+  const store = try Store
+  const now = try Clock.currentTimeMillis
+  const expires = now + 3_600_000
+  const state = { flatDeviceGrant: "FlatTokenStarted" }
+  try store.transaction((tx) => tx.query(
+    "INSERT INTO device_grants (key, state, revision, user_id, client_id, phase, credential_id, secret_digest, code_expires_at, key_expires_at, issued_at, updated_at) VALUES ($1, $2::jsonb, 1, $1, 'test-client', 'active', $1, $3, $4, $4, $5, $5)",
+    [account, JSON.stringify(state), sha256HexUtf8(key), expires, now],
+  ))
+}
+
 export async function startElizaCloud(accounts: readonly CloudAccount[]) {
   const fixtures = `${import.meta.dirname}/../../../../vendor/eliza/packages/cloud-worker/test/fixtures`
   const { options, secrets } = await runPromise(Effect.provide(effect {
@@ -71,6 +82,10 @@ export async function startElizaCloud(accounts: readonly CloudAccount[]) {
     refresh: (refreshToken: string) => runtime.runPromise(effect {
       const answer = try post(`${url}/api/v1/auth/refresh`, { refreshToken })
       return answer.status === 200 ? (try Schema.decodeUnknownEffect(Refreshed)(try answer.json)).accessToken : undefined
+    }),
+    deviceKey: (account: string, key: string) => runtime.runPromise(seedDeviceKey(account, key)),
+    statusOf: (token: string) => runtime.runPromise(effect {
+      return (try HttpClient.execute(HttpClientRequest.get(`${url}/api/v1/user`).pipe(HttpClientRequest.bearerToken(token)))).status
     }),
     logout: (accessToken: string) => runtime.runPromise(effect {
       const request = HttpClientRequest.post(`${url}/api/v1/auth/logout`).pipe(HttpClientRequest.bearerToken(accessToken))

@@ -71,9 +71,42 @@ module node {
       }
     })
   }
+
+  export interface ElizaAnswer {
+    readonly status: number
+    readonly headers?: http.OutgoingHttpHeaders
+    readonly body?: string
+  }
+
+  /** @throws {Error} */
+  export async function startElizaAnswering(first: ElizaAnswer) {
+    let answer: ElizaAnswer | undefined = first
+    let heard = Promise.withResolvers<undefined>()
+    const paths: (string | undefined)[] = []
+    const server = http.createServer((req, res) => {
+      paths.push(req.url)
+      heard.resolve(undefined)
+      if (answer !== undefined) res.writeHead(answer.status, answer.headers).end(answer.body)
+    })
+    await new Promise<void>((resolve) => { server.listen(0, "127.0.0.1", resolve) })
+    const address = server.address()
+    return {
+      url: `http://127.0.0.1:${String(typeof address === "object" && address !== null ? address.port : 0)}`,
+      paths,
+      answerWith: (next: ElizaAnswer | undefined) => {
+        answer = next
+        heard = Promise.withResolvers<undefined>()
+        return heard.promise
+      },
+      close: () => {
+        server.close()
+        server.closeAllConnections()
+      },
+    }
+  }
 }
 
-import { postOversizedBody } from node
+import { postOversizedBody, startElizaAnswering } from node
 
 const enclaveOrigin = "https://api.graceforseniors.com"
 const webOriginDefault = "https://app.graceforseniors.com"
@@ -287,6 +320,14 @@ effect function servedBy(options: EnclaveFetchOptions) {
   provide enclaveHttpLayer {
     return try enclaveFetchHandler(options)
   }
+}
+
+function enclaveRequest(token: string, path: string, body?: unknown): Request {
+  return new Request(enclaveOrigin + path, {
+    method: body === undefined ? "GET" : "POST",
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  })
 }
 
 interface CallEnclaveOptions {
@@ -1022,27 +1063,88 @@ describe(`Phase 2 HIPAA Enclave routes: health, audit chain, PHI routing, Zone-2
 
       const busy = effect () => {
         const handler = try servedBy({ env: enclaveEnv(), db: createStoreEnclaveDbClient(store) })
-        const ask = effect (account: string, method: "GET" | "POST", path: string) => {
-          const request = try HttpClientRequest.toWeb(HttpClientRequest.make(method)(enclaveOrigin + path, { headers: { authorization: `Bearer ${sessionTokens[account] ?? ""}` } }))
-          return (try promise(() => handler(request))).status
+        const ask = effect (account: string, path: string, body?: unknown) => {
+          return (try promise(() => handler(enclaveRequest(sessionTokens[account] ?? "", path, body)))).status
         }
+        const sos = "/api/product/enclave/emergency/sos"
         const unknown = "/api/product/enclave/unknown"
         const statuses: number[] = []
-        for (let turn = 0; turn <= 120; turn += 1) statuses.push(try ask("acc_alpha_family", "GET", unknown))
-        const emergency = try ask("acc_alpha_family", "POST", "/api/product/enclave/emergency/sos")
-        const other = try ask("acc_beta", "GET", unknown)
+        for (let turn = 0; turn <= 120; turn += 1) statuses.push(try ask("acc_alpha_family", unknown))
+        const help: number[] = []
+        for (let turn = 0; turn <= 30; turn += 1) help.push(try ask("acc_alpha_family", sos, { action: turn % 2 === 0 ? "triggerSos" : "dial911" }))
+        const otherSosActions = [
+          try ask("acc_alpha_family", sos, { action: "resolve" }), try ask("acc_alpha_family", sos, { action: "configureTier", tier: "Tier0CaregiverAnd911" }),
+          try ask("acc_alpha_family", sos, { action: "completeReview" }), try ask("acc_alpha_family", sos, {}),
+        ]
+        const other = try ask("acc_beta", unknown)
         try TestClock.adjust("1 second")
-        return { first: statuses[0], last: statuses.at(-1), emergencyAdmitted: emergency !== 429, other, refilled: try ask("acc_alpha_family", "GET", unknown) }
+        return { first: statuses[0], last: statuses.at(-1), emergencyAdmitted: help.slice(0, 30).every((status) => status === 403), helpFlood: help.at(-1), otherSosActions, other, refilled: try ask("acc_alpha_family", unknown) }
       }
-      try expectDeep(try busy(), { first: 404, last: 429, emergencyAdmitted: true, other: 404, refilled: 404 })
+      try expectDeep(try busy(), { first: 404, last: 429, emergencyAdmitted: true, helpFlood: 429, otherSosActions: [429, 429, 429, 429], other: 404, refilled: 404 })
+
+      const deviceKey = `eliza_mobile_${"d".repeat(64)}`
+      try promise(() => eliza.deviceKey("acc_beta", deviceKey))
+      const leaseToken = `eliza_lease_${"l".repeat(43)}`
+      const heldByTablet = {
+        eliza: try promise(() => eliza.statusOf(deviceKey)),
+        key: [try status(deviceKey), (try callEnclave("POST", "/api/product/enclave/emergency/sos", { action: "triggerSos" }, { token: deviceKey })).status],
+        lease: try status(leaseToken),
+      }
+      try expectDeep(heldByTablet, { eliza: 200, key: [401, 401], lease: 401 })
+
+      const outage = effect () => {
+        const known = { status: 200, headers: { "content-type": "application/json" }, body: JSON.stringify({ success: true, data: { id: "acc_beta", organization_id: "hh_beta" } }) }
+        const stub = try promise(() => startElizaAnswering(known))
+        return try ensuring(effect {
+          const handler = try servedBy({ env: { ...defaultEnclaveEnv, PUBLIC_API_ORIGIN: stub.url }, db: createStoreEnclaveDbClient(store) })
+          const ask = effect (path: string, body?: unknown, token = sessionTokens.acc_beta ?? "") => {
+            const answer = try promise(() => handler(enclaveRequest(token, `/api/product/enclave/${path}`, body)))
+            const payload = (try promise(() => answer.json())) as Record<string, unknown>
+            return [answer.status, answer.headers.get("retry-after") ?? payload.error ?? payload.phase ?? payload.status]
+          }
+          const help = { action: "triggerSos" }
+          const recognized = try ask("health")
+          const refusals: unknown[] = []
+          for (const answer of [
+            { status: 429, headers: { "retry-after": "7" } }, { status: 500 }, { ...known, body: "{}" }, { ...known, body: "not json" },
+            { status: 302, headers: { location: "/elsewhere" } },
+          ]) {
+            void stub.answerWith(answer)
+            refusals.push(try ask("health"))
+          }
+          const heard = stub.answerWith(undefined)
+          const slow = ask("health")
+          const waiting = try Effect.forkChild(slow)
+          try promise(() => heard)
+          try TestClock.adjust("5 seconds")
+          const silent = try Fiber.join(waiting)
+          void stub.answerWith({ status: 500 })
+          const helpDown = [try ask("emergency/sos", help), try ask("emergency/sos", { action: "resolve" }), try ask("emergency/sos", help, sessionTokens.acc_alpha)]
+          try TestClock.adjust("15 minutes")
+          const tooLate = try ask("emergency/sos", help)
+          void stub.answerWith(known)
+          const back = try ask("health")
+          void stub.answerWith({ status: 403 })
+          const refused = try ask("health")
+          void stub.answerWith({ status: 500 })
+          const forgotten = try ask("emergency/sos", help)
+          return { recognized, refusals, silent, helpDown, tooLate, back, refused, forgotten, followed: stub.paths.filter((path) => path !== "/api/v1/user") }
+        }, Effect.sync(() => stub.close()))
+      }
+      const unavailable = [503, "identity_unavailable"]
+      try expectDeep(try outage(), {
+        recognized: [200, "ok"], refusals: [[429, "7"], unavailable, unavailable, unavailable, unavailable], silent: unavailable,
+        helpDown: [[201, "EmergencyActive"], unavailable, unavailable], tooLate: unavailable,
+        back: [200, "ok"], refused: [401, "authentication_required"], forgotten: unavailable, followed: [],
+      })
 
       const elizaDown = try callEnclave("GET", "/api/product/enclave/health", undefined, { elizaOrigin: "http://127.0.0.1:1" })
       try expectDeep([elizaDown.status, elizaDown.body.error], [503, "identity_unavailable"])
 
       const storeDb = createStoreEnclaveDbClient(store)
-      const serve = effect (config: { readonly tlsCertPath?: string } = {}) => {
+      const serve = effect (config: { readonly tlsCertPath?: string } = {}, elizaOrigin?: string) => {
         provide enclaveHttpLayer {
-          return try startEnclaveHttpServer({ env: enclaveEnv(), db: storeDb, config: { host: "127.0.0.1", port: 0, ...config } })
+          return try startEnclaveHttpServer({ env: { ...enclaveEnv(), ...(elizaOrigin === undefined ? {} : { PUBLIC_API_ORIGIN: elizaOrigin }) }, db: storeDb, config: { host: "127.0.0.1", port: 0, ...config } })
         }
       }
       const asOwner = try flip(serve())
@@ -1069,6 +1171,10 @@ describe(`Phase 2 HIPAA Enclave routes: health, audit chain, PHI routing, Zone-2
           const partialTlsExit = try exit(serve({ tlsCertPath: "/nonexistent/cert.pem" }))
           try expectDeep(Exit.isFailure(partialTlsExit), true)
 
+          const pointedAtItself = try flip(serve({}, running.url))
+          try expectDeep(pointedAtItself._tag, "NotTheElizaCloud")
+          const bootedWithoutEliza = try serve({}, "http://127.0.0.1:1")
+          try promise(() => bootedWithoutEliza.close())
         },
         promise(() => running.close()),
       )

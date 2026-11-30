@@ -1,14 +1,15 @@
 // spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
 import { RateLimiter } from "effect/persistence"
-import { attachResponseHeaders, bearerToken, emptyResponse, generateRequestId, jsonResponse } from "./enclaveRequest.ts"
+import { attachResponseHeaders, emptyResponse, generateRequestId, jsonResponse, readBoundedJsonBody, sessionToken } from "./enclaveRequest.ts"
+import { sha256HexUtf8 } from "./enclaveCrypto.ts"
 import {
   type EnclaveDependencies,
   type EnclaveSession,
   handleCarrierEnclaveWebhook,
   handleEnclaveRequest,
 } from "./enclaveRoutes.vibe"
-import { ElizaUserSchema, type EnclaveDbClient, type EnclaveEnv } from "./enclaveSchemas.ts"
+import { ElizaUserSchema, MAX_ENCLAVE_BODY_BYTES, type EnclaveDbClient, type EnclaveEnv, isCallForHelp } from "./enclaveSchemas.ts"
 
 export interface EnclaveFetchOptions {
   readonly env: EnclaveEnv
@@ -23,10 +24,20 @@ error IdentityBusy {
 error IdentityUnavailable {
   detail: string
 }
+error NotTheElizaCloud {
+  status: number
+}
 
 const ENCLAVE_PATH = "/api/product/enclave/"
 const REQUESTS_PER_MINUTE = 120
-const UNLIMITED_ROUTES: ReadonlySet<string> = new Set(["POST /api/product/enclave/emergency/sos"])
+const HELP_CALLS_PER_MINUTE = 30
+const REMEMBERED_CALLERS = 10_000
+const HELP_WITHOUT_ELIZA_MS = Duration.toMillis("15 minutes")
+
+interface RememberedCaller {
+  readonly session: EnclaveSession
+  readonly until: number
+}
 
 const SECURITY_HEADERS: Readonly<Record<string, string>> = {
   "strict-transport-security": "max-age=63072000; includeSubDomains; preload",
@@ -89,15 +100,28 @@ effect function logServerError(event: string, requestId: string, route: string, 
   try logError(JSON.stringify({ event, requestId, route, detail }))
 }
 
-effect function identifyCaller(elizaOrigin: string, token: string) {
-  const request = HttpClientRequest.get(`${elizaOrigin}/api/v1/user`).pipe(HttpClientRequest.bearerToken(token), HttpClientRequest.acceptJson)
+effect function askEliza(elizaOrigin: string, token?: string) {
+  const bare = HttpClientRequest.acceptJson(HttpClientRequest.get(`${elizaOrigin}/api/v1/user`))
+  const request = token === undefined ? bare : HttpClientRequest.bearerToken(bare, token)
   const asked = effect {
     provide HttpClient.TracerPropagationEnabled = false, FetchHttpClient.RequestInit = { redirect: "error" } {
       const response = try (try HttpClient.HttpClient).execute(request)
       return { status: response.status, retryAfter: response.headers["retry-after"], body: response.status === 200 ? try response.json : undefined }
     }
   }
-  const answer = timeout(asked, "5 seconds") catch effect (failure) => { throw new IdentityUnavailable({ detail: failure._tag }) }
+  return timeout(asked, "5 seconds") catch effect (failure) => { throw new IdentityUnavailable({ detail: failure._tag }) }
+}
+
+export effect function requireIdentityService(elizaOrigin: string) {
+  const answer = askEliza(elizaOrigin) catch effect (unreachable) => {
+    try logError(JSON.stringify({ event: "enclave_identity_unreachable_at_start", detail: unreachable.detail }))
+    return undefined
+  }
+  if (answer !== undefined && answer.status !== 401) throw new NotTheElizaCloud({ status: answer.status })
+}
+
+effect function identifyCaller(elizaOrigin: string, token: string) {
+  const answer = try askEliza(elizaOrigin, token)
   if (answer.status === 401 || answer.status === 403) throw new SessionRefused()
   if (answer.status === 429) throw new IdentityBusy({ retryAfterSeconds: answer.retryAfter ?? "60" })
   if (answer.status !== 200) throw new IdentityUnavailable({ detail: `status ${String(answer.status)}` })
@@ -105,21 +129,46 @@ effect function identifyCaller(elizaOrigin: string, token: string) {
   return { account: user.data.id, householdId: user.data.organization_id } satisfies EnclaveSession
 }
 
-effect function admitAccount(account: string) {
+effect function admitAccount(account: string, callsForHelp: boolean) {
   const limiter = try RateLimiter.RateLimiter
-  limiter.consume({ algorithm: "token-bucket", window: "1 minute", limit: REQUESTS_PER_MINUTE, key: account }) catch effect (failure) => {
+  limiter.consume({ algorithm: "token-bucket", window: "1 minute", limit: callsForHelp ? HELP_CALLS_PER_MINUTE : REQUESTS_PER_MINUTE, key: JSON.stringify([account, callsForHelp]) }) catch effect (failure) => {
     if (failure.reason._tag !== "RateLimitExceeded") throw new IdentityUnavailable({ detail: failure.message })
     throw new IdentityBusy({ retryAfterSeconds: String(Math.max(1, Math.ceil(Duration.toSeconds(failure.reason.retryAfter)))) })
   }
 }
 
-effect function enclaveSession(elizaOrigin: string, token: string, route: string) {
-  const session = try identifyCaller(elizaOrigin, token)
-  if (!UNLIMITED_ROUTES.has(route)) try admitAccount(session.account)
+effect function asksForHelp(request: Request, route: string) {
+  if (route !== "POST /api/product/enclave/emergency/sos") return false
+  const body = try promise(() => readBoundedJsonBody(request.clone(), MAX_ENCLAVE_BODY_BYTES))
+  return body.kind === "ok" && isCallForHelp(body.value)
+}
+
+function remember(callers: Map<string, RememberedCaller>, caller: string, session: EnclaveSession, now: number): void {
+  callers.delete(caller)
+  callers.set(caller, { session, until: now + HELP_WITHOUT_ELIZA_MS })
+  const oldest = callers.keys().next().value
+  if (callers.size > REMEMBERED_CALLERS && oldest !== undefined) callers.delete(oldest)
+}
+
+effect function enclaveSession(elizaOrigin: string, token: string, callsForHelp: boolean, callers: Map<string, RememberedCaller>) {
+  const caller = sha256HexUtf8(token)
+  const asked = effect {
+    const session = try identifyCaller(elizaOrigin, token)
+    remember(callers, caller, session, try Clock.currentTimeMillis)
+    return session
+  }
+  const session = asked catch effect (failure) => {
+    if (failure._tag === "SessionRefused") callers.delete(caller)
+    const known = callers.get(caller)
+    if (!callsForHelp || known === undefined || known.until <= (try Clock.currentTimeMillis)) throw failure
+    try logWarning(JSON.stringify({ event: "enclave_help_without_identity", reason: failure._tag }))
+    return known.session
+  }
+  try admitAccount(session.account, callsForHelp)
   return session
 }
 
-effect function respond(request: Request, options: EnclaveFetchOptions, allowedOrigins: ReadonlySet<string>) {
+effect function respond(request: Request, options: EnclaveFetchOptions, allowedOrigins: ReadonlySet<string>, callers: Map<string, RememberedCaller>) {
   const { env, db, deps = {} } = options
   const requestId = resolveRequestId(request)
   const url = new URL(request.url)
@@ -152,10 +201,10 @@ effect function respond(request: Request, options: EnclaveFetchOptions, allowedO
     return attachHeaders(webhookResponse, requestId, cors)
   }
 
-  const token = bearerToken(request)
+  const token = sessionToken(request)
   if (token === undefined) return responseJson(401, { error: "authentication_required" }, requestId, cors)
   const admitted = effect {
-    const session = try enclaveSession(env.PUBLIC_API_ORIGIN, token, route)
+    const session = try enclaveSession(env.PUBLIC_API_ORIGIN, token, try asksForHelp(request, route), callers)
     return attachHeaders(try promise(() => handleEnclaveRequest(request, url, env, db, session, deps)), requestId, cors)
   }
   return admitted catch effect (refused) => match (refused) {
@@ -173,5 +222,6 @@ export const enclaveHttpLayer = Layer.merge(FetchHttpClient.layer, Layer.provide
 export effect function enclaveFetchHandler(options: EnclaveFetchOptions) {
   const context = try Effect.context<HttpClient.HttpClient | RateLimiter.RateLimiter>()
   const allowedOrigins = buildAllowedOrigins(options.env)
-  return (request: Request): Promise<Response> => Effect.runPromiseWith(context)(respond(request, options, allowedOrigins))
+  const callers = new Map<string, RememberedCaller>()
+  return (request: Request): Promise<Response> => Effect.runPromiseWith(context)(respond(request, options, allowedOrigins, callers))
 }

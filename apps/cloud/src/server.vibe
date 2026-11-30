@@ -3,7 +3,7 @@ import { Store, parseStoreLocation, storeLayer } from "@elizaos/cloud-worker"
 import type { EnclaveDependencies } from "./enclaveRoutes.vibe"
 import type { CryptoShredPort } from "./enclaveRoutesShared.vibe"
 import { EnclaveServerEnvSchema, type EnclaveDbClient, type EnclaveDbQueryable, type EnclaveEnv } from "./enclaveSchemas.ts"
-import { enclaveFetchHandler, enclaveHttpLayer } from "./enclaveServer.vibe"
+import { enclaveFetchHandler, enclaveHttpLayer, requireIdentityService } from "./enclaveServer.vibe"
 
 module node {
   import fs from "node:fs"
@@ -361,6 +361,7 @@ effect function requireTenantRole(db: EnclaveDbClient) {
 
 export effect function startEnclaveHttpServer(options: StartEnclaveServerOptions) {
   try requireTenantRole(options.db)
+  try requireIdentityService(options.env.PUBLIC_API_ORIGIN)
   const handler = try enclaveFetchHandler(options)
   return try tryPromise(() => listenEnclaveHttpServer(options.config, handler, (cause) => {
     const detail = cause instanceof Error ? cause.message : String(cause)
