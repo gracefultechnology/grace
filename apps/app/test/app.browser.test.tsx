@@ -1531,7 +1531,9 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
     const continueTalk = notice.getByRole("button", { name: "Continue to Talk" });
     const talkControl = page.getByRole("button", { name: "Allow mic" }).or(page.getByRole("switch", { name: "Mic off" }));
     const ask = page.getByRole("button", { name: "Ask Grace" });
-    const speechSession = [speechPath + "/session", speechPath + "/session/" + sessionId + "/revoke"];
+    const mint = speechPath + "/session";
+    const revoke = mint + "/" + sessionId + "/revoke";
+    const speechSession = [mint, revoke];
     const choosePage = (page: "MainCards" | "PasswordsCard") => runtime.runPromise(Effect.flatMap(Workspaces, (machine) =>
       machine.send({ type: "chooseHomePage", page }, "Person")));
     const refresh = () => act(async () => { await runtime.runPromise(Effect.flatMap(AccountActions, (account) => account.run({ kind: "refresh" }))); });
@@ -1576,7 +1578,6 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
       await press(button("Close Grace"));
       const beforeSilence = recordedFrames;
       relayReady = Latch.makeUnsafe();
-      const mint = speechPath + "/session";
       warming.set(mint, 4);
       await hearWake();
       const bootstrapCalls = [...speechSession, mint];
@@ -1601,7 +1602,7 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
       await expect.element(button("Close Grace")).not.toBeInTheDocument();
       await expect.poll(wake.armed).not.toBeNull();
       expect(requests.map(({ body }) => sentTurn(body).said)).toEqual([voiceInput]);
-      const settledCalls = [...bootstrapCalls, speechSession[2]];
+      const settledCalls = [...bootstrapCalls, revoke];
       await expect.poll(() => calls).toEqual(settledCalls);
       speechLeaseUnavailable = true;
       await hearWake();
