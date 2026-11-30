@@ -71,8 +71,22 @@ export effect function handleEmergencySosPost(request: Request, env: EnclaveEnv,
     provide emergencyLive(current) {
       const emergency = try EmergencyService
       return effect {
-        const alreadyDone = (emergencyActor === "SosSenior" || emergencyActor === "SosPrimaryCaregiver") &&
-          ((body.action === "triggerSos" && current.phase === "EmergencyActive") || (body.action === "resolve" && current.phase !== "EmergencyActive"))
+        const active = current.phase === "EmergencyActive"
+        const named = body.action === "dial911" || body.action === "resolve" ? body.incidentId : undefined
+        const replaces = body.action === "dial911" || body.action === "triggerSos" ? body.replaces : undefined
+        const replaced = active && (body.action === "triggerSos" || emergencyActor === "SosSenior") && (replaces === "AnyActive" || replaces === current.incidentId)
+        const stale = named !== undefined && (!active || named !== current.incidentId)
+        const alreadyDone = (emergencyActor === "SosSenior" || emergencyActor === "SosPrimaryCaregiver") && !replaced &&
+          (stale || (body.action === "triggerSos" && active) || (body.action === "resolve" && !active))
+        if (replaced) {
+          try persistEmergencyState(tx, caller.householdId, try emergency.resolve(emergencyActor), false)
+          try appendPersistedAudit(tx, caller.householdId, {
+            category: "Emergency",
+            resultKind: "AllowAudit",
+            actionCode: "emergency.resolve.replaced",
+            by: resolveAuditActor(caller.actorRole) ?? "AuditEnclaveService",
+          })
+        }
         const next = alreadyDone ? current : match (body) {
           when { action: "configureTier", let tier }: try emergency.configureTier(tier, serverUlBaaExecuted, emergencyActor);
           when { action: "triggerSos" }: try emergency.triggerSos(emergencyActor);

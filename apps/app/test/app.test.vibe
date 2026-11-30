@@ -19,6 +19,7 @@ import type { Folder } from "../gen/app__emailItem.effect.vibe"
 import { accountRequests, googleChanges, googleReads, googleRoute } from "../src/cloudRequests.vibe"
 import { type AccountRef, Connector, connector, NeedsSignIn, secretPassword, SignInPage } from "../src/connector.vibe"
 import { Stored } from "../src/connector.schema.ts"
+import { fakeEnclave } from "./fakeEnclave.ts"
 import { client, expire, otherPassword, outage, parts, reply, script, sentMail, sessions, signIn, turns, unending, type Visit, visiting } from "./cloud.vibe"
 
 const cloud = inject("cloud")
@@ -809,13 +810,27 @@ it.live('Tablet ends a session whose kill switch breaches its SLA, audits it, an
     }))
   }
 
-  const sent: string[] = []
-  const answers = ["ok", "lost", "ok", "ok", "ok"]
-  const flaky = createEnclaveClient("https://enclave.grace.test", async (_input, init) => {
-    sent.push(typeof init?.body === "string" ? init.body : "")
-    return accountReadResponse(answers[sent.length - 1] === "lost" ? 503 : 200, JSON.stringify({ ok: true }))
-  })
-  provide Layer.provideMerge(carePlatform(undefined, { enclave: flaky }), workspacesMachine()) {
+  const requestsSent = (bodies: string[], count: number) => Effect.timeout(Effect.repeat(
+    Effect.sync(() => bodies.length >= count), { until: (done) => done, schedule: Schedule.spaced("20 millis") }), "20 seconds")
+  const openDialer: PrivateViewPlugin = { ...slowPrivacy, addListener: undefined, dialEmergency: () => Promise.resolve({ status: "opened" }) }
+  const slowly = (ms: number) => Effect.runPromise(Effect.delay(Effect.succeed(200), ms))
+
+  const queued = try Effect.sync(() => fakeEnclave((_body, request) => request === 1 ? slowly(1500) : 200))
+  provide Layer.provideMerge(carePlatform(openDialer, { enclave: queued.client }), workspacesMachine()) {
+    const care = try CarePlatform
+    try care.triggerEmergencySos()
+    try Stream.runHead(Stream.filter(care.changes, (snap) => snap.lastDial === "opened"))
+    try care.resolveEmergency()
+    try requestsSent(queued.bodies, 3)
+    try sleep("200 millis")
+    try Effect.try(() => assert.deepStrictEqual([queued.bodies, queued.server], [
+      [{ action: "triggerSos" }, { action: "dial911", incidentId: 1 }, { action: "resolve", incidentId: 1 }].map((body) => JSON.stringify(body)),
+      { incidentId: 1, active: false },
+    ]))
+  }
+
+  const lossy = try Effect.sync(() => fakeEnclave((_body, request) => request === 2 ? 503 : 200))
+  provide Layer.provideMerge(carePlatform(undefined, { enclave: lossy.client }), workspacesMachine()) {
     const care = try CarePlatform
     const recorded = Stream.runHead(Stream.filter(care.changes, (snap) => snap.sosDelivery === "Recorded"))
     try care.triggerEmergencySos()
@@ -825,12 +840,64 @@ it.live('Tablet ends a session whose kill switch breaches its SLA, audits it, an
     try care.triggerEmergencySos()
     try recorded
     try Effect.try(() => assert.deepStrictEqual(
-      [sent, Option.isSome(unsent) && unsent.value.lastNotice],
+      [lossy.bodies, lossy.server, Option.isSome(unsent) && unsent.value.lastNotice],
       [
-        ["triggerSos", "resolve", "resolve", "triggerSos"].map((action) => JSON.stringify({ action })),
+        [{ action: "triggerSos" }, { action: "resolve", incidentId: 1 }, { action: "triggerSos", replaces: 1 }].map((body) => JSON.stringify(body)),
+        { incidentId: 2, active: true },
         "Ended on this tablet. Your caregivers may still see the alert as active. Grace will keep trying to tell them.",
       ],
     ))
+  }
+
+  const twice = try Effect.sync(() => fakeEnclave((body) => body.includes("resolve") ? slowly(600) : 200))
+  provide Layer.provideMerge(carePlatform(undefined, { enclave: twice.client }), workspacesMachine()) {
+    const care = try CarePlatform
+    const recorded = Stream.runHead(Stream.filter(care.changes, (snap) => snap.sosDelivery === "Recorded"))
+    try care.triggerEmergencySos()
+    try recorded
+    try care.resolveEmergency()
+    try care.triggerEmergencySos()
+    try care.resolveEmergency()
+    try requestsSent(twice.bodies, 4)
+    try sleep("1 second")
+    try Effect.try(() => assert.deepStrictEqual([twice.bodies, twice.server], [
+      [{ action: "triggerSos" }, { action: "resolve", incidentId: 1 }, { action: "triggerSos", replaces: 1 }, { action: "resolve", incidentId: 2 }].map((body) => JSON.stringify(body)),
+      { incidentId: 2, active: false },
+    ]))
+  }
+
+  const unanswered = try Effect.sync(() => fakeEnclave((_body, request) => request === 1 ? 503 : 200))
+  provide Layer.provideMerge(carePlatform(openDialer, { enclave: unanswered.client }), workspacesMachine()) {
+    const care = try CarePlatform
+    const hung = try Stream.runHead(Stream.filter(Stream.concat(Stream.fromEffect(care.triggerEmergencySos()), care.changes), (snap) => snap.sosDelivery === "Recorded"))
+    unanswered.server.active = false
+    try care.call911()
+    try requestsSent(unanswered.bodies, 4)
+    try sleep("200 millis")
+    try Effect.try(() => assert.deepStrictEqual([Option.isSome(hung), unanswered.bodies, unanswered.server], [
+      true,
+      [{ action: "triggerSos" }, { action: "dial911" }, { action: "dial911", incidentId: 1 }, { action: "dial911" }].map((body) => JSON.stringify(body)),
+      { incidentId: 2, active: true },
+    ]))
+  }
+
+  const outage = { lost: true }
+  const offline = try Effect.sync(() => fakeEnclave(() => outage.lost ? 503 : 200))
+  provide Layer.provideMerge(carePlatform(undefined, { enclave: offline.client }), workspacesMachine()) {
+    const care = try CarePlatform
+    try care.triggerEmergencySos()
+    try Stream.runHead(Stream.filter(care.changes, (snap) => snap.sosDelivery === "Unreachable"))
+    Object.assign(offline.server, { incidentId: 4, active: true })
+    try care.resolveEmergency()
+    const untold = try Stream.runHead(Stream.filter(care.changes, (snap) => snap.lastNotice !== null))
+    outage.lost = false
+    try care.triggerEmergencySos()
+    try Stream.runHead(Stream.filter(care.changes, (snap) => snap.sosDelivery === "Recorded"))
+    try Effect.try(() => assert.deepStrictEqual([offline.bodies, offline.server, Option.isSome(untold) && untold.value.lastNotice], [
+      [{ action: "triggerSos" }, { action: "triggerSos", replaces: "AnyActive" }].map((body) => JSON.stringify(body)),
+      { incidentId: 5, active: true },
+      "Ended on this tablet. Your caregivers may still see the alert as active. Let them know you’re OK.",
+    ]))
   }
 
   const offered = try Schema.decodeUnknownEffect(Reply)(JSON.stringify({ text: "Help", isQuestion: false, answers: [], actions: [
@@ -849,6 +916,9 @@ it.live('Zone-1 enclave client skips network calls when unconfigured and sends c
     if (url.endsWith("/api/product/enclave/health")) {
       return accountReadResponse(200, JSON.stringify({ status: "ok", zoneMode: "two-zone-hipaa", enclaveHostZone: "zone-1-aws-alb" }))
     }
+    if (url.endsWith("/api/product/enclave/emergency/sos")) {
+      return accountReadResponse(201, JSON.stringify({ incidentId: 7, phase: "EmergencyActive" }))
+    }
     if (url.endsWith("/api/product/enclave/emergency/break-glass")) {
       return accountReadResponse(403, JSON.stringify({ error: "rejected" }))
     }
@@ -862,7 +932,7 @@ it.live('Zone-1 enclave client skips network calls when unconfigured and sends c
   const idleAudit = try idle.appendAudit({ category: "RemoteControl", resultKind: "AllowAudit", actionCode: "test_noop" })
   const health = try active.checkHealth()
   const auditSent = try active.appendAudit({ category: "RemoteControl", resultKind: "AllowAudit", actionCode: "tablet_remote_kill" })
-  const sosSent = try active.syncEmergencySos("triggerSos")
+  const sosSent = try active.syncEmergencySos({ action: "triggerSos" })
   const bgError = active.syncEmergencyBreakGlass() catch (error) => error instanceof EnclaveRequestError ? error.status : -1
 
   const defaultPathInits: { readonly credentials?: RequestCredentials; readonly cache?: RequestCache; readonly redirect?: RequestRedirect }[] = []
@@ -899,7 +969,7 @@ it.live('Zone-1 enclave client skips network calls when unconfigured and sends c
     defaultPathHealthStatus: "ok",
     defaultPathInits: [{ credentials: "include", cache: "no-store", redirect: "error" }],
     auditSent: true,
-    sosSent: true,
+    sosSent: { incidentId: 7, phase: "EmergencyActive" },
     bgError: 403,
     seen: [
       "GET https://enclave.grace.test/api/product/enclave/health",

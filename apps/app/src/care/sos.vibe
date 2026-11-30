@@ -1,12 +1,16 @@
 // spec/shared/emergencyResponse.md, "Story: Trigger unstoppable SOS with direct 911 fallback and BAA-gated dispatch"; spec/concierge/homeServices.md, "Story: Override vendor dispatch immediately on urgent home hazards"
 import { type Emergency, type EmergencyService, sosOpensDialer } from "@repo/shared"
-import type { EnclaveSosAction, EnclaveSyncClient } from "../enclaveClient.vibe"
+import type { EnclaveSosAck, EnclaveSosRequest, EnclaveSyncClient } from "../enclaveClient.vibe"
 import type { EmergencyDialStatus, PrivateViewPlugin } from "../surfacePlugin.ts"
 import type { RefreshCare, SosDelivery, UrgentHazard } from "./model.vibe"
 
 const resolveAttempts = 20
 const resolveRetryDelay = "15 seconds"
 const resolveUnsent = "Ended on this tablet. Your caregivers may still see the alert as active. Grace will keep trying to tell them."
+const resolveUnknown = "Ended on this tablet. Your caregivers may still see the alert as active. Let them know you’re OK."
+
+type Incident = { readonly local: number; serverId: number | undefined; ended: boolean }
+type OutboxEntry = { readonly incident: Incident; readonly action: EnclaveSosRequest["action"] }
 
 export type SosRefs = {
   readonly countdown: Ref.Ref<number | null>
@@ -33,10 +37,11 @@ export effect function sosHandlers(
   refresh: RefreshCare,
 ) {
   const scope = try Scope.Scope
-  const outbox = try Semaphore.make(1)
+  const outbox = try Queue.unbounded<OutboxEntry>()
+  let latest: Incident = { local: 0, serverId: undefined, ended: false }
+  let endOwed: number | "AnyActive" | undefined = undefined
   let countdownFiber: Fiber.Fiber<void, never> | undefined = undefined
   let countdownToken = 0
-  let resolveOwed = false
 
   const dial = effect (): EmergencyDialStatus!! => {
     const opening = privacy?.dialEmergency?.bind(privacy)
@@ -56,56 +61,87 @@ export effect function sosHandlers(
     try Ref.set(refs.countdown, null)
   }
 
-  effect function settle(incidentId: number, delivery: SosDelivery) {
+  effect function settle(local: number, delivery: SosDelivery) {
     try gate.withPermits(1)(effect {
       const current = try emergency.state()
-      if (current.phase !== "EmergencyActive" || current.incidentId !== incidentId) return
+      if (current.phase !== "EmergencyActive" || current.incidentId !== local) return
       if (delivery === "Unreachable" && (try Ref.get(refs.delivery)) === "Recorded") return
       try Ref.set(refs.delivery, delivery)
       try refresh()
     })
   }
 
-  effect function send(action: EnclaveSosAction) {
-    return enclave.syncEmergencySos(action) catch effect (error) => {
-      try logError("Enclave emergency sync failed", error)
-      return false
-    }
-  }
-
-  effect function deliver(state: Emergency, action: Exclude<EnclaveSosAction, "resolve">) {
-    if ((try Ref.get(refs.delivery)) !== "Recorded") try Ref.set(refs.delivery, "Pending")
-    try fork.in(scope) outbox.withPermits(1)(effect {
-      if (resolveOwed) {
-        resolveOwed = false
-        Effect.asVoid(timeout(send("resolve"), "3 seconds")) catch () => undefined
-      }
-      try settle(state.incidentId, (try send(action)) ? "Recorded" : "Unreachable")
+  effect function tell(local: number, notice: string) {
+    try gate.withPermits(1)(effect {
+      const current = try emergency.state()
+      if (current.phase === "EmergencyResolved" && current.incidentId === local) try refresh(notice)
     })
   }
 
-  effect function deliverResolve() {
-    if (!enclave.configured) return
-    resolveOwed = true
-    try fork.in(scope) effect {
-      let told = false
-      for (let attempt = 0; attempt < resolveAttempts; attempt += 1) {
-        const settled = try outbox.withPermits(1)(effect {
-          if (!resolveOwed) return true
-          if (!(try send("resolve"))) return false
-          resolveOwed = false
-          return true
-        })
-        if (settled) return
-        if (!told) {
-          told = true
-          try gate.withPermits(1)(effect {
-            if ((try emergency.state()).phase === "EmergencyResolved") try refresh(resolveUnsent)
-          })
-        }
-        try sleep(resolveRetryDelay)
-      }
+  effect function send(request: EnclaveSosRequest): (EnclaveSosAck | undefined)!! {
+    return timeout(enclave.syncEmergencySos(request), "10 seconds") catch effect (error) => {
+      try logError("Enclave emergency sync failed", error)
+      return undefined
     }
+  }
+
+  effect function sendAlert(incident: Incident, action: "triggerSos" | "dial911") {
+    const replaces = endOwed === undefined ? {} : { replaces: endOwed }
+    const named = action === "dial911" ? incident.serverId : undefined
+    let ack = try send(named === undefined ? { action, ...replaces } : { action: "dial911", incidentId: named })
+    if (named !== undefined && ack !== undefined && (ack.phase !== "EmergencyActive" || ack.incidentId !== named)) {
+      if (incident.ended) return
+      incident.serverId = undefined
+      ack = try send({ action })
+    }
+    const recorded = ack?.phase === "EmergencyActive"
+    if (ack !== undefined && recorded && incident.serverId !== ack.incidentId) {
+      incident.serverId = ack.incidentId
+      endOwed = undefined
+    }
+    try settle(incident.local, recorded ? "Recorded" : "Unreachable")
+  }
+
+  effect function sendEnd(local: number, incidentId: number) {
+    for (let attempt = 0; attempt < resolveAttempts; attempt += 1) {
+      if ((try send({ action: "resolve", incidentId })) !== undefined) {
+        if (endOwed === incidentId) endOwed = undefined
+        return
+      }
+      if (attempt === 0) try tell(local, resolveUnsent)
+      try sleep(resolveRetryDelay)
+    }
+    try tell(local, resolveUnknown)
+  }
+
+  effect function deliverNext() {
+    const { incident, action } = try Queue.take(outbox)
+    if (action !== "resolve") {
+      try sendAlert(incident, action)
+    } else if (incident.serverId === undefined) {
+      endOwed = "AnyActive"
+      try tell(incident.local, resolveUnknown)
+    } else {
+      endOwed = incident.serverId
+      try fork.in(scope) sendEnd(incident.local, incident.serverId)
+    }
+  }
+
+  function incidentOf(state: Emergency): Incident {
+    if (latest.local !== state.incidentId) latest = { local: state.incidentId, serverId: undefined, ended: false }
+    return latest
+  }
+
+  effect function deliver(state: Emergency, action: "triggerSos" | "dial911") {
+    if ((try Ref.get(refs.delivery)) !== "Recorded") try Ref.set(refs.delivery, "Pending")
+    try Queue.offer(outbox, { incident: incidentOf(state), action })
+  }
+
+  effect function deliverEnd(state: Emergency) {
+    if (!enclave.configured) return
+    const incident = incidentOf(state)
+    incident.ended = true
+    try Queue.offer(outbox, { incident, action: "resolve" as const })
   }
 
   effect function recordDial(status: EmergencyDialStatus) {
@@ -125,6 +161,7 @@ export effect function sosHandlers(
       try fork.in(scope) effect {
         const status = try dial()
         try gate.withPermits(1)(effect {
+          if ((try emergency.state()).incidentId !== state.incidentId) return
           try recordDial(status)
           try refresh()
         })
@@ -135,6 +172,7 @@ export effect function sosHandlers(
   }
 
   try addFinalizer(() => stopCountdown())
+  try fork.in(scope) Effect.forever(Effect.catchCause(deliverNext(), (cause) => Effect.logError("An emergency delivery failed", cause)))
 
   return {
     startSosCountdown: () => gate.withPermits(1)(effect {
@@ -207,7 +245,7 @@ export effect function sosHandlers(
       try Ref.set(refs.delivery, "Idle")
       try Ref.set(refs.lastDial, null)
       try Ref.set(refs.hazard, null)
-      try deliverResolve()
+      try deliverEnd(state)
       return try refresh(null)
     }),
   }

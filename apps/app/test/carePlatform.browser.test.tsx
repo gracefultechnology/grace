@@ -7,12 +7,12 @@ import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
 import { Agent } from "../src/agent.vibe";
 import { application } from "../src/app.vibe";
 import { CarePlatform, type RemoteHelpRequest } from "../src/carePlatform.vibe";
-import { createEnclaveClient, type EnclaveFetcher } from "../src/enclaveClient.vibe";
 import type { WakePort } from "../src/graceSpeechPlatform.ts";
 import type { CareAction } from "../src/reply.schema.ts";
 import { careStep, ReplyControls } from "../src/replyControls.vibe";
 import type { PrivateViewKind, PrivateViewPlugin, RemoteKillSwitchEvent, RemoteKillTrigger } from "../src/surfacePlugin.ts";
 import type { Runtime } from "../src/useApp.ts";
+import { fakeEnclave } from "./fakeEnclave.ts";
 import { actOnScreen, mount } from "./screen.tsx";
 import "../src/main.css";
 
@@ -191,20 +191,11 @@ it('Reach all six Home service cards past Page 3 while preserving Pages 1-3 and 
   }
 });
 
-function enclaveAnswering(status: () => number) {
-  const bodies: string[] = [];
-  const fetcher: EnclaveFetcher = (_input, init) => {
-    bodies.push(typeof init?.body === "string" ? init.body : "");
-    return Promise.resolve(Response.json({ ok: status() === 200 }, { status: status() }));
-  };
-  return { bodies, client: createEnclaveClient("https://enclave.grace.test", fetcher) };
-}
-
 it('SOS, hazards and 911 say only what was observed (spec/shared/emergencyResponse.md, "Story: Trigger unstoppable SOS with direct 911 fallback and BAA-gated dispatch")', async () => {
   let status = 200;
   let dialer: () => Promise<{ status: "opened" | "unavailable" }> = () => Promise.resolve({ status: "unavailable" });
   let dials = 0;
-  const enclave = enclaveAnswering(() => status);
+  const enclave = fakeEnclave(() => status);
   const privateView: PrivateViewPlugin = {
     ...fakePrivateView().plugin,
     dialEmergency: () => {
@@ -250,7 +241,7 @@ it('SOS, hazards and 911 say only what was observed (spec/shared/emergencyRespon
   await act(() => userEvent.click(call911));
   await expect.element(help.getByText(/911 dialer opened/)).toBeVisible();
   await expect.element(call911).toBeVisible();
-  await expect.poll(() => enclave.bodies.at(-1)).toBe(JSON.stringify({ action: "dial911" }));
+  await expect.poll(() => enclave.bodies.at(-1)).toBe(JSON.stringify({ action: "dial911", incidentId: 1 }));
   expect((await snapshot()).emergency.direct911Dialed).toBe(true);
   await act(() => userEvent.click(call911));
   await expect.poll(() => dials).toBe(3);
@@ -262,7 +253,7 @@ it('SOS, hazards and 911 say only what was observed (spec/shared/emergencyRespon
   await act(() => userEvent.click(approval.getByRole("button", { name: "Decline" })));
 
   await act(() => userEvent.click(help.getByRole("button", { name: "End Emergency" })));
-  await expect.poll(() => enclave.bodies.at(-1)).toBe(JSON.stringify({ action: "resolve" }));
+  await expect.poll(() => enclave.bodies.at(-1)).toBe(JSON.stringify({ action: "resolve", incidentId: 1 }));
   expect((await snapshot()).emergency.direct911Dialed).toBe(false);
 
   status = 503;

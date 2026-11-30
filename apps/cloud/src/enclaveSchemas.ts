@@ -279,11 +279,13 @@ const BreakGlassCapabilitySchema = Schema.Literals([
   "ExecuteBillPayOrFinancial",
 ])
 
+const ReplacedIncident = Schema.Union([PositiveInt, Schema.Literal("AnyActive")])
+
 export const EmergencySosBodySchema = Schema.Union([
   Schema.Struct({ action: Schema.Literal("configureTier"), tier: SosTierSchema }),
-  Schema.Struct({ action: Schema.Literal("triggerSos") }),
-  Schema.Struct({ action: Schema.Literal("dial911") }),
-  Schema.Struct({ action: Schema.Literal("resolve") }),
+  Schema.Struct({ action: Schema.Literal("triggerSos"), replaces: Schema.optionalKey(ReplacedIncident) }),
+  Schema.Struct({ action: Schema.Literal("dial911"), incidentId: Schema.optionalKey(PositiveInt), replaces: Schema.optionalKey(ReplacedIncident) }),
+  Schema.Struct({ action: Schema.Literal("resolve"), incidentId: Schema.optionalKey(PositiveInt) }),
   Schema.Struct({ action: Schema.Literal("completeReview") }),
 ])
 

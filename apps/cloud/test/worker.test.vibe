@@ -2093,6 +2093,36 @@ describe(`Phase 2 Enclave Care Circle, Zero-Knowledge Vault, Concierge Voice, an
       )
       try expectDeep([sosRepeated.status, sosRepeated.body.incidentId], [200, sosTriggered.body.incidentId])
 
+      const firstIncident = Number(sosTriggered.body.incidentId)
+      const seniorSos = (body: Record<string, unknown>) =>
+        Effect.map(callEnclave("POST", "/api/product/enclave/emergency/sos", body, { account: "acc_alpha_senior", env: baaEnabledEnv }), (answer) =>
+          [answer.status, answer.body.incidentId, answer.body.phase, answer.body.direct911Dialed])
+      const sosOrder = []
+      for (const body of [
+        { action: "resolve", incidentId: firstIncident + 7 },
+        { action: "dial911", incidentId: firstIncident + 7 },
+        { action: "triggerSos", replaces: firstIncident },
+        { action: "triggerSos", replaces: firstIncident },
+        { action: "resolve", incidentId: firstIncident },
+        { action: "dial911", incidentId: firstIncident + 1 },
+        { action: "resolve", incidentId: firstIncident + 1 },
+        { action: "dial911", incidentId: firstIncident + 1 },
+        { action: "dial911", replaces: firstIncident + 1 },
+        { action: "triggerSos", replaces: "AnyActive" },
+      ]) sosOrder.push(try seniorSos(body))
+      try expectDeep(sosOrder, [
+        [200, firstIncident, "EmergencyActive", false],
+        [200, firstIncident, "EmergencyActive", false],
+        [201, firstIncident + 1, "EmergencyActive", false],
+        [200, firstIncident + 1, "EmergencyActive", false],
+        [200, firstIncident + 1, "EmergencyActive", false],
+        [200, firstIncident + 1, "EmergencyActive", true],
+        [200, firstIncident + 1, "EmergencyResolved", false],
+        [200, firstIncident + 1, "EmergencyResolved", false],
+        [200, firstIncident + 2, "EmergencyActive", true],
+        [201, firstIncident + 3, "EmergencyActive", false],
+      ])
+
       const bgDeniedInvoke = try callEnclave(
         "POST",
         "/api/product/enclave/emergency/break-glass",
