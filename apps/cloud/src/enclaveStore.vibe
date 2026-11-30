@@ -53,7 +53,6 @@ import {
   type EnclaveDbQueryable,
   type EnclaveEnv,
   isKmsKeyBoundToHousehold,
-  resolveKmsKeyArn,
 } from "./enclaveSchemas.ts"
 
 export error EnclaveDbError {
@@ -67,7 +66,6 @@ export error HouseholdShreddedError {
 }
 
 export error CallerMembershipDenied {
-  householdId: string
   reason: string
 }
 
@@ -85,8 +83,6 @@ export type HouseholdLockMode = "exclusive" | "shared"
 
 export interface HouseholdTxOptions {
   readonly lock?: HouseholdLockMode
-  readonly allowShreddedReadOnly?: boolean
-  readonly allowShredExecution?: boolean
   readonly inviteAcceptance?: {
     readonly memberId: string
     readonly tokenHash: string
@@ -263,30 +259,6 @@ const DOC_STATUSES: ReadonlySet<DocStatus> = new Set([
   "ArchivedDoc",
 ])
 
-effect function bootstrapNewHousehold(db: EnclaveDbQueryable, env: EnclaveEnv, householdId: string, account: string) {
-  try dbQuery(db, "SELECT set_config('app.current_actor_role', 'EnclaveSystem', true)")
-  try dbQuery(
-    db,
-    "INSERT INTO grace_households (household_id, account_key, organization_id) VALUES ($1, $2, $3) ON CONFLICT (household_id) DO NOTHING",
-    [householdId, account, householdId],
-  )
-  try dbQuery(
-    db,
-    "INSERT INTO grace_household_keys (household_id, kms_key_arn) VALUES ($1, $2) ON CONFLICT (household_id) DO NOTHING",
-    [householdId, resolveKmsKeyArn(env, householdId)],
-  )
-  try dbQuery(
-    db,
-    "INSERT INTO grace_care_circle_members (household_id, member_id, actor_role, member_status, invited_by, account_key, is_vault_executor) VALUES ($1, 'senior', 'SeniorOwner', 'ActiveMember', 'system', NULL, FALSE) ON CONFLICT (household_id, member_id) DO NOTHING",
-    [householdId],
-  )
-  try dbQuery(
-    db,
-    "INSERT INTO grace_care_circle_members (household_id, member_id, actor_role, member_status, invited_by, account_key, is_vault_executor) VALUES ($1, 'primary', 'PrimaryCaregiver', 'ActiveMember', 'system', $2, FALSE) ON CONFLICT (household_id, member_id) DO NOTHING",
-    [householdId, account],
-  )
-}
-
 effect function lockHouseholdAndReadHdek(db: EnclaveDbQueryable, householdId: string, lock: HouseholdLockMode = "exclusive") {
   const lockSql = lock === "shared"
     ? "SELECT set_config('app.current_household_id', $1, true), pg_advisory_xact_lock_shared(hashtextextended($1, 0))"
@@ -356,14 +328,13 @@ effect function lockHouseholdRequireHdekStatus(
 ) {
   const keyRow = try lockHouseholdAndReadHdek(db, householdId, lock)
   if (keyRow === undefined) {
-    throw new CallerMembershipDenied({ householdId, reason: missingReason })
+    throw new CallerMembershipDenied({ reason: missingReason })
   }
   return try decodeLiteral(keyRow, "hdek_status", HDEK_STATUSES)
 }
 
 effect function resolveInviteCaller(
   db: EnclaveDbQueryable,
-  defaultHouseholdId: string,
   account: string,
   invite: { readonly memberId: string; readonly tokenHash: string },
 ) {
@@ -373,11 +344,11 @@ effect function resolveInviteCaller(
     [invite.tokenHash],
   )).rows[0]
   if (inviteRow === undefined || readString(inviteRow, "member_id") !== invite.memberId) {
-    throw new CallerMembershipDenied({ householdId: defaultHouseholdId, reason: "invalid_invite_token" })
+    throw new CallerMembershipDenied({ reason: "invalid_invite_token" })
   }
   const householdId = readString(inviteRow, "household_id")
   if (householdId.length === 0) {
-    throw new CallerMembershipDenied({ householdId: defaultHouseholdId, reason: "invalid_invite_token" })
+    throw new CallerMembershipDenied({ reason: "invalid_invite_token" })
   }
   const hdekStatus = try lockHouseholdRequireHdekStatus(db, householdId, "household_key_missing")
   if (hdekStatus !== "HdekActive") {
@@ -389,7 +360,7 @@ effect function resolveInviteCaller(
     [householdId, invite.memberId, invite.tokenHash],
   )).rows[0]
   if (lockedInviteRow === undefined) {
-    throw new CallerMembershipDenied({ householdId, reason: "invalid_invite_token" })
+    throw new CallerMembershipDenied({ reason: "invalid_invite_token" })
   }
   const actorRole = try decodeLiteral(lockedInviteRow, "actor_role", ACTOR_ROLES)
   const isVaultExecutor = readBool(lockedInviteRow, "is_vault_executor", false)
@@ -406,64 +377,35 @@ effect function resolveInviteCaller(
   return caller
 }
 
-effect function resolveShreddedCallerOrThrow(
-  householdId: string,
-  account: string,
-  memberId: string,
-  actorRole: ActorRole,
-  hdekStatus: HdekStatus,
-  options: HouseholdTxOptions,
-) {
-  if (!options.allowShreddedReadOnly && !options.allowShredExecution) {
-    throw new HouseholdShreddedError({ householdId, hdekStatus })
-  }
-  const caller: ResolvedCaller = {
-    householdId,
-    accountKey: account,
-    memberId,
-    actorRole,
-    memberStatus: "RevokedMember",
-    isVaultExecutor: false,
-    hdekStatus,
-  }
-  return caller
-}
-
 effect function resolveHouseholdCaller(
   db: EnclaveDbQueryable,
-  env: EnclaveEnv,
-  defaultHouseholdId: string,
   account: string,
   options: HouseholdTxOptions,
 ) {
   try dbQuery(
     db,
-    "SELECT set_config('app.current_account_key', $1, true), set_config('app.current_household_id', $2, true), set_config('app.current_actor_role', 'AuthResolver', true), set_config('app.current_invite_token_hash', $3, true), set_config('app.current_is_vault_executor', 'false', true), set_config('app.break_glass_active', 'false', true)",
-    [account, defaultHouseholdId, options.inviteAcceptance?.tokenHash ?? ""],
+    "SELECT set_config('app.current_account_key', $1, true), set_config('app.current_household_id', '', true), set_config('app.current_actor_role', 'AuthResolver', true), set_config('app.current_invite_token_hash', $2, true), set_config('app.current_is_vault_executor', 'false', true), set_config('app.break_glass_active', 'false', true)",
+    [account, options.inviteAcceptance?.tokenHash ?? ""],
   )
 
   const activeMemberRow = (try dbQuery(
     db,
-    "SELECT household_id, member_id, actor_role, member_status, is_vault_executor FROM grace_care_circle_members WHERE account_key = $1 AND member_status = 'ActiveMember' LIMIT 1",
+    "SELECT household_id FROM grace_care_circle_members WHERE account_key = $1 AND member_status = 'ActiveMember' LIMIT 1",
     [account],
   )).rows[0]
 
   if (options.inviteAcceptance !== undefined) {
     if (activeMemberRow !== undefined) {
-      throw new CallerMembershipDenied({
-        householdId: readString(activeMemberRow, "household_id", defaultHouseholdId),
-        reason: "care_circle_account_already_active",
-      })
+      throw new CallerMembershipDenied({ reason: "care_circle_account_already_active" })
     }
-    return try resolveInviteCaller(db, defaultHouseholdId, account, options.inviteAcceptance)
+    return try resolveInviteCaller(db, account, options.inviteAcceptance)
   }
 
   if (activeMemberRow !== undefined) {
-    const householdId = readString(activeMemberRow, "household_id", defaultHouseholdId)
+    const householdId = try decodeText(activeMemberRow, "household_id")
     const hdekStatus = try lockHouseholdRequireHdekStatus(db, householdId, "household_key_missing", options.lock)
     if (hdekStatus !== "HdekActive") {
-      const priorRole = try decodeLiteral(activeMemberRow, "actor_role", ACTOR_ROLES)
-      return try resolveShreddedCallerOrThrow(householdId, account, readString(activeMemberRow, "member_id", "shredded"), priorRole, hdekStatus, options)
+      throw new HouseholdShreddedError({ householdId, hdekStatus })
     }
     const lockedMemberRow = (try dbQuery(
       db,
@@ -471,7 +413,7 @@ effect function resolveHouseholdCaller(
       [householdId, account],
     )).rows[0]
     if (lockedMemberRow === undefined) {
-      throw new CallerMembershipDenied({ householdId, reason: "care_circle_member_revoked" })
+      throw new CallerMembershipDenied({ reason: "care_circle_member_revoked" })
     }
     const memberId = readString(lockedMemberRow, "member_id")
     const actorRole = try decodeLiteral(lockedMemberRow, "actor_role", ACTOR_ROLES)
@@ -492,73 +434,24 @@ effect function resolveHouseholdCaller(
     return activeCaller
   }
 
-  const defaultKeyRow = try lockHouseholdAndReadHdek(db, defaultHouseholdId, "exclusive")
-  if (defaultKeyRow !== undefined) {
-    const hdekStatus = try decodeLiteral(defaultKeyRow, "hdek_status", HDEK_STATUSES)
-    if (hdekStatus !== "HdekActive") {
-      return try resolveShreddedCallerOrThrow(defaultHouseholdId, account, "shredded", "FamilyMember", hdekStatus, options)
-    }
-    const ownRevokedRow = (try dbQuery(
-      db,
-      "SELECT member_id FROM grace_care_circle_members WHERE household_id = $1 AND account_key = $2 AND member_status = 'RevokedMember' LIMIT 1",
-      [defaultHouseholdId, account],
-    )).rows[0]
-    throw new CallerMembershipDenied({
-      householdId: defaultHouseholdId,
-      reason: ownRevokedRow !== undefined ? "care_circle_member_revoked" : "care_circle_membership_required",
-    })
-  }
-
   const revokedRow = (try dbQuery(
     db,
-    "SELECT household_id FROM grace_care_circle_members WHERE account_key = $1 AND member_status = 'RevokedMember' LIMIT 1",
+    "SELECT member_id FROM grace_care_circle_members WHERE account_key = $1 AND member_status = 'RevokedMember' LIMIT 1",
     [account],
   )).rows[0]
-  if (revokedRow !== undefined) {
-    throw new CallerMembershipDenied({
-      householdId: readString(revokedRow, "household_id", defaultHouseholdId),
-      reason: "care_circle_member_revoked",
-    })
-  }
-
-  try bootstrapNewHousehold(db, env, defaultHouseholdId, account)
-  const verifiedMemberRow = (try dbQuery(
-    db,
-    "SELECT member_id, actor_role, is_vault_executor FROM grace_care_circle_members WHERE household_id = $1 AND account_key = $2 AND member_status = 'ActiveMember' LIMIT 1",
-    [defaultHouseholdId, account],
-  )).rows[0]
-  if (verifiedMemberRow === undefined) {
-    throw new CallerMembershipDenied({
-      householdId: defaultHouseholdId,
-      reason: "care_circle_membership_required",
-    })
-  }
-  const verifiedMemberId = try decodeText(verifiedMemberRow, "member_id")
-  const verifiedRole = try decodeLiteral(verifiedMemberRow, "actor_role", ACTOR_ROLES)
-  const verifiedExecutor = readBool(verifiedMemberRow, "is_vault_executor", false)
-  try setCallerRole(db, verifiedRole, verifiedExecutor)
-  const bootstrappedCaller: ResolvedCaller = {
-    householdId: defaultHouseholdId,
-    accountKey: account,
-    memberId: verifiedMemberId,
-    actorRole: verifiedRole,
-    memberStatus: "ActiveMember",
-    isVaultExecutor: verifiedExecutor,
-    hdekStatus: "HdekActive",
-  }
-  return bootstrappedCaller
+  throw new CallerMembershipDenied({
+    reason: revokedRow !== undefined ? "care_circle_member_revoked" : "care_circle_membership_required",
+  })
 }
 
 export effect function withHouseholdTransaction<A, E>(
   db: EnclaveDbClient,
-  env: EnclaveEnv,
-  defaultHouseholdId: string,
   account: string,
   body: (caller: ResolvedCaller, tx: EnclaveDbQueryable) => A!E,
   options: HouseholdTxOptions = {},
 ) {
   return try runInDbTransaction(db, (tx) => effect {
-    const caller = try resolveHouseholdCaller(tx, env, defaultHouseholdId, account, options)
+    const caller = try resolveHouseholdCaller(tx, account, options)
     return try body(caller, tx)
   })
 }
@@ -1049,7 +942,7 @@ export effect function persistCircleAccept(
     [revision, householdId, memberId, accountKey, inviteTokenHash],
   )
   if (updated.rows.length !== 1) {
-    throw new CallerMembershipDenied({ householdId, reason: "invalid_invite_token" })
+    throw new CallerMembershipDenied({ reason: "invalid_invite_token" })
   }
 }
 

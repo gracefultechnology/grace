@@ -20,7 +20,6 @@ import {
 } from "./enclaveRoutesShared.vibe"
 import {
   type EnclaveDbClient,
-  type EnclaveEnv,
   decodeDocumentActionBody,
 } from "./enclaveSchemas.ts"
 import {
@@ -69,8 +68,8 @@ function documentResponsePayload(
   }
 }
 
-export effect function handleDocumentsGet(env: EnclaveEnv, db: EnclaveDbClient, defaultHouseholdId: string, account: string) {
-  return try withReadOnlyHousehold(db, env, defaultHouseholdId, account, (caller, tx) => effect {
+export effect function handleDocumentsGet(db: EnclaveDbClient, account: string) {
+  return try withReadOnlyHousehold(db, account, (caller, tx) => effect {
     const documents = try loadDocuments(tx, caller.householdId)
     return enclaveJson(200, {
       householdId: caller.householdId,
@@ -81,12 +80,10 @@ export effect function handleDocumentsGet(env: EnclaveEnv, db: EnclaveDbClient, 
   })
 }
 
-export effect function handleDocumentsPost(request: Request, env: EnclaveEnv, db: EnclaveDbClient, defaultHouseholdId: string, account: string) {
+export effect function handleDocumentsPost(request: Request, db: EnclaveDbClient, account: string) {
   const parsed = try decodeCiphertextBody(
     request,
-    env,
     db,
-    defaultHouseholdId,
     account,
     "Phi",
     "documents.plaintext_rejected",
@@ -95,7 +92,7 @@ export effect function handleDocumentsPost(request: Request, env: EnclaveEnv, db
   )
   if (!parsed.ok) return parsed.response
   const body = parsed.body
-  return try withHouseholdTransaction(db, env, defaultHouseholdId, account, (caller, tx) => effect {
+  return try withHouseholdTransaction(db, account, (caller, tx) => effect {
     const docActor = resolveDocumentActor(caller.actorRole)
     if (docActor === undefined) {
       return try auditedDeny(tx, caller.householdId, "Phi", `documents.actor_denied.${caller.actorRole}`, "AuditEnclaveService", 403, {
@@ -247,12 +244,12 @@ export effect function handleDocumentsPost(request: Request, env: EnclaveEnv, db
   })
 }
 
-export effect function handleDocumentsDelete(url: URL, env: EnclaveEnv, db: EnclaveDbClient, defaultHouseholdId: string, account: string) {
+export effect function handleDocumentsDelete(url: URL, db: EnclaveDbClient, account: string) {
   const documentId = url.searchParams.get("documentId")?.trim() ?? ""
   if (documentId.length === 0) {
     throw new InvalidRequestBody({ detail: "missing_document_id" })
   }
-  return try withHouseholdTransaction(db, env, defaultHouseholdId, account, (caller, tx) => effect {
+  return try withHouseholdTransaction(db, account, (caller, tx) => effect {
     if (caller.actorRole !== "SeniorOwner" && caller.actorRole !== "PrimaryCaregiver") {
       return try auditedDeny(tx, caller.householdId, "Phi", `documents.delete.role_denied.${caller.actorRole}`, "AuditEnclaveService", 403, {
         deleted: false,

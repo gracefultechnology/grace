@@ -9,7 +9,7 @@ import {
   handleCarrierEnclaveWebhook,
   handleEnclaveRequest,
 } from "./enclaveRoutes.vibe"
-import { ElizaUserSchema, MAX_ENCLAVE_BODY_BYTES, type EnclaveDbClient, type EnclaveEnv, isCallForHelp } from "./enclaveSchemas.ts"
+import { ElizaUserSchema, MAX_ENCLAVE_BODY_BYTES, type EnclaveDbClient, type EnclaveEnv, isCallForHelp, isElizaRefusal } from "./enclaveSchemas.ts"
 
 export interface EnclaveFetchOptions {
   readonly env: EnclaveEnv
@@ -104,12 +104,17 @@ effect function askEliza(elizaOrigin: string, token?: string) {
   const bare = HttpClientRequest.acceptJson(HttpClientRequest.get(`${elizaOrigin}/api/v1/user`))
   const request = token === undefined ? bare : HttpClientRequest.bearerToken(bare, token)
   const asked = effect {
-    provide HttpClient.TracerPropagationEnabled = false, FetchHttpClient.RequestInit = { redirect: "error" } {
+    provide HttpClient.TracerPropagationEnabled = false, FetchHttpClient.RequestInit = { redirect: "manual" } {
       const response = try (try HttpClient.HttpClient).execute(request)
-      return { status: response.status, retryAfter: response.headers["retry-after"], body: response.status === 200 ? try response.json : undefined }
+      const body: unknown = response.json catch effect () => undefined
+      return { status: response.status, retryAfter: response.headers["retry-after"], body }
     }
   }
   return timeout(asked, "5 seconds") catch effect (failure) => { throw new IdentityUnavailable({ detail: failure._tag }) }
+}
+
+function refusesSession(answer: { readonly status: number; readonly body: unknown }): boolean {
+  return (answer.status === 401 || answer.status === 403) && isElizaRefusal(answer.body)
 }
 
 export effect function requireIdentityService(elizaOrigin: string) {
@@ -117,16 +122,19 @@ export effect function requireIdentityService(elizaOrigin: string) {
     try logError(JSON.stringify({ event: "enclave_identity_unreachable_at_start", detail: unreachable.detail }))
     return undefined
   }
-  if (answer !== undefined && answer.status !== 401) throw new NotTheElizaCloud({ status: answer.status })
+  if (answer === undefined || refusesSession(answer)) return
+  const saysNothingOfTheAddress = answer.status === 403 || answer.status === 429 || answer.status >= 500
+  if (!saysNothingOfTheAddress) throw new NotTheElizaCloud({ status: answer.status })
+  try logError(JSON.stringify({ event: "enclave_identity_unavailable_at_start", status: answer.status }))
 }
 
 effect function identifyCaller(elizaOrigin: string, token: string) {
   const answer = try askEliza(elizaOrigin, token)
-  if (answer.status === 401 || answer.status === 403) throw new SessionRefused()
+  if (refusesSession(answer)) throw new SessionRefused()
   if (answer.status === 429) throw new IdentityBusy({ retryAfterSeconds: answer.retryAfter ?? "60" })
   if (answer.status !== 200) throw new IdentityUnavailable({ detail: `status ${String(answer.status)}` })
   const user = Schema.decodeUnknownEffect(ElizaUserSchema)(answer.body) catch effect () => { throw new IdentityUnavailable({ detail: "unreadable_user" }) }
-  return { account: user.data.id, householdId: user.data.organization_id } satisfies EnclaveSession
+  return { account: user.data.id } satisfies EnclaveSession
 }
 
 effect function admitAccount(account: string, callsForHelp: boolean) {

@@ -51,8 +51,14 @@ export const EnclaveServerEnvSchema = Schema.Struct({
 
 export const ElizaUserSchema = Schema.Struct({
   success: Schema.Literal(true),
-  data: Schema.Struct({ id: Schema.NonEmptyString, organization_id: Schema.NonEmptyString }),
+  data: Schema.Struct({ id: Schema.NonEmptyString }),
 })
+
+export const isElizaRefusal = Schema.is(Schema.Struct({
+  error: Schema.NonEmptyString,
+  errorDescription: Schema.NonEmptyString,
+  retryable: Schema.Boolean,
+}))
 
 export const MAX_ENCLAVE_BODY_BYTES = 128 * 1024
 
@@ -304,7 +310,10 @@ const BreakGlassCapabilitySchema = Schema.Literals([
 export const EmergencySosBodySchema = Schema.Union([
   Schema.Struct({ action: Schema.Literal("configureTier"), tier: SosTierSchema }),
   Schema.Struct({ action: Schema.Literal("triggerSos") }),
-  Schema.Struct({ action: Schema.Literal("dial911") }),
+  Schema.Struct({
+    action: Schema.Literal("dial911"),
+    result: Schema.optionalKey(Schema.Literals(["DialerOpened", "DialerUnavailable"])),
+  }),
   Schema.Struct({ action: Schema.Literal("resolve") }),
   Schema.Struct({ action: Schema.Literal("completeReview") }),
 ])

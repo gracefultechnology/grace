@@ -2,6 +2,7 @@ import { Store, cloudLayer, prepare } from "@elizaos/cloud-worker"
 import { NodeFileSystem } from "@effect/platform-node"
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpServer } from "effect/http"
 import { sha256HexUtf8 } from "../../src/enclaveCrypto.ts"
+import { ElizaUserSchema } from "../../src/enclaveSchemas.ts"
 
 export interface CloudAccount {
   readonly account: string
@@ -86,6 +87,10 @@ export async function startElizaCloud(accounts: readonly CloudAccount[]) {
     deviceKey: (account: string, key: string) => runtime.runPromise(seedDeviceKey(account, key)),
     statusOf: (token: string) => runtime.runPromise(effect {
       return (try HttpClient.execute(HttpClientRequest.get(`${url}/api/v1/user`).pipe(HttpClientRequest.bearerToken(token)))).status
+    }),
+    accountOf: (token: string) => runtime.runPromise(effect {
+      const answer = try HttpClient.execute(HttpClientRequest.get(`${url}/api/v1/user`).pipe(HttpClientRequest.bearerToken(token)))
+      return (try Schema.decodeUnknownEffect(ElizaUserSchema)(try answer.json)).data.id
     }),
     logout: (accessToken: string) => runtime.runPromise(effect {
       const request = HttpClientRequest.post(`${url}/api/v1/auth/logout`).pipe(HttpClientRequest.bearerToken(accessToken))

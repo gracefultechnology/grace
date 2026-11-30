@@ -2,14 +2,14 @@ import { afterAll, assert, beforeAll, describe, it } from "@effect/vitest"
 import { NodeFileSystem } from "@effect/platform-node"
 import { Store, storeLayer, toText } from "@elizaos/cloud-worker"
 import { OutboundVoiceProvider, makeOutboundVoiceProviderMock } from "@repo/concierge"
-import { AuditLogService, bytesToHex, defaultCryptoBackend, splitSecret2of2, zeroize } from "@repo/shared"
+import { AuditLogService, bytesToHex, defaultCryptoBackend, splitSecret2of2, verifyAuditChain, zeroize } from "@repo/shared"
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
 import { TestClock } from "effect/testing"
 import { sha256HexUtf8 } from "../../src/enclaveCrypto.ts"
 import { type EnclaveDependencies, type EnclaveDbClient, type EnclaveEnv } from "../../src/enclaveRoutes.vibe"
 import { MAX_ENCLAVE_BODY_BYTES, isKmsKeyBoundToHousehold } from "../../src/enclaveSchemas.ts"
 import { type EnclaveFetchOptions, enclaveFetchHandler, enclaveHttpLayer } from "../../src/enclaveServer.vibe"
-import { persistedAuditLogLayer } from "../../src/enclaveStore.vibe"
+import { loadAuditRecords, persistedAuditLogLayer } from "../../src/enclaveStore.vibe"
 import { applyGraceMigrations, graceMigrationsDirectory } from "../../src/graceMigrations.vibe"
 import { createStoreEnclaveDbClient, startEnclaveHttpServer } from "../../src/server.vibe"
 import { startElizaCloud, type CloudAccount } from "./elizaCloud.vibe"
@@ -182,6 +182,28 @@ effect function setupEnclaveDatabase() {
   const appliedFirst = try applyGraceMigrations(1795640000000, graceMigrationsDirectory())
   const appliedSecond = try applyGraceMigrations(1795640001000, graceMigrationsDirectory())
   return { appliedFirst, appliedSecond }
+}
+
+effect function seedHousehold(householdId: string, account: string, role: "PrimaryCaregiver" | "SeniorOwner" = "PrimaryCaregiver") {
+  const store = try Store
+  const accountAs = (member: string) => (member === role ? account : null)
+  try store.transaction(effect (tx) => {
+    try tx.query("INSERT INTO grace_households (household_id, account_key) VALUES ($1, $2)", [householdId, account])
+    try tx.query("INSERT INTO grace_household_keys (household_id, kms_key_arn) VALUES ($1, $2)", [householdId, `alias/grace-hdek-${householdId}`])
+    try tx.query(
+      "INSERT INTO grace_care_circle_members (household_id, member_id, actor_role, member_status, invited_by, account_key) VALUES ($1, 'senior', 'SeniorOwner', 'ActiveMember', 'test', $2), ($1, 'primary', 'PrimaryCaregiver', 'ActiveMember', 'test', $3)",
+      [householdId, accountAs("SeniorOwner"), accountAs("PrimaryCaregiver")],
+    )
+  })
+}
+
+effect function rowCounts(tables: readonly string[]) {
+  const store = try Store
+  const counts: Record<string, unknown> = {}
+  for (const table of tables) {
+    counts[table] = (try store.transaction((tx) => tx.query(`SELECT COUNT(*)::int AS count FROM ${table}`)))[0]?.count
+  }
+  return counts
 }
 
 effect function loadLegacyPrePass2Migrations() {
@@ -411,6 +433,7 @@ describe('Phase 2 HIPAA Enclave SQL migrations, forced RLS, and WORM immutabilit
         "0203_grace_documents_concierge.sql",
         "0204_grace_pass2_enclave_upgrades.sql",
         "0205_grace_enclave_hardening.sql",
+        "0206_grace_household_creation_closed.sql",
       ])
       try expectDeep(appliedSecond, [])
 
@@ -434,8 +457,13 @@ describe('Phase 2 HIPAA Enclave SQL migrations, forced RLS, and WORM immutabilit
       })
       try expectDeep([roleCheck?.rolsuper, roleCheck?.rolbypassrls], [false, false])
 
-      try callEnclave("GET", "/api/product/enclave/health", undefined, { account: "acc_alpha" })
-      try callEnclave("GET", "/api/product/enclave/health", undefined, { account: "acc_beta" })
+      try seedHousehold("hh_alpha", "acc_alpha")
+      try seedHousehold("hh_beta", "acc_beta")
+      const seededHealth = [
+        (try callEnclave("GET", "/api/product/enclave/health", undefined, { account: "acc_alpha" })).body.householdId,
+        (try callEnclave("GET", "/api/product/enclave/health", undefined, { account: "acc_beta" })).body.householdId,
+      ]
+      try expectDeep(seededHealth, ["hh_alpha", "hh_beta"])
 
       const isolatedIds = try store.transaction(effect (tx) => {
         try tx.query("SET LOCAL ROLE grace_app")
@@ -462,6 +490,15 @@ describe('Phase 2 HIPAA Enclave SQL migrations, forced RLS, and WORM immutabilit
         try tx.query("INSERT INTO grace_households (household_id, account_key, organization_id) VALUES ('hh_gamma', 'acc_gamma', 'hh_gamma')")
       }))
       try expectDeep(Exit.isFailure(crossTenantWriteBlocked), true)
+
+      for (const role of ["EnclaveSystem", "SeniorOwner", "PrimaryCaregiver"]) {
+        const createdByApp = try exit(store.transaction(effect (tx) => {
+          try tx.query("SET LOCAL ROLE grace_app")
+          try tx.query("SELECT set_config('app.current_household_id', 'hh_gamma', true), set_config('app.current_actor_role', $1, true)", [role])
+          try tx.query("INSERT INTO grace_households (household_id) VALUES ('hh_gamma')")
+        }))
+        try expectDeep(Exit.isFailure(createdByApp), true)
+      }
 
       const conciergeVaultInsertBlocked = try exit(store.transaction(effect (tx) => {
         try tx.query("SET LOCAL ROLE grace_app")
@@ -530,7 +567,7 @@ describe('Phase 2 HIPAA Enclave SQL migrations, forced RLS, and WORM immutabilit
     provide Layer.mergeAll(NodeFileSystem.layer, storeLayer({ kind: "pglite", file: undefined })) {
       const store = try Store
       const applied = try applyGraceMigrations(1795640000000, graceMigrationsDirectory())
-      try expectDeep(applied.length, 6)
+      try expectDeep(applied.length, 7)
 
       const hhId = "hh_rds_consolidated"
       try store.transaction(effect (tx) => {
@@ -627,7 +664,7 @@ describe('Phase 2 HIPAA Enclave SQL migrations, forced RLS, and WORM immutabilit
         `)
       })
       const upgraded = try applyGraceMigrations(1795640000000, graceMigrationsDirectory())
-      try expectDeep(upgraded.length, 6)
+      try expectDeep(upgraded.length, 7)
       try verifyCareCircleInviteTokenRls("hh_legacy_upgrade")
     }
 
@@ -651,7 +688,7 @@ describe('Phase 2 HIPAA Enclave SQL migrations, forced RLS, and WORM immutabilit
         )
       })
       const appliedPass2Only = try applyGraceMigrations(1795640000000, dir)
-      try expectDeep(appliedPass2Only, ["0204_grace_pass2_enclave_upgrades.sql", "0205_grace_enclave_hardening.sql"])
+      try expectDeep(appliedPass2Only, ["0204_grace_pass2_enclave_upgrades.sql", "0205_grace_enclave_hardening.sql", "0206_grace_household_creation_closed.sql"])
 
       const upgradedCheck = try store.transaction(effect (tx) => {
         try tx.query("INSERT INTO grace_households (household_id, account_key, organization_id) VALUES ('hh_pre_p2_c', 'acc_c', 'hh_pre_p2_c')")
@@ -691,6 +728,29 @@ describe(`Phase 2 HIPAA Enclave routes: health, audit chain, PHI routing, Zone-2
     provide Layer.mergeAll(NodeFileSystem.layer, storeLayer({ kind: "pglite", file: undefined })) {
       const store = try Store
       try setupEnclaveDatabase()
+
+      const membersOnly: readonly (readonly ["GET" | "POST" | "DELETE", string, unknown?])[] = [
+        ["GET", "health"], ["GET", "audit/chain"], ["GET", "circle"], ["GET", "vault/envelopes"], ["GET", "vault/recovery"],
+        ["GET", "concierge/tasks"], ["GET", "concierge/voice"], ["GET", "emergency/sos"], ["GET", "emergency/break-glass"], ["GET", "documents"],
+        ["POST", "audit", { category: "Auth", resultKind: "AllowAudit", actionCode: "homeless.audit" }],
+        ["POST", "phi/route", { endpoint: "AwsBedrockZdr" }], ["POST", "privacy/shred", {}],
+        ["POST", "circle", { action: "invite", memberId: "invited", role: "FamilyMember" }],
+        ["POST", "concierge/tasks", { action: "intake", taskId: "task", vaultSlice: "RideSlice", budgetCapCents: 1 }],
+        ["POST", "emergency/sos", { action: "triggerSos" }], ["POST", "emergency/break-glass", { action: "invoke" }],
+        ["DELETE", "documents?documentId=doc"],
+      ]
+      const refusedWithoutMembership = effect (account: string) => {
+        const before = try rowCounts(rlsTables)
+        for (const [method, path, body] of membersOnly) {
+          const answer = try callEnclave(method, `/api/product/enclave/${path}`, body, { account })
+          try expectDeep([method, path, answer.status, answer.body], [method, path, 403, { error: "care_circle_membership_denied", reason: "care_circle_membership_required" }])
+        }
+        try expectDeep(try rowCounts(rlsTables), before)
+      }
+      try refusedWithoutMembership("acc_alpha")
+      try seedHousehold("hh_alpha", "acc_alpha")
+      try seedHousehold("hh_beta", "acc_beta", "SeniorOwner")
+      try seedHousehold("hh_alpha_family", "acc_alpha_family", "SeniorOwner")
 
       const albLiveness = try callEnclave("GET", "/health", undefined, { unauthenticated: true })
       try expectDeep(albLiveness.status, 200)
@@ -1008,21 +1068,19 @@ describe(`Phase 2 HIPAA Enclave routes: health, audit chain, PHI routing, Zone-2
       try expectDeep(postShredDbCheck.memberCount, 0)
 
       const phiAfterShred = try callEnclave("POST", "/api/product/enclave/phi/route", { endpoint: "AwsRdsPostgres" })
-      try expectDeep(phiAfterShred.status, 403)
-      try expectDeep(phiAfterShred.body.reason, "HdekNotActive")
+      try expectDeep([phiAfterShred.status, phiAfterShred.body.reason], [403, "care_circle_membership_required"])
 
       const circleAfterShred = try callEnclave("POST", "/api/product/enclave/circle", {
         action: "invite",
         memberId: "ghost",
         role: "FamilyMember",
       })
-      try expectDeep(circleAfterShred.status, 403)
-      try expectDeep(circleAfterShred.body.reason, "HdekNotActive")
+      try expectDeep([circleAfterShred.status, circleAfterShred.body.reason], [403, "care_circle_membership_required"])
 
-      const postShredChain = try callEnclave("GET", "/api/product/enclave/audit/chain")
-      try expectDeep(postShredChain.status, 200)
-      try expectDeep((postShredChain.body.verification as Record<string, unknown>).ok, true)
-      try expectDeep(postShredChain.body.retentionMinDays, 2192)
+      try refusedWithoutMembership("acc_alpha")
+      const keptAudit = try loadAuditRecords(createStoreEnclaveDbClient(store), "hh_alpha")
+      const keptChain = try Effect.try(() => verifyAuditChain((text) => defaultCryptoBackend.sha256Hex(text), keptAudit.records))
+      try expectDeep([keptChain.ok, keptAudit.records.length > 2, keptAudit.retentionDays], [true, true, 2192])
 
       const betaPhi = try callEnclave("POST", "/api/product/enclave/phi/route", { endpoint: "AwsRdsPostgres" }, { account: "acc_beta" })
       try expectDeep(betaPhi.status, 200)
@@ -1040,6 +1098,14 @@ describe(`Phase 2 HIPAA Enclave routes: health, audit chain, PHI routing, Zone-2
       const phone = try promise(() => eliza.signIn("grace@example.com"))
       const tablet = try promise(() => eliza.signIn("grace@example.com"))
       const laptop = try promise(() => eliza.signIn("grace@example.com"))
+      const newcomer = try promise(() => eliza.accountOf(phone.accessToken))
+      const newcomerHealth = effect () => {
+        const answer = try callEnclave("GET", "/api/product/enclave/health", undefined, { token: phone.accessToken })
+        return [answer.status, answer.body.reason ?? answer.body.householdId]
+      }
+      try expectDeep(try newcomerHealth(), [403, "care_circle_membership_required"])
+      try seedHousehold("hh_newcomer", newcomer)
+      try expectDeep(try newcomerHealth(), [200, "hh_newcomer"])
       const signedIn = [try status(phone.accessToken), try status(tablet.accessToken), try status(laptop.accessToken)]
       const loggedOut = try promise(() => eliza.logout(laptop.accessToken))
       const afterLogout = [try status(phone.accessToken), try status(laptop.accessToken)]
@@ -1105,38 +1171,51 @@ describe(`Phase 2 HIPAA Enclave routes: health, audit chain, PHI routing, Zone-2
             return [answer.status, answer.headers.get("retry-after") ?? payload.error ?? payload.phase ?? payload.status]
           }
           const help = { action: "triggerSos" }
+          const dialed = { action: "dial911", result: "DialerOpened" }
+          const refusal = { ...known, body: JSON.stringify({ error: "authentication_required", errorDescription: "Authentication required.", retryable: false }) }
+          const guardPage = { headers: { "content-type": "text/html" }, body: "<html>checking your browser</html>" }
           const recognized = try ask("health")
           const refusals: unknown[] = []
           for (const answer of [
             { status: 429, headers: { "retry-after": "7" } }, { status: 500 }, { ...known, body: "{}" }, { ...known, body: "not json" },
-            { status: 302, headers: { location: "/elsewhere" } },
+            { status: 302, headers: { location: "/elsewhere" } }, { ...guardPage, status: 403 }, { ...guardPage, status: 401 },
           ]) {
             try Effect.sync(() => stub.answerWith(answer))
-            refusals.push(try ask("health"))
+            refusals.push(try ask("health"), try ask("emergency/sos", dialed))
           }
-          try Effect.sync(() => stub.answerWith(undefined))
-          const waiting = try Effect.forkChild(ask("health"))
-          try promise(() => stub.heard())
-          try TestClock.adjust("5 seconds")
-          const silent = try Fiber.join(waiting)
+          const unheard = effect (path: string, body?: unknown) => {
+            try Effect.sync(() => stub.answerWith(undefined))
+            const waiting = try Effect.forkChild(ask(path, body))
+            try promise(() => stub.heard())
+            try TestClock.adjust("5 seconds")
+            return try Fiber.join(waiting)
+          }
+          const silent = [try unheard("health"), try unheard("emergency/sos", dialed)]
           try Effect.sync(() => stub.answerWith({ status: 500 }))
-          const helpDown = [try ask("emergency/sos", help), try ask("emergency/sos", { action: "resolve" }), try ask("emergency/sos", help, sessionTokens.acc_alpha)]
+          const helpDown = [try ask("emergency/sos", dialed), try ask("emergency/sos", { action: "resolve" }), try ask("emergency/sos", help, sessionTokens.acc_alpha)]
           try TestClock.adjust("15 minutes")
           const tooLate = try ask("emergency/sos", help)
           try Effect.sync(() => stub.answerWith(known))
           const back = try ask("health")
-          try Effect.sync(() => stub.answerWith({ status: 403 }))
+          try Effect.sync(() => stub.answerWith({ ...refusal, status: 403 }))
           const refused = try ask("health")
           try Effect.sync(() => stub.answerWith({ status: 500 }))
           const forgotten = try ask("emergency/sos", help)
-          return { recognized, refusals, silent, helpDown, tooLate, back, refused, forgotten, followed: stub.paths.filter((path) => path !== "/api/v1/user") }
+          try Effect.sync(() => stub.answerWith(known))
+          const again = try ask("health")
+          try Effect.sync(() => stub.close())
+          const unreachable = [try ask("health"), try ask("emergency/sos", dialed)]
+          return { recognized, refusals, silent, helpDown, tooLate, back, refused, forgotten, again, unreachable, followed: stub.paths.filter((path) => path !== "/api/v1/user") }
         }, Effect.sync(() => stub.close()))
       }
       const unavailable = [503, "identity_unavailable"]
+      const helped = [200, "EmergencyActive"]
       try expectDeep(try outage(), {
-        recognized: [200, "ok"], refusals: [[429, "7"], unavailable, unavailable, unavailable, unavailable], silent: unavailable,
-        helpDown: [[201, "EmergencyActive"], unavailable, unavailable], tooLate: unavailable,
-        back: [200, "ok"], refused: [401, "authentication_required"], forgotten: unavailable, followed: [],
+        recognized: [200, "ok"],
+        refusals: [[429, "7"], helped, unavailable, helped, unavailable, helped, unavailable, helped, unavailable, helped, unavailable, helped, unavailable, helped],
+        silent: [unavailable, helped], helpDown: [helped, unavailable, unavailable], tooLate: unavailable,
+        back: [200, "ok"], refused: [401, "authentication_required"], forgotten: unavailable,
+        again: [200, "ok"], unreachable: [unavailable, helped], followed: [],
       })
 
       const elizaDown = try callEnclave("GET", "/api/product/enclave/health", undefined, { elizaOrigin: "http://127.0.0.1:1" })
@@ -1174,6 +1253,21 @@ describe(`Phase 2 HIPAA Enclave routes: health, audit chain, PHI routing, Zone-2
 
           const pointedAtItself = try flip(serve({}, running.url))
           try expectDeep(pointedAtItself._tag, "NotTheElizaCloud")
+          const bootedAgainst = effect (status: number, headers: Record<string, string> = {}) => {
+            const stub = try promise(() => startElizaAnswering({ status, headers, body: "{}" }))
+            const booted = try exit(serve({}, stub.url))
+            if (Exit.isSuccess(booted)) try promise(() => booted.value.close())
+            try Effect.sync(() => stub.close())
+            return Exit.isSuccess(booted)
+          }
+          try expectDeep(
+            [try bootedAgainst(200), try bootedAgainst(204), try bootedAgainst(302, { location: "/elsewhere" }), try bootedAgainst(401), try bootedAgainst(404)],
+            [false, false, false, false, false],
+          )
+          try expectDeep(
+            [try bootedAgainst(403), try bootedAgainst(429), try bootedAgainst(500), try bootedAgainst(503), try bootedAgainst(530)],
+            [true, true, true, true, true],
+          )
           const bootedWithoutEliza = try serve({}, "http://127.0.0.1:1")
           try promise(() => bootedWithoutEliza.close())
         },
@@ -1189,6 +1283,8 @@ describe(`Phase 2 Enclave Care Circle, Zero-Knowledge Vault, Concierge Voice, an
       const store = try Store
       try setupEnclaveDatabase()
 
+      try seedHousehold("hh_alpha", "acc_alpha")
+      try seedHousehold("hh_beta", "acc_beta")
       const circleInitial = try callEnclave("GET", "/api/product/enclave/circle")
       try expectDeep(circleInitial.status, 200)
 
@@ -2001,6 +2097,22 @@ describe(`Phase 2 Enclave Care Circle, Zero-Knowledge Vault, Concierge Voice, an
       try expectDeep(sosTriggered.status, 201)
       try expectDeep(sosTriggered.body.phase, "EmergencyActive")
       try expectDeep(sosTriggered.body.dispatchScope, "FullMedicalProfileWithBaa")
+      try expectDeep(sosTriggered.body.direct911Dialed, false)
+
+      const report911 = effect (result: Readonly<Record<string, string>>, account = "acc_alpha_senior") => {
+        const answer = try callEnclave("POST", "/api/product/enclave/emergency/sos", { action: "dial911", ...result }, { account, env: baaEnabledEnv })
+        const read = try callEnclave("GET", "/api/product/enclave/emergency/sos", undefined, { account: "acc_alpha_senior" })
+        return [answer.status, read.body.direct911Dialed]
+      }
+      try expectDeep(
+        [
+          try report911({}), try report911({ result: "DialerUnavailable" }), try report911({ result: "CallAnswered" }),
+          try report911({ result: "DialerOpened" }, "acc_alpha"), try report911({ result: "DialerOpened" }), try report911({ result: "DialerUnavailable" }),
+        ],
+        [[200, false], [200, false], [400, false], [403, false], [200, true], [200, true]],
+      )
+      const audited911 = try store.transaction((tx) => tx.query("SELECT action_code FROM grace_audit_log WHERE household_id = 'hh_alpha' AND result_kind = 'AllowAudit' AND action_code LIKE 'emergency.dial911%' ORDER BY seq"))
+      try expectDeep(audited911.map((row) => row.action_code), ["emergency.dial911", "emergency.dial911.DialerUnavailable", "emergency.dial911.DialerOpened", "emergency.dial911.DialerUnavailable"])
 
       const bgDeniedInvoke = try callEnclave(
         "POST",
@@ -2162,22 +2274,32 @@ describe(`Phase 2 Enclave Care Circle, Zero-Knowledge Vault, Concierge Voice, an
       try expectDeep(chainAfterConcurrentDenials.status, 200)
       try expectDeep((chainAfterConcurrentDenials.body.verification as Record<string, unknown>).ok, true)
 
-      const bootstrapRace = try Effect.all(
-        [
-          callEnclave("GET", "/api/product/enclave/health", undefined, { account: "acc_race_a" }),
-          callEnclave("GET", "/api/product/enclave/health", undefined, { account: "acc_race_b" }),
-        ],
-        { concurrency: "unbounded" },
-      )
-      const bootstrapStatuses = bootstrapRace.map((res) => res.status).sort((a, b) => a - b)
-      try expectDeep(bootstrapStatuses, [200, 403])
+      effect function raceHealth() {
+        const answers = try Effect.all(
+          [
+            callEnclave("GET", "/api/product/enclave/health", undefined, { account: "acc_race_a" }),
+            callEnclave("GET", "/api/product/enclave/health", undefined, { account: "acc_race_b" }),
+          ],
+          { concurrency: "unbounded" },
+        )
+        return answers.map((answer) => answer.status)
+      }
+      const membership = ["grace_households", "grace_household_keys", "grace_care_circle_members"]
+      const beforeRace = try rowCounts(membership)
+      try expectDeep(try raceHealth(), [403, 403])
+      try expectDeep(try rowCounts(membership), beforeRace)
+      try seedHousehold("hh_race_bootstrap", "acc_race_a")
+      try expectDeep(try raceHealth(), [200, 403])
       const raceMembers = try store.transaction(effect (tx) => {
         const rows = try tx.query(
           "SELECT account_key FROM grace_care_circle_members WHERE household_id = 'hh_race_bootstrap' AND member_status = 'ActiveMember' AND account_key IS NOT NULL",
         )
         return rows.map((row) => toText(row.account_key))
       })
-      try expectDeep(raceMembers.length, 1)
+      try expectDeep(raceMembers, ["acc_race_a"])
+      try store.transaction((tx) => tx.query("UPDATE grace_household_keys SET hdek_status = 'HdekShredPending' WHERE household_id = 'hh_race_bootstrap'"))
+      const shredPending = try callEnclave("GET", "/api/product/enclave/audit/chain", undefined, { account: "acc_race_a" })
+      try expectDeep([shredPending.status, shredPending.body.error], [403, "household_shredded"])
     }
   })
 })

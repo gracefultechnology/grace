@@ -31,7 +31,6 @@ export error CryptoShredUnavailable {
 
 export interface EnclaveSession {
   readonly account: string
-  readonly householdId: string
 }
 
 export interface CryptoShredReceipt {
@@ -94,19 +93,15 @@ export effect function decodeBodyWith<A>(request: Request, decode: (input: unkno
 
 export effect function withReadOnlyHousehold<A, E>(
   db: EnclaveDbClient,
-  env: EnclaveEnv,
-  defaultHouseholdId: string,
   account: string,
   body: (caller: ResolvedCaller, tx: EnclaveDbQueryable) => A!E,
 ) {
-  return try withHouseholdTransaction(db, env, defaultHouseholdId, account, body, { lock: "shared" })
+  return try withHouseholdTransaction(db, account, body, { lock: "shared" })
 }
 
 export effect function decodeCiphertextBody<A>(
   request: Request,
-  env: EnclaveEnv,
   db: EnclaveDbClient,
-  defaultHouseholdId: string,
   account: string,
   category: AuditCategory,
   actionCode: string,
@@ -116,7 +111,7 @@ export effect function decodeCiphertextBody<A>(
   const raw = try readJsonRaw(request)
   const forbiddenKeys = findForbiddenVaultPlaintextKeys(raw)
   if (forbiddenKeys.length > 0) {
-    const response = try withHouseholdTransaction(db, env, defaultHouseholdId, account, (caller, tx) =>
+    const response = try withHouseholdTransaction(db, account, (caller, tx) =>
       auditedDeny(tx, caller.householdId, category, actionCode, "AuditEnclaveService", 400, {
         stored: false,
         error: "plaintext_secret_rejected",
