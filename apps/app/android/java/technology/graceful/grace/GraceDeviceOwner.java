@@ -1,4 +1,4 @@
-// spec/app/shell.md, "A managed tablet opens only Grace and the web browser"; spec/app/shell.md, "The person keeps the power menu, the lock screen and Home, and nothing that shares the screen"; spec/app/shell.md, "Safe mode and apps from outside an app store are refused, and support keeps USB debugging"
+// spec/app/shell.md, "A pinned tablet starts only Grace and the web browser"; spec/app/shell.md, "A pinned tablet keeps the power menu, the lock screen and Home, and nothing that shares the screen"; spec/app/shell.md, "A managed tablet refuses safe mode and apps from outside an app store"; spec/app/shell.md, "Support with the tablet in hand can unpin Grace until she next starts"
 package technology.graceful.grace;
 
 import android.Manifest;
@@ -17,6 +17,7 @@ import android.os.UserManager;
 import java.util.TreeSet;
 
 public final class GraceDeviceOwner extends DeviceAdminReceiver {
+ private static volatile boolean heldForSupport;
  private static final String[] HELD = { Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.RECORD_AUDIO };
 
  static boolean manages(Context context) {
@@ -35,14 +36,24 @@ public final class GraceDeviceOwner extends DeviceAdminReceiver {
   if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return;
   policy.addUserRestriction(admin, UserManager.DISALLOW_SAFE_BOOT);
   policy.addUserRestriction(admin, UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES_GLOBALLY);
-  policy.setLockTaskPackages(admin, opened(context));
   policy.setLockTaskFeatures(admin, DevicePolicyManager.LOCK_TASK_FEATURE_GLOBAL_ACTIONS
    | DevicePolicyManager.LOCK_TASK_FEATURE_KEYGUARD | DevicePolicyManager.LOCK_TASK_FEATURE_HOME);
-  policy.setStatusBarDisabled(admin, true);
+  policy.setLockTaskPackages(admin, heldForSupport ? new String[0] : opened(context));
+  policy.setStatusBarDisabled(admin, !heldForSupport);
+ }
+
+ static void holdForSupport(Context context) {
+  if (!manages(context)) return;
+  heldForSupport = true;
+  apply(context);
  }
 
  static void pin(Activity activity) {
-  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && manages(activity) && !pinned(activity)) activity.startLockTask();
+  if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || heldForSupport || !manages(activity) || pinned(activity)) return;
+  ComponentName admin = new ComponentName(activity, GraceDeviceOwner.class);
+  activity.getSystemService(DevicePolicyManager.class).setLockTaskPackages(admin, opened(activity));
+  try { activity.startLockTask(); }
+  catch (IllegalArgumentException | IllegalStateException notInFront) { }
  }
 
  static boolean pinned(Context context) {

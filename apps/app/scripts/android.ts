@@ -107,6 +107,7 @@ const wakeLimit = 64 * 1024 * 1024;
 const exportedComponents: Readonly<Record<string, string | null>> = {
   [`${identity.appId}.MainActivity`]: null,
   [`${identity.appId}.GraceDeviceOwner`]: "android.permission.BIND_DEVICE_ADMIN",
+  [`${identity.appId}.GraceSupportUnpin`]: "android.permission.DUMP",
   "ai.eliza.plugins.passwords.ElizaPasswordAutofillService": "android.permission.BIND_AUTOFILL_SERVICE",
   "com.google.android.gms.auth.api.signin.RevocationBoundService": "com.google.android.gms.auth.api.signin.permission.REVOCATION_NOTIFICATION",
   "androidx.profileinstaller.ProfileInstallReceiver": "android.permission.DUMP",
@@ -1099,7 +1100,7 @@ const surfaceTests = "ai.eliza.plugins.browsersurface.test";
 const gradleProject = (output: string, cloudProfile: CloudProfile) => cloudProfile === standaloneProfile ? androidPaths.project : `${output}/gradle`;
 
 function unpin(serial: typeof EmulatorSerial.Type) {
-  return shell(serial, "am task lock stop");
+  return shell(serial, `am broadcast -a ${identity.appId}.action.SUPPORT_UNPIN -n ${identity.appId}/.GraceSupportUnpin`);
 }
 
 async function onDevice(serial: typeof EmulatorSerial.Type, pid: string, step: OnDevice, cloudProfile: CloudProfile) {
