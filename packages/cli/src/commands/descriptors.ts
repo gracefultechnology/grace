@@ -3,7 +3,7 @@ import type { CommandMeta } from "../runner.ts";
 const AUDIT_USAGE = "pnpm cli audit verify-chain (--file <jsonl> | --enclave-url <url> --token <token>) [--expected-root <hex>] [--json]";
 const DR_USAGE = "pnpm cli dr verify-restore --manifest <json> --trusted-key <pem> [--max-rpo-minutes <n>] [--max-rto-minutes <n>] [--json]";
 const PRIVACY_USAGE = "pnpm cli privacy crypto-shred --household <id> [--actor <PrivacyOfficer|EnclaveSystem>] [--dry-run | --simulate | --enclave-url <url> --token <token>] [--json]";
-const ENCLAVE_USAGE = "pnpm cli enclave check [--strict] [--enclave-url <url>] [--json]";
+const ENCLAVE_USAGE = "pnpm cli enclave (check [--strict] [--enclave-url <url>] | migrate --task <json> [--dry-run]) [--json]";
 
 export const statusMeta = {
   name: "status",
@@ -103,12 +103,20 @@ export const privacyMeta = {
 
 export const enclaveMeta = {
   name: "enclave",
-  summary: "Verify Sprint 0 HIPAA enclave, TLS, RLS, BAA, scrubber, and WORM invariants",
+  summary: "Check the Zone-1 enclave configuration, or run its schema migration",
   usage: ENCLAVE_USAGE,
   flags: {
     strict: {
       kind: "boolean",
       description: "Exit non-zero if any compliance check fails or any warning is present",
+    },
+    task: {
+      kind: "string",
+      description: "File holding `tofu output -json enclave_migrate_run_task`",
+    },
+    "dry-run": {
+      kind: "boolean",
+      description: "Validate --task and print what migrate would run, without calling AWS",
     },
     "enclave-url": {
       kind: "string",

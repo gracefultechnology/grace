@@ -9,7 +9,7 @@
 //   root @repo/design-system                read as files by vibestack/design/test/design.test.ts
 //   tailwindcss (ui, design-system, studio, apps)  resolved by @tailwindcss/vite and the lint plugin from CSS
 //   entry *.schema, *.contract              imported by the tests vibestack/testing/generate.ts writes under .cache/
-//   cloud entry worker.vibe, migrate.vibe   the Worker and migration that wrangler.jsonc and the migrate script name as dist/src/*.js
+//   cloud entry worker.vibe, migrate.vibe, enclaveMigrate.vibe  the Worker and migrations that wrangler.jsonc, the migrate script and bundle:enclave name as dist/src/*.js
 //   apps @capacitor/android                 the Android host module scripts/android.ts resolves
 //   apps openssl                            the system binary test/tls.ts runs for a local TLS certificate
 //   cli ffmpeg, ffprobe                     system media binaries packages/cli/src/lib/video-media.ts invokes for H.264 showcase recordings
@@ -163,7 +163,7 @@ export default {
       "entry": [
         "alchemy.run.ts",
         "deploy/**/*.test.{ts,vibe}",
-        "src/{worker,migrate}.vibe",
+        "src/{worker,migrate,enclaveMigrate}.vibe",
         "test/**/*.test.{ts,vibe}"
       ],
       "project": [

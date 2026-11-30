@@ -32,14 +32,29 @@ provider "aws" {
   }
 }
 
+provider "aws" {
+  alias  = "org_management"
+  region = var.aws_region
+
+  dynamic "assume_role" {
+    for_each = var.attach_organization_scp ? [var.org_management_role_arn] : []
+
+    content {
+      role_arn     = assume_role.value
+      session_name = "grace-hipaa-enclave-guardrail"
+    }
+  }
+}
+
 provider "cloudflare" {}
 
 locals {
-  name_prefix   = "grace-${var.environment}-phi"
-  az_count      = length(var.availability_zones)
-  app_subdomain = var.environment == "prod" ? "app" : "app-${var.environment}"
-  api_subdomain = var.environment == "prod" ? "api" : "api-${var.environment}"
-  rtc_subdomain = var.environment == "prod" ? "rtc" : "rtc-${var.environment}"
+  name_prefix       = "grace-${var.environment}-phi"
+  az_count          = length(var.availability_zones)
+  app_subdomain     = var.environment == "prod" ? "app" : "app-${var.environment}"
+  api_subdomain     = var.environment == "prod" ? "api" : "api-${var.environment}"
+  enclave_subdomain = var.environment == "prod" ? "enclave" : "enclave-${var.environment}"
+  rds_identifier    = "${local.name_prefix}-postgres"
 }
 
 data "aws_caller_identity" "enclave" {}
@@ -220,7 +235,10 @@ data "aws_iam_policy_document" "kms_enclave_logs" {
     condition {
       test     = "ArnLike"
       variable = "kms:EncryptionContext:aws:logs:arn"
-      values   = ["arn:aws:logs:${data.aws_region.current.name}:${data.aws_caller_identity.enclave.account_id}:log-group:/grace/${var.environment}/*"]
+      values = [
+        for prefix in ["/grace/${var.environment}", "/aws/rds/instance/${local.rds_identifier}"] :
+        "arn:aws:logs:${data.aws_region.current.name}:${data.aws_caller_identity.enclave.account_id}:log-group:${prefix}/*"
+      ]
     }
   }
 }
@@ -336,7 +354,7 @@ data "aws_iam_policy_document" "kms_phi_data" {
 }
 
 resource "aws_kms_key" "phi_data" {
-  description             = "HIPAA enclave CMK for Multi-AZ RDS PostgreSQL, Secrets Manager, and H-DEK envelope wrapping"
+  description             = "HIPAA enclave CMK for Multi-AZ RDS PostgreSQL and Secrets Manager"
   deletion_window_in_days = 30
   enable_key_rotation     = true
   policy                  = data.aws_iam_policy_document.kms_phi_data.json
@@ -349,86 +367,6 @@ resource "aws_kms_key" "phi_data" {
 resource "aws_kms_alias" "phi_data" {
   name          = "alias/${local.name_prefix}-data"
   target_key_id = aws_kms_key.phi_data.key_id
-}
-
-data "aws_iam_policy_document" "kms_document_vault" {
-  statement {
-    sid       = "EnableEnclaveAccountAdmin"
-    actions   = ["kms:*"]
-    resources = ["*"]
-
-    principals {
-      type        = "AWS"
-      identifiers = ["arn:aws:iam::${data.aws_caller_identity.enclave.account_id}:root"]
-    }
-  }
-
-  statement {
-    sid = "AllowEnclaveAppHouseholdHdekEnvelope"
-    actions = [
-      "kms:GenerateDataKey",
-      "kms:GenerateDataKeyWithoutPlaintext",
-      "kms:Decrypt",
-      "kms:DescribeKey"
-    ]
-    resources = ["*"]
-
-    principals {
-      type        = "AWS"
-      identifiers = [aws_iam_role.enclave_app.arn]
-    }
-
-    condition {
-      test     = "StringEquals"
-      variable = "kms:EncryptionContext:env"
-      values   = [var.environment]
-    }
-
-    condition {
-      test     = "StringLike"
-      variable = "kms:EncryptionContext:household_id"
-      values   = ["*"]
-    }
-  }
-
-  statement {
-    sid = "AllowS3DocumentVaultCmek"
-    actions = [
-      "kms:Encrypt",
-      "kms:Decrypt",
-      "kms:ReEncrypt*",
-      "kms:GenerateDataKey*",
-      "kms:DescribeKey"
-    ]
-    resources = ["*"]
-
-    principals {
-      type        = "AWS"
-      identifiers = [aws_iam_role.enclave_app.arn]
-    }
-
-    condition {
-      test     = "StringEquals"
-      variable = "kms:ViaService"
-      values   = ["s3.${data.aws_region.current.name}.amazonaws.com"]
-    }
-  }
-}
-
-resource "aws_kms_key" "document_vault" {
-  description             = "HIPAA enclave CMK for private S3 Document Vault CMEK and per-household H-DEK wrapping"
-  deletion_window_in_days = 30
-  enable_key_rotation     = true
-  policy                  = data.aws_iam_policy_document.kms_document_vault.json
-
-  tags = {
-    GraceKeyScope = "enclave-infrastructure"
-  }
-}
-
-resource "aws_kms_alias" "document_vault" {
-  name          = "alias/${local.name_prefix}-document-vault"
-  target_key_id = aws_kms_key.document_vault.key_id
 }
 
 resource "aws_kms_key" "audit_merkle_signing" {
@@ -470,17 +408,6 @@ resource "aws_iam_role" "audit_sealer" {
 
 data "aws_iam_policy_document" "enclave_app_permissions" {
   statement {
-    sid = "DocumentVaultObjectAccess"
-    actions = [
-      "s3:GetObject",
-      "s3:PutObject",
-      "s3:PutObjectTagging",
-      "s3:DeleteObject"
-    ]
-    resources = ["${aws_s3_bucket.document_vault.arn}/*"]
-  }
-
-  statement {
     sid = "BedrockPrivateLinkInvocation"
     actions = [
       "bedrock:InvokeModel",
@@ -489,32 +416,6 @@ data "aws_iam_policy_document" "enclave_app_permissions" {
     resources = [
       "arn:aws:bedrock:${data.aws_region.current.name}::foundation-model/anthropic.*",
       "arn:aws:bedrock:${data.aws_region.current.name}::foundation-model/amazon.titan-embed-text-v2:0"
-    ]
-  }
-
-  statement {
-    sid = "KmsHouseholdHdekOperations"
-    actions = [
-      "kms:GenerateDataKey",
-      "kms:GenerateDataKeyWithoutPlaintext",
-      "kms:Decrypt",
-      "kms:DescribeKey"
-    ]
-    resources = [
-      aws_kms_key.phi_data.arn,
-      aws_kms_key.document_vault.arn
-    ]
-  }
-
-  statement {
-    sid = "ReadEnclaveRuntimeSecrets"
-    actions = [
-      "secretsmanager:GetSecretValue",
-      "secretsmanager:DescribeSecret"
-    ]
-    resources = [
-      aws_secretsmanager_secret.enclave_runtime.arn,
-      aws_db_instance.phi_postgres.master_user_secret[0].secret_arn
     ]
   }
 }
@@ -588,6 +489,23 @@ resource "aws_security_group" "phi_app" {
   }
 }
 
+resource "aws_security_group" "phi_migrate" {
+  name        = "${local.name_prefix}-migrate-sg"
+  description = "Schema migrator security group that reaches only the database and AWS endpoints"
+  vpc_id      = aws_vpc.phi_enclave.id
+
+  tags = {
+    Name = "${local.name_prefix}-migrate-sg"
+  }
+}
+
+locals {
+  compute_security_group_ids = {
+    app     = aws_security_group.phi_app.id
+    migrate = aws_security_group.phi_migrate.id
+  }
+}
+
 resource "aws_security_group" "rds_postgres" {
   name        = "${local.name_prefix}-rds-sg"
   description = "Isolated Multi-AZ RDS PostgreSQL security group allowing 5432 strictly from private enclave compute"
@@ -600,7 +518,7 @@ resource "aws_security_group" "rds_postgres" {
 
 resource "aws_security_group" "vpc_endpoints" {
   name        = "${local.name_prefix}-vpce-sg"
-  description = "PrivateLink interface endpoint security group for Bedrock, KMS, and Secrets Manager"
+  description = "PrivateLink interface endpoint security group for the AWS APIs the enclave calls"
   vpc_id      = aws_vpc.phi_enclave.id
 
   tags = {
@@ -611,7 +529,7 @@ resource "aws_security_group" "vpc_endpoints" {
 resource "aws_vpc_security_group_ingress_rule" "alb_https" {
   for_each          = toset(var.api_ingress_cidrs)
   security_group_id = aws_security_group.phi_alb.id
-  description       = "Allow TLS 1.3 client traffic to api.graceforseniors.com"
+  description       = "Allow TLS 1.3 client traffic to the enclave hostname"
   from_port         = 443
   to_port           = 443
   ip_protocol       = "tcp"
@@ -637,7 +555,8 @@ resource "aws_vpc_security_group_ingress_rule" "app_from_alb" {
 }
 
 resource "aws_vpc_security_group_egress_rule" "app_to_rds" {
-  security_group_id            = aws_security_group.phi_app.id
+  for_each                     = local.compute_security_group_ids
+  security_group_id            = each.value
   description                  = "Connect over forced-SSL PostgreSQL 5432 to isolated RDS"
   from_port                    = 5432
   to_port                      = 5432
@@ -646,8 +565,9 @@ resource "aws_vpc_security_group_egress_rule" "app_to_rds" {
 }
 
 resource "aws_vpc_security_group_egress_rule" "app_to_vpc_endpoints" {
-  security_group_id            = aws_security_group.phi_app.id
-  description                  = "Reach Bedrock, KMS, and Secrets Manager strictly over PrivateLink"
+  for_each                     = local.compute_security_group_ids
+  security_group_id            = each.value
+  description                  = "Reach AWS APIs strictly over PrivateLink"
   from_port                    = 443
   to_port                      = 443
   ip_protocol                  = "tcp"
@@ -655,8 +575,9 @@ resource "aws_vpc_security_group_egress_rule" "app_to_vpc_endpoints" {
 }
 
 resource "aws_vpc_security_group_egress_rule" "app_to_s3_gateway" {
-  security_group_id = aws_security_group.phi_app.id
-  description       = "Reach private S3 Document Vault and Compliance WORM endpoints over HTTPS"
+  for_each          = local.compute_security_group_ids
+  security_group_id = each.value
+  description       = "Reach ECR image layers and the Compliance WORM bucket over HTTPS"
   from_port         = 443
   to_port           = 443
   ip_protocol       = "tcp"
@@ -673,22 +594,94 @@ resource "aws_vpc_security_group_egress_rule" "app_https_nat_egress" {
   cidr_ipv4         = each.value
 }
 
+data "cloudflare_ip_ranges" "edge" {}
+
+resource "aws_vpc_security_group_egress_rule" "app_to_cloud_api" {
+  for_each          = toset(data.cloudflare_ip_ranges.edge.ipv4_cidr_blocks)
+  security_group_id = aws_security_group.phi_app.id
+  description       = "Check account sessions with the Grace cloud API on the Cloudflare edge"
+  from_port         = 443
+  to_port           = 443
+  ip_protocol       = "tcp"
+  cidr_ipv4         = each.value
+}
+
 resource "aws_vpc_security_group_ingress_rule" "rds_from_app" {
+  for_each                     = local.compute_security_group_ids
   security_group_id            = aws_security_group.rds_postgres.id
   description                  = "Permit PostgreSQL 5432 strictly from private enclave compute"
   from_port                    = 5432
   to_port                      = 5432
   ip_protocol                  = "tcp"
-  referenced_security_group_id = aws_security_group.phi_app.id
+  referenced_security_group_id = each.value
 }
 
 resource "aws_vpc_security_group_ingress_rule" "vpce_from_app" {
+  for_each                     = local.compute_security_group_ids
   security_group_id            = aws_security_group.vpc_endpoints.id
-  description                  = "Permit HTTPS 443 to Bedrock, KMS, and Secrets Manager endpoints strictly from private enclave compute"
+  description                  = "Permit HTTPS 443 to the interface endpoints strictly from private enclave compute"
   from_port                    = 443
   to_port                      = 443
   ip_protocol                  = "tcp"
-  referenced_security_group_id = aws_security_group.phi_app.id
+  referenced_security_group_id = each.value
+}
+
+moved {
+  from = aws_vpc_security_group_egress_rule.app_to_rds
+  to   = aws_vpc_security_group_egress_rule.app_to_rds["app"]
+}
+
+moved {
+  from = aws_vpc_security_group_egress_rule.app_to_vpc_endpoints
+  to   = aws_vpc_security_group_egress_rule.app_to_vpc_endpoints["app"]
+}
+
+moved {
+  from = aws_vpc_security_group_egress_rule.app_to_s3_gateway
+  to   = aws_vpc_security_group_egress_rule.app_to_s3_gateway["app"]
+}
+
+moved {
+  from = aws_vpc_security_group_ingress_rule.rds_from_app
+  to   = aws_vpc_security_group_ingress_rule.rds_from_app["app"]
+}
+
+moved {
+  from = aws_vpc_security_group_ingress_rule.vpce_from_app
+  to   = aws_vpc_security_group_ingress_rule.vpce_from_app["app"]
+}
+
+data "aws_iam_policy_document" "s3_endpoint" {
+  statement {
+    sid       = "GraceAccountsOnly"
+    actions   = ["s3:*"]
+    resources = ["*"]
+
+    principals {
+      type        = "AWS"
+      identifiers = ["*"]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:ResourceAccount"
+      values = [
+        data.aws_caller_identity.enclave.account_id,
+        data.aws_caller_identity.compliance.account_id
+      ]
+    }
+  }
+
+  statement {
+    sid       = "EcrImageLayers"
+    actions   = ["s3:GetObject"]
+    resources = ["arn:aws:s3:::prod-${data.aws_region.current.name}-starport-layer-bucket/*"]
+
+    principals {
+      type        = "AWS"
+      identifiers = ["*"]
+    }
+  }
 }
 
 resource "aws_vpc_endpoint" "s3" {
@@ -696,62 +689,48 @@ resource "aws_vpc_endpoint" "s3" {
   service_name      = "com.amazonaws.${data.aws_region.current.name}.s3"
   vpc_endpoint_type = "Gateway"
   route_table_ids   = aws_route_table.private_app[*].id
+  policy            = data.aws_iam_policy_document.s3_endpoint.json
 
   tags = {
     Name = "${local.name_prefix}-s3-gateway-vpce"
   }
 }
 
-resource "aws_vpc_endpoint" "bedrock_runtime" {
+resource "aws_vpc_endpoint" "interface" {
+  for_each = toset([
+    "bedrock-runtime",
+    "ecr.api",
+    "ecr.dkr",
+    "kms",
+    "logs",
+    "secretsmanager"
+  ])
+
   vpc_id              = aws_vpc.phi_enclave.id
-  service_name        = "com.amazonaws.${data.aws_region.current.name}.bedrock-runtime"
+  service_name        = "com.amazonaws.${data.aws_region.current.name}.${each.key}"
   vpc_endpoint_type   = "Interface"
   subnet_ids          = aws_subnet.private_app[*].id
   security_group_ids  = [aws_security_group.vpc_endpoints.id]
   private_dns_enabled = true
 
   tags = {
-    Name = "${local.name_prefix}-bedrock-runtime-privatelink"
+    Name = "${local.name_prefix}-${replace(each.key, ".", "-")}-privatelink"
   }
 }
 
-resource "aws_vpc_endpoint" "bedrock" {
-  vpc_id              = aws_vpc.phi_enclave.id
-  service_name        = "com.amazonaws.${data.aws_region.current.name}.bedrock"
-  vpc_endpoint_type   = "Interface"
-  subnet_ids          = aws_subnet.private_app[*].id
-  security_group_ids  = [aws_security_group.vpc_endpoints.id]
-  private_dns_enabled = true
-
-  tags = {
-    Name = "${local.name_prefix}-bedrock-control-privatelink"
-  }
+moved {
+  from = aws_vpc_endpoint.bedrock_runtime
+  to   = aws_vpc_endpoint.interface["bedrock-runtime"]
 }
 
-resource "aws_vpc_endpoint" "kms" {
-  vpc_id              = aws_vpc.phi_enclave.id
-  service_name        = "com.amazonaws.${data.aws_region.current.name}.kms"
-  vpc_endpoint_type   = "Interface"
-  subnet_ids          = aws_subnet.private_app[*].id
-  security_group_ids  = [aws_security_group.vpc_endpoints.id]
-  private_dns_enabled = true
-
-  tags = {
-    Name = "${local.name_prefix}-kms-privatelink"
-  }
+moved {
+  from = aws_vpc_endpoint.kms
+  to   = aws_vpc_endpoint.interface["kms"]
 }
 
-resource "aws_vpc_endpoint" "secretsmanager" {
-  vpc_id              = aws_vpc.phi_enclave.id
-  service_name        = "com.amazonaws.${data.aws_region.current.name}.secretsmanager"
-  vpc_endpoint_type   = "Interface"
-  subnet_ids          = aws_subnet.private_app[*].id
-  security_group_ids  = [aws_security_group.vpc_endpoints.id]
-  private_dns_enabled = true
-
-  tags = {
-    Name = "${local.name_prefix}-secretsmanager-privatelink"
-  }
+moved {
+  from = aws_vpc_endpoint.secretsmanager
+  to   = aws_vpc_endpoint.interface["secretsmanager"]
 }
 
 resource "aws_cloudwatch_log_group" "bedrock_invocation_metadata" {
@@ -864,6 +843,11 @@ resource "aws_db_parameter_group" "phi_postgres" {
   }
 
   parameter {
+    name  = "log_error_verbosity"
+    value = "terse"
+  }
+
+  parameter {
     name  = "log_parameter_max_length"
     value = "0"
   }
@@ -890,8 +874,16 @@ resource "aws_iam_role_policy_attachment" "rds_enhanced_monitoring" {
   policy_arn = "arn:aws:iam::aws:policy/service-role/AmazonRDSEnhancedMonitoringRole"
 }
 
+resource "aws_cloudwatch_log_group" "rds" {
+  for_each = toset(["postgresql", "upgrade"])
+
+  name              = "/aws/rds/instance/${local.rds_identifier}/${each.key}"
+  retention_in_days = 365
+  kms_key_id        = aws_kms_key.enclave_logs.arn
+}
+
 resource "aws_db_instance" "phi_postgres" {
-  identifier                            = "${local.name_prefix}-postgres"
+  identifier                            = local.rds_identifier
   engine                                = "postgres"
   engine_version                        = var.rds_engine_version
   instance_class                        = var.rds_instance_class
@@ -924,261 +916,8 @@ resource "aws_db_instance" "phi_postgres" {
   enabled_cloudwatch_logs_exports       = ["postgresql", "upgrade"]
   monitoring_interval                   = 60
   monitoring_role_arn                   = aws_iam_role.rds_enhanced_monitoring.arn
-}
 
-resource "aws_s3_bucket" "document_vault_access_logs" {
-  bucket = "${local.name_prefix}-doc-vault-logs-${data.aws_caller_identity.enclave.account_id}"
-}
-
-resource "aws_s3_bucket_ownership_controls" "document_vault_access_logs" {
-  bucket = aws_s3_bucket.document_vault_access_logs.id
-
-  rule {
-    object_ownership = "BucketOwnerEnforced"
-  }
-}
-
-resource "aws_s3_bucket_public_access_block" "document_vault_access_logs" {
-  bucket                  = aws_s3_bucket.document_vault_access_logs.id
-  block_public_acls       = true
-  block_public_policy     = true
-  ignore_public_acls      = true
-  restrict_public_buckets = true
-}
-
-resource "aws_s3_bucket_versioning" "document_vault_access_logs" {
-  bucket = aws_s3_bucket.document_vault_access_logs.id
-
-  versioning_configuration {
-    status = "Enabled"
-  }
-}
-
-resource "aws_s3_bucket_server_side_encryption_configuration" "document_vault_access_logs" {
-  bucket = aws_s3_bucket.document_vault_access_logs.id
-
-  rule {
-    apply_server_side_encryption_by_default {
-      sse_algorithm = "AES256"
-    }
-  }
-}
-
-data "aws_iam_policy_document" "document_vault_access_logs_policy" {
-  statement {
-    sid     = "AllowS3ServerAccessLogging"
-    actions = ["s3:PutObject"]
-    resources = [
-      "${aws_s3_bucket.document_vault_access_logs.arn}/document-vault/*"
-    ]
-
-    principals {
-      type        = "Service"
-      identifiers = ["logging.s3.amazonaws.com"]
-    }
-
-    condition {
-      test     = "StringEquals"
-      variable = "aws:SourceAccount"
-      values   = [data.aws_caller_identity.enclave.account_id]
-    }
-
-    condition {
-      test     = "ArnLike"
-      variable = "aws:SourceArn"
-      values   = [aws_s3_bucket.document_vault.arn]
-    }
-  }
-
-  statement {
-    sid       = "DenyInsecureTransport"
-    effect    = "Deny"
-    actions   = ["s3:*"]
-    resources = [aws_s3_bucket.document_vault_access_logs.arn, "${aws_s3_bucket.document_vault_access_logs.arn}/*"]
-
-    principals {
-      type        = "*"
-      identifiers = ["*"]
-    }
-
-    condition {
-      test     = "Bool"
-      variable = "aws:SecureTransport"
-      values   = ["false"]
-    }
-  }
-}
-
-resource "aws_s3_bucket_policy" "document_vault_access_logs" {
-  bucket = aws_s3_bucket.document_vault_access_logs.id
-  policy = data.aws_iam_policy_document.document_vault_access_logs_policy.json
-}
-
-resource "aws_s3_bucket_lifecycle_configuration" "document_vault_access_logs" {
-  bucket = aws_s3_bucket.document_vault_access_logs.id
-
-  rule {
-    id     = "expire-access-logs"
-    status = "Enabled"
-
-    filter {}
-
-    expiration {
-      days = 365
-    }
-
-    noncurrent_version_expiration {
-      noncurrent_days = 90
-    }
-
-    abort_incomplete_multipart_upload {
-      days_after_initiation = 7
-    }
-  }
-}
-
-resource "aws_s3_bucket" "document_vault" {
-  bucket = "${local.name_prefix}-document-vault-${data.aws_caller_identity.enclave.account_id}"
-}
-
-resource "aws_s3_bucket_ownership_controls" "document_vault" {
-  bucket = aws_s3_bucket.document_vault.id
-
-  rule {
-    object_ownership = "BucketOwnerEnforced"
-  }
-}
-
-resource "aws_s3_bucket_public_access_block" "document_vault" {
-  bucket                  = aws_s3_bucket.document_vault.id
-  block_public_acls       = true
-  block_public_policy     = true
-  ignore_public_acls      = true
-  restrict_public_buckets = true
-}
-
-resource "aws_s3_bucket_versioning" "document_vault" {
-  bucket = aws_s3_bucket.document_vault.id
-
-  versioning_configuration {
-    status = "Enabled"
-  }
-}
-
-resource "aws_s3_bucket_server_side_encryption_configuration" "document_vault" {
-  bucket = aws_s3_bucket.document_vault.id
-
-  rule {
-    apply_server_side_encryption_by_default {
-      sse_algorithm     = "aws:kms"
-      kms_master_key_id = aws_kms_key.document_vault.arn
-    }
-    bucket_key_enabled = true
-  }
-}
-
-resource "aws_s3_bucket_logging" "document_vault" {
-  bucket        = aws_s3_bucket.document_vault.id
-  target_bucket = aws_s3_bucket.document_vault_access_logs.id
-  target_prefix = "document-vault/"
-}
-
-resource "aws_s3_bucket_lifecycle_configuration" "document_vault" {
-  bucket = aws_s3_bucket.document_vault.id
-
-  rule {
-    id     = "abort-incomplete-multipart-uploads"
-    status = "Enabled"
-
-    filter {}
-
-    noncurrent_version_expiration {
-      noncurrent_days = 90
-    }
-
-    abort_incomplete_multipart_upload {
-      days_after_initiation = 7
-    }
-  }
-}
-
-data "aws_iam_policy_document" "document_vault_policy" {
-  statement {
-    sid       = "DenyInsecureTransport"
-    effect    = "Deny"
-    actions   = ["s3:*"]
-    resources = [aws_s3_bucket.document_vault.arn, "${aws_s3_bucket.document_vault.arn}/*"]
-
-    principals {
-      type        = "*"
-      identifiers = ["*"]
-    }
-
-    condition {
-      test     = "Bool"
-      variable = "aws:SecureTransport"
-      values   = ["false"]
-    }
-  }
-
-  statement {
-    sid       = "DenyUnencryptedUploads"
-    effect    = "Deny"
-    actions   = ["s3:PutObject"]
-    resources = ["${aws_s3_bucket.document_vault.arn}/*"]
-
-    principals {
-      type        = "*"
-      identifiers = ["*"]
-    }
-
-    condition {
-      test     = "StringNotEquals"
-      variable = "s3:x-amz-server-side-encryption"
-      values   = ["aws:kms"]
-    }
-  }
-
-  statement {
-    sid       = "DenyWrongKmsCmk"
-    effect    = "Deny"
-    actions   = ["s3:PutObject"]
-    resources = ["${aws_s3_bucket.document_vault.arn}/*"]
-
-    principals {
-      type        = "*"
-      identifiers = ["*"]
-    }
-
-    condition {
-      test     = "StringNotEquals"
-      variable = "s3:x-amz-server-side-encryption-aws-kms-key-id"
-      values   = [aws_kms_key.document_vault.arn]
-    }
-  }
-
-  statement {
-    sid       = "RequireHdekEnvelopeEncryptionTags"
-    effect    = "Deny"
-    actions   = ["s3:PutObject"]
-    resources = ["${aws_s3_bucket.document_vault.arn}/*"]
-
-    principals {
-      type        = "*"
-      identifiers = ["*"]
-    }
-
-    condition {
-      test     = "Null"
-      variable = "s3:RequestObjectTag/hdek-key-id"
-      values   = ["true"]
-    }
-  }
-}
-
-resource "aws_s3_bucket_policy" "document_vault" {
-  bucket = aws_s3_bucket.document_vault.id
-  policy = data.aws_iam_policy_document.document_vault_policy.json
+  depends_on = [aws_cloudwatch_log_group.rds]
 }
 
 data "aws_iam_policy_document" "kms_compliance_audit" {
@@ -1192,6 +931,35 @@ data "aws_iam_policy_document" "kms_compliance_audit" {
     principals {
       type        = "AWS"
       identifiers = ["arn:aws:iam::${data.aws_caller_identity.compliance.account_id}:root"]
+    }
+  }
+
+  statement {
+    sid       = "DenyDestroyingTheAuditArchiveKey"
+    effect    = "Deny"
+    actions   = ["kms:ScheduleKeyDeletion", "kms:DisableKey"]
+    resources = ["*"]
+
+    principals {
+      type        = "AWS"
+      identifiers = ["*"]
+    }
+  }
+
+  statement {
+    sid       = "AllowCloudTrailEncryption"
+    actions   = ["kms:GenerateDataKey*", "kms:DescribeKey"]
+    resources = ["*"]
+
+    principals {
+      type        = "Service"
+      identifiers = ["cloudtrail.amazonaws.com"]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:SourceArn"
+      values   = [local.cloudtrail_arn]
     }
   }
 
@@ -1488,6 +1256,13 @@ resource "aws_lb" "phi_api" {
   subnets                    = aws_subnet.public[*].id
   drop_invalid_header_fields = true
   enable_deletion_protection = true
+
+  access_logs {
+    bucket  = aws_s3_bucket.alb_access_logs.id
+    enabled = true
+  }
+
+  depends_on = [aws_s3_bucket_policy.alb_access_logs]
 }
 
 resource "aws_lb_target_group" "phi_api" {
@@ -1522,17 +1297,9 @@ resource "aws_lb_listener" "phi_api_https" {
   }
 }
 
-resource "aws_lb" "rtc_media" {
-  name                       = "${local.name_prefix}-rtc-nlb"
-  internal                   = false
-  load_balancer_type         = "network"
-  subnets                    = aws_subnet.public[*].id
-  enable_deletion_protection = true
-}
-
 resource "aws_secretsmanager_secret" "enclave_runtime" {
   name                    = "grace/${var.environment}/enclave-runtime"
-  description             = "KMS-encrypted Zone-1 HIPAA enclave runtime credentials (grace_app DATABASE_URL, internal TLS PEM cert/key, Telnyx BAA, LiveKit BAA, carrier webhook secret)"
+  description             = "KMS-encrypted Zone-1 HIPAA enclave runtime credentials (grace_app DATABASE_URL with sslmode=verify-full, internal TLS PEM cert/key, and, once the Telnyx BAA is executed, its API key, connection ID and carrier webhook secret)"
   kms_key_id              = aws_kms_key.phi_data.arn
   recovery_window_in_days = 30
 }
@@ -1555,12 +1322,9 @@ resource "aws_iam_role_policy_attachment" "enclave_ecs_execution" {
 
 data "aws_iam_policy_document" "enclave_ecs_execution_secrets" {
   statement {
-    sid     = "ReadRuntimeAndRdsSecrets"
-    actions = ["secretsmanager:GetSecretValue"]
-    resources = [
-      aws_secretsmanager_secret.enclave_runtime.arn,
-      aws_db_instance.phi_postgres.master_user_secret[0].secret_arn
-    ]
+    sid       = "ReadRuntimeSecret"
+    actions   = ["secretsmanager:GetSecretValue"]
+    resources = [aws_secretsmanager_secret.enclave_runtime.arn]
   }
 
   statement {
@@ -1598,6 +1362,8 @@ resource "aws_ecs_task_definition" "enclave_api" {
     {
       name                   = "enclave-api"
       image                  = var.enclave_api_image
+      command                = ["node", "server.js"]
+      user                   = "node"
       essential              = true
       readonlyRootFilesystem = true
       portMappings = [
@@ -1606,27 +1372,25 @@ resource "aws_ecs_task_definition" "enclave_api" {
           protocol      = "tcp"
         }
       ]
-      environment = [
-        { name = "ENCLAVE_ZONE_MODE", value = "two-zone-hipaa" },
-        { name = "ZONE1_BAA_EXECUTED", value = "true" },
-        { name = "AWS_REGION", value = data.aws_region.current.name },
-        { name = "AWS_ACCOUNT_ID", value = data.aws_caller_identity.enclave.account_id },
-        { name = "PORT", value = "8443" },
-        { name = "WEB_ORIGIN", value = "https://${local.app_subdomain}.${var.domain_name}" },
-        { name = "PUBLIC_API_ORIGIN", value = "https://${local.api_subdomain}.${var.domain_name}" },
-        { name = "RDS_HOST", value = aws_db_instance.phi_postgres.address },
-        { name = "RDS_PORT", value = tostring(aws_db_instance.phi_postgres.port) },
-        { name = "RDS_DATABASE", value = var.rds_database_name },
-        { name = "DOCUMENT_VAULT_BUCKET", value = aws_s3_bucket.document_vault.bucket }
-      ]
+      environment = concat(
+        [
+          { name = "ENCLAVE_ZONE_MODE", value = "two-zone-hipaa" },
+          { name = "ZONE1_BAA_EXECUTED", value = tostring(var.zone1_baa_executed) },
+          { name = "TELNYX_BAA_EXECUTED", value = tostring(var.telnyx_baa_executed) },
+          { name = "AWS_REGION", value = data.aws_region.current.name },
+          { name = "AWS_ACCOUNT_ID", value = data.aws_caller_identity.enclave.account_id },
+          { name = "PORT", value = "8443" },
+          { name = "WEB_ORIGIN", value = "https://${local.app_subdomain}.${var.domain_name}" },
+          { name = "PUBLIC_API_ORIGIN", value = "https://${local.api_subdomain}.${var.domain_name}" }
+        ],
+        var.telnyx_baa_executed ? [{ name = "TELNYX_BAA_API_URL", value = var.telnyx_baa_api_url }] : [],
+        var.livekit_baa_url == null ? [] : [{ name = "LIVEKIT_BAA_URL", value = var.livekit_baa_url }]
+      )
       secrets = [
-        { name = "DATABASE_URL", valueFrom = "${aws_secretsmanager_secret.enclave_runtime.arn}:DATABASE_URL::" },
-        { name = "TLS_CERT_PEM", valueFrom = "${aws_secretsmanager_secret.enclave_runtime.arn}:TLS_CERT_PEM::" },
-        { name = "TLS_KEY_PEM", valueFrom = "${aws_secretsmanager_secret.enclave_runtime.arn}:TLS_KEY_PEM::" },
-        { name = "TELNYX_BAA_API_KEY", valueFrom = "${aws_secretsmanager_secret.enclave_runtime.arn}:TELNYX_BAA_API_KEY::" },
-        { name = "TELNYX_CONNECTION_ID", valueFrom = "${aws_secretsmanager_secret.enclave_runtime.arn}:TELNYX_CONNECTION_ID::" },
-        { name = "LIVEKIT_BAA_URL", valueFrom = "${aws_secretsmanager_secret.enclave_runtime.arn}:LIVEKIT_BAA_URL::" },
-        { name = "CARRIER_WEBHOOK_SECRET", valueFrom = "${aws_secretsmanager_secret.enclave_runtime.arn}:CARRIER_WEBHOOK_SECRET::" }
+        for key in concat(
+          ["DATABASE_URL", "TLS_CERT_PEM", "TLS_KEY_PEM"],
+          var.telnyx_baa_executed ? ["TELNYX_BAA_API_KEY", "TELNYX_CONNECTION_ID", "CARRIER_WEBHOOK_SECRET"] : []
+        ) : { name = key, valueFrom = "${aws_secretsmanager_secret.enclave_runtime.arn}:${key}::" }
       ]
       logConfiguration = {
         logDriver = "awslogs"
@@ -1634,6 +1398,86 @@ resource "aws_ecs_task_definition" "enclave_api" {
           "awslogs-group"         = aws_cloudwatch_log_group.enclave_api.name
           "awslogs-region"        = data.aws_region.current.name
           "awslogs-stream-prefix" = "enclave-api"
+        }
+      }
+    }
+  ])
+}
+
+resource "aws_ecr_repository" "enclave_api" {
+  name                 = "grace/${var.environment}/enclave"
+  image_tag_mutability = "IMMUTABLE"
+
+  image_scanning_configuration {
+    scan_on_push = true
+  }
+}
+
+resource "aws_iam_role" "enclave_migrator_execution" {
+  name               = "${local.name_prefix}-migrator-execution-role"
+  assume_role_policy = data.aws_iam_policy_document.ecs_task_assume.json
+}
+
+resource "aws_iam_role_policy_attachment" "enclave_migrator_execution" {
+  role       = aws_iam_role.enclave_migrator_execution.name
+  policy_arn = "arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
+}
+
+data "aws_iam_policy_document" "enclave_migrator_secrets" {
+  statement {
+    sid     = "ReadMasterAndRuntimeSecrets"
+    actions = ["secretsmanager:GetSecretValue"]
+    resources = [
+      aws_secretsmanager_secret.enclave_runtime.arn,
+      aws_db_instance.phi_postgres.master_user_secret[0].secret_arn
+    ]
+  }
+
+  statement {
+    sid       = "DecryptMigratorSecrets"
+    actions   = ["kms:Decrypt"]
+    resources = [aws_kms_key.phi_data.arn]
+  }
+}
+
+resource "aws_iam_role_policy" "enclave_migrator_secrets" {
+  name   = "${local.name_prefix}-migrator-secrets"
+  role   = aws_iam_role.enclave_migrator_execution.id
+  policy = data.aws_iam_policy_document.enclave_migrator_secrets.json
+}
+
+resource "aws_ecs_task_definition" "enclave_migrate" {
+  family                   = "${local.name_prefix}-migrate"
+  requires_compatibilities = ["FARGATE"]
+  network_mode             = "awsvpc"
+  cpu                      = "256"
+  memory                   = "512"
+  execution_role_arn       = aws_iam_role.enclave_migrator_execution.arn
+
+  container_definitions = jsonencode([
+    {
+      name                   = "enclave-migrate"
+      image                  = var.enclave_api_image
+      command                = ["node", "enclaveMigrate.js"]
+      user                   = "node"
+      essential              = true
+      readonlyRootFilesystem = true
+      environment = [
+        { name = "RDS_HOST", value = aws_db_instance.phi_postgres.address },
+        { name = "RDS_PORT", value = tostring(aws_db_instance.phi_postgres.port) },
+        { name = "RDS_DATABASE", value = var.rds_database_name }
+      ]
+      secrets = [
+        { name = "MIGRATOR_USERNAME", valueFrom = "${aws_db_instance.phi_postgres.master_user_secret[0].secret_arn}:username::" },
+        { name = "MIGRATOR_PASSWORD", valueFrom = "${aws_db_instance.phi_postgres.master_user_secret[0].secret_arn}:password::" },
+        { name = "DATABASE_URL", valueFrom = "${aws_secretsmanager_secret.enclave_runtime.arn}:DATABASE_URL::" }
+      ]
+      logConfiguration = {
+        logDriver = "awslogs"
+        options = {
+          "awslogs-group"         = aws_cloudwatch_log_group.enclave_api.name
+          "awslogs-region"        = data.aws_region.current.name
+          "awslogs-stream-prefix" = "enclave-migrate"
         }
       }
     }
@@ -1648,6 +1492,11 @@ resource "aws_ecs_service" "enclave_api" {
   launch_type                       = "FARGATE"
   health_check_grace_period_seconds = 60
 
+  deployment_circuit_breaker {
+    enable   = true
+    rollback = true
+  }
+
   network_configuration {
     subnets          = aws_subnet.private_app[*].id
     security_groups  = [aws_security_group.phi_app.id]
@@ -1660,38 +1509,34 @@ resource "aws_ecs_service" "enclave_api" {
     container_port   = 8443
   }
 
-  depends_on = [aws_lb_listener.phi_api_https]
+  depends_on = [
+    aws_lb_listener.phi_api_https,
+    aws_vpc_endpoint.interface,
+    aws_vpc_endpoint.s3
+  ]
 }
 
-resource "cloudflare_record" "api_dns_only" {
+resource "cloudflare_record" "enclave_dns_only" {
   zone_id = var.cloudflare_zone_id
-  name    = local.api_subdomain
+  name    = local.enclave_subdomain
   type    = "CNAME"
   content = aws_lb.phi_api.dns_name
   ttl     = 300
   proxied = false
-  comment = "Zone 1 PHI API — gray-cloud DNS-only so Cloudflare never terminates TLS or proxies PHI"
-}
-
-resource "cloudflare_record" "rtc_dns_only" {
-  zone_id = var.cloudflare_zone_id
-  name    = local.rtc_subdomain
-  type    = "CNAME"
-  content = aws_lb.rtc_media.dns_name
-  ttl     = 300
-  proxied = false
-  comment = "Zone 1 WebRTC media plane — gray-cloud DNS-only so Cloudflare never proxies PHI media"
+  comment = "Zone 1 PHI enclave — gray-cloud DNS-only so Cloudflare never terminates TLS or proxies PHI"
 }
 
 resource "aws_organizations_policy" "hipaa_enclave_guardrail" {
+  provider    = aws.org_management
   count       = var.attach_organization_scp ? 1 : 0
   name        = "GraceHipaaEnclaveServiceGuardrail-${var.environment}"
   description = "Blocks non-HIPAA-eligible AWS services, unapproved regions, unencrypted storage, and audit tampering."
   type        = "SERVICE_CONTROL_POLICY"
-  content     = file("${path.module}/scp.json")
+  content     = templatefile("${path.module}/scp.json", { deploy_role_arn = var.deploy_role_arn })
 }
 
 resource "aws_organizations_policy_attachment" "hipaa_enclave_guardrail" {
+  provider  = aws.org_management
   count     = var.attach_organization_scp ? 1 : 0
   policy_id = aws_organizations_policy.hipaa_enclave_guardrail[0].id
   target_id = var.phi_enclave_ou_id
