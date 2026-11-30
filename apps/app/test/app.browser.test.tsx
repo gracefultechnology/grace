@@ -673,13 +673,15 @@ async function revealAndEditPassword(isShown: () => boolean) {
   await expect.element(page.getByText("New account", { exact: true })).toBeVisible();
 }
 
-it('Manage my saved passwords privately (spec/app/index.md, "Story: Manage my saved passwords privately")', async () => {
+it('Manage my saved passwords privately (spec/app/index.md, "Story: Manage my saved passwords privately"; spec/app/shell.md, "A pinned tablet starts only Grace and the web browser")', async () => {
   let lockRequests = 0;
   let edited = false;
   let shown = false;
   let copied = false;
   let phoneRevision: number | undefined;
   let recoveryOpened = false;
+  let pinned = true;
+  let autofillOpened = false;
   let ownerAvailable = true;
   let ownerChanged: (() => void) | undefined;
   const unlock = vi.fn(() => Promise.reject(new Error("The foreground vault must open directly")));
@@ -719,9 +721,16 @@ it('Manage my saved passwords privately (spec/app/index.md, "Story: Manage my sa
       copied = true;
       return Promise.resolve({ clearsAfterMs: 45_000 });
     },
-    openAutofillSettings: () => Promise.resolve({ destination: "autofill-picker" }),
+    openAutofillSettings: () => { autofillOpened = true; return Promise.resolve({ destination: "autofill-picker" }); },
   };
-  const runtime = ManagedRuntime.make(application(undefined, undefined, undefined, vault, {
+  const runtime = ManagedRuntime.make(application(undefined, undefined, {
+    native: false,
+    display: {
+      getDevice: () => Promise.resolve({ lockTaskActive: pinned }),
+      setBrightness: () => Promise.resolve(),
+      setVolume: () => Promise.resolve(),
+    },
+  }, vault, {
     addListener: (_name, notify) => {
       ownerChanged = notify;
       return Promise.resolve({ remove: () => Promise.resolve() });
@@ -736,6 +745,16 @@ it('Manage my saved passwords privately (spec/app/index.md, "Story: Manage my sa
   await act(() => { ownerChanged?.(); return Promise.resolve(); });
   await expect.element(guide).not.toBeInTheDocument();
   await expect.element(page.getByRole("button", { name: "Add password" })).toBeEnabled();
+  const autofill = page.getByRole("button", { name: "Set up autofill in Android" });
+  await expect.element(autofill).not.toBeInTheDocument();
+  pinned = false;
+  window.dispatchEvent(new Event("android-lock-task-changed"));
+  await expect.element(autofill).toBeEnabled();
+  await act(() => userEvent.click(autofill));
+  await expect.poll(() => autofillOpened).toBe(true);
+  pinned = true;
+  window.dispatchEvent(new Event("android-lock-task-changed"));
+  await expect.element(autofill).not.toBeInTheDocument();
   const search = page.getByRole("searchbox", { name: "Find a saved password" });
   const login = page.getByRole("button", { name: /Utility account/ });
   await act(() => search.fill("missing"));
@@ -1392,9 +1411,8 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
       warming.set(pathname, remaining - 1);
       return new Response(null, { status: 503, headers: { "x-eliza-admission": "warming", "Retry-After": "1" } });
     }
-    if (pathname.endsWith("/consent")) return Response.json({ consentNonce: sessionId });
     if (pathname.endsWith("/session")) {
-      expect(options?.body).toBe(JSON.stringify({ consentNonce: sessionId }));
+      expect(options?.body).toBe(JSON.stringify({ consent: true }));
       if (speechLeaseUnavailable) return new Response(null, { status: 503 });
       return Response.json({
         version: 1,
@@ -1513,7 +1531,9 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
     const continueTalk = notice.getByRole("button", { name: "Continue to Talk" });
     const talkControl = page.getByRole("button", { name: "Allow mic" }).or(page.getByRole("switch", { name: "Mic off" }));
     const ask = page.getByRole("button", { name: "Ask Grace" });
-    const speechSession = [speechPath + "/consent", speechPath + "/session", speechPath + "/session/" + sessionId + "/revoke"];
+    const mint = speechPath + "/session";
+    const revoke = mint + "/" + sessionId + "/revoke";
+    const speechSession = [mint, revoke];
     const choosePage = (page: "MainCards" | "PasswordsCard") => runtime.runPromise(Effect.flatMap(Workspaces, (machine) =>
       machine.send({ type: "chooseHomePage", page }, "Person")));
     const refresh = () => act(async () => { await runtime.runPromise(Effect.flatMap(AccountActions, (account) => account.run({ kind: "refresh" }))); });
@@ -1558,13 +1578,9 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
       await press(button("Close Grace"));
       const beforeSilence = recordedFrames;
       relayReady = Latch.makeUnsafe();
-      const [consent, mint] = [speechPath + "/consent", speechPath + "/session"];
-      warming.set(consent, 1);
       warming.set(mint, 4);
       await hearWake();
-      await expect.poll(() => calls).toEqual([...speechSession, consent]);
-      await act(() => runtime.runPromise(TestClock.adjust("1 second")));
-      const bootstrapCalls = [...speechSession, consent, consent, mint];
+      const bootstrapCalls = [...speechSession, mint];
       for (let attempt = 0; attempt < 4; attempt++) {
         await expect.poll(() => calls).toEqual(bootstrapCalls);
         await act(() => runtime.runPromise(TestClock.adjust("1 second")));
@@ -1586,11 +1602,11 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
       await expect.element(button("Close Grace")).not.toBeInTheDocument();
       await expect.poll(wake.armed).not.toBeNull();
       expect(requests.map(({ body }) => sentTurn(body).said)).toEqual([voiceInput]);
-      const settledCalls = [...bootstrapCalls, speechSession[2]];
+      const settledCalls = [...bootstrapCalls, revoke];
       await expect.poll(() => calls).toEqual(settledCalls);
       speechLeaseUnavailable = true;
       await hearWake();
-      const unavailableCalls = [...settledCalls, consent, mint];
+      const unavailableCalls = [...settledCalls, mint];
       await expect.poll(() => calls).toEqual(unavailableCalls);
       await expect.element(page.getByText(/voice service.*type/i)).toBeVisible();
       await expect.poll(() => ({
@@ -1723,7 +1739,10 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
       nextTranscript = said[2];
       await talk();
       await expect.poll(() => [conversation().turn, texts().at(-1)]).toEqual(["Listening", question]);
-      await expect.poll(() => [conversation().turn, conversation().voice, tracks()], { timeout: 12_000 }).toEqual(["Ready", false, ["ended", "ended", "ended"]]);
+      // spec/app/conversation.md, "Listening waits for her first word for as long as Grace is open"
+      await Effect.runPromise(Effect.sleep("9 seconds"));
+      expect([conversation().turn, conversation().voice, tracks()]).toEqual(["Listening", true, ["ended", "ended", "live"]]);
+      await stopMic(3);
       expect([texts().slice(-2), conversation().question, conversation().answers]).toEqual([[said[2], question], true, chips]);
       await expect.element(page.getByRole("button", { name: chips[1] })).toBeEnabled();
 
@@ -4483,7 +4502,7 @@ it('Use signed-in selections in a reviewed plan (spec/app/workspace.md, "Story: 
       case "/api/auth/providers": return respond({ google: false, email: true, sms: false });
       case "/api/v1/billing/limits": return respond(browserBillingSnapshot());
       case "/api/v1/subscriptions/plans": return respond({ plans: [{ key: "plus_monthly" }] });
-      case "/api/v1/voice/speech/consent": return respond({}, 503);
+      case "/api/v1/voice/speech/session": return respond({}, 503);
       case "/api/v1/eliza/google/status": return !statusAvailable ? respond({}, 503) : respond({
         accountId: person.id, provider: "google", side: "owner", mode: "cloud_managed", configured: connected, connected,
         identity: connected ? { email: person.email } : null, connectionId: connected ? grant : null,

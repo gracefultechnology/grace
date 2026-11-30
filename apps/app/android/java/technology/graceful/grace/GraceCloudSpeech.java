@@ -104,9 +104,7 @@ final class GraceCloudSpeech {
  private JSObject mint(Request request) throws Exception {
   String minted = null;
   try {
-   String nonce = bootstrap(request, "/consent", new JSONObject()).getString("consentNonce");
-   if (!validSpeechId(nonce)) throw new IOException("Invalid speech consent");
-   var session = bootstrap(request, "/session", new JSONObject().put("consentNonce", nonce));
+   var session = bootstrap(request, "/session", new JSONObject().put("consent", true));
    String id = session.getString("sessionId");
    if (!validSpeechId(id)) throw new IOException("Invalid speech session");
    minted = id;

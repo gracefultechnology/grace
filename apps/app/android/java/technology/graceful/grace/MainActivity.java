@@ -167,6 +167,11 @@ public class MainActivity extends ElizaBridgeActivity {
   ManagedCalendarReminders.reconcile(this);
  }
 
+ @Override public void onResume() {
+  super.onResume();
+  GraceDeviceOwner.pin(this);
+ }
+
  @Override public void onStop() {
   ConnectivityManager connectivity = getSystemService(ConnectivityManager.class);
   WifiNetworkChange wifi = wifiNetwork;

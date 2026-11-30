@@ -103,7 +103,6 @@ type Account = {
   decision?: ScriptedDecision
   turns: (Turn & { id: number; context: string; messages: ChatMessage[] })[]
   changes: { receipt: Receipt; proposal: Proposal; grantId: string }[]
-  consents: string[]
   googleRequests: string[]
   speech: { sessionId: string; token: string; expiresAt: string; opened: boolean }[]
 }
@@ -184,7 +183,7 @@ schema GoogleEventTime { dateTime: Instant; timeZone: string }
 schema GoogleEventBody { summary: Filled; description?: string; location?: string; start: GoogleEventTime; end: GoogleEventTime; attendees?: Attendee[]; recurrence?: Filled[]; reminders?: Reminders }
 schema GoogleCalendarPath { calendar: Filled }
 schema GoogleMailPath { message: Filled }
-schema SpeechSession { consentNonce: Uuid }
+schema SpeechSession { consent: true }
 schema Recorded { turns: Turn[] }
 schema Shown { turns: { context: string; messages: ChatMessage[] }[] }
 schema Credential { credentialId: string; secret: string; code: string }
@@ -220,7 +219,6 @@ error NoParts
 error BadUpload
 error ProviderFailed
 error Reconnect
-error ConsentRequired
 error ProofInvalid
 error SessionClosed
 error Expired
@@ -246,7 +244,6 @@ const refusals: Record<string, { status: number; body: object }> = {
   BadUpload: { status: 400, body: { error: "invalid_request" } },
   ProviderFailed: { status: 502, body: { error: "Google request failed." } },
   Reconnect: { status: 409, body: { error: "Reconnect Google to keep using Gmail.", code: "reauth_required" } },
-  ConsentRequired: { status: 403, body: { error: "speech_consent_required" } },
   ProofInvalid: { status: 401, body: { success: false, error: "credential_proof_invalid", errorDescription: "Mobile credential proof is invalid", retryable: false } },
   SessionClosed: { status: 410, body: { error: "session_closed" } },
   Expired: { status: 409, body: { error: "Google connection is not active. Reconnect the selected account." } },
@@ -273,7 +270,7 @@ const scripted: readonly Scripted[] = [
 ]
 const heard = "I would like to pay my power bill."
 
-const lifetimes = { credential: 30 * 24 * 60 * 60, code: 5 * 60, consent: 5 * 60, speech: 60 }
+const lifetimes = { credential: 30 * 24 * 60 * 60, code: 5 * 60, speech: 60 }
 const firstParty = /^(https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?|(capacitor|capacitor-electron|app|tauri|file|electrobun):\/\/.*)$/i
 const owner = "owner@grace.test"
 export const ownerName = "Margaret Hill"
@@ -444,7 +441,7 @@ function seed(n: number, grantId: string | null, at: number, site: string): Acco
   return {
     key: `fake-key-${uuid(n)}`, credentialId: uuid(n), code: `code-${n}`, expiresAt: new Date(at + lifetimes.credential * 1000).toISOString(), acknowledged: false,
     boxes: grantId === null ? [] : [box("google", owner, grantId, at, site, uuid(n))], sessions: [], outage: false, script: [...scripted],
-    turns: [], changes: [], sendLookups: [], draftDeletes: [], consents: [], googleRequests: [], speech: [], calendarCreateRequests: 0
+    turns: [], changes: [], sendLookups: [], draftDeletes: [], googleRequests: [], speech: [], calendarCreateRequests: 0
   }
 }
 
@@ -1263,21 +1260,13 @@ effect function store(site: string) {
     return try HttpServerResponse.json({ status: "ok", kind: "choice", model: "fixture", choice, confidence: 1, probabilities })
   }
 
-  effect function speechConsent() {
-    const { key } = try signedIn()
-    const consentNonce = uuid(try next())
-    try change(key, (a) => ({ ...a, consents: [...a.consents, consentNonce] }))
-    return try HttpServerResponse.json({ consentNonce, expiresAt: try now(lifetimes.consent) })
-  }
-
   effect function speechSession() {
-    const { key, consents } = try signedIn()
-    const { consentNonce } = try HttpServerRequest.schemaBodyJson(SpeechSession, exact)
-    if (!consents.includes(consentNonce)) throw new ConsentRequired()
+    const { key } = try signedIn()
+    try HttpServerRequest.schemaBodyJson(SpeechSession, exact)
     const request = try HttpServerRequest.HttpServerRequest
     const n = try next()
     const minted = { sessionId: uuid(n), token: `speech-token-${n}`, expiresAt: try now(lifetimes.speech) }
-    try change(key, (a) => ({ ...a, consents: a.consents.filter((c) => c !== consentNonce), speech: [...a.speech, { ...minted, opened: false }] }))
+    try change(key, (a) => ({ ...a, speech: [...a.speech, { ...minted, opened: false }] }))
     return try HttpServerResponse.json({ version: 1, ...minted, wsUrl: `ws://${request.headers["host"]}/api/v1/voice/speech/ws?sessionId=${minted.sessionId}` })
   }
 
@@ -1386,7 +1375,6 @@ effect function store(site: string) {
     HttpRouter.route("DELETE", "/api/v1/eliza/connections/sessions/:sessionId", answered(closeSession())),
     HttpRouter.route("POST", "/api/v1/chat/completions", answered(chat())),
     HttpRouter.route("POST", "/api/v1/decisions", answered(decide())),
-    HttpRouter.route("POST", "/api/v1/voice/speech/consent", answered(speechConsent())),
     HttpRouter.route("POST", "/api/v1/voice/speech/session", answered(speechSession())),
     HttpRouter.route("POST", "/api/v1/voice/speech/session/:sessionId/revoke", answered(speechRevoke())),
     HttpRouter.route("GET", "/api/v1/voice/speech/ws", answered(speechRelay())),

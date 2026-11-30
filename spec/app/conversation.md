@@ -36,11 +36,12 @@ Grace is voice-first: the Mic switch is on by default, as in the prototype
 (owner decision, November 23). Once the person has agreed to the voice notice
 and the microphone is allowed, opening Grace starts listening
 ([workspace](./workspace.md)). Her written greeting appears before microphone
-setup. One speech connection serves the spoken greeting and the answer; in a voice exchange she keeps listening after each reply. Listening stops when no word is
-heard for eight seconds, after a second unusable utterance, on a speech
-failure, or when the person turns the switch off, taps Type or Pause; Talk
-turns it on again. Recognition is in the cloud, so the eight-second limit
-bounds how long the room's sound reaches the service when nobody speaks.
+setup. One speech connection serves the spoken greeting and the answer; in a voice exchange she keeps listening after each reply. While Grace is open, quiet never
+turns the microphone off (owner decision, November 30): listening stops after
+a second unusable utterance, on a speech failure, when the speech session
+ends, or when the person turns the switch off, taps Type or Pause, or closes
+Grace; Talk turns it on again. Recognition is in the cloud, so the room's
+sound reaches the service for as long as Grace is open with the switch on.
 `voice` stays false until listening starts.
 
 ```quint
@@ -523,14 +524,15 @@ pure def stepOnlyTalkOpensTheMicrophone(before: Conversation, via: str, after: C
   (not(before.voice) and after.voice) implies via == "talk"
 ```
 
-### Listening waits eight seconds for her first word
+### Listening waits for her first word for as long as Grace is open
 
-The host reports Silence once no word has been heard for eight seconds after
-the speech service is ready to hear her, whether Talk, opening Grace or the end
-of Grace's spoken reply began listening. A service that is not ready within twenty
-seconds is a ServiceBusy failure, written as its sentence, not a silence. The
-cloud service decides when a statement has ended; a statement that continues is
-not cut off by this limit.
+Quiet does not end listening that Talk, opening Grace or the end of Grace's
+spoken reply began: the microphone stays on until she turns it off, taps Type
+or Pause, Grace closes or leaves the screen, or the speech session ends. Only
+listening that a wake phrase began waits eight seconds for her first word
+([wake](./wake.md)). A service that is not ready within twenty seconds is a
+ServiceBusy failure, written as its sentence, not a silence. The cloud service
+decides when a statement has ended.
 
 ```quint
 pure val firstWordLimitMs = 8000
