@@ -11,7 +11,9 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import org.json.JSONObject;
 import org.junit.Rule;
@@ -21,6 +23,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.assertThrows;
 
 public final class GracePasswordCustodyInstrumentedTest {
  private final Context target = InstrumentationRegistry.getInstrumentation().getTargetContext();
@@ -78,21 +81,35 @@ public final class GracePasswordCustodyInstrumentedTest {
 
   var minted = new ArrayList<String>();
   var requests = new ArrayList<String>();
+  var inFront = new AtomicBoolean(true);
+  var leaveOnConsent = new AtomicBoolean(false);
   var speech = new GraceCloudSpeech(context, (owner, path, body) -> {
    assertEquals(replacement, owner);
    requests.add(path);
-   if (path.equals("/consent")) return new JSONObject().put("consentNonce", UUID.randomUUID().toString());
+   if (path.equals("/consent")) {
+    if (leaveOnConsent.getAndSet(false)) inFront.set(false);
+    return new JSONObject().put("consentNonce", UUID.randomUUID().toString());
+   }
    assertEquals("/session", path);
    String id = UUID.randomUUID().toString();
    minted.add(id);
    return new JSONObject().put("version", 1).put("sessionId", id).put("token", "t".repeat(43))
      .put("expiresAt", Instant.now().plusSeconds(60).toString())
      .put("wsUrl", BuildConfig.CLOUD_API_ORIGIN.replace("https://", "wss://") + "/api/v1/voice/speech/ws?sessionId=" + id);
-  });
+  }, ignored -> inFront.get());
   assertFalse(call(speech::prepare, new JSObject().put("voiceDisclosureScope", scope)).getBoolean("ready"));
   assertFalse(call(speech::prepare, new JSObject()).getBoolean("ready"));
   assertTrue(requests.isEmpty());
   var agreed = new JSObject().put("voiceDisclosureScope", currentScope);
+  inFront.set(false);
+  assertFalse(call(speech::prepare, agreed).getBoolean("ready"));
+  assertTrue(requests.isEmpty());
+  inFront.set(true);
+  leaveOnConsent.set(true);
+  assertThrows(ExecutionException.class, () -> call(speech::prepare, agreed));
+  assertEquals(java.util.List.of("/consent"), requests);
+  requests.clear();
+  inFront.set(true);
   assertTrue(call(speech::prepare, agreed).getBoolean("ready"));
   assertFalse(call(speech::prepare, new JSObject().put("voiceDisclosureScope", scope)).getBoolean("ready"));
   assertTrue(call(speech::prepare, agreed).getBoolean("ready"));
