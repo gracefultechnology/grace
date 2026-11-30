@@ -1,4 +1,4 @@
-// spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/conversation.md, "Talk and the wake phrase open cloud capture only for the current exchange"; spec/app/conversation.md, "Listening waits eight seconds for her first word"; spec/app/wake.md, "Story: Call Grace from any app or while the screen sleeps"
+// spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/conversation.md, "Talk and the wake phrase open cloud capture only for the current exchange"; spec/app/conversation.md, "Listening waits for her first word for as long as Grace is open"; spec/app/wake.md, "Story: Call Grace from any app or while the screen sleeps"
 import { Machine as PasswordViews, type GuideMic } from "../gen/app.effect.vibe"
 import { firstWordLimitMs, sendsHerVoice, showsHeardWords, speechFailureText, voiceDisclosure } from "../gen/app__conversation.effect.vibe"
 import type { SpeechFailure } from "../gen/app__conversation.ts"
@@ -461,13 +461,11 @@ effect function waitForSpeech(connected: SpeechReadiness, wakeGeneration?: numbe
   return (timeout(Stream.runHead(matching), speechStartupLimit) |> Effect.as(%, true)) catch () => false
 }
 
-effect function watchFirstWord(workspace: Workspaces.Shape, heardIn: Ref.Ref<number | null>, connected: SpeechReadiness) {
+effect function watchListeningReady(workspace: Workspaces.Shape, connected: SpeechReadiness) {
   const listening = Stream.changes(Stream.map(workspace.changes, ({ assistant: { conversation }, wake }) =>
     wake.phase === "Dormant" && conversation.voice && conversation.turn === "Listening" ? conversation.generation : null))
   try Stream.runDrain(Stream.switchMap(listening, (token) => token === null ? Stream.empty : Stream.fromEffect(effect {
-    if (!(try waitForSpeech(connected))) return try tellFailure(workspace, "ServiceBusy")
-    try Effect.sleep(firstWordLimitMs)
-    if ((try Ref.get(heardIn)) !== token) workspace.send({ type: "interact", input: { tag: "Silence", token } }, "Host") catch () => undefined
+    if (!(try waitForSpeech(connected))) try tellFailure(workspace, "ServiceBusy")
   })))
 }
 
@@ -690,7 +688,7 @@ export const graceSpeech = (native: boolean, wake?: WakePort) => Layer.effect(Sp
     }
     try scoped(runSpeech(native, workspace, mic, () => activeMic, heardIn, heard, connected, spoken, openingCapture, wake))
   })
-  try fork.scoped watchFirstWord(workspace, heardIn, connected)
+  try fork.scoped watchListeningReady(workspace, connected)
   const micStatus = Stream.changesWith(
     Stream.map(workspace.changes, (state) => ({ voice: state.assistant.conversation.voice, mayTalk: mayOfferTalk(state) })),
     (a, b) => a.voice === b.voice && a.mayTalk === b.mayTalk
