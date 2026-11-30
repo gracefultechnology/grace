@@ -23,8 +23,9 @@ const decodeSyncAck = Schema.decodeUnknownEffect(SyncAckResponse)
 
 export type EnclaveHealth = Schema.Schema.Type<typeof HealthResponse>
 export type EnclaveSosRequest =
-  | { readonly action: "triggerSos" | "dial911"; readonly replaces?: number | "AnyActive" }
-  | { readonly action: "dial911" | "resolve"; readonly incidentId: number }
+  | { readonly action: "triggerSos"; readonly replaces?: number | undefined }
+  | { readonly action: "dial911"; readonly result: "DialerOpened"; readonly incidentId?: number | undefined }
+  | { readonly action: "resolve"; readonly incidentId: number }
 export type EnclaveSosAck = Schema.Schema.Type<typeof SosAckResponse>
 export type EnclaveAuditInput = {
   readonly category: AuditCategory

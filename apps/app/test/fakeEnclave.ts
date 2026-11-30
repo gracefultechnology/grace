@@ -5,7 +5,8 @@ import { createEnclaveClient, type EnclaveFetcher } from "../src/enclaveClient.v
 const SosBody = Schema.fromJsonString(Schema.Struct({
   action: Schema.Literals(["triggerSos", "dial911", "resolve"]),
   incidentId: Schema.optionalKey(Schema.Int),
-  replaces: Schema.optionalKey(Schema.Union([Schema.Int, Schema.Literal("AnyActive")])),
+  result: Schema.optionalKey(Schema.Literal("DialerOpened")),
+  replaces: Schema.optionalKey(Schema.Int),
 }));
 const decodeSosBody = Schema.decodeUnknownSync(SosBody);
 
@@ -14,7 +15,7 @@ export function fakeEnclave(answer: (body: string, request: number) => number | 
   const server = { incidentId: 0, active: false };
   const apply = ({ action, incidentId, replaces }: Schema.Schema.Type<typeof SosBody>) => {
     if (incidentId !== undefined && (!server.active || incidentId !== server.incidentId)) return;
-    if (replaces === "AnyActive" || replaces === server.incidentId) server.active = false;
+    if (replaces === server.incidentId) server.active = false;
     if (action === "resolve") server.active = false;
     else if (!server.active) Object.assign(server, { incidentId: server.incidentId + 1, active: true });
   };
@@ -24,7 +25,7 @@ export function fakeEnclave(answer: (body: string, request: number) => number | 
     if (!sos) return Response.json({ ok: true });
     const request = bodies.push(body);
     const status = await answer(body, request);
-    if (status === 200) apply(decodeSosBody(body));
+    if (status === 200 || status === 504) apply(decodeSosBody(body));
     return Response.json({ incidentId: server.incidentId, phase: server.active ? "EmergencyActive" : "EmergencyResolved" }, { status });
   };
   return { bodies, server, client: createEnclaveClient("https://enclave.grace.test", fetcher) };

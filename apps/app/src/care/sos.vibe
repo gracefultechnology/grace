@@ -2,19 +2,19 @@
 import { type Emergency, type EmergencyService, sosOpensDialer } from "@repo/shared"
 import type { EnclaveSosAck, EnclaveSosRequest, EnclaveSyncClient } from "../enclaveClient.vibe"
 import type { EmergencyDialStatus, PrivateViewPlugin } from "../surfacePlugin.ts"
-import type { RefreshCare, SosDelivery, UrgentHazard } from "./model.vibe"
+import type { RefreshCare, SosDelivery, SosEnd, UrgentHazard } from "./model.vibe"
 
 const resolveAttempts = 20
 const resolveRetryDelay = "15 seconds"
-const resolveUnsent = "Ended on this tablet. Your caregivers may still see the alert as active. Grace will keep trying to tell them."
-const resolveUnknown = "Ended on this tablet. Your caregivers may still see the alert as active. Let them know you’re OK."
 
-type Incident = { readonly local: number; serverId: number | undefined; ended: boolean }
-type OutboxEntry = { readonly incident: Incident; readonly action: EnclaveSosRequest["action"] }
+type AlertAction = "triggerSos" | "dial911"
+type Incident = { readonly local: number; readonly waiting: Set<AlertAction>; serverId: number | undefined; ended: boolean }
+type OutboxEntry = { readonly incident: Incident; readonly action: AlertAction | "resolve" }
 
 export type SosRefs = {
   readonly countdown: Ref.Ref<number | null>
   readonly delivery: Ref.Ref<SosDelivery>
+  readonly end: Ref.Ref<SosEnd | null>
   readonly lastDial: Ref.Ref<EmergencyDialStatus | null>
   readonly hazard: Ref.Ref<UrgentHazard | null>
 }
@@ -23,6 +23,7 @@ export effect function makeSosRefs(): SosRefs!! {
   return {
     countdown: try Ref.make<number | null>(null),
     delivery: try Ref.make<SosDelivery>("Idle"),
+    end: try Ref.make<SosEnd | null>(null),
     lastDial: try Ref.make<EmergencyDialStatus | null>(null),
     hazard: try Ref.make<UrgentHazard | null>(null),
   }
@@ -38,8 +39,8 @@ export effect function sosHandlers(
 ) {
   const scope = try Scope.Scope
   const outbox = try Queue.unbounded<OutboxEntry>()
-  let latest: Incident = { local: 0, serverId: undefined, ended: false }
-  let endOwed: number | "AnyActive" | undefined = undefined
+  let latest: Incident = { local: 0, waiting: new Set(), serverId: undefined, ended: false }
+  let endOwed: number | undefined = undefined
   let countdownFiber: Fiber.Fiber<void, never> | undefined = undefined
   let countdownToken = 0
 
@@ -61,20 +62,22 @@ export effect function sosHandlers(
     try Ref.set(refs.countdown, null)
   }
 
-  effect function settle(local: number, delivery: SosDelivery) {
+  effect function settle(incident: Incident, delivery: "Recorded" | "Unreachable") {
     try gate.withPermits(1)(effect {
       const current = try emergency.state()
-      if (current.phase !== "EmergencyActive" || current.incidentId !== local) return
-      if (delivery === "Unreachable" && (try Ref.get(refs.delivery)) === "Recorded") return
+      if (current.phase !== "EmergencyActive" || current.incidentId !== incident.local) return
+      if (delivery === "Recorded" && incident.waiting.size > 0) return
       try Ref.set(refs.delivery, delivery)
       try refresh()
     })
   }
 
-  effect function tell(local: number, notice: string) {
+  effect function tell(local: number, end: SosEnd | null) {
     try gate.withPermits(1)(effect {
       const current = try emergency.state()
-      if (current.phase === "EmergencyResolved" && current.incidentId === local) try refresh(notice)
+      if (current.phase !== "EmergencyResolved" || current.incidentId !== local) return
+      try Ref.set(refs.end, end)
+      try refresh()
     })
   }
 
@@ -85,42 +88,43 @@ export effect function sosHandlers(
     }
   }
 
-  effect function sendAlert(incident: Incident, action: "triggerSos" | "dial911") {
-    const replaces = endOwed === undefined ? {} : { replaces: endOwed }
+  effect function sendAlert(incident: Incident, action: AlertAction) {
     const named = action === "dial911" ? incident.serverId : undefined
-    let ack = try send(named === undefined ? { action, ...replaces } : { action: "dial911", incidentId: named })
+    const opening = action === "triggerSos" || (named === undefined && endOwed !== undefined)
+    let ack = try send(opening ? { action: "triggerSos", replaces: endOwed } : { action: "dial911", result: "DialerOpened", incidentId: named })
     if (named !== undefined && ack !== undefined && (ack.phase !== "EmergencyActive" || ack.incidentId !== named)) {
       if (incident.ended) return
       incident.serverId = undefined
-      ack = try send({ action })
+      ack = try send({ action: "dial911", result: "DialerOpened" })
     }
     const recorded = ack?.phase === "EmergencyActive"
     if (ack !== undefined && recorded && incident.serverId !== ack.incidentId) {
       incident.serverId = ack.incidentId
       endOwed = undefined
     }
-    try settle(incident.local, recorded ? "Recorded" : "Unreachable")
+    if (opening && action === "dial911" && incident.serverId !== undefined) try send({ action, result: "DialerOpened", incidentId: incident.serverId })
+    try settle(incident, recorded ? "Recorded" : "Unreachable")
   }
 
   effect function sendEnd(local: number, incidentId: number) {
     for (let attempt = 0; attempt < resolveAttempts; attempt += 1) {
       if ((try send({ action: "resolve", incidentId })) !== undefined) {
         if (endOwed === incidentId) endOwed = undefined
-        return
+        return try tell(local, null)
       }
-      if (attempt === 0) try tell(local, resolveUnsent)
+      if (attempt === 0) try tell(local, "Retrying")
       try sleep(resolveRetryDelay)
     }
-    try tell(local, resolveUnknown)
+    try tell(local, "Unknown")
   }
 
   effect function deliverNext() {
     const { incident, action } = try Queue.take(outbox)
     if (action !== "resolve") {
+      incident.waiting.delete(action)
       try sendAlert(incident, action)
     } else if (incident.serverId === undefined) {
-      endOwed = "AnyActive"
-      try tell(incident.local, resolveUnknown)
+      try tell(incident.local, "Unknown")
     } else {
       endOwed = incident.serverId
       try fork.in(scope) sendEnd(incident.local, incident.serverId)
@@ -128,13 +132,16 @@ export effect function sosHandlers(
   }
 
   function incidentOf(state: Emergency): Incident {
-    if (latest.local !== state.incidentId) latest = { local: state.incidentId, serverId: undefined, ended: false }
+    if (latest.local !== state.incidentId) latest = { local: state.incidentId, waiting: new Set(), serverId: undefined, ended: false }
     return latest
   }
 
-  effect function deliver(state: Emergency, action: "triggerSos" | "dial911") {
-    if ((try Ref.get(refs.delivery)) !== "Recorded") try Ref.set(refs.delivery, "Pending")
-    try Queue.offer(outbox, { incident: incidentOf(state), action })
+  effect function deliver(state: Emergency, action: AlertAction) {
+    try Ref.set(refs.delivery, "Pending")
+    const incident = incidentOf(state)
+    if (incident.waiting.has(action)) return
+    incident.waiting.add(action)
+    try Queue.offer(outbox, { incident, action })
   }
 
   effect function deliverEnd(state: Emergency) {
@@ -155,6 +162,7 @@ export effect function sosHandlers(
     const state = emergency.triggerSos("SosSenior") catch () => undefined
     if (state === undefined) return false
     try Ref.set(refs.delivery, "Idle")
+    try Ref.set(refs.end, null)
     try Ref.set(refs.lastDial, null)
     try Ref.set(refs.hazard, null)
     if (sosOpensDialer(state, "SosSenior")) {
@@ -218,7 +226,7 @@ export effect function sosHandlers(
     }),
     reportHomeHazard: (hazard: UrgentHazard) => gate.withPermits(1)(effect {
       try stopCountdown()
-      if (!(try activate()) && (try Ref.get(refs.delivery)) === "Unreachable") try deliver(try emergency.state(), "triggerSos")
+      if (!(try activate())) try deliver(try emergency.state(), "triggerSos")
       try Ref.set(refs.hazard, hazard)
       return try refresh(null)
     }),
@@ -231,9 +239,10 @@ export effect function sosHandlers(
         if (state === undefined) return try refresh("911 could not be opened. Call 911 from any phone.")
         if (before.phase !== "EmergencyActive") {
           try Ref.set(refs.delivery, "Idle")
+          try Ref.set(refs.end, null)
           try Ref.set(refs.hazard, null)
         }
-        if (status !== "opened" && (before.phase !== "EmergencyActive" || (try Ref.get(refs.delivery)) === "Unreachable")) try deliver(state, "triggerSos")
+        if (status !== "opened") try deliver(state, "triggerSos")
         try recordDial(status)
         return try refresh(null)
       })
@@ -247,6 +256,10 @@ export effect function sosHandlers(
       try Ref.set(refs.hazard, null)
       try deliverEnd(state)
       return try refresh(null)
+    }),
+    dismissSosEnd: () => gate.withPermits(1)(effect {
+      try Ref.set(refs.end, null)
+      return try refresh()
     }),
   }
 }

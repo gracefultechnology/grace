@@ -8,6 +8,7 @@ import type { CareServiceSurface } from "./availability.ts"
 export type { CareServiceSurface }
 export type UrgentHazard = Exclude<HazardKind, "NoHazard">
 export type SosDelivery = "Idle" | "Pending" | "Recorded" | "Unreachable"
+export type SosEnd = "Retrying" | "Unknown"
 
 export type CarePlatformSnapshot = {
   readonly activeSurface: CareServiceSurface | null
@@ -15,6 +16,7 @@ export type CarePlatformSnapshot = {
   readonly emergency: Emergency
   readonly sosCountdownSec: number | null
   readonly sosDelivery: SosDelivery
+  readonly sosEnd: SosEnd | null
   readonly lastDial: EmergencyDialStatus | null
   readonly hazard: UrgentHazard | null
   readonly nonSamd: NonSamdGuard

@@ -35,10 +35,11 @@ export service CarePlatform {
   reportHomeHazard(hazard: UrgentHazard): CarePlatformSnapshot!!
   call911(): CarePlatformSnapshot!!
   resolveEmergency(): CarePlatformSnapshot!!
+  dismissSosEnd(): CarePlatformSnapshot!!
 }
 
 const snapshotKeys = [
-  "activeSurface", "remote", "emergency", "sosCountdownSec", "sosDelivery", "lastDial", "hazard", "nonSamd", "wellness", "morningMood", "lastNotice",
+  "activeSurface", "remote", "emergency", "sosCountdownSec", "sosDelivery", "sosEnd", "lastDial", "hazard", "nonSamd", "wellness", "morningMood", "lastNotice",
 ] as const satisfies readonly (keyof CarePlatformSnapshot)[]
 
 const carePlatformFromServices = (privacy: PrivateViewPlugin | undefined, boundary: CareBoundary) => Layer.effect(
@@ -61,6 +62,7 @@ const carePlatformFromServices = (privacy: PrivateViewPlugin | undefined, bounda
       emergency: emergency.state(),
       sosCountdownSec: Ref.get(sos.countdown),
       sosDelivery: Ref.get(sos.delivery),
+      sosEnd: Ref.get(sos.end),
       lastDial: Ref.get(sos.lastDial),
       hazard: Ref.get(sos.hazard),
       nonSamd: nonSamd.state(),

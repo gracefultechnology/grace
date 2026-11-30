@@ -10,7 +10,7 @@ import { canStoreCreated, initial as noView, storeCreated } from "../gen/app__ca
 import { machine as accountsMachine } from "../gen/app__accounts.effect.vibe"
 import { machine as workspacesMachine } from "../gen/app__workspace.effect.vibe"
 import { accountReadResponse } from "../src/accountPlugin.ts"
-import { CarePlatform, carePlatform, type RemoteHelpRequest } from "../src/carePlatform.vibe"
+import { CarePlatform, type CarePlatformSnapshot, carePlatform, type RemoteHelpRequest } from "../src/carePlatform.vibe"
 import { createEnclaveClient, EnclaveRequestError } from "../src/enclaveClient.vibe"
 import { Reply } from "../src/reply.schema.ts"
 import type { PrivateViewPlugin, RemoteKillSwitchEvent } from "../src/surfacePlugin.ts"
@@ -812,6 +812,7 @@ it.live('Tablet ends a session whose kill switch breaches its SLA, audits it, an
 
   const requestsSent = (bodies: string[], count: number) => Effect.timeout(Effect.repeat(
     Effect.sync(() => bodies.length >= count), { until: (done) => done, schedule: Schedule.spaced("20 millis") }), "20 seconds")
+  const opened911 = { action: "dial911", result: "DialerOpened" }
   const openDialer: PrivateViewPlugin = { ...slowPrivacy, addListener: undefined, dialEmergency: () => Promise.resolve({ status: "opened" }) }
   const slowly = (ms: number) => Effect.runPromise(Effect.delay(Effect.succeed(200), ms))
 
@@ -824,7 +825,7 @@ it.live('Tablet ends a session whose kill switch breaches its SLA, audits it, an
     try requestsSent(queued.bodies, 3)
     try sleep("200 millis")
     try Effect.try(() => assert.deepStrictEqual([queued.bodies, queued.server], [
-      [{ action: "triggerSos" }, { action: "dial911", incidentId: 1 }, { action: "resolve", incidentId: 1 }].map((body) => JSON.stringify(body)),
+      [{ action: "triggerSos" }, { action: "dial911", result: "DialerOpened", incidentId: 1 }, { action: "resolve", incidentId: 1 }].map((body) => JSON.stringify(body)),
       { incidentId: 1, active: false },
     ]))
   }
@@ -836,15 +837,20 @@ it.live('Tablet ends a session whose kill switch breaches its SLA, audits it, an
     try care.triggerEmergencySos()
     try recorded
     try care.resolveEmergency()
-    const unsent = try Stream.runHead(Stream.filter(care.changes, (snap) => snap.lastNotice !== null))
+    const unsent = try Stream.runHead(Stream.filter(care.changes, (snap) => snap.sosEnd !== null))
+    try care.openServiceSurface("EmergencyHelp")
+    const closed = try care.closeServiceSurface()
     try care.triggerEmergencySos()
     try recorded
+    const begun = try care.snapshot()
     try Effect.try(() => assert.deepStrictEqual(
-      [lossy.bodies, lossy.server, Option.isSome(unsent) && unsent.value.lastNotice],
+      [lossy.bodies, lossy.server, Option.isSome(unsent) && unsent.value.sosEnd, closed.sosEnd, begun.sosEnd],
       [
         [{ action: "triggerSos" }, { action: "resolve", incidentId: 1 }, { action: "triggerSos", replaces: 1 }].map((body) => JSON.stringify(body)),
         { incidentId: 2, active: true },
-        "Ended on this tablet. Your caregivers may still see the alert as active. Grace will keep trying to tell them.",
+        "Retrying",
+        "Retrying",
+        null,
       ],
     ))
   }
@@ -876,9 +882,47 @@ it.live('Tablet ends a session whose kill switch breaches its SLA, audits it, an
     try sleep("200 millis")
     try Effect.try(() => assert.deepStrictEqual([Option.isSome(hung), unanswered.bodies, unanswered.server], [
       true,
-      [{ action: "triggerSos" }, { action: "dial911" }, { action: "dial911", incidentId: 1 }, { action: "dial911" }].map((body) => JSON.stringify(body)),
+      [{ action: "triggerSos" }, opened911, { action: "dial911", result: "DialerOpened", incidentId: 1 }, opened911].map((body) => JSON.stringify(body)),
       { incidentId: 2, active: true },
     ]))
+  }
+
+  const settled = (care: CarePlatform.Shape, delivery: CarePlatformSnapshot["sosDelivery"]) =>
+    Effect.timeout(Stream.runHead(Stream.filter(care.changes, (snap) => snap.sosDelivery === delivery)), "10 seconds")
+  let closing = 200
+  const reported = try Effect.sync(() => fakeEnclave(() => closing))
+  provide Layer.provideMerge(carePlatform(undefined, { enclave: reported.client }), workspacesMachine()) {
+    const care = try CarePlatform
+    try care.triggerEmergencySos()
+    try settled(care, "Recorded")
+    reported.server.active = false
+    const sent = try care.reportHomeHazard("GasLeak")
+    try settled(care, "Recorded")
+    const afterHazard = { ...reported.server }
+    reported.server.active = false
+    try care.call911()
+    try settled(care, "Recorded")
+    const after911 = { ...reported.server }
+    closing = 503
+    try care.reportHomeHazard("ActiveFlood")
+    try settled(care, "Unreachable")
+    try Effect.try(() => assert.deepStrictEqual([sent.sosDelivery, afterHazard, after911, reported.bodies], [
+      "Pending", { incidentId: 2, active: true }, { incidentId: 3, active: true },
+      Array.from({ length: 4 }, () => JSON.stringify({ action: "triggerSos" })),
+    ]))
+  }
+
+  const stale = try Effect.sync(() => fakeEnclave((body) => body === JSON.stringify(opened911) ? 503 : 200))
+  provide Layer.provideMerge(carePlatform(openDialer, { enclave: stale.client }), workspacesMachine()) {
+    const care = try CarePlatform
+    try care.triggerEmergencySos()
+    try requestsSent(stale.bodies, 2)
+    try settled(care, "Recorded")
+    stale.server.active = false
+    try care.call911()
+    const unheard = settled(care, "Unreachable") catch () => Option.none<CarePlatformSnapshot>()
+    const ended = try care.resolveEmergency()
+    try Effect.try(() => assert.deepStrictEqual([Option.isSome(unheard), ended.sosDelivery], [true, "Idle"]))
   }
 
   const outage = { lost: true }
@@ -889,15 +933,43 @@ it.live('Tablet ends a session whose kill switch breaches its SLA, audits it, an
     try Stream.runHead(Stream.filter(care.changes, (snap) => snap.sosDelivery === "Unreachable"))
     Object.assign(offline.server, { incidentId: 4, active: true })
     try care.resolveEmergency()
-    const untold = try Stream.runHead(Stream.filter(care.changes, (snap) => snap.lastNotice !== null))
+    const untold = try Stream.runHead(Stream.filter(care.changes, (snap) => snap.sosEnd !== null))
     outage.lost = false
     try care.triggerEmergencySos()
     try Stream.runHead(Stream.filter(care.changes, (snap) => snap.sosDelivery === "Recorded"))
-    try Effect.try(() => assert.deepStrictEqual([offline.bodies, offline.server, Option.isSome(untold) && untold.value.lastNotice], [
-      [{ action: "triggerSos" }, { action: "triggerSos", replaces: "AnyActive" }].map((body) => JSON.stringify(body)),
-      { incidentId: 5, active: true },
-      "Ended on this tablet. Your caregivers may still see the alert as active. Let them know you’re OK.",
+    try Effect.try(() => assert.deepStrictEqual([offline.bodies, offline.server, Option.isSome(untold) && untold.value.sosEnd], [
+      [{ action: "triggerSos" }, { action: "triggerSos" }].map((body) => JSON.stringify(body)),
+      { incidentId: 4, active: true },
+      "Unknown",
     ]))
+  }
+
+  const lostAck = try Effect.sync(() => fakeEnclave((_body, request) => request === 1 ? 504 : 200))
+  provide Layer.provideMerge(carePlatform(undefined, { enclave: lostAck.client }), workspacesMachine()) {
+    const care = try CarePlatform
+    try care.triggerEmergencySos()
+    try settled(care, "Unreachable")
+    try care.resolveEmergency()
+    try care.triggerEmergencySos()
+    try settled(care, "Recorded")
+    try care.resolveEmergency()
+    try requestsSent(lostAck.bodies, 3)
+    try sleep("200 millis")
+    try Effect.try(() => assert.deepStrictEqual([lostAck.bodies, lostAck.server], [
+      [{ action: "triggerSos" }, { action: "triggerSos" }, { action: "resolve", incidentId: 1 }].map((body) => JSON.stringify(body)),
+      { incidentId: 1, active: false },
+    ]))
+  }
+
+  const regained = try Effect.sync(() => fakeEnclave((_body, request) => request === 2 ? 503 : 200))
+  provide Layer.provideMerge(carePlatform(undefined, { enclave: regained.client }), workspacesMachine()) {
+    const care = try CarePlatform
+    try care.triggerEmergencySos()
+    try settled(care, "Recorded")
+    try care.resolveEmergency()
+    try Stream.runHead(Stream.filter(care.changes, (snap) => snap.sosEnd === "Retrying"))
+    const told = try Effect.timeout(Stream.runHead(Stream.filter(care.changes, (snap) => snap.sosEnd === null)), "20 seconds")
+    try Effect.try(() => assert.deepStrictEqual([Option.isSome(told), regained.server], [true, { incidentId: 1, active: false }]))
   }
 
   const offered = try Schema.decodeUnknownEffect(Reply)(JSON.stringify({ text: "Help", isQuestion: false, answers: [], actions: [

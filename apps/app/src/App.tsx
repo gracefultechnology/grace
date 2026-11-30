@@ -21,7 +21,7 @@ import { Browser } from "./Browser.tsx";
 import { appointmentWeekday, Calendar, hostedAppointmentDate, hostedAppointmentDisplay } from "./Calendar.tsx";
 import { dayOf, relative, timeLabel } from "./calendar.vibe";
 import { type CarePlatformSnapshot, type CareServiceSurface, isRemoteStopPillVisible } from "./carePlatform.vibe";
-import { deliveryWords, dialWords } from "./care/words.ts";
+import { deliveryWords, dialWords, endWords } from "./care/words.ts";
 import { Email } from "./Email.tsx";
 import { Files } from "./Files.tsx";
 import { Grace } from "./Grace.tsx";
@@ -787,15 +787,14 @@ function FilesSurface({ covered }: { covered: boolean }) {
 const selectRemoteStopSlice = (snapshot: CarePlatformSnapshot) => ({
   phase: snapshot.remote.phase,
   countdownRemainingSec: snapshot.remote.countdownRemainingSec,
-  seniorBannerVisible: snapshot.emergency.seniorBannerVisible,
 });
 
-function RemoteStopSafeZone() {
+function RemoteStopSafeZone({ top }: { top: number }) {
   const slice = useCarePlatformSelector(selectRemoteStopSlice, shallowEqual);
   const { run } = useCarePlatformActions();
   if (!isRemoteStopPillVisible(slice.phase)) return null;
   return (
-    <OverPage className={cn("fixed right-5 z-50", slice.seniorBannerVisible ? "top-22" : "top-4")}>
+    <OverPage className="fixed right-5 z-50" style={{ top }}>
       <StopSafeZonePill
         kind="stop-sharing"
         countdown={slice.phase === "Countdown10s" ? `${slice.countdownRemainingSec}s` : undefined}
@@ -864,6 +863,7 @@ const selectEmergencyBannerSlice = (workspace: Workspace | undefined) => workspa
 const selectEmergencySeniorSlice = (snapshot: CarePlatformSnapshot) => ({
   seniorBannerVisible: snapshot.emergency.seniorBannerVisible,
   sosDelivery: snapshot.sosDelivery,
+  sosEnd: snapshot.sosEnd,
   lastDial: snapshot.lastDial,
   onEmergencySurface: snapshot.activeSurface === "EmergencyHelp",
 });
@@ -888,6 +888,14 @@ function EmergencySeniorBanner({ measure }: { measure: Ref<HTMLDivElement> }) {
   const showOpenButton = slice === undefined || slice.readiness === "Sleeping" || slice.surface !== "Home" || !care.onEmergencySurface;
   return (
     <div aria-live="off" className="contents">
+      {!care.seniorBannerVisible && care.sosEnd && (
+        <OverPage className={cn("fixed top-1.5 right-1.5 z-[45]", besideRail)}>
+          <div ref={measure} className="pointer-events-auto flex min-h-[64px] flex-wrap items-center justify-between gap-3 rounded-window border border-border bg-card px-5 py-2 text-foreground shadow-prominent">
+            <span role="alert" className="text-body font-bold">{endWords[care.sosEnd]}</span>
+            <Button variant="capsule" size="compact" onClick={() => void run((service) => service.dismissSosEnd())}>OK</Button>
+          </div>
+        </OverPage>
+      )}
       {care.seniorBannerVisible && (
         <OverPage className={cn("fixed top-1.5 right-1.5 z-[45]", besideRail)}>
           <div
@@ -914,7 +922,7 @@ function EmergencySeniorBanner({ measure }: { measure: Ref<HTMLDivElement> }) {
 }
 
 const selectActiveSurfaceCare = (snapshot: CarePlatformSnapshot) => snapshot.activeSurface;
-const selectSeniorBannerVisible = (snapshot: CarePlatformSnapshot) => snapshot.emergency.seniorBannerVisible;
+const selectBannerShown = (snapshot: CarePlatformSnapshot) => snapshot.emergency.seniorBannerVisible || snapshot.sosEnd !== null;
 
 const surfaceFallback = (
   <div role="status" className="flex h-full w-full items-center justify-center rounded-window bg-card">
@@ -1008,9 +1016,9 @@ function Screen() {
   const runtime = useRuntime();
   const slice = useWorkspaceSelector(selectScreenSlice, sameOptionalSlice);
   const remoteApprovalOpen = useCarePlatformSelector(selectRemoteApprovalOpen);
-  const seniorBannerVisible = useCarePlatformSelector(selectSeniorBannerVisible);
+  const bannerShown = useCarePlatformSelector(selectBannerShown);
   const [bannerRef, bannerSize] = useSize<HTMLDivElement>();
-  const top = seniorBannerVisible ? 12 + (bannerSize?.height ?? 64) : 6;
+  const top = bannerShown ? 12 + (bannerSize?.height ?? 64) : 6;
   const keyboard = useKeyboardHeight();
   const [graceHeight, setGraceHeight] = useState(260);
   const [extraPage, setExtraPage] = useState(0);
@@ -1110,7 +1118,7 @@ function Screen() {
           <EmergencySeniorBanner measure={bannerRef} />
         </div>
         <RemoteApprovalOverlay />
-        <RemoteStopSafeZone />
+        <RemoteStopSafeZone top={bannerShown ? top : 16} />
       </div>
     </TextScaleBridge>
   );

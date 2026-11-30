@@ -241,7 +241,7 @@ it('SOS, hazards and 911 say only what was observed (spec/shared/emergencyRespon
   await act(() => userEvent.click(call911));
   await expect.element(help.getByText(/911 dialer opened/)).toBeVisible();
   await expect.element(call911).toBeVisible();
-  await expect.poll(() => enclave.bodies.at(-1)).toBe(JSON.stringify({ action: "dial911", incidentId: 1 }));
+  await expect.poll(() => enclave.bodies.at(-1)).toBe(JSON.stringify({ action: "dial911", result: "DialerOpened", incidentId: 1 }));
   expect((await snapshot()).emergency.direct911Dialed).toBe(true);
   await act(() => userEvent.click(call911));
   await expect.poll(() => dials).toBe(3);
@@ -252,9 +252,29 @@ it('SOS, hazards and 911 say only what was observed (spec/shared/emergencyRespon
   await expect.poll(() => dials).toBe(4);
   await act(() => userEvent.click(approval.getByRole("button", { name: "Decline" })));
 
+  await act(() => { Queue.offerUnsafe(requests, { mode: "ViewOnly", by: "RemotePrimaryCaregiver" }); return Promise.resolve(); });
+  await act(() => userEvent.click(approval.getByRole("button", { name: "Approve Sharing" })));
+  const stopSharing = page.getByRole("button", { name: "Stop Sharing" });
+  await page.viewport(800, 1280);
+  await expect.poll(() => [stopSharing, page.getByRole("alert").getByRole("button", { name: "Call 911" })].map(uncovered)).toEqual([true, true]);
+  expect(stopSharing.element().getBoundingClientRect().top)
+    .toBeGreaterThanOrEqual(document.querySelector("[data-emergency-senior-banner]")?.getBoundingClientRect().bottom ?? Infinity);
+  await page.viewport(1280, 800);
+  await act(() => userEvent.click(stopSharing));
+
+  status = 503;
   await act(() => userEvent.click(help.getByRole("button", { name: "End Emergency" })));
   await expect.poll(() => enclave.bodies.at(-1)).toBe(JSON.stringify({ action: "resolve", incidentId: 1 }));
   expect((await snapshot()).emergency.direct911Dialed).toBe(false);
+  await act(() => userEvent.click(help.getByRole("button", { name: "Close Emergency Help" })));
+  const untold = page.getByText(/caregivers may still see the alert as active/);
+  await expect.element(untold).toBeVisible();
+  await open();
+  await act(() => userEvent.click(page.getByRole("region", { name: "Home & Concierge", exact: true }).getByRole("button", { name: "Emergency Help" })));
+  await expect.element(untold).toBeVisible();
+  expect(uncovered(help.getByRole("button", { name: "Close Emergency Help" }))).toBe(true);
+  await act(() => userEvent.click(page.getByRole("button", { name: "OK", exact: true })));
+  await expect.element(untold).not.toBeInTheDocument();
 
   status = 503;
   dialer = () => Promise.reject(new Error("no dialer"));
