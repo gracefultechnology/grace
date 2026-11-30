@@ -1,7 +1,6 @@
-// spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"; spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"
+// spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"
 import { migrate, readIdentity, Store, storeLayer } from "@elizaos/cloud-worker"
 import { NodeFileSystem } from "@effect/platform-node"
-import { applyGraceMigrations } from "./graceMigrations.vibe"
 
 const Binding = Schema.Struct({
   CLOUD_IDENTITY_DIGEST: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)),
@@ -42,8 +41,7 @@ const migration = effect {
       }
     })
     const result = try migrate(options)
-    const graceApplied = try applyGraceMigrations(options.now)
-    try annotateLogs(logInfo("Grace database is ready"), { environment, migrations: [...result.applied, ...graceApplied] })
+    try annotateLogs(logInfo("Grace database is ready"), { environment, migrations: result.applied })
   }
 }
 

@@ -1,0 +1,79 @@
+name: enclave-image
+
+on:
+  pull_request:
+    paths:
+      - "apps/cloud/**"
+      - "packages/concierge/**"
+      - "packages/platform/**"
+      - "packages/shared/**"
+      - "vendor/eliza"
+      - "pnpm-lock.yaml"
+      - ".github/workflows/enclave-image.yml"
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Environment whose ECR repository receives the image"
+        required: true
+        default: "staging"
+        type: choice
+        options:
+          - staging
+          - prod
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: ${{ github.event_name == 'workflow_dispatch' && format('enclave-{0}', inputs.environment) || '' }}
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - uses: ./.github/actions/setup
+        with:
+          job: enclave-image
+          verification: "false"
+          cache-verification: "false"
+      - name: Build the enclave bundle
+        run: |
+          pnpm all @grace/cloud#build
+          pnpm --filter @grace/cloud bundle:enclave
+      - name: Build the image
+        run: docker build --file apps/cloud/Dockerfile --tag grace-enclave apps/cloud/dist/enclave
+      - name: Migrate a local Postgres and answer /health
+        run: |
+          docker network create enclave
+          docker run --detach --name db --network enclave --env POSTGRES_PASSWORD=local --env POSTGRES_DB=grace_enclave postgres:16-alpine
+          timeout 60 sh -c 'until docker exec db pg_isready --username postgres --dbname grace_enclave; do sleep 1; done'
+          docker exec db psql --username postgres --command "CREATE ROLE grace_owner LOGIN CREATEROLE PASSWORD 'owner'" --command "ALTER DATABASE grace_enclave OWNER TO grace_owner"
+          database_url="postgres://grace_app:ci@db:5432/grace_enclave"
+          run=(--rm --network enclave --read-only --env "DATABASE_URL=$database_url")
+          docker run "${run[@]}" --env RDS_HOST=db --env RDS_DATABASE=grace_enclave --env RDS_SSLMODE=disable \
+            --env MIGRATOR_USERNAME=grace_owner --env MIGRATOR_PASSWORD=owner grace-enclave node enclaveMigrate.js
+          docker run "${run[@]}" --detach --name enclave --publish 8443:8443 \
+            --env WEB_ORIGIN=https://app.example.test --env PUBLIC_API_ORIGIN=https://api.example.test grace-enclave
+          timeout 60 sh -c 'until curl --fail --silent http://127.0.0.1:8443/health; do sleep 1; done' || { docker logs enclave; exit 1; }
+      - name: Authenticate to AWS
+        if: github.event_name == 'workflow_dispatch'
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ENCLAVE_PUSH_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION || 'us-east-1' }}
+      - name: Push to ECR and report the digest
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          ENVIRONMENT: ${{ inputs.environment }}
+        run: |
+          registry="$(aws sts get-caller-identity --query Account --output text).dkr.ecr.$AWS_REGION.amazonaws.com"
+          image="$registry/grace/$ENVIRONMENT/enclave:$GITHUB_SHA"
+          aws ecr get-login-password | docker login --username AWS --password-stdin "$registry"
+          docker tag grace-enclave "$image"
+          docker push "$image"
+          docker image inspect --format 'enclave_api_image = "{{index .RepoDigests 0}}"' "$image" | tee -a "$GITHUB_STEP_SUMMARY"

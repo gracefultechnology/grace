@@ -508,6 +508,7 @@ describe('Phase 2 HIPAA Enclave SQL migrations, forced RLS, and WORM immutabilit
         "0202_grace_vault_envelopes.sql",
         "0203_grace_documents_concierge.sql",
         "0204_grace_pass2_enclave_upgrades.sql",
+        "0205_grace_enclave_hardening.sql",
       ])
       try expectDeep(appliedSecond, [])
 
@@ -631,7 +632,7 @@ describe('Phase 2 HIPAA Enclave SQL migrations, forced RLS, and WORM immutabilit
         try tx.script(pgliteSql)
       })
       const appliedAfterRds = try applyGraceMigrations(1795640000000, graceMigrationsDirectory())
-      try expectDeep(appliedAfterRds.length, 5)
+      try expectDeep(appliedAfterRds.length, 6)
 
       const hhId = "hh_rds_consolidated"
       try store.transaction(effect (tx) => {
@@ -685,7 +686,7 @@ describe('Phase 2 HIPAA Enclave SQL migrations, forced RLS, and WORM immutabilit
     provide Layer.mergeAll(NodeFileSystem.layer, storeLayer({ kind: "pglite", file: undefined })) {
       const store = try Store
       const appliedFirst = try applyGraceMigrations(1795640000000, graceMigrationsDirectory())
-      try expectDeep(appliedFirst.length, 5)
+      try expectDeep(appliedFirst.length, 6)
       const pgliteSql = try loadPgliteRdsRlsSql()
       try store.transaction(effect (tx) => {
         try tx.script(pgliteSql)
@@ -739,7 +740,7 @@ describe('Phase 2 HIPAA Enclave SQL migrations, forced RLS, and WORM immutabilit
         `)
       })
       const upgraded = try applyGraceMigrations(1795640000000, graceMigrationsDirectory())
-      try expectDeep(upgraded.length, 5)
+      try expectDeep(upgraded.length, 6)
       const pgliteSql = try loadPgliteRdsRlsSql()
       try store.transaction(effect (tx) => {
         try tx.script(pgliteSql)
@@ -767,7 +768,7 @@ describe('Phase 2 HIPAA Enclave SQL migrations, forced RLS, and WORM immutabilit
         )
       })
       const appliedPass2Only = try applyGraceMigrations(1795640000000, dir)
-      try expectDeep(appliedPass2Only, ["0204_grace_pass2_enclave_upgrades.sql"])
+      try expectDeep(appliedPass2Only, ["0204_grace_pass2_enclave_upgrades.sql", "0205_grace_enclave_hardening.sql"])
 
       const upgradedCheck = try store.transaction(effect (tx) => {
         try tx.query("INSERT INTO grace_households (household_id, account_key, organization_id) VALUES ('hh_pre_p2_c', 'acc_c', 'hh_pre_p2_c')")
