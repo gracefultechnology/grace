@@ -124,7 +124,7 @@ effect function ask(access: ChatAccess, messages: readonly { role: string; conte
     { credentials: hosted ? "include" : "omit", cache: "no-store", redirect: "error" })
   let response = try dispatch
   for (let attempt = 0; attempt < 2 && response.status === 503 && response.headers["x-eliza-admission"] === "warming" && response.headers["retry-after"] === "1"; attempt++) {
-    try Stream.runDrain(response.stream)
+    try Effect.ignore(Stream.runDrain(response.stream))
     try sleep("1 second")
     response = try dispatch
   }
