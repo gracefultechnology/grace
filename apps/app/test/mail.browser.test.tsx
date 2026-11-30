@@ -5,7 +5,7 @@ import { act } from "react";
 import { expect, inject, it, onTestFinished, vi } from "vitest";
 import { commands, page, userEvent } from "vitest/browser";
 import { type Accounts, type Event as AccountEvent, Machine as AccountsMachine } from "../gen/app__accounts.effect.vibe";
-import { addAccount, goBack, initial } from "../gen/app__accounts.ts";
+import { addAccount, goBack, initial, parseState as parseAccounts } from "../gen/app__accounts.ts";
 import { tabUrl } from "../gen/app__browser.ts";
 import { approveSave, create, initial as emptyOccurrence, noDetails, noIdentity, save } from "../gen/app__calendar.ts";
 import { bindCalendar, initial as emptyCalendar, publishOccurrence, type CalendarView } from "../gen/app__calendarView.ts";
@@ -395,7 +395,7 @@ it("See all my email in one place", async () => {
   await click(page.getByRole("button", { name: "Open" }));
   await expect.element(page.getByRole("heading", { name: "Visit form.pdf" })).toBeVisible();
   await expect.poll(() => document.querySelector("object[type='application/pdf']")?.getAttribute("data")).toMatch(/^data:application\/pdf;base64,JVBERi/);
-  await expect.element(page.getByText("Page 1 of 2")).toBeVisible();
+  await expect.element(page.getByText("2 pages")).toBeVisible();
   await click(page.getByRole("button", { name: "Save to Files" }));
   await expect.element(page.getByText("Saved to Files").first()).toBeVisible();
   await click(page.getByRole("button", { name: "Back to Main St Clinic’s email" }));
@@ -616,6 +616,11 @@ it("Write or reply and confirm before sending", async () => {
   await writeTo("Susan");
   await act(() => userEvent.fill(subject(), "Sunday"));
   await act(() => userEvent.fill(words(), "See you on Sunday."));
+  for (const extra of ["ann@family.test", "ben@family.test", "cleo@family.test", "dan@family.test"]) {
+    await click(page.getByRole("button", { name: "Add to To" }));
+    await act(() => userEvent.fill(page.getByRole("searchbox"), extra));
+    await click(page.getByRole("button", { name: extra, exact: true }));
+  }
   await click(page.getByRole("button", { name: "Add", exact: true }));
   await click(page.getByRole("button", { name: "Add to Bcc" }));
   await expect.element(page.getByRole("heading", { name: "Who should get a hidden copy?" })).toBeVisible();
@@ -628,6 +633,8 @@ it("Write or reply and confirm before sending", async () => {
   await expect.element(page.getByRole("button", { name: "Remove Joan" })).toBeVisible();
   await click(page.getByRole("button", { name: "Send" }));
   await expect.poll(async () => (await sent("Sunday")).map((m) => [m.from, m.bcc])).toEqual([[outlook, ["joan@family.test"]]]);
+  // spec/app/accounts.md, "A new email comes from the account last used with that person, else the most used"
+  await expect.poll(() => parseAccounts(JSON.parse(localStorage.getItem("accounts") ?? "null"))?.accounts.map((a) => [a.address, a.sent])).toEqual([[gmail, 1], [outlook, 1]]);
 
   // spec/app/email.md, "Attachment actions preserve exact asset and message identity"
   await opened(/Main St Clinic/, "Reminder: your appointment tomorrow at 10 am");
@@ -911,11 +918,51 @@ it('Review an unsent reply (spec/app/email.md, "Only the current approved draft 
   await act(() => userEvent.fill(words(), "Please call me tomorrow."));
   const send = page.getByRole("button", { name: "Send", exact: true });
   const operations = async () => (await company()).changes.filter((c) => c.receipt.kind === "send");
-  const previous = (await operations()).length;
+  const title = "Re: Reminder: your appointment tomorrow at 10 am";
+  const sentCopies = async () => (await company()).boxes.flatMap((box) => box.mail).filter((message) => message.subject === title && message.labels.includes("SENT"));
+  const state = () => parseMail(JSON.parse(localStorage.getItem("mail/1") ?? "null"));
+  const refusing = (refuses: (value: string) => boolean) => {
+    const original: unknown = Reflect.get(Storage.prototype, "setItem");
+    const write = (store: Storage, key: string, value: string) => { if (typeof original === "function") Reflect.apply(original, store, [key, value]); };
+    const full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key, value) {
+      if (key === "mail/1" && refuses(value)) throw new DOMException("The store is full", "QuotaExceededError");
+      write(this, key, value);
+    });
+    onTestFinished(() => full.mockRestore());
+    return full;
+  };
+  const full = refusing(() => true);
+  await click(send);
+  await expect.element(page.getByText(/the tablet couldn’t keep a copy/)).toBeVisible();
+  expect(await operations()).toEqual([]);
+  full.mockRestore();
+  // spec/app/email.md, "An email sent while offline waits in Outbox and goes once, by itself, when the tablet is back online"
   await Effect.runPromise(Effect.provide(outage(cloud, secret, true), client));
   await click(send);
-  await expect.element(page.getByText(/The email wasn’t sent/)).toBeVisible();
-  expect(await operations()).toHaveLength(previous);
+  await expect.element(page.getByText("Waiting in Outbox until you’re back online")).toBeVisible();
+  expect(await operations()).toEqual([]);
+  await Effect.runPromise(Effect.provide(outage(cloud, secret, false), client));
+  await host("Offline");
+  await host("Online");
+  await expect.poll(sentCopies, { timeout: 15_000 }).toHaveLength(1);
+  await expect.poll(() => state()?.outbox, { timeout: 15_000 }).toEqual([]);
+  const replyAgain = async (body: string) => {
+    await opened(/Main St Clinic/, "Reminder: your appointment tomorrow at 10 am");
+    await click(page.getByRole("button", { name: "Reply" }));
+    await act(() => userEvent.fill(words(), body));
+  };
+  await replyAgain("And please bring the form.");
+  const unsaved = refusing((value) => value.includes('"sendStatus":"Sent"'));
+  await click(send);
+  await expect.poll(sentCopies).toHaveLength(2);
+  expect(state()).toMatchObject({ sendStatus: "Sending" });
+  unsaved.mockRestore();
+  await host("Offline");
+  await host("Online");
+  await expect.poll(state, { timeout: 15_000 }).toMatchObject({ sendStatus: "Sent", sendResultSaved: true });
+  expect(await sentCopies()).toHaveLength(2);
+  const previous = (await operations()).length;
+  await replyAgain("Please call me tomorrow.");
   await Effect.runPromise(Effect.provide(outage(cloud, secret, false, "dispatch"), client));
   await act(() => userEvent.fill(words(), "Please call me this afternoon."));
   await click(send);
@@ -932,9 +979,9 @@ it('Review an unsent reply (spec/app/email.md, "Only the current approved draft 
   await host("Online");
   await expect.poll(async () => (await company()).sendLookups.includes("missing")).toBe(true);
   await expect.element(send).toBeDisabled();
-  expect((await company()).boxes.flatMap((box) => box.mail).filter((message) => message.subject === "Re: Reminder: your appointment tomorrow at 10 am" && message.labels.includes("SENT"))).toHaveLength(0);
+  expect(await sentCopies()).toHaveLength(2);
   expect(await operations()).toHaveLength(previous + 1);
-});
+}, 120_000);
 
 it('Open a link from the email I chose (spec/app/handoffs.md, "A link Email released opens in a new Browser tab, and no other link does")', async () => {
   // spec/app/email.md, "A scam warning needs current evidence and holds that message's links"
@@ -999,7 +1046,8 @@ it('Open a link from the email I chose (spec/app/handoffs.md, "A link Email rele
 });
 
 it("Delete a message and recover it safely", async () => {
-  const { company } = await start();
+  const { secret, company, host } = await start();
+  const provider = (fault?: "changeResponse" | "itemChanged") => Effect.runPromise(Effect.provide(outage(cloud, secret, false, fault), client));
   const prize = email(/Prize Desk/);
   const undo = page.getByRole("button", { name: "Undo" });
   const openDeletedMessage = async () => {
@@ -1011,6 +1059,30 @@ it("Delete a message and recover it safely", async () => {
   };
   const labels = async () => (await company()).boxes.flatMap((b) => b.mail.filter((m) => m.externalId === "instruction").map((m) => m.labels.filter((l) => l !== "UNREAD")));
   await click(page.getByRole("button", { name: /^Email/ }));
+  await expect.element(prize).toBeVisible();
+
+  // spec/app/email.md, "Each search or content read needs current access and the user's choice"
+  await provider("itemChanged");
+  await click(prize);
+  await expect.element(page.getByRole("button", { name: "Try again" })).toBeVisible();
+  await expect.element(page.getByText(/Sign in again/)).not.toBeInTheDocument();
+  await click(page.getByRole("button", { name: "Back to Inbox" }));
+
+  // spec/app/email.md, "Selected-message changes update the same canonical record and invalidate stale actions"
+  await provider();
+  await opened(/Prize Desk/, "A message for Grace");
+  await provider("changeResponse");
+  await click(page.getByRole("button", { name: "Delete" }));
+  await expect.poll(labels).toEqual([["TRASH"]]);
+  await provider();
+  await click(row("Trash"));
+  await host("Offline");
+  await host("Online");
+  await expect.element(prize).toBeVisible();
+  await opened(/Prize Desk/, "A message for Grace");
+  await click(page.getByRole("button", { name: "Restore" }));
+  await expect.poll(labels).toEqual([["INBOX"]]);
+  await click(row("All inboxes"));
   await expect.element(prize).toBeVisible();
 
   // spec/app/emailItem.md, "Only an authorized current selection can begin a provider mutation"

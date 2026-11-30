@@ -681,15 +681,6 @@ pure def editDraft(m: Mailbox, content: DraftContent, by: MailActor): Mailbox =
     choosing: if (pickingRecipient(m.choosing) and not(sameRecipients(content, m.draft))) NoChoice else m.choosing,
     draftStorage: DraftUnstored, draftVersion: m.draftVersion + 1, sendResultSaved: false,
     revision: m.revision + 1, approvedRevision: -1, sendStatus: Composing }
-pure def canReviewDraft(m: Mailbox, by: MailActor): bool =
-  (by == MailUser) and not(draftStoreBusy(m)) and m.composeVisible and m.sendStatus == Composing and m.draft.to != ""
-pure def reviewDraft(m: Mailbox, by: MailActor): Mailbox =
-  { ...m, sendStatus: Reviewing, approvedRevision: -1 }
-pure def canApproveDraft(m: Mailbox, revision: int, by: MailActor): bool =
-  (by == MailUser) and m.sendStatus == Reviewing and revision == m.revision and
-  m.connection == Connected and m.canSend
-pure def approveDraft(m: Mailbox, revision: int, by: MailActor): Mailbox =
-  { ...m, approvedRevision: revision }
 pure def canDiscardDraft(m: Mailbox, confirmed: bool, by: MailActor): bool =
   (by == MailUser) and not(terminalUnsaved(m)) and not(draftStoreBusy(m)) and m.composeVisible and
   (m.sendStatus == Composing or m.sendStatus == Reviewing or m.sendStatus == SendFailed) and confirmed
@@ -799,9 +790,8 @@ words the person typed. Unlike the prototype, which builds the whole reply from
 Grace's request in one step (`prototype/Grace Prototype.html:2280`), nothing
 Grace sends can address an email. Her draft is visible in the composer, at a
 new revision and with no approval. Only the person's Send tap
-(`confirmVisibleSend`) or explicit approval (`approveDraft`) at that exact
-revision approves a draft, and only an approved current revision is dispatched
-or queued, so a draft Grace wrote reaches Sending or Outbox only after the
+(`confirmVisibleSend`) at that exact revision approves a draft, and only an
+approved current revision is dispatched or queued, so a draft Grace wrote reaches Sending or Outbox only after the
 person approved exactly what she sees.
 
 ```quint
@@ -821,7 +811,7 @@ pure def lawGraceReplyKeepsTheAddress(m: Mailbox, assist: MailAssist, asked: boo
   }
 pure def stepOnlyThePersonApproves(before: Mailbox, via: str, after: Mailbox): bool =
   (after.approvedRevision != -1 and after.approvedRevision != before.approvedRevision) implies
-    (via == "confirmVisibleSend" or via == "approveDraft")
+    via == "confirmVisibleSend"
 pure def stepSendingNeedsCurrentApproval(before: Mailbox, via: str, after: Mailbox): bool =
   (after.sendStatus == Sending and before.sendStatus != Sending) implies
     (via == "sendDraft" and before.approvedRevision == before.revision)
@@ -914,7 +904,11 @@ that approved draft in Outbox and closes the composer, which is free for
 another email. Queueing needs the same current approval as sending, so a draft
 changed after Send must be approved again, and the queued snapshot is never
 edited. Being offline is not a connection state: the account is still
-connected, and only the host knows whether the provider is reachable.
+connected, and only the host knows whether the provider is reachable: a Wi-Fi
+that says it is online but cannot reach her email company is not. The host
+therefore hands the email over for review first, which sends nothing, and only
+then starts the send; when it cannot reach her email company to do so, the
+email waits in Outbox, and one already waiting there stays waiting.
 
 When the tablet is online again the host dispatches each waiting entry
 (`dispatchQueued`), and only the connector's answer for that same operation
@@ -1006,8 +1000,7 @@ Selecting recipients uses arbitrary contact/email identities, not the prototype'
 sample contacts. To, Cc, Bcc, subject, body and every attachment are included in
 the reviewed revision. Changing any of them invalidates consent. The manual Send
 button invokes `confirmVisibleSend` and then dispatches internally; it does not
-add an extra review screen. Assisted sending uses `reviewDraft` and explicit
-`approveDraft` of the exact content. Empty subject or body is valid, including an
+add an extra review screen. Nothing else approves a draft. Empty subject or body is valid, including an
 attachment-only email, so the earlier nonempty-body rule is corrected to require
 a recipient. All recipient addresses still undergo provider syntax validation.
 
@@ -1477,8 +1470,6 @@ pure val weight_forwardAttachment = 100
 pure val weight_startDraft = 3
 pure val weight_assistMail = 4
 pure val weight_editDraft = 20
-pure val weight_reviewDraft = 4
-pure val weight_approveDraft = 20
 pure val weight_confirmVisibleSend = 30
 pure val weight_sendDraft = 40
 pure val weight_sendResult = 20

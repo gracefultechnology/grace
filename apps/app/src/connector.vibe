@@ -36,12 +36,13 @@ export type Opened = { readonly receipt: ReadReceipt; readonly content: MailCont
 export type Contact = { readonly name: string; readonly address: string }
 export type Attached = { readonly mimeType: string; readonly data: string }
 export type Restored = { readonly snapshot: DraftSnapshot; readonly verified: boolean }
-export type ChangeOp = { readonly identity: MessageIdentity; readonly change: Exclude<MessageChange, "NoMessageChange">; readonly revision: number; readonly version: string }
+export type ChangeOp = { readonly identity: MessageIdentity; readonly change: Exclude<MessageChange, "NoMessageChange">; readonly revision: number; readonly version: string; readonly tried?: boolean }
 export type Unsendable = { readonly name: string; readonly reason: "Unsupported" | "TooLarge" | "Unreadable" }
 type Part = { readonly name: string; readonly mimeType: string; readonly dataBase64: string }
 type Prepared = { readonly file: SavedFile; readonly part?: Part; readonly reason?: Unsendable["reason"] }
 export type DraftStored = { readonly draftId: string; readonly persisted: boolean; readonly unsendable?: readonly Unsendable[] }
 export type SendOutcome = { readonly resultStatus: Extract<SendStatus, "Sent" | "SendFailed" | "SendUnknown">; readonly evidence: string }
+export type Dispatch = { readonly send: SendOutcome!NeedsSignIn }
 export type Published = { readonly incoming: Calendar; readonly seriesVersion: number; readonly scheduleVerified: boolean }
 export type Current = { readonly latest: EntryDetails; readonly version: string }
 export type StoreReceipt = { readonly revision: number; readonly succeeded: boolean; readonly providerId?: string; readonly version?: string; readonly outdated?: Current; readonly published: readonly Published[] }
@@ -71,7 +72,7 @@ export type MailConnection = {
   readonly change: (op: ChangeOp) => ChangeReceipt!NeedsSignIn
   readonly saveDraft: (snapshot: DraftSnapshot, held: ReadonlyMap<string, Attached>) => DraftStored!NeedsSignIn
   readonly deleteDraft: (draftId: string) => boolean!NeedsSignIn
-  readonly send: (operationId: string, snapshot: DraftSnapshot, held: ReadonlyMap<string, Attached>) => SendOutcome!NeedsSignIn
+  readonly prepare: (operationId: string, snapshot: DraftSnapshot, held: ReadonlyMap<string, Attached>) => (Dispatch | undefined)!!
   readonly lookup: (operationId: string) => SendOutcome!NeedsSignIn
 }
 
@@ -398,11 +399,22 @@ function sendOutcome(r: Receipt): SendOutcome {
   }
 }
 
+function paged<A>(page: (pageToken: string | undefined) => { readonly items: readonly A[]; readonly next: string | undefined }!ConnectorFailure) {
+  const cursors = new Set<string>()
+  return Stream.paginate(undefined, effect (pageToken: string | undefined) => {
+    const { items, next } = try page(pageToken)
+    if (next !== undefined) {
+      if (cursors.has(next)) throw new ProviderRefused({ status: 502 })
+      cursors.add(next)
+    }
+    return [items, Option.fromNullishOr(next)] as const
+  })
+}
+
 effect function connectorTransport(link: CloudLink, onNeedsSignIn: () => void) {
   const http = try HttpClient.HttpClient
 
-  effect function reconnects(sent: HttpClientRequest.HttpClientRequest, response: HttpClientResponse.HttpClientResponse) {
-    if (!sent.url.includes("/inbox-v1/") && sent.headers["idempotency-key"] === undefined) return true
+  effect function reconnects(response: HttpClientResponse.HttpClientResponse) {
     const body = response.json catch effect () => null
     return Schema.is(ReconnectRefusal)(body)
   }
@@ -414,7 +426,7 @@ effect function connectorTransport(link: CloudLink, onNeedsSignIn: () => void) {
     const run = Effect.provideService(http.execute(HttpClientRequest.bearerToken(sent, link.key)), HttpClient.TracerPropagationEnabled, false)
     const response = (limit === null ? run : timeout(run, limit))
       catch effect () => { throw new Unreachable() }
-    if (response.status === 401 || (response.status === 409 && (try reconnects(sent, response)))) {
+    if (response.status === 401 || (response.status === 409 && (try reconnects(response)))) {
       onNeedsSignIn()
       throw new NeedsSignIn()
     }
@@ -761,8 +773,14 @@ function connectedCalendar(link: CloudLink, account: AccountRef, zones: Readonly
   effect function readEvents(view: CalendarView, from: number, until: number, grantId: string) {
     const params = { calendarId: view.calendarId, timeZone: view.timezone, timeMin: iso(from), timeMax: iso(until), grantId }
     if (view.owner !== account.address) throw new ProviderRefused({ status: 409 })
-    const { events, defaultReminders } = try fetched(get(`${at}/feed`, params), Feed)
-    return { events: events.filter((e) => e.calendarId === view.calendarId), defaults: defaultReminders ?? [] }
+    const pages = Array.from(try Stream.runCollect(paged((pageToken) => Effect.map(
+      fetched(get(`${at}/feed`, pageToken === undefined ? params : { ...params, pageToken }), Feed),
+      (page) => ({ items: [page], next: page.nextPageToken ?? undefined })
+    ))))
+    return {
+      events: pages.flatMap((page) => page.events).filter((e) => e.calendarId === view.calendarId),
+      defaults: pages.find((page) => page.defaultReminders !== undefined)?.defaultReminders ?? []
+    }
   }
 
   return {
@@ -835,15 +853,10 @@ function connectedMail(link: CloudLink, account: AccountRef,
   }
 
   function drafts(grantId: string) {
-    const cursors = new Set<string>()
-    return Stream.paginate(undefined, effect (pageToken: string | undefined) => {
-      const page = try fetched(asked("/inbox-v1/drafts", pageToken === undefined ? {} : { pageToken }, grantId), DraftList)
-      if (page.nextPageToken !== null) {
-        if (cursors.has(page.nextPageToken)) throw new ProviderRefused({ status: 502 })
-        cursors.add(page.nextPageToken)
-      }
-      return [page.drafts, Option.fromNullishOr(page.nextPageToken)] as const
-    })
+    return paged((pageToken) => Effect.map(
+      fetched(asked("/inbox-v1/drafts", pageToken === undefined ? {} : { pageToken }, grantId), DraftList),
+      ({ drafts: items, nextPageToken }) => ({ items, next: nextPageToken ?? undefined })
+    ))
   }
 
   effect function draftCount() {
@@ -917,15 +930,30 @@ function connectedMail(link: CloudLink, account: AccountRef,
     return threaded ? { kind: "send", mode: "reply", replyMessageId: replyTo, ...recipients } : { kind: "send", mode: "compose", ...recipients }
   }
 
-  effect function looked(operationId: string) {
-    const { receipt } = try fetched(asked(`/inbox-v1/operations/${requestOf(`send:${operationId}`)}`, {}), Operation)
-    return sendOutcome(receipt)
+  effect function receiptOf(requestId: string) {
+    return (try fetched(asked(`/inbox-v1/operations/${requestId}`, {}), Operation)).receipt
+  }
+
+  effect function reconcile(requestId: string, proposal: object) {
+    const known = receiptOf(requestId) catch effect (e) => {
+      if (e instanceof ProviderRefused && e.status === 404) return undefined
+      throw e
+    }
+    return known === undefined || known.state === "prepared" ? try operate(requestId, proposal) : known
   }
 
   effect function lookup(operationId: string) {
-    return looked(operationId) catch effect (e) => match (e) {
+    return Effect.map(receiptOf(requestOf(`send:${operationId}`)), sendOutcome) catch effect (e) => match (e) {
       when NeedsSignIn: throw e;
       when ProviderRefused: outcome("SendUnknown", "");
+      when Unreachable: outcome("SendUnknown", "");
+    }
+  }
+
+  effect function dispatched(operationId: string, request: ReturnType<typeof post>): SendOutcome!NeedsSignIn {
+    return Effect.map(fetched(request, Operation), ({ receipt }) => sendOutcome(receipt)) catch effect (e) => match (e) {
+      when NeedsSignIn: throw e;
+      when ProviderRefused: try lookup(operationId);
       when Unreachable: outcome("SendUnknown", "");
     }
   }
@@ -976,7 +1004,7 @@ function connectedMail(link: CloudLink, account: AccountRef,
       const proposal = { kind: operations[op.change], messageId: op.identity.ref, expectedHistoryId: op.version }
       const requestId = requestOf(`${op.identity.ref}:${op.change}:${op.version}:${op.revision}`)
       const answered = { identity: op.identity, revision: op.revision }
-      return Effect.map(operate(requestId, proposal), (r): ChangeReceipt => match (r.state) {
+      return Effect.map(op.tried ? reconcile(requestId, proposal) : operate(requestId, proposal), (r): ChangeReceipt => match (r.state) {
         when "succeeded": r.providerResult === null ? { ...answered, result: "ChangeUnknown", evidence: "" } : { ...answered, result: "ChangeIdle", evidence: `history:${r.providerResult.historyId ?? ""}` };
         when "rejected": { ...answered, result: "ChangeFailed", evidence: `rejected:${r.rejectionCode ?? ""}` };
         default: { ...answered, result: "ChangeUnknown", evidence: "" };
@@ -1006,26 +1034,19 @@ function connectedMail(link: CloudLink, account: AccountRef,
         default: false;
       }
     },
-    send: effect (operationId, snapshot, held) => {
+    prepare: effect (operationId, snapshot, held) => {
       const requestId = requestOf(`send:${operationId}`)
       const preflight = effect {
         const grantId = try grantOf(account)
         const proposal = try outgoing(snapshot, held)
         const { receipt } = try fetched(post(`${at}/inbox-v1/operations`, { grantId, requestId, proposal }), Operation)
-        if (receipt.state !== "prepared") return { kind: "receipt" as const, result: sendOutcome(receipt) }
-        const request = try post(`${at}/inbox-v1/operations/${requestId}/dispatch`, { grantId, reviewDigest: receipt.reviewDigest, proposal })
-        return { kind: "dispatch" as const, request }
+        if (receipt.state !== "prepared") return { send: Effect.succeed(sendOutcome(receipt)) } satisfies Dispatch
+        return { send: dispatched(operationId, post(`${at}/inbox-v1/operations/${requestId}/dispatch`, { grantId, reviewDigest: receipt.reviewDigest, proposal })) } satisfies Dispatch
       }
-      const next = preflight catch effect (e) => match (e) {
-        when NeedsSignIn: throw e;
-        when ProviderRefused: { kind: "receipt" as const, result: outcome("SendFailed", `refused:${e.status}`) };
-        when Unreachable: { kind: "receipt" as const, result: outcome("SendFailed", "preflight-unreachable") };
-      }
-      if (next.kind === "receipt") return next.result
-      return Effect.map(fetched(Effect.succeed(next.request), Operation), ({ receipt }) => sendOutcome(receipt)) catch effect (e) => match (e) {
-        when NeedsSignIn: throw e;
-        when ProviderRefused: try lookup(operationId);
-        when Unreachable: outcome("SendUnknown", "");
+      return preflight catch (e): Dispatch | undefined => match (e) {
+        when NeedsSignIn: { send: Effect.fail(new NeedsSignIn()) };
+        when ProviderRefused: { send: Effect.succeed(outcome("SendFailed", `refused:${e.status}`)) };
+        when Unreachable: undefined;
       }
     },
     lookup

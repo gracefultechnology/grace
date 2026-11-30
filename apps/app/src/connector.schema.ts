@@ -23,7 +23,7 @@ export const Grants = Schema.Array(Schema.Struct({
 export const OwnerSession = Schema.Struct({ account: Schema.NullOr(Schema.Struct({ name: optional(NullableText) })) })
 export const ReconnectRefusal = Schema.Union([
   Schema.Struct({ code: Schema.Literal("reauth_required") }),
-  Schema.Struct({ error: Schema.Literal("google_reauth_required") }),
+  Schema.Struct({ error: Schema.Literals(["google_reauth_required", "google_reconnect_required", "google_connection_unavailable"]) }),
 ])
 export const Operation = Schema.Struct({
   receipt: Schema.Struct({
@@ -46,7 +46,7 @@ export const WireEvent = Schema.Struct({
   attendees: Schema.Array(Schema.Struct({ email: NullableText, displayName: NullableText, self: Flag })),
   seriesId: optional(NullableText), reminders: optional(Schema.Struct({ useDefault: Flag, overrides: optional(Reminders) })),
 })
-export const Feed = Schema.Struct({ events: Schema.Array(WireEvent), defaultReminders: optional(Reminders) })
+export const Feed = Schema.Struct({ events: Schema.Array(WireEvent), defaultReminders: optional(Reminders), nextPageToken: optional(NullableText) })
 export const Stored = Schema.Struct({ event: WireEvent })
 const SessionId = Text.check(Schema.isPattern(/^[A-Za-z0-9_-]{1,128}$/))
 export const Session = Schema.Struct({ sessionId: SessionId, pageUrl: Text, embeddable: optional(Flag) })

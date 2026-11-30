@@ -555,14 +555,17 @@ A reply goes from the account the email came to; the shell knows that
 account. For a new email, From starts at the account last used to send to
 that recipient while its Email is on, otherwise at the email account that
 has sent the most, the first in the list on a tie. She can change it. Only
-an email the provider confirmed as sent counts.
+an email the provider confirmed as sent counts, once however many people it
+went to, and each of them is remembered with the account it came from.
 
 ```quint
-pure def canNoteSent(a: Accounts, recipient: str, id: int, by: AccountActor): bool =
-  by == AccountHost and recipient != "" and hasAccount(a, id)
-pure def noteSent(a: Accounts, recipient: str, id: int, by: AccountActor): Accounts = {
+pure def canNoteSent(a: Accounts, recipients: List[str], id: int, by: AccountActor): bool =
+  by == AccountHost and recipients.length() > 0 and hasAccount(a, id) and
+  recipients.every(r => r != "" and recipients.select(s => s == r).length() == 1)
+pure def noteSent(a: Accounts, recipients: List[str], id: int, by: AccountActor): Accounts = {
   ...a, accounts: a.accounts.listMap(x => if (x.id == id) { ...x, sent: x.sent + 1 } else x),
-  lastFrom: a.lastFrom.select(f => f.recipient != recipient).append({ recipient: recipient, account: id })
+  lastFrom: a.lastFrom.select(f => not(recipients.some(r => r == f.recipient)))
+    .concat(recipients.listMap(r => { recipient: r, account: id }))
 }
 pure def lastUsed(a: Accounts, recipient: str): int =
   a.lastFrom.foldl(0, (found, f) => if (f.recipient == recipient) f.account else found)
@@ -579,6 +582,7 @@ pure def lawDefaultFromExistsWithEmail(a: Accounts, recipient: str): bool =
   (mailAccounts(a).length() > 0 and a.accounts.every(x => x.id > 0)) implies defaultFrom(a, recipient) != 0
 pure def sometimesFromRemembered(a: Accounts): bool = a.lastFrom.length() > 0 and mailAccounts(a).length() >= 2
 pure val recipientValues = Set("susan@example.com", "david@example.com")
+pure val recipientsValues = Set(List("susan@example.com"), List("susan@example.com", "david@example.com"))
 ```
 
 ### Simulation samples cover sign-in answers

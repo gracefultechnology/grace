@@ -227,6 +227,7 @@ export function EmailCompose({ registry, boxes, box, mail, sender, frame }: Emai
       onSend={ready ? () => void mail.confirmSend(box.id, m.revision) : undefined}
       onDiscard={offered(box, throwAway) && (() => void discard(box))}
       draftError={!attachmentsValid ? "Remove any unsupported or duplicate files. Email can send up to 10 attachments." :
+        mail.unkept.get(box.id) === m.revision ? "This email wasn’t sent because the tablet couldn’t keep a copy. Try Send again." :
         m.draftStorage !== "DraftStoreFailed" ? undefined : undeleted ? "This email couldn’t be deleted from Drafts." : keptOnTablet(mail.unsendable.get(box.id) ?? []) ?? "This email couldn’t be saved to Drafts."}
       onRetryDraft={attachmentsValid && box.can(retry) ? () => void (undeleted ? discard(box) : box.send(keep)) : undefined}
       onBack={leavable(box) ? () => void leave(box) : undefined}

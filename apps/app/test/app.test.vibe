@@ -18,9 +18,9 @@ import type { PrivateViewPlugin, RemoteKillSwitchEvent } from "../src/surfacePlu
 import { instances, Instances, tablet } from "../src/instances.vibe"
 import type { Folder } from "../gen/app__emailItem.effect.vibe"
 import { accountRequests, googleChanges, googleReads, googleRoute } from "../src/cloudRequests.vibe"
-import { type AccountRef, Connector, connector, NeedsSignIn, secretPassword, SignInPage } from "../src/connector.vibe"
+import { type AccountRef, Connector, connector, NeedsSignIn, type Published, secretPassword, SignInPage } from "../src/connector.vibe"
 import { Stored } from "../src/connector.schema.ts"
-import { client, expire, otherPassword, outage, parts, reply, script, sentMail, sessions, signIn, turns, unending, type Visit, visiting } from "./cloud.vibe"
+import { client, expire, otherPassword, outage, parts, reply, script, sendBy, sentMail, sessions, signIn, turns, unending, type Visit, visiting } from "./cloud.vibe"
 
 const cloud = inject("cloud")
 const site = inject("site")
@@ -371,28 +371,28 @@ it.live("Write or reply and confirm before sending: contacts resolve, drafts kee
       const restored = try mail.draft("draft-sunday", 2)
       const removed = try mail.deleteDraft("draft-sunday")
       const empty = try mail.draftCount()
-      const sends = [try mail.send("operation-1", reply, none), try mail.send("operation-1", reply, none)]
+      const sends = [try sendBy(mail, "operation-1", reply, none), try sendBy(mail, "operation-1", reply, none)]
       const sent = try listed(gmail, "SentFolder")
       const answered = (try Stream.runCollect(mail.list(scope(gmail, "InboxFolder"), () => 0))).filter((m) => m.receipt.seed.answered).map((m) => [m.content.ref, m.content.replied, m.content.attachment])
       const looked = [try mail.lookup("operation-1"), try mail.lookup("operation-never")]
       try outage(cloud, secret, true)
-      const offline = try mail.send("operation-2", draft, none)
+      const offline = try sendBy(mail, "operation-2", draft, none)
       try outage(cloud, secret, false)
-      const later = [try mail.lookup("operation-2"), try mail.send("operation-2", draft, none), try mail.send("operation-2", draft, none)]
-      const copied = try mail.send("operation-3", withBcc, none)
-      const unsendable = try mail.send("operation-4", { ...draft, attachments: [camera] }, none)
-      const photo = try mail.send("operation-5", { ...draft, attachments: [camera] }, gardenBytes)
-      const withForm = try mail.send("operation-6", { ...reply, attachments: [visitForm] }, none)
+      const later = [try mail.lookup("operation-2"), try sendBy(mail, "operation-2", draft, none), try sendBy(mail, "operation-2", draft, none)]
+      const copied = try sendBy(mail, "operation-3", withBcc, none)
+      const unsendable = try sendBy(mail, "operation-4", { ...draft, attachments: [camera] }, none)
+      const photo = try sendBy(mail, "operation-5", { ...draft, attachments: [camera] }, gardenBytes)
+      const withForm = try sendBy(mail, "operation-6", { ...reply, attachments: [visitForm] }, none)
       const garden = { ...draft, id: "draft-garden", content: { ...content, subject: "Garden" }, attachments: [camera] }
       try mail.saveDraft(garden, gardenBytes)
       const reopenedGarden = try mail.draft("draft-garden", 1)
-      const gardenSent = try mail.send("operation-7", reopenedGarden.snapshot, none)
+      const gardenSent = try sendBy(mail, "operation-7", reopenedGarden.snapshot, none)
       try mail.deleteDraft("draft-garden")
       const big = [3_200_000, 3_100_000, 3_000_000, 2_900_000].map((length, i) => ({ file: { ...camera, id: `big-${i + 1}`, name: `Big${i + 1}.jpg`, sourceRef: `big-${i + 1}` }, data: "/9j/" + "A".repeat(length) }))
       const gone = { ...visitForm, id: "gone", name: "Old form.pdf", contentRef: "no-such-part", sourceRef: "clinic/no-such-part" }
       const tooMuch = try mail.saveDraft({ ...draft, id: "draft-large", attachments: [camera, gone, ...big.map((b) => b.file)] }, new Map(big.map((b) => [b.file.id, { mimeType: "image/jpeg", data: b.data }])))
       const carried = (try sentMail(cloud, secret)).filter((m) => m.labels.includes("SENT")).map((m) => [m.subject, m.bcc, m.attachments.map((a) => a.filename)])
-      try mail.send("operation-self", { ...reply, replyTo: "", content: { ...content, to: "Owner@Grace.test", subject: "Note to self" } }, none)
+      try sendBy(mail, "operation-self", { ...reply, replyTo: "", content: { ...content, to: "Owner@Grace.test", subject: "Note to self" } }, none)
       const toSelf = (try Stream.runCollect(mail.list(scope(gmail, "SentFolder"), () => 0))).filter((m) => m.content.subject === "Note to self").map((m) => m.content.ref)
       const selfHeaders = try Effect.forEach(toSelf, (ref) => Effect.map(mail.header(ref, 1), (h) => h.address))
       const evidence = (s: { readonly evidence: string }) => s.evidence.startsWith("message:")
@@ -410,7 +410,7 @@ it.live("Write or reply and confirm before sending: contacts resolve, drafts kee
         sends: [["Sent", true], ["Sent", true]], same: true,
         sent: ["Re: Lunch on Sunday?"], answered: [["family", "Yes please.", true]],
         looked: ["Sent", "SendUnknown"], never: { resultStatus: "SendUnknown", evidence: "" },
-        offline: { resultStatus: "SendFailed", evidence: "preflight-unreachable" },
+        offline: { resultStatus: "SendUnknown", evidence: "not-dispatched" },
         later: ["SendUnknown", "Sent", "Sent"], again: true,
         copied: "Sent",
         unsendable: { resultStatus: "SendFailed", evidence: "refused:422" },
@@ -437,6 +437,11 @@ it.live("Browse my calendar and open an exact occurrence, and add and correct an
       const view = (entries: Calendar[], timezone = "UTC") => ({ ...noView, owner: gmail.address, calendarId: "primary", timezone, window: { ...noView.window, fromTime: now - day, untilTime: now + 30 * day }, entries })
       const feed = effect (entries: Calendar[], timezone = "UTC") => Array.from(try Stream.runCollect(calendar.feed(view(entries, timezone))))
       const imported = try feed([])
+      try outage(cloud, secret, false, "pagedFeed")
+      const occurrences = (found: readonly Published[]) => found.map((p) => [p.incoming.identity.occurrenceId, p.incoming.phase])
+      const paged = [occurrences(try feed([])), occurrences(try feed(imported.map((p) => p.incoming)))]
+      try outage(cloud, secret, false)
+      try Effect.try(() => assert.deepStrictEqual({ paged, several: imported.length > 1 }, { paged: [occurrences(imported), []], several: true }))
       const found = (id: string) => imported.find((p) => p.incoming.identity.occurrenceId === id)
       const eyeCheck = found("eye-check")?.incoming ?? noEntry
       const start = now + day
