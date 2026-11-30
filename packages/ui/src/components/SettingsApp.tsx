@@ -1,6 +1,6 @@
 import { Fragment, type ReactNode } from "react";
 import { CircleUserRound, Info, Mail, Shield, Wifi } from "lucide-react";
-import { GearIcon, SpeakerIcon } from "../icons.tsx";
+import { SpeakerIcon } from "../icons.tsx";
 import { cn } from "../lib/cn.ts";
 import { AppWindow, type AppWindowProps } from "./AppWindow.tsx";
 import { guided, type Guide } from "./GuideAnchor.tsx";
@@ -53,9 +53,9 @@ export type SettingsAppProps = Omit<AppWindowProps, "title" | "icon" | "nav" | "
   retryLabel?: string;
   /** Called with the page a person picks in the list. */
   onPageChange?: (page: SettingsPage) => void;
-  /** The window's title. */
+  /** The window's name: its side list's and Close's, and what assistive technology calls it. */
   title?: string;
-  /** A sub-page's title in the header in place of the window's, beside its Back pill: "Add an email", or an email's name. */
+  /** A sub-page's title in the header in place of the open page's name, beside its Back pill: "Add an email", or an email's name. */
   pageTitle?: string;
   /** The side list's words, by page. */
   labels?: Partial<Record<SettingsPage, string>>;
@@ -66,7 +66,8 @@ export type SettingsAppProps = Omit<AppWindowProps, "title" | "icon" | "nav" | "
 };
 
 /**
- * The Settings window: its pages in a side list, the open one beside it (prototype `setView()`).
+ * The Settings window: its pages in a side list, the open one beside it, and the open page's own name and icon in the
+ * header, never the window's (prototype `setView()`).
  * @model spec/app/preferences.md
  * @design packages/design-system/design.md#windows
  * @design packages/design-system/design.md#screens
@@ -90,9 +91,10 @@ export function SettingsApp({
   return (
     <AppWindow
       className={cn("max-sm:[--split-view-sidebar:112px]", className)}
-      title={pageTitle ?? title}
+      aria-label={title}
+      title={pageTitle ?? words[page]}
       closeLabel={`Close ${title}`}
-      icon={<GearIcon className="size-[26px]" strokeWidth={2} />}
+      icon={icons[page]}
       nav={
         <SideNav aria-label={title} className="max-sm:p-1">
           {pages.map((item) => (

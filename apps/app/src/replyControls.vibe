@@ -9,7 +9,7 @@ import { withhold } from "./private.ts"
 import type { Action } from "./reply.schema.ts"
 import { FileLibrary } from "./fileLibrary.vibe"
 import { offeredPrivateSignIn } from "./requestedPrivateSignIn.vibe"
-import { Walkthrough } from "./walkthrough.vibe"
+import { buildWalkthroughReview, Walkthrough } from "./walkthrough.vibe"
 import { walkthroughStepPayload, type WalkthroughStepOperation, type WalkthroughTaskKind } from "./walkthrough.schema.ts"
 
 type Suggested = typeof Action.Type
@@ -22,6 +22,7 @@ type Control =
   | { kind: "read"; title: string; accountId: string; grant: string; id: string }
   | { kind: "beginWalkthrough"; title: string; task: WalkthroughTaskKind; goal: string }
   | { kind: "walkthroughStep"; title: string; operation: WalkthroughStepOperation; target: string; value?: string; option?: string; direction?: "up" | "down" }
+  | { kind: "stageCommitment"; title: string; summary: string; target: string; amountCents?: number; currency?: string; recurring?: boolean }
   | { kind: "approveCommitment"; title: string; token: number; text: string }
   | { kind: "declineCommitment"; title: string }
 export type ReplyOffer = { id: number; context: ReplyControlContext; messageIndex: number; messageText: string; labels: string[]; blocked: boolean }
@@ -63,6 +64,14 @@ function website(target: string) {
 
 function ownerControl(title: string, event: Event): Control {
   return { kind: "workspace", title, event }
+}
+
+function ownerOf(acct: GraceAccount): string {
+  return acct.tag === "GraceSignedIn"
+    ? acct.accountId || "person"
+    : acct.tag === "GraceDeviceSignedIn" && acct.details.tag === "TabletAccountKnown"
+      ? acct.details.accountId || "person"
+      : "person"
 }
 
 function safeText(text: string, max: number) {
@@ -177,6 +186,19 @@ function plan(action: Suggested, w: Workspace, { managed, signIn, fileSearch }: 
         safeText(action.target, 120) && safeText(action.value, 200)
         ? { kind: "walkthroughStep", title: "Fill " + action.target, operation: "fill", target: action.target, value: action.value }
         : undefined
+    case "stageCommitment":
+      return w.device.surface === "Browser" && !privateSurfaceActive(w) &&
+        safeText(action.summary, 160) && safeText(action.target, 120)
+        ? {
+            kind: "stageCommitment",
+            title: "Review before submitting",
+            summary: action.summary,
+            target: action.target,
+            ...(action.amountCents !== undefined ? { amountCents: action.amountCents } : {}),
+            ...(action.currency !== undefined ? { currency: action.currency } : {}),
+            ...(action.recurring !== undefined ? { recurring: action.recurring } : {}),
+          }
+        : undefined
     case "approveCommitment":
       return w.commitment.stage === "Guarded" && !privateSurfaceActive(w)
         ? { kind: "approveCommitment", title: "Approve and submit", token: w.assistant.conversation.generation, text: "approve" }
@@ -275,15 +297,8 @@ export const replyControls = Layer.effect(ReplyControls, effect {
         return try managed.send({ kind: "open", id: choice.id })
       }
       case "managed": return try managed.stage(choice.proposed)
-      case "beginWalkthrough": {
-        const acct: GraceAccount = (try setup.get()).graceAccount
-        const owner = acct.tag === "GraceSignedIn"
-          ? acct.accountId || "person"
-          : acct.tag === "GraceDeviceSignedIn" && acct.details.tag === "TabletAccountKnown"
-            ? acct.details.accountId || "person"
-            : "person"
-        return Option.isSome(walkthrough) && (try walkthrough.value.begin({ kind: choice.task, goal: choice.goal, owner }))
-      }
+      case "beginWalkthrough":
+        return Option.isSome(walkthrough) && (try walkthrough.value.begin({ kind: choice.task, goal: choice.goal, owner: ownerOf((try setup.get()).graceAccount) }))
       case "walkthroughStep":
         return Option.isSome(walkthrough) && (try walkthrough.value.step({
           operation: choice.operation,
@@ -292,8 +307,25 @@ export const replyControls = Layer.effect(ReplyControls, effect {
           ...(choice.option !== undefined ? { option: choice.option } : {}),
           ...(choice.direction !== undefined ? { direction: choice.direction } : {}),
         })).kind === "Applied"
+      case "stageCommitment": {
+        if (Option.isNone(walkthrough)) return false
+        const owner = ownerOf((try setup.get()).graceAccount)
+        const latest = try desk.get()
+        const summaryPage = (try walkthrough.value.currentSummary()) ?? (try walkthrough.value.observe())
+        const review = buildWalkthroughReview({
+          workspace: latest,
+          summaryPage,
+          owner,
+          summary: choice.summary,
+          target: choice.target,
+          amountCents: choice.amountCents,
+          currency: choice.currency,
+          recurring: choice.recurring,
+        })
+        return review !== undefined && (try walkthrough.value.stageCommitment(review))
+      }
       case "approveCommitment":
-        return Option.isSome(walkthrough) && (try walkthrough.value.approveCommitment(choice.token, choice.text))
+        return Option.isSome(walkthrough) && (try walkthrough.value.approveCommitment())
       case "declineCommitment":
         return Option.isSome(walkthrough) && (try walkthrough.value.declineCommitment())
     }

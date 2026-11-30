@@ -3,7 +3,7 @@
 import { type PrivateHistory, type Rect, Machine as PageLayers, canAcknowledgeRouting, canReportHistory, historyFor, canDraw, canPlace, canRecreate, canRequestRouting, canSetHostVisible, canShow, noRect, pageRuns, pageShows, within } from "../gen/app__surface.effect.vibe"
 import { type HistoryDirection, canStepPrivate } from "../gen/app__deviceKeys.effect.vibe"
 import { type Tab, loadWaitSeconds, tabUrl } from "../gen/app__browser.effect.vibe"
-import { type Event, Machine as Workspaces, Rejected, type Workspace, canChangePage, canStayOnPage, canUnexpectedPage } from "../gen/app__workspace.effect.vibe"
+import { type Event, type ProgressReport, Machine as Workspaces, Rejected, type Workspace, canChangePage, canReceiveProgress, canStayOnPage, canUnexpectedPage } from "../gen/app__workspace.effect.vibe"
 import { type BrowserInput, canOpenPrivateVerificationApp } from "../gen/app__browserControls.effect.vibe"
 import { type AndroidOutcome, type Event as WebsiteEvent, Machine as WebsiteRequests, Rejected as RequestRejected, type WebsiteActor, type WebsiteReply, canFollowView, isLeavePage, isMessage, opensElsewhere } from "../gen/app__websiteRequests.effect.vibe"
 import { type Corners, NativePage, type PageEvent } from "./nativePage.vibe"
@@ -340,13 +340,38 @@ effect function resizeTabs(workspace: Workspaces.Shape, w: Workspace, stripWidth
 
 const goesElsewhere = (page: Page, url: string | undefined): url is string => url !== undefined && url !== "" && url !== page.url
 
+function correlatedProgress(w: Workspace, tab: number, destination: string): ProgressReport | undefined {
+  if (tab !== w.browser.selected) return undefined
+  const kind = w.execution.phase === "InFlight" ? "OrdinaryProgress"
+    : w.assistant.activity === "WebsiteWait" && w.commitment.stage === "Checking" && w.commitment.dispatched ? "CommitmentProgress"
+    : undefined
+  if (kind === undefined) return undefined
+  const progress: ProgressReport = {
+    owner: w.execution.owner,
+    task: w.assistant.taskId,
+    deviceVersion: w.device.contextVersion,
+    browserRevision: w.browser.revision,
+    taskVersion: w.assistant.workVersion,
+    generation: w.execution.generation,
+    observation: w.execution.observation,
+    commitmentRevision: w.commitment.revision,
+    attempt: w.commitment.attempt,
+    kind,
+    destination,
+  }
+  return canReceiveProgress(w, progress, "Host") ? progress : undefined
+}
+
 effect function moved(workspace: Workspaces.Shape, page: Page, tab: number, url: string) {
   if (url !== "") page.url = url
   const before = try workspace.get()
   const shown = before.browser.tabs.find((t) => t.id === tab)
   if (shown !== undefined && shown.load !== "Loading" && url !== tabUrl(shown)) {
+    const progress = correlatedProgress(before, tab, url)
     const unexpected = { id: tab, revision: before.browser.revision, loadVersion: page.load ?? -1, destination: url }
-    const updated = try report(workspace, canUnexpectedPage(before, unexpected, "Host") ? { type: "unexpectedPage", unexpected } : { type: "unwatchedPage", unexpected })
+    const updated = try report(workspace, progress !== undefined ? { type: "receiveProgress", progress }
+      : canUnexpectedPage(before, unexpected, "Host") ? { type: "unexpectedPage", unexpected }
+      : { type: "unwatchedPage", unexpected })
     const after = updated?.state.browser.tabs.find((t) => t.id === tab)
     if (url === "" && after !== undefined && after.loadVersion !== shown.loadVersion) page.load = after.loadVersion
     if (page.adrift && after !== undefined && tabUrl(after) === url) {

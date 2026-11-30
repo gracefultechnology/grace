@@ -8,7 +8,9 @@ Files with Passwords on the last. The person can move through these pages
 with arrows or horizontal swipes, and with page dots when Home fills the
 screen. The rail keeps Ask
 Grace available and provides separate Home and Close browser controls. Apps
-use icon headers. Settings contains Text size, Brightness, Grace's voice, Wi-Fi,
+use icon headers; Settings' header names the open page with its icon, never
+"Settings", and the Account page is named Set up Grace until the tablet is
+signed in. Settings contains Text size, Brightness, Grace's voice, Wi-Fi,
 Account, Email & calendar and About this tablet; Volume and Wi-Fi also open rail
 popovers over the current app.
 
@@ -177,9 +179,9 @@ what each card says.
 ### Files says No photos yet, and how photos arrive while it holds nothing
 
 With no photos the Files card keeps dashed frames where photos go and says
-"No photos yet". With no photos and no document it also says, under its
-download mark, "Photos you save from email will appear here." A card with
-photos shows them and no hint.
+"No photos yet". With no photos and no document it also says, as plain
+text inside the large empty frame under its picture mark, "Photos you save
+from email will appear here." A card with photos shows them and no hint.
 
 ```quint
 type HomeFilesStatus = NoPhotosYet | ShowsPhotos

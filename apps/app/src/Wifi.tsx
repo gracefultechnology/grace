@@ -1,5 +1,5 @@
 // spec/app/network.md, "Story: Join the network I choose"; spec/app/network.md, "Story: See why no networks are listed"; spec/app/network.md, "The password goes from Grace's field to Android only, and Show never shares it with Grace"; spec/app/network.md, "Wi-Fi sign-in opens in Grace's browser"
-import { Alert, Button, PageHeading, PageText, WifiJoinForm, WifiNetworkList, type WifiNetwork, type WifiStatus } from "@repo/ui";
+import { Alert, Button, PageText, WifiJoinForm, WifiNetworkList, type WifiNetwork, type WifiStatus } from "@repo/ui";
 import { Effect, Exit, ManagedRuntime } from "effect";
 import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
 import type { Machine } from "../gen/app__network.effect.vibe";
@@ -140,7 +140,7 @@ export function Wifi() {
       if (Exit.isSuccess(exit) && enabled(current(), signInPage, "Person")) void send(signInPage);
     });
   }, [current, send]);
-  if (!wifiPlugin || !graceWifi) return <><PageHeading>Wi-Fi</PageHeading><PageText role="status">{online ? "Connected" : "No internet connection"}</PageText></>;
+  if (!wifiPlugin || !graceWifi) return <><PageText role="status">{online ? "Connected" : "No internet connection"}</PageText></>;
   if (!device) return null;
   return <WifiNetworks runtime={device} online={online} onFix={onFix} onSignIn={onSignIn} />;
 }

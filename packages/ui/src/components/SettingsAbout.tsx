@@ -2,7 +2,6 @@ import type { ComponentProps } from "react";
 import { cn } from "../lib/cn.ts";
 import { PageText } from "./PageHeading.tsx";
 import { Panel } from "./Panel.tsx";
-import { SettingsPageHeading } from "./SettingsPageHeading.tsx";
 
 export type SettingsAboutProps = ComponentProps<"section"> & {
   /** The tablet and its version, such as "Grace tablet · 1.4". */
@@ -19,7 +18,6 @@ export type SettingsAboutProps = ComponentProps<"section"> & {
 export function SettingsAbout({ device, status, className, ...props }: SettingsAboutProps) {
   return (
     <section aria-label="About this tablet" className={cn("font-sans", className)} {...props}>
-      <SettingsPageHeading>About this tablet</SettingsPageHeading>
       <Panel className="mt-[18px]">
         <PageText>{device}</PageText>
         <PageText tone="secondary" className="mt-1.5">{status}</PageText>

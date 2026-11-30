@@ -1065,6 +1065,40 @@ lemma approveSpokenCommitment_ensures(w: Workspace, commitmentTokens: Commitment
   }
 }
 
+lemma approveCommitment_ensures(w: Workspace, commitmentTokens: CommitmentTokens, by_: WorkspaceActor)
+  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> alwaysDeviceRules(approveCommitment(w, commitmentTokens, by_)))
+  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> alwaysBrowserRules(approveCommitment(w, commitmentTokens, by_)))
+  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> alwaysAssistantRules(approveCommitment(w, commitmentTokens, by_)))
+  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> alwaysExecutionRules(approveCommitment(w, commitmentTokens, by_)))
+  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> alwaysCommitmentRules(approveCommitment(w, commitmentTokens, by_)))
+  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> alwaysCommitmentRegistryIsCanonical(approveCommitment(w, commitmentTokens, by_)))
+  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> alwaysCommitmentAssociation(approveCommitment(w, commitmentTokens, by_)))
+  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> alwaysCommitmentUsesCanonicalIdentity(approveCommitment(w, commitmentTokens, by_)))
+  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> alwaysCommitmentReviewUsesCurrentContext(approveCommitment(w, commitmentTokens, by_)))
+  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> alwaysPausedCommitmentCannotSubmit(approveCommitment(w, commitmentTokens, by_)))
+  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> alwaysOneTask(approveCommitment(w, commitmentTokens, by_)))
+  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> alwaysPausedTogether(approveCommitment(w, commitmentTokens, by_)))
+  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> alwaysCurrentBeforeAction(approveCommitment(w, commitmentTokens, by_)))
+  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> alwaysRecordingHasPermission(approveCommitment(w, commitmentTokens, by_)))
+  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> alwaysOperationHasVisibleTask(approveCommitment(w, commitmentTokens, by_)))
+  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> alwaysEvidenceVersionsAreNonnegative(approveCommitment(w, commitmentTokens, by_)))
+  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> alwaysWakeRules(approveCommitment(w, commitmentTokens, by_)))
+  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> alwaysActiveWakePausesWebsiteWork(approveCommitment(w, commitmentTokens, by_)))
+  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> alwaysPreferencesRules(approveCommitment(w, commitmentTokens, by_)))
+  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> stepInterruptionsKeepTask(w, "approveCommitment", approveCommitment(w, commitmentTokens, by_)))
+  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> stepWakeNeverDispatchesWebsite(w, "approveCommitment", approveCommitment(w, commitmentTokens, by_), []))
+  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> stepEffectsRequireCurrentContext(w, approveCommitment(w, commitmentTokens, by_), []))
+  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> stepCommitmentSwitchRetainsRecords(w, "approveCommitment", approveCommitment(w, commitmentTokens, by_)))
+  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> stepDepartureKeepsCommitmentAttempt(w, "approveCommitment", approveCommitment(w, commitmentTokens, by_)))
+  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> stepAHeldTaskDoesNotAdvance(w, "approveCommitment", approveCommitment(w, commitmentTokens, by_)))
+{
+  if inv(w) && canApproveCommitment(w, commitmentTokens, by_) {
+    ComponentInvariants(w);
+    app__commitment_authorize_ensures(w.commitment, commitmentTokens.revision, false, app__task_TaskActor.Person);
+    app__wake_cancel_ensures(w.wake, app__wake_WakeActor.WakeUser);
+  }
+}
+
 lemma interact_ensures(w: Workspace, input: app__interaction_Interaction, by_: WorkspaceActor)
   ensures (inv(w) ==> canInteract(w, input, by_) ==> alwaysDeviceRules(interact(w, input, by_)))
   ensures (inv(w) ==> canInteract(w, input, by_) ==> alwaysBrowserRules(interact(w, input, by_)))
@@ -1277,6 +1311,42 @@ lemma begin_ensures(w: Workspace, taskRequest: TaskRequest, by_: WorkspaceActor)
     ComponentInvariants(w);
     QuietComponents(w);
     app__browser_navigate_ensures(w.browser, taskRequest.origin);
+    app__assistant_beginTask_ensures(w.assistant, taskRequest.task, taskRequest.goal, app__conversation_ConversationActor.ConversationUser);
+    app__execution_start_ensures(w.execution, taskRequest.owner, taskRequest.task, taskRequest.origin, app__execution_ExecutionActor.User);
+    app__wake_cancel_ensures(w.wake, app__wake_WakeActor.WakeUser);
+  }
+}
+
+lemma beginOnCurrentPage_ensures(w: Workspace, taskRequest: TaskRequest, by_: WorkspaceActor)
+  ensures (inv(w) ==> canBeginOnCurrentPage(w, taskRequest, by_) ==> alwaysDeviceRules(beginOnCurrentPage(w, taskRequest, by_)))
+  ensures (inv(w) ==> canBeginOnCurrentPage(w, taskRequest, by_) ==> alwaysBrowserRules(beginOnCurrentPage(w, taskRequest, by_)))
+  ensures (inv(w) ==> canBeginOnCurrentPage(w, taskRequest, by_) ==> alwaysAssistantRules(beginOnCurrentPage(w, taskRequest, by_)))
+  ensures (inv(w) ==> canBeginOnCurrentPage(w, taskRequest, by_) ==> alwaysExecutionRules(beginOnCurrentPage(w, taskRequest, by_)))
+  ensures (inv(w) ==> canBeginOnCurrentPage(w, taskRequest, by_) ==> alwaysCommitmentRules(beginOnCurrentPage(w, taskRequest, by_)))
+  ensures (inv(w) ==> canBeginOnCurrentPage(w, taskRequest, by_) ==> alwaysCommitmentRegistryIsCanonical(beginOnCurrentPage(w, taskRequest, by_)))
+  ensures (inv(w) ==> canBeginOnCurrentPage(w, taskRequest, by_) ==> alwaysCommitmentAssociation(beginOnCurrentPage(w, taskRequest, by_)))
+  ensures (inv(w) ==> canBeginOnCurrentPage(w, taskRequest, by_) ==> alwaysCommitmentUsesCanonicalIdentity(beginOnCurrentPage(w, taskRequest, by_)))
+  ensures (inv(w) ==> canBeginOnCurrentPage(w, taskRequest, by_) ==> alwaysCommitmentReviewUsesCurrentContext(beginOnCurrentPage(w, taskRequest, by_)))
+  ensures (inv(w) ==> canBeginOnCurrentPage(w, taskRequest, by_) ==> alwaysPausedCommitmentCannotSubmit(beginOnCurrentPage(w, taskRequest, by_)))
+  ensures (inv(w) ==> canBeginOnCurrentPage(w, taskRequest, by_) ==> alwaysOneTask(beginOnCurrentPage(w, taskRequest, by_)))
+  ensures (inv(w) ==> canBeginOnCurrentPage(w, taskRequest, by_) ==> alwaysPausedTogether(beginOnCurrentPage(w, taskRequest, by_)))
+  ensures (inv(w) ==> canBeginOnCurrentPage(w, taskRequest, by_) ==> alwaysCurrentBeforeAction(beginOnCurrentPage(w, taskRequest, by_)))
+  ensures (inv(w) ==> canBeginOnCurrentPage(w, taskRequest, by_) ==> alwaysRecordingHasPermission(beginOnCurrentPage(w, taskRequest, by_)))
+  ensures (inv(w) ==> canBeginOnCurrentPage(w, taskRequest, by_) ==> alwaysOperationHasVisibleTask(beginOnCurrentPage(w, taskRequest, by_)))
+  ensures (inv(w) ==> canBeginOnCurrentPage(w, taskRequest, by_) ==> alwaysEvidenceVersionsAreNonnegative(beginOnCurrentPage(w, taskRequest, by_)))
+  ensures (inv(w) ==> canBeginOnCurrentPage(w, taskRequest, by_) ==> alwaysWakeRules(beginOnCurrentPage(w, taskRequest, by_)))
+  ensures (inv(w) ==> canBeginOnCurrentPage(w, taskRequest, by_) ==> alwaysActiveWakePausesWebsiteWork(beginOnCurrentPage(w, taskRequest, by_)))
+  ensures (inv(w) ==> canBeginOnCurrentPage(w, taskRequest, by_) ==> alwaysPreferencesRules(beginOnCurrentPage(w, taskRequest, by_)))
+  ensures (inv(w) ==> canBeginOnCurrentPage(w, taskRequest, by_) ==> stepInterruptionsKeepTask(w, "beginOnCurrentPage", beginOnCurrentPage(w, taskRequest, by_)))
+  ensures (inv(w) ==> canBeginOnCurrentPage(w, taskRequest, by_) ==> stepWakeNeverDispatchesWebsite(w, "beginOnCurrentPage", beginOnCurrentPage(w, taskRequest, by_), []))
+  ensures (inv(w) ==> canBeginOnCurrentPage(w, taskRequest, by_) ==> stepEffectsRequireCurrentContext(w, beginOnCurrentPage(w, taskRequest, by_), []))
+  ensures (inv(w) ==> canBeginOnCurrentPage(w, taskRequest, by_) ==> stepCommitmentSwitchRetainsRecords(w, "beginOnCurrentPage", beginOnCurrentPage(w, taskRequest, by_)))
+  ensures (inv(w) ==> canBeginOnCurrentPage(w, taskRequest, by_) ==> stepDepartureKeepsCommitmentAttempt(w, "beginOnCurrentPage", beginOnCurrentPage(w, taskRequest, by_)))
+  ensures (inv(w) ==> canBeginOnCurrentPage(w, taskRequest, by_) ==> stepAHeldTaskDoesNotAdvance(w, "beginOnCurrentPage", beginOnCurrentPage(w, taskRequest, by_)))
+{
+  if inv(w) && canBeginOnCurrentPage(w, taskRequest, by_) {
+    ComponentInvariants(w);
+    QuietComponents(w);
     app__assistant_beginTask_ensures(w.assistant, taskRequest.task, taskRequest.goal, app__conversation_ConversationActor.ConversationUser);
     app__execution_start_ensures(w.execution, taskRequest.owner, taskRequest.task, taskRequest.origin, app__execution_ExecutionActor.User);
     app__wake_cancel_ensures(w.wake, app__wake_WakeActor.WakeUser);

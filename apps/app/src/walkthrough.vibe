@@ -6,7 +6,25 @@ import { Machine as Preparations, machine as prepMachine } from "../gen/app__pre
 import type { Subject, TaskKind, Terms } from "../gen/app__task.effect.vibe"
 import { captureWebsiteCommand, convertPreparedReview, fillPermitted, journaledTaskAttempt, type TaskProgress } from "../gen/app__taskBridge.effect.vibe"
 import { factsFit, standing, termsFit, type Facts } from "../gen/app__taskKinds.effect.vibe"
-import { Machine as Workspaces, privateSurfaceActive, type CommitmentTokens, type Workspace, type WorkspaceEffect } from "../gen/app__workspace.effect.vibe"
+import {
+  Machine as Workspaces,
+  canApproveCommitment,
+  canApproveSpokenCommitment,
+  canBeginOnCurrentPage,
+  canContinueTask,
+  canObserve,
+  canRecordCommitment,
+  canRefuseOrigin,
+  canRetryCommitment,
+  canSaveCommitment,
+  enabled,
+  privateSurfaceActive,
+  resumeAvailable,
+  type CommitmentTokens,
+  type Workspace,
+  type WorkspaceEffect,
+} from "../gen/app__workspace.effect.vibe"
+import type { Outcome as CommitmentOutcome } from "../gen/app__commitment.effect.vibe"
 import { NativePage, walkthroughPageState } from "./nativePage.vibe"
 import { PageId, type LinkObservation, type PageActionCommand } from "./nativePage.schema.ts"
 import { withhold } from "./private.ts"
@@ -43,6 +61,7 @@ export type CommitWalkthroughReview = {
   readonly facts: Facts
   readonly terms: Terms
   readonly evidence: string
+  readonly targetRef?: string
 }
 
 export service Walkthrough {
@@ -51,9 +70,13 @@ export service Walkthrough {
   currentSummary(): (RedactedPageSummary | undefined)!!
   step(request: StepWalkthroughRequest): WalkthroughStepOutcome!!
   dismissBlocker(target: string): WalkthroughStepOutcome!!
+  continueTask(): boolean!!
   stageCommitment(review: CommitWalkthroughReview): boolean!!
-  approveCommitment(token: number, text: string): boolean!!
+  approveCommitment(token?: number, text?: string): boolean!!
   declineCommitment(): boolean!!
+  checkCommitmentOutcome(): boolean!!
+  retryCommitmentSave(): boolean!!
+  retryCommitment(): boolean!!
   complete(evidence: string): boolean!!
   trajectory(): readonly WalkthroughTrajectoryEntry[]!!
 }
@@ -63,6 +86,7 @@ type PendingCommitTarget = {
   readonly selector: string
   readonly documentId: string
   readonly snapshotId: string
+  readonly domRevision: number
   readonly origin: string
   readonly allowedOrigins: readonly string[]
   readonly label: string
@@ -78,10 +102,77 @@ type WalkthroughDeps = {
   readonly progress: Ref.Ref<TaskProgress>
   readonly matchedAccount: Ref.Ref<string>
   readonly pendingCommit: Ref.Ref<PendingCommitTarget | undefined>
+  readonly lastReview: Ref.Ref<CommitWalkthroughReview | undefined>
 }
 
 function specTaskKind(kind: WalkthroughTaskKind): TaskKind {
   return kind === "PayBill" ? "BillPay" : kind === "BookAppointment" ? "AppointmentBooking" : "WebWalkthrough"
+}
+
+export function buildWalkthroughReview(input: {
+  readonly workspace: Workspace
+  readonly summaryPage: RedactedPageSummary | undefined
+  readonly owner: string
+  readonly summary: string
+  readonly target: string
+  readonly amountCents?: number
+  readonly currency?: string
+  readonly recurring?: boolean
+}): CommitWalkthroughReview | undefined {
+  const cleanSummary = withhold({ text: input.summary, passwords: [] }).trim()
+  const cleanTarget = input.target.trim()
+  if (!cleanSummary || !cleanTarget) return undefined
+  const tab = activeTab(input.workspace.browser)
+  const fallbackUrl = tabUrl(tab)
+  const origin = input.workspace.execution.origin || input.summaryPage?.origin || URL.parse(fallbackUrl)?.origin || ""
+  const evidence = input.summaryPage?.url || fallbackUrl || origin
+  if (!origin || !evidence) return undefined
+  const account = input.workspace.execution.matchedAccount || "active-session"
+  const taskId = input.workspace.assistant.taskId || "walkthrough"
+  const goal = withhold({ text: input.workspace.assistant.goal || cleanSummary, passwords: [] }).trim() || cleanSummary
+  const priced = input.amountCents !== undefined && input.amountCents >= 0
+  const cost = priced ? input.amountCents : 0
+  const currency = cost > 0 ? (input.currency?.trim() || "USD") : ""
+  const recurring = input.recurring === true
+  return {
+    subject: {
+      kind: "WebWalkthrough",
+      owner: input.owner,
+      origin,
+      account,
+      ref: `${taskId}-${cleanTarget}`,
+    },
+    facts: {
+      tag: "WalkthroughRead",
+      walkthrough: {
+        goal,
+        summary: cleanSummary,
+        targetRef: cleanTarget,
+        priced,
+        cost,
+        currency,
+        recurringOffered: recurring,
+        asks: [],
+        alreadyCompleted: false,
+        actionAvailable: true,
+        blockedReason: "",
+      },
+    },
+    terms: {
+      tag: "WalkthroughTerms",
+      walkthrough: {
+        summary: cleanSummary,
+        targetRef: cleanTarget,
+        priced,
+        cost,
+        currency,
+        recurring,
+        shares: [],
+      },
+    },
+    evidence,
+    targetRef: cleanTarget,
+  }
 }
 
 function originPathOf(rawUrl: string): string {
@@ -188,6 +279,40 @@ effect function recordTrace(deps: WalkthroughDeps, entry: WalkthroughTrajectoryE
   try Ref.update(deps.trace, (items) => [...items.slice(-199), entry])
 }
 
+effect function ensureCompact(deps: WalkthroughDeps): Workspace!! {
+  const w = try deps.workspace.get()
+  const collapse = { type: "interact", input: { tag: "Resize", expanded: false } } as const
+  if (w.assistant.presentation === "Expanded" && enabled(w, collapse, "Person")) {
+    deps.workspace.send(collapse, "Person") catch () => undefined
+    return try deps.workspace.get()
+  }
+  return w
+}
+
+effect function ensureCompactAndReady(deps: WalkthroughDeps): Workspace!! {
+  let w = try ensureCompact(deps)
+  if (w.execution.phase === "Blocked" && canContinueTask(w, "Person")) {
+    deps.workspace.send({ type: "continueTask" }, "Person") catch () => undefined
+    w = try deps.workspace.get()
+  }
+  if (w.execution.phase === "Paused" && resumeAvailable(w, "Person")) {
+    deps.workspace.send({ type: "resume" }, "Person") catch () => undefined
+    w = try deps.workspace.get()
+  }
+  return w
+}
+
+effect function waitForNavigationSettle(deps: WalkthroughDeps, mayNavigate: boolean) {
+  const initial = try deps.workspace.get()
+  if (mayNavigate && activeTab(initial.browser).load !== "Loading") {
+    try Effect.ignore(Effect.timeout(Stream.runHead(Stream.filter(deps.workspace.changes, (w) => activeTab(w.browser).load === "Loading")), "180 millis"))
+  }
+  const afterStart = try deps.workspace.get()
+  if (activeTab(afterStart.browser).load === "Loading") {
+    try Effect.ignore(Effect.timeout(Stream.runHead(Stream.filter(deps.workspace.changes, (w) => activeTab(w.browser).load !== "Loading")), "10 seconds"))
+  }
+}
+
 effect function observeCurrent(deps: WalkthroughDeps): (RedactedPageSummary | undefined)!! {
   const w = try deps.workspace.get()
   if (privateSurfaceActive(w) || w.device.surface !== "Browser" || !w.device.observationAllowed) {
@@ -203,7 +328,10 @@ effect function observeCurrent(deps: WalkthroughDeps): (RedactedPageSummary | un
   const summary = summarizeRedactedPage(raw, url)
   try Ref.set(deps.lastObservation, raw)
   try Ref.set(deps.lastSummary, summary)
-  if (w.execution.phase === "NeedObservation" || w.execution.phase === "Verified" || w.execution.phase === "Blocked") {
+  const wantsObservation = w.execution.phase === "NeedObservation" || w.execution.phase === "Verified" ||
+    w.execution.phase === "Blocked" ||
+    (w.assistant.activity === "WebsiteWait" && w.commitment.stage === "Checking" && w.commitment.dispatched)
+  if (wantsObservation) {
     const expectedOrigin = w.execution.origin
     const sameOrigin = sameSiteOrigin(summary.url, expectedOrigin)
     const report = {
@@ -220,35 +348,35 @@ effect function observeCurrent(deps: WalkthroughDeps): (RedactedPageSummary | un
       targets: [...summary.targets],
     }
     if (!sameOrigin) {
-      deps.workspace.send({
-        type: "refuseOrigin",
-        currentObservation: {
-          deviceVersion: w.device.contextVersion,
-          browserRevision: w.browser.revision,
-          taskVersion: w.assistant.workVersion,
-          website: report,
-          checkpoint: `Stopped because the page moved to ${summary.origin || "another site"}.`,
-        },
-      }, "Host") catch () => undefined
+      const refused = {
+        deviceVersion: w.device.contextVersion,
+        browserRevision: w.browser.revision,
+        taskVersion: w.assistant.workVersion,
+        website: report,
+        checkpoint: `Stopped because the page moved to ${summary.origin || "another site"}.`,
+      }
+      if (canRefuseOrigin(w, refused, "Host")) {
+        deps.workspace.send({ type: "refuseOrigin", currentObservation: refused }, "Host") catch () => undefined
+      }
     } else {
-      deps.workspace.send({
-        type: "observe",
-        currentObservation: {
-          deviceVersion: w.device.contextVersion,
-          browserRevision: w.browser.revision,
-          taskVersion: w.assistant.workVersion,
-          website: report,
-          checkpoint: summary.primaryHeading || summary.title || "Observed website",
-        },
-      }, "Host") catch () => undefined
+      const observed = {
+        deviceVersion: w.device.contextVersion,
+        browserRevision: w.browser.revision,
+        taskVersion: w.assistant.workVersion,
+        website: report,
+        checkpoint: summary.primaryHeading || summary.title || "Observed website",
+      }
+      if (canObserve(w, observed, "Host")) {
+        deps.workspace.send({ type: "observe", currentObservation: observed }, "Host") catch () => undefined
+      }
     }
   }
   return summary
 }
 
 effect function beginTask(deps: WalkthroughDeps, request: BeginWalkthroughRequest): boolean!! {
-  const w = try deps.workspace.get()
-  if (privateSurfaceActive(w)) return false
+  if (privateSurfaceActive(try deps.workspace.get())) return false
+  const w = try ensureCompact(deps)
   const tab = activeTab(w.browser)
   const url = tabUrl(tab)
   const parsed = URL.parse(url)
@@ -257,10 +385,10 @@ effect function beginTask(deps: WalkthroughDeps, request: BeginWalkthroughReques
   const taskId = `walkthrough-${stamp.toString(36)}`
   const safeGoal = try Effect.orDie(Effect.try(() => withhold({ text: request.goal, passwords: [] })))
   if (safeGoal === "") return false
-  const started = deps.workspace.send({
-    type: "begin",
-    taskRequest: { owner: request.owner, task: taskId, goal: safeGoal, origin: parsed.origin },
-  }, "Person") catch () => undefined
+  const taskRequest = { owner: request.owner, task: taskId, goal: safeGoal, origin: parsed.origin }
+  const started = canBeginOnCurrentPage(w, taskRequest, "Person")
+    ? (deps.workspace.send({ type: "beginOnCurrentPage", taskRequest }, "Person") catch () => undefined)
+    : (deps.workspace.send({ type: "begin", taskRequest }, "Person") catch () => undefined)
   if (started === undefined) return false
   const currentPrep = try deps.prep.get()
   if (currentPrep.phase !== "NoTask") {
@@ -277,6 +405,7 @@ effect function beginTask(deps: WalkthroughDeps, request: BeginWalkthroughReques
   }
   deps.prep.send({ type: "begin", key: subject, evidence: parsed.href }, "Person") catch () => undefined
   try Ref.set(deps.progress, { tag: "NoLinkedAttempt" })
+  try Ref.set(deps.lastReview, undefined)
   try observeCurrent(deps)
   return true
 }
@@ -301,16 +430,12 @@ function buildWorkspaceOpRequest(
 
 effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughRequest): WalkthroughStepOutcome!! {
   const startedAt = try Clock.currentTimeMillis
-  let w0 = try deps.workspace.get()
+  let w0 = try ensureCompactAndReady(deps)
   if (privateSurfaceActive(w0) || w0.device.surface !== "Browser" || !w0.device.observationAllowed) {
     return { kind: "Refused", reason: "Browser observation is not active." }
   }
   if (w0.execution.phase === "Idle") {
     return { kind: "Refused", reason: "No walkthrough task is active." }
-  }
-  if (w0.execution.phase === "Blocked" && w0.assistant.activity === "UserWait") {
-    deps.workspace.send({ type: "continueTask" }, "Person") catch () => undefined
-    w0 = try deps.workspace.get()
   }
   if (w0.execution.phase === "NeedObservation" || w0.execution.phase === "Verified" || w0.execution.phase === "Blocked") {
     try observeCurrent(deps)
@@ -358,6 +483,7 @@ effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughReque
         selector: commitElement.targetSelector,
         documentId: current.documentId,
         snapshotId: current.snapshotId,
+        domRevision: current.domRevision,
         origin: current.origin,
         allowedOrigins: [w0.execution.origin, current.origin].filter((item) => item.length > 0),
         label: targetControl?.label ?? resolvedId,
@@ -424,43 +550,163 @@ effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughReque
   const id = PageId.make(`tab-${tab.id}`)
   const execution = deps.page.executePage(id, current.documentId, command) catch () => undefined
   const { ok, errText } = actionOutcome(execution)
+  const policyBlocked = !ok && errText !== undefined && /^(?:POLICY_BLOCKED|SENSITIVE_TARGET|PERSON_ONLY)\b/u.test(errText)
+  const targetLabel = targetControl?.label || resolvedId
+  const handoffMessage = `Please complete “${targetLabel}” on the website yourself.`
+  if (ok) try waitForNavigationSettle(deps, request.operation === "click" || request.operation === "follow")
   const after = ok ? (try observeCurrent(deps)) : undefined
   const w2 = try deps.workspace.get()
-  deps.workspace.send({
-    type: "verify",
-    currentVerification: {
-      deviceVersion: w2.device.contextVersion,
-      browserRevision: w2.browser.revision,
-      taskVersion: w2.assistant.workVersion,
-      website: {
-        owner: w2.execution.owner,
-        task: w2.execution.task,
-        generation: w2.execution.generation,
-        observation: w2.execution.observation,
-        matches: ok && after !== undefined,
-        reason: ok && after !== undefined ? "" : (errText ?? "Could not verify the updated page."),
+  if (w2.execution.phase === "InFlight") {
+    deps.workspace.send({
+      type: "verify",
+      currentVerification: {
+        deviceVersion: w2.device.contextVersion,
+        browserRevision: w2.browser.revision,
+        taskVersion: w2.assistant.workVersion,
+        website: {
+          owner: w2.execution.owner,
+          task: w2.execution.task,
+          generation: w2.execution.generation,
+          observation: w2.execution.observation,
+          matches: ok && after !== undefined,
+          reason: ok && after !== undefined ? "" : (policyBlocked ? handoffMessage : (errText ?? "Could not verify the updated page.")),
+        },
+        checkpoint: policyBlocked ? handoffMessage : (after?.primaryHeading || after?.title || "Checked updated page"),
+        needsUser: policyBlocked,
       },
-      checkpoint: after?.primaryHeading || after?.title || "Checked updated page",
-      needsUser: false,
-    },
-  }, "Host") catch () => undefined
+    }, "Host") catch () => undefined
+  }
   try recordTrace(deps, {
     ...baseTrace,
-    gateVerdict: ok && after !== undefined ? "allowed" : "refused",
+    gateVerdict: ok && after !== undefined ? "allowed" : policyBlocked ? "handoff-person" : "refused",
     readbackVerified: ok && after !== undefined,
-    ...(ok && after !== undefined ? {} : { reason: errText ?? "Readback did not match." }),
+    ...(ok && after !== undefined ? {} : { reason: policyBlocked ? handoffMessage : (errText ?? "Readback did not match.") }),
     latencyMs: Math.max(0, (try Clock.currentTimeMillis) - startedAt),
   })
+  if (policyBlocked) {
+    return { kind: "NeedsPerson", target: resolvedId, reason: handoffMessage }
+  }
   if (!ok || after === undefined) {
     return { kind: "Refused", reason: errText ?? "Could not verify the updated page." }
   }
   return { kind: "Applied", summary: after }
 }
 
+const failureOutcomePattern = /\b(?:payment\s+failed|card\s+declined|declined|could\s+not\s+be\s+processed|transaction\s+failed|unable\s+to\s+complete|error\s+processing|insufficient\s+funds)\b/iu
+const scheduledOutcomePattern = /\b(?:scheduled|booked|appointment\s+confirmed)\b/iu
+const positiveOutcomePattern = /\b(?:confirmed|confirmation|thank\s+you|submitted|received|completed|paid|order\s+placed|payment\s+scheduled|payment\s+submitted|payment\s+received|receipt|enrolled|cancelled|canceled|sent)\b/iu
+const referencePattern = /(?:confirmation|reference|ref|receipt|order|booking|appointment|transaction|payment)\s*(?:#|no\.?|number|id|code)?\s*[:#-]?\s*(?=[A-Z0-9-]*\d)([A-Z0-9][A-Z0-9-]{3,24})\b/iu
+const structuredCodePattern = /\b([A-Z]{2,6}(?:-[A-Z0-9]{2,})*-\d{3,}[A-Z0-9-]*)\b/u
+
+function classifyObservedOutcome(
+  after: RedactedPageSummary,
+  rawText: string,
+  kind: TaskKind,
+  pending: PendingCommitTarget | undefined,
+): { readonly result: CommitmentOutcome; readonly reference: string } | undefined {
+  const visible = [after.primaryHeading, after.title, ...after.regions.map((region) => `${region.heading} ${region.text}`), rawText].filter(Boolean).join(" ")
+  if (failureOutcomePattern.test(visible)) return { result: "VerifiedFailure", reference: "" }
+  const refMatch = referencePattern.exec(visible)?.[1]?.trim() ?? structuredCodePattern.exec(visible)?.[1]?.trim()
+  const fallbackRef = "Confirmed on website"
+  const pageChanged = pending !== undefined && (after.documentId !== pending.documentId || after.domRevision !== pending.domRevision)
+  if (scheduledOutcomePattern.test(visible)) {
+    return { result: "Scheduled", reference: refMatch || fallbackRef }
+  }
+  if (positiveOutcomePattern.test(visible) || pageChanged) {
+    return { result: kind === "AppointmentBooking" ? "Scheduled" : "Completed", reference: refMatch || fallbackRef }
+  }
+  return undefined
+}
+
+effect function recordObservedCommitmentOutcome(
+  deps: WalkthroughDeps,
+  after: RedactedPageSummary | undefined,
+  pending?: PendingCommitTarget,
+): boolean!! {
+  if (after === undefined) return false
+  let w = try deps.workspace.get()
+  if (w.commitment.stage !== "Checking" || !w.commitment.dispatched) return false
+  if (w.execution.phase !== "Observed") {
+    try observeCurrent(deps)
+    w = try deps.workspace.get()
+  }
+  const raw = try Ref.get(deps.lastObservation)
+  const rawText = raw?.result.text
+    ? (try Effect.orDie(Effect.try(() => withhold({ text: raw.result.text ?? "", passwords: [] })))).slice(0, 4000)
+    : ""
+  const classified = classifyObservedOutcome(after, rawText, w.commitment.key.kind, pending)
+  if (classified === undefined) return false
+  const rawEvidence = after.primaryHeading || after.title || after.url
+  const evidence = (try Effect.orDie(Effect.try(() => withhold({ text: rawEvidence, passwords: [] })))).slice(0, 160) || after.url
+  const currentOutcome = {
+    deviceVersion: w.device.contextVersion,
+    browserRevision: w.browser.revision,
+    taskVersion: w.assistant.workVersion,
+    report: {
+      key: w.commitment.key,
+      attempt: w.commitment.attempt,
+      revision: w.commitment.revision,
+      result: classified.result,
+      evidence,
+      reference: classified.reference,
+      place: "OnWebsite" as const,
+    },
+  }
+  if (!canRecordCommitment(w, currentOutcome, "Host")) return false
+  const recorded = deps.workspace.send({ type: "recordCommitment", currentOutcome }, "Host") catch () => undefined
+  if (recorded === undefined) return false
+  const saveReport = {
+    key: recorded.state.commitment.key,
+    revision: recorded.state.commitment.revision,
+    succeeded: true,
+  }
+  if (canSaveCommitment(recorded.state, saveReport, "Store")) {
+    deps.workspace.send({ type: "saveCommitment", saveReport }, "Store") catch () => undefined
+  }
+  return true
+}
+
+effect function resetUnsubmittedGuarded(deps: WalkthroughDeps, w0: Workspace, evidence: string): Workspace!! {
+  if (w0.commitment.stage !== "Guarded" || w0.commitment.dispatched || w0.commitment.result !== "Unknown") return w0
+  const currentOutcome = {
+    deviceVersion: w0.device.contextVersion,
+    browserRevision: w0.browser.revision,
+    taskVersion: w0.assistant.workVersion,
+    report: {
+      key: w0.commitment.key,
+      attempt: w0.commitment.attempt,
+      revision: w0.commitment.revision,
+      result: "NotSubmitted" as const,
+      evidence: evidence || w0.commitment.evidence || w0.execution.origin,
+      reference: "",
+      place: "OnWebsite" as const,
+    },
+  }
+  if (!canRecordCommitment(w0, currentOutcome, "Host")) return w0
+  const recorded = deps.workspace.send({ type: "recordCommitment", currentOutcome }, "Host") catch () => undefined
+  if (recorded === undefined) return w0
+  const saveReport = {
+    key: recorded.state.commitment.key,
+    revision: recorded.state.commitment.revision,
+    succeeded: true,
+  }
+  if (canSaveCommitment(recorded.state, saveReport, "Store")) {
+    const saved = deps.workspace.send({ type: "saveCommitment", saveReport }, "Store") catch () => undefined
+    return saved?.state ?? recorded.state
+  }
+  return recorded.state
+}
+
 effect function stageTaskCommitment(deps: WalkthroughDeps, review: CommitWalkthroughReview): boolean!! {
   if (!factsFit(review.subject.kind, review.facts) || standing(review.facts) !== "Actionable" || !termsFit(review.facts, review.terms)) {
     return false
   }
+  let w0 = try ensureCompactAndReady(deps)
+  if (w0.execution.phase !== "Observed") {
+    try observeCurrent(deps)
+    w0 = try deps.workspace.get()
+  }
+  w0 = try resetUnsubmittedGuarded(deps, w0, review.evidence)
   const currentPrep = try deps.prep.get()
   if (currentPrep.phase !== "NoTask") {
     deps.prep.send({ type: "retire", expectedVersion: currentPrep.version }, "Host") catch () => undefined
@@ -483,15 +729,6 @@ effect function stageTaskCommitment(deps: WalkthroughDeps, review: CommitWalkthr
   const handed = deps.prep.send({ type: "handOff" }, "Actuator") catch () => undefined
   const handoff = handed?.out[0]
   if (handed === undefined || handoff === undefined) return false
-  let w0 = try deps.workspace.get()
-  if (w0.execution.phase === "Blocked" && w0.assistant.activity === "UserWait") {
-    deps.workspace.send({ type: "continueTask" }, "Person") catch () => undefined
-    w0 = try deps.workspace.get()
-  }
-  if (w0.execution.phase !== "Observed") {
-    try observeCurrent(deps)
-    w0 = try deps.workspace.get()
-  }
   const bound = deps.workspace.send({ type: "bindCommitment", key: review.subject }, "Person") catch () => undefined
   const w1 = bound?.state ?? w0
   const captured = commitmentTokensOf(w1)
@@ -507,17 +744,21 @@ effect function stageTaskCommitment(deps: WalkthroughDeps, review: CommitWalkthr
   const linked = journaledTaskAttempt(handed.state, journaled.state, { task: journaled.state.commitmentTask, transfer })
   try Ref.set(deps.progress, linked)
   if (linked.tag !== "Following") return false
+  try Ref.set(deps.lastReview, review)
   const raw = try Ref.get(deps.lastObservation)
   const summary = try Ref.get(deps.lastSummary)
-  const targetRef = review.terms.tag === "WalkthroughTerms" ? review.terms.walkthrough.targetRef : undefined
+  const targetRef = review.targetRef ?? (review.terms.tag === "WalkthroughTerms" ? review.terms.walkthrough.targetRef : undefined)
   if (raw && summary && targetRef) {
-    const matched = raw.result.elements.find((item) => item.id === targetRef || item.targetSelector === targetRef || item.label === targetRef)
+    const lowerTarget = targetRef.toLowerCase()
+    const matched = raw.result.elements.find((item) =>
+      item.id === targetRef || item.targetSelector === targetRef || (item.label ?? "").toLowerCase() === lowerTarget)
     if (matched?.targetSelector) {
       try Ref.set(deps.pendingCommit, {
         targetId: matched.id,
         selector: matched.targetSelector,
         documentId: summary.documentId,
         snapshotId: summary.snapshotId,
+        domRevision: summary.domRevision,
         origin: summary.origin,
         allowedOrigins: [journaled.state.execution.origin, summary.origin].filter((item) => item.length > 0),
         label: matched.label ?? matched.id,
@@ -527,14 +768,26 @@ effect function stageTaskCommitment(deps: WalkthroughDeps, review: CommitWalkthr
   return true
 }
 
-effect function approveTaskCommitment(deps: WalkthroughDeps, token: number, text: string): boolean!! {
+effect function approveTaskCommitment(deps: WalkthroughDeps, token?: number, text?: string): boolean!! {
   const startedAt = try Clock.currentTimeMillis
-  const w0 = try deps.workspace.get()
-  const approved = deps.workspace.send({
-    type: "approveSpokenCommitment",
-    commitmentTokens: commitmentTokensOf(w0),
-    spoken: { token, text, owner: "HumanAudio", complete: true, approves: true, correction: false },
-  }, "Person") catch () => undefined
+  let w0 = try deps.workspace.get()
+  if (w0.commitment.stage === "Guarded" && !w0.commitment.fresh && !w0.commitment.dispatched) {
+    const priorReview = try Ref.get(deps.lastReview)
+    const pendingBefore = try Ref.get(deps.pendingCommit)
+    const fresh = try observeCurrent(deps)
+    const stillThere = fresh !== undefined && pendingBefore !== undefined && fresh.documentId === pendingBefore.documentId &&
+      fresh.targets.some((item) => item.id === pendingBefore.targetId && item.inReach)
+    if (priorReview !== undefined && stillThere && (try stageTaskCommitment(deps, priorReview))) {
+      w0 = try deps.workspace.get()
+    }
+  }
+  const tokens = commitmentTokensOf(w0)
+  const spoken = token === undefined ? undefined : { token, text: text ?? "approve", owner: "HumanAudio" as const, complete: true, approves: true, correction: false }
+  const approved = canApproveCommitment(w0, tokens, "Person")
+    ? (deps.workspace.send({ type: "approveCommitment", commitmentTokens: tokens }, "Person") catch () => undefined)
+    : spoken !== undefined && canApproveSpokenCommitment(w0, tokens, spoken, "Person")
+      ? (deps.workspace.send({ type: "approveSpokenCommitment", commitmentTokens: tokens, spoken }, "Person") catch () => undefined)
+      : undefined
   if (approved === undefined) return false
   const submitted = deps.workspace.send({
     type: "submitCommitment",
@@ -568,7 +821,9 @@ effect function approveTaskCommitment(deps: WalkthroughDeps, token: number, text
   }
   const execution = deps.page.executePage(id, pending.documentId, command) catch () => undefined
   const { ok, errText } = actionOutcome(execution)
+  if (ok) try waitForNavigationSettle(deps, true)
   const after = ok ? (try observeCurrent(deps)) : undefined
+  if (ok) try recordObservedCommitmentOutcome(deps, after, pending)
   const summary = after ?? (try Ref.get(deps.lastSummary))
   try recordTrace(deps, {
     step: (try Ref.get(deps.trace)).length + 1,
@@ -601,6 +856,7 @@ export const walkthrough = Layer.provide(
       progress: try Ref.make<TaskProgress>({ tag: "NoLinkedAttempt" }),
       matchedAccount: try Ref.make("active-session"),
       pendingCommit: try Ref.make<PendingCommitTarget | undefined>(undefined),
+      lastReview: try Ref.make<CommitWalkthroughReview | undefined>(undefined),
     }
     return {
       begin: (request) => beginTask(deps, request),
@@ -608,13 +864,35 @@ export const walkthrough = Layer.provide(
       currentSummary: () => Ref.get(deps.lastSummary),
       step: (request) => executeStep(deps, request),
       dismissBlocker: (target) => executeStep(deps, { operation: "dismissBlocker", target }),
+      continueTask: effect () => {
+        const before = try deps.workspace.get()
+        const ready = try ensureCompactAndReady(deps)
+        const observed = try observeCurrent(deps)
+        return observed !== undefined && (ready.execution.phase !== before.execution.phase || ready.assistant.activity !== before.assistant.activity)
+      },
       stageCommitment: (review) => stageTaskCommitment(deps, review),
       approveCommitment: (token, text) => approveTaskCommitment(deps, token, text),
       declineCommitment: effect () => {
         try Ref.set(deps.pendingCommit, undefined)
+        try Ref.set(deps.lastReview, undefined)
         const w0 = try deps.workspace.get()
         const stopped = deps.workspace.send({ type: "stop" }, "Person") catch () => undefined
         return stopped !== undefined && w0.commitment.stage !== "Empty"
+      },
+      checkCommitmentOutcome: effect () => {
+        const after = try observeCurrent(deps)
+        return try recordObservedCommitmentOutcome(deps, after)
+      },
+      retryCommitmentSave: effect () => {
+        const w = try deps.workspace.get()
+        const saveReport = { key: w.commitment.key, revision: w.commitment.revision, succeeded: true }
+        if (!canSaveCommitment(w, saveReport, "Store")) return false
+        return (deps.workspace.send({ type: "saveCommitment", saveReport }, "Store") catch () => undefined) !== undefined
+      },
+      retryCommitment: effect () => {
+        const w = try deps.workspace.get()
+        if (!canRetryCommitment(w, "Person")) return false
+        return (deps.workspace.send({ type: "retryCommitment" }, "Person") catch () => undefined) !== undefined
       },
       complete: effect (evidence) => {
         const w = try deps.workspace.get()

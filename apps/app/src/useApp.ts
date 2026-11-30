@@ -32,7 +32,7 @@ import { filesAccount } from "./files.vibe";
 import { ManagedReads, type HomeCards, type ManagedSnapshot } from "./managedReads.vibe";
 import type { AccountActions } from "./graceAccount.vibe";
 import { ReplyControls, type ReplyOffer } from "./replyControls.vibe";
-import { SpeechActions, type Heard, type WakeStatus } from "./graceSpeech.vibe";
+import { SpeechActions, type Heard, type Spoken, type WakeStatus } from "./graceSpeech.vibe";
 import { Machine as PasswordView } from "../gen/app.effect.vibe";
 import type { PasswordGuide, PasswordView as PasswordViewState } from "../gen/app.ts";
 import { Passwords } from "./passwords.vibe";
@@ -47,12 +47,13 @@ import type { MailContent } from "./connector.vibe";
 import { Instances, type Updated } from "./instances.vibe";
 import { type Board, Mail } from "./mail.vibe";
 import { PageHost } from "./page.vibe";
+import { Walkthrough } from "./walkthrough.vibe";
 import type { NoticeServices } from "./notices.vibe";
 import type { EntryDetails } from "../gen/app__calendar.ts";
 import { type CalendarSource, type CalRow, homeCalendarHint, homeCalendarStatus, type HomeCalendarStatus, managedHomeCalendarStatus, shownReminders, tabletKey, upcoming } from "../gen/app__calendars.ts";
 import { type HomeMailStatus, type MailSource, type Row as MailRow, homeRows, homeStatus, managedHomeStatus, showsMail } from "../gen/app__mailboxes.ts";
 
-export type Runtime = ManagedRuntime.ManagedRuntime<Workspaces | PageLayers | WebsiteRequests | PageHost | Keyboard | Setup | AccountActions | ManagedReads | FileLibrary | SpeechActions | PasswordView | Passwords | ReplyControls | Agent | Conversation | BrowserGuide | GuidedRecovery | CalendarNews | Accounts | Proposal | Instances | SignIns | NoticeServices | Library | MailChoices, never>;
+export type Runtime = ManagedRuntime.ManagedRuntime<Workspaces | PageLayers | WebsiteRequests | PageHost | Keyboard | Setup | AccountActions | ManagedReads | FileLibrary | SpeechActions | PasswordView | Passwords | ReplyControls | Agent | Conversation | BrowserGuide | GuidedRecovery | Walkthrough | CalendarNews | Accounts | Proposal | Instances | SignIns | NoticeServices | Library | MailChoices, never>;
 type RuntimeEnv = Runtime extends ManagedRuntime.ManagedRuntime<infer Env, never> ? Env : never;
 
 export const RuntimeContext = createContext<Runtime | null>(null);
@@ -257,6 +258,7 @@ const savedPasswordsChanges = Stream.unwrap(Effect.map(Passwords, (passwords) =>
 const replyOfferChanges = Stream.unwrap(Effect.map(ReplyControls, (controls) => controls.state));
 const wakeStatusChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => SubscriptionRef.changes(speech.wakeStatus)));
 const heardChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => SubscriptionRef.changes(speech.heard)));
+const spokenChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => SubscriptionRef.changes(speech.spoken)));
 
 const workspaceStores = new WeakMap<Runtime, ValueStore<Workspace | undefined>>();
 const setupStores = new WeakMap<Runtime, ValueStore<SetupState | undefined>>();
@@ -273,6 +275,7 @@ const managedHomeStores = new WeakMap<Runtime, ValueStore<HomeCards | undefined>
 const replyOfferStores = new WeakMap<Runtime, ValueStore<ReplyOffer | undefined>>();
 const wakeStatusStores = new WeakMap<Runtime, ValueStore<WakeStatus>>();
 const heardStores = new WeakMap<Runtime, ValueStore<Heard>>();
+const spokenStores = new WeakMap<Runtime, ValueStore<Spoken>>();
 const minuteStores = new WeakMap<Runtime, SubscriptionStore<Date>>();
 const pageHostCache = new WeakMap<Runtime, PageHost["Service"]>();
 const instancesCache = new WeakMap<Runtime, Instances["Service"]>();
@@ -295,6 +298,10 @@ function wakeStatusStoreFor(runtime: Runtime) {
 
 function heardStoreFor(runtime: Runtime) {
   return createReadStreamStore(heardStores, runtime, () => runtime.runSync(Effect.flatMap(SpeechActions, (speech) => SubscriptionRef.get(speech.heard))), heardChanges);
+}
+
+function spokenStoreFor(runtime: Runtime) {
+  return createReadStreamStore(spokenStores, runtime, () => runtime.runSync(Effect.flatMap(SpeechActions, (speech) => SubscriptionRef.get(speech.spoken))), spokenChanges);
 }
 
 function fileLibraryStoreFor(runtime: Runtime) {
@@ -520,6 +527,8 @@ export function usePasswordGuide() {
 const pointings: Record<GuidanceKind, GuidePointing["kind"]> = { Look: "point", Tap: "instruction", Done: "confirm" };
 const compact = { type: "interact", input: { tag: "Resize", expanded: false } } as const;
 const askedForHelp = { type: "interact", input: { tag: "HostTurn", turnOrigin: "AskedForHelp" } } as const;
+export const canAskGrace = (workspace: Workspace) =>
+  enabled(workspace, { type: "openGrace" }, "Person") || enabled(workspace, compact, "Person") || enabled(workspace, askedForHelp, "Person");
 
 export function guideOn<Target extends string>(workspace: Workspace | undefined, idOf: (target: string) => Target | undefined, onClose?: () => void): Guide<Target> | undefined {
   if (workspace === undefined || !guidanceVisible(workspace) || !guidanceMayShow(workspace.assistant)) return undefined;
@@ -539,6 +548,11 @@ type WorkspaceActions = {
   readonly checkGuidedRead: () => ReturnType<Conversation["Service"]["checkGuidedRead"]> extends Effect.Effect<infer A, unknown, unknown> ? Promise<A> : never;
   readonly pointAtReadLink: (onMenu: (guidance: BrowserGuidance) => void) => Promise<BrowserGuidance>;
   readonly confirmGuidedName: (correction: GuidedNameCorrection) => Promise<boolean>;
+  readonly continueWalkthrough: () => Promise<boolean>;
+  readonly approveWalkthroughCommitment: () => Promise<boolean>;
+  readonly declineWalkthroughCommitment: () => Promise<boolean>;
+  readonly checkCommitmentOutcome: () => Promise<boolean>;
+  readonly retryCommitmentSave: () => Promise<boolean>;
   readonly privateHistory: (tab: number) => ReturnType<typeof historyFor>;
   readonly stepPrivate: (tab: number, direction: HistoryDirection) => Promise<boolean>;
   readonly navigatePrivate: (tab: number, address: string) => Promise<boolean>;
@@ -565,8 +579,6 @@ export function workspaceActionsFor(runtime: Runtime): WorkspaceActions {
     return sendRaw(event, by);
   };
   const help = async (need: Help) => {
-    for (const event of [{ type: "openGrace" }, compact] as const)
-      if (enabled(current(), event, "Person")) await send(event);
     await runtime.runPromise(Effect.flatMap(Effect.service(Conversation), (c) => c.help(need)));
   };
   const actions: WorkspaceActions = {
@@ -581,6 +593,11 @@ export function workspaceActionsFor(runtime: Runtime): WorkspaceActions {
     confirmGuidedName: (correction: GuidedNameCorrection) => runtime.runPromise(correction.witness.tag === "LocatedSortCategory"
       ? Effect.flatMap(Effect.service(Conversation), (conversation) => conversation.confirmSortName(correction))
       : Effect.flatMap(Effect.service(BrowserGuide), (guide) => guide.confirmName(correction))),
+    continueWalkthrough: () => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.continueTask())),
+    approveWalkthroughCommitment: () => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.approveCommitment())),
+    declineWalkthroughCommitment: () => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.declineCommitment())),
+    checkCommitmentOutcome: () => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.checkCommitmentOutcome())),
+    retryCommitmentSave: () => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.retryCommitmentSave())),
     privateHistory: (tab: number) => runtime.runSync(Effect.flatMap(Effect.service(PageLayers), (layer) => Effect.map(layer.get(), (state) => historyFor(state, tab)))),
     stepPrivate: (tab: number, direction: HistoryDirection) => runtime.runPromise(Effect.flatMap(Effect.service(PageHost), (host) => host.stepPrivate(tab, direction))),
     navigatePrivate: (tab: number, address: string) => runtime.runPromise(Effect.flatMap(Effect.service(PageHost), (host) => host.navigatePrivate(tab, address))),
@@ -610,7 +627,7 @@ export function useWorkspace() {
       send: actions.send,
       guide: <Target extends string>(idOf: (target: string) => Target | undefined) =>
         guideOn(workspace, idOf, workspace && offer({ type: "interact", input: { tag: "DismissGuidance", revision: workspace.assistant.guidance.revision } })),
-      askGrace: (need: Help) => can({ type: "openGrace" }) || can(compact) || can(askedForHelp) ? () => void actions.help(need) : undefined,
+      askGrace: (need: Help) => workspace !== undefined && canAskGrace(workspace) ? () => void actions.help(need) : undefined,
       current: actions.current,
       say: actions.say,
       startReadReview: actions.startReadReview,
@@ -618,6 +635,11 @@ export function useWorkspace() {
       checkGuidedRead: actions.checkGuidedRead,
       pointAtReadLink: actions.pointAtReadLink,
       confirmGuidedName: actions.confirmGuidedName,
+      continueWalkthrough: actions.continueWalkthrough,
+      approveWalkthroughCommitment: actions.approveWalkthroughCommitment,
+      declineWalkthroughCommitment: actions.declineWalkthroughCommitment,
+      checkCommitmentOutcome: actions.checkCommitmentOutcome,
+      retryCommitmentSave: actions.retryCommitmentSave,
       privateHistory: actions.privateHistory,
       stepPrivate: actions.stepPrivate,
       navigatePrivate: actions.navigatePrivate,
@@ -764,6 +786,11 @@ export function useWakeStatus(): WakeStatus {
 
 export function useHeard(): Heard {
   const store = heardStoreFor(useRuntime());
+  return useSyncExternalStore(store.subscribe, store.get, store.get);
+}
+
+export function useSpoken(): Spoken {
+  const store = spokenStoreFor(useRuntime());
   return useSyncExternalStore(store.subscribe, store.get, store.get);
 }
 
@@ -1036,7 +1063,7 @@ export function homeCalendar(
   return {
     events: homeEvents(registry, views, now, actions),
     status: status === "CalendarLastUpdated" ? lastUpdated(oldest("calendar", accounts, updated), now) : calendarStatusText[status],
-    hint: homeCalendarHint(status) ? "Ask Grace to add an appointment." : undefined,
+    hint: homeCalendarHint(status) ? "Ask Grace to add to your calendar." : undefined,
   };
 }
 
@@ -1131,7 +1158,7 @@ export function managedHomeCalendar(starts: readonly number[] | undefined, reada
   const status = managedHomeCalendarStatus(readable ? [...(starts ?? [])] : [], midnight(today), midnight(today + 1));
   return {
     status: status === "CalendarLastUpdated" ? undefined : calendarStatusText[status],
-    hint: homeCalendarHint(status) ? "Ask Grace to add an appointment." : undefined,
+    hint: homeCalendarHint(status) ? "Ask Grace to add to your calendar." : undefined,
   };
 }
 

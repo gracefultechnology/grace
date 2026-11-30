@@ -66,8 +66,9 @@ pure def sometimesAwaitingSpeech(w: Wake): bool = w.phase == AwaitingSpeech
 
 ### Silence uses the current timer and cannot close a later conversation
 
-After eight seconds without input, capture stops and Grace explains that she
-did not hear anything. That explanation may be spoken only when output is
+The host waits up to twenty seconds for the speech service. Once capture is ready
+and the chime finishes, the person has eight seconds to start speaking. After
+eight seconds of silence, capture stops and Grace explains that she did not hear anything. That explanation may be spoken only when output is
 enabled; it does not restart capture. After another eight seconds, a window
 opened by the wake phrase closes; a previously visible window returns to its
 prior size. No response, consent or task completion is inferred from silence.
@@ -75,17 +76,17 @@ Any new input, Talk, Type, navigation, settings change or lifecycle change
 invalidates these timers. A timer never controls a newer conversation version.
 
 ```quint
-type WakeTimer = { generation: int, conversationVersion: int, now: int }
+type WakeTimer = { generation: int, conversationVersion: int, startedAt: int, now: int }
 pure def canNoSpeech(w: Wake, timer: WakeTimer, by: WakeActor): bool =
   by == WakeHost and w.phase == AwaitingSpeech and timer.generation == w.generation and
-  timer.conversationVersion == w.conversationVersion and timer.now >= w.deadline
+  timer.conversationVersion == w.conversationVersion and timer.startedAt + 8000 >= w.deadline and timer.now >= timer.startedAt + 8000
 pure def noSpeech(w: Wake, timer: WakeTimer, by: WakeActor): WakeResult = {
   state: { ...w, phase: SilenceNotice, conversationVersion: timer.conversationVersion + 1,
     deadline: timer.now + 8000 }, out: List(ExplainSilence)
 }
 pure def canReturnAfterSilence(w: Wake, timer: WakeTimer, by: WakeActor): bool =
   by == WakeHost and w.phase == SilenceNotice and timer.generation == w.generation and
-  timer.conversationVersion == w.conversationVersion and timer.now >= w.deadline
+  timer.conversationVersion == w.conversationVersion and timer.startedAt + 8000 == w.deadline and timer.now >= w.deadline
 pure def returnAfterSilence(w: Wake, timer: WakeTimer, by: WakeActor): WakeResult = {
   state: { ...w, phase: Dormant, generation: w.generation + 1 }, out: List(ReturnToPriorWindow)
 }
@@ -135,8 +136,8 @@ pure val contextValues = Set(availableContext, { ...availableContext, enabled: f
 pure val exampleDetection: WakeDetection = { generation: 0, now: 0, conversationVersion: 1, prior: WasClosed, context: availableContext }
 pure val detectionValues = Set(exampleDetection, { ...exampleDetection, generation: 1, prior: WasExpanded },
   { ...exampleDetection, context: { ...availableContext, enabled: false } })
-pure val timerValues = Set({ generation: 1, conversationVersion: 1, now: 8000 },
-  { generation: 1, conversationVersion: 1, now: 16000 },
-  { generation: 1, conversationVersion: 2, now: 16000 },
-  { generation: 0, conversationVersion: 1, now: 16000 })
+pure val timerValues = Set({ generation: 1, conversationVersion: 1, startedAt: 0, now: 8000 },
+  { generation: 1, conversationVersion: 1, startedAt: 8000, now: 16000 },
+  { generation: 1, conversationVersion: 2, startedAt: 8000, now: 16000 },
+  { generation: 0, conversationVersion: 1, startedAt: 8000, now: 16000 })
 ```

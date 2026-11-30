@@ -44,9 +44,8 @@
         "NATIVE_CLIENT_REGISTRY": "[{\"clientId\":\"technology.graceful.grace\",\"environment\":\"staging\",\"displayName\":\"Grace debug\",\"androidPackage\":\"technology.graceful.grace\",\"certFingerprints\":[\"41:C2:73:72:4A:EA:BA:69:3F:1B:B0:91:A0:8B:E7:60:7E:75:AD:D8:A4:C4:19:9B:AF:69:50:0C:3A:89:C0:64\"],\"signInReturn\":\"https://app-staging.graceforseniors.com/android/auth/callback\",\"billingReturn\":\"https://app-staging.graceforseniors.com/\",\"credentialTtlMs\":604800000,\"nativeGoogle\":true,\"enabled\":true}]",
         "CLOUD_ENVIRONMENT": "staging",
         "CLOUD_IDENTITY_DIGEST": "f62b08bc7eaf597030f5d4eb325c4a0be46433f117a00296863dad956620bc4b",
-        "CHAT_MODEL": "qwen-3.8-27b",
-        "CHAT_UPSTREAM_MODEL": "@cf/qwen/qwen3.8-27b",
         "EMBEDDING_MODEL": "@cf/baai/bge-base-en-v1.5",
+        "CHAT_MODEL": "qwen-3.8-27b",
         "CHAT_INPUT_MICROS_PER_1K": "450",
         "CHAT_OUTPUT_MICROS_PER_1K": "3200",
         "EMBEDDING_INPUT_MICROS_PER_1K": "67",
@@ -78,7 +77,8 @@
             "signin@auth.graceforseniors.com"
           ]
         }
-      ]
+      ],
+      "main": "dist/bundle/worker.mjs"
     },
     "production": {
       "name": "grace-cloud",
@@ -109,9 +109,8 @@
         "NATIVE_CLIENT_REGISTRY": "[{\"clientId\":\"technology.graceful.grace\",\"environment\":\"production\",\"displayName\":\"Grace\",\"androidPackage\":\"technology.graceful.grace\",\"certFingerprints\":[\"B8:9E:0E:36:E3:6E:75:3E:9E:95:1C:EA:A6:3B:AE:85:3F:AB:76:93:5D:F7:A4:15:3B:CF:C2:CC:EB:C7:D3:D7\"],\"signInReturn\":\"https://app.graceforseniors.com/android/auth/callback\",\"billingReturn\":\"https://app.graceforseniors.com/\",\"credentialTtlMs\":604800000,\"nativeGoogle\":true,\"enabled\":true}]",
         "CLOUD_ENVIRONMENT": "production",
         "CLOUD_IDENTITY_DIGEST": "54d302ab7acb27c0a3b326e5bc4301d8963d5eac4e181da58598d4968f95c3ec",
-        "CHAT_MODEL": "qwen-3.8-27b",
-        "CHAT_UPSTREAM_MODEL": "@cf/qwen/qwen3.8-27b",
         "EMBEDDING_MODEL": "@cf/baai/bge-base-en-v1.5",
+        "CHAT_MODEL": "qwen-3.8-27b",
         "CHAT_INPUT_MICROS_PER_1K": "450",
         "CHAT_OUTPUT_MICROS_PER_1K": "3200",
         "EMBEDDING_INPUT_MICROS_PER_1K": "67",
@@ -148,23 +147,24 @@
             "signin@auth.graceforseniors.com"
           ]
         }
-      ]
+      ],
+      "main": "dist/bundle/worker.mjs",
+      "durable_objects": {
+        "bindings": [
+          {
+            "name": "SPEECH_RELAY_SESSIONS",
+            "class_name": "SpeechRelayCoordinator"
+          }
+        ]
+      },
+      "exports": {
+        "SpeechRelayCoordinator": {
+          "type": "durable-object",
+          "storage": "sqlite"
+        }
+      }
     }
   },
-  "migrations": [
-    {
-      "tag": "speech-v1",
-      "new_sqlite_classes": [
-        "SpeechRelayCoordinator"
-      ]
-    },
-    {
-      "tag": "speech-v2",
-      "deleted_classes": [
-        "SpeechRelayCoordinator"
-      ]
-    }
-  ],
   "triggers": {
     "crons": [
       "* * * * *"
