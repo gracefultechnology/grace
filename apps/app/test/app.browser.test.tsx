@@ -1899,6 +1899,8 @@ it('Wake by voice (spec/app/wake.md, "Story: Call Grace from any app or while th
 
 it('Return to owned Google mail and calendar (spec/app/setup.md, "Story: Read the Google mail and calendar I connected")', async () => {
   // spec/app/email.md, "Story: Read an email and its original attachment"
+  vi.setSystemTime(new Date(2026, 10, 30, 12));
+  onTestFinished(() => { vi.useRealTimers(); });
   const person = { id: "private-qa-account", email: "reader@example.test" };
   const time = new Date(Date.now() + 60 * 60 * 1000).toISOString();
   const end = new Date(Date.now() + 120 * 60 * 1000).toISOString();
