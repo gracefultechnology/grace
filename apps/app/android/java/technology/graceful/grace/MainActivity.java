@@ -3,6 +3,7 @@ package technology.graceful.grace;
 import android.content.Intent;
 import android.content.res.Configuration;
 import android.graphics.Color;
+import android.media.AudioManager;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
@@ -45,6 +46,7 @@ public class MainActivity extends ElizaBridgeActivity {
  private boolean volumeUpPressed;
  private boolean volumeDownPressed;
  private VolumeGesture volumeGesture = VolumeGesture.NONE;
+ private int volumeBeforeGesture;
  private final Runnable fireHardwareKillChord = () -> {
   if (!volumeUpPressed || !volumeDownPressed || volumeGesture != VolumeGesture.CHORD) return;
   volumeGesture = VolumeGesture.KILLED;
@@ -243,15 +245,20 @@ public class MainActivity extends ElizaBridgeActivity {
    if (key == KeyEvent.KEYCODE_VOLUME_UP) volumeUpPressed = true;
    else volumeDownPressed = true;
    boolean first = event.getRepeatCount() == 0;
+   AudioManager audio = getSystemService(AudioManager.class);
    if (volumeUpPressed && volumeDownPressed) {
     if (first && volumeGesture != VolumeGesture.KILLED) {
+     if (volumeGesture == VolumeGesture.HOLD) audio.setStreamVolume(AudioManager.STREAM_MUSIC, volumeBeforeGesture, 0);
      volumeGesture = VolumeGesture.CHORD;
      mainHandler.removeCallbacks(fireHardwareKillChord);
      mainHandler.postDelayed(fireHardwareKillChord, KILL_CHORD_HOLD_MS);
     }
-   } else if (volumeGesture != VolumeGesture.CHORD && volumeGesture != VolumeGesture.KILLED) {
-    volumeGesture = first ? VolumeGesture.TAP : VolumeGesture.HOLD;
-    if (!first) stepVolume(key);
+   } else if (first && volumeGesture == VolumeGesture.NONE) {
+    volumeGesture = VolumeGesture.TAP;
+    volumeBeforeGesture = audio.getStreamVolume(AudioManager.STREAM_MUSIC);
+   } else if (!first && (volumeGesture == VolumeGesture.TAP || volumeGesture == VolumeGesture.HOLD)) {
+    volumeGesture = VolumeGesture.HOLD;
+    stepVolume(key);
    }
   } else if (action == KeyEvent.ACTION_UP) {
    if (key == KeyEvent.KEYCODE_VOLUME_UP) volumeUpPressed = false;

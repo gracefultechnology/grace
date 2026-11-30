@@ -1,3 +1,4 @@
+// spec/platform/deviceHardening.md, "A release build restricts debugging, USB files, safe boot and unknown sources, and a debug build does not"
 package technology.graceful.grace;
 
 import android.Manifest;

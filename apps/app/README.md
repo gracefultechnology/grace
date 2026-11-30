@@ -333,7 +333,9 @@ device's local serial (`0.0.0.0:6520`, `127.0.0.1:6520`); it refuses any other s
 USB is never touched. With `--release` the signed launcher release APK is
 installed instead and the walk ends once Grace's process is running as Home; it needs the four
 signing variables, and `--exercise` is refused, since a release build's page has no debugging
-socket. An emulator holding Grace signed by another key (debug after release, or the reverse) has
+socket. A release build is never made the device owner there, since owning the device would turn
+adb off, and an emulator Grace already owns is refused. Erase that one with `-wipe-data`, and any
+whose adb an earlier build turned off. A debug build is made the device owner and keeps adb. An emulator holding Grace signed by another key (debug after release, or the reverse) has
 her uninstalled, data and all, before the install.
 
 `--exercise <name>` then walks `test/device/<name>.json` in Grace's WebView over its debugging
@@ -521,7 +523,7 @@ signed-in GraceAccount bridge and streams conversation audio to Grace Cloud.
 | `getDevice()` | `{ volume: { step, min, max }, brightness: { percent }, battery: { percent, charging }, screenOn }`; `brightness.percent` is absent until Grace sets it, and `battery.percent` when Android does not report it |
 | `setVolume({ step })` | sets media volume to that step of the device's own (`min` to `max`, typically 0 to 15 or 25), with no Android volume panel, and resolves with the volume read back |
 | `setBrightness({ percent })` | sets the brightness of Grace's window (0 to 100, applied while her window shows), no system setting, and resolves with it read back |
-| `volume` event | the volume read back after a hardware volume key, which `MainActivity` turns into one step with no volume panel, and on every resume |
+| `volume` event | the volume read back after a hardware volume key, which `MainActivity` turns into one step when the key is released, or one step for each repeat while it is held, with no volume panel (holding both keys stops a remote session and leaves the volume as it was), and on every resume |
 | `screen` event | `{ on }` when the screen sleeps or wakes |
 
 Speech plays with the assistant usage, which AOSP maps to the media volume. Mapping the percent the
