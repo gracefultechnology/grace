@@ -489,6 +489,23 @@ resource "aws_security_group" "phi_app" {
   }
 }
 
+resource "aws_security_group" "phi_migrate" {
+  name        = "${local.name_prefix}-migrate-sg"
+  description = "Schema migrator security group that reaches only the database and AWS endpoints"
+  vpc_id      = aws_vpc.phi_enclave.id
+
+  tags = {
+    Name = "${local.name_prefix}-migrate-sg"
+  }
+}
+
+locals {
+  compute_security_group_ids = {
+    app     = aws_security_group.phi_app.id
+    migrate = aws_security_group.phi_migrate.id
+  }
+}
+
 resource "aws_security_group" "rds_postgres" {
   name        = "${local.name_prefix}-rds-sg"
   description = "Isolated Multi-AZ RDS PostgreSQL security group allowing 5432 strictly from private enclave compute"
@@ -538,7 +555,8 @@ resource "aws_vpc_security_group_ingress_rule" "app_from_alb" {
 }
 
 resource "aws_vpc_security_group_egress_rule" "app_to_rds" {
-  security_group_id            = aws_security_group.phi_app.id
+  for_each                     = local.compute_security_group_ids
+  security_group_id            = each.value
   description                  = "Connect over forced-SSL PostgreSQL 5432 to isolated RDS"
   from_port                    = 5432
   to_port                      = 5432
@@ -547,7 +565,8 @@ resource "aws_vpc_security_group_egress_rule" "app_to_rds" {
 }
 
 resource "aws_vpc_security_group_egress_rule" "app_to_vpc_endpoints" {
-  security_group_id            = aws_security_group.phi_app.id
+  for_each                     = local.compute_security_group_ids
+  security_group_id            = each.value
   description                  = "Reach AWS APIs strictly over PrivateLink"
   from_port                    = 443
   to_port                      = 443
@@ -556,7 +575,8 @@ resource "aws_vpc_security_group_egress_rule" "app_to_vpc_endpoints" {
 }
 
 resource "aws_vpc_security_group_egress_rule" "app_to_s3_gateway" {
-  security_group_id = aws_security_group.phi_app.id
+  for_each          = local.compute_security_group_ids
+  security_group_id = each.value
   description       = "Reach ECR image layers and the Compliance WORM bucket over HTTPS"
   from_port         = 443
   to_port           = 443
@@ -587,21 +607,48 @@ resource "aws_vpc_security_group_egress_rule" "app_to_cloud_api" {
 }
 
 resource "aws_vpc_security_group_ingress_rule" "rds_from_app" {
+  for_each                     = local.compute_security_group_ids
   security_group_id            = aws_security_group.rds_postgres.id
   description                  = "Permit PostgreSQL 5432 strictly from private enclave compute"
   from_port                    = 5432
   to_port                      = 5432
   ip_protocol                  = "tcp"
-  referenced_security_group_id = aws_security_group.phi_app.id
+  referenced_security_group_id = each.value
 }
 
 resource "aws_vpc_security_group_ingress_rule" "vpce_from_app" {
+  for_each                     = local.compute_security_group_ids
   security_group_id            = aws_security_group.vpc_endpoints.id
   description                  = "Permit HTTPS 443 to the interface endpoints strictly from private enclave compute"
   from_port                    = 443
   to_port                      = 443
   ip_protocol                  = "tcp"
-  referenced_security_group_id = aws_security_group.phi_app.id
+  referenced_security_group_id = each.value
+}
+
+moved {
+  from = aws_vpc_security_group_egress_rule.app_to_rds
+  to   = aws_vpc_security_group_egress_rule.app_to_rds["app"]
+}
+
+moved {
+  from = aws_vpc_security_group_egress_rule.app_to_vpc_endpoints
+  to   = aws_vpc_security_group_egress_rule.app_to_vpc_endpoints["app"]
+}
+
+moved {
+  from = aws_vpc_security_group_egress_rule.app_to_s3_gateway
+  to   = aws_vpc_security_group_egress_rule.app_to_s3_gateway["app"]
+}
+
+moved {
+  from = aws_vpc_security_group_ingress_rule.rds_from_app
+  to   = aws_vpc_security_group_ingress_rule.rds_from_app["app"]
+}
+
+moved {
+  from = aws_vpc_security_group_ingress_rule.vpce_from_app
+  to   = aws_vpc_security_group_ingress_rule.vpce_from_app["app"]
 }
 
 data "aws_iam_policy_document" "s3_endpoint" {
@@ -849,6 +896,7 @@ resource "aws_db_instance" "phi_postgres" {
   username                              = var.rds_master_username
   manage_master_user_password           = true
   master_user_secret_kms_key_id         = aws_kms_key.phi_data.arn
+  iam_database_authentication_enabled   = true
   multi_az                              = true
   publicly_accessible                   = false
   db_subnet_group_name                  = aws_db_subnet_group.phi_postgres.name
@@ -1329,7 +1377,6 @@ resource "aws_ecs_task_definition" "enclave_api" {
           { name = "ENCLAVE_ZONE_MODE", value = "two-zone-hipaa" },
           { name = "ZONE1_BAA_EXECUTED", value = tostring(var.zone1_baa_executed) },
           { name = "TELNYX_BAA_EXECUTED", value = tostring(var.telnyx_baa_executed) },
-          { name = "DISPATCH_UL_BAA_EXECUTED", value = tostring(var.dispatch_ul_baa_executed) },
           { name = "AWS_REGION", value = data.aws_region.current.name },
           { name = "AWS_ACCOUNT_ID", value = data.aws_caller_identity.enclave.account_id },
           { name = "PORT", value = "8443" },

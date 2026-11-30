@@ -974,7 +974,7 @@ describe("project CLI", () => {
       });
 
       const callLog = path.join(dir, "calls.jsonl");
-      const fakeAws = (stopped: unknown, waitExit = 0) => {
+      const fakeAws = (stopped: unknown, waitExit: number, reply: string, runExit: number) => {
         fs.writeFileSync(callLog, "");
         fs.writeFileSync(
           path.join(dir, "aws"),
@@ -982,7 +982,7 @@ describe("project CLI", () => {
 const fs = require("node:fs");
 const args = process.argv.slice(2);
 fs.appendFileSync(${JSON.stringify(callLog)}, JSON.stringify(args) + "\\n");
-if (args[1] === "run-task") process.stdout.write(JSON.stringify({ tasks: [{ taskArn: "arn:task/1" }] }));
+if (args[1] === "run-task") { process.stdout.write(${JSON.stringify(reply)}); process.exitCode = ${String(runExit)}; }
 if (args[1] === "wait") process.exitCode = ${String(waitExit)};
 if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.stringify({ tasks: [stopped] }))});
 `,
@@ -993,19 +993,27 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
       process.env.PATH = `${dir}${path.delimiter}${originalPath ?? ""}`;
       try {
         const outcomes: unknown[] = [];
-        for (const [stopped, waitExit] of [
+        const startedReply = JSON.stringify({ tasks: [{ taskArn: "arn:task/1" }] });
+        for (const [stopped, waitExit, reply = startedReply, runExit = 0] of [
           [{ lastStatus: "STOPPED", containers: [{ exitCode: 0 }] }, 0],
           [{ lastStatus: "STOPPED", stoppedReason: "CannotPullContainerError", containers: [{}] }, 0],
           [{ lastStatus: "RUNNING", containers: [] }, 255],
+          [{}, 0, JSON.stringify({ tasks: [], failures: [{ reason: "RESOURCE:CPU" }] })],
+          [{}, 0, "", 253],
+          [{}, 0, "", 255],
+          [{}, 0, "{"],
         ] as const) {
-          fakeAws(stopped, waitExit);
+          fakeAws(stopped, waitExit, reply, runExit);
           const result = await migrate("--task", "task.json");
           const payload = parseJson(result.out) as { readonly data: { readonly outcome: string } };
           outcomes.push([result.exitCode, payload.data.outcome]);
         }
-        expect(outcomes).toEqual([[0, "migrated"], [1, "failed"], [1, "unknown"]]);
+        expect(outcomes).toEqual([[0, "migrated"], [1, "failed"], [1, "unknown"], [1, "not-started"], [1, "not-started"], [1, "unknown"], [1, "unknown"]]);
+        fs.rmSync(path.join(dir, "aws"));
+        process.env.PATH = dir;
+        expect(parseJson((await migrate("--task", "task.json")).out)).toMatchObject({ ok: false, data: { action: "migrate", outcome: "not-started" } });
         const [runTask] = fs.readFileSync(callLog, "utf8").trim().split("\n");
-        expect(parseJson(runTask ?? "")).toEqual(["ecs", "run-task", "--cli-input-json", JSON.stringify(task), "--output", "json"]);
+        expect(parseJson(runTask ?? "")).toEqual(["ecs", "run-task", "--cli-input-json", JSON.stringify({ ...task, startedBy: "grace-cli-enclave-migrate" }), "--output", "json"]);
       } finally {
         process.env.PATH = originalPath;
       }

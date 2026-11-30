@@ -77,7 +77,7 @@ output "enclave_migrate_run_task" {
     networkConfiguration = {
       awsvpcConfiguration = {
         subnets        = aws_subnet.private_app[*].id
-        securityGroups = [aws_security_group.phi_app.id]
+        securityGroups = [aws_security_group.phi_migrate.id]
         assignPublicIp = "DISABLED"
       }
     }

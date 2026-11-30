@@ -51,11 +51,11 @@ jobs:
         run: |
           docker network create enclave
           docker run --detach --name db --network enclave --env POSTGRES_PASSWORD=local --env POSTGRES_DB=grace_enclave postgres:16-alpine
-          timeout 60 sh -c 'until docker exec db pg_isready --username postgres --dbname grace_enclave; do sleep 1; done'
+          timeout 60 sh -c 'until docker exec db pg_isready --host 127.0.0.1 --username postgres --dbname grace_enclave; do sleep 1; done'
           docker exec db psql --username postgres --command "CREATE ROLE grace_owner LOGIN CREATEROLE PASSWORD 'owner'" --command "ALTER DATABASE grace_enclave OWNER TO grace_owner"
           database_url="postgres://grace_app:ci@db:5432/grace_enclave"
-          run=(--rm --network enclave --read-only --env "DATABASE_URL=$database_url")
-          docker run "${run[@]}" --env RDS_HOST=db --env RDS_DATABASE=grace_enclave --env RDS_SSLMODE=disable \
+          run=(--network enclave --read-only --env "DATABASE_URL=$database_url")
+          docker run --rm "${run[@]}" --env RDS_HOST=db --env RDS_DATABASE=grace_enclave --env RDS_SSLMODE=disable \
             --env MIGRATOR_USERNAME=grace_owner --env MIGRATOR_PASSWORD=owner grace-enclave node enclaveMigrate.js
           docker run "${run[@]}" --detach --name enclave --publish 8443:8443 \
             --env WEB_ORIGIN=https://app.example.test --env PUBLIC_API_ORIGIN=https://api.example.test grace-enclave

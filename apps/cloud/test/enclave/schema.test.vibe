@@ -4,7 +4,7 @@ import { NodeFileSystem } from "@effect/platform-node"
 import { Store, storeLayer, toText } from "@elizaos/cloud-worker"
 import { HttpClientRequest } from "effect/http"
 import { handleEnclaveRequest } from "../../src/enclaveRoutes.vibe"
-import { applyGraceMigrations, graceMigrationsDirectory, setGraceAppCredential } from "../../src/graceMigrations.vibe"
+import { applyGraceMigrations, graceMigrationsDirectory, revokeGraceAppCloudReads, setGraceAppCredential } from "../../src/graceMigrations.vibe"
 import { createStoreEnclaveDbClient } from "../../src/server.vibe"
 
 const household = "hh_schema"
@@ -109,6 +109,23 @@ describe('The enclave schema (spec/platform/phiEnclave.md, "Story: Cryptographic
       ]
       try expectDeep(refused.map(Exit.isFailure), [true, true, true])
       try expectDeep(try runAs("ConciergeAgent", household, "SELECT item_id FROM grace_vault_envelopes"), [])
+
+      const audit = [household, 1, "c".repeat(64)]
+      const temporary = "CREATE TEMP TABLE grace_audit_log (household_id text, seq bigint, entry_hash_hex text)"
+      try expectDeep(Exit.isFailure(try exit(runAs("PrimaryCaregiver", household, temporary))), true)
+      const database = toText((try run("SELECT current_database() AS name"))[0]?.name)
+      try run(`GRANT TEMPORARY ON DATABASE "${database}" TO grace_app`)
+      try runAs("PrimaryCaregiver", household, temporary)
+      try runAs("PrimaryCaregiver", household, "INSERT INTO pg_temp.grace_audit_log SELECT household_id, MAX(seq), $2::text FROM public.grace_audit_log WHERE household_id = $1 GROUP BY household_id", [household, audit[2]])
+      try expectDeep(Exit.isFailure(try exit(runAs("PrimaryCaregiver", household, badEntry.replaceAll("grace_audit_log", "public.grace_audit_log"), audit))), true)
+      try run("DROP TABLE pg_temp.grace_audit_log")
+      try run(`REVOKE TEMPORARY ON DATABASE "${database}" FROM grace_app`)
+
+      try run("CREATE TABLE accounts (id text)")
+      try run("CREATE TABLE sessions (id text)")
+      try run("GRANT SELECT ON accounts, sessions TO grace_app")
+      try revokeGraceAppCloudReads()
+      try expectDeep(try run("SELECT has_table_privilege('grace_app', 'accounts', 'SELECT') AS accounts, has_table_privilege('grace_app', 'sessions', 'SELECT') AS sessions"), [{ accounts: false, sessions: false }])
 
       const hex = "ab".repeat(16)
       const iv = "ab".repeat(12)

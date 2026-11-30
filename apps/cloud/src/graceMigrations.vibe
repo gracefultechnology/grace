@@ -49,6 +49,16 @@ export effect function applyGraceMigrations(now: number, directory: string = gra
   })
 }
 
+export effect function revokeGraceAppCloudReads() {
+  const store = try Store
+  try store.transaction(effect (tx) => {
+    const tables = try tx.query("SELECT format('%I.%I', n.nspname, c.relname) AS name FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relname IN ('accounts', 'sessions') AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'grace_app')")
+    for (const table of tables) {
+      try tx.query(`REVOKE ALL ON TABLE ${toText(table.name)} FROM grace_app`)
+    }
+  })
+}
+
 export effect function setGraceAppCredential(appDatabaseUrl: string) {
   const url = URL.parse(appDatabaseUrl)
   if (url === null || url.username !== "grace_app" || url.password.length === 0) {

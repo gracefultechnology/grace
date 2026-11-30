@@ -43,8 +43,8 @@ const RunTaskSchema = Schema.Struct({
 });
 const decodeRunTask = Schema.decodeUnknownOption(Schema.fromJsonString(RunTaskSchema));
 
-const StartedTaskSchema = Schema.Struct({ tasks: Schema.NonEmptyArray(Schema.Struct({ taskArn: Schema.NonEmptyString })) });
-const decodeStartedTask = Schema.decodeUnknownOption(Schema.fromJsonString(StartedTaskSchema));
+const RunTaskReplySchema = Schema.Struct({ tasks: Schema.Array(Schema.Struct({ taskArn: Schema.NonEmptyString })) });
+const decodeRunTaskReply = Schema.decodeUnknownOption(Schema.fromJsonString(RunTaskReplySchema));
 
 const StoppedTaskSchema = Schema.Struct({
   tasks: Schema.NonEmptyArray(Schema.Struct({
@@ -339,10 +339,13 @@ function formatEnclaveLines(report: EnclaveCheckReport): readonly string[] {
   return lines;
 }
 
-function runAws(args: readonly string[]): { readonly ok: boolean; readonly output: string } {
+const MIGRATION_STARTED_BY = "grace-cli-enclave-migrate";
+const AWS_EXITS_BEFORE_REQUEST: readonly (number | null)[] = [252, 253];
+
+function runAws(args: readonly string[]): { readonly ok: boolean; readonly neverSent: boolean; readonly output: string } {
   const result = spawnSync("aws", [...args, "--output", "json"], { encoding: "utf8" });
-  if (result.error) return { ok: false, output: result.error.message };
-  return { ok: result.status === 0, output: result.status === 0 ? result.stdout : result.stderr.trim() };
+  if (result.error) return { ok: false, neverSent: result.pid === 0, output: result.error.message };
+  return { ok: result.status === 0, neverSent: AWS_EXITS_BEFORE_REQUEST.includes(result.status), output: result.status === 0 ? result.stdout : result.stderr.trim() };
 }
 
 function runMigration(rawTask: string | undefined, dryRun: boolean, cwd: string): CommandResult {
@@ -359,12 +362,20 @@ function runMigration(rawTask: string | undefined, dryRun: boolean, cwd: string)
     return { ok: true, data: { action: "dry-run", task }, lines: [`would run ${task.taskDefinition} on ${task.cluster}`] };
   }
 
-  const started = runAws(["ecs", "run-task", "--cli-input-json", JSON.stringify(task)]);
-  if (!started.ok) return { ok: false, message: `aws ecs run-task failed: ${started.output}` };
-  const startedTask = decodeStartedTask(started.output);
-  if (Option.isNone(startedTask)) return { ok: false, message: `aws ecs run-task started no task: ${started.output}` };
+  const started = runAws(["ecs", "run-task", "--cli-input-json", JSON.stringify({ ...task, startedBy: MIGRATION_STARTED_BY })]);
+  const reply = started.ok ? Option.getOrUndefined(decodeRunTaskReply(started.output)) : undefined;
+  const taskArn = reply?.tasks[0]?.taskArn;
+  if (taskArn === undefined) {
+    const notStarted = started.neverSent || reply !== undefined;
+    return {
+      ok: false,
+      message: notStarted
+        ? `aws ecs run-task started no task: ${started.output}`
+        : `Migration outcome unknown: aws ecs run-task gave no usable reply, and may have started a task. Look for it with "aws ecs list-tasks --cluster ${task.cluster} --started-by ${MIGRATION_STARTED_BY}", with and without "--desired-status STOPPED", before running it again. ${started.output}`.trim(),
+      data: { action: "migrate", outcome: notStarted ? "not-started" : "unknown" },
+    };
+  }
 
-  const taskArn = startedTask.value.tasks[0].taskArn;
   const target = ["--cluster", task.cluster, "--tasks", taskArn];
   const waited = runAws(["ecs", "wait", "tasks-stopped", ...target]);
   const described = waited.ok ? runAws(["ecs", "describe-tasks", ...target]) : waited;

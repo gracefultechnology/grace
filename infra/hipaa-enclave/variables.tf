@@ -198,13 +198,6 @@ variable "zone1_baa_executed" {
   nullable    = false
 }
 
-variable "dispatch_ul_baa_executed" {
-  description = "Whether the BAA with the UL emergency dispatch provider has been executed."
-  type        = bool
-  default     = false
-  nullable    = false
-}
-
 variable "telnyx_baa_executed" {
   description = "Whether the Telnyx BAA has been executed; outbound voice stays off until it is."
   type        = bool

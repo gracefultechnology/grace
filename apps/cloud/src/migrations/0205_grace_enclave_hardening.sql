@@ -6,6 +6,7 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'rds_pgaudit') THEN
     CREATE ROLE rds_pgaudit NOLOGIN;
   END IF;
+  EXECUTE format('REVOKE TEMPORARY ON DATABASE %I FROM PUBLIC', current_database());
   IF to_regclass('public.accounts') IS NOT NULL THEN
     REVOKE ALL ON TABLE public.accounts FROM grace_app;
   END IF;
@@ -38,13 +39,14 @@ CREATE POLICY grace_audit_merkle_batches_rls_insert ON grace_audit_merkle_batche
 CREATE OR REPLACE FUNCTION grace_enforce_audit_chain()
 RETURNS TRIGGER
 LANGUAGE plpgsql
+SET search_path = pg_catalog, public, pg_temp
 AS $$
 DECLARE
   v_seq BIGINT;
   v_hash TEXT;
 BEGIN
   SELECT seq, entry_hash_hex INTO v_seq, v_hash
-  FROM grace_audit_log
+  FROM public.grace_audit_log
   WHERE household_id = NEW.household_id
   ORDER BY seq DESC
   LIMIT 1;
