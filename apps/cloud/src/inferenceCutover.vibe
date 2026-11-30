@@ -1,0 +1,107 @@
+// spec/app/conversation.md, "Story: Talk with Grace through her cloud voice"
+import { type InferenceCache, legacyInferenceReplayKey, readIdentity, Store } from "@elizaos/cloud-worker"
+
+error CutoverRefused { problem: string }
+
+const commitPage = `
+for n,key in ipairs(KEYS) do
+  local field,state=ARGV[2*n-1],ARGV[2*n]
+  local stored=redis.call('HGET',key,field)
+  if stored and stored~=state then return 0 end
+end
+for n,key in ipairs(KEYS) do
+  local field,state=ARGV[2*n-1],ARGV[2*n]
+  redis.call('HSETNX',key,field,state)
+  if redis.call('HGET',key,field)~=state then return 0 end
+end
+return 1`
+
+const stopOldAdmission = `
+local epoch=redis.call('GET',KEYS[1])
+local previous=redis.call('GET',KEYS[2])
+local sealed=redis.call('GET',KEYS[3])
+if (epoch and epoch~=ARGV[1]) or (previous and previous~=ARGV[1]) or (sealed and sealed~=ARGV[1]) then return 0 end
+if ARGV[2]=='sealed' and not epoch and not previous then return 0 end
+if epoch or sealed then redis.call('SETNX',KEYS[2],epoch or sealed); redis.call('DEL',KEYS[1],KEYS[3]) end
+return 1`
+
+const storedState = Schema.decodeUnknownEffect(Schema.Literals(["historical", "historical-repeat"]))
+const scanPage = Schema.decodeUnknownEffect(Schema.Tuple([Schema.String, Schema.Array(Schema.String)]))
+const paidReceipts = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({
+  hold_key: Schema.String, organization_id: Schema.String, service: Schema.Literals(["chat", "tts", "stt"]),
+  request_fingerprint: Schema.String, state: Schema.Literals(["free", "chargeable"])
+})))
+const fingerprint = /^(.+):(chat|tts|stt):([a-f0-9]{64})$/
+
+interface Replay { readonly key: string; readonly digest: string; readonly state: "free" | "chargeable" }
+
+effect function command(cache: InferenceCache, args: ReadonlyArray<string | number>) {
+  return try tryPromise({ try: () => cache.command(args), catch: () => new CutoverRefused({ problem: "the inference cache is unavailable" }) })
+}
+
+effect function replay(cache: InferenceCache, prefix: string, previous: string, state: Replay["state"]): Replay!CutoverRefused {
+  const match = previous.startsWith(prefix) ? fingerprint.exec(previous.slice(prefix.length)) : null
+  if (!match || !match[1] || !match[2] || !match[3]) throw new CutoverRefused({ problem: "an old request has an unrecognized fingerprint" })
+  return { key: legacyInferenceReplayKey(cache, match[1], match[2] === "chat" ? "inference" : "speech"), digest: match[3], state }
+}
+
+effect function copyPage(cache: InferenceCache, page: ReadonlyArray<Replay>) {
+  if (page.length === 0) return
+  const result = try command(cache, ["EVAL", commitPage, page.length, ...page.map((item) => item.key), ...page.flatMap((item) => [item.digest, item.state])])
+  if (result !== 1) throw new CutoverRefused({ problem: "a replay state disagrees with an earlier import" })
+}
+
+export effect function retirePrepaidTickets(cache: InferenceCache, digest: string, environment: "staging" | "production") {
+  const namespace = `{admission:${digest}}:`
+  const requests = namespace + "request:"
+  return try (try Store).transaction(effect (tx) => {
+    try tx.query("SELECT pg_advisory_xact_lock(4242001)")
+    const identity = try readIdentity(tx)
+    if (identity.kind !== "identified" || identity.digest !== digest || identity.environment !== environment) throw new CutoverRefused({ problem: "the database identity does not match the deployment" })
+    try tx.query("LOCK TABLE cached_admission_cutover, cached_service_tickets IN ACCESS EXCLUSIVE MODE")
+    const unfinished = try tx.query("SELECT 1 FROM cached_service_tickets WHERE reconciled_at IS NULL OR cache_pruned_at IS NULL LIMIT 1")
+    if (unfinished.length !== 0) throw new CutoverRefused({ problem: "the previous Worker still has unsettled or unpruned tickets" })
+    const cutover = (try tx.query("SELECT epoch,sealed FROM cached_admission_cutover WHERE singleton"))[0]
+    if (cutover && (typeof cutover.epoch !== "string" || typeof cutover.sealed !== "boolean")) throw new CutoverRefused({ problem: "the previous database epoch is unreadable" })
+    if (try command(cache, ["EVAL", stopOldAdmission, 3, namespace + "ledger", namespace + "retired-ledger", namespace + "sealed", typeof cutover?.epoch === "string" ? cutover.epoch : "", cutover?.sealed === true ? "sealed" : "open"]) !== 1) throw new CutoverRefused({ problem: "the previous cache epoch has changed" })
+    let stored = 0
+    let last = ""
+    for (;;) {
+      const page = try paidReceipts(try tx.query(`SELECT hold_key,organization_id,service,request_fingerprint,
+        CASE WHEN receipt IN ('release','missing') THEN 'free' WHEN receipt='unknown' THEN 'chargeable'
+             WHEN (receipt::jsonb)->>'kind'='unknown' OR ((receipt::jsonb)->>'kind'='known' AND ((receipt::jsonb)->>'actual')::numeric>0) THEN 'chargeable'
+             WHEN (receipt::jsonb)->>'kind'='release' OR ((receipt::jsonb)->>'kind'='known' AND ((receipt::jsonb)->>'actual')::numeric=0) THEN 'free' END AS state
+        FROM cached_service_tickets WHERE hold_key>$1 AND request_fingerprint IS NOT NULL ORDER BY hold_key LIMIT 128`, [last]))
+      const imported: Replay[] = []
+      for (const row of page) {
+        if (!row.request_fingerprint.startsWith(`${requests}${row.organization_id}:${row.service}:`)) throw new CutoverRefused({ problem: "a settled receipt belongs to a different account or service" })
+        imported.push(try replay(cache, requests, row.request_fingerprint, row.state))
+        last = row.hold_key
+      }
+      try copyPage(cache, imported)
+      stored += page.length
+      if (page.length < 128) break
+    }
+    let cursor = "0"
+    let retained = 0
+    do {
+      const [next, keys] = try scanPage(try command(cache, ["SCAN", cursor, "MATCH", requests + "*", "COUNT", 128]))
+      cursor = next
+      if (keys.length !== 0) {
+        const values = try Schema.decodeUnknownEffect(Schema.Array(Schema.String))(try command(cache, ["MGET", ...keys]))
+        if (values.length !== keys.length) throw new CutoverRefused({ problem: "the previous cache changed during its replay import" })
+        const imported: Replay[] = []
+        for (const [index, value] of values.entries()) {
+          const state = try storedState(value)
+          imported.push(try replay(cache, requests, keys[index] ?? "", state === "historical-repeat" ? "chargeable" : "free"))
+        }
+        try copyPage(cache, imported)
+        retained += keys.length
+      }
+    } while (cursor !== "0")
+    try tx.query("UPDATE cached_admission_cutover SET sealed=false WHERE singleton AND sealed")
+    const fence = try tx.query("SELECT 1 FROM pg_constraint WHERE conrelid='cached_admission_cutover'::regclass AND conname='grace_prepaid_admission_retired'")
+    if (fence.length === 0) try tx.query("ALTER TABLE cached_admission_cutover ADD CONSTRAINT grace_prepaid_admission_retired CHECK (NOT sealed)")
+    return { settledReceipts: stored, cachedFingerprints: retained }
+  })
+}

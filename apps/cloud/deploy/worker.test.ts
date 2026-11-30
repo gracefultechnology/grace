@@ -1,5 +1,9 @@
 // spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"; spec/app/setup.md, "Story: Approve a password backup in my browser"
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
+import { createHash } from "node:crypto";
+import { inferenceCacheFor, legacyInferenceReplayKey, storeLayer, type InferenceCache } from "@elizaos/cloud-worker";
+import { retirePrepaidTickets } from "../dist/src/inferenceCutover.js";
 import fs from "node:fs";
 import http from "node:http";
 import net from "node:net";
@@ -109,6 +113,8 @@ async function startDatabase() {
       WHERE nextval('health_identity_reads') > 0`);
     return {
       origin: { scheme: "postgres", host: "127.0.0.1", port, user: "postgres", database: "postgres", password: Redacted.make("fixture") } as const,
+      url: `postgres://postgres@127.0.0.1:${port}/postgres`,
+      sql,
       reads: () => Number(sql("SELECT CASE WHEN is_called THEN last_value ELSE 0 END FROM health_identity_reads")),
       close,
     };
@@ -221,4 +227,61 @@ test("boots Grace Cloud in local workerd and serves assetlinks, SPA assets, CSP,
   const health = yield* Effect.promise(() => requestWithHost(url, apiHost, "/api/health"));
   expect(health.status).toBe(503);
   expect(pg.reads()).toBeGreaterThan(reads);
+}));
+
+test('retire prepaid speech and chat after preserving each account’s receipts (spec/app/conversation.md, "Story: Talk with Grace through her cloud voice")', Effect.gen(function* () {
+  const pg = yield* database;
+  const { CLOUD_IDENTITY_DIGEST: digest, PUBLIC_API_ORIGIN, WEB_ORIGIN } = wrangler.env.staging.vars;
+  if (!digest || !PUBLIC_API_ORIGIN || !WEB_ORIGIN) throw new Error("Missing staging bindings");
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "grace-replay-cache-"));
+  const socket = path.join(directory, "redis.sock");
+  const redis = spawn("redis-server", ["--dir", directory, "--save", "", "--appendonly", "no", "--port", "0", "--unixsocket", socket], { stdio: ["ignore", "pipe", "inherit"] });
+  const closed = once(redis, "close");
+  try {
+    yield* Effect.promise(async () => {
+      let available = "";
+      for await (const line of redis.stdout.iterator({ destroyOnReturn: false })) {
+        available += String(line);
+        if (/ready to accept connections/i.test(available)) return;
+      }
+      throw new Error("Redis stopped before accepting connections");
+    });
+    const location = inferenceCacheFor({ CLOUD_PROFILE: fs.readFileSync(path.join(cloudDir, "profile.json"), "utf8"), CLOUD_ENVIRONMENT: "staging", CLOUD_IDENTITY_DIGEST: digest,
+      PUBLIC_API_ORIGIN, WEB_ORIGIN, INFERENCE_CACHE_URL: "http://127.0.0.1", INFERENCE_CACHE_TOKEN: "fixture" });
+    if (!location) throw new Error("Missing cache namespace");
+    const cache: InferenceCache = { ...location, async command(args) {
+      const result = execFileSync("redis-cli", ["-s", socket, "--json", ...args.map(String)], { encoding: "utf8" });
+      return JSON.parse(result) as unknown;
+    } };
+    const namespace = `{admission:${digest}}:`;
+    const digestOf = (id: string) => createHash("sha256").update(id).digest("hex");
+    const hello = digestOf("hello");
+    const speak = digestOf("speak");
+    const retry = digestOf("retry");
+    const requests = `${namespace}request:customer:`;
+    pg.sql(`CREATE TABLE cached_admission_cutover(singleton boolean PRIMARY KEY, epoch text, sealed boolean);
+      CREATE TABLE cached_service_tickets(hold_key text PRIMARY KEY,organization_id text,service text,request_fingerprint text,receipt text,reconciled_at bigint,cache_pruned_at bigint);
+      INSERT INTO cached_admission_cutover VALUES (true,'epoch-a',true);
+      INSERT INTO cached_service_tickets VALUES ('a','customer','chat','${requests}chat:${hello}','{"kind":"known","actual":9}',1,1),
+        ('b','customer','tts','${requests}tts:${speak}','{"kind":"release"}',NULL,NULL)`);
+    const retire = Effect.provide(retirePrepaidTickets(cache, digest, "staging"), storeLayer({ kind: "pg", url: pg.url }));
+    yield* Effect.promise(() => cache.command(["SET", namespace + "ledger", "epoch-a"]));
+    yield* Effect.promise(() => cache.command(["SET", namespace + "sealed", "epoch-a"]));
+    yield* Effect.promise(() => cache.command(["SET", requests + "tts:" + retry, "historical-repeat"]));
+    expect((yield* Effect.flip(retire))._tag).toBe("CutoverRefused");
+    expect(yield* Effect.promise(() => cache.command(["GET", namespace + "ledger"]))).toBe("epoch-a");
+    pg.sql("UPDATE cached_service_tickets SET reconciled_at=1,cache_pruned_at=1 WHERE hold_key='b'");
+    const expected = { settledReceipts: 2, cachedFingerprints: 1 };
+    expect(yield* retire).toEqual(expected);
+    expect(yield* retire).toEqual(expected);
+    expect(pg.sql("SELECT count(*) FROM cached_service_tickets WHERE reconciled_at IS NOT NULL")).toBe("2");
+    expect(() => pg.sql("UPDATE cached_admission_cutover SET sealed=true")).toThrow();
+    expect(yield* Effect.promise(() => cache.command(["GET", namespace + "ledger"]))).toBeNull();
+    expect(yield* Effect.promise(() => cache.command(["HGET", legacyInferenceReplayKey(cache, "customer", "inference"), hello]))).toBe("chargeable");
+    expect(yield* Effect.promise(() => cache.command(["HMGET", legacyInferenceReplayKey(cache, "customer", "speech"), speak, retry]))).toEqual(["free", "chargeable"]);
+    expect(yield* Effect.promise(() => cache.command(["EXISTS", legacyInferenceReplayKey(cache, "someone-else", "speech")]))).toBe(0);
+  } finally {
+    redis.kill();
+    yield* Effect.promise(() => closed.finally(() => fs.rmSync(directory, { recursive: true, force: true })));
+  }
 }));

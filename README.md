@@ -69,6 +69,18 @@ The Worker reads the environment's `CLOUD_PROFILE` binding at startup. The profi
 API origin, web origin and database identity must match the Worker bindings.
 Register the native client in the same database with `elizaos-cloud client apply`.
 
+When retiring the prepaid inference Worker, pause its traffic and scheduled jobs
+and finish its ticket reconciliation. Set `CLOUD_ENVIRONMENT`, `DATABASE_URL`,
+`INFERENCE_CACHE_REST_URL` and `INFERENCE_CACHE_REST_TOKEN` for the same Grace
+environment, then run `pnpm --filter @grace/cloud migrate --retire-prepaid-tickets`.
+The operation checks the reviewed database identity and cache epoch. It waits
+for settled, pruned tickets by refusing while any are outstanding. It closes old
+cache admission, imports and verifies legacy replay receipts and fences the old
+SQL writer. A retry resumes the same transfer. Keep traffic paused if the transfer
+fails. After it succeeds, send traffic only to the read-only Worker and run
+its scheduled accounting against the same database and cache. Redeploying the
+prepaid Worker requires a separate recovery of its admission epoch and SQL fence.
+
 Drain active speech relay connections before applying the `speech-v2` Wrangler
 migration. It retires the `SpeechRelayCoordinator` namespace. The retired class
 kept its active relay and revocation flag in memory.
