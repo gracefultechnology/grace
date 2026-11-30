@@ -126,6 +126,6 @@ export function application(plugin: SurfacePlugin | undefined, wifi?: WiFiPlugin
   const noticed = Layer.provideMerge(notices(wifi, platform.native ? platform.reminders ?? reminderPlugin : undefined), walked)
   const shell = Layer.provideMerge(Layer.mergeAll(pageHost(platform.openPrivateVerificationApp), started, persistPreferences(records), connectivity(wifi), keyboard(plugin), guidance, browserGuide(platform.native, host.guideDecision), graceAccount(platform.native, cloud !== undefined, platform.account), passwords(platform.vault ?? vault, platform.backup ?? backup)), noticed)
   const managed = Layer.provideMerge(Layer.mergeAll(managedReads(platform.native), applyDeviceChoices(platform.native ? platform.display ?? preferenceDevice : undefined), fileLibrary(platform.account ?? accountPlugin)), shell)
-  const controlled = Layer.provideMerge(Layer.mergeAll(replyControls, conversation(cloud)), managed)
+  const controlled = Layer.provideMerge(Layer.mergeAll(replyControls, conversation(cloud ?? (platform.native || platform.agent !== undefined ? undefined : "browser"))), managed)
   return Layer.provideMerge(Layer.mergeAll(graceTurns(platform.agent), graceSpeech(platform.native, platform.wake ?? (platform.native ? wakePlugin : undefined))), controlled)
 }

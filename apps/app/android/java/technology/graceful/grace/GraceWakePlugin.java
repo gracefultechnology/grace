@@ -31,6 +31,7 @@ import org.json.JSONObject;
 })
 public final class GraceWakePlugin extends Plugin {
  private static final String MICROPHONE = "microphone";
+ private static final int USAGE_VIRTUAL_SOURCE = 15;
  private final ExecutorService worker = Executors.newSingleThreadExecutor();
  private final List<PluginCall> stops = new ArrayList<>();
  private final List<PluginCall> chimes = new ArrayList<>();
@@ -216,7 +217,10 @@ public final class GraceWakePlugin extends Plugin {
  }
 
  private boolean playbackActive() {
-  return audio.isMusicActive();
+  if (!audio.isMusicActive()) return false;
+  var playing = audio.getActivePlaybackConfigurations();
+  return playing.isEmpty() || playing.stream().anyMatch(player ->
+   player.getAudioAttributes().getUsage() != USAGE_VIRTUAL_SOURCE);
  }
 
  private void complete(GraceWakeDetector.Capture session, boolean heard, boolean failed) {

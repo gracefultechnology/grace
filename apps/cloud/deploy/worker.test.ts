@@ -1,12 +1,15 @@
 // spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"; spec/app/setup.md, "Story: Approve a password backup in my browser"
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Test from "@alchemy.run/test/Vitest";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { expect } from "vitest";
 import { hashAssetDirectory, resolveStage } from "vibestack/alchemy";
 
@@ -74,6 +77,47 @@ function requestWithHost(baseUrl: string, host: string, requestPath: string, met
   });
 }
 
+async function startDatabase() {
+  const binaries = execFileSync("pg_config", ["--bindir"], { encoding: "utf8" }).trim();
+  const run = (name: string, args: string[]) => execFileSync(path.join(binaries, name), args, { encoding: "utf8" }).trim();
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "grace-workerd-postgres-"));
+  const data = path.join(directory, "data");
+  let started = false;
+  function close() {
+    try {
+      if (started) run("pg_ctl", ["-D", data, "-m", "immediate", "-w", "stop"]);
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
+  }
+  try {
+    run("initdb", ["-D", data, "--no-sync", "--auth=trust", "--username=postgres"]);
+    const reserved = net.createServer().listen(0, "127.0.0.1");
+    await new Promise<void>((resolve, reject) => reserved.once("listening", resolve).once("error", reject));
+    const address = reserved.address();
+    await new Promise<void>((resolve, reject) => reserved.close((error) => error ? reject(error) : resolve()));
+    if (!address || typeof address === "string") throw new Error("PostgreSQL needs a loopback TCP port");
+    const port = address.port;
+    run("pg_ctl", ["-D", data, "-l", path.join(directory, "postgres.log"), "-o", `-h 127.0.0.1 -p ${port} -c unix_socket_directories=''`, "-w", "start"]);
+    started = true;
+    const sql = (statement: string) => run("psql", ["-XAt", "-v", "ON_ERROR_STOP=1", "-h", "127.0.0.1", "-p", String(port), "-U", "postgres", "-c", statement]);
+    const identity = wrangler.env.staging.vars.CLOUD_IDENTITY_DIGEST;
+    if (!identity || !/^[a-f0-9]{64}$/.test(identity)) throw new Error("Invalid staging database identity");
+    sql(`CREATE SEQUENCE health_identity_reads;
+      CREATE VIEW cloud_identity AS
+      SELECT true AS singleton, '${identity}'::text AS digest, 'staging'::text AS environment
+      WHERE nextval('health_identity_reads') > 0`);
+    return {
+      origin: { scheme: "postgres", host: "127.0.0.1", port, user: "postgres", database: "postgres", password: Redacted.make("fixture") } as const,
+      reads: () => Number(sql("SELECT CASE WHEN is_called THEN last_value ELSE 0 END FROM health_identity_reads")),
+      close,
+    };
+  } catch (error) {
+    close();
+    throw error;
+  }
+}
+
 const GraceCloudWorkerdStack = Alchemy.Stack(
   "GraceCloudWorkerdTest",
   {
@@ -81,6 +125,8 @@ const GraceCloudWorkerdStack = Alchemy.Stack(
     state: Alchemy.localState(),
   },
   Effect.gen(function* () {
+    const { origin } = yield* database;
+    const hyperdrive = yield* Cloudflare.Hyperdrive.Connection("Hyperdrive", { origin, dev: { ...origin, sslmode: "disable" } });
     const assets = hashAssetDirectory(fixtureAssetsDir);
     const signInEmail = yield* Cloudflare.Email.SendEmail("SIGN_IN_EMAIL", {
       allowedSenderAddresses: [...(wrangler.env.staging.send_email[0]?.allowed_sender_addresses ?? ["signin@auth.graceforseniors.com"])],
@@ -104,6 +150,7 @@ const GraceCloudWorkerdStack = Alchemy.Stack(
         ...wrangler.env.staging.vars,
         WEB_ORIGIN: localWebOrigin,
         PUBLIC_API_ORIGIN: localApiOrigin,
+        HYPERDRIVE: hyperdrive,
         AI: Cloudflare.Workers.AI(),
         SIGN_IN_EMAIL: signInEmail,
       },
@@ -118,10 +165,12 @@ const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
   stage,
 });
 
+const database = beforeAll(Effect.promise(startDatabase));
 const stack = beforeAll(deploy(GraceCloudWorkerdStack));
 afterAll(
   Effect.gen(function* () {
-    yield* destroy(GraceCloudWorkerdStack);
+    const pg = yield* database;
+    yield* destroy(GraceCloudWorkerdStack).pipe(Effect.ensuring(Effect.sync(() => pg.close())));
     fs.rmSync(fixtureAssetsDir, { recursive: true, force: true });
   }),
 );
@@ -167,6 +216,9 @@ test("boots Grace Cloud in local workerd and serves assetlinks, SPA assets, CSP,
   const unknownOrigin = yield* Effect.promise(() => requestWithHost(url, "foreign.example.test", "/"));
   expect(unknownOrigin.status).toBe(404);
 
+  const pg = yield* database;
+  const reads = pg.reads();
   const health = yield* Effect.promise(() => requestWithHost(url, apiHost, "/api/health"));
-  expect([200, 503]).toContain(health.status);
+  expect(health.status).toBe(503);
+  expect(pg.reads()).toBeGreaterThan(reads);
 }));

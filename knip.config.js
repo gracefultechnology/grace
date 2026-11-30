@@ -127,6 +127,9 @@ export default {
         "deploy/**/*.{ts,vibe}",
         "src/**/*.{ts,vibe,vibex}",
         "test/**/*.{ts,vibe,vibex}"
+      ],
+      "ignoreBinaries": [
+        "pg_config"
       ]
     }
   }

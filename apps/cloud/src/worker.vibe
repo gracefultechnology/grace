@@ -9,6 +9,7 @@ const sessionCookie = "__Host-eliza-session="
 const sessionToken = /^eliza_session_[A-Za-z0-9_-]{43}$/
 const hostedSessionRoutes: ReadonlySet<string> = new Set<`${"GET" | "POST"} /${string}`>([
   "GET /api/v1/billing/limits",
+  "POST /api/v1/chat/completions",
   "POST /api/v1/subscription/redeem",
   "POST /api/v1/subscriptions/checkout",
   "POST /api/v1/subscriptions/portal",
@@ -56,7 +57,7 @@ const cloud = graceCloudWorker<GraceCloud>(async (request, _env, db, account) =>
   })
 })
 
-export default {
+const worker = {
   scheduled: cloud.scheduled,
   async fetch(request: Request, env: GraceCloud, lifetime?: Parameters<typeof cloud.fetch>[2]) {
     const url = new URL(request.url)
@@ -85,3 +86,24 @@ export default {
     return cloud.fetch(stripeWebhookRequest(hostedSessionRequest(forwarded, url, env.WEB_ORIGIN), url), env, lifetime)
   }
 }
+
+export function hostedWorker(profile: string) {
+  const environments = new WeakMap<GraceCloud, GraceCloud>()
+  function configured(env: GraceCloud): GraceCloud {
+    const existing = environments.get(env)
+    if (existing !== undefined) return existing
+    const bindings = { ...env, CLOUD_PROFILE: profile }
+    environments.set(env, bindings)
+    return bindings
+  }
+  return {
+    fetch(request: Request, env: GraceCloud, lifetime?: Parameters<typeof cloud.fetch>[2]) {
+      return worker.fetch(request, configured(env), lifetime)
+    },
+    scheduled(event: Parameters<typeof cloud.scheduled>[0], env: GraceCloud) {
+      return worker.scheduled(event, configured(env))
+    }
+  }
+}
+
+export default worker

@@ -42,6 +42,7 @@ interface AccountPlugin {
   browserGuideLease(): Promise<unknown>;
   inboxArrival(input: { lease: string; cursor?: string }): Promise<unknown>;
   chooseBrowserLink(input: { lease: string; goal: string; candidates: readonly { id: string; label: string }[] }): Promise<unknown>;
+  speechDisclosure(): Promise<AccountStatus>;
   startSpeech(): Promise<unknown>;
   stopSpeech(input: { sessionId: string }): Promise<void>;
   addListener(event: "sessionChanged", listener: (status: AccountStatus) => void): Promise<PluginListenerHandle>;

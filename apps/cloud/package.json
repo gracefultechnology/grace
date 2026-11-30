@@ -5,7 +5,7 @@
   "private": true,
   "scripts": {
     "build": "(node -e \"process.exit(process.env.TURBO_HASH ? 0 : 1)\" || pnpm -w all //#gen) && pnpm --dir ../../vendor/eliza --filter @elizaos/cloud --filter @repo/design-system run build && pnpm --dir ../../vendor/eliza --filter @elizaos/cloud-worker run build && vibelang -p tsconfig.json && pnpm run bundle:worker",
-    "bundle:worker": "esbuild dist/src/worker.js --bundle --format=esm --platform=node --conditions=workerd --conditions=worker --external:cloudflare:* --external:pg-native --banner:js=\"import { createRequire as __graceCreateRequire } from 'node:module'; const require = __graceCreateRequire(import.meta.url);\" --outfile=dist/bundle/worker.mjs",
+    "bundle:worker": "esbuild deploy/hosted.mjs --bundle --format=esm --platform=node --conditions=workerd,worker --external:cloudflare:* --external:pg-native --banner:js=\"import { createRequire as __graceCreateRequire } from 'node:module'; const require = __graceCreateRequire('/worker.mjs');\" --outfile=dist/bundle/worker.mjs",
     "typecheck": "vibelang --noEmit -p . && tsc --noEmit -p deploy/tsconfig.json",
     "test": "vitest run",
     "test:deploy": "ALCHEMY_FAST_DISTILLED=1 vitest run --config deploy/vitest.config.ts",

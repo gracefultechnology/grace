@@ -35,9 +35,8 @@ done elsewhere or Grace's opening line.
 Grace is voice-first: the Mic switch is on by default, as in the prototype
 (owner decision, November 23). Once the person has agreed to the voice notice
 and the microphone is allowed, opening Grace starts listening
-([workspace](./workspace.md)) and she then says her opening line inside that
-same voice exchange, so one speech connection serves her greeting and the
-answer; in a voice exchange she keeps listening after each reply. Listening stops when no word is
+([workspace](./workspace.md)). Her written greeting appears before microphone
+setup. One speech connection serves the spoken greeting and the answer; in a voice exchange she keeps listening after each reply. Listening stops when no word is
 heard for eight seconds, after a second unusable utterance, on a speech
 failure, or when the person turns the switch off, taps Type or Pause; Talk
 turns it on again. Recognition is in the cloud, so the eight-second limit
@@ -603,31 +602,37 @@ pure def sometimesReplyStreamed(c: Conversation): bool = c.streamed >= 2 and c.t
 ### A turn may start without her words, marked with where it came from
 
 A page event, a report of what was done on another surface and Grace's
-opening line start a turn that is not hers. The opening line greets her when
-she opens Grace: a hello for the time of day when the transcript is empty, and
-"Welcome back" when there are earlier messages and Grace was closed for at
-least five minutes; a quicker reopening has no greeting. The host chooses it
-and starts it once per opening. Her tap on an Ask Grace button, such as
+opening line start a turn that is not hers. The tablet writes its greeting immediately on each ordinary chat
+opening, including offline. It says hello for the time of day on an empty
+transcript and welcomes her back on every reopening with earlier messages.
+The greeting keeps her prior question and answer choices. Her tap on an Ask Grace button, such as
 Email's or Settings' "Ask Grace to help" or Home Calendar's "Ask Grace to
 add to your calendar.", starts a turn that is hers, marked
 `AskedForHelp`: only she can start it, and the host tells Grace what she
-asked help with. Any of these turns adds no message in her name, retires an
-open question without answering it, and starts only while Grace is idle with
-the microphone off; the opening line may also start while she listens in a
-voice exchange that has heard nothing yet, and keeps that exchange. Whether the current turn was hers is what the request
+asked help with. These other turns add no message in her name, retire an open question
+without answering it and start only while Grace is idle with the microphone off. Whether the current turn was hers is what the request
 record reads: Ask Grace is a tap of hers, and nothing the host starts is.
 
 ```quint
 pure def canHostTurn(c: Conversation, origin: TurnOrigin, by: ConversationActor): bool =
   (if (origin == AskedForHelp) by == ConversationUser else by == ConversationRuntime) and
-  origin != HerRequest and
-  ((c.turn == Ready and not(c.voice)) or (origin == OpeningLine and c.turn == Listening and c.voice))
+  origin != HerRequest and origin != OpeningLine and c.turn == Ready and not(c.voice)
 pure def hostTurn(c: Conversation, origin: TurnOrigin, by: ConversationActor): Conversation =
   { ...c, turn: Thinking, generation: c.generation + 1, streamed: 0, origin: origin,
     question: false, answers: List() }
 pure def stepHostTurnsNeverSpeakForHer(before: Conversation, via: str, after: Conversation): bool =
   via == "hostTurn" implies after.messages == before.messages and after.origin != HerRequest and
     (after.voice implies after.origin == OpeningLine and before.voice)
+pure def openingLine(returning: bool, hour: int): str =
+  if (returning) "Welcome back. What else can I help with?"
+  else if (hour < 12) "Good morning. What can I help with?"
+  else if (hour < 17) "Good afternoon. What can I help with?"
+  else "Good evening. What can I help with?"
+pure def canGreet(c: Conversation, token: int, hour: int, audible: bool, by: ConversationActor): bool =
+  by == ConversationRuntime and token == c.generation and hour >= 0 and hour < 24 and c.turn == Ready and not(c.voice)
+pure def greet(c: Conversation, token: int, hour: int, audible: bool, by: ConversationActor): Conversation =
+  { ...appended(GraceMessage, openingLine(c.messages.length() > 0, hour), c), turn: if (audible) Speaking else Ready,
+    generation: c.generation + 1, streamed: 0, origin: OpeningLine }
 pure def sometimesOpeningLine(c: Conversation): bool =
   c.origin == OpeningLine and c.messages.length() == 1 and c.turn != Thinking
 pure def sometimesAskedForHelp(c: Conversation): bool = c.origin == AskedForHelp and c.turn == Thinking
