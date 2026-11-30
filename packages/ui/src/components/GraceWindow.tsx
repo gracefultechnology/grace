@@ -160,7 +160,7 @@ export function GraceWindow({ size = "expanded", open = true, onClosed, height, 
     >
       <span
         aria-hidden
-        className="pointer-events-none absolute inset-x-0 top-0 z-[1] h-[100px] rounded-t-window bg-linear-to-b from-background/85 via-background/40 via-65% to-transparent"
+        className="pointer-events-none absolute inset-x-0 top-0 z-[1] h-[100px] rounded-t-window bg-linear-to-b from-background/55 via-background/15 via-70% to-transparent backdrop-blur-soft group-data-moving/grace:backdrop-blur-none"
       />
       {header}
       <div
@@ -177,7 +177,7 @@ export function GraceWindow({ size = "expanded", open = true, onClosed, height, 
           <>
             <span
               aria-hidden
-              className={cn("pointer-events-none absolute inset-x-0 bottom-0 z-[1] rounded-b-window bg-linear-to-t from-background/90 via-background/50 via-60% to-transparent", expanded ? "h-[120px]" : "h-[110px]")}
+              className={cn("pointer-events-none absolute inset-x-0 bottom-0 z-[1] rounded-b-window bg-linear-to-t from-background/75 via-background/35 via-60% to-transparent backdrop-blur-fade group-data-moving/grace:backdrop-blur-none", expanded ? "h-[120px]" : "h-[110px]")}
             />
             <div ref={dockRef} className="absolute inset-x-4 bottom-4 z-[2]">{dock}</div>
           </>
