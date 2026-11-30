@@ -497,9 +497,7 @@ effect function watchWakeTimers(workspace: Workspaces.Shape, connected: SpeechRe
   })))
 }
 
-// spec/app/conversation.md, "Talk and the wake phrase open cloud capture only for the current exchange":
-// while she has touched the tablet in the last two minutes, the tablet keeps one speech session minted
-// ahead, so Talk or opening Grace connects at once. It opens no socket and sends no audio.
+// spec/app/conversation.md, "Talk and the wake phrase open cloud capture only for the current exchange"
 effect function keepSpeechReady(workspace: Workspaces.Shape, setup: Setup.Shape) {
   const plugin = accountPlugin
   if (!plugin?.prepareSpeech) return
