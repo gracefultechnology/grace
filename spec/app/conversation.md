@@ -479,6 +479,13 @@ pure def sometimesTypedReplySpoken(c: Conversation): bool = not(c.voice) and c.t
 > voice goes to her cloud service, to be told plainly why she cannot talk when
 > she cannot, and to see what she did for me even when I was elsewhere.
 
+Grace's hosted chat, transcription and speech synthesis read the shared Eliza
+account cache once before contacting the provider. Account validation, rate
+updates and usage recording run after the response. A recently changed account
+may make another call before the cache refreshes. A retry may reach the
+provider twice and an interrupted recording of usage can leave a call unbilled.
+A personal complimentary grant pays for its verified owner's chat and speech.
+
 ### She is told once, before her first Talk, where her voice goes
 
 The sentence is shown before her first Talk and again in Settings. Her words
