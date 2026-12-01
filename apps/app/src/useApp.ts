@@ -47,7 +47,7 @@ import type { MailContent } from "./connector.vibe";
 import { Instances, type Updated } from "./instances.vibe";
 import { type Board, Mail } from "./mail.vibe";
 import { PageHost } from "./page.vibe";
-import { Walkthrough } from "./walkthrough.vibe";
+import { type GraceHand, Walkthrough } from "./walkthrough.vibe";
 import type { NoticeServices } from "./notices.vibe";
 import type { EntryDetails } from "../gen/app__calendar.ts";
 import { type CalendarSource, type CalRow, homeCalendarHint, homeCalendarStatus, type HomeCalendarStatus, managedHomeCalendarStatus, shownReminders, tabletKey, upcoming } from "../gen/app__calendars.ts";
@@ -257,6 +257,7 @@ const managedHomeChanges = Stream.unwrap(Effect.map(ManagedReads, (reads) => rea
 const autofillSetupChanges = Stream.unwrap(Effect.map(Passwords, (passwords) => SubscriptionRef.changes(passwords.autofillSetupAvailable)));
 const savedPasswordsChanges = Stream.unwrap(Effect.map(Passwords, (passwords) => passwords.saved));
 const replyOfferChanges = Stream.unwrap(Effect.map(ReplyControls, (controls) => controls.state));
+const graceHandChanges = Stream.unwrap(Effect.map(Walkthrough, (walkthrough) => walkthrough.hand));
 const wakeStatusChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => SubscriptionRef.changes(speech.wakeStatus)));
 const heardChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => SubscriptionRef.changes(speech.heard)));
 const spokenChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => SubscriptionRef.changes(speech.spoken)));
@@ -275,6 +276,7 @@ const fileLibraryHomeStores = new WeakMap<Runtime, ValueStore<FileHome | undefin
 const managedReadsStores = new WeakMap<Runtime, ValueStore<ManagedSnapshot>>();
 const managedHomeStores = new WeakMap<Runtime, ValueStore<HomeCards | undefined>>();
 const replyOfferStores = new WeakMap<Runtime, ValueStore<ReplyOffer | undefined>>();
+const graceHandStores = new WeakMap<Runtime, ValueStore<GraceHand | undefined>>();
 const wakeStatusStores = new WeakMap<Runtime, ValueStore<WakeStatus>>();
 const heardStores = new WeakMap<Runtime, ValueStore<Heard>>();
 const spokenStores = new WeakMap<Runtime, ValueStore<Spoken>>();
@@ -320,6 +322,10 @@ function managedReadsStoreFor(runtime: Runtime) {
 
 function managedHomeStoreFor(runtime: Runtime) {
   return createReadStreamStore(managedHomeStores, runtime, () => runtime.runSync(Effect.flatMap(ManagedReads, (managed) => managed.homeCards())), managedHomeChanges);
+}
+
+function graceHandStoreFor(runtime: Runtime) {
+  return createReadStreamStore(graceHandStores, runtime, () => runtime.runSync(Effect.flatMap(Walkthrough, (walkthrough) => walkthrough.currentHand())), graceHandChanges);
 }
 
 function replyOfferStoreFor(runtime: Runtime) {
@@ -826,6 +832,12 @@ export function useManagedReadsSnapshot(): ManagedSnapshot {
 
 export function useManagedHomeCardsSnapshot(): HomeCards | undefined {
   const store = managedHomeStoreFor(useRuntime());
+  return useSyncExternalStore(store.subscribe, store.get, store.get);
+}
+
+/** Grace's G while she opens a website for the person, or undefined when she is not acting on the screen. */
+export function useGraceHand(): GraceHand | undefined {
+  const store = graceHandStoreFor(useRuntime());
   return useSyncExternalStore(store.subscribe, store.get, store.get);
 }
 

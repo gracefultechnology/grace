@@ -10,7 +10,7 @@ import type { Folder, MessageRecord } from "../gen/app__emailItem.effect.vibe"
 import { folderRows, fromChoices, mailContext, type MailChoices, Machine as MailChoiceMachine, type MailTold, needsSignIn, openSource, outboxCount, outboxRows, showsMail, showsOutbox, type MailSource } from "../gen/app__mailboxes.effect.vibe"
 import { type Ask, Machine as Proposal, type Pending } from "../gen/app__proposal.effect.vibe"
 import type { SettingsPage, Surface } from "../gen/app__shell.effect.vibe"
-import { Machine as Workspaces, privateSurfaceActive, type Workspace } from "../gen/app__workspace.effect.vibe"
+import { Machine as Workspaces, mayReadBrowser, privateSurfaceActive, type Workspace } from "../gen/app__workspace.effect.vibe"
 import type { Applied, Outcome } from "./agent.vibe"
 import type { MailContent } from "./connector.vibe"
 import { Instances, tablet } from "./instances.vibe"
@@ -54,7 +54,7 @@ export effect function looker() {
     }
     const current = try workspace.get()
     const pageSummary = Option.isSome(walkthrough) && current.device.surface === "Browser" &&
-      current.device.observationAllowed && !privateSurfaceActive(current)
+      mayReadBrowser(current) && !privateSurfaceActive(current)
       ? try walkthrough.value.currentSummary()
       : undefined
     return { workspace: current, registry, mail, choices: try chosen.get(), calendars, pending: try proposals.get(), content: shelf.content, ...(pageSummary ? { pageSummary } : {}) }
@@ -375,7 +375,7 @@ export function toldOfAccounts(before: Registry, after: Registry): string {
 function browserScreen(s: Scene): Part {
   const { device, browser } = s.workspace
   const tab = activeTab(browser)
-  if (privateSurfaceActive(s.workspace) || !device.observationAllowed || tab.load !== "Loaded") return { lines: [], targets: [] }
+  if (privateSurfaceActive(s.workspace) || !mayReadBrowser(s.workspace) || tab.load !== "Loaded") return { lines: [], targets: [] }
   const address = tabUrl(tab)
   if (!URL.canParse(address)) return { lines: [], targets: [] }
   const url = new URL(address)

@@ -15,6 +15,7 @@ import {
   canObserve,
   canRecordCommitment,
   canRefuseOrigin,
+  mayReadBrowser,
   canRetryCommitment,
   canSaveCommitment,
   enabled,
@@ -27,6 +28,7 @@ import {
 import type { Outcome as CommitmentOutcome } from "../gen/app__commitment.effect.vibe"
 import { NativePage, walkthroughPageState } from "./nativePage.vibe"
 import { PageId, type LinkObservation, type PageActionCommand } from "./nativePage.schema.ts"
+import { websiteAddress } from "./origin.ts"
 import { withhold } from "./private.ts"
 import {
   sameSiteOrigin, summarizeRedactedPage,
@@ -46,6 +48,19 @@ export type BeginWalkthroughRequest = {
   readonly owner: string
   readonly account?: string
   readonly ref?: string
+  /** The provider's own HTTPS address, when Grace opens its website to start the task. */
+  readonly site?: string
+  /** False when she said not to watch: Grace opens it while her window keeps its size. */
+  readonly watch?: boolean
+  /** The company as the person named it, such as Chase, for what Grace says while she opens its website. */
+  readonly name?: string
+}
+
+/** Grace's G on the screen while she opens a website for the person: what she is tapping, and the address as she types it. */
+export type GraceHand = {
+  readonly target: "collapse" | "internet" | "address" | "go"
+  readonly pressed: boolean
+  readonly typed?: string
 }
 
 export type StepWalkthroughRequest = {
@@ -65,6 +80,10 @@ export type CommitWalkthroughReview = {
 }
 
 export service Walkthrough {
+  readonly hand: Stream.Stream<GraceHand | undefined>
+  /** What the tablet tells Grace once a website she opened has loaded, so she says it is open and the next step. */
+  readonly opened: Stream.Stream<string>
+  currentHand(): (GraceHand | undefined)!!
   begin(request: BeginWalkthroughRequest): boolean!!
   observe(): (RedactedPageSummary | undefined)!!
   currentSummary(): (RedactedPageSummary | undefined)!!
@@ -103,6 +122,10 @@ type WalkthroughDeps = {
   readonly matchedAccount: Ref.Ref<string>
   readonly pendingCommit: Ref.Ref<PendingCommitTarget | undefined>
   readonly lastReview: Ref.Ref<CommitWalkthroughReview | undefined>
+  readonly hand: SubscriptionRef.SubscriptionRef<GraceHand | undefined>
+  readonly opens: Queue.Queue<BeginWalkthroughRequest & { readonly site: string }>
+  readonly opened: PubSub.PubSub<string>
+  readonly held: Ref.Ref<string | undefined>
 }
 
 function specTaskKind(kind: WalkthroughTaskKind): TaskKind {
@@ -315,7 +338,7 @@ effect function waitForNavigationSettle(deps: WalkthroughDeps, mayNavigate: bool
 
 effect function observeCurrent(deps: WalkthroughDeps): (RedactedPageSummary | undefined)!! {
   const w = try deps.workspace.get()
-  if (privateSurfaceActive(w) || w.device.surface !== "Browser" || !w.device.observationAllowed) {
+  if (privateSurfaceActive(w) || w.device.surface !== "Browser" || !mayReadBrowser(w)) {
     try Ref.set(deps.lastSummary, undefined)
     return undefined
   }
@@ -375,20 +398,120 @@ effect function observeCurrent(deps: WalkthroughDeps): (RedactedPageSummary | un
 }
 
 effect function beginTask(deps: WalkthroughDeps, request: BeginWalkthroughRequest): boolean!! {
+  const w0 = try deps.workspace.get()
+  if (privateSurfaceActive(w0)) return false
+  const site = request.site === undefined ? undefined : websiteAddress(request.site)
+  if (request.site !== undefined && site === undefined) return false
+  if (site === undefined) return try startTask(deps, request, undefined)
+  const shown = URL.parse(tabUrl(activeTab(w0.browser)))
+  if (w0.device.surface === "Browser" && shown?.origin === site.origin && activeTab(w0.browser).load === "Loaded") return try startTask(deps, request, site)
+  if ((try SubscriptionRef.get(deps.hand)) !== undefined) return false
+  try Queue.offer(deps.opens, { ...request, site: site.href })
+  return true
+}
+
+const glide = "1500 millis"
+const press = "350 millis"
+const keystroke = "110 millis"
+
+/** Grace opens the website as the prototype shows: her G makes her window smaller when she is watching, taps the internet, types the address, then taps Go. */
+effect function openSite(deps: WalkthroughDeps, request: BeginWalkthroughRequest & { readonly site: string }) {
+  const site = websiteAddress(request.site)
+  if (site === undefined) return
+  // She stops Grace by closing her or by saying something new; Grace's own changes of screen move the conversation on without stopping her.
+  const said = (w: Workspace) => w.assistant.conversation.messages.filter((message) => message.author === "HumanMessage").length
+  const heard = said(try deps.workspace.get())
+  const company = request.name?.trim() || site.hostname.replace(/^www\./u, "")
+  const steps: Record<GraceHand["target"], { readonly did: string; readonly todo: string }> = {
+    collapse: { did: "made my window smaller", todo: "make my window smaller" },
+    internet: { did: "opened the internet", todo: "open the internet" },
+    address: { did: "typed the address", todo: "type the address" },
+    go: { did: `gone to ${company}`, todo: "gone to the site" },
+  }
+  const done: GraceHand["target"][] = []
+  const at: { started?: GraceHand["target"]; next?: GraceHand["target"] } = {}
+  const current = effect () => {
+    const w = try deps.workspace.get()
+    return w.assistant.presentation !== "Closed" && said(w) === heard && !privateSurfaceActive(w)
+  }
+  const tap = effect (target: GraceHand["target"]) => {
+    at.next = target
+    try SubscriptionRef.set(deps.hand, { target, pressed: false })
+    try sleep(glide)
+    if (!(try current())) return false
+    at.started = target
+    try SubscriptionRef.set(deps.hand, { target, pressed: true })
+    try sleep(press)
+    return try current()
+  }
+  const finished = (target: GraceHand["target"]) => { done.push(target); at.started = undefined; at.next = undefined }
+  const opened = effect {
+    const start = try deps.workspace.get()
+    if (request.watch !== false && start.assistant.presentation === "Expanded") {
+      if (!(try tap("collapse"))) return false
+      try ensureCompact(deps)
+      finished("collapse")
+    }
+    if ((try deps.workspace.get()).device.surface !== "Browser") {
+      if (!(try tap("internet"))) return false
+      if ((deps.workspace.send({ type: "visit", destination: "Browser" }, "Person") catch () => undefined) === undefined) return false
+      finished("internet")
+    }
+    if (!(try tap("address"))) return false
+    const name = site.hostname.replace(/^www\./u, "")
+    for (let typed = 1; typed <= name.length; typed += 1) {
+      try SubscriptionRef.set(deps.hand, { target: "address", pressed: false, typed: name.slice(0, typed) })
+      try sleep(keystroke)
+      if (!(try current())) return false
+    }
+    finished("address")
+    at.next = "go"
+    try SubscriptionRef.set(deps.hand, { target: "go", pressed: false, typed: name })
+    try sleep(glide)
+    if (!(try current())) return false
+    try SubscriptionRef.set(deps.hand, { target: "go", pressed: true, typed: name })
+    try sleep(press)
+    return try startTask(deps, request, site)
+  }
+  const went = try Effect.ensuring(opened, SubscriptionRef.set(deps.hand, undefined))
+  if (!went) {
+    // spec/app/assistant.md, "Close hides Grace and fences unfinished work without reporting completion": closed part way, she offers to carry on when reopened, as the prototype does.
+    if ((try deps.workspace.get()).assistant.presentation !== "Closed") return
+    const parts = done.map((target) => steps[target].did)
+    const { started, next } = at
+    if (started !== undefined) parts.push(`started to ${steps[started].todo}`)
+    const tail = started !== undefined ? ", but hadn’t finished" : next !== undefined ? `, but hadn’t ${steps[next].todo} yet` : ""
+    const asked = parts.length > 0
+      ? `You closed me while I was opening ${company}. I’d ${parts.join(" and ")}${tail}. Shall I carry on?`
+      : `You closed me just as I was starting on opening ${company}. Shall I carry on?`
+    try Ref.set(deps.held, `The person closed your window while you were opening ${company}’s website (${site.href}) for them. Ask exactly: ${asked} with isQuestion true and the answers Yes, carry on and No, thanks. If they say Yes, carry on, start the task again with beginTask, its site and the name ${company}.`)
+    return
+  }
+  try waitForNavigationSettle(deps, true)
+  const after = try deps.workspace.get()
+  if (activeTab(after.browser).load !== "Loaded" || after.execution.origin !== site.origin) return
+  try observeCurrent(deps)
+  try PubSub.publish(deps.opened, `You opened ${company}’s website and its page has finished loading. Tell the person it’s open, then the one next step.`)
+}
+
+effect function startTask(deps: WalkthroughDeps, request: BeginWalkthroughRequest, site: URL | undefined): boolean!! {
   if (privateSurfaceActive(try deps.workspace.get())) return false
-  const w = try ensureCompact(deps)
+  const w = request.watch === false ? try deps.workspace.get() : try ensureCompact(deps)
   const tab = activeTab(w.browser)
-  const url = tabUrl(tab)
-  const parsed = URL.parse(url)
+  const shown = URL.parse(tabUrl(tab))
+  const opening = site !== undefined && shown?.origin !== site.origin
+  const parsed = opening ? site : shown
   if (!parsed || (parsed.protocol !== "https:" && parsed.protocol !== "http:")) return false
   const stamp = try Clock.currentTimeMillis
   const taskId = `walkthrough-${stamp.toString(36)}`
   const safeGoal = try Effect.orDie(Effect.try(() => withhold({ text: request.goal, passwords: [] })))
   if (safeGoal === "") return false
   const taskRequest = { owner: request.owner, task: taskId, goal: safeGoal, origin: parsed.origin }
-  const started = canBeginOnCurrentPage(w, taskRequest, "Person")
-    ? (deps.workspace.send({ type: "beginOnCurrentPage", taskRequest }, "Person") catch () => undefined)
-    : (deps.workspace.send({ type: "begin", taskRequest }, "Person") catch () => undefined)
+  const started = site !== undefined && !w.device.observationAllowed
+    ? (deps.workspace.send({ type: "beginOpening", taskRequest }, "Person") catch () => undefined)
+    : !opening && canBeginOnCurrentPage(w, taskRequest, "Person")
+      ? (deps.workspace.send({ type: "beginOnCurrentPage", taskRequest }, "Person") catch () => undefined)
+      : (deps.workspace.send({ type: "begin", taskRequest }, "Person") catch () => undefined)
   if (started === undefined) return false
   const currentPrep = try deps.prep.get()
   if (currentPrep.phase !== "NoTask") {
@@ -431,7 +554,7 @@ function buildWorkspaceOpRequest(
 effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughRequest): WalkthroughStepOutcome!! {
   const startedAt = try Clock.currentTimeMillis
   let w0 = try ensureCompactAndReady(deps)
-  if (privateSurfaceActive(w0) || w0.device.surface !== "Browser" || !w0.device.observationAllowed) {
+  if (privateSurfaceActive(w0) || w0.device.surface !== "Browser" || !mayReadBrowser(w0)) {
     return { kind: "Refused", reason: "Browser observation is not active." }
   }
   if (w0.execution.phase === "Idle") {
@@ -857,8 +980,21 @@ export const walkthrough = Layer.provide(
       matchedAccount: try Ref.make("active-session"),
       pendingCommit: try Ref.make<PendingCommitTarget | undefined>(undefined),
       lastReview: try Ref.make<CommitWalkthroughReview | undefined>(undefined),
+      hand: try SubscriptionRef.make<GraceHand | undefined>(undefined),
+      opens: try Queue.unbounded<BeginWalkthroughRequest & { readonly site: string }>(),
+      opened: try PubSub.unbounded<string>(),
+      held: try Ref.make<string | undefined>(undefined),
     }
+    try fork.scoped Stream.runForEach(Stream.fromQueue(deps.opens), (request) => openSite(deps, request))
+    const reopened = Stream.filter(Stream.changes(Stream.map(deps.workspace.changes, (w) => w.assistant.presentation !== "Closed")), (open) => open)
+    try fork.scoped Stream.runForEach(reopened, effect () => {
+      const held = try Ref.getAndSet(deps.held, undefined)
+      if (held !== undefined) try PubSub.publish(deps.opened, held)
+    })
     return {
+      hand: SubscriptionRef.changes(deps.hand),
+      opened: Stream.fromPubSub(deps.opened),
+      currentHand: () => SubscriptionRef.get(deps.hand),
       begin: (request) => beginTask(deps, request),
       observe: () => observeCurrent(deps),
       currentSummary: () => Ref.get(deps.lastSummary),

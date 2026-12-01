@@ -2,10 +2,10 @@
 // spec/app/wake.md, "Settings and the sleep screen say when wake detection is unavailable"
 // spec/app/shell.md, "Story: Reach everyday tasks from Home"; spec/app/mailboxes.md, "Story: See all my email in one place"; spec/app/calendars.md, "Home and the sleep screen show the next saved appointments"; spec/app/workspace.md, "Home, native controls and Close have explicit interruption semantics"; spec/app/deviceKeys.md, "Story: Step back inside Grace before leaving"
 import { createClefDecisionsClient } from "@elizaos/cloud";
-import { AppWindow, AskGraceButton, besideRail, Button, CaptionStrip, type CaptionStripProps, HomeScreen, type HomeScreenProps, ListRow, PortalContainerProvider, Rail, RailButton, RailPopover, SleepScreen, Slider, Spinner, TextScale, WifiSlash, cn } from "@repo/ui";
+import { AppWindow, AskGraceButton, besideRail, Button, CaptionStrip, type CaptionStripProps, GraceCursor, HomeScreen, type HomeScreenProps, ListRow, PortalContainerProvider, Rail, RailButton, RailPopover, SleepScreen, Slider, Spinner, TextScale, WifiSlash, WorkingLabel, cn } from "@repo/ui";
 import { Effect, ManagedRuntime } from "effect";
 import { CalendarDays, Check, House, KeyRound, Mail, Settings as Gear, Volume2, VolumeX, Wifi } from "lucide-react";
-import { type ReactNode, Suspense, useCallback, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { type ReactNode, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { type Assistance, keyboardCaptionVisible } from "../gen/app__assistant.ts";
 import { activeTab, tabUrl } from "../gen/app__browser.ts";
 import type { Turn } from "../gen/app__conversation.ts";
@@ -67,7 +67,9 @@ import {
   WithCalendars,
   WithMailboxes,
   workspaceActionsFor,
+  useGraceHand,
 } from "./useApp.ts";
+import type { GraceHand } from "./walkthrough.vibe";
 import { site } from "./WebsiteRequests.tsx";
 
 // spec/app/deviceKeys.md, "Each Back action is one event its guard allows"
@@ -719,6 +721,7 @@ function Screen() {
             {!slice.privateSurface && !slice.sleeping && <Notices above={toastAbove} />}
             {slice.showCaption && <CaptionSection keyboard={keyboard} />}
             {!slice.privateSurface && !slice.websiteKeyboard && !slice.sleeping && <Grace onHeightChange={setGraceHeight} />}
+            {!slice.privateSurface && !slice.sleeping && <GraceHandLayer />}
           </PortalContainerProvider>
           {portalActive && <OverPage aria-hidden className="fixed inset-0 z-[29] pointer-events-none" />}
           <div ref={bindPortal} className="relative z-30 isolate" />
@@ -726,6 +729,46 @@ function Screen() {
         {slice.sleeping && <SleepOverlay />}
       </div>
     </TextScaleBridge>
+  );
+}
+
+/** The control Grace's G taps while she opens a website, found by its name on the screen. */
+function handTarget(target: GraceHand["target"]): Element | undefined {
+  const named = (role: string, name: string) => [...document.querySelectorAll(role === "button" ? "button, [role=button]" : "input")]
+    .find((element) => (element.getAttribute("aria-label") ?? element.textContent ?? "").trim() === name && element.getClientRects().length > 0);
+  switch (target) {
+    case "collapse": return named("button", "Collapse");
+    case "internet": return named("button", "Internet");
+    case "address": return named("input", "Address");
+    case "go": return named("button", "Go");
+  }
+}
+
+/** Grace's G on the screen while she opens a website: it glides to each control she taps and presses it, as the prototype shows. */
+function GraceHandLayer() {
+  const hand = useGraceHand();
+  const [at, setAt] = useState<{ x: number; y: number; top: boolean } | undefined>(undefined);
+  useEffect(() => {
+    if (!hand) return setAt(undefined);
+    const measure = () => {
+      const element = handTarget(hand.target);
+      const box = element?.getBoundingClientRect();
+      if (box) setAt((was) => {
+        const next = { x: box.left + box.width / 2, y: box.top + box.height / 2, top: hand.target === "collapse" };
+        return was && was.x === next.x && was.y === next.y && was.top === next.top ? was : next;
+      });
+    };
+    measure();
+    const timer = setInterval(measure, 100);
+    return () => clearInterval(timer);
+  }, [hand]);
+  if (!hand || !at) return null;
+  const field = hand.typed !== undefined && hand.target === "address" ? handTarget("address")?.getBoundingClientRect() : undefined;
+  return (
+    <>
+      {field && <WorkingLabel text="Grace is typing" placement="below" className="absolute z-6" style={{ left: field.left + 24, top: field.bottom + 12 }} />}
+      <GraceCursor aria-label="Grace is working" x={at.x} y={at.y} pressed={hand.pressed} top={at.top} flip={at.x > window.innerWidth - 240} />
+    </>
   );
 }
 

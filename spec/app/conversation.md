@@ -627,15 +627,18 @@ Email's or Settings' "Ask Grace to help" or Home Calendar's "Ask Grace to
 add to your calendar.", starts a turn that is hers, marked
 `AskedForHelp`: only she can start it, and the host tells Grace what she
 asked help with. These other turns add no message in her name, retire an open question
-without answering it and start only while Grace is idle with the microphone off. Whether the current turn was hers is what the request
+without answering it and start only while Grace is idle with the microphone off. A page
+event may also start while Grace is listening, so that once a website Grace opened has
+loaded she says what is open and the one next step; it ends that listening. Whether the current turn was hers is what the request
 record reads: Ask Grace is a tap of hers, and nothing the host starts is.
 
 ```quint
 pure def canHostTurn(c: Conversation, origin: TurnOrigin, by: ConversationActor): bool =
   (if (origin == AskedForHelp) by == ConversationUser else by == ConversationRuntime) and
-  origin != HerRequest and origin != OpeningLine and c.turn == Ready and not(c.voice)
+  origin != HerRequest and origin != OpeningLine and
+  ((c.turn == Ready and not(c.voice)) or (origin == PageEvent and c.turn == Listening))
 pure def hostTurn(c: Conversation, origin: TurnOrigin, by: ConversationActor): Conversation =
-  { ...c, turn: Thinking, generation: c.generation + 1, streamed: 0, origin: origin,
+  { ...c, turn: Thinking, voice: false, generation: c.generation + 1, streamed: 0, origin: origin,
     question: false, answers: List() }
 pure def stepHostTurnsNeverSpeakForHer(before: Conversation, via: str, after: Conversation): bool =
   via == "hostTurn" implies after.messages == before.messages and after.origin != HerRequest and
