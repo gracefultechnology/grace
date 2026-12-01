@@ -117,6 +117,13 @@ export const Action = Schema.Union([
     direction: Schema.optionalKey(Schema.Literals(["up", "down"])),
   }),
   action("dismissBlocker", { target: Words }),
+  action("stageCommitment", {
+    summary: Words,
+    target: Words,
+    amountCents: Schema.optionalKey(Schema.Int),
+    currency: Schema.optionalKey(Words),
+    recurring: Schema.optionalKey(Schema.Boolean),
+  }),
   action("approveCommitment", {}),
   action("declineCommitment", {}),
   action("proposeReadPlan", { steps: Schema.NonEmptyArray(Schema.Union([
@@ -152,10 +159,13 @@ const trimmed = (value: unknown) => typeof value === "string" ? value.trim() : v
 const given = (value: unknown) => value !== null && value !== ""
 const list = (value: unknown): readonly unknown[] => Array.isArray(value) ? value : []
 const whole = (value: unknown) => typeof value === "string" && /^-?\d+$/.test(value) ? Number(value) : value
+const flag = (value: unknown) => value === "true" ? true : value === "false" ? false : value
 const padded = (value: unknown) => typeof value === "string" ? value.replace(/^(\d):/, "0$1:") : value
 const normal: ReadonlyMap<string, (value: unknown) => unknown> = new Map([
   ["volume", whole],
   ["brightness", whole],
+  ["amountCents", whole],
+  ["recurring", flag],
   ["time", padded],
   ["until", padded],
 ])

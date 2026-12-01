@@ -2,12 +2,69 @@
 // The Capacitor bindings of the plugins MainActivity registers. Their types are the plugins' own
 // (definitions.ts); none of their runtime code is bundled. Beside them, what the WebView itself knows of the network.
 import { Capacitor, registerPlugin } from "@capacitor/core";
+import type { ClefDecisionRequest, ClefDecisionResponse } from "@elizaos/cloud";
 import { Effect, Schema } from "effect";
 import type { PluginListenerHandle } from "@capacitor/core";
 import { accountPlugin } from "./accountPlugin.ts";
 import { createPasswordsClient, type ElizaPasswordsPlugin, type ElizaSurfaceManagerPlugin, type WiFiPlugin } from "@elizaos/os-bridges";
 
 export type { ElizaSurfaceManagerPlugin as SurfacePlugin, WiFiPlugin } from "@elizaos/os-bridges";
+
+export type DesktopCloudConfig = {
+  readonly url: string;
+  readonly key: string;
+  readonly model?: string;
+};
+
+export type DesktopGuideDecision = (
+  request: Extract<ClefDecisionRequest, { kind: "choice" }>,
+  signal?: AbortSignal,
+) => Promise<ClefDecisionResponse>;
+
+export type GraceDesktopHost = {
+  readonly surface: ElizaSurfaceManagerPlugin;
+  readonly cloud: DesktopCloudConfig;
+  readonly guideDecision?: DesktopGuideDecision;
+};
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function isDesktopCloud(value: unknown): value is DesktopCloudConfig {
+  return isRecord(value) &&
+    typeof value.url === "string" &&
+    value.url.length > 0 &&
+    typeof value.key === "string" &&
+    (value.model === undefined || typeof value.model === "string");
+}
+
+function isSurfacePlugin(value: unknown): value is ElizaSurfaceManagerPlugin {
+  return isRecord(value) &&
+    typeof value.addListener === "function" &&
+    typeof value.reconcileOwner === "function" &&
+    typeof value.createSurface === "function" &&
+    typeof value.setBounds === "function" &&
+    typeof value.setOcclusionRects === "function" &&
+    typeof value.presentSurface === "function" &&
+    typeof value.navigate === "function" &&
+    typeof value.destroySurface === "function" &&
+    typeof value.controlPage === "function" &&
+    typeof value.readPage === "function";
+}
+
+function isGraceDesktopHost(value: unknown): value is GraceDesktopHost {
+  return isRecord(value) &&
+    isSurfacePlugin(value.surface) &&
+    isDesktopCloud(value.cloud) &&
+    (value.guideDecision === undefined || typeof value.guideDecision === "function");
+}
+
+export function desktopHost(): GraceDesktopHost | undefined {
+  if (typeof window === "undefined") return undefined;
+  const candidate: unknown = Reflect.get(window, "__graceDesktopHost");
+  return isGraceDesktopHost(candidate) ? candidate : undefined;
+}
 
 /** The plugin on Android; elsewhere (Vite in a browser) there is no native page under the interface. */
 export const devicePlugin = Capacitor.isNativePlatform() ? registerPlugin<ElizaSurfaceManagerPlugin>("ElizaSurfaceManager") : undefined;

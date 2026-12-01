@@ -12,7 +12,7 @@ import {
   type ObservedPageSummary,
 } from "./cloudflare-ai.ts";
 import type { LlmConfig } from "./llm.ts";
-import { checkFfmpegAvailable, transcodeWebmToMp4 } from "./video-media.ts";
+import { checkFfmpegAvailable, transcodeWebmToMp4, type VideoEncodingConfig } from "./video-media.ts";
 
 export type WalkthroughStatus = "completed" | "needs_person" | "needs_commit_approval" | "blocked" | "max_steps" | "error";
 
@@ -147,24 +147,24 @@ export type WalkthroughResult = {
   readonly totalMs: number;
 };
 
-type PlaywrightContext = {
-  newPage(): Promise<PlaywrightPage>;
+export type PlaywrightBrowserContext<TPage = PlaywrightPage> = {
+  newPage(): Promise<TPage>;
   close(): Promise<void>;
 };
 
-type PlaywrightBrowser = {
+export type PlaywrightBrowser<TPage = PlaywrightPage> = {
   newContext(options?: {
     ignoreHTTPSErrors?: boolean;
     acceptDownloads?: boolean;
     viewport?: { width: number; height: number };
     recordVideo?: { dir: string; size: { width: number; height: number } };
-  }): Promise<PlaywrightContext>;
+  }): Promise<PlaywrightBrowserContext<TPage>>;
   close(): Promise<void>;
 };
 
-type PlaywrightModule = {
+export type PlaywrightModule<TPage = PlaywrightPage> = {
   chromium: {
-    launch(options?: { headless?: boolean }): Promise<PlaywrightBrowser>;
+    launch(options?: { headless?: boolean }): Promise<PlaywrightBrowser<TPage>>;
   };
 };
 
@@ -316,18 +316,23 @@ export function sameSiteOrigin(candidateUrl: string, expectedOrigin: string): bo
   return a.protocol === b.protocol && a.port === b.port && registrableSite(a.hostname) === registrableSite(b.hostname);
 }
 
-function sanitizeVideoBasename(raw: string): string {
-  const cleaned = raw.replace(/[^a-zA-Z0-9._-]+/gu, "-").replace(/^-+|-+$/gu, "").slice(0, 72);
-  return cleaned || `walkthrough-${Date.now()}`;
+export function resolveAllowedOrigins(startUrl: string, allowExtraOrigins?: readonly string[]): string[] {
+  const startOrigin = URL.parse(startUrl)?.origin ?? "";
+  return [...new Set([startOrigin, ...(allowExtraOrigins ?? [])].filter(Boolean))];
 }
 
-function loadPlaywright(rootDir: string): PlaywrightModule {
+export function sanitizeVideoBasename(raw: string, fallbackPrefix = "walkthrough"): string {
+  const cleaned = raw.replace(/[^a-zA-Z0-9._-]+/gu, "-").replace(/^-+|-+$/gu, "").slice(0, 72);
+  return cleaned || `${fallbackPrefix}-${String(Date.now())}`;
+}
+
+export function loadPlaywright<TPage = PlaywrightPage>(rootDir: string): PlaywrightModule<TPage> {
   const req = createRequire(path.join(rootDir, "package.json"));
   const loaded: unknown = req("playwright");
   if (!isRecord(loaded) || !isRecord(loaded.chromium) || typeof loaded.chromium.launch !== "function") {
     throw new Error("Playwright chromium launcher could not be loaded from workspace root.");
   }
-  return loaded as PlaywrightModule;
+  return loaded as PlaywrightModule<TPage>;
 }
 
 async function loadElizaWalkthrough(rootDir: string): Promise<ElizaWalkthroughModule> {
@@ -475,10 +480,11 @@ function wrapSnapshotTracker(
   };
 }
 
-async function finalizeVideoArtifact(args: {
+export async function finalizeVideoArtifact(args: {
   readonly recordVideoDir: string;
   readonly basename: string;
   readonly videoHandle: { path(): Promise<string> } | null | undefined;
+  readonly config?: Partial<VideoEncodingConfig>;
 }): Promise<WalkthroughVideoResult> {
   const mp4Path = path.join(args.recordVideoDir, `${args.basename}.mp4`);
   const posterPath = path.join(args.recordVideoDir, "posters", `${args.basename}.png`);
@@ -497,7 +503,12 @@ async function finalizeVideoArtifact(args: {
     };
   }
   const webmPath = await args.videoHandle.path();
-  const artifact = transcodeWebmToMp4({ webmPath, mp4Path, posterPath });
+  const artifact = transcodeWebmToMp4({
+    webmPath,
+    mp4Path,
+    posterPath,
+    ...(args.config ? { config: args.config } : {}),
+  });
   if (artifact.kind === "ok") {
     return {
       videoPath: artifact.mp4Path,
@@ -529,8 +540,7 @@ async function finalizeVideoArtifact(args: {
 export async function runWalkthrough(options: WalkthroughOptions): Promise<WalkthroughResult> {
   const startedAt = Date.now();
   const secrets = options.secretValues ?? [];
-  const startOrigin = URL.parse(options.url)?.origin ?? "";
-  const allowedOrigins = [...new Set([startOrigin, ...(options.allowExtraOrigins ?? [])].filter(Boolean))];
+  const allowedOrigins = resolveAllowedOrigins(options.url, options.allowExtraOrigins);
   let commitsApproved = 0;
   let commitsBlocked = 0;
   let handoffs = 0;
@@ -550,7 +560,7 @@ export async function runWalkthrough(options: WalkthroughOptions): Promise<Walkt
   const rawVideoDir = options.recordVideoDir ? mkdtempSync(path.join(tmpdir(), "grace-cli-vid-")) : undefined;
   const downloadsDir = mkdtempSync(path.join(tmpdir(), "grace-cli-dl-"));
   let transport: ElizaTransport | undefined;
-  let context: PlaywrightContext | undefined;
+  let context: PlaywrightBrowserContext | undefined;
 
   try {
     context = await browser.newContext({
@@ -648,7 +658,7 @@ export async function runWalkthrough(options: WalkthroughOptions): Promise<Walkt
           if (
             handoff.kind === "NeedsUntrustedOriginApproval" &&
             handoff.targetOrigin &&
-            (allowedOrigins.includes(handoff.targetOrigin) || sameSiteOrigin(handoff.targetOrigin, startOrigin))
+            (allowedOrigins.includes(handoff.targetOrigin) || sameSiteOrigin(handoff.targetOrigin, allowedOrigins[0] ?? ""))
           ) {
             return { kind: "approved", approved: true, allowOrigin: handoff.targetOrigin };
           }

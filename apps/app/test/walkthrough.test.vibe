@@ -1,12 +1,79 @@
 // @vitest-environment happy-dom
-// spec/app/execution.md, "Story: Get help on the website I chose"; spec/app/taskKinds.md, "Story: Ask every kind the same questions"; spec/app/commitment.md, "Story: Review and authorize the exact payment"
+// spec/app/execution.md, "Story: Get help on the website I chose"; spec/app/taskKinds.md, "Story: Ask every kind the same questions"; spec/app/commitment.md, "Story: Review and authorize the exact payment"; spec/app/workspace.md, "Starting a task on the already-loaded page keeps that page open"; spec/app/workspace.md, "Tapping Approve on the review authorizes the exact current commitment"; spec/app/workspace.md, "Correlated website progress is observed without asking the person to resume"
 import { assert, it } from "@effect/vitest"
 import { Schema } from "effect"
-import { machine as workspaceMachine, Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
+import { activeTab, tabUrl } from "../gen/app__browser.effect.vibe"
+import { canApproveCommitment, canReceiveProgress, machine as workspaceMachine, Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
 import { NativePage } from "../src/nativePage.vibe"
 import { LinkObservation, Url, type PageActionCommand } from "../src/nativePage.schema.ts"
-import { Walkthrough, walkthrough } from "../src/walkthrough.vibe"
+import { buildWalkthroughReview, Walkthrough, walkthrough } from "../src/walkthrough.vibe"
 import { sameSiteOrigin } from "../src/origin.ts"
+
+function stubNativePage(
+  observe: () => typeof LinkObservation.Type,
+  executePage: NativePage.Shape["executePage"],
+  textRead: () => { url: typeof Url.Type; text: string; heading: string },
+) {
+  return Layer.succeed(NativePage, {
+    privateSignIn: false,
+    opensWebsites: false,
+    observeLinks: () => Effect.succeed(observe()),
+    observePage: () => Effect.succeed(observe()),
+    observeStatement: () => Effect.succeed(observe()),
+    executePage,
+    readRecordText: () => {
+      const read = textRead()
+      return Effect.succeed({ url: read.url, text: read.text, truncated: false as const })
+    },
+    readPrimaryHeading: () => {
+      const read = textRead()
+      return Effect.succeed({ url: read.url, text: read.heading, truncated: false as const })
+    },
+    hasNavigationMenu: () => Effect.succeed(false),
+    visibleMenuChild: () => Effect.succeed(false),
+    pointAt: () => Effect.succeed(true),
+    clearGuide: () => Effect.void,
+    claim: () => Effect.void,
+    create: () => Effect.void,
+    place: () => Effect.void,
+    route: () => Effect.void,
+    present: () => Effect.void,
+    pause: () => Effect.void,
+    resume: () => Effect.void,
+    navigate: () => Effect.void,
+    back: () => Effect.void,
+    forward: () => Effect.void,
+    reload: () => Effect.void,
+    stop: () => Effect.void,
+    destroy: () => Effect.void,
+    reply: () => Effect.void,
+    grant: () => Effect.succeed("AndroidGranted" as const),
+    purge: () => Effect.succeed(true),
+    events: Stream.empty,
+  })
+}
+
+effect function reportCorrelatedLoad(desk: Workspaces.Shape, kind: "OrdinaryProgress" | "CommitmentProgress", destination: string) {
+  const w = try desk.get()
+  const { execution, assistant, device, browser, commitment } = w
+  const progress = {
+    kind,
+    destination,
+    owner: execution.owner,
+    task: assistant.taskId,
+    deviceVersion: device.contextVersion,
+    browserRevision: browser.revision,
+    taskVersion: assistant.workVersion,
+    generation: execution.generation,
+    observation: execution.observation,
+    commitmentRevision: commitment.revision,
+    attempt: commitment.attempt,
+  }
+  if (!canReceiveProgress(w, progress, "Host")) return
+  const moved = try Effect.orDie(desk.send({ type: "receiveProgress", progress }, "Host"))
+  const tab = activeTab(moved.state.browser)
+  try Effect.orDie(desk.send({ type: "receiveLoad", loadReport: { id: tab.id, version: tab.loadVersion, result: "Loaded", secure: true, endedAt: destination } }, "Host"))
+}
 
 it.live("Get help on the website I chose: walkthrough enforces consequence tiers, dark-pattern flags, person-only handoff, and explicit commitment approval", () => effect {
   let domRevision = 1
@@ -45,41 +112,15 @@ it.live("Get help on the website I chose: walkthrough enforces consequence tiers
     },
   })
   const checkoutUrl = Url.make("https://payments.portal.example/checkout")
-  const fakePage = Layer.succeed(NativePage, {
-    privateSignIn: false,
-    opensWebsites: false,
-    observeLinks: () => Effect.succeed(currentObservation()),
-    observePage: () => Effect.succeed(currentObservation()),
-    observeStatement: () => Effect.succeed(currentObservation()),
-    executePage: (_id, _doc, command) => effect {
+  const fakePage = stubNativePage(
+    currentObservation,
+    (_id, _doc, command) => effect {
       executed.push(command)
       domRevision += 1
       return { documentId: "doc-portal-2", frameScope: "main", result: { dispatched: true, completed: true, requiresReadback: true, domRevision } }
     },
-    readRecordText: () => Effect.succeed({ url: checkoutUrl, text: "$84.12", truncated: false as const }),
-    readPrimaryHeading: () => Effect.succeed({ url: checkoutUrl, text: "Review one-time payment", truncated: false as const }),
-    hasNavigationMenu: () => Effect.succeed(false),
-    visibleMenuChild: () => Effect.succeed(false),
-    pointAt: () => Effect.succeed(true),
-    clearGuide: () => Effect.void,
-    claim: () => Effect.void,
-    create: () => Effect.void,
-    place: () => Effect.void,
-    route: () => Effect.void,
-    present: () => Effect.void,
-    pause: () => Effect.void,
-    resume: () => Effect.void,
-    navigate: () => Effect.void,
-    back: () => Effect.void,
-    forward: () => Effect.void,
-    reload: () => Effect.void,
-    stop: () => Effect.void,
-    destroy: () => Effect.void,
-    reply: () => Effect.void,
-    grant: () => Effect.succeed("AndroidGranted" as const),
-    purge: () => Effect.succeed(true),
-    events: Stream.empty,
-  })
+    () => ({ url: checkoutUrl, text: "$84.12", heading: "Review one-time payment" }),
+  )
   const layer = Layer.provideMerge(walkthrough, Layer.merge(workspaceMachine(), fakePage))
   provide layer {
     const desk = try Workspaces
@@ -97,7 +138,8 @@ it.live("Get help on the website I chose: walkthrough enforces consequence tiers
 
     const begun = try guide.begin({ kind: "WebWalkthrough", goal: "Pay one-time bill without AutoPay", owner: "owner-1", account: "acct-1" })
     const afterBegin = try desk.get()
-    try desk.send({ type: "receiveLoad", loadReport: { id: afterBegin.browser.tabs[0].id, version: afterBegin.browser.revision, result: "Loaded", secure: true, endedAt: "https://secure.portal.example/login" } }, "Host")
+    const keptLoadedPage = activeTab(afterBegin.browser).load === "Loaded" &&
+      tabUrl(activeTab(afterBegin.browser)) === "https://secure.portal.example/login"
 
     const personWall = try guide.step({ operation: "fill", target: "e-password", value: "never-typed" })
 
@@ -148,6 +190,7 @@ it.live("Get help on the website I chose: walkthrough enforces consequence tiers
     try Effect.try(() => assert.deepStrictEqual({
       sameSubdomain: sameSiteOrigin("https://payments.portal.example/checkout", "https://secure.portal.example"),
       begun,
+      keptLoadedPage,
       hasDarkPatternWarning: (summary?.darkPatternWarnings.length ?? 0) > 0,
       blockerLabel: summary?.blockers[0]?.label,
       pageHeading: summary?.primaryHeading,
@@ -167,6 +210,7 @@ it.live("Get help on the website I chose: walkthrough enforces consequence tiers
     }, {
       sameSubdomain: true,
       begun: true,
+      keptLoadedPage: true,
       hasDarkPatternWarning: true,
       blockerLabel: "Upgrade promo",
       pageHeading: "Review one-time payment",
@@ -183,6 +227,157 @@ it.live("Get help on the website I chose: walkthrough enforces consequence tiers
       commitGrantSelector: "#pay-now",
       commitExpectedSelector: "#pay-now",
       traceCount: 6,
+    }))
+  }
+})
+
+it.live("Starting on current page, correlated navigation progress, and tapped Approve resolve a walkthrough commitment without microphone", () => effect {
+  let stepStage: "start" | "review" | "confirmed" = "start"
+  let domRevision = 1
+  const executed: PageActionCommand[] = []
+  let workspaceRef: Workspaces.Shape | undefined
+  const urlFor = () => stepStage === "start"
+    ? "https://secure.portal.example/accounts/123/pay"
+    : stepStage === "review"
+      ? "https://secure.portal.example/accounts/123/review"
+      : "https://secure.portal.example/accounts/123/confirmation"
+  const currentObservation = () => Schema.decodeUnknownSync(LinkObservation)({
+    documentId: `doc-${stepStage}`,
+    frameScope: "main",
+    result: {
+      snapshotId: `snap-${stepStage}-${domRevision}`,
+      url: urlFor(),
+      complete: true,
+      readyState: "complete",
+      title: stepStage === "confirmed" ? "Payment Confirmed" : "Portal Pay",
+      domRevision,
+      blockers: [],
+      structuredRegions: {
+        complete: true,
+        pageHeading: stepStage === "start" ? "Pay Card" : stepStage === "review" ? "Review Payment" : "Payment Confirmed",
+        cards: [{
+          regionId: "card-0",
+          heading: stepStage === "confirmed" ? "Confirmation #PAY-98421" : "Statement Balance",
+          textLines: [stepStage === "confirmed" ? "Payment of $124.50 completed. Confirmation #PAY-98421." : "Statement balance $124.50 due Dec 15"],
+          badges: [],
+          actionRefs: [],
+        }],
+        landmarks: [],
+        tables: [],
+        darkPatterns: [],
+      },
+      elements: stepStage === "start"
+        ? [
+            { id: "e-cookies", tag: "button", role: "button", label: "Accept all cookies", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#accept-cookies", consequence: "commit" },
+            { id: "e-next", tag: "button", type: "submit", submits: true, role: "button", label: "Next", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#next-step", consequence: "commit" },
+          ]
+        : stepStage === "review"
+          ? [{ id: "e-submit", tag: "button", role: "button", label: "Submit Payment", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#submit-pay", consequence: "commit" }]
+          : [],
+    },
+  })
+  const fakePage = stubNativePage(
+    currentObservation,
+    (_id, _doc, command) => effect {
+      executed.push(command)
+      domRevision += 1
+      const desk = workspaceRef
+      if (desk !== undefined && command.nodeId === "e-next") {
+        stepStage = "review"
+        try reportCorrelatedLoad(desk, "OrdinaryProgress", urlFor())
+      } else if (desk !== undefined && command.nodeId === "e-submit") {
+        stepStage = "confirmed"
+        try reportCorrelatedLoad(desk, "CommitmentProgress", urlFor())
+      }
+      return { documentId: `doc-${stepStage}`, frameScope: "main", result: { dispatched: true, completed: true, requiresReadback: true, domRevision } }
+    },
+    () => ({ url: Url.make(urlFor()), text: "$124.50", heading: "Pay Card" }),
+  )
+  const layer = Layer.provideMerge(walkthrough, Layer.merge(workspaceMachine(), fakePage))
+  provide layer {
+    const desk = try Workspaces
+    workspaceRef = desk
+    const guide = try Walkthrough
+    try desk.send({ type: "setAvailability", availability: { connection: "Online", reasoning: true, microphone: false, observation: false } }, "Host")
+    try desk.send({ type: "changeLifecycle", lifecycle: "StartupSucceeded" }, "Host")
+    try desk.send({ type: "openGrace" }, "Person")
+    try desk.send({ type: "visit", destination: "Browser" }, "Person")
+    const afterVisit = try desk.get()
+    try desk.send({ type: "setBrowserObservation", choice: { allowed: true, deviceVersion: afterVisit.device.contextVersion, browserRevision: afterVisit.browser.revision } }, "Person")
+    try desk.send({ type: "changePage", browserInput: { tag: "Navigate", url: "https://secure.portal.example/accounts/123/pay" } }, "Person")
+    const preLoad = try desk.get()
+    try desk.send({ type: "receiveLoad", loadReport: { id: preLoad.browser.tabs[0].id, version: preLoad.browser.revision, result: "Loaded", secure: true, endedAt: "https://secure.portal.example/accounts/123/pay" } }, "Host")
+
+    const begun = try guide.begin({ kind: "PayBill", goal: "Pay statement balance $124.50", owner: "owner-1", account: "acct-1" })
+    const afterBegin = try desk.get()
+    const startSummary = try guide.currentSummary()
+    const cookieConsequence = startSummary?.targets.find((item) => item.id === "e-cookies")?.consequence
+    const nextConsequence = startSummary?.targets.find((item) => item.id === "e-next")?.consequence
+    const stepped = try guide.step({ operation: "click", target: "e-next" })
+    const afterStep = try desk.get()
+    const review = buildWalkthroughReview({
+      workspace: afterStep,
+      summaryPage: try guide.currentSummary(),
+      owner: "owner-1",
+      summary: "Pay statement balance $124.50",
+      target: "e-submit",
+      amountCents: 12450,
+      currency: "USD",
+      recurring: false,
+    })
+    const staged = review !== undefined && (try guide.stageCommitment(review))
+    const guarded = try desk.get()
+    const tapAllowed = canApproveCommitment(guarded, {
+      deviceVersion: guarded.device.contextVersion,
+      browserRevision: guarded.browser.revision,
+      taskVersion: guarded.assistant.workVersion,
+      revision: guarded.commitment.revision,
+      attempt: guarded.commitment.attempt,
+    }, "Person")
+    const approved = try guide.approveCommitment()
+    const final = try desk.get()
+    try Effect.try(() => assert.deepStrictEqual({
+      begun,
+      keptDeepUrl: tabUrl(activeTab(afterBegin.browser)),
+      keptLoaded: activeTab(afterBegin.browser).load,
+      compactAfterBegin: afterBegin.assistant.presentation,
+      cookieConsequence,
+      nextConsequence,
+      stepKind: stepped.kind,
+      phaseAfterCorrelatedNav: afterStep.execution.phase,
+      activityAfterCorrelatedNav: afterStep.assistant.activity,
+      urlAfterCorrelatedNav: tabUrl(activeTab(afterStep.browser)),
+      staged,
+      guardedStage: guarded.commitment.stage,
+      tapAllowedWithoutMic: tapAllowed,
+      approved,
+      finalCommitmentStage: final.commitment.stage,
+      finalCommitmentResult: final.commitment.result,
+      finalCommitmentReference: final.commitment.reference,
+      finalActivity: final.assistant.activity,
+      finalOutcome: final.assistant.outcome,
+      finalExecutionPhase: final.execution.phase,
+    }, {
+      begun: true,
+      keptDeepUrl: "https://secure.portal.example/accounts/123/pay",
+      keptLoaded: "Loaded",
+      compactAfterBegin: "Compact",
+      cookieConsequence: "Routine",
+      nextConsequence: "Routine",
+      stepKind: "Applied",
+      phaseAfterCorrelatedNav: "Observed",
+      activityAfterCorrelatedNav: "ReadyForStep",
+      urlAfterCorrelatedNav: "https://secure.portal.example/accounts/123/review",
+      staged: true,
+      guardedStage: "Guarded",
+      tapAllowedWithoutMic: true,
+      approved: true,
+      finalCommitmentStage: "Resolved",
+      finalCommitmentResult: "Completed",
+      finalCommitmentReference: "PAY-98421",
+      finalActivity: "Finished",
+      finalOutcome: "Completed",
+      finalExecutionPhase: "Idle",
     }))
   }
 })

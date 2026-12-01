@@ -111,11 +111,11 @@ const services = (cloud: CloudLink | undefined) => cloud === undefined
   ? Layer.mergeAll(signIns, calendars(false))
   : Layer.provide(Layer.mergeAll(reading, signIns, mailing, Layer.provideMerge(calendarFeeds, calendars(true))), linked(cloud))
 
-type TabletPlatform = { native: boolean; wake?: WakePort; account?: AccountBridge; agent?: EmbeddedAgent; files?: FilesPort; preferences?: PreferenceRecords; display?: PreferenceDevice; reminders?: ReminderPlugin; vault?: PasswordVault; backup?: PasswordBackupPlugin; openPrivateVerificationApp?: OpenPrivateVerificationApp; privateView?: PrivateViewPlugin }
+type TabletPlatform = { native: boolean; cloud?: CloudLink; wake?: WakePort; account?: AccountBridge; agent?: EmbeddedAgent; files?: FilesPort; preferences?: PreferenceRecords; display?: PreferenceDevice; reminders?: ReminderPlugin; vault?: PasswordVault; backup?: PasswordBackupPlugin; openPrivateVerificationApp?: OpenPrivateVerificationApp; privateView?: PrivateViewPlugin }
 
 export function application(plugin: SurfacePlugin | undefined, wifi?: WiFiPlugin, host: (TabletPlatform | CloudLink) & { guideDecision?: GuideDecision; guidedTasks?: GuidedTaskRecords } = { native: false }, vault?: PasswordVault, backup?: PasswordBackupPlugin) {
   const platform = "native" in host ? host : { native: false }
-  const cloud = "url" in host ? host : undefined
+  const cloud = "url" in host ? host : host.cloud
   const storage = fileStorage(platform.native, platform.files ?? filesPlugin)
   const kept = Layer.orDie(Layer.provide(Layer.provideMerge(instances, accounts), tabletStorage))
   const records = platform.native ? platform.preferences ?? preferenceRecords : undefined
@@ -125,8 +125,8 @@ export function application(plugin: SurfacePlugin | undefined, wifi?: WiFiPlugin
   const walked = Layer.provideMerge(walkthrough, recoverable)
   const guidance = Layer.provideMerge(agent, services(cloud))
   const noticed = Layer.provideMerge(Layer.mergeAll(notices(wifi, platform.native ? platform.reminders ?? reminderPlugin : undefined), carePlatform(platform.privateView ?? privateViewPlugin)), walked)
-  const shell = Layer.provideMerge(Layer.mergeAll(pageHost(platform.openPrivateVerificationApp), started, persistPreferences(records), connectivity(wifi), keyboard(plugin), guidance, browserGuide(platform.native, host.guideDecision), graceAccount(platform.native, cloud !== undefined, platform.account), passwords(platform.vault ?? vault, platform.backup ?? backup)), noticed)
+  const shell = Layer.provideMerge(Layer.mergeAll(pageHost(platform.openPrivateVerificationApp), started, persistPreferences(records), connectivity(wifi), keyboard(plugin), guidance, browserGuide(platform.native, host.guideDecision), graceAccount(platform.native, cloud !== undefined, platform.account), passwords(platform.vault ?? vault, platform.backup ?? backup, platform.display ?? preferenceDevice)), noticed)
   const managed = Layer.provideMerge(Layer.mergeAll(managedReads(platform.native), applyDeviceChoices(platform.native ? platform.display ?? preferenceDevice : undefined), fileLibrary(platform.account ?? accountPlugin)), shell)
-  const controlled = Layer.provideMerge(Layer.mergeAll(replyControls, conversation(cloud)), managed)
+  const controlled = Layer.provideMerge(Layer.mergeAll(replyControls, conversation(cloud ?? (platform.native || platform.agent !== undefined ? undefined : "browser"))), managed)
   return Layer.provideMerge(Layer.mergeAll(graceTurns(platform.agent), graceSpeech(platform.native, platform.wake ?? (platform.native ? wakePlugin : undefined))), controlled)
 }

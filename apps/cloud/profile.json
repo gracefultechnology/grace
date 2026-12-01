@@ -1,0 +1,349 @@
+{
+  "version": 1,
+  "name": "Grace Cloud",
+  "environments": {
+    "production": {
+      "name": "Grace Cloud",
+      "api": "https://api.graceforseniors.com",
+      "web": "https://app.graceforseniors.com",
+      "entitlementAudience": "grace-cloud",
+      "mailSender": "signin@auth.graceforseniors.com",
+      "databaseIdentity": "54d302ab7acb27c0a3b326e5bc4301d8963d5eac4e181da58598d4968f95c3ec",
+      "firstPartyOrigins": [
+        "https://app.graceforseniors.com"
+      ],
+      "capabilities": [
+        "inference",
+        "speech",
+        "managedGoogle",
+        "billing"
+      ],
+      "documents": {
+        "terms": {
+          "title": "Grace Terms of Service",
+          "revision": "2026-11-25",
+          "sections": [
+            {
+              "title": "The Grace service",
+              "paragraphs": [
+                "Graceful Technology provides Grace, a tablet and web assistant for everyday digital tasks. These terms cover Grace, its website and the Grace Cloud features you choose to use. Our Privacy Policy (https://legal.graceforseniors.com/privacy) explains how information is handled.",
+                "The Grace pilot and paid Grace Plus are separate offerings. The pilot is free for accepted participants. Any equipment, setup and support available to you will be described in your pilot invitation."
+              ]
+            },
+            {
+              "title": "Your account and permissions",
+              "paragraphs": [
+                "Use your own account and protect your device and sign-in codes. If you help someone else use Grace, get their permission or have legal authority to act for them. Use only accounts, messages, documents and other information you are allowed to access.",
+                "Connecting Google or another service is optional. You choose the permissions and remain responsible for reviewing messages, calendar changes, purchases and other actions before you authorize them. Your use of connected services is also subject to those services’ terms."
+              ]
+            },
+            {
+              "title": "Grace Plus and billing",
+              "paragraphs": [
+                "When you buy Grace Plus, checkout shows the price, billing interval and payment terms before you confirm. A recurring subscription charges at the interval shown until canceled. You can manage or cancel a paid subscription through Grace’s billing settings and the Stripe customer portal. Your statutory rights, including any cancellation or refund rights that apply to you, continue to apply."
+              ]
+            },
+            {
+              "title": "How to use Grace safely",
+              "paragraphs": [
+                "Grace can make mistakes, miss important information or give incomplete suggestions. Check important details before acting. For medical, legal or financial decisions, consult a qualified professional. In an emergency, contact your local emergency services directly.",
+                "Use Grace lawfully. Do not impersonate another person, access accounts or data without permission, send abuse or spam, disrupt the service or try to circumvent its access controls. We may restrict access when needed to address abuse, a security incident or a legal obligation."
+              ]
+            },
+            {
+              "title": "Changes and help",
+              "paragraphs": [
+                "We may update these terms as Grace changes. We will date updated versions on this page. You can stop using Grace at any time. If you have a paid subscription, use the billing portal to stop future renewals.",
+                "For help, contact Graceful Technology through your existing Grace support or pilot correspondence."
+              ]
+            }
+          ]
+        },
+        "privacy": {
+          "title": "Grace Privacy Policy",
+          "revision": "2026-11-25",
+          "sections": [
+            {
+              "title": "What this policy covers",
+              "paragraphs": [
+                "Graceful Technology operates Grace and the Grace pilot website. This policy explains what information Grace handles, why it is used and the choices you have. Features and the information they need depend on how you use Grace."
+              ]
+            },
+            {
+              "title": "Pilot applications and website visits",
+              "paragraphs": [
+                "The pilot form collects your email address, the role you select, and any phone number or note you choose to provide. The signup service can record country and browser information and uses a salted hash of the IP address to limit abuse. We store signup records and send a copy to the team handling pilot applications. We use your information to respond about the pilot and operate the signup form. Please leave sensitive details out of the form.",
+                "The marketing site loads Cloudflare Web Analytics to measure traffic and Google Fonts to render its type. The Grace legal pages do not load those third-party scripts or fonts."
+              ]
+            },
+            {
+              "title": "Accounts, payments and devices",
+              "paragraphs": [
+                "To sign you in, Grace processes your email address and, if you choose Google sign-in, Google’s account identifier and verified email address. Grace uses session cookies and account and device identifiers to keep you signed in and to enroll an authorized tablet. Email sign-in sends a temporary code.",
+                "If you pay for Grace Plus, Stripe processes the payment details you enter. Grace receives and stores billing identifiers, subscription status and transaction information to manage access, payments and support. Grace’s own checkout flow does not collect full card numbers."
+              ]
+            },
+            {
+              "title": "Optional Gmail and Calendar connections",
+              "paragraphs": [
+                "Signing in with Google and connecting Gmail or Calendar are separate actions. You decide which permissions to grant. With your permission, Grace can process email addresses, subjects, message bodies, attachments and calendar event details to show or search them. When you choose the corresponding action and permission, Grace can send mail, move mail to Trash and edit events you own.",
+                "Grace sends requests to Google for these features and stores the authorization needed to maintain your connection. Grace Cloud encrypts stored connection tokens. If you ask the assistant for help using an active message or calendar view, relevant context may be sent to the assistant service to answer that request.",
+                "Grace uses information received from Google APIs to provide the connected features you choose. Grace does not sell that information, use it for advertising or use it to train general-purpose AI models. Use and transfer of information received from Google APIs are subject to the Google API Services User Data Policy (https://developers.google.com/terms/api-services-user-data-policy), including its Limited Use requirements.",
+                "You can disconnect Google in Grace and separately remove Grace’s access through your Google Account (https://myaccount.google.com/connections). Removing a connection stops Grace from making new requests using that authorization. It does not remove messages or events from your account at Google."
+              ]
+            },
+            {
+              "title": "Assistant conversations, voice and local data",
+              "paragraphs": [
+                "When you use the cloud assistant, Grace sends your request and the relevant context from the feature you use to process your request and return an answer. Depending on the task, this can include text you enter, selected page content, and relevant information from open email or calendar views. Check sensitive information before you share it with the assistant.",
+                "During an active cloud voice session, Grace sends microphone audio for transcription and sends reply text to generate audio. The tablet’s wake-word detection runs on the device. Grace stores some information on the device, including browser state, saved details and password vault data. If you turn on password backup, Grace uploads an encrypted copy for restore."
+              ]
+            },
+            {
+              "title": "Services that process information for Grace",
+              "paragraphs": [
+                "Grace uses Cloudflare for hosting, infrastructure, email delivery and cloud AI, Railway for the Grace Cloud database and cache, Cerebras for chat responses, Cartesia for cloud speech, Stripe for billing, and Google for sign-in and the Google connections you enable. These services process information needed for those features. Grace may also disclose information when legally required or necessary to protect people or address a security incident, subject to applicable restrictions."
+              ]
+            },
+            {
+              "title": "Your controls and retention",
+              "paragraphs": [
+                "You can review permissions in Grace settings, sign out, disconnect a Google account, revoke Google access in your Google Account, and manage stored device data and any password backup using the relevant controls. A browser sign-out ends your current session. It does not erase records retained for account, billing or security purposes.",
+                "Grace keeps records as needed to provide the features you use, operate and secure the service, handle billing and respond to legal obligations. Different information serves different purposes and may be kept for different lengths of time.",
+                "If you want to ask about or request access, correction or deletion of your information, contact Graceful Technology through your existing Grace support or pilot correspondence. We may need to verify your identity before acting on an account request."
+              ]
+            },
+            {
+              "title": "Policy changes",
+              "paragraphs": [
+                "We will post updates to this policy here and change the revision date shown on the page."
+              ]
+            }
+          ]
+        }
+      },
+      "signIn": {
+        "smsCountries": [],
+        "smsHourlyBudget": 0
+      },
+      "mail": {
+        "kind": "binding",
+        "binding": "SIGN_IN_EMAIL"
+      },
+      "sms": {
+        "kind": "none"
+      },
+      "digestKeyEnv": "CLOUD_DIGEST_KEY",
+      "sealing": {
+        "currentKeyId": "seal-1",
+        "keys": [
+          {
+            "keyId": "seal-1",
+            "env": "CLOUD_SEALING_KEY"
+          }
+        ]
+      },
+      "entitlement": {
+        "keyId": "grace-production-1",
+        "signingKeyEnv": "CLOUD_ENTITLEMENT_KEY",
+        "publicKeys": [
+          {
+            "kid": "grace-production-1",
+            "kty": "EC",
+            "x": "3nbrNTqXeITP3uq-yWPwldI88P1zrGm3y5vTrkp-Gg4",
+            "y": "vy9hG5o_9av8KdSWo1s5MxsO7sEXWd2mgXl5N0TLvL0",
+            "crv": "P-256"
+          }
+        ]
+      },
+      "inference": {
+        "providers": [
+          {
+            "id": "cerebras",
+            "kind": "http",
+            "baseUrl": "https://api.cerebras.ai/v1",
+            "apiKeyEnv": "CEREBRAS_API_KEY"
+          }
+        ],
+        "models": [
+          {
+            "id": "qwen-3.8-27b",
+            "provider": "cerebras",
+            "upstreamModel": "qwen-3.8-27b",
+            "vision": false,
+            "defaultMaxTokens": 2048
+          }
+        ]
+      },
+      "google": {
+        "clientId": "721050741977-afm7oprhbcdqbbvj3fjmmjjq49mv367q.apps.googleusercontent.com",
+        "serverClientId": "721050741977-afm7oprhbcdqbbvj3fjmmjjq49mv367q.apps.googleusercontent.com",
+        "clientSecretEnv": "GOOGLE_CLIENT_SECRET",
+        "nativeSignIn": true,
+        "accountsUrl": "https://accounts.google.com/o/oauth2/v2/auth",
+        "tokenUrl": "https://oauth2.googleapis.com/token",
+        "revokeUrl": "https://oauth2.googleapis.com/revoke",
+        "jwksUrl": "https://www.googleapis.com/oauth2/v3/certs",
+        "apiUrl": "https://www.googleapis.com",
+        "issuers": [
+          "https://accounts.google.com",
+          "accounts.google.com"
+        ]
+      },
+      "billing": {
+        "apiUrl": "https://api.stripe.com",
+        "secretKeyEnv": "STRIPE_SECRET_KEY",
+        "webhookSecretEnv": "STRIPE_WEBHOOK_SECRET",
+        "publishableKey": "pk_live_51SRAVOJjh0QG9ZAXZdNDpSuQ2LNV3yXxE4qhTSb0Id71lAUtF5APiEQeK8MdfaIL5hakwWtKqC8O5c7eWPAkcplW00UScmpFjP",
+        "plans": {
+          "plus_monthly": {
+            "priceId": "price_1UcyzpJjh0QG9ZAX9HoN48aB",
+            "productId": "prod_VeHYVJT4exsbJE"
+          }
+        }
+      },
+      "speech": {
+        "provider": "cartesia",
+        "baseUrl": "https://api.cartesia.ai",
+        "realtimeUrl": "wss://api.cartesia.ai",
+        "apiKeyEnv": "CARTESIA_API_KEY",
+        "tts": {
+          "defaultVoiceId": "273f9ef7-9fc2-4def-88bb-ab108c6249ca",
+          "defaultModelId": "sonic-3.6",
+          "voiceIds": [
+            "273f9ef7-9fc2-4def-88bb-ab108c6249ca"
+          ],
+          "modelIds": [
+            "sonic-3.6"
+          ],
+          "microsPerCharacter": 45
+        },
+        "stt": {
+          "languageCodes": [
+            "en",
+            "en-US"
+          ],
+          "microsPerSecond": 135
+        }
+      }
+    },
+    "staging": {
+      "name": "Grace Cloud Staging",
+      "api": "https://api-staging.graceforseniors.com",
+      "web": "https://app-staging.graceforseniors.com",
+      "entitlementAudience": "grace-cloud-staging",
+      "mailSender": "signin@auth.graceforseniors.com",
+      "databaseIdentity": "f62b08bc7eaf597030f5d4eb325c4a0be46433f117a00296863dad956620bc4b",
+      "firstPartyOrigins": [
+        "https://app-staging.graceforseniors.com"
+      ],
+      "capabilities": [
+        "inference",
+        "speech"
+      ],
+      "documents": {
+        "terms": {
+          "title": "Grace Cloud staging use",
+          "revision": "2026-11-25",
+          "sections": [
+            {
+              "title": "Scope",
+              "paragraphs": [
+                "This is a testing environment for Grace Cloud. Use it only for testing and enter test data."
+              ]
+            }
+          ]
+        },
+        "privacy": {
+          "title": "Grace Cloud staging data",
+          "revision": "2026-11-25",
+          "sections": [
+            {
+              "title": "Sign-in data",
+              "paragraphs": [
+                "Staging sends sign-in codes to the email address you enter and stores staging account and session data in a separate database."
+              ]
+            }
+          ]
+        }
+      },
+      "signIn": {
+        "smsCountries": [],
+        "smsHourlyBudget": 0
+      },
+      "mail": {
+        "kind": "binding",
+        "binding": "SIGN_IN_EMAIL"
+      },
+      "sms": {
+        "kind": "none"
+      },
+      "digestKeyEnv": "CLOUD_DIGEST_KEY",
+      "sealing": {
+        "currentKeyId": "seal-1",
+        "keys": [
+          {
+            "keyId": "seal-1",
+            "env": "CLOUD_SEALING_KEY"
+          }
+        ]
+      },
+      "entitlement": {
+        "keyId": "grace-staging-1",
+        "signingKeyEnv": "CLOUD_ENTITLEMENT_KEY",
+        "publicKeys": [
+          {
+            "kid": "grace-staging-1",
+            "kty": "EC",
+            "x": "-cP81p6yzpAmFufo_mAmf4gfHV6gJlW1CwGp74SEMyA",
+            "y": "RdWVu1I6C-iFbmTgketmlDP5mWASXBCPE4KkW8H6nLA",
+            "crv": "P-256"
+          }
+        ]
+      },
+      "inference": {
+        "providers": [
+          {
+            "id": "cerebras",
+            "kind": "http",
+            "baseUrl": "https://api.cerebras.ai/v1",
+            "apiKeyEnv": "CEREBRAS_API_KEY"
+          }
+        ],
+        "models": [
+          {
+            "id": "qwen-3.8-27b",
+            "provider": "cerebras",
+            "upstreamModel": "qwen-3.8-27b",
+            "vision": false,
+            "defaultMaxTokens": 2048
+          }
+        ]
+      },
+      "speech": {
+        "provider": "cartesia",
+        "baseUrl": "https://api.cartesia.ai",
+        "realtimeUrl": "wss://api.cartesia.ai",
+        "apiKeyEnv": "CARTESIA_API_KEY",
+        "tts": {
+          "defaultVoiceId": "273f9ef7-9fc2-4def-88bb-ab108c6249ca",
+          "defaultModelId": "sonic-3.6",
+          "voiceIds": [
+            "273f9ef7-9fc2-4def-88bb-ab108c6249ca"
+          ],
+          "modelIds": [
+            "sonic-3.6"
+          ],
+          "microsPerCharacter": 45
+        },
+        "stt": {
+          "languageCodes": [
+            "en",
+            "en-US"
+          ],
+          "microsPerSecond": 135
+        }
+      }
+    }
+  }
+}

@@ -45,7 +45,10 @@ const NativeHost = Schema.Struct({
     appDependency: Schema.optional(Schema.Boolean), relocateBuild: Schema.optional(Schema.Boolean),
   })),
   embeddedAgent: Schema.Struct({ host: SourceReference, character: SourceReference, policy: SourceReference }),
-  sourceSets: Schema.Struct({ main: Schema.Struct({ java: Schema.Array(SourceReference), res: Schema.Array(SourceReference) }) }),
+  sourceSets: Schema.Struct({
+    main: Schema.Struct({ java: Schema.Array(SourceReference), res: Schema.Array(SourceReference) }),
+    androidTest: Schema.Struct({ java: Schema.Array(SourceReference) }),
+  }),
 });
 const profile = Schema.decodeUnknownSync(Schema.StructWithRest(NativeHost, [Schema.Record(Schema.String, Schema.Unknown)]))(
   readJson(path.join(app, "android/host.json")),
@@ -113,6 +116,7 @@ const wakeLimit = 64 * 1024 * 1024;
 const exportedComponents: Readonly<Record<string, string | null>> = {
   [`${identity.appId}.MainActivity`]: null,
   [`${identity.appId}.GraceDeviceOwner`]: "android.permission.BIND_DEVICE_ADMIN",
+  [`${identity.appId}.GraceSupportUnpin`]: "android.permission.DUMP",
   "ai.eliza.plugins.passwords.ElizaPasswordAutofillService": "android.permission.BIND_AUTOFILL_SERVICE",
   "com.google.android.gms.auth.api.signin.RevocationBoundService": "com.google.android.gms.auth.api.signin.permission.REVOCATION_NOTIFICATION",
   "androidx.profileinstaller.ProfileInstallReceiver": "android.permission.DUMP",
@@ -365,7 +369,7 @@ function resolveNodeRuntime(directory: string, lock: typeof NodeLock.Type, abi: 
 }
 
 function bundleAgent(commit: string, bundle: string) {
-  execFileSync("pnpm", ["--dir", upstream, "--filter", "@elizaos/core-node", "--filter", "@elizaos/cloud", "run", "build"], { stdio: "inherit" });
+  execFileSync("pnpm", ["--dir", upstream, "--filter", "@elizaos/core-node", "run", "build"], { stdio: "inherit" });
   execFileSync("pnpm", ["--dir", upstream, "--filter", "@elizaos/agent-host", "exec", "vibelang", "-p", "tsconfig.device.json"], { stdio: "inherit" });
   const build = path.join(upstream, "packages/agent-host/dist/src/bundle/build.js");
   execFileSync(process.execPath, ["--input-type=module", "--eval", [
@@ -551,10 +555,10 @@ function writeApkManifest(cloudProfile: CloudProfile, directory = path.join(app,
 function checkNetworkSecurity({ file, aapt, aapt2, manifestReference, episodeCertificate }: {
   file: string; aapt: string; aapt2: string; manifestReference: unknown; episodeCertificate: boolean;
 }) {
-  const resourcePath = "res/xml/network_security.xml";
   const resources = execFileSync(aapt2, ["dump", "resources", file], { encoding: "utf8", maxBuffer: 8 * 1024 * 1024 });
   const resource = /^ {4}resource (0x[\da-f]+) xml\/network_security\n((?: {6}[^\n]+\n)*)/m.exec(resources);
-  if (!resource || `@${resource[1]}` !== manifestReference || resource[2]?.trim() !== `() (file) ${resourcePath} type=XML`) {
+  const resourcePath = /^\(\) \(file\) (res\/(?:[\w-]+\/)*[\w-]+\.xml) type=XML$/.exec(resource?.[2]?.trim() ?? "")?.[1];
+  if (!resource || `@${resource[1]}` !== manifestReference || !resourcePath) {
     throw new Error(`${path.basename(file)} must use a single default network security resource`);
   }
   const xml = execFileSync(aapt, ["dump", "xmltree", file, resourcePath], { encoding: "utf8" })
@@ -1103,11 +1107,16 @@ async function touch(serial: typeof EmulatorSerial.Type, grace: Awaited<ReturnTy
 const surfaceTests = "ai.eliza.plugins.browsersurface.test";
 const gradleProject = (output: string, cloudProfile: CloudProfile) => cloudProfile === standaloneProfile ? androidPaths.project : `${output}/gradle`;
 
+function unpin(serial: typeof EmulatorSerial.Type) {
+  return shell(serial, `am broadcast -a ${identity.appId}.action.SUPPORT_UNPIN -n ${identity.appId}/.GraceSupportUnpin`);
+}
+
 async function onDevice(serial: typeof EmulatorSerial.Type, pid: string, step: OnDevice, cloudProfile: CloudProfile) {
   if ("instrumented" in step) {
     const apk = path.join(app, gradleProject(apkOutput(cloudProfile), cloudProfile), "build/modules/eliza-browser-surface/outputs/apk/androidTest/debug/eliza-browser-surface-debug-androidTest.apk");
     await adb(["-s", serial, "install", "-r", "-t", apk], 600);
     await shell(serial, `appops set ${surfaceTests} SYSTEM_ALERT_WINDOW allow`);
+    await unpin(serial);
     const report = await shell(serial, `am instrument -w -e class ${step.instrumented} ${surfaceTests}/androidx.test.runner.AndroidJUnitRunner`, 900);
     process.stdout.write(report);
     if (!/^OK \(\d+ tests?\)\s*$/m.test(report)) throw new Error(`${step.instrumented} did not pass on ${serial}`);
@@ -1142,12 +1151,14 @@ async function onDevice(serial: typeof EmulatorSerial.Type, pid: string, step: O
     return;
   }
   if ("notification" in step) {
+    await unpin(serial);
     await shell(serial, "am start -W -a android.settings.SETTINGS", 120);
     const posted = `dumpsys notification --noredact | grep -A60 "pkg=${identity.appId}" | grep -qF "android.title=String (${step.notification})"`;
     await shell(serial, `until ${posted}; do sleep 1; done`, 300);
     await shell(serial, `am start -W -n ${activity}`, 120);
     return;
   }
+  await unpin(serial);
   await shell(serial, `am start -W -a ${step.leaveFor}`, 120);
   await shell(serial, `am kill ${identity.appId}`);
   const survivor = (await shell(serial, `pidof ${identity.appId}`).catch(() => "")).trim();

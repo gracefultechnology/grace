@@ -10,11 +10,16 @@ function latestTop(list: HTMLElement, compact?: boolean) {
   if (!isCompact) return end;
   const last = list.lastElementChild;
   if (!(last instanceof HTMLElement) || last.hasAttribute("data-answers")) return end;
-  const view = list.clientHeight;
-  if (last.offsetHeight <= view + 68) return Math.min(end, Math.max(0, last.offsetTop + last.offsetHeight / 2 - view / 2));
+  const style = getComputedStyle(list);
+  const above = parseFloat(style.paddingTop) || 0;
+  const view = list.clientHeight - above - (parseFloat(style.paddingBottom) || 0);
+  let top = last.offsetTop - above - Math.max(0, (view - last.offsetHeight) / 2);
   const rest = last.querySelector("[data-rest]")?.getClientRects()[0];
-  const shown = rest ? rest.top - list.getBoundingClientRect().top + list.scrollTop + 32 : last.offsetTop + last.offsetHeight;
-  return Math.min(end, Math.max(0, last.offsetTop, shown - view));
+  if (rest) {
+    const shown = rest.top - list.getBoundingClientRect().top + list.scrollTop + 32;
+    if (shown > top + above + view) top = shown - above - view;
+  }
+  return Math.min(end, Math.max(0, top));
 }
 
 export type GraceMessagesProps = ComponentProps<"div"> & {
@@ -28,7 +33,7 @@ export type GraceMessagesProps = ComponentProps<"div"> & {
   onJumpToLatest?: () => void;
   /** The words of the Newest message pill. */
   latestLabel?: string;
-  /** Compact window: centres a short latest message or aligns its unspoken words instead of pinning to the bottom. */
+  /** Compact window: centres a latest message that fits in the clear gap between the header and the answer row, or keeps its unspoken words in that gap (prototype `focusMsg()`), instead of pinning to the bottom. */
   compact?: boolean;
 };
 
@@ -77,15 +82,15 @@ export function GraceMessages({
           focusRing,
           "focus-visible:-outline-offset-3",
           "relative flex min-h-0 flex-1 flex-col justify-start gap-4 overflow-y-auto px-4 pt-[88px] pb-24 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
-          "group-data-[size]/grace:py-0",
-          "group-data-[size=expanded]/grace:mt-[88px] group-data-[size=expanded]/grace:mb-[max(calc(var(--spacing)*24),calc(var(--grace-dock-height,0px)_+_var(--spacing)*4))]",
-          "group-data-[size=compact]/grace:mt-16 group-data-[size=compact]/grace:mb-[max(calc(var(--spacing)*26),calc(var(--grace-dock-height,0px)_+_var(--spacing)*4))]",
+          "group-data-[size]/grace:px-8",
+          "group-data-[size=expanded]/grace:pt-[104px] group-data-[size=expanded]/grace:pb-[max(calc(var(--spacing)*28),calc(var(--grace-dock-height,0px)_+_var(--spacing)*8))]",
+          "group-data-[size=compact]/grace:pt-[108px] group-data-[size=compact]/grace:pb-[max(calc(var(--spacing)*30),calc(var(--grace-dock-height,0px)_+_var(--spacing)*8))]",
           className,
         )}
         {...props}
       />
       {hasNewer && !following && (
-        <Button variant="capsule" size="pill" onClick={onJumpToLatest} className="absolute bottom-20 left-1/2 z-[2] -translate-x-1/2 animate-rise motion-reduce:animate-none">
+        <Button variant="capsule" size="pill" onClick={onJumpToLatest} className="absolute bottom-20 left-1/2 z-[2] group-data-[size]/grace:bottom-24 -translate-x-1/2 animate-rise motion-reduce:animate-none">
           <ArrowDown size={22} strokeWidth={2.2} aria-hidden />
           {latestLabel}
         </Button>

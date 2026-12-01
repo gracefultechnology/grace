@@ -2,7 +2,7 @@ import { useCallback, useId, useState, type ComponentProps, type FocusEvent, typ
 import { ArrowUp, Keyboard } from "lucide-react";
 import { cn } from "../lib/cn.ts";
 import { Button, GracePill, press } from "./Button.tsx";
-import { GraceCapsule } from "./GraceHeader.tsx";
+import { GraceCapsule, liquidGlass } from "./GraceHeader.tsx";
 import { SwitchTrack } from "./Switch.tsx";
 import { VoiceBars } from "./VoiceBars.tsx";
 
@@ -130,7 +130,9 @@ export function GraceDock({
       <label
         data-multi={multi || undefined}
         className={cn(
-          "flex min-h-16 min-w-0 flex-1 cursor-text items-center gap-3 rounded-full bg-glass/62 py-4 pr-4 pl-6 shadow-capsule backdrop-blur-capsule backdrop-saturate-160 focus-within:shadow-field-focus group-data-moving/grace:bg-glass/92 group-data-moving/grace:backdrop-blur-none group-data-moving/grace:backdrop-saturate-100 data-multi:items-end data-multi:rounded-window",
+          "flex min-h-16 min-w-0 flex-1 cursor-text items-center gap-3 rounded-full bg-linear-to-b from-glass/80 via-glass/66 to-glass/72 py-4 pr-4 pl-6 data-multi:items-end data-multi:rounded-window",
+          liquidGlass,
+          "focus-within:shadow-field-focus",
           quiet && "opacity-70",
         )}
       >

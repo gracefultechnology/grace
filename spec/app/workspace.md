@@ -519,9 +519,10 @@ when the selected surface is already open. Compact chat stays compact and
 closed chat stays closed.
 
 The Mic switch is on by default ([conversation](./conversation.md)): once per
-opening, before her opening line, the host starts listening as Talk would
-unless she is typing in the chat (an unsent draft stays as it is), under the same checks and only while the conversation it saw is
-current, ready and quiet and no wake exchange is open. The host does so only
+opening, the tablet writes her greeting immediately. When voice output and the
+cloud are available it can also speak. Capture may join that greeting after
+the microphone is ready, under the same checks as Talk, only while the
+opening is current, she is not typing and no wake exchange is open. The host does so only
 when the person has already agreed to the voice notice; otherwise the switch
 waits for Talk.
 
@@ -567,10 +568,31 @@ pure def canTalk(w: Workspace, by: WorkspaceActor): bool =
   A::canTalk(w.assistant, C::ConversationUser)
 pure def talk(w: Workspace, by: WorkspaceActor): Workspace =
   afterInteraction(A::talk(w.assistant, C::ConversationUser), w.assistant.keyboard != A::NoKeyboard or w.browser.editingAddress, false, w)
+pure def canGreetOnOpen(w: Workspace, token: int, hour: int, by: WorkspaceActor): bool =
+  by == Host and w.device.readiness == S::Ready and not(privateSurfaceActive(w)) and not(localPasswordCommands(w.device)) and
+  A::isVisible(w.assistant) and w.wake.phase == W::Dormant and
+  C::canGreet(w.assistant.conversation, token, hour, false, C::ConversationRuntime)
+pure def greetOnOpen(w: Workspace, token: int, hour: int, by: WorkspaceActor): Workspace =
+  val speak = R::audible(w.preferences.session) and w.device.connectivity == S::Online and
+    S::mayRequestReasoning(w.device)
+  { ...w, assistant: { ...w.assistant, conversation: C::greet(w.assistant.conversation, token, hour, speak, C::ConversationRuntime) } }
 pure def canListenOnOpen(w: Workspace, token: int, by: WorkspaceActor): bool =
-  by == Host and token == w.assistant.conversation.generation and w.assistant.conversation.turn == C::Ready and
-  not(w.assistant.conversation.voice) and w.wake.phase == W::Dormant and canTalk(w, Person)
-pure def listenOnOpen(w: Workspace, token: int, by: WorkspaceActor): Workspace = talk(w, Person)
+  val c = w.assistant.conversation
+  by == Host and token == c.generation and c.origin == C::OpeningLine and
+  (c.turn == C::Ready or c.turn == C::Speaking) and not(c.voice) and w.assistant.keyboard == A::NoKeyboard and
+  w.wake.phase == W::Dormant and canTalk(w, Person)
+pure def listenOnOpen(w: Workspace, token: int, by: WorkspaceActor): Workspace =
+  val c = w.assistant.conversation
+  if (c.turn == C::Speaking)
+    { ...w, assistant: { ...w.assistant, conversation: { ...c, voice: true, unusable: 0 } } }
+  else talk(w, Person)
+pure val eval_witness_canListenOnOpen = (
+  ("setAvailability", { connection: S::Online, reasoning: true, microphone: true, observation: false }, Host),
+  ("changeLifecycle", StartupSucceeded, Host),
+  ("openGrace", Person),
+  ("greetOnOpen", 0, 9, Host),
+  ("listenOnOpen", 1, Host)
+)
 pure def canPurgePrivate(w: Workspace, token: int, messageIndex: int, purgeDraft: bool, by: WorkspaceActor): bool =
   by == Host and A::canPurgePrivate(w.assistant, token, messageIndex, purgeDraft, C::ConversationRuntime)
 pure def purgePrivate(w: Workspace, token: int, messageIndex: int, purgeDraft: bool, by: WorkspaceActor): Workspace = {
@@ -950,15 +972,15 @@ pure val eval_witness_canWakeReturn = (
   ("changeLifecycle", StartupSucceeded, Host),
   ("setAvailability", { connection: S::Online, reasoning: true, microphone: true, observation: false }, Host),
   ("detectWake", { ...W::exampleDetection, generation: 2 }, Host),
-  ("wakeNoSpeech", { generation: 3, conversationVersion: 1, now: 8000 }, Host),
-  ("wakeReturn", { generation: 3, conversationVersion: 2, now: 16000 }, Host)
+  ("wakeNoSpeech", { generation: 3, conversationVersion: 1, startedAt: 0, now: 8000 }, Host),
+  ("wakeReturn", { generation: 3, conversationVersion: 2, startedAt: 8000, now: 16000 }, Host)
 )
 
 pure val eval_witness_sometimesWakeExplainsSilence = (
   ("changeLifecycle", StartupSucceeded, Host),
   ("setAvailability", { connection: S::Online, reasoning: true, microphone: true, observation: false }, Host),
   ("detectWake", { ...W::exampleDetection, generation: 2 }, Host),
-  ("wakeNoSpeech", { generation: 3, conversationVersion: 1, now: 8000 }, Host)
+  ("wakeNoSpeech", { generation: 3, conversationVersion: 1, startedAt: 0, now: 8000 }, Host)
 )
 
 pure val eval_witness_canCancelWake = (
@@ -1106,6 +1128,41 @@ pure val eval_witness_canStayOnPage = (
   ("receiveLoad", { id: 1, version: 1, result: B::Loaded, secure: true, endedAt: "https://utility.example" }, Host),
   ("changePage", BC::Navigate({ url: "https://utility.example/help" }), Person),
   ("stayOnPage", { id: 1, version: 3 }, Host)
+)
+```
+
+### Starting a task on the already-loaded page keeps that page open
+
+When the person asks Grace to help with a website already loaded in the selected
+tab, Grace starts the task for that verified origin without reloading or leaving
+the open page. Existing work must finish or be discarded first, and observation
+proceeds on the current loaded page.
+
+```quint
+pure def canBeginOnCurrentPage(w: Workspace, taskRequest: TaskRequest, by: WorkspaceActor): bool =
+  by == Person and mayAssist(w) and taskRequest.origin != "" and
+  B::activeTab(w.browser).load == B::Loaded and B::tabUrl(B::activeTab(w.browser)) != "" and
+  A::canBeginTask(w.assistant, taskRequest.task, taskRequest.goal, C::ConversationUser) and
+  X::canStart(w.execution, taskRequest.owner, taskRequest.task, taskRequest.origin, X::User)
+pure def beginOnCurrentPage(w: Workspace, taskRequest: TaskRequest, by: WorkspaceActor): Workspace = {
+  ...w, plan: emptyPlan,
+  assistant: A::beginTask(w.assistant, taskRequest.task, taskRequest.goal, C::ConversationUser),
+  execution: X::start(w.execution, taskRequest.owner, taskRequest.task, taskRequest.origin, X::User),
+  commitment: quietCommitment(w.commitment), commitmentTask: "", wake: W::cancel(w.wake, W::WakeUser)
+}
+pure def lawBeginOnCurrentPageKeepsLoadedTab(w: Workspace, taskRequest: TaskRequest, by: WorkspaceActor): bool =
+  canBeginOnCurrentPage(w, taskRequest, by) implies
+    beginOnCurrentPage(w, taskRequest, by).browser == w.browser
+pure val eval_witness_canBeginOnCurrentPage = (
+  ("setAvailability", { connection: S::Online, reasoning: true, microphone: true, observation: false }, Host),
+  ("changeLifecycle", StartupSucceeded, Host),
+  ("openGrace", Person),
+  ("interact", I::Resize({ expanded: false }), Person),
+  ("visit", S::Browser, Person),
+  ("setBrowserObservation", { allowed: true, deviceVersion: 6, browserRevision: 1 }, Person),
+  ("changePage", BC::Navigate({ url: "https://utility.example" }), Person),
+  ("receiveLoad", { id: 1, version: 2, result: B::Loaded, secure: true, endedAt: "https://utility.example" }, Host),
+  ("beginOnCurrentPage", { owner: "owner", task: "task", goal: "Read the account", origin: "https://utility.example" }, Person)
 )
 ```
 
@@ -2604,6 +2661,52 @@ pure def sometimesSpokenApprovalIsRecorded(w: Workspace): bool =
   w.commitment.stage == CM::Authorized and w.assistant.conversation.turn == C::Thinking
 ```
 
+### Tapping Approve on the review authorizes the exact current commitment
+
+When Grace presents the reviewed commitment card in her window, the person can
+approve that exact review by tapping Approve without opening the microphone.
+Approval requires the person actor, the current device, browser, task,
+commitment revision and attempt tokens, an active task waiting for a step, a
+ready conversation, and no website request holding the person. It authorizes the
+commitment once and cancels any pending wake timer without invalidating the
+current review.
+
+```quint
+pure def canApproveCommitment(w: Workspace, commitmentTokens: CommitmentTokens, by: WorkspaceActor): bool =
+  by == Person and w.assistant.activity == A::ReadyForStep and w.assistant.replacementId == "" and
+  w.assistant.conversation.turn == C::Ready and
+  commitmentTokensMatch(w, commitmentTokens) and
+  CM::canAuthorize(w.commitment, commitmentTokens.revision, false, T::Person) and not(heldByWebsite(w))
+pure def approveCommitment(w: Workspace, commitmentTokens: CommitmentTokens, by: WorkspaceActor): Workspace = {
+  ...w,
+  commitment: CM::authorize(w.commitment, commitmentTokens.revision, false, T::Person),
+  wake: W::cancel(w.wake, W::WakeUser)
+}
+pure def lawTappedApprovalAuthorizesOnce(w: Workspace, commitmentTokens: CommitmentTokens, by: WorkspaceActor): bool =
+  val approved = approveCommitment(w, commitmentTokens, by)
+  canApproveCommitment(w, commitmentTokens, by) and w.assistant.presentation == A::Compact implies
+    canSubmitCommitment(approved, commitmentTokens, Actuator) and
+    not(canApproveCommitment(approved, commitmentTokens, by))
+pure def sometimesTappedApprovalIsAuthorized(w: Workspace): bool =
+  w.commitment.stage == CM::Authorized and w.assistant.conversation.turn == C::Ready
+pure val eval_witness_sometimesTappedApprovalIsAuthorized = (
+  ("setAvailability", { connection: S::Online, reasoning: true, microphone: true, observation: false }, Host),
+  ("changeLifecycle", StartupSucceeded, Host),
+  ("openGrace", Person),
+  ("interact", I::Resize({ expanded: false }), Person),
+  ("visit", S::Browser, Person),
+  ("setBrowserObservation", { allowed: true, deviceVersion: 6, browserRevision: 1 }, Person),
+  ("begin", { owner: "owner", task: "task", goal: "Read the account", origin: "https://utility.example" }, Person),
+  ("receiveLoad", { id: 1, version: 2, result: B::Loaded, secure: true, endedAt: "https://utility.example" }, Host),
+  ("observe", observed, Host),
+  ("bindCommitment", CM::exampleKey, Person),
+  ("reviewCommitment", { deviceVersion: 7, browserRevision: 3, taskVersion: 1, review: CM::exampleReview }, Host),
+  ("readBackCommitment", { deviceVersion: 7, browserRevision: 3, taskVersion: 1, revision: 1, attempt: 0 }, Host),
+  ("journalCommitment", { deviceVersion: 7, browserRevision: 3, taskVersion: 1, revision: 1, attempt: 0 }, true, Store),
+  ("approveCommitment", { deviceVersion: 7, browserRevision: 3, taskVersion: 1, revision: 1, attempt: 1 }, Person)
+)
+```
+
 ### Final submission checks the current workspace and consumes one payment authorization
 
 The actual actuator rechecks the emitted context envelope immediately before
@@ -2811,10 +2914,10 @@ pure val detectionValues = Set(
   { ...W::exampleDetection, generation: 2, conversationVersion: 4, prior: W::WasExpanded },
   { ...W::exampleDetection, generation: 0, context: { ...W::availableContext, enabled: false } })
 pure val timerValues = Set(
-  { generation: 3, conversationVersion: 1, now: 8000 }, { generation: 3, conversationVersion: 2, now: 16000 },
-  { generation: 4, conversationVersion: 1, now: 8000 }, { generation: 4, conversationVersion: 2, now: 16000 },
-  { generation: 3, conversationVersion: 4, now: 8000 }, { generation: 3, conversationVersion: 5, now: 16000 },
-  { generation: 4, conversationVersion: 5, now: 8000 }, { generation: 4, conversationVersion: 6, now: 16000 })
+  { generation: 3, conversationVersion: 1, startedAt: 0, now: 8000 }, { generation: 3, conversationVersion: 2, startedAt: 8000, now: 16000 },
+  { generation: 4, conversationVersion: 1, startedAt: 0, now: 8000 }, { generation: 4, conversationVersion: 2, startedAt: 8000, now: 16000 },
+  { generation: 3, conversationVersion: 4, startedAt: 0, now: 8000 }, { generation: 3, conversationVersion: 5, startedAt: 8000, now: 16000 },
+  { generation: 4, conversationVersion: 5, startedAt: 0, now: 8000 }, { generation: 4, conversationVersion: 6, startedAt: 8000, now: 16000 })
 pure val settingsValues = R::settingsValues
 pure val inputValues = I::inputValues.union(Set(
   I::EditDraft({ text: "Check this open website, read the clinic email I open, and guide me through adding its appointment to my calendar." }),
@@ -3111,6 +3214,7 @@ pure val weight_setBrowserObservation = 100
 pure val weight_openGrace = 20
 pure val weight_publishGuidance = 12
 pure val weight_begin = 24
+pure val weight_beginOnCurrentPage = 16
 pure val weight_receiveLoad = 24
 pure val weight_observe = 64
 pure val weight_prepare = 24
@@ -3123,6 +3227,7 @@ pure val weight_observeCommitmentTap = 16
 pure val weight_talk = 4
 pure val weight_journalCommitment = 24
 pure val weight_approveSpokenCommitment = 64
+pure val weight_approveCommitment = 32
 pure val weight_submitCommitment = 24
 pure val weight_recordCommitment = 24
 pure val weight_completeOrdinary = 24
@@ -3261,7 +3366,7 @@ pure val heldTaskSteps = Set("observe", "prepare", "dispatch", "verify", "receiv
   "confirmGuided", "confirmGuidedNamedPage", "confirmGuidedSearch", "confirmGuidedPublicSort",
   "stageGuidedRecord", "confirmGuidedRecord", "confirmGuidedMail",
   "rebindGuidedMail", "expectGuidedCalendar", "observeGuidedCalendar", "reconcileGuidedSave",
-  "reviewCommitment", "readBackCommitment", "approveSpokenCommitment", "submitCommitment", "observeCommitmentTap")
+  "reviewCommitment", "readBackCommitment", "approveSpokenCommitment", "approveCommitment", "submitCommitment", "observeCommitmentTap")
 pure val heldTaskEvidence = Set("recordCommitment", "reconcilePriorCommitment", "saveCommitment")
 pure def stepAHeldTaskDoesNotAdvance(before: Workspace, via: str, after: Workspace): bool =
   heldByWebsite(before) implies
