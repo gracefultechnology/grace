@@ -231,7 +231,7 @@ export const tourCommand = defineCommand({
         ok: true,
         data: manifest,
         lines: [
-          `Recorded ${String(recorded.length)} of ${String(sceneIds.length)} scenes into ${outDir}`,
+          `Recorded ${String(recorded.length)} of ${String(selected.value.length)} selected scenes into ${outDir}`,
           `${String(manifest.momentsNotFilmed)} moments of the selected scenes are not filmed; manifest.json lists each with its reason`,
           ...(partial.length > 0 ? [`Recorded in part: ${partial.map(({ id }) => id).join(", ")}`] : []),
         ],
