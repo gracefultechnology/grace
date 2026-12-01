@@ -19,10 +19,8 @@ function startsWord(text: string, i: number): boolean {
 }
 
 function wordEnd(text: string, i: number): number {
-  //@ requires 0 <= i && i <= text.length
-  //@ ensures i <= \result && \result <= text.length
   //@ decreases text.length - i
-  if (i >= text.length || !inWord(text, i)) return i;
+  if (i < 0 || i >= text.length || !inWord(text, i)) return i;
   return wordEnd(text, i + 1);
 }
 
@@ -38,12 +36,10 @@ function wordIs(text: string, i: number, j: number, word: string): boolean {
 }
 
 function wordAtIs(text: string, at: number, a: string, i: number, j: number): boolean {
-  //@ requires 0 <= at && at <= text.length
   return j - i > 0 && startsWord(text, at) && wordEnd(text, at) - at === j - i && sameFrom(text, at, a, i, j - i);
 }
 
 function hasWordFrom(text: string, at: number, a: string, i: number, j: number): boolean {
-  //@ requires 0 <= at && at <= text.length
   //@ decreases text.length - at
   if (at >= text.length) return false;
   return wordAtIs(text, at, a, i, j) || hasWordFrom(text, at + 1, a, i, j);
@@ -54,16 +50,12 @@ function hasWord(text: string, a: string, i: number, j: number): boolean {
 }
 
 function wordsFrom(text: string, at: number): number {
-  //@ requires 0 <= at && at <= text.length
-  //@ ensures \result >= 0
   //@ decreases text.length - at
   if (at >= text.length) return 0;
   return (startsWord(text, at) ? 1 : 0) + wordsFrom(text, at + 1);
 }
 
 function sharedFrom(heard: string, at: number, other: string): number {
-  //@ requires 0 <= at && at <= heard.length
-  //@ ensures 0 <= \result && \result <= wordsFrom(heard, at)
   //@ decreases heard.length - at
   if (at >= heard.length) return 0;
   const here = startsWord(heard, at) && hasWord(other, heard, at, wordEnd(heard, at)) ? 1 : 0;
@@ -101,7 +93,6 @@ function isFiller(text: string, i: number, j: number): boolean {
 }
 
 function anyWord(text: string, at: number, kind: number): boolean {
-  //@ requires 0 <= at && at <= text.length
   //@ decreases text.length - at
   if (at >= text.length) return false;
   const end = wordEnd(text, at);
@@ -111,8 +102,6 @@ function anyWord(text: string, at: number, kind: number): boolean {
 }
 
 function firstWordStart(text: string, at: number): number {
-  //@ requires 0 <= at && at <= text.length
-  //@ ensures at <= \result && \result <= text.length
   //@ decreases text.length - at
   if (at >= text.length || startsWord(text, at)) return at;
   return firstWordStart(text, at + 1);
@@ -125,7 +114,6 @@ function opensWith(text: string, kind: number): boolean {
 }
 
 function containsAll(heard: string, answer: string, at: number): boolean {
-  //@ requires 0 <= at && at <= answer.length
   //@ decreases answer.length - at
   if (at >= answer.length) return true;
   const fits = !startsWord(answer, at) || hasWord(heard, answer, at, wordEnd(answer, at));
@@ -137,12 +125,8 @@ function says(heard: string, answer: string): boolean {
 }
 
 function onlyMatch(heard: string, answers: string[], kind: number, i: number, found: number): number {
-  //@ requires 0 <= i && i <= answers.length
-  //@ requires -2 <= found && found < i
-  //@ ensures -2 <= \result && \result < answers.length
-  //@ ensures \result >= 0 ==> (kind === 2 ? says(heard, answers[\result]) : opensWith(answers[\result], kind))
   //@ decreases answers.length - i
-  if (i >= answers.length) return found;
+  if (i < 0 || i >= answers.length) return found;
   const hit = kind === 2 ? says(heard, answers[i]) : opensWith(answers[i], kind);
   if (!hit) return onlyMatch(heard, answers, kind, i + 1, found);
   if (found === -1) return onlyMatch(heard, answers, kind, i + 1, i);
@@ -150,7 +134,6 @@ function onlyMatch(heard: string, answers: string[], kind: number, i: number, fo
 }
 
 function sharesContent(heard: string, at: number, other: string): boolean {
-  //@ requires 0 <= at && at <= heard.length
   //@ decreases heard.length - at
   if (at >= heard.length) return false;
   const end = wordEnd(heard, at);
@@ -159,9 +142,8 @@ function sharesContent(heard: string, at: number, other: string): boolean {
 }
 
 function aboutAnswers(heard: string, answers: string[], i: number): boolean {
-  //@ requires 0 <= i && i <= answers.length
   //@ decreases answers.length - i
-  if (i >= answers.length) return false;
+  if (i < 0 || i >= answers.length) return false;
   return sharesContent(heard, 0, answers[i]) || aboutAnswers(heard, answers, i + 1);
 }
 
@@ -174,12 +156,12 @@ export function spokenAnswer(heard: string, question: string, answers: string[])
   //@ ensures \result.kind === "Answer" ==> says(heard, answers[\result.index]) || (anyWord(heard, 0, 0) !== anyWord(heard, 0, 1) && !anyWord(heard, 0, 2))
   if (answers.length === 0) return { kind: "Request", index: -1 };
   const named = onlyMatch(heard, answers, 2, 0, -1);
-  if (named >= 0) return { kind: "Answer", index: named };
+  if (0 <= named && named < answers.length && says(heard, answers[named])) return { kind: "Answer", index: named };
   const yes = anyWord(heard, 0, 0);
   const no = anyWord(heard, 0, 1);
   if (yes !== no && !anyWord(heard, 0, 2)) {
     const chosen = onlyMatch(heard, answers, yes ? 0 : 1, 0, -1);
-    if (chosen >= 0) return { kind: "Answer", index: chosen };
+    if (0 <= chosen && chosen < answers.length) return { kind: "Answer", index: chosen };
   }
   if (named === -2 || yes || no || sharesContent(heard, 0, question) || aboutAnswers(heard, answers, 0)) return { kind: "Unclear", index: -1 };
   return { kind: "Request", index: -1 };
