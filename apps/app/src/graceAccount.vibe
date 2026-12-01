@@ -309,6 +309,15 @@ effect function tabletDetails(plugin: AccountBridge, lease: MailLeaseUpgradePhas
   } catch () => ({ tag: "TabletAccountUnavailable" })
 }
 
+function tabletGoogleReader(plugin: AccountBridge | undefined) {
+  const read = plugin?.readGoogle?.bind(plugin)
+  return effect (owner: TabletMailAuthority, route: TabletGoogleRead, query: Record<string, string>) => {
+    if (read === undefined) throw new AccountRequestFailed()
+    const { status, body } = try Schema.decodeUnknownEffect(DeviceResponse)(try tryPromise(() => read({ ...owner, route, query })))
+    return try Effect.try(() => accountReadResponse(status, body))
+  }
+}
+
 export const graceAccount = (native: boolean, hasLocalConnector: boolean, plugin: AccountBridge | undefined = accountPlugin) => Layer.effect(AccountActions, effect {
   const setup = try Setup
   const workspace = try Workspaces
@@ -324,12 +333,7 @@ export const graceAccount = (native: boolean, hasLocalConnector: boolean, plugin
     setup.send({ type: "reportTabletSignIn", waiting: false }) catch () => undefined
   }
 
-  effect function readTabletGoogle(owner: TabletMailAuthority, route: TabletGoogleRead, query: Record<string, string>) {
-    const read = native ? plugin?.readGoogle?.bind(plugin) : undefined
-    if (read === undefined) throw new AccountRequestFailed()
-    const { status, body } = try Schema.decodeUnknownEffect(DeviceResponse)(try tryPromise(() => read({ ...owner, route, query })))
-    return try Effect.try(() => accountReadResponse(status, body))
-  }
+  const readTabletGoogle = tabletGoogleReader(native ? plugin : undefined)
 
   effect function refresh(confirmedLogout = false) {
     const account: GraceAccount = native

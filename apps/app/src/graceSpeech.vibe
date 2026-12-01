@@ -612,6 +612,29 @@ effect function watchSpeechSessions<R>(workspace: Workspaces.Shape, start: (curr
   }))) : Stream.empty))
 }
 
+effect function releaseMicWhenUnavailable(workspace: Workspaces.Shape, mic: Ref.Ref<VoiceCapture | null>, opening: Semaphore.Semaphore, release: (reportOff: boolean) => Effect.Effect<void, unknown>) {
+  const micStatus = Stream.changesWith(
+    Stream.map(workspace.changes, (state) => ({ voice: state.assistant.conversation.voice, mayTalk: mayOfferTalk(state) })),
+    (a, b) => a.voice === b.voice && a.mayTalk === b.mayTalk
+  )
+  try fork.scoped Stream.runForEach(micStatus, effect ({ voice, mayTalk }) => {
+    if (voice && mayTalk) return
+    if ((try Ref.get(mic)) === null) return
+    try opening.withPermits(1)(effect {
+      const current = try workspace.get()
+      if (current.assistant.conversation.voice && mayOfferTalk(current)) return
+      try release(current.assistant.conversation.voice)
+    })
+  })
+  try fork.scoped Stream.runForEach(Stream.fromEventListener(webView.document, "visibilitychange"), effect () => {
+    if (!(try pageVisible())) {
+      try opening.withPermits(1)(effect {
+        if (!(try pageVisible())) try release(true)
+      })
+    }
+  })
+}
+
 export const graceSpeech = (native: boolean, wake?: WakePort) => Layer.effect(SpeechActions, effect {
   const workspace = try Workspaces
   const setup = try Setup
@@ -780,31 +803,10 @@ export const graceSpeech = (native: boolean, wake?: WakePort) => Layer.effect(Sp
     try scoped(runSpeech(native, workspace, mic, () => activeMic, heardIn, heard, connected, spoken, openingCapture, wake))
   })
   try fork.scoped watchListeningReady(workspace, connected)
-  const micStatus = Stream.changesWith(
-    Stream.map(workspace.changes, (state) => ({ voice: state.assistant.conversation.voice, mayTalk: mayOfferTalk(state) })),
-    (a, b) => a.voice === b.voice && a.mayTalk === b.mayTalk
-  )
-  try fork.scoped Stream.runForEach(micStatus, effect ({ voice, mayTalk }) => {
-    if (voice && mayTalk) return
-    if ((try Ref.get(mic)) === null) return
-    try opening.withPermits(1)(effect {
-      const current = try workspace.get()
-      if (current.assistant.conversation.voice && mayOfferTalk(current)) return
-      try closeMic()
-      if (current.assistant.conversation.voice) try reportMic(false)
-      try syncWake()
-    })
-  })
-  try fork.scoped Stream.runForEach(Stream.fromEventListener(webView.document, "visibilitychange"), effect () => {
-    if (!(try pageVisible())) {
-      try opening.withPermits(1)(effect {
-        if (!(try pageVisible())) {
-          try closeMic()
-          try reportMic(false)
-          try syncWake()
-        }
-      })
-    }
+  try releaseMicWhenUnavailable(workspace, mic, opening, (reportOff) => effect {
+    try closeMic()
+    if (reportOff) try reportMic(false)
+    try syncWake()
   })
   try addFinalizer(() => closeMic())
   const listen = (acknowledged?: VoiceNotice, onOpen?: number) => opening.withPermits(1)(effect {
