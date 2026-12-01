@@ -197,7 +197,7 @@ export const scenes = {
       tablet: [
         ...open(5, "Emergency Help"), still("open"),
         press(button("Call for Help (10s)"), seen(text(/^Sending SOS in/, inEmergency))), still("countdown"),
-        wait(seen(text("Help is on the way", inEmergency)), 60_000), still("active"),
+        wait(seen(text("Help is on the way", inEmergency)), 60_000), verify(seen(button("Call 911 Now"))), still("active"),
         press(button("Share Medical Info (15 min)"), disabled(button("Medical Info Shared (15 min)"))), still("break-glass"),
         press(button("Close Emergency Help"), gone(region("Emergency Help"))),
         verify(seen(emergencyBanner)), still("banner"),
@@ -205,7 +205,7 @@ export const scenes = {
         ...open(5, "Emergency Help"),
         press(button("Call for Help (10s)"), seen(text(/^Sending SOS in/, inEmergency))),
         press(button(/Cancel Emergency/), seen(text("Do you need help?"))), still("cancelled"),
-        press(button("Call 911 Now"), seen(text("Dial 911 on the phone keypad."))), still("911"),
+        press(button("Call 911 Now"), seen(text("Dial 911 on the phone keypad."))), verify(seen(button("Call 911 Now"))), still("911"),
         press(button("End Emergency"), gone(emergencyBanner)),
         verify(seen(text("Do you need help?"))), still("ended"),
         press(button("Call for Help (10s)"), seen(text(/^Sending SOS in/, inEmergency))),
@@ -213,7 +213,7 @@ export const scenes = {
       ],
     },
     unfilmable: [
-      { moment: "Help actually being called", reason: "No call is placed and nobody is notified: \"Help is on the way\" and \"911 called\" are local state, and finishing the countdown removes Call 911 Now." },
+      { moment: "Help actually being called", reason: "No call is placed and nobody is notified: \"Help is on the way\" is local state, and SOS never opens the 911 dialer. In a browser Call 911 Now only says \"Dial 911 on the phone keypad.\" and stays on screen." },
       { moment: "Medical access ending after 15 minutes", reason: "Nothing on the tablet advances the break-glass clock, and no medical profile is sent." },
       { moment: "The Android dialer", reason: "The dialer plugin exists only in the native build, where it fills in the number without calling." },
     ],
