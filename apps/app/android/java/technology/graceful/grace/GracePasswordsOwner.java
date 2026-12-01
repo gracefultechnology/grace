@@ -66,13 +66,23 @@ final class GracePasswordsOwner {
 
  static JSObject accountStatus(CloudDeviceAccount.Session session) {
   if (session == null) return new JSObject().put("kind", "signedOut");
+  return new JSObject().put("kind", "signedIn").put("voiceDisclosureScope", voiceDisclosureScope(session));
+ }
+
+ static synchronized CloudDeviceAccount.Session speechPreparationOwner(Context context, String disclosedScope, long expectedGeneration) throws Exception {
+  if (disclosedScope == null || expectedGeneration != generation || changingAccount) return null;
+  var session = stableSession(context);
+  return session != null && voiceDisclosureScope(session).equals(disclosedScope) ? session : null;
+ }
+
+ private static String voiceDisclosureScope(CloudDeviceAccount.Session session) {
   String profile = "standalone-production".equals(BuildConfig.CLOUD_PROFILE) ? "" : BuildConfig.CLOUD_PROFILE + "\u0000";
   String identity = "grace-voice-disclosure\u0000" + profile + session.organizationId() + "\u0000" + session.accountId();
   try {
    byte[] digest = MessageDigest.getInstance("SHA-256").digest(identity.getBytes(StandardCharsets.UTF_8));
    var scope = new StringBuilder(64);
    for (byte value : digest) scope.append(String.format(Locale.ROOT, "%02x", value & 0xff));
-   return new JSObject().put("kind", "signedIn").put("voiceDisclosureScope", scope.toString());
+   return scope.toString();
   } catch (NoSuchAlgorithmException unsupported) { throw new IllegalStateException(unsupported); }
  }
 

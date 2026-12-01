@@ -15,12 +15,18 @@ const playIcon = <PlayIcon className="size-5" fill="currentColor" stroke="none" 
 
 export type GraceCapsuleProps = ComponentProps<"div">;
 
+/** Grace's Liquid Glass, as iOS draws its controls: clear, bright glass lit from above, with a soft shadow underneath.
+ * While the window moves it turns nearly solid, with no blur. */
+export const liquidGlass =
+  "shadow-liquid-glass backdrop-blur-liquid backdrop-saturate-190 backdrop-brightness-106 group-data-moving/grace:bg-none group-data-moving/grace:bg-glass/92 group-data-moving/grace:backdrop-blur-none group-data-moving/grace:backdrop-saturate-100 group-data-moving/grace:backdrop-brightness-100";
+
 /** One glass capsule of Grace's controls, such as her name with Pause and Voice, or Attach with Mic (prototype `.hgrp`). */
 export function GraceCapsule({ className, ...props }: GraceCapsuleProps) {
   return (
     <div
       className={cn(
-        "flex h-16 shrink-0 items-center gap-0.5 rounded-full bg-glass/62 p-1 shadow-capsule backdrop-blur-capsule backdrop-saturate-160 group-data-moving/grace:bg-glass/92 group-data-moving/grace:backdrop-blur-none group-data-moving/grace:backdrop-saturate-100",
+        "flex h-16 shrink-0 items-center gap-0.5 rounded-full bg-linear-to-b from-glass/58 via-glass/30 to-glass/40 p-1",
+        liquidGlass,
         className,
       )}
       {...props}

@@ -1,6 +1,7 @@
 // spec/app/index.md, "Story: Manage my saved passwords privately"
 // spec/app/wake.md, "Settings and the sleep screen say when wake detection is unavailable"
 // spec/app/shell.md, "Story: Reach everyday tasks from Home"; spec/app/mailboxes.md, "Story: See all my email in one place"; spec/app/calendars.md, "Home and the sleep screen show the next saved appointments"; spec/app/workspace.md, "Home, native controls and Close have explicit interruption semantics"; spec/app/deviceKeys.md, "Story: Step back inside Grace before leaving"
+import { createClefDecisionsClient } from "@elizaos/cloud";
 import { AppWindow, AskGraceButton, besideRail, Button, CaptionStrip, type CaptionStripProps, Dialog, DialogContent, DialogTitle, HomeScreen, type HomeScreenProps, type HomeServiceCardProps, ListRow, type MailPhoto, PortalContainerProvider, Rail, RailButton, RailPopover, SleepScreen, Slider, Spinner, StopSafeZonePill, TextScale, WifiSlash, cn, useSize } from "@repo/ui";
 import { Effect, ManagedRuntime } from "effect";
 import { CalendarDays, Check, House, KeyRound, Mail, Settings as Gear, Volume2, VolumeX, Wifi } from "lucide-react";
@@ -31,7 +32,7 @@ import { NoticeBanner, Notices } from "./Notices.tsx";
 import { OverPage, PageBackdrop, PageMeasurer } from "./PageLayer.tsx";
 import { PasswordsApp } from "./PasswordsApp.tsx";
 import { Settings } from "./Settings.tsx";
-import { devicePlugin, passwordClient, wifiPlugin } from "./surfacePlugin.ts";
+import { desktopHost, devicePlugin, passwordClient, wifiPlugin } from "./surfacePlugin.ts";
 import { homeFilesHint, homeFilesStatus, internetStatusShown, passwordsCard, type SavedPasswords } from "../gen/app__shell.ts";
 import {
   RuntimeContext,
@@ -1125,6 +1126,20 @@ function Screen() {
 }
 
 export function createAppRuntime(native: boolean): Runtime {
+  const desktop = native ? undefined : desktopHost();
+  if (desktop !== undefined) {
+    const guideDecision = desktop.guideDecision ?? createClefDecisionsClient({
+      baseUrl: desktop.cloud.url,
+      headers: () => ({ Authorization: `Bearer ${desktop.cloud.key}` }),
+    });
+    return ManagedRuntime.make(application(desktop.surface, wifiPlugin, {
+      native: false,
+      cloud: desktop.cloud,
+      guideDecision,
+      agent: agentPlugin,
+      vault: passwordClient,
+    }));
+  }
   return ManagedRuntime.make(application(devicePlugin, wifiPlugin, { native, agent: agentPlugin, vault: passwordClient }));
 }
 

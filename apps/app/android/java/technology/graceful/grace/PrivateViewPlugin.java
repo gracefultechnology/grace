@@ -236,6 +236,10 @@ public final class PrivateViewPlugin extends Plugin {
     call.reject("Private sign-in is unavailable");
     return;
    }
+   if (GraceDeviceOwner.pinned(current)) {
+    call.reject("No verification app could open");
+    return;
+   }
    try {
     current.startActivity(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, category)
      .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));

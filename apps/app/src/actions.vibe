@@ -26,7 +26,7 @@ import { CarePlatform } from "./carePlatform.vibe"
 import { careStep, isCareAction } from "./replyControls.vibe"
 import { dayNumber } from "./schedule.ts"
 import { walkthroughStepPayload } from "./walkthrough.schema.ts"
-import { Walkthrough } from "./walkthrough.vibe"
+import { buildWalkthroughReview, Walkthrough, type WalkthroughStepOutcome } from "./walkthrough.vibe"
 
 type Planned = { readonly commands: readonly AgentAction[]; readonly showsEmail: boolean }
 type Plan = Planned | "NotFound" | "NotYetAvailable" | undefined
@@ -221,6 +221,41 @@ function walkthroughOwner(account: GraceAccount): string {
   return "person"
 }
 
+effect function ensureWalkthrough(guide: Walkthrough.Shape, s: Scene, owner: string, words: string) {
+  if (s.workspace.execution.phase !== "Idle" || s.workspace.plan.steps.length > 0 ||
+      s.workspace.device.surface !== "Browser" || !s.workspace.device.observationAllowed) return
+  try guide.begin({ kind: "WebWalkthrough", goal: words.trim() || "Website walkthrough", owner })
+}
+
+effect function walkthroughStepOutcome(workspace: Workspaces.Shape, guide: Walkthrough.Shape, owner: string, result: WalkthroughStepOutcome, allowAutoStage: boolean): Outcome!! {
+  switch (result.kind) {
+    case "Applied": return "Applied"
+    case "NeedsPerson": return "NeedsPerson"
+    case "BlockedOrigin": return "BlockedOrigin"
+    case "NeedsCommitApproval": {
+      if (allowAutoStage) {
+        const latest = try workspace.get()
+        if (latest.commitment.stage === "Empty" || latest.commitment.stage === "Draft" || latest.commitment.stage === "Resolved") {
+          const summaryPage = (try guide.currentSummary()) ?? (try guide.observe())
+          const heading = summaryPage?.primaryHeading || summaryPage?.title || ""
+          const label = heading && heading.toLowerCase() !== result.label.toLowerCase()
+            ? `${result.label} — ${heading}` : result.label
+          const review = buildWalkthroughReview({
+            workspace: latest,
+            summaryPage,
+            owner,
+            summary: label,
+            target: result.target,
+          })
+          if (review !== undefined) try guide.stageCommitment(review)
+        }
+      }
+      return "NeedsCommitApproval"
+    }
+    case "Refused": return "OwnerRefused"
+  }
+}
+
 function parseSortDirection(words: string): "PriceAscending" | "PriceDescending" | undefined {
   const asc = /\b(?:ascending|low(?:est)?\s+to\s+high|lowest(?:\s+price)?\s+first|cheapest(?:\s+first)?)\b/iu.test(words)
   const desc = /\b(?:descending|high(?:est)?\s+to\s+low|highest(?:\s+price)?\s+first|most\s+expensive(?:\s+first)?)\b/iu.test(words)
@@ -385,28 +420,49 @@ export const agent = Layer.effect(Agent, effect {
     return after.lastNotice === null ? "Applied" : "OwnerRefused"
   }
 
-  effect function performWalkthrough(action: GraceAction, s: Scene, request: Request): (Outcome | undefined)!! {
+  effect function performWalkthrough(action: GraceAction, s: Scene, request: Request, hasExplicitStage: boolean): (Outcome | undefined)!! {
     if (action.kind !== "beginTask" && action.kind !== "walkthroughStep" && action.kind !== "dismissBlocker" &&
-        action.kind !== "fill" && action.kind !== "approveCommitment" && action.kind !== "declineCommitment") return undefined
+        action.kind !== "fill" && action.kind !== "stageCommitment" && action.kind !== "approveCommitment" && action.kind !== "declineCommitment") return undefined
     if (!mayAct(request, momentOf(s))) return "NotHerTurn"
     if (Option.isNone(walkthrough)) return "NotYetAvailable"
     const guide = walkthrough.value
     const words = s.workspace.assistant.conversation.messages.findLast((message) => message.author === "HumanMessage")?.text ?? ""
+    const owner = walkthroughOwner((try setup.get()).graceAccount)
     switch (action.kind) {
       case "beginTask": {
-        const owner = walkthroughOwner((try setup.get()).graceAccount)
         const goal = action.goal?.trim() || words.trim() || action.task
         return (try guide.begin({ kind: action.task, goal, owner })) ? "Applied" : "OwnerRefused"
       }
       case "walkthroughStep": {
-        const result = try guide.step(walkthroughStepPayload(action))
-        return result.kind === "Applied" ? "Applied" : "OwnerRefused"
+        try ensureWalkthrough(guide, s, owner, words)
+        return try walkthroughStepOutcome(workspace, guide, owner, try guide.step(walkthroughStepPayload(action)), !hasExplicitStage)
       }
-      case "dismissBlocker":
-        return (try guide.dismissBlocker(action.target)).kind === "Applied" ? "Applied" : "OwnerRefused"
-      case "fill":
+      case "dismissBlocker": {
+        try ensureWalkthrough(guide, s, owner, words)
+        return try walkthroughStepOutcome(workspace, guide, owner, try guide.dismissBlocker(action.target), !hasExplicitStage)
+      }
+      case "fill": {
         if (!action.target || action.value === undefined) return "OwnerRefused"
-        return (try guide.step({ operation: "fill", target: action.target, value: action.value })).kind === "Applied" ? "Applied" : "OwnerRefused"
+        try ensureWalkthrough(guide, s, owner, words)
+        return try walkthroughStepOutcome(workspace, guide, owner, try guide.step({ operation: "fill", target: action.target, value: action.value }), !hasExplicitStage)
+      }
+      case "stageCommitment": {
+        try ensureWalkthrough(guide, s, owner, words)
+        const latest = try workspace.get()
+        const summaryPage = (try guide.currentSummary()) ?? (try guide.observe())
+        const review = buildWalkthroughReview({
+          workspace: latest,
+          summaryPage,
+          owner,
+          summary: action.summary,
+          target: action.target,
+          amountCents: action.amountCents,
+          currency: action.currency,
+          recurring: action.recurring,
+        })
+        if (review === undefined) return "OwnerRefused"
+        return (try guide.stageCommitment(review)) ? "Applied" : "OwnerRefused"
+      }
       case "approveCommitment":
         return (try guide.approveCommitment(request.generation, words || "approve")) ? "Applied" : "OwnerRefused"
       case "declineCommitment":
@@ -414,7 +470,7 @@ export const agent = Layer.effect(Agent, effect {
     }
   }
 
-  effect function perform(action: GraceAction, request: Request & { authority?: GuidedAuthority }): Done!! {
+  effect function perform(action: GraceAction, request: Request & { authority?: GuidedAuthority }, hasExplicitStage: boolean): Done!! {
     if (mailActions.has(action.kind)) {
       try Effect.forEach(shownOf(try look()), (source) => settled(source.account), { concurrency: "unbounded", discard: true })
     }
@@ -422,7 +478,7 @@ export const agent = Layer.effect(Agent, effect {
     const stamp = try Clock.currentTimeMillis
     if (isCareAction(action)) return { outcome: try careDone(action, request, s), showsEmail: false }
     if (action.kind === "proposeReadPlan") return { outcome: try readPlan(action, s, request, `${stamp.toString(36)}-${(try Random.nextInt).toString(36)}`), showsEmail: false }
-    const walked = try performWalkthrough(action, s, request)
+    const walked = try performWalkthrough(action, s, request, hasExplicitStage)
     if (walked !== undefined) return { outcome: walked, showsEmail: false }
     const planned = try plan(action, s, request, stamp, helper)
     if (planned === "NotFound" || planned === "NotYetAvailable") return { outcome: planned, showsEmail: false }
@@ -450,12 +506,21 @@ export const agent = Layer.effect(Agent, effect {
       try voidStaleAsk(actions, request)
       const applied: Applied[] = []
       const mixedReadPlan = actions.length > 1 && actions.some((action) => action.kind === "proposeReadPlan")
+      const hasExplicitStage = actions.some((action) => action.kind === "stageCommitment")
+      const beforeMessages = (try workspace.get()).assistant.conversation.messages.length
+      let currentRequest = request
       let showsEmail = false
       for (const action of actions) {
-        const done: Done = mixedReadPlan ? { outcome: "OwnerRefused", showsEmail: false } : try perform(action, request)
+        const done: Done = mixedReadPlan ? { outcome: "OwnerRefused", showsEmail: false } : try perform(action, currentRequest, hasExplicitStage)
         try logInfo("Grace's action", { kind: action.kind, outcome: done.outcome })
         applied.push({ action, outcome: done.outcome })
         showsEmail = showsEmail || done.showsEmail
+        if (done.outcome === "Applied" && (action.kind === "beginTask" || action.kind === "walkthroughStep" || action.kind === "dismissBlocker" || action.kind === "fill" || action.kind === "stageCommitment")) {
+          const after = try workspace.get()
+          if (after.assistant.conversation.messages.length === beforeMessages && after.assistant.conversation.turn !== "Thinking") {
+            currentRequest = { ...currentRequest, generation: after.assistant.conversation.generation, workVersion: after.assistant.workVersion }
+          }
+        }
       }
       if (showsEmail) try run(visitSteps("Email", (try look()).workspace))
       return applied

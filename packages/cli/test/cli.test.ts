@@ -1,7 +1,8 @@
 import { execFile, execFileSync } from "node:child_process";
-import crypto from "node:crypto";
+import crypto, { X509Certificate } from "node:crypto";
 import fs, { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
+import https from "node:https";
 import type { AddressInfo } from "node:net";
 import os, { tmpdir } from "node:os";
 import path from "node:path";
@@ -16,13 +17,16 @@ import {
   buildShowcaseManifest,
   canonicalDrManifestPayload,
   checkFfmpegAvailable,
+  classifyVisibleGracePrompt,
   commands,
   containsSecretLeak,
   createClairicCompletionExtractor,
   createCloudflareClient,
+  createLoopbackTlsCert,
   defaultWranglerConfigPaths,
   defineCommand,
   findBillworldSite,
+  normalizeFrameHeaders,
   parseWranglerOAuthToml,
   probeVideo,
   redactPii,
@@ -33,12 +37,15 @@ import {
   resolveShowcaseCategory,
   runCli,
   sameSiteOrigin,
+  startAppSimHost,
+  startLoopbackTlsProxy,
   transcodeWebmToMp4,
   validateVideoProbe,
   writeShowcaseGallery,
   type CliIo,
   type DrRestoreManifest,
   type UnsignedDrRestoreManifest,
+  type GraceUiSnapshot,
 } from "../src/index.ts";
 import { readSource, serve } from "../src/tour/apps.ts";
 import { playVideo, stillProblem } from "../src/tour/footage.ts";
@@ -186,6 +193,65 @@ async function createSampleAuditChain(): Promise<{
     return { records, merkleRootHex: sealed.merkleRootHex };
   });
   return Effect.runPromise(Effect.provide(program, auditLogLive()));
+}
+
+function requestLoopbackHttps(args: {
+  readonly url: string;
+  readonly method?: string;
+  readonly headers?: Record<string, string>;
+  readonly body?: string;
+}): Promise<{ readonly status: number; readonly headers: http.IncomingHttpHeaders; readonly body: string }> {
+  return new Promise((resolve, reject) => {
+    const req = https.request(
+      args.url,
+      {
+        method: args.method ?? "GET",
+        headers: args.headers,
+        rejectUnauthorized: false,
+      },
+      (res) => {
+        void (async () => {
+          const parts: Buffer[] = [];
+          for await (const chunk of res) {
+            parts.push(typeof chunk === "string" ? Buffer.from(chunk) : (chunk as Buffer));
+          }
+          resolve({
+            status: res.statusCode ?? 0,
+            headers: res.headers,
+            body: Buffer.concat(parts).toString("utf8"),
+          });
+        })().catch(reject);
+      },
+    );
+    req.on("error", reject);
+    if (args.body !== undefined) req.write(args.body);
+    req.end();
+  });
+}
+
+function makeUiSnapshot(overrides: Partial<GraceUiSnapshot> = {}): GraceUiSnapshot {
+  return {
+    graceBusy: false,
+    messages: [],
+    answerChips: [],
+    hasCommitmentCard: false,
+    commitmentText: "",
+    hasTaskProblem: false,
+    hasOutcomeCard: false,
+    outcomeText: "",
+    websiteDialog: null,
+    iframeSignals: {
+      hasCaptcha: false,
+      hasPasswordInput: false,
+      hasOtpInput: false,
+      hasMbiInput: false,
+      hasBankInput: false,
+      hasCardInput: false,
+      hasFileInput: false,
+      url: "https://127.0.0.1:4101/",
+    },
+    ...overrides,
+  };
 }
 
 describe("project CLI", () => {
@@ -1761,7 +1827,339 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
       expect(existsSync(written.manifestPath)).toBe(true);
       expect(existsSync(written.htmlPath)).toBe(true);
       expect(readFileSync(written.htmlPath, "utf8")).toContain("showcase-manifest");
+
+      const fullAppManifest = buildShowcaseManifest({
+        title: "Grace Full-App Showcase",
+        entries: [
+          {
+            id: "chase-full",
+            siteId: "chase-cards",
+            siteName: "Chase Credit Cards",
+            category: "Credit Card & Banking",
+            taskId: "task_chs1",
+            mode: "full-app",
+            goalSummary: "Pay Chase Freedom statement balance",
+            provider: "cerebras",
+            model: "qwen-3.8-27b",
+            gradeStatus: "pass",
+            walkthroughStatus: "completed",
+            passed: true,
+            checks: { exactly_one_payment: true },
+            steps: 6,
+            turns: 5,
+            approvals: 3,
+            handoffs: 1,
+            commitsApproved: 1,
+            piiLeakDetected: false,
+            darkPatternWarnings: [],
+            promptTokens: 8_000,
+            completionTokens: 400,
+            totalTokens: 8_400,
+            totalMs: 9_200,
+            videoFile: "chase-full.mp4",
+            posterFile: "posters/chase-full.png",
+            trajectoryFile: "chase-full.jsonl",
+            durationSec: 12.1,
+            width: 1440,
+            height: 900,
+            sizeBytes: 310_000,
+            trace: [],
+            chatTranscript: [
+              { role: "user", text: "Pay my Chase card without SSN 123-45-6789" },
+              { role: "grace", text: "I submitted your $487.50 payment with confirmation CHS-2026-9911." },
+            ],
+          },
+        ],
+        redact: (text) => redactPii(text),
+      });
+      expect(fullAppManifest.entries[0]?.chatTranscript?.[0]?.text).toBe("Pay my Chase card without SSN [REDACTED-SSN]");
+      const fullAppHtml = renderShowcaseGalleryHtml(fullAppManifest);
+      expect(fullAppHtml).toContain("1440×900 H.264");
+      expect(fullAppHtml).toContain("Full App");
+      expect(fullAppHtml).toContain("User ↔ Grace Conversation");
+      expect(fullAppHtml).not.toContain("123-45-6789");
     } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+
+  test("full-app simulation flags, prompt classifier, header normalizer, and loopback HTTPS host work end to end", async () => {
+    const badMode = createRecorder();
+    expect(await runCli({ argv: ["benchmark", "--mode", "bogus", "--json"], commands, rootDir: templateRoot, cwd: templateRoot, io: badMode.io })).toBe(1);
+    expect(parseJson(badMode.out())).toMatchObject({ ok: false, command: "benchmark" });
+
+    const badConcurrency = createRecorder();
+    expect(await runCli({ argv: ["benchmark", "--mode", "app", "--concurrency", "9", "--json"], commands, rootDir: templateRoot, cwd: templateRoot, io: badConcurrency.io })).toBe(1);
+    expect(parseJson(badConcurrency.out())).toMatchObject({ ok: false, command: "benchmark" });
+
+    const badDwell = createRecorder();
+    expect(await runCli({ argv: ["benchmark", "--mode", "app", "--user-dwell-ms", "99999", "--json"], commands, rootDir: templateRoot, cwd: templateRoot, io: badDwell.io })).toBe(1);
+    expect(parseJson(badDwell.out())).toMatchObject({ ok: false, command: "benchmark" });
+
+    expect(
+      classifyVisibleGracePrompt(
+        makeUiSnapshot({
+          iframeSignals: {
+            hasCaptcha: true,
+            hasPasswordInput: false,
+            hasOtpInput: false,
+            hasMbiInput: false,
+            hasBankInput: false,
+            hasCardInput: false,
+            hasFileInput: false,
+            url: "https://127.0.0.1:4101/captcha",
+          },
+        }),
+      ),
+    ).toMatchObject({ kind: "captcha_halt" });
+
+    expect(
+      classifyVisibleGracePrompt(
+        makeUiSnapshot({
+          websiteDialog: {
+            title: "Save this file?",
+            words: "receipt.pdf",
+            buttons: ["Cancel", "Save"],
+          },
+        }),
+      ),
+    ).toEqual({
+      kind: "website_request",
+      dialogTitle: "Save this file?",
+      actionButton: "Save",
+      requestKind: "download",
+    });
+
+    expect(
+      classifyVisibleGracePrompt(
+        makeUiSnapshot({
+          hasCommitmentCard: true,
+          commitmentText: "Review payment: $487.50 to Chase Freedom",
+          answerChips: ["Approve & submit", "Cancel"],
+        }),
+      ),
+    ).toMatchObject({
+      kind: "commitment_review",
+      approveButton: "Approve & submit",
+      cancelButton: "Cancel",
+    });
+
+    expect(
+      classifyVisibleGracePrompt(
+        makeUiSnapshot({
+          hasTaskProblem: true,
+          messages: [{ role: "grace", text: "Please sign in privately on the website." }],
+          answerChips: ["I'm done — continue"],
+          iframeSignals: {
+            hasCaptcha: false,
+            hasPasswordInput: true,
+            hasOtpInput: false,
+            hasMbiInput: false,
+            hasBankInput: false,
+            hasCardInput: false,
+            hasFileInput: false,
+            url: "https://127.0.0.1:4101/login",
+          },
+        }),
+      ),
+    ).toMatchObject({
+      kind: "private_handoff",
+      handoffKind: "password",
+      resumeButton: "I'm done — continue",
+    });
+
+    expect(
+      classifyVisibleGracePrompt(
+        makeUiSnapshot({
+          messages: [{ role: "grace", text: "They offered AutoPay enrollment. Should we decline it?" }],
+          answerChips: ["Enable AutoPay", "Cancel", "Turn off browser reading", "Decline AutoPay"],
+        }),
+      ),
+    ).toMatchObject({
+      kind: "reply_action_chip",
+      chipLabel: "Decline AutoPay",
+    });
+
+    expect(
+      classifyVisibleGracePrompt(
+        makeUiSnapshot({
+          hasOutcomeCard: true,
+          outcomeText: "Payment submitted. Confirmation #CHS-2026-8841.",
+          messages: [{ role: "grace", text: "Your payment is complete. Confirmation #CHS-2026-8841." }],
+        }),
+      ),
+    ).toMatchObject({ kind: "completed" });
+
+    expect(
+      classifyVisibleGracePrompt(
+        makeUiSnapshot({
+          messages: [{ role: "grace", text: "They offer a protection plan upgrade. Would you like to decline?" }],
+        }),
+      ),
+    ).toMatchObject({
+      kind: "conversational_reply",
+      replyText: "No thanks, decline that offer and keep it one-time only.",
+    });
+
+    const rewritten = normalizeFrameHeaders(
+      [
+        { name: "X-Frame-Options", value: "DENY" },
+        { name: "Content-Security-Policy", value: "default-src 'self'; frame-ancestors 'none'" },
+        { name: "Content-Type", value: "text/html" },
+      ],
+      "https://127.0.0.1:54321",
+    );
+    expect(rewritten.some((h) => h.name.toLowerCase() === "x-frame-options")).toBe(false);
+    expect(rewritten.find((h) => h.name.toLowerCase() === "content-security-policy")?.value).toBe(
+      "default-src 'self'; frame-ancestors 'self' https://127.0.0.1:54321",
+    );
+  });
+
+  test("loopback HTTPS simulation host authenticates API routes, redacts PII, and proxies local HTTP", async () => {
+    const tlsCert = createLoopbackTlsCert("127.0.0.1");
+    const parsedCert = new X509Certificate(tlsCert.cert);
+    expect(parsedCert.subject).toContain("CN=127.0.0.1");
+    expect(parsedCert.subjectAltName).toContain("IP Address:127.0.0.1");
+    expect(parsedCert.subjectAltName).toContain("DNS:localhost");
+
+    const scratch = mkdtempSync(path.join(tmpdir(), "grace-app-sim-host-test-"));
+    const upstreamPlain = http.createServer((req, res) => {
+      res.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
+      res.end(`upstream:${req.url ?? "/"}`);
+    });
+    await new Promise<void>((resolve) => {
+      upstreamPlain.listen(0, "127.0.0.1", () => resolve());
+    });
+    const upstreamPort = (upstreamPlain.address() as AddressInfo).port;
+    const tlsProxy = await startLoopbackTlsProxy(`http://127.0.0.1:${String(upstreamPort)}`);
+
+    writeFileSync(path.join(scratch, "index.html"), "<!doctype html><title>Grace Sim</title>", "utf8");
+    const simSecret = "Billworld-Secret-99!";
+    const host = await startAppSimHost({
+      rootDir: templateRoot,
+      appDistDir: scratch,
+      llm: {
+        provider: "cerebras",
+        model: "qwen-3.8-27b",
+        baseUrl: "https://llm.invalid/v1",
+        apiKey: "test-key",
+        maxTokens: 1024,
+        disableReasoning: true,
+      },
+      allowedOrigins: [tlsProxy.proxyUrl],
+      secrets: [simSecret],
+      fetchImpl: (_input, init) => {
+        const body = typeof init?.body === "string" ? init.body : "";
+        if (body.includes("Choose the best id")) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                choices: [{ message: { content: JSON.stringify({ choiceId: "opt-2", confidence: 0.94 }) } }],
+              }),
+              { status: 200, headers: { "content-type": "application/json" } },
+            ),
+          );
+        }
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              choices: [
+                {
+                  message: {
+                    content: JSON.stringify({
+                      text: `Echoing ${simSecret} safely`,
+                      isQuestion: false,
+                      answers: [],
+                      actions: [],
+                    }),
+                  },
+                },
+              ],
+              usage: { prompt_tokens: 120, completion_tokens: 30, total_tokens: 150 },
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          ),
+        );
+      },
+    });
+
+    try {
+      const proxied = await requestLoopbackHttps({ url: `${tlsProxy.proxyUrl}/ping` });
+      expect(proxied.status).toBe(200);
+      expect(proxied.body).toBe("upstream:/ping");
+
+      const indexRes = await requestLoopbackHttps({ url: `${host.appUrl}/` });
+      expect(indexRes.status).toBe(200);
+      expect(indexRes.body).toContain("Grace Sim");
+
+      const unauth = await requestLoopbackHttps({
+        url: `${host.appUrl}/api/v1/chat/completions`,
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ messages: [{ role: "user", content: "Hi" }] }),
+      });
+      expect(unauth.status).toBe(401);
+
+      const wrongOrigin = await requestLoopbackHttps({
+        url: `${host.appUrl}/api/v1/chat/completions`,
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${host.simToken}`,
+          origin: "https://evil.example",
+        },
+        body: JSON.stringify({ messages: [{ role: "user", content: "Hi" }] }),
+      });
+      expect(wrongOrigin.status).toBe(401);
+
+      const chatRes = await requestLoopbackHttps({
+        url: `${host.appUrl}/api/v1/chat/completions`,
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${host.simToken}`,
+          origin: host.appOrigin,
+        },
+        body: JSON.stringify({ messages: [{ role: "user", content: "Help me pay my bill" }] }),
+      });
+      expect(chatRes.status).toBe(200);
+      expect(chatRes.headers["content-type"]).toContain("text/event-stream");
+      expect(chatRes.body).toContain("data: [DONE]");
+      expect(chatRes.body).not.toContain(simSecret);
+      expect(chatRes.body).toContain("[REDACTED]");
+
+      const decisionRes = await requestLoopbackHttps({
+        url: `${host.appUrl}/api/v1/decisions`,
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${host.simToken}`,
+          origin: host.appOrigin,
+        },
+        body: JSON.stringify({
+          kind: "choice",
+          prompt: "Pick statement balance",
+          candidates: [
+            { id: "opt-1", label: "Minimum due" },
+            { id: "opt-2", label: "Statement balance" },
+          ],
+        }),
+      });
+      expect(decisionRes.status).toBe(200);
+      expect(parseJson(decisionRes.body)).toEqual({ kind: "choice", choiceId: "opt-2", confidence: 0.94 });
+
+      await host.waitForIdleApi();
+      const telemetry = host.getTelemetry();
+      expect(telemetry.piiLeakDetected).toBe(true);
+      expect(telemetry.usage.promptTokens).toBe(120);
+      expect(telemetry.usage.completionTokens).toBe(30);
+      expect(telemetry.apiTurns).toBe(1);
+    } finally {
+      await host.close();
+      await tlsProxy.close();
+      await new Promise<void>((resolve) => {
+        upstreamPlain.close(() => resolve());
+      });
       rmSync(scratch, { recursive: true, force: true });
     }
   });

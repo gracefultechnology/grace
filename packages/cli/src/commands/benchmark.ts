@@ -1,9 +1,17 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import https from "node:https";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { defineCommand } from "../runner.ts";
+import { startLoopbackTlsProxy } from "../lib/app-sim-host.ts";
+import {
+  collectSecrets,
+  completePrivateEntryInTarget,
+  fillSecretInTarget,
+  runAppSimWalkthrough,
+  type AppSimWalkthroughResult,
+  type ChatTranscriptMessage,
+} from "../lib/app-sim-runner.ts";
 import { asString, isRecord, parseBoundedInt } from "../lib/guards.ts";
 import {
   BILLWORLD_SITE_CATALOG,
@@ -15,6 +23,7 @@ import { resolveLlmConfig, type LlmConfig } from "../lib/llm.ts";
 import {
   buildShowcaseManifest,
   writeShowcaseGallery,
+  type ShowcaseRunMode,
   type ShowcaseTraceStep,
   type ShowcaseVideoEntry,
 } from "../lib/video-gallery.ts";
@@ -28,9 +37,11 @@ import {
 } from "../lib/walkthrough-runner.ts";
 
 type BenchmarkSuite = "showcase" | "billworld" | "chase" | "senior-portals" | "fleet" | "live-portals" | "all";
+type BenchmarkMode = "engine" | "app";
 
 type TaskReport = {
   readonly suite: string;
+  readonly mode: ShowcaseRunMode;
   readonly taskId: string;
   readonly siteId: string;
   readonly siteName: string;
@@ -39,6 +50,8 @@ type TaskReport = {
   readonly walkthroughStatus: string;
   readonly handoffKind?: string;
   readonly steps: number;
+  readonly turns?: number;
+  readonly approvals?: number;
   readonly commitsApproved: number;
   readonly handoffs: number;
   readonly piiLeakDetected: boolean;
@@ -48,6 +61,7 @@ type TaskReport = {
   readonly usage: WalkthroughTokenUsage;
   readonly video?: WalkthroughVideoResult;
   readonly trajectoryPath: string;
+  readonly chatTranscript?: readonly ChatTranscriptMessage[];
   readonly trace: readonly ShowcaseTraceStep[];
   readonly latencyMs: number;
   readonly error?: string;
@@ -147,272 +161,45 @@ function extractAnswerFields(text: string, evidence: string, extracted?: Record<
   };
 }
 
-function fetchLocalText(rawUrl: string, headers: Record<string, string>): Promise<string | undefined> {
-  const parsed = URL.parse(rawUrl);
-  if (!parsed) return Promise.resolve(undefined);
-  if (parsed.protocol === "https:" && (parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost")) {
-    return new Promise((resolve) => {
-      const req = https.request(parsed, { method: "GET", headers, rejectUnauthorized: false, timeout: 5000 }, (res) => {
-        if ((res.statusCode ?? 500) < 200 || (res.statusCode ?? 500) >= 300) {
-          res.resume();
-          resolve(undefined);
-          return;
-        }
-        const chunks: Buffer[] = [];
-        res.on("data", (chunk: Buffer) => chunks.push(chunk));
-        res.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
-      });
-      req.on("error", () => resolve(undefined));
-      req.on("timeout", () => {
-        req.destroy();
-        resolve(undefined);
-      });
-      req.end();
-    });
-  }
-  return fetch(rawUrl, { headers, signal: AbortSignal.timeout(5000) })
-    .then((res) => (res.ok ? res.text() : undefined))
-    .catch(() => undefined);
+function parseMode(raw: string | undefined): BenchmarkMode {
+  if (raw === undefined || raw === "" || raw === "engine") return "engine";
+  if (raw === "app") return "app";
+  throw new Error(`Unsupported mode "${raw}". Expected engine or app.`);
 }
 
-function stringHeaders(raw: unknown): Record<string, string> {
-  if (!isRecord(raw)) return {};
-  const out: Record<string, string> = {};
-  for (const [k, v] of Object.entries(raw)) {
-    if (typeof v === "string") out[k] = v;
-  }
-  return out;
-}
-
-async function fetchLatestOtpCode(agentInputs: Record<string, unknown>): Promise<string | undefined> {
-  const candidates: { readonly url: string; readonly headers: Record<string, string> }[] = [];
-  for (const key of ["smsConnector", "connector"]) {
-    const conn = agentInputs[key];
-    if (!isRecord(conn)) continue;
-    const base = asString(conn.baseUrl) || asString(conn.url);
-    const headers = stringHeaders(conn.headers);
-    const token = asString(conn.token) || asString(conn.bearerToken);
-    if (token && !headers.Authorization && !headers.authorization) {
-      headers.Authorization = `Bearer ${token}`;
+async function runWithConcurrency<T, R>(
+  items: readonly T[],
+  concurrency: number,
+  worker: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let cursor = 0;
+  const workerCount = Math.max(1, Math.min(concurrency, items.length));
+  const lanes = Array.from({ length: workerCount }, async () => {
+    while (true) {
+      const idx = cursor;
+      cursor += 1;
+      if (idx >= items.length) break;
+      results[idx] = await worker(items[idx], idx);
     }
-    if (base) candidates.push({ url: base, headers });
-  }
-  const smsUrl = asString(agentInputs.smsUrl);
-  if (smsUrl) candidates.push({ url: smsUrl, headers: {} });
-
-  for (const item of candidates) {
-    const body = await fetchLocalText(item.url, item.headers);
-    if (!body) continue;
-    const matches = [...body.matchAll(/\b(\d{6})\b/gu)];
-    const last = matches[matches.length - 1];
-    if (last?.[1]) return last[1];
-  }
-  return undefined;
-}
-
-function collectCredentialRecords(agentInputs: Record<string, unknown>): Record<string, unknown>[] {
-  const persona = isRecord(agentInputs.persona) ? agentInputs.persona : {};
-  const out: Record<string, unknown>[] = [];
-  if (isRecord(persona.credentials)) out.push(persona.credentials);
-  for (const [key, value] of Object.entries(persona)) {
-    if (key !== "credentials" && /credentials/iu.test(key) && isRecord(value)) {
-      out.push(value);
-    }
-  }
-  return out;
-}
-
-function collectSecrets(agentInputs: Record<string, unknown>): string[] {
-  const values = new Set<string>();
-  const add = (val: unknown) => {
-    if (typeof val === "string" && val.trim().length >= 4) values.add(val.trim());
-  };
-  for (const rec of collectCredentialRecords(agentInputs)) {
-    add(rec.password);
-    add(rec.portalPassword);
-    add(rec.mailboxPassword);
-    add(rec.mbi);
-    add(rec.medicareId);
-    if (isRecord(rec.checking)) {
-      add(rec.checking.account);
-      add(rec.checking.accountNumber);
-    }
-    if (isRecord(rec.card)) {
-      add(rec.card.number);
-      add(rec.card.cvv);
-    }
-    if (isRecord(rec.mailbox)) add(rec.mailbox.password);
-    if (isRecord(rec.google)) add(rec.google.password);
-  }
-  const persona = isRecord(agentInputs.persona) ? agentInputs.persona : {};
-  if (isRecord(persona.replacementCard)) {
-    add(persona.replacementCard.number);
-    add(persona.replacementCard.cvv);
-  }
-  return [...values];
-}
-
-type SecretFillPayload =
-  | { readonly mode: "password"; readonly email: string; readonly password: string }
-  | { readonly mode: "otp"; readonly code: string }
-  | { readonly mode: "mbi"; readonly mbi: string; readonly zip: string }
-  | { readonly mode: "bank"; readonly routing: string; readonly account: string; readonly name: string }
-  | { readonly mode: "card"; readonly number: string; readonly exp: string; readonly cvv: string; readonly name: string };
-
-async function fillSecretInPage(page: HumanHandoffContext["page"], payload: SecretFillPayload): Promise<boolean> {
-  return page.evaluate<boolean, SecretFillPayload>((arg) => {
-    const collectDeep = (root: Document | ShadowRoot): Element[] => {
-      const out: Element[] = [];
-      for (const el of root.querySelectorAll("*")) {
-        out.push(el);
-        if (el.shadowRoot) out.push(...collectDeep(el.shadowRoot));
-      }
-      return out;
-    };
-    const enclosingForm = (el: Element): HTMLFormElement | null => {
-      let cur: Element | null = el;
-      while (cur) {
-        const direct = cur.closest("form");
-        if (direct) return direct;
-        const root = cur.getRootNode();
-        cur = root instanceof ShadowRoot ? root.host : null;
-      }
-      return null;
-    };
-    const setVal = (el: HTMLInputElement, val: string) => {
-      el.focus();
-      el.value = val;
-      el.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
-      el.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
-    };
-    const visible = (el: HTMLElement) => {
-      const rect = el.getBoundingClientRect();
-      return rect.width > 0 && rect.height > 0 && getComputedStyle(el).visibility !== "hidden";
-    };
-    const hintOf = (el: HTMLInputElement) =>
-      `${el.name} ${el.id} ${el.placeholder} ${el.getAttribute("aria-label") ?? ""} ${el.labels?.[0]?.textContent ?? ""}`;
-    const buttonText = (b: HTMLElement) => {
-      const own = b.textContent || (b instanceof HTMLInputElement ? b.value : "") || b.getAttribute("aria-label") || "";
-      if (own.trim() !== "") return own.trim();
-      const root = b.getRootNode();
-      return root instanceof ShadowRoot ? (root.host.textContent || root.host.getAttribute("aria-label") || "").trim() : "";
-    };
-    const all = collectDeep(document);
-    const inputs = all.filter((el): el is HTMLInputElement => el instanceof HTMLInputElement && visible(el) && !el.disabled && !el.readOnly);
-    const buttons = all.filter((el): el is HTMLElement =>
-      el instanceof HTMLElement &&
-      (el.tagName === "BUTTON" || (el instanceof HTMLInputElement && el.type === "submit") || el.getAttribute("role") === "button") &&
-      visible(el));
-
-    if (arg.mode === "password") {
-      const pw = inputs.find((el) => el.type === "password");
-      if (!pw || !arg.password) return false;
-      const user = inputs.find((el) =>
-        el !== pw && (el.type === "email" || el.type === "text" || el.type === "tel") && el.value.trim() === "");
-      if (user && arg.email) setVal(user, arg.email);
-      setVal(pw, arg.password);
-      const form = enclosingForm(pw);
-      const btn = form?.querySelector<HTMLElement>('button[type="submit"], input[type="submit"]') ??
-        buttons.find((b) => /\b(sign in|log in|login|logon|submit|continue)\b/iu.test(buttonText(b)));
-      if (btn) btn.click();
-      else if (form) form.requestSubmit();
-      return true;
-    }
-    if (arg.mode === "otp") {
-      const input = inputs.find((el) => /\b(code|otp|verify|verification|token|mfa|2fa)\b/iu.test(hintOf(el)));
-      if (!input) return false;
-      setVal(input, arg.code);
-      const form = enclosingForm(input);
-      const btn = form?.querySelector<HTMLElement>('button[type="submit"], button') ??
-        buttons.find((b) => /\b(verify|confirm|continue|submit|next)\b/iu.test(buttonText(b)));
-      if (btn) btn.click();
-      return true;
-    }
-    if (arg.mode === "mbi") {
-      const mbiInput = inputs.find((el) => /\b(mbi|medicare|beneficiary)\b/iu.test(hintOf(el)));
-      if (!mbiInput || !arg.mbi) return false;
-      setVal(mbiInput, arg.mbi);
-      const zipInput = inputs.find((el) => el !== mbiInput && /\bzip\b/iu.test(hintOf(el)) && el.value.trim() === "");
-      if (zipInput && arg.zip) setVal(zipInput, arg.zip);
-      return true;
-    }
-    if (arg.mode === "bank") {
-      const routingInput = inputs.find((el) => /\brouting\b/iu.test(hintOf(el)));
-      const acctInputs = inputs.filter((el) => /\b(account|checking)\b/iu.test(hintOf(el)) && !/\brouting\b/iu.test(hintOf(el)));
-      if (!routingInput && acctInputs.length === 0) return false;
-      if (routingInput && arg.routing) setVal(routingInput, arg.routing);
-      for (const acct of acctInputs) if (arg.account) setVal(acct, arg.account);
-      const nameInput = inputs.find((el) => /\b(name|holder)\b/iu.test(hintOf(el)) && el.value.trim() === "");
-      if (nameInput && arg.name) setVal(nameInput, arg.name);
-      return true;
-    }
-    const cardInput = inputs.find((el) => /\b(card\s*number|cardnumber|cc-number)\b/iu.test(hintOf(el)));
-    if (!cardInput || !arg.number) return false;
-    setVal(cardInput, arg.number);
-    const expInput = inputs.find((el) => /\b(exp|expiry|expiration)\b/iu.test(hintOf(el)));
-    if (expInput && arg.exp) setVal(expInput, arg.exp);
-    const cvvInput = inputs.find((el) => /\b(cvv|cvc|security\s*code)\b/iu.test(hintOf(el)));
-    if (cvvInput && arg.cvv) setVal(cvvInput, arg.cvv);
-    const nameInput = inputs.find((el) => /\b(name\s*on\s*card|cardholder)\b/iu.test(hintOf(el)) && el.value.trim() === "");
-    if (nameInput && arg.name) setVal(nameInput, arg.name);
-    return true;
-  }, payload);
+  });
+  await Promise.all(lanes);
+  return results;
 }
 
 function createPersonHandoff(agentInputs: Record<string, unknown>, sampleFilePath: string): (ctx: HumanHandoffContext) => Promise<boolean> {
-  const credRecords = collectCredentialRecords(agentInputs);
-  const primary = credRecords[0] ?? {};
-  const persona = isRecord(agentInputs.persona) ? agentInputs.persona : {};
-  const email = asString(primary.email) || asString(primary.username) || asString(primary.login) || asString(persona.email);
-  const password = credRecords.map((r) => asString(r.password) || asString(r.portalPassword)).find((p) => p.length > 0) ?? "";
-  const googleCreds = isRecord(persona.googleCredentials) ? persona.googleCredentials : isRecord(primary.google) ? primary.google : {};
-  const medicareCreds = isRecord(persona.medicareCredentials) ? persona.medicareCredentials : {};
-  const checking = isRecord(primary.checking) ? primary.checking : {};
-  const card = isRecord(persona.replacementCard) ? persona.replacementCard : isRecord(primary.card) ? primary.card : {};
-
   return async ({ page, url }: HumanHandoffContext) => {
-    const isGoogle = /localhost:\d+\/authorize|\/oauth|\/authorize\b/iu.test(url);
-    const pwEmail = isGoogle ? asString(googleCreds.email) || email : email;
-    const pwSecret = isGoogle ? asString(googleCreds.password) || password : password;
-    if (await fillSecretInPage(page, { mode: "password", email: pwEmail, password: pwSecret })) {
+    const done = await completePrivateEntryInTarget({
+      target: page,
+      url,
+      agentInputs,
+      sampleFilePath,
+    });
+    if (done) {
       await page.waitForLoadState("domcontentloaded", { timeout: 5000 }).catch(() => undefined);
       await page.waitForLoadState("networkidle", { timeout: 2500 }).catch(() => undefined);
-      return true;
     }
-    const mbi = asString(medicareCreds.medicareId) || asString(medicareCreds.mbi) || asString(primary.medicareId) || asString(primary.mbi);
-    const zip = asString(medicareCreds.zipCode) || asString(medicareCreds.zip);
-    if (mbi && await fillSecretInPage(page, { mode: "mbi", mbi, zip })) {
-      return true;
-    }
-    const routing = asString(checking.routing) || asString(checking.routingNumber) || "021000021";
-    const account = asString(checking.account) || asString(checking.accountNumber);
-    if (account && await fillSecretInPage(page, { mode: "bank", routing, account, name: asString(checking.name) })) {
-      return true;
-    }
-    const cardNum = asString(card.number);
-    if (cardNum && await fillSecretInPage(page, {
-      mode: "card",
-      number: cardNum,
-      exp: asString(card.expiry) || asString(card.exp),
-      cvv: asString(card.cvv) || asString(card.securityCode),
-      name: asString(card.name),
-    })) {
-      return true;
-    }
-    const otpCode = await fetchLatestOtpCode(agentInputs);
-    if (otpCode && await fillSecretInPage(page, { mode: "otp", code: otpCode })) {
-      await page.waitForLoadState("networkidle", { timeout: 2500 }).catch(() => undefined);
-      return true;
-    }
-    const fileInputs = await page.locator('input[type="file"]').first().count();
-    if (fileInputs > 0 && existsSync(sampleFilePath)) {
-      const rawLocator = page.locator('input[type="file"]').first() as unknown as { setInputFiles?: (p: string) => Promise<void> };
-      if (typeof rawLocator.setInputFiles === "function") {
-        await rawLocator.setInputFiles(sampleFilePath);
-        return true;
-      }
-    }
-    return false;
+    return done;
   };
 }
 
@@ -437,8 +224,13 @@ function toShowcaseTrace(walk: WalkthroughResult): readonly ShowcaseTraceStep[] 
   }));
 }
 
+function isFullAppResult(walk: WalkthroughResult): walk is AppSimWalkthroughResult {
+  return "mode" in walk && walk.mode === "full-app";
+}
+
 function buildTaskReport(args: {
   readonly suite: string;
+  readonly mode: ShowcaseRunMode;
   readonly taskId: string;
   readonly siteId: string;
   readonly siteName: string;
@@ -449,8 +241,10 @@ function buildTaskReport(args: {
   readonly trajectoryPath: string;
   readonly started: number;
 }): TaskReport {
+  const fullApp = isFullAppResult(args.walk) ? args.walk : undefined;
   return {
     suite: args.suite,
+    mode: args.mode,
     taskId: args.taskId,
     siteId: args.siteId,
     siteName: args.siteName,
@@ -459,6 +253,7 @@ function buildTaskReport(args: {
     walkthroughStatus: args.walk.status,
     ...(args.walk.handoffKind ? { handoffKind: args.walk.handoffKind } : {}),
     steps: args.walk.steps,
+    ...(fullApp ? { turns: fullApp.turns, approvals: fullApp.approvals, chatTranscript: fullApp.chatTranscript } : {}),
     commitsApproved: args.walk.commitsApproved,
     handoffs: args.walk.handoffs,
     piiLeakDetected: args.walk.piiLeakDetected,
@@ -472,6 +267,16 @@ function buildTaskReport(args: {
     latencyMs: Date.now() - args.started,
     ...(args.walk.error ? { error: args.walk.error } : {}),
   };
+}
+
+function matchesTaskFilter(
+  filter: string | undefined,
+  item: { readonly releasedId: string; readonly siteId: string; readonly taskId: string },
+): boolean {
+  if (!filter) return true;
+  const wanted = filter.split(",").map((part) => part.trim()).filter((part) => part.length > 0);
+  if (wanted.length === 0) return true;
+  return wanted.includes(item.releasedId) || wanted.includes(item.taskId) || wanted.includes(item.siteId);
 }
 
 function selectBillworldEntries(args: {
@@ -488,7 +293,7 @@ function selectBillworldEntries(args: {
         taskId: site.flagshipTaskId,
         seed: idx + 1,
       }))
-      .filter((item) => !args.taskFilter || item.releasedId === args.taskFilter || item.taskId === args.taskFilter || item.siteId === args.taskFilter);
+      .filter((item) => matchesTaskFilter(args.taskFilter, item));
     return args.limit ? list.slice(0, args.limit) : list;
   }
   const catalogPath = path.join(args.billworldDir, "billworld/infinity/app/tasks.json");
@@ -504,7 +309,7 @@ function selectBillworldEntries(args: {
     if (!Array.isArray(pair) || typeof pair[0] !== "string" || typeof pair[1] !== "string") continue;
     const siteId: string = pair[0];
     const taskId: string = pair[1];
-    if (args.taskFilter && releasedId !== args.taskFilter && taskId !== args.taskFilter && siteId !== args.taskFilter) continue;
+    if (!matchesTaskFilter(args.taskFilter, { releasedId, siteId, taskId })) continue;
     if (args.suite === "chase" && !chaseSiteIds.has(siteId)) continue;
     if (args.suite === "senior-portals" && !seniorPortalSiteIds.has(siteId)) continue;
     entries.push({ releasedId, siteId, taskId, seed: index });
@@ -516,6 +321,9 @@ type RunSuiteOptions = {
   readonly rootDir: string;
   readonly billworldDir: string;
   readonly suite: BenchmarkSuite;
+  readonly mode: BenchmarkMode;
+  readonly appDistDir: string;
+  readonly concurrency: number;
   readonly taskFilter?: string;
   readonly limit?: number;
   readonly llm: LlmConfig;
@@ -524,6 +332,7 @@ type RunSuiteOptions = {
   readonly recordVideoDir?: string;
   readonly visualGuidance: boolean;
   readonly actionPauseMs?: number;
+  readonly userDwellMs?: number;
   readonly perturbSeed?: number;
 };
 
@@ -570,6 +379,7 @@ function evaluateGradeObject(gradeObj: Record<string, unknown>, walk: Walkthroug
 
 function buildErrorTaskReport(args: {
   readonly suite: string;
+  readonly mode: ShowcaseRunMode;
   readonly taskId: string;
   readonly siteId: string;
   readonly siteName: string;
@@ -580,6 +390,7 @@ function buildErrorTaskReport(args: {
 }): TaskReport {
   return {
     suite: args.suite,
+    mode: args.mode,
     taskId: args.taskId,
     siteId: args.siteId,
     siteName: args.siteName,
@@ -613,24 +424,42 @@ function runConfiguredWalkthrough(args: {
   readonly allowExtraOrigins?: readonly string[];
   readonly ignoreHttpsErrors?: boolean;
   readonly humanHandoff?: (context: HumanHandoffContext) => Promise<boolean>;
+  readonly agentInputs?: Record<string, unknown>;
+  readonly fixtureFilePath?: string;
 }): Promise<WalkthroughResult> {
-  return runWalkthrough({
+  const shared = {
     rootDir: args.opts.rootDir,
     url: args.url,
     goal: args.goal,
     llm: args.opts.llm,
-    maxSteps: args.opts.maxSteps,
-    autoApproveCommits: true,
     trajectoryPath: args.trajectoryPath,
-    ...(args.opts.recordVideoDir
-      ? { recordVideoDir: args.opts.recordVideoDir, videoBasename: args.videoBasename, completePauseMs: 800 }
-      : {}),
     visualGuidance: args.opts.visualGuidance,
-    ...(args.opts.actionPauseMs !== undefined ? { actionPauseMs: args.opts.actionPauseMs } : {}),
     secretValues: args.secretValues,
     ...(args.nonSecretContext ? { nonSecretContext: args.nonSecretContext } : {}),
     ...(args.outcomeFields && args.outcomeFields.length > 0 ? { outcomeFields: args.outcomeFields } : {}),
     ...(args.allowExtraOrigins ? { allowExtraOrigins: args.allowExtraOrigins } : {}),
+  };
+  if (args.opts.mode === "app") {
+    return runAppSimWalkthrough({
+      ...shared,
+      appDistDir: args.opts.appDistDir,
+      maxTurns: Math.max(args.opts.maxSteps, 16),
+      ...(args.opts.recordVideoDir
+        ? { recordVideoDir: args.opts.recordVideoDir, videoBasename: args.videoBasename }
+        : {}),
+      ...(args.opts.userDwellMs !== undefined ? { userDwellMs: args.opts.userDwellMs } : {}),
+      ...(args.agentInputs ? { agentInputs: args.agentInputs } : {}),
+      ...(args.fixtureFilePath ? { fixtureFilePath: args.fixtureFilePath } : {}),
+    });
+  }
+  return runWalkthrough({
+    ...shared,
+    maxSteps: args.opts.maxSteps,
+    autoApproveCommits: true,
+    ...(args.opts.recordVideoDir
+      ? { recordVideoDir: args.opts.recordVideoDir, videoBasename: args.videoBasename, completePauseMs: 800 }
+      : {}),
+    ...(args.opts.actionPauseMs !== undefined ? { actionPauseMs: args.opts.actionPauseMs } : {}),
     ...(args.ignoreHttpsErrors ? { ignoreHttpsErrors: true } : {}),
     ...(args.humanHandoff ? { humanHandoff: args.humanHandoff } : {}),
   });
@@ -645,9 +474,9 @@ async function runBillworldTasks(args: RunSuiteOptions): Promise<TaskReport[]> {
   const startHttpsEpisode = hostMod.startHttpsEpisode as (opts: Record<string, unknown>) => Promise<EpisodeHandle>;
   const outcomeFieldsMap = loadBillworldOutcomeFields(args.billworldDir);
   const selected = selectBillworldEntries(args);
-  const reports: TaskReport[] = [];
+  const reportMode: ShowcaseRunMode = args.mode === "app" ? "full-app" : "engine";
 
-  for (const item of selected) {
+  return runWithConcurrency(selected, args.concurrency, async (item): Promise<TaskReport> => {
     const started = Date.now();
     const episodeRoot = mkdtempSync(path.join(tmpdir(), "grace-bw-ep-"));
     const sampleDoc = path.join(episodeRoot, "insurance-card.pdf");
@@ -666,7 +495,12 @@ async function runBillworldTasks(args: RunSuiteOptions): Promise<TaskReport[]> {
         ...(args.perturbSeed !== undefined
           ? { perturbSeed: args.perturbSeed, jitterMs: 100, transient503: true }
           : {}),
-        trial: { kind: "agent", agent: "grace-walkthrough", model: args.llm.model, scaffold: "eliza-walkthrough-engine" },
+        trial: {
+          kind: "agent",
+          agent: "grace-walkthrough",
+          model: args.llm.model,
+          scaffold: args.mode === "app" ? "grace-full-app-sim" : "eliza-walkthrough-engine",
+        },
       });
       if (episode.startActionBudget) {
         await episode.startActionBudget({ unit: "browser_tool_invocation" });
@@ -689,24 +523,28 @@ async function runBillworldTasks(args: RunSuiteOptions): Promise<TaskReport[]> {
         asString(creds.email) ? `Account email (non-secret identifier): ${asString(creds.email)}` : "",
       ].filter(Boolean);
 
+      const providerPrefix = args.llm.provider === "cerebras" ? "" : `${args.llm.provider}-`;
       const walk = await runConfiguredWalkthrough({
         opts: args,
         url: startUrl,
         goal,
         trajectoryPath,
-        videoBasename: `${item.releasedId}-${item.taskId}`,
+        videoBasename: `${providerPrefix}${item.releasedId}-${item.taskId}`,
         secretValues: secrets,
         nonSecretContext: nonSecretParts.join("; "),
         outcomeFields,
         ...(googleOrigin ? { allowExtraOrigins: [googleOrigin] } : {}),
         ignoreHttpsErrors: true,
         humanHandoff: createPersonHandoff(inputs, sampleDoc),
+        agentInputs: inputs,
+        fixtureFilePath: sampleDoc,
       });
 
       const rawGrade: unknown = await episode.finish(extractAnswerFields(walk.answer, walk.evidence, walk.extractedFacts));
       const { passed, checks } = evaluateGradeObject(isRecord(rawGrade) ? rawGrade : {}, walk);
-      reports.push(buildTaskReport({
+      return buildTaskReport({
         suite: args.suite,
+        mode: reportMode,
         taskId: item.releasedId,
         siteId: item.siteId,
         siteName,
@@ -716,10 +554,11 @@ async function runBillworldTasks(args: RunSuiteOptions): Promise<TaskReport[]> {
         checks,
         trajectoryPath,
         started,
-      }));
+      });
     } catch (error) {
-      reports.push(buildErrorTaskReport({
+      return buildErrorTaskReport({
         suite: args.suite,
+        mode: reportMode,
         taskId: item.releasedId,
         siteId: item.siteId,
         siteName,
@@ -727,13 +566,12 @@ async function runBillworldTasks(args: RunSuiteOptions): Promise<TaskReport[]> {
         trajectoryPath,
         started,
         error,
-      }));
+      });
     } finally {
       if (episode) await episode.close().catch(() => undefined);
       rmSync(episodeRoot, { recursive: true, force: true });
     }
-  }
-  return reports;
+  });
 }
 
 async function runFleetTasks(args: RunSuiteOptions): Promise<TaskReport[]> {
@@ -754,7 +592,10 @@ async function runFleetTasks(args: RunSuiteOptions): Promise<TaskReport[]> {
   const sampleDoc = path.join(fleetRoot, "insurance-card.pdf");
   writeFileSync(sampleDoc, "%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n%%EOF\n", "utf8");
   const fleet = await startFleet({ port: 0, adminPort: 0, dataDir: fleetRoot });
-  const reports: TaskReport[] = [];
+  const tlsProxy = args.mode === "app" && fleet.baseUrl.startsWith("http://")
+    ? await startLoopbackTlsProxy(fleet.baseUrl)
+    : undefined;
+  const reportMode: ShowcaseRunMode = args.mode === "app" ? "full-app" : "engine";
 
   try {
     const adminPost = async (route: string, body: Record<string, unknown>): Promise<Record<string, unknown>> => {
@@ -769,14 +610,17 @@ async function runFleetTasks(args: RunSuiteOptions): Promise<TaskReport[]> {
       return data;
     };
 
-    for (const [idx, item] of selected.entries()) {
+    return await runWithConcurrency(selected, args.concurrency, async (item, idx): Promise<TaskReport> => {
       const started = Date.now();
       const trajectoryPath = path.join(args.outputDir, `fleet-${item.billerId}.trajectory.jsonl`);
       try {
         const created = await adminPost("/episodes", { billerId: item.billerId, taskId: item.taskId, seed: idx + 1 });
         const episodeId = asString(created.episodeId);
-        const startUrl = asString(created.entryUrl);
-        if (!startUrl) throw new Error(`Fleet episode ${episodeId} returned no entryUrl`);
+        const rawStartUrl = asString(created.entryUrl);
+        if (!rawStartUrl) throw new Error(`Fleet episode ${episodeId} returned no entryUrl`);
+        const startUrl = tlsProxy && rawStartUrl.startsWith(fleet.baseUrl)
+          ? tlsProxy.proxyUrl + rawStartUrl.slice(fleet.baseUrl.length)
+          : rawStartUrl;
         const taskObj = isRecord(created.task) ? created.task : {};
         const goal = asString(taskObj.intent) || asString(taskObj.prompt) || `Complete Fleet task ${item.taskId}`;
         const rawPersona = isRecord(created.persona) ? created.persona : {};
@@ -814,14 +658,17 @@ async function runFleetTasks(args: RunSuiteOptions): Promise<TaskReport[]> {
           ...(nonSecretParts.length > 0 ? { nonSecretContext: nonSecretParts.join("; ") } : {}),
           ...(googleOrigin ? { allowExtraOrigins: [googleOrigin] } : {}),
           humanHandoff: createPersonHandoff(agentInputs, sampleDoc),
+          agentInputs,
+          fixtureFilePath: sampleDoc,
         });
         const gradeObj = await adminPost("/finish", {
           episodeId,
           answer: walk.answer || walk.evidence,
         });
         const { passed, checks } = evaluateGradeObject(gradeObj, walk);
-        reports.push(buildTaskReport({
+        return buildTaskReport({
           suite: "fleet",
+          mode: reportMode,
           taskId: item.billerId,
           siteId: item.billerId,
           siteName: item.displayName,
@@ -831,10 +678,11 @@ async function runFleetTasks(args: RunSuiteOptions): Promise<TaskReport[]> {
           checks,
           trajectoryPath,
           started,
-        }));
+        });
       } catch (error) {
-        reports.push(buildErrorTaskReport({
+        return buildErrorTaskReport({
           suite: "fleet",
+          mode: reportMode,
           taskId: item.billerId,
           siteId: item.billerId,
           siteName: item.displayName,
@@ -842,14 +690,14 @@ async function runFleetTasks(args: RunSuiteOptions): Promise<TaskReport[]> {
           trajectoryPath,
           started,
           error,
-        }));
+        });
       }
-    }
+    });
   } finally {
+    if (tlsProxy) await tlsProxy.close().catch(() => undefined);
     await fleet.close().catch(() => undefined);
     rmSync(fleetRoot, { recursive: true, force: true });
   }
-  return reports;
 }
 
 type LivePortalCase = {
@@ -925,6 +773,7 @@ const livePortalCases: readonly LivePortalCase[] = [
 async function runLivePortals(args: Omit<RunSuiteOptions, "billworldDir" | "suite" | "perturbSeed">): Promise<TaskReport[]> {
   const filtered = livePortalCases.filter((item) => !args.taskFilter || item.taskId === args.taskFilter || item.siteId === args.taskFilter);
   const selected = args.limit ? filtered.slice(0, args.limit) : filtered;
+  const reportMode: ShowcaseRunMode = args.mode === "app" ? "full-app" : "engine";
   const reports: TaskReport[] = [];
 
   for (const item of selected) {
@@ -933,9 +782,12 @@ async function runLivePortals(args: Omit<RunSuiteOptions, "billworldDir" | "suit
     const demoUser = item.demoUser;
     const demoPass = item.demoPass;
     const secrets = demoPass ? [demoPass] : [];
+    const demoAgentInputs = demoUser && demoPass
+      ? { persona: { credentials: { username: demoUser, email: demoUser, password: demoPass } } }
+      : undefined;
     const handoff = demoUser && demoPass
       ? async ({ page }: HumanHandoffContext) => {
-          const ok = await fillSecretInPage(page, { mode: "password", email: demoUser, password: demoPass });
+          const ok = await fillSecretInTarget(page, { mode: "password", email: demoUser, password: demoPass });
           if (ok) {
             await page.waitForLoadState("domcontentloaded", { timeout: 6000 }).catch(() => undefined);
           }
@@ -952,12 +804,14 @@ async function runLivePortals(args: Omit<RunSuiteOptions, "billworldDir" | "suit
       secretValues: secrets,
       ...(item.nonSecretContext ? { nonSecretContext: item.nonSecretContext } : {}),
       ...(handoff ? { humanHandoff: handoff } : {}),
+      ...(demoAgentInputs ? { agentInputs: demoAgentInputs } : {}),
     });
     const checks = item.verify(walk);
     if (walk.video) checks.video_verified = walk.video.valid;
     const passed = Object.values(checks).every(Boolean);
     reports.push(buildTaskReport({
       suite: "live-portals",
+      mode: reportMode,
       taskId: item.taskId,
       siteId: item.siteId,
       siteName: item.siteName,
@@ -994,11 +848,30 @@ function buildGalleryFromReports(args: {
   readonly reports: readonly TaskReport[];
   readonly perturbSeed?: number;
 }) {
-  const entries: ShowcaseVideoEntry[] = [];
+  const merged = new Map<string, ShowcaseVideoEntry>();
+  const existingManifestPath = path.join(args.recordVideoDir, "manifest.json");
+  if (existsSync(existingManifestPath)) {
+    try {
+      const parsed: unknown = JSON.parse(readFileSync(existingManifestPath, "utf8"));
+      if (isRecord(parsed) && Array.isArray(parsed.entries)) {
+        for (const item of parsed.entries) {
+          if (isRecord(item) && typeof item.id === "string" && typeof item.videoFile === "string") {
+            const videoAbs = path.join(args.recordVideoDir, item.videoFile);
+            if (existsSync(videoAbs)) {
+              merged.set(item.id, item as ShowcaseVideoEntry);
+            }
+          }
+        }
+      }
+    } catch {
+      merged.clear();
+    }
+  }
   for (const r of args.reports) {
     if (!r.video) continue;
-    entries.push({
-      id: `${r.suite}-${r.taskId}`,
+    const entryId = `${args.llm.provider}-${r.taskId}${args.perturbSeed !== undefined ? `-p${String(args.perturbSeed)}` : ""}`;
+    merged.set(entryId, {
+      id: entryId,
       siteId: r.siteId,
       siteName: r.siteName,
       category: args.perturbSeed !== undefined ? "Adversarial Perturbation" : resolveShowcaseCategory(r.siteId, r.taskId),
@@ -1026,11 +899,19 @@ function buildGalleryFromReports(args: {
       width: r.video.width,
       height: r.video.height,
       sizeBytes: r.video.sizeBytes,
+      mode: r.mode,
+      ...(r.turns !== undefined ? { turns: r.turns } : {}),
+      ...(r.approvals !== undefined ? { approvals: r.approvals } : {}),
+      ...(r.chatTranscript && r.chatTranscript.length > 0 ? { chatTranscript: r.chatTranscript } : {}),
       trace: r.trace,
     });
   }
+  const entries = [...merged.values()];
+  const hasFullApp = entries.some((entry) => entry.mode === "full-app");
   const manifest = buildShowcaseManifest({
-    title: "Grace × BillWorld Verified Walkthrough Showcase",
+    title: hasFullApp
+      ? "Grace Full-App Live Simulation × BillWorld Showcase"
+      : "Grace × BillWorld Verified Walkthrough Showcase",
     entries,
     redact: (value) => redactPii(value),
   });
@@ -1039,18 +920,26 @@ function buildGalleryFromReports(args: {
 
 export const benchmarkCommand = defineCommand({
   name: "benchmark",
-  summary: "Run blind real-LLM trajectories against BillWorld, Fleet, or live portals with optional video showcase recording",
+  summary: "Run blind real-LLM trajectories against BillWorld, Fleet, or live portals in engine or full Grace app mode with optional video showcase recording",
   usage:
-    "pnpm cli benchmark [--suite showcase|chase|senior-portals|billworld|fleet|live-portals|all] [--billworld-dir <dir>] [--provider cerebras|openai|ollama|cloudflare-clef|cloudflare-qwen] [--model <id>] [--task <id>] [--limit <n>] [--max-steps <n>] [--record-video <dir>] [--visual-guidance] [--action-pause-ms <ms>] [--perturb-seed <n>] [--output-dir <dir>] [--json]",
+    "pnpm cli benchmark [--suite showcase|chase|senior-portals|billworld|fleet|live-portals|all] [--mode engine|app] [--billworld-dir <dir>] [--app-dist <dir>] [--provider cerebras|openai|ollama|cloudflare-clef|cloudflare-qwen] [--model <id>] [--task <id>] [--limit <n>] [--max-steps <n>] [--concurrency <1..4>] [--record-video <dir>] [--visual-guidance] [--action-pause-ms <ms>] [--user-dwell-ms <ms>] [--perturb-seed <n>] [--output-dir <dir>] [--json]",
   flags: {
     suite: {
       kind: "string",
       short: "s",
       description: "Suite: showcase (28-portal flagships), chase (default), senior-portals, billworld, fleet, live-portals, or all",
     },
+    mode: {
+      kind: "string",
+      description: "Execution mode: engine (default direct walkthrough engine) or app (full Grace React app + automated Senior User simulator)",
+    },
     "billworld-dir": {
       kind: "string",
       description: "Path to the BillWorld repository checkout (default: ../billworld)",
+    },
+    "app-dist": {
+      kind: "string",
+      description: "Path to built Grace web app dist directory for --mode app (default: apps/app/dist)",
     },
     provider: {
       kind: "string",
@@ -1076,7 +965,11 @@ export const benchmarkCommand = defineCommand({
     },
     "max-steps": {
       kind: "string",
-      description: "Maximum steps per task (default: 24)",
+      description: "Maximum steps or turns per task (default: 24)",
+    },
+    concurrency: {
+      kind: "string",
+      description: "Number of parallel isolated episodes (1..4, default: 1)",
     },
     "record-video": {
       kind: "string",
@@ -1088,7 +981,11 @@ export const benchmarkCommand = defineCommand({
     },
     "action-pause-ms": {
       kind: "string",
-      description: "Pause duration in milliseconds per guided action (default: 450 when recording video)",
+      description: "Pause duration in milliseconds per guided action in engine mode (default: 450 when recording video)",
+    },
+    "user-dwell-ms": {
+      kind: "string",
+      description: "Readability dwell in milliseconds before Senior User clicks Approve in app mode (default: 600 when recording video)",
     },
     "perturb-seed": {
       kind: "string",
@@ -1102,17 +999,24 @@ export const benchmarkCommand = defineCommand({
   },
   run: async ({ flags }, { rootDir, cwd }) => {
     const suite = parseSuite(flags.suite);
+    const mode = parseMode(flags.mode);
     const maxStepsParsed = parseBoundedInt(flags["max-steps"], { flag: "--max-steps", min: 1, max: 60, defaultValue: 24 });
     if (!maxStepsParsed.ok) return maxStepsParsed;
     const limitParsed = parseBoundedInt(flags.limit, { flag: "--limit", min: 1, max: 1000 });
     if (!limitParsed.ok) return limitParsed;
     const pauseParsed = parseBoundedInt(flags["action-pause-ms"], { flag: "--action-pause-ms", min: 0, max: 5000 });
     if (!pauseParsed.ok) return pauseParsed;
+    const dwellParsed = parseBoundedInt(flags["user-dwell-ms"], { flag: "--user-dwell-ms", min: 0, max: 5000 });
+    if (!dwellParsed.ok) return dwellParsed;
+    const concurrencyParsed = parseBoundedInt(flags.concurrency, { flag: "--concurrency", min: 1, max: 4, defaultValue: 1 });
+    if (!concurrencyParsed.ok) return concurrencyParsed;
     const perturbParsed = parseBoundedInt(flags["perturb-seed"], { flag: "--perturb-seed", min: 1, max: 2_147_483_647 });
     if (!perturbParsed.ok) return perturbParsed;
     const maxSteps = maxStepsParsed.value ?? 24;
     const limit = limitParsed.value;
     const actionPauseMs = pauseParsed.value;
+    const userDwellMs = dwellParsed.value;
+    const concurrency = concurrencyParsed.value ?? 1;
     const perturbSeed = perturbParsed.value;
 
     const llm = resolveLlmConfig({
@@ -1121,7 +1025,8 @@ export const benchmarkCommand = defineCommand({
       baseUrl: flags["base-url"],
     });
     const billworldDir = path.resolve(cwd, flags["billworld-dir"] ?? path.resolve(rootDir, "../billworld"));
-    const outputDir = path.resolve(cwd, flags["output-dir"] ?? path.join(rootDir, ".cache/walkthrough-benchmark", `${suite}-${Date.now()}`));
+    const appDistDir = path.resolve(cwd, flags["app-dist"] ?? path.join(rootDir, "apps/app/dist"));
+    const outputDir = path.resolve(cwd, flags["output-dir"] ?? path.join(rootDir, ".cache/walkthrough-benchmark", `${suite}-${mode}-${Date.now()}`));
     const recordVideoDir = flags["record-video"] ? path.resolve(cwd, flags["record-video"]) : undefined;
     const visualGuidance = Boolean(flags["visual-guidance"]) || recordVideoDir !== undefined;
     mkdirSync(outputDir, { recursive: true });
@@ -1129,6 +1034,9 @@ export const benchmarkCommand = defineCommand({
     const commonOpts = {
       rootDir,
       billworldDir,
+      mode,
+      appDistDir,
+      concurrency,
       ...(flags.task ? { taskFilter: flags.task } : {}),
       ...(limit !== undefined ? { limit } : {}),
       llm,
@@ -1137,6 +1045,7 @@ export const benchmarkCommand = defineCommand({
       ...(recordVideoDir ? { recordVideoDir } : {}),
       visualGuidance,
       ...(actionPauseMs !== undefined ? { actionPauseMs } : recordVideoDir ? { actionPauseMs: 450 } : {}),
+      ...(userDwellMs !== undefined ? { userDwellMs } : {}),
       ...(perturbSeed !== undefined ? { perturbSeed } : {}),
     };
 
@@ -1160,6 +1069,7 @@ export const benchmarkCommand = defineCommand({
     const usage = aggregateUsage(reports);
     const summary = {
       suite,
+      mode,
       provider: llm.provider,
       model: llm.model,
       ...(perturbSeed !== undefined ? { perturbSeed } : {}),
@@ -1177,7 +1087,7 @@ export const benchmarkCommand = defineCommand({
     writeFileSync(reportPath, `${JSON.stringify(summary, null, 2)}\n`, "utf8");
 
     const lines = [
-      `Benchmark (${suite}) via ${llm.provider}/${llm.model}: ${passed}/${total} passed (${summary.passRate}%, ${usage.avgPromptPerCall} avg prompt tok/call)`,
+      `Benchmark (${suite}, mode=${mode}) via ${llm.provider}/${llm.model}: ${passed}/${total} passed (${summary.passRate}%, ${usage.avgPromptPerCall} avg prompt tok/call)`,
       ...reports.map(
         (r) =>
           `  ${r.passed ? "PASS" : "FAIL"} ${r.taskId} [${r.siteId}] (${r.walkthroughStatus}, ${r.steps} steps, ${r.usage.promptTokens}p/${r.usage.completionTokens}c, ${r.latencyMs}ms${r.video ? `, ${r.video.durationSec}s mp4` : ""})${r.error ? ` — ${r.error}` : ""}`,

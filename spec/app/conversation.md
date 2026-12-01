@@ -35,13 +35,13 @@ done elsewhere or Grace's opening line.
 Grace is voice-first: the Mic switch is on by default, as in the prototype
 (owner decision, November 23). Once the person has agreed to the voice notice
 and the microphone is allowed, opening Grace starts listening
-([workspace](./workspace.md)) and she then says her opening line inside that
-same voice exchange, so one speech connection serves her greeting and the
-answer; in a voice exchange she keeps listening after each reply. Listening stops when no word is
-heard for eight seconds, after a second unusable utterance, on a speech
-failure, or when the person turns the switch off, taps Type or Pause; Talk
-turns it on again. Recognition is in the cloud, so the eight-second limit
-bounds how long the room's sound reaches the service when nobody speaks.
+([workspace](./workspace.md)). Her written greeting appears before microphone
+setup. One speech connection serves the spoken greeting and the answer; in a voice exchange she keeps listening after each reply. While Grace is open, quiet never
+turns the microphone off (owner decision, November 30): listening stops after
+a second unusable utterance, on a speech failure, when the speech session
+ends, or when the person turns the switch off, taps Type or Pause, or closes
+Grace; Talk turns it on again. Recognition is in the cloud, so the room's
+sound reaches the service for as long as Grace is open with the switch on.
 `voice` stays false until listening starts.
 
 ```quint
@@ -480,6 +480,14 @@ pure def sometimesTypedReplySpoken(c: Conversation): bool = not(c.voice) and c.t
 > voice goes to her cloud service, to be told plainly why she cannot talk when
 > she cannot, and to see what she did for me even when I was elsewhere.
 
+Grace's hosted chat, transcription and speech synthesis read the shared Eliza
+account cache once before contacting the provider. The Worker returns the
+response while account validation, rate updates and usage recording proceed in
+the background. A recently changed account may make another call before the
+cache refreshes. A retry may reach the
+provider twice and an interrupted recording of usage can leave a call unbilled.
+A personal complimentary grant pays for its verified owner's chat and speech.
+
 ### She is told once, before her first Talk, where her voice goes
 
 The sentence is shown before her first Talk and again in Settings. Her words
@@ -501,7 +509,14 @@ exchange. The session closes when the exchange ends. Her audio is sent only whil
 while Grace listens, while Grace speaks with the microphone on so that she can
 be interrupted, and while Grace waits for the answer to a question she asked
 aloud in it. No reply, finished speech, failure or turn the
-host starts turns the microphone on.
+host starts turns the microphone on. To shorten the wait when she opens Grace
+or taps Talk, the tablet may prepare one session for the signed-in person
+who agreed to the voice notice. Preparation requires Grace in the foreground,
+a touch in the last two minutes, an available microphone, and both the speech
+exchange and Passwords closed. If the account changes before preparation,
+the incoming person needs their own consent. A prepared session opens no
+audio connection. Only its owner can use it, for one exchange, while it has
+enough time left to connect.
 
 ```quint
 pure def sendsHerVoice(c: Conversation): bool = c.voice and (c.turn == Listening or c.turn == Speaking)
@@ -509,14 +524,15 @@ pure def stepOnlyTalkOpensTheMicrophone(before: Conversation, via: str, after: C
   (not(before.voice) and after.voice) implies via == "talk"
 ```
 
-### Listening waits eight seconds for her first word
+### Listening waits for her first word for as long as Grace is open
 
-The host reports Silence once no word has been heard for eight seconds after
-the speech service is ready to hear her, whether Talk, opening Grace or the end
-of Grace's spoken reply began listening. A service that is not ready within twenty
-seconds is a ServiceBusy failure, written as its sentence, not a silence. The
-cloud service decides when a statement has ended; a statement that continues is
-not cut off by this limit.
+Quiet does not end listening that Talk, opening Grace or the end of Grace's
+spoken reply began: the microphone stays on until she turns it off, taps Type
+or Pause, Grace closes or leaves the screen, or the speech session ends. Only
+listening that a wake phrase began waits eight seconds for her first word
+([wake](./wake.md)). A service that is not ready within twenty seconds is a
+ServiceBusy failure, written as its sentence, not a silence. The cloud service
+decides when a statement has ended.
 
 ```quint
 pure val firstWordLimitMs = 8000
@@ -603,31 +619,37 @@ pure def sometimesReplyStreamed(c: Conversation): bool = c.streamed >= 2 and c.t
 ### A turn may start without her words, marked with where it came from
 
 A page event, a report of what was done on another surface and Grace's
-opening line start a turn that is not hers. The opening line greets her when
-she opens Grace: a hello for the time of day when the transcript is empty, and
-"Welcome back" when there are earlier messages and Grace was closed for at
-least five minutes; a quicker reopening has no greeting. The host chooses it
-and starts it once per opening. Her tap on an Ask Grace button, such as
+opening line start a turn that is not hers. The tablet writes its greeting immediately on each ordinary chat
+opening, including offline. It says hello for the time of day on an empty
+transcript and welcomes her back on every reopening with earlier messages.
+The greeting keeps her prior question and answer choices. Her tap on an Ask Grace button, such as
 Email's or Settings' "Ask Grace to help" or Home Calendar's "Ask Grace to
 add to your calendar.", starts a turn that is hers, marked
 `AskedForHelp`: only she can start it, and the host tells Grace what she
-asked help with. Any of these turns adds no message in her name, retires an
-open question without answering it, and starts only while Grace is idle with
-the microphone off; the opening line may also start while she listens in a
-voice exchange that has heard nothing yet, and keeps that exchange. Whether the current turn was hers is what the request
+asked help with. These other turns add no message in her name, retire an open question
+without answering it and start only while Grace is idle with the microphone off. Whether the current turn was hers is what the request
 record reads: Ask Grace is a tap of hers, and nothing the host starts is.
 
 ```quint
 pure def canHostTurn(c: Conversation, origin: TurnOrigin, by: ConversationActor): bool =
   (if (origin == AskedForHelp) by == ConversationUser else by == ConversationRuntime) and
-  origin != HerRequest and
-  ((c.turn == Ready and not(c.voice)) or (origin == OpeningLine and c.turn == Listening and c.voice))
+  origin != HerRequest and origin != OpeningLine and c.turn == Ready and not(c.voice)
 pure def hostTurn(c: Conversation, origin: TurnOrigin, by: ConversationActor): Conversation =
   { ...c, turn: Thinking, generation: c.generation + 1, streamed: 0, origin: origin,
     question: false, answers: List() }
 pure def stepHostTurnsNeverSpeakForHer(before: Conversation, via: str, after: Conversation): bool =
   via == "hostTurn" implies after.messages == before.messages and after.origin != HerRequest and
     (after.voice implies after.origin == OpeningLine and before.voice)
+pure def openingLine(returning: bool, hour: int): str =
+  if (returning) "Welcome back. What else can I help with?"
+  else if (hour < 12) "Good morning. What can I help with?"
+  else if (hour < 17) "Good afternoon. What can I help with?"
+  else "Good evening. What can I help with?"
+pure def canGreet(c: Conversation, token: int, hour: int, audible: bool, by: ConversationActor): bool =
+  by == ConversationRuntime and token == c.generation and hour >= 0 and hour < 24 and c.turn == Ready and not(c.voice)
+pure def greet(c: Conversation, token: int, hour: int, audible: bool, by: ConversationActor): Conversation =
+  { ...appended(GraceMessage, openingLine(c.messages.length() > 0, hour), c), turn: if (audible) Speaking else Ready,
+    generation: c.generation + 1, streamed: 0, origin: OpeningLine }
 pure def sometimesOpeningLine(c: Conversation): bool =
   c.origin == OpeningLine and c.messages.length() == 1 and c.turn != Thinking
 pure def sometimesAskedForHelp(c: Conversation): bool = c.origin == AskedForHelp and c.turn == Thinking
@@ -653,6 +675,8 @@ pure def sometimesActionRecorded(c: Conversation): bool = c.messages.some(m => m
 The workspace transcript is the only conversation history. Each turn sends
 its last 24 messages to the agent, which keeps no copy of its own: never more
 than 24, all of them while the transcript is shorter, and always the newest.
+Grace sends the request without an output token limit, so the selected
+provider determines the available completion length.
 
 ```quint
 pure val historyMessages = 24

@@ -22,11 +22,14 @@ export function useSize<T extends Element>() {
 export function watch(element: Element, changed: () => void) {
   changed();
   const resize = new ResizeObserver(changed);
+  const padding = new ResizeObserver(changed);
   const mutation = new MutationObserver(changed);
-  resize.observe(element);
+  resize.observe(element, { box: "border-box" });
+  padding.observe(element, { box: "content-box" });
   mutation.observe(element, { childList: true, subtree: true, characterData: true });
   return () => {
     resize.disconnect();
+    padding.disconnect();
     mutation.disconnect();
   };
 }

@@ -1,4 +1,4 @@
-// spec/app/index.md, "Story: Manage my saved passwords privately"
+// spec/app/index.md, "Story: Manage my saved passwords privately"; spec/app/shell.md, "A pinned tablet starts only Grace, the web browser and the system dialer"
 import { Button, Dialog, DialogActions, DialogClose, DialogContent, DialogTitle, DialogTrigger, EmptyState, GuideRing, SearchField } from "@repo/ui";
 import { Effect } from "effect";
 import { ChevronRight, KeyRound, Plus } from "lucide-react";
@@ -6,7 +6,7 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import { type LoginSummary, type PasswordGuide, type VaultIssue, type VaultNotice } from "../gen/app.ts";
 import { useMachine } from "../gen/app.react.ts";
 import { Passwords, type PasswordAction } from "./passwords.vibe";
-import { useRuntime } from "./useApp.ts";
+import { useAutofillSetupAvailable, useRuntime } from "./useApp.ts";
 
 const collator = new Intl.Collator();
 
@@ -39,6 +39,7 @@ const focusEntryHeading = (heading: HTMLHeadingElement | null) => { heading?.foc
 const emptyEntries: LoginSummary[] = [];
 
 function OpenLogins({ entries, selected, choose, act, guide, finishGuide }: OpenLoginsProps) {
+  const autofillSetupAvailable = useAutofillSetupAvailable();
   const [query, setQuery] = useState("");
   const returnFocusRef = useRef<string | undefined>(undefined);
   const entry = useMemo(() => (selected === "" ? undefined : entries.find((row) => row.id === selected)), [entries, selected]);
@@ -100,7 +101,7 @@ function OpenLogins({ entries, selected, choose, act, guide, finishGuide }: Open
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-3">
         <Button variant="tinted" size="pill" onClick={() => act({ kind: "Add" })}><Plus aria-hidden /> Add password</Button>
-        <Button variant="tinted" size="pill" onClick={() => act({ kind: "Autofill" })}>Set up autofill in Android</Button>
+        {autofillSetupAvailable && <Button variant="tinted" size="pill" onClick={() => act({ kind: "Autofill" })}>Set up autofill in Android</Button>}
         {entries.length > 0 && (
           <div className="relative">
             {guide === "FindPasswordGuide" && <GuideRing motion="tap" tight />}

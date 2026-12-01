@@ -60,7 +60,7 @@ public final class GraceAccount extends ElizaSignInPlugin {
  private SharedPasswordBackup passwordBackup;
  private GracePasswordRecovery recovery;
  private GraceBrowserGuide guide;
- private GraceSharedSpeech speech;
+ private GraceCloudSpeech speech;
  private CloudRequests mailReads;
  private CredentialReader.Subscription custodySubscription;
  private Runnable signOutCanonical;
@@ -105,7 +105,7 @@ public final class GraceAccount extends ElizaSignInPlugin {
  @Override public void load() {
   recovery = new GracePasswordRecovery(getActivity(), this);
   guide = new GraceBrowserGuide(getContext());
-  speech = new GraceSharedSpeech(getContext());
+  speech = new GraceCloudSpeech(getContext());
   mailReads = CloudRequests.forMailReads(getContext().getCacheDir());
   super.load();
   custodySubscription = DeviceCustody.reader(getContext(), API.toString()).listen(notice -> {
@@ -581,6 +581,15 @@ public final class GraceAccount extends ElizaSignInPlugin {
  @PluginMethod public void inboxArrival(PluginCall call) { guide.inboxArrival(call); }
  @PluginMethod public void browserGuideLease(PluginCall call) { guide.browserGuideLease(call); }
  @PluginMethod public void chooseBrowserLink(PluginCall call) { guide.chooseBrowserLink(call); }
+ @PluginMethod public void speechDisclosure(PluginCall call) {
+  speech.disclosure(call, () -> {
+   synchronized (CREDENTIAL_CHANGE) {
+    var context = getContext();
+    return new SharedGraceCredentials(context).needsCleanup() ? null : GracePasswordsOwner.stableSession(context);
+   }
+  });
+ }
+ @PluginMethod public void prepareSpeech(PluginCall call) { speech.prepare(call); }
  @PluginMethod public void startSpeech(PluginCall call) { speech.start(call); }
  @PluginMethod public void stopSpeech(PluginCall call) { speech.stop(call); }
 
