@@ -213,7 +213,7 @@ export const scenes = {
       ],
     },
     unfilmable: [
-      { moment: "Help actually being called", reason: "No call is placed and nobody is notified: \"Help is on the way\" is local state, and SOS never opens the 911 dialer. In a browser Call 911 Now only says \"Dial 911 on the phone keypad.\" and stays on screen." },
+      { moment: "Help actually being called", reason: "No call is placed and nobody is notified: \"Help is on the way\" is local state, and in this browser recording no dialer opens. In a browser Call 911 Now only says \"Dial 911 on the phone keypad.\" and stays on screen." },
       { moment: "Medical access ending after 15 minutes", reason: "Nothing on the tablet advances the break-glass clock, and no medical profile is sent." },
       { moment: "The Android dialer", reason: "The dialer plugin exists only in the native build, where it fills in the number without calling." },
     ],

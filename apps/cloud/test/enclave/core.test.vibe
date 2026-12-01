@@ -1,7 +1,7 @@
 import { afterAll, assert, beforeAll, describe, it } from "@effect/vitest"
 import { NodeFileSystem } from "@effect/platform-node"
 import { Store, storeLayer, toText } from "@elizaos/cloud-worker"
-import { OutboundVoiceProvider, makeOutboundVoiceProviderMock } from "@repo/concierge"
+import { OutboundVoiceProvider, ProviderBoundaryError } from "@repo/concierge"
 import { AuditLogService, bytesToHex, defaultCryptoBackend, splitSecret2of2, verifyAuditChain, zeroize } from "@repo/shared"
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
 import { TestClock } from "effect/testing"
@@ -1672,7 +1672,20 @@ describe(`Phase 2 Enclave Care Circle, Zero-Knowledge Vault, Concierge Voice, an
         }),
       }
 
-      const voiceDeps: EnclaveDependencies = { voiceProvider: makeOutboundVoiceProviderMock() }
+      const voiceCarrier = (down?: string) => {
+        const answered = <A>(operation: string, receipt: A) => operation === down
+          ? Effect.fail(new ProviderBoundaryError({ provider: "OutboundVoiceProvider", operation, reason: "Telnyx 503 unavailable" }))
+          : Effect.succeed(receipt)
+        return Layer.succeed(OutboundVoiceProvider, {
+          dialFromSharedPool: ({ poolDid, attestation, brandedReason }) => answered("dialFromSharedPool", { callRef: "voice-pool-call-1", poolDid, attestation, brandedReason }),
+          playDisclosure: (callRef, disclosureText) => answered("playDisclosure", { callRef, disclosed: true as const, disclosureText }),
+          setHoldMonitor: (callRef, holdMonitorActive) => answered("setHoldMonitor", { callRef, holdMonitorActive }),
+          bridgeConference: (callRef, participantRef) => answered("bridgeConference", { callRef, participantRef, bridged: true as const }),
+          leaveVoicemail: (callRef, message) => answered("leaveVoicemail", { callRef, message }),
+          hangup: (callRef) => answered("hangup", { callRef, ended: true as const }),
+        })
+      }
+      const voiceDeps: EnclaveDependencies = { voiceProvider: voiceCarrier() }
       const voiceBaaEnv: EnclaveEnv = { ...defaultEnclaveEnv, TELNYX_BAA_EXECUTED: "true" }
       const voiceInjectedWithoutBaaDenied = try callEnclave(
         "POST",
@@ -1708,21 +1721,21 @@ describe(`Phase 2 Enclave Care Circle, Zero-Knowledge Vault, Concierge Voice, an
 
       const failedDisclose = try callVoice(
         { action: "disclose" },
-        { deps: { voiceProvider: makeOutboundVoiceProviderMock({ failOperation: { playDisclosure: "Telnyx 503 unavailable" } }) } },
+        { deps: { voiceProvider: voiceCarrier("playDisclosure") } },
       )
       try expectDeep(failedDisclose.status, 503)
       try expectDeep(failedDisclose.body.error, "outbound_voice_provider_error")
 
       const failedVoicemail = try callVoice(
         { action: "voicemail", callbackDisplay: "Please call Margaret back at 555-0142" },
-        { deps: { voiceProvider: makeOutboundVoiceProviderMock({ failOperation: { leaveVoicemail: "Telnyx 503 unavailable" } }) } },
+        { deps: { voiceProvider: voiceCarrier("leaveVoicemail") } },
       )
       try expectDeep(failedVoicemail.status, 503)
       try expectDeep(failedVoicemail.body.error, "outbound_voice_provider_error")
 
       const failedEnd = try callVoice(
         { action: "end" },
-        { deps: { voiceProvider: makeOutboundVoiceProviderMock({ failOperation: { hangup: "Telnyx 503 unavailable" } }) } },
+        { deps: { voiceProvider: voiceCarrier("hangup") } },
       )
       try expectDeep(failedEnd.status, 503)
       try expectDeep(failedEnd.body.error, "outbound_voice_provider_error")
@@ -2113,6 +2126,48 @@ describe(`Phase 2 Enclave Care Circle, Zero-Knowledge Vault, Concierge Voice, an
       )
       const audited911 = try store.transaction((tx) => tx.query("SELECT action_code FROM grace_audit_log WHERE household_id = 'hh_alpha' AND result_kind = 'AllowAudit' AND action_code LIKE 'emergency.dial911%' ORDER BY seq"))
       try expectDeep(audited911.map((row) => row.action_code), ["emergency.dial911", "emergency.dial911.DialerUnavailable", "emergency.dial911.DialerOpened", "emergency.dial911.DialerUnavailable"])
+
+      const firstIncident = Number(sosTriggered.body.incidentId)
+      const seniorSos = (body: Record<string, unknown>) =>
+        Effect.map(callEnclave("POST", "/api/product/enclave/emergency/sos", body, { account: "acc_alpha_senior", env: baaEnabledEnv }), (answer) =>
+          [answer.status, answer.body.incidentId, answer.body.phase, answer.body.direct911Dialed])
+      const opened = { result: "DialerOpened" }
+      const sosOrder = []
+      for (const body of [
+        { action: "triggerSos" },
+        { action: "resolve", incidentId: firstIncident + 7 },
+        { action: "dial911", incidentId: firstIncident + 7, ...opened },
+        { action: "triggerSos", replaces: firstIncident },
+        { action: "triggerSos", replaces: firstIncident },
+        { action: "resolve", incidentId: firstIncident },
+        { action: "dial911", incidentId: firstIncident + 1, ...opened },
+        { action: "resolve", incidentId: firstIncident + 1 },
+        { action: "dial911", incidentId: firstIncident + 1, ...opened },
+        { action: "dial911", ...opened },
+        { action: "triggerSos", replaces: firstIncident + 2 },
+        { action: "triggerSos", replaces: firstIncident + 2 },
+      ]) sosOrder.push(try seniorSos(body))
+      try expectDeep(sosOrder, [
+        [200, firstIncident, "EmergencyActive", true],
+        [200, firstIncident, "EmergencyActive", true],
+        [200, firstIncident, "EmergencyActive", true],
+        [201, firstIncident + 1, "EmergencyActive", false],
+        [200, firstIncident + 1, "EmergencyActive", false],
+        [200, firstIncident + 1, "EmergencyActive", false],
+        [200, firstIncident + 1, "EmergencyActive", true],
+        [200, firstIncident + 1, "EmergencyResolved", false],
+        [200, firstIncident + 1, "EmergencyResolved", false],
+        [200, firstIncident + 2, "EmergencyActive", true],
+        [201, firstIncident + 3, "EmergencyActive", false],
+        [200, firstIncident + 3, "EmergencyActive", false],
+      ])
+      const caregiverSos = (body: Record<string, unknown>) =>
+        Effect.map(callEnclave("POST", "/api/product/enclave/emergency/sos", body, { account: "acc_alpha", env: baaEnabledEnv }), (answer) => answer.status)
+      try expectDeep([
+        try caregiverSos({ action: "dial911", incidentId: firstIncident, ...opened }),
+        try caregiverSos({ action: "dial911", incidentId: firstIncident + 3, ...opened }),
+        try caregiverSos({ action: "triggerSos", replaces: "AnyActive" }),
+      ], [403, 403, 400])
 
       const bgDeniedInvoke = try callEnclave(
         "POST",

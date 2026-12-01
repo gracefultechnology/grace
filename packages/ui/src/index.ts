@@ -155,4 +155,5 @@ export * from "./components/WorkingLabel.tsx";
 export * from "./icons.tsx";
 export * from "./lib/cn.ts";
 export * from "./lib/motion.ts";
+export { useSize } from "./lib/observe.ts";
 export * from "./lib/portal.tsx";

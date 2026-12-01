@@ -423,10 +423,18 @@ function writeAgentData(directory: string, agentOrigin: string) {
   });
 }
 
+function requiredEnclaveOrigin(value: string | undefined, release: boolean) {
+  const url = URL.parse(value?.trim() ?? "");
+  if (!url || url.protocol !== "https:" || url.href !== `${url.origin}/` || (release && url.hostname.endsWith(".invalid")))
+    throw new Error("Set GRACE_ENCLAVE_ORIGIN to the enclave's https origin: without it SOS cannot reach anyone");
+  return url.origin;
+}
+
 function buildAndroid({ release = false, abi, cloudProfile = standaloneProfile, fixture }: {
   release?: boolean; abi: Abi; cloudProfile?: CloudProfile; fixture?: { output: string; resources: string };
 }) {
   const selected = cloudProfiles[cloudProfile];
+  const enclaveOrigin = requiredEnclaveOrigin(process.env.GRACE_ENCLAVE_ORIGIN, release);
   const output = fixture?.output ?? apkOutput(cloudProfile);
   const project = gradleProject(output, cloudProfile);
   const webDir = cloudProfile === standaloneProfile ? androidPaths.web : `${output}/web`;
@@ -477,6 +485,7 @@ function buildAndroid({ release = false, abi, cloudProfile = standaloneProfile, 
         ...environment(), ANDROID_USER_HOME: userHome,
         GRACE_ANDROID_CAPACITOR_PROJECT: project, GRACE_ANDROID_CAPACITOR_WEB_DIR: webDir,
         VITE_GRACE_CLOUD_PROFILE: cloudProfile, VITE_GRACE_CLOUD_API_ORIGIN: selected.apiOrigin, VITE_GRACE_CLOUD_WEB_ORIGIN: selected.webOrigin,
+        VITE_ENCLAVE_API_ORIGIN: enclaveOrigin,
       },
       variants: [variant],
       release,

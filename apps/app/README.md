@@ -172,6 +172,9 @@ the web bundle's cloud origins, and the embedded agent's inference endpoint.
 Builds for any profile but the default write their APKs, verification manifest and intermediate files under
 `artifacts/cloud-profiles/<profile>/`. Use the same `--cloud-profile` with `--verify`.
 
+`GRACE_ENCLAVE_ORIGIN`, the enclave's https origin, is required and the build fails without it: SOS
+reaches no one otherwise. CI builds that are never installed name `https://enclave.invalid`.
+
 `--release` adds the release APK: `launcher-release.apk`, signed, when `GRACE_KEYSTORE`
 (absolute, or relative to `apps/app`), `GRACE_KEYSTORE_PASSWORD`,
 `GRACE_KEY_ALIAS` and `GRACE_KEY_PASSWORD` are all set (`signing` in `android/host.json`; Gradle
@@ -179,7 +182,7 @@ refuses a partial set, and the build fails if they are set and a release comes o
 otherwise `launcher-release-unsigned.apk`. The build, its web bundle and `cap copy` steps, Gradle
 and the check get only `PATH`, `HOME`, `TMPDIR`, `LANG`, `GRADLE_OPTS`, `GRADLE_USER_HOME`, these
 signing variables, the Android and Java locations, `ANDROID_USER_HOME`, the Capacitor project and web
-directories and the selected cloud profile's `VITE_GRACE_CLOUD_*` origins, never the rest of the
+directories, the selected cloud profile's `VITE_GRACE_CLOUD_*` origins and `VITE_ENCLAVE_API_ORIGIN`, never the rest of the
 environment, so `CI` and `TURBO_*` do not reach the nested code generation. `artifacts/apk-manifest.json` lists each APK this build
 produced with its processor type, size, SHA-256, requested permissions and the signer verified by `apksigner` from
 Android Build Tools 36.0.0. A debug build removes release APKs left by an earlier `--release` run. Each APK

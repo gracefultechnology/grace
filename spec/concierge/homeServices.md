@@ -76,8 +76,12 @@ pure def isHomeCaregiver(by: HomeActor): bool =
 pure def isHomeHousehold(by: HomeActor): bool =
   by == SeniorOwner or isHomeCaregiver(by)
 
+pure def raisesHomeSos(by: HomeActor): bool =
+  by == SeniorOwner or by == PrimaryCaregiver
+
 pure def canOpenServiceRequest(h: HomeServiceDispatch, budgetCapCents: int, hazard: HazardKind, by: HomeActor): bool =
-  h.phase == ServiceIdle and budgetCapCents > 0 and isHomeHousehold(by)
+  h.phase == ServiceIdle and budgetCapCents > 0 and isHomeHousehold(by) and
+    (hazard != NoHazard implies raisesHomeSos(by))
 
 pure def openServiceRequest(h: HomeServiceDispatch, budgetCapCents: int, hazard: HazardKind, homeAddress: SecretHomeAddress, by: HomeActor): HomeServiceStep =
   if (hazard != NoHazard)
@@ -212,16 +216,26 @@ pure def stepAddressEffectRequiresCaregiverApproval(before: HomeServiceDispatch,
 
 ### Any urgent hazard immediately activates SafetyOverrideActive and notifies emergency response
 
+Reporting a hazard raises an SOS as the person who reported it, so only someone who may raise one, the older adult or the primary caregiver (`raisesHomeSos`), can report it; nobody else raises an SOS in their name. They can report it from every phase: before any request, during one, after one ended, and again while an override is active. The emergency response is asked first, and `emergencyNotified` is recorded only once it has accepted. `resolveSafetyOverride`, by a household member or the emergency system, returns the service to `ServiceIdle` with nothing left of the interrupted job.
+
 ```quint
 pure def canTriggerUrgentHazardOverride(h: HomeServiceDispatch, hazard: HazardKind, by: HomeActor): bool =
-  (h.phase == CheckingTrustedPros or h.phase == SearchingGooglePlaces or h.phase == CollectingQuotes or
-    h.phase == QuotePendingApproval or h.phase == QuoteApproved or h.phase == VendorDispatched) and
-  hazard != NoHazard
+  hazard != NoHazard and raisesHomeSos(by)
 
 pure def triggerUrgentHazardOverride(h: HomeServiceDispatch, hazard: HazardKind, by: HomeActor): HomeServiceStep = {
   state: { ...h, phase: SafetyOverrideActive, hazard: hazard, emergencyNotified: true },
   out: List(TriggerEmergencySafetyOverride({ hazard: hazard }))
 }
+
+pure def canResolveSafetyOverride(h: HomeServiceDispatch, by: HomeActor): bool =
+  h.phase == SafetyOverrideActive and (isHomeHousehold(by) or by == EmergencySystem)
+
+pure def resolveSafetyOverride(h: HomeServiceDispatch, by: HomeActor): HomeServiceDispatch = initial
+
+pure def lawHazardReportNeverBlocked(h: HomeServiceDispatch, by: HomeActor): bool =
+  raisesHomeSos(by) implies
+    (canTriggerUrgentHazardOverride(h, GasLeak, by) and canTriggerUrgentHazardOverride(h, ActiveFlood, by) and
+      canTriggerUrgentHazardOverride(h, ElectricalFire, by))
 
 pure def alwaysHazardTriggersImmediateSafetyOverride(h: HomeServiceDispatch): bool =
   (h.hazard != NoHazard iff h.phase == SafetyOverrideActive) and
@@ -247,6 +261,9 @@ pure def sometimesGooglePlacesCompleted(h: HomeServiceDispatch): bool =
 pure def sometimesHazardOverrideActive(h: HomeServiceDispatch): bool =
   h.phase == SafetyOverrideActive and h.hazard == GasLeak and h.emergencyNotified
 
+pure def sometimesSafetyOverrideAfterCompletion(h: HomeServiceDispatch): bool =
+  h.phase == SafetyOverrideActive and h.completionInvoiceRef != ""
+
 pure def sometimesServiceCancelled(h: HomeServiceDispatch): bool =
   h.phase == ServiceCancelled
 
@@ -269,6 +286,21 @@ pure val eval_witness_sometimesGooglePlacesCompleted = (
   ("approveVendorQuote", PrimaryCaregiver),
   ("releaseAddressAndDispatch", ConciergeAgent),
   ("completeService", "inv-3091", PrimaryCaregiver)
+)
+
+pure val eval_witness_sometimesSafetyOverrideAfterCompletion = (
+  ("openServiceRequest", 35000, NoHazard, "412 Maple Grove Lane Apt 3B", SeniorOwner),
+  ("checkTrustedPros", true, "trusted-plumbing-1", ConciergeAgent),
+  ("recordVendorQuote", 18500, ConciergeAgent),
+  ("approveVendorQuote", PrimaryCaregiver),
+  ("releaseAddressAndDispatch", ConciergeAgent),
+  ("completeService", "inv-3091", PrimaryCaregiver),
+  ("triggerUrgentHazardOverride", GasLeak, SeniorOwner)
+)
+
+pure val eval_witness_canResolveSafetyOverride = (
+  ("triggerUrgentHazardOverride", GasLeak, SeniorOwner),
+  ("resolveSafetyOverride", SeniorOwner)
 )
 
 pure val eval_witness_canTriggerUrgentHazardOverride = (

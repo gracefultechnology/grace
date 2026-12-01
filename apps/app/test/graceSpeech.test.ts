@@ -1,13 +1,14 @@
 // @vitest-environment happy-dom
 // spec/app/wake.md, "Story: Call Grace from any app or while the screen sleeps"; spec/shared/remoteSession.md, "Story: Guarantee unstoppable sub-150ms local senior kill switches"
-import { Effect, ManagedRuntime } from "effect";
+import { Effect, ManagedRuntime, Stream } from "effect";
 import { afterEach, expect, it, vi } from "vitest";
 import { voiceDisclosure } from "../gen/app__conversation.ts";
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
 import { application } from "../src/app.vibe";
-import { CarePlatform } from "../src/carePlatform.vibe";
 import { SpeechActions } from "../src/graceSpeech.vibe";
 import type { WakePort } from "../src/graceSpeechPlatform.ts";
+
+const caregiverRequest = Stream.succeed({ mode: "CoPilotPointer", by: "RemotePrimaryCaregiver" } as const);
 
 afterEach(() => {
   localStorage.clear();
@@ -101,8 +102,9 @@ it('graceSpeech scope teardown disarms remoteStopArmed before configure(null) wi
     native: false,
     cloud: { url: "https://cloud.example.test", key: "test" },
     wake: wake.port,
+    care: { remoteRequests: caregiverRequest },
   }));
-  await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.requestRemoteHelp("CoPilotPointer")));
+  await runtime.runPromise(Effect.void);
   await wake.waitUntilArmed();
   expect(wake.isRemoteStopArmed()).toBe(true);
 
@@ -128,17 +130,16 @@ it('graceSpeech suspends native remoteStopArmed while WebView mic is open and re
     native: false,
     cloud: { url: "https://cloud.example.test", key: "test" },
     wake: wake.port,
+    care: { remoteRequests: caregiverRequest },
   }));
   try {
     await runtime.runPromise(Effect.gen(function* () {
       const workspace = yield* Workspaces;
-      const care = yield* CarePlatform;
       yield* workspace.send({
         type: "setAvailability",
         availability: { connection: "Online", reasoning: true, microphone: true, observation: false },
       }, "Host");
       yield* workspace.send({ type: "openGrace" }, "Person");
-      yield* care.requestRemoteHelp("CoPilotPointer");
     }));
     await wake.waitUntilArmed();
     expect(wake.isRemoteStopArmed()).toBe(true);
