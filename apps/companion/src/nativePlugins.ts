@@ -5,16 +5,12 @@ import {
   bytesToHex,
   createCryptoBackend,
   hexToBytes,
-  scanForLeakedSecrets,
-  sha256Bytes,
   utf8ToBytes,
   type Argon2Profile,
   type CallMedia,
   type CryptoBackend,
   type NativeCryptoDelegate,
-  type SecretScanResult,
 } from "@repo/shared";
-import type { AlertTier, PushChannel } from "../gen/companion__notifications.ts";
 import type { RemoteMode } from "../gen/companion__remoteHelp.ts";
 import type { AttestationStatus } from "../gen/companion__vaultManager.ts";
 
@@ -25,17 +21,10 @@ export interface GraceVoipPlugin {
     readonly callId: string;
     readonly media: CallMedia;
   }) => Promise<{ readonly accepted: boolean; readonly callId: string; readonly channel: "LiveKitBaaSfu" }>;
-  readonly answerCall: (options: {
-    readonly callId: string;
-  }) => Promise<{ readonly connected: boolean; readonly callId: string }>;
   readonly sendRttMessage: (options: {
     readonly callId: string;
     readonly text: string;
   }) => Promise<{ readonly delivered: boolean; readonly seq: number }>;
-  readonly startDropIn: (options: {
-    readonly callId: string;
-    readonly countdownSec: number;
-  }) => Promise<{ readonly armed: boolean; readonly countdownSec: number }>;
   readonly endCall: (options: { readonly callId: string }) => Promise<{ readonly ended: boolean }>;
 }
 
@@ -43,21 +32,7 @@ export interface GraceRtcPlugin {
   readonly getCapabilities: () => Promise<{ readonly viewerOnly: true; readonly dataChannelClient: true }>;
   readonly openViewerSession: (options: {
     readonly mode: ActiveViewerMode;
-    readonly preAuthorized: boolean;
   }) => Promise<{ readonly sessionId: string; readonly viewerOnly: true }>;
-  readonly upgradeViewerMode: (options: {
-    readonly mode: ActiveViewerMode;
-  }) => Promise<{ readonly mode: ActiveViewerMode }>;
-  readonly sendPointerCoord: (options: {
-    readonly x: number;
-    readonly y: number;
-    readonly viewportEpoch: number;
-  }) => Promise<{ readonly acknowledged: boolean }>;
-  readonly sendTakeoverTap: (options: {
-    readonly x: number;
-    readonly y: number;
-    readonly viewportEpoch: number;
-  }) => Promise<{ readonly acknowledged: boolean }>;
   readonly stopViewerSession: (options: {
     readonly reason: string;
   }) => Promise<{ readonly stopped: boolean; readonly teardownMs: number }>;
@@ -66,7 +41,7 @@ export interface GraceRtcPlugin {
 export interface GraceVaultPlugin {
   readonly verifyDeviceAttestation: () => Promise<{
     readonly status: AttestationStatus;
-    readonly provider: "AppAttest" | "PlayIntegrity" | "WebPreview";
+    readonly provider: "AppAttest" | "PlayIntegrity";
   }>;
   readonly authenticateBiometric: (options: {
     readonly reason: string;
@@ -86,32 +61,17 @@ export interface GraceVaultPlugin {
 }
 
 export interface GraceScannerPlugin {
-  readonly scanDocumentText: (options: {
+  readonly scanDocument: (options: { readonly docId: string }) => Promise<{
     readonly docId: string;
-    readonly extractedText: string;
-  }) => Promise<{
-    readonly docId: string;
-    readonly scan: SecretScanResult;
     readonly ocrResult: "ExtractedUnverified" | "QuarantinedSecret";
   }>;
 }
 
 export interface GraceAlertsPlugin {
-  readonly dispatchOpaquePush: (options: {
-    readonly eventId: string;
-    readonly channel: PushChannel;
-    readonly category: string;
-    readonly criticalFlag: boolean;
-    readonly pairedCallId: string;
-  }) => Promise<{ readonly delivered: boolean; readonly tierHint: AlertTier | "VoipCall" }>;
   readonly setQuietHours: (options: { readonly active: boolean }) => Promise<{ readonly active: boolean }>;
-  readonly fetchUnlockedEnclaveSummary: (options: {
-    readonly eventId: string;
-  }) => Promise<{ readonly unlocked: boolean; readonly detailRef: string }>;
 }
 
 export interface CompanionNativeBridge {
-  readonly isNative: boolean;
   readonly voip: GraceVoipPlugin;
   readonly rtc: GraceRtcPlugin;
   readonly vault: GraceVaultPlugin;
@@ -119,149 +79,38 @@ export interface CompanionNativeBridge {
   readonly alerts: GraceAlertsPlugin;
 }
 
-const nativeGraceVoip = registerPlugin<GraceVoipPlugin>("GraceVoip");
-const nativeGraceRtc = registerPlugin<GraceRtcPlugin>("GraceRtc");
-const nativeGraceVault = registerPlugin<GraceVaultPlugin>("GraceVault");
-const nativeGraceScanner = registerPlugin<GraceScannerPlugin>("GraceScanner");
-const nativeGraceAlerts = registerPlugin<GraceAlertsPlugin>("GraceAlerts");
+export class NativePluginUnavailable extends Error {
+  override readonly name = "NativePluginUnavailable";
 
-function rejectUnavailableNative(plugin: string): Promise<never> {
-  return Promise.reject(new Error(`Native plugin ${plugin} is unavailable; refusing insecure fallback`));
-}
-
-function createUnavailableVoipPlugin(): GraceVoipPlugin {
-  return {
-    startTrustedCall: () => rejectUnavailableNative("GraceVoip"),
-    answerCall: () => rejectUnavailableNative("GraceVoip"),
-    sendRttMessage: () => rejectUnavailableNative("GraceVoip"),
-    startDropIn: () => rejectUnavailableNative("GraceVoip"),
-    endCall: () => rejectUnavailableNative("GraceVoip"),
-  };
-}
-
-function createUnavailableRtcPlugin(): GraceRtcPlugin {
-  return {
-    getCapabilities: () => rejectUnavailableNative("GraceRtc"),
-    openViewerSession: () => rejectUnavailableNative("GraceRtc"),
-    upgradeViewerMode: () => rejectUnavailableNative("GraceRtc"),
-    sendPointerCoord: () => rejectUnavailableNative("GraceRtc"),
-    sendTakeoverTap: () => rejectUnavailableNative("GraceRtc"),
-    stopViewerSession: () => rejectUnavailableNative("GraceRtc"),
-  };
-}
-
-function createUnavailableVaultPlugin(): GraceVaultPlugin {
-  return {
-    verifyDeviceAttestation: () => rejectUnavailableNative("GraceVault"),
-    authenticateBiometric: () => rejectUnavailableNative("GraceVault"),
-    sealSecretPayload: () => rejectUnavailableNative("GraceVault"),
-    deriveArgon2Key: () => rejectUnavailableNative("GraceVault"),
-  };
-}
-
-function createUnavailableScannerPlugin(): GraceScannerPlugin {
-  return {
-    scanDocumentText: () => rejectUnavailableNative("GraceScanner"),
-  };
-}
-
-function createUnavailableAlertsPlugin(): GraceAlertsPlugin {
-  return {
-    dispatchOpaquePush: () => rejectUnavailableNative("GraceAlerts"),
-    setQuietHours: () => rejectUnavailableNative("GraceAlerts"),
-    fetchUnlockedEnclaveSummary: () => rejectUnavailableNative("GraceAlerts"),
-  };
-}
-
-function deriveWebPreviewKeyHex(passphraseHex: string, nonceHex: string, passes: number): string {
-  const seed = utf8ToBytes(`grace-companion-kdf-v1:${passphraseHex}:${nonceHex}`);
-  let digest = sha256Bytes(seed);
-  const rounds = Math.max(3, Math.min(passes, 12));
-  for (let i = 0; i < rounds; i++) {
-    digest = sha256Bytes(digest);
+  constructor(plugin: string) {
+    super(`Native plugin ${plugin} is unavailable; refusing insecure fallback`);
   }
-  return bytesToHex(digest);
 }
 
-function createWebFallbackBridge(): CompanionNativeBridge {
-  let rttCounter = 0;
-  let rtcCounter = 0;
-  let sealedCounter = 0;
-
-  return {
-    isNative: false,
-    voip: {
-      startTrustedCall: ({ callId }) =>
-        Promise.resolve({ accepted: true, callId, channel: "LiveKitBaaSfu" }),
-      answerCall: ({ callId }) => Promise.resolve({ connected: true, callId }),
-      sendRttMessage: () => {
-        rttCounter += 1;
-        return Promise.resolve({ delivered: true, seq: rttCounter });
-      },
-      startDropIn: ({ countdownSec }) => Promise.resolve({ armed: true, countdownSec }),
-      endCall: () => Promise.resolve({ ended: true }),
-    },
-    rtc: {
-      getCapabilities: () => Promise.resolve({ viewerOnly: true, dataChannelClient: true }),
-      openViewerSession: () => {
-        rtcCounter += 1;
-        return Promise.resolve({ sessionId: `rtc-viewer-${rtcCounter}`, viewerOnly: true });
-      },
-      upgradeViewerMode: ({ mode }) => Promise.resolve({ mode }),
-      sendPointerCoord: () => Promise.resolve({ acknowledged: true }),
-      sendTakeoverTap: () => Promise.resolve({ acknowledged: true }),
-      stopViewerSession: () => Promise.resolve({ stopped: true, teardownMs: 38 }),
-    },
-    vault: {
-      verifyDeviceAttestation: () =>
-        Promise.resolve({ status: "AttestationVerified", provider: "WebPreview" }),
-      authenticateBiometric: () =>
-        Promise.resolve({ verified: true, verifiedAtEpochSec: Math.floor(Date.now() / 1000) }),
-      sealSecretPayload: ({ itemId, epoch }) => {
-        sealedCounter += 1;
-        return Promise.resolve({ sealedRef: `sealed-${itemId}-e${epoch}-${sealedCounter}`, epoch });
-      },
-      deriveArgon2Key: ({ passphraseHex, nonceHex, passes }) =>
-        Promise.resolve({ keyHex: deriveWebPreviewKeyHex(passphraseHex, nonceHex, passes) }),
-    },
-    scanner: {
-      scanDocumentText: ({ docId, extractedText }) => {
-        const scan = scanForLeakedSecrets(extractedText);
-        return Promise.resolve({
-          docId,
-          scan,
-          ocrResult: scan.secretDetected ? "QuarantinedSecret" : "ExtractedUnverified",
-        });
-      },
-    },
-    alerts: {
-      dispatchOpaquePush: ({ channel, criticalFlag }) =>
-        Promise.resolve({
-          delivered: true,
-          tierHint:
-            channel === "VoipPushKit"
-              ? "VoipCall"
-              : criticalFlag
-                ? "EmergencyCritical"
-                : "ClinicalAlert",
-        }),
-      setQuietHours: ({ active }) => Promise.resolve({ active }),
-      fetchUnlockedEnclaveSummary: ({ eventId }) =>
-        Promise.resolve({ unlocked: true, detailRef: `enclave-detail-${eventId}` }),
-    },
-  };
+function unavailable<P extends object>(plugin: string, registered: P): P {
+  return new Proxy(registered, {
+    get: () => () => Promise.reject(new NativePluginUnavailable(plugin)),
+  });
 }
+
+const registeredPlugins = {
+  voip: registerPlugin<GraceVoipPlugin>("GraceVoip"),
+  rtc: registerPlugin<GraceRtcPlugin>("GraceRtc"),
+  vault: registerPlugin<GraceVaultPlugin>("GraceVault"),
+  scanner: registerPlugin<GraceScannerPlugin>("GraceScanner"),
+  alerts: registerPlugin<GraceAlertsPlugin>("GraceAlerts"),
+};
 
 /** @throws {never} */
 export function createCompanionNativeBridge(native = Capacitor.isNativePlatform()): CompanionNativeBridge {
-  if (!native) return createWebFallbackBridge();
+  const available = <P extends object>(name: string, registered: P): P =>
+    native && Capacitor.isPluginAvailable(name) ? registered : unavailable(name, registered);
   return {
-    isNative: true,
-    voip: Capacitor.isPluginAvailable("GraceVoip") ? nativeGraceVoip : createUnavailableVoipPlugin(),
-    rtc: Capacitor.isPluginAvailable("GraceRtc") ? nativeGraceRtc : createUnavailableRtcPlugin(),
-    vault: Capacitor.isPluginAvailable("GraceVault") ? nativeGraceVault : createUnavailableVaultPlugin(),
-    scanner: Capacitor.isPluginAvailable("GraceScanner") ? nativeGraceScanner : createUnavailableScannerPlugin(),
-    alerts: Capacitor.isPluginAvailable("GraceAlerts") ? nativeGraceAlerts : createUnavailableAlertsPlugin(),
+    voip: available("GraceVoip", registeredPlugins.voip),
+    rtc: available("GraceRtc", registeredPlugins.rtc),
+    vault: available("GraceVault", registeredPlugins.vault),
+    scanner: available("GraceScanner", registeredPlugins.scanner),
+    alerts: available("GraceAlerts", registeredPlugins.alerts),
   };
 }
 

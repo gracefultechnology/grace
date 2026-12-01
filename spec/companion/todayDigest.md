@@ -8,7 +8,7 @@ The Today tab of the Caregiver Companion App (`apps/companion`) presents a calm 
 
 ### Only non-diagnostic wellness rhythm entries enter the Today timeline
 
-The tablet host reports daily rhythm events (`WakeUp`, `PillsLogged`, `MealLogged`, `ActivityNote`) tagged with their visibility level and minute of day. Clinical diagnostic scores (`DiagnosticScore`) are refused at ingestion so the Today digest stays strictly within non-SaMD wellness journaling and administrative care coordination.
+The tablet host reports daily rhythm events (`WakeUp`, `PillsLogged`, `MealLogged`, `ActivityNote`) tagged with their visibility level and minute of day. Clinical diagnostic scores (`DiagnosticScore`) are refused at ingestion so the Today digest stays strictly within non-SaMD wellness journaling and administrative care coordination. A device that has heard nothing from the household starts with no name, the most private care plan and a tablet that has not reported.
 
 ```quint
 type DigestActor = SeniorOwner | PrimaryCaregiver | CaregiverEditor | FamilyMember | CareHelper | TabletHost
@@ -38,17 +38,19 @@ type TodayDigest = {
   sharingEnabled: bool,
   entries: List[DigestEntry],
   nextSeq: int,
+  tabletReported: bool,
   health: TabletHealth,
   diagnosticScoresShown: int
 }
 
 pure val initial: TodayDigest = {
-  seniorName: "Margaret",
-  careMode: Collaborative,
+  seniorName: "",
+  careMode: Independent,
   sharingEnabled: true,
   entries: List(),
   nextSeq: 1,
-  health: { batteryPct: 85, wifi: WifiConnected, lastSeenMin: 0, stuckTask: NoStuckTask },
+  tabletReported: false,
+  health: { batteryPct: 0, wifi: WifiOffline, lastSeenMin: 0, stuckTask: NoStuckTask },
   diagnosticScoresShown: 0
 }
 
@@ -82,9 +84,9 @@ pure def lawDiagnosticScoreAlwaysRefused(d: TodayDigest, level: VisibilityLevel,
   not(canRecordRhythm(d, DiagnosticScore, level, minuteOfDay, TabletHost))
 ```
 
-### The senior's display name is dynamic and never blank
+### The senior's display name is dynamic and, once known, never blanked
 
-Updating the senior profile changes the displayed name used across Today headers and timelines while rejecting empty labels.
+Updating the senior profile changes the displayed name used across Today headers and timelines while rejecting empty labels, so a name once known is never blanked.
 
 ```quint
 pure def canRenameSeniorProfile(d: TodayDigest, nextName: str, by: DigestActor): bool =
@@ -92,6 +94,9 @@ pure def canRenameSeniorProfile(d: TodayDigest, nextName: str, by: DigestActor):
 
 pure def renameSeniorProfile(d: TodayDigest, nextName: str, by: DigestActor): TodayDigest =
   { ...d, seniorName: nextName }
+
+pure def stepDisplayNameNeverBlanked(before: TodayDigest, after: TodayDigest): bool =
+  before.seniorName != "" implies after.seniorName != ""
 ```
 
 ## Story: Monitor live tablet health and stuck-task alerts
@@ -100,7 +105,7 @@ pure def renameSeniorProfile(d: TodayDigest, nextName: str, by: DigestActor): To
 
 ### Tablet health telemetry stays bounded and respects sharing privacy
 
-Health reports update battery percentage (`0` to `100`), Wi-Fi status, monotonic last-seen time, and active stuck-task alerts. While the senior has paused activity sharing, stuck-task details are withheld so only basic device readiness remains visible. Either the senior or the tablet host clears a stuck-task banner once resolved.
+Health reports update battery percentage (`0` to `100`), Wi-Fi status, monotonic last-seen time, and active stuck-task alerts. While the senior has paused activity sharing, stuck-task details are withheld so only basic device readiness remains visible. Until the tablet's first report arrives nothing is known about it, so no battery, Wi-Fi or last-seen value is shown. Either the senior or the tablet host clears a stuck-task banner once resolved.
 
 ```quint
 pure def canUpdateTabletHealth(d: TodayDigest, batteryPct: int, wifi: WifiStatus, lastSeenMin: int, stuckTask: StuckTaskKind, by: DigestActor): bool =
@@ -108,7 +113,7 @@ pure def canUpdateTabletHealth(d: TodayDigest, batteryPct: int, wifi: WifiStatus
   lastSeenMin >= d.health.lastSeenMin and (stuckTask == NoStuckTask or d.sharingEnabled)
 
 pure def updateTabletHealth(d: TodayDigest, batteryPct: int, wifi: WifiStatus, lastSeenMin: int, stuckTask: StuckTaskKind, by: DigestActor): TodayDigest =
-  { ...d, health: { batteryPct: batteryPct, wifi: wifi, lastSeenMin: lastSeenMin, stuckTask: stuckTask } }
+  { ...d, tabletReported: true, health: { batteryPct: batteryPct, wifi: wifi, lastSeenMin: lastSeenMin, stuckTask: stuckTask } }
 
 pure def canClearStuckTask(d: TodayDigest, by: DigestActor): bool =
   (by == TabletHost or by == SeniorOwner) and d.health.stuckTask != NoStuckTask
@@ -116,23 +121,38 @@ pure def canClearStuckTask(d: TodayDigest, by: DigestActor): bool =
 pure def clearStuckTask(d: TodayDigest, by: DigestActor): TodayDigest =
   { ...d, health: { ...d.health, stuckTask: NoStuckTask } }
 
+pure def alwaysStuckTaskWasReported(d: TodayDigest): bool =
+  d.health.stuckTask != NoStuckTask implies d.tabletReported
+
+pure def stepTabletReportNeverForgotten(before: TodayDigest, after: TodayDigest): bool =
+  before.tabletReported implies after.tabletReported
+
 pure def alwaysTabletHealthBoundsValid(d: TodayDigest): bool =
   d.health.batteryPct >= 0 and d.health.batteryPct <= 100 and
-  d.health.lastSeenMin >= 0 and d.nextSeq >= 1 and d.seniorName != ""
+  d.health.lastSeenMin >= 0 and d.nextSeq >= 1
 ```
 
 ## Story: Respect CarePlanMode privacy boundaries on the Today tab
 
 > As an older adult, I want my chosen CarePlanMode and sharing switch to govern what appears on my family's Today screen, immediately clearing cached detail whenever I tighten privacy.
 
+### A primary caregiver changes the care plan only outside Independent
+
+The senior may change the care plan at any time. While the plan is `Independent` nobody else may; once the senior has moved it to `Collaborative` or `ManagedMemorySupport`, the `PrimaryCaregiver` may adjust it too.
+
+```quint
+pure def canChangeCarePlanMode(d: TodayDigest, nextMode: CarePlanMode, by: DigestActor): bool =
+  (by == SeniorOwner or (by == PrimaryCaregiver and d.careMode != Independent)) and nextMode != d.careMode
+
+pure def lawIndependentCarePlanChangesOnlyByTheSenior(d: TodayDigest, nextMode: CarePlanMode, by: DigestActor): bool =
+  (d.careMode == Independent and by != SeniorOwner) implies not(canChangeCarePlanMode(d, nextMode, by))
+```
+
 ### Tightening CarePlanMode or pausing sharing purges out-of-scope timeline entries
 
 Under `Independent`, only `SummaryOnly` items may appear. `Collaborative` adds `DetailedTimeline`, and `ManagedMemorySupport` adds `FullCareOversight`. Whenever `CarePlanMode` becomes more restrictive, cached entries are purged immediately so no higher-detail history lingers on the caregiver's device; when the senior pauses sharing, both the timeline and any stuck-task alert clear immediately.
 
 ```quint
-pure def canChangeCarePlanMode(d: TodayDigest, nextMode: CarePlanMode, by: DigestActor): bool =
-  (by == SeniorOwner or by == PrimaryCaregiver) and nextMode != d.careMode
-
 pure def changeCarePlanMode(d: TodayDigest, nextMode: CarePlanMode, by: DigestActor): TodayDigest =
   { ...d,
     careMode: nextMode,
@@ -165,7 +185,7 @@ pure val batteryPctValues = Set(-5, 0, 15, 85, 100, 105)
 pure val lastSeenMinValues = Set(-1, 0, 5, 10)
 pure val minuteOfDayValues = Set(-1, 460, 484, 720, 1500)
 pure val nextNameValues = Set("", "Margaret", "Arthur")
-pure val dValues = Set(initial, { ...initial, careMode: Independent }, { ...initial, careMode: ManagedMemorySupport })
+pure val dValues = Set(initial, { ...initial, careMode: Collaborative }, { ...initial, careMode: ManagedMemorySupport })
 
 pure def sometimesRhythmTimelineRecorded(d: TodayDigest): bool =
   d.entries.some(e => e.kind == PillsLogged)

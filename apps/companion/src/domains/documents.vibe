@@ -1,0 +1,35 @@
+// spec/companion/vaultManager.md, "Document OCR verification gates external-call sharing and quarantines leaked secrets"
+import { canScanDocument, type DocVisibility, type Machine } from "../../gen/companion__vaultManager.effect.vibe"
+import { EDITOR_ROLES, PRIMARY_ROLES, newId, type HouseholdSession } from "../companionTypes.ts"
+import type { CompanionNativeBridge } from "../nativePlugins.ts"
+import { actorFor, bridgeCall, ensureAllowed } from "./session.vibe"
+
+interface DocumentScopesInput {
+  readonly visibility: DocVisibility
+  readonly allowAgent: boolean
+  readonly allowExternalCall: boolean
+  readonly requireHighSensitivity: boolean
+}
+
+export function makeDocumentActions(session: HouseholdSession, bridge: CompanionNativeBridge, vault: Machine.Shape) {
+  return {
+    effect scanDocument() {
+      const by = try actorFor(session, "documents", EDITOR_ROLES)
+      const docId = newId()
+      try ensureAllowed(
+        canScanDocument(try vault.get(), docId, "ExtractedUnverified", by),
+        "Unlock the vault before scanning a document.",
+      )
+      const scanned = try bridgeCall("GraceScanner", () => bridge.scanner.scanDocument({ docId }))
+      try vault.send({ type: "scanDocument", docId, ocrResult: scanned.ocrResult }, by)
+    },
+    effect verifyDocument() {
+      const by = try actorFor(session, "documents", PRIMARY_ROLES)
+      try vault.send({ type: "verifyScannedDocument" }, by)
+    },
+    effect updateDocumentScopes(input: DocumentScopesInput) {
+      const by = try actorFor(session, "documents", PRIMARY_ROLES)
+      try vault.send({ type: "updateDocumentScopes", ...input }, by)
+    },
+  }
+}

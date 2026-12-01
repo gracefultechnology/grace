@@ -1,0 +1,53 @@
+// spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"
+import {
+  NOT_CONNECTED,
+  areaConnected,
+  roleIn,
+  type CaregiverRole,
+  type HouseholdArea,
+  type HouseholdSession,
+} from "../companionTypes.ts"
+import { NativePluginUnavailable } from "../nativePlugins.ts"
+
+export error ActionRefused { reason: string }
+error CompanionBridgeError { plugin: string; reason: string }
+
+export service CompanionSession {
+  static readonly key = "@repo/companion/CompanionSession"
+  readonly current: HouseholdSession
+}
+
+export effect function actorFor<R extends CaregiverRole>(
+  session: HouseholdSession,
+  area: HouseholdArea,
+  allowed: readonly R[],
+): R!ActionRefused {
+  const role = roleIn(session, area, allowed)
+  if (role !== undefined) return role
+  throw new ActionRefused({
+    reason: areaConnected(session, area) ? "Your role in this household can't do that." : NOT_CONNECTED,
+  })
+}
+
+export effect function ensureAllowed(allowed: boolean, reason: string): void!ActionRefused {
+  if (!allowed) throw new ActionRefused({ reason })
+}
+
+export effect function unlessBusy<A, E>(gate: Semaphore.Semaphore, action: A!E): A!(E | ActionRefused) {
+  const done = try gate.withPermitsIfAvailable(1)(action)
+  if (Option.isNone(done)) throw new ActionRefused({ reason: "That's already in progress." })
+  return done.value
+}
+
+export function bridgeCall<A>(plugin: string, run: () => Promise<A>) {
+  return tryPromise({
+    try: run,
+    catch: (cause) =>
+      new CompanionBridgeError({
+        plugin,
+        reason: cause instanceof NativePluginUnavailable
+          ? "This isn't available on this device."
+          : cause instanceof Error ? cause.message : String(cause),
+      }),
+  })
+}

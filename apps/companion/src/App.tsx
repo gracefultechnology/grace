@@ -1,5 +1,4 @@
 // spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"
-import { Capacitor } from "@capacitor/core";
 import {
   Alert,
   CompanionTabBar,
@@ -10,38 +9,34 @@ import {
   type CompanionTabBadges,
 } from "@repo/ui";
 import { ShieldCheck } from "lucide-react";
-import { Component, Suspense, lazy, use, useCallback, useMemo, useState, type ReactNode } from "react";
+import { Component, Suspense, lazy, useMemo, useState, type ReactNode } from "react";
 import { canResolveEmergencyResponse, canStopScreenSession } from "../gen/companion__remoteHelp.ts";
-import {
-  createCompanionRuntime,
-  createDemoCompanionStarts,
-  resolvedSeniorLabel,
-  tabRoute,
-  type CompanionRemoteHelp,
-  type CompanionRuntime,
-  type CompanionTab,
-  type CompanionVaultManager,
-  type ServicesHub,
-  type TodayDigest,
-} from "./companion.vibe";
-import { careModeLabel } from "./companionTypes.ts";
+import { resolvedSeniorLabel, tabRoute, type CompanionTab } from "../gen/companion.ts";
+import type { CompanionRemoteHelp } from "../gen/companion__remoteHelp.ts";
+import type { ServicesHub } from "../gen/companion__servicesHub.ts";
+import type { TodayDigest } from "../gen/companion__todayDigest.ts";
+import type { CompanionVaultManager } from "../gen/companion__vaultManager.ts";
+import { createCompanionRuntime } from "./companion.vibe";
+import { FAMILY_ROLES, PRIMARY_ROLES, areaConnected, careModeLabel, roleIn } from "./companionTypes.ts";
+import type { CallTranscript } from "./tabs/CallsSection.tsx";
 import { TodayTab } from "./tabs/TodayTab.tsx";
 import {
-  CompanionRuntimeContext,
-  isCompanionRuntimePrimed,
-  primeCompanionRuntime,
+  CompanionContext,
+  primeCompanion,
   shallowEqual,
   useActionFeedback,
   useRemoteHelpSelector,
   useServicesSelector,
+  useSession,
   useTodayDigestSelector,
   useVaultManagerSelector,
+  type PrimedCompanion,
 } from "./useCompanion.ts";
 
-export { createCompanionRuntime, createDemoCompanionStarts, primeCompanionRuntime, type CompanionRuntime };
+export { createCompanionRuntime, primeCompanion };
 
 export interface AppProps {
-  readonly runtime?: CompanionRuntime;
+  readonly companion: PrimedCompanion;
   readonly initialTab?: CompanionTab;
 }
 
@@ -62,22 +57,13 @@ const selectHeaderInfo = (today: TodayDigest) => ({
   seniorName: today.seniorName,
   careMode: today.careMode,
 });
-const selectSafeZoneFlags = (help: CompanionRemoteHelp) => ({
-  canStopRemote: canStopScreenSession(help, "SeniorTablet"),
-  canResolveEmergency: canResolveEmergencyResponse(help, "PrimaryCaregiver"),
-});
+const selectHelp = (help: CompanionRemoteHelp) => help;
 const selectHasStuckTask = (today: TodayDigest) => today.health.stuckTask !== "NoStuckTask";
 const selectHasPendingApproval = (services: ServicesHub) =>
   services.phase === "AwaitingCoSign" || services.phase === "QuoteReady";
 const selectHasUrgentHelp = (help: CompanionRemoteHelp) =>
   help.emergencyState !== "SosIdle" || help.remotePhase === "LiveScreenSession";
 const selectHasRotationAlert = (vault: CompanionVaultManager) => vault.item.needsRotation;
-
-const loadingScreen = (
-  <div role="status" className="flex min-h-screen items-center justify-center bg-background font-sans text-foreground">
-    <Spinner size="lg" label="Starting Grace Companion" />
-  </div>
-);
 
 const tabLoadingFallback = (
   <div role="status" className="flex min-h-48 items-center justify-center">
@@ -116,6 +102,7 @@ class CompanionErrorBoundary extends Component<{ readonly children: ReactNode },
 
 function CompanionHeader() {
   const { seniorName, careMode } = useTodayDigestSelector(selectHeaderInfo, shallowEqual);
+  const session = useSession();
   const seniorLabel = resolvedSeniorLabel(seniorName);
 
   return (
@@ -125,16 +112,23 @@ function CompanionHeader() {
     >
       <div className="flex items-center gap-2.5">
         <h1 className="m-0 text-title-sm leading-8 font-bold text-foreground">{seniorLabel}</h1>
-        <SignalBadge tone="lavender" size="sm" icon={<ShieldCheck size={14} />}>
-          {careModeLabel(careMode)}
-        </SignalBadge>
+        {areaConnected(session, "today") ? (
+          <SignalBadge tone="lavender" size="sm" icon={<ShieldCheck size={14} />}>
+            {careModeLabel(careMode)}
+          </SignalBadge>
+        ) : null}
       </div>
     </header>
   );
 }
 
 function CompanionSafeZoneOverlay() {
-  const { canStopRemote, canResolveEmergency } = useRemoteHelpSelector(selectSafeZoneFlags, shallowEqual);
+  const session = useSession();
+  const help = useRemoteHelpSelector(selectHelp);
+  const remoteRole = roleIn(session, "remote", FAMILY_ROLES);
+  const emergencyRole = roleIn(session, "emergency", PRIMARY_ROLES);
+  const canStopRemote = remoteRole !== undefined && canStopScreenSession(help, remoteRole);
+  const canResolveEmergency = emergencyRole !== undefined && canResolveEmergencyResponse(help, emergencyRole);
   const { error, run } = useActionFeedback();
 
   if (!canStopRemote && !canResolveEmergency && !error) return null;
@@ -155,7 +149,7 @@ function CompanionSafeZoneOverlay() {
             kind="stop-sharing"
             size="compact"
             className="pointer-events-auto"
-            onClick={() => void run((shell) => shell.stopRemoteScreen("SeniorTablet"))}
+            onClick={() => void run((shell) => shell.stopRemoteScreen())}
           />
         ) : null}
         {canResolveEmergency ? (
@@ -200,8 +194,9 @@ function CompanionTabBarConnected({
   );
 }
 
-function CompanionShellView({ initialTab = "TodayTab" }: { readonly initialTab?: CompanionTab }) {
+function CompanionShellView({ initialTab }: { readonly initialTab: CompanionTab }) {
   const [activeTab, setActiveTab] = useState<CompanionTab>(initialTab);
+  const [sentMessages, setSentMessages] = useState<CallTranscript["sentMessages"]>([]);
 
   return (
     <div
@@ -216,7 +211,7 @@ function CompanionShellView({ initialTab = "TodayTab" }: { readonly initialTab?:
             {activeTab === "TodayTab" ? <TodayTab onOpenTab={setActiveTab} /> : null}
             {activeTab === "CalendarTab" ? <CalendarTab /> : null}
             {activeTab === "ServicesTab" ? <ServicesTab /> : null}
-            {activeTab === "HelpScreenTab" ? <HelpScreenTab /> : null}
+            {activeTab === "HelpScreenTab" ? <HelpScreenTab sentMessages={sentMessages} setSentMessages={setSentMessages} /> : null}
             {activeTab === "VaultCircleTab" ? <VaultCircleTab /> : null}
           </Suspense>
         </main>
@@ -228,61 +223,12 @@ function CompanionShellView({ initialTab = "TodayTab" }: { readonly initialTab?:
   );
 }
 
-function PrimedCompanionShell({
-  runtime,
-  initialTab,
-}: {
-  readonly runtime: CompanionRuntime;
-  readonly initialTab: CompanionTab;
-}) {
-  if (!isCompanionRuntimePrimed(runtime)) {
-    use(primeCompanionRuntime(runtime));
-  }
-  return <CompanionShellView initialTab={initialTab} />;
-}
-
-function CompanionAppHost({
-  runtime,
-  initialTab,
-}: {
-  readonly runtime: CompanionRuntime;
-  readonly initialTab: CompanionTab;
-}) {
+export function App({ companion, initialTab = "TodayTab" }: AppProps) {
   return (
-    <CompanionRuntimeContext value={runtime}>
+    <CompanionContext value={companion}>
       <CompanionErrorBoundary>
-        <Suspense fallback={loadingScreen}>
-          <PrimedCompanionShell runtime={runtime} initialTab={initialTab} />
-        </Suspense>
+        <CompanionShellView initialTab={initialTab} />
       </CompanionErrorBoundary>
-    </CompanionRuntimeContext>
+    </CompanionContext>
   );
-}
-
-function OwnedCompanionApp({ initialTab }: { readonly initialTab: CompanionTab }) {
-  const [ownedRuntime, setOwnedRuntime] = useState<CompanionRuntime | null>(null);
-  const bindOwnedRuntime = useCallback((node: HTMLDivElement | null) => {
-    if (!node) return;
-    const created = createCompanionRuntime({
-      native: Capacitor.isNativePlatform(),
-      starts: createDemoCompanionStarts(),
-    });
-    setOwnedRuntime(created);
-    return () => {
-      void created.dispose();
-    };
-  }, []);
-
-  return (
-    <div ref={bindOwnedRuntime} className="contents">
-      {ownedRuntime ? <CompanionAppHost runtime={ownedRuntime} initialTab={initialTab} /> : loadingScreen}
-    </div>
-  );
-}
-
-export function App({ runtime, initialTab = "TodayTab" }: AppProps) {
-  if (runtime) {
-    return <CompanionAppHost runtime={runtime} initialTab={initialTab} />;
-  }
-  return <OwnedCompanionApp initialTab={initialTab} />;
 }

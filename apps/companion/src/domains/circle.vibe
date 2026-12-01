@@ -1,0 +1,17 @@
+// spec/companion/todayDigest.md, "A primary caregiver changes the care plan only outside Independent"
+import { canChangeCarePlanMode, type CarePlanMode, type Machine } from "../../gen/companion__todayDigest.effect.vibe"
+import { PRIMARY_ROLES, type HouseholdSession } from "../companionTypes.ts"
+import type { EnclaveClient } from "../enclaveClient.vibe"
+import { actorFor, ensureAllowed } from "./session.vibe"
+
+export function makeCircleActions(session: HouseholdSession, today: Machine.Shape, enclave: EnclaveClient.Shape) {
+  return {
+    effect changeCarePlan(nextMode: CarePlanMode) {
+      const by = try actorFor(session, "circle", PRIMARY_ROLES)
+      try ensureAllowed((try today.get()).careMode !== nextMode, "That plan is already on.")
+      try ensureAllowed(canChangeCarePlanMode(try today.get(), nextMode, by), "Only the care recipient can change this plan.")
+      try enclave.changeCarePlan(nextMode)
+      try today.send({ type: "changeCarePlanMode", nextMode }, by)
+    },
+  }
+}

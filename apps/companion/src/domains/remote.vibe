@@ -1,0 +1,77 @@
+// spec/companion/remoteHelp.md, "Story: Launch biometric-gated remote screen sharing with live task-state sideband"
+import {
+  canRequestScreenSession,
+  canStopScreenSession,
+  roleMayUseMode,
+  type Machine,
+} from "../../gen/companion__remoteHelp.effect.vibe"
+import { FAMILY_ROLES, type HouseholdSession } from "../companionTypes.ts"
+import { maxKillTeardownMs } from "@repo/shared"
+import type { EnclaveAuditAppendInput, EnclaveClient } from "../enclaveClient.vibe"
+import type { ActiveViewerMode, CompanionNativeBridge } from "../nativePlugins.ts"
+import type { BiometricStepUp } from "./biometric.vibe"
+import { actorFor, bridgeCall, ensureAllowed, unlessBusy } from "./session.vibe"
+
+function stopRecord(teardownMs: number): EnclaveAuditAppendInput {
+  const withinLimit = teardownMs > 0 && teardownMs < maxKillTeardownMs
+  return {
+    category: "RemoteControl",
+    resultKind: "AllowAudit",
+    actionCode: withinLimit ? "remote_session_stopped_safe_zone" : "remote_session_stopped_sla_breach",
+  }
+}
+
+export effect function makeRemoteActions(
+  session: HouseholdSession,
+  bridge: CompanionNativeBridge,
+  help: Machine.Shape,
+  enclave: EnclaveClient.Shape,
+  stepUp: BiometricStepUp,
+) {
+  const starting = try Semaphore.make(1)
+  const stopping = try Semaphore.make(1)
+  const recording = try Semaphore.make(1)
+  const unsent = try Ref.make<readonly EnclaveAuditAppendInput[]>([])
+
+  const sendRecords = recording.withPermits(1)(effect {
+    for (const record of try Ref.get(unsent)) {
+      try enclave.appendAudit(record)
+      try Ref.update(unsent, (records) => records.slice(1))
+    }
+  })
+
+  const stopViewer = bridgeCall("GraceRtc", () => bridge.rtc.stopViewerSession({ reason: "StopSafeZonePill" }))
+
+  return {
+    effect requestRemoteScreen(mode: ActiveViewerMode) {
+      const by = try actorFor(session, "remote", FAMILY_ROLES)
+      try ensureAllowed(roleMayUseMode(by, mode), "Your role in this household can't do that.")
+      return try unlessBusy(starting, effect {
+        try sendRecords
+        try stepUp(by)
+        try ensureAllowed(
+          canRequestScreenSession(try help.get(), mode, false, by),
+          "A screen session is already open.",
+        )
+        try bridgeCall("GraceRtc", () => bridge.rtc.openViewerSession({ mode }))
+        try Effect.tapError(
+          help.send({ type: "requestScreenSession", mode, preAuthorizedManaged: false }, by),
+          () => Effect.ignore(stopViewer),
+        )
+      })
+    },
+    effect stopRemoteScreen() {
+      const by = try actorFor(session, "remote", FAMILY_ROLES)
+      const stopped = try unlessBusy(stopping, effect {
+        try ensureAllowed(canStopScreenSession(try help.get(), by), "There is no active screen sharing session to stop")
+        const ended = timeout(stopViewer, "5 seconds") catch () => ({ stopped: false, teardownMs: 0 })
+        try Ref.update(unsent, (records) => [...records, stopRecord(ended.stopped ? ended.teardownMs : 0)])
+        if (ended.stopped) try help.send({ type: "stopScreenSession" }, by)
+        return ended.stopped
+      })
+      const recorded = Effect.as(sendRecords, true) catch () => false
+      try ensureAllowed(stopped, "Screen sharing couldn't be stopped. Try again.")
+      try ensureAllowed(recorded, "Screen sharing stopped, but the household log couldn't be updated.")
+    },
+  }
+}
