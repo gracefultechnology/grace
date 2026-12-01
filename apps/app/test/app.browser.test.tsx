@@ -1711,7 +1711,7 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
       const question = "Shall I call Anne?";
       const chips = ["Yes, call Anne now", "Not now"];
       const asked = JSON.stringify({ text: question, isQuestion: true, answers: chips });
-      const said = ["Call Anne for me", "Yes, please", "Call Anne again", "Call Anne once more", "Mute the next reply", "Read another question", "Read the last question"];
+      const said = ["Call Anne for me", "Yes, please", "Call Anne again", "Phone my sister", "Mute the next reply", "Read another question", "Read the last question"];
       const done = "I’ll ring her now.";
       const micOff = page.getByRole("switch", { name: "Mic off" });
       const talk = async () => {
@@ -1730,6 +1730,41 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
       await expect.element(page.getByRole("button", { name: chips[0] })).toBeEnabled();
       nextTranscript = said[1];
       await expect.poll(() => texts()).toEqual([greeting, voiceInput, voiceOutput, said[0], question, said[1], done]);
+      // spec/app/conversation.md, "Grace never hears herself"; spec/app/conversation.md, "A spoken answer is a clear yes or no or the words of an offered answer"
+      const heard = async (words: string) => {
+        nextTranscript = words;
+        await expect.poll(() => nextTranscript).toBe("");
+      };
+      const pastEchoTail = () => Effect.runPromise(Effect.sleep("2 seconds"));
+      const unclear = "I didn't catch your answer. Could you say it again, or tap it?";
+      replies.push(asked, done);
+      holdComplete = true;
+      await heard("Ring Anne for me");
+      await expect.poll(() => [conversation().turn, texts().at(-1)]).toEqual(["Speaking", question]);
+      await heard("Shall I call Anne");
+      await pastEchoTail();
+      expect([conversation().turn, texts().at(-1), conversation().interrupted.length]).toEqual(["Speaking", question, 0]);
+      holdComplete = false;
+      await act(() => Promise.resolve(release()));
+      await expect.poll(() => conversation().turn).toBe("Listening");
+      await pastEchoTail();
+      await heard("Call Anne");
+      await expect.poll(() => [texts().at(-1), conversation().answers]).toEqual([unclear, chips]);
+      await expect.element(page.getByRole("button", { name: chips[0] })).toBeEnabled();
+      await expect.poll(() => conversation().turn).toBe("Listening");
+      await pastEchoTail();
+      await heard("Yes");
+      await expect.poll(() => texts().slice(-5)).toEqual(["Ring Anne for me", question, unclear, "Yes", done]);
+      const story = "Anne called this morning to say she will visit on Sunday with the children.";
+      replies.push(JSON.stringify({ text: story, isQuestion: false, answers: [] }));
+      holdComplete = true;
+      await expect.poll(() => conversation().turn).toBe("Listening");
+      await pastEchoTail();
+      await heard("What did Anne say");
+      await expect.poll(() => [conversation().turn, texts().at(-1)]).toEqual(["Speaking", story]);
+      holdComplete = false;
+      await heard("Wait, when is that");
+      await expect.poll(() => [conversation().interrupted.length, texts().slice(-3)]).toEqual([1, [story, "Wait, when is that", voiceOutput]]);
       await expect.poll(() => [conversation().turn, conversation().voice, tracks()]).toEqual(["Listening", true, ["ended", "live"]]);
       await stopMic(2);
       expect(conversation().voice).toBe(false);
