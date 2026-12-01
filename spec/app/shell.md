@@ -46,7 +46,7 @@ type Readiness = Starting | Ready | StartupFailed | Sleeping
 type Surface = Home | Calendar | Email | Browser | Files | Passwords | DeviceSettings
 type Connectivity = Offline | Scanning | NoNetworks | Connecting | Online | CaptivePortal | WrongPassword | ConnectionFailed
 type HomePage = MainCards | FilesCard | PasswordsCard
-type RailPopover = NoPopover | WifiPopover | VolumePopover
+type RailPopover = NoPopover | WifiPopover | VolumePopover | AskPopover
 type SettingsPage = TextSizeSettings | BrightnessSettings | VoiceSettings | NetworkSettings | EmailCalendarSettings | AccountSettings | AboutSettings
 type Shell = {
   readiness: Readiness,
@@ -144,7 +144,7 @@ pure def chooseSettingsPage(s: Shell, page: SettingsPage): Shell = {
   contextVersion: s.contextVersion + 1
 }
 pure def canTogglePopover(s: Shell, popover: RailPopover): bool =
-  s.readiness == Ready and popover != NoPopover
+  s.readiness == Ready and popover != NoPopover and (popover == AskPopover implies s.connectivity != Online)
 pure def togglePopover(s: Shell, popover: RailPopover): Shell = {
   ...s, railPopover: if (s.railPopover == popover) NoPopover else popover,
   contextVersion: s.contextVersion + 1
@@ -158,6 +158,22 @@ pure def sometimesSettingsWorkOffline(s: Shell): bool =
   s.surface == DeviceSettings and s.settingsPage == NetworkSettings and s.connectivity == Offline
 pure def sometimesEmailCalendarSettingsIsReachable(s: Shell): bool =
   s.surface == DeviceSettings and s.settingsPage == EmailCalendarSettings
+```
+
+### Offline, Ask Grace opens a note instead of Grace
+
+Grace's voice is in the cloud, so while the tablet is not connected she
+cannot answer. The Ask Grace orb then greys and stops moving, and a tap
+opens a note beside it, rather than Grace, saying she needs the internet to
+talk, with Connect, which opens Settings › Wi‑Fi. Once the tablet is back
+online the note closes by itself and the orb opens Grace again.
+
+```quint
+pure def lawAskNoteOnlyOffline(s: Shell): bool =
+  canTogglePopover(s, AskPopover) implies s.connectivity != Online
+pure def alwaysAskNoteOnlyWhileOffline(s: Shell): bool =
+  s.railPopover == AskPopover implies s.connectivity != Online
+pure def sometimesAskNoteShown(s: Shell): bool = s.railPopover == AskPopover
 ```
 
 ## Story: Know why a Home card is empty
@@ -221,8 +237,9 @@ pure val savedValues = Set(SavedUnknown, NoneSaved, SomeSaved)
 ### Offline, Internet has no status and still opens the browser
 
 While the tablet is not connected, the Internet card says nothing under its
-name; the banner says why. Its Open is not greyed: the card opens the
-browser, which shows its offline page with Fix Wi-Fi
+name; the banner says why. Like every Home card, the whole card is the
+button, with no Open of its own, and offline it is not greyed: it opens the
+browser, which shows its offline page with Connect
 ([the browser](./browser.md)). Online, it says which website was open, or
 "Open a website".
 
@@ -274,7 +291,8 @@ reasoning works; manual navigation remains available.
 
 ```quint
 pure def setConnectivity(s: Shell, connectivity: Connectivity): Shell = {
-  ...s, connectivity: connectivity, contextVersion: s.contextVersion + 1
+  ...s, connectivity: connectivity, contextVersion: s.contextVersion + 1,
+  railPopover: if (connectivity == Online and s.railPopover == AskPopover) NoPopover else s.railPopover
 }
 pure def setReasoningAvailability(s: Shell, available: bool): Shell = {
   ...s, reasoningAvailable: available, contextVersion: s.contextVersion + 1

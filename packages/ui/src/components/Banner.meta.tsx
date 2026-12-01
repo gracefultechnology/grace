@@ -23,11 +23,11 @@ export const reminder: BannerProps = {
 export const offline: BannerProps = {
   icon: <WifiSlash size={30} />,
   title: "Not connected to the internet",
-  line: "Grace can help you reconnect.",
+  line: "Grace, email and websites need it.",
   actions: (
     <Button variant="prominent" size="compact">
       <Wifi aria-hidden size={22} strokeWidth={2.2} />
-      Fix Wi-Fi
+      Connect
     </Button>
   ),
 };

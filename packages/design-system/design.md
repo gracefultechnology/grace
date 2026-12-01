@@ -493,6 +493,7 @@ this prose into tokens. To change the design, describe it, and have the change w
 | `keyframes.grace-rise-hold` | from{transform:translateY(calc(-1 * var(--grace-travel)))}to{transform:none} |
 | `keyframes.grace-fall` | from{transform:none}to{transform:translateY(var(--grace-travel))} |
 | `keyframes.grace-fall-hold` | from{transform:none}to{transform:translateY(calc(-1 * var(--grace-travel)))} |
+| `keyframes.arc` | 0%,100%{stroke-opacity:.25}40%{stroke-opacity:1} |
 | `animate.rise` | rise .3s ease-out |
 | `animate.eq` | eq .9s ease-in-out infinite |
 | `animate.breathe` | breathe 1.8s ease-in-out infinite |
@@ -513,6 +514,7 @@ this prose into tokens. To change the design, describe it, and have the change w
 | `animate.grace-fall` | grace-fall 280ms cubic-bezier(0.4, 0, 0.2, 1) both |
 | `animate.grace-fall-hold` | grace-fall-hold 280ms cubic-bezier(0.4, 0, 0.2, 1) both |
 | `animate.spin-slow` | spin 14s linear infinite |
+| `animate.arc` | arc 1.2s ease-in-out infinite |
 | `duration.fast` | 100ms |
 | `duration.base` | 150ms |
 | `duration.press` | 140ms |

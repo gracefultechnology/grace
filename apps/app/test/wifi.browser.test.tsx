@@ -1,4 +1,4 @@
-// spec/app/network.md, "Story: Join the network I choose"; spec/app/network.md, "Story: See why no networks are listed"
+// spec/app/network.md, "Story: Join the network I choose"; spec/app/network.md, "Story: See why no networks are listed"; spec/app/network.md, "Forgetting the network takes the person's confirmation"
 import type { JoinableWiFiSecurity, WiFiNetwork, WiFiPlugin } from "@elizaos/os-bridges";
 import { Deferred, Effect, ManagedRuntime } from "effect";
 import { act } from "react";
@@ -20,7 +20,7 @@ const guest = nearby("WeWorkGuest", -66, "open");
 function android() {
   const tablet = {
     location: "granted" as "granted" | "denied", radio: true, ssid: null as string | null,
-    joins: [] as { ssid: string; security: JoinableWiFiSecurity; password?: string }[],
+    joins: [] as { ssid: string; security: JoinableWiFiSecurity; password?: string }[], forgotten: [] as string[],
     panels: 0, signIns: 0, turnOns: 0, delayed: false, captiveOnJoin: false, captivePortal: false, otherDefault: false, validated: true,
     visible: true, hideAccess: false, scan: undefined as WiFiNetwork[] | undefined, currentPoint: undefined as WiFiNetwork | undefined,
     holdScan: undefined as (() => Promise<void>) | undefined,
@@ -61,6 +61,11 @@ function android() {
       };
     },
     turnOnWifi: () => { tablet.turnOns += 1; tablet.radio = true; return Promise.resolve(); },
+    forgetWifi: ({ ssid }) => {
+      tablet.forgotten.push(ssid);
+      if (tablet.ssid === ssid) tablet.ssid = null;
+      return Promise.resolve();
+    },
     joinWifi: (options) => {
       tablet.joins.push(options);
       if (options.password !== undefined && options.password.length < 8) return Promise.reject(Object.assign(new Error("short"), { code: "INVALID_ARGUMENT" }));
@@ -88,7 +93,7 @@ describe('Wi-Fi (spec/app/network.md, "Story: Join the network I choose")', () =
       host.remove();
     });
     const state = () => runtime.runPromise(Effect.flatMap(Effect.service(Machine), (m) => m.get()));
-    const draw = (online: boolean) => act(() => Promise.resolve(root.render(<WifiNetworks runtime={runtime} online={online} onFix={() => { fixes += 1; }} onSignIn={() => { tablet.signIns += 1; }} />)));
+    const draw = (online: boolean) => act(() => Promise.resolve(root.render(<WifiNetworks runtime={runtime} online={online} frame={{ page: "wifi" }} onSignIn={() => { tablet.signIns += 1; }} />)));
     const joinedTo = async (name: string) => {
       await expect.element(page.getByRole("button", { name, exact: true })).not.toBeInTheDocument();
       await expect.element(page.getByRole("region", { name: "Wi-Fi" }).getByText(name, { exact: true })).toBeVisible();
@@ -104,9 +109,9 @@ describe('Wi-Fi (spec/app/network.md, "Story: Join the network I choose")', () =
       await joinedTo("Internet connection");
       await expect.element(button("Try again")).toBeVisible();
     };
-    const signInLabel = "Sign in to this network";
+    const signInLabel = "Sign in";
     const signIn = button(signInLabel);
-    let fixes = 0;
+    const offlineCard = page.getByText("Choose your network below");
     tablet.ssid = guest.ssid;
     tablet.captivePortal = true;
     tablet.otherDefault = true;
@@ -123,10 +128,10 @@ describe('Wi-Fi (spec/app/network.md, "Story: Join the network I choose")', () =
     await shown();
     await expect.element(signIn).not.toBeInTheDocument();
 
-    await tap("Fix Wi-Fi");
-    expect(fixes).toBe(1);
+    await expect.element(offlineCard).toBeVisible();
+    await expect.element(button("Connect")).not.toBeInTheDocument();
     await draw(true);
-    await expect.element(button("Fix Wi-Fi")).not.toBeInTheDocument();
+    await expect.element(offlineCard).not.toBeInTheDocument();
     await joinedTo("Internet connection");
 
     await expect.element(page.getByRole("button", { name: "Riverside Library Guest" })).toBeVisible();
@@ -138,7 +143,7 @@ describe('Wi-Fi (spec/app/network.md, "Story: Join the network I choose")', () =
 
     await tap("NETGEAR-4F2");
     await act(() => userEvent.type(page.getByLabelText("Password"), "abandoned"));
-    await tap("Cancel");
+    await tap("Back to Wi-Fi");
     await expect.element(button("NETGEAR-4F2")).toBeVisible();
     await tap("NETGEAR-4F2");
     await expect.element(page.getByLabelText("Password")).toHaveValue("");
@@ -232,10 +237,10 @@ describe('Wi-Fi (spec/app/network.md, "Story: Join the network I choose")', () =
     tablet.captiveOnJoin = true;
     await draw(false);
     await tap(guest.ssid);
-    await expect.element(signIn).toBeVisible();
-    expect(tablet.signIns).toBe(1);
-    await tap(signInLabel);
     await expect.poll(() => tablet.signIns).toBe(2);
+    await expect.element(signIn).toBeVisible();
+    await tap(signInLabel);
+    await expect.poll(() => tablet.signIns).toBe(3);
     await shown();
     await expect.element(signIn).toBeVisible();
 
@@ -301,6 +306,15 @@ describe('Wi-Fi (spec/app/network.md, "Story: Join the network I choose")', () =
     await joinedTo(guest.ssid);
     await expect.element(signIn).not.toBeInTheDocument();
 
+    await tap(`${guest.ssid} Connected`);
+    await tap("Forget this network");
+    await tap("Keep it");
+    expect(tablet.forgotten).toEqual([]);
+    await tap("Forget this network");
+    await tap("Forget network");
+    await expect.poll(() => tablet.forgotten).toEqual([guest.ssid]);
+    await expect.element(button("Forget this network")).not.toBeInTheDocument();
+
     tablet.ssid = null;
     tablet.otherDefault = false;
     await draw(false);
@@ -308,7 +322,7 @@ describe('Wi-Fi (spec/app/network.md, "Story: Join the network I choose")', () =
     await expect.element(page.getByRole("button", { name: guest.ssid, exact: true })).toBeVisible();
     await expect.element(signIn).not.toBeInTheDocument();
     expect({ panels: tablet.panels, signIns: tablet.signIns, lastJoin: tablet.joins.at(-1) }).toEqual({
-      panels: 1, signIns: 2, lastJoin: { ssid: guest.ssid, security: "open" },
+      panels: 1, signIns: 3, lastJoin: { ssid: guest.ssid, security: "open" },
     });
   });
 });

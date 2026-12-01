@@ -1,4 +1,4 @@
-// spec/app/network.md, "Story: Join the network I choose"; spec/app/network.md, "Story: See why no networks are listed"; spec/app/network.md, "The password goes from Grace's field to Android only, and Show never shares it with Grace"; spec/app/network.md, "Wi-Fi sign-in opens in Grace's browser"
+// spec/app/network.md, "Story: Join the network I choose"; spec/app/network.md, "Story: See why no networks are listed"; spec/app/network.md, "The password goes from Grace's field to Android only, and Show never shares it with Grace"; spec/app/network.md, "Wi-Fi sign-in opens in Grace's browser"; spec/app/network.md, "Forgetting the network takes the person's confirmation"
 import { type Authentication, type JoinResult, type Network, type NetworkJoin, type ScanResult, Machine, canTurnOn, machine } from "../gen/app__network.effect.vibe"
 import type { JoinableWiFiSecurity } from "@elizaos/os-bridges"
 import type { GraceWifi } from "./preferencesPlugin.ts"
@@ -16,6 +16,7 @@ export service WifiPage {
   retry(): void!!
   openPanel(): void!!
   turnOn(): void!!
+  forget(): void!!
 }
 
 error Refused { code: string }
@@ -40,7 +41,7 @@ const unlisted: Readonly<Partial<Record<string, ScanResult>>> = {
   LOCATION_PERMISSION_REQUIRED: { tag: "NoLocationAccess" }, LOCATION_DISABLED: { tag: "LocationDisabled" },
 }
 
-const bars = (rssi: number) => rssi >= -55 ? 3 : rssi >= -67 ? 2 : rssi >= -80 ? 1 : 0
+export const signalBars = (rssi: number) => rssi >= -55 ? 3 : rssi >= -67 ? 2 : rssi >= -80 ? 1 : 0
 export const ssidOf = (n: NetworkJoin) => n.selected.id.slice(n.selected.id.indexOf(":") + 1)
 const refusals: Readonly<Record<string, string>> = { NOT_MANAGED: "Grace doesn’t manage this tablet, so she can’t join networks on it." }
 const codeOf = (cause: unknown) => new Refused({ code: typeof cause === "object" && cause !== null && "code" in cause ? String(cause.code) : "" })
@@ -120,7 +121,7 @@ const host = (wifi: WiFiPlugin, device: GraceWifi) => Layer.effect(WifiPage, eff
       const observed = bssid ? foundNetworks.find((found) => found.ssid === point.ssid && found.bssid.toLowerCase() === bssid) : undefined
       const security = observed?.security ?? (bssid && prior?.name === point.ssid && prior.bssid.toLowerCase() === bssid ? prior.security : undefined)
       const id = security && point.secured === (authentication[security] !== "OpenNetwork") ? security + ":" + point.ssid : undefined
-      return { name: point.ssid, id, signal: observed && id ? bars(observed.rssi) : undefined }
+      return { name: point.ssid, id, signal: observed && id ? signalBars(observed.rssi) : undefined }
     })
     const connected: ScanListing["connected"] = connections.find((point) => point.id === attempt.selected.id) ?? connections[0]
       ?? (defaultName ? { name: defaultName } : undefined)
@@ -134,7 +135,7 @@ const host = (wifi: WiFiPlugin, device: GraceWifi) => Layer.effect(WifiPage, eff
     const named = [...strongest.entries()].sort(([first, a], [second, b]) =>
       Number(second === id) - Number(first === id) || b.rssi - a.rssi).map(([key, found]): Offer => ({
       network: { id: key, authentication: authentication[found.security], remembered: key === id },
-      name: found.ssid, bssid: found.bssid, signal: bars(found.rssi), security: found.security,
+      name: found.ssid, bssid: found.bssid, signal: signalBars(found.rssi), security: found.security,
     }))
     try report(named.length === 0 ? { tag: "NoneNearby" } : { tag: "Found", networks: named.map((offer) => offer.network) }, { nearby: named, connected })
     if (id === attempt.selected.id) {
@@ -196,6 +197,14 @@ const host = (wifi: WiFiPlugin, device: GraceWifi) => Layer.effect(WifiPage, eff
     effect openPanel() {
       const opened = networks.send({ type: "openPanel" }, "Person") catch () => undefined
       if (opened !== undefined) try panel()
+    },
+    effect forget() {
+      const name = shown.connected?.name
+      const forgotten = networks.send({ type: "forget" }, "Person") catch () => undefined
+      if (forgotten === undefined || name === undefined) return
+      requested = undefined
+      timeout(tryPromise(() => device.forgetWifi({ ssid: name })), "10 seconds") catch () => undefined
+      try look
     },
     effect turnOn() {
       try turningOn.withPermitsIfAvailable(1)(effect {

@@ -195,6 +195,7 @@ export function Settings({ hostedAppointment, ...props }: Pick<ComponentProps<"d
   if (page === "EmailCalendarSettings") {
     return <EmailCalendarSettingsPage frame={frame} choose={choose} />;
   }
+  if (page === "NetworkSettings") return <Wifi frame={frame} />;
 
   return (
     <SettingsApp {...frame}>
@@ -218,8 +219,6 @@ export function Settings({ hostedAppointment, ...props }: Pick<ComponentProps<"d
           <VoiceSettings preferences={preferences} preview={preview} personName={personName} sampleAllowed={can({ type: "samplePreferences" })} />
           {can(sleepDevice) && <Button variant="tinted" size="pill" className="mt-4" onClick={() => void send(sleepDevice)}>Show sleep screen</Button>}
         </>
-      ) : page === "NetworkSettings" ? (
-        <Wifi />
       ) : page === "AboutSettings" ? (
         <AboutSettingsPage />
       ) : <EmptyState title="Nothing here yet." />}

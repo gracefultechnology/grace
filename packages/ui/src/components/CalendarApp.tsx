@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode } from "react";
+import { Fragment, useId, type ReactNode } from "react";
 import { Check, Plus, TriangleAlert } from "lucide-react";
 import { cn } from "../lib/cn.ts";
 import { Alert } from "./Alert.tsx";
@@ -105,6 +105,7 @@ export function CalendarApp({
   guide,
   ...props
 }: CalendarAppProps) {
+  const formId = useId();
   const rows = (items: CalendarEventItem[]) =>
     items.length > 0 && (
       <div className="flex flex-col gap-3">
@@ -149,7 +150,7 @@ export function CalendarApp({
         backLabel={title}
         onBack={onBack}
         actions={
-          <Button variant="prominent" size="compact" className="pr-[26px] pl-[22px] active:bg-primary disabled:text-primary-foreground [&>svg]:size-[22px] [&>svg]:text-primary-foreground" disabled={!canSave} loading={saving} onClick={onSave}>
+          <Button variant="prominent" size="compact" className="pr-[26px] pl-[22px] active:bg-primary disabled:text-primary-foreground [&>svg]:size-[22px] [&>svg]:text-primary-foreground" type="submit" form={formId} disabled={!canSave} loading={saving}>
             {!saving && <Check {...pill} />}
             {labels.save}
           </Button>
@@ -157,11 +158,19 @@ export function CalendarApp({
         {...props}
       >
         {saveStatus === "failed" && (
-          <Alert variant="caution" icon={<TriangleAlert size={26} strokeWidth={2.2} />} className="mb-[18px]">
+          <Alert variant="caution" icon={<TriangleAlert size={26} strokeWidth={2.2} />} className="mx-auto mb-[18px] max-w-[620px]">
             {saveError}
           </Alert>
         )}
-        <CalendarEventForm disabled={saving} {...fields} />
+        <CalendarEventForm
+          id={formId}
+          disabled={saving}
+          onSubmit={(submitted) => {
+            submitted.preventDefault();
+            if (canSave && !saving) onSave?.();
+          }}
+          {...fields}
+        />
       </AppWindow>
     );
   }

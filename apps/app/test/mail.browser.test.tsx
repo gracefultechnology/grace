@@ -19,7 +19,7 @@ import { FileEntry } from "../src/files.vibe";
 import { Instances } from "../src/instances.vibe";
 import { chooseMailLink } from "../src/mailLink.vibe";
 import { AccountActions } from "../src/graceAccount.vibe";
-import { client, expire, modelTurns, outage, script, signIn } from "./cloud.vibe";
+import { client, expire, outage, script, signIn } from "./cloud.vibe";
 import { actOnScreen, allowOutlook, browserAccountResponse, connected, tabletView } from "./screen.tsx";
 import "../src/main.css";
 
@@ -790,11 +790,10 @@ it("Write or reply and confirm before sending", async () => {
   await click(page.getByRole("button", { name: "Send" }));
   await expect.element(row("Outbox 1")).toBeVisible();
   // spec/app/mailboxes.md, "Each account’s banner shows its own state, and offline is not a broken account"
-  await click(page.getByRole("button", { name: "Fix Wi-Fi" }));
-  await expect.element(page.getByRole("textbox", { name: "Message to Grace" })).toBeVisible();
-  await expect.poll(async () => (await Effect.runPromise(Effect.provide(modelTurns(cloud, secret), client))).at(-1)?.context, { timeout: 60_000 }).toContain("tapped Fix Wi-Fi in Email");
-  await expect.element(page.getByRole("heading", { name: "Wi-Fi" })).not.toBeInTheDocument();
-  await click(page.getByRole("button", { name: "Close Grace", exact: true }));
+  await click(page.getByRole("button", { name: "Connect", exact: true }));
+  await expect.element(page.getByRole("heading", { name: "Wi-Fi" })).toBeVisible();
+  await expect.element(page.getByRole("textbox", { name: "Message to Grace" })).not.toBeInTheDocument();
+  await click(page.getByRole("button", { name: "Close Settings" }));
   await expect.element(page.getByText("No internet right now")).toBeVisible();
   await host("Online");
   await expect.poll(() => sentWith("Recital photos")).toHaveLength(1);

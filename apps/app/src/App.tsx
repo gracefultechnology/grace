@@ -1,8 +1,9 @@
 // spec/app/index.md, "Story: Manage my saved passwords privately"
 // spec/app/wake.md, "Settings and the sleep screen say when wake detection is unavailable"
+// spec/app/shell.md, "Offline, Ask Grace opens a note instead of Grace"
 // spec/app/shell.md, "Story: Reach everyday tasks from Home"; spec/app/mailboxes.md, "Story: See all my email in one place"; spec/app/calendars.md, "Home and the sleep screen show the next saved appointments"; spec/app/workspace.md, "Home, native controls and Close have explicit interruption semantics"; spec/app/deviceKeys.md, "Story: Step back inside Grace before leaving"
 import { createClefDecisionsClient } from "@elizaos/cloud";
-import { AppWindow, AskGraceButton, besideRail, Button, CaptionStrip, type CaptionStripProps, HomeScreen, type HomeScreenProps, ListRow, PortalContainerProvider, Rail, RailButton, RailPopover, SleepScreen, Slider, Spinner, TextScale, WifiSlash, cn } from "@repo/ui";
+import { AppWindow, AskGraceButton, besideRail, Button, CaptionStrip, type CaptionStripProps, HomeScreen, type HomeScreenProps, ListRow, PortalContainerProvider, Rail, RailButton, RailPopover, SleepScreen, Slider, Spinner, TextScale, WifiSignal, WifiSlash, cn } from "@repo/ui";
 import { Effect, ManagedRuntime } from "effect";
 import { CalendarDays, Check, House, KeyRound, Mail, Settings as Gear, Volume2, VolumeX, Wifi } from "lucide-react";
 import { type ReactNode, Suspense, useCallback, useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -30,6 +31,7 @@ import { NoticeBanner, Notices } from "./Notices.tsx";
 import { OverPage, PageBackdrop, PageMeasurer } from "./PageLayer.tsx";
 import { PasswordsApp } from "./PasswordsApp.tsx";
 import { Settings } from "./Settings.tsx";
+import { signalBars } from "./wifi.vibe";
 import { desktopHost, devicePlugin, passwordClient, wifiPlugin } from "./surfacePlugin.ts";
 import { homeFilesHint, homeFilesStatus, internetStatusShown, passwordsCard, type SavedPasswords } from "../gen/app__shell.ts";
 import {
@@ -115,6 +117,7 @@ const visitSettings: WorkspaceEvent = { type: "visit", destination: "DeviceSetti
 const openGraceEvent: WorkspaceEvent = { type: "openGrace" };
 const toggleWifiEvent: WorkspaceEvent = { type: "togglePopover", popover: "WifiPopover" };
 const toggleVolumeEvent: WorkspaceEvent = { type: "togglePopover", popover: "VolumePopover" };
+const toggleAskEvent: WorkspaceEvent = { type: "togglePopover", popover: "AskPopover" };
 const dismissPopoverEvent: WorkspaceEvent = { type: "dismissPopover" };
 const networkSettingsEvent: WorkspaceEvent = { type: "chooseSettingsPage", page: "NetworkSettings" };
 const showChatEvent: WorkspaceEvent = { type: "interact", input: { tag: "ShowChat" } };
@@ -227,6 +230,7 @@ const selectRailSlice = (workspace: Workspace | undefined) => {
   return {
     surface: device.surface,
     online: device.connectivity === "Online",
+    connectivity: device.connectivity,
     muted: preferences.session.muted,
     railPopover: device.railPopover,
     privateSurface,
@@ -238,6 +242,7 @@ const selectRailSlice = (workspace: Workspace | undefined) => {
     canWifi: enabled(workspace, toggleWifiEvent, "Person"),
     canVolume: enabled(workspace, toggleVolumeEvent, "Person"),
     canOpenGrace: enabled(workspace, openGraceEvent, "Person"),
+    canAskNote: enabled(workspace, toggleAskEvent, "Person"),
   };
 };
 
@@ -293,15 +298,68 @@ function WifiPopover({ anchor, wifiSsid }: { anchor: number; wifiSsid: string | 
   return (
     <RailPopover className="left-3" top={top} arrowTop={arrowTop} icon={online ? <Wifi size={30} strokeWidth={2} /> : <WifiSlash size={30} />} title="Wi-Fi"
       value={wifiWords[slice.connectivity]} onClose={() => { if (enabled(current(), dismissPopoverEvent, "Person")) void send(dismissPopoverEvent); }}
-      note={online ? undefined : "Email and the internet need it. Grace can help you reconnect."}
+      note={online ? undefined : "Grace, email and websites need it."}
       actions={online ? (
         <Button variant="tinted" size="pill" disabled={!slice.canNetworkSettings} onClick={() => void send(networkSettingsEvent)}>Choose another network</Button>
       ) : (
-        <Button variant="prominent" size="pill" disabled={!slice.canNetworkSettings} onClick={() => void send(networkSettingsEvent)}><Wifi aria-hidden size={22} strokeWidth={2.2} />Fix Wi-Fi</Button>
+        <Button variant="prominent" size="pill" disabled={!slice.canNetworkSettings} onClick={() => void send(networkSettingsEvent)}><Wifi aria-hidden size={22} strokeWidth={2.2} />Connect</Button>
       )}>
       {online && <ListRow className="mt-[18px] bg-glass/70" leading={<Check size={30} strokeWidth={2.6} aria-hidden className="shrink-0 text-ok" />} title={wifiSsid ?? "Internet connection"} subtitle="Strong signal" />}
     </RailPopover>
   );
+}
+
+const selectCanConnect = (workspace: Workspace | undefined) => workspace !== undefined && enabled(workspace, networkSettingsEvent, "Person");
+
+function AskPopover({ anchor }: { anchor: number }) {
+  const canConnect = useWorkspaceSelector(selectCanConnect);
+  const { current, send } = useWorkspaceActions();
+  const { top, arrowTop } = popoverLayout(anchor);
+  return (
+    <RailPopover className="left-3" top={top} arrowTop={arrowTop} icon={<WifiSlash size={30} />} title="Grace is offline"
+      onClose={() => { if (enabled(current(), dismissPopoverEvent, "Person")) void send(dismissPopoverEvent); }}
+      note="Grace needs the internet to talk. Connect to Wi-Fi and she’ll be right back."
+      actions={<Button variant="prominent" size="pill" disabled={!canConnect} onClick={() => void send(networkSettingsEvent)}><Wifi aria-hidden size={22} strokeWidth={2.2} />Connect</Button>} />
+  );
+}
+
+const railSignal = (() => {
+  let bars: number | undefined;
+  const listeners = new Set<() => void>();
+  const read = () => {
+    if (!wifiPlugin) return;
+    void wifiPlugin.getWifiState().then((state) => {
+      const next = state.connected && typeof state.rssi === "number" ? signalBars(state.rssi) : undefined;
+      if (next === bars) return;
+      bars = next;
+      for (const listener of listeners) listener();
+    }, () => undefined);
+  };
+  return {
+    get: () => bars,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      if (listeners.size === 1) {
+        read();
+        window.addEventListener("android-network-changed", read);
+      }
+      return () => {
+        listeners.delete(listener);
+        if (listeners.size === 0) window.removeEventListener("android-network-changed", read);
+      };
+    },
+  };
+})();
+
+const strengthWords = ["no", "weak", "good", "strong"];
+
+function railWifi(connectivity: Connectivity, bars: number | undefined): { icon: ReactNode; label: string } {
+  switch (connectivity) {
+    case "Online": return { icon: <WifiSignal size={28} strength={bars ?? 3} />, label: bars === undefined ? "Wi-Fi, connected" : `Wi-Fi, connected, ${strengthWords[bars]} signal` };
+    case "Connecting": return { icon: <WifiSignal size={28} strength={0} joining />, label: "Wi-Fi, connecting" };
+    case "CaptivePortal": return { icon: <WifiSlash />, label: "Wi-Fi, sign-in needed" };
+    case "Offline": case "Scanning": case "NoNetworks": case "WrongPassword": case "ConnectionFailed": return { icon: <WifiSlash />, label: "Wi-Fi, not connected" };
+  }
 }
 
 // spec/app/shell.md, "Settings and rail popovers preserve the surface underneath"
@@ -309,6 +367,7 @@ function RailSection() {
   const slice = useWorkspaceSelector(selectRailSlice, sameOptionalSlice);
   const now = useMinute();
   const battery = useBattery();
+  const bars = useSyncExternalStore(railSignal.subscribe, railSignal.get, railSignal.get);
   const { current, send } = useWorkspaceActions();
   const [anchor, setAnchor] = useState(0);
   const [wifiSsid, setWifiSsid] = useState<string | null>(null);
@@ -327,6 +386,7 @@ function RailSection() {
   if (!slice) return null;
   const { time, period } = clockParts(now);
   const popoverOpen = slice.railPopover !== "NoPopover";
+  const wifi = railWifi(slice.connectivity, bars);
   const toggle = (popover: Popover, canToggle: boolean) => ({
     selected: slice.railPopover === popover,
     disabled: !canToggle,
@@ -343,9 +403,16 @@ function RailSection() {
     <>
       <Rail aria-label="Rail" className={slice.surface === "DeviceSettings" ? "max-sm:hidden" : undefined} battery={battery} time={time} period={period}
         date={railDate.format(now)}
-        status={<RailButton icon={slice.online ? <Wifi {...tile} /> : <WifiSlash />} label="Wi-Fi" aria-label={slice.online ? "Wi-Fi" : "Wi-Fi, not connected"} {...toggle("WifiPopover", slice.canWifi)} />}
+        status={<RailButton icon={wifi.icon} label="Wi-Fi" aria-label={wifi.label} {...toggle("WifiPopover", slice.canWifi)} />}
         footer={<RailButton icon={<Gear {...tile} />} label="Settings" selected={!popoverOpen && !slice.covered && slice.surface === "DeviceSettings"} disabled={!slice.canSettings} onClick={() => void send(visitSettings)} />}
-        ask={slice.privateSurface ? undefined : <AskGraceButton selected={!slice.websiteKeyboard && slice.graceOpen} glow={slice.graceOpen ? "off" : "rest"} onClick={() => { if (slice.canOpenGrace) void send(openGraceEvent); }} />}>
+        ask={slice.privateSurface ? undefined : <AskGraceButton selected={!slice.websiteKeyboard && slice.graceOpen} offline={!slice.online && !slice.graceOpen} glow={slice.graceOpen ? "off" : "rest"}
+          onClick={(event) => {
+            if (slice.canAskNote && !slice.graceOpen) {
+              const { top, height } = event.currentTarget.getBoundingClientRect();
+              setAnchor(top + height / 2);
+              void send(toggleAskEvent);
+            } else if (slice.canOpenGrace) void send(openGraceEvent);
+          }} />}>
         <RailButton icon={<House {...tile} />} label="Home" selected={!popoverOpen && !slice.covered && slice.surface === "Home"} disabled={!slice.canHome} onClick={() => void send(visitHome)} />
         <RailButton icon={slice.muted ? <VolumeX {...tile} /> : <Volume2 {...tile} />} label="Volume" {...toggle("VolumePopover", slice.canVolume)} />
       </Rail>
@@ -354,7 +421,7 @@ function RailSection() {
           if (event.target === event.currentTarget && enabled(current(), dismissPopoverEvent, "Person")) void send(dismissPopoverEvent);
         }}>
           <div ref={bindPopoverEscape} hidden />
-          {slice.railPopover === "VolumePopover" ? <VolumePopover anchor={anchor} /> : <WifiPopover anchor={anchor} wifiSsid={wifiSsid} />}
+          {slice.railPopover === "VolumePopover" ? <VolumePopover anchor={anchor} /> : slice.railPopover === "AskPopover" ? <AskPopover anchor={anchor} /> : <WifiPopover anchor={anchor} wifiSsid={wifiSsid} />}
         </OverPage>
       )}
     </>
@@ -526,7 +593,7 @@ function HomeSurface({ bottom, docked, keyboard, covered }: { bottom: number; do
                 : owner === "Hosted" ? managedHomeMail(cards, readable?.mail) : { messages: [] },
               ...visitProps.email,
             }}
-            internet={{ ...visitProps.browser, "aria-label": "Internet", status: internetStatus, openLabel: slice.online && slice.publicUrl !== "" ? "Continue" : "Open" }}
+            internet={{ ...visitProps.browser, "aria-label": "Internet", status: internetStatus }}
             files={{
               photos,
               document: files?.document,
