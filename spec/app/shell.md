@@ -321,7 +321,7 @@ pure def validShell(s: Shell): bool =
 > As an older adult, if a caller talks me into opening an app store, Android's
 > settings, a screen recorder or a screen-sharing app, the tablet does not
 > let me get there, so I cannot be walked into handing it over. I can still
-> restart it, wake it through its lock screen and always get back to Grace.
+> restart it, wake it straight into Grace and always get back to her.
 
 On a tablet Grace manages as Android's device owner, she pins her own task
 (Android's lock task mode) whenever she comes to the front, and keeps the
@@ -349,7 +349,7 @@ while Open Grace Email still shows the connected inbox.
 
 ```quint
 type AndroidApp = GraceApp | WebBrowser | AppStore | AndroidSettings | OtherApps
-type SystemControl = PowerMenu | LockScreen | HomeButton | Notifications | QuickSettings | RecentApps
+type SystemControl = PowerMenu | AndroidLockScreen | HomeButton | Notifications | QuickSettings | RecentApps
 type TabletRestriction = NoSafeMode | NoUnknownApps | NoLocationChange | NoUsbDebugging
 type Tablet = { managed: bool, heldForSupport: bool }
 pure def pinned(tablet: Tablet): bool = tablet.managed and not(tablet.heldForSupport)
@@ -362,22 +362,26 @@ pure val tabletValues: Set[Tablet] = Set({ managed: true, heldForSupport: false 
 pure val androidAppValues: Set[AndroidApp] = Set(GraceApp, WebBrowser, AppStore, AndroidSettings, OtherApps)
 ```
 
-### A pinned tablet keeps the power menu, the lock screen and Home, and nothing that shares the screen
+### A pinned tablet keeps the power menu and Home, and nothing that shares the screen
 
 While Grace is pinned, the power button's menu still restarts or turns off
-the tablet, a lock screen set on the tablet still asks for its PIN, and Home
-returns to Grace from the browser. The notification shade, Quick Settings,
-notifications and recent apps are gone, on the lock screen too, so Screen
+the tablet, and Home returns to Grace from the browser. Grace's tablets have
+no PIN, so a managed tablet has no Android lock screen: waking it shows
+Grace, whose sleep screen is the tablet's only lock screen. A tablet that
+was given a PIN before Grace managed it keeps Android's lock screen, since
+Android will not turn off a lock screen that guards a PIN. The notification
+shade, Quick Settings, notifications and recent apps are gone, so Screen
 record and Cast cannot be reached; a reminder that arrives while the browser
 is in front is not shown over it.
 
 ```quint
 pure def sharesTheScreen(systemControl: SystemControl): bool =
   systemControl == Notifications or systemControl == QuickSettings or systemControl == RecentApps
-pure def keeps(tablet: Tablet, systemControl: SystemControl): bool = not(pinned(tablet)) or not(sharesTheScreen(systemControl))
-pure def lawAPinnedTabletKeepsOnlyWhatCannotShareTheScreen(tablet: Tablet, systemControl: SystemControl): bool =
-  pinned(tablet) implies (keeps(tablet, systemControl) iff (systemControl == PowerMenu or systemControl == LockScreen or systemControl == HomeButton))
-pure val systemControlValues: Set[SystemControl] = Set(PowerMenu, LockScreen, HomeButton, Notifications, QuickSettings, RecentApps)
+pure def keeps(tablet: Tablet, systemControl: SystemControl): bool =
+  not(pinned(tablet)) or not(sharesTheScreen(systemControl) or systemControl == AndroidLockScreen)
+pure def lawAPinnedTabletKeepsOnlyThePowerMenuAndHome(tablet: Tablet, systemControl: SystemControl): bool =
+  pinned(tablet) implies (keeps(tablet, systemControl) iff (systemControl == PowerMenu or systemControl == HomeButton))
+pure val systemControlValues: Set[SystemControl] = Set(PowerMenu, AndroidLockScreen, HomeButton, Notifications, QuickSettings, RecentApps)
 ```
 
 ### A managed tablet refuses safe mode and apps from outside an app store

@@ -1,4 +1,4 @@
-// spec/app/shell.md, "A pinned tablet starts only Grace and the web browser"; spec/app/shell.md, "A pinned tablet keeps the power menu, the lock screen and Home, and nothing that shares the screen"; spec/app/shell.md, "A managed tablet refuses safe mode and apps from outside an app store"; spec/app/shell.md, "Support with the tablet in hand can unpin Grace until she next starts"
+// spec/app/shell.md, "A pinned tablet starts only Grace and the web browser"; spec/app/shell.md, "A pinned tablet keeps the power menu and Home, and nothing that shares the screen"; spec/app/shell.md, "A managed tablet refuses safe mode and apps from outside an app store"; spec/app/shell.md, "Support with the tablet in hand can unpin Grace until she next starts"
 package technology.graceful.grace;
 
 import android.Manifest;
@@ -36,8 +36,8 @@ public final class GraceDeviceOwner extends DeviceAdminReceiver {
   if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return;
   policy.addUserRestriction(admin, UserManager.DISALLOW_SAFE_BOOT);
   policy.addUserRestriction(admin, UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES_GLOBALLY);
-  policy.setLockTaskFeatures(admin, DevicePolicyManager.LOCK_TASK_FEATURE_GLOBAL_ACTIONS
-   | DevicePolicyManager.LOCK_TASK_FEATURE_KEYGUARD | DevicePolicyManager.LOCK_TASK_FEATURE_HOME);
+  policy.setKeyguardDisabled(admin, true);
+  policy.setLockTaskFeatures(admin, DevicePolicyManager.LOCK_TASK_FEATURE_GLOBAL_ACTIONS | DevicePolicyManager.LOCK_TASK_FEATURE_HOME);
   policy.setLockTaskPackages(admin, heldForSupport ? new String[0] : opened(context));
   policy.setStatusBarDisabled(admin, !heldForSupport);
  }
