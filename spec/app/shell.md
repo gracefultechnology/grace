@@ -211,13 +211,13 @@ pure def lawFilesHintOnlyWhenEmpty(photos: int, documents: int): bool =
 ### Passwords offers Grace’s help while none are saved, then says only that some are kept on this tablet
 
 While no password is saved, the Passwords card says "None saved yet" and
-shows Grace’s offer, "Grace offers to save them as you sign in", with Add one
-in place of Open, even while a banner is up; the offer has no ✕. Once any is
-saved it says "Kept only on this tablet", with Open and a + that adds one.
-Only whether any is saved crosses from the vault to the app, never a count, a
-site or an account. While the app does not know, because the vault is locked
-or did not answer, the card shows Open alone, with neither the offer nor a
-status.
+shows Grace’s offer, "Grace offers to save them as you sign in", with Add
+one, even while a banner is up; the offer has no ✕. Once any is saved it says
+"Kept only on this tablet", with a + that adds one. Like every Home card, the
+whole card opens Passwords, with no Open of its own. Only whether any is
+saved crosses from the vault to the app, never a count, a site or an account.
+While the app does not know, because the vault is locked or did not answer,
+the card shows neither the offer nor a status.
 
 ```quint
 type SavedPasswords = SavedUnknown | NoneSaved | SomeSaved
