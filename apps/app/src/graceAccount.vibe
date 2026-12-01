@@ -309,6 +309,35 @@ effect function tabletDetails(plugin: AccountBridge, lease: MailLeaseUpgradePhas
   } catch () => ({ tag: "TabletAccountUnavailable" })
 }
 
+effect function readDevice(plugin: AccountBridge | undefined): GraceAccount!unknown {
+  if (plugin === undefined) throw new AccountRequestFailed()
+  const status: unknown = try timeout(tryPromise(() => plugin.status()), "5 seconds")
+  const result = try Schema.decodeUnknownEffect(DeviceAccountStatus)(status)
+  if (result.mailLease !== undefined) {
+    if (result.kind !== "signedIn" || result.legacySignInNeedsCleanup === true || result.mailLeaseUpgrade !== undefined) throw new AccountRequestFailed()
+    const lease = { tag: "LeaseMailReady", ...result.mailLease } as const
+    return tabletAccount(lease, try tabletDetails(plugin, lease))
+  }
+  if (result.mailLeaseUpgrade !== undefined) {
+    if (result.kind !== "signedIn" || result.legacySignInNeedsCleanup === true) throw new AccountRequestFailed()
+    const lease = upgradePhase[result.mailLeaseUpgrade]
+    return tabletAccount(lease, try tabletDetails(plugin, lease))
+  }
+  if (result.legacySignInNeedsCleanup === true) {
+    if (result.kind !== "signedOut") throw new AccountRequestFailed()
+    return { tag: "GraceDeviceSignInNeedsCleanup" }
+  }
+  if (result.kind === "signedOut") {
+    const methods = plugin.signInMethods?.bind(plugin)
+    const emailCode = methods === undefined ? false : (effect {
+      const response = try timeout(tryPromise(methods), "5 seconds")
+      return (try Schema.decodeUnknownEffect(TabletSignInMethods)(response)).emailCode
+    } catch () => false)
+    return { tag: "GraceDeviceSignedOut", emailCode }
+  }
+  return tabletAccount({ tag: "LeaseUpgradeNotRequired" }, try tabletDetails(plugin, { tag: "LeaseUpgradeNotRequired" }))
+}
+
 export const graceAccount = (native: boolean, hasLocalConnector: boolean, plugin: AccountBridge | undefined = accountPlugin) => Layer.effect(AccountActions, effect {
   const setup = try Setup
   const workspace = try Workspaces
@@ -333,7 +362,7 @@ export const graceAccount = (native: boolean, hasLocalConnector: boolean, plugin
 
   effect function refresh(confirmedLogout = false) {
     const account: GraceAccount = native
-      ? (readDevice() catch () => ({ tag: "AccountUnavailable" } as const))
+      ? (readDevice(plugin) catch () => ({ tag: "AccountUnavailable" } as const))
       : skipUnconfiguredPreviewSession
         ? ({ tag: "AccountUnavailable" } as const)
         : (readAccount(setup, confirmedLogout) catch () => ({ tag: "AccountUnavailable" } as const))
@@ -351,35 +380,6 @@ export const graceAccount = (native: boolean, hasLocalConnector: boolean, plugin
     } catch () => fallback
     const held = setup.send({ type: native ? "reportGraceAccount" : "reportGraceService", report: account, link }) catch () => undefined
     return held?.state.graceAccount ?? ({ tag: "AccountUnavailable" } as const)
-  }
-
-  effect function readDevice(): GraceAccount!unknown {
-    if (plugin === undefined) throw new AccountRequestFailed()
-    const status: unknown = try timeout(tryPromise(() => plugin.status()), "5 seconds")
-    const result = try Schema.decodeUnknownEffect(DeviceAccountStatus)(status)
-    if (result.mailLease !== undefined) {
-      if (result.kind !== "signedIn" || result.legacySignInNeedsCleanup === true || result.mailLeaseUpgrade !== undefined) throw new AccountRequestFailed()
-      const lease = { tag: "LeaseMailReady", ...result.mailLease } as const
-      return tabletAccount(lease, try tabletDetails(plugin, lease))
-    }
-    if (result.mailLeaseUpgrade !== undefined) {
-      if (result.kind !== "signedIn" || result.legacySignInNeedsCleanup === true) throw new AccountRequestFailed()
-      const lease = upgradePhase[result.mailLeaseUpgrade]
-      return tabletAccount(lease, try tabletDetails(plugin, lease))
-    }
-    if (result.legacySignInNeedsCleanup === true) {
-      if (result.kind !== "signedOut") throw new AccountRequestFailed()
-      return { tag: "GraceDeviceSignInNeedsCleanup" }
-    }
-    if (result.kind === "signedOut") {
-      const methods = plugin.signInMethods?.bind(plugin)
-      const emailCode = methods === undefined ? false : (effect {
-        const response = try timeout(tryPromise(methods), "5 seconds")
-        return (try Schema.decodeUnknownEffect(TabletSignInMethods)(response)).emailCode
-      } catch () => false)
-      return { tag: "GraceDeviceSignedOut", emailCode }
-    }
-    return tabletAccount({ tag: "LeaseUpgradeNotRequired" }, try tabletDetails(plugin, { tag: "LeaseUpgradeNotRequired" }))
   }
 
   effect function perform(operation: AccountOperation) {
