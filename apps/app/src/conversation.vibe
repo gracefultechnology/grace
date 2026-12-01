@@ -53,7 +53,6 @@ export service Conversation {
 
 const origins: Record<PersonTurn["tag"], "Typed" | "Tapped"> = { SendDraft: "Typed", ChooseAnswer: "Tapped" }
 const newsLimit = 50
-const replyTokenLimit = 2048
 const apology = "Sorry, I didn’t catch that. Could you say it again?"
 const noControls = "This conversation shows no controls under your reply. Never offer {kind:\"privateSignIn\"}. If the person asks to sign in, direct them to the website’s own sign-in form."
 const hostStarted = "(The person has not spoken: the tablet started this turn. Answer what it just told you happened.)"
@@ -116,7 +115,7 @@ effect function ask(access: ChatAccess, messages: readonly { role: string; conte
   const hosted = "accountId" in access
   const origin = hosted ? apiOrigin || webView.window.location.origin : access.url
   const request = HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.post(`${origin}/api/v1/chat/completions`), {
-    model: hosted ? policy.model : access.model ?? policy.model, messages, reasoning_effort: "none", max_completion_tokens: replyTokenLimit, stream: true, response_format: { type: "json_object" }
+    model: hosted ? policy.model : access.model ?? policy.model, messages, reasoning_effort: "none", stream: true, response_format: { type: "json_object" }
   })
   const id = try Effect.try(() => webView.window.crypto.randomUUID())
   const authenticated = hosted ? HttpClientRequest.setHeader(request, "x-eliza-account-id", access.accountId) : HttpClientRequest.bearerToken(request, access.key)
