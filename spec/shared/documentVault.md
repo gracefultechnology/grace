@@ -184,7 +184,8 @@ pure def canUpdateScopes(
   by: DocActor
 ): bool =
   (by == DocPrimaryCaregiver or
-    (by == DocSenior and d.visibility == SeniorAndCaregiver and visibility == SeniorAndCaregiver)) and
+    (by == DocSenior and d.visibility == SeniorAndCaregiver and visibility == SeniorAndCaregiver and
+      not(d.highSensitivity) and not(highSensitivity))) and
     d.docStatus == VerifiedDoc and
     (not(allowExternalCall) or allowAgentContext)
 
