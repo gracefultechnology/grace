@@ -15,8 +15,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.UserManager;
 import android.telecom.TelecomManager;
-import java.util.ArrayList;
-import java.util.List;
+import java.util.LinkedHashSet;
 import java.util.TreeSet;
 
 public final class GraceDeviceOwner extends DeviceAdminReceiver {
@@ -75,18 +74,17 @@ public final class GraceDeviceOwner extends DeviceAdminReceiver {
   packages.add(context.getPackageName());
   Intent web = new Intent(Intent.ACTION_VIEW, Uri.parse("https:")).addCategory(Intent.CATEGORY_BROWSABLE);
   for (ResolveInfo browser : context.getPackageManager().queryIntentActivities(web, PackageManager.MATCH_ALL)) packages.add(browser.activityInfo.packageName);
-  Intent dial = new Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", "911", null));
-  for (ResolveInfo dialer : context.getPackageManager().queryIntentActivities(dial, PackageManager.MATCH_ALL)) packages.add(dialer.activityInfo.packageName);
   packages.addAll(dialers(context));
   return packages.toArray(new String[0]);
  }
 
- static List<String> dialers(Context context) {
-  List<String> dialers = new ArrayList<>();
+ static LinkedHashSet<String> dialers(Context context) {
+  LinkedHashSet<String> dialers = new LinkedHashSet<>();
   TelecomManager telecom = context.getSystemService(TelecomManager.class);
   if (telecom == null) return dialers;
-  if (telecom.getDefaultDialerPackage() != null) dialers.add(telecom.getDefaultDialerPackage());
-  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && telecom.getSystemDialerPackage() != null) dialers.add(telecom.getSystemDialerPackage());
+  dialers.add(telecom.getDefaultDialerPackage());
+  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) dialers.add(telecom.getSystemDialerPackage());
+  dialers.remove(null);
   return dialers;
  }
 
