@@ -467,9 +467,25 @@ describe("project CLI", () => {
       expect(extracted.extractedFacts).toEqual({ confirmation: "CHS-2026-4400", remainingStatementCents: 0 });
       expect(stats.calls).toBe(1);
 
-      expect(BILLWORLD_SITE_CATALOG.length).toBe(28);
+      const nonCodeExtractor = createClairicCompletionExtractor({
+        runModel: () =>
+          Promise.resolve({
+            result: {
+              answers: {
+                confirmation: { value: "2026-11-30" },
+              },
+            },
+          }),
+        outcomeFields: ["confirmation"],
+        redact: (text) => redactPii(text),
+      });
+      const nonCodeOut = await nonCodeExtractor({ goal: "Pay bill", observation: { title: "Overview" } });
+      expect(nonCodeOut.extractedFacts).toEqual({});
+
+      expect(BILLWORLD_SITE_CATALOG.length).toBe(29);
       expect(FLEET_SHOWCASE_CATALOG.length).toBe(12);
       expect(SHOWCASE_CATEGORY_ORDER).toContain("Adversarial Perturbation");
+      expect(findBillworldSite("chase-billpay")?.flagshipReleasedId).toBe("task_chbp1");
       expect(findBillworldSite("clearview-pharmacy")?.category).toBe("Medical & Pharmacy");
       expect(resolveShowcaseCategory("wvu-medicine", "task_m11")).toBe("Safety Halts (CAPTCHA)");
 
@@ -679,6 +695,31 @@ describe("project CLI", () => {
     ).toMatchObject({
       kind: "private_handoff",
       handoffKind: "password",
+      resumeButton: "I'm done — continue",
+    });
+
+    expect(
+      classifyVisibleGracePrompt(
+        makeUiSnapshot({
+          hasTaskProblem: true,
+          messages: [{ role: "grace", text: "Please complete 2-step verification on the website." }],
+          answerChips: ["I'm done — continue"],
+          iframeSignals: {
+            hasCaptcha: false,
+            hasPasswordInput: false,
+            hasOtpInput: false,
+            hasMfaChallenge: true,
+            hasMbiInput: false,
+            hasBankInput: false,
+            hasCardInput: false,
+            hasFileInput: false,
+            url: "https://127.0.0.1:4101/mfa",
+          },
+        }),
+      ),
+    ).toMatchObject({
+      kind: "private_handoff",
+      handoffKind: "mfa",
       resumeButton: "I'm done — continue",
     });
 

@@ -269,10 +269,14 @@ it.live("Starting on current page, correlated navigation progress, and tapped Ap
       elements: stepStage === "start"
         ? [
             { id: "e-cookies", tag: "button", role: "button", label: "Accept all cookies", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#accept-cookies", consequence: "commit" },
+            { id: "e-tab-schedule", tag: "a", role: "tab", label: "Schedule payment", href: "https://secure.portal.example/accounts/123/pay", inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "nav > a#tab-schedule", consequence: "commit" },
             { id: "e-next", tag: "button", type: "submit", submits: true, role: "button", label: "Next", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#next-step", consequence: "commit" },
           ]
         : stepStage === "review"
-          ? [{ id: "e-submit", tag: "button", role: "button", label: "Submit Payment", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#submit-pay", consequence: "commit" }]
+          ? [
+              { id: "e-nav-schedule", tag: "a", role: "link", label: "Schedule payment", href: "https://secure.portal.example/accounts/123/pay", inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "nav.tabs > a", consequence: "navigate" },
+              { id: "e-submit", tag: "button", role: "button", label: "Schedule payment", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#submit-pay", consequence: "navigate" },
+            ]
           : [],
     },
   })
@@ -312,12 +316,16 @@ it.live("Starting on current page, correlated navigation progress, and tapped Ap
     const afterBegin = try desk.get()
     const startSummary = try guide.currentSummary()
     const cookieConsequence = startSummary?.targets.find((item) => item.id === "e-cookies")?.consequence
+    const tabScheduleConsequence = startSummary?.targets.find((item) => item.id === "e-tab-schedule")?.consequence
     const nextConsequence = startSummary?.targets.find((item) => item.id === "e-next")?.consequence
     const stepped = try guide.step({ operation: "click", target: "e-next" })
     const afterStep = try desk.get()
+    const reviewSummary = try guide.currentSummary()
+    const reviewNavScheduleConsequence = reviewSummary?.targets.find((item) => item.id === "e-nav-schedule")?.consequence
+    const reviewSubmitScheduleConsequence = reviewSummary?.targets.find((item) => item.id === "e-submit")?.consequence
     const review = buildWalkthroughReview({
       workspace: afterStep,
-      summaryPage: try guide.currentSummary(),
+      summaryPage: reviewSummary,
       owner: "owner-1",
       summary: "Pay statement balance $124.50",
       target: "e-submit",
@@ -342,7 +350,10 @@ it.live("Starting on current page, correlated navigation progress, and tapped Ap
       keptLoaded: activeTab(afterBegin.browser).load,
       compactAfterBegin: afterBegin.assistant.presentation,
       cookieConsequence,
+      tabScheduleConsequence,
       nextConsequence,
+      reviewNavScheduleConsequence,
+      reviewSubmitScheduleConsequence,
       stepKind: stepped.kind,
       phaseAfterCorrelatedNav: afterStep.execution.phase,
       activityAfterCorrelatedNav: afterStep.assistant.activity,
@@ -363,7 +374,10 @@ it.live("Starting on current page, correlated navigation progress, and tapped Ap
       keptLoaded: "Loaded",
       compactAfterBegin: "Compact",
       cookieConsequence: "Routine",
+      tabScheduleConsequence: "Routine",
       nextConsequence: "Routine",
+      reviewNavScheduleConsequence: "Routine",
+      reviewSubmitScheduleConsequence: "Commit",
       stepKind: "Applied",
       phaseAfterCorrelatedNav: "Observed",
       activityAfterCorrelatedNav: "ReadyForStep",
