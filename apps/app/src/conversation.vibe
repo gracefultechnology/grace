@@ -23,7 +23,7 @@ import { confidentialMail, type Help, helpWith, type Last, looker, render, senda
 import { followAccounts, Instances, tablet } from "./instances.vibe"
 import { webView } from "./surfacePlugin.ts"
 import { withhold } from "./private.ts"
-import { Reply, unreadable } from "./reply.schema.ts"
+import { Reply, tapOnlyCareActions, unreadable } from "./reply.schema.ts"
 import { GuidedRecovery } from "./guidedRecovery.vibe"
 import { ManagedReads, guidedAuthority, guidedOwner, type GuidedAuthority } from "./managedReads.vibe"
 import { comparableName, NativePage, guidedPageState } from "./nativePage.vibe"
@@ -59,7 +59,7 @@ export function openingLine(kind: Greeting, hour: number) {
   if (kind === "Returning") return "Welcome back. What else can I help with?"
   return `${hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening"}. What can I help with?`
 }
-const noControls = "This conversation shows no controls under your reply. Never offer {kind:\"privateSignIn\"}. If the person asks to sign in, direct them to the website’s own sign-in form."
+const noControls = "This conversation shows no controls under your reply. Never offer {kind:\"privateSignIn\"}. If the person asks to sign in, direct them to the website’s own sign-in form. Never offer " + tapOnlyCareActions.join(", ") + " here either: they cannot run and no button appears. For an emergency or a gas leak, flood or fire, tell the person to open Emergency Help on Home and tap Call 911 Now, or to call 911 from any phone."
 const hostStarted = "(The person has not spoken: the tablet started this turn. Answer what it just told you happened.)"
 export const helpAsked = "(The person tapped Ask Grace: what they want help with is what the tablet just told you.)"
 const askedForHelp = { tag: "HostTurn", turnOrigin: "AskedForHelp" } as const

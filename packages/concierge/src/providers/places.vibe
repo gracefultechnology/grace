@@ -1,0 +1,42 @@
+// spec/concierge/homeServices.md, "Story: Vet home-service quotes without exposing address or personal phone"
+import {
+  type ProviderBoundaryError,
+  requireZeroPhiField,
+  requireHttpsEndpointConfig,
+  runProviderHttp,
+} from "./boundary.vibe"
+import {
+  DEFAULT_GOOGLE_PLACES_BASE_URL,
+  postGooglePlacesTextSearch,
+} from "../providerHttp.ts"
+import type { ConciergeProvidersHttpEnv } from "./env.ts"
+
+export type PlaceCandidate = {
+  readonly vendorId: string
+  readonly displayName: string
+  readonly category: string
+  readonly ratingTenths: number
+}
+
+export service PlaceSearchProvider {
+  static readonly key = "@repo/concierge/PlaceSearchProvider"
+  searchCategory(query: string): readonly PlaceCandidate[]!ProviderBoundaryError
+}
+
+export function makePlaceSearchProviderHttp(env: ConciergeProvidersHttpEnv, timeoutMs: number, fetchImpl?: typeof fetch) {
+  return Layer.succeed(PlaceSearchProvider, {
+    effect searchCategory(query: string) {
+      const clean = try requireZeroPhiField("PlaceSearchProvider", "searchCategory", "query", query)
+      const config = try requireHttpsEndpointConfig(
+        "PlaceSearchProvider",
+        "searchCategory",
+        env.GOOGLE_PLACES_API_URL ?? DEFAULT_GOOGLE_PLACES_BASE_URL,
+        env.GOOGLE_PLACES_API_KEY,
+        "Google Places New HTTPS API URL and GOOGLE_PLACES_API_KEY are required",
+      )
+      return try runProviderHttp("PlaceSearchProvider", "searchCategory", () =>
+        postGooglePlacesTextSearch(config, clean, timeoutMs, fetchImpl),
+      )
+    },
+  })
+}

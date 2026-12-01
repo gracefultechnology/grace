@@ -1,0 +1,42 @@
+// spec/concierge/medicationsAndRefills.md, "Story: Track verified medication schedules, adherence and non-SaMD drug lookups"
+import {
+  ProviderBoundaryError,
+  requireNonBlankField,
+  runProviderHttp,
+} from "./boundary.vibe"
+import {
+  RXCUI_VALIDATION_ERROR,
+  type RxNormOpenFdaOptions,
+  fetchRxNormOpenFdaLabel,
+  isValidRxCui,
+} from "../providerHttp.ts"
+
+export type DrugLabelInfo = {
+  readonly rxcui: string
+  readonly genericName: string
+  readonly labelSummary: string
+  readonly storageGuidance: string
+  readonly source: "RxNormOpenFda"
+}
+
+export service DrugLookupProvider {
+  static readonly key = "@repo/concierge/DrugLookupProvider"
+  lookupByRxcui(rxcui: string): DrugLabelInfo!ProviderBoundaryError
+}
+
+export const makeRxNormOpenFdaDrugLookupProvider = (options?: RxNormOpenFdaOptions) =>
+  Layer.succeed(DrugLookupProvider, {
+    effect lookupByRxcui(rxcui: string) {
+      const clean = try requireNonBlankField("RxNormOpenFdaDrugLookupProvider", "lookupByRxcui", "rxcui", rxcui)
+      if (!isValidRxCui(clean)) {
+        throw new ProviderBoundaryError({
+          provider: "RxNormOpenFdaDrugLookupProvider",
+          operation: "lookupByRxcui",
+          reason: RXCUI_VALIDATION_ERROR,
+        })
+      }
+      return try runProviderHttp("RxNormOpenFdaDrugLookupProvider", "lookupByRxcui", () =>
+        fetchRxNormOpenFdaLabel(clean, options),
+      )
+    },
+  })

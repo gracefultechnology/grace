@@ -5,7 +5,7 @@ import {
   ZoneTwoScrubberService,
   detectPhiLeak,
 } from "@repo/platform"
-import { type Emergency, type EmergencyRejected, EmergencyService } from "@repo/shared"
+import { type Emergency, type EmergencyActor, type EmergencyRejected, EmergencyService } from "@repo/shared"
 import {
   type HazardKind,
   type HomeActor,
@@ -17,7 +17,9 @@ import {
   type SecretHomeAddress,
   type ServicePhase,
   type VendorSource,
+  canOpenServiceRequest,
   canPlaceVendorQuoteCall,
+  canTriggerUrgentHazardOverride,
   initial as homeServicesInitial,
   isHomeCaregiver,
   isHomeHousehold,
@@ -117,6 +119,12 @@ export service HomeServicesService {
   completeService(invoiceRef: string, by: HomeActor): HomeServiceStep!HomeServicesRejected
   cancelService(by: HomeActor): HomeServiceStep!HomeServicesRejected
   triggerUrgentHazardOverride(hazard: HazardKind, by: HomeActor): HomeServiceHazardResult!(HomeServicesRejected | EmergencyRejected)
+  resolveSafetyOverride(by: HomeActor): HomeServiceStep!HomeServicesRejected
+}
+
+const sosActors: Readonly<Partial<Record<HomeActor, EmergencyActor>>> = {
+  SeniorOwner: "SosSenior",
+  PrimaryCaregiver: "SosPrimaryCaregiver",
 }
 
 export const homeServicesFromMachine = Layer.effect(
@@ -129,13 +137,20 @@ export const homeServicesFromMachine = Layer.effect(
     const emergency = try EmergencyService
     const gate = try Semaphore.make(1)
 
-    effect function dispatchEmergencyOverride(by: HomeActor) {
+    effect function dispatchEmergencyOverride(sosActor: EmergencyActor) {
       const currentSos = try emergency.state()
       if (currentSos.phase === "EmergencyActive") {
         return currentSos
       }
-      const sosActor = by === "PrimaryCaregiver" ? "SosPrimaryCaregiver" : "SosSenior"
       return try emergency.triggerSos(sosActor)
+    }
+
+    effect function afterEmergencyResponse(sosActor: EmergencyActor, report: HomeServiceStep!HomeServicesRejected) {
+      uninterruptible {
+        const emergencyState = try dispatchEmergencyOverride(sosActor)
+        const step = try report
+        return { step, emergencyState }
+      }
     }
 
     return {
@@ -145,7 +160,7 @@ export const homeServicesFromMachine = Layer.effect(
       effect openServiceRequest(req: OpenHomeServiceRequest) {
         return try gate.withPermits(1)(
           effect {
-            const step = try homeMachine.send(
+            const open = homeMachine.send(
               {
                 type: "openServiceRequest",
                 budgetCapCents: req.budgetCapCents,
@@ -154,12 +169,11 @@ export const homeServicesFromMachine = Layer.effect(
               },
               req.by,
             )
-            const hasOverride = step.out.some((eff) => eff.tag === "TriggerEmergencySafetyOverride")
-            if (hasOverride) {
-              const emergencyState = try dispatchEmergencyOverride(req.by)
-              return { step, emergencyState }
-            }
-            return { step }
+            const allowed = canOpenServiceRequest(try homeMachine.get(), req.budgetCapCents, req.hazard, req.by)
+            const sosActor = sosActors[req.by]
+            return req.hazard !== "NoHazard" && allowed && sosActor !== undefined
+              ? try afterEmergencyResponse(sosActor, open)
+              : { step: try open }
           },
         )
       },
@@ -271,11 +285,16 @@ export const homeServicesFromMachine = Layer.effect(
       effect triggerUrgentHazardOverride(hazard: HazardKind, by: HomeActor) {
         return try gate.withPermits(1)(
           effect {
-            const step = try homeMachine.send({ type: "triggerUrgentHazardOverride", hazard }, by)
-            const emergencyState = try dispatchEmergencyOverride(by)
-            return { step, emergencyState }
+            const trigger = homeMachine.send({ type: "triggerUrgentHazardOverride", hazard }, by)
+            const sosActor = sosActors[by]
+            return canTriggerUrgentHazardOverride(try homeMachine.get(), hazard, by) && sosActor !== undefined
+              ? try afterEmergencyResponse(sosActor, trigger)
+              : { step: try trigger }
           },
         )
+      },
+      effect resolveSafetyOverride(by: HomeActor) {
+        return try gate.withPermits(1)(homeMachine.send({ type: "resolveSafetyOverride" }, by))
       },
     }
   },

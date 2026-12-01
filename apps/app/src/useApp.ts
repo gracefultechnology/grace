@@ -858,6 +858,8 @@ export function useCarePlatformSelector<T>(
   return useStoreSelector(carePlatformStoreFor(useRuntime()), select, equals);
 }
 
+export type RunCareAction = ReturnType<typeof makeCarePlatformActions>["run"];
+
 export function useCarePlatformActions() {
   return carePlatformActionsFor(useRuntime());
 }

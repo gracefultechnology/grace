@@ -198,7 +198,7 @@ function GraceComposer({
   );
 }
 
-function GracePanel({ open, onClosed, onHeightChange }: { open: boolean; onClosed: () => void; onHeightChange: (height: number) => void }) {
+function GracePanel({ top, open, onClosed, onHeightChange }: { top: number; open: boolean; onClosed: () => void; onHeightChange: (height: number) => void }) {
   const { workspace, can, send, say, current, checkGuidedRead, pointAtReadLink, confirmGuidedName, startReadReview, resumeReadPlan } = useWorkspace();
   const guide = usePasswordGuide();
   const runtime = useRuntime();
@@ -353,7 +353,7 @@ function GracePanel({ open, onClosed, onHeightChange }: { open: boolean; onClose
   return (
     <OverPage aria-hidden={!open || undefined} className={cn(besideRail, "pointer-events-none z-[3]")} style={{ bottom: 6 + keyboard }}>
       <GraceWindow size={expanded ? "expanded" : "compact"} open={open} onClosed={onClosed} onHeightChange={onHeightChange}
-        expandedHeight={`calc(100dvh - ${12 + keyboard}px)`}
+        expandedHeight={`calc(100dvh - ${top + 6 + keyboard}px)`}
         header={
           <GraceHeader pause={paused ? "paused" : pausable ? "live" : conversation.turn === "Paused" ? "paused" : conversation.turn === "Speaking" ? "live" : "idle"}
             onPause={() => pausable ? void send(stop) : interact({ tag: "PauseSpeech" })} onResume={() => paused ? void resumeReadPlan() : interact({ tag: "ResumeSpeech" })}
@@ -449,7 +449,7 @@ function GracePanel({ open, onClosed, onHeightChange }: { open: boolean; onClose
 }
 
 /** @model spec/app/assistant.md */
-export function Grace({ onHeightChange }: { onHeightChange: (height: number) => void }) {
+export function Grace({ top, onHeightChange }: { top: number; onHeightChange: (height: number) => void }) {
   const open = useWorkspaceSelector(selectGraceOpen);
   const still = useReducedMotion();
   const [shown, setShown] = useState(open);
@@ -457,5 +457,5 @@ export function Grace({ onHeightChange }: { onHeightChange: (height: number) => 
   if (!open && shown && still) setShown(false);
   const handleClosed = useCallback(() => setShown(false), []);
   if (!open && !shown) return null;
-  return <GracePanel open={open} onClosed={handleClosed} onHeightChange={onHeightChange} />;
+  return <GracePanel top={top} open={open} onClosed={handleClosed} onHeightChange={onHeightChange} />;
 }

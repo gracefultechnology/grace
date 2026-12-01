@@ -150,7 +150,7 @@
         "!aosp/**",
         "!scripts/**"
       ],
-      "env": ["VITE_GRACE_CLOUD_*"],
+      "env": ["VITE_GRACE_CLOUD_*", "VITE_ENCLAVE_API_ORIGIN"],
       "outputs": ["dist/**"]
     },
     "@repo/app#typecheck": {

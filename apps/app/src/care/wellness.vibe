@@ -1,0 +1,34 @@
+// spec/platform/wellnessAndEnrichment.md, "Story: Offer senior-paced proactive daily check-ins respecting quiet hours, snooze and opt-out"; spec/platform/nonSamdGuardrails.md, "Story: Restrict consumer AI health and wellness outputs to non-diagnostic, non-dosing boundaries"
+import type { NonSamdGuardrailService, WellnessRhythmService } from "@repo/platform"
+import type { RunCareEffect } from "./model.vibe"
+
+export function wellnessHandlers(
+  wellness: WellnessRhythmService.Shape,
+  nonSamd: NonSamdGuardrailService.Shape,
+  morningMood: Ref.Ref<string | null>,
+  run: RunCareEffect,
+) {
+  return {
+    completeMorningCheckIn: (mood: string) => run(effect () => {
+      const current = try wellness.state()
+      if (current.checkInStatus === "CheckInIdle" || current.checkInStatus === "CheckInCompleted") {
+        try wellness.offerCheckIn("ProactiveScheduler")
+      }
+      try wellness.completeCheckIn("SeniorParticipant")
+      try nonSamd.evaluateAndEmit({
+        queryText: "Daily wellness morning check-in",
+        proposedKind: "WellnessJournalEntry",
+        responseText: "Thank you for sharing how your morning feels.",
+        by: "GraceRuntime",
+      })
+      try Ref.set(morningMood, mood)
+    }, "Morning check-in is paused right now"),
+    snoozeMorningCheckIn: () => run(effect () => {
+      const current = try wellness.state()
+      if (current.checkInStatus === "CheckInIdle") {
+        try wellness.offerCheckIn("ProactiveScheduler")
+      }
+      try wellness.snoozeCheckIn("SeniorParticipant")
+    }, "Morning check-in cannot be snoozed right now"),
+  }
+}

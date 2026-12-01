@@ -12,11 +12,21 @@ const SyncAckResponse = Schema.Struct({
   status: Schema.optionalKey(Schema.String),
 })
 
+const SosAckResponse = Schema.Struct({
+  incidentId: Schema.Int,
+  phase: Schema.Literals(["Standby", "EmergencyActive", "EmergencyResolved"]),
+})
+
+const decodeSosAck = Schema.decodeUnknownEffect(SosAckResponse)
 const decodeHealth = Schema.decodeUnknownEffect(HealthResponse)
 const decodeSyncAck = Schema.decodeUnknownEffect(SyncAckResponse)
 
 export type EnclaveHealth = Schema.Schema.Type<typeof HealthResponse>
-export type EnclaveSosAction = "triggerSos" | "dial911" | "resolve"
+export type EnclaveSosRequest =
+  | { readonly action: "triggerSos"; readonly replaces?: number | undefined }
+  | { readonly action: "dial911"; readonly result: "DialerOpened"; readonly incidentId?: number | undefined }
+  | { readonly action: "resolve"; readonly incidentId: number }
+export type EnclaveSosAck = Schema.Schema.Type<typeof SosAckResponse>
 export type EnclaveAuditInput = {
   readonly category: AuditCategory
   readonly resultKind: AuditResultKind
@@ -36,7 +46,7 @@ export type EnclaveSyncClient = {
   readonly origin: string
   checkHealth(): (EnclaveHealth | undefined)!unknown
   appendAudit(body: EnclaveAuditInput): boolean!unknown
-  syncEmergencySos(action: EnclaveSosAction): boolean!unknown
+  syncEmergencySos(request: EnclaveSosRequest): (EnclaveSosAck | undefined)!unknown
   syncEmergencyBreakGlass(): boolean!unknown
 }
 
@@ -118,10 +128,9 @@ export function createEnclaveClient(
       try sendJson("/api/product/enclave/audit", "POST", decodeSyncAck, body)
       return true
     },
-    syncEmergencySos: (action) => effect {
-      if (!configured) return false
-      try sendJson("/api/product/enclave/emergency/sos", "POST", decodeSyncAck, { action })
-      return true
+    syncEmergencySos: (request) => effect {
+      if (!configured) return undefined
+      return try sendJson("/api/product/enclave/emergency/sos", "POST", decodeSosAck, request)
     },
     syncEmergencyBreakGlass: () => effect {
       if (!configured) return false

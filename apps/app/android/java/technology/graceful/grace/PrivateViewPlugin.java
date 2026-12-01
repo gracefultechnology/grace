@@ -3,30 +3,36 @@ package technology.graceful.grace;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.view.View;
 import android.view.WindowManager;
+import androidx.lifecycle.Lifecycle;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import java.util.HashSet;
+import java.util.Set;
 
 @CapacitorPlugin(name = "GracePrivateView")
 public final class PrivateViewPlugin extends Plugin {
  private static final String ACTION_TERMINATE_REMOTE_SESSION = "technology.graceful.grace.ACTION_TERMINATE_REMOTE_SESSION";
+ private static final long DIALER_OPEN_WAIT_MS = 3000L;
+ private final Handler mainHandler = new Handler(Looper.getMainLooper());
+ private final Set<PluginCall> openingDialer = new HashSet<>();
  private boolean vault;
  private boolean browser;
  private boolean account;
  private boolean remoteRedacted;
- private boolean phiDocs;
- private boolean payment;
 
  private void applyWindowProtection(Activity current) {
-  boolean protectedView = vault || browser || account || remoteRedacted || phiDocs || payment;
+  boolean protectedView = vault || browser || account || remoteRedacted;
   if (protectedView) current.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
   else current.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -81,7 +87,7 @@ public final class PrivateViewPlugin extends Plugin {
  @PluginMethod public void protect(PluginCall call) {
   String view = call.getString("view");
   Boolean active = call.getBoolean("active");
-  if (active == null || !("vault".equals(view) || "browser".equals(view) || "account".equals(view) || "remoteRedacted".equals(view) || "phi_docs".equals(view) || "payment".equals(view))) {
+  if (active == null || !("vault".equals(view) || "browser".equals(view) || "account".equals(view) || "remoteRedacted".equals(view))) {
    call.reject("Invalid private view");
    return;
   }
@@ -100,8 +106,6 @@ public final class PrivateViewPlugin extends Plugin {
     case "vault" -> vault = active;
     case "browser" -> browser = active;
     case "account" -> account = active;
-    case "phi_docs" -> phiDocs = active;
-    case "payment" -> payment = active;
     default -> remoteRedacted = active;
    }
    applyWindowProtection(current);
@@ -153,25 +157,60 @@ public final class PrivateViewPlugin extends Plugin {
   });
  }
 
+ private boolean canCall(Activity current) {
+  PackageManager packages = current.getPackageManager();
+  return packages.hasSystemFeature(PackageManager.FEATURE_TELEPHONY)
+   || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && packages.hasSystemFeature(PackageManager.FEATURE_TELEPHONY_CALLING));
+ }
+
+ private void resolveDial(PluginCall call, String status) {
+  call.resolve(new JSObject().put("status", status));
+ }
+
+ @Override protected void handleOnPause() {
+  super.handleOnPause();
+  openingDialer.forEach(call -> resolveDial(call, "opened"));
+  openingDialer.clear();
+ }
+
+ @Override protected void handleOnDestroy() {
+  mainHandler.removeCallbacksAndMessages(null);
+  openingDialer.clear();
+  super.handleOnDestroy();
+ }
+
  @PluginMethod public void dialEmergency(PluginCall call) {
   Activity activity = getActivity();
   if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
-   call.resolve(new JSObject().put("status", "unavailable"));
+   resolveDial(call, "unavailable");
    return;
   }
   activity.runOnUiThread(() -> {
    Activity current = getActivity();
    if (current == null || current.isFinishing() || current.isDestroyed()) {
-    call.resolve(new JSObject().put("status", "unavailable"));
+    resolveDial(call, "unavailable");
     return;
    }
+   if (!canCall(current)) {
+    resolveDial(call, "unavailable");
+    return;
+   }
+   boolean inFront = getActivity().getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.RESUMED);
    try {
     current.startActivity(new Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", "911", null))
      .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-    call.resolve(new JSObject().put("status", "opened"));
    } catch (ActivityNotFoundException | SecurityException unavailable) {
-    call.resolve(new JSObject().put("status", "unavailable"));
+    resolveDial(call, "unavailable");
+    return;
    }
+   if (!inFront) {
+    resolveDial(call, "unconfirmed");
+    return;
+   }
+   openingDialer.add(call);
+   mainHandler.postDelayed(() -> {
+    if (openingDialer.remove(call)) resolveDial(call, "unconfirmed");
+   }, DIALER_OPEN_WAIT_MS);
   });
  }
 
