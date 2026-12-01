@@ -15,10 +15,10 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function stubAccountFetch() {
+function stubAccountFetch(account: { readonly id: string; readonly email: null } | null = null) {
   vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
     const url = new URL(input instanceof Request ? input.url : String(input), location.href);
-    if (url.pathname === "/api/auth/session") return Promise.resolve(Response.json({ account: null }));
+    if (url.pathname === "/api/auth/session") return Promise.resolve(Response.json({ account }));
     if (url.pathname === "/api/auth/providers") return Promise.resolve(Response.json({ google: true, email: true, sms: false }));
     return Promise.resolve(new Response(null, { status: 404 }));
   });
@@ -118,7 +118,8 @@ it('graceSpeech scope teardown disarms remoteStopArmed before configure(null) wi
 });
 
 it('graceSpeech suspends native remoteStopArmed while WebView mic is open and re-arms on close (spec/app/wake.md, "Story: Call Grace from any app or while the screen sleeps"; spec/shared/remoteSession.md, "Story: Guarantee unstoppable sub-150ms local senior kill switches")', async () => {
-  stubAccountFetch();
+  const account = { id: "talking-senior", email: null } as const;
+  stubAccountFetch(account);
   const wake = makeFakeWakePort({ blockConfigureWhenRemoteStopArmed: true });
   const restoreMic = stubWebViewMic(wake.events);
   const runtime = ManagedRuntime.make(application(undefined, undefined, { native: false, wake: wake.port, care: { remoteRequests: caregiverRequest } }));
@@ -133,10 +134,13 @@ it('graceSpeech suspends native remoteStopArmed while WebView mic is open and re
     }));
     await wake.waitUntilArmed();
     expect(wake.isRemoteStopArmed()).toBe(true);
+    await runtime.runPromise(Effect.flatMap(Workspaces, (workspace) =>
+      Stream.runHead(Stream.filter(workspace.changes, (state) => state.device.reasoningAvailable))));
 
     const beforeTalk = wake.events.length;
-    localStorage.setItem("grace/voice-disclosure/talk", voiceDisclosure);
-    const notice = await runtime.runPromise(Effect.flatMap(SpeechActions, (speech) => speech.talk({ scope: undefined, use: "talk" })));
+    const scope = `web/${account.id}`;
+    localStorage.setItem(`grace/voice-disclosure/${scope}`, voiceDisclosure);
+    const notice = await runtime.runPromise(Effect.flatMap(SpeechActions, (speech) => speech.talk({ scope, use: "talk" })));
     expect(notice).toBeUndefined();
 
     const talkEvents = wake.events.slice(beforeTalk);
