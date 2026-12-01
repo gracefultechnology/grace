@@ -1,4 +1,4 @@
-// spec/app/shell.md, "A pinned tablet starts only Grace, the web browser and the system dialer"; spec/app/shell.md, "A pinned tablet keeps the power menu, the lock screen and Home, and nothing that shares the screen"; spec/app/shell.md, "A managed tablet refuses safe mode and apps from outside an app store"; spec/app/shell.md, "Support with the tablet in hand can unpin Grace until she next starts"
+// spec/app/shell.md, "A pinned tablet starts only Grace and the web browser"; spec/app/shell.md, "A pinned tablet keeps the power menu, the lock screen and Home, and nothing that shares the screen"; spec/app/shell.md, "A managed tablet refuses safe mode and apps from outside an app store"; spec/app/shell.md, "Support with the tablet in hand can unpin Grace until she next starts"
 package technology.graceful.grace;
 
 import android.Manifest;
@@ -14,8 +14,6 @@ import android.content.pm.ResolveInfo;
 import android.net.Uri;
 import android.os.Build;
 import android.os.UserManager;
-import android.telecom.TelecomManager;
-import java.util.LinkedHashSet;
 import java.util.TreeSet;
 
 public final class GraceDeviceOwner extends DeviceAdminReceiver {
@@ -57,10 +55,9 @@ public final class GraceDeviceOwner extends DeviceAdminReceiver {
  }
 
  static void pin(Activity activity) {
-  if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || heldForSupport || !manages(activity)) return;
+  if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || heldForSupport || !manages(activity) || pinned(activity)) return;
   ComponentName admin = new ComponentName(activity, GraceDeviceOwner.class);
   activity.getSystemService(DevicePolicyManager.class).setLockTaskPackages(admin, opened(activity));
-  if (pinned(activity)) return;
   try { activity.startLockTask(); }
   catch (IllegalArgumentException | IllegalStateException notInFront) { }
  }
@@ -74,18 +71,7 @@ public final class GraceDeviceOwner extends DeviceAdminReceiver {
   packages.add(context.getPackageName());
   Intent web = new Intent(Intent.ACTION_VIEW, Uri.parse("https:")).addCategory(Intent.CATEGORY_BROWSABLE);
   for (ResolveInfo browser : context.getPackageManager().queryIntentActivities(web, PackageManager.MATCH_ALL)) packages.add(browser.activityInfo.packageName);
-  packages.addAll(dialers(context));
   return packages.toArray(new String[0]);
- }
-
- static LinkedHashSet<String> dialers(Context context) {
-  LinkedHashSet<String> dialers = new LinkedHashSet<>();
-  TelecomManager telecom = context.getSystemService(TelecomManager.class);
-  if (telecom == null) return dialers;
-  dialers.add(telecom.getDefaultDialerPackage());
-  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) dialers.add(telecom.getSystemDialerPackage());
-  dialers.remove(null);
-  return dialers;
  }
 
  private static void lockTaskChanged(Context context) {

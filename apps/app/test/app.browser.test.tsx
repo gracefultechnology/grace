@@ -673,7 +673,7 @@ async function revealAndEditPassword(isShown: () => boolean) {
   await expect.element(page.getByText("New account", { exact: true })).toBeVisible();
 }
 
-it('Manage my saved passwords privately (spec/app/index.md, "Story: Manage my saved passwords privately"; spec/app/shell.md, "A pinned tablet starts only Grace, the web browser and the system dialer")', async () => {
+it('Manage my saved passwords privately (spec/app/index.md, "Story: Manage my saved passwords privately"; spec/app/shell.md, "A pinned tablet starts only Grace and the web browser")', async () => {
   let lockRequests = 0;
   let edited = false;
   let shown = false;

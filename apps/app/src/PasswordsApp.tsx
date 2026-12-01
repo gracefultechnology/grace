@@ -1,4 +1,4 @@
-// spec/app/index.md, "Story: Manage my saved passwords privately"; spec/app/shell.md, "A pinned tablet starts only Grace, the web browser and the system dialer"
+// spec/app/index.md, "Story: Manage my saved passwords privately"; spec/app/shell.md, "A pinned tablet starts only Grace and the web browser"
 import { Button, Dialog, DialogActions, DialogClose, DialogContent, DialogTitle, DialogTrigger, EmptyState, GuideRing, SearchField } from "@repo/ui";
 import { Effect } from "effect";
 import { ChevronRight, KeyRound, Plus } from "lucide-react";

@@ -331,12 +331,10 @@ status bar off, so the notification shade and Quick Settings, with Screen
 record and Cast, never open. A tablet she does not manage, such as a
 developer's phone, is left as Android set it up: Grace has no right to lock it.
 
-### A pinned tablet starts only Grace, the web browser and the system dialer
+### A pinned tablet starts only Grace and the web browser
 
 While Grace is pinned, Android starts no app in a window of its own except
-Grace, the web browsers installed on the tablet, and the tablet's system
-dialer, so that SOS and direct 911 can open the dialer on 911
-([emergencyResponse.md](../shared/emergencyResponse.md)). The browser stays open to
+Grace and the web browsers installed on the tablet. The browser stays open to
 Grace because Grace account sign-in, Google consent on the web, billing and
 approval of a password backup open there, and Back or Home returns to Grace
 from it. The app store, Android's settings and every other app do not start,
@@ -355,7 +353,7 @@ open](./browserControls.md#only-the-person-can-open-a-verification-app-from-the-
 while Open Grace Email still shows the connected inbox.
 
 ```quint
-type AndroidApp = GraceApp | WebBrowser | SystemDialer | AppStore | AndroidSettings | OtherApps
+type AndroidApp = GraceApp | WebBrowser | AppStore | AndroidSettings | OtherApps
 type SystemControl = PowerMenu | LockScreen | HomeButton | Notifications | QuickSettings | RecentAppsGesture
 type TabletRestriction = NoSafeMode | NoUnknownApps | NoLocationChange | NoUsbDebugging
 type Tablet = { managed: bool, heldForSupport: bool }
@@ -365,10 +363,10 @@ pure def startsOnItsOwn(tablet: Tablet, androidApp: AndroidApp): bool = not(pinn
 pure def offersAutofillSetup(lockTaskActive: bool): bool = not(lockTaskActive)
 pure def lawAPinnedTabletStartsOnlyGraceAndTheBrowser(tablet: Tablet, androidApp: AndroidApp): bool =
   (offersAutofillSetup(pinned(tablet)) iff startsOnItsOwn(tablet, AndroidSettings)) and
-  (pinned(tablet) implies (startsOnItsOwn(tablet, androidApp) iff (androidApp == GraceApp or androidApp == WebBrowser or androidApp == SystemDialer)))
+  (pinned(tablet) implies (startsOnItsOwn(tablet, androidApp) iff (androidApp == GraceApp or androidApp == WebBrowser)))
 pure val tabletValues: Set[Tablet] = Set({ managed: true, heldForSupport: false }, { managed: true, heldForSupport: true },
   { managed: false, heldForSupport: false }, { managed: false, heldForSupport: true })
-pure val androidAppValues: Set[AndroidApp] = Set(GraceApp, WebBrowser, SystemDialer, AppStore, AndroidSettings, OtherApps)
+pure val androidAppValues: Set[AndroidApp] = Set(GraceApp, WebBrowser, AppStore, AndroidSettings, OtherApps)
 ```
 
 ### A pinned tablet keeps the power menu, the lock screen and Home, and nothing that shares the screen

@@ -163,17 +163,6 @@ public final class PrivateViewPlugin extends Plugin {
    || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && packages.hasSystemFeature(PackageManager.FEATURE_TELEPHONY_CALLING));
  }
 
- private boolean openDialer(Activity current) {
-  for (String dialer : GraceDeviceOwner.dialers(current)) {
-   try {
-    current.startActivity(new Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", "911", null))
-     .setPackage(dialer).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-    return true;
-   } catch (ActivityNotFoundException | SecurityException unavailable) { }
-  }
-  return false;
- }
-
  private void resolveDial(PluginCall call, String status) {
   call.resolve(new JSObject().put("status", status));
  }
@@ -202,12 +191,15 @@ public final class PrivateViewPlugin extends Plugin {
     resolveDial(call, "unavailable");
     return;
    }
-   if (!canCall(current)) {
+   if (!canCall(current) || GraceDeviceOwner.pinned(current)) {
     resolveDial(call, "unavailable");
     return;
    }
    boolean inFront = getActivity().getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.RESUMED);
-   if (!openDialer(current)) {
+   try {
+    current.startActivity(new Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", "911", null))
+     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+   } catch (ActivityNotFoundException | SecurityException unavailable) {
     resolveDial(call, "unavailable");
     return;
    }
