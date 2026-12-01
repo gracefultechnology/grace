@@ -1,9 +1,10 @@
 // spec/app/browser.md, "Story: Sign in privately on a website"; spec/app/workspace.md, "Only a current observation of the next outcome advances the plan"
-// spec/app/surface.md, "Story: Use the website under Grace's controls"; spec/app/websiteRequests.md, "Story: Answer what a website asks of me"; spec/app/websiteRequests.md, "Allow asks Android, and a website gets a device only when Android allows it too"; spec/app/websiteRequests.md, "When the app or browser I confirmed does not open, I am told"; spec/app/websiteRequests.md, "Website sign-ins last across tabs and Close browser until browsing data is cleared after one confirmation"; spec/app/browser.md, "Load results must match the tab and request that produced them"; spec/app/websiteRequests.md, "A website's request is held only for the current page of the tab I am looking at"; spec/app/websiteRequests.md, "Looking away from a page ends what it asked, and never accepts it"; spec/app/browser.md, "The padlock shows only on a page that loaded over a secure connection"
+// spec/app/surface.md, "Story: Use the website under Grace's controls"; spec/app/websiteRequests.md, "Story: Answer what a website asks of me"; spec/app/websiteRequests.md, "Allow asks Android, and a website gets a device only when Android allows it too"; spec/app/websiteRequests.md, "When the app or browser I confirmed does not open, I am told"; spec/app/websiteRequests.md, "Website sign-ins last across tabs and Close browser until browsing data is cleared after one confirmation"; spec/app/browser.md, "Load results must match the tab and request that produced them"; spec/app/websiteRequests.md, "A website's request is held only for the current page of the tab I am looking at"; spec/app/websiteRequests.md, "Looking away from a page ends what it asked, and never accepts it"; spec/app/browser.md, "The padlock shows only on a page that loaded over a secure connection"; spec/app/websiteRequests.md, "While Grace is pinned, a website's link opens no other app"
 import type { Rect } from "../gen/app__surface.effect.vibe"
 import { allowsLimitedGuidedEvidence, ordinaryGuidedPage, type GuidedEvidenceUse, type GuidedPageField } from "../gen/app__workspace.effect.vibe"
 import type { Load } from "../gen/app__browser.effect.vibe"
-import type { AndroidOutcome, Answer, AppHandoff, Ask, MessageKind } from "../gen/app__websiteRequests.effect.vibe"
+import { offeredHandoff, type AndroidOutcome, type Answer, type AppHandoff, type Ask, type MessageKind } from "../gen/app__websiteRequests.effect.vibe"
+import type { PreferenceDevice } from "./preferencesPlugin.ts"
 import { type SurfacePlugin, identity } from "./surfacePlugin.ts"
 import {
   AppUnavailable, DialogRequested, DownloadFinished, DownloadRequested, ExternalLinkRequested, FileChooserRequested, IdentityProviderRequested,
@@ -116,6 +117,20 @@ export function walkthroughPageState(
 
 export error PageFailed { cause: unknown }
 
+schema LockTaskStatus { lockTaskActive: boolean }
+
+export type LockTaskDevice = Pick<PreferenceDevice, "getDevice">
+
+export effect function lockTaskActive(device: LockTaskDevice) {
+  const status = try Schema.decodeUnknownEffect(LockTaskStatus)(try tryPromise(() => device.getDevice()))
+  return status.lockTaskActive
+}
+
+effect function pinned(device: LockTaskDevice | undefined) {
+  if (device === undefined) return false
+  return lockTaskActive(device) catch () => true
+}
+
 export data PageEvent {
   Changed { id: PageId; url: Url | undefined; loading: boolean; result: Load; secure: boolean; back: boolean; forward: boolean }
   Crashed { id: PageId }
@@ -217,7 +232,12 @@ effect function reported(heard: Heard) {
   return Result.isSuccess(heard) ? heard.success : undefined
 }
 
-function surfaceEvents(plugin: SurfacePlugin) {
+effect function offered(device: LockTaskDevice | undefined, event: PageEvent) {
+  if (event._tag !== "Asked" || event.ask.tag !== "OtherApp") return event
+  return PageEvent.Asked({ ...event, ask: { ...event.ask, handoff: offeredHandoff(try pinned(device), event.ask.handoff) } })
+}
+
+function surfaceEvents(plugin: SurfacePlugin, device: LockTaskDevice | undefined) {
   const heard = Stream.callback<Heard>((queue) => acquireRelease(
     Effect.orDie(tryPromise(() => Promise.all([
       plugin.addListener("navigationChanged", hear(queue, NavigationChanged, (e) => {
@@ -253,10 +273,10 @@ function surfaceEvents(plugin: SurfacePlugin) {
     ]))),
     (handles) => promise(() => Promise.all(handles.map((h) => h.remove())))
   ))
-  return Stream.filter(Stream.mapEffect(heard, reported), (event) => event !== undefined)
+  return Stream.mapEffect(Stream.filter(Stream.mapEffect(heard, reported), (event) => event !== undefined), (event) => offered(device, event))
 }
 
-function devicePage(plugin: SurfacePlugin) {
+function devicePage(plugin: SurfacePlugin, device: LockTaskDevice | undefined) {
   const call = (run: (p: SurfacePlugin) => Promise<unknown>) => Effect.asVoid(tryPromise({ try: () => run(plugin), catch: (cause) => new PageFailed({ cause }) }))
   const ask = <S extends Schema.ConstraintDecoder<unknown>>(schema: S, run: (p: SurfacePlugin) => Promise<unknown>) =>
     Effect.flatMap(tryPromise({ try: () => run(plugin), catch: (cause) => new PageFailed({ cause }) }),
@@ -319,15 +339,19 @@ function devicePage(plugin: SurfacePlugin) {
       observablePages.delete(id)
       try call((p) => p.destroySurface(own(id)))
     },
-    reply: (reply) => call((p) => answerPage(p, own(reply.id), reply)),
+    reply: effect (reply) => {
+      if (reply.ask.tag === "OtherApp" && reply.answer === "OpenOtherApp" && offeredHandoff(try pinned(device), reply.ask.handoff) === "RefusedLink")
+        throw new PageFailed({ cause: "Android opens no other app while Grace is pinned." })
+      try call((p) => answerPage(p, own(reply.id), reply))
+    },
     grant: (id, key) => Effect.catch(
       Effect.map(ask(SitePermissionAnswer, (p) => p.answerSitePermission({ ...own(id), requestId: key, grant: true })), (r) => outcomes[r.outcome]),
       (failed) => Schema.is(PermissionClosed)(failed.cause) ? Effect.succeed(outcomes.ended) : Effect.fail(failed)),
     purge: () => Effect.map(ask(PurgeResult, (p) => p.purgeProfiles({ ...identity, profileKey })), (r) => r.clean === true),
-    events: surfaceEvents(plugin)
+    events: surfaceEvents(plugin, device)
   })
 }
 
-export function nativePage(plugin: SurfacePlugin | undefined) {
-  return plugin === undefined ? webPage() : devicePage(plugin)
+export function nativePage(plugin: SurfacePlugin | undefined, device?: LockTaskDevice) {
+  return plugin === undefined ? webPage() : devicePage(plugin, device)
 }
