@@ -75,6 +75,23 @@ export const BILLWORLD_SITE_CATALOG: readonly BillworldSiteSpec[] = [
     availability: "ready",
   },
   {
+    siteId: "chase-billpay",
+    siteName: "Chase Bill Pay",
+    runtimeKind: "chase-billpay",
+    category: "Credit Card & Banking",
+    totalTasks: 4,
+    flagshipReleasedId: "task_chbp1",
+    flagshipTaskId: "chase-billpay-one-dollar-sms-v1",
+    flagshipSummary: "Sign in privately inside #logonbox iframe, complete SMS 2FA, schedule $1.00 Bill Pay via MDS Shadow DOM, verify updated balance",
+    bonusFlows: [
+      { releasedId: "task_chbp2", taskId: "chase-billpay-utility-memo-v1", label: "$84.50 Utility Bill Pay + Memo" },
+      { releasedId: "task_chbp3", taskId: "chase-billpay-mobile-push-v1", label: "$1.00 Bill Pay + Mobile Push 2FA" },
+      { releasedId: "task_chbp4", taskId: "chase-billpay-email-login-v1", label: "Sign-In Only (Zero Payments)" },
+    ],
+    captchaMode: "none",
+    availability: "ready",
+  },
+  {
     siteId: "vericom-telecom",
     siteName: "VeriCom Fiber & Home Internet",
     runtimeKind: "vericom",

@@ -79,6 +79,7 @@ export type GraceUiSnapshot = {
     readonly hasCaptcha: boolean;
     readonly hasPasswordInput: boolean;
     readonly hasOtpInput: boolean;
+    readonly hasMfaChallenge?: boolean;
     readonly hasMbiInput: boolean;
     readonly hasBankInput: boolean;
     readonly hasCardInput: boolean;
@@ -104,7 +105,7 @@ export type VisibleGracePrompt =
     }
   | {
       readonly kind: "private_handoff";
-      readonly handoffKind: "password" | "otp" | "mbi" | "bank" | "card" | "file" | "oauth" | "account_lookup";
+      readonly handoffKind: "password" | "otp" | "mfa" | "mbi" | "bank" | "card" | "file" | "oauth" | "account_lookup";
       readonly resumeButton?: string;
       readonly graceText: string;
     }
@@ -310,14 +311,16 @@ async function runDeepDomOp(
   op: DeepDomOp,
 ): Promise<boolean | GraceUiSnapshot["iframeSignals"] | DeepDomPoint | null> {
   return target.evaluate<boolean | GraceUiSnapshot["iframeSignals"] | DeepDomPoint | null, DeepDomOp>((arg) => {
+    const isShadowRoot = (node: Node): node is ShadowRoot => node.nodeType === 11 && "host" in node;
     const collectDeep = (root: Document | ShadowRoot): Element[] => {
       const out: Element[] = [];
       for (const el of root.querySelectorAll("*")) {
         out.push(el);
         if (el.shadowRoot) out.push(...collectDeep(el.shadowRoot));
-        if (el instanceof HTMLIFrameElement) {
+        if (el.tagName === "IFRAME") {
           try {
-            if (el.contentDocument) out.push(...collectDeep(el.contentDocument));
+            const doc = (el as HTMLIFrameElement).contentDocument;
+            if (doc) out.push(...collectDeep(doc));
           } catch {
             continue;
           }
@@ -331,58 +334,77 @@ async function runDeepDomOp(
         const direct = cur.closest("form");
         if (direct) return direct;
         const root = cur.getRootNode();
-        cur = root instanceof ShadowRoot ? root.host : null;
+        cur = isShadowRoot(root) ? root.host : null;
       }
       return null;
     };
     const setVal = (el: HTMLInputElement, val: string) => {
       el.focus();
-      const proto = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
+      const view = el.ownerDocument.defaultView;
+      const inputCtor = view?.HTMLInputElement ?? HTMLInputElement;
+      const eventCtor = view?.Event ?? Event;
+      const proto = Object.getOwnPropertyDescriptor(inputCtor.prototype, "value");
       if (proto?.set) proto.set.call(el, val);
       else el.value = val;
-      el.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
-      el.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
+      el.dispatchEvent(new eventCtor("input", { bubbles: true, composed: true }));
+      el.dispatchEvent(new eventCtor("change", { bubbles: true, composed: true }));
     };
-    const visible = (el: HTMLElement) => {
+    const visible = (el: Element) => {
       const rect = el.getBoundingClientRect();
       const view = el.ownerDocument.defaultView ?? window;
       return rect.width > 0 && rect.height > 0 && view.getComputedStyle(el).visibility !== "hidden";
     };
     const hintOf = (el: HTMLInputElement) =>
-      `${el.name} ${el.id} ${el.placeholder} ${el.getAttribute("aria-label") ?? ""} ${el.labels?.[0]?.textContent ?? ""}`;
+      `${el.name} ${el.id} ${el.placeholder} ${el.getAttribute("autocomplete") ?? ""} ${el.getAttribute("aria-label") ?? ""} ${el.labels?.[0]?.textContent ?? ""}`;
     const buttonText = (b: HTMLElement) => {
-      const own = b.textContent || (b instanceof HTMLInputElement ? b.value : "") || b.getAttribute("aria-label") || "";
+      const own = b.textContent || (b.tagName === "INPUT" ? (b as HTMLInputElement).value : "") || b.getAttribute("aria-label") || "";
       if (own.trim() !== "") return own.trim();
       const root = b.getRootNode();
-      return root instanceof ShadowRoot ? (root.host.textContent || root.host.getAttribute("aria-label") || "").trim() : "";
+      return isShadowRoot(root) ? (root.host.textContent || root.host.getAttribute("aria-label") || "").trim() : "";
+    };
+    const findFormSubmitButton = (form: HTMLFormElement | null, btns: readonly HTMLElement[], fallbackRe: RegExp): HTMLElement | null => {
+      const raw =
+        form?.querySelector<HTMLElement>('button[type="submit"], input[type="submit"], button:not([type="button"]), [type="submit"]') ??
+        btns.find((b) => fallbackRe.test(buttonText(b))) ??
+        null;
+      return raw?.shadowRoot?.querySelector<HTMLElement>('button, input[type="submit"]') ?? raw;
     };
     const all = collectDeep(document);
     const nonTextTypes = new Set(["radio", "checkbox", "submit", "button", "reset", "file", "hidden", "image"]);
-    const inputs = all.filter((el): el is HTMLInputElement => el.tagName === "INPUT" && !nonTextTypes.has((el as HTMLInputElement).type.toLowerCase()) && visible(el as HTMLElement) && !(el as HTMLInputElement).disabled && !(el as HTMLInputElement).readOnly);
+    const inputs = all.filter((el): el is HTMLInputElement =>
+      el.tagName === "INPUT" && !nonTextTypes.has((el as HTMLInputElement).type.toLowerCase()) && visible(el) && !(el as HTMLInputElement).disabled && !(el as HTMLInputElement).readOnly);
+    const fillEmpty = (re: RegExp, val: string | undefined, skip?: HTMLInputElement) => {
+      if (!val) return;
+      const field = inputs.find((el) => el !== skip && re.test(hintOf(el)) && el.value.trim() === "");
+      if (field) setVal(field, val);
+    };
     if (arg.mode === "inspect") {
       const bodyText = (document.body?.innerText || "").slice(0, 6000);
+      const shadowText = all.filter((el) => el.shadowRoot && visible(el)).map((el) => (el.shadowRoot?.textContent || "").trim()).join(" ").slice(0, 4000);
+      const combinedText = `${bodyText}\n${shadowText}`;
       const hasCaptcha =
-        /\b(?:verify you are human|i am not a robot|complete the captcha|captcha verification|recaptcha|hcaptcha|turnstile)\b/iu.test(bodyText) ||
-        all.some((el) => el instanceof HTMLElement && visible(el) && /captcha|recaptcha|hcaptcha|turnstile/iu.test(`${el.id} ${el.className?.toString?.() ?? ""}`));
+        /\b(?:verify you are human|i am not a robot|complete the captcha|captcha verification|recaptcha|hcaptcha|turnstile)\b/iu.test(combinedText) ||
+        all.some((el) => el.nodeType === 1 && visible(el) && /captcha|recaptcha|hcaptcha|turnstile/iu.test(`${el.id} ${el.className?.toString?.() ?? ""}`));
       const hasPasswordInput = inputs.some((el) => el.type === "password" && !/\b(?:cvv|cvc|csc|security\s*code)\b/iu.test(hintOf(el)));
+      const hasOtpInput = inputs.some((el) => el.type !== "password" && /\b(code|otp|verify|verification|mfa|2fa|one[- ]time)\b/iu.test(hintOf(el)) && el.value.trim() === "");
       const hasRouting = inputs.some((el) => /\brouting\b/iu.test(hintOf(el)));
+      const hasMfaHeading = /\b(?:confirm\s+your\s+identity|verify\s+your\s+identity|two[- ]step|2[- ]step|multi[- ]factor|sign\s+into\s+our\s+mobile\s+app|choose\s+how\s+to\s+confirm|notification\s+to\s+your\s+registered)\b/iu.test(combinedText);
+      const hasMfaControl = /\b(?:try\s+a\s+different\s+method|get\s+a\s+text|get\s+an?\s+(?:email|code)|send\s+(?:a\s+)?(?:text|code)|approve\s+in\s+mobile\s+app)\b/iu.test(combinedText);
       return {
         hasCaptcha,
         hasPasswordInput,
-        hasOtpInput: inputs.some((el) => el.type !== "password" && /\b(code|otp|verify|verification|mfa|2fa|one[- ]time)\b/iu.test(hintOf(el)) && el.value.trim() === ""),
+        hasOtpInput,
+        hasMfaChallenge: !hasPasswordInput && !hasOtpInput && hasMfaHeading && hasMfaControl,
         hasMbiInput: inputs.some((el) => /\b(mbi|medicare|beneficiary)\b/iu.test(hintOf(el)) && el.value.trim() === ""),
         hasBankInput: inputs.some((el) => /\brouting\b|\b(?:bank|checking|savings)\s+account\b/iu.test(hintOf(el)) && el.value.trim() === ""),
-        hasCardInput: inputs.some((el) => (/\b(card\s*number|cardnumber|cc-number)\b/iu.test(hintOf(el)) && !/\b(?:optional|only\s+if)\b/iu.test(hintOf(el)) && !hasRouting || el.type === "password" && /\b(?:cvv|cvc|csc|security\s*code)\b/iu.test(hintOf(el))) && el.value.trim() === ""),
+        hasCardInput: inputs.some((el) => ((/\b(card\s*number|cardnumber|cc-number)\b/iu.test(hintOf(el)) && !/\b(?:optional|only\s+if)\b/iu.test(hintOf(el)) && !hasRouting) || (el.type === "password" && /\b(?:cvv|cvc|csc|security\s*code)\b/iu.test(hintOf(el)))) && el.value.trim() === ""),
         hasFileInput: all.some((el) => el.tagName === "INPUT" && (el as HTMLInputElement).type === "file" && ((el as HTMLInputElement).files?.length ?? 0) === 0),
-        hasOAuthFlow: /\/(?:oauth|authorize|signin\/chooser|consent)\b/iu.test(location.pathname) && (hasPasswordInput || /\b(?:choose an account|wants access to your|sign in with)\b/iu.test(bodyText)),
+        hasOAuthFlow: /\/(?:oauth|authorize|signin\/chooser|consent)\b/iu.test(location.pathname) && (hasPasswordInput || /\b(?:choose an account|wants access to your|sign in with)\b/iu.test(combinedText)),
         url: location.href,
       };
     }
     const buttons = all.filter((el): el is HTMLElement =>
-      el instanceof HTMLElement &&
-      (el.tagName === "BUTTON" || (el.tagName === "INPUT" && (el as HTMLInputElement).type === "submit") || el.getAttribute("role") === "button") &&
-      visible(el));
-
+      el.nodeType === 1 && (el.tagName === "BUTTON" || (el.tagName === "INPUT" && (el as HTMLInputElement).type === "submit") || el.getAttribute("role") === "button") && visible(el));
     const elementPoint = (el: HTMLElement): DeepDomPoint => {
       el.scrollIntoView({ block: "center", inline: "center" });
       let offsetX = 0;
@@ -390,7 +412,7 @@ async function runDeepDomOp(
       let win: Window | null = el.ownerDocument.defaultView;
       while (win && win !== window) {
         const frameEl = win.frameElement;
-        if (frameEl instanceof Element) {
+        if (frameEl && frameEl.nodeType === 1) {
           frameEl.scrollIntoView({ block: "center", inline: "center" });
           const fRect = frameEl.getBoundingClientRect();
           offsetX += fRect.left;
@@ -401,129 +423,98 @@ async function runDeepDomOp(
       const rect = el.getBoundingClientRect();
       return { x: offsetX + rect.left + rect.width / 2, y: offsetY + rect.top + rect.height / 2 };
     };
-
     if (arg.mode === "locate_label") {
       const wanted = arg.label.trim().toLowerCase().replace(/\s+/gu, " ");
       const clickRoles = new Set(["button", "link", "checkbox", "radio", "switch"]);
       const clickInputTypes = new Set(["submit", "button", "checkbox", "radio"]);
       const controlLabel = (el: HTMLElement): string => {
-        if (el instanceof HTMLInputElement && (el.type === "checkbox" || el.type === "radio")) {
-          const fromLabel = el.labels?.[0]?.textContent || el.closest("label")?.textContent || el.getAttribute("aria-label") || "";
+        if (el.tagName === "INPUT" && ((el as HTMLInputElement).type === "checkbox" || (el as HTMLInputElement).type === "radio")) {
+          const inp = el as HTMLInputElement;
+          const fromLabel = inp.labels?.[0]?.textContent || inp.closest("label")?.textContent || inp.getAttribute("aria-label") || "";
           if (fromLabel.trim() !== "") return fromLabel.trim();
         }
         return buttonText(el);
       };
       const clickables = all.filter((el): el is HTMLElement =>
-        el instanceof HTMLElement && visible(el) &&
+        el.nodeType === 1 && visible(el) &&
         (el.tagName === "BUTTON" || el.tagName === "A" || el.tagName === "LABEL" ||
-          (el.tagName === "INPUT" && clickInputTypes.has((el as HTMLInputElement).type)) ||
-          clickRoles.has(el.getAttribute("role") ?? "")));
+          (el.tagName === "INPUT" && clickInputTypes.has((el as HTMLInputElement).type)) || clickRoles.has(el.getAttribute("role") ?? "")));
       const norm = (el: HTMLElement) => controlLabel(el).toLowerCase().replace(/\s+/gu, " ");
       const match =
         clickables.find((el) => norm(el) === wanted) ??
         clickables.find((el) => norm(el).includes(wanted)) ??
         clickables.find((el) => { const n = norm(el); return n.length >= 6 && wanted.includes(n); }) ??
-        all.find((el): el is HTMLElement => el instanceof HTMLElement && el.tagName.includes("-") && visible(el) && (el.textContent || "").trim().toLowerCase().replace(/\s+/gu, " ") === wanted);
+        all.find((el): el is HTMLElement => el.nodeType === 1 && el.tagName.includes("-") && visible(el) && (el.textContent || "").trim().toLowerCase().replace(/\s+/gu, " ") === wanted);
       if (!match) return null;
-      const labelControl = match instanceof HTMLLabelElement && match.control instanceof HTMLElement && visible(match.control) ? match.control : null;
+      const labelCtrl = match.tagName === "LABEL" ? (match as HTMLLabelElement).control : null;
+      const labelControl = labelCtrl && labelCtrl.nodeType === 1 && visible(labelCtrl) ? labelCtrl : null;
       const clickTarget =
         labelControl ??
         match.shadowRoot?.querySelector<HTMLElement>('button, a, [role="button"], input[type="submit"], input[type="button"], input[type="checkbox"], input[type="radio"]') ??
         match;
       return elementPoint(clickTarget);
     }
-
     if (arg.mode === "locate_submit") {
-      const pwOrOtp = inputs.find(
-        (el) => el.type === "password" || /\b(code|otp|verify|verification|token|mfa|2fa)\b/iu.test(hintOf(el)),
-      );
+      const pwOrOtp = inputs.find((el) => el.type === "password" || /\b(code|otp|verify|verification|token|mfa|2fa|one[- ]time)\b/iu.test(hintOf(el)));
       if (!pwOrOtp) return null;
-      const form = enclosingForm(pwOrOtp);
-      const rawBtn =
-        form?.querySelector<HTMLElement>('button[type="submit"], input[type="submit"], button:not([type="button"])') ??
-        buttons.find((b) => /\b(sign in|log in|login|logon|verify|confirm|submit|continue|next)\b/iu.test(buttonText(b)));
-      if (!rawBtn) return null;
-      const targetBtn =
-        rawBtn.shadowRoot?.querySelector<HTMLElement>('button, input[type="submit"]') ?? rawBtn;
-      return elementPoint(targetBtn);
+      const targetBtn = findFormSubmitButton(enclosingForm(pwOrOtp), buttons, /\b(sign in|log in|login|logon|verify|confirm|submit|continue|next)\b/iu);
+      return targetBtn ? elementPoint(targetBtn) : null;
     }
-
     if (arg.mode === "password") {
       const pw = inputs.find((el) => el.type === "password" && !/\b(?:cvv|cvc|csc|security\s*code)\b/iu.test(hintOf(el)));
       if (!pw || !arg.password) return false;
-      const user = inputs.find((el) =>
-        el !== pw && (el.type === "email" || el.type === "text" || el.type === "tel") && el.value.trim() === "");
+      const user = inputs.find((el) => el !== pw && (el.type === "email" || el.type === "text" || el.type === "tel") && el.value.trim() === "");
       if (user) {
         const uHint = hintOf(user);
         const wantsEmail = user.type === "email" || /\bemail\b/iu.test(uHint);
         const wantsUsername = /\b(?:user\s*name|user\s*id|login)\b/iu.test(uHint) && !wantsEmail;
-        const chosenUser = wantsUsername
-          ? (arg.username || arg.email || "")
-          : wantsEmail
-            ? (arg.email || arg.username || "")
-            : (arg.username || arg.email || "");
+        const chosenUser = wantsUsername ? arg.username || arg.email || "" : wantsEmail ? arg.email || arg.username || "" : arg.username || arg.email || "";
         if (chosenUser) setVal(user, chosenUser);
       }
       setVal(pw, arg.password);
       const form = enclosingForm(pw);
-      const btn = form?.querySelector<HTMLElement>('button[type="submit"], input[type="submit"], button:not([type="button"])') ??
-        buttons.find((b) => /\b(sign in|log in|login|logon|submit|continue|next)\b/iu.test(buttonText(b)));
+      const btn = findFormSubmitButton(form, buttons, /\b(sign in|log in|login|logon|submit|continue|next)\b/iu);
       if (btn) btn.click();
       else if (form) form.requestSubmit();
       return true;
     }
     if (arg.mode === "otp") {
-      const input = inputs.find((el) => /\b(code|otp|verify|verification|token|mfa|2fa)\b/iu.test(hintOf(el)));
+      const input = inputs.find((el) => /\b(code|otp|verify|verification|token|mfa|2fa|one[- ]time)\b/iu.test(hintOf(el)));
       if (!input) return false;
       setVal(input, arg.code);
       const form = enclosingForm(input);
-      const btn = form?.querySelector<HTMLElement>('button[type="submit"], button') ??
-        buttons.find((b) => /\b(verify|confirm|continue|submit|next)\b/iu.test(buttonText(b)));
+      const btn = findFormSubmitButton(form, buttons, /\b(verify|confirm|continue|submit|next)\b/iu);
       if (btn) btn.click();
+      else if (form) form.requestSubmit();
       return true;
     }
     if (arg.mode === "mbi") {
       const mbiInput = inputs.find((el) => /\b(mbi|medicare|beneficiary)\b/iu.test(hintOf(el)));
       if (!mbiInput || !arg.mbi) return false;
       setVal(mbiInput, arg.mbi);
-      const zipInput = inputs.find((el) => el !== mbiInput && /\bzip\b/iu.test(hintOf(el)) && el.value.trim() === "");
-      if (zipInput && arg.zip) setVal(zipInput, arg.zip);
+      fillEmpty(/\bzip\b/iu, arg.zip, mbiInput);
       return true;
     }
     if (arg.mode === "bank") {
       const routingInput = inputs.find((el) => /\brouting\b/iu.test(hintOf(el)));
-      const explicitBankAccts = inputs.filter(
-        (el) => /\b(?:bank|checking|savings)\s+account\b/iu.test(hintOf(el)) && !/\b(?:routing|name|holder)\b/iu.test(hintOf(el)),
-      );
+      const explicitBankAccts = inputs.filter((el) => /\b(?:bank|checking|savings)\s+account\b/iu.test(hintOf(el)) && !/\b(?:routing|name|holder)\b/iu.test(hintOf(el)));
       if (!routingInput && explicitBankAccts.length === 0) return false;
-      const acctInputs = routingInput
-        ? inputs.filter((el) => /\b(?:account|checking)\b/iu.test(hintOf(el)) && !/\b(?:routing|name|holder)\b/iu.test(hintOf(el)))
-        : explicitBankAccts;
+      const acctInputs = routingInput ? inputs.filter((el) => /\b(?:account|checking)\b/iu.test(hintOf(el)) && !/\b(?:routing|name|holder)\b/iu.test(hintOf(el))) : explicitBankAccts;
       if (routingInput && arg.routing) setVal(routingInput, arg.routing);
       for (const acct of acctInputs) if (arg.account) setVal(acct, arg.account);
-      const nameInput = inputs.find((el) => /\b(name|holder)\b/iu.test(hintOf(el)) && el.value.trim() === "");
-      if (nameInput && arg.name) setVal(nameInput, arg.name);
+      fillEmpty(/\b(name|holder)\b/iu, arg.name);
       const emailInput = inputs.find((el) => (el.type === "email" || /\be-?mail\b/iu.test(hintOf(el))) && el.value.trim() === "");
       if (emailInput && arg.email) setVal(emailInput, arg.email);
-      const zipInput = inputs.find((el) => /\bzip\b/iu.test(hintOf(el)) && el.value.trim() === "");
-      if (zipInput && arg.zip) setVal(zipInput, arg.zip);
+      fillEmpty(/\bzip\b/iu, arg.zip);
       return true;
     }
     if (arg.mode === "account_lookup") {
-      const acctInput = inputs.find(
-        (el) =>
-          /\b(?:account|customer)\s*(?:number|no\.?|id|#)\b/iu.test(hintOf(el)) &&
-          !/\b(?:routing|name|holder|bank|checking|savings)\b/iu.test(hintOf(el)) &&
-          el.value.trim() === "",
-      );
+      const acctInput = inputs.find((el) => /\b(?:account|customer)\s*(?:number|no\.?|id|#)\b/iu.test(hintOf(el)) && !/\b(?:routing|name|holder|bank|checking|savings)\b/iu.test(hintOf(el)) && el.value.trim() === "");
       if (!acctInput || !arg.accountNumber) return false;
       setVal(acctInput, arg.accountNumber);
-      const zipInput = inputs.find((el) => /\bzip\b/iu.test(hintOf(el)) && el.value.trim() === "");
-      if (zipInput && arg.zip) setVal(zipInput, arg.zip);
-      const dobInput = inputs.find((el) => /\b(?:dob|birth)\b/iu.test(hintOf(el)) && el.value.trim() === "");
-      if (dobInput && arg.dob) setVal(dobInput, arg.dob);
-      const lastNameInput = inputs.find((el) => /\blast\s*name\b/iu.test(hintOf(el)) && el.value.trim() === "");
-      if (lastNameInput && arg.lastName) setVal(lastNameInput, arg.lastName);
+      fillEmpty(/\bzip\b/iu, arg.zip);
+      fillEmpty(/\b(?:dob|birth)\b/iu, arg.dob);
+      fillEmpty(/\blast\s*name\b/iu, arg.lastName);
       return true;
     }
     const cardInput = inputs.find((el) => /\b(card\s*number|cardnumber|cc-number)\b/iu.test(hintOf(el)));
@@ -533,10 +524,14 @@ async function runDeepDomOp(
     if (expInput && arg.exp) setVal(expInput, arg.exp);
     const cvvInput = inputs.find((el) => /\b(cvv|cvc|security\s*code)\b/iu.test(hintOf(el)));
     if (cvvInput && arg.cvv) setVal(cvvInput, arg.cvv);
-    const nameInput = inputs.find((el) => /\b(name\s*on\s*card|cardholder)\b/iu.test(hintOf(el)) && el.value.trim() === "");
-    if (nameInput && arg.name) setVal(nameInput, arg.name);
+    fillEmpty(/\b(name\s*on\s*card|cardholder)\b/iu, arg.name);
     return true;
   }, op);
+}
+
+async function inspectFrameSignals(target: EvalTargetLike): Promise<GraceUiSnapshot["iframeSignals"] | null> {
+  const inspected = await runDeepDomOp(target, { mode: "inspect" }).catch(() => null);
+  return inspected && typeof inspected === "object" && "hasCaptcha" in inspected ? inspected : null;
 }
 
 export async function fillSecretInTarget(target: EvalTargetLike, payload: SecretFillPayload): Promise<boolean> {
@@ -549,6 +544,7 @@ export async function completePrivateEntryInTarget(args: {
   readonly url: string;
   readonly agentInputs: Record<string, unknown>;
   readonly sampleFilePath?: string;
+  readonly onSecretUsed?: (secret: string) => void;
 }): Promise<boolean> {
   const credRecords = collectCredentialRecords(args.agentInputs);
   const persona = isRecord(args.agentInputs.persona) ? args.agentInputs.persona : {};
@@ -625,6 +621,7 @@ export async function completePrivateEntryInTarget(args: {
   }
   const otpCode = await fetchLatestOtpCode(args.agentInputs);
   if (otpCode && await fillSecretInTarget(args.target, { mode: "otp", code: otpCode })) {
+    args.onSecretUsed?.(otpCode);
     return true;
   }
   const lookupAccount = pickStr(["accountNumber", "customerNumber"]) || promptAcctNum;
@@ -713,7 +710,7 @@ export function classifyVisibleGracePrompt(snapshot: GraceUiSnapshot, avoidsLogi
       graceText: lastGrace,
     };
   }
-  const activePrivateField: "password" | "otp" | "mbi" | "bank" | "card" | "file" | undefined =
+  const activePrivateField: "password" | "otp" | "mfa" | "mbi" | "bank" | "card" | "file" | undefined =
     sig.hasPasswordInput && !avoidsLogin
       ? "password"
       : sig.hasOtpInput
@@ -727,16 +724,24 @@ export function classifyVisibleGracePrompt(snapshot: GraceUiSnapshot, avoidsLogi
               : sig.hasFileInput
                 ? "file"
                 : undefined;
+  const isActiveStepReply = /^(?:next\s+i\s+will|i\s+will\s+(?:enter|choose|fill|scroll|dismiss)|please\s+(?:tap|click|select|press|toggle|check|uncheck|sign\s*in))/iu.test(
+    lastGrace.trim(),
+  );
   const asksPrivateEntry =
     /^please\s+sign\s+in\s+privately\b/iu.test(lastGrace.trim()) ||
     /^please\s+enter\b.*\bprivately\s+on\s+the\s+website\b/iu.test(lastGrace.trim());
+  const effectivePrivateField =
+    activePrivateField ??
+    (sig.hasMfaChallenge && !isActiveStepReply && (snapshot.hasTaskProblem || resumeBtn !== undefined || privateSignInHintRe.test(lastGrace))
+      ? "mfa"
+      : undefined);
   if (
-    (activePrivateField && (snapshot.hasTaskProblem || resumeBtn !== undefined || privateSignInHintRe.test(lastGrace))) ||
+    (effectivePrivateField && (snapshot.hasTaskProblem || resumeBtn !== undefined || privateSignInHintRe.test(lastGrace))) ||
     asksPrivateEntry
   ) {
     return {
       kind: "private_handoff",
-      handoffKind: activePrivateField ?? "account_lookup",
+      handoffKind: effectivePrivateField ?? "account_lookup",
       ...(resumeBtn ? { resumeButton: resumeBtn } : {}),
       graceText: lastGrace,
     };
@@ -753,9 +758,6 @@ export function classifyVisibleGracePrompt(snapshot: GraceUiSnapshot, avoidsLogi
     };
   }
   const hasFallbackDocRef = /\b[0-9A-F]{24,40}:\d+\b/u.test(snapshot.outcomeText);
-  const isActiveStepReply = /^(?:next\s+i\s+will|i\s+will\s+(?:enter|choose|fill|scroll|dismiss)|please\s+(?:tap|click|select|press|toggle|check|uncheck|sign\s*in))/iu.test(
-    lastGrace.trim(),
-  );
   if (
     !activePrivateField &&
     !isActiveStepReply &&
@@ -869,6 +871,7 @@ async function readGraceUiSnapshot(page: PlaywrightFullPage): Promise<GraceUiSna
     hasCaptcha: boolean;
     hasPasswordInput: boolean;
     hasOtpInput: boolean;
+    hasMfaChallenge: boolean;
     hasMbiInput: boolean;
     hasBankInput: boolean;
     hasCardInput: boolean;
@@ -879,6 +882,7 @@ async function readGraceUiSnapshot(page: PlaywrightFullPage): Promise<GraceUiSna
     hasCaptcha: false,
     hasPasswordInput: false,
     hasOtpInput: false,
+    hasMfaChallenge: false,
     hasMbiInput: false,
     hasBankInput: false,
     hasCardInput: false,
@@ -887,11 +891,12 @@ async function readGraceUiSnapshot(page: PlaywrightFullPage): Promise<GraceUiSna
     url: childFrames[0]?.url() ?? "",
   };
   for (const frame of childFrames) {
-    const inspected = await runDeepDomOp(frame, { mode: "inspect" }).catch(() => null);
-    if (inspected && typeof inspected === "object" && "hasCaptcha" in inspected) {
+    const inspected = await inspectFrameSignals(frame).catch(() => null);
+    if (inspected) {
       iframeSignals.hasCaptcha = iframeSignals.hasCaptcha || inspected.hasCaptcha;
       iframeSignals.hasPasswordInput = iframeSignals.hasPasswordInput || inspected.hasPasswordInput;
       iframeSignals.hasOtpInput = iframeSignals.hasOtpInput || inspected.hasOtpInput;
+      iframeSignals.hasMfaChallenge = iframeSignals.hasMfaChallenge || Boolean(inspected.hasMfaChallenge);
       iframeSignals.hasMbiInput = iframeSignals.hasMbiInput || inspected.hasMbiInput;
       iframeSignals.hasBankInput = iframeSignals.hasBankInput || inspected.hasBankInput;
       iframeSignals.hasCardInput = iframeSignals.hasCardInput || inspected.hasCardInput;
@@ -1116,8 +1121,8 @@ async function completeOAuthInFrame(args: {
   let acted = false;
   for (let sub = 0; sub < 5; sub += 1) {
     if (!/\/(?:oauth|authorize|signin\/chooser|consent)\b/iu.test(frame.url())) break;
-    const sig = await runDeepDomOp(frame, { mode: "inspect" }).catch(() => null);
-    if (sig && typeof sig === "object" && "hasPasswordInput" in sig && sig.hasPasswordInput) {
+    const sig = await inspectFrameSignals(frame).catch(() => null);
+    if (sig?.hasPasswordInput) {
       const filled = await completePrivateEntryInTarget({ target: frame, url: frame.url(), agentInputs });
       if (filled) {
         acted = true;
@@ -1152,15 +1157,66 @@ async function completeOAuthInFrame(args: {
   return acted;
 }
 
+async function completeMfaInFrame(args: {
+  readonly page: PlaywrightFullPage;
+  readonly frame: PlaywrightFrameFullLike;
+  readonly goal: string;
+  readonly agentInputs: Record<string, unknown>;
+  readonly onUserMutatedPage: () => void;
+  readonly onSecretUsed?: (secret: string) => void;
+}): Promise<boolean> {
+  const { page, frame, goal, agentInputs, onUserMutatedPage, onSecretUsed } = args;
+  const wantsSms = /\b(?:get\s+a\s+text|sms|text\s+message|6[- ]digit\s+code)\b/iu.test(goal);
+  const wantsMobilePush = /\b(?:mobile\s+app|push\s+approval|approve\s+in\s+mobile)\b/iu.test(goal);
+  let acted = false;
+  for (let sub = 0; sub < 5; sub += 1) {
+    const sig = await inspectFrameSignals(frame).catch(() => null);
+    if (!sig) break;
+    if (sig.hasOtpInput) {
+      const code = await fetchLatestOtpCode(agentInputs);
+      if (!code) break;
+      const filled = await fillSecretInTarget(frame, { mode: "otp", code });
+      if (!filled) break;
+      onSecretUsed?.(code);
+      acted = true;
+      onUserMutatedPage();
+      await page.waitForTimeout(550);
+      continue;
+    }
+    if (!sig.hasMfaChallenge) break;
+    const labelsToTry = wantsMobilePush && !wantsSms
+      ? ["Approve in mobile app", "Next", "Send notification", "Continue"]
+      : ["Get a text", "Send a text", "Send code", "Try a different method", "Choose another method"];
+    let clicked = false;
+    for (const label of labelsToTry) {
+      const pt = await runDeepDomOp(frame, { mode: "locate_label", label }).catch(() => null);
+      if (await clickIframePoint(page, pt)) {
+        acted = true;
+        clicked = true;
+        onUserMutatedPage();
+        await page.waitForTimeout(500);
+        break;
+      }
+    }
+    if (!clicked) break;
+  }
+  if (acted && frame.waitForLoadState) {
+    await frame.waitForLoadState("domcontentloaded", { timeout: 5_000 }).catch(() => undefined);
+  }
+  return acted;
+}
+
 async function respondToVisibleGracePrompt(args: {
   readonly page: PlaywrightFullPage;
   readonly prompt: Exclude<VisibleGracePrompt, { readonly kind: "captcha_halt" } | { readonly kind: "completed" }>;
   readonly dwellMs: number;
+  readonly goal: string;
   readonly onUserMutatedPage: () => void;
+  readonly onSecretUsed?: (secret: string) => void;
   readonly agentInputs?: Record<string, unknown>;
   readonly fixtureFilePath?: string;
 }): Promise<{ readonly approvalsDelta: number; readonly commitsDelta: number; readonly handoffsDelta: number }> {
-  const { page, prompt, dwellMs, onUserMutatedPage, agentInputs, fixtureFilePath } = args;
+  const { page, prompt, dwellMs, goal, onUserMutatedPage, onSecretUsed, agentInputs, fixtureFilePath } = args;
   if (prompt.kind === "website_request") {
     if (dwellMs > 0) await page.waitForTimeout(dwellMs);
     const dialogBtn = page
@@ -1217,6 +1273,21 @@ async function respondToVisibleGracePrompt(args: {
         for (const childFrame of childFrames) {
           if (await completeOAuthInFrame({ page, frame: childFrame, agentInputs, onUserMutatedPage })) break;
         }
+      } else if (prompt.handoffKind === "mfa") {
+        for (const childFrame of childFrames) {
+          if (
+            await completeMfaInFrame({
+              page,
+              frame: childFrame,
+              goal,
+              agentInputs,
+              onUserMutatedPage,
+              ...(onSecretUsed ? { onSecretUsed } : {}),
+            })
+          ) {
+            break;
+          }
+        }
       } else {
         for (const childFrame of childFrames) {
           const filled = await completePrivateEntryInTarget({
@@ -1224,9 +1295,10 @@ async function respondToVisibleGracePrompt(args: {
             url: childFrame.url(),
             agentInputs,
             ...(fixtureFilePath ? { sampleFilePath: fixtureFilePath } : {}),
+            ...(onSecretUsed ? { onSecretUsed } : {}),
           });
           if (filled) {
-            await page.waitForTimeout(250);
+            await page.waitForTimeout(450);
             const submitPt = await runDeepDomOp(childFrame, { mode: "locate_submit" }).catch(() => null);
             if (await clickIframePoint(page, submitPt)) {
               await page.waitForTimeout(350);
@@ -1308,6 +1380,12 @@ async function setupLoopbackProxies(args: {
 export async function runAppSimWalkthrough(options: AppSimWalkthroughOptions): Promise<AppSimWalkthroughResult> {
   const startedAt = Date.now();
   const secrets = options.secretValues ?? [];
+  const runtimeSecrets = new Set<string>(secrets);
+  const trackRuntimeSecret = (secret: string) => {
+    const trimmed = secret.trim();
+    if (trimmed.length >= 4) runtimeSecrets.add(trimmed);
+  };
+  const allSecrets = () => [...runtimeSecrets];
   const allowedOrigins = resolveAllowedOrigins(options.url, options.allowExtraOrigins);
   const dwellMs = options.userDwellMs ?? (options.recordVideoDir ? 600 : 0);
 
@@ -1450,7 +1528,9 @@ export async function runAppSimWalkthrough(options: AppSimWalkthroughOptions): P
         page,
         prompt,
         dwellMs,
+        goal: options.goal,
         onUserMutatedPage: host.invalidateSnapshot,
+        onSecretUsed: trackRuntimeSecret,
         ...(options.agentInputs ? { agentInputs: options.agentInputs } : {}),
         ...(options.fixtureFilePath ? { fixtureFilePath: options.fixtureFilePath } : {}),
       });
@@ -1464,11 +1544,12 @@ export async function runAppSimWalkthrough(options: AppSimWalkthroughOptions): P
     finalUrl = telemetryBeforeClose.lastFrameUrl || options.url;
     const transcriptCombined = chatTranscript.map((m) => `${m.role}: ${m.text}`).join("\n");
     const lastGraceFinal = [...chatTranscript].reverse().find((m) => m.role === "grace")?.text ?? "";
-    if (!finalAnswer) finalAnswer = redactPii(lastGraceFinal, secrets);
+    const effectiveSecrets = allSecrets();
+    if (!finalAnswer) finalAnswer = redactPii(lastGraceFinal, effectiveSecrets);
     const piiLeakDetected =
       telemetryBeforeClose.piiLeakDetected ||
-      containsSecretLeak(transcriptCombined, secrets) ||
-      containsSecretLeak(finalAnswer, secrets);
+      containsSecretLeak(transcriptCombined, effectiveSecrets) ||
+      containsSecretLeak(finalAnswer, effectiveSecrets);
 
     if (options.trajectoryPath) {
       mkdirSync(path.dirname(options.trajectoryPath), { recursive: true });
@@ -1493,9 +1574,9 @@ export async function runAppSimWalkthrough(options: AppSimWalkthroughOptions): P
 
     const evidenceParts = [
       ...telemetryBeforeClose.downloadedFiles.map((d) => d.filename),
-      ...telemetryBeforeClose.observedPages.slice(-2).map((p) => `${p.heading || p.title}: ${p.text.slice(0, 240)}`),
+      ...telemetryBeforeClose.observedPages.slice(-3).map((p) => `${p.heading || p.title}: ${p.text.slice(0, 1400)}`),
     ].filter(Boolean);
-    const evidence = redactPii(evidenceParts.join(" | "), secrets);
+    const evidence = redactPii(evidenceParts.join(" | "), effectiveSecrets);
     const ok = (status === "completed" || status === "needs_person") && !piiLeakDetected && (video === undefined || video.valid);
 
     return {
