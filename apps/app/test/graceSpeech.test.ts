@@ -97,7 +97,11 @@ function stubWebViewMic(events: string[]) {
 it('graceSpeech scope teardown disarms remoteStopArmed before configure(null) without deadlocking (spec/app/wake.md, "Story: Call Grace from any app or while the screen sleeps"; spec/shared/remoteSession.md, "Story: Guarantee unstoppable sub-150ms local senior kill switches")', async () => {
   stubAccountFetch();
   const wake = makeFakeWakePort({ blockConfigureWhenRemoteStopArmed: true });
-  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: false, wake: wake.port }));
+  const runtime = ManagedRuntime.make(application(undefined, undefined, {
+    native: false,
+    cloud: { url: "https://cloud.example.test", key: "test" },
+    wake: wake.port,
+  }));
   await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.requestRemoteHelp("CoPilotPointer")));
   await wake.waitUntilArmed();
   expect(wake.isRemoteStopArmed()).toBe(true);
@@ -120,7 +124,11 @@ it('graceSpeech suspends native remoteStopArmed while WebView mic is open and re
   stubAccountFetch();
   const wake = makeFakeWakePort({ blockConfigureWhenRemoteStopArmed: true });
   const restoreMic = stubWebViewMic(wake.events);
-  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: false, wake: wake.port }));
+  const runtime = ManagedRuntime.make(application(undefined, undefined, {
+    native: false,
+    cloud: { url: "https://cloud.example.test", key: "test" },
+    wake: wake.port,
+  }));
   try {
     await runtime.runPromise(Effect.gen(function* () {
       const workspace = yield* Workspaces;

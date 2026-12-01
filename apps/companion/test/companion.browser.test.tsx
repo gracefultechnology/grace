@@ -54,7 +54,7 @@ async function mountCompanion(options: CompanionOptions = {}) {
   return runtime;
 }
 
-it('A fresh launch invents nothing (spec/companion/index.md, "Headers display the senior\'s chosen name and never hardcode Mum")', async () => {
+it(`A fresh launch invents nothing (spec/companion/index.md, "Headers display the senior's chosen name and never hardcode Mum")`, async () => {
   const runtime = await mountCompanion();
   await expect.element(page.getByRole("heading", { level: 1 })).toHaveTextContent("Care recipient");
 
@@ -243,7 +243,7 @@ it('Exercises all 5 companion tabs end to end (spec/companion/index.md, "Story: 
   await expect.element(page.getByText("Password saved to vault")).toBeVisible();
 });
 
-it('Denied biometrics and reasoned deletes (spec/companion/sharedCalendar.md, "Story: Honor senior Take it off veto and require reasons when deleting another author\'s event")', async () => {
+it(`Denied biometrics and reasoned deletes (spec/companion/sharedCalendar.md, "Story: Honor senior Take it off veto and require reasons when deleting another author's event")`, async () => {
   const baseBridge = permissiveNativeBridge();
   const runtime = await mountCompanion({
     session: connectedAs("PrimaryCaregiver"),
