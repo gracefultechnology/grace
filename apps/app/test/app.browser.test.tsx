@@ -3012,9 +3012,9 @@ it('Refresh an email-only sign-in before approving a password backup (spec/app/s
   ]);
 });
 
-it('Open hosted chat and switch accounts (spec/app/conversation.md, "Story: Talk or type without losing the conversation")', async () => {
+it('Open hosted chat and switch accounts (spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/conversation.md, "Each turn sends a bounded window of the transcript")', async () => {
   let owner: string | undefined;
-  const posts: { account: string | null; key: string | null; credentials: RequestCredentials; authorization: string | null }[] = [];
+  const posts: { account: string | null; key: string | null; credentials: RequestCredentials; authorization: string | null; body: unknown }[] = [];
   const interrupted = Promise.withResolvers<void>();
   const discovery = Promise.withResolvers<Response>();
   const loggedOut = Promise.withResolvers<void>();
@@ -3043,8 +3043,9 @@ it('Open hosted chat and switch accounts (spec/app/conversation.md, "Story: Talk
     if (url.pathname === "/api/v1/subscriptions/plans") return Response.json({ plans: [{ key: "plus_monthly" }] });
     if (url.pathname === "/api/v1/chat/completions") {
       const request = new Request(input instanceof Request ? input : url, init);
+      const body: unknown = await request.json();
       posts.push({ account: request.headers.get("x-eliza-account-id"), key: request.headers.get("idempotency-key"),
-        credentials: request.credentials, authorization: request.headers.get("authorization") });
+        credentials: request.credentials, authorization: request.headers.get("authorization"), body });
       const warming = { status: 503, headers: { "x-eliza-admission": "warming", "retry-after": "1" } };
       if (posts.length === 1) return new Response(null, warming);
       if (posts.length === 2) return Response.json({ error: { code: "service_unavailable" } }, warming);
@@ -3080,6 +3081,8 @@ it('Open hosted chat and switch accounts (spec/app/conversation.md, "Story: Talk
   const [first] = posts;
   expect([first.account, first.credentials, first.authorization]).toEqual([owner, "include", null]);
   expect(first.key).toMatch(/^[0-9a-f-]{36}$/);
+  expect(first.body).not.toHaveProperty("max_tokens");
+  expect(first.body).not.toHaveProperty("max_completion_tokens");
   expect(posts.slice(1)).toEqual([first, first]);
   await send("A private second question.");
   await expect.poll(() => posts.length).toBe(4);
