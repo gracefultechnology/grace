@@ -98,6 +98,17 @@ jobs:
           VITE_GRACE_CLOUD_API_ORIGIN="$API_ORIGIN" VITE_GRACE_CLOUD_WEB_ORIGIN="$WEB_ORIGIN" \
             pnpm --filter @repo/app build --outDir "../cloud/.wrangler/assets/$STAGE" --emptyOutDir
           cp -R vendor/eliza/packages/cloud-worker/dist/pages/. "apps/cloud/.wrangler/assets/$STAGE/"
+      - name: Package the tested Worker and stage-specific public assets
+        env:
+          STAGE: ${{ inputs.stage || 'staging' }}
+        run: tar -czf "$RUNNER_TEMP/grace-cloud.tgz" -C apps/cloud dist/bundle/worker.mjs ".wrangler/assets/$STAGE"
+      - name: Retain the tested deployment bundle
+        uses: actions/upload-artifact@v7
+        with:
+          name: grace-cloud-${{ inputs.stage || 'staging' }}-${{ github.sha }}
+          path: ${{ runner.temp }}/grace-cloud.tgz
+          if-no-files-found: error
+          retention-days: 7
       - name: Restore Alchemy local state cache
         if: vars.ALCHEMY_STATE_STORE != 'cloudflare' && vars.R2_STATE_BUCKET == ''
         continue-on-error: true
@@ -122,11 +133,7 @@ jobs:
           DRY_RUN: ${{ inputs.dry_run || false }}
         run: |
           if [[ -z "$CLOUDFLARE_API_TOKEN" ]]; then
-            if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then
-              echo "::notice::Skipping staging Alchemy deploy because CLOUDFLARE_API_TOKEN is not configured."
-              exit 0
-            fi
-            echo "::error::CLOUDFLARE_API_TOKEN secret is required for workflow_dispatch deployments."
+            echo "::error::CLOUDFLARE_API_TOKEN is required to deploy the tested Grace Cloud bundle."
             exit 1
           fi
           pnpm exec alchemy --fast-distilled provider check-env
