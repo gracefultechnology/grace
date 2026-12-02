@@ -11,6 +11,7 @@
 //   entry *.schema, *.contract              imported by the tests vibestack/testing/generate.ts writes under .cache/
 //   cloud entry worker.vibe, migrate.vibe, enclaveMigrate.vibe  the Worker and migrations that wrangler.jsonc, the migrate script and bundle:enclave name as dist/src/*.js
 //   apps @capacitor/android                 the Android host module scripts/android.ts resolves
+//   companion @capacitor/camera             the native module `cap sync` links into apps/companion/android and apps/companion/ios
 //   apps openssl                            the system binary test/tls.ts runs for a local TLS certificate
 //   cli ffmpeg, ffprobe                     system media binaries packages/cli/src/lib/video-media.ts invokes for H.264 showcase recordings
 //   design-system eslint, eslint-plugin-better-tailwindcss, typescript-eslint  loaded by name in vibestack/design/test/design.test.ts
@@ -156,7 +157,8 @@ export default {
         "test/**/*.{ts,tsx,vibe,vibex}"
       ],
       "ignoreDependencies": [
-        "tailwindcss"
+        "tailwindcss",
+        "@capacitor/camera"
       ]
     },
     "apps/cloud": {
