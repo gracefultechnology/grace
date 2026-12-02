@@ -2,6 +2,7 @@
 import type { EventKind, Machine } from "../../gen/companion__sharedCalendar.effect.vibe"
 import { EDITOR_ROLES, FAMILY_ROLES, type HouseholdSession } from "../companionTypes.ts"
 import { actorFor } from "./session.vibe"
+import { sentBy } from "../actors.auth.vibe"
 
 interface CreateCalendarEventInput {
   readonly kind: EventKind
@@ -22,12 +23,12 @@ export function makeCalendarActions(session: HouseholdSession, calendar: Machine
           knownPlace: input.knownPlace.trim(),
           tellSenior: input.tellSenior,
         },
-        by,
+        sentBy(by),
       )
     },
     effect deleteCalendarEvent(reason: string) {
       const by = try actorFor(session, "calendar", FAMILY_ROLES)
-      try calendar.send({ type: "deleteSharedEvent", reason: reason.trim() }, by)
+      try calendar.send({ type: "deleteSharedEvent", reason: reason.trim() }, sentBy(by))
     },
   }
 }

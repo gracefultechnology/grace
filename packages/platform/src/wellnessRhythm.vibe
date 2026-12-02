@@ -15,6 +15,7 @@ import {
   isModuleEnabled,
   machine,
 } from "../gen/platform__wellnessAndEnrichment.effect.vibe"
+import { sentBy } from "./actors.auth.vibe"
 
 export {
   type CarePlanTier,
@@ -53,37 +54,37 @@ export const wellnessRhythmFromMachine = Layer.effect(WellnessRhythmService, eff
       return try wellness.get()
     },
     effect setQuietHours(active: boolean, by: EnrichmentActor) {
-      return try overlayLock.withPermits(1)(wellness.send({ type: "setQuietHours", active }, by))
+      return try overlayLock.withPermits(1)(wellness.send({ type: "setQuietHours", active }, sentBy(by)))
     },
     effect setProactiveOptOut(optedOut: boolean, by: EnrichmentActor) {
-      return try overlayLock.withPermits(1)(wellness.send({ type: "setProactiveOptOut", optedOut }, by))
+      return try overlayLock.withPermits(1)(wellness.send({ type: "setProactiveOptOut", optedOut }, sentBy(by)))
     },
     effect offerCheckIn(by: EnrichmentActor) {
-      return try overlayLock.withPermits(1)(wellness.send({ type: "offerProactiveCheckIn" }, by))
+      return try overlayLock.withPermits(1)(wellness.send({ type: "offerProactiveCheckIn" }, sentBy(by)))
     },
     effect snoozeCheckIn(by: EnrichmentActor) {
-      return try overlayLock.withPermits(1)(wellness.send({ type: "snoozeCheckIn" }, by))
+      return try overlayLock.withPermits(1)(wellness.send({ type: "snoozeCheckIn" }, sentBy(by)))
     },
     effect completeCheckIn(by: EnrichmentActor) {
-      return try overlayLock.withPermits(1)(wellness.send({ type: "completeCheckIn" }, by))
+      return try overlayLock.withPermits(1)(wellness.send({ type: "completeCheckIn" }, sentBy(by)))
     },
     effect resetDailyCheckIns(by: EnrichmentActor) {
-      return try overlayLock.withPermits(1)(wellness.send({ type: "resetDailyCheckIns" }, by))
+      return try overlayLock.withPermits(1)(wellness.send({ type: "resetDailyCheckIns" }, sentBy(by)))
     },
     effect setCarePlanTier(tier: CarePlanTier, by: EnrichmentActor) {
-      return try overlayLock.withPermits(1)(wellness.send({ type: "setCarePlanTier", nextTier: tier }, by))
+      return try overlayLock.withPermits(1)(wellness.send({ type: "setCarePlanTier", nextTier: tier }, sentBy(by)))
     },
     effect toggleModule(modKind: EnrichmentModule, enable: boolean, by: EnrichmentActor) {
-      return try overlayLock.withPermits(1)(wellness.send({ type: "toggleModule", modKind, enableMod: enable }, by))
+      return try overlayLock.withPermits(1)(wellness.send({ type: "toggleModule", modKind, enableMod: enable }, sentBy(by)))
     },
     effect openModule(modKind: EnrichmentModule, by: EnrichmentActor) {
-      return try overlayLock.withPermits(1)(wellness.send({ type: "openModule", modKind }, by))
+      return try overlayLock.withPermits(1)(wellness.send({ type: "openModule", modKind }, sentBy(by)))
     },
     effect closeModule(by: EnrichmentActor) {
-      return try overlayLock.withPermits(1)(wellness.send({ type: "closeModule" }, by))
+      return try overlayLock.withPermits(1)(wellness.send({ type: "closeModule" }, sentBy(by)))
     },
     effect applyApprovedTileChange(nextCount: number, by: EnrichmentActor) {
-      return try overlayLock.withPermits(1)(wellness.send({ type: "applyApprovedHomeTileChange", nextTileCount: nextCount }, by))
+      return try overlayLock.withPermits(1)(wellness.send({ type: "applyApprovedHomeTileChange", nextTileCount: nextCount }, sentBy(by)))
     },
     effect attemptCallOverlay(modKind: EnrichmentModule, by: EnrichmentActor) {
       return try overlayLock.withPermits(1)(effect {
@@ -91,7 +92,7 @@ export const wellnessRhythmFromMachine = Layer.effect(WellnessRhythmService, eff
         const eventType = !canAttachCallOverlayWidget(current, modKind, by) && canBlockUnapprovedInjection(current, modKind, by)
           ? "blockUnapprovedInjection" as const
           : "attachCallOverlayWidget" as const
-        return try wellness.send({ type: eventType, modKind }, by)
+        return try wellness.send({ type: eventType, modKind }, sentBy(by))
       })
     },
   }

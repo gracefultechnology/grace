@@ -2,6 +2,7 @@
 import { biometricFresh, type HelpActor, type Machine } from "../../gen/companion__remoteHelp.effect.vibe"
 import type { CompanionNativeBridge } from "../nativePlugins.ts"
 import { bridgeCall, ensureAllowed } from "./session.vibe"
+import { sentBy } from "../actors.auth.vibe"
 
 export effect function makeBiometricStepUp(bridge: CompanionNativeBridge, help: Machine.Shape) {
   const syncedNanos = try Ref.make(try Clock.currentTimeNanos)
@@ -13,7 +14,7 @@ export effect function makeBiometricStepUp(bridge: CompanionNativeBridge, help: 
       const elapsedSec = ((try Clock.currentTimeNanos) - last) / 1_000_000_000n
       if (elapsedSec > 0n) {
         try Ref.set(syncedNanos, last + elapsedSec * 1_000_000_000n)
-        try Effect.orDie(help.send({ type: "advanceClock", deltaSec: Number(elapsedSec) }, "CompanionHost"))
+        try Effect.orDie(help.send({ type: "advanceClock", deltaSec: Number(elapsedSec) }, sentBy("CompanionHost")))
       }
     })
   }
@@ -26,7 +27,7 @@ export effect function makeBiometricStepUp(bridge: CompanionNativeBridge, help: 
     )
     try ensureAllowed(auth.verified, "Biometric verification was cancelled or failed")
     try syncClock()
-    try help.send({ type: "completeBiometricStepUp" }, by)
+    try help.send({ type: "completeBiometricStepUp" }, sentBy(by))
   }
 }
 

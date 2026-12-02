@@ -3,6 +3,7 @@ import { canScanDocument, type DocVisibility, type Machine } from "../../gen/com
 import { EDITOR_ROLES, PRIMARY_ROLES, newId, type HouseholdSession } from "../companionTypes.ts"
 import type { CompanionNativeBridge } from "../nativePlugins.ts"
 import { actorFor, bridgeCall, ensureAllowed } from "./session.vibe"
+import { sentBy } from "../actors.auth.vibe"
 
 interface DocumentScopesInput {
   readonly visibility: DocVisibility
@@ -21,15 +22,15 @@ export function makeDocumentActions(session: HouseholdSession, bridge: Companion
         "Unlock the vault before scanning a document.",
       )
       const scanned = try bridgeCall("GraceScanner", () => bridge.scanner.scanDocument({ docId }))
-      try vault.send({ type: "scanDocument", docId, ocrResult: scanned.ocrResult }, by)
+      try vault.send({ type: "scanDocument", docId, ocrResult: scanned.ocrResult }, sentBy(by))
     },
     effect verifyDocument() {
       const by = try actorFor(session, "documents", PRIMARY_ROLES)
-      try vault.send({ type: "verifyScannedDocument" }, by)
+      try vault.send({ type: "verifyScannedDocument" }, sentBy(by))
     },
     effect updateDocumentScopes(input: DocumentScopesInput) {
       const by = try actorFor(session, "documents", PRIMARY_ROLES)
-      try vault.send({ type: "updateDocumentScopes", ...input }, by)
+      try vault.send({ type: "updateDocumentScopes", ...input }, sentBy(by))
     },
   }
 }

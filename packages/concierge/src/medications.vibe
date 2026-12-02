@@ -38,6 +38,7 @@ import {
   RXCUI_VALIDATION_ERROR,
   isValidRxCui,
 } from "./providers.vibe"
+import { sentBy } from "./actors.auth.vibe"
 
 export { MedicationsRejected, allowedNonSamdAction, medicationsInitial }
 export type {
@@ -171,7 +172,7 @@ export const medicationsFromMachine = Layer.effect(
       return try sendAuditedStep(
         gate,
         audit,
-        () => medMachine.send(event, by),
+        () => medMachine.send(event, sentBy(by)),
         () => ({ householdId: cleanHousehold, category: "Phi" as const, resultKind, actionCode, by: medAuditActor(by) }),
       )
     }
@@ -201,7 +202,7 @@ export const medicationsFromMachine = Layer.effect(
             const cleanHousehold = try requireAuditHouseholdId(audit, householdId, "Phi", medAuditActor(by))
             const current = try medMachine.get()
             if (!canSendDoseReminder(current, by)) {
-              return try medMachine.send({ type: "sendDoseReminder" }, by)
+              return try medMachine.send({ type: "sendDoseReminder" }, sentBy(by))
             }
             try nonSamd.evaluateAndEmit({
               queryText: "Send scheduled medication adherence reminder",
@@ -209,7 +210,7 @@ export const medicationsFromMachine = Layer.effect(
               by: "GraceRuntime",
             })
             uninterruptible {
-              const step = try medMachine.send({ type: "sendDoseReminder" }, by)
+              const step = try medMachine.send({ type: "sendDoseReminder" }, sentBy(by))
               try audit.append({ householdId: cleanHousehold, category: "Phi", resultKind: "AllowAudit", actionCode: "med_dose_reminder_sent", by: medAuditActor(by) })
               return step
             }
@@ -256,7 +257,7 @@ export const medicationsFromMachine = Layer.effect(
             const validRxCui = isValidRxCui(queryRxCui)
             const current = try medMachine.get()
             if (!canLookupDrugInfo(current, queryRxCui, req.by)) {
-              try medMachine.send({ type: "lookupDrugInfo", queryRxCui: validRxCui ? queryRxCui : "" }, req.by)
+              try medMachine.send({ type: "lookupDrugInfo", queryRxCui: validRxCui ? queryRxCui : "" }, sentBy(req.by))
             }
             if (!validRxCui) {
               throw new ProviderBoundaryError({
@@ -272,7 +273,7 @@ export const medicationsFromMachine = Layer.effect(
                 proposedKind: "VerbatimPharmacyLabel",
                 by: "GraceRuntime",
               })
-              const step = try medMachine.send({ type: "lookupDrugInfo", queryRxCui }, req.by)
+              const step = try medMachine.send({ type: "lookupDrugInfo", queryRxCui }, sentBy(req.by))
               try audit.append({ householdId: cleanHousehold, category: "Phi", resultKind: "AllowAudit", actionCode: "med_rxnorm_openfda_label_lookup", by: medAuditActor(req.by) })
               return { step, label }
             }
@@ -287,10 +288,10 @@ export const medicationsFromMachine = Layer.effect(
             const cleanHousehold = try requireAuditHouseholdId(audit, householdId, "Phi", medAuditActor(by))
             const current = try medMachine.get()
             if (!canRequestPharmacyRefill(current, by)) {
-              return try medMachine.send({ type: "requestPharmacyRefill" }, by)
+              return try medMachine.send({ type: "requestPharmacyRefill" }, sentBy(by))
             }
             effect function commitRefillStep() {
-              const step = try medMachine.send({ type: "requestPharmacyRefill" }, by)
+              const step = try medMachine.send({ type: "requestPharmacyRefill" }, sentBy(by))
               const escalated = step.state.refillStatus === "RefillHumanEscalated"
               try audit.append({
                 householdId: cleanHousehold,
@@ -340,7 +341,7 @@ export const medicationsFromMachine = Layer.effect(
             uninterruptible {
               const step = try medMachine.send(
                 { type: "reportPharmacyResponse", observedCopay: req.observedCopay, confirmationRef: req.confirmationRef.trim() },
-                req.by,
+                sentBy(req.by),
               )
               const spiked = step.state.escalationReason === "CopaySpike"
               try audit.append({

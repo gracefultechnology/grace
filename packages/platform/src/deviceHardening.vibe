@@ -16,6 +16,7 @@ import {
   validAttestationForPlatform,
   vaultAutoLockSeconds,
 } from "../gen/platform__deviceHardening.effect.vibe"
+import { sentBy } from "./actors.auth.vibe"
 
 export {
   type AttestationKind,
@@ -62,39 +63,39 @@ export const deviceHardeningFromMachine = Layer.effect(DeviceHardeningService, e
       return try device.get()
     },
     effect enroll(platform: DevicePlatform, by: HardeningActor) {
-      return try wipeLock.withPermits(1)(device.send({ type: "enrollPlatform", targetPlatform: platform }, by))
+      return try wipeLock.withPermits(1)(device.send({ type: "enrollPlatform", targetPlatform: platform }, sentBy(by)))
     },
     effect issueAttestedLease(req: AttestedLeaseRequest) {
-      return try wipeLock.withPermits(1)(device.send({ type: "issueAttestedLease", att: req.att, avbOk: req.avbOk }, req.by))
+      return try wipeLock.withPermits(1)(device.send({ type: "issueAttestedLease", att: req.att, avbOk: req.avbOk }, sentBy(req.by)))
     },
     effect failAttestation(by: HardeningActor) {
-      return try wipeLock.withPermits(1)(device.send({ type: "failAttestation" }, by))
+      return try wipeLock.withPermits(1)(device.send({ type: "failAttestation" }, sentBy(by)))
     },
     effect unlockVault(by: HardeningActor) {
-      return try wipeLock.withPermits(1)(device.send({ type: "unlockVault" }, by))
+      return try wipeLock.withPermits(1)(device.send({ type: "unlockVault" }, sentBy(by)))
     },
     effect startRemoteControl(by: HardeningActor) {
-      return try wipeLock.withPermits(1)(device.send({ type: "startRemoteControl" }, by))
+      return try wipeLock.withPermits(1)(device.send({ type: "startRemoteControl" }, sentBy(by)))
     },
     effect advanceIdle(deltaSec: number, by: HardeningActor) {
-      return try wipeLock.withPermits(1)(device.send({ type: "advanceIdleClock", deltaSec }, by))
+      return try wipeLock.withPermits(1)(device.send({ type: "advanceIdleClock", deltaSec }, sentBy(by)))
     },
     effect recordActivity(by: HardeningActor) {
-      return try wipeLock.withPermits(1)(device.send({ type: "recordActivity" }, by))
+      return try wipeLock.withPermits(1)(device.send({ type: "recordActivity" }, sentBy(by)))
     },
     effect remoteLockStolen(offlineSpan: number, by: HardeningActor) {
-      return try wipeLock.withPermits(1)(device.send({ type: "remoteLockStolenDevice", offlineSpan }, by))
+      return try wipeLock.withPermits(1)(device.send({ type: "remoteLockStolenDevice", offlineSpan }, sentBy(by)))
     },
     effect destroyHardwareKeystore(by: HardeningActor) {
-      return try wipeLock.withPermits(1)(device.send({ type: "destroyHardwareKeystore" }, by))
+      return try wipeLock.withPermits(1)(device.send({ type: "destroyHardwareKeystore" }, sentBy(by)))
     },
     effect eraseLocalFiles(by: HardeningActor) {
-      return try wipeLock.withPermits(1)(device.send({ type: "eraseLocalFiles" }, by))
+      return try wipeLock.withPermits(1)(device.send({ type: "eraseLocalFiles" }, sentBy(by)))
     },
     effect destroyKeystoreThenErase(by: HardeningActor) {
       return try wipeLock.withPermits(1)(effect {
-        const first = try device.send({ type: "destroyHardwareKeystore" }, by)
-        const second = try device.send({ type: "eraseLocalFiles" }, "DeviceOwnerAgent")
+        const first = try device.send({ type: "destroyHardwareKeystore" }, sentBy(by))
+        const second = try device.send({ type: "eraseLocalFiles" }, sentBy("DeviceOwnerAgent"))
         return { state: second.state, out: [...first.out, ...second.out] }
       })
     },

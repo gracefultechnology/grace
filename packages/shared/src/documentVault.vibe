@@ -16,6 +16,7 @@ import {
   type DocumentVault,
 } from "../gen/shared__documentVault.effect.vibe"
 import { scanForLeakedSecrets, type SecretScanResult } from "./quarantine.ts"
+import { sentBy } from "./actors.auth.vibe"
 
 export {
   Rejected as DocumentVaultRejected,
@@ -96,14 +97,14 @@ export const documentVaultLive = (start?: DocumentVault) =>
                   visibility: input.visibility,
                   highSensitivity: input.highSensitivity,
                 },
-                input.by,
+                sentBy(input.by),
               )
               return { state, preScan: scanForLeakedSecrets(input.rawText ?? "") }
             },
           sanitizeAndOcr: (rawText, by) =>
             effect {
               const scan = scanForLeakedSecrets(rawText)
-              const state = try m.send({ type: "completeSanitizeAndOcr", secretDetected: scan.secretDetected }, by)
+              const state = try m.send({ type: "completeSanitizeAndOcr", secretDetected: scan.secretDetected }, sentBy(by))
               return { state, scan }
             },
           verify: (input) =>
@@ -113,7 +114,7 @@ export const documentVaultLive = (start?: DocumentVault) =>
                 allowAgentContext: input.allowAgentContext,
                 allowExternalCall: input.allowExternalCall,
               },
-              input.by,
+              sentBy(input.by),
             ),
           updateScopes: (input) =>
             m.send(
@@ -124,11 +125,11 @@ export const documentVaultLive = (start?: DocumentVault) =>
                 allowExternalCall: input.allowExternalCall,
                 highSensitivity: input.highSensitivity,
               },
-              input.by,
+              sentBy(input.by),
             ),
-          grantStepUpLease: (durationMin, by) => m.send({ type: "grantStepUpLease", durationMin }, by),
-          tickStepUpLease: (elapsedMin, by) => m.send({ type: "tickStepUpLease", elapsedMin }, by),
-          archive: (by) => m.send({ type: "archiveDocument" }, by),
+          grantStepUpLease: (durationMin, by) => m.send({ type: "grantStepUpLease", durationMin }, sentBy(by)),
+          tickStepUpLease: (elapsedMin, by) => m.send({ type: "tickStepUpLease", elapsedMin }, sentBy(by)),
+          archive: (by) => m.send({ type: "archiveDocument" }, sentBy(by)),
           retrievalFlags: (forSeniorChat = false) =>
             effect {
               const current = try m.get()

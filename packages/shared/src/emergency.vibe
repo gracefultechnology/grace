@@ -15,6 +15,7 @@ import {
   type EmergencyPhase,
   type SosTier,
 } from "../gen/shared__emergencyResponse.effect.vibe"
+import { sentBy } from "./actors.auth.vibe"
 
 export { Rejected as EmergencyRejected, breakGlassAllows, maxBreakGlassMin, sosOpensDialer }
 export type { BreakGlassCapability, Dial911Result, DispatchPayloadScope, Emergency, EmergencyActor, EmergencyPhase, SosTier }
@@ -42,19 +43,19 @@ export const emergencyLive = (start?: Emergency) =>
         const m = try Machine
         return {
           state: () => m.get(),
-          configureTier: (tier, executedBaa, by) => m.send({ type: "configureSosTier", tier, executedBaa }, by),
-          triggerSos: (by) => m.send({ type: "triggerSos" }, by),
-          dialLocal911Fallback: (by) => m.send({ type: "dialLocal911Fallback" }, by),
-          record911Dialed: (result, by) => m.send({ type: "record911Dialed", result }, by),
-          invokeBreakGlass: (by) => m.send({ type: "invokeMedicalBreakGlass" }, by),
-          reattestBreakGlass: (by) => m.send({ type: "reattestMedicalBreakGlass" }, by),
-          tickBreakGlassClock: (elapsedMin, by) => m.send({ type: "tickBreakGlassClock", elapsedMin }, by),
+          configureTier: (tier, executedBaa, by) => m.send({ type: "configureSosTier", tier, executedBaa }, sentBy(by)),
+          triggerSos: (by) => m.send({ type: "triggerSos" }, sentBy(by)),
+          dialLocal911Fallback: (by) => m.send({ type: "dialLocal911Fallback" }, sentBy(by)),
+          record911Dialed: (result, by) => m.send({ type: "record911Dialed", result }, sentBy(by)),
+          invokeBreakGlass: (by) => m.send({ type: "invokeMedicalBreakGlass" }, sentBy(by)),
+          reattestBreakGlass: (by) => m.send({ type: "reattestMedicalBreakGlass" }, sentBy(by)),
+          tickBreakGlassClock: (elapsedMin, by) => m.send({ type: "tickBreakGlassClock", elapsedMin }, sentBy(by)),
           allows: (capability) =>
             effect {
               return breakGlassAllows(try m.get(), capability)
             },
-          resolve: (by) => m.send({ type: "resolveEmergency" }, by),
-          completeReview: (by) => m.send({ type: "completeIncidentReview" }, by),
+          resolve: (by) => m.send({ type: "resolveEmergency" }, sentBy(by)),
+          completeReview: (by) => m.send({ type: "completeIncidentReview" }, sentBy(by)),
         }
       },
     ),

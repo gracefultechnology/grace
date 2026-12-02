@@ -3,6 +3,7 @@ import type { ServiceDomain } from "../gen/companion__servicesHub.ts";
 import type { CarePlanMode, DigestActor } from "../gen/companion__todayDigest.ts";
 
 export type CaregiverRole = Exclude<DigestActor, "SeniorOwner" | "TabletHost">;
+export type CallMedia = "VoiceOnly" | "VideoCall";
 
 export type HouseholdArea =
   | "today"

@@ -27,8 +27,8 @@ schema NativeWakeDetection { generation: Schema.Int }
 schema NativeLocalVoiceStop { phrase?: string }
 
 effect function stopGraceAfterVoiceKill(workspace: Workspaces.Shape) {
-  workspace.send({ type: "interact", input: { tag: "StopVoice" } }, "Person") catch () => undefined
-  workspace.send({ type: "closeGrace" }, "Person") catch () => undefined
+  workspace.send({ type: "interact", input: { tag: "StopVoice" } }, sentBy("Person")) catch () => undefined
+  workspace.send({ type: "closeGrace" }, sentBy("Person")) catch () => undefined
 }
 
 const wakeShutdownTimeout = "2 seconds"

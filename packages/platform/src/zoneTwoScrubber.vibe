@@ -22,6 +22,7 @@ import {
   detectPhiLeak,
   projectForZoneTwo,
 } from "./zoneTwoSchemas.ts"
+import { sentBy } from "./actors.auth.vibe"
 
 export {
   type BoundaryActor,
@@ -116,7 +117,7 @@ export const zoneTwoScrubberFromMachine = Layer.effect(ZoneTwoScrubberService, e
       : "dispatchZoneTwo" as const
     return boundary.send(
       { type: eventType, vendor, fieldKind, publicValue: safePublicValue, attachedPhi },
-      by,
+      sentBy(by),
     ) catch effect (err) => {
       throw scrubRejected(err)
     }
@@ -129,7 +130,7 @@ export const zoneTwoScrubberFromMachine = Layer.effect(ZoneTwoScrubberService, e
     effect stageZoneOnePhi(phiNote: string, by: BoundaryActor) {
       return try serial.withPermits(1)(
         effect {
-          return boundary.send({ type: "stageZoneOnePhi", phiNote: phiNote.trim() !== "" ? "[REDACTED_PHI]" : "" }, by) catch effect (err) => {
+          return boundary.send({ type: "stageZoneOnePhi", phiNote: phiNote.trim() !== "" ? "[REDACTED_PHI]" : "" }, sentBy(by)) catch effect (err) => {
             throw scrubRejected(err)
           }
         },

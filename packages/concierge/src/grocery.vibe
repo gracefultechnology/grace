@@ -30,6 +30,7 @@ import {
   type GrocerySubmissionReceipt,
   type ProviderBoundaryError,
 } from "./providers.vibe"
+import { sentBy } from "./actors.auth.vibe"
 
 export { GroceryRejected, groceryApprovalMet, groceryInitial }
 export type {
@@ -121,7 +122,7 @@ export const groceryFromMachine = Layer.effect(
                 restricted: req.restricted,
                 clinicalNote: req.clinicalNote,
               },
-              req.by,
+              sentBy(req.by),
             )
           },
         )
@@ -130,7 +131,7 @@ export const groceryFromMachine = Layer.effect(
         return try gate.withPermits(1)(
           groceryMachine.send(
             { type: "configureGroceryPolicy", spendCapCents: req.spendCapCents, policy: req.policy },
-            req.by,
+            sentBy(req.by),
           ),
         )
       },
@@ -142,7 +143,7 @@ export const groceryFromMachine = Layer.effect(
             if (!canBuildReviewableCart(current, req.channel, req.totalCents, deliveryNote, req.by)) {
               return try groceryMachine.send(
                 { type: "buildReviewableCart", channel: req.channel, totalCents: req.totalCents, deliveryNote },
-                req.by,
+                sentBy(req.by),
               )
             }
             if (req.channel === "InstacartIdp") {
@@ -171,26 +172,26 @@ export const groceryFromMachine = Layer.effect(
                 totalCents: req.totalCents,
                 deliveryNote,
               },
-              req.by,
+              sentBy(req.by),
             )
           },
         )
       },
       effect fallbackGroceryChannel(nextChannel: GroceryChannel, by: GroceryActor) {
-        return try gate.withPermits(1)(groceryMachine.send({ type: "fallbackGroceryChannel", nextChannel }, by))
+        return try gate.withPermits(1)(groceryMachine.send({ type: "fallbackGroceryChannel", nextChannel }, sentBy(by)))
       },
       effect requestCoSign(by: GroceryActor) {
-        return try gate.withPermits(1)(groceryMachine.send({ type: "requestCoSign" }, by))
+        return try gate.withPermits(1)(groceryMachine.send({ type: "requestCoSign" }, sentBy(by)))
       },
       effect approveGroceryCart(by: GroceryActor) {
-        return try gate.withPermits(1)(groceryMachine.send({ type: "approveGroceryCart" }, by))
+        return try gate.withPermits(1)(groceryMachine.send({ type: "approveGroceryCart" }, sentBy(by)))
       },
       effect submitGroceryCart(req: SubmitGroceryCartRequest) {
         return try gate.withPermits(1)(
           effect {
             const current = try groceryMachine.get()
             if (!canSubmitGroceryCart(current, req.by)) {
-              try groceryMachine.send({ type: "submitGroceryCart" }, req.by)
+              try groceryMachine.send({ type: "submitGroceryCart" }, sentBy(req.by))
             }
             if (current.channel === "InstacartIdp") {
               const hasInstacartMeta =
@@ -266,17 +267,17 @@ export const groceryFromMachine = Layer.effect(
             ])
             uninterruptible {
               const receipt = try merchant.submitCart({ ...basePayload, idempotencyKey })
-              const step = try groceryMachine.send({ type: "submitGroceryCart" }, req.by)
+              const step = try groceryMachine.send({ type: "submitGroceryCart" }, sentBy(req.by))
               return { step, receipt }
             }
           },
         )
       },
       effect confirmGroceryOrder(receiptRef: string, by: GroceryActor) {
-        return try gate.withPermits(1)(groceryMachine.send({ type: "confirmGroceryOrder", receiptRef: receiptRef.trim() }, by))
+        return try gate.withPermits(1)(groceryMachine.send({ type: "confirmGroceryOrder", receiptRef: receiptRef.trim() }, sentBy(by)))
       },
       effect cancelGroceryOrder(by: GroceryActor) {
-        return try gate.withPermits(1)(groceryMachine.send({ type: "cancelGroceryOrder" }, by))
+        return try gate.withPermits(1)(groceryMachine.send({ type: "cancelGroceryOrder" }, sentBy(by)))
       },
     }
   },

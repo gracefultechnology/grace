@@ -19,6 +19,7 @@ import {
   needsCaregiverApproval,
 } from "../gen/concierge__orchestration.effect.vibe"
 import { sendAuditedStep } from "./auditedMachine.vibe"
+import { sentBy } from "./actors.auth.vibe"
 
 export {
   OrchestrationRejected,
@@ -109,7 +110,7 @@ export const conciergeOrchestratorFromMachine = Layer.effect(
       return try sendAuditedStep(
         serial,
         audit,
-        () => taskMachine.send(event, by),
+        () => taskMachine.send(event, sentBy(by)),
         () => ({ householdId, category, resultKind, actionCode, by: toAuditActor(by) }),
       )
     }
@@ -138,7 +139,7 @@ export const conciergeOrchestratorFromMachine = Layer.effect(
                 budgetCapCents: req.budgetCapCents,
                 requestsVault: req.requestsVault,
               },
-              req.by,
+              sentBy(req.by),
             )
             try audit.append({
               householdId: req.householdId,

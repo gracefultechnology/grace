@@ -35,6 +35,7 @@ import {
   BillPayProvider,
   ProviderBoundaryError,
 } from "./providers.vibe"
+import { sentBy } from "./actors.auth.vibe"
 
 export { BillPayRejected, billPayInitial, channelForPayee, isSpikeOver25Percent, requiresCoSign }
 export type {
@@ -121,7 +122,7 @@ export const billPayGuardrailFromMachine = Layer.effect(
     const gate = try Semaphore.make(1)
 
     effect function sendBillSafe(event: BillEvent, by: BillGuardActor) {
-      return billMachine.send(event, by) catch effect (err) => {
+      return billMachine.send(event, sentBy(by)) catch effect (err) => {
         const safeState: BillPayPolicy = err.state.clientCardBuffer === ""
           ? err.state
           : { ...err.state, clientCardBuffer: "[REDACTED_CARD_STAGED]" }

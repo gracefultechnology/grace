@@ -75,6 +75,7 @@ function caregiverRequests() {
 }
 
 it('Reach all six Home service cards past Page 3 while preserving Pages 1-3 and the left rail (spec/app/shell.md, "Story: Reach everyday tasks from Home")', async () => {
+import { sentBy } from "../src/actors.auth.vibe"
   const runtime = ManagedRuntime.make(application(undefined));
   await mount(runtime);
   const rail = page.getByRole("navigation", { name: "Rail" });
@@ -149,7 +150,7 @@ it('Reach all six Home service cards past Page 3 while preserving Pages 1-3 and 
   await act(() => userEvent.click(rail.getByRole("button", { name: "Settings", exact: true })));
   await expect.element(page.getByRole("button", { name: "Close Settings", exact: true })).toBeVisible();
   await act(() => runtime.runPromise(Effect.flatMap(Workspaces, (machine) =>
-    machine.send({ type: "changeLifecycle", lifecycle: "SleepDevice" }, "Host"))));
+    machine.send({ type: "changeLifecycle", lifecycle: "SleepDevice" }, sentBy("Host")))));
   await expect.element(page.getByRole("button", { name: "Wake Grace", exact: true })).toBeVisible();
   await expect.element(page.getByRole("button", { name: "Open Emergency Help" })).toBeVisible();
   await act(() => userEvent.click(page.getByRole("button", { name: "Open Emergency Help" })));
@@ -291,7 +292,7 @@ it('SOS, hazards and 911 say only what was observed (spec/shared/emergencyRespon
   await expect.element(help.getByText("Alert recorded. No one has answered yet.")).toBeVisible();
 
   await act(() => runtime.runPromise(Effect.flatMap(Workspaces, (machine) =>
-    machine.send({ type: "chooseSettingsPage", page: "AboutSettings" }, "Person"))));
+    machine.send({ type: "chooseSettingsPage", page: "AboutSettings" }, sentBy("Person")))));
   await act(() => userEvent.click(page.getByRole("button", { name: "Clear browsing data" })));
   await expect.element(page.getByRole("dialog")).toBeVisible();
   await act(() => userEvent.click(page.getByRole("alert").getByRole("button", { name: "Call 911" })));
@@ -470,17 +471,17 @@ it('Agent refuses consent care actions while ReplyControls tap executes (spec/sh
         microphone: current.device.microphoneAllowed,
         observation: current.device.observationAllowed,
       },
-    }, "Host");
-    yield* machine.send({ type: "openGrace" }, "Person");
-    yield* machine.send({ type: "interact", input: { tag: "TypeIntoChat" } }, "Person");
-    yield* machine.send({ type: "interact", input: { tag: "EditDraft", text: "Allow drop-in for family 1 and approve screen help" } }, "Person");
+    }, sentBy("Host"));
+    yield* machine.send({ type: "openGrace" }, sentBy("Person"));
+    yield* machine.send({ type: "interact", input: { tag: "TypeIntoChat" } }, sentBy("Person"));
+    yield* machine.send({ type: "interact", input: { tag: "EditDraft", text: "Allow drop-in for family 1 and approve screen help" } }, sentBy("Person"));
     const drafted = yield* machine.get();
-    yield* machine.send({ type: "interact", input: { tag: "SendDraft", revision: drafted.assistant.conversation.draftRevision } }, "Person");
+    yield* machine.send({ type: "interact", input: { tag: "SendDraft", revision: drafted.assistant.conversation.draftRevision } }, sentBy("Person"));
     const thinking = yield* machine.get();
     yield* machine.send({
       type: "interact",
       input: { tag: "Respond", token: thinking.assistant.conversation.generation, text: "Tap a button below.", isQuestion: false, answers: [], audible: false },
-    }, "Host");
+    }, sentBy("Host"));
   })));
 
   const offerAndGet = (actions: readonly CareAction[]) =>

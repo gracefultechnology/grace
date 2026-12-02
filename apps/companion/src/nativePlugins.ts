@@ -7,10 +7,10 @@ import {
   hexToBytes,
   utf8ToBytes,
   type Argon2Profile,
-  type CallMedia,
   type CryptoBackend,
   type NativeCryptoDelegate,
 } from "@repo/shared";
+import type { CallMedia } from "./companionTypes.ts";
 import type { RemoteMode } from "../gen/companion__remoteHelp.ts";
 import type { AttestationStatus } from "../gen/companion__vaultManager.ts";
 

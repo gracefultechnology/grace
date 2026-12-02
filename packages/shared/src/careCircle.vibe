@@ -19,6 +19,7 @@ import {
   type Photo,
   type VaultMode,
 } from "../gen/shared__careCircle.effect.vibe"
+import { sentBy } from "./actors.auth.vibe"
 
 export { Rejected as CareCircleRejected, callable, hasPermission, maySetAccess, personOf }
 export type { Access, AccessChange, ActorRole, CareAction, CareCircle, CarePlanMode, MemberStatus, Person, Photo, VaultMode }
@@ -51,19 +52,19 @@ export const careCircleLive = (start?: CareCircle) =>
         const m = try Machine
         return {
           state: () => m.get(),
-          invite: (memberId, name, role, by) => m.send({ type: "inviteMember", memberId, name, role }, by),
-          accept: (memberId, by) => m.send({ type: "acceptInvite", memberId }, by),
-          revoke: (memberId, by) => m.send({ type: "revokeMember", memberId }, by),
-          proposeAction: (by) => m.send({ type: "proposeCaregiverAction" }, by),
-          seniorVeto: (by) => m.send({ type: "seniorVetoAction" }, by),
-          changeCarePlan: (targetPlan, by) => m.send({ type: "changeCarePlanMode", targetPlan }, by),
-          requestManagedPlan: (by) => m.send({ type: "requestManagedPlan" }, by),
-          declineManagedPlan: (by) => m.send({ type: "declineManagedPlan" }, by),
-          setVaultMode: (targetVaultMode, by) => m.send({ type: "setVaultMode", targetVaultMode }, by),
-          pairCompanion: (memberId, by) => m.send({ type: "pairCompanion", memberId }, by),
-          setAccess: (memberId, level, by) => m.send({ type: "setAccess", memberId, level }, by),
-          setBenefitsAccess: (memberId, on, by) => m.send({ type: "setBenefitsAccess", memberId, on }, by),
-          setPhoto: (memberId, hash, by) => m.send({ type: "setPhoto", memberId, hash }, by),
+          invite: (memberId, name, role, by) => m.send({ type: "inviteMember", memberId, name, role }, sentBy(by)),
+          accept: (memberId, by) => m.send({ type: "acceptInvite", memberId }, sentBy(by)),
+          revoke: (memberId, by) => m.send({ type: "revokeMember", memberId }, sentBy(by)),
+          proposeAction: (by) => m.send({ type: "proposeCaregiverAction" }, sentBy(by)),
+          seniorVeto: (by) => m.send({ type: "seniorVetoAction" }, sentBy(by)),
+          changeCarePlan: (targetPlan, by) => m.send({ type: "changeCarePlanMode", targetPlan }, sentBy(by)),
+          requestManagedPlan: (by) => m.send({ type: "requestManagedPlan" }, sentBy(by)),
+          declineManagedPlan: (by) => m.send({ type: "declineManagedPlan" }, sentBy(by)),
+          setVaultMode: (targetVaultMode, by) => m.send({ type: "setVaultMode", targetVaultMode }, sentBy(by)),
+          pairCompanion: (memberId, by) => m.send({ type: "pairCompanion", memberId }, sentBy(by)),
+          setAccess: (memberId, level, by) => m.send({ type: "setAccess", memberId, level }, sentBy(by)),
+          setBenefitsAccess: (memberId, on, by) => m.send({ type: "setBenefitsAccess", memberId, on }, sentBy(by)),
+          setPhoto: (memberId, hash, by) => m.send({ type: "setPhoto", memberId, hash }, sentBy(by)),
           canAct: (memberId, action) =>
             effect {
               return hasPermission(try m.get(), memberId, action)

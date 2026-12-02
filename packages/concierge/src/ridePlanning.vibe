@@ -32,6 +32,7 @@ import {
   type RideDispatchReceipt,
   RideDispatchProvider,
 } from "./providers.vibe"
+import { sentBy } from "./actors.auth.vibe"
 
 export { RidePlanningRejected, boardingBufferFor, initialProviderFor, ridePlanningInitial }
 export type {
@@ -150,7 +151,7 @@ export const ridePlanningFromMachine = Layer.effect(
                 req.by,
               )
             ) {
-              return try rideMachine.send(event, req.by)
+              return try rideMachine.send(event, sentBy(req.by))
             }
             const chosen = initialProviderFor(req.purpose, req.mobilityClass)
             if (req.purpose === "NonMedicalErrand" && req.medicalNote.trim() !== "") {
@@ -194,19 +195,19 @@ export const ridePlanningFromMachine = Layer.effect(
                 detail: "Driver instructions must never include medical diagnoses or clinical PHI",
               })
             }
-            return try rideMachine.send(event, req.by)
+            return try rideMachine.send(event, sentBy(req.by))
           },
         )
       },
       effect approveOverCapRide(by: RideActor) {
-        return try gate.withPermits(1)(rideMachine.send({ type: "approveOverCapRide" }, by))
+        return try gate.withPermits(1)(rideMachine.send({ type: "approveOverCapRide" }, sentBy(by)))
       },
       effect dispatchOutbound(by: RideActor) {
         return try gate.withPermits(1)(
           effect {
             const current = try rideMachine.get()
             if (!canDispatchOutbound(current, by)) {
-              try rideMachine.send({ type: "dispatchOutbound" }, by)
+              try rideMachine.send({ type: "dispatchOutbound" }, sentBy(by))
             }
             const provider = activeProviderOf(current.provider)
             if (provider === undefined) {
@@ -223,7 +224,7 @@ export const ridePlanningFromMachine = Layer.effect(
                 mobilityClass: current.mobilityClass,
                 driverNote: current.driverInstructions,
               })
-              const next = try rideMachine.send({ type: "dispatchOutbound" }, by)
+              const next = try rideMachine.send({ type: "dispatchOutbound" }, sentBy(by))
               try Ref.set(activeTrip, receipt.tripRef)
               return { state: next, receipt }
             }
@@ -231,14 +232,14 @@ export const ridePlanningFromMachine = Layer.effect(
         )
       },
       effect updateDriverEta(etaMin: number, by: RideActor) {
-        return try gate.withPermits(1)(rideMachine.send({ type: "updateDriverEta", etaMin }, by))
+        return try gate.withPermits(1)(rideMachine.send({ type: "updateDriverEta", etaMin }, sentBy(by)))
       },
       effect failoverProvider(by: RideActor) {
         return try gate.withPermits(1)(
           effect {
             const current = try rideMachine.get()
             if (!canFailoverProvider(current, by)) {
-              try rideMachine.send({ type: "failoverProvider" }, by)
+              try rideMachine.send({ type: "failoverProvider" }, sentBy(by))
             }
             const fallbackProvider = current.provider === "UberHealth" ? "LyftHealthcare" as const : "HumanWav" as const
             const priorRef = try Ref.get(activeTrip)
@@ -261,7 +262,7 @@ export const ridePlanningFromMachine = Layer.effect(
                 mobilityClass: current.mobilityClass,
                 driverNote: current.driverInstructions,
               })
-              const next = try rideMachine.send({ type: "failoverProvider" }, by)
+              const next = try rideMachine.send({ type: "failoverProvider" }, sentBy(by))
               try Ref.set(activeTrip, receipt.tripRef)
               return cancelledPrior !== undefined
                 ? { state: next, receipt, cancelledPrior }
@@ -271,26 +272,26 @@ export const ridePlanningFromMachine = Layer.effect(
         )
       },
       effect markSeniorPickedUp(by: RideActor) {
-        return try gate.withPermits(1)(rideMachine.send({ type: "markSeniorPickedUp" }, by))
+        return try gate.withPermits(1)(rideMachine.send({ type: "markSeniorPickedUp" }, sentBy(by)))
       },
       effect completeOutbound(by: RideActor) {
         return try gate.withPermits(1)(
           effect {
-            const next = try rideMachine.send({ type: "completeOutbound" }, by)
+            const next = try rideMachine.send({ type: "completeOutbound" }, sentBy(by))
             try Ref.set(activeTrip, undefined)
             return next
           },
         )
       },
       effect recordAppointmentDelay(extraMin: number, by: RideActor) {
-        return try gate.withPermits(1)(rideMachine.send({ type: "recordAppointmentDelay", extraMin }, by))
+        return try gate.withPermits(1)(rideMachine.send({ type: "recordAppointmentDelay", extraMin }, sentBy(by)))
       },
       effect triggerReadyToGoHome(by: RideActor) {
         return try gate.withPermits(1)(
           effect {
             const current = try rideMachine.get()
             if (!canTriggerReadyToGoHome(current, by)) {
-              try rideMachine.send({ type: "triggerReadyToGoHome" }, by)
+              try rideMachine.send({ type: "triggerReadyToGoHome" }, sentBy(by))
             }
             const provider = activeProviderOf(current.provider)
             if (provider === undefined) {
@@ -309,7 +310,7 @@ export const ridePlanningFromMachine = Layer.effect(
                 mobilityClass: current.mobilityClass,
                 driverNote: current.driverInstructions,
               })
-              const next = try rideMachine.send({ type: "triggerReadyToGoHome" }, by)
+              const next = try rideMachine.send({ type: "triggerReadyToGoHome" }, sentBy(by))
               try Ref.set(activeTrip, receipt.tripRef)
               return { state: next, receipt }
             }
@@ -319,7 +320,7 @@ export const ridePlanningFromMachine = Layer.effect(
       effect completeReturn(by: RideActor) {
         return try gate.withPermits(1)(
           effect {
-            const next = try rideMachine.send({ type: "completeReturn" }, by)
+            const next = try rideMachine.send({ type: "completeReturn" }, sentBy(by))
             try Ref.set(activeTrip, undefined)
             return next
           },

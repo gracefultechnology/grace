@@ -24,6 +24,7 @@ import {
   type AuditChainVerification,
   type ChainedAuditRecord,
 } from "./merkle.ts"
+import { sentBy } from "./actors.auth.vibe"
 
 export { Rejected as AuditLogRejected, minRetentionDays }
 export type {
@@ -98,9 +99,9 @@ export const createAuditLogLive = (
                       actionCode,
                       rawPayload: "",
                     },
-                    input.by,
+                    sentBy(input.by),
                   )
-                  const purged = try m.send({ type: "purgeEphemeralRaw" }, "AuditEnclaveService")
+                  const purged = try m.send({ type: "purgeEphemeralRaw" }, sentBy("AuditEnclaveService"))
                   const nowMs = try Clock.currentTimeMillis
                   const prevHashHex =
                     records.length > 0 ? records[records.length - 1].entryHashHex : GENESIS_AUDIT_HASH_HEX
@@ -121,7 +122,7 @@ export const createAuditLogLive = (
           sealBatch: (by) =>
             lock.withPermits(1)(
               effect {
-                const sealed = try m.send({ type: "sealMerkleBatch" }, by)
+                const sealed = try m.send({ type: "sealMerkleBatch" }, sentBy(by))
                 const merkleRootHex = computeMerkleRoot(
                   crypto.sha256Hex,
                   records.slice(0, sealed.state.sealedSeq).map((entry) => entry.entryHashHex),
@@ -134,7 +135,7 @@ export const createAuditLogLive = (
                 }
               },
             ),
-          extendRetention: (targetDays, by) => lock.withPermits(1)(m.send({ type: "extendRetention", targetDays }, by)),
+          extendRetention: (targetDays, by) => lock.withPermits(1)(m.send({ type: "extendRetention", targetDays }, sentBy(by))),
           verifyChain: (expectedRootHex) =>
             sync(() => verifyAuditChain(crypto.sha256Hex, records, expectedRootHex)),
         }

@@ -1,11 +1,10 @@
 // spec/companion/remoteHelp.md, "Story: Place trusted family calls and coordinate emergency response"
-import type { CallMedia } from "@repo/shared";
 import { Alert, Button, Input, Panel, SignalBadge } from "@repo/ui";
 import { Exit } from "effect";
 import { MessageSquare, Phone, PhoneOff, Video } from "lucide-react";
 import { useState, type Dispatch, type SetStateAction } from "react";
 import { canEndFamilyCall, canStartFamilyCall, type CompanionRemoteHelp } from "../../gen/companion__remoteHelp.ts";
-import { FAMILY_ROLES, areaConnected, roleIn } from "../companionTypes.ts";
+import { FAMILY_ROLES, areaConnected, roleIn, type CallMedia } from "../companionTypes.ts";
 import { useActionFeedback, useRemoteHelpSelector, useSession } from "../useCompanion.ts";
 
 interface SentMessage {

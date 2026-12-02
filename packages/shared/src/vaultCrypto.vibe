@@ -33,6 +33,7 @@ import {
   zeroize,
   type ShamirShare,
 } from "./shamir.ts"
+import { sentBy } from "./actors.auth.vibe"
 
 export { Rejected as VaultCryptoRejected, recoveryDelayHours }
 export type { RecoveryPhase, SecretVaultItem, SharedVault, VaultActor, VaultEffect, VaultStepResult }
@@ -127,7 +128,7 @@ export const createVaultCryptoLive = (backend: CryptoBackend, start?: SharedVaul
                   ? new UnsupportedBrowserKdf({ reason: cause.message })
                   : new VaultCryptoError({ reason: errorReason(cause) }),
             }),
-          pairSeniorTablet: (by) => lock.withPermits(1)(m.send({ type: "pairSeniorTablet" }, by)),
+          pairSeniorTablet: (by) => lock.withPermits(1)(m.send({ type: "pairSeniorTablet" }, sentBy(by))),
           grantMemberKey: (memberId, wrappedEnvelope, by) =>
             lock.withPermits(1)(
               effect {
@@ -145,7 +146,7 @@ export const createVaultCryptoLive = (backend: CryptoBackend, start?: SharedVaul
                     reason: "Wrapped KEK envelope does not match memberId or active vault epoch",
                   })
                 }
-                const step = try m.send({ type: "grantMemberKey", memberId }, by)
+                const step = try m.send({ type: "grantMemberKey", memberId }, sentBy(by))
                 return { step, envelope: wrappedEnvelope }
               },
             ),
@@ -154,7 +155,7 @@ export const createVaultCryptoLive = (backend: CryptoBackend, start?: SharedVaul
               effect {
                 const current = try m.get()
                 if (!canStoreVaultItem(current, by)) {
-                  const rejectedStep = try m.send({ type: "storeVaultItem", secretPayload: "" }, by)
+                  const rejectedStep = try m.send({ type: "storeVaultItem", secretPayload: "" }, sentBy(by))
                   throw new VaultCryptoError({ reason: `Unexpected authorization state: ${rejectedStep.state.lastActionSummary}` })
                 }
                 const plainBytes = utf8ToBytes(plaintextSecret)
@@ -173,7 +174,7 @@ export const createVaultCryptoLive = (backend: CryptoBackend, start?: SharedVaul
                   sync(() => zeroize(plainBytes)),
                 )
                 const opaqueRef = sealed.ciphertextHex.length > 0 ? sealed.ciphertextHex : sealed.authTagHex
-                const step = try m.send({ type: "storeVaultItem", secretPayload: opaqueRef }, by)
+                const step = try m.send({ type: "storeVaultItem", secretPayload: opaqueRef }, sentBy(by))
                 return { step, sealed }
               },
             ),
@@ -182,13 +183,13 @@ export const createVaultCryptoLive = (backend: CryptoBackend, start?: SharedVaul
               try: () => backend.openVaultItem({ sealed, householdKek }),
               catch: (cause) => new VaultCryptoError({ reason: errorReason(cause) }),
             }),
-          autofill: (origin, by) => lock.withPermits(1)(m.send({ type: "autofillOnVerifiedOrigin", origin }, by)),
-          reveal: (by) => lock.withPermits(1)(m.send({ type: "revealVaultItem" }, by)),
+          autofill: (origin, by) => lock.withPermits(1)(m.send({ type: "autofillOnVerifiedOrigin", origin }, sentBy(by))),
+          reveal: (by) => lock.withPermits(1)(m.send({ type: "revealVaultItem" }, sentBy(by))),
           setSeniorVaultMode: (targetMode, by) =>
-            lock.withPermits(1)(m.send({ type: "setSeniorVaultMode", targetMode }, by)),
+            lock.withPermits(1)(m.send({ type: "setSeniorVaultMode", targetMode }, sentBy(by))),
           revokeMemberAndRotateEpoch: (memberId, by) =>
-            lock.withPermits(1)(m.send({ type: "revokeMemberAndRotateEpoch", memberId }, by)),
-          clearRotatedFlag: (by) => lock.withPermits(1)(m.send({ type: "clearRotatedItemFlag" }, by)),
+            lock.withPermits(1)(m.send({ type: "revokeMemberAndRotateEpoch", memberId }, sentBy(by))),
+          clearRotatedFlag: (by) => lock.withPermits(1)(m.send({ type: "clearRotatedItemFlag" }, sentBy(by))),
           splitRecoveryKey: (kek) =>
             lock.withPermits(1)(
               effect {
@@ -221,7 +222,7 @@ export const createVaultCryptoLive = (backend: CryptoBackend, start?: SharedVaul
                   executorShare.index === 1 &&
                   executorShare.bytes.byteLength === expectedLength &&
                   isValidShamirShare(executorShare)
-                const step = try m.send({ type: "initiateExecutorRecovery", hasExecutorShare }, by)
+                const step = try m.send({ type: "initiateExecutorRecovery", hasExecutorShare }, sentBy(by))
                 try wipePendingExecutorShare()
                 try Ref.set(pendingExecutorShareRef, {
                   index: executorShare.index,
@@ -232,11 +233,11 @@ export const createVaultCryptoLive = (backend: CryptoBackend, start?: SharedVaul
               },
             ),
           advanceRecoveryClock: (deltaHours, by) =>
-            lock.withPermits(1)(m.send({ type: "advanceRecoveryClock", deltaHours }, by)),
+            lock.withPermits(1)(m.send({ type: "advanceRecoveryClock", deltaHours }, sentBy(by))),
           vetoRecovery: (by) =>
             lock.withPermits(1)(
               effect {
-                const step = try m.send({ type: "vetoExecutorRecovery" }, by)
+                const step = try m.send({ type: "vetoExecutorRecovery" }, sentBy(by))
                 try wipePendingExecutorShare()
                 return step
               },
@@ -246,7 +247,7 @@ export const createVaultCryptoLive = (backend: CryptoBackend, start?: SharedVaul
               effect {
                 const current = try m.get()
                 if (!canCompleteExecutorRecovery(current, by)) {
-                  const rejectedStep = try m.send({ type: "completeExecutorRecovery" }, by)
+                  const rejectedStep = try m.send({ type: "completeExecutorRecovery" }, sentBy(by))
                   throw new VaultCryptoError({ reason: `Unexpected recovery state: ${rejectedStep.state.lastActionSummary}` })
                 }
                 const shareA = try Ref.get(pendingExecutorShareRef)
@@ -262,7 +263,7 @@ export const createVaultCryptoLive = (backend: CryptoBackend, start?: SharedVaul
                   zeroize(recoveredKek)
                   throw new VaultCryptoError({ reason: "Recovered KEK must be exactly 32 bytes" })
                 }
-                const step = m.send({ type: "completeExecutorRecovery" }, by) catch effect (err) => {
+                const step = m.send({ type: "completeExecutorRecovery" }, sentBy(by)) catch effect (err) => {
                   zeroize(recoveredKek)
                   throw err
                 }

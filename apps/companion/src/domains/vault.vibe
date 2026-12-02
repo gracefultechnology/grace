@@ -8,6 +8,7 @@ import { EDITOR_ROLES, type HouseholdSession } from "../companionTypes.ts"
 import type { EnclaveClient } from "../enclaveClient.vibe"
 import type { CompanionNativeBridge } from "../nativePlugins.ts"
 import { actorFor, bridgeCall, ensureAllowed } from "./session.vibe"
+import { sentBy } from "../actors.auth.vibe"
 
 export function makeVaultActions(
   session: HouseholdSession,
@@ -20,24 +21,24 @@ export function makeVaultActions(
       const by = try actorFor(session, "vault", EDITOR_ROLES)
       const attested = try bridgeCall("GraceVault", () => bridge.vault.verifyDeviceAttestation())
       if ((try vault.get()).attestation !== attested.status) {
-        try vault.send({ type: "reportAttestation", nextAttestation: attested.status }, "AttestationHost")
+        try vault.send({ type: "reportAttestation", nextAttestation: attested.status }, sentBy("AttestationHost"))
       }
       try ensureAllowed(canUnlockVault(try vault.get(), by), "This device couldn't be verified.")
       const auth = try bridgeCall("GraceVault", () =>
         bridge.vault.authenticateBiometric({ reason: "Unlock Grace Household Vault" }),
       )
       try ensureAllowed(auth.verified, "Biometric verification was cancelled or failed")
-      try vault.send({ type: "unlockVault" }, by)
+      try vault.send({ type: "unlockVault" }, sentBy(by))
     },
     effect lockVault() {
       const by = try actorFor(session, "vault", EDITOR_ROLES)
-      try vault.send({ type: "lockVault" }, by)
+      try vault.send({ type: "lockVault" }, sentBy(by))
     },
     effect readActivityLog() {
       const by = try actorFor(session, "vault", EDITOR_ROLES)
       try ensureAllowed(canInspectAuditLog(try vault.get(), by), "Unlock the vault to read the activity log.")
       const records = try enclave.fetchAuditChain()
-      try vault.send({ type: "inspectAuditLog" }, by)
+      try vault.send({ type: "inspectAuditLog" }, sentBy(by))
       return records
     },
   }

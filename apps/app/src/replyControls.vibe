@@ -325,7 +325,7 @@ export const replyControls = Layer.effect(ReplyControls, effect {
   }
 
   effect function showCareSurface(planned: CareStep) {
-    if ((try desk.get()).device.surface !== "Home") try desk.send({ type: "visit", destination: "Home" }, "Person")
+    if ((try desk.get()).device.surface !== "Home") try desk.send({ type: "visit", destination: "Home" }, sentBy("Person"))
     try care.openServiceSurface(planned.surface)
   }
 

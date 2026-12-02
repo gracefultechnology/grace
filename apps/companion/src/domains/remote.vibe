@@ -11,6 +11,7 @@ import type { EnclaveAuditAppendInput, EnclaveClient } from "../enclaveClient.vi
 import type { ActiveViewerMode, CompanionNativeBridge } from "../nativePlugins.ts"
 import type { BiometricStepUp } from "./biometric.vibe"
 import { actorFor, bridgeCall, ensureAllowed, unlessBusy } from "./session.vibe"
+import { sentBy } from "../actors.auth.vibe"
 
 function stopRecord(teardownMs: number): EnclaveAuditAppendInput {
   const withinLimit = teardownMs > 0 && teardownMs < maxKillTeardownMs
@@ -55,7 +56,7 @@ export effect function makeRemoteActions(
         )
         try bridgeCall("GraceRtc", () => bridge.rtc.openViewerSession({ mode }))
         try Effect.tapError(
-          help.send({ type: "requestScreenSession", mode, preAuthorizedManaged: false }, by),
+          help.send({ type: "requestScreenSession", mode, preAuthorizedManaged: false }, sentBy(by)),
           () => Effect.ignore(stopViewer),
         )
       })
@@ -66,7 +67,7 @@ export effect function makeRemoteActions(
         try ensureAllowed(canStopScreenSession(try help.get(), by), "There is no active screen sharing session to stop")
         const ended = timeout(stopViewer, "5 seconds") catch () => ({ stopped: false, teardownMs: 0 })
         try Ref.update(unsent, (records) => [...records, stopRecord(ended.stopped ? ended.teardownMs : 0)])
-        if (ended.stopped) try help.send({ type: "stopScreenSession" }, by)
+        if (ended.stopped) try help.send({ type: "stopScreenSession" }, sentBy(by))
         return ended.stopped
       })
       const recorded = Effect.as(sendRecords, true) catch () => false

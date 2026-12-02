@@ -4,6 +4,7 @@ import { PRIMARY_ROLES, type HouseholdSession } from "../companionTypes.ts"
 import type { EnclaveClient } from "../enclaveClient.vibe"
 import type { BiometricStepUp } from "./biometric.vibe"
 import { actorFor, ensureAllowed } from "./session.vibe"
+import { sentBy } from "../actors.auth.vibe"
 
 export function makeEmergencyActions(
   session: HouseholdSession,
@@ -17,13 +18,13 @@ export function makeEmergencyActions(
       try stepUp(by)
       try ensureAllowed(canOpenEmergencyMedicalProfile(try help.get(), by), "There is no active emergency.")
       try enclave.openBreakGlass()
-      try help.send({ type: "openEmergencyMedicalProfile" }, by)
+      try help.send({ type: "openEmergencyMedicalProfile" }, sentBy(by))
     },
     effect resolveEmergencySos() {
       const by = try actorFor(session, "emergency", PRIMARY_ROLES)
       try ensureAllowed(canResolveEmergencyResponse(try help.get(), by), "There is no active emergency.")
       try enclave.resolveEmergency()
-      try help.send({ type: "resolveEmergencyResponse" }, by)
+      try help.send({ type: "resolveEmergencyResponse" }, sentBy(by))
     },
   }
 }

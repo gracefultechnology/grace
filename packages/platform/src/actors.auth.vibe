@@ -1,0 +1,3 @@
+import { type Sender, authenticated } from "../gen/_machine.ts"
+
+export function sentBy<const By extends string>(actor: By): Sender<By> { return authenticated(actor) }

@@ -23,6 +23,7 @@ import {
   type ScreenMsg,
   type SharePhase,
 } from "../gen/shared__calling.effect.vibe"
+import { sentBy } from "./actors.auth.vibe"
 
 export {
   NotAnEvent as CallingNotAnEvent,
@@ -63,8 +64,8 @@ export const callingLive = (start?: Call) =>
         const m = try Machine
         return {
           state: () => m.get(),
-          send: (event, by) => m.send(event, by),
-          receive: (input, by) => m.receive(input, by),
+          send: (event, by) => m.send(event, sentBy(by)),
+          receive: (input, by) => m.receive(input, sentBy(by)),
         }
       },
     ),

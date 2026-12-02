@@ -42,6 +42,7 @@ import {
   ProviderBoundaryError,
   type VoicemailReceipt,
 } from "./providers.vibe"
+import { sentBy } from "./actors.auth.vibe"
 
 export { OutboundVoiceRejected, outboundVoiceInitial }
 export type {
@@ -200,7 +201,7 @@ export const outboundVoicePoolFromMachine = Layer.effect(
     const gate = try Semaphore.make(1)
 
     effect function sendVoiceSafe(event: VoiceEvent, by: VoiceActor) {
-      return callMachine.send(event, by) catch effect (err) => {
+      return callMachine.send(event, sentBy(by)) catch effect (err) => {
         throw redactVoiceRejected(err)
       }
     }

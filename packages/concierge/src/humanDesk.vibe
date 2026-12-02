@@ -16,6 +16,7 @@ import {
   machine,
 } from "../gen/concierge__humanDesk.effect.vibe"
 import { sendAuditedStep } from "./auditedMachine.vibe"
+import { sentBy } from "./actors.auth.vibe"
 
 export { HumanDeskRejected, evaluateDeskAccess, humanDeskInitial }
 export type {
@@ -93,7 +94,7 @@ export const humanDeskFromMachine = Layer.effect(
       return try sendAuditedStep(
         lock,
         audit,
-        () => deskMachine.send(event, by),
+        () => deskMachine.send(event, sentBy(by)),
         (next) => ({
           householdId,
           category,

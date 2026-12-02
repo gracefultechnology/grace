@@ -2,6 +2,7 @@
 import { canSetQuietHours, type Machine } from "../../gen/companion__notifications.effect.vibe"
 import type { CompanionNativeBridge } from "../nativePlugins.ts"
 import { bridgeCall, ensureAllowed } from "./session.vibe"
+import { sentBy } from "../actors.auth.vibe"
 
 export function makeNotificationActions(bridge: CompanionNativeBridge, notifications: Machine.Shape) {
   return {
@@ -12,7 +13,7 @@ export function makeNotificationActions(bridge: CompanionNativeBridge, notificat
       )
       const set = try bridgeCall("GraceAlerts", () => bridge.alerts.setQuietHours({ active: quiet }))
       try ensureAllowed(set.active === quiet, "Quiet hours couldn't be changed on this device.")
-      try notifications.send({ type: "setQuietHours", quiet }, "CompanionUser")
+      try notifications.send({ type: "setQuietHours", quiet }, sentBy("CompanionUser"))
     },
   }
 }

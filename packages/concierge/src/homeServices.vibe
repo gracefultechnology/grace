@@ -36,6 +36,7 @@ import {
   PlaceSearchProvider,
   type ProviderBoundaryError,
 } from "./providers.vibe"
+import { sentBy } from "./actors.auth.vibe"
 
 export { HomeServicesRejected, homeServicesInitial, isHomeCaregiver, isHomeHousehold }
 export type {
@@ -167,7 +168,7 @@ export const homeServicesFromMachine = Layer.effect(
                 hazard: req.hazard,
                 homeAddress: req.homeAddress,
               },
-              req.by,
+              sentBy(req.by),
             )
             const allowed = canOpenServiceRequest(try homeMachine.get(), req.budgetCapCents, req.hazard, req.by)
             const sosActor = sosActors[req.by]
@@ -181,7 +182,7 @@ export const homeServicesFromMachine = Layer.effect(
         return try gate.withPermits(1)(
           homeMachine.send(
             { type: "checkTrustedPros", foundPro: req.foundPro, vendorId: req.vendorId.trim() },
-            req.by,
+            sentBy(req.by),
           ),
         )
       },
@@ -195,7 +196,7 @@ export const homeServicesFromMachine = Layer.effect(
               || current.trustedProAvailable
               || req.by !== "ConciergeAgent"
             ) {
-              try homeMachine.send({ type: "selectGooglePlacesVendor", vendorId: "" }, req.by)
+              try homeMachine.send({ type: "selectGooglePlacesVendor", vendorId: "" }, sentBy(req.by))
             }
             const cleanQuery = req.categoryQuery.trim()
             const { step: scrubbed, projected } = try scrubber.scrubAndProject({
@@ -221,7 +222,7 @@ export const homeServicesFromMachine = Layer.effect(
                   detail: "Google Places returned no vetted vendor candidates",
                 })
               }
-              const step = try homeMachine.send({ type: "selectGooglePlacesVendor", vendorId: chosen.vendorId }, req.by)
+              const step = try homeMachine.send({ type: "selectGooglePlacesVendor", vendorId: chosen.vendorId }, sentBy(req.by))
               return { step, candidates, selected: chosen }
             }
           },
@@ -246,7 +247,7 @@ export const homeServicesFromMachine = Layer.effect(
               })
             }
             if (!canPlaceVendorQuoteCall(current, summary, req.by)) {
-              try homeMachine.send({ type: "placeVendorQuoteCall", jobSummary: summary }, req.by)
+              try homeMachine.send({ type: "placeVendorQuoteCall", jobSummary: summary }, sentBy(req.by))
             }
             const { call, committed: step } = try placeVoiceCallAndCommit(
               voicePool,
@@ -261,31 +262,31 @@ export const homeServicesFromMachine = Layer.effect(
                 phiDetail: "",
                 by: "ConciergeAi",
               },
-              () => homeMachine.send({ type: "placeVendorQuoteCall", jobSummary: summary }, req.by),
+              () => homeMachine.send({ type: "placeVendorQuoteCall", jobSummary: summary }, sentBy(req.by)),
             )
             return { step, call }
           },
         )
       },
       effect recordVendorQuote(quotedCents: number, by: HomeActor) {
-        return try gate.withPermits(1)(homeMachine.send({ type: "recordVendorQuote", quotedCents }, by))
+        return try gate.withPermits(1)(homeMachine.send({ type: "recordVendorQuote", quotedCents }, sentBy(by)))
       },
       effect approveVendorQuote(by: HomeActor) {
-        return try gate.withPermits(1)(homeMachine.send({ type: "approveVendorQuote" }, by))
+        return try gate.withPermits(1)(homeMachine.send({ type: "approveVendorQuote" }, sentBy(by)))
       },
       effect releaseAddressAndDispatch(by: HomeActor) {
-        return try gate.withPermits(1)(homeMachine.send({ type: "releaseAddressAndDispatch" }, by))
+        return try gate.withPermits(1)(homeMachine.send({ type: "releaseAddressAndDispatch" }, sentBy(by)))
       },
       effect completeService(invoiceRef: string, by: HomeActor) {
-        return try gate.withPermits(1)(homeMachine.send({ type: "completeService", invoiceRef: invoiceRef.trim() }, by))
+        return try gate.withPermits(1)(homeMachine.send({ type: "completeService", invoiceRef: invoiceRef.trim() }, sentBy(by)))
       },
       effect cancelService(by: HomeActor) {
-        return try gate.withPermits(1)(homeMachine.send({ type: "cancelService" }, by))
+        return try gate.withPermits(1)(homeMachine.send({ type: "cancelService" }, sentBy(by)))
       },
       effect triggerUrgentHazardOverride(hazard: HazardKind, by: HomeActor) {
         return try gate.withPermits(1)(
           effect {
-            const trigger = homeMachine.send({ type: "triggerUrgentHazardOverride", hazard }, by)
+            const trigger = homeMachine.send({ type: "triggerUrgentHazardOverride", hazard }, sentBy(by))
             const sosActor = sosActors[by]
             return canTriggerUrgentHazardOverride(try homeMachine.get(), hazard, by) && sosActor !== undefined
               ? try afterEmergencyResponse(sosActor, trigger)
@@ -294,7 +295,7 @@ export const homeServicesFromMachine = Layer.effect(
         )
       },
       effect resolveSafetyOverride(by: HomeActor) {
-        return try gate.withPermits(1)(homeMachine.send({ type: "resolveSafetyOverride" }, by))
+        return try gate.withPermits(1)(homeMachine.send({ type: "resolveSafetyOverride" }, sentBy(by)))
       },
     }
   },
