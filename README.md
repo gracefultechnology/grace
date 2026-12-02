@@ -426,6 +426,29 @@ types stage; a spec-only package reports that there is no code to typecheck. To 
 with `tsc`; it has no dependencies. `gen/*.effect.vibe` needs the VibeLang
 toolchain.
 
+## Configuration
+
+Configure Vibestack in an optional root `vibestack.json`, or under
+`"vibestack"` in `package.json` as this repository does:
+
+```json
+{
+  "mode": "vibelang",
+  "spec": { "dir": "spec", "exclude": [] },
+  "cacheDir": ".spec-cache",
+  "stages": { "types": "vibelang", "tests": "vitest", "explore": "auto" },
+  "signOff": true
+}
+```
+
+`signOff` decides who records the review in `spec/lock.json`. This repository
+sets it to `true`: each changed story, rule and contract stays a failing
+`review` item until a person reads it and runs `pnpm accept`. Where it is off,
+the tools' default, a `pnpm check` that passes every other stage, with every
+story given rules and every rule its Quint, records what moved itself and
+prints it under `review`. Obligations that are simulated only are recorded by
+`pnpm accept unproved` in either case.
+
 ## Commands
 
 `<dir>` is any project directory containing `spec/`; it defaults to the
