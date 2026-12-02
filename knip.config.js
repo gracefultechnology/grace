@@ -20,6 +20,7 @@ export default {
   compilers: { vibe: vibelang, vibex: vibelang },
   "ignore": [
     ".worktrees/**",
+    "prototype/**",
     "vibestack/examples/**",
     "vendor/**",
     "**/test/fixtures/**"
@@ -32,6 +33,10 @@ export default {
   "workspaces": {
     ".": {
       "entry": [
+        "vibestack/alchemy.ts",
+        "vibestack/vite.ts",
+        "vibestack/machine.ts",
+        "vibestack/remote/box.ts",
         "vibestack/design/cli.ts",
         "vibestack/stories/cli.ts",
         "vibestack/remote-cache.ts",
@@ -47,6 +52,12 @@ export default {
         "alchemy",
         "lemmascript",
         "@vitest/browser"
+      ],
+      "ignoreBinaries": [
+        "alchemy",
+        "boat",
+        "systemd-run",
+        "xz"
       ]
     },
     "packages/ui": {

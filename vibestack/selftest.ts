@@ -1,6 +1,6 @@
 // Does each check catch the kind of mistake it exists for? Every case builds a
 // scratch project, from the order example (examples/order) or from the
-// small specs in selftest/fixtures/, breaks one thing, and asserts which stage of `check` fails.
+// small specs in vibestack/fixtures/, breaks one thing, and asserts which stage of `check` fails.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -127,7 +127,7 @@ function copySources(from: string, to: string): void {
 }
 /** `root` with its own copy of the toolchain, and of node_modules only the packages and the executables `tools`. */
 function toolchain(root: string, ...tools: string[]): string {
-  copySources(path.join(project, "packages/vibestack/src"), path.join(root, "vibestack"));
+  copySources(path.join(project, "vibestack"), path.join(root, "vibestack"));
   const modules = path.join(root, "node_modules");
   fs.mkdirSync(path.join(modules, ".bin"), { recursive: true });
   for (const entry of fs.readdirSync(nodeModules).filter((f) => f !== ".bin"))
@@ -3399,7 +3399,7 @@ function eachCheck() {
 
   test("init sets a package up for a VibeLang shell: compiler and test runner configuration, scripts, the pinned toolchain with one Effect; what the package already has is kept, and a second run adds nothing", () => {
     const json = (root: string, file: string) => JSON.parse(read(file, root));
-    const pkgManifest = json(project, "packages/vibestack/package.json");
+    const pkgManifest = json(project, "package.json");
     const pins: Record<string, string> = { ...pkgManifest.dependencies, ...pkgManifest.peerDependencies, ...pkgManifest.devDependencies };
     const pinned = (...names: string[]) => Object.fromEntries(names.map((n) => [n, pins[n]]));
     const [runtime, tooling] = [["effect", "@effect/platform-node", "vibelang-runtime"], ["vibelang", "vibelang-vite", "vite", "vitest", "@effect/vitest", "@types/node", "@antithesishq/bombadil"]];
@@ -3446,7 +3446,7 @@ function eachCheck() {
       pnpm: { overrides: { ...one, other: "mine" } },
     });
     assert.deepEqual(init(kept, { mode: "vibelang" }), []);
-    const template = scratch({ "package.json": JSON.stringify({ scripts: { "pnpm:devPreinstall": "node packages/vibestack/src/skill-links.ts" } }) });
+    const template = scratch({ "package.json": JSON.stringify({ scripts: { "pnpm:devPreinstall": "node vibestack/skill-links.ts" } }) });
     init(template);
     assert.equal(json(template, "package.json").scripts.postinstall, undefined);
     assert.deepEqual(init(template), []);
@@ -4245,25 +4245,25 @@ function eachCheck() {
   test("a rebuilt packaged command can generate a project from the repository root", async () => {
     const root = oneRule("packaged", "A packaged value", "pure val answer = 42");
     const filterProbe = scratch({
-      "packages/studio/.spec-cache/lock": `${process.pid}\n`,
+      "vibestack/studio/.spec-cache/lock": `${process.pid}\n`,
       "node_modules/should-not-copy": "dependencies belong to the scratch install\n",
       "gen/index.ts": "export const kept = 1;\n",
     });
     const filterOut = scratch({});
     copySources(filterProbe, filterOut);
-    assert.ok(!fs.existsSync(path.join(filterOut, "packages/studio/.spec-cache/lock")));
+    assert.ok(!fs.existsSync(path.join(filterOut, "vibestack/studio/.spec-cache/lock")));
     assert.ok(!fs.existsSync(path.join(filterOut, "node_modules")));
     assert.ok(fs.existsSync(path.join(filterOut, "gen/index.ts")));
     const copy = scratch(Object.fromEntries([...PACKED, ".gitignore"].map((file) => [file, read(file)])));
-    for (const directory of ["packages", "template"].filter((d) => fs.existsSync(path.join(project, d))))
+    for (const directory of ["vibestack", "packages", "spec"].filter((d) => fs.existsSync(path.join(project, d))))
       copySources(path.join(project, directory), path.join(copy, directory));
     copySources(path.join(project, ".agents/skills"), path.join(copy, ".agents/skills"));
     const fixture = "vibestack/stories/test/fixtures/gen/index.ts";
     assert.deepEqual(fs.readFileSync(path.join(copy, fixture)), fs.readFileSync(path.join(project, fixture)));
-    assert.ok(!fs.existsSync(path.join(copy, "packages/studio/.spec-cache/lock")));
+    assert.ok(!fs.existsSync(path.join(copy, "vibestack/studio/.spec-cache/lock")));
     assert.ok(!fs.existsSync(path.join(copy, "node_modules")));
     assert.equal(read("vibestack/gen/typescript.ts", copy), read("vibestack/gen/typescript.ts"));
-    for (const directory of ["packages/vibestack", "vibestack/studio", "packages/create-vibestack", "template/packages/cli", "template/packages/ui", "template/packages/design-system"])
+    for (const directory of ["vibestack/studio", ...fs.readdirSync(path.join(copy, "packages")).map((name) => `packages/${name}`)])
       for (const output of ["gen", "dist", "generated", "node_modules", ".spec-cache", ".cache", ".vibe", ".turbo", "storybook-static"])
         assert.ok(!fs.existsSync(path.join(copy, directory, output)), `${directory}/${output} is produced by the scratch build`);
     const modulesManifest = path.join(nodeModules, ".modules.yaml");
@@ -4286,40 +4286,19 @@ function eachCheck() {
     assert.equal(generated.status, 0, generated.stdout + generated.stderr);
     assert.equal((await import(path.join(root, "gen/packaged.ts"))).answer, 42);
 
-    // Pack all three published packages and inspect their tarballs.
+    // Pack the root vibestack package and inspect its tarball.
     const consumer = oneRule("arithmetic", "A value equals itself", "pure def lawIdentity(n: int): bool = n == n");
     const installed = path.join(consumer, "node_modules/vibestack");
     const archive = path.join(copy, "vibestack.tgz");
-    const studioArchive = path.join(copy, "vibestack-studio.tgz");
-    const createArchive = path.join(copy, "create-vibestack.tgz");
-    const packedResults = await Promise.all([
-      [path.join(copy, "packages/vibestack"), archive],
-      [path.join(copy, "vibestack/studio"), studioArchive],
-      [path.join(copy, "packages/create-vibestack"), createArchive],
-    ].map(([dir, out]) => exec(pnpm, ["pack", "--config.ignore-scripts=true", "--out", out], dir)));
-    for (const packed of packedResults) assert.equal(packed.status, 0, packed.stdout + packed.stderr);
+    const packed = await exec(pnpm, ["pack", "--config.ignore-scripts=true", "--out", archive], copy);
+    assert.equal(packed.status, 0, packed.stdout + packed.stderr);
     fs.mkdirSync(installed, { recursive: true });
-    const studioUnpacked = scratch({});
-    const createUnpacked = scratch({});
-    const unpackedResults = await Promise.all([
-      [archive, installed],
-      [studioArchive, studioUnpacked],
-      [createArchive, createUnpacked],
-    ].map(([tgz, dest]) => exec("tar", ["-xzf", tgz, "--strip-components", "1", "-C", dest], copy)));
-    for (const unpacked of unpackedResults) assert.equal(unpacked.status, 0, unpacked.stdout + unpacked.stderr);
+    const unpacked = await exec("tar", ["-xzf", archive, "--strip-components", "1", "-C", installed], copy);
+    assert.equal(unpacked.status, 0, unpacked.stdout + unpacked.stderr);
     const packedManifest = JSON.parse(read("package.json", installed));
-    assert.deepEqual(packedManifest.bin, { vibestack: "./dist/spec.js", spec: "./dist/spec.js" });
-    assert.ok(fs.existsSync(path.join(installed, "dist/formal.d.ts")), "vibestack ships TypeScript declarations");
+    assert.deepEqual(packedManifest.bin, { vibestack: "dist/spec.js", spec: "dist/spec.js" });
+    assert.ok(fs.existsSync(path.join(installed, "dist/studio/dist/page/index.html")));
     assert.deepEqual(fs.readdirSync(installed, { recursive: true, encoding: "utf8" }).filter((file) => file.split(path.sep).includes("examples")), [], "an application's toolchain carries no example to check");
-
-    const studioManifest = JSON.parse(read("package.json", studioUnpacked));
-    assert.equal(studioManifest.dependencies, undefined, "vibestack-studio has zero runtime dependencies");
-    assert.ok(fs.existsSync(path.join(studioUnpacked, "dist/server.mjs")));
-    assert.ok(fs.existsSync(path.join(studioUnpacked, "dist/page/index.html")));
-
-    assert.ok(fs.existsSync(path.join(createUnpacked, "dist/cli.js")));
-    assert.ok(fs.existsSync(path.join(createUnpacked, "template/package.json")));
-    assert.ok(fs.existsSync(path.join(createUnpacked, "template/packages/cli/src/main.ts")));
 
     fs.mkdirSync(path.join(installed, "node_modules"));
     for (const entry of fs.readdirSync(nodeModules).filter((name) => name !== ".bin"))
@@ -6330,7 +6309,7 @@ assert.equal((await other).status, 0);
     fs.mkdirSync(path.join(brownfield, ".agents/skills/my-custom"), { recursive: true });
     fs.writeFileSync(path.join(brownfield, ".agents/skills/my-custom/SKILL.md"), "# User custom skill\n");
     fs.mkdirSync(path.join(brownfield, "node_modules"), { recursive: true });
-    fs.symlinkSync(path.join(project, "packages/vibestack"), path.join(brownfield, "node_modules/vibestack"), "dir");
+    fs.symlinkSync(project, path.join(brownfield, "node_modules/vibestack"), "dir");
     const obsoleteRel = ".agents/skills/obsolete-skill/SKILL.md";
     const obsoletePath = path.join(brownfield, obsoleteRel);
     const obsoleteBody = "# Obsolete upstream skill\n";
@@ -6341,16 +6320,16 @@ assert.equal((await other).status, 0);
     manifestBefore.files[obsoleteRel] = createHash("sha256").update(obsoleteBody).digest("hex");
     fs.writeFileSync(manifestPath, JSON.stringify(manifestBefore, null, 2) + "\n");
     fs.writeFileSync(path.join(brownfield, "spec/lock.json"), JSON.stringify({ version: 1, specs: { "spec/index.md": { "Always nonnegative": ["prose", "quint"] } }, contracts: {}, unproved: {} }));
-    const upgradeRes = await runCli(cli, brownfield, "upgrade", "--dry-run", "--from", path.join(project, "packages/vibestack"));
+    const upgradeRes = await runCli(cli, brownfield, "upgrade", "--dry-run", "--from", project);
     assert.equal(upgradeRes.status, 0, upgradeRes.stdout + upgradeRes.stderr);
     assert.match(upgradeRes.stderr, /^note: signOff now defaults to false: this project records reviews .*set "signOff": true in its vibestack\.json/m, "a project with recorded reviews and no signOff hears that check now records them");
     fs.writeFileSync(manifestPath, JSON.stringify({ ...manifestBefore, version: "0.3.1" }, null, 2) + "\n");
-    const toldUpgrade = await runCli(cli, brownfield, "upgrade", "--dry-run", "--from", path.join(project, "packages/vibestack"));
+    const toldUpgrade = await runCli(cli, brownfield, "upgrade", "--dry-run", "--from", project);
     assert.equal(toldUpgrade.status, 0, toldUpgrade.stdout + toldUpgrade.stderr);
     assert.doesNotMatch(toldUpgrade.stderr, /signOff now defaults/, "a project already past 0.3.0 was told before and is not told again");
     fs.writeFileSync(manifestPath, JSON.stringify(manifestBefore, null, 2) + "\n");
     fs.writeFileSync(path.join(brownfield, "vibestack.json"), JSON.stringify({ mode: "typescript", spec: { exclude: ["models", "product"] }, signOff: false }));
-    const chosenUpgrade = await runCli(cli, brownfield, "upgrade", "--dry-run", "--from", path.join(project, "packages/vibestack"));
+    const chosenUpgrade = await runCli(cli, brownfield, "upgrade", "--dry-run", "--from", project);
     assert.equal(chosenUpgrade.status, 0, chosenUpgrade.stdout + chosenUpgrade.stderr);
     assert.doesNotMatch(chosenUpgrade.stderr, /signOff now defaults/, "a project that chose signOff is not told");
     assert.equal(read(".agents/skills/sync/SKILL.md", brownfield), "Custom user edit\n");
@@ -6364,18 +6343,18 @@ assert.equal((await other).status, 0);
       "apps/web/package.json": JSON.stringify({ name: "@ws/web", private: true, devDependencies: { vibestack: "catalog:" } }, null, 2) + "\n",
     });
     fs.mkdirSync(path.join(catalogWs, "node_modules"), { recursive: true });
-    fs.symlinkSync(path.join(project, "packages/vibestack"), path.join(catalogWs, "node_modules/vibestack"), "dir");
+    fs.symlinkSync(project, path.join(catalogWs, "node_modules/vibestack"), "dir");
     const repeatUpgrade = await runCli(cli, catalogWs, "upgrade", "^0.2.0", "--dry-run");
     assert.equal(repeatUpgrade.status, 0, repeatUpgrade.stdout + repeatUpgrade.stderr);
     assert.doesNotMatch(repeatUpgrade.stdout, /bumped:/, "repeat upgrade at same catalog version does not overwrite catalog: in package.json");
     assert.equal(JSON.parse(read("package.json", catalogWs)).devDependencies.vibestack, "catalog:");
-    const localUpgrade = await runCli(cli, catalogWs, "upgrade", "--dry-run", "--from", path.join(project, "packages/vibestack"));
+    const localUpgrade = await runCli(cli, catalogWs, "upgrade", "--dry-run", "--from", project);
     assert.equal(localUpgrade.status, 0, localUpgrade.stdout + localUpgrade.stderr);
     assert.match(localUpgrade.stdout, /catalog\.vibestack removed/, localUpgrade.stdout);
     assert.doesNotMatch(localUpgrade.stderr, /signOff now defaults/, "a project without recorded reviews is not told");
     fs.mkdirSync(path.join(catalogWs, "apps/web/spec"), { recursive: true });
     fs.writeFileSync(path.join(catalogWs, "apps/web/spec/lock.json"), JSON.stringify({ version: 1, specs: { "spec/index.md": { "Always nonnegative": ["prose", "quint"] } }, contracts: {}, unproved: {} }));
-    const memberUpgrade = await runCli(cli, catalogWs, "upgrade", "--dry-run", "--from", path.join(project, "packages/vibestack"));
+    const memberUpgrade = await runCli(cli, catalogWs, "upgrade", "--dry-run", "--from", project);
     assert.equal(memberUpgrade.status, 0, memberUpgrade.stdout + memberUpgrade.stderr);
     assert.match(memberUpgrade.stderr, /^note: signOff now defaults to false: apps\/web records reviews in its spec lock\.json/m, "a workspace package that checks its own spec tree is told by name");
     fs.rmSync(path.join(catalogWs, "apps/web/spec"), { recursive: true });
@@ -6576,8 +6555,10 @@ assert.equal((await other).status, 0);
     const hookFiles = () => fs.readdirSync(hooks).filter((name) => name.startsWith("post-checkout")).sort();
     const installed = path.join(repo, "node_modules/vibestack");
     fs.mkdirSync(installed, { recursive: true });
-    for (const part of ["bin", "package.json"]) fs.cpSync(path.join(project, "packages/vibestack", part), path.join(installed, part), { recursive: true });
-    fs.symlinkSync(path.join(project, "packages/vibestack/src"), path.join(installed, "src"));
+    fs.cpSync(path.join(project, "package.json"), path.join(installed, "package.json"));
+    fs.mkdirSync(path.join(installed, "bin"), { recursive: true });
+    fs.writeFileSync(path.join(installed, "bin/spec.js"), '#!/usr/bin/env node\nimport "../vibestack/spec.ts";\n', { mode: 0o755 });
+    fs.symlinkSync(path.join(project, "vibestack"), path.join(installed, "vibestack"));
     const log = path.join(home, "foreign.log");
     const foreign = (line = "") => `#!/bin/sh\necho "$3" >> '${log}'\n${line}exit 3\n`;
     fs.writeFileSync(path.join(hooks, "post-checkout"), foreign(), { mode: 0o755 });
