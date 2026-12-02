@@ -84,7 +84,8 @@ runs:
         [[ $PNPM_SETUP_DIR == /* && ${store#"$PNPM_SETUP_DIR"/node_modules/.bin/store/v} =~ ^[0-9]+$ && $LOCK_HASH =~ ^[a-f0-9]{64}$ ]] || exit 0
         [[ $(realpath -m -- "$store") == "$store" ]] || exit 0
         arch=$(node -p 'process.arch')
-        printf 'path=%s\nkey=node-cache-%s-%s-pnpm-%s\n' "$store" "$RUNNER_OS" "$arch" "$LOCK_HASH" >> "$GITHUB_OUTPUT"
+        prefix="node-cache-${RUNNER_OS}-${arch}-pnpm-"
+        printf 'path=%s\nprefix=%s\nkey=%s%s\n' "$store" "$prefix" "$prefix" "$LOCK_HASH" >> "$GITHUB_OUTPUT"
     - id: restore-pnpm-store
       if: steps.pnpm-store.outputs.key != ''
       continue-on-error: true
@@ -92,6 +93,8 @@ runs:
       with:
         path: ${{ steps.pnpm-store.outputs.path }}
         key: ${{ steps.pnpm-store.outputs.key }}
+        restore-keys: |
+          ${{ steps.pnpm-store.outputs.prefix }}
     # Turborepo skips a task whose inputs it has seen; spec skips a simulation or proof it has seen, and the selftest's
     # shared projects skip a tool run an earlier selftest made (nightly, fuzz.yml runs it without them).
     # Quint downloads its evaluator to ~/.quint from GitHub's rate-limited API: once per cache, not per run.
@@ -383,7 +386,7 @@ runs:
         path: ~/.quint/rust-evaluator-${{ steps.quint-evaluator.outputs.version }}
         key: ${{ steps.quint-cache.outputs.cache-primary-key }}
     - id: playwright-version
-      if: inputs.verification == 'true' && inputs.job != 'selftest-b' && inputs.job != 'selftest-rest' && !startsWith(inputs.job, 'simulate-') && !(inputs.job == 'selftest-a' && inputs.cache-verification == 'true')
+      if: inputs.verification == 'true' && inputs.job != 'selftest-b' && inputs.job != 'selftest-c' && inputs.job != 'selftest-rest' && !startsWith(inputs.job, 'simulate-') && !(inputs.job == 'selftest-a' && inputs.cache-verification == 'true')
       shell: bash
       run: |
         ver=$(node --input-type=module <<'JS'
@@ -403,13 +406,13 @@ runs:
         ) || true
         echo "version=${ver:-unknown}" >> "$GITHUB_OUTPUT"
     - id: playwright-cache
-      if: inputs.verification == 'true' && inputs.job != 'selftest-b' && inputs.job != 'selftest-rest' && !startsWith(inputs.job, 'simulate-') && !(inputs.job == 'selftest-a' && inputs.cache-verification == 'true') && steps.playwright-version.outputs.version != 'unknown'
+      if: inputs.verification == 'true' && inputs.job != 'selftest-b' && inputs.job != 'selftest-c' && inputs.job != 'selftest-rest' && !startsWith(inputs.job, 'simulate-') && !(inputs.job == 'selftest-a' && inputs.cache-verification == 'true') && steps.playwright-version.outputs.version != 'unknown'
       uses: actions/cache@v6
       with:
         path: ~/.cache/ms-playwright
         key: playwright-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright-version.outputs.version }}-${{ inputs.job }}
     - name: Install Chromium
-      if: inputs.verification == 'true' && inputs.job != 'selftest-b' && inputs.job != 'selftest-rest' && !startsWith(inputs.job, 'simulate-')
+      if: inputs.verification == 'true' && inputs.job != 'selftest-b' && inputs.job != 'selftest-c' && inputs.job != 'selftest-rest' && !startsWith(inputs.job, 'simulate-')
       run: |
         node --input-type=module - "${{ inputs.job == 'selftest-a' }}" "${{ inputs.job == 'product' && github.event.inputs.cross_app_only != 'true' }}" "${{ inputs.cache-verification == 'true' }}" <<'JS'
         import { installChromium, prepareChromiumShell } from "./vibestack/chromium.ts";

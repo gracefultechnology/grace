@@ -146,10 +146,18 @@ function toPosix(filePath: string): string {
   return filePath.split(sep).join("/")
 }
 
+const canonicalPathCache = new Map<string, string>()
 const canonicalDirCache = new Map<string, string>()
 function canonicalPath(targetPath: string): string {
   const abs = resolve(targetPath)
-  if (existsSync(abs)) return realpathSync(abs)
+  const cached = canonicalPathCache.get(abs)
+  if (cached !== undefined) return cached
+  if (existsSync(abs)) {
+    const real = realpathSync(abs)
+    if (canonicalPathCache.size > 10_000) canonicalPathCache.clear()
+    canonicalPathCache.set(abs, real)
+    return real
+  }
   let current = dirname(abs)
   const tail: string[] = [abs.slice(current.length === 1 ? 1 : current.length + 1)]
   while (!existsSync(current)) {
@@ -1455,16 +1463,29 @@ function scopeEntries(entries: readonly FlatConfig[], files: string[], extra: Pa
   })
 }
 
+const CLASSIC_HOOK_RULES = {
+  "react-hooks/rules-of-hooks": "error",
+  "react-hooks/exhaustive-deps": "warn",
+} as const
+
 function createReactEntries(react: any, reactHooks: any, ignores: string[] = []): FlatConfig[] {
   const reactConfigs = asConfigArray(react?.configs?.["recommended-type-checked"])
-  const hooksConfigs = asConfigArray(reactHooks?.configs?.flat?.recommended)
+  const hooksConfigs: FlatConfig[] = reactHooks
+    ? [{ plugins: { "react-hooks": reactHooks }, rules: CLASSIC_HOOK_RULES }]
+    : []
   const combined = [...reactConfigs, ...hooksConfigs]
-  const hookRuleNames = Object.keys(reactHooks?.rules ?? {})
   const reactRulesObj = reactConfigs.reduce<Record<string, unknown>>((acc, c) => ({ ...acc, ...(c.rules ?? {}) }), {})
-  const deduped = Object.fromEntries(hookRuleNames.filter((rule) => `@eslint-react/${rule}` in reactRulesObj).map((rule) => [`@eslint-react/${rule}`, "off"]))
+  const deduped = reactHooks
+    ? Object.fromEntries(
+        (["rules-of-hooks", "exhaustive-deps"] as const)
+          .filter((rule) => `@eslint-react/${rule}` in reactRulesObj)
+          .map((rule) => [`@eslint-react/${rule}`, "off"]),
+      )
+    : {}
   return scopeEntries(combined, ["**/*.tsx"], { ...(ignores.length ? { ignores } : {}), rules: deduped })
 }
 
+const CODE_FILES = ["**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx,vibe,vibex}"]
 const TS_FILES = ["**/*.{ts,tsx,mts,cts}"]
 const TAILWIND_IGNORES = ["**/test/**", "**/deploy/**", "**/*.config.ts", "**/alchemy.run.ts"]
 const REFRESH_IGNORES = ["**/test/**", "**/*.meta.tsx", "**/*.stories.tsx"]
@@ -1521,7 +1542,7 @@ export function vibestackConfig(options: VibestackConfigOptions): FlatConfig[] {
     "no-regex-spaces": "off",
     "no-warning-comments": ["error", { terms: ["todo", "fixme", "legacy", "deprecated"], location: "anywhere" }],
   }
-  const generalEntry: FlatConfig = { rules: generalRules }
+  const generalEntry: FlatConfig = { files: CODE_FILES, rules: generalRules }
   if (plugins.boundaries) {
     generalEntry.plugins = { boundaries: plugins.boundaries }
     generalEntry.settings = { "boundaries/elements": [{ type: "package", pattern: ["packages/*", "apps/*"], capture: ["name"] }] }
@@ -1566,7 +1587,7 @@ export function vibestackConfig(options: VibestackConfigOptions): FlatConfig[] {
     rules: { "no-restricted-imports": ["error", { patterns: [...STACK_IMPORT_PATTERNS, { regex: "^react(?:-dom)?(?:/|$)", message: "Domain, contract, driver and shell code does not import React." }] }] },
   })
 
-  if (plugins.react && plugins.reactHooks) {
+  if (plugins.react || plugins.reactHooks) {
     entries.push(...createReactEntries(plugins.react, plugins.reactHooks, untyped))
   }
 

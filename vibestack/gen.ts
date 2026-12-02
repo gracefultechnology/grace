@@ -163,8 +163,9 @@ export function generate(ir: Json, name: string, source: string, origin: (def: s
   const localTypedefs = decls.filter((d) => d.kind === "typedef");
   for (const d of localTypedefs) d.module = name; // so that the harness can name a type by the module that defines it
   const localVariants = localTypedefs.flatMap((t) => (t.type.kind === "sum" ? t.type.fields.fields.map((f: Json) => f.fieldName as string) : []));
+  const localVariantSet = new Set(localVariants);
   const variants = new Set([...localVariants, ...imported("variants").map(([n]) => n)]);
-  const defs = decls.filter((d) => d.kind === "def" && !localVariants.includes(d.name) && !BUILTIN.test(d.name));
+  const defs = decls.filter((d) => d.kind === "def" && !localVariantSet.has(d.name) && !BUILTIN.test(d.name));
   for (const d of [...decls.filter((d) => !["def", "typedef", "import", "const"].includes(d.kind)), ...defs.filter((d) => d.qualifier !== "puredef" && d.qualifier !== "pureval")])
     fail(`${d.name ?? d.kind}: only types, imports, \`pure val\` and \`pure def\` belong in a spec, besides the \`const\` of an opaque function (state and actions are generated)`);
   const inferred = (id: number): Json | undefined => ir.types[id]?.type;
@@ -179,15 +180,23 @@ export function generate(ir: Json, name: string, source: string, origin: (def: s
   const examples = defs.filter((d) => d.qualifier === "pureval" && d.name.startsWith(WITNESS_PREFIX));
   const refusalExamples = defs.filter((d) => d.qualifier === "pureval" && d.name.startsWith(REFUSAL_PREFIX));
   const guides = [...examples, ...refusalExamples];
-  const code = defs.filter((d) => !isSampleSet(d) && !settings.includes(d) && !guides.includes(d));
+  const settingSet = new Set(settings);
+  const guideSet = new Set(guides);
+  const code = defs.filter((d) => !isSampleSet(d) && !settingSet.has(d) && !guideSet.has(d));
   /** Names only the simulator reads; a definition that used one would refer to nothing in TypeScript. */
   const simulatorOnly = new Set([...ownSamples, ...settings, ...guides, ...links.flatMap((l) => l.exports.samples.map((s) => ({ name: qualify(l.alias, s.name) })))].map((d) => d.name as string));
   // `const f: (A, B) => R` is an opaque function: no body, only the laws stated with it (SPEC.md, "Opaque functions").
   const consts = decls.filter((d) => d.kind === "const");
   for (const d of consts) if (d.typeAnnotation?.kind !== "oper" || !d.typeAnnotation.args.length) fail(`${d.name}: a \`const\` is an opaque function, written \`const ${d.name}: (A, B) => R\` on one line`);
   const localNames = new Set([...code, ...consts].map((d) => d.name as string));
-  const beneath = (m: string): string[] => [m, ...deps.get(m)!.imports.flatMap(beneath)];
-  const prefixes = [...new Set(imports.flatMap(beneath))];
+  const beneathVisited = new Set<string>();
+  const collectBeneath = (m: string) => {
+    if (beneathVisited.has(m)) return;
+    beneathVisited.add(m);
+    for (const child of deps.get(m)!.imports) collectBeneath(child);
+  };
+  for (const m of imports) collectBeneath(m);
+  const prefixes = [...beneathVisited];
   /** A name the spec binds (a type, definition, parameter or local `val`) must survive translation unchanged. */
   const bind = (n: string, witness = false): string => {
     const owner = prefixes.find((m) => n.startsWith(`${m}_`));
@@ -196,7 +205,7 @@ export function generate(ir: Json, name: string, source: string, origin: (def: s
       : owner ? fail(`\`${n}\` cannot be used as a name: names beginning ${owner}_ are how the generated code refers to that module`)
       : n;
   };
-  [...defs, ...localTypedefs, ...consts].forEach((d) => bind(d.name, guides.includes(d)));
+  [...defs, ...localTypedefs, ...consts].forEach((d) => bind(d.name, guideSet.has(d)));
 
   // --- types: the module's own, and those of what it imports under the names it knows them by ---
   /** A type from a module imported under a name, with the types it mentions renamed the same way. */
@@ -300,7 +309,7 @@ export function generate(ir: Json, name: string, source: string, origin: (def: s
     const helper = (which: string) => local(`${which}_${name}`);
     // A definition from another module is spelled <module>_<name>, however it was imported.
     const ref = (n: string) => (localNames.has(n) ? local(n) : cameFrom.has(n) ? `${cameFrom.get(n)}_${n.split("::").pop()}` : n);
-    const scoped = prefix === "" ? types : typeWalks(typedefs, name, prefix);
+    const scoped = prefix === "" ? types : prefix === `${name}_` ? proofTypes : typeWalks(typedefs, name, prefix);
     const print = printer({ types: scoped, inferred, importedConstantType, ref, helper, bind, variants, definitions: new Set([...localNames, ...cameFrom.keys()]), simulatorOnly, proof });
     return typescript({ header: proof ? bundleHeader : header, typedefs: localTypedefs, vals, funs, sig, typeOf, doc: docs ? doc : () => "", local, source }, roles, scoped, print, helper);
   };

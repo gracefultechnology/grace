@@ -1238,7 +1238,7 @@ jobs:
         if: ${{ matrix.lane == 'product' && !inputs.cross_app_only && !cancelled() && steps.setup.outcome == 'success' }}
         run: |
           prepare=(build typecheck test test:browser)
-          rest=(//#lint:js //#lint:css //#analyze //#selftest:docs //#selftest:examples)
+          rest=(//#lint:js //#lint:css //#analyze //#selftest:docs //#selftest:examples:assistant //#selftest:examples:dashboard //#selftest:examples:fullstack //#selftest:examples:order)
           if ! pnpm all "${prepare[@]}" --concurrency=2 --continue=dependencies-successful --summarize --log-order=stream; then
             pnpm all "${rest[@]}" --concurrency=2 --continue=dependencies-successful --summarize --log-order=stream
             exit 1
@@ -1441,6 +1441,8 @@ jobs:
             tasks: "//#selftest:tools:a"
           - lane: selftest-b
             tasks: "//#selftest:tools:b"
+          - lane: selftest-c
+            tasks: "//#selftest:tools:c"
           - lane: selftest-rest
             tasks: "//#selftest:tools:rest"
     environment: *cache-environment

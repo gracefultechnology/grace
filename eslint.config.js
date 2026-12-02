@@ -65,7 +65,7 @@ export default vibestackConfig({
         "boundaries/no-unknown-dependencies": "error",
       },
     },
-    { files: ["vibestack/selftest.ts"], rules: { "max-lines-per-function": "off" } },
+    { files: ["vibestack/selftest.ts", "vibestack/selftests/**"], rules: { "max-lines-per-function": "off" } },
     {
       files: ["vibestack/**"],
       ignores: ["**/*.tsx"],

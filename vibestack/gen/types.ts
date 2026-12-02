@@ -250,14 +250,13 @@ export function typeWalks(typedefs: Json[], module: string, prefix = "") {
     return known!;
   };
   // Quint sometimes names a type from a module imported under a name without that name; `base` finds it.
-  const names = new Map<string, Json>();
-  const typedef = (n: string): Json => {
-    const known = names.get(n);
-    if (known !== undefined) return known;
-    const definition = typedefs.find((d) => d.name === n) ?? typedefs.find((d) => d.base === n) ?? fail(`unknown type ${n}`);
-    names.set(n, definition);
-    return definition;
-  };
+  const byName = new Map<string, Json>();
+  const byBase = new Map<string, Json>();
+  for (const d of typedefs) {
+    if (!byName.has(d.name)) byName.set(d.name, d);
+    if (d.base !== undefined && !byBase.has(d.base)) byBase.set(d.base, d);
+  }
+  const typedef = (n: string): Json => byName.get(n) ?? byBase.get(n) ?? fail(`unknown type ${n}`);
   const resolvedCache = new WeakMap<object, Json>();
   const resolve = (t: Json): Json => {
     if (t.kind !== "const") return t;

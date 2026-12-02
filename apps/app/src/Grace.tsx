@@ -694,7 +694,7 @@ function GracePanel({ open, onClosed, onHeightChange }: { open: boolean; onClose
   // spec/app/surface.md, "A Grace control is drawn over the page only after the host routes its rect to Grace"
   return (
     <OverPage aria-hidden={!open || undefined} className={cn(besideRail, "pointer-events-none z-[3]")} style={{ bottom: 6 + keyboard }}>
-      <div ref={reportCompactHeight} className="contents">
+      <div ref={reportCompactHeight} className="contents" />
       <GraceWindow size={expanded ? "expanded" : "compact"} open={open} onClosed={onClosed} height={compactHeight} onHeightChange={onHeightChange}
         aria-busy={busy || undefined}
         expandedHeight={`calc(100dvh - ${12 + keyboard}px)`}
@@ -763,7 +763,6 @@ function GracePanel({ open, onClosed, onHeightChange }: { open: boolean; onClose
           {answers.length > 0 && <AnswerChips>{answers.map((text) => <AnswerChip key={text} onClick={() => void say({ tag: "ChooseAnswer", token: conversation.generation, text })}>{text}</AnswerChip>)}</AnswerChips>}
         </GraceMessages>
       </GraceWindow>
-      </div>
       <VoiceNoticeDialog notice={voiceNotice} continueWith={talk} cancel={cancelVoiceNotice} />
     </OverPage>
   );

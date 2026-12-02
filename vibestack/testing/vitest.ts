@@ -1,11 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
-import vibelang from "vibelang-vite";
 import { defineConfig } from "vitest/config";
 import type { Reporter } from "vitest/node";
 import type { PluginOption } from "vite";
+import { withCheckMemo } from "../installed.ts";
 import { escapeRegex } from "../run.ts";
-import { testInputs, testReceipt, workspacePackages, writeWhole } from "../util.ts";
+import { packageFiles, testInputs, testReceipt, workspacePackages, writeWhole } from "../util.ts";
 
 export interface Project {
   root: string;
@@ -37,6 +37,16 @@ function wantsBrowserProject(argv: readonly string[]): boolean {
 const builtDependencies = (root: string) => workspacePackages(root).slice(1)
   .map(({ directory }) => new RegExp(`^${escapeRegex(directory.split(path.sep).join("/"))}/dist/.*\\.[cm]?js$`));
 
+function usesVibe(root: string): boolean {
+  const isVibe = (file: string) => /\.vibex?$/.test(file);
+  for (const { directory } of workspacePackages(root)) {
+    if (packageFiles(directory, isVibe).length > 0) return true;
+    const genDir = path.join(directory, "gen");
+    if (fs.existsSync(genDir) && fs.readdirSync(genDir).some(isVibe)) return true;
+  }
+  return false;
+}
+
 export const project = ({ root, tests = TESTS, plugins = [] }: Project): ReturnType<typeof defineConfig> =>
   defineConfig(async ({ mode }) => {
     const browser = wantsBrowserProject(process.argv) && fs.globSync(BROWSER, { cwd: root }).length > 0;
@@ -62,7 +72,7 @@ export const project = ({ root, tests = TESTS, plugins = [] }: Project): ReturnT
         fs.rmSync(receipt, { force: true });
         if (underSpecCheck || config.allowOnly || config.watch || config.standalone || config.filters?.length || config._cliFilters?.length || vitestCtx.filenamePattern?.length
           || config.testNamePattern || config.related?.length || config.changed || config.shard || config.cliExclude?.length || config.tagsFilter?.length) return;
-        fingerprint = testInputs(root, selected);
+        fingerprint = withCheckMemo(() => testInputs(root, selected));
       },
       onTestRunStart(specifications) {
         scheduled.clear();
@@ -72,21 +82,26 @@ export const project = ({ root, tests = TESTS, plugins = [] }: Project): ReturnT
       },
       onTestRunEnd(modules, errors, reason) {
         if (!complete || reason !== "passed" || errors.length || modules.length !== scheduled.size
-          || modules.some((module) => !module.ok() || !scheduled.has(module.moduleId)) || fingerprint !== testInputs(root, selected)) return;
+          || modules.some((module) => !module.ok() || !scheduled.has(module.moduleId))
+          || fingerprint !== withCheckMemo(() => testInputs(root, selected))) return;
         writeWhole(receipt, JSON.stringify({ fingerprint }));
       },
     };
     const generatedTests = {
       name: "vibestack-generated-tests",
       async configureVitest() {
-        if (fs.existsSync(path.join(root, GENERATED)) || fs.globSync("gen/*.effect.vibe", { cwd: root }).length
-          || fs.globSync("src/**/*.{schema,contract}.{ts,vibe}", { cwd: root }).some((file) => !/(?:^|\/)test\/fixtures?\//.test(file.split(path.sep).join("/"))))
-          await (await import("./generate.ts")).main(root);
+        const sources = fs.globSync("src/**/*.{schema,contract}.{ts,vibe}", { cwd: root })
+          .map((file) => file.split(path.sep).join("/"))
+          .filter((file) => !/(?:^|\/)test\/fixtures?\//.test(file))
+          .sort();
+        if (fs.existsSync(path.join(root, GENERATED)) || sources.length > 0 || fs.globSync("gen/*.effect.vibe", { cwd: root }).length > 0)
+          await (await import("./generate.ts")).main(root, sources);
       },
     };
+    const vibePlugins: PluginOption[] = usesVibe(root) ? [(await import("vibelang-vite")).default()] : [];
     return {
       root,
-      plugins: [vibelang(), ...plugins],
+      plugins: [...vibePlugins, ...plugins],
       resolve: { dedupe: ["vitest", "effect", "@effect/vitest", "@effect/platform-node"] },
       test: {
         server: { deps: { inline: ["@effect/vitest"], external: builtDependencies(root) } },

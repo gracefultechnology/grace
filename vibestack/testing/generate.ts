@@ -4,6 +4,7 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { currentCheckMemo, withCheckMemo } from "../installed.ts";
 import { dependencyFiles, fileDigest, lockSliceDigest, manifest as readManifest, packageFiles, packageManager, workspacePackages, writeWhole } from "../util.ts";
 import type * as PropertiesModule from "./properties.ts";
 
@@ -30,7 +31,7 @@ function resolveTestingSpecifier(root: string): string | undefined {
 
 function generationFingerprint(root: string, testingPackage: string | undefined, testingEntry: string): { hash?: string; hasVibe: boolean } {
   const hash = createHash("sha256").update(JSON.stringify([
-    "gen-tests-v2", VERSION, process.versions.node, testingPackage ?? testingEntry,
+    "gen-tests-v3", VERSION, process.versions.node, testingPackage ?? testingEntry,
   ]));
   let hasVibe = false;
   let linkFound = false;
@@ -106,11 +107,11 @@ function pruneEmptySubdirs(rootDir: string, current: string) {
   }
 }
 
-export async function generateTests(packageDir: string): Promise<Generated> {
+export async function generateTests(packageDir: string, preGlobbedSources?: readonly string[]): Promise<Generated> {
   const root = path.resolve(packageDir), out = path.join(root, OUT);
   const manifestFile = path.join(out, "manifest.json");
   const glob = (pattern: string) => fs.globSync(pattern, { cwd: root }).map(posix).filter((file) => !isFixture(file)).sort();
-  const sources = glob("src/**/*.{schema,contract}.{ts,vibe}");
+  const sources = preGlobbedSources ? [...preGlobbedSources] : glob("src/**/*.{schema,contract}.{ts,vibe}");
   // The Schemas a generated Effect adapter exports for its spec's types (gen/vibe.ts), read off the line that lists them.
   const adapters = glob("gen/*.effect.vibe").flatMap((file) => {
     const listed = fs.readFileSync(path.join(root, file), "utf8").match(/^export const Schemas = \{ (.+) \}$/m);
@@ -132,7 +133,9 @@ export async function generateTests(packageDir: string): Promise<Generated> {
   }
   const testingPackage = resolveTestingSpecifier(root);
   const testingEntry = path.join(import.meta.dirname, `index${path.extname(import.meta.filename)}`);
-  const { hash: inputHash, hasVibe } = generationFingerprint(root, testingPackage, testingEntry);
+  const { hash: inputHash, hasVibe } = currentCheckMemo()
+    ? generationFingerprint(root, testingPackage, testingEntry)
+    : withCheckMemo(() => generationFingerprint(root, testingPackage, testingEntry));
   const cached = readCachedResult(out, manifestFile, inputHash);
   if (cached) return cached;
 
@@ -236,8 +239,8 @@ export async function generateTests(packageDir: string): Promise<Generated> {
   return result;
 }
 
-export async function main(packageDir = ".") {
-  const { written, unchanged, removed, skipped } = await generateTests(packageDir);
+export async function main(packageDir = ".", preGlobbedSources?: readonly string[]) {
+  const { written, unchanged, removed, skipped } = await generateTests(packageDir, preGlobbedSources);
   const said = (s: Skipped) => `  ${s.file}${s.export === "*" ? "" : `, ${s.export}`}: ${s.reason}`;
   const modules = skipped.filter((s) => s.export === "*"), exports = skipped.filter((s) => s.export !== "*");
   if (modules.length) throw new Error(`generated tests: ${modules.length} ${modules.length === 1 ? "module gets" : "modules get"} no test; make each declare what can be tested, or rename it:\n${modules.concat(exports).map(said).join("\n")}`);

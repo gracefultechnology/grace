@@ -31,6 +31,8 @@ export default {
   "workspaces": {
     ".": {
       "entry": [
+        "vibestack/lsc-worker.ts",
+        "vibestack/conform-worker.ts",
         "vibestack/remote/box.ts",
         "vibestack/design/cli.ts",
         "vibestack/stories/cli.ts",
@@ -44,8 +46,9 @@ export default {
       ],
       "ignoreDependencies": [
         "@repo/design-system",
-        "lemmascript",
-        "@vitest/browser"
+        "@vitest/browser",
+        "jscpd",
+        "madge"
       ],
       "ignoreBinaries": [
         "boat",
