@@ -440,6 +440,7 @@ button:disabled{opacity:.45;cursor:not-allowed}
 .ntc{background:#fff;color:#1C2030;box-shadow:0 0 0 1px rgba(59,47,99,.08),0 12px 32px rgba(59,47,99,.24)}
 .ntc .ni{background:#F3F1FA}.ntc .ni.ok{color:#1E7A46}.ntc .ni.err{color:#B3261E}.ntc .nt span{color:#4B5163}.ntc .nb{background:#EFEBFB;color:#3B2F63}.ntc .nb.p{background:#3B2F63;color:#fff}.ntc .ni svg path[stroke="#C9302C"]{stroke:#C9302C}
 #axToast{display:none!important}
+.waitl{display:flex;justify-content:flex-end;align-items:center;gap:8px;margin:-6px 8px 0 0;font:500 20px/26px Figtree,sans-serif;color:#4B5163}.waitl button{height:48px;padding:0 14px;border:0;border-radius:999px;background:transparent;font:700 20px/1 Figtree,sans-serif;color:#3B2F63;cursor:pointer}
 .netbar{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:10px;margin-top:18px;font:600 15px var(--font)}.netbar .sbtn:disabled{opacity:.4;cursor:default}
 .gb .gtxt:empty{display:none} /* thinking bubble: just the dots, even padding on both sides */
 .glab .glx{pointer-events:auto;position:relative;flex:none;align-self:flex-start;width:44px;height:44px;margin:-8px -16px -8px 4px;border:0;border-radius:50%;background:transparent;color:#4A4660;display:flex;align-items:center;justify-content:center;cursor:pointer}
@@ -1351,8 +1352,10 @@ function umsg(t,rise){return `<div class="uline"><div class="ub${rise?' rise':''
 function actLine(t){return `<div class="act">${ICON.check}${esc(t)}</div>`;}
 function noteMsg(n,cut){return gmsg(cut?esc(n.replace(/[.,;:!?…]+$/,''))+'— <span class="stn">Interrupted</span>':esc(n)+(/[.!?…]$/.test(n)?'':'.'));}
 function fitFour(el){const LIM=ROWS_CAP-24;const ws=words(el.dataset.full);let i=0;const put=k=>{const t=ws.slice(k).join(' ');el.innerHTML=(k>0?'<span class="lead">…</span>':'')+esc(k>0?t.charAt(0).toLowerCase()+t.slice(1):t);};put(0);while(el.offsetHeight>LIM&&i<ws.length-1){i++;put(i);}}
-const sysMsg=e=>{const on=typeof X!=='undefined'&&!X.online&&e.drop===X.drop&&e===S.log.filter(x=>x.sys).pop();return `<div class="gline"><div class="gb sys">${TAIL_L}<span class="gtxt">${esc(e.sys)}</span>${on?`<button class="a-btn" data-netfix>${netBtn()}</button>`:''}</div></div>`;};
-function pastEntry(e){if(e.sys)return sysMsg(e);if(e.act)return actLine(e.act);let p='';if(e.user)p+=umsg(e.user);if(e.note)p+=noteMsg(e.note,e.cut);/* her voice was cut off, not her reply: the tablet has all of it, so all of it reads */
+const sysMsg=e=>`<div class="gline"><div class="gb sys">${TAIL_L}<span class="gtxt">${esc(e.sys)}</span><button class="a-btn" data-netfix>${netBtn()}</button></div></div>`;
+const sysNow=()=>typeof X!=='undefined'&&!X.online&&S.sys&&S.sys.drop===X.drop?S.sys:null;
+const waitMsg=(t,i)=>`<div class="uline"><div class="ub">${TAIL_R}${esc(t)}</div></div><div class="waitl">Waiting to send<button data-wx="${i}">Remove</button></div>`;
+function pastEntry(e){if(e.act)return actLine(e.act);let p='';if(e.user)p+=umsg(e.user);if(e.note)p+=noteMsg(e.note,e.cut);if(e.partial)return p+gmsg(esc(e.partial.replace(/[.!?]+$/,''))+'— <span class="stn">Interrupted</span>'); /* it dropped while the reply was still arriving: what came, then the mark */
  if(!e.cut&&(e.text||e.heard))p+=gmsg(e.heard?esc(e.heard.replace(/[,.;:!?]+$/,''))+'— <span class="stn">Interrupted</span>':esc(e.text));return p;}
 
 function renderGrace(){
@@ -1386,6 +1389,7 @@ function renderGrace(){
   const chipsOn=myTurn&&chips.length&&!(field.value.trim()&&!S.listening);
   const chipHtml=chipsOn?`<div class="sugg${S.listening?' fade':''}" data-sugg="1">`+chips.map((c,i)=>uchip(c,`data-chip="${i}"`)).join('')+'</div>':'';
   if(chipsOn)h+=`<div class="sugg${S.listening?' fade':''}" data-sugg="1">`+chips.map((c,i)=>uchip(c,`data-chip="${i}"`)).join('')+'</div>';
+  (S.queue||[]).forEach((t,i)=>{h+=waitMsg(t,i);});{const sy=sysNow();if(sy)h+=sysMsg(sy);}
   const box=$('msgs'),sz=(S.expanded?'e':'c'),stick=box.scrollHeight-box.scrollTop-box.clientHeight<24||box.dataset.n!==String(h.length)||box.dataset.sz!==sz;box.innerHTML=h;box.dataset.n=String(h.length);box.dataset.sz=sz;sizeCompact();if(!S.expanded&&!S._userScrolled&&!S._touch){S._prog=true;focusMsg();hideAbove();requestAnimationFrame(()=>{S._prog=false;});} /* same frame as the new words: older messages never flash */{const sc=$('scur');sc.style.visibility=S.expanded&&!sc.classList.contains('top')?'hidden':'';}
   const cr=$('crow');cr.hidden=true;cr.innerHTML='';$('gwin').classList.toggle('haschips',!!chipsOn);
   box.querySelectorAll('.gtxt.four[data-full]').forEach(fitFour);drawChips(box);
@@ -1503,7 +1507,7 @@ $('voiceSel').addEventListener('change',e=>{voice=speechSynthesis.getVoices().fi
 $('voiceTry').addEventListener('click',()=>{if(!window.speechSynthesis)return;try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(GREETING);if(voice)u.voice=voice;speechSynthesis.speak(u);}catch(e){}});
 if(window.speechSynthesis){pickVoice();speechSynthesis.onvoiceschanged=pickVoice;}
 function stopTTS(){S.tok++;clearInterval(ttsTimer);ttsTimer=null;try{window.speechSynthesis&&speechSynthesis.cancel();}catch(e){}}
-function say(text,record,chips){stopTTS();S.user=null;S.g={text,words:words(text),idx:0,state:'speaking',record,chips:chips||null};render();playFrom(0);}
+function say(text,record,chips){stopTTS();S.user=null;S.g={text,words:words(text),idx:0,state:'speaking',record,chips:chips||null,born:Date.now()};render();playFrom(0);}
 function playFrom(i){
   const g=S.g,tok=++S.tok,n=g.words.length;
   const finish=()=>{if(tok!==S.tok)return;clearInterval(ttsTimer);g.idx=n;if(g.state==='working'||g.state==='acting'){renderGrace();workAfterSpeech();return;}g.state='done';render();afterGrace();};
@@ -1519,7 +1523,7 @@ function pause(){if(S.g?.state!=='speaking')return;stopTTS();S.g.state='paused';
 function resume(){if(S.g?.state!=='paused')return;S.g.state='speaking';render();playFrom(S.g.idx);}
 /* Pause is never dead: tapped while Grace is silent, she says so, then her last real message comes back */
 function notTalking(){const keep=S.g;say("I’m not talking right now.",false);S._restore=keep;}
-function afterGrace(){
+function afterGrace(){if((S.queue||[]).length)setTimeout(sendWaiting,900);
   if(S._restore&&S.g&&S.g.record===false){const r=S._restore;S._restore=null;setTimeout(()=>{if(S.g&&S.g.state==='done'&&S.g.record===false){S.g=r;render();}},1600);}
   if(S.pendingEvents&&S.pendingEvents.length){const ev=S.pendingEvents.join(' ');S.pendingEvents=[];setTimeout(()=>ask('[What Margaret just did on the page] '+ev,true),400);}
 }
@@ -1848,7 +1852,7 @@ function dock(){
 }
 function send(){
   const t=field.value.trim();stopListening();if(!t)return;
-  if(!X.online){if(S.kb==='grace')closeKb();tellNet();render();return;} /* no internet: nothing is sent, and her words stay in the field for her to send */
+  if(!X.online){if(S.kb==='grace')closeKb();field.value='';(S.queue=S.queue||[]).push(t);S._userScrolled=false;tellNet();render();return;} /* no internet: her words wait in the chat and go when it is back */
   S.resume=null;
   field.value='';if(S.micBefore){S.mic=true;S.micBefore=false;}if(S.kb==='grace')closeKb();interrupt(true);stopTTS();clearTimeout(workTimer);
   S.liveIdx=S.log.length;S.g=null;S.user=t;S.lastUser=t;S._sentAt=Date.now();S._userScrolled=false;S._touch=false;clearTimeout(S._st);S._st=setTimeout(()=>{if(S.open)renderGrace();},1020);render();if(!answerResume(t)&&!answerOffer(t))ask(t,false);
@@ -1917,7 +1921,7 @@ $('chips').addEventListener('click',e=>{const b=e.target.closest('.chip');if(b)s
 /* ---------- open / hide / header ---------- */
 /* offline, Ask Grace still opens her: what they said before is there to read, and the tablet says why she can't answer */
 function openOffline(){X.pop=null;drawPop();S.open=true;S.mini=false;S.expanded=true;if(!S.started&&!sample)S.log=[{user:'What’s on my calendar this week?',note:null,text:canned('calendar')},{user:'Did Susan write to me?',note:null,text:canned('email')}];S.started=true;S.liveIdx=S.log.length;S.g=null;render();}
-function openGrace(){if(S.resume&&X.online){setTimeout(resumeGrace,400);}if(AXREADY)S.open=true;S.mini=false;S.expanded=true; /* Ask Grace opens her full screen */
+function openGrace(){if((S.resume||(S.queue||[]).length)&&X.online){setTimeout(resumeGrace,400);}if(AXREADY)S.open=true;S.mini=false;S.expanded=true; /* Ask Grace opens her full screen */
   if(S.closedMid&&ACT){S.closedMid=false;S.expanded=false; /* a task is waiting: open at normal size so the page shows */
     const A=ACT,k=A.i,next=A.steps[k],part=next&&A.phase!=='move',task=A.a.type==='open'?'opening Chase':'filling in the form';
     const parts=A.steps.slice(0,k).map(x=>x.did);if(part)parts.push('started to '+next.todo);
@@ -1963,7 +1967,7 @@ document.querySelectorAll('[data-chatbg]').forEach(b=>b.addEventListener('click'
 document.querySelectorAll('[data-chipstyle]').forEach(b=>b.addEventListener('click',()=>{const g=b.dataset.chipstyle==='glass';$('screen').classList.toggle('chips-glass',g);document.querySelectorAll('[data-chipstyle]').forEach(x=>x.setAttribute('aria-checked',String(x===b)));}));
 $('restartB').addEventListener('click',()=>{S.sound=VDEF;dropAct();stopTTS();stopListening();clearTimeout(workTimer);ctl?.abort();
   setTimeout(startPulse,300);Object.assign(S,{closedMid:false,resumeOffer:false,left:false,task:false,mini:false,paid:false,offer:null,watch:null,showOffered:false,openOffered:false,addrTyping:null,view:'home',browserClosed:true,open:false,started:false,g:null,user:null,kb:null,kbField:null,history:[],log:[],liveIdx:0,expanded:false,lastUser:null,page:'newtab',hist:['newtab'],hi:0,site:{username:'margaret.h',password:'',amount:null,date:'',err:''},guide:null,cursor:null,tipGiven:false,pendingEvents:[]});
-  Object.assign(X,{online:true,cause:null,netCheck:null});Object.assign(S,{resume:null,_offPage:false,_retry:false});X.wifi.steps=false;pendingAfter=null;field.value='';render();});
+  Object.assign(X,{online:true,cause:null,netCheck:null});Object.assign(S,{queue:[],sys:null,resume:null,_offPage:false,_retry:false});X.wifi.steps=false;pendingAfter=null;field.value='';render();});
 var AXREADY=false;
 /* ================= APPS AND DEVICE: Calendar, Email, Settings, Volume, Wi-Fi, text size, "Hey Grace" ================= */
 const AXP={retry:'<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>',folder:'<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',image:'<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21"/>',back:'<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>',x:'<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',plus:'<path d="M12 5v14"/><path d="M5 12h14"/>',minus:'<path d="M5 12h14"/>',chevR:'<path d="m9 18 6-6-6-6"/>',chevL:'<path d="m15 18-6-6 6-6"/>',
@@ -2055,29 +2059,30 @@ const netMark=(n=28)=>noInet()?noNet(n):wifiSlash(n);
 const netBtn=()=>noInet()?'Get help':'Connect';
 const NETSAY={wifi:'Grace needs the internet to talk. Connect to Wi-Fi and she’ll be right back.',inet:'Your Wi-Fi is connected, but the internet isn’t coming through. Grace will be right back when it does.'};
 const NETKEPT={wifi:'Grace lost the internet. Your words are kept below. Connect to Wi-Fi and she’ll be right back.',inet:'Grace lost the internet. Your words are kept below. She’ll be right back when the internet is.'};
-function tellNet(kept){const l=S.log[S.log.length-1];if(!(l&&l.sys&&l.drop===X.drop))S.log.push({sys:(kept?NETKEPT:NETSAY)[X.cause||'wifi'],drop:X.drop});S.liveIdx=S.log.length;S.user=null;S.g=null;}
+function tellNet(kept){S.sys={sys:(kept?NETKEPT:NETSAY)[X.cause||'wifi'],drop:X.drop};S.liveIdx=S.log.length;S.user=null;S.g=null;}
 /* It drops: a question Grace hasn’t answered is remembered; a reply she was saying stays whole, as it was already here; work on a page stops and waits for Margaret; words Margaret was saying stay in the field. */
 function netDown(cause){X.ntc=null;clearTimeout(X._tt);X._nk='';if(!X.online){if(X.cause!==cause){X.cause=cause;X.netBanX=false;X.netBan=true;X.netBanNew=Date.now();X._nk='';setTimeout(drawBanner,8100);}render();return;}
  const heard=S.listening&&field.value.trim();X.online=false;X.drop=(X.drop||0)+1;X.cause=cause;X.netCheck=null;X.netBan=false;X.netBanX=false;clearTimeout(X._nb);X._nb=setTimeout(()=>{if(!X.online){X.netBan=true;X.netBanNew=Date.now();render();setTimeout(drawBanner,8100);}},2000);X.pop=null;drawPop();clearTimeout(X._nt);$('axToast').classList.remove('on');
  if(S.open){stopListening();const g=S.g,st=g&&g.state;
   if(st==='thinking'||(S.user&&!g)){ctl?.abort();const last=S.history[S.history.length-1];if(last&&last.role==='user')S.history.pop();if(S.user){S.log.push({user:S.user,text:''});S.resume={ask:S.user};}}
   else if(st==='working'||st==='acting'||st==='workPaused')interrupt(true);
-  else if(g&&g.text){stopTTS();let e=g.at||S.log[S.liveIdx];if(!e||e.text!==g.text){e={user:null,note:null,text:g.text};S.log.push(e);}if(st==='speaking'){S.resume={say:e};}}
+  else if(g&&g.text){stopTTS();let e=g.at||S.log[S.liveIdx];if(!e||e.text!==g.text){e={user:null,note:null,text:g.text};S.log.push(e);}if(st==='speaking'){S.resume={say:e};const sn=sentsOf(g.text),got=1+Math.floor((Date.now()-(g.born||0))/2600);if(sn.length>1&&got<sn.length)e.partial=sn.slice(0,got).join('').trim();}}
   S.guide=null;if(heard||S.resume||st==='thinking'||st==='working'||st==='acting'||st==='workPaused')tellNet(!!heard); /* only when it cut something off; an idle chat stays quiet */
   else if(g){S.g=null;S.liveIdx=S.log.length;}if(S.micBefore&&S.kb!=='grace')S.micBefore=false;}
 
  /* the drop itself is an event, so anywhere that doesn't already say it, a toast does; the state is said where it matters */
  
  render();}
-function netUp(msg){{const live=S.log.slice(0,S.liveIdx).filter(e=>!e.sys).length;S.log=S.log.filter(e=>!e.sys);S.liveIdx=live;} /* the message answered something that was blocked; nothing is now */
- clearTimeout(X._nb);X.netBan=X.netBanX=false;X.online=true;X.cause=null;X.netCheck=null;X.fix=false;S._offPage=false;clearTimeout(X._nt);const W=X.wifi;W.steps=false;if(!W.cur)W.cur='Home Network';render();axToast(msg||'Back online. Grace can talk again.');if(S.open&&S.resume)setTimeout(resumeGrace,900);}
+function netUp(msg){S.sys=null;
+ clearTimeout(X._nb);X.netBan=X.netBanX=false;X.online=true;X.cause=null;X.netCheck=null;X.fix=false;S._offPage=false;clearTimeout(X._nt);const W=X.wifi;W.steps=false;if(!W.cur)W.cur='Home Network';render();axToast(msg||'Back online. Grace can talk again.');if(S.open&&(S.resume||(S.queue||[]).length))setTimeout(resumeGrace,900);}
 /* Back online with Grace open (or opened again): she answers the question she hadn’t, or says her cut-off reply again from the start. Never if Margaret has written or said something since. */
-function resumeGrace(){const q=S.resume;S.resume=null;if(!q||!X.online||!S.open||S.g||S.user||field.value.trim())return;
- if(q.say){S.liveIdx=S.log.length;S.g={text:q.say.text,words:words(q.say.text),idx:0,state:'speaking',record:false,at:q.say};render();playFrom(0);}
+function sendWaiting(){if(!X.online||!S.open||!(S.queue||[]).length||(S.g&&S.g.state!=='done'))return;const t=S.queue.shift();S.resume=null;S.liveIdx=S.log.length;S.g=null;S.user=t;S.lastUser=t;S._sentAt=Date.now();render();ask(t,false);}
+function resumeGrace(){if(!S.resume){sendWaiting();return;}const q=S.resume;S.resume=null;if(!q||!X.online||!S.open||S.g||S.user||field.value.trim())return;
+ if(q.say){q.say.partial=null;S.liveIdx=S.log.length;S.g={text:q.say.text,words:words(q.say.text),idx:0,state:'speaking',record:false,at:q.say};render();playFrom(0);}
  else if(q.ask){S.lastUser=q.ask;S.liveIdx=S.log.length;S._retry=true;ask(q.ask+'\n\n[The internet dropped before you answered this. Answer it now, in words only.]',true);}}
 /* Connect or Get help, from anywhere: Grace steps away, since she can’t help until it’s done */
 function netFix(){X.pop=null;drawPop();Object.assign(X.wifi,{join:null,detail:null,forgetAsk:null,steps:noInet()});X.netCheck=null;S.view='settings';X.set.page='Wi-Fi';if(S.open){S.expanded=false;hideGrace();}else render();}
-$('msgs').addEventListener('click',e=>{if(e.target.closest('[data-netfix]'))netFix();});
+$('msgs').addEventListener('click',e=>{if(e.target.closest('[data-netfix]'))netFix();const w=e.target.closest('[data-wx]');if(w){S.queue.splice(+w.dataset.wx,1);if(!S.queue.length)S.sys=null;render();}});
 $('pg').addEventListener('click',e=>{if(e.target.closest('[data-netfix]'))netFix();});
 function railWifi(){const t=document.querySelector('.rail [data-rail="Wi-Fi"]');if(!t)return;const W=X.wifi,cur=X.online&&W&&W.nets.find(x=>x.n===W.cur),sig=['no','weak','good','strong'];
  const [ic,lab]=W&&W.busy?[railSig(0,'rwc'),'Wi-Fi, connecting to '+W.busy]:W&&W.signin?[wifiSlash(28),'Wi-Fi, sign-in needed']:X.online?[railSig(cur?cur.sig:3),'Wi-Fi, connected'+(cur?', '+sig[cur.sig]+' signal':'')]:noInet()?[noNet(28),'Wi-Fi, connected, but no internet']:[wifiSlash(28),'Wi-Fi, not connected'];
@@ -2103,7 +2108,7 @@ function drawPop(){const box=$('axPop');$('screen').classList.toggle('popup',!!X
 /* ---------- banners ---------- */
 /* one notice at a time: what she just did or what just happened first (8 seconds), then what is waiting on her */
 function drawBanner(){const b=$('axBan');if(X.sleep){b.innerHTML='';X._nk='';return;}
- const out=X.acc.list.find(a=>(a.mail||a.cal)&&!a.ok),told=S.open&&S.log.some(e=>e.sys&&e.drop===X.drop),says=!S.open&&['email','browser'].includes(S.view)||(!S.open&&S.view==='settings'&&X.set.page==='Wi-Fi'),ev=X.cal.events.find(e=>e.id===1);
+ const out=X.acc.list.find(a=>(a.mail||a.cal)&&!a.ok),told=S.open&&!!sysNow(),says=!S.open&&['email','browser'].includes(S.view)||(!S.open&&S.view==='settings'&&X.set.page==='Wi-Fi'),ev=X.cal.events.find(e=>e.id===1);
  let n=X.ntc;
  if(!n){if(X.banner)n={i:axi('bell',30,2.2),c:'',t:ev?ev.title:'Reminder',l:ev?dRel(ev.day)+' at '+tLab(ev.start)+' · Main St clinic':'',b:[['See details','bandetail',1],['Later','bandismiss']],x:'bandismiss'};
   else if(!X.online&&X.netBan&&!X.netBanX&&!told&&!(says&&Date.now()-X.netBanNew>8000))n={i:netMark(30),c:'',t:noInet()?'Connected, but no internet':'No internet right now',l:'Grace and email need it.',b:[[noInet()?'Get help':'Connect','fixwifi',1]],x:'netbanx'};
