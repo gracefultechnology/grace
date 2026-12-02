@@ -1,6 +1,6 @@
 // spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/conversation.md, "A turn may start without her words, marked with where it came from"; spec/app/mailboxes.md, "Grace is told what Margaret did with her email, and being told authorizes nothing"; spec/app/calendars.md, "Grace is told what changed in a calendar, and being told authorizes nothing"; spec/app/accounts.md, "Grace is told what happened to the accounts, never what was typed"; spec/app/request.md, "Only a current request from the person's own turn may ask for an action on any surface"; spec/app/conversation.md, "Responses have a written equivalent and only current callbacks change the turn"; spec/app/conversation.md, "A current speech or response failure leaves a usable typed fallback"; spec/app/conversation.md, "Detected private content is removed before the conversation continues"; spec/app/conversation.md, "Each turn sends a bounded window of the transcript"; spec/app/conversation.md, "Offline, every failure is told as no internet"
 import { WebsiteTask } from "./websiteTask.vibe"
-import { speechFailureText } from "../gen/app__conversation.effect.vibe"
+import { speechFailureText, toldByTablet } from "../gen/app__conversation.effect.vibe"
 import character from "../agent/character.json" with { type: "json" }
 import policy from "../agent/policy.json" with { type: "json" }
 import { Digest } from "effect/crypto"
@@ -15,7 +15,7 @@ import { openSource, showsMail, told as mailTold } from "../gen/app__mailboxes.e
 import { audible } from "../gen/app__preferences.effect.vibe"
 import type { Origin } from "../gen/app__request.effect.vibe"
 import { Machine as Setup, webAccountId } from "../gen/app__setup.effect.vibe"
-import { allowsManagedGuidedReading, canConfirmGuidedNameCorrection, guidedDetails, guidedLinkObserved, hasNext, Machine as Workspaces, mayGuideReadLink, needsRecoveredPublicTab, nextOutcome, priorGuidedMail, privateSurfaceActive, publicResultLoad, resumeAvailable, replyControlContext, replyControlsCurrent, usedSource, type Event, type GuidedEvidenceUse, type GuidedMail, type GuidedNameCorrection, type GuidedObservation, type GuidedStep } from "../gen/app__workspace.effect.vibe"
+import { allowsManagedGuidedReading, canConfirmGuidedNameCorrection, guidedDetails, guidedLinkObserved, hasNext, localPasswordCommands, Machine as Workspaces, mayGuideReadLink, needsRecoveredPublicTab, nextOutcome, priorGuidedMail, privateSurfaceActive, publicResultLoad, resumeAvailable, replyControlContext, replyControlsCurrent, usedSource, type Event, type GuidedEvidenceUse, type GuidedMail, type GuidedNameCorrection, type GuidedObservation, type GuidedStep } from "../gen/app__workspace.effect.vibe"
 import { Agent, type GraceAction } from "./agent.vibe"
 import { BrowserGuide } from "./browserGuide.vibe"
 import { accountFetch, apiOrigin, browserSessionScope, nativeBrowserGuideLease } from "./graceAccount.vibe"
@@ -507,6 +507,14 @@ effect function followNews<S>(scope: Scope.Scope, changes: Stream.Stream<S>, tel
   })
 }
 
+// spec/app/conversation.md, "Losing the connection, or Send without it, shows the no-internet message and keeps the draft"
+export effect function tellNoInternet(workspace: Workspaces.Shape) {
+  const { assistant: { conversation }, device } = try workspace.get()
+  const newest = conversation.messages.at(-1)
+  if (localPasswordCommands(device) || (newest !== undefined && toldByTablet(newest))) return
+  workspace.send({ type: "interact", input: { tag: "SpeechFailure", token: conversation.generation, failure: "NoInternet" } }, "Host") catch () => undefined
+}
+
 effect function followChatAccess(link: CloudLink | "browser" | undefined, setup: Setup.Shape, workspace: Workspaces.Shape, answer: (access: ChatAccess, token: number) => void!!HttpClient.HttpClient, forget: Effect.Effect<void>) {
   effect function availability(reasoning: boolean) {
     const { device } = try workspace.get()
@@ -793,7 +801,13 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
       if (accepted !== undefined) try recovery.keepProgress()
       return accepted === undefined ? "Refused" : "Confirmed"
     },
-    say: (input) => take(input, { origin: origins[input.tag] }),
+    say: effect (input) => {
+      if (input.tag === "SendDraft" && (try workspace.get()).device.connectivity !== "Online") {
+        try tellNoInternet(workspace)
+        return false
+      }
+      return try take(input, { origin: origins[input.tag] })
+    },
     hear: (input) => take(input, { origin: "Spoken" }, "Host"),
     help: (need) => openForHelp(workspace, helping, need, registry.get(), (context) => take(askedForHelp, { origin: "AskedForHelp", context })),
     greet: (token) => greet(workspace, helping, token)

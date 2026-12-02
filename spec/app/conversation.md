@@ -592,6 +592,20 @@ pure def lawConnectIsOfferedOnlyOffline(message: Message): bool =
   offersConnect(false, { author: GraceMessage, text: speechFailureText(NoInternet) })
 ```
 
+### Losing the connection, or Send without it, shows the no-internet message and keeps the draft
+
+When the connection drops while Grace is open, the no-internet message is
+written at once. Send without a connection writes the same message and sends
+nothing: the words stay in the field for her to send once the tablet is
+online. The message is not repeated while it is already the newest one, and
+nothing sends by itself when the connection comes back.
+
+```quint
+pure def lawNoInternetKeepsTheDraft(c: Conversation): bool =
+  val told = speechFailure(c, c.generation, NoInternet, ConversationRuntime)
+  told.draft == c.draft and told.draftRevision == c.draftRevision
+```
+
 ### Offline, every failure is told as no internet
 
 Grace's voice and replies are in the cloud, so while the tablet is not
