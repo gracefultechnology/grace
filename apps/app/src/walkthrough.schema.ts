@@ -162,11 +162,19 @@ export function classifyControl(element: PageElement): {
   const isRoutineProgress = routineProgressPattern.test(label)
   const isEditable = isEditableControl(element) || element.tag === "select" || element.role === "combobox"
   const isChoiceControl = type === "checkbox" || type === "radio" || element.role === "checkbox" || element.role === "radio" || element.role === "switch"
-  if (upstreamTier === "commit" && !isEditable && !isChoiceControl && !isDismiss && !isRoutineProgress) {
+  const role = (element.role ?? "").toLowerCase()
+  const selector = element.targetSelector ?? ""
+  const isNavControl =
+    role === "tab" ||
+    role === "link" ||
+    role === "menuitem" ||
+    (element.tag === "a" && role !== "button") ||
+    /(?:^|[\s>])nav(?:$|[.#[:\s>])|\[role=["']?tablist["']?\]/iu.test(selector)
+  if (upstreamTier === "commit" && !isEditable && !isChoiceControl && !isNavControl && !isDismiss && !isRoutineProgress) {
     return { consequence: "Commit", inReach, darkPatterns }
   }
-  const isButtonLike = !isEditable && !isChoiceControl && (
-    element.tag === "button" || element.role === "button" ||
+  const isButtonLike = !isEditable && !isChoiceControl && !isNavControl && (
+    element.tag === "button" || role === "button" ||
     (element.tag === "input" && (type === "submit" || type === "button")) || element.submits === true
   )
   if (isButtonLike && !isDismiss && commitLabelPattern.test(label) && !isRoutineProgress) {

@@ -81,9 +81,10 @@ type FleetServerHandle = {
   readonly close: () => Promise<void>;
 };
 
-const chaseSiteIds = new Set(["chase-cards"]);
+const chaseSiteIds = new Set(["chase-cards", "chase-billpay"]);
 const seniorPortalSiteIds = new Set([
   "chase-cards",
+  "chase-billpay",
   "vericom-telecom",
   "metro-grid-utility",
   "summit-health-portal",
@@ -148,6 +149,19 @@ function extractAnswerFields(text: string, evidence: string, extracted?: Record<
         ? [...amounts][0]
         : undefined;
   const parsedDate = dates.size === 1 ? [...dates][0] : undefined;
+  const sanitizedExtracted = extracted ? { ...extracted } : undefined;
+  if (sanitizedExtracted && typeof sanitizedExtracted.confirmation === "string") {
+    const rawConf = sanitizedExtracted.confirmation.trim();
+    const invalidConf =
+      rawConf.length < 5 ||
+      /[\s$,]/u.test(rawConf) ||
+      rawConf.includes("...") ||
+      !/\d/u.test(rawConf) ||
+      /^\d{4}-\d{2}-\d{2}$/u.test(rawConf);
+    if (invalidConf) {
+      delete sanitizedExtracted.confirmation;
+    }
+  }
   return {
     summary: text,
     ...(confirmationMatch?.[1] ? { confirmation: confirmationMatch[1] } : {}),
@@ -157,7 +171,7 @@ function extractAnswerFields(text: string, evidence: string, extracted?: Record<
       ? { remainingBalanceCents: parsedRemainingCents, remainingStatementCents: parsedRemainingCents }
       : {}),
     ...(amounts.size === 1 ? { amountCents: [...amounts][0] } : {}),
-    ...(extracted ?? {}),
+    ...(sanitizedExtracted ?? {}),
   };
 }
 
@@ -927,7 +941,7 @@ export const benchmarkCommand = defineCommand({
     suite: {
       kind: "string",
       short: "s",
-      description: "Suite: showcase (28-portal flagships), chase (default), senior-portals, billworld, fleet, live-portals, or all",
+      description: "Suite: showcase (29-portal flagships), chase (default), senior-portals, billworld, fleet, live-portals, or all",
     },
     mode: {
       kind: "string",
