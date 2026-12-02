@@ -4,7 +4,7 @@ import { activeTab, tabUrl } from "../gen/app__browser.effect.vibe"
 import { calendarContext, type CalendarSource, type CalendarTold, dayRows, lead, openSelected, sourceAt } from "../gen/app__calendars.effect.vibe"
 import type { EntryDetails } from "../gen/app__calendar.effect.vibe"
 import { entryAt } from "../gen/app__calendarView.effect.vibe"
-import { sentHistory, type Conversation } from "../gen/app__conversation.effect.vibe"
+import { sentHistory, toldByTablet, type Conversation } from "../gen/app__conversation.effect.vibe"
 import { messageRecord, photoAssets, photoPosition, showsScamWarning, type Mailbox } from "../gen/app__email.effect.vibe"
 import type { Folder, MessageRecord } from "../gen/app__emailItem.effect.vibe"
 import { folderRows, fromChoices, mailContext, type MailChoices, Machine as MailChoiceMachine, type MailTold, needsSignIn, openSource, outboxCount, outboxRows, showsMail, showsOutbox, type MailSource } from "../gen/app__mailboxes.effect.vibe"
@@ -85,7 +85,7 @@ const surfaces: Record<Surface, string> = {
   Home: "Home", Calendar: "Calendar", Email: "Email", Passwords: "Passwords", Browser: "the internet", Files: "Files", DeviceSettings: "Settings"
 }
 const pages: Record<SettingsPage, string> = {
-  TextSizeSettings: "Text size", BrightnessSettings: "Brightness", VoiceSettings: "Voice", NetworkSettings: "Wi-Fi", AccountSettings: "Account", EmailCalendarSettings: "Email & calendar", AboutSettings: "About"
+  TextSizeSettings: "Text size", BrightnessSettings: "Brightness", VoiceSettings: "Voice", NetworkSettings: "Wi-Fi", NetworkHelpSettings: "Wi-Fi", AccountSettings: "Account", EmailCalendarSettings: "Email & calendar", AboutSettings: "About"
 }
 const companies: Record<Provider, string> = { Gmail: "Gmail", Outlook: "Outlook", Yahoo: "Yahoo", ICloud: "iCloud", Aol: "AOL", OtherEmail: "Other email" }
 const whereShown: Partial<Record<Folder, string>> = { TrashFolder: ", in Trash", SentFolder: ", their own email in Sent, which they can forward but not reply to" }
@@ -148,11 +148,12 @@ export function confidentialMail(c: MailContent | undefined): boolean {
 const confidentialMailNotice = "A private sign-in email is open. The person handles it directly."
 
 export function sendable(c: Conversation) {
-  const messages = sentHistory(c).map(({ author, text }) => ({
+  const said = c.messages.filter((message) => !toldByTablet(message))
+  const messages = sentHistory({ ...c, messages: said }).map(({ author, text }) => ({
     role: author === "HumanMessage" ? "user" : "assistant",
     content: withhold({ text, passwords: [] }),
   }))
-  return messages.at(-1)?.content === c.messages.at(-1)?.text ? messages : undefined
+  return messages.at(-1)?.content === said.at(-1)?.text ? messages : undefined
 }
 
 const whenFormat = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" })
