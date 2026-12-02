@@ -69,6 +69,7 @@ jobs:
           scan-ref: .
           scanners: vuln,secret
           severity: CRITICAL,HIGH
+          limit-severities-for-sarif: true
           ignore-unfixed: true
           format: sarif
           output: trivy-fs.sarif
@@ -98,6 +99,7 @@ jobs:
           scan-type: config
           scan-ref: infra
           severity: CRITICAL,HIGH
+          limit-severities-for-sarif: true
           trivyignores: .trivyignore.yaml
           format: sarif
           output: trivy-iac.sarif
