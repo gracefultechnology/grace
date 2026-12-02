@@ -1,5 +1,15 @@
 export { commands } from "./commands/index.ts";
 export {
+  buildLlmAuditDocument,
+  createStateCaptureSession,
+  scaledDwellMs,
+  updateLlmAuditWithGrade,
+  writeLlmAuditFile,
+  type LlmAuditChatMessage,
+  type LlmAuditDocument,
+  type StateCaptureSession,
+} from "./lib/app-sim-capture.ts";
+export {
   createLoopbackTlsCert,
   normalizeFrameHeaders,
   startAppSimHost,
@@ -9,6 +19,8 @@ export {
   type AppSimHostOptions,
   type AppSimTelemetry,
   type CdpSessionLike,
+  type LlmAuditCall,
+  type LlmAuditMode,
   type LoopbackTlsCert,
   type LoopbackTlsProxy,
   type PlaywrightDownloadLike,
@@ -76,7 +88,10 @@ export {
   type ShowcaseVideoEntry,
 } from "./lib/video-gallery.ts";
 export {
+  buildFfconcatManifest,
   checkFfmpegAvailable,
+  createWallClockVideoRecorder,
+  encodeFramesToMp4,
   probeVideo,
   transcodeWebmToMp4,
   validateVideoProbe,
@@ -87,6 +102,11 @@ export {
   type VideoPreset,
   type VideoProbeMetadata,
   type VideoValidationExpectation,
+  type WallClockCdpSessionLike,
+  type WallClockConcatConfig,
+  type WallClockEncodeArgs,
+  type WallClockFrame,
+  type WallClockVideoRecorder,
 } from "./lib/video-media.ts";
 export {
   containsSecretLeak,

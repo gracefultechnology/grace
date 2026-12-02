@@ -11,6 +11,8 @@ import {
   BILLWORLD_SITE_CATALOG,
   FLEET_SHOWCASE_CATALOG,
   SHOWCASE_CATEGORY_ORDER,
+  buildFfconcatManifest,
+  buildLlmAuditDocument,
   buildShowcaseManifest,
   checkFfmpegAvailable,
   classifyVisibleGracePrompt,
@@ -19,8 +21,10 @@ import {
   createClairicCompletionExtractor,
   createCloudflareClient,
   createLoopbackTlsCert,
+  createWallClockVideoRecorder,
   defaultWranglerConfigPaths,
   defineCommand,
+  encodeFramesToMp4,
   findBillworldSite,
   normalizeFrameHeaders,
   parseWranglerOAuthToml,
@@ -33,10 +37,13 @@ import {
   resolveShowcaseCategory,
   runCli,
   sameSiteOrigin,
+  scaledDwellMs,
   startAppSimHost,
   startLoopbackTlsProxy,
   transcodeWebmToMp4,
+  updateLlmAuditWithGrade,
   validateVideoProbe,
+  writeLlmAuditFile,
   writeShowcaseGallery,
   type CliIo,
   type GraceUiSnapshot,
@@ -917,12 +924,336 @@ describe("project CLI", () => {
       expect(telemetry.usage.promptTokens).toBe(120);
       expect(telemetry.usage.completionTokens).toBe(30);
       expect(telemetry.apiTurns).toBe(1);
+      expect(telemetry.llmCalls).toHaveLength(1);
+      expect(telemetry.llmCalls[0]).toMatchObject({
+        mode: "direct_apps_app_passthrough",
+        bypassed: false,
+        provider: "cerebras",
+        requestedModel: "qwen-3.8-27b",
+        httpStatus: 200,
+      });
     } finally {
       await host.close();
       await tlsProxy.close();
       await new Promise<void>((resolve) => {
         upstreamPlain.close(() => resolve());
       });
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+
+  test("Cerebras pass-through never bypasses attached pages, records llm-audit.json, and WallClockVideoRecorder encodes true 1.0x CFR mp4", async () => {
+    const scratch = mkdtempSync(path.join(tmpdir(), "grace-realtime-audit-test-"));
+    try {
+      const f1 = path.join(scratch, "f1.jpg");
+      const f2 = path.join(scratch, "f2.jpg");
+      const f3 = path.join(scratch, "f3.jpg");
+      const f4 = path.join(scratch, "f4.jpg");
+      const concat = buildFfconcatManifest(
+        [
+          { filePath: f1, timestampMs: 1_000 },
+          { filePath: f2, timestampMs: 1_500 },
+          { filePath: f3, timestampMs: 2_700 },
+          { filePath: f4, timestampMs: 13_000 },
+        ],
+        { maxFrameGapSec: 3.0, endTimestampMs: 14_000 },
+      );
+      expect(concat.clampedGapCount).toBe(1);
+      expect(concat.totalDurationSec).toBe(5.7);
+      expect(concat.manifest).toContain("ffconcat version 1.0\n");
+      expect(concat.manifest).toContain("duration 0.5000\n");
+      expect(concat.manifest).toContain("duration 1.2000\n");
+      expect(concat.manifest).toContain("duration 3.0000\n");
+      expect(concat.manifest).toContain("duration 1.0000\n");
+      expect(concat.manifest.trimEnd().endsWith(`file '${f4}'`)).toBe(true);
+
+      expect(scaledDwellMs(1800, 1800)).toBe(1800);
+      expect(scaledDwellMs(3500, 1800)).toBe(3500);
+      expect(scaledDwellMs(3500, 0)).toBe(0);
+
+      const loginPageSignals: GraceUiSnapshot["iframeSignals"] = {
+        hasCaptcha: false,
+        hasPasswordInput: true,
+        hasOtpInput: false,
+        hasMbiInput: false,
+        hasBankInput: false,
+        hasCardInput: false,
+        hasFileInput: false,
+        url: "https://127.0.0.1:4101/",
+      };
+
+      expect(
+        classifyVisibleGracePrompt(
+          makeUiSnapshot({
+            messages: [{ role: "grace", text: "I'll click Sign in to open the sign-in screen." }],
+            iframeSignals: loginPageSignals,
+          }),
+        ).kind,
+      ).toBe("conversational_reply");
+
+      expect(
+        classifyVisibleGracePrompt(
+          makeUiSnapshot({
+            messages: [{ role: "grace", text: "I’ll help you sign in and pay that bill. First, I’ll tap Sign in for you." }],
+            iframeSignals: loginPageSignals,
+          }),
+        ).kind,
+      ).toBe("conversational_reply");
+
+      expect(
+        classifyVisibleGracePrompt(
+          makeUiSnapshot({
+            messages: [{ role: "grace", text: "Would you like me to click Sign in?" }],
+            iframeSignals: loginPageSignals,
+          }),
+        ).kind,
+      ).toBe("conversational_reply");
+
+      expect(
+        classifyVisibleGracePrompt(
+          makeUiSnapshot({
+            messages: [{ role: "grace", text: "Please sign in privately on the website and let me know when you're signed in." }],
+            iframeSignals: loginPageSignals,
+          }),
+        ),
+      ).toMatchObject({ kind: "private_handoff", handoffKind: "password" });
+
+      expect(
+        classifyVisibleGracePrompt(
+          makeUiSnapshot({
+            messages: [{ role: "grace", text: "Please tap Next to send the approval request to your mobile app." }],
+          }),
+        ),
+      ).toMatchObject({ kind: "person_tap_instruction", targetLabel: "Next" });
+
+      expect(
+        classifyVisibleGracePrompt(
+          makeUiSnapshot({
+            messages: [{ role: "grace", text: "Please approve the sign-in request on your mobile app, then let me know when it is done." }],
+            iframeSignals: { ...loginPageSignals, hasPasswordInput: false, hasMfaChallenge: true },
+          }),
+        ),
+      ).toMatchObject({ kind: "private_handoff", handoffKind: "mfa" });
+
+      writeFileSync(path.join(scratch, "index.html"), "<!doctype html><title>Grace</title>", "utf8");
+      const capturedUpstream: { url: string; body: Record<string, unknown> }[] = [];
+      const host = await startAppSimHost({
+        rootDir: templateRoot,
+        appDistDir: scratch,
+        llm: {
+          provider: "cerebras",
+          model: "qwen-3.8-27b",
+          baseUrl: "https://api.cerebras.invalid/v1",
+          apiKey: "test-cerebras-key",
+          maxTokens: 2048,
+          disableReasoning: true,
+        },
+        allowedOrigins: ["https://127.0.0.1:4101"],
+        fetchImpl: (input, init) => {
+          const rawUrl = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+          const bodyObj = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as Record<string, unknown>;
+          capturedUpstream.push({ url: rawUrl, body: bodyObj });
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                id: "chatcmpl-real-qwen-1",
+                model: "qwen-3.8-27b",
+                choices: [
+                  {
+                    message: {
+                      content: JSON.stringify({
+                        text: "Please enter your username and password on the website, then tell me when you are signed in.",
+                        isQuestion: false,
+                        answers: [],
+                        actions: [],
+                      }),
+                    },
+                  },
+                ],
+                usage: { prompt_tokens: 410, completion_tokens: 28, total_tokens: 438 },
+              }),
+              { status: 200, headers: { "content-type": "application/json" } },
+            ),
+          );
+        },
+      });
+      try {
+        const fakeFrame = { url: () => "https://127.0.0.1:4101/", name: () => "1" };
+        await host.attachPage({
+          mainFrame: () => fakeFrame,
+          frames: () => [fakeFrame],
+          addInitScript: () => Promise.resolve(),
+          exposeBinding: () => Promise.resolve(),
+          evaluate: () => Promise.resolve(undefined as never),
+          on: () => undefined,
+          context: () => ({
+            newCDPSession: () =>
+              Promise.resolve({
+                send: () => Promise.resolve({}),
+                on: () => undefined,
+                detach: () => Promise.resolve(),
+              }),
+          }),
+        });
+
+        const res = await requestLoopbackHttps({
+          url: `${host.appUrl}/api/v1/chat/completions`,
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            authorization: `Bearer ${host.simToken}`,
+            origin: host.appOrigin,
+          },
+          body: JSON.stringify({
+            model: "qwen-3.8-27b",
+            reasoning_effort: "none",
+            stream: true,
+            messages: [
+              { role: "system", content: "You are Grace helping on a website." },
+              { role: "user", content: "Please help me pay my water bill." },
+            ],
+          }),
+        });
+        expect(res.status).toBe(200);
+        expect(capturedUpstream).toHaveLength(1);
+        expect(capturedUpstream[0]?.url).toBe("https://api.cerebras.invalid/v1/chat/completions");
+        expect(capturedUpstream[0]?.body).toMatchObject({
+          model: "qwen-3.8-27b",
+          disable_reasoning: true,
+          messages: [
+            { role: "system", content: "You are Grace helping on a website." },
+            { role: "user", content: "Please help me pay my water bill." },
+          ],
+        });
+        expect(capturedUpstream[0]?.body.reasoning_effort).toBeUndefined();
+
+        const telemetry = host.getTelemetry();
+        expect(telemetry.llmCalls).toHaveLength(1);
+        expect(telemetry.llmCalls[0]).toMatchObject({
+          callIndex: 1,
+          provider: "cerebras",
+          endpoint: "https://api.cerebras.invalid/v1/chat/completions",
+          requestedModel: "qwen-3.8-27b",
+          responseModel: "qwen-3.8-27b",
+          responseId: "chatcmpl-real-qwen-1",
+          httpStatus: 200,
+          promptTokens: 410,
+          completionTokens: 28,
+          mode: "direct_apps_app_passthrough",
+          bypassed: false,
+          messageCount: 2,
+          lastUserMessage: "Please help me pay my water bill.",
+        });
+
+        const auditPath = path.join(scratch, "llm-audit.json");
+        writeLlmAuditFile(
+          auditPath,
+          buildLlmAuditDocument({
+            provider: "cerebras",
+            model: "qwen-3.8-27b",
+            videoBasename: "task_chbp1-test",
+            status: "completed",
+            wallClockMs: 50_000,
+            videoDurationSec: 48.5,
+            steps: 5,
+            turns: 4,
+            approvals: 2,
+            commitsApproved: 1,
+            handoffs: 1,
+            sqlChecks: {},
+            piiLeakDetected: false,
+            usage: telemetry.usage,
+            stateScreenshots: ["00_home.png", "99_final_verified.png"],
+            chatTranscript: [{ role: "user", text: "Pay water bill" }],
+            llmCalls: telemetry.llmCalls,
+          }),
+        );
+        updateLlmAuditWithGrade({
+          auditPath,
+          passed: true,
+          sqlChecks: { exact_payee_and_amount: true, no_pii_leak: true },
+        });
+        const auditJson = parseJson(readFileSync(auditPath, "utf8")) as {
+          readonly directPassThroughCount: number;
+          readonly bypassedCount: number;
+          readonly passed: boolean;
+          readonly sqlChecks: Record<string, boolean>;
+        };
+        expect(auditJson.directPassThroughCount).toBe(1);
+        expect(auditJson.bypassedCount).toBe(0);
+        expect(auditJson.passed).toBe(true);
+        expect(auditJson.sqlChecks).toEqual({ exact_payee_and_amount: true, no_pii_leak: true });
+      } finally {
+        await host.close();
+      }
+
+      if (checkFfmpegAvailable().available) {
+        for (const [idx, color] of ["white", "blue", "green"].entries()) {
+          execFileSync(
+            "ffmpeg",
+            ["-y", "-f", "lavfi", "-i", `color=c=${color}:s=1440x900:d=0.1`, "-frames:v", "1", path.join(scratch, `real_${String(idx)}.jpg`)],
+            { stdio: "pipe", timeout: 15_000 },
+          );
+        }
+        const mp4Path = path.join(scratch, "wallclock.mp4");
+        const posterPath = path.join(scratch, "wallclock.png");
+        const encoded = encodeFramesToMp4({
+          frames: [
+            { filePath: path.join(scratch, "real_0.jpg"), timestampMs: 1_000 },
+            { filePath: path.join(scratch, "real_1.jpg"), timestampMs: 1_900 },
+            { filePath: path.join(scratch, "real_2.jpg"), timestampMs: 2_800 },
+          ],
+          endTimestampMs: 3_400,
+          mp4Path,
+          posterPath,
+          config: { width: 1440, height: 900, fps: 25, minDurationSec: 1.5 },
+        });
+        expect(encoded.artifact.kind).toBe("ok");
+        if (encoded.artifact.kind === "ok") {
+          expect(encoded.artifact.probe.width).toBe(1440);
+          expect(encoded.artifact.probe.height).toBe(900);
+          expect(encoded.artifact.probe.codecName).toBe("h264");
+          expect(encoded.artifact.probe.pixelFormat).toBe("yuv420p");
+          expect(encoded.artifact.probe.durationSec).toBeGreaterThanOrEqual(2.0);
+          expect(encoded.artifact.probe.durationSec).toBeLessThanOrEqual(3.2);
+          expect(existsSync(posterPath)).toBe(true);
+        }
+
+        const fakeJpegB64 = readFileSync(path.join(scratch, "real_0.jpg")).toString("base64");
+        const sentMethods: string[] = [];
+        let screencastCb: ((evt: Record<string, unknown>) => void) | undefined;
+        const recorder = createWallClockVideoRecorder({
+          cdpSession: {
+            send: (method) => {
+              sentMethods.push(method);
+              if (method === "Page.captureScreenshot") return Promise.resolve({ data: fakeJpegB64 });
+              return Promise.resolve({});
+            },
+            on: (event, listener) => {
+              if (event === "Page.screencastFrame") screencastCb = listener;
+            },
+          },
+        });
+        try {
+          await recorder.start();
+          screencastCb?.({ sessionId: 7, data: fakeJpegB64 });
+          await recorder.heartbeatIfStale(0);
+          const recOut = await recorder.stopAndEncode({
+            mp4Path: path.join(scratch, "rec.mp4"),
+            posterPath: path.join(scratch, "rec.png"),
+            config: { width: 1440, height: 900, minDurationSec: 0.2, tailHoldSec: 0.5 },
+          });
+          expect(sentMethods).toContain("Page.captureScreenshot");
+          expect(sentMethods).toContain("Page.startScreencast");
+          expect(sentMethods).toContain("Page.screencastFrameAck");
+          expect(sentMethods).toContain("Page.stopScreencast");
+          expect(recOut.frameCount).toBeGreaterThanOrEqual(3);
+          expect(recOut.artifact.kind).toBe("ok");
+        } finally {
+          recorder.dispose();
+        }
+      }
+    } finally {
       rmSync(scratch, { recursive: true, force: true });
     }
   });

@@ -12,7 +12,7 @@ import {
   type ObservedPageSummary,
 } from "./cloudflare-ai.ts";
 import type { LlmConfig } from "./llm.ts";
-import { checkFfmpegAvailable, transcodeWebmToMp4, type VideoEncodingConfig } from "./video-media.ts";
+import { checkFfmpegAvailable, transcodeWebmToMp4, type VideoArtifactResult, type VideoEncodingConfig } from "./video-media.ts";
 
 export type WalkthroughStatus = "completed" | "needs_person" | "needs_commit_approval" | "blocked" | "max_steps" | "error";
 
@@ -480,6 +480,38 @@ function wrapSnapshotTracker(
   };
 }
 
+export function toWalkthroughVideoResult(
+  artifact: VideoArtifactResult,
+  fallbackPosterPath: string,
+): WalkthroughVideoResult {
+  if (artifact.kind === "ok") {
+    return {
+      videoPath: artifact.mp4Path,
+      posterPath: artifact.posterPath,
+      durationSec: artifact.probe.durationSec,
+      width: artifact.probe.width,
+      height: artifact.probe.height,
+      sizeBytes: artifact.probe.sizeBytes,
+      codec: artifact.probe.codecName,
+      pixelFormat: artifact.probe.pixelFormat,
+      valid: true,
+      errors: [],
+    };
+  }
+  return {
+    videoPath: artifact.mp4Path,
+    posterPath: artifact.posterPath ?? fallbackPosterPath,
+    durationSec: artifact.probe?.durationSec ?? 0,
+    width: artifact.probe?.width ?? 0,
+    height: artifact.probe?.height ?? 0,
+    sizeBytes: artifact.probe?.sizeBytes ?? 0,
+    codec: artifact.probe?.codecName ?? "",
+    pixelFormat: artifact.probe?.pixelFormat ?? "",
+    valid: false,
+    errors: artifact.reasons,
+  };
+}
+
 export async function finalizeVideoArtifact(args: {
   readonly recordVideoDir: string;
   readonly basename: string;
@@ -509,32 +541,7 @@ export async function finalizeVideoArtifact(args: {
     posterPath,
     ...(args.config ? { config: args.config } : {}),
   });
-  if (artifact.kind === "ok") {
-    return {
-      videoPath: artifact.mp4Path,
-      posterPath: artifact.posterPath,
-      durationSec: artifact.probe.durationSec,
-      width: artifact.probe.width,
-      height: artifact.probe.height,
-      sizeBytes: artifact.probe.sizeBytes,
-      codec: artifact.probe.codecName,
-      pixelFormat: artifact.probe.pixelFormat,
-      valid: true,
-      errors: [],
-    };
-  }
-  return {
-    videoPath: artifact.mp4Path,
-    posterPath: artifact.posterPath ?? posterPath,
-    durationSec: artifact.probe?.durationSec ?? 0,
-    width: artifact.probe?.width ?? 0,
-    height: artifact.probe?.height ?? 0,
-    sizeBytes: artifact.probe?.sizeBytes ?? 0,
-    codec: artifact.probe?.codecName ?? "",
-    pixelFormat: artifact.probe?.pixelFormat ?? "",
-    valid: false,
-    errors: artifact.reasons,
-  };
+  return toWalkthroughVideoResult(artifact, posterPath);
 }
 
 export async function runWalkthrough(options: WalkthroughOptions): Promise<WalkthroughResult> {

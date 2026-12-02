@@ -53,6 +53,8 @@ export type GraceHeaderProps = ComponentProps<"div"> & {
   onShowGuide?: () => void;
   /** The words on Show me again. */
   showGuideLabel?: string;
+  /** Optional controls placed in the header row before the Expand/Close capsule. */
+  trailing?: ReactNode;
   /** Whether the window fills the screen; the pill offers the other size. */
   expanded?: boolean;
   /** Called with the size the pill asks for. */
@@ -83,6 +85,7 @@ export function GraceHeader({
   showGuide = false,
   onShowGuide,
   showGuideLabel,
+  trailing,
   expanded = false,
   onExpandedChange,
   nudge = false,
@@ -105,7 +108,11 @@ export function GraceHeader({
           aria-label={`${paused ? resumeLabel : pauseLabel} ${title}`}
           aria-disabled={pause === "idle" || undefined}
           onClick={paused ? onResume : pause === "live" ? onPause : undefined}
-          className={cn("w-[150px] justify-center px-4 shadow-none", paused ? "active:bg-primary-pressed" : cn("text-grace-ink aria-disabled:text-grace-ink/32", pillPress))}
+          className={cn(
+            "w-[150px] justify-center px-4 shadow-none",
+            paused ? "active:bg-primary-pressed" : cn("text-grace-ink aria-disabled:text-grace-ink/32", pillPress),
+            "[transition:transform_var(--transition-duration-press)_var(--ease-spring)]",
+          )}
         >
           {paused ? playIcon : pauseIcon}
           {paused ? resumeLabel : pauseLabel}
@@ -114,6 +121,7 @@ export function GraceHeader({
         {showGuide && <GuideShowButton surface="header" label={showGuideLabel} onSelect={onShowGuide} />}
       </GraceCapsule>
       <span className="flex-1" />
+      {trailing}
       <GraceCapsule>
         <GracePill
           aria-expanded={expanded}

@@ -38,6 +38,7 @@ export type WalkthroughStepOutcome =
   | { readonly kind: "Applied"; readonly summary: RedactedPageSummary }
   | { readonly kind: "NeedsPerson"; readonly target: string; readonly reason: string }
   | { readonly kind: "NeedsCommitApproval"; readonly target: string; readonly label: string }
+  | { readonly kind: "NotFound"; readonly target: string; readonly reason: string }
   | { readonly kind: "BlockedOrigin"; readonly origin: string }
   | { readonly kind: "Refused"; readonly reason: string }
 
@@ -91,6 +92,8 @@ type PendingCommitTarget = {
   readonly origin: string
   readonly allowedOrigins: readonly string[]
   readonly label: string
+  readonly heading: string
+  readonly url: string
 }
 
 type WalkthroughDeps = {
@@ -110,6 +113,12 @@ function specTaskKind(kind: WalkthroughTaskKind): TaskKind {
   return kind === "PayBill" ? "BillPay" : kind === "BookAppointment" ? "AppointmentBooking" : "WebWalkthrough"
 }
 
+function normalizeTargetRef(rawTarget: string): string {
+  const trimmed = rawTarget.trim()
+  const bracketed = /^\[([^\]]+)\]$/u.exec(trimmed)
+  return bracketed ? bracketed[1].trim() : trimmed
+}
+
 export function buildWalkthroughReview(input: {
   readonly workspace: Workspace
   readonly summaryPage: RedactedPageSummary | undefined
@@ -121,7 +130,7 @@ export function buildWalkthroughReview(input: {
   readonly recurring?: boolean
 }): CommitWalkthroughReview | undefined {
   const cleanSummary = withhold({ text: input.summary, passwords: [] }).trim()
-  const cleanTarget = input.target.trim()
+  const cleanTarget = normalizeTargetRef(input.target)
   if (!cleanSummary || !cleanTarget) return undefined
   const tab = activeTab(input.workspace.browser)
   const fallbackUrl = tabUrl(tab)
@@ -215,6 +224,26 @@ function actionOutcome(execution: {
     execution.result.ok !== false && execution.result.accepted !== false &&
     (execution.result.dispatched === true || execution.result.completed === true || execution.result.ok === true || execution.result.accepted === true)
   return { ok, errText }
+}
+
+type ObservedElement = LinkObservation["result"]["elements"][number]
+
+function isFollowableTopFrameAnchor(
+  element: ObservedElement | undefined,
+  currentUrl: string,
+  allowedOrigins: readonly string[],
+): boolean {
+  if (element === undefined || element.tag !== "a" || element.frame != null || typeof element.href !== "string") {
+    return false
+  }
+  const dest = URL.parse(element.href, currentUrl)
+  const cur = URL.parse(currentUrl)
+  if (!dest || !cur || dest.username || dest.password) return false
+  if (dest.protocol !== "https:" && !(dest.protocol === "http:" && cur.protocol === "http:")) return false
+  if (dest.href === cur.href) return false
+  if (dest.origin === cur.origin && dest.pathname === cur.pathname && dest.search === cur.search &&
+      (dest.hash === "" || dest.hash === "#")) return false
+  return allowedOrigins.some((origin) => origin !== "" && sameSiteOrigin(dest.href, origin))
 }
 
 function commandForStep(
@@ -407,6 +436,7 @@ effect function beginTask(deps: WalkthroughDeps, request: BeginWalkthroughReques
   deps.prep.send({ type: "begin", key: subject, evidence: parsed.href }, sentBy("Person")) catch () => undefined
   try Ref.set(deps.progress, { tag: "NoLinkedAttempt" })
   try Ref.set(deps.lastReview, undefined)
+  try Ref.set(deps.trace, [])
   try observeCurrent(deps)
   return true
 }
@@ -429,6 +459,38 @@ function buildWorkspaceOpRequest(
   }
 }
 
+effect function resyncObservedExecution(
+  deps: WalkthroughDeps,
+  w0: Workspace,
+  current: RedactedPageSummary,
+  resolvedId: string,
+): { readonly workspace: Workspace; readonly summary: RedactedPageSummary; readonly raw: LinkObservation | undefined }!! {
+  const liveContextRef = `${current.documentId}:${current.domRevision}`
+  const stale = w0.execution.privateInput ||
+    w0.execution.contextRef !== liveContextRef ||
+    !w0.execution.targets.some((item) => item.id === resolvedId)
+  if (!stale || w0.execution.phase !== "Observed" || w0.commitment.stage !== "Empty" ||
+      w0.assistant.conversation.turn === "Thinking") {
+    return { workspace: w0, summary: current, raw: try Ref.get(deps.lastObservation) }
+  }
+  const stopEvent = { type: "stop" } as const
+  if (!enabled(w0, stopEvent, "Person")) {
+    return { workspace: w0, summary: current, raw: try Ref.get(deps.lastObservation) }
+  }
+  deps.workspace.send(stopEvent, sentBy("Person")) catch () => undefined
+  const paused = try deps.workspace.get()
+  if (resumeAvailable(paused, "Person")) {
+    deps.workspace.send({ type: "resume" }, sentBy("Person")) catch () => undefined
+    const refreshed = try observeCurrent(deps)
+    return {
+      workspace: try deps.workspace.get(),
+      summary: refreshed ?? current,
+      raw: try Ref.get(deps.lastObservation),
+    }
+  }
+  return { workspace: try deps.workspace.get(), summary: current, raw: try Ref.get(deps.lastObservation) }
+}
+
 effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughRequest): WalkthroughStepOutcome!! {
   const startedAt = try Clock.currentTimeMillis
   let w0 = try ensureCompactAndReady(deps)
@@ -442,22 +504,29 @@ effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughReque
     try observeCurrent(deps)
     w0 = try deps.workspace.get()
   }
-  const current = (try Ref.get(deps.lastSummary)) ?? (try observeCurrent(deps))
-  const raw = try Ref.get(deps.lastObservation)
+  let current = (try Ref.get(deps.lastSummary)) ?? (try observeCurrent(deps))
+  let raw = try Ref.get(deps.lastObservation)
   if (current === undefined || raw === undefined) {
     return { kind: "Refused", reason: "No verified page observation is available." }
   }
   if (!sameSiteOrigin(current.url, w0.execution.origin)) {
     return { kind: "BlockedOrigin", origin: current.origin }
   }
-  const targetControl = current.controls.find((item) => item.id === request.target) ??
-    current.controls.find((item) => item.label.toLowerCase() === request.target.toLowerCase())
-  const resolvedId = targetControl?.id ?? request.target
+  const requestedTarget = normalizeTargetRef(request.target)
+  let targetControl = current.controls.find((item) => item.id === requestedTarget) ??
+    current.controls.find((item) => item.label.toLowerCase() === requestedTarget.toLowerCase())
+  let resolvedId = targetControl?.id ?? requestedTarget
+  const synced = try resyncObservedExecution(deps, w0, current, resolvedId)
+  w0 = synced.workspace
+  current = synced.summary
+  if (synced.raw !== undefined) raw = synced.raw
+  targetControl = current.controls.find((item) => item.id === requestedTarget) ??
+    current.controls.find((item) => item.label.toLowerCase() === requestedTarget.toLowerCase())
+  resolvedId = targetControl?.id ?? requestedTarget
   const targetInfo = current.targets.find((item) => item.id === resolvedId)
-  const consequence = targetInfo?.consequence ?? "PersonOnly"
-  const traceIndex = (try Ref.get(deps.trace)).length + 1
+  const consequence = targetInfo?.consequence ?? "Routine"
   const baseTrace = {
-    step: traceIndex,
+    step: (try Ref.get(deps.trace)).length + 1,
     timestamp: new Date(startedAt).toISOString(),
     urlOriginPath: originPathOf(current.url),
     domRevision: current.domRevision,
@@ -466,9 +535,21 @@ effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughReque
     darkPatternFlags: [...current.darkPatternWarnings],
     action: request.operation,
     targetRef: resolvedId,
+    ...(targetControl?.label ? { targetLabel: targetControl.label } : {}),
     consequence,
   }
-  if (targetInfo === undefined || !targetInfo.inReach || consequence === "PersonOnly") {
+  if (targetInfo === undefined) {
+    const missingReason = "Target not found on the current page; choose an exact id from Visible controls."
+    try recordTrace(deps, {
+      ...baseTrace,
+      gateVerdict: "refused",
+      readbackVerified: false,
+      reason: missingReason,
+      latencyMs: Math.max(0, (try Clock.currentTimeMillis) - startedAt),
+    })
+    return { kind: "NotFound", target: resolvedId, reason: missingReason }
+  }
+  if (!targetInfo.inReach || consequence === "PersonOnly") {
     deps.workspace.send({
       type: "leaveToPerson",
       operationRequest: buildWorkspaceOpRequest(w0, resolvedId, "", "PrivateEntry"),
@@ -488,6 +569,8 @@ effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughReque
         origin: current.origin,
         allowedOrigins: [w0.execution.origin, current.origin].filter((item) => item.length > 0),
         label: targetControl?.label ?? resolvedId,
+        heading: current.primaryHeading || current.title || "",
+        url: current.url,
       })
     }
     try recordTrace(deps, { ...baseTrace, gateVerdict: "commit-approval-required", readbackVerified: false, reason: "Final commitment requires explicit review and person approval.", latencyMs: Math.max(0, (try Clock.currentTimeMillis) - startedAt) })
@@ -535,12 +618,20 @@ effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughReque
   const element = scrollFallback ?? raw.result.elements.find((item) => item.id === resolvedId)
   const effectiveTargetId = element?.id ?? resolvedId
   const expiresAt = (try Clock.currentTimeMillis) + 15000
+  const allowedOrigins = [w0.execution.origin, current.origin]
+  const followableAnchor = isFollowableTopFrameAnchor(element, current.url, allowedOrigins)
+  const effectiveRequest: StepWalkthroughRequest =
+    request.operation === "click" &&
+    followableAnchor &&
+    (element?.consequence === "commit" || element?.actionTier === "commit")
+      ? { ...request, operation: "follow" }
+      : request
   const command = commandForStep(
-    request,
+    effectiveRequest,
     current.snapshotId,
     effectiveTargetId,
     current.origin,
-    [w0.execution.origin, current.origin],
+    allowedOrigins,
     element?.targetSelector ?? undefined,
     expiresAt,
   )
@@ -549,8 +640,28 @@ effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughReque
   }
   const tab = activeTab(dispatched.state.browser)
   const id = PageId.make(`tab-${tab.id}`)
-  const execution = deps.page.executePage(id, current.documentId, command) catch () => undefined
-  const { ok, errText } = actionOutcome(execution)
+  let executedOperation: WalkthroughStepOperation = effectiveRequest.operation
+  let execution = deps.page.executePage(id, current.documentId, command) catch () => undefined
+  let { ok, errText } = actionOutcome(execution)
+  if (!ok && errText !== undefined && /^POLICY_BLOCKED\b/u.test(errText) &&
+      effectiveRequest.operation === "click" && followableAnchor) {
+    const followCommand = commandForStep(
+      { ...request, operation: "follow" },
+      current.snapshotId,
+      effectiveTargetId,
+      current.origin,
+      allowedOrigins,
+      element?.targetSelector ?? undefined,
+      expiresAt,
+    )
+    if (followCommand !== undefined) {
+      executedOperation = "follow"
+      execution = deps.page.executePage(id, current.documentId, followCommand) catch () => undefined
+      const retried = actionOutcome(execution)
+      ok = retried.ok
+      errText = retried.errText
+    }
+  }
   const policyBlocked = !ok && errText !== undefined && /^(?:POLICY_BLOCKED|SENSITIVE_TARGET|PERSON_ONLY)\b/u.test(errText)
   const targetLabel = targetControl?.label || resolvedId
   const handoffMessage = `Please complete “${targetLabel}” on the website yourself.`
@@ -579,6 +690,7 @@ effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughReque
   }
   try recordTrace(deps, {
     ...baseTrace,
+    action: executedOperation,
     gateVerdict: ok && after !== undefined ? "allowed" : policyBlocked ? "handoff-person" : "refused",
     readbackVerified: ok && after !== undefined,
     ...(ok && after !== undefined ? {} : { reason: policyBlocked ? handoffMessage : (errText ?? "Readback did not match.") }),
@@ -599,15 +711,121 @@ const positiveOutcomePattern = /\b(?:confirmed|confirmation|thank\s+you|submitte
 const referencePattern = /(?:confirmation|reference|ref|receipt|order|booking|appointment|transaction|payment)\s*(?:#|no\.?|number|id|code)?\s*[:#-]?\s*(?=[A-Z0-9-]*\d)([A-Z0-9][A-Z0-9-]{3,24})\b/iu
 const structuredCodePattern = /\b([A-Z]{2,6}(?:-[A-Z0-9]{2,})*-\d{3,}[A-Z0-9-]*)\b/u
 
+function outcomeVisibleText(after: RedactedPageSummary, rawText: string): string {
+  return [after.primaryHeading, after.title, ...after.regions.map((region) => `${region.heading} ${region.text}`), rawText]
+    .filter(Boolean)
+    .join(" ")
+}
+
+function isPreSubmitQuestion(after: RedactedPageSummary, preHeading: string): boolean {
+  const trimmed = after.primaryHeading.trim()
+  if (!trimmed.endsWith("?")) return false
+  const prior = preHeading.trim()
+  return prior === "" || trimmed.toLowerCase() === prior.toLowerCase()
+}
+
+function isCommitmentOutcomeSettled(
+  after: RedactedPageSummary,
+  rawText: string,
+  pending: PendingCommitTarget,
+  preHeading: string,
+  preUrl: string,
+): boolean {
+  const visible = outcomeVisibleText(after, rawText)
+  if (failureOutcomePattern.test(visible)) return true
+  const headingTrimmed = after.primaryHeading.trim()
+  const hasRef = referencePattern.test(visible) || structuredCodePattern.test(visible)
+  if (hasRef && !headingTrimmed.endsWith("?")) return true
+  const headingChanged = headingTrimmed !== "" && !headingTrimmed.endsWith("?") &&
+    (preHeading.trim() === "" || headingTrimmed.toLowerCase() !== preHeading.trim().toLowerCase())
+  const urlChanged = preUrl !== "" && after.url !== preUrl
+  const docChanged = after.documentId !== pending.documentId
+  const hasPositive = scheduledOutcomePattern.test(visible) || positiveOutcomePattern.test(visible)
+  if (headingChanged && (hasPositive || urlChanged || docChanged)) return true
+  if ((urlChanged || docChanged) && hasPositive && !headingTrimmed.endsWith("?")) return true
+  return false
+}
+
+effect function waitForCommitmentOutcome(
+  deps: WalkthroughDeps,
+  pending: PendingCommitTarget,
+  preHeading: string,
+  preUrl: string,
+): (RedactedPageSummary | undefined)!! {
+  let latest = try observeCurrent(deps)
+  for (let attempt = 0; attempt < 14; attempt++) {
+    const raw = try Ref.get(deps.lastObservation)
+    if (latest !== undefined && isCommitmentOutcomeSettled(latest, raw?.result.text ?? "", pending, preHeading, preUrl)) {
+      return latest
+    }
+    try sleep("150 millis")
+    const next = try observeCurrent(deps)
+    if (next !== undefined) latest = next
+  }
+  return latest
+}
+
+function stripDuplicateReference(text: string, reference: string): string {
+  const ref = reference.trim()
+  if (ref === "" || !text.includes(ref)) return text
+  const escaped = ref.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")
+  const stripped = text
+    .replace(new RegExp(`(?:^|[\\s.;—-])(?:confirmation|reference|ref|receipt|order|booking|appointment|transaction|payment)?\\s*(?:#|no\\.?|number|id|code)?\\s*[:#-]?\\s*${escaped}[.]?`, "giu"), " ")
+    .replace(/\s+/gu, " ")
+    .replace(/^[\s:;—-]+|[\s:;—-]+$/gu, "")
+    .trim()
+  return stripped
+}
+
+function buildOutcomeEvidence(
+  after: RedactedPageSummary,
+  rawText: string,
+  pending: PendingCommitTarget | undefined,
+  reference: string,
+): string {
+  const preHeading = (pending?.heading ?? "").trim().toLowerCase()
+  const usable = (candidate: string): string => {
+    const trimmed = candidate.trim()
+    if (trimmed === "" || trimmed.endsWith("?")) return ""
+    if (preHeading !== "" && trimmed.toLowerCase() === preHeading) return ""
+    return trimmed
+  }
+  const heading = usable(after.primaryHeading) || usable(after.title)
+  const regionTexts = after.regions
+    .map((region) => {
+      const cleanBody = stripDuplicateReference(region.text.trim(), reference)
+      const rawHead = usable(region.heading)
+      const cleanHead = rawHead && (!reference || !rawHead.includes(reference)) && !cleanBody.toLowerCase().includes(rawHead.toLowerCase()) ? rawHead : ""
+      return [cleanHead, cleanBody].filter(Boolean).join(": ")
+    })
+    .filter((text) => text !== "" && !text.endsWith("?"))
+  const preferredRegion = regionTexts.find((text) =>
+    failureOutcomePattern.test(text) || scheduledOutcomePattern.test(text) || positiveOutcomePattern.test(text) ||
+    /\$[\d,]+(?:\.\d{2})?/u.test(text))
+  const fallbackRaw = rawText
+    .split(/[\r\n]+/u)
+    .map((line) => stripDuplicateReference(line.replace(/\s+/gu, " ").trim(), reference))
+    .find((line) => line.length >= 8 && line.length <= 140 && !line.endsWith("?") &&
+      (failureOutcomePattern.test(line) || scheduledOutcomePattern.test(line) || positiveOutcomePattern.test(line)))
+  const detail = preferredRegion ?? fallbackRaw ?? ""
+  const fallbackHeading = !after.primaryHeading.trim().endsWith("?") ? after.primaryHeading.trim()
+    : !after.title.trim().endsWith("?") ? after.title.trim() : "Confirmed on website"
+  const combined = heading && detail
+    ? (detail.toLowerCase().startsWith(heading.toLowerCase()) ? detail : `${heading} — ${detail}`)
+    : heading || detail || fallbackHeading
+  return combined.length > 160 ? combined.slice(0, 159) + "…" : combined
+}
+
 function classifyObservedOutcome(
   after: RedactedPageSummary,
   rawText: string,
   kind: TaskKind,
   pending: PendingCommitTarget | undefined,
 ): { readonly result: CommitmentOutcome; readonly reference: string } | undefined {
-  const visible = [after.primaryHeading, after.title, ...after.regions.map((region) => `${region.heading} ${region.text}`), rawText].filter(Boolean).join(" ")
+  const visible = outcomeVisibleText(after, rawText)
   if (failureOutcomePattern.test(visible)) return { result: "VerifiedFailure", reference: "" }
   const refMatch = referencePattern.exec(visible)?.[1]?.trim() ?? structuredCodePattern.exec(visible)?.[1]?.trim()
+  if (isPreSubmitQuestion(after, pending?.heading ?? "") && !refMatch) return undefined
   const fallbackRef = "Confirmed on website"
   const pageChanged = pending !== undefined && (after.documentId !== pending.documentId || after.domRevision !== pending.domRevision)
   if (scheduledOutcomePattern.test(visible)) {
@@ -637,8 +855,8 @@ effect function recordObservedCommitmentOutcome(
     : ""
   const classified = classifyObservedOutcome(after, rawText, w.commitment.key.kind, pending)
   if (classified === undefined) return false
-  const rawEvidence = after.primaryHeading || after.title || after.url
-  const evidence = (try Effect.orDie(Effect.try(() => withhold({ text: rawEvidence, passwords: [] })))).slice(0, 160) || after.url
+  const rawEvidence = buildOutcomeEvidence(after, rawText, pending, classified.reference)
+  const evidence = (try Effect.orDie(Effect.try(() => withhold({ text: rawEvidence, passwords: [] })))).slice(0, 160) || "Confirmed on website"
   const currentOutcome = {
     deviceVersion: w.device.contextVersion,
     browserRevision: w.browser.revision,
@@ -748,11 +966,15 @@ effect function stageTaskCommitment(deps: WalkthroughDeps, review: CommitWalkthr
   try Ref.set(deps.lastReview, review)
   const raw = try Ref.get(deps.lastObservation)
   const summary = try Ref.get(deps.lastSummary)
-  const targetRef = review.targetRef ?? (review.terms.tag === "WalkthroughTerms" ? review.terms.walkthrough.targetRef : undefined)
+  const rawTargetRef = review.targetRef ?? (review.terms.tag === "WalkthroughTerms" ? review.terms.walkthrough.targetRef : undefined)
+  const targetRef = rawTargetRef ? normalizeTargetRef(rawTargetRef) : undefined
   if (raw && summary && targetRef) {
     const lowerTarget = targetRef.toLowerCase()
-    const matched = raw.result.elements.find((item) =>
-      item.id === targetRef || item.targetSelector === targetRef || (item.label ?? "").toLowerCase() === lowerTarget)
+    const labelMatches = raw.result.elements.filter((item) => (item.label ?? "").trim().toLowerCase() === lowerTarget)
+    const matched =
+      raw.result.elements.find((item) => item.id === targetRef || item.targetSelector === targetRef) ??
+      labelMatches.find((item) => item.tag !== "a" && (item.consequence === "commit" || item.actionTier === "commit" || item.tag === "button" || item.role === "button")) ??
+      labelMatches[0]
     if (matched?.targetSelector) {
       try Ref.set(deps.pendingCommit, {
         targetId: matched.id,
@@ -763,6 +985,8 @@ effect function stageTaskCommitment(deps: WalkthroughDeps, review: CommitWalkthr
         origin: summary.origin,
         allowedOrigins: [journaled.state.execution.origin, summary.origin].filter((item) => item.length > 0),
         label: matched.label ?? matched.id,
+        heading: summary.primaryHeading || summary.title || "",
+        url: summary.url,
       })
     }
   }
@@ -820,10 +1044,13 @@ effect function approveTaskCommitment(deps: WalkthroughDeps, token?: number, tex
       targets: [{ selector: pending.selector, action: "click" }],
     },
   }
+  const preSummary = try Ref.get(deps.lastSummary)
+  const preHeading = preSummary?.primaryHeading || pending.heading
+  const preUrl = preSummary?.url || pending.url
   const execution = deps.page.executePage(id, pending.documentId, command) catch () => undefined
   const { ok, errText } = actionOutcome(execution)
   if (ok) try waitForNavigationSettle(deps, true)
-  const after = ok ? (try observeCurrent(deps)) : undefined
+  const after = ok ? (try waitForCommitmentOutcome(deps, pending, preHeading, preUrl)) : undefined
   if (ok) try recordObservedCommitmentOutcome(deps, after, pending)
   const summary = after ?? (try Ref.get(deps.lastSummary))
   try recordTrace(deps, {
@@ -836,6 +1063,7 @@ effect function approveTaskCommitment(deps: WalkthroughDeps, token?: number, tex
     darkPatternFlags: summary ? [...summary.darkPatternWarnings] : [],
     action: "approveCommitment",
     targetRef: pending.targetId,
+    ...(pending.label ? { targetLabel: pending.label } : {}),
     consequence: "Commit",
     gateVerdict: ok && after !== undefined ? "allowed" : "refused",
     readbackVerified: ok && after !== undefined,
