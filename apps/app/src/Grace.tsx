@@ -1,7 +1,7 @@
 // spec/app/assistant.md, "Story: Keep control of one task across windows and pauses"; spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/workspace.md, "Story: Follow one reviewed plan across apps"
 import {
   AnswerChip, AnswerChips, besideRail, billCheckLabels, billReviewLabels, bookingCheckLabels, bookingReviewLabels,
-  cn, GraceBubble, GraceDock, GraceHeader, GraceMessages, GraceVoiceMenu, type GraceVoiceMenuProps,
+  cn, GraceBubble, GraceCapsule, GraceDock, GraceHeader, GraceMessages, GracePill, GraceVoiceMenu, type GraceVoiceMenuProps,
   GraceWindow, OutcomeCheckCard, type OutcomeCheckLabels, PageText, type PaymentStatus, paymentStatusLabels,
   TaskProblem, TaskReviewCard, type TaskReviewLabels, type TaskReviewRow, useReducedMotion, UserBubble, WorkingLabel,
 } from "@repo/ui";
@@ -314,13 +314,13 @@ function WalkthroughSection({ workspace, canAbandon, onContinue, onAbandon }: Wa
   }
   if (assistant.activity === "Paused") {
     return (
-      <>
+      <div data-answers="" className="flex flex-none flex-wrap items-center justify-between gap-3">
         <WorkingLabel paused text={assistant.checkpoint || "Walkthrough"} pausedText="Paused" />
-        <AnswerChips>
+        <div className="flex flex-wrap items-center justify-end gap-3">
           {resumeAvailable(workspace, "Person") && <AnswerChip onClick={onContinue}>Continue task</AnswerChip>}
           {canAbandon && <AnswerChip onClick={onAbandon}>End this task</AnswerChip>}
-        </AnswerChips>
-      </>
+        </div>
+      </div>
     );
   }
   return null;
@@ -343,7 +343,8 @@ function compactCardHeight(workspace: Workspace, hasPlan: boolean, resolvedSuper
   if (commitment.stage === "Checking" || commitment.saveError || (commitment.stage === "Resolved" && !resolvedSuperseded)) {
     return 450;
   }
-  if (!hasPlan && execution.phase !== "Idle" && (assistant.activity === "UserWait" || execution.phase === "Blocked")) {
+  if (!hasPlan && execution.phase !== "Idle" &&
+      (assistant.activity === "UserWait" || assistant.activity === "Paused" || execution.phase === "Blocked")) {
     return 440;
   }
   return undefined;
@@ -703,6 +704,11 @@ function GracePanel({ open, onClosed, onHeightChange }: { open: boolean; onClose
             onResume={() => paused ? void (hasPlan ? resumeReadPlan() : continueWalkthrough()) : interact({ tag: "ResumeSpeech" })}
             voice={<GraceVoice expanded={expanded} />}
             showGuide={can({ type: "interact", input: showGuide })} onShowGuide={() => interact(showGuide)}
+            trailing={can(observation) && !observation.choice.allowed ? (
+              <GraceCapsule>
+                <GracePill className="px-4" onClick={() => void send(observation)}>Turn off browser reading</GracePill>
+              </GraceCapsule>
+            ) : undefined}
             expanded={expanded} onExpandedChange={(larger) => interact({ tag: "Resize", expanded: larger })} nudge={nudge}
             onClose={() => { if (can({ type: "closeGrace" })) void send({ type: "closeGrace" }); }} />
         }
@@ -714,11 +720,6 @@ function GracePanel({ open, onClosed, onHeightChange }: { open: boolean; onClose
             heard={heard?.token === conversation.generation && conversation.turn === "Listening" ? heard.words : undefined} />
         }>
         <GraceMessages compact={!expanded}>
-          {can(observation) && !observation.choice.allowed && (
-            <AnswerChips>
-              <AnswerChip onClick={() => void send(observation)}>Turn off browser reading</AnswerChip>
-            </AnswerChips>
-          )}
           {resolvedSuperseded && resolvedInserted === undefined && commitmentCard}
           <Transcript messages={conversation.messages}
             speaking={conversation.turn === "Speaking" && conversation.messages.at(-1)?.author === "GraceMessage" ? (spoken?.token === conversation.generation ? spoken.fraction : 0) : undefined}

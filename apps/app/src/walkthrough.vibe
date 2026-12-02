@@ -224,6 +224,26 @@ function actionOutcome(execution: {
   return { ok, errText }
 }
 
+type ObservedElement = LinkObservation["result"]["elements"][number]
+
+function isFollowableTopFrameAnchor(
+  element: ObservedElement | undefined,
+  currentUrl: string,
+  allowedOrigins: readonly string[],
+): boolean {
+  if (element === undefined || element.tag !== "a" || element.frame != null || typeof element.href !== "string") {
+    return false
+  }
+  const dest = URL.parse(element.href, currentUrl)
+  const cur = URL.parse(currentUrl)
+  if (!dest || !cur || dest.username || dest.password) return false
+  if (dest.protocol !== "https:" && !(dest.protocol === "http:" && cur.protocol === "http:")) return false
+  if (dest.href === cur.href) return false
+  if (dest.origin === cur.origin && dest.pathname === cur.pathname && dest.search === cur.search &&
+      (dest.hash === "" || dest.hash === "#")) return false
+  return allowedOrigins.some((origin) => origin !== "" && sameSiteOrigin(dest.href, origin))
+}
+
 function commandForStep(
   request: StepWalkthroughRequest,
   snapshotId: string,
@@ -584,12 +604,20 @@ effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughReque
   const element = scrollFallback ?? raw.result.elements.find((item) => item.id === resolvedId)
   const effectiveTargetId = element?.id ?? resolvedId
   const expiresAt = (try Clock.currentTimeMillis) + 15000
+  const allowedOrigins = [w0.execution.origin, current.origin]
+  const followableAnchor = isFollowableTopFrameAnchor(element, current.url, allowedOrigins)
+  const effectiveRequest: StepWalkthroughRequest =
+    request.operation === "click" &&
+    followableAnchor &&
+    (element?.consequence === "commit" || element?.actionTier === "commit")
+      ? { ...request, operation: "follow" }
+      : request
   const command = commandForStep(
-    request,
+    effectiveRequest,
     current.snapshotId,
     effectiveTargetId,
     current.origin,
-    [w0.execution.origin, current.origin],
+    allowedOrigins,
     element?.targetSelector ?? undefined,
     expiresAt,
   )
@@ -598,8 +626,26 @@ effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughReque
   }
   const tab = activeTab(dispatched.state.browser)
   const id = PageId.make(`tab-${tab.id}`)
-  const execution = deps.page.executePage(id, current.documentId, command) catch () => undefined
-  const { ok, errText } = actionOutcome(execution)
+  let execution = deps.page.executePage(id, current.documentId, command) catch () => undefined
+  let { ok, errText } = actionOutcome(execution)
+  if (!ok && errText !== undefined && /^POLICY_BLOCKED\b/u.test(errText) &&
+      effectiveRequest.operation === "click" && followableAnchor) {
+    const followCommand = commandForStep(
+      { ...request, operation: "follow" },
+      current.snapshotId,
+      effectiveTargetId,
+      current.origin,
+      allowedOrigins,
+      element?.targetSelector ?? undefined,
+      expiresAt,
+    )
+    if (followCommand !== undefined) {
+      execution = deps.page.executePage(id, current.documentId, followCommand) catch () => undefined
+      const retried = actionOutcome(execution)
+      ok = retried.ok
+      errText = retried.errText
+    }
+  }
   const policyBlocked = !ok && errText !== undefined && /^(?:POLICY_BLOCKED|SENSITIVE_TARGET|PERSON_ONLY)\b/u.test(errText)
   const targetLabel = targetControl?.label || resolvedId
   const handoffMessage = `Please complete “${targetLabel}” on the website yourself.`

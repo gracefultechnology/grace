@@ -437,7 +437,14 @@ it('Walkthrough UI approval (spec/app/workspace.md, "Tapping Approve on the revi
   await expect.poll(() => workspace().browser.tabs[0]?.load).toBe("Loaded");
   await tap(ui.getByRole("button", { name: "Ask Grace", exact: true }));
   await tap(ui.getByRole("button", { name: "Allow Grace to read this browser", exact: true }));
-  await expect.element(ui.getByRole("button", { name: "Turn off browser reading", exact: true })).toBeVisible();
+  const turnOffReading = ui.getByRole("button", { name: "Turn off browser reading", exact: true });
+  await expect.element(turnOffReading).toBeVisible();
+  await expect.poll(() => {
+    const graceBox = document.querySelector("[aria-label='Grace']")?.getBoundingClientRect();
+    const readingBox = turnOffReading.query()?.getBoundingClientRect();
+    const resizeBox = ui.getByRole("button", { name: /^(Expand|Collapse)$/u }).query()?.getBoundingClientRect();
+    return Boolean(graceBox && readingBox && resizeBox && readingBox.top < graceBox.top + 88 && readingBox.right <= resizeBox.left);
+  }).toBe(true);
 
   await Effect.runPromise(Effect.provide(script(cloud, secret, [{
     said: "Help me pay my statement balance.",
@@ -484,7 +491,24 @@ it('Walkthrough UI approval (spec/app/workspace.md, "Tapping Approve on the revi
   surface.started(urlFor());
   surface.finished(urlFor());
   await expect.poll(() => workspace().browser.tabs[0]?.load).toBe("Loaded");
-  await tap(ui.getByRole("button", { name: "Continue task", exact: true }));
+  const continueButton = ui.getByRole("button", { name: "Continue task", exact: true });
+  await expect.element(continueButton).toBeVisible();
+  await expect.poll(() => {
+    const graceBox = document.querySelector("[aria-label='Grace']")?.getBoundingClientRect();
+    const resumeBtn = ui.getByRole("button", { name: "Resume Grace", exact: true }).query();
+    const pausedBadge = Array.from(document.querySelectorAll("[role='status']")).find((el) => el.textContent?.trim() === "Paused");
+    const continueBox = continueButton.query()?.getBoundingClientRect();
+    const bubbleBox = ui.getByText("Please sign in yourself on the website, then let me know when you are ready.").query()?.getBoundingClientRect();
+    if (!graceBox || !resumeBtn || !pausedBadge || !continueBox || !bubbleBox) return false;
+    const style = getComputedStyle(resumeBtn);
+    const bg = style.backgroundColor;
+    const pausedBox = pausedBadge.getBoundingClientRect();
+    return bg !== "" && bg !== "transparent" && bg !== getComputedStyle(document.body).backgroundColor &&
+      !style.transitionProperty.includes("background") &&
+      Math.abs(pausedBox.top - continueBox.top) < 16 &&
+      bubbleBox.top >= graceBox.top + 88;
+  }).toBe(true);
+  await tap(continueButton);
   await expect.poll(() => workspace().execution.phase).toBe("Observed");
   expect(ui.getByText("Inspect the updated page").query()).toBeNull();
 

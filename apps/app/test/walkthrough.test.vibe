@@ -395,7 +395,7 @@ it.live("Starting on current page, correlated navigation progress, and tapped Ap
 })
 
 it.live("Control prioritization, private-field notice, delayed SPA confirmation settling, and in-place SPA resync", () => effect {
-  let stage: "signin" | "paybills" | "verify" | "confirmed" = "signin"
+  let stage: "frontpage" | "signin" | "paybills" | "verify" | "confirmed" = "frontpage"
   let domRevision = 1
   let postCommitChecks = 0
   const executed: PageActionCommand[] = []
@@ -412,13 +412,15 @@ it.live("Control prioritization, private-field notice, delayed SPA confirmation 
     targetSelector: `footer > a#f-${idx + 1}`,
     consequence: "navigate" as const,
   }))
-  const urlFor = () => stage === "signin"
-    ? "https://secure.portal.example/auth/login"
-    : stage === "paybills"
-      ? "https://secure.portal.example/#/dashboard/bills"
-      : stage === "verify"
-        ? "https://secure.portal.example/#/dashboard/bills/verify"
-        : "https://secure.portal.example/#/dashboard/bills/confirmation"
+  const urlFor = () => stage === "frontpage"
+    ? "https://secure.portal.example/"
+    : stage === "signin"
+      ? "https://secure.portal.example/auth/login"
+      : stage === "paybills"
+        ? "https://secure.portal.example/#/dashboard/bills"
+        : stage === "verify"
+          ? "https://secure.portal.example/#/dashboard/bills/verify"
+          : "https://secure.portal.example/#/dashboard/bills/confirmation"
   const currentObservation = () => {
     if (stage === "verify" && postCommitChecks > 0) {
       postCommitChecks += 1
@@ -445,13 +447,15 @@ it.live("Control prioritization, private-field notice, delayed SPA confirmation 
         blockers: [],
         structuredRegions: {
           complete: true,
-          pageHeading: stage === "signin"
-            ? "Sign in"
-            : stage === "paybills"
-              ? "Pay bills"
-              : stage === "verify"
-                ? "Does everything look OK?"
-                : "Scheduled payment summary",
+          pageHeading: stage === "frontpage"
+            ? "Welcome"
+            : stage === "signin"
+              ? "Sign in"
+              : stage === "paybills"
+                ? "Pay bills"
+                : stage === "verify"
+                  ? "Does everything look OK?"
+                  : "Scheduled payment summary",
           cards: stage === "confirmed"
             ? [{ regionId: "c-0", heading: "Scheduled payment summary", textLines: ["We scheduled a payment. Total amount: $1.00"], badges: [], actionRefs: [] }]
             : [],
@@ -459,17 +463,19 @@ it.live("Control prioritization, private-field notice, delayed SPA confirmation 
           tables: [],
           darkPatterns: [],
         },
-        elements: stage === "signin"
-          ? [{ id: "e-pw", tag: "input", type: "password", label: "Password", href: null, inViewport: true, disabled: false, sensitive: "password", form: null, targetSelector: "#pw", consequence: "person_only" }]
-          : stage === "paybills"
-            ? [
-                ...footerLinks,
-                { id: "e-amount", tag: "input", type: "text", role: "textbox", label: "Payment amount", heading: "Summit Water Utility", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "main input#amount", consequence: "stage" },
-                { id: "e-next", tag: "button", role: "button", label: "Next", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "main button#next", consequence: "navigate" },
-              ]
-            : stage === "verify"
-              ? [{ id: "e-schedule", tag: "button", role: "button", label: "Schedule payment", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "main button#schedule", consequence: "commit" }]
-              : [],
+        elements: stage === "frontpage"
+          ? [{ id: "e-signin-link", tag: "a", role: "link", label: "Sign in", href: "https://secure.portal.example/auth/login", inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "header a#signin", consequence: "commit", actionTier: "commit" }]
+          : stage === "signin"
+            ? [{ id: "e-pw", tag: "input", type: "password", label: "Password", href: null, inViewport: true, disabled: false, sensitive: "password", form: null, targetSelector: "#pw", consequence: "person_only" }]
+            : stage === "paybills"
+              ? [
+                  ...footerLinks,
+                  { id: "e-amount", tag: "input", type: "text", role: "textbox", label: "Payment amount", heading: "Summit Water Utility", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "main input#amount", consequence: "stage" },
+                  { id: "e-next", tag: "button", role: "button", label: "Next", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "main button#next", consequence: "navigate" },
+                ]
+              : stage === "verify"
+                ? [{ id: "e-schedule", tag: "button", role: "button", label: "Schedule payment", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "main button#schedule", consequence: "commit" }]
+                : [],
       },
     })
   }
@@ -478,6 +484,7 @@ it.live("Control prioritization, private-field notice, delayed SPA confirmation 
     (_id, _doc, command) => effect {
       executed.push(command)
       domRevision += 1
+      if (command.nodeId === "e-signin-link" && command.subaction === "follow") stage = "signin"
       if (command.nodeId === "e-next") stage = "verify"
       if (command.nodeId === "e-schedule") postCommitChecks = 1
       return { documentId: "doc-spa", frameScope: "main", result: { dispatched: true, completed: true, requiresReadback: true, domRevision } }
@@ -485,9 +492,10 @@ it.live("Control prioritization, private-field notice, delayed SPA confirmation 
     () => ({ url: Url.make(urlFor()), text: "$1.00", heading: "Portal" }),
   )
   provide walkthroughLayer(fakePage) {
-    const { desk, guide } = try openWalkthroughTab("https://secure.portal.example/auth/login", false)
+    const { desk, guide } = try openWalkthroughTab("https://secure.portal.example/", false)
 
     try guide.begin({ kind: "PayBill", goal: "Pay $1.00 bill", owner: "owner-1", account: "acct-1" })
+    const followedSignIn = try guide.step({ operation: "click", target: "e-signin-link" })
     const signinSummary = try guide.currentSummary()
     const signinLines = signinSummary ? formatRedactedPageLines(signinSummary).join("\n") : ""
 
@@ -515,6 +523,9 @@ it.live("Control prioritization, private-field notice, delayed SPA confirmation 
     const confirmedLines = formatRedactedPageLines(confirmedSummary).join("\n")
 
     try Effect.try(() => assert.deepStrictEqual({
+      followedSignInKind: followedSignIn.kind,
+      followedSubaction: executed[0]?.subaction,
+      followedPolicyAction: executed[0]?.taskPolicy?.targets[0]?.action,
       hasPrivateNotice: signinLines.includes("Private fields on page:") && signinLines.includes("PERSON ONLY"),
       payControlsKeepForm: payLines.includes("[e-amount]") && payLines.includes("[e-next]") && payLines.includes("#/dashboard/bills"),
       filledKind: filled.kind,
@@ -527,6 +538,9 @@ it.live("Control prioritization, private-field notice, delayed SPA confirmation 
       evidenceClean: final.commitment.evidence.includes("Scheduled payment summary") && !final.commitment.evidence.includes("Does everything look OK?"),
       confirmedSummaryPreservesDetails: confirmedLines.includes("CHBP-20261202-4821") && confirmedLines.includes("$4,819.50"),
     }, {
+      followedSignInKind: "Applied",
+      followedSubaction: "follow",
+      followedPolicyAction: "follow",
       hasPrivateNotice: true,
       payControlsKeepForm: true,
       filledKind: "Applied",
