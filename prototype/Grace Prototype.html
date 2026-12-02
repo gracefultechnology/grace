@@ -427,6 +427,7 @@ button:disabled{opacity:.45;cursor:not-allowed}
 .webnote .wi{width:72px;height:72px;border-radius:22px;background:#fff;display:flex;align-items:center;justify-content:center;box-shadow:0 1px 2px rgba(59,47,99,.08),0 4px 14px rgba(59,47,99,.10)}
 .webnote h2{margin:24px 0 0;font-size:28px;line-height:34px;font-weight:600}.webnote p{margin:10px 0 28px;font-size:20px;color:#5F6368}
 @keyframes hbin{from{opacity:0;transform:translateY(-14px)}to{opacity:1;transform:none}}.hban.hbin{animation:hbin .3s cubic-bezier(.3,.7,.3,1) both}@media (prefers-reduced-motion:reduce){.hban.hbin{animation:none}}
+.popdim{position:absolute;inset:0;background:rgba(28,24,44,.28);animation:pdin .2s ease both}@keyframes pdin{from{opacity:0}}.screen.popup .rail{z-index:51;background:rgba(255,255,255,.92)!important}@media (prefers-reduced-motion:reduce){.popdim{animation:none}}
 .netbar{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:10px;margin-top:18px;font:600 15px var(--font)}.netbar .sbtn:disabled{opacity:.4;cursor:default}
 .gb .gtxt:empty{display:none} /* thinking bubble: just the dots, even padding on both sides */
 .glab .glx{pointer-events:auto;position:relative;flex:none;align-self:flex-start;width:44px;height:44px;margin:-8px -16px -8px 4px;border:0;border-radius:50%;background:transparent;color:#4A4660;display:flex;align-items:center;justify-content:center;cursor:pointer}
@@ -545,8 +546,8 @@ button:disabled{opacity:.45;cursor:not-allowed}
 .a-sw::after{content:"";position:absolute;right:4px;top:4px;width:30px;height:30px;border-radius:50%;background:#fff}
 .a-sw.off{background:#C9C5D6}.a-sw.off::after{right:auto;left:4px}
 /* rail popovers (Volume, Wi-Fi): Grace's menu glass, opening to the right of the rail */
-.rpop{position:absolute;left:156px;z-index:200;width:560px;box-sizing:border-box;padding:24px;border-radius:38px;background:rgba(255,255,255,.95);-webkit-backdrop-filter:blur(20px) saturate(1.6);backdrop-filter:blur(20px) saturate(1.6);box-shadow:inset 0 0 0 1px rgba(255,255,255,.85),0 12px 32px rgba(59,47,99,.18);font-family:Figtree,Arial,sans-serif;color:#1C2030}
-.rpop::before{content:"";position:absolute;left:-10px;top:var(--ay,40px);width:20px;height:20px;transform:rotate(45deg);background:rgba(255,255,255,.86);box-shadow:-1px 1px 0 rgba(255,255,255,.85)}
+.rpop{position:absolute;left:156px;z-index:200;width:560px;box-sizing:border-box;padding:24px;border-radius:38px;background:#fff;box-shadow:inset 0 0 0 1px rgba(255,255,255,.85),0 12px 32px rgba(59,47,99,.18);font-family:Figtree,Arial,sans-serif;color:#1C2030}
+.rpop::before{content:"";position:absolute;left:-10px;top:var(--ay,40px);width:20px;height:20px;transform:rotate(45deg);background:#fff;box-shadow:-1px 1px 0 rgba(255,255,255,.85)}
 .rpop .a-h{display:flex;align-items:center;gap:12px}
 .rpop .a-h .v{margin-left:auto;font:700 22px/28px Figtree,Arial,sans-serif;color:#4B5163}
 .vol{display:flex;align-items:center;gap:16px;margin-top:20px}
@@ -554,7 +555,7 @@ button:disabled{opacity:.45;cursor:not-allowed}
 .vol .tr{flex:1;height:20px;border-radius:999px;background:rgba(59,47,99,.12);position:relative}
 .vol .tr b{position:absolute;left:0;top:0;bottom:0;border-radius:999px;background:#3B2F63}
 .vol .tr i{position:absolute;top:50%;width:44px;height:44px;margin:-22px 0 0 -22px;border-radius:50%;background:#fff;box-shadow:0 2px 8px rgba(59,47,99,.25),inset 0 0 0 1px rgba(59,47,99,.08)}
-.rpop .a-row{background:rgba(255,255,255,.7)}
+.rpop .a-row{background:#F6F4FB}
 .tile.on{background:rgba(255,255,255,.88);box-shadow:inset 0 1.5px 1px rgba(255,255,255,.95),0 1px 2px rgba(59,47,99,.06),0 4px 14px rgba(59,47,99,.12);color:#3B2F63}
 /* banners on Home (notifications): the same glass as the cards, one primary on the right */
 .hban{position:absolute;left:0;right:0;height:104px;box-sizing:border-box;border-radius:30px;background:rgba(255,255,255,.62);box-shadow:inset 0 1.5px 0 rgba(255,255,255,.95),inset 0 0 0 1px rgba(255,255,255,.7),0 1px 2px rgba(59,47,99,.05),0 4px 14px rgba(59,47,99,.06);display:flex;align-items:center;gap:18px;padding:0 22px;font-family:Figtree,Arial,sans-serif;z-index:3}
@@ -2034,7 +2035,7 @@ const railSig=(n,cls='')=>`<svg class="${cls}" aria-hidden="true" width="28" hei
 const noInet=()=>!X.online&&X.cause==='inet';
 const noNet=(n=28)=>`<span class="nonet">${railSig(3).replace('width="28" height="28"',`width="${n}" height="${n}"`)}<i>!</i></span>`;
 const netMark=(n=28)=>noInet()?noNet(n):wifiSlash(n);
-const netBtn=()=>noInet()?'Get help':axi('wifi',22,2.2)+'Connect';
+const netBtn=()=>noInet()?'Get help':'Connect';
 const NETSAY={wifi:'Grace needs the internet to talk. Connect to Wi-Fi and she’ll be right back.',inet:'Your Wi-Fi is connected, but the internet isn’t coming through. Grace will be right back when it does.'};
 const NETKEPT={wifi:'Grace lost the internet. Your words are kept below. Connect to Wi-Fi and she’ll be right back.',inet:'Grace lost the internet. Your words are kept below. She’ll be right back when the internet is.'};
 function tellNet(kept){const l=S.log[S.log.length-1];if(!(l&&l.sys))S.log.push({sys:(kept?NETKEPT:NETSAY)[X.cause||'wifi']});S.liveIdx=S.log.length;S.user=null;S.g=null;}
@@ -2062,19 +2063,19 @@ function railWifi(){const t=document.querySelector('.rail [data-rail="Wi-Fi"]');
  const a=$('askB');if(a){a.classList.toggle('off',!X.online);a.setAttribute('aria-label',X.online?'Ask Grace':'Ask Grace. Grace is offline: she needs the internet to talk.');if(X.online&&X.pop==='Ask'){X.pop=null;drawPop();}}}
 
 /* ---------- rail popovers ---------- */
-function drawPop(){const box=$('axPop');if(typeof C!=='undefined'||AXREADY)drawBanner();if(!X.pop){box.innerHTML='';document.querySelectorAll('.rail .tile').forEach(t=>t.classList.remove('on'));return;}
+function drawPop(){const box=$('axPop');$('screen').classList.toggle('popup',!!X.pop);if(typeof C!=='undefined'||AXREADY)drawBanner();if(!X.pop){box.innerHTML='';document.querySelectorAll('.rail .tile').forEach(t=>t.classList.remove('on'));return;}
  const t=X.pop==='Ask'?$('askB'):document.querySelector(`.rail [data-rail="${X.pop}"]`),sr=$('screen').getBoundingClientRect(),r=t.getBoundingClientRect(),sc=sr.width/1280;
  const top=Math.max(20,(r.top-sr.top)/sc-30);let h='';railSel();
- if(X.pop==='Volume')h=`<div class="a-h">${axi(X.muted?'spk0':'spk',30,2)}Volume<span class="v">${X.muted?'Muted':X.vol+'%'}</span></div>
+ if(X.pop==='Volume')h=`<div class="a-h">Volume<span class="v">${X.muted?'Muted':X.vol+'%'}</span></div>
   <div class="vol"><button class="rb" data-ax="vol-" aria-label="Quieter">${axi('minus',28,2.6)}</button><div class="tr" data-ax="voltrack"><b style="width:${X.vol}%"></b><i style="left:${X.vol}%"></i></div><button class="rb" data-ax="vol+" aria-label="Louder">${axi('plus',28,2.6)}</button></div>
   <div class="a-s" style="margin-top:16px">${X.muted?'Grace will show her words on screen while you’re muted.':'Grace’s voice, videos and sounds all use this volume.'}</div>
   <div class="a-btns" style="margin-top:18px">${X.muted?`<button class="a-btn prom" data-ax="unmute">${axi('spk',22,2.2)}Unmute</button>`:`<button class="a-btn" data-ax="mute" style="background:rgba(255,255,255,.7)">${axi('spk0',22,2.2)}Mute</button>`}</div>`;
- else if(X.pop==='Ask')h=`<div class="a-h">${netMark(30)}Grace is offline<span class="v"></span></div><div class="a-s" style="margin-top:12px">${NETSAY[X.cause||'wifi']}</div><div class="a-btns" style="margin-top:18px"><button class="a-btn prom" data-ax="fixwifi">${netBtn()}</button></div>`;
- else h=X.online?`<div class="a-h">${axi('wifi',30,2)}Wi-Fi<span class="v">Connected</span></div><div class="a-row" style="margin-top:18px"><span style="color:#1E7A46;display:flex">${axi('check',30,2.6)}</span><div><div class="a-ttl">${esc(X.wifi.cur)}</div><div class="a-sub">Strong signal</div></div></div><div class="a-btns" style="margin-top:18px"><button class="a-btn" data-ax="otherNet" style="background:rgba(255,255,255,.7)">Choose another network</button></div>`
-  :`<div class="a-h">${netMark(30)}Wi-Fi<span class="v">${noInet()?'No internet':'Not connected'}</span></div>${noInet()?`<div class="a-row" style="margin-top:18px">${noNet(30)}<div><div class="a-ttl">${esc(X.wifi.cur)}</div><div class="a-sub">Connected, but no internet</div></div></div>`:''}<div class="a-s" style="margin-top:12px">Grace, email and websites need it.</div><div class="a-btns" style="margin-top:18px"><button class="a-btn prom" data-ax="fixwifi">${netBtn()}</button></div>`;
+ else if(X.pop==='Ask')h=`<div class="a-h">Grace is offline<span class="v"></span></div><div class="a-s" style="margin-top:12px">${NETSAY[X.cause||'wifi']}</div><div class="a-btns" style="margin-top:18px"><button class="a-btn prom" data-ax="fixwifi">${netBtn()}</button></div>`;
+ else h=X.online?`<div class="a-h">Wi-Fi<span class="v"></span></div><div class="a-row" style="margin-top:18px"><span style="color:#1E7A46;display:flex">${axi('check',30,2.6)}</span><div><div class="a-ttl">${esc(X.wifi.cur)}</div><div class="a-sub">Connected · Strong signal</div></div></div><div class="a-btns" style="margin-top:18px"><button class="a-btn" data-ax="otherNet" style="background:rgba(255,255,255,.7)">Choose another network</button></div>`
+  :`<div class="a-h">Wi-Fi<span class="v"></span></div>${noInet()?`<div class="a-row" style="margin-top:18px">${noNet(30)}<div><div class="a-ttl">${esc(X.wifi.cur)}</div><div class="a-sub">Connected, but no internet</div></div></div>`:`<div class="a-row" style="margin-top:18px">${wifiSlash(30)}<div><div class="a-ttl">Not connected</div></div></div>`}<div class="a-btns" style="margin-top:18px"><button class="a-btn prom" data-ax="fixwifi">${netBtn()}</button></div>`;
  h=h.replace(/<span class="v">([^<]*)<\/span><\/div>/,'<span class="v" style="margin-left:12px">$1</span><span style="flex:1"></span><button class="rpx" data-ax="popclose" aria-label="Close">'+axi('x',22,2)+'</button></div>');
- box.innerHTML=`<div class="rpop" style="top:${top}px;--ay:${(r.top-sr.top)/sc+r.height/sc/2-top-10}px">${h}</div>`;
- {const el=box.firstElementChild,H=sr.height/sc,fit=Math.min(top,H-20-el.offsetHeight);if(fit<top){el.style.top=fit+'px';el.style.setProperty('--ay',((r.top-sr.top)/sc+r.height/sc/2-fit-10)+'px');}} /* a note near the bottom (Ask Grace) stays on screen, its arrow still at the button */
+ box.innerHTML=`<div class="popdim" data-ax="popclose"></div><div class="rpop" style="top:${top}px;--ay:${(r.top-sr.top)/sc+r.height/sc/2-top-10}px">${h}</div>`;
+ {const el=box.querySelector('.rpop'),H=sr.height/sc,fit=Math.min(top,H-20-el.offsetHeight);if(fit<top){el.style.top=fit+'px';el.style.setProperty('--ay',((r.top-sr.top)/sc+r.height/sc/2-fit-10)+'px');}} /* a note near the bottom (Ask Grace) stays on screen, its arrow still at the button */
  railSel();}
 
 /* ---------- banners ---------- */
@@ -2085,7 +2086,7 @@ function drawBanner(){const b=$('axBan');const show=S.view==='home'&&!(S.open&&S
  /* a due reminder comes first; no internet waits 2 seconds (a short drop says nothing) and slides in, so it reads as an answer to the drop, then stays until she closes it or it is back; closed, the next banner takes its place until a new drop or the next day */
  let k=X.banner?X.banner:!X.online&&!X.fix&&X.netBan&&!X.netBanX?'wifi':out?'signin':!mailAccs().length?'addmail':X.banner;if(!k){b.innerHTML='';return;}
  const ev=X.cal.events.find(e=>e.id===1);
- const [ic,t,l,btn,close]=k==='wifi'?[`<span style="display:flex">${netMark(30)}</span>`,noInet()?'Connected, but no internet':'No internet right now','Grace and email need it.',X.pop==='Ask'||X.pop==='Wi-Fi'?'':`<button class="a-btn prom" style="height:56px" data-ax="fixwifi">${netBtn()}</button>`,1] /* one Connect on screen: an open note has it */
+ const [ic,t,l,btn,close]=k==='wifi'?[`<span style="display:flex">${netMark(30)}</span>`,noInet()?'Connected, but no internet':'No internet right now','Grace and email need it.',`<button class="a-btn prom" style="height:56px" data-ax="fixwifi">${netBtn()}</button>`,1]
   :k==='signin'?[`<span style="color:#B0561F;display:flex">${axi('alert',30,2.2)}</span>`,out.name+' needs you to sign in','Until you do, new email and appointments won’t come in.',`<button class="a-btn prom" style="height:56px" data-ax="acresign:${out.id}">Sign in</button>`]
   :k==='addmail'?[`<span style="display:flex">${axi('mail',30,2)}</span>`,'Add your email','Then your messages, appointments and photos show up here.',`<button class="a-btn prom" style="height:56px" data-ax="acgo">Add email</button>`]
   :[`<span style="color:#D64545;display:flex">${axi('bell',30,2.2)}</span>`,ev?ev.title:'Reminder',ev?dRel(ev.day)+' at '+tLab(ev.start)+' · Main St clinic':'',`<button class="a-btn prom" style="height:56px" data-ax="bandetail">See details</button><button class="winx" style="width:56px;height:56px;border-radius:50%" data-ax="bandismiss" aria-label="Dismiss">${axi('x',24,1.75)}</button>`];
