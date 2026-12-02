@@ -1899,6 +1899,8 @@ $('chips').innerHTML=CH.map(c=>'<button class="chip" type="button">'+esc(c)+'</b
 $('chips').addEventListener('click',e=>{const b=e.target.closest('.chip');if(b)speakAsMargaret(b.textContent);});
 
 /* ---------- open / hide / header ---------- */
+/* offline, Ask Grace still opens her: what they said before is there to read, and the tablet says why she can't answer */
+function openOffline(){X.pop=null;drawPop();S.open=true;S.mini=false;S.expanded=true;S.started=true;tellNet();render();}
 function openGrace(){if(S.resume&&X.online){setTimeout(resumeGrace,400);}if(AXREADY)$('axToast').style.bottom='100px';S.open=true;S.mini=false;S.expanded=true; /* Ask Grace opens her full screen */
   if(S.closedMid&&ACT){S.closedMid=false;S.expanded=false; /* a task is waiting: open at normal size so the page shows */
     const A=ACT,k=A.i,next=A.steps[k],part=next&&A.phase!=='move',task=A.a.type==='open'?'opening Chase':'filling in the form';
@@ -1912,7 +1914,7 @@ function hideGrace(){const st=S.g&&S.g.state;
   if(st==='working'||st==='acting'){stopTTS();clearTimeout(workTimer);S.g.wasActing=st==='acting';S.g.state='workPaused';if(ACT){pauseAct();S.closedMid=true;}}
   $('scur').hidden=true;showWork(null);if(S.guide&&S.guide.kind==='working')S.guide=null; /* her G and working label leave with her; the page stays as it is */
   if(S.g?.state==='speaking')pause();stopListening();if(S.kb==='grace')closeKb();S.open=false;render();}
-$('askB').addEventListener('click',()=>{if(typeof X!=='undefined'&&!X.online&&!S.open){X.pop=X.pop==='Ask'?null:'Ask';drawPop();return;}if(!S.open)openGrace();else if(S.mini){S.mini=false;render();}}); /* like an iOS app icon: opens Grace; while she's open it does nothing (brings her back if she's in the one-line bar). Closing is the ✕ */
+$('askB').addEventListener('click',()=>{if(typeof X!=='undefined'&&!X.online&&!S.open){openOffline();return;}if(!S.open)openGrace();else if(S.mini){S.mini=false;render();}}); /* like an iOS app icon: opens Grace; while she's open it does nothing (brings her back if she's in the one-line bar). Closing is the ✕ */
 /* sizes: closed (the ✕; Ask Grace opens her), normal, full screen (Expand / Collapse). The one-line bar is parked */
 $('closeX').addEventListener('click',()=>{$('spdPop').hidden=true;S.expanded=false;hideGrace();}); /* ✕ closes Grace, like closing an app; Ask Grace opens her again */
 $('closeG').addEventListener('click',()=>{S.mini=true;S.expanded=false;$('spdPop').hidden=true;render();});
@@ -2047,6 +2049,9 @@ function netDown(cause){if(!X.online){X.cause=cause;render();return;}
   else if(st==='working'||st==='acting'||st==='workPaused')interrupt(true);
   else if(g&&g.text){stopTTS();let e=g.at||S.log[S.liveIdx];if(!e||e.text!==g.text){e={user:null,note:null,text:g.text};S.log.push(e);}if(st==='speaking')S.resume={say:e};}
   S.guide=null;tellNet(!!heard);if(S.micBefore&&S.kb!=='grace')S.micBefore=false;}
+
+ /* the drop itself is an event, so anywhere that doesn't already say it, a toast does; the state is said where it matters */
+ if(!S.open&&!['home','email','browser'].includes(S.view))axToast('No internet right now');
  render();}
 function netUp(msg){clearTimeout(X._nb);X.netBan=X.netBanX=false;X.online=true;X.cause=null;X.netCheck=null;X.fix=false;S._offPage=false;clearTimeout(X._nt);const W=X.wifi;W.steps=false;if(!W.cur)W.cur='Home Network';render();axToast(msg||'Back online. Grace can talk again.');if(S.open&&S.resume)setTimeout(resumeGrace,900);}
 /* Back online with Grace open (or opened again): she answers the question she hadn’t, or says her cut-off reply again from the start. Never if Margaret has written or said something since. */
@@ -2654,11 +2659,11 @@ function axClick(e){const t=e.target.closest('[data-ax]');if(!t)return;const [k,
   case 'wsignin':{const W=X.wifi;if(W.signin){W.portal=W.signin;W.user='';W.pw='';W.agree=false;}break;}
   case 'wshow':X.wifi.show=!X.wifi.show;break;
   case 'wportal':{const W=X.wifi;if(!(W.user&&W.pw&&W.agree))return;const nt=W.nets.find(x=>x.n===W.portal);nt.signed=true;wifiConnect(W.portal);break;}
-  case 'wgrace':{const W=X.wifi;if(!X.online){X.pop='Ask';drawPop();return;}if(!S.open){S.open=true;S.started=true;}S.expanded=false;render();ask('[Event] Margaret has tried the Wi-Fi password for '+W.join+' '+W.err+' times and it didn’t work. Help her calmly: suggest checking the sticker on the internet box, capital letters, and the Show button. You can’t see or type the password.',true);return;}
+  case 'wgrace':{const W=X.wifi;if(!X.online){openOffline();return;}if(!S.open){S.open=true;S.started=true;}S.expanded=false;render();ask('[Event] Margaret has tried the Wi-Fi password for '+W.join+' '+W.err+' times and it didn’t work. Help her calmly: suggest checking the sticker on the internet box, capital letters, and the Show button. You can’t see or type the password.',true);return;}
   case 'wjoin':{const W=X.wifi,nt=W.nets.find(x=>x.n===W.join)||{};if(!W.pw)return;if(W.pw!==WPW||(nt.acct&&W.user.trim().toLowerCase()!==WUSER)){W.err++;W.pw='';W.show=false;render();return;}if(nt.acct&&!nt.trusted){W.trust=W.join;render();return;}wifiConnect(W.join);break;}
   case 'wtrust':{const W=X.wifi,nt=W.nets.find(x=>x.n===W.trust);nt.trusted=true;W.trust=null;wifiConnect(nt.n);break;}
   case 'wtrustno':X.wifi.trust=null;X.wifi.pw='';break;
-  case 'wtrustgrace':{const W=X.wifi;if(!X.online){X.pop='Ask';drawPop();return;}if(!S.open){S.open=true;S.started=true;}S.expanded=false;render();ask('[Event] The tablet is asking Margaret whether to trust the security certificate of “'+W.trust+'” (from wifi.sunrisecommunity.org) so she can join it. Explain in plain words what that means, and that it is safe to trust only if she is at the community center now. Ask where she is.',true);return;}
+  case 'wtrustgrace':{const W=X.wifi;if(!X.online){openOffline();return;}if(!S.open){S.open=true;S.started=true;}S.expanded=false;render();ask('[Event] The tablet is asking Margaret whether to trust the security certificate of “'+W.trust+'” (from wifi.sunrisecommunity.org) so she can join it. Explain in plain words what that means, and that it is safe to trust only if she is at the community center now. Ask where she is.',true);return;}
   case 'fixwifi':netFix();return; /* straight to Wi-Fi: Grace needs the internet to talk, so she can't be the first stop */
   case 'bandetail':X.banner=null;S.view='calendar';C.detail=1;break;
   case 'netbanx':X.netBanX=true;break;
@@ -2699,7 +2704,7 @@ function drawSleep(){const el=$('axSleep');el.hidden=!X.sleep;if(!X.sleep)return
  el.innerHTML=`<div class="t">${((h+11)%12)+1}:${String(m).padStart(2,'0')}</div><div class="d">${esc(dLong(now))}</div>${nx?`<div class="n">${axi('cal',28,2)}${esc(dRel(nx.day))}: ${esc(nx.title)}, ${tLab(nx.start)}</div>`:''}<div class="h">${orb}${X.wake?'Say “Hey Grace”, or touch the screen':'Touch the screen to wake it'}</div>`;}
 function axSleep(){X.sleep=true;X.pop=null;drawPop();if(S.open)hideGrace();drawSleep();render();}
 function axWakeUp(viaVoice){X.sleep=false;drawSleep();render();}
-function axHeyGrace(){if(!X.online&&!S.open){if(X.sleep){X.sleep=false;drawSleep();render();}X.pop='Ask';drawPop();return;}if(!X.online){tellNet();render();return;}if(!X.wake){axToast('“Hey Grace” is off in Settings');return;}
+function axHeyGrace(){if(!X.online&&!S.open){if(X.sleep){X.sleep=false;drawSleep();}openOffline();return;}if(!X.online){tellNet();render();return;}if(!X.wake){axToast('“Hey Grace” is off in Settings');return;}
  const wasSleep=X.sleep,from={view:S.view,open:S.open,expanded:S.expanded};if(wasSleep){X.sleep=false;drawSleep();if(S.view!=='home'&&!APPS.includes(S.view)&&S.view!=='browser')S.view='home';}
  try{const a=new AudioContext(),o=a.createOscillator(),g=a.createGain();o.frequency.value=880;g.gain.value=.08*(X.muted?0:X.vol/100);o.connect(g);g.connect(a.destination);o.start();g.gain.exponentialRampToValueAtTime(.0001,a.currentTime+.35);o.stop(a.currentTime+.4);}catch(e){}
  if(S.open){ /* already open: nothing moves; she stops and listens */ if(S.g&&S.g.state==='speaking'){try{interrupt(true);}catch(e){}}}
