@@ -419,7 +419,7 @@ button:disabled{opacity:.45;cursor:not-allowed}
   box-shadow:inset 0 0 0 1px rgba(255,255,255,.9),inset 0 1.5px 1px #fff,0 0 0 1px rgba(59,47,99,.10),0 4px 14px rgba(59,47,99,.12)!important} /* glass controls on white: a fine rim and soft lift so they still float */
 /* what the tablet says because Grace can't (no internet): grey, never her lilac, and it calls her Grace. Its one step is a white pill under the words */
 .chat-white .gb.sys{background:#E9E8EC!important;flex-direction:column;gap:12px;padding-bottom:10px}.chat-white .gb.sys .tl path{fill:#E9E8EC}
-.gb.sys .a-btn{height:56px;background:#fff!important;color:#3B2F63!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important;box-shadow:0 1px 2px rgba(59,47,99,.08),0 2px 8px rgba(59,47,99,.10)!important;margin-bottom:6px}
+.gb.sys .a-btn{height:56px;padding:0 24px;background:#fff!important;color:#3B2F63!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important;box-shadow:0 1px 2px rgba(59,47,99,.08),0 2px 8px rgba(59,47,99,.10)!important;margin-bottom:6px}
 .nonet{position:relative;display:inline-flex;flex:none}.nonet i{position:absolute;right:-6px;bottom:-4px;width:17px;height:17px;border-radius:50%;background:#C9302C;color:#fff;font:700 13px/17px Figtree,Arial,sans-serif;text-align:center}
 .acban.sys{background:#E9E8EC!important;box-shadow:none!important}.acban.sys .a-ttl{color:#1C2030!important}.acban.sys .a-sub{color:#4B5163!important}.acban.sys .acbi{background:#fff;color:#202124}
 #awin .a-split .acban.sys .a-btn:not(.prom){background:#fff!important;box-shadow:0 1px 2px rgba(59,47,99,.08),0 2px 8px rgba(59,47,99,.10)!important}
@@ -1946,7 +1946,7 @@ $('restartB').addEventListener('click',()=>{S.sound=VDEF;dropAct();stopTTS();sto
   Object.assign(X,{online:true,cause:null,netCheck:null});Object.assign(S,{resume:null,_offPage:false,_retry:false});X.wifi.steps=false;pendingAfter=null;field.value='';render();});
 var AXREADY=false;
 /* ================= APPS AND DEVICE: Calendar, Email, Settings, Volume, Wi-Fi, text size, "Hey Grace" ================= */
-const AXP={steps:'<path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/><path d="M13 6h8"/><path d="M13 12h8"/><path d="M13 18h8"/>',retry:'<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>',folder:'<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',image:'<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21"/>',back:'<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>',x:'<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',plus:'<path d="M12 5v14"/><path d="M5 12h14"/>',minus:'<path d="M5 12h14"/>',chevR:'<path d="m9 18 6-6-6-6"/>',chevL:'<path d="m15 18-6-6 6-6"/>',
+const AXP={retry:'<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>',folder:'<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',image:'<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21"/>',back:'<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>',x:'<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',plus:'<path d="M12 5v14"/><path d="M5 12h14"/>',minus:'<path d="M5 12h14"/>',chevR:'<path d="m9 18 6-6-6-6"/>',chevL:'<path d="m15 18-6-6 6-6"/>',
  clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',pin:'<path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/>',users:'<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/>',
  bell:'<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',repeat:'<path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/>',
  phone:'<path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2Z"/>',
@@ -2033,13 +2033,13 @@ const railSig=(n,cls='')=>`<svg class="${cls}" aria-hidden="true" width="28" hei
 const noInet=()=>!X.online&&X.cause==='inet';
 const noNet=(n=28)=>`<span class="nonet">${railSig(3).replace('width="28" height="28"',`width="${n}" height="${n}"`)}<i>!</i></span>`;
 const netMark=(n=28)=>noInet()?noNet(n):wifiSlash(n);
-const netBtn=()=>noInet()?axi('steps',22,2.2)+'Get help':axi('wifi',22,2.2)+'Connect';
+const netBtn=()=>noInet()?'Get help':axi('wifi',22,2.2)+'Connect';
 const NETSAY={wifi:'Grace needs the internet to talk. Connect to Wi-Fi and she’ll be right back.',inet:'Your Wi-Fi is connected, but the internet isn’t coming through. Grace will be right back when it does.'};
 const NETKEPT={wifi:'Grace lost the internet. Your words are kept below. Connect to Wi-Fi and she’ll be right back.',inet:'Grace lost the internet. Your words are kept below. She’ll be right back when the internet is.'};
 function tellNet(kept){const l=S.log[S.log.length-1];if(!(l&&l.sys))S.log.push({sys:(kept?NETKEPT:NETSAY)[X.cause||'wifi']});S.liveIdx=S.log.length;S.user=null;S.g=null;}
 /* It drops: a question Grace hasn’t answered is remembered; a reply she was saying stays whole, as it was already here; work on a page stops and waits for Margaret; words Margaret was saying stay in the field. */
 function netDown(cause){if(!X.online){X.cause=cause;render();return;}
- const heard=S.listening&&field.value.trim();X.online=false;X.cause=cause;X.netCheck=null;X.pop=null;drawPop();clearTimeout(X._nt);
+ const heard=S.listening&&field.value.trim();X.online=false;X.cause=cause;X.netCheck=null;X.pop=null;drawPop();clearTimeout(X._nt);$('axToast').classList.remove('on');
  if(S.open){stopListening();const g=S.g,st=g&&g.state;
   if(st==='thinking'||(S.user&&!g)){ctl?.abort();const last=S.history[S.history.length-1];if(last&&last.role==='user')S.history.pop();if(S.user){S.log.push({user:S.user,text:''});S.resume={ask:S.user};}}
   else if(st==='working'||st==='acting'||st==='workPaused')interrupt(true);
