@@ -259,7 +259,7 @@ export function Browser(props: Pick<ComponentProps<"section">, "style" | "inert"
     const now = current();
     if (pageShows(now.device, now.assistant) && canWatchPrivateInbox(now.browser, visit)) void send(email);
   };
-  const fixWifi = { type: "chooseSettingsPage", page: "NetworkSettings" } as const;
+  const wifiSettings = { type: "chooseSettingsPage", page: "NetworkSettings" } as const;
   const secureAddress = showsSecureIndicator(browser, false) ? activeUrl : undefined;
   const failure = failures[active.load];
   const view = pageView(active, workspace.device.connectivity === "Online" || workspace.device.connectivity === "CaptivePortal");
@@ -295,8 +295,8 @@ export function Browser(props: Pick<ComponentProps<"section">, "style" | "inert"
       {browser.emptyAddressNotice && <OverPage className="absolute inset-x-0 top-0 h-20" />}
       {view === "OfflinePage" && (
         <OverPage className="absolute inset-0 overflow-hidden rounded-b-window">
-          <BrowserPageState kind="offline" labels={{ offline: "You’re offline" }} message="Websites need the internet. Grace can help you reconnect."
-            onFixWifi={can(fixWifi) ? () => void send(fixWifi) : undefined} />
+          <BrowserPageState kind="offline" labels={{ offline: "You’re offline" }} message="Websites need the internet."
+            onConnect={can(wifiSettings) ? () => void send(wifiSettings) : undefined} />
         </OverPage>
       )}
       {view === "NewTabView" && (

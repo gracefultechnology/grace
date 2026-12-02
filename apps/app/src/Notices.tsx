@@ -94,11 +94,11 @@ export function Notices({ above }: { above: number }) {
 }
 
 function OfflineBanner() {
-  const canFixWifi = useWorkspaceSelector(selectCanOpenWifi);
+  const canConnect = useWorkspaceSelector(selectCanOpenWifi);
   const { send } = useWorkspaceActions();
   return (
-    <Banner icon={<WifiSlash size={30} />} title="Not connected to the internet" line="Grace can help you reconnect."
-      actions={<Button variant="prominent" size="compact" disabled={!canFixWifi} onClick={() => void send(wifiSettings)}><Wifi aria-hidden size={22} strokeWidth={2.2} />Fix Wi-Fi</Button>} />
+    <Banner icon={<WifiSlash size={30} />} title="Not connected to the internet" line="Grace, email and websites need it."
+      actions={<Button variant="prominent" size="compact" disabled={!canConnect} onClick={() => void send(wifiSettings)}><Wifi aria-hidden size={22} strokeWidth={2.2} />Connect</Button>} />
   );
 }
 

@@ -297,8 +297,8 @@ export const identity = contract({ input: Schema.Int, run: (value: number) => va
     expect(testInputs(dir)).toBe(recorded.fingerprint);
 
     for (const [file, initial, changed] of [
-      ["test/fixtures/payload.json", '{"input":1}', '{"input":2}'],
-      ["test/fixtures/gen/index.ts", "export const input = 1;\n", "export const input = 2;\n"],
+      ["test/fixtures/payload.json", '{"input":1}', '{"input":20}'],
+      ["test/fixtures/gen/index.ts", "export const input = 1;\n", "export const input = 20;\n"],
     ]) {
       const fixture = path.join(dir, file);
       fs.mkdirSync(path.dirname(fixture), { recursive: true });

@@ -501,9 +501,8 @@ Internet opens whether or not the tablet is connected. A network that asks
 for its sign-in counts as connected here, so its sign-in page can show. While
 the tablet is not connected, the page area shows Grace's offline page in the browser's own grey, never a
 blank or black page and never plum: "You're offline" over "Websites need the
-internet. Grace can help you reconnect.", with one Fix Wi-Fi, which opens
-the written steps on the Wi-Fi page as Home's offline banner does
-([Notices](./notices.md)). It covers every tab, whatever its page, because
+internet.", with one Connect, which opens Settings › Wi‑Fi as Home's offline
+banner does ([Notices](./notices.md)). It covers every tab, whatever its page, because
 nothing a website draws can arrive. The tabs keep their pages while offline.
 When the connection returns the browser carries on: a new tab shows the
 new-tab page, a loaded page shows again, and a page that was asked for but

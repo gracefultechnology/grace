@@ -1,5 +1,4 @@
 import { cn } from "../lib/cn.ts";
-import { Button } from "./Button.tsx";
 import { LauncherCard, type LauncherCardProps } from "./LauncherCard.tsx";
 
 export type InternetCardProps = Omit<LauncherCardProps, "title" | "children" | "art"> & {
@@ -7,11 +6,9 @@ export type InternetCardProps = Omit<LauncherCardProps, "title" | "children" | "
   title?: string;
   /** A picture of the page the browser last showed, drawn by the app; a miniature new-tab frame shows without one. */
   preview?: string;
-  /** The word on the card's indigo button. */
-  openLabel?: string;
   /**
    * A narrow column above Grace's compact window: the preview stands upright under the status at full size, and is
-   * left out when the card is too short to keep it clear of the button.
+   * left out when the card is too short to keep it clear of the status.
    */
   compact?: boolean;
 };
@@ -19,12 +16,13 @@ export type InternetCardProps = Omit<LauncherCardProps, "title" | "children" | "
 const frame = "block h-[206px] w-[240px] rounded-tile bg-site shadow-preview ring-1 ring-thumb-ring/8";
 
 /**
- * Home's Internet card: a status line, a tilted preview of the browser's page and an Open button. The whole card opens
- * the browser.
+ * Home's Internet card: a status line that names what it will open, and a tilted preview of the browser's page. The
+ * card is the button: tapped anywhere, it opens the browser, as an iOS widget does.
  * @model spec/app/browser.md
  * @design packages/design-system/design.md#glass
+ * @design packages/design-system/design.md#empty-states
  */
-export function InternetCard({ title = "Internet", preview, openLabel = "Open", compact = false, size = "medium", ...props }: InternetCardProps) {
+export function InternetCard({ title = "Internet", preview, compact = false, size = "medium", ...props }: InternetCardProps) {
   return (
     <LauncherCard title={title} size={size} compact={compact} headClassName="w-[200px]" {...props}>
       <span className={cn("absolute inset-0", compact && "[container-type:size]")}>
@@ -41,9 +39,6 @@ export function InternetCard({ title = "Internet", preview, openLabel = "Open", 
           )}
         </span>
       </span>
-      <Button asChild variant="prominent" size="compact" className={cn("mt-auto mb-0.5 ml-1 self-start px-[26px] leading-none shadow-none active:scale-100")}>
-        <span>{openLabel}</span>
-      </Button>
     </LauncherCard>
   );
 }

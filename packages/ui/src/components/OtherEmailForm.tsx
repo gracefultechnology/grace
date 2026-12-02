@@ -3,7 +3,7 @@ import { TriangleAlert } from "lucide-react";
 import { cn } from "../lib/cn.ts";
 import { Alert } from "./Alert.tsx";
 import { Button } from "./Button.tsx";
-import { Label } from "./Label.tsx";
+import { FieldGroup, FieldRow, FormActions } from "./FieldGroup.tsx";
 import { PageText } from "./PageHeading.tsx";
 import { emailProviders, type EmailProvider } from "./emailProviders.ts";
 import { SecretField, type SecretFieldHandle } from "./SecretField.tsx";
@@ -43,16 +43,16 @@ export type OtherEmailFormProps = Omit<ComponentProps<"form">, "onSubmit"> & {
   onNext?: (details: OtherEmailDetails) => void;
   /** Whether Next may go on with the address as typed, trimmed; Next stays disabled while it refuses. */
   accepts?: (address: string) => boolean;
-  onCancel?: () => void;
 };
 
 /**
  * Settings' page for an email at a company that is not listed: her name, the address and its password, which goes only
- * to that company (prototype `accPage()` on `other`). The window's title is Other email.
+ * to that company, in one grouped card with a full-width Next (prototype `accPage()` on `other`). The window's title is
+ * Other email, and its Back leaves.
  * @model spec/app/accounts.md
- * @design packages/design-system/design.md#windows
+ * @design packages/design-system/design.md#forms
  */
-export function OtherEmailForm({ defaultName = "", defaultAddress = "", problem, checking = false, onNext, accepts = () => true, onCancel, className, ...props }: OtherEmailFormProps) {
+export function OtherEmailForm({ defaultName = "", defaultAddress = "", problem, checking = false, onNext, accepts = () => true, className, ...props }: OtherEmailFormProps) {
   const [typedName, setTypedName] = useState<string>();
   const name = typedName ?? defaultName;
   const [address, setAddress] = useState(defaultAddress);
@@ -66,43 +66,54 @@ export function OtherEmailForm({ defaultName = "", defaultAddress = "", problem,
   };
   return (
     <form aria-label="Other email" noValidate onSubmit={submit} className={cn("font-sans", className)} {...props}>
-      <PageText tone="secondary">For email from your internet company, work, or anywhere else. Grace won’t see what you type.</PageText>
+      <PageText tone="secondary">For email from your internet company, work, or anywhere else.</PageText>
       {problem ? (
         <Alert variant="caution" icon={<TriangleAlert size={26} strokeWidth={2.2} />} className="mt-4 max-w-[620px]">
           {problemText(problem)}
         </Alert>
       ) : null}
-      <TextField label="Your name" placeholder="Your name" value={name} onChange={(event) => setTypedName(event.target.value)} autoComplete="off" className="mt-3.5 max-w-[620px]" />
-      <PageText tone="secondary" className="mt-1.5 ml-1.5">This is the name people see on your emails.</PageText>
-      <TextField
-        label="Email address"
-        type="email"
-        inputMode="email"
-        placeholder="For example: margaret@riverview.net"
-        value={address}
-        onChange={(event) => setAddress(event.target.value)}
-        autoComplete="off"
-        autoCapitalize="none"
-        className="mt-3.5 max-w-[620px]"
-      />
-      <div className="mt-3.5 flex max-w-[620px] flex-col gap-2">
-        <Label htmlFor={passwordId} className="pl-[26px]">Password</Label>
-        <SecretField
-          id={passwordId}
-          label="Password"
-          send={false}
-          handle={secretRef}
-          onFilledChange={setFilled}
-          onSubmit={(password) => onNext?.({ name: name.trim(), address: address.trim(), password })}
-          labels={{ placeholder: "Your email password" }}
+      <FieldGroup invalid={!!problem} className="mt-[18px]">
+        <TextField
+          variant="row"
+          label="Your name"
+          hint="This is the name people see on your emails."
+          placeholder="Your name"
+          value={name}
+          onChange={(event) => setTypedName(event.target.value)}
+          autoComplete="off"
+          enterKeyHint="next"
+          autoFocus
         />
-      </div>
-      <div className="mt-5 flex flex-wrap gap-3">
-        <Button type="submit" variant="prominent" size="pill" loading={checking} disabled={!ready}>
+        <TextField
+          variant="row"
+          label="Email address"
+          type="email"
+          inputMode="email"
+          placeholder="For example: margaret@riverview.net"
+          value={address}
+          onChange={(event) => setAddress(event.target.value)}
+          autoComplete="off"
+          autoCapitalize="none"
+          enterKeyHint="next"
+        />
+        <FieldRow label="Password" htmlFor={passwordId}>
+          <SecretField
+            id={passwordId}
+            variant="row"
+            label="Password"
+            send={false}
+            handle={secretRef}
+            onFilledChange={setFilled}
+            onSubmit={(password) => onNext?.({ name: name.trim(), address: address.trim(), password })}
+            labels={{ placeholder: "Your email password" }}
+          />
+        </FieldRow>
+      </FieldGroup>
+      <FormActions>
+        <Button type="submit" variant="main" size="pill" loading={checking} disabled={!ready}>
           {checking ? "Checking…" : "Next"}
         </Button>
-        {onCancel && <Button variant="tinted" size="pill" onClick={onCancel}>Cancel</Button>}
-      </div>
+      </FormActions>
     </form>
   );
 }

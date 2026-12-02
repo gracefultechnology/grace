@@ -1,13 +1,15 @@
 // spec/app/assistant.md, "Story: Keep control of one task across windows and pauses"; spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/workspace.md, "Story: Follow one reviewed plan across apps"
 import {
   AnswerChip, AnswerChips, besideRail, billCheckLabels, billReviewLabels, bookingCheckLabels, bookingReviewLabels,
-  cn, GraceBubble, GraceCapsule, GraceDock, GraceHeader, GraceMessages, GracePill, GraceVoiceMenu, type GraceVoiceMenuProps,
+  cn, GraceBubble, GraceBubbleAction, GraceCapsule, GraceDock, GraceHeader, GraceMessages, GracePill, GraceVoiceMenu, type GraceVoiceMenuProps,
   GraceWindow, OutcomeCheckCard, type OutcomeCheckLabels, PageText, type PaymentStatus, paymentStatusLabels,
   TaskProblem, TaskReviewCard, type TaskReviewLabels, type TaskReviewRow, useReducedMotion, UserBubble, WorkingLabel,
 } from "@repo/ui";
 import { Effect, Exit } from "effect";
+import { Wifi } from "lucide-react";
 import { Fragment, memo, type ReactNode, useCallback, useMemo, useRef, useState } from "react";
 import type { Outcome as CommitmentOutcome } from "../gen/app__commitment.ts";
+import { offersConnect, toldByTablet } from "../gen/app__conversation.ts";
 import type { Pace } from "../gen/app__preferences.ts";
 import type { Setup } from "../gen/app__setup.ts";
 import { canApproveCommitment, currentGuidedNameCorrection, enabled, guidanceVisible, guidedDetails, hasNext, localPasswordCommands, mayGuideReadLink, needsRecoveredPublicTab, nextOutcome, priorGuidedMail, resumeAvailable, type Event as WorkspaceEvent, type GuidedStep, type Workspace } from "../gen/app__workspace.ts";
@@ -26,6 +28,8 @@ import { guidedAuthority, guidedOwner } from "./managedReads.vibe";
 
 const Said = memo(UserBubble);
 const Answered = memo(GraceBubble);
+const closeGrace = { type: "closeGrace" } as const;
+const wifiSettings = { type: "chooseSettingsPage", page: "NetworkSettings" } as const;
 function stepSignature(step: GuidedStep): string {
   switch (step.tag) {
     case "SortPublicListing": return `${step.tag}:${step.origin}:${step.subject}:${step.direction}`;
@@ -129,20 +133,23 @@ function spokenSplit(text: string, fraction: number) {
   return { said: text.slice(0, cut), rest: text.slice(cut).trim() };
 }
 
-const Transcript = memo(function Transcript({ messages, speaking, thinking, inserted }: {
+const Transcript = memo(function Transcript({ messages, online, onConnect, speaking, thinking, inserted }: {
   messages: Workspace["assistant"]["conversation"]["messages"];
+  online: boolean;
+  onConnect: () => void;
   speaking: number | undefined;
   thinking: boolean;
   inserted?: { readonly afterIndex: number; readonly node: ReactNode };
 }) {
   const last = messages.length - 1;
+  const connectAt = messages.findLastIndex((message) => offersConnect(online, message));
   return (
     <>
       {messages.map((message, index) => {
         const bubble = message.author === "HumanMessage"
           ? <Said>{message.text}</Said>
           : index !== last || speaking === undefined
-            ? <Answered>{message.text}</Answered>
+            ? <Answered tone={toldByTablet(message) ? "system" : "grace"} action={index === connectAt ? <GraceBubbleAction onClick={onConnect}><Wifi aria-hidden size={22} strokeWidth={2.2} />Connect</GraceBubbleAction> : undefined}>{message.text}</Answered>
             : (() => {
                 const { said, rest } = spokenSplit(message.text, speaking);
                 return <GraceBubble activity="speaking" rest={rest}>{said || undefined}</GraceBubble>;
@@ -549,6 +556,10 @@ function GracePanel({ open, onClosed, onHeightChange }: { open: boolean; onClose
   const keyboard = useKeyboardHeight();
   const heard = useHeard();
   const spoken = useSpoken();
+  const connectWifi = useCallback(() => {
+    if (enabled(current(), closeGrace, "Person")) void send(closeGrace);
+    if (enabled(current(), wifiSettings, "Person")) void send(wifiSettings);
+  }, [current, send]);
   const cancelVoiceNotice = useCallback(() => setVoiceNotice(undefined), []);
 
   const reviewSteps = workspace?.review.request.steps;
@@ -721,7 +732,7 @@ function GracePanel({ open, onClosed, onHeightChange }: { open: boolean; onClose
         }>
         <GraceMessages compact={!expanded}>
           {resolvedSuperseded && resolvedInserted === undefined && commitmentCard}
-          <Transcript messages={conversation.messages}
+          <Transcript messages={conversation.messages} online={device.connectivity === "Online"} onConnect={connectWifi}
             speaking={conversation.turn === "Speaking" && conversation.messages.at(-1)?.author === "GraceMessage" ? (spoken?.token === conversation.generation ? spoken.fraction : 0) : undefined}
             thinking={conversation.turn === "Thinking"}
             inserted={resolvedInserted} />

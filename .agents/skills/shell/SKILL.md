@@ -167,7 +167,11 @@ A module that exports a component exports nothing else, or Fast Refresh reloads
 the whole page: the lint's `react-refresh/only-export-components` enforces it.
 In `src/main.tsx`, preserve `createRoot` on `import.meta.hot.data` and call
 `runtime.dispose()` inside `import.meta.hot.dispose` so HMR never duplicates
-roots or leaks Effect fibers, SSE streams, or locks. For native Capacitor
+roots or leaks Effect fibers, SSE streams, or locks. Call
+`import.meta.hot?.accept()` there too, written out in full, because Vite finds
+the call by its text: an edit that reaches the entry, as every `.vibe` edit
+does, reloads the page without it, and with it re-runs the entry, which
+rebuilds the runtime and remounts the app. For native Capacitor
 bridges: wrap `plugin.addListener(...)` + `Scope.addFinalizer(() => handle.remove())`
 inside `uninterruptible`, and cache `registerPlugin` proxies on `globalThis`
 (keyed with `Symbol.for(...)`) so HMR never double-registers plugins or drops
@@ -180,15 +184,23 @@ project's `pnpm cli device`:
   when a spec in the project's spec directory is saved.
 - It prints the app's address and a QR code for a phone on the same Wi-Fi, and
   on macOS the Bonjour `.local` address. With no network address it serves
-  `127.0.0.1` alone, and `--host 127.0.0.1` keeps it off the network.
+  `127.0.0.1` alone, and `--host 127.0.0.1` keeps it off the network: it
+  does not reuse a server that answers on the network. Saving the Vite config restarts
+  the server on the same port.
 - It runs `adb reverse` on each attached Android device, and on each one
   attached later, for the app's port and the local ports `server.proxy`
   targets, and removes those forwards when it stops.
 - `--ios` opens it in an iOS Simulator, and `--android` in an Android emulator
   or a phone over USB, booting one when none runs; `--target` names the device
   when several fit.
-- `--https` serves it with a self-signed certificate, for what a browser allows
-  only on a secure page.
+- What a saved edit does was checked in an iOS Simulator and an Android
+  emulator, not on a phone: a `.tsx` edit or a design token is a hot update
+  that keeps what was typed; a `.vibe` edit is a hot update of `src/main.tsx`
+  that does not reload the page, and resets the state its components held
+  while the machine's stored state stays.
+- `--https` serves it with a self-signed certificate, for what a phone's
+  browser allows only on a secure page; `--ios` and `--android` refuse it,
+  since `localhost` is already secure.
 - For Capacitor apps, use a **Dev Shell APK/IPA** in local dev: hash native
   inputs (`android/`/`ios/`, manifests, native deps) and rebuild native binaries
   only when those change; point debug-only `server.url` at

@@ -1028,15 +1028,14 @@ async function serve(session: Session) {
   let peak = 0;
   let open = new Set<number>();
   let cachedCgDir = "";
-  const watchPorts = Boolean(run.needs.watch || run.env.VIBESTACK_REMOTE_PORTS);
-  const pollMs = watchPorts || !scoped ? 1000 : 3000;
+  const pollMs = run.needs.watch || !scoped ? 1000 : 3000;
   const monitor = setInterval(() => {
     if (scoped && !cachedCgDir) cachedCgDir = readTrimmed(`${accounting}.cg`);
     const sampled = cachedCgDir ? cgroupSample(cachedCgDir) : null;
     const group = sampled ? null : [...members(pgid)];
     const rss = sampled ? sampled.rss : group!.reduce((sum, [, p]) => sum + p.rss, 0);
     peak = Math.max(peak, rss);
-    if (watchPorts) {
+    if (run.needs.watch || Date.now() - startedRun > 3000) {
       const pids = sampled ? sampled.pids : group!.map(([pid]) => pid);
       const ports = listeningPorts(pids);
       for (const port of ports) if (!open.has(port)) send({ t: "port", port, open: true });

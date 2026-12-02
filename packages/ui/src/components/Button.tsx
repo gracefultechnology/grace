@@ -24,6 +24,7 @@ const buttonVariants = cva(
         tinted: cn(sink, "rounded-full bg-accent text-accent-foreground active:bg-accent/70 disabled:opacity-40 aria-disabled:opacity-40"),
         "tinted-warn": cn(sink, "rounded-full bg-caution text-destructive active:bg-caution/70 disabled:opacity-40 aria-disabled:opacity-40"),
         prominent: "rounded-full bg-primary text-primary-foreground shadow-prominent disabled:opacity-40 aria-disabled:opacity-40",
+        main: "rounded-full bg-primary text-primary-foreground shadow-prominent disabled:bg-accent disabled:text-lead-ink disabled:opacity-100 disabled:shadow-none aria-disabled:bg-accent aria-disabled:text-lead-ink aria-disabled:opacity-100 aria-disabled:shadow-none",
         plain: cn(fades, "rounded-full bg-transparent text-chrome active:bg-chrome/8"),
       },
       size: {
@@ -55,7 +56,7 @@ export type ButtonProps = ComponentProps<"button"> &
 
 /**
  * An action a person can take. Give one without text, such as an icon, an `aria-label`.
- * On the tablet, at `pill` size with a Lucide icon (22px, stroke 2.2) as a child: `prominent` for the one next step, `tinted` or
+ * On the tablet, at `pill` size with a Lucide icon (22px, stroke 2.2) as a child: `prominent` for the one next step (`main` for a form's, which stays readable on pale `accent` until it is ready), `tinted` or
  * `tinted-warn` for the others on a page or panel, `glass`, `capsule` or `warn` for controls floating over content, and `plain`.
  * @design packages/design-system/design.md#buttons
  */

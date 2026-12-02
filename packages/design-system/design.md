@@ -65,6 +65,13 @@ Grace's window: header (her name, Pause, Voice), the conversation, and the answe
 Mic). Her bubbles are `bubble` with a tail; Margaret's are `user-ink`. Answer chips are Margaret's words
 not yet said: white, outlined in her ink, with her tail. While she speaks, `lavender` bars move.
 
+What the tablet says because she cannot, such as that she needs the internet, is in a grey `bubble-system` bubble and
+calls her Grace, never "I": lilac is only for her own words. Grey, not a warning colour: nothing is wrong or unsafe.
+
+When her words ask for one step, it is inside her bubble, under them: a `GraceBubbleAction`, a white (`card`) pill with
+an icon and `primary` words ("Connect"). One to a bubble, on the newest message only; indigo stays for a page's or a
+form's one main button.
+
 The conversation scrolls to the window's edges, under the header and the answer row, as on iOS. Near each edge a
 soft scroll edge blurs it progressively, stronger toward the edge and fading out with no line, under a light
 `background` veil. Her capsules and the answer field are Liquid Glass (`shadow-liquid-glass`, `blur-liquid`): clear,
@@ -97,13 +104,85 @@ A card is empty for a reason, and says which; it never goes blank.
 - **Its shape stays.** `PlaceholderRows` fade where rows would be; Files keeps dashed frames where photos go.
 - **One cause, one banner.** A cause that empties more than one card is said once, in Home's light `Banner`,
   with its one fix, and the cards stay quiet with no buttons of their own. One banner at a time, first of: no
-  Wi‑Fi (Fix Wi‑Fi), an account signed out (Sign in), no email added (Add email). A card asks only for what is
-  its own: Passwords' Grace offer.
+  Wi‑Fi (Connect, which opens Settings › Wi‑Fi), an account signed out (Sign in), no email added (Add email). A
+  card asks only for what is its own: Passwords' Grace offer.
 - **Saved still shows.** Offline or signed out, Calendar and Email keep what they have and their status becomes
-  "Last updated 9:02 AM" ("a few minutes ago", "yesterday at 6 PM"); only then. Internet drops its status and keeps
-  Open, which opens the browser to its grey offline page ("You're offline", Fix Wi‑Fi), never a blank one.
+  "Last updated 9:02 AM" ("a few minutes ago", "yesterday at 6 PM"); only then. Internet drops its status; a tap
+  on it opens the browser to its grey offline page ("You're offline", Connect), never a blank one.
+- **The card is the button.** A Home card opens its app wherever it is tapped, as an iOS widget does, so no card
+  carries an Open button of its own. Internet's status names what it will open ("Open a website", "Chase was
+  open").
 - **Words.** A status says what is true in a few words; a note only what the status cannot (what happens next, or
   that nothing is lost); a button says what it does ("Add email", "Sign in to Gmail", "Try now").
+
+## Forms
+
+Fields filled in together share one grouped card, as iOS groups them: `bg-card`, `rounded-window`, `shadow-raised`, a
+`border` line between rows, each row its label (18px, `muted-foreground`) over its field (`text-body-lg`, no edge of its
+own). A form with one field keeps the single round field. The ring belongs to the card: `shadow-field-focus` while a
+row is being typed in, `shadow-field-error` after a refusal. A whole row is the tap target for its field. Show sits
+inside the password row's end, as a word, never an eye.
+
+- **Grouping.** Related rows share a card; a form with several kinds of answer has a card for each, like an
+  appointment: what and where, then day and time, then repeat and reminder.
+- **Width.** A form is one column at reading width (620px). On a full window it is centred, as iPad shows a form
+  sheet, never stretched across the window; in Settings it starts at the page's margin.
+- **Title and words.** The header names the form; the page repeats no title. One line above the card says what to
+  type; a note under a row only says what the row cannot.
+- **Buttons.** The main button runs the card's full width under it; a second choice (Ask Grace) is tinted and full
+  width below. No Cancel where the header's back button already leaves. Not ready yet, the main button keeps a
+  readable label on a pale `accent` fill.
+- **Keyboard.** The first field is ready to type when the form opens. Return says Next and moves down the rows; on
+  the last row it says Go and presses the main button.
+- **Privacy.** Not seeing what someone types is the default, so no form says that Grace won't see it. Grace speaks
+  about privacy only to ask permission when she could see something sensitive.
+
+Pages that belong to someone else, such as Google's sign-in or a library's Wi‑Fi page, keep their own design.
+
+## Sheets
+
+A sign-in page Grace opens (an email company's, or a Wi‑Fi network's) is a sheet over the app window: `rounded-card`,
+`shadow-dialog`, its header the site's name over its address with a lock, and its close on the right, where every
+Grace window closes, as a glass pill with ✕ and a word: "Close" when nothing is lost, "Cancel" when leaving stops the
+sign-in.
+
+While a sheet is up, it is the only bright thing. The `scrim` veil covers the whole screen at one even depth; the
+rail takes the same tint, with no bright strip beside the window. The rail's buttons fade and stop answering taps,
+and none shows Selected. The clock and battery stay readable, as a status bar does. Ask Grace stays lit while Grace
+can talk, and her window opens over the sheet.
+
+## Wi‑Fi
+
+Settings › Wi‑Fi's top card is the one network the tablet is on or joining, always the same raised card: Connecting…
+with a spinner, Connected with its signal, Couldn't connect with Try again, or Sign in when the network's page waits.
+The network chosen moves up into it at once and leaves the list below. Offline, it reads "Not connected · Choose your
+network below", with no button: the networks are right there. The connected network opens to its own page, whose one
+action is Forget this network (`tinted-warn`), confirmed in a dialog. A network's sign-in page opens by itself.
+
+The rail's Wi‑Fi mark follows the same states: the signal arcs lit to the network's strength while connected, lit
+in turn while joining, struck through in `destructive` while there is no internet.
+
+## Offline
+
+One mark, one fix, quiet consequences, as iOS shows it: the status bar carries the mark, and an app says only what
+it is missing, where it is missing it.
+
+- **One mark.** The rail's struck-through Wi‑Fi mark is the one signal always on screen. Tapping it opens a note
+  with Connect.
+- **One fix.** Each screen has at most one Connect, in its one banner: Home's, or the open app's. Connect opens
+  Settings › Wi‑Fi. It says the goal, not "Fix": often nothing is broken and no network is chosen yet. Grace needs
+  the internet to talk, so she is never the first stop; Home's banner names her ("Grace, email and websites need
+  it.") so nothing else has to.
+- **One colour.** What the tablet says about having no internet is grey (`bubble-system`) with a white pill, in Grace's
+  window and in an app's banner alike. A dark `primary` banner is kept for what needs her, such as signing in again.
+- **Quiet consequences.** What is saved stays, with "Last updated" in place of its status. Controls stay as they
+  are and explain when tapped ("Websites need the internet."), never greyed into looking broken.
+- **Grace.** The Ask Grace orb is the one exception to greying: her voice is in the cloud, so offline she cannot
+  answer, and a grey, still orb keeps anyone from talking to her in vain. It carries no mark of its own. A tap
+  opens a note beside it, "Grace is offline. Grace needs the internet to talk. Connect to Wi‑Fi and she'll be right
+  back.", with Connect. With her
+  window already open, a grey `bubble-system` message says the same, with Connect in it. Back online, that Connect goes, the
+  orb wakes and a toast says she can talk again.
 
 ## Screens
 
@@ -214,6 +293,7 @@ this prose into tokens. To change the design, describe it, and have the change w
 | `panel` | oklch(0.971 0.009 299.2) | — |
 | `caution` | oklch(0.975 0.012 29.9) | — |
 | `bubble` | oklch(0.917 0.045 296.6) | — |
+| `bubble-system` | oklch(0.935 0.006 297) | — |
 | `shade` | oklch(0.404 0.069 272.3) | — |
 | `scrim` | oklch(0.224 0.039 292.2) | — |
 | `chrome` | oklch(0.248 0.006 271.2) | — |
@@ -425,6 +505,7 @@ this prose into tokens. To change the design, describe it, and have the change w
 | `keyframes.grace-rise-hold` | from{transform:translateY(calc(-1 * var(--grace-travel)))}to{transform:none} |
 | `keyframes.grace-fall` | from{transform:none}to{transform:translateY(var(--grace-travel))} |
 | `keyframes.grace-fall-hold` | from{transform:none}to{transform:translateY(calc(-1 * var(--grace-travel)))} |
+| `keyframes.arc` | 0%,100%{stroke-opacity:.25}40%{stroke-opacity:1} |
 | `animate.rise` | rise .3s ease-out |
 | `animate.eq` | eq .9s ease-in-out infinite |
 | `animate.breathe` | breathe 1.8s ease-in-out infinite |
@@ -445,6 +526,7 @@ this prose into tokens. To change the design, describe it, and have the change w
 | `animate.grace-fall` | grace-fall 280ms cubic-bezier(0.4, 0, 0.2, 1) both |
 | `animate.grace-fall-hold` | grace-fall-hold 280ms cubic-bezier(0.4, 0, 0.2, 1) both |
 | `animate.spin-slow` | spin 14s linear infinite |
+| `animate.arc` | arc 1.2s ease-in-out infinite |
 | `duration.fast` | 100ms |
 | `duration.base` | 150ms |
 | `duration.press` | 140ms |

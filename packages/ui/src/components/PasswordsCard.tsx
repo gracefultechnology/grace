@@ -7,11 +7,9 @@ import { LauncherCard, type LauncherCardProps } from "./LauncherCard.tsx";
 export type PasswordsCardProps = Omit<LauncherCardProps, "title" | "children" | "art"> & {
   /** The app's name. */
   title?: string;
-  /** While none are saved: Grace's offer to save them as the person signs in, in place of Open. */
+  /** While none are saved: Grace's offer to save them as the person signs in. */
   offer?: Pick<GraceOfferProps, "message" | "action" | "onAction">;
-  /** The word on the card's indigo button. */
-  openLabel?: string;
-  /** Adds a password by hand: a round + beside Open. */
+  /** Adds a password by hand: a round + at the card's foot. */
   onAdd?: () => void;
   /** The + button's accessible name. */
   addLabel?: string;
@@ -23,18 +21,14 @@ export type PasswordsCardProps = Omit<LauncherCardProps, "title" | "children" | 
 
 /**
  * Home's Passwords card, half the height of Files: how many are saved and where, a tilted picture of a sign-in with
- * “Saved by Grace” under it, and Open. While none are saved, Grace's lavender offer takes Open's place. It never
- * names a site or an account. The whole card opens Passwords; Add one and + are buttons beside it, never inside.
+ * “Saved by Grace” under it. While none are saved, Grace's lavender offer stands at its foot. It never names a site or
+ * an account. The card is the button: tapped anywhere, it opens Passwords; Add one and + are buttons over it, never
+ * inside.
  * @model spec/app/shell.md
  * @design packages/design-system/design.md#empty-states
  * @design packages/design-system/design.md#grace-offers
  */
-export function PasswordsCard({ title = "Passwords", offer, openLabel = "Open", onAdd, addLabel = "Add a password", savedLabel = "Saved by Grace", compact = false, size = "medium", className, ...props }: PasswordsCardProps) {
-  const open = (
-    <Button asChild variant="prominent" size="compact" className="shadow-none active:scale-100">
-      <span>{openLabel}</span>
-    </Button>
-  );
+export function PasswordsCard({ title = "Passwords", offer, onAdd, addLabel = "Add a password", savedLabel = "Saved by Grace", compact = false, size = "medium", className, ...props }: PasswordsCardProps) {
   return (
     <div role="group" aria-label={title} className={cn("relative", className)}>
       <LauncherCard title={title} size={size} compact={compact} headClassName="w-[230px]" className="size-full" {...props}>
@@ -50,19 +44,15 @@ export function PasswordsCard({ title = "Passwords", offer, openLabel = "Open", 
             </span>
           </span>
         )}
-        {!offer && <span className="mt-auto mb-0.5 ml-1 flex">{open}</span>}
       </LauncherCard>
       {(offer || onAdd) && (
         <div className="pointer-events-none absolute inset-x-[22px] bottom-[22px] flex items-center gap-3 pl-1 [&_button]:pointer-events-auto">
           {offer ? (
             <GraceOffer {...offer} className="flex-1 -ml-1" />
           ) : (
-            <>
-              <span aria-hidden className="invisible">{open}</span>
-              <Button variant="glass" size="compact-icon" aria-label={addLabel} onClick={onAdd}>
-                <Plus aria-hidden size={24} strokeWidth={2.4} />
-              </Button>
-            </>
+            <Button variant="glass" size="compact-icon" aria-label={addLabel} onClick={onAdd}>
+              <Plus aria-hidden size={24} strokeWidth={2.4} />
+            </Button>
           )}
         </div>
       )}

@@ -562,7 +562,7 @@ share it and words meant for the call never reach Grace.
 ```quint
 type SpeechFailure = NoInternet | SignedOut | NoAllowance | ServiceBusy | MicrophoneProblem | WebsiteMicrophone | CannotPlay
 pure def speechFailureText(failure: SpeechFailure): str = match failure {
-  | NoInternet => "I can't talk while the tablet is offline. Open Wi-Fi to connect again."
+  | NoInternet => "Grace needs the internet to talk. Connect to Wi-Fi and she'll be right back."
   | SignedOut => "I can't talk until you sign in to your Grace account again."
   | NoAllowance => "I can't talk any more today. You can still type."
   | ServiceBusy => "My voice service is busy right now. Tap Talk to try again, or type."
@@ -572,6 +572,54 @@ pure def speechFailureText(failure: SpeechFailure): str = match failure {
 }
 pure def lawSpeechFailuresAreExplainedDistinctly(failure: SpeechFailure, other: SpeechFailure): bool =
   speechFailureText(failure) != "" and (failure != other implies speechFailureText(failure) != speechFailureText(other))
+```
+
+### Offline, the no-internet message offers Connect
+
+The no-internet message is the tablet's own, written because Grace cannot
+answer: it speaks of her by name, in a grey bubble, and stays grey once the
+tablet is online. While the tablet is not connected, the newest no-internet message carries one
+step, Connect, which closes Grace and opens Settings › Wi‑Fi. Her other
+messages offer no step, and once the tablet is online the message stays and
+its Connect goes.
+
+```quint
+pure def toldByTablet(message: Message): bool =
+  message.author == GraceMessage and message.text == speechFailureText(NoInternet)
+pure def offersConnect(online: bool, message: Message): bool = not(online) and toldByTablet(message)
+pure def lawConnectIsOfferedOnlyOffline(author: MessageAuthor, text: str): bool =
+  not(offersConnect(true, { author: author, text: text })) and
+  offersConnect(false, { author: GraceMessage, text: speechFailureText(NoInternet) })
+```
+
+### Losing the connection, or Send without it, shows the no-internet message and keeps the draft
+
+When the connection drops while Grace is open, the no-internet message is
+written at once. Send without a connection writes the same message and sends
+nothing: the words stay in the field for her to send once the tablet is
+online. The message is not repeated while it is already the newest one, and
+nothing sends by itself when the connection comes back.
+
+```quint
+pure def lawNoInternetKeepsTheDraft(c: Conversation): bool =
+  val told = speechFailure(c, c.generation, NoInternet, ConversationRuntime)
+  told.draft == c.draft and told.draftRevision == c.draftRevision
+```
+
+### Offline, every failure is told as no internet
+
+Grace's voice and replies are in the cloud, so while the tablet is not
+connected any failure, whether of listening, of the wake phrase or of a
+reply to what she typed or asked help with, is told with the no-internet
+sentence, never as a busy service or a misheard word. Online, each failure
+keeps its own sentence.
+
+```quint
+pure def failureWhile(online: bool, failure: SpeechFailure): SpeechFailure =
+  if (online) failure else NoInternet
+pure def lawOfflineFailuresSpeakOfTheConnection(online: bool, failure: SpeechFailure): bool =
+  (not(online) implies failureWhile(online, failure) == NoInternet) and
+  (online implies failureWhile(online, failure) == failure)
 ```
 
 ### A speech failure while she talks, Grace speaks, speech is paused or Grace is idle tells her and leaves Type usable
