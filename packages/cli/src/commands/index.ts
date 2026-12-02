@@ -2,6 +2,7 @@ import { lazyCommand, type RegisteredCommand } from "../runner.ts";
 import { benchmarkCommand } from "./benchmark.ts";
 import { deployCommand } from "./deploy.ts";
 import { auditMeta, companionMeta, drMeta, enclaveMeta, privacyMeta, statusMeta, tourMeta } from "./descriptors.ts";
+import { prototypeSyncCommand } from "./prototype-sync.ts";
 import { verifyLiveCommand } from "./verify-live.ts";
 import { walkthroughCommand } from "./walkthrough.ts";
 
@@ -17,4 +18,5 @@ export const commands: readonly RegisteredCommand[] = [
   lazyCommand(enclaveMeta, async () => (await import("./enclave.ts")).enclaveCommand),
   lazyCommand(tourMeta, async () => (await import("./tour.ts")).tourCommand),
   lazyCommand(companionMeta, async () => (await import("./companion.ts")).companionCommand),
+  prototypeSyncCommand,
 ];
