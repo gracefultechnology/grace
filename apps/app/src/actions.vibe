@@ -433,6 +433,11 @@ export const agent = Layer.effect(Agent, effect {
         try ensureWalkthrough(guide, s, owner, words)
         const latest = try workspace.get()
         const summaryPage = (try guide.currentSummary()) ?? (try guide.observe())
+        const normalizedTarget = action.target.trim().replace(/^\[(.+)\]$/u, "$1")
+        const targetInfo = summaryPage?.targets.find((item) => item.id === normalizedTarget)
+        if (targetInfo?.consequence === "PersonOnly") {
+          return try walkthroughStepOutcome(workspace, guide, owner, try guide.step({ operation: "click", target: normalizedTarget }), false)
+        }
         const review = buildWalkthroughReview({
           workspace: latest,
           summaryPage,

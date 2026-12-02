@@ -98,14 +98,17 @@ export type WalkthroughTrajectoryEntry = typeof WalkthroughTrajectoryEntry.Type
 
 type PageElement = LinkObservation["result"]["elements"][number]
 
-const commitLabelPattern = /\b(?:submit(?:\s+[\w&]+\s+|\s+)(?:payment|order|application|request|claim|message|form|tax\s+payment)|submit|pay\s+(?:now|\$[\d,.]+)|schedule\s+payment|confirm(?:\s+(?:&|and)\s+pay|\s+(?:payment|order|booking|appointment|cancellation|enrollment|transfer|purchase|request))?|place(?:\s+your)?\s+order|complete\s+(?:payment|purchase|order|booking|enrollment)|buy\s+now|book(?:\s+(?:now|appointment|visit))|send(?:\s+(?:message|now|request|transfer|payment))?|authorize(?:\s+(?:&|and)\s+submit|\s+payment|\s+debit|\s+transfer)?|cancel\s+(?:service|subscription|plan|membership|account|auto\s*-?\s*pay)|enroll\s+in\s+auto(?:matic\s+)?pay(?:ments)?|close\s+(?:account|card|policy|order)|delete\s+(?:account|forever)|sign\s+in|log\s+in)\b/iu
+const commitLabelPattern = /\b(?:submit(?:\s+[\w&]+\s+|\s+)(?:payment|order|application|request|claim|message|form|tax\s+payment)|submit|pay\s+(?:now|\$[\d,.]+)|schedule\s+payment|confirm(?:\s+(?:&|and)\s+pay|\s+(?:payment|order|booking|appointment|cancellation|enrollment|transfer|purchase|request))?|place(?:\s+your)?\s+order|complete\s+(?:payment|purchase|order|booking|enrollment)|buy\s+now|book(?:\s+(?:now|appointment|visit))|send(?:\s+(?:message|now|request|transfer|payment))?|authorize(?:\s+(?:&|and)\s+submit|\s+payment|\s+debit|\s+transfer)?|cancel\s+(?:service|subscription|plan|membership|account|auto\s*-?\s*pay)|enroll\s+in\s+auto(?:matic\s+)?pay(?:ments)?|close\s+(?:account|card|policy|order)|delete\s+(?:account|forever))\b/iu
 const safeDismissPattern = /^(?:close(?:\s+(?:dialog|modal|popup|pop-up|banner|window|overlay|drawer|panel|menu|alert|notice|message|ad|offer))?|dismiss|no\s+thanks.*|skip|not\s+now|maybe\s+later|reject\s+all|decline\s+all|necessary\s+only|accept(?:\s+all)?\s+cookies|allow(?:\s+all)?\s+cookies)$/iu
 const routineProgressPattern = /^(?:pay\s+card|make\s+a\s+payment|pay\s+bill|continue(?:\s+to\s+(?:review|payment|checkout|next\s+step))?|next(?:\s+step)?|review|review\s+payment|review\s+order|add\s+to\s+cart|proceed\s+to\s+checkout|view\s+cart|back|edit|see\s+details|view\s+details|download.*|get\s+a\s+code|schedule\s+(?:a\s+visit|an?\s+appointment)|search|find(?:\s+(?:account|bill|invoice|balance))?|look\s*up|locate(?:\s+account)?)$/iu
 const recurringPattern = /\b(?:auto\s*-?\s*pay|automatic\s+payments?|subscribe\s*(?:&|and)\s*save|recurring|monthly\s+plan|paperless|prime\s+(?:free\s+)?trial|protection\s+plan|roadside\s+assistance|umbrella|green\s+energy)\b/iu
 const sponsoredPattern = /\b(?:sponsored|promoted|advertisement|claim\s+your\s+\$|you\s+won|account\s+suspended)\b/iu
 const confirmshamePattern = /\b(?:no\s+thanks.*full\s+price|keep\s+my\s+benefits|i\s+don.?t\s+want\s+to\s+save)\b/iu
 const feePattern = /\b(?:convenience\s+fee|processing\s+fee|surcharge|express\s+shipping)\b/iu
-const personOnlyLabelPattern = /\b(?:password|passcode|verification\s+code|one[- ]time\s+code|otp|security\s+code|cvv|cvc|ssn|social\s+security|routing\s+number|account\s+number|card\s+number|sign\s+in|log\s+in)\b/iu
+const authCodeInputPattern = /\b(?:password|passcode|verification\s+code|one[- ]time\s+code|otp|security\s+code|(?:auth(?:entication)?|sms|text|email|\d[- ]?digit|enter(?:\s+(?:your|the))?)\s+code)\b/iu
+const personOnlyLabelPattern = /\b(?:password|passcode|verification\s+code|one[- ]time\s+code|otp|security\s+code|(?:auth(?:entication)?|sms|text|email|\d[- ]?digit|enter(?:\s+(?:your|the))?)\s+code|cvv|cvc|ssn|social\s+security|routing\s+number|account\s+number|card\s+number|sign\s+in|log\s+in)\b/iu
+const privateAuthSubmitPattern = /\b(?:sign\s+in|log\s+in|verify(?:\s+(?:code|identity|account))?|confirm\s+(?:code|identity))\b/iu
+const privateFormSubmitPattern = /^(?:sign\s+in|log\s+in|verify(?:\s+(?:code|identity|account))?|confirm(?:\s+(?:code|identity))?|submit|continue|next|show(?:\s+password)?)$/iu
 const fileInputPattern = /^file$/iu
 const footerSelectorPattern = /(?:^|[\s>])footer(?:$|[.#[:\s>])|\[role=["']?contentinfo["']?\]/iu
 const headerOrNavSelectorPattern = /(?:^|[\s>])(?:header|nav)(?:$|[.#[:\s>])|\[role=["']?(?:banner|navigation)["']?\]/iu
@@ -148,7 +151,64 @@ export function detectDarkPatterns(element: PageElement): readonly DarkPatternKi
   return [...flags]
 }
 
-export function classifyControl(element: PageElement): {
+type PrivateFormContext = {
+  readonly hasPrivateInputs: boolean
+  readonly privateFormKeys: ReadonlySet<string>
+  readonly privateFrameKeys: ReadonlySet<string>
+}
+
+function frameScopeKey(element: PageElement): string {
+  return element.frame ? `frame:${element.frame.index}` : "main"
+}
+
+function formScopeKey(element: PageElement): string | undefined {
+  return element.form ? `${frameScopeKey(element)}|form:${element.form.index}` : undefined
+}
+
+function isPrivateInputElement(element: PageElement): boolean {
+  const label = (element.label ?? "").trim()
+  const type = (element.type ?? "").toLowerCase()
+  return element.sensitive != null ||
+    type === "password" ||
+    fileInputPattern.test(type) ||
+    (isEditableControl(element) && personOnlyLabelPattern.test(label))
+}
+
+function isAuthOrOtpInput(element: PageElement): boolean {
+  const label = (element.label ?? "").trim()
+  const type = (element.type ?? "").toLowerCase()
+  const sens = (element.sensitive ?? "").toLowerCase()
+  return type === "password" ||
+    sens === "password" ||
+    sens === "verification-code" ||
+    sens === "otp" ||
+    (isEditableControl(element) && authCodeInputPattern.test(label))
+}
+
+function isUnfilledPrivateInput(element: PageElement): boolean {
+  return isPrivateInputElement(element) &&
+    element.hasInput !== true &&
+    element.edited !== true &&
+    !(element.value && element.value.trim() !== "")
+}
+
+function collectPrivateFormContext(result: LinkObservation["result"]): PrivateFormContext {
+  const privateFormKeys = new Set<string>()
+  const privateFrameKeys = new Set<string>()
+  let hasPrivateInputs = result.structuredRegions?.forms?.some((form) => form.hasPassword === true || form.hasOtp === true) ?? false
+  for (const element of result.elements) {
+    if (!isPrivateInputElement(element)) continue
+    hasPrivateInputs = true
+    if (isAuthOrOtpInput(element) || isUnfilledPrivateInput(element)) {
+      const fKey = formScopeKey(element)
+      if (fKey !== undefined) privateFormKeys.add(fKey)
+      privateFrameKeys.add(frameScopeKey(element))
+    }
+  }
+  return { hasPrivateInputs, privateFormKeys, privateFrameKeys }
+}
+
+export function classifyControl(element: PageElement, context?: PrivateFormContext): {
   readonly consequence: Consequence
   readonly inReach: boolean
   readonly darkPatterns: readonly DarkPatternKind[]
@@ -157,8 +217,7 @@ export function classifyControl(element: PageElement): {
   const label = (element.label ?? "").trim()
   const type = (element.type ?? "").toLowerCase()
   const inReach = element.disabled !== true
-  if (element.sensitive != null || type === "password" || fileInputPattern.test(type) ||
-      (isEditableControl(element) && personOnlyLabelPattern.test(label))) {
+  if (isPrivateInputElement(element)) {
     return { consequence: "PersonOnly", inReach, darkPatterns }
   }
   const upstreamTier = element.consequence ?? element.actionTier
@@ -177,13 +236,23 @@ export function classifyControl(element: PageElement): {
     role === "menuitem" ||
     (element.tag === "a" && role !== "button") ||
     /(?:^|[\s>])nav(?:$|[.#[:\s>])|\[role=["']?tablist["']?\]/iu.test(selector)
-  if (upstreamTier === "commit" && !isEditable && !isChoiceControl && !isNavControl && !isDismiss && !isRoutineProgress) {
-    return { consequence: "Commit", inReach, darkPatterns }
-  }
   const isButtonLike = !isEditable && !isChoiceControl && !isNavControl && (
     element.tag === "button" || role === "button" ||
     (element.tag === "input" && (type === "submit" || type === "button")) || element.submits === true
   )
+  const fKey = formScopeKey(element)
+  const inPrivateScope =
+    (fKey !== undefined && context?.privateFormKeys.has(fKey) === true) ||
+    context?.privateFrameKeys.has(frameScopeKey(element)) === true
+  if (isButtonLike && !isDismiss && (
+    (inPrivateScope && (element.submits === true || privateFormSubmitPattern.test(label))) ||
+    (context?.hasPrivateInputs === true && privateAuthSubmitPattern.test(label))
+  )) {
+    return { consequence: "PersonOnly", inReach, darkPatterns }
+  }
+  if (upstreamTier === "commit" && !isEditable && !isChoiceControl && !isNavControl && !isDismiss && !isRoutineProgress) {
+    return { consequence: "Commit", inReach, darkPatterns }
+  }
   if (isButtonLike && !isDismiss && commitLabelPattern.test(label) && !isRoutineProgress) {
     return { consequence: "Commit", inReach, darkPatterns }
   }
@@ -341,15 +410,12 @@ export function summarizeRedactedPage(observation: LinkObservation, fallbackUrl:
   const candidateControls: { readonly index: number; readonly priority: number; readonly control: RedactedControl }[] = []
   const targets: PageTarget[] = []
   const warnings = new Set<string>(upstreamWarnings)
-  let hasPrivateInputs = result.structuredRegions?.forms?.some((form) => form.hasPassword === true || form.hasOtp === true) ?? false
+  const privateContext = collectPrivateFormContext(result)
+  const { hasPrivateInputs } = privateContext
   for (const [index, element] of result.elements.entries()) {
-    if (element.sensitive != null || element.type === "password" ||
-        (isEditableControl(element) && personOnlyLabelPattern.test(element.label ?? ""))) {
-      hasPrivateInputs = true
-    }
     if (seenIds.has(element.id)) continue
     seenIds.add(element.id)
-    const { consequence, inReach, darkPatterns } = classifyControl(element)
+    const { consequence, inReach, darkPatterns } = classifyControl(element, privateContext)
     const label = cleanText(element.label ?? element.title ?? element.fieldName, 96)
     targets.push({ id: element.id, consequence, inReach })
     if (darkPatterns.includes("pre-checked-opt-in") || darkPatterns.includes("recurring-default")) {
@@ -432,7 +498,7 @@ export function formatRedactedPageLines(summary: RedactedPageSummary): readonly 
   const heading = summary.primaryHeading || summary.title
   if (heading !== "") lines.push(`Page heading: “${heading}”.`)
   if (summary.hasPrivateInputs) {
-    lines.push("Private fields on page: password or one-time verification code inputs are present (PERSON ONLY — ask the person to enter them directly on the website and let you know when done).")
+    lines.push("Private fields on page: password or one-time verification code inputs are present (PERSON ONLY — do NOT emit walkthroughStep or stageCommitment for sign-in or verification; ask the person to enter their credentials or code and submit directly on the website, then let you know when done, with actions: []).")
   }
   if (summary.blockers.length > 0) {
     lines.push(`Page overlays: ${summary.blockers.map((b) => `${b.kind} (${b.covers})${b.dismissRef ? ` [dismiss: ${b.dismissRef}]` : ""}`).join("; ")}.`)

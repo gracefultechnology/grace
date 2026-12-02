@@ -466,7 +466,10 @@ it.live("Control prioritization, private-field notice, delayed SPA confirmation 
         elements: stage === "frontpage"
           ? [{ id: "e-signin-link", tag: "a", role: "link", label: "Sign in", href: "https://secure.portal.example/auth/login", inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "header a#signin", consequence: "commit", actionTier: "commit" }]
           : stage === "signin"
-            ? [{ id: "e-pw", tag: "input", type: "password", label: "Password", href: null, inViewport: true, disabled: false, sensitive: "password", form: null, targetSelector: "#pw", consequence: "person_only" }]
+            ? [
+                { id: "e-pw", tag: "input", type: "password", label: "Password", href: null, inViewport: true, disabled: false, sensitive: "password", form: { index: 0, name: "logon" }, frame: { index: 0 }, targetSelector: "#pw", consequence: "person_only" },
+                { id: "e-signin-btn", tag: "button", type: "submit", role: "button", label: "Sign in", submits: true, href: null, inViewport: true, disabled: false, sensitive: null, form: { index: 0, name: "logon" }, frame: { index: 0 }, targetSelector: "#signin-button", consequence: "commit", actionTier: "commit" },
+              ]
             : stage === "paybills"
               ? [
                   ...footerLinks,
@@ -498,6 +501,7 @@ it.live("Control prioritization, private-field notice, delayed SPA confirmation 
     const followedSignIn = try guide.step({ operation: "click", target: "e-signin-link" })
     const signinSummary = try guide.currentSummary()
     const signinLines = signinSummary ? formatRedactedPageLines(signinSummary).join("\n") : ""
+    const signinBtnStep = try guide.step({ operation: "click", target: "e-signin-btn" })
 
     stage = "paybills"
     domRevision += 1
@@ -527,6 +531,8 @@ it.live("Control prioritization, private-field notice, delayed SPA confirmation 
       followedSubaction: executed[0]?.subaction,
       followedPolicyAction: executed[0]?.taskPolicy?.targets[0]?.action,
       hasPrivateNotice: signinLines.includes("Private fields on page:") && signinLines.includes("PERSON ONLY"),
+      signinBtnPersonOnly: signinLines.includes("[e-signin-btn] button “Sign in” (PERSON ONLY)") && !signinLines.includes("REQUIRES APPROVAL"),
+      signinBtnStepKind: signinBtnStep.kind,
       payControlsKeepForm: payLines.includes("[e-amount]") && payLines.includes("[e-next]") && payLines.includes("#/dashboard/bills"),
       filledKind: filled.kind,
       movedKind: movedToVerify.kind,
@@ -542,6 +548,8 @@ it.live("Control prioritization, private-field notice, delayed SPA confirmation 
       followedSubaction: "follow",
       followedPolicyAction: "follow",
       hasPrivateNotice: true,
+      signinBtnPersonOnly: true,
+      signinBtnStepKind: "NeedsPerson",
       payControlsKeepForm: true,
       filledKind: "Applied",
       movedKind: "Applied",
