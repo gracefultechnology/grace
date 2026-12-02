@@ -905,7 +905,7 @@ button:disabled {
   box-shadow: var(--shadow-menu);
 }
 
-.gwin.exp .spdpop {
+.gwin.exp .spdpop:not(.addpop) {
   bottom: auto;
   top: 72px;
 }

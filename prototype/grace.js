@@ -1624,11 +1624,12 @@ function hmGeom(){ /* base positions for the mode, and where each page sits */
  if('BDEFG'.includes(m)){C.style.width='480px';E.style.left=I.style.left='500px';E.style.width=I.style.width='470px';F.style.left='990px';if(th){th.style.transform='rotate(2deg) scale(.88)';th.style.transformOrigin='right top';}
   return [0,468];}
  return [0,540];}
-let HMP=[0,540];
+let HMP=[0,540],hmLaid=false;
 function hmLayers(c,a,th){ /* progressive blur: stacked copies, each more blurred, faded in along the card from the edge nearest the focus */
  let L=c._hl;
  if(a<=0){if(L){const inn=L[0].firstChild;while(inn.firstChild)c.appendChild(inn.firstChild);L.forEach(x=>x.remove());c._hl=null;}return;}
- const w=c.offsetWidth,h=c.offsetHeight,P=80;
+ if(!c.offsetWidth||!c.offsetHeight)return;
+ const w=(!HM.cmp&&parseFloat(c.style.width))||c.offsetWidth,h=(!HM.cmp&&parseFloat(c.style.height))||c.offsetHeight,P=80;
  if(!L){const kids=[...c.childNodes].filter(k=>!(k.classList&&(k.classList.contains('sheen')||k.classList.contains('spec'))));L=[];
   for(let k=0;k<4;k++){const lay=document.createElement('div'),inn=document.createElement('div');lay.className='hlay';lay.style.cssText=`position:absolute;left:-${P}px;top:-${P}px;width:${w+2*P}px;height:${h+2*P}px;pointer-events:none`;inn.style.cssText=`position:absolute;left:${P}px;top:${P}px;width:${w}px;height:${h}px`;
    if(k===0)kids.forEach(n=>inn.appendChild(n));else{kids.forEach(n=>inn.appendChild(n.cloneNode(true)));inn.querySelectorAll('[id]').forEach(e=>e.removeAttribute('id'));}
@@ -1638,6 +1639,9 @@ function hmLayers(c,a,th){ /* progressive blur: stacked copies, each more blurre
  const B=[0,1.2,3,6.5].map(b=>b*(.4+.6*a));
  L.forEach((lay,k)=>{lay.style.webkitMaskImage=lay.style.maskImage=M[k];lay.style.filter=B[k]?`blur(${B[k].toFixed(1)}px)`:'';});}
 function hmApply(shift){HM.shift=shift;const cards=hmCards(),m=HM.mode,V=1042,Cc=V/2;
+ const hgrid=document.querySelector('#home .hgrid');
+ if($('home').hidden||!hgrid||!hgrid.offsetHeight){hmLaid=false;return;}
+ hmLaid=true;
  if(!hmIs3D()){ /* flat: slide; with a peek, the card coming in grows and the one leaving shrinks */
   cards.forEach(c=>{const stk0=c.querySelector('svg[width="120"]');if(stk0)stk0.parentElement.style.opacity='';hmLayers(c,0,0);c.style.filter='';c.style.opacity='';c.style.zIndex='';c.style.boxShadow='';const sh=c.querySelector('.sheen');if(sh)sh.style.display='';
    let s=1;if(!HM.cmp&&'BD'.includes(m)){const x=parseFloat(c.style.left),w=parseFloat(c.style.width),d=Math.abs(x+w/2-shift-Cc);s=1-.14*Math.max(0,Math.min(1,(d-330)/260));}
@@ -1674,7 +1678,7 @@ function hmGo(page,instant){HM.page=page;const to=HMP[page],from=HM.shift;cancel
  const t0=performance.now(),D=320,ease=t=>1-Math.pow(1-t,3);
  const step=now=>{const t=Math.min(1,(now-t0)/D);hmApply(from+(to-from)*ease(t));if(t<1)HM.raf=requestAnimationFrame(step);};HM.raf=requestAnimationFrame(step);}
 function hmReset(){cancelAnimationFrame(HM.raf);hmCards().forEach(c=>{hmLayers(c,0,0);});HMP=hmGeom();HM.page=Math.min(HM.page,1);hmApply(HMP[HM.page]);requestAnimationFrame(()=>{fitCards();hmChrome();});}
-function hmOnLayout(){const cmp=$('home').classList.contains('cmp');if(cmp!==HM.cmp){HM.cmp=cmp;HM.page=0;hmReset();}else hmChrome();}
+function hmOnLayout(){const cmp=$('home').classList.contains('cmp');if(cmp!==HM.cmp){HM.cmp=cmp;HM.page=0;hmReset();}else if(!$('home').hidden&&!hmLaid){hmReset();}else hmChrome();}
 $('hArrowR').addEventListener('click',e=>{e.stopPropagation();hmGo(1);});
 $('hArrowL').addEventListener('click',e=>{e.stopPropagation();hmGo(0);});
 $('hPager').addEventListener('click',e=>{const b=e.target.closest('[data-hp]');if(!b)return;e.stopPropagation();hmGo(+b.dataset.hp);});
@@ -1683,7 +1687,7 @@ $('hPager').addEventListener('click',e=>{const b=e.target.closest('[data-hp]');i
  addEventListener('pointermove',e=>{if(sx===null)return;const k=$('home').getBoundingClientRect().width/$('home').offsetWidth||1,dx=(e.clientX-sx)/k;if(Math.abs(dx)>12)moved=true;if(moved){cancelAnimationFrame(HM.raf);hmApply(Math.max(HMP[0]-60,Math.min(HMP[1]+60,s0-dx)));}});
  addEventListener('pointerup',()=>{if(sx===null)return;sx=null;if(moved){hmGo(HM.shift>(HMP[0]+HMP[1])/2?1:0);}});
  hm.addEventListener('click',e=>{if(moved){e.stopPropagation();e.preventDefault();moved=false;}},true);})();
-function hmSetMode(m){HM.mode=m;HM.page=0;document.querySelectorAll('[data-hmode]').forEach(b=>b.setAttribute('aria-checked',String(b.dataset.hmode===m)));$('hmNote').textContent=HMODES[m];hmReset();}
+function hmSetMode(m){HM.mode=m;HM.page=0;hmLaid=false;document.querySelectorAll('[data-hmode]').forEach(b=>b.setAttribute('aria-checked',String(b.dataset.hmode===m)));$('hmNote').textContent=HMODES[m];hmReset();}
 function hmSetCard(v){HM.fcard=v;document.querySelectorAll('[data-hfc]').forEach(b=>b.setAttribute('aria-checked',String(b.dataset.hfc===v)));const f=document.querySelector('#home [data-app="Files"]');hmLayers(f,0,0);f.querySelector('.hfin').innerHTML=hmFilesInner(v);hmApply(HM.shift);fitCards();}
 document.querySelectorAll('[data-hmode]').forEach(b=>b.addEventListener('click',()=>hmSetMode(b.dataset.hmode)));
 document.querySelectorAll('[data-hfc]').forEach(b=>b.addEventListener('click',()=>hmSetCard(b.dataset.hfc)));
