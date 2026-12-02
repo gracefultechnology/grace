@@ -192,7 +192,7 @@ function ImportantField({ label, line, checked, onCheckedChange, disabled }: Non
  */
 export function CalendarEventForm({ title, onTitleChange, where, onWhereChange, day, time, repeat, remind, important, disabled = false, labels = defaultLabels, className, ...props }: CalendarEventFormProps) {
   return (
-    <form className={cn("mx-auto flex max-w-[620px] flex-col gap-4 font-sans", className)} {...props}>
+    <form tabIndex={disabled ? 0 : undefined} className={cn("mx-auto flex max-w-[620px] flex-col gap-4 font-sans outline-none", className)} {...props}>
       <FieldGroup>
         <TextField variant="row" label={labels.title} placeholder={labels.titlePlaceholder} value={title} disabled={disabled} enterKeyHint="next" autoFocus onChange={(e) => onTitleChange?.(e.target.value)} />
         <TextField variant="row" label={labels.where} placeholder={labels.wherePlaceholder} value={where} disabled={disabled} enterKeyHint="go" onChange={(e) => onWhereChange?.(e.target.value)} />
