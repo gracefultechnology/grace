@@ -2,9 +2,9 @@ import type { ReactNode } from "react";
 import { expect, fn, userEvent, within } from "storybook/test";
 import type { ComponentMeta } from "vibestack/stories";
 import { Button } from "./Button.tsx";
-import type { WifiNetwork, WifiNetworkListProps } from "./WifiNetworkList.tsx";
+import type { WifiCurrent, WifiNetwork, WifiNetworkListProps } from "./WifiNetworkList.tsx";
 
-export const current: WifiNetwork = { name: "Home Network", signal: 3, locked: true };
+export const current: WifiCurrent = { name: "Home Network", signal: 3, locked: true, state: "connected" };
 export const nearby: WifiNetwork[] = [
   { name: "Riverside Library Guest", signal: 2 },
   { name: "Sunrise Community Center", signal: 2, locked: true },
@@ -18,17 +18,20 @@ export const settingsPage = (story: () => ReactNode) => <div className="w-[852px
 
 const select = fn();
 const more = fn();
-const fix = fn();
 const retry = fn();
+const signIn = fn();
+const open = fn();
 const turnOn = fn();
 
 export const meta: ComponentMeta<WifiNetworkListProps> = {
-  args: { current, networks: nearby, onSelect: select, onExpandedChange: more, onTurnOn: turnOn },
+  args: { current, networks: nearby, onSelect: select, onExpandedChange: more, onTurnOn: turnOn, onRetry: retry, onSignIn: signIn, onOpenCurrent: open },
   examples: {
     Expanded: { expanded: true },
-    Connecting: { connecting: "NETGEAR-4F2" },
-    Offline: { current: undefined, onFix: fix },
-    "Join failed": { failed: "NETGEAR-4F2", onRetry: retry },
+    Connecting: { current: { name: "NETGEAR-4F2", signal: 2, state: "connecting" }, networks: nearby.filter((n) => n.name !== "NETGEAR-4F2") },
+    Offline: { current: undefined },
+    "Join failed": { current: { name: "NETGEAR-4F2", signal: 2, state: "failed" }, networks: nearby.filter((n) => n.name !== "NETGEAR-4F2") },
+    "Join failed, still connected": { current: { name: "NETGEAR-4F2", signal: 2, state: "failed" }, networks: [{ name: "Home Network", signal: 3, locked: true, connected: true }, ...nearby.filter((n) => n.name !== "NETGEAR-4F2")] },
+    "Sign in": { current: { name: "Riverside Library Guest", signal: 2, state: "signIn" }, networks: nearby.slice(1) },
     "Nothing nearby": { status: "none", current: undefined, networks: [], action: <Button variant="prominent" size="pill">Look again</Button> },
   },
   decorator: settingsPage,
@@ -39,10 +42,17 @@ export const meta: ComponentMeta<WifiNetworkListProps> = {
       await expect(select).toHaveBeenCalledWith("NETGEAR-4F2");
       await userEvent.click(canvas.getByRole("button", { name: "Show 11 more networks" }));
       await expect(more).toHaveBeenCalledWith(true);
+      await userEvent.click(canvas.getByRole("button", { name: /Home Network/ }));
+      await expect(open).toHaveBeenCalled();
     },
     Offline: async ({ canvasElement }: { canvasElement: HTMLElement }) => {
-      await userEvent.click(within(canvasElement).getByRole("button", { name: "Fix Wi-Fi" }));
-      await expect(fix).toHaveBeenCalled();
+      const canvas = within(canvasElement);
+      await expect(canvas.getByText("Choose your network below")).toBeTruthy();
+      await expect(canvas.queryByRole("button", { name: "Connect" })).toBeNull();
+    },
+    "Sign in": async ({ canvasElement }: { canvasElement: HTMLElement }) => {
+      await userEvent.click(within(canvasElement).getByRole("button", { name: "Sign in" }));
+      await expect(signIn).toHaveBeenCalled();
     },
     "Join failed": async ({ canvasElement }: { canvasElement: HTMLElement }) => {
       await userEvent.click(within(canvasElement).getByRole("button", { name: "Try again" }));

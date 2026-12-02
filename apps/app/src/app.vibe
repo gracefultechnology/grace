@@ -27,7 +27,7 @@ import { agent } from "./actions.vibe"
 import { guidedRecovery } from "./guidedRecovery.vibe"
 import { browserGuide, type GuideDecision } from "./browserGuide.vibe"
 import { browserCalendarLocks, connector, SignInPage } from "./connector.vibe"
-import { type CloudLink, conversation } from "./conversation.vibe"
+import { type CloudLink, conversation, tellNoInternet } from "./conversation.vibe"
 import { fileStorage, library } from "./files.vibe"
 import { instances, reading } from "./instances.vibe"
 import { mailing } from "./mail.vibe"
@@ -73,7 +73,9 @@ const connectivity = (wifi: WiFiPlugin | undefined) => Layer.effectDiscard(effec
   try fork.scoped Stream.runForEach(Stream.mapEffect(changes, () => readConnectivity(wifi)), effect (connection) => {
     const { device } = try workspace.get()
     const availability = { connection, reasoning: device.reasoningAvailable, microphone: device.microphoneAllowed, observation: device.observationAllowed }
-    if (connection !== device.connectivity) workspace.send({ type: "setAvailability", availability }, sentBy("Host")) catch () => undefined
+    if (connection === device.connectivity) return
+    workspace.send({ type: "setAvailability", availability }, sentBy("Host")) catch () => undefined
+    if (device.connectivity === "Online") try tellNoInternet(workspace)
   })
 })
 

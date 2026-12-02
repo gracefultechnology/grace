@@ -9,7 +9,7 @@ const user = fn();
 const password = fn();
 
 export const meta: ComponentMeta<WifiJoinFormProps> = {
-  args: { network: "NETGEAR-4F2", userPlaceholder: "For example: margaret", onJoin: join, onShowPasswordChange: show, onPasswordChange: password, onCancel: fn() },
+  args: { network: "NETGEAR-4F2", userPlaceholder: "For example: margaret", onJoin: join, onShowPasswordChange: show, onPasswordChange: password },
   examples: {
     Typed: { password: "garden2024" },
     Shown: { password: "garden2024", showPassword: true },
@@ -35,15 +35,23 @@ export const meta: ComponentMeta<WifiJoinFormProps> = {
     },
     Account: async ({ canvasElement }: { canvasElement: HTMLElement }) => {
       user.mockClear();
-      await userEvent.type(within(canvasElement).getByRole("textbox", { name: "Account name" }), "m");
+      const canvas = within(canvasElement);
+      const name = canvas.getByRole("textbox", { name: "Account name" });
+      await expect(name).toHaveFocus();
+      await userEvent.keyboard("m");
       await expect(user).toHaveBeenCalledWith("m");
+      await userEvent.keyboard("{Enter}");
+      await expect(canvas.getByLabelText("Password")).toHaveFocus();
     },
     Typed: async ({ canvasElement }: { canvasElement: HTMLElement }) => {
       const canvas = within(canvasElement);
       await userEvent.click(canvas.getByRole("button", { name: "Show" }));
       await expect(show).toHaveBeenCalledWith(true);
+      join.mockClear();
+      await userEvent.type(canvas.getByLabelText("Password"), "{Enter}");
+      await expect(join).toHaveBeenCalledOnce();
       await userEvent.click(canvas.getByRole("button", { name: "Join" }));
-      await expect(join).toHaveBeenCalled();
+      await expect(join).toHaveBeenCalledTimes(2);
     },
   },
 };

@@ -1,6 +1,6 @@
 // spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/conversation.md, "Talk and the wake phrase open cloud capture only for the current exchange"; spec/app/conversation.md, "Listening waits for her first word for as long as Grace is open"; spec/app/wake.md, "Story: Call Grace from any app or while the screen sleeps"
 import { Machine as PasswordViews, type GuideMic } from "../gen/app.effect.vibe"
-import { firstWordLimitMs, sendsHerVoice, showsHeardWords, speechFailureText, voiceDisclosure } from "../gen/app__conversation.effect.vibe"
+import { failureWhile, firstWordLimitMs, sendsHerVoice, showsHeardWords, speechFailureText, voiceDisclosure } from "../gen/app__conversation.effect.vibe"
 import type { SpeechFailure } from "../gen/app__conversation.ts"
 import { Machine as Setup, type Setup as SetupState } from "../gen/app__setup.effect.vibe"
 import { Machine as Workspaces, canDetectWake, listeningAfterWake, localPasswordCommands, priorWindow, privateSurfaceActive, type Workspace } from "../gen/app__workspace.effect.vibe"
@@ -472,12 +472,15 @@ effect function watchListeningReady(workspace: Workspaces.Shape, connected: Spee
   })))
 }
 
+// spec/app/conversation.md, "Offline, every failure is told as no internet"
 effect function tellFailure(workspace: Workspaces.Shape, failure: SpeechFailure) {
-  const token = (try workspace.get()).assistant.conversation.generation
-  workspace.send({ type: "interact", input: { tag: "SpeechFailure", token, failure } }, sentBy("Host")) catch () => undefined
+  const state = try workspace.get()
+  const token = state.assistant.conversation.generation
+  workspace.send({ type: "interact", input: { tag: "SpeechFailure", token, failure: failureWhile(state.device.connectivity === "Online", failure) } }, sentBy("Host")) catch () => undefined
 }
 
-effect function failWake(workspace: Workspaces.Shape, session: Workspace["wake"], text: string) {
+effect function failWake(workspace: Workspaces.Shape, session: Workspace["wake"], said: string) {
+  const text = (try workspace.get()).device.connectivity === "Online" ? said : speechFailureText("NoInternet")
   workspace.send({ type: "interact", input: { tag: "ServiceFailure", token: session.conversationVersion, text } }, sentBy("Host"),
     (state) => state.wake.phase === "AwaitingSpeech" && state.wake.generation === session.generation) catch () => undefined
 }

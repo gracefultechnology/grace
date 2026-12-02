@@ -310,7 +310,7 @@ it('Enter a website and understand loading or failure (spec/app/browser.md, "Sto
   await expect.poll(() => workspace().device.connectivity).toBe("Offline");
   await userEvent.click(page.getByRole("button", { name: "Internet" }));
   await expect.element(offlinePage).toBeVisible();
-  await expect.element(page.getByRole("button", { name: "Fix Wi-Fi" })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Connect", exact: true })).toBeVisible();
   await go("example.com/later", "https://example.com/later");
   await expect.element(offlinePage).toBeVisible();
   await later(loadWaitSeconds);

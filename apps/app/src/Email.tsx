@@ -197,6 +197,7 @@ function Mail({ registry, accountCan, accountSend, boxes, ...props }: MailProps)
   const home: WorkspaceEvent = { type: "visit", destination: "Home" };
   const frame = { onClose: fire(home), closeLabel: close, ...props };
   const accountSettings: WorkspaceEvent = { type: "chooseSettingsPage", page: "EmailCalendarSettings" };
+  const wifiSettings: WorkspaceEvent = { type: "chooseSettingsPage", page: "NetworkSettings" };
   if (showsConnect(registry))
     return <MailApp noAccount folder="inbox" messages={[]} onConnect={fire(accountSettings)} onAskGrace={askGrace("connectEmail")} {...frame} />;
 
@@ -351,7 +352,7 @@ function Mail({ registry, accountCan, accountSend, boxes, ...props }: MailProps)
         const event: MailEvent = outbox ? { type: "reopenQueued", operationId: ref } : { type: "readMail", kind: "OpenMessage", ref, approved: true };
         if (box?.can(event)) void box.send(event);
       }}
-      onFixWifi={askGrace("fixWifi")} {...frame} />
+      onConnectWifi={fire(wifiSettings)} {...frame} />
   );
 }
 

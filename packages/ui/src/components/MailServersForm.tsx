@@ -3,6 +3,7 @@ import { TriangleAlert } from "lucide-react";
 import { cn } from "../lib/cn.ts";
 import { Alert } from "./Alert.tsx";
 import { Button } from "./Button.tsx";
+import { FieldGroup, FormActions } from "./FieldGroup.tsx";
 import { PageText } from "./PageHeading.tsx";
 import { TextField } from "./TextField.tsx";
 
@@ -22,8 +23,6 @@ export type MailServersFormProps = Omit<ComponentProps<"form">, "onSubmit"> & {
   refused?: boolean;
   /** Called by Connect once both servers are typed; without it Connect is shown but cannot be pressed. */
   onConnect?: (servers: MailServers) => void;
-  /** Leaves the page; without it Cancel is not offered. */
-  onCancel?: () => void;
   /** Called by Ask Grace; without it Ask Grace is not offered. */
   onAskGrace?: () => void;
   /** Called by Look them up; without it Look them up is not offered. */
@@ -32,9 +31,9 @@ export type MailServersFormProps = Omit<ComponentProps<"form">, "onSubmit"> & {
 
 /**
  * Settings' page for the mail servers of an email the tablet could not set up by itself (prototype `accPage()` on
- * `servers`). The window's title is Mail settings.
+ * `servers`), in one grouped card with a full-width Connect. The window's title is Mail settings, and its Back leaves.
  * @model spec/app/accounts.md
- * @design packages/design-system/design.md#windows
+ * @design packages/design-system/design.md#forms
  */
 export function MailServersForm({
   domain,
@@ -42,7 +41,6 @@ export function MailServersForm({
   connecting = false,
   refused = false,
   onConnect,
-  onCancel,
   onAskGrace,
   onLookUp,
   lookup,
@@ -60,15 +58,17 @@ export function MailServersForm({
     event.preventDefault();
     if (ready) onConnect?.({ incoming: servers.incoming.trim(), outgoing: servers.outgoing.trim() });
   };
-  const field = (key: keyof MailServers, label: string) => (
+  const field = (key: keyof MailServers, label: string, last: boolean) => (
     <TextField
+      variant="row"
       label={label}
       value={servers[key]}
       onChange={(event) => setServers({ ...servers, [key]: event.target.value })}
       autoComplete="off"
       autoCapitalize="none"
       spellCheck={false}
-      className="mt-3.5 max-w-[620px]"
+      enterKeyHint={last ? "go" : "next"}
+      autoFocus={!last}
     />
   );
   return (
@@ -92,10 +92,12 @@ export function MailServersForm({
           These mail settings didn’t work. Check them on your email company’s help page, or ask Grace.
         </Alert>
       )}
-      {field("incoming", "Incoming mail server")}
-      {field("outgoing", "Outgoing mail server")}
-      <div className="mt-5 flex flex-wrap gap-3">
-        <Button type="submit" variant="prominent" size="pill" loading={connecting} disabled={!ready || !onConnect}>
+      <FieldGroup invalid={refused} className="mt-[18px]">
+        {field("incoming", "Incoming mail server", false)}
+        {field("outgoing", "Outgoing mail server", true)}
+      </FieldGroup>
+      <FormActions>
+        <Button type="submit" variant="main" size="pill" loading={connecting} disabled={!ready || !onConnect}>
           {connecting ? "Connecting…" : "Connect"}
         </Button>
         {onLookUp && (
@@ -103,9 +105,8 @@ export function MailServersForm({
             {lookup === "looking" ? "Looking them up…" : "Look them up"}
           </Button>
         )}
-        {onCancel && <Button variant="tinted" size="pill" onClick={onCancel}>Cancel</Button>}
         {onAskGrace && <Button variant="tinted" size="pill" onClick={onAskGrace}>Ask Grace</Button>}
-      </div>
+      </FormActions>
     </form>
   );
 }

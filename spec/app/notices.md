@@ -215,9 +215,8 @@ A cause that leaves several cards without news is said once, here, with its
 one fix, and the cards say only that they are not up to date. One banner
 shows at a time, the first of:
 
-- the tablet is not connected: "Not connected to the internet" over "Grace
-  can help you reconnect.", with Fix Wi-Fi, which opens the written steps on
-  the Wi-Fi page;
+- the tablet is not connected: "Not connected to the internet" over "Grace,
+  email and websites need it.", with Connect, which opens Settings › Wi‑Fi;
 - an account whose shown Email or Calendar needs her to sign in again: "<Name> needs you
   to sign in" over "Until you do, new email and appointments won't come
   in.", with Sign in, which opens that account's sign-in;

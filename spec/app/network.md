@@ -29,7 +29,7 @@ this model.
 > understand whether joining succeeded. When Wi-Fi requires web sign-in,
 > I sign in on the network's page in Grace's browser and return to her.
 > I never need Android's settings. I can cancel from Grace’s private
-> password entry.
+> password entry, and I can forget the network the tablet is on.
 
 ### A selected network has one current join attempt
 
@@ -40,7 +40,10 @@ identify a security context. The adapter reports as remembered only the
 network the tablet is on once Android has validated it. The displayed four-row preview is not a limit
 on discovery or supported networks. A network can be chosen only from a
 list the OS reported. A remembered or open network joins at once, and a
-password network asks for its password.
+password network asks for its password. The network chosen moves up at
+once into the top card, the one network the tablet is on or joining, and
+leaves the list below; offline with nothing chosen, that card says to choose
+a network below and offers no button, because the networks are right there.
 
 ```quint
 type NetworkActor = Person | OperatingSystem
@@ -53,13 +56,13 @@ type Discovery = Scanning | WifiOff | Unmanaged | NoNetworks | NetworksFound({ n
 type NetworkJoin = {
   selected: Network, phase: JoinPhase, version: int, errors: int,
   entryReady: bool, privateVisible: bool, explanation: str,
-  expanded: bool, discovery: Discovery
+  expanded: bool, discovery: Discovery, detail: bool, forgetAsked: bool
 }
 pure val noNetwork: Network = { id: "", authentication: OpenNetwork, remembered: false }
 pure val initial: NetworkJoin = {
   selected: noNetwork, phase: Selecting, version: 0, errors: 0,
   entryReady: false, privateVisible: false, explanation: "", expanded: false,
-  discovery: Scanning
+  discovery: Scanning, detail: false, forgetAsked: false
 }
 pure def cleared(version: int, n: NetworkJoin): NetworkJoin = {
   ...initial, version: version, expanded: n.expanded, discovery: n.discovery
@@ -121,7 +124,7 @@ those of Grace's join call: connected (joined), wrong password (rejected),
 not connected (unavailable) and a sign-in page (portal). Only a password
 network can reject its password, and rejected credentials return to
 password entry with the OS's explanation. The second
-rejection offers the written Fix Wi-Fi steps, and further rejections keep a
+rejection offers the written steps and Ask Grace to help, and further rejections keep a
 calm route to the network's administrator; there is no hard retry cap or
 guessed credential validation. Unavailable networks show failure with an
 explicit retry action, which asks for the password again because it was
@@ -176,14 +179,16 @@ pure def lawOnlyCurrentObservedNetworkConfirms(n: NetworkJoin, networkId: str, v
 pure def helpOffered(n: NetworkJoin): bool = n.errors >= 2 or n.phase == JoinFailed
 pure def canRetry(n: NetworkJoin, by: NetworkActor): bool = by == Person and n.phase == JoinFailed
 pure def retry(n: NetworkJoin, by: NetworkActor): NetworkJoin = {
-  ...n, phase: attemptPhase(n.selected), version: n.version + 1, explanation: ""
+  ...n, phase: attemptPhase(n.selected), version: n.version + 1, explanation: "", detail: false, forgetAsked: false
 }
 pure def sometimesJoinUnconfirmed(n: NetworkJoin): bool = n.phase == JoinUnconfirmed
 ```
 
 ### Wi-Fi sign-in opens in Grace's browser
 
-Outside private password entry, Grace offers sign-in when Android reports that
+When the join Grace started reports a sign-in page, the network's page opens
+by itself; the person does not have to find a Sign in button first. Outside
+private password entry, Grace offers sign-in when Android reports that
 a connected Wi-Fi network needs it (including when the connection was made
 before opening Grace's Wi-Fi page or another connection is the default), or
 while the selected join is waiting for sign-in and Android has not validated
@@ -204,8 +209,8 @@ pure def wifiSignInOffered(n: NetworkJoin, wifiNeedsSignIn: bool, wifiValidated:
 
 ### Cancel closes private password entry
 
-Cancel on Grace’s private password form clears that form and returns to the
-last scan. Once it exits an attempt, a callback for that attempt cannot
+Back in the header of Grace’s private password form cancels it: it clears
+that form and returns to the last scan. Once it exits an attempt, a callback for that attempt cannot
 restore it.
 
 ```quint
@@ -236,6 +241,37 @@ pure val reportValues = Set(goodReport, { ...goodReport, version: 2 },
   { ...goodReport, result: RejectedCredentials, explanation: "Check private details" },
   { ...goodReport, version: 2, result: RejectedCredentials, explanation: "Check private details" },
   { ...goodReport, version: 3, result: RejectedCredentials, explanation: "Check private details" })
+```
+
+### Forgetting the network takes the person's confirmation
+
+The connected network opens to its own page, whose one action is Forget
+this network. Forgetting disconnects the tablet and stops it joining that
+network by itself, so it is never done on one tap: a dialog asks first, and
+Keep it closes the dialog with nothing changed. Back leaves the page. Only
+the person can open the page, ask, keep or forget, and not while a join is
+under way or a password is being typed. Forgetting ends any join attempt and
+returns to the list; whether the tablet is then offline is Android's next
+report.
+
+```quint
+pure def canOpenDetail(n: NetworkJoin, by: NetworkActor): bool =
+  by == Person and not(n.detail) and n.phase != Joining and n.phase != PrivateEntry
+pure def openDetail(n: NetworkJoin, by: NetworkActor): NetworkJoin = { ...n, detail: true, forgetAsked: false }
+pure def canCloseDetail(n: NetworkJoin, by: NetworkActor): bool = by == Person and n.detail
+pure def closeDetail(n: NetworkJoin, by: NetworkActor): NetworkJoin = { ...n, detail: false, forgetAsked: false }
+pure def canAskForget(n: NetworkJoin, by: NetworkActor): bool = by == Person and n.detail and not(n.forgetAsked)
+pure def askForget(n: NetworkJoin, by: NetworkActor): NetworkJoin = { ...n, forgetAsked: true }
+pure def canKeepNetwork(n: NetworkJoin, by: NetworkActor): bool = by == Person and n.forgetAsked
+pure def keepNetwork(n: NetworkJoin, by: NetworkActor): NetworkJoin = { ...n, forgetAsked: false }
+pure def canForget(n: NetworkJoin, by: NetworkActor): bool = by == Person and n.detail and n.forgetAsked
+pure def forget(n: NetworkJoin, by: NetworkActor): NetworkJoin = cleared(n.version + 1, n)
+pure def alwaysForgetIsAskedOnTheNetworkPage(n: NetworkJoin): bool = n.forgetAsked implies n.detail
+pure def alwaysNetworkPageIsOutsideAJoin(n: NetworkJoin): bool =
+  n.detail implies (n.phase != Joining and n.phase != PrivateEntry)
+pure def lawForgettingNeedsConfirmation(n: NetworkJoin, by: NetworkActor): bool =
+  canForget(n, by) implies (n.forgetAsked and by == Person)
+pure def sometimesForgetAsked(n: NetworkJoin): bool = n.forgetAsked
 ```
 
 ## Story: See why no networks are listed

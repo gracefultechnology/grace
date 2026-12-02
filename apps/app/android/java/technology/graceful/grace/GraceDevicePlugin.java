@@ -134,6 +134,20 @@ public class GraceDevicePlugin extends Plugin {
   }
  }
 
+ @PluginMethod public void forgetWifi(PluginCall call) {
+  String ssid = call.getString("ssid");
+  if (!GraceDeviceOwner.manages(getContext())) {
+   call.reject("Grace does not manage this tablet", "NOT_MANAGED");
+  } else if (ssid == null || ssid.isEmpty()) {
+   call.reject("No network to forget", "INVALID_ARGUMENT");
+  } else {
+   getBridge().executeOnMainThread(() -> {
+    new GraceWifiJoin(getContext()).forget(ssid);
+    call.resolve();
+   });
+  }
+ }
+
  @PluginMethod public void setVolume(PluginCall call) {
   Integer step = call.getInt("step");
   if (step == null || step < audio.getStreamMinVolume(MEDIA) || step > audio.getStreamMaxVolume(MEDIA)) {

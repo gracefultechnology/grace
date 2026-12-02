@@ -52,8 +52,8 @@ export const meta: ComponentMeta<RailPopoverProps> = {
       icon: <WifiSlash size={30} />,
       value: "Not connected",
       children: undefined,
-      note: "Email and the internet need it. Grace can help you reconnect.",
-      actions: <Button variant="prominent" size="pill"><Wifi aria-hidden size={22} strokeWidth={2.2} />Fix Wi-Fi</Button>,
+      note: "Grace, email and websites need it.",
+      actions: <Button variant="prominent" size="pill"><Wifi aria-hidden size={22} strokeWidth={2.2} />Connect</Button>,
     },
   },
   decorator: (story) => (
