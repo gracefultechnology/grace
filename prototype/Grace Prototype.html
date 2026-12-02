@@ -2071,8 +2071,8 @@ function drawPop(){const box=$('axPop');$('screen').classList.toggle('popup',!!X
   <div class="a-s" style="margin-top:16px">${X.muted?'Grace will show her words on screen while you’re muted.':'Grace’s voice, videos and sounds all use this volume.'}</div>
   <div class="a-btns" style="margin-top:18px">${X.muted?`<button class="a-btn prom" data-ax="unmute">${axi('spk',22,2.2)}Unmute</button>`:`<button class="a-btn" data-ax="mute" style="background:rgba(255,255,255,.7)">${axi('spk0',22,2.2)}Mute</button>`}</div>`;
  else if(X.pop==='Ask')h=`<div class="a-h">Grace is offline<span class="v"></span></div><div class="a-s" style="margin-top:12px">${NETSAY[X.cause||'wifi']}</div><div class="a-btns" style="margin-top:18px"><button class="a-btn prom" data-ax="fixwifi">${netBtn()}</button></div>`;
- else h=X.online?`<div class="a-h">Wi-Fi<span class="v"></span></div><div style="margin-top:12px"><div class="a-ttl">${esc(X.wifi.cur)}</div><div class="a-s">Connected · Strong signal</div></div><div class="a-btns" style="margin-top:18px"><button class="a-btn" data-ax="otherNet" style="background:rgba(255,255,255,.7)">Choose another network</button></div>`
-  :`<div class="a-h">Wi-Fi<span class="v"></span></div>${noInet()?`<div style="margin-top:12px"><div class="a-ttl">${esc(X.wifi.cur)}</div><div class="a-s">Connected, but no internet</div></div>`:`<div class="a-s" style="margin-top:12px">Not connected</div>`}<div class="a-btns" style="margin-top:18px"><button class="a-btn prom" data-ax="fixwifi">${netBtn()}</button></div>`;
+ else h=X.online?`<div class="a-h">Wi-Fi<span class="v"></span></div><div class="a-row" data-ax="popnet" style="margin-top:16px;cursor:pointer"><span style="color:#1E7A46;display:flex">${axi('check',30,2.6)}</span><div><div class="a-ttl">${esc(X.wifi.cur)}</div><div class="a-sub">Connected · Strong signal</div></div><span class="chev">${axi('chevR',26,2.4)}</span></div><div class="a-btns" style="margin-top:18px"><button class="a-btn" data-ax="otherNet" style="background:rgba(255,255,255,.7)">Choose another network</button></div>`
+  :`<div class="a-h">Wi-Fi<span class="v"></span></div>${noInet()?`<div class="a-row" data-ax="popnet" style="margin-top:16px;cursor:pointer">${noNet(30)}<div><div class="a-ttl">${esc(X.wifi.cur)}</div><div class="a-sub">Connected, but no internet</div></div><span class="chev">${axi('chevR',26,2.4)}</span></div>`:`<div class="a-s" style="margin-top:12px">Not connected</div>`}<div class="a-btns" style="margin-top:18px"><button class="a-btn prom" data-ax="fixwifi">${netBtn()}</button></div>`;
  h=h.replace(/<span class="v">([^<]*)<\/span><\/div>/,'<span class="v" style="margin-left:12px">$1</span><span style="flex:1"></span><button class="rpx" data-ax="popclose" aria-label="Close">'+axi('x',22,2)+'</button></div>');
  box.innerHTML=`<div class="popdim" data-ax="popclose"></div><div class="rpop" style="top:${top}px;--ay:${(r.top-sr.top)/sc+r.height/sc/2-top-10}px">${h}</div>`;
  {const el=box.querySelector('.rpop'),H=sr.height/sc,fit=Math.min(top,H-20-el.offsetHeight);if(fit<top){el.style.top=fit+'px';el.style.setProperty('--ay',((r.top-sr.top)/sc+r.height/sc/2-fit-10)+'px');}} /* a note near the bottom (Ask Grace) stays on screen, its arrow still at the button */
@@ -2664,6 +2664,7 @@ function axClick(e){const t=e.target.closest('[data-ax]');if(!t)return;const [k,
   case 'netbanx':X.netBanX=true;break;
   case 'bandismiss':X.banner=null;break;
   case 'gclose':X.guide=null;break;
+  case 'popnet':X.pop=null;drawPop();S.view='settings';X.set.page='Wi-Fi';Object.assign(X.wifi,{join:null,forgetAsk:null,steps:false,detail:X.online?X.wifi.cur:null});break;
   case 'popclose':X.pop=null;drawPop();render();return;
   default:return;}
  e.stopPropagation();render();}
