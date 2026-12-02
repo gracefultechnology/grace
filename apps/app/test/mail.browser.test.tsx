@@ -22,6 +22,7 @@ import { AccountActions } from "../src/graceAccount.vibe";
 import { client, expire, outage, script, signIn } from "./cloud.vibe";
 import { actOnScreen, allowOutlook, browserAccountResponse, connected, tabletView } from "./screen.tsx";
 import "../src/main.css";
+import { sentBy } from "../src/actors.auth.vibe";
 
 actOnScreen();
 
@@ -111,7 +112,7 @@ async function start(withAccounts = true, tabletCalendar?: CalendarView) {
       });
       expect(restored.messages.map((message) => message.identity)).toEqual(expect.arrayContaining(box.messages.map((message) => message.identity)));
     },
-    workspaceEvent: (event: WorkspaceEvent) => act(() => runtime.runPromise(Effect.flatMap(Workspaces, (desk) => desk.send(event, "Person")))),
+    workspaceEvent: (event: WorkspaceEvent) => act(() => runtime.runPromise(Effect.flatMap(Workspaces, (desk) => desk.send(event, sentBy("Person"))))),
     browserTabs: () => runtime.runPromise(Effect.flatMap(Workspaces, (desk) => Effect.map(desk.get(), (w) => w.browser.tabs.map((tab) => [tab.id, tabUrl(tab), tab.manualSignIn])))),
     pendingLink: (account: number) => runtime.runPromise(Effect.gen(function*() {
       const shelf = yield* Instances;
@@ -147,7 +148,7 @@ async function start(withAccounts = true, tabletCalendar?: CalendarView) {
       await expect.poll(() => runtime.runPromise(Effect.flatMap(Workspaces, (workspace) =>
         Effect.map(workspace.get(), ({ device }) => device.connectivity)))).toBe(availability);
     },
-    person: (event: AccountEvent) => act(() => runtime.runPromise(Effect.flatMap(Effect.service(AccountsMachine), (a) => a.send(event, "AccountPerson")))),
+    person: (event: AccountEvent) => act(() => runtime.runPromise(Effect.flatMap(Effect.service(AccountsMachine), (a) => a.send(event, sentBy("AccountPerson"))))),
     company: async () => Schema.decodeUnknownSync(Kept)(await (await fetch(new URL("/fake/account", cloud), { headers: { authorization: `Bearer ${secret}` } })).json()),
   };
 }

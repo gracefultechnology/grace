@@ -173,6 +173,8 @@ it is missing, where it is missing it.
   Settings › Wi‑Fi. It says the goal, not "Fix": often nothing is broken and no network is chosen yet. Grace needs
   the internet to talk, so she is never the first stop; Home's banner names her ("Grace, email and websites need
   it.") so nothing else has to.
+- **One colour.** What the tablet says about having no internet is grey (`bubble-system`) with a white pill, in Grace's
+  window and in an app's banner alike. A dark `primary` banner is kept for what needs her, such as signing in again.
 - **Quiet consequences.** What is saved stays, with "Last updated" in place of its status. Controls stay as they
   are and explain when tapped ("Websites need the internet."), never greyed into looking broken.
 - **Grace.** The Ask Grace orb is the one exception to greying: her voice is in the cloud, so offline she cannot

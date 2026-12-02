@@ -162,15 +162,17 @@ export function CalendarApp({
             {saveError}
           </Alert>
         )}
-        <CalendarEventForm
-          id={formId}
-          disabled={saving}
-          onSubmit={(submitted) => {
-            submitted.preventDefault();
-            if (canSave && !saving) onSave?.();
-          }}
-          {...fields}
-        />
+        <div tabIndex={saving ? 0 : undefined} className="outline-none">
+          <CalendarEventForm
+            id={formId}
+            disabled={saving}
+            onSubmit={(submitted) => {
+              submitted.preventDefault();
+              if (canSave && !saving) onSave?.();
+            }}
+            {...fields}
+          />
+        </div>
       </AppWindow>
     );
   }

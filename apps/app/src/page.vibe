@@ -9,6 +9,7 @@ import { type AndroidOutcome, type Event as WebsiteEvent, Machine as WebsiteRequ
 import { type Corners, NativePage, type PageEvent } from "./nativePage.vibe"
 import { PageId, type RequestKey, Url } from "./nativePage.schema.ts"
 import { type OpenPrivateVerificationApp, type PrivateVerificationApp, privateViewPlugin, webView } from "./surfacePlugin.ts"
+import { sentBy } from "./actors.auth.vibe"
 
 type Measured = { page: Rect; corners: Corners; controls: Rect[] }
 
@@ -241,7 +242,7 @@ effect function watchPage(layer: PageLayers.Shape, onMeasured: () => void!!) {
 }
 
 effect function report(workspace: Workspaces.Shape, event: Event) {
-  return workspace.send(event, "Host") catch effect (error) => match (error) {
+  return workspace.send(event, sentBy("Host")) catch effect (error) => match (error) {
     when Rejected: undefined;
   }
 }
@@ -459,7 +460,7 @@ effect function reopenWhenOnline(workspace: Workspaces.Shape) {
   const reconnected = Stream.filter(Stream.drop(Stream.changes(Stream.map(workspace.changes, (w) => w.device.connectivity === "Online")), 1), (online) => online)
   try Stream.runForEach(reconnected, () => effect {
     const { browser } = try workspace.get()
-    workspace.send({ type: "changePage", browserInput: { tag: "ReopenWhenOnline", id: browser.selected, revision: browser.revision } }, "Host") catch () => undefined
+    workspace.send({ type: "changePage", browserInput: { tag: "ReopenWhenOnline", id: browser.selected, revision: browser.revision } }, sentBy("Host")) catch () => undefined
   })
 }
 
@@ -505,7 +506,7 @@ function browserCommands(workspace: Workspaces.Shape, layer: PageLayers.Shape, n
       try Queue.offer(signals, Signal.Person({ event }))
     },
     effect closeBrowser() {
-      try workspace.send({ type: "closeBrowser" }, "Person")
+      try workspace.send({ type: "closeBrowser" }, sentBy("Person"))
       try Queue.offer(signals, Signal.ClosedBrowser())
     },
   }
@@ -588,7 +589,7 @@ effect function makePageHost(openApp: OpenPrivateVerificationApp | undefined) {
   const paused = new Set<PageId>()
 
   effect function website(event: WebsiteEvent, by: WebsiteActor) {
-    const result = requests.send(event, by) catch (error) => match (error) {
+    const result = requests.send(event, sentBy(by)) catch (error) => match (error) {
       when RequestRejected: undefined;
     }
     if (result !== undefined) for (const reply of result.out) try answer(reply)

@@ -10,6 +10,7 @@ import { wifiPlugin } from "./surfacePlugin.ts";
 import { graceWifi } from "./preferencesPlugin.ts";
 import { shallowEqual, useWorkspaceActions, useWorkspaceSelector } from "./useApp.ts";
 import { type Offer, WifiPage, ssidOf, wifiPage } from "./wifi.vibe";
+import { sentBy } from "./actors.auth.vibe";
 
 export type WifiRuntime = ManagedRuntime.ManagedRuntime<WifiPage | Machine, never>;
 
@@ -172,7 +173,7 @@ export function WifiNetworks({ runtime, online, onSignIn, frame }: { runtime: Wi
   const { nearby: offers, connected: identified, signInRequired, wifiValidated } = useSyncExternalStore(pageStore.subscribe, pageStore.getOffers, pageStore.getOffers);
   const offersById = useMemo(() => new Map(offers.map((offer) => [offer.network.id, offer])), [offers]);
   if (!n || !page) return <SettingsApp {...frame}>{null}</SettingsApp>;
-  const person = (event: Event) => { if (can(event, "Person")) void send(event, "Person"); };
+  const person = (event: Event) => { if (can(event, "Person")) void send(event, sentBy("Person")); };
   const run = (effect: Effect.Effect<void>) => void runtime.runPromise(effect);
   const attempt = (effect: Effect.Effect<void>) => void runtime.runPromise(Effect.andThen(effect, Effect.flatMap(Effect.service(Machine), (machine) => machine.get())))
     .then((next) => { if (next.phase === "PortalEntry") onSignIn(); }, () => undefined);

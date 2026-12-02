@@ -38,10 +38,11 @@ import { walkthrough } from "./walkthrough.vibe"
 import { pageHost } from "./page.vibe"
 import { accountPlugin, reminderPlugin, type AccountBridge, type ReminderPlugin } from "./accountPlugin.ts"
 import { notices } from "./notices.vibe"
+import { sentBy } from "./actors.auth.vibe"
 
 // spec/app/shell.md, "Startup distinguishes a usable shell from a recoverable startup failure": the interface is up.
 const started = Layer.effectDiscard(effect {
-  try Effect.orDie((try Workspaces).send({ type: "changeLifecycle", lifecycle: "StartupSucceeded" }, "Host"))
+  try Effect.orDie((try Workspaces).send({ type: "changeLifecycle", lifecycle: "StartupSucceeded" }, sentBy("Host")))
 })
 
 /** The OS keyboard over the interface: its height in CSS pixels, 0 while it is closed, starting with the current one. */
@@ -73,7 +74,7 @@ const connectivity = (wifi: WiFiPlugin | undefined) => Layer.effectDiscard(effec
     const { device } = try workspace.get()
     const availability = { connection, reasoning: device.reasoningAvailable, microphone: device.microphoneAllowed, observation: device.observationAllowed }
     if (connection === device.connectivity) return
-    workspace.send({ type: "setAvailability", availability }, "Host") catch () => undefined
+    workspace.send({ type: "setAvailability", availability }, sentBy("Host")) catch () => undefined
     if (device.connectivity === "Online") try tellNoInternet(workspace)
   })
 })

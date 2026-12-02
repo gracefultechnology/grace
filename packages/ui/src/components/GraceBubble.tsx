@@ -72,7 +72,7 @@ export const GraceBubble = memo(function GraceBubble({
                 — <span className="ml-3.5 text-lead-ink italic">{stopped}</span>
               </>
             )}
-            {action && !removed && <span className="mt-3 mb-1.5 flex">{action}</span>}
+            {action !== undefined && !removed && <span className="mt-3 mb-1.5 flex">{action}</span>}
           </span>
         )}
       </div>

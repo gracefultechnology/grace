@@ -7,6 +7,7 @@ import type { Attached } from "./connector.vibe"
 import { HeldFile } from "./instances.vibe"
 import type { FilesPort } from "./filesPlugin.ts"
 import { browserFiles } from "./webFiles.vibe"
+import { sentBy } from "./actors.auth.vibe"
 
 export const fileId = Schema.String.check(Schema.isPattern(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/))
 export schema FileLease { lease: fileId }
@@ -98,21 +99,21 @@ export const library = Layer.effect(Library, effect {
   effect function recorded(actual: FilesPort, lease: string, owner: string, chosen: readonly SavedFile[], authorization: string, write: boolean!unknown) {
     const files = try Effect.provide(Files, machine())
     if (!canLoadForSave(try files.get(), lease, "FileHost")) return "WriteFailed" as const
-    try files.send({ type: "loadForSave", owner: lease }, "FileHost")
+    try files.send({ type: "loadForSave", owner: lease }, sentBy("FileHost"))
     const loading = try files.get()
     const catalog = Schema.decodeUnknownEffect(FileCatalog)(try tryPromise(() => actual.list({ lease }))) catch () => undefined
     const entries = catalog?.entries.flatMap((entry) => entry.source ? [entry.source] : []) ?? []
     try files.send({ type: "loadCatalog", catalogReport: { owner: lease, generation: loading.generation,
-      entries, succeeded: catalog !== undefined, evidence: catalog ? lease : "" } }, "FileStore")
+      entries, succeeded: catalog !== undefined, evidence: catalog ? lease : "" } }, sentBy("FileStore"))
     const library = try files.get()
     if (!library.loaded) return library.feedback
     const fileImport = { owner: lease, generation: library.generation, entries: [...chosen], authorization }
     if (!canSaveFiles(library, fileImport, "FileHost")) return "WriteFailed" as const
-    try files.send({ type: "saveFiles", fileImport }, "FileHost")
+    try files.send({ type: "saveFiles", fileImport }, sentBy("FileHost"))
     const writing = try files.get()
     try SubscriptionRef.set(status, writing)
     const stored = write catch () => false
-    try files.send({ type: "writeResult", fileReceipt: { owner: lease, generation: writing.generation, id: "", succeeded: stored, evidence: stored ? lease : "" } }, "FileStore")
+    try files.send({ type: "writeResult", fileReceipt: { owner: lease, generation: writing.generation, id: "", succeeded: stored, evidence: stored ? lease : "" } }, sentBy("FileStore"))
     const after = try files.get()
     if (filesAccount((try setup.get()).graceAccount) !== owner) return "WriteFailed" as const
     try SubscriptionRef.set(status, after)

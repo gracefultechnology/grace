@@ -587,8 +587,8 @@ its Connect goes.
 pure def toldByTablet(message: Message): bool =
   message.author == GraceMessage and message.text == speechFailureText(NoInternet)
 pure def offersConnect(online: bool, message: Message): bool = not(online) and toldByTablet(message)
-pure def lawConnectIsOfferedOnlyOffline(message: Message): bool =
-  not(offersConnect(true, message)) and
+pure def lawConnectIsOfferedOnlyOffline(author: MessageAuthor, text: str): bool =
+  not(offersConnect(true, { author: author, text: text })) and
   offersConnect(false, { author: GraceMessage, text: speechFailureText(NoInternet) })
 ```
 

@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { TriangleAlert, WifiOff } from "lucide-react";
+import { TriangleAlert, Wifi } from "lucide-react";
 import { AppWindow, type AppWindowProps } from "./AppWindow.tsx";
 import { Banner, BannerButton, type BannerProps } from "./Banner.tsx";
 import { Button } from "./Button.tsx";
@@ -10,6 +10,7 @@ import { MailMessageRow, mailIcons, type MailContact } from "./MailMessageRow.ts
 import { MailNotice } from "./MailNotice.tsx";
 import { ListRow } from "./ListRow.tsx";
 import { PageHeading, PageText } from "./PageHeading.tsx";
+import { WifiSlash } from "./Rail.tsx";
 import { Skeleton } from "./Skeleton.tsx";
 import { Spinner } from "./Spinner.tsx";
 import { SearchField } from "./TextField.tsx";
@@ -187,7 +188,7 @@ export function MailApp({
       >
         {status === "offline" || banners ? (
           <div className="mb-4 flex flex-col gap-4">
-            {status === "offline" && <Banner tone="dark" icon={<WifiOff size={28} strokeWidth={2} />} title={l.offline} line={l.offlineLine} actions={onConnectWifi && <BannerButton onClick={onConnectWifi}>{l.connectWifi}</BannerButton>} />}
+            {status === "offline" && <Banner tone="system" icon={<WifiSlash size={28} className="text-destructive" />} title={l.offline} line={l.offlineLine} actions={onConnectWifi && <BannerButton onClick={onConnectWifi}><Wifi aria-hidden size={22} strokeWidth={2.2} />{l.connectWifi}</BannerButton>} />}
             {banners}
           </div>
         ) : null}

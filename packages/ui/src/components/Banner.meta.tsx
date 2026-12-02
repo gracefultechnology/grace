@@ -45,7 +45,7 @@ export const connectCalendar: BannerProps = {
 
 export const meta: ComponentMeta<BannerProps> = {
   args: reminder,
-  examples: { Offline: offline, "Dark with Not now": connectCalendar },
+  examples: { Offline: offline, System: { tone: "system", icon: <WifiSlash size={28} />, title: "No internet right now", line: "You can still read your emails.", actions: <BannerButton>Connect</BannerButton> }, "Dark with Not now": connectCalendar },
   decorator: (story) => <div className="w-[682px] bg-gradient-frame-soft p-6">{story()}</div>,
   play: {
     "Dark with Not now": async ({ canvasElement }: { canvasElement: HTMLElement }) => {

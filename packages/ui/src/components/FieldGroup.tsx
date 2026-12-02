@@ -59,10 +59,10 @@ export function FieldRow({ label, htmlFor, hint, action, children, className, ..
       <Label id={id} htmlFor={htmlFor} className={cn(htmlFor && "cursor-text after:absolute after:inset-0")}>
         {label}
       </Label>
-      {hint && <p className="mb-1 text-label font-medium text-muted-foreground">{hint}</p>}
+      {hint !== undefined && <p className="mb-1 text-label font-medium text-muted-foreground">{hint}</p>}
       <div className="relative flex min-h-11 items-center gap-3 text-body-lg leading-none font-normal text-foreground">
         {children}
-        {action && <span className="ml-auto flex shrink-0">{action}</span>}
+        {action !== undefined && <span className="ml-auto flex shrink-0">{action}</span>}
       </div>
     </div>
   );
