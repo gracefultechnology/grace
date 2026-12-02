@@ -228,6 +228,7 @@ effect function walkthroughStepOutcome(workspace: Workspaces.Shape, guide: Walkt
   switch (result.kind) {
     case "Applied": return "Applied"
     case "NeedsPerson": return "NeedsPerson"
+    case "NotFound": return "NotFound"
     case "BlockedOrigin": return "BlockedOrigin"
     case "NeedsCommitApproval": {
       if (allowAutoStage) {

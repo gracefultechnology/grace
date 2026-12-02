@@ -508,7 +508,10 @@ it.live("Control prioritization, private-field notice, delayed SPA confirmation 
     const paySummary = try guide.observe()
     const payLines = paySummary ? formatRedactedPageLines(paySummary).join("\n") : ""
     const filled = try guide.step({ operation: "fill", target: "[e-amount]", value: "1.00" })
+    const missingTarget = try guide.step({ operation: "click", target: "Missing button" })
+    const afterMissingPhase = (try desk.get()).execution.phase
     const movedToVerify = try guide.step({ operation: "click", target: "e-next" })
+    const traceAfterVerify = try guide.trajectory()
     const verifySummary = try guide.currentSummary()
     const review = buildWalkthroughReview({
       workspace: try desk.get(),
@@ -535,7 +538,10 @@ it.live("Control prioritization, private-field notice, delayed SPA confirmation 
       signinBtnStepKind: signinBtnStep.kind,
       payControlsKeepForm: payLines.includes("[e-amount]") && payLines.includes("[e-next]") && payLines.includes("#/dashboard/bills"),
       filledKind: filled.kind,
+      missingTargetKind: missingTarget.kind,
+      afterMissingPhase,
       movedKind: movedToVerify.kind,
+      completedSteps: traceAfterVerify.filter((entry) => entry.gateVerdict === "allowed" && entry.readbackVerified).map((entry) => `${entry.action}:${entry.targetLabel ?? ""}`),
       staged,
       approved,
       finalStage: final.commitment.stage,
@@ -552,7 +558,10 @@ it.live("Control prioritization, private-field notice, delayed SPA confirmation 
       signinBtnStepKind: "NeedsPerson",
       payControlsKeepForm: true,
       filledKind: "Applied",
+      missingTargetKind: "NotFound",
+      afterMissingPhase: "Observed",
       movedKind: "Applied",
+      completedSteps: ["follow:Sign in", "fill:Payment amount", "click:Next"],
       staged: true,
       approved: true,
       finalStage: "Resolved",

@@ -37,6 +37,7 @@ export type WalkthroughStepOutcome =
   | { readonly kind: "Applied"; readonly summary: RedactedPageSummary }
   | { readonly kind: "NeedsPerson"; readonly target: string; readonly reason: string }
   | { readonly kind: "NeedsCommitApproval"; readonly target: string; readonly label: string }
+  | { readonly kind: "NotFound"; readonly target: string; readonly reason: string }
   | { readonly kind: "BlockedOrigin"; readonly origin: string }
   | { readonly kind: "Refused"; readonly reason: string }
 
@@ -434,6 +435,7 @@ effect function beginTask(deps: WalkthroughDeps, request: BeginWalkthroughReques
   deps.prep.send({ type: "begin", key: subject, evidence: parsed.href }, "Person") catch () => undefined
   try Ref.set(deps.progress, { tag: "NoLinkedAttempt" })
   try Ref.set(deps.lastReview, undefined)
+  try Ref.set(deps.trace, [])
   try observeCurrent(deps)
   return true
 }
@@ -521,10 +523,9 @@ effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughReque
     current.controls.find((item) => item.label.toLowerCase() === requestedTarget.toLowerCase())
   resolvedId = targetControl?.id ?? requestedTarget
   const targetInfo = current.targets.find((item) => item.id === resolvedId)
-  const consequence = targetInfo?.consequence ?? "PersonOnly"
-  const traceIndex = (try Ref.get(deps.trace)).length + 1
+  const consequence = targetInfo?.consequence ?? "Routine"
   const baseTrace = {
-    step: traceIndex,
+    step: (try Ref.get(deps.trace)).length + 1,
     timestamp: new Date(startedAt).toISOString(),
     urlOriginPath: originPathOf(current.url),
     domRevision: current.domRevision,
@@ -533,9 +534,21 @@ effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughReque
     darkPatternFlags: [...current.darkPatternWarnings],
     action: request.operation,
     targetRef: resolvedId,
+    ...(targetControl?.label ? { targetLabel: targetControl.label } : {}),
     consequence,
   }
-  if (targetInfo === undefined || !targetInfo.inReach || consequence === "PersonOnly") {
+  if (targetInfo === undefined) {
+    const missingReason = "Target not found on the current page; choose an exact id from Visible controls."
+    try recordTrace(deps, {
+      ...baseTrace,
+      gateVerdict: "refused",
+      readbackVerified: false,
+      reason: missingReason,
+      latencyMs: Math.max(0, (try Clock.currentTimeMillis) - startedAt),
+    })
+    return { kind: "NotFound", target: resolvedId, reason: missingReason }
+  }
+  if (!targetInfo.inReach || consequence === "PersonOnly") {
     deps.workspace.send({
       type: "leaveToPerson",
       operationRequest: buildWorkspaceOpRequest(w0, resolvedId, "", "PrivateEntry"),
@@ -626,6 +639,7 @@ effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughReque
   }
   const tab = activeTab(dispatched.state.browser)
   const id = PageId.make(`tab-${tab.id}`)
+  let executedOperation: WalkthroughStepOperation = effectiveRequest.operation
   let execution = deps.page.executePage(id, current.documentId, command) catch () => undefined
   let { ok, errText } = actionOutcome(execution)
   if (!ok && errText !== undefined && /^POLICY_BLOCKED\b/u.test(errText) &&
@@ -640,6 +654,7 @@ effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughReque
       expiresAt,
     )
     if (followCommand !== undefined) {
+      executedOperation = "follow"
       execution = deps.page.executePage(id, current.documentId, followCommand) catch () => undefined
       const retried = actionOutcome(execution)
       ok = retried.ok
@@ -674,6 +689,7 @@ effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughReque
   }
   try recordTrace(deps, {
     ...baseTrace,
+    action: executedOperation,
     gateVerdict: ok && after !== undefined ? "allowed" : policyBlocked ? "handoff-person" : "refused",
     readbackVerified: ok && after !== undefined,
     ...(ok && after !== undefined ? {} : { reason: policyBlocked ? handoffMessage : (errText ?? "Readback did not match.") }),
@@ -1043,6 +1059,7 @@ effect function approveTaskCommitment(deps: WalkthroughDeps, token?: number, tex
     darkPatternFlags: summary ? [...summary.darkPatternWarnings] : [],
     action: "approveCommitment",
     targetRef: pending.targetId,
+    ...(pending.label ? { targetLabel: pending.label } : {}),
     consequence: "Commit",
     gateVerdict: ok && after !== undefined ? "allowed" : "refused",
     readbackVerified: ok && after !== undefined,

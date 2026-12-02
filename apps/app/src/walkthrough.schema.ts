@@ -88,6 +88,7 @@ export const WalkthroughTrajectoryEntry = Schema.Struct({
   darkPatternFlags: Schema.Array(Schema.String),
   action: Schema.String,
   targetRef: Schema.optional(Schema.String),
+  targetLabel: Schema.optional(Schema.String),
   consequence: Schema.Literals(["Routine", "AskFirst", "PersonOnly", "Commit"]),
   gateVerdict: Schema.Literals(["allowed", "handoff-person", "commit-approval-required", "blocked-origin", "refused"]),
   readbackVerified: Schema.Boolean,
