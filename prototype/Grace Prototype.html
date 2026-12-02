@@ -426,6 +426,7 @@ button:disabled{opacity:.45;cursor:not-allowed}
 .webnote{position:absolute;left:0;right:0;top:110px;display:flex;flex-direction:column;align-items:center;text-align:center;font-family:Figtree,Arial,sans-serif;color:#202124}
 .webnote .wi{width:72px;height:72px;border-radius:22px;background:#fff;display:flex;align-items:center;justify-content:center;box-shadow:0 1px 2px rgba(59,47,99,.08),0 4px 14px rgba(59,47,99,.10)}
 .webnote h2{margin:24px 0 0;font-size:28px;line-height:34px;font-weight:600}.webnote p{margin:10px 0 28px;font-size:20px;color:#5F6368}
+.netbar{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:10px;margin-top:18px;font:600 15px var(--font)}.netbar .sbtn:disabled{opacity:.4;cursor:default}
 .gb .gtxt:empty{display:none} /* thinking bubble: just the dots, even padding on both sides */
 .glab .glx{pointer-events:auto;position:relative;flex:none;align-self:flex-start;width:44px;height:44px;margin:-8px -16px -8px 4px;border:0;border-radius:50%;background:transparent;color:#4A4660;display:flex;align-items:center;justify-content:center;cursor:pointer}
 .glab .glx:active{background:rgba(59,47,99,.08)} /* ghost close: dismisses the label and its highlight */
@@ -1024,6 +1025,7 @@ button.pvbtn{cursor:pointer}
       <div class="toast" id="toast" role="status"></div>
     </div></div>
   </div>
+  <div class="netbar" aria-label="Prototype controls: the internet"><b>Try it</b><button class="sbtn" id="nbDown">Wi-Fi drops</button><button class="sbtn" id="nbInet">Internet stops, Wi-Fi stays on</button><button class="sbtn" id="nbTalk">Margaret starts talking</button></div>
   <div class="side" hidden aria-hidden="true">
     <section class="card">
       <h2>Speak as Margaret</h2>
@@ -2706,9 +2708,10 @@ function axHeyGrace(){if(!X.online&&!S.open){if(X.sleep){X.sleep=false;drawSleep
 
 $('axHeyB').addEventListener('click',()=>axHeyGrace());
 $('axSleepB').addEventListener('click',()=>axSleep());
-function drawNetB(){$('axNetB').textContent=X.online?'Wi-Fi drops':'The internet comes back';$('axInetB').disabled=!X.online;}
+function drawNetB(){$('axNetB').textContent=X.online?'Wi-Fi drops':'The internet comes back';$('axInetB').disabled=!X.online;$('nbDown').textContent=$('axNetB').textContent;$('nbInet').disabled=!X.online;$('nbTalk').disabled=!S.open||!X.online;$('nbTalk').title=S.open?'':'Open Ask Grace first';}
 $('axNetB').addEventListener('click',()=>X.online?netDown('wifi'):netUp());
 $('axInetB').addEventListener('click',()=>netDown('inet'));
+$('nbDown').addEventListener('click',()=>$('axNetB').click());$('nbInet').addEventListener('click',()=>netDown('inet'));$('nbTalk').addEventListener('click',()=>{if(S.kb)closeKb();if(!S.mic)S.mic=true;speakAsMargaret('And remind me to bring my glasses to the eye doctor');});
 $('axRemB').addEventListener('click',()=>{X.banner='rem';if(S.view!=='home'){axToast('Reminder: '+esc(X.cal.events[0].title)+' '+dRel(X.cal.events[0].day).toLowerCase()+' at '+tLab(X.cal.events[0].start));}render();});
 
 /* ================= HOME PAGES: Files card + ways to show more apps (A–H) ================= */
