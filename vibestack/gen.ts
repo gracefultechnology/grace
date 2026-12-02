@@ -9,6 +9,7 @@
 // name is spelled. The rest is in gen/: types.ts (everything decided by a type),
 // print.ts (expressions), classify.ts (which definition is a transition, a guard
 // or a rule), secrecy.ts (where a secret may go), typescript.ts and harness.ts (the two outputs).
+import { admission, subsets } from "./gen/admits.ts";
 import { classify, ROLES, SENDER, type ImportedMachine, type Opaque, type Param, type Roles } from "./gen/classify.ts";
 import { harness, HARNESS, type Eval, type Fairness, type WitnessStep } from "./gen/harness.ts";
 import { BUILTIN, printer } from "./gen/print.ts";
@@ -266,7 +267,13 @@ export function generate(ir: Json, name: string, source: string, origin: (def: s
     if (!params.every((p) => types.isScalar(p.type))) fail(`${at(d.name)}: an opaque function takes only simple values (int, bool, str or a plain variant), which the simulator can tabulate`);
     return { name: d.name, params, result: d.typeAnnotation.res, laws: declared.laws.filter((l) => origin(l.name)?.rule === origin(d.name)?.rule) };
   });
-  const roles: Roles = { ...declared, laws: declared.laws.filter((l) => !opaques.some((o) => o.laws.includes(l))), opaques };
+  // A subset's type takes a name only where the spec and the generated code have left it free.
+  const free = (n: string) => !TAKEN.has(n) && !GENERATED.test(n) && !localNames.has(n) && !variants.has(n) && !typedefs.some((d) => d.name === n || d.base === n);
+  const roles: Roles = {
+    ...declared, laws: declared.laws.filter((l) => !opaques.some((o) => o.laws.includes(l))), opaques,
+    admits: admission(declared.transitions, declared.sender, funs, vals, variants, types),
+    subsets: subsets(funs, vals, variants, sig, free, types).filter((found, at, all) => all.findIndex((other) => other.name === found.name) === at),
+  };
   checkSecrets({ funs, vals, sig, inferred, where: at, variants }, roles, types);
   const events = roles.transitions.map((t) => t.name);
   const setting = (kind: string, targets: string[], what: string, ok: (e: Json) => boolean, want: string) => new Map(settings.filter((d) => d.name.startsWith(`${kind}_`)).map((d) => {

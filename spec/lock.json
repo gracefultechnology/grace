@@ -14,7 +14,7 @@
       ],
       "Story: Connect the email I already use / Only the current sign-in attempt can add or renew an account": [
         "7f3307adda9c",
-        "9525531d7e66",
+        "3e555b9cbff0",
         "472934334829"
       ],
       "Story: Connect the email I already use / An address at a listed company goes to that company’s own page": [
@@ -24,13 +24,13 @@
       ],
       "Story: Connect the email I already use / Other email connects through its own servers, asking for them when the tablet cannot find them": [
         "204aebd2a54a",
-        "d6b95c161d56",
-        "69c14bd6268c"
+        "e78bfe6eadf0",
+        "4e48e94b760b"
       ],
       "Story: Connect the email I already use / Mail settings can be looked up from her address, and fill the form for her to check": [
         "5938d3b2782f",
         "6c83db67f918",
-        "69c14bd6268c"
+        "4e48e94b760b"
       ],
       "Story: Connect the email I already use / Nothing she types to sign in enters the tablet’s state": [
         "2b5bbfb0dcb3",
@@ -40,12 +40,12 @@
       "Story: Connect the email I already use / The settings pages go back one step at a time": [
         "c33515b2655c",
         "13c2d59595ef",
-        "69c14bd6268c"
+        "4e48e94b760b"
       ],
       "Story: Connect the email I already use / Grace is told what happened to the accounts, never what was typed": [
         "b3214a5a84b0",
         "59471f809518",
-        "69c14bd6268c"
+        "4e48e94b760b"
       ],
       "## Story: Choose what each email brings and take it off the tablet": [
         "71c33334d870"
@@ -53,7 +53,7 @@
       "Story: Choose what each email brings and take it off the tablet / Signing in again renews the same account": [
         "f7e3c027c1bc",
         "ab52dac0d49e",
-        "69c14bd6268c"
+        "4e48e94b760b"
       ],
       "Story: Choose what each email brings and take it off the tablet / Turning a use off hides it and keeps the account": [
         "e478f305f6c2",
@@ -83,7 +83,7 @@
       "Story: Choose what each email brings and take it off the tablet / Simulation samples cover sign-in answers": [
         "e3b0c44298fc",
         "667664530f27",
-        "0f21bc2053d4"
+        "307d8954bf5b"
       ]
     },
     "spec/app/shell.md": {
@@ -1848,7 +1848,7 @@
       "Story: Send from the right address / Simulation samples are real mailboxes and registries": [
         "0508ae7d8dd5",
         "cbcf1d07f0ce",
-        "f5a72be8ec3e"
+        "ea059a9aa182"
       ]
     },
     "spec/app/proposal.md": {
@@ -1967,7 +1967,7 @@
       "Story: Ask Grace to put an email’s appointment in my calendar / Samples are real calendars, mailboxes and questions": [
         "b3ae421c8c85",
         "d75333020437",
-        "e1494e422ec7"
+        "a649f3c6e740"
       ]
     },
     "spec/app/agentActions.md": {
@@ -1980,22 +1980,22 @@
       "Story: Ask Grace to help with my email / Only Margaret's own current turn makes Grace act, on any screen": [
         "fd3699ef2f02",
         "e4b4748b87d1",
-        "a8baa93c4dab"
+        "654ba908724f"
       ],
       "Story: Ask Grace to help with my email / Grace's email actions go to that account's mailbox and pass its own guard": [
         "b089ca800a48",
         "e8ab7666dd49",
-        "df7bab7fcdec"
+        "5bd4784cec5d"
       ],
       "Story: Ask Grace to help with my email / Grace changes the folder or the inbox only to one Margaret can see": [
         "84a3e3f50a95",
         "8d1a285196e7",
-        "1c483baa5bb9"
+        "2b72ed14d903"
       ],
       "Story: Ask Grace to help with my email / Grace opens a setting, and points only at what is on the screen": [
         "e194d860e717",
         "254802b09b11",
-        "a1fc26db85ce"
+        "a9ee1374465f"
       ],
       "## Story: Ask Grace about my calendar": [
         "8f243fc97a87"
@@ -2003,22 +2003,22 @@
       "Story: Ask Grace about my calendar / Grace only asks about a calendar that shows, with a question that calendar would take": [
         "d846e9606453",
         "9ac842dd906d",
-        "03cf6d5b6670"
+        "c3672714e72e"
       ],
       "Story: Ask Grace about my calendar / An appointment from an email is asked only as the calendar rules allow": [
         "51b0db00f5e5",
         "74fd5f7e8707",
-        "37c95a7c838d"
+        "5d74e8c43302"
       ],
       "Story: Ask Grace about my calendar / Her yes is taken only for a question waiting on her, and her No drops it": [
         "295119a041c8",
         "262df57ec953",
-        "99c0892fcd4c"
+        "eb47ec19bcd1"
       ],
       "Story: Ask Grace about my calendar / Samples are the tablet as Margaret reads, asks, agrees and switches a calendar off": [
         "ad45b0f8a41b",
         "501d08406611",
-        "5b4ecabb4b22"
+        "3fcf5651e0bf"
       ]
     },
     "spec/app/billKind.md": {

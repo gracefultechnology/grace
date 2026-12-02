@@ -5,7 +5,7 @@ import type { Printer } from "./print.ts";
 import type { Json, Types } from "./types.ts";
 
 /** The names a module defines beside the spec's, and the locals of what it defines (TAKEN in gen.ts). */
-export const EMITTED = ["Event", "opaque", "inv", "enabled", "step", "parseEvent", "parseState", "parseSender", "initialHolds", "current", "event", "raw"];
+export const EMITTED = ["Event", "opaque", "inv", "enabled", "step", "parseEvent", "parseState", "parseSender", "admits", "initialHolds", "current", "event", "raw"];
 /** Prefixes reserved for the helpers a module may carry for itself, each named `<helper>_<module>`, and for local bindings. */
 export const HELPERS = ["quotient", "remainder", "exact", "equal", "nth", "get", "lookup\\d+", "nthOr\\d+", "removeAt\\d+", "typed\\d+", "snapshot", "adapter", "local"];
 
@@ -28,7 +28,7 @@ export interface Source {
 export function typescript({ header, typedefs, vals, funs, sig, typeOf, doc, local: L, source }: Source, roles: Roles, types: Types, print: Printer, helper: (which: string) => string): string {
   const { tsType, declaration, parsers } = types;
   // The module Node runs marks its sets, for the Schemas read off it (gen/vibe.ts); the prover's is spelled as it was.
-  const carriedType = print.proof ? tsType : types.declared;
+  const carriedType = print.proof ? tsType : (t: Json) => types.declared(t, true);
   const { transitions, always, steps, laws, opaques, sender, output, refines } = roles;
   const state = roles.stateType && tsType(roles.stateType);
   // Where some transition has output, `step` returns it beside the state, and a transition without output outputs nothing.
@@ -47,6 +47,8 @@ export function typescript({ header, typedefs, vals, funs, sig, typeOf, doc, loc
   const carried = (t: Transition) => t.params.filter((p) => p.name !== SENDER);
   const by = sender ? `, ${SENDER}: ${tsType(sender)}` : "";
   const out: string[] = [...header, ``, ...typedefs.map((d) => doc(d.name) + declaration(d, !print.proof))];
+  // Only in the code Node runs: what a predicate on a sum narrows to, for the shell to name.
+  if (!print.proof) out.push(...roles.subsets.map((s) => `${doc(s.predicate)}export type ${s.name} = Extract<${tsType(s.of)}, ${s.held.map((v) => JSON.stringify(v)).join(" | ")}>;`));
   if (state) out.push(
     ``,
     `/** One variant per transition in the spec${sender ? `, without \`${SENDER}\`: who sent it is passed beside it` : ""}. */`,
@@ -193,6 +195,12 @@ export function typescript({ header, typedefs, vals, funs, sig, typeOf, doc, loc
     ...(refines ? [`  //@ ensures ${L(refines.fn)}(\\result) === ${abstract("initial")}`] : []),
     `  return ${L("initial")};`,
     `}`,
+  );
+  // Only in the code Node runs: the prover has the guards themselves.
+  if (roles.admits && !print.proof) out.push(
+    ``,
+    `/** Who each transition's guard can admit: the senders that its conditions on \`${SENDER}\` alone do not refuse. */`,
+    `export const ${L("admits")}: { ${roles.admits.steps.map((s) => `readonly ${s.name}: readonly [${s.admitted.map((v) => JSON.stringify(v)).join(", ")}]`).join("; ")} } = { ${roles.admits.steps.map((s) => `${s.name}: [${s.admitted.map((v) => JSON.stringify(v)).join(", ")}]`).join(", ")} };`,
   );
   if (sender) out.push(
     ``,

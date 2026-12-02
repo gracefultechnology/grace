@@ -30,7 +30,7 @@
     "selftest:examples:dashboard": "node --test --test-name-pattern=\"^the standalone examples the dashboard example \" vibestack/selftests/examples.ts",
     "selftest:examples:fullstack": "node --test --test-name-pattern=\"^the standalone examples the fullstack example \" vibestack/selftests/examples.ts",
     "selftest:examples:order": "node --test --test-name-pattern=\"^the standalone examples the order example \" vibestack/selftests/examples.ts",
-    "build": "node vibestack/spec.ts tasks vibestack-studio#build && node -e \"fs.rmSync('dist', { recursive: true, force: true })\" && vibelang -p tsconfig.build.json && node -e \"fs.chmodSync('dist/spec.js', 0o755); fs.mkdirSync('dist/proof', { recursive: true }); fs.copyFileSync('vibestack/proof/lib.dfy', 'dist/proof/lib.dfy'); fs.cpSync('vibestack/std', 'dist/std', { recursive: true }); fs.copyFileSync('vibestack/conformance.ts', 'dist/conformance.ts'); fs.mkdirSync('dist/remote', { recursive: true }); for (const f of ['bootstrap.sh', 'shim.sh']) fs.copyFileSync('vibestack/remote/' + f, 'dist/remote/' + f)\" && node vibestack/studio/pack-page.ts",
+    "build": "node vibestack/spec.ts tasks vibestack-studio#build && node -e \"fs.rmSync('dist', { recursive: true, force: true })\" && vibelang -p tsconfig.build.json && node -e \"fs.chmodSync('dist/spec.js', 0o755); fs.mkdirSync('dist/proof', { recursive: true }); fs.copyFileSync('vibestack/proof/lib.dfy', 'dist/proof/lib.dfy'); fs.cpSync('vibestack/std', 'dist/std', { recursive: true }); for (const f of ['conformance.ts', 'machine.ts']) fs.copyFileSync('vibestack/' + f, 'dist/' + f); fs.mkdirSync('dist/remote', { recursive: true }); for (const f of ['bootstrap.sh', 'shim.sh']) fs.copyFileSync('vibestack/remote/' + f, 'dist/remote/' + f)\" && node vibestack/studio/pack-page.ts",
     "pnpm:devPreinstall": "node vibestack/skill-links.ts",
     "prepare": "node vibestack/spec.ts gen --install --skip-gen-on-pack //#build //#gen:eliza",
     "test": "vitest run",
@@ -148,7 +148,6 @@
     "./chromium": "./vibestack/chromium.ts",
     "./config": "./vibestack/config.ts",
     "./vite": "./vibestack/vite.ts",
-    "./machine": "./vibestack/machine.ts",
     "./package.json": "./package.json"
   },
   "publishConfig": {
@@ -167,7 +166,6 @@
       "./chromium": "./dist/chromium.js",
       "./config": "./dist/config.js",
       "./vite": "./dist/vite.js",
-      "./machine": "./dist/machine.js",
       "./package.json": "./package.json"
     }
   }

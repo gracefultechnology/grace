@@ -10,20 +10,26 @@ import { SENDER } from "./classify.ts";
 export function reactHook(name: string, source: string, text: string): string | undefined {
   const step = text.match(new RegExp(`^export function step\\(current: .+?, event: Event(, ${SENDER}: .+?)?\\): `, "m"));
   if (!step) return undefined;
-  // Asking whether a sender could send an event names the sender; sending it takes one the host's sign-in made.
+  // Asking whether a sender could send an event names the sender; sending it takes one the host's sign-in made and,
+  // where the module lists who each guard can admit, one of those for the event's transition. What a send returns is
+  // the proof that its event was accepted, as the Machine's own `send` returns it.
   const by = step[1] ? `, ${SENDER}: By` : "";
-  const signed = step[1] ? `, ${SENDER}: Signed` : "";
+  const admitted = /^export const admits: /m.test(text);
+  const signed = step[1] ? `, ${SENDER}: Sender<${admitted ? `(typeof admits)[Sending["type"]][number]` : "By"}>` : "";
   const passed = step[1] ? `, ${SENDER}` : "";
+  const send = `<Sending extends Event>(event: Sending${signed})`;
   return [
     `// GENERATED from ${source} by vibestack/spec.ts. Do not edit: change the spec and run \`pnpm gen\`.`,
     `// gen/${name}.effect.vibe for React: the state of its Machine for a component, and the events the rules allow.`,
     `import { Cause, Effect, Exit, type ManagedRuntime, Stream } from "effect";`,
     `import { useCallback, useMemo, useSyncExternalStore } from "react";`,
-    `import { type Event, type Rejected, Machine, enabled, step } from "./${name}.effect.vibe";`,
+    `import type { Proven${step[1] ? ", Sender" : ""} } from "./_machine.ts";`,
+    `import { type Event, type Rejected, ${admitted ? "type admits, " : ""}Machine, enabled, step } from "./${name}.effect.vibe";`,
     ``,
     `type State = Parameters<typeof enabled>[0];`,
-    ...(step[1] ? [`type By = Parameters<typeof enabled>[2];`, `type Signed = Parameters<Machine["Service"]["send"]>[1];`] : []),
-    `type Sent = ReturnType<typeof step>;`,
+    ...(step[1] ? [`type By = Parameters<typeof enabled>[2];`] : []),
+    `type Sent<Sending extends Event> = Proven<ReturnType<typeof step>, ${JSON.stringify(name)}, Sending>;`,
+    `type Send<E> = ${send} => Promise<Exit.Exit<Sent<Sending>, Rejected | E>>;`,
     ``,
     `type Snapshot<E> = { readonly state: State | undefined; readonly cause?: Cause.Cause<E> };`,
     `type SelectedSnapshot<E, Selected> = { readonly state: Selected; readonly cause?: Cause.Cause<E> };`,
@@ -33,13 +39,13 @@ export function reactHook(name: string, source: string, text: string): string | 
     `  readonly state: Selected;`,
     `  readonly cause: Cause.Cause<E> | undefined;`,
     `  readonly can: (event: Event${by}) => boolean;`,
-    `  readonly send: (event: Event${signed}) => Promise<Exit.Exit<Sent, Rejected | E>>;`,
+    `  readonly send: Send<E>;`,
     `};`,
     `type Store<E> = {`,
     `  readonly get: () => Snapshot<E>;`,
     `  readonly subscribe: (notify: () => void) => () => void;`,
     `  readonly can: (event: Event${by}) => boolean;`,
-    `  readonly send: (event: Event${signed}) => Promise<Exit.Exit<Sent, Rejected | E>>;`,
+    `  readonly send: Send<E>;`,
     `};`,
     `const stores = new WeakMap<object, unknown>();`,
     `const activeStops = new Set<() => void>();`,
@@ -100,7 +106,7 @@ export function reactHook(name: string, source: string, text: string): string | 
     `      };`,
     `    },`,
     `    can: (event: Event${by}) => seen.state !== undefined && enabled(seen.state, event${passed}),`,
-    `    send: (event: Event${signed}) => runtime.runPromiseExit(Machine.use((machine) => machine.send(event${passed}))),`,
+    `    send: ${send} => runtime.runPromiseExit(Machine.use((machine) => machine.send(event${passed}))),`,
     `  };`,
     `  stores.set(runtime, store);`,
     `  return store;`,

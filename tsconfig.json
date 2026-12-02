@@ -7,7 +7,6 @@
       ".vibe/declarations"
     ],
     "paths": {
-      "vibestack/machine": ["./vibestack/machine.ts"],
       "vibestack/testing": ["./vibestack/testing/index.ts"]
     },
     "types": [

@@ -45,12 +45,18 @@ when the spec has a sender:
 Where transitions return `{ state, out }`, `apply`, `send` and `receive`
 return that record; `get` and `changes` give the state.
 
-`by` is a `Sender<…>` from `vibestack/machine`, which only `authenticated`
-returns. Call it in one module of the package, named `*.auth.vibe` or
-`*.auth.ts`, that says how the program knows who is asking: a session, a
-token, the service an event came through. A sender never comes from what the
-caller sent, and `decodeSender` returns no `Sender`: it reads the one a stored
-log recorded. `examples/order/src/sign-in.auth.vibe` in the vibestack
+`by` is a `Sender<…>` from the package's `gen/_machine.ts`, which only
+`authenticated` returns, and, where the spec's senders are a plain sum, one
+the event's guard can admit: the adapter exports `admits`, who each
+transition's guard does not refuse on the sender alone, and
+`send({ type: "hold" }, by)` takes only a `Sender` of those. Call it in one
+module of the package, named `*.auth.vibe` or `*.auth.ts`, that says how the
+program knows who is asking: a session, a token, the service an event came
+through. A sender never comes from what the caller sent, and `decodeSender`
+returns no `Sender`: it reads the one a stored log recorded. Import `Sender`,
+`authenticated`, `fileReceipt` and `fileDebt` from the package's own
+`gen/_machine.ts` by relative path (`../gen/_machine.ts`), never from another
+package's. `examples/order/src/sign-in.auth.vibe` in the vibestack
 repository is the smallest such module. What `send` returns files a receipt:
 `fileReceipt("<name>", "notice", sent)`, or `fileDebt("<name>", "email")` for
 an effect the spec does not model
@@ -58,18 +64,19 @@ an effect the spec does not model
 
 A shell, `src/app.vibe`, and its test, `test/app.test.vibe`, on the order
 example's spec. `answer` needs a `Machine`, which the caller provides;
-`receive` decodes the input and applies it, so the state changes only if both
-pass; `canSubmit` is a guard of the spec, called bare. The only comment is the
+`receive` decodes the input and applies it for the sender the caller signed in
+(`src/sign-in.auth.vibe`), so the state changes only if both pass; `canSubmit` is a guard of the spec, called bare. The only comment is the
 test's spec citation ([AGENTS.md, "Writing code"](../../../AGENTS.md#writing-code)):
 
 ```vibe
-import { Machine, NotAnEvent, Rejected, canSubmit } from "../gen/index.effect.vibe"
+import type { Sender } from "../gen/_machine.ts"
+import { type Role, Machine, NotAnEvent, Rejected, canSubmit } from "../gen/index.effect.vibe"
 
-export effect function answer(input: unknown) {
+export effect function answer(input: unknown, by: Sender<Role>) {
   const orders = try Machine
   return effect {
-    const order = try orders.receive(input)
-    return canSubmit(order) ? "ready to submit" : order.status
+    const order = try orders.receive(input, by)
+    return canSubmit(order, by) ? "ready to submit" : order.status
   } catch (error) => match (error) {
     when NotAnEvent: "not an event";
     when Rejected: `${error.event.type} is not allowed for a ${error.state.status} order`;
@@ -82,10 +89,12 @@ export effect function answer(input: unknown) {
 import { assert, it } from "@effect/vitest"
 import { machine } from "../gen/index.effect.vibe"
 import { answer } from "../src/app.vibe"
+import { signedIn } from "../src/sign-in.auth.vibe"
 
 it.effect("Check out", effect () => {
   provide machine() {
-    const said = [try answer({ type: "addItem", qty: 2 }), try answer({ type: "pay", amount: 1 }), try answer("pay")]
+    const shopper = signedIn("Shopper")
+    const said = [try answer({ type: "addItem", qty: 2 }, shopper), try answer({ type: "pay", amount: 1 }, shopper), try answer("pay", shopper)]
     try Effect.try(() => assert.deepStrictEqual(said, ["ready to submit", "pay is not allowed for a Draft order", "not an event"]))
   }
 })

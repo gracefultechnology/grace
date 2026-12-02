@@ -31,6 +31,7 @@ export default {
   "workspaces": {
     ".": {
       "entry": [
+        "vibestack/machine.ts",
         "vibestack/lsc-worker.ts",
         "vibestack/conform-worker.ts",
         "vibestack/remote/box.ts",

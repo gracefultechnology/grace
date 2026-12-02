@@ -1,7 +1,7 @@
 // spec/app/workspace.md, "Story: Wait for my answer to a website"
 import { sentBy } from "../src/actors.auth.vibe"
 import { assert, it } from "@effect/vitest"
-import { initial as noRequests, Machine as WebsiteRequests } from "../gen/app__websiteRequests.effect.vibe"
+import { Machine as WebsiteRequests } from "../gen/app__websiteRequests.effect.vibe"
 import { machine as workspaces, Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
 import { WebsiteTask, websiteTask } from "../src/websiteTask.vibe"
 
@@ -17,7 +17,7 @@ it.effect("Wait for my answer to a website: the task is held while her question 
     try requests.send({ type: "followView", view: { shown: true, selected: 1, paused: false } }, sentBy("WebsiteHost"))
     try requests.send({ type: "raise", report: question }, sentBy("WebsiteHost"))
     const held = { clear: try task.clear, start: try task.start(Effect.succeed(true), Effect.void) }
-    const refused = Exit.isFailure(try Effect.exit(workspace.send({ type: "followWebsite", website: noRequests }, sentBy("Person"))))
+    const refused = Exit.isFailure(try Effect.exit(workspace.send({ type: "abandonTask" }, sentBy("Person"))))
     const waiting = try Effect.forkChild(task.released)
     try requests.send(yes, sentBy("WebsitePerson"))
     try Fiber.join(waiting)

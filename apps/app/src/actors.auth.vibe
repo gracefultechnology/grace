@@ -1,4 +1,4 @@
-import { authenticated, type Sender } from "vibestack/machine"
+import { authenticated, type Sender } from "../gen/_machine.ts"
 import type { VaultActor } from "../gen/app.effect.vibe"
 import type { AccountActor } from "../gen/app__accounts.effect.vibe"
 import type { ViewActor } from "../gen/app__calendarView.effect.vibe"
