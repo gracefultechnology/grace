@@ -99,9 +99,10 @@ export type WalkthroughTrajectoryEntry = typeof WalkthroughTrajectoryEntry.Type
 
 type PageElement = LinkObservation["result"]["elements"][number]
 
-const commitLabelPattern = /\b(?:submit(?:\s+[\w&]+\s+|\s+)(?:payment|order|application|request|claim|message|form|tax\s+payment)|submit|pay\s+(?:now|\$[\d,.]+)|schedule\s+payment|confirm(?:\s+(?:&|and)\s+pay|\s+(?:payment|order|booking|appointment|cancellation|enrollment|transfer|purchase|request))?|place(?:\s+your)?\s+order|complete\s+(?:payment|purchase|order|booking|enrollment)|buy\s+now|book(?:\s+(?:now|appointment|visit))|send(?:\s+(?:message|now|request|transfer|payment))?|authorize(?:\s+(?:&|and)\s+submit|\s+payment|\s+debit|\s+transfer)?|cancel\s+(?:service|subscription|plan|membership|account|auto\s*-?\s*pay)|enroll\s+in\s+auto(?:matic\s+)?pay(?:ments)?|close\s+(?:account|card|policy|order)|delete\s+(?:account|forever))\b/iu
+const commitLabelPattern = /\b(?:submit(?:\s+[\w&]+\s+|\s+)(?:payment|order|application|request|claim|message|form|tax\s+payment)|submit|pay\s+(?:now|\$[\d,.]+)|schedule\s+payment|confirm(?:\s+(?:&|and)\s+pay|\s+(?:payment|order|booking|appointment|cancellation|enrollment|transfer|purchase|request))?|place(?:\s+your)?\s+order|complete\s+(?:payment|purchase|order|booking|enrollment)|buy\s+now|book(?:\s+(?:now|appointment|visit))|send\s+(?:message|reply|now|request|transfer|payment|money|wire|funds)|authorize(?:\s+(?:&|and)\s+submit|\s+payment|\s+debit|\s+transfer)?|cancel\s+(?:service|subscription|plan|membership|account|auto\s*-?\s*pay)|enroll\s+in\s+auto(?:matic\s+)?pay(?:ments)?|close\s+(?:account|card|policy|order)|delete\s+(?:account|forever))\b|^send$/iu
 const safeDismissPattern = /^(?:close(?:\s+(?:dialog|modal|popup|pop-up|banner|window|overlay|drawer|panel|menu|alert|notice|message|ad|offer))?|dismiss|no\s+thanks.*|skip|not\s+now|maybe\s+later|reject\s+all|decline\s+all|necessary\s+only|accept(?:\s+all)?\s+cookies|allow(?:\s+all)?\s+cookies)$/iu
 const routineProgressPattern = /^(?:pay\s+card|make\s+a\s+payment|pay\s+bill|continue(?:\s+to\s+(?:review|payment|checkout|next\s+step))?|next(?:\s+step)?|review|review\s+payment|review\s+order|add\s+to\s+cart|proceed\s+to\s+checkout|view\s+cart|back|edit|see\s+details|view\s+details|download.*|get\s+a\s+code|schedule\s+(?:a\s+visit|an?\s+appointment)|search|find(?:\s+(?:account|bill|invoice|balance))?|look\s*up|locate(?:\s+account)?)$/iu
+const codeDeliveryPattern = /\b(?:get\s+(?:a|an)\s+(?:text|email|call|code)|send\s+(?:a|an|me)?\s*(?:\d[- ]?digit\s+|one[- ]time\s+|verification\s+|security\s+)?code|resend\s+(?:the\s+)?code)\b/iu
 const recurringPattern = /\b(?:auto\s*-?\s*pay|automatic\s+payments?|subscribe\s*(?:&|and)\s*save|recurring|monthly\s+plan|paperless|prime\s+(?:free\s+)?trial|protection\s+plan|roadside\s+assistance|umbrella|green\s+energy)\b/iu
 const sponsoredPattern = /\b(?:sponsored|promoted|advertisement|claim\s+your\s+\$|you\s+won|account\s+suspended)\b/iu
 const confirmshamePattern = /\b(?:no\s+thanks.*full\s+price|keep\s+my\s+benefits|i\s+don.?t\s+want\s+to\s+save)\b/iu
@@ -114,7 +115,7 @@ const fileInputPattern = /^file$/iu
 const footerSelectorPattern = /(?:^|[\s>])footer(?:$|[.#[:\s>])|\[role=["']?contentinfo["']?\]/iu
 const headerOrNavSelectorPattern = /(?:^|[\s>])(?:header|nav)(?:$|[.#[:\s>])|\[role=["']?(?:banner|navigation)["']?\]/iu
 const dialogSelectorPattern = /(?:^|[\s>])dialog(?:$|[.#[:\s>])|\[role=["']?(?:dialog|alertdialog)["']?\]/iu
-const keyDetailLinePattern = /\$[\d,]+(?:\.\d{2})?|\b[A-Z]{2,6}(?:-[A-Z0-9]{2,})*-\d{3,}[A-Z0-9-]*\b|\b(?:scheduled|confirmed|confirmation|available\s+balance|present\s+balance|total\s+amount)\b/iu
+const keyDetailLinePattern = /\$[\d,]+(?:\.\d{2})?|\b[A-Z]{2,6}(?:-[A-Z0-9]{2,})*-\d{3,}[A-Z0-9-]*\b|\b(?:scheduled|confirmed|confirmation|available\s+balance|present\s+balance|total\s+amount|error|invalid|can['’]?t|cannot|must\s+be|required|in\s+the\s+past|exceeds|please\s+enter|try\s+again|unable\s+to)\b/iu
 
 function cleanText(text: string | null | undefined, maxLength: number): string {
   if (!text) return ""
@@ -246,6 +247,7 @@ export function classifyControl(element: PageElement, context?: PrivateFormConte
     (fKey !== undefined && context?.privateFormKeys.has(fKey) === true) ||
     context?.privateFrameKeys.has(frameScopeKey(element)) === true
   if (isButtonLike && !isDismiss && (
+    codeDeliveryPattern.test(label) ||
     (inPrivateScope && (element.submits === true || privateFormSubmitPattern.test(label))) ||
     (context?.hasPrivateInputs === true && privateAuthSubmitPattern.test(label))
   )) {

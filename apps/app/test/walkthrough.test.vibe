@@ -442,7 +442,9 @@ it.live("Control prioritization, private-field notice, delayed SPA confirmation 
           ? "Scheduled payment summary\nWe scheduled a payment. Total amount: $1.00\nConfirmation #CHBP-20261202-4821\nAvailable balance $4,819.50"
           : stage === "verify"
             ? "Does everything look OK?\nTotal amount: $1.00"
-            : "Portal",
+            : stage === "paybills"
+              ? "Pay bills\nSend on date can't be in the past."
+              : "Portal",
         domRevision,
         blockers: [],
         structuredRegions: {
@@ -458,7 +460,9 @@ it.live("Control prioritization, private-field notice, delayed SPA confirmation 
                   : "Scheduled payment summary",
           cards: stage === "confirmed"
             ? [{ regionId: "c-0", heading: "Scheduled payment summary", textLines: ["We scheduled a payment. Total amount: $1.00"], badges: [], actionRefs: [] }]
-            : [],
+            : stage === "paybills"
+              ? [{ regionId: "c-pay", heading: "Summit Water Utility", textLines: ["Account ...8391"], badges: [], actionRefs: [] }]
+              : [],
           landmarks: [],
           tables: [],
           darkPatterns: [],
@@ -469,6 +473,7 @@ it.live("Control prioritization, private-field notice, delayed SPA confirmation 
             ? [
                 { id: "e-pw", tag: "input", type: "password", label: "Password", href: null, inViewport: true, disabled: false, sensitive: "password", form: { index: 0, name: "logon" }, frame: { index: 0 }, targetSelector: "#pw", consequence: "person_only" },
                 { id: "e-signin-btn", tag: "button", type: "submit", role: "button", label: "Sign in", submits: true, href: null, inViewport: true, disabled: false, sensitive: null, form: { index: 0, name: "logon" }, frame: { index: 0 }, targetSelector: "#signin-button", consequence: "commit", actionTier: "commit" },
+                { id: "e-sms-code", tag: "button", role: "button", label: "Get a text Send a 6-digit code to (***) ***-0194", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#get-text", consequence: "commit", actionTier: "commit" },
               ]
             : stage === "paybills"
               ? [
@@ -477,7 +482,10 @@ it.live("Control prioritization, private-field notice, delayed SPA confirmation 
                   { id: "e-next", tag: "button", role: "button", label: "Next", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "main button#next", consequence: "navigate" },
                 ]
               : stage === "verify"
-                ? [{ id: "e-schedule", tag: "button", role: "button", label: "Schedule payment", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "main button#schedule", consequence: "commit" }]
+                ? [
+                    { id: "e-nav-sched", tag: "a", role: "link", label: "Schedule payment", href: "https://secure.portal.example/#/dashboard/bills", inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "nav a#sched", consequence: "navigate" },
+                    { id: "e-schedule", tag: "button", role: "button", label: "Schedule payment", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "main button#schedule", consequence: "commit" },
+                  ]
                 : [],
       },
     })
@@ -535,8 +543,9 @@ it.live("Control prioritization, private-field notice, delayed SPA confirmation 
       followedPolicyAction: executed[0]?.taskPolicy?.targets[0]?.action,
       hasPrivateNotice: signinLines.includes("Private fields on page:") && signinLines.includes("PERSON ONLY"),
       signinBtnPersonOnly: signinLines.includes("[e-signin-btn] button “Sign in” (PERSON ONLY)") && !signinLines.includes("REQUIRES APPROVAL"),
+      smsCodePersonOnly: signinSummary?.targets.find((item) => item.id === "e-sms-code")?.consequence === "PersonOnly" && signinLines.includes("[e-sms-code] button “Get a text"),
       signinBtnStepKind: signinBtnStep.kind,
-      payControlsKeepForm: payLines.includes("[e-amount]") && payLines.includes("[e-next]") && payLines.includes("#/dashboard/bills"),
+      payControlsKeepForm: payLines.includes("[e-amount]") && payLines.includes("[e-next]") && payLines.includes("#/dashboard/bills") && payLines.includes("Send on date can't be in the past."),
       filledKind: filled.kind,
       missingTargetKind: missingTarget.kind,
       afterMissingPhase,
@@ -544,6 +553,7 @@ it.live("Control prioritization, private-field notice, delayed SPA confirmation 
       completedSteps: traceAfterVerify.filter((entry) => entry.gateVerdict === "allowed" && entry.readbackVerified).map((entry) => `${entry.action}:${entry.targetLabel ?? ""}`),
       staged,
       approved,
+      commitSelector: executed.at(-1)?.taskPolicy?.expectedSelector,
       finalStage: final.commitment.stage,
       finalResult: final.commitment.result,
       finalRef: final.commitment.reference,
@@ -555,6 +565,7 @@ it.live("Control prioritization, private-field notice, delayed SPA confirmation 
       followedPolicyAction: "follow",
       hasPrivateNotice: true,
       signinBtnPersonOnly: true,
+      smsCodePersonOnly: true,
       signinBtnStepKind: "NeedsPerson",
       payControlsKeepForm: true,
       filledKind: "Applied",
@@ -564,6 +575,7 @@ it.live("Control prioritization, private-field notice, delayed SPA confirmation 
       completedSteps: ["follow:Sign in", "fill:Payment amount", "click:Next"],
       staged: true,
       approved: true,
+      commitSelector: "main button#schedule",
       finalStage: "Resolved",
       finalResult: "Scheduled",
       finalRef: "CHBP-20261202-4821",

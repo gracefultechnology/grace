@@ -969,8 +969,11 @@ effect function stageTaskCommitment(deps: WalkthroughDeps, review: CommitWalkthr
   const targetRef = rawTargetRef ? normalizeTargetRef(rawTargetRef) : undefined
   if (raw && summary && targetRef) {
     const lowerTarget = targetRef.toLowerCase()
-    const matched = raw.result.elements.find((item) =>
-      item.id === targetRef || item.targetSelector === targetRef || (item.label ?? "").toLowerCase() === lowerTarget)
+    const labelMatches = raw.result.elements.filter((item) => (item.label ?? "").trim().toLowerCase() === lowerTarget)
+    const matched =
+      raw.result.elements.find((item) => item.id === targetRef || item.targetSelector === targetRef) ??
+      labelMatches.find((item) => item.tag !== "a" && (item.consequence === "commit" || item.actionTier === "commit" || item.tag === "button" || item.role === "button")) ??
+      labelMatches[0]
     if (matched?.targetSelector) {
       try Ref.set(deps.pendingCommit, {
         targetId: matched.id,
