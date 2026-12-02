@@ -426,6 +426,40 @@ types stage; a spec-only package reports that there is no code to typecheck. To 
 with `tsc`; it has no dependencies. `gen/*.effect.vibe` needs the VibeLang
 toolchain.
 
+## Configuration
+
+Configure Vibestack in an optional root `vibestack.json` (or under `"vibestack"` in `package.json`):
+
+```json
+{
+  "mode": "vibelang",
+  "spec": {
+    "dir": "spec",
+    "exclude": ["models", "product"],
+    "owners": { "assistant": "packages/plugin-assistant" }
+  },
+  "cacheDir": ".spec-cache",
+  "stages": { "types": "vibelang", "tests": "vitest", "explore": "auto" },
+  "signOff": false
+}
+```
+
+`signOff` (default `false`) decides who records the review in `spec/lock.json`.
+Off, a `pnpm check` that passes every other stage, with every story given rules
+and every rule its Quint, records what moved itself and prints it under
+`review`; a push is never held for a separate sign-off. On, each changed
+story, rule and contract stays a failing `review` item until a person reads it
+and runs `pnpm accept`. Obligations that are simulated only are recorded by
+`pnpm accept unproved` in either case.
+
+Run `pnpm check --frozen` in CI: it records nothing and fails, naming each
+item, wherever a check would have changed `spec/lock.json`, so a pull request
+cannot merge with a review its author's check never recorded. A project, or a
+workspace package that checks a spec tree of its own, that already has reviews
+in `spec/lock.json` and names no `signOff` is told once, by name, by the
+`vibestack upgrade` that takes it past 0.3.0, that the default is now `false`;
+set `"signOff": true` there to keep signing off each review.
+
 ## Commands
 
 `<dir>` is any project directory containing `spec/`; it defaults to the

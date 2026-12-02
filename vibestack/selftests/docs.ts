@@ -36,8 +36,16 @@ describe("the documents name what exists", () => {
   test("every repository path, pnpm script and link in the documents and skills leads somewhere", () => {
     const workspace = ["packages", "apps"].flatMap(within).filter((dir) => fs.existsSync(path.join(project, dir, "package.json")));
     // What pnpm itself provides, and what a document proposes rather than names.
-    const scripts = new Set(["install", "exec", "add", "pack", ...["", "vibestack/studio", ...workspace, ...within("vibestack/examples")].flatMap((dir) => Object.keys(manifest(dir).scripts ?? {}))]);
-    const proposed = ["apps/billing", "packages/billing", "vibestack/README.md", "vibestack/LICENSE", "vibestack/alchemy"];
+    const scripts = new Set(["install", "exec", "add", "pack", "create", "dlx", "publish", "vibestack", ...["", "vibestack/studio", ...workspace, ...within("vibestack/examples")].flatMap((dir) => Object.keys(manifest(dir).scripts ?? {}))]);
+    const vibestackExports = new Set(Object.keys(manifest("").exports ?? {}).filter((key) => key.startsWith("./")).map((key) => `vibestack/${key.slice(2)}`));
+    const proposed = [
+      "apps/billing",
+      "packages/billing",
+      "packages/plugin-assistant",
+      ".agents/.vibestack-manifest.json",
+      "vibestack/README.md",
+      "vibestack/LICENSE",
+    ];
     // A heading as GitHub links to it.
     const anchors = (file: string) => read(file).split("\n").flatMap((line) => /^#{1,6} /.test(line) ? [line.replace(/^#+ /, "").toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, "").trim().replace(/\s/g, "-")] : []);
     const lost = DOCS.flatMap((doc) => {
@@ -50,7 +58,7 @@ describe("the documents name what exists", () => {
       }).map((m) => m[0]);
       // gen/ and generated/ are written by the tools, so a fresh checkout has none; vibestack/gen/ is the translator's source.
       const paths = code.flatMap((span) => [...span.matchAll(/(?<![\w./-])((?:vibestack|docs|packages|apps|\.github|\.agents|\.claude)\/[\w./@-]*)(?![\w<*{…])/g)].map((m) => m[1].replace(/[.:]+$/, "")))
-        .filter((file) => !fs.existsSync(path.join(project, file)) && !proposed.includes(file) && !/^(?!vibestack\/gen\/).*\/(gen|generated)(\/|$)/.test(file));
+        .filter((file) => !fs.existsSync(path.join(project, file)) && !proposed.includes(file) && !vibestackExports.has(file) && !/^(?!vibestack\/gen\/).*\/(gen|generated)(\/|$)/.test(file));
       const commands = code.flatMap((span) => [...span.matchAll(/\bpnpm ([a-z][\w:-]*)/g)].map((m) => m[1])).filter((script) => !scripts.has(script)).map((script) => `pnpm ${script}`);
       return [...links, ...paths, ...commands].map((what) => `${doc}: ${what}`);
     });
@@ -90,7 +98,7 @@ describe("the documents name what exists", () => {
       && ((!workspace(file) && !file.startsWith("patches/") && PACKED.includes(file)) || /^(vibestack\/(?!examples\/)|vibestack\/examples\/order\/|\.agents\/skills\/)/.test(file));
     assert.deepEqual({
       docs: missed(docs, () => true),
-      examples: missed(examples, (file) => ![toolSource, docsSource, toolMetadata].includes(file) && /^vibestack\/(examples\/|(?!studio\/|fixtures\/|(testing|stories|design)\/test\/))/.test(file)),
+      examples: missed(examples, (file) => ![toolSource, docsSource, toolMetadata].includes(file) && /^vibestack\/(examples\/|(?!studio\/|fixtures\/|(testing|stories|design|remote)\/test\/))/.test(file)),
       tools: tools.flatMap((hashed) => missed(hashed, (file) => toolInput(file) && (hashed === packed || file !== "README.md"))),
       packed: missed(packed, (file) => file === ".gitignore" || PACKED.includes(file) || /^(packages|spec)\//.test(file)),
       unstagedAppFiles: [...packed].filter((file) => file.startsWith("apps/") && !PACKED.includes(file)),
