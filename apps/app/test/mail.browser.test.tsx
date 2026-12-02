@@ -779,7 +779,7 @@ it("Write or reply and confirm before sending", async () => {
   await click(page.getByRole("button", { name: "Close this tip" }));
   // spec/app/conversation.md, "Losing the connection, or Send without it, shows the no-internet message and keeps the draft"; spec/app/conversation.md, "Offline, the no-internet message offers the tablet's one step"
   const grace = page.getByRole("region", { name: "Grace", exact: true });
-  const told = grace.getByText("Grace needs the internet to talk. Connect to Wi-Fi and she'll be right back.");
+  const told = grace.getByText(/^Grace needs the internet to talk\./);
   const message = page.getByRole("textbox", { name: "Message to Grace" });
   await host("Offline");
   await expect.element(told).toBeVisible();

@@ -6,20 +6,19 @@ import { wifiPlugin } from "./surfacePlugin.ts";
 
 export const networkStepEvent = (connectivity: Connectivity): WorkspaceEvent => ({ type: "chooseSettingsPage", page: networkStep(connectivity) });
 
-export const networkName = (() => {
-  let name: string | undefined;
+export function networkReading<T>(ask: (plugin: NonNullable<typeof wifiPlugin>) => Promise<T | undefined>) {
+  let value: T | undefined;
   const listeners = new Set<() => void>();
   const read = () => {
     if (!wifiPlugin) return;
-    void wifiPlugin.getConnectivity().then((status) => {
-      const next = status.ssid ?? undefined;
-      if (next === name) return;
-      name = next;
+    void ask(wifiPlugin).then((next) => {
+      if (next === value) return;
+      value = next;
       for (const listener of listeners) listener();
     }, () => undefined);
   };
   return {
-    get: () => name,
+    get: () => value,
     subscribe: (listener: () => void) => {
       listeners.add(listener);
       if (listeners.size === 1) {
@@ -32,4 +31,6 @@ export const networkName = (() => {
       };
     },
   };
-})();
+}
+
+export const networkName = networkReading((plugin) => plugin.getConnectivity().then((status) => status.ssid ?? undefined));
