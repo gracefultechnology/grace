@@ -4081,7 +4081,7 @@ function eachCheck() {
     const scaffold = scratch({});
     const initialized = await runCli(path.join(installed, "dist/spec.js"), scaffold, "init");
     assert.equal(initialized.status, 0, initialized.stdout + initialized.stderr);
-    for (const file of [".agents/skills/LICENSE.pstack", ".agents/skills/bug-review/SKILL.md", ".agents/skills/architect/references/runner-prompt.md", ".agents/skills/typescript-best-practices/references/patterns.md", ".agents/skills/typescript-best-practices/references/typereferences.md"]) {
+    for (const file of [".agents/skills/LICENSE.pstack", ".agents/skills/bug-review/SKILL.md", ".agents/skills/make-it-secure/SKILL.md", ".agents/skills/make-it-faster/SKILL.md", ".agents/skills/make-it-better/SKILL.md", ".agents/skills/make-it-complete/SKILL.md", ".agents/skills/architect/references/runner-prompt.md", ".agents/skills/typescript-best-practices/references/patterns.md", ".agents/skills/typescript-best-practices/references/typereferences.md"]) {
       assert.equal(read(file, scaffold), read(file));
     }
     for (const alias of harnessSkillPaths) assert.equal(fs.realpathSync(path.join(scaffold, alias)), path.join(scaffold, ".agents/skills"));
