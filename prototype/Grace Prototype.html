@@ -1915,7 +1915,7 @@ function hideGrace(){const st=S.g&&S.g.state;
   if(st==='working'||st==='acting'){stopTTS();clearTimeout(workTimer);S.g.wasActing=st==='acting';S.g.state='workPaused';if(ACT){pauseAct();S.closedMid=true;}}
   $('scur').hidden=true;showWork(null);if(S.guide&&S.guide.kind==='working')S.guide=null; /* her G and working label leave with her; the page stays as it is */
   if(S.g?.state==='speaking')pause();stopListening();if(S.kb==='grace')closeKb();S.open=false;render();}
-$('askB').addEventListener('click',()=>{if(typeof X!=='undefined'&&!X.online&&!S.open){openOffline();return;}if(!S.open)openGrace();else if(S.mini){S.mini=false;render();}}); /* like an iOS app icon: opens Grace; while she's open it does nothing (brings her back if she's in the one-line bar). Closing is the ✕ */
+$('askB').addEventListener('click',()=>{if(typeof X!=='undefined'&&X.pop){X.pop=null;drawPop();}if(typeof X!=='undefined'&&!X.online&&!S.open){openOffline();return;}if(!S.open)openGrace();else if(S.mini){S.mini=false;render();}}); /* like an iOS app icon: opens Grace; while she's open it does nothing (brings her back if she's in the one-line bar). Closing is the ✕ */
 /* sizes: closed (the ✕; Ask Grace opens her), normal, full screen (Expand / Collapse). The one-line bar is parked */
 $('closeX').addEventListener('click',()=>{$('spdPop').hidden=true;S.expanded=false;hideGrace();}); /* ✕ closes Grace, like closing an app; Ask Grace opens her again */
 $('closeG').addEventListener('click',()=>{S.mini=true;S.expanded=false;$('spdPop').hidden=true;render();});
