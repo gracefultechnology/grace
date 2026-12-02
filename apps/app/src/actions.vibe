@@ -32,6 +32,7 @@ import { dayNumber } from "./schedule.ts"
 import { isBlockedLoopbackNavigation } from "./openOffer.ts"
 import { findUncheckedAuthorizationCheckbox, formatAmbiguousTargetReason, isRoutineProgressLabel, resolveWalkthroughTarget, sameSiteOrigin, walkthroughStepPayload } from "./walkthrough.schema.ts"
 import { buildWalkthroughReview, Walkthrough, type WalkthroughStepOutcome } from "./walkthrough.vibe"
+import { PageCues } from "./pageCues.vibe"
 
 type Planned = { readonly commands: readonly AgentAction[]; readonly showsEmail: boolean }
 type Plan = Planned | "NotFound" | "NotYetAvailable" | undefined
@@ -231,7 +232,11 @@ effect function plan(action: GraceAction, s: Scene, request: Request, stamp: num
     case "cancelProposal":
     case "cancelAppointment": return plain([{ tag: "CancelProposal" }])
     case "showSetting": return plain([{ tag: "ShowSetting", page: action.page }])
-    case "guide": return plain([{ tag: "Guide", target: action.target, kind: emphases[action.emphasis], title: action.emphasis === "point" ? "" : action.title }])
+    case "guide": {
+      const finished = s.workspace.assistant.activity === "Finished" && s.workspace.assistant.outcome === "Completed"
+      const kind = action.emphasis === "confirm" && !finished ? "Tap" : emphases[action.emphasis]
+      return plain([{ tag: "Guide", target: action.target, kind, title: action.emphasis === "point" ? "" : action.title }])
+    }
     default: return undefined
   }
 }
@@ -315,6 +320,7 @@ effect function performWalkthroughAction(
   workspace: Workspaces.Shape,
   setup: Setup.Shape,
   walkthrough: Option.Option<Walkthrough.Shape>,
+  cues: Option.Option<PageCues.Shape>,
   action: GraceAction,
   s: Scene,
   request: Request,
@@ -328,6 +334,8 @@ effect function performWalkthroughAction(
   const guide = walkthrough.value
   const words = s.workspace.assistant.conversation.messages.findLast((message) => message.author === "HumanMessage")?.text ?? ""
   const owner = walkthroughOwner((try setup.get()).graceAccount)
+  // spec/app/billCues.md, "Only the person presses the bill page's buttons": on a bill, the approval card never opens by itself
+  const autoStage = !hasExplicitStage && !(try guide.billTask())
   switch (action.kind) {
     case "beginTask": {
       const activeTabUrl = tabUrl(activeTab(s.workspace.browser))
@@ -346,16 +354,17 @@ effect function performWalkthroughAction(
     }
     case "walkthroughStep": {
       try ensureWalkthrough(guide, s, owner, words)
-      return try walkthroughStepOutcome(workspace, guide, owner, try guide.step(walkthroughStepPayload(action)), !hasExplicitStage)
+      return try walkthroughStepOutcome(workspace, guide, owner, try guide.step(walkthroughStepPayload(action)), autoStage)
     }
     case "dismissBlocker": {
       try ensureWalkthrough(guide, s, owner, words)
-      return try walkthroughStepOutcome(workspace, guide, owner, try guide.dismissBlocker(action.target), !hasExplicitStage)
+      return try walkthroughStepOutcome(workspace, guide, owner, try guide.dismissBlocker(action.target), autoStage)
     }
     case "fill": {
       if (!action.target || action.value === undefined) return { outcome: "OwnerRefused" }
       try ensureWalkthrough(guide, s, owner, words)
-      return try walkthroughStepOutcome(workspace, guide, owner, try guide.step({ operation: "fill", target: action.target, value: action.value }), !hasExplicitStage)
+      if (Option.isSome(cues)) try cues.value.working(action.target)
+      return try walkthroughStepOutcome(workspace, guide, owner, try guide.step({ operation: "fill", target: action.target, value: action.value }), autoStage)
     }
     case "stageCommitment": {
       try ensureWalkthrough(guide, s, owner, words)
@@ -585,6 +594,7 @@ export const agent = Layer.effect(Agent, effect {
   const files = try Effect.serviceOption(FileLibrary)
   const nativePage = try Effect.serviceOption(NativePage)
   const walkthrough = try Effect.serviceOption(Walkthrough)
+  const cues = try Effect.serviceOption(PageCues)
   const look = try looker()
 
   effect function run(planned: readonly Step[]): Outcome!! {
@@ -692,11 +702,13 @@ export const agent = Layer.effect(Agent, effect {
     const s = try look(false)
     const stamp = try Clock.currentTimeMillis
     if (action.kind === "proposeReadPlan") return { outcome: try readPlan(setup, workspace, action, s, request, `${stamp.toString(36)}-${(try Random.nextInt).toString(36)}`), showsEmail: false }
-    const walked = try performWalkthroughAction(workspace, setup, walkthrough, action, s, request, hasExplicitStage, beginOnly)
+    const walked = try performWalkthroughAction(workspace, setup, walkthrough, cues, action, s, request, hasExplicitStage, beginOnly)
     if (walked !== undefined) return { outcome: walked.outcome, showsEmail: false, ...(walked.detail ? { detail: walked.detail } : {}) }
     const direct = try performDirectAction({ action, s, request, stamp, workspace, shelf, files, nativePage, sent })
     if (direct !== undefined) return direct
-    const refusedGuide = refuseRoutineWalkthroughGuide(action, s, request)
+    // spec/app/billCues.md, "Only the person presses the bill page's buttons": on a bill Grace points at every button and never presses one
+    const onBill = Option.isSome(walkthrough) && (try walkthrough.value.billTask())
+    const refusedGuide = onBill ? undefined : refuseRoutineWalkthroughGuide(action, s, request)
     if (refusedGuide !== undefined) return refusedGuide
     const planned = try plan(action, s, request, stamp, helper)
     if (planned === "NotFound" || planned === "NotYetAvailable") return { outcome: planned, showsEmail: false }

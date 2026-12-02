@@ -36,6 +36,7 @@ import { nativePage } from "./nativePage.vibe"
 import { activeAccountPlugin, type SurfacePlugin, type WiFiPlugin, type PasswordBackupPlugin, type OpenPrivateVerificationApp, webView } from "./surfacePlugin.ts"
 import { websiteTask } from "./websiteTask.vibe"
 import { walkthrough } from "./walkthrough.vibe"
+import { pageCues } from "./pageCues.vibe"
 import { pageHost } from "./page.vibe"
 import { reminderPlugin, type AccountBridge, type ReminderPlugin } from "./accountPlugin.ts"
 import { updaterPlugin, type GraceUpdaterPlugin } from "./updaterPlugin.ts"
@@ -141,7 +142,7 @@ export function application(plugin: SurfacePlugin | undefined, wifi?: WiFiPlugin
   const machines = Layer.provideMerge(library, Layer.mergeAll(storage, workspaceAndRequests, pageLayers(), nativePage(plugin, platform.display ?? preferenceDevice), kept, setup(), updatesMachine(), passwordViews(), mailChoices(), Layer.provide(savedDetails, tabletStorage)))
   const onboarded = Layer.provideMerge(Layer.mergeAll(Layer.provide(setupOnboarding, tabletStorage), handoffs), machines)
   const recoverable = Layer.provideMerge(guidedRecovery(platform.native, host.guidedTasks ?? (platform.native ? guidedTaskRecords : undefined)), onboarded)
-  const walked = Layer.provideMerge(Layer.provide(walkthrough, tabletStorage), recoverable)
+  const walked = Layer.provideMerge(pageCues, Layer.provideMerge(Layer.provide(walkthrough, tabletStorage), recoverable))
   const guidance = Layer.provideMerge(agent, services(cloud))
   const noticed = Layer.provideMerge(notices(wifi, platform.native ? platform.reminders ?? reminderPlugin : undefined), walked)
   const deviceAccount = platform.native || platform.account !== undefined

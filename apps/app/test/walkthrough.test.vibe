@@ -336,7 +336,7 @@ it.live("Starting on current page, correlated navigation progress, and tapped Ap
     const { desk, guide } = try openWalkthroughTab("https://secure.portal.example/accounts/123/pay", false)
     workspaceRef = desk
 
-    const begun = try guide.begin({ kind: "PayBill", goal: "Pay statement balance $124.50", owner: "owner-1", account: "acct-1" })
+    const begun = try guide.begin({ kind: "WebWalkthrough", goal: "Pay statement balance $124.50", owner: "owner-1", account: "acct-1" })
     const afterBegin = try desk.get()
     const startSummary = try guide.currentSummary()
     const cookieConsequence = startSummary?.targets.find((item) => item.id === "e-cookies")?.consequence
