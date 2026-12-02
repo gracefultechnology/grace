@@ -578,12 +578,12 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
       return try followNews(scope, box.changes, tell, effect (was, after) => {
         const mailNews = mailTold(id, was, after)
         if (mailNews.news === "NoMailNews") return ""
-        const s = try look()
+        const s = try look(false)
         return showsMail(s.registry, id) ? toldOfMail(s, mailNews) : ""
       })
     })
     try followNews(scope, registry.changes, tell, effect (before: Registry, after: Registry) => toldOfAccounts(before, after))
-    try fork.scoped Stream.runForEach(news.reports, effect (report) => tell(toldOfCalendar(try look(), report)))
+    try fork.scoped Stream.runForEach(news.reports, effect (report) => tell(toldOfCalendar(try look(false), report)))
   }
 
   effect function turnSource(generation: number): TurnSource!! {
@@ -602,7 +602,6 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
   }
 
   effect function answer(access: ChatAccess, token: number) {
-    if (Option.isSome(walkthrough)) try walkthrough.value.observe()
     const scene = try look()
     const w = scene.workspace
     if (privateSurfaceActive(w)) return
@@ -687,7 +686,7 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
       return (workspace.send({ type: "resumePublicTab", tabRecovery }, "Person") catch () => undefined) !== undefined
     },
     confirmSortName: effect (correction) => {
-      const scene = try look()
+      const scene = try look(false)
       if (!(try website.clear) || !(try recovery.canAccess(scene.workspace)) ||
           !(try reobserveSortName(correction, scene, { native, managed, setup })) || !(try website.clear)) return false
       const accepted = workspace.send({ type: "confirmGuidedNameCorrection", correction }, "Person") catch () => undefined
@@ -696,7 +695,7 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
     },
     checkGuidedRead: effect () => {
       if (!(try website.clear)) return "Refused"
-      const scene = try look()
+      const scene = try look(false)
       const current = scene.workspace
       const pending = nextOutcome(current.plan)
       const rebind = pending.tag === "SaveMailAppointment" && current.plan.mail.ref === "" &&
@@ -742,7 +741,7 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
       const sourceKey = try Effect.catchDefect(digest.digestHex(Digest.sha256, keyBytes), () => Effect.succeed(""))
       if (sourceKey === "" || !(try recovery.canAccess(current))) return "Refused"
       if (!rebind && usedSource(current.plan, sourceKey)) return "Used"
-      const confirmed = try look()
+      const confirmed = try look(false)
       if (browserScope !== undefined && !(try ownsBrowserRead())) return "Refused"
       const rechecked = try guidedReceipt(confirmed, step, native, managed,
         found.source.tag === "NamedDocument" || found.source.tag === "SearchDocument" || found.source.tag === "PublicSortDocument" ? found.source.documentId : undefined)
