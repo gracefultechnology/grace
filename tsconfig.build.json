@@ -35,7 +35,9 @@
     "vibestack/eslint.ts",
     "vibestack/alchemy.ts",
     "vibestack/chromium.ts",
-    "vibestack/config.ts"
+    "vibestack/config.ts",
+    "vibestack/vite.ts",
+    "vibestack/machine.ts"
   ],
   "vibe": {
     "sidecarDir": ".vibe/build"

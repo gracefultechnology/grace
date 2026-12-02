@@ -67,6 +67,7 @@
     ".agents/skills",
     "vibestack/reference/typereferences.md",
     ".agents/claude-settings.json",
+    ".agents/hooks.json",
     "README.md",
     "AGENTS.md",
     "SPEC.md",
@@ -140,6 +141,8 @@
     "./alchemy": "./vibestack/alchemy.ts",
     "./chromium": "./vibestack/chromium.ts",
     "./config": "./vibestack/config.ts",
+    "./vite": "./vibestack/vite.ts",
+    "./machine": "./vibestack/machine.ts",
     "./package.json": "./package.json"
   },
   "publishConfig": {
@@ -157,6 +160,8 @@
       "./alchemy": "./dist/alchemy.js",
       "./chromium": "./dist/chromium.js",
       "./config": "./dist/config.js",
+      "./vite": "./dist/vite.js",
+      "./machine": "./dist/machine.js",
       "./package.json": "./package.json"
     }
   }
