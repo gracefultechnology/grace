@@ -4,6 +4,7 @@ import { act } from "react";
 import { expect, it, onTestFinished } from "vitest";
 import { type Locator, page, userEvent } from "vitest/browser";
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
+import { sentBy } from "../src/actors.auth.vibe";
 import { Agent } from "../src/agent.vibe";
 import { application } from "../src/app.vibe";
 import { CarePlatform, type RemoteHelpRequest } from "../src/carePlatform.vibe";
@@ -75,7 +76,6 @@ function caregiverRequests() {
 }
 
 it('Reach all six Home service cards past Page 3 while preserving Pages 1-3 and the left rail (spec/app/shell.md, "Story: Reach everyday tasks from Home")', async () => {
-import { sentBy } from "../src/actors.auth.vibe"
   const runtime = ManagedRuntime.make(application(undefined));
   await mount(runtime);
   const rail = page.getByRole("navigation", { name: "Rail" });
