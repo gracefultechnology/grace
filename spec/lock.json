@@ -2896,9 +2896,745 @@
         "b657e9bf5ce5"
       ]
     },
+    "spec/companion/index.md": {
+      "@document": [
+        "75d54e3740cb"
+      ],
+      "## Story: Keep companion navigation, naming and semantic tokens consistent": [
+        "d0ec2940e561"
+      ],
+      "Story: Keep companion navigation, naming and semantic tokens consistent / The companion app exposes the five locked primary tabs on distinct routes": [
+        "270a303fd56d",
+        "0aa80d760a7c"
+      ],
+      "Story: Keep companion navigation, naming and semantic tokens consistent / Headers display the senior's chosen name and never hardcode Mum": [
+        "9608373023b5",
+        "f537998141ef"
+      ],
+      "Story: Keep companion navigation, naming and semantic tokens consistent / Ink black #141414 is reserved exclusively for Stop and Emergency Cancel": [
+        "88dea4437dff",
+        "336166b4b06a"
+      ]
+    },
+    "spec/companion/notifications.md": {
+      "@document": [
+        "71a95e1d2f99"
+      ],
+      "## Story: Route four alert tiers with zero marketing spam and zero PHI on push relays": [
+        "d85553fd8029"
+      ],
+      "Story: Route four alert tiers with zero marketing spam and zero PHI on push relays / Push payloads carry only opaque categories and hold PHI inside the enclave until device unlock": [
+        "be2cb094d689",
+        "978e50ad54ba"
+      ],
+      "## Story: Pair PushKit VoIP wakes strictly with active incoming trusted-circle calls": [
+        "22fb967d3b12"
+      ],
+      "Story: Pair PushKit VoIP wakes strictly with active incoming trusted-circle calls / VoIP PushKit notifications require an active matching call and carry zero PHI": [
+        "4b335bd1797a",
+        "6c0fe469d8f5",
+        "cd7e38c93e64"
+      ],
+      "Story: Pair PushKit VoIP wakes strictly with active incoming trusted-circle calls / Critical SOS alerts, paired VoIP calls, logistics alerts and post-unlock fetches are reachable": [
+        "e3b0c44298fc",
+        "61c1b02b5d50",
+        "c1422f98aeb1"
+      ]
+    },
+    "spec/companion/remoteHelp.md": {
+      "@document": [
+        "82b478e5ccd5"
+      ],
+      "## Story: Launch biometric-gated remote screen sharing with live task-state sideband": [
+        "c0f4db2f3f32"
+      ],
+      "Story: Launch biometric-gated remote screen sharing with live task-state sideband / Launching or upgrading remote screen help requires a fresh biometric step-up and authorized role": [
+        "71a375e56d80",
+        "b2a02499f610"
+      ],
+      "## Story: Place trusted family calls and coordinate emergency response": [
+        "6ff6383452d5"
+      ],
+      "Story: Place trusted family calls and coordinate emergency response / Trusted calls connect circle members and emergency break-glass stays bounded to 15 minutes during SOS": [
+        "2b645bb7c27d",
+        "aa20bdf2f9fe",
+        "b847bc61b41b"
+      ],
+      "Story: Place trusted family calls and coordinate emergency response / Remote takeover, redaction sideband, managed countdown, calls and SOS break-glass are reachable": [
+        "e3b0c44298fc",
+        "d2219831d6f5",
+        "b847bc61b41b"
+      ]
+    },
+    "spec/companion/servicesHub.md": {
+      "@document": [
+        "599e01e3d1bf"
+      ],
+      "## Story: Track active concierge requests and inspect itemized quotes": [
+        "9e60c7f2ce9e"
+      ],
+      "Story: Track active concierge requests and inspect itemized quotes / Every concierge task moves from request to an inspected itemized quote before execution": [
+        "eea3930a9837",
+        "ee294324302d"
+      ],
+      "## Story: Enforce caregiver co-sign above spend thresholds and protect home-service addresses": [
+        "3c325e5928de"
+      ],
+      "Story: Enforce caregiver co-sign above spend thresholds and protect home-service addresses / Spend above threshold requires PrimaryCaregiver co-sign and rejects unapproved vendor address release": [
+        "54aa51e305e9",
+        "12493ba90043",
+        "0a7594906ab6"
+      ],
+      "Story: Enforce caregiver co-sign above spend thresholds and protect home-service addresses / Co-signed orders, handyman approval, routine rides and quote rejections are reachable": [
+        "e3b0c44298fc",
+        "51ff58458f34",
+        "0a7594906ab6"
+      ]
+    },
+    "spec/companion/sharedCalendar.md": {
+      "@document": [
+        "1809ae5dfd83"
+      ],
+      "## Story: Share events with Tell Senior announcements, transport inference and delivery receipts": [
+        "e532f29a93b6"
+      ],
+      "Story: Share events with Tell Senior announcements, transport inference and delivery receipts / Creating an event infers transport for known locations and arms Grace delivery when enabled": [
+        "de27a07bc2e8",
+        "7165c85f6e52"
+      ],
+      "## Story: Honor senior Take it off veto and require reasons when deleting another author's event": [
+        "76e26e07733c"
+      ],
+      "Story: Honor senior Take it off veto and require reasons when deleting another author's event / Deleting another author's event requires a reason and preserves history, while the senior can always veto": [
+        "fedaf5f4feec",
+        "caa226bbc3f0",
+        "4e8dd039c827"
+      ],
+      "## Story: Sync external calendars while keeping personal caregiver events private": [
+        "f51aba9b6d15"
+      ],
+      "Story: Sync external calendars while keeping personal caregiver events private / Personal caregiver events from external providers are never imported into the shared calendar": [
+        "8c4bdfb82b38",
+        "7812d3a31119",
+        "4e8dd039c827"
+      ],
+      "Story: Sync external calendars while keeping personal caregiver events private / Delivery receipts, senior vetoes, reasoned deletions and private external sync are reachable": [
+        "e3b0c44298fc",
+        "f67239864732",
+        "4e8dd039c827"
+      ]
+    },
+    "spec/companion/todayDigest.md": {
+      "@document": [
+        "b6f7991be288"
+      ],
+      "## Story: Follow the senior's daily rhythm without clinical diagnoses": [
+        "9e2990da5d0d"
+      ],
+      "Story: Follow the senior's daily rhythm without clinical diagnoses / Only non-diagnostic wellness rhythm entries enter the Today timeline": [
+        "7aeb7f5daaa6",
+        "17d29b350417"
+      ],
+      "Story: Follow the senior's daily rhythm without clinical diagnoses / The senior's display name is dynamic and, once known, never blanked": [
+        "c16daa648bf9",
+        "3720b19638cf",
+        "1a771624f09a"
+      ],
+      "## Story: Monitor live tablet health and stuck-task alerts": [
+        "2ba70bee2a32"
+      ],
+      "Story: Monitor live tablet health and stuck-task alerts / Tablet health telemetry stays bounded and respects sharing privacy": [
+        "9a7f41d11461",
+        "20adca47644f",
+        "1a771624f09a"
+      ],
+      "## Story: Respect CarePlanMode privacy boundaries on the Today tab": [
+        "195722dac9c7"
+      ],
+      "Story: Respect CarePlanMode privacy boundaries on the Today tab / A primary caregiver changes the care plan only outside Independent": [
+        "6f104c1c1814",
+        "22b06860aacf",
+        "1a771624f09a"
+      ],
+      "Story: Respect CarePlanMode privacy boundaries on the Today tab / Tightening CarePlanMode or pausing sharing purges out-of-scope timeline entries": [
+        "49179f53ffd9",
+        "e6417e34f5bc",
+        "1a771624f09a"
+      ],
+      "Story: Respect CarePlanMode privacy boundaries on the Today tab / Daily rhythm, stuck tasks, privacy pause and managed oversight are reachable": [
+        "e3b0c44298fc",
+        "1f0a95552e9b",
+        "1a771624f09a"
+      ]
+    },
+    "spec/companion/vaultManager.md": {
+      "@document": [
+        "a7b29935a5a4"
+      ],
+      "## Story: Gate all vault operations on biometrics and device attestation while isolating raw secrets": [
+        "f70dc1e6e8c4"
+      ],
+      "Story: Gate all vault operations on biometrics and device attestation while isolating raw secrets / Biometric unlock and verified attestation gate every vault session and password mutation": [
+        "830560da4093",
+        "1910f759a234"
+      ],
+      "## Story: Scan, verify and configure 5-scope document sharing and inspect the household audit log": [
+        "3b091334eb28"
+      ],
+      "Story: Scan, verify and configure 5-scope document sharing and inspect the household audit log / Document OCR verification gates external-call sharing and quarantines leaked secrets": [
+        "706907668f01",
+        "6b62b8dd5879",
+        "76a133052ff9"
+      ],
+      "Story: Scan, verify and configure 5-scope document sharing and inspect the household audit log / Revocation flagging, rotation, document verification, quarantine and audit inspection are reachable": [
+        "e3b0c44298fc",
+        "b1cd8adbe8bd",
+        "76a133052ff9"
+      ]
+    },
+    "spec/concierge/billPayGuardrails.md": {
+      "@document": [
+        "9dfd68c66c0a"
+      ],
+      "## Story: Enforce household spending limits, >25% spike anomalies and caregiver co-sign": [
+        "dc15235eacc2"
+      ],
+      "Story: Enforce household spending limits, >25% spike anomalies and caregiver co-sign / Anomaly detection and caregiver co-sign requirements are computed deterministically from bill facts": [
+        "43929099c8a5",
+        "93cae398b60d"
+      ],
+      "## Story: Dispatch portal or Checkbook.io payments with zero server PAN storage": [
+        "269b6355d366"
+      ],
+      "Story: Dispatch portal or Checkbook.io payments with zero server PAN storage / Raw card data never enters server records or dispatch effects and is cleared before dispatch": [
+        "d80c4e685d9f",
+        "2a6e1d841bad",
+        "760f4d19f4a8"
+      ],
+      "Story: Dispatch portal or Checkbook.io payments with zero server PAN storage / Routine bills, >25% spike alerts, Checkbook checks and halted anomalies are reachable": [
+        "e3b0c44298fc",
+        "09843e3cc99e",
+        "760f4d19f4a8"
+      ]
+    },
+    "spec/concierge/groceryAndErrands.md": {
+      "@document": [
+        "3628b979f701"
+      ],
+      "## Story: Build a shared grocery list and reviewable cart with clinical note isolation": [
+        "cad3d6eebd9a"
+      ],
+      "Story: Build a shared grocery list and reviewable cart with clinical note isolation / Clinical dietary notes are statically isolated from merchant order payloads": [
+        "fab694b9cf00",
+        "8180e20872d3"
+      ],
+      "## Story: Enforce spend caps, caregiver co-sign and observed order confirmation": [
+        "9047f83e8581"
+      ],
+      "Story: Enforce spend caps, caregiver co-sign and observed order confirmation / Orders above the spend cap or containing restricted items require caregiver co-sign before submission": [
+        "f498f7d5e5de",
+        "86ef4e3a4888",
+        "3b2170608caf"
+      ],
+      "Story: Enforce spend caps, caregiver co-sign and observed order confirmation / Routine orders, over-cap co-signs, channel fallbacks and cancellations are reachable": [
+        "e3b0c44298fc",
+        "804d0c6552a1",
+        "3b2170608caf"
+      ]
+    },
+    "spec/concierge/homeServices.md": {
+      "@document": [
+        "4491d3883198"
+      ],
+      "## Story: Vet home-service quotes without exposing address or personal phone": [
+        "2e379c3ab809"
+      ],
+      "Story: Vet home-service quotes without exposing address or personal phone / Trusted Pros are checked before Google Places New and address stays withheld until caregiver approval": [
+        "68f070466861",
+        "65f3a6f70823"
+      ],
+      "## Story: Override vendor dispatch immediately on urgent home hazards": [
+        "1cae3df79a1c"
+      ],
+      "Story: Override vendor dispatch immediately on urgent home hazards / Any urgent hazard immediately activates SafetyOverrideActive and notifies emergency response": [
+        "840c75845ee0",
+        "236d8d0f856e",
+        "9166a29fe048"
+      ],
+      "Story: Override vendor dispatch immediately on urgent home hazards / Trusted Pros, Google Places fallback, address release and hazard overrides are reachable": [
+        "e3b0c44298fc",
+        "106246fe4a50",
+        "9166a29fe048"
+      ]
+    },
+    "spec/concierge/humanDesk.md": {
+      "@document": [
+        "f919d41672ea"
+      ],
+      "## Story: Verify FIDO2 and VDI posture and grant JIT task-scoped context": [
+        "258c5a84d238"
+      ],
+      "Story: Verify FIDO2 and VDI posture and grant JIT task-scoped context / Claiming a ticket requires verified FIDO2 and VDI posture, and JIT context exists only for an assigned open ticket": [
+        "2deff99d7e00",
+        "c692b1e63c9f"
+      ],
+      "## Story: Revoke context immediately on close or reassignment and hard-deny Shared Password Vault": [
+        "f50aba9a656a"
+      ],
+      "Story: Revoke context immediately on close or reassignment and hard-deny Shared Password Vault / Ticket close, reassignment and posture loss revoke context immediately and Shared Password Vault is always hard-denied": [
+        "71fa0e8c27ec",
+        "418f4c6e0b43",
+        "fd9793b890d8"
+      ],
+      "Story: Revoke context immediately on close or reassignment and hard-deny Shared Password Vault / Verified claim, active JIT context, password-vault denial, reassignment and ticket close are reachable": [
+        "e3b0c44298fc",
+        "a44669d69fec",
+        "fd9793b890d8"
+      ]
+    },
+    "spec/concierge/index.md": {
+      "@document": [
+        "06875778161a"
+      ]
+    },
+    "spec/concierge/medicationsAndRefills.md": {
+      "@document": [
+        "15243229c1b1"
+      ],
+      "## Story: Track verified medication schedules, adherence and non-SaMD drug lookups": [
+        "e2b21b4daf21"
+      ],
+      "Story: Track verified medication schedules, adherence and non-SaMD drug lookups / Only verified schedules trigger reminders, drug lookups strip patient identity and clinical dosing or diagnosis is forbidden": [
+        "b7df1e541bc1",
+        "fd33d5e2788e"
+      ],
+      "## Story: Coordinate T-7 day pharmacy refills and escalate exceptions": [
+        "7ba25658be9b"
+      ],
+      "Story: Coordinate T-7 day pharmacy refills and escalate exceptions / Refill automation halts and escalates on zero refills, controlled substances or copay spikes": [
+        "ac39809edefc",
+        "3b416f6de682",
+        "e19fa7cb26ad"
+      ],
+      "Story: Coordinate T-7 day pharmacy refills and escalate exceptions / Adherence flows, drug lookups and all three refill escalation paths are reachable": [
+        "e3b0c44298fc",
+        "d47eb6382468",
+        "e19fa7cb26ad"
+      ]
+    },
+    "spec/concierge/orchestration.md": {
+      "@document": [
+        "1a6d8b1d0dd4"
+      ],
+      "## Story: Scope and execute a concierge request with explicit approval": [
+        "a26b12bd4242"
+      ],
+      "Story: Scope and execute a concierge request with explicit approval / A concierge task starts at intake with no context slice, quote or submission": [
+        "a9bf3587116b",
+        "451383e7d997"
+      ],
+      "Story: Scope and execute a concierge request with explicit approval / Quotes require observed evidence and reset prior approvals": [
+        "4a55a34b3a7f",
+        "81ed0751a6ef",
+        "9f771c49950a"
+      ],
+      "Story: Scope and execute a concierge request with explicit approval / No spend or submission occurs without approval of the current quote": [
+        "24a4886b9b1c",
+        "2c310982dee4",
+        "9f771c49950a"
+      ],
+      "## Story: Lock uncertain outcomes and complete only on observed confirmation": [
+        "c6b46710a086"
+      ],
+      "Story: Lock uncertain outcomes and complete only on observed confirmation / Uncertain submissions block duplicate execution until an authoritative outcome is observed": [
+        "b0e95af4ca45",
+        "39320d2e35ac",
+        "9f771c49950a"
+      ],
+      "Story: Lock uncertain outcomes and complete only on observed confirmation / Every lifecycle branch is reachable in simulation": [
+        "651ca2a13e37",
+        "5f2da2a84684",
+        "9f771c49950a"
+      ]
+    },
+    "spec/concierge/outboundVoice.md": {
+      "@document": [
+        "f5e62e6a934c"
+      ],
+      "## Story: Place outbound calls from an A-attested shared pool without spoofing or a dedicated agent number": [
+        "e28499945154"
+      ],
+      "Story: Place outbound calls from an A-attested shared pool without spoofing or a dedicated agent number / Outbound calls use only the unpublished A-attested shared DID pool and retain zero seconds of raw audio": [
+        "f8698c8e0a75",
+        "27d8250abdd0"
+      ],
+      "## Story: Disclose AI identity and transcription consent before conversation": [
+        "054dd5c2e38e"
+      ],
+      "Story: Disclose AI identity and transcription consent before conversation / Mandatory AI and all-party transcription disclosure precedes any active conversation": [
+        "ae872d7d84a3",
+        "6a1847de59c8",
+        "e04ea7449094"
+      ],
+      "## Story: Handle clinic hold queues, warm conferences and zero-PHI voicemails": [
+        "16527776a340"
+      ],
+      "Story: Handle clinic hold queues, warm conferences and zero-PHI voicemails / Hold-Monitor pauses LLM inference, warm conference bridges only after disclosure and voicemails exclude all PHI": [
+        "2727280776c2",
+        "117fd3b12201",
+        "e04ea7449094"
+      ],
+      "Story: Handle clinic hold queues, warm conferences and zero-PHI voicemails / Outbound call paths, refusals, holds, bridges and voicemails are all reachable": [
+        "e3b0c44298fc",
+        "590a5b01662a",
+        "e04ea7449094"
+      ]
+    },
+    "spec/concierge/ridePlanning.md": {
+      "@document": [
+        "2db3a805f05e"
+      ],
+      "## Story: Plan an appointment-linked ride with mobility buffers and zero driver PHI": [
+        "cffba1ce70ca"
+      ],
+      "Story: Plan an appointment-linked ride with mobility buffers and zero driver PHI / Pickup times include travel, check-in and mobility boarding buffers while isolating medical notes": [
+        "823550364c70",
+        "3d26900cdb70"
+      ],
+      "## Story: Track live ETA, fail over providers and preserve the flexible return leg": [
+        "73f336e7cea7"
+      ],
+      "Story: Track live ETA, fail over providers and preserve the flexible return leg / Dispatch enforces fare caps, failover follows the deterministic chain and delays preserve the return leg": [
+        "19564b408e31",
+        "7c8b7c016f56",
+        "2e1bdf894c55"
+      ],
+      "Story: Track live ETA, fail over providers and preserve the flexible return leg / Multi-leg medical rides, failovers, late return triggers and Zone-2 errands are reachable": [
+        "e3b0c44298fc",
+        "dbedbdb0f63f",
+        "2e1bdf894c55"
+      ]
+    },
     "spec/index.md": {
       "@document": [
-        "4aaa973285cf"
+        "95b5efb23906"
+      ]
+    },
+    "spec/platform/deviceHardening.md": {
+      "@document": [
+        "8a7ca4d08923"
+      ],
+      "## Story: Verify platform attestation before issuing mTLS leases and block cleartext traffic": [
+        "836a969bb4a8"
+      ],
+      "Story: Verify platform attestation before issuing mTLS leases and block cleartext traffic / Valid platform attestation gates mTLS leases and failed attestation suspends vault and remote control": [
+        "9d0591297610",
+        "17ce436c064c"
+      ],
+      "## Story: Enforce two-tier tablet auto-lock and Keystore-first remote crypto-wipe": [
+        "2424b9b9a2fe"
+      ],
+      "Story: Enforce two-tier tablet auto-lock and Keystore-first remote crypto-wipe / Inactivity locks vault at 3 minutes and blanks ambient screens at 5 minutes, while remote wipe destroys Keystore keys first": [
+        "29b20eae935d",
+        "6696b6e6b590",
+        "c38bc5a68e27"
+      ],
+      "Story: Enforce two-tier tablet auto-lock and Keystore-first remote crypto-wipe / Attested leasing, failure suspension, two-tier auto-lock and Keystore-first wipe are reachable": [
+        "e3b0c44298fc",
+        "f9cdb174f567",
+        "be3aaac8dad1"
+      ]
+    },
+    "spec/platform/index.md": {
+      "@document": [
+        "3145b8023a4e"
+      ]
+    },
+    "spec/platform/nonSamdGuardrails.md": {
+      "@document": [
+        "32d2e6d125e4"
+      ],
+      "## Story: Restrict consumer AI health and wellness outputs to non-diagnostic, non-dosing boundaries": [
+        "d843975b4cb9"
+      ],
+      "Story: Restrict consumer AI health and wellness outputs to non-diagnostic, non-dosing boundaries / Forbidden clinical outputs are blocked and clinical queries trigger mandatory escalation": [
+        "e2bb4a869255",
+        "383a77e00989"
+      ],
+      "## Story: Export B2B clinician questionnaires strictly unscored and raw-capture-only": [
+        "4f33103fb2bc"
+      ],
+      "Story: Export B2B clinician questionnaires strictly unscored and raw-capture-only / B2B questionnaire exports require B2B channel enrollment and forbid algorithmic scoring": [
+        "e09b90fbb19d",
+        "292669d95b84",
+        "a08591763ba3"
+      ],
+      "Story: Export B2B clinician questionnaires strictly unscored and raw-capture-only / Safe wellness outputs, clinical blocks, escalations and unscored B2B exports are reachable": [
+        "e3b0c44298fc",
+        "bb02e8555410",
+        "a08591763ba3"
+      ]
+    },
+    "spec/platform/phiEnclave.md": {
+      "@document": [
+        "d87395dea5a6"
+      ],
+      "## Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation": [
+        "97f3efa66536"
+      ],
+      "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation / Only executed-BAA Zone-1 endpoints matching both RLS and KMS household context admit PHI": [
+        "23ecf753b677",
+        "ae87782a933e"
+      ],
+      "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation / PHI routing stays strictly inside executed-BAA Zone 1 and honors household RLS and KMS isolation": [
+        "e3b0c44298fc",
+        "854faa18913d",
+        "64e457b89352"
+      ],
+      "## Story: Cryptographically shred a household's H-DEK on deletion while keeping 6-year WORM audits": [
+        "f4198f65907d"
+      ],
+      "Story: Cryptographically shred a household's H-DEK on deletion while keeping 6-year WORM audits / Deletion purges active PHI first, then shreds the household H-DEK and identity mapping irreversibly": [
+        "6d8404dee2ce",
+        "7d50c77f356d",
+        "64e457b89352"
+      ],
+      "Story: Cryptographically shred a household's H-DEK on deletion while keeping 6-year WORM audits / Enclave access, unsafe-route blocking, H-DEK rotation and cryptographic shredding are reachable": [
+        "e3b0c44298fc",
+        "71a67117b3ca",
+        "7e67c4215095"
+      ]
+    },
+    "spec/platform/wellnessAndEnrichment.md": {
+      "@document": [
+        "f5e12ec15f97"
+      ],
+      "## Story: Offer senior-paced proactive daily check-ins respecting quiet hours, snooze and opt-out": [
+        "f4ce65af954f"
+      ],
+      "Story: Offer senior-paced proactive daily check-ins respecting quiet hours, snooze and opt-out / Proactive check-ins pause for quiet hours, snooze, opt-out and daily limits": [
+        "80cb68f8f654",
+        "ed34076a4f06"
+      ],
+      "## Story: Toggle enrichment modules and enforce ManagedMemorySupport Layout Stability Lock": [
+        "eb03ad5b6c4a"
+      ],
+      "Story: Toggle enrichment modules and enforce ManagedMemorySupport Layout Stability Lock / Disabled modules stay inaccessible and ManagedMemorySupport blocks unapproved tile or call-overlay injections": [
+        "0063c5be109c",
+        "6669b89f4f73",
+        "f4e8a6f1efb2"
+      ],
+      "Story: Toggle enrichment modules and enforce ManagedMemorySupport Layout Stability Lock / Proactive check-ins, snooze, opt-out, module toggling and ManagedMemorySupport lock are reachable": [
+        "e3b0c44298fc",
+        "02213bffbb61",
+        "1c81230cb467"
+      ]
+    },
+    "spec/platform/zoneTwoBoundary.md": {
+      "@document": [
+        "35f07bb3fe7d"
+      ],
+      "## Story: Scrub all outbound Zone-2 requests with a fail-closed per-vendor allowlist": [
+        "7f950848a076"
+      ],
+      "Story: Scrub all outbound Zone-2 requests with a fail-closed per-vendor allowlist / Only allowlisted non-PHI fields with clean scrubber checks cross into Zone 2": [
+        "a35a81d4a60f",
+        "72c57efbf867"
+      ],
+      "## Story: Keep Stripe metadata strictly opaque and fail closed on unlisted fields": [
+        "17cc8d18fe74"
+      ],
+      "Story: Keep Stripe metadata strictly opaque and fail closed on unlisted fields / Zero PHI crosses to any Zone-2 vendor and Stripe receives only opaque identifiers": [
+        "e3b0c44298fc",
+        "cdc066609b44",
+        "7db12a6e560c"
+      ],
+      "Story: Keep Stripe metadata strictly opaque and fail closed on unlisted fields / Clean Stripe, push and concierge dispatches as well as fail-closed blocks are reachable": [
+        "e3b0c44298fc",
+        "09ccdfc26fe0",
+        "7db12a6e560c"
+      ]
+    },
+    "spec/shared/auditLog.md": {
+      "@document": [
+        "901379315780"
+      ],
+      "## Story: Append tamper-evident audit records for every sensitive event": [
+        "ef00e4f7b817"
+      ],
+      "Story: Append tamper-evident audit records for every sensitive event / Each appended entry advances the sequence monotonically and chains to the prior head hash": [
+        "197ac2bc4fb4",
+        "77bbe3bb464b"
+      ],
+      "## Story: Guarantee zero secrets or raw PHI enter public audit entries": [
+        "f335b2521195"
+      ],
+      "Story: Guarantee zero secrets or raw PHI enter public audit entries / Secret audit payloads remain isolated from public entries and can be purged from memory immediately": [
+        "58bef0841f54",
+        "b97eae07835c",
+        "5b5373808a81"
+      ],
+      "## Story: Enforce immutable 6-year HIPAA WORM retention floor": [
+        "eaf93686109b"
+      ],
+      "Story: Enforce immutable 6-year HIPAA WORM retention floor / Retention days start at 2,192 and can only increase under primary caregiver or compliance authority": [
+        "682c2b49f92c",
+        "c0010e720ab2",
+        "5b5373808a81"
+      ]
+    },
+    "spec/shared/calling.md": {
+      "@document": [
+        "5fae566ac0ff"
+      ],
+      "## Story: Place trusted-circle 1:1 and group calls without a dedicated agent phone number": [
+        "9ea948e0f591"
+      ],
+      "Story: Place trusted-circle 1:1 and group calls without a dedicated agent phone number / Only trusted circle members may ring or join a call and VoIP pushes carry zero PHI": [
+        "7fa29de56786",
+        "97b63247a757"
+      ],
+      "## Story: Enforce consented trusted Drop-In with audible countdown and senior reject": [
+        "56fea4541be4"
+      ],
+      "Story: Enforce consented trusted Drop-In with audible countdown and senior reject / Drop-In requires prior senior consent, runs a 10-second cancelable countdown, and stops if revoked": [
+        "4dcef2e9077d",
+        "91a84a05cd21",
+        "8ae3dd4f062c"
+      ]
+    },
+    "spec/shared/careCircle.md": {
+      "@document": [
+        "f337df015d73"
+      ],
+      "## Story: Invite and verify members of the senior's care circle": [
+        "18cce316725c"
+      ],
+      "Story: Invite and verify members of the senior's care circle / The senior owner always exists and only the senior or primary caregiver may invite": [
+        "9ab711489a54",
+        "f6e0ce2109b7"
+      ],
+      "## Story: Enforce role permissions and senior autonomy veto": [
+        "5883f8657ee7"
+      ],
+      "Story: Enforce role permissions and senior autonomy veto / Role permissions exclude revoked members and bar concierge or emergency roles from vault or spend control": [
+        "b5b00c732224",
+        "3b51f72c8f54",
+        "45090d5b07bb"
+      ],
+      "Story: Enforce role permissions and senior autonomy veto / The senior owner can always veto a pending caregiver action": [
+        "3b01e37154b0",
+        "9f93799075ef",
+        "45090d5b07bb"
+      ],
+      "## Story: Change care plan mode and vault protection mode with proper authority": [
+        "74059bfaa707"
+      ],
+      "Story: Change care plan mode and vault protection mode with proper authority / Moving out of Independent mode requires the senior owner while Collaborative or ManagedMemorySupport allows primary caregiver adjustments": [
+        "efd15a662a77",
+        "ce007e11aad2",
+        "45090d5b07bb"
+      ]
+    },
+    "spec/shared/documentVault.md": {
+      "@document": [
+        "0ea2cbe082cf"
+      ],
+      "## Story: Ingest, sanitize, quarantine secrets, and verify household documents": [
+        "679e84dac4d4"
+      ],
+      "Story: Ingest, sanitize, quarantine secrets, and verify household documents / Quarantined secret documents are never indexed and only verified documents enter agent retrieval": [
+        "eb4be854ddf5",
+        "8f8b72dd7010"
+      ],
+      "## Story: Enforce five visibility scopes and 15-minute step-up read leases": [
+        "826f54ddbe13"
+      ],
+      "Story: Enforce five visibility scopes and 15-minute step-up read leases / Retrieval pre-filters respect visibility, verification, and active step-up leases before any model sees content": [
+        "bd8b60c970a0",
+        "7a56edeffba7",
+        "ce3d23fdda4a"
+      ]
+    },
+    "spec/shared/emergencyResponse.md": {
+      "@document": [
+        "9cc586309337"
+      ],
+      "## Story: Trigger unstoppable SOS with direct 911 fallback and BAA-gated dispatch": [
+        "39b36b81f79e"
+      ],
+      "Story: Trigger unstoppable SOS with direct 911 fallback and BAA-gated dispatch / SOS and direct 911 can never be blocked and Tier 1 medical profiles require an executed BAA": [
+        "40e0413d0064",
+        "51f03d870594"
+      ],
+      "## Story: Issue 15-minute Emergency Medical Break-Glass strictly barred from vault and billing": [
+        "61f065e05807"
+      ],
+      "Story: Issue 15-minute Emergency Medical Break-Glass strictly barred from vault and billing / Emergency Medical Break-Glass expires at 15 minutes and hard-denies Password Vault and financial actions": [
+        "598fc0325453",
+        "d798e1f5c32e",
+        "5fa4dd6e0966"
+      ]
+    },
+    "spec/shared/index.md": {
+      "@document": [
+        "1d1b4f413798"
+      ]
+    },
+    "spec/shared/remoteSession.md": {
+      "@document": [
+        "694dead4c9e1"
+      ],
+      "## Story: Request consent-gated remote screen sharing by care plan mode": [
+        "1dc1b54682cf"
+      ],
+      "Story: Request consent-gated remote screen sharing by care plan mode / Consent follows the care plan mode and ActiveTakeover is restricted to primary caregivers": [
+        "d2aa0eb72f81",
+        "483a049b8288"
+      ],
+      "## Story: Enforce hardware FLAG_SECURE redaction, stale-tap rejection, and safe-zone exclusion": [
+        "f73bc2089387"
+      ],
+      "Story: Enforce hardware FLAG_SECURE redaction, stale-tap rejection, and safe-zone exclusion / Protected surfaces redact video and reject remote commands alongside stale epochs and safe-zone hits": [
+        "3b723b620f8d",
+        "bcde81a5489f",
+        "c8200775b050"
+      ],
+      "## Story: Guarantee unstoppable sub-150ms local senior kill switches": [
+        "b84725950664"
+      ],
+      "Story: Guarantee unstoppable sub-150ms local senior kill switches / Any local senior kill switch terminates the session immediately in under 150ms": [
+        "2509570aa334",
+        "5dcef6f4255b",
+        "c8200775b050"
+      ]
+    },
+    "spec/shared/vaultCrypto.md": {
+      "@document": [
+        "a2055c1159ec"
+      ],
+      "## Story: Pair the senior tablet and enforce zero-knowledge secret isolation": [
+        "e30205895382"
+      ],
+      "Story: Pair the senior tablet and enforce zero-knowledge secret isolation / Plaintext secrets stay strictly inside SecretVaultItem and never leak to public state or unauthorized roles": [
+        "f305a44b658e",
+        "4fce9cdf6670"
+      ],
+      "## Story: Rotate vault epoch on member revocation and flag external credentials": [
+        "a93ba65434b1"
+      ],
+      "Story: Rotate vault epoch on member revocation and flag external credentials / Revoking a member removes them from active grants, increments the epoch, and flags viewable items": [
+        "32d62e30f5fd",
+        "cb7a8f21bff1",
+        "15d500c77145"
+      ],
+      "## Story: Execute or veto 72-hour 2-of-2 Shamir Executor Vault Recovery": [
+        "c08c705541ad"
+      ],
+      "Story: Execute or veto 72-hour 2-of-2 Shamir Executor Vault Recovery / Executor recovery requires both Shamir shares, loud alerts, and 72 uncancelled hours, and aborts immediately on veto": [
+        "b2ad53c4011f",
+        "f29501f76bf3",
+        "15d500c77145"
       ]
     }
   },
