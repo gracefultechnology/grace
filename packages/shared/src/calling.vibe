@@ -1,55 +1,61 @@
-// spec/shared/calling.md, "Story: Place trusted-circle 1:1 and group calls without a dedicated agent phone number"; spec/shared/calling.md, "Story: Enforce consented trusted Drop-In with audible countdown and senior reject"
+// spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Answer a call"; spec/shared/calling.md, "Story: Help on the screen during a call"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking"; spec/shared/calling.md, "Story: Keep the call while using the tablet"
 
 import {
   Machine,
   machine,
+  NotAnEvent,
   Rejected,
-  maxCallParticipants,
-  dropInCountdownSec,
-  type CallActor,
-  type CallMedia,
+  evaluateRemoteCommand,
+  maxKillTeardownMs,
+  maxPeople,
+  managedCountdownSec,
+  ringTimeoutSec,
+  type Call,
+  type CallDevice,
+  type CallEffect,
   type CallPhase,
   type CallStepResult,
-  type CaptionMode,
-  type FamilyCall,
-  type SecretCallContext,
-  type VoipEffect,
+  type CommandStatus,
+  type EndReason,
+  type Event as CallEvent,
+  type KillTrigger,
+  type ScreenKind,
+  type ScreenMsg,
+  type SharePhase,
 } from "../gen/shared__calling.effect.vibe"
 
-export { Rejected as CallingRejected, maxCallParticipants, dropInCountdownSec }
+export {
+  NotAnEvent as CallingNotAnEvent,
+  Rejected as CallingRejected,
+  evaluateRemoteCommand,
+  maxKillTeardownMs,
+  maxPeople,
+  managedCountdownSec,
+  ringTimeoutSec,
+}
 export type {
-  CallActor,
-  CallMedia,
+  Call,
+  CallDevice,
+  CallEffect,
+  CallEvent,
   CallPhase,
   CallStepResult,
-  CaptionMode,
-  FamilyCall,
-  SecretCallContext,
-  VoipEffect,
-}
-
-export interface OutboundCallInput {
-  readonly callerId: string
-  readonly media: CallMedia
-  readonly privateContext: SecretCallContext
-  readonly by: CallActor
+  CommandStatus,
+  EndReason,
+  KillTrigger,
+  ScreenKind,
+  ScreenMsg,
+  SharePhase,
 }
 
 export service CallingService {
   static readonly key = "@repo/shared/CallingService"
-  state(): FamilyCall!!
-  ringTrusted(input: OutboundCallInput): CallStepResult!Rejected
-  answer(by: CallActor): CallStepResult!Rejected
-  joinGroup(memberId: string, by: CallActor): CallStepResult!Rejected
-  setCaptionMode(mode: CaptionMode, by: CallActor): CallStepResult!Rejected
-  rejectOrEnd(by: CallActor): CallStepResult!Rejected
-  grantDropInConsent(memberId: string, by: CallActor): CallStepResult!Rejected
-  revokeDropInConsent(memberId: string, by: CallActor): CallStepResult!Rejected
-  startDropIn(input: OutboundCallInput): CallStepResult!Rejected
-  tickDropInCountdown(elapsedSec: number, by: CallActor): CallStepResult!Rejected
+  state(): Call!!
+  send(event: CallEvent, by: CallDevice): CallStepResult!Rejected
+  receive(input: unknown, by: CallDevice): CallStepResult!(Rejected | NotAnEvent)
 }
 
-export const callingLive = (start?: FamilyCall) =>
+export const callingLive = (start?: Call) =>
   Layer.provide(
     Layer.effect(
       CallingService,
@@ -57,33 +63,8 @@ export const callingLive = (start?: FamilyCall) =>
         const m = try Machine
         return {
           state: () => m.get(),
-          ringTrusted: (input) =>
-            m.send(
-              {
-                type: "ringTrustedCall",
-                callerId: input.callerId,
-                media: input.media,
-                privateContext: input.privateContext,
-              },
-              input.by,
-            ),
-          answer: (by) => m.send({ type: "answerCall" }, by),
-          joinGroup: (memberId, by) => m.send({ type: "joinGroupCall", memberId }, by),
-          setCaptionMode: (mode, by) => m.send({ type: "setCaptionMode", mode }, by),
-          rejectOrEnd: (by) => m.send({ type: "rejectOrEndCall" }, by),
-          grantDropInConsent: (memberId, by) => m.send({ type: "grantDropInConsent", memberId }, by),
-          revokeDropInConsent: (memberId, by) => m.send({ type: "revokeDropInConsent", memberId }, by),
-          startDropIn: (input) =>
-            m.send(
-              {
-                type: "startConsentedDropIn",
-                callerId: input.callerId,
-                media: input.media,
-                privateContext: input.privateContext,
-              },
-              input.by,
-            ),
-          tickDropInCountdown: (elapsedSec, by) => m.send({ type: "tickDropInCountdown", elapsedSec }, by),
+          send: (event, by) => m.send(event, by),
+          receive: (input, by) => m.receive(input, by),
         }
       },
     ),

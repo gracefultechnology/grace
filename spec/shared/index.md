@@ -1,4 +1,4 @@
-# Shared Care Circle, Vaults, Remote Help, Calling and Compliance Foundations
+# Shared Care Circle, Vaults, Calls with Screen Help, Benefits and Compliance Foundations
 
 Grace expands from a single-user senior tablet into a unified senior-care platform spanning the Senior Tablet (`apps/app`), the iOS and Android Caregiver Companion App (`apps/companion`), and the HIPAA-compliant Cloud Concierge. Every surface shares the canonical domain models, authorization boundaries, cryptographic isolation rules, and compliance invariants specified here.
 
@@ -8,6 +8,6 @@ Two hard platform boundaries hold across every shared module: Grace never requir
 - [Immutable HIPAA and SOC 2 audit log](./auditLog.md)
 - [Zero-knowledge E2EE shared password vault and executor recovery](./vaultCrypto.md)
 - [Shared document and agent context vault](./documentVault.md)
-- [Live remote screen sharing and device control](./remoteSession.md)
-- [Trusted-circle video and voice calling](./calling.md)
+- [Video calls with screen help](./calling.md)
+- [Benefits](./benefits.md)
 - [Emergency SOS and 15-minute medical break-glass](./emergencyResponse.md)

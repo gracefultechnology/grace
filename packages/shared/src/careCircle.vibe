@@ -1,32 +1,46 @@
-// spec/shared/careCircle.md, "Story: Invite and verify members of the senior's care circle"; spec/shared/careCircle.md, "Story: Enforce role permissions and senior autonomy veto"; spec/shared/careCircle.md, "Story: Change care plan mode and vault protection mode with proper authority"
+// spec/shared/careCircle.md, "Story: Invite and verify members of the senior's care circle"; spec/shared/careCircle.md, "Story: Enforce role permissions and senior autonomy veto"; spec/shared/careCircle.md, "Story: Change care plan mode and vault protection mode with proper authority"; spec/shared/careCircle.md, "Story: Choose who can call me and see my screen"; spec/shared/careCircle.md, "Story: Set my calling photo"
 
 import {
   Machine,
   machine,
   Rejected,
+  callable,
   hasPermission,
+  maySetAccess,
+  personOf,
+  type Access,
+  type AccessChange,
   type ActorRole,
   type CareAction,
   type CareCircle,
   type CarePlanMode,
   type MemberStatus,
+  type Person,
+  type Photo,
   type VaultMode,
 } from "../gen/shared__careCircle.effect.vibe"
 
-export { Rejected as CareCircleRejected, hasPermission }
-export type { ActorRole, CareAction, CareCircle, CarePlanMode, MemberStatus, VaultMode }
+export { Rejected as CareCircleRejected, callable, hasPermission, maySetAccess, personOf }
+export type { Access, AccessChange, ActorRole, CareAction, CareCircle, CarePlanMode, MemberStatus, Person, Photo, VaultMode }
 
 export service CareCircleService {
   static readonly key = "@repo/shared/CareCircleService"
   state(): CareCircle!!
-  invite(memberId: string, role: ActorRole, by: ActorRole): CareCircle!Rejected
+  invite(memberId: string, name: string, role: ActorRole, by: ActorRole): CareCircle!Rejected
   accept(memberId: string, by: ActorRole): CareCircle!Rejected
   revoke(memberId: string, by: ActorRole): CareCircle!Rejected
   proposeAction(by: ActorRole): CareCircle!Rejected
   seniorVeto(by: ActorRole): CareCircle!Rejected
   changeCarePlan(targetPlan: CarePlanMode, by: ActorRole): CareCircle!Rejected
+  requestManagedPlan(by: ActorRole): CareCircle!Rejected
+  declineManagedPlan(by: ActorRole): CareCircle!Rejected
   setVaultMode(targetVaultMode: VaultMode, by: ActorRole): CareCircle!Rejected
+  pairCompanion(memberId: string, by: ActorRole): CareCircle!Rejected
+  setAccess(memberId: string, level: Access, by: ActorRole): CareCircle!Rejected
+  setBenefitsAccess(memberId: string, on: boolean, by: ActorRole): CareCircle!Rejected
+  setPhoto(memberId: string, hash: string, by: ActorRole): CareCircle!Rejected
   canAct(memberId: string, action: CareAction): boolean!!
+  isCallable(memberId: string): boolean!!
 }
 
 export const careCircleLive = (start?: CareCircle) =>
@@ -37,16 +51,26 @@ export const careCircleLive = (start?: CareCircle) =>
         const m = try Machine
         return {
           state: () => m.get(),
-          invite: (memberId, role, by) => m.send({ type: "inviteMember", memberId, role }, by),
+          invite: (memberId, name, role, by) => m.send({ type: "inviteMember", memberId, name, role }, by),
           accept: (memberId, by) => m.send({ type: "acceptInvite", memberId }, by),
           revoke: (memberId, by) => m.send({ type: "revokeMember", memberId }, by),
           proposeAction: (by) => m.send({ type: "proposeCaregiverAction" }, by),
           seniorVeto: (by) => m.send({ type: "seniorVetoAction" }, by),
           changeCarePlan: (targetPlan, by) => m.send({ type: "changeCarePlanMode", targetPlan }, by),
+          requestManagedPlan: (by) => m.send({ type: "requestManagedPlan" }, by),
+          declineManagedPlan: (by) => m.send({ type: "declineManagedPlan" }, by),
           setVaultMode: (targetVaultMode, by) => m.send({ type: "setVaultMode", targetVaultMode }, by),
+          pairCompanion: (memberId, by) => m.send({ type: "pairCompanion", memberId }, by),
+          setAccess: (memberId, level, by) => m.send({ type: "setAccess", memberId, level }, by),
+          setBenefitsAccess: (memberId, on, by) => m.send({ type: "setBenefitsAccess", memberId, on }, by),
+          setPhoto: (memberId, hash, by) => m.send({ type: "setPhoto", memberId, hash }, by),
           canAct: (memberId, action) =>
             effect {
               return hasPermission(try m.get(), memberId, action)
+            },
+          isCallable: (memberId) =>
+            effect {
+              return callable(try m.get(), memberId)
             },
         }
       },

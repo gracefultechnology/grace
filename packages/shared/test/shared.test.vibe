@@ -2,14 +2,14 @@ import { assert, describe, it } from "@effect/vitest"
 import * as shared from "../src/index.vibe"
 import * as browserShared from "../src/browser.vibe"
 
-// spec/shared/careCircle.md, "Story: Invite and verify members of the senior's care circle"; spec/shared/careCircle.md, "Story: Enforce role permissions and senior autonomy veto"; spec/shared/careCircle.md, "Story: Change care plan mode and vault protection mode with proper authority"
-describe("CareCircleService RBAC, care modes, and senior autonomy veto", () => {
-  it.effect("enforces invite lifecycle, role boundaries, senior veto, and revocation", () =>
+// spec/shared/careCircle.md, "Story: Invite and verify members of the senior's care circle"; spec/shared/careCircle.md, "Story: Enforce role permissions and senior autonomy veto"; spec/shared/careCircle.md, "Story: Change care plan mode and vault protection mode with proper authority"; spec/shared/careCircle.md, "Story: Choose who can call me and see my screen"; spec/shared/careCircle.md, "Story: Set my calling photo"
+describe("CareCircleService RBAC, care modes, access levels, and senior autonomy veto", () => {
+  it.effect("enforces invite lifecycle, role boundaries, access changes, photos, senior veto, and revocation", () =>
     effect {
       provide shared.careCircleLive() {
         const circle = try shared.CareCircleService
-        try circle.invite("editor1", "CaregiverEditor", "PrimaryCaregiver")
-        try circle.invite("concierge1", "ConciergeAgent", "PrimaryCaregiver")
+        try circle.invite("editor1", "Ed", "CaregiverEditor", "PrimaryCaregiver")
+        try circle.invite("concierge1", "Desk", "ConciergeAgent", "PrimaryCaregiver")
 
         const pendingCanView = try circle.canAct("editor1", "ViewDigest")
         try Effect.try(() => assert.strictEqual(pendingCanView, false))
@@ -20,27 +20,75 @@ describe("CareCircleService RBAC, care modes, and senior autonomy veto", () => {
         const editorPerms = {
           digest: try circle.canAct("editor1", "ViewDigest"),
           vault: try circle.canAct("editor1", "ManageVault"),
+          benefits: try circle.canAct("editor1", "ManageBenefits"),
           spend: try circle.canAct("editor1", "ApproveSpend"),
           audit: try circle.canAct("editor1", "ViewAuditLog"),
         }
         const conciergePerms = {
-          remote: try circle.canAct("concierge1", "RequestRemoteHelp"),
+          digest: try circle.canAct("concierge1", "ViewDigest"),
           vault: try circle.canAct("concierge1", "ManageVault"),
+          benefits: try circle.canAct("concierge1", "ManageBenefits"),
           spend: try circle.canAct("concierge1", "ApproveSpend"),
         }
         try Effect.try(() => {
-          assert.deepStrictEqual(editorPerms, { digest: true, vault: true, spend: false, audit: false })
-          assert.deepStrictEqual(conciergePerms, { remote: true, vault: false, spend: false })
+          assert.deepStrictEqual(editorPerms, { digest: true, vault: true, benefits: false, spend: false, audit: false })
+          assert.deepStrictEqual(conciergePerms, { digest: false, vault: false, benefits: false, spend: false })
+        })
+
+        const unpairedCallable = try circle.isCallable("editor1")
+        const paired = try circle.pairCompanion("editor1", "CaregiverEditor")
+        const pairedCallable = try circle.isCallable("editor1")
+        try circle.pairCompanion("concierge1", "ConciergeAgent")
+        const conciergeCallable = try circle.isCallable("concierge1")
+        const conciergeRaiseDenied = try exit(circle.setAccess("concierge1", "SeeScreen", "SeniorOwner"))
+        const primaryAccessDenied = try exit(circle.setAccess("editor1", "HelpOnScreen", "PrimaryCaregiver"))
+        const raised = try circle.setAccess("editor1", "HelpOnScreen", "SeniorOwner")
+        const benefitsGranted = try circle.setBenefitsAccess("editor1", true, "SeniorOwner")
+        const editorBenefits = try circle.canAct("editor1", "ManageBenefits")
+        const photoBySomeoneElse = try exit(circle.setPhoto("editor1", "a1b2", "PrimaryCaregiver"))
+        const photo = try circle.setPhoto("editor1", "a1b2", "CaregiverEditor")
+        try Effect.try(() => {
+          assert.strictEqual(unpairedCallable, false)
+          assert.deepStrictEqual(shared.personOf(paired, "editor1"), {
+            name: "Ed",
+            photo: { tag: "NoPhoto" },
+            hasCompanion: true,
+            access: "SeeScreen",
+            benefitsAccess: false,
+          })
+          assert.strictEqual(pairedCallable, true)
+          assert.strictEqual(conciergeCallable, false)
+          assert.strictEqual(Exit.isFailure(conciergeRaiseDenied), true)
+          assert.strictEqual(Exit.isFailure(primaryAccessDenied), true)
+          assert.deepStrictEqual(raised.lastAccessChange, {
+            tag: "AccessChanged",
+            memberId: "editor1",
+            level: "HelpOnScreen",
+            changedBy: "SeniorOwner",
+            atRevision: raised.revision,
+          })
+          assert.strictEqual(shared.personOf(benefitsGranted, "editor1").benefitsAccess, true)
+          assert.strictEqual(editorBenefits, true)
+          assert.strictEqual(Exit.isFailure(photoBySomeoneElse), true)
+          assert.deepStrictEqual(shared.personOf(photo, "editor1").photo, { tag: "PhotoRef", hash: "a1b2" })
         })
 
         const primaryCannotLeaveIndependent = try exit(circle.changeCarePlan("ManagedMemorySupport", "PrimaryCaregiver"))
         try Effect.try(() => assert.strictEqual(Exit.isFailure(primaryCannotLeaveIndependent), true))
 
+        try circle.changeCarePlan("Collaborative", "SeniorOwner")
+        const primaryCannotRaise = try exit(circle.changeCarePlan("ManagedMemorySupport", "PrimaryCaregiver"))
+        const requested = try circle.requestManagedPlan("PrimaryCaregiver")
         const managed = try circle.changeCarePlan("ManagedMemorySupport", "SeniorOwner")
         const autofillOnly = try circle.setVaultMode("SeniorAutofillOnly", "PrimaryCaregiver")
+        const managedPrimaryAccess = try circle.setAccess("editor1", "SeeScreen", "PrimaryCaregiver")
         try Effect.try(() => {
+          assert.strictEqual(Exit.isFailure(primaryCannotRaise), true)
+          assert.strictEqual(requested.managedPlanRequested, true)
           assert.strictEqual(managed.carePlan, "ManagedMemorySupport")
+          assert.strictEqual(managed.managedPlanRequested, false)
           assert.strictEqual(autofillOnly.vaultMode, "SeniorAutofillOnly")
+          assert.strictEqual(shared.personOf(managedPrimaryAccess, "editor1").access, "SeeScreen")
         })
 
         const proposed = try circle.proposeAction("CaregiverEditor")
@@ -53,9 +101,11 @@ describe("CareCircleService RBAC, care modes, and senior autonomy veto", () => {
 
         try circle.revoke("editor1", "PrimaryCaregiver")
         const revokedCanView = try circle.canAct("editor1", "ViewDigest")
+        const revokedCallable = try circle.isCallable("editor1")
         const cannotRevokeSenior = try exit(circle.revoke("senior", "PrimaryCaregiver"))
         try Effect.try(() => {
           assert.strictEqual(revokedCanView, false)
+          assert.strictEqual(revokedCallable, false)
           assert.strictEqual(Exit.isFailure(cannotRevokeSenior), true)
         })
       }
@@ -611,127 +661,140 @@ describe("DocumentVaultService secret-leak quarantine, visibility scopes, and 15
   )
 })
 
-// spec/shared/remoteSession.md, "Story: Request consent-gated remote screen sharing by care plan mode"; spec/shared/remoteSession.md, "Story: Enforce hardware FLAG_SECURE redaction, stale-tap rejection, and safe-zone exclusion"; spec/shared/remoteSession.md, "Story: Guarantee unstoppable sub-150ms local senior kill switches"
-describe("RemoteSessionService FLAG_SECURE redaction, stale-tap rejection, and sub-150ms kill switches", () => {
-  it.effect("enforces consent modes, FLAG_SECURE blocking, safe-zone exclusion, and sub-150ms local kill switches", () =>
-    effect {
-      provide shared.remoteSessionLive() {
-        const remote = try shared.RemoteSessionService
-        const conciergeTakeoverDenied = try exit(remote.requestSession("ActiveTakeover", "RemoteConcierge"))
-        try remote.requestSession("ActiveTakeover", "RemotePrimaryCaregiver")
-        const active = try remote.approveSession("ActiveTakeover", "RemoteSenior")
-
-        const accepted = try remote.dispatchCommand(
-          { targetViewportEpoch: active.viewportEpoch, hitsStopSafeZone: false, requestsInputInjection: true },
-          "RemotePrimaryCaregiver",
-        )
-        const safeZoneDenied = try remote.dispatchCommand(
-          { targetViewportEpoch: active.viewportEpoch, hitsStopSafeZone: true, requestsInputInjection: true },
-          "RemotePrimaryCaregiver",
-        )
-
-        const protectedState = try remote.enterProtectedSurface("RemoteTabletHost")
-        const protectedBlocked = try remote.dispatchCommand(
-          { targetViewportEpoch: protectedState.viewportEpoch, hitsStopSafeZone: false, requestsInputInjection: true },
-          "RemotePrimaryCaregiver",
-        )
-        const unredacted = try remote.leaveProtectedSurface("RemoteTabletHost")
-        const staleBlocked = try remote.dispatchCommand(
-          { targetViewportEpoch: active.viewportEpoch, hitsStopSafeZone: false, requestsInputInjection: true },
-          "RemotePrimaryCaregiver",
-        )
-
-        const slowKillDenied = try exit(remote.localKillSwitch("StopSafeZonePill", 150, "RemoteSenior"))
-        const killed = try remote.localKillSwitch("HardwareVolumeChord1s", 42, "RemoteSenior")
-
-        try remote.configureCarePlan("ManagedMemorySupport", "RemoteSenior")
-        const counting = try remote.requestSession("CoPilotPointer", "RemotePrimaryCaregiver")
-        const activeCountdown = try remote.tickCountdown(10, "RemoteTabletHost")
-        const disconnected = try remote.disconnect("RemotePrimaryCaregiver")
-
-        try Effect.try(() => {
-          assert.strictEqual(Exit.isFailure(conciergeTakeoverDenied), true)
-          assert.strictEqual(accepted, "AcceptedCommand")
-          assert.strictEqual(safeZoneDenied, "RejectedSafeZonePill")
-          assert.strictEqual(protectedState.videoRedacted, true)
-          assert.strictEqual(protectedBlocked, "RejectedProtectedSurface")
-          assert.strictEqual(unredacted.videoRedacted, false)
-          assert.strictEqual(staleBlocked, "RejectedStaleViewport")
-          assert.strictEqual(Exit.isFailure(slowKillDenied), true)
-          assert.strictEqual(killed.phase, "RemoteEnded")
-          assert.strictEqual(killed.lastKillTeardownMs, 42)
-          assert.strictEqual(counting.phase, "Countdown10s")
-          assert.strictEqual(activeCountdown.phase, "RemoteActive")
-          assert.strictEqual(disconnected.phase, "RemoteEnded")
-        })
-      }
-    },
-  )
-})
-
-// spec/shared/calling.md, "Story: Place trusted-circle 1:1 and group calls without a dedicated agent phone number"; spec/shared/calling.md, "Story: Enforce consented trusted Drop-In with audible countdown and senior reject"
-describe("CallingService zero-PHI VoIP push, group RTT captions, and consented Drop-In", () => {
-  it.effect("blocks strangers, strips PHI from VoIP pushes, supports group RTT, and enforces Drop-In countdown and revocation", () =>
+// spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Answer a call"; spec/shared/calling.md, "Story: Help on the screen during a call"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking"; spec/shared/calling.md, "Story: Keep the call while using the tablet"
+describe("CallingService video calls with screen help", () => {
+  it.effect("Call someone from the tablet, share the screen, hand over control, hide protected screens, and stop sharing while the call goes on", () =>
     effect {
       provide shared.callingLive() {
         const calls = try shared.CallingService
         const strangerDenied = try exit(
-          calls.ringTrusted({
-            callerId: "stranger1",
-            media: "VideoCall",
-            privateContext: "sensitive-note",
-            by: "CallStranger",
-          }),
+          calls.send({ type: "ringFromPhone", who: "stranger1", wantsScreen: false, privateContext: "note" }, "Phone"),
         )
-
-        const rung = try calls.ringTrusted({
-          callerId: "primary",
-          media: "VideoCall",
-          privateContext: "PRIVATE-BLOOD-PRESSURE-CHECK",
-          by: "CallTrustedMember",
-        })
-        try calls.answer("CallSenior")
-        const joined = try calls.joinGroup("family1", "CallTrustedMember")
-        const rtt = try calls.setCaptionMode("CaregiverRtt", "CallTrustedMember")
-        try calls.rejectOrEnd("CallSenior")
-
-        const unconsentedDropIn = try exit(
-          calls.startDropIn({
-            callerId: "family1",
-            media: "VoiceOnly",
-            privateContext: "drop-in",
-            by: "CallTrustedMember",
-          }),
+        const graceDenied = try exit(
+          calls.send({ type: "placeCall", callee: "anna", wantsScreen: false, privateContext: "note" }, "GraceAgent"),
         )
-        try calls.grantDropInConsent("family1", "CallSenior")
-        const dropInStart = try calls.startDropIn({
-          callerId: "family1",
-          media: "VideoCall",
-          privateContext: "PRIVATE-DROPIN-NOTE",
-          by: "CallTrustedMember",
-        })
-        const revokedMidCountdown = try calls.revokeDropInConsent("family1", "CallSenior")
-
-        try calls.startDropIn({
-          callerId: "primary",
-          media: "VideoCall",
-          privateContext: "morning",
-          by: "CallTrustedMember",
-        })
-        const connectedDropIn = try calls.tickDropInCountdown(10, "CallSignalingHost")
+        const placed = try calls.send(
+          { type: "placeCall", callee: "anna", wantsScreen: false, privateContext: "PRIVATE-BLOOD-PRESSURE-CHECK" },
+          "Tablet",
+        )
+        const tabletJoined = try calls.send({ type: "sfuJoined", who: "senior" }, "CallServer")
+        const live = try calls.send({ type: "sfuJoined", who: "anna" }, "CallServer")
+        const phoneCannotShare = try exit(calls.send({ type: "startSharing", viewerIds: ["anna"] }, "Phone"))
+        const callOnlyDenied = try exit(calls.send({ type: "startSharing", viewerIds: ["ben"] }, "Tablet"))
+        const added = try calls.send({ type: "invitePerson", who: "senior", person: "ben" }, "Tablet")
+        try calls.send({ type: "sfuJoined", who: "ben" }, "CallServer")
+        const asked = try calls.send({ type: "askScreen", who: "anna" }, "Phone")
+        const sharing = try calls.send({ type: "startSharing", viewerIds: ["anna"] }, "Tablet")
+        const epoch = sharing.state.viewportEpoch
+        const pointed = try calls.receive(
+          { type: "sendScreenMsg", who: "anna", msg: { kind: "Tap", targetViewportEpoch: epoch, hitsStopSafeZone: false } },
+          "Phone",
+        )
+        try calls.send({ type: "confirmBiometric", who: "anna" }, "Phone")
+        const inControl = try calls.send({ type: "takeControl", who: "anna" }, "Phone")
+        const tapped = try calls.receive(
+          { type: "sendScreenMsg", who: "anna", msg: { kind: "Tap", targetViewportEpoch: epoch, hitsStopSafeZone: false } },
+          "Phone",
+        )
+        const stopPill = try calls.receive(
+          { type: "sendScreenMsg", who: "anna", msg: { kind: "Tap", targetViewportEpoch: epoch, hitsStopSafeZone: true } },
+          "Phone",
+        )
+        const passwords = try calls.send({ type: "showScreen", kind: "PasswordsScreen" }, "Tablet")
+        const hidden = try calls.receive(
+          {
+            type: "sendScreenMsg",
+            who: "anna",
+            msg: { kind: "Point", targetViewportEpoch: passwords.state.viewportEpoch, hitsStopSafeZone: false },
+          },
+          "Phone",
+        )
+        const home = try calls.send({ type: "showScreen", kind: "OrdinaryScreen" }, "Tablet")
+        const stale = try calls.receive(
+          { type: "sendScreenMsg", who: "anna", msg: { kind: "Point", targetViewportEpoch: epoch, hitsStopSafeZone: false } },
+          "Phone",
+        )
+        const slowKillDenied = try exit(
+          calls.send({ type: "seniorKillSwitch", trigger: "StopSafeZonePill", teardownMs: 150 }, "Tablet"),
+        )
+        const killed = try calls.send(
+          { type: "seniorKillSwitch", trigger: "HardwareVolumeChord1s", teardownMs: 42 },
+          "Tablet",
+        )
+        const annaLeft = try calls.send({ type: "leaveCall", who: "anna" }, "Phone")
+        const ended = try calls.send({ type: "leaveCall", who: "ben" }, "Phone")
+        const malformed = try exit(calls.receive({ type: "sendScreenMsg", who: "anna" }, "Phone"))
 
         try Effect.try(() => {
           assert.strictEqual(Exit.isFailure(strangerDenied), true)
-          assert.strictEqual(rung.state.dedicatedAgentPhoneNumberAssigned, false)
-          assert.deepStrictEqual(rung.out, [{ tag: "VoipPushSent", callId: 1, opaqueCategory: "incoming_call" }])
-          assert.strictEqual(JSON.stringify(rung.out).includes("BLOOD-PRESSURE"), false)
-          assert.strictEqual(joined.state.activeParticipants.length, 3)
-          assert.strictEqual(rtt.state.rttActive, true)
-          assert.strictEqual(Exit.isFailure(unconsentedDropIn), true)
-          assert.strictEqual(dropInStart.state.phase, "DropInCountdown")
-          assert.strictEqual(dropInStart.state.countdownSec, 10)
-          assert.strictEqual(revokedMidCountdown.state.phase, "CallEnded")
-          assert.strictEqual(connectedDropIn.state.phase, "CallConnected")
+          assert.strictEqual(Exit.isFailure(graceDenied), true)
+          assert.deepStrictEqual(placed.out, [{ tag: "RingPushSent", callId: 1, opaqueCategory: "incoming_call" }])
+          assert.strictEqual(JSON.stringify(placed.out).includes("BLOOD-PRESSURE"), false)
+          assert.strictEqual(tabletJoined.state.phase, "Ringing")
+          assert.strictEqual(live.state.phase, "Live")
+          assert.strictEqual(Exit.isFailure(phoneCannotShare), true)
+          assert.strictEqual(Exit.isFailure(callOnlyDenied), true)
+          assert.deepStrictEqual(added.out, [{ tag: "RingPushSent", callId: 1, opaqueCategory: "incoming_call" }])
+          assert.strictEqual(asked.state.sharePhase, "ShareAsked")
+          assert.strictEqual(sharing.state.sharePhase, "Sharing")
+          assert.strictEqual(sharing.state.controller, "senior")
+          assert.strictEqual(pointed.state.lastCommandStatus, "PointedOnly")
+          assert.deepStrictEqual(pointed.out, [])
+          assert.strictEqual(inControl.state.controller, "anna")
+          assert.strictEqual(tapped.state.lastCommandStatus, "AcceptedCommand")
+          assert.deepStrictEqual(tapped.out, [{ tag: "InputDispatched", epoch }])
+          assert.strictEqual(stopPill.state.lastCommandStatus, "RejectedSafeZonePill")
+          assert.strictEqual(passwords.state.videoRedacted, true)
+          assert.strictEqual(passwords.state.controller, "senior")
+          assert.strictEqual(hidden.state.lastCommandStatus, "RejectedProtectedSurface")
+          assert.strictEqual(home.state.videoRedacted, false)
+          assert.strictEqual(stale.state.lastCommandStatus, "RejectedStaleViewport")
+          assert.strictEqual(Exit.isFailure(slowKillDenied), true)
+          assert.strictEqual(killed.state.sharePhase, "NotSharing")
+          assert.strictEqual(killed.state.phase, "Live")
+          assert.strictEqual(killed.state.lastKillTeardownMs, 42)
+          assert.strictEqual(annaLeft.state.phase, "Live")
+          assert.strictEqual(ended.state.phase, "Ended")
+          assert.strictEqual(ended.state.endReason, "HungUp")
+          assert.strictEqual(Exit.isFailure(malformed), true)
+        })
+      }
+    },
+  )
+
+  it.effect("Answer a call from a helper who asks to see the screen, and miss a call only with a confirmed push (spec/shared/calling.md, \"Story: Answer a call\")", () =>
+    effect {
+      provide shared.callingLive() {
+        const calls = try shared.CallingService
+        try calls.send(
+          { type: "syncCircle", callableIds: ["anna", "tom"], seeIds: ["anna", "tom"], helpIds: ["anna"], primaryId: "anna" },
+          "CallServer",
+        )
+        const ring = try calls.send({ type: "ringFromPhone", who: "anna", wantsScreen: true, privateContext: "help" }, "Phone")
+        const tabletEarly = try exit(calls.send({ type: "sfuJoined", who: "senior" }, "CallServer"))
+        try calls.send({ type: "answerCall" }, "Tablet")
+        try calls.send({ type: "sfuJoined", who: "anna" }, "CallServer")
+        const live = try calls.send({ type: "sfuJoined", who: "senior" }, "CallServer")
+        const notNow = try calls.send({ type: "refuseShare" }, "Tablet")
+        try calls.send({ type: "askScreen", who: "anna" }, "Phone")
+        const counted = try calls.send({ type: "tickShare", elapsedSec: 10 }, "Tablet")
+        try calls.send({ type: "leaveCall", who: "senior" }, "Tablet")
+        try calls.send({ type: "placeCall", callee: "tom", wantsScreen: false, privateContext: "hello" }, "Tablet")
+        const missed = try calls.send({ type: "tickRing", elapsedSec: 60 }, "CallServer")
+        const toldTom = try calls.send({ type: "confirmMissedPush" }, "CallServer")
+        try Effect.try(() => {
+          assert.deepStrictEqual(ring.out, [{ tag: "RingPushSent", callId: 1, opaqueCategory: "incoming_call" }])
+          assert.strictEqual(Exit.isFailure(tabletEarly), true)
+          assert.strictEqual(live.state.phase, "Live")
+          assert.strictEqual(live.state.sharePhase, "ShareCountdown")
+          assert.strictEqual(live.state.countdownLeft, 10)
+          assert.strictEqual(notNow.state.sharePhase, "NotSharing")
+          assert.strictEqual(counted.state.sharePhase, "Sharing")
+          assert.deepStrictEqual(counted.state.viewers, ["anna"])
+          assert.strictEqual(missed.state.endReason, "Missed")
+          assert.strictEqual(missed.state.missedNotified, false)
+          assert.deepStrictEqual(missed.out, [{ tag: "MissedCallPushSent", missedCallId: 2 }])
+          assert.strictEqual(toldTom.state.missedNotified, true)
         })
       }
     },

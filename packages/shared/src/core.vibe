@@ -38,7 +38,6 @@ export {
   type VaultStepResult,
 } from "./vaultCrypto.vibe"
 export * from "./documentVault.vibe"
-export * from "./remoteSession.vibe"
 export * from "./calling.vibe"
 export * from "./emergency.vibe"
 
