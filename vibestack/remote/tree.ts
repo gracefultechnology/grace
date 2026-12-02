@@ -82,10 +82,10 @@ export async function snapshot(repo: Repo, options: SnapshotOptions): Promise<Sn
   const scratch = `${repo.indexFile}.${process.pid}.${Math.random().toString(36).slice(2, 8)}`;
   const env = { GIT_INDEX_FILE: scratch };
   try {
-    if (fs.existsSync(repo.indexFile)) fs.copyFileSync(repo.indexFile, scratch);
+    if (fs.existsSync(repo.indexFile)) fs.cpSync(repo.indexFile, scratch, { preserveTimestamps: true });
     else {
       const own = await text(worktree, ["rev-parse", "--path-format=absolute", "--git-path", "index"]);
-      if (fs.existsSync(own)) fs.copyFileSync(own, scratch);
+      if (fs.existsSync(own)) fs.cpSync(own, scratch, { preserveTimestamps: true });
       else if (head) await git(worktree, ["read-tree", head], { env });
     }
     const untracked = (await git(worktree, ["ls-files", "-z", "-o", "--exclude-standard"], { env })).toString().split(NUL).filter(Boolean);
