@@ -5,6 +5,9 @@
   "engines": {
     "node": ">=26"
   },
+  "vibestack": {
+    "signOff": true
+  },
   "scripts": {
     "dev": "turbo run dev //#studio",
     "dev:cf": "ALCHEMY_FAST_DISTILLED=1 pnpm --filter @grace/cloud dev:cf",
@@ -25,7 +28,7 @@
     "selftest:tools:rest": "node --test --test-skip-pattern=\"^the tools each check catches its own kind of mistake in shard [ab] \" vibestack/selftest.ts",
     "selftest:docs": "node --test --test-name-pattern=\"^the documents name what exists \" vibestack/selftests/docs.ts",
     "selftest:examples": "node --test --test-name-pattern=\"^the standalone examples \" vibestack/selftests/examples.ts",
-    "build": "node vibestack/spec.ts tasks vibestack-studio#build && node -e \"fs.rmSync('dist', { recursive: true, force: true })\" && vibelang -p tsconfig.build.json && node -e \"fs.chmodSync('dist/spec.js', 0o755); fs.mkdirSync('dist/proof', { recursive: true }); fs.copyFileSync('vibestack/proof/lib.dfy', 'dist/proof/lib.dfy'); fs.cpSync('vibestack/std', 'dist/std', { recursive: true }); fs.copyFileSync('vibestack/conformance.ts', 'dist/conformance.ts')\" && node vibestack/studio/pack-page.ts",
+    "build": "node vibestack/spec.ts tasks vibestack-studio#build && node -e \"fs.rmSync('dist', { recursive: true, force: true })\" && vibelang -p tsconfig.build.json && node -e \"fs.chmodSync('dist/spec.js', 0o755); fs.mkdirSync('dist/proof', { recursive: true }); fs.copyFileSync('vibestack/proof/lib.dfy', 'dist/proof/lib.dfy'); fs.cpSync('vibestack/std', 'dist/std', { recursive: true }); fs.copyFileSync('vibestack/conformance.ts', 'dist/conformance.ts'); fs.mkdirSync('dist/remote', { recursive: true }); for (const asset of ['bootstrap.sh', 'shim.sh']) fs.copyFileSync('vibestack/remote/' + asset, 'dist/remote/' + asset)\" && node vibestack/studio/pack-page.ts",
     "pnpm:devPreinstall": "node vibestack/skill-links.ts",
     "prepare": "node vibestack/spec.ts gen --install --skip-gen-on-pack //#build //#gen:eliza",
     "test": "vitest run",
@@ -40,7 +43,7 @@
     "verify": "node vibestack/spec.ts tasks build typecheck test test:browser check //#lint:js //#lint:css //#analyze //#selftest:tools:a //#selftest:tools:b //#selftest:tools:rest //#selftest:docs //#selftest:examples",
     "all": "node vibestack/spec.ts tasks"
   },
-  "version": "0.1.0",
+  "version": "0.3.0",
   "description": "Stories, rules and Quint in a Markdown spec tree; verified TypeScript out.",
   "license": "MIT",
   "repository": {
@@ -96,6 +99,7 @@
     "eslint-plugin-better-tailwindcss": "catalog:",
     "eslint-plugin-boundaries": "catalog:",
     "eslint-plugin-react-hooks": "catalog:",
+    "eslint-plugin-react-refresh": "catalog:",
     "happy-dom": "catalog:",
     "jscpd": "catalog:",
     "jsdom": "catalog:",
