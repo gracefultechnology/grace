@@ -158,6 +158,15 @@ function stockQuint(root: string, onLoad: string) {
   fs.appendFileSync(path.join(directory, "dist/src/cliCommands.js"), `\n{ const load = exports.load; exports.load = (args) => { ${onLoad}\n return load(args); }; }\n`);
   return { directory, manifest, cli };
 }
+/** `root` with node_modules of its own that also holds these tools as `vibestack`, as a project that installed them has. */
+function installed(root: string): string {
+  const modules = path.join(root, "node_modules");
+  fs.rmSync(modules, { force: true });
+  fs.mkdirSync(modules);
+  for (const entry of fs.readdirSync(nodeModules)) fs.symlinkSync(path.join(nodeModules, entry), path.join(modules, entry));
+  if (!fs.existsSync(path.join(modules, "vibestack"))) fs.symlinkSync(project, path.join(modules, "vibestack"), "dir");
+  return root;
+}
 /** A line of a test that cites a story or rule, built so that the root's check does not read it as one of its own. */
 const citing = (spec: string, heading: string) => `// ${spec}, ${JSON.stringify(heading)}\n`;
 /** A spec made of a single rule. */
@@ -1232,9 +1241,9 @@ pure def alwaysValid(n: int): bool = n <= 2`);
   });
 
   test("the application's types and tests are checked, in VibeLang and in the TypeScript beside it, on a Node that loads both; test/ that nothing runs gets Vitest, as `spec init` sets it up", async () => {
-    const never = (wrong: object) => fixtures(["door"], (f) => Object.assign(f, wrong, {
+    const never = (wrong: object) => installed(fixtures(["door"], (f) => Object.assign(f, wrong, {
       "test/never.test.vibe": citing("spec/door.md", "Story: Use the door") + 'import { assert, it } from "@effect/vitest"\nit("never holds", () => { assert.strictEqual(1, 2) })\n',
-    }));
+    })));
     const failingRoot = copyOfProject("test/app.test.vibe", (s) => s + "\n" + citing("spec/index.md", "Story: Check out") + 'it("never holds", () => { assert.strictEqual(1, 2) })\n');
     const manifest = JSON.parse(read("package.json", failingRoot));
     manifest.scripts.test = `node --input-type=module -e "delete process.env.NO_COLOR; process.env.FORCE_COLOR='1'; process.argv=[process.argv[0],'vitest','run']; await import(new URL('vitest.mjs',import.meta.resolve('vitest/package.json')));"`;
@@ -1274,6 +1283,7 @@ pure def alwaysValid(n: int): bool = n <= 2`);
     const root = copyOfProject("test/app.test.vibe", (s) => s.replace('from "../src/app.vibe"\n', '$&import { initial } from "../gen/index.effect.vibe"\n')
       + "\n" + citing("spec/index.md", "A new order is an empty draft") + 'it("a new order is a draft", () => { assert.strictEqual(initial.status, "Draft") })\n');
     fs.writeFileSync(path.join(root, "test/draft.test.vibe"), citing("spec/index.md", "A new order is an empty draft") + 'import { assert, it } from "@effect/vitest"\nimport { initial } from "../gen/index.effect.vibe"\nit("a new order is a draft", () => { assert.strictEqual(initial.units, 0) })\n');
+    installed(root);
     fs.writeFileSync(path.join(root, "test/mbt-only.test.ts"), citing("spec/index.md", "A new order is an empty draft") + 'import { it } from "vitest";\nimport { planModel } from "vibestack/testing";\nimport * as oracle from "../gen/index.ts";\nit("oracle only", () => { planModel(oracle, []); });\n');
     const { failed, said, text } = await run(root);
     assert.deepEqual(failed, ["tests"], text);
@@ -2090,7 +2100,8 @@ pure val amountValues = Set(0, 1)`;
   });
 
   test("the Effect adapter exports a Schema of each type, typed by it and tested on generated values; a proof stays with the state send returned, and a receipt carries the event it was accepted with", async () => {
-    const root = fixtures(["hall", "parcel"], (f) => Object.assign(f, PACKAGE, {
+    const root = installed(fixtures(["hall", "parcel"], (f) => Object.assign(f, PACKAGE, {
+      "vitest.config.ts": 'import { project } from "vibestack/testing/vitest";\n\nexport default project({ root: import.meta.dirname });\n',
       "spec/till.md": ruleSpec("type Who = Clerk | Guest\ntype Till = { taken: int }\npure val initial: Till = { taken: 0 }\npure def canTake(t: Till, amount: int, by: Who): bool = by == Clerk and amount > 0\npure def take(t: Till, amount: int, by: Who): Till = { taken: t.taken + amount }\npure def look(t: Till, by: Who): Till = t", "A till"),
       "src/till.auth.vibe": `${citing("spec/till.md", "A till")}import { type Sender, authenticated } from "../gen/_machine.ts"
 import type { Who } from "../gen/till.effect.vibe"
@@ -2142,8 +2153,7 @@ it.effect("a till", effect () => {
   }))
 })
 `,
-    }));
-    fs.symlinkSync(nodeModules, path.join(root, "node_modules"), "dir");
+    })));
     const { failed, said, text } = await run(root);
     assert.deepEqual(failed, [], text);
     assert.ok(said("tests", /^pass/), text);
@@ -3456,12 +3466,20 @@ function eachCheck() {
     assert.equal(json(customInstall, "package.json").scripts.postinstall, "vibestack link");
     assert.deepEqual(init(customInstall), []);
     const workspace = scratch({
-      "package.json": read("template/package.json"),
-      "pnpm-workspace.yaml": read("template/pnpm-workspace.yaml"),
-      ".gitignore": read("template/.gitignore"),
-      "tsconfig.json": read("template/tsconfig.json"),
-      "vitest.config.ts": read("template/vitest.config.ts"),
-      "spec/index.md": read("template/spec/index.md"),
+      "package.json": JSON.stringify({
+        name: "my-vibestack-app",
+        private: true,
+        type: "module",
+        engines: { node: `>=${NODE}` },
+        packageManager: "pnpm@10.24.0",
+        scripts: { dev: "turbo run dev //#studio", studio: "spec studio", check: "spec check", gen: "spec gen", accept: "spec accept", new: "spec new", test: "vitest run", postinstall: "vibestack link" },
+        devDependencies: { vibelang: "catalog:", vibestack: "catalog:" },
+      }, null, 2) + "\n",
+      "pnpm-workspace.yaml": "packages:\n  - apps/*\n  - packages/*\n",
+      ".gitignore": `${scaffoldedIgnores.join("\n")}\n`,
+      "tsconfig.json": "{}\n",
+      "vitest.config.ts": 'import { project } from "vibestack/testing/vitest";\n\nexport default project({ root: import.meta.dirname });\n',
+      "spec/index.md": ruleSpec("pure val ok: bool = true", "Workspace"),
     });
     const templatePkgBefore = read("package.json", workspace);
     init(workspace);
@@ -5271,14 +5289,14 @@ await win.close();
 
   test("the simulator's workers write the IR `quint typecheck` writes, and the traces and verdict `quint run` writes, byte for byte, for each spec of the examples, one after another", async () => {
     const quint = path.join(nodeModules, ".bin", process.platform === "win32" ? "quint.cmd" : "quint");
-    const examples = fs.readdirSync(path.join(project, "examples")).filter((e) => fs.existsSync(path.join(project, "examples", e, "spec")));
+    const examples = fs.readdirSync(path.join(project, EXAMPLES)).filter((e) => fs.existsSync(path.join(project, EXAMPLES, e, "spec")));
     const apart = (files: Record<string, { text: string }>) => scratch(Object.fromEntries(Object.entries(files).map(([f, { text }]) => [f, text])));
     const traces = (dir: string, prefix = "") => Object.fromEntries(fs.readdirSync(dir).filter((f) => f.startsWith(prefix) && f.endsWith(".itf.json"))
       .map((f) => [f.slice(prefix.length), read(f, dir).replace(/"description":"[^"]*","timestamp":\d+/, "")]));
     const compared = { typechecked: 0, simulated: 0 };
     for (const example of examples) {
       const root = scratch({});
-      fs.cpSync(path.join(project, "examples", example, "spec"), path.join(root, "spec"), { recursive: true });
+      fs.cpSync(path.join(project, EXAMPLES, example, "spec"), path.join(root, "spec"), { recursive: true });
       const memory = { root, fresh: true, used: new Set<string>() };
       const specs = readSpecs(root);
       const typed = typecheckAll(memory, specs);
@@ -5929,7 +5947,7 @@ assert.equal((await other).status, 0);
     const specFile = spec?.file ?? "spec/app/index.md";
     const storyHeading = spec?.stories.find((story) => !story.title.includes('"'))?.title ?? "Story: Say hello";
     const ruleHeading = spec ? heading(spec.rules.find((rule) => !heading(rule).includes('"'))!) : "The number of greetings is never negative";
-    assert.deepEqual(await found("template/apps/app/src/probe.vibe", [
+    assert.deepEqual(await found("apps/app/src/probe.vibe", [
       `// ${specFile}, "${storyHeading}"; ${specFile}, "${ruleHeading}"`,
       `/* ${specFile}, "${storyHeading}" */`,
       "//@ ghost",
@@ -5950,18 +5968,18 @@ assert.equal((await other).status, 0);
     const quoted = '"Funded by" lists finalized deposits';
     const quotedFile = "spec/quoted.md";
     const quotedCitations = [`// ${quotedFile}, "${quoted}"; ${specFile}, "${ruleHeading}"`, `it('funds (${quotedFile}, "${quoted}")', () => {})`];
-    assert.deepEqual(await found("template/apps/app/src/probe.vibe", quotedCitations.slice(0, 1)), []);
+    assert.deepEqual(await found("apps/app/src/probe.vibe", quotedCitations.slice(0, 1)), []);
     const quotedSpec = parseSpec(project, quotedFile, ruleSpec("pure val funded: bool = true", quoted));
     assert.deepEqual(quotedCitations.flatMap((line) => fileCitations("test/probe.test.vibe", line)).map((c) => c.heading), [quoted, ruleHeading, quoted]);
     assert.deepEqual(missingCitations([quotedSpec], fileCitations("test/probe.test.vibe", quotedCitations[1])), []);
-    assert.deepEqual([...new Set(await found("template/apps/app/src/probe.vibe", [
+    assert.deepEqual([...new Set(await found("apps/app/src/probe.vibe", [
       "const clock = { setTimeout: () => undefined }",
       "const capture = { setTimeout: globalThis.setTimeout }",
       "const { setTimeout: schedule } = globalThis",
       'const computed = globalThis["setTimeout"]',
       "const shorthand = { setTimeout }",
     ]))], ["2 code/effects", "3 code/effects", "4 code/effects", "5 code/effects"]);
-    assert.deepEqual(await found("template/apps/app/src/probe.vibe", [
+    assert.deepEqual(await found("apps/app/src/probe.vibe", [
       "module bridge {",
       "  /**",
       "   * @throws {Error | TypeError}",
@@ -5979,8 +5997,8 @@ assert.equal((await other).status, 0);
       "}",
     ]), ["6 code/comments", "8 code/comments", "11 code/comments", "13 code/comments"]);
     const hiding = [["useEffect(() => {}, []); // eslint-disable-line"], ["/* eslint-disable */", "// a note"], ["/* eslint-disable code/comments, code/effects -- it must */", "setTimeout(() => {}, 1);"], ["/* eslint code/comments: off, no-console: off */", `console.log("seen");`], ["// eslint-disable-next-line no-console -- it must", `console.log("seen");`], ["// eslint-disable-next-line machine/senders -- it must", 'import { authenticated } from "../gen/_machine.ts";']];
-    assert.deepEqual(await Promise.all(hiding.map((lines) => found("template/apps/app/src/probe.vibe", lines))), hiding.map(() => ["1 inline config"]));
-    assert.deepEqual(await found("template/packages/ui/src/components/probe.vibe", ["/** What a component takes, which the stories generator reads. */", "export function Probe() {", "  /** inside it */", "  return 1;", "}", "// a note"]), ["3 code/comments", "6 code/comments"]);
+    assert.deepEqual(await Promise.all(hiding.map((lines) => found("apps/app/src/probe.vibe", lines))), hiding.map(() => ["1 inline config"]));
+    assert.deepEqual(await found("packages/ui/src/components/probe.vibe", ["/** What a component takes, which the stories generator reads. */", "export function Probe() {", "  /** inside it */", "  return 1;", "}", "// a note"]), ["3 code/comments", "6 code/comments"]);
     const { default: config } = await import(path.join(project, "eslint.config.js"));
     const [file, left] = Object.entries(config.find((block: { rules?: Record<string, unknown> }) => block.rules?.["code/comments"]).rules["code/comments"][1].left as Record<string, number>).find(([file]) => file.endsWith(".vibe"))!;
     const notes = (n: number) => Array.from({ length: n }, () => "// a note");
@@ -6027,7 +6045,7 @@ assert.equal((await other).status, 0);
     );
   });
 
-  test("the lint keeps proofs to generated code and senders to the sign-in module, refuses a cast to either, and refuses a sender parsed from what a request carried", async () => {
+  test("the lint keeps proofs to generated code and senders to the sign-in module, refuses a cast to either, refuses a sender parsed from what a request carried, and keeps each package to its own copy of the runtime", async () => {
     const [{ ESLint }, { default: js }, { default: tseslint }, { default: vibelang }, { vibestackConfig }] = await Promise.all([
       import("eslint"),
       import("@eslint/js"),
@@ -6035,7 +6053,10 @@ assert.equal((await other).status, 0);
       import("vibelang/eslint"),
       import("./eslint.ts"),
     ]);
-    const root = scratch({ "package.json": JSON.stringify({ name: "machine-probe", type: "module" }) });
+    const root = scratch({
+      "package.json": JSON.stringify({ name: "machine-probe", type: "module" }),
+      "apps/app/package.json": JSON.stringify({ name: "@probe/app", type: "module" }),
+    });
     const lint = new ESLint({ cwd: root, overrideConfigFile: true, overrideConfig: vibestackConfig({ root, plugins: { js, tseslint, vibelang }, untyped: ["**"], own: [] }) as never });
     const hits = async (file: string, lines: readonly string[]) => (await lint.lintText(lines.join("\n"), { filePath: path.join(root, file) }))[0]!.messages
       .filter((m) => !m.ruleId || m.ruleId.startsWith("machine/")).map((m) => `${m.line} ${m.ruleId ?? "fatal"}`).sort();
@@ -6053,6 +6074,19 @@ assert.equal((await other).status, 0);
     assert.deepEqual(await hits("apps/app/src/sign-in.auth.ts", made), ["1 machine/proofs", "3 machine/proofs", "5 machine/casts", "5 machine/casts", "5 machine/casts", "6 machine/proofs", "7 machine/proofs", "8 machine/proofs"]);
     assert.deepEqual(await hits("apps/app/src/shell.vibe", ['import { authenticated } from "../gen/_machine.ts"', 'export const staff = authenticated("Staff")']), ["1 machine/senders"]);
     assert.deepEqual(await hits("apps/app/src/sign-in.auth.vibe", ['import { authenticated } from "../gen/_machine.ts"', 'export const staff = authenticated("Staff")']), []);
+    assert.deepEqual(await hits("apps/app/src/screen/deep.vibe", ['import type { Sender } from "../../gen/_machine.ts"']), []);
+    assert.deepEqual(await hits("src/root.ts", ['import type { Sender } from "../gen/_machine.ts";']), []);
+    assert.deepEqual(await hits("apps/app/src/borrowed.ts", [
+      'import type { Sender } from "../../../gen/_machine.ts";',
+      'import type { Accepted } from "../../other/gen/_machine.ts";',
+      'import type { Receipt } from "@probe/other/gen/_machine.ts";',
+      'export { fileDebt } from "../../other/gen/_machine.ts";',
+    ]), ["1 machine/own", "2 machine/own", "3 machine/own", "4 machine/own"]);
+    assert.deepEqual(await hits("apps/app/src/spelled.ts", [
+      'import { prove } from "../gen/_machine.js";',
+      'import { authenticated } from "../gen/_machine";',
+      'export const made = [prove("m", {}, { type: "x" }), authenticated("Staff")];',
+    ]), ["1 machine/own", "1 machine/proofs", "2 machine/own", "2 machine/senders"]);
     assert.deepEqual(await hits("apps/app/deploy/worker.ts", [
       'import * as Model from "../gen/index.ts";',
       'import { parseSender } from "../gen/index.ts";',
@@ -6128,7 +6162,7 @@ assert.equal((await other).status, 0);
       "// eslint-disable-next-line no-undef -- global",
       "void [Button, tokens, p, Effect, Schema];",
     ];
-    assert.deepEqual(await barrelHits(live, "template/apps/app/src/probe.vibe", allowedImports), []);
+    assert.deepEqual(await barrelHits(live, "apps/app/src/probe.vibe", allowedImports), []);
     assert.deepEqual(await barrelHits(live, "vibestack/spec.ts", allowedImports), []);
 
     const badImports = [
@@ -6149,7 +6183,7 @@ assert.equal((await other).status, 0);
       'import "@repo/app/src/App";',
     ];
     const toolWorkspaceImports = [...badImports, 'import "vibestack-studio/src/project";'];
-    for (const [target, imports] of [["template/apps/app/src/probe.vibe", badImports], ["vibestack/spec.ts", toolWorkspaceImports]] as const) {
+    for (const [target, imports] of [["apps/app/src/probe.vibe", badImports], ["vibestack/spec.ts", toolWorkspaceImports]] as const) {
       const got = await barrelHits(live, target, imports);
       assert.equal(got.length, imports.length, `${target}: ${got.join("\n")}`);
       assert.ok(got.every((line) => line.includes("barrel/no-subpath-imports")));
@@ -6162,7 +6196,7 @@ assert.equal((await other).status, 0);
       ["/* eslint barrel/no-subpath-imports: off */", 'import "@repo/ui/client";'],
       ['import "@repo/ui/client"; // eslint-disable-line'],
     ];
-    for (const target of ["template/apps/app/src/probe.vibe", "vibestack/spec.ts"]) {
+    for (const target of ["apps/app/src/probe.vibe", "vibestack/spec.ts"]) {
       const results = await Promise.all(bypasses.map((lines) => barrelHits(live, target, lines)));
       assert.ok(results.every((msgs) => msgs.length === 1 && msgs[0]!.includes(" fatal ")), `${target}: ${JSON.stringify(results)}`);
     }
@@ -6173,7 +6207,7 @@ assert.equal((await other).status, 0);
       '{ "name": "@repo/ui", "exports": { "types": "./dist/index.d.ts", "import": "./dist/index.js" } }',
       '{ "name": "@repo/ui" }',
     ]) {
-      assert.deepEqual(await barrelHits(live, "template/packages/ui/package.json", [goodManifest]), [], goodManifest);
+      assert.deepEqual(await barrelHits(live, "packages/ui/package.json", [goodManifest]), [], goodManifest);
     }
 
     for (const [badManifest, snippet] of [
@@ -6187,7 +6221,7 @@ assert.equal((await other).status, 0);
       ['{ "name": "@repo/ui", "main": "./src/index.ts", "exports": { "./styles.css": "./styles.css" } }', "asset-only"],
       ['{\n  "name": "@repo/ui",\n}', "3:1 fatal"],
     ] as const) {
-      const msgs = await barrelHits(live, "template/packages/ui/package.json", [badManifest]);
+      const msgs = await barrelHits(live, "packages/ui/package.json", [badManifest]);
       assert.ok(msgs.length >= 1 && msgs.some((m) => m.includes(snippet)), `${badManifest} -> ${JSON.stringify(msgs)}`);
     }
 
