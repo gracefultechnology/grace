@@ -162,7 +162,7 @@ it('Browse and return to the page I left (spec/app/browser.md, "Story: Browse an
   await expect.poll(frames).toEqual([]);
 });
 
-it('Enter a website and understand loading or failure (spec/app/browser.md, "Story: Enter a website and understand loading or failure"; spec/app/websiteRequests.md, "While Grace is pinned, a website\'s link opens no other app")', async () => {
+it(`Enter a website and understand loading or failure (spec/app/browser.md, "Story: Enter a website and understand loading or failure"; spec/app/websiteRequests.md, "While Grace is pinned, a website's link opens no other app")`, async () => {
   const unavailable = Object.assign(new Error("No app on this device opens this link"), { code: "EXTERNAL_APP_UNAVAILABLE" });
   let opening = (): Promise<{ status: "dispatched" }> => Promise.reject(unavailable);
   const device = androidPagePluginAtItsBoundary({ openExternalLink: () => opening() });
