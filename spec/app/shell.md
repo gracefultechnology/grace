@@ -44,10 +44,10 @@ References: PRD MVP01–06, ANDROID01–10, ENG02–03; prototype 1847–1882, 2
 ```quint
 type Readiness = Starting | Ready | StartupFailed | Sleeping
 type Surface = Home | Calendar | Email | Browser | Files | Passwords | DeviceSettings
-type Connectivity = Offline | Scanning | NoNetworks | Connecting | Online | CaptivePortal | WrongPassword | ConnectionFailed
+type Connectivity = Offline | Scanning | NoNetworks | Connecting | Online | CaptivePortal | WrongPassword | ConnectionFailed | WifiOnly
 type HomePage = MainCards | FilesCard | PasswordsCard
 type RailPopover = NoPopover | WifiPopover | VolumePopover | AskPopover
-type SettingsPage = TextSizeSettings | BrightnessSettings | VoiceSettings | NetworkSettings | EmailCalendarSettings | AccountSettings | AboutSettings
+type SettingsPage = TextSizeSettings | BrightnessSettings | VoiceSettings | NetworkSettings | NetworkHelpSettings | EmailCalendarSettings | AccountSettings | AboutSettings
 type Shell = {
   readiness: Readiness,
   surface: Surface,
@@ -137,7 +137,8 @@ pure def canReturnFromNative(s: Shell): bool = s.readiness == Ready and isNative
 pure def returnFromNative(s: Shell): Shell = {
   ...s, surface: s.returnSurface, railPopover: NoPopover, contextVersion: s.contextVersion + 1
 }
-pure def canChooseSettingsPage(s: Shell, page: SettingsPage): bool = s.readiness == Ready
+pure def canChooseSettingsPage(s: Shell, page: SettingsPage): bool =
+  s.readiness == Ready and (page == NetworkHelpSettings implies s.connectivity == WifiOnly)
 pure def chooseSettingsPage(s: Shell, page: SettingsPage): Shell = {
   ...s, surface: DeviceSettings, settingsPage: page, railPopover: NoPopover,
   returnSurface: if (isTaskSurface(s.surface)) s.surface else s.returnSurface,
@@ -160,12 +161,39 @@ pure def sometimesEmailCalendarSettingsIsReachable(s: Shell): bool =
   s.surface == DeviceSettings and s.settingsPage == EmailCalendarSettings
 ```
 
+### Wi-Fi with no internet offers Get help, every other lost connection offers Connect
+
+`WifiOnly` is a tablet that is on a Wi‑Fi network through which no internet
+comes, as when the internet company has an outage. Connecting again would not
+help, so wherever the tablet offers its one step, Home's banner, the rail's
+notes, Email, the browser's offline page, Grace's grey message and the Wi‑Fi
+page, the step is Get help instead of Connect. Get help opens a page under
+Settings › Wi‑Fi with what to try and Check again; Back returns to Wi‑Fi. The
+page goes when the tablet is no longer on Wi‑Fi without internet. The rail's
+mark is then full with a red exclamation point, never struck through.
+
+One step shows at a time: while the Wi‑Fi or Ask Grace note is open Home's
+banner has no button, and while Grace's window is open there is no offline
+banner, since her window says it.
+
+```quint
+pure def networkStep(connectivity: Connectivity): SettingsPage =
+  if (connectivity == WifiOnly) NetworkHelpSettings else NetworkSettings
+pure def noteHasTheStep(s: Shell): bool = s.railPopover == WifiPopover or s.railPopover == AskPopover
+pure def lawTheNetworkStepIsOpen(s: Shell): bool =
+  s.readiness == Ready implies canChooseSettingsPage(s, networkStep(s.connectivity))
+pure def alwaysNetworkHelpIsForWifiWithoutInternet(s: Shell): bool =
+  s.settingsPage == NetworkHelpSettings implies s.connectivity == WifiOnly
+pure def sometimesNetworkHelpShown(s: Shell): bool =
+  s.surface == DeviceSettings and s.settingsPage == NetworkHelpSettings
+```
+
 ### Offline, Ask Grace opens a note instead of Grace
 
 Grace's voice is in the cloud, so while the tablet is not connected she
 cannot answer. The Ask Grace orb then greys and stops moving, and a tap
 opens a note beside it, rather than Grace, saying she needs the internet to
-talk, with Connect, which opens Settings › Wi‑Fi. Once the tablet is back
+talk, with the tablet’s one step, Connect or Get help. Once the tablet is back
 online the note closes by itself and the orb opens Grace again.
 
 ```quint
@@ -292,6 +320,7 @@ reasoning works; manual navigation remains available.
 ```quint
 pure def setConnectivity(s: Shell, connectivity: Connectivity): Shell = {
   ...s, connectivity: connectivity, contextVersion: s.contextVersion + 1,
+  settingsPage: if (connectivity != WifiOnly and s.settingsPage == NetworkHelpSettings) NetworkSettings else s.settingsPage,
   railPopover: if (connectivity == Online and s.railPopover == AskPopover) NoPopover else s.railPopover
 }
 pure def setReasoningAvailability(s: Shell, available: bool): Shell = {

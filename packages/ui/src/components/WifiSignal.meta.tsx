@@ -6,6 +6,7 @@ export const meta: ComponentMeta<WifiSignalProps> = {
   bounds: { strength: [0, 3] },
   examples: {
     Good: { strength: 2, label: "Good signal" },
+    "No internet": { noInternet: true, label: "Connected, but no internet" },
     Weak: { strength: 1, label: "Weak signal" },
   },
 };

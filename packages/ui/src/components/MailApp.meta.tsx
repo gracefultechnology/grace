@@ -77,6 +77,7 @@ const folder = fn();
 const write = fn();
 const retry = fn();
 const connectWifi = fn();
+const getHelp = fn();
 
 export const mailAccounts: MailAccountRow[] = [
   { id: 1, name: "Gmail", colour: 0, unread: 2, needsSignIn: false },
@@ -116,6 +117,7 @@ export const meta: ComponentMeta<MailAppProps> = {
       messages: tagged,
       banners: <MailSignInBanner name="Outlook" others onSignIn={signIn} />,
     },
+    "No internet": { status: "noInternet", onGetHelp: getHelp },
     Outbox: { folder: "outbox", counts: { inbox: 2, outbox: 1 }, messages: [{ id: "o1", from: people.susan, subject: "Sunday", time: "Just now" }] },
     "No account": { noAccount: true, messages: [], onConnect: connect, onAskGrace: fn() },
     "No account, refused": { noAccount: true, messages: [], onConnect: undefined, onAskGrace: undefined },
@@ -159,6 +161,10 @@ export const meta: ComponentMeta<MailAppProps> = {
       await expect(canvas.queryByRole("button", { name: "Connect" })).toBeNull();
       await expect(canvas.queryByRole("button", { name: "Sign in again" })).toBeNull();
     },
+    "No internet": onMailScreen(async (canvas) => {
+      await userEvent.click(canvas.getByRole("button", { name: "Get help" }));
+      await expect(getHelp).toHaveBeenCalled();
+    }),
     "Offline, with banners": onMailScreen(async (canvas) => {
       await userEvent.click(canvas.getByRole("button", { name: "Sign in again" }));
       await expect(signIn).toHaveBeenCalled();

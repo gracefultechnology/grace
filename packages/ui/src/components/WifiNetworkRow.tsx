@@ -6,8 +6,8 @@ import { WifiSlash } from "./Rail.tsx";
 import { Spinner } from "./Spinner.tsx";
 import { WifiSignal } from "./WifiSignal.tsx";
 
-/** Where the top card's network stands: joined, joining, refused, or waiting on its sign-in page. */
-export type WifiNetworkState = "connected" | "connecting" | "failed" | "signIn";
+/** Where the top card's network stands: joined, joining, refused, or waiting on its sign-in page, or joined with no internet through it. */
+export type WifiNetworkState = "connected" | "connecting" | "failed" | "signIn" | "noInternet";
 
 export type WifiNetworkRowProps = Omit<ListRowProps, "title" | "subtitle" | "leading" | "trailing" | "chevron" | "time" | "unread"> & {
   /** The network's name. */
@@ -22,6 +22,8 @@ export type WifiNetworkRowProps = Omit<ListRowProps, "title" | "subtitle" | "lea
   onRetry?: () => void;
   /** Called by Sign in while `signIn`. */
   onSignIn?: () => void;
+  /** Called by Get help while `noInternet`; without it the row offers none. */
+  onGetHelp?: () => void;
   /** The line under a joined network's name. */
   connectedLabel?: string;
   /** The line under a network being joined. */
@@ -36,6 +38,10 @@ export type WifiNetworkRowProps = Omit<ListRowProps, "title" | "subtitle" | "lea
   retryLabel?: string;
   /** The words of Sign in. */
   signInLabel?: string;
+  /** The line under a network with no internet through it. */
+  noInternetLabel?: string;
+  /** The words of Get help. */
+  getHelpLabel?: string;
 };
 
 const raised = "bg-card shadow-raised";
@@ -55,6 +61,7 @@ export function WifiNetworkRow({
   state,
   onRetry,
   onSignIn,
+  onGetHelp,
   onClick,
   connectedLabel = "Connected",
   connectingLabel = "Connecting…",
@@ -63,6 +70,8 @@ export function WifiNetworkRow({
   lockedLabel = "Needs a password",
   retryLabel = "Try again",
   signInLabel = "Sign in",
+  noInternetLabel = "Connected, but no internet",
+  getHelpLabel = "Get help",
   className,
   ...props
 }: WifiNetworkRowProps) {
@@ -97,6 +106,11 @@ export function WifiNetworkRow({
       return (
         <ListRow title={name} subtitle={signInHint} leading={signalIcon ?? slashed} className={cn(raised, className)} {...props}
           trailing={<Button variant="prominent" size="pill" onClick={onSignIn}>{signInLabel}</Button>} />
+      );
+    case "noInternet":
+      return (
+        <ListRow role="status" title={name} subtitle={noInternetLabel} leading={<WifiSignal size={30} strength={3} noInternet />} className={cn(raised, className)} {...props}
+          trailing={onGetHelp && <Button variant="prominent" size="pill" onClick={onGetHelp}>{getHelpLabel}</Button>} />
       );
   }
 }

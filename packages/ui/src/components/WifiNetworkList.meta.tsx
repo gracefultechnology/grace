@@ -20,6 +20,7 @@ const select = fn();
 const more = fn();
 const retry = fn();
 const signIn = fn();
+const getHelp = fn();
 const open = fn();
 const turnOn = fn();
 
@@ -31,6 +32,7 @@ export const meta: ComponentMeta<WifiNetworkListProps> = {
     Offline: { current: undefined },
     "Join failed": { current: { name: "NETGEAR-4F2", signal: 2, state: "failed" }, networks: nearby.filter((n) => n.name !== "NETGEAR-4F2") },
     "Join failed, still connected": { current: { name: "NETGEAR-4F2", signal: 2, state: "failed" }, networks: [{ name: "Home Network", signal: 3, locked: true, connected: true }, ...nearby.filter((n) => n.name !== "NETGEAR-4F2")] },
+    "No internet": { current: { name: "Home Network", signal: 3, state: "noInternet" }, onGetHelp: getHelp },
     "Sign in": { current: { name: "Riverside Library Guest", signal: 2, state: "signIn" }, networks: nearby.slice(1) },
     "Nothing nearby": { status: "none", current: undefined, networks: [], action: <Button variant="prominent" size="pill">Look again</Button> },
   },
@@ -53,6 +55,10 @@ export const meta: ComponentMeta<WifiNetworkListProps> = {
     "Sign in": async ({ canvasElement }: { canvasElement: HTMLElement }) => {
       await userEvent.click(within(canvasElement).getByRole("button", { name: "Sign in" }));
       await expect(signIn).toHaveBeenCalled();
+    },
+    "No internet": async ({ canvasElement }: { canvasElement: HTMLElement }) => {
+      await userEvent.click(within(canvasElement).getByRole("button", { name: "Get help" }));
+      await expect(getHelp).toHaveBeenCalled();
     },
     "Join failed": async ({ canvasElement }: { canvasElement: HTMLElement }) => {
       await userEvent.click(within(canvasElement).getByRole("button", { name: "Try again" }));
