@@ -10,6 +10,7 @@ import { application } from "../src/app.vibe";
 import { NoticeHost, type Reply } from "../src/notices.vibe";
 import { mockNetworkReach, mount, signInToGrace, tabletView } from "./screen.tsx";
 import "../src/main.css";
+import { sentBy } from "../src/actors.auth.vibe";
 
 beforeAll(() => page.viewport(1280, 800));
 
@@ -54,7 +55,7 @@ describe('spec/app/notices.md, "Story: See one message at a time, in the order t
       ],
     });
 
-    const question = (event: ProposalEvent, by: "Grace" | "Host") => runtime.runPromise(Effect.flatMap(Effect.service(Proposals), (p) => p.send(event, by)));
+    const question = (event: ProposalEvent, by: "Grace" | "Host") => runtime.runPromise(Effect.flatMap(Effect.service(Proposals), (p) => p.send(event, sentBy(by))));
     const covered = () => runtime.runPromise(Effect.flatMap(Effect.service(Notices), (n) => Effect.map(n.get(), (x) => x.blocked)));
     const spoken = { generation: 1, workVersion: 1, origin: "Spoken" } as const;
     await question({ type: "propose", ask: addVisit, request: spoken, now: spoken }, "Grace");

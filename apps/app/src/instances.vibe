@@ -6,6 +6,7 @@ import type { ChangeReceipt } from "../gen/app__emailItem.effect.vibe"
 import type { SavedFile } from "../gen/app__files.effect.vibe"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { type Attached, Connector, type MailConnection, MailContent, NeedsSignIn, pruneCalendarJournals } from "./connector.vibe"
+import { sentBy } from "./actors.auth.vibe"
 
 export error NotAnAccount { id: number }
 
@@ -180,7 +181,7 @@ export const instances = Layer.effect(Instances, effect {
     const compatible = compatibleStore(store, key, (raw) => Effect.succeed(currentMailRecord(raw)))
     const box = (Effect.provide(effect { return try MailMachine }, Layer.provide(storedMail(key), compatible)) catch () => undefined)
       ?? (try Effect.provide(effect { return try MailMachine }, mailMachine()))
-    box.send({ type: "restartMailbox" }, "MailHost") catch () => undefined
+    box.send({ type: "restartMailbox" }, sentBy("MailHost")) catch () => undefined
     return box
   }
   const openCalendar = (account: number) => effect {
@@ -322,21 +323,21 @@ export const reading = Layer.effectDiscard(effect {
 
   effect function begin(account: Account, box: MailMachine.Shape) {
     effect {
-      try box.send({ type: "connect", owner, provider: account.provider, account: account.address }, "MailUser")
+      try box.send({ type: "connect", owner, provider: account.provider, account: account.address }, sentBy("MailUser"))
       const { generation } = try box.get()
-      try box.send({ type: "authorize", generation, verified: true, readGranted: account.use.mail, sendGranted: account.use.mail }, "MailConnector")
-      try box.send({ type: "readMail", kind: "Search", ref: "", approved: true }, "MailUser")
+      try box.send({ type: "authorize", generation, verified: true, readGranted: account.use.mail, sendGranted: account.use.mail }, sentBy("MailConnector"))
+      try box.send({ type: "readMail", kind: "Search", ref: "", approved: true }, sentBy("MailUser"))
     } catch () => undefined
   }
 
   effect function signedOut(box: MailMachine.Shape, m: Mailbox) {
-    box.send({ type: "endConnection", resultStatus: "Expired" }, "MailConnector") catch () => undefined
+    box.send({ type: "endConnection", resultStatus: "Expired" }, sentBy("MailConnector")) catch () => undefined
     const again: MailEvent | undefined = match (m.readKind) {
       when "Search": { type: "readMail", kind: "Search", ref: m.query, approved: true };
       when "OpenMessage": { type: "readMail", kind: "OpenMessage", ref: m.requestedRef, approved: true };
       when "OpenAttachment": undefined;
     }
-    if (again !== undefined) box.send(again, "MailUser") catch () => undefined
+    if (again !== undefined) box.send(again, sentBy("MailUser")) catch () => undefined
   }
 
   effect function fromTablet(id: number, box: MailMachine.Shape, m: Mailbox) {
@@ -349,7 +350,7 @@ export const reading = Layer.effectDiscard(effect {
           const text = c === undefined ? "" : [c.from, c.fromAddress, c.subject, c.snippet, c.body].join(" ").toLowerCase()
           if (record.folder !== m.folder || !words.every((w) => text.includes(w))) continue
           const seed = { identity: record.identity, folder: record.folder, unread: record.unread, answered: record.answered }
-          box.send({ type: "receiveMessage", scope, listing: { seed, revision: record.revision, evidence: "tablet" } }, "MailConnector") catch () => undefined
+          box.send({ type: "receiveMessage", scope, listing: { seed, revision: record.revision, evidence: "tablet" } }, sentBy("MailConnector")) catch () => undefined
         }
         return read(m.generation)
       };
@@ -371,7 +372,7 @@ export const reading = Layer.effectDiscard(effect {
         const scope = listingScope(m)
         const revisionOf = (ref: string) => hasMessage(m, ref) ? messageRecord(m, ref).revision : -1
         try Stream.runForEach(mail.list(scope, revisionOf), effect (found) => {
-          const accepted = Effect.as(box.send({ type: "receiveMessage", scope, listing: found.receipt }, "MailConnector"), true) catch () => false
+          const accepted = Effect.as(box.send({ type: "receiveMessage", scope, listing: found.receipt }, sentBy("MailConnector")), true) catch () => false
           if (accepted) shelf.remember(id, { content: found.content })
         })
         try shelf.stamp("mail", id)
@@ -404,8 +405,8 @@ export const reading = Layer.effectDiscard(effect {
   effect function answer(id: number, mail: MailConnection, box: MailMachine.Shape, m: Mailbox) {
     const receipt = retainedOnly(m) ? try fromTablet(id, box, m) : try fromProvider(id, mail, box, m)
     if (receipt === undefined) return try signedOut(box, m)
-    const taken = Effect.as(box.send({ type: "readResult", readReceipt: receipt }, "MailConnector"), true) catch () => false
-    if (!taken && receipt.succeeded) box.send({ type: "readResult", readReceipt: unread(receipt.generation) }, "MailConnector") catch () => undefined
+    const taken = Effect.as(box.send({ type: "readResult", readReceipt: receipt }, sentBy("MailConnector")), true) catch () => false
+    if (!taken && receipt.succeeded) box.send({ type: "readResult", readReceipt: unread(receipt.generation) }, sentBy("MailConnector")) catch () => undefined
     try shelf.keep(id, new Set((try box.get()).messages.map((r) => r.identity.ref)))
   }
 
@@ -427,10 +428,10 @@ export const reading = Layer.effectDiscard(effect {
           when NeedsSignIn: undefined;
         }
         if (receipt === undefined) {
-          box.send({ type: "endConnection", resultStatus: "Expired" }, "MailConnector") catch () => undefined
+          box.send({ type: "endConnection", resultStatus: "Expired" }, sentBy("MailConnector")) catch () => undefined
           return true
         }
-        box.send({ type: "completeMessageChange", messageReceipt: receipt }, "MailConnector") catch () => undefined
+        box.send({ type: "completeMessageChange", messageReceipt: receipt }, sentBy("MailConnector")) catch () => undefined
         completed = true
         return false
       }, effect {
@@ -459,7 +460,7 @@ export const reading = Layer.effectDiscard(effect {
       }),
       Stream.switchMap(([, { generation }]) => Stream.fromEffect(effect {
         const total = mail.draftCount() catch () => undefined
-        if (total !== undefined) box.send({ type: "countDrafts", generation, total }, "MailConnector") catch () => undefined
+        if (total !== undefined) box.send({ type: "countDrafts", generation, total }, sentBy("MailConnector")) catch () => undefined
       }))
     )
     try.all [Stream.runDrain(reads), Stream.runDrain(counts), Stream.runForEach(box.changes, effect (m) => { try settle(account.id, mail, box, m, sent) })]

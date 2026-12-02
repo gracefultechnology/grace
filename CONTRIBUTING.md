@@ -10,7 +10,7 @@ Everything is built on [the stack](AGENTS.md#the-stack): Node 26, pnpm, VibeLang
 |---|---|
 | `apps/` | deployable applications; `apps/app` is the Grace app, `apps/cloud` is the Cloudflare Worker backend, and `apps/benchmark` runs the browser benchmarks against it |
 | `packages/` | what applications share: `@repo/ui` (components), `@repo/design-system` (tokens), `@repo/cli` (project CLI) |
-| `vibestack/` | the tools: the `vibestack`/`spec` command, Studio, and what any project uses but does not own (`vibestack/testing`, `vibestack/design`, `vibestack/stories`, `vibestack/vite`, `vibestack/machine`, `vibestack/alchemy`) |
+| `vibestack/` | the tools: the `vibestack`/`spec` command, Studio, and what any project uses but does not own (`vibestack/testing`, `vibestack/design`, `vibestack/stories`, `vibestack/vite`, `vibestack/alchemy`) |
 | `vibestack/examples/` | standalone projects, each with its own install; never part of the workspace |
 
 The specs of every package are in the one tree at the root ([SPEC.md, "One spec tree"](SPEC.md#one-spec-tree));
@@ -70,7 +70,7 @@ Pull requests go to `develop`, and `develop` to `main`; what CI runs on each is 
 | `vibestack/util.ts` | source discovery, package fingerprints and citations |
 | `vibestack/testing/check.ts` | the `tests` stage and the rules it holds tests to |
 | `vibestack/gen/vibe.ts` | `gen/<name>.effect.vibe`, read off the generated TypeScript |
-| `vibestack/machine.ts` | `vibestack/machine`: what generated machines share when the program runs, the proof of an accepted event (`Accepted`, made by `prove`), receipts (`fileReceipt`, `fileDebt`) and senders (`Sender`, made by `authenticated`) |
+| `vibestack/machine.ts` | what the generated machines of a package share when its program runs, copied into each `gen/` as `gen/_machine.ts`: the proof of an accepted event (`Accepted`, made by `prove`), receipts (`fileReceipt`, `fileDebt`) and senders (`Sender`, made by `authenticated`) |
 | `vibestack/gen/react.ts` | `gen/<name>.react.ts` (`useMachine`), in a package that depends on React |
 | `vibestack/scan.ts` | how a spec's lines are read; imports nothing, so Studio's page uses it too |
 | `vibestack/studio/` | Studio, a workspace package with its own spec, checked by `pnpm --filter vibestack-studio check`: change `spec/`, then its shell in `src/`. Under `pnpm dev`, its `dev` script waits for what its build does, Studio's `gen` and the packages it builds on, then rebuilds the page it serves on each save of the page's sources, and builds afresh when the Vite config, `vibestack/design` or the tokens change: reload the browser, no restart |
@@ -198,7 +198,7 @@ whole unit) and the code of only the tools that stage runs: `simulate.ts`,
 `units.ts` and what they import, or `prove.ts` and what it imports, each read
 as its tokens and line breaks, so that rewording a comment in a tool runs
 nothing again. A typecheck reads each module the spec imports only as its
-signature (`signatureOf` in `packages/vibestack/src/units.ts`): its declarations
+signature (`signatureOf` in `vibestack/units.ts`): its declarations
 without their bodies and the types and effects Quint inferred for them, so it
 starts once the typechecks of what it imports end, and a body edit that keeps
 the signature typechecks no spec that imports it. What it remembers keeps no
@@ -345,10 +345,7 @@ and the inner verification cache as a check does; the nightly check bypasses the
 dependency, or reaches one through a workspace dependency, runs its inner tests, typecheck and
 drivers afresh. The linked checkout can supply compiled files and resources outside the
 consumer's lockfile. Its project's Turbo tasks can cache those commands when they declare
-the external inputs and outputs they use. The site in `apps/site` renders the root's
-documents and the order example: `@repo/site#repository` in `turbo.json` lists those files
-once, its build and tests wait on it, and its build refuses a file it reads from outside
-the site and its workspace dependencies that the list leaves out.
+the external inputs and outputs they use.
 
 The spec cache retains recent branch and profile results for 30 days within
 the larger of 256 MiB and three times what a check uses, evicting the oldest

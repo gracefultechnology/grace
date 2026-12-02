@@ -32,6 +32,7 @@ import {
   sameSiteOrigin, summarizeRedactedPage,
   type RedactedPageSummary, type WalkthroughStepOperation, type WalkthroughTaskKind, type WalkthroughTrajectoryEntry
 } from "./walkthrough.schema.ts"
+import { sentBy } from "./actors.auth.vibe"
 
 export type WalkthroughStepOutcome =
   | { readonly kind: "Applied"; readonly summary: RedactedPageSummary }
@@ -283,7 +284,7 @@ effect function ensureCompact(deps: WalkthroughDeps): Workspace!! {
   const w = try deps.workspace.get()
   const collapse = { type: "interact", input: { tag: "Resize", expanded: false } } as const
   if (w.assistant.presentation === "Expanded" && enabled(w, collapse, "Person")) {
-    deps.workspace.send(collapse, "Person") catch () => undefined
+    deps.workspace.send(collapse, sentBy("Person")) catch () => undefined
     return try deps.workspace.get()
   }
   return w
@@ -292,11 +293,11 @@ effect function ensureCompact(deps: WalkthroughDeps): Workspace!! {
 effect function ensureCompactAndReady(deps: WalkthroughDeps): Workspace!! {
   let w = try ensureCompact(deps)
   if (w.execution.phase === "Blocked" && canContinueTask(w, "Person")) {
-    deps.workspace.send({ type: "continueTask" }, "Person") catch () => undefined
+    deps.workspace.send({ type: "continueTask" }, sentBy("Person")) catch () => undefined
     w = try deps.workspace.get()
   }
   if (w.execution.phase === "Paused" && resumeAvailable(w, "Person")) {
-    deps.workspace.send({ type: "resume" }, "Person") catch () => undefined
+    deps.workspace.send({ type: "resume" }, sentBy("Person")) catch () => undefined
     w = try deps.workspace.get()
   }
   return w
@@ -356,7 +357,7 @@ effect function observeCurrent(deps: WalkthroughDeps): (RedactedPageSummary | un
         checkpoint: `Stopped because the page moved to ${summary.origin || "another site"}.`,
       }
       if (canRefuseOrigin(w, refused, "Host")) {
-        deps.workspace.send({ type: "refuseOrigin", currentObservation: refused }, "Host") catch () => undefined
+        deps.workspace.send({ type: "refuseOrigin", currentObservation: refused }, sentBy("Host")) catch () => undefined
       }
     } else {
       const observed = {
@@ -367,7 +368,7 @@ effect function observeCurrent(deps: WalkthroughDeps): (RedactedPageSummary | un
         checkpoint: summary.primaryHeading || summary.title || "Observed website",
       }
       if (canObserve(w, observed, "Host")) {
-        deps.workspace.send({ type: "observe", currentObservation: observed }, "Host") catch () => undefined
+        deps.workspace.send({ type: "observe", currentObservation: observed }, sentBy("Host")) catch () => undefined
       }
     }
   }
@@ -387,12 +388,12 @@ effect function beginTask(deps: WalkthroughDeps, request: BeginWalkthroughReques
   if (safeGoal === "") return false
   const taskRequest = { owner: request.owner, task: taskId, goal: safeGoal, origin: parsed.origin }
   const started = canBeginOnCurrentPage(w, taskRequest, "Person")
-    ? (deps.workspace.send({ type: "beginOnCurrentPage", taskRequest }, "Person") catch () => undefined)
-    : (deps.workspace.send({ type: "begin", taskRequest }, "Person") catch () => undefined)
+    ? (deps.workspace.send({ type: "beginOnCurrentPage", taskRequest }, sentBy("Person")) catch () => undefined)
+    : (deps.workspace.send({ type: "begin", taskRequest }, sentBy("Person")) catch () => undefined)
   if (started === undefined) return false
   const currentPrep = try deps.prep.get()
   if (currentPrep.phase !== "NoTask") {
-    deps.prep.send({ type: "retire", expectedVersion: currentPrep.version }, "Host") catch () => undefined
+    deps.prep.send({ type: "retire", expectedVersion: currentPrep.version }, sentBy("Host")) catch () => undefined
   }
   const account = request.account ?? "active-session"
   try Ref.set(deps.matchedAccount, account)
@@ -403,7 +404,7 @@ effect function beginTask(deps: WalkthroughDeps, request: BeginWalkthroughReques
     account,
     ref: request.ref ?? taskId,
   }
-  deps.prep.send({ type: "begin", key: subject, evidence: parsed.href }, "Person") catch () => undefined
+  deps.prep.send({ type: "begin", key: subject, evidence: parsed.href }, sentBy("Person")) catch () => undefined
   try Ref.set(deps.progress, { tag: "NoLinkedAttempt" })
   try Ref.set(deps.lastReview, undefined)
   try observeCurrent(deps)
@@ -471,7 +472,7 @@ effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughReque
     deps.workspace.send({
       type: "leaveToPerson",
       operationRequest: buildWorkspaceOpRequest(w0, resolvedId, "", "PrivateEntry"),
-    }, "Host") catch () => undefined
+    }, sentBy("Host")) catch () => undefined
     try recordTrace(deps, { ...baseTrace, gateVerdict: "handoff-person", readbackVerified: false, reason: "Sensitive or out-of-reach control left to the person.", latencyMs: Math.max(0, (try Clock.currentTimeMillis) - startedAt) })
     return { kind: "NeedsPerson", target: resolvedId, reason: "Please complete this private step yourself on the website." }
   }
@@ -498,7 +499,7 @@ effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughReque
   const prepared = deps.workspace.send({
     type: "prepare",
     operationRequest: buildWorkspaceOpRequest(w0, resolvedId, valueRef, opKind),
-  }, "Host") catch () => undefined
+  }, sentBy("Host")) catch () => undefined
   if (prepared === undefined) {
     try recordTrace(deps, { ...baseTrace, gateVerdict: "refused", readbackVerified: false, reason: "Workspace execution guard refused preparation.", latencyMs: Math.max(0, (try Clock.currentTimeMillis) - startedAt) })
     return { kind: "Refused", reason: "That step is not allowed in the current state." }
@@ -513,7 +514,7 @@ effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughReque
       generation: w1.execution.generation,
       observation: w1.execution.observation,
     },
-  }, "Actuator") catch () => undefined
+  }, sentBy("Actuator")) catch () => undefined
   const emitted: WorkspaceEffect | undefined = dispatched?.out[0]
   if (dispatched === undefined || emitted === undefined || !currentEffect(dispatched.state, emitted, "Actuator")) {
     try recordTrace(deps, { ...baseTrace, gateVerdict: "refused", readbackVerified: false, reason: "Actuator check refused stale or invalid command.", latencyMs: Math.max(0, (try Clock.currentTimeMillis) - startedAt) })
@@ -574,7 +575,7 @@ effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughReque
         checkpoint: policyBlocked ? handoffMessage : (after?.primaryHeading || after?.title || "Checked updated page"),
         needsUser: policyBlocked,
       },
-    }, "Host") catch () => undefined
+    }, sentBy("Host")) catch () => undefined
   }
   try recordTrace(deps, {
     ...baseTrace,
@@ -653,7 +654,7 @@ effect function recordObservedCommitmentOutcome(
     },
   }
   if (!canRecordCommitment(w, currentOutcome, "Host")) return false
-  const recorded = deps.workspace.send({ type: "recordCommitment", currentOutcome }, "Host") catch () => undefined
+  const recorded = deps.workspace.send({ type: "recordCommitment", currentOutcome }, sentBy("Host")) catch () => undefined
   if (recorded === undefined) return false
   const saveReport = {
     key: recorded.state.commitment.key,
@@ -661,7 +662,7 @@ effect function recordObservedCommitmentOutcome(
     succeeded: true,
   }
   if (canSaveCommitment(recorded.state, saveReport, "Store")) {
-    deps.workspace.send({ type: "saveCommitment", saveReport }, "Store") catch () => undefined
+    deps.workspace.send({ type: "saveCommitment", saveReport }, sentBy("Store")) catch () => undefined
   }
   return true
 }
@@ -683,7 +684,7 @@ effect function resetUnsubmittedGuarded(deps: WalkthroughDeps, w0: Workspace, ev
     },
   }
   if (!canRecordCommitment(w0, currentOutcome, "Host")) return w0
-  const recorded = deps.workspace.send({ type: "recordCommitment", currentOutcome }, "Host") catch () => undefined
+  const recorded = deps.workspace.send({ type: "recordCommitment", currentOutcome }, sentBy("Host")) catch () => undefined
   if (recorded === undefined) return w0
   const saveReport = {
     key: recorded.state.commitment.key,
@@ -691,7 +692,7 @@ effect function resetUnsubmittedGuarded(deps: WalkthroughDeps, w0: Workspace, ev
     succeeded: true,
   }
   if (canSaveCommitment(recorded.state, saveReport, "Store")) {
-    const saved = deps.workspace.send({ type: "saveCommitment", saveReport }, "Store") catch () => undefined
+    const saved = deps.workspace.send({ type: "saveCommitment", saveReport }, sentBy("Store")) catch () => undefined
     return saved?.state ?? recorded.state
   }
   return recorded.state
@@ -709,37 +710,37 @@ effect function stageTaskCommitment(deps: WalkthroughDeps, review: CommitWalkthr
   w0 = try resetUnsubmittedGuarded(deps, w0, review.evidence)
   const currentPrep = try deps.prep.get()
   if (currentPrep.phase !== "NoTask") {
-    deps.prep.send({ type: "retire", expectedVersion: currentPrep.version }, "Host") catch () => undefined
+    deps.prep.send({ type: "retire", expectedVersion: currentPrep.version }, sentBy("Host")) catch () => undefined
   }
-  const begun = deps.prep.send({ type: "begin", key: review.subject, evidence: review.evidence }, "Person") catch () => undefined
+  const begun = deps.prep.send({ type: "begin", key: review.subject, evidence: review.evidence }, sentBy("Person")) catch () => undefined
   if (begun === undefined) return false
-  const signed = deps.prep.send({ type: "inspectAccess", accessReport: { key: review.subject, version: begun.state.version, access: "SignedIn" } }, "Host") catch () => undefined
+  const signed = deps.prep.send({ type: "inspectAccess", accessReport: { key: review.subject, version: begun.state.version, access: "SignedIn" } }, sentBy("Host")) catch () => undefined
   if (signed === undefined) return false
-  const read = deps.prep.send({ type: "readFacts", factReport: { key: review.subject, facts: review.facts, evidence: review.evidence, version: signed.state.version } }, "Host") catch () => undefined
+  const read = deps.prep.send({ type: "readFacts", factReport: { key: review.subject, facts: review.facts, evidence: review.evidence, version: signed.state.version } }, sentBy("Host")) catch () => undefined
   if (read === undefined) return false
-  const confirmed = deps.prep.send({ type: "confirmFacts" }, "Person") catch () => undefined
+  const confirmed = deps.prep.send({ type: "confirmFacts" }, sentBy("Person")) catch () => undefined
   if (confirmed === undefined) return false
-  const chosen = deps.prep.send({ type: "choose", terms: review.terms }, "Person") catch () => undefined
+  const chosen = deps.prep.send({ type: "choose", terms: review.terms }, sentBy("Person")) catch () => undefined
   if (chosen === undefined) return false
   const verified = deps.prep.send({
     type: "verifyForm",
     formReport: { key: review.subject, proposal: review.terms, revision: chosen.state.version, evidence: review.evidence },
-  }, "Host") catch () => undefined
+  }, sentBy("Host")) catch () => undefined
   if (verified === undefined) return false
-  const handed = deps.prep.send({ type: "handOff" }, "Actuator") catch () => undefined
+  const handed = deps.prep.send({ type: "handOff" }, sentBy("Actuator")) catch () => undefined
   const handoff = handed?.out[0]
   if (handed === undefined || handoff === undefined) return false
-  const bound = deps.workspace.send({ type: "bindCommitment", key: review.subject }, "Person") catch () => undefined
+  const bound = deps.workspace.send({ type: "bindCommitment", key: review.subject }, sentBy("Person")) catch () => undefined
   const w1 = bound?.state ?? w0
   const captured = commitmentTokensOf(w1)
   const transfer = { handoff, captured }
   const converted = convertPreparedReview(handed.state, w1, transfer, "Host")
   if (converted.tag !== "ReviewConverted") return false
-  const reviewed = deps.workspace.send({ type: "reviewCommitment", currentReview: converted.report }, "Host") catch () => undefined
+  const reviewed = deps.workspace.send({ type: "reviewCommitment", currentReview: converted.report }, sentBy("Host")) catch () => undefined
   if (reviewed === undefined) return false
-  const readBack = deps.workspace.send({ type: "readBackCommitment", commitmentTokens: commitmentTokensOf(reviewed.state) }, "Host") catch () => undefined
+  const readBack = deps.workspace.send({ type: "readBackCommitment", commitmentTokens: commitmentTokensOf(reviewed.state) }, sentBy("Host")) catch () => undefined
   if (readBack === undefined) return false
-  const journaled = deps.workspace.send({ type: "journalCommitment", commitmentTokens: commitmentTokensOf(readBack.state), succeeded: true }, "Store") catch () => undefined
+  const journaled = deps.workspace.send({ type: "journalCommitment", commitmentTokens: commitmentTokensOf(readBack.state), succeeded: true }, sentBy("Store")) catch () => undefined
   if (journaled === undefined) return false
   const linked = journaledTaskAttempt(handed.state, journaled.state, { task: journaled.state.commitmentTask, transfer })
   try Ref.set(deps.progress, linked)
@@ -784,15 +785,15 @@ effect function approveTaskCommitment(deps: WalkthroughDeps, token?: number, tex
   const tokens = commitmentTokensOf(w0)
   const spoken = token === undefined ? undefined : { token, text: text ?? "approve", owner: "HumanAudio" as const, complete: true, approves: true, correction: false }
   const approved = canApproveCommitment(w0, tokens, "Person")
-    ? (deps.workspace.send({ type: "approveCommitment", commitmentTokens: tokens }, "Person") catch () => undefined)
+    ? (deps.workspace.send({ type: "approveCommitment", commitmentTokens: tokens }, sentBy("Person")) catch () => undefined)
     : spoken !== undefined && canApproveSpokenCommitment(w0, tokens, spoken, "Person")
-      ? (deps.workspace.send({ type: "approveSpokenCommitment", commitmentTokens: tokens, spoken }, "Person") catch () => undefined)
+      ? (deps.workspace.send({ type: "approveSpokenCommitment", commitmentTokens: tokens, spoken }, sentBy("Person")) catch () => undefined)
       : undefined
   if (approved === undefined) return false
   const submitted = deps.workspace.send({
     type: "submitCommitment",
     commitmentTokens: commitmentTokensOf(approved.state),
-  }, "Actuator") catch () => undefined
+  }, sentBy("Actuator")) catch () => undefined
   const emitted = submitted?.out[0]
   if (submitted === undefined || emitted === undefined || !currentEffect(submitted.state, emitted, "Actuator")) {
     return false
@@ -876,7 +877,7 @@ export const walkthrough = Layer.provide(
         try Ref.set(deps.pendingCommit, undefined)
         try Ref.set(deps.lastReview, undefined)
         const w0 = try deps.workspace.get()
-        const stopped = deps.workspace.send({ type: "stop" }, "Person") catch () => undefined
+        const stopped = deps.workspace.send({ type: "stop" }, sentBy("Person")) catch () => undefined
         return stopped !== undefined && w0.commitment.stage !== "Empty"
       },
       checkCommitmentOutcome: effect () => {
@@ -887,12 +888,12 @@ export const walkthrough = Layer.provide(
         const w = try deps.workspace.get()
         const saveReport = { key: w.commitment.key, revision: w.commitment.revision, succeeded: true }
         if (!canSaveCommitment(w, saveReport, "Store")) return false
-        return (deps.workspace.send({ type: "saveCommitment", saveReport }, "Store") catch () => undefined) !== undefined
+        return (deps.workspace.send({ type: "saveCommitment", saveReport }, sentBy("Store")) catch () => undefined) !== undefined
       },
       retryCommitment: effect () => {
         const w = try deps.workspace.get()
         if (!canRetryCommitment(w, "Person")) return false
-        return (deps.workspace.send({ type: "retryCommitment" }, "Person") catch () => undefined) !== undefined
+        return (deps.workspace.send({ type: "retryCommitment" }, sentBy("Person")) catch () => undefined) !== undefined
       },
       complete: effect (evidence) => {
         const w = try deps.workspace.get()
@@ -909,7 +910,7 @@ export const walkthrough = Layer.provide(
             generation: w.execution.generation,
             observation: w.execution.observation,
           },
-        }, "Host") catch () => undefined
+        }, sentBy("Host")) catch () => undefined
         return completed !== undefined
       },
       trajectory: () => Ref.get(deps.trace),

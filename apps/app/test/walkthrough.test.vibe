@@ -8,6 +8,7 @@ import { NativePage } from "../src/nativePage.vibe"
 import { LinkObservation, Url, type PageActionCommand } from "../src/nativePage.schema.ts"
 import { buildWalkthroughReview, Walkthrough, walkthrough } from "../src/walkthrough.vibe"
 import { sameSiteOrigin } from "../src/origin.ts"
+import { sentBy } from "../src/actors.auth.vibe"
 
 function stubNativePage(
   observe: () => typeof LinkObservation.Type,
@@ -70,9 +71,9 @@ effect function reportCorrelatedLoad(desk: Workspaces.Shape, kind: "OrdinaryProg
     attempt: commitment.attempt,
   }
   if (!canReceiveProgress(w, progress, "Host")) return
-  const moved = try Effect.orDie(desk.send({ type: "receiveProgress", progress }, "Host"))
+  const moved = try Effect.orDie(desk.send({ type: "receiveProgress", progress }, sentBy("Host")))
   const tab = activeTab(moved.state.browser)
-  try Effect.orDie(desk.send({ type: "receiveLoad", loadReport: { id: tab.id, version: tab.loadVersion, result: "Loaded", secure: true, endedAt: destination } }, "Host"))
+  try Effect.orDie(desk.send({ type: "receiveLoad", loadReport: { id: tab.id, version: tab.loadVersion, result: "Loaded", secure: true, endedAt: destination } }, sentBy("Host")))
 }
 
 it.live("Get help on the website I chose: walkthrough enforces consequence tiers, dark-pattern flags, person-only handoff, and explicit commitment approval", () => effect {
@@ -125,16 +126,16 @@ it.live("Get help on the website I chose: walkthrough enforces consequence tiers
   provide layer {
     const desk = try Workspaces
     const guide = try Walkthrough
-    try desk.send({ type: "setAvailability", availability: { connection: "Online", reasoning: true, microphone: true, observation: false } }, "Host")
-    try desk.send({ type: "changeLifecycle", lifecycle: "StartupSucceeded" }, "Host")
-    try desk.send({ type: "openGrace" }, "Person")
-    try desk.send({ type: "interact", input: { tag: "Resize", expanded: false } }, "Person")
-    try desk.send({ type: "visit", destination: "Browser" }, "Person")
+    try desk.send({ type: "setAvailability", availability: { connection: "Online", reasoning: true, microphone: true, observation: false } }, sentBy("Host"))
+    try desk.send({ type: "changeLifecycle", lifecycle: "StartupSucceeded" }, sentBy("Host"))
+    try desk.send({ type: "openGrace" }, sentBy("Person"))
+    try desk.send({ type: "interact", input: { tag: "Resize", expanded: false } }, sentBy("Person"))
+    try desk.send({ type: "visit", destination: "Browser" }, sentBy("Person"))
     const afterVisit = try desk.get()
-    try desk.send({ type: "setBrowserObservation", choice: { allowed: true, deviceVersion: afterVisit.device.contextVersion, browserRevision: afterVisit.browser.revision } }, "Person")
-    try desk.send({ type: "changePage", browserInput: { tag: "Navigate", url: "https://secure.portal.example/login" } }, "Person")
+    try desk.send({ type: "setBrowserObservation", choice: { allowed: true, deviceVersion: afterVisit.device.contextVersion, browserRevision: afterVisit.browser.revision } }, sentBy("Person"))
+    try desk.send({ type: "changePage", browserInput: { tag: "Navigate", url: "https://secure.portal.example/login" } }, sentBy("Person"))
     const preLoad = try desk.get()
-    try desk.send({ type: "receiveLoad", loadReport: { id: preLoad.browser.tabs[0].id, version: preLoad.browser.revision, result: "Loaded", secure: true, endedAt: "https://secure.portal.example/login" } }, "Host")
+    try desk.send({ type: "receiveLoad", loadReport: { id: preLoad.browser.tabs[0].id, version: preLoad.browser.revision, result: "Loaded", secure: true, endedAt: "https://secure.portal.example/login" } }, sentBy("Host"))
 
     const begun = try guide.begin({ kind: "WebWalkthrough", goal: "Pay one-time bill without AutoPay", owner: "owner-1", account: "acct-1" })
     const afterBegin = try desk.get()
@@ -182,7 +183,7 @@ it.live("Get help on the website I chose: walkthrough enforces consequence tiers
       },
       evidence: "https://payments.portal.example/checkout",
     })
-    try desk.send({ type: "talk" }, "Person")
+    try desk.send({ type: "talk" }, sentBy("Person"))
     const listening = try desk.get()
     const approved = try guide.approveCommitment(listening.assistant.conversation.generation, "yes, pay $84.12")
     const trace = try guide.trajectory()
@@ -302,15 +303,15 @@ it.live("Starting on current page, correlated navigation progress, and tapped Ap
     const desk = try Workspaces
     workspaceRef = desk
     const guide = try Walkthrough
-    try desk.send({ type: "setAvailability", availability: { connection: "Online", reasoning: true, microphone: false, observation: false } }, "Host")
-    try desk.send({ type: "changeLifecycle", lifecycle: "StartupSucceeded" }, "Host")
-    try desk.send({ type: "openGrace" }, "Person")
-    try desk.send({ type: "visit", destination: "Browser" }, "Person")
+    try desk.send({ type: "setAvailability", availability: { connection: "Online", reasoning: true, microphone: false, observation: false } }, sentBy("Host"))
+    try desk.send({ type: "changeLifecycle", lifecycle: "StartupSucceeded" }, sentBy("Host"))
+    try desk.send({ type: "openGrace" }, sentBy("Person"))
+    try desk.send({ type: "visit", destination: "Browser" }, sentBy("Person"))
     const afterVisit = try desk.get()
-    try desk.send({ type: "setBrowserObservation", choice: { allowed: true, deviceVersion: afterVisit.device.contextVersion, browserRevision: afterVisit.browser.revision } }, "Person")
-    try desk.send({ type: "changePage", browserInput: { tag: "Navigate", url: "https://secure.portal.example/accounts/123/pay" } }, "Person")
+    try desk.send({ type: "setBrowserObservation", choice: { allowed: true, deviceVersion: afterVisit.device.contextVersion, browserRevision: afterVisit.browser.revision } }, sentBy("Person"))
+    try desk.send({ type: "changePage", browserInput: { tag: "Navigate", url: "https://secure.portal.example/accounts/123/pay" } }, sentBy("Person"))
     const preLoad = try desk.get()
-    try desk.send({ type: "receiveLoad", loadReport: { id: preLoad.browser.tabs[0].id, version: preLoad.browser.revision, result: "Loaded", secure: true, endedAt: "https://secure.portal.example/accounts/123/pay" } }, "Host")
+    try desk.send({ type: "receiveLoad", loadReport: { id: preLoad.browser.tabs[0].id, version: preLoad.browser.revision, result: "Loaded", secure: true, endedAt: "https://secure.portal.example/accounts/123/pay" } }, sentBy("Host"))
 
     const begun = try guide.begin({ kind: "PayBill", goal: "Pay statement balance $124.50", owner: "owner-1", account: "acct-1" })
     const afterBegin = try desk.get()

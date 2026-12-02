@@ -220,13 +220,13 @@ cloud container (Codex cloud, Claude Code on the web, a devcontainer) has no
 shims and no marker, so the rest of this skill does not apply, and a fresh
 container lacks what `pnpm check`'s proof, browser and explore stages need.
 Set it up as a box is provisioned (`defaultProvision` in
-`packages/vibestack/src/remote/client.ts`) and as CI does
+`vibestack/remote/client.ts`) and as CI does
 (`.github/actions/setup/action.yml`):
 
 1. Node 26, and pnpm 10, which switches itself to the version
    `packageManager` pins; then `pnpm install`.
 2. Dafny and its Z3: `pnpm exec vibestack doctor --install-dafny`, or
-   `node packages/vibestack/src/spec.ts doctor --install-dafny` in the
+   `node vibestack/spec.ts doctor --install-dafny` in the
    vibestack checkout. Dafny needs x86_64.
 3. Chromium, when the lockfile has Playwright:
    `pnpm exec playwright install --with-deps chromium`.

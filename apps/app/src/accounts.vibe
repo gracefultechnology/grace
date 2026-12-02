@@ -7,9 +7,10 @@ import { Connector, type OtherForm, type SecretPassword, type ShownPage } from "
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { compatibleStore, Instances } from "./instances.vibe"
 import { Resolved, serversIn, serversListed, validHostname } from "./mailSettings.ts"
+import { sentBy } from "./actors.auth.vibe"
 
 const restarted = Layer.effectDiscard(effect {
-  try Effect.orDie((try Accounts).send({ type: "restartAccounts" }, "AccountHost"))
+  try Effect.orDie((try Accounts).send({ type: "restartAccounts" }, sentBy("AccountHost")))
 })
 
 const stateKey = "accounts"
@@ -174,22 +175,22 @@ export const signIns = Layer.effect(SignIns, effect {
     const { owner, provider, account, connection } = try box.get()
     const use = accountAt(try registry.get(), id).use
     if (!use.mail) {
-      if (connection !== "Connected") box.send({ type: "endConnection", resultStatus: "Disconnected" }, "MailConnector") catch () => undefined
+      if (connection !== "Connected") box.send({ type: "endConnection", resultStatus: "Disconnected" }, sentBy("MailConnector")) catch () => undefined
       return
     }
-    try box.send({ type: "connect", owner, provider, account }, "MailUser")
+    try box.send({ type: "connect", owner, provider, account }, sentBy("MailUser"))
     const { generation } = try box.get()
-    try box.send({ type: "authorize", generation, verified: true, readGranted: true, sendGranted: true }, "MailConnector")
-    try box.send({ type: "readMail", kind: "Search", ref: "", approved: true }, "MailUser")
+    try box.send({ type: "authorize", generation, verified: true, readGranted: true, sendGranted: true }, sentBy("MailConnector"))
+    try box.send({ type: "readMail", kind: "Search", ref: "", approved: true }, sentBy("MailUser"))
   }
 
   effect function answer(event: Event, otherwise: Event) {
-    const taken = registry.send(event, "AccountConnector") catch () => undefined
-    if (taken === undefined) registry.send(otherwise, "AccountConnector") catch () => undefined
+    const taken = registry.send(event, sentBy("AccountConnector")) catch () => undefined
+    if (taken === undefined) registry.send(otherwise, sentBy("AccountConnector")) catch () => undefined
   }
 
   effect function leave() {
-    for (const event of leaving) registry.send(event, "AccountPerson") catch () => undefined
+    for (const event of leaving) registry.send(event, sentBy("AccountPerson")) catch () => undefined
   }
 
   const onPage = Stream.changes(Stream.map(workspace.changes, ({ device }) => device.surface === "DeviceSettings" && device.settingsPage === "EmailCalendarSettings"))
@@ -219,7 +220,7 @@ export const signIns = Layer.effect(SignIns, effect {
 
   effect function other({ name, address, password }: OtherDetails) {
     const domain = domainOf(address)
-    const asked = registry.send({ type: "submitOther", domain }, "AccountPerson") catch () => undefined
+    const asked = registry.send({ type: "submitOther", domain }, sentBy("AccountPerson")) catch () => undefined
     if (asked?.signIn.stage !== "CheckingOther") return
     const form = { attempt: asked.signIn.attempt, name, address, password }
     try Ref.set(held, { ...form, domain })
@@ -228,7 +229,7 @@ export const signIns = Layer.effect(SignIns, effect {
   }
 
   effect function servers({ incoming, outgoing }: MailServers) {
-    const asked = registry.send({ type: "submitServers" }, "AccountPerson") catch () => undefined
+    const asked = registry.send({ type: "submitServers" }, sentBy("AccountPerson")) catch () => undefined
     if (asked?.signIn.stage !== "CheckingServers") return
     const { attempt, domain } = asked.signIn
     const form = try Ref.get(held)
@@ -277,11 +278,11 @@ export const signIns = Layer.effect(SignIns, effect {
   }
 
   effect function lookUp() {
-    const asked = registry.send({ type: "lookUpServers" }, "AccountPerson") catch () => undefined
+    const asked = registry.send({ type: "lookUpServers" }, sentBy("AccountPerson")) catch () => undefined
     if (asked?.signIn.lookup !== "LookingUp") return
     const { attempt, domain } = asked.signIn
     const found = try serversOf(domain)
-    registry.send({ type: "serversLookedUp", report: { attempt, found } }, "AccountConnector") catch () => undefined
+    registry.send({ type: "serversLookedUp", report: { attempt, found } }, sentBy("AccountConnector")) catch () => undefined
   }
 
   return {
