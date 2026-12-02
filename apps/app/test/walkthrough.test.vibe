@@ -461,9 +461,11 @@ it.live("Control prioritization, private-field notice, delayed SPA confirmation 
           cards: stage === "confirmed"
             ? [{ regionId: "c-0", heading: "Scheduled payment summary", textLines: ["We scheduled a payment. Total amount: $1.00"], badges: [], actionRefs: [] }]
             : stage === "paybills"
-              ? [{ regionId: "c-pay", heading: "Summit Water Utility", textLines: ["Account ...8391"], badges: [], actionRefs: [] }]
+              ? Array.from({ length: 8 }, (_, idx) => ({ regionId: `c-pay-${idx}`, heading: idx === 0 ? "Summit Water Utility" : `Payee ${idx + 1}`, textLines: [`Account ...839${idx}`], badges: [], actionRefs: [] }))
               : [],
-          landmarks: [],
+          landmarks: stage === "paybills"
+            ? Array.from({ length: 4 }, (_, idx) => ({ regionId: `l-pay-${idx}`, role: "region", label: null, heading: `Section ${idx + 1}`, textPreview: `Bill pay section ${idx + 1}`, actionRefs: [] }))
+            : [],
           tables: [],
           darkPatterns: [],
         },
@@ -545,7 +547,7 @@ it.live("Control prioritization, private-field notice, delayed SPA confirmation 
       signinBtnPersonOnly: signinLines.includes("[e-signin-btn] button “Sign in” (PERSON ONLY)") && !signinLines.includes("REQUIRES APPROVAL"),
       smsCodePersonOnly: signinSummary?.targets.find((item) => item.id === "e-sms-code")?.consequence === "PersonOnly" && signinLines.includes("[e-sms-code] button “Get a text"),
       signinBtnStepKind: signinBtnStep.kind,
-      payControlsKeepForm: payLines.includes("[e-amount]") && payLines.includes("[e-next]") && payLines.includes("#/dashboard/bills") && payLines.includes("Send on date can't be in the past."),
+      payControlsKeepForm: payLines.includes("[e-amount]") && payLines.includes("[e-next]") && payLines.includes("#/dashboard/bills") && payLines.includes("Page alert: Send on date can't be in the past."),
       filledKind: filled.kind,
       missingTargetKind: missingTarget.kind,
       afterMissingPhase,

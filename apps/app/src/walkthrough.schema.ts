@@ -115,7 +115,8 @@ const fileInputPattern = /^file$/iu
 const footerSelectorPattern = /(?:^|[\s>])footer(?:$|[.#[:\s>])|\[role=["']?contentinfo["']?\]/iu
 const headerOrNavSelectorPattern = /(?:^|[\s>])(?:header|nav)(?:$|[.#[:\s>])|\[role=["']?(?:banner|navigation)["']?\]/iu
 const dialogSelectorPattern = /(?:^|[\s>])dialog(?:$|[.#[:\s>])|\[role=["']?(?:dialog|alertdialog)["']?\]/iu
-const keyDetailLinePattern = /\$[\d,]+(?:\.\d{2})?|\b[A-Z]{2,6}(?:-[A-Z0-9]{2,})*-\d{3,}[A-Z0-9-]*\b|\b(?:scheduled|confirmed|confirmation|available\s+balance|present\s+balance|total\s+amount|error|invalid|can['’]?t|cannot|must\s+be|required|in\s+the\s+past|exceeds|please\s+enter|try\s+again|unable\s+to)\b/iu
+const alertDetailLinePattern = /\b(?:error|invalid|can['’]?t|cannot|must\s+be|required|in\s+the\s+past|exceeds|please\s+enter|try\s+again|unable\s+to)\b/iu
+const keyDetailLinePattern = /\$[\d,]+(?:\.\d{2})?|\b[A-Z]{2,6}(?:-[A-Z0-9]{2,})*-\d{3,}[A-Z0-9-]*\b|\b(?:scheduled|confirmed|confirmation|available\s+balance|present\s+balance|total\s+amount)\b/iu
 
 function cleanText(text: string | null | undefined, maxLength: number): string {
   if (!text) return ""
@@ -309,14 +310,20 @@ function controlPriority(element: PageElement, consequence: Consequence): number
   return 5
 }
 
-function extractMissingPageDetails(rawText: string, regions: readonly RedactedRegion[], maxLength: number): string {
+function extractMissingPageDetails(
+  rawText: string,
+  regions: readonly RedactedRegion[],
+  pattern: RegExp,
+  maxLength: number,
+  fallbackToAll = false,
+): string {
   const existing = regions.map((region) => `${region.heading} ${region.text}`).join(" ").toLowerCase()
-  if (existing.trim() === "") return cleanText(rawText, maxLength)
+  if (fallbackToAll && existing.trim() === "") return cleanText(rawText, maxLength)
   const picked: string[] = []
   const seen = new Set<string>()
   for (const segment of rawText.split(/[\r\n]+/u)) {
     const cleaned = cleanText(segment, 180)
-    if (cleaned === "" || !keyDetailLinePattern.test(cleaned)) continue
+    if (cleaned === "" || !pattern.test(cleaned)) continue
     const lower = cleaned.toLowerCase()
     if (seen.has(lower) || existing.includes(lower)) continue
     seen.add(lower)
@@ -402,13 +409,26 @@ export function summarizeRedactedPage(observation: LinkObservation, fallbackUrl:
     label: cleanText(blocker.text ?? blocker.label, 80),
     dismissRef: blocker.rejectRef ?? blocker.ref ?? undefined,
   }))
-  const { regions, upstreamWarnings } = collectStructuredRegions(result)
-  if (result.text && regions.length < MAX_REDACTED_REGIONS) {
-    const snippet = extractMissingPageDetails(result.text, regions, regions.length === 0 ? 600 : 420)
-    if (snippet !== "") {
-      regions.push({ heading: regions.length === 0 ? (primaryHeading || title || "Page") : "Visible details", text: snippet, darkPatterns: [] })
+  const { regions: collectedRegions, upstreamWarnings } = collectStructuredRegions(result)
+  let regions = collectedRegions
+  if (result.text) {
+    const alertSnippet = extractMissingPageDetails(result.text, regions, alertDetailLinePattern, 320)
+    if (alertSnippet !== "") {
+      regions = [{ heading: "Page alert", text: alertSnippet, darkPatterns: [] }, ...regions]
+    }
+    const detailSnippet = extractMissingPageDetails(result.text, regions, keyDetailLinePattern, regions.length === 0 ? 600 : 420, regions.length === 0)
+    if (detailSnippet !== "") {
+      const detailRegion: RedactedRegion = {
+        heading: regions.length === 0 ? (primaryHeading || title || "Page") : "Visible details",
+        text: detailSnippet,
+        darkPatterns: [],
+      }
+      regions = regions.length >= MAX_REDACTED_REGIONS
+        ? [...regions.slice(0, MAX_REDACTED_REGIONS - 1), detailRegion]
+        : [...regions, detailRegion]
     }
   }
+  regions = regions.slice(0, MAX_REDACTED_REGIONS)
   const seenIds = new Set<string>()
   const candidateControls: { readonly index: number; readonly priority: number; readonly control: RedactedControl }[] = []
   const targets: PageTarget[] = []
