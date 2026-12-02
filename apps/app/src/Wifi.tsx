@@ -5,6 +5,7 @@ import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
 import type { Machine } from "../gen/app__network.effect.vibe";
 import { type Discovery, type Event, type ListAction, type NetworkJoin, helpOffered, listAction, wifiSignInOffered } from "../gen/app__network.ts";
 import { useMachine } from "../gen/app__network.react.ts";
+import { sentBy } from "./actors.auth.vibe";
 import { enabled, type Workspace } from "../gen/app__workspace.ts";
 import { wifiPlugin } from "./surfacePlugin.ts";
 import { graceWifi } from "./preferencesPlugin.ts";
@@ -187,7 +188,7 @@ export function WifiNetworks({ runtime, online, onFix, onSignIn }: { runtime: Wi
       : []
   ), [discovery, offersById, identified?.id]);
   if (!n || !page) return null;
-  const person = (event: Event) => { if (can(event, "Person")) void send(event, "Person"); };
+  const person = (event: Event) => { if (can(event, "Person")) void send(event, sentBy("Person")); };
   const run = (effect: Effect.Effect<void>) => void runtime.runPromise(effect);
   const name = ssidOf(n);
   if (n.phase === "PrivateEntry") return <PrivateEntry key={n.version} n={n} name={name} person={person} join={(password) => run(page.join(password))} />;

@@ -1,7 +1,8 @@
 import { useCallback, useId, useState, type ComponentProps, type FocusEvent, type ReactNode } from "react";
 import { ArrowUp, Keyboard } from "lucide-react";
 import { cn } from "../lib/cn.ts";
-import { Button, GracePill, press } from "./Button.tsx";
+import { Button, GracePill } from "./Button.tsx";
+import { press } from "./buttonStyles.ts";
 import { GraceCapsule, liquidGlass } from "./GraceHeader.tsx";
 import { SwitchTrack } from "./Switch.tsx";
 import { VoiceBars } from "./VoiceBars.tsx";

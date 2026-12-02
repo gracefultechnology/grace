@@ -1,6 +1,7 @@
 // spec/app/surface.md, "Story: Use the website under Grace's controls"; spec/app/websiteRequests.md, "Story: Decide what a website may use"; spec/app/websiteRequests.md, "Story: Stay signed in to my websites"; spec/app/deviceKeys.md, "Story: Step back inside Grace before leaving"; spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/browser.md, "A load that ends at another address records where the page really is"; spec/app/workspace.md, "A read plan offered in chat waits for the person to start it"; spec/app/browser.md, "The padlock shows only on a page that loaded over a secure connection"; spec/app/shell.md, "Passwords offers Grace’s help while none are saved, then says only that some are kept on this tablet"; spec/app/shell.md, "Files says No photos yet, and how photos arrive while it holds nothing"
 // The native page plugin is native code and cannot run in a browser: it is faked once, at its boundary.
 // Each routing request waits until the test answers it, as the native router answers after a round trip.
+import { sentBy } from "../src/actors.auth.vibe";
 import { Effect, Fiber, Latch, Layer, ManagedRuntime, Option, Result, Schema } from "effect";
 import { TestClock } from "effect/testing";
 import { act } from "react";
@@ -16,7 +17,8 @@ import type { EmbeddedAgent } from "../src/agentPlugin.ts";
 import { agentTextLimit, personSays, tabletShows } from "../src/agentTurn.ts";
 import { PasswordsClientError } from "@elizaos/os-bridges";
 import character from "../agent/character.json" with { type: "json" };
-import { App, createAppRuntime } from "../src/App.tsx";
+import { App } from "../src/App.tsx";
+import { createAppRuntime } from "../src/runtime.ts";
 import { PasswordBackupConsent } from "../src/PasswordBackupConsent.tsx";
 import { application } from "../src/app.vibe";
 import { Conversation } from "../src/conversation.vibe";
@@ -657,7 +659,7 @@ it('Use Home and Settings above Grace (spec/app/shell.md, "Story: Reach everyday
   await expect.element(button("Passwords")).toBeVisible();
   await tap("Expand");
   await act(() => runtime.runPromise(Effect.flatMap(Workspaces, (machine) =>
-    machine.send({ type: "visit", destination: "Passwords" }, "Person"))));
+    machine.send({ type: "visit", destination: "Passwords" }, sentBy("Person")))));
   expect(workspace()).toMatchObject({ device: { surface: "Passwords" }, assistant: { presentation: "Expanded" } });
   expect(await pressBack()).toBe(true);
   await expect.element(page.getByRole("button", { name: /^Internet\b/ })).toBeVisible();
@@ -1077,7 +1079,7 @@ it.skipIf(!inject("realModel"))('Ask in my own words to sign in, answered by the
     await expect.poll(() => sentTurn(requests[count]?.body).said).toBe(words);
     await expect.poll(() => workspace().assistant.conversation.turn, { timeout: 90000 }).not.toBe("Thinking");
     const offered = offer.query()?.textContent ?? "";
-    await act(() => runtime.runPromise(Effect.flatMap(Workspaces, (machine) => machine.send({ type: "newConversation" }, "Person"))));
+    await act(() => runtime.runPromise(Effect.flatMap(Workspaces, (machine) => machine.send({ type: "newConversation" }, sentBy("Person")))));
     return offered;
   };
   await act(() => userEvent.click(page.getByRole("button", { name: "Ask Grace" })));
@@ -1132,7 +1134,7 @@ it('Ask for email help (spec/app/conversation.md, "A turn may start without her 
     const workspace = await runtime.runPromise(Workspaces);
     const conversation = () => runtime.runSync(workspace.get()).assistant.conversation;
     await expect.poll(() => runtime.runSync(workspace.get()).device.reasoningAvailable).toBe(true);
-    await act(() => runtime.runPromise(workspace.send({ type: "visit", destination: "Email" }, "Person")));
+    await act(() => runtime.runPromise(workspace.send({ type: "visit", destination: "Email" }, sentBy("Person"))));
     const help = page.getByRole("button", { name: "Ask Grace to help" });
     await act(() => help.click());
     await expect.poll(() => sentTurn(requests[0]?.body).text).toContain("help connecting their email");
@@ -1236,7 +1238,7 @@ it(`Open a control from the agent reply (spec/app/workspace.md, "Story: Open an 
     await act(() => userEvent.click(page.getByRole("button", { name: "Close Grace" })));
     await expect.poll(() => stopped).toEqual([`/api/turns/${created[0].roomId}/abort`]);
     await act(() => runtime.runPromise(Effect.flatMap(Workspaces, (machine) =>
-      machine.send({ type: "changeLifecycle", lifecycle: "SleepDevice" }, "Host"))));
+      machine.send({ type: "changeLifecycle", lifecycle: "SleepDevice" }, sentBy("Host")))));
     await expect.element(page.getByRole("button", { name: "Wake Grace" })).toBeVisible();
     expect(page.getByRole("button", { name: "Ask Grace" }).query()).toBeNull();
     await act(() => userEvent.click(page.getByRole("button", { name: "Wake Grace" })));
@@ -1248,7 +1250,7 @@ it(`Open a control from the agent reply (spec/app/workspace.md, "Story: Open an 
     await act(() => userEvent.click(askGrace));
     await expect.element(askGrace).toHaveAttribute("aria-pressed", "true");
     await expect.element(input).toBeVisible();
-    await act(() => runtime.runPromise(Effect.flatMap(Workspaces, (machine) => machine.send({ type: "newConversation" }, "Person"))));
+    await act(() => runtime.runPromise(Effect.flatMap(Workspaces, (machine) => machine.send({ type: "newConversation" }, sentBy("Person")))));
     await expect.poll(() => state().messages).toEqual([]);
     const startedOver = requests.length;
     const review = page.getByRole("region", { name: "Review read plan" });
@@ -1535,7 +1537,7 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
     const revoke = mint + "/" + sessionId + "/revoke";
     const speechSession = [mint, revoke];
     const choosePage = (page: "MainCards" | "PasswordsCard") => runtime.runPromise(Effect.flatMap(Workspaces, (machine) =>
-      machine.send({ type: "chooseHomePage", page }, "Person")));
+      machine.send({ type: "chooseHomePage", page }, sentBy("Person"))));
     const refresh = () => act(async () => { await runtime.runPromise(Effect.flatMap(AccountActions, (account) => account.run({ kind: "refresh" }))); });
     if (wake) {
       const button = (name: string) => page.getByRole("button", { name, exact: true });
@@ -1760,7 +1762,7 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
       await expect.poll(() => [conversation().turn, conversation().voice]).toEqual(["Ready", false]);
       expect(audio).toHaveBeenCalledTimes(4);
       const preference = (muted: boolean) => act(() => runtime.runPromise(Effect.flatMap(Workspaces, (machine) =>
-        machine.send({ type: "changePreferences", settings: { ...workspace().preferences.session, muted } }, "Person"))).then(() => undefined));
+        machine.send({ type: "changePreferences", settings: { ...workspace().preferences.session, muted } }, sentBy("Person")))).then(() => undefined));
       for (const [offset, cause] of (["mute", "empty", "disconnect"] as const).entries()) {
         const index = 4 + offset;
         sendAudio = cause !== "empty";
@@ -1840,7 +1842,7 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
       await act(() => userEvent.fill(draft, "fixture arbitrary credential"));
       const revision = workspace().assistant.conversation.draftRevision;
       await expect(runtime.runPromise(Effect.flatMap(Workspaces, (machine) =>
-        machine.send({ type: "interact", input: { tag: "SendDraft", revision } }, "Person")))).rejects.toBeDefined();
+        machine.send({ type: "interact", input: { tag: "SendDraft", revision } }, sentBy("Person"))))).rejects.toBeDefined();
       await expect.element(page.getByRole("button", { name: "Send", exact: true })).not.toBeInTheDocument();
       await act(() => userEvent.keyboard("{Enter}"));
       expect(calls).toEqual([...speechSession, ...speechSession]);
@@ -2700,7 +2702,7 @@ it('Remove the chosen saved photo (spec/app/files.md, "Story: Save, share and re
   await mount(runtime);
   await signInToGrace(runtime);
   await act(() => runtime.runPromise(Effect.flatMap(Workspaces, (workspace) =>
-    workspace.send({ type: "chooseHomePage", page: "FilesCard" }, "Person"))));
+    workspace.send({ type: "chooseHomePage", page: "FilesCard" }, sentBy("Person")))));
   await expect.poll(() => document.querySelector(`img[alt="${photo.name}"]`)).not.toBeNull();
   await act(() => userEvent.click(page.getByRole("button", { name: /^Files\b/ })));
   const tap = (name: string) => act(() => userEvent.click(page.getByRole("button", { name, exact: true })));
@@ -3212,7 +3214,7 @@ it('Retry a task checkpoint (spec/app/workspace.md, "An authenticated restart re
   const restoreTask = (workspace: Workspaces.Shape, task: string) => act(() => runtime.runPromise(
     workspace.send({ type: "restoreGuided", recovery: { owner: "tablet", checkpoint: {
       ...checkpoint, request: { ...checkpoint.request, task },
-    } } }, "Store")));
+    } } }, sentBy("Store"))));
   try {
     await view.render();
     const workspace = await runtime.runPromise(Workspaces);
@@ -3232,14 +3234,14 @@ it('Retry a task checkpoint (spec/app/workspace.md, "An authenticated restart re
       }
       held = next;
     })));
-    const { state: email } = await Effect.runPromise(queued.send({ type: "visit", destination: "Email" }, "Person"));
+    const { state: email } = await Effect.runPromise(queued.send({ type: "visit", destination: "Email" }, sentBy("Person")));
     const selected = { task: email.assistant.taskId, version: email.assistant.workVersion };
     await runtime.runPromise(Effect.gen(function*() {
       const recovery = yield* GuidedRecovery;
       yield* recovery.keepProgress();
       const handoff = yield* Effect.forkChild(queued.send({ type: "openReleasedEmailLink", release: {
         link: "https://utility.example/bill", deviceVersion: email.device.contextVersion, browserRevision: email.browser.revision,
-      } }, "Host"));
+      } }, sentBy("Host")));
       yield* writing.await;
       const end = yield* Effect.forkChild(Effect.result(recovery.abandon(selected)), { startImmediately: true });
       finish.openUnsafe();
@@ -3261,7 +3263,7 @@ it('Retry a task checkpoint (spec/app/workspace.md, "An authenticated restart re
     const persisted = () => storedRecord(get(key));
     const first = persisted();
     expect(first.value).toContain("receipt-retry");
-    await act(() => runtime.runPromise(workspace.send({ type: "stop" }, "Person")));
+    await act(() => runtime.runPromise(workspace.send({ type: "stop" }, sentBy("Person"))));
     readable = true;
     await sync();
     expect(persisted().revision).toBeGreaterThan(first.revision);
@@ -3273,7 +3275,7 @@ it('Retry a task checkpoint (spec/app/workspace.md, "An authenticated restart re
     expect(persisted().value).not.toBe("");
     writable = true;
     beforeClear = () => {
-      void runtime.runPromise(workspace.send({ type: "stop" }, "Person"));
+      void runtime.runPromise(workspace.send({ type: "stop" }, sentBy("Person")));
     };
     await tap("End this task");
     await expect.poll(async () => ({
@@ -3288,7 +3290,7 @@ it('Retry a task checkpoint (spec/app/workspace.md, "An authenticated restart re
     expect(page.getByRole("button", { name: "Resume Grace" }).query()).toBeNull();
 
     const restarted = await runtime.runPromise(Workspaces);
-    await act(() => runtime.runPromise(restarted.send({ type: "closeGrace" }, "Person")));
+    await act(() => runtime.runPromise(restarted.send({ type: "closeGrace" }, sentBy("Person"))));
     const tombstone = persisted();
     delayProgress = true;
     await restoreTask(restarted, "pending-progress");

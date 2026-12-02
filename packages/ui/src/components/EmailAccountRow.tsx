@@ -1,26 +1,17 @@
 import type { ComponentProps } from "react";
 import { CircleAlert } from "lucide-react";
 import { Avatar, type AvatarProps } from "./Avatar.tsx";
+import { emailProviders, usesLine, type AccountUses, type EmailProvider } from "./emailProviders.ts";
 import { GuideAnchor, type GuidePointing } from "./GuideAnchor.tsx";
 import { ListRow } from "./ListRow.tsx";
-import { emailProviders, type EmailProvider } from "./ProviderGrid.tsx";
 
-/** What an email brings to the tablet: its email, its calendar, its contacts. */
-export type AccountUses = { mail: boolean; calendar: boolean; contacts: boolean };
+export type { AccountUses };
 
 /** `connected`: working; `needsSignIn`: its company wants her to sign in again, and what is on the tablet stays. */
 export type AccountStatus = "connected" | "needsSignIn";
 
 /** The color that marks one email everywhere it shows: its avatar here, its dot in Email. */
 export type AccountColour = NonNullable<AvatarProps["tone"]>;
-
-const useWords: Record<keyof AccountUses, string> = { mail: "email", calendar: "calendar", contacts: "contacts" };
-
-/** "Email, calendar, contacts", or "Nothing turned on". */
-export function usesLine(uses: AccountUses) {
-  const on = (Object.keys(useWords) as (keyof AccountUses)[]).filter((use) => uses[use]).map((use) => useWords[use]).join(", ");
-  return on ? on.charAt(0).toUpperCase() + on.slice(1) : "Nothing turned on";
-}
 
 export type EmailAccountRowProps = Omit<ComponentProps<"div">, "children" | "title" | "onClick"> & {
   /** The email address: "margaret.h@gmail.com". */

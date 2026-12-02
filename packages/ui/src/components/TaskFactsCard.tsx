@@ -4,38 +4,15 @@ import { FactRow, factLabel, factList, factValue } from "../lib/facts.tsx";
 import { Alert } from "./Alert.tsx";
 import { Button } from "./Button.tsx";
 import { Panel, type PanelProps } from "./Panel.tsx";
-import { bookingStatusLabels, PaymentStatusBadge, paymentStatusLabels, type PaymentStatusBadgeProps, type PaymentStatusLabels } from "./PaymentStatusBadge.tsx";
+import { PaymentStatusBadge, type PaymentStatusBadgeProps } from "./PaymentStatusBadge.tsx";
+import type { TaskFactsLabels } from "./taskLabels.ts";
+
+export type { TaskFactsLabels };
 
 export type TaskFact = {
   label: string;
   value?: string;
   unknownLabel?: string;
-};
-
-export type TaskFactsLabels = {
-  outcome: string;
-  noOutcome: string;
-  unknown: string;
-  open: string;
-  recheck: string;
-  status: PaymentStatusLabels;
-};
-
-export const billFactsLabels: TaskFactsLabels = {
-  outcome: "Payment",
-  noOutcome: "No payment scheduled",
-  unknown: "Not shown on the website",
-  open: "Open bill",
-  recheck: "Check website again",
-  status: paymentStatusLabels,
-};
-
-export const bookingFactsLabels: TaskFactsLabels = {
-  ...billFactsLabels,
-  outcome: "Booking",
-  noOutcome: "Nothing booked yet",
-  open: "Open website",
-  status: bookingStatusLabels,
 };
 
 export type TaskFactsCardProps = Omit<PanelProps, "variant" | "children"> & {

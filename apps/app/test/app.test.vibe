@@ -1,4 +1,5 @@
 // spec/app/surface.md, "Story: Use the website under Grace's controls"; spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/accounts.md, "Story: Connect the email I already use"; spec/app/accounts.md, "Story: Choose what each email brings and take it off the tablet"; spec/app/email.md, "Story: Read an email and its original attachment"; spec/app/emailItem.md, "Story: Find and open the email I intend"; spec/app/emailItem.md, "Story: Delete a message and recover it safely"; spec/app/email.md, "Story: Write or reply and confirm before sending"; spec/app/email.md, "An email sent while offline waits in Outbox and goes once, by itself, when the tablet is back online"; spec/app/calendarView.md, "Story: Browse my calendar and open an exact occurrence"; spec/app/calendar.md, "Story: Add and correct an appointment or bill reminder"; spec/app/email.md, "A scam warning needs current evidence and holds that message's links"; spec/app/setup.md, "Story: Read the Google mail and calendar I connected"
+import { sentBy } from "../src/actors.auth.vibe"
 import { assert, it } from "@effect/vitest"
 import { Digest } from "effect/crypto"
 import { ExperimentalNodeLocks } from "vibelang-runtime/experimental/platform-node"
@@ -635,14 +636,14 @@ it.live("Browse my calendar and open an exact occurrence: a calendar the tablet 
   provide Layer.provideMerge(instances, Layer.merge(accountsMachine(), KeyValueStore.layerMemory)) {
     try (try KeyValueStore.KeyValueStore).set("calendar/0", JSON.stringify(before))
     const box = try (try Instances).calendar(tablet)
-    try box.send({ type: "openCalendar", owner: "tablet", calendarId: "tablet", timezone: "UTC" }, "ViewUser")
+    try box.send({ type: "openCalendar", owner: "tablet", calendarId: "tablet", timezone: "UTC" }, sentBy("ViewUser"))
     const opened = try box.get()
     try Effect.try(() => assert.deepStrictEqual([opened.opened, opened.picker, opened.entries.map((c) => [c.identity.occurrenceId, c.phase])], [true, "NoPicker", [["bridge", "Saved"]]]))
   }
   provide Layer.provideMerge(instances, Layer.merge(accountsMachine(), KeyValueStore.layerMemory)) {
     try (try KeyValueStore.KeyValueStore).set("calendar/0", "{corrupt json")
     const box = try (try Instances).calendar(tablet)
-    try box.send({ type: "openCalendar", owner: "tablet", calendarId: "tablet", timezone: "UTC" }, "ViewUser")
+    try box.send({ type: "openCalendar", owner: "tablet", calendarId: "tablet", timezone: "UTC" }, sentBy("ViewUser"))
     const opened = try box.get()
     try Effect.try(() => assert.deepStrictEqual([opened.opened, opened.entries], [true, []]))
   }
@@ -657,7 +658,7 @@ it.live("Browse my calendar and open an exact occurrence: a calendar the tablet 
   }).pipe(Layer.provide(KeyValueStore.layerMemory))
   provide Layer.provideMerge(instances, Layer.merge(accountsMachine(), fullStore)) {
     const box = try (try Instances).calendar(tablet)
-    try box.send({ type: "openCalendar", owner: "tablet", calendarId: "tablet", timezone: "UTC" }, "ViewUser")
+    try box.send({ type: "openCalendar", owner: "tablet", calendarId: "tablet", timezone: "UTC" }, sentBy("ViewUser"))
     const opened = try box.get()
     try Effect.try(() => assert.strictEqual(opened.opened, true))
   }

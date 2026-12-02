@@ -296,6 +296,14 @@ describe("project CLI", () => {
     expect(await runCli({ argv: ["deploy", "--dry-run", "--destroy", "--json"], commands, rootDir: templateRoot, cwd: templateRoot, io: conflict.io })).toBe(2);
     expect(parseJson(conflict.out())).toMatchObject({ ok: false, command: "deploy" });
 
+    const emptyStage = createRecorder();
+    expect(await runCli({ argv: ["deploy", "--stage", "   ", "--json"], commands, rootDir: templateRoot, cwd: templateRoot, io: emptyStage.io })).toBe(2);
+    expect(parseJson(emptyStage.out())).toMatchObject({ ok: false, command: "deploy", error: "Flag --stage requires a non-empty stage name." });
+
+    const emptyUrl = createRecorder();
+    expect(await runCli({ argv: ["deploy", "--url", "", "--json"], commands, rootDir: templateRoot, cwd: templateRoot, io: emptyUrl.io })).toBe(2);
+    expect(parseJson(emptyUrl.out())).toMatchObject({ ok: false, command: "deploy", error: "Flag --url requires a non-empty URL." });
+
     const server = http.createServer((req, res) => {
       if (req.url === "/api/health") {
         res.writeHead(200, { "content-type": "application/json" });

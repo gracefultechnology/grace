@@ -1,4 +1,5 @@
 // spec/app/agentActions.md, "Story: Ask Grace to help with my email"; spec/app/agentActions.md, "Story: Ask Grace about my calendar"; spec/app/agentActions.md, "Only Margaret's own current turn makes Grace act, on any screen"; spec/app/agentActions.md, "Grace's email actions go to that account's mailbox and pass its own guard"; spec/app/agentActions.md, "Grace only asks about a calendar that shows, with a question that calendar would take"; spec/app/agentActions.md, "An appointment from an email is asked only as the calendar rules allow"; spec/app/agentActions.md, "Her yes is taken only for a question waiting on her, and her No drops it"; spec/app/proposal.md, "Story: Say yes to exactly what Grace proposes for my calendar"; spec/app/calendars.md, "Story: Ask Grace to put an email’s appointment in my calendar"; spec/app/workspace.md, "Story: Follow one reviewed plan across apps"
+import { sentBy } from "./actors.auth.vibe"
 import { Machine as Setup, type GraceAccount } from "../gen/app__setup.effect.vibe"
 import { guidedAuthority, guidedOwner, type GuidedAuthority } from "./managedReads.vibe"
 import { webView } from "./surfacePlugin.ts"
@@ -281,7 +282,7 @@ export const agent = Layer.effect(Agent, effect {
 
   effect function run(planned: readonly Step[]): Outcome!! {
     for (const { event, by } of planned) {
-      const sent = workspace.send(event, by) catch () => undefined
+      const sent = workspace.send(event, sentBy(by)) catch () => undefined
       if (sent === undefined) return "OwnerRefused"
     }
     return "Applied"
@@ -294,19 +295,19 @@ export const agent = Layer.effect(Agent, effect {
   effect function dispatch(routed: Route, request: Request, s: Scene): Outcome!! {
     const now = momentOf(s)
     return match (routed) {
-      when { tag: "ToMail", let account, let assist }: try sent(Effect.flatMap(shelf.mail(account), (box) => box.send({ type: "assistMail", assist, asked: true }, "MailAssistant")));
+      when { tag: "ToMail", let account, let assist }: try sent(Effect.flatMap(shelf.mail(account), (box) => box.send({ type: "assistMail", assist, asked: true }, sentBy("MailAssistant"))));
       when { tag: "ToFolders", let folder }: do {
         const outcomes: Outcome[] = []
         for (const source of shownOf(s)) {
           if (source.mailbox.folder === folder && source.mailbox.view === "Inbox") continue
-          outcomes.push(try sent(Effect.flatMap(shelf.mail(source.account), (box) => box.send({ type: "chooseFolder", folder }, "MailUser"))))
+          outcomes.push(try sent(Effect.flatMap(shelf.mail(source.account), (box) => box.send({ type: "chooseFolder", folder }, sentBy("MailUser")))))
         }
         outcomes.includes("OwnerRefused") && !outcomes.includes("Applied") ? "OwnerRefused" : "Applied"
       };
-      when { tag: "ToFilter", let account }: try sent(registry.send({ type: "filterInbox", id: account }, "AccountPerson"));
-      when { tag: "ToProposal", let ask }: try sent(proposals.send({ type: "propose", ask, request, now }, "Grace"));
-      when { tag: "ToAnswer", let consent }: try sent(proposals.send({ type: "agree", given: consent, now }, "Person"));
-      when { tag: "ToWithdraw" }: try sent(proposals.send({ type: "withdraw", interruption: "Cancellation" }, "Grace"));
+      when { tag: "ToFilter", let account }: try sent(registry.send({ type: "filterInbox", id: account }, sentBy("AccountPerson")));
+      when { tag: "ToProposal", let ask }: try sent(proposals.send({ type: "propose", ask, request, now }, sentBy("Grace")));
+      when { tag: "ToAnswer", let consent }: try sent(proposals.send({ type: "agree", given: consent, now }, sentBy("Person")));
+      when { tag: "ToWithdraw" }: try sent(proposals.send({ type: "withdraw", interruption: "Cancellation" }, sentBy("Grace")));
       when { tag: "ToSetting", let page }: try run(settingSteps(page, s.workspace));
       when { tag: "ToGuide", let target, let kind, let title }: try run([{ by: "Host", event: { type: "publishGuidance", guidanceKind: kind, guidanceTitle: title, guidanceReport: {
         target, revision: s.workspace.assistant.guidance.revision, workVersion: s.workspace.assistant.workVersion, conversationVersion: s.workspace.assistant.conversation.generation,
@@ -399,7 +400,7 @@ export const agent = Layer.effect(Agent, effect {
     const owner = request.authority === undefined ? undefined : guidedOwner(request.authority, steps)
     if (owner === undefined || owner !== guidedOwner(guidedAuthority(try setup.get(), webView.window.location.hash), steps)) return "OwnerRefused"
     const offer = { owner, task: fresh, generation: request.generation, workVersion: request.workVersion, steps }
-    return try sent(workspace.send({ type: "offerReadReview", offer }, "Host"))
+    return try sent(workspace.send({ type: "offerReadReview", offer }, sentBy("Host")))
   }
 
   effect function performWalkthrough(action: GraceAction, s: Scene, request: Request, hasExplicitStage: boolean): (Outcome | undefined)!! {
@@ -479,7 +480,7 @@ export const agent = Layer.effect(Agent, effect {
     const p = s.pending
     const answered = actions.some((a) => a.kind === "confirmProposal" || a.kind === "cancelProposal")
     if (!answered && p.generation < request.generation && turnDrops(p, "Correction", request, momentOf(s), "Host"))
-      proposals.send({ type: "withdraw", interruption: "Correction" }, "Host") catch () => undefined
+      proposals.send({ type: "withdraw", interruption: "Correction" }, sentBy("Host")) catch () => undefined
   }
 
   return {

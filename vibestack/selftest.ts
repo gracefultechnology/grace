@@ -47,8 +47,16 @@ const EXAMPLES = "vibestack/examples";
 const EXAMPLE = path.join(project, EXAMPLES, "order");
 const read = (file: string, from = project): string => fs.readFileSync(path.join(from, file), "utf8");
 const F = "`".repeat(3);
-/** What makes the order example a VibeLang package: its manifest, and what its compiler and test runner read. */
-const PACKAGE = Object.fromEntries(["package.json", "tsconfig.json", "vitest.config.ts"].map((f) => [f, read(f, EXAMPLE)]));
+/** What makes the order example a VibeLang package: its manifest (without the standalone `link:` self-reference), and what its compiler and test runner read. */
+const PACKAGE = (() => {
+  const pkg = JSON.parse(read("package.json", EXAMPLE)) as { devDependencies?: Record<string, string> };
+  if (pkg.devDependencies?.vibestack?.startsWith("link:")) delete pkg.devDependencies.vibestack;
+  return {
+    "package.json": JSON.stringify(pkg, null, 2) + "\n",
+    "tsconfig.json": read("tsconfig.json", EXAMPLE),
+    "vitest.config.ts": read("vitest.config.ts", EXAMPLE),
+  };
+})();
 const roots: string[] = [];
 const SIGN_OFF = { "vibestack.json": JSON.stringify({ signOff: true }) };
 const nodeModules = (function find(dir: string): string {
@@ -3470,13 +3478,14 @@ function eachCheck() {
         name: "workspace-template",
         private: true,
         type: "module",
+        engines: { node: ">=26" },
         packageManager: "pnpm@10.24.0",
-        scripts: { check: "spec check", gen: "spec gen", accept: "spec accept", postinstall: "vibestack link", test: "vitest run" },
-        devDependencies: { vibestack: "catalog:" },
+        scripts: { dev: "turbo run dev //#studio --continue=always", studio: "spec studio --open", check: "spec check", gen: "spec gen", accept: "spec accept", new: "spec new", postinstall: "vibestack link", test: "vitest run" },
+        devDependencies: { effect: "catalog:", vibelang: "catalog:", vibestack: "catalog:", vite: "catalog:", vitest: "catalog:" },
       }, null, 2) + "\n",
       "pnpm-workspace.yaml": "packages:\n  - apps/*\n  - packages/*\n",
       ".gitignore": scaffoldedIgnores.join("\n") + "\n",
-      "tsconfig.json": JSON.stringify({ compilerOptions: { target: "es2023", module: "nodenext", strict: true, noEmit: true } }, null, 2) + "\n",
+      "tsconfig.json": JSON.stringify({ compilerOptions: { target: "es2023", module: "nodenext", strict: true, noEmit: true }, vibe: { sidecarDir: ".vibe/declarations" } }, null, 2) + "\n",
       "vitest.config.ts": 'import { project } from "vibestack/testing/vitest";\nexport default project({ root: import.meta.dirname });\n',
       "spec/index.md": "# Workspace\n",
     });
@@ -5288,14 +5297,14 @@ await win.close();
 
   test("the simulator's workers write the IR `quint typecheck` writes, and the traces and verdict `quint run` writes, byte for byte, for each spec of the examples, one after another", async () => {
     const quint = path.join(nodeModules, ".bin", process.platform === "win32" ? "quint.cmd" : "quint");
-    const examples = fs.readdirSync(path.join(project, "examples")).filter((e) => fs.existsSync(path.join(project, "examples", e, "spec")));
+    const examples = fs.readdirSync(path.join(project, EXAMPLES)).filter((e) => fs.existsSync(path.join(project, EXAMPLES, e, "spec")));
     const apart = (files: Record<string, { text: string }>) => scratch(Object.fromEntries(Object.entries(files).map(([f, { text }]) => [f, text])));
     const traces = (dir: string, prefix = "") => Object.fromEntries(fs.readdirSync(dir).filter((f) => f.startsWith(prefix) && f.endsWith(".itf.json"))
       .map((f) => [f.slice(prefix.length), read(f, dir).replace(/"description":"[^"]*","timestamp":\d+/, "")]));
     const compared = { typechecked: 0, simulated: 0 };
     for (const example of examples) {
       const root = scratch({});
-      fs.cpSync(path.join(project, "examples", example, "spec"), path.join(root, "spec"), { recursive: true });
+      fs.cpSync(path.join(project, EXAMPLES, example, "spec"), path.join(root, "spec"), { recursive: true });
       const memory = { root, fresh: true, used: new Set<string>() };
       const specs = readSpecs(root);
       const typed = typecheckAll(memory, specs);

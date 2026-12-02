@@ -28,8 +28,8 @@ export const STUDIO_ROOT = path.resolve(import.meta.dirname, "..");
 export const REPO_ROOT = path.resolve(STUDIO_ROOT, "..", "..");
 /** The core toolchain source directory (`vibestack/` in Grace's flat layout). */
 export const TOOLS = path.resolve(STUDIO_ROOT, "..");
-/** The page, as built by ../vite.config.ts: dist/page/ beside dist/server.mjs when bundled, or ../dist/page/ from src/. */
-export const PUBLIC = BUNDLED ? path.join(import.meta.dirname, "page") : path.join(STUDIO_ROOT, "dist", "page");
+/** The page, as built by ../vite.config.ts: ../dist/page/ when under src/ (source or compiled dist/studio/src/), or ./page/ beside bundled dist/server.mjs. */
+export const PUBLIC = path.basename(import.meta.dirname) === "src" ? path.join(STUDIO_ROOT, "dist", "page") : path.join(import.meta.dirname, "page");
 /** This Node, to run local scripts with. */
 export const NODE = process.execPath;
 
@@ -55,6 +55,7 @@ export function specCommand(root: string, args: string[]): [string, string[]] {
     ? [
         path.join(root, "packages", "vibestack", "dist", "spec.js"),
         path.join(root, "packages", "vibestack", "src", "spec.ts"),
+        path.resolve(TOOLS, "spec.js"),
         path.resolve(REPO_ROOT, "dist", "spec.js"),
         path.resolve(TOOLS, "spec.ts"),
       ]
@@ -62,6 +63,7 @@ export function specCommand(root: string, args: string[]): [string, string[]] {
         path.join(root, "packages", "vibestack", "src", "spec.ts"),
         path.join(root, "packages", "vibestack", "dist", "spec.js"),
         path.resolve(TOOLS, "spec.ts"),
+        path.resolve(TOOLS, "spec.js"),
         path.resolve(REPO_ROOT, "dist", "spec.js"),
       ];
   const sibling = siblingCandidates.find((file) => fs.existsSync(file));

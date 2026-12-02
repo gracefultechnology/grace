@@ -2,7 +2,8 @@ import type { ComponentProps, ReactNode } from "react";
 import { Maximize2, Minimize2, X } from "lucide-react";
 import { PlayIcon } from "../icons.tsx";
 import { cn } from "../lib/cn.ts";
-import { Button, GracePill, pillPress } from "./Button.tsx";
+import { Button, GracePill } from "./Button.tsx";
+import { pillPress } from "./buttonStyles.ts";
 import { GuideShowButton } from "./GuideShowButton.tsx";
 
 const pauseIcon = (

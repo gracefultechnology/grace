@@ -2,13 +2,22 @@
   "extends": "./tsconfig.base.json",
   "compilerOptions": {
     "erasableSyntaxOnly": true,
+    "rootDirs": [
+      ".",
+      ".vibe/declarations"
+    ],
+    "paths": {
+      "vibestack/machine": ["./vibestack/machine.ts"],
+      "vibestack/testing": ["./vibestack/testing/index.ts"]
+    },
     "types": [
       "node"
     ]
   },
   "include": [
     "vibestack",
-    "gen/*.ts"
+    "gen/*.ts",
+    "gen/*.vibe"
   ],
   "exclude": [
     "vibestack/examples",

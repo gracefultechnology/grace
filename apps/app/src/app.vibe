@@ -1,6 +1,7 @@
 // spec/app/workspace.md, "Story: Leave and return without hidden work"; spec/app/mailboxes.md, "Story: See all my email in one place"; spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/surface.md, "Story: Use the website under Grace's controls"; spec/app/websiteRequests.md, "Story: Answer what a website asks of me"; spec/app/shell.md, "Story: Reach everyday tasks from Home"
 // The application: the workspace as its one state, the page layer and what the page's website asks
 // beside it on the host's side, the native page under both, and what the device reports.
+import { sentBy } from "./actors.auth.vibe"
 import { machine as passwordViews } from "../gen/app.effect.vibe"
 import { passwords, type PasswordVault } from "./passwords.vibe"
 import type { Connectivity } from "../gen/app__shell.effect.vibe"
@@ -41,7 +42,7 @@ import { notices } from "./notices.vibe"
 
 // spec/app/shell.md, "Startup distinguishes a usable shell from a recoverable startup failure": the interface is up.
 const started = Layer.effectDiscard(effect {
-  try Effect.orDie((try Workspaces).send({ type: "changeLifecycle", lifecycle: "StartupSucceeded" }, "Host"))
+  try Effect.orDie((try Workspaces).send({ type: "changeLifecycle", lifecycle: "StartupSucceeded" }, sentBy("Host")))
 })
 
 /** The OS keyboard over the interface: its height in CSS pixels, 0 while it is closed, starting with the current one. */
@@ -72,7 +73,7 @@ const connectivity = (wifi: WiFiPlugin | undefined) => Layer.effectDiscard(effec
   try fork.scoped Stream.runForEach(Stream.mapEffect(changes, () => readConnectivity(wifi)), effect (connection) => {
     const { device } = try workspace.get()
     const availability = { connection, reasoning: device.reasoningAvailable, microphone: device.microphoneAllowed, observation: device.observationAllowed }
-    if (connection !== device.connectivity) workspace.send({ type: "setAvailability", availability }, "Host") catch () => undefined
+    if (connection !== device.connectivity) workspace.send({ type: "setAvailability", availability }, sentBy("Host")) catch () => undefined
   })
 })
 

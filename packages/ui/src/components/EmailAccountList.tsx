@@ -2,7 +2,8 @@ import type { ComponentProps, ReactNode } from "react";
 import { Plus } from "lucide-react";
 import { cn } from "../lib/cn.ts";
 import { Button } from "./Button.tsx";
-import { guided, type Guide } from "./GuideAnchor.tsx";
+import type { Guide } from "./GuideAnchor.tsx";
+import { guided } from "./guided.ts";
 import { PageHeading, PageText } from "./PageHeading.tsx";
 
 const defaultLabels = {

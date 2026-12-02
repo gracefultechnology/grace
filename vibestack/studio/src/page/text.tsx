@@ -79,7 +79,7 @@ export function Tooltip({
         <span
           role="tooltip"
           className={cn(
-            "pointer-events-none absolute z-50 flex items-center gap-1.5 rounded-md border border-border bg-popover px-2 py-1 text-mark font-medium whitespace-nowrap text-popover-foreground shadow-md",
+            "pointer-events-none absolute z-50 flex items-center gap-1.5 rounded-md border border-border bg-popover px-2 py-1 text-mark font-medium whitespace-nowrap text-popover-foreground shadow-sm",
             TIP_SIDE[side],
             TIP_ALIGN[align],
           )}

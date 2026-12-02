@@ -1,6 +1,7 @@
 import { ChevronDown, MessageSquarePlus, RotateCcw } from "lucide-react";
 import { cn } from "../lib/cn.ts";
-import { GracePill, press } from "./Button.tsx";
+import { GracePill } from "./Button.tsx";
+import { press } from "./buttonStyles.ts";
 import { Menu, MenuLabel, MenuOption, type MenuProps } from "./Menu.tsx";
 import { SwitchTrack } from "./Switch.tsx";
 

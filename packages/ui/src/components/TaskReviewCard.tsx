@@ -2,29 +2,14 @@ import { RefreshCw } from "lucide-react";
 import { cn } from "../lib/cn.ts";
 import { FactRow, factList } from "../lib/facts.tsx";
 import { Panel, type PanelProps } from "./Panel.tsx";
+import type { TaskReviewLabels } from "./taskLabels.ts";
 import { VoiceBars } from "./VoiceBars.tsx";
+
+export type { TaskReviewLabels };
 
 export type TaskReviewRow = {
   label: string;
   value: string;
-};
-
-export type TaskReviewLabels = {
-  heading: string;
-  note: string;
-  stale: string;
-};
-
-export const billReviewLabels: TaskReviewLabels = {
-  heading: "Pay {who}",
-  note: "Nothing is paid until you say yes.",
-  stale: "These details changed",
-};
-
-export const bookingReviewLabels: TaskReviewLabels = {
-  ...billReviewLabels,
-  heading: "Book with {who}",
-  note: "Nothing is booked until you say yes.",
 };
 
 export type TaskReviewCardProps = Omit<PanelProps, "variant" | "children" | "title"> & {

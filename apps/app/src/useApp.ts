@@ -4,6 +4,7 @@ import { createContext, createElement, type ReactNode, use, useMemo, useState, u
 import type { Accounts as AccountsState, Event as AccountEvent } from "../gen/app__accounts.ts";
 import { Machine as Accounts } from "../gen/app__accounts.effect.vibe";
 import { useMachine as useAccountsMachine } from "../gen/app__accounts.react.ts";
+import { sentBy } from "./actors.auth.vibe";
 import { type Event as CalendarEvent, Machine as CalendarMachine } from "../gen/app__calendarView.effect.vibe";
 import { useMachine as useCalendarMachine } from "../gen/app__calendarView.react.ts";
 import type { Event as MailEvent } from "../gen/app__email.effect.vibe";
@@ -570,7 +571,7 @@ export function workspaceActionsFor(runtime: Runtime): WorkspaceActions {
   if (known) return known;
   const current = () => runtime.runSync(Effect.flatMap(Effect.service(Workspaces), (m) => m.get()));
   const sendRaw = (event: Event, by: WorkspaceActor) =>
-    runtime.runPromiseExit(Workspaces.use((machine) => machine.send(event, by)));
+    runtime.runPromiseExit(Workspaces.use((machine) => machine.send(event, sentBy(by))));
   const send = async (event: Event, by: WorkspaceActor = "Person") => {
     if (event.type === "openGrace") await runtime.runPromise(Effect.flatMap(Effect.service(GuidedRecovery), (r) => r.beforeOpen()));
     if (event.type === "abandonTask" && by === "Person") {
@@ -691,7 +692,7 @@ export function useAccounts() {
   return useMemo(() => ({
     accounts,
     can: (event: AccountEvent) => can(event, "AccountPerson"),
-    send: (event: AccountEvent) => send(event, "AccountPerson"),
+    send: (event: AccountEvent) => send(event, sentBy("AccountPerson")),
   }), [accounts, can, send]);
 }
 
@@ -722,7 +723,7 @@ export function useProposal() {
   return useMemo(() => ({
     proposal,
     can: (event: ProposalEvent) => can(event, "Person"),
-    send: (event: ProposalEvent) => send(event, "Person"),
+    send: (event: ProposalEvent) => send(event, sentBy("Person")),
   }), [proposal, can, send]);
 }
 
@@ -852,7 +853,7 @@ function useMailbox(id: number) {
     id,
     state,
     can: (event: MailEvent) => can(event, "MailUser"),
-    send: (event: MailEvent) => send(event, "MailUser"),
+    send: (event: MailEvent) => send(event, sentBy("MailUser")),
   }, [id, state, can, send]);
 }
 
@@ -863,7 +864,7 @@ function useCalendar(key: number) {
     key,
     state,
     can: (event: CalendarEvent) => can(event, "ViewUser"),
-    send: (event: CalendarEvent) => send(event, "ViewUser"),
+    send: (event: CalendarEvent) => send(event, sentBy("ViewUser")),
     settled: (id: string) => runtime.runPromise(Effect.flatMap(Effect.service(CalendarMachine), (box) => settled(box, id))),
     current: () => runtime.runPromise(Effect.flatMap(Effect.service(CalendarMachine), (box) => box.get())),
   }, [key, runtime, state, can, send]);

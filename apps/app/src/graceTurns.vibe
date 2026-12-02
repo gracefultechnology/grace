@@ -1,4 +1,5 @@
 // spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/conversation.md, "Responses have a written equivalent and only current callbacks change the turn"; spec/app/conversation.md, "Detected private content is removed before the conversation continues"
+import { sentBy } from "./actors.auth.vibe"
 import { audible } from "../gen/app__preferences.effect.vibe"
 import { fromPerson } from "../gen/app__request.effect.vibe"
 import { Machine as Workspaces, enabled, privateSurfaceActive, replyControlContext, step, type Event, type ReplyControlContext } from "../gen/app__workspace.effect.vibe"
@@ -107,7 +108,7 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
     const { device } = try workspace.get()
     if (device.reasoningAvailable !== ready) {
       const availability = { connection: device.connectivity, reasoning: ready, microphone: device.microphoneAllowed, observation: device.observationAllowed }
-      workspace.send({ type: "setAvailability", availability }, "Host") catch () => undefined
+      workspace.send({ type: "setAvailability", availability }, sentBy("Host")) catch () => undefined
     }
   }
 
@@ -139,7 +140,7 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
     const help = transcript.origin === "AskedForHelp" && source.origin === "AskedForHelp" ? source.context : undefined
     if (transcript.generation !== token || (words === undefined && help === undefined)) return
     if (words !== undefined && (try Effect.orDie(Effect.try(() => sendable(transcript)))) === undefined) {
-      workspace.send({ type: "purgePrivate", token, messageIndex: index, purgeDraft: false }, "Host") catch () => undefined
+      workspace.send({ type: "purgePrivate", token, messageIndex: index, purgeDraft: false }, sentBy("Host")) catch () => undefined
       return
     }
     if (Option.isSome(walkthrough)) try walkthrough.value.observe()
@@ -180,7 +181,7 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
             review.request.owner === guidedOwner(guidedAuthority(try setup.get(), webView.window.location.hash), review.request.steps)
           const planReply = offered ? "Review the selected-item checks before starting." : "I can’t prepare that read plan on this tablet."
           workspace.send({ type: "interact", input: { tag: "Respond", token, text: planReply,
-            isQuestion: false, answers: [], audible: false } }, "Host") catch () => undefined
+            isQuestion: false, answers: [], audible: false } }, sentBy("Host")) catch () => undefined
           return
         }
         const response: Event = { type: "interact", input: { tag: "Respond", token, text: safe,
@@ -189,11 +190,11 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
             sameContext(replyControlContext(before), request.context) && enabled(before, response, "Host")) {
           try controls.offer(request, step(before, response, "Host").state, reply.actions)
         }
-        try workspace.send(response, "Host")
+        try workspace.send(response, sentBy("Host"))
       })
     } catch effect () => {
       try Ref.set(opened, undefined)
-      workspace.send({ type: "interact", input: { tag: "ServiceFailure", token, text: "Grace couldn’t answer just now. Please try again." } }, "Host") catch () => undefined
+      workspace.send({ type: "interact", input: { tag: "ServiceFailure", token, text: "Grace couldn’t answer just now. Please try again." } }, sentBy("Host")) catch () => undefined
     }
   })))
 })

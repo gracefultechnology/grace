@@ -13,7 +13,7 @@ import { act, type Ran } from "./action.ts";
 import type { Memory } from "./cache.ts";
 import { escapeRegex } from "./run.ts";
 import { plainText } from "./scan.ts";
-import { areaDirs, codeDirOf, codeDirs, filesUnder, manifest, owner, readSrc, sha, SIMULATIONS, tsApi, writeWhole, type SrcFile } from "./util.ts";
+import { areaDirs, codeDirOf, codeDirs, filesUnder, manifest, readSrc, sha, SIMULATIONS, tsApi, writeWhole, type SrcFile } from "./util.ts";
 import { effectAdapter } from "./gen/vibe.ts";
 import { reactHook } from "./gen/react.ts";
 

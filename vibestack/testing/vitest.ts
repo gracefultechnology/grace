@@ -87,7 +87,7 @@ export const project = ({ root, tests = TESTS, plugins = [] }: Project): ReturnT
     return {
       root,
       plugins: [vibelang(), ...plugins],
-      resolve: { dedupe: ["vitest"] },
+      resolve: { dedupe: ["vitest", "effect", "@effect/vitest", "@effect/platform-node"] },
       test: {
         server: { deps: { inline: ["@effect/vitest"], external: builtDependencies(root) } },
         reporters: ["default", record],

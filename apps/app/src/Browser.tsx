@@ -10,12 +10,14 @@ import { type BrowserInput, type PrivateInboxVisit, canOpenPrivateVerificationAp
 import { type Browser as BrowserModel, type Load, type Tab, type TypedAddress, activeTab, addressDestination, overflowTabs, pageView, showsSecureIndicator, tabUrl, visibleTabs } from "../gen/app__browser.ts";
 import type { Workspace } from "../gen/app__workspace.ts";
 import { parseBrowserAddressInput } from "@elizaos/os-bridges";
-import { OverPage, PageArea, useWatch } from "./PageLayer.tsx";
+import { OverPage, PageArea } from "./PageLayer.tsx";
+import { useWatch } from "./pageWatch.ts";
 import { watchInboxArrival } from "./inboxArrival.vibe";
 import { Part, type VerificationAppHandoff } from "./page.vibe";
 import { useDraft, usePageLayerSelector, usePasswordGuide, useRuntime, useSetupSelector, useWorkspace } from "./useApp.ts";
 import type { PrivateVerificationApp } from "./surfacePlugin.ts";
-import { WebsiteRequests, site } from "./WebsiteRequests.tsx";
+import { site } from "./origin.ts";
+import { WebsiteRequests } from "./WebsiteRequests.tsx";
 
 const tabStrip = Part.Strip();
 

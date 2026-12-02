@@ -1,4 +1,5 @@
 // spec/app/files.md, "Story: Find and open something I saved"; spec/app/files.md, "Story: Save, share and remove the chosen file"; spec/app/files.md, "Sharing a photo opens a draft without sending it"
+import { sentBy } from "./actors.auth.vibe"
 import { type Files, type FileActor, type Event, type SavedFile, enabled, fileAt, initial, step } from "../gen/app__files.effect.vibe"
 import { enabled as deskEnabled, Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
 import { Machine as Setup } from "../gen/app__setup.effect.vibe"
@@ -209,7 +210,7 @@ effect function watchAttachmentImports(
     const work = try Stream.runHead(Stream.filter(Stream.zipLatest(desk.changes, setup.changes), ([state, account]) =>
       state.device.readiness === "Ready" && account.graceAccount.tag === "GraceDeviceSignedIn"))
     if (Option.isNone(work) || !(try readAttachmentImport(port))) return
-    if (work.value[0].device.surface !== "Files") try desk.send({ type: "visit", destination: "Files" }, "Person")
+    if (work.value[0].device.surface !== "Files") try desk.send({ type: "visit", destination: "Files" }, sentBy("Person"))
     else try serial.withPermit(effect {
       const current = try SubscriptionRef.get(latest)
       if (current.kind === "ready") try keep({ ...current, attachmentImport: try readAttachmentImport(port) })
@@ -351,13 +352,13 @@ export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(
     const accepted = shared !== undefined && Option.isSome(mail) && (try mail.value.share(shared.file))
     if (!accepted) return false
     try keep({ ...ready, model: state, image: undefined, issue: false })
-    try desk.send({ type: "visit", destination: "Email" }, "Person")
+    try desk.send({ type: "visit", destination: "Email" }, sentBy("Person"))
     return true
   }
 
   effect function run(command: Command) {
     if (command.kind === "account") {
-      try desk.send({ type: "chooseSettingsPage", page: "AccountSettings" }, "Person")
+      try desk.send({ type: "chooseSettingsPage", page: "AccountSettings" }, sentBy("Person"))
       return true
     }
     if (!(try admitted())) return false
@@ -417,7 +418,7 @@ export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(
 
   effect function findFromReply(query: string, expectedOwner: string) {
     if ((try findOwner()) !== expectedOwner) return false
-    if ((try desk.get()).device.surface !== "Files") try desk.send({ type: "visit", destination: "Files" }, "Person")
+    if ((try desk.get()).device.surface !== "Files") try desk.send({ type: "visit", destination: "Files" }, sentBy("Person"))
     const context = (try desk.get()).device.contextVersion
     const entered = try Stream.runHead(Stream.filter(Stream.zipLatest(desk.changes, SubscriptionRef.changes(latest)), ([state, snapshot]) =>
       state.device.contextVersion !== context || !["out", "opening"].includes(snapshot.kind)))

@@ -1,4 +1,5 @@
 // spec/app/network.md, "Story: Join the network I choose"; spec/app/network.md, "Story: See why no networks are listed"; spec/app/network.md, "The password goes from Grace's field to Android only, and Show never shares it with Grace"; spec/app/network.md, "Wi-Fi sign-in opens in Grace's browser"
+import { sentBy } from "./actors.auth.vibe"
 import { type Authentication, type JoinResult, type Network, type NetworkJoin, type ScanResult, Machine, canTurnOn, machine } from "../gen/app__network.effect.vibe"
 import type { JoinableWiFiSecurity } from "@elizaos/os-bridges"
 import type { GraceWifi } from "./preferencesPlugin.ts"
@@ -72,7 +73,7 @@ const host = (wifi: WiFiPlugin, device: GraceWifi) => Layer.effect(WifiPage, eff
   }
 
   effect function report(found: ScanResult, listing: ScanListing = { nearby: [] }) {
-    const next = networks.send({ type: "reportScan", found }, "OperatingSystem") catch () => undefined
+    const next = networks.send({ type: "reportScan", found }, sentBy("OperatingSystem")) catch () => undefined
     if (next === undefined) return
     if (next.selected.id === "") requested = undefined
     show({ ...listing, signInRequired: shown.signInRequired, wifiValidated: shown.wifiValidated })
@@ -138,7 +139,7 @@ const host = (wifi: WiFiPlugin, device: GraceWifi) => Layer.effect(WifiPage, eff
     }))
     try report(named.length === 0 ? { tag: "NoneNearby" } : { tag: "Found", networks: named.map((offer) => offer.network) }, { nearby: named, connected })
     if (id === attempt.selected.id) {
-      networks.send({ type: "confirmConnection", networkId: attempt.selected.id, version: attempt.version }, "OperatingSystem") catch () => undefined
+      networks.send({ type: "confirmConnection", networkId: attempt.selected.id, version: attempt.version }, sentBy("OperatingSystem")) catch () => undefined
     }
   }
 
@@ -148,7 +149,7 @@ const host = (wifi: WiFiPlugin, device: GraceWifi) => Layer.effect(WifiPage, eff
     if (result === "Joined") try look
     const confirmed = result === "Joined" && shown.connected?.id !== n.selected.id ? "Unverified" : result
     const report = { network: n.selected.id, version: n.version, result: confirmed, explanation }
-    const next = networks.send({ type: "receive", report }, "OperatingSystem") catch () => undefined
+    const next = networks.send({ type: "receive", report }, sentBy("OperatingSystem")) catch () => undefined
     if (next?.phase === "PortalEntry") return try look
     if (result !== "Joined" && (next?.phase === "JoinUnconfirmed" || next?.phase === "JoinFailed")) try look
   }
@@ -185,16 +186,16 @@ const host = (wifi: WiFiPlugin, device: GraceWifi) => Layer.effect(WifiPage, eff
       current: () => shown,
     },
     effect choose(offer: Offer) {
-      try attempt(networks.send({ type: "choose", network: offer.network }, "Person") catch () => undefined, undefined)
+      try attempt(networks.send({ type: "choose", network: offer.network }, sentBy("Person")) catch () => undefined, undefined)
     },
     effect join(password: string) {
-      try attempt(networks.send({ type: "join" }, "Person") catch () => undefined, password)
+      try attempt(networks.send({ type: "join" }, sentBy("Person")) catch () => undefined, password)
     },
     effect retry() {
-      try attempt(networks.send({ type: "retry" }, "Person") catch () => undefined, undefined)
+      try attempt(networks.send({ type: "retry" }, sentBy("Person")) catch () => undefined, undefined)
     },
     effect openPanel() {
-      const opened = networks.send({ type: "openPanel" }, "Person") catch () => undefined
+      const opened = networks.send({ type: "openPanel" }, sentBy("Person")) catch () => undefined
       if (opened !== undefined) try panel()
     },
     effect turnOn() {
@@ -202,7 +203,7 @@ const host = (wifi: WiFiPlugin, device: GraceWifi) => Layer.effect(WifiPage, eff
         if (!canTurnOn(try networks.get(), "Person")) return
         const turned = timeout(tryPromise(() => device.turnOnWifi().then(() => true)), "10 seconds") catch () => false
         if (!turned) try panel()
-        networks.send({ type: "turnOn" }, "Person") catch () => undefined
+        networks.send({ type: "turnOn" }, sentBy("Person")) catch () => undefined
       })
     },
   }

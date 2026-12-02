@@ -3,7 +3,8 @@ import { Check, Plus, TriangleAlert } from "lucide-react";
 import { cn } from "../lib/cn.ts";
 import { Alert } from "./Alert.tsx";
 import { AppWindow, type AppWindowProps } from "./AppWindow.tsx";
-import { Button, press } from "./Button.tsx";
+import { Button } from "./Button.tsx";
+import { press } from "./buttonStyles.ts";
 import { CalendarEventDetail, type CalendarEventDetailProps } from "./CalendarEventDetail.tsx";
 import { CalendarEventForm, type CalendarEventFormProps } from "./CalendarEventForm.tsx";
 import { CalendarGlyph } from "./CalendarIcon.tsx";
@@ -11,7 +12,8 @@ import { CalendarEventRow, type CalendarEventRowProps } from "./CalendarEventRow
 import { CalendarMonth, type CalendarMonthProps } from "./CalendarMonth.tsx";
 import { CalendarNav, type CalendarMode, type CalendarNavProps } from "./CalendarNav.tsx";
 import { CalendarWeekStrip, type CalendarWeekStripProps } from "./CalendarWeekStrip.tsx";
-import { guided, type Guide } from "./GuideAnchor.tsx";
+import type { Guide } from "./GuideAnchor.tsx";
+import { guided } from "./guided.ts";
 import { PageHeading, PageText } from "./PageHeading.tsx";
 
 export type CalendarEventItem = Omit<CalendarEventRowProps, "onClick"> & {

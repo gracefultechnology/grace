@@ -1,3 +1,4 @@
+import { sentBy } from "../src/actors.auth.vibe";
 import { Layer, ManagedRuntime } from "effect";
 import { TestClock } from "effect/testing";
 import { act } from "react";
@@ -57,7 +58,7 @@ it('Dim the tablet at night (spec/app/preferences.md, "Night dimming and sound s
   await expect.poll(() => brightness).toBe(30);
   const workspace = await runtime.runPromise(Workspaces);
   await act(async () => {
-    await runtime.runPromise(workspace.send({ type: "undoPreferences" }, "Person"));
+    await runtime.runPromise(workspace.send({ type: "undoPreferences" }, sentBy("Person")));
     await expect.poll(() => brightness).toBe(40);
     tap(dimmer);
   });

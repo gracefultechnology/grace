@@ -1,4 +1,5 @@
 // spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/conversation.md, "Talk and the wake phrase open cloud capture only for the current exchange"; spec/app/conversation.md, "Listening waits for her first word for as long as Grace is open"; spec/app/wake.md, "Story: Call Grace from any app or while the screen sleeps"
+import { sentBy } from "./actors.auth.vibe"
 import { Machine as PasswordViews, type GuideMic } from "../gen/app.effect.vibe"
 import { firstWordLimitMs, sendsHerVoice, showsHeardWords, speechFailureText, voiceDisclosure } from "../gen/app__conversation.effect.vibe"
 import type { SpeechFailure } from "../gen/app__conversation.ts"
@@ -199,7 +200,7 @@ effect function runSpeech(native: boolean, workspace: Workspaces.Shape, mic: Ref
   let latestView = try view.get()
   const passwordOwner = latestView.generation
   const ticket = latestView.guideMicEpoch
-  if (card) try addFinalizer(() => Effect.ignore(view.send({ type: "finishGuideMic", ticket, result: "GuideMicIdle" }, "PasswordsHost")))
+  if (card) try addFinalizer(() => Effect.ignore(view.send({ type: "finishGuideMic", ticket, result: "GuideMicIdle" }, sentBy("PasswordsHost"))))
   const currentPerson = (accountState: SetupState = latestSetup, viewState: PasswordViewState = latestView) => {
     const account = accountState.graceAccount
     return native ? viewState.generation === passwordOwner :
@@ -275,7 +276,7 @@ effect function runSpeech(native: boolean, workspace: Workspaces.Shape, mic: Ref
     if (card) return
     if (volume === 0) {
       try stopPlayback()
-      workspace.send({ type: "interact", input: { tag: "FinishSpeech", token: conversation.generation, played: false } }, "Host") catch () => undefined
+      workspace.send({ type: "interact", input: { tag: "FinishSpeech", token: conversation.generation, played: false } }, sentBy("Host")) catch () => undefined
       return
     }
     if (conversation.turn !== "Speaking" && conversation.turn !== "Paused") {
@@ -335,7 +336,7 @@ effect function runSpeech(native: boolean, workspace: Workspaces.Shape, mic: Ref
           if (capture) try Deferred.await(capture)
         }
         speaking = null
-        const finished = workspace.send({ type: "interact", input: { tag: "FinishSpeech", token: frame.token, played: frame.played && volume > 0 } }, "Host") catch () => undefined
+        const finished = workspace.send({ type: "interact", input: { tag: "FinishSpeech", token: frame.token, played: frame.played && volume > 0 } }, sentBy("Host")) catch () => undefined
         if (finished !== undefined) finishedToken = frame.token
       }
       return
@@ -387,7 +388,7 @@ effect function runSpeech(native: boolean, workspace: Workspaces.Shape, mic: Ref
     else if (words !== "" && showsHeardWords(conversation, token, "HumanAudio")) try SubscriptionRef.set(heard, { token, words })
     if (event.type === "start-of-turn" && conversation.turn === "Speaking") {
       try stopPlayback()
-      workspace.send({ type: "interact", input: { tag: "BargeIn", token, spoken: 0, owner: "HumanAudio" } }, "Host") catch () => undefined
+      workspace.send({ type: "interact", input: { tag: "BargeIn", token, spoken: 0, owner: "HumanAudio" } }, sentBy("Host")) catch () => undefined
     }
     if (event.type === "end-of-turn" && card) {
       const text = event.transcript?.trim() ?? ""
@@ -398,8 +399,8 @@ effect function runSpeech(native: boolean, workspace: Workspaces.Shape, mic: Ref
       refreshMicGate()
       if (live.guideMic !== "GuideMicListening" || live.guideMicEpoch !== ticket || (try voiceNoticeScope(native, setup)) !== person || !sameCard(latestWorkspace)) return
       if (text.length > 0 && text.length <= 160 && (try Effect.uninterruptible(passwords.guideSpeech({ token, text, owner: "HumanAudio", complete: true })))) return
-      view.send({ type: "finishGuideMic", ticket, result: "GuideMicNoMatch" }, "PasswordsHost") catch () => undefined
-      workspace.send({ type: "interact", input: { tag: "StopVoice" } }, "Person") catch () => undefined
+      view.send({ type: "finishGuideMic", ticket, result: "GuideMicNoMatch" }, sentBy("PasswordsHost")) catch () => undefined
+      workspace.send({ type: "interact", input: { tag: "StopVoice" } }, sentBy("Person")) catch () => undefined
       return
     }
     if (event.type === "end-of-turn") {
@@ -410,7 +411,7 @@ effect function runSpeech(native: boolean, workspace: Workspaces.Shape, mic: Ref
         if (try Effect.uninterruptible(passwords.guideSpeech({ ...input, complete: true }))) return
         try turns.hear(input)
       } else {
-        workspace.send({ type: "interact", input: { tag: "UnusableSpeech", token, owner: "HumanAudio" } }, "Host") catch () => undefined
+        workspace.send({ type: "interact", input: { tag: "UnusableSpeech", token, owner: "HumanAudio" } }, sentBy("Host")) catch () => undefined
       }
     }
   })
@@ -433,11 +434,11 @@ effect function voiceNoticeScope(native: boolean, setup: Setup.Shape) {
 effect function endSpeech(workspace: Workspaces.Shape, cause: unknown) {
   const { generation: token, turn, voice } = (try workspace.get()).assistant.conversation
   if (voice && !(cause instanceof SpeechEnded)) return try tellFailure(workspace, cause instanceof SpeechUnavailable ? cause.failure : "ServiceBusy")
-  workspace.send({ type: "interact", input: turn === "Listening" ? { tag: "Silence", token } : { tag: "FinishSpeech", token, played: false } }, "Host") catch () => undefined
+  workspace.send({ type: "interact", input: turn === "Listening" ? { tag: "Silence", token } : { tag: "FinishSpeech", token, played: false } }, sentBy("Host")) catch () => undefined
 }
 
 effect function finishGuide(views: PasswordViews.Shape, ticket: number | undefined, result: GuideMic) {
-  if (ticket !== undefined) views.send({ type: "finishGuideMic", ticket, result }, "PasswordsHost") catch () => undefined
+  if (ticket !== undefined) views.send({ type: "finishGuideMic", ticket, result }, sentBy("PasswordsHost")) catch () => undefined
 }
 
 effect function onEachOpening(workspace: Workspaces.Shape, listen: (token: number) => Effect.Effect<unknown, unknown>, replies: Conversation.Shape, openingCapture: OpeningCapture) {
@@ -473,11 +474,11 @@ effect function watchListeningReady(workspace: Workspaces.Shape, connected: Spee
 
 effect function tellFailure(workspace: Workspaces.Shape, failure: SpeechFailure) {
   const token = (try workspace.get()).assistant.conversation.generation
-  workspace.send({ type: "interact", input: { tag: "SpeechFailure", token, failure } }, "Host") catch () => undefined
+  workspace.send({ type: "interact", input: { tag: "SpeechFailure", token, failure } }, sentBy("Host")) catch () => undefined
 }
 
 effect function failWake(workspace: Workspaces.Shape, session: Workspace["wake"], text: string) {
-  workspace.send({ type: "interact", input: { tag: "ServiceFailure", token: session.conversationVersion, text } }, "Host",
+  workspace.send({ type: "interact", input: { tag: "ServiceFailure", token: session.conversationVersion, text } }, sentBy("Host"),
     (state) => state.wake.phase === "AwaitingSpeech" && state.wake.generation === session.generation) catch () => undefined
 }
 
@@ -490,8 +491,8 @@ effect function watchWakeTimers(workspace: Workspaces.Shape, connected: SpeechRe
     const startedAt = session.phase === "SilenceNotice" ? session.deadline - firstWordLimitMs : now
     try Effect.sleep(Math.max(0, startedAt + firstWordLimitMs - now))
     const timer = { generation: session.generation, conversationVersion: session.conversationVersion, startedAt, now: try Clock.currentTimeMillis }
-    if (session.phase === "SilenceNotice") workspace.send({ type: "wakeReturn", timer }, "Host") catch () => undefined
-    else if ((try Ref.get(heardIn)) !== session.conversationVersion) workspace.send({ type: "wakeNoSpeech", timer }, "Host") catch () => undefined
+    if (session.phase === "SilenceNotice") workspace.send({ type: "wakeReturn", timer }, sentBy("Host")) catch () => undefined
+    else if ((try Ref.get(heardIn)) !== session.conversationVersion) workspace.send({ type: "wakeNoSpeech", timer }, sentBy("Host")) catch () => undefined
   })))
 }
 
@@ -637,7 +638,7 @@ export const graceSpeech = (native: boolean, wake?: WakePort) => Layer.effect(Sp
     const { device } = try workspace.get()
     if (device.microphoneAllowed !== allowed) {
       const availability = { connection: device.connectivity, reasoning: device.reasoningAvailable, observation: device.observationAllowed, microphone: allowed }
-      workspace.send({ type: "setAvailability", availability }, "Host") catch () => undefined
+      workspace.send({ type: "setAvailability", availability }, sentBy("Host")) catch () => undefined
     }
   }
   effect function pauseWake() {
@@ -686,7 +687,7 @@ export const graceSpeech = (native: boolean, wake?: WakePort) => Layer.effect(Sp
       context: { enabled: true, permitted: status.permitted, available: status.available, ready: true, source: "HumanWake" as const },
     }
     if (!canDetectWake(state, detection, "Host")) return
-    const accepted = workspace.send({ type: "detectWake", detection }, "Host") catch () => undefined
+    const accepted = workspace.send({ type: "detectWake", detection }, sentBy("Host")) catch () => undefined
     if (!accepted || accepted.state.wake.phase !== "AwaitingSpeech") return
     const exchange = accepted.state.wake
     const current = try workspace.get()
@@ -754,13 +755,13 @@ export const graceSpeech = (native: boolean, wake?: WakePort) => Layer.effect(Sp
     if (onOpen !== undefined && (state.assistant.conversation.generation !== onOpen || !state.device.microphoneAllowed || guide)) return undefined
     const scope = try voiceNoticeScope(native, setup)
     if (guide && !scope) {
-      const pending = views.send({ type: "startGuideMic" }, "PasswordsPerson") catch () => undefined
+      const pending = views.send({ type: "startGuideMic" }, sentBy("PasswordsPerson")) catch () => undefined
       try finishGuide(views, pending?.guideMicEpoch, "GuideMicUnavailable")
       return undefined
     }
     const notice = try noticeFor(guide ? "command" : "talk", scope, acknowledged)
     if (notice) return onOpen === undefined ? notice : undefined
-    const pending = guide ? (views.send({ type: "startGuideMic" }, "PasswordsPerson") catch () => undefined) : undefined
+    const pending = guide ? (views.send({ type: "startGuideMic" }, sentBy("PasswordsPerson")) catch () => undefined) : undefined
     if (guide && pending === undefined) return undefined
     if (!(try pauseWake())) {
       try finishGuide(views, pending?.guideMicEpoch, "GuideMicUnavailable")
@@ -788,7 +789,11 @@ export const graceSpeech = (native: boolean, wake?: WakePort) => Layer.effect(Sp
     }
     try reportMic(true)
     try setMic({ microphone: opened, guide: scope && pending ? { person: scope, ticket: pending.guideMicEpoch } : undefined })
-    const accepted = ((onOpen === undefined ? workspace.send({ type: "talk" }, "Person") : workspace.send({ type: "listenOnOpen", token: onOpen }, "Host")) |> Effect.as(%, true)) catch () => false
+    const accepted = effect {
+      if (onOpen === undefined) try workspace.send({ type: "talk" }, sentBy("Person"))
+      else try workspace.send({ type: "listenOnOpen", token: onOpen }, sentBy("Host"))
+      return true
+    } catch () => false
     if (!accepted) {
       try finishGuide(views, pending?.guideMicEpoch, "GuideMicUnavailable")
       try closeMic()

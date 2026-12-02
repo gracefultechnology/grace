@@ -2,9 +2,9 @@ import type { ComponentProps, MouseEvent } from "react";
 import { Slot, Slottable } from "@radix-ui/react-slot";
 import { cva, type VariantProps } from "class-variance-authority";
 import { cn, focusRing } from "../lib/cn.ts";
+import { pillPress, press } from "./buttonStyles.ts";
 import { Spinner } from "./Spinner.tsx";
 
-export const press = "[transition:transform_var(--transition-duration-press)_var(--ease-spring),background-color_var(--transition-duration-press)_ease] active:scale-105 motion-reduce:active:scale-100";
 const sink = "active:scale-97 motion-reduce:active:scale-100";
 const fades = "disabled:text-grace-ink/32 disabled:opacity-100 aria-disabled:text-grace-ink/32 aria-disabled:opacity-100";
 
@@ -72,8 +72,6 @@ export function Button({ variant, size, loading = false, asChild = false, type =
 }
 
 export type GracePillProps = Omit<ButtonProps, "variant" | "size">;
-
-export const pillPress = cn(press, "active:bg-transparent");
 
 /** A pill inside a `GraceCapsule`: no fill of its own, 56px tall (prototype `.gwin .hgrp .pill`). */
 export function GracePill({ className, ...props }: GracePillProps) {

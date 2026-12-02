@@ -5,7 +5,7 @@ import { Alert } from "./Alert.tsx";
 import { Button } from "./Button.tsx";
 import { Label } from "./Label.tsx";
 import { PageText } from "./PageHeading.tsx";
-import { emailProviders, type EmailProvider } from "./ProviderGrid.tsx";
+import { emailProviders, type EmailProvider } from "./emailProviders.ts";
 import { SecretField, type SecretFieldHandle } from "./SecretField.tsx";
 import { TextField } from "./TextField.tsx";
 
