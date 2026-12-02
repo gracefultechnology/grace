@@ -4,6 +4,13 @@ import { SHOWCASE_CATEGORY_ORDER, type ShowcaseCategory } from "./billworld-cata
 
 export type ShowcaseGradeStatus = "pass" | "captcha_halt" | "fail";
 
+export type ShowcaseRunMode = "engine" | "full-app";
+
+export type ShowcaseChatMessage = {
+  readonly role: "user" | "grace";
+  readonly text: string;
+};
+
 export type ShowcaseTraceStep = {
   readonly stepIndex: number;
   readonly phase: string;
@@ -51,6 +58,10 @@ export type ShowcaseVideoEntry = {
   readonly width: number;
   readonly height: number;
   readonly sizeBytes: number;
+  readonly mode?: ShowcaseRunMode;
+  readonly turns?: number;
+  readonly approvals?: number;
+  readonly chatTranscript?: readonly ShowcaseChatMessage[];
   readonly trace: readonly ShowcaseTraceStep[];
 };
 
@@ -111,6 +122,14 @@ export function buildShowcaseManifest(args: {
     siteName: clean(entry.siteName),
     goalSummary: clean(entry.goalSummary),
     darkPatternWarnings: entry.darkPatternWarnings.map(clean),
+    ...(entry.chatTranscript
+      ? {
+          chatTranscript: entry.chatTranscript.map((msg): ShowcaseChatMessage => ({
+            role: msg.role,
+            text: clean(msg.text),
+          })),
+        }
+      : {}),
     trace: entry.trace.map((step): ShowcaseTraceStep => ({
       ...step,
       urlOriginPath: typeof step.urlOriginPath === "string" ? clean(step.urlOriginPath) : "",
@@ -374,6 +393,12 @@ dialog.theater::backdrop { background: rgb(20 16 32 / 0.56); backdrop-filter: bl
 .trace-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; font: 700 12px/1 var(--font-mono); }
 .trace-narration { font-size: 14px; font-weight: 600; line-height: 1.35; }
 .trace-meta { font: 500 11px/1.3 var(--font-mono); color: var(--muted-foreground); word-break: break-all; }
+.chat-block { margin-bottom: 18px; }
+.chat-list { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.chat-item { border-radius: 14px; padding: 10px 12px; font-size: 13px; line-height: 1.4; border: 1px solid var(--border); background: var(--background); }
+.chat-item.chat-user { background: var(--accent); border-color: color-mix(in srgb, var(--primary) 24%, var(--border)); }
+.chat-role { font: 700 11px/1 var(--font-mono); text-transform: uppercase; color: var(--primary); margin-bottom: 4px; }
+.badge-mode { background: var(--primary); color: var(--primary-foreground); }
 .empty { text-align: center; padding: 48px 24px; color: var(--muted-foreground); }`;
 
 const GALLERY_SCRIPT = `(() => {
@@ -441,6 +466,23 @@ const GALLERY_SCRIPT = `(() => {
     checksEl.replaceChildren(...Object.entries(item.checks || {}).map(([k, v]) =>
       el("span", "check-chip" + (v ? "" : " bad"), (v ? "✓ " : "✗ ") + k)
     ));
+
+    const chatBlockEl = document.getElementById("chat-block");
+    const chatEl = document.getElementById("chat-list");
+    const chatCountEl = document.getElementById("chat-summary");
+    const transcript = Array.isArray(item.chatTranscript) ? item.chatTranscript : [];
+    if (transcript.length > 0) {
+      chatBlockEl.hidden = false;
+      chatCountEl.textContent = transcript.length + " messages";
+      chatEl.replaceChildren(...transcript.map((msg) => {
+        const li = el("li", "chat-item" + (msg.role === "user" ? " chat-user" : ""));
+        li.append(el("div", "chat-role", msg.role === "user" ? "Senior User" : "Grace"), el("div", "", msg.text));
+        return li;
+      }));
+    } else {
+      chatBlockEl.hidden = true;
+      chatEl.replaceChildren();
+    }
 
     const traceEl = document.getElementById("trace-list");
     document.getElementById("trace-summary").textContent = (item.trace || []).length + " events";
@@ -510,6 +552,7 @@ const GALLERY_SCRIPT = `(() => {
         const topRow = el("div", "card-row");
         topRow.append(
           el("span", "badge badge-" + item.gradeStatus, gradeLabel(item.gradeStatus)),
+          ...(item.mode === "full-app" ? [el("span", "badge badge-mode", "Full App")] : []),
           el("span", "badge badge-model", item.model)
         );
         body.append(
@@ -554,6 +597,8 @@ export function renderShowcaseGalleryHtml(manifest: ShowcaseManifest): string {
   const embeddedJson = escapeJsonForScriptTag(manifest);
   const passDenominator = manifest.totals.passed + manifest.totals.failed;
   const passRate = passDenominator === 0 ? 100 : Math.round((manifest.totals.passed / passDenominator) * 1000) / 10;
+  const dims = [...new Set(manifest.entries.filter((e) => e.width > 0 && e.height > 0).map((e) => `${String(e.width)}×${String(e.height)}`))];
+  const resolutionLabel = dims.length > 0 ? dims.join(" / ") : "1440×900";
 
   return `<!doctype html>
 <html lang="en">
@@ -571,7 +616,7 @@ export function renderShowcaseGalleryHtml(manifest: ShowcaseManifest): string {
         <div class="brand-mark" aria-hidden="true">G</div>
         <div>
           <h1>${safeTitle}</h1>
-          <div class="meta-line" id="generated-meta">${escapeHtml(manifest.generatedAt)} · Zero-PII verified recordings (1280×800 H.264)</div>
+          <div class="meta-line" id="generated-meta">${escapeHtml(manifest.generatedAt)} · Zero-PII verified recordings (${escapeHtml(resolutionLabel)} H.264)</div>
         </div>
       </div>
       <span class="badge badge-pass">${passRate}% Verified Pass Rate</span>
@@ -622,6 +667,10 @@ export function renderShowcaseGalleryHtml(manifest: ShowcaseManifest): string {
       <div class="checks-grid" id="theater-checks"></div>
     </div>
     <aside class="theater-trace">
+      <div class="chat-block" id="chat-block" hidden>
+        <div class="section-head"><h2 class="section-title">User ↔ Grace Conversation</h2><span class="section-count" id="chat-summary"></span></div>
+        <ol class="chat-list" id="chat-list"></ol>
+      </div>
       <div class="section-head"><h2 class="section-title">Redacted Step Trace</h2><span class="section-count" id="trace-summary"></span></div>
       <ol class="trace-list" id="trace-list"></ol>
     </aside>

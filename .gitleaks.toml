@@ -1,0 +1,16 @@
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Stripe publishable keys are public client identifiers, not secrets"
+regexTarget = "secret"
+regexes = ['''pk_(live|test)_[0-9A-Za-z]+''']
+
+[[allowlists]]
+description = "Synthetic test fixtures in shared.test.vibe"
+paths = ['''^packages/shared/test/shared\.test\.vibe$''']
+regexTarget = "secret"
+regexes = [
+  '''SECRET-PHI-PATIENT-DIAGNOSIS-991''',
+  '''concierge-rejected-secret-9921''',
+]

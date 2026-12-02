@@ -1,6 +1,5 @@
 package technology.graceful.grace;
 
-import ai.eliza.plugins.passwords.PasswordSurfaces;
 import ai.eliza.plugins.securestore.nativeonly.CloudDeviceAccount;
 import ai.eliza.plugins.securestore.nativeonly.CloudPasswordBackup;
 import android.app.Activity;
@@ -33,12 +32,14 @@ public final class GraceAccount extends Plugin {
  private static final ExecutorService RECOVERY = Executors.newSingleThreadExecutor();
  private static final String CLOUD_ORIGIN = BuildConfig.CLOUD_API_ORIGIN;
  private static final String MOBILE_ENVIRONMENT = BuildConfig.CLOUD_ENVIRONMENT;
+ private GraceCloudSpeech speech;
  private CloudPasswordBackup passwordBackup;
  private GracePasswordRecovery recovery;
  private GraceBrowserGuide guide;
  private Runnable stopLeaseUpdates;
 
  @Override public void load() {
+  speech = new GraceCloudSpeech(getContext());
   guide = new GraceBrowserGuide(getContext());
   passwordBackup = new CloudPasswordBackup(account(getContext()), BuildConfig.APPLICATION_ID, MOBILE_ENVIRONMENT);
   recovery = new GracePasswordRecovery(getActivity(), this);
@@ -419,30 +420,12 @@ public final class GraceAccount extends Plugin {
 
  @PluginMethod public void chooseBrowserLink(PluginCall call) { guide.chooseBrowserLink(call); }
 
- @PluginMethod public void startSpeech(PluginCall call) {
-  ACCOUNT.execute(() -> {
-   try {
-    if (PasswordSurfaces.visible()) throw new IllegalStateException("Private surface active");
-    var device = account(getContext());
-    var speech = device.startSpeech();
-    if (PasswordSurfaces.visible()) {
-     device.stopSpeech(speech.sessionId());
-     throw new IllegalStateException("Private surface active");
-    }
-    call.resolve(new JSObject().put("version", 1).put("sessionId", speech.sessionId()).put("token", speech.token())
-       .put("expiresAt", speech.expiresAt()).put("wsUrl", speech.wsUrl()));
-   } catch (Exception unavailable) { call.reject("Speech is unavailable"); }
-  });
+ @PluginMethod public void speechDisclosure(PluginCall call) {
+  speech.disclosure(call, () -> GracePasswordsOwner.stableSession(getContext()));
  }
-
- @PluginMethod public void stopSpeech(PluginCall call) {
-  ACCOUNT.execute(() -> {
-   try {
-    account(getContext()).stopSpeech(call.getString("sessionId"));
-    call.resolve();
-   } catch (Exception unavailable) { call.reject("Speech session couldn't be closed"); }
-  });
- }
+ @PluginMethod public void prepareSpeech(PluginCall call) { speech.prepare(call); }
+ @PluginMethod public void startSpeech(PluginCall call) { speech.start(call); }
+ @PluginMethod public void stopSpeech(PluginCall call) { speech.stop(call); }
 
  @PluginMethod public void signOut(PluginCall call) {
   recovery.accountChanged();

@@ -1,4 +1,4 @@
-// spec/app/agentActions.md, "Story: Ask Grace to help with my email"; spec/app/agentActions.md, "Story: Ask Grace about my calendar"; spec/app/calendars.md, "Story: Ask Grace to put an email’s appointment in my calendar"; spec/app/proposal.md, "Story: Say yes to exactly what Grace proposes for my calendar"
+// spec/app/agentActions.md, "Story: Ask Grace to help with my email"; spec/app/agentActions.md, "Story: Ask Grace about my calendar"; spec/app/calendars.md, "Story: Ask Grace to put an email’s appointment in my calendar"; spec/app/proposal.md, "Story: Say yes to exactly what Grace proposes for my calendar"; spec/app/workspace.md, "Starting a task on the already-loaded page keeps that page open"; spec/app/workspace.md, "Tapping Approve on the review authorizes the exact current commitment"
 import { Effect } from "effect";
 import { act } from "react";
 import { beforeEach, expect, inject, it } from "vitest";
@@ -12,6 +12,7 @@ import { Agent, type GraceAction } from "../src/agent.vibe";
 import { day, dayOf, midnight } from "../src/calendar.vibe";
 import { Instances } from "../src/instances.vibe";
 import { client, otherPassword, script, signIn } from "./cloud.vibe";
+import { androidPagePluginAtItsBoundary, launch } from "./journey.tsx";
 import { actOnScreen, allowOutlook, captureSignedOutChat, connected, mountAccounts } from "./screen.tsx";
 import "../src/main.css";
 
@@ -369,4 +370,123 @@ it('Grace is told about my email accounts (spec/app/accounts.md, "Story: Connect
   expect(toldGrace()).toContain(`The person connected their Riverview email (${riverview}) to the tablet.`);
   expect(toldGrace()).not.toContain(otherPassword);
   expect(toldGrace()).not.toContain("Not-the-password-7");
+});
+
+it('Walkthrough UI approval (spec/app/workspace.md, "Tapping Approve on the review authorizes the exact current commitment")', async () => {
+  const { secret } = await Effect.runPromise(Effect.provide(signIn(cloud), client));
+  let stage: "login" | "review" | "confirmed" = "login";
+  let domRevision = 1;
+  const urlFor = () => stage === "login"
+    ? "https://portal.example/pay"
+    : stage === "review"
+      ? "https://portal.example/pay/review"
+      : "https://portal.example/pay/confirmed";
+  const surface = androidPagePluginAtItsBoundary({
+    controlPage: ({ command }) => {
+      if (command.subaction === "snapshot") {
+        return Promise.resolve({
+          documentId: `doc-${stage}`,
+          frameScope: "main",
+          result: {
+            snapshotId: `snap-${stage}-${domRevision}`,
+            url: urlFor(),
+            complete: true,
+            readyState: "complete",
+            title: stage === "confirmed" ? "Payment Confirmed" : "Portal Pay",
+            domRevision,
+            blockers: [],
+            structuredRegions: {
+              complete: true,
+              pageHeading: stage === "login" ? "Sign in" : stage === "review" ? "Review payment" : "Payment Confirmed",
+              cards: [{
+                regionId: "card-0",
+                heading: stage === "confirmed" ? "Confirmation #PAY-98421" : "Statement Balance",
+                textLines: [stage === "confirmed" ? "Payment of $124.50 completed. Confirmation #PAY-98421." : "$124.50 due Dec 15"],
+                badges: [],
+                actionRefs: [],
+              }],
+              landmarks: [],
+              tables: [],
+              darkPatterns: [],
+            },
+            elements: stage === "login"
+              ? [{ id: "e-pass", tag: "input", type: "password", label: "Password", href: null, inViewport: true, disabled: false, sensitive: "password", form: null, targetSelector: "#pw", consequence: "person_only" }]
+              : stage === "review"
+                ? [{ id: "e-submit", tag: "button", role: "button", label: "Submit Payment", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#submit-pay", consequence: "commit" }]
+                : [],
+          },
+        });
+      }
+      domRevision += 1;
+      stage = "confirmed";
+      surface.started(urlFor());
+      surface.finished(urlFor());
+      return Promise.resolve({
+        documentId: "doc-confirmed",
+        frameScope: "main",
+        result: { dispatched: true, completed: true, requiresReadback: true, domRevision },
+      });
+    },
+  });
+  const { ui, workspace } = await launch(surface.plugin, { url: cloud, key: secret });
+  await expect.poll(() => document.querySelector("[data-grace-websites]")).not.toBeNull();
+  await tap(ui.getByRole("button", { name: "Internet", exact: true }));
+  await act(() => ui.getByRole("textbox", { name: "Address" }).fill("https://portal.example/pay"));
+  await tap(ui.getByRole("button", { name: "Go", exact: true }));
+  surface.finished("https://portal.example/pay");
+  await expect.poll(() => workspace().browser.tabs[0]?.load).toBe("Loaded");
+  await tap(ui.getByRole("button", { name: "Ask Grace", exact: true }));
+  await tap(ui.getByRole("button", { name: "Allow Grace to read this browser", exact: true }));
+  await expect.element(ui.getByRole("button", { name: "Turn off browser reading", exact: true })).toBeVisible();
+
+  await Effect.runPromise(Effect.provide(script(cloud, secret, [{
+    said: "Help me pay my statement balance.",
+    answer: JSON.stringify({
+      text: "Please sign in yourself on the website, then let me know when you are ready.",
+      isQuestion: false,
+      answers: [],
+      actions: [
+        { kind: "beginTask", task: "PayBill", goal: "Pay statement balance" },
+        { kind: "walkthroughStep", operation: "fill", target: "e-pass", value: "redacted" },
+      ],
+    }),
+  }, {
+    said: "I am signed in and on the review page.",
+    answer: JSON.stringify({
+      text: "Review the $124.50 one-time payment and tap Approve & submit when ready.",
+      isQuestion: false,
+      answers: [],
+      actions: [{
+        kind: "stageCommitment",
+        summary: "Pay statement balance $124.50",
+        target: "e-submit",
+        amountCents: 12450,
+        currency: "USD",
+        recurring: false,
+      }],
+    }),
+  }]), client));
+
+  await act(() => ui.getByRole("textbox", { name: "Message to Grace" }).fill("Help me pay my statement balance."));
+  await tap(ui.getByRole("button", { name: "Send", exact: true }));
+  await expect.element(ui.getByRole("button", { name: "I'm done — continue", exact: true })).toBeVisible();
+
+  stage = "review";
+  domRevision += 1;
+  surface.started(urlFor());
+  surface.finished(urlFor());
+  await expect.poll(() => workspace().browser.tabs[0]?.load).toBe("Loaded");
+  await tap(ui.getByRole("button", { name: "Continue task", exact: true }));
+  await expect.poll(() => workspace().execution.phase).toBe("Observed");
+
+  await act(() => ui.getByRole("textbox", { name: "Message to Grace" }).fill("I am signed in and on the review page."));
+  await tap(ui.getByRole("button", { name: "Send", exact: true }));
+  const reviewCard = ui.getByRole("group", { name: "Review portal.example" });
+  await expect.element(reviewCard).toBeVisible();
+  await expect.element(reviewCard.getByText("$124.50")).toBeVisible();
+  await tap(ui.getByRole("button", { name: "Approve & submit", exact: true }));
+  await expect.element(ui.getByRole("group", { name: "Submission recorded" })).toBeVisible();
+  await expect.element(ui.getByText(/PAY-98421/)).toBeVisible();
+  expect(workspace().commitment.stage).toBe("Resolved");
+  expect(workspace().assistant.activity).toBe("Finished");
 });

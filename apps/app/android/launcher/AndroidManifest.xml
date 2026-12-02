@@ -9,5 +9,8 @@
    <meta-data android:name="android.app.device_admin" android:resource="@xml/grace_device_owner" />
    <intent-filter><action android:name="android.app.action.DEVICE_ADMIN_ENABLED" /><action android:name="android.app.action.PROFILE_PROVISIONING_COMPLETE" /></intent-filter>
   </receiver>
+  <receiver android:name=".GraceSupportUnpin" android:exported="true" android:permission="android.permission.DUMP">
+   <intent-filter><action android:name="technology.graceful.grace.action.SUPPORT_UNPIN" /></intent-filter>
+  </receiver>
  </application>
 </manifest>

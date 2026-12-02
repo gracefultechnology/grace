@@ -78,6 +78,13 @@ const EnvConfigSchema = Schema.Struct({
   triggers: Schema.Struct({ crons: Schema.Array(Schema.String) }),
   hyperdrive: Schema.Array(HyperdriveSchema),
   send_email: Schema.Array(SendEmailSchema),
+  durable_objects: Schema.optionalKey(Schema.Struct({
+    bindings: Schema.Array(Schema.Struct({ name: Schema.String, class_name: Schema.String })),
+  })),
+  exports: Schema.optionalKey(Schema.Record(Schema.String, Schema.Struct({
+    type: Schema.Literal("durable-object"),
+    storage: Schema.Literal("sqlite"),
+  }))),
 });
 
 const WranglerConfigSchema = Schema.Struct({
@@ -320,6 +327,12 @@ export default Alchemy.Stack(
       ? { ...envConfig.vars }
       : { ...envConfig.vars, ...wrangler.vars };
 
+    const durableObjects = Object.fromEntries((envConfig.durable_objects?.bindings ?? []).map(({ name, class_name }) => {
+      const definition = envConfig.exports?.[class_name];
+      if (!definition) throw new Error(`Missing Durable Object export for ${class_name}`);
+      return [name, Cloudflare.Workers.DurableObject(class_name, { storage: definition.storage })] as const;
+    }));
+
     const worker = yield* Cloudflare.Worker("GraceCloud", {
       name: isHostedStage ? envConfig.name : `grace-cloud-${stageTarget.stage}`,
       main: workerBundlePath,
@@ -340,6 +353,7 @@ export default Alchemy.Stack(
       },
       env: {
         ...workerVars,
+        ...durableObjects,
         AI: Cloudflare.Workers.AI(),
         SIGN_IN_EMAIL: signInEmail,
         HYPERDRIVE: hyperdrive,

@@ -6,6 +6,7 @@ import { webView } from "./surfacePlugin.ts"
 type Frame = { element: HTMLIFrameElement; history: string[]; at: number; navigation: "Idle" | "Requested" | "Leaving" }
 
 export const websites = webView.document.createElement("div")
+websites.dataset.graceWebsites = "true"
 
 export function webPage() {
   return Layer.effect(NativePage, effect {
@@ -87,7 +88,7 @@ export function webPage() {
           const element = document.createElement("iframe")
           element.dataset.page = id
           element.title = "Website"
-          element.sandbox.add("allow-scripts", "allow-same-origin", "allow-forms", "allow-popups")
+          element.sandbox.add("allow-scripts", "allow-same-origin", "allow-forms", "allow-popups", "allow-downloads")
           element.hidden = true
           Object.assign(element.style, { position: "fixed", border: "0", left: "0", top: "0", width: "0", height: "0", pointerEvents: "none" })
           const frame: Frame = { element, history: [url], at: 0, navigation: "Idle" }

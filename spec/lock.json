@@ -88,7 +88,7 @@
     },
     "spec/app/shell.md": {
       "@document": [
-        "69817f028058"
+        "fb2e5d2db244"
       ],
       "## Story: Reach everyday tasks from Home": [
         "f794afd59760"
@@ -111,7 +111,7 @@
         "7df0edb23190"
       ],
       "Story: Know why a Home card is empty / Files says No photos yet, and how photos arrive while it holds nothing": [
-        "0c1110dcff2f",
+        "89292882e0a5",
         "9ce4b0dfb630"
       ],
       "Story: Know why a Home card is empty / Passwords offers Grace’s help while none are saved, then says only that some are kept on this tablet": [
@@ -145,6 +145,28 @@
         "668bd22f2547",
         "317ec5a3c3de",
         "709588e75a8d"
+      ],
+      "## Story: Keep the tablet to Grace": [
+        "d4a4b068350c"
+      ],
+      "Story: Keep the tablet to Grace / A pinned tablet starts only Grace and the web browser": [
+        "2d9bd8e64655",
+        "e2208cb2f3ae"
+      ],
+      "Story: Keep the tablet to Grace / A pinned tablet keeps the power menu, the lock screen and Home, and nothing that shares the screen": [
+        "2ba2888eefdf",
+        "463af9e95767",
+        "e12c44bec007"
+      ],
+      "Story: Keep the tablet to Grace / A managed tablet refuses safe mode and apps from outside an app store": [
+        "cc9e5c42717b",
+        "1a1c040a6c62",
+        "e12c44bec007"
+      ],
+      "Story: Keep the tablet to Grace / Support with the tablet in hand can unpin Grace until she next starts": [
+        "32b4b35646cf",
+        "ed42c3e336bf",
+        "e12c44bec007"
       ]
     },
     "spec/app/browser.md": {
@@ -269,11 +291,11 @@
         "f08a9ecf46f9"
       ],
       "Story: Talk or type without losing the conversation / A conversation starts ready with its microphone off": [
-        "5c610f52146b",
+        "731b7f8f582e",
         "4d86f0731a0f"
       ],
       "Story: Talk or type without losing the conversation / Talk or an enabled human wake phrase explicitly starts a voice exchange": [
-        "d07361d69c77",
+        "0c9531b9012f",
         "0f5b5bdf194f",
         "25a493f15de0"
       ],
@@ -298,8 +320,8 @@
         "f47b824821ea"
       ],
       "Story: Talk or type without losing the conversation / Responses have a written equivalent and only current callbacks change the turn": [
-        "8428e68a2216",
-        "fd9e4fd20918",
+        "64d021bfc30c",
+        "72bead78b1fd",
         "729712fd9abe"
       ],
       "Story: Talk or type without losing the conversation / Answer chips come only with a closed question, two or three at a time": [
@@ -363,19 +385,19 @@
         "25a493f15de0"
       ],
       "## Story: Talk with Grace through her cloud voice": [
-        "07e6057af6c3"
+        "54d04a44fb2e"
       ],
       "Story: Talk with Grace through her cloud voice / She is told once, before her first Talk, where her voice goes": [
         "b1e0f7608c21",
         "3aa7a88b4e76"
       ],
       "Story: Talk with Grace through her cloud voice / Talk and the wake phrase open cloud capture only for the current exchange": [
-        "4e60f07c2450",
+        "ff4d2fe105c9",
         "55fbe57d656b",
         "25a493f15de0"
       ],
-      "Story: Talk with Grace through her cloud voice / Listening waits eight seconds for her first word": [
-        "eb2dc7c68d69",
+      "Story: Talk with Grace through her cloud voice / Listening waits for her first word for as long as Grace is open": [
+        "196192e76fe2",
         "aa0e7e3d9c27"
       ],
       "Story: Talk with Grace through her cloud voice / Her words show as she says them and are never a request": [
@@ -398,8 +420,8 @@
         "25a493f15de0"
       ],
       "Story: Talk with Grace through her cloud voice / A turn may start without her words, marked with where it came from": [
-        "654041b50ed3",
-        "ca510b7e4226",
+        "e6621c9dad63",
+        "f25842cf727f",
         "25a493f15de0"
       ],
       "Story: Talk with Grace through her cloud voice / What Grace did is written in the transcript, wherever it was done": [
@@ -408,7 +430,7 @@
         "25a493f15de0"
       ],
       "Story: Talk with Grace through her cloud voice / Each turn sends a bounded window of the transcript": [
-        "a5e61c996e70",
+        "d8ac32d781f9",
         "a023faca8b9b",
         "25a493f15de0"
       ],
@@ -498,8 +520,8 @@
       ],
       "Story: Keep voice and typing available in either Grace window / The container routes deliberate controls into its one conversation": [
         "d13764c340c1",
-        "4029acf5c502",
-        "57cadd28dfa8"
+        "d5d59d6a1552",
+        "dc985806cc05"
       ],
       "Story: Keep voice and typing available in either Grace window / Hidden assistance is quiet and every task status has its necessary context": [
         "535daa1e2cd5",
@@ -800,8 +822,8 @@
         "fe82845972d3"
       ],
       "Story: Call Grace from any app or while the screen sleeps / Silence uses the current timer and cannot close a later conversation": [
-        "d692a28c07bd",
-        "239a83bf09f7",
+        "8617f6c5f053",
+        "65b33d384d28",
         "26ed2490a683"
       ],
       "Story: Call Grace from any app or while the screen sleeps / Settings and the sleep screen say when wake detection is unavailable": [
@@ -816,7 +838,7 @@
       ],
       "Story: Call Grace from any app or while the screen sleeps / Examples cover enabled, disabled, playback and expired callbacks": [
         "e3b0c44298fc",
-        "3911056d8d1b",
+        "622c8d9397bb",
         "26ed2490a683"
       ]
     },
@@ -828,14 +850,14 @@
         "b4cb06ab6b53"
       ],
       "Story: Use the same conversation through every input and window control / Each interaction uses the existing guarded assistant operation": [
-        "861445d1c8ab",
-        "9affc2be4e09",
-        "37253c7212b1"
+        "fb16429d46dc",
+        "dab22286c258",
+        "9a935bf191da"
       ],
       "Story: Use the same conversation through every input and window control / The workspace can distinguish new requests, changed geometry and local reading": [
         "3b05a530bd9c",
-        "44538ca99f3d",
-        "aa8730d17c95"
+        "b92d83be8f90",
+        "0a9846691f87"
       ]
     },
     "spec/app/browserControls.md": {
@@ -1503,52 +1525,52 @@
       "Story: Leave and return without hidden work / The workspace contains the actual device, page, conversation and operation": [
         "6ddce4e37738",
         "d7a4956f019e",
-        "ad1700a95bee"
+        "d4b268b8e2a2"
       ],
       "Story: Leave and return without hidden work / Device changes and permission changes stop work before the new context is used": [
         "fbd13af4a6b6",
         "b1915865488b",
-        "e27054790abc"
+        "593215d1a17b"
       ],
       "Story: Leave and return without hidden work / The person can allow Grace to read her browser and revoke that choice": [
         "a2157b99d874",
         "d571f85a86ad",
-        "94a4d6ad0ad8"
+        "f7e6056c01af"
       ],
       "Story: Leave and return without hidden work / Home, native controls and Close have explicit interruption semantics": [
-        "6e7c5241ed5b",
-        "2a2e167c9ea8",
-        "22fc643552b2"
+        "1ef357945636",
+        "0a36c5a5f680",
+        "720694c4d396"
       ],
       "Story: Leave and return without hidden work / A released email link opens Browser and its fresh tab together": [
         "b73548ec2a5e",
         "182b9dafd61a",
-        "95e31607a634"
+        "0f5b02ff426e"
       ],
       "Story: Leave and return without hidden work / Conversation input and geometry use the same owned assistant state": [
         "67da1b9d378c",
         "7b1329feb14c",
-        "f14d2bf603f5"
+        "ccf202c6943d"
       ],
       "Story: Leave and return without hidden work / Guidance is visible only on its current surface and target": [
         "58aac33519e0",
         "b1995830c73c",
-        "384ea5d1afc4"
+        "8e9762bbe795"
       ],
       "Story: Leave and return without hidden work / Home pages and rail overlays invalidate the covered page": [
         "043047513b70",
         "a5dc18bfdeaa",
-        "2f8fc87ecad3"
+        "5259def1ccf9"
       ],
       "Story: Leave and return without hidden work / An enabled wake phrase listens without resuming a website task": [
         "0f8707261d74",
-        "bbbddcc104e0",
-        "bc83f54a91fe"
+        "fd30df9b7eff",
+        "0c13eb3fcd49"
       ],
       "Story: Leave and return without hidden work / Preference changes invalidate wake timers and use the same durable settings": [
         "5a4b027ee309",
         "6ec4762a6e1e",
-        "9fbba2818140"
+        "aaff203a855f"
       ],
       "## Story: Resume against the current website": [
         "e790f633ce5e"
@@ -1556,37 +1578,42 @@
       "Story: Resume against the current website / Starting and changing pages use the browser's real navigation state": [
         "037db9fa8cd8",
         "987a58acace7",
-        "f1c80071061c"
+        "a042897d718a"
+      ],
+      "Story: Resume against the current website / Starting a task on the already-loaded page keeps that page open": [
+        "28ee06640cc1",
+        "5c5925157f83",
+        "f7e6056c01af"
       ],
       "Story: Resume against the current website / Correlated website progress is observed without asking the person to resume": [
         "f1be4aaa8d49",
         "f5a7a4f86b84",
-        "e3f232d221ee"
+        "4b5793cc2388"
       ],
       "Story: Resume against the current website / A page that moves by itself where the person is not looking only records where it went": [
         "9e4b7487701e",
         "deb6a786d7a6",
-        "94a4d6ad0ad8"
+        "f7e6056c01af"
       ],
       "Story: Resume against the current website / Reconciliation binds the current page and device versions to the one task": [
         "bbc44ef1a28b",
         "aab15ddeb85e",
-        "94a4d6ad0ad8"
+        "f7e6056c01af"
       ],
       "Story: Resume against the current website / A page on another origin, or a step that is the person's, blocks the task where she can see it": [
         "bb1a12ad5d6b",
         "150a07a23c46",
-        "3ba547e7b23c"
+        "2f0d29b499c8"
       ],
       "Story: Resume against the current website / Dispatch checks the context again and readback establishes the result": [
         "19ed52a7a4a6",
         "8fe85bd9db47",
-        "3278368644ca"
+        "0d6f618069a3"
       ],
       "Story: Resume against the current website / An ordinary website goal finishes only on an observation quoting its fact": [
         "c1622c29d465",
         "ab27dbcbd7bc",
-        "b298a346a991"
+        "b6c00be328b8"
       ],
       "## Story: Follow one reviewed plan across apps": [
         "b3a0b2ddaac5"
@@ -1594,42 +1621,42 @@
       "Story: Follow one reviewed plan across apps / The person starts a sequence of outcomes without opening a website": [
         "fb447440ce0d",
         "830074ab5aaa",
-        "0d7ebd70ec77"
+        "0fddd4fc3e82"
       ],
       "Story: Follow one reviewed plan across apps / An authenticated restart restores the reviewed plan paused at its next outcome": [
         "5e5580997fab",
         "eb86fbc54cf9",
-        "b83c4b7a95ce"
+        "078ffe4a8c4d"
       ],
       "Story: Follow one reviewed plan across apps / A read plan offered in chat waits for the person to start it": [
         "5fff0ebc0e88",
         "234db07435d0",
-        "2b62cc0f49ea"
+        "13a4e336441e"
       ],
       "Story: Follow one reviewed plan across apps / Only the person can revise the next public page or category to its observed label": [
         "18ba9f3b7e42",
         "8052b44d060c",
-        "c18779764d7a"
+        "ededc1eeeb2e"
       ],
       "Story: Follow one reviewed plan across apps / Only a current observation of the next outcome advances the plan": [
         "9939f425ee6a",
         "8f413883c4fc",
-        "fd3aa6b76e5f"
+        "c53ccee0b30b"
       ],
       "Story: Follow one reviewed plan across apps / The person searches the reviewed site and Grace checks that exact query": [
         "b616447fb9e3",
         "c68f0296c5ef",
-        "d7d0f471c667"
+        "25fd0de810b9"
       ],
       "Story: Follow one reviewed plan across apps / The latest matching record must be selected on its collection and verified on arrival": [
         "ad3372434e9a",
         "e8dc05afa217",
-        "d6396dcd98ae"
+        "4894a12b41c9"
       ],
       "Story: Follow one reviewed plan across apps / A calendar save must come from the selected email and a separately approved write": [
         "7ea0e12ccfe2",
         "d98d6e0d2952",
-        "42683a36d303"
+        "551c6b41858f"
       ],
       "## Story: Preserve payment authorization and uncertainty across surfaces": [
         "06c844cd45c1"
@@ -1637,27 +1664,32 @@
       "Story: Preserve payment authorization and uncertainty across surfaces / The active bill is bound to the observed owner and origin once": [
         "80f204218f9d",
         "f7e8c97622a2",
-        "94a4d6ad0ad8"
+        "f7e6056c01af"
       ],
       "Story: Preserve payment authorization and uncertainty across surfaces / Review readback and durable journaling precede explicit approval": [
         "42d6282be6c1",
         "65da3d810af5",
-        "e7c9f3749eb5"
+        "d8f82b38f123"
       ],
       "Story: Preserve payment authorization and uncertainty across surfaces / A fully classified spoken approval is recorded and authorized atomically": [
         "f172974a3dbb",
         "1b9ef903c387",
-        "1797ceb985a8"
+        "1b5da78331aa"
+      ],
+      "Story: Preserve payment authorization and uncertainty across surfaces / Tapping Approve on the review authorizes the exact current commitment": [
+        "46b7601bb41c",
+        "256eca964568",
+        "1b5da78331aa"
       ],
       "Story: Preserve payment authorization and uncertainty across surfaces / Final submission checks the current workspace and consumes one payment authorization": [
         "4df9c169b1c9",
         "e2fd3e607e7d",
-        "60305bf0606c"
+        "67d77caba9ef"
       ],
       "Story: Preserve payment authorization and uncertainty across surfaces / Verified provider outcomes finish the task while storage retains the payment record": [
         "a197214497d1",
-        "88f16e667c28",
-        "b5d22b8db2dc"
+        "aaa79202c3f0",
+        "6701e5be8c70"
       ],
       "## Story: Open an available control from Grace's reply": [
         "5357d94da22f"
@@ -1665,15 +1697,15 @@
       "Story: Open an available control from Grace's reply / A reply offers controls for its current turn and visible context": [
         "c8b80c095c51",
         "bc4d526933b7",
-        "94a4d6ad0ad8"
+        "f7e6056c01af"
       ],
       "## Story: Wait for my answer to a website": [
         "ca38fb613fc4"
       ],
       "Story: Wait for my answer to a website / No task step is taken while a website's question holds the person, and the task goes on after her answer": [
         "15fa6f80ad86",
-        "68f7a33180e4",
-        "a58b93ab2914"
+        "d8067942b66c",
+        "38922825b7d9"
       ]
     },
     "spec/app/actuation.md": {
@@ -1686,12 +1718,12 @@
       "Story: Stop old website actions before they reach the page / The actuator must still have the exact current browser command": [
         "3b22409edae8",
         "067f85ef848f",
-        "94a4d6ad0ad8"
+        "f7e6056c01af"
       ],
       "Story: Stop old website actions before they reach the page / Finite examples include current commands and requests fenced by Stop": [
         "dcd9b3daac72",
         "9df6eefba987",
-        "0a5379756cde"
+        "9a5494870711"
       ]
     },
     "spec/app/request.md": {
@@ -1751,7 +1783,7 @@
         "ea4140db9348"
       ],
       "Story: See all my email in one place / A signed-in tablet’s Home Email card says No email added yet until Google mail may be read, then how many are new": [
-        "065781052dc2",
+        "caf08b0a6387",
         "f5e33ad88eb8",
         "b67f7053ad05"
       ],
@@ -1885,12 +1917,12 @@
         "1b4d8f5df44b"
       ],
       "Story: See every calendar together and know where each appointment lives / Home’s calendar card says Last updated only while it can’t update, and otherwise what is planned": [
-        "be81cf305433",
+        "da515a4a84e7",
         "6f778b296c42",
         "796efbad9edb"
       ],
       "Story: See every calendar together and know where each appointment lives / A signed-in tablet’s Home calendar card says what is planned from its Google calendar": [
-        "3da01cf7015e",
+        "e5565f02993f",
         "cda9adae910d",
         "0507c5066a38"
       ],
@@ -2163,17 +2195,17 @@
       "Story: Step back inside Grace before leaving / Back closes the nearest open thing first and leaves only from a resting Home": [
         "bf9e461095b7",
         "3bedf1a56a4b",
-        "5140a70b41cf"
+        "f1e67462bcf4"
       ],
       "Story: Step back inside Grace before leaving / Back leaves a fullscreen video before anything else": [
         "b6a87e15518a",
         "1b7dbcb7f5f8",
-        "76acbc4762c2"
+        "c95d94909230"
       ],
       "Story: Step back inside Grace before leaving / Each Back action is one event its guard allows": [
         "5e36b5c20f5b",
         "0e2cfd8046b1",
-        "643ae1d1e2ba"
+        "d629a210ef37"
       ],
       "## Story: Return to Home from the launcher": [
         "dfd667d21fbb"
@@ -2181,7 +2213,7 @@
       "Story: Return to Home from the launcher / After launcher Home only Grace's own window is left for Back": [
         "846c01c16acd",
         "ec35a1001ad7",
-        "4b4ecccd0ff7"
+        "94e09f278cae"
       ],
       "## Story: Answer a website before Grace goes on": [
         "724912abc462"
@@ -2352,17 +2384,17 @@
       "Story: Forget or correct a detail before a queued fill reaches the website / A saved fill also requires the current command's task, origin and field kind": [
         "2170a6e7c63c",
         "5b750613dbfb",
-        "9c9b049af5dd"
+        "081de8c89617"
       ],
       "Story: Forget or correct a detail before a queued fill reaches the website / Correction and deletion revoke the old command without changing Workspace": [
         "fad0ce89b231",
         "ea246e88bf00",
-        "86631a348e2b"
+        "ad8171b6d264"
       ],
       "Story: Forget or correct a detail before a queued fill reaches the website / A queued fill is checked against the current detail in her saved details": [
         "32de2621cbc7",
         "165e22a19ab5",
-        "f9f0c389e17d"
+        "aed486aaf6c4"
       ],
       "## Story: Fill a booking or sign-up form for me": [
         "4caaf984d235"
@@ -2370,12 +2402,12 @@
       "Story: Fill a booking or sign-up form for me / A form field is filled from her own answer or from a current saved detail": [
         "a775e57839fb",
         "4a34211aad1b",
-        "3b7049436d47"
+        "2c88e0e941f2"
       ],
       "Story: Fill a booking or sign-up form for me / Finite examples retain the original receipt after correction and deletion": [
         "290d8f510576",
         "6fe978988562",
-        "51e3ced10d0f"
+        "3735f1a6dd14"
       ]
     },
     "spec/app/network.md": {
@@ -2456,7 +2488,7 @@
         "0ac706f7683f"
       ],
       "Story: See what needs me on Home / Home shows one banner, for the first cause: no Wi-Fi, a signed-out account, no email, then a reminder": [
-        "aef244dd7178",
+        "dad9269defb5",
         "1d5cb166b071",
         "951d3cd81e05"
       ],
@@ -2672,7 +2704,7 @@
         "d197939e7b74"
       ],
       "Story: Set up my tablet / Set-up is written, and spoken only while cloud speech is available": [
-        "348d8724df30",
+        "1744819cda03",
         "29ba09e3f707",
         "a42da34ac6f5"
       ],
@@ -2735,7 +2767,7 @@
         "d197939e7b74"
       ],
       "Story: Sign in to Grace and manage my subscription / Google mail and calendar access requires separate consent for the Grace account": [
-        "1f0c4f15c329",
+        "37808c31928d",
         "d2e766b93df1",
         "6ffd7cd86c95"
       ],
@@ -2817,12 +2849,12 @@
       "Story: Review the payment I actually chose / A conversion preserves the live preparation and captured context": [
         "7f2672cc0140",
         "d56adfff5b34",
-        "20f9da8c7ccf"
+        "aa376525cf11"
       ],
       "Story: Review the payment I actually chose / Finite examples cover a current handoff and retired source or destination versions": [
         "5c50d7926f68",
         "9d84bb0764ba",
-        "0efa9f07b9b8"
+        "da47b7e95b95"
       ],
       "## Story: Grace types into a task's form only after I said yes": [
         "02734bae7447"
@@ -2830,7 +2862,7 @@
       "Story: Grace types into a task's form only after I said yes / A fill of a task's form needs the person's yes to the fill offer for the task being prepared": [
         "a8b6b64d2247",
         "b8539fd281f1",
-        "ab22436d4ee1"
+        "30a711d20570"
       ],
       "## Story: See where my task stands": [
         "8ef6fdab17d1"
@@ -2838,12 +2870,12 @@
       "Story: See where my task stands / The step shown is on the task's plan: the preparation's step until the hand-off, then the commitment's": [
         "aa1bd3b3ed63",
         "a3dbf1e3ce97",
-        "09eec9e300f1"
+        "f04356754c19"
       ],
       "Story: See where my task stands / The task is done only once a positive outcome and its reference are saved": [
         "2d974e76cf9b",
         "9734727bbdd6",
-        "afdcfc9fbf36"
+        "2cf07cb2a980"
       ]
     },
     "spec/app/taskCalendar.md": {
@@ -2864,9 +2896,745 @@
         "b657e9bf5ce5"
       ]
     },
+    "spec/companion/index.md": {
+      "@document": [
+        "75d54e3740cb"
+      ],
+      "## Story: Keep companion navigation, naming and semantic tokens consistent": [
+        "d0ec2940e561"
+      ],
+      "Story: Keep companion navigation, naming and semantic tokens consistent / The companion app exposes the five locked primary tabs on distinct routes": [
+        "270a303fd56d",
+        "0aa80d760a7c"
+      ],
+      "Story: Keep companion navigation, naming and semantic tokens consistent / Headers display the senior's chosen name and never hardcode Mum": [
+        "9608373023b5",
+        "f537998141ef"
+      ],
+      "Story: Keep companion navigation, naming and semantic tokens consistent / Ink black #141414 is reserved exclusively for Stop and Emergency Cancel": [
+        "88dea4437dff",
+        "336166b4b06a"
+      ]
+    },
+    "spec/companion/notifications.md": {
+      "@document": [
+        "71a95e1d2f99"
+      ],
+      "## Story: Route four alert tiers with zero marketing spam and zero PHI on push relays": [
+        "d85553fd8029"
+      ],
+      "Story: Route four alert tiers with zero marketing spam and zero PHI on push relays / Push payloads carry only opaque categories and hold PHI inside the enclave until device unlock": [
+        "be2cb094d689",
+        "978e50ad54ba"
+      ],
+      "## Story: Pair PushKit VoIP wakes strictly with active incoming trusted-circle calls": [
+        "22fb967d3b12"
+      ],
+      "Story: Pair PushKit VoIP wakes strictly with active incoming trusted-circle calls / VoIP PushKit notifications require an active matching call and carry zero PHI": [
+        "4b335bd1797a",
+        "6c0fe469d8f5",
+        "cd7e38c93e64"
+      ],
+      "Story: Pair PushKit VoIP wakes strictly with active incoming trusted-circle calls / Critical SOS alerts, paired VoIP calls, logistics alerts and post-unlock fetches are reachable": [
+        "e3b0c44298fc",
+        "61c1b02b5d50",
+        "c1422f98aeb1"
+      ]
+    },
+    "spec/companion/remoteHelp.md": {
+      "@document": [
+        "82b478e5ccd5"
+      ],
+      "## Story: Launch biometric-gated remote screen sharing with live task-state sideband": [
+        "c0f4db2f3f32"
+      ],
+      "Story: Launch biometric-gated remote screen sharing with live task-state sideband / Launching or upgrading remote screen help requires a fresh biometric step-up and authorized role": [
+        "71a375e56d80",
+        "b2a02499f610"
+      ],
+      "## Story: Place trusted family calls and coordinate emergency response": [
+        "6ff6383452d5"
+      ],
+      "Story: Place trusted family calls and coordinate emergency response / Trusted calls connect circle members and emergency break-glass stays bounded to 15 minutes during SOS": [
+        "2b645bb7c27d",
+        "aa20bdf2f9fe",
+        "b847bc61b41b"
+      ],
+      "Story: Place trusted family calls and coordinate emergency response / Remote takeover, redaction sideband, managed countdown, calls and SOS break-glass are reachable": [
+        "e3b0c44298fc",
+        "d2219831d6f5",
+        "b847bc61b41b"
+      ]
+    },
+    "spec/companion/servicesHub.md": {
+      "@document": [
+        "599e01e3d1bf"
+      ],
+      "## Story: Track active concierge requests and inspect itemized quotes": [
+        "9e60c7f2ce9e"
+      ],
+      "Story: Track active concierge requests and inspect itemized quotes / Every concierge task moves from request to an inspected itemized quote before execution": [
+        "eea3930a9837",
+        "ee294324302d"
+      ],
+      "## Story: Enforce caregiver co-sign above spend thresholds and protect home-service addresses": [
+        "3c325e5928de"
+      ],
+      "Story: Enforce caregiver co-sign above spend thresholds and protect home-service addresses / Spend above threshold requires PrimaryCaregiver co-sign and rejects unapproved vendor address release": [
+        "54aa51e305e9",
+        "12493ba90043",
+        "0a7594906ab6"
+      ],
+      "Story: Enforce caregiver co-sign above spend thresholds and protect home-service addresses / Co-signed orders, handyman approval, routine rides and quote rejections are reachable": [
+        "e3b0c44298fc",
+        "51ff58458f34",
+        "0a7594906ab6"
+      ]
+    },
+    "spec/companion/sharedCalendar.md": {
+      "@document": [
+        "1809ae5dfd83"
+      ],
+      "## Story: Share events with Tell Senior announcements, transport inference and delivery receipts": [
+        "e532f29a93b6"
+      ],
+      "Story: Share events with Tell Senior announcements, transport inference and delivery receipts / Creating an event infers transport for known locations and arms Grace delivery when enabled": [
+        "de27a07bc2e8",
+        "7165c85f6e52"
+      ],
+      "## Story: Honor senior Take it off veto and require reasons when deleting another author's event": [
+        "76e26e07733c"
+      ],
+      "Story: Honor senior Take it off veto and require reasons when deleting another author's event / Deleting another author's event requires a reason and preserves history, while the senior can always veto": [
+        "fedaf5f4feec",
+        "caa226bbc3f0",
+        "4e8dd039c827"
+      ],
+      "## Story: Sync external calendars while keeping personal caregiver events private": [
+        "f51aba9b6d15"
+      ],
+      "Story: Sync external calendars while keeping personal caregiver events private / Personal caregiver events from external providers are never imported into the shared calendar": [
+        "8c4bdfb82b38",
+        "7812d3a31119",
+        "4e8dd039c827"
+      ],
+      "Story: Sync external calendars while keeping personal caregiver events private / Delivery receipts, senior vetoes, reasoned deletions and private external sync are reachable": [
+        "e3b0c44298fc",
+        "f67239864732",
+        "4e8dd039c827"
+      ]
+    },
+    "spec/companion/todayDigest.md": {
+      "@document": [
+        "b6f7991be288"
+      ],
+      "## Story: Follow the senior's daily rhythm without clinical diagnoses": [
+        "9e2990da5d0d"
+      ],
+      "Story: Follow the senior's daily rhythm without clinical diagnoses / Only non-diagnostic wellness rhythm entries enter the Today timeline": [
+        "7aeb7f5daaa6",
+        "17d29b350417"
+      ],
+      "Story: Follow the senior's daily rhythm without clinical diagnoses / The senior's display name is dynamic and, once known, never blanked": [
+        "c16daa648bf9",
+        "3720b19638cf",
+        "1a771624f09a"
+      ],
+      "## Story: Monitor live tablet health and stuck-task alerts": [
+        "2ba70bee2a32"
+      ],
+      "Story: Monitor live tablet health and stuck-task alerts / Tablet health telemetry stays bounded and respects sharing privacy": [
+        "9a7f41d11461",
+        "20adca47644f",
+        "1a771624f09a"
+      ],
+      "## Story: Respect CarePlanMode privacy boundaries on the Today tab": [
+        "195722dac9c7"
+      ],
+      "Story: Respect CarePlanMode privacy boundaries on the Today tab / A primary caregiver changes the care plan only outside Independent": [
+        "6f104c1c1814",
+        "22b06860aacf",
+        "1a771624f09a"
+      ],
+      "Story: Respect CarePlanMode privacy boundaries on the Today tab / Tightening CarePlanMode or pausing sharing purges out-of-scope timeline entries": [
+        "49179f53ffd9",
+        "e6417e34f5bc",
+        "1a771624f09a"
+      ],
+      "Story: Respect CarePlanMode privacy boundaries on the Today tab / Daily rhythm, stuck tasks, privacy pause and managed oversight are reachable": [
+        "e3b0c44298fc",
+        "1f0a95552e9b",
+        "1a771624f09a"
+      ]
+    },
+    "spec/companion/vaultManager.md": {
+      "@document": [
+        "a7b29935a5a4"
+      ],
+      "## Story: Gate all vault operations on biometrics and device attestation while isolating raw secrets": [
+        "f70dc1e6e8c4"
+      ],
+      "Story: Gate all vault operations on biometrics and device attestation while isolating raw secrets / Biometric unlock and verified attestation gate every vault session and password mutation": [
+        "830560da4093",
+        "1910f759a234"
+      ],
+      "## Story: Scan, verify and configure 5-scope document sharing and inspect the household audit log": [
+        "3b091334eb28"
+      ],
+      "Story: Scan, verify and configure 5-scope document sharing and inspect the household audit log / Document OCR verification gates external-call sharing and quarantines leaked secrets": [
+        "706907668f01",
+        "6b62b8dd5879",
+        "76a133052ff9"
+      ],
+      "Story: Scan, verify and configure 5-scope document sharing and inspect the household audit log / Revocation flagging, rotation, document verification, quarantine and audit inspection are reachable": [
+        "e3b0c44298fc",
+        "b1cd8adbe8bd",
+        "76a133052ff9"
+      ]
+    },
+    "spec/concierge/billPayGuardrails.md": {
+      "@document": [
+        "9dfd68c66c0a"
+      ],
+      "## Story: Enforce household spending limits, >25% spike anomalies and caregiver co-sign": [
+        "dc15235eacc2"
+      ],
+      "Story: Enforce household spending limits, >25% spike anomalies and caregiver co-sign / Anomaly detection and caregiver co-sign requirements are computed deterministically from bill facts": [
+        "43929099c8a5",
+        "93cae398b60d"
+      ],
+      "## Story: Dispatch portal or Checkbook.io payments with zero server PAN storage": [
+        "269b6355d366"
+      ],
+      "Story: Dispatch portal or Checkbook.io payments with zero server PAN storage / Raw card data never enters server records or dispatch effects and is cleared before dispatch": [
+        "d80c4e685d9f",
+        "2a6e1d841bad",
+        "760f4d19f4a8"
+      ],
+      "Story: Dispatch portal or Checkbook.io payments with zero server PAN storage / Routine bills, >25% spike alerts, Checkbook checks and halted anomalies are reachable": [
+        "e3b0c44298fc",
+        "09843e3cc99e",
+        "760f4d19f4a8"
+      ]
+    },
+    "spec/concierge/groceryAndErrands.md": {
+      "@document": [
+        "3628b979f701"
+      ],
+      "## Story: Build a shared grocery list and reviewable cart with clinical note isolation": [
+        "cad3d6eebd9a"
+      ],
+      "Story: Build a shared grocery list and reviewable cart with clinical note isolation / Clinical dietary notes are statically isolated from merchant order payloads": [
+        "fab694b9cf00",
+        "8180e20872d3"
+      ],
+      "## Story: Enforce spend caps, caregiver co-sign and observed order confirmation": [
+        "9047f83e8581"
+      ],
+      "Story: Enforce spend caps, caregiver co-sign and observed order confirmation / Orders above the spend cap or containing restricted items require caregiver co-sign before submission": [
+        "f498f7d5e5de",
+        "86ef4e3a4888",
+        "3b2170608caf"
+      ],
+      "Story: Enforce spend caps, caregiver co-sign and observed order confirmation / Routine orders, over-cap co-signs, channel fallbacks and cancellations are reachable": [
+        "e3b0c44298fc",
+        "804d0c6552a1",
+        "3b2170608caf"
+      ]
+    },
+    "spec/concierge/homeServices.md": {
+      "@document": [
+        "4491d3883198"
+      ],
+      "## Story: Vet home-service quotes without exposing address or personal phone": [
+        "2e379c3ab809"
+      ],
+      "Story: Vet home-service quotes without exposing address or personal phone / Trusted Pros are checked before Google Places New and address stays withheld until caregiver approval": [
+        "68f070466861",
+        "65f3a6f70823"
+      ],
+      "## Story: Override vendor dispatch immediately on urgent home hazards": [
+        "1cae3df79a1c"
+      ],
+      "Story: Override vendor dispatch immediately on urgent home hazards / Any urgent hazard immediately activates SafetyOverrideActive and notifies emergency response": [
+        "840c75845ee0",
+        "236d8d0f856e",
+        "9166a29fe048"
+      ],
+      "Story: Override vendor dispatch immediately on urgent home hazards / Trusted Pros, Google Places fallback, address release and hazard overrides are reachable": [
+        "e3b0c44298fc",
+        "106246fe4a50",
+        "9166a29fe048"
+      ]
+    },
+    "spec/concierge/humanDesk.md": {
+      "@document": [
+        "f919d41672ea"
+      ],
+      "## Story: Verify FIDO2 and VDI posture and grant JIT task-scoped context": [
+        "258c5a84d238"
+      ],
+      "Story: Verify FIDO2 and VDI posture and grant JIT task-scoped context / Claiming a ticket requires verified FIDO2 and VDI posture, and JIT context exists only for an assigned open ticket": [
+        "2deff99d7e00",
+        "c692b1e63c9f"
+      ],
+      "## Story: Revoke context immediately on close or reassignment and hard-deny Shared Password Vault": [
+        "f50aba9a656a"
+      ],
+      "Story: Revoke context immediately on close or reassignment and hard-deny Shared Password Vault / Ticket close, reassignment and posture loss revoke context immediately and Shared Password Vault is always hard-denied": [
+        "71fa0e8c27ec",
+        "418f4c6e0b43",
+        "fd9793b890d8"
+      ],
+      "Story: Revoke context immediately on close or reassignment and hard-deny Shared Password Vault / Verified claim, active JIT context, password-vault denial, reassignment and ticket close are reachable": [
+        "e3b0c44298fc",
+        "a44669d69fec",
+        "fd9793b890d8"
+      ]
+    },
+    "spec/concierge/index.md": {
+      "@document": [
+        "06875778161a"
+      ]
+    },
+    "spec/concierge/medicationsAndRefills.md": {
+      "@document": [
+        "15243229c1b1"
+      ],
+      "## Story: Track verified medication schedules, adherence and non-SaMD drug lookups": [
+        "e2b21b4daf21"
+      ],
+      "Story: Track verified medication schedules, adherence and non-SaMD drug lookups / Only verified schedules trigger reminders, drug lookups strip patient identity and clinical dosing or diagnosis is forbidden": [
+        "b7df1e541bc1",
+        "fd33d5e2788e"
+      ],
+      "## Story: Coordinate T-7 day pharmacy refills and escalate exceptions": [
+        "7ba25658be9b"
+      ],
+      "Story: Coordinate T-7 day pharmacy refills and escalate exceptions / Refill automation halts and escalates on zero refills, controlled substances or copay spikes": [
+        "ac39809edefc",
+        "3b416f6de682",
+        "e19fa7cb26ad"
+      ],
+      "Story: Coordinate T-7 day pharmacy refills and escalate exceptions / Adherence flows, drug lookups and all three refill escalation paths are reachable": [
+        "e3b0c44298fc",
+        "d47eb6382468",
+        "e19fa7cb26ad"
+      ]
+    },
+    "spec/concierge/orchestration.md": {
+      "@document": [
+        "1a6d8b1d0dd4"
+      ],
+      "## Story: Scope and execute a concierge request with explicit approval": [
+        "a26b12bd4242"
+      ],
+      "Story: Scope and execute a concierge request with explicit approval / A concierge task starts at intake with no context slice, quote or submission": [
+        "a9bf3587116b",
+        "451383e7d997"
+      ],
+      "Story: Scope and execute a concierge request with explicit approval / Quotes require observed evidence and reset prior approvals": [
+        "4a55a34b3a7f",
+        "81ed0751a6ef",
+        "9f771c49950a"
+      ],
+      "Story: Scope and execute a concierge request with explicit approval / No spend or submission occurs without approval of the current quote": [
+        "24a4886b9b1c",
+        "2c310982dee4",
+        "9f771c49950a"
+      ],
+      "## Story: Lock uncertain outcomes and complete only on observed confirmation": [
+        "c6b46710a086"
+      ],
+      "Story: Lock uncertain outcomes and complete only on observed confirmation / Uncertain submissions block duplicate execution until an authoritative outcome is observed": [
+        "b0e95af4ca45",
+        "39320d2e35ac",
+        "9f771c49950a"
+      ],
+      "Story: Lock uncertain outcomes and complete only on observed confirmation / Every lifecycle branch is reachable in simulation": [
+        "651ca2a13e37",
+        "5f2da2a84684",
+        "9f771c49950a"
+      ]
+    },
+    "spec/concierge/outboundVoice.md": {
+      "@document": [
+        "f5e62e6a934c"
+      ],
+      "## Story: Place outbound calls from an A-attested shared pool without spoofing or a dedicated agent number": [
+        "e28499945154"
+      ],
+      "Story: Place outbound calls from an A-attested shared pool without spoofing or a dedicated agent number / Outbound calls use only the unpublished A-attested shared DID pool and retain zero seconds of raw audio": [
+        "f8698c8e0a75",
+        "27d8250abdd0"
+      ],
+      "## Story: Disclose AI identity and transcription consent before conversation": [
+        "054dd5c2e38e"
+      ],
+      "Story: Disclose AI identity and transcription consent before conversation / Mandatory AI and all-party transcription disclosure precedes any active conversation": [
+        "ae872d7d84a3",
+        "6a1847de59c8",
+        "e04ea7449094"
+      ],
+      "## Story: Handle clinic hold queues, warm conferences and zero-PHI voicemails": [
+        "16527776a340"
+      ],
+      "Story: Handle clinic hold queues, warm conferences and zero-PHI voicemails / Hold-Monitor pauses LLM inference, warm conference bridges only after disclosure and voicemails exclude all PHI": [
+        "2727280776c2",
+        "117fd3b12201",
+        "e04ea7449094"
+      ],
+      "Story: Handle clinic hold queues, warm conferences and zero-PHI voicemails / Outbound call paths, refusals, holds, bridges and voicemails are all reachable": [
+        "e3b0c44298fc",
+        "590a5b01662a",
+        "e04ea7449094"
+      ]
+    },
+    "spec/concierge/ridePlanning.md": {
+      "@document": [
+        "2db3a805f05e"
+      ],
+      "## Story: Plan an appointment-linked ride with mobility buffers and zero driver PHI": [
+        "cffba1ce70ca"
+      ],
+      "Story: Plan an appointment-linked ride with mobility buffers and zero driver PHI / Pickup times include travel, check-in and mobility boarding buffers while isolating medical notes": [
+        "823550364c70",
+        "3d26900cdb70"
+      ],
+      "## Story: Track live ETA, fail over providers and preserve the flexible return leg": [
+        "73f336e7cea7"
+      ],
+      "Story: Track live ETA, fail over providers and preserve the flexible return leg / Dispatch enforces fare caps, failover follows the deterministic chain and delays preserve the return leg": [
+        "19564b408e31",
+        "7c8b7c016f56",
+        "2e1bdf894c55"
+      ],
+      "Story: Track live ETA, fail over providers and preserve the flexible return leg / Multi-leg medical rides, failovers, late return triggers and Zone-2 errands are reachable": [
+        "e3b0c44298fc",
+        "dbedbdb0f63f",
+        "2e1bdf894c55"
+      ]
+    },
     "spec/index.md": {
       "@document": [
-        "4aaa973285cf"
+        "95b5efb23906"
+      ]
+    },
+    "spec/platform/deviceHardening.md": {
+      "@document": [
+        "8a7ca4d08923"
+      ],
+      "## Story: Verify platform attestation before issuing mTLS leases and block cleartext traffic": [
+        "836a969bb4a8"
+      ],
+      "Story: Verify platform attestation before issuing mTLS leases and block cleartext traffic / Valid platform attestation gates mTLS leases and failed attestation suspends vault and remote control": [
+        "9d0591297610",
+        "17ce436c064c"
+      ],
+      "## Story: Enforce two-tier tablet auto-lock and Keystore-first remote crypto-wipe": [
+        "2424b9b9a2fe"
+      ],
+      "Story: Enforce two-tier tablet auto-lock and Keystore-first remote crypto-wipe / Inactivity locks vault at 3 minutes and blanks ambient screens at 5 minutes, while remote wipe destroys Keystore keys first": [
+        "29b20eae935d",
+        "6696b6e6b590",
+        "c38bc5a68e27"
+      ],
+      "Story: Enforce two-tier tablet auto-lock and Keystore-first remote crypto-wipe / Attested leasing, failure suspension, two-tier auto-lock and Keystore-first wipe are reachable": [
+        "e3b0c44298fc",
+        "f9cdb174f567",
+        "be3aaac8dad1"
+      ]
+    },
+    "spec/platform/index.md": {
+      "@document": [
+        "3145b8023a4e"
+      ]
+    },
+    "spec/platform/nonSamdGuardrails.md": {
+      "@document": [
+        "32d2e6d125e4"
+      ],
+      "## Story: Restrict consumer AI health and wellness outputs to non-diagnostic, non-dosing boundaries": [
+        "d843975b4cb9"
+      ],
+      "Story: Restrict consumer AI health and wellness outputs to non-diagnostic, non-dosing boundaries / Forbidden clinical outputs are blocked and clinical queries trigger mandatory escalation": [
+        "e2bb4a869255",
+        "383a77e00989"
+      ],
+      "## Story: Export B2B clinician questionnaires strictly unscored and raw-capture-only": [
+        "4f33103fb2bc"
+      ],
+      "Story: Export B2B clinician questionnaires strictly unscored and raw-capture-only / B2B questionnaire exports require B2B channel enrollment and forbid algorithmic scoring": [
+        "e09b90fbb19d",
+        "292669d95b84",
+        "a08591763ba3"
+      ],
+      "Story: Export B2B clinician questionnaires strictly unscored and raw-capture-only / Safe wellness outputs, clinical blocks, escalations and unscored B2B exports are reachable": [
+        "e3b0c44298fc",
+        "bb02e8555410",
+        "a08591763ba3"
+      ]
+    },
+    "spec/platform/phiEnclave.md": {
+      "@document": [
+        "d87395dea5a6"
+      ],
+      "## Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation": [
+        "97f3efa66536"
+      ],
+      "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation / Only executed-BAA Zone-1 endpoints matching both RLS and KMS household context admit PHI": [
+        "23ecf753b677",
+        "ae87782a933e"
+      ],
+      "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation / PHI routing stays strictly inside executed-BAA Zone 1 and honors household RLS and KMS isolation": [
+        "e3b0c44298fc",
+        "854faa18913d",
+        "64e457b89352"
+      ],
+      "## Story: Cryptographically shred a household's H-DEK on deletion while keeping 6-year WORM audits": [
+        "f4198f65907d"
+      ],
+      "Story: Cryptographically shred a household's H-DEK on deletion while keeping 6-year WORM audits / Deletion purges active PHI first, then shreds the household H-DEK and identity mapping irreversibly": [
+        "6d8404dee2ce",
+        "7d50c77f356d",
+        "64e457b89352"
+      ],
+      "Story: Cryptographically shred a household's H-DEK on deletion while keeping 6-year WORM audits / Enclave access, unsafe-route blocking, H-DEK rotation and cryptographic shredding are reachable": [
+        "e3b0c44298fc",
+        "71a67117b3ca",
+        "7e67c4215095"
+      ]
+    },
+    "spec/platform/wellnessAndEnrichment.md": {
+      "@document": [
+        "f5e12ec15f97"
+      ],
+      "## Story: Offer senior-paced proactive daily check-ins respecting quiet hours, snooze and opt-out": [
+        "f4ce65af954f"
+      ],
+      "Story: Offer senior-paced proactive daily check-ins respecting quiet hours, snooze and opt-out / Proactive check-ins pause for quiet hours, snooze, opt-out and daily limits": [
+        "80cb68f8f654",
+        "ed34076a4f06"
+      ],
+      "## Story: Toggle enrichment modules and enforce ManagedMemorySupport Layout Stability Lock": [
+        "eb03ad5b6c4a"
+      ],
+      "Story: Toggle enrichment modules and enforce ManagedMemorySupport Layout Stability Lock / Disabled modules stay inaccessible and ManagedMemorySupport blocks unapproved tile or call-overlay injections": [
+        "0063c5be109c",
+        "6669b89f4f73",
+        "f4e8a6f1efb2"
+      ],
+      "Story: Toggle enrichment modules and enforce ManagedMemorySupport Layout Stability Lock / Proactive check-ins, snooze, opt-out, module toggling and ManagedMemorySupport lock are reachable": [
+        "e3b0c44298fc",
+        "02213bffbb61",
+        "1c81230cb467"
+      ]
+    },
+    "spec/platform/zoneTwoBoundary.md": {
+      "@document": [
+        "35f07bb3fe7d"
+      ],
+      "## Story: Scrub all outbound Zone-2 requests with a fail-closed per-vendor allowlist": [
+        "7f950848a076"
+      ],
+      "Story: Scrub all outbound Zone-2 requests with a fail-closed per-vendor allowlist / Only allowlisted non-PHI fields with clean scrubber checks cross into Zone 2": [
+        "a35a81d4a60f",
+        "72c57efbf867"
+      ],
+      "## Story: Keep Stripe metadata strictly opaque and fail closed on unlisted fields": [
+        "17cc8d18fe74"
+      ],
+      "Story: Keep Stripe metadata strictly opaque and fail closed on unlisted fields / Zero PHI crosses to any Zone-2 vendor and Stripe receives only opaque identifiers": [
+        "e3b0c44298fc",
+        "cdc066609b44",
+        "7db12a6e560c"
+      ],
+      "Story: Keep Stripe metadata strictly opaque and fail closed on unlisted fields / Clean Stripe, push and concierge dispatches as well as fail-closed blocks are reachable": [
+        "e3b0c44298fc",
+        "09ccdfc26fe0",
+        "7db12a6e560c"
+      ]
+    },
+    "spec/shared/auditLog.md": {
+      "@document": [
+        "901379315780"
+      ],
+      "## Story: Append tamper-evident audit records for every sensitive event": [
+        "ef00e4f7b817"
+      ],
+      "Story: Append tamper-evident audit records for every sensitive event / Each appended entry advances the sequence monotonically and chains to the prior head hash": [
+        "197ac2bc4fb4",
+        "77bbe3bb464b"
+      ],
+      "## Story: Guarantee zero secrets or raw PHI enter public audit entries": [
+        "f335b2521195"
+      ],
+      "Story: Guarantee zero secrets or raw PHI enter public audit entries / Secret audit payloads remain isolated from public entries and can be purged from memory immediately": [
+        "58bef0841f54",
+        "b97eae07835c",
+        "5b5373808a81"
+      ],
+      "## Story: Enforce immutable 6-year HIPAA WORM retention floor": [
+        "eaf93686109b"
+      ],
+      "Story: Enforce immutable 6-year HIPAA WORM retention floor / Retention days start at 2,192 and can only increase under primary caregiver or compliance authority": [
+        "682c2b49f92c",
+        "c0010e720ab2",
+        "5b5373808a81"
+      ]
+    },
+    "spec/shared/calling.md": {
+      "@document": [
+        "5fae566ac0ff"
+      ],
+      "## Story: Place trusted-circle 1:1 and group calls without a dedicated agent phone number": [
+        "9ea948e0f591"
+      ],
+      "Story: Place trusted-circle 1:1 and group calls without a dedicated agent phone number / Only trusted circle members may ring or join a call and VoIP pushes carry zero PHI": [
+        "7fa29de56786",
+        "97b63247a757"
+      ],
+      "## Story: Enforce consented trusted Drop-In with audible countdown and senior reject": [
+        "56fea4541be4"
+      ],
+      "Story: Enforce consented trusted Drop-In with audible countdown and senior reject / Drop-In requires prior senior consent, runs a 10-second cancelable countdown, and stops if revoked": [
+        "4dcef2e9077d",
+        "91a84a05cd21",
+        "8ae3dd4f062c"
+      ]
+    },
+    "spec/shared/careCircle.md": {
+      "@document": [
+        "f337df015d73"
+      ],
+      "## Story: Invite and verify members of the senior's care circle": [
+        "18cce316725c"
+      ],
+      "Story: Invite and verify members of the senior's care circle / The senior owner always exists and only the senior or primary caregiver may invite": [
+        "9ab711489a54",
+        "f6e0ce2109b7"
+      ],
+      "## Story: Enforce role permissions and senior autonomy veto": [
+        "5883f8657ee7"
+      ],
+      "Story: Enforce role permissions and senior autonomy veto / Role permissions exclude revoked members and bar concierge or emergency roles from vault or spend control": [
+        "b5b00c732224",
+        "3b51f72c8f54",
+        "45090d5b07bb"
+      ],
+      "Story: Enforce role permissions and senior autonomy veto / The senior owner can always veto a pending caregiver action": [
+        "3b01e37154b0",
+        "9f93799075ef",
+        "45090d5b07bb"
+      ],
+      "## Story: Change care plan mode and vault protection mode with proper authority": [
+        "74059bfaa707"
+      ],
+      "Story: Change care plan mode and vault protection mode with proper authority / Moving out of Independent mode requires the senior owner while Collaborative or ManagedMemorySupport allows primary caregiver adjustments": [
+        "efd15a662a77",
+        "ce007e11aad2",
+        "45090d5b07bb"
+      ]
+    },
+    "spec/shared/documentVault.md": {
+      "@document": [
+        "0ea2cbe082cf"
+      ],
+      "## Story: Ingest, sanitize, quarantine secrets, and verify household documents": [
+        "679e84dac4d4"
+      ],
+      "Story: Ingest, sanitize, quarantine secrets, and verify household documents / Quarantined secret documents are never indexed and only verified documents enter agent retrieval": [
+        "eb4be854ddf5",
+        "8f8b72dd7010"
+      ],
+      "## Story: Enforce five visibility scopes and 15-minute step-up read leases": [
+        "826f54ddbe13"
+      ],
+      "Story: Enforce five visibility scopes and 15-minute step-up read leases / Retrieval pre-filters respect visibility, verification, and active step-up leases before any model sees content": [
+        "bd8b60c970a0",
+        "7a56edeffba7",
+        "ce3d23fdda4a"
+      ]
+    },
+    "spec/shared/emergencyResponse.md": {
+      "@document": [
+        "9cc586309337"
+      ],
+      "## Story: Trigger unstoppable SOS with direct 911 fallback and BAA-gated dispatch": [
+        "39b36b81f79e"
+      ],
+      "Story: Trigger unstoppable SOS with direct 911 fallback and BAA-gated dispatch / SOS and direct 911 can never be blocked and Tier 1 medical profiles require an executed BAA": [
+        "40e0413d0064",
+        "51f03d870594"
+      ],
+      "## Story: Issue 15-minute Emergency Medical Break-Glass strictly barred from vault and billing": [
+        "61f065e05807"
+      ],
+      "Story: Issue 15-minute Emergency Medical Break-Glass strictly barred from vault and billing / Emergency Medical Break-Glass expires at 15 minutes and hard-denies Password Vault and financial actions": [
+        "598fc0325453",
+        "d798e1f5c32e",
+        "5fa4dd6e0966"
+      ]
+    },
+    "spec/shared/index.md": {
+      "@document": [
+        "1d1b4f413798"
+      ]
+    },
+    "spec/shared/remoteSession.md": {
+      "@document": [
+        "694dead4c9e1"
+      ],
+      "## Story: Request consent-gated remote screen sharing by care plan mode": [
+        "1dc1b54682cf"
+      ],
+      "Story: Request consent-gated remote screen sharing by care plan mode / Consent follows the care plan mode and ActiveTakeover is restricted to primary caregivers": [
+        "d2aa0eb72f81",
+        "483a049b8288"
+      ],
+      "## Story: Enforce hardware FLAG_SECURE redaction, stale-tap rejection, and safe-zone exclusion": [
+        "f73bc2089387"
+      ],
+      "Story: Enforce hardware FLAG_SECURE redaction, stale-tap rejection, and safe-zone exclusion / Protected surfaces redact video and reject remote commands alongside stale epochs and safe-zone hits": [
+        "3b723b620f8d",
+        "bcde81a5489f",
+        "c8200775b050"
+      ],
+      "## Story: Guarantee unstoppable sub-150ms local senior kill switches": [
+        "b84725950664"
+      ],
+      "Story: Guarantee unstoppable sub-150ms local senior kill switches / Any local senior kill switch terminates the session immediately in under 150ms": [
+        "2509570aa334",
+        "5dcef6f4255b",
+        "c8200775b050"
+      ]
+    },
+    "spec/shared/vaultCrypto.md": {
+      "@document": [
+        "a2055c1159ec"
+      ],
+      "## Story: Pair the senior tablet and enforce zero-knowledge secret isolation": [
+        "e30205895382"
+      ],
+      "Story: Pair the senior tablet and enforce zero-knowledge secret isolation / Plaintext secrets stay strictly inside SecretVaultItem and never leak to public state or unauthorized roles": [
+        "f305a44b658e",
+        "4fce9cdf6670"
+      ],
+      "## Story: Rotate vault epoch on member revocation and flag external credentials": [
+        "a93ba65434b1"
+      ],
+      "Story: Rotate vault epoch on member revocation and flag external credentials / Revoking a member removes them from active grants, increments the epoch, and flags viewable items": [
+        "32d62e30f5fd",
+        "cb7a8f21bff1",
+        "15d500c77145"
+      ],
+      "## Story: Execute or veto 72-hour 2-of-2 Shamir Executor Vault Recovery": [
+        "c08c705541ad"
+      ],
+      "Story: Execute or veto 72-hour 2-of-2 Shamir Executor Vault Recovery / Executor recovery requires both Shamir shares, loud alerts, and 72 uncancelled hours, and aborts immediately on veto": [
+        "b2ad53c4011f",
+        "f29501f76bf3",
+        "15d500c77145"
       ]
     }
   },

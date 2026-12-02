@@ -84,14 +84,13 @@
         "!vitest.config.ts",
         "!*.md",
         "$TURBO_ROOT$/vendor/eliza/tsconfig.base.json",
-        "$TURBO_ROOT$/vendor/eliza/packages/{cloud,cloud-worker}/package.json",
-        "$TURBO_ROOT$/vendor/eliza/packages/{cloud,cloud-worker}/tsconfig*.json",
-        "$TURBO_ROOT$/vendor/eliza/packages/{cloud,cloud-worker}/src/**",
+        "$TURBO_ROOT$/vendor/eliza/packages/cloud-worker/package.json",
+        "$TURBO_ROOT$/vendor/eliza/packages/cloud-worker/tsconfig*.json",
+        "$TURBO_ROOT$/vendor/eliza/packages/cloud-worker/src/**",
         "$TURBO_ROOT$/vendor/eliza/packages/design-system/{package.json,tokens.json}"
       ],
       "outputs": [
         "dist/**",
-        "$TURBO_ROOT$/vendor/eliza/packages/cloud/dist/{gen,src}/**",
         "$TURBO_ROOT$/vendor/eliza/packages/cloud-worker/dist/{gen,src,pages}/**",
         "$TURBO_ROOT$/vendor/eliza/packages/design-system/generated/**"
       ]
@@ -206,9 +205,9 @@
       "inputs": [
         "vendor/eliza/{package.json,pnpm-lock.yaml,pnpm-workspace.yaml}",
         "vendor/eliza/{apps,packages}/*/package.json",
-        "vendor/eliza/packages/{agent,core,os}/src/**",
+        "vendor/eliza/packages/{agent,cloud,core,os}/src/**",
         "vendor/eliza/packages/os/android/android-runtime-packaging.ts",
-        "vendor/eliza/packages/{agent,core,os}/tsconfig*.json",
+        "vendor/eliza/packages/{agent,cloud,core,os}/tsconfig*.json",
         "vendor/eliza/spec/**/*.md",
         "vendor/eliza/tsconfig.base.json",
         "vendor/eliza/vibestack/**",
@@ -217,6 +216,7 @@
       "outputs": [
         "vendor/eliza/packages/{agent,agent-host,cloud,cloud-worker,core,core-node,os,os-bridges}/gen/**",
         "vendor/eliza/packages/{agent,core,os}/dist/{gen,src}/**",
+        "vendor/eliza/packages/cloud/dist/**",
         "vendor/eliza/packages/os/dist/android/**"
       ]
     },

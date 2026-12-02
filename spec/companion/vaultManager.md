@@ -128,6 +128,7 @@ pure def lockVault(v: CompanionVaultManager, by: VaultRole): CompanionVaultManag
 
 pure def canSavePasswordItem(v: CompanionVaultManager, itemId: str, label: str, secretInput: SecretCredentialInput, shareWithMember: bool, by: VaultRole): bool =
   (by == PrimaryCaregiver or by == CaregiverEditor) and vaultGateOpen(v) and
+  not(v.item.needsRotation) and
   itemId != "" and label != "" and declassifyHasCredential(secretInput) and
   (not(shareWithMember) or v.memberActive)
 
