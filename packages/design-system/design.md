@@ -65,6 +65,9 @@ Grace's window: header (her name, Pause, Voice), the conversation, and the answe
 Mic). Her bubbles are `bubble` with a tail; Margaret's are `user-ink`. Answer chips are Margaret's words
 not yet said: white, outlined in her ink, with her tail. While she speaks, `lavender` bars move.
 
+What the tablet says because she cannot, such as that she needs the internet, is in a grey `bubble-system` bubble and
+calls her Grace, never "I": lilac is only for her own words. Grey, not a warning colour: nothing is wrong or unsafe.
+
 When her words ask for one step, it is inside her bubble, under them: a `GraceBubbleAction`, a white (`card`) pill with
 an icon and `primary` words ("Connect"). One to a bubble, on the newest message only; indigo stays for a page's or a
 form's one main button.
@@ -176,7 +179,7 @@ it is missing, where it is missing it.
   answer, and a grey, still orb keeps anyone from talking to her in vain. It carries no mark of its own. A tap
   opens a note beside it, "Grace is offline. Grace needs the internet to talk. Connect to Wi‑Fi and she'll be right
   back.", with Connect. With her
-  window already open, she says the same in her newest bubble, with Connect in it. Back online, that Connect goes, the
+  window already open, a grey `bubble-system` message says the same, with Connect in it. Back online, that Connect goes, the
   orb wakes and a toast says she can talk again.
 
 ## Screens
@@ -288,6 +291,7 @@ this prose into tokens. To change the design, describe it, and have the change w
 | `panel` | oklch(0.971 0.009 299.2) | — |
 | `caution` | oklch(0.975 0.012 29.9) | — |
 | `bubble` | oklch(0.917 0.045 296.6) | — |
+| `bubble-system` | oklch(0.935 0.006 297) | — |
 | `shade` | oklch(0.404 0.069 272.3) | — |
 | `scrim` | oklch(0.224 0.039 292.2) | — |
 | `chrome` | oklch(0.248 0.006 271.2) | — |

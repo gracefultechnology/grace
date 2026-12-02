@@ -18,6 +18,8 @@ export type GraceBubbleProps = Omit<ComponentProps<"div">, "children"> & {
   activityLabel?: string;
   /** Why her words end early, such as "Paused" or "Interrupted", after a dash; give the words said without their last punctuation. */
   stopped?: string;
+  /** `system`: the tablet says it, not Grace, as when the internet is gone; the bubble is grey. */
+  tone?: "grace" | "system";
   /** The one next step her words ask for, under them in the bubble: a `GraceBubbleAction`. */
   action?: ReactNode;
   /** The message held something that looked private: a fixed notice replaces its words. */
@@ -29,6 +31,7 @@ export type GraceBubbleProps = Omit<ComponentProps<"div">, "children"> & {
 /**
  * One of Grace's messages: her lilac bubble with a tail on the left (prototype `.gb` in `.chat-white`, `TAIL_L`).
  * While she speaks, what she has said is dark and the rest pale.
+ * `tone="system"` is grey: the tablet’s own words about her, such as that she needs the internet.
  * @model spec/app/conversation.md
  * @design packages/design-system/design.md#grace
  */
@@ -38,6 +41,7 @@ export const GraceBubble = memo(function GraceBubble({
   activityLabel,
   stopped,
   action,
+  tone = "grace",
   removed = false,
   removedLabel = "I removed something that looked private.",
   className,
@@ -47,8 +51,8 @@ export const GraceBubble = memo(function GraceBubble({
   const words = !removed && (children != null || !!rest || !!stopped);
   return (
     <div className={cn("flex", className)} {...props}>
-      <div className="relative isolate ml-2 inline-flex max-w-[940px] items-start gap-3 rounded-window bg-bubble px-8 py-2.5 text-lead leading-8 font-medium [overflow-wrap:anywhere] text-grace-ink">
-        <svg aria-hidden width="34" height="26" viewBox="0 0 34 26" className="absolute bottom-0 -left-2 -z-10 fill-bubble">
+      <div className={cn("relative isolate ml-2 inline-flex max-w-[940px] items-start gap-3 rounded-window px-8 py-2.5 text-lead leading-8 font-medium [overflow-wrap:anywhere] text-grace-ink", tone === "system" ? "bg-bubble-system" : "bg-bubble")}>
+        <svg aria-hidden width="34" height="26" viewBox="0 0 34 26" className={cn("absolute bottom-0 -left-2 -z-10", tone === "system" ? "fill-bubble-system" : "fill-bubble")}>
           <path d={bubbleTail} />
         </svg>
         {activity === "speaking" && <VoiceBars />}

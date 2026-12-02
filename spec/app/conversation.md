@@ -562,7 +562,7 @@ share it and words meant for the call never reach Grace.
 ```quint
 type SpeechFailure = NoInternet | SignedOut | NoAllowance | ServiceBusy | MicrophoneProblem | WebsiteMicrophone | CannotPlay
 pure def speechFailureText(failure: SpeechFailure): str = match failure {
-  | NoInternet => "I need the internet to talk. Connect to Wi-Fi and I'll be right back."
+  | NoInternet => "Grace needs the internet to talk. Connect to Wi-Fi and she'll be right back."
   | SignedOut => "I can't talk until you sign in to your Grace account again."
   | NoAllowance => "I can't talk any more today. You can still type."
   | ServiceBusy => "My voice service is busy right now. Tap Talk to try again, or type."
@@ -576,14 +576,17 @@ pure def lawSpeechFailuresAreExplainedDistinctly(failure: SpeechFailure, other: 
 
 ### Offline, the no-internet message offers Connect
 
-While the tablet is not connected, the newest no-internet message carries one
+The no-internet message is the tablet's own, written because Grace cannot
+answer: it speaks of her by name, in a grey bubble, and stays grey once the
+tablet is online. While the tablet is not connected, the newest no-internet message carries one
 step, Connect, which closes Grace and opens Settings › Wi‑Fi. Her other
 messages offer no step, and once the tablet is online the message stays and
 its Connect goes.
 
 ```quint
-pure def offersConnect(online: bool, message: Message): bool =
-  not(online) and message.author == GraceMessage and message.text == speechFailureText(NoInternet)
+pure def toldByTablet(message: Message): bool =
+  message.author == GraceMessage and message.text == speechFailureText(NoInternet)
+pure def offersConnect(online: bool, message: Message): bool = not(online) and toldByTablet(message)
 pure def lawConnectIsOfferedOnlyOffline(message: Message): bool =
   not(offersConnect(true, message)) and
   offersConnect(false, { author: GraceMessage, text: speechFailureText(NoInternet) })

@@ -9,7 +9,7 @@ import { Effect, Exit } from "effect";
 import { Wifi } from "lucide-react";
 import { Fragment, memo, type ReactNode, useCallback, useMemo, useRef, useState } from "react";
 import type { Outcome as CommitmentOutcome } from "../gen/app__commitment.ts";
-import { offersConnect } from "../gen/app__conversation.ts";
+import { offersConnect, toldByTablet } from "../gen/app__conversation.ts";
 import type { Pace } from "../gen/app__preferences.ts";
 import type { Setup } from "../gen/app__setup.ts";
 import { canApproveCommitment, currentGuidedNameCorrection, enabled, guidanceVisible, guidedDetails, hasNext, localPasswordCommands, mayGuideReadLink, needsRecoveredPublicTab, nextOutcome, priorGuidedMail, resumeAvailable, type Event as WorkspaceEvent, type GuidedStep, type Workspace } from "../gen/app__workspace.ts";
@@ -149,7 +149,7 @@ const Transcript = memo(function Transcript({ messages, online, onConnect, speak
         const bubble = message.author === "HumanMessage"
           ? <Said>{message.text}</Said>
           : index !== last || speaking === undefined
-            ? <Answered action={index === connectAt ? <GraceBubbleAction onClick={onConnect}><Wifi aria-hidden size={22} strokeWidth={2.2} />Connect</GraceBubbleAction> : undefined}>{message.text}</Answered>
+            ? <Answered tone={toldByTablet(message) ? "system" : "grace"} action={index === connectAt ? <GraceBubbleAction onClick={onConnect}><Wifi aria-hidden size={22} strokeWidth={2.2} />Connect</GraceBubbleAction> : undefined}>{message.text}</Answered>
             : (() => {
                 const { said, rest } = spokenSplit(message.text, speaking);
                 return <GraceBubble activity="speaking" rest={rest}>{said || undefined}</GraceBubble>;

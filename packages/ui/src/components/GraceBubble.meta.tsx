@@ -16,8 +16,9 @@ export const meta: ComponentMeta<GraceBubbleProps> = {
     Paused: { activity: undefined, children: "Hi Margaret", rest: undefined, stopped: "Paused" },
     Interrupted: { activity: undefined, children: "Your statement balance is", rest: undefined, stopped: "Interrupted" },
     "With a step": {
+      tone: "system",
       activity: undefined,
-      children: "I need the internet to talk. Connect to Wi-Fi and I’ll be right back.",
+      children: "Grace needs the internet to talk. Connect to Wi-Fi and she’ll be right back.",
       rest: undefined,
       action: <GraceBubbleAction onClick={connect}><Wifi aria-hidden size={22} strokeWidth={2.2} />Connect</GraceBubbleAction>,
     },
