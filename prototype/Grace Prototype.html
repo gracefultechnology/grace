@@ -2029,11 +2029,11 @@ function railVol(){const t=document.querySelector('.rail [data-rail="Volume"]');
 /* The rail's Wi-Fi glyph follows the design language: signal bars lit to the network's strength while connected, arcs lighting in turn while joining, struck through when there is no internet */
 const railSig=(n,cls='')=>`<svg class="${cls}" aria-hidden="true" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round"><path d="M12 20h.01" stroke-width="2.6"/><path d="M8.5 16.43a5 5 0 0 1 7 0" stroke-width="1.9" stroke-opacity="${n>=1?1:.25}"/><path d="M5 12.86a10 10 0 0 1 14 0" stroke-width="1.9" stroke-opacity="${n>=2?1:.25}"/><path d="M2 8.82a15 15 0 0 1 20 0" stroke-width="1.9" stroke-opacity="${n>=3?1:.25}"/></svg>`;
 /* ---------- no internet ---------- */
-/* Two causes, each with its one step. wifi: no Wi-Fi, so Connect, to the Wi-Fi page. inet: the Wi-Fi is on but no internet comes through it, where Connect would be wrong advice, so What to do. */
+/* Two causes, each with its one step. wifi: no Wi-Fi, so Connect, to the Wi-Fi page. inet: the Wi-Fi is on but no internet comes through it, where Connect would be wrong advice, so Get help. */
 const noInet=()=>!X.online&&X.cause==='inet';
 const noNet=(n=28)=>`<span class="nonet">${railSig(3).replace('width="28" height="28"',`width="${n}" height="${n}"`)}<i>!</i></span>`;
 const netMark=(n=28)=>noInet()?noNet(n):wifiSlash(n);
-const netBtn=()=>noInet()?axi('steps',22,2.2)+'What to do':axi('wifi',22,2.2)+'Connect';
+const netBtn=()=>noInet()?axi('steps',22,2.2)+'Get help':axi('wifi',22,2.2)+'Connect';
 const NETSAY={wifi:'Grace needs the internet to talk. Connect to Wi-Fi and she’ll be right back.',inet:'Your Wi-Fi is connected, but the internet isn’t coming through. Grace will be right back when it does.'};
 const NETKEPT={wifi:'Grace lost the internet. Your words are kept below. Connect to Wi-Fi and she’ll be right back.',inet:'Grace lost the internet. Your words are kept below. She’ll be right back when the internet is.'};
 function tellNet(kept){const l=S.log[S.log.length-1];if(!(l&&l.sys))S.log.push({sys:(kept?NETKEPT:NETSAY)[X.cause||'wifi']});S.liveIdx=S.log.length;S.user=null;S.g=null;}
@@ -2051,7 +2051,7 @@ function netUp(msg){X.online=true;X.cause=null;X.netCheck=null;X.fix=false;S._of
 function resumeGrace(){const q=S.resume;S.resume=null;if(!q||!X.online||!S.open||S.g||S.user||field.value.trim())return;
  if(q.say){S.liveIdx=S.log.length;S.g={text:q.say.text,words:words(q.say.text),idx:0,state:'speaking',record:false,at:q.say};render();playFrom(0);}
  else if(q.ask){S.lastUser=q.ask;S.liveIdx=S.log.length;S._retry=true;ask(q.ask+'\n\n[The internet dropped before you answered this. Answer it now, in words only.]',true);}}
-/* Connect or What to do, from anywhere: Grace steps away, since she can’t help until it’s done */
+/* Connect or Get help, from anywhere: Grace steps away, since she can’t help until it’s done */
 function netFix(){X.pop=null;drawPop();Object.assign(X.wifi,{join:null,detail:null,forgetAsk:null,steps:noInet()});X.netCheck=null;S.view='settings';X.set.page='Wi-Fi';if(S.open){S.expanded=false;hideGrace();}else render();}
 $('msgs').addEventListener('click',e=>{if(e.target.closest('[data-netfix]'))netFix();});
 $('pg').addEventListener('click',e=>{if(e.target.closest('[data-netfix]'))netFix();});
@@ -2259,7 +2259,7 @@ function wifiPage(){const W=X.wifi;
  h+=W.busy?`<div class="a-row" role="status" style="margin-top:18px;${lift}">${SPINI.replace('width="26" height="26"','width="30" height="30"')}<div><div class="a-ttl">${esc(W.busy)}</div><div class="a-sub">Connecting…</div></div><span style="margin-left:auto;display:flex">${sigIc(topNet.sig)}</span></div>`
   :W.fail?`<div class="a-row" style="margin-top:18px;${lift}">${wifiSlash(30)}<div><div class="a-ttl">${esc(W.fail)}</div><div class="a-sub">Couldn’t connect. Move closer to the internet box and try again.</div></div><button class="a-btn prom" style="margin-left:auto;flex:none" data-ax="wretry">Try again</button></div>`
   :W.signin?`<div class="a-row" style="margin-top:18px;${lift}"><span style="display:flex">${sigIc(topNet.sig)}</span><div><div class="a-ttl">${esc(W.signin)}</div><div class="a-sub">Sign in on this network’s page to use the internet</div></div><button class="a-btn prom" style="margin-left:auto;flex:none" data-ax="wsignin">Sign in</button></div>`
-  :cur&&noInet()?`<div class="a-row" style="margin-top:18px;${lift}">${noNet(30)}<div><div class="a-ttl">${esc(cur.n)}</div><div class="a-sub">Connected, but no internet</div></div><button class="a-btn prom" style="margin-left:auto;flex:none" data-ax="wsteps">What to do</button></div>`
+  :cur&&noInet()?`<div class="a-row" style="margin-top:18px;${lift}">${noNet(30)}<div><div class="a-ttl">${esc(cur.n)}</div><div class="a-sub">Connected, but no internet</div></div><button class="a-btn prom" style="margin-left:auto;flex:none" data-ax="wsteps">Get help</button></div>`
   :cur?`<div class="a-row" data-ax="wdetail" style="margin-top:18px;${lift}"><span style="color:#1E7A46;display:flex">${axi('check',30,2.6)}</span><div><div class="a-ttl">${esc(cur.n)}</div><div class="a-sub">Connected</div></div><span style="margin-left:auto;display:flex">${sigIc(cur.sig)}</span><span class="chev" style="margin-left:14px">${axi('chevR',26,2.4)}</span></div>`
   :`<div class="a-row" style="margin-top:18px;${lift}">${wifiSlash(30)}<div><div class="a-ttl">Not connected</div><div class="a-sub">Choose your network below</div></div></div>`;
  h+=`<div class="a-h2" style="margin:24px 0 10px">Other networks nearby</div>`+list.map(x=>`<div class="a-row" data-ax="wpick:${esc(x.n)}" data-t="w-${esc(x.n)}" style="min-height:76px;margin-top:10px"><span style="display:flex">${sigIc(x.sig)}</span><div><div class="a-ttl">${esc(x.n)}</div>${W.busy===x.n?'<div class="a-sub">Connecting…</div>':''}</div><span style="margin-left:auto;display:flex;color:#4B5163">${x.lock?axi('x',0,0).replace('<svg','<svg style="display:none"')+`<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${LOCK}</svg>`:''}</span><span class="chev" style="margin-left:14px">${axi('chevR',26,2.4)}</span></div>`).join('');
