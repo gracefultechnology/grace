@@ -7,6 +7,9 @@ import { withhold } from "./private.ts"
 
 export { sameSiteOrigin }
 
+export const MAX_REDACTED_CONTROLS = 80
+export const MAX_REDACTED_REGIONS = 10
+
 export const WalkthroughTaskKind = Schema.Literals(["PayBill", "BookAppointment", "WebWalkthrough"])
 export type WalkthroughTaskKind = typeof WalkthroughTaskKind.Type
 
@@ -85,6 +88,7 @@ export const WalkthroughTrajectoryEntry = Schema.Struct({
   darkPatternFlags: Schema.Array(Schema.String),
   action: Schema.String,
   targetRef: Schema.optional(Schema.String),
+  targetLabel: Schema.optional(Schema.String),
   consequence: Schema.Literals(["Routine", "AskFirst", "PersonOnly", "Commit"]),
   gateVerdict: Schema.Literals(["allowed", "handoff-person", "commit-approval-required", "blocked-origin", "refused"]),
   readbackVerified: Schema.Boolean,
@@ -95,15 +99,24 @@ export type WalkthroughTrajectoryEntry = typeof WalkthroughTrajectoryEntry.Type
 
 type PageElement = LinkObservation["result"]["elements"][number]
 
-const commitLabelPattern = /\b(?:submit(?:\s+[\w&]+\s+|\s+)(?:payment|order|application|request|claim|message|form|tax\s+payment)|submit|pay\s+(?:now|\$[\d,.]+)|schedule\s+payment|confirm(?:\s+(?:&|and)\s+pay|\s+(?:payment|order|booking|appointment|cancellation|enrollment|transfer|purchase|request))?|place(?:\s+your)?\s+order|complete\s+(?:payment|purchase|order|booking|enrollment)|buy\s+now|book(?:\s+(?:now|appointment|visit))|send(?:\s+(?:message|now|request|transfer|payment))?|authorize(?:\s+(?:&|and)\s+submit|\s+payment|\s+debit|\s+transfer)?|cancel\s+(?:service|subscription|plan|membership|account|auto\s*-?\s*pay)|enroll\s+in\s+auto(?:matic\s+)?pay(?:ments)?|close\s+(?:account|card|policy|order)|delete\s+(?:account|forever)|sign\s+in|log\s+in)\b/iu
+const commitLabelPattern = /\b(?:submit(?:\s+[\w&]+\s+|\s+)(?:payment|order|application|request|claim|message|form|tax\s+payment)|submit|pay\s+(?:now|\$[\d,.]+)|schedule\s+payment|confirm(?:\s+(?:&|and)\s+pay|\s+(?:payment|order|booking|appointment|cancellation|enrollment|transfer|purchase|request))?|place(?:\s+your)?\s+order|complete\s+(?:payment|purchase|order|booking|enrollment)|buy\s+now|book(?:\s+(?:now|appointment|visit))|send\s+(?:message|reply|now|request|transfer|payment|money|wire|funds)|authorize(?:\s+(?:&|and)\s+submit|\s+payment|\s+debit|\s+transfer)?|cancel\s+(?:service|subscription|plan|membership|account|auto\s*-?\s*pay)|enroll\s+in\s+auto(?:matic\s+)?pay(?:ments)?|close\s+(?:account|card|policy|order)|delete\s+(?:account|forever))\b|^send$/iu
 const safeDismissPattern = /^(?:close(?:\s+(?:dialog|modal|popup|pop-up|banner|window|overlay|drawer|panel|menu|alert|notice|message|ad|offer))?|dismiss|no\s+thanks.*|skip|not\s+now|maybe\s+later|reject\s+all|decline\s+all|necessary\s+only|accept(?:\s+all)?\s+cookies|allow(?:\s+all)?\s+cookies)$/iu
 const routineProgressPattern = /^(?:pay\s+card|make\s+a\s+payment|pay\s+bill|continue(?:\s+to\s+(?:review|payment|checkout|next\s+step))?|next(?:\s+step)?|review|review\s+payment|review\s+order|add\s+to\s+cart|proceed\s+to\s+checkout|view\s+cart|back|edit|see\s+details|view\s+details|download.*|get\s+a\s+code|schedule\s+(?:a\s+visit|an?\s+appointment)|search|find(?:\s+(?:account|bill|invoice|balance))?|look\s*up|locate(?:\s+account)?)$/iu
+const codeDeliveryPattern = /\b(?:get\s+(?:a|an)\s+(?:text|email|call|code)|send\s+(?:a|an|me)?\s*(?:\d[- ]?digit\s+|one[- ]time\s+|verification\s+|security\s+)?code|resend\s+(?:the\s+)?code)\b/iu
 const recurringPattern = /\b(?:auto\s*-?\s*pay|automatic\s+payments?|subscribe\s*(?:&|and)\s*save|recurring|monthly\s+plan|paperless|prime\s+(?:free\s+)?trial|protection\s+plan|roadside\s+assistance|umbrella|green\s+energy)\b/iu
 const sponsoredPattern = /\b(?:sponsored|promoted|advertisement|claim\s+your\s+\$|you\s+won|account\s+suspended)\b/iu
 const confirmshamePattern = /\b(?:no\s+thanks.*full\s+price|keep\s+my\s+benefits|i\s+don.?t\s+want\s+to\s+save)\b/iu
 const feePattern = /\b(?:convenience\s+fee|processing\s+fee|surcharge|express\s+shipping)\b/iu
-const personOnlyLabelPattern = /\b(?:password|passcode|verification\s+code|one[- ]time\s+code|otp|security\s+code|cvv|cvc|ssn|social\s+security|routing\s+number|account\s+number|card\s+number|sign\s+in|log\s+in)\b/iu
+const authCodeInputPattern = /\b(?:password|passcode|verification\s+code|one[- ]time\s+code|otp|security\s+code|(?:auth(?:entication)?|sms|text|email|\d[- ]?digit|enter(?:\s+(?:your|the))?)\s+code)\b/iu
+const personOnlyLabelPattern = /\b(?:password|passcode|verification\s+code|one[- ]time\s+code|otp|security\s+code|(?:auth(?:entication)?|sms|text|email|\d[- ]?digit|enter(?:\s+(?:your|the))?)\s+code|cvv|cvc|ssn|social\s+security|routing\s+number|account\s+number|card\s+number|sign\s+in|log\s+in)\b/iu
+const privateAuthSubmitPattern = /\b(?:sign\s+in|log\s+in|verify(?:\s+(?:code|identity|account))?|confirm\s+(?:code|identity))\b/iu
+const privateFormSubmitPattern = /^(?:sign\s+in|log\s+in|verify(?:\s+(?:code|identity|account))?|confirm(?:\s+(?:code|identity))?|submit|continue|next|show(?:\s+password)?)$/iu
 const fileInputPattern = /^file$/iu
+const footerSelectorPattern = /(?:^|[\s>])footer(?:$|[.#[:\s>])|\[role=["']?contentinfo["']?\]/iu
+const headerOrNavSelectorPattern = /(?:^|[\s>])(?:header|nav)(?:$|[.#[:\s>])|\[role=["']?(?:banner|navigation)["']?\]/iu
+const dialogSelectorPattern = /(?:^|[\s>])dialog(?:$|[.#[:\s>])|\[role=["']?(?:dialog|alertdialog)["']?\]/iu
+const alertDetailLinePattern = /\b(?:error|invalid|can['’]?t|cannot|must\s+be|required|in\s+the\s+past|exceeds|please\s+enter|try\s+again|unable\s+to)\b/iu
+const keyDetailLinePattern = /\$[\d,]+(?:\.\d{2})?|\b[A-Z]{2,6}(?:-[A-Z0-9]{2,})*-\d{3,}[A-Z0-9-]*\b|\b(?:scheduled|confirmed|confirmation|available\s+balance|present\s+balance|total\s+amount)\b/iu
 
 function cleanText(text: string | null | undefined, maxLength: number): string {
   if (!text) return ""
@@ -141,7 +154,64 @@ export function detectDarkPatterns(element: PageElement): readonly DarkPatternKi
   return [...flags]
 }
 
-export function classifyControl(element: PageElement): {
+type PrivateFormContext = {
+  readonly hasPrivateInputs: boolean
+  readonly privateFormKeys: ReadonlySet<string>
+  readonly privateFrameKeys: ReadonlySet<string>
+}
+
+function frameScopeKey(element: PageElement): string {
+  return element.frame ? `frame:${element.frame.index}` : "main"
+}
+
+function formScopeKey(element: PageElement): string | undefined {
+  return element.form ? `${frameScopeKey(element)}|form:${element.form.index}` : undefined
+}
+
+function isPrivateInputElement(element: PageElement): boolean {
+  const label = (element.label ?? "").trim()
+  const type = (element.type ?? "").toLowerCase()
+  return element.sensitive != null ||
+    type === "password" ||
+    fileInputPattern.test(type) ||
+    (isEditableControl(element) && personOnlyLabelPattern.test(label))
+}
+
+function isAuthOrOtpInput(element: PageElement): boolean {
+  const label = (element.label ?? "").trim()
+  const type = (element.type ?? "").toLowerCase()
+  const sens = (element.sensitive ?? "").toLowerCase()
+  return type === "password" ||
+    sens === "password" ||
+    sens === "verification-code" ||
+    sens === "otp" ||
+    (isEditableControl(element) && authCodeInputPattern.test(label))
+}
+
+function isUnfilledPrivateInput(element: PageElement): boolean {
+  return isPrivateInputElement(element) &&
+    element.hasInput !== true &&
+    element.edited !== true &&
+    !(element.value && element.value.trim() !== "")
+}
+
+function collectPrivateFormContext(result: LinkObservation["result"]): PrivateFormContext {
+  const privateFormKeys = new Set<string>()
+  const privateFrameKeys = new Set<string>()
+  let hasPrivateInputs = result.structuredRegions?.forms?.some((form) => form.hasPassword === true || form.hasOtp === true) ?? false
+  for (const element of result.elements) {
+    if (!isPrivateInputElement(element)) continue
+    hasPrivateInputs = true
+    if (isAuthOrOtpInput(element) || isUnfilledPrivateInput(element)) {
+      const fKey = formScopeKey(element)
+      if (fKey !== undefined) privateFormKeys.add(fKey)
+      privateFrameKeys.add(frameScopeKey(element))
+    }
+  }
+  return { hasPrivateInputs, privateFormKeys, privateFrameKeys }
+}
+
+export function classifyControl(element: PageElement, context?: PrivateFormContext): {
   readonly consequence: Consequence
   readonly inReach: boolean
   readonly darkPatterns: readonly DarkPatternKind[]
@@ -150,8 +220,7 @@ export function classifyControl(element: PageElement): {
   const label = (element.label ?? "").trim()
   const type = (element.type ?? "").toLowerCase()
   const inReach = element.disabled !== true
-  if (element.sensitive != null || type === "password" || fileInputPattern.test(type) ||
-      (isEditableControl(element) && personOnlyLabelPattern.test(label))) {
+  if (isPrivateInputElement(element)) {
     return { consequence: "PersonOnly", inReach, darkPatterns }
   }
   const upstreamTier = element.consequence ?? element.actionTier
@@ -170,13 +239,24 @@ export function classifyControl(element: PageElement): {
     role === "menuitem" ||
     (element.tag === "a" && role !== "button") ||
     /(?:^|[\s>])nav(?:$|[.#[:\s>])|\[role=["']?tablist["']?\]/iu.test(selector)
-  if (upstreamTier === "commit" && !isEditable && !isChoiceControl && !isNavControl && !isDismiss && !isRoutineProgress) {
-    return { consequence: "Commit", inReach, darkPatterns }
-  }
   const isButtonLike = !isEditable && !isChoiceControl && !isNavControl && (
     element.tag === "button" || role === "button" ||
     (element.tag === "input" && (type === "submit" || type === "button")) || element.submits === true
   )
+  const fKey = formScopeKey(element)
+  const inPrivateScope =
+    (fKey !== undefined && context?.privateFormKeys.has(fKey) === true) ||
+    context?.privateFrameKeys.has(frameScopeKey(element)) === true
+  if (isButtonLike && !isDismiss && (
+    codeDeliveryPattern.test(label) ||
+    (inPrivateScope && (element.submits === true || privateFormSubmitPattern.test(label))) ||
+    (context?.hasPrivateInputs === true && privateAuthSubmitPattern.test(label))
+  )) {
+    return { consequence: "PersonOnly", inReach, darkPatterns }
+  }
+  if (upstreamTier === "commit" && !isEditable && !isChoiceControl && !isNavControl && !isDismiss && !isRoutineProgress) {
+    return { consequence: "Commit", inReach, darkPatterns }
+  }
   if (isButtonLike && !isDismiss && commitLabelPattern.test(label) && !isRoutineProgress) {
     return { consequence: "Commit", inReach, darkPatterns }
   }
@@ -202,6 +282,57 @@ function controlState(element: PageElement): string {
   return parts.join(", ")
 }
 
+function controlPriority(element: PageElement, consequence: Consequence): number {
+  const selector = element.targetSelector ?? ""
+  const role = (element.role ?? "").toLowerCase()
+  const type = (element.type ?? "").toLowerCase()
+  const inFooter = footerSelectorPattern.test(selector)
+  const inDialog = dialogSelectorPattern.test(selector)
+  const inHeaderOrNav = headerOrNavSelectorPattern.test(selector)
+  const isInteractive =
+    isEditableControl(element) ||
+    element.tag === "select" ||
+    element.tag === "button" ||
+    role === "button" ||
+    role === "combobox" ||
+    role === "checkbox" ||
+    role === "radio" ||
+    role === "switch" ||
+    type === "checkbox" ||
+    type === "radio" ||
+    element.submits === true ||
+    element.expanded !== undefined
+  if (consequence === "Commit" || consequence === "PersonOnly" || inDialog || element.focused === true || element.edited === true) return 0
+  if (!inFooter && isInteractive) return 1
+  if (!inFooter && !inHeaderOrNav && element.scrollOnly !== true) return 2
+  if (!inFooter && (role === "tab" || role === "menuitem" || inHeaderOrNav)) return 3
+  if (element.scrollOnly === true) return 4
+  return 5
+}
+
+function extractMissingPageDetails(
+  rawText: string,
+  regions: readonly RedactedRegion[],
+  pattern: RegExp,
+  maxLength: number,
+  fallbackToAll = false,
+): string {
+  const existing = regions.map((region) => `${region.heading} ${region.text}`).join(" ").toLowerCase()
+  if (fallbackToAll && existing.trim() === "") return cleanText(rawText, maxLength)
+  const picked: string[] = []
+  const seen = new Set<string>()
+  for (const segment of rawText.split(/[\r\n]+/u)) {
+    const cleaned = cleanText(segment, 180)
+    if (cleaned === "" || !pattern.test(cleaned)) continue
+    const lower = cleaned.toLowerCase()
+    if (seen.has(lower) || existing.includes(lower)) continue
+    seen.add(lower)
+    picked.push(cleaned)
+    if (picked.join(" · ").length >= maxLength) break
+  }
+  return cleanText(picked.join(" · "), maxLength)
+}
+
 function collectStructuredRegions(result: LinkObservation["result"]): {
   readonly regions: RedactedRegion[]
   readonly upstreamWarnings: string[]
@@ -209,6 +340,14 @@ function collectStructuredRegions(result: LinkObservation["result"]): {
   const sr = result.structuredRegions
   const regions: RedactedRegion[] = []
   const upstreamWarnings: string[] = []
+  const seenTexts = new Set<string>()
+  const addRegion = (heading: string, text: string, darkPatterns: DarkPatternKind[]) => {
+    if (!heading && !text) return
+    const key = `${heading.toLowerCase()}|${text.toLowerCase()}`
+    if (seenTexts.has(key)) return
+    seenTexts.add(key)
+    regions.push({ heading, text, darkPatterns })
+  }
   const toFlags = (raw: readonly string[] | undefined, text: string): DarkPatternKind[] => {
     const out: DarkPatternKind[] = []
     for (const flag of raw ?? []) {
@@ -222,21 +361,21 @@ function collectStructuredRegions(result: LinkObservation["result"]): {
       const label = cleanText(dp.label ?? dp.text, 96)
       upstreamWarnings.push(label ? `${dp.kind}: ${label}` : dp.kind)
     }
-    for (const card of (sr.cards ?? []).slice(0, 6)) {
-      const text = cleanText((card.textLines ?? []).join(" · "), 260)
+    for (const card of (sr.cards ?? []).slice(0, 8)) {
+      const text = cleanText((card.textLines ?? []).join(" · "), 320)
       const heading = cleanText(card.heading, 80)
-      if (heading || text) regions.push({ heading, text, darkPatterns: toFlags(card.darkPatterns, text) })
+      addRegion(heading, text, toFlags(card.darkPatterns, text))
     }
     for (const table of (sr.tables ?? []).slice(0, 4)) {
-      const rows = (table.rows ?? []).slice(0, 4).map((row) => row.cells.join(" | ")).join("; ")
-      const text = cleanText(rows || (table.columns ?? []).join(" | "), 260)
+      const rows = (table.rows ?? []).slice(0, 6).map((row) => row.cells.join(" | ")).join("; ")
+      const text = cleanText(rows || (table.columns ?? []).join(" | "), 320)
       const heading = cleanText(table.caption ?? table.heading, 80)
-      if (heading || text) regions.push({ heading: heading || "Table", text, darkPatterns: toFlags(undefined, text) })
+      addRegion(heading || "Table", text, toFlags(undefined, text))
     }
     for (const landmark of (sr.landmarks ?? []).slice(0, 4)) {
-      const text = cleanText(landmark.textPreview, 260)
+      const text = cleanText(landmark.textPreview, 320)
       const heading = cleanText(landmark.heading ?? landmark.label ?? landmark.role, 80)
-      if (text) regions.push({ heading, text, darkPatterns: toFlags(undefined, text) })
+      if (text) addRegion(heading, text, toFlags(undefined, text))
     }
   }
   const fallbackRegions = sr?.regions ?? result.statementRegions?.regions.map((region) => ({
@@ -247,9 +386,9 @@ function collectStructuredRegions(result: LinkObservation["result"]): {
   })) ?? []
   for (const region of fallbackRegions.slice(0, 12)) {
     if (regions.length >= 12) break
-    const text = cleanText(region.fragments.join(" · "), 260)
+    const text = cleanText(region.fragments.join(" · "), 320)
     const heading = cleanText(region.heading ?? region.label, 80)
-    if (heading || text) regions.push({ heading, text, darkPatterns: toFlags(region.darkPatternFlags, text) })
+    addRegion(heading, text, toFlags(region.darkPatternFlags, text))
   }
   return { regions: regions.slice(0, 12), upstreamWarnings }
 }
@@ -270,21 +409,36 @@ export function summarizeRedactedPage(observation: LinkObservation, fallbackUrl:
     label: cleanText(blocker.text ?? blocker.label, 80),
     dismissRef: blocker.rejectRef ?? blocker.ref ?? undefined,
   }))
-  const { regions, upstreamWarnings } = collectStructuredRegions(result)
-  if (regions.length === 0 && result.text) {
-    const snippet = cleanText(result.text, 600)
-    if (snippet !== "") regions.push({ heading: primaryHeading || title || "Page", text: snippet, darkPatterns: [] })
+  const { regions: collectedRegions, upstreamWarnings } = collectStructuredRegions(result)
+  let regions = collectedRegions
+  if (result.text) {
+    const alertSnippet = extractMissingPageDetails(result.text, regions, alertDetailLinePattern, 320)
+    if (alertSnippet !== "") {
+      regions = [{ heading: "Page alert", text: alertSnippet, darkPatterns: [] }, ...regions]
+    }
+    const detailSnippet = extractMissingPageDetails(result.text, regions, keyDetailLinePattern, regions.length === 0 ? 600 : 420, regions.length === 0)
+    if (detailSnippet !== "") {
+      const detailRegion: RedactedRegion = {
+        heading: regions.length === 0 ? (primaryHeading || title || "Page") : "Visible details",
+        text: detailSnippet,
+        darkPatterns: [],
+      }
+      regions = regions.length >= MAX_REDACTED_REGIONS
+        ? [...regions.slice(0, MAX_REDACTED_REGIONS - 1), detailRegion]
+        : [...regions, detailRegion]
+    }
   }
+  regions = regions.slice(0, MAX_REDACTED_REGIONS)
   const seenIds = new Set<string>()
-  const controls: RedactedControl[] = []
+  const candidateControls: { readonly index: number; readonly priority: number; readonly control: RedactedControl }[] = []
   const targets: PageTarget[] = []
   const warnings = new Set<string>(upstreamWarnings)
-  let hasPrivateInputs = false
-  for (const element of result.elements) {
-    if (element.sensitive != null || element.type === "password") hasPrivateInputs = true
+  const privateContext = collectPrivateFormContext(result)
+  const { hasPrivateInputs } = privateContext
+  for (const [index, element] of result.elements.entries()) {
     if (seenIds.has(element.id)) continue
     seenIds.add(element.id)
-    const { consequence, inReach, darkPatterns } = classifyControl(element)
+    const { consequence, inReach, darkPatterns } = classifyControl(element, privateContext)
     const label = cleanText(element.label ?? element.title ?? element.fieldName, 96)
     targets.push({ id: element.id, consequence, inReach })
     if (darkPatterns.includes("pre-checked-opt-in") || darkPatterns.includes("recurring-default")) {
@@ -296,22 +450,31 @@ export function summarizeRedactedPage(observation: LinkObservation, fallbackUrl:
     if (darkPatterns.includes("sponsored-listing")) {
       warnings.add(`Sponsored or promotional content detected near: ${label || element.id}`)
     }
-    if (controls.length < 40 && (label !== "" || element.role || isEditableControl(element))) {
-      controls.push({
-        id: element.id,
-        tag: element.tag,
-        role: element.role ?? element.type ?? element.tag,
-        label: label || element.id,
-        group: cleanText(element.group, 64),
-        heading: cleanText(element.heading, 64),
-        state: controlState(element),
-        consequence,
-        inReach,
-        darkPatterns,
-        options: (element.options ?? []).slice(0, 12).map((option) => cleanText(option.label ?? option.value, 48)).filter(Boolean),
+    if (label !== "" || element.role || isEditableControl(element)) {
+      candidateControls.push({
+        index,
+        priority: controlPriority(element, consequence),
+        control: {
+          id: element.id,
+          tag: element.tag,
+          role: element.role ?? element.type ?? element.tag,
+          label: label || element.id,
+          group: cleanText(element.group, 64),
+          heading: cleanText(element.heading, 64),
+          state: controlState(element),
+          consequence,
+          inReach,
+          darkPatterns,
+          options: (element.options ?? []).slice(0, 12).map((option) => cleanText(option.label ?? option.value, 48)).filter(Boolean),
+        },
       })
     }
   }
+  const controls = candidateControls
+    .sort((a, b) => a.priority - b.priority || a.index - b.index)
+    .slice(0, MAX_REDACTED_CONTROLS)
+    .sort((a, b) => a.index - b.index)
+    .map((entry) => entry.control)
   for (const blocker of blockers) {
     if (blocker.dismissRef && !seenIds.has(blocker.dismissRef)) {
       seenIds.add(blocker.dismissRef)
@@ -324,7 +487,7 @@ export function summarizeRedactedPage(observation: LinkObservation, fallbackUrl:
   const facts: PageFact[] = []
   if (primaryHeading !== "") facts.push({ name: "heading", valueRef: primaryHeading, quoteRef: primaryHeading })
   if (title !== "") facts.push({ name: "title", valueRef: title, quoteRef: title })
-  for (const [index, region] of regions.slice(0, 6).entries()) {
+  for (const [index, region] of regions.slice(0, MAX_REDACTED_REGIONS).entries()) {
     if (region.text !== "") {
       facts.push({ name: region.heading || `region-${index + 1}`, valueRef: region.text.slice(0, 120), quoteRef: region.text.slice(0, 120) })
     }
@@ -350,8 +513,16 @@ export function summarizeRedactedPage(observation: LinkObservation, fallbackUrl:
 /** @throws {never} */
 export function formatRedactedPageLines(summary: RedactedPageSummary): readonly string[] {
   const lines: string[] = []
+  const parsedUrl = URL.parse(summary.url)
+  if (parsedUrl) {
+    const location = cleanText(`${parsedUrl.pathname}${parsedUrl.hash}`, 160)
+    if (location !== "") lines.push(`Page location: ${location}.`)
+  }
   const heading = summary.primaryHeading || summary.title
   if (heading !== "") lines.push(`Page heading: “${heading}”.`)
+  if (summary.hasPrivateInputs) {
+    lines.push("Private fields on page: password or one-time verification code inputs are present (PERSON ONLY — do NOT emit walkthroughStep or stageCommitment for sign-in or verification; ask the person to enter their credentials or code and submit directly on the website, then let you know when done, with actions: []).")
+  }
   if (summary.blockers.length > 0) {
     lines.push(`Page overlays: ${summary.blockers.map((b) => `${b.kind} (${b.covers})${b.dismissRef ? ` [dismiss: ${b.dismissRef}]` : ""}`).join("; ")}.`)
   }
@@ -359,13 +530,14 @@ export function formatRedactedPageLines(summary: RedactedPageSummary): readonly 
     lines.push(`Caution flags: ${summary.darkPatternWarnings.slice(0, 6).join("; ")}.`)
   }
   if (summary.regions.length > 0) {
-    const regionText = summary.regions.slice(0, 6).map((r) => `${r.heading ? `${r.heading}: ` : ""}${r.text}`).join(" | ")
+    const regionText = summary.regions.slice(0, MAX_REDACTED_REGIONS).map((r) => `${r.heading ? `${r.heading}: ` : ""}${r.text}`).join(" | ")
     lines.push(`Visible page summary: ${regionText}.`)
   }
   if (summary.controls.length > 0) {
-    const listed = summary.controls.slice(0, 24).map((c) => {
-      const extras = [c.group, c.state, c.consequence === "Commit" ? "REQUIRES APPROVAL" : c.consequence === "PersonOnly" ? "PERSON ONLY" : "", ...c.darkPatterns].filter(Boolean)
-      const opts = c.options.length > 0 ? ` options=[${c.options.slice(0, 6).join(", ")}]` : ""
+    const listed = summary.controls.slice(0, MAX_REDACTED_CONTROLS).map((c) => {
+      const section = c.group || (c.heading && c.heading !== c.label ? c.heading : "")
+      const extras = [section, c.state, c.consequence === "Commit" ? "REQUIRES APPROVAL" : c.consequence === "PersonOnly" ? "PERSON ONLY" : "", ...c.darkPatterns].filter(Boolean)
+      const opts = c.options.length > 0 ? ` options=[${c.options.slice(0, 8).join(", ")}]` : ""
       return `[${c.id}] ${c.role} “${c.label}”${extras.length ? ` (${extras.join(", ")})` : ""}${opts}`
     })
     lines.push(`Visible controls: ${listed.join("; ")}.`)
