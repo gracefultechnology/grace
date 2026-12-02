@@ -1443,13 +1443,14 @@ function keepFieldInView(){if(S.kb!=='site'||!S.kbField)return;const r=rectOf(S.
   const want=Math.max(12,(vis-r.h)/2);if(S.centerField||r.y<8||r.y+r.h+8>vis){pg.scrollTop=Math.max(0,pg.scrollTop+r.y-want);}}
 function settleField(){S.centerField=true;keepFieldInView();setTimeout(()=>{keepFieldInView();renderOverlay();S.centerField=false;},320);}
 $('bwin').addEventListener('transitionend',e=>{if(e.target===$('bwin'))keepFieldInView();});
+function noticeRoom(){const n=document.querySelector('#axBan .ntc');return n&&S.open&&!$('gwin').hidden?n.offsetHeight+36:0;}
 function layout(){
   const gw=$('gwin'),bw=$('bwin'),hm=$('home');
   const kbH=S.kb?306:0;
-  gw.style.bottom=(6+kbH)+'px';
+  const nH=S.open?noticeRoom():0;gw.style.bottom=(6+kbH+nH)+'px';
   if(!S.open||gw.hidden){bw.style.bottom=(6+kbH+(stripOn()?86:0))+'px';}
   else if(S.expanded){/* Grace's window covers the browser; the browser keeps its size, so the page doesn't move underneath */}
-  else{bw.style.bottom=(6+kbH+Math.max(GW_BASE,parseFloat(gw.style.height)||gw.offsetHeight)+6)+'px';} /* uses the window's target height, so the browser moves with it, not after it */ /* the browser's frame makes room when the window grows (suggestions, a long reply); its top and the page's scroll stay put, so the content doesn't move */
+  else{bw.style.bottom=(6+kbH+nH+Math.max(GW_BASE,parseFloat(gw.style.height)||gw.offsetHeight)+6)+'px';} /* uses the window's target height, so the browser moves with it, not after it */ /* the browser's frame makes room when the window grows (suggestions, a long reply); its top and the page's scroll stay put, so the content doesn't move */
   const cmp=S.open&&!gw.hidden&&!S.expanded;hm.classList.toggle('cmp',cmp);hm.style.bottom=bw.style.bottom;if($('awin'))$('awin').style.bottom=bw.style.bottom;hm.scrollTop=0;hm.classList.toggle('tight',cmp&&!!S.kb);if(typeof hmOnLayout==='function')hmOnLayout(); /* keyboard up as well: no room for the cards, so Home shows just the greeting rather than squashed cards */fitCards();clearTimeout(S._fc);S._fc=setTimeout(fitCards,340); /* Home always fits: with Grace open it switches to its short version above her window, never scrolls */ /* Home is the background: it runs under Grace's glass window, and can scroll every card up above it */ /* Home runs a little under Grace's window: the cards slide under her window's edge, so there's no cut line and no shadow needed */$('capStrip').style.bottom=(S.kb?312:6)+'px';
   $('kb').classList.toggle('on',!!S.kb);
 }
@@ -1474,7 +1475,7 @@ function justSent(){return false;}
 function fitCards(){fitTops();if(!$('thLive')&&$('netThumb'))liveThumb();document.querySelectorAll('#home .lc').forEach(card=>{const ps=card.querySelectorAll('.lpanel');ps.forEach(p=>p.classList.remove('fitoff'));
   const cb=card.getBoundingClientRect().bottom;ps.forEach(p=>{if(p.getBoundingClientRect().bottom>cb-12)p.classList.add('fitoff');});
   const th=card.querySelector('#netThumb');if(th){th.style.visibility='';const btn=card.querySelector('#netBtn');if(btn&&$('home').classList.contains('cmp')&&th.getBoundingClientRect().bottom>btn.getBoundingClientRect().top-12)th.style.visibility='hidden';}});}
-function sizeCompact(){const gw=$('gwin');if(gw.hidden)return;if(S.expanded){gw.style.height=(788-(S.kb?306:0))+'px';return;} /* explicit heights at both sizes, so every change animates */
+function sizeCompact(){const gw=$('gwin');if(gw.hidden)return;if(S.expanded){gw.style.height=(788-(S.kb?306:0)-noticeRoom())+'px';return;} /* explicit heights at both sizes, so every change animates */
   const c=oneItem(),sg=c&&c.classList.contains('sugg'),q=sg?c.previousElementSibling:null,h=sg?(q?q.offsetHeight:52):(c?c.offsetHeight:52),lines=Math.max(1,Math.round((h-20)/32));
   gw.style.height=(thinkPair()?328:260+(c&&c.querySelector('.gb.sys .a-btn')?h-52:lines>=2?32:0)+(sg?70:0))+'px';} /* a question with answers: the question and its answers show together */ /* one row; a two-line message gets one more; longer ones follow what she's reading */
 function focusMsg(){const m=$('msgs'),c=oneItem();if(c&&c.classList.contains('sugg')&&!S.expanded){m.scrollTop=m.scrollHeight;S._focusTop=m.scrollTop;return;}if(!c||thinkPair()){m.scrollTop=m.scrollHeight;S._focusTop=m.scrollTop;return;}
@@ -2114,9 +2115,10 @@ function drawBanner(){const b=$('axBan');if(X.sleep){b.innerHTML='';X._nk='';ret
   else if(!X.online&&X.netBan&&!X.netBanX&&!told&&!(says&&Date.now()-X.netBanNew>8000))n={i:netMark(30),c:'',t:noInet()?'Connected, but no internet':'No internet right now',l:'Grace and email need it.',b:[[noInet()?'Get help':'Connect','fixwifi',1]],x:'netbanx'};
   else if(out&&!X.outX)n={i:axi('alert',30,2.2),c:'err',t:out.name+' needs you to sign in',l:'New email won’t come in until you do.',b:[['Sign in','acresign:'+out.id,1]],x:'outx'};}
  if(!n){b.innerHTML='';X._nk='';return;}
- const gw=$('gwin'),bottom=S.open&&!gw.hidden?(S.expanded?100:(parseFloat(gw.style.height)||gw.offsetHeight)+24):24,k=n.t;
+ const gw=$('gwin'),bottom=24+(S.kb?306:0),k=n.t; /* always 24px from the edge (above the keyboard when it is up); Grace's window makes room for it */
  b.innerHTML=`<div class="ntc${X._nk===k?' still':''}" role="${n.c==='err'?'alert':'status'}" style="bottom:${bottom}px"><span class="ni ${n.c}">${n.i}</span><span class="nt"><b>${n.t}</b>${n.l?`<span>${n.l}</span>`:''}</span>${(n.b||[]).map(([t,a,p])=>`<button class="nb${p?' p':''}" data-ax="${a}">${t}</button>`).join('')}${`<button class="nx" data-ax="${n.x||'ntcx'}" aria-label="Close">${axi('x',26,2.2)}</button>`}</div>`;X._nk=k;}
 new MutationObserver(()=>{if(X._nk)drawBanner();}).observe($('gwin'),{attributes:true,attributeFilter:['hidden','class']});
+new MutationObserver(()=>{const h=noticeRoom();if(h!==X._nr){X._nr=h;sizeCompact();layout();const b=$('msgs');if(S.expanded)b.scrollTop=b.scrollHeight;}}).observe($('axBan'),{childList:true});
 function notice(n,ms=8000){X.ntc=n;clearTimeout(X._tt);drawBanner();if(ms)X._tt=setTimeout(()=>{X.ntc=null;X.mail.undo=null;drawBanner();},ms);}
 
 /* ---------- Home cards follow the data ---------- */
