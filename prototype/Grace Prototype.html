@@ -1025,7 +1025,7 @@ button.pvbtn{cursor:pointer}
       <div class="toast" id="toast" role="status"></div>
     </div></div>
   </div>
-  <div class="netbar" aria-label="Prototype controls: the internet"><b>Try it</b><button class="sbtn" id="nbDown">Wi-Fi drops</button><button class="sbtn" id="nbInet">Internet stops, Wi-Fi stays on</button><button class="sbtn" id="nbTalk">Margaret starts talking</button></div>
+  <div class="netbar" aria-label="Prototype controls: the internet"><b>Try it</b><button class="sbtn" id="nbDown">Wi-Fi drops</button><button class="sbtn" id="nbInet">Internet stops, Wi-Fi stays on</button><button class="sbtn" id="nbRem">A reminder is due</button><button class="sbtn" id="nbDay">The next day</button><button class="sbtn" id="nbTalk">Margaret starts talking</button></div>
   <div class="side" hidden aria-hidden="true">
     <section class="card">
       <h2>Speak as Margaret</h2>
@@ -2039,14 +2039,14 @@ const NETKEPT={wifi:'Grace lost the internet. Your words are kept below. Connect
 function tellNet(kept){const l=S.log[S.log.length-1];if(!(l&&l.sys))S.log.push({sys:(kept?NETKEPT:NETSAY)[X.cause||'wifi']});S.liveIdx=S.log.length;S.user=null;S.g=null;}
 /* It drops: a question Grace hasn’t answered is remembered; a reply she was saying stays whole, as it was already here; work on a page stops and waits for Margaret; words Margaret was saying stay in the field. */
 function netDown(cause){if(!X.online){X.cause=cause;render();return;}
- const heard=S.listening&&field.value.trim();X.online=false;X.cause=cause;X.netCheck=null;X.pop=null;drawPop();clearTimeout(X._nt);$('axToast').classList.remove('on');
+ const heard=S.listening&&field.value.trim();X.online=false;X.cause=cause;X.netCheck=null;X.netBan=false;X.netBanX=false;clearTimeout(X._nb);X._nb=setTimeout(()=>{if(!X.online){X.netBan=true;render();}},5000);X.pop=null;drawPop();clearTimeout(X._nt);$('axToast').classList.remove('on');
  if(S.open){stopListening();const g=S.g,st=g&&g.state;
   if(st==='thinking'||(S.user&&!g)){ctl?.abort();const last=S.history[S.history.length-1];if(last&&last.role==='user')S.history.pop();if(S.user){S.log.push({user:S.user,text:''});S.resume={ask:S.user};}}
   else if(st==='working'||st==='acting'||st==='workPaused')interrupt(true);
   else if(g&&g.text){stopTTS();let e=g.at||S.log[S.liveIdx];if(!e||e.text!==g.text){e={user:null,note:null,text:g.text};S.log.push(e);}if(st==='speaking')S.resume={say:e};}
   S.guide=null;tellNet(!!heard);if(S.micBefore&&S.kb!=='grace')S.micBefore=false;}
  render();}
-function netUp(msg){X.online=true;X.cause=null;X.netCheck=null;X.fix=false;S._offPage=false;clearTimeout(X._nt);const W=X.wifi;W.steps=false;if(!W.cur)W.cur='Home Network';render();axToast(msg||'Back online. Grace can talk again.');if(S.open&&S.resume)setTimeout(resumeGrace,900);}
+function netUp(msg){clearTimeout(X._nb);X.netBan=X.netBanX=false;X.online=true;X.cause=null;X.netCheck=null;X.fix=false;S._offPage=false;clearTimeout(X._nt);const W=X.wifi;W.steps=false;if(!W.cur)W.cur='Home Network';render();axToast(msg||'Back online. Grace can talk again.');if(S.open&&S.resume)setTimeout(resumeGrace,900);}
 /* Back online with Grace open (or opened again): she answers the question she hadn’t, or says her cut-off reply again from the start. Never if Margaret has written or said something since. */
 function resumeGrace(){const q=S.resume;S.resume=null;if(!q||!X.online||!S.open||S.g||S.user||field.value.trim())return;
  if(q.say){S.liveIdx=S.log.length;S.g={text:q.say.text,words:words(q.say.text),idx:0,state:'speaking',record:false,at:q.say};render();playFrom(0);}
@@ -2081,13 +2081,14 @@ function drawBanner(){const b=$('axBan');const show=S.view==='home'&&!(S.open&&S
  if(!show){b.innerHTML='';return;}
  const out=X.acc.list.find(a=>(a.mail||a.cal)&&!a.ok); /* one cause, one banner: Wi-Fi, then signed out, then no email */
  if(!X.online&&S.open){b.innerHTML='';return;} /* Grace's window already says it, with the one Connect */
- let k=!X.online&&!X.fix?'wifi':out?'signin':!mailAccs().length?'addmail':X.banner;if(!k){b.innerHTML='';return;}
+ /* a due reminder comes first; no internet waits 5 seconds (a short drop says nothing), then stays until she closes it or it is back; closed, the next banner takes its place until a new drop or the next day */
+ let k=X.banner?X.banner:!X.online&&!X.fix&&X.netBan&&!X.netBanX?'wifi':out?'signin':!mailAccs().length?'addmail':X.banner;if(!k){b.innerHTML='';return;}
  const ev=X.cal.events.find(e=>e.id===1);
- const [ic,t,l,btn]=k==='wifi'?[`<span style="display:flex">${netMark(30)}</span>`,noInet()?'Connected, but no internet':'Not connected to the internet','Grace, email and websites need it.',X.pop==='Ask'||X.pop==='Wi-Fi'?'':`<button class="a-btn prom" style="height:56px" data-ax="fixwifi">${netBtn()}</button>`] /* one Connect on screen: an open note has it */
+ const [ic,t,l,btn,close]=k==='wifi'?[`<span style="display:flex">${netMark(30)}</span>`,noInet()?'Connected, but no internet':'No internet right now','Grace and email need it.',X.pop==='Ask'||X.pop==='Wi-Fi'?'':`<button class="a-btn prom" style="height:56px" data-ax="fixwifi">${netBtn()}</button>`,1] /* one Connect on screen: an open note has it */
   :k==='signin'?[`<span style="color:#B0561F;display:flex">${axi('alert',30,2.2)}</span>`,out.name+' needs you to sign in','Until you do, new email and appointments won’t come in.',`<button class="a-btn prom" style="height:56px" data-ax="acresign:${out.id}">Sign in</button>`]
   :k==='addmail'?[`<span style="display:flex">${axi('mail',30,2)}</span>`,'Add your email','Then your messages, appointments and photos show up here.',`<button class="a-btn prom" style="height:56px" data-ax="acgo">Add email</button>`]
   :[`<span style="color:#D64545;display:flex">${axi('bell',30,2.2)}</span>`,ev?ev.title:'Reminder',ev?dRel(ev.day)+' at '+tLab(ev.start)+' · Main St clinic':'',`<button class="a-btn prom" style="height:56px" data-ax="bandetail">See details</button><button class="winx" style="width:56px;height:56px;border-radius:50%" data-ax="bandismiss" aria-label="Dismiss">${axi('x',24,1.75)}</button>`];
- b.innerHTML=`<div class="hban" style="left:620px;right:26px;top:22px;height:auto;min-height:104px;padding:20px 22px" role="status"><span class="bi">${ic}</span><span class="bt"><b>${esc(t)}</b><span>${esc(l)}</span></span><span class="a-btns">${btn}</span></div>`;}
+ b.innerHTML=`<div class="hban" style="left:620px;right:26px;top:22px;height:auto;min-height:104px;padding:20px 22px" role="status"><span class="bi">${ic}</span><span class="bt"><b>${esc(t)}</b><span>${esc(l)}</span></span><span class="a-btns">${btn}${close?`<button class="winx" style="width:56px;height:56px;border-radius:50%" data-ax="netbanx" aria-label="Dismiss">${axi('x',24,1.75)}</button>`:''}</span></div>`;}
 
 /* ---------- Home cards follow the data ---------- */
 /* an empty card keeps its shape: faded rows where its rows would be */
@@ -2658,6 +2659,7 @@ function axClick(e){const t=e.target.closest('[data-ax]');if(!t)return;const [k,
   case 'wtrustgrace':{const W=X.wifi;if(!X.online){X.pop='Ask';drawPop();return;}if(!S.open){S.open=true;S.started=true;}S.expanded=false;render();ask('[Event] The tablet is asking Margaret whether to trust the security certificate of “'+W.trust+'” (from wifi.sunrisecommunity.org) so she can join it. Explain in plain words what that means, and that it is safe to trust only if she is at the community center now. Ask where she is.',true);return;}
   case 'fixwifi':netFix();return; /* straight to Wi-Fi: Grace needs the internet to talk, so she can't be the first stop */
   case 'bandetail':X.banner=null;S.view='calendar';C.detail=1;break;
+  case 'netbanx':X.netBanX=true;break;
   case 'bandismiss':X.banner=null;break;
   case 'gclose':X.guide=null;break;
   case 'popclose':X.pop=null;drawPop();render();return;
@@ -2708,10 +2710,10 @@ function axHeyGrace(){if(!X.online&&!S.open){if(X.sleep){X.sleep=false;drawSleep
 
 $('axHeyB').addEventListener('click',()=>axHeyGrace());
 $('axSleepB').addEventListener('click',()=>axSleep());
-function drawNetB(){$('axNetB').textContent=X.online?'Wi-Fi drops':'The internet comes back';$('axInetB').disabled=!X.online;$('nbDown').textContent=$('axNetB').textContent;$('nbInet').disabled=!X.online;$('nbTalk').disabled=!S.open||!X.online;$('nbTalk').title=S.open?'':'Open Ask Grace first';}
+function drawNetB(){$('axNetB').textContent=X.online?'Wi-Fi drops':'The internet comes back';$('axInetB').disabled=!X.online;$('nbDown').textContent=$('axNetB').textContent;$('nbInet').disabled=!X.online;$('nbDay').disabled=X.online||!X.netBanX;$('nbTalk').disabled=!S.open||!X.online;$('nbTalk').title=S.open?'':'Open Ask Grace first';}
 $('axNetB').addEventListener('click',()=>X.online?netDown('wifi'):netUp());
 $('axInetB').addEventListener('click',()=>netDown('inet'));
-$('nbDown').addEventListener('click',()=>$('axNetB').click());$('nbInet').addEventListener('click',()=>netDown('inet'));$('nbTalk').addEventListener('click',()=>{if(S.kb)closeKb();if(!S.mic)S.mic=true;speakAsMargaret('And remind me to bring my glasses to the eye doctor');});
+$('nbDown').addEventListener('click',()=>$('axNetB').click());$('nbInet').addEventListener('click',()=>netDown('inet'));$('nbRem').addEventListener('click',()=>{X.banner='rem';render();});$('nbDay').addEventListener('click',()=>{X.netBanX=false;render();});$('nbTalk').addEventListener('click',()=>{if(S.kb)closeKb();if(!S.mic)S.mic=true;speakAsMargaret('And remind me to bring my glasses to the eye doctor');});
 $('axRemB').addEventListener('click',()=>{X.banner='rem';if(S.view!=='home'){axToast('Reminder: '+esc(X.cal.events[0].title)+' '+dRel(X.cal.events[0].day).toLowerCase()+' at '+tLab(X.cal.events[0].start));}render();});
 
 /* ================= HOME PAGES: Files card + ways to show more apps (A–H) ================= */
