@@ -1,66 +1,78 @@
-# Companion Help and Screen remote assistance
+# Companion screen help gates, calls and emergency response
 
-The Help & Screen tab of the Caregiver Companion App (`apps/companion`) launches live remote screen sharing and control sessions (`ViewOnly`, `CoPilotPointer`, or `ActiveTakeover`) rendered natively by `GraceRtc`, displays a sanitized live task-state sideband showing ongoing senior tasks and where the senior is stuck, places trusted-circle voice and video calls via `GraceVoip`, and coordinates emergency SOS response with a 15-minute read-only Emergency Medical Break-Glass view. Every remote session launch or privilege upgrade requires a fresh biometric step-up (`<= 120` seconds), the senior tablet can terminate any session unconditionally, and the caregiver companion app uses zero Android `AccessibilityService` permissions.
+The call and the screen help inside it are the shared [video call model](../shared/calling.md): who is in the call, whether the senior is sharing, who sees and who controls her screen, protected screens and her Stop all live there, and the Companion is one phone in it. What this spec adds is the Companion's own gate before it sends anything: the caregiver picks View, Point or Take control only as far as both their role and the access the senior gave them in the [Care Circle](../shared/careCircle.md) allow, and Take control needs a Face ID or fingerprint check from the last 120 seconds. The phone never binds an Android `AccessibilityService`. This spec also still holds the Companion's trusted-call and emergency response state, which the emergency work owns.
 
-## Story: Launch biometric-gated remote screen sharing with live task-state sideband
+## Story: Help on her screen from my phone only as far as I am allowed
 
-> As a caregiver on the Help & Screen tab, I want to verify with biometrics before viewing or helping on the senior's screen, see what task the senior is stuck on through a privacy-safe sideband, and let the senior end the session at any moment.
+> As a caregiver in a call with screen sharing on, I want to view, point or take
+> control of her screen only as far as my role and the access she gave me allow,
+> and to prove it is me with Face ID before I take control.
 
-### Launching or upgrading remote screen help requires a fresh biometric step-up and authorized role
+### Taking control needs a fresh biometric check, and every help mode stays within both role and access
 
-`PrimaryCaregiver` may request `ViewOnly`, `CoPilotPointer`, or `ActiveTakeover`; `CaregiverEditor` may request `ViewOnly` or `CoPilotPointer`; `FamilyMember` may request `ViewOnly` only. Every session launch or mode upgrade requires a biometric step-up completed within the last `120` seconds (`clockSec - biometricVerifiedAt <= 120`). Pre-authorized `ManagedMemorySupport` sessions enter a mandatory `10`-second countdown (`CountdownManaged`) before frames stream; standard sessions wait in `RequestedScreen` for explicit senior tap approval. Throughout every state, `companionAccessibilityServiceBound` stays `false` because the companion app is strictly a viewer and WebRTC DataChannel sender.
+The Companion mirrors two things it does not decide: the access the senior gave the signed-in caregiver, from the Care Circle, and the sharing phase of the call (asked, the Managed 10-second countdown, or sharing). While sharing, the caregiver chooses View, Point or Take control. View and Point need See screen access, Take control needs Help on screen. On top of that the role caps the mode: a primary caregiver may use all three, a caregiver editor View and Point, a family member View only. Take control is offered only when a biometric check passed within the last 120 seconds (`clockSec - biometricVerifiedAt <= 120`). When sharing ends, or the access drops below the mode, the mode goes back to none. The phone never binds an `AccessibilityService`.
 
 ```quint
+import careCircle as CC from "../shared/careCircle"
+
 type HelpActor = PrimaryCaregiver | CaregiverEditor | FamilyMember | SeniorTablet | CompanionHost
 type RemoteMode = NoRemoteMode | ViewOnly | CoPilotPointer | ActiveTakeover
 type RemotePhase = IdleHelp | RequestedScreen | CountdownManaged | LiveScreenSession
 type CallState = CallIdle | CallRinging | CallActive
 type EmergencyState = SosIdle | SosTriggered | SosBreakGlassViewing
-type SidebandTask = SidebandIdle | SidebandViewingHome | SidebandStuckOnForm
-  | SidebandStuckOnSignIn | SidebandProtectedRedacted
 
 type CompanionRemoteHelp = {
   clockSec: int,
   biometricVerifiedAt: int,
   remotePhase: RemotePhase,
-  requestedMode: RemoteMode,
-  activeMode: RemoteMode,
-  activeCaregiverRole: HelpActor,
   managedCountdownSec: int,
-  sidebandTask: SidebandTask,
-  sidebandProtectedRedacted: bool,
+  myRole: HelpActor,
+  myAccess: CC::Access,
+  helpMode: RemoteMode,
+  controlStartedFresh: bool,
   callState: CallState,
   emergencyState: EmergencyState,
   emergencyBreakGlassRemainingMin: int,
-  companionAccessibilityServiceBound: bool,
-  sessionStartedWithFreshBiometric: bool
+  companionAccessibilityServiceBound: bool
 }
 
 pure val initial: CompanionRemoteHelp = {
   clockSec: 0,
   biometricVerifiedAt: -1,
   remotePhase: IdleHelp,
-  requestedMode: NoRemoteMode,
-  activeMode: NoRemoteMode,
-  activeCaregiverRole: PrimaryCaregiver,
   managedCountdownSec: 0,
-  sidebandTask: SidebandIdle,
-  sidebandProtectedRedacted: false,
+  myRole: PrimaryCaregiver,
+  myAccess: CC::CallOnly,
+  helpMode: NoRemoteMode,
+  controlStartedFresh: false,
   callState: CallIdle,
   emergencyState: SosIdle,
   emergencyBreakGlassRemainingMin: 0,
-  companionAccessibilityServiceBound: false,
-  sessionStartedWithFreshBiometric: false
+  companionAccessibilityServiceBound: false
 }
 
 pure def biometricFresh(h: CompanionRemoteHelp): bool =
   h.biometricVerifiedAt >= 0 and h.clockSec >= h.biometricVerifiedAt and
   h.clockSec - h.biometricVerifiedAt <= 120
 
+pure def isCaregiver(role: HelpActor): bool =
+  role == PrimaryCaregiver or role == CaregiverEditor or role == FamilyMember
+
 pure def roleMayUseMode(role: HelpActor, mode: RemoteMode): bool =
   (role == PrimaryCaregiver and mode != NoRemoteMode) or
   (role == CaregiverEditor and (mode == ViewOnly or mode == CoPilotPointer)) or
   (role == FamilyMember and mode == ViewOnly)
+
+pure def accessAllowsMode(level: CC::Access, mode: RemoteMode): bool =
+  match mode {
+    | NoRemoteMode => true
+    | ViewOnly => CC::accessRank(level) >= 1
+    | CoPilotPointer => CC::accessRank(level) >= 1
+    | ActiveTakeover => CC::accessRank(level) >= 2
+  }
+
+pure def modeAllowed(role: HelpActor, level: CC::Access, mode: RemoteMode): bool =
+  roleMayUseMode(role, mode) and accessAllowsMode(level, mode)
 
 pure def canAdvanceClock(h: CompanionRemoteHelp, deltaSec: int, by: HelpActor): bool =
   by == CompanionHost and deltaSec > 0
@@ -74,81 +86,59 @@ pure def canCompleteBiometricStepUp(h: CompanionRemoteHelp, by: HelpActor): bool
 pure def completeBiometricStepUp(h: CompanionRemoteHelp, by: HelpActor): CompanionRemoteHelp =
   { ...h, biometricVerifiedAt: h.clockSec }
 
-pure def canRequestScreenSession(h: CompanionRemoteHelp, mode: RemoteMode, preAuthorizedManaged: bool, by: HelpActor): bool =
-  h.remotePhase == IdleHelp and mode != NoRemoteMode and roleMayUseMode(by, mode) and biometricFresh(h)
+pure def canSyncMyAccess(h: CompanionRemoteHelp, role: HelpActor, level: CC::Access, by: HelpActor): bool =
+  by == CompanionHost and isCaregiver(role) and (role != h.myRole or level != h.myAccess)
 
-pure def requestScreenSession(h: CompanionRemoteHelp, mode: RemoteMode, preAuthorizedManaged: bool, by: HelpActor): CompanionRemoteHelp =
+pure def syncMyAccess(h: CompanionRemoteHelp, role: HelpActor, level: CC::Access, by: HelpActor): CompanionRemoteHelp = {
+  val keeps = h.helpMode == NoRemoteMode or modeAllowed(role, level, h.helpMode)
   { ...h,
-    remotePhase: if (preAuthorizedManaged) CountdownManaged else RequestedScreen,
-    requestedMode: mode,
-    activeMode: NoRemoteMode,
-    activeCaregiverRole: by,
-    managedCountdownSec: if (preAuthorizedManaged) 10 else 0,
-    sessionStartedWithFreshBiometric: true }
+    myRole: role,
+    myAccess: level,
+    helpMode: if (keeps) h.helpMode else NoRemoteMode,
+    controlStartedFresh: if (keeps) h.controlStartedFresh else false }
+}
 
-pure def canAcceptScreenSession(h: CompanionRemoteHelp, by: HelpActor): bool =
-  by == SeniorTablet and (h.remotePhase == RequestedScreen or h.remotePhase == CountdownManaged)
+pure def canObserveShare(h: CompanionRemoteHelp, phase: RemotePhase, by: HelpActor): bool =
+  by == CompanionHost and phase != h.remotePhase
 
-pure def acceptScreenSession(h: CompanionRemoteHelp, by: HelpActor): CompanionRemoteHelp =
+pure def observeShare(h: CompanionRemoteHelp, phase: RemotePhase, by: HelpActor): CompanionRemoteHelp = {
+  val live = phase == LiveScreenSession
   { ...h,
-    remotePhase: LiveScreenSession,
-    activeMode: h.requestedMode,
-    managedCountdownSec: 0,
-    sidebandTask: SidebandViewingHome,
-    sidebandProtectedRedacted: false }
+    remotePhase: phase,
+    managedCountdownSec: if (phase == CountdownManaged) 10 else 0,
+    helpMode: if (live) h.helpMode else NoRemoteMode,
+    controlStartedFresh: if (live) h.controlStartedFresh else false }
+}
 
-pure def canUpgradeRemoteMode(h: CompanionRemoteHelp, mode: RemoteMode, by: HelpActor): bool =
-  h.remotePhase == LiveScreenSession and by == h.activeCaregiverRole and
-  mode != NoRemoteMode and mode != h.activeMode and roleMayUseMode(by, mode) and biometricFresh(h)
+pure def canChooseHelpMode(h: CompanionRemoteHelp, mode: RemoteMode, by: HelpActor): bool =
+  by == h.myRole and isCaregiver(by) and h.remotePhase == LiveScreenSession and mode != h.helpMode and
+  (mode == NoRemoteMode or modeAllowed(h.myRole, h.myAccess, mode)) and
+  (mode == ActiveTakeover implies biometricFresh(h))
 
-pure def upgradeRemoteMode(h: CompanionRemoteHelp, mode: RemoteMode, by: HelpActor): CompanionRemoteHelp =
-  { ...h, requestedMode: mode, activeMode: mode }
-
-pure def canReceiveSidebandUpdate(h: CompanionRemoteHelp, taskStatus: SidebandTask, by: HelpActor): bool =
-  by == SeniorTablet and h.remotePhase == LiveScreenSession and taskStatus != SidebandIdle
-
-pure def receiveSidebandUpdate(h: CompanionRemoteHelp, taskStatus: SidebandTask, by: HelpActor): CompanionRemoteHelp =
-  { ...h,
-    sidebandTask: taskStatus,
-    sidebandProtectedRedacted: taskStatus == SidebandProtectedRedacted }
-
-pure def canStopScreenSession(h: CompanionRemoteHelp, by: HelpActor): bool =
-  (by == SeniorTablet or by == PrimaryCaregiver or by == CaregiverEditor or by == FamilyMember) and
-  h.remotePhase != IdleHelp
-
-pure def stopScreenSession(h: CompanionRemoteHelp, by: HelpActor): CompanionRemoteHelp =
-  { ...h,
-    remotePhase: IdleHelp,
-    requestedMode: NoRemoteMode,
-    activeMode: NoRemoteMode,
-    managedCountdownSec: 0,
-    sidebandTask: SidebandIdle,
-    sidebandProtectedRedacted: false,
-    sessionStartedWithFreshBiometric: false }
+pure def chooseHelpMode(h: CompanionRemoteHelp, mode: RemoteMode, by: HelpActor): CompanionRemoteHelp =
+  { ...h, helpMode: mode, controlStartedFresh: mode == ActiveTakeover }
 
 pure def alwaysRemoteControlRequiresFreshBiometricStepUp(h: CompanionRemoteHelp): bool =
-  (h.remotePhase != IdleHelp implies h.sessionStartedWithFreshBiometric) and
-  (h.activeMode != NoRemoteMode implies (h.remotePhase == LiveScreenSession and h.sessionStartedWithFreshBiometric))
+  (h.helpMode == ActiveTakeover) iff h.controlStartedFresh
 
 pure def alwaysCompanionUsesZeroAccessibilityService(h: CompanionRemoteHelp): bool =
   not(h.companionAccessibilityServiceBound)
 
 pure def alwaysRemoteModesRespectRole(h: CompanionRemoteHelp): bool =
-  (h.remotePhase != IdleHelp implies (h.requestedMode != NoRemoteMode and roleMayUseMode(h.activeCaregiverRole, h.requestedMode))) and
-  (h.activeMode != NoRemoteMode implies (h.remotePhase == LiveScreenSession and roleMayUseMode(h.activeCaregiverRole, h.activeMode)))
-
-pure def alwaysSidebandOnlyWhileLive(h: CompanionRemoteHelp): bool =
-  (h.remotePhase != LiveScreenSession implies (h.sidebandTask == SidebandIdle and not(h.sidebandProtectedRedacted))) and
-  (h.sidebandProtectedRedacted iff h.sidebandTask == SidebandProtectedRedacted)
+  isCaregiver(h.myRole) and
+  (h.helpMode != NoRemoteMode implies
+    (h.remotePhase == LiveScreenSession and modeAllowed(h.myRole, h.myAccess, h.helpMode)))
 
 pure def stepLaunchAndUpgradeRequireFreshBiometric(before: CompanionRemoteHelp, via: str, after: CompanionRemoteHelp): bool =
-  (via == "requestScreenSession" or via == "upgradeRemoteMode") implies biometricFresh(before)
+  (after.helpMode == ActiveTakeover and before.helpMode != ActiveTakeover) implies
+    (via == "chooseHelpMode" and biometricFresh(before))
 
-pure def lawStaleBiometricCannotStartRemoteHelp(h: CompanionRemoteHelp, mode: RemoteMode, preAuthorizedManaged: bool, by: HelpActor): bool =
-  not(biometricFresh(h)) implies not(canRequestScreenSession(h, mode, preAuthorizedManaged, by))
+pure def lawStaleBiometricCannotStartRemoteHelp(h: CompanionRemoteHelp, by: HelpActor): bool =
+  not(biometricFresh(h)) implies not(canChooseHelpMode(h, ActiveTakeover, by))
 
-pure def lawSeniorCanAlwaysStopActiveRemoteHelp(h: CompanionRemoteHelp): bool =
-  h.remotePhase != IdleHelp implies canStopScreenSession(h, SeniorTablet)
+pure def lawFamilyMemberOnlyViews(h: CompanionRemoteHelp, mode: RemoteMode): bool =
+  (h.myRole == FamilyMember and mode != ViewOnly and mode != NoRemoteMode) implies
+    not(canChooseHelpMode(h, mode, FamilyMember))
 ```
 
 ## Story: Place trusted family calls and coordinate emergency response
@@ -207,19 +197,22 @@ pure def alwaysClockAndCountdownValid(h: CompanionRemoteHelp): bool =
   (h.remotePhase != CountdownManaged implies h.managedCountdownSec == 0)
 ```
 
-### Remote takeover, redaction sideband, managed countdown, calls and SOS break-glass are reachable
+### Taking control after Face ID, a family member viewing, the Managed countdown, calls and SOS break-glass are reachable
 
 ```quint
 pure val deltaSecValues = Set(0, 10, 121)
 pure val verifiedHelp: CompanionRemoteHelp = completeBiometricStepUp(initial, PrimaryCaregiver)
+pure val sharingWithHelp: CompanionRemoteHelp =
+  observeShare(syncMyAccess(verifiedHelp, PrimaryCaregiver, CC::HelpOnScreen, CompanionHost), LiveScreenSession, CompanionHost)
 pure val hValues = Set(initial, verifiedHelp, advanceClock(verifiedHelp, 121, CompanionHost),
-  requestScreenSession(verifiedHelp, ViewOnly, false, PrimaryCaregiver))
+  sharingWithHelp, advanceClock(sharingWithHelp, 121, CompanionHost),
+  syncMyAccess(sharingWithHelp, FamilyMember, CC::HelpOnScreen, CompanionHost))
 
-pure def sometimesLiveTakeoverWithStuckSideband(h: CompanionRemoteHelp): bool =
-  h.remotePhase == LiveScreenSession and h.activeMode == ActiveTakeover and h.sidebandTask == SidebandStuckOnForm
+pure def sometimesHelperTookControlAfterFaceId(h: CompanionRemoteHelp): bool =
+  h.remotePhase == LiveScreenSession and h.helpMode == ActiveTakeover and h.controlStartedFresh
 
-pure def sometimesProtectedSurfaceRedactedInSideband(h: CompanionRemoteHelp): bool =
-  h.remotePhase == LiveScreenSession and h.sidebandProtectedRedacted
+pure def sometimesFamilyMemberViewing(h: CompanionRemoteHelp): bool =
+  h.myRole == FamilyMember and h.helpMode == ViewOnly
 
 pure def sometimesManagedCountdownStarted(h: CompanionRemoteHelp): bool =
   h.remotePhase == CountdownManaged and h.managedCountdownSec == 10
@@ -230,32 +223,23 @@ pure def sometimesFamilyCallActive(h: CompanionRemoteHelp): bool =
 pure def sometimesEmergencyBreakGlassOpen(h: CompanionRemoteHelp): bool =
   h.emergencyState == SosBreakGlassViewing
 
-pure val eval_witness_sometimesLiveTakeoverWithStuckSideband = (
+pure val eval_witness_sometimesHelperTookControlAfterFaceId = (
+  ("syncMyAccess", PrimaryCaregiver, CC::HelpOnScreen, CompanionHost),
+  ("observeShare", LiveScreenSession, CompanionHost),
   ("completeBiometricStepUp", PrimaryCaregiver),
-  ("requestScreenSession", ActiveTakeover, false, PrimaryCaregiver),
-  ("acceptScreenSession", SeniorTablet),
-  ("receiveSidebandUpdate", SidebandStuckOnForm, SeniorTablet))
+  ("chooseHelpMode", ActiveTakeover, PrimaryCaregiver))
 
-pure val eval_witness_sometimesProtectedSurfaceRedactedInSideband = (
-  ("completeBiometricStepUp", PrimaryCaregiver),
-  ("requestScreenSession", CoPilotPointer, false, PrimaryCaregiver),
-  ("acceptScreenSession", SeniorTablet),
-  ("receiveSidebandUpdate", SidebandProtectedRedacted, SeniorTablet))
+pure val eval_witness_sometimesFamilyMemberViewing = (
+  ("syncMyAccess", FamilyMember, CC::SeeScreen, CompanionHost),
+  ("observeShare", LiveScreenSession, CompanionHost),
+  ("chooseHelpMode", ViewOnly, FamilyMember))
 
-pure val eval_witness_sometimesManagedCountdownStarted = (
-  ("completeBiometricStepUp", PrimaryCaregiver),
-  ("requestScreenSession", ViewOnly, true, PrimaryCaregiver))
+pure val eval_witness_sometimesManagedCountdownStarted = ("observeShare", CountdownManaged, CompanionHost)
 
 pure val eval_witness_sometimesEmergencyBreakGlassOpen = (
   ("completeBiometricStepUp", PrimaryCaregiver),
   ("triggerEmergencyResponse", SeniorTablet),
   ("openEmergencyMedicalProfile", PrimaryCaregiver))
-
-pure val eval_witness_canUpgradeRemoteMode = (
-  ("completeBiometricStepUp", PrimaryCaregiver),
-  ("requestScreenSession", ViewOnly, false, PrimaryCaregiver),
-  ("acceptScreenSession", SeniorTablet),
-  ("upgradeRemoteMode", CoPilotPointer, PrimaryCaregiver))
 
 pure val eval_witness_canEndFamilyCall = (
   ("startFamilyCall", FamilyMember),

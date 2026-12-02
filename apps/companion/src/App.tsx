@@ -6,16 +6,13 @@ import {
   SignalBadge,
   Spinner,
   StopSafeZonePill,
-  type CompanionTabBadges,
 } from "@repo/ui";
 import { ShieldCheck } from "lucide-react";
-import { Component, Suspense, lazy, useMemo, useState, type ReactNode } from "react";
-import { canResolveEmergencyResponse, canStopScreenSession } from "../gen/companion__remoteHelp.ts";
+import { Component, Suspense, lazy, useState, type ReactNode } from "react";
+import { canResolveEmergencyResponse } from "../gen/companion__remoteHelp.ts";
 import { resolvedSeniorLabel, tabRoute, type CompanionTab } from "../gen/companion.ts";
 import type { CompanionRemoteHelp } from "../gen/companion__remoteHelp.ts";
-import type { ServicesHub } from "../gen/companion__servicesHub.ts";
 import type { TodayDigest } from "../gen/companion__todayDigest.ts";
-import type { CompanionVaultManager } from "../gen/companion__vaultManager.ts";
 import { createCompanionRuntime } from "./companion.vibe";
 import { FAMILY_ROLES, PRIMARY_ROLES, areaConnected, careModeLabel, roleIn } from "./companionTypes.ts";
 import type { CallTranscript } from "./tabs/CallsSection.tsx";
@@ -26,10 +23,8 @@ import {
   shallowEqual,
   useActionFeedback,
   useRemoteHelpSelector,
-  useServicesSelector,
   useSession,
   useTodayDigestSelector,
-  useVaultManagerSelector,
   type PrimedCompanion,
 } from "./useCompanion.ts";
 
@@ -58,12 +53,6 @@ const selectHeaderInfo = (today: TodayDigest) => ({
   careMode: today.careMode,
 });
 const selectHelp = (help: CompanionRemoteHelp) => help;
-const selectHasStuckTask = (today: TodayDigest) => today.health.stuckTask !== "NoStuckTask";
-const selectHasPendingApproval = (services: ServicesHub) =>
-  services.phase === "AwaitingCoSign" || services.phase === "QuoteReady";
-const selectHasUrgentHelp = (help: CompanionRemoteHelp) =>
-  help.emergencyState !== "SosIdle" || help.remotePhase === "LiveScreenSession";
-const selectHasRotationAlert = (vault: CompanionVaultManager) => vault.item.needsRotation;
 
 const tabLoadingFallback = (
   <div role="status" className="flex min-h-48 items-center justify-center">
@@ -127,7 +116,7 @@ function CompanionSafeZoneOverlay() {
   const help = useRemoteHelpSelector(selectHelp);
   const remoteRole = roleIn(session, "remote", FAMILY_ROLES);
   const emergencyRole = roleIn(session, "emergency", PRIMARY_ROLES);
-  const canStopRemote = remoteRole !== undefined && canStopScreenSession(help, remoteRole);
+  const canStopRemote = remoteRole !== undefined && help.helpMode !== "NoRemoteMode";
   const canResolveEmergency = emergencyRole !== undefined && canResolveEmergencyResponse(help, emergencyRole);
   const { error, run } = useActionFeedback();
 
@@ -172,24 +161,9 @@ function CompanionTabBarConnected({
   readonly activeTab: CompanionTab;
   readonly onSelectTab: (tab: CompanionTab) => void;
 }) {
-  const hasStuckTask = useTodayDigestSelector(selectHasStuckTask);
-  const hasPendingApproval = useServicesSelector(selectHasPendingApproval);
-  const hasUrgentHelp = useRemoteHelpSelector(selectHasUrgentHelp);
-  const hasRotationAlert = useVaultManagerSelector(selectHasRotationAlert);
-
-  const badges = useMemo<CompanionTabBadges>(
-    () => ({
-      TodayTab: hasStuckTask ? 1 : 0,
-      ServicesTab: hasPendingApproval ? 1 : 0,
-      HelpScreenTab: hasUrgentHelp ? 1 : 0,
-      VaultCircleTab: hasRotationAlert ? 1 : 0,
-    }),
-    [hasStuckTask, hasPendingApproval, hasUrgentHelp, hasRotationAlert],
-  );
-
   return (
     <div className="fixed right-0 bottom-0 left-0 z-30 mx-auto w-full max-w-2xl px-3 pb-3">
-      <CompanionTabBar activeTab={activeTab} onSelectTab={onSelectTab} badges={badges} />
+      <CompanionTabBar activeTab={activeTab} onSelectTab={onSelectTab} />
     </div>
   );
 }
@@ -208,11 +182,15 @@ function CompanionShellView({ initialTab }: { readonly initialTab: CompanionTab 
 
         <main className="flex-1 scroll-pb-32 px-4 pt-4 pb-36">
           <Suspense fallback={tabLoadingFallback}>
-            {activeTab === "TodayTab" ? <TodayTab onOpenTab={setActiveTab} /> : null}
+            {activeTab === "HomeTab" ? (
+              <div className="flex flex-col gap-4">
+                <TodayTab />
+                <ServicesTab />
+                <HelpScreenTab sentMessages={sentMessages} setSentMessages={setSentMessages} />
+              </div>
+            ) : null}
             {activeTab === "CalendarTab" ? <CalendarTab /> : null}
-            {activeTab === "ServicesTab" ? <ServicesTab /> : null}
-            {activeTab === "HelpScreenTab" ? <HelpScreenTab sentMessages={sentMessages} setSentMessages={setSentMessages} /> : null}
-            {activeTab === "VaultCircleTab" ? <VaultCircleTab /> : null}
+            {activeTab === "PeopleTab" ? <VaultCircleTab /> : null}
           </Suspense>
         </main>
       </div>
@@ -223,7 +201,7 @@ function CompanionShellView({ initialTab }: { readonly initialTab: CompanionTab 
   );
 }
 
-export function App({ companion, initialTab = "TodayTab" }: AppProps) {
+export function App({ companion, initialTab = "HomeTab" }: AppProps) {
   return (
     <CompanionContext value={companion}>
       <CompanionErrorBoundary>

@@ -1,4 +1,4 @@
-// spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"; spec/companion/remoteHelp.md, "Launching or upgrading remote screen help requires a fresh biometric step-up and authorized role"; spec/companion/vaultManager.md, "Biometric unlock and verified attestation gate every vault session and password mutation"; spec/companion/notifications.md, "Push payloads carry only opaque categories and hold PHI inside the enclave until device unlock"
+// spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"; spec/companion/remoteHelp.md, "Taking control needs a fresh biometric check, and every help mode stays within both role and access"; spec/companion/vaultManager.md, "Biometric unlock and verified attestation gate every vault session and password mutation"; spec/companion/notifications.md, "Push payloads carry only opaque categories and hold PHI inside the enclave until device unlock"
 import { Capacitor, registerPlugin } from "@capacitor/core";
 import {
   MOBILE_FLOOR_ARGON2_PROFILE,
@@ -7,7 +7,6 @@ import {
   hexToBytes,
   utf8ToBytes,
   type Argon2Profile,
-  type CallMedia,
   type CryptoBackend,
   type NativeCryptoDelegate,
 } from "@repo/shared";
@@ -15,6 +14,8 @@ import type { RemoteMode } from "../gen/companion__remoteHelp.ts";
 import type { AttestationStatus } from "../gen/companion__vaultManager.ts";
 
 export type ActiveViewerMode = Exclude<RemoteMode, "NoRemoteMode">;
+
+export type CallMedia = "VoiceOnly" | "VideoCall";
 
 export interface GraceVoipPlugin {
   readonly startTrustedCall: (options: {

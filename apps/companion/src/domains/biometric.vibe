@@ -1,4 +1,4 @@
-// spec/companion/remoteHelp.md, "Launching or upgrading remote screen help requires a fresh biometric step-up and authorized role"
+// spec/companion/remoteHelp.md, "Taking control needs a fresh biometric check, and every help mode stays within both role and access"
 import { biometricFresh, type HelpActor, type Machine } from "../../gen/companion__remoteHelp.effect.vibe"
 import type { CompanionNativeBridge } from "../nativePlugins.ts"
 import { bridgeCall, ensureAllowed } from "./session.vibe"

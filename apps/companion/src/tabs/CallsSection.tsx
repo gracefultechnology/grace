@@ -1,5 +1,5 @@
 // spec/companion/remoteHelp.md, "Story: Place trusted family calls and coordinate emergency response"
-import type { CallMedia } from "@repo/shared";
+import type { CallMedia } from "../nativePlugins.ts";
 import { Alert, Button, Input, Panel, SignalBadge } from "@repo/ui";
 import { Exit } from "effect";
 import { MessageSquare, Phone, PhoneOff, Video } from "lucide-react";

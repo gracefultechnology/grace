@@ -1,4 +1,4 @@
-// spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"; spec/companion/todayDigest.md, "Story: Follow the senior's daily rhythm without clinical diagnoses"; spec/companion/todayDigest.md, "Story: Monitor live tablet health and stuck-task alerts"; spec/companion/todayDigest.md, "Story: Respect CarePlanMode privacy boundaries on the Today tab"; spec/companion/sharedCalendar.md, "Story: Share events with Tell Senior announcements, transport inference and delivery receipts"; spec/companion/sharedCalendar.md, "Story: Honor senior Take it off veto and require reasons when deleting another author's event"; spec/companion/sharedCalendar.md, "Story: Sync external calendars while keeping personal caregiver events private"; spec/companion/servicesHub.md, "Story: Track active concierge requests and inspect itemized quotes"; spec/companion/servicesHub.md, "Story: Enforce caregiver co-sign above spend thresholds and protect home-service addresses"; spec/companion/remoteHelp.md, "Story: Launch biometric-gated remote screen sharing with live task-state sideband"; spec/companion/remoteHelp.md, "Story: Place trusted family calls and coordinate emergency response"; spec/companion/vaultManager.md, "Story: Gate all vault operations on biometrics and device attestation while isolating raw secrets"; spec/companion/vaultManager.md, "Story: Scan, verify and configure 5-scope document sharing and inspect the household audit log"; spec/companion/notifications.md, "Story: Route four alert tiers with zero marketing spam and zero PHI on push relays"
+// spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"; spec/companion/todayDigest.md, "Story: Follow the senior's daily rhythm without clinical diagnoses"; spec/companion/todayDigest.md, "Story: Monitor live tablet health and stuck-task alerts"; spec/companion/todayDigest.md, "Story: Respect CarePlanMode privacy boundaries on Home"; spec/companion/sharedCalendar.md, "Story: Share events with Tell Senior announcements, transport inference and delivery receipts"; spec/companion/sharedCalendar.md, "Story: Honor senior Take it off veto and require reasons when deleting another author's event"; spec/companion/sharedCalendar.md, "Story: Sync external calendars while keeping personal caregiver events private"; spec/companion/servicesHub.md, "Story: Track active concierge requests and inspect itemized quotes"; spec/companion/servicesHub.md, "Story: Enforce caregiver co-sign above spend thresholds and protect home-service addresses"; spec/companion/remoteHelp.md, "Story: Help on her screen from my phone only as far as I am allowed"; spec/companion/remoteHelp.md, "Story: Place trusted family calls and coordinate emergency response"; spec/companion/vaultManager.md, "Story: Gate all vault operations on biometrics and device attestation while isolating raw secrets"; spec/companion/vaultManager.md, "Story: Scan, verify and configure 5-scope document sharing and inspect the household audit log"; spec/companion/notifications.md, "Story: Route four alert tiers with zero marketing spam and zero PHI on push relays"
 import { assert, it } from "@effect/vitest"
 import * as TestClock from "effect/testing/TestClock"
 import { canChangeCarePlanMode } from "../gen/companion__todayDigest.effect.vibe"
@@ -60,6 +60,11 @@ function connected(fixture: EnclaveFixture = enclaveFixture(), bridge = permissi
   return companionApplication({ bridge, session: connectedAs("PrimaryCaregiver"), enclaveLayer: respondingEnclave(fixture) })
 }
 
+effect function sharingScreen(help: RemoteHelpMachine.Shape) {
+  try help.send({ type: "syncMyAccess", role: "PrimaryCaregiver", level: "HelpOnScreen" }, "CompanionHost")
+  try help.send({ type: "observeShare", phase: "LiveScreenSession" }, "CompanionHost")
+}
+
 effect function refusal<A, E>(action: A!E): unknown!! {
   const outcome = try exit(action)
   if (Exit.isSuccess(outcome)) return "succeeded"
@@ -71,18 +76,12 @@ it.effect(
   'Navigation, dynamic naming, token exclusivity and viewer-only RTC (spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent")',
   () =>
     effect {
-      const tabs: readonly CompanionTab[] = [
-        "TodayTab",
-        "CalendarTab",
-        "ServicesTab",
-        "HelpScreenTab",
-        "VaultCircleTab",
-      ]
+      const tabs: readonly CompanionTab[] = ["HomeTab", "CalendarTab", "PeopleTab"]
       const routes = new Set(tabs.map((tab) => tabRoute(tab)))
       const bridge = permissiveNativeBridge()
       const caps = try tryPromise(() => bridge.rtc.getCapabilities())
       try Effect.try(() => {
-        assert.strictEqual(routes.size, 5)
+        assert.strictEqual(routes.size, 3)
         assert.strictEqual(resolvedSeniorLabel(""), "Care recipient")
         assert.notStrictEqual(resolvedSeniorLabel(""), "Mum")
         assert.strictEqual(resolvedSeniorLabel("Arthur"), "Arthur")
@@ -108,9 +107,9 @@ it.effect(
         try today.send({ type: "changeCarePlanMode", nextMode: "Collaborative" }, "SeniorOwner")
         try today.send({ type: "renameSeniorProfile", nextName: "Arthur" }, "SeniorOwner")
         try today.send({ type: "recordRhythm", kind: "WakeUp", level: "SummaryOnly", minuteOfDay: 460 }, "TabletHost")
-        try today.send({ type: "recordRhythm", kind: "PillsLogged", level: "DetailedTimeline", minuteOfDay: 484 }, "TabletHost")
+        try today.send({ type: "recordRhythm", kind: "ReminderDue", level: "DetailedTimeline", minuteOfDay: 484 }, "TabletHost")
         try today.send(
-          { type: "updateTabletHealth", batteryPct: 62, wifi: "WifiConnected", lastSeenMin: 5, stuckTask: "StuckWebsitePrompt" },
+          { type: "updateTabletHealth", batteryPct: 62, wifi: "WifiConnected", lastSeenMin: 5, graceTalkMin: 0, stuckTask: "StuckWebsitePrompt" },
           "TabletHost",
         )
         const withStuck = try today.get()
@@ -185,6 +184,8 @@ it.effect(
       provide connected() {
         const shell = try CompanionShell
         const services = try ServicesHubMachine
+        const notSetUp = try exit(shell.requestService("HomeHandyman"))
+        try services.send({ type: "setVendorConfigured", domain: "HomeHandyman", on: true }, "ConciergeEngine")
         try shell.requestService("HomeHandyman")
         const requested = try services.get()
         const declineBeforeQuote = try exit(shell.declineQuote())
@@ -193,6 +194,7 @@ it.effect(
         try shell.declineQuote()
         const declined = try services.get()
         try Effect.try(() => {
+          assert.strictEqual(Exit.isFailure(notSetUp), true)
           assert.strictEqual(requested.phase, "Requested")
           assert.strictEqual(requested.quoteItemCount, 0)
           assert.strictEqual(Exit.isFailure(declineBeforeQuote), true)
@@ -205,7 +207,7 @@ it.effect(
 )
 
 it.effect(
-  'Help and Screen steps up biometrics, waits for the tablet, and records only what the device and server confirm (spec/companion/remoteHelp.md, "Story: Launch biometric-gated remote screen sharing with live task-state sideband"; spec/companion/remoteHelp.md, "Story: Place trusted family calls and coordinate emergency response")',
+  'Help and Screen steps up biometrics, waits for the tablet, and records only what the device and server confirm (spec/companion/remoteHelp.md, "Story: Help on her screen from my phone only as far as I am allowed"; spec/companion/remoteHelp.md, "Story: Place trusted family calls and coordinate emergency response")',
   () =>
     effect {
       const fixture = enclaveFixture()
@@ -229,12 +231,13 @@ it.effect(
         const shell = try CompanionShell
         const help = try RemoteHelpMachine
 
+        const beforeSharing = try exit(shell.requestRemoteScreen("CoPilotPointer"))
+        try sharingScreen(help)
         try shell.requestRemoteScreen("CoPilotPointer")
-        const waiting = try help.get()
-        try help.send({ type: "acceptScreenSession" }, "SeniorTablet")
-        try help.send({ type: "receiveSidebandUpdate", taskStatus: "SidebandProtectedRedacted" }, "SeniorTablet")
-        const redacted = try help.get()
-        const secondRequest = try exit(shell.requestRemoteScreen("ActiveTakeover"))
+        const pointing = try help.get()
+        try shell.requestRemoteScreen("ActiveTakeover")
+        const controlling = try help.get()
+        const sameAgain = try exit(shell.requestRemoteScreen("ActiveTakeover"))
         try shell.stopRemoteScreen()
         const stoppedHelp = try help.get()
 
@@ -254,14 +257,13 @@ it.effect(
         const resolvedHelp = try help.get()
 
         try Effect.try(() => {
-          assert.strictEqual(waiting.remotePhase, "RequestedScreen")
-          assert.strictEqual(waiting.activeMode, "NoRemoteMode")
-          assert.strictEqual(waiting.activeCaregiverRole, "PrimaryCaregiver")
-          assert.strictEqual(redacted.companionAccessibilityServiceBound, false)
-          assert.strictEqual(redacted.sidebandProtectedRedacted, true)
-          assert.strictEqual(redacted.activeMode, "CoPilotPointer")
-          assert.strictEqual(Exit.isFailure(secondRequest), true)
-          assert.strictEqual(stoppedHelp.remotePhase, "IdleHelp")
+          assert.strictEqual(Exit.isFailure(beforeSharing), true)
+          assert.strictEqual(pointing.helpMode, "CoPilotPointer")
+          assert.strictEqual(pointing.companionAccessibilityServiceBound, false)
+          assert.strictEqual(controlling.helpMode, "ActiveTakeover")
+          assert.strictEqual(controlling.controlStartedFresh, true)
+          assert.strictEqual(Exit.isFailure(sameAgain), true)
+          assert.strictEqual(stoppedHelp.helpMode, "NoRemoteMode")
           assert.strictEqual(Exit.isFailure(ringingRtt), true)
           assert.deepStrictEqual(rtt, { seq: 1, text: "On my way" })
           assert.strictEqual(callIds[0], callIds[1])
@@ -348,7 +350,7 @@ it.effect(
 )
 
 it.effect(
-  'Biometric denial blocks remote help and vault unlock, and a step-up lasts 120 seconds (spec/companion/remoteHelp.md, "Launching or upgrading remote screen help requires a fresh biometric step-up and authorized role"; spec/companion/vaultManager.md, "Biometric unlock and verified attestation gate every vault session and password mutation")',
+  'Biometric denial blocks remote help and vault unlock, and a step-up lasts 120 seconds (spec/companion/remoteHelp.md, "Taking control needs a fresh biometric check, and every help mode stays within both role and access"; spec/companion/vaultManager.md, "Biometric unlock and verified attestation gate every vault session and password mutation")',
   () =>
     effect {
       const base = permissiveNativeBridge()
@@ -370,22 +372,24 @@ it.effect(
         const help = try RemoteHelpMachine
         const vault = try VaultManagerMachine
 
-        const deniedHelp = try exit(shell.requestRemoteScreen("ViewOnly"))
+        try sharingScreen(help)
+        const deniedHelp = try exit(shell.requestRemoteScreen("ActiveTakeover"))
         const deniedUnlock = try exit(shell.unlockVault())
         const helpAfterDeny = try help.get()
         const vaultAfterDeny = try vault.get()
         bioVerified = true
-        try shell.requestRemoteScreen("ViewOnly")
+        try shell.requestRemoteScreen("ActiveTakeover")
         try shell.stopRemoteScreen()
         const promptsAfterFirst = prompts
         try TestClock.adjust("120 seconds")
         bioVerified = false
-        try shell.requestRemoteScreen("ViewOnly")
+        try shell.requestRemoteScreen("ActiveTakeover")
         const freshAt120 = biometricFresh(try help.get())
         try shell.stopRemoteScreen()
         const promptsAt120 = prompts
         try TestClock.adjust("1 second")
-        const expired = try exit(shell.requestRemoteScreen("ViewOnly"))
+        const viewWithoutCheck = try exit(shell.requestRemoteScreen("ViewOnly"))
+        const expired = try exit(shell.requestRemoteScreen("ActiveTakeover"))
         const helpAfterExpiry = try help.get()
 
         bioVerified = true
@@ -396,11 +400,13 @@ it.effect(
           assert.strictEqual(Exit.isFailure(deniedHelp), true)
           assert.strictEqual(Exit.isFailure(deniedUnlock), true)
           assert.strictEqual(helpAfterDeny.biometricVerifiedAt, -1)
-          assert.strictEqual(helpAfterDeny.remotePhase, "IdleHelp")
+          assert.strictEqual(helpAfterDeny.helpMode, "NoRemoteMode")
           assert.strictEqual(vaultAfterDeny.biometricUnlocked, false)
           assert.strictEqual(promptsAt120, promptsAfterFirst)
           assert.strictEqual(freshAt120, true)
+          assert.strictEqual(Exit.isSuccess(viewWithoutCheck), true)
           assert.strictEqual(Exit.isFailure(expired), true)
+          assert.strictEqual(helpAfterExpiry.helpMode, "ViewOnly")
           assert.strictEqual(helpAfterExpiry.clockSec >= 121, true)
           assert.strictEqual(biometricFresh(helpAfterExpiry), false)
           assert.strictEqual(vaultAfterUnlock.biometricUnlocked, true)
@@ -423,7 +429,7 @@ it.effect(
         const shell = try CompanionShell
         const vault = try VaultManagerMachine
         const unlock = try refusal(shell.unlockVault())
-        const remote = try refusal(shell.requestRemoteScreen("ViewOnly"))
+        const remote = try refusal(shell.requestRemoteScreen("ActiveTakeover"))
         const vaultState = try vault.get()
         try Effect.try(() => {
           assert.strictEqual(unlock, "This isn't available on this device.")
@@ -511,7 +517,7 @@ it.effect(
 )
 
 it.effect(
-  'A native or enclave failure leaves calls, remote help, the care plan, SOS and quiet hours as they were (spec/companion/remoteHelp.md, "Story: Launch biometric-gated remote screen sharing with live task-state sideband"; spec/companion/notifications.md, "Story: Route four alert tiers with zero marketing spam and zero PHI on push relays")',
+  'A native or enclave failure leaves calls, remote help, the care plan, SOS and quiet hours as they were (spec/companion/remoteHelp.md, "Story: Help on her screen from my phone only as far as I am allowed"; spec/companion/notifications.md, "Story: Route four alert tiers with zero marketing spam and zero PHI on push relays")',
   () =>
     effect {
       const base = permissiveNativeBridge()
@@ -553,6 +559,7 @@ it.effect(
         const today = try TodayDigestMachine
         const vault = try VaultManagerMachine
 
+        try sharingScreen(help)
         const failedCall = try exit(shell.startTrustedCall("VideoCall"))
         const failedRemote = try exit(shell.requestRemoteScreen("ActiveTakeover"))
         const failedQuiet = try exit(shell.setQuietHours(true))
@@ -617,15 +624,15 @@ it.effect(
           assert.strictEqual(Exit.isFailure(failedRemote), true)
           assert.strictEqual(Exit.isFailure(failedQuiet), true)
           assert.strictEqual(helpAfterFailures.callState, "CallIdle")
-          assert.strictEqual(helpAfterFailures.remotePhase, "IdleHelp")
+          assert.strictEqual(helpAfterFailures.helpMode, "NoRemoteMode")
           assert.strictEqual(notifyAfterFailedQuiet.quietHoursActive, false)
           assert.strictEqual(notifyAfterRecoveredQuiet.quietHoursActive, true)
           assert.strictEqual(Exit.isFailure(failedEnd), true)
           assert.strictEqual(Exit.isFailure(failedStop), true)
           assert.strictEqual(helpAfterFailedStops.callState, "CallRinging")
-          assert.strictEqual(helpAfterFailedStops.remotePhase, "RequestedScreen")
+          assert.strictEqual(helpAfterFailedStops.helpMode, "ActiveTakeover")
           assert.strictEqual(helpAfterRecovery.callState, "CallIdle")
-          assert.strictEqual(helpAfterRecovery.remotePhase, "IdleHelp")
+          assert.strictEqual(helpAfterRecovery.helpMode, "NoRemoteMode")
           assert.deepStrictEqual(stopCodes, [
             "remote_session_stopped_sla_breach",
             "remote_session_stopped_safe_zone",
@@ -638,9 +645,9 @@ it.effect(
             "remote_session_stopped_safe_zone",
           ])
           assert.strictEqual(hungReason, "Screen sharing couldn't be stopped. Try again.")
-          assert.strictEqual(helpAfterHungStop.remotePhase, "RequestedScreen")
+          assert.strictEqual(helpAfterHungStop.helpMode, "ViewOnly")
           assert.strictEqual(unrecordedStop, "Screen sharing stopped, but the household log couldn't be updated.")
-          assert.strictEqual(helpAfterUnrecordedStop.remotePhase, "IdleHelp")
+          assert.strictEqual(helpAfterUnrecordedStop.helpMode, "NoRemoteMode")
           assert.strictEqual(Exit.isFailure(blockedByRecord), true)
           assert.strictEqual(openedWhileUnrecorded, 0)
           assert.strictEqual(Exit.isFailure(failedPlan), true)
@@ -657,7 +664,7 @@ it.effect(
 )
 
 it.effect(
-  'A double tap starts one native call and one viewer, and a refused start leaves neither open (spec/companion/remoteHelp.md, "Story: Place trusted family calls and coordinate emergency response"; spec/companion/remoteHelp.md, "Story: Launch biometric-gated remote screen sharing with live task-state sideband")',
+  'A double tap starts one native call and one viewer, and a refused start leaves neither open (spec/companion/remoteHelp.md, "Story: Place trusted family calls and coordinate emergency response"; spec/companion/remoteHelp.md, "Story: Help on her screen from my phone only as far as I am allowed")',
   () =>
     effect {
       const base = permissiveNativeBridge()
@@ -696,6 +703,7 @@ it.effect(
       provide connected(enclaveFixture(), bridge) {
         const shell = try CompanionShell
         const help = try RemoteHelpMachine
+        try sharingScreen(help)
         entered = Promise.withResolvers<void>()
         release = Promise.withResolvers<void>()
         const call = try fork refusal(shell.startTrustedCall("VideoCall"))
@@ -730,7 +738,7 @@ it.effect(
         release = Promise.withResolvers<void>()
         const lateViewer = try fork exit(shell.requestRemoteScreen("ViewOnly"))
         try tryPromise(() => entered.promise)
-        try help.send({ type: "requestScreenSession", mode: "ViewOnly", preAuthorizedManaged: false }, "PrimaryCaregiver")
+        try help.send({ type: "chooseHelpMode", mode: "ViewOnly" }, "PrimaryCaregiver")
         release.resolve()
         const refusedViewer = try Fiber.join(lateViewer)
 

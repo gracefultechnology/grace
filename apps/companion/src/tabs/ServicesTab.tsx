@@ -42,7 +42,7 @@ function VerticalIcon({ domain }: { readonly domain: ServiceDomain }) {
 function servicePhaseLabel(services: ServicesHub): string {
   switch (services.phase) {
     case "ApprovedExecution":
-      return "Approved";
+      return "Sending";
     case "Dispatched":
       return `In progress · ETA ${services.etaMinutes} min`;
     case "CompletedService":
@@ -57,6 +57,8 @@ function servicePhaseLabel(services: ServicesHub): string {
       return "Needs approval";
     case "IdleService":
       return "Ready";
+    case "VendorFailed":
+      return "Didn't go through";
   }
 }
 

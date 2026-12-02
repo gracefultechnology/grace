@@ -1,4 +1,4 @@
-// spec/companion/remoteHelp.md, "Story: Launch biometric-gated remote screen sharing with live task-state sideband"; spec/companion/remoteHelp.md, "Story: Place trusted family calls and coordinate emergency response"
+// spec/companion/remoteHelp.md, "Story: Help on her screen from my phone only as far as I am allowed"; spec/companion/remoteHelp.md, "Story: Place trusted family calls and coordinate emergency response"
 import { resolvedSeniorLabel } from "../../gen/companion.ts";
 import type { TodayDigest } from "../../gen/companion__todayDigest.ts";
 import { NotConnected } from "../NotConnected.tsx";

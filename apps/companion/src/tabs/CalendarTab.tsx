@@ -88,6 +88,8 @@ function roleLabel(role: CalendarRole, seniorLabel: string): string {
       return seniorLabel;
     case "GraceAssistant":
       return "Grace";
+    case "RideVendorRelay":
+      return "Ride service";
   }
 }
 

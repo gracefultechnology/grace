@@ -1,5 +1,5 @@
 // spec/companion/remoteHelp.md, "Story: Place trusted family calls and coordinate emergency response"
-import type { CallMedia } from "@repo/shared"
+import type { CallMedia } from "../nativePlugins.ts"
 import { canEndFamilyCall, canStartFamilyCall, type Machine } from "../../gen/companion__remoteHelp.effect.vibe"
 import { FAMILY_ROLES, newId, type HouseholdSession } from "../companionTypes.ts"
 import type { CompanionNativeBridge } from "../nativePlugins.ts"

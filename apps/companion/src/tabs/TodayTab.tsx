@@ -1,5 +1,5 @@
 // spec/companion/todayDigest.md, "Story: Follow the senior's daily rhythm without clinical diagnoses"; spec/companion/todayDigest.md, "Story: Monitor live tablet health and stuck-task alerts"
-import { Alert, Button, Panel, SignalBadge } from "@repo/ui";
+import { Alert, Panel, SignalBadge } from "@repo/ui";
 import {
   Activity,
   BatteryCharging,
@@ -9,13 +9,14 @@ import {
   Utensils,
   Wifi,
 } from "lucide-react";
-import { resolvedSeniorLabel, type CompanionTab } from "../../gen/companion.ts";
-import type { RhythmKind, StuckTaskKind, TodayDigest } from "../../gen/companion__todayDigest.ts";
+import { resolvedSeniorLabel } from "../../gen/companion.ts";
+import { outcomeWords, shownOutcome, tabletOffline, type RhythmKind, type StuckTaskKind, type TodayDigest } from "../../gen/companion__todayDigest.ts";
 import { areaConnected, formatMinuteOfDay } from "../companionTypes.ts";
 import { NotConnected } from "../NotConnected.tsx";
 import { shallowEqual, useSession, useTodayDigestSelector } from "../useCompanion.ts";
 
 const selectTodayView = (today: TodayDigest) => ({
+  today,
   seniorName: today.seniorName,
   tabletReported: today.tabletReported,
   health: today.health,
@@ -23,16 +24,12 @@ const selectTodayView = (today: TodayDigest) => ({
   entries: today.entries,
 });
 
-export interface TodayTabProps {
-  readonly onOpenTab: (tab: CompanionTab) => void;
-}
-
 function rhythmLabel(kind: Exclude<RhythmKind, "DiagnosticScore">): string {
   switch (kind) {
     case "WakeUp":
       return "Woke up";
-    case "PillsLogged":
-      return "Medications checked in";
+    case "ReminderDue":
+      return "Reminder";
     case "MealLogged":
       return "Meal logged";
     case "ActivityNote":
@@ -57,7 +54,7 @@ function RhythmIcon({ kind }: { readonly kind: RhythmKind }) {
   switch (kind) {
     case "WakeUp":
       return <Sun aria-hidden size={18} strokeWidth={2.2} />;
-    case "PillsLogged":
+    case "ReminderDue":
       return <Pill aria-hidden size={18} strokeWidth={2.2} />;
     case "MealLogged":
       return <Utensils aria-hidden size={18} strokeWidth={2.2} />;
@@ -66,9 +63,9 @@ function RhythmIcon({ kind }: { readonly kind: RhythmKind }) {
   }
 }
 
-export function TodayTab({ onOpenTab }: TodayTabProps) {
+export function TodayTab() {
   const session = useSession();
-  const { seniorName, tabletReported, health, sharingEnabled, entries } = useTodayDigestSelector(selectTodayView, shallowEqual);
+  const { today, seniorName, tabletReported, health, sharingEnabled, entries } = useTodayDigestSelector(selectTodayView, shallowEqual);
 
   const seniorLabel = resolvedSeniorLabel(seniorName);
 
@@ -87,7 +84,7 @@ export function TodayTab({ onOpenTab }: TodayTabProps) {
           <h2 className="m-0 text-body font-bold text-foreground">{seniorLabel}&rsquo;s Tablet</h2>
           {tabletReported ? (
             <SignalBadge tone="signal" size="sm" dot>
-              {health.wifi === "WifiConnected" ? "Online" : health.wifi === "WifiWeak" ? "Weak Wi-Fi" : "Offline"}
+              {tabletOffline(today) ? "Offline" : health.wifi === "WifiWeak" ? "Weak Wi-Fi" : "Online"}
             </SignalBadge>
           ) : null}
         </div>
@@ -127,11 +124,6 @@ export function TodayTab({ onOpenTab }: TodayTabProps) {
               </span>
               <SignalBadge tone="warn" size="sm">Needs help</SignalBadge>
             </div>
-            <div className="flex flex-wrap gap-2">
-              <Button variant="prominent" size="md" className="min-h-11 rounded-full" onClick={() => onOpenTab("HelpScreenTab")}>
-                Help on Screen
-              </Button>
-            </div>
           </Alert>
         ) : null}
       </section>
@@ -157,7 +149,7 @@ export function TodayTab({ onOpenTab }: TodayTabProps) {
                   <span className="text-control font-bold text-foreground">{rhythmLabel(entry.kind)}</span>
                 </div>
                 <span className="text-detail font-semibold text-muted-foreground tabular-nums">
-                  {formatMinuteOfDay(entry.minuteOfDay)}
+                  {formatMinuteOfDay(entry.minuteOfDay)} · {outcomeWords(shownOutcome(today, entry))}
                 </span>
               </li>
             ))}

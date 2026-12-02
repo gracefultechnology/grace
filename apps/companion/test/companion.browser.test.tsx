@@ -1,4 +1,4 @@
-// spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"; spec/companion/todayDigest.md, "Story: Follow the senior's daily rhythm without clinical diagnoses"; spec/companion/sharedCalendar.md, "Story: Share events with Tell Senior announcements, transport inference and delivery receipts"; spec/companion/servicesHub.md, "Story: Enforce caregiver co-sign above spend thresholds and protect home-service addresses"; spec/companion/remoteHelp.md, "Story: Launch biometric-gated remote screen sharing with live task-state sideband"; spec/companion/vaultManager.md, "Story: Gate all vault operations on biometrics and device attestation while isolating raw secrets"; spec/companion/notifications.md, "Story: Route four alert tiers with zero marketing spam and zero PHI on push relays"
+// spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"; spec/companion/todayDigest.md, "Story: Follow the senior's daily rhythm without clinical diagnoses"; spec/companion/sharedCalendar.md, "Story: Share events with Tell Senior announcements, transport inference and delivery receipts"; spec/companion/servicesHub.md, "Story: Enforce caregiver co-sign above spend thresholds and protect home-service addresses"; spec/companion/remoteHelp.md, "Story: Help on her screen from my phone only as far as I am allowed"; spec/companion/vaultManager.md, "Story: Gate all vault operations on biometrics and device attestation while isolating raw secrets"; spec/companion/notifications.md, "Story: Route four alert tiers with zero marketing spam and zero PHI on push relays"
 import { Effect, Layer } from "effect";
 import { createRoot } from "react-dom/client";
 import { expect, it, onTestFinished } from "vitest";
@@ -40,6 +40,17 @@ const acceptingEnclave = Layer.succeed(EnclaveClient, {
   openBreakGlass: () => Effect.void,
 });
 
+function shareScreenWithHelp(runtime: Awaited<ReturnType<typeof mountCompanion>>) {
+  return runtime.runPromise(
+    Effect.flatMap(RemoteHelpMachine, (m) =>
+      Effect.all([
+        m.send({ type: "syncMyAccess", role: "PrimaryCaregiver", level: "HelpOnScreen" }, "CompanionHost"),
+        m.send({ type: "observeShare", phase: "LiveScreenSession" }, "CompanionHost"),
+      ]),
+    ),
+  );
+}
+
 async function mountCompanion(options: CompanionOptions = {}) {
   const container = document.createElement("div");
   document.body.appendChild(container);
@@ -59,9 +70,9 @@ it(`A fresh launch invents nothing (spec/companion/index.md, "Headers display th
   await expect.element(page.getByRole("heading", { level: 1 })).toHaveTextContent("Care recipient");
 
   const shown: string[] = [];
-  for (const tab of [/^Today/, /^Calendar/, /^Services/, /^Help & Screen/, /^Vault & Circle/]) {
+  for (const tab of [/^Home/, /^Calendar/, /^People/]) {
     await page.getByRole("button", { name: tab }).click();
-    await expect.element(page.getByText(NOT_CONNECTED)).toBeVisible();
+    await expect.element(page.getByText(NOT_CONNECTED).first()).toBeVisible();
     shown.push(document.body.textContent ?? "");
   }
   expect(shown.join(" ")).not.toMatch(/Margaret|\$\d|Cardiology|Lisinopril|Needs help|Utility|Online|Standby|Riverside|\d+%/);
@@ -73,20 +84,20 @@ it(`A fresh launch invents nothing (spec/companion/index.md, "Headers display th
 });
 
 it('A browser build refuses (spec/companion/vaultManager.md, "Biometric unlock and verified attestation gate every vault session and password mutation")', async () => {
-  await mountCompanion({ session: connectedAs("PrimaryCaregiver") });
+  const runtime = await mountCompanion({ session: connectedAs("PrimaryCaregiver") });
   const unavailable = page.getByText("This isn't available on this device.");
-  await page.getByRole("button", { name: /^Vault & Circle/ }).click();
+  await page.getByRole("button", { name: /^People/ }).click();
   await page.getByRole("button", { name: "Unlock Vault" }).click();
   await expect.element(unavailable).toBeVisible();
-  await page.getByRole("button", { name: /^Help & Screen/ }).click();
+  await shareScreenWithHelp(runtime);
+  await page.getByRole("button", { name: /^Home/ }).click();
   await page.getByRole("button", { name: "Take Control" }).click();
   await expect.element(unavailable).toBeVisible();
-  await page.getByRole("button", { name: /^Services/ }).click();
   await page.getByRole("switch", { name: "Quiet hours" }).click();
-  await expect.element(unavailable).toBeVisible();
+  await expect.element(unavailable.nth(1)).toBeVisible();
 });
 
-it('Exercises all 5 companion tabs end to end (spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent")', async () => {
+it('Exercises all 3 companion tabs end to end (spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent")', async () => {
   const runtime = await mountCompanion({
     bridge: permissiveNativeBridge(),
     session: connectedAs("PrimaryCaregiver"),
@@ -96,13 +107,7 @@ it('Exercises all 5 companion tabs end to end (spec/companion/index.md, "Story: 
   await expect.element(header).toHaveTextContent("Care recipient");
 
   const navButtons = document.querySelectorAll<HTMLButtonElement>("nav[aria-label='Companion navigation'] button[data-route]");
-  expect(Array.from(navButtons).map((btn) => btn.dataset.route)).toEqual([
-    "today",
-    "calendar",
-    "services",
-    "help-screen",
-    "vault-circle",
-  ]);
+  expect(Array.from(navButtons).map((btn) => btn.dataset.route)).toEqual(["home", "calendar", "people"]);
 
   await expect.element(page.getByText("No report from this tablet yet.")).toBeVisible();
   expect(document.body.textContent).not.toMatch(/\d%|Offline|ago/);
@@ -112,7 +117,7 @@ it('Exercises all 5 companion tabs end to end (spec/companion/index.md, "Story: 
         m.send({ type: "renameSeniorProfile", nextName: "Arthur" }, "SeniorOwner"),
         m.send({ type: "changeCarePlanMode", nextMode: "Collaborative" }, "SeniorOwner"),
         m.send(
-          { type: "updateTabletHealth", batteryPct: 62, wifi: "WifiConnected", lastSeenMin: 5, stuckTask: "StuckWebsitePrompt" },
+          { type: "updateTabletHealth", batteryPct: 62, wifi: "WifiConnected", lastSeenMin: 5, graceTalkMin: 0, stuckTask: "StuckWebsitePrompt" },
           "TabletHost",
         ),
       ]),
@@ -124,7 +129,9 @@ it('Exercises all 5 companion tabs end to end (spec/companion/index.md, "Story: 
   await expect.element(page.getByRole("switch", { name: "Activity sharing" })).not.toBeInTheDocument();
   await expect.element(page.getByRole("button", { name: "Dismiss" })).not.toBeInTheDocument();
 
-  await page.getByRole("button", { name: /^Services/ }).click();
+  await runtime.runPromise(
+    Effect.flatMap(ServicesHubMachine, (m) => m.send({ type: "setVendorConfigured", domain: "BillPayment", on: true }, "ConciergeEngine")),
+  );
   const carePlanGroup = page.getByRole("radiogroup", { name: "Care Plan Mode" });
   await expect.element(carePlanGroup).toBeVisible();
   expect(carePlanGroup.element().scrollWidth).toBeLessThanOrEqual(carePlanGroup.element().clientWidth);
@@ -169,20 +176,15 @@ it('Exercises all 5 companion tabs end to end (spec/companion/index.md, "Story: 
   );
   await expect.element(page.getByText("Private Only").first()).toBeVisible();
 
-  await page.getByRole("button", { name: /^Help & Screen/ }).click();
+  await page.getByRole("button", { name: /^Home/ }).click();
+  await expect.element(page.getByRole("button", { name: "Take Control" })).not.toBeInTheDocument();
+  await shareScreenWithHelp(runtime);
   await page.getByRole("button", { name: "Take Control" }).click();
-  await expect.element(page.getByText("Waiting for Arthur to approve")).toBeVisible();
-  await runtime.runPromise(
-    Effect.flatMap(RemoteHelpMachine, (m) =>
-      Effect.all([
-        m.send({ type: "acceptScreenSession" }, "SeniorTablet"),
-        m.send({ type: "receiveSidebandUpdate", taskStatus: "SidebandProtectedRedacted" }, "SeniorTablet"),
-      ]),
-    ),
-  );
-  await expect.element(page.getByText("Protected Screen")).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Stop Sharing" })).toBeVisible();
+  const controlling = await runtime.runPromise(Effect.flatMap(RemoteHelpMachine, (m) => m.get()));
+  expect(controlling.helpMode).toBe("ActiveTakeover");
   await page.getByRole("button", { name: "Stop Sharing" }).click();
-  await expect.element(page.getByText("Not sharing right now")).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Stop Sharing" })).not.toBeInTheDocument();
 
   await expect.element(page.getByRole("switch", { name: "Allow Drop-In" })).not.toBeInTheDocument();
   await expect.element(page.getByRole("button", { name: "End Call" })).not.toBeInTheDocument();
@@ -196,8 +198,8 @@ it('Exercises all 5 companion tabs end to end (spec/companion/index.md, "Story: 
   await expect.element(sendBtn).toBeEnabled();
   await sendBtn.click();
   await expect.element(page.getByText(/Ready to help/)).toBeVisible();
-  await page.getByRole("button", { name: /^Today/ }).click();
-  await page.getByRole("button", { name: /^Help & Screen/ }).click();
+  await page.getByRole("button", { name: /^Calendar/ }).click();
+  await page.getByRole("button", { name: /^Home/ }).click();
   await expect.element(page.getByText(/Ready to help/)).toBeVisible();
   await page.getByRole("button", { name: "End Call" }).click();
   await expect.element(page.getByRole("button", { name: "End Call" })).not.toBeInTheDocument();
@@ -216,7 +218,7 @@ it('Exercises all 5 companion tabs end to end (spec/companion/index.md, "Story: 
   await expect.element(page.getByText("Emergency Active")).not.toBeInTheDocument();
   await expect.element(page.getByText("Standby")).not.toBeInTheDocument();
 
-  await page.getByRole("button", { name: /^Vault & Circle/ }).click();
+  await page.getByRole("button", { name: /^People/ }).click();
   await page.getByRole("button", { name: "Unlock Vault" }).click();
   await expect.element(page.getByText("Unlocked")).toBeVisible();
 
@@ -235,8 +237,8 @@ it('Exercises all 5 companion tabs end to end (spec/companion/index.md, "Story: 
 
   await page.getByRole("button", { name: "View Activity Log" }).click();
   await expect.element(page.getByText("Password saved to vault")).toBeVisible();
-  await page.getByRole("button", { name: /^Today/ }).click();
-  await page.getByRole("button", { name: /^Vault & Circle/ }).click();
+  await page.getByRole("button", { name: /^Home/ }).click();
+  await page.getByRole("button", { name: /^People/ }).click();
   await expect.element(page.getByRole("region", { name: "Activity log" })).toBeVisible();
   await expect.element(page.getByText("No activity recorded.")).not.toBeInTheDocument();
   await page.getByRole("button", { name: "View Activity Log" }).click();
@@ -255,13 +257,13 @@ it(`Denied biometrics and reasoned deletes (spec/companion/sharedCalendar.md, "S
       },
     },
   });
-  await page.getByRole("button", { name: /^Help & Screen/ }).click();
+  await shareScreenWithHelp(runtime);
   await page.getByRole("button", { name: "Take Control" }).click();
   await expect.element(page.getByText("Biometric verification was cancelled or failed")).toBeVisible();
-  await expect.element(page.getByText("Not sharing right now")).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Stop Sharing" })).not.toBeInTheDocument();
   const helpState = await runtime.runPromise(Effect.flatMap(RemoteHelpMachine, (machine) => machine.get()));
   expect(helpState.biometricVerifiedAt).toBe(-1);
-  expect(helpState.remotePhase).toBe("IdleHelp");
+  expect(helpState.helpMode).toBe("NoRemoteMode");
 
   await runtime.runPromise(
     Effect.flatMap(SharedCalendarMachine, (m) =>

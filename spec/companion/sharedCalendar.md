@@ -1,6 +1,6 @@
 # Companion shared calendar and external sync
 
-The Calendar tab of the Caregiver Companion App (`apps/companion`) evolves Grace Companion Prototypes 1 and 2 into a shared senior-and-caregiver calendar backed by an immutable per-event audit history. Caregivers can create appointments, family visits, and reminders with location-inferred transport suggestions and a `"Tell [Senior]"` toggle that triggers proactive voice announcements and records info-blue Grace delivery receipts. The senior retains an immediate `"Take it off"` veto from the tablet, deleting another author's event always requires an explicit reason preserved in history, and connecting Google Calendar, Apple iCloud, Outlook/M365, or an `.ics` feed never leaks personal caregiver events into the shared household calendar.
+The Calendar tab of the Caregiver Companion App (`apps/companion`) is the senior's calendar shared with her circle, backed by an immutable per-event audit history: a month title, a week strip and the day's list, where reminder rows carry the outcome glyphs Home records and rides and visits are ordinary rows with a car or wrench icon. The **+** sheet adds an event (when, where, **Getting there**) or a reminder (an icon, a time and a repeat). Caregivers can create appointments, family visits, and reminders with location-inferred transport suggestions and a `"Tell [Senior]"` toggle that triggers proactive voice announcements and records info-blue Grace delivery receipts. The senior retains an immediate `"Take it off"` veto from the tablet, deleting another author's event always requires an explicit reason preserved in history, and connecting Google Calendar, Apple iCloud, Outlook/M365, or an `.ics` feed never leaks personal caregiver events into the shared household calendar.
 
 ## Story: Share events with Tell Senior announcements, transport inference and delivery receipts
 
@@ -8,10 +8,10 @@ The Calendar tab of the Caregiver Companion App (`apps/companion`) evolves Grace
 
 ### Creating an event infers transport for known locations and arms Grace delivery when enabled
 
-Creating an event records its author, kind, title, known place, inferred transport (`FamilyDriver` for Riverside Clinic, `TaxiRide` for Downtown Lab, `BusRoute` for Community Center, or `NoTransport` otherwise), and whether Grace should proactively tell the senior. Enabling `"Tell [Senior]"` sets the delivery receipt to `ReceiptPending`; disabling it before delivery returns the receipt to `ReceiptNone`. Once Grace delivers the announcement, the receipt becomes `ReceiptToldConfirmed` and is appended to the event's history.
+Creating an event records its author, kind, title, known place, inferred transport (`FamilyDriver` for Riverside Clinic, `TaxiRide` for Downtown Lab, `BusRoute` for Community Center, or `NoTransport` otherwise), and whether Grace should proactively tell the senior. Enabling `"Tell [Senior]"` sets the delivery receipt to `ReceiptPending`; disabling it before delivery returns the receipt to `ReceiptNone`. Once Grace delivers the announcement, the receipt becomes `ReceiptToldConfirmed` and is appended to the event's history. An event other than a reminder whose transport is a taxi or ride starts with its ride not booked, and its Getting there row says so in the warn tone until the ride is booked.
 
 ```quint
-type CalendarRole = SeniorOwner | PrimaryCaregiver | CaregiverEditor | FamilyMember | GraceAssistant
+type CalendarRole = SeniorOwner | PrimaryCaregiver | CaregiverEditor | FamilyMember | GraceAssistant | RideVendorRelay
 type EventPhase = NoEvent | ActiveEvent | DeletedEvent
 type EventKind = Appointment | FamilyVisit | Reminder | OtherEvent
 type TransportKind = NoTransport | FamilyDriver | TaxiRide | BusRoute | Walks
@@ -19,6 +19,9 @@ type GraceReceipt = ReceiptNone | ReceiptPending | ReceiptToldConfirmed | Receip
 type ExternalProvider = GoogleCal | AppleIcloud | OutlookM365 | IcsFeed
 type SyncDirection = BothWays | IntoDayOnly | OutToProviderOnly
 type ExternalVisibility = CaregiverPersonal | SharedWithSenior
+type ReminderIcon = PillIcon | WaterIcon | WalkIcon | MealIcon | PhoneIcon | OtherIcon
+type Repeat = Once | EveryDay | Weekdays | EveryFewHours
+type RideLink = NoRideNeeded | RideNotBooked | RideBooked
 
 type ExternalItem = {
   extId: str,
@@ -42,6 +45,10 @@ type SharedCalendar = {
   title: str,
   knownPlace: str,
   inferredTransport: TransportKind,
+  reminderIcon: ReminderIcon,
+  repeat: Repeat,
+  rideLink: RideLink,
+  rideRef: str,
   tellSenior: bool,
   graceReceipt: GraceReceipt,
   deletedBy: CalendarRole,
@@ -61,6 +68,10 @@ pure val initial: SharedCalendar = {
   title: "",
   knownPlace: "",
   inferredTransport: NoTransport,
+  reminderIcon: OtherIcon,
+  repeat: Once,
+  rideLink: NoRideNeeded,
+  rideRef: "",
   tellSenior: false,
   graceReceipt: ReceiptNone,
   deletedBy: SeniorOwner,
@@ -83,9 +94,16 @@ pure def canCreateSharedEvent(c: SharedCalendar, kind: EventKind, title: str, kn
   (by == SeniorOwner or by == PrimaryCaregiver or by == CaregiverEditor) and
   c.phase == NoEvent and title != ""
 
+pure def rideLinkFor(kind: EventKind, transport: TransportKind): RideLink =
+  if (kind != Reminder and transport == TaxiRide) RideNotBooked else NoRideNeeded
+
 pure def createSharedEvent(c: SharedCalendar, kind: EventKind, title: str, knownPlace: str, tellSenior: bool, by: CalendarRole): SharedCalendar = {
   val initialReceipt = if (tellSenior) ReceiptPending else ReceiptNone
   { ...c,
+    reminderIcon: OtherIcon,
+    repeat: Once,
+    rideLink: rideLinkFor(kind, suggestedTransportFor(knownPlace)),
+    rideRef: "",
     phase: ActiveEvent,
     author: by,
     kind: kind,
@@ -109,10 +127,10 @@ pure def setTellSenior(c: SharedCalendar, tellSenior: bool, by: CalendarRole): S
 
 pure def canSetTransport(c: SharedCalendar, transport: TransportKind, by: CalendarRole): bool =
   (by == SeniorOwner or by == PrimaryCaregiver or by == CaregiverEditor) and
-  c.phase == ActiveEvent and transport != c.inferredTransport
+  c.phase == ActiveEvent and transport != c.inferredTransport and c.kind != Reminder and c.rideLink != RideBooked
 
 pure def setTransport(c: SharedCalendar, transport: TransportKind, by: CalendarRole): SharedCalendar =
-  { ...c, inferredTransport: transport }
+  { ...c, inferredTransport: transport, rideLink: rideLinkFor(c.kind, transport) }
 
 pure def canRecordGraceDelivery(c: SharedCalendar, by: CalendarRole): bool =
   by == GraceAssistant and c.phase == ActiveEvent and c.tellSenior and c.graceReceipt == ReceiptPending
@@ -183,6 +201,79 @@ pure def stepHistoryNeverShrinks(before: SharedCalendar, after: SharedCalendar):
 
 pure def lawDeletingOtherAuthorWithoutReasonRefused(c: SharedCalendar, by: CalendarRole): bool =
   (c.phase == ActiveEvent and by != c.author) implies not(canDeleteSharedEvent(c, "", by))
+```
+
+## Story: Add reminders and book the ride to an appointment
+
+> As a caregiver, I want to add a reminder with a picture and a repeat that Mom
+> will hear, and to see an appointment's ride as booked only once the ride
+> service has confirmed it.
+
+### A reminder carries an icon and a repeat and never a ride
+
+A reminder made from the + sheet picks an icon (pill, water, walk, meal, phone or other), a repeat (once, every day, weekdays or every few hours) and whether Grace tells the senior. A reminder needs no ride and no transport.
+
+```quint
+pure def canCreateReminder(c: SharedCalendar, title: str, icon: ReminderIcon, repeat: Repeat, tellSenior: bool, by: CalendarRole): bool =
+  (by == SeniorOwner or by == PrimaryCaregiver or by == CaregiverEditor) and c.phase == NoEvent and title != ""
+
+pure def createReminder(c: SharedCalendar, title: str, icon: ReminderIcon, repeat: Repeat, tellSenior: bool, by: CalendarRole): SharedCalendar = {
+  val initialReceipt = if (tellSenior) ReceiptPending else ReceiptNone
+  { ...c,
+    phase: ActiveEvent,
+    author: by,
+    kind: Reminder,
+    title: title,
+    knownPlace: "",
+    inferredTransport: NoTransport,
+    reminderIcon: icon,
+    repeat: repeat,
+    rideLink: NoRideNeeded,
+    rideRef: "",
+    tellSenior: tellSenior,
+    graceReceipt: initialReceipt,
+    history: c.history.append({ seqNum: c.nextSeq, actor: by, changeKind: "created", reason: "", receipt: initialReceipt }),
+    nextSeq: c.nextSeq + 1 }
+}
+
+pure def alwaysReminderNeedsNoRide(c: SharedCalendar): bool =
+  c.kind == Reminder implies c.rideLink == NoRideNeeded
+```
+
+### An appointment's ride shows as booked only once the ride service confirmed it
+
+Booking from the Getting there row is the caregiver's own tap on the Co-sign sheet. The calendar marks the ride booked, with the car icon, only when the ride service's confirmation with its reference arrives; until then the row keeps saying the ride is not booked.
+
+```quint
+pure def canRideConfirmed(c: SharedCalendar, ref: str, by: CalendarRole): bool =
+  by == RideVendorRelay and c.phase == ActiveEvent and c.rideLink == RideNotBooked and ref != ""
+
+pure def rideConfirmed(c: SharedCalendar, ref: str, by: CalendarRole): SharedCalendar =
+  { ...c, rideLink: RideBooked, rideRef: ref }
+
+pure def alwaysRideBookedOnlyWithVendorReference(c: SharedCalendar): bool =
+  (c.rideLink == RideBooked) iff (c.rideRef != "")
+
+pure def stepRideBookedOnlyFromVendor(before: SharedCalendar, via: str, after: SharedCalendar): bool =
+  (after.rideLink == RideBooked and before.rideLink != RideBooked) implies via == "rideConfirmed"
+
+pure def lawCaregiverCannotMarkRideBooked(c: SharedCalendar, ref: str): bool =
+  not(canRideConfirmed(c, ref, PrimaryCaregiver)) and not(canRideConfirmed(c, ref, GraceAssistant))
+
+pure val refValues = Set("", "UB-88213")
+
+pure def sometimesReminderWithRepeat(c: SharedCalendar): bool =
+  c.phase == ActiveEvent and c.kind == Reminder and c.repeat == EveryDay and c.reminderIcon == PillIcon
+
+pure def sometimesAppointmentRideBooked(c: SharedCalendar): bool =
+  c.phase == ActiveEvent and c.rideLink == RideBooked
+
+pure val eval_witness_sometimesReminderWithRepeat =
+  ("createReminder", "Dr. Patel", PillIcon, EveryDay, true, PrimaryCaregiver)
+
+pure val eval_witness_sometimesAppointmentRideBooked = (
+  ("createSharedEvent", Appointment, "Dr. Patel", "Downtown Lab", true, PrimaryCaregiver),
+  ("rideConfirmed", "UB-88213", RideVendorRelay))
 ```
 
 ## Story: Sync external calendars while keeping personal caregiver events private

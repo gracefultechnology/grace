@@ -1,7 +1,6 @@
-// spec/companion/remoteHelp.md, "Story: Launch biometric-gated remote screen sharing with live task-state sideband"
+// spec/companion/remoteHelp.md, "Story: Help on her screen from my phone only as far as I am allowed"
 import {
-  canRequestScreenSession,
-  canStopScreenSession,
+  canChooseHelpMode,
   roleMayUseMode,
   type Machine,
 } from "../../gen/companion__remoteHelp.effect.vibe"
@@ -48,14 +47,14 @@ export effect function makeRemoteActions(
       try ensureAllowed(roleMayUseMode(by, mode), "Your role in this household can't do that.")
       return try unlessBusy(starting, effect {
         try sendRecords
-        try stepUp(by)
+        if (mode === "ActiveTakeover") try stepUp(by)
         try ensureAllowed(
-          canRequestScreenSession(try help.get(), mode, false, by),
-          "A screen session is already open.",
+          canChooseHelpMode(try help.get(), mode, by),
+          "Screen help isn't open for that right now.",
         )
         try bridgeCall("GraceRtc", () => bridge.rtc.openViewerSession({ mode }))
         try Effect.tapError(
-          help.send({ type: "requestScreenSession", mode, preAuthorizedManaged: false }, by),
+          help.send({ type: "chooseHelpMode", mode }, by),
           () => Effect.ignore(stopViewer),
         )
       })
@@ -63,10 +62,10 @@ export effect function makeRemoteActions(
     effect stopRemoteScreen() {
       const by = try actorFor(session, "remote", FAMILY_ROLES)
       const stopped = try unlessBusy(stopping, effect {
-        try ensureAllowed(canStopScreenSession(try help.get(), by), "There is no active screen sharing session to stop")
+        try ensureAllowed(canChooseHelpMode(try help.get(), "NoRemoteMode", by), "There is no active screen sharing session to stop")
         const ended = timeout(stopViewer, "5 seconds") catch () => ({ stopped: false, teardownMs: 0 })
         try Ref.update(unsent, (records) => [...records, stopRecord(ended.stopped ? ended.teardownMs : 0)])
-        if (ended.stopped) try help.send({ type: "stopScreenSession" }, by)
+        if (ended.stopped) try help.send({ type: "chooseHelpMode", mode: "NoRemoteMode" }, by)
         return ended.stopped
       })
       const recorded = Effect.as(sendRecords, true) catch () => false

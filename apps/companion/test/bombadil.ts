@@ -1,18 +1,18 @@
-// spec/companion/index.md, "The companion app exposes the five locked primary tabs on distinct routes"; spec/companion/index.md, "Headers display the senior's chosen name and never hardcode Mum"; spec/companion/index.md, "Ink black #141414 is reserved exclusively for Stop and Emergency Cancel"; spec/companion/todayDigest.md, "Only non-diagnostic wellness rhythm entries enter the Today timeline"
+// spec/companion/index.md, "The companion app exposes three primary tabs on distinct routes"; spec/companion/index.md, "Headers display the senior's chosen name and never hardcode Mum"; spec/companion/index.md, "Ink black #141414 is reserved exclusively for Stop and Emergency Cancel"; spec/companion/todayDigest.md, "Only non-diagnostic wellness rhythm entries enter the Today timeline"
 import { always } from "@antithesishq/bombadil";
 import { extract } from "@antithesishq/bombadil/browser";
 
 export * from "@antithesishq/bombadil/browser/defaults";
 
-const EXPECTED_ROUTES = ["today", "calendar", "services", "help-screen", "vault-circle"];
+const EXPECTED_ROUTES = ["home", "calendar", "people"];
 
-const fiveTabsDistinct = extract(({ document }) => {
+const threeTabsDistinct = extract(({ document }) => {
   const buttons = Array.from(
     document.querySelectorAll<HTMLButtonElement>("nav[aria-label='Companion navigation'] button[data-route]"),
   );
   if (buttons.length !== EXPECTED_ROUTES.length) return false;
   const routes = buttons.map((button) => button.dataset.route ?? "");
-  return routes.every((route, idx) => route === EXPECTED_ROUTES[idx]) && new Set(routes).size === 5;
+  return routes.every((route, idx) => route === EXPECTED_ROUTES[idx]) && new Set(routes).size === EXPECTED_ROUTES.length;
 });
 
 const headerUsesDynamicName = extract(({ document }) => {
@@ -41,7 +41,7 @@ const todayHasZeroDiagnosticScores = extract(({ document }) => {
   return !/\b(?:DiagnosticScore|MMSE|MoCA|PHQ-9|GAD-7|diagnosis score|clinical score)\b/i.test(text);
 });
 
-export const fiveLockedTabsHaveDistinctRoutes = always(() => fiveTabsDistinct.current);
+export const threeTabsHaveDistinctRoutes = always(() => threeTabsDistinct.current);
 export const headerNeverHardcodesMum = always(() => headerUsesDynamicName.current);
 export const stopInkReservedForStopSafeZoneOnly = always(() => stopInkExclusiveToSafeZone.current);
 export const todayDigestNeverShowsDiagnosticScores = always(() => todayHasZeroDiagnosticScores.current);
