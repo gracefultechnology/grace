@@ -265,13 +265,15 @@ repeats is a question. It is offered
 while Grace is ready or already speaking, never while she is listening or a
 submitted message still awaits its reply, so it cannot fence that reply out.
 The written response remains in the same transcript rather than becoming a new
-answer.
+answer. The host repeats only a reply that a lost connection cut off.
 
 ```quint
 pure def latestGraceText(c: Conversation): str =
-  c.messages.foldl("", (latest, message) => if (message.author == GraceMessage) message.text else latest)
+  c.messages.foldl("", (latest, message) => if (message.author == GraceMessage and not(toldByTablet(message))) message.text else latest)
 pure def canRepeatReply(c: Conversation, audible: bool, by: ConversationActor): bool =
-  by == ConversationUser and audible and latestGraceText(c) != "" and (c.turn == Ready or c.turn == Speaking)
+  audible and latestGraceText(c) != "" and
+  (if (by == ConversationUser) c.turn == Ready or c.turn == Speaking
+   else c.turn == Ready and not(c.voice) and c.draft == "" and tabletSaidLast(c))
 pure def repeatReply(c: Conversation, audible: bool, by: ConversationActor): Conversation =
   { ...c, voice: false, turn: Speaking, generation: c.generation + 1 }
 pure def stepRepeatNeverOpensListening(before: Conversation, via: str, after: Conversation): bool =
@@ -551,7 +553,14 @@ exchange. The session closes when the exchange ends. Her audio is sent only whil
 while Grace listens, while Grace speaks with the microphone on so that she can
 be interrupted, and while Grace waits for the answer to a question she asked
 aloud in it. No reply, finished speech, failure or turn the
-host starts turns the microphone on.
+host starts turns the microphone on. To shorten the wait when she opens Grace
+or taps Talk, the tablet may prepare one session for the signed-in person
+who agreed to the voice notice. Preparation requires Grace in the foreground,
+a touch in the last two minutes, an available microphone, and both the speech
+exchange and Passwords closed. If the account changes before preparation,
+the incoming person needs their own consent. A prepared session opens no
+audio connection. Only its owner can use it, for one exchange, while it has
+enough time left to connect.
 
 ```quint
 pure def sendsHerVoice(c: Conversation): bool = c.voice and (c.turn == Listening or c.turn == Speaking)
@@ -577,7 +586,9 @@ pure val firstWordLimitMs = 8000
 
 The words heard so far are shown in the dock while she talks, for the current
 exchange only. They live in the host beside the microphone level, never in the
-draft or the transcript, and only the complete utterance becomes a request.
+draft or the transcript while she talks, and only the complete utterance
+becomes a request. The one exception is a connection lost while she talks,
+which keeps them in the draft.
 
 ```quint
 pure def showsHeardWords(c: Conversation, token: int, owner: AudioOwner): bool =
@@ -595,9 +606,12 @@ microphone, such as a video visit, ends Grace's listening, so the two never
 share it and words meant for the call never reach Grace.
 
 ```quint
-type SpeechFailure = NoInternet | SignedOut | NoAllowance | ServiceBusy | MicrophoneProblem | WebsiteMicrophone | CannotPlay
+type SpeechFailure = NoInternet | WifiWithoutInternet | WordsKept | WordsKeptOnWifi | SignedOut | NoAllowance | ServiceBusy | MicrophoneProblem | WebsiteMicrophone | CannotPlay
 pure def speechFailureText(failure: SpeechFailure): str = match failure {
-  | NoInternet => "I can't talk while the tablet is offline. Open Wi-Fi to connect again."
+  | NoInternet => "Grace needs the internet to talk. Connect to Wi-Fi and she'll be right back."
+  | WifiWithoutInternet => "Your Wi-Fi is connected, but the internet isn't coming through. Grace will be right back when it does."
+  | WordsKept => "Grace lost the internet. Your words are kept below. Connect to Wi-Fi and she'll be right back."
+  | WordsKeptOnWifi => "Grace lost the internet. Your words are kept below. She'll be right back when the internet is."
   | SignedOut => "I can't talk until you sign in to your Grace account again."
   | NoAllowance => "I can't talk any more today. You can still type."
   | ServiceBusy => "My voice service is busy right now. Tap Talk to try again, or type."
@@ -607,6 +621,95 @@ pure def speechFailureText(failure: SpeechFailure): str = match failure {
 }
 pure def lawSpeechFailuresAreExplainedDistinctly(failure: SpeechFailure, other: SpeechFailure): bool =
   speechFailureText(failure) != "" and (failure != other implies speechFailureText(failure) != speechFailureText(other))
+```
+
+### Offline, the no-internet message offers the tablet's one step
+
+The no-internet message is the tablet's own, written because Grace cannot
+answer: it speaks of her by name, in a grey bubble, and stays grey once the
+tablet is online. It tells Wi‑Fi without internet apart from no Wi‑Fi, and
+says when her words were kept. While the tablet is not connected, the newest
+such message carries the tablet's one step, Connect or, on Wi‑Fi without
+internet, Get help, which closes Grace and opens its Settings page. Other
+messages offer no step, and once the tablet is online the message stays and
+its step goes. Grace never reads these messages as her own: they are not sent
+to her, and Repeat skips them.
+
+```quint
+pure def toldByTablet(message: Message): bool =
+  message.author == GraceMessage and
+  (message.text == speechFailureText(NoInternet) or message.text == speechFailureText(WifiWithoutInternet) or
+   message.text == speechFailureText(WordsKept) or message.text == speechFailureText(WordsKeptOnWifi))
+pure def offlineFailure(onWifi: bool, kept: bool): SpeechFailure =
+  if (kept) (if (onWifi) WordsKeptOnWifi else WordsKept) else (if (onWifi) WifiWithoutInternet else NoInternet)
+pure def lawOfflineFailuresAreToldByTheTablet(onWifi: bool, kept: bool): bool =
+  toldByTablet({ author: GraceMessage, text: speechFailureText(offlineFailure(onWifi, kept)) })
+pure def offersConnect(online: bool, message: Message): bool = not(online) and toldByTablet(message)
+pure def lawConnectIsOfferedOnlyOffline(author: MessageAuthor, text: str): bool =
+  not(offersConnect(true, { author: author, text: text })) and
+  offersConnect(false, { author: GraceMessage, text: speechFailureText(NoInternet) })
+```
+
+### Losing the connection, or Send without it, shows the no-internet message and keeps the draft
+
+When the connection drops while Grace is open, the no-internet message is
+written at once. Send without a connection writes the same message and sends
+nothing: the words stay in the field for her to send once the tablet is
+online. The message is not repeated while it is already the newest one, and
+no draft sends by itself when the connection comes back. Words she was saying
+when it dropped join the draft, after any words already there, and are never
+sent without her.
+
+```quint
+pure def canKeepHeard(c: Conversation, token: int, text: str, by: ConversationActor): bool =
+  by == ConversationRuntime and token == c.generation and c.turn == Ready and not(c.voice) and text != ""
+pure def keepHeard(c: Conversation, token: int, text: str, by: ConversationActor): Conversation =
+  { ...c, draft: text, draftRevision: c.draftRevision + 1 }
+pure def stepKeptWordsAreNeverSent(before: Conversation, via: str, after: Conversation): bool =
+  via == "keepHeard" implies after.messages == before.messages and after.turn == Ready and not(after.voice)
+pure def lawNoInternetKeepsTheDraft(c: Conversation): bool =
+  val told = speechFailure(c, c.generation, NoInternet, ConversationRuntime)
+  told.draft == c.draft and told.draftRevision == c.draftRevision
+```
+
+### Back online, Grace answers the question she missed or says her cut-off reply again
+
+A question still unanswered when the connection dropped is answered once it
+is back, below the tablet's message, if Grace is open, or when Ask Grace next
+opens her, which then takes the place of her greeting. A reply she was saying stays whole, and she says it again from its
+start. Neither happens once she has a draft or has said or chosen something
+since. An answer picked up this way only answers: the host gives the turn no
+request of hers, so it acts on nothing.
+
+```quint
+pure def latestSaid(c: Conversation): Message =
+  c.messages.foldl(emptyHumanMessage, (latest, m) => if (toldByTablet(m)) latest else m)
+pure def tabletSaidLast(c: Conversation): bool =
+  c.messages.foldl(false, (told, m) => toldByTablet(m))
+pure def unanswered(c: Conversation): bool =
+  tabletSaidLast(c) and latestSaid(c).author == HumanMessage and latestSaid(c).text != ""
+pure def canAnswerAgain(c: Conversation, token: int, by: ConversationActor): bool =
+  by == ConversationRuntime and token == c.generation and c.turn == Ready and not(c.voice) and c.draft == "" and unanswered(c)
+pure def answerAgain(c: Conversation, token: int, by: ConversationActor): Conversation =
+  { ...c, turn: Thinking, generation: c.generation + 1, unusable: 0, question: false, answers: List(), streamed: 0, origin: HerRequest }
+pure def stepAnsweringAgainAddsNoWords(before: Conversation, via: str, after: Conversation): bool =
+  via == "answerAgain" implies after.messages == before.messages and not(after.voice)
+```
+
+### Offline, every failure is told as no internet
+
+Grace's voice and replies are in the cloud, so while the tablet is not
+connected any failure, whether of listening, of the wake phrase or of a
+reply to what she typed or asked help with, is told with the no-internet
+sentence, never as a busy service or a misheard word. Online, each failure
+keeps its own sentence.
+
+```quint
+pure def failureWhile(online: bool, onWifi: bool, failure: SpeechFailure): SpeechFailure =
+  if (online) failure else offlineFailure(onWifi, false)
+pure def lawOfflineFailuresSpeakOfTheConnection(online: bool, onWifi: bool, failure: SpeechFailure): bool =
+  (not(online) implies failureWhile(online, onWifi, failure) == offlineFailure(onWifi, false)) and
+  (online implies failureWhile(online, onWifi, failure) == failure)
 ```
 
 ### A speech failure while she talks, Grace speaks, speech is paused or Grace is idle tells her and leaves Type usable
@@ -710,6 +813,8 @@ pure def sometimesActionRecorded(c: Conversation): bool = c.messages.some(m => m
 The workspace transcript is the only conversation history. Each turn sends
 its last 24 messages to the agent, which keeps no copy of its own: never more
 than 24, all of them while the transcript is shorter, and always the newest.
+Grace sends the request without an output token limit, so the selected
+provider determines the available completion length.
 
 ```quint
 pure val historyMessages = 24

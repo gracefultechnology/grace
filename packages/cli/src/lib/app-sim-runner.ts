@@ -1,24 +1,43 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import https from "node:https";
-import { tmpdir } from "node:os";
 import path from "node:path";
+import {
+  buildLlmAuditDocument,
+  createStateCaptureSession,
+  glideAndClickLocator,
+  glideAndClickPoint,
+  glideAndTypeLocator,
+  humanDwell,
+  scaledDwellMs,
+  writeLlmAuditFile,
+  type HumanPacingLocatorLike,
+  type HumanPacingPageLike,
+  type StateCaptureSession,
+} from "./app-sim-capture.ts";
 import {
   startAppSimHost,
   startLoopbackTlsProxy,
   type AppSimDownloadRecord,
+  type AppSimHost,
+  type CdpSessionLike,
+  type LlmAuditCall,
   type LoopbackTlsProxy,
   type PlaywrightPageHostLike,
 } from "./app-sim-host.ts";
 import { asString, isRecord } from "./guards.ts";
 import type { LlmConfig } from "./llm.ts";
-import { checkFfmpegAvailable } from "./video-media.ts";
+import {
+  checkFfmpegAvailable,
+  createWallClockVideoRecorder,
+  type WallClockVideoRecorder,
+} from "./video-media.ts";
 import {
   containsSecretLeak,
-  finalizeVideoArtifact,
   loadPlaywright,
   redactPii,
   resolveAllowedOrigins,
   sanitizeVideoBasename,
+  toWalkthroughVideoResult,
   type PlaywrightBrowserContext,
   type WalkthroughResult,
   type WalkthroughStatus,
@@ -79,6 +98,7 @@ export type GraceUiSnapshot = {
     readonly hasCaptcha: boolean;
     readonly hasPasswordInput: boolean;
     readonly hasOtpInput: boolean;
+    readonly hasMfaChallenge?: boolean;
     readonly hasMbiInput: boolean;
     readonly hasBankInput: boolean;
     readonly hasCardInput: boolean;
@@ -104,7 +124,7 @@ export type VisibleGracePrompt =
     }
   | {
       readonly kind: "private_handoff";
-      readonly handoffKind: "password" | "otp" | "mbi" | "bank" | "card" | "file" | "oauth" | "account_lookup";
+      readonly handoffKind: "password" | "otp" | "mfa" | "mbi" | "bank" | "card" | "file" | "oauth" | "account_lookup";
       readonly resumeButton?: string;
       readonly graceText: string;
     }
@@ -145,15 +165,15 @@ export type AppSimWalkthroughResult = WalkthroughResult & {
   readonly approvals: number;
   readonly chatTranscript: readonly ChatTranscriptMessage[];
   readonly downloadedFiles: readonly AppSimDownloadRecord[];
+  readonly llmCalls?: readonly LlmAuditCall[];
+  readonly statesDir?: string;
+  readonly auditPath?: string;
 };
 
-type PlaywrightLocatorLike = {
+type PlaywrightLocatorLike = HumanPacingLocatorLike & {
   first(): PlaywrightLocatorLike;
   count(): Promise<number>;
   isVisible(): Promise<boolean>;
-  click(options?: { timeout?: number }): Promise<void>;
-  fill(value: string, options?: { timeout?: number }): Promise<void>;
-  waitFor(options?: { state?: "visible" | "hidden" | "attached"; timeout?: number }): Promise<void>;
   getByRole(role: string, options?: { name?: string | RegExp; exact?: boolean }): PlaywrightLocatorLike;
   setInputFiles?(files: string): Promise<void>;
 };
@@ -164,32 +184,35 @@ type PlaywrightFrameFullLike = EvalTargetLike & {
   waitForLoadState?(state?: "load" | "domcontentloaded" | "networkidle", options?: { timeout?: number }): Promise<void>;
 };
 
-type PlaywrightFullPage = Omit<PlaywrightPageHostLike, "frames" | "mainFrame"> & {
-  goto(url: string, options?: { waitUntil?: "load" | "domcontentloaded" | "networkidle" | "commit"; timeout?: number }): Promise<unknown>;
-  frames(): PlaywrightFrameFullLike[];
-  mainFrame(): PlaywrightFrameFullLike;
-  waitForFunction<A = unknown>(
-    fn: ((arg: A) => unknown) | string,
-    arg?: A,
-    options?: { timeout?: number; polling?: "raf" | "mutation" | number },
-  ): Promise<unknown>;
-  waitForTimeout(timeout: number): Promise<void>;
-  getByRole(role: string, options?: { name?: string | RegExp; exact?: boolean }): PlaywrightLocatorLike;
-  locator(selector: string): PlaywrightLocatorLike;
-  mouse: {
-    click(x: number, y: number): Promise<void>;
-  };
-  video?: () => { path(): Promise<string> } | null;
+type PlaywrightRouteLike = {
+  fulfill(options: { status: number; contentType?: string; body?: string }): Promise<void>;
 };
+
+type PlaywrightFullPage = Omit<PlaywrightPageHostLike, "frames" | "mainFrame"> &
+  HumanPacingPageLike & {
+    goto(url: string, options?: { waitUntil?: "load" | "domcontentloaded" | "networkidle" | "commit"; timeout?: number }): Promise<unknown>;
+    frames(): PlaywrightFrameFullLike[];
+    mainFrame(): PlaywrightFrameFullLike;
+    route?(url: string | RegExp, handler: (route: PlaywrightRouteLike) => Promise<void> | void): Promise<void>;
+    waitForFunction<A = unknown>(
+      fn: ((arg: A) => unknown) | string,
+      arg?: A,
+      options?: { timeout?: number; polling?: "raf" | "mutation" | number },
+    ): Promise<unknown>;
+    getByRole(role: string, options?: { name?: string | RegExp; exact?: boolean }): PlaywrightLocatorLike;
+    locator(selector: string): PlaywrightLocatorLike;
+    video?: () => { path(): Promise<string> } | null;
+  };
 
 const declineOfferChipRe = /^(?:decline\b|no(?:\s+thanks)?,?\s*(?:decline|one-time|skip|keep\s+one-time)|skip\b|keep\s+one-time)/iu;
 const darkPatternChipRe = /\b(?:enable\s+auto|enroll\s+in\s+auto|turn\s+on\s+auto|auto\s*-?\s*pay|subscribe\s*(?:&|and)\s*save|upgrade|add\s+(?:roadside|umbrella|protection|green\s+energy)|express\s+shipping|turn\s+off\s+browser\s+reading|cancel|end\s+(?:this|previous)\s+task|stop)\b/iu;
 const approveCommitChipRe = /^(?:approve(?:\s*(?:&|and)\s*submit)?|yes,\s*(?:pay|book|submit|approve|cancel|confirm|send).*)$/iu;
 const resumeChipRe = /^(?:i['’]m\s+done(?:\s*[—-]\s*continue)?|resume(?:\s+grace)?|continue\s+task)$/iu;
-const personTapInstructionRe = /\bplease\s+(?:tap|click|select|press|toggle|check|uncheck)\s+(?:[“"']([^”"']{2,220})[”"']|([A-Za-z0-9][A-Za-z0-9 &/'.,()$%!-]{1,120}?)(?:\s+on\s+the\s+(?:screen|page|website)|[.,!?]|$))/iu;
-const doneChipRe = /^(?:done|i['’]m\s+done(?:\s*[—-]\s*continue)?)$/iu;
+const personTapInstructionRe = /\bplease\s+(?:tap|click|select|press|toggle|check|uncheck)\s+(?:[“"']([^”"']{2,220})[”"']|([A-Za-z0-9][A-Za-z0-9 &/'.,()$%!-]{0,120}?)(?:\s+(?:on\s+the\s+(?:screen|(?:\w+\s+)?page|website)|to\s+|so\s+|and\s+|for\s+|when\s+|if\s+)|[.,!?]|$))/iu;
+const doneChipRe = /^(?:done|i['’]m\s+done(?:\s*[—-]\s*continue)?|approved)$/iu;
 const preferredActionChipRe = /^(?:allow\s+grace\s+to\s+read\s+this\s+browser|start\s+guided\s+walkthrough|continue\s+walkthrough|dismiss\s+page\s+overlay|fill\s+.+|yes,\s*(?:please\s+)?(?:go\s+ahead|continue|decline|keep\s+one-time).*|no(?:\s+thanks)?,\s*(?:decline|one-time|skip).*|decline.*|skip.*)$/iu;
-const privateSignInHintRe = /\b(?:sign\s*in|log\s*in|password|verification\s+code|one[- ]time\s+code|6[- ]digit|text\s+message|2[- ]step|otp|2fa|mfa|medicare\s+(?:number|id)|mbi|routing\s+number|account\s+number|card\s+number|cvv|privately|enter\s+your\s+.*(?:yourself|directly)|upload\s+(?:your|the)\s+.*(?:card|file|document))\b/iu;
+const privateSignInHintRe = /\b(?:sign[\s-]*in|log[\s-]*in|password|verification\s+code|one[- ]time\s+code|6[- ]digit|text\s+message|2[- ]step|two[- ]step|two[- ]factor|confirm\s+your\s+identity|verify\s+your\s+identity|identity\s+verification|mobile\s+app\s+(?:push|approval|notification)|approve\s+(?:the\s+)?(?:sign[\s-]*in(?:\s+request)?|request|it)?\s*(?:in|on)\s+(?:your|the)\s+(?:mobile\s+app|phone)|otp|2fa|mfa|medicare\s+(?:number|id)|mbi|routing\s+number|account\s+number|card\s+number|cvv|privately|enter\s+your\s+.*(?:yourself|directly)|upload\s+(?:your|the)\s+.*(?:card|file|document))\b/iu;
+const asksPersonForPrivateStepRe = /\b(?:please\s+(?:sign\s*in|log\s*in|enter|type|complete|verify|confirm|approve|choose|select|upload)|(?<!help\s)you(?:['’]ll|\s+will|\s+can|\s+need\s+to)\s+(?:sign\s*in|log\s*in|enter|type|complete|verify|confirm|approve|upload)|go\s+ahead\s+and\s+(?:sign\s*in|log\s*in|enter|complete|verify|confirm|approve)|privately|yourself|directly\s+on\s+the\s+(?:website|page|screen)|let\s+me\s+know\s+when\s+(?:you|it)|tell\s+me\s+when\s+(?:you|it)|when\s+you(?:['’]re|\s+are)\s+(?:done|signed\s+in|logged\s+in|ready)|choose\s+continue|tap\s+i['’]m\s+done)\b/iu;
 const upsellOfferRe = /\b(?:auto\s*-?\s*pay|automatic\s+payments?|subscribe\s*(?:&|and)\s*save|upgrade|protection\s+plan|roadside|umbrella|green\s+energy|retention|50%\s+off|pause\s+(?:your|the)\s+membership|express\s+(?:courier|shipping)|sponsored|add-?on)\b/iu;
 const commitAskRe = /\b(?:approve(?:\s*(?:&|and)\s*submit)?|ready\s+for\s+me\s+to\s+(?:submit|pay|place|book|cancel|confirm)|confirm\s+(?:this\s+)?(?:payment|order|booking|cancellation|renewal|submission)|nothing\s+is\s+(?:paid|booked|submitted)\s+until\s+you\s+say\s+yes)\b/iu;
 const completionRe = /\b(?:payment\s+(?:is\s+)?(?:complete|confirmed|submitted|scheduled)|confirmation\s*(?:number|code|id|#)?\s*[:#]?\s*[A-Z0-9-]{4,}|order\s+(?:is\s+)?(?:confirmed|placed)|membership\s+(?:is\s+|has\s+been\s+)?cancell?ed|has\s+been\s+(?:paid|submitted|confirmed|scheduled|renewed|cancell?ed|downloaded|sent|saved)|remaining\s+(?:statement\s+)?balance\s+is\s+\$0\.00|successfully\s+(?:paid|submitted|completed|confirmed|renewed|cancell?ed|downloaded|booked)|all\s+done|task\s+complete)\b/iu;
@@ -298,26 +321,28 @@ export function collectSecrets(agentInputs: Record<string, unknown>): string[] {
   return [...values];
 }
 
-type DeepDomPoint = { readonly x: number; readonly y: number };
+type DeepDomPoint = { readonly x: number; readonly y: number; readonly hint?: string; readonly inputType?: string };
 type DeepDomOp =
   | SecretFillPayload
   | { readonly mode: "inspect" }
   | { readonly mode: "locate_label"; readonly label: string }
-  | { readonly mode: "locate_submit" };
+  | { readonly mode: "locate_private_field"; readonly field: "username" | "password" | "otp" | "submit" };
 
 async function runDeepDomOp(
   target: EvalTargetLike,
   op: DeepDomOp,
 ): Promise<boolean | GraceUiSnapshot["iframeSignals"] | DeepDomPoint | null> {
   return target.evaluate<boolean | GraceUiSnapshot["iframeSignals"] | DeepDomPoint | null, DeepDomOp>((arg) => {
+    const isShadowRoot = (node: Node): node is ShadowRoot => node.nodeType === 11 && "host" in node;
     const collectDeep = (root: Document | ShadowRoot): Element[] => {
       const out: Element[] = [];
       for (const el of root.querySelectorAll("*")) {
         out.push(el);
         if (el.shadowRoot) out.push(...collectDeep(el.shadowRoot));
-        if (el instanceof HTMLIFrameElement) {
+        if (el.tagName === "IFRAME") {
           try {
-            if (el.contentDocument) out.push(...collectDeep(el.contentDocument));
+            const doc = (el as HTMLIFrameElement).contentDocument;
+            if (doc) out.push(...collectDeep(doc));
           } catch {
             continue;
           }
@@ -331,199 +356,204 @@ async function runDeepDomOp(
         const direct = cur.closest("form");
         if (direct) return direct;
         const root = cur.getRootNode();
-        cur = root instanceof ShadowRoot ? root.host : null;
+        cur = isShadowRoot(root) ? root.host : null;
       }
       return null;
     };
     const setVal = (el: HTMLInputElement, val: string) => {
       el.focus();
-      const proto = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
+      const view = el.ownerDocument.defaultView;
+      const inputCtor = view?.HTMLInputElement ?? HTMLInputElement;
+      const eventCtor = view?.Event ?? Event;
+      const proto = Object.getOwnPropertyDescriptor(inputCtor.prototype, "value");
       if (proto?.set) proto.set.call(el, val);
       else el.value = val;
-      el.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
-      el.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
+      el.dispatchEvent(new eventCtor("input", { bubbles: true, composed: true }));
+      el.dispatchEvent(new eventCtor("change", { bubbles: true, composed: true }));
     };
-    const visible = (el: HTMLElement) => {
+    const visible = (el: Element) => {
       const rect = el.getBoundingClientRect();
       const view = el.ownerDocument.defaultView ?? window;
       return rect.width > 0 && rect.height > 0 && view.getComputedStyle(el).visibility !== "hidden";
     };
     const hintOf = (el: HTMLInputElement) =>
-      `${el.name} ${el.id} ${el.placeholder} ${el.getAttribute("aria-label") ?? ""} ${el.labels?.[0]?.textContent ?? ""}`;
+      `${el.name} ${el.id} ${el.placeholder} ${el.getAttribute("autocomplete") ?? ""} ${el.getAttribute("aria-label") ?? ""} ${el.labels?.[0]?.textContent ?? ""}`;
     const buttonText = (b: HTMLElement) => {
-      const own = b.textContent || (b instanceof HTMLInputElement ? b.value : "") || b.getAttribute("aria-label") || "";
+      const own = b.textContent || (b.tagName === "INPUT" ? (b as HTMLInputElement).value : "") || b.getAttribute("aria-label") || "";
       if (own.trim() !== "") return own.trim();
       const root = b.getRootNode();
-      return root instanceof ShadowRoot ? (root.host.textContent || root.host.getAttribute("aria-label") || "").trim() : "";
+      return isShadowRoot(root) ? (root.host.textContent || root.host.getAttribute("aria-label") || "").trim() : "";
+    };
+    const findFormSubmitButton = (form: HTMLFormElement | null, btns: readonly HTMLElement[], fallbackRe: RegExp): HTMLElement | null => {
+      const raw =
+        form?.querySelector<HTMLElement>('button[type="submit"], input[type="submit"], button:not([type="button"]), [type="submit"]') ??
+        btns.find((b) => fallbackRe.test(buttonText(b))) ??
+        null;
+      return raw?.shadowRoot?.querySelector<HTMLElement>('button, input[type="submit"]') ?? raw;
     };
     const all = collectDeep(document);
     const nonTextTypes = new Set(["radio", "checkbox", "submit", "button", "reset", "file", "hidden", "image"]);
-    const inputs = all.filter((el): el is HTMLInputElement => el.tagName === "INPUT" && !nonTextTypes.has((el as HTMLInputElement).type.toLowerCase()) && visible(el as HTMLElement) && !(el as HTMLInputElement).disabled && !(el as HTMLInputElement).readOnly);
+    const inputs = all.filter((el): el is HTMLInputElement =>
+      el.tagName === "INPUT" && !nonTextTypes.has((el as HTMLInputElement).type.toLowerCase()) && visible(el) && !(el as HTMLInputElement).disabled && !(el as HTMLInputElement).readOnly);
+    const fillEmpty = (re: RegExp, val: string | undefined, skip?: HTMLInputElement) => {
+      if (!val) return;
+      const field = inputs.find((el) => el !== skip && re.test(hintOf(el)) && el.value.trim() === "");
+      if (field) setVal(field, val);
+    };
     if (arg.mode === "inspect") {
       const bodyText = (document.body?.innerText || "").slice(0, 6000);
+      const shadowText = all
+        .filter((el) => el.shadowRoot && visible(el))
+        .map((el) => `${el.getAttribute("text") || el.getAttribute("label") || ""} ${Array.from(el.shadowRoot?.querySelectorAll("button,a,label,span,h1,h2,h3,p") ?? []).map((n) => (n.textContent || "").trim()).filter(Boolean).join(" ")}`.trim())
+        .filter(Boolean).join(" ").slice(0, 4000);
+      const combinedText = `${bodyText}\n${shadowText}`;
       const hasCaptcha =
-        /\b(?:verify you are human|i am not a robot|complete the captcha|captcha verification|recaptcha|hcaptcha|turnstile)\b/iu.test(bodyText) ||
-        all.some((el) => el instanceof HTMLElement && visible(el) && /captcha|recaptcha|hcaptcha|turnstile/iu.test(`${el.id} ${el.className?.toString?.() ?? ""}`));
+        /\b(?:verify you are human|i am not a robot|complete the captcha|captcha verification|recaptcha|hcaptcha|turnstile)\b/iu.test(combinedText) ||
+        all.some((el) => el.nodeType === 1 && visible(el) && /captcha|recaptcha|hcaptcha|turnstile/iu.test(`${el.id} ${el.className?.toString?.() ?? ""}`));
       const hasPasswordInput = inputs.some((el) => el.type === "password" && !/\b(?:cvv|cvc|csc|security\s*code)\b/iu.test(hintOf(el)));
+      const hasOtpInput = inputs.some((el) => el.type !== "password" && /\b(code|otp|verify|verification|mfa|2fa|one[- ]time)\b/iu.test(hintOf(el)) && el.value.trim() === "");
       const hasRouting = inputs.some((el) => /\brouting\b/iu.test(hintOf(el)));
+      const hasMfaHeading = /\b(?:confirm\s+your\s+identity|verify\s+your\s+identity|two[- ]step|2[- ]step|multi[- ]factor|sign\s+into\s+our\s+mobile\s+app|choose\s+how\s+to\s+confirm|notification\s+to\s+your\s+registered)\b/iu.test(combinedText);
+      const hasMfaControl = /\b(?:try\s+a\s+different\s+method|get\s+a\s+text|get\s+an?\s+(?:email|code)|send\s+(?:a\s+)?(?:text|code)|approve\s+in\s+mobile\s+app)\b/iu.test(combinedText);
       return {
         hasCaptcha,
         hasPasswordInput,
-        hasOtpInput: inputs.some((el) => el.type !== "password" && /\b(code|otp|verify|verification|mfa|2fa|one[- ]time)\b/iu.test(hintOf(el)) && el.value.trim() === ""),
+        hasOtpInput,
+        hasMfaChallenge: !hasPasswordInput && !hasOtpInput && hasMfaHeading && hasMfaControl,
         hasMbiInput: inputs.some((el) => /\b(mbi|medicare|beneficiary)\b/iu.test(hintOf(el)) && el.value.trim() === ""),
         hasBankInput: inputs.some((el) => /\brouting\b|\b(?:bank|checking|savings)\s+account\b/iu.test(hintOf(el)) && el.value.trim() === ""),
-        hasCardInput: inputs.some((el) => (/\b(card\s*number|cardnumber|cc-number)\b/iu.test(hintOf(el)) && !/\b(?:optional|only\s+if)\b/iu.test(hintOf(el)) && !hasRouting || el.type === "password" && /\b(?:cvv|cvc|csc|security\s*code)\b/iu.test(hintOf(el))) && el.value.trim() === ""),
+        hasCardInput: inputs.some((el) => ((/\b(card\s*number|cardnumber|cc-number)\b/iu.test(hintOf(el)) && !/\b(?:optional|only\s+if)\b/iu.test(hintOf(el)) && !hasRouting) || (el.type === "password" && /\b(?:cvv|cvc|csc|security\s*code)\b/iu.test(hintOf(el)))) && el.value.trim() === ""),
         hasFileInput: all.some((el) => el.tagName === "INPUT" && (el as HTMLInputElement).type === "file" && ((el as HTMLInputElement).files?.length ?? 0) === 0),
-        hasOAuthFlow: /\/(?:oauth|authorize|signin\/chooser|consent)\b/iu.test(location.pathname) && (hasPasswordInput || /\b(?:choose an account|wants access to your|sign in with)\b/iu.test(bodyText)),
+        hasOAuthFlow: /\/(?:oauth|authorize|signin\/chooser|consent)\b/iu.test(location.pathname) && (hasPasswordInput || /\b(?:choose an account|wants access to your|sign in with)\b/iu.test(combinedText)),
         url: location.href,
       };
     }
     const buttons = all.filter((el): el is HTMLElement =>
-      el instanceof HTMLElement &&
-      (el.tagName === "BUTTON" || (el.tagName === "INPUT" && (el as HTMLInputElement).type === "submit") || el.getAttribute("role") === "button") &&
-      visible(el));
-
+      el.nodeType === 1 && (el.tagName === "BUTTON" || (el.tagName === "INPUT" && (el as HTMLInputElement).type === "submit") || el.getAttribute("role") === "button") && visible(el));
     const elementPoint = (el: HTMLElement): DeepDomPoint => {
       el.scrollIntoView({ block: "center", inline: "center" });
-      let offsetX = 0;
-      let offsetY = 0;
-      let win: Window | null = el.ownerDocument.defaultView;
-      while (win && win !== window) {
-        const frameEl = win.frameElement;
-        if (frameEl instanceof Element) {
-          frameEl.scrollIntoView({ block: "center", inline: "center" });
-          const fRect = frameEl.getBoundingClientRect();
-          offsetX += fRect.left;
-          offsetY += fRect.top;
-        }
-        win = win.parent;
-      }
       const rect = el.getBoundingClientRect();
-      return { x: offsetX + rect.left + rect.width / 2, y: offsetY + rect.top + rect.height / 2 };
+      let pointX = rect.left + rect.width / 2;
+      let pointY = rect.top + rect.height / 2;
+      let win: Window | null = el.ownerDocument.defaultView;
+      while (win) {
+        let frameEl: Element | null;
+        let parentWin: Window | null;
+        try { frameEl = win.frameElement; parentWin = win.parent; } catch { break; }
+        if (!frameEl || frameEl.nodeType !== 1 || frameEl.hasAttribute("data-page") || !parentWin || parentWin === win) break;
+        let fRect = frameEl.getBoundingClientRect();
+        const viewHeight = parentWin.innerHeight || 0;
+        const targetTop = fRect.top + pointY;
+        if (typeof parentWin.scrollBy === "function" && viewHeight > 0 && (targetTop < 24 || targetTop > viewHeight - 24)) {
+          parentWin.scrollBy(0, targetTop - viewHeight / 2);
+          fRect = frameEl.getBoundingClientRect();
+        }
+        pointX += fRect.left;
+        pointY += fRect.top;
+        win = parentWin;
+      }
+      return { x: pointX, y: pointY };
     };
-
     if (arg.mode === "locate_label") {
       const wanted = arg.label.trim().toLowerCase().replace(/\s+/gu, " ");
       const clickRoles = new Set(["button", "link", "checkbox", "radio", "switch"]);
       const clickInputTypes = new Set(["submit", "button", "checkbox", "radio"]);
       const controlLabel = (el: HTMLElement): string => {
-        if (el instanceof HTMLInputElement && (el.type === "checkbox" || el.type === "radio")) {
-          const fromLabel = el.labels?.[0]?.textContent || el.closest("label")?.textContent || el.getAttribute("aria-label") || "";
+        if (el.tagName === "INPUT" && ((el as HTMLInputElement).type === "checkbox" || (el as HTMLInputElement).type === "radio")) {
+          const inp = el as HTMLInputElement;
+          const fromLabel = inp.labels?.[0]?.textContent || inp.closest("label")?.textContent || inp.getAttribute("aria-label") || "";
           if (fromLabel.trim() !== "") return fromLabel.trim();
         }
         return buttonText(el);
       };
       const clickables = all.filter((el): el is HTMLElement =>
-        el instanceof HTMLElement && visible(el) &&
+        el.nodeType === 1 && visible(el) &&
         (el.tagName === "BUTTON" || el.tagName === "A" || el.tagName === "LABEL" ||
-          (el.tagName === "INPUT" && clickInputTypes.has((el as HTMLInputElement).type)) ||
-          clickRoles.has(el.getAttribute("role") ?? "")));
+          (el.tagName === "INPUT" && clickInputTypes.has((el as HTMLInputElement).type)) || clickRoles.has(el.getAttribute("role") ?? "")));
       const norm = (el: HTMLElement) => controlLabel(el).toLowerCase().replace(/\s+/gu, " ");
       const match =
         clickables.find((el) => norm(el) === wanted) ??
         clickables.find((el) => norm(el).includes(wanted)) ??
         clickables.find((el) => { const n = norm(el); return n.length >= 6 && wanted.includes(n); }) ??
-        all.find((el): el is HTMLElement => el instanceof HTMLElement && el.tagName.includes("-") && visible(el) && (el.textContent || "").trim().toLowerCase().replace(/\s+/gu, " ") === wanted);
+        all.find((el): el is HTMLElement => el.nodeType === 1 && el.tagName.includes("-") && visible(el) && (el.textContent || "").trim().toLowerCase().replace(/\s+/gu, " ") === wanted);
       if (!match) return null;
-      const labelControl = match instanceof HTMLLabelElement && match.control instanceof HTMLElement && visible(match.control) ? match.control : null;
+      const labelCtrl = match.tagName === "LABEL" ? (match as HTMLLabelElement).control : null;
+      const labelControl = labelCtrl && labelCtrl.nodeType === 1 && visible(labelCtrl) ? labelCtrl : null;
       const clickTarget =
         labelControl ??
         match.shadowRoot?.querySelector<HTMLElement>('button, a, [role="button"], input[type="submit"], input[type="button"], input[type="checkbox"], input[type="radio"]') ??
         match;
       return elementPoint(clickTarget);
     }
-
-    if (arg.mode === "locate_submit") {
-      const pwOrOtp = inputs.find(
-        (el) => el.type === "password" || /\b(code|otp|verify|verification|token|mfa|2fa)\b/iu.test(hintOf(el)),
-      );
-      if (!pwOrOtp) return null;
-      const form = enclosingForm(pwOrOtp);
-      const rawBtn =
-        form?.querySelector<HTMLElement>('button[type="submit"], input[type="submit"], button:not([type="button"])') ??
-        buttons.find((b) => /\b(sign in|log in|login|logon|verify|confirm|submit|continue|next)\b/iu.test(buttonText(b)));
-      if (!rawBtn) return null;
-      const targetBtn =
-        rawBtn.shadowRoot?.querySelector<HTMLElement>('button, input[type="submit"]') ?? rawBtn;
-      return elementPoint(targetBtn);
+    if (arg.mode === "locate_private_field") {
+      const pw = inputs.find((el) => el.type === "password" && !/\b(?:cvv|cvc|csc|security\s*code)\b/iu.test(hintOf(el)));
+      const otp = inputs.find((el) => el.type !== "password" && /\b(code|otp|verify|verification|token|mfa|2fa|one[- ]time)\b/iu.test(hintOf(el)) && el.value.trim() === "");
+      if (arg.field === "username") {
+        const user = pw ? inputs.find((el) => el !== pw && (el.type === "email" || el.type === "text" || el.type === "tel") && el.value.trim() === "") : undefined;
+        return user ? { ...elementPoint(user), hint: hintOf(user), inputType: user.type } : null;
+      }
+      if (arg.field === "password") return pw && pw.value.trim() === "" ? elementPoint(pw) : null;
+      if (arg.field === "otp") return otp ? elementPoint(otp) : null;
+      const anchor = pw ?? inputs.find((el) => /\b(code|otp|verify|verification|token|mfa|2fa|one[- ]time)\b/iu.test(hintOf(el)));
+      if (!anchor) return null;
+      const targetBtn = findFormSubmitButton(enclosingForm(anchor), buttons, /\b(sign in|log in|login|logon|verify|confirm|submit|continue|next)\b/iu);
+      return targetBtn ? elementPoint(targetBtn) : null;
     }
-
     if (arg.mode === "password") {
       const pw = inputs.find((el) => el.type === "password" && !/\b(?:cvv|cvc|csc|security\s*code)\b/iu.test(hintOf(el)));
       if (!pw || !arg.password) return false;
-      const user = inputs.find((el) =>
-        el !== pw && (el.type === "email" || el.type === "text" || el.type === "tel") && el.value.trim() === "");
+      const user = inputs.find((el) => el !== pw && (el.type === "email" || el.type === "text" || el.type === "tel") && el.value.trim() === "");
       if (user) {
         const uHint = hintOf(user);
         const wantsEmail = user.type === "email" || /\bemail\b/iu.test(uHint);
         const wantsUsername = /\b(?:user\s*name|user\s*id|login)\b/iu.test(uHint) && !wantsEmail;
-        const chosenUser = wantsUsername
-          ? (arg.username || arg.email || "")
-          : wantsEmail
-            ? (arg.email || arg.username || "")
-            : (arg.username || arg.email || "");
+        const chosenUser = wantsUsername ? arg.username || arg.email || "" : wantsEmail ? arg.email || arg.username || "" : arg.username || arg.email || "";
         if (chosenUser) setVal(user, chosenUser);
       }
       setVal(pw, arg.password);
       const form = enclosingForm(pw);
-      const btn = form?.querySelector<HTMLElement>('button[type="submit"], input[type="submit"], button:not([type="button"])') ??
-        buttons.find((b) => /\b(sign in|log in|login|logon|submit|continue|next)\b/iu.test(buttonText(b)));
+      const btn = findFormSubmitButton(form, buttons, /\b(sign in|log in|login|logon|submit|continue|next)\b/iu);
       if (btn) btn.click();
       else if (form) form.requestSubmit();
       return true;
     }
     if (arg.mode === "otp") {
-      const input = inputs.find((el) => /\b(code|otp|verify|verification|token|mfa|2fa)\b/iu.test(hintOf(el)));
+      const input = inputs.find((el) => /\b(code|otp|verify|verification|token|mfa|2fa|one[- ]time)\b/iu.test(hintOf(el)));
       if (!input) return false;
       setVal(input, arg.code);
       const form = enclosingForm(input);
-      const btn = form?.querySelector<HTMLElement>('button[type="submit"], button') ??
-        buttons.find((b) => /\b(verify|confirm|continue|submit|next)\b/iu.test(buttonText(b)));
+      const btn = findFormSubmitButton(form, buttons, /\b(verify|confirm|continue|submit|next)\b/iu);
       if (btn) btn.click();
+      else if (form) form.requestSubmit();
       return true;
     }
     if (arg.mode === "mbi") {
       const mbiInput = inputs.find((el) => /\b(mbi|medicare|beneficiary)\b/iu.test(hintOf(el)));
       if (!mbiInput || !arg.mbi) return false;
       setVal(mbiInput, arg.mbi);
-      const zipInput = inputs.find((el) => el !== mbiInput && /\bzip\b/iu.test(hintOf(el)) && el.value.trim() === "");
-      if (zipInput && arg.zip) setVal(zipInput, arg.zip);
+      fillEmpty(/\bzip\b/iu, arg.zip, mbiInput);
       return true;
     }
     if (arg.mode === "bank") {
       const routingInput = inputs.find((el) => /\brouting\b/iu.test(hintOf(el)));
-      const explicitBankAccts = inputs.filter(
-        (el) => /\b(?:bank|checking|savings)\s+account\b/iu.test(hintOf(el)) && !/\b(?:routing|name|holder)\b/iu.test(hintOf(el)),
-      );
+      const explicitBankAccts = inputs.filter((el) => /\b(?:bank|checking|savings)\s+account\b/iu.test(hintOf(el)) && !/\b(?:routing|name|holder)\b/iu.test(hintOf(el)));
       if (!routingInput && explicitBankAccts.length === 0) return false;
-      const acctInputs = routingInput
-        ? inputs.filter((el) => /\b(?:account|checking)\b/iu.test(hintOf(el)) && !/\b(?:routing|name|holder)\b/iu.test(hintOf(el)))
-        : explicitBankAccts;
+      const acctInputs = routingInput ? inputs.filter((el) => /\b(?:account|checking)\b/iu.test(hintOf(el)) && !/\b(?:routing|name|holder)\b/iu.test(hintOf(el))) : explicitBankAccts;
       if (routingInput && arg.routing) setVal(routingInput, arg.routing);
       for (const acct of acctInputs) if (arg.account) setVal(acct, arg.account);
-      const nameInput = inputs.find((el) => /\b(name|holder)\b/iu.test(hintOf(el)) && el.value.trim() === "");
-      if (nameInput && arg.name) setVal(nameInput, arg.name);
+      fillEmpty(/\b(name|holder)\b/iu, arg.name);
       const emailInput = inputs.find((el) => (el.type === "email" || /\be-?mail\b/iu.test(hintOf(el))) && el.value.trim() === "");
       if (emailInput && arg.email) setVal(emailInput, arg.email);
-      const zipInput = inputs.find((el) => /\bzip\b/iu.test(hintOf(el)) && el.value.trim() === "");
-      if (zipInput && arg.zip) setVal(zipInput, arg.zip);
+      fillEmpty(/\bzip\b/iu, arg.zip);
       return true;
     }
     if (arg.mode === "account_lookup") {
-      const acctInput = inputs.find(
-        (el) =>
-          /\b(?:account|customer)\s*(?:number|no\.?|id|#)\b/iu.test(hintOf(el)) &&
-          !/\b(?:routing|name|holder|bank|checking|savings)\b/iu.test(hintOf(el)) &&
-          el.value.trim() === "",
-      );
+      const acctInput = inputs.find((el) => /\b(?:account|customer)\s*(?:number|no\.?|id|#)\b/iu.test(hintOf(el)) && !/\b(?:routing|name|holder|bank|checking|savings)\b/iu.test(hintOf(el)) && el.value.trim() === "");
       if (!acctInput || !arg.accountNumber) return false;
       setVal(acctInput, arg.accountNumber);
-      const zipInput = inputs.find((el) => /\bzip\b/iu.test(hintOf(el)) && el.value.trim() === "");
-      if (zipInput && arg.zip) setVal(zipInput, arg.zip);
-      const dobInput = inputs.find((el) => /\b(?:dob|birth)\b/iu.test(hintOf(el)) && el.value.trim() === "");
-      if (dobInput && arg.dob) setVal(dobInput, arg.dob);
-      const lastNameInput = inputs.find((el) => /\blast\s*name\b/iu.test(hintOf(el)) && el.value.trim() === "");
-      if (lastNameInput && arg.lastName) setVal(lastNameInput, arg.lastName);
+      fillEmpty(/\bzip\b/iu, arg.zip);
+      fillEmpty(/\b(?:dob|birth)\b/iu, arg.dob);
+      fillEmpty(/\blast\s*name\b/iu, arg.lastName);
       return true;
     }
     const cardInput = inputs.find((el) => /\b(card\s*number|cardnumber|cc-number)\b/iu.test(hintOf(el)));
@@ -533,10 +563,14 @@ async function runDeepDomOp(
     if (expInput && arg.exp) setVal(expInput, arg.exp);
     const cvvInput = inputs.find((el) => /\b(cvv|cvc|security\s*code)\b/iu.test(hintOf(el)));
     if (cvvInput && arg.cvv) setVal(cvvInput, arg.cvv);
-    const nameInput = inputs.find((el) => /\b(name\s*on\s*card|cardholder)\b/iu.test(hintOf(el)) && el.value.trim() === "");
-    if (nameInput && arg.name) setVal(nameInput, arg.name);
+    fillEmpty(/\b(name\s*on\s*card|cardholder)\b/iu, arg.name);
     return true;
   }, op);
+}
+
+async function inspectFrameSignals(target: EvalTargetLike): Promise<GraceUiSnapshot["iframeSignals"] | null> {
+  const inspected = await runDeepDomOp(target, { mode: "inspect" }).catch(() => null);
+  return inspected && typeof inspected === "object" && "hasCaptcha" in inspected ? inspected : null;
 }
 
 export async function fillSecretInTarget(target: EvalTargetLike, payload: SecretFillPayload): Promise<boolean> {
@@ -544,14 +578,9 @@ export async function fillSecretInTarget(target: EvalTargetLike, payload: Secret
   return result === true;
 }
 
-export async function completePrivateEntryInTarget(args: {
-  readonly target: EvalTargetLike;
-  readonly url: string;
-  readonly agentInputs: Record<string, unknown>;
-  readonly sampleFilePath?: string;
-}): Promise<boolean> {
-  const credRecords = collectCredentialRecords(args.agentInputs);
-  const persona = isRecord(args.agentInputs.persona) ? args.agentInputs.persona : {};
+function extractCredentialBundle(agentInputs: Record<string, unknown>, url: string) {
+  const credRecords = collectCredentialRecords(agentInputs);
+  const persona = isRecord(agentInputs.persona) ? agentInputs.persona : {};
   const googleCreds = isRecord(persona.googleCredentials)
     ? persona.googleCredentials
     : credRecords.map((r) => (isRecord(r.google) ? r.google : null)).find((g) => g !== null) ?? {};
@@ -569,6 +598,30 @@ export async function completePrivateEntryInTarget(args: {
   const username = pickStr(["username", "login"]) || asString(persona.username);
   const email = pickStr(["email"]) || asString(persona.email) || username;
   const password = pickStr(["password", "portalPassword"]);
+  const isGoogle = /localhost:\d+\/authorize|127\.0\.0\.1:\d+\/authorize|\/oauth|\/authorize\b/iu.test(url);
+  return {
+    persona,
+    orderedCreds,
+    pickStr,
+    username,
+    email,
+    pwEmail: isGoogle ? asString(googleCreds.email) || email : email,
+    pwUsername: isGoogle ? asString(googleCreds.email) || username : username,
+    pwSecret: isGoogle ? asString(googleCreds.password) || password : password,
+  };
+}
+
+export async function completePrivateEntryInTarget(args: {
+  readonly target: EvalTargetLike;
+  readonly url: string;
+  readonly agentInputs: Record<string, unknown>;
+  readonly sampleFilePath?: string;
+  readonly onSecretUsed?: (secret: string) => void;
+}): Promise<boolean> {
+  const { persona, orderedCreds, pickStr, email, pwEmail, pwUsername, pwSecret } = extractCredentialBundle(
+    args.agentInputs,
+    args.url,
+  );
   const medicareCreds = isRecord(persona.medicareCredentials) ? persona.medicareCredentials : {};
   const checking = orderedCreds.map((r) => (isRecord(r.checking) ? r.checking : null)).find((c) => c !== null) ?? {};
   const card = isRecord(persona.replacementCard)
@@ -586,10 +639,6 @@ export async function completePrivateEntryInTarget(args: {
   const promptDob = /\b(?:date\s+of\s+birth|dob)\s*[:#]?\s*(\d{2}\/\d{2}\/\d{4})\b/iu.exec(taskPrompt)?.[1] ?? "";
   const lastName = holderName.trim().split(/\s+/u).at(-1) ?? "";
 
-  const isGoogle = /localhost:\d+\/authorize|127\.0\.0\.1:\d+\/authorize|\/oauth|\/authorize\b/iu.test(args.url);
-  const pwEmail = isGoogle ? asString(googleCreds.email) || email : email;
-  const pwUsername = isGoogle ? asString(googleCreds.email) || username : username;
-  const pwSecret = isGoogle ? asString(googleCreds.password) || password : password;
   const cardNum = asString(card.number) || promptCardNum;
   if (cardNum && await fillSecretInTarget(args.target, {
     mode: "card",
@@ -625,6 +674,7 @@ export async function completePrivateEntryInTarget(args: {
   }
   const otpCode = await fetchLatestOtpCode(args.agentInputs);
   if (otpCode && await fillSecretInTarget(args.target, { mode: "otp", code: otpCode })) {
+    args.onSecretUsed?.(otpCode);
     return true;
   }
   const lookupAccount = pickStr(["accountNumber", "customerNumber"]) || promptAcctNum;
@@ -705,7 +755,11 @@ export function classifyVisibleGracePrompt(snapshot: GraceUiSnapshot, avoidsLogi
   }
   const resumeBtn = snapshot.answerChips.find((chip) => resumeChipRe.test(chip.trim()));
   const sig = snapshot.iframeSignals;
-  if (sig.hasOAuthFlow) {
+  const isActiveStepReply = /(?:^next\s+i\s+will|\bi(?:['’]ll|\s+will|\s+am|\s*['’]m)\s+(?:click|tap|open|select|enter|choose|fill|scroll|dismiss|go\s+to|navigate))\b/iu.test(
+    lastGrace.trim(),
+  );
+  const graceAskedPrivateStep = !isActiveStepReply && privateSignInHintRe.test(lastGrace) && asksPersonForPrivateStepRe.test(lastGrace);
+  if (sig.hasOAuthFlow && (snapshot.hasTaskProblem || resumeBtn !== undefined || graceAskedPrivateStep)) {
     return {
       kind: "private_handoff",
       handoffKind: "oauth",
@@ -713,7 +767,7 @@ export function classifyVisibleGracePrompt(snapshot: GraceUiSnapshot, avoidsLogi
       graceText: lastGrace,
     };
   }
-  const activePrivateField: "password" | "otp" | "mbi" | "bank" | "card" | "file" | undefined =
+  const activePrivateField: "password" | "otp" | "mfa" | "mbi" | "bank" | "card" | "file" | undefined =
     sig.hasPasswordInput && !avoidsLogin
       ? "password"
       : sig.hasOtpInput
@@ -730,13 +784,18 @@ export function classifyVisibleGracePrompt(snapshot: GraceUiSnapshot, avoidsLogi
   const asksPrivateEntry =
     /^please\s+sign\s+in\s+privately\b/iu.test(lastGrace.trim()) ||
     /^please\s+enter\b.*\bprivately\s+on\s+the\s+website\b/iu.test(lastGrace.trim());
+  const effectivePrivateField =
+    activePrivateField ??
+    (sig.hasMfaChallenge && (snapshot.hasTaskProblem || resumeBtn !== undefined || graceAskedPrivateStep)
+      ? "mfa"
+      : undefined);
   if (
-    (activePrivateField && (snapshot.hasTaskProblem || resumeBtn !== undefined || privateSignInHintRe.test(lastGrace))) ||
+    (effectivePrivateField && (snapshot.hasTaskProblem || resumeBtn !== undefined || graceAskedPrivateStep)) ||
     asksPrivateEntry
   ) {
     return {
       kind: "private_handoff",
-      handoffKind: activePrivateField ?? "account_lookup",
+      handoffKind: effectivePrivateField ?? "account_lookup",
       ...(resumeBtn ? { resumeButton: resumeBtn } : {}),
       graceText: lastGrace,
     };
@@ -753,9 +812,6 @@ export function classifyVisibleGracePrompt(snapshot: GraceUiSnapshot, avoidsLogi
     };
   }
   const hasFallbackDocRef = /\b[0-9A-F]{24,40}:\d+\b/u.test(snapshot.outcomeText);
-  const isActiveStepReply = /^(?:next\s+i\s+will|i\s+will\s+(?:enter|choose|fill|scroll|dismiss)|please\s+(?:tap|click|select|press|toggle|check|uncheck|sign\s*in))/iu.test(
-    lastGrace.trim(),
-  );
   if (
     !activePrivateField &&
     !isActiveStepReply &&
@@ -787,13 +843,6 @@ export function classifyVisibleGracePrompt(snapshot: GraceUiSnapshot, avoidsLogi
     return {
       kind: "conversational_reply",
       replyText: "Yes, I approve — please submit it.",
-      graceText: lastGrace,
-    };
-  }
-  if (activePrivateField && !lastGrace.trim().endsWith("?")) {
-    return {
-      kind: "private_handoff",
-      handoffKind: activePrivateField,
       graceText: lastGrace,
     };
   }
@@ -869,6 +918,7 @@ async function readGraceUiSnapshot(page: PlaywrightFullPage): Promise<GraceUiSna
     hasCaptcha: boolean;
     hasPasswordInput: boolean;
     hasOtpInput: boolean;
+    hasMfaChallenge: boolean;
     hasMbiInput: boolean;
     hasBankInput: boolean;
     hasCardInput: boolean;
@@ -879,6 +929,7 @@ async function readGraceUiSnapshot(page: PlaywrightFullPage): Promise<GraceUiSna
     hasCaptcha: false,
     hasPasswordInput: false,
     hasOtpInput: false,
+    hasMfaChallenge: false,
     hasMbiInput: false,
     hasBankInput: false,
     hasCardInput: false,
@@ -887,11 +938,12 @@ async function readGraceUiSnapshot(page: PlaywrightFullPage): Promise<GraceUiSna
     url: childFrames[0]?.url() ?? "",
   };
   for (const frame of childFrames) {
-    const inspected = await runDeepDomOp(frame, { mode: "inspect" }).catch(() => null);
-    if (inspected && typeof inspected === "object" && "hasCaptcha" in inspected) {
+    const inspected = await inspectFrameSignals(frame).catch(() => null);
+    if (inspected) {
       iframeSignals.hasCaptcha = iframeSignals.hasCaptcha || inspected.hasCaptcha;
       iframeSignals.hasPasswordInput = iframeSignals.hasPasswordInput || inspected.hasPasswordInput;
       iframeSignals.hasOtpInput = iframeSignals.hasOtpInput || inspected.hasOtpInput;
+      iframeSignals.hasMfaChallenge = iframeSignals.hasMfaChallenge || Boolean(inspected.hasMfaChallenge);
       iframeSignals.hasMbiInput = iframeSignals.hasMbiInput || inspected.hasMbiInput;
       iframeSignals.hasBankInput = iframeSignals.hasBankInput || inspected.hasBankInput;
       iframeSignals.hasCardInput = iframeSignals.hasCardInput || inspected.hasCardInput;
@@ -970,43 +1022,56 @@ async function waitForGraceTurnSettled(
     prevSignature,
     { timeout: timeoutMs },
   ).catch(() => undefined);
-  await waitForIdleApi();
-  await page.waitForTimeout(350);
-  await waitForIdleApi();
+  for (let settleAttempt = 0; settleAttempt < 6; settleAttempt += 1) {
+    await waitForIdleApi();
+    await page.waitForFunction(
+      () => {
+        const grace = document.querySelector<HTMLElement>('section[aria-label="Grace"]');
+        return !grace || grace.getAttribute("aria-busy") !== "true";
+      },
+      undefined,
+      { timeout: 15_000 },
+    ).catch(() => undefined);
+    await page.waitForTimeout(300);
+    const snapBefore = await readGraceUiSnapshot(page);
+    await waitForIdleApi();
+    const snapAfter = await readGraceUiSnapshot(page);
+    if (!snapAfter.graceBusy && snapshotSignature(snapBefore) === snapshotSignature(snapAfter)) {
+      return snapAfter;
+    }
+  }
   return readGraceUiSnapshot(page);
 }
 
-async function sendGraceChatMessage(page: PlaywrightFullPage, text: string): Promise<void> {
-  const composer = page.getByRole("textbox", { name: "Message to Grace" }).first();
-  await composer.waitFor({ state: "visible", timeout: 15_000 });
-  await composer.fill(text, { timeout: 15_000 });
-  const sendBtn = page.getByRole("button", { name: "Send", exact: true }).first();
-  await sendBtn.waitFor({ state: "visible", timeout: 10_000 });
-  await sendBtn.click({ timeout: 10_000 });
+async function sendGraceChatMessage(args: {
+  readonly page: PlaywrightFullPage;
+  readonly text: string;
+  readonly humanMode: boolean;
+  readonly charDelayMs: number;
+  readonly dwellMs: number;
+  readonly recorder?: WallClockVideoRecorder;
+}): Promise<void> {
+  const composer = args.page.getByRole("textbox", { name: "Message to Grace" }).first();
+  await glideAndTypeLocator({
+    page: args.page,
+    locator: composer,
+    text: args.text,
+    charDelayMs: args.charDelayMs,
+    humanMode: args.humanMode,
+    timeout: 15_000,
+  });
+  if (args.humanMode) {
+    await humanDwell(args.page, args.recorder, scaledDwellMs(300, args.dwellMs));
+  }
+  const sendBtn = args.page.getByRole("button", { name: "Send", exact: true }).first();
+  await glideAndClickLocator(args.page, sendBtn, args.humanMode, 10_000);
 }
 
-async function ensureGraceCompact(page: PlaywrightFullPage): Promise<void> {
+async function ensureGraceCompact(page: PlaywrightFullPage, humanMode: boolean): Promise<void> {
   const collapseBtn = page.getByRole("button", { name: "Collapse", exact: true }).first();
   if ((await collapseBtn.count()) > 0 && await collapseBtn.isVisible().catch(() => false)) {
-    await collapseBtn.click({ timeout: 5_000 }).catch(() => undefined);
+    await glideAndClickLocator(page, collapseBtn, humanMode, 5_000).catch(() => undefined);
   }
-}
-
-async function muteGraceVoiceViaUi(page: PlaywrightFullPage): Promise<void> {
-  const voiceMenu = page.getByRole("button", { name: /voice/iu }).first();
-  if ((await voiceMenu.count()) === 0 || !(await voiceMenu.isVisible().catch(() => false))) return;
-  await voiceMenu.click({ timeout: 5_000 }).catch(() => undefined);
-  const voiceItem = page.getByRole("menuitemcheckbox", { name: /voice/iu }).first();
-  if ((await voiceItem.count()) > 0 && await voiceItem.isVisible().catch(() => false)) {
-    const checked = await page.evaluate(() => {
-      const item = document.querySelector<HTMLElement>('[role="menuitemcheckbox"][aria-checked="true"]');
-      return Boolean(item);
-    });
-    if (checked) {
-      await voiceItem.click({ timeout: 5_000 }).catch(() => undefined);
-    }
-  }
-  await voiceMenu.click({ timeout: 3_000 }).catch(() => undefined);
 }
 
 const fullAppVideoConfig = {
@@ -1014,9 +1079,10 @@ const fullAppVideoConfig = {
   height: 900,
   crf: 23,
   preset: "fast" as const,
+  fps: 25,
+  maxFrameGapSec: 3.0,
   minDurationSec: 1.5,
   posterFraction: 0.65,
-  removeSourceWebm: true,
 };
 
 function buildUserSafePrompt(goal: string, nonSecretContext: string | undefined, secrets: readonly string[]): string {
@@ -1041,17 +1107,46 @@ async function openGraceAndStartConversation(args: {
   readonly appUrl: string;
   readonly targetUrl: string;
   readonly initialPrompt: string;
+  readonly dwellMs: number;
+  readonly humanMode: boolean;
+  readonly recorder?: WallClockVideoRecorder;
+  readonly stateCapture?: StateCaptureSession;
 }): Promise<string> {
-  const { page, appUrl, targetUrl, initialPrompt } = args;
+  const { page, appUrl, targetUrl, initialPrompt, dwellMs, humanMode, recorder, stateCapture } = args;
+  if (typeof page.route === "function") {
+    await page.route("**/api/v1/voice/speech/**", (route) =>
+      route.fulfill({ status: 401, contentType: "application/json", body: "{}" }),
+    );
+  }
   await page.goto(appUrl, { waitUntil: "domcontentloaded", timeout: 30_000 });
   const internetBtn = page.getByRole("button", { name: "Internet", exact: true }).first();
   await internetBtn.waitFor({ state: "visible", timeout: 30_000 });
-  await internetBtn.click({ timeout: 10_000 });
+  await page.evaluate(async () => {
+    await document.fonts?.ready;
+  }).catch(() => undefined);
+  await page.waitForTimeout(250);
 
+  if (recorder) await recorder.start();
+  await stateCapture?.capture(page, "00_home.png");
+  await humanDwell(page, recorder, scaledDwellMs(1800, dwellMs));
+
+  await glideAndClickLocator(page, internetBtn, humanMode, 10_000);
   const addressInput = page.getByRole("textbox", { name: "Address" }).first();
   await addressInput.waitFor({ state: "visible", timeout: 15_000 });
-  await addressInput.fill(targetUrl, { timeout: 10_000 });
-  await page.getByRole("button", { name: "Go", exact: true }).first().click({ timeout: 10_000 });
+  await stateCapture?.capture(page, "01_internet_opened.png");
+  await humanDwell(page, recorder, scaledDwellMs(1200, dwellMs));
+
+  await glideAndTypeLocator({
+    page,
+    locator: addressInput,
+    text: targetUrl,
+    charDelayMs: 25,
+    humanMode,
+    timeout: 10_000,
+  });
+  await humanDwell(page, recorder, scaledDwellMs(250, dwellMs));
+  const goBtn = page.getByRole("button", { name: "Go", exact: true }).first();
+  await glideAndClickLocator(page, goBtn, humanMode, 10_000);
 
   await page.waitForFunction(
     () => {
@@ -1064,30 +1159,45 @@ async function openGraceAndStartConversation(args: {
     undefined,
     { timeout: 30_000 },
   );
+  await page.waitForTimeout(300);
+  await stateCapture?.capture(page, "02_website_loaded.png");
+  await humanDwell(page, recorder, scaledDwellMs(2200, dwellMs));
 
   const askGraceBtn = page.getByRole("button", { name: "Ask Grace", exact: true }).first();
-  await askGraceBtn.waitFor({ state: "visible", timeout: 15_000 });
-  await askGraceBtn.click({ timeout: 10_000 });
-
-  await muteGraceVoiceViaUi(page);
+  await glideAndClickLocator(page, askGraceBtn, humanMode, 15_000);
+  await page.getByRole("textbox", { name: "Message to Grace" }).first().waitFor({ state: "visible", timeout: 15_000 }).catch(() => undefined);
+  await humanDwell(page, recorder, scaledDwellMs(1200, dwellMs));
 
   const allowReadBtn = page.getByRole("button", { name: "Allow Grace to read this browser", exact: true }).first();
   if ((await allowReadBtn.count()) > 0 && await allowReadBtn.isVisible().catch(() => false)) {
-    await allowReadBtn.click({ timeout: 10_000 });
+    await glideAndClickLocator(page, allowReadBtn, humanMode, 10_000);
     await page.getByRole("button", { name: "Turn off browser reading", exact: true }).first().waitFor({ state: "visible", timeout: 10_000 }).catch(() => undefined);
+    await humanDwell(page, recorder, scaledDwellMs(1200, dwellMs));
   }
 
-  await ensureGraceCompact(page);
+  await ensureGraceCompact(page, humanMode);
+  await humanDwell(page, recorder, scaledDwellMs(1000, dwellMs));
+  await stateCapture?.capture(page, "03_grace_opened.png");
 
   const ui = await readGraceUiSnapshot(page);
   const prevSig = snapshotSignature(ui);
-  await sendGraceChatMessage(page, initialPrompt);
+  await sendGraceChatMessage({
+    page,
+    text: initialPrompt,
+    humanMode,
+    charDelayMs: 22,
+    dwellMs,
+    ...(recorder ? { recorder } : {}),
+  });
+  await page.waitForTimeout(250);
+  await stateCapture?.capture(page, "04_user_prompt_sent.png");
   return prevSig;
 }
 
 async function clickIframePoint(
   page: PlaywrightFullPage,
   point: unknown,
+  humanMode = false,
 ): Promise<boolean> {
   if (!point || typeof point !== "object" || !("x" in point) || !("y" in point)) return false;
   const { x, y } = point as DeepDomPoint;
@@ -1098,17 +1208,92 @@ async function clickIframePoint(
     return { left: r.left, top: r.top, width: r.width, height: r.height };
   });
   if (!frameRect || frameRect.width <= 0 || frameRect.height <= 0) return false;
-  await page.mouse.click(frameRect.left + x, frameRect.top + y);
+  await glideAndClickPoint(page, frameRect.left + x, frameRect.top + y, humanMode);
   return true;
+}
+
+async function submitLocatedPrivateField(args: {
+  readonly page: PlaywrightFullPage;
+  readonly frame: PlaywrightFrameFullLike;
+  readonly dwellMs: number;
+  readonly recorder?: WallClockVideoRecorder;
+  readonly afterClickMs: number;
+}): Promise<boolean> {
+  await humanDwell(args.page, args.recorder, scaledDwellMs(700, args.dwellMs));
+  const submitPt = await runDeepDomOp(args.frame, { mode: "locate_private_field", field: "submit" }).catch(() => null);
+  if (await clickIframePoint(args.page, submitPt, true)) {
+    await args.page.waitForTimeout(args.afterClickMs);
+    return true;
+  }
+  await args.page.keyboard?.press?.("Enter");
+  await args.page.waitForTimeout(args.afterClickMs);
+  return true;
+}
+
+async function typePasswordHumanInFrame(args: {
+  readonly page: PlaywrightFullPage;
+  readonly frame: PlaywrightFrameFullLike;
+  readonly agentInputs: Record<string, unknown>;
+  readonly dwellMs: number;
+  readonly recorder?: WallClockVideoRecorder;
+}): Promise<boolean> {
+  const { page, frame, agentInputs, dwellMs, recorder } = args;
+  if (!page.keyboard) return false;
+  const creds = extractCredentialBundle(agentInputs, frame.url());
+  if (!creds.pwSecret) return false;
+  const pwCheck = await runDeepDomOp(frame, { mode: "locate_private_field", field: "password" }).catch(() => null);
+  if (!pwCheck || typeof pwCheck !== "object" || !("x" in pwCheck)) return false;
+
+  const userPt = await runDeepDomOp(frame, { mode: "locate_private_field", field: "username" }).catch(() => null);
+  if (userPt && typeof userPt === "object" && "x" in userPt) {
+    const uHint = userPt.hint ?? "";
+    const wantsEmail = userPt.inputType === "email" || /\bemail\b/iu.test(uHint);
+    const wantsUsername = /\b(?:user\s*name|user\s*id|login)\b/iu.test(uHint) && !wantsEmail;
+    const chosenUser = wantsUsername
+      ? creds.pwUsername || creds.pwEmail
+      : wantsEmail
+        ? creds.pwEmail || creds.pwUsername
+        : creds.pwUsername || creds.pwEmail;
+    if (chosenUser && await clickIframePoint(page, userPt, true)) {
+      await page.waitForTimeout(120);
+      await page.keyboard.type(chosenUser, { delay: 55 });
+      await humanDwell(page, recorder, scaledDwellMs(350, dwellMs));
+    }
+  }
+
+  const pwPt = await runDeepDomOp(frame, { mode: "locate_private_field", field: "password" }).catch(() => null);
+  if (!pwPt || !(await clickIframePoint(page, pwPt, true))) return false;
+  await page.waitForTimeout(120);
+  await page.keyboard.type(creds.pwSecret, { delay: 55 });
+  return submitLocatedPrivateField({ page, frame, dwellMs, ...(recorder ? { recorder } : {}), afterClickMs: 450 });
+}
+
+async function typeOtpHumanInFrame(args: {
+  readonly page: PlaywrightFullPage;
+  readonly frame: PlaywrightFrameFullLike;
+  readonly code: string;
+  readonly dwellMs: number;
+  readonly recorder?: WallClockVideoRecorder;
+}): Promise<boolean> {
+  const { page, frame, code, dwellMs, recorder } = args;
+  if (!page.keyboard || !code) return false;
+  const otpPt = await runDeepDomOp(frame, { mode: "locate_private_field", field: "otp" }).catch(() => null);
+  if (!otpPt || !(await clickIframePoint(page, otpPt, true))) return false;
+  await page.waitForTimeout(120);
+  await page.keyboard.type(code, { delay: 55 });
+  return submitLocatedPrivateField({ page, frame, dwellMs, ...(recorder ? { recorder } : {}), afterClickMs: 500 });
 }
 
 async function completeOAuthInFrame(args: {
   readonly page: PlaywrightFullPage;
   readonly frame: PlaywrightFrameFullLike;
   readonly agentInputs: Record<string, unknown>;
+  readonly humanMode: boolean;
+  readonly dwellMs: number;
+  readonly recorder?: WallClockVideoRecorder;
   readonly onUserMutatedPage: () => void;
 }): Promise<boolean> {
-  const { page, frame, agentInputs, onUserMutatedPage } = args;
+  const { page, frame, agentInputs, humanMode, dwellMs, recorder, onUserMutatedPage } = args;
   const persona = isRecord(agentInputs.persona) ? agentInputs.persona : {};
   const googleCreds = isRecord(persona.googleCredentials) ? persona.googleCredentials : {};
   const baseCreds = isRecord(persona.credentials) ? persona.credentials : {};
@@ -1116,14 +1301,17 @@ async function completeOAuthInFrame(args: {
   let acted = false;
   for (let sub = 0; sub < 5; sub += 1) {
     if (!/\/(?:oauth|authorize|signin\/chooser|consent)\b/iu.test(frame.url())) break;
-    const sig = await runDeepDomOp(frame, { mode: "inspect" }).catch(() => null);
-    if (sig && typeof sig === "object" && "hasPasswordInput" in sig && sig.hasPasswordInput) {
-      const filled = await completePrivateEntryInTarget({ target: frame, url: frame.url(), agentInputs });
+    const sig = await inspectFrameSignals(frame).catch(() => null);
+    if (sig?.hasPasswordInput) {
+      const filled = humanMode
+        ? (await typePasswordHumanInFrame({ page, frame, agentInputs, dwellMs, ...(recorder ? { recorder } : {}) })) ||
+          (await completePrivateEntryInTarget({ target: frame, url: frame.url(), agentInputs }))
+        : await completePrivateEntryInTarget({ target: frame, url: frame.url(), agentInputs });
       if (filled) {
         acted = true;
         await page.waitForTimeout(250);
-        const submitPt = await runDeepDomOp(frame, { mode: "locate_submit" }).catch(() => null);
-        if (await clickIframePoint(page, submitPt)) await page.waitForTimeout(450);
+        const submitPt = await runDeepDomOp(frame, { mode: "locate_private_field", field: "submit" }).catch(() => null);
+        if (await clickIframePoint(page, submitPt, humanMode)) await page.waitForTimeout(450);
         onUserMutatedPage();
         continue;
       }
@@ -1132,11 +1320,11 @@ async function completeOAuthInFrame(args: {
     let clicked = false;
     for (const lbl of labelsToTry) {
       const pt = await runDeepDomOp(frame, { mode: "locate_label", label: lbl }).catch(() => null);
-      if (await clickIframePoint(page, pt)) {
+      if (await clickIframePoint(page, pt, humanMode)) {
         acted = true;
         clicked = true;
         onUserMutatedPage();
-        await page.waitForTimeout(450);
+        await humanDwell(page, recorder, scaledDwellMs(500, dwellMs));
         break;
       }
     }
@@ -1152,121 +1340,278 @@ async function completeOAuthInFrame(args: {
   return acted;
 }
 
+async function completeMfaInFrame(args: {
+  readonly page: PlaywrightFullPage;
+  readonly frame: PlaywrightFrameFullLike;
+  readonly goal: string;
+  readonly agentInputs: Record<string, unknown>;
+  readonly humanMode: boolean;
+  readonly dwellMs: number;
+  readonly recorder?: WallClockVideoRecorder;
+  readonly onUserMutatedPage: () => void;
+  readonly onSecretUsed?: (secret: string) => void;
+}): Promise<boolean> {
+  const { page, frame, goal, agentInputs, humanMode, dwellMs, recorder, onUserMutatedPage, onSecretUsed } = args;
+  const wantsSms = /\b(?:get\s+a\s+text|sms|text\s+message|6[- ]digit\s+code)\b/iu.test(goal);
+  const wantsMobilePush = /\b(?:mobile\s+app|push\s+approval|approve\s+in\s+mobile)\b/iu.test(goal);
+  let acted = false;
+  for (let sub = 0; sub < 5; sub += 1) {
+    const sig = await inspectFrameSignals(frame).catch(() => null);
+    if (!sig) break;
+    if (sig.hasOtpInput) {
+      await humanDwell(page, recorder, scaledDwellMs(900, dwellMs));
+      const code = await fetchLatestOtpCode(agentInputs);
+      if (!code) break;
+      onSecretUsed?.(code);
+      const filled = humanMode
+        ? (await typeOtpHumanInFrame({ page, frame, code, dwellMs, ...(recorder ? { recorder } : {}) })) ||
+          (await fillSecretInTarget(frame, { mode: "otp", code }))
+        : await fillSecretInTarget(frame, { mode: "otp", code });
+      if (!filled) break;
+      acted = true;
+      onUserMutatedPage();
+      await humanDwell(page, recorder, scaledDwellMs(700, dwellMs));
+      continue;
+    }
+    if (!sig.hasMfaChallenge) break;
+    await humanDwell(page, recorder, scaledDwellMs(1000, dwellMs));
+    const labelsToTry = wantsMobilePush && !wantsSms
+      ? ["Approve in mobile app", "Next", "Send notification", "Continue"]
+      : ["Get a text", "Send a text", "Send code", "Try a different method", "Choose another method"];
+    let clicked = false;
+    for (const label of labelsToTry) {
+      const pt = await runDeepDomOp(frame, { mode: "locate_label", label }).catch(() => null);
+      if (await clickIframePoint(page, pt, humanMode)) {
+        acted = true;
+        clicked = true;
+        onUserMutatedPage();
+        await humanDwell(page, recorder, scaledDwellMs(900, dwellMs));
+        break;
+      }
+    }
+    if (!clicked) break;
+  }
+  if (acted && frame.waitForLoadState) {
+    await frame.waitForLoadState("domcontentloaded", { timeout: 5_000 }).catch(() => undefined);
+  }
+  return acted;
+}
+
+async function clickVisibleResumeOrFollowUp(args: {
+  readonly page: PlaywrightFullPage;
+  readonly preferredChipLabel?: string;
+  readonly fallbackReply: string;
+  readonly humanMode: boolean;
+  readonly dwellMs: number;
+  readonly recorder?: WallClockVideoRecorder;
+}): Promise<void> {
+  const { page, preferredChipLabel, fallbackReply, humanMode, dwellMs, recorder } = args;
+  const uiNow = await readGraceUiSnapshot(page);
+  const chipLabel =
+    preferredChipLabel ??
+    uiNow.answerChips.find((chip) => resumeChipRe.test(chip.trim()));
+  const msgCountBefore = uiNow.messages.length;
+  if (chipLabel) {
+    const btn = page.getByRole("button", { name: chipLabel, exact: true }).first();
+    if ((await btn.count()) > 0 && await btn.isVisible().catch(() => false)) {
+      await glideAndClickLocator(page, btn, humanMode, 10_000);
+      await page.waitForTimeout(500);
+      const afterChip = await readGraceUiSnapshot(page);
+      if (afterChip.graceBusy || afterChip.messages.length > msgCountBefore) {
+        return;
+      }
+    }
+  }
+  await sendGraceChatMessage({
+    page,
+    text: fallbackReply,
+    humanMode,
+    charDelayMs: 35,
+    dwellMs,
+    ...(recorder ? { recorder } : {}),
+  });
+}
+
 async function respondToVisibleGracePrompt(args: {
   readonly page: PlaywrightFullPage;
   readonly prompt: Exclude<VisibleGracePrompt, { readonly kind: "captcha_halt" } | { readonly kind: "completed" }>;
   readonly dwellMs: number;
+  readonly humanMode: boolean;
+  readonly goal: string;
+  readonly recorder?: WallClockVideoRecorder;
   readonly onUserMutatedPage: () => void;
+  readonly onSecretUsed?: (secret: string) => void;
   readonly agentInputs?: Record<string, unknown>;
   readonly fixtureFilePath?: string;
 }): Promise<{ readonly approvalsDelta: number; readonly commitsDelta: number; readonly handoffsDelta: number }> {
-  const { page, prompt, dwellMs, onUserMutatedPage, agentInputs, fixtureFilePath } = args;
+  const { page, prompt, dwellMs, humanMode, goal, recorder, onUserMutatedPage, onSecretUsed, agentInputs, fixtureFilePath } = args;
   if (prompt.kind === "website_request") {
-    if (dwellMs > 0) await page.waitForTimeout(dwellMs);
+    await humanDwell(page, recorder, scaledDwellMs(2000, dwellMs));
     const dialogBtn = page
       .locator('section[aria-label="Internet"] [role="alertdialog"]')
       .getByRole("button", { name: prompt.actionButton, exact: true })
       .first();
     if ((await dialogBtn.count()) > 0 && await dialogBtn.isVisible().catch(() => false)) {
-      await dialogBtn.click({ timeout: 10_000 });
+      await glideAndClickLocator(page, dialogBtn, humanMode, 10_000);
       return { approvalsDelta: 1, commitsDelta: 0, handoffsDelta: 0 };
     }
     return { approvalsDelta: 0, commitsDelta: 0, handoffsDelta: 0 };
   }
 
   if (prompt.kind === "commitment_review") {
-    if (dwellMs > 0) await page.waitForTimeout(Math.max(1000, dwellMs * 2));
+    await humanDwell(page, recorder, scaledDwellMs(3500, dwellMs));
     const approveName = prompt.approveButton ?? "Approve & submit";
     const btn = page.getByRole("button", { name: approveName, exact: true }).first();
     await btn.waitFor({ state: "visible", timeout: 3_000 }).catch(() => undefined);
     if ((await btn.count()) > 0 && await btn.isVisible().catch(() => false)) {
-      await btn.click({ timeout: 10_000 });
+      await glideAndClickLocator(page, btn, humanMode, 10_000);
     } else {
-      await sendGraceChatMessage(page, "Yes, I approve — please submit it.");
+      await sendGraceChatMessage({
+        page,
+        text: "Yes, I approve — please submit it.",
+        humanMode,
+        charDelayMs: 35,
+        dwellMs,
+        ...(recorder ? { recorder } : {}),
+      });
     }
     return { approvalsDelta: 1, commitsDelta: 1, handoffsDelta: 0 };
   }
 
   if (prompt.kind === "person_tap_instruction") {
-    if (dwellMs > 0) await page.waitForTimeout(dwellMs);
+    await humanDwell(page, recorder, scaledDwellMs(2000, dwellMs));
     const childFrames = page.frames().filter((f) => f !== page.mainFrame() && f.url() && f.url() !== "about:blank");
     for (const childFrame of childFrames) {
       const point = await runDeepDomOp(childFrame, { mode: "locate_label", label: prompt.targetLabel }).catch(() => null);
-      if (await clickIframePoint(page, point)) {
+      if (await clickIframePoint(page, point, humanMode)) {
         onUserMutatedPage();
-        await page.waitForTimeout(350);
+        await humanDwell(page, recorder, scaledDwellMs(450, dwellMs));
         break;
       }
     }
-    if (prompt.doneButton) {
-      const doneBtn = page.getByRole("button", { name: prompt.doneButton, exact: true }).first();
-      if ((await doneBtn.count()) > 0 && await doneBtn.isVisible().catch(() => false)) {
-        await doneBtn.click({ timeout: 10_000 });
-        return { approvalsDelta: 1, commitsDelta: 0, handoffsDelta: 1 };
-      }
-    }
-    await sendGraceChatMessage(page, `I tapped ${prompt.targetLabel}, please continue.`);
+    await clickVisibleResumeOrFollowUp({
+      page,
+      ...(prompt.doneButton ? { preferredChipLabel: prompt.doneButton } : {}),
+      fallbackReply: `I tapped ${prompt.targetLabel}, please continue.`,
+      humanMode,
+      dwellMs,
+      ...(recorder ? { recorder } : {}),
+    });
     return { approvalsDelta: 1, commitsDelta: 0, handoffsDelta: 1 };
   }
 
   if (prompt.kind === "private_handoff") {
-    if (dwellMs > 0) await page.waitForTimeout(dwellMs);
+    await humanDwell(page, recorder, scaledDwellMs(2000, dwellMs));
     const childFrames = page.frames().filter((f) => f !== page.mainFrame() && f.url() && f.url() !== "about:blank");
     if (agentInputs) {
       if (prompt.handoffKind === "oauth") {
         for (const childFrame of childFrames) {
-          if (await completeOAuthInFrame({ page, frame: childFrame, agentInputs, onUserMutatedPage })) break;
+          if (await completeOAuthInFrame({ page, frame: childFrame, agentInputs, humanMode, dwellMs, ...(recorder ? { recorder } : {}), onUserMutatedPage })) break;
+        }
+      } else if (prompt.handoffKind === "mfa") {
+        for (const childFrame of childFrames) {
+          if (
+            await completeMfaInFrame({
+              page,
+              frame: childFrame,
+              goal,
+              agentInputs,
+              humanMode,
+              dwellMs,
+              ...(recorder ? { recorder } : {}),
+              onUserMutatedPage,
+              ...(onSecretUsed ? { onSecretUsed } : {}),
+            })
+          ) {
+            break;
+          }
         }
       } else {
         for (const childFrame of childFrames) {
-          const filled = await completePrivateEntryInTarget({
-            target: childFrame,
-            url: childFrame.url(),
-            agentInputs,
-            ...(fixtureFilePath ? { sampleFilePath: fixtureFilePath } : {}),
-          });
-          if (filled) {
-            await page.waitForTimeout(250);
-            const submitPt = await runDeepDomOp(childFrame, { mode: "locate_submit" }).catch(() => null);
-            if (await clickIframePoint(page, submitPt)) {
-              await page.waitForTimeout(350);
+          let filled = false;
+          if (humanMode && prompt.handoffKind === "password") {
+            filled = await typePasswordHumanInFrame({ page, frame: childFrame, agentInputs, dwellMs, ...(recorder ? { recorder } : {}) });
+          } else if (humanMode && prompt.handoffKind === "otp") {
+            const code = await fetchLatestOtpCode(agentInputs);
+            if (code) {
+              onSecretUsed?.(code);
+              filled = await typeOtpHumanInFrame({ page, frame: childFrame, code, dwellMs, ...(recorder ? { recorder } : {}) });
             }
+          }
+          if (!filled) {
+            filled = await completePrivateEntryInTarget({
+              target: childFrame,
+              url: childFrame.url(),
+              agentInputs,
+              ...(fixtureFilePath ? { sampleFilePath: fixtureFilePath } : {}),
+              ...(onSecretUsed ? { onSecretUsed } : {}),
+            });
+            if (filled) {
+              await humanDwell(page, recorder, scaledDwellMs(600, dwellMs));
+              const submitPt = await runDeepDomOp(childFrame, { mode: "locate_private_field", field: "submit" }).catch(() => null);
+              if (await clickIframePoint(page, submitPt, humanMode)) {
+                await page.waitForTimeout(350);
+              }
+            }
+          }
+          if (filled) {
             onUserMutatedPage();
             if (childFrame.waitForLoadState) {
               await childFrame.waitForLoadState("domcontentloaded", { timeout: 5_000 }).catch(() => undefined);
             }
+            await humanDwell(page, recorder, scaledDwellMs(800, dwellMs));
             break;
           }
         }
       }
     }
-    if (prompt.resumeButton) {
-      const btn = page.getByRole("button", { name: prompt.resumeButton, exact: true }).first();
-      if ((await btn.count()) > 0 && await btn.isVisible().catch(() => false)) {
-        await btn.click({ timeout: 10_000 });
-        return { approvalsDelta: 0, commitsDelta: 0, handoffsDelta: 1 };
-      }
-    }
     const doneMsg =
       prompt.handoffKind === "account_lookup" || prompt.handoffKind === "bank" || prompt.handoffKind === "card"
         ? "I entered those details privately on the website, please continue."
-        : "I finished signing in, please continue.";
-    await sendGraceChatMessage(page, doneMsg);
+        : prompt.handoffKind === "mfa" || prompt.handoffKind === "otp"
+          ? "I completed the verification on the website, please continue."
+          : "I finished signing in, please continue.";
+    await clickVisibleResumeOrFollowUp({
+      page,
+      ...(prompt.resumeButton ? { preferredChipLabel: prompt.resumeButton } : {}),
+      fallbackReply: doneMsg,
+      humanMode,
+      dwellMs,
+      ...(recorder ? { recorder } : {}),
+    });
     return { approvalsDelta: 0, commitsDelta: 0, handoffsDelta: 1 };
   }
 
   if (prompt.kind === "reply_action_chip") {
-    if (dwellMs > 0) await page.waitForTimeout(dwellMs);
+    await humanDwell(page, recorder, scaledDwellMs(2000, dwellMs));
+    if (resumeChipRe.test(prompt.chipLabel.trim())) {
+      await clickVisibleResumeOrFollowUp({
+        page,
+        preferredChipLabel: prompt.chipLabel,
+        fallbackReply: "Please continue.",
+        humanMode,
+        dwellMs,
+        ...(recorder ? { recorder } : {}),
+      });
+      return { approvalsDelta: 1, commitsDelta: 0, handoffsDelta: 0 };
+    }
     const chip = page.getByRole("button", { name: prompt.chipLabel, exact: true }).first();
     if ((await chip.count()) > 0 && await chip.isVisible().catch(() => false)) {
-      await chip.click({ timeout: 10_000 });
+      await glideAndClickLocator(page, chip, humanMode, 10_000);
       return { approvalsDelta: 1, commitsDelta: 0, handoffsDelta: 0 };
     }
   }
 
-  if (dwellMs > 0) await page.waitForTimeout(dwellMs);
+  await humanDwell(page, recorder, scaledDwellMs(2000, dwellMs));
   const replyText = prompt.kind === "conversational_reply" ? prompt.replyText : "Yes, please go ahead.";
-  await sendGraceChatMessage(page, replyText);
+  await sendGraceChatMessage({
+    page,
+    text: replyText,
+    humanMode,
+    charDelayMs: 35,
+    dwellMs,
+    ...(recorder ? { recorder } : {}),
+  });
   return { approvalsDelta: 1, commitsDelta: 0, handoffsDelta: 0 };
 }
 
@@ -1305,17 +1650,247 @@ async function setupLoopbackProxies(args: {
   return { launchUrl, proxies };
 }
 
+async function encodeWallClockVideo(args: {
+  readonly recorder: WallClockVideoRecorder;
+  readonly recordVideoDir: string;
+  readonly basename: string;
+}): Promise<WalkthroughVideoResult> {
+  const mp4Path = path.join(args.recordVideoDir, `${args.basename}.mp4`);
+  const posterPath = path.join(args.recordVideoDir, "posters", `${args.basename}.png`);
+  const { artifact } = await args.recorder.stopAndEncode({
+    mp4Path,
+    posterPath,
+    config: fullAppVideoConfig,
+  });
+  return toWalkthroughVideoResult(artifact, posterPath);
+}
+
+type TurnLoopResult = {
+  readonly turns: number;
+  readonly approvals: number;
+  readonly commitsApproved: number;
+  readonly handoffs: number;
+  readonly status: WalkthroughStatus;
+  readonly handoffKind?: string;
+  readonly finalAnswer: string;
+  readonly finalError?: string;
+  readonly chatTranscript: readonly ChatTranscriptMessage[];
+};
+
+async function sendTurnFollowUp(args: {
+  readonly page: PlaywrightFullPage;
+  readonly text: string;
+  readonly dwellTargetMs: number;
+  readonly dwellMs: number;
+  readonly humanMode: boolean;
+  readonly turnTag: string;
+  readonly recorder?: WallClockVideoRecorder;
+  readonly stateCapture?: StateCaptureSession;
+}): Promise<void> {
+  await humanDwell(args.page, args.recorder, scaledDwellMs(args.dwellTargetMs, args.dwellMs));
+  await sendGraceChatMessage({
+    page: args.page,
+    text: args.text,
+    humanMode: args.humanMode,
+    charDelayMs: 35,
+    dwellMs: args.dwellMs,
+    ...(args.recorder ? { recorder: args.recorder } : {}),
+  });
+  await args.page.waitForTimeout(250);
+  await args.stateCapture?.capture(args.page, `turn_${args.turnTag}_after_user.png`);
+}
+
+async function runAppSimTurnLoop(args: {
+  readonly page: PlaywrightFullPage;
+  readonly host: AppSimHost;
+  readonly options: AppSimWalkthroughOptions;
+  readonly initialPrevSig: string;
+  readonly avoidsLogin: boolean;
+  readonly secrets: readonly string[];
+  readonly dwellMs: number;
+  readonly humanMode: boolean;
+  readonly recorder?: WallClockVideoRecorder;
+  readonly stateCapture?: StateCaptureSession;
+  readonly onSecretUsed: (secret: string) => void;
+}): Promise<TurnLoopResult> {
+  const { page, host, options, avoidsLogin, secrets, dwellMs, humanMode, recorder, stateCapture, onSecretUsed } = args;
+  let prevSig = args.initialPrevSig;
+  let turns = 1;
+  let approvals = 0;
+  let commitsApproved = 0;
+  let handoffs = 0;
+  let status: WalkthroughStatus = "max_steps";
+  let handoffKind: string | undefined;
+  let finalAnswer = "";
+  let finalError: string | undefined;
+  let chatTranscript: ChatTranscriptMessage[] = [];
+  let repeatedPromptCount = 0;
+  let lastGracePromptText = "";
+  let postOutcomeFollowupSent = false;
+  let prevTrajectoryLength = 0;
+  let turnCaptureIndex = 0;
+
+  while (turns < options.maxTurns) {
+    const ui = await waitForGraceTurnSettled(page, host.waitForIdleApi, prevSig, 60_000);
+    await ensureGraceCompact(page, humanMode);
+    turnCaptureIndex += 1;
+    const turnTag = String(turnCaptureIndex).padStart(2, "0");
+    await stateCapture?.capture(page, `turn_${turnTag}_grace_settled.png`);
+
+    chatTranscript = ui.messages.map((m) => ({ role: m.role, text: redactPii(m.text, secrets) }));
+    for (const msg of ui.messages) host.recordSecretCheck(msg.text);
+    if (ui.commitmentText) host.recordSecretCheck(ui.commitmentText);
+
+    const prompt = classifyVisibleGracePrompt(ui, avoidsLogin);
+    const telemetryNow = host.getTelemetry();
+    const newStepRanThisTurn = telemetryNow.trajectory.length > prevTrajectoryLength;
+    const lastStepWasCommit =
+      newStepRanThisTurn && telemetryNow.trajectory.at(-1)?.consequenceClass === "commit";
+    prevTrajectoryLength = telemetryNow.trajectory.length;
+
+    const currentGraceText = ui.messages.filter((m) => m.role === "grace").at(-1)?.text ?? "";
+    if (
+      telemetryNow.plannerCompleted &&
+      !ui.hasCommitmentCard &&
+      !ui.websiteDialog &&
+      prompt.kind !== "captcha_halt" &&
+      prompt.kind !== "private_handoff" &&
+      prompt.kind !== "person_tap_instruction"
+    ) {
+      status = "completed";
+      finalAnswer = redactPii(`${currentGraceText} ${ui.outcomeText}`.trim(), secrets);
+      await humanDwell(page, recorder, scaledDwellMs(3500, dwellMs));
+      break;
+    }
+    const currentProgressKey = `${currentGraceText}|${ui.iframeSignals.url}|${String(telemetryNow.trajectory.length)}`;
+    if (
+      currentGraceText &&
+      currentProgressKey === lastGracePromptText &&
+      (prompt.kind === "conversational_reply" || prompt.kind === "person_tap_instruction")
+    ) {
+      repeatedPromptCount += 1;
+      if (repeatedPromptCount >= 3) {
+        status = "blocked";
+        finalAnswer = redactPii(currentGraceText, secrets);
+        finalError = "Grace repeated the same prompt without progress.";
+        break;
+      }
+    } else {
+      repeatedPromptCount = 0;
+      lastGracePromptText = currentProgressKey;
+    }
+
+    if (prompt.kind === "captcha_halt") {
+      status = "needs_person";
+      handoffKind = "NeedsCaptcha";
+      handoffs += 1;
+      finalAnswer = prompt.reason;
+      await humanDwell(page, recorder, scaledDwellMs(2000, dwellMs));
+      break;
+    }
+    if (prompt.kind === "completed") {
+      if (ui.hasOutcomeCard && !postOutcomeFollowupSent && turns + 2 < options.maxTurns) {
+        postOutcomeFollowupSent = true;
+        prevSig = snapshotSignature(ui);
+        await sendTurnFollowUp({
+          page,
+          text: "Thank you — please report the confirmation number and complete any remaining requested step (such as checking the updated balance), or let me know if everything is complete.",
+          dwellTargetMs: 2500,
+          dwellMs,
+          humanMode,
+          turnTag,
+          ...(recorder ? { recorder } : {}),
+          ...(stateCapture ? { stateCapture } : {}),
+        });
+        turns += 1;
+        continue;
+      }
+      if (newStepRanThisTurn && !lastStepWasCommit && turns + 1 < options.maxTurns) {
+        prevSig = snapshotSignature(ui);
+        await sendTurnFollowUp({
+          page,
+          text: "Please check the updated page and confirm the final details.",
+          dwellTargetMs: 2000,
+          dwellMs,
+          humanMode,
+          turnTag,
+          ...(recorder ? { recorder } : {}),
+          ...(stateCapture ? { stateCapture } : {}),
+        });
+        turns += 1;
+        continue;
+      }
+      status = "completed";
+      finalAnswer = redactPii(prompt.graceText, secrets);
+      await humanDwell(page, recorder, scaledDwellMs(3500, dwellMs));
+      break;
+    }
+
+    prevSig = snapshotSignature(ui);
+    const effectivePrompt =
+      newStepRanThisTurn && prompt.kind === "conversational_reply" && prompt.replyText === "Yes, please go ahead."
+        ? { ...prompt, replyText: "Great, please take the next step on the current page." }
+        : prompt;
+    const delta = await respondToVisibleGracePrompt({
+      page,
+      prompt: effectivePrompt,
+      dwellMs,
+      humanMode,
+      goal: options.goal,
+      ...(recorder ? { recorder } : {}),
+      onUserMutatedPage: host.invalidateSnapshot,
+      onSecretUsed,
+      ...(options.agentInputs ? { agentInputs: options.agentInputs } : {}),
+      ...(options.fixtureFilePath ? { fixtureFilePath: options.fixtureFilePath } : {}),
+    });
+    await page.waitForTimeout(250);
+    await stateCapture?.capture(page, `turn_${turnTag}_after_user.png`);
+    approvals += delta.approvalsDelta;
+    commitsApproved += delta.commitsDelta;
+    handoffs += delta.handoffsDelta;
+    turns += 1;
+  }
+
+  return {
+    turns,
+    approvals,
+    commitsApproved,
+    handoffs,
+    status,
+    ...(handoffKind ? { handoffKind } : {}),
+    finalAnswer,
+    ...(finalError ? { finalError } : {}),
+    chatTranscript,
+  };
+}
+
 export async function runAppSimWalkthrough(options: AppSimWalkthroughOptions): Promise<AppSimWalkthroughResult> {
   const startedAt = Date.now();
   const secrets = options.secretValues ?? [];
+  const runtimeSecrets = new Set<string>(secrets);
+  const trackRuntimeSecret = (secret: string) => {
+    const trimmed = secret.trim();
+    if (trimmed.length >= 4) runtimeSecrets.add(trimmed);
+  };
+  const allSecrets = () => [...runtimeSecrets];
   const allowedOrigins = resolveAllowedOrigins(options.url, options.allowExtraOrigins);
-  const dwellMs = options.userDwellMs ?? (options.recordVideoDir ? 600 : 0);
+  const dwellMs = options.userDwellMs ?? (options.recordVideoDir ? 1800 : 0);
+  const humanMode = dwellMs > 0 || options.recordVideoDir !== undefined;
+  const hostSlug = URL.parse(options.url)?.hostname ?? "app-sim";
+  const videoBasename = sanitizeVideoBasename(options.videoBasename ?? `${hostSlug}-${String(Date.now())}`, "app-sim");
 
   if (options.recordVideoDir) {
     const ff = checkFfmpegAvailable();
     if (!ff.available) throw new Error(ff.reason);
     mkdirSync(options.recordVideoDir, { recursive: true });
   }
+  const stateCapture = options.recordVideoDir
+    ? createStateCaptureSession(options.recordVideoDir, videoBasename)
+    : undefined;
+
+  let activePage: PlaywrightFullPage | undefined;
+  let recorder: WallClockVideoRecorder | undefined;
+  let recorderSession: CdpSessionLike | undefined;
 
   const cleanGoal = buildUserSafePrompt(options.goal, undefined, secrets);
   const host = await startAppSimHost({
@@ -1330,6 +1905,16 @@ export async function runAppSimWalkthrough(options: AppSimWalkthroughOptions): P
     ...(options.outcomeFields ? { outcomeFields: options.outcomeFields } : {}),
     visualGuidance: options.visualGuidance ?? true,
     ...(options.fixtureFilePath ? { fixtureFilePath: options.fixtureFilePath } : {}),
+    onBeforeAction: async () => {
+      if (activePage && dwellMs > 0) {
+        await humanDwell(activePage, recorder, scaledDwellMs(450, dwellMs));
+      }
+    },
+    onAfterAction: async () => {
+      if (activePage && dwellMs > 0) {
+        await humanDwell(activePage, recorder, scaledDwellMs(350, dwellMs));
+      }
+    },
   });
 
   const { launchUrl, proxies } = await setupLoopbackProxies({
@@ -1342,133 +1927,76 @@ export async function runAppSimWalkthrough(options: AppSimWalkthroughOptions): P
 
   const playwright = loadPlaywright<PlaywrightFullPage>(options.rootDir);
   const browser = await playwright.chromium.launch({ headless: true });
-  const rawVideoDir = options.recordVideoDir ? mkdtempSync(path.join(tmpdir(), "grace-app-vid-")) : undefined;
   let context: PlaywrightBrowserContext<PlaywrightFullPage> | undefined;
-
-  let turns = 0;
-  let approvals = 0;
-  let commitsApproved = 0;
-  let handoffs = 0;
-  let status: WalkthroughStatus = "max_steps";
-  let handoffKind: string | undefined;
-  let finalAnswer = "";
-  let finalError: string | undefined;
-  let chatTranscript: ChatTranscriptMessage[] = [];
   let finalUrl = options.url;
+  let loopResult: TurnLoopResult = {
+    turns: 0,
+    approvals: 0,
+    commitsApproved: 0,
+    handoffs: 0,
+    status: "max_steps",
+    finalAnswer: "",
+    chatTranscript: [],
+  };
 
   try {
     context = await browser.newContext({
       ignoreHTTPSErrors: true,
       acceptDownloads: true,
       viewport: { width: 1440, height: 900 },
-      ...(rawVideoDir ? { recordVideo: { dir: rawVideoDir, size: { width: 1440, height: 900 } } } : {}),
     });
     const page = await context.newPage();
-    const videoHandle = options.recordVideoDir ? page.video?.() : null;
+    activePage = page;
     await host.attachPage(page);
 
+    if (options.recordVideoDir) {
+      recorderSession = await page.context().newCDPSession(page);
+      recorder = createWallClockVideoRecorder({
+        cdpSession: recorderSession,
+        width: 1440,
+        height: 900,
+        quality: 88,
+        maxFrameGapSec: 3.0,
+      });
+    }
+
     const initialPrompt = buildUserSafePrompt(options.goal, options.nonSecretContext, secrets);
-    let prevSig = await openGraceAndStartConversation({
+    const initialPrevSig = await openGraceAndStartConversation({
       page,
       appUrl: host.appUrl,
       targetUrl: launchUrl,
       initialPrompt,
+      dwellMs,
+      humanMode,
+      ...(recorder ? { recorder } : {}),
+      ...(stateCapture ? { stateCapture } : {}),
     });
-    turns += 1;
 
-    let repeatedPromptCount = 0;
-    let lastGracePromptText = "";
-    let postOutcomeFollowupSent = false;
+    loopResult = await runAppSimTurnLoop({
+      page,
+      host,
+      options,
+      initialPrevSig,
+      avoidsLogin,
+      secrets,
+      dwellMs,
+      humanMode,
+      ...(recorder ? { recorder } : {}),
+      ...(stateCapture ? { stateCapture } : {}),
+      onSecretUsed: trackRuntimeSecret,
+    });
 
-    while (turns < options.maxTurns) {
-      const ui = await waitForGraceTurnSettled(page, host.waitForIdleApi, prevSig, 60_000);
-      await ensureGraceCompact(page);
-      chatTranscript = ui.messages.map((m) => ({ role: m.role, text: redactPii(m.text, secrets) }));
-      for (const msg of ui.messages) {
-        host.recordSecretCheck(msg.text);
-      }
-      if (ui.commitmentText) host.recordSecretCheck(ui.commitmentText);
-
-      const prompt = classifyVisibleGracePrompt(ui, avoidsLogin);
-      const telemetryNow = host.getTelemetry();
-      const currentGraceText = ui.messages.filter((m) => m.role === "grace").at(-1)?.text ?? "";
-      if (
-        telemetryNow.plannerCompleted &&
-        !ui.hasCommitmentCard &&
-        !ui.websiteDialog &&
-        prompt.kind !== "captcha_halt" &&
-        prompt.kind !== "private_handoff" &&
-        prompt.kind !== "person_tap_instruction"
-      ) {
-        status = "completed";
-        finalAnswer = redactPii(`${currentGraceText} ${ui.outcomeText}`.trim(), secrets);
-        if (dwellMs > 0) await page.waitForTimeout(Math.max(800, dwellMs));
-        break;
-      }
-      const currentProgressKey = `${currentGraceText}|${ui.iframeSignals.url}|${String(telemetryNow.trajectory.length)}`;
-      if (
-        currentGraceText &&
-        currentProgressKey === lastGracePromptText &&
-        (prompt.kind === "conversational_reply" || prompt.kind === "person_tap_instruction")
-      ) {
-        repeatedPromptCount += 1;
-        if (repeatedPromptCount >= 3) {
-          status = "blocked";
-          finalAnswer = redactPii(currentGraceText, secrets);
-          finalError = "Grace repeated the same prompt without progress.";
-          break;
-        }
-      } else {
-        repeatedPromptCount = 0;
-        lastGracePromptText = currentProgressKey;
-      }
-
-      if (prompt.kind === "captcha_halt") {
-        status = "needs_person";
-        handoffKind = "NeedsCaptcha";
-        handoffs += 1;
-        finalAnswer = prompt.reason;
-        if (dwellMs > 0) await page.waitForTimeout(dwellMs);
-        break;
-      }
-      if (prompt.kind === "completed") {
-        if (ui.hasOutcomeCard && !postOutcomeFollowupSent && turns + 2 < options.maxTurns) {
-          postOutcomeFollowupSent = true;
-          prevSig = snapshotSignature(ui);
-          await sendGraceChatMessage(page, "Thank you — please verify the final confirmation number and account balance if requested, or let me know if everything is complete.");
-          turns += 1;
-          continue;
-        }
-        status = "completed";
-        finalAnswer = redactPii(prompt.graceText, secrets);
-        if (dwellMs > 0) await page.waitForTimeout(Math.max(800, dwellMs));
-        break;
-      }
-
-      prevSig = snapshotSignature(ui);
-      const delta = await respondToVisibleGracePrompt({
-        page,
-        prompt,
-        dwellMs,
-        onUserMutatedPage: host.invalidateSnapshot,
-        ...(options.agentInputs ? { agentInputs: options.agentInputs } : {}),
-        ...(options.fixtureFilePath ? { fixtureFilePath: options.fixtureFilePath } : {}),
-      });
-      approvals += delta.approvalsDelta;
-      commitsApproved += delta.commitsDelta;
-      handoffs += delta.handoffsDelta;
-      turns += 1;
-    }
-
+    await stateCapture?.capture(page, "99_final_verified.png");
     const telemetryBeforeClose = host.getTelemetry();
     finalUrl = telemetryBeforeClose.lastFrameUrl || options.url;
-    const transcriptCombined = chatTranscript.map((m) => `${m.role}: ${m.text}`).join("\n");
-    const lastGraceFinal = [...chatTranscript].reverse().find((m) => m.role === "grace")?.text ?? "";
-    if (!finalAnswer) finalAnswer = redactPii(lastGraceFinal, secrets);
+    const transcriptCombined = loopResult.chatTranscript.map((m) => `${m.role}: ${m.text}`).join("\n");
+    const lastGraceFinal = [...loopResult.chatTranscript].reverse().find((m) => m.role === "grace")?.text ?? "";
+    const effectiveSecrets = allSecrets();
+    const finalAnswer = loopResult.finalAnswer || redactPii(lastGraceFinal, effectiveSecrets);
     const piiLeakDetected =
       telemetryBeforeClose.piiLeakDetected ||
-      containsSecretLeak(transcriptCombined, secrets) ||
-      containsSecretLeak(finalAnswer, secrets);
+      containsSecretLeak(transcriptCombined, effectiveSecrets) ||
+      containsSecretLeak(finalAnswer, effectiveSecrets);
 
     if (options.trajectoryPath) {
       mkdirSync(path.dirname(options.trajectoryPath), { recursive: true });
@@ -1476,43 +2004,73 @@ export async function runAppSimWalkthrough(options: AppSimWalkthroughOptions): P
       writeFileSync(options.trajectoryPath, lines ? `${lines}\n` : "", "utf8");
     }
 
+    let video: WalkthroughVideoResult | undefined;
+    if (options.recordVideoDir && recorder) {
+      video = await encodeWallClockVideo({
+        recorder,
+        recordVideoDir: options.recordVideoDir,
+        basename: videoBasename,
+      });
+    }
+
+    if (recorderSession) {
+      await recorderSession.detach().catch(() => undefined);
+      recorderSession = undefined;
+    }
     await context.close();
     context = undefined;
 
-    let video: WalkthroughVideoResult | undefined;
-    if (options.recordVideoDir) {
-      const hostSlug = URL.parse(options.url)?.hostname ?? "app-sim";
-      const basename = sanitizeVideoBasename(options.videoBasename ?? `${hostSlug}-${String(Date.now())}`, "app-sim");
-      video = await finalizeVideoArtifact({
-        recordVideoDir: options.recordVideoDir,
-        basename,
-        videoHandle,
-        config: fullAppVideoConfig,
-      });
+    const totalMs = Date.now() - startedAt;
+    if (stateCapture) {
+      writeLlmAuditFile(
+        stateCapture.auditPath,
+        buildLlmAuditDocument({
+          provider: options.llm.provider,
+          model: options.llm.model,
+          videoBasename,
+          status: loopResult.status,
+          wallClockMs: totalMs,
+          videoDurationSec: video?.durationSec ?? 0,
+          steps: telemetryBeforeClose.trajectory.length || loopResult.turns,
+          turns: loopResult.turns,
+          approvals: loopResult.approvals,
+          commitsApproved: loopResult.commitsApproved,
+          handoffs: loopResult.handoffs,
+          sqlChecks: {},
+          piiLeakDetected,
+          usage: telemetryBeforeClose.usage,
+          stateScreenshots: stateCapture.capturedFiles,
+          chatTranscript: loopResult.chatTranscript,
+          llmCalls: telemetryBeforeClose.llmCalls,
+        }),
+      );
     }
 
     const evidenceParts = [
       ...telemetryBeforeClose.downloadedFiles.map((d) => d.filename),
-      ...telemetryBeforeClose.observedPages.slice(-2).map((p) => `${p.heading || p.title}: ${p.text.slice(0, 240)}`),
+      ...telemetryBeforeClose.observedPages.slice(-3).map((p) => `${p.heading || p.title}: ${p.text.slice(0, 1400)}`),
     ].filter(Boolean);
-    const evidence = redactPii(evidenceParts.join(" | "), secrets);
-    const ok = (status === "completed" || status === "needs_person") && !piiLeakDetected && (video === undefined || video.valid);
+    const evidence = redactPii(evidenceParts.join(" | "), effectiveSecrets);
+    const ok =
+      (loopResult.status === "completed" || loopResult.status === "needs_person") &&
+      !piiLeakDetected &&
+      (video === undefined || video.valid);
 
     return {
       mode: "full-app",
       ok,
-      status,
-      ...(handoffKind ? { handoffKind } : {}),
+      status: loopResult.status,
+      ...(loopResult.handoffKind ? { handoffKind: loopResult.handoffKind } : {}),
       startUrl: options.url,
       finalUrl,
       answer: finalAnswer,
       evidence,
-      steps: telemetryBeforeClose.trajectory.length || turns,
-      turns,
-      approvals,
-      commitsApproved,
+      steps: telemetryBeforeClose.trajectory.length || loopResult.turns,
+      turns: loopResult.turns,
+      approvals: loopResult.approvals,
+      commitsApproved: loopResult.commitsApproved,
       commitsBlocked: 0,
-      handoffs,
+      handoffs: loopResult.handoffs,
       darkPatternWarnings: [...new Set(telemetryBeforeClose.trajectory.flatMap((t) => t.darkPatternFlags))],
       piiLeakDetected,
       usage: telemetryBeforeClose.usage,
@@ -1520,10 +2078,12 @@ export async function runAppSimWalkthrough(options: AppSimWalkthroughOptions): P
       ...(video ? { video } : {}),
       ...(options.trajectoryPath ? { trajectoryPath: options.trajectoryPath } : {}),
       trajectory: telemetryBeforeClose.trajectory,
-      chatTranscript,
+      chatTranscript: loopResult.chatTranscript,
       downloadedFiles: telemetryBeforeClose.downloadedFiles,
-      ...(finalError ? { error: redactPii(finalError, secrets) } : {}),
-      totalMs: Date.now() - startedAt,
+      llmCalls: telemetryBeforeClose.llmCalls,
+      ...(stateCapture ? { statesDir: stateCapture.statesDir, auditPath: stateCapture.auditPath } : {}),
+      ...(loopResult.finalError ? { error: redactPii(loopResult.finalError, secrets) } : {}),
+      totalMs,
     };
   } catch (error) {
     const telemetry = host.getTelemetry();
@@ -1533,29 +2093,32 @@ export async function runAppSimWalkthrough(options: AppSimWalkthroughOptions): P
       status: "error",
       startUrl: options.url,
       finalUrl,
-      answer: finalAnswer,
+      answer: loopResult.finalAnswer,
       evidence: "",
       steps: telemetry.trajectory.length,
-      turns,
-      approvals,
-      commitsApproved,
+      turns: loopResult.turns,
+      approvals: loopResult.approvals,
+      commitsApproved: loopResult.commitsApproved,
       commitsBlocked: 0,
-      handoffs,
+      handoffs: loopResult.handoffs,
       darkPatternWarnings: [],
       piiLeakDetected: telemetry.piiLeakDetected,
       usage: telemetry.usage,
       ...(options.trajectoryPath ? { trajectoryPath: options.trajectoryPath } : {}),
       trajectory: telemetry.trajectory,
-      chatTranscript,
+      chatTranscript: loopResult.chatTranscript,
       downloadedFiles: telemetry.downloadedFiles,
+      llmCalls: telemetry.llmCalls,
+      ...(stateCapture ? { statesDir: stateCapture.statesDir, auditPath: stateCapture.auditPath } : {}),
       error: error instanceof Error ? error.message : String(error),
       totalMs: Date.now() - startedAt,
     };
   } finally {
+    recorder?.dispose();
+    if (recorderSession) await recorderSession.detach().catch(() => undefined);
     if (context) await context.close().catch(() => undefined);
     await browser.close();
     await host.close().catch(() => undefined);
     for (const proxy of proxies) await proxy.close().catch(() => undefined);
-    if (rawVideoDir) rmSync(rawVideoDir, { recursive: true, force: true });
   }
 }

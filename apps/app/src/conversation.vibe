@@ -1,5 +1,6 @@
-// spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/conversation.md, "A turn may start without her words, marked with where it came from"; spec/app/mailboxes.md, "Grace is told what Margaret did with her email, and being told authorizes nothing"; spec/app/calendars.md, "Grace is told what changed in a calendar, and being told authorizes nothing"; spec/app/accounts.md, "Grace is told what happened to the accounts, never what was typed"; spec/app/request.md, "Only a current request from the person's own turn may ask for an action on any surface"; spec/app/conversation.md, "Responses have a written equivalent and only current callbacks change the turn"; spec/app/conversation.md, "A current speech or response failure leaves a usable typed fallback"; spec/app/conversation.md, "Detected private content is removed before the conversation continues"; spec/app/conversation.md, "Each turn sends a bounded window of the transcript"
+// spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/conversation.md, "A turn may start without her words, marked with where it came from"; spec/app/mailboxes.md, "Grace is told what Margaret did with her email, and being told authorizes nothing"; spec/app/calendars.md, "Grace is told what changed in a calendar, and being told authorizes nothing"; spec/app/accounts.md, "Grace is told what happened to the accounts, never what was typed"; spec/app/request.md, "Only a current request from the person's own turn may ask for an action on any surface"; spec/app/conversation.md, "Responses have a written equivalent and only current callbacks change the turn"; spec/app/conversation.md, "A current speech or response failure leaves a usable typed fallback"; spec/app/conversation.md, "Detected private content is removed before the conversation continues"; spec/app/conversation.md, "Each turn sends a bounded window of the transcript"; spec/app/conversation.md, "Offline, every failure is told as no internet"
 import { WebsiteTask } from "./websiteTask.vibe"
+import { offlineFailure, speechFailureText, toldByTablet } from "../gen/app__conversation.effect.vibe"
 import character from "../agent/character.json" with { type: "json" }
 import policy from "../agent/policy.json" with { type: "json" }
 import { Digest } from "effect/crypto"
@@ -14,7 +15,7 @@ import { openSource, showsMail, told as mailTold } from "../gen/app__mailboxes.e
 import { audible } from "../gen/app__preferences.effect.vibe"
 import type { Origin } from "../gen/app__request.effect.vibe"
 import { Machine as Setup, webAccountId } from "../gen/app__setup.effect.vibe"
-import { allowsManagedGuidedReading, canConfirmGuidedNameCorrection, guidedDetails, guidedLinkObserved, hasNext, Machine as Workspaces, mayGuideReadLink, needsRecoveredPublicTab, nextOutcome, priorGuidedMail, privateSurfaceActive, publicResultLoad, resumeAvailable, replyControlContext, replyControlsCurrent, usedSource, type Event, type GuidedEvidenceUse, type GuidedMail, type GuidedNameCorrection, type GuidedObservation, type GuidedStep } from "../gen/app__workspace.effect.vibe"
+import { allowsManagedGuidedReading, canConfirmGuidedNameCorrection, guidedDetails, guidedLinkObserved, hasNext, localPasswordCommands, Machine as Workspaces, mayGuideReadLink, needsRecoveredPublicTab, nextOutcome, priorGuidedMail, privateSurfaceActive, publicResultLoad, resumeAvailable, replyControlContext, replyControlsCurrent, usedSource, type Event, type GuidedEvidenceUse, type GuidedMail, type GuidedNameCorrection, type GuidedObservation, type GuidedStep } from "../gen/app__workspace.effect.vibe"
 import { Agent, type GraceAction } from "./agent.vibe"
 import { BrowserGuide } from "./browserGuide.vibe"
 import { accountFetch, apiOrigin, browserSessionScope, nativeBrowserGuideLease } from "./graceAccount.vibe"
@@ -30,6 +31,7 @@ import { comparableName, NativePage, guidedPageState } from "./nativePage.vibe"
 import { type LinkObservation, PageId } from "./nativePage.schema.ts"
 import { statementRead } from "./statement.vibe"
 import { Walkthrough } from "./walkthrough.vibe"
+import { sentBy } from "./actors.auth.vibe"
 
 export type CloudLink = { readonly url: string; readonly key: string; readonly model?: string }
 type ChatAccess = CloudLink | { readonly accountId: string }
@@ -47,13 +49,13 @@ export service Conversation {
   confirmSortName(correction: GuidedNameCorrection): boolean!!
   help(need: Help): void!!
   greet(token: number): (number | undefined)!!
+  resume(cut: boolean): boolean!!
   startReadReview(revision: number): boolean!!
   resumeReadPlan(): boolean!!
 }
 
 const origins: Record<PersonTurn["tag"], "Typed" | "Tapped"> = { SendDraft: "Typed", ChooseAnswer: "Tapped" }
 const newsLimit = 50
-const replyTokenLimit = 2048
 const apology = "Sorry, I didn’t catch that. Could you say it again?"
 const noControls = "This conversation shows no controls under your reply. Never offer {kind:\"privateSignIn\"}. If the person asks to sign in, direct them to the website’s own sign-in form."
 const hostStarted = "(The person has not spoken: the tablet started this turn. Answer what it just told you happened.)"
@@ -89,8 +91,8 @@ effect function openForHelp(workspace: Workspaces.Shape, helping: Ref.Ref<boolea
   const context = try Effect.orDie(Effect.try(() => withhold({ text, passwords: [] })))
   try Ref.set(helping, true)
   try Effect.ensuring(effect {
-    workspace.send({ type: "openGrace" }, "Person") catch () => undefined
-    workspace.send({ type: "interact", input: { tag: "Resize", expanded: false } }, "Person") catch () => undefined
+    workspace.send({ type: "openGrace" }, sentBy("Person")) catch () => undefined
+    workspace.send({ type: "interact", input: { tag: "Resize", expanded: false } }, sentBy("Person")) catch () => undefined
     try ask(context)
   }, Ref.set(helping, false))
 }
@@ -98,7 +100,7 @@ effect function openForHelp(workspace: Workspaces.Shape, helping: Ref.Ref<boolea
 effect function greet(workspace: Workspaces.Shape, helping: Ref.Ref<boolean>, token: number) {
   if (try Ref.get(helping)) return undefined
   const hour = new Date(try Clock.currentTimeMillis).getHours()
-  const opened = workspace.send({ type: "greetOnOpen", token, hour }, "Host") catch () => undefined
+  const opened = workspace.send({ type: "greetOnOpen", token, hour }, sentBy("Host")) catch () => undefined
   return opened?.state.assistant.conversation.generation
 }
 
@@ -116,7 +118,7 @@ effect function ask(access: ChatAccess, messages: readonly { role: string; conte
   const hosted = "accountId" in access
   const origin = hosted ? apiOrigin || webView.window.location.origin : access.url
   const request = HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.post(`${origin}/api/v1/chat/completions`), {
-    model: hosted ? policy.model : access.model ?? policy.model, messages, reasoning_effort: "none", max_completion_tokens: replyTokenLimit, stream: true, response_format: { type: "json_object" }
+    model: hosted ? policy.model : access.model ?? policy.model, messages, reasoning_effort: "none", stream: true, response_format: { type: "json_object" }
   })
   const id = try Effect.try(() => webView.window.crypto.randomUUID())
   const authenticated = hosted ? HttpClientRequest.setHeader(request, "x-eliza-account-id", access.accountId) : HttpClientRequest.bearerToken(request, access.key)
@@ -507,12 +509,39 @@ effect function followNews<S>(scope: Scope.Scope, changes: Stream.Stream<S>, tel
   })
 }
 
+// spec/app/conversation.md, "Losing the connection, or Send without it, shows the no-internet message and keeps the draft"
+export effect function tellNoInternet(workspace: Workspaces.Shape, kept = false) {
+  const { assistant: { conversation }, device } = try workspace.get()
+  const newest = conversation.messages.at(-1)
+  if (localPasswordCommands(device) || (newest !== undefined && toldByTablet(newest))) return
+  workspace.send({ type: "interact", input: { tag: "SpeechFailure", token: conversation.generation, failure: offlineFailure(device.connectivity === "WifiOnly", kept) } }, sentBy("Host")) catch () => undefined
+}
+
+export const noInternetText = ({ device }: { readonly device: { readonly connectivity: string } }) => speechFailureText(offlineFailure(device.connectivity === "WifiOnly", false))
+
+effect function sayOnline(workspace: Workspaces.Shape, input: PersonTurn, say: Effect.Effect<boolean>) {
+  if (input.tag !== "SendDraft" || (try workspace.get()).device.connectivity === "Online") return try say
+  try tellNoInternet(workspace)
+  return false
+}
+
+// spec/app/conversation.md, "Back online, Grace answers the question she missed or says her cut-off reply again"
+effect function resumeReply(workspace: Workspaces.Shape, cut: boolean) {
+  const { assistant: { conversation }, device, preferences } = try workspace.get()
+  if (device.connectivity !== "Online") return false
+  const answered = workspace.send({ type: "interact", input: { tag: "AnswerAgain", token: conversation.generation } }, sentBy("Host")) catch () => undefined
+  if (answered !== undefined) return true
+  if (!cut) return false
+  const repeated = workspace.send({ type: "interact", input: { tag: "RepeatReply", audible: audible(preferences.session) } }, sentBy("Host")) catch () => undefined
+  return repeated !== undefined
+}
+
 effect function followChatAccess(link: CloudLink | "browser" | undefined, setup: Setup.Shape, workspace: Workspaces.Shape, answer: (access: ChatAccess, token: number) => void!!HttpClient.HttpClient, forget: Effect.Effect<void>) {
   effect function availability(reasoning: boolean) {
     const { device } = try workspace.get()
     if (device.reasoningAvailable === reasoning) return
     const availability = { connection: device.connectivity, reasoning, microphone: device.microphoneAllowed, observation: device.observationAllowed }
-    workspace.send({ type: "setAvailability", availability }, "Host") catch () => undefined
+    workspace.send({ type: "setAvailability", availability }, sentBy("Host")) catch () => undefined
   }
 
   function replies(access: ChatAccess) {
@@ -529,8 +558,8 @@ effect function followChatAccess(link: CloudLink | "browser" | undefined, setup:
         try forget
         const { assistant } = try workspace.get()
         if (assistant.conversation.messages.length > 0 || assistant.conversation.draft !== "" || assistant.taskId !== "") {
-          try workspace.send({ type: "changeLifecycle", lifecycle: "RestartDevice" }, "Host")
-          try workspace.send({ type: "changeLifecycle", lifecycle: "StartupSucceeded" }, "Host")
+          try workspace.send({ type: "changeLifecycle", lifecycle: "RestartDevice" }, sentBy("Host"))
+          try workspace.send({ type: "changeLifecycle", lifecycle: "StartupSucceeded" }, sentBy("Host"))
         }
       }
       if (accountId !== undefined) try Ref.set(previous, accountId)
@@ -578,12 +607,12 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
       return try followNews(scope, box.changes, tell, effect (was, after) => {
         const mailNews = mailTold(id, was, after)
         if (mailNews.news === "NoMailNews") return ""
-        const s = try look()
+        const s = try look(false)
         return showsMail(s.registry, id) ? toldOfMail(s, mailNews) : ""
       })
     })
     try followNews(scope, registry.changes, tell, effect (before: Registry, after: Registry) => toldOfAccounts(before, after))
-    try fork.scoped Stream.runForEach(news.reports, effect (report) => tell(toldOfCalendar(try look(), report)))
+    try fork.scoped Stream.runForEach(news.reports, effect (report) => tell(toldOfCalendar(try look(false), report)))
   }
 
   effect function turnSource(generation: number): TurnSource!! {
@@ -597,17 +626,18 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
 
   effect function fail(token: number, workVersion: number) {
     try agent.apply([], try request(token, workVersion))
-    workspace.send({ type: "interact", input: { tag: "ServiceFailure", token, text: apology } }, "Host") catch () => undefined
+    const now = try workspace.get()
+    const text = now.device.connectivity === "Online" ? apology : noInternetText(now)
+    workspace.send({ type: "interact", input: { tag: "ServiceFailure", token, text } }, sentBy("Host")) catch () => undefined
   }
 
   effect function answer(access: ChatAccess, token: number) {
-    if (Option.isSome(walkthrough)) try walkthrough.value.observe()
     const scene = try look()
     const w = scene.workspace
     if (privateSurfaceActive(w)) return
     const outgoing = try Effect.orDie(Effect.try(() => sendable(w.assistant.conversation)))
     if (outgoing === undefined) {
-      workspace.send({ type: "purgePrivate", token, messageIndex: w.assistant.conversation.messages.length - 1, purgeDraft: false }, "Host") catch () => undefined
+      workspace.send({ type: "purgePrivate", token, messageIndex: w.assistant.conversation.messages.findLastIndex((said) => !toldByTablet(said)), purgeDraft: false }, sentBy("Host")) catch () => undefined
       return
     }
     const authority = guidedAuthority(try setup.get(), webView.window.location.hash)
@@ -647,7 +677,7 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
     const hasWalkthrough = actions.some((action) => walkthroughActionKinds.has(action.kind))
     const stagesCommitment = actions.some((action) => action.kind === "stageCommitment")
     const response = conversationResponse(unavailableSave, offeredRead, offered, hasWalkthrough, text, isQuestion, answers)
-    const responded = workspace.send({ type: "interact", input: { tag: "Respond", token, ...response, audible: offeredRead || unavailableSave || stagesCommitment ? false : audible(current.preferences.session) } }, "Host") catch () => undefined
+    const responded = workspace.send({ type: "interact", input: { tag: "Respond", token, ...response, audible: offeredRead || unavailableSave || stagesCommitment ? false : audible(current.preferences.session) } }, sentBy("Host")) catch () => undefined
     if (responded === undefined) return
     try Ref.update(told, ({ next, items }) => ({ next, items: items.filter((item) => item.seq > seen) }))
     if (unavailableSave) return
@@ -658,7 +688,7 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
 
   function take(input: PersonTurn | SpokenTurn | typeof askedForHelp, source: TurnSource, by: "Person" | "Host" = "Person") {
     return accepting.withPermit(Effect.uninterruptible(effect {
-      const taken = workspace.send({ type: "interact", input }, by) catch () => undefined
+      const taken = workspace.send({ type: "interact", input }, sentBy(by)) catch () => undefined
       if (taken === undefined) return false
       try Ref.set(asked, { generation: taken.state.assistant.conversation.generation, source })
       return true
@@ -676,26 +706,26 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
     resumeReadPlan: effect () => {
       const state = try workspace.get()
       if (!hasNext(state.plan) || !(try recovery.canAccess(state))) return false
-      if (!needsRecoveredPublicTab(state.plan)) return (workspace.send({ type: "resume" }, "Person") catch () => undefined) !== undefined
+      if (!needsRecoveredPublicTab(state.plan)) return (workspace.send({ type: "resume" }, sentBy("Person")) catch () => undefined) !== undefined
       if (!(try website.clear)) return false
       const account = try browserReadAccount(setup)
       if (account === undefined) return false
       const tabRecovery = try observedPublicTab(state, native)
       if (tabRecovery === undefined || !(try recovery.canAccess(state)) ||
           (try browserReadAccount(setup)) !== account || !(try website.clear)) return false
-      return (workspace.send({ type: "resumePublicTab", tabRecovery }, "Person") catch () => undefined) !== undefined
+      return (workspace.send({ type: "resumePublicTab", tabRecovery }, sentBy("Person")) catch () => undefined) !== undefined
     },
     confirmSortName: effect (correction) => {
-      const scene = try look()
+      const scene = try look(false)
       if (!(try website.clear) || !(try recovery.canAccess(scene.workspace)) ||
           !(try reobserveSortName(correction, scene, { native, managed, setup })) || !(try website.clear)) return false
-      const accepted = workspace.send({ type: "confirmGuidedNameCorrection", correction }, "Person") catch () => undefined
+      const accepted = workspace.send({ type: "confirmGuidedNameCorrection", correction }, sentBy("Person")) catch () => undefined
       if (accepted !== undefined) try recovery.keepProgress()
       return accepted !== undefined
     },
     checkGuidedRead: effect () => {
       if (!(try website.clear)) return "Refused"
-      const scene = try look()
+      const scene = try look(false)
       const current = scene.workspace
       const pending = nextOutcome(current.plan)
       const rebind = pending.tag === "SaveMailAppointment" && current.plan.mail.ref === "" &&
@@ -741,7 +771,7 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
       const sourceKey = try Effect.catchDefect(digest.digestHex(Digest.sha256, keyBytes), () => Effect.succeed(""))
       if (sourceKey === "" || !(try recovery.canAccess(current))) return "Refused"
       if (!rebind && usedSource(current.plan, sourceKey)) return "Used"
-      const confirmed = try look()
+      const confirmed = try look(false)
       if (browserScope !== undefined && !(try ownsBrowserRead())) return "Refused"
       const rechecked = try guidedReceipt(confirmed, step, native, managed,
         found.source.tag === "NamedDocument" || found.source.tag === "SearchDocument" || found.source.tag === "PublicSortDocument" ? found.source.documentId : undefined)
@@ -751,7 +781,7 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
       if (browserScope !== undefined && !(try ownsBrowserRead())) return "Refused"
       const correction = observedSortName(current, step, found.source)
       if (correction !== undefined) {
-        const offered = workspace.send({ type: "offerGuidedNameCorrection", correction }, "Host") catch () => undefined
+        const offered = workspace.send({ type: "offerGuidedNameCorrection", correction }, sentBy("Host")) catch () => undefined
         return offered === undefined ? "Refused" : "CategoryOffered"
       }
       const evidence = try Effect.orDie(Effect.try(() => withhold({ text: found.text, passwords: [] })))
@@ -767,7 +797,7 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
       }
       const confirmation = distinctReadConfirmation(found.source, report, rebind)
       if (confirmation !== undefined) {
-        const accepted = workspace.send(confirmation, "Host") catch () => undefined
+        const accepted = workspace.send(confirmation, sentBy("Host")) catch () => undefined
         if (accepted !== undefined) try recovery.keepProgress()
         return accepted === undefined ? "Refused" : "Confirmed"
       }
@@ -777,7 +807,7 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
         if (detailsDigest !== savedCheckpoint.detailsDigest) return "NotFound"
         const accepted = workspace.send({ type: "reconcileGuidedSave", recoveryCheck: {
           report, saved: { occurrence, owner, calendar, mailDigest, detailsDigest }
-        } }, "Host") catch () => undefined
+        } }, sentBy("Host")) catch () => undefined
         if (accepted !== undefined) try recovery.keepProgress()
         return accepted === undefined ? "Refused" : "Confirmed"
       }
@@ -787,15 +817,16 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
             now.device.contextVersion !== report.deviceVersion || now.browser.revision !== report.browserRevision ||
             now.plan.savedOccurrence !== current.plan.savedOccurrence) return "Refused"
         const saved = { approval: current.plan.calendarApproval, occurrence: current.plan.savedOccurrence, evidence }
-        workspace.send({ type: "observeGuidedCalendar", saved }, "Host") catch () => undefined
+        workspace.send({ type: "observeGuidedCalendar", saved }, sentBy("Host")) catch () => undefined
       }
-      const accepted = workspace.send({ type: "confirmGuided", report }, "Host") catch () => undefined
+      const accepted = workspace.send({ type: "confirmGuided", report }, sentBy("Host")) catch () => undefined
       if (accepted !== undefined) try recovery.keepProgress()
       return accepted === undefined ? "Refused" : "Confirmed"
     },
-    say: (input) => take(input, { origin: origins[input.tag] }),
+    say: (input) => sayOnline(workspace, input, take(input, { origin: origins[input.tag] })),
     hear: (input) => take(input, { origin: "Spoken" }, "Host"),
     help: (need) => openForHelp(workspace, helping, need, registry.get(), (context) => take(askedForHelp, { origin: "AskedForHelp", context })),
-    greet: (token) => greet(workspace, helping, token)
+    greet: (token) => greet(workspace, helping, token),
+    resume: (cut) => resumeReply(workspace, cut)
   }
 }).pipe(Layer.provide(Layer.merge(client, Digest.layerWebCrypto)))

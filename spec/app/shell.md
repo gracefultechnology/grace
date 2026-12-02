@@ -44,10 +44,10 @@ References: PRD MVP01–06, ANDROID01–10, ENG02–03; prototype 1847–1882, 2
 ```quint
 type Readiness = Starting | Ready | StartupFailed | Sleeping
 type Surface = Home | Calendar | Email | Browser | Files | Passwords | DeviceSettings
-type Connectivity = Offline | Scanning | NoNetworks | Connecting | Online | CaptivePortal | WrongPassword | ConnectionFailed
+type Connectivity = Offline | Scanning | NoNetworks | Connecting | Online | CaptivePortal | WrongPassword | ConnectionFailed | WifiOnly
 type HomePage = MainCards | FilesCard | PasswordsCard
-type RailPopover = NoPopover | WifiPopover | VolumePopover
-type SettingsPage = TextSizeSettings | BrightnessSettings | VoiceSettings | NetworkSettings | EmailCalendarSettings | AccountSettings | AboutSettings
+type RailPopover = NoPopover | WifiPopover | VolumePopover | AskPopover
+type SettingsPage = TextSizeSettings | BrightnessSettings | VoiceSettings | NetworkSettings | NetworkHelpSettings | EmailCalendarSettings | AccountSettings | AboutSettings
 type Shell = {
   readiness: Readiness,
   surface: Surface,
@@ -137,14 +137,15 @@ pure def canReturnFromNative(s: Shell): bool = s.readiness == Ready and isNative
 pure def returnFromNative(s: Shell): Shell = {
   ...s, surface: s.returnSurface, railPopover: NoPopover, contextVersion: s.contextVersion + 1
 }
-pure def canChooseSettingsPage(s: Shell, page: SettingsPage): bool = s.readiness == Ready
+pure def canChooseSettingsPage(s: Shell, page: SettingsPage): bool =
+  s.readiness == Ready and (page == NetworkHelpSettings implies s.connectivity == WifiOnly)
 pure def chooseSettingsPage(s: Shell, page: SettingsPage): Shell = {
   ...s, surface: DeviceSettings, settingsPage: page, railPopover: NoPopover,
   returnSurface: if (isTaskSurface(s.surface)) s.surface else s.returnSurface,
   contextVersion: s.contextVersion + 1
 }
 pure def canTogglePopover(s: Shell, popover: RailPopover): bool =
-  s.readiness == Ready and popover != NoPopover
+  s.readiness == Ready and popover != NoPopover and (popover == AskPopover implies s.connectivity != Online)
 pure def togglePopover(s: Shell, popover: RailPopover): Shell = {
   ...s, railPopover: if (s.railPopover == popover) NoPopover else popover,
   contextVersion: s.contextVersion + 1
@@ -158,6 +159,49 @@ pure def sometimesSettingsWorkOffline(s: Shell): bool =
   s.surface == DeviceSettings and s.settingsPage == NetworkSettings and s.connectivity == Offline
 pure def sometimesEmailCalendarSettingsIsReachable(s: Shell): bool =
   s.surface == DeviceSettings and s.settingsPage == EmailCalendarSettings
+```
+
+### Wi-Fi with no internet offers Get help, every other lost connection offers Connect
+
+`WifiOnly` is a tablet that is on a Wi‑Fi network through which no internet
+comes, as when the internet company has an outage. Connecting again would not
+help, so wherever the tablet offers its one step, Home's banner, the rail's
+notes, Email, the browser's offline page, Grace's grey message and the Wi‑Fi
+page, the step is Get help instead of Connect. Get help opens a page under
+Settings › Wi‑Fi with what to try and Check again; Back returns to Wi‑Fi. The
+page goes when the tablet is no longer on Wi‑Fi without internet. The rail's
+mark is then full with a red exclamation point, never struck through.
+
+One step shows at a time: while the Wi‑Fi or Ask Grace note is open Home's
+banner has no button, and while Grace's window is open there is no offline
+banner, since her window says it.
+
+```quint
+pure def networkStep(connectivity: Connectivity): SettingsPage =
+  if (connectivity == WifiOnly) NetworkHelpSettings else NetworkSettings
+pure def noteHasTheStep(s: Shell): bool = s.railPopover == WifiPopover or s.railPopover == AskPopover
+pure def lawTheNetworkStepIsOpen(s: Shell): bool =
+  s.readiness == Ready implies canChooseSettingsPage(s, networkStep(s.connectivity))
+pure def alwaysNetworkHelpIsForWifiWithoutInternet(s: Shell): bool =
+  s.settingsPage == NetworkHelpSettings implies s.connectivity == WifiOnly
+pure def sometimesNetworkHelpShown(s: Shell): bool =
+  s.surface == DeviceSettings and s.settingsPage == NetworkHelpSettings
+```
+
+### Offline, Ask Grace opens a note instead of Grace
+
+Grace's voice is in the cloud, so while the tablet is not connected she
+cannot answer. The Ask Grace orb then greys and stops moving, and a tap
+opens a note beside it, rather than Grace, saying she needs the internet to
+talk, with the tablet’s one step, Connect or Get help. Once the tablet is back
+online the note closes by itself and the orb opens Grace again.
+
+```quint
+pure def lawAskNoteOnlyOffline(s: Shell): bool =
+  canTogglePopover(s, AskPopover) implies s.connectivity != Online
+pure def alwaysAskNoteOnlyWhileOffline(s: Shell): bool =
+  s.railPopover == AskPopover implies s.connectivity != Online
+pure def sometimesAskNoteShown(s: Shell): bool = s.railPopover == AskPopover
 ```
 
 ## Story: Know why a Home card is empty
@@ -195,13 +239,13 @@ pure def lawFilesHintOnlyWhenEmpty(photos: int, documents: int): bool =
 ### Passwords offers Grace’s help while none are saved, then says only that some are kept on this tablet
 
 While no password is saved, the Passwords card says "None saved yet" and
-shows Grace’s offer, "Grace offers to save them as you sign in", with Add one
-in place of Open, even while a banner is up; the offer has no ✕. Once any is
-saved it says "Kept only on this tablet", with Open and a + that adds one.
-Only whether any is saved crosses from the vault to the app, never a count, a
-site or an account. While the app does not know, because the vault is locked
-or did not answer, the card shows Open alone, with neither the offer nor a
-status.
+shows Grace’s offer, "Grace offers to save them as you sign in", with Add
+one, even while a banner is up; the offer has no ✕. Once any is saved it says
+"Kept only on this tablet", with a + that adds one. Like every Home card, the
+whole card opens Passwords, with no Open of its own. Only whether any is
+saved crosses from the vault to the app, never a count, a site or an account.
+While the app does not know, because the vault is locked or did not answer,
+the card shows neither the offer nor a status.
 
 ```quint
 type SavedPasswords = SavedUnknown | NoneSaved | SomeSaved
@@ -221,8 +265,9 @@ pure val savedValues = Set(SavedUnknown, NoneSaved, SomeSaved)
 ### Offline, Internet has no status and still opens the browser
 
 While the tablet is not connected, the Internet card says nothing under its
-name; the banner says why. Its Open is not greyed: the card opens the
-browser, which shows its offline page with Fix Wi-Fi
+name; the banner says why. Like every Home card, the whole card is the
+button, with no Open of its own, and offline it is not greyed: it opens the
+browser, which shows its offline page with Connect
 ([the browser](./browser.md)). Online, it says which website was open, or
 "Open a website".
 
@@ -274,7 +319,9 @@ reasoning works; manual navigation remains available.
 
 ```quint
 pure def setConnectivity(s: Shell, connectivity: Connectivity): Shell = {
-  ...s, connectivity: connectivity, contextVersion: s.contextVersion + 1
+  ...s, connectivity: connectivity, contextVersion: s.contextVersion + 1,
+  settingsPage: if (connectivity != WifiOnly and s.settingsPage == NetworkHelpSettings) NetworkSettings else s.settingsPage,
+  railPopover: if (connectivity == Online and s.railPopover == AskPopover) NoPopover else s.railPopover
 }
 pure def setReasoningAvailability(s: Shell, available: bool): Shell = {
   ...s, reasoningAvailable: available, contextVersion: s.contextVersion + 1

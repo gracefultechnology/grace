@@ -95,7 +95,7 @@ export const meta: ComponentMeta<SettingsAppProps> = {
       ...emailBack,
       children: <EmailAccountPage address="margaret.h@gmail.com" provider="gmail" status="connected" uses={allUses} colour={1} onUseChange={fn()} onRemove={fn()} />,
     },
-    "Other email": { page: "email-calendar", pageTitle: "Other email", backLabel: "Add an email", onBack: fn(), children: <OtherEmailForm defaultName="Margaret Hill" onNext={fn()} onCancel={fn()} /> },
+    "Other email": { page: "email-calendar", pageTitle: "Other email", backLabel: "Add an email", onBack: fn(), children: <OtherEmailForm defaultName="Margaret Hill" onNext={fn()} /> },
     "Grace Points At Largest": {
       children: (
         <SettingsTextSize sizes={textSizes} value="Normal" {...textSizePreview} guide={{ targetId: "Largest", kind: "instruction", title: "Tap Largest", onClose: fn() }} />

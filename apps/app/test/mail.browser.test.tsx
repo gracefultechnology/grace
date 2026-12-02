@@ -19,9 +19,10 @@ import { FileEntry } from "../src/files.vibe";
 import { Instances } from "../src/instances.vibe";
 import { chooseMailLink } from "../src/mailLink.vibe";
 import { AccountActions } from "../src/graceAccount.vibe";
-import { client, expire, modelTurns, outage, script, signIn } from "./cloud.vibe";
+import { client, expire, outage, script, signIn } from "./cloud.vibe";
 import { actOnScreen, allowOutlook, browserAccountResponse, connected, tabletView } from "./screen.tsx";
 import "../src/main.css";
+import { sentBy } from "../src/actors.auth.vibe";
 
 actOnScreen();
 
@@ -111,7 +112,7 @@ async function start(withAccounts = true, tabletCalendar?: CalendarView) {
       });
       expect(restored.messages.map((message) => message.identity)).toEqual(expect.arrayContaining(box.messages.map((message) => message.identity)));
     },
-    workspaceEvent: (event: WorkspaceEvent) => act(() => runtime.runPromise(Effect.flatMap(Workspaces, (desk) => desk.send(event, "Person")))),
+    workspaceEvent: (event: WorkspaceEvent) => act(() => runtime.runPromise(Effect.flatMap(Workspaces, (desk) => desk.send(event, sentBy("Person"))))),
     browserTabs: () => runtime.runPromise(Effect.flatMap(Workspaces, (desk) => Effect.map(desk.get(), (w) => w.browser.tabs.map((tab) => [tab.id, tabUrl(tab), tab.manualSignIn])))),
     pendingLink: (account: number) => runtime.runPromise(Effect.gen(function*() {
       const shelf = yield* Instances;
@@ -147,7 +148,7 @@ async function start(withAccounts = true, tabletCalendar?: CalendarView) {
       await expect.poll(() => runtime.runPromise(Effect.flatMap(Workspaces, (workspace) =>
         Effect.map(workspace.get(), ({ device }) => device.connectivity)))).toBe(availability);
     },
-    person: (event: AccountEvent) => act(() => runtime.runPromise(Effect.flatMap(Effect.service(AccountsMachine), (a) => a.send(event, "AccountPerson")))),
+    person: (event: AccountEvent) => act(() => runtime.runPromise(Effect.flatMap(Effect.service(AccountsMachine), (a) => a.send(event, sentBy("AccountPerson"))))),
     company: async () => Schema.decodeUnknownSync(Kept)(await (await fetch(new URL("/fake/account", cloud), { headers: { authorization: `Bearer ${secret}` } })).json()),
   };
 }
@@ -776,6 +777,22 @@ it("Write or reply and confirm before sending", async () => {
   await act(() => userEvent.keyboard("{Enter}"));
   await expect.element(page.getByRole("group", { name: tip }).getByRole("button", { name: /Recital photos/ })).toBeVisible();
   await click(page.getByRole("button", { name: "Close this tip" }));
+  // spec/app/conversation.md, "Losing the connection, or Send without it, shows the no-internet message and keeps the draft"; spec/app/conversation.md, "Offline, the no-internet message offers the tablet's one step"
+  const grace = page.getByRole("region", { name: "Grace", exact: true });
+  const told = grace.getByText(/^Grace needs the internet to talk\./);
+  const message = page.getByRole("textbox", { name: "Message to Grace" });
+  await host("Offline");
+  await expect.element(told).toBeVisible();
+  await act(() => message.fill("Thank you"));
+  await act(() => userEvent.keyboard("{Enter}"));
+  await expect.element(message).toHaveValue("Thank you");
+  expect(told.elements()).toHaveLength(1);
+  await expect.element(grace.getByRole("button", { name: "Connect", exact: true })).toBeVisible();
+  await host("Online");
+  await expect.element(grace.getByRole("button", { name: "Connect", exact: true })).not.toBeInTheDocument();
+  await expect.element(told).toBeVisible();
+  await expect.element(message).toHaveValue("Thank you");
+  await act(() => message.fill(""));
   await click(page.getByRole("button", { name: "Close Grace", exact: true }));
   await expect.poll(async () => {
     if (refused.query()) await click(refused);
@@ -790,11 +807,10 @@ it("Write or reply and confirm before sending", async () => {
   await click(page.getByRole("button", { name: "Send" }));
   await expect.element(row("Outbox 1")).toBeVisible();
   // spec/app/mailboxes.md, "Each account’s banner shows its own state, and offline is not a broken account"
-  await click(page.getByRole("button", { name: "Fix Wi-Fi" }));
-  await expect.element(page.getByRole("textbox", { name: "Message to Grace" })).toBeVisible();
-  await expect.poll(async () => (await Effect.runPromise(Effect.provide(modelTurns(cloud, secret), client))).at(-1)?.context, { timeout: 60_000 }).toContain("tapped Fix Wi-Fi in Email");
-  await expect.element(page.getByRole("heading", { name: "Wi-Fi" })).not.toBeInTheDocument();
-  await click(page.getByRole("button", { name: "Close Grace", exact: true }));
+  await click(page.getByRole("button", { name: "Connect", exact: true }));
+  await expect.element(page.getByRole("heading", { name: "Wi-Fi" })).toBeVisible();
+  await expect.element(page.getByRole("textbox", { name: "Message to Grace" })).not.toBeInTheDocument();
+  await click(page.getByRole("button", { name: "Close Settings" }));
   await expect.element(page.getByText("No internet right now")).toBeVisible();
   await host("Online");
   await expect.poll(() => sentWith("Recital photos")).toHaveLength(1);

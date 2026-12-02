@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { defineCommand } from "../runner.ts";
+import { updateLlmAuditWithGrade } from "../lib/app-sim-capture.ts";
 import { startLoopbackTlsProxy } from "../lib/app-sim-host.ts";
 import {
   collectSecrets,
@@ -61,6 +62,8 @@ type TaskReport = {
   readonly usage: WalkthroughTokenUsage;
   readonly video?: WalkthroughVideoResult;
   readonly trajectoryPath: string;
+  readonly statesDir?: string;
+  readonly auditPath?: string;
   readonly chatTranscript?: readonly ChatTranscriptMessage[];
   readonly trace: readonly ShowcaseTraceStep[];
   readonly latencyMs: number;
@@ -81,9 +84,10 @@ type FleetServerHandle = {
   readonly close: () => Promise<void>;
 };
 
-const chaseSiteIds = new Set(["chase-cards"]);
+const chaseSiteIds = new Set(["chase-cards", "chase-billpay"]);
 const seniorPortalSiteIds = new Set([
   "chase-cards",
+  "chase-billpay",
   "vericom-telecom",
   "metro-grid-utility",
   "summit-health-portal",
@@ -148,6 +152,19 @@ function extractAnswerFields(text: string, evidence: string, extracted?: Record<
         ? [...amounts][0]
         : undefined;
   const parsedDate = dates.size === 1 ? [...dates][0] : undefined;
+  const sanitizedExtracted = extracted ? { ...extracted } : undefined;
+  if (sanitizedExtracted && typeof sanitizedExtracted.confirmation === "string") {
+    const rawConf = sanitizedExtracted.confirmation.trim();
+    const invalidConf =
+      rawConf.length < 5 ||
+      /[\s$,]/u.test(rawConf) ||
+      rawConf.includes("...") ||
+      !/\d/u.test(rawConf) ||
+      /^\d{4}-\d{2}-\d{2}$/u.test(rawConf);
+    if (invalidConf) {
+      delete sanitizedExtracted.confirmation;
+    }
+  }
   return {
     summary: text,
     ...(confirmationMatch?.[1] ? { confirmation: confirmationMatch[1] } : {}),
@@ -157,7 +174,7 @@ function extractAnswerFields(text: string, evidence: string, extracted?: Record<
       ? { remainingBalanceCents: parsedRemainingCents, remainingStatementCents: parsedRemainingCents }
       : {}),
     ...(amounts.size === 1 ? { amountCents: [...amounts][0] } : {}),
-    ...(extracted ?? {}),
+    ...(sanitizedExtracted ?? {}),
   };
 }
 
@@ -253,7 +270,15 @@ function buildTaskReport(args: {
     walkthroughStatus: args.walk.status,
     ...(args.walk.handoffKind ? { handoffKind: args.walk.handoffKind } : {}),
     steps: args.walk.steps,
-    ...(fullApp ? { turns: fullApp.turns, approvals: fullApp.approvals, chatTranscript: fullApp.chatTranscript } : {}),
+    ...(fullApp
+      ? {
+          turns: fullApp.turns,
+          approvals: fullApp.approvals,
+          chatTranscript: fullApp.chatTranscript,
+          ...(fullApp.statesDir ? { statesDir: fullApp.statesDir } : {}),
+          ...(fullApp.auditPath ? { auditPath: fullApp.auditPath } : {}),
+        }
+      : {}),
     commitsApproved: args.walk.commitsApproved,
     handoffs: args.walk.handoffs,
     piiLeakDetected: args.walk.piiLeakDetected,
@@ -443,7 +468,7 @@ function runConfiguredWalkthrough(args: {
     return runAppSimWalkthrough({
       ...shared,
       appDistDir: args.opts.appDistDir,
-      maxTurns: Math.max(args.opts.maxSteps, 16),
+      maxTurns: Math.max(args.opts.maxSteps, 24),
       ...(args.opts.recordVideoDir
         ? { recordVideoDir: args.opts.recordVideoDir, videoBasename: args.videoBasename }
         : {}),
@@ -542,6 +567,9 @@ async function runBillworldTasks(args: RunSuiteOptions): Promise<TaskReport[]> {
 
       const rawGrade: unknown = await episode.finish(extractAnswerFields(walk.answer, walk.evidence, walk.extractedFacts));
       const { passed, checks } = evaluateGradeObject(isRecord(rawGrade) ? rawGrade : {}, walk);
+      if (isFullAppResult(walk) && walk.auditPath) {
+        updateLlmAuditWithGrade({ auditPath: walk.auditPath, passed, sqlChecks: checks });
+      }
       return buildTaskReport({
         suite: args.suite,
         mode: reportMode,
@@ -666,6 +694,9 @@ async function runFleetTasks(args: RunSuiteOptions): Promise<TaskReport[]> {
           answer: walk.answer || walk.evidence,
         });
         const { passed, checks } = evaluateGradeObject(gradeObj, walk);
+        if (isFullAppResult(walk) && walk.auditPath) {
+          updateLlmAuditWithGrade({ auditPath: walk.auditPath, passed, sqlChecks: checks });
+        }
         return buildTaskReport({
           suite: "fleet",
           mode: reportMode,
@@ -809,6 +840,9 @@ async function runLivePortals(args: Omit<RunSuiteOptions, "billworldDir" | "suit
     const checks = item.verify(walk);
     if (walk.video) checks.video_verified = walk.video.valid;
     const passed = Object.values(checks).every(Boolean);
+    if (isFullAppResult(walk) && walk.auditPath) {
+      updateLlmAuditWithGrade({ auditPath: walk.auditPath, passed, sqlChecks: checks });
+    }
     reports.push(buildTaskReport({
       suite: "live-portals",
       mode: reportMode,
@@ -927,7 +961,7 @@ export const benchmarkCommand = defineCommand({
     suite: {
       kind: "string",
       short: "s",
-      description: "Suite: showcase (28-portal flagships), chase (default), senior-portals, billworld, fleet, live-portals, or all",
+      description: "Suite: showcase (29-portal flagships), chase (default), senior-portals, billworld, fleet, live-portals, or all",
     },
     mode: {
       kind: "string",
@@ -985,7 +1019,7 @@ export const benchmarkCommand = defineCommand({
     },
     "user-dwell-ms": {
       kind: "string",
-      description: "Readability dwell in milliseconds before Senior User clicks Approve in app mode (default: 600 when recording video)",
+      description: "Readability dwell in milliseconds in app mode (default: 1800 when recording video)",
     },
     "perturb-seed": {
       kind: "string",

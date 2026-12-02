@@ -113,7 +113,6 @@ function Settings({ registry, can, send, boxes, frame }: {
         const renewing = registry.accounts.find((a) => a.id === signIn.renewing);
         const defaultAddress = renewing?.address || otherDraft.address || undefined;
         const defaultName = renewing?.fromName || otherDraft.name || flows.owner;
-        const cancel = offer({ type: "goBack" });
         return (
           <>
             {problem === "SignInUnfinished" && alert}
@@ -122,8 +121,7 @@ function Settings({ registry, can, send, boxes, frame }: {
               onNext={({ name, address, password }) => {
                 setOtherDraft({ name, address });
                 void flows.other({ name, address, password: secretPassword(password) });
-              }}
-              onCancel={cancel && (() => { setOtherDraft({ name: "", address: "" }); cancel(); })} />
+              }} />
           </>
         );
       }
@@ -134,7 +132,7 @@ function Settings({ registry, can, send, boxes, frame }: {
             defaultServers={signIn.lookup === "LookupFound" ? { incoming: signIn.incoming, outgoing: signIn.outgoing } : undefined}
             onConnect={can({ type: "submitServers" }) ? (servers) => void flows.servers(servers) : undefined}
             onLookUp={can({ type: "lookUpServers" }) || signIn.lookup === "LookingUp" ? () => void flows.lookUp() : undefined}
-            onCancel={offer({ type: "goBack" })} onAskGrace={askGrace("mailServers")} />
+            onAskGrace={askGrace("mailServers")} />
         );
       case "AccountDetail": {
         if (!shown) return null;
@@ -160,10 +158,12 @@ function Settings({ registry, can, send, boxes, frame }: {
     }
   };
 
+  const goBack = offer({ type: "goBack" });
+  const back = goBack && page === "OtherEmailPage" ? () => { setOtherDraft({ name: "", address: "" }); goBack(); } : goBack;
   const company = emailProviders[providers[signIn.provider]].name;
   const provider = sheet ? flows.page : undefined;
   return (
-    <SettingsApp {...frame} {...header(page, registry, shown)} guide={sheet ? undefined : frame.guide} onBack={offer({ type: "goBack" })}>
+    <SettingsApp {...frame} {...header(page, registry, shown)} guide={sheet ? undefined : frame.guide} onBack={back}>
       {page === "AccountList" && !sheet && account !== undefined && showsMailLeaseUpgrade(account) && canOnDesk(accountPage) && (
         <div className="flex flex-col items-start gap-3">
           <PageText>Sign in again to use email and calendar.</PageText>

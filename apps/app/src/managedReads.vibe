@@ -12,6 +12,7 @@ import { namesCode, withhold } from "./private.ts"
 import { type GoogleChange, type GoogleRead, isTabletGoogleRead, googleRoute } from "./cloudRequests.vibe"
 import { messageLinkParts } from "./messageLinks.vibe"
 import { webView } from "./surfacePlugin.ts"
+import { sentBy } from "./actors.auth.vibe"
 
 export type ReadView = "Email" | "Calendar"
 const retained = "grace-hosted-read"
@@ -767,7 +768,7 @@ effect function managedWrites({ setup, authorization, latest, activeScope, still
     if (warned && choice === "open") {
       return try SubscriptionRef.modifySome(latest, (current) => current === shown ? [true, Option.some({ ...shown, linkReview: release })] : [false, Option.none()])
     }
-    try desk.send({ type: "openReleasedEmailLink", release }, "Host", () => {
+    try desk.send({ type: "openReleasedEmailLink", release }, sentBy("Host"), () => {
       const current = Effect.runSync(setup.get())
       return Effect.runSync(SubscriptionRef.get(latest)) === reading &&
         managedMailLinkCurrent(current.graceAccount, current.googleLink, scope.accountId, scope.grant, leaseVersion)
@@ -900,7 +901,7 @@ export const managedReads = (native: boolean) => Layer.effect(ManagedReads, effe
         home?.accountId !== row.accountId || home.grant !== row.grant ||
         !home.events?.some((event) => event.externalId === row.id && (event.etag ?? null) === row.version)) return false
       try Ref.set(pending, { ...before, view: "Calendar", returning: false, occurrence: undefined, homeOccurrence: row })
-      const visited = desk.send({ type: "visit", destination: "Calendar" }, "Person") catch () => undefined
+      const visited = desk.send({ type: "visit", destination: "Calendar" }, sentBy("Person")) catch () => undefined
       if (visited === undefined) try Ref.set(pending, before)
       return visited !== undefined
     }
@@ -916,7 +917,7 @@ export const managedReads = (native: boolean) => Layer.effect(ManagedReads, effe
       if (scope.kind !== "waiting" || !["signedOut", "connect", "mismatch", "leaseUpgrade"].includes(scope.reason)) return false
       const kept = try Ref.get(pending)
       if (!native) try saveIntent(pending, { view: scope.view, owner: kept?.owner, occurrence: kept?.occurrence, returning: true })
-      try desk.send({ type: "chooseSettingsPage", page: scope.reason === "connect" ? "EmailCalendarSettings" : "AccountSettings" }, "Person")
+      try desk.send({ type: "chooseSettingsPage", page: scope.reason === "connect" ? "EmailCalendarSettings" : "AccountSettings" }, sentBy("Person"))
       return true
     }
     if (command.kind === "refresh") {
@@ -990,7 +991,7 @@ export const managedReads = (native: boolean) => Layer.effect(ManagedReads, effe
       try saveIntent(pending, onOpening)
       try fork.scoped effect {
         try Stream.runHead(Stream.filter(desk.changes, (w) => w.device.readiness === "Ready"))
-        desk.send({ type: "visit", destination: onOpening.view }, "Person") catch () => undefined
+        desk.send({ type: "visit", destination: onOpening.view }, sentBy("Person")) catch () => undefined
       }
     }
     try fork.scoped Stream.runForEach(Stream.zipLatest(deskView, setup.changes), effect ([view, account]) => {
@@ -998,7 +999,7 @@ export const managedReads = (native: boolean) => Layer.effect(ManagedReads, effe
       if (next?.returning && view.surface === "DeviceSettings" && accountPages.includes(view.settingsPage)) {
         const scope = try scopeOf(native, next.view, account, next)
         if (scope.kind !== "ready" && (scope.kind !== "waiting" || scope.reason !== "connectorUnavailable")) return
-        const opened = desk.send({ type: "visit", destination: next.view }, "Person") catch () => undefined
+        const opened = desk.send({ type: "visit", destination: next.view }, sentBy("Person")) catch () => undefined
         if (opened !== undefined) try saveIntent(pending, { ...next, returning: false })
       }
     })
