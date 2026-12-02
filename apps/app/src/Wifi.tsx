@@ -10,6 +10,7 @@ import { wifiPlugin } from "./surfacePlugin.ts";
 import { graceWifi } from "./preferencesPlugin.ts";
 import { shallowEqual, useWorkspaceActions, useWorkspaceSelector } from "./useApp.ts";
 import { type Offer, WifiPage, ssidOf, wifiPage } from "./wifi.vibe";
+import { sentBy } from "./actors.auth.vibe";
 
 export type WifiRuntime = ManagedRuntime.ManagedRuntime<WifiPage | Machine, never>;
 
@@ -187,7 +188,7 @@ export function WifiNetworks({ runtime, online, onFix, onSignIn }: { runtime: Wi
       : []
   ), [discovery, offersById, identified?.id]);
   if (!n || !page) return null;
-  const person = (event: Event) => { if (can(event, "Person")) void send(event, "Person"); };
+  const person = (event: Event) => { if (can(event, "Person")) void send(event, sentBy("Person")); };
   const run = (effect: Effect.Effect<void>) => void runtime.runPromise(effect);
   const name = ssidOf(n);
   if (n.phase === "PrivateEntry") return <PrivateEntry key={n.version} n={n} name={name} person={person} join={(password) => run(page.join(password))} />;

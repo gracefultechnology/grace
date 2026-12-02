@@ -7,6 +7,7 @@ import { openSource, showsMail } from "../gen/app__mailboxes.effect.vibe"
 import { Machine as Workspaces, type ReleasedEmailLink } from "../gen/app__workspace.effect.vibe"
 import { Instances } from "./instances.vibe"
 import { ManagedReads } from "./managedReads.vibe"
+import { sentBy } from "./actors.auth.vibe"
 
 type LinkSelection = ReleasedEmailLink & { account: number; ref: string; generation: number; version?: string }
 export type LinkChoice = "open" | "confirm" | "cancel"
@@ -64,21 +65,21 @@ export effect function chooseMailLink(selection: LinkSelection, choice: LinkChoi
       browser.revision === selection.browserRevision && sameRelease(reader)()
   }
   if (choice === "cancel") {
-    return Effect.as(box.send({ type: "cancelLink" }, "MailUser", stillReading), true) catch () => false
+    return Effect.as(box.send({ type: "cancelLink" }, sentBy("MailUser"), stillReading), true) catch () => false
   }
   const event: MailEvent = choice === "open" ? { type: "openLink", link: destination } : { type: "confirmLink", link: destination, confirmed: true }
   if (!mailEnabled(reader, event, "MailUser")) return false
   const released = previewMail(reader, event, "MailUser")
   if (released.link.status === "LinkHeld") {
-    return Effect.as(box.send(event, "MailUser", stillReading), true) catch () => false
+    return Effect.as(box.send(event, sentBy("MailUser"), stillReading), true) catch () => false
   }
   if (openEmailLink(current.device, released, current.browser, destination).tag !== "OpenedLink") return false
   const publication = { link: destination, deviceVersion: selection.deviceVersion, browserRevision: selection.browserRevision }
-  const opened = Effect.as(workspace.send({ type: "openReleasedEmailLink", release: publication }, "Host", sameRelease(reader)), true) catch () => false
+  const opened = Effect.as(workspace.send({ type: "openReleasedEmailLink", release: publication }, sentBy("Host"), sameRelease(reader)), true) catch () => false
   if (!opened) return false
-  const marked = box.send(event, "MailUser", sameRelease(reader)) catch () => undefined
+  const marked = box.send(event, sentBy("MailUser"), sameRelease(reader)) catch () => undefined
   if (marked?.link.status === "LinkReleased") {
-    box.send({ type: "linkOpened", link: destination }, "MailHost", sameRelease(marked)) catch () => undefined
+    box.send({ type: "linkOpened", link: destination }, sentBy("MailHost"), sameRelease(marked)) catch () => undefined
   }
   return true
 }
