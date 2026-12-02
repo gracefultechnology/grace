@@ -2637,7 +2637,7 @@ function axClick(e){const t=e.target.closest('[data-ax]');if(!t)return;const [k,
   case 'speed':S.speed=+val;break;case 'sound':S.sound=!S.sound;break;case 'wake':X.wake=!X.wake;break;
   case 'vol-':setVol(X.vol-10);return;case 'vol+':setVol(X.vol+10);return;case 'mute':X.muted=true;railVol();drawPop();return;case 'unmute':X.muted=false;if(!X.vol)X.vol=50;railVol();drawPop();return;
   case 'test':try{const u=new SpeechSynthesisUtterance('This is how loud I am.');u.volume=X.vol/100;speechSynthesis.speak(u);}catch(err){}return;
-  case 'otherNet':X.pop=null;drawPop();S.view='settings';X.set.page='Wi-Fi';X.wifi.join=null;break;
+  case 'otherNet':X.pop=null;drawPop();S.view='settings';X.set.page='Wi-Fi';Object.assign(X.wifi,{join:null,detail:null,forgetAsk:null,steps:false});if(S.open)hideGrace();break;
   case 'wmore':X.wifi.more=!X.wifi.more;break;
   case 'wpick':{const x=X.wifi.nets.find(q=>q.n===val);if(!x||X.wifi.busy)return;if(x.lock&&!x.known){X.wifi.join=x.n;X.wifi.pw='';X.wifi.err=0;setTimeout(()=>{const el=document.querySelector('#apg .fgrp input');if(el)el.focus();},0);}else wifiConnect(x.n);break;}
   case 'wcancel':Object.assign(X.wifi,{join:null,portal:null,pw:'',user:'',err:0,show:false});break;
@@ -2664,7 +2664,7 @@ function axClick(e){const t=e.target.closest('[data-ax]');if(!t)return;const [k,
   case 'netbanx':X.netBanX=true;break;
   case 'bandismiss':X.banner=null;break;
   case 'gclose':X.guide=null;break;
-  case 'popnet':X.pop=null;drawPop();S.view='settings';X.set.page='Wi-Fi';Object.assign(X.wifi,{join:null,forgetAsk:null,steps:false,detail:X.online?X.wifi.cur:null});break;
+  case 'popnet':X.pop=null;drawPop();S.view='settings';X.set.page='Wi-Fi';Object.assign(X.wifi,{join:null,forgetAsk:null,steps:false,detail:X.online?X.wifi.cur:null});if(S.open)hideGrace();break;
   case 'popclose':X.pop=null;drawPop();render();return;
   default:return;}
  e.stopPropagation();render();}
