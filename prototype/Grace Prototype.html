@@ -441,6 +441,7 @@ button:disabled{opacity:.45;cursor:not-allowed}
 .ntc .ni{background:#F3F1FA}.ntc .ni.ok{color:#1E7A46}.ntc .ni.err{color:#B3261E}.ntc .nt span{color:#4B5163}.ntc .nb{background:#EFEBFB;color:#3B2F63}.ntc .nb.p{background:#3B2F63;color:#fff}.ntc .ni svg path[stroke="#C9302C"]{stroke:#C9302C}
 #axToast{display:none!important}
 .waitl{display:flex;justify-content:flex-end;align-items:center;gap:8px;margin:-6px 8px 0 0;font:500 20px/26px Figtree,sans-serif;color:#4B5163}.waitl button{height:48px;padding:0 14px;border:0;border-radius:999px;background:transparent;font:700 20px/1 Figtree,sans-serif;color:#3B2F63;cursor:pointer}
+.screen.kbgrace #awin,.screen.kbgrace #home,.screen.kbgrace #bwin{visibility:hidden}
 .netbar{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:10px;margin-top:18px;font:600 15px var(--font)}.netbar .sbtn:disabled{opacity:.4;cursor:default}
 .gb .gtxt:empty{display:none} /* thinking bubble: just the dots, even padding on both sides */
 .glab .glx{pointer-events:auto;position:relative;flex:none;align-self:flex-start;width:44px;height:44px;margin:-8px -16px -8px 4px;border:0;border-radius:50%;background:transparent;color:#4A4660;display:flex;align-items:center;justify-content:center;cursor:pointer}
@@ -1451,7 +1452,7 @@ function layout(){
   else if(S.expanded){/* Grace's window covers the browser; the browser keeps its size, so the page doesn't move underneath */}
   else{bw.style.bottom=(6+kbH+Math.max(GW_BASE,parseFloat(gw.style.height)||gw.offsetHeight)+6)+'px';} /* uses the window's target height, so the browser moves with it, not after it */ /* the browser's frame makes room when the window grows (suggestions, a long reply); its top and the page's scroll stay put, so the content doesn't move */
   const cmp=S.open&&!gw.hidden&&!S.expanded;hm.classList.toggle('cmp',cmp);hm.style.bottom=bw.style.bottom;if($('awin'))$('awin').style.bottom=bw.style.bottom;hm.scrollTop=0;hm.classList.toggle('tight',cmp&&!!S.kb);if(typeof hmOnLayout==='function')hmOnLayout(); /* keyboard up as well: no room for the cards, so Home shows just the greeting rather than squashed cards */fitCards();clearTimeout(S._fc);S._fc=setTimeout(fitCards,340); /* Home always fits: with Grace open it switches to its short version above her window, never scrolls */ /* Home is the background: it runs under Grace's glass window, and can scroll every card up above it */ /* Home runs a little under Grace's window: the cards slide under her window's edge, so there's no cut line and no shadow needed */$('capStrip').style.bottom=(S.kb?312:6)+'px';
-  $('kb').classList.toggle('on',!!S.kb);
+  $('kb').classList.toggle('on',!!S.kb);$('screen').classList.toggle('kbgrace',S.kb==='grace'&&S.open&&S.expanded);
 }
 function render(){restorePwMic();{const q=S.kb==='grace'?'hidden':'';$('scur').style.visibility=q;$('wlab').style.visibility=q;} /* typing to Grace: her page cues step back */const st=$('pg').scrollTop;renderSite();$('pg').scrollTop=st;renderGrace();layout();requestAnimationFrame(()=>{layout();keepFieldInView();renderOverlay();});setState();}
 $('pg').addEventListener('scroll',()=>renderOverlay(),{passive:true});
@@ -1523,7 +1524,7 @@ function pause(){if(S.g?.state!=='speaking')return;stopTTS();S.g.state='paused';
 function resume(){if(S.g?.state!=='paused')return;S.g.state='speaking';render();playFrom(S.g.idx);}
 /* Pause is never dead: tapped while Grace is silent, she says so, then her last real message comes back */
 function notTalking(){const keep=S.g;say("I’m not talking right now.",false);S._restore=keep;}
-function afterGrace(){if((S.queue||[]).length)setTimeout(sendWaiting,900);
+function afterGrace(){
   if(S._restore&&S.g&&S.g.record===false){const r=S._restore;S._restore=null;setTimeout(()=>{if(S.g&&S.g.state==='done'&&S.g.record===false){S.g=r;render();}},1600);}
   if(S.pendingEvents&&S.pendingEvents.length){const ev=S.pendingEvents.join(' ');S.pendingEvents=[];setTimeout(()=>ask('[What Margaret just did on the page] '+ev,true),400);}
 }
@@ -1737,10 +1738,10 @@ function dedupe(say,working){
     return true;});
   return out.join('').trim();
 }
-function canned(t){t=t.toLowerCase();return /remind|glasses/.test(t)?'I’ll remind you Thursday at 9 AM to bring your glasses to Dr. Patel.':/calendar|today|appointment|doctor/.test(t)?'You have Dr. Patel Thursday at 10 AM, at the Main Street clinic. Nothing else until Saturday, when Susan picks you up for lunch at noon.':/email|susan|mail/.test(t)?'You have two new emails. Susan sent photos from Lily’s recital, and Main St Clinic sent a reminder about your appointment.':/bill|pay|chase/.test(t)?'Your Chase bill is $84.20, due tomorrow. I can walk you through paying it whenever you’re ready.':/weather/.test(t)?'It will be sunny this afternoon, about 52 degrees. A light coat should be enough.':/thank/.test(t)?'You’re welcome, Margaret.':'Of course. Tell me a little more, and I’ll help you with it.';}
+function canned(t){if(t.includes('\n'))return [...new Set(t.split('\n').filter(x=>x.trim()&&!/^\[/.test(x)).map(x=>canned(x)))].filter((x,i,a)=>a.length<2||x!=='Hello, Margaret.'||i===0).join(' ');t=t.toLowerCase();return /^(hi|hello|hey)\b/.test(t.trim())?'Hello, Margaret.':/remind|glasses/.test(t)?'I’ll remind you Thursday at 9 AM to bring your glasses to Dr. Patel.':/calendar|today|appointment|doctor/.test(t)?'You have Dr. Patel Thursday at 10 AM, at the Main Street clinic. Nothing else until Saturday, when Susan picks you up for lunch at noon.':/email|susan|mail/.test(t)?'You have two new emails. Susan sent photos from Lily’s recital, and Main St Clinic sent a reminder about your appointment.':/bill|pay|chase/.test(t)?'Your Chase bill is $84.20, due tomorrow. I can walk you through paying it whenever you’re ready.':/weather/.test(t)?'It will be sunny this afternoon, about 52 degrees. A light coat should be enough.':/thank/.test(t)?'You’re welcome, Margaret.':'Of course. Tell me a little more, and I’ll help you with it.';}
 async function ask(text,isEvent){
   if(!X.online){S.history.push({role:'user',content:text});return;}
-  const retry=S._retry;S._retry=false;
+  const retry=S._retry;S._retry=false;S.pend=isEvent?S.pend:text;
   S.history.push({role:'user',content:text+'\n\n[Screen now] '+pageState()});
   S.g={state:'thinking'};render();
   if(!sample){const g=S.g;setTimeout(()=>{if(S.g!==g||!X.online)return;const reply=canned(text);S.log.push({user:isEvent?null:S.lastUser,note:null,text:reply});S.liveIdx=S.log.length-1;S.history.push({role:'assistant',content:JSON.stringify({say:reply})});say(reply,true);},2600);return;}
@@ -1895,6 +1896,7 @@ function openKb(which,fid){
   else if(which==='site')interrupt(true);
   if(which==='site')S._wasExp=S.expanded;
   S.kb=which;S.kbField=fid||null;stopListening();if(S.mic&&which==='grace'){S.mic=false;S.micBefore=true;}
+  if(which==='grace'){S._up=false;S._userScrolled=false;}
   shift=which==='grace'?!field.value.trim():false;layer='abc';drawKb();kb.setAttribute('aria-hidden','false');render();if(which==='site')settleField();
 }
 function closeKb(){if(!S.kb)return;const was=S.kb;S.kb=null;S.talkOverKb=false;S.kbField=null;kb.setAttribute('aria-hidden','true');field.blur();if(was==='grace'&&S.micBefore&&!field.value.trim()){S.mic=true;S.micBefore=false;}render();}
@@ -1967,7 +1969,7 @@ document.querySelectorAll('[data-chatbg]').forEach(b=>b.addEventListener('click'
 document.querySelectorAll('[data-chipstyle]').forEach(b=>b.addEventListener('click',()=>{const g=b.dataset.chipstyle==='glass';$('screen').classList.toggle('chips-glass',g);document.querySelectorAll('[data-chipstyle]').forEach(x=>x.setAttribute('aria-checked',String(x===b)));}));
 $('restartB').addEventListener('click',()=>{S.sound=VDEF;dropAct();stopTTS();stopListening();clearTimeout(workTimer);ctl?.abort();
   setTimeout(startPulse,300);Object.assign(S,{closedMid:false,resumeOffer:false,left:false,task:false,mini:false,paid:false,offer:null,watch:null,showOffered:false,openOffered:false,addrTyping:null,view:'home',browserClosed:true,open:false,started:false,g:null,user:null,kb:null,kbField:null,history:[],log:[],liveIdx:0,expanded:false,lastUser:null,page:'newtab',hist:['newtab'],hi:0,site:{username:'margaret.h',password:'',amount:null,date:'',err:''},guide:null,cursor:null,tipGiven:false,pendingEvents:[]});
-  Object.assign(X,{online:true,cause:null,netCheck:null});Object.assign(S,{queue:[],sys:null,resume:null,_offPage:false,_retry:false});X.wifi.steps=false;pendingAfter=null;field.value='';render();});
+  Object.assign(X,{online:true,cause:null,netCheck:null});Object.assign(S,{micNet:false,pend:null,_up:false,queue:[],sys:null,resume:null,_offPage:false,_retry:false});X.wifi.steps=false;pendingAfter=null;field.value='';render();});
 var AXREADY=false;
 /* ================= APPS AND DEVICE: Calendar, Email, Settings, Volume, Wi-Fi, text size, "Hey Grace" ================= */
 const AXP={retry:'<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>',folder:'<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',image:'<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21"/>',back:'<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>',x:'<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',plus:'<path d="M12 5v14"/><path d="M5 12h14"/>',minus:'<path d="M5 12h14"/>',chevR:'<path d="m9 18 6-6-6-6"/>',chevL:'<path d="m15 18-6-6 6-6"/>',
@@ -2061,23 +2063,26 @@ const NETSAY={wifi:'Grace needs the internet to talk. Connect to Wi-Fi and she�
 const NETKEPT={wifi:'Grace lost the internet. Your words are kept below. Connect to Wi-Fi and she’ll be right back.',inet:'Grace lost the internet. Your words are kept below. She’ll be right back when the internet is.'};
 function tellNet(kept){S.sys={sys:(kept?NETKEPT:NETSAY)[X.cause||'wifi'],drop:X.drop};S.liveIdx=S.log.length;S.user=null;S.g=null;}
 /* It drops: a question Grace hasn’t answered is remembered; a reply she was saying stays whole, as it was already here; work on a page stops and waits for Margaret; words Margaret was saying stay in the field. */
+new ResizeObserver(()=>{const b=$('msgs');if(S.open&&S.expanded&&!S._up)b.scrollTop=b.scrollHeight;}).observe($('msgs'));
+$('msgs').addEventListener('wheel',e=>{const b=$('msgs');setTimeout(()=>{S._up=b.scrollTop+b.clientHeight<b.scrollHeight-40;},60);},{passive:true});$('msgs').addEventListener('touchmove',()=>{const b=$('msgs');S._up=b.scrollTop+b.clientHeight<b.scrollHeight-40;},{passive:true});
 function netDown(cause){X.ntc=null;clearTimeout(X._tt);X._nk='';if(!X.online){if(X.cause!==cause){X.cause=cause;X.netBanX=false;X.netBan=true;X.netBanNew=Date.now();X._nk='';setTimeout(drawBanner,8100);}render();return;}
  const heard=S.listening&&field.value.trim();X.online=false;X.drop=(X.drop||0)+1;X.cause=cause;X.netCheck=null;X.netBan=false;X.netBanX=false;clearTimeout(X._nb);X._nb=setTimeout(()=>{if(!X.online){X.netBan=true;X.netBanNew=Date.now();render();setTimeout(drawBanner,8100);}},2000);X.pop=null;drawPop();clearTimeout(X._nt);$('axToast').classList.remove('on');
  if(S.open){stopListening();const g=S.g,st=g&&g.state;
-  if(st==='thinking'||(S.user&&!g)){ctl?.abort();const last=S.history[S.history.length-1];if(last&&last.role==='user')S.history.pop();if(S.user){S.log.push({user:S.user,text:''});S.resume={ask:S.user};}}
+  if(st==='thinking'||(S.user&&!g)){ctl?.abort();const last=S.history[S.history.length-1];if(last&&last.role==='user')S.history.pop();if(S.user){S.log.push({user:S.user,text:''});S.resume={ask:S.pend||S.user};}}
   else if(st==='working'||st==='acting'||st==='workPaused')interrupt(true);
   else if(g&&g.text){stopTTS();let e=g.at||S.log[S.liveIdx];if(!e||e.text!==g.text){e={user:null,note:null,text:g.text};S.log.push(e);}if(st==='speaking'){S.resume={say:e};const sn=sentsOf(g.text),got=1+Math.floor((Date.now()-(g.born||0))/2600);if(sn.length>1&&got<sn.length)e.partial=sn.slice(0,got).join('').trim();}}
   S.guide=null;if(heard||S.resume||st==='thinking'||st==='working'||st==='acting'||st==='workPaused')tellNet(!!heard); /* only when it cut something off; an idle chat stays quiet */
-  else if(g){S.g=null;S.liveIdx=S.log.length;}if(S.micBefore&&S.kb!=='grace')S.micBefore=false;}
+  else if(g){S.g=null;S.liveIdx=S.log.length;}S.micNet=S.mic||S.micBefore;}
 
  /* the drop itself is an event, so anywhere that doesn't already say it, a toast does; the state is said where it matters */
  
  render();}
-function netUp(msg){S.sys=null;
+function netUp(msg){if(S.micNet&&S.kb!=='grace'){S.mic=true;S.micBefore=false;}S.micNet=false;S.sys=null;
  clearTimeout(X._nb);X.netBan=X.netBanX=false;X.online=true;X.cause=null;X.netCheck=null;X.fix=false;S._offPage=false;clearTimeout(X._nt);const W=X.wifi;W.steps=false;if(!W.cur)W.cur='Home Network';render();axToast(msg||'Back online. Grace can talk again.');if(S.open&&(S.resume||(S.queue||[]).length))setTimeout(resumeGrace,900);}
 /* Back online with Grace open (or opened again): she answers the question she hadn’t, or says her cut-off reply again from the start. Never if Margaret has written or said something since. */
-function sendWaiting(){if(!X.online||!S.open||!(S.queue||[]).length||(S.g&&S.g.state!=='done'))return;const t=S.queue.shift();S.resume=null;S.liveIdx=S.log.length;S.g=null;S.user=t;S.lastUser=t;S._sentAt=Date.now();render();ask(t,false);}
-function resumeGrace(){if(!S.resume){sendWaiting();return;}const q=S.resume;S.resume=null;if(!q||!X.online||!S.open||S.g||S.user||field.value.trim())return;
+/* back online: everything she wrote goes at once, in order, with any question Grace hadn't answered, and Grace gives one answer to all of it */
+function sendWaiting(){const q=S.queue||[];if(!X.online||!S.open||!q.length)return;stopTTS();const r=S.resume;if(r&&r.say)r.say.partial=null;const all=[...(r&&r.ask?[r.ask]:[]),...q];S.resume=null;S.queue=[];q.slice(0,-1).forEach(t=>S.log.push({user:t,text:''}));S.liveIdx=S.log.length;S.g=null;S.user=q[q.length-1];S.lastUser=S.user;S._sentAt=Date.now();S._userScrolled=false;render();setTimeout(()=>{if(X.online)ask(all.join('\n'),false);},900);}
+function resumeGrace(){if((S.queue||[]).length){sendWaiting();return;}const q=S.resume;S.resume=null;if(!q||!X.online||!S.open||S.g||S.user||field.value.trim())return;
  if(q.say){q.say.partial=null;S.liveIdx=S.log.length;S.g={text:q.say.text,words:words(q.say.text),idx:0,state:'speaking',record:false,at:q.say};render();playFrom(0);}
  else if(q.ask){S.lastUser=q.ask;S.liveIdx=S.log.length;S._retry=true;ask(q.ask+'\n\n[The internet dropped before you answered this. Answer it now, in words only.]',true);}}
 /* Connect or Get help, from anywhere: Grace steps away, since she can’t help until it’s done */
