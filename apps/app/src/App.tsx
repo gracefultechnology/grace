@@ -251,9 +251,10 @@ const sameOptionalSlice = <T extends Record<string, unknown>>(a: T | undefined, 
   a === b || (a !== undefined && b !== undefined && shallowEqual(a, b));
 
 function popoverLayout(anchor: number) {
-  const top = anchor > 0 ? Math.max(20, Math.min(anchor - 58, window.innerHeight - 300)) : 20;
-  const arrowTop = anchor > 0 ? Math.max(38, anchor - top) : 58;
-  return { top, arrowTop };
+  const fromBottom = window.innerHeight - anchor;
+  if (anchor > 0 && fromBottom < 300) return { bottom: 20, arrowBottom: Math.max(58, fromBottom - 20) };
+  const top = anchor > 0 ? Math.max(20, anchor - 58) : 20;
+  return { top, arrowTop: anchor > 0 ? Math.max(58, anchor - top) : 58 };
 }
 
 function VolumePopover({ anchor }: { anchor: number }) {
@@ -261,9 +262,9 @@ function VolumePopover({ anchor }: { anchor: number }) {
   const canMuteToggle = useWorkspaceSelector((w) => w !== undefined && enabled(w, { type: "changePreferences", settings: muteChoice(w.preferences.session, !w.preferences.session.muted) }, "Person"));
   const { current, send } = useWorkspaceActions();
   if (!volume) return null;
-  const { top, arrowTop } = popoverLayout(anchor);
+  const layout = popoverLayout(anchor);
   return (
-    <RailPopover className="left-3" top={top} arrowTop={arrowTop} icon={volume.muted ? <VolumeX size={30} strokeWidth={2} /> : <Volume2 size={30} strokeWidth={2} />} title="Volume"
+    <RailPopover className="left-3" {...layout} icon={volume.muted ? <VolumeX size={30} strokeWidth={2} /> : <Volume2 size={30} strokeWidth={2} />} title="Volume"
       value={volume.muted ? "Muted" : `${volume.volume}%`} onClose={() => { if (enabled(current(), dismissPopoverEvent, "Person")) void send(dismissPopoverEvent); }}
       note={volume.muted ? "Grace will show her words on screen while you’re muted." : "Grace’s voice, videos and sounds all use this volume."}
       actions={<Button variant={volume.muted ? "prominent" : "tinted"} size="pill" disabled={!canMuteToggle} onClick={() => {
@@ -296,9 +297,9 @@ function WifiPopover({ anchor, wifiSsid }: { anchor: number; wifiSsid: string | 
   const { current, send } = useWorkspaceActions();
   if (!slice) return null;
   const online = slice.connectivity === "Online";
-  const { top, arrowTop } = popoverLayout(anchor);
+  const layout = popoverLayout(anchor);
   return (
-    <RailPopover className="left-3" top={top} arrowTop={arrowTop} icon={online ? <Wifi size={30} strokeWidth={2} /> : <NetworkMark connectivity={slice.connectivity} />} title="Wi-Fi"
+    <RailPopover className="left-3" {...layout} icon={online ? <Wifi size={30} strokeWidth={2} /> : <NetworkMark connectivity={slice.connectivity} />} title="Wi-Fi"
       value={wifiWords[slice.connectivity]} onClose={() => { if (enabled(current(), dismissPopoverEvent, "Person")) void send(dismissPopoverEvent); }}
       note={online ? undefined : "Grace, email and websites need it."}
       actions={online ? (
@@ -321,9 +322,9 @@ function AskPopover({ anchor }: { anchor: number }) {
   const slice = useWorkspaceSelector(selectAskNote, sameOptionalSlice);
   const { current, send } = useWorkspaceActions();
   if (!slice) return null;
-  const { top, arrowTop } = popoverLayout(anchor);
+  const layout = popoverLayout(anchor);
   return (
-    <RailPopover className="left-3" top={top} arrowTop={arrowTop} icon={<NetworkMark connectivity={slice.connectivity} />} title="Grace is offline"
+    <RailPopover className="left-3" {...layout} icon={<NetworkMark connectivity={slice.connectivity} />} title="Grace is offline"
       onClose={() => { if (enabled(current(), dismissPopoverEvent, "Person")) void send(dismissPopoverEvent); }}
       note={slice.connectivity === "WifiOnly" ? "Your Wi-Fi is connected, but the internet isn’t coming through. Grace will be right back when it does." : "Grace needs the internet to talk. Connect to Wi-Fi and she’ll be right back."}
       actions={<Button variant="prominent" size="pill" disabled={!slice.canStep} onClick={() => void send(networkStepEvent(slice.connectivity))}><NetworkStepWords connectivity={slice.connectivity} /></Button>} />
