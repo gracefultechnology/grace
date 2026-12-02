@@ -465,6 +465,14 @@ it('Walkthrough UI approval (spec/app/workspace.md, "Tapping Approve on the revi
         recurring: false,
       }],
     }),
+  }, {
+    said: "What is my updated balance?",
+    answer: JSON.stringify({
+      text: "Your payment confirmation #PAY-98421 is complete and your updated balance is $4,819.50.",
+      isQuestion: false,
+      answers: [],
+      actions: [],
+    }),
   }]), client));
 
   await act(() => ui.getByRole("textbox", { name: "Message to Grace" }).fill("Help me pay my statement balance."));
@@ -478,15 +486,33 @@ it('Walkthrough UI approval (spec/app/workspace.md, "Tapping Approve on the revi
   await expect.poll(() => workspace().browser.tabs[0]?.load).toBe("Loaded");
   await tap(ui.getByRole("button", { name: "Continue task", exact: true }));
   await expect.poll(() => workspace().execution.phase).toBe("Observed");
+  expect(ui.getByText("Inspect the updated page").query()).toBeNull();
 
   await act(() => ui.getByRole("textbox", { name: "Message to Grace" }).fill("I am signed in and on the review page."));
   await tap(ui.getByRole("button", { name: "Send", exact: true }));
   const reviewCard = ui.getByRole("group", { name: "Review portal.example" });
   await expect.element(reviewCard).toBeVisible();
   await expect.element(reviewCard.getByText("$124.50")).toBeVisible();
-  await tap(ui.getByRole("button", { name: "Approve & submit", exact: true }));
+  const approveButton = ui.getByRole("button", { name: "Approve & submit", exact: true });
+  await expect.element(approveButton).toBeVisible();
+  await expect.poll(() => {
+    const graceBox = document.querySelector("[aria-label='Grace']")?.getBoundingClientRect();
+    const cardBox = reviewCard.query()?.getBoundingClientRect();
+    const btnBox = approveButton.query()?.getBoundingClientRect();
+    return Boolean(graceBox && cardBox && btnBox && cardBox.top >= graceBox.top + 88 && btnBox.bottom <= graceBox.bottom - 80);
+  }).toBe(true);
+  await tap(approveButton);
   await expect.element(ui.getByRole("group", { name: "Submission recorded" })).toBeVisible();
   await expect.element(ui.getByText(/PAY-98421/)).toBeVisible();
   expect(workspace().commitment.stage).toBe("Resolved");
   expect(workspace().assistant.activity).toBe("Finished");
+
+  await act(() => ui.getByRole("textbox", { name: "Message to Grace" }).fill("What is my updated balance?"));
+  await tap(ui.getByRole("button", { name: "Send", exact: true }));
+  const finalBubble = ui.getByText("Your payment confirmation #PAY-98421 is complete and your updated balance is $4,819.50.");
+  await expect.element(finalBubble).toBeVisible();
+  await expect.poll(() => {
+    const log = document.querySelector("[role='log']");
+    return log?.lastElementChild?.textContent?.includes("$4,819.50") ?? false;
+  }).toBe(true);
 });

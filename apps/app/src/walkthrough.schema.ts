@@ -7,6 +7,9 @@ import { withhold } from "./private.ts"
 
 export { sameSiteOrigin }
 
+export const MAX_REDACTED_CONTROLS = 80
+export const MAX_REDACTED_REGIONS = 10
+
 export const WalkthroughTaskKind = Schema.Literals(["PayBill", "BookAppointment", "WebWalkthrough"])
 export type WalkthroughTaskKind = typeof WalkthroughTaskKind.Type
 
@@ -104,6 +107,10 @@ const confirmshamePattern = /\b(?:no\s+thanks.*full\s+price|keep\s+my\s+benefits
 const feePattern = /\b(?:convenience\s+fee|processing\s+fee|surcharge|express\s+shipping)\b/iu
 const personOnlyLabelPattern = /\b(?:password|passcode|verification\s+code|one[- ]time\s+code|otp|security\s+code|cvv|cvc|ssn|social\s+security|routing\s+number|account\s+number|card\s+number|sign\s+in|log\s+in)\b/iu
 const fileInputPattern = /^file$/iu
+const footerSelectorPattern = /(?:^|[\s>])footer(?:$|[.#[:\s>])|\[role=["']?contentinfo["']?\]/iu
+const headerOrNavSelectorPattern = /(?:^|[\s>])(?:header|nav)(?:$|[.#[:\s>])|\[role=["']?(?:banner|navigation)["']?\]/iu
+const dialogSelectorPattern = /(?:^|[\s>])dialog(?:$|[.#[:\s>])|\[role=["']?(?:dialog|alertdialog)["']?\]/iu
+const keyDetailLinePattern = /\$[\d,]+(?:\.\d{2})?|\b[A-Z]{2,6}(?:-[A-Z0-9]{2,})*-\d{3,}[A-Z0-9-]*\b|\b(?:scheduled|confirmed|confirmation|available\s+balance|present\s+balance|total\s+amount)\b/iu
 
 function cleanText(text: string | null | undefined, maxLength: number): string {
   if (!text) return ""
@@ -202,6 +209,51 @@ function controlState(element: PageElement): string {
   return parts.join(", ")
 }
 
+function controlPriority(element: PageElement, consequence: Consequence): number {
+  const selector = element.targetSelector ?? ""
+  const role = (element.role ?? "").toLowerCase()
+  const type = (element.type ?? "").toLowerCase()
+  const inFooter = footerSelectorPattern.test(selector)
+  const inDialog = dialogSelectorPattern.test(selector)
+  const inHeaderOrNav = headerOrNavSelectorPattern.test(selector)
+  const isInteractive =
+    isEditableControl(element) ||
+    element.tag === "select" ||
+    element.tag === "button" ||
+    role === "button" ||
+    role === "combobox" ||
+    role === "checkbox" ||
+    role === "radio" ||
+    role === "switch" ||
+    type === "checkbox" ||
+    type === "radio" ||
+    element.submits === true ||
+    element.expanded !== undefined
+  if (consequence === "Commit" || consequence === "PersonOnly" || inDialog || element.focused === true || element.edited === true) return 0
+  if (!inFooter && isInteractive) return 1
+  if (!inFooter && !inHeaderOrNav && element.scrollOnly !== true) return 2
+  if (!inFooter && (role === "tab" || role === "menuitem" || inHeaderOrNav)) return 3
+  if (element.scrollOnly === true) return 4
+  return 5
+}
+
+function extractMissingPageDetails(rawText: string, regions: readonly RedactedRegion[], maxLength: number): string {
+  const existing = regions.map((region) => `${region.heading} ${region.text}`).join(" ").toLowerCase()
+  if (existing.trim() === "") return cleanText(rawText, maxLength)
+  const picked: string[] = []
+  const seen = new Set<string>()
+  for (const segment of rawText.split(/[\r\n]+/u)) {
+    const cleaned = cleanText(segment, 180)
+    if (cleaned === "" || !keyDetailLinePattern.test(cleaned)) continue
+    const lower = cleaned.toLowerCase()
+    if (seen.has(lower) || existing.includes(lower)) continue
+    seen.add(lower)
+    picked.push(cleaned)
+    if (picked.join(" · ").length >= maxLength) break
+  }
+  return cleanText(picked.join(" · "), maxLength)
+}
+
 function collectStructuredRegions(result: LinkObservation["result"]): {
   readonly regions: RedactedRegion[]
   readonly upstreamWarnings: string[]
@@ -209,6 +261,14 @@ function collectStructuredRegions(result: LinkObservation["result"]): {
   const sr = result.structuredRegions
   const regions: RedactedRegion[] = []
   const upstreamWarnings: string[] = []
+  const seenTexts = new Set<string>()
+  const addRegion = (heading: string, text: string, darkPatterns: DarkPatternKind[]) => {
+    if (!heading && !text) return
+    const key = `${heading.toLowerCase()}|${text.toLowerCase()}`
+    if (seenTexts.has(key)) return
+    seenTexts.add(key)
+    regions.push({ heading, text, darkPatterns })
+  }
   const toFlags = (raw: readonly string[] | undefined, text: string): DarkPatternKind[] => {
     const out: DarkPatternKind[] = []
     for (const flag of raw ?? []) {
@@ -222,21 +282,21 @@ function collectStructuredRegions(result: LinkObservation["result"]): {
       const label = cleanText(dp.label ?? dp.text, 96)
       upstreamWarnings.push(label ? `${dp.kind}: ${label}` : dp.kind)
     }
-    for (const card of (sr.cards ?? []).slice(0, 6)) {
-      const text = cleanText((card.textLines ?? []).join(" · "), 260)
+    for (const card of (sr.cards ?? []).slice(0, 8)) {
+      const text = cleanText((card.textLines ?? []).join(" · "), 320)
       const heading = cleanText(card.heading, 80)
-      if (heading || text) regions.push({ heading, text, darkPatterns: toFlags(card.darkPatterns, text) })
+      addRegion(heading, text, toFlags(card.darkPatterns, text))
     }
     for (const table of (sr.tables ?? []).slice(0, 4)) {
-      const rows = (table.rows ?? []).slice(0, 4).map((row) => row.cells.join(" | ")).join("; ")
-      const text = cleanText(rows || (table.columns ?? []).join(" | "), 260)
+      const rows = (table.rows ?? []).slice(0, 6).map((row) => row.cells.join(" | ")).join("; ")
+      const text = cleanText(rows || (table.columns ?? []).join(" | "), 320)
       const heading = cleanText(table.caption ?? table.heading, 80)
-      if (heading || text) regions.push({ heading: heading || "Table", text, darkPatterns: toFlags(undefined, text) })
+      addRegion(heading || "Table", text, toFlags(undefined, text))
     }
     for (const landmark of (sr.landmarks ?? []).slice(0, 4)) {
-      const text = cleanText(landmark.textPreview, 260)
+      const text = cleanText(landmark.textPreview, 320)
       const heading = cleanText(landmark.heading ?? landmark.label ?? landmark.role, 80)
-      if (text) regions.push({ heading, text, darkPatterns: toFlags(undefined, text) })
+      if (text) addRegion(heading, text, toFlags(undefined, text))
     }
   }
   const fallbackRegions = sr?.regions ?? result.statementRegions?.regions.map((region) => ({
@@ -247,9 +307,9 @@ function collectStructuredRegions(result: LinkObservation["result"]): {
   })) ?? []
   for (const region of fallbackRegions.slice(0, 12)) {
     if (regions.length >= 12) break
-    const text = cleanText(region.fragments.join(" · "), 260)
+    const text = cleanText(region.fragments.join(" · "), 320)
     const heading = cleanText(region.heading ?? region.label, 80)
-    if (heading || text) regions.push({ heading, text, darkPatterns: toFlags(region.darkPatternFlags, text) })
+    addRegion(heading, text, toFlags(region.darkPatternFlags, text))
   }
   return { regions: regions.slice(0, 12), upstreamWarnings }
 }
@@ -271,17 +331,22 @@ export function summarizeRedactedPage(observation: LinkObservation, fallbackUrl:
     dismissRef: blocker.rejectRef ?? blocker.ref ?? undefined,
   }))
   const { regions, upstreamWarnings } = collectStructuredRegions(result)
-  if (regions.length === 0 && result.text) {
-    const snippet = cleanText(result.text, 600)
-    if (snippet !== "") regions.push({ heading: primaryHeading || title || "Page", text: snippet, darkPatterns: [] })
+  if (result.text && regions.length < MAX_REDACTED_REGIONS) {
+    const snippet = extractMissingPageDetails(result.text, regions, regions.length === 0 ? 600 : 420)
+    if (snippet !== "") {
+      regions.push({ heading: regions.length === 0 ? (primaryHeading || title || "Page") : "Visible details", text: snippet, darkPatterns: [] })
+    }
   }
   const seenIds = new Set<string>()
-  const controls: RedactedControl[] = []
+  const candidateControls: { readonly index: number; readonly priority: number; readonly control: RedactedControl }[] = []
   const targets: PageTarget[] = []
   const warnings = new Set<string>(upstreamWarnings)
-  let hasPrivateInputs = false
-  for (const element of result.elements) {
-    if (element.sensitive != null || element.type === "password") hasPrivateInputs = true
+  let hasPrivateInputs = result.structuredRegions?.forms?.some((form) => form.hasPassword === true || form.hasOtp === true) ?? false
+  for (const [index, element] of result.elements.entries()) {
+    if (element.sensitive != null || element.type === "password" ||
+        (isEditableControl(element) && personOnlyLabelPattern.test(element.label ?? ""))) {
+      hasPrivateInputs = true
+    }
     if (seenIds.has(element.id)) continue
     seenIds.add(element.id)
     const { consequence, inReach, darkPatterns } = classifyControl(element)
@@ -296,22 +361,31 @@ export function summarizeRedactedPage(observation: LinkObservation, fallbackUrl:
     if (darkPatterns.includes("sponsored-listing")) {
       warnings.add(`Sponsored or promotional content detected near: ${label || element.id}`)
     }
-    if (controls.length < 40 && (label !== "" || element.role || isEditableControl(element))) {
-      controls.push({
-        id: element.id,
-        tag: element.tag,
-        role: element.role ?? element.type ?? element.tag,
-        label: label || element.id,
-        group: cleanText(element.group, 64),
-        heading: cleanText(element.heading, 64),
-        state: controlState(element),
-        consequence,
-        inReach,
-        darkPatterns,
-        options: (element.options ?? []).slice(0, 12).map((option) => cleanText(option.label ?? option.value, 48)).filter(Boolean),
+    if (label !== "" || element.role || isEditableControl(element)) {
+      candidateControls.push({
+        index,
+        priority: controlPriority(element, consequence),
+        control: {
+          id: element.id,
+          tag: element.tag,
+          role: element.role ?? element.type ?? element.tag,
+          label: label || element.id,
+          group: cleanText(element.group, 64),
+          heading: cleanText(element.heading, 64),
+          state: controlState(element),
+          consequence,
+          inReach,
+          darkPatterns,
+          options: (element.options ?? []).slice(0, 12).map((option) => cleanText(option.label ?? option.value, 48)).filter(Boolean),
+        },
       })
     }
   }
+  const controls = candidateControls
+    .sort((a, b) => a.priority - b.priority || a.index - b.index)
+    .slice(0, MAX_REDACTED_CONTROLS)
+    .sort((a, b) => a.index - b.index)
+    .map((entry) => entry.control)
   for (const blocker of blockers) {
     if (blocker.dismissRef && !seenIds.has(blocker.dismissRef)) {
       seenIds.add(blocker.dismissRef)
@@ -324,7 +398,7 @@ export function summarizeRedactedPage(observation: LinkObservation, fallbackUrl:
   const facts: PageFact[] = []
   if (primaryHeading !== "") facts.push({ name: "heading", valueRef: primaryHeading, quoteRef: primaryHeading })
   if (title !== "") facts.push({ name: "title", valueRef: title, quoteRef: title })
-  for (const [index, region] of regions.slice(0, 6).entries()) {
+  for (const [index, region] of regions.slice(0, MAX_REDACTED_REGIONS).entries()) {
     if (region.text !== "") {
       facts.push({ name: region.heading || `region-${index + 1}`, valueRef: region.text.slice(0, 120), quoteRef: region.text.slice(0, 120) })
     }
@@ -350,8 +424,16 @@ export function summarizeRedactedPage(observation: LinkObservation, fallbackUrl:
 /** @throws {never} */
 export function formatRedactedPageLines(summary: RedactedPageSummary): readonly string[] {
   const lines: string[] = []
+  const parsedUrl = URL.parse(summary.url)
+  if (parsedUrl) {
+    const location = cleanText(`${parsedUrl.pathname}${parsedUrl.hash}`, 160)
+    if (location !== "") lines.push(`Page location: ${location}.`)
+  }
   const heading = summary.primaryHeading || summary.title
   if (heading !== "") lines.push(`Page heading: “${heading}”.`)
+  if (summary.hasPrivateInputs) {
+    lines.push("Private fields on page: password or one-time verification code inputs are present (PERSON ONLY — ask the person to enter them directly on the website and let you know when done).")
+  }
   if (summary.blockers.length > 0) {
     lines.push(`Page overlays: ${summary.blockers.map((b) => `${b.kind} (${b.covers})${b.dismissRef ? ` [dismiss: ${b.dismissRef}]` : ""}`).join("; ")}.`)
   }
@@ -359,13 +441,14 @@ export function formatRedactedPageLines(summary: RedactedPageSummary): readonly 
     lines.push(`Caution flags: ${summary.darkPatternWarnings.slice(0, 6).join("; ")}.`)
   }
   if (summary.regions.length > 0) {
-    const regionText = summary.regions.slice(0, 6).map((r) => `${r.heading ? `${r.heading}: ` : ""}${r.text}`).join(" | ")
+    const regionText = summary.regions.slice(0, MAX_REDACTED_REGIONS).map((r) => `${r.heading ? `${r.heading}: ` : ""}${r.text}`).join(" | ")
     lines.push(`Visible page summary: ${regionText}.`)
   }
   if (summary.controls.length > 0) {
-    const listed = summary.controls.slice(0, 24).map((c) => {
-      const extras = [c.group, c.state, c.consequence === "Commit" ? "REQUIRES APPROVAL" : c.consequence === "PersonOnly" ? "PERSON ONLY" : "", ...c.darkPatterns].filter(Boolean)
-      const opts = c.options.length > 0 ? ` options=[${c.options.slice(0, 6).join(", ")}]` : ""
+    const listed = summary.controls.slice(0, MAX_REDACTED_CONTROLS).map((c) => {
+      const section = c.group || (c.heading && c.heading !== c.label ? c.heading : "")
+      const extras = [section, c.state, c.consequence === "Commit" ? "REQUIRES APPROVAL" : c.consequence === "PersonOnly" ? "PERSON ONLY" : "", ...c.darkPatterns].filter(Boolean)
+      const opts = c.options.length > 0 ? ` options=[${c.options.slice(0, 8).join(", ")}]` : ""
       return `[${c.id}] ${c.role} “${c.label}”${extras.length ? ` (${extras.join(", ")})` : ""}${opts}`
     })
     lines.push(`Visible controls: ${listed.join("; ")}.`)

@@ -18,7 +18,7 @@ import type { GuidedManagedSelection } from "./managedReads.vibe"
 import { namesCode, withhold } from "./private.ts"
 import { Action } from "./reply.schema.ts"
 import { Walkthrough } from "./walkthrough.vibe"
-import { formatRedactedPageLines, sameSiteOrigin, type RedactedPageSummary } from "./walkthrough.schema.ts"
+import { formatRedactedPageLines, MAX_REDACTED_CONTROLS, sameSiteOrigin, type RedactedPageSummary } from "./walkthrough.schema.ts"
 
 export type Scene = {
   readonly workspace: Workspace
@@ -42,7 +42,7 @@ export effect function looker() {
   const workspace = try Workspaces
   const chosen = try MailChoiceMachine
   const walkthrough = try Effect.serviceOption(Walkthrough)
-  return effect (): Scene!! => {
+  return effect (refreshPage = true): Scene!! => {
     const registry = try accounts.get()
     const mail: MailSource[] = []
     const calendars: CalendarSource[] = []
@@ -52,11 +52,17 @@ export effect function looker() {
       const box = key === tablet ? undefined : shelf.mail(key) catch () => undefined
       if (box !== undefined) mail.push({ account: key, mailbox: try box.get() })
     }
-    const current = try workspace.get()
-    const pageSummary = Option.isSome(walkthrough) && current.device.surface === "Browser" &&
-      current.device.observationAllowed && !privateSurfaceActive(current)
-      ? try walkthrough.value.currentSummary()
-      : undefined
+    let current = try workspace.get()
+    let pageSummary: RedactedPageSummary | undefined = undefined
+    if (Option.isSome(walkthrough) && current.device.surface === "Browser" &&
+        current.device.observationAllowed && !privateSurfaceActive(current)) {
+      if (refreshPage && current.plan.steps.length === 0) {
+        pageSummary = (try walkthrough.value.observe()) ?? (try walkthrough.value.currentSummary())
+        current = try workspace.get()
+      } else {
+        pageSummary = try walkthrough.value.currentSummary()
+      }
+    }
     return { workspace: current, registry, mail, choices: try chosen.get(), calendars, pending: try proposals.get(), content: shelf.content, ...(pageSummary ? { pageSummary } : {}) }
   }
 }
@@ -382,7 +388,7 @@ function browserScreen(s: Scene): Part {
   if (url.protocol !== "https:" || url.username || url.password) return { lines: [], targets: [] }
   const summary = s.pageSummary !== undefined && sameSiteOrigin(s.pageSummary.url, url.origin) ? s.pageSummary : undefined
   const detailLines = summary ? formatRedactedPageLines(summary) : []
-  const targets = summary ? summary.controls.slice(0, 24).map((control) => control.id) : []
+  const targets = summary ? summary.controls.slice(0, MAX_REDACTED_CONTROLS).map((control) => control.id) : []
   return {
     lines: [`The person already has a website open in the selected tab on ${url.hostname}. The page is loaded.`, ...detailLines],
     targets,

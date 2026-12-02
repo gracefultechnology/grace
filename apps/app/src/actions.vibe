@@ -235,8 +235,9 @@ effect function walkthroughStepOutcome(workspace: Workspaces.Shape, guide: Walkt
         if (latest.commitment.stage === "Empty" || latest.commitment.stage === "Draft" || latest.commitment.stage === "Resolved") {
           const summaryPage = (try guide.currentSummary()) ?? (try guide.observe())
           const heading = summaryPage?.primaryHeading || summaryPage?.title || ""
-          const label = heading && heading.toLowerCase() !== result.label.toLowerCase()
-            ? `${result.label} — ${heading}` : result.label
+          const cleanHeading = heading && !heading.trim().endsWith("?") ? heading.trim() : ""
+          const label = cleanHeading && cleanHeading.toLowerCase() !== result.label.toLowerCase()
+            ? `${result.label} — ${cleanHeading}` : result.label
           const review = buildWalkthroughReview({
             workspace: latest,
             summaryPage,
@@ -322,7 +323,7 @@ export const agent = Layer.effect(Agent, effect {
   }
 
   effect function listed(account: number, ref: string, request: Request) {
-    const source = shownOf(try look()).find((m) => m.account === account)
+    const source = shownOf(try look(false)).find((m) => m.account === account)
     if (source === undefined || source.mailbox.messageRefs.includes(ref)) return
     for (const command of listing(source, "")) try routed(command, request)
     try settled(account)
@@ -331,7 +332,7 @@ export const agent = Layer.effect(Agent, effect {
   effect function routed(command: AgentAction, request: Request): Outcome!! {
     if (command.tag === "Mail") try settled(command.account)
     if (command.tag === "Mail" && command.assist.tag === "AssistOpen") try listed(command.account, command.assist.ref, request)
-    const s = try look()
+    const s = try look(false)
     const world: World = {
       now: momentOf(s), stamp: try Clock.currentTimeMillis, timezone: zone(), accounts: s.registry, mail: s.mail, calendars: s.calendars,
       pending: s.pending, targets: [...screen(s).targets]
@@ -454,9 +455,9 @@ export const agent = Layer.effect(Agent, effect {
 
   effect function perform(action: GraceAction, request: Request & { authority?: GuidedAuthority }, hasExplicitStage: boolean): Done!! {
     if (mailActions.has(action.kind)) {
-      try Effect.forEach(shownOf(try look()), (source) => settled(source.account), { concurrency: "unbounded", discard: true })
+      try Effect.forEach(shownOf(try look(false)), (source) => settled(source.account), { concurrency: "unbounded", discard: true })
     }
-    const s = try look()
+    const s = try look(false)
     const stamp = try Clock.currentTimeMillis
     if (action.kind === "proposeReadPlan") return { outcome: try readPlan(action, s, request, `${stamp.toString(36)}-${(try Random.nextInt).toString(36)}`), showsEmail: false }
     const walked = try performWalkthrough(action, s, request, hasExplicitStage)
@@ -475,7 +476,7 @@ export const agent = Layer.effect(Agent, effect {
   }
 
   effect function voidStaleAsk(actions: readonly GraceAction[], request: Request) {
-    const s = try look()
+    const s = try look(false)
     const p = s.pending
     const answered = actions.some((a) => a.kind === "confirmProposal" || a.kind === "cancelProposal")
     if (!answered && p.generation < request.generation && turnDrops(p, "Correction", request, momentOf(s), "Host"))
@@ -503,7 +504,7 @@ export const agent = Layer.effect(Agent, effect {
           }
         }
       }
-      if (showsEmail) try run(visitSteps("Email", (try look()).workspace))
+      if (showsEmail) try run(visitSteps("Email", (try look(false)).workspace))
       return applied
     }
   }

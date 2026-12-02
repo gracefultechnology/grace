@@ -7,6 +7,7 @@ import { canApproveCommitment, canReceiveProgress, machine as workspaceMachine, 
 import { NativePage } from "../src/nativePage.vibe"
 import { LinkObservation, Url, type PageActionCommand } from "../src/nativePage.schema.ts"
 import { buildWalkthroughReview, Walkthrough, walkthrough } from "../src/walkthrough.vibe"
+import { formatRedactedPageLines, summarizeRedactedPage } from "../src/walkthrough.schema.ts"
 import { sameSiteOrigin } from "../src/origin.ts"
 
 function stubNativePage(
@@ -51,6 +52,26 @@ function stubNativePage(
     purge: () => Effect.succeed(true),
     events: Stream.empty,
   })
+}
+
+function walkthroughLayer(fakePage: ReturnType<typeof stubNativePage>) {
+  return Layer.provideMerge(walkthrough, Layer.merge(workspaceMachine(), fakePage))
+}
+
+effect function openWalkthroughTab(url: string, microphone: boolean, collapse = false) {
+  const desk = try Workspaces
+  const guide = try Walkthrough
+  try desk.send({ type: "setAvailability", availability: { connection: "Online", reasoning: true, microphone, observation: false } }, "Host")
+  try desk.send({ type: "changeLifecycle", lifecycle: "StartupSucceeded" }, "Host")
+  try desk.send({ type: "openGrace" }, "Person")
+  if (collapse) try desk.send({ type: "interact", input: { tag: "Resize", expanded: false } }, "Person")
+  try desk.send({ type: "visit", destination: "Browser" }, "Person")
+  const afterVisit = try desk.get()
+  try desk.send({ type: "setBrowserObservation", choice: { allowed: true, deviceVersion: afterVisit.device.contextVersion, browserRevision: afterVisit.browser.revision } }, "Person")
+  try desk.send({ type: "changePage", browserInput: { tag: "Navigate", url } }, "Person")
+  const preLoad = try desk.get()
+  try desk.send({ type: "receiveLoad", loadReport: { id: preLoad.browser.tabs[0].id, version: preLoad.browser.revision, result: "Loaded", secure: true, endedAt: url } }, "Host")
+  return { desk, guide }
 }
 
 effect function reportCorrelatedLoad(desk: Workspaces.Shape, kind: "OrdinaryProgress" | "CommitmentProgress", destination: string) {
@@ -121,20 +142,8 @@ it.live("Get help on the website I chose: walkthrough enforces consequence tiers
     },
     () => ({ url: checkoutUrl, text: "$84.12", heading: "Review one-time payment" }),
   )
-  const layer = Layer.provideMerge(walkthrough, Layer.merge(workspaceMachine(), fakePage))
-  provide layer {
-    const desk = try Workspaces
-    const guide = try Walkthrough
-    try desk.send({ type: "setAvailability", availability: { connection: "Online", reasoning: true, microphone: true, observation: false } }, "Host")
-    try desk.send({ type: "changeLifecycle", lifecycle: "StartupSucceeded" }, "Host")
-    try desk.send({ type: "openGrace" }, "Person")
-    try desk.send({ type: "interact", input: { tag: "Resize", expanded: false } }, "Person")
-    try desk.send({ type: "visit", destination: "Browser" }, "Person")
-    const afterVisit = try desk.get()
-    try desk.send({ type: "setBrowserObservation", choice: { allowed: true, deviceVersion: afterVisit.device.contextVersion, browserRevision: afterVisit.browser.revision } }, "Person")
-    try desk.send({ type: "changePage", browserInput: { tag: "Navigate", url: "https://secure.portal.example/login" } }, "Person")
-    const preLoad = try desk.get()
-    try desk.send({ type: "receiveLoad", loadReport: { id: preLoad.browser.tabs[0].id, version: preLoad.browser.revision, result: "Loaded", secure: true, endedAt: "https://secure.portal.example/login" } }, "Host")
+  provide walkthroughLayer(fakePage) {
+    const { desk, guide } = try openWalkthroughTab("https://secure.portal.example/login", true, true)
 
     const begun = try guide.begin({ kind: "WebWalkthrough", goal: "Pay one-time bill without AutoPay", owner: "owner-1", account: "acct-1" })
     const afterBegin = try desk.get()
@@ -297,20 +306,9 @@ it.live("Starting on current page, correlated navigation progress, and tapped Ap
     },
     () => ({ url: Url.make(urlFor()), text: "$124.50", heading: "Pay Card" }),
   )
-  const layer = Layer.provideMerge(walkthrough, Layer.merge(workspaceMachine(), fakePage))
-  provide layer {
-    const desk = try Workspaces
+  provide walkthroughLayer(fakePage) {
+    const { desk, guide } = try openWalkthroughTab("https://secure.portal.example/accounts/123/pay", false)
     workspaceRef = desk
-    const guide = try Walkthrough
-    try desk.send({ type: "setAvailability", availability: { connection: "Online", reasoning: true, microphone: false, observation: false } }, "Host")
-    try desk.send({ type: "changeLifecycle", lifecycle: "StartupSucceeded" }, "Host")
-    try desk.send({ type: "openGrace" }, "Person")
-    try desk.send({ type: "visit", destination: "Browser" }, "Person")
-    const afterVisit = try desk.get()
-    try desk.send({ type: "setBrowserObservation", choice: { allowed: true, deviceVersion: afterVisit.device.contextVersion, browserRevision: afterVisit.browser.revision } }, "Person")
-    try desk.send({ type: "changePage", browserInput: { tag: "Navigate", url: "https://secure.portal.example/accounts/123/pay" } }, "Person")
-    const preLoad = try desk.get()
-    try desk.send({ type: "receiveLoad", loadReport: { id: preLoad.browser.tabs[0].id, version: preLoad.browser.revision, result: "Loaded", secure: true, endedAt: "https://secure.portal.example/accounts/123/pay" } }, "Host")
 
     const begun = try guide.begin({ kind: "PayBill", goal: "Pay statement balance $124.50", owner: "owner-1", account: "acct-1" })
     const afterBegin = try desk.get()
@@ -392,6 +390,154 @@ it.live("Starting on current page, correlated navigation progress, and tapped Ap
       finalActivity: "Finished",
       finalOutcome: "Completed",
       finalExecutionPhase: "Idle",
+    }))
+  }
+})
+
+it.live("Control prioritization, private-field notice, delayed SPA confirmation settling, and in-place SPA resync", () => effect {
+  let stage: "signin" | "paybills" | "verify" | "confirmed" = "signin"
+  let domRevision = 1
+  let postCommitChecks = 0
+  const executed: PageActionCommand[] = []
+  const footerLinks = Array.from({ length: 60 }, (_, idx) => ({
+    id: `e-foot-${idx + 1}`,
+    tag: "a",
+    role: "link",
+    label: `Footer link ${idx + 1}`,
+    href: `https://secure.portal.example/footer/${idx + 1}`,
+    inViewport: false,
+    disabled: false,
+    sensitive: null,
+    form: null,
+    targetSelector: `footer > a#f-${idx + 1}`,
+    consequence: "navigate" as const,
+  }))
+  const urlFor = () => stage === "signin"
+    ? "https://secure.portal.example/auth/login"
+    : stage === "paybills"
+      ? "https://secure.portal.example/#/dashboard/bills"
+      : stage === "verify"
+        ? "https://secure.portal.example/#/dashboard/bills/verify"
+        : "https://secure.portal.example/#/dashboard/bills/confirmation"
+  const currentObservation = () => {
+    if (stage === "verify" && postCommitChecks > 0) {
+      postCommitChecks += 1
+      if (postCommitChecks >= 3) {
+        stage = "confirmed"
+        domRevision += 1
+      }
+    }
+    return Schema.decodeUnknownSync(LinkObservation)({
+      documentId: "doc-spa",
+      frameScope: "main",
+      result: {
+        snapshotId: `snap-${stage}-${domRevision}`,
+        url: urlFor(),
+        complete: true,
+        readyState: "complete",
+        title: stage === "confirmed" ? "Scheduled payment summary" : "Portal",
+        text: stage === "confirmed"
+          ? "Scheduled payment summary\nWe scheduled a payment. Total amount: $1.00\nConfirmation #CHBP-20261202-4821\nAvailable balance $4,819.50"
+          : stage === "verify"
+            ? "Does everything look OK?\nTotal amount: $1.00"
+            : "Portal",
+        domRevision,
+        blockers: [],
+        structuredRegions: {
+          complete: true,
+          pageHeading: stage === "signin"
+            ? "Sign in"
+            : stage === "paybills"
+              ? "Pay bills"
+              : stage === "verify"
+                ? "Does everything look OK?"
+                : "Scheduled payment summary",
+          cards: stage === "confirmed"
+            ? [{ regionId: "c-0", heading: "Scheduled payment summary", textLines: ["We scheduled a payment. Total amount: $1.00"], badges: [], actionRefs: [] }]
+            : [],
+          landmarks: [],
+          tables: [],
+          darkPatterns: [],
+        },
+        elements: stage === "signin"
+          ? [{ id: "e-pw", tag: "input", type: "password", label: "Password", href: null, inViewport: true, disabled: false, sensitive: "password", form: null, targetSelector: "#pw", consequence: "person_only" }]
+          : stage === "paybills"
+            ? [
+                ...footerLinks,
+                { id: "e-amount", tag: "input", type: "text", role: "textbox", label: "Payment amount", heading: "Summit Water Utility", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "main input#amount", consequence: "stage" },
+                { id: "e-next", tag: "button", role: "button", label: "Next", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "main button#next", consequence: "navigate" },
+              ]
+            : stage === "verify"
+              ? [{ id: "e-schedule", tag: "button", role: "button", label: "Schedule payment", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "main button#schedule", consequence: "commit" }]
+              : [],
+      },
+    })
+  }
+  const fakePage = stubNativePage(
+    currentObservation,
+    (_id, _doc, command) => effect {
+      executed.push(command)
+      domRevision += 1
+      if (command.nodeId === "e-next") stage = "verify"
+      if (command.nodeId === "e-schedule") postCommitChecks = 1
+      return { documentId: "doc-spa", frameScope: "main", result: { dispatched: true, completed: true, requiresReadback: true, domRevision } }
+    },
+    () => ({ url: Url.make(urlFor()), text: "$1.00", heading: "Portal" }),
+  )
+  provide walkthroughLayer(fakePage) {
+    const { desk, guide } = try openWalkthroughTab("https://secure.portal.example/auth/login", false)
+
+    try guide.begin({ kind: "PayBill", goal: "Pay $1.00 bill", owner: "owner-1", account: "acct-1" })
+    const signinSummary = try guide.currentSummary()
+    const signinLines = signinSummary ? formatRedactedPageLines(signinSummary).join("\n") : ""
+
+    stage = "paybills"
+    domRevision += 1
+    const paySummary = try guide.observe()
+    const payLines = paySummary ? formatRedactedPageLines(paySummary).join("\n") : ""
+    const filled = try guide.step({ operation: "fill", target: "[e-amount]", value: "1.00" })
+    const movedToVerify = try guide.step({ operation: "click", target: "e-next" })
+    const verifySummary = try guide.currentSummary()
+    const review = buildWalkthroughReview({
+      workspace: try desk.get(),
+      summaryPage: verifySummary,
+      owner: "owner-1",
+      summary: "Pay Summit Water Utility $1.00",
+      target: "[e-schedule]",
+      amountCents: 100,
+      currency: "USD",
+      recurring: false,
+    })
+    const staged = review !== undefined && (try guide.stageCommitment(review))
+    const approved = try guide.approveCommitment()
+    const final = try desk.get()
+    const confirmedSummary = summarizeRedactedPage(currentObservation(), urlFor())
+    const confirmedLines = formatRedactedPageLines(confirmedSummary).join("\n")
+
+    try Effect.try(() => assert.deepStrictEqual({
+      hasPrivateNotice: signinLines.includes("Private fields on page:") && signinLines.includes("PERSON ONLY"),
+      payControlsKeepForm: payLines.includes("[e-amount]") && payLines.includes("[e-next]") && payLines.includes("#/dashboard/bills"),
+      filledKind: filled.kind,
+      movedKind: movedToVerify.kind,
+      staged,
+      approved,
+      finalStage: final.commitment.stage,
+      finalResult: final.commitment.result,
+      finalRef: final.commitment.reference,
+      evidenceClean: final.commitment.evidence.includes("Scheduled payment summary") && !final.commitment.evidence.includes("Does everything look OK?"),
+      confirmedSummaryPreservesDetails: confirmedLines.includes("CHBP-20261202-4821") && confirmedLines.includes("$4,819.50"),
+    }, {
+      hasPrivateNotice: true,
+      payControlsKeepForm: true,
+      filledKind: "Applied",
+      movedKind: "Applied",
+      staged: true,
+      approved: true,
+      finalStage: "Resolved",
+      finalResult: "Scheduled",
+      finalRef: "CHBP-20261202-4821",
+      evidenceClean: true,
+      confirmedSummaryPreservesDetails: true,
     }))
   }
 })
