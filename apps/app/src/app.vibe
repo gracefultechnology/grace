@@ -27,7 +27,7 @@ import { agent } from "./actions.vibe"
 import { guidedRecovery } from "./guidedRecovery.vibe"
 import { browserGuide, type GuideDecision } from "./browserGuide.vibe"
 import { browserCalendarLocks, connector, SignInPage } from "./connector.vibe"
-import { type CloudLink, conversation, tellNoInternet } from "./conversation.vibe"
+import { type CloudLink, conversation } from "./conversation.vibe"
 import { fileStorage, library } from "./files.vibe"
 import { instances, reading } from "./instances.vibe"
 import { mailing } from "./mail.vibe"
@@ -53,7 +53,15 @@ effect function readConnectivity(wifi: WiFiPlugin | undefined): Connectivity!! {
   const browser: Connectivity = (try webView.online) ? "Online" : "Offline"
   if (wifi === undefined) return browser
   const c = tryPromise(() => wifi.getConnectivity()) catch () => undefined
-  return c === undefined ? browser : c.captivePortal ? "CaptivePortal" : c.validated ? "Online" : "Offline"
+  return c === undefined ? browser : c.captivePortal ? "CaptivePortal" : c.validated ? "Online" : c.online ? "WifiOnly" : "Offline"
+}
+
+// spec/app/shell.md, "Wi-Fi with no internet offers Get help, every other lost connection offers Connect"
+effect function settledConnectivity(workspace: Workspaces.Shape, wifi: WiFiPlugin | undefined): Connectivity!! {
+  const read = try readConnectivity(wifi)
+  if (read !== "WifiOnly" || (try workspace.get()).device.connectivity === "WifiOnly") return read
+  try Effect.sleep("4 seconds")
+  return try readConnectivity(wifi)
 }
 
 /**
@@ -70,12 +78,11 @@ const connectivity = (wifi: WiFiPlugin | undefined) => Layer.effectDiscard(effec
     Stream.fromEventListener(webView.document, "visibilitychange")
   ], { concurrency: "unbounded" })
   // spec/app/workspace.md, "Story: Leave and return without hidden work": the host reports availability; what else it holds is unchanged.
-  try fork.scoped Stream.runForEach(Stream.mapEffect(changes, () => readConnectivity(wifi)), effect (connection) => {
+  try fork.scoped Stream.runForEach(Stream.mapEffect(changes, () => settledConnectivity(workspace, wifi)), effect (connection) => {
     const { device } = try workspace.get()
     const availability = { connection, reasoning: device.reasoningAvailable, microphone: device.microphoneAllowed, observation: device.observationAllowed }
     if (connection === device.connectivity) return
     workspace.send({ type: "setAvailability", availability }, sentBy("Host")) catch () => undefined
-    if (device.connectivity === "Online") try tellNoInternet(workspace)
   })
 })
 

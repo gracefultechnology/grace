@@ -10,6 +10,7 @@ export const meta: ComponentMeta<BrowserPageStateProps> = {
   args: { kind: "failed", site: "chase.com", message: "The website took too long to answer.", onRetry: retry },
   examples: {
     Offline: { kind: "offline", message: "Websites need the internet.", onConnect: fn() },
+    "No internet": { kind: "noInternet", message: "Websites need the internet.", onGetHelp: fn() },
     Blocked: { kind: "blocked", site: "acc0unt-help.co", message: "This website has been reported as harmful. Grace won’t open it.", onBack: back },
     Checking: { kind: "checking" },
   },

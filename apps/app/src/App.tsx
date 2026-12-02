@@ -25,6 +25,8 @@ import { Files } from "./Files.tsx";
 import { Grace } from "./Grace.tsx";
 import { ManagedRead } from "./ManagedRead.tsx";
 import { type HomeCards, ManagedReads, surfaceOwner } from "./managedReads.vibe";
+import { NetworkMark, NetworkStepWords } from "./NoInternet.tsx";
+import { networkStepEvent } from "./noInternet.ts";
 import { NoticeBanner, Notices } from "./Notices.tsx";
 import { OverPage, PageBackdrop, PageMeasurer } from "./PageLayer.tsx";
 import { PasswordsApp } from "./PasswordsApp.tsx";
@@ -102,7 +104,7 @@ const under = (covered: boolean) => (covered ? { inert: true, "aria-hidden": tru
 const tile = { size: 28, strokeWidth: 1.9 };
 const wifiWords: Record<Connectivity, string> = {
   Offline: "Not connected", Scanning: "Looking for networks", NoNetworks: "No networks found", Connecting: "Connecting",
-  Online: "Connected", CaptivePortal: "Needs sign-in", WrongPassword: "Wrong password", ConnectionFailed: "Couldn't connect",
+  Online: "Connected", CaptivePortal: "Needs sign-in", WrongPassword: "Wrong password", ConnectionFailed: "Couldn't connect", WifiOnly: "No internet",
 };
 
 const visitHome: WorkspaceEvent = { type: "visit", destination: "Home" };
@@ -248,9 +250,10 @@ const sameOptionalSlice = <T extends Record<string, unknown>>(a: T | undefined, 
   a === b || (a !== undefined && b !== undefined && shallowEqual(a, b));
 
 function popoverLayout(anchor: number) {
-  const top = anchor > 0 ? Math.max(20, Math.min(anchor - 58, window.innerHeight - 300)) : 20;
-  const arrowTop = anchor > 0 ? Math.max(38, anchor - top) : 58;
-  return { top, arrowTop };
+  const fromBottom = window.innerHeight - anchor;
+  if (anchor > 0 && fromBottom < 300) return { bottom: 20, arrowBottom: Math.max(58, fromBottom - 20) };
+  const top = anchor > 0 ? Math.max(20, anchor - 58) : 20;
+  return { top, arrowTop: anchor > 0 ? Math.max(58, anchor - top) : 58 };
 }
 
 function VolumePopover({ anchor }: { anchor: number }) {
@@ -258,9 +261,9 @@ function VolumePopover({ anchor }: { anchor: number }) {
   const canMuteToggle = useWorkspaceSelector((w) => w !== undefined && enabled(w, { type: "changePreferences", settings: muteChoice(w.preferences.session, !w.preferences.session.muted) }, "Person"));
   const { current, send } = useWorkspaceActions();
   if (!volume) return null;
-  const { top, arrowTop } = popoverLayout(anchor);
+  const layout = popoverLayout(anchor);
   return (
-    <RailPopover className="left-3" top={top} arrowTop={arrowTop} icon={volume.muted ? <VolumeX size={30} strokeWidth={2} /> : <Volume2 size={30} strokeWidth={2} />} title="Volume"
+    <RailPopover className="left-3" {...layout} icon={volume.muted ? <VolumeX size={30} strokeWidth={2} /> : <Volume2 size={30} strokeWidth={2} />} title="Volume"
       value={volume.muted ? "Muted" : `${volume.volume}%`} onClose={() => { if (enabled(current(), dismissPopoverEvent, "Person")) void send(dismissPopoverEvent); }}
       note={volume.muted ? "Grace will show her words on screen while you’re muted." : "Grace’s voice, videos and sounds all use this volume."}
       actions={<Button variant={volume.muted ? "prominent" : "tinted"} size="pill" disabled={!canMuteToggle} onClick={() => {
@@ -285,6 +288,7 @@ function VolumePopover({ anchor }: { anchor: number }) {
 const selectWifiPopoverSlice = (workspace: Workspace | undefined) => workspace && {
   connectivity: workspace.device.connectivity,
   canNetworkSettings: enabled(workspace, networkSettingsEvent, "Person"),
+  canStep: enabled(workspace, networkStepEvent(workspace.device.connectivity), "Person"),
 };
 
 function WifiPopover({ anchor, wifiSsid }: { anchor: number; wifiSsid: string | null }) {
@@ -292,32 +296,37 @@ function WifiPopover({ anchor, wifiSsid }: { anchor: number; wifiSsid: string | 
   const { current, send } = useWorkspaceActions();
   if (!slice) return null;
   const online = slice.connectivity === "Online";
-  const { top, arrowTop } = popoverLayout(anchor);
+  const layout = popoverLayout(anchor);
   return (
-    <RailPopover className="left-3" top={top} arrowTop={arrowTop} icon={online ? <Wifi size={30} strokeWidth={2} /> : <WifiSlash size={30} />} title="Wi-Fi"
+    <RailPopover className="left-3" {...layout} icon={online ? <Wifi size={30} strokeWidth={2} /> : <NetworkMark connectivity={slice.connectivity} />} title="Wi-Fi"
       value={wifiWords[slice.connectivity]} onClose={() => { if (enabled(current(), dismissPopoverEvent, "Person")) void send(dismissPopoverEvent); }}
       note={online ? undefined : "Grace, email and websites need it."}
       actions={online ? (
         <Button variant="tinted" size="pill" disabled={!slice.canNetworkSettings} onClick={() => void send(networkSettingsEvent)}>Choose another network</Button>
       ) : (
-        <Button variant="prominent" size="pill" disabled={!slice.canNetworkSettings} onClick={() => void send(networkSettingsEvent)}><Wifi aria-hidden size={22} strokeWidth={2.2} />Connect</Button>
+        <Button variant="prominent" size="pill" disabled={!slice.canStep} onClick={() => void send(networkStepEvent(slice.connectivity))}><NetworkStepWords connectivity={slice.connectivity} /></Button>
       )}>
       {online && <ListRow className="mt-[18px] bg-glass/70" leading={<Check size={30} strokeWidth={2.6} aria-hidden className="shrink-0 text-ok" />} title={wifiSsid ?? "Internet connection"} subtitle="Strong signal" />}
+      {slice.connectivity === "WifiOnly" && <ListRow className="mt-[18px] bg-glass/70" leading={<NetworkMark connectivity={slice.connectivity} />} title={wifiSsid ?? "Your Wi-Fi"} subtitle="Connected, but no internet" />}
     </RailPopover>
   );
 }
 
-const selectCanConnect = (workspace: Workspace | undefined) => workspace !== undefined && enabled(workspace, networkSettingsEvent, "Person");
+const selectAskNote = (workspace: Workspace | undefined) => workspace && {
+  connectivity: workspace.device.connectivity,
+  canStep: enabled(workspace, networkStepEvent(workspace.device.connectivity), "Person"),
+};
 
 function AskPopover({ anchor }: { anchor: number }) {
-  const canConnect = useWorkspaceSelector(selectCanConnect);
+  const slice = useWorkspaceSelector(selectAskNote, sameOptionalSlice);
   const { current, send } = useWorkspaceActions();
-  const { top, arrowTop } = popoverLayout(anchor);
+  if (!slice) return null;
+  const layout = popoverLayout(anchor);
   return (
-    <RailPopover className="left-3" top={top} arrowTop={arrowTop} icon={<WifiSlash size={30} />} title="Grace is offline"
+    <RailPopover className="left-3" {...layout} icon={<NetworkMark connectivity={slice.connectivity} />} title="Grace is offline"
       onClose={() => { if (enabled(current(), dismissPopoverEvent, "Person")) void send(dismissPopoverEvent); }}
-      note="Grace needs the internet to talk. Connect to Wi-Fi and she’ll be right back."
-      actions={<Button variant="prominent" size="pill" disabled={!canConnect} onClick={() => void send(networkSettingsEvent)}><Wifi aria-hidden size={22} strokeWidth={2.2} />Connect</Button>} />
+      note={slice.connectivity === "WifiOnly" ? "Your Wi-Fi is connected, but the internet isn’t coming through. Grace will be right back when it does." : "Grace needs the internet to talk. Connect to Wi-Fi and she’ll be right back."}
+      actions={<Button variant="prominent" size="pill" disabled={!slice.canStep} onClick={() => void send(networkStepEvent(slice.connectivity))}><NetworkStepWords connectivity={slice.connectivity} /></Button>} />
   );
 }
 
@@ -355,6 +364,7 @@ function railWifi(connectivity: Connectivity, bars: number | undefined): { icon:
   switch (connectivity) {
     case "Online": return { icon: <WifiSignal size={28} strength={bars ?? 3} />, label: bars === undefined ? "Wi-Fi, connected" : `Wi-Fi, connected, ${strengthWords[bars]} signal` };
     case "Connecting": return { icon: <WifiSignal size={28} strength={0} joining />, label: "Wi-Fi, connecting" };
+    case "WifiOnly": return { icon: <WifiSignal size={28} strength={bars ?? 3} noInternet />, label: "Wi-Fi, connected, but no internet" };
     case "CaptivePortal": return { icon: <WifiSlash />, label: "Wi-Fi, sign-in needed" };
     case "Offline": case "Scanning": case "NoNetworks": case "WrongPassword": case "ConnectionFailed": return { icon: <WifiSlash />, label: "Wi-Fi, not connected" };
   }

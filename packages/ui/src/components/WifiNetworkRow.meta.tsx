@@ -6,6 +6,7 @@ import { settingsPage } from "./WifiNetworkList.meta.tsx";
 
 const retry = fn();
 const signIn = fn();
+const getHelp = fn();
 
 export const meta: ComponentMeta<WifiNetworkRowProps> = {
   args: { name: "Sunrise Community Center", signal: 2, locked: true, onClick: () => {}, onRetry: retry, onSignIn: signIn },
@@ -16,11 +17,13 @@ export const meta: ComponentMeta<WifiNetworkRowProps> = {
   states: {
     Connected: { name: "Home Network", signal: 3, state: "connected" },
     Connecting: { name: "NETGEAR-4F2", state: "connecting", onClick: undefined },
+    "No internet": { name: "Home Network", state: "noInternet", onGetHelp: getHelp, onClick: undefined },
     "Sign in": { name: "Riverside Library Guest", state: "signIn", onSignIn: signIn, onClick: undefined },
   },
   decorator: settingsPage,
   play: {
     "State Failed": tapCalls("Try again", retry),
+    "No internet": tapCalls("Get help", getHelp),
     "Sign in": tapCalls("Sign in", signIn),
   },
 };

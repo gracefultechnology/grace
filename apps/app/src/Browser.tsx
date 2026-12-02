@@ -10,6 +10,7 @@ import { type BrowserInput, type PrivateInboxVisit, canOpenPrivateVerificationAp
 import { type Browser as BrowserModel, type Load, type Tab, type TypedAddress, activeTab, addressDestination, overflowTabs, pageView, showsSecureIndicator, tabUrl, visibleTabs } from "../gen/app__browser.ts";
 import type { Workspace } from "../gen/app__workspace.ts";
 import { parseBrowserAddressInput } from "@elizaos/os-bridges";
+import { networkStepEvent } from "./noInternet.ts";
 import { OverPage, PageArea } from "./PageLayer.tsx";
 import { useWatch } from "./pageWatch.ts";
 import { watchInboxArrival } from "./inboxArrival.vibe";
@@ -259,7 +260,7 @@ export function Browser(props: Pick<ComponentProps<"section">, "style" | "inert"
     const now = current();
     if (pageShows(now.device, now.assistant) && canWatchPrivateInbox(now.browser, visit)) void send(email);
   };
-  const wifiSettings = { type: "chooseSettingsPage", page: "NetworkSettings" } as const;
+  const networkEvent = networkStepEvent(workspace.device.connectivity);
   const secureAddress = showsSecureIndicator(browser, false) ? activeUrl : undefined;
   const failure = failures[active.load];
   const view = pageView(active, workspace.device.connectivity === "Online" || workspace.device.connectivity === "CaptivePortal");
@@ -295,8 +296,8 @@ export function Browser(props: Pick<ComponentProps<"section">, "style" | "inert"
       {browser.emptyAddressNotice && <OverPage className="absolute inset-x-0 top-0 h-20" />}
       {view === "OfflinePage" && (
         <OverPage className="absolute inset-0 overflow-hidden rounded-b-window">
-          <BrowserPageState kind="offline" labels={{ offline: "You’re offline" }} message="Websites need the internet."
-            onConnect={can(wifiSettings) ? () => void send(wifiSettings) : undefined} />
+          <BrowserPageState kind={workspace.device.connectivity === "WifiOnly" ? "noInternet" : "offline"} labels={{ offline: "You’re offline" }} message="Websites need the internet."
+            onConnect={can(networkEvent) ? () => void send(networkEvent) : undefined} onGetHelp={can(networkEvent) ? () => void send(networkEvent) : undefined} />
         </OverPage>
       )}
       {view === "NewTabView" && (

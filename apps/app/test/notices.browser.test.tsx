@@ -41,13 +41,13 @@ describe('spec/app/notices.md, "Story: See one message at a time, in the order t
     await reach(false);
     await expect.poll(connectivity).toBe("Offline");
     await reach(true);
-    await expect.element(page.getByRole("status").filter({ hasText: "Back online" })).toBeVisible();
+    await expect.element(page.getByRole("status").filter({ hasText: "Back online. Grace can talk again." })).toBeVisible();
 
     await notices((host) => Effect.all([host.raise({ source: "Settings", offer: "Undo", subject: "Text size changed" }), host.raise({ source: "Files", offer: "NoOffer", subject: "Saved to Files" })]));
     await act(() => userEvent.click(page.getByRole("button", { name: "Undo" })));
     await notices((host) => host.act(1));
     await expect.poll(() => ({ toasts, replies }), { timeout: 15_000 }).toEqual({
-      toasts: [null, "Back online", "Text size changedUndo", "Saved to Files", null],
+      toasts: [null, "Back online. Grace can talk again.", "Text size changedUndo", "Saved to Files", null],
       replies: [
         { _tag: "Closed", notice: { id: 0, source: "Connectivity", offer: "NoOffer", subject: "online" } },
         { _tag: "Undo", notice: { id: 1, source: "Settings", offer: "Undo", subject: "Text size changed" } },

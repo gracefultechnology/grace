@@ -44,6 +44,8 @@ export type WifiNetworkListProps = Omit<ComponentProps<"section">, "onSelect"> &
   onRetry?: () => void;
   /** Called by Sign in on a `signIn` top card. */
   onSignIn?: () => void;
+  /** Called by Get help on a `noInternet` top card. */
+  onGetHelp?: () => void;
   /** Called by a tap on a `connected` top card: the network's own page. */
   onOpenCurrent?: () => void;
   /** Called by Turn on while Wi-Fi is off. */
@@ -90,6 +92,7 @@ export function WifiNetworkList({
   onExpandedChange,
   onRetry,
   onSignIn,
+  onGetHelp,
   onOpenCurrent,
   onTurnOn,
   onSelect,
@@ -119,8 +122,8 @@ export function WifiNetworkList({
     <section aria-label={title} className={cn("font-sans", className)} {...props}>
       {current ? (
         <WifiNetworkRow className="mt-[18px]" name={current.name} signal={current.signal} state={current.state}
-          connectedLabel={current.state === "connected" ? current.line : undefined} failedLabel={current.state === "failed" ? current.line : undefined}
-          onRetry={onRetry} onSignIn={onSignIn} onClick={current.state === "connected" ? onOpenCurrent : undefined} />
+          connectedLabel={current.state === "connected" ? current.line : undefined} failedLabel={current.state === "failed" ? current.line : undefined} noInternetLabel={current.state === "noInternet" ? current.line : undefined}
+          onRetry={onRetry} onSignIn={onSignIn} onGetHelp={onGetHelp} onClick={current.state === "connected" ? onOpenCurrent : undefined} />
       ) : (
         <ListRow className="mt-[18px] bg-card shadow-raised" title={offlineLabel} subtitle={offlineHint} leading={<WifiSlash size={30} className="flex-none text-destructive" />} />
       )}

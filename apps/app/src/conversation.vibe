@@ -1,6 +1,6 @@
 // spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/conversation.md, "A turn may start without her words, marked with where it came from"; spec/app/mailboxes.md, "Grace is told what Margaret did with her email, and being told authorizes nothing"; spec/app/calendars.md, "Grace is told what changed in a calendar, and being told authorizes nothing"; spec/app/accounts.md, "Grace is told what happened to the accounts, never what was typed"; spec/app/request.md, "Only a current request from the person's own turn may ask for an action on any surface"; spec/app/conversation.md, "Responses have a written equivalent and only current callbacks change the turn"; spec/app/conversation.md, "A current speech or response failure leaves a usable typed fallback"; spec/app/conversation.md, "Detected private content is removed before the conversation continues"; spec/app/conversation.md, "Each turn sends a bounded window of the transcript"; spec/app/conversation.md, "Offline, every failure is told as no internet"
 import { WebsiteTask } from "./websiteTask.vibe"
-import { speechFailureText, toldByTablet } from "../gen/app__conversation.effect.vibe"
+import { offlineFailure, speechFailureText, toldByTablet } from "../gen/app__conversation.effect.vibe"
 import character from "../agent/character.json" with { type: "json" }
 import policy from "../agent/policy.json" with { type: "json" }
 import { Digest } from "effect/crypto"
@@ -49,6 +49,7 @@ export service Conversation {
   confirmSortName(correction: GuidedNameCorrection): boolean!!
   help(need: Help): void!!
   greet(token: number): (number | undefined)!!
+  resume(cut: boolean): boolean!!
   startReadReview(revision: number): boolean!!
   resumeReadPlan(): boolean!!
 }
@@ -530,11 +531,30 @@ effect function watchNews(
 }
 
 // spec/app/conversation.md, "Losing the connection, or Send without it, shows the no-internet message and keeps the draft"
-export effect function tellNoInternet(workspace: Workspaces.Shape) {
+export effect function tellNoInternet(workspace: Workspaces.Shape, kept = false) {
   const { assistant: { conversation }, device } = try workspace.get()
   const newest = conversation.messages.at(-1)
   if (localPasswordCommands(device) || (newest !== undefined && toldByTablet(newest))) return
-  workspace.send({ type: "interact", input: { tag: "SpeechFailure", token: conversation.generation, failure: "NoInternet" } }, sentBy("Host")) catch () => undefined
+  workspace.send({ type: "interact", input: { tag: "SpeechFailure", token: conversation.generation, failure: offlineFailure(device.connectivity === "WifiOnly", kept) } }, sentBy("Host")) catch () => undefined
+}
+
+export const noInternetText = ({ device }: { readonly device: { readonly connectivity: string } }) => speechFailureText(offlineFailure(device.connectivity === "WifiOnly", false))
+
+effect function sayOnline(workspace: Workspaces.Shape, input: PersonTurn, say: Effect.Effect<boolean>) {
+  if (input.tag !== "SendDraft" || (try workspace.get()).device.connectivity === "Online") return try say
+  try tellNoInternet(workspace)
+  return false
+}
+
+// spec/app/conversation.md, "Back online, Grace answers the question she missed or says her cut-off reply again"
+effect function resumeReply(workspace: Workspaces.Shape, cut: boolean) {
+  const { assistant: { conversation }, device, preferences } = try workspace.get()
+  if (device.connectivity !== "Online") return false
+  const answered = workspace.send({ type: "interact", input: { tag: "AnswerAgain", token: conversation.generation } }, sentBy("Host")) catch () => undefined
+  if (answered !== undefined) return true
+  if (!cut) return false
+  const repeated = workspace.send({ type: "interact", input: { tag: "RepeatReply", audible: audible(preferences.session) } }, sentBy("Host")) catch () => undefined
+  return repeated !== undefined
 }
 
 effect function followChatAccess(link: CloudLink | "browser" | undefined, setup: Setup.Shape, workspace: Workspaces.Shape, answer: (access: ChatAccess, token: number) => void!!HttpClient.HttpClient, forget: Effect.Effect<void>) {
@@ -615,7 +635,8 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
 
   effect function fail(token: number, workVersion: number) {
     try agent.apply([], try request(token, workVersion))
-    const text = (try workspace.get()).device.connectivity === "Online" ? apology : speechFailureText("NoInternet")
+    const now = try workspace.get()
+    const text = now.device.connectivity === "Online" ? apology : noInternetText(now)
     workspace.send({ type: "interact", input: { tag: "ServiceFailure", token, text } }, sentBy("Host")) catch () => undefined
   }
 
@@ -625,7 +646,7 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
     if (privateSurfaceActive(w)) return
     const outgoing = try Effect.orDie(Effect.try(() => sendable(w.assistant.conversation)))
     if (outgoing === undefined) {
-      workspace.send({ type: "purgePrivate", token, messageIndex: w.assistant.conversation.messages.length - 1, purgeDraft: false }, sentBy("Host")) catch () => undefined
+      workspace.send({ type: "purgePrivate", token, messageIndex: w.assistant.conversation.messages.findLastIndex((said) => !toldByTablet(said)), purgeDraft: false }, sentBy("Host")) catch () => undefined
       return
     }
     const authority = guidedAuthority(try setup.get(), webView.window.location.hash)
@@ -811,15 +832,10 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
       if (accepted !== undefined) try recovery.keepProgress()
       return accepted === undefined ? "Refused" : "Confirmed"
     },
-    say: effect (input) => {
-      if (input.tag === "SendDraft" && (try workspace.get()).device.connectivity !== "Online") {
-        try tellNoInternet(workspace)
-        return false
-      }
-      return try take(input, { origin: origins[input.tag] })
-    },
+    say: (input) => sayOnline(workspace, input, take(input, { origin: origins[input.tag] })),
     hear: (input) => take(input, { origin: "Spoken" }, "Host"),
     help: (need) => openForHelp(workspace, helping, need, registry.get(), (context) => take(askedForHelp, { origin: "AskedForHelp", context })),
-    greet: (token) => greet(workspace, helping, token)
+    greet: (token) => greet(workspace, helping, token),
+    resume: (cut) => resumeReply(workspace, cut)
   }
 }).pipe(Layer.provide(Layer.merge(client, Digest.layerWebCrypto)))

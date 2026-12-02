@@ -140,6 +140,7 @@ export * from "./components/VoiceBars.tsx";
 export * from "./components/WebsiteDownloadDialog.tsx";
 export * from "./components/WebsiteFileRequestDialog.tsx";
 export * from "./components/WebsiteMessageDialog.tsx";
+export * from "./components/WifiHelpPage.tsx";
 export * from "./components/WifiJoinForm.tsx";
 export * from "./components/WifiNetworkList.tsx";
 export * from "./components/WifiNetworkPage.tsx";

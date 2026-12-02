@@ -777,6 +777,22 @@ it("Write or reply and confirm before sending", async () => {
   await act(() => userEvent.keyboard("{Enter}"));
   await expect.element(page.getByRole("group", { name: tip }).getByRole("button", { name: /Recital photos/ })).toBeVisible();
   await click(page.getByRole("button", { name: "Close this tip" }));
+  // spec/app/conversation.md, "Losing the connection, or Send without it, shows the no-internet message and keeps the draft"; spec/app/conversation.md, "Offline, the no-internet message offers the tablet's one step"
+  const grace = page.getByRole("region", { name: "Grace", exact: true });
+  const told = grace.getByText("Grace needs the internet to talk. Connect to Wi-Fi and she'll be right back.");
+  const message = page.getByRole("textbox", { name: "Message to Grace" });
+  await host("Offline");
+  await expect.element(told).toBeVisible();
+  await act(() => message.fill("Thank you"));
+  await act(() => userEvent.keyboard("{Enter}"));
+  await expect.element(message).toHaveValue("Thank you");
+  expect(told.elements()).toHaveLength(1);
+  await expect.element(grace.getByRole("button", { name: "Connect", exact: true })).toBeVisible();
+  await host("Online");
+  await expect.element(grace.getByRole("button", { name: "Connect", exact: true })).not.toBeInTheDocument();
+  await expect.element(told).toBeVisible();
+  await expect.element(message).toHaveValue("Thank you");
+  await act(() => message.fill(""));
   await click(page.getByRole("button", { name: "Close Grace", exact: true }));
   await expect.poll(async () => {
     if (refused.query()) await click(refused);

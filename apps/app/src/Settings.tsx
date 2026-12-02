@@ -19,13 +19,13 @@ import { surfaceOwner } from "./managedReads.vibe";
 import { retryPreferences, sampleVoice } from "./preferences.vibe";
 import { homeEvents, shallowEqual, useAccounts, useCalendarKeys, useRuntime, useSetupSelector, useWakeStatus, useWebsiteRequests, useWorkspace, WithCalendars } from "./useApp.ts";
 import { VoiceNoticeDialog } from "./VoiceNoticeDialog.tsx";
-import { Wifi } from "./Wifi.tsx";
+import { Wifi, WifiHelp } from "./Wifi.tsx";
 
 const names: Record<SettingsPage, PageName> = {
-  TextSizeSettings: "text-size", BrightnessSettings: "brightness", VoiceSettings: "voice", NetworkSettings: "wifi", AccountSettings: "account", EmailCalendarSettings: "email-calendar", AboutSettings: "about",
+  TextSizeSettings: "text-size", BrightnessSettings: "brightness", VoiceSettings: "voice", NetworkSettings: "wifi", NetworkHelpSettings: "wifi", AccountSettings: "account", EmailCalendarSettings: "email-calendar", AboutSettings: "about",
 };
-const pages = Object.values(names);
-const pageEntries = Object.entries(names) as [SettingsPage, PageName][];
+const pages = [...new Set(Object.values(names))];
+const pageEntries = (Object.entries(names) as [SettingsPage, PageName][]).filter(([page]) => page !== "NetworkHelpSettings");
 const navTargets = new Map(pageEntries.map(([p, name]) => [`nav-${p}`, name]));
 
 const textSizes: Readonly<Record<TextSize, string>> = { Smaller: "Smaller", StandardText: "Normal", Larger: "Larger", Largest: "Largest" };
@@ -197,6 +197,7 @@ export function Settings({ hostedAppointment, ...props }: Pick<ComponentProps<"d
     return <EmailCalendarSettingsPage frame={frame} choose={choose} />;
   }
   if (page === "NetworkSettings") return <Wifi frame={frame} />;
+  if (page === "NetworkHelpSettings") return <WifiHelp frame={frame} onBack={() => { choose("wifi"); }} />;
 
   return (
     <SettingsApp {...frame}>
