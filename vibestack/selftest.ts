@@ -5047,14 +5047,14 @@ await win.close();
 
   test("the simulator's workers write the IR `quint typecheck` writes, and the traces and verdict `quint run` writes, byte for byte, for each spec of the examples, one after another", async () => {
     const quint = path.join(nodeModules, ".bin", process.platform === "win32" ? "quint.cmd" : "quint");
-    const examples = fs.readdirSync(path.join(project, "examples")).filter((e) => fs.existsSync(path.join(project, "examples", e, "spec")));
+    const examples = fs.readdirSync(path.join(project, EXAMPLES)).filter((e) => fs.existsSync(path.join(project, EXAMPLES, e, "spec")));
     const apart = (files: Record<string, { text: string }>) => scratch(Object.fromEntries(Object.entries(files).map(([f, { text }]) => [f, text])));
     const traces = (dir: string, prefix = "") => Object.fromEntries(fs.readdirSync(dir).filter((f) => f.startsWith(prefix) && f.endsWith(".itf.json"))
       .map((f) => [f.slice(prefix.length), read(f, dir).replace(/"description":"[^"]*","timestamp":\d+/, "")]));
     const compared = { typechecked: 0, simulated: 0 };
     for (const example of examples) {
       const root = scratch({});
-      fs.cpSync(path.join(project, "examples", example, "spec"), path.join(root, "spec"), { recursive: true });
+      fs.cpSync(path.join(project, EXAMPLES, example, "spec"), path.join(root, "spec"), { recursive: true });
       const memory = { root, fresh: true, used: new Set<string>() };
       const specs = readSpecs(root);
       const typed = typecheckAll(memory, specs);
