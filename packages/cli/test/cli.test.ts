@@ -1299,7 +1299,15 @@ describe("project CLI", () => {
       const referenceTokensCss = readFileSync(path.join(scratch, "packages/design-system/generated/tokens.css"), "utf8");
       const lightIndex = referenceTokensCss.indexOf(".light {");
       expect(lightIndex).toBeGreaterThan(0);
-      expect(generatedCss).toContain(referenceTokensCss.slice(lightIndex));
+      const darkMediaSlice = referenceTokensCss.slice(lightIndex);
+      expect(generatedCss).toContain(darkMediaSlice);
+      const afterDarkMedia = generatedCss.slice(generatedCss.indexOf(darkMediaSlice) + darkMediaSlice.length);
+      expect(afterDarkMedia).toContain(".light {");
+      expect(afterDarkMedia).toContain("--shadow-field-focus:");
+      expect(afterDarkMedia).toContain("--shadow-field-error:");
+      expect(afterDarkMedia).toContain("--shadow-guide-ok:");
+      expect(afterDarkMedia).toContain("--drop-shadow-label:");
+      expect(afterDarkMedia).toContain("--drop-shadow-calendar:");
       for (const line of referenceTokensCss.slice(0, lightIndex).split("\n")) {
         const trimmed = line.trim();
         if (trimmed.startsWith("--")) {
@@ -1394,9 +1402,28 @@ describe("project CLI", () => {
         "localStorage.setItem('a', '1');\nsessionStorage.getItem('a');\nhistory.pushState({}, '', '/x');\nhistory.replaceState({}, '', '/y');\n",
         "utf8",
       );
+      writeFileSync(
+        path.join(scratch, "prototype/grace.css"),
+        '@import url("https://example.net/theme.css");\n@import "https://example.net/base.css";\n',
+        "utf8",
+      );
+      writeFileSync(
+        path.join(scratch, "prototype/extra.htm"),
+        '<link rel="stylesheet" href="https://example.com/site.css">\n<script src="http://example.org/app.js"></script>\n',
+        "utf8",
+      );
+      writeFileSync(
+        path.join(scratch, "prototype/helper.mjs"),
+        "export const load = () => sessionStorage.getItem('k');\n",
+        "utf8",
+      );
       const droppedFont = path.join(scratch, "prototype/fonts/figtree-latin-wght-italic.woff2");
       unlinkSync(droppedFont);
       writeFileSync(path.join(scratch, "prototype/fonts/stale.woff2"), "stale", "utf8");
+      writeFileSync(path.join(scratch, "prototype/fonts/extra.css"), "body{}", "utf8");
+      mkdirSync(path.join(scratch, "prototype/fonts/sub"), { recursive: true });
+      writeFileSync(path.join(scratch, "prototype/fonts/sub/nested.woff2"), "nested", "utf8");
+      mkdirSync(path.join(scratch, "prototype/fonts/empty-dir"), { recursive: true });
       symlinkSync(realTokensPath, path.join(scratch, "prototype/linked-tokens.json"));
 
       const dirtyCheck = createRecorder();
@@ -1408,6 +1435,13 @@ describe("project CLI", () => {
         readonly data: PrototypeSyncReport;
       };
       expect(dirtyPayload.ok).toBe(false);
+      expect(dirtyPayload.data.scannedFiles).toEqual([
+        "prototype/extra.htm",
+        "prototype/grace.css",
+        "prototype/grace.js",
+        "prototype/helper.mjs",
+        "prototype/index.html",
+      ]);
       const kinds = dirtyPayload.data.violations.map((item) => item.kind);
       expect(kinds).toContain("drift");
       expect(kinds).toContain("missing_file");
@@ -1416,16 +1450,58 @@ describe("project CLI", () => {
       expect(kinds).toContain("external_cdn");
       expect(kinds).toContain("opaque_origin_api");
       expect(
+        dirtyPayload.data.violations.filter((item) => item.kind === "unexpected_font").map((item) => item.file),
+      ).toEqual([
+        "prototype/fonts/extra.css",
+        "prototype/fonts/stale.woff2",
+        "prototype/fonts/sub/nested.woff2",
+        "prototype/fonts/empty-dir",
+      ]);
+      expect(
+        dirtyPayload.data.violations.filter((item) => item.kind === "external_cdn").map((item) => item.match),
+      ).toEqual([
+        "https://example.com/site.css",
+        "http://example.org/app.js",
+        "https://example.net/theme.css",
+        "https://example.net/base.css",
+        "fonts.googleapis.com",
+        "cdn.jsdelivr.net",
+      ]);
+      expect(
         dirtyPayload.data.violations.filter((item) => item.kind === "opaque_origin_api").map((item) => item.match),
-      ).toEqual(["localStorage", "sessionStorage", "history.pushState", "history.replaceState"]);
+      ).toEqual(["localStorage", "sessionStorage", "history.pushState", "history.replaceState", "sessionStorage"]);
 
       unlinkSync(path.join(scratch, "prototype/linked-tokens.json"));
+      unlinkSync(path.join(scratch, "prototype/extra.htm"));
+      unlinkSync(path.join(scratch, "prototype/helper.mjs"));
+      writeFileSync(path.join(scratch, "prototype/index.html"), '<!doctype html><link rel="stylesheet" href="./tokens.css">\n', "utf8");
+      writeFileSync(path.join(scratch, "prototype/grace.css"), "body { font-family: var(--font-sans); }\n", "utf8");
+      writeFileSync(path.join(scratch, "prototype/grace.js"), "const state = { view: 'home' };\n", "utf8");
       unlinkSync(generatedCssPath);
       symlinkSync(realTokensPath, generatedCssPath);
       const resync = runPrototypeSync({ rootDir: scratch, check: false });
       expect(resync.tokensCss.status).toBe("updated");
-      expect(resync.removedFonts).toEqual(["prototype/fonts/stale.woff2"]);
+      expect(resync.removedFonts).toEqual([
+        "prototype/fonts/empty-dir",
+        "prototype/fonts/extra.css",
+        "prototype/fonts/stale.woff2",
+        "prototype/fonts/sub",
+      ]);
+      expect(existsSync(path.join(scratch, "prototype/fonts/extra.css"))).toBe(false);
+      expect(existsSync(path.join(scratch, "prototype/fonts/sub"))).toBe(false);
+      expect(existsSync(path.join(scratch, "prototype/fonts/empty-dir"))).toBe(false);
       expect(lstatSync(generatedCssPath).isSymbolicLink()).toBe(false);
+
+      const postResyncCheck = createRecorder();
+      expect(
+        await runCli({ argv: ["prototype-sync", "--check", "--json"], commands, rootDir: scratch, cwd: scratch, io: postResyncCheck.io }),
+      ).toBe(0);
+      const postResyncPayload = parseJson(postResyncCheck.out()) as {
+        readonly ok: boolean;
+        readonly data: PrototypeSyncReport;
+      };
+      expect(postResyncPayload.ok).toBe(true);
+      expect(postResyncPayload.data.violations).toEqual([]);
     } finally {
       rmSync(scratch, { recursive: true, force: true });
     }

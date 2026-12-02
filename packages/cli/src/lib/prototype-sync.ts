@@ -72,8 +72,13 @@ const DEFAULT_SAFE_INSETS = {
 } as const;
 
 const EXTERNAL_CDN_PATTERN = /(?:^|[^\w.-])(fonts\.googleapis\.com|fonts\.gstatic\.com|cdn\.jsdelivr\.net|unpkg\.com|cdnjs\.cloudflare\.com)(?=$|[^\w.-])/gi;
+const EXTERNAL_RESOURCE_PATTERNS: readonly RegExp[] = [
+  /<link\b[^>]*\bhref\s*=\s*["']?(https?:\/\/[^"'\s>]+)/gi,
+  /<script\b[^>]*\bsrc\s*=\s*["']?(https?:\/\/[^"'\s>]+)/gi,
+  /@import\s+(?:url\(\s*)?["']?(https?:\/\/[^"'\s);]+)/gi,
+];
 const OPAQUE_ORIGIN_API_PATTERN = /\b(localStorage|sessionStorage|history\s*\.\s*pushState|history\s*\.\s*replaceState)\b/g;
-const SCANNABLE_EXTENSIONS = new Set([".html", ".css", ".js"]);
+const SCANNABLE_EXTENSIONS = new Set([".html", ".htm", ".css", ".js", ".mjs"]);
 
 function toPosix(relPath: string): string {
   return relPath.split(path.sep).join("/");
@@ -265,6 +270,11 @@ export function generatePrototypeTokensCss(tokens: Tokens, fontFaces: readonly F
     ...rootCustomProps.map(([name, value]) => `${name}: ${value};`),
   ];
 
+  const shadowRebindDeclarations = [
+    ...formatPrefixedEntries("shadow-", tokens.shadow),
+    ...formatPrefixedEntries("drop-shadow-", tokens.dropShadow),
+  ].map(([name, value]) => `${name}: ${value};`);
+
   const keyframeEntries: [string, string][] = Object.entries(tokens.keyframes);
   if (!Object.hasOwn(tokens.keyframes, "spin")) {
     keyframeEntries.push(["spin", "to { transform: rotate(360deg); }"]);
@@ -276,6 +286,7 @@ export function generatePrototypeTokensCss(tokens: Tokens, fontFaces: readonly F
     formatBlock(".light", formatSchemeDeclarations(tokens, "light")),
     formatBlock(".dark", formatSchemeDeclarations(tokens, "dark")),
     `@media (prefers-color-scheme: dark) {\n${formatBlock(":root:not(.light)", formatSchemeDeclarations(tokens, "dark"), "  ")}}\n`,
+    ...(shadowRebindDeclarations.length > 0 ? [formatBlock(".light", shadowRebindDeclarations)] : []),
     ...keyframeEntries.map(([name, stops]) => `@keyframes ${name} { ${stops} }\n`),
   ];
 
@@ -329,22 +340,24 @@ function ensureRealDirectory(dirPath: string): void {
 interface WalkedPrototype {
   readonly symlinks: readonly string[];
   readonly regularFiles: readonly string[];
+  readonly directories: readonly string[];
 }
 
 function walkPrototypeTree(rootDir: string, prototypeDir: string): WalkedPrototype {
   const symlinks: string[] = [];
   const regularFiles: string[] = [];
+  const directories: string[] = [];
 
   const rootStat = lstatSafe(prototypeDir);
   if (!rootStat) {
-    return { symlinks, regularFiles };
+    return { symlinks, regularFiles, directories };
   }
   if (rootStat.isSymbolicLink()) {
     symlinks.push("prototype");
-    return { symlinks, regularFiles };
+    return { symlinks, regularFiles, directories };
   }
   if (!rootStat.isDirectory()) {
-    return { symlinks, regularFiles };
+    return { symlinks, regularFiles, directories };
   }
 
   const visit = (dirPath: string): void => {
@@ -359,6 +372,7 @@ function walkPrototypeTree(rootDir: string, prototypeDir: string): WalkedPrototy
         continue;
       }
       if (entry.isDirectory()) {
+        directories.push(relPath);
         visit(absPath);
         continue;
       }
@@ -369,7 +383,15 @@ function walkPrototypeTree(rootDir: string, prototypeDir: string): WalkedPrototy
   };
 
   visit(prototypeDir);
-  return { symlinks, regularFiles };
+  return { symlinks, regularFiles, directories };
+}
+
+function extractUrlHost(rawUrl: string): string {
+  try {
+    return new URL(rawUrl).hostname.toLowerCase();
+  } catch {
+    return "";
+  }
 }
 
 function scanPrototypeFileContent(relPath: string, content: string): readonly PrototypeViolation[] {
@@ -379,10 +401,12 @@ function scanPrototypeFileContent(relPath: string, content: string): readonly Pr
   for (let index = 0; index < lines.length; index += 1) {
     const lineText = lines[index] ?? "";
     const lineNumber = index + 1;
+    const matchedCdnHosts = new Set<string>();
 
     EXTERNAL_CDN_PATTERN.lastIndex = 0;
     for (const match of lineText.matchAll(EXTERNAL_CDN_PATTERN)) {
       const host = (match[1] ?? "").toLowerCase();
+      matchedCdnHosts.add(host);
       violations.push({
         kind: "external_cdn",
         file: relPath,
@@ -390,6 +414,24 @@ function scanPrototypeFileContent(relPath: string, content: string): readonly Pr
         match: host,
         detail: `External font/CDN host "${host}" is blocked by Studio CSP and offline previews.`,
       });
+    }
+
+    for (const pattern of EXTERNAL_RESOURCE_PATTERNS) {
+      pattern.lastIndex = 0;
+      for (const match of lineText.matchAll(pattern)) {
+        const rawUrl = match[1] ?? "";
+        const host = extractUrlHost(rawUrl);
+        if (host && matchedCdnHosts.has(host)) {
+          continue;
+        }
+        violations.push({
+          kind: "external_cdn",
+          file: relPath,
+          line: lineNumber,
+          match: rawUrl,
+          detail: `External resource "${rawUrl}" is blocked by Studio CSP and offline previews.`,
+        });
+      }
     }
 
     OPAQUE_ORIGIN_API_PATTERN.lastIndex = 0;
@@ -456,10 +498,8 @@ export function runPrototypeSync(options: { readonly rootDir: string; readonly c
     const removedFonts: string[] = [];
     for (const entry of fs.readdirSync(fontsDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
       if (expectedNames.has(entry.name)) continue;
-      if (entry.name.endsWith(".woff2") || entry.isSymbolicLink()) {
-        fs.unlinkSync(path.join(fontsDir, entry.name));
-        removedFonts.push(`${PROTOTYPE_FONTS_REL_PREFIX}${entry.name}`);
-      }
+      fs.rmSync(path.join(fontsDir, entry.name), { recursive: true, force: true });
+      removedFonts.push(`${PROTOTYPE_FONTS_REL_PREFIX}${entry.name}`);
     }
 
     return {
@@ -543,14 +583,26 @@ export function runPrototypeSync(options: { readonly rootDir: string; readonly c
   });
 
   const expectedFontRelPaths = new Set(fontSummaries.map((font) => font.path));
+  const reportedUnexpectedFiles: string[] = [];
   for (const relPath of walked.regularFiles) {
     if (relPath.startsWith(PROTOTYPE_FONTS_REL_PREFIX) && !expectedFontRelPaths.has(relPath)) {
+      reportedUnexpectedFiles.push(relPath);
       violations.push({
         kind: "unexpected_font",
         file: relPath,
         detail: `Unexpected file "${relPath}" in prototype/fonts/; run \`pnpm cli prototype-sync\`.`,
       });
     }
+  }
+  for (const dirRelPath of walked.directories) {
+    if (!dirRelPath.startsWith(PROTOTYPE_FONTS_REL_PREFIX)) continue;
+    const prefix = `${dirRelPath}/`;
+    if (reportedUnexpectedFiles.some((filePath) => filePath.startsWith(prefix))) continue;
+    violations.push({
+      kind: "unexpected_font",
+      file: dirRelPath,
+      detail: `Unexpected directory "${dirRelPath}" in prototype/fonts/; run \`pnpm cli prototype-sync\`.`,
+    });
   }
 
   const scannedFiles: string[] = [];
