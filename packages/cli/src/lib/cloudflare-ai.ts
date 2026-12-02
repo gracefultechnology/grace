@@ -525,8 +525,14 @@ export function createClairicCompletionExtractor(args: {
       } else if (typeof val === "string") {
         let cleaned = args.redact(val).trim().replace(/^#/u, "");
         if (key === "confirmation") {
-          const codeMatch = /[A-Z0-9]{2,8}(?:-[A-Z0-9]{1,12})+/u.exec(cleaned);
-          if (codeMatch?.[0]) cleaned = codeMatch[0];
+          const codeMatch = /\b(?=[A-Z0-9-]*\d)[A-Z]{2,8}(?:-[A-Z0-9]{1,12})+\b/u.exec(cleaned) ??
+            /\b(?=[A-Z0-9-]*\d)[A-Z0-9][A-Z0-9-]{4,}\b/u.exec(cleaned);
+          const isValidCode =
+            codeMatch !== null &&
+            !/^\d{4}-\d{2}-\d{2}$/u.test(codeMatch[0]) &&
+            !/^\d{1,2}\/\d{1,2}\/\d{2,4}$/u.test(codeMatch[0]);
+          if (!isValidCode) continue;
+          cleaned = codeMatch[0];
         }
         extractedFacts[key] = cleaned;
         if (key === "confirmation" || key === "statementFilename") pushQuote(cleaned);

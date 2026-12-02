@@ -255,6 +255,14 @@ async function listenLoopbackServer(server: https.Server): Promise<number> {
   return (server.address() as AddressInfo).port;
 }
 
+const embeddedSiteRootExpr =
+  "((()=>{let _w=window;try{while(_w.parent&&_w.parent!==_w&&_w.parent.location.origin===window.location.origin)_w=_w.parent;}catch{}return _w;})())";
+
+function rewriteEmbeddedTopNavigation(scriptText: string): string {
+  if (!scriptText.includes("top.location")) return scriptText;
+  return scriptText.replace(/\bwindow\.top\.location\b/gu, `${embeddedSiteRootExpr}.location`);
+}
+
 export async function startLoopbackTlsProxy(
   targetUrl: string,
   options?: {
@@ -299,7 +307,7 @@ export async function startLoopbackTlsProxy(
       if (v === undefined) continue;
       const lower = k.toLowerCase();
       if (lower === "host") continue;
-      if (lower === "accept-encoding" && options?.originRewrites) continue;
+      if (lower === "accept-encoding" && (options?.originRewrites || options?.frameAncestorOrigin)) continue;
       if ((lower === "origin" || lower === "referer") && typeof v === "string") {
         rawHeaders[k] = rewriteIncomingOrigin(v);
         continue;
@@ -340,8 +348,10 @@ export async function startLoopbackTlsProxy(
         const csp = rewritten.find((h) => h.name.toLowerCase() === "content-security-policy");
         if (csp) outHeaders["content-security-policy"] = csp.value;
       }
+      const rewriteOrigins = Boolean(options?.originRewrites && options.originRewrites.size > 1);
+      const rewriteJsTopNav = Boolean(options?.frameAncestorOrigin) && /javascript/iu.test(contentType);
       const shouldRewriteBody =
-        Boolean(options?.originRewrites && options.originRewrites.size > 1) &&
+        (rewriteOrigins || rewriteJsTopNav) &&
         !isDownloadOrPdfResponse(headerEntries) &&
         /text\/html|application\/json|javascript/iu.test(contentType);
       if (!shouldRewriteBody) {
@@ -355,7 +365,10 @@ export async function startLoopbackTlsProxy(
         if (!res.writableEnded) res.end();
       });
       proxyRes.on("end", () => {
-        const body = Buffer.from(rewriteOutgoing(Buffer.concat(chunks).toString("utf8")), "utf8");
+        let text = Buffer.concat(chunks).toString("utf8");
+        if (rewriteOrigins) text = rewriteOutgoing(text);
+        if (rewriteJsTopNav) text = rewriteEmbeddedTopNavigation(text);
+        const body = Buffer.from(text, "utf8");
         delete outHeaders["content-length"];
         delete outHeaders["Content-Length"];
         delete outHeaders["transfer-encoding"];
@@ -652,6 +665,72 @@ function buildClefFillBatchReply(args: {
   };
 }
 
+const navSelectorRe = /(?:^|[\s>])nav(?:$|[.#[:\s>])|\[role=["']?tablist["']?\]/iu;
+const cookieBannerLabelRe = /^(?:accept|allow|reject|decline)\s+(?:all\s+)?cookies?$/iu;
+const finalCommitLabelRe = /^(?:submit\s+(?:[a-z]+\s+)?(?:payment|order|refill|request|form|renewal).*|pay\s+(?:now|\$\d[\d.,]*|today)(?:\s*\(?\$?[\d.,]+\)?)?$|confirm\s*(?:&|and)?\s*(?:pay|submit|order|refill|cancel|enrollment|renew).*|place\s+(?:my\s+)?order.*|complete\s+(?:payment|order|purchase|enrollment|cancellation).*|authorize\s+(?:payment|debit).*|schedule\s+payment.*|finish\s*(?:&|and)?\s*(?:pay|submit).*|yes,\s*cancel\s+my\s+membership.*|confirm\s+cancellation.*|send\s+(?:reply|message).*|renew\s+(?:policy|homeowners).*|update\s+payment\s+method.*|save\s+payment\s+method.*|save\s+card.*)$/iu;
+
+function isFollowableAnchor(rawEl: Record<string, unknown> | undefined, currentUrl: string): boolean {
+  if (!rawEl || asString(rawEl.tag).toLowerCase() !== "a" || rawEl.frame != null) return false;
+  const href = asString(rawEl.href);
+  if (!href || !/^https?:/iu.test(href)) return false;
+  const dest = URL.parse(href);
+  const cur = URL.parse(currentUrl);
+  if (!dest) return false;
+  if (!cur) return true;
+  return (
+    dest.origin !== cur.origin ||
+    dest.pathname !== cur.pathname ||
+    dest.search !== cur.search ||
+    (dest.hash.length > 1 && dest.hash !== cur.hash)
+  );
+}
+
+function classifyClickTarget(args: {
+  readonly kind: "click" | "follow";
+  readonly label: string;
+  readonly ctrl: Record<string, unknown> | undefined;
+  readonly rawEl: Record<string, unknown> | undefined;
+  readonly currentUrl: string;
+}): {
+  readonly operation: "click" | "follow";
+  readonly requiresPersonTap: boolean;
+  readonly requiresCommitReview: boolean;
+} {
+  const consequence = asString(args.ctrl?.consequence);
+  const rawTier = asString(args.rawEl?.actionTier) || asString(args.rawEl?.consequence);
+  const rawTag = asString(args.rawEl?.tag).toLowerCase();
+  const rawRole = asString(args.rawEl?.role).toLowerCase() || asString(args.ctrl?.role).toLowerCase();
+  const rawType = asString(args.rawEl?.type).toLowerCase();
+  const rawSelector = asString(args.rawEl?.targetSelector);
+  const isNavControl =
+    rawRole === "tab" ||
+    rawRole === "link" ||
+    rawRole === "menuitem" ||
+    (rawTag === "a" && rawRole !== "button") ||
+    navSelectorRe.test(rawSelector);
+  const isButtonLike =
+    !isNavControl &&
+    (rawTag === "button" ||
+      rawRole === "button" ||
+      (rawTag === "input" && (rawType === "submit" || rawType === "button")) ||
+      args.rawEl?.submits === true);
+  const trimmed = args.label.trim();
+  const isCookieBanner = cookieBannerLabelRe.test(trimmed);
+  const isFinalCommitLabel = finalCommitLabelRe.test(trimmed);
+  const rawCommit = consequence === "commit" || rawTier === "commit";
+  const canUpgradeToFollow =
+    args.kind === "click" &&
+    rawCommit &&
+    !isFinalCommitLabel &&
+    isFollowableAnchor(args.rawEl, args.currentUrl);
+  const operation: "click" | "follow" = args.kind === "follow" || canUpgradeToFollow ? "follow" : "click";
+  const requiresCommitReview = !isNavControl && ((rawCommit && isFinalCommitLabel) || (isButtonLike && isFinalCommitLabel));
+  const requiresPersonTap =
+    isCookieBanner ||
+    (!requiresCommitReview && rawCommit && operation === "click");
+  return { operation, requiresPersonTap, requiresCommitReview };
+}
+
 function buildClefGraceReply(args: {
   readonly planResult: Record<string, unknown>;
   readonly startedWalkthrough: boolean;
@@ -749,13 +828,14 @@ function buildClefGraceReply(args: {
     const ctrl = controlByRef.get(ref);
     const rawEl = args.refToElement?.get(ref);
     const label = asString(ctrl?.label) || asString(rawEl?.label) || target || "the next control";
-    const consequence = asString(ctrl?.consequence);
-    const rawTier = asString(rawEl?.actionTier) || asString(rawEl?.consequence);
-    const effectiveCommit = consequence === "commit" || rawTier === "commit";
-    const operation = kind === "follow" ? "follow" : "click";
-    const isCookieBanner = /^(?:accept|allow|reject|decline)\s+(?:all\s+)?cookies?$/iu.test(label.trim());
-    const isFinalCommitLabel = /^(?:submit\s+(?:[a-z]+\s+)?(?:payment|order|refill|request|form|renewal).*|pay\s+(?:now|\$\d[\d.,]*|today)(?:\s*\(?\$?[\d.,]+\)?)?$|confirm\s*(?:&|and)?\s*(?:pay|submit|order|refill|cancel|enrollment|renew).*|place\s+(?:my\s+)?order.*|complete\s+(?:payment|order|purchase|enrollment|cancellation).*|authorize\s+(?:payment|debit).*|schedule\s+payment.*|finish\s*(?:&|and)?\s*(?:pay|submit).*|yes,\s*cancel\s+my\s+membership.*|confirm\s+cancellation.*|send\s+(?:reply|message).*|renew\s+(?:policy|homeowners).*|update\s+payment\s+method.*|save\s+payment\s+method.*|save\s+card.*)$/iu.test(label.trim());
-    if (isCookieBanner || (effectiveCommit && !isFinalCommitLabel)) {
+    const { operation, requiresPersonTap, requiresCommitReview } = classifyClickTarget({
+      kind,
+      label,
+      ctrl,
+      rawEl,
+      currentUrl: asString(args.observation.url),
+    });
+    if (requiresPersonTap) {
       return {
         replyJson: JSON.stringify({
           text: `Please tap “${label.trim()}” on the screen, then tell me when it’s done.`,
@@ -766,7 +846,7 @@ function buildClefGraceReply(args: {
         marksStarted: beginPrefix.length > 0,
       };
     }
-    if (effectiveCommit) {
+    if (requiresCommitReview) {
       return {
         replyJson: JSON.stringify({
           text: `Please review the details carefully before I tap ${label}. Tap Approve & submit when everything looks right.`,
@@ -959,7 +1039,6 @@ function buildDesktopHostInitScript(config: {
       iframe.dataset.purpose = manualSignIn ? "manual-sign-in" : "general";
       iframe.name = id;
       iframe.title = "Website";
-      iframe.sandbox.add("allow-scripts", "allow-same-origin", "allow-forms", "allow-popups", "allow-downloads");
       iframe.hidden = true;
       Object.assign(iframe.style, {
         position: "fixed",
@@ -1203,6 +1282,38 @@ function notifyHostIdle(state: HostRuntimeState): void {
   }
 }
 
+const observedConfirmationRe = /\bconfirmation(?:\s*(?:code|number|id|#))?[:#\s]+((?=[A-Z0-9-]*\d)[A-Z0-9][A-Z0-9-]{4,})\b/giu;
+
+function buildSessionConstraints(state: HostRuntimeState): string[] {
+  const constraints: string[] = [];
+  if (state.options.nonSecretContext) {
+    constraints.push(redactPii(state.options.nonSecretContext, state.secrets));
+  }
+  if (state.options.outcomeFields && state.options.outcomeFields.length > 0) {
+    constraints.push(`Required facts to inspect and report before completing: ${state.options.outcomeFields.join(", ")}`);
+  }
+  if (state.downloadedFiles.length > 0) {
+    const names = state.downloadedFiles.map((d) => d.filename);
+    constraints.push(
+      `Already downloaded files saved locally (do NOT click download again; include these exact filenames when reporting completion): ${names.join(", ")}`,
+    );
+  }
+  const refs = new Set<string>();
+  for (const page of state.observedPages) {
+    const sample = `${page.heading} ${page.text}`;
+    for (const match of sample.matchAll(observedConfirmationRe)) {
+      const code = match[1]?.trim();
+      if (code) refs.add(code);
+    }
+  }
+  if (refs.size > 0) {
+    constraints.push(
+      `Previously observed confirmation/reference numbers in this session (include exact code when reporting completion): ${[...refs].join(", ")}`,
+    );
+  }
+  return constraints;
+}
+
 async function handleSimChatCompletions(
   state: HostRuntimeState,
   rawBody: string,
@@ -1310,17 +1421,7 @@ async function handleSimChatCompletions(
         }),
       };
     }
-    const constraints: string[] = [];
-    if (state.options.nonSecretContext) {
-      constraints.push(redactPii(state.options.nonSecretContext, state.secrets));
-    }
-    if (state.options.outcomeFields && state.options.outcomeFields.length > 0) {
-      constraints.push(`Required facts to inspect and report before completing: ${state.options.outcomeFields.join(", ")}`);
-    }
-    if (state.downloadedFiles.length > 0) {
-      const names = state.downloadedFiles.map((d) => d.filename);
-      constraints.push(`Already downloaded files saved locally (do NOT click download again; include these exact filenames when reporting completion): ${names.join(", ")}`);
-    }
+    const constraints = buildSessionConstraints(state);
     const warnings: string[] = [];
     const curObsUrl = asString(sanitizedObs.url);
     const lastEntry = state.clefHistory.at(-1);
