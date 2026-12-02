@@ -65,6 +65,10 @@ Grace's window: header (her name, Pause, Voice), the conversation, and the answe
 Mic). Her bubbles are `bubble` with a tail; Margaret's are `user-ink`. Answer chips are Margaret's words
 not yet said: white, outlined in her ink, with her tail. While she speaks, `lavender` bars move.
 
+When her words ask for one step, it is inside her bubble, under them: a `GraceBubbleAction`, a white (`card`) pill with
+an icon and `primary` words ("Connect"). One to a bubble, on the newest message only; indigo stays for a page's or a
+form's one main button.
+
 The conversation scrolls to the window's edges, under the header and the answer row, as on iOS. Near each edge a
 soft scroll edge blurs it progressively, stronger toward the edge and fading out with no line, under a light
 `background` veil. Her capsules and the answer field are Liquid Glass (`shadow-liquid-glass`, `blur-liquid`): clear,
@@ -171,7 +175,9 @@ it is missing, where it is missing it.
 - **Grace.** The Ask Grace orb is the one exception to greying: her voice is in the cloud, so offline she cannot
   answer, and a grey, still orb keeps anyone from talking to her in vain. It carries no mark of its own. A tap
   opens a note beside it, "Grace is offline. Grace needs the internet to talk. Connect to Wi‑Fi and she'll be right
-  back.", with Connect. Back online, the orb wakes and a toast says she can talk again.
+  back.", with Connect. With her
+  window already open, she says the same in her newest bubble, with Connect in it. Back online, that Connect goes, the
+  orb wakes and a toast says she can talk again.
 
 ## Screens
 

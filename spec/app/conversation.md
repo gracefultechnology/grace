@@ -574,6 +574,21 @@ pure def lawSpeechFailuresAreExplainedDistinctly(failure: SpeechFailure, other: 
   speechFailureText(failure) != "" and (failure != other implies speechFailureText(failure) != speechFailureText(other))
 ```
 
+### Offline, the no-internet message offers Connect
+
+While the tablet is not connected, the newest no-internet message carries one
+step, Connect, which closes Grace and opens Settings › Wi‑Fi. Her other
+messages offer no step, and once the tablet is online the message stays and
+its Connect goes.
+
+```quint
+pure def offersConnect(online: bool, message: Message): bool =
+  not(online) and message.author == GraceMessage and message.text == speechFailureText(NoInternet)
+pure def lawConnectIsOfferedOnlyOffline(message: Message): bool =
+  not(offersConnect(true, message)) and
+  offersConnect(false, { author: GraceMessage, text: speechFailureText(NoInternet) })
+```
+
 ### Offline, every failure is told as no internet
 
 Grace's voice and replies are in the cloud, so while the tablet is not

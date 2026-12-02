@@ -30,6 +30,7 @@ export const meta: ComponentMeta<WifiNetworkListProps> = {
     Connecting: { current: { name: "NETGEAR-4F2", signal: 2, state: "connecting" }, networks: nearby.filter((n) => n.name !== "NETGEAR-4F2") },
     Offline: { current: undefined },
     "Join failed": { current: { name: "NETGEAR-4F2", signal: 2, state: "failed" }, networks: nearby.filter((n) => n.name !== "NETGEAR-4F2") },
+    "Join failed, still connected": { current: { name: "NETGEAR-4F2", signal: 2, state: "failed" }, networks: [{ name: "Home Network", signal: 3, locked: true, connected: true }, ...nearby.filter((n) => n.name !== "NETGEAR-4F2")] },
     "Sign in": { current: { name: "Riverside Library Guest", signal: 2, state: "signIn" }, networks: nearby.slice(1) },
     "Nothing nearby": { status: "none", current: undefined, networks: [], action: <Button variant="prominent" size="pill">Look again</Button> },
   },

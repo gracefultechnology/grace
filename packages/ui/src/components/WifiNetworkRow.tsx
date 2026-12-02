@@ -90,7 +90,7 @@ export function WifiNetworkRow({
       );
     case "failed":
       return (
-        <ListRow title={name} subtitle={failedLabel} leading={slashed} className={cn(raised, className)} {...props}
+        <ListRow role="alert" title={name} subtitle={failedLabel} leading={slashed} className={cn(raised, className)} {...props}
           trailing={<Button variant="prominent" size="pill" onClick={onRetry}>{retryLabel}</Button>} />
       );
     case "signIn":

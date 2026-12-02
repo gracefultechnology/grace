@@ -212,15 +212,16 @@ export function WifiNetworks({ runtime, online, onSignIn, frame }: { runtime: Wi
     : wifiSignInOffered(n, signInRequired, wifiValidated) ? { ...(n.phase === "PortalEntry" ? chosen : identified ?? portal), state: "signIn" }
     : n.phase === "JoinUnconfirmed" ? { ...(connected ?? chosen), state: connected ? "connected" : "failed", line: `Android hasn’t confirmed the connection to ${name}.` }
     : connected ? { ...connected, state: "connected" } : undefined;
-  const nearby = n.discovery.tag === "NetworksFound"
+  const still = connected && top && top.id !== connected.id ? [{ ...connected, connected: true }] : [];
+  const others = n.discovery.tag === "NetworksFound"
     ? n.discovery.networks.flatMap((network) => {
         const offer = offersById.get(network.id);
-        return offer && network.id !== (top?.id ?? identified?.id) ? [row(offer)] : [];
+        return offer && network.id !== top?.id && network.id !== identified?.id ? [row(offer)] : [];
       })
     : [];
   return (
     <SettingsApp {...frame}>
-      <WifiNetworkList status={statuses[n.discovery.tag]} current={top} networks={nearby}
+      <WifiNetworkList status={statuses[n.discovery.tag]} current={top} networks={[...still, ...others]}
         expanded={n.expanded} onExpandedChange={(expanded) => person({ type: "expand", expanded })}
         onRetry={() => attempt(page.retry())} onSignIn={onSignIn}
         onOpenCurrent={identified ? () => person({ type: "openDetail" }) : undefined}

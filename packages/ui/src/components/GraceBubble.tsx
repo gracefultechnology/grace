@@ -2,6 +2,7 @@ import { memo, type ComponentProps, type ReactNode } from "react";
 import { ShieldCheck } from "lucide-react";
 import { bubbleTail } from "../lib/outline.ts";
 import { cn } from "../lib/cn.ts";
+import { Button, type ButtonProps } from "./Button.tsx";
 import { Spinner } from "./Spinner.tsx";
 import { ThinkingDots } from "./ThinkingDots.tsx";
 import { VoiceBars } from "./VoiceBars.tsx";
@@ -17,6 +18,8 @@ export type GraceBubbleProps = Omit<ComponentProps<"div">, "children"> & {
   activityLabel?: string;
   /** Why her words end early, such as "Paused" or "Interrupted", after a dash; give the words said without their last punctuation. */
   stopped?: string;
+  /** The one next step her words ask for, under them in the bubble: a `GraceBubbleAction`. */
+  action?: ReactNode;
   /** The message held something that looked private: a fixed notice replaces its words. */
   removed?: boolean;
   /** The notice that replaces a removed message. */
@@ -34,6 +37,7 @@ export const GraceBubble = memo(function GraceBubble({
   activity,
   activityLabel,
   stopped,
+  action,
   removed = false,
   removedLabel = "I removed something that looked private.",
   className,
@@ -64,12 +68,20 @@ export const GraceBubble = memo(function GraceBubble({
                 — <span className="ml-3.5 text-lead-ink italic">{stopped}</span>
               </>
             )}
+            {action && !removed && <span className="mt-3 mb-1.5 flex">{action}</span>}
           </span>
         )}
       </div>
     </div>
   );
 });
+
+export type GraceBubbleActionProps = Omit<ButtonProps, "variant" | "size">;
+
+/** A step in Grace's bubble, such as Connect: a white pill with an icon (22px, stroke 2.2) and a word or two. One to a bubble. */
+export function GraceBubbleAction({ className, ...props }: GraceBubbleActionProps) {
+  return <Button variant="capsule" size="compact" className={cn("bg-card text-primary active:bg-accent", className)} {...props} />;
+}
 
 /** The fixed notice in place of a message that held something private: a shield and the notice, in muted ink. */
 export function RemovedNotice({ label }: { label: string }) {

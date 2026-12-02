@@ -55,7 +55,7 @@ export type FieldRowProps = Omit<ComponentProps<"div">, "children"> & {
 export function FieldRow({ label, htmlFor, hint, action, children, className, ...props }: FieldRowProps) {
   const id = useId();
   return (
-    <div role={htmlFor ? undefined : "group"} aria-labelledby={htmlFor ? undefined : id} className={cn("relative px-[26px] pt-3.5 pb-2.5 has-[input:disabled]:opacity-40", className)} {...props}>
+    <div role={htmlFor ? undefined : "group"} aria-labelledby={htmlFor ? undefined : id} className={cn("relative px-[26px] pt-3.5 pb-2.5 has-[input:not([aria-hidden]):disabled]:opacity-40", className)} {...props}>
       <Label id={id} htmlFor={htmlFor} className={cn(htmlFor && "cursor-text after:absolute after:inset-0")}>
         {label}
       </Label>

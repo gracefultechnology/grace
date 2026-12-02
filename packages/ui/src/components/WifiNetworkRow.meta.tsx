@@ -16,7 +16,7 @@ export const meta: ComponentMeta<WifiNetworkRowProps> = {
   states: {
     Connected: { name: "Home Network", signal: 3, state: "connected" },
     Connecting: { name: "NETGEAR-4F2", state: "connecting", onClick: undefined },
-    "Sign in": { name: "Riverside Library Guest", state: "signIn", onClick: undefined },
+    "Sign in": { name: "Riverside Library Guest", state: "signIn", onSignIn: signIn, onClick: undefined },
   },
   decorator: settingsPage,
   play: {

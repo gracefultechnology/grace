@@ -258,7 +258,7 @@ describe('Wi-Fi (spec/app/network.md, "Story: Join the network I choose")', () =
     await draw(true);
     await changed();
     await joinedTo("Sunrise Community Center");
-    await expect.element(button(/WeWorkGuest.*Connecting/)).toBeVisible();
+    await expect.element(button(guest.ssid)).toBeVisible();
     await expect.element(signIn).not.toBeInTheDocument();
 
     const scanStarted = await Effect.runPromise(Deferred.make<void>());
@@ -276,21 +276,21 @@ describe('Wi-Fi (spec/app/network.md, "Story: Join the network I choose")', () =
     tablet.ssid = "NETGEAR-4F2";
     await act(finishScan);
     await joinedTo("NETGEAR-4F2");
-    await expect.element(button(/WeWorkGuest.*Connecting/)).toBeVisible();
+    await expect.element(button(guest.ssid)).toBeVisible();
 
     tablet.ssid = guest.ssid;
     tablet.otherDefault = false;
     tablet.hideAccess = true;
     await changed();
     await joinedTo("Internet connection");
-    await expect.element(button(/WeWorkGuest.*Connecting/)).toBeVisible();
+    await expect.element(button(guest.ssid)).toBeVisible();
 
     const previousScan = tablet.scan;
     const pendingAfterRefresh = async (observedNetwork: string) => {
       tablet.scan = [guest, nearby(observedNetwork, -65, "open")];
       await changed();
       await expect.element(button(observedNetwork)).toBeVisible();
-      await expect.element(button(/WeWorkGuest.*Connecting/)).toBeVisible();
+      await expect.element(button(guest.ssid)).toBeVisible();
     };
     const observation = vi.spyOn(device, "getWifiSignIn");
     observation.mockRejectedValue(new Error("Android Wi-Fi status unavailable"));

@@ -36,7 +36,7 @@ export type MailAppLabels = {
   retry: string;
   offline: string;
   offlineLine: string;
-  connect: string;
+  connectWifi: string;
   loading: string;
   connectTitle: string;
   connectLine: string;
@@ -55,7 +55,7 @@ const mailAppLabels: MailAppLabels = {
   retry: "Try again",
   offline: "No internet right now",
   offlineLine: "You can still read your emails. What you send waits in Outbox and goes by itself when you’re back online.",
-  connect: "Connect",
+  connectWifi: "Connect",
   loading: "Loading your email",
   connectTitle: "Get your email on this tablet",
   connectLine: "Sign in to the email you already use, like Gmail or Outlook. Its calendar and contacts can come too.",
@@ -187,7 +187,7 @@ export function MailApp({
       >
         {status === "offline" || banners ? (
           <div className="mb-4 flex flex-col gap-4">
-            {status === "offline" && <Banner tone="dark" icon={<WifiOff size={28} strokeWidth={2} />} title={l.offline} line={l.offlineLine} actions={onConnectWifi && <BannerButton onClick={onConnectWifi}>{l.connect}</BannerButton>} />}
+            {status === "offline" && <Banner tone="dark" icon={<WifiOff size={28} strokeWidth={2} />} title={l.offline} line={l.offlineLine} actions={onConnectWifi && <BannerButton onClick={onConnectWifi}>{l.connectWifi}</BannerButton>} />}
             {banners}
           </div>
         ) : null}

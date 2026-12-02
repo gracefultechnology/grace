@@ -14,6 +14,8 @@ export interface WifiNetwork {
   name: string;
   signal?: number;
   locked?: boolean;
+  /** The tablet is on this network while the top card shows another being joined. */
+  connected?: boolean;
 }
 
 /** The one network the tablet is on or joining, and where it stands. */
@@ -30,7 +32,7 @@ export type WifiNetworkListProps = Omit<ComponentProps<"section">, "onSelect"> &
   status?: WifiStatus;
   /** The top card: the network the tablet is on or joining. Without it the tablet is offline and the card says to choose a network below. */
   current?: WifiCurrent;
-  /** The other networks nearby, in the order to show them; never the `current` one. */
+  /** The other networks nearby, in the order to show them, a `connected` one first; never the `current` one. */
   networks: WifiNetwork[];
   /** How many networks show before "Show more". */
   limit?: number;
@@ -133,8 +135,8 @@ export function WifiNetworkList({
       {status === "ready" && (
         <>
           <div className="flex flex-col gap-2.5">
-            {shown.map(({ id, name, signal, locked }) => (
-              <WifiNetworkRow key={id ?? name} name={name} signal={signal} locked={locked} onClick={() => onSelect?.(id ?? name)} />
+            {shown.map(({ id, name, signal, locked, connected }) => (
+              <WifiNetworkRow key={id ?? name} name={name} signal={signal} locked={locked} state={connected ? "connected" : undefined} onClick={connected ? undefined : () => onSelect?.(id ?? name)} />
             ))}
           </div>
           {networks.length > limit && (
