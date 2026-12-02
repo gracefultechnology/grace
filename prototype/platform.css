@@ -18,6 +18,10 @@
   --p-screen-bg: var(--screen);
   --p-card-shadow: var(--shadow-float);
   --p-popover-shadow: var(--shadow-elevation-popover);
+  --p-focus-width: var(--outline-width-focus, 3px);
+  --p-focus-offset: var(--outline-offset-focus, 2px);
+  --p-weight-semibold: var(--font-weight-semibold, 600);
+  --p-weight-bold: var(--font-weight-bold, 700);
 }
 
 .dark {
@@ -84,8 +88,8 @@ a:focus-visible,
 input:focus-visible,
 select:focus-visible,
 textarea:focus-visible {
-  outline: var(--outline-width-focus) solid var(--ring);
-  outline-offset: var(--outline-offset-focus);
+  outline: var(--p-focus-width) solid var(--ring);
+  outline-offset: var(--p-focus-offset);
 }
 
 .p-sr-only {
@@ -119,7 +123,7 @@ textarea:focus-visible {
 .p-topbar-title {
   margin: 0;
   font-size: var(--text-body-lg);
-  font-weight: var(--font-weight-bold);
+  font-weight: var(--p-weight-bold);
   letter-spacing: -0.015em;
   color: var(--foreground);
 }
@@ -144,7 +148,7 @@ textarea:focus-visible {
   border-radius: 999px;
   text-decoration: none;
   font-size: var(--text-detail);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--p-weight-semibold);
   color: var(--muted-foreground);
   transition: background var(--duration-press) var(--ease-standard), color var(--duration-press) var(--ease-standard);
 }
@@ -157,7 +161,7 @@ textarea:focus-visible {
 .p-nav-link[aria-current="page"] {
   background: var(--p-lavender-soft);
   color: var(--primary);
-  font-weight: var(--font-weight-bold);
+  font-weight: var(--p-weight-bold);
 }
 
 .p-topbar-actions {
@@ -175,7 +179,7 @@ textarea:focus-visible {
   padding: 3px 10px;
   border-radius: 999px;
   font-size: var(--text-mark);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--p-weight-semibold);
   line-height: 1.35;
   white-space: nowrap;
   background: var(--p-surface-subtle);
@@ -237,13 +241,13 @@ textarea:focus-visible {
   background: var(--card);
   color: var(--foreground);
   font-size: var(--text-detail);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--p-weight-semibold);
   cursor: pointer;
   white-space: nowrap;
   transition: transform var(--duration-fast) var(--ease-standard), background var(--duration-press) var(--ease-standard), border-color var(--duration-press) var(--ease-standard);
 }
 
-.p-btn:hover:not(:disabled) {
+:where(.p-btn):hover:not(:disabled) {
   background: var(--p-surface-subtle);
 }
 
@@ -278,10 +282,18 @@ textarea:focus-visible {
   border-color: color-mix(in srgb, var(--ok) 32%, transparent);
 }
 
+.p-btn.ok:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ok) 22%, var(--background));
+}
+
 .p-btn.warn {
   background: var(--p-warn-soft);
   color: var(--warn);
   border-color: color-mix(in srgb, var(--warn) 36%, transparent);
+}
+
+.p-btn.warn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--warn) 22%, var(--background));
 }
 
 .p-btn.destructive {
@@ -290,10 +302,18 @@ textarea:focus-visible {
   border-color: var(--destructive);
 }
 
+.p-btn.destructive:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--destructive) 86%, var(--foreground));
+}
+
 .p-btn.destructive-soft {
   background: var(--p-destructive-soft);
   color: var(--destructive);
   border-color: color-mix(in srgb, var(--destructive) 35%, transparent);
+}
+
+.p-btn.destructive-soft:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--destructive) 24%, var(--background));
 }
 
 .p-btn.ghost {
@@ -334,7 +354,7 @@ textarea:focus-visible {
   background: var(--p-stop-ink);
   color: var(--p-stop-fg);
   font-size: var(--text-detail);
-  font-weight: var(--font-weight-bold);
+  font-weight: var(--p-weight-bold);
   cursor: pointer;
   box-shadow: var(--shadow-prominent);
   white-space: nowrap;
@@ -370,7 +390,7 @@ textarea:focus-visible {
   background: transparent;
   color: var(--muted-foreground);
   font-size: var(--text-mark);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--p-weight-semibold);
   cursor: pointer;
   white-space: nowrap;
   transition: background var(--duration-press) var(--ease-standard), color var(--duration-press) var(--ease-standard);
@@ -380,7 +400,7 @@ textarea:focus-visible {
 .p-seg-btn.active {
   background: var(--card);
   color: var(--primary);
-  font-weight: var(--font-weight-bold);
+  font-weight: var(--p-weight-bold);
   box-shadow: var(--shadow-sm);
 }
 
@@ -419,7 +439,7 @@ textarea:focus-visible {
   align-items: center;
   gap: 8px;
   font-size: var(--text-control);
-  font-weight: var(--font-weight-bold);
+  font-weight: var(--p-weight-bold);
   color: var(--foreground);
 }
 
@@ -457,7 +477,7 @@ textarea:focus-visible {
 
 .p-field label {
   font-size: var(--text-mark);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--p-weight-semibold);
   color: var(--muted-foreground);
 }
 
@@ -531,7 +551,7 @@ textarea:focus-visible {
   background: var(--card);
   color: var(--muted-foreground);
   font-size: var(--text-mark);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--p-weight-semibold);
   cursor: pointer;
 }
 
@@ -539,7 +559,7 @@ textarea:focus-visible {
   background: var(--p-lavender-soft);
   color: var(--primary);
   border-color: color-mix(in srgb, var(--primary) 30%, transparent);
-  font-weight: var(--font-weight-bold);
+  font-weight: var(--p-weight-bold);
 }
 
 .c-phone-bezel {
@@ -573,7 +593,7 @@ textarea:focus-visible {
   justify-content: space-between;
   padding: 12px 22px 6px;
   font-size: var(--text-mark);
-  font-weight: var(--font-weight-bold);
+  font-weight: var(--p-weight-bold);
   color: var(--foreground);
   background: var(--card);
 }
@@ -606,7 +626,7 @@ textarea:focus-visible {
 .c-header-name {
   margin: 0;
   font-size: var(--text-body-lg);
-  font-weight: var(--font-weight-bold);
+  font-weight: var(--p-weight-bold);
   color: var(--foreground);
   line-height: 1.2;
 }
@@ -681,7 +701,7 @@ textarea:focus-visible {
   background: transparent;
   color: var(--muted-foreground);
   font-size: 11px;
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--p-weight-semibold);
   cursor: pointer;
   text-align: center;
   line-height: 1.15;
@@ -695,7 +715,7 @@ textarea:focus-visible {
 .c-tab[aria-current="page"] {
   background: var(--p-lavender-soft);
   color: var(--primary);
-  font-weight: var(--font-weight-bold);
+  font-weight: var(--p-weight-bold);
 }
 
 .c-tab-icon {
@@ -716,7 +736,7 @@ textarea:focus-visible {
   background: var(--p-signal);
   color: var(--p-signal-fg);
   font-size: 10px;
-  font-weight: var(--font-weight-bold);
+  font-weight: var(--p-weight-bold);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -743,13 +763,13 @@ textarea:focus-visible {
   align-items: center;
   gap: 4px;
   font-size: 11px;
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--p-weight-semibold);
   color: var(--muted-foreground);
 }
 
 .c-stat-v {
   font-size: var(--text-control);
-  font-weight: var(--font-weight-bold);
+  font-weight: var(--p-weight-bold);
   color: var(--foreground);
   font-variant-numeric: tabular-nums;
 }
@@ -811,7 +831,7 @@ textarea:focus-visible {
 
 .c-row-title {
   font-size: var(--text-detail);
-  font-weight: var(--font-weight-bold);
+  font-weight: var(--p-weight-bold);
   color: var(--foreground);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -825,7 +845,7 @@ textarea:focus-visible {
 
 .c-approval-amount {
   font-size: var(--text-title-sm);
-  font-weight: var(--font-weight-bold);
+  font-weight: var(--p-weight-bold);
   color: var(--foreground);
   font-variant-numeric: tabular-nums;
 }
@@ -867,7 +887,7 @@ textarea:focus-visible {
   align-items: center;
   gap: 6px;
   font-size: var(--text-mark);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--p-weight-semibold);
   color: var(--info);
 }
 
@@ -912,7 +932,7 @@ textarea:focus-visible {
   padding: 8px 4px;
   color: var(--foreground);
   font-size: 9px;
-  font-weight: var(--font-weight-bold);
+  font-weight: var(--p-weight-bold);
 }
 
 .c-mirror-page {
@@ -1049,7 +1069,7 @@ textarea:focus-visible {
   background: var(--p-stop-ink);
   color: var(--p-stop-fg);
   font-size: var(--text-mark);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--p-weight-semibold);
   box-shadow: var(--shadow-lg);
   text-align: center;
 }
@@ -1062,7 +1082,7 @@ textarea:focus-visible {
   align-items: center;
   justify-content: center;
   font-size: var(--text-detail);
-  font-weight: var(--font-weight-bold);
+  font-weight: var(--p-weight-bold);
   color: var(--primary-foreground);
   flex-shrink: 0;
 }
@@ -1143,7 +1163,7 @@ textarea:focus-visible {
   background: var(--p-surface-subtle);
   text-align: center;
   font-size: 11px;
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--p-weight-semibold);
   color: var(--muted-foreground);
 }
 
@@ -1151,7 +1171,7 @@ textarea:focus-visible {
   background: var(--p-lavender-soft);
   border-color: var(--primary);
   color: var(--primary);
-  font-weight: var(--font-weight-bold);
+  font-weight: var(--p-weight-bold);
 }
 
 .e-step.done {
@@ -1244,38 +1264,58 @@ textarea:focus-visible {
   background: var(--p-stop-ink);
   color: var(--p-stop-fg);
   font-size: var(--text-detail);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--p-weight-semibold);
   box-shadow: var(--shadow-lg);
 }
 
 @media (max-width: 520px) {
   body.p-body.p-companion-page {
+    height: 100dvh;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
     padding: 0;
   }
 
   .p-companion-page .p-topbar {
+    flex: none;
+    width: 100%;
+    max-width: none;
     margin: 0;
-    padding: max(8px, var(--safe-top)) 10px 8px;
+    padding: max(6px, var(--safe-top)) 8px 6px;
+    justify-content: center;
+    flex-wrap: nowrap;
     border-bottom: 1px solid var(--border);
     background: var(--card);
   }
 
-  .p-companion-page .p-topbar-title {
-    display: none;
-  }
-
+  .p-companion-page .p-topbar-brand,
+  .p-companion-page .p-topbar-actions,
   .p-companion-page .c-route-bar {
     display: none;
   }
 
+  .p-companion-page .p-nav-link {
+    min-height: 32px;
+    padding: 0 11px;
+    font-size: var(--text-mark);
+  }
+
   .p-companion-page .c-stage {
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+    max-width: none;
+    margin: 0;
     gap: 0;
+    align-items: stretch;
   }
 
   .p-companion-page .c-phone-bezel {
+    flex: 1;
+    min-height: 0;
     width: 100%;
-    height: calc(100dvh - 56px);
-    min-height: 640px;
+    height: auto;
     padding: 0;
     border-radius: 0;
     background: var(--p-phone-bg);

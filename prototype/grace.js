@@ -2030,11 +2030,14 @@ function hmGeom(){ /* base positions for the mode, and where each page sits */
  const m=HM.mode,cmp=HM.cmp;$('home').classList.toggle('hrow',m==='H'&&!cmp);
  hmCards().forEach(c=>{c.setAttribute('style',c.dataset.base);});
  const C=document.querySelector('#home [data-app="Calendar"]'),E=document.querySelector('#home [data-app="Email"]'),I=document.querySelector('#home [data-app="internet"]'),F=document.querySelector('#home [data-app="Files"]'),th=$('netThumb');
+ const extraApps=['Passwords','Emergency','Medications','Calling','Rides','Services','Benefits','Music'];
+ const shiftExtra=dx=>{if(!dx)return;extraApps.forEach(a=>{const el=document.querySelector(`#home [data-app="${a}"]`);if(el)el.style.left=(parseFloat(el.style.left)+dx)+'px';});};
  if(th){th.style.width='';th.style.transform='rotate(2deg)';th.style.transformOrigin='';}
- if(cmp)return [0,354,1062,2124];
- if(m==='H')return [0,254,1316,2378];
+ if(cmp)return [0,708,1416,2124];
+ if(m==='H')return [0,628,1296,1924];
  if('BDEFG'.includes(m)){C.style.width='480px';E.style.left=I.style.left='500px';E.style.width=I.style.width='470px';F.style.left='990px';if(th){th.style.transform='rotate(2deg) scale(.88)';th.style.transformOrigin='right top';}
   return [0,990,2052,3114];}
+ shiftExtra(72);
  return [0,1062,2124,3186];}
 let HMP=[0,990,2052,3114],hmLaid=false;
 function hmNearPage(shift){let best=0,dist=Infinity;HMP.forEach((p,i)=>{const d=Math.abs(shift-p);if(d<dist){dist=d;best=i;}});return best;}
@@ -2057,14 +2060,15 @@ function hmApply(shift){HM.shift=shift;const cards=hmCards(),m=HM.mode,V=1042,Cc
  hmLaid=true;
  if(!hmIs3D()){ /* flat: slide; with a peek, the card coming in grows and the one leaving shrinks */
   cards.forEach(c=>{c.style.visibility='';c.style.pointerEvents='';const stk0=c.querySelector('svg[width="120"]');if(stk0)stk0.parentElement.style.opacity='';hmLayers(c,0,0);c.style.filter='';c.style.opacity='';c.style.zIndex='';c.style.boxShadow='';const sh=c.querySelector('.sheen');if(sh)sh.style.display='';
-   let s=1;if(!HM.cmp&&'BD'.includes(m)){const x=parseFloat(c.style.left),w=parseFloat(c.style.width),d=Math.abs(x+w/2-shift-Cc);s=1-.14*Math.max(0,Math.min(1,(d-330)/260));}
-   const x=parseFloat(c.style.left),w=parseFloat(c.style.width),right=x+w/2-shift>Cc;c.style.transformOrigin=(right?'left':'right')+' center';
+   const x=HM.cmp?c.offsetLeft:parseFloat(c.style.left),w=HM.cmp?c.offsetWidth:parseFloat(c.style.width);
+   let s=1;if(!HM.cmp&&'BD'.includes(m)){const d=Math.abs(x+w/2-shift-Cc);s=1-.14*Math.max(0,Math.min(1,(d-330)/260));}
+   const right=x+w/2-shift>Cc;c.style.transformOrigin=(right?'left':'right')+' center';
    c.style.transform=`translateX(${-shift}px)${s<1?` scale(${s.toFixed(3)})`:''}`;});
  }else{ /* cards on the page in view stay flat and sharp; only a card running off an edge turns away, like the side of a drum.
    Email and Internet are one column: they share one transform around the column's own centre, so they move as one panel. */
   const PSP=1200,RAD=400,HIDE_PAST=420,depth='FGH'.includes(m),prog='GH'.includes(m);
   const GH=document.querySelector('#home .hgrid').offsetHeight,cy=GH/2;
-  const groups=[];cards.forEach(c=>{const x=parseFloat(c.style.left),w=parseFloat(c.style.width);let g=groups.find(g=>Math.abs(g.x-x)<2);if(!g){g={x,w,cards:[]};groups.push(g);}g.cards.push(c);});
+  const groups=[];cards.forEach(c=>{const x=m==='H'?c.offsetLeft:parseFloat(c.style.left),w=m==='H'?c.offsetWidth:parseFloat(c.style.width);let g=groups.find(g=>Math.abs(g.x-x)<2);if(!g){g={x,w,cards:[]};groups.push(g);}g.cards.push(c);});
   /* the row is flat inside the view and wraps onto a drum (radius RAD) past each edge: a card leaving rolls round the drum,
      its near edge following the circle, its angle the angle of the arc it covers. One vanishing point, the centre of the view. */
   groups.forEach(g=>{const sl=g.x-shift,sr=sl+g.w,right=(sl+sr)/2>V/2;

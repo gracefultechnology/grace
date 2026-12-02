@@ -751,6 +751,13 @@
   --shadow-site-focus: 0 0 0 2px color-mix(in srgb, var(--site-brand) 25%, transparent);
   --drop-shadow-label: 0 1px 2px color-mix(in srgb, var(--primary) 6%, transparent), 0 8px 18px color-mix(in srgb, var(--primary) 14%, transparent);
   --drop-shadow-calendar: 0 14px 18px color-mix(in srgb, var(--calendar-shadow) 28%, transparent), 0 3px 4px color-mix(in srgb, var(--primary) 12%, transparent);
+  --gradient-frame: radial-gradient(38% 55% at 12% 18%, var(--frame-lilac) 0%, transparent 70%), radial-gradient(40% 55% at 70% 8%, var(--frame-sky) 0%, transparent 70%), radial-gradient(45% 50% at 88% 92%, var(--frame-lime) 0%, transparent 70%), radial-gradient(40% 50% at 30% 95%, var(--frame-mauve) 0%, transparent 70%), linear-gradient(135deg, var(--frame-from) 0%, var(--frame-via) 60%, var(--frame-to) 100%);
+  --gradient-frame-soft: radial-gradient(38% 55% at 12% 18%, color-mix(in srgb, var(--frame-lilac) 50%, var(--glass)) 0%, transparent 70%), radial-gradient(40% 55% at 70% 8%, color-mix(in srgb, var(--frame-sky) 50%, var(--glass)) 0%, transparent 70%), radial-gradient(45% 50% at 88% 92%, color-mix(in srgb, var(--frame-lime) 50%, var(--glass)) 0%, transparent 70%), linear-gradient(135deg, color-mix(in srgb, var(--frame-from) 50%, var(--glass)) 0%, color-mix(in srgb, var(--frame-via) 50%, var(--glass)) 60%, color-mix(in srgb, var(--frame-to) 50%, var(--glass)) 100%);
+  --gradient-ring: linear-gradient(135deg, var(--ring-from) 0%, var(--ring-via) 55%, var(--ring-to) 100%);
+  --gradient-calendar: linear-gradient(135deg, var(--calendar-from) 0%, var(--rose) 100%);
+  --gradient-sleep: radial-gradient(60% 70% at 20% 10%, var(--sleep-glow) 0%, transparent 70%), linear-gradient(var(--sleep), var(--sleep));
+  --gradient-sheen: linear-gradient(108deg, color-mix(in srgb, var(--glass) 0%, transparent) 47%, color-mix(in srgb, var(--glass) 35%, transparent) 50%, color-mix(in srgb, var(--glass) 0%, transparent) 53%);
+  --gradient-orb: radial-gradient(circle at 40% 38%, var(--orb-light), var(--orb-deep));
 }
 @keyframes rise { from{opacity:0;transform:translateY(16px)}to{opacity:1;transform:none} }
 @keyframes eq { 0%,100%{transform:scaleY(.4)}50%{transform:scaleY(1)} }

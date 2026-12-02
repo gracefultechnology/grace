@@ -2883,6 +2883,50 @@ button:disabled {
   left: 1002px !important;
 }
 
+.home.hrow .lc[data-app="Passwords"] {
+  left: 1336px !important;
+}
+
+.home.hrow .lc[data-app="Emergency"] {
+  left: 1670px !important;
+  top: 0 !important;
+  height: calc(50% - 10px) !important;
+}
+
+.home.hrow .lc[data-app="Medications"] {
+  left: 1670px !important;
+  top: calc(50% + 10px) !important;
+  height: calc(50% - 10px) !important;
+}
+
+.home.hrow .lc[data-app="Calling"] {
+  left: 2004px !important;
+}
+
+.home.hrow .lc[data-app="Rides"] {
+  left: 2338px !important;
+  top: 0 !important;
+  height: calc(50% - 10px) !important;
+}
+
+.home.hrow .lc[data-app="Services"] {
+  left: 2338px !important;
+  top: calc(50% + 10px) !important;
+  height: calc(50% - 10px) !important;
+}
+
+.home.hrow .lc[data-app="Benefits"] {
+  left: 2672px !important;
+  top: 0 !important;
+  height: calc(50% - 10px) !important;
+}
+
+.home.hrow .lc[data-app="Music"] {
+  left: 2672px !important;
+  top: calc(50% + 10px) !important;
+  height: calc(50% - 10px) !important;
+}
+
 .home.hrow .lc[data-app="Calendar"] svg[width="120"] {
   width: 84px;
   height: 84px;
@@ -5574,12 +5618,12 @@ button.pvghost {
 
 .safe-zone-dock {
   position: absolute;
-  top: 18px;
-  left: 152px;
-  right: 24px;
+  top: 22px;
+  left: auto;
+  right: 100px;
   z-index: 420;
   display: flex;
-  justify-content: center;
+  justify-content: flex-end;
   gap: 12px;
   pointer-events: none;
 }
@@ -5848,10 +5892,43 @@ button.pvghost {
   flex: none;
 }
 
+.home.cmp .care-head {
+  left: 18px;
+  right: 112px;
+  top: 16px;
+}
+
+.home.cmp .care-head .ttl {
+  font-size: var(--text-body-lg) !important;
+  line-height: 26px !important;
+}
+
+.home.cmp .care-head .st {
+  font-size: var(--text-caption) !important;
+  line-height: 20px !important;
+  margin-top: 4px;
+}
+
+.home.cmp .care-badge-pos {
+  right: 14px;
+  top: 16px;
+}
+
 .home.cmp .care-body {
-  top: 78px;
-  bottom: 12px;
-  gap: 6px;
+  left: 16px;
+  right: 16px;
+  top: 112px !important;
+  bottom: 14px;
+  gap: 8px;
+}
+
+.home.cmp .lc[data-app="Emergency"] .care-body,
+.home.cmp .lc[data-app="Medications"] .care-body,
+.home.cmp .lc[data-app="Rides"] .care-body,
+.home.cmp .lc[data-app="Services"] .care-body,
+.home.cmp .lc[data-app="Benefits"] .care-body,
+.home.cmp .lc[data-app="Music"] .care-body {
+  display: none;
 }
 
 .home.cmp .care-cta-bar {

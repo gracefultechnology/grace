@@ -354,9 +354,9 @@
           </div>
         </div>
 
-        <div class="c-actions-row" role="tablist" aria-label="Filter audit categories" data-proto-id="audit-filters">
+        <div class="c-actions-row" role="group" aria-label="Filter audit categories" data-proto-id="audit-filters">
           ${categories.map((cat) => `
-            <button type="button" class="c-route-chip ${S.auditFilter === cat ? "active" : ""}" data-act="audit-filter" data-cat="${cat}" data-proto-id="audit-filter-${cat.toLowerCase()}">${cat}</button>
+            <button type="button" class="c-route-chip ${S.auditFilter === cat ? "active" : ""}" aria-pressed="${S.auditFilter === cat}" data-act="audit-filter" data-cat="${cat}" data-proto-id="audit-filter-${cat.toLowerCase()}">${cat}</button>
           `).join("")}
         </div>
 

@@ -551,7 +551,7 @@
     const pendingCount = S.approvals.filter((a) => a.status === "pending").length;
     return `
       <div data-proto-id="tab-services" style="display:flex;flex-direction:column;gap:12px;">
-        <div class="p-seg" role="tablist" aria-label="Services sections" data-proto-id="services-subtabs">
+        <div class="p-seg" role="group" aria-label="Services sections" data-proto-id="services-subtabs">
           <button type="button" class="p-seg-btn ${S.servicesSub === "approvals" ? "active" : ""}" aria-pressed="${S.servicesSub === "approvals"}" data-act="services-sub" data-sub="approvals" data-proto-id="sub-approvals">Approvals (${pendingCount})</button>
           <button type="button" class="p-seg-btn ${S.servicesSub === "meds" ? "active" : ""}" aria-pressed="${S.servicesSub === "meds"}" data-act="services-sub" data-sub="meds" data-proto-id="sub-meds">Meds</button>
           <button type="button" class="p-seg-btn ${S.servicesSub === "benefits" ? "active" : ""}" aria-pressed="${S.servicesSub === "benefits"}" data-act="services-sub" data-sub="benefits" data-proto-id="sub-benefits">Benefits</button>
@@ -657,7 +657,7 @@
 
   function renderBenefitsSub() {
     return `
-      <div class="p-seg" role="tablist" aria-label="Benefits sections" data-proto-id="benefits-subtabs">
+      <div class="p-seg" role="group" aria-label="Benefits sections" data-proto-id="benefits-subtabs">
         ${[
           ["programs", "Programs"],
           ["info", "Her info"],
@@ -850,7 +850,7 @@
           </div>
         </div>
 
-        <div class="p-seg" role="tablist" aria-label="Vault sections" data-proto-id="vault-subtabs">
+        <div class="p-seg" role="group" aria-label="Vault sections" data-proto-id="vault-subtabs">
           ${[
             ["passwords", "Passwords"],
             ["documents", "Docs"],
@@ -1125,7 +1125,7 @@
         ${S.sos.active ? `
           <button type="button" class="p-stop-pill" data-safe-zone="emergency-cancel" data-act="sos-resolve" data-proto-id="safe-zone-cancel-sos">
             ${ico("octagonX", 17)} Cancel Emergency
-            <span class="p-stop-pill-count">${S.sos.countdown}s</span>
+            <span class="p-stop-pill-count">Active</span>
           </button>
         ` : ""}
       </div>
@@ -1760,12 +1760,17 @@
     const el = event.target;
     if (!(el instanceof HTMLInputElement)) return;
     if (el.id === "calSearchInput") {
+      const selStart = el.selectionStart ?? el.value.length;
+      const selEnd = el.selectionEnd ?? el.value.length;
+      const scrollTop = document.getElementById("phoneScroll")?.scrollTop ?? 0;
       S.calSearch = el.value;
       render();
+      const restoredScroll = document.getElementById("phoneScroll");
+      if (restoredScroll) restoredScroll.scrollTop = scrollTop;
       const restored = document.getElementById("calSearchInput");
       if (restored) {
         restored.focus();
-        restored.setSelectionRange(restored.value.length, restored.value.length);
+        restored.setSelectionRange(selStart, selEnd);
       }
     } else if (el.id === "rttInput") {
       S.call.rttDraft = el.value;
