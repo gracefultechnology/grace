@@ -1738,6 +1738,7 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
       const pastEchoTail = () => Effect.runPromise(Effect.sleep("2 seconds"));
       const unclear = "I didn't catch your answer. Could you say it again, or tap it?";
       replies.push(asked, done);
+      await expect.poll(() => conversation().turn).toBe("Listening");
       holdComplete = true;
       await heard("Ring Anne for me");
       await expect.poll(() => [conversation().turn, texts().at(-1)]).toEqual(["Speaking", question]);
@@ -1757,8 +1758,8 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
       await expect.poll(() => texts().slice(-5)).toEqual(["Ring Anne for me", question, unclear, "Yes", done]);
       const story = "Anne called this morning to say she will visit on Sunday with the children.";
       replies.push(JSON.stringify({ text: story, isQuestion: false, answers: [] }));
-      holdComplete = true;
       await expect.poll(() => conversation().turn).toBe("Listening");
+      holdComplete = true;
       await pastEchoTail();
       await heard("What did Anne say");
       await expect.poll(() => [conversation().turn, texts().at(-1)]).toEqual(["Speaking", story]);
@@ -1841,10 +1842,10 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
       await expect.poll(() => tracks()).toEqual(Array(9).fill("ended"));
       await expect.poll(() => calls).toEqual([...sessions, ...speechSession, ...speechSession]);
       expect(texts()).toEqual(transcript);
-      expect(requests.map(({ body }) => sentTurn(body).said)).toEqual([voiceInput, ...said]);
+      expect(requests.map(({ body }) => sentTurn(body).said)).toEqual([voiceInput, ...said.slice(0, 2), "Ring Anne for me", "Yes", "What did Anne say", "Wait, when is that", ...said.slice(2)]);
       expect(created).toHaveLength(1);
       expect(refused).toEqual([]);
-      expect(phrases).toEqual([voiceOutput, question, done, ...Array.from({ length: 5 }, () => question), welcome]);
+      expect(phrases).toEqual([voiceOutput, question, done, question, unclear, done, story, voiceOutput, ...Array.from({ length: 5 }, () => question), welcome]);
       return;
     }
     if (journey === "Keep private card inputs out of chat") {

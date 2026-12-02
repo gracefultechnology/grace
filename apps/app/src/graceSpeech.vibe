@@ -389,7 +389,8 @@ effect function runSpeech(native: boolean, workspace: Workspaces.Shape, mic: Ref
       const now = try Clock.currentTimeMillis
       echoOf = speaking !== null ? speaking.text : justSaid !== null && now <= justSaid.until ? justSaid.text : null
     }
-    const echo = echoOf !== null && (words === "" || echoes(words, echoOf))
+    const spoken = echoOf
+    const echo = spoken !== null && (words === "" || (try Effect.orDie(Effect.try(() => echoes(words, spoken)))))
     if (event.type === "end-of-turn") echoOf = null
     if (event.type === "start-of-turn" && !echo) try Ref.set(heardIn, token)
     if (echo) {
@@ -423,7 +424,7 @@ effect function runSpeech(native: boolean, workspace: Workspaces.Shape, mic: Ref
         if (try Effect.uninterruptible(passwords.guideSpeech({ ...input, complete: true }))) return
         const asked = (try workspace.get()).assistant.conversation
         const question = asked.messages.at(-1)?.author === "GraceMessage" ? asked.messages.at(-1)?.text ?? "" : ""
-        const reply = spokenAnswer(text, question, asked.question ? [...asked.answers] : []).kind
+        const reply = (try Effect.orDie(Effect.try(() => spokenAnswer(text, question, asked.question ? [...asked.answers] : [])))).kind
         if (unclearSpokenAnswer(asked, reply === "Unclear" ? "UnclearAnswer" : reply === "Answer" ? "SaysOneAnswer" : "NewRequest")) {
           workspace.send({ type: "interact", input: { tag: "UnusableSpeech", token, owner: "HumanAudio" } }, "Host") catch () => undefined
           return
