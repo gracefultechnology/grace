@@ -15,7 +15,10 @@
     "test:browser": "vitest run --project browser"
   },
   "dependencies": {
+    "@capacitor/android": "8.5.2",
+    "@capacitor/camera": "8.2.7",
     "@capacitor/core": "8.5.2",
+    "@capacitor/ios": "8.5.2",
     "@repo/design-system": "workspace:*",
     "@repo/shared": "workspace:*",
     "@repo/ui": "workspace:*",
