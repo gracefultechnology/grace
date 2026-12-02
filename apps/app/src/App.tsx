@@ -27,7 +27,7 @@ import { Files } from "./Files.tsx";
 import { Grace } from "./Grace.tsx";
 import { ManagedRead } from "./ManagedRead.tsx";
 import { type HomeCards, ManagedReads, surfaceOwner } from "./managedReads.vibe";
-import { NetworkMark, NetworkStepWords, networkStepEvent } from "./NoInternet.tsx";
+import { NetworkMark, networkReading, NetworkStepWords, networkStepEvent } from "./NoInternet.tsx";
 import { NoticeBanner, Notices } from "./Notices.tsx";
 import { OverPage, PageBackdrop, PageMeasurer } from "./PageLayer.tsx";
 import { PasswordsApp } from "./PasswordsApp.tsx";
@@ -331,33 +331,7 @@ function AskPopover({ anchor }: { anchor: number }) {
   );
 }
 
-const railSignal = (() => {
-  let bars: number | undefined;
-  const listeners = new Set<() => void>();
-  const read = () => {
-    if (!wifiPlugin) return;
-    void wifiPlugin.getWifiState().then((state) => {
-      const next = state.connected && typeof state.rssi === "number" ? signalBars(state.rssi) : undefined;
-      if (next === bars) return;
-      bars = next;
-      for (const listener of listeners) listener();
-    }, () => undefined);
-  };
-  return {
-    get: () => bars,
-    subscribe: (listener: () => void) => {
-      listeners.add(listener);
-      if (listeners.size === 1) {
-        read();
-        window.addEventListener("android-network-changed", read);
-      }
-      return () => {
-        listeners.delete(listener);
-        if (listeners.size === 0) window.removeEventListener("android-network-changed", read);
-      };
-    },
-  };
-})();
+const railSignal = networkReading((plugin) => plugin.getWifiState().then((state) => (state.connected && typeof state.rssi === "number" ? signalBars(state.rssi) : undefined)));
 
 const strengthWords = ["no", "weak", "good", "strong"];
 
