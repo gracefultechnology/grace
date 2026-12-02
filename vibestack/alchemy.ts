@@ -60,6 +60,15 @@ export interface EndpointCheck {
   readonly expectedCommitSha?: string;
 }
 
+export interface HyperdriveRefOptions<TDev, TResult> {
+  readonly id: string;
+  readonly hyperdriveId: string;
+  readonly accountId?: string;
+  readonly dev?: TDev;
+  readonly asOutput: <T>(value: T) => unknown;
+  readonly isConnectionLookup: (value: unknown) => value is TResult;
+}
+
 export interface VerifyDeploymentOptions {
   readonly maxAttempts?: number;
   readonly initialDelayMs?: number;
@@ -851,4 +860,28 @@ export function makeR2BucketObjects<E>(
     delete: (key, ifVersion) => adapter.tryPromise({ try: () => client.delete(key, ifVersion), catch: (cause) => toError("delete", cause) }),
     deleteMany: (keys) => adapter.tryPromise({ try: () => client.deleteMany(keys), catch: (cause) => toError("deleteMany", cause) }),
   };
+}
+
+export const HYPERDRIVE_LOOKUP_TYPE_ID = Symbol.for("alchemy/Cloudflare/Hyperdrive/ConnectionLookup");
+
+export function createHyperdriveRef<TDev, TResult>(
+  options: HyperdriveRefOptions<TDev, TResult>,
+): TResult {
+  const id = options.id.trim();
+  if (!id) throw new Error("Hyperdrive reference requires a non-empty id");
+  const hyperdriveId = options.hyperdriveId.trim();
+  if (!hyperdriveId) throw new Error(`Hyperdrive reference "${id}" requires a non-empty hyperdriveId`);
+  const ref: unknown = {
+    [HYPERDRIVE_LOOKUP_TYPE_ID]: true,
+    Type: "Cloudflare.Hyperdrive",
+    LogicalId: id,
+    hyperdriveId: options.asOutput(hyperdriveId),
+    name: options.asOutput(id),
+    accountId: options.asOutput(options.accountId?.trim() ?? ""),
+    dev: options.asOutput<TDev | undefined>(options.dev),
+  };
+  if (!options.isConnectionLookup(ref)) {
+    throw new Error(`Invalid Hyperdrive lookup reference for "${id}"`);
+  }
+  return ref;
 }
