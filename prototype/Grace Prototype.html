@@ -426,6 +426,7 @@ button:disabled{opacity:.45;cursor:not-allowed}
 .webnote{position:absolute;left:0;right:0;top:110px;display:flex;flex-direction:column;align-items:center;text-align:center;font-family:Figtree,Arial,sans-serif;color:#202124}
 .webnote .wi{width:72px;height:72px;border-radius:22px;background:#fff;display:flex;align-items:center;justify-content:center;box-shadow:0 1px 2px rgba(59,47,99,.08),0 4px 14px rgba(59,47,99,.10)}
 .webnote h2{margin:24px 0 0;font-size:28px;line-height:34px;font-weight:600}.webnote p{margin:10px 0 28px;font-size:20px;color:#5F6368}
+@keyframes hbin{from{opacity:0;transform:translateY(-14px)}to{opacity:1;transform:none}}.hban.hbin{animation:hbin .3s cubic-bezier(.3,.7,.3,1) both}@media (prefers-reduced-motion:reduce){.hban.hbin{animation:none}}
 .netbar{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:10px;margin-top:18px;font:600 15px var(--font)}.netbar .sbtn:disabled{opacity:.4;cursor:default}
 .gb .gtxt:empty{display:none} /* thinking bubble: just the dots, even padding on both sides */
 .glab .glx{pointer-events:auto;position:relative;flex:none;align-self:flex-start;width:44px;height:44px;margin:-8px -16px -8px 4px;border:0;border-radius:50%;background:transparent;color:#4A4660;display:flex;align-items:center;justify-content:center;cursor:pointer}
@@ -2039,7 +2040,7 @@ const NETKEPT={wifi:'Grace lost the internet. Your words are kept below. Connect
 function tellNet(kept){const l=S.log[S.log.length-1];if(!(l&&l.sys))S.log.push({sys:(kept?NETKEPT:NETSAY)[X.cause||'wifi']});S.liveIdx=S.log.length;S.user=null;S.g=null;}
 /* It drops: a question Grace hasn’t answered is remembered; a reply she was saying stays whole, as it was already here; work on a page stops and waits for Margaret; words Margaret was saying stay in the field. */
 function netDown(cause){if(!X.online){X.cause=cause;render();return;}
- const heard=S.listening&&field.value.trim();X.online=false;X.cause=cause;X.netCheck=null;X.netBan=false;X.netBanX=false;clearTimeout(X._nb);X._nb=setTimeout(()=>{if(!X.online){X.netBan=true;render();}},5000);X.pop=null;drawPop();clearTimeout(X._nt);$('axToast').classList.remove('on');
+ const heard=S.listening&&field.value.trim();X.online=false;X.cause=cause;X.netCheck=null;X.netBan=false;X.netBanX=false;clearTimeout(X._nb);X._nb=setTimeout(()=>{if(!X.online){X.netBan=true;X.netBanNew=Date.now();render();}},2000);X.pop=null;drawPop();clearTimeout(X._nt);$('axToast').classList.remove('on');
  if(S.open){stopListening();const g=S.g,st=g&&g.state;
   if(st==='thinking'||(S.user&&!g)){ctl?.abort();const last=S.history[S.history.length-1];if(last&&last.role==='user')S.history.pop();if(S.user){S.log.push({user:S.user,text:''});S.resume={ask:S.user};}}
   else if(st==='working'||st==='acting'||st==='workPaused')interrupt(true);
@@ -2081,14 +2082,14 @@ function drawBanner(){const b=$('axBan');const show=S.view==='home'&&!(S.open&&S
  if(!show){b.innerHTML='';return;}
  const out=X.acc.list.find(a=>(a.mail||a.cal)&&!a.ok); /* one cause, one banner: Wi-Fi, then signed out, then no email */
  if(!X.online&&S.open){b.innerHTML='';return;} /* Grace's window already says it, with the one Connect */
- /* a due reminder comes first; no internet waits 5 seconds (a short drop says nothing), then stays until she closes it or it is back; closed, the next banner takes its place until a new drop or the next day */
+ /* a due reminder comes first; no internet waits 2 seconds (a short drop says nothing) and slides in, so it reads as an answer to the drop, then stays until she closes it or it is back; closed, the next banner takes its place until a new drop or the next day */
  let k=X.banner?X.banner:!X.online&&!X.fix&&X.netBan&&!X.netBanX?'wifi':out?'signin':!mailAccs().length?'addmail':X.banner;if(!k){b.innerHTML='';return;}
  const ev=X.cal.events.find(e=>e.id===1);
  const [ic,t,l,btn,close]=k==='wifi'?[`<span style="display:flex">${netMark(30)}</span>`,noInet()?'Connected, but no internet':'No internet right now','Grace and email need it.',X.pop==='Ask'||X.pop==='Wi-Fi'?'':`<button class="a-btn prom" style="height:56px" data-ax="fixwifi">${netBtn()}</button>`,1] /* one Connect on screen: an open note has it */
   :k==='signin'?[`<span style="color:#B0561F;display:flex">${axi('alert',30,2.2)}</span>`,out.name+' needs you to sign in','Until you do, new email and appointments won’t come in.',`<button class="a-btn prom" style="height:56px" data-ax="acresign:${out.id}">Sign in</button>`]
   :k==='addmail'?[`<span style="display:flex">${axi('mail',30,2)}</span>`,'Add your email','Then your messages, appointments and photos show up here.',`<button class="a-btn prom" style="height:56px" data-ax="acgo">Add email</button>`]
   :[`<span style="color:#D64545;display:flex">${axi('bell',30,2.2)}</span>`,ev?ev.title:'Reminder',ev?dRel(ev.day)+' at '+tLab(ev.start)+' · Main St clinic':'',`<button class="a-btn prom" style="height:56px" data-ax="bandetail">See details</button><button class="winx" style="width:56px;height:56px;border-radius:50%" data-ax="bandismiss" aria-label="Dismiss">${axi('x',24,1.75)}</button>`];
- b.innerHTML=`<div class="hban" style="left:620px;right:26px;top:22px;height:auto;min-height:104px;padding:20px 22px" role="status"><span class="bi">${ic}</span><span class="bt"><b>${esc(t)}</b><span>${esc(l)}</span></span><span class="a-btns">${btn}${close?`<button class="winx" style="width:56px;height:56px;border-radius:50%" data-ax="netbanx" aria-label="Dismiss">${axi('x',24,1.75)}</button>`:''}</span></div>`;}
+ b.innerHTML=`<div class="hban${k==='wifi'&&Date.now()-(X.netBanNew||0)<320?' hbin':''}" style="left:620px;right:26px;top:22px;height:auto;min-height:104px;padding:20px 22px" role="status"><span class="bi">${ic}</span><span class="bt"><b>${esc(t)}</b><span>${esc(l)}</span></span><span class="a-btns">${btn}${close?`<button class="winx" style="width:56px;height:56px;border-radius:50%" data-ax="netbanx" aria-label="Dismiss">${axi('x',24,1.75)}</button>`:''}</span></div>`;}
 
 /* ---------- Home cards follow the data ---------- */
 /* an empty card keeps its shape: faded rows where its rows would be */
