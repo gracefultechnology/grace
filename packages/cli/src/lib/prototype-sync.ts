@@ -270,9 +270,10 @@ export function generatePrototypeTokensCss(tokens: Tokens, fontFaces: readonly F
     ...rootCustomProps.map(([name, value]) => `${name}: ${value};`),
   ];
 
-  const shadowRebindDeclarations = [
+  const lightRebindDeclarations = [
     ...formatPrefixedEntries("shadow-", tokens.shadow),
     ...formatPrefixedEntries("drop-shadow-", tokens.dropShadow),
+    ...formatPrefixedEntries("gradient-", tokens.gradient),
   ].map(([name, value]) => `${name}: ${value};`);
 
   const keyframeEntries: [string, string][] = Object.entries(tokens.keyframes);
@@ -286,7 +287,7 @@ export function generatePrototypeTokensCss(tokens: Tokens, fontFaces: readonly F
     formatBlock(".light", formatSchemeDeclarations(tokens, "light")),
     formatBlock(".dark", formatSchemeDeclarations(tokens, "dark")),
     `@media (prefers-color-scheme: dark) {\n${formatBlock(":root:not(.light)", formatSchemeDeclarations(tokens, "dark"), "  ")}}\n`,
-    ...(shadowRebindDeclarations.length > 0 ? [formatBlock(".light", shadowRebindDeclarations)] : []),
+    ...(lightRebindDeclarations.length > 0 ? [formatBlock(".light", lightRebindDeclarations)] : []),
     ...keyframeEntries.map(([name, stops]) => `@keyframes ${name} { ${stops} }\n`),
   ];
 
