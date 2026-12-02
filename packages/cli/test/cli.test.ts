@@ -1,12 +1,13 @@
 import { execFileSync } from "node:child_process";
 import { X509Certificate } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import https from "node:https";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, test } from "vitest";
+import { buildTokenProject } from "vibestack/design/project";
 import {
   BILLWORLD_SITE_CATALOG,
   FLEET_SHOWCASE_CATALOG,
@@ -26,16 +27,21 @@ import {
   defineCommand,
   encodeFramesToMp4,
   findBillworldSite,
+  generatePrototypeTokensCss,
+  loadWorkspaceTokens,
   normalizeFrameHeaders,
+  parseFontsourceFaces,
   parseWranglerOAuthToml,
   probeVideo,
   redactPii,
   renderShowcaseGalleryHtml,
   resolveCloudflareClefModel,
   resolveCloudflareCredentials,
+  resolveFontPackageDir,
   resolveLlmConfig,
   resolveShowcaseCategory,
   runCli,
+  runPrototypeSync,
   sameSiteOrigin,
   scaledDwellMs,
   startAppSimHost,
@@ -47,6 +53,7 @@ import {
   writeShowcaseGallery,
   type CliIo,
   type GraceUiSnapshot,
+  type PrototypeSyncReport,
 } from "../src/index.ts";
 
 const templateRoot = path.resolve(import.meta.dirname, "../../..");
@@ -142,6 +149,7 @@ describe("project CLI", () => {
     expect(human.out()).toContain("verify-live");
     expect(human.out()).toContain("walkthrough");
     expect(human.out()).toContain("benchmark");
+    expect(human.out()).toContain("prototype-sync");
 
     const structured = createRecorder();
     expect(await runCli({ argv: ["help", "--json"], commands, rootDir: templateRoot, cwd: templateRoot, io: structured.io })).toBe(0);
@@ -152,7 +160,14 @@ describe("project CLI", () => {
     };
     expect(helpPayload.ok).toBe(true);
     expect(helpPayload.command).toBe("help");
-    expect(helpPayload.data.commands.map((cmd) => cmd.name)).toEqual(["status", "deploy", "verify-live", "walkthrough", "benchmark"]);
+    expect(helpPayload.data.commands.map((cmd) => cmd.name)).toEqual([
+      "status",
+      "deploy",
+      "verify-live",
+      "walkthrough",
+      "benchmark",
+      "prototype-sync",
+    ]);
 
     const single = createRecorder();
     expect(await runCli({ argv: ["status", "--help", "--json"], commands, rootDir: templateRoot, cwd: templateRoot, io: single.io })).toBe(0);
@@ -1245,6 +1260,172 @@ describe("project CLI", () => {
           recorder.dispose();
         }
       }
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+
+  test("prototype-sync generates tokens.css, copies real Figtree fonts, and enforces check rules", async () => {
+    const scratch = mkdtempSync(path.join(tmpdir(), "grace-proto-sync-test-"));
+    try {
+      const realTokensPath = path.join(templateRoot, "packages/design-system/tokens.json");
+      const realFontDir = resolveFontPackageDir(templateRoot);
+      mkdirSync(path.join(scratch, "packages/design-system"), { recursive: true });
+      mkdirSync(path.join(scratch, "packages/ui/node_modules/@fontsource-variable"), { recursive: true });
+      cpSync(realTokensPath, path.join(scratch, "packages/design-system/tokens.json"));
+      cpSync(realFontDir, path.join(scratch, "packages/ui/node_modules/@fontsource-variable/figtree"), { recursive: true });
+
+      const firstSync = createRecorder();
+      expect(
+        await runCli({ argv: ["prototype-sync", "--json"], commands, rootDir: scratch, cwd: scratch, io: firstSync.io }),
+      ).toBe(0);
+      const firstPayload = parseJson(firstSync.out()) as {
+        readonly ok: boolean;
+        readonly command: string;
+        readonly data: PrototypeSyncReport;
+      };
+      expect(firstPayload.ok).toBe(true);
+      expect(firstPayload.command).toBe("prototype-sync");
+      expect(firstPayload.data.mode).toBe("sync");
+      expect(firstPayload.data.tokensCss.status).toBe("created");
+      expect(firstPayload.data.tokensCss.fontFaceCount).toBe(4);
+      expect(firstPayload.data.tokensCss.keyframeCount).toBe(21);
+      expect(firstPayload.data.fonts).toHaveLength(4);
+      expect(firstPayload.data.fonts.every((font) => font.status === "created")).toBe(true);
+
+      const generatedCssPath = path.join(scratch, "prototype/tokens.css");
+      const generatedCss = readFileSync(generatedCssPath, "utf8");
+      buildTokenProject(path.join(scratch, "packages/design-system"));
+      const referenceTokensCss = readFileSync(path.join(scratch, "packages/design-system/generated/tokens.css"), "utf8");
+      const lightIndex = referenceTokensCss.indexOf(".light {");
+      expect(lightIndex).toBeGreaterThan(0);
+      expect(generatedCss).toContain(referenceTokensCss.slice(lightIndex));
+      for (const line of referenceTokensCss.slice(0, lightIndex).split("\n")) {
+        const trimmed = line.trim();
+        if (trimmed.startsWith("--")) {
+          expect(generatedCss).toContain(`  ${trimmed}\n`);
+        }
+      }
+      expect(lstatSync(generatedCssPath).isSymbolicLink()).toBe(false);
+      expect(generatedCss).not.toContain("@theme");
+      expect(generatedCss).toContain('font-family: "Figtree Variable";');
+      expect(generatedCss).toContain("font-weight: 300 900;");
+      expect(generatedCss).toContain("font-style: normal;");
+      expect(generatedCss).toContain("font-style: italic;");
+      expect(generatedCss).toContain("font-display: swap;");
+      expect(generatedCss).toContain('src: url("./fonts/figtree-latin-wght-normal.woff2") format("woff2-variations");');
+      expect(generatedCss).toContain('src: url("./fonts/figtree-latin-wght-italic.woff2") format("woff2-variations");');
+      expect(generatedCss).toContain('src: url("./fonts/figtree-latin-ext-wght-normal.woff2") format("woff2-variations");');
+      expect(generatedCss).toContain('src: url("./fonts/figtree-latin-ext-wght-italic.woff2") format("woff2-variations");');
+      expect(generatedCss).toContain(":root {");
+      expect(generatedCss).toContain(".light {");
+      expect(generatedCss).toContain(".dark {");
+      expect(generatedCss).toContain("@media (prefers-color-scheme: dark) {");
+      expect(generatedCss).toContain("--radius-sm: calc(var(--radius) - 4px);");
+      expect(generatedCss).toContain("--radius-md: calc(var(--radius) - 2px);");
+      expect(generatedCss).toContain("--radius-lg: var(--radius);");
+      expect(generatedCss).toContain("--radius-xl: calc(var(--radius) + 4px);");
+      expect(generatedCss).toContain("--radius-device: 48px;");
+      expect(generatedCss).toContain("--text-clock: 9.375rem;");
+      expect(generatedCss).toContain("--blur-capsule: 16px;");
+      expect(generatedCss).toContain("--drop-shadow-calendar:");
+      expect(generatedCss).toContain("--animate-spin-slow: spin 14s linear infinite;");
+      expect(generatedCss).toContain("@keyframes arc { 0%,100%{stroke-opacity:.25}40%{stroke-opacity:1} }");
+      expect(generatedCss).toContain("@keyframes spin { to { transform: rotate(360deg); } }");
+
+      for (const font of firstPayload.data.fonts) {
+        const absFontPath = path.join(scratch, font.path);
+        expect(lstatSync(absFontPath).isSymbolicLink()).toBe(false);
+        const sourceFontPath = path.join(realFontDir, "files", path.basename(font.path));
+        expect(readFileSync(absFontPath).equals(readFileSync(sourceFontPath))).toBe(true);
+      }
+
+      const workspaceTokens = loadWorkspaceTokens(scratch);
+      const withStructuredText = generatePrototypeTokensCss(
+        {
+          ...workspaceTokens,
+          text: {
+            ...workspaceTokens.text,
+            heading: { size: "2rem", leading: "2.5rem", tracking: "-0.02em" },
+          },
+        },
+        parseFontsourceFaces(resolveFontPackageDir(scratch)),
+      );
+      expect(withStructuredText.css).toContain("--text-heading: 2rem;");
+      expect(withStructuredText.css).toContain("--text-heading--line-height: 2.5rem;");
+      expect(withStructuredText.css).toContain("--text-heading--letter-spacing: -0.02em;");
+
+      const secondSync = createRecorder();
+      expect(
+        await runCli({ argv: ["prototype-sync", "--json"], commands, rootDir: scratch, cwd: scratch, io: secondSync.io }),
+      ).toBe(0);
+      const secondPayload = parseJson(secondSync.out()) as { readonly data: PrototypeSyncReport };
+      expect(secondPayload.data.tokensCss.status).toBe("unchanged");
+      expect(secondPayload.data.fonts.every((font) => font.status === "unchanged")).toBe(true);
+
+      writeFileSync(
+        path.join(scratch, "prototype/index.html"),
+        '<!doctype html><link rel="stylesheet" href="./tokens.css"><link rel="stylesheet" href="./grace.css"><script src="./grace.js"></script>\n',
+        "utf8",
+      );
+      writeFileSync(path.join(scratch, "prototype/grace.css"), "body { font-family: var(--font-sans); }\n", "utf8");
+      writeFileSync(path.join(scratch, "prototype/grace.js"), "const state = { view: 'home' };\n", "utf8");
+
+      const cleanCheck = createRecorder();
+      expect(
+        await runCli({ argv: ["prototype-sync", "--check", "--json"], commands, rootDir: scratch, cwd: scratch, io: cleanCheck.io }),
+      ).toBe(0);
+      const cleanPayload = parseJson(cleanCheck.out()) as {
+        readonly ok: boolean;
+        readonly data: PrototypeSyncReport;
+      };
+      expect(cleanPayload.ok).toBe(true);
+      expect(cleanPayload.data.violations).toEqual([]);
+      expect(cleanPayload.data.scannedFiles).toEqual(["prototype/grace.css", "prototype/grace.js", "prototype/index.html"]);
+
+      writeFileSync(generatedCssPath, `${generatedCss}\n/* drift */\n`, "utf8");
+      writeFileSync(
+        path.join(scratch, "prototype/index.html"),
+        '<link href="https://fonts.googleapis.com/css2?family=Figtree">\n<script src="https://cdn.jsdelivr.net/npm/x"></script>\n',
+        "utf8",
+      );
+      writeFileSync(
+        path.join(scratch, "prototype/grace.js"),
+        "localStorage.setItem('a', '1');\nsessionStorage.getItem('a');\nhistory.pushState({}, '', '/x');\nhistory.replaceState({}, '', '/y');\n",
+        "utf8",
+      );
+      const droppedFont = path.join(scratch, "prototype/fonts/figtree-latin-wght-italic.woff2");
+      unlinkSync(droppedFont);
+      writeFileSync(path.join(scratch, "prototype/fonts/stale.woff2"), "stale", "utf8");
+      symlinkSync(realTokensPath, path.join(scratch, "prototype/linked-tokens.json"));
+
+      const dirtyCheck = createRecorder();
+      expect(
+        await runCli({ argv: ["prototype-sync", "--check", "--json"], commands, rootDir: scratch, cwd: scratch, io: dirtyCheck.io }),
+      ).toBe(1);
+      const dirtyPayload = parseJson(dirtyCheck.out()) as {
+        readonly ok: boolean;
+        readonly data: PrototypeSyncReport;
+      };
+      expect(dirtyPayload.ok).toBe(false);
+      const kinds = dirtyPayload.data.violations.map((item) => item.kind);
+      expect(kinds).toContain("drift");
+      expect(kinds).toContain("missing_file");
+      expect(kinds).toContain("unexpected_font");
+      expect(kinds).toContain("symlink");
+      expect(kinds).toContain("external_cdn");
+      expect(kinds).toContain("opaque_origin_api");
+      expect(
+        dirtyPayload.data.violations.filter((item) => item.kind === "opaque_origin_api").map((item) => item.match),
+      ).toEqual(["localStorage", "sessionStorage", "history.pushState", "history.replaceState"]);
+
+      unlinkSync(path.join(scratch, "prototype/linked-tokens.json"));
+      unlinkSync(generatedCssPath);
+      symlinkSync(realTokensPath, generatedCssPath);
+      const resync = runPrototypeSync({ rootDir: scratch, check: false });
+      expect(resync.tokensCss.status).toBe("updated");
+      expect(resync.removedFonts).toEqual(["prototype/fonts/stale.woff2"]);
+      expect(lstatSync(generatedCssPath).isSymbolicLink()).toBe(false);
     } finally {
       rmSync(scratch, { recursive: true, force: true });
     }
