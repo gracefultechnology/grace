@@ -640,9 +640,10 @@ button:disabled{opacity:.45;cursor:not-allowed}
 /* ===== Working prototype: apps, device, text size ===== */
 #awin{z-index:2}
 .axdim{position:absolute;inset:0;background:#000;opacity:0;pointer-events:none;z-index:60}
-.axtoast{position:absolute;left:50%;bottom:24px;transform:translateX(-50%);display:flex;align-items:center;gap:18px;padding:12px 20px;border-radius:14px;background:#202124;color:#fff;font:400 20px Figtree,sans-serif;z-index:45;opacity:0;transition:opacity .2s;pointer-events:none}
+.axtoast{position:absolute;left:50%;bottom:24px;transform:translateX(-50%);display:flex;align-items:center;gap:16px;box-sizing:border-box;min-height:80px;width:max-content;max-width:880px;padding:12px 14px 12px 24px;border-radius:26px;background:#202124;color:#fff;font:600 24px/32px Figtree,sans-serif;box-shadow:0 12px 32px rgba(28,24,44,.28);z-index:45;opacity:0;translate:0 16px;transition:opacity .25s,translate .25s cubic-bezier(.3,.7,.3,1);pointer-events:none}
+.axtoast.on{translate:0 0}.axtoast .ti{display:flex;flex:none}.axtoast .ti svg{width:30px;height:30px}.axtoast .tx{width:56px;height:56px;margin-left:8px;border:0;border-radius:50%;background:rgba(255,255,255,.14);color:#fff;display:flex;align-items:center;justify-content:center;flex:none;cursor:pointer}@media (prefers-reduced-motion:reduce){.axtoast{transition:none}}
 .axtoast.on{opacity:1;pointer-events:auto}
-.axundo{display:inline-flex;align-items:center;gap:6px;height:44px;padding:0 14px;border:0;border-radius:999px;background:rgba(255,255,255,.14);color:#C9BCFA;font:700 20px Figtree,sans-serif;cursor:pointer}
+.axundo{display:inline-flex;align-items:center;gap:8px;height:56px;padding:0 22px;border:0;border-radius:999px;background:#fff;color:#3B2F63;font:700 22px Figtree,sans-serif;cursor:pointer}
 #awin .a-row[data-ax],#awin .a-day,#awin .a-month .d,#awin .a-ni,#awin .a-person,#awin .a-photo{cursor:pointer}
 #awin .a-row[data-ax]:active,#awin .a-person:active{transform:scale(.99)}
 #awin button{cursor:pointer;font-family:inherit}
@@ -2007,8 +2008,8 @@ $('bwin').insertAdjacentHTML('afterend','<div class="bwin appw" id="awin" hidden
 $('screen').insertAdjacentHTML('beforeend','<div class="axdim" id="axDim"></div><div id="axPop"></div><div id="axBan"></div><div id="axScrim"></div><div class="zzsleep" id="axSleep" hidden></div><div class="axtoast" id="axToast" role="status"></div>');
 
 /* ---------- helpers ---------- */
-function axToast(html,undo){const t=$('axToast');t.innerHTML=html+(undo?`<button class="axundo" data-ax="undo">${axi('undo',20,2.4)}Undo</button>`:'');t.classList.add('on');
- const gw=$('gwin');t.style.bottom=(S.open&&!gw.hidden&&!S.expanded?(parseFloat(gw.style.height)||gw.offsetHeight)+24:S.open&&!gw.hidden?100:24)+'px';clearTimeout(X._tt);X._tt=setTimeout(()=>{t.classList.remove('on');X.mail.undo=null;},undo?6000:2600);}
+function axToast(html,undo){const t=$('axToast');t.innerHTML=`<span class="ti">${/^No internet/.test(html)?netMark(30):/online|^Connected to/i.test(html)?railSig(3):/^Reminder/.test(html)?axi('bell',30,2.2):axi('check',30,2.6)}</span><span>${html}</span>`+(undo?`<button class="axundo" data-ax="undo">${axi('undo',22,2.4)}Undo</button>`:'')+`<button class="tx" data-ax="toastx" aria-label="Close">${axi('x',24,2.2)}</button>`;t.classList.add('on');
+ const gw=$('gwin');t.style.bottom=(S.open&&!gw.hidden&&!S.expanded?(parseFloat(gw.style.height)||gw.offsetHeight)+24:S.open&&!gw.hidden?100:24)+'px';clearTimeout(X._tt);X._tt=setTimeout(()=>{t.classList.remove('on');X.mail.undo=null;},undo?10000:8000);}
 function axTell(forGrace,line){ /* something Margaret did in an app, for Grace's record */ if(S.open&&S.task)siteEvent(forGrace,line,false);else S.history.push({role:'user',content:'[Event] '+forGrace});}
 function axOpen(app,sub){X.view=app;S.view=app;if(sub)Object.assign(X[app==='calendar'?'cal':app==='email'?'mail':'set'],sub);render();}
 function rings(){ /* Grace's pointers inside an app: anchored to the element, so they stay put */ }
@@ -2670,6 +2671,7 @@ function axClick(e){const t=e.target.closest('[data-ax]');if(!t)return;const [k,
   case 'bandismiss':X.banner=null;break;
   case 'gclose':X.guide=null;break;
   case 'popnet':X.pop=null;drawPop();S.view='settings';X.set.page='Wi-Fi';Object.assign(X.wifi,{join:null,forgetAsk:null,steps:false,detail:X.online?X.wifi.cur:null});if(S.open)hideGrace();break;
+  case 'toastx':clearTimeout(X._tt);$('axToast').classList.remove('on');X.mail.undo=null;return;
   case 'popclose':X.pop=null;drawPop();render();return;
   default:return;}
  e.stopPropagation();render();}
