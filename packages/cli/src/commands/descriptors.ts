@@ -4,6 +4,7 @@ const AUDIT_USAGE = "pnpm cli audit verify-chain (--file <jsonl> | --enclave-url
 const DR_USAGE = "pnpm cli dr verify-restore --manifest <json> --trusted-key <pem> [--max-rpo-minutes <n>] [--max-rto-minutes <n>] [--json]";
 const PRIVACY_USAGE = "pnpm cli privacy crypto-shred --household <id> [--actor <PrivacyOfficer|EnclaveSystem>] [--dry-run | --simulate | --enclave-url <url> --token <token>] [--json]";
 const ENCLAVE_USAGE = "pnpm cli enclave (check [--strict] [--enclave-url <url>] | migrate --task <json> [--dry-run]) [--json]";
+const COMPANION_USAGE = "pnpm cli companion native --platform <ios|android> [--build] [--json]";
 const TOUR_USAGE = "pnpm cli tour --out <empty dir> [--scenes <id,id>] [--json]";
 
 export const statusMeta = {
@@ -138,6 +139,22 @@ export const tourMeta = {
     scenes: {
       kind: "string",
       description: "Comma-separated scene ids to record (default: every scene)",
+    },
+  },
+} as const satisfies CommandMeta;
+
+export const companionMeta = {
+  name: "companion",
+  summary: "Build the Companion web app, sync it into its iOS or Android project, and optionally compile the native app",
+  usage: COMPANION_USAGE,
+  flags: {
+    platform: {
+      kind: "string",
+      description: "Native platform to sync: ios or android",
+    },
+    build: {
+      kind: "boolean",
+      description: "Also compile the native app (iOS Simulator without signing, or an Android debug APK)",
     },
   },
 } as const satisfies CommandMeta;

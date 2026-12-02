@@ -259,7 +259,7 @@ describe("project CLI", () => {
     const human = await runRecorded(["--help"]);
     expect(human.exitCode).toBe(0);
     expect(human.out).toContain("Usage: pnpm cli <command> [options]");
-    const names = ["status", "deploy", "verify-live", "walkthrough", "benchmark", "audit", "dr", "privacy", "enclave", "tour"];
+    const names = ["status", "deploy", "verify-live", "walkthrough", "benchmark", "audit", "dr", "privacy", "enclave", "tour", "companion"];
     for (const name of names) expect(human.out).toContain(name);
 
     const structured = await runRecorded(["help", "--json"]);
@@ -1546,6 +1546,49 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
       expect(changed.manifest.failures.join("\n")).toContain("Scene 1.1 (companion) step 1");
     });
   }, 900_000);
+
+  test("companion native refuses an unknown platform and reports the step that failed", async () => {
+    const usage = "pnpm cli companion native --platform <ios|android> [--build] [--json]";
+    expect(await runRecorded(["companion", "--platform", "ios"])).toMatchObject({ exitCode: 2, err: `error: Usage: ${usage}\n` });
+    expect(await runRecorded(["companion", "native", "sync", "--platform", "ios"])).toMatchObject({ exitCode: 2 });
+    expect(await runRecorded(["companion", "native"])).toMatchObject({ exitCode: 2, err: `error: --platform must be ios or android. Usage: ${usage}\n` });
+    expect(await runRecorded(["companion", "native", "--platform", "windows", "--build"])).toMatchObject({ exitCode: 2 });
+    expect(await runRecorded(["companion", "native", "--platform", "ios", "--release"])).toMatchObject({ exitCode: 2 });
+
+    await withTempDir(async (dir) => {
+      const appDir = path.join(dir, "apps/companion");
+      fs.mkdirSync(appDir, { recursive: true });
+      const withBuild = (build: string) => {
+        fs.writeFileSync(path.join(appDir, "package.json"), JSON.stringify({ name: "companion-fixture", private: true, scripts: { build } }));
+      };
+      const step = (name: string, command: string, ok: boolean) => ({ name, command, ok, ms: expect.any(Number) as number });
+
+      withBuild("node -e \"console.error('the web build broke'); process.exit(3)\"");
+      const web = await runRecorded(["companion", "native", "--platform", "ios", "--build", "--json"], dir, dir);
+      expect(web.exitCode).toBe(1);
+      expect(parseJson(web.out)).toEqual({
+        ok: false,
+        command: "companion",
+        error: "web step failed: pnpm -s build",
+        data: { platform: "ios", built: false, steps: [step("web", "pnpm -s build", false)], output: expect.stringContaining("the web build broke") as string },
+      });
+
+      withBuild("node -e \"\"");
+      const sync = await runRecorded(["companion", "native", "--platform", "android", "--build", "--json"], dir, dir);
+      expect(sync.exitCode).toBe(1);
+      expect(parseJson(sync.out)).toEqual({
+        ok: false,
+        command: "companion",
+        error: "sync step failed: pnpm exec cap sync android",
+        data: {
+          platform: "android",
+          built: false,
+          steps: [step("web", "pnpm -s build", true), step("sync", "pnpm exec cap sync android", false)],
+          output: expect.any(String) as string,
+        },
+      });
+    });
+  }, 120_000);
 
   test("executes directly on Node 26 via src/main.ts", () => {
     const statusOut = execFileSync(process.execPath, [mainPath, "status", "--json"], {
