@@ -4,17 +4,20 @@ import { cn } from "../lib/cn.ts";
 import { Button } from "./Button.tsx";
 import { WifiSlash } from "./Rail.tsx";
 import { Spinner } from "./Spinner.tsx";
+import { WifiSignal } from "./WifiSignal.tsx";
 
-export type BrowserPageStateKind = "failed" | "offline" | "blocked" | "checking";
+export type BrowserPageStateKind = "failed" | "offline" | "noInternet" | "blocked" | "checking";
 
 export type BrowserPageStateLabels = {
   failed: (site: string) => string;
   offline: string;
+  noInternet: string;
+  getHelp: string;
   blocked: string;
   checking: string;
   retry: string;
   back: string;
-  fixWifi: string;
+  connect: string;
 };
 
 export type BrowserPageStateProps = ComponentProps<"div"> & {
@@ -27,8 +30,10 @@ export type BrowserPageStateProps = ComponentProps<"div"> & {
   onRetry?: () => void;
   /** Called by Back, after Grace stopped a page; there is no way past the block. */
   onBack?: () => void;
-  /** Called by Fix Wi-Fi, when the tablet is offline. */
-  onFixWifi?: () => void;
+  /** Called by Connect, when the tablet is offline: opens Settings › Wi-Fi. */
+  onConnect?: () => void;
+  /** Called by Get help, when the tablet is on Wi-Fi and no internet comes through it. */
+  onGetHelp?: () => void;
   /** Words to replace, for another language; the rest keep their defaults. */
   labels?: Partial<BrowserPageStateLabels>;
 };
@@ -36,11 +41,13 @@ export type BrowserPageStateProps = ComponentProps<"div"> & {
 const defaultLabels: BrowserPageStateLabels = {
   failed: (site) => `${site} didn’t open`,
   offline: "Not connected to the internet",
+  noInternet: "Connected, but no internet",
+  getHelp: "Get help",
   blocked: "Grace stopped this page",
   checking: "Checking website…",
   retry: "Try again",
   back: "Back",
-  fixWifi: "Fix Wi-Fi",
+  connect: "Connect",
 };
 
 const glyph = { size: 22, strokeWidth: 2.2, "aria-hidden": true } as const;
@@ -51,18 +58,20 @@ const glyph = { size: 22, strokeWidth: 2.2, "aria-hidden": true } as const;
  * @model spec/app/browser.md
  * @design packages/design-system/design.md#windows
  */
-export function BrowserPageState({ kind, site = "", message, onRetry, onBack, onFixWifi, labels: words, className, ...props }: BrowserPageStateProps) {
+export function BrowserPageState({ kind, site = "", message, onRetry, onBack, onConnect, onGetHelp, labels: words, className, ...props }: BrowserPageStateProps) {
   const labels = { ...defaultLabels, ...words };
-  const heading = { failed: labels.failed(site), offline: labels.offline, blocked: labels.blocked, checking: labels.checking }[kind];
+  const heading = { failed: labels.failed(site), offline: labels.offline, noInternet: labels.noInternet, blocked: labels.blocked, checking: labels.checking }[kind];
   const mark: Record<BrowserPageStateKind, ReactNode> = {
     failed: <Globe size={34} strokeWidth={2} />,
     offline: <WifiSlash size={34} />,
+    noInternet: <WifiSignal size={34} strength={3} noInternet />,
     blocked: <ShieldAlert size={34} strokeWidth={2} />,
     checking: <Spinner size="lg" label={labels.checking} className="size-[34px]" />,
   };
   const action = {
     failed: onRetry && <Button variant="prominent" size="pill" onClick={onRetry}><RotateCw {...glyph} />{labels.retry}</Button>,
-    offline: onFixWifi && <Button variant="prominent" size="pill" onClick={onFixWifi}><Wifi {...glyph} />{labels.fixWifi}</Button>,
+    offline: onConnect && <Button variant="prominent" size="pill" onClick={onConnect}><Wifi {...glyph} />{labels.connect}</Button>,
+    noInternet: onGetHelp && <Button variant="prominent" size="pill" onClick={onGetHelp}>{labels.getHelp}</Button>,
     blocked: onBack && <Button variant="tinted" size="pill" onClick={onBack}><ArrowLeft {...glyph} />{labels.back}</Button>,
     checking: null,
   }[kind];

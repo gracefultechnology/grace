@@ -12,6 +12,7 @@ import { FileLibrary } from "./fileLibrary.vibe"
 import { offeredPrivateSignIn } from "./requestedPrivateSignIn.vibe"
 import { buildWalkthroughReview, Walkthrough } from "./walkthrough.vibe"
 import { walkthroughStepPayload, type WalkthroughStepOperation, type WalkthroughTaskKind } from "./walkthrough.schema.ts"
+import { sentBy } from "./actors.auth.vibe"
 
 type Suggested = typeof Action.Type
 type Control =
@@ -53,7 +54,7 @@ const surfaceName: Record<Extract<Suggested, { kind: "open" }>["surface"], strin
   Home: "Home", Calendar: "Calendar", Email: "Email", Browser: "Internet", Files: "Files", DeviceSettings: "Settings",
 }
 const settingName: Record<SettingsPage, string> = {
-  TextSizeSettings: "Text size", BrightnessSettings: "Brightness", VoiceSettings: "Voice", NetworkSettings: "Wi-Fi",
+  TextSizeSettings: "Text size", BrightnessSettings: "Brightness", VoiceSettings: "Voice", NetworkSettings: "Wi-Fi", NetworkHelpSettings: "Wi-Fi",
   AccountSettings: "Account", EmailCalendarSettings: "Email and Calendar", AboutSettings: "About this tablet",
 }
 
@@ -337,11 +338,11 @@ export const replyControls = Layer.effect(ReplyControls, effect {
     switch (choice.kind) {
       case "findFile": return try files.findFromReply(choice.query, choice.owner)
       case "workspace":
-        try desk.send(choice.event, "Person")
+        try desk.send(choice.event, sentBy("Person"))
         return true
       case "website": {
-        if ((try desk.get()).device.surface !== "Browser") try desk.send({ type: "visit", destination: "Browser" }, "Person")
-        try desk.send({ type: "changePage", browserInput: { tag: "Navigate", url: choice.url } }, "Person")
+        if ((try desk.get()).device.surface !== "Browser") try desk.send({ type: "visit", destination: "Browser" }, sentBy("Person"))
+        try desk.send({ type: "changePage", browserInput: { tag: "Navigate", url: choice.url } }, sentBy("Person"))
         return true
       }
       case "cancelReview": {

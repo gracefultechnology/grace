@@ -6,29 +6,30 @@ import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { trusted } from "vibelang-runtime";
-import { loadConfig } from "../../config.ts";
+import { isExcludedSpecPath, loadConfig } from "../../config.ts";
 import type { Result } from "../../pipeline.ts";
+import { escapeRegex } from "../../run.ts";
 import { isStd, parseSpec, readSpecs, specFiles, specName } from "../../parse.ts";
 import { citationLookup, ledgerFile, pending, pendingContracts, pendingKey, pendingSpecs, type Lock, type Pending, type ReviewSpec } from "../../review.ts";
-import { appScript as scriptOfApp, citations, codeDirs, filesUnder, packageCode, packageScripts, projectRoot, servedAt, short, type Citation } from "../../util.ts";
+import { appScript as scriptOfApp, citations, codeDirs, filesUnder, packageCode, packageScripts, projectRoot, servedAt, short, writeWhole, type Citation } from "../../util.ts";
 import type { Session, Verdict } from "../gen/index.ts";
 import type { Outline } from "../gen/outline.ts";
 import { manifestOf, nodesOf, type Ids, type Manifest } from "./doc.ts";
-import { graphOfSpec, simulateModule, type SpecModelGraph } from "./graph.ts";
+import { graphOfSpec, simulateModule, specDirOf, type SpecModelGraph } from "./graph.ts";
 import { outlineOf, specOrder } from "./markdown.ts";
 import { closePreview, ensurePreview, type PreviewInfo } from "./preview.ts";
 import type { ComponentIndex } from "../../stories/emit.ts";
 
 const EXT = path.extname(import.meta.filename);
 const BUNDLED = EXT !== ".ts";
-/** The studio directory: vibestack/studio/ from source, dist/studio/ when built. */
+/** The studio package directory (packages/studio/ from source, or package root when bundled). */
 export const STUDIO_ROOT = path.resolve(import.meta.dirname, "..");
 /** The monorepo root directory, when developing inside the monorepo. */
 export const REPO_ROOT = path.resolve(STUDIO_ROOT, "..", "..");
 /** The monorepo core toolchain source directory, when developing inside the monorepo. */
 export const TOOLS = path.resolve(STUDIO_ROOT, "..");
-/** The page, as built by ../vite.config.ts. */
-export const PUBLIC = path.join(STUDIO_ROOT, "dist", "page");
+/** The page, as built by ../vite.config.ts: dist/page/ beside dist/server.mjs when bundled, or ../dist/page/ from src/. */
+export const PUBLIC = BUNDLED ? path.join(import.meta.dirname, "page") : path.join(STUDIO_ROOT, "dist", "page");
 /** This Node, to run local scripts with. */
 export const NODE = process.execPath;
 
@@ -39,7 +40,7 @@ const VIBESTACK_RELEASE_TARBALL = "https://github.com/lalalune/vibestack/release
  * Resolve the target project's `spec` command in priority order:
  * 1. Target project's `node_modules/.bin/spec`
  * 2. Target project's vendored `vibestack/spec.ts`
- * 3. The tools this Studio is vendored with: `spec.ts` from source, `spec.js` when built
+ * 3. Monorepo sibling `packages/vibestack/{dist/spec.js,src/spec.ts}`
  * 4. Fallback `pnpm dlx --package=<GitHub Release tarball> vibestack`
  * @throws {never}
  */
@@ -50,7 +51,19 @@ export function specCommand(root: string, args: string[]): [string, string[]] {
   const vendored = path.join(root, "vibestack", "spec.ts");
   if (fs.existsSync(vendored)) return [NODE, [vendored, ...args]];
 
-  const siblingCandidates = [path.join(TOOLS, `spec${EXT}`)];
+  const siblingCandidates = BUNDLED
+    ? [
+        path.join(root, "packages", "vibestack", "dist", "spec.js"),
+        path.join(root, "packages", "vibestack", "src", "spec.ts"),
+        path.resolve(REPO_ROOT, "dist", "spec.js"),
+        path.resolve(STUDIO_ROOT, "..", "spec.ts"),
+      ]
+    : [
+        path.join(root, "packages", "vibestack", "src", "spec.ts"),
+        path.join(root, "packages", "vibestack", "dist", "spec.js"),
+        path.resolve(STUDIO_ROOT, "..", "spec.ts"),
+        path.resolve(REPO_ROOT, "dist", "spec.js"),
+      ];
   const sibling = siblingCandidates.find((file) => fs.existsSync(file));
   if (sibling) return [NODE, [sibling, ...args]];
 
@@ -79,6 +92,8 @@ export const stateFile = (root: string) => path.join(root, ".studio", "state.jso
 export const manifestFile = (root: string) => path.join(root, ".studio", "manifest.json");
 /** Where a running `spec studio` says it serves. @throws {never} */
 export const servingFile = (root: string) => path.join(root, ".studio", "serving.json");
+/** Atomically write `.studio/serving.json`. A trusted call. */
+export const writeServingFile = trusted((root: string, text: string) => writeWhole(servingFile(root), text), [Error]);
 
 /**
  * The script that runs the project's app (spec/index.md, "The app can be started and stopped whenever, beside any job"):
@@ -105,7 +120,8 @@ export { servedAt };
 /** `spec studio [<directory>]`'s project: the directory, which must hold a spec tree. A trusted call. */
 export const studioRoot = trusted(function studioRoot(cwd: string, directory: string): string {
   const root = projectRoot(directory, cwd);
-  if (!fs.statSync(path.join(root, "spec"), { throwIfNoEntry: false })?.isDirectory()) throw new Error(`${root}: no spec/ directory; run \`spec init\` in the project first`);
+  const dir = specDirOf(root);
+  if (!fs.statSync(path.join(root, dir), { throwIfNoEntry: false })?.isDirectory()) throw new Error(`${root}: no ${dir}/ directory; run \`spec init\` in the project first`);
   return root;
 }, [Error]);
 
@@ -114,11 +130,16 @@ export const specTexts = trusted(function specTexts(root: string): Record<string
   return Object.fromEntries(specFiles(root).map((file) => [file, fs.readFileSync(path.join(root, file), "utf8")]));
 }, [Error]);
 
-/** What the files under spec/ are on disk, to tell when they change; without sign-off (`signsOff`) the review ledger is the check's own record, and left out. @throws {never} */
+/**
+ * What the files of the spec tree the check reads (`specDirOf`) are on disk, to tell when they change: those its `spec.exclude`
+ * names are not read, and without sign-off (`signsOff`) the review ledger is the check's own record; both are left out.
+ * @throws {never}
+ */
 export function specStamp(root: string): string | undefined {
   try {
+    const { spec } = loadConfig(root);
     const recorded = signsOff(root) ? undefined : path.relative(root, ledgerFile(root)).split(path.sep).join("/");
-    return short(filesUnder(root, "spec").filter((file) => file !== recorded).map((file) => {
+    return short(filesUnder(root, spec.dir).filter((file) => file !== recorded && !isExcludedSpecPath(file, spec)).map((file) => {
       const stat = fs.lstatSync(path.join(root, file), { bigint: true, throwIfNoEntry: false });
       return `${file} ${stat?.ino} ${stat?.ctimeNs} ${stat?.size}`;
     }).join("\n"));
@@ -223,6 +244,19 @@ function safePendingContracts(root: string): Pending[] {
   }
 }
 
+function ensureTreeMeta(tree: ProjectTree): NonNullable<ProjectTree["meta"]> {
+  const { root } = tree;
+  const componentsStamp = stampPaths(catalogPaths(root));
+  const citationsStamp = stampPaths(citationSourcePaths(root));
+  if (tree.meta && tree.meta.componentsStamp === componentsStamp && tree.meta.citationsStamp === citationsStamp) {
+    return tree.meta;
+  }
+  const components = (() => { try { return componentsOf(root); } catch { return undefined; } })();
+  const allCitations = (() => { try { return citations(root); } catch { return []; } })();
+  tree.meta = { componentsStamp, citationsStamp, components, citations: allCitations };
+  return tree.meta;
+}
+
 /**
  * The specs as the page shows them, and everything `accept` would record (the `review` stage), or the
  * `problem` that keeps the specs from being read as one tree. A trusted call.
@@ -231,18 +265,7 @@ export const readTree = trusted(function readTree(tree: ProjectTree): Pick<Snaps
   const { root } = tree;
   const texts = specTexts(root);
   const entries = Object.entries(texts).sort(([a], [b]) => specOrder(a, b));
-  const componentsStamp = stampPaths(catalogPaths(root));
-  const citationsStamp = stampPaths(citationSourcePaths(root));
-  let components: ComponentIndex | undefined;
-  let allCitations: Citation[];
-  if (tree.meta && tree.meta.componentsStamp === componentsStamp && tree.meta.citationsStamp === citationsStamp) {
-    components = tree.meta.components;
-    allCitations = tree.meta.citations;
-  } else {
-    components = (() => { try { return componentsOf(root); } catch { return undefined; } })();
-    allCitations = (() => { try { return citations(root); } catch { return []; } })();
-    tree.meta = { componentsStamp, citationsStamp, components, citations: allCitations };
-  }
+  const { componentsStamp, citationsStamp, components, citations: allCitations } = ensureTreeMeta(tree);
   const graphKey = short(`${entries.map(([f, t]) => `${f}\0${t}`).join("\0")}\0${componentsStamp}\0${citationsStamp}`);
   let specs: SpecView[];
   let graphs: Record<string, SpecModelGraph>;
@@ -250,10 +273,11 @@ export const readTree = trusted(function readTree(tree: ProjectTree): Pick<Snaps
     specs = tree.graphCache.specs;
     graphs = tree.graphCache.graphs;
   } else {
+    const specDir = specDirOf(root);
     specs = entries
-      .map(([file, text]) => ({ file, module: specName(file), hash: short(text), text, outline: outlineOf(file, text) }));
+      .map(([file, text]) => ({ file, module: specName(file, specDir), hash: short(text), text, outline: outlineOf(file, text) }));
     graphs = Object.fromEntries(
-      specs.map((s) => [s.file, graphOfSpec(s.file, s.text, components, allCitations)]),
+      specs.map((s) => [s.file, graphOfSpec(s.file, specDir, s.text, components, allCitations)]),
     );
     tree.graphCache = { key: graphKey, specs, graphs };
   }
@@ -276,10 +300,9 @@ export const readTree = trusted(function readTree(tree: ProjectTree): Pick<Snaps
 }, [Error]);
 
 /** Build a live SpecModelGraph for an unsaved spec draft with project component and test backlinks. A trusted call. */
-export const graphOfDraft = trusted(function graphOfDraft(root: string, file: string, text: string): SpecModelGraph {
-  const components = (() => { try { return componentsOf(root); } catch { return undefined; } })();
-  const allCitations = (() => { try { return citations(root); } catch { return []; } })();
-  return graphOfSpec(file, text, components, allCitations);
+export const graphOfDraft = trusted(function graphOfDraft(tree: ProjectTree, file: string, text: string): SpecModelGraph {
+  const { components, citations: allCitations } = ensureTreeMeta(tree);
+  return graphOfSpec(file, specDirOf(tree.root), text, components, allCitations);
 }, [Error]);
 
 /** Start or reuse the embedded Vite preview server for `root`, or return `{ url: null, mode: "none" }`. */
@@ -289,7 +312,7 @@ export async function studioPreview(root: string, allowedOrigins: readonly strin
   return ensurePreview(root, components, allowedOrigins);
 }
 
-export { closePreview, simulateModule };
+export { closePreview, simulateModule, specDirOf };
 
 let pageBuild: Promise<unknown> | undefined;
 
@@ -311,6 +334,10 @@ function pageIsFresh(studio: string): boolean {
   const inputs = [
     path.join(studio, "src", "page"),
     path.join(studio, "src", "markdown.ts"),
+    path.join(studio, "src", "doc.ts"),
+    path.join(studio, "src", "graph.ts"),
+    path.join(studio, "src", "prototype-types.ts"),
+    path.join(studio, "package.json"),
     path.join(studio, "gen", "index.ts"),
     path.join(studio, "gen", "outline.ts"),
     path.join(studio, "gen", "components.ts"),
@@ -320,7 +347,7 @@ function pageIsFresh(studio: string): boolean {
     path.join(studio, "pack-page.ts"),
     path.join(TOOLS, "scan.ts"),
     path.join(TOOLS, "design"),
-    ...(uiEntry ? [path.dirname(uiEntry)] : []),
+    ...(uiEntry ? [path.dirname(uiEntry), path.resolve(path.dirname(uiEntry), "..", "styles.css")] : []),
     ...(tokensEntry ? [tokensEntry] : []),
   ].filter((f) => fs.existsSync(f));
   return inputs.every((f) => (fs.statSync(f).isDirectory() ? newest(f) : fs.statSync(f).mtimeMs) <= built);
@@ -462,15 +489,17 @@ export type Plan =
  * where each story and rule came from. A trusted call. */
 export const planPublish = trusted(function planPublish(root: string, body: Publish): Plan {
   // Nothing but a spec is written or deleted, whatever the page sends.
-  const outside = body.files.find((f) => typeof f.file !== "string" || !/^spec\/.+\.md$/.test(f.file));
-  if (outside) return { status: 400, body: { error: `${String(outside.file)}: a spec lives under spec/ and ends in .md` } };
+  const dir = specDirOf(root);
+  const inTree = new RegExp(`^${escapeRegex(dir)}/.+\\.md$`);
+  const outside = body.files.find((f) => typeof f.file !== "string" || !inTree.test(f.file));
+  if (outside) return { status: 400, body: { error: `${String(outside.file)}: a spec lives under ${dir}/ and ends in .md` } };
   const disk = specTexts(root);
   const conflicts = body.force ? [] : body.files.filter((f) => (f.file in disk ? short(disk[f.file]) : null) !== f.base).map((f) => f.file);
   if (conflicts.length) return { status: 409, body: { error: "changed on disk since you loaded it", conflicts } };
   const next = { ...disk };
   for (const f of body.files) {
     try {
-      specName(f.file);
+      specName(f.file, dir);
       let target = root;
       for (const segment of f.file.split("/")) {
         target = path.join(target, segment);

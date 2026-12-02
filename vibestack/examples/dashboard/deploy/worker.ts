@@ -51,13 +51,33 @@ const inspectorHtml = `<!doctype html>
     <ul>
       <li><code>GET /api/health</code></li>
       <li><code>GET /api/state</code></li>
-      <li><code>POST /api/events</code> with <code>{"event":{"type":"create"},"by":"ana"}</code> or <code>{"target":"projects","event":{"type":"connect","key":"p1","sheet":"s1","channel":"c1"}}</code></li>
+      <li><code>POST /api/events</code> with <code>Authorization: Bearer &lt;token&gt;</code> (the token names the sender) and <code>{"event":{"type":"create"}}</code> or <code>{"target":"projects","event":{"type":"connect","key":"p1","sheet":"s1","channel":"c1"}}</code></li>
     </ul>
   </body>
 </html>`;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
+
+const parseSenderTokens = (raw: string): ReadonlyMap<string, string> | TypeError => {
+  const malformed = new TypeError("SENDER_TOKENS is not a JSON object from token to sender");
+  let table: unknown;
+  try {
+    table = JSON.parse(raw);
+  } catch {
+    return malformed;
+  }
+  if (!isRecord(table)) return malformed;
+  const senders = new Map<string, string>();
+  for (const [token, name] of Object.entries(table)) {
+    const by = TrackerModel.parseSender(name);
+    if (by === undefined) return malformed;
+    senders.set(token, by);
+  }
+  return senders;
+};
+
+let senderTokens: ReadonlyMap<string, string> | TypeError | undefined;
 
 export class TrackerDO extends DurableObject {
   private readTracker(): TrackerModel.Tracker {
@@ -77,7 +97,7 @@ export class TrackerDO extends DurableObject {
     };
   }
 
-  async applyEvent(payload: unknown): Promise<EventResult> {
+  async applyEvent(payload: unknown, by: string): Promise<EventResult> {
     if (!isRecord(payload)) {
       return { ok: false, status: 400, error: "body must be a JSON object" };
     }
@@ -99,9 +119,8 @@ export class TrackerDO extends DurableObject {
       return { ok: false, status: 400, error: "target must be tracker or projects" };
     }
     const event = TrackerModel.parseEvent(payload.event);
-    const by = TrackerModel.parseSender(payload.by);
-    if (event === undefined || by === undefined) {
-      return { ok: false, status: 400, error: "not a well-formed tracker event or sender" };
+    if (event === undefined) {
+      return { ok: false, status: 400, error: "not a well-formed tracker event" };
     }
     const current = this.readTracker();
     if (!TrackerModel.enabled(current, event, by)) {
@@ -130,13 +149,25 @@ export default {
       return jsonResponse(await stub.getState());
     }
     if (request.method === "POST" && url.pathname === "/api/events") {
+      senderTokens ??= parseSenderTokens(env.SENDER_TOKENS);
+      if (senderTokens instanceof TypeError) {
+        return jsonResponse({ ok: false, error: senderTokens.message }, 500);
+      }
+      const token = /^Bearer (\S+)$/i.exec(request.headers.get("authorization") ?? "")?.[1];
+      const by = token === undefined ? undefined : senderTokens.get(token);
+      if (by === undefined) {
+        return jsonResponse({ ok: false, error: "sign in with Authorization: Bearer <token>" }, 401);
+      }
       let body: unknown;
       try {
         body = await request.json();
       } catch {
         return jsonResponse({ ok: false, error: "invalid JSON body" }, 400);
       }
-      const result = await stub.applyEvent(body);
+      if (isRecord(body) && Object.hasOwn(body, "by")) {
+        return jsonResponse({ ok: false, error: "the sender comes from sign-in, not from the body" }, 400);
+      }
+      const result = await stub.applyEvent(body, by);
       if (!result.ok) {
         return jsonResponse({ ok: false, error: result.error }, result.status);
       }

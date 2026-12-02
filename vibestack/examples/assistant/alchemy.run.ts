@@ -1,11 +1,13 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Alchemy from "alchemy";
+import * as Output from "alchemy/Output";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
-import { maxActions } from "./gen/assistant.ts";
+import { maxActions, type Actor } from "./gen/assistant.ts";
 import type { AssistantDO } from "./deploy/worker.ts";
 
 const resolveState = () =>
@@ -15,31 +17,63 @@ const resolveState = () =>
       })
     : Alchemy.localState();
 
-const AssistantWorker = Cloudflare.Worker("AssistantWorker", {
-  main: "./deploy/worker.ts",
-  workersDev: true,
-  env: {
-    ASSISTANT: Cloudflare.DurableObject<AssistantDO>("AssistantDO", {
-      className: "AssistantDO",
-    }),
-  },
-});
+const makeSenderTokens = Effect.all({
+  Person: Alchemy.makeRandom("PersonToken"),
+  Agent: Alchemy.makeRandom("AgentToken"),
+  World: Alchemy.makeRandom("WorldToken"),
+} satisfies Record<Actor, unknown>);
 
-export type AssistantWorkerEnv = Cloudflare.InferEnv<typeof AssistantWorker>;
+type SenderTokens = Effect.Success<typeof makeSenderTokens>;
 
-const requestTextAndJson = (url: string, method: "GET" | "POST", body?: unknown) =>
+const assistantWorker = (tokens: SenderTokens) =>
+  Cloudflare.Worker("AssistantWorker", {
+    main: "./deploy/worker.ts",
+    workersDev: true,
+    env: {
+      ASSISTANT: Cloudflare.DurableObject<AssistantDO>("AssistantDO", {
+        className: "AssistantDO",
+      }),
+      SENDER_TOKENS: Output.all(tokens.Person, tokens.Agent, tokens.World).pipe(
+        Output.map(([person, agent, world]) =>
+          Redacted.make(
+            JSON.stringify({
+              [Redacted.value(person)]: "Person",
+              [Redacted.value(agent)]: "Agent",
+              [Redacted.value(world)]: "World",
+            }),
+          ),
+        ),
+      ),
+    },
+  });
+
+export type AssistantWorkerEnv = Cloudflare.InferEnv<ReturnType<typeof assistantWorker>>;
+
+const requestTextAndJson = (
+  url: string,
+  method: "GET" | "POST",
+  options: { readonly body?: unknown; readonly token?: Redacted.Redacted<string> } = {},
+) =>
   Effect.gen(function* () {
     const response =
       method === "GET"
         ? yield* HttpClient.get(url)
-        : yield* HttpClient.post(url, { body: HttpBody.jsonUnsafe(body) });
+        : yield* HttpClient.post(url, {
+            body: HttpBody.jsonUnsafe(options.body),
+            headers: options.token ? { authorization: `Bearer ${Redacted.value(options.token)}` } : {},
+          });
     const text = yield* response.text;
     return { status: response.status, text, data: JSON.parse(text) as unknown };
   }).pipe(Effect.provide(FetchHttpClient.layer));
 
 const VerifyAssistantDeploy = Alchemy.Action(
   "VerifyAssistantDeploy",
-  (input: { url: string; workerName: string }) =>
+  (input: {
+    url: string;
+    workerName: string;
+    personToken: Redacted.Redacted<string>;
+    worldToken: Redacted.Redacted<string>;
+  }) =>
     Effect.gen(function* () {
       const base = input.url.replace(/\/$/, "");
       const health = yield* requestTextAndJson(`${base}/api/health`, "GET").pipe(
@@ -54,17 +88,26 @@ const VerifyAssistantDeploy = Alchemy.Action(
       );
       const secret = "4242-SECRET-CARD-9999";
       const session = `smoke-${Date.now()}`;
-      const hear = yield* requestTextAndJson(
-        `${base}/api/hear?session=${encodeURIComponent(session)}`,
-        "POST",
-        {
+      const hearUrl = `${base}/api/hear?session=${encodeURIComponent(session)}`;
+      const unsigned = yield* requestTextAndJson(hearUrl, "POST", { body: { said: "begin" } });
+      const claimed = yield* requestTextAndJson(hearUrl, "POST", {
+        token: input.personToken,
+        body: { said: "begin", by: "Person" },
+      });
+      const crossSender = yield* requestTextAndJson(hearUrl, "POST", {
+        token: input.worldToken,
+        body: { saveCard: secret },
+      });
+      const hear = yield* requestTextAndJson(hearUrl, "POST", {
+        token: input.personToken,
+        body: {
           saveCard: secret,
           said: "begin",
           page: "Genuine",
           bills: [42],
           choices: ["Lookup", "Review", "Speak", "Speak", "Speak", "Speak"],
         },
-      );
+      });
       const stateRes = yield* requestTextAndJson(
         `${base}/api/state?session=${encodeURIComponent(session)}`,
         "GET",
@@ -78,6 +121,9 @@ const VerifyAssistantDeploy = Alchemy.Action(
         readonly cardSaved?: boolean;
       };
       if (
+        unsigned.status !== 401 ||
+        claimed.status !== 400 ||
+        crossSender.status !== 409 ||
         hear.status !== 200 ||
         stateRes.status !== 200 ||
         stateBody.cardSaved !== true ||
@@ -104,15 +150,19 @@ export default Alchemy.Stack(
     state: resolveState(),
   },
   Effect.gen(function* () {
-    const worker = yield* AssistantWorker.pipe(Alchemy.AdoptPolicy.adopt(true));
+    const senderTokens = yield* makeSenderTokens;
+    const worker = yield* assistantWorker(senderTokens).pipe(Alchemy.AdoptPolicy.adopt(true));
     const verification = yield* VerifyAssistantDeploy({
       url: worker.url.as<string>(),
       workerName: worker.workerName,
+      personToken: senderTokens.Person,
+      worldToken: senderTokens.World,
     });
     return {
       url: worker.url.as<string>(),
       workerName: worker.workerName,
       verified: verification.verified,
+      senderTokens,
     };
   }),
 );

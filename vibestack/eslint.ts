@@ -1199,7 +1199,7 @@ export const STACK_IMPORT_PATTERNS = [
 ]
 
 const CITATION_RE = 'spec\\/\\S+\\.md, "(?:[^"]|"(?=[^\\s"\';),`])[^"]*")+"'
-const SUPPRESSIBLE_RE = String.raw`(?!code\/|barrel\/|no-console\b)[\w@/-]+`
+const SUPPRESSIBLE_RE = String.raw`(?!code\/|barrel\/|machine\/|no-console\b)[\w@/-]+`
 const CITED_RE = new RegExp(String.raw`^\s*${CITATION_RE}(?:; ${CITATION_RE})*\s*$`)
 const SUPPRESSION_RE = new RegExp(String.raw`^ eslint-disable(?:-next-line|-line)? ${SUPPRESSIBLE_RE}(?:, ${SUPPRESSIBLE_RE})* -- \S`)
 const ALLOWED_INLINE_CONFIGS = [SUPPRESSION_RE, /^ eslint-enable\b/]
@@ -1221,7 +1221,7 @@ function createGuardedParser(parser: EslintParser): EslintParser {
         ANY_INLINE_CONFIG_RE.test(comment.value) && !ALLOWED_INLINE_CONFIGS.some((form) => form.test(comment.value)))
       if (loose) {
         throw Object.assign(
-          new SyntaxError(`Inline config here is only "eslint-disable[-next-line|-line] <rule>, … -- <reason>", never for code/*, barrel/* or no-console, and "eslint-enable" (${WRITING_REF}).`),
+          new SyntaxError(`Inline config here is only "eslint-disable[-next-line|-line] <rule>, … -- <reason>", never for code/*, barrel/*, machine/* or no-console, and "eslint-enable" (${WRITING_REF}).`),
           { lineNumber: loose.loc.start.line, column: loose.loc.start.column + 1 },
         )
       }
@@ -1310,6 +1310,140 @@ function createCodePlugin(root: string) {
   return { rules: { comments: commentsRule, effects: effectsRule } }
 }
 
+/** Whether an import names a copy of the machine runtime, under any extension it resolves by: the rules hold every spelling to them. */
+const isRuntime = (source: unknown): boolean => typeof source === "string" && /(?:^|\/)_machine(?:\.[cm]?[jt]s)?$/.test(source)
+const MACHINE_REF = 'SPEC.md, "Proofs, receipts and senders"'
+const BRANDS = new Set(["Accepted", "Proven", "Receipt", "Sender"])
+const SENDER_PARSERS = new Set(["parseSender", "decodeSender"])
+const REQUEST_NAMES = /^(?:req|request|body|payload|params|query|headers|form|input)$/i
+const REQUEST_READS = new Set(["json", "formData", "text"])
+
+/** The directory of the package a file is in: the nearest above it with a package.json. */
+const packageOf = (file: string): string => {
+  for (let dir = dirname(file); ; dir = dirname(dir)) if (existsSync(join(dir, "package.json")) || dir === dirname(dir)) return dir
+}
+
+/**
+ * What only the types cannot hold the machine runtime to, which each package imports from its own gen/_machine.ts
+ * (units.ts). A proof is made by generated code alone, and a sender by a module named `*.auth.*` alone; neither a
+ * proof, a receipt nor a sender is asserted with `as`; `parseSender`, which reads the sender a stored log recorded,
+ * is never given what a request carried; and a package imports no other package's copy, whose proofs and senders
+ * its own would not accept.
+ */
+function createMachinePlugin() {
+  const imported = (node: any, name: string) => isRuntime(node.source?.value)
+    && (node.specifiers ?? []).find((specifier: any) => specifier.type === "ImportSpecifier" && specifier.imported?.name === name)
+  const namespaces = (node: any): string[] => isRuntime(node.source?.value)
+    ? (node.specifiers ?? []).filter((specifier: any) => specifier.type === "ImportNamespaceSpecifier").map((specifier: any) => specifier.local.name as string)
+    : []
+  const within = (node: any, visit: (inner: any) => boolean): boolean => {
+    if (!node || typeof node.type !== "string") return false
+    if (visit(node)) return true
+    return Object.entries(node).some(([key, value]) => key !== "parent" && (Array.isArray(value) ? value.some((item) => within(item, visit)) : within(value, visit)))
+  }
+  const only = (what: string, where: (file: string) => boolean, message: string) => ({
+    meta: { type: "problem" as const, schema: [] },
+    create(context: any) {
+      if (where(toPosix(context.filename))) return {}
+      const spaces = new Set<string>()
+      return {
+        ImportDeclaration(node: any) {
+          const named = imported(node, what)
+          if (named) context.report({ node: named, message })
+          for (const name of namespaces(node)) spaces.add(name)
+        },
+        ExportNamedDeclaration(node: any) {
+          if (!isRuntime(node.source?.value)) return
+          for (const specifier of node.specifiers ?? []) if (specifier.type === "ExportSpecifier" && specifier.local?.name === what) context.report({ node: specifier, message })
+        },
+        ExportAllDeclaration(node: any) {
+          if (isRuntime(node.source?.value)) context.report({ node, message })
+        },
+        VariableDeclarator(node: any) {
+          if (node.init?.type !== "Identifier" || !spaces.has(node.init.name) || node.id?.type !== "ObjectPattern") return
+          for (const prop of node.id.properties ?? []) {
+            const key = prop.type === "Property" ? (prop.computed ? (prop.key?.type === "Literal" ? String(prop.key.value) : undefined) : prop.key?.name) : undefined
+            if (key === what) context.report({ node: prop, message })
+          }
+        },
+        MemberExpression(node: any) {
+          if (node.object?.type === "Identifier" && spaces.has(node.object.name) && memberPropName(node) === what) context.report({ node, message })
+        },
+      }
+    },
+  })
+  const proofsRule = only("prove", (file) => /(?:^|\/)gen\//.test(file), `Only generated code makes a proof: send or apply returns one for the event it accepted (${MACHINE_REF}).`)
+  const sendersRule = only("authenticated", (file) => /\.auth\.[cm]?[jt]sx?$|\.auth\.vibex?$/.test(file), `Only the host's sign-in makes a sender: call authenticated in a module named *.auth.ts or *.auth.vibe (${MACHINE_REF}).`)
+  const castsRule = {
+    meta: { type: "problem" as const, schema: [] },
+    create(context: any) {
+      const brands = new Set<string>()
+      const spaces = new Set<string>()
+      const branded = (type: any) => within(type, (inner) =>
+        (inner.type === "TSTypeReference" && inner.typeName?.type === "Identifier" && brands.has(inner.typeName.name))
+        || (inner.type === "TSQualifiedName" && inner.left?.type === "Identifier" && spaces.has(inner.left.name) && BRANDS.has(inner.right?.name)))
+      const refuse = (node: any) => {
+        if (branded(node.typeAnnotation)) context.report({ node, message: `A proof, a receipt or a sender is never asserted with \`as\`: each comes from the one function that makes it (${MACHINE_REF}).` })
+      }
+      return {
+        ImportDeclaration(node: any) {
+          if (!isRuntime(node.source?.value)) return
+          for (const specifier of node.specifiers ?? []) if (specifier.type === "ImportSpecifier" && BRANDS.has(specifier.imported?.name)) brands.add(specifier.local.name)
+          for (const name of namespaces(node)) spaces.add(name)
+        },
+        TSAsExpression: refuse,
+        TSTypeAssertion: refuse,
+      }
+    },
+  }
+  const requestsRule = {
+    meta: { type: "problem" as const, schema: [] },
+    create(context: any) {
+      const fromRequest = (node: any, depth: number): boolean => within(node, (inner) => {
+        if (inner.type === "CallExpression" && inner.callee?.type === "MemberExpression" && REQUEST_READS.has(memberPropName(inner.callee) ?? "")) return true
+        if (inner.type !== "Identifier") return false
+        const parent = inner.parent
+        if (parent?.type === "MemberExpression" && parent.property === inner && !parent.computed) return false
+        if (parent?.type === "Property" && parent.key === inner && !parent.computed && !parent.shorthand) return false
+        if (REQUEST_NAMES.test(inner.name)) return true
+        if (depth === 0) return false
+        let scope = context.sourceCode.getScope(inner)
+        while (scope && !scope.set.has(inner.name)) scope = scope.upper
+        const definition = scope?.set.get(inner.name)?.defs[0]?.node
+        return definition?.type === "VariableDeclarator" && Boolean(definition.init) && fromRequest(definition.init, depth - 1)
+      })
+      return {
+        CallExpression(node: any) {
+          const callee = node.callee?.type === "Identifier" ? node.callee.name : node.callee?.type === "MemberExpression" ? memberPropName(node.callee) : undefined
+          if (!callee || !SENDER_PARSERS.has(callee) || !node.arguments.some((argument: any) => fromRequest(argument, 2))) return
+          context.report({ node, message: `${callee} reads the sender a stored log recorded, never one a request carried: who sent an event comes from the host's sign-in (${MACHINE_REF}).` })
+        },
+      }
+    },
+  }
+  const ownRule = {
+    meta: { type: "problem" as const, schema: [] },
+    create(context: any) {
+      const refuse = (node: any) => {
+        const source = node.source?.value
+        if (!isRuntime(source) || (source.startsWith(".") && resolve(dirname(context.filename), source) === join(packageOf(context.filename), "gen", "_machine.ts"))) return
+        context.report({ node: node.source, message: `Import the machine runtime from this package's own gen/_machine.ts: a proof or a sender belongs to the package whose copy made it, and another's does not fit (${MACHINE_REF}).` })
+      }
+      return { ImportDeclaration: refuse, ExportNamedDeclaration: refuse, ExportAllDeclaration: refuse }
+    },
+  }
+  return { rules: { proofs: proofsRule, senders: sendersRule, casts: castsRule, requests: requestsRule, own: ownRule } }
+}
+
+/** The machine rules on `files`: what `vibestackConfig` applies to every script, for a project that writes its own config. */
+export function machineRules(files: string[]): FlatConfig {
+  return {
+    files,
+    plugins: { machine: createMachinePlugin() },
+    rules: { "machine/proofs": "error", "machine/senders": "error", "machine/casts": "error", "machine/requests": "error", "machine/own": "error" },
+  }
+}
+
 function asConfigArray(value: unknown): FlatConfig[] {
   if (!value) return []
   return Array.isArray(value) ? value as FlatConfig[] : [value as FlatConfig]
@@ -1349,14 +1483,41 @@ function scopeEntries(entries: readonly FlatConfig[], files: string[], extra: Pa
   })
 }
 
-function createReactEntries(react: any, reactHooks: any): FlatConfig[] {
+function createReactEntries(react: any, reactHooks: any, ignores: string[] = []): FlatConfig[] {
   const reactConfigs = asConfigArray(react?.configs?.["recommended-type-checked"])
   const hooksConfigs = asConfigArray(reactHooks?.configs?.flat?.recommended)
   const combined = [...reactConfigs, ...hooksConfigs]
   const hookRuleNames = Object.keys(reactHooks?.rules ?? {})
   const reactRulesObj = reactConfigs.reduce<Record<string, unknown>>((acc, c) => ({ ...acc, ...(c.rules ?? {}) }), {})
   const deduped = Object.fromEntries(hookRuleNames.filter((rule) => `@eslint-react/${rule}` in reactRulesObj).map((rule) => [`@eslint-react/${rule}`, "off"]))
-  return scopeEntries(combined, ["**/*.tsx"], { rules: deduped })
+  return scopeEntries(combined, ["**/*.tsx"], { ...(ignores.length ? { ignores } : {}), rules: deduped })
+}
+
+const TS_FILES = ["**/*.{ts,tsx,mts,cts}"]
+const TAILWIND_IGNORES = ["**/test/**", "**/deploy/**", "**/*.config.ts", "**/alchemy.run.ts"]
+const REFRESH_IGNORES = ["**/test/**", "**/*.meta.tsx", "**/*.stories.tsx"]
+
+function scopeToTsx(patterns: readonly string[]): string[] {
+  const out: string[] = []
+  for (const pattern of patterns) {
+    if (pattern.endsWith("/**")) out.push(`${pattern}/*.tsx`)
+    else if (pattern.endsWith("/**/*")) out.push(`${pattern}.tsx`)
+    else if (/\.\{[^}]*\}$/.test(pattern)) out.push(pattern.replace(/\.\{[^}]*\}$/, ".tsx"))
+    else if (/\.[a-z]+$/i.test(pattern)) { if (pattern.endsWith(".tsx")) out.push(pattern) }
+    else out.push(`${pattern.replace(/\/+$/, "")}/**/*.tsx`)
+  }
+  return [...new Set(out)]
+}
+
+function scopeToCn(patterns: readonly string[]): string[] {
+  const out: string[] = []
+  for (const pattern of patterns) {
+    if (pattern.endsWith("/**")) out.push(`${pattern}/cn.ts`)
+    else if (pattern.endsWith("/**/*")) out.push(`${pattern.slice(0, -1)}cn.ts`)
+    else if (/\/\*\*\/\*\.\{[^}]*\}$/.test(pattern)) out.push(pattern.replace(/\/\*\*\/\*\.\{[^}]*\}$/, "/**/cn.ts"))
+    else if (!/\.[a-z]+$/i.test(pattern)) out.push(`${pattern.replace(/\/+$/, "")}/**/cn.ts`)
+  }
+  return [...new Set(out)]
 }
 
 /**
@@ -1379,44 +1540,52 @@ export function vibestackConfig(options: VibestackConfigOptions): FlatConfig[] {
     { ignores: [...DEFAULT_IGNORES, ...(options.ignores ?? [])] },
     { linterOptions: { reportUnusedDisableDirectives: "error", reportUnusedInlineConfigs: "error" } },
     ...asConfigArray(jsPlugin?.configs?.recommended),
-    ...asConfigArray(tsPlugin?.configs?.recommendedTypeChecked),
+    ...(tsPlugin?.plugin ? [{ plugins: { "@typescript-eslint": tsPlugin.plugin } }] : []),
+    ...scopeEntries(asConfigArray(tsPlugin?.configs?.recommendedTypeChecked), TS_FILES),
   ]
 
-  const baseRules: Record<string, unknown> = {
+  const generalRules: Record<string, unknown> = {
     "no-restricted-imports": ["error", { patterns: STACK_IMPORT_PATTERNS }],
-    "@typescript-eslint/consistent-type-imports": ["error", { fixStyle: "inline-type-imports" }],
-    "@typescript-eslint/no-unused-vars": ["error", { argsIgnorePattern: "^_", varsIgnorePattern: "^_", caughtErrorsIgnorePattern: "^_" }],
-    "@typescript-eslint/no-unused-expressions": ["error", { allowShortCircuit: true, allowTernary: true }],
-    "@typescript-eslint/no-floating-promises": ["error", { allowForKnownSafeCalls: [{ from: "package", package: "node:test", name: ["test", "describe", "it"] }] }],
-    "@typescript-eslint/no-misused-promises": ["error", { checksVoidReturn: { arguments: false } }],
     "no-regex-spaces": "off",
     "no-warning-comments": ["error", { terms: ["todo", "fixme", "legacy", "deprecated"], location: "anywhere" }],
   }
-  const baseEntry: FlatConfig = {
-    languageOptions: { parserOptions: { projectService: true, tsconfigRootDir: root } },
-    rules: baseRules,
-  }
+  const generalEntry: FlatConfig = { rules: generalRules }
   if (plugins.boundaries) {
-    baseEntry.plugins = { boundaries: plugins.boundaries }
-    baseEntry.settings = { "boundaries/elements": [{ type: "package", pattern: ["packages/*", "apps/*"], capture: ["name"] }] }
-    baseRules["boundaries/dependencies"] = ["error", {
+    generalEntry.plugins = { boundaries: plugins.boundaries }
+    generalEntry.settings = { "boundaries/elements": [{ type: "package", pattern: ["packages/*", "apps/*"], capture: ["name"] }] }
+    generalRules["boundaries/dependencies"] = ["error", {
       default: "disallow",
       policies: [{ from: { element: { type: "package" } }, allow: { to: { element: { type: "package", captured: { name: "{{ from.element.captured.name }}" } } } } }],
     }]
-    baseRules["boundaries/no-unknown-dependencies"] = "error"
+    generalRules["boundaries/no-unknown-dependencies"] = "error"
   }
-  entries.push(baseEntry)
+  entries.push(generalEntry)
 
-  if (tsPlugin?.configs?.disableTypeChecked && untyped.length) {
-    entries.push(...scopeEntries(asConfigArray(tsPlugin.configs.disableTypeChecked), untyped))
-  }
+  entries.push({
+    files: TS_FILES,
+    languageOptions: { parserOptions: { projectService: true, tsconfigRootDir: root } },
+    rules: {
+      "@typescript-eslint/consistent-type-imports": ["error", { fixStyle: "inline-type-imports" }],
+      "@typescript-eslint/no-unused-vars": ["error", { argsIgnorePattern: "^_", varsIgnorePattern: "^_", caughtErrorsIgnorePattern: "^_" }],
+      "@typescript-eslint/no-unused-expressions": ["error", { allowShortCircuit: true, allowTernary: true }],
+      "@typescript-eslint/no-floating-promises": ["error", { allowForKnownSafeCalls: [{ from: "package", package: "node:test", name: ["test", "describe", "it"] }] }],
+      "@typescript-eslint/no-misused-promises": ["error", { checksVoidReturn: { arguments: false } }],
+    },
+  })
+
   entries.push({ ignores: ["**/test/**"], rules: { "max-lines-per-function": ["error", { max: 250, skipBlankLines: true, skipComments: true }] } })
 
   if (vibeParser) {
     const disableTyped = asConfigArray(tsPlugin?.configs?.disableTypeChecked)
     entries.push(...scopeEntries(disableTyped.length ? disableTyped : [{}], ["**/*.{vibe,vibex}"], {
       languageOptions: { parser: vibeParser, parserOptions: { projectService: false } },
-      rules: { "no-undef": "off" },
+      rules: {
+        "no-undef": "off",
+        "no-unused-vars": "off",
+        "@typescript-eslint/consistent-type-imports": ["error", { fixStyle: "inline-type-imports" }],
+        "@typescript-eslint/no-unused-vars": ["error", { argsIgnorePattern: "^_", varsIgnorePattern: "^_", caughtErrorsIgnorePattern: "^_" }],
+        "@typescript-eslint/no-unused-expressions": ["error", { allowShortCircuit: true, allowTernary: true }],
+      },
     }))
   }
 
@@ -1426,11 +1595,18 @@ export function vibestackConfig(options: VibestackConfigOptions): FlatConfig[] {
   })
 
   if (plugins.react && plugins.reactHooks) {
-    entries.push(...createReactEntries(plugins.react, plugins.reactHooks))
+    entries.push(...createReactEntries(plugins.react, plugins.reactHooks, untyped))
+  }
+
+  if (tsPlugin?.configs?.disableTypeChecked && untyped.length) {
+    entries.push(...scopeEntries(asConfigArray(tsPlugin.configs.disableTypeChecked), untyped))
   }
 
   if (plugins.refresh && own.length) {
-    entries.push(...scopeEntries(asConfigArray((plugins.refresh as any)?.configs?.vite), own, { ignores: ["**/test/**"] }))
+    const refreshFiles = scopeToTsx(own)
+    if (refreshFiles.length) {
+      entries.push(...scopeEntries(asConfigArray((plugins.refresh as any)?.configs?.vite), refreshFiles, { ignores: REFRESH_IGNORES }))
+    }
   }
 
   if (design && plugins.tailwind) {
@@ -1438,15 +1614,14 @@ export function vibestackConfig(options: VibestackConfigOptions): FlatConfig[] {
     if (existsSync(tokensFile)) {
       const tokens = parseTokens(JSON.parse(readFileSync(tokensFile, "utf8")))
       const dsConfigs = designSystem({ tailwind: plugins.tailwind, tokens, entryPoint: join(root, design, "generated/theme.css") })
-      const tsxOnly = tsx
-        .map((pattern) => pattern.replace(/\.\{ts,tsx\}$/, ".tsx"))
-        .filter((pattern) => !pattern.endsWith(".ts"))
+      const tsxOnly = scopeToTsx(tsx)
+      const tailwindFiles = [...new Set([...tsxOnly, ...scopeToCn(tsx)])]
       for (const entry of dsConfigs as unknown as FlatConfig[]) {
         const onlyTsx = Array.isArray(entry.files) && entry.files.length > 0
           && entry.files.every((pattern) => typeof pattern === "string" && pattern.endsWith(".tsx"))
-        const scopedFiles = onlyTsx ? tsxOnly : tsx
+        const scopedFiles = onlyTsx ? tsxOnly : tailwindFiles
         if (scopedFiles.length === 0) continue
-        entries.push(...scopeEntries([entry], scopedFiles, onlyTsx ? {} : { settings: { "better-tailwindcss": { cwd: join(root, design) } } }))
+        entries.push(...scopeEntries([entry], scopedFiles, onlyTsx ? {} : { ignores: TAILWIND_IGNORES, settings: { "better-tailwindcss": { cwd: join(root, design) } } }))
       }
     }
   }
@@ -1461,6 +1636,8 @@ export function vibestackConfig(options: VibestackConfigOptions): FlatConfig[] {
       },
     })
   }
+
+  entries.push(machineRules([...TS_FILES, ...(vibeParser ? ["**/*.{vibe,vibex}"] : [])]))
 
   if (own.length) {
     const codePlugin = createCodePlugin(root)

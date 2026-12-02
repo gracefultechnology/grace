@@ -60,7 +60,8 @@ const inspectorHtml = `<!doctype html>
     <ul>
       <li><code>GET /api/health</code></li>
       <li><code>GET /api/state</code></li>
-      <li><code>POST /api/hear</code> with <code>{"saveCard":"4242-...","said":"begin","page":"Genuine","bills":[42],"choices":["Lookup","Review","Speak"]}</code></li>
+      <li><code>POST /api/hear</code> with <code>Authorization: Bearer &lt;token&gt;</code> and <code>{"saveCard":"4242-...","said":"begin","page":"Genuine","bills":[42],"choices":["Lookup","Review","Speak"]}</code></li>
+      <li><code>POST /api/hear</code> with <code>Authorization: Bearer &lt;token&gt;</code> and <code>{"event":{"type":"begin"}}</code>; the token names the sender</li>
     </ul>
   </body>
 </html>`;
@@ -85,6 +86,12 @@ const redactEffect = (effect: Model.Effect): RedactedEffect => {
   }
 };
 
+const refusal = (state: Model.Assistant, type: Model.Event["type"], by: Model.Actor): HearResult => ({
+  ok: false,
+  status: 409,
+  error: `${by} may not ${type} in phase ${state.phase}`,
+});
+
 const toPublicState = (
   state: Model.Assistant,
   done: readonly Model.Effect[],
@@ -103,6 +110,19 @@ const toPublicState = (
   cardSaved: state.card.length > 0,
   done: done.map(redactEffect),
 });
+
+let senderTable: ReadonlyMap<string, Model.Actor> | undefined;
+
+const signedInSender = (request: Request, env: AssistantWorkerEnv): Model.Actor | undefined => {
+  senderTable ??= new Map(
+    Object.entries(JSON.parse(env.SENDER_TOKENS) as Record<string, unknown>).flatMap(([token, name]) => {
+      const sender = Model.parseSender(name);
+      return sender === undefined ? [] : [[token, sender] as const];
+    }),
+  );
+  const token = /^Bearer (\S+)$/i.exec(request.headers.get("authorization") ?? "")?.[1];
+  return token === undefined ? undefined : senderTable.get(token);
+};
 
 export class AssistantDO extends DurableObject {
   private readState(): Model.Assistant {
@@ -202,9 +222,12 @@ export class AssistantDO extends DurableObject {
     return toPublicState(this.readState(), this.readDone());
   }
 
-  async hear(payload: unknown): Promise<HearResult> {
+  async hear(payload: unknown, by: Model.Actor): Promise<HearResult> {
     if (!isRecord(payload)) {
       return { ok: false, status: 400, error: "body must be a JSON object" };
+    }
+    if (Object.hasOwn(payload, "by")) {
+      return { ok: false, status: 400, error: "the sender comes from sign-in, never from the body" };
     }
     let state = this.readState();
     const done = this.readDone();
@@ -213,12 +236,11 @@ export class AssistantDO extends DurableObject {
 
     if (payload.event !== undefined) {
       const event = Model.parseEvent(payload.event);
-      const by = Model.parseSender(payload.by);
-      if (event === undefined || by === undefined) {
-        return { ok: false, status: 400, error: "not a well-formed event or sender" };
+      if (event === undefined) {
+        return { ok: false, status: 400, error: "not a well-formed event" };
       }
       if (!Model.enabled(state, event, by)) {
-        return { ok: false, status: 409, error: `${event.type} is not allowed in phase ${state.phase}` };
+        return refusal(state, event.type, by);
       }
       state = Model.step(state, event, by).state;
       this.persist(state, done, receipts);
@@ -227,10 +249,10 @@ export class AssistantDO extends DurableObject {
 
     if (typeof payload.saveCard === "string" && payload.saveCard.length > 0) {
       const saveEvent: Model.Event = { type: "saveCard", card: payload.saveCard };
-      if (!Model.enabled(state, saveEvent, "Person")) {
-        return { ok: false, status: 409, error: "saveCard is not allowed right now" };
+      if (!Model.enabled(state, saveEvent, by)) {
+        return refusal(state, saveEvent.type, by);
       }
-      state = Model.step(state, saveEvent, "Person").state;
+      state = Model.step(state, saveEvent, by).state;
     }
 
     const page: Model.Page = isPage(payload.page) ? payload.page : state.page;
@@ -245,16 +267,11 @@ export class AssistantDO extends DurableObject {
       }
       state = this.deliverPending(state, page, done, receipts);
       state = this.observeWorld(state, page, bills);
-      const personEvent: Model.Event = { type: payload.said };
-      if (!Model.enabled(state, personEvent, "Person")) {
-        this.persist(state, done, receipts);
-        return {
-          ok: false,
-          status: 409,
-          error: `${payload.said} is not allowed in phase ${state.phase}`,
-        };
+      const saidEvent: Model.Event = { type: payload.said };
+      if (!Model.enabled(state, saidEvent, by)) {
+        return refusal(state, saidEvent.type, by);
       }
-      state = Model.step(state, personEvent, "Person").state;
+      state = Model.step(state, saidEvent, by).state;
       state = this.deliverPending(state, page, done, receipts);
 
       while (state.phase === "Planning") {
@@ -297,13 +314,17 @@ export default {
       return jsonResponse(await stub.getState());
     }
     if (request.method === "POST" && url.pathname === "/api/hear") {
+      const by = signedInSender(request, env);
+      if (by === undefined) {
+        return jsonResponse({ ok: false, error: "sign in with a sender token" }, 401);
+      }
       let body: unknown;
       try {
         body = await request.json();
       } catch {
         return jsonResponse({ ok: false, error: "invalid JSON body" }, 400);
       }
-      const result = await stub.hear(body);
+      const result = await stub.hear(body, by);
       if (!result.ok) {
         return jsonResponse({ ok: false, error: result.error }, result.status);
       }

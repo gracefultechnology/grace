@@ -21,6 +21,7 @@ import { type AccountRef, Connector, connector, NeedsSignIn, secretPassword, Sig
 import { Stored } from "../src/connector.schema.ts"
 import { fakeEnclave } from "./fakeEnclave.ts"
 import { client, expire, otherPassword, outage, parts, reply, script, sentMail, sessions, signIn, turns, unending, type Visit, visiting } from "./cloud.vibe"
+import { sentBy } from "../src/actors.auth.vibe"
 
 const cloud = inject("cloud")
 const site = inject("site")
@@ -642,14 +643,14 @@ it.live("Browse my calendar and open an exact occurrence: a calendar the tablet 
   provide Layer.provideMerge(instances, Layer.merge(accountsMachine(), KeyValueStore.layerMemory)) {
     try (try KeyValueStore.KeyValueStore).set("calendar/0", JSON.stringify(before))
     const box = try (try Instances).calendar(tablet)
-    try box.send({ type: "openCalendar", owner: "tablet", calendarId: "tablet", timezone: "UTC" }, "ViewUser")
+    try box.send({ type: "openCalendar", owner: "tablet", calendarId: "tablet", timezone: "UTC" }, sentBy("ViewUser"))
     const opened = try box.get()
     try Effect.try(() => assert.deepStrictEqual([opened.opened, opened.picker, opened.entries.map((c) => [c.identity.occurrenceId, c.phase])], [true, "NoPicker", [["bridge", "Saved"]]]))
   }
   provide Layer.provideMerge(instances, Layer.merge(accountsMachine(), KeyValueStore.layerMemory)) {
     try (try KeyValueStore.KeyValueStore).set("calendar/0", "{corrupt json")
     const box = try (try Instances).calendar(tablet)
-    try box.send({ type: "openCalendar", owner: "tablet", calendarId: "tablet", timezone: "UTC" }, "ViewUser")
+    try box.send({ type: "openCalendar", owner: "tablet", calendarId: "tablet", timezone: "UTC" }, sentBy("ViewUser"))
     const opened = try box.get()
     try Effect.try(() => assert.deepStrictEqual([opened.opened, opened.entries], [true, []]))
   }
@@ -664,7 +665,7 @@ it.live("Browse my calendar and open an exact occurrence: a calendar the tablet 
   }).pipe(Layer.provide(KeyValueStore.layerMemory))
   provide Layer.provideMerge(instances, Layer.merge(accountsMachine(), fullStore)) {
     const box = try (try Instances).calendar(tablet)
-    try box.send({ type: "openCalendar", owner: "tablet", calendarId: "tablet", timezone: "UTC" }, "ViewUser")
+    try box.send({ type: "openCalendar", owner: "tablet", calendarId: "tablet", timezone: "UTC" }, sentBy("ViewUser"))
     const opened = try box.get()
     try Effect.try(() => assert.strictEqual(opened.opened, true))
   }

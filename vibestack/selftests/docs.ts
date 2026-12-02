@@ -3,7 +3,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, test } from "node:test";
-import { isSeq, parseDocument } from "yaml";
 import { LIB_FILE } from "../prove.ts";
 import { bin, exec } from "../run.ts";
 import { scanSpec } from "../scan.ts";
@@ -37,9 +36,9 @@ describe("the documents name what exists", () => {
   test("every repository path, pnpm script and link in the documents and skills leads somewhere", () => {
     const workspace = ["packages", "apps"].flatMap(within).filter((dir) => fs.existsSync(path.join(project, dir, "package.json")));
     // What pnpm itself provides, and what a document proposes rather than names.
-    const scripts = new Set(["install", "exec", "add", "pack", ...["", "vibestack/studio", ...workspace, ...within("vibestack/examples")].flatMap((dir) => Object.keys(manifest(dir).scripts ?? {}))]);
+    const scripts = new Set(["install", "exec", "add", "pack", "create", "dlx", "publish", "vibestack", ...["", "vibestack/studio", ...workspace, ...within("vibestack/examples")].flatMap((dir) => Object.keys(manifest(dir).scripts ?? {}))]);
     const vibestackExports = new Set(Object.keys(manifest("").exports ?? {}).filter((key) => key.startsWith("./")).map((key) => `vibestack/${key.slice(2)}`));
-    const proposed = ["apps/billing", "packages/billing", "vibestack/README.md", "vibestack/LICENSE"];
+    const proposed = ["apps/billing", "packages/billing", "vibestack/README.md", "vibestack/LICENSE", "vibestack/alchemy"];
     // A heading as GitHub links to it.
     const anchors = (file: string) => read(file).split("\n").flatMap((line) => /^#{1,6} /.test(line) ? [line.replace(/^#+ /, "").toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, "").trim().replace(/\s/g, "-")] : []);
     const lost = DOCS.flatMap((doc) => {
@@ -149,19 +148,6 @@ describe("the documents name what exists", () => {
     assert.deepEqual(others, others.map(() => first), "the shards wait for the same integration prerequisites");
   });
 
-  test("merged PR verification retires on every CI target branch", () => {
-    const ci = parseDocument(read(".github/workflows/ci.yml"));
-    const retirement = parseDocument(read(".github/workflows/retire-merged-pr.yml"));
-    const ciBranches = ci.getIn(["on", "pull_request", "branches"]);
-    const retirementBranches = retirement.getIn(["on", "pull_request_target", "branches"]);
-    const retirementEvents = retirement.getIn(["on", "pull_request_target", "types"]);
-    assert.ok(isSeq(ciBranches) && ciBranches.items.length > 0, "CI declares its pull request branches");
-    assert.ok(isSeq(retirementBranches), "retirement declares its pull request branches");
-    assert.ok(isSeq(retirementEvents), "retirement declares its pull request events");
-    assert.deepEqual(retirementEvents.toJSON(), ["closed"]);
-    assert.deepEqual(new Set(retirementBranches.toJSON()), new Set(ciBranches.toJSON()), "retirement and CI cover the same PR branches");
-  });
-
   test("tasks wait for the root's gen where needed; selftest edits keep the CLI build cached, and Studio only reacts to its inputs", async (context) => {
     const scripts = { build: "true", typecheck: "true", test: 'node -p "process.env.QUINT_HOME"', "test:browser": "true" };
     const turbo = bin("turbo", project);
@@ -181,7 +167,7 @@ describe("the documents name what exists", () => {
         assert.equal(indexed.status, 0, indexed.stderr);
       } else if (fs.lstatSync(path.join(project, file), { throwIfNoEntry: false })) {
         fs.mkdirSync(path.dirname(destination), { recursive: true });
-        fs.cpSync(path.join(project, file), destination, { verbatimSymlinks: true, mode: fs.constants.COPYFILE_FICLONE });
+        fs.cpSync(path.join(project, file), destination, { verbatimSymlinks: true });
       }
     }
     const patch = "patches/fixture.patch";

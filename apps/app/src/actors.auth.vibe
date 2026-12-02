@@ -1,0 +1,4 @@
+// spec/app/workspace.md, "The workspace contains the actual device, page, conversation and operation"
+import { type Sender, authenticated } from "../gen/_machine.ts"
+
+export function sentBy<const By extends string>(actor: By): Sender<By> { return authenticated(actor) }

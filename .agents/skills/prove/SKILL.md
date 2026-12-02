@@ -78,11 +78,10 @@ a body.
   and `{:induction}`.
 - Of Dafny's standard library only `Std.Collections.Seq.Filter`, `FoldLeft`
   and `All`, the names LemmaScript writes. The tools add those three to the
-  unit as the library declares them (`STD_SEQ` in
-  `vibestack/prove.ts`), verified there with the rest, and never
-  load the library itself, whose axioms a proof must not reach.
-  `ProofLib.<Name>` only for what `vibestack/proof/lib.dfy`
-  declares.
+  unit as the library declares them (`STD_SEQ` in `vibestack/prove.ts`),
+  verified there with the rest, and never load the library itself, whose
+  axioms a proof must not reach. `ProofLib.<Name>` only for what
+  `vibestack/proof/lib.dfy` declares.
 - Refused: block comments, `@`, any other attribute, character literals, NUL,
   anything but ASCII outside comments and strings, and the words that
   declare or trust something: `assume`, `expect`, `function`, `predicate`,
@@ -172,7 +171,7 @@ Put logic in the spec when you can: it is then simulated, proved and
 generated. For pure logic that Quint cannot express, such as a loop over an
 event log, write TypeScript under `src/` with
 [LemmaScript](https://github.com/midspiral/LemmaScript) annotations.
-`examples/order/src/ledger.ts` is the worked example.
+`vibestack/examples/order/src/ledger.ts` is the worked example.
 
 - Any `.ts` file under `src/` that contains `//@` is proved by
   `pnpm check`, as the unit `src-<path>`; under an owner's `src/`, as

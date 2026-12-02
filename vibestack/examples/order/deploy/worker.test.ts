@@ -4,6 +4,7 @@ import { expect } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
+import * as Redacted from "effect/Redacted";
 import Stack from "../alchemy.run.ts";
 
 const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
@@ -31,14 +32,25 @@ test(
 test(
   "persists verified order transitions and rejects overpayment in SQLite DO",
   Effect.gen(function* () {
-    const { url } = yield* stack;
+    const { url, senderTokens } = yield* stack;
     const base = url.replace(/\/$/, "");
     const id = `order-${Date.now()}`;
 
-    const send = (event: unknown, by: string) =>
-      HttpClient.post(`${base}/api/orders/${id}/events`, {
-        body: HttpBody.jsonUnsafe({ event, by }),
-      });
+    const post = (body: unknown, headers: Record<string, string> = {}) =>
+      HttpClient.post(`${base}/api/orders/${id}/events`, { body: HttpBody.jsonUnsafe(body), headers });
+    const send = (event: unknown, by: keyof typeof senderTokens) =>
+      post({ event }, { authorization: `Bearer ${Redacted.value(senderTokens[by])}` });
+
+    const unsigned = yield* post({ event: { type: "addItem", qty: 3 } });
+    expect(unsigned.status).toBe(401);
+    const forged = yield* post({ event: { type: "addItem", qty: 3 } }, { authorization: "Bearer forged" });
+    expect(forged.status).toBe(401);
+    const bodySender = yield* post(
+      { event: { type: "addItem", qty: 3 }, by: "Staff" },
+      { authorization: `Bearer ${Redacted.value(senderTokens.Shopper)}` },
+    );
+    expect(bodySender.status).toBe(400);
+    expect(yield* bodySender.json).toMatchObject({ ok: false, error: "the sender comes from sign-in, not from the body" });
 
     const add = yield* send({ type: "addItem", qty: 3 }, "Shopper");
     expect(add.status).toBe(200);
@@ -50,6 +62,10 @@ test(
 
     const submit = yield* send({ type: "submit" }, "Shopper");
     expect(submit.status).toBe(200);
+
+    const shopperHold = yield* send({ type: "hold" }, "Shopper");
+    expect(shopperHold.status).toBe(409);
+    expect(yield* shopperHold.json).toMatchObject({ ok: false, order: { status: "Pending" } });
 
     const hold = yield* send({ type: "hold" }, "Staff");
     expect(hold.status).toBe(200);

@@ -19,7 +19,7 @@ interface OrderSnapshot {
 
 type DispatchResult =
   | { readonly ok: true; readonly snapshot: OrderSnapshot }
-  | { readonly ok: false; readonly status: 400 | 409; readonly error: string; readonly snapshot?: OrderSnapshot };
+  | { readonly ok: false; readonly error: string; readonly snapshot: OrderSnapshot };
 
 const jsonHeaders = {
   "content-type": "application/json; charset=utf-8",
@@ -47,7 +47,7 @@ const inspectorHtml = `<!doctype html>
     <ul>
       <li><code>GET /api/health</code></li>
       <li><code>GET /api/orders/:id</code></li>
-      <li><code>POST /api/orders/:id/events</code> with <code>{"event":{"type":"addItem","qty":2},"by":"Shopper"}</code></li>
+      <li><code>POST /api/orders/:id/events</code> with <code>Authorization: Bearer &lt;token&gt;</code> and <code>{"event":{"type":"addItem","qty":2}}</code>; the token says who sends it</li>
     </ul>
   </body>
 </html>`;
@@ -81,21 +81,12 @@ export class OrderBookDO extends DurableObject {
     return this.snapshotOf(id, this.readLog());
   }
 
-  async dispatch(id: string, payload: unknown): Promise<DispatchResult> {
-    if (!isRecord(payload)) {
-      return { ok: false, status: 400, error: "body must be a JSON object with event and by" };
-    }
-    const event: Event | undefined = parseEvent(payload.event);
-    const by: Role | undefined = parseSender(payload.by);
-    if (event === undefined || by === undefined) {
-      return { ok: false, status: 400, error: "not a well-formed event or sender" };
-    }
+  async dispatch(id: string, event: Event, by: Role): Promise<DispatchResult> {
     const log = this.readLog();
     const current = replay(log);
     if (!enabled(current, event, by)) {
       return {
         ok: false,
-        status: 409,
         error: `${event.type} is not allowed for a ${current.status} order`,
         snapshot: this.snapshotOf(id, log),
       };
@@ -112,6 +103,19 @@ const parseOrderPath = (pathname: string): { id: string; events: boolean } | und
   const id = decodeURIComponent(match[1]);
   if (id.length === 0) return undefined;
   return { id, events: match[2] === "/events" };
+};
+
+let senders: ReadonlyMap<string, Role> | undefined;
+
+const senderOf = (request: Request, env: OrderWorkerEnv): Role | undefined => {
+  senders ??= new Map(
+    Object.entries(JSON.parse(env.SENDER_TOKENS) as Record<string, unknown>).flatMap(([token, name]) => {
+      const role = parseSender(name);
+      return role === undefined ? [] : [[token, role] as const];
+    }),
+  );
+  const token = /^Bearer (\S+)$/i.exec(request.headers.get("authorization") ?? "")?.[1];
+  return token === undefined ? undefined : senders.get(token);
 };
 
 export default {
@@ -134,20 +138,23 @@ export default {
       return jsonResponse(await stub.getSnapshot(route.id));
     }
     if (route.events && request.method === "POST") {
-      let body: unknown;
-      try {
-        body = await request.json();
-      } catch {
-        return jsonResponse({ ok: false, error: "invalid JSON body" }, 400);
+      const by = senderOf(request, env);
+      if (by === undefined) {
+        return jsonResponse({ ok: false, error: "sign in: send Authorization: Bearer <token>" }, 401);
       }
-      const result = await stub.dispatch(route.id, body);
-      if (!result.ok) {
-        return jsonResponse(
-          { ok: false, error: result.error, ...(result.snapshot ?? {}) },
-          result.status,
-        );
+      const body: unknown = await request.json().catch(() => undefined);
+      if (!isRecord(body)) {
+        return jsonResponse({ ok: false, error: "body must be a JSON object with event" }, 400);
       }
-      return jsonResponse({ ok: true, ...result.snapshot });
+      if ("by" in body) {
+        return jsonResponse({ ok: false, error: "the sender comes from sign-in, not from the body" }, 400);
+      }
+      const event = parseEvent(body.event);
+      if (event === undefined) {
+        return jsonResponse({ ok: false, error: "not a well-formed event" }, 400);
+      }
+      const { snapshot, ...outcome } = await stub.dispatch(route.id, event, by);
+      return jsonResponse({ ...outcome, ...snapshot }, outcome.ok ? 200 : 409);
     }
     return jsonResponse({ error: "method not allowed" }, 405);
   },

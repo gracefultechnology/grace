@@ -11,6 +11,7 @@ import { homeCalendarSignIn, type CalendarSource } from "../gen/app__calendars.e
 import { Instances } from "./instances.vibe"
 import { managedMailMissing, surfaceOwner } from "./managedReads.vibe"
 import { type WiFiPlugin, webView } from "./surfacePlugin.ts"
+import { sentBy } from "./actors.auth.vibe"
 
 export data Reply {
   Undo { notice: Notice }
@@ -60,29 +61,29 @@ const host = (wifi: WiFiPlugin | undefined, reminderPort?: ReminderPlugin) => La
     const expanded = assistant.presentation === "Expanded"
     const question = try proposals.get()
     const blocked = presented(try requests.get()).id !== 0 || (asking(question) && question.agreed === 0)
-    if (place !== n.place) try Effect.orDie(notices.send({ type: "move", place }, "Host"))
+    if (place !== n.place) try Effect.orDie(notices.send({ type: "move", place }, sentBy("Host")))
     if (place === "Background" && n.place !== "Background") try report(queued(n))
-    if (expanded !== n.expanded) try Effect.orDie(notices.send({ type: "expand", expanded }, "Host"))
-    if (blocked !== n.blocked) try Effect.orDie(notices.send({ type: "cover", blocked }, "App"))
+    if (expanded !== n.expanded) try Effect.orDie(notices.send({ type: "expand", expanded }, sentBy("Host")))
+    if (blocked !== n.blocked) try Effect.orDie(notices.send({ type: "cover", blocked }, sentBy("App")))
   }
 
   effect function expireAfter(notice: Notice) {
     const elapsed = lifetimeMs(notice.offer)
     try sleep(elapsed)
     uninterruptible {
-      const sent = serial(notices.send({ type: "expire", id: notice.id, elapsed }, "Host")) catch () => undefined
+      const sent = serial(notices.send({ type: "expire", id: notice.id, elapsed }, sentBy("Host"))) catch () => undefined
       if (sent !== undefined) try report([notice])
     }
   }
 
   effect function ended(event: Extract<Event, { type: "act" | "closeToast" }>) {
     const notice = (try notices.get()).shown.find((x) => x.id === event.id)
-    const sent = notices.send(event, "Person") catch () => undefined
+    const sent = notices.send(event, sentBy("Person")) catch () => undefined
     return sent === undefined ? undefined : notice
   }
 
   const connection = Stream.changes(Stream.concat(Stream.fromEffect(connected(wifi)), Stream.drop(Stream.changes(Stream.map(workspace.changes, (w) => w.device.connectivity === "Online")), 1)))
-  try fork.scoped Stream.runForEach(connection, (online) => Effect.orDie(notices.send({ type: "observeConnection", online }, "Host")))
+  try fork.scoped Stream.runForEach(connection, (online) => Effect.orDie(notices.send({ type: "observeConnection", online }, sentBy("Host"))))
   effect function causesOf(registry: Registry) {
     const mail: Stream.Stream<MailSource>[] = []
     const calendars: Stream.Stream<CalendarSource>[] = []
@@ -109,7 +110,7 @@ const host = (wifi: WiFiPlugin | undefined, reminderPort?: ReminderPlugin) => La
   const tablet = Stream.switchMap(accounts.changes, (registry) => Stream.unwrap(causesOf(registry)))
   const hosted = Stream.map(setups.changes, (s) => ({ signIn: "", noEmail: managedMailMissing(s) }))
   const causes = Stream.changesWith(Stream.switchMap(owners, (owner) => owner === "Ours" ? tablet : owner === "Hosted" ? hosted : Stream.make({ signIn: "", noEmail: false })), (a, b) => a.signIn === b.signIn && a.noEmail === b.noEmail)
-  try fork.scoped Stream.runForEach(causes, ({ signIn, noEmail }) => Effect.orDie(notices.send({ type: "observeAccounts", signIn, noEmail }, "Host")))
+  try fork.scoped Stream.runForEach(causes, ({ signIn, noEmail }) => Effect.orDie(notices.send({ type: "observeAccounts", signIn, noEmail }, sentBy("Host"))))
   const workspaceView = Stream.changesWith(
     Stream.map(workspace.changes, ({ device, assistant }) => ({ surface: device.surface, readiness: device.readiness, expanded: assistant.presentation === "Expanded" })),
     (a, b) => a.surface === b.surface && a.readiness === b.readiness && a.expanded === b.expanded
@@ -135,7 +136,7 @@ const host = (wifi: WiFiPlugin | undefined, reminderPort?: ReminderPlugin) => La
       (listener) => Option.isSome(listener) ? Effect.ignore(tryPromise(() => listener.value.remove())) : Effect.void,
     ))
     effect function remove(subject: string) {
-      notices.send({ type: "dismissReminder", subject }, "App") catch () => undefined
+      notices.send({ type: "dismissReminder", subject }, sentBy("App")) catch () => undefined
       known.delete(subject)
     }
     const reminderTimeout = "5 seconds"
@@ -169,7 +170,7 @@ const host = (wifi: WiFiPlugin | undefined, reminderPort?: ReminderPlugin) => La
           const label = reminderLabel(reminder)
           let subject = label
           for (let i = 2; known.has(subject); i++) subject = label + " (" + i + ")"
-          const admitted = notices.send({ type: "remind", subject }, "App") catch () => undefined
+          const admitted = notices.send({ type: "remind", subject }, sentBy("App")) catch () => undefined
           if (admitted !== undefined) {
             known.set(subject, reminder.id)
             knownIds.add(reminder.id)
@@ -205,7 +206,7 @@ const host = (wifi: WiFiPlugin | undefined, reminderPort?: ReminderPlugin) => La
 
   return {
     effect raise(notice: Omit<Notice, "id">) {
-      return queued(try serial(notices.send({ type: "raise", ...notice }, "App"))).at(-1)?.id
+      return queued(try serial(notices.send({ type: "raise", ...notice }, sentBy("App")))).at(-1)?.id
     },
     effect act(id: number) {
       const notice = try serial(ended({ type: "act", id }))

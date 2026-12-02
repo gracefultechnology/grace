@@ -9,6 +9,7 @@ import type { Folder, MessageChange } from "../gen/app__emailItem.ts";
 import { type Files, hasFile, type SavedFile } from "../gen/app__files.ts";
 import { type MailBanner, type MailSource, type Row, accountRows, banners, draftsIn, folderRows, fromChoices, openSource, outboxCount, outboxRows, showsConnect, showsMail, showsOutbox, startFrom, undoable, unreadIn } from "../gen/app__mailboxes.ts";
 import type { Event as WorkspaceEvent } from "../gen/app__workspace.ts";
+import { networkStepEvent } from "./NoInternet.tsx";
 import type { Attached, MailContent } from "./connector.vibe";
 import { EmailCompose } from "./EmailCompose.tsx";
 import { chooseMailLink, type LinkChoice } from "./mailLink.vibe";
@@ -197,6 +198,7 @@ function Mail({ registry, accountCan, accountSend, boxes, ...props }: MailProps)
   const home: WorkspaceEvent = { type: "visit", destination: "Home" };
   const frame = { onClose: fire(home), closeLabel: close, ...props };
   const accountSettings: WorkspaceEvent = { type: "chooseSettingsPage", page: "EmailCalendarSettings" };
+  const networkEvent = networkStepEvent(workspace.device.connectivity);
   if (showsConnect(registry))
     return <MailApp noAccount folder="inbox" messages={[]} onConnect={fire(accountSettings)} onAskGrace={askGrace("connectEmail")} {...frame} />;
 
@@ -322,7 +324,7 @@ function Mail({ registry, accountCan, accountSend, boxes, ...props }: MailProps)
     <MailApp folder={outbox ? "outbox" : folderOf(folder)} counts={{ inbox: unreadIn(registry, sources, 0), drafts: draftsIn(registry, sources), outbox: waitingCount }}
       guide={rowGuide} accounts={rows} account={registry.inboxFilter || undefined} banners={notes.length ? notes : undefined} messages={visibleMessages} toast={toast}
       onWrite={writable ? offer(shown.find((b) => b.id === startFrom(registry, sources, "")) ?? shown[0], { type: "startDraft", reply: false }) : undefined}
-      status={shownBanners.some((b) => b.kind === "OfflineBanner") ? "offline" : failed.length ? "failed" : "ready"}
+      status={shownBanners.some((b) => b.kind === "OfflineBanner") ? (workspace.device.connectivity === "WifiOnly" ? "noInternet" : "offline") : failed.length ? "failed" : "ready"}
       query={shownQuery}
       onQueryChange={(next) => {
         setSearchDraft((prev) => ({
@@ -351,7 +353,7 @@ function Mail({ registry, accountCan, accountSend, boxes, ...props }: MailProps)
         const event: MailEvent = outbox ? { type: "reopenQueued", operationId: ref } : { type: "readMail", kind: "OpenMessage", ref, approved: true };
         if (box?.can(event)) void box.send(event);
       }}
-      onFixWifi={askGrace("fixWifi")} {...frame} />
+      onConnectWifi={fire(networkEvent)} onGetHelp={fire(networkEvent)} {...frame} />
   );
 }
 

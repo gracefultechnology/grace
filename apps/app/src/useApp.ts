@@ -53,6 +53,7 @@ import type { NoticeServices } from "./notices.vibe";
 import type { EntryDetails } from "../gen/app__calendar.ts";
 import { type CalendarSource, type CalRow, homeCalendarHint, homeCalendarStatus, type HomeCalendarStatus, managedHomeCalendarStatus, shownReminders, tabletKey, upcoming } from "../gen/app__calendars.ts";
 import { type HomeMailStatus, type MailSource, type Row as MailRow, homeRows, homeStatus, managedHomeStatus, showsMail } from "../gen/app__mailboxes.ts";
+import { sentBy } from "./actors.auth.vibe";
 
 export type Runtime = ManagedRuntime.ManagedRuntime<Workspaces | PageLayers | WebsiteRequests | PageHost | Keyboard | Setup | AccountActions | ManagedReads | FileLibrary | SpeechActions | PasswordView | Passwords | ReplyControls | Agent | Conversation | BrowserGuide | GuidedRecovery | Walkthrough | CalendarNews | Accounts | Proposal | Instances | SignIns | NoticeServices | Library | MailChoices | CarePlatform, never>;
 type RuntimeEnv = Runtime extends ManagedRuntime.ManagedRuntime<infer Env, never> ? Env : never;
@@ -595,7 +596,7 @@ export function workspaceActionsFor(runtime: Runtime): WorkspaceActions {
   if (known) return known;
   const current = () => runtime.runSync(Effect.flatMap(Effect.service(Workspaces), (m) => m.get()));
   const sendRaw = (event: Event, by: WorkspaceActor) =>
-    runtime.runPromiseExit(Workspaces.use((machine) => machine.send(event, by)));
+    runtime.runPromiseExit(Workspaces.use((machine) => machine.send(event, sentBy(by))));
   const send = async (event: Event, by: WorkspaceActor = "Person") => {
     if (event.type === "openGrace") await runtime.runPromise(Effect.flatMap(Effect.service(GuidedRecovery), (r) => r.beforeOpen()));
     if (event.type === "abandonTask" && by === "Person") {
@@ -716,7 +717,7 @@ export function useAccounts() {
   return useMemo(() => ({
     accounts,
     can: (event: AccountEvent) => can(event, "AccountPerson"),
-    send: (event: AccountEvent) => send(event, "AccountPerson"),
+    send: (event: AccountEvent) => send(event, sentBy("AccountPerson")),
   }), [accounts, can, send]);
 }
 
@@ -747,7 +748,7 @@ export function useProposal() {
   return useMemo(() => ({
     proposal,
     can: (event: ProposalEvent) => can(event, "Person"),
-    send: (event: ProposalEvent) => send(event, "Person"),
+    send: (event: ProposalEvent) => send(event, sentBy("Person")),
   }), [proposal, can, send]);
 }
 
@@ -908,7 +909,7 @@ function useMailbox(id: number) {
     id,
     state,
     can: (event: MailEvent) => can(event, "MailUser"),
-    send: (event: MailEvent) => send(event, "MailUser"),
+    send: (event: MailEvent) => send(event, sentBy("MailUser")),
   }, [id, state, can, send]);
 }
 
@@ -919,7 +920,7 @@ function useCalendar(key: number) {
     key,
     state,
     can: (event: CalendarEvent) => can(event, "ViewUser"),
-    send: (event: CalendarEvent) => send(event, "ViewUser"),
+    send: (event: CalendarEvent) => send(event, sentBy("ViewUser")),
     settled: (id: string) => runtime.runPromise(Effect.flatMap(Effect.service(CalendarMachine), (box) => settled(box, id))),
     current: () => runtime.runPromise(Effect.flatMap(Effect.service(CalendarMachine), (box) => box.get())),
   }, [key, runtime, state, can, send]);
