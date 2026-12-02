@@ -58,8 +58,8 @@ The new reference blocks Internet and Email launches while offline
 (1878–1882). It also expects Grace to help reconnect (1858–1870, 2110–2111,
 2227). The model therefore distinguishes actual host reasoning availability
 from network connectivity. Reasoning and speech both run in the cloud, so
-offline Ask Grace shows one sentence and Fix Wi-Fi is a written list of steps
-(decision 6). Previously retained mail
+offline Ask Grace greys and shows one sentence, and Connect opens Settings ›
+Wi-Fi (decision 6). Previously retained mail
 must not be discarded because new mail cannot refresh.
 
 Wi-Fi and Volume are popovers over the current surface, with a close button,

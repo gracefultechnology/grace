@@ -9,10 +9,17 @@ function latestTop(list: HTMLElement, compact?: boolean) {
   const isCompact = compact ?? Boolean(list.closest("[data-size=compact]"));
   if (!isCompact) return end;
   const last = list.lastElementChild;
-  if (!(last instanceof HTMLElement) || last.hasAttribute("data-answers")) return end;
+  if (!(last instanceof HTMLElement)) return end;
   const style = getComputedStyle(list);
   const above = parseFloat(style.paddingTop) || 0;
   const view = list.clientHeight - above - (parseFloat(style.paddingBottom) || 0);
+  if (last.hasAttribute("data-answers")) {
+    const prev = last.previousElementSibling;
+    if (!(prev instanceof HTMLElement) || prev.getAttribute("role") !== "group") return end;
+    const blockHeight = last.offsetTop + last.offsetHeight - prev.offsetTop;
+    const top = prev.offsetTop - above - Math.max(0, (view - blockHeight) / 2);
+    return Math.min(end, Math.max(0, top));
+  }
   let top = last.offsetTop - above - Math.max(0, (view - last.offsetHeight) / 2);
   const rest = last.querySelector("[data-rest]")?.getClientRects()[0];
   if (rest) {
@@ -81,10 +88,10 @@ export function GraceMessages({
         className={cn(
           focusRing,
           "focus-visible:-outline-offset-3",
-          "relative flex min-h-0 flex-1 flex-col justify-start gap-4 overflow-y-auto px-4 pt-[88px] pb-24 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+          "relative flex min-h-0 flex-1 flex-col justify-start gap-4 overflow-y-auto px-4 pt-[88px] pb-24 scroll-pt-[88px] scroll-pb-24 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
           "group-data-[size]/grace:px-8",
-          "group-data-[size=expanded]/grace:pt-[104px] group-data-[size=expanded]/grace:pb-[max(calc(var(--spacing)*28),calc(var(--grace-dock-height,0px)_+_var(--spacing)*8))]",
-          "group-data-[size=compact]/grace:pt-[108px] group-data-[size=compact]/grace:pb-[max(calc(var(--spacing)*30),calc(var(--grace-dock-height,0px)_+_var(--spacing)*8))]",
+          "group-data-[size=expanded]/grace:pt-[104px] group-data-[size=expanded]/grace:scroll-pt-[104px] group-data-[size=expanded]/grace:pb-[max(calc(var(--spacing)*28),calc(var(--grace-dock-height,0px)_+_var(--spacing)*8))]",
+          "group-data-[size=compact]/grace:pt-[108px] group-data-[size=compact]/grace:scroll-pt-[108px] group-data-[size=compact]/grace:pb-[max(calc(var(--spacing)*30),calc(var(--grace-dock-height,0px)_+_var(--spacing)*8))]",
           className,
         )}
         {...props}
