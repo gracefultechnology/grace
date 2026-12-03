@@ -1,69 +1,61 @@
-# Medication schedules, adherence alerts and pharmacy refills
+# Medicines, supply and pharmacy refills
 
-Grace coordinates verified medication schedules, dose reminders, caregiver missed-dose escalations and pharmacy refill requests while remaining strictly outside FDA Software as a Medical Device (SaMD) boundaries. Grace never modifies a dosage or makes a clinical diagnosis, strips patient identity before querying public drug-information databases (RxNorm and openFDA), initiates refills only at or within 7 days of supply remaining and escalates zero-refill prescriptions, controlled substances and copay spikes to a human concierge or caregiver.
+Grace keeps the household's list of medicines, each keyed by its id, with how many days of supply are left, the refills the prescription has, whether it is a controlled substance and the copay the pharmacy usually charges. Reminders reads this list for its medicine reminders, and each dose marked done lowers the supply. When a medicine is down to 7 days or less, Grace offers a refill; the person's own tap on the offer, or a caregiver's in the Companion, asks the pharmacy, never Grace. A prescription with no refills left, a controlled substance (which also needs in-person pickup with ID) and a copay far above the usual go to a human concierge or the caregiver instead. A refill is ready only when the pharmacy confirms it. Grace stays outside FDA Software as a Medical Device boundaries: she never changes a dose or makes a diagnosis, and drug-label lookups in RxNorm and openFDA never carry the person's identity.
 
-## Story: Track verified medication schedules, adherence and non-SaMD drug lookups
+## Story: Keep the list of medicines and look up labels without identity
 
-> As an older adult or caregiver, I want reminders only from a schedule we verified, escalation to my caregiver if I miss a dose, plain-language drug label lookups that never leak my identity and a strict guarantee that Grace never changes my dose or diagnoses me.
+> As an older adult or caregiver, I want the medicines we verified listed once, with their supply, plain-language label lookups that never leak my identity, and a strict guarantee that Grace never changes my dose or diagnoses me.
 
-### Only verified schedules trigger reminders, drug lookups strip patient identity and clinical dosing or diagnosis is forbidden
+### Only the household adds a medicine, drug lookups carry no identity and dosing or diagnosis is forbidden
 
-`SecretPatientIdentity` statically prevents the older adult's identity from entering `lastDrugLookupQuery` or any emitted `LookupDrugInfo` effect. `allowedNonSamdAction` deterministically permits logistics actions (`RemindDose`, `LookupLabel`, `RequestRefill`) and forbids `ModifyDosage` and `ClinicalDiagnosis`.
+The person or a caregiver adds a verified medicine to the list under a new id: its RxNorm code, the days of supply, the refills left, whether it is controlled and the usual copay. The person's identity is a secret: it reaches no lookup and no field the rest of Grace reads. A label lookup sends only an RxNorm code. `allowedNonSamdAction` permits reminding, looking up a label and requesting a refill, and forbids changing a dose and making a diagnosis.
 
 ```quint
 type SecretPatientIdentity = str
 type MedActor = SeniorOwner | PrimaryCaregiver | CaregiverEditor | MedAssistant | PharmacyObserver | ConciergeHuman
-type ScheduleStatus = ScheduleUnverified | ScheduleVerified
-type DoseStatus = DosePending | DoseReminded | DoseSnoozed | DoseTaken | DoseSkipped | DoseMissedEscalated
+type RefillTap = NoTap | PersonTap | CaregiverTap
 type RefillStatus = RefillIdle | RefillRequested | RefillHumanEscalated | RefillReadyForPickup | RefillCompleted
 type EscalationReason = NoEscalation | ZeroRefillsLeft | ControlledSubstance | CopaySpike
 type ClinicalAction = RemindDose | LookupLabel | RequestRefill | ModifyDosage | ClinicalDiagnosis
 
-type MedicationRoutine = {
-  scheduleStatus: ScheduleStatus,
-  doseStatus: DoseStatus,
-  snoozeCount: int,
-  caregiverMissedDoseAlerted: bool,
+type Medicine = {
+  medId: str,
+  name: str,
+  rxCui: str,
   daysSupplyRemaining: int,
   refillsRemaining: int,
   isControlledSubstance: bool,
   inPersonIdPickupRequired: bool,
   expectedCopayCents: int,
   observedCopayCents: int,
-  copaySpikeThresholdCents: int,
   refillStatus: RefillStatus,
   escalationReason: EscalationReason,
-  rxCui: str,
-  lastDrugLookupQuery: str,
-  patientIdentity: SecretPatientIdentity,
+  requestedBy: RefillTap,
   pharmacyConfirmationRef: str
 }
 
-type MedEffect = LookupDrugInfo({ rxcui: str })
-type MedStep = { state: MedicationRoutine, out: List[MedEffect] }
+type Medicines = {
+  meds: List[Medicine],
+  copaySpikeThresholdCents: int,
+  lastDrugLookupQuery: str,
+  patientIdentity: SecretPatientIdentity
+}
 
-pure val initial: MedicationRoutine = {
-  scheduleStatus: ScheduleUnverified,
-  doseStatus: DosePending,
-  snoozeCount: 0,
-  caregiverMissedDoseAlerted: false,
-  daysSupplyRemaining: 0,
-  refillsRemaining: 0,
-  isControlledSubstance: false,
-  inPersonIdPickupRequired: false,
-  expectedCopayCents: 0,
-  observedCopayCents: 0,
+type MedEffect = LookupDrugInfo({ rxcui: str })
+type MedStep = { state: Medicines, out: List[MedEffect] }
+
+pure val initial: Medicines = {
+  meds: List(),
   copaySpikeThresholdCents: 5000,
-  refillStatus: RefillIdle,
-  escalationReason: NoEscalation,
-  rxCui: "",
   lastDrugLookupQuery: "",
-  patientIdentity: "",
-  pharmacyConfirmationRef: ""
+  patientIdentity: ""
 }
 
 pure def isMedHousehold(by: MedActor): bool =
   by == SeniorOwner or by == PrimaryCaregiver or by == CaregiverEditor
+
+pure def refillTapOf(by: MedActor): RefillTap =
+  if (by == SeniorOwner) PersonTap else if (by == PrimaryCaregiver or by == CaregiverEditor) CaregiverTap else NoTap
 
 pure def allowedNonSamdAction(act: ClinicalAction): bool =
   match act {
@@ -74,8 +66,12 @@ pure def allowedNonSamdAction(act: ClinicalAction): bool =
     | ClinicalDiagnosis => false
   }
 
-pure def canVerifySchedule(
-  m: MedicationRoutine,
+pure def hasMedicine(m: Medicines, medId: str): bool = m.meds.some(x => x.medId == medId)
+
+pure def canAddMedicine(
+  m: Medicines,
+  medId: str,
+  name: str,
   rxCui: str,
   daysSupply: int,
   refillsLeft: int,
@@ -83,11 +79,13 @@ pure def canVerifySchedule(
   expectedCopay: int,
   by: MedActor
 ): bool =
-  m.scheduleStatus == ScheduleUnverified and isMedHousehold(by) and
+  isMedHousehold(by) and medId != "" and not(hasMedicine(m, medId)) and name != "" and
   rxCui != "" and daysSupply > 0 and refillsLeft >= 0 and expectedCopay >= 0
 
-pure def verifySchedule(
-  m: MedicationRoutine,
+pure def addMedicine(
+  m: Medicines,
+  medId: str,
+  name: str,
   rxCui: str,
   daysSupply: int,
   refillsLeft: int,
@@ -95,167 +93,169 @@ pure def verifySchedule(
   expectedCopay: int,
   patientId: SecretPatientIdentity,
   by: MedActor
-): MedicationRoutine =
+): Medicines =
   { ...m,
-    scheduleStatus: ScheduleVerified,
-    rxCui: rxCui,
-    daysSupplyRemaining: daysSupply,
-    refillsRemaining: refillsLeft,
-    isControlledSubstance: controlled,
-    inPersonIdPickupRequired: controlled,
-    expectedCopayCents: expectedCopay,
-    observedCopayCents: expectedCopay,
-    patientIdentity: patientId }
+    patientIdentity: patientId,
+    meds: m.meds.append({
+      medId: medId,
+      name: name,
+      rxCui: rxCui,
+      daysSupplyRemaining: daysSupply,
+      refillsRemaining: refillsLeft,
+      isControlledSubstance: controlled,
+      inPersonIdPickupRequired: controlled,
+      expectedCopayCents: expectedCopay,
+      observedCopayCents: expectedCopay,
+      refillStatus: RefillIdle,
+      escalationReason: NoEscalation,
+      requestedBy: NoTap,
+      pharmacyConfirmationRef: ""
+    }) }
 
-pure def canSendDoseReminder(m: MedicationRoutine, by: MedActor): bool =
-  m.scheduleStatus == ScheduleVerified and
-  (m.doseStatus == DosePending or m.doseStatus == DoseSnoozed) and
-  by == MedAssistant
+pure def canLookupDrugInfo(m: Medicines, queryRxCui: str, by: MedActor): bool =
+  queryRxCui != "" and m.meds.some(x => x.rxCui == queryRxCui) and (by == MedAssistant or isMedHousehold(by))
 
-pure def sendDoseReminder(m: MedicationRoutine, by: MedActor): MedicationRoutine =
-  { ...m, doseStatus: DoseReminded }
-
-pure def canSnoozeDose(m: MedicationRoutine, by: MedActor): bool =
-  m.scheduleStatus == ScheduleVerified and m.doseStatus == DoseReminded and
-  m.snoozeCount < 2 and by == SeniorOwner
-
-pure def snoozeDose(m: MedicationRoutine, by: MedActor): MedicationRoutine =
-  { ...m, doseStatus: DoseSnoozed, snoozeCount: m.snoozeCount + 1 }
-
-pure def canRecordDoseTaken(m: MedicationRoutine, by: MedActor): bool =
-  m.scheduleStatus == ScheduleVerified and
-  (m.doseStatus == DoseReminded or m.doseStatus == DoseSnoozed) and
-  isMedHousehold(by)
-
-pure def recordDoseTaken(m: MedicationRoutine, by: MedActor): MedicationRoutine =
-  { ...m, doseStatus: DoseTaken, snoozeCount: 0, caregiverMissedDoseAlerted: false }
-
-pure def canRecordDoseSkipped(m: MedicationRoutine, by: MedActor): bool =
-  m.scheduleStatus == ScheduleVerified and
-  (m.doseStatus == DoseReminded or m.doseStatus == DoseSnoozed) and
-  isMedHousehold(by)
-
-pure def recordDoseSkipped(m: MedicationRoutine, by: MedActor): MedicationRoutine =
-  { ...m, doseStatus: DoseSkipped }
-
-pure def canEscalateMissedDose(m: MedicationRoutine, by: MedActor): bool =
-  m.scheduleStatus == ScheduleVerified and
-  (m.doseStatus == DoseReminded or m.doseStatus == DoseSnoozed) and
-  by == MedAssistant
-
-pure def escalateMissedDose(m: MedicationRoutine, by: MedActor): MedicationRoutine =
-  { ...m, doseStatus: DoseMissedEscalated, caregiverMissedDoseAlerted: true }
-
-pure def canLookupDrugInfo(m: MedicationRoutine, queryRxCui: str, by: MedActor): bool =
-  m.scheduleStatus == ScheduleVerified and queryRxCui != "" and
-  (by == MedAssistant or isMedHousehold(by))
-
-pure def lookupDrugInfo(m: MedicationRoutine, queryRxCui: str, by: MedActor): MedStep = {
+pure def lookupDrugInfo(m: Medicines, queryRxCui: str, by: MedActor): MedStep = {
   state: { ...m, lastDrugLookupQuery: queryRxCui },
   out: List(LookupDrugInfo({ rxcui: queryRxCui }))
 }
 
-pure def alwaysUnverifiedScheduleBlocksActivity(m: MedicationRoutine): bool =
-  (m.scheduleStatus == ScheduleUnverified implies
-    m.doseStatus == DosePending and m.refillStatus == RefillIdle and
-    not(m.caregiverMissedDoseAlerted) and m.lastDrugLookupQuery == "" and
-    not(m.isControlledSubstance) and not(m.inPersonIdPickupRequired)) and
-  m.snoozeCount >= 0 and m.snoozeCount <= 2 and
-  m.daysSupplyRemaining >= 0 and m.refillsRemaining >= 0 and
-  m.expectedCopayCents >= 0 and m.observedCopayCents >= 0 and m.copaySpikeThresholdCents > 0
+pure def medicineIsSound(x: Medicine): bool =
+  x.medId != "" and x.name != "" and x.rxCui != "" and
+  x.daysSupplyRemaining >= 0 and x.refillsRemaining >= 0 and
+  x.expectedCopayCents >= 0 and x.observedCopayCents >= 0
 
-pure def alwaysMissedDoseAlertsCaregiver(m: MedicationRoutine): bool =
-  m.doseStatus == DoseMissedEscalated implies m.caregiverMissedDoseAlerted
+pure def alwaysEveryMedicineIsWellFormed(m: Medicines): bool =
+  m.copaySpikeThresholdCents > 0 and m.meds.every(x => medicineIsSound(x))
 
-pure def alwaysDrugLookupStripsPatientIdentity(m: MedicationRoutine): bool =
-  m.lastDrugLookupQuery != "" implies m.scheduleStatus == ScheduleVerified
+pure def alwaysDrugLookupStripsPatientIdentity(m: Medicines): bool =
+  m.lastDrugLookupQuery != "" implies m.meds.some(x => x.rxCui == m.lastDrugLookupQuery)
 
-pure def alwaysNoDosageModificationOrClinicalDiagnosis(m: MedicationRoutine): bool =
+pure def alwaysNoDosageModificationOrClinicalDiagnosis(m: Medicines): bool =
   not(allowedNonSamdAction(ModifyDosage)) and not(allowedNonSamdAction(ClinicalDiagnosis))
 
 pure def lawNonSamdForbidsDosageChangeAndDiagnosis(act: ClinicalAction): bool =
   (act == ModifyDosage or act == ClinicalDiagnosis) implies not(allowedNonSamdAction(act))
 ```
 
-## Story: Coordinate T-7 day pharmacy refills and escalate exceptions
+### Each dose marked done lowers the supply, and the refill offer shows at 7 days or less
 
-> As a caregiver, I want Grace to trigger routine pharmacy refill requests starting 7 days before supply runs out, automatically escalate zero-refill prescriptions, controlled substances (flagging in-person ID pickup) and unexpected copay spikes and mark a refill ready only on observed pharmacy confirmation.
-
-### Refill automation halts and escalates on zero refills, controlled substances or copay spikes
-
-A pharmacy refill request may begin only once `daysSupplyRemaining <= 7`. If `refillsRemaining == 0`, Grace immediately escalates with `ZeroRefillsLeft`. If `isControlledSubstance` is true, Grace flags `inPersonIdPickupRequired` and escalates with `ControlledSubstance`. When an automated pharmacy response reports an observed copay exceeding `expectedCopayCents + copaySpikeThresholdCents`, Grace escalates with `CopaySpike` rather than proceeding silently.
+Reminders lowers a medicine's supply as its doses are marked done, never below zero. A medicine with 7 days of supply or less and no refill under way shows the refill offer on its reminder and on the Delivery Medicine tile.
 
 ```quint
-pure def canAdvanceDaysSupply(m: MedicationRoutine, daysElapsed: int, by: MedActor): bool =
-  m.scheduleStatus == ScheduleVerified and daysElapsed > 0 and
-  daysElapsed <= m.daysSupplyRemaining and by == MedAssistant
+pure def canAdvanceDaysSupply(m: Medicines, medId: str, daysElapsed: int, by: MedActor): bool =
+  by == MedAssistant and daysElapsed > 0 and
+  m.meds.some(x => x.medId == medId and daysElapsed <= x.daysSupplyRemaining)
 
-pure def advanceDaysSupply(m: MedicationRoutine, daysElapsed: int, by: MedActor): MedicationRoutine =
-  { ...m,
-    daysSupplyRemaining: m.daysSupplyRemaining - daysElapsed,
-    doseStatus: DosePending,
-    snoozeCount: 0 }
+pure def advanceDaysSupply(m: Medicines, medId: str, daysElapsed: int, by: MedActor): Medicines =
+  { ...m, meds: m.meds.listMap(x =>
+      if (x.medId == medId and daysElapsed > 0 and daysElapsed <= x.daysSupplyRemaining)
+        { ...x, daysSupplyRemaining: x.daysSupplyRemaining - daysElapsed }
+      else x) }
 
-pure def canRequestPharmacyRefill(m: MedicationRoutine, by: MedActor): bool =
-  m.scheduleStatus == ScheduleVerified and m.refillStatus == RefillIdle and
-  m.daysSupplyRemaining <= 7 and (by == MedAssistant or isMedHousehold(by))
+pure def refillOffered(x: Medicine): bool =
+  x.daysSupplyRemaining <= 7 and (x.refillStatus == RefillIdle or x.refillStatus == RefillCompleted)
 
-pure def requestPharmacyRefill(m: MedicationRoutine, by: MedActor): MedicationRoutine =
-  if (m.refillsRemaining == 0)
-    { ...m, refillStatus: RefillHumanEscalated, escalationReason: ZeroRefillsLeft }
-  else if (m.isControlledSubstance)
-    { ...m, refillStatus: RefillHumanEscalated, escalationReason: ControlledSubstance, inPersonIdPickupRequired: true }
-  else
-    { ...m, refillStatus: RefillRequested, escalationReason: NoEscalation }
+pure def medicinesToRefill(m: Medicines): List[str] =
+  m.meds.select(x => refillOffered(x)).listMap(x => x.medId)
 
-pure def canReportPharmacyResponse(m: MedicationRoutine, observedCopay: int, confirmationRef: str, by: MedActor): bool =
-  m.scheduleStatus == ScheduleVerified and m.refillStatus == RefillRequested and
-  observedCopay >= 0 and by == PharmacyObserver and
-  (observedCopay <= m.expectedCopayCents + m.copaySpikeThresholdCents implies confirmationRef != "")
-
-pure def reportPharmacyResponse(m: MedicationRoutine, observedCopay: int, confirmationRef: str, by: MedActor): MedicationRoutine =
-  if (observedCopay > m.expectedCopayCents + m.copaySpikeThresholdCents)
-    { ...m, refillStatus: RefillHumanEscalated, escalationReason: CopaySpike, observedCopayCents: observedCopay }
-  else
-    { ...m, refillStatus: RefillReadyForPickup, observedCopayCents: observedCopay, pharmacyConfirmationRef: confirmationRef }
-
-pure def canResolveEscalatedRefill(m: MedicationRoutine, confirmationRef: str, by: MedActor): bool =
-  m.scheduleStatus == ScheduleVerified and m.refillStatus == RefillHumanEscalated and
-  confirmationRef != "" and (by == ConciergeHuman or by == PrimaryCaregiver)
-
-pure def resolveEscalatedRefill(m: MedicationRoutine, confirmationRef: str, by: MedActor): MedicationRoutine =
-  { ...m, refillStatus: RefillReadyForPickup, pharmacyConfirmationRef: confirmationRef }
-
-pure def canCompleteRefillPickup(m: MedicationRoutine, by: MedActor): bool =
-  m.scheduleStatus == ScheduleVerified and m.refillStatus == RefillReadyForPickup and
-  (isMedHousehold(by) or by == PharmacyObserver)
-
-pure def completeRefillPickup(m: MedicationRoutine, by: MedActor): MedicationRoutine =
-  { ...m,
-    refillStatus: RefillCompleted,
-    refillsRemaining: if (m.refillsRemaining > 0) m.refillsRemaining - 1 else 0,
-    daysSupplyRemaining: m.daysSupplyRemaining + 30 }
-
-pure def alwaysAutoRefillRespectsSevenDayWindowAndSafety(m: MedicationRoutine): bool =
-  m.refillStatus == RefillRequested implies
-    m.scheduleStatus == ScheduleVerified and m.daysSupplyRemaining <= 7 and
-    m.refillsRemaining > 0 and not(m.isControlledSubstance)
-
-pure def alwaysControlledSubstanceFlagsInPersonPickup(m: MedicationRoutine): bool =
-  m.isControlledSubstance implies m.inPersonIdPickupRequired
-
-pure def alwaysEscalatedRefillHasReason(m: MedicationRoutine): bool =
-  m.refillStatus == RefillHumanEscalated implies m.escalationReason != NoEscalation
-
-pure def alwaysReadyOrCompletedRefillHasConfirmation(m: MedicationRoutine): bool =
-  (m.refillStatus == RefillReadyForPickup or m.refillStatus == RefillCompleted) implies
-    m.pharmacyConfirmationRef != ""
+pure def sometimesRefillOffered(m: Medicines): bool =
+  medicinesToRefill(m).length() > 0
 ```
 
-### Adherence flows, drug lookups and all three refill escalation paths are reachable
+## Story: Refill a medicine with my own tap
+
+> As an older adult, when a medicine runs low I want Grace to offer a refill and my own tap to ask the pharmacy, with anything unusual going to a person, and the refill shown ready only when the pharmacy says so.
+
+### Only the person's own tap, or a caregiver's in the Companion, asks the pharmacy for a refill
+
+`requestPharmacyRefill` is the tap on the refill offer, at 7 days of supply or less. With refills left and no controlled substance it asks the pharmacy. With no refills left it goes to a human with `ZeroRefillsLeft`; a controlled substance goes to a human with `ControlledSubstance` and needs in-person pickup with ID. Changed by the owner's decision of 2026-11-30 (DEC 21): before it, Grace's medication assistant could start a refill on its own.
 
 ```quint
-pure val rxCuiValues = Set("", "314076")
+pure def mayRequestRefill(x: Medicine): bool =
+  x.daysSupplyRemaining <= 7 and (x.refillStatus == RefillIdle or x.refillStatus == RefillCompleted)
+
+pure def canRequestPharmacyRefill(m: Medicines, medId: str, by: MedActor): bool =
+  isMedHousehold(by) and m.meds.some(x => x.medId == medId and mayRequestRefill(x))
+
+pure def requestPharmacyRefill(m: Medicines, medId: str, by: MedActor): Medicines =
+  { ...m, meds: m.meds.listMap(x =>
+      if (x.medId == medId and mayRequestRefill(x))
+        (if (x.refillsRemaining == 0)
+          { ...x, refillStatus: RefillHumanEscalated, escalationReason: ZeroRefillsLeft, requestedBy: refillTapOf(by), pharmacyConfirmationRef: "" }
+        else if (x.isControlledSubstance)
+          { ...x, refillStatus: RefillHumanEscalated, escalationReason: ControlledSubstance, inPersonIdPickupRequired: true, requestedBy: refillTapOf(by), pharmacyConfirmationRef: "" }
+        else
+          { ...x, refillStatus: RefillRequested, escalationReason: NoEscalation, requestedBy: refillTapOf(by), pharmacyConfirmationRef: "" })
+      else x) }
+
+pure def refillWasTapped(x: Medicine): bool =
+  (x.refillStatus != RefillIdle implies x.requestedBy != NoTap) and
+  (x.refillStatus == RefillIdle implies x.requestedBy == NoTap)
+
+pure def alwaysOnlyATapRequestsARefill(m: Medicines): bool =
+  m.meds.every(x => refillWasTapped(x))
+```
+
+### Refills escalate on zero refills, controlled substances or copay spikes, and are ready only on the pharmacy's confirmation
+
+When the pharmacy's response reports a copay above the usual by more than the threshold, the refill goes to a human with `CopaySpike` rather than going ahead. Otherwise the pharmacy's confirmation makes it ready for pickup. A human concierge or the primary caregiver resolves an escalated refill with the pharmacy's confirmation. Picking it up adds 30 days of supply and uses one refill.
+
+```quint
+pure def canReportPharmacyResponse(m: Medicines, medId: str, observedCopay: int, confirmationRef: str, by: MedActor): bool =
+  by == PharmacyObserver and observedCopay >= 0 and
+  m.meds.some(x => x.medId == medId and x.refillStatus == RefillRequested and
+    (observedCopay <= x.expectedCopayCents + m.copaySpikeThresholdCents implies confirmationRef != ""))
+
+pure def reportPharmacyResponse(m: Medicines, medId: str, observedCopay: int, confirmationRef: str, by: MedActor): Medicines =
+  { ...m, meds: m.meds.listMap(x =>
+      if (x.medId == medId and x.refillStatus == RefillRequested and
+          (observedCopay <= x.expectedCopayCents + m.copaySpikeThresholdCents implies confirmationRef != ""))
+        (if (observedCopay > x.expectedCopayCents + m.copaySpikeThresholdCents)
+          { ...x, refillStatus: RefillHumanEscalated, escalationReason: CopaySpike, observedCopayCents: observedCopay }
+        else
+          { ...x, refillStatus: RefillReadyForPickup, observedCopayCents: observedCopay, pharmacyConfirmationRef: confirmationRef })
+      else x) }
+
+pure def canResolveEscalatedRefill(m: Medicines, medId: str, confirmationRef: str, by: MedActor): bool =
+  confirmationRef != "" and (by == ConciergeHuman or by == PrimaryCaregiver) and
+  m.meds.some(x => x.medId == medId and x.refillStatus == RefillHumanEscalated)
+
+pure def resolveEscalatedRefill(m: Medicines, medId: str, confirmationRef: str, by: MedActor): Medicines =
+  { ...m, meds: m.meds.listMap(x =>
+      if (x.medId == medId and x.refillStatus == RefillHumanEscalated and confirmationRef != "")
+        { ...x, refillStatus: RefillReadyForPickup, pharmacyConfirmationRef: confirmationRef }
+      else x) }
+
+pure def canCompleteRefillPickup(m: Medicines, medId: str, by: MedActor): bool =
+  (isMedHousehold(by) or by == PharmacyObserver) and m.meds.some(x => x.medId == medId and x.refillStatus == RefillReadyForPickup)
+
+pure def completeRefillPickup(m: Medicines, medId: str, by: MedActor): Medicines =
+  { ...m, meds: m.meds.listMap(x =>
+      if (x.medId == medId and x.refillStatus == RefillReadyForPickup)
+        { ...x,
+          refillStatus: RefillCompleted,
+          refillsRemaining: if (x.refillsRemaining > 0) x.refillsRemaining - 1 else 0,
+          daysSupplyRemaining: x.daysSupplyRemaining + 30 }
+      else x) }
+
+pure def refillIsSafe(x: Medicine): bool =
+  (x.refillStatus == RefillRequested implies
+    x.daysSupplyRemaining <= 7 and x.refillsRemaining > 0 and not(x.isControlledSubstance)) and
+  (x.isControlledSubstance implies x.inPersonIdPickupRequired) and
+  (x.refillStatus == RefillHumanEscalated implies x.escalationReason != NoEscalation) and
+  ((x.refillStatus == RefillReadyForPickup or x.refillStatus == RefillCompleted) implies x.pharmacyConfirmationRef != "")
+
+pure def alwaysAutoRefillRespectsSevenDayWindowAndSafety(m: Medicines): bool =
+  m.meds.every(x => refillIsSafe(x))
+```
+
+### Routine refills, all three escalations and label lookups are reachable
+
+```quint
+pure val medIdValues = Set("atorvastatin-20", "")
+pure val nameValues = Set("Atorvastatin 20 mg")
+pure val rxCuiValues = Set("314076")
 pure val queryRxCuiValues = Set("", "314076")
 pure val daysSupplyValues = Set(7, 14)
 pure val daysElapsedValues = Set(7)
@@ -265,57 +265,48 @@ pure val observedCopayValues = Set(1500, 9500)
 pure val patientIdValues = Set("Eleanor Vance DOB 1944-03-11")
 pure val confirmationRefValues = Set("", "rx-ready-7712")
 
-pure def sometimesDoseTakenAfterSnooze(m: MedicationRoutine): bool =
-  m.doseStatus == DoseTaken
+pure def sometimesRoutineRefillCompleted(m: Medicines): bool =
+  m.meds.some(x => x.refillStatus == RefillCompleted and x.escalationReason == NoEscalation and x.requestedBy == PersonTap)
 
-pure def sometimesMissedDoseEscalated(m: MedicationRoutine): bool =
-  m.doseStatus == DoseMissedEscalated and m.caregiverMissedDoseAlerted
+pure def sometimesZeroRefillsEscalated(m: Medicines): bool =
+  m.meds.some(x => x.refillStatus == RefillHumanEscalated and x.escalationReason == ZeroRefillsLeft)
 
-pure def sometimesRoutineRefillCompleted(m: MedicationRoutine): bool =
-  m.refillStatus == RefillCompleted and m.escalationReason == NoEscalation
+pure def sometimesControlledSubstanceEscalated(m: Medicines): bool =
+  m.meds.some(x => x.refillStatus == RefillHumanEscalated and x.escalationReason == ControlledSubstance and x.inPersonIdPickupRequired)
 
-pure def sometimesZeroRefillsEscalated(m: MedicationRoutine): bool =
-  m.refillStatus == RefillHumanEscalated and m.escalationReason == ZeroRefillsLeft
+pure def sometimesCopaySpikeEscalated(m: Medicines): bool =
+  m.meds.some(x => x.refillStatus == RefillHumanEscalated and x.escalationReason == CopaySpike)
 
-pure def sometimesControlledSubstanceEscalated(m: MedicationRoutine): bool =
-  m.refillStatus == RefillHumanEscalated and m.escalationReason == ControlledSubstance and m.inPersonIdPickupRequired
-
-pure def sometimesCopaySpikeEscalated(m: MedicationRoutine): bool =
-  m.refillStatus == RefillHumanEscalated and m.escalationReason == CopaySpike
-
-pure def sometimesDrugInfoLookedUp(m: MedicationRoutine): bool =
+pure def sometimesDrugInfoLookedUp(m: Medicines): bool =
   m.lastDrugLookupQuery != ""
 
 pure val eval_witness_sometimesRoutineRefillCompleted = (
-  ("verifySchedule", "314076", 14, 2, false, 1500, "Eleanor Vance DOB 1944-03-11", PrimaryCaregiver),
-  ("advanceDaysSupply", 7, MedAssistant),
-  ("requestPharmacyRefill", MedAssistant),
-  ("reportPharmacyResponse", 1500, "rx-ready-7712", PharmacyObserver),
-  ("completeRefillPickup", PrimaryCaregiver)
+  ("addMedicine", "atorvastatin-20", "Atorvastatin 20 mg", "314076", 14, 2, false, 1500, "Eleanor Vance DOB 1944-03-11", PrimaryCaregiver),
+  ("advanceDaysSupply", "atorvastatin-20", 7, MedAssistant),
+  ("requestPharmacyRefill", "atorvastatin-20", SeniorOwner),
+  ("reportPharmacyResponse", "atorvastatin-20", 1500, "rx-ready-7712", PharmacyObserver),
+  ("completeRefillPickup", "atorvastatin-20", PrimaryCaregiver)
 )
 
 pure val eval_witness_sometimesCopaySpikeEscalated = (
-  ("verifySchedule", "314076", 7, 2, false, 1500, "Eleanor Vance DOB 1944-03-11", PrimaryCaregiver),
-  ("requestPharmacyRefill", MedAssistant),
-  ("reportPharmacyResponse", 9500, "", PharmacyObserver)
-)
-
-pure val eval_witness_sometimesDoseTakenAfterSnooze = (
-  ("verifySchedule", "314076", 14, 2, false, 1500, "Eleanor Vance DOB 1944-03-11", SeniorOwner),
-  ("sendDoseReminder", MedAssistant),
-  ("snoozeDose", SeniorOwner),
-  ("sendDoseReminder", MedAssistant),
-  ("recordDoseTaken", SeniorOwner)
+  ("addMedicine", "atorvastatin-20", "Atorvastatin 20 mg", "314076", 7, 2, false, 1500, "Eleanor Vance DOB 1944-03-11", PrimaryCaregiver),
+  ("requestPharmacyRefill", "atorvastatin-20", SeniorOwner),
+  ("reportPharmacyResponse", "atorvastatin-20", 9500, "", PharmacyObserver)
 )
 
 pure val eval_witness_canResolveEscalatedRefill = (
-  ("verifySchedule", "314076", 7, 0, false, 1500, "Eleanor Vance DOB 1944-03-11", PrimaryCaregiver),
-  ("requestPharmacyRefill", MedAssistant),
-  ("resolveEscalatedRefill", "rx-ready-7712", ConciergeHuman)
+  ("addMedicine", "atorvastatin-20", "Atorvastatin 20 mg", "314076", 7, 0, false, 1500, "Eleanor Vance DOB 1944-03-11", PrimaryCaregiver),
+  ("requestPharmacyRefill", "atorvastatin-20", PrimaryCaregiver),
+  ("resolveEscalatedRefill", "atorvastatin-20", "rx-ready-7712", ConciergeHuman)
 )
 
 pure val eval_witness_sometimesControlledSubstanceEscalated = (
-  ("verifySchedule", "314076", 7, 2, true, 1500, "Eleanor Vance DOB 1944-03-11", PrimaryCaregiver),
-  ("requestPharmacyRefill", MedAssistant)
+  ("addMedicine", "atorvastatin-20", "Atorvastatin 20 mg", "314076", 7, 2, true, 1500, "Eleanor Vance DOB 1944-03-11", PrimaryCaregiver),
+  ("requestPharmacyRefill", "atorvastatin-20", SeniorOwner)
+)
+
+pure val eval_witness_sometimesDrugInfoLookedUp = (
+  ("addMedicine", "atorvastatin-20", "Atorvastatin 20 mg", "314076", 7, 2, false, 1500, "Eleanor Vance DOB 1944-03-11", PrimaryCaregiver),
+  ("lookupDrugInfo", "314076", SeniorOwner)
 )
 ```

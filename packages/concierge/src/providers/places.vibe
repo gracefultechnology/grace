@@ -1,4 +1,4 @@
-// spec/concierge/homeServices.md, "Story: Vet home-service quotes without exposing address or personal phone"
+// spec/concierge/homeServices.md, "Story: Find and hire help"
 import {
   type ProviderBoundaryError,
   requireZeroPhiField,

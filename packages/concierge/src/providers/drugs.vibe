@@ -1,4 +1,4 @@
-// spec/concierge/medicationsAndRefills.md, "Story: Track verified medication schedules, adherence and non-SaMD drug lookups"
+// spec/concierge/medicationsAndRefills.md, "Story: Keep the list of medicines and look up labels without identity"
 import {
   ProviderBoundaryError,
   requireNonBlankField,

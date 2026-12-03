@@ -1,4 +1,4 @@
-// spec/concierge/groceryAndErrands.md, "Story: Build a shared grocery list and reviewable cart with clinical note isolation"
+// spec/concierge/groceryAndErrands.md, "Story: Restock the usual"
 import type { GroceryChannel, SubstitutionPolicy } from "../../gen/concierge__groceryAndErrands.effect.vibe"
 import {
   type ProviderBoundaryError,

@@ -127,13 +127,13 @@ pure def alwaysQuoteConsistency(t: ConciergeTask): bool =
 
 ### No spend or submission occurs without approval of the current quote
 
-Submission is enabled only in `AwaitingApproval` for the exact current `quoteRevision` when the required actor has approved, and only when no prior submission is active or uncertain. Submitting immediately enters `UncertainPending` and raises the duplicate-submission lock.
+Submission is enabled only in `AwaitingApproval` for the exact current `quoteRevision` when the required actor has approved, and only when no prior submission is active or uncertain. Only the person's own tap, or a caregiver's in the Companion, submits: the AI and human concierge prepare the quote and point, and never submit. Submitting immediately enters `UncertainPending` and raises the duplicate-submission lock. Changed by the owner's decision of 2026-11-30 (DEC 21): before it, the AI or human concierge submitted once the quote was approved.
 
 ```quint
 pure def canSubmitApprovedTask(t: ConciergeTask, rev: int, by: ConciergeActor): bool =
   t.phase == AwaitingApproval and t.quotePresent and rev == t.quoteRevision and
   approvalSatisfied(t) and not(t.uncertainLocked) and not(t.submitted) and
-  (by == ConciergeAi or by == ConciergeHuman)
+  isHouseholdAuthor(by)
 
 pure def submitApprovedTask(t: ConciergeTask, rev: int, by: ConciergeActor): OrchestrationStep = {
   state: { ...t,
@@ -256,7 +256,7 @@ pure val eval_witness_sometimesObservedComplete = (
   ("beginAiExecution", ConciergeAi),
   ("presentQuote", 3500, "quote-ev-1", ConciergeAi),
   ("approveQuote", 1, SeniorOwner),
-  ("submitApprovedTask", 1, ConciergeAi),
+  ("submitApprovedTask", 1, SeniorOwner),
   ("observeProviderOutcome", true, "conf-9001", ProviderObserver)
 )
 
@@ -265,7 +265,7 @@ pure val eval_witness_sometimesCaregiverCoSignedOverCap = (
   ("beginAiExecution", ConciergeAi),
   ("presentQuote", 12000, "quote-ev-1", ConciergeAi),
   ("approveQuote", 1, PrimaryCaregiver),
-  ("submitApprovedTask", 1, ConciergeAi),
+  ("submitApprovedTask", 1, SeniorOwner),
   ("observeProviderOutcome", true, "conf-9001", ProviderObserver)
 )
 
@@ -274,7 +274,7 @@ pure val eval_witness_sometimesHumanEscalatedAfterFailure = (
   ("beginAiExecution", ConciergeAi),
   ("presentQuote", 0, "quote-ev-1", ConciergeAi),
   ("approveQuote", 1, SeniorOwner),
-  ("submitApprovedTask", 1, ConciergeAi),
+  ("submitApprovedTask", 1, SeniorOwner),
   ("observeProviderOutcome", false, "", ProviderObserver)
 )
 ```

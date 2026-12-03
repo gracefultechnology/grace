@@ -1,5 +1,5 @@
-// spec/concierge/ridePlanning.md, "Story: Plan an appointment-linked ride with mobility buffers and zero driver PHI"
-import type { MobilityClass, RideProvider } from "../../gen/concierge__ridePlanning.effect.vibe"
+// spec/concierge/ridePlanning.md, "Story: Book a ride"
+import type { Mobility, RideProvider } from "../../gen/concierge__ridePlanning.effect.vibe"
 import {
   ProviderBoundaryError,
   requireZeroPhiField,
@@ -15,12 +15,12 @@ import {
 } from "../providerHttp.ts"
 import type { ConciergeProvidersHttpEnv } from "./env.ts"
 
-export type ActiveRideProvider = Exclude<RideProvider, "NoProvider">
+export type ActiveRideProvider = RideProvider
 
 export type RideDispatchRequest = {
   readonly provider: ActiveRideProvider
   readonly pickupTimeMin: number
-  readonly mobilityClass: MobilityClass
+  readonly mobilityClass: Mobility
   readonly driverNote: string
 }
 
@@ -28,7 +28,7 @@ export type RideDispatchReceipt = {
   readonly tripRef: string
   readonly provider: ActiveRideProvider
   readonly pickupTimeMin: number
-  readonly mobilityClass: MobilityClass
+  readonly mobilityClass: Mobility
 }
 
 export type RideCancelReceipt = {
@@ -50,21 +50,14 @@ function hasCompleteHttpsConfig(apiUrl: string | undefined, apiKey: string | und
 
 export function makeRideDispatchProviderHttp(env: ConciergeProvidersHttpEnv, timeoutMs: number, fetchImpl?: typeof fetch) {
   effect function configForRide(provider: ActiveRideProvider, operation: string) {
-    if (provider === "LyftHealthcare") {
+    if (provider === "LyftConcierge") {
       return try requireHttpsEndpointConfig(
         "RideDispatchProvider",
         operation,
         env.LYFT_HEALTHCARE_API_URL,
         env.LYFT_HEALTHCARE_API_KEY,
-        "Lyft Healthcare HTTPS API URL and API key are required",
+        "Lyft Concierge HTTPS API URL and API key are required",
       )
-    }
-    if (provider === "HumanWav") {
-      throw new ProviderBoundaryError({
-        provider: "RideDispatchProvider",
-        operation,
-        reason: "HumanWav failover requires live human concierge desk dispatch",
-      })
     }
     return try requireHttpsEndpointConfig(
       "RideDispatchProvider",
@@ -118,7 +111,7 @@ export function makeRideDispatchProviderHttp(env: ConciergeProvidersHttpEnv, tim
               throw new ProviderBoundaryError({
                 provider: "RideDispatchProvider",
                 operation: "cancelTrip",
-                reason: "Cannot infer ride provider for untracked tripRef when both UberHealth and LyftHealthcare are configured",
+                reason: "Cannot infer ride provider for untracked tripRef when both UberHealth and LyftConcierge are configured",
               })
             }
             if (!hasUber && !hasLyft) {
@@ -128,7 +121,7 @@ export function makeRideDispatchProviderHttp(env: ConciergeProvidersHttpEnv, tim
                 reason: "Ride provider HTTPS API URL and API key are required to cancel trips",
               })
             }
-            provider = hasUber ? "UberHealth" : "LyftHealthcare"
+            provider = hasUber ? "UberHealth" : "LyftConcierge"
           }
           const config = try configForRide(provider, "cancelTrip")
           try runProviderHttp("RideDispatchProvider", "cancelTrip", () =>

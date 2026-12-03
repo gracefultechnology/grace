@@ -177,7 +177,7 @@ pure def alwaysAnomalyOrNewPayeeRequiresCaregiverCoSign(b: BillPayPolicy): bool 
 
 ### Raw card data never enters server records or dispatch effects and is cleared before dispatch
 
-`SecretCardPan` statically prevents `clientCardBuffer` from entering `serverRecord` or any `BillPayEffect`. Dispatching emits `DispatchPortalPay` with only the opaque `fundingTokenRef` for portal payees, or `DispatchCheckbookCheck` (`DigitalCheckAch` or `PhysicalMailedCheck`) for portal-less payees, clearing `clientCardBuffer` unconditionally.
+`SecretCardPan` statically prevents `clientCardBuffer` from entering `serverRecord` or any `BillPayEffect`. Dispatching emits `DispatchPortalPay` with only the opaque `fundingTokenRef` for portal payees, or `DispatchCheckbookCheck` (`DigitalCheckAch` or `PhysicalMailedCheck`) for portal-less payees, clearing `clientCardBuffer` unconditionally. Only the person's own tap, or a caregiver's in the Companion, dispatches a payment; Grace's bill system prepares it and never pays. Changed by the owner's decision of 2026-11-30 (DEC 21): before it, the bill system could dispatch an approved payment.
 
 ```quint
 pure def canStageClientCard(b: BillPayPolicy, by: BillGuardActor): bool =
@@ -202,7 +202,7 @@ pure def caregiverCoSignBill(b: BillPayPolicy, by: BillGuardActor): BillPayPolic
 pure def canDispatchPayment(b: BillPayPolicy, by: BillGuardActor): bool =
   b.phase == BillReadyToDispatch and
   (if (b.coSignRequired) b.caregiverCoSigned else (b.seniorApproved or b.caregiverCoSigned)) and
-  (by == BillSystem or isBillHousehold(by))
+  isBillHousehold(by)
 
 pure def dispatchPayment(b: BillPayPolicy, by: BillGuardActor): BillGuardStep = {
   val mode = if (b.serverRecord.channel == CheckbookDigital) DigitalCheckAch else PhysicalMailedCheck
@@ -280,7 +280,7 @@ pure def sometimesBillHalted(b: BillPayPolicy): bool =
 pure val eval_witness_sometimesRoutinePortalConfirmed = (
   ("evaluateBill", "city-electric", 8500, 10000, true, true, false, "tok-bank-01", BillSystem),
   ("seniorApproveBill", SeniorOwner),
-  ("dispatchPayment", BillSystem),
+  ("dispatchPayment", SeniorOwner),
   ("confirmBillPayment", "chk-77201", ProviderObserver)
 )
 
@@ -288,14 +288,14 @@ pure val eval_witness_sometimesSpikeAnomalyCoSignedConfirmed = (
   ("evaluateBill", "city-electric", 14000, 10000, true, true, false, "tok-bank-01", BillSystem),
   ("stageClientCard", "4111-1111-1111-1111", SeniorOwner),
   ("caregiverCoSignBill", PrimaryCaregiver),
-  ("dispatchPayment", BillSystem),
+  ("dispatchPayment", PrimaryCaregiver),
   ("confirmBillPayment", "chk-77201", ProviderObserver)
 )
 
 pure val eval_witness_sometimesCheckbookMailedConfirmed = (
   ("evaluateBill", "lawn-care-llc", 8500, 0, true, false, false, "tok-bank-01", BillSystem),
   ("caregiverCoSignBill", PrimaryCaregiver),
-  ("dispatchPayment", BillSystem),
+  ("dispatchPayment", PrimaryCaregiver),
   ("confirmBillPayment", "chk-77201", ProviderObserver)
 )
 ```
