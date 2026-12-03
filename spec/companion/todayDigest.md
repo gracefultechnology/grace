@@ -124,17 +124,17 @@ pure def stepDisplayNameNeverBlanked(before: TodayDigest, after: TodayDigest): b
 
 ### A reminder's outcome comes only from the tablet, and each outcome has its own words
 
-Only the tablet records how a reminder went, for a reminder entry it reported, and never as "not known". Each outcome has distinct words that are its accessible name beside its glyph: "Done", "Reminded", "Snoozed", "Not yet", "Skipped", "Missed", and "Not known, tablet offline". A late Done after Missed is recorded like any other outcome.
+Only the tablet records how a reminder went, for a reminder entry it reported, and never as "not known". Each outcome has distinct words that are its accessible name beside its glyph: "Done", "Asking now", "Snoozed", "Not yet", "Skipped", "Not marked done", and "Not known, tablet offline". A late Done after Missed is recorded like any other outcome.
 
 ```quint
 pure def outcomeWords(o: Outcome): str =
   match o {
     | NotYet => "Not yet"
-    | Reminded => "Reminded"
+    | Reminded => "Asking now"
     | Snoozed => "Snoozed"
     | Done => "Done"
     | Skipped => "Skipped"
-    | Missed => "Missed"
+    | Missed => "Not marked done"
     | OutcomeUnknown => "Not known, tablet offline"
   }
 

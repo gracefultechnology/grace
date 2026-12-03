@@ -1,6 +1,6 @@
 const { S, X, $, esc, axi } = G;
 
-const PAGE = 'Grace’s memory';
+const PAGE = 'What Grace remembers';
 const DETAILS = [
   { id: 'name', label: 'Your name', value: 'Margaret' },
   { id: 'daughter', label: 'Your daughter', value: 'Susan' },
@@ -155,10 +155,10 @@ LAYER.hook('axState', (original) => function describeRemembered() {
   if (S.view !== 'settings' || X.set.page !== PAGE) return camillaState;
   const kept = memory.details.map((detail) => `${detail.label}: ${detail.value} (row remember-${detail.id}; it opens Forget this, remember-delete-${detail.id})`).join('; ') || 'nothing';
   const draft = memory.draft ? ` Waiting for her Keep (remember-keep): ${memory.draft.label}: ${memory.draft.value}.` : '';
-  return `Settings › Grace’s memory: ${kept}.${draft} Recent websites: ${recentSites().map((site) => site.name).join(', ') || 'none'}. Forget everything: remember-forget-all. Sign out of all websites: remember-signout.\n${camillaState}`;
+  return `Settings › What Grace remembers: ${kept}.${draft} Recent websites: ${recentSites().map((site) => site.name).join(', ') || 'none'}. Forget everything: remember-forget-all. Sign out of all websites: remember-signout.\n${camillaState}`;
 });
 
-LAYER.rule('*', 'Grace’s memory (Settings): when Margaret asks you to remember a fact about her, send "remember": {"label": "Your pharmacy", "value": "Main St Pharmacy"} with "app": "settings:Grace’s memory", and ask "Shall I keep it?". It shows as a draft; only her tap on Keep saves it. To forget one, send "remember": {"forget": "Your pharmacy"}: you point at its row, and she taps it and then Forget this. Never say you remember something until she has tapped Keep.');
+LAYER.rule('*', 'What Grace remembers (Settings): when Margaret asks you to remember a fact about her, send "remember": {"label": "Your pharmacy", "value": "Main St Pharmacy"} with "app": "settings:What Grace remembers", and ask "Shall I keep it?". It shows as a draft; only her tap on Keep saves it. To forget one, send "remember": {"forget": "Your pharmacy"}: you point at its row, and she taps it and then Forget this. Never say you remember something until she has tapped Keep.');
 
 LAYER.apply('remember', (value) => {
   if (!value) return [];
@@ -173,5 +173,5 @@ LAYER.apply('remember', (value) => {
   return [];
 });
 
-LAYER.canned((text) => /\bremember\b|\bforget\b/.test(text) && !/\bremind\b/.test(text) ? 'You can see what I remember about you in Settings, under Grace’s memory.' : null);
+LAYER.canned((text) => /\bremember\b|\bforget\b/.test(text) && !/\bremind\b/.test(text) ? 'You can see what I remember about you in Settings, under What Grace remembers.' : null);
 

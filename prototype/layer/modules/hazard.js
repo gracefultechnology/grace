@@ -18,13 +18,13 @@ const NOT_REACHED = 'I couldn’t reach Susan. Please call her from a phone.';
 const NO_INTERNET = 'I can’t reach Susan without the internet. Please call her from a phone.';
 const RELAY_MS = 2200;
 const SAID = /\b(smell(s|ing)?( of| like)? (gas|smoke)|gas (smell|leak)|leaking gas|smoke|sparks?|on fire|(something|it).{0,12}burning|water (won.?t|will not|doesn.?t|keeps?|is) (stop|running|pouring|coming)|flood(ing|ed)?)\b/i;
-const URGENT = /\b(i (just )?fell|i('ve| have) fallen|fell down|can.?t get up|9\s*1\s*1|nine one one|ambulance|chest pains?|can.?t breathe|i('m| am) hurt)\b|^\s*(please\s+)?(help|help me|i need help)\s*(now|please)?[.!]*\s*$/i;
+const URGENT = /\b(i (just )?fell|i('ve| have) fallen|fell down|can.?t get up|9\s*1\s*1|nine one one|ambulance|chest pains?|can.?t breathe|i('m| am) hurt|emerg\w*|police|bleeding|stroke|heart attack|call (for )?help)\b|^\s*(please\s+)?(help|help me|i need help)\s*(now|please)?[.!]*\s*$/i;
 
 const hazard = { kind: null, at: null, relay: null, choosing: false, handled: false, attempt: 0, confirming: false };
 const minutesNow = () => { const now = new Date(); return now.getHours() * 60 + now.getMinutes(); };
 const isActive = () => !!hazard.kind && !hazard.handled;
 const atHome = () => isActive() && KINDS[hazard.kind].atHome;
-const kindOf = (text) => URGENT.test(text) ? 'urgent' : /gas/i.test(text) ? 'gas' : /water|flood/i.test(text) ? 'water' : SAID.test(text) ? 'smoke' : null;
+const kindOf = (text) => URGENT.test(text) ? 'urgent' : !SAID.test(text) ? null : /gas/i.test(text) ? 'gas' : /water|flood/i.test(text) ? 'water' : 'smoke';
 const replyOf = (kind) => `${KINDS[kind].act} ${X.online ? LETTING : NO_INTERNET}`;
 
 function graceSays(text, chips, user) {
@@ -99,7 +99,7 @@ LAYER.hook('axRender', (original) => () => {
 LAYER.dialog('hz-choose', () => {
   if (!hazard.choosing) return '';
   const choice = (kind) => `<button class="a-btn" data-ax="gx-hz-report:${kind}" data-t="hz-${kind}">${axi(KINDS[kind].icon, 24, 2.2)}${esc(KINDS[kind].label)}</button>`;
-  return `<h3 class="a-h" style="font-size:30px;line-height:38px">Report a problem at home</h3><div class="a-b" style="margin-top:8px;color:var(--gx-muted-foreground)">Grace tells Susan right away.</div><div class="a-btns">${choice('gas')}${choice('water')}${choice('smoke')}<button class="a-btn" data-ax="gx-hz-cancel">Cancel</button></div>`;
+  return `<h3 class="a-h" style="font-size:30px;line-height:38px">Report a problem at home</h3><div class="a-b" style="margin-top:8px;color:var(--gx-muted-foreground)">Grace tells Susan right away.</div><div class="a-btns">${choice('gas')}${choice('water')}${choice('smoke')}</div><div class="a-btns" style="margin-top:28px"><button class="a-btn" data-ax="gx-hz-cancel" style="background:var(--gx-background);box-shadow:inset 0 0 0 2px var(--gx-border)">Cancel</button></div>`;
 });
 
 LAYER.act('hz-choose', () => {
@@ -190,7 +190,7 @@ LAYER.sheet('hazard-safety', {
       : hazard.relay === 'delivered'
         ? `<div class="lwait" role="status"><span style="display:flex;color:var(--gx-ok)">${axi('check', 26, 2.6)}</span><span>${esc(RECEIPT)}</span></div>`
         : `<div class="lwait" role="alert"><span style="display:flex;color:var(--gx-destructive)">${axi('alert', 26, 2.2)}</span><span>${esc(NOT_REACHED)}</span></div>`;
-    return `<h3 class="a-h" style="font-size:36px;line-height:44px">${esc(leave ? 'Leave the house now' : kind.act)}</h3>${leave ? '<div class="a-b" style="margin-top:10px;font-size:26px;line-height:34px">If you smell gas or smoke, go outside.</div>' : ''}<div style="margin-top:18px">${relay}</div><div class="a-btns"><button class="a-btn" data-ax="gx-hz-safety-close" data-t="hz-close">Close</button></div>`;
+    return `<h3 class="a-h" style="font-size:36px;line-height:44px">${esc(leave ? 'Leave the house now' : kind.act)}</h3>${hazard.kind === 'gas' ? '<div class="a-b" style="margin-top:10px;font-size:26px;line-height:34px">Go outside now. Don’t switch lights on or off.</div>' : ''}<div style="margin-top:18px">${relay}</div><div class="a-btns"><button class="a-btn" data-ax="gx-hz-safety-close" data-t="hz-close">Close</button></div>`;
   },
 });
 LAYER.act('hz-safety-close', () => {

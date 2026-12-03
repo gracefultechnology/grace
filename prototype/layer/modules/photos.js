@@ -8,7 +8,7 @@ const PICTURES = { stage: 'Lily on stage at her recital', flowers: 'the daisies'
 
 const library = { state: 'reading' };
 const seen = new Set();
-const state = { slide: null, picker: null, undo: null, deleting: false, collageReplaced: false };
+const state = { slide: null, picker: null, undo: null, deleting: false, collageReplaced: false, compose: null, result: null };
 const camillaCollage = (() => {
   const inner = document.querySelector('#home .lc[data-app="Files"] .hfin');
   if (!inner) return '';
@@ -108,8 +108,10 @@ LAYER.hook('axHome', (original) => (app) => {
 
 const hintRow = (text) => `<div style="display:flex;align-items:center;gap:16px;margin-bottom:18px"><span style="flex:1"></span><span class="a-s">${esc(text)}</span></div>`;
 
+const askRow = () => `<button class="a-row" data-ax="gx-photos-ask-grace" style="width:100%;gap:16px;margin-top:22px;border:0;cursor:pointer;font-family:${FONT};color:var(--gx-foreground)"><span style="display:flex;flex:none;color:var(--gx-lavender)">${axi('sparkle', 28, 2)}</span><span class="a-ttl">Ask Grace to find a photo</span></button>`;
+
 function gridView() {
-  let html = hintRow(state.picker ? 'Tap the photo to send to Grace' : 'Ask Grace to find a photo');
+  let html = state.picker ? hintRow('Tap the photo to send to Grace') : '';
   let group = null;
   photos().forEach((photo, index) => {
     if (photo.when !== group) {
@@ -117,10 +119,9 @@ function gridView() {
       html += `<h3 class="a-h" style="margin:${group === null ? 0 : 22}px 0 ${photo.from ? 4 : 12}px">${esc(photo.when)}</h3>${photo.from ? `<div class="a-s" style="margin:0 0 12px">${esc(photo.from)}</div>` : ''}<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:14px">`;
       group = photo.when;
     }
-    const badge = isNew(photo) ? `<span aria-hidden="true" style="position:absolute;left:10px;top:10px;padding:4px 12px;border-radius:999px;background:var(--gx-primary);color:var(--gx-primary-foreground);font:700 16px/22px ${FONT}">New</span>` : '';
-    html += `<button data-ax="gx-photo:${index}" data-t="fp-${index}" style="display:block;position:relative;height:150px;padding:0;border:0;border-radius:18px;overflow:hidden;box-shadow:0 2px 10px rgba(60,70,110,.10);cursor:pointer" aria-label="${esc(tileLabel(photo))}">${PHOTO[photo.k]}${badge}</button>`;
+    html += `<button data-ax="gx-photo:${index}" data-t="fp-${index}" style="display:block;position:relative;height:150px;padding:0;border:0;border-radius:18px;overflow:hidden;box-shadow:0 2px 10px rgba(60,70,110,.10);cursor:pointer" aria-label="${esc(tileLabel(photo))}">${PHOTO[photo.k]}</button>`;
   });
-  return `${html}</div>`;
+  return `${html}</div>${state.picker ? '' : askRow()}`;
 }
 
 function placeholderGrid() {
@@ -142,7 +143,8 @@ function viewerView(index) {
   const photo = all[index];
   const nav = (step, label, icon, shown) => `<button class="nav" data-ax="gx-photo-step:${step}" aria-label="${label}"${shown ? '' : ' style="visibility:hidden"'}>${axi(icon, 30, 2.4)}</button>`;
   const buttons = `<div class="a-btns" style="justify-content:center;gap:16px;margin:18px 0 0"><button class="a-btn" data-ax="gx-photo-share" data-t="photo-share">${axi('fwd', 22, 2.2)}Share</button><button class="a-btn warn" data-ax="gx-photo-delete" data-t="photo-delete">${axi('trash', 22, 2.2)}Delete</button></div>`;
-  return `<div style="display:flex;flex-direction:column;height:100%"><div class="a-view" style="flex:1;min-height:0;height:auto">${nav(-1, 'Previous photo', 'chevL', index > 0)}<div class="img" data-t="photo" style="position:relative;height:auto;max-height:100%;aspect-ratio:3/2" role="img" aria-label="${esc(tileLabel(photo))}">${PHOTO[photo.k]}${senderCapsule(photo)}</div>${nav(1, 'Next photo', 'chevR', index < all.length - 1)}</div>${buttons}</div>`;
+  const result = state.result && state.result.key === photo.k ? `<div class="lwait" role="status" style="justify-content:center;margin-top:14px"><span style="display:flex;color:var(--gx-ok)">${axi('check', 26, 2.6)}</span><span>${esc(state.result.text)}</span></div>` : '';
+  return `<div style="display:flex;flex-direction:column;height:100%"><div class="a-view" style="flex:1;min-height:0;height:auto">${nav(-1, 'Previous photo', 'chevL', index > 0)}<div class="img" data-t="photo" style="position:relative;height:auto;max-height:100%;aspect-ratio:3/2" role="img" aria-label="${esc(tileLabel(photo))}">${PHOTO[photo.k]}${senderCapsule(photo)}</div>${nav(1, 'Next photo', 'chevR', index < all.length - 1)}</div>${result}${buttons}</div>`;
 }
 
 function slideView() {
@@ -238,6 +240,8 @@ LAYER.act('photo-share', () => {
       S.view = 'email';
       X.mail.read = null;
       X.mail.compose = { to: '', cc: [], bcc: [], subj: 'A photo', body: '', att: [photo.k], picker: true };
+      state.compose = { compose: X.mail.compose, key: photo.k, ids: new Set(X.mail.items.map((item) => item.id)) };
+      state.result = null;
     },
   });
 });
@@ -300,6 +304,9 @@ function startSlideshow() {
 }
 
 LAYER.act('slideshow', startSlideshow);
+LAYER.act('photos-ask-grace', () => {
+  LAYER.grace('Which photo are you looking for?');
+});
 LAYER.act('slideshow-stop', () => {
   stopSlideshow();
   X._key = null;
@@ -332,12 +339,45 @@ LAYER.takeover('#addPop [data-add="photo"]', () => {
   LAYER.open('photos');
 });
 
+function composeResult(started) {
+  const added = X.mail.items.find((item) => !started.ids.has(item.id));
+  if (!added) return null;
+  if (added.folder === 'sent') return `Sent to ${started.compose.to}`;
+  if (added.folder === 'outbox') return 'Waiting in Outbox until you’re back online';
+  return added.folder === 'drafts' ? 'Saved to Drafts' : null;
+}
+
+function returnFromCompose() {
+  const started = state.compose;
+  if (!started || X.mail.compose === started.compose) return;
+  state.compose = null;
+  if (S.view !== 'email') return;
+  const index = photos().findIndex((photo) => photo.k === started.key);
+  const text = composeResult(started);
+  S.view = 'photos';
+  X.files.view = index >= 0 ? index : null;
+  state.result = text && index >= 0 ? { key: started.key, text } : null;
+  lastView = 'photos';
+}
+
+LAYER.hook('mailView', (original) => () => {
+  const html = original();
+  const started = state.compose;
+  const compose = X.mail.compose;
+  if (S.view !== 'email' || !started || compose !== started.compose || compose.pickFor) return html;
+  if (compose.picker) G.hdr('New email', { back: ['Photo', 'cdiscard'] });
+  else G.hdr('New email', { back: ['Photo', 'cback'], actions: [{ t: 'Discard', ic: 'trash', k: 'cdiscard' }] });
+  return html;
+});
+
 let lastView = S.view;
 LAYER.hook('axRender', (original) => () => {
+  returnFromCompose();
   if (lastView === 'photos' && S.view !== 'photos') {
     stopSlideshow();
     state.picker = null;
     state.deleting = false;
+    state.result = null;
   }
   lastView = S.view;
   original();
