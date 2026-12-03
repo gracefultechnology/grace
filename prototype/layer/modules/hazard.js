@@ -18,7 +18,15 @@ const NOT_REACHED = 'I couldn’t reach Susan. Please call her from a phone.';
 const NO_INTERNET = 'I can’t reach Susan without the internet. Please call her from a phone.';
 const RELAY_MS = 2200;
 const SAID = /\b(smell(s|ing)?( of| like)? (gas|smoke)|gas (smell|leak)|leaking gas|smoke|sparks?|on fire|(something|it).{0,12}burning|water (won.?t|will not|doesn.?t|keeps?|is) (stop|running|pouring|coming)|flood(ing|ed)?)\b/i;
-const URGENT = /\b(i (just )?fell|i('ve| have) fallen|fell down|can.?t get up|9\s*1\s*1|nine one one|ambulance|chest pains?|can.?t breathe|i('m| am) hurt|emerg\w*|police|bleeding|stroke|heart attack|call (for )?help)\b|^\s*(please\s+)?(help|help me|i need help)\s*(now|please)?[.!]*\s*$/i;
+const URGENT = /\b(i (just )?fell|i(['’]ve| have) fallen|fell down|can.?t get up|9\s*1\s*1|nine one one|ambulance|chest pains?|can.?t breathe|i(['’]m| am) hurt|emerg\w*|police|bleeding|stroke|heart attack|call (for )?help)\b/i;
+const BARE_HELP = /^\s*(please\s+)?(help|help me|i need help)\s*(now|please)?[.!]*\s*$/i;
+const TABLET_HELP = /\bhelp (me )?with (the|this|my) tablet\b/i;
+const WHICH_HELP = 'Are you hurt, or do you need help with the tablet?';
+const HURT = 'I’m hurt';
+const WITH_TABLET = 'Help with the tablet';
+const TABLET_REPLY = 'I can show you, or someone can see your screen on a video call. Who would you like to call?';
+const ASKS_SAFE = /\b(safe|go (back )?in|back inside|okay now|ok now|all clear|can i (go|come))\b/i;
+const ASKS_SUSAN = /\b(susan|message|told|tell)\b/i;
 
 const hazard = { kind: null, at: null, relay: null, choosing: false, handled: false, attempt: 0, confirming: false };
 const minutesNow = () => { const now = new Date(); return now.getHours() * 60 + now.getMinutes(); };
@@ -26,6 +34,26 @@ const isActive = () => !!hazard.kind && !hazard.handled;
 const atHome = () => isActive() && KINDS[hazard.kind].atHome;
 const kindOf = (text) => URGENT.test(text) ? 'urgent' : !SAID.test(text) ? null : /gas/i.test(text) ? 'gas' : /water|flood/i.test(text) ? 'water' : 'smoke';
 const replyOf = (kind) => `${KINDS[kind].act} ${X.online ? LETTING : NO_INTERNET}`;
+const RELAY_WORDS = { delivered: RECEIPT, sending: 'I’m still sending it to Susan.', failed: NOT_REACHED };
+
+function safetyAnswer() {
+  const wait = KINDS[hazard.kind].act === KINDS.gas.act ? 'Stay outside until someone has checked the house.' : 'Wait until someone has checked the house.';
+  return `I can’t tell if it’s safe. ${wait} ${hazard.handled ? 'Susan saw your message.' : RELAY_WORDS[hazard.relay]}`;
+}
+
+function susanAnswer() {
+  if (hazard.handled) return 'Yes. Susan saw your message.';
+  return hazard.relay === 'delivered' ? `Yes. ${RECEIPT}` : RELAY_WORDS[hazard.relay];
+}
+
+function fixedAnswer(text) {
+  if (BARE_HELP.test(text)) return [WHICH_HELP, [HURT, WITH_TABLET]];
+  if (TABLET_HELP.test(text) || text.trim().replace(/[.!]$/, '').toLowerCase() === WITH_TABLET.toLowerCase()) return [TABLET_REPLY, ['Video call Grace Help', 'Video call Susan']];
+  if (!hazard.kind || !KINDS[hazard.kind].atHome) return null;
+  if (ASKS_SAFE.test(text)) return [safetyAnswer()];
+  if (ASKS_SUSAN.test(text)) return [susanAnswer()];
+  return null;
+}
 
 function graceSays(text, chips, user) {
   if (!S.open) G.openGrace();
@@ -44,7 +72,8 @@ function settle(attempt) {
   if (hazard.attempt !== attempt || hazard.relay !== 'sending') return;
   hazard.relay = X.online ? 'delivered' : 'failed';
   const kind = KINDS[hazard.kind];
-  if (S.open) graceSays(`${kind.act} ${hazard.relay === 'delivered' ? RECEIPT : NOT_REACHED}`, kind.chips, null);
+  if (hazard.resent && hazard.relay === 'delivered') LAYER.tell({ t: `${RECEIPT.replace(/\.$/, '')} now`, i: G.av('susan', 56), c: 'ok' });
+  else if (S.open) graceSays(RELAY_WORDS[hazard.relay], kind.chips, null);
   else if (hazard.relay === 'delivered') LAYER.tell({ t: RECEIPT, i: G.av('susan', 56), c: 'ok' });
   G.render();
 }
@@ -58,15 +87,20 @@ function report(kind) {
   hazard.at = minutesNow();
   hazard.handled = false;
   hazard.confirming = false;
+  hazard.resent = false;
   X.ntc = null;
   const attempt = ++hazard.attempt;
   if (!X.online) {
     hazard.relay = 'failed';
     return;
   }
+  send(attempt);
+}
+
+function send(attempt) {
   hazard.relay = 'sending';
   const services = LAYER.need('services');
-  if (services && services.onHazard) services.onHazard(KINDS[kind].fixingTrade);
+  if (services && services.onHazard) services.onHazard(KINDS[hazard.kind].fixingTrade);
   setTimeout(() => settle(attempt), RELAY_MS);
 }
 
@@ -77,14 +111,21 @@ LAYER.hook('ask', (original) => (text, isEvent) => {
     G.render();
     return;
   }
-  const kind = isEvent ? null : kindOf(String(text));
-  if (!kind) return original(text, isEvent);
+  if (isEvent) return original(text, isEvent);
+  const kind = kindOf(String(text));
+  const fixed = kind ? null : fixedAnswer(String(text));
+  if (!kind && !fixed) return original(text, isEvent);
   S.history.push({ role: 'user', content: String(text) });
-  answer(kind);
+  if (kind) answer(kind);
+  else graceSays(fixed[0], fixed[1]);
   G.render();
 });
 
 LAYER.hook('axRender', (original) => () => {
+  if (X.online && hazard.kind && hazard.relay === 'failed' && !hazard.handled) {
+    hazard.resent = true;
+    send(hazard.attempt);
+  }
   const queued = (S.queue || []).findIndex((text) => kindOf(String(text)));
   if (queued >= 0) {
     const [text] = S.queue.splice(queued, 1);
@@ -99,7 +140,7 @@ LAYER.hook('axRender', (original) => () => {
 LAYER.dialog('hz-choose', () => {
   if (!hazard.choosing) return '';
   const choice = (kind) => `<button class="a-btn" data-ax="gx-hz-report:${kind}" data-t="hz-${kind}">${axi(KINDS[kind].icon, 24, 2.2)}${esc(KINDS[kind].label)}</button>`;
-  return `<h3 class="a-h" style="font-size:30px;line-height:38px">Report a problem at home</h3><div class="a-b" style="margin-top:8px;color:var(--gx-muted-foreground)">Grace tells Susan right away.</div><div class="a-btns">${choice('gas')}${choice('water')}${choice('smoke')}</div><div class="a-btns" style="margin-top:28px"><button class="a-btn" data-ax="gx-hz-cancel" style="background:var(--gx-background);box-shadow:inset 0 0 0 2px var(--gx-border)">Cancel</button></div>`;
+  return `<h3 class="a-h" style="font-size:30px;line-height:38px">Report a problem at home</h3><div class="a-b" style="margin-top:8px;color:var(--gx-muted-foreground)">Grace tells Susan right away.</div><div class="a-btns">${choice('gas')}${choice('water')}${choice('smoke')}</div><div class="a-btns" style="margin-top:16px"><button class="a-btn" data-ax="gx-hz-cancel" style="background:none;box-shadow:none;color:var(--gx-primary);justify-content:center">Cancel</button></div>`;
 });
 
 LAYER.act('hz-choose', () => {
@@ -139,7 +180,7 @@ LAYER.act('cmp-hz-handled', () => {
   hazard.confirming = false;
   const companion = LAYER.need('companion');
   if (companion) companion.log('check', kind.atHome ? `You marked ${kind.handled} handled` : 'You marked her ask for help handled');
-  LAYER.tell({ t: kind.atHome ? `Susan marked ${kind.handled} handled` : 'Susan saw your message', i: G.av('susan', 56), c: '' });
+  LAYER.tell({ t: 'Susan saw your message', l: kind.atHome ? `About ${kind.handled}` : '', i: G.av('susan', 56), c: '' });
 });
 
 LAYER.act('cmp-hz-keep', () => {
@@ -152,7 +193,7 @@ LAYER.provide('needs:hazard', () => {
   const buttons = hazard.confirming
     ? [['Yes, mark handled', 'gx-cmp-hz-handled', 0], ['Keep it', 'gx-cmp-hz-keep', 0]]
     : [['Mark handled', 'gx-cmp-hz-handled', 0]];
-  const detail = hazard.confirming && kind.atHome ? 'Only do this once someone has checked the house.' : `${tLab(hazard.at)} · ${kind.said}`;
+  const detail = hazard.confirming && kind.atHome ? 'Only do this once someone has checked the house.' : `${tLab(hazard.at)} · ${hazard.resent ? 'sent when Mom’s internet came back · ' : ''}${kind.said}`;
   return [{ id: 'hazard', kind: 'hazard', icon: kind.icon, action: hazard.confirming ? null : ['Video call Mom', 'cp-call'], urgent: true, buttons, title: kind.title, detail, art: axi(kind.icon, 24, 2) }];
 });
 
@@ -182,10 +223,12 @@ let safetySheetClosedFor = 0;
 LAYER.sheet('hazard-safety', {
   rank: -1,
   render: () => {
-    if (!atHome() || safetySheetClosedFor === hazard.attempt) return '';
+    if (!hazard.kind || !KINDS[hazard.kind].atHome || safetySheetClosedFor === hazard.attempt) return '';
     const kind = KINDS[hazard.kind];
     const leave = hazard.kind === 'gas' || hazard.kind === 'smoke';
-    const relay = hazard.relay === 'sending'
+    const relay = hazard.handled
+      ? `<div class="lwait" role="status">${G.av('susan', 40)}<span>Susan saw your message</span></div>`
+      : hazard.relay === 'sending'
       ? LAYER.ui.pendingLine('Letting Susan know…')
       : hazard.relay === 'delivered'
         ? `<div class="lwait" role="status"><span style="display:flex;color:var(--gx-ok)">${axi('check', 26, 2.6)}</span><span>${esc(RECEIPT)}</span></div>`

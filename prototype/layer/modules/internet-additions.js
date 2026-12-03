@@ -9,6 +9,8 @@ const recentSites = [CHASE.id];
 const browserState = { active: null, scroll: 0 };
 const coSign = { askFirst: false, state: 'none', amount: AMOUNTS.statement, told: false, seenAnswer: false, lastPage: null };
 const patchedTurns = new WeakSet();
+const BILL_ORIGINS = { Email: 'the Chase email', Documents: 'the Chase statement' };
+const billOrigin = { view: null, source: null };
 
 const internetStyle = document.createElement('style');
 internetStyle.id = 'gx-internet';
@@ -279,11 +281,47 @@ LAYER.takeover('#bwin.gx-ext [data-b="fwd"]', () => {});
 LAYER.takeover('#bwin.gx-ext [data-b="closetab"]', () => closePage('tab'));
 LAYER.takeover('#bwin.gx-ext [data-b="closebrowser"]', () => closePage('home'));
 
+document.addEventListener('click', (event) => {
+  const button = event.target.closest && event.target.closest('[data-ax^="gx-pay-bill:"]');
+  if (!button) return;
+  const source = button.dataset.ax.split(':')[1];
+  billOrigin.view = BILL_ORIGINS[source] ? S.view : null;
+  billOrigin.source = BILL_ORIGINS[source] ? source : null;
+}, true);
+
+const inBillFlow = () => !!billOrigin.view && S.view === 'browser' && !S.browserClosed && S.page !== 'newtab' && !browserState.active;
+const onFirstBillPage = () => inBillFlow() && S.page === 'signin' && S.hi <= 1;
+
+function backToBillOrigin(how) {
+  const { view, source } = billOrigin;
+  billOrigin.view = null;
+  if (S.kb === 'site') G.closeKb();
+  Object.assign(S, { page: 'newtab', hist: ['newtab'], hi: 0, guide: null, cursor: null, browserClosed: true, task: false, view });
+  S.site = { username: 'margaret.h', password: '', amount: null, date: '', err: '' };
+  X._key = null;
+  graceReply(`[Event] Margaret ${how} and is back at ${BILL_ORIGINS[source]}. Nothing was paid.`, `You’re back at ${BILL_ORIGINS[source]}.`);
+  G.render();
+}
+
+function paintBillBack() {
+  const back = document.querySelector('#bwin [data-b="back"]');
+  const words = back && [...back.childNodes].reverse().find((node) => node.nodeType === Node.TEXT_NODE);
+  const label = onFirstBillPage() ? billOrigin.source : 'Back';
+  if (words && words.textContent !== label) words.textContent = label;
+  $('bwin').classList.toggle('gx-bill-first', onFirstBillPage());
+  $('bwin').classList.toggle('gx-bill-flow', inBillFlow());
+  if (billOrigin.view && S.view !== 'browser') billOrigin.view = null;
+}
+
+LAYER.takeover('#bwin.gx-bill-first [data-b="back"]', () => backToBillOrigin('tapped Back'));
+LAYER.takeover('#bwin.gx-bill-flow [data-b="closebrowser"]', () => backToBillOrigin('closed the browser'));
+
 LAYER.hook('ask', (original) => (text, isEvent) => (interceptAsk(text, isEvent) ? Promise.resolve() : original(text, isEvent)));
 LAYER.hook('axRender', (original) => () => {
   original();
   patchLastTurn();
   trackPayment();
+  paintBillBack();
 });
 
 LAYER.apply('say', (value, out) => {
@@ -299,7 +337,7 @@ LAYER.protect(() => S.view === 'browser' && (['pay', 'review'].includes(S.page) 
 LAYER.rule('browser', 'You never tap a website’s final button (Submit payment, Place order, Book appointment, Submit application). Read the site’s own summary back, ask “Does this all look right?”, and only after her yes point at that button with kind "instruction".');
 LAYER.rule('browser', 'If she says something is wrong on Chase’s review page, say “Nothing has been paid.” and tell her to tap Edit, next to Submit payment.');
 LAYER.rule('browser', 'When [Screen now] says Susan’s OK is needed, never point at Submit payment: say you are waiting for Susan.');
-LAYER.rule('browser', 'If the payment is already scheduled and she asks to pay again, say “A payment of $84.20 is already scheduled for Nov 12. You don’t need to pay again.”');
+LAYER.rule('browser', `If the payment is already scheduled and she asks to pay again, say “A payment of $84.20 is already scheduled for ${LAYER.need('chaseBill').bill.due}. You don’t need to pay again.”`);
 LAYER.rule('browser', 'This tablet can’t make phone calls. When a website shows a phone number, say the number so she can call from her phone.');
 LAYER.rule('browser', 'Margaret may also open Social Security’s website, ssa.gov, herself from Benefits. There you never type her Social Security number and never submit; she types it and taps Submit application herself.');
 

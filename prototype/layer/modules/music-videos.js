@@ -187,6 +187,11 @@ moduleStyle.textContent = `
 .gx-mv-motif{position:absolute;right:8%;bottom:10%;display:flex;opacity:.5}
 .gx-mv-face{display:flex;flex:none;margin-left:-34px;margin-top:44px;border-radius:50%;box-shadow:0 0 0 3px var(--gx-background)}
 .gx-mv-face .a-av{display:flex}
+.gx-mv-card{min-height:0}
+.gx-mv-card .gx-mv-face{order:1}
+.gx-mv-card .gx-mv-text{order:2}
+.gx-mv-card .gx-mv-dot{order:3}
+.gx-mv-card b{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 .gx-mv-dot{width:12px;height:12px;border-radius:50%;background:var(--gx-unread);flex:none}
 .gx-mv-now{display:flex;align-items:center;gap:30px}
 .gx-mv-now .gx-mv-text{flex:1;min-width:0}
@@ -231,26 +236,27 @@ function radioRow({ online, onCard }) {
 LAYER.card('music', {
   glance: ({ online }) => {
     if (radio.directory === 'reaching') return { status: 'Trying again…', body: '' };
-    if (radio.directory !== 'ready') return { status: 'Can’t reach the radio', body: LAYER.ui.quietLine('Open Music to try again.', 'retry') };
-    const status = online ? RADIO_WORDS[radio.status] : RADIO_WORDS.stopped;
+    if (radio.directory !== 'ready') return { status: 'Can’t reach the radio', body: LAYER.ui.quietLine('Open Music to try again', 'retry') };
+    const status = online ? RADIO_WORDS[radio.status] : 'Radio needs the internet';
     return { status, body: radioRow({ online, onCard: true }), label: `Music: ${status}, ${station(radio.station).name}` };
   },
+  local: true,
 });
 
 LAYER.card('videos', {
   glance: ({ online }) => {
-    if (!library.setUp) return { status: 'Not set up', body: LAYER.ui.ghost() };
+    if (!library.setUp) return LAYER.ui.notSetUpCard();
     const video = newestClip();
     if (!video) return { status: 'No videos yet', body: LAYER.ui.quietLine('Videos your family sends will appear here.', 'film') };
     const status = !video.seen && online ? `New from ${video.from}` : `${video.from} · ${video.day}`;
-    const body = `<div class="lpanel gx-mv-row"><span class="gx-mv-thumb">${poster(video)}<span class="gx-mv-play">${axi('play', 22, 2.4)}</span></span><span class="gx-mv-face">${LAYER.avatar(video.from, 40)}</span><span class="gx-mv-text"><b>${esc(video.title)}</b></span>${!video.seen ? '<span class="gx-mv-dot" aria-hidden="true"></span>' : ''}</div>`;
+    const body = `<div class="lpanel gx-mv-row gx-mv-card"><span class="gx-mv-thumb">${poster(video)}<span class="gx-mv-play">${axi('play', 22, 2.4)}</span></span><span class="gx-mv-text"><b>${esc(video.title)}</b></span>${!video.seen ? '<span class="gx-mv-dot" aria-hidden="true"></span>' : ''}<span class="gx-mv-face">${LAYER.avatar(video.from, 40)}</span></div>`;
     return { status, body, label: `Videos: ${status}, ${video.title}` };
   },
 });
 
 function musicNotSetUp() {
   if (radio.directory === 'reaching') return `<div class="gx-empty">${LAYER.ui.spinner()}<p class="a-s">Trying again…</p></div>`;
-  return `<div class="gx-empty"><span class="gx-empty-art">${axi('radio', 44, 2)}</span><h2 class="a-h">Can’t reach the radio</h2><p class="a-s">The stations aren’t answering right now.</p><button class="a-btn prom" data-ax="gx-music-directory" data-t="music-try">${axi('retry', 22, 2.2)}Try again</button></div>`;
+  return `<div class="gx-empty"><span class="gx-empty-art gx-empty-warn">${axi('radio', 44, 2)}</span><h2 class="a-h">Can’t reach the radio</h2><p class="a-s">The stations aren’t answering right now.</p><button class="a-btn prom" data-ax="gx-music-directory" data-t="music-try">${axi('retry', 22, 2.2)}Try again</button></div>`;
 }
 
 function musicStateLine() {
@@ -360,6 +366,13 @@ LAYER.act('video-captions', () => {
 
 LAYER.provide('sound', {
   isPlaying,
+  stationsToAdd: () => Object.keys(STATIONS).filter((id) => !DEFAULT_STATIONS.includes(id)).map((id) => ({ id, name: STATIONS[id].name })),
+  receive: (item) => {
+    if (item.kind === 'station') {
+      if (STATIONS[item.id] && !DEFAULT_STATIONS.includes(item.id)) DEFAULT_STATIONS.push(item.id);
+    } else if (!videoById(item.id)) library.list.unshift({ captions: [], ...item, seen: false });
+  },
+  has: (item) => (item.kind === 'station' ? DEFAULT_STATIONS.includes(item.id) : !!videoById(item.id)),
   setMusicDirectory: (reached) => {
     radio.directory = reached ? 'ready' : 'unreached';
     G.render();
@@ -420,7 +433,7 @@ LAYER.canned((text) => {
     playStation(id);
     return `Starting ${station(id).name}.`;
   }
-  if (/\b(video|videos|clip|watch)\b/.test(text)) {
+  if (/\b(video|videos|clip|watch)\b/.test(text) && !/video ?call|\bcall\b/.test(text)) {
     const video = newestClip();
     return video ? `${video.from} sent a video: ${video.title}. It’s in Videos, on the third page of Home.` : 'No videos yet. Videos your family sends will appear in Videos.';
   }
