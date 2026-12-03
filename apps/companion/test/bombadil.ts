@@ -1,4 +1,4 @@
-// spec/companion/index.md, "The companion app exposes three primary tabs on distinct routes"; spec/companion/index.md, "Headers display the senior's chosen name and never hardcode Mum"; spec/companion/index.md, "Ink black #141414 is reserved exclusively for Stop and Emergency Cancel"; spec/companion/todayDigest.md, "Only non-diagnostic wellness rhythm entries enter the Today timeline"
+// spec/companion/index.md, "The companion app exposes three primary tabs on distinct routes"; spec/companion/index.md, "Every screen names her as this caregiver calls her, or by her first name, and never by a fixed word"; spec/companion/index.md, "Stop ink colours only the Stop sharing pill, and every control colours itself by a named token role"; spec/companion/todayDigest.md, "Only her reminders and appointments enter Today, each within the care plan's detail"
 import { always } from "@antithesishq/bombadil";
 import { extract } from "@antithesishq/bombadil/browser";
 
@@ -15,11 +15,9 @@ const threeTabsDistinct = extract(({ document }) => {
   return routes.every((route, idx) => route === EXPECTED_ROUTES[idx]) && new Set(routes).size === EXPECTED_ROUTES.length;
 });
 
-const headerUsesDynamicName = extract(({ document }) => {
-  const heading = document.querySelector<HTMLElement>("[data-companion-header] h1");
-  if (!heading) return false;
-  const text = (heading.textContent ?? "").trim();
-  return text.length > 0 && !/\bMum\b/i.test(text);
+const namesHerWithoutAFixedWord = extract(({ document }) => {
+  const text = document.body.textContent ?? "";
+  return !/\bMum\b|Care recipient/i.test(text);
 });
 
 const stopInkExclusiveToSafeZone = extract(({ document, window }) => {
@@ -42,6 +40,6 @@ const todayHasZeroDiagnosticScores = extract(({ document }) => {
 });
 
 export const threeTabsHaveDistinctRoutes = always(() => threeTabsDistinct.current);
-export const headerNeverHardcodesMum = always(() => headerUsesDynamicName.current);
+export const herNameIsNeverAFixedWord = always(() => namesHerWithoutAFixedWord.current);
 export const stopInkReservedForStopSafeZoneOnly = always(() => stopInkExclusiveToSafeZone.current);
 export const todayDigestNeverShowsDiagnosticScores = always(() => todayHasZeroDiagnosticScores.current);

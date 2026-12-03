@@ -1,4 +1,4 @@
-// spec/companion/vaultManager.md, "Story: Scan, verify and configure 5-scope document sharing and inspect the household audit log"
+// spec/companion/vaultManager.md, "Story: Read what happened in the household"
 import { Alert, Button } from "@repo/ui";
 import { Exit } from "effect";
 import { useState } from "react";
@@ -15,10 +15,6 @@ function auditCategoryLabel(category: string): string {
       return "Account";
     case "Vault":
       return "Vault";
-    case "Emergency":
-      return "Emergency";
-    case "BreakGlass":
-      return "Medical info";
     case "RemoteControl":
       return "Screen help";
     default:

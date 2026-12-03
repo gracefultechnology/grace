@@ -1,4 +1,4 @@
-// spec/companion/sharedCalendar.md, "Story: Share events with Tell Senior announcements, transport inference and delivery receipts"; spec/companion/sharedCalendar.md, "Story: Honor senior Take it off veto and require reasons when deleting another author's event"
+// spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Mom sees on her tablet"; spec/companion/sharedCalendar.md, "Story: Let Mom take anything off, and give a reason when deleting someone else's entry"
 import type { EventKind, Machine } from "../../gen/companion__sharedCalendar.effect.vibe"
 import { EDITOR_ROLES, type HouseholdSession } from "../companionTypes.ts"
 import { actorFor } from "./session.vibe"
@@ -6,21 +6,30 @@ import { actorFor } from "./session.vibe"
 interface CreateCalendarEventInput {
   readonly kind: EventKind
   readonly title: string
-  readonly knownPlace: string
-  readonly tellSenior: boolean
+  readonly place: string
+  readonly tellMom: boolean
 }
 
 export function makeCalendarActions(session: HouseholdSession, calendar: Machine.Shape) {
   return {
     effect createCalendarEvent(input: CreateCalendarEventInput) {
       const by = try actorFor(session, "calendar", EDITOR_ROLES)
+      const title = input.title.trim()
+      if (input.kind === "Reminder") {
+        try calendar.send(
+          { type: "createReminder", title, category: "Custom", repeats: "Daily", days: [], tellMom: input.tellMom },
+          by,
+        )
+        return
+      }
       try calendar.send(
         {
           type: "createSharedEvent",
           kind: input.kind,
-          title: input.title.trim(),
-          knownPlace: input.knownPlace.trim(),
-          tellSenior: input.tellSenior,
+          title,
+          place: input.place.trim(),
+          way: "NotChosen",
+          tellMom: input.tellMom,
         },
         by,
       )

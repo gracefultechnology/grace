@@ -1,4 +1,4 @@
-// spec/companion/sharedCalendar.md, "Story: Share events with Tell Senior announcements, transport inference and delivery receipts"; spec/companion/sharedCalendar.md, "Story: Honor senior Take it off veto and require reasons when deleting another author's event"; spec/companion/sharedCalendar.md, "Story: Sync external calendars while keeping personal caregiver events private"
+// spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Mom sees on her tablet"; spec/companion/sharedCalendar.md, "Story: Let Mom take anything off, and give a reason when deleting someone else's entry"; spec/companion/sharedCalendar.md, "Story: Sync my calendars while keeping my personal events private"
 import {
   Alert,
   Button,
@@ -21,6 +21,7 @@ import { CalendarCheck2, CheckCircle2, ChevronDown, ChevronUp, Cloud, MapPin, Pl
 import { useState } from "react";
 import { resolvedSeniorLabel } from "../../gen/companion.ts";
 import {
+  canCreateReminder,
   canCreateSharedEvent,
   canDeleteSharedEvent,
   type CalendarRole,
@@ -65,11 +66,11 @@ function providerLabel(provider: ExternalProvider): string {
 
 function receiptLabel(receipt: GraceReceipt, seniorLabel: string): string {
   switch (receipt) {
-    case "ReceiptToldConfirmed":
-      return `Grace told ${seniorLabel}`;
-    case "ReceiptPending":
-      return `Will tell ${seniorLabel}`;
-    case "ReceiptVetoedBySenior":
+    case "MomSawIt":
+      return `${seniorLabel} saw it`;
+    case "GraceWillTell":
+      return `Grace will tell ${seniorLabel}`;
+    case "MomTookItOff":
       return `${seniorLabel} took it off`;
     case "ReceiptNone":
       return "On calendar only";
@@ -86,10 +87,6 @@ function roleLabel(role: CalendarRole, seniorLabel: string): string {
       return "Family member";
     case "SeniorOwner":
       return seniorLabel;
-    case "GraceAssistant":
-      return "Grace";
-    case "RideVendorRelay":
-      return "Ride service";
   }
 }
 
@@ -102,12 +99,8 @@ function historyChangeLabel(changeKind: string, actor: CalendarRole, seniorLabel
       return `${who} removed the event`;
     case "senior_veto":
       return `${seniorLabel} took the event off`;
-    case "grace_told_senior":
-      return `Grace told ${seniorLabel}`;
-    case "tell_senior_updated":
-      return `${who} updated announcement setting`;
-    case "transport_updated":
-      return `${who} updated ride details`;
+    case "mom_saw_it":
+      return `${seniorLabel} saw it`;
     default:
       return `${who} updated the event`;
   }
@@ -160,10 +153,12 @@ function SharedEventComposer({
   const { error, run } = useActionFeedback();
   const [eventKind, setEventKind] = useState<EventKind>("Appointment");
   const [title, setTitle] = useState("");
-  const [knownPlace, setKnownPlace] = useState("");
-  const [tellSenior, setTellSenior] = useState(true);
+  const [place, setPlace] = useState("");
+  const [tellMom, setTellMom] = useState(true);
 
-  const canCreate = canCreateSharedEvent(calendar, eventKind, title.trim(), knownPlace.trim(), tellSenior, author);
+  const canCreate = eventKind === "Reminder"
+    ? canCreateReminder(calendar, title.trim(), "Custom", "Daily", [], tellMom, author)
+    : canCreateSharedEvent(calendar, eventKind, title.trim(), place.trim(), "NotChosen", tellMom, author);
 
   return (
     <div className="flex flex-col gap-3 rounded-tile border border-border bg-surface-subtle p-4">
@@ -197,19 +192,19 @@ function SharedEventComposer({
         <Input
           id="cal-event-place"
           placeholder="Clinic or address"
-          value={knownPlace}
-          onChange={(event) => setKnownPlace(event.currentTarget.value)}
+          value={place}
+          onChange={(event) => setPlace(event.currentTarget.value)}
           className="h-12 text-detail"
         />
       </div>
 
       <label className="flex min-h-11 cursor-pointer items-center gap-3 rounded-tile bg-card px-3.5 py-2 text-control font-bold text-foreground">
         <Checkbox
-          aria-label={`Tell ${seniorLabel}`}
-          checked={tellSenior}
-          onCheckedChange={(checked) => setTellSenior(checked === true)}
+          aria-label={`Grace tells ${seniorLabel}`}
+          checked={tellMom}
+          onCheckedChange={(checked) => setTellMom(checked === true)}
         />
-        <span>Tell {seniorLabel}</span>
+        <span>Grace tells {seniorLabel}</span>
       </label>
 
       <Button
@@ -222,8 +217,8 @@ function SharedEventComposer({
             shell.createCalendarEvent({
               kind: eventKind,
               title,
-              knownPlace,
-              tellSenior,
+              place,
+              tellMom,
             }),
           ).then((exit) => {
             if (Exit.isSuccess(exit)) {
@@ -246,7 +241,7 @@ export function CalendarTab() {
   const seniorName = useTodayDigestSelector(selectSeniorName);
   const { error, run } = useActionFeedback();
 
-  const seniorLabel = resolvedSeniorLabel(seniorName);
+  const seniorLabel = resolvedSeniorLabel("", seniorName);
   const [composerOpen, setComposerOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
@@ -313,9 +308,9 @@ export function CalendarTab() {
             >
               {calendar.title}
             </span>
-            {calendar.knownPlace ? (
+            {calendar.place ? (
               <span className="flex items-center gap-1.5 text-detail text-muted-foreground">
-                <MapPin aria-hidden size={14} /> {calendar.knownPlace}
+                <MapPin aria-hidden size={14} /> {calendar.place}
               </span>
             ) : null}
             <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">

@@ -1,73 +1,108 @@
-// spec/companion/todayDigest.md, "Story: Follow the senior's daily rhythm without clinical diagnoses"; spec/companion/todayDigest.md, "Story: Monitor live tablet health and stuck-task alerts"
-import { Alert, Panel, SignalBadge } from "@repo/ui";
-import {
-  Activity,
-  BatteryCharging,
-  Clock,
-  Pill,
-  Sun,
-  Utensils,
-  Wifi,
-} from "lucide-react";
+// spec/companion/todayDigest.md, "Story: See Mom's day: her reminders and appointments, and how each went"; spec/companion/todayDigest.md, "Story: See at a glance whether Mom is OK"; spec/companion/todayDigest.md, "Story: See first what needs me, and what is happening now"
+import { Alert } from "@repo/ui";
+import { CalendarDays, Pill } from "lucide-react";
 import { resolvedSeniorLabel } from "../../gen/companion.ts";
-import { outcomeWords, shownOutcome, tabletOffline, type RhythmKind, type StuckTaskKind, type TodayDigest } from "../../gen/companion__todayDigest.ts";
+import type { OutcomeWord } from "../../gen/app__calendar.ts";
+import {
+  heroLine,
+  needsShown,
+  nothingNeedsYou,
+  shownWord,
+  showsBatteryLow,
+  type NeedKind,
+  type NowKind,
+  type StuckTaskKind,
+  type TodayDigest,
+} from "../../gen/companion__todayDigest.ts";
 import { areaConnected, formatMinuteOfDay } from "../companionTypes.ts";
 import { NotConnected } from "../NotConnected.tsx";
-import { shallowEqual, useSession, useTodayDigestSelector } from "../useCompanion.ts";
+import { useSession, useTodayDigestSelector } from "../useCompanion.ts";
 
-const selectTodayView = (today: TodayDigest) => ({
-  today,
-  seniorName: today.seniorName,
-  tabletReported: today.tabletReported,
-  health: today.health,
-  sharingEnabled: today.sharingEnabled,
-  entries: today.entries,
-});
+const selectToday = (today: TodayDigest) => today;
 
-function rhythmLabel(kind: Exclude<RhythmKind, "DiagnosticScore">): string {
-  switch (kind) {
-    case "WakeUp":
-      return "Woke up";
-    case "ReminderDue":
-      return "Reminder";
-    case "MealLogged":
-      return "Meal logged";
-    case "ActivityNote":
-      return "Daily activity";
+function outcomeText(word: OutcomeWord, minuteOfDay: number, label: string): string {
+  switch (word) {
+    case "AtItsTime":
+      return formatMinuteOfDay(minuteOfDay);
+    case "DueNow":
+    case "AskingNow":
+      return "Asking now";
+    case "AsksAgainAt":
+      return "Asks again soon";
+    case "DoneAt":
+      return "Done";
+    case "DoneMomSaidSo":
+      return `Done · ${label} said so`;
+    case "SkippedToday":
+      return "Skipped today";
+    case "NotDoneYet":
+    case "MissedWord":
+      return "Missed";
+    case "NotKnownOffline":
+      return "Not known · tablet offline";
   }
 }
 
-function stuckTaskText(stuckTask: StuckTaskKind, seniorLabel: string): string {
+function stuckText(stuckTask: StuckTaskKind): string {
   switch (stuckTask) {
     case "StuckWebsitePrompt":
-      return `${seniorLabel} paused on a website prompt`;
+      return "Stuck on a website";
     case "StuckSignIn":
-      return `${seniorLabel} paused on a sign-in screen`;
+      return "Stuck on a sign-in page";
     case "StuckPaymentReview":
-      return `${seniorLabel} paused on a payment review`;
+      return "Stuck on a payment page";
     case "NoStuckTask":
-      return "No active prompts";
+      return "";
   }
 }
 
-function RhythmIcon({ kind }: { readonly kind: RhythmKind }) {
+function needText(kind: NeedKind, label: string, today: TodayDigest): string {
   switch (kind) {
-    case "WakeUp":
-      return <Sun aria-hidden size={18} strokeWidth={2.2} />;
-    case "ReminderDue":
-      return <Pill aria-hidden size={18} strokeWidth={2.2} />;
-    case "MealLogged":
-      return <Utensils aria-hidden size={18} strokeWidth={2.2} />;
-    default:
-      return <Activity aria-hidden size={18} strokeWidth={2.2} />;
+    case "HazardNeed":
+      return `${label} reported a problem at home`;
+    case "SheAskedNeed":
+      return `${label} asked for you`;
+    case "MissedCallNeed":
+      return `You missed ${label}'s call`;
+    case "MissedReminderNeed":
+      return `${label} missed a reminder`;
+    case "CoSignNeed":
+      return "Needs your OK";
+    case "StuckNeed":
+      return stuckText(today.health.stuckTask);
+  }
+}
+
+function nowText(kind: NowKind): string {
+  switch (kind) {
+    case "RideOnItsWay":
+      return "A ride is on its way";
+    case "DeliveryArriving":
+      return "A delivery is arriving";
+    case "VisitUnderway":
+      return "A visit is going on";
+    case "NothingNow":
+      return "";
+  }
+}
+
+function topLine(today: TodayDigest): string {
+  switch (heroLine(today)) {
+    case "HeroNotYetHeard":
+      return "No report from her tablet yet";
+    case "HeroOfflineSince":
+      return `Offline since ${formatMinuteOfDay(today.health.lastSeenMin)} · nothing after that is known`;
+    case "HeroOnCall":
+      return "On a call";
+    case "HeroTalkedToGrace":
+      return `Talked to Grace at ${formatMinuteOfDay(today.health.lastGraceTalkMin)}`;
   }
 }
 
 export function TodayTab() {
   const session = useSession();
-  const { today, seniorName, tabletReported, health, sharingEnabled, entries } = useTodayDigestSelector(selectTodayView, shallowEqual);
-
-  const seniorLabel = resolvedSeniorLabel(seniorName);
+  const today = useTodayDigestSelector(selectToday);
+  const label = resolvedSeniorLabel("", today.seniorName);
 
   if (!areaConnected(session, "today")) {
     return (
@@ -77,79 +112,68 @@ export function TodayTab() {
     );
   }
 
+  const needs = needsShown(today);
+
   return (
-    <div data-companion-tab="today" className="flex flex-col gap-4">
-      <section aria-label="Tablet status" className="flex flex-col gap-3 rounded-card border border-border bg-card p-5 shadow-float">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="m-0 text-body font-bold text-foreground">{seniorLabel}&rsquo;s Tablet</h2>
-          {tabletReported ? (
-            <SignalBadge tone="signal" size="sm" dot>
-              {tabletOffline(today) ? "Offline" : health.wifi === "WifiWeak" ? "Weak Wi-Fi" : "Online"}
-            </SignalBadge>
-          ) : null}
-        </div>
-
-        {tabletReported ? (
-          <div className="grid grid-cols-3 gap-2">
-            <Panel variant="tinted" className="flex flex-col gap-1 rounded-tile px-3 py-2.5">
-              <span className="flex items-center gap-1.5 text-mark font-semibold text-muted-foreground">
-                <BatteryCharging aria-hidden size={15} /> Battery
-              </span>
-              <span className="text-body font-bold text-foreground tabular-nums">{health.batteryPct}%</span>
-            </Panel>
-            <Panel variant="tinted" className="flex flex-col gap-1 rounded-tile px-3 py-2.5">
-              <span className="flex items-center gap-1.5 text-mark font-semibold text-muted-foreground">
-                <Wifi aria-hidden size={15} /> Network
-              </span>
-              <span className="text-control font-bold text-foreground">
-                {health.wifi === "WifiConnected" ? "Strong" : health.wifi === "WifiWeak" ? "Weak" : "Offline"}
-              </span>
-            </Panel>
-            <Panel variant="tinted" className="flex flex-col gap-1 rounded-tile px-3 py-2.5">
-              <span className="flex items-center gap-1.5 text-mark font-semibold text-muted-foreground">
-                <Clock aria-hidden size={15} /> Seen
-              </span>
-              <span className="text-control font-bold text-foreground tabular-nums">{health.lastSeenMin}m ago</span>
-            </Panel>
-          </div>
-        ) : (
-          <Alert variant="info">No report from this tablet yet.</Alert>
-        )}
-
-        {health.stuckTask !== "NoStuckTask" ? (
-          <Alert variant="warn" className="flex flex-col gap-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-control font-bold text-foreground">
-                {stuckTaskText(health.stuckTask, seniorLabel)}
-              </span>
-              <SignalBadge tone="warn" size="sm">Needs help</SignalBadge>
-            </div>
-          </Alert>
-        ) : null}
+    <div data-companion-tab="today" className="flex flex-col gap-6">
+      <section aria-label={label} className="flex flex-col gap-1">
+        <h2 className="m-0 text-title-sm font-bold text-foreground">{label}</h2>
+        <p className="m-0 text-detail text-muted-foreground">
+          {topLine(today)}
+          {showsBatteryLow(today) ? " · Battery low" : ""}
+        </p>
       </section>
 
-      <section aria-label="Daily rhythm" className="flex flex-col gap-3 rounded-card border border-border bg-card p-5 shadow-float">
-        <h2 className="m-0 text-body font-bold text-foreground">Daily Rhythm</h2>
-
-        {!sharingEnabled ? (
-          <Alert variant="info">Activity timeline is hidden while {seniorLabel} paused sharing.</Alert>
-        ) : entries.length === 0 ? (
-          <Alert variant="info">No daily activity recorded for {seniorLabel} yet.</Alert>
+      <section aria-label="Needs you" className="flex flex-col gap-2">
+        <h2 className="m-0 text-body font-bold text-foreground">Needs you</h2>
+        {nothingNeedsYou(today) ? (
+          <p className="m-0 text-detail text-muted-foreground">Nothing needs you</p>
         ) : (
           <ul className="m-0 flex list-none flex-col gap-2 p-0">
-            {entries.map((entry) => entry.kind === "DiagnosticScore" ? null : (
+            {needs.map((need) => (
+              <li
+                key={`${need.kind}-${need.refId}-${need.seq}`}
+                className="flex items-center justify-between gap-3 rounded-row border border-border bg-card px-4 py-3"
+              >
+                <span className="text-control font-bold text-foreground">{needText(need.kind, label, today)}</span>
+                <span className="text-detail text-muted-foreground tabular-nums">{formatMinuteOfDay(need.sinceMin)}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      {today.now.nowKind !== "NothingNow" ? (
+        <section aria-label="Now" className="rounded-card border border-border bg-card px-4 py-3">
+          <span className="text-control font-bold text-foreground">{nowText(today.now.nowKind)}</span>
+        </section>
+      ) : null}
+
+      <section aria-label="Today" className="flex flex-col gap-2">
+        <h2 className="m-0 text-body font-bold text-foreground">Today</h2>
+        {!today.sharingEnabled ? (
+          <Alert variant="info">{label} paused sharing her day.</Alert>
+        ) : today.entries.length === 0 ? (
+          <p className="m-0 text-detail text-muted-foreground">Nothing on today</p>
+        ) : (
+          <ul className="m-0 flex list-none flex-col gap-2 p-0">
+            {today.entries.map((entry) => (
               <li
                 key={entry.seqNum}
-                className="flex items-center justify-between gap-3 rounded-row border border-border bg-panel px-4 py-3"
+                className="flex items-center justify-between gap-3 rounded-row border border-border bg-card px-4 py-3"
               >
-                <div className="flex items-center gap-3">
-                  <span className="flex size-9 items-center justify-center rounded-tile bg-lavender-soft text-primary">
-                    <RhythmIcon kind={entry.kind} />
-                  </span>
-                  <span className="text-control font-bold text-foreground">{rhythmLabel(entry.kind)}</span>
-                </div>
-                <span className="text-detail font-semibold text-muted-foreground tabular-nums">
-                  {formatMinuteOfDay(entry.minuteOfDay)} · {outcomeWords(shownOutcome(today, entry))}
+                <span className="flex items-center gap-3 text-control font-bold text-foreground">
+                  {entry.kind === "ReminderItem" ? (
+                    <Pill aria-hidden size={18} strokeWidth={2.2} />
+                  ) : (
+                    <CalendarDays aria-hidden size={18} strokeWidth={2.2} />
+                  )}
+                  {entry.kind === "ReminderItem" ? "Reminder" : "Appointment"}
+                </span>
+                <span className="text-detail text-muted-foreground tabular-nums">
+                  {entry.kind === "ReminderItem"
+                    ? outcomeText(shownWord(today, entry), entry.minuteOfDay, label)
+                    : formatMinuteOfDay(entry.minuteOfDay)}
                 </span>
               </li>
             ))}

@@ -1,20 +1,13 @@
 // spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"
 import { Machine as NotificationsMachine, machine as notificationsMachine } from "../gen/companion__notifications.effect.vibe"
-import { Machine as RemoteHelpMachine, machine as remoteHelpMachine } from "../gen/companion__remoteHelp.effect.vibe"
-import { Machine as ServicesHubMachine, machine as servicesHubMachine } from "../gen/companion__servicesHub.effect.vibe"
 import { Machine as SharedCalendarMachine, machine as sharedCalendarMachine } from "../gen/companion__sharedCalendar.effect.vibe"
 import { Machine as TodayDigestMachine, machine as todayDigestMachine } from "../gen/companion__todayDigest.effect.vibe"
 import { Machine as VaultManagerMachine, machine as vaultManagerMachine } from "../gen/companion__vaultManager.effect.vibe"
 import type { HouseholdSession } from "./companionTypes.ts"
-import { makeBiometricStepUp } from "./domains/biometric.vibe"
 import { makeCalendarActions } from "./domains/calendar.vibe"
-import { makeCallActions } from "./domains/calls.vibe"
 import { makeCircleActions } from "./domains/circle.vibe"
 import { makeDocumentActions } from "./domains/documents.vibe"
-import { makeEmergencyActions } from "./domains/emergency.vibe"
 import { makeNotificationActions } from "./domains/notifications.vibe"
-import { makeRemoteActions } from "./domains/remote.vibe"
-import { makeServiceActions } from "./domains/services.vibe"
 import { CompanionSession } from "./domains/session.vibe"
 import { makeVaultActions } from "./domains/vault.vibe"
 import { EnclaveClient, enclaveClientLive } from "./enclaveClient.vibe"
@@ -27,16 +20,11 @@ export interface CompanionOptions {
 }
 
 type ActionsOf<F extends (...args: never[]) => unknown> = ReturnType<F>
-type EffectActionsOf<F extends (...args: never[]) => unknown!!> = Effect.Success<ReturnType<F>>
 
 export type CompanionActions =
   & ActionsOf<typeof makeCircleActions>
   & ActionsOf<typeof makeVaultActions>
   & ActionsOf<typeof makeDocumentActions>
-  & EffectActionsOf<typeof makeRemoteActions>
-  & EffectActionsOf<typeof makeCallActions>
-  & ActionsOf<typeof makeEmergencyActions>
-  & ActionsOf<typeof makeServiceActions>
   & ActionsOf<typeof makeCalendarActions>
   & ActionsOf<typeof makeNotificationActions>
 
@@ -50,17 +38,11 @@ const companionShellLive = (bridge: CompanionNativeBridge) =>
     effect {
       const session = (try CompanionSession).current
       const enclave = try EnclaveClient
-      const help = try RemoteHelpMachine
       const vault = try VaultManagerMachine
-      const stepUp = try makeBiometricStepUp(bridge, help)
       return {
         ...makeCircleActions(session, try TodayDigestMachine, enclave),
         ...makeVaultActions(session, bridge, vault, enclave),
-        ...makeDocumentActions(session, bridge, vault),
-        ...(try makeRemoteActions(session, bridge, help, enclave, stepUp)),
-        ...(try makeCallActions(session, bridge, help)),
-        ...makeEmergencyActions(session, help, enclave, stepUp),
-        ...makeServiceActions(session, try ServicesHubMachine),
+        ...makeDocumentActions(session, vault),
         ...makeCalendarActions(session, try SharedCalendarMachine),
         ...makeNotificationActions(bridge, try NotificationsMachine),
       }
@@ -73,8 +55,6 @@ export function companionApplication(options: CompanionOptions = {}) {
     Layer.mergeAll(
       todayDigestMachine(),
       sharedCalendarMachine(),
-      servicesHubMachine(),
-      remoteHelpMachine(),
       vaultManagerMachine(),
       notificationsMachine(),
       Layer.succeed(CompanionSession, { current: options.session ?? { kind: "NotConnected" } }),
@@ -95,8 +75,6 @@ export effect function readCompanion() {
     session: effect { return (try CompanionSession).current },
     today: effect { return try (try TodayDigestMachine).get() },
     calendar: effect { return try (try SharedCalendarMachine).get() },
-    services: effect { return try (try ServicesHubMachine).get() },
-    help: effect { return try (try RemoteHelpMachine).get() },
     vault: effect { return try (try VaultManagerMachine).get() },
     notifications: effect { return try (try NotificationsMachine).get() },
   })
@@ -104,8 +82,6 @@ export effect function readCompanion() {
 
 export {
   NotificationsMachine,
-  RemoteHelpMachine,
-  ServicesHubMachine,
   SharedCalendarMachine,
   TodayDigestMachine,
   VaultManagerMachine,

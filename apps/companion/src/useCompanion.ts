@@ -2,8 +2,6 @@
 import { Cause, Effect, Exit } from "effect";
 import { createContext, use, useCallback, useState } from "react";
 import { useMachineSelector as useNotificationsMachine } from "../gen/companion__notifications.react.ts";
-import { useMachineSelector as useRemoteHelpMachine } from "../gen/companion__remoteHelp.react.ts";
-import { useMachineSelector as useServicesHubMachine } from "../gen/companion__servicesHub.react.ts";
 import { useMachineSelector as useSharedCalendarMachine } from "../gen/companion__sharedCalendar.react.ts";
 import { useMachineSelector as useTodayDigestMachine } from "../gen/companion__todayDigest.react.ts";
 import { useMachineSelector as useVaultManagerMachine } from "../gen/companion__vaultManager.react.ts";
@@ -67,8 +65,6 @@ function primedSelector<K extends MachineKey>(key: K, useMachine: UseMachine<Mac
 
 export const useTodayDigestSelector = primedSelector("today", useTodayDigestMachine);
 export const useCalendarSelector = primedSelector("calendar", useSharedCalendarMachine);
-export const useServicesSelector = primedSelector("services", useServicesHubMachine);
-export const useRemoteHelpSelector = primedSelector("help", useRemoteHelpMachine);
 export const useVaultManagerSelector = primedSelector("vault", useVaultManagerMachine);
 export const useNotificationsSelector = primedSelector("notifications", useNotificationsMachine);
 

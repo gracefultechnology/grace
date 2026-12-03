@@ -6,7 +6,7 @@ export function connectedAs(role: CaregiverRole): HouseholdSession {
   return {
     kind: "Connected",
     role,
-    areas: ["today", "circle", "vault", "documents", "remote", "calls", "emergency", "services", "calendar"],
+    areas: ["today", "circle", "vault", "documents", "calendar"],
   };
 }
 
@@ -36,9 +36,6 @@ export function permissiveNativeBridge(): CompanionNativeBridge {
         return Promise.resolve({ sealedRef: `sealed-${itemId}-e${epoch}-${sealedCounter}`, epoch });
       },
       deriveArgon2Key: () => Promise.resolve({ keyHex: "00".repeat(32) }),
-    },
-    scanner: {
-      scanDocument: ({ docId }) => Promise.resolve({ docId, ocrResult: "ExtractedUnverified" }),
     },
     alerts: {
       setQuietHours: ({ active }) => Promise.resolve({ active }),

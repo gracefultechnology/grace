@@ -1,4 +1,4 @@
-// spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"; spec/companion/remoteHelp.md, "Taking control needs a fresh biometric check, and every help mode stays within both role and access"; spec/companion/vaultManager.md, "Biometric unlock and verified attestation gate every vault session and password mutation"; spec/companion/notifications.md, "Push payloads carry only opaque categories and hold PHI inside the enclave until device unlock"
+// spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"; spec/companion/vaultManager.md, "Face ID on a verified phone opens the switches, and a failed attestation closes them at once"; spec/companion/notifications.md, "Each source has one push kind, and only a problem at home, her ask and her missed call come through in quiet hours"
 import { Capacitor, registerPlugin } from "@capacitor/core";
 import {
   MOBILE_FLOOR_ARGON2_PROFILE,
@@ -10,10 +10,9 @@ import {
   type CryptoBackend,
   type NativeCryptoDelegate,
 } from "@repo/shared";
-import type { RemoteMode } from "../gen/companion__remoteHelp.ts";
 import type { AttestationStatus } from "../gen/companion__vaultManager.ts";
 
-export type ActiveViewerMode = Exclude<RemoteMode, "NoRemoteMode">;
+export type ActiveViewerMode = "ViewOnly" | "CoPilotPointer" | "ActiveTakeover";
 
 export type CallMedia = "VoiceOnly" | "VideoCall";
 
@@ -61,13 +60,6 @@ export interface GraceVaultPlugin {
   }) => Promise<{ readonly keyHex: string }>;
 }
 
-export interface GraceScannerPlugin {
-  readonly scanDocument: (options: { readonly docId: string }) => Promise<{
-    readonly docId: string;
-    readonly ocrResult: "ExtractedUnverified" | "QuarantinedSecret";
-  }>;
-}
-
 export interface GraceAlertsPlugin {
   readonly setQuietHours: (options: { readonly active: boolean }) => Promise<{ readonly active: boolean }>;
 }
@@ -76,7 +68,6 @@ export interface CompanionNativeBridge {
   readonly voip: GraceVoipPlugin;
   readonly rtc: GraceRtcPlugin;
   readonly vault: GraceVaultPlugin;
-  readonly scanner: GraceScannerPlugin;
   readonly alerts: GraceAlertsPlugin;
 }
 
@@ -98,7 +89,6 @@ const registeredPlugins = {
   voip: registerPlugin<GraceVoipPlugin>("GraceVoip"),
   rtc: registerPlugin<GraceRtcPlugin>("GraceRtc"),
   vault: registerPlugin<GraceVaultPlugin>("GraceVault"),
-  scanner: registerPlugin<GraceScannerPlugin>("GraceScanner"),
   alerts: registerPlugin<GraceAlertsPlugin>("GraceAlerts"),
 };
 
@@ -110,7 +100,6 @@ export function createCompanionNativeBridge(native = Capacitor.isNativePlatform(
     voip: available("GraceVoip", registeredPlugins.voip),
     rtc: available("GraceRtc", registeredPlugins.rtc),
     vault: available("GraceVault", registeredPlugins.vault),
-    scanner: available("GraceScanner", registeredPlugins.scanner),
     alerts: available("GraceAlerts", registeredPlugins.alerts),
   };
 }

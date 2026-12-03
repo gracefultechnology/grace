@@ -1,8 +1,6 @@
 import { authenticated, type Sender } from "../gen/_machine.ts"
 import type { PairingActor } from "../gen/companion.effect.vibe"
 import type { NotifyActor } from "../gen/companion__notifications.effect.vibe"
-import type { HelpActor } from "../gen/companion__remoteHelp.effect.vibe"
-import type { ServicesActor } from "../gen/companion__servicesHub.effect.vibe"
 import type { CalendarRole } from "../gen/companion__sharedCalendar.effect.vibe"
 import type { DigestActor } from "../gen/companion__todayDigest.effect.vibe"
 import type { VaultRole } from "../gen/companion__vaultManager.effect.vibe"
@@ -10,10 +8,8 @@ import type { VaultRole } from "../gen/companion__vaultManager.effect.vibe"
 type CompanionActor =
   | CalendarRole
   | DigestActor
-  | HelpActor
   | NotifyActor
   | PairingActor
-  | ServicesActor
   | VaultRole
 
 export function sentBy<const By extends CompanionActor>(actor: By): Sender<By> {

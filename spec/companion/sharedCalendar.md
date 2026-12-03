@@ -1,27 +1,28 @@
-# Companion shared calendar and external sync
+# Companion shared calendar and calendar sync
 
-The Calendar tab of the Caregiver Companion App (`apps/companion`) is the senior's calendar shared with her circle, backed by an immutable per-event audit history: a month title, a week strip and the day's list, where reminder rows carry the outcome glyphs Home records and rides and visits are ordinary rows with a car or wrench icon. The **+** sheet adds an event (when, where, **Getting there**) or a reminder (an icon, a time and a repeat). Caregivers can create appointments, family visits, and reminders with location-inferred transport suggestions and a `"Tell [Senior]"` toggle that triggers proactive voice announcements and records info-blue Grace delivery receipts. The senior retains an immediate `"Take it off"` veto from the tablet, deleting another author's event always requires an explicit reason preserved in history, and connecting Google Calendar, Apple iCloud, Outlook/M365, or an `.ics` feed never leaks personal caregiver events into the shared household calendar.
+The Calendar tab of the Companion is her calendar shared with her circle, backed by a per-entry history that is never shortened: the month title (tap it for the month grid), a week strip and the day's list. Each day has one **Reminders** row that sums up that day's reminders with how each went, and appointments are rows of their own; a ride is never its own row. The **+** sheet adds an appointment (when, where, **Getting there**) or a reminder in the calendar's words: what it is (Pills, Water, Meal, Walk or Other), its times, and Repeats (Every day, Some days or Once). Rows show "Added by Susan" with her photo. With **Grace tells Mom** on, her tablet shows the notice "Susan added Evening pills · Every day at 8 pm" with OK and Take it off; Grace never announces it on her own, and says it only when Margaret opens Grace or asks what's new. The receipt reads "Grace will tell Mom", then "Mom saw it · 2:10 pm" or "Mom took it off · 2:12 pm". Getting there comes from the [calendar](../app/calendar.md) and the [ride records](../concierge/ridePlanning.md), never from guessing by place name. She can always take an entry off from her tablet, deleting someone else's entry needs a reason kept in its history, and connecting Google Calendar, Apple iCloud, Outlook/M365 or an `.ics` feed from My page never copies a caregiver's personal events into her calendar.
 
-## Story: Share events with Tell Senior announcements, transport inference and delivery receipts
+## Story: Add an appointment or a reminder Mom sees on her tablet
 
-> As a caregiver adding an appointment on the Calendar tab, I want Grace to infer the usual transport for known locations, let me choose whether Grace announces the event to the senior, and record a blue delivery receipt once Grace tells them.
+> As Susan, I want to add an appointment or a reminder in the same words her
+> tablet uses, choose whether Grace tells Mom by a notice on her tablet, and
+> see whether she saw it or took it off.
 
-### Creating an event infers transport for known locations and arms Grace delivery when enabled
+### Creating an entry records its author, and Grace tells Mom only by the notice when the switch is on
 
-Creating an event records its author, kind, title, known place, inferred transport (`FamilyDriver` for Riverside Clinic, `TaxiRide` for Downtown Lab, `BusRoute` for Community Center, or `NoTransport` otherwise), and whether Grace should proactively tell the senior. Enabling `"Tell [Senior]"` sets the delivery receipt to `ReceiptPending`; disabling it before delivery returns the receipt to `ReceiptNone`. Once Grace delivers the announcement, the receipt becomes `ReceiptToldConfirmed` and is appended to the event's history. An event other than a reminder whose transport is a taxi or ride starts with its ride not booked, and its Getting there row says so in the warn tone until the ride is booked.
+Creating an appointment or a reminder records its author, kind and title. With Grace tells Mom on, the receipt starts as "Grace will tell Mom"; switching it off before she saw it clears the receipt. Only her own OK on the tablet's notice makes it "Mom saw it", with the time, and that is added to the entry's history.
 
 ```quint
-type CalendarRole = SeniorOwner | PrimaryCaregiver | CaregiverEditor | FamilyMember | GraceAssistant | RideVendorRelay
+import calendar as CAL from "../app/calendar"
+import ridePlanning as RP from "../concierge/ridePlanning"
+
+type CalendarRole = SeniorOwner | PrimaryCaregiver | CaregiverEditor | FamilyMember
 type EventPhase = NoEvent | ActiveEvent | DeletedEvent
 type EventKind = Appointment | FamilyVisit | Reminder | OtherEvent
-type TransportKind = NoTransport | FamilyDriver | TaxiRide | BusRoute | Walks
-type GraceReceipt = ReceiptNone | ReceiptPending | ReceiptToldConfirmed | ReceiptVetoedBySenior
+type GraceReceipt = ReceiptNone | GraceWillTell | MomSawIt | MomTookItOff
 type ExternalProvider = GoogleCal | AppleIcloud | OutlookM365 | IcsFeed
 type SyncDirection = BothWays | IntoDayOnly | OutToProviderOnly
 type ExternalVisibility = CaregiverPersonal | SharedWithSenior
-type ReminderIcon = PillIcon | WaterIcon | WalkIcon | MealIcon | PhoneIcon | OtherIcon
-type Repeat = Once | EveryDay | Weekdays | EveryFewHours
-type RideLink = NoRideNeeded | RideNotBooked | RideBooked
 
 type ExternalItem = {
   extId: str,
@@ -43,14 +44,14 @@ type SharedCalendar = {
   author: CalendarRole,
   kind: EventKind,
   title: str,
-  knownPlace: str,
-  inferredTransport: TransportKind,
-  reminderIcon: ReminderIcon,
-  repeat: Repeat,
-  rideLink: RideLink,
-  rideRef: str,
-  tellSenior: bool,
+  place: str,
+  gettingThere: CAL::GettingThere,
+  category: CAL::ReminderCategory,
+  repeats: CAL::Recurrence,
+  days: List[int],
+  tellMom: bool,
   graceReceipt: GraceReceipt,
+  receiptAtMin: int,
   deletedBy: CalendarRole,
   deleteReason: str,
   history: List[HistoryRecord],
@@ -66,14 +67,14 @@ pure val initial: SharedCalendar = {
   author: SeniorOwner,
   kind: Appointment,
   title: "",
-  knownPlace: "",
-  inferredTransport: NoTransport,
-  reminderIcon: OtherIcon,
-  repeat: Once,
-  rideLink: NoRideNeeded,
-  rideRef: "",
-  tellSenior: false,
+  place: "",
+  gettingThere: CAL::NotChosen,
+  category: CAL::Custom,
+  repeats: CAL::Once,
+  days: List(),
+  tellMom: false,
   graceReceipt: ReceiptNone,
+  receiptAtMin: 0,
   deletedBy: SeniorOwner,
   deleteReason: "",
   history: List(),
@@ -84,102 +85,178 @@ pure val initial: SharedCalendar = {
   externalItems: List()
 }
 
-pure def suggestedTransportFor(place: str): TransportKind =
-  if (place == "Riverside Clinic") FamilyDriver
-  else if (place == "Downtown Lab") TaxiRide
-  else if (place == "Community Center") BusRoute
-  else NoTransport
+pure def mayEdit(by: CalendarRole): bool = by == SeniorOwner or by == PrimaryCaregiver or by == CaregiverEditor
 
-pure def canCreateSharedEvent(c: SharedCalendar, kind: EventKind, title: str, knownPlace: str, tellSenior: bool, by: CalendarRole): bool =
-  (by == SeniorOwner or by == PrimaryCaregiver or by == CaregiverEditor) and
-  c.phase == NoEvent and title != ""
+pure def receiptFor(tellMom: bool): GraceReceipt = if (tellMom) GraceWillTell else ReceiptNone
 
-pure def rideLinkFor(kind: EventKind, transport: TransportKind): RideLink =
-  if (kind != Reminder and transport == TaxiRide) RideNotBooked else NoRideNeeded
-
-pure def createSharedEvent(c: SharedCalendar, kind: EventKind, title: str, knownPlace: str, tellSenior: bool, by: CalendarRole): SharedCalendar = {
-  val initialReceipt = if (tellSenior) ReceiptPending else ReceiptNone
+pure def created(by: CalendarRole, c: SharedCalendar, tellMom: bool): SharedCalendar =
   { ...c,
-    reminderIcon: OtherIcon,
-    repeat: Once,
-    rideLink: rideLinkFor(kind, suggestedTransportFor(knownPlace)),
-    rideRef: "",
     phase: ActiveEvent,
     author: by,
-    kind: kind,
-    title: title,
-    knownPlace: knownPlace,
-    inferredTransport: suggestedTransportFor(knownPlace),
-    tellSenior: tellSenior,
-    graceReceipt: initialReceipt,
-    history: c.history.append({ seqNum: c.nextSeq, actor: by, changeKind: "created", reason: "", receipt: initialReceipt }),
+    tellMom: tellMom,
+    graceReceipt: receiptFor(tellMom),
+    receiptAtMin: 0,
+    history: c.history.append({ seqNum: c.nextSeq, actor: by, changeKind: "created", reason: "", receipt: receiptFor(tellMom) }),
     nextSeq: c.nextSeq + 1 }
-}
 
-pure def canSetTellSenior(c: SharedCalendar, tellSenior: bool, by: CalendarRole): bool =
+pure def canCreateSharedEvent(c: SharedCalendar, kind: EventKind, title: str, place: str, way: CAL::GettingThere, tellMom: bool, by: CalendarRole): bool =
+  mayEdit(by) and c.phase == NoEvent and title != "" and kind != Reminder
+
+pure def createSharedEvent(c: SharedCalendar, kind: EventKind, title: str, place: str, way: CAL::GettingThere, tellMom: bool, by: CalendarRole): SharedCalendar =
+  { ...created(by, c, tellMom), kind: kind, title: title, place: place, gettingThere: way,
+    category: CAL::Custom, repeats: CAL::Once, days: List() }
+
+pure def canSetTellMom(c: SharedCalendar, tellMom: bool, by: CalendarRole): bool =
   (by == PrimaryCaregiver or by == CaregiverEditor) and
-  c.phase == ActiveEvent and c.graceReceipt != ReceiptToldConfirmed and tellSenior != c.tellSenior
+  c.phase == ActiveEvent and (c.graceReceipt == ReceiptNone or c.graceReceipt == GraceWillTell) and tellMom != c.tellMom
 
-pure def setTellSenior(c: SharedCalendar, tellSenior: bool, by: CalendarRole): SharedCalendar =
+pure def setTellMom(c: SharedCalendar, tellMom: bool, by: CalendarRole): SharedCalendar =
+  { ...c, tellMom: tellMom, graceReceipt: receiptFor(tellMom) }
+
+pure def canMomSawIt(c: SharedCalendar, atMin: int, by: CalendarRole): bool =
+  by == SeniorOwner and c.phase == ActiveEvent and c.graceReceipt == GraceWillTell and atMin >= 0
+
+pure def momSawIt(c: SharedCalendar, atMin: int, by: CalendarRole): SharedCalendar =
   { ...c,
-    tellSenior: tellSenior,
-    graceReceipt: if (tellSenior) ReceiptPending else ReceiptNone }
-
-pure def canSetTransport(c: SharedCalendar, transport: TransportKind, by: CalendarRole): bool =
-  (by == SeniorOwner or by == PrimaryCaregiver or by == CaregiverEditor) and
-  c.phase == ActiveEvent and transport != c.inferredTransport and c.kind != Reminder and c.rideLink != RideBooked
-
-pure def setTransport(c: SharedCalendar, transport: TransportKind, by: CalendarRole): SharedCalendar =
-  { ...c, inferredTransport: transport, rideLink: rideLinkFor(c.kind, transport) }
-
-pure def canRecordGraceDelivery(c: SharedCalendar, by: CalendarRole): bool =
-  by == GraceAssistant and c.phase == ActiveEvent and c.tellSenior and c.graceReceipt == ReceiptPending
-
-pure def recordGraceDelivery(c: SharedCalendar, by: CalendarRole): SharedCalendar =
-  { ...c,
-    graceReceipt: ReceiptToldConfirmed,
-    history: c.history.append({ seqNum: c.nextSeq, actor: GraceAssistant, changeKind: "grace_told_senior", reason: "she said fine", receipt: ReceiptToldConfirmed }),
+    graceReceipt: MomSawIt,
+    receiptAtMin: atMin,
+    history: c.history.append({ seqNum: c.nextSeq, actor: SeniorOwner, changeKind: "mom_saw_it", reason: "", receipt: MomSawIt }),
     nextSeq: c.nextSeq + 1 }
 
-pure def alwaysReceiptRequiresTellSenior(c: SharedCalendar): bool =
-  (c.graceReceipt == ReceiptPending or c.graceReceipt == ReceiptToldConfirmed) implies c.tellSenior
+pure def alwaysReceiptRequiresTellMom(c: SharedCalendar): bool =
+  (c.graceReceipt == GraceWillTell or c.graceReceipt == MomSawIt) implies c.tellMom
+
+pure def stepMomSawItOnlyFromHerTablet(before: SharedCalendar, via: str, after: SharedCalendar): bool =
+  (after.graceReceipt == MomSawIt and before.graceReceipt != MomSawIt) implies via == "momSawIt"
 
 pure def alwaysCalendarMetadataValid(c: SharedCalendar): bool =
-  c.nextSeq >= 1 and (c.phase != NoEvent implies c.title != "")
-
-pure def lawKnownPlacesInferTransport(place: str): bool =
-  (place == "Riverside Clinic" implies suggestedTransportFor(place) == FamilyDriver) and
-  (place == "Downtown Lab" implies suggestedTransportFor(place) == TaxiRide) and
-  (place == "Community Center" implies suggestedTransportFor(place) == BusRoute)
+  c.nextSeq >= 1 and (c.phase != NoEvent implies c.title != "") and c.receiptAtMin >= 0
 ```
 
-## Story: Honor senior Take it off veto and require reasons when deleting another author's event
+### A reminder uses the calendar's kinds and repeats, and never has a way of getting there
 
-> As an older adult or family member sharing a calendar, I want the senior to be able to take any event off their schedule immediately, and I want any caregiver removing someone else's event to provide a reason that stays visible in the audit history.
-
-### Deleting another author's event requires a reason and preserves history, while the senior can always veto
-
-An author may delete their own event with an optional reason, whereas deleting another author's event is refused when `reason` is blank. The senior's `"Take it off"` veto removes any active event immediately, records `"Took it off, by telling Grace"`, sets the receipt to `ReceiptVetoedBySenior`, and appends the veto to the immutable audit history.
+A reminder made from the + sheet is one of Pills, Water, Meal, Walk or Other, and repeats Every day, on Some days (one or more of Monday to Sunday) or Once, the same choices her tablet's form offers. Some days needs at least one day, and the other choices carry none. A reminder has no place and no Getting there.
 
 ```quint
-pure def canSeniorTakeItOff(c: SharedCalendar, by: CalendarRole): bool =
-  by == SeniorOwner and c.phase == ActiveEvent
+pure def canCreateReminder(c: SharedCalendar, title: str, category: CAL::ReminderCategory, repeats: CAL::Recurrence, days: List[int], tellMom: bool, by: CalendarRole): bool =
+  mayEdit(by) and c.phase == NoEvent and title != "" and CAL::reminderRepeats(repeats) and
+  CAL::validDays(days) and ((repeats == CAL::OnDays) iff (days.length() > 0))
 
-pure def seniorTakeItOff(c: SharedCalendar, by: CalendarRole): SharedCalendar = {
-  val vetoReason = "Took it off, by telling Grace"
+pure def createReminder(c: SharedCalendar, title: str, category: CAL::ReminderCategory, repeats: CAL::Recurrence, days: List[int], tellMom: bool, by: CalendarRole): SharedCalendar =
+  { ...created(by, c, tellMom), kind: Reminder, title: title, place: "", gettingThere: CAL::NotChosen,
+    category: category, repeats: repeats, days: days }
+
+pure def alwaysReminderUsesTheCalendarsChoices(c: SharedCalendar): bool =
+  (c.kind == Reminder implies
+    (CAL::reminderRepeats(c.repeats) and c.place == "" and c.gettingThere == CAL::NotChosen and
+      ((c.repeats == CAL::OnDays) iff (c.days.length() > 0)))) and
+  (c.kind != Reminder implies (c.repeats == CAL::Once and c.days == List()))
+```
+
+### Each day shows one Reminders row, however many reminders it has
+
+The day list sums up all of a day's reminders in one Reminders row, which opens them; a day without reminders has no such row. Appointments keep a row each.
+
+```quint
+pure def reminderRowsForDay(reminders: int): int = if (reminders > 0) 1 else 0
+
+pure def dayRows(reminders: int, appointments: int): int = reminderRowsForDay(reminders) + appointments
+
+pure def lawOneRemindersRowPerDay(reminders: int, appointments: int): bool =
+  (reminders >= 0 and appointments >= 0) implies
+    (dayRows(reminders, appointments) == appointments + (if (reminders > 0) 1 else 0))
+
+pure val remindersValues = Set(0, 1, 4)
+pure val appointmentsValues = Set(0, 2)
+```
+
+## Story: See how Mom gets to an appointment
+
+> As Susan, I want each appointment to say how Mom gets there, offer me Book a
+> ride when a car is needed and a ride service is set up, say Not set up when
+> none is, and show the ride only once the ride company accepted it.
+
+### Getting there reads from her choice and the ride records, and says a ride is booked only with the ride company's reference
+
+An appointment's Getting there row reads "Someone's driving" when family drives and "Not needed" when she gets there herself. While a car may be needed (Car service, or not chosen): with no ride service set up it says "Not set up" and offers nothing; with one set up and no ride for this appointment it offers **Book a ride**; once a ride for it exists it says "Booking…" until the ride company's reference arrives, and then "Ride at 9:20 am". The ride is the one the ride records link to this appointment; nothing is guessed from the place's name.
+
+```quint
+type GettingThereShown = SomeonesDriving | NotNeeded | NotSetUp | BookARide | RideBooking | RideBooked
+
+pure def gettingThereShown(way: CAL::GettingThere, ridesSetUp: bool, rideId: str, rideVendorRef: str): GettingThereShown =
+  if (way == CAL::FamilyDrives) SomeonesDriving
+  else if (way == CAL::OnMyOwn) NotNeeded
+  else if (rideId != "" and rideVendorRef != "") RideBooked
+  else if (rideId != "") RideBooking
+  else if (not(ridesSetUp)) NotSetUp
+  else BookARide
+
+pure def vendorRefOf(rs: RP::Rides, rideId: str): str =
+  rs.rides.foldl("", (found, r) => if (rideId != "" and r.id == rideId) r.vendorRef else found)
+
+pure def gettingThereFor(way: CAL::GettingThere, rs: RP::Rides, eventRef: str): GettingThereShown = {
+  val rideId = RP::rideForEvent(rs, eventRef)
+  gettingThereShown(way, RP::ridesSetUp(rs), rideId, vendorRefOf(rs, rideId))
+}
+
+pure def lawRideBookedOnlyWithTheCompanysReference(way: CAL::GettingThere, ridesSetUp: bool, rideId: str, rideVendorRef: str): bool =
+  (gettingThereShown(way, ridesSetUp, rideId, rideVendorRef) == RideBooked) implies (rideId != "" and rideVendorRef != "")
+
+pure def lawBookARideOnlyWhenSetUpAndNeeded(way: CAL::GettingThere, ridesSetUp: bool, rideId: str, rideVendorRef: str): bool =
+  (gettingThereShown(way, ridesSetUp, rideId, rideVendorRef) == BookARide) implies
+    (ridesSetUp and rideId == "" and (way == CAL::CarService or way == CAL::NotChosen))
+
+pure def lawNotSetUpOffersNothing(way: CAL::GettingThere, rideId: str, rideVendorRef: str): bool =
+  ((way == CAL::CarService or way == CAL::NotChosen) and rideId == "") implies
+    gettingThereShown(way, false, rideId, rideVendorRef) == NotSetUp
+
+pure val rideIdValues = Set("", "ride-1")
+pure val rideVendorRefValues = Set("", "uh-trip-9")
+```
+
+### Only an appointment says how she gets there, and it changes only while no ride is linked
+
+The caregiver or she may change how she gets there for an appointment while the ride records link no ride to it. A reminder never says how she gets there.
+
+```quint
+pure def canSetGettingThere(c: SharedCalendar, way: CAL::GettingThere, rideLinked: bool, by: CalendarRole): bool =
+  mayEdit(by) and c.phase == ActiveEvent and c.kind != Reminder and not(rideLinked) and way != c.gettingThere
+
+pure def setGettingThere(c: SharedCalendar, way: CAL::GettingThere, rideLinked: bool, by: CalendarRole): SharedCalendar =
+  { ...c, gettingThere: way }
+
+pure def lawReminderHasNoGettingThere(c: SharedCalendar, way: CAL::GettingThere, rideLinked: bool, by: CalendarRole): bool =
+  c.kind == Reminder implies not(canSetGettingThere(c, way, rideLinked, by))
+```
+
+## Story: Let Mom take anything off, and give a reason when deleting someone else's entry
+
+> As Margaret, I want to take any entry off my calendar right away; and as
+> Susan, I want a reason kept in the history whenever someone deletes an entry
+> another person added.
+
+### Deleting another author's entry needs a reason and keeps history, while she can always take an entry off
+
+An author may delete their own entry with or without a reason, while deleting another author's entry needs one. Her Take it off on the tablet removes any active entry at once, records "Mom took it off" with the time, sets the receipt to it, and adds it to the history.
+
+```quint
+pure def canSeniorTakeItOff(c: SharedCalendar, atMin: int, by: CalendarRole): bool =
+  by == SeniorOwner and c.phase == ActiveEvent and atMin >= 0
+
+pure def seniorTakeItOff(c: SharedCalendar, atMin: int, by: CalendarRole): SharedCalendar = {
+  val vetoReason = "Mom took it off"
   { ...c,
     phase: DeletedEvent,
     deletedBy: SeniorOwner,
     deleteReason: vetoReason,
-    graceReceipt: ReceiptVetoedBySenior,
-    history: c.history.append({ seqNum: c.nextSeq, actor: SeniorOwner, changeKind: "senior_veto", reason: vetoReason, receipt: ReceiptVetoedBySenior }),
+    graceReceipt: MomTookItOff,
+    receiptAtMin: atMin,
+    history: c.history.append({ seqNum: c.nextSeq, actor: SeniorOwner, changeKind: "senior_veto", reason: vetoReason, receipt: MomTookItOff }),
     nextSeq: c.nextSeq + 1 }
 }
 
 pure def canDeleteSharedEvent(c: SharedCalendar, reason: str, by: CalendarRole): bool =
-  c.phase == ActiveEvent and
-  (by == SeniorOwner or by == PrimaryCaregiver or by == CaregiverEditor) and
-  (by == c.author or reason != "")
+  c.phase == ActiveEvent and mayEdit(by) and (by == c.author or reason != "")
 
 pure def deleteSharedEvent(c: SharedCalendar, reason: str, by: CalendarRole): SharedCalendar =
   { ...c,
@@ -203,86 +280,15 @@ pure def lawDeletingOtherAuthorWithoutReasonRefused(c: SharedCalendar, by: Calen
   (c.phase == ActiveEvent and by != c.author) implies not(canDeleteSharedEvent(c, "", by))
 ```
 
-## Story: Add reminders and book the ride to an appointment
+## Story: Sync my calendars while keeping my personal events private
 
-> As a caregiver, I want to add a reminder with a picture and a repeat that Mom
-> will hear, and to see an appointment's ride as booked only once the ride
-> service has confirmed it.
+> As Susan connecting Google Calendar, Apple iCloud, Outlook/M365 or an ICS
+> feed from My page, I want only events I share to come into Mom's day, and my
+> personal events to stay mine.
 
-### A reminder carries an icon and a repeat and never a ride
+### Personal caregiver events from other calendars are never copied into hers
 
-A reminder made from the + sheet picks an icon (pill, water, walk, meal, phone or other), a repeat (once, every day, weekdays or every few hours) and whether Grace tells the senior. A reminder needs no ride and no transport.
-
-```quint
-pure def canCreateReminder(c: SharedCalendar, title: str, icon: ReminderIcon, repeat: Repeat, tellSenior: bool, by: CalendarRole): bool =
-  (by == SeniorOwner or by == PrimaryCaregiver or by == CaregiverEditor) and c.phase == NoEvent and title != ""
-
-pure def createReminder(c: SharedCalendar, title: str, icon: ReminderIcon, repeat: Repeat, tellSenior: bool, by: CalendarRole): SharedCalendar = {
-  val initialReceipt = if (tellSenior) ReceiptPending else ReceiptNone
-  { ...c,
-    phase: ActiveEvent,
-    author: by,
-    kind: Reminder,
-    title: title,
-    knownPlace: "",
-    inferredTransport: NoTransport,
-    reminderIcon: icon,
-    repeat: repeat,
-    rideLink: NoRideNeeded,
-    rideRef: "",
-    tellSenior: tellSenior,
-    graceReceipt: initialReceipt,
-    history: c.history.append({ seqNum: c.nextSeq, actor: by, changeKind: "created", reason: "", receipt: initialReceipt }),
-    nextSeq: c.nextSeq + 1 }
-}
-
-pure def alwaysReminderNeedsNoRide(c: SharedCalendar): bool =
-  c.kind == Reminder implies c.rideLink == NoRideNeeded
-```
-
-### An appointment's ride shows as booked only once the ride service confirmed it
-
-Booking from the Getting there row is the caregiver's own tap on the Co-sign sheet. The calendar marks the ride booked, with the car icon, only when the ride service's confirmation with its reference arrives; until then the row keeps saying the ride is not booked.
-
-```quint
-pure def canRideConfirmed(c: SharedCalendar, ref: str, by: CalendarRole): bool =
-  by == RideVendorRelay and c.phase == ActiveEvent and c.rideLink == RideNotBooked and ref != ""
-
-pure def rideConfirmed(c: SharedCalendar, ref: str, by: CalendarRole): SharedCalendar =
-  { ...c, rideLink: RideBooked, rideRef: ref }
-
-pure def alwaysRideBookedOnlyWithVendorReference(c: SharedCalendar): bool =
-  (c.rideLink == RideBooked) iff (c.rideRef != "")
-
-pure def stepRideBookedOnlyFromVendor(before: SharedCalendar, via: str, after: SharedCalendar): bool =
-  (after.rideLink == RideBooked and before.rideLink != RideBooked) implies via == "rideConfirmed"
-
-pure def lawCaregiverCannotMarkRideBooked(c: SharedCalendar, ref: str): bool =
-  not(canRideConfirmed(c, ref, PrimaryCaregiver)) and not(canRideConfirmed(c, ref, GraceAssistant))
-
-pure val refValues = Set("", "UB-88213")
-
-pure def sometimesReminderWithRepeat(c: SharedCalendar): bool =
-  c.phase == ActiveEvent and c.kind == Reminder and c.repeat == EveryDay and c.reminderIcon == PillIcon
-
-pure def sometimesAppointmentRideBooked(c: SharedCalendar): bool =
-  c.phase == ActiveEvent and c.rideLink == RideBooked
-
-pure val eval_witness_sometimesReminderWithRepeat =
-  ("createReminder", "Dr. Patel", PillIcon, EveryDay, true, PrimaryCaregiver)
-
-pure val eval_witness_sometimesAppointmentRideBooked = (
-  ("createSharedEvent", Appointment, "Dr. Patel", "Downtown Lab", true, PrimaryCaregiver),
-  ("rideConfirmed", "UB-88213", RideVendorRelay))
-```
-
-## Story: Sync external calendars while keeping personal caregiver events private
-
-> As a caregiver connecting Google Calendar, Apple iCloud, Outlook/M365, or an ICS feed, I want only explicitly shared events to sync into the senior's day while my personal caregiver events remain strictly private.
-
-### Personal caregiver events from external providers are never imported into the shared calendar
-
-Connecting an external calendar records the provider and direction (`BothWays`, `IntoDayOnly`, or `OutToProviderOnly`). When syncing external items, any item marked `CaregiverPersonal` is never imported to the shared calendar (`importedToShared == false`), and `OutToProviderOnly` connections never import inbound items.
+Connecting another calendar records the provider and direction (`BothWays`, `IntoDayOnly`, or `OutToProviderOnly`). An item marked personal is never copied into her calendar, and an `OutToProviderOnly` connection copies nothing in.
 
 ```quint
 pure def canConnectExternalSync(c: SharedCalendar, provider: ExternalProvider, direction: SyncDirection, by: CalendarRole): bool =
@@ -304,24 +310,28 @@ pure def alwaysExternalPersonalEventsStayPrivate(c: SharedCalendar): bool =
   c.externalItems.every(extItem => extItem.visibility == CaregiverPersonal implies not(extItem.importedToShared))
 ```
 
-### Delivery receipts, senior vetoes, reasoned deletions and private external sync are reachable
+### A notice she saw, an entry she took off, a reasoned deletion, a Some days reminder and private sync are reachable
 
 ```quint
-pure val titleValues = Set("", "Dr. Patel", "Family Lunch")
-pure val knownPlaceValues = Set("", "Riverside Clinic", "Downtown Lab", "Community Center")
-pure val placeValues = knownPlaceValues
+pure val titleValues = Set("", "Dr. Patel", "Evening pills")
+pure val placeValues = Set("", "Main St Clinic")
 pure val reasonValues = Set("", "Rescheduled with clinic")
 pure val extIdValues = Set("", "ext-1", "ext-personal")
-pure val cValues = Set(initial, createSharedEvent(initial, Appointment, "Dr. Patel", "Riverside Clinic", true, PrimaryCaregiver))
+pure val daysValues = Set(List(), List(0, 2, 4), List(3, 1))
+pure val atMinValues = Set(-1, 610)
+pure val cValues = Set(initial, createSharedEvent(initial, Appointment, "Dr. Patel", "Main St Clinic", CAL::CarService, true, PrimaryCaregiver))
 
-pure def sometimesGraceDeliveryReceiptRecorded(c: SharedCalendar): bool =
-  c.graceReceipt == ReceiptToldConfirmed
+pure def sometimesMomSawTheNotice(c: SharedCalendar): bool =
+  c.graceReceipt == MomSawIt and c.receiptAtMin > 0
 
-pure def sometimesSeniorVetoedEvent(c: SharedCalendar): bool =
-  c.phase == DeletedEvent and c.graceReceipt == ReceiptVetoedBySenior
+pure def sometimesMomTookItOff(c: SharedCalendar): bool =
+  c.phase == DeletedEvent and c.graceReceipt == MomTookItOff
 
 pure def sometimesOtherAuthorDeletedWithReason(c: SharedCalendar): bool =
   c.phase == DeletedEvent and c.deletedBy != c.author and c.deleteReason != ""
+
+pure def sometimesSomeDaysReminder(c: SharedCalendar): bool =
+  c.phase == ActiveEvent and c.kind == Reminder and c.repeats == CAL::OnDays and c.category == CAL::Medicine
 
 pure def sometimesPersonalExternalEventKeptPrivate(c: SharedCalendar): bool =
   c.externalItems.some(extItem => extItem.visibility == CaregiverPersonal and not(extItem.importedToShared))
@@ -329,17 +339,20 @@ pure def sometimesPersonalExternalEventKeptPrivate(c: SharedCalendar): bool =
 pure def sometimesSharedExternalEventImported(c: SharedCalendar): bool =
   c.externalItems.some(extItem => extItem.visibility == SharedWithSenior and extItem.importedToShared)
 
-pure val eval_witness_sometimesGraceDeliveryReceiptRecorded = (
-  ("createSharedEvent", Appointment, "Dr. Patel", "Riverside Clinic", true, PrimaryCaregiver),
-  ("recordGraceDelivery", GraceAssistant))
+pure val eval_witness_sometimesMomSawTheNotice = (
+  ("createReminder", "Evening pills", CAL::Medicine, CAL::Daily, List(), true, PrimaryCaregiver),
+  ("momSawIt", 610, SeniorOwner))
 
-pure val eval_witness_sometimesSeniorVetoedEvent = (
-  ("createSharedEvent", Appointment, "Dr. Patel", "Riverside Clinic", true, PrimaryCaregiver),
-  ("seniorTakeItOff", SeniorOwner))
+pure val eval_witness_sometimesMomTookItOff = (
+  ("createReminder", "Evening pills", CAL::Medicine, CAL::Daily, List(), true, PrimaryCaregiver),
+  ("seniorTakeItOff", 610, SeniorOwner))
 
 pure val eval_witness_sometimesOtherAuthorDeletedWithReason = (
-  ("createSharedEvent", FamilyVisit, "Family Lunch", "", false, PrimaryCaregiver),
+  ("createSharedEvent", FamilyVisit, "Dr. Patel", "", CAL::FamilyDrives, false, PrimaryCaregiver),
   ("deleteSharedEvent", "Rescheduled with clinic", CaregiverEditor))
+
+pure val eval_witness_sometimesSomeDaysReminder =
+  ("createReminder", "Evening pills", CAL::Medicine, CAL::OnDays, List(0, 2, 4), false, PrimaryCaregiver)
 
 pure val eval_witness_sometimesPersonalExternalEventKeptPrivate = (
   ("connectExternalSync", AppleIcloud, BothWays, PrimaryCaregiver),
@@ -349,11 +362,11 @@ pure val eval_witness_sometimesSharedExternalEventImported = (
   ("connectExternalSync", GoogleCal, BothWays, PrimaryCaregiver),
   ("syncExternalItem", "ext-1", SharedWithSenior, PrimaryCaregiver))
 
-pure val eval_witness_canSetTellSenior = (
-  ("createSharedEvent", Appointment, "Dr. Patel", "Riverside Clinic", false, PrimaryCaregiver),
-  ("setTellSenior", true, PrimaryCaregiver))
+pure val eval_witness_canSetTellMom = (
+  ("createSharedEvent", Appointment, "Dr. Patel", "Main St Clinic", CAL::CarService, false, PrimaryCaregiver),
+  ("setTellMom", true, PrimaryCaregiver))
 
-pure val eval_witness_canSetTransport = (
-  ("createSharedEvent", Appointment, "Dr. Patel", "Riverside Clinic", true, PrimaryCaregiver),
-  ("setTransport", TaxiRide, PrimaryCaregiver))
+pure val eval_witness_canSetGettingThere = (
+  ("createSharedEvent", Appointment, "Dr. Patel", "Main St Clinic", CAL::CarService, true, PrimaryCaregiver),
+  ("setGettingThere", CAL::FamilyDrives, false, PrimaryCaregiver))
 ```

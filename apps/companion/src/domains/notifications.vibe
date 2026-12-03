@@ -1,4 +1,4 @@
-// spec/companion/notifications.md, "Story: Route four alert tiers with zero marketing spam and zero PHI on push relays"
+// spec/companion/notifications.md, "Each source has one push kind, and only a problem at home, her ask and her missed call come through in quiet hours"
 import { canSetQuietHours, type Machine } from "../../gen/companion__notifications.effect.vibe"
 import type { CompanionNativeBridge } from "../nativePlugins.ts"
 import { sentBy } from "../actors.auth.vibe"
