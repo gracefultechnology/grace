@@ -157,15 +157,15 @@
         "aca47299f39c"
       ],
       "## Story: Keep the tablet to Grace": [
-        "d4a4b068350c"
+        "daae230216cc"
       ],
       "Story: Keep the tablet to Grace / A pinned tablet starts only Grace and the web browser": [
         "2d9bd8e64655",
         "e2208cb2f3ae"
       ],
-      "Story: Keep the tablet to Grace / A pinned tablet keeps the power menu, the lock screen and Home, and nothing that shares the screen": [
-        "2ba2888eefdf",
-        "463af9e95767",
+      "Story: Keep the tablet to Grace / A pinned tablet keeps the power menu and Home, and nothing that shares the screen": [
+        "47c617570c71",
+        "172adfbd23a6",
         "e12c44bec007"
       ],
       "Story: Keep the tablet to Grace / A managed tablet refuses safe mode and apps from outside an app store": [
