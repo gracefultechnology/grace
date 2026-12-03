@@ -108,7 +108,7 @@ LAYER.hook('axHome', (original) => (app) => {
 
 const hintRow = (text) => `<div style="display:flex;align-items:center;gap:16px;margin-bottom:18px"><span style="flex:1"></span><span class="a-s">${esc(text)}</span></div>`;
 
-const askRow = () => `<button class="a-row" data-ax="gx-photos-ask-grace" style="width:100%;gap:16px;margin-top:22px;border:0;cursor:pointer;font-family:${FONT};color:var(--gx-foreground)"><span style="display:flex;flex:none;color:var(--gx-lavender)">${axi('sparkle', 28, 2)}</span><span class="a-ttl">Ask Grace to find a photo</span></button>`;
+const askRow = () => LAYER.ui.askRow('Ask Grace to find a photo', 'gx-photos-ask-grace');
 
 function gridView() {
   let html = state.picker ? hintRow('Tap the photo to send to Grace') : '';
@@ -116,17 +116,17 @@ function gridView() {
   photos().forEach((photo, index) => {
     if (photo.when !== group) {
       if (group !== null) html += '</div>';
-      html += `<h3 class="a-h" style="margin:${group === null ? 0 : 22}px 0 ${photo.from ? 4 : 12}px">${esc(photo.when)}</h3>${photo.from ? `<div class="a-s" style="margin:0 0 12px">${esc(photo.from)}</div>` : ''}<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:14px">`;
+      html += `<h3 class="a-h" style="margin:${group === null ? 0 : 22}px 0 ${photo.from ? 4 : 12}px">${esc(photo.when)}</h3>${photo.from ? `<div class="a-s" style="margin:0 0 12px">${esc(photo.from)}</div>` : ''}<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:14px">`;
       group = photo.when;
     }
-    html += `<button data-ax="gx-photo:${index}" data-t="fp-${index}" style="display:block;position:relative;height:150px;padding:0;border:0;border-radius:18px;overflow:hidden;box-shadow:0 2px 10px rgba(60,70,110,.10);cursor:pointer" aria-label="${esc(tileLabel(photo))}">${PHOTO[photo.k]}</button>`;
+    html += `<button data-ax="gx-photo:${index}" data-t="fp-${index}" style="display:block;position:relative;height:200px;padding:0;border:0;border-radius:18px;overflow:hidden;box-shadow:0 2px 10px rgba(60,70,110,.10);cursor:pointer" aria-label="${esc(tileLabel(photo))}">${PHOTO[photo.k]}</button>`;
   });
   return `${html}</div>${state.picker ? '' : askRow()}`;
 }
 
 function placeholderGrid() {
-  const tiles = Array.from({ length: 8 }, () => '<span style="display:block;height:150px;border-radius:18px;background:var(--gx-accent)"></span>').join('');
-  return `<div class="a-s" role="status" style="display:flex;align-items:center;gap:14px;margin-bottom:18px;color:var(--gx-foreground)">${LAYER.ui.spinner()}Opening your photos…</div><div style="display:grid;grid-template-columns:repeat(4,1fr);gap:14px" aria-hidden="true">${tiles}</div>`;
+  const tiles = Array.from({ length: 6 }, () => '<span style="display:block;height:200px;border-radius:18px;background:var(--gx-accent)"></span>').join('');
+  return `<div class="a-s" role="status" style="display:flex;align-items:center;gap:14px;margin-bottom:18px;color:var(--gx-foreground)">${LAYER.ui.spinner()}Opening your photos…</div><div style="display:grid;grid-template-columns:repeat(3,1fr);gap:14px" aria-hidden="true">${tiles}</div>`;
 }
 
 const emptyPage = (icon, title, line, button) => `<div class="gx-empty"><span class="gx-empty-art">${axi(icon, 44, 2)}</span><h2 class="a-h">${esc(title)}</h2>${line ? `<p class="a-s">${esc(line)}</p>` : ''}${button || ''}</div>`;

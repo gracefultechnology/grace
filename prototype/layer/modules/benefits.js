@@ -17,7 +17,7 @@ Object.entries({
 });
 
 const benefitsStyle = document.createElement('style');
-benefitsStyle.textContent = '#home .lc[data-app="benefits"] .gx-head{right:128px}';
+benefitsStyle.textContent = '#home .lc[data-app="benefits"] .gx-head{right:128px}#awin .gx-bn-wide{width:100%;height:64px;justify-content:center;margin:0}';
 document.head.append(benefitsStyle);
 
 const money = (amount) => `$${amount.toLocaleString('en-US')}`;
@@ -36,7 +36,7 @@ const QUESTIONS = [
 const PROGRAMS = [
   { id: 'heating', name: 'Heating help', icon: 'flame', official: 'Home Energy Assistance Program', source: 'Ohio Development', what: 'Puts a one-time credit on your heating bill.', how: 'paper', closesIn: 4, rules: [{ fact: 'heating' }, { fact: 'income', max: 2440 }] },
   { id: 'medicine', name: 'Medicine help', icon: 'pill', official: 'Extra Help with Medicare drug costs', source: 'Social Security', what: 'Lowers what you pay for medicines.', how: 'online', rules: [{ fact: 'medicare' }, { fact: 'income', max: 1956 }, { fact: 'savings', max: 17600 }] },
-  { id: 'medicare', name: 'Medicare help', icon: 'heart', official: 'Medicare Savings Program', source: 'Ohio Medicaid', what: 'Can pay your Medicare Part B premium.', how: 'paper', rules: [{ fact: 'medicare' }, { fact: 'income', max: 1781 }, { fact: 'savings', max: 9660 }] },
+  { id: 'medicare', name: 'Medicare help', icon: 'heart', official: 'Medicare Savings Program', source: 'Ohio Medicaid', what: 'Can pay your monthly Medicare bill.', how: 'paper', rules: [{ fact: 'medicare' }, { fact: 'income', max: 1781 }, { fact: 'savings', max: 9660 }] },
   { id: 'care', name: 'Care at home', icon: 'home', official: 'PASSPORT Medicaid waiver', source: 'Ohio Department of Aging', what: 'Can pay for help at home with bathing, dressing and meals.', how: 'phone', phone: '1-800-555-0142', office: 'Area Agency on Aging, 101 E High St, Springfield', rules: [{ fact: 'help' }] },
   { id: 'phone', name: 'Phone help', icon: 'phone', official: 'Lifeline', source: 'FCC', what: 'Takes money off a phone or internet bill each month.', have: true, rules: [] },
   { id: 'food', name: 'Food help', icon: 'utensils', official: 'Ohio Food Assistance', source: 'Ohio Job and Family Services', what: 'Puts money for groceries on a card each month.', how: 'phone', phone: '1-800-555-0175', rules: [{ fact: 'income', max: 1580 }] },
@@ -98,7 +98,7 @@ function statusOf(program) {
   return { kind: verdict.kind, verdict };
 }
 
-const ORDER = { more: 0, due: 1, need: 2, may: 3, sending: 4, mail: 4, sent: 5 };
+const ORDER = { more: 0, due: 1, may: 2, need: 3, sending: 4, mail: 4, sent: 5 };
 const listed = () => PROGRAMS.map((program) => ({ program, status: statusOf(program) })).filter((row) => ORDER[row.status.kind] != null).sort((a, b) => ORDER[a.status.kind] - ORDER[b.status.kind]);
 const checkedOnly = () => PROGRAMS.map((program) => ({ program, status: statusOf(program) })).filter((row) => ORDER[row.status.kind] == null);
 const unanswered = () => QUESTIONS.filter((question) => !bn.answers[question.id]);
@@ -111,7 +111,8 @@ function glanceOf() {
   const urgent = first('more') || first('due');
   if (urgent) {
     const due = urgent.status.found ? urgent.status.found.due : urgent.status.due;
-    return { kind: 'nextStep', status: `${urgent.program.name} · send by ${shortDate(due)}`, soon: daysUntil(due) <= SOON_DAYS, due };
+    const status = urgent.status.kind === 'more' ? `Needs a bank statement by ${dLong(due).slice(0, 3)}, ${shortDate(due)}` : `${urgent.program.name} · apply by ${shortDate(due)}`;
+    return { kind: 'nextStep', status, soon: daysUntil(due) <= SOON_DAYS, due };
   }
   const open = unanswered().length;
   if (open) return { kind: 'nextStep', status: `${plural(open, 'question')} to answer` };
@@ -127,7 +128,7 @@ function glanceOf() {
 function rowLine(row) {
   const { status, program } = row;
   if (status.kind === 'more') return { text: `Send a bank statement by ${longDate(status.found.due)}`, soon: daysUntil(status.found.due) <= SOON_DAYS };
-  if (status.kind === 'due') return { text: `Send by ${longDate(status.due)}`, soon: daysUntil(status.due) <= SOON_DAYS };
+  if (status.kind === 'due') return { text: `Apply by ${longDate(status.due)}`, soon: daysUntil(status.due) <= SOON_DAYS };
   if (status.kind === 'need') return { text: `May help · ${plural(status.verdict.missing.length, 'more question')}` };
   if (status.kind === 'may') return { text: program.how === 'phone' ? 'You may qualify · call to apply' : 'You may qualify' };
   if (status.kind === 'sending') return { text: 'Sending to Susan…' };
@@ -157,7 +158,7 @@ function programRow(row) {
 }
 
 function startView() {
-  return `<div class="gx-empty" style="padding-top:96px"><span class="gx-empty-art">${axi('coins', 44, 2)}</span><h2 class="a-h">Nothing checked yet</h2><p class="a-s" style="max-width:560px;margin:0">Grace checks public rules for help with heating, medicine, food and care at home. Start with 4 questions.</p><div class="a-btns" style="justify-content:center;margin-top:18px"><button class="a-btn prom" data-ax="gx-bn-start" data-t="bn-start">Check what I may get</button></div></div>`;
+  return `<div class="gx-empty" style="padding-top:96px"><span class="gx-empty-art">${axi('coins', 44, 2)}</span><h2 class="a-h">Nothing checked yet</h2><p class="a-s" style="max-width:560px;margin:0">Grace can find help you may get with heating, medicine, food and care at home. Start with a few questions.</p><div class="a-btns" style="justify-content:center;margin-top:18px"><button class="a-btn prom" data-ax="gx-bn-start" data-t="bn-start">Check what I may get</button></div></div>`;
 }
 
 function focusQuestion(fact) {
@@ -188,14 +189,14 @@ function questionView() {
 
 function listView() {
   const rows = listed();
-  const active = rows.filter((row) => ORDER[row.status.kind] <= ORDER.may);
-  const waiting = rows.filter((row) => ORDER[row.status.kind] > ORDER.may);
+  const active = rows.filter((row) => ORDER[row.status.kind] <= ORDER.need);
+  const waiting = rows.filter((row) => ORDER[row.status.kind] > ORDER.need);
   const checked = checkedOnly();
-  return `<div>${active.length ? `${section('May help you')}${active.map(programRow).join('')}` : ''}${waiting.length ? `${section('Waiting')}${waiting.map(programRow).join('')}` : ''}${section('Checked')}<div class="a-row" role="button" tabindex="0" data-ax="gx-bn-checked" data-t="bn-checked">${iconTile('check', 60)}<div><div class="a-ttl">Programs Grace checked</div><div class="a-sub">${plural(checked.length, 'program')}, with the rule for each</div></div>${chevron()}</div>${fine('Grace checks public rules. Only the agency decides.')}</div>`;
+  return `<div>${active.length ? `${section('May help you')}${active.map(programRow).join('')}` : ''}${waiting.length ? `${section('Waiting')}${waiting.map(programRow).join('')}` : ''}${section('Checked')}<div class="a-row" role="button" tabindex="0" data-ax="gx-bn-checked" data-t="bn-checked">${iconTile('check', 60)}<div><div class="a-ttl">Programs Grace looked at</div><div class="a-sub">${plural(checked.length, 'program')} and why</div></div>${chevron()}</div>${fine('Only the agency decides.')}</div>`;
 }
 
 function checkedView() {
-  return `<div style="padding-top:8px">${checkedOnly().map(programRow).join('')}${fine('Grace checks public rules. Only the agency decides.')}</div>`;
+  return `<div style="padding-top:8px">${checkedOnly().map(programRow).join('')}${fine('Only the agency decides.')}</div>`;
 }
 
 function stateBlock(status) {
@@ -203,7 +204,7 @@ function stateBlock(status) {
   if (status.kind === 'sending') return panel(LAYER.ui.spinner(), 'Sending to Susan…', '');
   if (status.kind === 'mail') return panel(`<span style="display:flex;color:var(--gx-primary)">${axi('users', 30, 2.2)}</span>`, 'With Susan to mail', 'Susan mails paper forms for you.');
   if (status.kind === 'sent') return panel(`<span style="display:flex;color:var(--gx-ok)">${axi('check', 30, 2.6)}</span>`, `Sent ${longDate(status.found.at)}`, status.found.confirmation ? `Confirmation ${status.found.confirmation} · waiting to hear` : 'Waiting to hear');
-  if (status.kind === 'more') return panel(`<span style="display:flex;color:var(--gx-destructive)">${axi('clock', 30, 2.4)}</span>`, `${status.found.agency} asked for a bank statement`, `Send it by ${longDate(status.found.due)}`, ' style="color:var(--gx-destructive);font-weight:700"');
+  if (status.kind === 'more') return panel(`<span style="display:flex;color:var(--gx-destructive)">${axi('clock', 30, 2.4)}</span>`, `${status.found.agency} needs a bank statement`, `Send it by ${longDate(status.found.due)}`, ' style="color:var(--gx-destructive);font-weight:700"');
   if (status.kind === 'have') return panel(`<span style="display:flex;color:var(--gx-ok)">${axi('check', 30, 2.6)}</span>`, 'You have it', '');
   if (status.kind === 'no') return panel(`<span style="display:flex;color:var(--gx-muted-foreground)">${axi('x', 28, 2.6)}</span>`, 'You said not for me', '');
   return '';
@@ -219,7 +220,7 @@ function rulesBlock(program, status) {
 function actionsBlock(program, status) {
   const notForMe = `<button class="a-btn" data-ax="gx-bn-no:${program.id}" data-t="bn-no">Not for me</button>`;
   if (status.kind === 'no') return `<div class="a-btns" style="margin-top:28px"><button class="a-btn" data-ax="gx-bn-back-on-list:${program.id}">Put it back on my list</button></div>`;
-  if (status.kind === 'more') return `<div class="a-btns" style="margin-top:28px"><button class="a-btn prom" data-ax="gx-bn-mail:${program.id}" data-t="bn-mail">Ask Susan to mail it</button></div>`;
+  if (status.kind === 'more') return `<div style="margin-top:16px"><button class="a-btn prom gx-bn-wide" data-ax="gx-bn-mail:${program.id}" data-t="bn-mail">Ask Susan to mail it</button></div>`;
   if (status.kind === 'need') return `<div class="a-btns" style="margin-top:28px"><button class="a-btn prom" data-ax="gx-bn-answer-for:${program.id}" data-t="bn-answer-for">Answer ${plural(status.verdict.missing.length, 'question')}</button>${notForMe}</div>`;
   if (!['may', 'due'].includes(status.kind)) return '';
   if (program.how === 'phone') {
@@ -247,13 +248,27 @@ const WHO = {
   paper: { saved: 'Saved', answer: 'You said', secret: '' },
 };
 
+const PAPERS = {
+  common: [['Medicare summary', /medicare summary/i], ['Social Security letter', /social security/i]],
+  medicare: [['Bank statement', /bank statement/i]],
+  heating: [['Heating bill', /heating bill|gas bill/i]],
+};
+
 function papersOf(program) {
-  return [
-    { name: 'Medicare card', have: true },
-    { name: 'Social Security letter', have: true },
-    ...(program.id === 'medicare' ? [{ name: 'Bank statement', have: false }] : []),
-    ...(program.id === 'heating' ? [{ name: 'Heating bill', have: true }] : []),
-  ];
+  return [...PAPERS.common, ...(PAPERS[program.id] || [])].map(([name, match]) => {
+    const doc = X.files.docs.find((entry) => match.test(entry.name));
+    return { name, doc: doc ? doc.name : null };
+  });
+}
+
+function paperRow(paper) {
+  const mark = paper.doc
+    ? `<span role="img" aria-label="In Documents" style="display:flex;color:var(--gx-ok)">${axi('check', 28, 2.6)}</span>`
+    : `<span role="img" aria-label="Not in Documents yet" style="display:flex;color:var(--gx-destructive)">${axi('alert', 28, 2.2)}</span>`;
+  const button = paper.doc
+    ? `<button class="a-btn" style="margin-left:auto" data-ax="gx-bn-paper:${esc(paper.doc)}">Open</button>`
+    : `<button class="a-btn" style="margin-left:auto" data-ax="gx-bn-scan" data-t="bn-scan">${axi('camera', 22, 2.2)}Scan it</button>`;
+  return `<div style="display:flex;align-items:center;gap:16px;margin-top:16px">${mark}<div style="min-width:0"><div class="a-b">${esc(paper.name)}</div><div class="a-s">${paper.doc ? 'In Documents' : 'Not in Documents yet'}</div></div>${button}</div>`;
 }
 
 function reviewLine(icon, label, value, who) {
@@ -264,11 +279,13 @@ function reviewView() {
   const program = programOf(bn.program);
   const online = program.how === 'online';
   const shared = SHARED.filter(([, , , kind]) => online || kind !== 'secret').map(([icon, label, value, kind]) => reviewLine(icon, label, value(), WHO[online ? 'online' : 'paper'][kind])).join('');
-  const papers = papersOf(program).map((paper) => `<div style="display:flex;align-items:center;gap:16px;margin-top:16px">${paper.have ? `<span role="img" aria-label="In Documents" style="display:flex;color:var(--gx-ok)">${axi('check', 28, 2.6)}</span>` : `<span role="img" aria-label="Missing" style="display:flex;color:var(--gx-destructive)">${axi('alert', 28, 2.2)}</span>`}<div><div class="a-b">${esc(paper.name)}</div><div class="a-s">${paper.have ? 'In Documents' : 'Missing · Susan can add it'}</div></div></div>`).join('');
+  const list = papersOf(program);
+  const missing = list.filter((paper) => !paper.doc).length;
+  const papers = list.map(paperRow).join('');
   const button = online
-    ? `<button class="a-btn prom" data-ax="gx-bn-go" data-t="bn-go">Go to ssa.gov</button>`
-    : `<button class="a-btn prom" data-ax="gx-bn-mail:${program.id}" data-t="bn-mail">Ask Susan to mail it</button>`;
-  return `<div style="display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:24px;align-items:start"><div>${section(online ? 'What you’ll share' : 'What goes on the form')}<div class="a-panel" style="padding-top:10px">${shared}</div></div><div>${section('Papers')}<div class="a-panel" style="padding-top:10px">${papers}</div><div class="a-btns" style="margin-top:24px">${button}</div></div></div>`;
+    ? `<button class="a-btn prom gx-bn-wide" data-ax="gx-bn-go" data-t="bn-go">Go to ssa.gov</button>`
+    : `<button class="a-btn prom gx-bn-wide" data-ax="gx-bn-mail:${program.id}" data-t="bn-mail">Ask Susan to mail it${missing ? ` · ${plural(missing, 'paper')} missing` : ''}</button>`;
+  return `<div style="display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:24px;align-items:start"><div>${section(online ? 'What you’ll share' : 'What goes on the form')}<div class="a-panel" style="padding-top:10px">${shared}</div></div><div>${section('Papers')}<div class="a-panel" style="padding-top:10px">${papers}</div><div style="margin-top:16px">${button}</div></div></div>`;
 }
 
 const concierge = () => LAYER.need('concierge');
@@ -276,7 +293,6 @@ const setUpAsked = () => concierge().setup.asked.benefits;
 
 function renderView() {
   if (!bn.setUp) return concierge().notSetUpView('benefits', 'coins');
-  if (!X.online) return LAYER.ui.needsInternet('Checking benefits needs the internet.');
   if (!bn.started && bn.screen !== 'question') return startView();
   const views = { question: questionView, list: listView, checked: checkedView, program: programView, review: reviewView };
   return (views[bn.screen] || listView)();
@@ -285,8 +301,12 @@ function renderView() {
 function headerOf() {
   const program = programOf(bn.program);
   if (!bn.setUp || (!bn.started && bn.screen !== 'question')) return {};
-  if (bn.screen === 'question') return { back: [bn.focus && !bn.focus.index ? programOf(bn.focus.programId).name : 'Back', 'gx-bn-prev'] };
-  if (bn.screen === 'checked') return { title: 'Programs Grace checked', back: ['Benefits', 'gx-bn-list'] };
+  if (bn.screen === 'question') {
+    const index = bn.focus ? bn.focus.index : bn.question;
+    const first = bn.focus ? programOf(bn.focus.programId).name : 'Benefits';
+    return { title: 'A few questions', back: [index ? `Question ${index}` : first, 'gx-bn-prev'] };
+  }
+  if (bn.screen === 'checked') return { title: 'Programs Grace looked at', back: ['Benefits', 'gx-bn-list'] };
   if (bn.screen === 'program') return { title: program.name, back: [bn.reviewFrom === 'checked' ? 'Checked' : 'Benefits', bn.reviewFrom === 'checked' ? 'gx-bn-checked' : 'gx-bn-list'] };
   if (bn.screen === 'review') return { title: `Apply for ${program.name.toLowerCase()}`, back: [program.name, `gx-bn-program:${program.id}`] };
   return {};
@@ -310,7 +330,7 @@ function describe() {
       : `the program page; status ${rowLine({ program, status }).text}${status.kind === 'need' ? '; button Answer the missing questions (bn-answer-for)' : ''}${['may', 'due'].includes(status.kind) ? `; buttons ${program.how === 'phone' ? `call ${program.phone}, Get a ride (bn-ride)` : 'Start application (bn-apply)'} and Not for me (bn-no)` : ''}`;
     return `Benefits: ${program.name} (${program.official}), ${where}. Rules: ${rules || 'none'}. ${facts}`;
   }
-  return `Benefits: the programs list. Card says “${glance.status}”. ${listed().map((row) => `${row.program.name}: ${rowLine(row).text} (target bn-${row.program.id})`).join('; ')}. Programs Grace checked (target bn-checked): ${checkedOnly().map((row) => `${row.program.name}: ${rowLine(row).text}`).join('; ')}. ${facts}`;
+  return `Benefits: the programs list. Card says “${glance.status}”. ${listed().map((row) => `${row.program.name}: ${rowLine(row).text} (target bn-${row.program.id})`).join('; ')}. Programs Grace looked at (target bn-checked): ${checkedOnly().map((row) => `${row.program.name}: ${rowLine(row).text}`).join('; ')}. ${facts}`;
 }
 
 function show(screen, programId) {
@@ -332,9 +352,9 @@ const dateArt = (due) => `<span aria-hidden="true" style="display:flex;flex-dire
 LAYER.card('benefits', {
   glance: (context) => {
     const glance = glanceOf();
-    if (glance.kind === 'notSetUp') return { ...LAYER.ui.notSetUpCard(context), art: '' };
+    if (glance.kind === 'notSetUp') return LAYER.ui.notSetUpCard(context, coinArt());
     const body = glance.kind === 'start' && context.online ? LAYER.ui.graceLine('Ask Grace what help you can get.') : '';
-    const art = glance.soon && context.online ? dateArt(glance.due) : coinArt();
+    const art = glance.soon && context.online ? dateArt(glance.due) : body ? '' : coinArt();
     return { status: glance.status, body, art };
   },
 });
@@ -614,11 +634,31 @@ LAYER.scenario('Benefits needs a paper', () => {
   bn.answers = { ...ANSWERED, ...bn.answers };
   bn.cases.medicine = bn.cases.medicine || { phase: 'sent', at: addD(D0, -9), confirmation: CONFIRMATION };
   bn.cases.medicare = { phase: 'more', at: addD(D0, -14), due: addD(D0, 2), agency: 'Ohio Medicaid' };
-  LAYER.tell({ i: axi('file', 30, 2.2), c: '', t: 'Ohio Medicaid needs a bank statement', l: `Send it by ${longDate(addD(D0, 2))}.`, b: [['See what to send', 'gx-bn-open:medicare', 1]] }, 10000);
+  bn.moreSeen = false;
+});
+
+LAYER.notice('benefits-more', {
+  order: 25,
+  when: () => {
+    const found = bn.cases.medicare;
+    if (bn.moreSeen || !found || found.phase !== 'more') return null;
+    return { i: axi('file', 30, 2.2), t: `${found.agency} needs a bank statement`, l: `Send it by ${longDate(found.due)}`, b: [['See what to send', 'gx-bn-open:medicare', 1]] };
+  },
+});
+
+LAYER.act('bn-paper', (name) => {
+  const documents = LAYER.need('documents');
+  if (documents) documents.open(name);
+});
+
+LAYER.act('bn-scan', () => {
+  LAYER.open('documents');
+  LAYER.run('scan');
 });
 
 LAYER.act('bn-open', (id) => {
   X.ntc = null;
+  if (id === 'medicare') bn.moreSeen = true;
   show(id ? 'program' : 'list', id || null);
   bn.reviewFrom = null;
   S.view = 'benefits';
@@ -640,21 +680,41 @@ LAYER.apply('benefits', (value) => {
 });
 
 const HEATING_HELP = /heating help|\bhelp\b.{0,30}\bheat|\bheat(ing)?\b.{0,30}\bhelp\b|(afford|pay(ing)? for) (my )?heat/;
+const WHAT_HELP = /what help can i get|help (with|paying for) (medicare|medicine|food|heat)|medicare help/;
+
+function openQuestions() {
+  bn.question = 0;
+  bn.focus = null;
+  show('question');
+  S.view = 'benefits';
+  X.pop = null;
+  return `Here are ${QUESTIONS.length} short questions. Tap your answer.`;
+}
+
+function openList() {
+  show('list', null);
+  bn.reviewFrom = null;
+  S.view = 'benefits';
+  X.pop = null;
+}
 
 LAYER.canned((lower) => {
-  if (!/benefit|food stamps|food help|extra help|medicine help/.test(lower) && !HEATING_HELP.test(lower)) return null;
-  if (/food/.test(lower)) return 'Food help has an income limit of $1,580 a month. You said $1,600 to $1,750, so it may not fit. Only the agency decides.';
-  if (HEATING_HELP.test(lower)) {
-    const status = statusOf(programOf('heating'));
-    if (status.kind === 'due') return `Heating help may fit you. Send by ${longDate(status.due)}. Open Benefits to see it.`;
-    if (status.kind === 'may') return 'Heating help may fit you. Open Benefits to see it.';
-    if (['mail', 'sending', 'sent'].includes(status.kind)) return `Heating help: ${rowLine({ program: programOf('heating'), status }).text}. Open Benefits to see it.`;
-    if (status.kind === 'unlikely') return `Heating help has a rule: ${status.verdict.failed.text.toLowerCase()}. ${status.verdict.failed.said}. Only the agency decides.`;
-    return bn.started ? 'Heating help puts a credit on your heating bill. Open Benefits and answer one more question to see if it fits.' : 'Heating help puts a credit on your heating bill. Open Benefits and tap Check what I may get to see if it fits.';
+  if (!/benefit|food stamps|food help|extra help|medicine help/.test(lower) && !HEATING_HELP.test(lower) && !WHAT_HELP.test(lower)) return null;
+  if (!bn.setUp) return 'Not set up. Ask Susan to set this up.';
+  if (!bn.started) return openQuestions();
+  const asked = /food/.test(lower) ? 'food' : HEATING_HELP.test(lower) ? 'heating' : null;
+  if (asked) {
+    const program = programOf(asked);
+    const status = statusOf(program);
+    if (status.kind === 'unlikely') return `${program.name} has a rule: ${status.verdict.failed.text.toLowerCase()}. ${status.verdict.failed.said}, so it may not fit. Only the agency decides.`;
+    show('program', asked);
+    bn.reviewFrom = null;
+    S.view = 'benefits';
+    if (status.kind === 'need') return `${program.what} Tap Answer ${plural(status.verdict.missing.length, 'question')} to see if it fits.`;
+    return `${program.name}: ${rowLine({ program, status }).text}. It’s on the screen.`;
   }
-  const glance = glanceOf();
-  if (glance.kind === 'start') return 'I haven’t checked yet. Open Benefits and tap Check what I may get. Start with 4 questions.';
-  return `Your Benefits card says: ${glance.status}. Open Benefits to see each program.`;
+  openList();
+  return `Your Benefits say: ${glanceOf().status}. Tap a program to see it.`;
 });
 
 LAYER.provide('needs:benefits', () => (!bn.setUp && setUpAsked() === 'asked' ? [{ id: 'setup', kind: 'setup', icon: 'coins', title: 'Mom asked: set up Benefits', detail: 'From her tablet', buttons: [['Set up', 'gx-cp-setup-benefits', 1]] }] : []));
