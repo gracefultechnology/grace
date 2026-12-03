@@ -1,6 +1,7 @@
 const { S, X, $, esc, axi, tLab, dLong, dRel, sameD, D0 } = G;
 
-const GETTING_THERE = [['car', 'Car service'], ['caregiver', 'Susan drives'], ['self', 'I’ll get there myself']];
+const GETTING_THERE = [['car', 'Get a ride'], ['caregiver', 'Ask Susan to drive'], ['self', 'I’ll get there myself']];
+const CHOSEN = { car: 'Ride', caregiver: 'Susan is driving you', self: 'You’ll get there yourself' };
 const LATER_STEPS = { 'Day before': ['day', 'hour', 'quarter'], '1 hour before': ['hour', 'quarter'], No: ['day'] };
 const LATER_TOLD = { hour: 'I’ll remind you again 1 hour before', quarter: 'I’ll remind you again 15 minutes before' };
 const BANNER_EVENT = 1;
@@ -10,7 +11,21 @@ let lastAdded = null;
 const eventOf = (id) => X.cal.events.find((event) => event.id === id) || null;
 const placeOf = (event) => String(event.where || '').split(' · ')[0];
 const rideBooked = (event) => !!(event.ride && event.ride.ref);
-const gettingThereLabel = (event) => (GETTING_THERE.find(([key]) => key === event.getThere) || [null, 'Not chosen yet'])[1];
+const gettingThereLabel = (event) => event.driveAsk === 'asking' ? 'Waiting for Susan' : CHOSEN[event.getThere] || 'Not chosen yet';
+const herName = () => (LAYER.need('companion') && LAYER.need('companion').callsHer ? LAYER.need('companion').callsHer() : 'Mom');
+const dayName = (day) => day.toLocaleDateString('en-US', { weekday: 'long' });
+
+const moduleStyle = document.createElement('style');
+moduleStyle.id = 'gx-style-calendar-additions';
+moduleStyle.textContent = `
+.gx-cal-go{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.gx-cal-go .spdo{flex:1 1 0;min-width:200px;height:auto;min-height:64px;padding:10px 18px;border-radius:22px;background:var(--gx-accent);color:var(--gx-foreground);font-weight:500;line-height:24px}
+.gx-cal-go .spdo.sel{background:var(--gx-background);color:var(--gx-primary);font-weight:700;box-shadow:inset 0 0 0 3px var(--gx-primary)}
+.gx-cal-go .spdo svg{flex:none}
+.gx-cal-caption{display:flex;align-items:center;gap:12px;margin-top:12px}
+.gx-cal-caption svg{flex:none;color:var(--gx-primary)}
+`;
+document.head.append(moduleStyle);
 
 const lunch = eventOf(2);
 if (lunch) lunch.getThere = 'caregiver';
@@ -46,26 +61,37 @@ function rewriteBanner() {
   if (later && last) later.remove();
 }
 
-function gettingThereRow(event) {
-  const choices = GETTING_THERE.map(([key, label]) => `<button class="spdo${event.getThere === key ? ' sel' : ''}" data-ax="gx-cal-getthere:${event.id}:${key}" aria-pressed="${event.getThere === key}">${esc(label)}</button>`).join('');
-  const ride = rideBooked(event) ? `<div class="a-b" style="display:flex;align-items:center;gap:16px;margin-top:14px"><span style="color:var(--gx-primary);display:flex">${axi('clock', 28, 2)}</span>Ride at ${esc(tLab(event.ride.pickup))}</div>` : '';
-  return `<div class="a-b" data-t="cal-getthere" style="display:flex;align-items:center;gap:16px;margin-top:16px"><span style="color:var(--gx-primary);display:flex">${axi('car', 28, 2)}</span>Getting there</div><div class="a-seg" style="margin:12px 0 0;flex-wrap:wrap;background:var(--gx-accent)" role="group" aria-label="Getting there">${choices}</div>${ride}`;
+function chosenKey(event) {
+  return event.driveAsk === 'asking' ? 'caregiver' : event.getThere;
 }
 
-function rideButton(event) {
-  if (rideBooked(event)) return `<button class="a-btn" data-ax="gx-cal-ride:${event.id}" data-t="cal-ride">${axi('car', 22, 2.2)}See the ride</button>`;
-  if (event.getThere && event.getThere !== 'car') return '';
-  return `<button class="a-btn prom" data-ax="gx-cal-ride:${event.id}" data-t="cal-ride">${axi('car', 22, 2.2)}Get a ride</button>`;
+function choiceLabel(event, key, label) {
+  if (key === 'car' && rideBooked(event)) return 'See the ride';
+  if (key === 'caregiver' && event.getThere === 'caregiver') return 'Susan drives';
+  return label;
+}
+
+function captionOf(event) {
+  if (event.driveAsk === 'asking') return ['clock', 'Waiting for Susan. She’ll answer on her phone.'];
+  if (event.driveAsk === 'notNow' && event.getThere !== 'caregiver') return ['alert', 'Susan can’t drive you this time.'];
+  if (event.getThere === 'car') return rideBooked(event) ? ['clock', `Your ride is booked. Pickup ${tLab(event.ride.pickup)}.`] : ['car', 'No ride booked yet.'];
+  if (event.getThere === 'caregiver') return ['check', 'Susan is driving you.'];
+  if (event.getThere === 'self') return ['check', 'You’ll get there yourself.'];
+  return null;
+}
+
+function gettingThereRow(event) {
+  const chosen = chosenKey(event);
+  const choices = GETTING_THERE.map(([key, label]) => `<button class="spdo${chosen === key ? ' sel' : ''}" data-ax="gx-cal-getthere:${event.id}:${key}" data-t="cal-getthere-${key}" aria-pressed="${chosen === key}">${chosen === key ? axi('check', 24, 2.6) : ''}${esc(choiceLabel(event, key, label))}</button>`).join('');
+  const caption = captionOf(event);
+  return `<div class="a-b" data-t="cal-getthere" style="display:flex;align-items:center;gap:16px;margin-top:16px"><span style="color:var(--gx-primary);display:flex">${axi('car', 28, 2)}</span>Getting there</div><div class="gx-cal-go" role="group" aria-label="Getting there">${choices}</div>${caption ? `<div class="a-b gx-cal-caption" role="status">${axi(caption[0], 26, 2.2)}<span>${esc(caption[1])}</span></div>` : ''}`;
 }
 
 function addToDetail(page, event) {
   const panel = page.querySelector('.a-panel');
   const buttons = page.querySelector('.a-btns');
   if (!panel || !buttons || panel.querySelector('[data-t="cal-getthere"]')) return;
-  if (event.where) {
-    panel.insertAdjacentHTML('beforeend', gettingThereRow(event));
-    buttons.insertAdjacentHTML('afterbegin', rideButton(event));
-  }
+  if (event.where) panel.insertAdjacentHTML('beforeend', gettingThereRow(event));
   if (event.note && event.acct === 'gmail' && X.mail.items.some((mail) => mail.id === 'clinic')) {
     const note = [...panel.children].find((child) => child.textContent === event.note);
     if (note) {
@@ -121,8 +147,8 @@ LAYER.hook('axState', (original) => function calendarContext() {
   const state = original.apply(this, arguments);
   const event = S.view === 'calendar' && X.cal.detail && !X.cal.form ? eventOf(X.cal.detail) : null;
   if (!event || !event.where) return state;
-  const ride = rideBooked(event) ? `a ride is booked, pickup ${tLab(event.ride.pickup)}; See the ride (cal-ride)` : event.getThere && event.getThere !== 'car' ? 'no ride needed' : 'no ride yet; Get a ride button = cal-ride (it opens Rides with a draft; Margaret books there herself)';
-  return `Appointment detail extras: Getting there (target cal-getthere) is “${gettingThereLabel(event)}”; ${ride}. ${state}`;
+  const ride = rideBooked(event) ? `a ride is booked, pickup ${tLab(event.ride.pickup)}; See the ride = cal-getthere-car` : event.getThere && event.getThere !== 'car' ? 'no ride needed' : 'no ride yet; Get a ride = cal-getthere-car (it opens Rides with a draft; Margaret books there herself)';
+  return `Appointment detail extras: Getting there is “${gettingThereLabel(event)}” (choices cal-getthere-car Get a ride, cal-getthere-caregiver Ask Susan to drive, cal-getthere-self I’ll get there myself); ${ride}. ${state}`;
 });
 
 LAYER.takeover('#axBan .nb[data-ax="bandismiss"]', () => {
@@ -138,21 +164,48 @@ LAYER.takeover('#axBan .nb[data-ax="bandismiss"]', () => {
   G.render();
 });
 
+function openRide(event) {
+  const rides = LAYER.need('rides');
+  if (rides && rides.draftFor) rides.draftFor({ eventId: event.id });
+  else LAYER.open('rides');
+}
+
 LAYER.act('cal-getthere', (value) => {
   const [id, key] = value.split(':');
   const event = eventOf(Number(id));
-  if (!event) return;
+  if (!event || !GETTING_THERE.some(([entry]) => entry === key)) return;
+  if (key === 'car') {
+    event.getThere = 'car';
+    event.driveAsk = null;
+    openRide(event);
+    return;
+  }
+  if (key === 'caregiver') {
+    if (event.getThere !== 'caregiver' && event.driveAsk !== 'asking') event.driveAsk = 'asking';
+    return;
+  }
   event.getThere = key;
+  event.driveAsk = null;
   G.axTell(`Margaret chose “${gettingThereLabel(event)}” for getting to ${event.title}.`, `Getting there: ${gettingThereLabel(event)}.`);
 });
 
-LAYER.act('cal-ride', (id) => {
+LAYER.act('cal-drive-answer', (value) => {
+  const [id, answer] = value.split(':');
   const event = eventOf(Number(id));
-  if (!event) return;
-  const rides = LAYER.need('rides');
-  if (rides && rides.draftFor) rides.draftFor({ eventId: event.id, title: event.title, place: event.where, who: event.who || '', day: event.day, start: event.start, end: event.end });
-  else LAYER.open('rides');
+  if (!event || event.driveAsk !== 'asking') return;
+  event.driveAsk = answer === 'yes' ? null : 'notNow';
+  if (answer === 'yes') event.getThere = 'caregiver';
+  LAYER.tell({ t: answer === 'yes' ? 'Susan will drive you' : 'Susan can’t drive you this time', l: `${event.title} · ${dRel(event.day)} ${tLab(event.start)}`, i: G.av('susan', 56), c: '' });
 });
+
+LAYER.provide('needs:drive', () => X.cal.events.filter((event) => event.driveAsk === 'asking').map((event) => ({
+  id: `drive-${event.id}`,
+  kind: 'asked',
+  icon: 'car',
+  title: `Can you drive ${herName()} to ${event.who || event.title.charAt(0).toLowerCase() + event.title.slice(1)}?`,
+  detail: `${dayName(event.day)} ${tLab(event.start)}`,
+  buttons: [['Yes', `gx-cal-drive-answer:${event.id}:yes`, 1], ['Not now', `gx-cal-drive-answer:${event.id}:no`]],
+})));
 
 LAYER.act('cal-reminders', () => {
   const reminders = LAYER.need('reminders');
@@ -174,15 +227,39 @@ LAYER.act('cal-note', () => {
 
 LAYER.apply('getting_there', (value) => {
   const event = S.view === 'calendar' && X.cal.detail ? eventOf(X.cal.detail) : null;
-  const key = (GETTING_THERE.find(([entry, label]) => entry === value || label === value) || [])[0];
-  if (!event || !key) return [];
-  event.getThere = key;
-  X.guide = { target: key === 'car' && !rideBooked(event) ? 'cal-ride' : 'cal-getthere', kind: key === 'car' ? 'instruction' : 'point', title: key === 'car' ? 'Tap Get a ride' : '' };
-  return [`Getting there: ${gettingThereLabel(event)}`];
+  const found = GETTING_THERE.find(([entry, label]) => entry === value || label === value);
+  if (!event || !found) return [];
+  X.guide = { target: `cal-getthere-${found[0]}`, kind: 'instruction', title: `Tap ${choiceLabel(event, found[0], found[1])}` };
+  return [`Pointed at ${found[1]}; she taps it herself`];
 });
 
 LAYER.rule('calendar', 'Each day in the Calendar has one “Reminders” row (target rem-summary); reminders are never calendar entries. It opens the Reminders app.');
-LAYER.rule('calendar', 'In an appointment’s detail, “Getting there” chooses Car service, Susan drives, or I’ll get there myself. To set it when she tells you, send "getting_there": "car" | "caregiver" | "self". “Get a ride” (cal-ride) opens Rides with a draft for that appointment; she books there herself. Never say a ride is booked unless the detail shows “Ride at …”.');
+LAYER.rule('calendar', 'In an appointment’s detail, “Getting there” has three choices: Get a ride (opens Rides with a draft; she books there herself), Ask Susan to drive (sends Susan the question; it says Waiting for Susan until she answers), and I’ll get there myself. To help, send "getting_there": "car" | "caregiver" | "self"; that only points at the choice, and she taps it. Never say a ride is booked unless the detail says “Your ride is booked”, and never say Susan is driving unless it says “Susan is driving you.”');
+
+function eventWords(event) {
+  const where = /pick you up/i.test(placeOf(event)) ? '' : placeOf(event);
+  if (event.who) return `${event.who}${where ? ` at ${where}` : ''}`;
+  const title = event.title.charAt(0).toLowerCase() + event.title.slice(1);
+  return where && !title.includes(where.toLowerCase()) ? `${title} at ${where}` : title;
+}
+
+function dayWords(day) {
+  if (sameD(day, D0)) return 'Today';
+  if (sameD(day, G.addD(D0, 1))) return `Tomorrow, ${dayName(day)},`;
+  return dayName(day);
+}
+
+LAYER.canned((lower) => {
+  if (!/calendar|appointment|doctor|today/.test(lower) || /weather|remind|pill|ride\b|\bcar\b/.test(lower)) return null;
+  const now = new Date().getHours() * 60 + new Date().getMinutes();
+  const week = G.addD(D0, 7);
+  const ahead = X.cal.events
+    .filter((event) => !event.draft && event.kind !== 'Reminder' && event.day < week && (event.day > D0 || (sameD(event.day, D0) && event.end > now)))
+    .sort((a, b) => a.day - b.day || a.start - b.start)
+    .slice(0, 3);
+  if (!ahead.length) return 'Nothing is on your calendar this week.';
+  return ahead.map((event) => `${dayWords(event.day)} at ${tLab(event.start)}: ${eventWords(event)}.`).join(' ');
+});
 
 LAYER.provide('calendar', {
   appointments: () => X.cal.events.filter((event) => !event.draft).map((event) => ({ id: event.id, title: event.title, day: event.day, start: event.start, end: event.end, where: event.where, who: event.who || '', getThere: event.getThere || null, ride: event.ride || null })),
