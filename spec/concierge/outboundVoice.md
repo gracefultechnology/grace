@@ -230,7 +230,7 @@ pure def alwaysVoicemailContainsZeroPhi(c: OutboundCall): bool =
 ```quint
 pure val brandedReasonValues = Set("", "Appointment Scheduling", "Care Coordination")
 pure val phiDetailValues = Set("hypertension-rx-8821")
-pure val callbackDisplayValues = Set("", "Please call Eleanor at 555-0142 regarding an appointment")
+pure val callbackDisplayValues = Set("", "Please call Margaret at 555-0142 regarding an appointment")
 pure val minutesValues = Set(5, 10, 20)
 
 pure def sometimesActiveConversation(c: OutboundCall): bool =

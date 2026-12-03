@@ -1,4 +1,4 @@
-// spec/concierge/medicationsAndRefills.md, "Story: Keep the list of medicines and look up labels without identity"; spec/concierge/medicationsAndRefills.md, "Only the household adds a medicine, drug lookups carry no identity and dosing or diagnosis is forbidden"; spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"; spec/concierge/medicationsAndRefills.md, "Refills escalate on zero refills, controlled substances or copay spikes, and are ready only on the pharmacy's confirmation"
+// spec/concierge/medicationsAndRefills.md, "Story: Keep the list of medicines and look up labels without identity"; spec/concierge/medicationsAndRefills.md, "Only the household adds a medicine, drug lookups carry no identity and dosing or diagnosis is forbidden"; spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"; spec/concierge/medicationsAndRefills.md, "Refills go to a person on zero refills, controlled substances or copay spikes, are ready only on the pharmacy's confirmation, and add supply when picked up or delivered"
 import type { Sender } from "../gen/_machine.ts"
 import { sentBy } from "./actors.auth.vibe"
 import {
@@ -20,6 +20,7 @@ import {
   type MedStep,
   type Medicine,
   type Medicines,
+  type Fulfilment,
   type RefillStatus,
   Rejected as MedicationsRejected,
   type SecretPatientIdentity,
@@ -47,6 +48,7 @@ export type {
   EscalationReason,
   MedActor,
   MedEffect,
+  Fulfilment,
   MedStep,
   Medicine,
   Medicines,
@@ -142,12 +144,13 @@ export service MedicationsService {
   requestPharmacyRefill(
     householdId: string,
     medId: string,
+    fulfilment: Fulfilment,
     by: Sender<MedActor>,
     ivrCall?: PharmacyRefillIvrCall,
   ): MedStep!(MedicationsRejected | AuditLogRejected | OutboundVoiceError)
   reportPharmacyResponse(req: ReportPharmacyResponseRequest): MedStep!(MedicationsRejected | AuditLogRejected)
   resolveEscalatedRefill(householdId: string, medId: string, confirmationRef: string, by: Sender<MedActor>): MedStep!(MedicationsRejected | AuditLogRejected)
-  completeRefillPickup(householdId: string, medId: string, by: Sender<MedActor>): MedStep!(MedicationsRejected | AuditLogRejected)
+  completeRefill(householdId: string, medId: string, by: Sender<MedActor>): MedStep!(MedicationsRejected | AuditLogRejected)
 }
 
 export const medicationsFromMachine = Layer.effect(
@@ -258,16 +261,16 @@ export const medicationsFromMachine = Layer.effect(
       },
       advanceDaysSupply: (householdId, medId, daysElapsed, by) =>
         sendAudited(householdId, { type: "advanceDaysSupply", medId, daysElapsed }, by, "med_days_supply_advanced"),
-      effect requestPharmacyRefill(householdId: string, medId: string, by: Sender<MedActor>, ivrCall?: PharmacyRefillIvrCall) {
+      effect requestPharmacyRefill(householdId: string, medId: string, fulfilment: Fulfilment, by: Sender<MedActor>, ivrCall?: PharmacyRefillIvrCall) {
         return try gate.withPermits(1)(
           effect {
             const cleanHousehold = try requireAuditHouseholdId(audit, householdId, "Phi", medAuditActor(by))
             const current = try medMachine.get()
-            if (!canRequestPharmacyRefill(current, medId, by)) {
-              return try medMachine.send<MedEvent>({ type: "requestPharmacyRefill", medId }, by)
+            if (!canRequestPharmacyRefill(current, medId, fulfilment, by)) {
+              return try medMachine.send<MedEvent>({ type: "requestPharmacyRefill", medId, fulfilment }, by)
             }
             effect function commitRefillStep() {
-              const step = try medMachine.send<MedEvent>({ type: "requestPharmacyRefill", medId }, by)
+              const step = try medMachine.send<MedEvent>({ type: "requestPharmacyRefill", medId, fulfilment }, by)
               const escalated = step.state.meds.find((m) => m.medId === medId)?.refillStatus === "RefillHumanEscalated"
               try audit.append({
                 householdId: cleanHousehold,
@@ -278,7 +281,7 @@ export const medicationsFromMachine = Layer.effect(
               })
               return step
             }
-            const preview = previewPharmacyRefill(current, medId, by).meds.find((m) => m.medId === medId)
+            const preview = previewPharmacyRefill(current, medId, fulfilment, by).meds.find((m) => m.medId === medId)
             if (ivrCall !== undefined && preview !== undefined && preview.refillStatus !== "RefillHumanEscalated") {
               if (Option.isNone(voicePoolOption)) {
                 throw new ProviderBoundaryError({
@@ -334,8 +337,8 @@ export const medicationsFromMachine = Layer.effect(
       },
       resolveEscalatedRefill: (householdId, medId, confirmationRef, by) =>
         sendAudited(householdId, { type: "resolveEscalatedRefill", medId, confirmationRef: confirmationRef.trim() }, by, "med_escalated_refill_resolved"),
-      completeRefillPickup: (householdId, medId, by) =>
-        sendAudited(householdId, { type: "completeRefillPickup", medId }, by, "med_refill_pickup_completed"),
+      completeRefill: (householdId, medId, by) =>
+        sendAudited(householdId, { type: "completeRefill", medId }, by, "med_refill_completed"),
     }
   },
 )

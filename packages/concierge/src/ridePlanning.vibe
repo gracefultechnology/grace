@@ -1,4 +1,4 @@
-// spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/ridePlanning.md, "Only the person's own tap, or a caregiver's in the Companion, books a ride"; spec/concierge/ridePlanning.md, "Story: Ride day"; spec/concierge/ridePlanning.md, "Story: The ride home"; spec/concierge/ridePlanning.md, "Story: No car came"
+// spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/ridePlanning.md, "Only the person's own tap, or a caregiver's in the Companion, books a ride, and the ride home with it"; spec/concierge/ridePlanning.md, "Story: Ride day"; spec/concierge/ridePlanning.md, "Story: The ride home"; spec/concierge/ridePlanning.md, "Story: No car came"
 import type { Sender } from "../gen/_machine.ts"
 import { sentBy } from "./actors.auth.vibe"
 import { detectPhiLeak } from "@repo/platform"
@@ -16,14 +16,15 @@ import {
   type RideProvider,
   type RideQuote,
   type Rides,
+  type RiderPhone,
   type SecretMedicalNote,
   type TripPurpose,
   type VendorRideEvent,
   type WhenMode,
   boardingBufferFor,
+  canBookRide,
   canCancelRide,
-  canDispatchOutbound,
-  canTriggerReadyToGoHome,
+  homeLegNeeded,
   initial as ridePlanningInitial,
   machine,
   rideForEvent,
@@ -48,6 +49,7 @@ export type {
   RideProvider,
   RideQuote,
   Rides,
+  RiderPhone,
   SecretMedicalNote,
   TripPurpose,
   VendorRideEvent,
@@ -92,14 +94,15 @@ export type AssignDriverRequest = {
   readonly etaMin: number
 }
 
-export type BookedRideResult = {
+export type BookedTripResult = {
   readonly state: Rides
   readonly receipt: RideDispatchReceipt
+  readonly homeReceipt?: RideDispatchReceipt
 }
 
 export type CancelledRideResult = {
   readonly state: Rides
-  readonly cancelled?: RideCancelReceipt
+  readonly cancelled: readonly RideCancelReceipt[]
 }
 
 function rideOf(rides: Rides, id: string): Ride | undefined {
@@ -111,19 +114,20 @@ export service RidePlanningService {
   state(): Rides!!
   glance(): RideGlance!!
   setUpRideVendor(provider: RideProvider, by: Sender<RideActor>): Rides!RidePlanningRejected
-  configureRides(fareCapCents: number, coSignAll: boolean, mobility: Mobility, by: Sender<RideActor>): Rides!RidePlanningRejected
+  configureRides(fareCapCents: number, askEveryTime: boolean, mobility: Mobility, riderPhone: RiderPhone, by: Sender<RideActor>): Rides!RidePlanningRejected
   prepareRide(req: PrepareRideRequest): Rides!(RidePlanningRejected | RidePhiBlocked)
   quoteRide(req: QuoteRideRequest): Rides!RidePlanningRejected
   askCaregiverToBook(id: string, by: Sender<RideActor>): Rides!RidePlanningRejected
   declineRide(id: string, by: Sender<RideActor>): Rides!RidePlanningRejected
-  dispatchOutbound(id: string, by: Sender<RideActor>): BookedRideResult!(RidePlanningRejected | ProviderBoundaryError)
+  bookRide(id: string, by: Sender<RideActor>): BookedTripResult!(RidePlanningRejected | ProviderBoundaryError)
   assignDriver(req: AssignDriverRequest): Rides!RidePlanningRejected
   reportRideEvent(id: string, vendorEvent: VendorRideEvent): Rides!RidePlanningRejected
   cancelRide(id: string, by: Sender<RideActor>): CancelledRideResult!(RidePlanningRejected | ProviderBoundaryError)
   requoteRide(id: string, whenMin: number): Rides!RidePlanningRejected
   markNoLongerFits(calendarRef: string): Rides!RidePlanningRejected
   advanceRideClock(minutes: number): Rides!RidePlanningRejected
-  triggerReadyToGoHome(id: string, homeId: string, by: Sender<RideActor>): BookedRideResult!(RidePlanningRejected | ProviderBoundaryError)
+  triggerReadyToGoHome(id: string, homeId: string, by: Sender<RideActor>): Rides!RidePlanningRejected
+  riderSaidReady(id: string, homeId: string, vendorRef: string): Rides!RidePlanningRejected
 }
 
 export const ridePlanningFromMachine = Layer.effect(
@@ -133,18 +137,13 @@ export const ridePlanningFromMachine = Layer.effect(
     const dispatchProvider = try RideDispatchProvider
     const gate = try Semaphore.make(1)
 
-    effect function requestFromVendor(id: string, ride: Ride, pickupTimeMin: number, event: { readonly type: "dispatchOutbound"; readonly id: string } | { readonly type: "triggerReadyToGoHome"; readonly id: string; readonly homeId: string }, by: Sender<RideActor>) {
-      uninterruptible {
-        const receipt = try dispatchProvider.dispatchTrip({
-          provider: ride.quote.provider,
-          pickupTimeMin,
-          mobilityClass: ride.mobility,
-          driverNote: ride.driverNote,
-        })
-        try rides.send<RideEvent>(event, by)
-        const accepted = try rides.send<RideEvent>({ type: "acceptRequest", id, vendorRef: receipt.tripRef }, sentBy("DriverWebhook"))
-        return { state: accepted, receipt }
-      }
+    effect function dispatchLeg(ride: Ride, pickupTimeMin: number) {
+      return try dispatchProvider.dispatchTrip({
+        provider: ride.quote.provider,
+        pickupTimeMin: Math.max(pickupTimeMin, 1),
+        mobilityClass: ride.mobility,
+        driverNote: ride.driverNote,
+      })
     }
 
     return {
@@ -157,8 +156,8 @@ export const ridePlanningFromMachine = Layer.effect(
       effect setUpRideVendor(provider: RideProvider, by: Sender<RideActor>) {
         return try gate.withPermits(1)(rides.send<RideEvent>({ type: "setUpRideVendor", provider }, by))
       },
-      effect configureRides(fareCapCents: number, coSignAll: boolean, mobility: Mobility, by: Sender<RideActor>) {
-        return try gate.withPermits(1)(rides.send<RideEvent>({ type: "configureRides", fareCapCents, coSignAll, mobility }, by))
+      effect configureRides(fareCapCents: number, askEveryTime: boolean, mobility: Mobility, riderPhone: RiderPhone, by: Sender<RideActor>) {
+        return try gate.withPermits(1)(rides.send<RideEvent>({ type: "configureRides", fareCapCents, askEveryTime, mobility, riderPhone }, by))
       },
       effect prepareRide(req: PrepareRideRequest) {
         const driverNote = req.driverNote.trim()
@@ -194,20 +193,31 @@ export const ridePlanningFromMachine = Layer.effect(
       effect declineRide(id: string, by: Sender<RideActor>) {
         return try gate.withPermits(1)(rides.send<RideEvent>({ type: "declineRide", id }, by))
       },
-      effect dispatchOutbound(id: string, by: Sender<RideActor>) {
+      effect bookRide(id: string, by: Sender<RideActor>) {
         return try gate.withPermits(1)(
           effect {
             const current = try rides.get()
             const ride = rideOf(current, id)
-            if (ride === undefined || !canDispatchOutbound(current, id, by)) {
-              try rides.send<RideEvent>({ type: "dispatchOutbound", id }, by)
+            const homeId = ride !== undefined && homeLegNeeded(ride) ? `${id}-home` : ""
+            if (ride === undefined || !canBookRide(current, id, homeId, by)) {
+              try rides.send<RideEvent>({ type: "bookRide", id, homeId }, by)
               throw new ProviderBoundaryError({
                 provider: "RideDispatchProvider",
                 operation: "dispatchTrip",
                 reason: "The ride cannot be booked now",
               })
             }
-            return try requestFromVendor(id, ride, Math.max(ride.pickupMin, 1), { type: "dispatchOutbound", id }, by)
+            uninterruptible {
+              const receipt = try dispatchLeg(ride, ride.pickupMin)
+              const homeReceipt = homeId === "" ? undefined : try dispatchLeg(ride, ride.returnAtMin)
+              try rides.send<RideEvent>({ type: "bookRide", id, homeId }, by)
+              const accepted = try rides.send<RideEvent>({ type: "acceptRequest", id, vendorRef: receipt.tripRef }, sentBy("DriverWebhook"))
+              if (homeReceipt === undefined) {
+                return { state: accepted, receipt }
+              }
+              const both = try rides.send<RideEvent>({ type: "acceptRequest", id: homeId, vendorRef: homeReceipt.tripRef }, sentBy("DriverWebhook"))
+              return { state: both, receipt, homeReceipt }
+            }
           },
         )
       },
@@ -224,11 +234,15 @@ export const ridePlanningFromMachine = Layer.effect(
             const ride = rideOf(current, id)
             if (ride === undefined || !canCancelRide(current, id, by)) {
               const state = try rides.send<RideEvent>({ type: "cancelRide", id }, by)
-              return { state }
+              return { state, cancelled: [] }
             }
-            const cancelled = ride.vendorRef !== "" ? try dispatchProvider.cancelTrip(ride.vendorRef) : undefined
+            const legs = current.rides.filter((r) => (r.id === id || (r.leg === "RideHome" && r.returnOf === id)) && r.vendorRef !== "" && r.phase !== "Cancelled" && r.phase !== "OnTrip" && r.phase !== "Arrived")
+            const cancelled: RideCancelReceipt[] = []
+            for (const leg of legs) {
+              cancelled.push(try dispatchProvider.cancelTrip(leg.vendorRef))
+            }
             const state = try rides.send<RideEvent>({ type: "cancelRide", id }, by)
-            return cancelled === undefined ? { state } : { state, cancelled }
+            return { state, cancelled }
           },
         )
       },
@@ -242,19 +256,13 @@ export const ridePlanningFromMachine = Layer.effect(
         return try gate.withPermits(1)(rides.send<RideEvent>({ type: "advanceRideClock", minutes }, sentBy("RideOrchestrator")))
       },
       effect triggerReadyToGoHome(id: string, homeId: string, by: Sender<RideActor>) {
+        return try gate.withPermits(1)(rides.send<RideEvent>({ type: "triggerReadyToGoHome", id, homeId }, by))
+      },
+      effect riderSaidReady(id: string, homeId: string, vendorRef: string) {
         return try gate.withPermits(1)(
           effect {
-            const current = try rides.get()
-            const ride = rideOf(current, id)
-            if (ride === undefined || !canTriggerReadyToGoHome(current, id, homeId, by)) {
-              try rides.send<RideEvent>({ type: "triggerReadyToGoHome", id, homeId }, by)
-              throw new ProviderBoundaryError({
-                provider: "RideDispatchProvider",
-                operation: "dispatchTrip",
-                reason: "The ride home cannot be requested now",
-              })
-            }
-            return try requestFromVendor(homeId, ride, Math.max(current.clock, 1), { type: "triggerReadyToGoHome", id, homeId }, by)
+            try rides.send<RideEvent>({ type: "triggerReadyToGoHome", id, homeId }, sentBy("DriverWebhook"))
+            return try rides.send<RideEvent>({ type: "acceptRequest", id: homeId, vendorRef }, sentBy("DriverWebhook"))
           },
         )
       },

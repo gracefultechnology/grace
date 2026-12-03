@@ -19,6 +19,7 @@ import {
   Machine,
   type OrderPhase,
   Rejected as GroceryRejected,
+  type ArrivalAnswer,
   type SecretClinicalNote,
   type SubstitutionPolicy,
   canBuildReviewableCart,
@@ -36,6 +37,7 @@ import {
 
 export { GroceryRejected, deliveryGlance, groceryInitial }
 export type {
+  ArrivalAnswer,
   DeliveryGlance,
   DeliveryKind,
   DeliveryOrder,
@@ -54,6 +56,7 @@ export error GroceryPhiBlocked {
 
 export type ConfigureGroceryPolicyRequest = {
   readonly spendCapCents: number
+  readonly askEveryTime: boolean
   readonly policy: SubstitutionPolicy
   readonly by: Sender<GroceryActor>
 }
@@ -115,7 +118,8 @@ export service GroceryService {
   observeOnTheWay(id: string): Deliveries!GroceryRejected
   observeDelivered(id: string, missingItems: number): Deliveries!GroceryRejected
   markUnobserved(id: string): Deliveries!GroceryRejected
-  answerDidItCome(id: string, came: boolean, by: Sender<GroceryActor>): Deliveries!GroceryRejected
+  answerDidItCome(id: string, answer: ArrivalAnswer, by: Sender<GroceryActor>): Deliveries!GroceryRejected
+  settleProblem(id: string, by: Sender<GroceryActor>): Deliveries!GroceryRejected
   cancelGroceryOrder(id: string, by: Sender<GroceryActor>): Deliveries!GroceryRejected
   observeOrderCancelled(id: string): Deliveries!GroceryRejected
   advanceDeliveryClock(minutes: number): Deliveries!GroceryRejected
@@ -166,7 +170,7 @@ export const groceryFromMachine = Layer.effect(
         return try observe({ type: "setUpStore", kind }, by)
       },
       effect configureGroceryPolicy(req: ConfigureGroceryPolicyRequest) {
-        return try observe({ type: "configureGroceryPolicy", spendCapCents: req.spendCapCents, policy: req.policy }, req.by)
+        return try observe({ type: "configureGroceryPolicy", spendCapCents: req.spendCapCents, askEveryTime: req.askEveryTime, policy: req.policy }, req.by)
       },
       effect setStaple(stapleName: string, everyDays: number, by: Sender<GroceryActor>) {
         return try observe({ type: "setStaple", stapleName, everyDays }, by)
@@ -281,8 +285,11 @@ export const groceryFromMachine = Layer.effect(
       effect markUnobserved(id: string) {
         return try observe({ type: "markUnobserved", id }, sentBy("GroceryAgent"))
       },
-      effect answerDidItCome(id: string, came: boolean, by: Sender<GroceryActor>) {
-        return try observe({ type: "answerDidItCome", id, came }, by)
+      effect settleProblem(id: string, by: Sender<GroceryActor>) {
+        return try observe({ type: "settleProblem", id }, by)
+      },
+      effect answerDidItCome(id: string, answer: ArrivalAnswer, by: Sender<GroceryActor>) {
+        return try observe({ type: "answerDidItCome", id, answer }, by)
       },
       effect cancelGroceryOrder(id: string, by: Sender<GroceryActor>) {
         return try observe({ type: "cancelGroceryOrder", id }, by)

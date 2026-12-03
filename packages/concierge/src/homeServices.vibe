@@ -1,4 +1,4 @@
-// spec/concierge/homeServices.md, "Story: Find and hire help"; spec/concierge/homeServices.md, "Only the person's own tap, or a caregiver's in the Companion, hires and releases the address"; spec/concierge/homeServices.md, "Story: Visit day"; spec/concierge/homeServices.md, "Story: Stop a visit or report a hazard at home"
+// spec/concierge/homeServices.md, "Story: Find and hire help"; spec/concierge/homeServices.md, "Only the person's own tap, or a caregiver's in the Companion, hires and releases the address"; spec/concierge/homeServices.md, "Story: Visit day"; spec/concierge/homeServices.md, "Story: A problem at home pauses other visits and keeps the job that fixes it"
 import type { Sender } from "../gen/_machine.ts"
 import { sentBy } from "./actors.auth.vibe"
 import {
@@ -8,7 +8,6 @@ import {
   detectPhiLeak,
   platformSentBy,
 } from "@repo/platform"
-import { type Emergency, type EmergencyRejected, EmergencyService, sentBy as sharedSentBy } from "@repo/shared"
 import {
   type Category,
   type Event as HomeServiceEvent,
@@ -26,7 +25,6 @@ import {
   type ServicesGlance,
   canPlaceVendorQuoteCall,
   canSelectGooglePlacesVendor,
-  canTriggerUrgentHazardOverride,
   initial as homeServicesInitial,
   isHomeCaregiver,
   isHomeHousehold,
@@ -72,11 +70,6 @@ export type AskForHelpRequest = {
   readonly by: Sender<HomeActor>
 }
 
-export type HomeServiceHazardResult = {
-  readonly state: Services
-  readonly emergencyState?: Emergency
-}
-
 export type SearchGooglePlacesVendorRequest = {
   readonly jobId: string
   readonly categoryQuery: string
@@ -120,6 +113,7 @@ export type RecordBookingResultRequest = {
   readonly agreed: boolean
   readonly evidenceRef: string
   readonly newPriceCents: number
+  readonly newSlot: number
 }
 
 export type SearchGooglePlacesError =
@@ -133,7 +127,7 @@ export service HomeServicesService {
   state(): Services!!
   glance(): ServicesGlance!!
   setUpServices(homeAddress: SecretHomeAddress, by: Sender<HomeActor>): Services!HomeServicesRejected
-  setServiceCap(serviceCapCents: number, by: Sender<HomeActor>): Services!HomeServicesRejected
+  setServiceCap(serviceCapCents: number, askEveryTime: boolean, by: Sender<HomeActor>): Services!HomeServicesRejected
   addTrustedPro(proId: string, by: Sender<HomeActor>): Services!HomeServicesRejected
   askForHelp(req: AskForHelpRequest): Services!(HomeServicesRejected | HomeServiceBoundaryBlocked)
   checkTrustedPros(jobId: string): Services!HomeServicesRejected
@@ -144,29 +138,18 @@ export service HomeServicesService {
   markNoneFound(jobId: string): Services!HomeServicesRejected
   askAPerson(jobId: string, by: Sender<HomeActor>): Services!HomeServicesRejected
   requestHireCoSign(jobId: string, proId: string, by: Sender<HomeActor>): Services!HomeServicesRejected
-  approveVendorQuote(jobId: string, by: Sender<HomeActor>): Services!HomeServicesRejected
+  approveVendorQuote(jobId: string, proId: string, by: Sender<HomeActor>): Services!HomeServicesRejected
   declineVendorQuote(jobId: string, by: Sender<HomeActor>): Services!HomeServicesRejected
   releaseAddressAndDispatch(jobId: string, proId: string, by: Sender<HomeActor>): Services!HomeServicesRejected
   recordBookingResult(req: RecordBookingResultRequest): Services!HomeServicesRejected
+  markArrived(jobId: string, by: Sender<HomeActor>): Services!HomeServicesRejected
   completeService(jobId: string, invoiceRef: string, by: Sender<HomeActor>): Services!HomeServicesRejected
   reportNoShow(jobId: string, by: Sender<HomeActor>): Services!HomeServicesRejected
   offerOtherPrices(jobId: string, by: Sender<HomeActor>): Services!HomeServicesRejected
   cancelService(jobId: string, by: Sender<HomeActor>): Services!HomeServicesRejected
   recordCancelResult(jobId: string, confirmed: boolean): Services!HomeServicesRejected
-  stopVisit(jobId: string, by: Sender<HomeActor>): Services!HomeServicesRejected
-  resumeVisit(jobId: string, by: Sender<HomeActor>): Services!HomeServicesRejected
-  triggerUrgentHazardOverride(hazard: HazardKind, by: Sender<HomeActor>): HomeServiceHazardResult!(HomeServicesRejected | EmergencyRejected)
-  resolveSafetyOverride(by: Sender<HomeActor>): Services!HomeServicesRejected
-}
-
-type SosActor = "SosSenior" | "SosPrimaryCaregiver"
-
-function sosActorFor(by: HomeActor): SosActor | undefined {
-  return match (by) {
-    when "SeniorOwner": "SosSenior";
-    when "PrimaryCaregiver": "SosPrimaryCaregiver";
-    default: undefined;
-  }
+  reportHomeHazard(hazard: HazardKind, by: Sender<HomeActor>): Services!HomeServicesRejected
+  clearHomeHazard(by: Sender<HomeActor>): Services!HomeServicesRejected
 }
 
 function jobOf(s: Services, jobId: string): Job | undefined {
@@ -180,16 +163,10 @@ export const homeServicesFromMachine = Layer.effect(
     const places = try PlaceSearchProvider
     const voicePool = try OutboundVoicePoolService
     const scrubber = try ZoneTwoScrubberService
-    const emergency = try EmergencyService
     const gate = try Semaphore.make(1)
 
     effect function send(event: HomeServiceEvent, by: Sender<HomeActor>) {
       return try gate.withPermits(1)(homeMachine.send<HomeServiceEvent>(event, by))
-    }
-
-    effect function raiseCaregiverAlert(sosActor: SosActor) {
-      const current = try emergency.state()
-      return current.phase === "EmergencyActive" ? current : try emergency.triggerSos(sharedSentBy(sosActor))
     }
 
     return {
@@ -202,8 +179,8 @@ export const homeServicesFromMachine = Layer.effect(
       effect setUpServices(homeAddress: SecretHomeAddress, by: Sender<HomeActor>) {
         return try send({ type: "setUpServices", homeAddress }, by)
       },
-      effect setServiceCap(serviceCapCents: number, by: Sender<HomeActor>) {
-        return try send({ type: "setServiceCap", serviceCapCents }, by)
+      effect setServiceCap(serviceCapCents: number, askEveryTime: boolean, by: Sender<HomeActor>) {
+        return try send({ type: "setServiceCap", serviceCapCents, askEveryTime }, by)
       },
       effect addTrustedPro(proId: string, by: Sender<HomeActor>) {
         return try send({ type: "addTrustedPro", proId: proId.trim() }, by)
@@ -322,8 +299,8 @@ export const homeServicesFromMachine = Layer.effect(
       effect requestHireCoSign(jobId: string, proId: string, by: Sender<HomeActor>) {
         return try send({ type: "requestHireCoSign", jobId, proId }, by)
       },
-      effect approveVendorQuote(jobId: string, by: Sender<HomeActor>) {
-        return try send({ type: "approveVendorQuote", jobId }, by)
+      effect approveVendorQuote(jobId: string, proId: string, by: Sender<HomeActor>) {
+        return try send({ type: "approveVendorQuote", jobId, proId }, by)
       },
       effect declineVendorQuote(jobId: string, by: Sender<HomeActor>) {
         return try send({ type: "declineVendorQuote", jobId }, by)
@@ -339,9 +316,13 @@ export const homeServicesFromMachine = Layer.effect(
             agreed: req.agreed,
             evidenceRef: req.evidenceRef.trim(),
             newPriceCents: req.newPriceCents,
+            newSlot: req.newSlot,
           },
           sentBy("ConciergeAgent"),
         )
+      },
+      effect markArrived(jobId: string, by: Sender<HomeActor>) {
+        return try send({ type: "markArrived", jobId }, by)
       },
       effect completeService(jobId: string, invoiceRef: string, by: Sender<HomeActor>) {
         return try send({ type: "completeService", jobId, invoiceRef: invoiceRef.trim() }, by)
@@ -358,32 +339,11 @@ export const homeServicesFromMachine = Layer.effect(
       effect recordCancelResult(jobId: string, confirmed: boolean) {
         return try send({ type: "recordCancelResult", jobId, confirmed }, sentBy("ConciergeAgent"))
       },
-      effect stopVisit(jobId: string, by: Sender<HomeActor>) {
-        return try send({ type: "stopVisit", jobId }, by)
+      effect reportHomeHazard(hazard: HazardKind, by: Sender<HomeActor>) {
+        return try send({ type: "reportHomeHazard", hazard }, by)
       },
-      effect resumeVisit(jobId: string, by: Sender<HomeActor>) {
-        return try send({ type: "resumeVisit", jobId }, by)
-      },
-      effect triggerUrgentHazardOverride(hazard: HazardKind, by: Sender<HomeActor>) {
-        return try gate.withPermits(1)(
-          effect {
-            const allowed = canTriggerUrgentHazardOverride(try homeMachine.get(), hazard, by)
-            const reported = try homeMachine.send<HomeServiceEvent>({ type: "triggerUrgentHazardOverride", hazard }, by)
-            const sosActor = sosActorFor(by)
-            if (!allowed || sosActor === undefined) {
-              return { state: reported }
-            }
-            const emergencyState = try raiseCaregiverAlert(sosActor)
-            const state = try homeMachine.send<HomeServiceEvent>(
-              { type: "observeCaregiverAlert", delivered: emergencyState.caregiverCriticalAlertSent },
-              sentBy("AlertObserver"),
-            )
-            return { state, emergencyState }
-          },
-        )
-      },
-      effect resolveSafetyOverride(by: Sender<HomeActor>) {
-        return try send({ type: "resolveSafetyOverride" }, by)
+      effect clearHomeHazard(by: Sender<HomeActor>) {
+        return try send({ type: "clearHomeHazard" }, by)
       },
     }
   },

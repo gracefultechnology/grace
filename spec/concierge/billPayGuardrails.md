@@ -1,10 +1,10 @@
 # Household bill-pay guardrails, anomaly alerts and Checkbook dispatch
 
-Grace extends her verified browser-assisted bill payment ([bill facts](../app/billKind.md) and [commitment authorization](../app/commitment.md)) to household and concierge scale with three deterministic safeguards: a configurable household auto-limit, a greater-than-25% bill-spike anomaly detector and mandatory caregiver co-sign for new payees, anomalies, high-value bills, `ManagedMemorySupport` care plans and Checkbook.io checks for portal-less payees. Grace never stores raw card PAN or CVV values (`SecretCardPan`) on her servers.
+Grace extends her verified browser-assisted bill payment ([bill facts](../app/billKind.md) and [commitment authorization](../app/commitment.md)) to household and concierge scale with three deterministic safeguards: a household limit Susan, the caregiver, sets, a greater-than-25% bill-spike anomaly detector, and Susan's OK for new payees, anomalies, bills over the limit, the `ManagedMemorySupport` care plan and Checkbook.io checks for payees with no website. Grace reads the bill back and points at the site's own Submit payment; only the person's own tap there pays, or, for a Checkbook.io check, which Grace sends herself, the person's or Susan's tap in the app. A bill that needs Susan's OK pauses at the review: Grace does not point at Submit payment until Susan approves. Grace never stores raw card PAN or CVV values (`SecretCardPan`) on her servers.
 
 ## Story: Enforce household spending limits, >25% spike anomalies and caregiver co-sign
 
-> As an older adult or caregiver, I want routine bills for verified payees under our household limit to stay simple, while any bill over the limit, more than 25% above the rolling average, to a new payee or sent by Checkbook.io check pauses for caregiver co-sign.
+> As Margaret or Susan, I want routine bills for payees we know under our household limit to stay simple, while any bill over the limit, more than 25% above the usual, to a new payee or sent by Checkbook.io check waits for Susan's OK.
 
 ### Anomaly detection and caregiver co-sign requirements are computed deterministically from bill facts
 
@@ -37,6 +37,7 @@ type BillPayPolicy = {
   coSignRequired: bool,
   seniorApproved: bool,
   caregiverCoSigned: bool,
+  paidWithoutOk: bool,
   serverRecord: ServerBillRecord,
   clientCardBuffer: SecretCardPan
 }
@@ -58,6 +59,7 @@ pure val initial: BillPayPolicy = {
   coSignRequired: false,
   seniorApproved: false,
   caregiverCoSigned: false,
+  paidWithoutOk: false,
   serverRecord: {
     payeeRef: "",
     fundingTokenRef: "",
@@ -171,13 +173,32 @@ pure def alwaysAnomalyOrNewPayeeRequiresCaregiverCoSign(b: BillPayPolicy): bool 
   (b.phase == AwaitingCaregiverCoSign implies b.coSignRequired)
 ```
 
+## Story: A bill that needs Susan's OK pauses at the review
+
+> As Margaret, when a bill needs Susan's OK, I want Grace to tell me so ("This one needs Susan's OK first. I've asked her.") and wait, then show me where to tap once Susan says yes ("Susan said yes. Tap Submit payment."). As Susan, if Mom pays it anyway, I want to see that ("Mom paid Chase $84.20 without your OK").
+
+### Grace points at Submit payment only on a bill that needs no OK, or that Susan approved
+
+Grace points at Submit payment only on a bill that needs no OK from the caregiver, or that the caregiver approved. While a bill waits for her OK, Grace's line reads "Waiting for Susan" instead.
+
+```quint
+pure def gracePointsAtSubmit(b: BillPayPolicy): bool =
+  b.phase == BillEvaluated or b.phase == BillReadyToDispatch
+
+pure def approvalHolds(b: BillPayPolicy): bool =
+  if (b.coSignRequired) b.caregiverCoSigned else (b.seniorApproved or b.caregiverCoSigned)
+
+pure def alwaysGracePointsAtSubmitOnlyWhenApproved(b: BillPayPolicy): bool =
+  gracePointsAtSubmit(b) implies (not(b.coSignRequired) or b.caregiverCoSigned)
+```
+
 ## Story: Dispatch portal or Checkbook.io payments with zero server PAN storage
 
-> As a caregiver, I want portal-less payees paid via Checkbook.io after my co-sign and a formal guarantee that raw card PAN or CVV numbers never reach or persist on Grace's servers.
+> As Susan, I want payees with no website paid by Checkbook.io check after my OK, and a formal guarantee that raw card PAN or CVV numbers never reach or persist on Grace's servers.
 
 ### Raw card data never enters server records or dispatch effects and is cleared before dispatch
 
-`SecretCardPan` statically prevents `clientCardBuffer` from entering `serverRecord` or any `BillPayEffect`. Dispatching emits `DispatchPortalPay` with only the opaque `fundingTokenRef` for portal payees, or `DispatchCheckbookCheck` (`DigitalCheckAch` or `PhysicalMailedCheck`) for portal-less payees, clearing `clientCardBuffer` unconditionally. Only the person's own tap, or a caregiver's in the Companion, dispatches a payment; Grace's bill system prepares it and never pays. Changed by the owner's decision of 2026-11-30 (DEC 21): before it, the bill system could dispatch an approved payment.
+`SecretCardPan` statically prevents `clientCardBuffer` from entering `serverRecord` or any `BillPayEffect`. For a portal payee the payment is the person's own tap on the site's Submit payment, recorded as `DispatchPortalPay` with only the opaque `fundingTokenRef`; the site is hers, so a tap before the caregiver's OK still pays, and it is recorded as paid without the OK for the caregiver to see. A Checkbook.io check (`DigitalCheckAch` or `PhysicalMailedCheck`) is sent by Grace, so it goes only on the person's or the caregiver's tap in the app once every OK it needs is in. Either way `clientCardBuffer` is cleared unconditionally. Grace's bill system prepares a payment and never pays. Changed by the owner's decision of 2026-11-30 (DEC 21): before it, the bill system could dispatch an approved payment. Changed by the plan of 2026-12-03 (IN-5): before it, a portal payment that needed the caregiver's OK could not be recorded before her OK, though the person's tap on the site pays it.
 
 ```quint
 pure def canStageClientCard(b: BillPayPolicy, by: BillGuardActor): bool =
@@ -199,10 +220,12 @@ pure def canCaregiverCoSignBill(b: BillPayPolicy, by: BillGuardActor): bool =
 pure def caregiverCoSignBill(b: BillPayPolicy, by: BillGuardActor): BillPayPolicy =
   { ...b, phase: BillReadyToDispatch, caregiverCoSigned: true }
 
+pure def herTapOnTheSite(b: BillPayPolicy, by: BillGuardActor): bool =
+  by == SeniorOwner and b.serverRecord.channel == OnlinePortal and
+  (b.phase == BillEvaluated or b.phase == AwaitingCaregiverCoSign or b.phase == BillReadyToDispatch)
+
 pure def canDispatchPayment(b: BillPayPolicy, by: BillGuardActor): bool =
-  b.phase == BillReadyToDispatch and
-  (if (b.coSignRequired) b.caregiverCoSigned else (b.seniorApproved or b.caregiverCoSigned)) and
-  isBillHousehold(by)
+  (b.phase == BillReadyToDispatch and approvalHolds(b) and isBillHousehold(by)) or herTapOnTheSite(b, by)
 
 pure def dispatchPayment(b: BillPayPolicy, by: BillGuardActor): BillGuardStep = {
   val mode = if (b.serverRecord.channel == CheckbookDigital) DigitalCheckAch else PhysicalMailedCheck
@@ -219,7 +242,7 @@ pure def dispatchPayment(b: BillPayPolicy, by: BillGuardActor): BillGuardStep = 
       checkMode: mode
     })
   {
-    state: { ...b, phase: BillDispatched, clientCardBuffer: "" },
+    state: { ...b, phase: BillDispatched, paidWithoutOk: b.coSignRequired and not(b.caregiverCoSigned), clientCardBuffer: "" },
     out: List(eff)
   }
 }
@@ -238,8 +261,11 @@ pure def haltBillPayment(b: BillPayPolicy, by: BillGuardActor): BillPayPolicy =
   { ...b, phase: BillHalted, clientCardBuffer: "" }
 
 pure def alwaysDispatchRequiresValidApproval(b: BillPayPolicy): bool =
-  ((b.phase == BillReadyToDispatch or b.phase == BillDispatched or b.phase == BillConfirmed) implies
-    (if (b.coSignRequired) b.caregiverCoSigned else (b.seniorApproved or b.caregiverCoSigned))) and
+  (b.phase == BillReadyToDispatch implies approvalHolds(b)) and
+  ((b.phase == BillDispatched or b.phase == BillConfirmed) implies (approvalHolds(b) or b.serverRecord.channel == OnlinePortal)) and
+  (b.paidWithoutOk implies
+    (b.coSignRequired and not(b.caregiverCoSigned) and b.serverRecord.channel == OnlinePortal and
+     (b.phase == BillDispatched or b.phase == BillConfirmed))) and
   (b.phase == BillConfirmed implies b.serverRecord.confirmationRef != "") and
   (b.phase != BillConfirmed implies b.serverRecord.confirmationRef == "")
 
@@ -250,11 +276,11 @@ pure def alwaysZeroPanOrCvvStoredOnGraceServers(b: BillPayPolicy): bool =
 pure def stepCheckbookDispatchAlwaysCoSigned(before: BillPayPolicy, after: BillPayPolicy, out: List[BillPayEffect]): bool =
   out.every(e => match e {
     | DispatchCheckbookCheck(_) => before.caregiverCoSigned and before.coSignRequired and not(before.portalSupported)
-    | DispatchPortalPay(_) => before.portalSupported and (before.coSignRequired implies before.caregiverCoSigned)
+    | DispatchPortalPay(_) => before.portalSupported and (after.paidWithoutOk iff (before.coSignRequired and not(before.caregiverCoSigned)))
   })
 ```
 
-### Routine bills, >25% spike alerts, Checkbook checks and halted anomalies are reachable
+### Routine bills, >25% spike alerts, Checkbook checks, a bill paid without the OK and halted anomalies are reachable
 
 ```quint
 pure val autoLimitCentsValues = Set(10000, 20000)
@@ -273,6 +299,9 @@ pure def sometimesSpikeAnomalyCoSignedConfirmed(b: BillPayPolicy): bool =
 
 pure def sometimesCheckbookMailedConfirmed(b: BillPayPolicy): bool =
   b.phase == BillConfirmed and b.serverRecord.channel == CheckbookMailedPaper and b.caregiverCoSigned
+
+pure def sometimesPaidWithoutTheOk(b: BillPayPolicy): bool =
+  b.paidWithoutOk
 
 pure def sometimesBillHalted(b: BillPayPolicy): bool =
   b.phase == BillHalted
@@ -297,5 +326,10 @@ pure val eval_witness_sometimesCheckbookMailedConfirmed = (
   ("caregiverCoSignBill", PrimaryCaregiver),
   ("dispatchPayment", PrimaryCaregiver),
   ("confirmBillPayment", "chk-77201", ProviderObserver)
+)
+
+pure val eval_witness_sometimesPaidWithoutTheOk = (
+  ("evaluateBill", "city-electric", 14000, 10000, false, true, false, "tok-bank-01", BillSystem),
+  ("dispatchPayment", SeniorOwner)
 )
 ```
