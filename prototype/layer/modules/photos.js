@@ -1,0 +1,350 @@
+const { S, X, $, esc, axi, PHOTO } = G;
+
+const SLIDE_MS = 6000;
+const READ_LIBRARY_MS = 700;
+const CAMILLA_COLLAGE = ['flowers', 'stage', 'garden'];
+const FONT = 'Figtree,Arial,sans-serif';
+const PICTURES = { stage: 'Lily on stage at her recital', flowers: 'the daisies', garden: 'the garden path', program: 'the recital program', lake: 'the lake at sunset', cake: 'the birthday cake', cat: 'the cat by the window' };
+
+const library = { state: new URLSearchParams(location.search).get('photos') === 'failed' ? 'failed' : 'reading' };
+const seen = new Set();
+const state = { slide: null, picker: null, undo: null, collageReplaced: false };
+const camillaCollage = (() => {
+  const inner = document.querySelector('#home .lc[data-app="Files"] .hfin');
+  if (!inner) return '';
+  const copy = inner.cloneNode(true);
+  copy.querySelectorAll('.hfdoc').forEach((row) => row.remove());
+  return copy.innerHTML;
+})();
+let slideTimer = null;
+
+function readLibrary() {
+  library.state = 'reading';
+  setTimeout(() => {
+    library.state = 'read';
+    G.render();
+  }, READ_LIBRARY_MS);
+}
+if (library.state === 'reading') readLibrary();
+
+const photos = () => X.files.photos;
+const senderOf = (photo) => {
+  const match = /^From ([^·]+?)(?:\s·|$)/.exec(photo.from || '');
+  return match ? match[1].trim() : '';
+};
+const isNew = (photo) => !!senderOf(photo) && !seen.has(photo.k) && photo.unseen !== false;
+const whenWords = (photo) => (photo.when === 'This week' ? 'this week' : photo.when);
+const tileLabel = (photo) => `${senderOf(photo) ? `Photo from ${senderOf(photo)}` : 'Your photo'}, ${whenWords(photo)}${isNew(photo) ? ', new' : ''}`;
+const share = () => LAYER.need('familyShare');
+const callablePeople = () => {
+  const calling = LAYER.need('calling');
+  return calling ? calling.helpers() : [];
+};
+
+function markSeen(index) {
+  const photo = photos()[index];
+  if (photo) seen.add(photo.k);
+}
+
+const frame = (inner, extra) => `<span style="display:block;position:relative;height:100%;border-radius:${extra || 16}px;overflow:hidden;box-shadow:0 2px 10px rgba(60,70,110,.12)">${inner}</span>`;
+const emptyFrame = (radius) => `<span style="display:block;height:100%;border-radius:${radius || 16}px;background:var(--gx-accent)"></span>`;
+
+function collage(keys) {
+  const cells = keys.length ? keys : [null, null, null];
+  const big = cells[0] ? frame(PHOTO[cells[0]], 20) : emptyFrame(20);
+  const small = cells.slice(1, 3).map((key) => `<span style="min-height:0${cells.length === 2 ? ';grid-column:1/3' : ''}">${key ? frame(PHOTO[key]) : emptyFrame()}</span>`).join('');
+  const rows = cells.length === 1 ? '1fr' : '62% 1fr';
+  return `<span class="hfbody" style="position:absolute;left:24px;right:24px;top:116px;bottom:24px;display:flex;flex-direction:column;gap:12px"><span class="hfph" style="flex:1;min-height:0;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:${rows};gap:12px"><span style="grid-column:1/3;min-height:0" class="hfbig">${big}</span>${small}</span></span>`;
+}
+
+function cardStatus() {
+  const fresh = photos().filter(isNew);
+  if (fresh.length) {
+    const sender = senderOf(fresh[0]);
+    const fromOne = fresh.every((photo) => senderOf(photo) === sender);
+    return fromOne ? `${fresh.length} new photo${fresh.length === 1 ? '' : 's'} from ${sender}` : `${fresh.length} new photos`;
+  }
+  const latest = photos().find(senderOf) || photos()[0];
+  return senderOf(latest) ? `${senderOf(latest)} · ${whenWords(latest)}` : `Your photos · ${whenWords(latest)}`;
+}
+
+function replacedCollage(body) {
+  state.collageReplaced = true;
+  return body;
+}
+
+LAYER.card('photos', {
+  glance: () => {
+    if (library.state === 'reading') return { status: '\u00a0', label: 'Photos', body: replacedCollage(collage([])) };
+    if (library.state === 'failed') return { status: 'Couldn’t open your photos', body: replacedCollage(collage([])) };
+    if (!photos().length) {
+      return { status: 'No photos yet', body: replacedCollage(`<span style="position:absolute;left:24px;right:24px;top:116px;bottom:24px;display:flex;flex-direction:column;gap:14px">${LAYER.ui.ghost()}${LAYER.ui.quietLine('Photos your family sends will appear here.', 'image').replace('class="lwait"', 'class="lwait" style="margin-top:auto"')}</span>`) };
+    }
+    const newest = photos().slice(0, 3).map((photo) => photo.k);
+    const sameAsCamilla = newest.length === 3 && CAMILLA_COLLAGE.every((key) => newest.includes(key));
+    if (!sameAsCamilla) return { status: cardStatus(), body: replacedCollage(collage(newest)) };
+    if (!state.collageReplaced) return { status: cardStatus() };
+    state.collageReplaced = false;
+    return { status: cardStatus(), body: camillaCollage };
+  },
+});
+
+LAYER.hook('axHome', (original) => (app) => {
+  if (app === 'Files') {
+    stopSlideshow();
+    state.picker = null;
+    X.files.pdf = null;
+    const firstNew = library.state === 'read' ? photos().findIndex(isNew) : -1;
+    X.files.view = firstNew >= 0 ? firstNew : null;
+    if (firstNew >= 0) markSeen(firstNew);
+  }
+  return original(app);
+});
+
+const hintRow = (text) => `<div style="display:flex;align-items:center;gap:16px;margin-bottom:18px"><span style="flex:1"></span><span class="a-s">${esc(text)}</span></div>`;
+
+function gridView() {
+  let html = hintRow(state.picker ? 'Tap the photo to send to Grace' : 'Ask Grace to find a photo');
+  let group = null;
+  photos().forEach((photo, index) => {
+    if (photo.when !== group) {
+      if (group !== null) html += '</div>';
+      html += `<h3 class="a-h" style="margin:${group === null ? 0 : 22}px 0 ${photo.from ? 4 : 12}px">${esc(photo.when)}</h3>${photo.from ? `<div class="a-s" style="margin:0 0 12px">${esc(photo.from)}</div>` : ''}<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:14px">`;
+      group = photo.when;
+    }
+    html += `<button data-ax="gx-photo:${index}" data-t="fp-${index}" style="display:block;position:relative;height:150px;padding:0;border:0;border-radius:18px;overflow:hidden;box-shadow:0 2px 10px rgba(60,70,110,.10);cursor:pointer" aria-label="${esc(tileLabel(photo))}">${PHOTO[photo.k]}</button>`;
+  });
+  return `${html}</div>`;
+}
+
+function placeholderGrid() {
+  const tiles = Array.from({ length: 8 }, () => '<span style="display:block;height:150px;border-radius:18px;background:var(--gx-accent)"></span>').join('');
+  return `<div class="a-s" role="status" style="display:flex;align-items:center;gap:14px;margin-bottom:18px;color:var(--gx-foreground)">${LAYER.ui.spinner()}Opening your photos…</div><div style="display:grid;grid-template-columns:repeat(4,1fr);gap:14px" aria-hidden="true">${tiles}</div>`;
+}
+
+const emptyPage = (icon, title, line, button) => `<div class="gx-empty"><span class="gx-empty-art">${axi(icon, 44, 2)}</span><h2 class="a-h">${esc(title)}</h2>${line ? `<p class="a-s">${esc(line)}</p>` : ''}${button || ''}</div>`;
+
+function senderCapsule(photo) {
+  const sender = senderOf(photo);
+  const words = sender ? `${sender} · ${photo.when}` : `Your photo · ${photo.when}`;
+  const face = sender ? LAYER.avatar(sender, 48) : `<span style="display:flex;width:48px;height:48px;align-items:center;justify-content:center;color:var(--gx-primary)">${axi('image', 26, 2)}</span>`;
+  return `<span style="position:absolute;left:18px;bottom:18px;display:flex;align-items:center;gap:12px;height:64px;padding:0 24px 0 8px;border-radius:999px;background:color-mix(in oklch,var(--gx-glass) 86%,transparent);-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);font:700 20px/1 ${FONT};color:var(--gx-foreground)">${face}${esc(words)}</span>`;
+}
+
+function viewerView(index) {
+  const all = photos();
+  const photo = all[index];
+  const nav = (step, label, icon, shown) => `<button class="nav" data-ax="gx-photo-step:${step}" aria-label="${label}"${shown ? '' : ' style="visibility:hidden"'}>${axi(icon, 30, 2.4)}</button>`;
+  return `<div class="a-view">${nav(-1, 'Previous photo', 'chevL', index > 0)}<div class="img" data-t="photo" style="position:relative" role="img" aria-label="${esc(tileLabel(photo))}">${PHOTO[photo.k]}${senderCapsule(photo)}</div>${nav(1, 'Next photo', 'chevR', index < all.length - 1)}</div>`;
+}
+
+function slideView() {
+  const all = photos();
+  const photo = all[state.slide % all.length];
+  return `<div class="a-view"><div class="img" data-ax="gx-slideshow-stop" role="button" tabindex="0" aria-label="Stop the slideshow. ${esc(tileLabel(photo))}" style="position:relative;cursor:pointer">${PHOTO[photo.k]}${senderCapsule(photo)}</div></div>`;
+}
+
+const viewerIndex = () => {
+  const index = X.files.view;
+  return index !== null && index !== undefined && photos()[index] ? index : null;
+};
+
+LAYER.view('photos', {
+  title: 'Photos',
+  icon: 'image',
+  header: () => {
+    if (state.slide !== null) return { title: 'Slideshow', actions: [{ t: 'Stop', ic: 'stop', prom: 1, k: 'gx-slideshow-stop' }] };
+    if (state.picker) return { title: 'Choose a photo', back: ['Cancel', 'gx-photo-pick-cancel'], actions: [] };
+    const index = viewerIndex();
+    if (index !== null) {
+      const sender = senderOf(photos()[index]);
+      const call = callablePeople().includes(sender) ? [{ t: `Video call ${sender}`, ic: 'video', prom: 1, k: `gx-photo-call:${sender}` }] : [];
+      return { title: `Photo ${index + 1} of ${photos().length}`, back: ['Photos', 'gx-photo-back'], actions: [...call, { t: 'Share', ic: 'fwd', k: 'gx-photo-share' }, { t: 'Delete', ic: 'trash', k: 'gx-photo-delete' }] };
+    }
+    const canShow = library.state === 'read' && photos().length > 1;
+    return { title: 'Photos', actions: canShow ? [{ t: 'Slideshow', ic: 'play', k: 'gx-slideshow' }] : [] };
+  },
+  render: () => {
+    if (library.state === 'reading') return placeholderGrid();
+    if (library.state === 'failed') return emptyPage('image', 'Couldn’t open your photos', '', '<button class="a-btn prom" data-ax="gx-photos-retry" style="margin-top:12px">' + axi('retry', 22, 2.2) + 'Try again</button>');
+    if (!photos().length) return emptyPage('image', 'No photos yet', 'Photos your family sends will appear here.');
+    if (state.slide !== null) return slideView();
+    const index = state.picker ? null : viewerIndex();
+    if (index !== null) return viewerView(index);
+    X.files.view = null;
+    return gridView();
+  },
+  state: () => {
+    if (library.state !== 'read') return library.state === 'failed' ? 'Photos app: the photos could not be opened. A “Try again” button is on screen.' : 'Photos app: opening her photos.';
+    if (state.slide !== null) return 'Photos app: a slideshow is playing. A Stop button is at the top; a tap anywhere stops it.';
+    const index = viewerIndex();
+    if (index !== null && !state.picker) {
+      const photo = photos()[index];
+      const sender = senderOf(photo);
+      return `Photos app: photo ${index + 1} of ${photos().length} is open full size (${photo.k}, ${photo.when}${sender ? `, from ${sender}` : ', her own'}). Header buttons: ${callablePeople().includes(sender) ? `Video call ${sender}, ` : ''}Share, Delete.`;
+    }
+    return `Photos app${state.picker ? ', choosing a photo to send to Grace' : ''}. Photos you can point at: ${photos().map((photo, position) => `fp-${position} = ${photo.k} (${photo.when}${photo.from ? `, ${photo.from}` : ''}${isNew(photo) ? ', new' : ''})`).join('; ') || 'none'}.`;
+  },
+});
+
+LAYER.act('photo', (index) => {
+  const position = Number(index);
+  if (state.picker) {
+    choosePhoto(position);
+    return;
+  }
+  X.files.view = position;
+  markSeen(position);
+  X._key = null;
+});
+LAYER.act('photo-step', (step) => {
+  const index = viewerIndex();
+  if (index === null) return;
+  const next = Math.max(0, Math.min(photos().length - 1, index + Number(step)));
+  X.files.view = next;
+  markSeen(next);
+});
+LAYER.act('photo-back', () => {
+  X.files.view = null;
+  X._key = null;
+});
+LAYER.act('photos-retry', () => readLibrary());
+
+LAYER.act('photo-call', (name) => {
+  if (!X.online) {
+    G.notice({ i: axi('wifi', 30, 2.2), c: '', t: 'Video calls need the internet.', l: '', b: [], x: 'ntcx' });
+    return;
+  }
+  const calling = LAYER.need('calling');
+  if (calling) calling.place(name);
+});
+
+LAYER.act('photo-share', () => {
+  const index = viewerIndex();
+  if (index === null) return;
+  const photo = photos()[index];
+  share().open({
+    title: 'Share this photo',
+    what: 'a photo',
+    email: () => {
+      X.files.view = null;
+      S.view = 'email';
+      X.mail.read = null;
+      X.mail.compose = { to: '', cc: [], bcc: [], subj: 'A photo', body: '', att: [photo.k], picker: true };
+    },
+  });
+});
+
+LAYER.act('photo-delete', () => {
+  const index = viewerIndex();
+  if (index === null) return;
+  state.undo = { index, photo: photos().splice(index, 1)[0] };
+  X.files.view = null;
+  X._key = null;
+  share().undoNotice('Photo deleted', 'gx-photo-undo');
+});
+LAYER.act('photo-undo', () => {
+  const undo = state.undo;
+  X.ntc = null;
+  if (!undo) return;
+  photos().splice(Math.min(undo.index, photos().length), 0, undo.photo);
+  state.undo = null;
+});
+
+function stopSlideshow() {
+  clearInterval(slideTimer);
+  slideTimer = null;
+  state.slide = null;
+}
+
+function otherOverlayShowing() {
+  const overlay = $('gxOverlay');
+  return !!overlay && overlay.children.length > 0;
+}
+
+function startSlideshow() {
+  if (photos().length < 2) return;
+  stopSlideshow();
+  state.slide = 0;
+  X.files.view = null;
+  X._key = null;
+  slideTimer = setInterval(() => {
+    if (S.view !== 'photos' || otherOverlayShowing() || state.slide === null) {
+      stopSlideshow();
+      G.render();
+      return;
+    }
+    state.slide = (state.slide + 1) % photos().length;
+    G.render();
+  }, SLIDE_MS);
+}
+
+LAYER.act('slideshow', startSlideshow);
+LAYER.act('slideshow-stop', () => {
+  stopSlideshow();
+  X._key = null;
+});
+
+function choosePhoto(index) {
+  const photo = photos()[index];
+  const picker = state.picker;
+  state.picker = null;
+  S.view = picker.returnTo;
+  X._key = null;
+  if (!photo) return;
+  const sender = senderOf(photo);
+  const picture = PICTURES[photo.k] || 'your photo';
+  share().graceEvent(`Margaret chose a photo from Photos to show you: ${photo.k} (${picture}), ${photo.when}${sender ? `, from ${sender}` : ', one of her own'}. Say in one sentence which photo it is, then ask what she would like to do with it.`, 'You chose a photo. I need the internet to look at it with you.', `That’s ${picture}${sender ? `, from ${sender}` : ''}. What would you like to do with it?`);
+}
+
+LAYER.act('photo-pick-cancel', () => {
+  const picker = state.picker;
+  state.picker = null;
+  if (picker) S.view = picker.returnTo;
+});
+
+LAYER.takeover('#addPop [data-add="photo"]', () => {
+  $('addPop').hidden = true;
+  $('addB').setAttribute('aria-expanded', 'false');
+  stopSlideshow();
+  state.picker = { returnTo: S.view === 'photos' ? 'home' : S.view };
+  X.files.view = null;
+  LAYER.open('photos');
+});
+
+let lastView = S.view;
+LAYER.hook('axRender', (original) => () => {
+  if (lastView === 'photos' && S.view !== 'photos') {
+    stopSlideshow();
+    state.picker = null;
+  }
+  lastView = S.view;
+  original();
+  if (state.slide !== null && otherOverlayShowing()) stopSlideshow();
+});
+
+LAYER.rule('photos', 'Photos shows Margaret’s pictures in her date groups, newest first. Ring a photo with its target (fp-0, fp-1, …). To open one full size, send "photos": {"open": "fp-N"}; to start the slideshow, send "photos": {"slideshow": true}. Sharing and deleting are her own taps on Share and Delete; never say a photo was sent until the tablet shows “Sent to …”.');
+
+LAYER.apply('photos', (value) => {
+  const said = [];
+  if (!value || library.state !== 'read') return said;
+  if (value.open != null) {
+    const match = /^fp-(\d+)$/.exec(String(value.open));
+    const index = match ? Number(match[1]) : photos().findIndex((photo) => photo.k === String(value.open));
+    if (photos()[index]) {
+      stopSlideshow();
+      state.picker = null;
+      S.view = 'photos';
+      X.files.view = index;
+      markSeen(index);
+      said.push(`Opened photo ${index + 1}`);
+    }
+  }
+  if (value.slideshow === true && photos().length > 1) {
+    S.view = 'photos';
+    state.picker = null;
+    startSlideshow();
+    said.push('Started the slideshow');
+  }
+  return said;
+});
