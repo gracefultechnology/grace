@@ -15,8 +15,20 @@ function personPage(name) {
   return `<div class="gx-people"><div class="gx-people-head">${api.avatarOf(name, 120)}<div class="a-ttl">${esc(api.relation(name))}<div class="a-sub">Helps from ${name === 'David' ? 'his' : 'her'} phone</div></div></div>
 <div class="a-h2 gx-people-gap">What ${esc(name)} can do</div>
 <div class="gx-people-levels" role="radiogroup" aria-label="What ${esc(name)} can do">${api.levels.map((level) => levelRow(name, level, current)).join('')}</div>
-<div class="a-s gx-people-gap">${esc(api.changedLine(name))}</div></div>`;
+<div class="a-s gx-people-gap">${esc(api.changedLine(name))}</div>${calendarRow(name)}</div>`;
 }
+
+function calendarRow(name) {
+  const shared = LAYER.need('companion');
+  if (!shared || !shared.seesCalendar) return '';
+  const on = shared.seesCalendar(name);
+  return `<div class="a-row gx-people-gap" role="switch" aria-checked="${on}" tabindex="0" data-ax="gx-people-calendar:${esc(name)}" data-t="calendar-${esc(name)}"><div><div class="a-ttl">Can see and add to my calendar</div></div><span class="a-sw${on ? '' : ' off'}"></span></div>`;
+}
+
+LAYER.act('people-calendar', (name) => {
+  const shared = LAYER.need('companion');
+  if (shared && shared.setCalendar) shared.setCalendar(name, !shared.seesCalendar(name));
+});
 
 function circle() {
   const shared = LAYER.need('companion');
@@ -38,6 +50,7 @@ function listPage() {
 
 LAYER.settings(PAGE, {
   icon: 'users',
+  nav: 'Helpers',
   render: () => (people.open ? personPage(people.open) : listPage()),
 });
 

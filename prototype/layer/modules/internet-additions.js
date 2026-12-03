@@ -146,6 +146,7 @@ function paintChrome(page) {
 }
 
 function paintBrowser() {
+  paintChaseDue();
   const pg = $('pg');
   const other = LAYER.need('site');
   if (browserState.active && (S.page !== 'newtab' || S.browserClosed || (other && other.showing()))) browserState.active = null;
@@ -178,6 +179,7 @@ function patchLastTurn() {
   if (!last || last.role !== 'user' || patchedTurns.has(last)) return;
   const note = screenNote();
   if (note && last.content.includes(NEWTAB_SCREEN)) last.content = last.content.replace(NEWTAB_SCREEN, note);
+  last.content = last.content.replace(/due Thursday Nov 12 2026/g, () => `due ${chaseDue()}`);
   if (coSign.state === 'asked' && S.view === 'browser' && S.page === 'review') last.content += ' Susan’s OK is needed for this bill and she has not answered yet: do not point at Submit payment. Say you are waiting for Susan.';
   patchedTurns.add(last);
 }
@@ -306,7 +308,8 @@ function backToBillOrigin(how) {
 function paintBillBack() {
   const back = document.querySelector('#bwin [data-b="back"]');
   const words = back && [...back.childNodes].reverse().find((node) => node.nodeType === Node.TEXT_NODE);
-  const label = onFirstBillPage() ? billOrigin.source : 'Back';
+  const page = activePage();
+  const label = onFirstBillPage() ? billOrigin.source : page && page.opener && !page.back ? page.opener.charAt(0).toUpperCase() + page.opener.slice(1) : 'Back';
   if (words && words.textContent !== label) words.textContent = label;
   $('bwin').classList.toggle('gx-bill-first', onFirstBillPage());
   $('bwin').classList.toggle('gx-bill-flow', inBillFlow());
@@ -340,6 +343,70 @@ LAYER.rule('browser', 'When [Screen now] says Susan’s OK is needed, never poin
 LAYER.rule('browser', `If the payment is already scheduled and she asks to pay again, say “A payment of $84.20 is already scheduled for ${LAYER.need('chaseBill').bill.due}. You don’t need to pay again.”`);
 LAYER.rule('browser', 'This tablet can’t make phone calls. When a website shows a phone number, say the number so she can call from her phone.');
 LAYER.rule('browser', 'Margaret may also open Social Security’s website, ssa.gov, herself from Benefits. There you never type her Social Security number and never submit; she types it and taps Submit application herself.');
+
+const SITE_EVENT = '[what margaret just did on the page]';
+const todayTyped = () => `${String(G.D0.getMonth() + 1).padStart(2, '0')}/${String(G.D0.getDate()).padStart(2, '0')}/${G.D0.getFullYear()}`;
+const chaseDue = () => {
+  const due = new Date(`${LAYER.need('chaseBill').bill.due}, ${G.D0.getFullYear()}`);
+  if (due < G.D0) due.setFullYear(due.getFullYear() + 1);
+  return due.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+};
+
+function chaseStep() {
+  const site = S.site;
+  switch (S.page) {
+    case 'signin': return site.password ? ['signin', 'Tap Sign in.'] : ['password', 'Tap the password box, then type your password.'];
+    case 'account': return ['paycard', 'You’re signed in. Tap Pay card.'];
+    case 'pay':
+      if (!site.amount) return ['amount', `Tap Statement balance, ${AMOUNTS.statement}.`];
+      if (!site.date) return ['date', `Now tap Payment date and type today’s date, ${todayTyped()}.`];
+      return ['continue', 'Tap Continue. You’ll see it before anything is paid.'];
+    case 'review': return ['summary', `Chase will pay ${amountNow()} from Checking ••4821 on ${site.date}, with no fee. Does this all look right?`, ['Yes', 'Something’s wrong']];
+    case 'done': return ['confirmation', 'Chase says your payment is scheduled.'];
+    default: return null;
+  }
+}
+
+function guideChase(target, text) {
+  const tap = /^(?:.*?\.\s)?(?:Now )?tap ([^,.]+)/i.exec(text);
+  S.guide = { target, kind: tap ? 'instruction' : 'point', title: tap ? `Tap ${tap[1]}` : '', detail: '', scrollUntil: Date.now() + 20000 };
+}
+
+const onChase = () => S.view === 'browser' && !S.browserClosed && !activePage() && S.page !== 'newtab';
+
+LAYER.canned((lower) => {
+  if (!lower.startsWith(SITE_EVENT) || !onChase() || (coSign.state === 'asked' && onReviewPage())) return null;
+  const step = chaseStep();
+  if (!step) return null;
+  const [target, text, chips] = step;
+  guideChase(target, text);
+  if (chips) queueMicrotask(() => {
+    if (S.g && S.g.text === text) S.g.chips = chips;
+  });
+  return text;
+}, { events: true });
+
+LAYER.canned((lower) => {
+  if (!onChase() || S.page !== 'review' || coSign.state === 'asked') return null;
+  if (/^\s*(yes|yeah|yep|it does|looks right|that.?s right)\b/.test(lower)) {
+    S.guide = { target: 'submit', kind: 'instruction', title: 'Tap Submit payment', detail: '', scrollUntil: Date.now() + 20000 };
+    return 'Tap Submit payment. This sends the payment.';
+  }
+  if (/^\s*(no|something.?s wrong|wrong|not right)\b/.test(lower)) {
+    S.guide = { target: 'summary', kind: 'point', title: '', detail: '', scrollUntil: Date.now() + 20000 };
+    return 'Nothing has been paid. Tap Edit, next to Submit payment.';
+  }
+  return null;
+});
+
+function paintChaseDue() {
+  if (S.view !== 'browser' || S.page !== 'account' || activePage()) return;
+  const due = [...$('pg').querySelectorAll('.srow')].find((row) => /Payment due date/.test(row.textContent));
+  const value = due && due.querySelector('b:not(.gx-chase-due)');
+  if (!value || due.querySelector('.gx-chase-due')) return;
+  value.hidden = true;
+  value.insertAdjacentHTML('afterend', `<b class="gx-chase-due">${esc(chaseDue())}</b>`);
+}
 
 LAYER.provide('browserPages', { open: openPage, close: closePage, active: () => browserState.active, reply: graceReply });
 LAYER.provide('recentSites', {
