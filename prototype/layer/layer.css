@@ -7,6 +7,8 @@
 .gx-card .gx-body{position:absolute;left:22px;right:22px;top:100px;bottom:22px;display:flex;flex-direction:column;gap:12px}
 .gx-card.gx-tall .gx-body{left:24px;right:24px;top:116px;bottom:24px;gap:14px}
 .gx-card .gx-body>.lwait:last-child{margin-top:auto}
+#home.cmp .gx-card .gx-body{bottom:56px}
+#home.cmp .gx-card.gx-tall .gx-body{bottom:58px}
 .gx-ghost{display:flex;flex-direction:column;gap:14px;opacity:.55}
 .gx-ghost-row{display:flex;align-items:center;gap:16px}
 .gx-ghost-mark{width:58px;height:58px;flex:none;border-radius:18px;background:var(--gx-accent)}
@@ -22,7 +24,9 @@
 
 .gx-empty{display:flex;flex-direction:column;align-items:center;text-align:center;gap:12px;padding:120px 40px 40px;font-family:Figtree,Arial,sans-serif}
 .gx-empty-art{width:88px;height:88px;border-radius:28px;display:flex;align-items:center;justify-content:center;background:var(--gx-panel);color:var(--gx-primary);margin-bottom:12px}
+.gx-empty-art.gx-empty-warn{background:var(--gx-caution);color:var(--gx-destructive)}
 .gx-webnote{position:static;padding:96px 40px 40px}
+.glx{width:64px;height:64px;margin:-20px -24px -20px 0}
 
 #gxSheet,#gxOverlay{position:absolute;inset:0;pointer-events:none}
 #gxSheet{z-index:44}

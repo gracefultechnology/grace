@@ -195,7 +195,7 @@ LAYER.act('cal-drive-answer', (value) => {
   if (!event || event.driveAsk !== 'asking') return;
   event.driveAsk = answer === 'yes' ? null : 'notNow';
   if (answer === 'yes') event.getThere = 'caregiver';
-  LAYER.tell({ t: answer === 'yes' ? 'Susan will drive you' : 'Susan can’t drive you this time', l: `${event.title} · ${dRel(event.day)} ${tLab(event.start)}`, i: G.av('susan', 56), c: '' });
+  LAYER.tell({ t: answer === 'yes' ? 'Susan will drive you' : 'Susan can’t drive you this time', l: `${event.title} · ${dRel(event.day)} ${tLab(event.start)}`, i: G.av('susan', 56), c: '', about: () => S.view === 'calendar' && X.cal.detail === event.id });
 });
 
 LAYER.provide('needs:drive', () => X.cal.events.filter((event) => event.driveAsk === 'asking').map((event) => ({
@@ -204,12 +204,12 @@ LAYER.provide('needs:drive', () => X.cal.events.filter((event) => event.driveAsk
   icon: 'car',
   title: `Can you drive ${herName()} to ${event.who || event.title.charAt(0).toLowerCase() + event.title.slice(1)}?`,
   detail: `${dayName(event.day)} ${tLab(event.start)}`,
-  buttons: [['Yes', `gx-cal-drive-answer:${event.id}:yes`, 1], ['Not now', `gx-cal-drive-answer:${event.id}:no`]],
+  buttons: [['Yes, I’ll drive', `gx-cal-drive-answer:${event.id}:yes`, 1], ['Not now', `gx-cal-drive-answer:${event.id}:no`]],
 })));
 
 LAYER.act('cal-reminders', () => {
   const reminders = LAYER.need('reminders');
-  if (reminders) reminders.open(null);
+  if (reminders) reminders.open(null, { label: 'Calendar', view: 'calendar' });
   else LAYER.open('reminders');
   return false;
 });
@@ -250,7 +250,7 @@ function dayWords(day) {
 }
 
 LAYER.canned((lower) => {
-  if (!/calendar|appointment|doctor|today/.test(lower) || /weather|remind|pill|ride\b|\bcar\b/.test(lower)) return null;
+  if (!/calendar|appointment|doctor|today/.test(lower) || /weather|remind|pill|ride\b|\bcar\b|\b(take|drive|get) me (over )?to\b/.test(lower)) return null;
   const now = new Date().getHours() * 60 + new Date().getMinutes();
   const week = G.addD(D0, 7);
   const ahead = X.cal.events
@@ -262,6 +262,7 @@ LAYER.canned((lower) => {
 });
 
 LAYER.provide('calendar', {
+  busyAt: (day, start, end, except) => X.cal.events.find((event) => !event.draft && event.kind !== 'Reminder' && event.id !== except && event.where && !event.atHome && sameD(event.day, day) && start < event.end + 60 && end > event.start - 60) || null,
   appointments: () => X.cal.events.filter((event) => !event.draft).map((event) => ({ id: event.id, title: event.title, day: event.day, start: event.start, end: event.end, where: event.where, who: event.who || '', getThere: event.getThere || null, ride: event.ride || null })),
   linkRide: (eventId, ride) => {
     const event = eventOf(eventId);
