@@ -6,7 +6,7 @@ import { FilesCard, type FilesCardProps } from "./FilesCard.tsx";
 import { HomeCalendarCard, type HomeCalendarCardProps } from "./HomeCalendarCard.tsx";
 import { HomeEmailCard, type HomeEmailCardProps } from "./HomeEmailCard.tsx";
 import { HomeGreeting } from "./HomeGreeting.tsx";
-import { showTurn, type Turning, turningOf, turnsFar } from "./LauncherCard.tsx";
+import { showTurn, type Turning, turningOf, turnsFar } from "./launcherTurn.ts";
 import { HomePager, type HomePagerProps } from "./HomePager.tsx";
 import { InternetCard, type InternetCardProps } from "./InternetCard.tsx";
 import { PasswordsCard, type PasswordsCardProps } from "./PasswordsCard.tsx";

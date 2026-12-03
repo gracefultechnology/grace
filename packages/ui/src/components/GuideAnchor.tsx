@@ -59,15 +59,3 @@ export function GuideAnchor({ children, radius = 12, kind = "point", title, onCl
     </span>
   );
 }
-
-/** `target` in Grace's ring when `guide` names `targetId`, otherwise `target` alone. */
-export function guided<Target extends string>(
-  guide: Guide<Target> | undefined,
-  targetId: Target,
-  target: ReactNode,
-  anchor?: Pick<GuideAnchorProps, "radius" | "placement" | "className">,
-) {
-  if (guide?.targetId !== targetId) return target;
-  const { targetId: _targetId, ...pointing } = guide;
-  return <GuideAnchor {...anchor} {...pointing}>{target}</GuideAnchor>;
-}

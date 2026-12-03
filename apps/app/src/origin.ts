@@ -30,3 +30,7 @@ export function websiteAddress(target: string): URL | undefined {
   return url && url.protocol === "https:" && !url.username && !url.password &&
     withhold({ text: url.href, passwords: [] }) === url.href ? url : undefined;
 }
+
+export function site(address: string): string {
+  try { return new URL(address).hostname; } catch { return address; }
+}

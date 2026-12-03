@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
 import { expect, fn, userEvent, within } from "storybook/test";
 import type { ComponentMeta } from "vibestack/stories";
-import { billFactsLabels, bookingFactsLabels, type TaskFact, type TaskFactsCardProps } from "./TaskFactsCard.tsx";
+import type { TaskFact, TaskFactsCardProps } from "./TaskFactsCard.tsx";
+import { billFactsLabels, bookingFactsLabels } from "./taskLabels.ts";
 
 const chase: TaskFact[] = [
   { label: "Statement balance", value: "$84.20" },

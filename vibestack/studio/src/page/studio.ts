@@ -1,7 +1,7 @@
 // What the page holds: the working copy of every spec and what the server last said. Every edit to a spec is an
 // outline event (spec/outline.md), applied only if `enabled` allows it; every action on the project is offered only if
 // the session allows it (spec/index.md). The components (./App.tsx) draw this and call its actions.
-import { useSyncExternalStore } from "react";
+import { useRef, useSyncExternalStore } from "react";
 import { enabled as allowed, type Event as SessionEvent, type Session } from "../../gen/index.ts";
 import { enabled, step, type Event as Edit, type Outline, type Rule, type Story } from "../../gen/outline.ts";
 import { bodyOf, nodeId, nodesOfOutline, specOrder, textBody, textOf, type Item } from "../markdown.ts";
@@ -82,6 +82,7 @@ export const S = {
   railCollapsed: false,
   drawer: false,
   cmdOpen: false,
+  reviewOpen: false,
   theme: "system" as "system" | "dark" | "light",
   peekComponent: undefined as string | undefined,
   focusNode: undefined as string | undefined,
@@ -94,20 +95,34 @@ export const S = {
 // --- redrawing -------------------------------------------------------------------------------------------------
 
 let version = 0;
+let structureVer = 0;
 const listeners = new Set<() => void>();
 /** Current render revision of the studio store, incremented on each `redraw()`. */
 export const studioVersion = () => version;
+/** Structural revision of specs & stories (add/remove/move/retitle/merge/undo), excluding rule-body typing and job ticks. */
+export const structureVersion = () => structureVer;
 /** What is being dragged, for drop targets across Spec and Rail. */
 export interface DragItem { uid: string; kind: "story" | "rule" }
 export let dragging: DragItem | null = null;
 export function setDragging(next: DragItem | null) { dragging = next; }
 /** Redraw every component that reads the page's state. */
 export const redraw = () => { version++; syncProtoBridge(); listeners.forEach((l) => l()); };
+const subscribe = (l: () => void) => { listeners.add(l); return () => listeners.delete(l); };
 /** The page's state, redrawn whenever it changes. */
 export const useStudio = () => {
-  useSyncExternalStore((l) => { listeners.add(l); return () => listeners.delete(l); }, () => version);
+  useSyncExternalStore(subscribe, () => version);
   return S;
 };
+/** Subscribe to a derived slice of `S`, re-rendering only when `equals(prev, next)` is false. */
+export function useStudioSelector<T>(selector: () => T, equals: (a: T, b: T) => boolean = Object.is): T {
+  const ref = useRef<{ has: boolean; value: T }>({ has: false, value: undefined as T });
+  return useSyncExternalStore(subscribe, () => {
+    const next = selector();
+    if (ref.current.has && equals(ref.current.value, next)) return ref.current.value;
+    ref.current = { has: true, value: next };
+    return next;
+  });
+}
 
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
 export function toast(text: string, action?: { label: string; run: () => void }) {
@@ -167,6 +182,11 @@ export function setDrawer(open: boolean) {
 
 export function setCmdOpen(open: boolean) {
   S.cmdOpen = open;
+  redraw();
+}
+
+export function setReviewOpen(open: boolean) {
+  S.reviewOpen = open;
   redraw();
 }
 
@@ -590,8 +610,10 @@ function merge(snap: Snapshot, mine: Working[]): Working[] {
   out.sort((a, b) => specOrder(a.file, b.file));
   // A story or rule stays open, or being edited, across a reload: by what it is called, since its number may change.
   const after = keys(out);
+  const idToKey = new Map<string, string>();
+  for (const [k, v] of before) idToKey.set(v, k);
   const remap = (id: string) => {
-    const key = [...before].find(([, v]) => v === id)?.[0];
+    const key = idToKey.get(id);
     return key ? after.get(key) : id;
   };
   S.open = new Set([...S.open].flatMap((id) => remap(id) ?? []));
@@ -599,6 +621,7 @@ function merge(snap: Snapshot, mine: Working[]): Working[] {
   S.editing = new Set([...S.editing].flatMap((id) => remap(id) ?? []));
   S.items = new Map([...S.items].flatMap(([id, v]) => { const to = remap(id); return to ? [[to, v] as const] : []; }));
   for (const f of [...S.draftGraphs.keys()]) if (!out.some((w) => w.file === f && isDirty(w))) S.draftGraphs.delete(f);
+  structureVer++;
   return out;
 }
 
@@ -797,6 +820,7 @@ export function apply(spec: Working, ...events: Edit[]) {
     o = step(o, e);
   }
   spec.outline = o;
+  if (events.some((e) => e.type !== "editRule")) structureVer++;
   redraw();
   return true;
 }
@@ -808,6 +832,7 @@ function remember() {
 export function change(fn: () => boolean | void, message?: string) {
   remember();
   if (fn() === false) { S.history.pop(); return toast("The outline does not allow that"); }
+  structureVer++;
   redraw();
   if (message) toast(message, { label: "Undo", run: undo });
 }
@@ -818,16 +843,22 @@ export function undo() {
   S.editing.clear();
   S.items.clear();
   S.draftGraphs.clear();
+  structureVer++;
   redraw();
 }
 
+let pendingFocusRaf = 0;
 /** Focus after the next redraw, keeping an active field's selection (spec/outline.md, "A rule's heading and body can be changed"). */
-export const focusLater = (selector: string) => setTimeout(() => {
-  const el = document.querySelector<HTMLInputElement>(selector);
-  if (!el || el === document.activeElement) return;
-  el.focus();
-  if ("selectionStart" in el && el.value !== undefined) el.selectionStart = el.selectionEnd = el.value.length;
-}, 0);
+export const focusLater = (selector: string) => {
+  if (pendingFocusRaf) cancelAnimationFrame(pendingFocusRaf);
+  pendingFocusRaf = requestAnimationFrame(() => {
+    pendingFocusRaf = 0;
+    const el = document.querySelector<HTMLInputElement>(selector);
+    if (!el || el === document.activeElement) return;
+    el.focus();
+    if ("selectionStart" in el && el.value !== undefined) el.selectionStart = el.selectionEnd = el.value.length;
+  });
+};
 /** Focus the line of a story or rule (./Spec.tsx, `Row`). */
 export const focusRow = (id: string) => focusLater(`[data-uid="${id}"] [data-row]`);
 
@@ -1002,6 +1033,30 @@ export function takeTheirs(file: string) {
 }
 // spec/index.md, "Edits stay in the page until they are published or discarded"
 export const discard = () => change(() => { S.specs = S.snap!.specs.map(working); S.conflicts = []; S.editing.clear(); S.items.clear(); S.draftGraphs.clear(); });
+
+export type StageState = "idle" | "todo" | "active" | "running" | "ok" | "bad";
+export interface PipelineStep { name: string; state: StageState; count: number; label: string }
+
+export function pipelineSteps(): PipelineStep[] {
+  const snap = S.snap;
+  const dirty = dirtySpecs().length;
+  if (!snap) return [];
+  const { job: running, verdict, waiting } = snap.session;
+  const blocking = failing(snap.check?.results).length;
+  const review = snap.review.length;
+  return [
+    { name: "Edit", state: dirty ? "active" : "idle", count: dirty, label: dirty ? `${dirty} specs changed` : "nothing unpublished" },
+    { name: "Publish", state: dirty ? "todo" : waiting ? "ok" : "idle", count: 0, label: dirty ? "waiting to publish" : waiting ? "published" : "nothing to publish" },
+    { name: "Sync", state: running === "Syncing" ? "running" : waiting ? "todo" : "ok", count: waiting, label: waiting ? `${waiting} changes for the agent` : "in step" },
+    {
+      name: "Check",
+      state: running === "Checking" ? "running" : verdict === "Unknown" ? "idle" : verdict === "Failing" ? "bad" : "ok",
+      count: blocking,
+      label: { Unknown: "not checked since the specs changed", Failing: `${blocking} failing`, Reviewable: "only review left", Green: "all green" }[verdict],
+    },
+    ...(snap.signOff ? [{ name: "Sign off", state: running === "SigningOff" ? "running" : review ? "todo" : verdict === "Green" ? "ok" : "idle", count: review, label: review ? `${review} to review` : "nothing to review" } satisfies PipelineStep] : []),
+  ];
+}
 
 // --- publishing ------------------------------------------------------------------------------------------------------
 

@@ -527,7 +527,7 @@ lemma AdmittedNew(a: Accounts, b: Accounts, via: string, provider: Provider, add
   requires alwaysFromHistoryNamesAccounts(a) && alwaysFilterNamesAnEmailAccount(a) && alwaysAccountsAreWellFormed(a)
   requires alwaysOnlyOtherEmailKeepsAFromName(a)
   requires fromName != "" ==> provider.OtherEmail?
-  requires admits(a, address, name) && b == admitted(provider, a, address, name, use, fromName) && accountWith(a, address).id == 0
+  requires mayAdmit(a, address, name) && b == admitted(provider, a, address, name, use, fromName) && accountWith(a, address).id == 0
   ensures alwaysOneAccountPerAddress(b) && alwaysIdsAreIssued(b) && alwaysNamesAreDistinct(b)
   ensures alwaysFromHistoryNamesAccounts(b) && alwaysFilterNamesAnEmailAccount(b) && hasAccount(b, b.shown)
   ensures alwaysAccountsAreWellFormed(b) && alwaysOnlyOtherEmailKeepsAFromName(b) && b.signIn.renewing == 0

@@ -1,8 +1,9 @@
 import type { ComponentProps } from "react";
 import { cn } from "../lib/cn.ts";
 import { Button } from "./Button.tsx";
-import { MailActionStatus, appButton, type MailActionStatusLabels, type MailSaveStatus } from "./MailActionStatus.tsx";
-import { mailIcons } from "./MailMessageRow.tsx";
+import { appButton, type MailActionStatusLabels, type MailSaveStatus } from "./mailActions.ts";
+import { MailActionStatus } from "./MailActionStatus.tsx";
+import { mailIcons } from "./mailIcons.ts";
 
 export type MailAttachmentProps = ComponentProps<"div"> & {
   /** The file's name: "Visit form.pdf". */

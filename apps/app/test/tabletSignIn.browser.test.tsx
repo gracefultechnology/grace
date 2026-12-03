@@ -101,6 +101,7 @@ it.each(["confirmed", "interrupted"] as const)('Redeem and reconnect Google (%s)
     await act(() => userEvent.click(redeem));
     await expect.element(page.getByRole("alert")).toBeVisible();
     await expect.element(code).toHaveValue("FFFF-FFFF-FFFF-FFFF");
+    await expect.element(redeem).toBeEnabled();
     await act(() => userEvent.fill(code, "1234-5678-90ab-cdef"));
     await act(() => userEvent.click(redeem));
     await expect.element(page.getByText("Active", { exact: true })).toBeVisible();
@@ -295,6 +296,7 @@ it('Retry tablet sign-in (spec/app/setup.md, "Story: Sign in to Grace and manage
   accountId = "second-owner";
   await act(() => userEvent.click(signIn));
   await expect.element(page.getByText("Sign in on your tablet as second-owner@example.test?")).toBeVisible();
+  await expect.element(signIn).toBeEnabled();
   expect(authorizations).toEqual(retries);
   await act(() => userEvent.click(signIn));
   await Effect.runPromise(returned.await);

@@ -1,40 +1,43 @@
 import path from "node:path";
-import * as Cloudflare from "@alchemy.run/cloudflare";
+import type { Providers } from "@alchemy.run/cloudflare/Providers";
+import * as Workers from "@alchemy.run/cloudflare/Workers";
 import * as Alchemy from "alchemy";
+import type { State } from "alchemy/State/State";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Schedule from "effect/Schedule";
-import { hashAssetDirectory } from "../../alchemy.ts";
+import {
+  type HashedAssetDirectory,
+  assertStageGuard,
+  hashAssetDirectory,
+  resolveAlchemyStateLayer,
+  resolveStage,
+  workerOnlyProviders,
+} from "vibestack/alchemy";
 import type { TodoRoom } from "./deploy/worker.ts";
 
-const resolveState = () =>
-  process.env.ALCHEMY_STATE_STORE === "cloudflare"
-    ? Cloudflare.state({
-        ...(process.env.CLOUDFLARE_ACCOUNT_ID ? { accountId: process.env.CLOUDFLARE_ACCOUNT_ID } : {}),
-      })
-    : Alchemy.localState();
+const webDir = path.resolve(import.meta.dirname, "dist/web");
 
-const webAssets = hashAssetDirectory(path.resolve(import.meta.dirname, "dist/web"));
+const makeFullstackWorker = (webAssets: HashedAssetDirectory) =>
+  Workers.Worker("FullstackTodoWorker", {
+    main: "./deploy/worker.ts",
+    workersDev: true,
+    assets: {
+      directory: webAssets.directory,
+      hash: webAssets.hash,
+      notFoundHandling: "single-page-application",
+      runWorkerFirst: ["/api/*"],
+    },
+    env: {
+      ROOM: Workers.DurableObject<TodoRoom>("TodoRoom", {
+        className: "TodoRoom",
+      }),
+    },
+  });
 
-const FullstackWorker = Cloudflare.Worker("FullstackTodoWorker", {
-  main: "./deploy/worker.ts",
-  workersDev: true,
-  assets: {
-    directory: webAssets.directory,
-    hash: webAssets.hash,
-    notFoundHandling: "single-page-application",
-    runWorkerFirst: ["/api/*"],
-  },
-  env: {
-    ROOM: Cloudflare.DurableObject<TodoRoom>("TodoRoom", {
-      className: "TodoRoom",
-    }),
-  },
-});
-
-export type FullstackWorkerEnv = Cloudflare.InferEnv<typeof FullstackWorker>;
+export type FullstackWorkerEnv = Workers.InferEnv<ReturnType<typeof makeFullstackWorker>>;
 
 const requestJson = (url: string, method: "GET" | "POST", body?: unknown) =>
   Effect.gen(function* () {
@@ -44,13 +47,13 @@ const requestJson = (url: string, method: "GET" | "POST", body?: unknown) =>
         : yield* HttpClient.post(url, { body: HttpBody.jsonUnsafe(body) });
     const data = yield* response.json;
     return { status: response.status, data };
-  }).pipe(Effect.provide(FetchHttpClient.layer));
+  });
 
 const requestText = (url: string) =>
   Effect.gen(function* () {
     const response = yield* HttpClient.get(url);
     return { status: response.status, text: yield* response.text };
-  }).pipe(Effect.provide(FetchHttpClient.layer));
+  });
 
 const VerifyFullstackDeploy = Alchemy.Action(
   "VerifyFullstackDeploy",
@@ -108,17 +111,36 @@ const VerifyFullstackDeploy = Alchemy.Action(
         spaStatus: spa.status,
         finalVersion: toggledBody.version,
       };
-    }),
+    }).pipe(Effect.provide(FetchHttpClient.layer)),
 );
+
+const providers = await workerOnlyProviders<Providers>({ from: import.meta.url });
+
+const state = await resolveAlchemyStateLayer<State>({
+  from: import.meta.url,
+  defaultPrefix: "alchemy/vibestack-fullstack/",
+});
 
 export default Alchemy.Stack(
   "VibestackFullstackExample",
   {
-    providers: Cloudflare.providers(),
-    state: resolveState(),
+    providers,
+    state,
   },
   Effect.gen(function* () {
-    const worker = yield* FullstackWorker.pipe(Alchemy.AdoptPolicy.adopt(true));
+    const ctx = yield* Alchemy.AlchemyContext;
+    const stageName = yield* Alchemy.Stage;
+    const stageTarget = resolveStage({ stage: stageName, cwd: import.meta.dirname });
+    assertStageGuard(stageTarget, {});
+    const webAssets = hashAssetDirectory(webDir);
+    const worker = yield* makeFullstackWorker(webAssets).pipe(Alchemy.AdoptPolicy.adopt(true));
+    if (ctx.dev) {
+      return {
+        url: worker.url.as<string>(),
+        workerName: worker.workerName,
+        verified: false,
+      };
+    }
     const verification = yield* VerifyFullstackDeploy({
       url: worker.url.as<string>(),
       workerName: worker.workerName,

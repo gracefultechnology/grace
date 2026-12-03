@@ -86,6 +86,8 @@ function parseSpecInternal(root: string, file: string, text = fs.readFileSync(lo
   const name = specName(file, specDir);
   const rules: Rule[] = [];
   const stories: Story[] = [];
+  const storyByTitle = new Map<string, Story>();
+  const ruleKeys = new Set<string>();
   const qnt: string[] = [];
   const references: SpecReference[] = [];
   let preamble = "";
@@ -101,18 +103,18 @@ function parseSpecInternal(root: string, file: string, text = fs.readFileSync(lo
    * at depth 0 counts as a local of the one above it when it is indented further than that one. A misread the other
    * way would hide a dependency from review; `gen` refuses one by comparing with the names Quint declares.
    */
-  const declare = (text: string, r: Rule, code: Uint8Array) => {
+  const declare = (text: string, r: Rule, mask: Uint8Array) => {
     let at = 0;
     let top: number | undefined;
     for (const line of text.split("\n")) {
       const indent = line.length - line.trimStart().length;
       const def = line.match(/^\s*(?:pure\s+)?(def|val|type|const)\s+(\w+)/);
-      if (def && code[at + indent]) {
+      if (def && (mask[at + indent] & SCAN_CODE)) {
         // A type, or the `const` of an opaque function, is never local.
         if (def[1] === "type" || def[1] === "const" || (depth === 0 && (top === undefined || indent <= top))) { r.defs.push(def[2]); if (depth === 0) top = indent; }
         else r.locals.push(def[2]);
       }
-      for (let i = 0; i < line.length; i++) if (code[at + i]) depth += "([{".includes(line[i]) ? 1 : ")]}".includes(line[i]) ? -1 : 0;
+      for (let i = 0; i < line.length; i++) if (mask[at + i] & SCAN_CODE) depth += "([{".includes(line[i]) ? 1 : ")]}".includes(line[i]) ? -1 : 0;
       depth = Math.max(depth, 0);
       at += line.length + 1;
     }
@@ -130,7 +132,7 @@ function parseSpecInternal(root: string, file: string, text = fs.readFileSync(lo
       // Prose is tangled as `//` comments, which is only safe if no comment or string runs on into it from the code.
       const scanned = scan(block);
       if (scanned.mode) throw new Error(`${file}:${i + 1}: a ${scanned.mode === '"' ? "string" : "comment"} is still open at the end of this quint block; close it inside the block`);
-      declare(block, rule!, scanned.code);
+      declare(block, rule!, scanned.mask);
       quint = false;
       block = "";
     } else if (kind === "open quint") {
@@ -139,13 +141,15 @@ function parseSpecInternal(root: string, file: string, text = fs.readFileSync(lo
     } else if (kind === "story") {
       story = { title: text.slice(3).trim(), line: i + 1, prose: "" };
       // The ledger records a story under its title, so a second one would share its entry.
-      const twin = stories.find((s) => s.title === story!.title);
+      const twin = storyByTitle.get(story.title);
       if (twin) throw new Error(`${file}:${i + 1}: duplicate story "${story.title}" (also at line ${twin.line}); give each ## heading its own title`);
+      storyByTitle.set(story.title, story);
       stories.push(story);
       rule = undefined;
     } else if (kind === "rule") {
       rule = { key: `${story?.title ?? ""} / ${text.slice(4).trim()}`, story: story?.title ?? "", line: i + 1, prose: "", code: "", defs: [], locals: [] };
-      if (rules.some((r) => r.key === rule!.key)) throw new Error(`${file}:${i + 1}: duplicate rule "${rule.key}"`);
+      if (ruleKeys.has(rule.key)) throw new Error(`${file}:${i + 1}: duplicate rule "${rule.key}"`);
+      ruleKeys.add(rule.key);
       rules.push(rule);
     } else if (kind === "prose" || kind === "fenced") {
       if (kind === "prose") {
@@ -164,13 +168,13 @@ function parseSpecInternal(root: string, file: string, text = fs.readFileSync(lo
   if (quint) {
     const scanned = scan(block);
     if (scanned.mode) throw new Error(`${file}: a quint block is never closed, and a comment or string in it is still open`);
-    declare(block, rule!, scanned.code);
+    declare(block, rule!, scanned.mask);
   }
   const tangled = qnt.join("\n");
   // The tangler's own names (expandListHelpers, expandBuiltins) tell the translator what a fold or a call stands for.
   const scannedTangled = scan(tangled);
   for (const m of tangled.matchAll(/\bstd_/g)) {
-    if (scannedTangled.code[m.index]) {
+    if (scannedTangled.mask[m.index] & SCAN_CODE) {
       let line = 1;
       for (let j = tangled.indexOf("\n"); j >= 0 && j < m.index; j = tangled.indexOf("\n", j + 1)) line++;
       throw new Error(`${file}:${line}: a name beginning std_ is reserved for generated collection operations`);
@@ -195,29 +199,31 @@ function finish(spec: Spec, text: string) {
   spec.code = codeOf(spec.qnt);
 }
 
+const SCAN_CODE = 1;
+const SCAN_COMMENT = 2;
+const SCAN_QUOTED = 4;
+
 /**
  * Which characters of Quint are code, as opposed to part of a string or a comment, which are comments, which are in a
  * string, its quotes included, and what is still open at the end. A string ends at its next quote: Quint's have no escapes.
  */
-function scan(text: string): { code: Uint8Array; comment: Uint8Array; quoted: Uint8Array; strings: Set<number>; mode: "" | '"' | "//" | "/*" } {
-  const code = new Uint8Array(text.length);
-  const comment = new Uint8Array(text.length);
-  const quoted = new Uint8Array(text.length);
+function scan(text: string): { mask: Uint8Array; strings: Set<number>; mode: "" | '"' | "//" | "/*" } {
+  const mask = new Uint8Array(text.length);
   const strings = new Set<number>();
   let mode: "" | '"' | "//" | "/*" = "";
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
-    if (mode === "" && ch === '"') { strings.add(i); quoted[i] = 1; mode = '"'; }
-    else if (mode === "" && (ch === "/" && text[i + 1] === "/")) { comment[i] = comment[i + 1] = 1; i++; mode = "//"; }
-    else if (mode === "" && (ch === "/" && text[i + 1] === "*")) { comment[i] = comment[i + 1] = 1; i++; mode = "/*"; }
-    else if (mode === "") code[i] = 1;
-    else if (mode === '"') { quoted[i] = 1; if (ch === '"') mode = ""; }
+    if (mode === "" && ch === '"') { strings.add(i); mask[i] = SCAN_QUOTED; mode = '"'; }
+    else if (mode === "" && (ch === "/" && text[i + 1] === "/")) { mask[i] = mask[i + 1] = SCAN_COMMENT; i++; mode = "//"; }
+    else if (mode === "" && (ch === "/" && text[i + 1] === "*")) { mask[i] = mask[i + 1] = SCAN_COMMENT; i++; mode = "/*"; }
+    else if (mode === "") mask[i] = SCAN_CODE;
+    else if (mode === '"') { mask[i] = SCAN_QUOTED; if (ch === '"') mode = ""; }
     else if (mode === "//" && ch === "\n") mode = "";
-    else if (mode === "//") comment[i] = 1;
-    else if (mode === "/*" && (ch === "*" && text[i + 1] === "/")) { comment[i] = comment[i + 1] = 1; i++; mode = ""; }
-    else if (mode === "/*") comment[i] = 1;
+    else if (mode === "//") mask[i] = SCAN_COMMENT;
+    else if (mode === "/*" && (ch === "*" && text[i + 1] === "/")) { mask[i] = mask[i + 1] = SCAN_COMMENT; i++; mode = ""; }
+    else if (mode === "/*") mask[i] = SCAN_COMMENT;
   }
-  return { code, comment, quoted, strings, mode: mode === "//" ? "" : mode };
+  return { mask, strings, mode: mode === "//" ? "" : mode };
 }
 
 /**
@@ -225,15 +231,13 @@ function scan(text: string): { code: Uint8Array; comment: Uint8Array; quoted: Ui
  * space, so that prose, comments and layout leave it the same; strings whole, and a `///` doc comment, which Quint reads.
  */
 export function codeOf(text: string): string {
-  const { comment, quoted } = scan(text);
   const parts: string[] = [];
   let runStart = -1;
   let gap = false;
+  let mode: "" | '"' | "//" | "/*" = "";
   let doc = false;
-  for (let i = 0; i < text.length; i++) {
-    if (comment[i] && !comment[i - 1]) doc = text.startsWith("///", i);
-    const c = text.charCodeAt(i);
-    const keep = quoted[i] || (comment[i] ? doc : !(c === 32 || (c >= 9 && c <= 13) || (c > 127 && /\s/.test(text[i]))));
+  let prevWasComment = false;
+  const emit = (i: number, keep: boolean) => {
     if (keep) {
       if (runStart < 0) {
         if (gap && parts.length) parts.push(" ");
@@ -247,6 +251,56 @@ export function codeOf(text: string): string {
       }
       gap = true;
     }
+  };
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    if (mode === "") {
+      if (c === 34) {
+        mode = '"';
+        prevWasComment = false;
+        emit(i, true);
+      } else if (c === 47 && text.charCodeAt(i + 1) === 47) {
+        if (!prevWasComment) doc = text.charCodeAt(i + 2) === 47;
+        prevWasComment = true;
+        mode = "//";
+        emit(i, doc);
+        emit(i + 1, doc);
+        i++;
+      } else if (c === 47 && text.charCodeAt(i + 1) === 42) {
+        if (!prevWasComment) doc = false;
+        prevWasComment = true;
+        mode = "/*";
+        emit(i, doc);
+        emit(i + 1, doc);
+        i++;
+      } else {
+        prevWasComment = false;
+        const space = c === 32 || (c >= 9 && c <= 13) || (c > 127 && /\s/.test(text[i]));
+        emit(i, !space);
+      }
+    } else if (mode === '"') {
+      prevWasComment = false;
+      emit(i, true);
+      if (c === 34) mode = "";
+    } else if (mode === "//") {
+      if (c === 10) {
+        mode = "";
+        prevWasComment = false;
+        emit(i, false);
+      } else {
+        prevWasComment = true;
+        emit(i, doc);
+      }
+    } else if (c === 42 && text.charCodeAt(i + 1) === 47) {
+      prevWasComment = true;
+      mode = "";
+      emit(i, doc);
+      emit(i + 1, doc);
+      i++;
+    } else {
+      prevWasComment = true;
+      emit(i, doc);
+    }
   }
   if (runStart >= 0) parts.push(text.slice(runStart));
   return parts.join("");
@@ -254,16 +308,16 @@ export function codeOf(text: string): string {
 
 /** Imports keep their positions even when whitespace or comments split the declaration. */
 function importsOf(text: string, scanned = scan(text)): SpecImport[] {
-  const { code, strings } = scanned;
+  const { mask, strings } = scanned;
   const tokens: { text: string; index: number }[] = [];
   const word = /[A-Za-z_]\w*|[.*]/y;
   for (let i = 0; i < text.length; i++) {
     if (strings.has(i)) {
       let end = i + 1;
-      for (; end < text.length; end++) { if (text[end] === "\\") end++; else if (text[end] === '"') break; }
-      tokens.push({ text: text.slice(i, end + 1), index: i });
-      i = end;
-    } else if (code[i]) {
+      while (end < text.length && (mask[end] & SCAN_QUOTED)) end++;
+      tokens.push({ text: text.slice(i, end), index: i });
+      i = end - 1;
+    } else if (mask[i] & SCAN_CODE) {
       word.lastIndex = i;
       const token = word.exec(text);
       if (token) { tokens.push({ text: token[0], index: i }); i += token[0].length - 1; }
@@ -286,7 +340,7 @@ function importsOf(text: string, scanned = scan(text)): SpecImport[] {
     return { line: posLine, column: offset - lineStart };
   };
   return tokens.flatMap((token, i): SpecImport[] => {
-    if (token.text !== "import" || !code[token.index]) return [];
+    if (token.text !== "import" || !(mask[token.index] & SCAN_CODE)) return [];
     const name = tokens[i + 1];
     if (!name || !/^[A-Za-z_]\w*$/.test(name.text)) return [];
     let at = i + 2;
@@ -298,7 +352,7 @@ function importsOf(text: string, scanned = scan(text)): SpecImport[] {
     const namePos = position(name.index);
     const point = target && position(target.index);
     return [{ module: name.text, alias, star: selector === "*", names: selector && selector !== "*" ? [selector] : [], ...namePos,
-      ...(target && point ? { target: JSON.parse(target.text) as string, pathLine: point.line, pathColumn: point.column, pathLength: target.text.length } : {}) }];
+      ...(target && point ? { target: target.text.slice(1, -1), pathLine: point.line, pathColumn: point.column, pathLength: target.text.length } : {}) }];
   });
 }
 
@@ -314,7 +368,7 @@ const HAS_BUILTIN = new RegExp(`\\.(?:${Object.keys(BUILTINS).join("|")})\\s*\\(
  */
 export function expandListHelpers(text: string): string {
   if (!HAS_LIST_HELPER.test(text)) return text;
-  const { code } = scan(text);
+  const { mask } = scan(text);
   let count = 0;
   /** The line breaks of a piece of text that is dropped, so that no line moves. */
   const breaks = (s: string) => s.replace(/[^\n]/g, "");
@@ -327,12 +381,12 @@ export function expandListHelpers(text: string): string {
       const m = LIST_HELPER_RE.exec(text);
       if (!m || m.index >= to) break;
       const matchEnd = LIST_HELPER_RE.lastIndex;
-      if (!code[m.index]) { pos = matchEnd; continue; }
+      if (!(mask[m.index] & SCAN_CODE)) { pos = matchEnd; continue; }
       let end = matchEnd;
       for (let depth = 1; depth; end++) {
         if (end >= to) throw new Error(`${text.slice(0, m.index).split("\n").length}: no closing parenthesis for .${m[1]}(`);
-        if (code[end] && text[end] === "(") depth++;
-        else if (code[end] && text[end] === ")") depth--;
+        if ((mask[end] & SCAN_CODE) && text[end] === "(") depth++;
+        else if ((mask[end] & SCAN_CODE) && text[end] === ")") depth--;
       }
       const arg = expand(matchEnd, end - 1);
       const n = count++;
@@ -368,12 +422,12 @@ export function originalColumn(tangled: string, qnt: string, line: number, col: 
 
 /** Quint with every string and comment blanked out, line breaks kept. */
 export const bareQuint = (text: string) => {
-  const { code } = scan(text);
+  const { mask } = scan(text);
   const out: string[] = [];
   let start = 0;
   let inCode = false;
   for (let i = 0; i < text.length; i++) {
-    const keep = code[i] === 1 || text.charCodeAt(i) === 10;
+    const keep = (mask[i] & SCAN_CODE) !== 0 || text.charCodeAt(i) === 10;
     if (keep !== inCode) {
       if (i > start) out.push(inCode ? text.slice(start, i) : " ".repeat(i - start));
       start = i;
@@ -387,9 +441,9 @@ export const bareQuint = (text: string) => {
 /** Expand total collection operations without moving the source lines. */
 function expandBuiltins(text: string, module: string): { text: string; names: string[] } {
   if (!HAS_BUILTIN.test(text)) return { text, names: [] };
-  const { code } = scan(text);
+  const { mask } = scan(text);
   const used = new Set<string>();
-  const renamed = text.replace(/\.(\w+)\s*\(/g, (call, name: string, at: number) => (code[at] && Object.hasOwn(BUILTINS, name) ? (used.add(name), `.std_${name}_${module}(`) : call));
+  const renamed = text.replace(/\.(\w+)\s*\(/g, (call, name: string, at: number) => ((mask[at] & SCAN_CODE) && Object.hasOwn(BUILTINS, name) ? (used.add(name), `.std_${name}_${module}(`) : call));
   return { text: renamed + [...used].map((n) => `\npure def std_${n}_${module}${BUILTINS[n]}`).join(""), names: [...used].map((n) => `std_${n}_${module}`) };
 }
 
@@ -465,7 +519,6 @@ export function readSpecs(root: string, texts?: Record<string, string>, ownerNam
     return found[0];
   };
   for (const spec of all) {
-    const lines = spec.tangled.split("\n");
     const replacements: { line: number; column: number; length: number; value: string }[] = [];
     const imports = importSources.get(spec) ?? [];
     spec.uses = imports.map((imported) => {
@@ -477,10 +530,15 @@ export function readSpecs(root: string, texts?: Record<string, string>, ownerNam
       return { module: dep.name, alias: imported.alias ?? implicitAlias, star: imported.star, names: imported.names };
     });
     spec.imports = spec.uses.map((i) => i.module);
-    for (const { line, column, length, value } of replacements.sort((a, b) => b.line - a.line || b.column - a.column))
-      lines[line - 1] = lines[line - 1].slice(0, column) + value + lines[line - 1].slice(column + length);
+    let sourceText = spec.tangled;
+    if (replacements.length) {
+      const lines = spec.tangled.split("\n");
+      for (const { line, column, length, value } of replacements.sort((a, b) => b.line - a.line || b.column - a.column))
+        lines[line - 1] = lines[line - 1].slice(0, column) + value + lines[line - 1].slice(column + length);
+      sourceText = lines.join("\n");
+    }
     try {
-      finish(spec, replacements.length ? lines.join("\n") : spec.tangled);
+      finish(spec, sourceText);
     } catch (e) {
       throw new Error(`${spec.file}:${(e as Error).message}`, { cause: e });
     }

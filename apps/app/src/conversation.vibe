@@ -511,6 +511,27 @@ effect function followNews<S>(scope: Scope.Scope, changes: Stream.Stream<S>, tel
   })
 }
 
+effect function watchNews(
+  scope: Scope.Scope,
+  registry: Accounts.Shape,
+  shelf: Instances.Shape,
+  news: CalendarNews.Shape,
+  look: (reconcile?: boolean) => Scene!!,
+  tell: (words: string) => void!!,
+) {
+  try fork.in(scope) followAccounts(Stream.map(registry.changes, ({ accounts }) => accounts), effect ({ id }) => {
+    const box = try shelf.mail(id)
+    return try followNews(scope, box.changes, tell, effect (was, after) => {
+      const mailNews = mailTold(id, was, after)
+      if (mailNews.news === "NoMailNews") return ""
+      const s = try look(false)
+      return showsMail(s.registry, id) ? toldOfMail(s, mailNews) : ""
+    })
+  })
+  try followNews(scope, registry.changes, tell, effect (before: Registry, after: Registry) => toldOfAccounts(before, after))
+  try fork.scoped Stream.runForEach(news.reports, effect (report) => tell(toldOfCalendar(try look(false), report)))
+}
+
 // spec/app/conversation.md, "Losing the connection, or Send without it, shows the no-internet message and keeps the draft"
 export effect function tellNoInternet(workspace: Workspaces.Shape, kept = false) {
   const { assistant: { conversation }, device } = try workspace.get()
@@ -663,27 +684,6 @@ effect function resumeReadPlanFor(
   return (workspace.send({ type: "resumePublicTab", tabRecovery }, sentBy("Person")) catch () => undefined) !== undefined
 }
 
-effect function followAccountNews(
-  scope: Scope.Scope,
-  registry: Accounts.Shape,
-  shelf: Instances.Shape,
-  news: CalendarNews.Shape,
-  look: (refreshPage?: boolean) => Scene!!,
-  tell: (words: string) => void!!,
-) {
-  try fork.in(scope) followAccounts(Stream.map(registry.changes, ({ accounts }) => accounts), effect ({ id }) => {
-    const box = try shelf.mail(id)
-    return try followNews(scope, box.changes, tell, effect (was, after) => {
-      const mailNews = mailTold(id, was, after)
-      if (mailNews.news === "NoMailNews") return ""
-      const s = try look(false)
-      return showsMail(s.registry, id) ? toldOfMail(s, mailNews) : ""
-    })
-  })
-  try followNews(scope, registry.changes, tell, effect (before: Registry, after: Registry) => toldOfAccounts(before, after))
-  try fork.scoped Stream.runForEach(news.reports, effect (report) => tell(toldOfCalendar(try look(false), report)))
-}
-
 export const conversation = (link: CloudLink | "browser" | undefined) => Layer.effect(Conversation, effect {
   const website = try WebsiteTask
   const workspace = try Workspaces
@@ -714,9 +714,7 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
     })
   }
 
-  if (link !== undefined && link !== "browser") {
-    try followAccountNews(scope, registry, shelf, news, look, tell)
-  }
+  if (link !== undefined && link !== "browser") try watchNews(scope, registry, shelf, news, look, tell)
 
   effect function turnSource(generation: number): TurnSource!! {
     const turn = try accepting.withPermit(Ref.get(asked))

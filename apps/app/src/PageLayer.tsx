@@ -2,15 +2,13 @@
 import tokens from "@repo/design-system/tokens.json" with { type: "json" };
 import { cn, settles } from "@repo/ui";
 import { Effect } from "effect";
-import { type ComponentProps, type ReactNode, createContext, memo, use, useCallback, useMemo, useSyncExternalStore } from "react";
+import { type ComponentProps, type ReactNode, memo, useMemo, useSyncExternalStore } from "react";
 import type { PageLayer } from "../gen/app__surface.ts";
 import { PageHost, Part } from "./page.vibe";
+import { type Watch, WatchContext, useWatch } from "./pageWatch.ts";
 import { androidHost } from "./surfacePlugin.ts";
 import { type Runtime, usePageLayerSelector } from "./useApp.ts";
 import { websites } from "./webPage.vibe";
-
-type Watch = (element: HTMLElement, part: Part) => () => void;
-const WatchContext = createContext<Watch | null>(null);
 
 export function PageMeasurer({ runtime, children }: { runtime: Runtime; children: ReactNode }) {
   const watch = useMemo<Watch>(() => (element, part) => {
@@ -18,12 +16,6 @@ export function PageMeasurer({ runtime, children }: { runtime: Runtime; children
     return () => { runtime.runFork(Effect.flatMap(Effect.service(PageHost), (host) => host.unwatch(element))); };
   }, [runtime]);
   return <WatchContext value={watch}>{children}</WatchContext>;
-}
-
-export function useWatch(part: Part) {
-  const watch = use(WatchContext);
-  if (!watch) throw new Error("outside PageMeasurer");
-  return useCallback((element: HTMLElement | null) => element ? watch(element, part) : undefined, [watch, part]);
 }
 
 const area = Part.Area();

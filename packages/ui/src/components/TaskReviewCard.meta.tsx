@@ -1,7 +1,8 @@
 import { expect, within } from "storybook/test";
 import type { ComponentMeta } from "vibestack/stories";
 import { inGrace } from "./TaskFactsCard.meta.tsx";
-import { billReviewLabels, bookingReviewLabels, type TaskReviewCardProps } from "./TaskReviewCard.tsx";
+import type { TaskReviewCardProps } from "./TaskReviewCard.tsx";
+import { billReviewLabels, bookingReviewLabels } from "./taskLabels.ts";
 
 export const meta: ComponentMeta<TaskReviewCardProps> = {
   args: {

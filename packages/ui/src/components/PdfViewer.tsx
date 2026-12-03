@@ -1,8 +1,9 @@
 import type { ReactNode } from "react";
 import { AppWindow, type AppWindowProps } from "./AppWindow.tsx";
 import { Button } from "./Button.tsx";
-import { MailActionStatus, pendingMark, type MailActionStatusLabels, type MailSaveStatus } from "./MailActionStatus.tsx";
-import { mailIcons } from "./MailMessageRow.tsx";
+import { pendingMark, type MailActionStatusLabels, type MailSaveStatus } from "./mailActions.ts";
+import { MailActionStatus } from "./MailActionStatus.tsx";
+import { mailIcons } from "./mailIcons.ts";
 import type { MailReadStatus } from "./MailMessageView.tsx";
 import { MailNotice } from "./MailNotice.tsx";
 import { PageText } from "./PageHeading.tsx";

@@ -3,7 +3,8 @@ import { expect, fn, userEvent, within } from "storybook/test";
 import type { ComponentMeta } from "vibestack/stories";
 import { cn } from "../lib/cn.ts";
 import type { AppHeaderProps } from "./AppHeader.tsx";
-import { Button, press } from "./Button.tsx";
+import { Button } from "./Button.tsx";
+import { press } from "./buttonStyles.ts";
 
 const close = fn();
 const back = fn();

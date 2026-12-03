@@ -388,7 +388,7 @@ pure def stepTranscriptIsRetained(before: Conversation, via: str, after: Convers
   via == "newConversation" or via == "purgePrivate" or (after.messages.length() >= before.messages.length() and
     before.messages.every(m => after.messages.includes(m)))
 pure def stepDraftSurvivesModeChanges(before: Conversation, via: str, after: Conversation): bool =
-  (via != "editDraft" and via != "sendDraft" and via != "newConversation" and via != "purgePrivate") implies
+  (via != "editDraft" and via != "sendDraft" and via != "keepHeard" and via != "newConversation" and via != "purgePrivate") implies
     after.draft == before.draft and after.draftRevision == before.draftRevision
 pure def stepReadingIsNotPulledAway(before: Conversation, via: str, after: Conversation): bool =
   (not(before.atBottom) and via != "readEarlier" and via != "readLatest" and via != "newConversation") implies
