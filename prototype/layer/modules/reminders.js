@@ -247,10 +247,9 @@ function answerable(plan) {
 }
 
 function spokenLine(occurrence) {
-  const hour = occurrence.at % 60 ? tLab(occurrence.at) : `${tLab(occurrence.at).replace(/ (am|pm)$/, '')} o’clock`;
   const medicines = occurrence.plan.medIds.map((id) => R.medicines[id]).filter(Boolean).map((medicine) => medicine.name.toLowerCase());
   if (R.laters[occurrence.id]) return occurrence.plan.kind === 'Medicine' ? `Did you take your ${occurrence.plan.title.toLowerCase()}?` : `It’s time for ${occurrence.plan.title.toLowerCase()}.`;
-  return `Margaret, it’s ${hour}. Time for your ${occurrence.plan.title.toLowerCase()}${medicines.length ? `: ${listWords(medicines)}` : ''}.`;
+  return `Margaret, it’s time for your ${occurrence.plan.title.toLowerCase()}${medicines.length ? `: ${listWords(medicines)}` : ''}.`;
 }
 
 function dueSheet() {
@@ -619,7 +618,7 @@ LAYER.dialog('reminder-delete', () => {
 LAYER.notice('reminder-family', {
   order: 20,
   when: () => (R.family && R.family.state === 'Told' && planOf(R.family.planId)
-    ? { t: `${CAREGIVER} added ${R.family.title}`, l: R.family.line, i: axi('bell', 30, 2.2), b: [['Close', 'gx-rem-family-seen', true], ['Take it off', 'gx-rem-family-off']], x: 'gx-rem-family-seen' }
+    ? { t: `${CAREGIVER} added ${R.family.title}`, l: R.family.line, i: axi('bell', 30, 2.2), b: [['Take it off', 'gx-rem-family-off']], x: 'gx-rem-family-seen' }
     : null),
 });
 

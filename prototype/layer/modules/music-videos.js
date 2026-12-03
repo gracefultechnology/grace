@@ -370,6 +370,12 @@ LAYER.provide('sound', {
   },
 });
 
+LAYER.states('Music and Videos', () => [
+  radio.directory === 'ready' ? { label: 'Radio list can’t be reached', run: () => { radio.directory = 'unreached'; } } : { label: 'Radio list is back', run: () => { radio.directory = 'ready'; } },
+  library.setUp ? { label: 'Videos not set up', run: () => { library.setUp = false; } } : { label: 'Videos set up', run: () => { library.setUp = true; } },
+  ...(library.list.length ? [{ label: 'No videos yet', run: () => { library.list = []; } }] : []),
+]);
+
 const stationList = Object.entries(STATIONS).map(([id, entry]) => `${id} (${entry.name})`).join(', ');
 LAYER.rule('*', `"music": null or {"play": "<station id>"} or {"pause": true}. Stations: ${stationList}. Say only "Starting <station name>."; the Music card says Playing once it really plays. Susan picks the stations from her phone; you cannot add or remove one.`);
 LAYER.rule('music', 'If the station is not working, point at Try again (guide target music-play). Never say a station is playing until [Screen now] says playing.');

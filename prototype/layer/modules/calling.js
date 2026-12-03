@@ -885,7 +885,6 @@ LAYER.hook('axRender', (original) => () => {
     calling.share.control = false;
     calling.pointer = null;
   }
-  paintHelperRow();
 });
 
 addEventListener('click', (event) => {
@@ -1034,30 +1033,7 @@ function helperButtons() {
   return buttons;
 }
 
-function paintHelperRow() {
-  const anchor = document.querySelector('.gx-newbar');
-  if (!anchor) return;
-  let row = document.querySelector('.gx-call-helperbar');
-  if (!row) {
-    anchor.insertAdjacentHTML('afterend', '<div class="netbar gx-call-helperbar" aria-label="Prototype controls: calls"><b>Calls</b><span class="gx-call-helper-buttons"></span></div>');
-    row = document.querySelector('.gx-call-helperbar');
-    row.addEventListener('click', (event) => {
-      const button = event.target.closest('button[data-gx-helper]');
-      if (!button) return;
-      const entry = (row.__gxButtons || [])[Number(button.dataset.gxHelper)];
-      if (entry) entry.run();
-      G.render();
-    });
-  }
-  const buttons = helperButtons();
-  row.__gxButtons = buttons;
-  const html = buttons.map((entry, index) => `<button class="sbtn" data-gx-helper="${index}">${esc(entry.label)}</button>`).join('');
-  const holder = row.querySelector('.gx-call-helper-buttons');
-  if (holder.__gxHtml !== html) {
-    holder.innerHTML = html;
-    holder.__gxHtml = html;
-  }
-}
+LAYER.states('Calls', helperButtons);
 
 LAYER.provide('screenKindOf', screenKindOf);
 LAYER.provide('calling', {
@@ -1177,7 +1153,6 @@ style.textContent = `
 .gx-call-consent{display:flex;justify-content:center;margin-bottom:22px}
 .gx-call-photo-camera{height:240px;border-radius:22px;overflow:hidden;margin-bottom:22px}
 #screen.gx-call-covers .harrow,#screen.gx-call-covers .hpager{visibility:hidden}
-.gx-call-helperbar .gx-call-helper-buttons{display:contents}
 @media (prefers-reduced-motion:reduce){.gx-call-rings i,.gx-call-pointer .rip,.gx-call-tile-spin{animation:none}}
 `;
 document.head.appendChild(style);

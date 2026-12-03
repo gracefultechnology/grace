@@ -9,9 +9,9 @@ Object.assign(G.AXP, {
 
 const SAVED = [
   { id: 'chase', site: 'Chase', address: 'chase.com', user: 'margaret.h', secret: 'Tulips&Tea44' },
-  { id: 'medicare', site: 'Medicare', address: 'medicare.gov', user: 'mhollis41', secret: 'Garden-Gate-1952' },
+  { id: 'medicare', site: 'Medicare', address: 'medicare.gov', user: 'mhill41', secret: 'Garden-Gate-1952' },
   { id: 'pharmacy', site: 'Main St Pharmacy', address: 'mainstpharmacy.com', user: 'margaret.h@gmail.com', secret: 'Whiskers2019' },
-  { id: 'clinic', site: 'Main St Clinic', address: 'mainstclinic.org', user: 'mhollis', secret: 'Lily-Recital-7' },
+  { id: 'clinic', site: 'Main St Clinic', address: 'mainstclinic.org', user: 'mhill', secret: 'Lily-Recital-7' },
   { id: 'netflix', site: 'Netflix', address: 'netflix.com', user: 'margaret.h@gmail.com', secret: 'BigBand&Swing9' },
 ];
 const VAULT_WORDS = {
@@ -322,6 +322,17 @@ LAYER.hook('ask', (original) => (text, isEvent) => {
 LAYER.rule('*', 'Passwords: Margaret’s passwords are kept only in the Passwords app on this tablet. You never see, ask for, read or say a password or a username. When she asks to open Passwords, send "app": "passwords". On that screen what she says stays on the tablet and you are not asked.');
 
 LAYER.canned((text) => /\bpasswords?\b/.test(text) ? 'Your passwords are in Passwords, on the last page of Home. Only you can see them; I never do.' : null);
+
+LAYER.states('Passwords', () => [
+  ...(vault.items.length ? [{ label: 'No passwords yet', run: () => { vault.items = []; } }] : []),
+  ...Object.entries({ vaultClosed: 'Another account’s passwords', legacy: 'Passwords saved before', lostKey: 'Passwords can’t be opened' }).filter(([problem]) => vault.problem !== problem).map(([problem, label]) => ({
+    label,
+    run: () => {
+      vault.problem = problem;
+      vault.active = false;
+    },
+  })),
+]);
 
 LAYER.provide('passwords', {
   hasAny: () => vault.items.length > 0,

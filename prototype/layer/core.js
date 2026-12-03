@@ -43,6 +43,7 @@
   const FLAT = { pitch: 1062, columns: [[0, 520], [540, 502]] };
   const COMPACT = { pitch: 1062, step: 354, width: 334 };
   const MAX_SCENARIOS = 8;
+  const SCENARIO_ORDER = ['Susan calls', 'Pills are due', 'The car is coming', 'Groceries arrive', 'Benefits needs a paper', 'Susan adds a reminder', 'A service isn’t set up', 'Margaret smells gas'];
   const NOT_SET_UP_LINE = 'Susan can set this up from her phone.';
 
   const cards = new Map();
@@ -56,6 +57,7 @@
   const rules = [];
   const cannedAnswers = [];
   const scenarios = [];
+  const stateGroups = [];
   const takeovers = [];
   const railTiles = [];
   const sleepLines = [];
@@ -251,6 +253,14 @@
     largest.setAttribute('aria-checked', String(X.ts === 'Largest'));
   }
 
+  function paintStateRows() {
+    const holder = $('gxStates');
+    if (!holder) return;
+    const rows = stateGroups.map((group) => ({ group, buttons: guarded(`states ${group.name}`, () => group.buttons(), []) })).filter((row) => row.buttons.length);
+    holder.__gxRows = rows;
+    setHtml(holder, rows.map(({ group, buttons }, rowIndex) => `<div class="netbar gx-states" aria-label="Prototype controls: ${esc(group.name)}"><b>${esc(group.name)}</b>${buttons.map((entry, index) => `<button class="sbtn" data-gx-state="${rowIndex}:${index}">${esc(entry.label)}</button>`).join('')}</div>`).join(''));
+  }
+
   function paintCompanion() {
     if (!companionScreens.size) return;
     let screen = document.getElementById('gxPhoneScreen');
@@ -263,12 +273,39 @@
     setHtml(screen, guarded(`companion ${id}`, () => companionScreens.get(id)(), ''));
   }
 
+  const fitShown = (container) => [...container.children].filter((child) => !child.hasAttribute('data-gx-fit-hidden'));
+
+  function hideOverflowingChildren(container) {
+    while (container.scrollHeight > container.clientHeight + 1 && fitShown(container).length > 1) fitShown(container).pop().setAttribute('data-gx-fit-hidden', '');
+  }
+
+  function fitLayerCards() {
+    document.querySelectorAll('#home .hgrid > .gx-card').forEach((element) => {
+      const head = element.querySelector('.gx-head');
+      const body = element.querySelector('.gx-body');
+      if (element.style.visibility === 'hidden' || !head || !body) return;
+      body.querySelectorAll('[data-gx-fit-hidden]').forEach((part) => part.removeAttribute('data-gx-fit-hidden'));
+      body.dataset.gxTop = body.dataset.gxTop || parseFloat(body.style.top) || 0;
+      body.style.top = `${Math.max(Number(body.dataset.gxTop), head.offsetTop + head.offsetHeight + 16)}px`;
+      hideOverflowingChildren(body);
+      const [only] = fitShown(body);
+      if (fitShown(body).length !== 1 || body.scrollHeight <= body.clientHeight + 1) return;
+      only.style.maxHeight = `${body.clientHeight}px`;
+      only.style.overflow = 'hidden';
+      hideOverflowingChildren(only);
+      only.style.maxHeight = '';
+      only.style.overflow = '';
+    });
+  }
+
   function paintLayer() {
+    fitLayerCards();
     paintDialog();
     paintSheet();
     paintOverlays();
     paintRailTile();
     paintScenarioRow();
+    paintStateRows();
     paintCompanion();
   }
 
@@ -388,6 +425,8 @@
   function buildScenarioRow() {
     if (scenarios.length > MAX_SCENARIOS) report('scenario', Error(`the New row holds at most ${MAX_SCENARIOS} buttons; ${scenarios.length} were registered`));
     const anchor = $('ntOut').closest('.netbar');
+    const rank = (entry) => (SCENARIO_ORDER.indexOf(entry.label) + SCENARIO_ORDER.length + 1) % (SCENARIO_ORDER.length + 1);
+    scenarios.sort((a, b) => rank(a) - rank(b));
     const buttons = scenarios.slice(0, MAX_SCENARIOS).map((entry, index) => `<button class="sbtn" data-gx-scenario="${index}">${esc(entry.label)}</button>`).join('');
     anchor.insertAdjacentHTML('afterend', `<div class="netbar gx-newbar" aria-label="Prototype controls: new"><b>New</b>${buttons}<button class="sbtn gx-switch" role="switch" aria-checked="false" data-gx-largest>Largest text</button></div>`);
     let textSizeBefore = 'Normal';
@@ -405,6 +444,16 @@
       }
       const entry = scenarios[Number(button.dataset.gxScenario)];
       if (entry) guarded(`scenario ${entry.label}`, () => entry.run());
+      G.render();
+    });
+    anchor.nextElementSibling.insertAdjacentHTML('afterend', '<div id="gxStates"></div>');
+    $('gxStates').addEventListener('click', (event) => {
+      const button = event.target.closest('button[data-gx-state]');
+      if (!button) return;
+      const [rowIndex, index] = button.dataset.gxState.split(':').map(Number);
+      const row = ($('gxStates').__gxRows || [])[rowIndex];
+      const entry = row && row.buttons[index];
+      if (entry) guarded(`state ${entry.label}`, () => entry.run());
       G.render();
     });
   }
@@ -502,6 +551,11 @@
     return null;
   }
 
+  function viewSaysOffline() {
+    const offlineNotice = ['No internet right now', 'Connected, but no internet'].includes(X._nk);
+    return offlineNotice && !X.ntc && !S.open && views.has(S.view) && !!document.querySelector('#apg .gx-webnote') && Date.now() - X.netBanNew > 8000;
+  }
+
   function noticeHtml(shown, still) {
     const buttons = (shown.b || []).map(([label, key, primary]) => `<button class="nb${primary ? ' p' : ''}" data-ax="${esc(key)}">${esc(label)}</button>`).join('');
     return `<div class="ntc${still ? ' still' : ''}" role="${shown.c === 'err' ? 'alert' : 'status'}" style="bottom:24px"><span class="ni ${shown.c || ''}">${shown.i || axi('bell', 30, 2.2)}</span><span class="nt"><b>${esc(shown.t)}</b>${shown.l ? `<span>${esc(shown.l)}</span>` : ''}</span>${buttons}<button class="nx" data-ax="${esc(shown.x || 'gx-notice-close')}" aria-label="Close">${axi('x', 26, 2.2)}</button></div>`;
@@ -519,6 +573,7 @@
     hook('hmChrome', (original) => () => {
       original();
       paintHomeChrome();
+      fitLayerCards();
     });
     hook('hmReset', (original) => () => {
       const compactChanged = lastCompact !== null && lastCompact !== HM.cmp;
@@ -562,6 +617,10 @@
         banner.innerHTML = '';
         X._nk = '';
         return;
+      }
+      if (banner.innerHTML && viewSaysOffline()) {
+        banner.innerHTML = '';
+        X._nk = '';
       }
       if (banner.innerHTML) return;
       const shown = waitingNotice();
@@ -706,6 +765,7 @@
     canned: (answer) => cannedAnswers.push(answer),
     grace,
     scenario: (label, run) => scenarios.push({ label, run }),
+    states: (name, buttons) => stateGroups.push({ name, buttons }),
     takeover: (selector, handle) => takeovers.push({ selector, handle }),
     sleepLine: (order, line) => {
       sleepLines.push({ order, line });

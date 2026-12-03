@@ -426,7 +426,7 @@ function scanView() {
   const paperHtml = scanPaper(monthDay(D0)).pages()[0];
   const action = saving
     ? `<div class="a-s" role="status" style="display:flex;align-items:center;gap:14px;height:64px;color:var(--gx-foreground)">${LAYER.ui.spinner()}Saving…</div>`
-    : `<button class="a-btn prom" data-ax="gx-scan-shoot" data-t="shutter">${axi('camera', 24, 2.2)}Take the picture</button>`;
+    : `<button class="a-btn prom" data-ax="gx-scan-shoot" data-t="shutter">${axi('camera', 24, 2.2)}Take the photo</button>`;
   return `<div style="display:flex;flex-direction:column;align-items:center;gap:20px"><div style="position:relative;width:720px;height:440px;border-radius:24px;overflow:hidden;background:var(--gx-device);display:flex;align-items:center;justify-content:center" role="img" aria-label="The camera sees a receipt on the table"><div style="width:300px;padding:26px 24px;background:var(--gx-card);border-radius:6px;transform:rotate(-2deg);box-shadow:0 8px 24px rgba(0,0,0,.35)${saving ? ';outline:4px solid var(--gx-lavender)' : ''}">${paperHtml}</div>${corner('left:150px;top:34px;border-right:0;border-bottom:0')}${corner('right:150px;top:34px;border-left:0;border-bottom:0')}${corner('left:150px;bottom:34px;border-right:0;border-top:0')}${corner('right:150px;bottom:34px;border-left:0;border-top:0')}</div><p class="a-s" style="margin:0">Lay the paper flat, inside the corners.</p>${action}</div>`;
 }
 
@@ -448,7 +448,7 @@ LAYER.view('documents', {
     return listView();
   },
   state: () => {
-    if (state.scan) return 'Documents app: the camera is open to scan a paper. Margaret taps “Take the picture” (target shutter) herself.';
+    if (state.scan) return 'Documents app: the camera is open to scan a paper. Margaret taps “Take the photo” (target shutter) herself.';
     const doc = state.open && docByName(state.open);
     if (doc) {
       const paperMeta = meta(doc);

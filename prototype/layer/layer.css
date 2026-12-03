@@ -40,3 +40,4 @@
 .gx-phone{position:absolute;left:0;top:0;width:390px;height:844px;transform:scale(.8);transform-origin:0 0;border-radius:var(--gx-r-device);background:var(--gx-device);padding:12px;box-sizing:border-box}
 .gx-phone-screen{position:relative;width:100%;height:100%;border-radius:38px;overflow:hidden;background:var(--gx-background);color:var(--gx-foreground);font-family:Figtree,Arial,sans-serif}
 @media (max-width:1000px){.gx-phone-col{padding:24px 0}}
+[data-gx-fit-hidden]{display:none!important}

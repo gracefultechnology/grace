@@ -670,7 +670,7 @@ function deliveryNeeds() {
     rows.push({ id: `ds-cosign-${order.wait.id}`, kind: 'cosign', icon: 'basket', action: ['Approve', 'cmp-ds-approve'], title: 'Groceries for Mom', detail: `${STORE.name} · ${itemsWord(order.lines.length)} · ${windowLine(order.window)}`, amount: money(order.total), lines: order.lines.slice(0, 4).map((line) => line.name).join(', ') + (order.lines.length > 4 ? ` and ${order.lines.length - 4} more` : ''), art: foodArt('milk', 40), buttons: [['Approve', 'gx-cmp-ds-approve', 1], ['Not now', 'gx-cmp-ds-not-now']] });
   }
   for (const area of ['delivery', 'services']) {
-    if (setup.asked[area] === 'asked') rows.push({ id: `setup-${area}`, kind: 'setup', icon: area === 'delivery' ? 'basket' : 'wrench', action: ['Set up', `cmp-setup:${area}`], title: `Mom asked: set up ${area === 'delivery' ? 'Delivery' : 'Services'}`, detail: 'From her tablet', art: axi(area === 'delivery' ? 'basket' : 'wrench', 24, 2), buttons: [['Set up', `gx-cmp-setup:${area}`, 1]] });
+    if (setup.asked[area] === 'asked') rows.push({ id: `setup-${area}`, kind: 'setup', icon: area === 'delivery' ? 'basket' : 'wrench', action: ['Set up', `cmp-setup:${area}`], title: `Mom asked: set up ${area === 'delivery' ? 'Delivery' : 'Services'}`, detail: 'From her tablet', art: axi(area === 'delivery' ? 'basket' : 'wrench', 24, 2) });
   }
   return rows;
 }

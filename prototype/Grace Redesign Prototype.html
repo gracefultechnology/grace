@@ -2925,6 +2925,7 @@ window.GraceCore={S,X,HM,APPS,AXP,PHOTO,PEOPLE,TS,D0,$,esc,axi,av,hdr,addD,sameD
 .gx-phone{position:absolute;left:0;top:0;width:390px;height:844px;transform:scale(.8);transform-origin:0 0;border-radius:var(--gx-r-device);background:var(--gx-device);padding:12px;box-sizing:border-box}
 .gx-phone-screen{position:relative;width:100%;height:100%;border-radius:38px;overflow:hidden;background:var(--gx-background);color:var(--gx-foreground);font-family:Figtree,Arial,sans-serif}
 @media (max-width:1000px){.gx-phone-col{padding:24px 0}}
+[data-gx-fit-hidden]{display:none!important}
 </style>
 <script id="grace-layer">
 (() => {
@@ -2972,6 +2973,7 @@ window.GraceCore={S,X,HM,APPS,AXP,PHOTO,PEOPLE,TS,D0,$,esc,axi,av,hdr,addD,sameD
   const FLAT = { pitch: 1062, columns: [[0, 520], [540, 502]] };
   const COMPACT = { pitch: 1062, step: 354, width: 334 };
   const MAX_SCENARIOS = 8;
+  const SCENARIO_ORDER = ['Susan calls', 'Pills are due', 'The car is coming', 'Groceries arrive', 'Benefits needs a paper', 'Susan adds a reminder', 'A service isn’t set up', 'Margaret smells gas'];
   const NOT_SET_UP_LINE = 'Susan can set this up from her phone.';
 
   const cards = new Map();
@@ -2985,6 +2987,7 @@ window.GraceCore={S,X,HM,APPS,AXP,PHOTO,PEOPLE,TS,D0,$,esc,axi,av,hdr,addD,sameD
   const rules = [];
   const cannedAnswers = [];
   const scenarios = [];
+  const stateGroups = [];
   const takeovers = [];
   const railTiles = [];
   const sleepLines = [];
@@ -3180,6 +3183,14 @@ window.GraceCore={S,X,HM,APPS,AXP,PHOTO,PEOPLE,TS,D0,$,esc,axi,av,hdr,addD,sameD
     largest.setAttribute('aria-checked', String(X.ts === 'Largest'));
   }
 
+  function paintStateRows() {
+    const holder = $('gxStates');
+    if (!holder) return;
+    const rows = stateGroups.map((group) => ({ group, buttons: guarded(`states ${group.name}`, () => group.buttons(), []) })).filter((row) => row.buttons.length);
+    holder.__gxRows = rows;
+    setHtml(holder, rows.map(({ group, buttons }, rowIndex) => `<div class="netbar gx-states" aria-label="Prototype controls: ${esc(group.name)}"><b>${esc(group.name)}</b>${buttons.map((entry, index) => `<button class="sbtn" data-gx-state="${rowIndex}:${index}">${esc(entry.label)}</button>`).join('')}</div>`).join(''));
+  }
+
   function paintCompanion() {
     if (!companionScreens.size) return;
     let screen = document.getElementById('gxPhoneScreen');
@@ -3192,12 +3203,39 @@ window.GraceCore={S,X,HM,APPS,AXP,PHOTO,PEOPLE,TS,D0,$,esc,axi,av,hdr,addD,sameD
     setHtml(screen, guarded(`companion ${id}`, () => companionScreens.get(id)(), ''));
   }
 
+  const fitShown = (container) => [...container.children].filter((child) => !child.hasAttribute('data-gx-fit-hidden'));
+
+  function hideOverflowingChildren(container) {
+    while (container.scrollHeight > container.clientHeight + 1 && fitShown(container).length > 1) fitShown(container).pop().setAttribute('data-gx-fit-hidden', '');
+  }
+
+  function fitLayerCards() {
+    document.querySelectorAll('#home .hgrid > .gx-card').forEach((element) => {
+      const head = element.querySelector('.gx-head');
+      const body = element.querySelector('.gx-body');
+      if (element.style.visibility === 'hidden' || !head || !body) return;
+      body.querySelectorAll('[data-gx-fit-hidden]').forEach((part) => part.removeAttribute('data-gx-fit-hidden'));
+      body.dataset.gxTop = body.dataset.gxTop || parseFloat(body.style.top) || 0;
+      body.style.top = `${Math.max(Number(body.dataset.gxTop), head.offsetTop + head.offsetHeight + 16)}px`;
+      hideOverflowingChildren(body);
+      const [only] = fitShown(body);
+      if (fitShown(body).length !== 1 || body.scrollHeight <= body.clientHeight + 1) return;
+      only.style.maxHeight = `${body.clientHeight}px`;
+      only.style.overflow = 'hidden';
+      hideOverflowingChildren(only);
+      only.style.maxHeight = '';
+      only.style.overflow = '';
+    });
+  }
+
   function paintLayer() {
+    fitLayerCards();
     paintDialog();
     paintSheet();
     paintOverlays();
     paintRailTile();
     paintScenarioRow();
+    paintStateRows();
     paintCompanion();
   }
 
@@ -3317,6 +3355,8 @@ window.GraceCore={S,X,HM,APPS,AXP,PHOTO,PEOPLE,TS,D0,$,esc,axi,av,hdr,addD,sameD
   function buildScenarioRow() {
     if (scenarios.length > MAX_SCENARIOS) report('scenario', Error(`the New row holds at most ${MAX_SCENARIOS} buttons; ${scenarios.length} were registered`));
     const anchor = $('ntOut').closest('.netbar');
+    const rank = (entry) => (SCENARIO_ORDER.indexOf(entry.label) + SCENARIO_ORDER.length + 1) % (SCENARIO_ORDER.length + 1);
+    scenarios.sort((a, b) => rank(a) - rank(b));
     const buttons = scenarios.slice(0, MAX_SCENARIOS).map((entry, index) => `<button class="sbtn" data-gx-scenario="${index}">${esc(entry.label)}</button>`).join('');
     anchor.insertAdjacentHTML('afterend', `<div class="netbar gx-newbar" aria-label="Prototype controls: new"><b>New</b>${buttons}<button class="sbtn gx-switch" role="switch" aria-checked="false" data-gx-largest>Largest text</button></div>`);
     let textSizeBefore = 'Normal';
@@ -3334,6 +3374,16 @@ window.GraceCore={S,X,HM,APPS,AXP,PHOTO,PEOPLE,TS,D0,$,esc,axi,av,hdr,addD,sameD
       }
       const entry = scenarios[Number(button.dataset.gxScenario)];
       if (entry) guarded(`scenario ${entry.label}`, () => entry.run());
+      G.render();
+    });
+    anchor.nextElementSibling.insertAdjacentHTML('afterend', '<div id="gxStates"></div>');
+    $('gxStates').addEventListener('click', (event) => {
+      const button = event.target.closest('button[data-gx-state]');
+      if (!button) return;
+      const [rowIndex, index] = button.dataset.gxState.split(':').map(Number);
+      const row = ($('gxStates').__gxRows || [])[rowIndex];
+      const entry = row && row.buttons[index];
+      if (entry) guarded(`state ${entry.label}`, () => entry.run());
       G.render();
     });
   }
@@ -3431,6 +3481,11 @@ window.GraceCore={S,X,HM,APPS,AXP,PHOTO,PEOPLE,TS,D0,$,esc,axi,av,hdr,addD,sameD
     return null;
   }
 
+  function viewSaysOffline() {
+    const offlineNotice = ['No internet right now', 'Connected, but no internet'].includes(X._nk);
+    return offlineNotice && !X.ntc && !S.open && views.has(S.view) && !!document.querySelector('#apg .gx-webnote') && Date.now() - X.netBanNew > 8000;
+  }
+
   function noticeHtml(shown, still) {
     const buttons = (shown.b || []).map(([label, key, primary]) => `<button class="nb${primary ? ' p' : ''}" data-ax="${esc(key)}">${esc(label)}</button>`).join('');
     return `<div class="ntc${still ? ' still' : ''}" role="${shown.c === 'err' ? 'alert' : 'status'}" style="bottom:24px"><span class="ni ${shown.c || ''}">${shown.i || axi('bell', 30, 2.2)}</span><span class="nt"><b>${esc(shown.t)}</b>${shown.l ? `<span>${esc(shown.l)}</span>` : ''}</span>${buttons}<button class="nx" data-ax="${esc(shown.x || 'gx-notice-close')}" aria-label="Close">${axi('x', 26, 2.2)}</button></div>`;
@@ -3448,6 +3503,7 @@ window.GraceCore={S,X,HM,APPS,AXP,PHOTO,PEOPLE,TS,D0,$,esc,axi,av,hdr,addD,sameD
     hook('hmChrome', (original) => () => {
       original();
       paintHomeChrome();
+      fitLayerCards();
     });
     hook('hmReset', (original) => () => {
       const compactChanged = lastCompact !== null && lastCompact !== HM.cmp;
@@ -3491,6 +3547,10 @@ window.GraceCore={S,X,HM,APPS,AXP,PHOTO,PEOPLE,TS,D0,$,esc,axi,av,hdr,addD,sameD
         banner.innerHTML = '';
         X._nk = '';
         return;
+      }
+      if (banner.innerHTML && viewSaysOffline()) {
+        banner.innerHTML = '';
+        X._nk = '';
       }
       if (banner.innerHTML) return;
       const shown = waitingNotice();
@@ -3635,6 +3695,7 @@ window.GraceCore={S,X,HM,APPS,AXP,PHOTO,PEOPLE,TS,D0,$,esc,axi,av,hdr,addD,sameD
     canned: (answer) => cannedAnswers.push(answer),
     grace,
     scenario: (label, run) => scenarios.push({ label, run }),
+    states: (name, buttons) => stateGroups.push({ name, buttons }),
     takeover: (selector, handle) => takeovers.push({ selector, handle }),
     sleepLine: (order, line) => {
       sleepLines.push({ order, line });
@@ -5356,7 +5417,6 @@ LAYER.hook('axRender', (original) => () => {
     calling.share.control = false;
     calling.pointer = null;
   }
-  paintHelperRow();
 });
 
 addEventListener('click', (event) => {
@@ -5505,30 +5565,7 @@ function helperButtons() {
   return buttons;
 }
 
-function paintHelperRow() {
-  const anchor = document.querySelector('.gx-newbar');
-  if (!anchor) return;
-  let row = document.querySelector('.gx-call-helperbar');
-  if (!row) {
-    anchor.insertAdjacentHTML('afterend', '<div class="netbar gx-call-helperbar" aria-label="Prototype controls: calls"><b>Calls</b><span class="gx-call-helper-buttons"></span></div>');
-    row = document.querySelector('.gx-call-helperbar');
-    row.addEventListener('click', (event) => {
-      const button = event.target.closest('button[data-gx-helper]');
-      if (!button) return;
-      const entry = (row.__gxButtons || [])[Number(button.dataset.gxHelper)];
-      if (entry) entry.run();
-      G.render();
-    });
-  }
-  const buttons = helperButtons();
-  row.__gxButtons = buttons;
-  const html = buttons.map((entry, index) => `<button class="sbtn" data-gx-helper="${index}">${esc(entry.label)}</button>`).join('');
-  const holder = row.querySelector('.gx-call-helper-buttons');
-  if (holder.__gxHtml !== html) {
-    holder.innerHTML = html;
-    holder.__gxHtml = html;
-  }
-}
+LAYER.states('Calls', helperButtons);
 
 LAYER.provide('screenKindOf', screenKindOf);
 LAYER.provide('calling', {
@@ -5648,7 +5685,6 @@ style.textContent = `
 .gx-call-consent{display:flex;justify-content:center;margin-bottom:22px}
 .gx-call-photo-camera{height:240px;border-radius:22px;overflow:hidden;margin-bottom:22px}
 #screen.gx-call-covers .harrow,#screen.gx-call-covers .hpager{visibility:hidden}
-.gx-call-helperbar .gx-call-helper-buttons{display:contents}
 @media (prefers-reduced-motion:reduce){.gx-call-rings i,.gx-call-pointer .rip,.gx-call-tile-spin{animation:none}}
 `;
 document.head.appendChild(style);
@@ -8098,7 +8134,7 @@ function deliveryNeeds() {
     rows.push({ id: `ds-cosign-${order.wait.id}`, kind: 'cosign', icon: 'basket', action: ['Approve', 'cmp-ds-approve'], title: 'Groceries for Mom', detail: `${STORE.name} · ${itemsWord(order.lines.length)} · ${windowLine(order.window)}`, amount: money(order.total), lines: order.lines.slice(0, 4).map((line) => line.name).join(', ') + (order.lines.length > 4 ? ` and ${order.lines.length - 4} more` : ''), art: foodArt('milk', 40), buttons: [['Approve', 'gx-cmp-ds-approve', 1], ['Not now', 'gx-cmp-ds-not-now']] });
   }
   for (const area of ['delivery', 'services']) {
-    if (setup.asked[area] === 'asked') rows.push({ id: `setup-${area}`, kind: 'setup', icon: area === 'delivery' ? 'basket' : 'wrench', action: ['Set up', `cmp-setup:${area}`], title: `Mom asked: set up ${area === 'delivery' ? 'Delivery' : 'Services'}`, detail: 'From her tablet', art: axi(area === 'delivery' ? 'basket' : 'wrench', 24, 2), buttons: [['Set up', `gx-cmp-setup:${area}`, 1]] });
+    if (setup.asked[area] === 'asked') rows.push({ id: `setup-${area}`, kind: 'setup', icon: area === 'delivery' ? 'basket' : 'wrench', action: ['Set up', `cmp-setup:${area}`], title: `Mom asked: set up ${area === 'delivery' ? 'Delivery' : 'Services'}`, detail: 'From her tablet', art: axi(area === 'delivery' ? 'basket' : 'wrench', 24, 2) });
   }
   return rows;
 }
@@ -8607,7 +8643,7 @@ function scanView() {
   const paperHtml = scanPaper(monthDay(D0)).pages()[0];
   const action = saving
     ? `<div class="a-s" role="status" style="display:flex;align-items:center;gap:14px;height:64px;color:var(--gx-foreground)">${LAYER.ui.spinner()}Saving…</div>`
-    : `<button class="a-btn prom" data-ax="gx-scan-shoot" data-t="shutter">${axi('camera', 24, 2.2)}Take the picture</button>`;
+    : `<button class="a-btn prom" data-ax="gx-scan-shoot" data-t="shutter">${axi('camera', 24, 2.2)}Take the photo</button>`;
   return `<div style="display:flex;flex-direction:column;align-items:center;gap:20px"><div style="position:relative;width:720px;height:440px;border-radius:24px;overflow:hidden;background:var(--gx-device);display:flex;align-items:center;justify-content:center" role="img" aria-label="The camera sees a receipt on the table"><div style="width:300px;padding:26px 24px;background:var(--gx-card);border-radius:6px;transform:rotate(-2deg);box-shadow:0 8px 24px rgba(0,0,0,.35)${saving ? ';outline:4px solid var(--gx-lavender)' : ''}">${paperHtml}</div>${corner('left:150px;top:34px;border-right:0;border-bottom:0')}${corner('right:150px;top:34px;border-left:0;border-bottom:0')}${corner('left:150px;bottom:34px;border-right:0;border-top:0')}${corner('right:150px;bottom:34px;border-left:0;border-top:0')}</div><p class="a-s" style="margin:0">Lay the paper flat, inside the corners.</p>${action}</div>`;
 }
 
@@ -8629,7 +8665,7 @@ LAYER.view('documents', {
     return listView();
   },
   state: () => {
-    if (state.scan) return 'Documents app: the camera is open to scan a paper. Margaret taps “Take the picture” (target shutter) herself.';
+    if (state.scan) return 'Documents app: the camera is open to scan a paper. Margaret taps “Take the photo” (target shutter) herself.';
     const doc = state.open && docByName(state.open);
     if (doc) {
       const paperMeta = meta(doc);
@@ -9870,6 +9906,12 @@ LAYER.provide('sound', {
   },
 });
 
+LAYER.states('Music and Videos', () => [
+  radio.directory === 'ready' ? { label: 'Radio list can’t be reached', run: () => { radio.directory = 'unreached'; } } : { label: 'Radio list is back', run: () => { radio.directory = 'ready'; } },
+  library.setUp ? { label: 'Videos not set up', run: () => { library.setUp = false; } } : { label: 'Videos set up', run: () => { library.setUp = true; } },
+  ...(library.list.length ? [{ label: 'No videos yet', run: () => { library.list = []; } }] : []),
+]);
+
 const stationList = Object.entries(STATIONS).map(([id, entry]) => `${id} (${entry.name})`).join(', ');
 LAYER.rule('*', `"music": null or {"play": "<station id>"} or {"pause": true}. Stations: ${stationList}. Say only "Starting <station name>."; the Music card says Playing once it really plays. Susan picks the stations from her phone; you cannot add or remove one.`);
 LAYER.rule('music', 'If the station is not working, point at Try again (guide target music-play). Never say a station is playing until [Screen now] says playing.');
@@ -9932,9 +9974,9 @@ Object.assign(G.AXP, {
 
 const SAVED = [
   { id: 'chase', site: 'Chase', address: 'chase.com', user: 'margaret.h', secret: 'Tulips&Tea44' },
-  { id: 'medicare', site: 'Medicare', address: 'medicare.gov', user: 'mhollis41', secret: 'Garden-Gate-1952' },
+  { id: 'medicare', site: 'Medicare', address: 'medicare.gov', user: 'mhill41', secret: 'Garden-Gate-1952' },
   { id: 'pharmacy', site: 'Main St Pharmacy', address: 'mainstpharmacy.com', user: 'margaret.h@gmail.com', secret: 'Whiskers2019' },
-  { id: 'clinic', site: 'Main St Clinic', address: 'mainstclinic.org', user: 'mhollis', secret: 'Lily-Recital-7' },
+  { id: 'clinic', site: 'Main St Clinic', address: 'mainstclinic.org', user: 'mhill', secret: 'Lily-Recital-7' },
   { id: 'netflix', site: 'Netflix', address: 'netflix.com', user: 'margaret.h@gmail.com', secret: 'BigBand&Swing9' },
 ];
 const VAULT_WORDS = {
@@ -10246,6 +10288,17 @@ LAYER.rule('*', 'Passwords: Margaret’s passwords are kept only in the Password
 
 LAYER.canned((text) => /\bpasswords?\b/.test(text) ? 'Your passwords are in Passwords, on the last page of Home. Only you can see them; I never do.' : null);
 
+LAYER.states('Passwords', () => [
+  ...(vault.items.length ? [{ label: 'No passwords yet', run: () => { vault.items = []; } }] : []),
+  ...Object.entries({ vaultClosed: 'Another account’s passwords', legacy: 'Passwords saved before', lostKey: 'Passwords can’t be opened' }).filter(([problem]) => vault.problem !== problem).map(([problem, label]) => ({
+    label,
+    run: () => {
+      vault.problem = problem;
+      vault.active = false;
+    },
+  })),
+]);
+
 LAYER.provide('passwords', {
   hasAny: () => vault.items.length > 0,
   setProblem: (problem) => {
@@ -10268,7 +10321,7 @@ const CAMILLA_COLLAGE = ['flowers', 'stage', 'garden'];
 const FONT = 'Figtree,Arial,sans-serif';
 const PICTURES = { stage: 'Lily on stage at her recital', flowers: 'the daisies', garden: 'the garden path', program: 'the recital program', lake: 'the lake at sunset', cake: 'the birthday cake', cat: 'the cat by the window' };
 
-const library = { state: new URLSearchParams(location.search).get('photos') === 'failed' ? 'failed' : 'reading' };
+const library = { state: 'reading' };
 const seen = new Set();
 const state = { slide: null, picker: null, undo: null, collageReplaced: false };
 const camillaCollage = (() => {
@@ -10287,7 +10340,13 @@ function readLibrary() {
     G.render();
   }, READ_LIBRARY_MS);
 }
-if (library.state === 'reading') readLibrary();
+readLibrary();
+LAYER.states('Photos', () => (library.state === 'failed' ? [] : [{
+  label: 'Photos can’t be read',
+  run: () => {
+    library.state = 'failed';
+  },
+}]));
 
 const photos = () => X.files.photos;
 const senderOf = (photo) => {
@@ -11019,10 +11078,9 @@ function answerable(plan) {
 }
 
 function spokenLine(occurrence) {
-  const hour = occurrence.at % 60 ? tLab(occurrence.at) : `${tLab(occurrence.at).replace(/ (am|pm)$/, '')} o’clock`;
   const medicines = occurrence.plan.medIds.map((id) => R.medicines[id]).filter(Boolean).map((medicine) => medicine.name.toLowerCase());
   if (R.laters[occurrence.id]) return occurrence.plan.kind === 'Medicine' ? `Did you take your ${occurrence.plan.title.toLowerCase()}?` : `It’s time for ${occurrence.plan.title.toLowerCase()}.`;
-  return `Margaret, it’s ${hour}. Time for your ${occurrence.plan.title.toLowerCase()}${medicines.length ? `: ${listWords(medicines)}` : ''}.`;
+  return `Margaret, it’s time for your ${occurrence.plan.title.toLowerCase()}${medicines.length ? `: ${listWords(medicines)}` : ''}.`;
 }
 
 function dueSheet() {
@@ -11391,7 +11449,7 @@ LAYER.dialog('reminder-delete', () => {
 LAYER.notice('reminder-family', {
   order: 20,
   when: () => (R.family && R.family.state === 'Told' && planOf(R.family.planId)
-    ? { t: `${CAREGIVER} added ${R.family.title}`, l: R.family.line, i: axi('bell', 30, 2.2), b: [['Close', 'gx-rem-family-seen', true], ['Take it off', 'gx-rem-family-off']], x: 'gx-rem-family-seen' }
+    ? { t: `${CAREGIVER} added ${R.family.title}`, l: R.family.line, i: axi('bell', 30, 2.2), b: [['Take it off', 'gx-rem-family-off']], x: 'gx-rem-family-seen' }
     : null),
 });
 

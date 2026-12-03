@@ -248,32 +248,42 @@ async function openPage(browser: Browser, url: string): Promise<ProbePage> {
   return { page, errors };
 }
 
-async function journeySnapshot(page: Page): Promise<string> {
-  return page.evaluate(() => {
+type JourneyView = "exact" | "camillaParts";
+
+async function journeySnapshot(page: Page, view: JourneyView): Promise<string> {
+  return page.evaluate((onlyCamillaParts) => {
     const visible = (id: string) => {
       const element = document.getElementById(id);
       return !!element && !element.hidden;
     };
-    const text = (selector: string) => document.querySelector(selector)?.textContent?.replace(/\s+/g, " ").trim() ?? "";
+    const words = (element: Element | null) => element?.textContent?.replace(/\s+/g, " ").trim() ?? "";
+    const camillaPart = (selector: string) => {
+      const element = document.querySelector(selector);
+      if (!element) return "";
+      const copy = element.cloneNode(true) as Element;
+      copy.querySelectorAll('[class*="gx-"], [data-ax^="gx-"], [id^="gx"], [data-gx-ride]').forEach((part) => part.remove());
+      return words(copy);
+    };
+    const text = (selector: string) => (onlyCamillaParts ? camillaPart(selector) : words(document.querySelector(selector)));
     return JSON.stringify({
       home: visible("home"),
       browser: visible("bwin"),
       app: visible("awin"),
       header: text("#ahdr"),
-      appPage: document.getElementById("apg")?.innerHTML ?? "",
+      appPage: onlyCamillaParts ? camillaPart("#apg") : (document.getElementById("apg")?.innerHTML ?? ""),
       site: text("#pg"),
       notice: text("#axBan"),
-      cards: [...document.querySelectorAll("#home .lc")].map((card) => card.getAttribute("aria-label")).join("|"),
+      cards: onlyCamillaParts ? "" : [...document.querySelectorAll("#home .lc")].map((card) => card.getAttribute("aria-label")).join("|"),
     });
-  });
+  }, view === "camillaParts");
 }
 
-async function camillaJourney(page: Page): Promise<readonly string[]> {
-  const snapshots: string[] = [await journeySnapshot(page)];
+async function camillaJourney(page: Page, view: JourneyView): Promise<readonly string[]> {
+  const snapshots: string[] = [await journeySnapshot(page, view)];
   const step = async (run: () => Promise<void>) => {
     await run();
     await page.waitForTimeout(SETTLE_MS);
-    snapshots.push(await journeySnapshot(page));
+    snapshots.push(await journeySnapshot(page, view));
   };
   await step(() => page.click('#home .lc[data-app="Calendar"]', { position: CARD_CORNER }));
   await step(() => page.click('#ahdr [data-ax="caladd"]'));
@@ -305,29 +315,43 @@ async function camillaJourney(page: Page): Promise<readonly string[]> {
   return snapshots;
 }
 
-async function layerOffCheck(browser: Browser, camillaUrl: string, builtUrl: string): Promise<CheckOutcome> {
+const JOURNEY_RUNS = {
+  layerOff: {
+    query: "?layer=off",
+    view: "exact",
+    matches: (steps: number) => `With ?layer=off, ${steps} steps of her journey (Calendar, a new appointment, Chase to Payment scheduled, Wi-Fi off and on) match her file.`,
+  },
+  layerOn: {
+    query: "",
+    view: "camillaParts",
+    matches: (steps: number) => `With the layer on, her parts of the same ${steps} steps (Calendar, a new appointment, Chase to Payment scheduled, Wi-Fi off and on) match her file.`,
+  },
+} as const satisfies Record<string, { readonly query: string; readonly view: JourneyView; readonly matches: (steps: number) => string }>;
+
+async function journeyCheck(browser: Browser, camillaUrl: string, builtUrl: string, name: keyof typeof JOURNEY_RUNS): Promise<CheckOutcome> {
+  const run = JOURNEY_RUNS[name];
   const camilla = await openPage(browser, camillaUrl);
-  const off = await openPage(browser, `${builtUrl}?layer=off`);
+  const built = await openPage(browser, `${builtUrl}${run.query}`);
   try {
-    const [expected, actual] = await Promise.all([camillaJourney(camilla.page), camillaJourney(off.page)]);
+    const [expected, actual] = await Promise.all([camillaJourney(camilla.page, run.view), camillaJourney(built.page, run.view)]);
     const paid = expected.some((snapshot) => snapshot.includes("Payment scheduled"));
     const differs = expected.findIndex((snapshot, index) => snapshot !== actual[index]);
-    const errors = [...camilla.errors, ...off.errors];
+    const errors = [...camilla.errors, ...built.errors];
     const ok = differs < 0 && paid && errors.length === 0;
     return {
-      name: "layerOff",
+      name,
       ok,
       detail: ok
-        ? `With ?layer=off, ${expected.length} steps of her journey (Calendar, a new appointment, Chase to Payment scheduled, Wi-Fi off and on) match her file.`
+        ? run.matches(expected.length)
         : differs >= 0
-          ? `Step ${differs} differs from her file.`
+          ? `Step ${differs} differs from her file: expected ${expected[differs]}, found ${actual[differs]}.`
           : !paid
             ? "Her Chase journey never reached Payment scheduled."
             : `Page errors: ${errors.join("; ")}`,
     };
   } finally {
     await camilla.page.close();
-    await off.page.close();
+    await built.page.close();
   }
 }
 
@@ -499,7 +523,8 @@ async function check(rootDir: string, shotsDir: string | undefined): Promise<Com
     const camillaUrl = pathToFileURL(path.join(rootDir, protoPaths.camilla)).href;
     const builtUrl = pathToFileURL(out).href;
     try {
-      checks.push(await layerOffCheck(browser, camillaUrl, builtUrl));
+      checks.push(await journeyCheck(browser, camillaUrl, builtUrl, "layerOff"));
+      checks.push(await journeyCheck(browser, camillaUrl, builtUrl, "layerOn"));
       const probe = await openPage(browser, builtUrl);
       checks.push(...(await pageChecks(probe, shotsDir, shots)));
       checks.push(await deadCardCheck(probe));

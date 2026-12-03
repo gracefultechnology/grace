@@ -6,7 +6,7 @@ const CAMILLA_COLLAGE = ['flowers', 'stage', 'garden'];
 const FONT = 'Figtree,Arial,sans-serif';
 const PICTURES = { stage: 'Lily on stage at her recital', flowers: 'the daisies', garden: 'the garden path', program: 'the recital program', lake: 'the lake at sunset', cake: 'the birthday cake', cat: 'the cat by the window' };
 
-const library = { state: new URLSearchParams(location.search).get('photos') === 'failed' ? 'failed' : 'reading' };
+const library = { state: 'reading' };
 const seen = new Set();
 const state = { slide: null, picker: null, undo: null, collageReplaced: false };
 const camillaCollage = (() => {
@@ -25,7 +25,13 @@ function readLibrary() {
     G.render();
   }, READ_LIBRARY_MS);
 }
-if (library.state === 'reading') readLibrary();
+readLibrary();
+LAYER.states('Photos', () => (library.state === 'failed' ? [] : [{
+  label: 'Photos can’t be read',
+  run: () => {
+    library.state = 'failed';
+  },
+}]));
 
 const photos = () => X.files.photos;
 const senderOf = (photo) => {
