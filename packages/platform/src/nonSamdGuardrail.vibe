@@ -14,6 +14,7 @@ import {
   Rejected as NonSamdRejected,
   initial as nonSamdInitial,
   isClinicalQuery,
+  isUrgentTopic,
   machine,
 } from "../gen/platform__nonSamdGuardrails.effect.vibe"
 import {
@@ -77,7 +78,7 @@ export const nonSamdGuardrailFromMachine = Layer.effect(NonSamdGuardrailService,
       return try serial.withPermits(1)(effect {
         const query = classifyHealthQuery(req.queryText)
         const outputCheck = classifyProposedOutput(req.proposedKind, req.responseText)
-        const needsEscalation = isClinicalQuery(query.topic) || query.topic === "EmergencyDistressTopic"
+        const needsEscalation = isClinicalQuery(query.topic) || isUrgentTopic(query.topic)
         if (!outputCheck.allowed && outputCheck.forbiddenKind !== undefined) {
           const blockedStep = try guard.send<Event>({ type: "blockForbiddenOutput", outputKind: outputCheck.forbiddenKind }, req.by)
           if (needsEscalation) {

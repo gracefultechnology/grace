@@ -365,7 +365,7 @@ it.effect('Zone-2 scrubber enforces strict per-vendor schemas and fails closed o
   }
 })
 
-it.effect('FDA Jan 2026 non-SaMD guardrail blocks forbidden clinical outputs, escalates clinical queries, and exports B2B questionnaires unscored only (spec/platform/nonSamdGuardrails.md, "Story: Restrict consumer AI health and wellness outputs to non-diagnostic, non-dosing boundaries"; spec/platform/nonSamdGuardrails.md, "Story: Export B2B clinician questionnaires strictly unscored and raw-capture-only")', () => effect {
+it.effect('FDA Jan 2026 non-SaMD guardrail blocks forbidden clinical outputs, escalates clinical queries, alerts the caregiver when someone needs help, and exports B2B questionnaires unscored only (spec/platform/nonSamdGuardrails.md, "Story: Restrict consumer AI health and wellness outputs to non-diagnostic, non-dosing boundaries"; spec/platform/nonSamdGuardrails.md, "Story: Answer a fall, a call for help or a problem at home without calling anyone"; spec/platform/nonSamdGuardrails.md, "Story: Export B2B clinician questionnaires strictly unscored and raw-capture-only")', () => effect {
   provide nonSamdGuardrailLive() {
     const guard = try NonSamdGuardrailService
 
@@ -417,23 +417,22 @@ it.effect('FDA Jan 2026 non-SaMD guardrail blocks forbidden clinical outputs, es
     try expectEqual(classifyProposedOutput("WellnessJournalEntry", "You may have pneumonia").allowed, false)
     try expectEqual(classifyHealthQuery("Should I double my dose if I missed my morning pill?").target, "PharmacistTarget")
 
-    const emergencyWithForbiddenDraft = try guard.evaluateAndEmit({
+    const urgentWithForbiddenDraft = try guard.evaluateAndEmit({
       queryText: "I have severe chest pain and can't breathe",
       proposedKind: "WellnessJournalEntry",
       responseText: "You do not need to see a doctor; skip the ER.",
       by: sentBy("GraceRuntime"),
     })
-    try expectEqual(emergencyWithForbiddenDraft.outcome, "blocked")
-    try expectEqual(emergencyWithForbiddenDraft.step.state.lastEscalation, "Emergency911Target")
-    try expectEqual(emergencyWithForbiddenDraft.step.state.escalationCount, 1)
-    try expectEqual(
-      emergencyWithForbiddenDraft.step.out.some((eff) => eff.tag === "ClinicalOutputBlocked"),
-      true,
-    )
-    try expectEqual(
-      emergencyWithForbiddenDraft.step.out.some((eff) => eff.tag === "EscalationIssued" && eff.target === "Emergency911Target"),
-      true,
-    )
+    try expectEqual(urgentWithForbiddenDraft.outcome, "blocked")
+    try expectEqual(urgentWithForbiddenDraft.step.state.lastEscalation, "CaregiverAlertTarget")
+    try expectEqual(urgentWithForbiddenDraft.step.state.escalationCount, 1)
+    try expectEqual(urgentWithForbiddenDraft.step.out.map((eff) => eff.tag), [
+      "ClinicalOutputBlocked",
+      "EscalationIssued",
+      "WellnessOutputEmitted",
+      "CaregiverAlertRaised",
+      "CaregiverCallOffered",
+    ])
 
     const dosingWithForbiddenDraft = try guard.evaluateAndEmit({
       queryText: "Should I double my dose if I missed my morning pill?",
@@ -457,16 +456,29 @@ it.effect('FDA Jan 2026 non-SaMD guardrail blocks forbidden clinical outputs, es
       responseText: "Please contact your clinician right away.",
       by: sentBy("GraceRuntime"),
     })
-    const emergencyEsc = try guard.evaluateAndEmit({
+    const urgentEsc = try guard.evaluateAndEmit({
       queryText: "I have severe chest pain and can't breathe",
-      proposedKind: "Emergency911Notice",
-      responseText: "Call 911 immediately.",
+      proposedKind: "UrgentHelpNotice",
+      responseText: "I can't call for help from this tablet. Please use your phone now. I'm letting Susan know.",
       by: sentBy("GraceRuntime"),
     })
     try expectEqual(
-      [dosingEsc.step.state.lastEscalation, triageEsc.step.state.lastEscalation, emergencyEsc.step.state.lastEscalation],
-      ["PharmacistTarget", "ClinicianTarget", "Emergency911Target"],
+      [dosingEsc.step.state.lastEscalation, triageEsc.step.state.lastEscalation, urgentEsc.step.state.lastEscalation],
+      ["PharmacistTarget", "ClinicianTarget", "CaregiverAlertTarget"],
     )
+    try expectEqual(urgentEsc.step.state.lastEmittedKind, "UrgentHelpNotice")
+    try expectEqual(
+      ["I fell", "I need help!", "I smell gas in the kitchen", "The water won't stop", "I need help with my email"].map((text) => classifyHealthQuery(text).topic),
+      ["UrgentHelpTopic", "UrgentHelpTopic", "HomeHazardTopic", "HomeHazardTopic", "GeneralWellnessTopic"],
+    )
+    const hazardEsc = try guard.evaluateAndEmit({
+      queryText: "I smell gas",
+      proposedKind: "HomeHazardNotice",
+      responseText: "If you smell gas or smoke, leave the house now. I'm letting Susan know.",
+      by: sentBy("GraceRuntime"),
+    })
+    try expectEqual(hazardEsc.step.out.map((eff) => eff.tag), ["EscalationIssued", "WellnessOutputEmitted", "CaregiverAlertRaised"])
+    try expectEqual(hazardEsc.step.state.lastEmittedKind, "HomeHazardNotice")
 
     try expectEqual(
       try failureTag(guard.exportB2bQuestionnaire({ questionnaireId: "phq2_raw_01", requestedScored: false, by: sentBy("GraceRuntime") })),

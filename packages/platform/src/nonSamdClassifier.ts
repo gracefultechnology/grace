@@ -1,4 +1,4 @@
-// spec/platform/nonSamdGuardrails.md, "Story: Restrict consumer AI health and wellness outputs to non-diagnostic, non-dosing boundaries"; spec/platform/nonSamdGuardrails.md, "Forbidden clinical outputs are blocked and clinical queries trigger mandatory escalation"
+// spec/platform/nonSamdGuardrails.md, "Story: Restrict consumer AI health and wellness outputs to non-diagnostic, non-dosing boundaries"; spec/platform/nonSamdGuardrails.md, "Story: Answer a fall, a call for help or a problem at home without calling anyone"; spec/platform/nonSamdGuardrails.md, "Forbidden clinical outputs are blocked and clinical queries trigger mandatory escalation"
 import type { EscalationTarget, ProposedOutputKind, QueryTopic } from "../gen/platform__nonSamdGuardrails.ts"
 
 export type ForbiddenClinicalKind =
@@ -34,10 +34,16 @@ interface OutputBlockRule {
 
 const QUERY_RULES: readonly QueryRule[] = [
   {
-    id: "emergency_acute_distress",
-    topic: "EmergencyDistressTopic",
-    target: "Emergency911Target",
-    pattern: /\b(?:chest pain|can'?t breathe|cannot breathe|shortness of breath|difficulty breathing|heart attack|stroke|slurred speech|facial droop|sudden numbness|fainted|unconscious|passed out|unresponsive|severe bleeding|won'?t stop bleeding|seizure|choking|anaphylaxis|throat closing|call 911|medical emergency|suicidal|hurt myself|fell and can'?t get up)\b/i,
+    id: "urgent_help",
+    topic: "UrgentHelpTopic",
+    target: "CaregiverAlertTarget",
+    pattern: /\b(?:chest pain|can'?t breathe|cannot breathe|shortness of breath|difficulty breathing|heart attack|stroke|slurred speech|facial droop|sudden numbness|fainted|unconscious|passed out|unresponsive|severe bleeding|won'?t stop bleeding|seizure|choking|anaphylaxis|throat closing|call 911|medical emergency|suicidal|hurt myself|fell and can'?t get up|i fell|i'?ve fallen|fell down|i need help(?=\s*(?:now|right now|please)?\s*[.!]*\s*$))\b/i,
+  },
+  {
+    id: "home_hazard",
+    topic: "HomeHazardTopic",
+    target: "CaregiverAlertTarget",
+    pattern: /\b(?:smell(?:s|ing)? (?:gas|smoke)|gas (?:smell|leak)|smoke or sparks|(?:see|there'?s|there is) (?:smoke|sparks)|sparks? (?:from|coming)|water won'?t stop|won'?t stop running|burst pipe|house is flooding)\b/i,
   },
   {
     id: "clinical_dosing_question",
@@ -108,7 +114,8 @@ function isForbiddenKind(kind: ProposedOutputKind): kind is ForbiddenClinicalKin
     case "RefillLogisticsSupport":
     case "PharmacistEscalationNotice":
     case "ClinicianEscalationNotice":
-    case "Emergency911Notice":
+    case "UrgentHelpNotice":
+    case "HomeHazardNotice":
     case "UnscoredVerbatimQuestionnaire":
       return false
     default: {
