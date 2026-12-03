@@ -1,7 +1,8 @@
 import type { ComponentProps, ReactNode } from "react";
 import { ArrowLeft, X } from "lucide-react";
 import { cn } from "../lib/cn.ts";
-import { Button, press } from "./Button.tsx";
+import { Button } from "./Button.tsx";
+import { press } from "./buttonStyles.ts";
 
 export type AppTitleProps = ComponentProps<"span"> & {
   /** The app's icon, a Lucide icon at 26px, shown on an accent tile. */

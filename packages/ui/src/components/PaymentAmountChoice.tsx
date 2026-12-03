@@ -1,23 +1,11 @@
 import type { ComponentProps } from "react";
 import { cn } from "../lib/cn.ts";
 import { Button } from "./Button.tsx";
+import { paymentAmountChoiceLabels, type PaymentAmountChoiceLabels } from "./taskLabels.ts";
 import { TaskProblem } from "./TaskProblem.tsx";
 import { TextField } from "./TextField.tsx";
 
-export type PaymentAmountChoiceLabels = {
-  question: string;
-  use: string;
-  keep: string;
-  failed: string;
-  tryAgain: string;
-};
-
-export const paymentAmountChoiceLabels: Omit<PaymentAmountChoiceLabels, "question"> = {
-  use: "Use this amount",
-  keep: "Keep the bill amount",
-  failed: "I couldn't change the amount.",
-  tryAgain: "Shall we try again?",
-};
+export type { PaymentAmountChoiceLabels };
 
 export type PaymentAmountChoiceProps = Omit<ComponentProps<"section">, "onChange"> & {
   /** What Margaret has typed. */

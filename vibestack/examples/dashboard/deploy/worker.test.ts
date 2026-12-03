@@ -1,31 +1,43 @@
-import * as Cloudflare from "@alchemy.run/cloudflare";
+import path from "node:path";
+import type { Providers } from "@alchemy.run/cloudflare/Providers";
 import * as Test from "@alchemy.run/test/Vitest";
 import { expect } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Redacted from "effect/Redacted";
+import { resolveStage, workerOnlyProviders } from "vibestack/alchemy";
 import Stack from "../alchemy.run.ts";
 
+const stage = resolveStage({ mode: "test", cwd: path.resolve(import.meta.dirname, "..") }).stage;
+const providers = await workerOnlyProviders<Providers>({ from: import.meta.url });
+
 const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
-  providers: Cloudflare.providers(),
+  providers,
   dev: true,
+  sidecar: false,
+  stage,
 });
 
 const stack = beforeAll(deploy(Stack));
 afterAll(destroy(Stack));
 
 test(
-  "serves inspector page and health check in local workerd",
+  "serves inspector page, health check, and validates room input in local workerd",
   Effect.gen(function* () {
-    const { url, verified } = yield* stack;
-    expect(verified).toBe(true);
+    const { url } = yield* stack;
+    expect(url).toMatch(/^http:\/\/(?:localhost|127\.0\.0\.1):/);
     const page = yield* HttpClient.get(url);
     expect(page.status).toBe(200);
+    expect(page.headers["x-content-type-options"]).toBe("nosniff");
+    expect(page.headers["x-frame-options"]).toBe("DENY");
     expect(yield* page.text).toContain("Vibestack Dashboard Example");
     const health = yield* HttpClient.get(`${url}/api/health`);
     expect(health.status).toBe(200);
     expect(yield* health.json).toEqual({ ok: true, example: "dashboard" });
+    const badRoom = yield* HttpClient.get(`${url}/api/state?room=${encodeURIComponent("../bad room")}`);
+    expect(badRoom.status).toBe(400);
+    yield* badRoom.text;
   }),
 );
 
@@ -46,17 +58,21 @@ test(
       event: { type: "connect", key: "alpha", sheet: "sheet-1", channel: "#alpha" },
     });
     expect(connect1.status).toBe(200);
+    yield* connect1.text;
 
     const conflict = yield* send("ana", {
       target: "projects",
       event: { type: "connect", key: "beta", sheet: "sheet-2", channel: "#alpha" },
     });
     expect(conflict.status).toBe(409);
+    yield* conflict.text;
 
     const unsigned = yield* post({ event: { type: "create" } });
     expect(unsigned.status).toBe(401);
+    yield* unsigned.text;
     const forged = yield* post({ event: { type: "create" } }, { authorization: "Bearer forged" });
     expect(forged.status).toBe(401);
+    yield* forged.text;
 
     const impersonated = yield* send("clock", { event: { type: "create" }, by: "ana" });
     expect(impersonated.status).toBe(400);
@@ -64,22 +80,27 @@ test(
 
     const clockCreate = yield* send("clock", { event: { type: "create" } });
     expect(clockCreate.status).toBe(409);
+    yield* clockCreate.text;
 
     const create = yield* post(
       { event: { type: "create" } },
       { authorization: `bearer ${Redacted.value(senderTokens.ana)}` },
     );
     expect(create.status).toBe(200);
+    yield* create.text;
 
     const assign = yield* send("ana", { event: { type: "addOwner", id: 1, owner: "ben" } });
     expect(assign.status).toBe(200);
+    yield* assign.text;
 
     const status = yield* send("ana", { event: { type: "setStatus", id: 1, status: "Doing" } });
     expect(status.status).toBe(200);
+    yield* status.text;
 
     for (let i = 0; i < 3; i += 1) {
       const tick = yield* send("clock", { event: { type: "tick" } });
       expect(tick.status).toBe(200);
+      yield* tick.text;
     }
 
     const first = yield* send("notifier", { event: { type: "notify" } });

@@ -3,24 +3,9 @@ import { ArrowUp } from "lucide-react";
 import { cn } from "../lib/cn.ts";
 import { Button } from "./Button.tsx";
 import { rowAction } from "./FieldGroup.tsx";
+import { secretFieldLabels, type SecretFieldLabels } from "./taskLabels.ts";
 
-export type SecretFieldLabels = {
-  placeholder: string;
-  show: string;
-  hide: string;
-  showName: string;
-  hideName: string;
-  send: string;
-};
-
-export const secretFieldLabels: SecretFieldLabels = {
-  placeholder: "Password",
-  show: "Show",
-  hide: "Hide",
-  showName: "Show password",
-  hideName: "Hide password",
-  send: "Send",
-};
+export type { SecretFieldLabels };
 
 /** How a form whose own button sends the secret asks the field for it. */
 export type SecretFieldHandle = { submit: () => void };

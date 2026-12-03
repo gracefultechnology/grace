@@ -1,4 +1,5 @@
 // spec/app/calendarView.md, "Story: Browse my calendar and open an exact occurrence"; spec/app/calendarView.md, "Story: Delete this occurrence or the whole repeating event"; spec/app/calendars.md, "Story: See every calendar together and know where each appointment lives"
+import { sentBy } from "../src/actors.auth.vibe";
 import { Effect } from "effect";
 import { TestClock } from "effect/testing";
 import { act } from "react";
@@ -16,7 +17,6 @@ import { Instances } from "../src/instances.vibe";
 import { client, expire, modelTurns, offsetAt, outage, script, signIn } from "./cloud.vibe";
 import { actOnScreen, homeCalendarLauncher, mockNetworkReach, mountGmail, tapHomeCalendar } from "./screen.tsx";
 import "../src/main.css";
-import { sentBy } from "../src/actors.auth.vibe";
 
 actOnScreen();
 

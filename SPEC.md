@@ -111,6 +111,8 @@ from its name and signature:
 | `pure def leadsToPaid(o: Order, later: Order): bool` | a liveness rule: from every reachable state `o`, every fair run reaches a state `later` that it relates to `o` (`o` itself counts) | a search of simulated traces for a fair run that breaks it ("Liveness", below) |
 | `pure def lawTotalIsNotNegative(xs: List[int]): bool` | a law: true for every value of its parameters | a function proved to return `true`, and sampled by the simulator |
 | `const hash: (str) => int` | an opaque function: a type and no body. The laws in its rule are assumed of it | see [Opaque functions](#opaque-functions) |
+| `type NoteId = str` | a name for a string or an integer | `type NoteId`, which a bare string is and gives, and which no other named string is: in what an event carries, a `SessionId` is not sent for a `NoteId` |
+| `pure def isOpen(p: Phase): bool = p == Draft or p == Open` | a predicate on one plain sum | `isOpen`; and, where it holds of some variants and not of others, the type of those, `OpenPhase` (the predicate's name without `is`, then the sum's). In the Effect adapter `isOpen(p)` narrows `p` to it |
 | `type SecretCard = str` | a secret: a type named `Secret…` | nothing new; `check` keeps its values out of every other place ([Secrets](#secrets)) |
 | `pure def declassifyLast4(c: SecretCard): str` | the one way out for a secret | a function whose result is public; review names it |
 | `pure val idValues = Set(1, 2, 3)` | what the simulator tries for a parameter named `id`. It must be a set whose elements match the parameter type; any supported Quint is allowed in it | nothing: it never reaches TypeScript |
@@ -458,7 +460,7 @@ lists what differs. Each status, and what it asks of the agent, is in the
 [`sync` skill](.agents/skills/sync/SKILL.md).
 
 Who records it is the project's `signOff` setting ([README,
-Commands](README.md#commands)). Off, the default, every `check`
+Configuration](README.md#configuration)). Off, the default, every `check`
 records what moved once nothing else fails, and lists it, in full, under
 `review` as passing rows: the diff of `spec/lock.json` and of the specs is the
 record. On, each item fails `review` until a person reads it and runs `pnpm
@@ -565,8 +567,10 @@ package imports no other package for it and publishes it with its `gen/`:
   `Order & Accepted<"index", { type: "hold" }>`: still an `Order` to code that
   wants one. `fileReceipt("index", "notice", held)` then has the type
   `Receipt<"index", "notice", "hold">`, and a function that wants the receipt
-  of `pay` refuses it. A copy of a proof, by a spread or through JSON, keeps
-  the type and is not the proof: `fileReceipt` throws on it.
+  of `pay` refuses it. A copy of a proof, by a spread or through JSON, is not
+  the proof and does not have its type; where a cast gives it one,
+  `fileReceipt` throws on it. `fileReceipt` names its machine first, and
+  takes no other machine's proof.
 - **A state that is a number, a boolean or a string carries no proof**, and
   comes back as it is. Keep the state in a record where a receipt is wanted.
 - **A sender is made in one place.** `apply`, `send` and `receive` take the
@@ -576,6 +580,21 @@ package imports no other package for it and publishes it with its `gen/`:
   reads that module to see how the program knows who is asking.
   `parseSender` and `decodeSender` return the bare sender type, for replaying
   a stored log through `step`; what they return is not a `Sender`.
+- **A sender is one the guard can admit.** Where the sender type is a plain
+  sum, `gen/<name>.ts` exports `admits`: for each transition, the senders
+  that its guard's conditions on `by` alone do not refuse, read off the guard's
+  top-level `and`. `canHold(o, by) = by == Staff and o.status == Pending`
+  gives `hold: ["Staff"]`, and `send({ type: "hold" }, by)` then takes a
+  `Sender<"Staff">` and no other. A condition that also reads the state or
+  another parameter, such as `by == Owner or o.open`, refuses nobody in the
+  table, since some state may satisfy it: `admits` says who can never send an
+  event, and `enabled` still decides who may now. A sender known only when
+  the program runs, read from a session or a stored log, is one of any, and
+  goes with its event through `receive`, which takes every signed-in sender. Write what depends on the
+  sender alone as its own conjunct, or as a definition of `by` alone
+  (`mayDrive(by) and …`), for the table to see it. `SentBy<Event, typeof
+  admits, "Person">` of `gen/_machine.ts` is the events one sender can
+  send, and `Bare<…>` the names of those that carry nothing more.
 - **The lint holds what types cannot.** `vibestackConfig` of
   `vibestack/eslint`, or `machineRules(files)` in a config written by hand,
   refuses an import of `prove` outside `gen/`

@@ -7,11 +7,12 @@ import { InstallationChanged } from "./installed.ts";
 import { NEEDS_DAFNY, exec, relativeTo, serve, stamp, writeWhole } from "./run.ts";
 
 const SIMULATOR = path.join(import.meta.dirname, `simulator${path.extname(import.meta.filename)}`);
+const LSC_WORKER = path.join(import.meta.dirname, `lsc-worker${path.extname(import.meta.filename)}`);
 const TABLE = "table.json";
 const SHARED_THRESHOLD = 4096;
 
 /** A file a tool reads: its text, and what of the text decides the run, which is what the run is remembered under. */
-export interface Input { text: string; key: string; sharedKey?: string }
+export interface Input { text: string; key: string; sharedKey?: string; binaryFrom?: string }
 
 export interface ActOptions { maxCores?: number }
 
@@ -108,6 +109,7 @@ const TOOLS = {
   },
   lsc: {
     launcher: "lsc",
+    script: LSC_WORKER,
     answered: (_args: string[], r: Ran) => declined(r) || (r.ok && Object.keys(r.files).some((f) => f.endsWith(".dfy.gen"))),
   },
   dafny: {
@@ -141,9 +143,13 @@ export async function act(memory: Memory, tool: keyof typeof TOOLS, args: string
   let installed = launcher && installedProgram(memory.root, launcher);
   if (launcher && !installed) throw new Error(`${launcher} is not installed; run pnpm install`);
   const exe = installed?.exe ?? dafnyLauncher();
-  const scriptOf = (program: typeof installed) => script && (program?.isolated?.script ?? script);
-  const idOf = (program: NonNullable<typeof installed>) => program.id && program.id + (script ? ` ${executableDigest(scriptOf(program)!)}` : "");
-  const since = script && stamp([scriptOf(installed)!]);
+  const scriptOf = (program: typeof installed) => script && (tool === "lsc" ? program?.isolated?.script : (program?.isolated?.script ?? script));
+  const idOf = (program: NonNullable<typeof installed>) => {
+    const selected = scriptOf(program);
+    return program.id && program.id + (selected ? ` ${executableDigest(selected)}` : "");
+  };
+  let activeScript = scriptOf(installed);
+  let since = activeScript && stamp([activeScript]);
   const id = installed ? idOf(installed) : await verifierIdentity();
   const evaluates = (tool === "quint" || tool === "simulator") && args[0] === "run";
   const inputs = Object.keys(files).sort();
@@ -159,6 +165,8 @@ export async function act(memory: Memory, tool: keyof typeof TOOLS, args: string
       stableInstallation(false);
       throw new InstallationChanged();
     }
+    activeScript = scriptOf(installed);
+    since = activeScript && stamp([activeScript]);
     const recoveredId = idOf(installed);
     if (recoveredId !== id) at = await entry(memory.root, "action", subject, { program: recoveredId, ...key }, evaluates);
   }
@@ -176,7 +184,17 @@ export async function act(memory: Memory, tool: keyof typeof TOOLS, args: string
     }
     for (const [f, input] of Object.entries(files)) {
       const target = path.join(where, f);
-      if (sharedDir && (input.sharedKey !== undefined || f === TABLE || f.endsWith(".dfy") || input.text.length >= SHARED_THRESHOLD)) {
+      if (input.binaryFrom) {
+        try {
+          fs.linkSync(input.binaryFrom, target);
+        } catch {
+          try {
+            fs.copyFileSync(input.binaryFrom, target, fs.constants.COPYFILE_FICLONE);
+          } catch {
+            fs.copyFileSync(input.binaryFrom, target);
+          }
+        }
+      } else if (sharedDir && (input.sharedKey !== undefined || f === TABLE || f.endsWith(".dfy") || input.text.length >= SHARED_THRESHOLD)) {
         writeSharedInput(sharedDir, target, input);
       } else {
         fs.writeFileSync(target, input.text);
@@ -184,7 +202,7 @@ export async function act(memory: Memory, tool: keyof typeof TOOLS, args: string
     }
     const began = performance.now();
     const isolated = installed?.isolated;
-    const selected = script ? scriptOf(installed) : isolated?.entry;
+    const selected = activeScript ?? isolated?.entry;
     const env = isolated ? isolatedEnv() : undefined;
     const priority = tool === "quint" || tool === "simulator" ? 0 : 2;
     const flags = isolated ? ["--no-global-search-paths"] : [];
@@ -195,7 +213,7 @@ export async function act(memory: Memory, tool: keyof typeof TOOLS, args: string
       : coresIdx >= 0
         ? (granted: number) => granted > 1 ? args.with(coresIdx + 1, String(granted)) : args
         : args;
-    const r = await (script ? serve(isolated ?? installed!, selected!, flags, env, { cwd: where, args }, memory.actionSignal, priority, since || undefined)
+    const r = await (activeScript ? serve(isolated ?? installed!, activeScript, flags, env, { cwd: where, args }, memory.actionSignal, priority, since || undefined)
       : exec(selected ? process.execPath : exe, execArgs, where, env, undefined, memory.actionSignal, priority, { global: true, slots: maxCores }))
       .catch((e: Error) => { throw new Error(`${tool} could not be run (${exe}): ${e.message}; ${tool === "dafny" ? NEEDS_DAFNY : "run pnpm install"}`); });
     const written = fs.readdirSync(where, { withFileTypes: true }).filter((f) => f.isFile() && !Object.hasOwn(files, f.name)).map((f) => f.name).sort();
@@ -204,7 +222,7 @@ export async function act(memory: Memory, tool: keyof typeof TOOLS, args: string
       files: Object.fromEntries(written.map((f) => [f, fs.readFileSync(path.join(where, f), "utf8")])) };
     if (!ran.stopped && answered(args, ran)) {
       if (installed) {
-        if (stableInstallation(!script || stamp([selected!]) === since)) store(memory, at, ran, { program: installed, began });
+        if (stableInstallation(!activeScript || stamp([activeScript]) === since)) store(memory, at, ran, { program: installed, began });
       } else store(memory, at, ran, "dafny");
     }
     return ran;
