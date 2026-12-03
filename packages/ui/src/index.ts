@@ -132,7 +132,7 @@ export * from "./components/TextField.tsx";
 export * from "./components/Textarea.tsx";
 export * from "./components/TextScale.tsx";
 export * from "./components/ThinkingDots.tsx";
-export * from "./components/Toast.tsx";
+export * from "./components/Notice.tsx";
 export * from "./components/UnreadDot.tsx";
 export * from "./components/UserBubble.tsx";
 export * from "./components/ValueCards.tsx";

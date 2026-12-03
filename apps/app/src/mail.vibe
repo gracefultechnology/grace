@@ -69,8 +69,8 @@ export const headerFor = (board: Board, held: Held | undefined, id: number, m: M
 }
 const operationTime = /^send-\d+-([0-9a-z]+)-/
 export const queuedAt = (operationId: string) => parseInt(operationTime.exec(operationId)?.[1] ?? "", 36)
-const noteFor = "2600 millis"
-const undoFor = "6 seconds"
+const noteFor = "8 seconds"
+const undoFor = "10 seconds"
 
 function settled(before: Mailbox, after: Mailbox): { change: MessageChange; record: MessageRecord }[] {
   return after.messages.flatMap((record) => {

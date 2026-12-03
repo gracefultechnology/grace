@@ -5,7 +5,7 @@
 import { createClefDecisionsClient } from "@elizaos/cloud";
 import { AppWindow, AskGraceButton, besideRail, Button, CaptionStrip, type CaptionStripProps, HomeScreen, type HomeScreenProps, ListRow, PortalContainerProvider, Rail, RailButton, RailPopover, SleepScreen, Slider, Spinner, TextScale, WifiSignal, WifiSlash, cn } from "@repo/ui";
 import { Effect, ManagedRuntime } from "effect";
-import { CalendarDays, Check, House, KeyRound, Mail, Settings as Gear, Volume2, VolumeX, Wifi } from "lucide-react";
+import { CalendarDays, Check, House, KeyRound, Mail, Settings as Gear, Volume2, VolumeX } from "lucide-react";
 import { type ReactNode, Suspense, useCallback, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { type Assistance, keyboardCaptionVisible } from "../gen/app__assistant.ts";
 import { activeTab, tabUrl } from "../gen/app__browser.ts";
@@ -27,8 +27,9 @@ import { Files } from "./Files.tsx";
 import { Grace } from "./Grace.tsx";
 import { ManagedRead } from "./ManagedRead.tsx";
 import { type HomeCards, ManagedReads, surfaceOwner } from "./managedReads.vibe";
-import { NetworkMark, networkReading, NetworkStepWords, networkStepEvent } from "./NoInternet.tsx";
-import { NoticeBanner, Notices } from "./Notices.tsx";
+import { NetworkMark, networkReading, networkStepWords, networkStepEvent } from "./NoInternet.tsx";
+import { showJoinedNetwork, showNetworkList } from "./Wifi.tsx";
+import { NoticeLayerContext, Notices } from "./Notices.tsx";
 import { OverPage, PageBackdrop, PageMeasurer } from "./PageLayer.tsx";
 import { PasswordsApp } from "./PasswordsApp.tsx";
 import { Settings } from "./Settings.tsx";
@@ -47,7 +48,6 @@ import {
   isRuntimePrimed,
   nextAppointment,
   primeRuntime,
-  reminderNotice,
   sameArray,
   shallowEqual,
   useAccountIds,
@@ -118,7 +118,7 @@ const visitSettings: WorkspaceEvent = { type: "visit", destination: "DeviceSetti
 const openGraceEvent: WorkspaceEvent = { type: "openGrace" };
 const toggleWifiEvent: WorkspaceEvent = { type: "togglePopover", popover: "WifiPopover" };
 const toggleVolumeEvent: WorkspaceEvent = { type: "togglePopover", popover: "VolumePopover" };
-const toggleAskEvent: WorkspaceEvent = { type: "togglePopover", popover: "AskPopover" };
+const closeGraceEvent: WorkspaceEvent = { type: "closeGrace" };
 const dismissPopoverEvent: WorkspaceEvent = { type: "dismissPopover" };
 const networkSettingsEvent: WorkspaceEvent = { type: "chooseSettingsPage", page: "NetworkSettings" };
 const showChatEvent: WorkspaceEvent = { type: "interact", input: { tag: "ShowChat" } };
@@ -243,7 +243,6 @@ const selectRailSlice = (workspace: Workspace | undefined) => {
     canWifi: enabled(workspace, toggleWifiEvent, "Person"),
     canVolume: enabled(workspace, toggleVolumeEvent, "Person"),
     canOpenGrace: enabled(workspace, openGraceEvent, "Person"),
-    canAskNote: enabled(workspace, toggleAskEvent, "Person"),
   };
 };
 
@@ -251,8 +250,6 @@ const sameOptionalSlice = <T extends Record<string, unknown>>(a: T | undefined, 
   a === b || (a !== undefined && b !== undefined && shallowEqual(a, b));
 
 function popoverLayout(anchor: number) {
-  const fromBottom = window.innerHeight - anchor;
-  if (anchor > 0 && fromBottom < 300) return { bottom: 20, arrowBottom: Math.max(58, fromBottom - 20) };
   const top = anchor > 0 ? Math.max(20, anchor - 58) : 20;
   return { top, arrowTop: anchor > 0 ? Math.max(58, anchor - top) : 58 };
 }
@@ -264,7 +261,7 @@ function VolumePopover({ anchor }: { anchor: number }) {
   if (!volume) return null;
   const layout = popoverLayout(anchor);
   return (
-    <RailPopover className="left-3" {...layout} icon={volume.muted ? <VolumeX size={30} strokeWidth={2} /> : <Volume2 size={30} strokeWidth={2} />} title="Volume"
+    <RailPopover className="left-3" {...layout} title="Volume"
       value={volume.muted ? "Muted" : `${volume.volume}%`} onClose={() => { if (enabled(current(), dismissPopoverEvent, "Person")) void send(dismissPopoverEvent); }}
       note={volume.muted ? "Grace will show her words on screen while you’re muted." : "Grace’s voice, videos and sounds all use this volume."}
       actions={<Button variant={volume.muted ? "prominent" : "tinted"} size="pill" disabled={!canMuteToggle} onClick={() => {
@@ -292,48 +289,35 @@ const selectWifiPopoverSlice = (workspace: Workspace | undefined) => workspace &
   canStep: enabled(workspace, networkStepEvent(workspace.device.connectivity), "Person"),
 };
 
-function WifiPopover({ anchor, wifiSsid }: { anchor: number; wifiSsid: string | null }) {
+// spec/app/shell.md, "Wi-Fi with no internet offers Get help, every other lost connection offers Connect"
+function WifiPopover({ anchor, wifiSsid, strength }: { anchor: number; wifiSsid: string | null; strength: string | undefined }) {
   const slice = useWorkspaceSelector(selectWifiPopoverSlice, sameOptionalSlice);
   const { current, send } = useWorkspaceActions();
   if (!slice) return null;
   const online = slice.connectivity === "Online";
   const layout = popoverLayout(anchor);
+  const leaveFor = (page: WorkspaceEvent, after?: () => void) => {
+    if (enabled(current(), closeGraceEvent, "Person")) void send(closeGraceEvent);
+    void send(page).then(after);
+  };
+  const another = () => leaveFor(networkSettingsEvent, showNetworkList);
+  const step = <Button variant="prominent" size="pill" disabled={!slice.canStep} onClick={() => leaveFor(networkStepEvent(slice.connectivity))}>{networkStepWords(slice.connectivity)}</Button>;
   return (
-    <RailPopover className="left-3" {...layout} icon={online ? <Wifi size={30} strokeWidth={2} /> : <NetworkMark connectivity={slice.connectivity} />} title="Wi-Fi"
-      value={wifiWords[slice.connectivity]} onClose={() => { if (enabled(current(), dismissPopoverEvent, "Person")) void send(dismissPopoverEvent); }}
-      note={online ? undefined : "Grace, email and websites need it."}
-      actions={online ? (
-        <Button variant="tinted" size="pill" disabled={!slice.canNetworkSettings} onClick={() => void send(networkSettingsEvent)}>Choose another network</Button>
-      ) : (
-        <Button variant="prominent" size="pill" disabled={!slice.canStep} onClick={() => void send(networkStepEvent(slice.connectivity))}><NetworkStepWords connectivity={slice.connectivity} /></Button>
-      )}>
-      {online && <ListRow className="mt-[18px] bg-glass/70" leading={<Check size={30} strokeWidth={2.6} aria-hidden className="shrink-0 text-ok" />} title={wifiSsid ?? "Internet connection"} subtitle="Strong signal" />}
-      {slice.connectivity === "WifiOnly" && <ListRow className="mt-[18px] bg-glass/70" leading={<NetworkMark connectivity={slice.connectivity} />} title={wifiSsid ?? "Your Wi-Fi"} subtitle="Connected, but no internet" />}
+    <RailPopover className="left-3" {...layout} title="Wi-Fi" onClose={() => { if (enabled(current(), dismissPopoverEvent, "Person")) void send(dismissPopoverEvent); }}
+      actions={online ? <Button variant="tinted" size="pill" disabled={!slice.canNetworkSettings} onClick={another}>Choose another network</Button>
+        : slice.connectivity === "WifiOnly" ? <>{step}<Button variant="tinted" size="pill" disabled={!slice.canNetworkSettings} onClick={another}>Choose another network</Button></> : step}>
+      {online && <ListRow className="mt-[18px] bg-muted" leading={<Check size={30} strokeWidth={2.6} aria-hidden className="shrink-0 text-ok" />} title={wifiSsid ?? "Internet connection"}
+        subtitle={strength ? `Connected · ${strength} signal` : "Connected"} chevron={wifiSsid !== null} onClick={wifiSsid === null ? undefined : () => leaveFor(networkSettingsEvent, showJoinedNetwork)} />}
+      {slice.connectivity === "WifiOnly" && <ListRow className="mt-[18px] bg-muted" leading={<NetworkMark connectivity={slice.connectivity} />} title={wifiSsid ?? "Your Wi-Fi"} subtitle="Connected, but no internet" />}
+      {!online && slice.connectivity !== "WifiOnly" && <p className="mt-3 text-body leading-[26px] font-medium text-muted-foreground">{wifiWords[slice.connectivity]}</p>}
     </RailPopover>
-  );
-}
-
-const selectAskNote = (workspace: Workspace | undefined) => workspace && {
-  connectivity: workspace.device.connectivity,
-  canStep: enabled(workspace, networkStepEvent(workspace.device.connectivity), "Person"),
-};
-
-function AskPopover({ anchor }: { anchor: number }) {
-  const slice = useWorkspaceSelector(selectAskNote, sameOptionalSlice);
-  const { current, send } = useWorkspaceActions();
-  if (!slice) return null;
-  const layout = popoverLayout(anchor);
-  return (
-    <RailPopover className="left-3" {...layout} icon={<NetworkMark connectivity={slice.connectivity} />} title="Grace is offline"
-      onClose={() => { if (enabled(current(), dismissPopoverEvent, "Person")) void send(dismissPopoverEvent); }}
-      note={slice.connectivity === "WifiOnly" ? "Your Wi-Fi is connected, but the internet isn’t coming through. Grace will be right back when it does." : "Grace needs the internet to talk. Connect to Wi-Fi and she’ll be right back."}
-      actions={<Button variant="prominent" size="pill" disabled={!slice.canStep} onClick={() => void send(networkStepEvent(slice.connectivity))}><NetworkStepWords connectivity={slice.connectivity} /></Button>} />
   );
 }
 
 const railSignal = networkReading((plugin) => plugin.getWifiState().then((state) => (state.connected && typeof state.rssi === "number" ? signalBars(state.rssi) : undefined)));
 
 const strengthWords = ["no", "weak", "good", "strong"];
+const strengthName = [undefined, "Weak", "Good", "Strong"];
 
 function railWifi(connectivity: Connectivity, bars: number | undefined): { icon: ReactNode; label: string } {
   switch (connectivity) {
@@ -388,23 +372,21 @@ function RailSection() {
         date={railDate.format(now)}
         status={<RailButton icon={wifi.icon} label="Wi-Fi" aria-label={wifi.label} {...toggle("WifiPopover", slice.canWifi)} />}
         footer={<RailButton icon={<Gear {...tile} />} label="Settings" selected={!popoverOpen && !slice.covered && slice.surface === "DeviceSettings"} disabled={!slice.canSettings} onClick={() => void send(visitSettings)} />}
-        ask={slice.privateSurface ? undefined : <AskGraceButton selected={!slice.websiteKeyboard && slice.graceOpen} offline={!slice.online && !slice.graceOpen} glow={slice.graceOpen ? "off" : "rest"}
-          onClick={(event) => {
-            if (slice.canAskNote && !slice.graceOpen) {
-              const { top, height } = event.currentTarget.getBoundingClientRect();
-              setAnchor(top + height / 2);
-              void send(toggleAskEvent);
-            } else if (slice.canOpenGrace) void send(openGraceEvent);
+        ask={slice.privateSurface ? undefined : <AskGraceButton selected={!slice.websiteKeyboard && slice.graceOpen} offline={!slice.online} glow={slice.graceOpen ? "off" : "rest"}
+          onClick={() => {
+            if (enabled(current(), dismissPopoverEvent, "Person")) void send(dismissPopoverEvent);
+            if (slice.canOpenGrace) void send(openGraceEvent);
+            else if (enabled(current(), showChatEvent, "Person")) void send(showChatEvent);
           }} />}>
         <RailButton icon={<House {...tile} />} label="Home" selected={!popoverOpen && !slice.covered && slice.surface === "Home"} disabled={!slice.canHome} onClick={() => void send(visitHome)} />
         <RailButton icon={slice.muted ? <VolumeX {...tile} /> : <Volume2 {...tile} />} label="Volume" {...toggle("VolumePopover", slice.canVolume)} />
       </Rail>
       {popoverOpen && (
-        <OverPage className={cn(besideRail, "inset-y-0 right-0 z-[5]")} onPointerDown={(event) => {
+        <OverPage className={cn(besideRail, "inset-y-0 right-0 z-[20] bg-grace-ink/28")} onPointerDown={(event) => {
           if (event.target === event.currentTarget && enabled(current(), dismissPopoverEvent, "Person")) void send(dismissPopoverEvent);
         }}>
           <div ref={bindPopoverEscape} hidden />
-          {slice.railPopover === "VolumePopover" ? <VolumePopover anchor={anchor} /> : slice.railPopover === "AskPopover" ? <AskPopover anchor={anchor} /> : <WifiPopover anchor={anchor} wifiSsid={wifiSsid} />}
+          {slice.railPopover === "VolumePopover" ? <VolumePopover anchor={anchor} /> : <WifiPopover anchor={anchor} wifiSsid={wifiSsid} strength={bars ? strengthName[bars] : undefined} />}
         </OverPage>
       )}
     </>
@@ -547,7 +529,6 @@ function HomeSurface({ bottom, docked, keyboard, covered }: { bottom: number; do
         <WithCalendars keys={calKeys}>{(calendars) => (
           <HomeScreen className="inset-0"
             bottomInset={Math.max(0, bottom - 6)}
-            banner={<NoticeBanner reminders={accounts && ours ? reminderNotice(accounts, calendars, nowMs, calendarActions, slice.canCalendar) : undefined} />}
             layout={docked ? (keyboard > 0 ? "greeting" : "compact") : "full"} {...under(covered)} greeting={greeting} line="Here’s your day"
             calendar={{
               weekday,
@@ -709,6 +690,7 @@ function Screen() {
   const keyboard = useKeyboardHeight();
   const [graceHeight, setGraceHeight] = useState(260);
   const [portalContainer, setPortalContainer] = useState<HTMLDivElement | null>(null);
+  const [noticeLayer, setNoticeLayer] = useState<HTMLDivElement | null>(null);
   const [portalActive, setPortalActive] = useState(false);
   const portalContainerRef = useRef<HTMLDivElement | null>(null);
   const bindPortal = useCallback((element: HTMLDivElement | null) => {
@@ -756,20 +738,19 @@ function Screen() {
 
   if (!slice) return null;
   const bottom = keyboard + (slice.docked ? 6 + graceHeight + 6 : slice.showCaption ? 6 + 80 + 6 : 6);
-  const toastAbove = slice.covered ? keyboard + 92 : bottom - 6;
 
   return (
     <TextScaleBridge>
       <div ref={bindKeys} data-benchmark-observable={slice.benchmarkObservable} className="fixed inset-0 overflow-clip font-sans text-foreground select-none">
         <div className="contents" {...under(slice.sleeping)}>
-          <PortalContainerProvider container={portalContainer}>
+          <NoticeLayerContext value={noticeLayer}><PortalContainerProvider container={portalContainer}>
             <PageBackdrop className="absolute inset-0 bg-gradient-frame-soft" />
             <RailSection />
             <ActiveSurface surface={slice.surface} bottom={bottom} docked={slice.docked} keyboard={keyboard} covered={slice.covered} sleeping={slice.sleeping} />
-            {!slice.privateSurface && !slice.sleeping && <Notices above={toastAbove} />}
+            {!slice.privateSurface && !slice.sleeping && <div ref={setNoticeLayer} className="group/notices contents"><Notices keyboard={keyboard} /></div>}
             {slice.showCaption && <CaptionSection keyboard={keyboard} />}
             {!slice.privateSurface && !slice.websiteKeyboard && !slice.sleeping && <Grace onHeightChange={setGraceHeight} />}
-          </PortalContainerProvider>
+          </PortalContainerProvider></NoticeLayerContext>
           {portalActive && <OverPage aria-hidden className="fixed inset-0 z-[29] pointer-events-none" />}
           <div ref={bindPortal} className="relative z-30 isolate" />
         </div>

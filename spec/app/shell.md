@@ -46,7 +46,7 @@ type Readiness = Starting | Ready | StartupFailed | Sleeping
 type Surface = Home | Calendar | Email | Browser | Files | Passwords | DeviceSettings
 type Connectivity = Offline | Scanning | NoNetworks | Connecting | Online | CaptivePortal | WrongPassword | ConnectionFailed | WifiOnly
 type HomePage = MainCards | FilesCard | PasswordsCard
-type RailPopover = NoPopover | WifiPopover | VolumePopover | AskPopover
+type RailPopover = NoPopover | WifiPopover | VolumePopover
 type SettingsPage = TextSizeSettings | BrightnessSettings | VoiceSettings | NetworkSettings | NetworkHelpSettings | EmailCalendarSettings | AccountSettings | AboutSettings
 type Shell = {
   readiness: Readiness,
@@ -145,7 +145,7 @@ pure def chooseSettingsPage(s: Shell, page: SettingsPage): Shell = {
   contextVersion: s.contextVersion + 1
 }
 pure def canTogglePopover(s: Shell, popover: RailPopover): bool =
-  s.readiness == Ready and popover != NoPopover and (popover == AskPopover implies s.connectivity != Online)
+  s.readiness == Ready and popover != NoPopover
 pure def togglePopover(s: Shell, popover: RailPopover): Shell = {
   ...s, railPopover: if (s.railPopover == popover) NoPopover else popover,
   contextVersion: s.contextVersion + 1
@@ -165,21 +165,16 @@ pure def sometimesEmailCalendarSettingsIsReachable(s: Shell): bool =
 
 `WifiOnly` is a tablet that is on a Wi‑Fi network through which no internet
 comes, as when the internet company has an outage. Connecting again would not
-help, so wherever the tablet offers its one step, Home's banner, the rail's
-notes, Email, the browser's offline page, Grace's grey message and the Wi‑Fi
+help, so wherever the tablet offers its one step, the notice on the screen, the rail's
+note, Email, the browser's offline page, Grace's grey message and the Wi‑Fi
 page, the step is Get help instead of Connect. Get help opens a page under
 Settings › Wi‑Fi with what to try and Check again; Back returns to Wi‑Fi. The
 page goes when the tablet is no longer on Wi‑Fi without internet. The rail's
 mark is then full with a red exclamation point, never struck through.
 
-One step shows at a time: while the Wi‑Fi or Ask Grace note is open Home's
-banner has no button, and while Grace's window is open there is no offline
-banner, since her window says it.
-
 ```quint
 pure def networkStep(connectivity: Connectivity): SettingsPage =
   if (connectivity == WifiOnly) NetworkHelpSettings else NetworkSettings
-pure def noteHasTheStep(s: Shell): bool = s.railPopover == WifiPopover or s.railPopover == AskPopover
 pure def lawTheNetworkStepIsOpen(s: Shell): bool =
   s.readiness == Ready implies canChooseSettingsPage(s, networkStep(s.connectivity))
 pure def alwaysNetworkHelpIsForWifiWithoutInternet(s: Shell): bool =
@@ -188,27 +183,18 @@ pure def sometimesNetworkHelpShown(s: Shell): bool =
   s.surface == DeviceSettings and s.settingsPage == NetworkHelpSettings
 ```
 
-### Offline, Ask Grace opens a note instead of Grace
+### Offline, Ask Grace opens her chat
 
 Grace's voice is in the cloud, so while the tablet is not connected she
-cannot answer. The Ask Grace orb then greys and stops moving, and a tap
-opens a note beside it, rather than Grace, saying she needs the internet to
-talk, with the tablet’s one step, Connect or Get help. Once the tablet is back
-online the note closes by itself and the orb opens Grace again.
-
-```quint
-pure def lawAskNoteOnlyOffline(s: Shell): bool =
-  canTogglePopover(s, AskPopover) implies s.connectivity != Online
-pure def alwaysAskNoteOnlyWhileOffline(s: Shell): bool =
-  s.railPopover == AskPopover implies s.connectivity != Online
-pure def sometimesAskNoteShown(s: Shell): bool = s.railPopover == AskPopover
-```
+cannot answer. The Ask Grace orb then greys and stops moving, and a tap still
+opens her chat, where her earlier messages are and what she types waits to be
+sent. Ask Grace closes an open rail note.
 
 ## Story: Know why a Home card is empty
 
 > As a person using Grace, I want each Home card to say what is in it or why
 > it is empty, never to go blank, and to be told a cause that empties several
-> cards once, in Home’s banner, with its one fix. I want Grace to show me what
+> cards once, in the notice, with its one fix. I want Grace to show me what
 > she can do where a card has nothing yet.
 
 Each card keeps its shape when empty: faded rows where rows would be, dashed
@@ -320,8 +306,7 @@ reasoning works; manual navigation remains available.
 ```quint
 pure def setConnectivity(s: Shell, connectivity: Connectivity): Shell = {
   ...s, connectivity: connectivity, contextVersion: s.contextVersion + 1,
-  settingsPage: if (connectivity != WifiOnly and s.settingsPage == NetworkHelpSettings) NetworkSettings else s.settingsPage,
-  railPopover: if (connectivity == Online and s.railPopover == AskPopover) NoPopover else s.railPopover
+  settingsPage: if (connectivity != WifiOnly and s.settingsPage == NetworkHelpSettings) NetworkSettings else s.settingsPage
 }
 pure def setReasoningAvailability(s: Shell, available: bool): Shell = {
   ...s, reasoningAvailable: available, contextVersion: s.contextVersion + 1

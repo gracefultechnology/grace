@@ -472,6 +472,18 @@ pure def canAnswerAgain(a: Assistant, token: int, by: C::ConversationActor): boo
   isVisible(a) and C::canAnswerAgain(a.conversation, token, by)
 pure def answerAgain(a: Assistant, token: int, by: C::ConversationActor): Assistant =
   { ...a, conversation: C::answerAgain(a.conversation, token, by) }
+pure def canWaitToSend(a: Assistant, revision: int, by: C::ConversationActor): bool =
+  isVisible(a) and C::canWaitToSend(a.conversation, revision, by)
+pure def waitToSend(a: Assistant, revision: int, by: C::ConversationActor): Assistant =
+  { ...a, conversation: C::waitToSend(a.conversation, revision, by) }
+pure def canRemoveWaiting(a: Assistant, position: int, text: str, by: C::ConversationActor): bool =
+  isVisible(a) and C::canRemoveWaiting(a.conversation, position, text, by)
+pure def removeWaiting(a: Assistant, position: int, text: str, by: C::ConversationActor): Assistant =
+  { ...a, conversation: C::removeWaiting(a.conversation, position, text, by) }
+pure def canForgetOutage(a: Assistant, token: int, by: C::ConversationActor): bool =
+  isVisible(a) and C::canForgetOutage(a.conversation, token, by)
+pure def forgetOutage(a: Assistant, token: int, by: C::ConversationActor): Assistant =
+  { ...a, conversation: C::forgetOutage(a.conversation, token, by) }
 pure def canSilence(a: Assistant, token: int, by: C::ConversationActor): bool =
   isVisible(a) and C::canSilence(a.conversation, token, by)
 pure def silence(a: Assistant, token: int, by: C::ConversationActor): Assistant =

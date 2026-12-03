@@ -1,6 +1,6 @@
 // spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/conversation.md, "Talk and the wake phrase open cloud capture only for the current exchange"; spec/app/conversation.md, "Listening waits for her first word for as long as Grace is open"; spec/app/wake.md, "Story: Call Grace from any app or while the screen sleeps"
 import { Machine as PasswordViews, type GuideMic } from "../gen/app.effect.vibe"
-import { failureWhile, firstWordLimitMs, sendsHerVoice, showsHeardWords, speechFailureText, toldByTablet, voiceDisclosure } from "../gen/app__conversation.effect.vibe"
+import { failureWhile, firstWordLimitMs, sendsHerVoice, showsHeardWords, speechFailureText, voiceDisclosure } from "../gen/app__conversation.effect.vibe"
 import type { SpeechFailure } from "../gen/app__conversation.ts"
 import { Machine as Setup, type Setup as SetupState } from "../gen/app__setup.effect.vibe"
 import { Machine as Workspaces, canDetectWake, listeningAfterWake, localPasswordCommands, priorWindow, privateSurfaceActive, type Workspace } from "../gen/app__workspace.effect.vibe"
@@ -66,6 +66,11 @@ export service SpeechActions {
   readonly heard: SubscriptionRef.SubscriptionRef<Heard>
   readonly spoken: SubscriptionRef.SubscriptionRef<Spoken>
   setUpWake(acknowledged?: VoiceNotice): (VoiceNotice | undefined)!!
+}
+
+// spec/app/conversation.md, "Without the internet, only something blocked shows the no-internet message, and typed messages wait"
+export function talkNeedsInternet(state: Workspace) {
+  return !privateSurfaceActive(state) && state.device.surface !== "Browser" && state.device.connectivity !== "Online"
 }
 
 export function mayOfferTalk(state: Workspace) {
@@ -290,7 +295,7 @@ effect function runSpeech(native: boolean, workspace: Workspaces.Shape, mic: Ref
     }
     if (conversation.turn !== "Speaking" || speaking?.token === conversation.generation || finishedToken === conversation.generation) return
     try stopPlayback()
-    const last = conversation.messages.findLast((message) => !toldByTablet(message))
+    const last = conversation.messages.at(-1)
     if (last?.author !== "GraceMessage") return
     const output = phrases(last.text)
     if (output.length === 0) return
@@ -465,28 +470,44 @@ effect function onEachOpening(workspace: Workspaces.Shape, listen: (token: numbe
   })
 }
 
-// spec/app/conversation.md, "Losing the connection, or Send without it, shows the no-internet message and keeps the draft"
-effect function watchConnection(workspace: Workspaces.Shape, said: Ref.Ref<Heard>, replies: Conversation.Shape, cutOff: Ref.Ref<boolean>) {
+// spec/app/conversation.md, "Without the internet, only something blocked shows the no-internet message, and typed messages wait"
+effect function watchConnection(workspace: Workspaces.Shape, said: Ref.Ref<Heard>, cutOff: Ref.Ref<boolean>, micLost: Ref.Ref<boolean>) {
   let before = try workspace.get()
   try Stream.runForEach(workspace.changes, effect (now) => {
     const was = before
     before = now
-    const wasOnline = was.device.connectivity === "Online"
-    const online = now.device.connectivity === "Online"
-    if (wasOnline === online) return
-    if (online) {
-      if (now.assistant.presentation !== "Closed") try replies.resume(try Ref.getAndSet(cutOff, false))
-      return
-    }
-    const { conversation } = was.assistant
+    if (was.device.connectivity !== "Online" || now.device.connectivity === "Online" || was.assistant.presentation === "Closed") return
+    const { conversation, activity } = was.assistant
     const words = try Ref.getAndSet(said, undefined)
-    try Ref.set(cutOff, conversation.turn === "Speaking")
+    const speaking = conversation.turn === "Speaking" && conversation.origin !== "OpeningLine"
+    try Ref.set(cutOff, speaking)
+    try Ref.set(micLost, conversation.voice)
+    if (now.assistant.conversation.voice) workspace.send({ type: "interact", input: { tag: "StopVoice" } }, sentBy("Person")) catch () => undefined
     const talking = conversation.voice && conversation.turn === "Listening" && words?.token === conversation.generation && !localPasswordCommands(now.device)
     const { generation: token, draft } = (try workspace.get()).assistant.conversation
-    if (!talking || words === undefined) return try tellNoInternet(workspace)
+    if (!talking || words === undefined) {
+      if (speaking || conversation.turn === "Thinking" || activity === "DoingWork" || activity === "WebsiteWait") try tellNoInternet(workspace)
+      return
+    }
     const text = draft === "" ? words.words : `${draft} ${words.words}`
     const kept = workspace.send({ type: "interact", input: { tag: "KeepHeard", token, text } }, sentBy("Host")) catch () => undefined
     try tellNoInternet(workspace, kept !== undefined)
+  })
+}
+
+// spec/app/conversation.md, "Back online, waiting messages and a missed question get one answer, or Grace says her cut-off reply again"
+effect function watchReturn(workspace: Workspaces.Shape, replies: Conversation.Shape, cutOff: Ref.Ref<boolean>, micLost: Ref.Ref<boolean>, listen: Effect.Effect<unknown, unknown>) {
+  const steps = Stream.changes(Stream.map(workspace.changes, (state) => {
+    const { device, assistant: { presentation, keyboard, conversation } } = state
+    if (presentation === "Closed") return "Closed"
+    if (device.connectivity !== "Online" || !device.reasoningAvailable || conversation.turn !== "Ready" || conversation.voice) return "Wait"
+    if (conversation.outage !== "") return "Resume"
+    return keyboard === "NoKeyboard" && mayOfferTalk(state) ? "Listen" : "Wait"
+  }))
+  try Stream.runForEach(steps, effect (next) => {
+    if (next === "Closed") try Ref.set(micLost, false)
+    if (next === "Resume") try replies.resume(try Ref.getAndSet(cutOff, false))
+    if (next === "Listen" && (try Ref.getAndSet(micLost, false))) try fork.scoped Effect.ignore(listen)
   })
 }
 
@@ -661,6 +682,7 @@ export const graceSpeech = (native: boolean, wake?: WakePort) => Layer.effect(Sp
   const heard = try SubscriptionRef.make<Heard>(undefined)
   const said = try Ref.make<Heard>(undefined)
   const cutOff = try Ref.make(false)
+  const micLost = try Ref.make(false)
   const connected = try SubscriptionRef.make<number | "Talk" | null>(null)
   const spoken = try SubscriptionRef.make<Spoken>(undefined)
   const replies = try Conversation
@@ -787,6 +809,10 @@ export const graceSpeech = (native: boolean, wake?: WakePort) => Layer.effect(Sp
   try addFinalizer(() => closeMic())
   const listen = (acknowledged?: VoiceNotice, onOpen?: number) => opening.withPermits(1)(effect {
     const state = try workspace.get()
+    if (onOpen === undefined && state.device.connectivity !== "Online" && state.assistant.presentation !== "Closed") {
+      try tellNoInternet(workspace)
+      return undefined
+    }
     if (!mayOfferTalk(state) || state.assistant.presentation === "Closed" || state.assistant.conversation.voice || !(try pageVisible())) return undefined
     const guide = localPasswordCommands(state.device)
     if (onOpen !== undefined && (state.assistant.conversation.generation !== onOpen || !state.device.microphoneAllowed || guide)) return undefined
@@ -835,7 +861,8 @@ export const graceSpeech = (native: boolean, wake?: WakePort) => Layer.effect(Sp
     return undefined
   })
   try fork.scoped onEachOpening(workspace, (token) => listen(undefined, token), replies, openingCapture, cutOff)
-  try fork.scoped watchConnection(workspace, said, replies, cutOff)
+  try fork.scoped watchConnection(workspace, said, cutOff, micLost)
+  try fork.scoped watchReturn(workspace, replies, cutOff, micLost, listen())
   if (native) try fork.scoped keepSpeechReady(workspace)
   return {
     wakeStatus, heard, spoken,

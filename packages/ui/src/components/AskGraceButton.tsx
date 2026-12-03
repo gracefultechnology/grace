@@ -9,7 +9,7 @@ export type AskGraceButtonProps = ComponentProps<"button"> & {
   selected?: boolean;
   /** The orb's glow: `welcome` pulses at start-up, `rest` while Grace is closed, `off` while she is open. */
   glow?: GraceOrbProps["glow"];
-  /** The tablet is offline, so Grace cannot talk: the orb greys and stops moving, and a tap explains instead of opening her. */
+  /** The tablet is offline, so Grace cannot talk: the orb greys and stops moving. A tap still opens her chat. */
   offline?: boolean;
   /** The button's name while `offline`. */
   offlineLabel?: string;

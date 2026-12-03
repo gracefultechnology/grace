@@ -182,7 +182,7 @@ async function signInToGrace() {
 }
 
 it("Connect the email I already use", async () => {
-  // spec/app/accounts.md, "Accounts start empty and each address is on the tablet once"; spec/app/mailboxes.md, "The Home Email card says No email added yet, Last updated only while it can’t update, or how many are new"; spec/app/notices.md, "Home shows one banner, for the first cause: no Wi-Fi, a signed-out account, no email, then a reminder"
+  // spec/app/accounts.md, "Accounts start empty and each address is on the tablet once"; spec/app/mailboxes.md, "The Home Email card says No email added yet, Last updated only while it can’t update, or how many are new"; spec/app/notices.md, "One notice says what needs her: a reminder, no internet, a signed-out account, then no email"
   await expect.element(emailCard()).toHaveAccessibleName("Email No email added yet");
   await expect.element(page.getByText("Add your email")).toBeVisible();
 
@@ -376,7 +376,7 @@ it("Choose what each email brings and take it off the tablet", async () => {
   await tap(page.getByRole("button", { name: "Back to Email & calendar" }));
   await expect.element(row(outlook)).toBeVisible();
 
-  // spec/app/accounts.md, "Signing in again renews the same account"; spec/app/notices.md, "Home shows one banner, for the first cause: no Wi-Fi, a signed-out account, no email, then a reminder"
+  // spec/app/accounts.md, "Signing in again renews the same account"; spec/app/notices.md, "One notice says what needs her: a reminder, no internet, a signed-out account, then no email"
   await Effect.runPromise(Effect.provide(expire(cloud, secret, outlook), client));
   await closeSettings();
   await tap(page.getByRole("button", { name: /^Email/ }));

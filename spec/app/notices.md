@@ -1,18 +1,22 @@
-# Toasts, banners and Android notifications
+# Notices and Android notifications
 
 Every short message Grace puts in front of the person comes through this one
-owner: the toast at the bottom of the screen ("Moved to Trash" with Undo,
-"Saved to Files", "Back online", a due reminder on a screen other than Home),
-the banner at the top of Home (not connected to the internet, an email to
-sign in to again, no email added, a due reminder) and the Android notification for a reminder that comes due while
-Grace is not in front. The calendar, Email, Files, Settings and the
-connection raise notices here; each still owns what its notice is about.
-[The calendar view](./calendarView.md) owns whether a reminder is shown and
-alone dismisses one, [Email](./email.md) owns the Undo it offers and
+owner and looks the same: one white card, centered 24 pixels above the bottom
+edge of the screen, over everything, on every screen. Nothing under it moves.
+It has an icon, a title, sometimes one line, at most two buttons and always a
+✕. It tells what just happened ("Moved to Trash" with Undo, "Saved to Files",
+"Back online") or what needs her (a due reminder, no internet, an email to
+sign in to again, no email added). A reminder that comes due while Grace is
+not in front is an Android notification. The calendar, Email, Files, Settings
+and the connection raise notices here; each still owns what its notice is
+about. [The calendar view](./calendarView.md) owns whether a reminder is shown
+and alone dismisses one, [Email](./email.md) owns the Undo it offers and
 withdraws it when it no longer applies, and [the shell](./shell.md) owns
-whether the tablet is online.
+whether the tablet is online. The rules call what just happened a toast and
+what needs her a banner; on the screen both are the one notice, and only one
+shows: the toast first, then the banner.
 
-The prototype's toasts are all raised here: "Saved to your calendar" and
+The prototype's messages are all raised here: "Saved to your calendar" and
 "Deleted" with the event's title from the calendar
 (`prototype/Grace Prototype.html:2173–2176`), "Connected to" with the
 network's name from the Wi-Fi page (`:2035`), "The internet isn't connected.
@@ -39,36 +43,34 @@ aloud only when the person asks her to.
 ### One toast shows at a time and the others wait their turn in order
 
 A notice is raised by its source with what it is about (a message, an event,
-a file) and at most one action: Undo, from Email or Settings, or See details,
-which only a reminder's toast has and only the reminder rule below raises.
-"Back online" is raised only by the connection rule below. A new toast joins
-the end of the line; while one is showing the others wait, and when it
-closes the next in line shows, so toasts show first come, first shown. A
-toast waiting shows as soon as nothing stops it. The toast sits 24 pixels
-above compact Grace, or above the bottom edge when she is closed or expanded
-(`Grace Prototype.html:1826`).
+a file) and at most one action: Undo, from Email or Settings. "Back online" is
+raised only by the connection rule below. A new toast joins the end of the
+line; while one is showing the others wait, and when it closes the next in
+line shows, so toasts show first come, first shown. A toast waiting shows as
+soon as nothing stops it.
 
 ```quint
 type NoticeActor = Person | App | Host
 type Source = Calendar | Email | Files | Connectivity | Settings
-type Offer = NoOffer | Undo | SeeDetails
+type Offer = NoOffer | Undo
 type Place = Home | OtherScreen | Background
 type Notice = { id: int, source: Source, offer: Offer, subject: str }
+type BannerKind = NoBanner | OfflineBanner | SignInBanner | AddEmailBanner | ReminderBanner
+type Banner = { kind: BannerKind, subject: str }
 type Notices = {
   shown: List[Notice], waiting: List[Notice], nextId: int,
-  place: Place, expanded: bool, blocked: bool, online: bool,
-  signIn: str, noEmail: bool,
+  place: Place, toldInChat: bool, blocked: bool, online: bool,
+  signIn: str, noEmail: bool, closed: List[Banner],
   reminders: List[str], androidNotifications: List[str], spoken: int
 }
 pure val initial: Notices = {
   shown: List(), waiting: List(), nextId: 0,
-  place: Home, expanded: false, blocked: false, online: true,
-  signIn: "", noEmail: false,
+  place: Home, toldInChat: false, blocked: false, online: true,
+  signIn: "", noEmail: false, closed: List(),
   reminders: List(), androidNotifications: List(), spoken: 0
 }
 pure def offerFits(source: Source, offer: Offer): bool =
-  offer == NoOffer or (offer == Undo and (source == Email or source == Settings)) or
-    (offer == SeeDetails and source == Calendar)
+  offer == NoOffer or source == Email or source == Settings
 pure def isBackOnline(x: Notice): bool = x.source == Connectivity and x.subject == "online"
 pure def withShown(shown: List[Notice], n: Notices): Notices =
   if (shown.length() == 0 and not(n.blocked) and n.place != Background and n.waiting.length() > 0)
@@ -80,7 +82,7 @@ pure def withNotice(source: Source, offer: Offer, subject: str, n: Notices): Not
     waiting: n.waiting.append({ id: n.nextId, source: source, offer: offer, subject: subject }),
     nextId: n.nextId + 1 })
 pure def canRaise(n: Notices, source: Source, offer: Offer, subject: str, by: NoticeActor): bool =
-  by == App and subject != "" and offer != SeeDetails and offerFits(source, offer) and
+  by == App and subject != "" and offerFits(source, offer) and
     not(isBackOnline({ id: n.nextId, source: source, offer: offer, subject: subject }))
 pure def raise(n: Notices, source: Source, offer: Offer, subject: str, by: NoticeActor): Notices =
   withNotice(source, offer, subject, n)
@@ -118,22 +120,16 @@ pure def alwaysEachNoticeHasItsOwnNumber(n: Notices): bool =
 
 ### A toast stays its whole lifetime unless the person closes it or acts
 
-A toast without an action stays 2.6 seconds and one with Undo stays 6
-seconds, as in the prototype (`Grace Prototype.html:1826`). A reminder's
-toast, with See details, also stays 6 seconds; this departs from the
-prototype, whose reminder toast has no button and stays 2.6 seconds
-(`Grace Prototype.html:2275`), so that the person has time to reach See
-details. The host's timer closes only the toast showing now, and never
-before that toast's lifetime; the time counts from when it was last shown.
-The person may close the toast showing or press its action at any time; the
-prototype's toasts have no close control, and this one is added so that a
-toast never stands in the person's way. Pressing the action closes the
-toast, and the host sends the action to the toast's source: Undo to Email's
-or Settings' undo, See details to the calendar view's reminder. Every closed
+A toast without an action stays 8 seconds and one with Undo stays 10 seconds,
+long enough to read and act on without hurry. The host's timer closes only the
+toast showing now, and never before that toast's lifetime; the time counts
+from when it was last shown. The person may close the toast showing or press
+its action at any time, and pressing the action closes it. The host sends the
+action to the toast's source: Undo to Email's or Settings' undo. Every closed
 Undo toast is reported to its source, which then withdraws that Undo.
 
 ```quint
-pure def lifetimeMs(offer: Offer): int = if (offer == NoOffer) 2600 else 6000
+pure def lifetimeMs(offer: Offer): int = if (offer == NoOffer) 8000 else 10000
 pure def isShown(n: Notices, id: int): bool = n.shown.some(x => x.id == id)
 pure def canExpire(n: Notices, id: int, elapsed: int, by: NoticeActor): bool =
   by == Host and isShown(n, id) and n.shown.every(x => elapsed >= lifetimeMs(x.offer))
@@ -150,7 +146,7 @@ pure def lawOnlyTheShownToastCloses(n: Notices, id: int, elapsed: int, by: Notic
 pure def lawNoToastClosesEarly(n: Notices, id: int, elapsed: int, by: NoticeActor): bool =
   n.shown.some(x => elapsed < lifetimeMs(x.offer)) implies not(canExpire(n, id, elapsed, by))
 pure val idValues = Set(0, 1, 2)
-pure val elapsedValues = Set(1000, 2600, 6000)
+pure val elapsedValues = Set(1000, 8000, 10000)
 ```
 
 ### A source takes back a notice that no longer applies
@@ -163,19 +159,16 @@ showing the next in line shows. So an Undo whose message has moved on never
 shows.
 
 ```quint
-pure def leaves(x: Notice, id: int, reminder: str): bool =
-  x.id != id and not(x.offer == SeeDetails and x.subject == reminder)
-pure def withoutNotices(id: int, reminder: str, n: Notices): Notices =
-  withShown(n.shown.select(x => leaves(x, id, reminder)),
-    { ...n, waiting: n.waiting.select(x => leaves(x, id, reminder)) })
+pure def leaves(x: Notice, id: int): bool = x.id != id
+pure def withoutNotice(id: int, n: Notices): Notices =
+  withShown(n.shown.select(x => leaves(x, id)), { ...n, waiting: n.waiting.select(x => leaves(x, id)) })
 pure def canWithdraw(n: Notices, id: int, by: NoticeActor): bool =
   by == App and queued(n).some(x => x.id == id)
-pure def withdraw(n: Notices, id: int, by: NoticeActor): Notices = withoutNotices(id, "", n)
-pure def lawRemovingLeavesTheRestInOrder(id: int, reminder: str, n: Notices): bool =
-  queued(withoutNotices(id, reminder, n)) == queued(n).select(x => leaves(x, id, reminder))
+pure def withdraw(n: Notices, id: int, by: NoticeActor): Notices = withoutNotice(id, n)
+pure def lawRemovingLeavesTheRestInOrder(id: int, n: Notices): bool =
+  queued(withoutNotice(id, n)) == queued(n).select(x => leaves(x, id))
 pure def lawAWithdrawnNoticeIsGone(n: Notices, id: int, by: NoticeActor): bool =
   not(queued(withdraw(n, id, by)).some(x => x.id == id))
-pure val reminderValues = Set("", "event")
 ```
 
 ## Story: Never have a decision covered
@@ -186,7 +179,7 @@ pure val reminderValues = Set("", "event")
 ### No notice shows over a commitment review or a website's question
 
 While a commitment review (a payment, a sent email, a booking) or a website's
-own question is open, no toast and no banner shows. A toast that was showing
+own question is open, no notice shows. A toast that was showing
 goes back to the front of the line and shows again, with its whole lifetime,
 once the decision is closed; the others keep waiting behind it.
 
@@ -202,82 +195,110 @@ pure def lawCoveringKeepsTheLine(n: Notices, blocked: bool, by: NoticeActor): bo
 pure def sometimesAToastWaitsForADecision(n: Notices): bool = n.blocked and n.waiting.length() > 0
 ```
 
-## Story: See what needs me on Home
+## Story: See what needs me, wherever I am
 
-> As a person coming back to Home, I want to see at once if the internet is
-> down or something is coming up.
+> As a person using Grace, I want to see at once, on any screen, if the
+> internet is down, an account needs me or something is coming up.
 
-### Home shows one banner, for the first cause: no Wi-Fi, a signed-out account, no email, then a reminder
+### One notice says what needs her: a reminder, no internet, a signed-out account, then no email
 
-The banner sits at the top of Home, hidden while Grace is expanded, while
-the tablet sleeps and while a decision is open (`Grace Prototype.html:1927–1936`).
-A cause that leaves several cards without news is said once, here, with its
-one fix, and the cards say only that they are not up to date. One banner
-shows at a time, the first of:
+One shows at a time, on every screen, the first of:
 
-- the tablet is not connected: "Not connected to the internet" over "Grace,
-  email and websites need it.", with Connect, which opens Settings › Wi‑Fi;
+- the reminder that came due first and is not yet dismissed, with its
+  event's title, day, time and place, and See details;
+- the tablet has no internet: "No internet right now", or "Connected, but no
+  internet" on Wi‑Fi, over "Grace and email need it.", with Connect or Get
+  help, which opens its Settings page;
 - an account whose shown Email or Calendar needs her to sign in again: "<Name> needs you
   to sign in" over "Until you do, new email and appointments won't come
   in.", with Sign in, which opens that account's sign-in;
-- no email shows its mail, because none was added, each one's Email is
-  off, or a signed-in tablet's Grace account may not read Google mail:
+- on Home only, with Grace closed, no email shows its mail, because none was added, each one's
+  Email is off, or a signed-in tablet's Grace account may not read Google mail:
   "Add your email" over "Then your messages, appointments and photos show
-  up here.", with Add email, which opens Settings › Email & calendar;
-- the reminder that came due first and is not yet dismissed, with its
-  event's title, day, time and place, See details and Dismiss.
+  up here.", with Add email, which opens Settings › Email & calendar.
+
+It stays until what it reports ends, she presses its button or she closes it;
+it has no timer. One she closed returns the next day, or when its cause
+happens again: a new loss of the internet, another account. The ✕ on a
+reminder asks the calendar to dismiss it, and the notice stays until the
+calendar does. A cause that leaves several cards without news is said once,
+here, and the cards say only that they are not up to date.
+
+With no internet nothing that needs it is asked of her. The no-internet notice hides while Grace's window is open with her chat already saying
+so. Email, the browser and Settings › Wi‑Fi say it themselves, so there the
+host closes it after 8 seconds.
 
 The host tells this owner which account to name and whether any email shows
 its mail, as it tells it whether the tablet is online. [Email across
 accounts](./mailboxes.md) decides whether any email shows its mail and which
 shown mailbox needs sign-in. [Calendars across accounts](./calendars.md)
 supplies the account for a shown calendar that needs sign-in when no shown
-mailbox needs sign-in. A banner stays until what it reports ends; it has no timer.
+mailbox needs sign-in.
 
 ```quint
-type BannerKind = NoBanner | OfflineBanner | SignInBanner | AddEmailBanner | ReminderBanner
-type Banner = { kind: BannerKind, subject: str }
+pure def isClosed(kind: BannerKind, subject: str, n: Notices): bool =
+  n.closed.includes({ kind: kind, subject: subject })
+pure def reminderFirst(n: Notices): bool =
+  n.reminders.length() > 0 and not(isClosed(ReminderBanner, n.reminders.head(), n))
 pure def bannerOf(n: Notices): Banner =
-  if (n.place != Home or n.expanded or n.blocked) { kind: NoBanner, subject: "" }
-  else if (not(n.online)) { kind: OfflineBanner, subject: "" }
-  else if (n.signIn != "") { kind: SignInBanner, subject: n.signIn }
-  else if (n.noEmail) { kind: AddEmailBanner, subject: "" }
-  else if (n.reminders.length() > 0) { kind: ReminderBanner, subject: n.reminders.head() }
+  if (n.place == Background or n.blocked) { kind: NoBanner, subject: "" }
+  else if (reminderFirst(n)) { kind: ReminderBanner, subject: n.reminders.head() }
+  else if (not(n.online) and not(n.toldInChat) and not(isClosed(OfflineBanner, "", n))) { kind: OfflineBanner, subject: "" }
+  else if (n.online and n.signIn != "" and not(isClosed(SignInBanner, n.signIn, n))) { kind: SignInBanner, subject: n.signIn }
+  else if (n.online and n.noEmail and n.place == Home and not(isClosed(AddEmailBanner, "", n))) { kind: AddEmailBanner, subject: "" }
   else { kind: NoBanner, subject: "" }
-pure def canExpand(n: Notices, expanded: bool, by: NoticeActor): bool = by == Host
-pure def expand(n: Notices, expanded: bool, by: NoticeActor): Notices = { ...n, expanded: expanded }
+pure val noticeClosesItselfMs = 8000
+pure def canCloseBanner(n: Notices, kind: BannerKind, by: NoticeActor): bool =
+  kind != NoBanner and bannerOf(n).kind == kind and (by == Person or (by == Host and kind == OfflineBanner))
+pure def closeBanner(n: Notices, kind: BannerKind, by: NoticeActor): Notices =
+  { ...n, closed: n.closed.append(bannerOf(n)) }
+pure def canStartDay(n: Notices, by: NoticeActor): bool = by == Host
+pure def startDay(n: Notices, by: NoticeActor): Notices = { ...n, closed: List() }
+pure def canObserveChat(n: Notices, told: bool, by: NoticeActor): bool = by == Host
+pure def observeChat(n: Notices, told: bool, by: NoticeActor): Notices = { ...n, toldInChat: told }
 pure def canObserveAccounts(n: Notices, signIn: str, noEmail: bool, by: NoticeActor): bool = by == Host
 pure def observeAccounts(n: Notices, signIn: str, noEmail: bool, by: NoticeActor): Notices =
-  { ...n, signIn: signIn, noEmail: noEmail }
-pure def alwaysOneCauseInOrder(n: Notices): bool =
+  { ...n, signIn: signIn, noEmail: noEmail,
+    closed: n.closed.select(b => (b.kind == SignInBanner implies b.subject == signIn) and (b.kind == AddEmailBanner implies noEmail)) }
+pure def alwaysTheNoticeShownIsTrue(n: Notices): bool =
   val shown = bannerOf(n)
-  ((shown.kind != NoBanner and shown.kind != OfflineBanner) implies n.online) and
-  ((shown.kind == AddEmailBanner or shown.kind == ReminderBanner) implies n.signIn == "") and
-  (shown.kind == ReminderBanner implies not(n.noEmail))
+  (shown.kind == OfflineBanner implies not(n.online)) and
+  (shown.kind == SignInBanner implies shown.subject == n.signIn) and
+  (shown.kind == AddEmailBanner implies (n.noEmail and n.place == Home)) and
+  (shown.kind == ReminderBanner implies n.reminders.includes(shown.subject))
 pure def sometimesOfflineBanner(n: Notices): bool = bannerOf(n).kind == OfflineBanner
 pure def sometimesSignInBanner(n: Notices): bool = bannerOf(n).kind == SignInBanner
 pure def sometimesAddEmailBanner(n: Notices): bool = bannerOf(n).kind == AddEmailBanner
 pure def sometimesReminderBanner(n: Notices): bool = bannerOf(n).kind == ReminderBanner
+pure def sometimesBannerClosed(n: Notices): bool = n.closed.length() > 0
 pure val signInValues = Set("", "Gmail")
 ```
 
 ### Coming back online is told once, in a toast
 
-When the connection returns, the offline banner goes and the toast "Back
-online" says so once (`Grace Prototype.html:2132`). Nothing else raises
-"Back online". Losing the connection, or hearing again that it is still up
-or still down, raises no toast: the banner says it on Home, and Email and
-the browser say it where they need it.
+When the connection returns, the no-internet notice goes and "Back online",
+"Grace can talk again.", says so once, on every screen. Nothing else raises
+"Back online". The no-internet notice appears 2 seconds after the connection
+is lost, or as soon as Wi‑Fi without internet is certain, so a short drop is
+never told, either way. A new drop takes "Back online" away at once, and the
+notice of an earlier drop that she closed shows again.
 
 ```quint
 pure def canObserveConnection(n: Notices, online: bool, by: NoticeActor): bool = by == Host
+pure def droppedLine(x: Notice, online: bool): bool = online or not(isBackOnline(x))
 pure def observeConnection(n: Notices, online: bool, by: NoticeActor): Notices =
-  if (online and not(n.online)) withNotice(Connectivity, NoOffer, "online", { ...n, online: true })
-  else { ...n, online: online }
+  if (online == n.online) n
+  else if (online) withNotice(Connectivity, NoOffer, "online",
+    { ...n, online: true, closed: n.closed.select(b => b.kind != OfflineBanner) })
+  else withShown(n.shown.select(x => droppedLine(x, false)),
+    { ...n, online: false, waiting: n.waiting.select(x => droppedLine(x, false)) })
 pure def sometimesBackOnline(n: Notices): bool = n.online and queued(n).some(x => isBackOnline(x))
 pure def stepBackOnlineIsToldOnce(before: Notices, via: str, after: Notices): bool =
-  (via == "observeConnection" and not(after.online and not(before.online))) implies
+  (via == "observeConnection" and after.online == before.online) implies
     queued(after) == queued(before)
+pure def stepADropTakesBackOnlineAway(before: Notices, via: str, after: Notices): bool =
+  (via == "observeConnection" and not(after.online) and before.online) implies
+    queued(after).every(x => not(isBackOnline(x)))
 pure def stepOnlyReconnectingSaysBackOnline(before: Notices, via: str, after: Notices): bool =
   queued(after).every(x => (isBackOnline(x) and x.id >= before.nextId) implies
     (via == "observeConnection" and after.online and not(before.online)))
@@ -288,17 +309,13 @@ pure def stepOnlyReconnectingSaysBackOnline(before: Notices, via: str, after: No
 > As a person, I want a reminder that comes due to reach me on Home, on any
 > other screen and when Grace is not in front, and to dismiss it once.
 
-### A due reminder is a banner on Home, a toast elsewhere and an Android notification in the background
+### A due reminder is a notice on every screen and an Android notification in the background
 
-On Home a reminder that comes due is the banner. On any other screen it is
-also the toast "Reminder: " with the title, the day and the time
-(`Grace Prototype.html:2275`), here with See details, and the banner is
-waiting on Home. A reminder's toast already showing when the person comes
-back to Home stays out its lifetime while the banner shows the same reminder.
-When Grace is not in front, or the tablet sleeps, every reminder that is due
-and not dismissed is an Android notification with the same words, whether it
-came due there or before Grace left the front, and the banner is waiting on
-Home. Tapping the notification brings Grace forward on Home and removes it
+A reminder that comes due shows as the notice, over any screen. When Grace is
+not in front, or the tablet sleeps, every reminder that is due and not
+dismissed is an Android notification with the same words, whether it came due
+there or before Grace left the front, and the notice is waiting when she is
+back. Tapping the notification brings Grace forward on Home and removes it
 from Android.
 
 ```quint
@@ -307,7 +324,6 @@ pure def canRemind(n: Notices, subject: str, by: NoticeActor): bool =
 pure def remind(n: Notices, subject: str, by: NoticeActor): Notices = {
   val due = { ...n, reminders: n.reminders.append(subject) }
   if (n.place == Background) { ...due, androidNotifications: n.androidNotifications.append(subject) }
-  else if (n.place == OtherScreen) withNotice(Calendar, SeeDetails, subject, due)
   else due
 }
 pure def canOpenAndroidNotification(n: Notices, subject: str, by: NoticeActor): bool =
@@ -316,36 +332,31 @@ pure def openAndroidNotification(n: Notices, subject: str, by: NoticeActor): Not
   { ...n, place: Home, androidNotifications: n.androidNotifications.select(r => r != subject) }
 pure def alwaysNotificationsAreDueReminders(n: Notices): bool =
   n.androidNotifications.every(r => n.reminders.includes(r))
-pure def alwaysReminderToastsAreDue(n: Notices): bool =
-  queued(n).every(x => x.offer == SeeDetails implies n.reminders.includes(x.subject))
 pure def alwaysEveryDueReminderReachesAndroidInTheBackground(n: Notices): bool =
   n.place == Background implies n.reminders.every(r => n.androidNotifications.includes(r))
-pure def sometimesReminderToast(n: Notices): bool = n.shown.some(x => x.offer == SeeDetails)
 pure def sometimesAndroidNotification(n: Notices): bool = n.androidNotifications.length() > 0
 ```
 
 ### Only the calendar dismisses a reminder, and then it is gone everywhere
 
-Closing a reminder's toast, like Dismiss on its banner, on the event or on
-the notification, asks the calendar view to dismiss the reminder. The toast
-closes either way; the reminder leaves Home and Android only when the
-calendar view dismisses it, which it refuses while a deletion question is
-open, being stored or failed. Closing or acting on a toast, or its timer
-running out, dismisses nothing here. When the calendar view dismisses a
-reminder it is gone everywhere at once: from the banner, from Android's
-notifications and from the line of toasts.
+The ✕ on a reminder's notice, like Dismiss on the event or on the Android
+notification, asks the calendar view to dismiss the reminder. It leaves the
+screen and Android only when the calendar view dismisses it, which it refuses
+while a deletion question is open, being stored or failed. Nothing else here
+dismisses it. When the calendar view dismisses a reminder it is gone
+everywhere at once.
 
 ```quint
 pure def canDismissReminder(n: Notices, subject: str, by: NoticeActor): bool =
   by == App and n.reminders.includes(subject)
 pure def withoutReminder(subject: str, n: Notices): Notices = { ...n,
   reminders: n.reminders.select(r => r != subject),
-  androidNotifications: n.androidNotifications.select(r => r != subject) }
+  androidNotifications: n.androidNotifications.select(r => r != subject),
+  closed: n.closed.select(b => not(b.kind == ReminderBanner and b.subject == subject)) }
 pure def dismissReminder(n: Notices, subject: str, by: NoticeActor): Notices =
-  withoutNotices(n.nextId, subject, withoutReminder(subject, n))
+  withoutReminder(subject, n)
 pure def reminderGone(n: Notices, subject: str): bool =
-  not(n.reminders.includes(subject)) and not(n.androidNotifications.includes(subject)) and
-    not(queued(n).some(x => x.offer == SeeDetails and x.subject == subject))
+  not(n.reminders.includes(subject)) and not(n.androidNotifications.includes(subject))
 pure def lawDismissedEverywhere(n: Notices, subject: str, by: NoticeActor): bool =
   canDismissReminder(n, subject, by) implies reminderGone(dismissReminder(n, subject, by), subject)
 pure def lawOnlyTheCalendarDismisses(n: Notices, id: int, elapsed: int, by: NoticeActor): bool =
@@ -387,9 +398,9 @@ pure def alwaysNoToastInTheBackground(n: Notices): bool =
 
 ### Grace reads a notice aloud only when the person asks
 
-Grace never speaks a toast, a banner or a notification of her own accord.
-When the person asks her to read what is on the screen, she reads the toast
-showing, or else the banner, once.
+Grace never speaks a notice or a notification of her own accord.
+When the person asks her to read what is on the screen, she reads the one
+showing, once.
 
 ```quint
 pure def canReadAloud(n: Notices, by: NoticeActor): bool =

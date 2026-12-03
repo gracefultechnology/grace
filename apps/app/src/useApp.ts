@@ -1023,7 +1023,7 @@ export function useCalendarActions(): CalendarActions | undefined {
   return actions;
 }
 
-export type HomeReminderNotice = { title: string; line: string; toast: string; seeDetails: boolean; dismiss: boolean };
+export type HomeReminderNotice = { title: string; line: string; seeDetails: boolean; dismiss: boolean };
 export type HomeReminders = (subject: string) => HomeReminderNotice | undefined;
 
 const homeWeekdays = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -1092,7 +1092,6 @@ export function reminderNotice(registry: AccountsState, views: readonly Calendar
     return {
       title: d.title,
       line: [day + at, d.location.split(" · ")[0]].filter(Boolean).join(" · "),
-      toast: `${d.title} ${day === "Today" || day === "Tomorrow" ? day.toLowerCase() : day}${at}`,
       seeDetails: visiting && opensOccurrence(views, r, "Reminder"),
       dismiss: box.can({ type: "changeOccurrence", id: r.identity.occurrenceId, command: { tag: "DismissReminder" } }),
     };

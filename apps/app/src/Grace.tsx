@@ -8,10 +8,10 @@ import {
 import { Effect, Exit } from "effect";
 import { Fragment, memo, type ReactNode, useCallback, useMemo, useRef, useState } from "react";
 import type { Outcome as CommitmentOutcome } from "../gen/app__commitment.ts";
-import { offersConnect, toldByTablet } from "../gen/app__conversation.ts";
+import { showsOutage } from "../gen/app__conversation.ts";
 import type { Pace } from "../gen/app__preferences.ts";
 import type { Connectivity } from "../gen/app__shell.ts";
-import { NetworkStepWords, networkStepEvent } from "./NoInternet.tsx";
+import { networkStepWords, networkStepEvent } from "./NoInternet.tsx";
 import type { Setup } from "../gen/app__setup.ts";
 import { canApproveCommitment, currentGuidedNameCorrection, enabled, guidanceVisible, guidedDetails, hasNext, localPasswordCommands, mayGuideReadLink, needsRecoveredPublicTab, nextOutcome, priorGuidedMail, resumeAvailable, type Event as WorkspaceEvent, type GuidedStep, type Workspace } from "../gen/app__workspace.ts";
 import type { Interaction } from "../gen/app__interaction.ts";
@@ -22,7 +22,7 @@ import type { GuidedCheck } from "./conversation.vibe";
 import { OverPage } from "./PageLayer.tsx";
 import { passwordDirection } from "./passwords.vibe";
 import { VoiceNoticeDialog } from "./VoiceNoticeDialog.tsx";
-import { mayOfferTalk, SpeechActions, type VoiceNotice } from "./graceSpeech.vibe";
+import { mayOfferTalk, talkNeedsInternet, SpeechActions, type VoiceNotice } from "./graceSpeech.vibe";
 import { useDraft, useHeard, useKeyboardHeight, useSpoken, usePasswordGuide, useReplyControlsSnapshot, useRuntime, useSetupSelector, useWorkspace, useWorkspaceSelector } from "./useApp.ts";
 import { privateFormRecovery } from "./nativePage.vibe";
 import { guidedAuthority, guidedOwner } from "./managedReads.vibe";
@@ -133,23 +133,19 @@ function spokenSplit(text: string, fraction: number) {
   return { said: text.slice(0, cut), rest: text.slice(cut).trim() };
 }
 
-const Transcript = memo(function Transcript({ messages, connectivity, onConnect, speaking, thinking, inserted }: {
+const Transcript = memo(function Transcript({ messages, speaking, thinking, inserted }: {
   messages: Workspace["assistant"]["conversation"]["messages"];
-  connectivity: Connectivity;
-  onConnect: () => void;
   speaking: number | undefined;
   thinking: boolean;
   inserted?: { readonly afterIndex: number; readonly node: ReactNode };
 }) {
-  const last = messages.findLastIndex((message) => !toldByTablet(message));
-  const connectAt = messages.findLastIndex((message) => offersConnect(connectivity === "Online", message));
   return (
     <>
       {messages.map((message, index) => {
         const bubble = message.author === "HumanMessage"
           ? <Said>{message.text}</Said>
-          : index !== last || speaking === undefined
-            ? <Answered tone={toldByTablet(message) ? "system" : "grace"} action={index === connectAt ? <GraceBubbleAction onClick={onConnect}><NetworkStepWords connectivity={connectivity} /></GraceBubbleAction> : undefined}>{message.text}</Answered>
+          : index !== messages.length - 1 || speaking === undefined
+            ? <Answered>{message.text}</Answered>
             : (() => {
                 const { said, rest } = spokenSplit(message.text, speaking);
                 return <GraceBubble activity="speaking" rest={rest}>{said || undefined}</GraceBubble>;
@@ -167,6 +163,24 @@ const Transcript = memo(function Transcript({ messages, connectivity, onConnect,
   );
 });
 
+// spec/app/conversation.md, "Without the internet, only something blocked shows the no-internet message, and typed messages wait"; spec/app/conversation.md, "Offline, the no-internet message offers the tablet's one step"
+function Outage({ conversation, connectivity, onConnect, onRemove }: {
+  conversation: Workspace["assistant"]["conversation"];
+  connectivity: Connectivity;
+  onConnect: () => void;
+  onRemove: (position: number, text: string) => void;
+}) {
+  return (
+    <>
+      {/* eslint-disable-next-line @eslint-react/no-array-index-key -- two waiting messages may say the same */}
+      {conversation.waiting.map((text, position) => <UserBubble key={position} waiting onRemove={() => onRemove(position, text)}>{text}</UserBubble>)}
+      {showsOutage(connectivity === "Online", conversation) && (
+        <GraceBubble tone="system" role="status" action={<GraceBubbleAction onClick={onConnect}>{networkStepWords(connectivity)}</GraceBubbleAction>}>{conversation.outage}</GraceBubble>
+      )}
+    </>
+  );
+}
+
 type ComposerProps = {
   conversationDraft: string;
   generation: number;
@@ -174,6 +188,7 @@ type ComposerProps = {
   expanded: boolean;
   localCommands: boolean;
   reasoningAvailable: boolean;
+  needsInternet: boolean;
   turn: Workspace["assistant"]["conversation"]["turn"];
   voice: Workspace["assistant"]["conversation"]["voice"];
   canTalk: boolean;
@@ -188,7 +203,7 @@ type ComposerProps = {
 };
 
 function GraceComposer({
-  conversationDraft, generation, typing, expanded, localCommands, reasoningAvailable, turn, voice,
+  conversationDraft, generation, typing, expanded, localCommands, reasoningAvailable, needsInternet, turn, voice,
   canTalk, needsMicPermission, talk, interact, editDraft, current, requestGuide, say, heard,
 }: ComposerProps) {
   const fieldRef = useRef<HTMLTextAreaElement>(null);
@@ -196,7 +211,7 @@ function GraceComposer({
   const [draft, setDraft] = useDraft(conversationDraft, typing, generation);
   return (
     <GraceDock value={heard ?? draft} listening={heard !== undefined} placeholder={localCommands ? "Type a Passwords command" : undefined} maxLines={expanded ? 6 : 4} mic={voice}
-      quiet={((localCommands || !reasoningAvailable) && passwordDirection(draft) === "NoPasswordGuide") || turn === "Thinking"}
+      quiet={((localCommands || (!reasoningAvailable && !needsInternet)) && passwordDirection(draft) === "NoPasswordGuide") || turn === "Thinking"}
       micUnavailable={!canTalk ? (localCommands ? "Type a Passwords command" : "Type your request") : needsMicPermission ? "Allow the microphone to talk to Grace" : undefined}
       onFixMic={needsMicPermission ? () => talk() : undefined} fixMicLabel={needsMicPermission ? "Allow mic" : undefined}
       onMicChange={(on) => { if (on && canTalk) talk(); else if (!on) interact({ tag: "StopVoice" }); }}
@@ -214,6 +229,7 @@ function GraceComposer({
           if (guided) { setDraft(""); return; }
           if (localPasswordCommands(state.device)) return;
           const sent = await say({ tag: "SendDraft", revision });
+          if (sent && current().assistant.conversation.waiting.length > 0) setDraft("");
           if (sent && fieldRef.current?.isConnected && current().assistant.keyboard === "NoKeyboard") fieldRef.current.blur();
         });
       }} />
@@ -575,13 +591,14 @@ function GracePanel({ open, onClosed, onHeightChange }: { open: boolean; onClose
   const currentOffer = offered && replyOfferIsVisible(workspace, offered) ? offered : undefined;
   const expanded = assistant.presentation === "Expanded";
   const localCommands = localPasswordCommands(device);
-  const canTalk = mayOfferTalk(workspace);
+  const needsInternet = talkNeedsInternet(workspace);
+  const canTalk = needsInternet || mayOfferTalk(workspace);
   const talk = (acknowledged?: VoiceNotice) => {
     if (acknowledged) setVoiceNotice(undefined);
     runtime.runFork(Effect.flatMap(SpeechActions, (speech) =>
       Effect.tap(speech.talk(acknowledged), (notice) => Effect.sync(() => setVoiceNotice(notice)))));
   };
-  const needsMicPermission = canTalk && !device.microphoneAllowed;
+  const needsMicPermission = canTalk && !needsInternet && !device.microphoneAllowed;
   const answerEvent = (text: string): Interaction => ({ tag: "ChooseAnswer", token: conversation.generation, text });
   const answers = conversation.answers.filter((text) => can({ type: "interact", input: answerEvent(text) }));
   const interact = (input: Interaction) => { if (can({ type: "interact", input })) void send({ type: "interact", input }); };
@@ -726,15 +743,15 @@ function GracePanel({ open, onClosed, onHeightChange }: { open: boolean; onClose
         }
         dock={
           <GraceComposer conversationDraft={conversation.draft} generation={conversation.generation} typing={assistant.keyboard === "ChatKeyboard"} expanded={expanded}
-            localCommands={localCommands} reasoningAvailable={device.reasoningAvailable} turn={conversation.turn} voice={conversation.voice}
+            localCommands={localCommands} reasoningAvailable={device.reasoningAvailable} needsInternet={device.connectivity !== "Online"} turn={conversation.turn} voice={conversation.voice}
             canTalk={canTalk} needsMicPermission={needsMicPermission} talk={talk} interact={interact} editDraft={editDraft}
             current={current} requestGuide={guide.request} say={say}
             heard={heard?.token === conversation.generation && conversation.turn === "Listening" ? heard.words : undefined} />
         }>
         <GraceMessages compact={!expanded}>
           {resolvedSuperseded && resolvedInserted === undefined && commitmentCard}
-          <Transcript messages={conversation.messages} connectivity={device.connectivity} onConnect={connectWifi}
-            speaking={conversation.turn === "Speaking" && conversation.messages.findLast((message) => !toldByTablet(message))?.author === "GraceMessage" ? (spoken?.token === conversation.generation ? spoken.fraction : 0) : undefined}
+          <Transcript messages={conversation.messages}
+            speaking={conversation.turn === "Speaking" && conversation.messages.at(-1)?.author === "GraceMessage" ? (spoken?.token === conversation.generation ? spoken.fraction : 0) : undefined}
             thinking={conversation.turn === "Thinking"}
             inserted={resolvedInserted} />
           {currentOffer && currentOffer.labels.length > 0 && (
@@ -772,6 +789,7 @@ function GracePanel({ open, onClosed, onHeightChange }: { open: boolean; onClose
           </AnswerChips>}
           {!hasPlan && <WalkthroughSection workspace={workspace} canAbandon={can(abandon)} onContinue={() => void continueWalkthrough()} onAbandon={endTask} />}
           {!resolvedSuperseded && commitmentCard}
+          <Outage conversation={conversation} connectivity={device.connectivity} onConnect={connectWifi} onRemove={(position, text) => interact({ tag: "RemoveWaiting", position, text })} />
           {answers.length > 0 && <AnswerChips>{answers.map((text) => <AnswerChip key={text} onClick={() => void say({ tag: "ChooseAnswer", token: conversation.generation, text })}>{text}</AnswerChip>)}</AnswerChips>}
         </GraceMessages>
       </GraceWindow>

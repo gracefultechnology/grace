@@ -1,6 +1,6 @@
 // spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/conversation.md, "A turn may start without her words, marked with where it came from"; spec/app/mailboxes.md, "Grace is told what Margaret did with her email, and being told authorizes nothing"; spec/app/calendars.md, "Grace is told what changed in a calendar, and being told authorizes nothing"; spec/app/accounts.md, "Grace is told what happened to the accounts, never what was typed"; spec/app/request.md, "Only a current request from the person's own turn may ask for an action on any surface"; spec/app/conversation.md, "Responses have a written equivalent and only current callbacks change the turn"; spec/app/conversation.md, "A current speech or response failure leaves a usable typed fallback"; spec/app/conversation.md, "Detected private content is removed before the conversation continues"; spec/app/conversation.md, "Each turn sends a bounded window of the transcript"; spec/app/conversation.md, "Offline, every failure is told as no internet"
 import { WebsiteTask } from "./websiteTask.vibe"
-import { offlineFailure, speechFailureText, toldByTablet } from "../gen/app__conversation.effect.vibe"
+import { offlineFailure, speechFailureText } from "../gen/app__conversation.effect.vibe"
 import character from "../agent/character.json" with { type: "json" }
 import policy from "../agent/policy.json" with { type: "json" }
 import { Digest } from "effect/crypto"
@@ -99,6 +99,8 @@ effect function openForHelp(workspace: Workspaces.Shape, helping: Ref.Ref<boolea
 
 effect function greet(workspace: Workspaces.Shape, helping: Ref.Ref<boolean>, token: number) {
   if (try Ref.get(helping)) return undefined
+  const { device, assistant } = try workspace.get()
+  if (device.connectivity !== "Online" && assistant.conversation.messages.length > 0) return undefined
   const hour = new Date(try Clock.currentTimeMillis).getHours()
   const opened = workspace.send({ type: "greetOnOpen", token, hour }, sentBy("Host")) catch () => undefined
   return opened?.state.assistant.conversation.generation
@@ -509,30 +511,30 @@ effect function followNews<S>(scope: Scope.Scope, changes: Stream.Stream<S>, tel
   })
 }
 
-// spec/app/conversation.md, "Losing the connection, or Send without it, shows the no-internet message and keeps the draft"
+// spec/app/conversation.md, "Without the internet, only something blocked shows the no-internet message, and typed messages wait"
 export effect function tellNoInternet(workspace: Workspaces.Shape, kept = false) {
   const { assistant: { conversation }, device } = try workspace.get()
-  const newest = conversation.messages.at(-1)
-  if (localPasswordCommands(device) || (newest !== undefined && toldByTablet(newest))) return
+  if (localPasswordCommands(device) || device.connectivity === "Online" || (conversation.outage !== "" && !kept)) return
   workspace.send({ type: "interact", input: { tag: "SpeechFailure", token: conversation.generation, failure: offlineFailure(device.connectivity === "WifiOnly", kept) } }, sentBy("Host")) catch () => undefined
 }
 
 export const noInternetText = ({ device }: { readonly device: { readonly connectivity: string } }) => speechFailureText(offlineFailure(device.connectivity === "WifiOnly", false))
 
 effect function sayOnline(workspace: Workspaces.Shape, input: PersonTurn, say: Effect.Effect<boolean>) {
-  if (input.tag !== "SendDraft" || (try workspace.get()).device.connectivity === "Online") return try say
+  if ((try workspace.get()).device.connectivity === "Online") return try say
+  const waits = input.tag !== "SendDraft" ? undefined : workspace.send({ type: "interact", input: { tag: "WaitToSend", revision: input.revision } }, sentBy("Person")) catch () => undefined
   try tellNoInternet(workspace)
-  return false
+  return waits !== undefined
 }
 
-// spec/app/conversation.md, "Back online, Grace answers the question she missed or says her cut-off reply again"
+// spec/app/conversation.md, "Back online, waiting messages and a missed question get one answer, or Grace says her cut-off reply again"
 effect function resumeReply(workspace: Workspaces.Shape, cut: boolean) {
   const { assistant: { conversation }, device, preferences } = try workspace.get()
   if (device.connectivity !== "Online") return false
   const answered = workspace.send({ type: "interact", input: { tag: "AnswerAgain", token: conversation.generation } }, sentBy("Host")) catch () => undefined
   if (answered !== undefined) return true
-  if (!cut) return false
-  const repeated = workspace.send({ type: "interact", input: { tag: "RepeatReply", audible: audible(preferences.session) } }, sentBy("Host")) catch () => undefined
+  const repeated = !cut ? undefined : workspace.send({ type: "interact", input: { tag: "RepeatReply", audible: audible(preferences.session) } }, sentBy("Host")) catch () => undefined
+  if (repeated === undefined) workspace.send({ type: "interact", input: { tag: "ForgetOutage", token: conversation.generation } }, sentBy("Host")) catch () => undefined
   return repeated !== undefined
 }
 
@@ -637,7 +639,7 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
     if (privateSurfaceActive(w)) return
     const outgoing = try Effect.orDie(Effect.try(() => sendable(w.assistant.conversation)))
     if (outgoing === undefined) {
-      workspace.send({ type: "purgePrivate", token, messageIndex: w.assistant.conversation.messages.findLastIndex((said) => !toldByTablet(said)), purgeDraft: false }, sentBy("Host")) catch () => undefined
+      workspace.send({ type: "purgePrivate", token, messageIndex: w.assistant.conversation.messages.length - 1, purgeDraft: false }, sentBy("Host")) catch () => undefined
       return
     }
     const authority = guidedAuthority(try setup.get(), webView.window.location.hash)
