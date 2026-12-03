@@ -6,7 +6,7 @@ import { Button } from "./Button.tsx";
 import type { AccountColour, AccountStatus, AccountUses } from "./EmailAccountRow.tsx";
 import { ListRow } from "./ListRow.tsx";
 import { PageHeading } from "./PageHeading.tsx";
-import { emailProviders, type EmailProvider } from "./ProviderGrid.tsx";
+import { emailProviders, type EmailProvider } from "./emailProviders.ts";
 import { SettingsSwitchRow } from "./SettingsSwitchRow.tsx";
 
 const switches: { use: keyof AccountUses; icon: ReactNode; title: string; subtitle: string }[] = [

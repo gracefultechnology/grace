@@ -1,4 +1,5 @@
 // spec/app/workspace.md, "Story: Follow one reviewed plan across apps"; spec/app/surface.md, "Story: Use the website under Grace's controls"
+import { sentBy } from "./actors.auth.vibe"
 import { Machine as WebsiteRequests } from "../gen/app__websiteRequests.effect.vibe"
 import { WebsiteTask } from "./websiteTask.vibe"
 import { Machine as Setup } from "../gen/app__setup.effect.vibe"
@@ -15,7 +16,6 @@ import { type LinkObservation, PageId } from "./nativePage.schema.ts"
 import { sameSiteOrigin } from "./walkthrough.schema.ts"
 import { collectionLabels, comparableStatus, observeRecordCollection, sameCollectionAddress, sameCollectionPage, sameRecordAccount, verifyRecordDetail, type CollectionObservation, type ObservedRecord, type RecordCollection, type RecordLink, type RecordSiteScope } from "./browserRecords.vibe"
 import { withhold } from "./private.ts"
-import { sentBy } from "./actors.auth.vibe"
 
 export type BrowserGuidance = { kind: "Link" | "RecordUnavailable"; words: string } | { kind: "Menu" | "Unavailable"; words: string; alternateHref?: string; tryAnotherMenu?: boolean }
 

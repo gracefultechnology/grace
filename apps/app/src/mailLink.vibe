@@ -1,4 +1,5 @@
 // spec/app/email.md, "A scam warning needs current evidence and holds that message's links"; spec/app/handoffs.md, "A link Email released opens in a new Browser tab, and no other link does"
+import { sentBy } from "./actors.auth.vibe"
 import { linkDestination, messageLinkParts } from "./messageLinks.vibe"
 import { Machine as Accounts } from "../gen/app__accounts.effect.vibe"
 import { enabled as mailEnabled, type Event as MailEvent, type Mailbox, selectedMessageIsCurrent, step as previewMail } from "../gen/app__email.effect.vibe"
@@ -7,7 +8,6 @@ import { openSource, showsMail } from "../gen/app__mailboxes.effect.vibe"
 import { Machine as Workspaces, type ReleasedEmailLink } from "../gen/app__workspace.effect.vibe"
 import { Instances } from "./instances.vibe"
 import { ManagedReads } from "./managedReads.vibe"
-import { sentBy } from "./actors.auth.vibe"
 
 type LinkSelection = ReleasedEmailLink & { account: number; ref: string; generation: number; version?: string }
 export type LinkChoice = "open" | "confirm" | "cancel"

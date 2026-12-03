@@ -1,21 +1,22 @@
-import * as Cloudflare from "@alchemy.run/cloudflare";
+import type { Providers } from "@alchemy.run/cloudflare/Providers";
+import * as Workers from "@alchemy.run/cloudflare/Workers";
 import * as Alchemy from "alchemy";
 import * as Output from "alchemy/Output";
+import type { State } from "alchemy/State/State";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
+import {
+  assertStageGuard,
+  resolveAlchemyStateLayer,
+  resolveStage,
+  workerOnlyProviders,
+} from "vibestack/alchemy";
 import { maxActions, type Actor } from "./gen/assistant.ts";
 import type { AssistantDO } from "./deploy/worker.ts";
-
-const resolveState = () =>
-  process.env.ALCHEMY_STATE_STORE === "cloudflare"
-    ? Cloudflare.state({
-        ...(process.env.CLOUDFLARE_ACCOUNT_ID ? { accountId: process.env.CLOUDFLARE_ACCOUNT_ID } : {}),
-      })
-    : Alchemy.localState();
 
 const makeSenderTokens = Effect.all({
   Person: Alchemy.makeRandom("PersonToken"),
@@ -26,11 +27,11 @@ const makeSenderTokens = Effect.all({
 type SenderTokens = Effect.Success<typeof makeSenderTokens>;
 
 const assistantWorker = (tokens: SenderTokens) =>
-  Cloudflare.Worker("AssistantWorker", {
+  Workers.Worker("AssistantWorker", {
     main: "./deploy/worker.ts",
     workersDev: true,
     env: {
-      ASSISTANT: Cloudflare.DurableObject<AssistantDO>("AssistantDO", {
+      ASSISTANT: Workers.DurableObject<AssistantDO>("AssistantDO", {
         className: "AssistantDO",
       }),
       SENDER_TOKENS: Output.all(tokens.Person, tokens.Agent, tokens.World).pipe(
@@ -47,7 +48,7 @@ const assistantWorker = (tokens: SenderTokens) =>
     },
   });
 
-export type AssistantWorkerEnv = Cloudflare.InferEnv<ReturnType<typeof assistantWorker>>;
+export type AssistantWorkerEnv = Workers.InferEnv<ReturnType<typeof assistantWorker>>;
 
 const requestTextAndJson = (
   url: string,
@@ -64,7 +65,7 @@ const requestTextAndJson = (
           });
     const text = yield* response.text;
     return { status: response.status, text, data: JSON.parse(text) as unknown };
-  }).pipe(Effect.provide(FetchHttpClient.layer));
+  });
 
 const VerifyAssistantDeploy = Alchemy.Action(
   "VerifyAssistantDeploy",
@@ -140,18 +141,37 @@ const VerifyAssistantDeploy = Alchemy.Action(
         budgetRemaining: stateBody.budget,
         phase: stateBody.phase,
       };
-    }),
+    }).pipe(Effect.provide(FetchHttpClient.layer)),
 );
+
+const providers = await workerOnlyProviders<Providers>({ from: import.meta.url });
+
+const state = await resolveAlchemyStateLayer<State>({
+  from: import.meta.url,
+  defaultPrefix: "alchemy/vibestack-assistant/",
+});
 
 export default Alchemy.Stack(
   "VibestackAssistantExample",
   {
-    providers: Cloudflare.providers(),
-    state: resolveState(),
+    providers,
+    state,
   },
   Effect.gen(function* () {
+    const ctx = yield* Alchemy.AlchemyContext;
+    const stageName = yield* Alchemy.Stage;
+    const stageTarget = resolveStage({ stage: stageName, cwd: import.meta.dirname });
+    assertStageGuard(stageTarget, {});
     const senderTokens = yield* makeSenderTokens;
     const worker = yield* assistantWorker(senderTokens).pipe(Alchemy.AdoptPolicy.adopt(true));
+    if (ctx.dev) {
+      return {
+        url: worker.url.as<string>(),
+        workerName: worker.workerName,
+        verified: false,
+        senderTokens,
+      };
+    }
     const verification = yield* VerifyAssistantDeploy({
       url: worker.url.as<string>(),
       workerName: worker.workerName,

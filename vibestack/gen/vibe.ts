@@ -1,7 +1,9 @@
 // The Effect face of a generated module, in VibeLang: gen/<name>.effect.vibe beside gen/<name>.ts. It is read off the
 // generated TypeScript itself, so it cannot say anything that module does not.
+import { createHash } from "node:crypto";
 import { HELPERS } from "./typescript.ts";
-import { fail, SET_MARK } from "./types.ts";
+import { subsetName } from "./admits.ts";
+import { fail, FLAVOR, SET_MARK } from "./types.ts";
 
 /** Helpers the generated module exports for its own use (typescript.ts), and the proof obligation of `initial`. */
 const INTERNAL = new RegExp(`^(?:${HELPERS.join("|")})_|^initialHolds$`);
@@ -15,14 +17,16 @@ const SCHEMAS = "Schemas";
 const CODEC = "adapter_codec";
 const RUNTIME = "adapter_runtime";
 const INT = "adapter_int";
+/** What a declaration adds to an integer or a string the spec named (`declaration` in types.ts). */
+const NAMED = new RegExp(` & \\{ readonly ${FLAVOR}\\?: "[^"]*" \\}$`);
 
 interface ParsedParam { name: string; type: string }
 interface ParsedConst { name: string; type: string; doc: string }
 interface ParsedFun { name: string; params: ParsedParam[]; paramsText: string; returnType: string; doc: string }
 interface Field { name: string; type: string }
-/** A type as gen/<name>.ts declares it: a plain sum, a record, a sum whose variants carry fields (or `Event`, keyed by `type`), or another name for a type. */
+/** A type as gen/<name>.ts declares it: a plain sum (or some variants `of` one, which a predicate narrows to), a record, a sum whose variants carry fields (or `Event`, keyed by `type`), or another name for a type. */
 type Shape =
-  | { kind: "literals"; values: string[] }
+  | { kind: "literals"; values: string[]; of?: string }
   | { kind: "record"; fields: Field[] }
   | { kind: "variants"; key: string; variants: { name: string; fields: Field[] }[] }
   | { kind: "alias"; type: string };
@@ -107,6 +111,8 @@ function declaredAt(lines: string[], at: number): Shape {
     return { kind: "variants", key, variants };
   }
   const body = line.slice(line.indexOf("=") + 1).replace(/;$/, "").trim();
+  const some = body.match(/^Extract<([\w$]+), (.+)>$/);
+  if (some) return { kind: "literals", values: splitTopLevel(some[2], "|").map((part) => JSON.parse(part) as string), of: some[1] };
   const parts = splitTopLevel(body, "|");
   return parts.every((part) => part.startsWith('"')) ? { kind: "literals", values: parts.map((part) => JSON.parse(part) as string) } : { kind: "alias", type: body };
 }
@@ -224,7 +230,7 @@ function schemaLines(name: string, types: Declared[], foreignTypes: Map<string, 
   const keyed = (pattern: string, value: string) =>
     `${CODEC}.Record(${CODEC}.String, ${value}).check(${CODEC}.makeFilter((held) => Object.keys(held).every((k) => ${pattern}.test(k)))).pipe(${CODEC}.decodeTo(${CODEC}.Record(${CODEC}.String.check(${CODEC}.isPattern(${pattern})), ${value})))`;
   const of = (type: string): string => {
-    const t = type.trim();
+    const t = type.trim().replace(NAMED, "");
     if (t === "number") return INT;
     if (t === "boolean") return `${CODEC}.Boolean`;
     if (t === "string") return `${CODEC}.String`;
@@ -329,6 +335,26 @@ function snapshotHelperLines(name: string): string[] {
     `  /** @throws {never} */`,
     `  export function ${capture}<A>(value: A): A {`,
     `    if (value === null || typeof value !== "object" || ${frozenSet}.has(value)) return value`,
+    `    if (!Array.isArray(value)) {`,
+    `      const keys = Object.keys(value)`,
+    `      let flat = true`,
+    `      for (let i = 0; i < keys.length; i++) {`,
+    `        const item = (value as Record<string, unknown>)[keys[i]]`,
+    `        if (item !== null && typeof item === "object" && !${frozenSet}.has(item)) { flat = false; break }`,
+    `      }`,
+    `      if (flat) {`,
+    `        const copy: Record<string, unknown> = {}`,
+    `        for (let i = 0; i < keys.length; i++) {`,
+    `          const key = keys[i]`,
+    `          const item = (value as Record<string, unknown>)[key]`,
+    `          if (key === "__proto__") Object.defineProperty(copy, key, { value: item, enumerable: true, configurable: true, writable: true })`,
+    `          else copy[key] = item`,
+    `        }`,
+    `        Object.freeze(copy)`,
+    `        ${frozenSet}.add(copy)`,
+    `        return copy as A`,
+    `      }`,
+    `    }`,
     `    return ${copyHelper}(value, new WeakMap()) as A`,
     `  }`,
     `  /** @throws {never} */`,
@@ -347,8 +373,13 @@ function buildTemplate(name: string, source: string, text: string): CachedTempla
   const { types: declared, foreign, foreignTypes, consts, funs } = parseGeneratedTs(text);
   const types = declared.map((d) => d.name);
   const doc = (said: string) => `  /** ${said ? `${said} ` : ""}@throws {never} */`;
+  // A predicate on a sum tells the compiler what it tells the reader: which variants are left where it holds.
+  const narrowed = (f: ParsedFun) => {
+    const some = f.params.length === 1 && f.returnType === "boolean" ? declared.find((d) => d.name === subsetName(f.name, f.params[0].type)) : undefined;
+    return some?.shape.kind === "literals" && some.shape.of === f.params[0].type ? `${f.params[0].name} is ${some.name}` : f.returnType;
+  };
   const wrapper = (f: ParsedFun) =>
-    `${doc(f.doc)}\n  export function ${f.name}(${f.paramsText}): ${f.returnType} { return M.${f.name}(${f.params.map((p) => p.name).join(", ")}) }`;
+    `${doc(f.doc)}\n  export function ${f.name}(${f.paramsText}): ${narrowed(f)} { return M.${f.name}(${f.params.map((p) => p.name).join(", ")}) }`;
   const names = [...consts.map((c) => c.name), ...funs.map((f) => f.name)];
   const freeze = `snapshot_${name}`;
   const capture = `snapshot_in_${name}`;
@@ -373,7 +404,8 @@ function buildTemplate(name: string, source: string, text: string): CachedTempla
     `import { ${[...names, ...step ? [freeze, capture, cacheSet, prove] : []].join(", ")} } from pure`,
     `export { ${names.join(", ")} }`,
   ] : [];
-  const reserved = (step ? [...OWN, SCHEMAS] : types.length ? [SCHEMAS] : []).find((n) => names.includes(n) || types.includes(n));
+  // `T` is how the adapter names the module's types beside the definitions it brings in under their own names.
+  const reserved = (step ? [...OWN, SCHEMAS] : types.length ? [SCHEMAS] : []).find((n) => names.includes(n) || types.includes(n)) ?? (types.length && names.includes("T") ? "T" : undefined);
   if (reserved) fail(`${source}: \`${reserved}\` is a name of the generated Effect adapter (gen/${name}.effect.vibe); name the definition otherwise`);
   const out = [
     `// GENERATED from ${source} by vibestack/spec.ts. Do not edit: change the spec and run \`pnpm gen\`.`,
@@ -391,8 +423,11 @@ function buildTemplate(name: string, source: string, text: string): CachedTempla
   const stepped = typed(step.returnType, "ReturnType<typeof step>");
   const sender = step.params[2] && typed(step.params[2].type, "Parameters<typeof step>[2]");
   const emits = step.returnType !== step.params[0].type;
-  // Who sent an event is what the host's sign-in established (`Sender`), never a value parsed from what was sent.
-  const by = sender ? `, by: ${RUNTIME}.Sender<${sender}>` : "";
+  // Who sent an event is what the host's sign-in established (`Sender`), never a value parsed from what was sent; and,
+  // where the module lists who each guard can admit, one of those for the event's transition.
+  const admitted = consts.some((c) => c.name === "admits");
+  const signed = (event: string) => (sender ? `, by: ${RUNTIME}.Sender<${admitted ? `(typeof admits)[${event}["type"]][number]` : sender}>` : "");
+  const by = signed("E");
   const passed = sender ? ", by" : "";
   const guard = `, isCurrent?: (state: ${state}) => boolean`;
   // What an accepted event leads to is also the proof that it was accepted, for a receipt to be filed from.
@@ -452,7 +487,36 @@ function buildTemplate(name: string, source: string, text: string): CachedTempla
     `  get(): ${state}!!`,
     `  /** An event already parsed. An optional source check runs under the writer immediately before saving. A value from outside goes through \`receive\`. */`,
     `  send<E extends T.Event>(event: E${by}${guard}): ${proven("E")}!Rejected`,
-    `  receive(input: unknown${by}): ${proven("T.Event")}!(NotAnEvent | Rejected)`,
+    `  receive(input: unknown${signed("T.Event")}): ${proven("T.Event")}!(NotAnEvent | Rejected)`,
+    `}`,
+    ``,
+    `effect function snapshot_machine_${name}<E>(load: () => ${state}!E, keep: (next: ${state}) => void!!, peek: () => ${state}!E): Machine.Shape!E {`,
+    `  const shown = try SubscriptionRef.make(${capture}(try load()))`,
+    `  effect function send<E extends T.Event>(event: E${by}${guard}): ${proven("E")}!Rejected {`,
+    `    const input = ${capture}({ event${passed} })`,
+    `    uninterruptible {`,
+    `      return try SubscriptionRef.modifyEffect(shown, effect () => {`,
+    `        const current = ${capture}(try orDie(load()))`,
+    // What is kept is what the transition returned, so that an event that changes nothing keeps the state's identity
+    // for a store and a page that compare it; the proof, which may be a copy (machine.ts, \`prove\`), goes to the caller alone.
+    `        if (!enabled(current, input.event${sender ? ", input.by" : ""})) throw new Rejected({ ...input, state: current })`,
+    `        const next = ${freeze}(step(current, input.event${sender ? ", input.by" : ""}))`,
+    `        const nextState = ${emits ? "next.state" : "next"}`,
+    `        const save = effect {`,
+    `          if (isCurrent && !isCurrent(current)) throw new Rejected({ ...input, state: current })`,
+    `          try keep(nextState)`,
+    `        }`,
+    `        try (isCurrent ? Effect.provideService(save, PreventSchedulerYield, true) : save)`,
+    `        return [${freeze}(${prove}(next, input.event)), nextState] as const`,
+    `      })`,
+    `    }`,
+    `  }`,
+    `  return {`,
+    `    changes: SubscriptionRef.changes(shown),`,
+    `    effect get() { return ${capture}(try orDie(peek())) },`,
+    `    send,`,
+    `    effect receive(input: unknown${signed("T.Event")}) { return try send(try decodeEvent(input)${passed}) }`,
+    `  }`,
     `}`,
     ``,
     `/**`,
@@ -462,29 +526,7 @@ function buildTemplate(name: string, source: string, text: string): CachedTempla
     ` * or \`keep\` dies, \`send\` dies and the state stays as it was. It never shares a state with its callers.`,
     ` */`,
     `export effect function machineOver<E>(load: () => ${state}!E, keep: (next: ${state}) => void!!): Machine.Shape!E {`,
-    `  const shown = try SubscriptionRef.make(${capture}(try load()))`,
-    `  effect function send<E extends T.Event>(event: E${by}${guard}): ${proven("E")}!Rejected {`,
-    `    const input = ${capture}({ event${passed} })`,
-    `    uninterruptible {`,
-    `      return try SubscriptionRef.modifyEffect(shown, effect () => {`,
-    `        const current = ${capture}(try orDie(load()))`,
-    `        const next = ${freeze}(try apply(current, input.event${sender ? ", input.by" : ""}))`,
-    `        const nextState = ${emits ? "next.state" : "next"}`,
-    `        const save = effect {`,
-    `          if (isCurrent && !isCurrent(current)) throw new Rejected({ ...input, state: current })`,
-    `          try keep(nextState)`,
-    `        }`,
-    `        try (isCurrent ? Effect.provideService(save, PreventSchedulerYield, true) : save)`,
-    `        return [next, nextState] as const`,
-    `      })`,
-    `    }`,
-    `  }`,
-    `  return {`,
-    `    changes: SubscriptionRef.changes(shown),`,
-    `    effect get() { return ${capture}(try orDie(load())) },`,
-    `    send,`,
-    `    effect receive(input: unknown${by}) { return try send(try decodeEvent(input)${passed}) }`,
-    `  }`,
+    `  return try snapshot_machine_${name}(load, keep, load)`,
     `}`,
     ``,
     `/** A Machine in memory, from \`initial\` or a state \`decodeState\` returned. */`,
@@ -515,25 +557,29 @@ function buildTemplate(name: string, source: string, text: string): CachedTempla
     `    }`,
     `    const cache = entries`,
     `    let loadedRaw: string | undefined = undefined`,
-    `    effect function load() {`,
+    `    effect function readEntry() {`,
     `      const found = try store.get(key)`,
     `      if (found === undefined) {`,
-    `        loadedRaw = undefined`,
     `        cache.delete(key)`,
-    `        return fallback`,
+    `        return { raw: undefined as string | undefined, state: fallback }`,
     `      }`,
     `      const cached = cache.get(key)`,
     `      if (cached !== undefined && cached.raw === found) {`,
-    `        loadedRaw = found`,
     `        ${cacheSet}(cache, key, found, cached.state)`,
-    `        return cached.state`,
+    `        return { raw: found as string | undefined, state: cached.state }`,
     `      }`,
-    `      loadedRaw = undefined`,
     `      cache.delete(key)`,
     `      const decoded = try decodeState(try Effect.try({ try: () => JSON.parse(found) as unknown, catch: () => new NotAState({ input: found }) }))`,
-    `      loadedRaw = found`,
     `      ${cacheSet}(cache, key, found, decoded)`,
-    `      return decoded`,
+    `      return { raw: found as string | undefined, state: decoded }`,
+    `    }`,
+    `    effect function load() {`,
+    `      const entry = try readEntry()`,
+    `      loadedRaw = entry.raw`,
+    `      return entry.state`,
+    `    }`,
+    `    effect function peek() {`,
+    `      return (try readEntry()).state`,
     `    }`,
     `    effect function keep(next: ${state}) {`,
     `      const cached = cache.get(key)`,
@@ -547,7 +593,7 @@ function buildTemplate(name: string, source: string, text: string): CachedTempla
     `      loadedRaw = raw`,
     `      ${cacheSet}(cache, key, raw, next)`,
     `    }`,
-    `    return try machineOver(load, keep)`,
+    `    return try snapshot_machine_${name}(load, keep, peek)`,
     `  })`,
     `}`,
     ``,
@@ -564,7 +610,7 @@ function buildTemplate(name: string, source: string, text: string): CachedTempla
  * (`stored`) or wherever the shell loads and keeps it (`machineOver`).
  */
 export function effectAdapter(name: string, source: string, text: string, namespace: string): string {
-  const cacheKey = `${name}\0${source}\0${text}`;
+  const cacheKey = createHash("sha256").update(name).update("\0").update(source).update("\0").update(text).digest("hex");
   let entry = templateCache.get(cacheKey);
   if (entry === undefined) {
     entry = buildTemplate(name, source, text);

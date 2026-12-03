@@ -1,6 +1,7 @@
 import { expect, fn, userEvent, within } from "storybook/test";
 import type { ComponentMeta } from "vibestack/stories";
-import { billCheckLabels, bookingCheckLabels, type OutcomeCheckCardProps } from "./OutcomeCheckCard.tsx";
+import type { OutcomeCheckCardProps } from "./OutcomeCheckCard.tsx";
+import { billCheckLabels, bookingCheckLabels } from "./taskLabels.ts";
 import { inGrace } from "./TaskFactsCard.meta.tsx";
 
 const check = fn();

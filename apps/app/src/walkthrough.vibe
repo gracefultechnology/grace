@@ -1,4 +1,5 @@
 // spec/app/execution.md, "Story: Get help on the website I chose"; spec/app/prep.md, "Story: Understand the bill before deciding how to pay"; spec/app/commitment.md, "Story: Review and authorize the exact payment"; spec/app/taskBridge.md, "Story: Review the payment I actually chose"; spec/app/actuation.md, "Story: Stop old website actions before they reach the page"
+import { sentBy } from "./actors.auth.vibe"
 import { currentEffect } from "../gen/app__actuation.effect.vibe"
 import { activeTab, tabUrl } from "../gen/app__browser.effect.vibe"
 import type { OperationKind } from "../gen/app__execution.effect.vibe"
@@ -32,7 +33,6 @@ import {
   sameSiteOrigin, summarizeRedactedPage,
   type RedactedPageSummary, type WalkthroughStepOperation, type WalkthroughTaskKind, type WalkthroughTrajectoryEntry
 } from "./walkthrough.schema.ts"
-import { sentBy } from "./actors.auth.vibe"
 
 export type WalkthroughStepOutcome =
   | { readonly kind: "Applied"; readonly summary: RedactedPageSummary }

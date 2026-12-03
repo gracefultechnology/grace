@@ -1,20 +1,21 @@
-import * as Cloudflare from "@alchemy.run/cloudflare";
+import type { Providers } from "@alchemy.run/cloudflare/Providers";
+import * as Workers from "@alchemy.run/cloudflare/Workers";
 import * as Alchemy from "alchemy";
 import * as Output from "alchemy/Output";
+import type { State } from "alchemy/State/State";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
+import {
+  assertStageGuard,
+  resolveAlchemyStateLayer,
+  resolveStage,
+  workerOnlyProviders,
+} from "vibestack/alchemy";
 import type { TrackerDO } from "./deploy/worker.ts";
-
-const resolveState = () =>
-  process.env.ALCHEMY_STATE_STORE === "cloudflare"
-    ? Cloudflare.state({
-        ...(process.env.CLOUDFLARE_ACCOUNT_ID ? { accountId: process.env.CLOUDFLARE_ACCOUNT_ID } : {}),
-      })
-    : Alchemy.localState();
 
 const SenderTokens = Effect.all({
   ana: Alchemy.makeRandom("AnaToken"),
@@ -25,11 +26,11 @@ const SenderTokens = Effect.all({
 type SenderTokens = Effect.Success<typeof SenderTokens>;
 
 const DashboardWorker = (tokens: SenderTokens) =>
-  Cloudflare.Worker("DashboardWorker", {
+  Workers.Worker("DashboardWorker", {
     main: "./deploy/worker.ts",
     workersDev: true,
     env: {
-      TRACKER: Cloudflare.DurableObject<TrackerDO>("TrackerDO", {
+      TRACKER: Workers.DurableObject<TrackerDO>("TrackerDO", {
         className: "TrackerDO",
       }),
       SENDER_TOKENS: Output.map(Output.all(tokens.ana, tokens.clock, tokens.notifier), ([ana, clock, notifier]) =>
@@ -44,7 +45,7 @@ const DashboardWorker = (tokens: SenderTokens) =>
     },
   });
 
-export type DashboardWorkerEnv = Cloudflare.InferEnv<ReturnType<typeof DashboardWorker>>;
+export type DashboardWorkerEnv = Workers.InferEnv<ReturnType<typeof DashboardWorker>>;
 
 const requestJson = (url: string, post?: { readonly token?: Redacted.Redacted<string>; readonly body: unknown }) =>
   Effect.gen(function* () {
@@ -57,7 +58,7 @@ const requestJson = (url: string, post?: { readonly token?: Redacted.Redacted<st
           });
     const data = yield* response.json;
     return { status: response.status, data };
-  }).pipe(Effect.provide(FetchHttpClient.layer));
+  });
 
 const VerifyDashboardDeploy = Alchemy.Action(
   "VerifyDashboardDeploy",
@@ -119,18 +120,37 @@ const VerifyDashboardDeploy = Alchemy.Action(
         emittedFirst: firstBody.out.length,
         emittedSecond: secondBody.out.length,
       };
-    }),
+    }).pipe(Effect.provide(FetchHttpClient.layer)),
 );
+
+const providers = await workerOnlyProviders<Providers>({ from: import.meta.url });
+
+const state = await resolveAlchemyStateLayer<State>({
+  from: import.meta.url,
+  defaultPrefix: "alchemy/vibestack-dashboard/",
+});
 
 export default Alchemy.Stack(
   "VibestackDashboardExample",
   {
-    providers: Cloudflare.providers(),
-    state: resolveState(),
+    providers,
+    state,
   },
   Effect.gen(function* () {
+    const ctx = yield* Alchemy.AlchemyContext;
+    const stageName = yield* Alchemy.Stage;
+    const stageTarget = resolveStage({ stage: stageName, cwd: import.meta.dirname });
+    assertStageGuard(stageTarget, {});
     const senderTokens = yield* SenderTokens;
     const worker = yield* DashboardWorker(senderTokens).pipe(Alchemy.AdoptPolicy.adopt(true));
+    if (ctx.dev) {
+      return {
+        url: worker.url.as<string>(),
+        workerName: worker.workerName,
+        verified: false,
+        senderTokens,
+      };
+    }
     const verification = yield* VerifyDashboardDeploy({
       url: worker.url.as<string>(),
       workerName: worker.workerName,

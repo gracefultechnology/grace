@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { cn } from "../lib/cn.ts";
-import { usePortalContainer } from "../lib/portal.tsx";
+import { usePortalContainer } from "../lib/portalContext.ts";
 import { Button } from "./Button.tsx";
 
 export type SignInSheetProps = Omit<DialogPrimitive.DialogContentProps, "title"> & {

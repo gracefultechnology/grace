@@ -1,3 +1,4 @@
+import { sentBy } from "../src/actors.auth.vibe";
 import { Layer, ManagedRuntime } from "effect";
 import { TestClock } from "effect/testing";
 import { act } from "react";
@@ -9,7 +10,6 @@ import { application } from "../src/app.vibe";
 import type { WakePort } from "../src/graceSpeechPlatform.ts";
 import { actOnScreen, mount, tabletView, wakeBoundary } from "./screen.tsx";
 import "../src/main.css";
-import { sentBy } from "../src/actors.auth.vibe";
 
 actOnScreen();
 

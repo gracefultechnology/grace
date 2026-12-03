@@ -1,9 +1,9 @@
 // spec/app/browserControls.md, "Story: Ask Grace to start a private sign-in for my bill"
+import { sentBy } from "./actors.auth.vibe"
 import { activeTab, tabUrl } from "../gen/app__browser.effect.vibe"
 import { directSignInRequest } from "../gen/app__browserControls.effect.vibe"
 import { type Machine as Workspaces, type Workspace } from "../gen/app__workspace.effect.vibe"
 import { type NativePage } from "./nativePage.vibe"
-import { sentBy } from "./actors.auth.vibe"
 
 function privateSignInRequest(w: Workspace) {
   const parsed = URL.parse(tabUrl(activeTab(w.browser)))
