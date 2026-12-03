@@ -118,6 +118,13 @@ LAYER.act('share-retry', () => {
 
 LAYER.provide('familyShare', { open: openShare, family: FAMILY, graceBeside, graceEvent, pendingNotice, failNotice, undoNotice });
 
+const BILL_DUE = new Date(2026, 10, 12);
+const billDueWords = () => {
+  const days = Math.round((BILL_DUE - D0) / 864e5);
+  if (days < 0) return 'was due Nov 12';
+  if (days === 0) return 'due today';
+  return days === 1 ? 'due tomorrow' : `due in ${days} days`;
+};
 const BILL = { payee: 'Chase', amount: '$84.20', due: 'Nov 12', site: 'chase.com' };
 
 function paymentResult() {
@@ -154,7 +161,7 @@ function helpPayBill(source) {
 function billRow(source) {
   const result = paymentResult();
   if (result) return `<div class="a-att" data-t="payresult" role="status" style="margin-top:14px"><span class="ft" style="color:var(--gx-ok)">${axi('check', 28, 2.6)}</span><div><div class="a-ttl" style="font-size:22px">${esc(result)}</div><div class="a-sub">You don’t need to pay this bill again.</div></div></div>`;
-  return `<div class="a-att" data-t="bill" style="margin-top:14px"><span class="ft" style="color:var(--gx-site-brand)">${axi('file', 26, 2)}BILL</span><div><div class="a-ttl" style="font-size:22px">A bill from ${BILL.payee} · ${BILL.amount} due ${BILL.due}</div></div><span class="a-btns"><button class="a-btn" data-ax="gx-pay-bill:${esc(source)}" data-t="paybill">${axi('fwd', 22, 2.2)}Help me pay this bill</button></span></div>`;
+  return `<div class="a-att" data-t="bill" style="margin-top:14px"><span class="ft" style="color:var(--gx-site-brand)">${axi('file', 26, 2)}BILL</span><div><div class="a-ttl" style="font-size:22px">A bill from ${BILL.payee} · ${BILL.amount} ${billDueWords()}</div></div><span class="a-btns"><button class="a-btn" data-ax="gx-pay-bill:${esc(source)}" data-t="paybill">${axi('fwd', 22, 2.2)}Help me pay this bill</button></span></div>`;
 }
 
 LAYER.act('pay-bill', (source) => helpPayBill(source || 'Documents'));
@@ -179,12 +186,12 @@ const PAPERS = {
   'Chase statement.pdf': {
     from: 'Chase',
     bill: true,
-    gist: () => 'You owe $84.20 · due Nov 12',
+    gist: () => `You owe $84.20 · ${billDueWords()}`,
     pages: () => [
       pageHead('var(--gx-site-brand)', 'Chase', 'Credit card statement') + line('Card ending', '7731') + line('Statement balance', '$84.20') + line('Minimum payment', '$35.00') + line('Payment due', 'Nov 12, 2026'),
       morePage('var(--gx-site-brand)', 'Chase', 'Your purchases'),
     ],
-    spoken: () => 'This is your Chase credit card statement, for the card ending 7731. The statement balance is $84.20. The minimum payment is $35.00. Payment is due November 12.',
+    spoken: () => `This is your Chase credit card statement, for the card ending 7731. The statement balance is $84.20. The minimum payment is $35.00. Payment ${billDueWords().replace('due', 'is due').replace('was is due', 'was due').replace('Nov', 'November')}.`,
   },
   'Pie recipe.pdf': {
     from: 'Susan',
@@ -221,7 +228,7 @@ LIBRARY_ADDITIONS.forEach(({ at, doc }) => {
   if (!X.files.docs.some((existing) => existing.name === doc.name)) X.files.docs.splice(at, 0, doc);
 });
 
-const DOWNLOADS = [{ name: 'Library card renewal.pdf', sub: 'From Riverside Library · Downloaded today', pages: 1 }];
+const DOWNLOADS = [{ name: 'Library card renewal.pdf', sub: 'From Riverside Library · Saved today', pages: 1 }];
 PAPERS['Library card renewal.pdf'] = {
   from: 'Riverside Library',
   gist: () => 'Nothing is due · Your card is good until Dec 31, 2028',
@@ -281,6 +288,7 @@ LAYER.provide('documents', {
     return true;
   },
   find: (text) => X.files.docs.find((doc) => (doc.name + ' ' + doc.sub).toLowerCase().includes(String(text).toLowerCase())) || null,
+  sharedWith: (name) => X.files.docs.filter((doc) => meta(doc).from === name || meta(doc).sharedWith.includes(name)).map((doc) => ({ title: titleOf(doc), from: meta(doc).from })),
 });
 
 function openDoc(name) {
@@ -331,8 +339,8 @@ function tileOf(doc, size) {
   const small = size === 'card';
   const box = small ? 'width:44px;height:52px;border-radius:10px;gap:2px;font:800 11px/1 ' + FONT : '';
   const ink = scan ? 'var(--gx-info)' : 'var(--gx-destructive)';
-  if (small) return `<span style="${box};background:var(--gx-card);box-shadow:0 1px 4px rgba(60,70,110,.14);display:flex;flex-direction:column;align-items:center;justify-content:center;color:${ink};flex:none">${axi(scan ? 'camera' : 'file', 22, 2)}${scan ? 'SCAN' : 'PDF'}</span>`;
-  return `<span class="ft" style="color:${ink}">${axi(scan ? 'camera' : 'file', 26, 2)}${scan ? 'SCAN' : 'PDF'}</span>`;
+  if (small) return `<span style="${box};background:var(--gx-card);box-shadow:0 1px 4px rgba(60,70,110,.14);display:flex;flex-direction:column;align-items:center;justify-content:center;color:${ink};flex:none">${axi(scan ? 'camera' : 'file', 24, 2)}</span>`;
+  return `<span class="ft" style="color:${ink}">${axi(scan ? 'camera' : 'file', 30, 2)}</span>`;
 }
 
 const unseenDot = (label) => `<span role="img" aria-label="${label}" style="display:inline-block;width:12px;height:12px;margin-left:10px;border-radius:50%;background:var(--gx-unread);vertical-align:middle"></span>`;
@@ -376,19 +384,18 @@ LAYER.hook('homeCards', (original) => () => {
 function listRow(doc, index) {
   const paperMeta = meta(doc);
   const own = paperMeta.from === 'Susan';
-  const sharedLine = !own && paperMeta.sharedWith.length ? `<div class="a-sub" style="display:flex;align-items:center;gap:8px;color:var(--gx-label-ink)">${axi('users', 20, 2.2)}${esc(paperMeta.sharedWith.join(' and '))} can see this</div>` : '';
-  const name = paperMeta.kind === 'Scan' ? titleOf(doc) : doc.name;
-  return `<div class="a-att" data-t="fd-${index}" style="margin-top:12px"${paperMeta.seen ? '' : ' aria-label="New"'}>${tileOf(doc)}<div style="min-width:0"><div class="a-ttl" style="font-size:22px">${esc(name)}${paperMeta.seen ? '' : unseenDot('New')}</div><div class="a-sub">${esc(doc.sub)}</div>${sharedLine}</div><span class="a-btns"><button class="a-btn" style="background:var(--gx-card)" data-ax="gx-doc-open:${index}" aria-label="Open ${esc(titleOf(doc))}">${state.picker ? 'Choose' : 'Open'}</button></span></div>`;
+  const sharedLine = !own && paperMeta.sharedWith.length ? `<div class="a-sub" style="display:flex;align-items:center;gap:8px;color:var(--gx-label-ink)">${axi('users', 20, 2.2)}Shared with ${esc(paperMeta.sharedWith.map((name) => `${name}’s phone`).join(' and '))}</div>` : '';
+  const label = `${state.picker ? 'Choose' : 'Open'} ${titleOf(doc)}${paperMeta.seen ? '' : ', new'}`;
+  return `<div class="a-att gx-doc-item" role="button" tabindex="0" style="margin-top:12px;min-height:88px;cursor:pointer" data-ax="gx-doc-open:${index}" data-t="fd-${index}" aria-label="${esc(label)}">${tileOf(doc)}<div style="min-width:0;flex:1"><div class="a-ttl" style="font-size:22px">${esc(titleOf(doc))}${paperMeta.seen ? '' : unseenDot('New')}</div><div class="a-sub">${esc(doc.sub)}</div>${sharedLine}</div><span class="chev">${axi('chevR', 26, 2.4)}</span></div>`;
 }
-
-const hintRow = (text) => `<div style="display:flex;align-items:center;gap:16px;margin-bottom:6px"><span style="flex:1"></span><span class="a-s">${esc(text)}</span></div>`;
 
 function listView() {
   const all = X.files.docs;
   if (!all.length) {
     return `<div class="gx-empty"><span class="gx-empty-art">${axi('file', 44, 2)}</span><h2 class="a-h">No documents yet</h2><p class="a-s" style="display:flex;align-items:center;gap:10px"><span style="display:flex;color:var(--gx-lavender)">${axi('sparkle', 24, 2)}</span>Ask Grace to scan a paper.</p></div>`;
   }
-  return hintRow(state.picker ? 'Choose the paper to send to Grace' : 'Ask Grace to find a paper') + all.map(listRow).join('');
+  if (state.picker) return `<p class="a-s" style="margin:0 0 6px">Choose the paper to send to Grace</p>${all.map(listRow).join('')}`;
+  return `${all.map(listRow).join('')}<div style="margin-top:18px">${LAYER.ui.graceLine('Ask Grace to find a paper.')}</div>`;
 }
 
 function gistStrip(doc) {
@@ -402,7 +409,7 @@ function gistStrip(doc) {
     return `<div class="a-row" data-t="gist" role="status" style="min-height:88px;gap:14px"><span class="a-s" style="display:flex;align-items:center;gap:14px;color:var(--gx-foreground)">${waiting}</span></div>`;
   }
   if (!gistReady(doc)) return `<div class="a-row" style="min-height:88px"><span style="flex:1"></span>${readButton}</div>`;
-  return `<div class="a-row" data-t="gist" style="min-height:96px"><div style="min-width:0;flex:1"><div class="a-ttl">${esc(paperMeta.gist())}</div><div class="a-sub" style="display:flex;align-items:center;gap:8px"><span style="display:flex;color:var(--gx-lavender)">${axi('sparkle', 20, 2)}</span>Grace read this</div></div>${readButton}</div>`;
+  return `<div class="a-row" data-t="gist" style="min-height:96px"><div style="min-width:0;flex:1"><div class="a-ttl">${esc(paperMeta.gist())}</div><div class="a-sub" style="display:flex;align-items:center;gap:8px"><span style="display:flex;color:var(--gx-lavender)">${axi('sparkle', 20, 2)}</span>Grace’s summary</div></div>${readButton}</div>`;
 }
 
 function pager(doc, pages) {
@@ -427,18 +434,24 @@ function scanView() {
   const action = saving
     ? `<div class="a-s" role="status" style="display:flex;align-items:center;gap:14px;height:64px;color:var(--gx-foreground)">${LAYER.ui.spinner()}Saving…</div>`
     : `<button class="a-btn prom" data-ax="gx-scan-shoot" data-t="shutter">${axi('camera', 24, 2.2)}Take the photo</button>`;
-  return `<div style="display:flex;flex-direction:column;align-items:center;gap:20px"><div style="position:relative;width:720px;height:440px;border-radius:24px;overflow:hidden;background:var(--gx-device);display:flex;align-items:center;justify-content:center" role="img" aria-label="The camera sees a receipt on the table"><div style="width:300px;padding:26px 24px;background:var(--gx-card);border-radius:6px;transform:rotate(-2deg);box-shadow:0 8px 24px rgba(0,0,0,.35)${saving ? ';outline:4px solid var(--gx-lavender)' : ''}">${paperHtml}</div>${corner('left:150px;top:34px;border-right:0;border-bottom:0')}${corner('right:150px;top:34px;border-left:0;border-bottom:0')}${corner('left:150px;bottom:34px;border-right:0;border-top:0')}${corner('right:150px;bottom:34px;border-left:0;border-top:0')}</div><p class="a-s" style="margin:0">Lay the paper flat, inside the corners.</p>${action}</div>`;
+  return `<div style="display:flex;flex-direction:column;align-items:center;gap:20px"><div style="position:relative;width:720px;height:440px;border-radius:24px;overflow:hidden;background:var(--gx-device);display:flex;align-items:center;justify-content:center" role="img" aria-label="The camera sees a receipt on the table"><div style="width:300px;padding:26px 24px;background:var(--gx-card);border-radius:6px;transform:rotate(-2deg);box-shadow:0 8px 24px rgba(0,0,0,.35)${saving ? ';outline:4px solid var(--gx-lavender)' : ''}">${paperHtml}</div>${corner('left:150px;top:34px;border-right:0;border-bottom:0')}${corner('right:150px;top:34px;border-left:0;border-bottom:0')}${corner('left:150px;bottom:34px;border-right:0;border-top:0')}${corner('right:150px;bottom:34px;border-left:0;border-top:0')}</div><p class="a-s" style="margin:0">Lay the paper flat, inside the corners.</p>${action}${saving ? '' : `<button class="a-btn" data-ax="gx-doc-add" data-t="doc-add">${axi('down', 22, 2.2)}Add a paper you downloaded</button>`}</div>`;
 }
 
 LAYER.view('documents', {
   title: 'Documents',
   icon: 'file',
+  protected: true,
+  reset: () => {
+    state.open = null;
+    state.page = 0;
+    state.picker = null;
+  },
   header: () => {
     if (state.scan) return { title: 'Scan a paper', back: ['Cancel', 'gx-scan-cancel'], actions: [] };
     const doc = state.open && docByName(state.open);
     if (doc) return { title: titleOf(doc), back: ['Documents', 'gx-doc-back'], actions: [{ t: 'Share', ic: 'fwd', k: 'gx-doc-share' }, { t: 'Delete', ic: 'trash', k: 'gx-doc-delete' }] };
     if (state.picker) return { title: 'Choose a file', back: ['Cancel', 'gx-doc-pick-cancel'], actions: [] };
-    return { title: 'Documents', actions: [{ t: 'Scan a paper', ic: 'camera', prom: 1, k: 'gx-scan' }, { t: 'Add a file', ic: 'plus', k: 'gx-doc-add' }] };
+    return { title: 'Documents', actions: [{ t: 'Scan a paper', ic: 'camera', prom: 1, k: 'gx-scan' }] };
   },
   render: () => {
     if (state.scan) return scanView();
@@ -563,8 +576,8 @@ LAYER.act('scan-shoot', () => {
 LAYER.dialog('documents-add', () => {
   if (!state.adding) return '';
   const left = DOWNLOADS.filter((file) => !X.files.docs.some((doc) => doc.name === file.name));
-  const rows = left.map((file, index) => `<div class="a-att" style="margin-top:12px">${tileOf(file)}<div style="min-width:0"><div class="a-ttl" style="font-size:22px">${esc(file.name)}</div><div class="a-sub">${esc(file.sub)}</div></div><span class="a-btns"><button class="a-btn" style="background:var(--gx-card)" data-ax="gx-doc-add-file:${index}">Add</button></span></div>`).join('');
-  return `<h2 class="a-h">Add a file from this tablet</h2>${rows || '<p class="a-s" style="margin:12px 0 0">There’s nothing new on this tablet to add.</p>'}<div class="a-btns"><button class="a-btn" data-ax="gx-doc-add-close">${rows ? 'Cancel' : 'Close'}</button></div>`;
+  const rows = left.map((file, index) => `<div class="a-att" style="margin-top:12px">${tileOf(file)}<div style="min-width:0"><div class="a-ttl" style="font-size:22px">${esc(titleOf(file))}</div><div class="a-sub">${esc(file.sub)}</div></div><span class="a-btns"><button class="a-btn" style="background:var(--gx-card)" data-ax="gx-doc-add-file:${index}">Add</button></span></div>`).join('');
+  return `<h2 class="a-h">Add a paper you downloaded</h2>${rows || '<p class="a-s" style="margin:12px 0 0">There’s nothing new on this tablet to add.</p>'}<div class="a-btns"><button class="a-btn" data-ax="gx-doc-add-close">${rows ? 'Cancel' : 'Close'}</button></div>`;
 });
 LAYER.act('doc-add', () => {
   state.adding = true;

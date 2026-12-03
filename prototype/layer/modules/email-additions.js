@@ -24,7 +24,7 @@ const nextTenth = () => {
 const isoDate = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 
 const APPOINTMENT_EMAILS = {
-  clinic: { eventId: 1, draft: () => ({ title: 'Doctor’s appointment', date: isoDate(addD(D0, 1)), time: '10:00', where: 'Main St clinic · 214 Main Street' }), timeSaid: true },
+  clinic: { eventId: 1, draft: () => ({ title: 'Doctor’s appointment', date: isoDate(addD(D0, 1)), time: '10:00', where: 'Main St Clinic · 214 Main Street' }), timeSaid: true },
   book: { eventId: null, draft: () => ({ title: 'Book club', date: isoDate(nextTenth()), time: '14:00', where: '' }), timeSaid: false },
 };
 
@@ -38,7 +38,7 @@ function calendarRow(mailId) {
     return `<div class="a-row" role="button" tabindex="0" data-ax="gx-mail-event:${event.id}" data-t="incal" style="min-height:76px;max-width:760px;margin:0 0 18px;cursor:pointer"><span style="display:flex;color:var(--gx-primary)">${axi('cal', 28, 2.2)}</span><span class="a-ttl" style="font-size:22px">In your calendar · ${esc(whenOf(event))}</span><span class="chev">${axi('chevR', 26, 2.2)}</span></div>`;
   }
   if (event && event.draft) {
-    return `<div class="a-row" role="status" data-t="incal" style="min-height:76px;max-width:760px;margin:0 0 18px"><span style="display:flex;color:var(--gx-lavender)">${axi('cal', 28, 2.2)}</span><span class="a-ttl" style="font-size:22px">Not added yet · Grace is asking you</span></div>`;
+    return `<div class="a-row" role="group" data-t="incal" style="min-height:76px;max-width:880px;margin:0 0 18px;gap:16px"><span style="display:flex;color:var(--gx-lavender)">${axi('cal', 28, 2.2)}</span><span class="a-ttl" style="font-size:22px;flex:1">Not in your calendar yet. Add it?</span><button class="a-btn prom" data-ax="gx-mail-draft:add" data-t="draft-add" data-final>Yes, add it</button><button class="a-btn" data-ax="gx-mail-draft:cancel" data-t="draft-cancel">No, leave it</button></div>`;
   }
   return `<div class="a-btns" style="margin:0 0 18px"><button class="a-btn" data-ax="gx-mail-addcal:${esc(mailId)}" data-t="addcal">${axi('cal', 22, 2.2)}Add to calendar</button></div>`;
 }
@@ -127,6 +127,16 @@ LAYER.act('mail-event', (id) => {
   X.cal.form = null;
   X.guide = null;
   X._key = null;
+});
+
+LAYER.act('mail-draft', (choice) => {
+  const event = X.cal.draft;
+  if (!event) return;
+  LAYER.call.axApply({ calendar: choice === 'add' ? { add: true } : { cancel: true } });
+  if (choice !== 'add') Object.values(APPOINTMENT_EMAILS).forEach((link) => {
+    if (link.eventId === event.id) link.eventId = null;
+  });
+  LAYER.tell(choice === 'add' ? { t: `Added to your calendar · ${whenOf(event)}`, l: event.title } : { i: axi('x', 30, 2.2), c: '', t: 'Not added', l: event.title });
 });
 
 LAYER.act('mail-addcal', (mailId) => {

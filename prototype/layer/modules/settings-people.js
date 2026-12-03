@@ -18,12 +18,22 @@ function personPage(name) {
 <div class="a-s gx-people-gap">${esc(api.changedLine(name))}</div></div>`;
 }
 
+function circle() {
+  const shared = LAYER.need('companion');
+  const members = shared && shared.circle ? shared.circle() : calling().family();
+  return { members: members.filter((name) => calling().family().includes(name)), invites: shared && shared.invites ? shared.invites() : [] };
+}
+
 function listPage() {
   const api = calling();
   const helpers = api.helpers();
-  if (!helpers.length) return `<div class="gx-people"><div class="a-panel gx-people-empty"><div class="a-ttl">No one helps yet</div><div class="a-sub">Susan adds people from her phone.</div></div></div>`;
-  const rows = helpers.map((name) => `<div class="a-row" data-ax="gx-people-open:${esc(name)}" data-t="person-${esc(name)}">${api.avatarOf(name, 64)}<div><div class="a-ttl">${esc(name)}</div><div class="a-sub">${esc(api.levelOf(name).name)}</div></div><span class="chev">${axi('chevR', 26, 2.2)}</span></div>`).join('');
-  return `<div class="gx-people">${rows}<div class="a-s gx-people-gap">To add someone, ask Susan. She adds people from her phone.</div></div>`;
+  const { members, invites } = circle();
+  if (!members.length && !invites.length) return `<div class="gx-people"><div class="a-panel gx-people-empty"><div class="a-ttl">No one helps yet</div><div class="a-sub">Susan adds people from her phone.</div></div></div>`;
+  const rows = members.map((name) => (helpers.includes(name)
+    ? `<div class="a-row" data-ax="gx-people-open:${esc(name)}" data-t="person-${esc(name)}">${api.avatarOf(name, 64)}<div><div class="a-ttl">${esc(name)}</div><div class="a-sub">${esc(api.levelOf(name).name)}</div></div><span class="chev">${axi('chevR', 26, 2.2)}</span></div>`
+    : `<div class="a-row" data-t="person-${esc(name)}">${api.avatarOf(name, 64)}<div><div class="a-ttl">${esc(name)}</div><div class="a-sub">${esc(api.levelOf(name).name)}</div></div></div>`)).join('');
+  const waiting = invites.map((name) => `<div class="a-row" data-t="person-${esc(name)}">${LAYER.avatar(name, 64)}<div><div class="a-ttl">${esc(name)}</div><div class="a-sub">Invited by Susan · not joined yet</div></div></div>`).join('');
+  return `<div class="gx-people">${rows}${waiting}<div class="a-s gx-people-gap">To add someone, ask Susan. She adds people from her phone.</div></div>`;
 }
 
 LAYER.settings(PAGE, {
@@ -75,6 +85,12 @@ LAYER.act('people-not-now', () => {
   people.asking = null;
 });
 
+LAYER.hook('setView', (original) => () => {
+  const html = original();
+  if (G.S.view !== 'settings' || X.set.page !== 'About this tablet') return html;
+  return html.replace('Grace tablet · Prototype</div><div class="a-s" style="margin-top:6px">Everything is up to date.</div>', 'Grace tablet · version 0.1</div>');
+});
+
 LAYER.hook('axRender', (original) => () => {
   if (G.S.view !== 'settings' || X.set.page !== PAGE) people.open = null;
   original();
@@ -97,6 +113,7 @@ style.id = 'gx-settings-people';
 style.textContent = `
 .gx-people .a-row .a-av{flex:none}
 .gx-people .gx-people-gap{margin-top:28px}
+.gx-people .a-row+.a-row{margin-top:12px}
 .gx-people .a-h2.gx-people-gap{margin-bottom:14px}
 .gx-people-head{display:flex;align-items:center;gap:24px}
 .gx-people-levels{display:flex;flex-direction:column;gap:12px}
