@@ -1,0 +1,723 @@
+(() => {
+  if (new URLSearchParams(location.search).get('layer') === 'off') return;
+  const G = window.GraceCore;
+  const { S, X, HM, APPS, AXP, $, esc, axi } = G;
+
+  Object.assign(AXP, {
+    video: '<path d="m16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5"/><rect x="2" y="6" width="14" height="12" rx="2"/>',
+    music: '<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>',
+    film: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M7 3v18"/><path d="M3 7.5h4"/><path d="M3 12h18"/><path d="M3 16.5h4"/><path d="M17 3v18"/><path d="M17 7.5h4"/><path d="M17 16.5h4"/>',
+    coins: '<circle cx="8" cy="8" r="6"/><path d="M18.09 10.37A6 6 0 1 1 10.34 18"/><path d="M7 6h1v4"/><path d="m16.71 13.88.7.71-2.82 2.82"/>',
+    car: '<path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9l-1.4 2.9A3.7 3.7 0 0 0 2 12v4c0 .6.4 1 1 1h2"/><circle cx="7" cy="17" r="2"/><path d="M9 17h6"/><circle cx="17" cy="17" r="2"/>',
+    basket: '<path d="m15 11-1 9"/><path d="m19 11-4-7"/><path d="M2 11h20"/><path d="m3.5 11 1.6 7.4a2 2 0 0 0 2 1.6h9.8a2 2 0 0 0 2-1.6l1.7-7.4"/><path d="M4.5 15.5h15"/><path d="m5 11 4-7"/><path d="m9 11 1 9"/>',
+    wrench: '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>',
+    lock: '<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+    sparkle: '<path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/>',
+  });
+
+  const CARD_TITLES = {
+    video: { title: 'Video calling', icon: 'video' },
+    reminders: { title: 'Reminders', icon: 'bell', local: true },
+    photos: { title: 'Photos', icon: 'image', camillaApp: 'Files' },
+    music: { title: 'Music', icon: 'music' },
+    videos: { title: 'Videos', icon: 'film' },
+    documents: { title: 'Documents', icon: 'file' },
+    benefits: { title: 'Benefits', icon: 'coins' },
+    rides: { title: 'Rides', icon: 'car' },
+    delivery: { title: 'Delivery', icon: 'basket' },
+    services: { title: 'Services', icon: 'wrench' },
+    passwords: { title: 'Passwords', icon: 'lock', local: true },
+  };
+  const CAMILLA_TITLES = { Calendar: 'Calendar', Email: 'Email', internet: 'Internet' };
+  const HOME_PAGES = [
+    { name: 'MainCards', columns: [['Calendar'], ['Email', 'internet']] },
+    { name: 'CallsAndReminders', columns: [['video'], ['reminders']] },
+    { name: 'PhotosAndMusic', columns: [['photos'], ['music', 'videos']] },
+    { name: 'DocumentsAndRides', columns: [['documents', 'benefits'], ['rides']] },
+    { name: 'DeliveryAndPasswords', columns: [['delivery', 'services'], ['passwords']] },
+  ];
+  const VIEW_WIDTH = 1042;
+  const TALL_ROW = [0, 560];
+  const STACKED_ROWS = [[0, 290], [310, 250]];
+  const DRUM = { pitch: 990, columns: [[0, 480], [500, 470]] };
+  const FLAT = { pitch: 1062, columns: [[0, 520], [540, 502]] };
+  const COMPACT = { pitch: 1062, step: 354, width: 334 };
+  const MAX_SCENARIOS = 8;
+  const NOT_SET_UP_LINE = 'Susan can set this up from her phone.';
+
+  const cards = new Map();
+  const views = new Map();
+  const acts = new Map();
+  const applies = new Map();
+  const dialogs = [];
+  const sheets = [];
+  const overlays = [];
+  const notices = [];
+  const rules = [];
+  const cannedAnswers = [];
+  const scenarios = [];
+  const takeovers = [];
+  const railTiles = [];
+  const sleepLines = [];
+  const protections = [];
+  const settingsPages = [];
+  const settingsAdditions = [];
+  const companionScreens = new Map();
+  const provided = new Map();
+  const problems = [];
+  const closedNotices = new Set();
+  const call = {};
+  const companion = { current: null };
+  let answerIsRetry = false;
+  let started = false;
+  let lastCompact = null;
+
+  const titleOfCard = (id) => (CARD_TITLES[id] || {}).title || CAMILLA_TITLES[id] || id;
+  const listWords = (words) => words.length < 2 ? words.join('') : words.slice(0, -1).join(', ') + ' and ' + words[words.length - 1];
+  const pageLabel = (index) => listWords(HOME_PAGES[index].columns.flat().map(titleOfCard));
+  const pageOfCard = (id) => HOME_PAGES.findIndex((page) => page.columns.flat().includes(id));
+  const cardElement = (id) => document.querySelector(`#home .hgrid > .lc[data-app="${(CARD_TITLES[id] || {}).camillaApp || id}"]`);
+  const nearestPage = (shift, shifts) => shifts.reduce((best, at, index) => Math.abs(at - shift) < Math.abs(shifts[best] - shift) ? index : best, 0);
+  const currentPage = () => nearestPage(HM.shift, G.hmp());
+  const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
+
+  function report(where, error) {
+    const line = `${where}: ${error && error.message ? error.message : String(error)}`;
+    problems.push(line);
+    console.error('Grace layer', line, error);
+  }
+
+  function guarded(where, run, fallback) {
+    try {
+      return run();
+    } catch (error) {
+      report(where, error);
+      return fallback;
+    }
+  }
+
+  function setHtml(element, html) {
+    if (element && element.__gxHtml !== html) {
+      element.innerHTML = html;
+      element.__gxHtml = html;
+    }
+  }
+
+  function setText(element, text) {
+    if (element && element.textContent !== text) element.textContent = text;
+  }
+
+  function hook(name, wrap) {
+    G.hook(name, (original) => {
+      const wrapped = wrap(original);
+      call[name] = wrapped;
+      return wrapped;
+    });
+  }
+
+  function firstShown(list, where) {
+    for (const entry of list) {
+      const html = guarded(`${where} ${entry.id}`, () => entry.render(), '');
+      if (html) return { entry, html };
+    }
+    return null;
+  }
+
+  const ui = {
+    ghost: (round) => `<div class="lghost gx-ghost${round ? ' gx-round' : ''}" aria-hidden="true">${[70, 58].map((width) => `<div class="gx-ghost-row"><span class="gx-ghost-mark"></span><span class="gx-ghost-lines"><span class="gx-ghost-line" style="width:${width}%"></span><span class="gx-ghost-line" style="width:${width - 25}%"></span></span></div>`).join('')}</div>`,
+    graceLine: (text) => `<div class="lwait"><span class="gx-grace-mark">${axi('sparkle', 26, 2)}</span><span>${esc(text)}</span></div>`,
+    quietLine: (text, icon) => `<div class="lwait"><span class="gx-quiet-mark">${axi(icon || 'users', 26, 2)}</span><span>${esc(text)}</span></div>`,
+    spinner: () => '<span class="lspin"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" aria-hidden="true" style="color:var(--gx-lavender)"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-opacity=".25" stroke-width="3"/><path d="M12 3a9 9 0 0 1 9 9" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg></span>',
+    pendingLine: (text) => `<div class="lwait">${ui.spinner()}<span>${esc(text)}</span></div>`,
+    notSetUpCard: (glance) => ({ status: 'Not set up', body: glance && glance.tall ? ui.ghost() + ui.quietLine(NOT_SET_UP_LINE) : ui.ghost() }),
+    notSetUpPage: (icon) => `<div class="gx-empty"><span class="gx-empty-art">${axi(icon, 44, 2)}</span><h2 class="a-h">Not set up</h2><p class="a-s">${NOT_SET_UP_LINE}</p></div>`,
+    needsInternet: (what) => `<div class="webnote gx-webnote" role="status"><span class="wi">${axi('wifi', 34, 2.2)}</span><h2>${X.cause === 'inet' ? 'Connected, but no internet' : 'Not connected to the internet'}</h2><p>${esc(what || 'This needs the internet.')}</p><button class="a-btn prom" data-ax="fixwifi">${X.cause === 'inet' ? 'Get help' : 'Connect'}</button></div>`,
+  };
+
+  const PEOPLE_ADDED = [['Lily', 'L:#C0567F'], ['Main St Pharmacy', 'P:#2F8F7F'], ['Mike’s Plumbing', 'M:#5B6B8C'], ['Ray', 'R:#7A5A2E']];
+  const cast = [...G.PEOPLE, ...PEOPLE_ADDED].map(([name, key]) => ({ name, key }));
+  const person = (name) => cast.find((entry) => entry.name === name) || null;
+  const avatar = (name, size) => G.av((person(name) || { key: `${String(name || '?')[0]}:#6B5FA8` }).key, size);
+
+  function card(id, spec) {
+    if (!CARD_TITLES[id]) throw Error(`LAYER.card: no card "${id}"; cards are ${Object.keys(CARD_TITLES).join(', ')}`);
+    const base = cards.get(id) || { id, ...CARD_TITLES[id] };
+    cards.set(id, { ...base, ...spec });
+    if (started) call.homeCards();
+  }
+
+  function view(id, spec) {
+    views.set(id, { id, icon: 'cal', ...spec });
+    if (!APPS.includes(id)) APPS.push(id);
+  }
+
+  function open(id) {
+    X.pop = null;
+    X.guide = null;
+    X._key = null;
+    S.view = id;
+    G.render();
+  }
+
+  function showPage(cardId) {
+    const page = Math.max(0, pageOfCard(cardId));
+    if (S.view !== 'home') {
+      S.view = 'home';
+      G.render();
+    }
+    G.hmGo(page);
+  }
+
+  function isShowing(id) {
+    if (S.view === id) return true;
+    if (S.view !== 'home') return false;
+    const element = cardElement(id);
+    return !!element && pageOfCard(id) === currentPage() && element.style.visibility !== 'hidden';
+  }
+
+  function isProtected() {
+    const current = views.get(S.view);
+    const protectedView = current && (typeof current.protected === 'function' ? guarded(`protected ${S.view}`, () => current.protected(), true) : !!current.protected);
+    return !!protectedView || protections.some((test) => guarded('protect', () => test(), true));
+  }
+
+  function activeSheet() {
+    return firstShown(sheets, 'sheet');
+  }
+
+  function grace(text, chips) {
+    if (!S.open) G.openGrace();
+    S.log.push({ user: null, note: null, text });
+    S.liveIdx = S.log.length - 1;
+    S.history.push({ role: 'assistant', content: JSON.stringify({ say: text, chips: chips || [] }) });
+    G.say(text, true, chips || null);
+  }
+
+  function wrapDialog(id, html) {
+    return `<div class="a-scrim gx-scrim" data-gx-dialog="${esc(id)}"><div class="a-dlg" role="dialog" aria-modal="true">${html}</div></div>`;
+  }
+
+  function nameDialogs(container) {
+    container.querySelectorAll('[role="dialog"]:not([aria-labelledby])').forEach((dialog, index) => {
+      const heading = dialog.querySelector('.a-h, h1, h2, h3');
+      if (!heading) return;
+      heading.id = heading.id || `gx-dialog-title-${index}`;
+      dialog.setAttribute('aria-labelledby', heading.id);
+    });
+  }
+
+  function wake() {
+    if (!X.sleep) return;
+    X.sleep = false;
+    call.drawSleep();
+  }
+
+  function paintDialog() {
+    const scrim = $('axScrim');
+    if (scrim.innerHTML.trim()) return;
+    const shown = firstShown(dialogs, 'dialog');
+    if (!shown) return;
+    scrim.innerHTML = wrapDialog(shown.entry.id, shown.html);
+    nameDialogs(scrim);
+  }
+
+  function paintSheet() {
+    const shown = activeSheet();
+    const container = $('gxSheet');
+    if (!shown) {
+      setHtml(container, '');
+      return;
+    }
+    wake();
+    setHtml(container, wrapDialog(shown.entry.id, shown.html));
+    nameDialogs(container);
+  }
+
+  function paintOverlays() {
+    const shown = overlays.map((entry) => ({ entry, html: guarded(`overlay ${entry.id}`, () => entry.render(), '') })).filter((item) => item.html);
+    if (shown.length) wake();
+    setHtml($('gxOverlay'), shown.map(({ entry, html }) => `<div class="gx-part" style="display:contents" data-gx-overlay="${esc(entry.id)}">${html}</div>`).join(''));
+  }
+
+  function paintRailTile() {
+    const shown = firstShown(railTiles, 'rail tile');
+    setHtml($('gxRailTile'), shown ? shown.html : '');
+  }
+
+  function paintScenarioRow() {
+    const row = document.querySelector('.gx-newbar');
+    if (!row) return;
+    const largest = row.querySelector('.gx-switch');
+    largest.setAttribute('aria-checked', String(X.ts === 'Largest'));
+  }
+
+  function paintCompanion() {
+    if (!companionScreens.size) return;
+    let screen = document.getElementById('gxPhoneScreen');
+    if (!screen) {
+      document.querySelector('.layout').insertAdjacentHTML('beforeend', '<div class="gx-phone-col" aria-label="Susan’s phone, the Companion"><div class="gx-phone-label">Susan’s phone · Companion</div><div class="gx-phone-box"><div class="gx-phone"><div class="gx-phone-screen" id="gxPhoneScreen"></div></div></div></div>');
+      screen = document.getElementById('gxPhoneScreen');
+    }
+    const id = companionScreens.has(companion.current) ? companion.current : companionScreens.keys().next().value;
+    companion.current = id;
+    setHtml(screen, guarded(`companion ${id}`, () => companionScreens.get(id)(), ''));
+  }
+
+  function paintLayer() {
+    paintDialog();
+    paintSheet();
+    paintOverlays();
+    paintRailTile();
+    paintScenarioRow();
+    paintCompanion();
+  }
+
+  function withoutReminders(run) {
+    const all = X.cal.events;
+    X.cal.events = all.filter((event) => event.kind !== 'Reminder');
+    try {
+      return run();
+    } finally {
+      X.cal.events = all;
+    }
+  }
+
+  function paintCards() {
+    for (const [id, entry] of cards) {
+      const element = cardElement(id);
+      if (!element) continue;
+      const tall = !!entry.camillaApp || element.classList.contains('gx-tall');
+      const glance = guarded(`card ${id}`, () => entry.glance({ online: X.online, tall }) || {}, null);
+      if (!glance) continue;
+      const status = !X.online && !entry.local ? 'Last updated a few minutes ago' : glance.status || 'Not set up';
+      if (entry.camillaApp) {
+        element.querySelectorAll('.ttl').forEach((title) => setText(title, entry.title));
+        element.querySelectorAll('.hfdoc').forEach((row) => row.remove());
+      }
+      setText(element.querySelector('.st'), status);
+      if (glance.body !== undefined) setHtml(element.querySelector(entry.camillaApp ? '.hfin' : '.gx-body'), glance.body);
+      if (glance.art !== undefined) setHtml(element.querySelector('.gx-art'), glance.art);
+      element.setAttribute('aria-label', glance.label || `${entry.title}: ${status}`);
+    }
+  }
+
+  function boxOf(pageIndex, columnIndex, rowIndex, rowsInColumn, geometry) {
+    const [offset, width] = geometry.columns[columnIndex];
+    const [top, height] = rowsInColumn === 1 ? TALL_ROW : STACKED_ROWS[rowIndex];
+    return { left: pageIndex * geometry.pitch + offset, top, width, height };
+  }
+
+  function setBox(element, box, important) {
+    if (!element) return;
+    for (const [property, value] of Object.entries(box)) element.style.setProperty(property, typeof value === 'number' ? `${value}px` : value, important ? 'important' : '');
+  }
+
+  function placeCards() {
+    if (HM.cmp) {
+      HOME_PAGES.forEach((page, pageIndex) => {
+        if (pageIndex === 0) return;
+        page.columns.flat().forEach((id, order) => setBox(cardElement(id), { left: pageIndex * COMPACT.pitch + order * COMPACT.step, top: 0, width: COMPACT.width, height: '100%' }, true));
+      });
+      return HOME_PAGES.map((page, pageIndex) => pageIndex * COMPACT.pitch);
+    }
+    const geometry = 'BDEFG'.includes(HM.mode) ? DRUM : FLAT;
+    HOME_PAGES.forEach((page, pageIndex) => {
+      if (pageIndex === 0) return;
+      page.columns.forEach((ids, columnIndex) => ids.forEach((id, rowIndex) => setBox(cardElement(id), boxOf(pageIndex, columnIndex, rowIndex, ids.length, geometry))));
+    });
+    return HOME_PAGES.map((page, pageIndex) => pageIndex * geometry.pitch);
+  }
+
+  function showCardsInView() {
+    document.querySelectorAll('#home .hgrid > .lc').forEach((element) => {
+      const left = element.offsetLeft - HM.shift;
+      element.style.visibility = left < VIEW_WIDTH && left + element.offsetWidth > 0 ? '' : 'hidden';
+    });
+  }
+
+  function paintPager(count, page) {
+    const pager = $('hPager');
+    if (pager.querySelectorAll('.gx-dot').length !== count) {
+      pager.innerHTML = HOME_PAGES.map((entry, index) => `<button class="gx-dot" data-hp="${index}" aria-label="Page ${index + 1} of ${count}: ${esc(pageLabel(index))}"></button>`).join('');
+    }
+    pager.querySelectorAll('button').forEach((dot, index) => {
+      dot.classList.toggle('on', index === page);
+      if (index === page) dot.setAttribute('aria-current', 'page');
+      else dot.removeAttribute('aria-current');
+    });
+  }
+
+  function paintHomeChrome() {
+    const shifts = G.hmp();
+    const last = shifts.length - 1;
+    const page = nearestPage(HM.shift, shifts);
+    const arrowsShown = HM.cmp || 'CDEFGH'.includes(HM.mode);
+    $('hArrowR').hidden = !arrowsShown || HM.shift >= shifts[last] - 4;
+    $('hArrowL').hidden = !arrowsShown || HM.shift <= shifts[0] + 4;
+    $('hArrowR').setAttribute('aria-label', page < last ? `Next page: ${pageLabel(page + 1)}` : 'Last page');
+    $('hArrowL').setAttribute('aria-label', page <= 1 ? 'Back to the first page' : `Previous page: ${pageLabel(page - 1)}`);
+    paintPager(shifts.length, page);
+    showCardsInView();
+  }
+
+  function cardMarkup(id, pageIndex, columnIndex, rowIndex, rowsInColumn) {
+    const tall = rowsInColumn === 1;
+    const box = boxOf(pageIndex, columnIndex, rowIndex, rowsInColumn, DRUM);
+    const style = `left:${box.left}px;top:${box.top}px;width:${box.width}px;height:${box.height}px`;
+    const title = esc(titleOfCard(id));
+    return `<button class="lc gx-card${tall ? ' gx-tall' : ''}" data-app="${id}" style="${style}" aria-label="${title}"><span class="sheen"><i></i></span><span class="spec"><i></i></span><span class="gx-art"></span><span class="gx-head"><span class="ttl">${title}</span><span class="st">Not set up</span></span><span class="gx-body" style="top:${tall ? 116 : 100}px"></span></button>`;
+  }
+
+  function buildCards() {
+    const grid = document.querySelector('#home .hgrid');
+    HOME_PAGES.forEach((page, pageIndex) => page.columns.forEach((ids, columnIndex) => ids.forEach((id, rowIndex) => {
+      if (!CARD_TITLES[id] || cardElement(id)) return;
+      grid.insertAdjacentHTML('beforeend', cardMarkup(id, pageIndex, columnIndex, rowIndex, ids.length));
+      const element = cardElement(id);
+      element.dataset.base = element.getAttribute('style');
+    })));
+  }
+
+  function buildScreenParts() {
+    const screen = $('screen');
+    screen.insertAdjacentHTML('beforeend', '<div id="gxSheet"></div><div id="gxOverlay"></div>');
+    const spacer = [...$('rail').children].find((child) => child.getAttribute('style') === 'flex:1');
+    if (spacer) spacer.insertAdjacentHTML('beforeend', '<div id="gxRailTile"></div>');
+  }
+
+  function buildScenarioRow() {
+    if (scenarios.length > MAX_SCENARIOS) report('scenario', Error(`the New row holds at most ${MAX_SCENARIOS} buttons; ${scenarios.length} were registered`));
+    const anchor = $('ntOut').closest('.netbar');
+    const buttons = scenarios.slice(0, MAX_SCENARIOS).map((entry, index) => `<button class="sbtn" data-gx-scenario="${index}">${esc(entry.label)}</button>`).join('');
+    anchor.insertAdjacentHTML('afterend', `<div class="netbar gx-newbar" aria-label="Prototype controls: new"><b>New</b>${buttons}<button class="sbtn gx-switch" role="switch" aria-checked="false" data-gx-largest>Largest text</button></div>`);
+    let textSizeBefore = 'Normal';
+    anchor.nextElementSibling.addEventListener('click', (event) => {
+      const button = event.target.closest('button');
+      if (!button) return;
+      if (button.hasAttribute('data-gx-largest')) {
+        if (X.ts === 'Largest') X.ts = textSizeBefore;
+        else {
+          textSizeBefore = X.ts;
+          X.ts = 'Largest';
+        }
+        G.render();
+        return;
+      }
+      const entry = scenarios[Number(button.dataset.gxScenario)];
+      if (entry) guarded(`scenario ${entry.label}`, () => entry.run());
+      G.render();
+    });
+  }
+
+  function installTakeovers() {
+    let drag = null;
+    let swallowClick = false;
+    const homeScale = () => $('home').getBoundingClientRect().width / $('home').offsetWidth || 1;
+    addEventListener('pointerdown', (event) => {
+      swallowClick = false;
+      if (S.view !== 'home' || event.button !== 0 || !event.target.closest('#home') || event.target.closest('.harrow,.hpager')) return;
+      drag = { x: event.clientX, from: HM.shift, moved: false };
+    }, true);
+    addEventListener('pointermove', (event) => {
+      if (!drag) return;
+      event.stopPropagation();
+      const dx = (event.clientX - drag.x) / homeScale();
+      if (Math.abs(dx) > 12) drag.moved = true;
+      if (!drag.moved) return;
+      cancelAnimationFrame(HM.raf);
+      const shifts = G.hmp();
+      window.__hmApply(clamp(drag.from - dx, shifts[0] - 60, shifts[shifts.length - 1] + 60));
+    }, true);
+    const endDrag = () => {
+      if (!drag) return;
+      const ended = drag;
+      drag = null;
+      if (!ended.moved) return;
+      swallowClick = true;
+      const shifts = G.hmp();
+      const travelled = HM.shift - ended.from;
+      const start = nearestPage(ended.from, shifts);
+      G.hmGo(Math.abs(travelled) > 120 ? clamp(start + Math.sign(travelled), 0, shifts.length - 1) : nearestPage(HM.shift, shifts));
+    };
+    addEventListener('pointerup', endDrag, true);
+    addEventListener('pointercancel', endDrag, true);
+    addEventListener('click', (event) => {
+      if (swallowClick) {
+        swallowClick = false;
+        event.stopPropagation();
+        event.preventDefault();
+        return;
+      }
+      for (const entry of takeovers) {
+        const element = event.target.closest(entry.selector);
+        if (!element) continue;
+        event.stopPropagation();
+        event.preventDefault();
+        guarded(`takeover ${entry.selector}`, () => entry.handle(element, event));
+        return;
+      }
+    }, true);
+  }
+
+  function installActions() {
+    document.addEventListener('click', (event) => {
+      const element = event.target.closest('[data-ax^="gx-"]');
+      if (!element) return;
+      event.stopPropagation();
+      if (element.getAttribute('aria-disabled') === 'true') return;
+      const [key, rest] = `${element.dataset.ax}:`.split(/:(.*)/);
+      const value = (rest || '').replace(/:$/, '');
+      const handler = acts.get(key);
+      if (!handler) {
+        report('action', Error(`no handler for data-ax="${key}"`));
+        return;
+      }
+      if (guarded(`action ${key}`, () => handler(value, element, event), undefined) !== false) G.render();
+    }, true);
+  }
+
+  function rulesText() {
+    const apps = [...views.values()].map((entry) => `${entry.title} ("${entry.id}")`);
+    const shared = rules.filter((entry) => entry.scope === '*').map((entry) => entry.text);
+    const onScreen = rules.filter((entry) => entry.scope === S.view).map((entry) => entry.text);
+    return [
+      '',
+      '',
+      'MORE APPS ON THIS TABLET',
+      `Margaret’s Home also has ${listWords(apps)}. Open one with "app" only when she asks.`,
+      '- You never book, order, hire, pay, submit or apply for Margaret. You draft it, read it back, and point at the button; only her own tap does it.',
+      '- An app that says “Not set up” is not connected yet. Say so plainly and offer “Ask Susan to set this up”. Never pretend it works.',
+      '- Say a thing is done only once the app shows it is done. Until then, say you are waiting for it.',
+      ...shared.map((text) => `- ${text}`),
+      ...(onScreen.length ? [`ON SCREEN NOW (${(views.get(S.view) || {}).title || S.view})`, ...onScreen.map((text) => `- ${text}`)] : []),
+    ].join('\n');
+  }
+
+  function waitingNotice() {
+    for (const entry of notices) {
+      if (entry.owner && isShowing(entry.owner)) continue;
+      const shown = guarded(`notice ${entry.id}`, () => entry.when(), null);
+      if (shown && !closedNotices.has(`${entry.id}|${shown.t}`)) return { ...shown, x: shown.x || `gx-notice-close:${entry.id}|${shown.t}` };
+    }
+    return null;
+  }
+
+  function noticeHtml(shown, still) {
+    const buttons = (shown.b || []).map(([label, key, primary]) => `<button class="nb${primary ? ' p' : ''}" data-ax="${esc(key)}">${esc(label)}</button>`).join('');
+    return `<div class="ntc${still ? ' still' : ''}" role="${shown.c === 'err' ? 'alert' : 'status'}" style="bottom:24px"><span class="ni ${shown.c || ''}">${shown.i || axi('bell', 30, 2.2)}</span><span class="nt"><b>${esc(shown.t)}</b>${shown.l ? `<span>${esc(shown.l)}</span>` : ''}</span>${buttons}<button class="nx" data-ax="${esc(shown.x || 'gx-notice-close')}" aria-label="Close">${axi('x', 26, 2.2)}</button></div>`;
+  }
+
+  function installHooks() {
+    hook('homeCards', (original) => () => {
+      withoutReminders(original);
+      paintCards();
+    });
+    hook('hmGeom', (original) => () => {
+      original();
+      return placeCards();
+    });
+    hook('hmChrome', (original) => () => {
+      original();
+      paintHomeChrome();
+    });
+    hook('hmReset', (original) => () => {
+      const compactChanged = lastCompact !== null && lastCompact !== HM.cmp;
+      const keep = compactChanged ? nearestPage(HM.shift, G.hmp()) : HM.page;
+      lastCompact = HM.cmp;
+      original();
+      const shifts = G.hmp();
+      HM.page = Math.min(keep, shifts.length - 1);
+      cancelAnimationFrame(HM.raf);
+      window.__hmApply(shifts[HM.page]);
+    });
+    hook('axHome', (original) => (app) => {
+      const id = app === 'Files' ? 'photos' : app;
+      if (!views.has(id)) return original(app);
+      if (!X.online && cards.has(id) && !cards.get(id).local && views.get(id).needsInternet) {
+        G.notice({ i: axi('wifi', 30, 2.2), c: '', t: views.get(id).needsInternet, l: '', b: [], x: 'ntcx' });
+        return true;
+      }
+      open(id);
+      return true;
+    });
+    hook('setView', (original) => () => {
+      const current = views.get(S.view);
+      if (current) {
+        const header = current.header ? guarded(`header ${S.view}`, () => current.header(), {}) : {};
+        G.hdr(header.title || current.title, { icon: current.icon, ...header });
+        return guarded(`view ${S.view}`, () => current.render(), ui.notSetUpPage(current.icon));
+      }
+      return settingsHtml(original());
+    });
+    hook('axRender', (original) => () => {
+      original();
+      paintLayer();
+    });
+    hook('drawBanner', (original) => () => {
+      const previousKey = X._nk;
+      original();
+      const banner = $('axBan');
+      if (X.sleep) return;
+      if (activeSheet()) {
+        banner.innerHTML = '';
+        X._nk = '';
+        return;
+      }
+      if (banner.innerHTML) return;
+      const shown = waitingNotice();
+      if (!shown) return;
+      banner.innerHTML = noticeHtml(shown, previousKey === shown.t);
+      X._nk = shown.t;
+    });
+    hook('drawSleep', (original) => () => {
+      withoutReminders(original);
+      if (!X.sleep) return;
+      const line = sleepLines.map((entry) => guarded('sleep line', () => entry.line(), null)).find(Boolean);
+      if (!line) return;
+      const sleep = $('axSleep');
+      const markup = `<div class="n">${axi(line.icon || 'bell', 28, 2)}${esc(line.text)}</div>`;
+      const existing = sleep.querySelector('.n');
+      if (existing) existing.outerHTML = markup;
+      else sleep.querySelector('.d').insertAdjacentHTML('afterend', markup);
+    });
+    hook('axRules', (original) => () => original() + rulesText());
+    hook('axState', (original) => function () {
+      const camillaState = original.apply(this, arguments);
+      const current = views.get(S.view);
+      const description = current && current.state ? guarded(`state ${S.view}`, () => current.state(), '') : '';
+      return description ? `${description}\n${camillaState}` : camillaState;
+    });
+    hook('axApply', (original) => (out) => {
+      const done = original(out);
+      if (answerIsRetry) return done;
+      for (const [field, apply] of applies) {
+        if (out[field] == null) continue;
+        const said = guarded(`apply ${field}`, () => apply(out[field], out), []);
+        done.push(...(said || []));
+      }
+      return done;
+    });
+    hook('ask', (original) => (text, isEvent) => {
+      answerIsRetry = !!S._retry;
+      return original(text, isEvent);
+    });
+    hook('canned', (original) => (text) => {
+      for (const answer of cannedAnswers) {
+        const said = guarded('canned', () => answer(String(text).toLowerCase(), text), null);
+        if (said) return said;
+      }
+      return original(text);
+    });
+  }
+
+  function settingsHtml(html) {
+    const page = X.set.page;
+    const own = settingsPages.find((entry) => entry.name === page);
+    const aboutRow = html.indexOf('data-ax="spage:About this tablet"');
+    const navAnchor = aboutRow < 0 ? -1 : html.lastIndexOf('<div class="a-ni', aboutRow);
+    let out = html;
+    if (navAnchor >= 0 && settingsPages.length) {
+      const rows = settingsPages.map((entry) => `<div class="a-ni${entry.name === page ? ' sel' : ''}" data-ax="spage:${esc(entry.name)}" data-t="nav-${esc(entry.name)}">${axi(entry.icon, 26, 2)}${esc(entry.name)}</div>`).join('');
+      out = out.slice(0, navAnchor) + rows + out.slice(navAnchor);
+    }
+    const additions = settingsAdditions.filter((entry) => entry.page === page).map((entry) => guarded(`settings ${page}`, () => entry.render(), '')).join('');
+    if (own) {
+      G.hdr(own.name, { icon: own.icon, ...(own.header ? own.header() : {}) });
+    }
+    const content = (own ? guarded(`settings ${page}`, () => own.render(), '') : '') + additions;
+    if (!content) return out;
+    const closing = '</div></div>';
+    return out.slice(0, out.length - closing.length) + content + closing;
+  }
+
+  function registerPlaceholders() {
+    for (const [id, entry] of Object.entries(CARD_TITLES)) {
+      if (entry.camillaApp) {
+        card(id, { glance: () => ({ status: '3 new photos from Susan' }) });
+        continue;
+      }
+      card(id, { glance: ui.notSetUpCard });
+      view(id, { title: entry.title, icon: entry.icon, render: () => ui.notSetUpPage(entry.icon) });
+    }
+    act('notice-close', (key) => {
+      closedNotices.add(key);
+    });
+  }
+
+  function act(name, handler) {
+    acts.set(name.startsWith('gx-') ? name : `gx-${name}`, handler);
+  }
+
+  function start() {
+    buildCards();
+    buildScreenParts();
+    buildScenarioRow();
+    installTakeovers();
+    installActions();
+    started = true;
+    takeovers.unshift(
+      { selector: '#hArrowR', handle: () => G.hmGo(Math.min(currentPage() + 1, G.hmp().length - 1)) },
+      { selector: '#hArrowL', handle: () => G.hmGo(Math.max(currentPage() - 1, 0)) },
+    );
+    call.hmReset();
+    G.render();
+  }
+
+  installHooks();
+
+  window.LAYER = {
+    G,
+    ui,
+    call,
+    cast,
+    person,
+    avatar,
+    problems,
+    companion: {
+      screen: (id, render) => companionScreens.set(id, render),
+      go: (id) => {
+        companion.current = id;
+        G.render();
+      },
+      current: () => companion.current,
+    },
+    card,
+    view,
+    open,
+    showPage,
+    isShowing,
+    isProtected,
+    protect: (test) => protections.push(test),
+    act,
+    dialog: (id, render) => dialogs.push({ id, render }),
+    sheet: (id, spec) => {
+      sheets.push({ id, rank: 0, ...spec });
+      sheets.sort((a, b) => a.rank - b.rank);
+    },
+    overlay: (id, render) => overlays.push({ id, render }),
+    railTile: (id, render) => railTiles.push({ id, render }),
+    notice: (id, spec) => {
+      notices.push({ id, order: 0, ...spec });
+      notices.sort((a, b) => a.order - b.order);
+    },
+    tell: (shown, ms) => G.notice({ i: axi('check', 30, 2.2), c: 'ok', b: [], x: 'ntcx', ...shown }, ms === undefined ? 8000 : ms),
+    rule: (scope, text) => rules.push({ scope, text }),
+    apply: (field, handler) => applies.set(field, handler),
+    canned: (answer) => cannedAnswers.push(answer),
+    grace,
+    scenario: (label, run) => scenarios.push({ label, run }),
+    takeover: (selector, handle) => takeovers.push({ selector, handle }),
+    sleepLine: (order, line) => {
+      sleepLines.push({ order, line });
+      sleepLines.sort((a, b) => a.order - b.order);
+    },
+    settings: (name, spec) => settingsPages.push({ name, icon: 'gear', ...spec }),
+    settingsAddition: (page, render) => settingsAdditions.push({ page, render }),
+    provide: (name, api) => provided.set(name, api),
+    need: (name) => provided.get(name),
+    hook,
+    pages: HOME_PAGES.map((page, index) => ({ name: page.name, cards: page.columns.flat(), label: pageLabel(index) })),
+    start,
+  };
+  registerPlaceholders();
+})();

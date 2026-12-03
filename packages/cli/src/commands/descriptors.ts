@@ -6,6 +6,7 @@ const PRIVACY_USAGE = "pnpm cli privacy crypto-shred --household <id> [--actor <
 const ENCLAVE_USAGE = "pnpm cli enclave (check [--strict] [--enclave-url <url>] | migrate --task <json> [--dry-run]) [--json]";
 const COMPANION_USAGE = "pnpm cli companion native --platform <ios|android> [--build] [--json]";
 const TOUR_USAGE = "pnpm cli tour --out <empty dir> [--scenes <id,id>] [--json]";
+const PROTO_USAGE = "pnpm cli proto (build | check [--shots <dir>]) [--json]";
 
 export const statusMeta = {
   name: "status",
@@ -155,6 +156,18 @@ export const companionMeta = {
     build: {
       kind: "boolean",
       description: "Also compile the native app (iOS Simulator without signing, or an Android debug APK)",
+    },
+  },
+} as const satisfies CommandMeta;
+
+export const protoMeta = {
+  name: "proto",
+  summary: "Build the redesign prototype on Camilla's pinned file, or check that it reduces to her bytes and that its Home and journeys work",
+  usage: PROTO_USAGE,
+  flags: {
+    shots: {
+      kind: "string",
+      description: "check only: save screenshots of Home pages 1 to 5 and her Calendar, with the layer on and off, into this directory",
     },
   },
 } as const satisfies CommandMeta;

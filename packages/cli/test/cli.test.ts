@@ -54,6 +54,7 @@ import {
   type GraceUiSnapshot,
   type UnsignedDrRestoreManifest,
 } from "../src/index.ts";
+import { CAMILLA_CHANGED, buildPrototype, checkBytes, firstDifference, protoPaths, readCamilla, readLayerSources } from "../src/commands/proto.ts";
 import { readSource, serve } from "../src/tour/apps.ts";
 import { playVideo, stillProblem } from "../src/tour/footage.ts";
 import { launchBrowser, morningZone, recordTake } from "../src/tour/recorder.ts";
@@ -266,7 +267,7 @@ describe("project CLI", () => {
     const human = await runRecorded(["--help"]);
     expect(human.exitCode).toBe(0);
     expect(human.out).toContain("Usage: pnpm cli <command> [options]");
-    const names = ["status", "deploy", "verify-live", "walkthrough", "benchmark", "audit", "dr", "privacy", "enclave", "tour", "companion"];
+    const names = ["status", "deploy", "verify-live", "walkthrough", "benchmark", "audit", "dr", "privacy", "enclave", "tour", "companion", "proto"];
     for (const name of names) expect(human.out).toContain(name);
 
     const structured = await runRecorded(["help", "--json"]);
@@ -1596,6 +1597,47 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
       });
     });
   }, 120_000);
+
+  test("proto refuses bad arguments and a changed Camilla file, and reports the first byte where a build stops reducing to her file", async () => {
+    const usage = "pnpm cli proto (build | check [--shots <dir>]) [--json]";
+    expect(await runRecorded(["proto"])).toMatchObject({ exitCode: 2, err: `error: Usage: ${usage}\n` });
+    expect(await runRecorded(["proto", "make"])).toMatchObject({ exitCode: 2 });
+    expect(await runRecorded(["proto", "build", "again"])).toMatchObject({ exitCode: 2 });
+    expect(await runRecorded(["proto", "build", "--shots", "out"])).toMatchObject({ exitCode: 2, err: `error: --shots belongs to check. Usage: ${usage}\n` });
+    expect(await runRecorded(["proto", "check", "--colour"])).toMatchObject({ exitCode: 2 });
+
+    await withTempDir(async (dir) => {
+      fs.mkdirSync(path.join(dir, "prototype"), { recursive: true });
+      writeFileSync(path.join(dir, protoPaths.camilla), "<!doctype html><script>\nrender();\n})();\n</script>\n</body></html>");
+      const changed = await runRecorded(["proto", "build", "--json"], dir, dir);
+      expect(changed.exitCode).toBe(1);
+      expect(parseJson(changed.out)).toMatchObject({ ok: false, command: "proto", error: CAMILLA_CHANGED });
+    });
+
+    const camilla = readCamilla(templateRoot);
+    const sources = { ...readLayerSources(templateRoot), modules: [{ name: "probe", source: "LAYER.scenario('Probe', () => undefined);" }] };
+    const built = buildPrototype(camilla, sources);
+    expect(built.startsWith(camilla.slice(0, 1000))).toBe(true);
+    expect(checkBytes(camilla, built, sources).every(({ ok }) => ok)).toBe(true);
+
+    const insertAt = camilla.indexOf("const GREETING=");
+    const tampered = built.replace("const GREETING=", "const GREETING =");
+    const report = checkBytes(camilla, tampered, sources);
+    const byteEquality = report.find(({ name }) => name === "byteEquality");
+    const line = camilla.slice(0, insertAt).split("\n").length;
+    expect(byteEquality).toEqual({
+      name: "byteEquality",
+      ok: false,
+      detail: expect.stringContaining(`Differs from Camilla's file at byte ${Buffer.byteLength(camilla.slice(0, insertAt)) + "const GREETING".length} (line ${line}, column 15)`) as string,
+    });
+    expect(report.find(({ name }) => name === "fresh")).toMatchObject({ ok: false });
+    expect(firstDifference(Buffer.from("abc"), Buffer.from("abc"))).toBeNull();
+    expect(firstDifference(Buffer.from("ab\ncd"), Buffer.from("ab\ncx"))).toEqual({ offset: 4, line: 2, column: 2, expected: "d", actual: "x" });
+    expect(firstDifference(Buffer.from("ab"), Buffer.from("abc"))).toMatchObject({ offset: 2, expected: "", actual: "c" });
+
+    const loud = { ...sources, modules: [{ name: "loud", source: "LAYER.scenario('Call 911', () => undefined);" }] };
+    expect(checkBytes(camilla, buildPrototype(camilla, loud), loud).find(({ name }) => name === "ownerWordsInSources")).toMatchObject({ ok: false });
+  });
 
   test("executes directly on Node 26 via src/main.ts", () => {
     const statusOut = execFileSync(process.execPath, [mainPath, "status", "--json"], {
