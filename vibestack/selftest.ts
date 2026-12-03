@@ -134,7 +134,7 @@ after(() => {
 
 function linkNodeModules(target: string): void {
   fs.mkdirSync(target, { recursive: true });
-  for (const entry of fs.readdirSync(nodeModules))
+  for (const entry of fs.readdirSync(nodeModules).filter((f) => f !== ".vite-temp"))
     fs.symlinkSync(path.join(nodeModules, entry), path.join(target, entry), fs.statSync(path.join(nodeModules, entry)).isDirectory() ? "dir" : "file");
   if (!fs.existsSync(path.join(target, "vibestack")))
     fs.symlinkSync(project, path.join(target, "vibestack"), "dir");
@@ -251,7 +251,7 @@ function ensurePristine(): Promise<void> {
     const dir = getPristine();
     for (const file of ["spec/index.md", "src", "test"]) fs.cpSync(path.join(EXAMPLE, file), path.join(dir, file), { recursive: true, mode: fs.constants.COPYFILE_FICLONE });
     for (const [file, text] of Object.entries(PACKAGE)) fs.writeFileSync(path.join(dir, file), text);
-    fs.symlinkSync(nodeModules, path.join(dir, "node_modules"), "dir");
+    linkNodeModules(path.join(dir, "node_modules"));
     for (const spec of readSpecs(dir)) acceptReviews(dir, spec);
     acceptContracts(dir);
     const began = Date.now() - 1000;
@@ -264,7 +264,8 @@ function ensurePristine(): Promise<void> {
 /** A copy of the pristine project with `edit` applied to one file. */
 function copyOfProject(file?: string, edit: (text: string) => string = (s) => s): string {
   const root = scratch({});
-  fs.cpSync(getPristine(), root, { recursive: true, mode: fs.constants.COPYFILE_FICLONE });
+  fs.cpSync(getPristine(), root, { recursive: true, mode: fs.constants.COPYFILE_FICLONE, filter: (src) => path.basename(src) !== "node_modules" });
+  linkNodeModules(path.join(root, "node_modules"));
   if (!file) return root;
   const target = path.join(root, file);
   const before = fs.existsSync(target) ? fs.readFileSync(target, "utf8") : "";
@@ -4467,7 +4468,7 @@ pure def lawOwn(own: int): bool = shadowOwn(own) == own`));
     // tsconfig.json keeps the compiler's declaration sidecars under .vibe/declarations/.
     assert.deepEqual(fs.readdirSync(path.join(root, "gen")).filter((f) => /\.(ts|vibe)$/.test(f)).sort(),
       ["_conformance.ts", "_machine.ts", "index.conformance.ts", "index.effect.vibe", "index.ts"]);
-    assert.equal(read("gen/_machine.ts", root), read("packages/vibestack/src/machine.ts"), "a stale copy of the machine runtime is written over");
+    assert.equal(read("gen/_machine.ts", root), read("vibestack/machine.ts"), "a stale copy of the machine runtime is written over");
     const proofs = () => fs.globSync("**/*", { cwd: path.join(root, "gen/proof") }).map((f) => f.split(path.sep).join("/")).sort();
     assert.deepEqual(proofs(), ["index", "index.log", "index/index.dfy", "src-ledger", "src-ledger.log", "src-ledger/src-ledger.dfy"]);
     const stamps = () => [...fs.readdirSync(path.join(root, "gen"), { withFileTypes: true }).filter((e) => e.isFile()).map((e) => e.name), ...proofs().map((f) => `proof/${f}`)].map((f) => {
@@ -6948,7 +6949,7 @@ assert.deepEqual(outcome, ["Rejected", 1, 2]);`], root);
   });
 
   test("a package's generated tests cover the adapters of its own areas: an owner's in its gen/, and the root's those of no owner, never its copies of an owner's", async () => {
-    const lamp = read("selftest/fixtures/lamp.md");
+    const lamp = read("vibestack/fixtures/lamp.md");
     const tree = scratch({ "spec/index.md": lamp, "spec/app/index.md": lamp, "spec/shared/index.md": lamp, "apps/app/package.json": JSON.stringify({ name: "@scratch/app", type: "module" }) });
     await genAll(tree);
     mirrorGen(tree, readSpecs(tree));
