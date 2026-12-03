@@ -3,7 +3,7 @@
 
 export type Mode = "WeekView" | "MonthView";
 export type Move = "Today" | "Earlier" | "Later" | "SelectDay" | "SwitchMode";
-export type Repeat = "Once" | "Weekly" | "Monthly";
+export type Repeat = "Once" | "Daily" | "Weekly" | "Monthly";
 
 export interface Civil { year: number; month: number; day: number }
 export interface Days { mode: Mode; anchorDay: number; selectedDay: number }
@@ -122,9 +122,11 @@ export function moved(w: Days, kind: Move, chosen: number): Days {
 export function shifted(repeat: Repeat, day: number, k: number): number {
   //@ ensures k === 0 ==> \result === day
   //@ ensures k !== 0 && repeat === "Once" ==> \result === -1
+  //@ ensures k !== 0 && repeat === "Daily" ==> \result === (day + k >= 0 ? day + k : -1)
   //@ ensures k !== 0 && repeat === "Weekly" ==> \result === (day + 7 * k >= 0 ? day + 7 * k : -1)
   return k === 0 ? day
     : repeat === "Once" ? -1
+    : repeat === "Daily" ? (day + k >= 0 ? day + k : -1)
     : repeat === "Weekly" ? (day + 7 * k >= 0 ? day + 7 * k : -1)
     : monthly(civilOf(day), civilOf(day).month + k);
 }
@@ -171,7 +173,7 @@ function boundPlace(anchor: SeriesAnchor, day: number): number {
     const to = civilOf(day);
     return anchor.place + 12 * (to.year - from.year) + to.month - from.month;
   }
-  return anchor.place + Math.floor((day - anchor.day + 6) / 7);
+  return anchor.repeat === "Daily" ? anchor.place + day - anchor.day : anchor.place + Math.floor((day - anchor.day + 6) / 7);
 }
 
 //@ pure

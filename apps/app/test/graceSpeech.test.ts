@@ -4,6 +4,7 @@ import { Effect, ManagedRuntime, Stream } from "effect";
 import { afterEach, expect, it, vi } from "vitest";
 import { voiceDisclosure } from "../gen/app__conversation.ts";
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
+import { sentBy } from "../src/actors.auth.vibe";
 import { application } from "../src/app.vibe";
 import { SpeechActions } from "../src/graceSpeech.vibe";
 import type { WakePort } from "../src/graceSpeechPlatform.ts";
@@ -139,8 +140,8 @@ it('graceSpeech suspends native remoteStopArmed while WebView mic is open and re
       yield* workspace.send({
         type: "setAvailability",
         availability: { connection: "Online", reasoning: true, microphone: true, observation: false },
-      }, "Host");
-      yield* workspace.send({ type: "openGrace" }, "Person");
+      }, sentBy("Host"));
+      yield* workspace.send({ type: "openGrace" }, sentBy("Person"));
     }));
     await wake.waitUntilArmed();
     expect(wake.isRemoteStopArmed()).toBe(true);
@@ -159,7 +160,7 @@ it('graceSpeech suspends native remoteStopArmed while WebView mic is open and re
 
     wake.resetArmedWait();
     await runtime.runPromise(Effect.flatMap(Workspaces, (workspace) =>
-      workspace.send({ type: "interact", input: { tag: "StopVoice" } }, "Person")));
+      workspace.send({ type: "interact", input: { tag: "StopVoice" } }, sentBy("Person"))));
     await wake.waitUntilArmed();
     expect(wake.isRemoteStopArmed()).toBe(true);
   } finally {
