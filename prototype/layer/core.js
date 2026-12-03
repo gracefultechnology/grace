@@ -132,6 +132,7 @@
   const ui = {
     ghost: (round) => `<div class="lghost gx-ghost${round ? ' gx-round' : ''}" aria-hidden="true">${[70, 58].map((width) => `<div class="gx-ghost-row"><span class="gx-ghost-mark"></span><span class="gx-ghost-lines"><span class="gx-ghost-line" style="width:${width}%"></span><span class="gx-ghost-line" style="width:${width - 25}%"></span></span></div>`).join('')}</div>`,
     graceLine: (text) => `<div class="lwait"><span class="gx-grace-mark">${axi('sparkle', 26, 2)}</span><span>${esc(text)}</span></div>`,
+    askRow: (text, key) => `<button class="a-row gx-ask-row" data-ax="${esc(key)}"><span class="gx-grace-mark">${axi('sparkle', 28, 2)}</span><span class="a-ttl">${esc(text)}</span></button>`,
     quietLine: (text, icon) => `<div class="lwait"><span class="gx-quiet-mark">${axi(icon || 'users', 26, 2)}</span><span>${esc(text)}</span></div>`,
     spinner: () => '<span class="lspin"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" aria-hidden="true" style="color:var(--gx-lavender)"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-opacity=".25" stroke-width="3"/><path d="M12 3a9 9 0 0 1 9 9" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg></span>',
     pendingLine: (text) => `<div class="lwait">${ui.spinner()}<span>${esc(text)}</span></div>`,

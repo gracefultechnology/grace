@@ -15,6 +15,7 @@
 .gx-ghost-line{display:block;height:14px;border-radius:7px;background:var(--gx-border)}
 .gx-ghost-line+.gx-ghost-line{margin-top:10px;height:12px;border-radius:6px;background:var(--gx-site-line)}
 .gx-grace-mark{display:flex;color:var(--gx-lavender)}
+.gx-ask-row{width:100%;gap:16px;margin-top:18px;border:0;cursor:pointer;text-align:left;font-family:Figtree,Arial,sans-serif;color:var(--gx-foreground)}
 .gx-quiet-mark{display:flex;color:var(--gx-muted-foreground)}
 
 #hPager .gx-dot{width:64px;height:64px;margin:-10px 5px}
