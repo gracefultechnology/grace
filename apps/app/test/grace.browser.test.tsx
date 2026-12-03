@@ -15,6 +15,7 @@ import { client, otherPassword, script, signIn } from "./cloud.vibe";
 import { androidPagePluginAtItsBoundary, launch } from "./journey.tsx";
 import { actOnScreen, allowOutlook, captureSignedOutChat, connected, mountAccounts } from "./screen.tsx";
 import "../src/main.css";
+import { sentBy } from "../src/actors.auth.vibe";
 
 actOnScreen();
 const chatBodies: string[] = [];
@@ -62,8 +63,8 @@ async function start(withOutlook = false) {
     calendar: (key: number) => run(Effect.flatMap(Effect.flatMap(Effect.service(Instances), (s) => s.calendar(key)), (c) => c.get())),
     asked: () => run(Effect.flatMap(Effect.service(Proposal), (p) => p.get())),
     window: async () => (await run(Effect.flatMap(Effect.service(Workspaces), (w) => w.get()))).assistant.presentation,
-    person: (event: AccountEvent) => run(Effect.flatMap(Effect.service(AccountsMachine), (a) => a.send(event, "AccountPerson"))),
-    visit: (destination: "Email" | "Calendar" | "Home") => run(Effect.flatMap(Effect.service(Workspaces), (w) => w.send({ type: "visit", destination }, "Person"))),
+    person: (event: AccountEvent) => run(Effect.flatMap(Effect.service(AccountsMachine), (a) => a.send(event, sentBy("AccountPerson")))),
+    visit: (destination: "Email" | "Calendar" | "Home") => run(Effect.flatMap(Effect.service(Workspaces), (w) => w.send({ type: "visit", destination }, sentBy("Person")))),
     say: async (said: string, reply: Reply) => {
       await scripted(said, reply);
       await act(() => page.getByRole("textbox", { name: "Message to Grace" }).fill(said));
@@ -437,7 +438,14 @@ it('Walkthrough UI approval (spec/app/workspace.md, "Tapping Approve on the revi
   await expect.poll(() => workspace().browser.tabs[0]?.load).toBe("Loaded");
   await tap(ui.getByRole("button", { name: "Ask Grace", exact: true }));
   await tap(ui.getByRole("button", { name: "Allow Grace to read this browser", exact: true }));
-  await expect.element(ui.getByRole("button", { name: "Turn off browser reading", exact: true })).toBeVisible();
+  const turnOffReading = ui.getByRole("button", { name: "Turn off browser reading", exact: true });
+  await expect.element(turnOffReading).toBeVisible();
+  await expect.poll(() => {
+    const graceBox = document.querySelector("[aria-label='Grace']")?.getBoundingClientRect();
+    const readingBox = turnOffReading.query()?.getBoundingClientRect();
+    const resizeBox = ui.getByRole("button", { name: /^(Expand|Collapse)$/u }).query()?.getBoundingClientRect();
+    return Boolean(graceBox && readingBox && resizeBox && readingBox.top < graceBox.top + 88 && readingBox.right <= resizeBox.left);
+  }).toBe(true);
 
   await Effect.runPromise(Effect.provide(script(cloud, secret, [{
     said: "Help me pay my statement balance.",
@@ -465,6 +473,14 @@ it('Walkthrough UI approval (spec/app/workspace.md, "Tapping Approve on the revi
         recurring: false,
       }],
     }),
+  }, {
+    said: "What is my updated balance?",
+    answer: JSON.stringify({
+      text: "Your payment confirmation #PAY-98421 is complete and your updated balance is $4,819.50.",
+      isQuestion: false,
+      answers: [],
+      actions: [],
+    }),
   }]), client));
 
   await act(() => ui.getByRole("textbox", { name: "Message to Grace" }).fill("Help me pay my statement balance."));
@@ -476,19 +492,54 @@ it('Walkthrough UI approval (spec/app/workspace.md, "Tapping Approve on the revi
   surface.started(urlFor());
   surface.finished(urlFor());
   await expect.poll(() => workspace().browser.tabs[0]?.load).toBe("Loaded");
-  await tap(ui.getByRole("button", { name: "Continue task", exact: true }));
+  const continueButton = ui.getByRole("button", { name: "Continue task", exact: true });
+  await expect.element(continueButton).toBeVisible();
+  await expect.poll(() => {
+    const graceBox = document.querySelector("[aria-label='Grace']")?.getBoundingClientRect();
+    const resumeBtn = ui.getByRole("button", { name: "Resume Grace", exact: true }).query();
+    const pausedBadge = Array.from(document.querySelectorAll("[role='status']")).find((el) => el.textContent?.trim() === "Paused");
+    const continueBox = continueButton.query()?.getBoundingClientRect();
+    const bubbleBox = ui.getByText("Please sign in yourself on the website, then let me know when you are ready.").query()?.getBoundingClientRect();
+    if (!graceBox || !resumeBtn || !pausedBadge || !continueBox || !bubbleBox) return false;
+    const style = getComputedStyle(resumeBtn);
+    const bg = style.backgroundColor;
+    const pausedBox = pausedBadge.getBoundingClientRect();
+    return bg !== "" && bg !== "transparent" && bg !== getComputedStyle(document.body).backgroundColor &&
+      !style.transitionProperty.includes("background") &&
+      Math.abs(pausedBox.top - continueBox.top) < 16 &&
+      bubbleBox.top >= graceBox.top + 88;
+  }).toBe(true);
+  await tap(continueButton);
   await expect.poll(() => workspace().execution.phase).toBe("Observed");
+  expect(ui.getByText("Inspect the updated page").query()).toBeNull();
 
   await act(() => ui.getByRole("textbox", { name: "Message to Grace" }).fill("I am signed in and on the review page."));
   await tap(ui.getByRole("button", { name: "Send", exact: true }));
   const reviewCard = ui.getByRole("group", { name: "Review portal.example" });
   await expect.element(reviewCard).toBeVisible();
   await expect.element(reviewCard.getByText("$124.50")).toBeVisible();
-  await tap(ui.getByRole("button", { name: "Approve & submit", exact: true }));
+  const approveButton = ui.getByRole("button", { name: "Approve & submit", exact: true });
+  await expect.element(approveButton).toBeVisible();
+  await expect.poll(() => {
+    const graceBox = document.querySelector("[aria-label='Grace']")?.getBoundingClientRect();
+    const cardBox = reviewCard.query()?.getBoundingClientRect();
+    const btnBox = approveButton.query()?.getBoundingClientRect();
+    return Boolean(graceBox && cardBox && btnBox && cardBox.top >= graceBox.top + 88 && btnBox.bottom <= graceBox.bottom - 80);
+  }).toBe(true);
+  await tap(approveButton);
   await expect.element(ui.getByRole("group", { name: "Submission recorded" })).toBeVisible();
   await expect.element(ui.getByText(/PAY-98421/)).toBeVisible();
   expect(workspace().commitment.stage).toBe("Resolved");
   expect(workspace().assistant.activity).toBe("Finished");
+
+  await act(() => ui.getByRole("textbox", { name: "Message to Grace" }).fill("What is my updated balance?"));
+  await tap(ui.getByRole("button", { name: "Send", exact: true }));
+  const finalBubble = ui.getByText("Your payment confirmation #PAY-98421 is complete and your updated balance is $4,819.50.");
+  await expect.element(finalBubble).toBeVisible();
+  await expect.poll(() => {
+    const log = document.querySelector("[role='log']");
+    return log?.lastElementChild?.textContent?.includes("$4,819.50") ?? false;
+  }).toBe(true);
 });
 
 // spec/app/workspace.md, "Her yes to Grace's help on a website lets Grace read it until that task ends or she closes Grace"; spec/app/conversation.md, "A turn may start without her words, marked with where it came from"
@@ -498,7 +549,6 @@ it("Grace opens a company's website on her yes, as the prototype shows", async (
   const { ui, workspace } = await launch(surface.plugin, { url: cloud, key: secret });
   await expect.poll(() => document.querySelector("[data-grace-websites]")).not.toBeNull();
   const tabletTurn = "(The person has not spoken: the tablet started this turn. Answer what it just told you happened.)";
-  // Grace's one model reply is the opening action; the tablet asks both questions itself and runs the stored action (openOffer.ts).
   await Effect.runPromise(Effect.provide(script(cloud, secret, [{
     said: "Can you help me pay my Portal bill?",
     answer: JSON.stringify({
@@ -514,7 +564,6 @@ it("Grace opens a company's website on her yes, as the prototype shows", async (
   await act(() => ui.getByRole("textbox", { name: "Message to Grace" }).fill("Can you help me pay my Portal bill?"));
   await tap(ui.getByRole("button", { name: "Send", exact: true }));
   await expect.element(ui.getByText("Shall I open the internet and go to Portal?")).toBeVisible();
-  // Asking opens nothing, and no reading choice appears: her yes is the permission.
   const opened = () => [...surface.called("createSurface"), ...surface.called("navigate")].map((call) => call.url);
   expect({ surface: workspace().device.surface, opened: opened() }).toEqual({ surface: "Home", opened: [] });
   await tap(ui.getByRole("button", { name: "Yes, open Portal", exact: true }));
@@ -523,12 +572,11 @@ it("Grace opens a company's website on her yes, as the prototype shows", async (
   await tap(ui.getByRole("button", { name: "Yes, show me", exact: true }));
   await expect.element(ui.getByText("Okay, I’m opening Portal’s website.")).toBeVisible();
 
-  // Her G makes the window smaller, opens the internet, types the address and taps Go.
   await expect.element(ui.getByRole("status", { name: "Grace is working" })).toBeInTheDocument();
   await expect.poll(() => workspace().assistant.presentation, { timeout: 6000 }).toBe("Compact");
   await expect.poll(() => workspace().device.surface, { timeout: 6000 }).toBe("Browser");
   await expect.element(ui.getByText("Grace is typing…"), { timeout: 6000 }).toBeVisible();
-  await expect.poll(() => (document.querySelector("input[aria-label='Address']") as HTMLInputElement | null)?.value, { timeout: 6000 }).toBe("portal.example");
+  await expect.poll(() => document.querySelector<HTMLInputElement>("input[aria-label='Address']")?.value, { timeout: 6000 }).toBe("portal.example");
   expect(opened()).toEqual([]);
   await expect.poll(() => opened().at(-1), { timeout: 8000 }).toBe("https://portal.example");
   expect({
@@ -538,13 +586,11 @@ it("Grace opens a company's website on her yes, as the prototype shows", async (
   }).toEqual({ reading: false, task: true, origin: "https://portal.example" });
   await expect.element(ui.getByRole("button", { name: "Allow Grace to read this browser" })).not.toBeInTheDocument();
 
-  // Once the page has loaded Grace says what is open and the next step, without her asking.
   surface.started("https://portal.example");
   surface.finished("https://portal.example");
   await expect.poll(() => workspace().browser.tabs[0]?.load).toBe("Loaded");
   await expect.element(ui.getByText("Here’s Portal’s sign-in page. Tap the password box, then type your password. I won’t see it."), { timeout: 25000 }).toBeVisible();
 
-  // Closing Grace ends the reading her yes allowed.
   await tap(ui.getByRole("button", { name: "Close Grace", exact: true }));
   expect(workspace().taskReading).toBe("");
 });

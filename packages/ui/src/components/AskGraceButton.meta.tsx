@@ -14,5 +14,9 @@ export const meta: ComponentMeta<AskGraceButtonProps> = {
       await userEvent.click(within(canvasElement).getByRole("button", { name: "Ask Grace" }));
       await expect(args.onClick).toHaveBeenCalled();
     },
+    Offline: async ({ args, canvasElement }: { args: AskGraceButtonProps; canvasElement: HTMLElement }) => {
+      await userEvent.click(within(canvasElement).getByRole("button", { name: /Grace is offline/ }));
+      await expect(args.onClick).toHaveBeenCalled();
+    },
   },
 };

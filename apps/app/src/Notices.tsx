@@ -1,26 +1,34 @@
 // spec/app/notices.md, "Story: See one message at a time, in the order things happened"; spec/app/notices.md, "Story: See what needs me on Home"; spec/app/notices.md, "Home shows one banner, for the first cause: no Wi-Fi, a signed-out account, no email, then a reminder"; spec/app/surface.md, "A Grace control is drawn over the page only after the host routes its rect to Grace"
-import { Banner, BellIcon, Button, MailIcon, Toast, WifiSlash } from "@repo/ui";
+import { Banner, BellIcon, Button, MailIcon, Toast } from "@repo/ui";
 import { Effect, Exit } from "effect";
-import { CircleAlert, Wifi, X } from "lucide-react";
+import { CircleAlert, X } from "lucide-react";
 import { type Notice, bannerOf, isBackOnline } from "../gen/app__notices.ts";
 import { useMachine } from "../gen/app__notices.react.ts";
 import type { Setup } from "../gen/app__setup.ts";
+import { noteHasTheStep } from "../gen/app__shell.ts";
 import { enabled, type Workspace } from "../gen/app__workspace.ts";
 import { surfaceOwner } from "./managedReads.vibe";
+import { NetworkMark, NetworkStepWords, networkStepEvent } from "./NoInternet.tsx";
 import { NoticeHost, Reply } from "./notices.vibe";
 import { OverPage } from "./PageLayer.tsx";
-import { type HomeReminderNotice, type HomeReminders, reminderNotice, useAccounts, useCalendarActions, useCalendarKeys, useMinute, useRuntime, useSetupSelector, useWorkspaceActions, useWorkspaceSelector, WithCalendars } from "./useApp.ts";
+import { type HomeReminderNotice, type HomeReminders, reminderNotice, shallowEqual, useAccounts, useCalendarActions, useCalendarKeys, useMinute, useRuntime, useSetupSelector, useWorkspaceActions, useWorkspaceSelector, WithCalendars } from "./useApp.ts";
 
 export type ReminderNotice = HomeReminderNotice;
 export type Reminders = HomeReminders;
 
-const words = (notice: Notice, told?: ReminderNotice) => (isBackOnline(notice) ? "Back online" : notice.offer === "SeeDetails" ? `Reminder: ${told?.toast ?? notice.subject}` : notice.subject);
+const words = (notice: Notice, told?: ReminderNotice) => (isBackOnline(notice) ? "Back online. Grace can talk again." : notice.offer === "SeeDetails" ? `Reminder: ${told?.toast ?? notice.subject}` : notice.subject);
 const toastButton = "h-11 px-3.5 text-body font-bold text-frame-lilac bg-glass/14 active:bg-glass/24";
-const wifiSettings = { type: "chooseSettingsPage", page: "NetworkSettings" } as const;
 const emailSettings = { type: "chooseSettingsPage", page: "EmailCalendarSettings" } as const;
 const visitCalendar = { type: "visit", destination: "Calendar" } as const;
 
-const selectCanOpenWifi = (workspace: Workspace | undefined) => workspace !== undefined && enabled(workspace, wifiSettings, "Person");
+const selectOffline = (workspace: Workspace | undefined) => workspace && {
+  connectivity: workspace.device.connectivity,
+  canStep: enabled(workspace, networkStepEvent(workspace.device.connectivity), "Person"),
+  noteOpen: noteHasTheStep(workspace.device),
+  graceOpen: workspace.assistant.presentation !== "Closed",
+};
+type Offline = ReturnType<typeof selectOffline>;
+const sameOffline = (a: Offline, b: Offline) => a === b || (a !== undefined && b !== undefined && shallowEqual(a, b));
 const selectCanOpenEmailSettings = (workspace: Workspace | undefined) => workspace !== undefined && enabled(workspace, emailSettings, "Person");
 const selectReminderVisit = (workspace: Workspace | undefined) =>
   workspace !== undefined && (workspace.device.surface === "Calendar" || enabled(workspace, visitCalendar, "Person"));
@@ -93,12 +101,14 @@ export function Notices({ above }: { above: number }) {
   return <ToastView above={above} toast={toast} canAct={canAct} canClose={canClose} onAct={onAct} onClose={onClose} />;
 }
 
+// spec/app/shell.md, "Wi-Fi with no internet offers Get help, every other lost connection offers Connect"
 function OfflineBanner() {
-  const canFixWifi = useWorkspaceSelector(selectCanOpenWifi);
+  const slice = useWorkspaceSelector(selectOffline, sameOffline);
   const { send } = useWorkspaceActions();
+  if (!slice || slice.graceOpen) return null;
   return (
-    <Banner icon={<WifiSlash size={30} />} title="Not connected to the internet" line="Grace can help you reconnect."
-      actions={<Button variant="prominent" size="compact" disabled={!canFixWifi} onClick={() => void send(wifiSettings)}><Wifi aria-hidden size={22} strokeWidth={2.2} />Fix Wi-Fi</Button>} />
+    <Banner icon={<NetworkMark connectivity={slice.connectivity} />} title={slice.connectivity === "WifiOnly" ? "Connected, but no internet" : "Not connected to the internet"} line="Grace, email and websites need it."
+      actions={slice.noteOpen ? undefined : <Button variant="prominent" size="compact" disabled={!slice.canStep} onClick={() => void send(networkStepEvent(slice.connectivity))}><NetworkStepWords connectivity={slice.connectivity} /></Button>} />
   );
 }
 

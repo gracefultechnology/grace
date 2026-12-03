@@ -92,7 +92,7 @@ final class GraceWifiJoin {
   });
  }
 
- private void forget(String ssid) {
+ void forget(String ssid) {
   String quoted = "\"" + ssid + "\"";
   List<WifiConfiguration> configured = wifi.getConfiguredNetworks();
   if (configured == null) return;

@@ -9,6 +9,7 @@ const banner = cva("box-border flex items-center", {
     tone: {
       light: "min-h-[104px] gap-[18px] rounded-card bg-glass/62 px-[22px] py-5 shadow-banner",
       dark: "min-h-[92px] gap-5 rounded-row bg-primary px-[22px] py-4 shadow-raised",
+      system: "min-h-[92px] gap-5 rounded-row bg-bubble-system px-[22px] py-4",
     },
   },
 });
@@ -18,11 +19,12 @@ const tile = cva("flex flex-none items-center justify-center", {
     tone: {
       light: "size-[60px] rounded-tab bg-card text-chrome shadow-badge",
       dark: "size-[52px] rounded-tile bg-primary-foreground/14 text-primary-foreground",
+      system: "size-[52px] rounded-tile bg-card text-chrome",
     },
   },
 });
 
-export type BannerTone = "light" | "dark";
+export type BannerTone = "light" | "dark" | "system";
 
 export type BannerProps = Omit<ComponentProps<"div">, "title"> & {
   /** The mark in the tile at the start: a bell for a reminder, Wi-Fi off. */
@@ -31,9 +33,9 @@ export type BannerProps = Omit<ComponentProps<"div">, "title"> & {
   title: string;
   /** One line under the title. */
   line?: string;
-  /** `light` on Home's glass (prototype `.hban`); `dark` inside an app window, for what needs her: offline, sign in again, connect email (prototype `.acban`). */
+  /** `light` on Home's glass (prototype `.hban`); `dark` inside an app window, for what needs her: sign in again, connect email (prototype `.acban`); `system` (grey) inside an app window, for how the tablet is: no internet. */
   tone?: BannerTone;
-  /** The banner's buttons at its end: one prominent, or a `BannerButton` on a dark banner. */
+  /** The banner's buttons at its end: one prominent, or a `BannerButton` on a dark or `system` banner. */
   actions?: ReactNode;
   /** Puts it away for now: a round ✕ after the actions. */
   onDismiss?: () => void;
@@ -80,7 +82,7 @@ export function Banner({ icon, title, line, tone = "light", actions, onDismiss, 
 
 export type BannerButtonProps = Omit<ButtonProps, "variant" | "size">;
 
-/** A dark banner's button: white, with the banner's ink (prototype `.acban .a-btn`). */
+/** A dark or `system` banner's button: white, with `primary` words (prototype `.acban .a-btn`). */
 export function BannerButton({ className, ...props }: BannerButtonProps) {
   return <Button variant="plain" size="compact" className={cn("bg-card px-6 text-primary active:bg-card/85", className)} {...props} />;
 }

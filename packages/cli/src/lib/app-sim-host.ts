@@ -42,12 +42,35 @@ export type AppSimDownloadRecord = {
   readonly validPdf: boolean;
 };
 
+export type LlmAuditMode = "direct_apps_app_passthrough" | "cloudflare_clef_system_one";
+
+export type LlmAuditCall = {
+  readonly callIndex: number;
+  readonly timestamp: string;
+  readonly provider: LlmConfig["provider"];
+  readonly endpoint: string;
+  readonly requestedModel: string;
+  readonly responseModel: string;
+  readonly responseId: string;
+  readonly httpStatus: number;
+  readonly latencyMs: number;
+  readonly promptTokens: number;
+  readonly completionTokens: number;
+  readonly mode: LlmAuditMode;
+  readonly bypassed: boolean;
+  readonly messageCount: number;
+  readonly systemPromptChars: number;
+  readonly lastUserMessage: string;
+  readonly rawAssistantJson: string;
+};
+
 export type AppSimTelemetry = {
   readonly usage: WalkthroughTokenUsage;
   readonly piiLeakDetected: boolean;
   readonly downloadedFiles: readonly AppSimDownloadRecord[];
   readonly observedPages: readonly ObservedPageSummary[];
   readonly trajectory: readonly TrajectoryEntry[];
+  readonly llmCalls: readonly LlmAuditCall[];
   readonly extractedFacts: Readonly<Record<string, unknown>>;
   readonly latestSnapshot: Readonly<Record<string, unknown>> | null;
   readonly apiTurns: number;
@@ -68,6 +91,8 @@ export type AppSimHostOptions = {
   readonly visualGuidance?: boolean;
   readonly fixtureFilePath?: string;
   readonly fetchImpl?: typeof fetch;
+  readonly onBeforeAction?: (info: { readonly subaction: string; readonly label: string }) => Promise<void>;
+  readonly onAfterAction?: (info: { readonly subaction: string; readonly label: string }) => Promise<void>;
 };
 
 export type CdpSessionLike = {
@@ -144,9 +169,6 @@ type ElizaBrowserSources = {
     options?: Record<string, unknown>,
   ) => Record<string, unknown>;
   readonly createClefWalkthroughPlanner: (config: Record<string, unknown>) => {
-    plan(input: Record<string, unknown>): Promise<Record<string, unknown>>;
-  };
-  readonly createOpenAICompatiblePlanner: (config: Record<string, unknown>) => {
     plan(input: Record<string, unknown>): Promise<Record<string, unknown>>;
   };
 };
@@ -531,8 +553,7 @@ async function loadElizaBrowserSources(rootDir: string): Promise<ElizaBrowserSou
   if (
     !isRecord(engineMod) ||
     typeof engineMod.sanitizeObservationForPlanner !== "function" ||
-    typeof engineMod.createClefWalkthroughPlanner !== "function" ||
-    typeof engineMod.createOpenAICompatiblePlanner !== "function"
+    typeof engineMod.createClefWalkthroughPlanner !== "function"
   ) {
     throw new Error("Eliza walkthrough-engine.mjs exports missing");
   }
@@ -545,7 +566,6 @@ async function loadElizaBrowserSources(rootDir: string): Promise<ElizaBrowserSou
     readPageSource,
     sanitizeObservationForPlanner: engineMod.sanitizeObservationForPlanner as ElizaBrowserSources["sanitizeObservationForPlanner"],
     createClefWalkthroughPlanner: engineMod.createClefWalkthroughPlanner as ElizaBrowserSources["createClefWalkthroughPlanner"],
-    createOpenAICompatiblePlanner: engineMod.createOpenAICompatiblePlanner as ElizaBrowserSources["createOpenAICompatiblePlanner"],
   };
 }
 
@@ -1197,6 +1217,7 @@ type HostRuntimeState = {
   readonly downloadedFiles: AppSimDownloadRecord[];
   readonly observedPages: ObservedPageSummary[];
   readonly trajectory: TrajectoryEntry[];
+  readonly llmCalls: LlmAuditCall[];
   readonly clefHistory: Record<string, unknown>[];
   readonly extractedFacts: Record<string, unknown>;
   readonly clairicStats: ClairicStatsSink;
@@ -1220,50 +1241,25 @@ function ensureHostCloudflareClient(state: HostRuntimeState): CloudflareClient {
   return state.cfClient;
 }
 
-async function ensureHostWalkthroughPlanner(state: HostRuntimeState) {
+async function ensureHostClefPlanner(state: HostRuntimeState) {
   if (state.clefPlanner) return state.clefPlanner;
   const sources = await getHostSources(state);
-  if (state.options.llm.provider === "cloudflare-clef") {
-    const client = ensureHostCloudflareClient(state);
-    const spec = resolveCloudflareClefModel(state.options.llm.clefSelector ?? state.options.llm.model);
-    const extractCompletion = createClairicCompletionExtractor({
-      runModel: client.runModel,
-      ...(state.options.outcomeFields ? { outcomeFields: state.options.outcomeFields } : {}),
-      observedPages: state.observedPages,
-      downloadedFiles: state.downloadedFiles.map((d) => d.filename),
-      redact: (text) => redactPii(text, state.secrets),
-      statsSink: state.clairicStats,
-      factsSink: state.extractedFacts,
-    });
-    state.clefPlanner = sources.createClefWalkthroughPlanner({
-      modelId: spec.modelId,
-      modelSelector: spec.modelSelector,
-      runModel: client.runModel,
-      extractCompletion,
-    });
-    return state.clefPlanner;
-  }
-  if (state.options.llm.provider === "cloudflare-qwen") {
-    const client = ensureHostCloudflareClient(state);
-    const endpoint = await client.createOpenAiEndpoint();
-    state.clefPlanner = sources.createOpenAICompatiblePlanner({
-      endpoint,
-      apiKey: "",
-      model: state.options.llm.model,
-      maxTokens: state.options.llm.maxTokens,
-      disableReasoning: state.options.llm.disableReasoning,
-      fetchImpl: client.fetchOpenAiChat,
-    });
-    return state.clefPlanner;
-  }
-  state.clefPlanner = sources.createOpenAICompatiblePlanner({
-    baseUrl: state.options.llm.baseUrl,
-    apiKey: state.options.llm.apiKey,
-    model: state.options.llm.model,
-    maxTokens: state.options.llm.maxTokens,
-    disableReasoning: state.options.llm.disableReasoning,
-    ...(state.options.llm.reasoningEffort ? { reasoningEffort: state.options.llm.reasoningEffort } : {}),
-    fetchImpl: state.fetchImpl,
+  const client = ensureHostCloudflareClient(state);
+  const spec = resolveCloudflareClefModel(state.options.llm.clefSelector ?? state.options.llm.model);
+  const extractCompletion = createClairicCompletionExtractor({
+    runModel: client.runModel,
+    ...(state.options.outcomeFields ? { outcomeFields: state.options.outcomeFields } : {}),
+    observedPages: state.observedPages,
+    downloadedFiles: state.downloadedFiles.map((d) => d.filename),
+    redact: (text) => redactPii(text, state.secrets),
+    statsSink: state.clairicStats,
+    factsSink: state.extractedFacts,
+  });
+  state.clefPlanner = sources.createClefWalkthroughPlanner({
+    modelId: spec.modelId,
+    modelSelector: spec.modelSelector,
+    runModel: client.runModel,
+    extractCompletion,
   });
   return state.clefPlanner;
 }
@@ -1314,192 +1310,262 @@ function buildSessionConstraints(state: HostRuntimeState): string[] {
   return constraints;
 }
 
-async function handleSimChatCompletions(
-  state: HostRuntimeState,
-  rawBody: string,
-): Promise<{ readonly status: number; readonly content: string }> {
-  recordHostSecretCheck(state, rawBody);
-  const parsed = parseJsonObject(rawBody);
-  if (!parsed || !Array.isArray(parsed.messages)) {
-    return { status: 400, content: JSON.stringify({ error: "Invalid chat completions payload" }) };
-  }
-  const messages = parsed.messages
-    .filter((m): m is Record<string, unknown> => isRecord(m))
-    .map((m) => ({
-      role: asString(m.role) || "user",
-      content: redactPii(asString(m.content), state.secrets),
-    }));
+type ChatTurnMessage = {
+  readonly role: string;
+  readonly content: string;
+};
 
-  if (state.options.llm.provider === "cloudflare-clef" || state.captureActiveSnapshot !== undefined) {
-    const sources = await getHostSources(state);
-    const planner = await ensureHostWalkthroughPlanner(state);
-    const rawSnap =
-      state.latestRawSnapshot ??
-      (state.captureActiveSnapshot ? await state.captureActiveSnapshot().catch(() => null) : null) ?? {
-        url: state.lastFrameUrl || state.allowedOrigins[0] || "https://127.0.0.1/",
-        title: "",
-        readyState: "complete",
-        elements: [],
-        blockers: [],
-      };
-    const sanitizedResult = sources.sanitizeObservationForPlanner(rawSnap, { redactSecrets: state.secrets });
-    const sanitizedObs = isRecord(sanitizedResult.observation) ? sanitizedResult.observation : sanitizedResult;
-    const refToElement =
-      sanitizedResult.refToElement instanceof Map
-        ? (sanitizedResult.refToElement as Map<string, Record<string, unknown>>)
-        : null;
-    const rawElements = Array.isArray(rawSnap.elements) ? rawSnap.elements : [];
-    const rawBlockers = Array.isArray(rawSnap.blockers) ? rawSnap.blockers : [];
-    const sr = isRecord(rawSnap.structuredRegions) ? rawSnap.structuredRegions : null;
-    const forms = sr && Array.isArray(sr.forms) ? sr.forms : [];
-    const hasCaptcha = rawBlockers.some((b) => isRecord(b) && asString(b.kind) === "captcha");
-    if (hasCaptcha) {
-      return {
-        status: 200,
-        content: JSON.stringify({
-          text: "This website asks for a human verification check (CAPTCHA). Please complete it directly on the website.",
-          isQuestion: false,
-          answers: [],
-          actions: [],
-        }),
-      };
-    }
-    const goal = redactPii(state.options.goal || messages.find((m) => m.role === "user")?.content || "Complete task", state.secrets);
-    const avoidsLogin = /\b(?:without\s+(?:logging|signing)\s+in|do\s+not\s+(?:log|sign)\s+in|no\s+login\s+required)\b/iu.test(goal);
-    const cvvLabelRe = /\b(?:cvv|cvc|csc|security\s*code)\b/iu;
-    const hasBankRouting = rawElements.some(
-      (el) => isRecord(el) && /\brouting\b/iu.test(asString(el.label)),
-    );
-    const hasUnfilledCard = rawElements.some(
+function summarizePromptMetrics(
+  messages: readonly ChatTurnMessage[],
+  secrets: readonly string[],
+): { readonly messageCount: number; readonly systemPromptChars: number; readonly lastUserMessage: string } {
+  const systemPromptChars = messages
+    .filter((m) => m.role === "system")
+    .reduce((sum, m) => sum + m.content.length, 0);
+  const lastUserRaw = messages.filter((m) => m.role === "user").at(-1)?.content ?? "";
+  return {
+    messageCount: messages.length,
+    systemPromptChars,
+    lastUserMessage: redactPii(lastUserRaw, secrets),
+  };
+}
+
+async function handleClefChatCompletions(
+  state: HostRuntimeState,
+  messages: readonly ChatTurnMessage[],
+): Promise<{ readonly status: number; readonly content: string }> {
+  const sources = await getHostSources(state);
+  const planner = await ensureHostClefPlanner(state);
+  const rawSnap =
+    state.latestRawSnapshot ??
+    (state.captureActiveSnapshot ? await state.captureActiveSnapshot().catch(() => null) : null) ?? {
+      url: state.lastFrameUrl || state.allowedOrigins[0] || "https://127.0.0.1/",
+      title: "",
+      readyState: "complete",
+      elements: [],
+      blockers: [],
+    };
+  const sanitizedResult = sources.sanitizeObservationForPlanner(rawSnap, { redactSecrets: state.secrets });
+  const sanitizedObs = isRecord(sanitizedResult.observation) ? sanitizedResult.observation : sanitizedResult;
+  const refToElement =
+    sanitizedResult.refToElement instanceof Map
+      ? (sanitizedResult.refToElement as Map<string, Record<string, unknown>>)
+      : null;
+  const rawElements = Array.isArray(rawSnap.elements) ? rawSnap.elements : [];
+  const rawBlockers = Array.isArray(rawSnap.blockers) ? rawSnap.blockers : [];
+  const sr = isRecord(rawSnap.structuredRegions) ? rawSnap.structuredRegions : null;
+  const forms = sr && Array.isArray(sr.forms) ? sr.forms : [];
+  const hasCaptcha = rawBlockers.some((b) => isRecord(b) && asString(b.kind) === "captcha");
+  if (hasCaptcha) {
+    return {
+      status: 200,
+      content: JSON.stringify({
+        text: "This website asks for a human verification check (CAPTCHA). Please complete it directly on the website.",
+        isQuestion: false,
+        answers: [],
+        actions: [],
+      }),
+    };
+  }
+  const goal = redactPii(state.options.goal || messages.find((m) => m.role === "user")?.content || "Complete task", state.secrets);
+  const avoidsLogin = /\b(?:without\s+(?:logging|signing)\s+in|do\s+not\s+(?:log|sign)\s+in|no\s+login\s+required)\b/iu.test(goal);
+  const cvvLabelRe = /\b(?:cvv|cvc|csc|security\s*code)\b/iu;
+  const hasBankRouting = rawElements.some((el) => isRecord(el) && /\brouting\b/iu.test(asString(el.label)));
+  const hasUnfilledCard = rawElements.some(
+    (el) =>
+      isRecord(el) &&
+      el.filled !== true &&
+      ((el.type === "password" && cvvLabelRe.test(asString(el.label))) ||
+        (!hasBankRouting &&
+          /\b(?:card\s*number|cardnumber)\b/iu.test(asString(el.label)) &&
+          !/\b(?:optional|only\s+if)\b/iu.test(asString(el.label)))),
+  );
+  if (hasUnfilledCard) {
+    state.latestRawSnapshot = null;
+    return {
+      status: 200,
+      content: JSON.stringify({
+        text: "Please enter your payment card details privately on the website, then tell me when it’s done.",
+        isQuestion: false,
+        answers: [],
+        actions: [],
+      }),
+    };
+  }
+  const hasUnfilledPasswordOrOtp =
+    !avoidsLogin &&
+    (rawElements.some(
       (el) =>
         isRecord(el) &&
         el.filled !== true &&
-        ((el.type === "password" && cvvLabelRe.test(asString(el.label))) ||
-          (!hasBankRouting &&
-            /\b(?:card\s*number|cardnumber)\b/iu.test(asString(el.label)) &&
-            !/\b(?:optional|only\s+if)\b/iu.test(asString(el.label)))),
-    );
-    if (hasUnfilledCard) {
-      state.latestRawSnapshot = null;
-      return {
-        status: 200,
-        content: JSON.stringify({
-          text: "Please enter your payment card details privately on the website, then tell me when it’s done.",
-          isQuestion: false,
-          answers: [],
-          actions: [],
-        }),
-      };
-    }
-    const hasUnfilledPasswordOrOtp =
-      !avoidsLogin &&
-      (rawElements.some(
-        (el) =>
-          isRecord(el) &&
-          el.filled !== true &&
-          ((el.type === "password" && !cvvLabelRe.test(asString(el.label))) ||
-            el.sensitive === "password" ||
-            el.sensitive === "one-time-code" ||
-            el.sensitive === "otp"),
-      ) ||
-        forms.some(
-          (f) =>
-            isRecord(f) &&
-            (f.hasPassword === true || f.hasOtp === true) &&
-            !rawElements.some((el) => isRecord(el) && el.type === "password" && el.filled === true) &&
-            !rawElements.some((el) => isRecord(el) && el.type === "password" && cvvLabelRe.test(asString(el.label))),
-        ));
-    if (hasUnfilledPasswordOrOtp) {
-      state.latestRawSnapshot = null;
-      return {
-        status: 200,
-        content: JSON.stringify({
-          text: "Please sign in privately on the website yourself using your password or verification code. I cannot see or enter private credentials.",
-          isQuestion: false,
-          answers: [],
-          actions: [],
-        }),
-      };
-    }
-    const constraints = buildSessionConstraints(state);
-    const warnings: string[] = [];
-    const curObsUrl = asString(sanitizedObs.url);
-    const lastEntry = state.clefHistory.at(-1);
-    const prevEntry = state.clefHistory.at(-2);
-    const lastActionText = lastEntry ? asString(lastEntry.action) : "";
-    if (lastEntry && lastActionText && lastEntry.url === curObsUrl) {
-      const sameActionCount = state.clefHistory
-        .slice(-4)
-        .filter((h) => h.url === curObsUrl && asString(h.action) === lastActionText).length;
-      if (sameActionCount >= 2 || (prevEntry && prevEntry.url === curObsUrl && asString(prevEntry.action) === lastActionText)) {
-        warnings.push(
-          `Action "${lastActionText}" already ran on this page without navigating away. Do NOT repeat it. Check the current checked/filled state of every control (including required authorization checkboxes and submit buttons) and perform the next required step instead.`,
-        );
-      }
-    }
-    const planResult = await planner.plan({
-      goal: { instruction: goal, constraints },
-      stepIndex: state.clefHistory.length,
-      maxSteps: 24,
-      observation: sanitizedObs,
-      history: state.clefHistory.slice(-12),
-      warnings,
-      userAnswers: [],
-    });
-    const usage = isRecord(planResult.usage)
-      ? planResult.usage
-      : isRecord(planResult.tokenUsage)
-        ? planResult.tokenUsage
-        : null;
-    if (usage) {
-      state.promptTokens += asNumber(usage.promptTokens);
-      state.completionTokens += asNumber(usage.completionTokens);
-      state.plannerCalls += 1;
-    }
-    if (isRecord(planResult.action)) {
-      const actKind = asString(planResult.action.kind) || "step";
-      const actRef = asString(planResult.action.ref);
-      const actEl = actRef ? refToElement?.get(actRef) : undefined;
-      const actLabel = asString(actEl?.label) || actRef;
-      const actVal = asString(planResult.action.text) || asString(planResult.action.value) || asString(planResult.action.option);
-      const summaryAction = `${actKind}${actLabel ? ` "${actLabel}"` : ""}${actVal ? ` = "${redactPii(actVal, state.secrets)}"` : ""}`;
-      if (actKind === "complete") {
-        state.plannerCompleted = true;
-        if (isRecord(planResult.action.extractedFacts)) {
-          for (const [k, v] of Object.entries(planResult.action.extractedFacts)) {
-            if (v !== null && v !== undefined && v !== "") state.extractedFacts[k] = v;
-          }
-        }
-      } else {
-        state.plannerCompleted = false;
-      }
-      state.clefHistory.push({
-        stepIndex: state.clefHistory.length,
-        action: summaryAction,
-        outcome: "ok",
-        url: asString(sanitizedObs.url),
-      });
-    }
-    const { replyJson, marksStarted } = buildClefGraceReply({
-      planResult,
-      startedWalkthrough: state.walkthroughStartedByClef,
-      goal,
-      observation: sanitizedObs,
-      refToElement,
-    });
-    if (marksStarted) state.walkthroughStartedByClef = true;
-    const parsedReply = parseJsonObject(replyJson);
-    const replyActions = Array.isArray(parsedReply?.actions) ? parsedReply.actions : [];
-    const executesStep = replyActions.some(
-      (a) => isRecord(a) && (a.kind === "walkthroughStep" || a.kind === "dismissBlocker" || a.kind === "fill"),
-    );
-    if (!executesStep) {
-      state.latestRawSnapshot = null;
-    }
-    recordHostSecretCheck(state, replyJson);
-    return { status: 200, content: redactPii(replyJson, state.secrets) };
+        ((el.type === "password" && !cvvLabelRe.test(asString(el.label))) ||
+          el.sensitive === "password" ||
+          el.sensitive === "one-time-code" ||
+          el.sensitive === "otp"),
+    ) ||
+      forms.some(
+        (f) =>
+          isRecord(f) &&
+          (f.hasPassword === true || f.hasOtp === true) &&
+          !rawElements.some((el) => isRecord(el) && el.type === "password" && el.filled === true) &&
+          !rawElements.some((el) => isRecord(el) && el.type === "password" && cvvLabelRe.test(asString(el.label))),
+      ));
+  if (hasUnfilledPasswordOrOtp) {
+    state.latestRawSnapshot = null;
+    return {
+      status: 200,
+      content: JSON.stringify({
+        text: "Please sign in privately on the website yourself using your password or verification code. I cannot see or enter private credentials.",
+        isQuestion: false,
+        answers: [],
+        actions: [],
+      }),
+    };
   }
+  const constraints = buildSessionConstraints(state);
+  const warnings: string[] = [];
+  const curObsUrl = asString(sanitizedObs.url);
+  const lastEntry = state.clefHistory.at(-1);
+  const prevEntry = state.clefHistory.at(-2);
+  const lastActionText = lastEntry ? asString(lastEntry.action) : "";
+  if (lastEntry && lastActionText && lastEntry.url === curObsUrl) {
+    const sameActionCount = state.clefHistory
+      .slice(-4)
+      .filter((h) => h.url === curObsUrl && asString(h.action) === lastActionText).length;
+    if (sameActionCount >= 2 || (prevEntry && prevEntry.url === curObsUrl && asString(prevEntry.action) === lastActionText)) {
+      warnings.push(
+        `Action "${lastActionText}" already ran on this page without navigating away. Do NOT repeat it. Check the current checked/filled state of every control (including required authorization checkboxes and submit buttons) and perform the next required step instead.`,
+      );
+    }
+  }
+  const callStart = Date.now();
+  const planResult = await planner.plan({
+    goal: { instruction: goal, constraints },
+    stepIndex: state.clefHistory.length,
+    maxSteps: 24,
+    observation: sanitizedObs,
+    history: state.clefHistory.slice(-12),
+    warnings,
+    userAnswers: [],
+  });
+  const latencyMs = Math.max(0, Date.now() - callStart);
+  const usage = isRecord(planResult.usage)
+    ? planResult.usage
+    : isRecord(planResult.tokenUsage)
+      ? planResult.tokenUsage
+      : null;
+  const callPromptTokens = usage ? asNumber(usage.promptTokens) : 0;
+  const callCompletionTokens = usage ? asNumber(usage.completionTokens) : 0;
+  if (usage) {
+    state.promptTokens += callPromptTokens;
+    state.completionTokens += callCompletionTokens;
+    state.plannerCalls += 1;
+  }
+  if (isRecord(planResult.action)) {
+    const actKind = asString(planResult.action.kind) || "step";
+    const actRef = asString(planResult.action.ref);
+    const actEl = actRef ? refToElement?.get(actRef) : undefined;
+    const actLabel = asString(actEl?.label) || actRef;
+    const actVal = asString(planResult.action.text) || asString(planResult.action.value) || asString(planResult.action.option);
+    const summaryAction = `${actKind}${actLabel ? ` "${actLabel}"` : ""}${actVal ? ` = "${redactPii(actVal, state.secrets)}"` : ""}`;
+    if (actKind === "complete") {
+      state.plannerCompleted = true;
+      if (isRecord(planResult.action.extractedFacts)) {
+        for (const [k, v] of Object.entries(planResult.action.extractedFacts)) {
+          if (v !== null && v !== undefined && v !== "") state.extractedFacts[k] = v;
+        }
+      }
+    } else {
+      state.plannerCompleted = false;
+    }
+    state.clefHistory.push({
+      stepIndex: state.clefHistory.length,
+      action: summaryAction,
+      outcome: "ok",
+      url: asString(sanitizedObs.url),
+    });
+  }
+  const { replyJson, marksStarted } = buildClefGraceReply({
+    planResult,
+    startedWalkthrough: state.walkthroughStartedByClef,
+    goal,
+    observation: sanitizedObs,
+    refToElement,
+  });
+  if (marksStarted) state.walkthroughStartedByClef = true;
+  const parsedReply = parseJsonObject(replyJson);
+  const replyActions = Array.isArray(parsedReply?.actions) ? parsedReply.actions : [];
+  const executesStep = replyActions.some(
+    (a) => isRecord(a) && (a.kind === "walkthroughStep" || a.kind === "dismissBlocker" || a.kind === "fill"),
+  );
+  if (!executesStep) {
+    state.latestRawSnapshot = null;
+  }
+  const metrics = summarizePromptMetrics(messages, state.secrets);
+  state.llmCalls.push({
+    callIndex: state.llmCalls.length + 1,
+    timestamp: new Date(callStart).toISOString(),
+    provider: state.options.llm.provider,
+    endpoint: `${state.options.llm.baseUrl}/ai/run/${state.options.llm.model}`,
+    requestedModel: state.options.llm.model,
+    responseModel: state.options.llm.model,
+    responseId: "",
+    httpStatus: 200,
+    latencyMs,
+    promptTokens: callPromptTokens,
+    completionTokens: callCompletionTokens,
+    mode: "cloudflare_clef_system_one",
+    bypassed: false,
+    messageCount: metrics.messageCount,
+    systemPromptChars: metrics.systemPromptChars,
+    lastUserMessage: metrics.lastUserMessage,
+    rawAssistantJson: redactPii(replyJson, state.secrets),
+  });
+  recordHostSecretCheck(state, replyJson);
+  return { status: 200, content: redactPii(replyJson, state.secrets) };
+}
 
+function recordDirectLlmAudit(
+  state: HostRuntimeState,
+  args: {
+    readonly callStart: number;
+    readonly endpoint: string;
+    readonly httpStatus: number;
+    readonly latencyMs: number;
+    readonly responseModel: string;
+    readonly responseId: string;
+    readonly promptTokens: number;
+    readonly completionTokens: number;
+    readonly metrics: { readonly messageCount: number; readonly systemPromptChars: number; readonly lastUserMessage: string };
+    readonly rawAssistantJson: string;
+  },
+): void {
+  state.llmCalls.push({
+    callIndex: state.llmCalls.length + 1,
+    timestamp: new Date(args.callStart).toISOString(),
+    provider: state.options.llm.provider,
+    endpoint: args.endpoint,
+    requestedModel: state.options.llm.model,
+    responseModel: args.responseModel,
+    responseId: args.responseId,
+    httpStatus: args.httpStatus,
+    latencyMs: args.latencyMs,
+    promptTokens: args.promptTokens,
+    completionTokens: args.completionTokens,
+    mode: "direct_apps_app_passthrough",
+    bypassed: false,
+    messageCount: args.metrics.messageCount,
+    systemPromptChars: args.metrics.systemPromptChars,
+    lastUserMessage: args.metrics.lastUserMessage,
+    rawAssistantJson: args.rawAssistantJson,
+  });
+}
+
+async function handleDirectChatCompletions(
+  state: HostRuntimeState,
+  messages: readonly ChatTurnMessage[],
+): Promise<{ readonly status: number; readonly content: string }> {
+  const useDisableReasoning = state.options.llm.provider === "cerebras" && state.options.llm.disableReasoning;
   const upstreamBody: Record<string, unknown> = {
     model: state.options.llm.model,
     messages,
@@ -1507,16 +1573,19 @@ async function handleSimChatCompletions(
     temperature: 0,
     stream: false,
     response_format: { type: "json_object" },
-    ...(state.options.llm.provider === "cerebras" && state.options.llm.disableReasoning
-      ? { disable_reasoning: true }
+    ...(useDisableReasoning ? { disable_reasoning: true } : {}),
+    ...(!useDisableReasoning && state.options.llm.reasoningEffort
+      ? { reasoning_effort: state.options.llm.reasoningEffort }
       : {}),
-    ...(state.options.llm.reasoningEffort ? { reasoning_effort: state.options.llm.reasoningEffort } : {}),
   };
 
+  const callStart = Date.now();
+  const metrics = summarizePromptMetrics(messages, state.secrets);
+  let endpoint = `${state.options.llm.baseUrl}/chat/completions`;
   let upstreamRes: Response;
   if (state.options.llm.provider === "cloudflare-qwen") {
     const client = ensureHostCloudflareClient(state);
-    const endpoint = await client.createOpenAiEndpoint();
+    endpoint = await client.createOpenAiEndpoint();
     upstreamRes = await client.fetchOpenAiChat(endpoint, {
       method: "POST",
       body: JSON.stringify({
@@ -1528,7 +1597,6 @@ async function handleSimChatCompletions(
       }),
     });
   } else {
-    const endpoint = `${state.options.llm.baseUrl}/chat/completions`;
     upstreamRes = await state.fetchImpl(endpoint, {
       method: "POST",
       headers: {
@@ -1541,11 +1609,36 @@ async function handleSimChatCompletions(
   }
 
   const rawText = await upstreamRes.text();
+  const latencyMs = Math.max(0, Date.now() - callStart);
   if (!upstreamRes.ok) {
+    recordDirectLlmAudit(state, {
+      callStart,
+      endpoint,
+      httpStatus: upstreamRes.status,
+      latencyMs,
+      responseModel: "",
+      responseId: "",
+      promptTokens: 0,
+      completionTokens: 0,
+      metrics,
+      rawAssistantJson: redactPii(rawText.slice(0, 4000), state.secrets),
+    });
     return { status: upstreamRes.status, content: rawText.slice(0, 400) };
   }
   const payload = parseJsonObject(rawText);
   if (!payload) {
+    recordDirectLlmAudit(state, {
+      callStart,
+      endpoint,
+      httpStatus: 502,
+      latencyMs,
+      responseModel: "",
+      responseId: "",
+      promptTokens: 0,
+      completionTokens: 0,
+      metrics,
+      rawAssistantJson: redactPii(rawText.slice(0, 4000), state.secrets),
+    });
     return { status: 502, content: "Upstream LLM returned non-JSON body" };
   }
   const extracted = extractAssistantTextFromChatJson(payload);
@@ -1553,7 +1646,42 @@ async function handleSimChatCompletions(
   state.completionTokens += extracted.completionTokens;
   state.plannerCalls += 1;
   recordHostSecretCheck(state, extracted.content);
-  return { status: 200, content: redactPii(extracted.content, state.secrets) };
+  const redactedContent = redactPii(extracted.content, state.secrets);
+  recordDirectLlmAudit(state, {
+    callStart,
+    endpoint,
+    httpStatus: upstreamRes.status,
+    latencyMs,
+    responseModel: asString(payload.model),
+    responseId: asString(payload.id),
+    promptTokens: extracted.promptTokens,
+    completionTokens: extracted.completionTokens,
+    metrics,
+    rawAssistantJson: redactedContent,
+  });
+  return { status: 200, content: redactedContent };
+}
+
+async function handleSimChatCompletions(
+  state: HostRuntimeState,
+  rawBody: string,
+): Promise<{ readonly status: number; readonly content: string }> {
+  recordHostSecretCheck(state, rawBody);
+  const parsed = parseJsonObject(rawBody);
+  if (!parsed || !Array.isArray(parsed.messages)) {
+    return { status: 400, content: JSON.stringify({ error: "Invalid chat completions payload" }) };
+  }
+  const messages: ChatTurnMessage[] = parsed.messages
+    .filter((m): m is Record<string, unknown> => isRecord(m))
+    .map((m) => ({
+      role: asString(m.role) || "user",
+      content: redactPii(asString(m.content), state.secrets),
+    }));
+
+  if (state.options.llm.provider === "cloudflare-clef") {
+    return handleClefChatCompletions(state, messages);
+  }
+  return handleDirectChatCompletions(state, messages);
 }
 
 async function handleSimDecisions(
@@ -1780,6 +1908,15 @@ async function handleControlPageBridge(
   }
   const isSnapshot = subaction === "snapshot";
   const snapshotId = isSnapshot ? randomUUID() : undefined;
+  const nodeId = asString(command.nodeId);
+  const rawPrevElements: readonly unknown[] = Array.isArray(state.latestRawSnapshot?.elements)
+    ? state.latestRawSnapshot.elements
+    : [];
+  const matchedEl = nodeId
+    ? rawPrevElements.find((e): e is Record<string, unknown> => isRecord(e) && asString(e.id) === nodeId)
+    : undefined;
+  const matchedLabel = matchedEl ? asString(matchedEl.label) : "";
+  const safeActionLabel = redactPii(matchedLabel || nodeId, state.secrets);
   if (
     !isSnapshot &&
     (state.options.visualGuidance ?? true) &&
@@ -1794,7 +1931,7 @@ async function handleControlPageBridge(
       origin: frameOrigin,
       snapshotId: command.snapshotId,
       nodeId: command.nodeId,
-      text: `Grace is performing ${subaction}`,
+      text: safeActionLabel ? `Grace: ${subaction} ${safeActionLabel}` : `Grace is performing ${subaction}`,
       tone: "active",
       assistantName: "Grace",
       expiresAt: Date.now() + 8_000,
@@ -1803,6 +1940,7 @@ async function handleControlPageBridge(
       frame,
       `globalThis.__elizaPageGuidanceFnV1(${JSON.stringify(guidePayload)}, { embeddedRoot: true })`,
     ).catch(() => undefined);
+    await state.options.onBeforeAction?.({ subaction, label: safeActionLabel });
   }
   const evalExpr = `globalThis.__elizaPageCommandFnV1(${JSON.stringify(command)}, ${snapshotId ? JSON.stringify(snapshotId) : "undefined"}, false, { embeddedRoot: true })`;
   let rawResult = await evaluateInFrameWorld(frame, evalExpr);
@@ -1882,7 +2020,8 @@ async function handleControlPageBridge(
     blockerKinds: [],
     darkPatternFlags: [],
     plannerActionKind: subaction,
-    targetLabel: asString(command.nodeId) || null,
+    targetLabel: safeActionLabel || null,
+    narration: safeActionLabel ? `${subaction} ${safeActionLabel}` : subaction,
     consequenceClass: isRecord(command.taskPolicy) && isRecord(command.taskPolicy.commitGrant) ? "commit" : "stage",
     gateVerdict: errStr ? "refused" : "allowed",
     handoffKind: null,
@@ -1890,6 +2029,7 @@ async function handleControlPageBridge(
     latencyMs: Math.max(0, Date.now() - startedAt),
     ...(errStr ? { detail: redactPii(errStr, state.secrets) } : {}),
   });
+  await state.options.onAfterAction?.({ subaction, label: safeActionLabel });
   const rawErr = resultObj.error;
   const normalizedResult =
     isRecord(rawErr) && typeof rawErr.kind !== "string"
@@ -2241,6 +2381,7 @@ function buildHostTelemetry(state: HostRuntimeState): AppSimTelemetry {
     downloadedFiles: [...state.downloadedFiles],
     observedPages: [...state.observedPages],
     trajectory: [...state.trajectory],
+    llmCalls: [...state.llmCalls],
     extractedFacts: { ...state.extractedFacts },
     latestSnapshot: state.latestRawSnapshot,
     apiTurns: state.apiTurns,
@@ -2279,6 +2420,7 @@ export async function startAppSimHost(options: AppSimHostOptions): Promise<AppSi
     downloadedFiles: [],
     observedPages: [],
     trajectory: [],
+    llmCalls: [],
     clefHistory: [],
     extractedFacts: {},
     clairicStats: { calls: 0, inputTokens: 0, outputTokens: 0, latencyMs: 0 },

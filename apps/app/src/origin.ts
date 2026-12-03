@@ -24,7 +24,7 @@ export function sameSiteOrigin(candidateUrl: string, expectedOrigin: string): bo
   return hostBaseDomain(current.hostname) === hostBaseDomain(expected.hostname);
 }
 
-/** An address Grace may open: HTTPS, with no sign-in details and nothing private in it. @throws {never} */
+/** @throws {never} */
 export function websiteAddress(target: string): URL | undefined {
   const url = URL.parse(target.trim());
   return url && url.protocol === "https:" && !url.username && !url.password &&

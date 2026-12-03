@@ -32,6 +32,7 @@ export interface GraceWifi {
   getWifiSignIn(): Promise<unknown>;
   joinWifi(input: { ssid: string; security: JoinableWiFiSecurity; password?: string }): Promise<unknown>;
   turnOnWifi(): Promise<void>;
+  forgetWifi(input: { ssid: string }): Promise<void>;
 }
 
 const device = Capacitor.isPluginAvailable("GraceDevice")
