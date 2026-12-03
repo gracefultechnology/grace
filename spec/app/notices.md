@@ -29,7 +29,10 @@ the person was reaching for. Here notices queue instead and show one at a
 time.
 
 Grace does not speak a notice. It is written on the screen, and she reads it
-aloud only when the person asks her to.
+aloud only when the person asks her to. A reminder, the calendar's entry kind
+for things she does every day, is the one exception: it comes due as a sheet
+of its own, not a banner or a toast, and Grace says it aloud when it shows,
+unless the person turned that off or a call is on.
 
 ## Story: See one message at a time, in the order things happened
 
@@ -58,13 +61,15 @@ type Notices = {
   shown: List[Notice], waiting: List[Notice], nextId: int,
   place: Place, expanded: bool, blocked: bool, online: bool,
   signIn: str, noEmail: bool,
-  reminders: List[str], androidNotifications: List[str], spoken: int
+  reminders: List[str], androidNotifications: List[str], spoken: int,
+  dueSheet: List[str], speakReminders: bool, inCall: bool
 }
 pure val initial: Notices = {
   shown: List(), waiting: List(), nextId: 0,
   place: Home, expanded: false, blocked: false, online: true,
   signIn: "", noEmail: false,
-  reminders: List(), androidNotifications: List(), spoken: 0
+  reminders: List(), androidNotifications: List(), spoken: 0,
+  dueSheet: List(), speakReminders: true, inCall: false
 }
 pure def offerFits(source: Source, offer: Offer): bool =
   offer == NoOffer or (offer == Undo and (source == Email or source == Settings)) or
@@ -186,7 +191,7 @@ pure val reminderValues = Set("", "event")
 ### No notice shows over a commitment review or a website's question
 
 While a commitment review (a payment, a sent email, a booking) or a website's
-own question is open, no toast and no banner shows. A toast that was showing
+own question is open, no toast, no banner and no reminder's sheet shows. A toast that was showing
 goes back to the front of the line and shows again, with its whole lifetime,
 once the decision is closed; the others keep waiting behind it.
 
@@ -196,7 +201,7 @@ pure def cover(n: Notices, blocked: bool, by: NoticeActor): Notices =
   if (blocked) { ...n, blocked: true, shown: List(), waiting: n.shown.concat(n.waiting) }
   else withShown(n.shown, { ...n, blocked: false })
 pure def alwaysNothingCoversADecision(n: Notices): bool =
-  n.blocked implies (n.shown.length() == 0 and bannerOf(n).kind == NoBanner)
+  n.blocked implies (n.shown.length() == 0 and bannerOf(n).kind == NoBanner and sheetShows(n) == "")
 pure def lawCoveringKeepsTheLine(n: Notices, blocked: bool, by: NoticeActor): bool =
   queued(cover(n, blocked, by)) == queued(n)
 pure def sometimesAToastWaitsForADecision(n: Notices): bool = n.blocked and n.waiting.length() > 0
@@ -300,7 +305,8 @@ When Grace is not in front, or the tablet sleeps, every reminder that is due
 and not dismissed is an Android notification with the same words, whether it
 came due there or before Grace left the front, and the banner is waiting on
 Home. Tapping the notification brings Grace forward on Home and removes it
-from Android.
+from Android. A reminder, the entry kind, that comes due in the background is
+an Android notification in the same way, and its sheet is waiting.
 
 ```quint
 pure def canRemind(n: Notices, subject: str, by: NoticeActor): bool =
@@ -315,12 +321,14 @@ pure def canOpenAndroidNotification(n: Notices, subject: str, by: NoticeActor): 
   by == Person and n.androidNotifications.includes(subject)
 pure def openAndroidNotification(n: Notices, subject: str, by: NoticeActor): Notices =
   { ...n, place: Home, androidNotifications: n.androidNotifications.select(r => r != subject) }
+pure def isDue(n: Notices, subject: str): bool = n.reminders.includes(subject) or n.dueSheet.includes(subject)
 pure def alwaysNotificationsAreDueReminders(n: Notices): bool =
-  n.androidNotifications.every(r => n.reminders.includes(r))
+  n.androidNotifications.every(r => isDue(n, r))
 pure def alwaysReminderToastsAreDue(n: Notices): bool =
   queued(n).every(x => x.offer == SeeDetails implies n.reminders.includes(x.subject))
 pure def alwaysEveryDueReminderReachesAndroidInTheBackground(n: Notices): bool =
-  n.place == Background implies n.reminders.every(r => n.androidNotifications.includes(r))
+  n.place == Background implies
+    (n.reminders.every(r => n.androidNotifications.includes(r)) and n.dueSheet.every(r => n.androidNotifications.includes(r)))
 pure def sometimesReminderToast(n: Notices): bool = n.shown.some(x => x.offer == SeeDetails)
 pure def sometimesAndroidNotification(n: Notices): bool = n.androidNotifications.length() > 0
 ```
@@ -328,7 +336,10 @@ pure def sometimesAndroidNotification(n: Notices): bool = n.androidNotifications
 ### Only the calendar dismisses a reminder, and then it is gone everywhere
 
 Closing a reminder's toast, like Dismiss on its banner, on the event or on
-the notification, asks the calendar view to dismiss the reminder. The toast
+the notification, asks the calendar view to dismiss the reminder; the
+person's answer on a reminder's sheet, or Anna's in the Companion, is the
+calendar view's to record, and once it is recorded the sheet goes the same
+way. The toast
 closes either way; the reminder leaves Home and Android only when the
 calendar view dismisses it, which it refuses while a deletion question is
 open, being stored or failed. Closing or acting on a toast, or its timer
@@ -338,14 +349,15 @@ notifications and from the line of toasts.
 
 ```quint
 pure def canDismissReminder(n: Notices, subject: str, by: NoticeActor): bool =
-  by == App and n.reminders.includes(subject)
+  by == App and isDue(n, subject)
 pure def withoutReminder(subject: str, n: Notices): Notices = { ...n,
   reminders: n.reminders.select(r => r != subject),
-  androidNotifications: n.androidNotifications.select(r => r != subject) }
+  androidNotifications: n.androidNotifications.select(r => r != subject),
+  dueSheet: n.dueSheet.select(r => r != subject) }
 pure def dismissReminder(n: Notices, subject: str, by: NoticeActor): Notices =
   withoutNotices(n.nextId, subject, withoutReminder(subject, n))
 pure def reminderGone(n: Notices, subject: str): bool =
-  not(n.reminders.includes(subject)) and not(n.androidNotifications.includes(subject)) and
+  not(isDue(n, subject)) and not(n.androidNotifications.includes(subject)) and
     not(queued(n).some(x => x.offer == SeeDetails and x.subject == subject))
 pure def lawDismissedEverywhere(n: Notices, subject: str, by: NoticeActor): bool =
   canDismissReminder(n, subject, by) implies reminderGone(dismissReminder(n, subject, by), subject)
@@ -367,7 +379,8 @@ Home or another screen shows the next toast raised from then on.
 
 ```quint
 pure def everyReminderPosted(n: Notices): List[str] =
-  n.androidNotifications.concat(n.reminders.select(r => not(n.androidNotifications.includes(r))))
+  val posted = n.androidNotifications.concat(n.reminders.select(r => not(n.androidNotifications.includes(r))))
+  posted.concat(n.dueSheet.select(r => not(posted.includes(r))))
 pure def canMove(n: Notices, place: Place, by: NoticeActor): bool = by == Host
 pure def move(n: Notices, place: Place, by: NoticeActor): Notices =
   if (place == Background)
@@ -381,22 +394,64 @@ pure def alwaysNoToastInTheBackground(n: Notices): bool =
   n.place == Background implies queued(n).length() == 0
 ```
 
-## Story: Hear a notice when I ask
+## Story: Be told that a reminder is due, and hear Grace say it
 
-> As a person, I want Grace to stay quiet about notices unless I ask her to
-> read one.
+> As Margaret, I want a reminder of something I do every day to come up on
+> its own, one at a time, wherever I am, and Grace to say it aloud, but not
+> while I am on a call or deciding something.
 
-### Grace reads a notice aloud only when the person asks
+### A due reminder is a sheet of its own, one at a time, never during a call or over a decision
+
+A reminder, the entry kind, that comes due joins the due sheets in the order
+it came due, in place of the banner and the "Reminder: …" toast an
+appointment has. The first shows, over Home or any other screen, while no
+decision is open and no call is on; the next shows when it is answered.
+During a call the call shows a slim strip instead, which the calling surface
+owns. In the background it is also an Android notification.
+
+```quint
+pure def sheetShows(n: Notices): str =
+  if (n.dueSheet.length() > 0 and not(n.blocked) and not(n.inCall) and n.place != Background) n.dueSheet.head() else ""
+pure def canRemindDue(n: Notices, subject: str, by: NoticeActor): bool =
+  by == App and subject != "" and not(isDue(n, subject))
+pure def remindDue(n: Notices, subject: str, by: NoticeActor): Notices = {
+  val due = { ...n, dueSheet: n.dueSheet.append(subject) }
+  if (n.place == Background) { ...due, androidNotifications: n.androidNotifications.append(subject) } else due
+}
+pure def canObserveCall(n: Notices, inCall: bool, by: NoticeActor): bool = by == Host
+pure def observeCall(n: Notices, inCall: bool, by: NoticeActor): Notices = { ...n, inCall: inCall }
+pure def alwaysNoSheetDuringACall(n: Notices): bool = n.inCall implies sheetShows(n) == ""
+pure def alwaysASheetIsADueReminder(n: Notices): bool =
+  sheetShows(n) == "" or n.dueSheet.includes(sheetShows(n))
+pure def sometimesDueSheet(n: Notices): bool = sheetShows(n) != ""
+pure def sometimesSheetWaitsForACall(n: Notices): bool = n.inCall and n.dueSheet.length() > 0
+pure def sometimesTwoSheetsInLine(n: Notices): bool = n.dueSheet.length() > 1
+```
+
+### Grace speaks only when the person asks, or to say the reminder on its sheet
 
 Grace never speaks a toast, a banner or a notification of her own accord.
 When the person asks her to read what is on the screen, she reads the toast
-showing, or else the banner, once.
+showing, or else the banner, once. Of her own accord she says only the
+reminder whose sheet is showing, and only while the person has not turned
+her reminders' voice off; no call is on then, since no sheet shows during a
+call. The calendar says how often: at its time and once more half an hour
+later. "Stop saying my reminders" turns the voice off and "Say my reminders
+again" turns it back on; the sheet and its chime stay either way.
 
 ```quint
 pure def canReadAloud(n: Notices, by: NoticeActor): bool =
   by == Person and (n.shown.length() == 1 or bannerOf(n).kind != NoBanner)
 pure def readAloud(n: Notices, by: NoticeActor): Notices = { ...n, spoken: n.spoken + 1 }
-pure def stepGraceSpeaksOnlyWhenAsked(before: Notices, via: str, after: Notices): bool =
-  after.spoken > before.spoken implies via == "readAloud"
+pure def canSpeakDueReminder(n: Notices, by: NoticeActor): bool =
+  by == App and sheetShows(n) != "" and n.speakReminders
+pure def speakDueReminder(n: Notices, by: NoticeActor): Notices = { ...n, spoken: n.spoken + 1 }
+pure def canSetSpeakReminders(n: Notices, speak: bool, by: NoticeActor): bool = by == Person
+pure def setSpeakReminders(n: Notices, speak: bool, by: NoticeActor): Notices = { ...n, speakReminders: speak }
+pure def stepGraceSpeaksOnlyWhenAskedOrAReminderIsDue(before: Notices, via: str, after: Notices): bool =
+  after.spoken > before.spoken implies
+    (via == "readAloud" or
+      (via == "speakDueReminder" and sheetShows(before) != "" and before.speakReminders and not(before.inCall)))
 pure def sometimesReadAloud(n: Notices): bool = n.spoken > 0
+pure def sometimesRemindersQuiet(n: Notices): bool = not(n.speakReminders) and sheetShows(n) != ""
 ```

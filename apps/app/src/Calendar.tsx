@@ -15,8 +15,9 @@ import { type CalendarInstance, useAccounts, useCalendarActions, useCalendarKeys
 
 type Covered = { inert?: boolean; "aria-hidden"?: boolean };
 
-const repeats: Record<Recurrence, string> = { Once: "Never", Weekly: "Every week", Monthly: "Every month" };
-const repeatLines: Record<Recurrence, string> = { Once: "Doesn’t repeat", Weekly: "Repeats every week", Monthly: "Repeats every month" };
+const repeats: Record<Recurrence, string> = { Once: "Never", Daily: "Every day", Weekly: "Every week", Monthly: "Every month" };
+const formRepeats: Recurrence[] = ["Once", "Weekly", "Monthly"];
+const repeatLines: Record<Recurrence, string> = { Once: "Doesn’t repeat", Daily: "Repeats every day", Weekly: "Repeats every week", Monthly: "Repeats every month" };
 const reminders: readonly (readonly [string, number])[] = [["Day before", 24 * hour], ["1 hour before", hour]];
 const weekdays = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const snoozeFor = 10 * 60 * 1000;
@@ -375,7 +376,7 @@ function Form({ box, entry, today, closeProps, uncertain }: {
     });
   }, [pick, chosenDay, d.startAt, committedStartAt]);
 
-  const repeatable = keepsRepetition(box.state) ? (Object.keys(repeats) as Recurrence[]) : [entry.hasSaved ? entry.committed.recurrence : "Once"];
+  const repeatable = keepsRepetition(box.state) ? formRepeats : [entry.hasSaved ? entry.committed.recurrence : "Once"];
   const leads = withKept(reminders.map(([, at]) => at), [entry.committed, d].filter((r) => r.reminderEnabled).map((r) => r.leadTime)).reverse();
   const back = offer(box, { type: "changeOccurrence", id, command: { tag: "CancelEditing" } });
   const checkCalendar = () => void runtime.runPromise(Effect.flatMap(CalendarNews, (news) => news.openRecoveredSaveList(owner, calendarId)));

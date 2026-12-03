@@ -1,4 +1,4 @@
-// spec/shared/emergencyResponse.md, "Story: Trigger unstoppable SOS with direct 911 fallback and BAA-gated dispatch"; spec/concierge/homeServices.md, "Story: Override vendor dispatch immediately on urgent home hazards"
+// spec/shared/emergencyResponse.md, "Story: Trigger unstoppable SOS with direct 911 fallback and BAA-gated dispatch"; spec/concierge/homeServices.md, "Story: Stop a visit or report a hazard at home"
 import { Button, Panel, StopSafeZonePill } from "@repo/ui";
 import { Flame, Phone, RotateCw, ShieldAlert } from "lucide-react";
 import type { CarePlatformSnapshot } from "../carePlatform.vibe";

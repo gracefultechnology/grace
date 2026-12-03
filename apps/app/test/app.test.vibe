@@ -1,11 +1,11 @@
-// spec/app/surface.md, "Story: Use the website under Grace's controls"; spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/accounts.md, "Story: Connect the email I already use"; spec/app/accounts.md, "Story: Choose what each email brings and take it off the tablet"; spec/app/email.md, "Story: Read an email and its original attachment"; spec/app/emailItem.md, "Story: Find and open the email I intend"; spec/app/emailItem.md, "Story: Delete a message and recover it safely"; spec/app/email.md, "Story: Write or reply and confirm before sending"; spec/app/email.md, "An email sent while offline waits in Outbox and goes once, by itself, when the tablet is back online"; spec/app/calendarView.md, "Story: Browse my calendar and open an exact occurrence"; spec/app/calendar.md, "Story: Add and correct an appointment or bill reminder"; spec/app/email.md, "A scam warning needs current evidence and holds that message's links"; spec/app/setup.md, "Story: Read the Google mail and calendar I connected"; spec/shared/remoteSession.md, "Story: Guarantee unstoppable sub-150ms local senior kill switches"; spec/concierge/homeServices.md, "Story: Override vendor dispatch immediately on urgent home hazards"
+// spec/app/surface.md, "Story: Use the website under Grace's controls"; spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/accounts.md, "Story: Connect the email I already use"; spec/app/accounts.md, "Story: Choose what each email brings and take it off the tablet"; spec/app/email.md, "Story: Read an email and its original attachment"; spec/app/emailItem.md, "Story: Find and open the email I intend"; spec/app/emailItem.md, "Story: Delete a message and recover it safely"; spec/app/email.md, "Story: Write or reply and confirm before sending"; spec/app/email.md, "An email sent while offline waits in Outbox and goes once, by itself, when the tablet is back online"; spec/app/calendarView.md, "Story: Browse my calendar and open an exact occurrence"; spec/app/calendar.md, "Story: Add and correct an appointment or bill reminder"; spec/app/email.md, "A scam warning needs current evidence and holds that message's links"; spec/app/setup.md, "Story: Read the Google mail and calendar I connected"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking"; spec/concierge/homeServices.md, "Story: Stop a visit or report a hazard at home"
 import { assert, it } from "@effect/vitest"
 import { Digest } from "effect/crypto"
 import { ExperimentalNodeLocks } from "vibelang-runtime/experimental/platform-node"
 import { inject } from "vitest"
 import { Client } from "pg"
 import { googleRequest } from "../../../vendor/eliza/packages/cloud-worker/src/google.vibe"
-import { approveSave, beginEdit, create, edit, initial as noEntry, save, saveFailed, type Calendar } from "../gen/app__calendar.effect.vibe"
+import { approveSave, beginEdit, create, edit, initial as noEntry, noReminder, save, saveFailed, type Calendar } from "../gen/app__calendar.effect.vibe"
 import { canStoreCreated, initial as noView, storeCreated } from "../gen/app__calendarView.effect.vibe"
 import { machine as accountsMachine } from "../gen/app__accounts.effect.vibe"
 import { machine as workspacesMachine } from "../gen/app__workspace.effect.vibe"
@@ -20,6 +20,7 @@ import { accountRequests, googleChanges, googleReads, googleRoute } from "../src
 import { type AccountRef, Connector, connector, NeedsSignIn, secretPassword, SignInPage } from "../src/connector.vibe"
 import { Stored } from "../src/connector.schema.ts"
 import { fakeEnclave } from "./fakeEnclave.ts"
+import { liveCallWithAnna } from "./liveCall.ts"
 import { client, expire, otherPassword, outage, parts, reply, script, sentMail, sessions, signIn, turns, unending, type Visit, visiting } from "./cloud.vibe"
 
 const cloud = inject("cloud")
@@ -636,7 +637,7 @@ it.live("Browse my calendar and open an exact occurrence, and add and correct an
 })
 
 it.live("Browse my calendar and open an exact occurrence: a calendar the tablet stored before the form's Day and Time lists opens as it was", () => effect {
-  const details = { title: "Bridge club", location: "", participant: "", notes: "", startAt: 0, endAt: 60 * 60 * 1000, timezone: "UTC", allDay: false, seriesId: "", recurrence: "Once" as const, reminderEnabled: false, leadTime: 0, important: false }
+  const details = { title: "Bridge club", location: "", participant: "", notes: "", startAt: 0, endAt: 60 * 60 * 1000, timezone: "UTC", allDay: false, seriesId: "", recurrence: "Once" as const, reminderEnabled: false, leadTime: 0, important: false, reminder: noReminder }
   const identity = { owner: "tablet", calendarId: "tablet", occurrenceId: "bridge", sourceRef: "", sourceAccount: 0, kind: "Appointment" as const, billRef: "", billOrigin: "", billAccount: "" }
   const { picker: _picker, ...before } = { ...noView, owner: "tablet", calendarId: "tablet", timezone: "UTC", entries: [save(approveSave(create(noEntry, identity, details, "CalendarUser"), 1, "CalendarUser"), 1, true, "CalendarStore")] }
   provide Layer.provideMerge(instances, Layer.merge(accountsMachine(), KeyValueStore.layerMemory)) {
@@ -694,12 +695,12 @@ it.live("Read the Google mail and calendar I connected: the pinned Eliza Cloud r
   try Effect.try(() => assert.deepStrictEqual({ unrouted: unrouted.flat(), providerCalls }, { unrouted: [], providerCalls: [] }))
 })
 
-effect function requestAndAwait(care: CarePlatform.Shape, requests: Queue.Queue<RemoteHelpRequest>, mode: RemoteHelpRequest["mode"]) {
-  try Queue.offer(requests, { mode, by: "RemotePrimaryCaregiver" as const })
-  try Stream.runHead(Stream.filter(care.changes, (snap) => snap.remote.phase === "AwaitingSeniorApproval"))
+effect function requestAndAwait(care: CarePlatform.Shape, requests: Queue.Queue<RemoteHelpRequest>) {
+  try Queue.offer(requests, { who: "anna" })
+  try Stream.runHead(Stream.filter(care.changes, (snap) => snap.remote.sharePhase === "ShareAsked"))
 }
 
-it.live('Tablet sends a home hazard through SOS without waiting on the server, and stops sharing by local voice (spec/concierge/homeServices.md, "Story: Override vendor dispatch immediately on urgent home hazards"; spec/shared/emergencyResponse.md, "SOS and direct 911 can never be blocked and Tier 1 medical profiles require an executed BAA")', () => effect {
+it.live('Tablet sends a home hazard through SOS without waiting on the server, and stops sharing by local voice (spec/concierge/homeServices.md, "Story: Stop a visit or report a hazard at home"; spec/shared/emergencyResponse.md, "SOS and direct 911 can never be blocked and Tier 1 medical profiles require an executed BAA")', () => effect {
   const silent = createEnclaveClient("https://enclave.grace.test", () => new Promise<Response>(() => undefined))
   let dials = 0
   const privacy: PrivateViewPlugin = {
@@ -711,14 +712,14 @@ it.live('Tablet sends a home hazard through SOS without waiting on the server, a
     },
   }
   const requests = try Queue.unbounded<RemoteHelpRequest>()
-  provide Layer.provideMerge(carePlatform(privacy, { enclave: silent, remoteRequests: Stream.fromQueue(requests) }), workspacesMachine()) {
+  provide Layer.provideMerge(carePlatform(privacy, { enclave: silent, call: liveCallWithAnna, remoteRequests: Stream.fromQueue(requests) }), workspacesMachine()) {
     const care = try CarePlatform
     const hazard = try care.reportHomeHazard("GasLeak")
     const autoDialed = try Stream.runHead(Stream.filter(care.changes, (snap) => snap.lastDial === "opened"))
     const redialed = try care.call911()
     const ended = try care.resolveEmergency()
     const again = try care.reportHomeHazard("ElectricalFire")
-    try requestAndAwait(care, requests, "ViewOnly")
+    try requestAndAwait(care, requests)
     const voiceStopped = try care.handleLocalVoiceStop("Hey Grace, stop sharing")
     const finalSnap = try care.snapshot()
     try Effect.try(() => assert.deepStrictEqual({
@@ -728,7 +729,7 @@ it.live('Tablet sends a home hazard through SOS without waiting on the server, a
       ended: [ended.emergency.phase, ended.hazard, ended.lastDial],
       again: [again.emergency.phase, again.hazard, again.emergency.incidentId],
       voiceStopped,
-      remotePhase: finalSnap.remote.phase,
+      remotePhase: finalSnap.remote.sharePhase,
       teardownUnder150: finalSnap.remote.lastKillTeardownMs > 0 && finalSnap.remote.lastKillTeardownMs < 150,
     }, {
       hazard: ["EmergencyActive", "GasLeak", "Pending", false],
@@ -737,13 +738,13 @@ it.live('Tablet sends a home hazard through SOS without waiting on the server, a
       ended: ["EmergencyResolved", null, null],
       again: ["EmergencyActive", "ElectricalFire", 2],
       voiceStopped: true,
-      remotePhase: "RemoteEnded",
+      remotePhase: "NotSharing",
       teardownUnder150: true,
     }))
   }
 })
 
-it.live('Tablet ends a session whose kill switch breaches its SLA, audits it, and refuses a snoozed check-in (spec/shared/remoteSession.md, "Story: Guarantee unstoppable sub-150ms local senior kill switches"; spec/platform/wellnessAndEnrichment.md, "Story: Offer senior-paced proactive daily check-ins respecting quiet hours, snooze and opt-out")', () => effect {
+it.live('Tablet ends a session whose kill switch breaches its SLA, audits it, and refuses a snoozed check-in (spec/shared/calling.md, "Story: Stop sharing at once and keep talking"; spec/platform/wellnessAndEnrichment.md, "Story: Offer senior-paced proactive daily check-ins respecting quiet hours, snooze and opt-out")', () => effect {
   const listenerReady = try Deferred.make<(event: RemoteKillSwitchEvent) => void>()
   const slowPrivacy: PrivateViewPlugin = {
     protect: () => Promise.resolve(),
@@ -768,18 +769,18 @@ it.live('Tablet ends a session whose kill switch breaches its SLA, audits it, an
     return accountReadResponse(200, JSON.stringify({ ok: true }))
   })
   const requests = try Queue.unbounded<RemoteHelpRequest>()
-  provide Layer.provide(Layer.provideMerge(carePlatform(slowPrivacy, { enclave, remoteRequests: Stream.fromQueue(requests) }), workspacesMachine()), Logger.layer([captureLogger])) {
+  provide Layer.provide(Layer.provideMerge(carePlatform(slowPrivacy, { enclave, call: liveCallWithAnna, remoteRequests: Stream.fromQueue(requests) }), workspacesMachine()), Logger.layer([captureLogger])) {
     const care = try CarePlatform
     const emitKill = try Deferred.await(listenerReady)
-    try requestAndAwait(care, requests, "ActiveTakeover")
-    try care.approveRemoteHelp("ActiveTakeover")
+    try requestAndAwait(care, requests)
+    try care.approveRemoteHelp()
     const killed = try care.killRemoteSession("StopSafeZonePill")
 
-    try requestAndAwait(care, requests, "ActiveTakeover")
-    try care.approveRemoteHelp("ActiveTakeover")
+    try requestAndAwait(care, requests)
+    try care.approveRemoteHelp()
     try Effect.try(() => emitKill({ trigger: "HardwareVolumeChord1s", teardownMs: 250 }))
     const afterSlaBreach = try Stream.runHead(
-      Stream.filter(care.changes, (snap) => snap.remote.phase === "RemoteEnded"),
+      Stream.filter(care.changes, (snap) => snap.remote.sharePhase === "NotSharing" && snap.remote.killCount === 1),
     )
 
     const audit = try Deferred.await(breachAudited)
@@ -788,21 +789,21 @@ it.live('Tablet ends a session whose kill switch breaches its SLA, audits it, an
     const refusedCheckIn = try care.completeMorningCheckIn("Feeling Well")
 
     try Effect.try(() => assert.deepStrictEqual({
-      killedPhase: killed.remote.phase,
+      killedPhase: killed.remote.sharePhase,
       killedCount: killed.remote.killCount,
       killedUnder150: killed.remote.lastKillTeardownMs > 0 && killed.remote.lastKillTeardownMs < 150,
-      slaEndedPhase: Option.isSome(afterSlaBreach) ? afterSlaBreach.value.remote.phase : "missing",
-      slaEndedMode: Option.isSome(afterSlaBreach) ? afterSlaBreach.value.remote.grantedMode : "missing",
+      slaEndedPhase: Option.isSome(afterSlaBreach) ? afterSlaBreach.value.remote.sharePhase : "missing",
+      slaEndedViewers: Option.isSome(afterSlaBreach) ? afterSlaBreach.value.remote.viewers : "missing",
       slaAudited: audit.includes("RemoteControl"),
       slaErrorLogged: errorLogs.some((entry) => entry.includes("SLA breach") && entry.includes("250ms")),
       snoozedMood: refusedCheckIn.morningMood,
       snoozedStatus: refusedCheckIn.wellness.checkInStatus,
     }, {
-      killedPhase: "RemoteEnded",
+      killedPhase: "NotSharing",
       killedCount: 1,
       killedUnder150: true,
-      slaEndedPhase: "RemoteEnded",
-      slaEndedMode: "ViewOnly",
+      slaEndedPhase: "NotSharing",
+      slaEndedViewers: [],
       slaAudited: true,
       slaErrorLogged: true,
       snoozedMood: null,

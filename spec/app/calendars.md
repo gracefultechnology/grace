@@ -300,6 +300,56 @@ pure def lawRingMarksAJustSavedAppointment(key: int, before: V::CalendarView, af
     after.entries.some(c => c.identity.occurrenceId == ring.id and c.phase == C::Saved and not(before.entries.includes(c))))
 ```
 
+## Story: See today's reminders at a glance on Home
+
+> As Margaret, I want the Reminders card on Home to tell me truthfully what is
+> due now, what I have not done yet, what comes next, or that I am all done.
+
+### The Reminders card shows one state of today's reminders, and never one that is not so
+
+Today's reminders are the saved, undeleted reminders of the tablet's
+calendar whose time falls in the day the shell gives. A reminder lives only
+in the tablet's calendar, never in an email account's. The card shows, in
+this order: one that Grace is asking about now (Due now); else one missed
+or not answered (Not done yet); else the next one to come, the earliest;
+else All done when every reminder of the day was done or skipped; and
+Nothing today when there is none.
+
+```quint
+type ReminderLine = { id: str, title: str, category: C::ReminderCategory, at: int }
+type ReminderGlance = NoRemindersToday | AllRemindersDone
+  | ReminderDueNow(ReminderLine) | ReminderNotDoneYet(ReminderLine) | NextReminder(ReminderLine)
+pure def todaysReminders(calendars: List[CalendarSource], fromTime: int, untilTime: int): List[C::Calendar] =
+  lead(calendars).view.entries.select(c => c.identity.kind == C::Reminder and c.hasSaved and c.phase != C::Deleted and
+    c.committed.startAt >= fromTime and c.committed.startAt < untilTime)
+pure def earliest(reminders: List[C::Calendar]): C::Calendar =
+  reminders.foldl(reminders.nthOr(0, C::initial), (best, c) => if (c.committed.startAt < best.committed.startAt) c else best)
+pure def reminderGlance(calendars: List[CalendarSource], fromTime: int, untilTime: int): ReminderGlance =
+  val today = todaysReminders(calendars, fromTime, untilTime)
+  val due = today.select(c => C::beingAsked(c.outcome))
+  val missed = today.select(c => c.outcome.state == C::Missed)
+  val coming = today.select(c => c.outcome.state == C::Pending)
+  val first = due.nthOr(0, C::initial)
+  val late = missed.nthOr(0, C::initial)
+  val soonest = earliest(coming)
+  if (today.length() == 0) NoRemindersToday
+  else if (due.length() > 0)
+    ReminderDueNow({ id: first.identity.occurrenceId, title: first.committed.title,
+      category: first.committed.reminder.category, at: first.committed.startAt })
+  else if (missed.length() > 0)
+    ReminderNotDoneYet({ id: late.identity.occurrenceId, title: late.committed.title,
+      category: late.committed.reminder.category, at: late.committed.startAt })
+  else if (coming.length() > 0)
+    NextReminder({ id: soonest.identity.occurrenceId, title: soonest.committed.title,
+      category: soonest.committed.reminder.category, at: soonest.committed.startAt })
+  else AllRemindersDone
+pure def lawNothingTodayOnlyWithoutReminders(calendars: List[CalendarSource], fromTime: int, untilTime: int): bool =
+  (reminderGlance(calendars, fromTime, untilTime) == NoRemindersToday) iff (todaysReminders(calendars, fromTime, untilTime).length() == 0)
+pure def lawAllDoneOnlyWhenEveryReminderIsAnswered(calendars: List[CalendarSource], fromTime: int, untilTime: int): bool =
+  reminderGlance(calendars, fromTime, untilTime) == AllRemindersDone implies
+    todaysReminders(calendars, fromTime, untilTime).every(c => c.outcome.state == C::Done or c.outcome.state == C::Skipped)
+```
+
 ## Story: Ask Grace to put an email’s appointment in my calendar
 
 > As Margaret reading an email about an appointment, I want Grace to suggest

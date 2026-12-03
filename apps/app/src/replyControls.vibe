@@ -104,8 +104,8 @@ export function careStep(action: CareAction, s: CarePlatformSnapshot): CareStep 
     when { kind: "dialLocal911" }: careActionStep("EmergencyHelp", "Call 911", (care) => care.call911(), { urgent: true });
     when { kind: "morningCheckIn", let mood }: careActionStep("Medications", "Check in: " + mood, (care) => care.completeMorningCheckIn(mood), { available: canCheckIn });
     when { kind: "reportHomeHazard", let hazard }: careActionStep("EmergencyHelp", "Report " + hazardLabel[hazard], (care) => care.reportHomeHazard(hazard), { urgent: true });
-    when { kind: "approveRemoteHelp", let mode }: careActionStep("EmergencyHelp", "Approve screen sharing", (care) => care.approveRemoteHelp(mode), { openSurface: false, available: s.remote.phase === "AwaitingSeniorApproval" && s.remote.requestedMode === mode });
-    when { kind: "stopRemoteSharing" }: careActionStep("EmergencyHelp", "Stop sharing my screen", (care) => care.killRemoteSession("LocalVoiceStopCommand"), { openSurface: false, available: isRemoteSessionStoppable(s.remote.phase) });
+    when { kind: "approveRemoteHelp" }: careActionStep("EmergencyHelp", "Approve screen sharing", (care) => care.approveRemoteHelp(), { openSurface: false, available: s.remote.sharePhase === "ShareAsked" });
+    when { kind: "stopRemoteSharing" }: careActionStep("EmergencyHelp", "Stop sharing my screen", (care) => care.killRemoteSession("LocalVoiceStopCommand"), { openSurface: false, available: isRemoteSessionStoppable(s.remote.sharePhase) });
   }
 }
 

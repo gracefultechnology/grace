@@ -786,8 +786,8 @@ function FilesSurface({ covered }: { covered: boolean }) {
 }
 
 const selectRemoteStopSlice = (snapshot: CarePlatformSnapshot) => ({
-  phase: snapshot.remote.phase,
-  countdownRemainingSec: snapshot.remote.countdownRemainingSec,
+  phase: snapshot.remote.sharePhase,
+  countdownRemainingSec: snapshot.remote.countdownLeft,
 });
 
 function RemoteStopSafeZone({ top }: { top: number }) {
@@ -798,7 +798,7 @@ function RemoteStopSafeZone({ top }: { top: number }) {
     <OverPage className="fixed right-5 z-50" style={{ top }}>
       <StopSafeZonePill
         kind="stop-sharing"
-        countdown={slice.phase === "Countdown10s" ? `${slice.countdownRemainingSec}s` : undefined}
+        countdown={slice.phase === "ShareCountdown" ? `${slice.countdownRemainingSec}s` : undefined}
         onClick={() => void run((care) => care.killRemoteSession("StopSafeZonePill"))}
       />
     </OverPage>
@@ -806,39 +806,29 @@ function RemoteStopSafeZone({ top }: { top: number }) {
 }
 
 const selectRemoteApprovalSlice = (snapshot: CarePlatformSnapshot) => ({
-  phase: snapshot.remote.phase,
-  requestedMode: snapshot.remote.requestedMode,
-  requester: snapshot.remote.requester,
+  phase: snapshot.remote.sharePhase,
+  requester: snapshot.remote.shareAskedBy,
   emergencyActive: snapshot.emergency.phase === "EmergencyActive",
 });
 
 function RemoteApprovalOverlay() {
   const slice = useCarePlatformSelector(selectRemoteApprovalSlice, shallowEqual);
   const { run } = useCarePlatformActions();
-  const open = slice.phase === "AwaitingSeniorApproval";
-  const modeLabel = slice.requestedMode === "ActiveTakeover"
-    ? "tap your screen"
-    : slice.requestedMode === "CoPilotPointer"
-      ? "point on your screen"
-      : "view your screen";
-  const requesterLabel = slice.requester === "RemotePrimaryCaregiver"
-    ? "Your primary caregiver"
-    : slice.requester === "RemoteCaregiverEditor"
-      ? "A family caregiver"
-      : "Grace support";
+  const open = slice.phase === "ShareAsked";
+  const requesterLabel = slice.requester === "" ? "Your family" : slice.requester;
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!next) void run((care) => care.declineRemoteHelp()); }}>
       {open && <OverPage aria-hidden className="fixed inset-0 z-[49] pointer-events-none" />}
       <DialogContent className="gap-4">
         <DialogTitle>Remote Help Request</DialogTitle>
         <p className="m-0 text-body text-foreground">
-          {requesterLabel} wants to {modeLabel}.
+          {requesterLabel} wants to see your screen.
         </p>
         <div className="mt-2 flex flex-wrap items-center gap-3">
           <Button
             variant="prominent"
             size="pill"
-            onClick={() => void run((care) => care.approveRemoteHelp(slice.requestedMode))}
+            onClick={() => void run((care) => care.approveRemoteHelp())}
           >
             Approve Sharing
           </Button>
@@ -1010,7 +1000,7 @@ const selectScreenSlice = (workspace: Workspace | undefined) => {
   };
 };
 
-const selectRemoteApprovalOpen = (snapshot: CarePlatformSnapshot) => snapshot.remote.phase === "AwaitingSeniorApproval";
+const selectRemoteApprovalOpen = (snapshot: CarePlatformSnapshot) => snapshot.remote.sharePhase === "ShareAsked";
 
 // spec/app/deviceKeys.md, "Back closes the nearest open thing first and leaves only from a resting Home"; spec/app/deviceKeys.md, "After launcher Home only Grace's own window is left for Back"; spec/app/assistant.md, "Story: Keep control of one task across windows and pauses"
 function Screen() {
@@ -1049,7 +1039,7 @@ function Screen() {
     const website = websiteRequestActionsFor(runtime);
     const care = carePlatformActionsFor(runtime);
     const back = (event: Event) => {
-      if (care.current().remote.phase === "AwaitingSeniorApproval") {
+      if (care.current().remote.sharePhase === "ShareAsked") {
         event.preventDefault();
         void care.run((service) => service.declineRemoteHelp());
         return;

@@ -97,8 +97,8 @@ function MailDraft({ accountId, email, grant, reply, open, onEditing }: {
 }
 
 type AppointmentDraft = { title: string; start: string; end: string; location: string };
-const repeatLabels = { Once: "Never", Weekly: "Every week", Monthly: "Every month" } satisfies Record<Recurrence, string>;
-const repeatOptions = Object.entries(repeatLabels).map(([value, label]) => ({ value, label }));
+const repeatLabels = { Once: "Never", Daily: "Every day", Weekly: "Every week", Monthly: "Every month" } satisfies Record<Recurrence, string>;
+const repeatOptions = Object.entries(repeatLabels).filter(([value]) => value !== "Daily").map(([value, label]) => ({ value, label }));
 
 function dateInput(time: Date) {
   return new Date(time.getTime() - time.getTimezoneOffset() * 60000).toISOString().slice(0, 16);

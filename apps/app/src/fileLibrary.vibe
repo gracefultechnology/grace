@@ -298,7 +298,7 @@ export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(
   }
 
   effect function load(ready: Ready) {
-    const loading = (try advance(ready, { type: "openFiles", owner: ready.lease }, "FileUser")).ready
+    const loading = (try advance(ready, { type: "openFiles", owner: ready.lease, tab: ready.model.tab }, "FileUser")).ready
     if (loading.model.pending === "ReadingCatalog") try fork.in(scope) Effect.ignore(readCatalog(loading))
   }
 
@@ -387,7 +387,7 @@ export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(
       case "capture": return try importOwner(current, { kind: "capture" })
       case "pick": return try importOwner(current, command)
       case "tab":
-        try advance(current, { type: "chooseTab", tab: command.tab }, "FileUser")
+        try advance(current, { type: "openFiles", owner: current.lease, tab: command.tab }, "FileUser")
         return true
       case "back":
         try advance({ ...current, image: undefined, issue: false }, { type: "backToFiles" }, "FileUser")

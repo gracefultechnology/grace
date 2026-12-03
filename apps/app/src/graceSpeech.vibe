@@ -624,7 +624,7 @@ function wakeUpdates(wake: WakePort, workspace: Workspaces.Shape, care: CarePlat
     const value = tryPromise(() => wake.status()) catch () => undefined
     Queue.offerUnsafe(queue, { kind: "status", value })
   }))
-  const remoteStopNeeded = Stream.changes(Stream.map(care.changes, (snap) => isRemoteSessionStoppable(snap.remote.phase)))
+  const remoteStopNeeded = Stream.changes(Stream.map(care.changes, (snap) => isRemoteSessionStoppable(snap.remote.sharePhase)))
   return Stream.mergeAll([
     nativeUpdates,
     Stream.map(workspace.changes, (): WakeUpdate => ({ kind: "reconcile" })),
@@ -691,7 +691,7 @@ export const graceSpeech = (native: boolean, wake?: WakePort) => Layer.effect(Sp
   }
   effect function syncRemoteStop(micOpen: boolean) {
     if (armRemoteStop === undefined) return
-    const wanted = !micOpen && isRemoteSessionStoppable((try care.snapshot()).remote.phase)
+    const wanted = !micOpen && isRemoteSessionStoppable((try care.snapshot()).remote.sharePhase)
     if (wanted === nativeRemoteStop) return
     const updated = (tryPromise(() => armRemoteStop({ active: wanted })) |> Effect.as(%, true)) catch () => false
     if (updated) nativeRemoteStop = wanted

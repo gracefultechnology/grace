@@ -3,7 +3,7 @@ import type { WebsiteTask } from "./websiteTask.vibe"
 import { Digest } from "effect/crypto"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import type { OtherReport, Provider, SheetReport, Use } from "../gen/app__accounts.effect.vibe"
-import { approveDelete, approveSave, beginEdit, confirmDelete, create, edit, initial as noEntry, requestDelete, save, validDetails, validIdentity, type Calendar, type EntryDetails, type Recurrence } from "../gen/app__calendar.effect.vibe"
+import { approveDelete, approveSave, beginEdit, confirmDelete, create, edit, initial as noEntry, noReminder, requestDelete, save, validDetails, validIdentity, type Calendar, type EntryDetails, type Recurrence } from "../gen/app__calendar.effect.vibe"
 import { seriesAt, type CalendarView, type DeleteScope } from "../gen/app__calendarView.effect.vibe"
 import type { DraftSnapshot, ListingScope, ReadReceipt, Recipient, ReplyHeader, SendStatus } from "../gen/app__email.effect.vibe"
 import type { ChangeReceipt, Folder, MessageChange, MessageIdentity, MetadataReceipt } from "../gen/app__emailItem.effect.vibe"
@@ -305,7 +305,8 @@ function seriesOf(zones: ReadonlySet<string>, view: CalendarView, timed: readonl
 function details(e: ProviderEvent, startAt: number, endAt: number, timezone: string, kept: Kept): EntryDetails {
   return {
     title: e.title, location: e.location, notes: e.description, startAt, endAt, timezone, allDay: e.isAllDay,
-    participant: kept.participant, seriesId: kept.seriesId, recurrence: kept.recurrence, reminderEnabled: kept.reminderEnabled, leadTime: kept.leadTime, important: kept.important
+    participant: kept.participant, seriesId: kept.seriesId, recurrence: kept.recurrence, reminderEnabled: kept.reminderEnabled, leadTime: kept.leadTime, important: kept.important,
+    reminder: noReminder
   }
 }
 

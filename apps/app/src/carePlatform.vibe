@@ -1,6 +1,6 @@
-// spec/shared/emergencyResponse.md, "Story: Trigger unstoppable SOS with direct 911 fallback and BAA-gated dispatch"; spec/shared/remoteSession.md, "Story: Enforce hardware FLAG_SECURE redaction, stale-tap rejection, and safe-zone exclusion"; spec/shared/remoteSession.md, "Story: Guarantee unstoppable sub-150ms local senior kill switches"; spec/platform/nonSamdGuardrails.md, "Story: Restrict consumer AI health and wellness outputs to non-diagnostic, non-dosing boundaries"; spec/platform/wellnessAndEnrichment.md, "Story: Offer senior-paced proactive daily check-ins respecting quiet hours, snooze and opt-out"
+// spec/shared/emergencyResponse.md, "Story: Trigger unstoppable SOS with direct 911 fallback and BAA-gated dispatch"; spec/shared/calling.md, "Story: Help on the screen during a call"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking"; spec/platform/nonSamdGuardrails.md, "Story: Restrict consumer AI health and wellness outputs to non-diagnostic, non-dosing boundaries"; spec/platform/wellnessAndEnrichment.md, "Story: Offer senior-paced proactive daily check-ins respecting quiet hours, snooze and opt-out"
 import { NonSamdGuardrailService, WellnessRhythmService, nonSamdGuardrailLive, wellnessRhythmLive } from "@repo/platform"
-import { EmergencyService, type KillTrigger, type RemoteControlMode, type RemoteSession, RemoteSessionService, emergencyLive, remoteSessionLive } from "@repo/shared"
+import { type Call, CallingService, EmergencyService, type KillTrigger, callingLive, emergencyLive } from "@repo/shared"
 import type { CarePlatformSnapshot, CareServiceSurface, RunCareEffect, UrgentHazard } from "./care/model.vibe"
 import { type RemoteHelpRequest, remoteHandlers, wireWorkspaceAndKillListeners } from "./care/remote.vibe"
 import { makeSosRefs, sosHandlers } from "./care/sos.vibe"
@@ -13,7 +13,7 @@ export { isRemoteSessionStoppable, isRemoteStopPillVisible } from "./care/remote
 
 export type CareBoundary = {
   readonly enclave?: EnclaveSyncClient
-  readonly remoteSession?: RemoteSession
+  readonly call?: Call
   readonly remoteRequests?: Stream.Stream<RemoteHelpRequest>
 }
 
@@ -23,7 +23,7 @@ export service CarePlatform {
   openServiceSurface(surface: CareServiceSurface): CarePlatformSnapshot!!
   closeServiceSurface(): CarePlatformSnapshot!!
   handleLocalVoiceStop(text: string): boolean!!
-  approveRemoteHelp(mode: RemoteControlMode): CarePlatformSnapshot!!
+  approveRemoteHelp(): CarePlatformSnapshot!!
   declineRemoteHelp(): CarePlatformSnapshot!!
   killRemoteSession(trigger: KillTrigger): CarePlatformSnapshot!!
   completeMorningCheckIn(mood: string): CarePlatformSnapshot!!
@@ -45,7 +45,7 @@ const snapshotKeys = [
 const carePlatformFromServices = (privacy: PrivateViewPlugin | undefined, boundary: CareBoundary) => Layer.effect(
   CarePlatform,
   effect {
-    const remote = try RemoteSessionService
+    const remote = try CallingService
     const emergency = try EmergencyService
     const nonSamd = try NonSamdGuardrailService
     const wellness = try WellnessRhythmService
@@ -111,5 +111,5 @@ const carePlatformFromServices = (privacy: PrivateViewPlugin | undefined, bounda
 export const carePlatform = (privacy: PrivateViewPlugin | undefined = undefined, boundary: CareBoundary = {}) =>
   Layer.provide(
     carePlatformFromServices(privacy, boundary),
-    Layer.mergeAll(remoteSessionLive(boundary.remoteSession), emergencyLive(), nonSamdGuardrailLive(), wellnessRhythmLive()),
+    Layer.mergeAll(callingLive(boundary.call), emergencyLive(), nonSamdGuardrailLive(), wellnessRhythmLive()),
   )

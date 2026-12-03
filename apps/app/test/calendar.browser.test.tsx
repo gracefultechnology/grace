@@ -5,7 +5,7 @@ import { act } from "react";
 import { expect, inject, it, onTestFinished, vi } from "vitest";
 import { commands, page, userEvent } from "vitest/browser";
 import type { Machine as AccountsMachine } from "../gen/app__accounts.effect.vibe";
-import { approveSave, create, initial as newEntry, save } from "../gen/app__calendar.ts";
+import { approveSave, create, initial as newEntry, noReminder, save } from "../gen/app__calendar.ts";
 import { lifetimeMs, type Offer } from "../gen/app__notices.ts";
 import { type Ask, type Event as ProposalEvent, Machine as Proposal } from "../gen/app__proposal.effect.vibe";
 import { proposalOf } from "../gen/app__proposal.ts";
@@ -187,7 +187,7 @@ it('Browse (spec/app/calendars.md, "Story: See every calendar together and know 
     identity: { owner: gmailView.owner, calendarId: gmailView.calendarId, occurrenceId: "clinic-visit", sourceRef: "clinic", sourceAccount: 1, kind: "Appointment" as const, billRef: "", billOrigin: "", billAccount: "" },
     details: {
       title: "Doctor’s appointment", location: "Main St clinic", participant: "Dr. Patel", notes: "From the clinic’s email · Visit form attached",
-      startAt, endAt: startAt + hour, timezone: gmailView.timezone, allDay: false, seriesId: "", recurrence: "Once" as const, reminderEnabled: true, leadTime: day, important: true,
+      startAt, endAt: startAt + hour, timezone: gmailView.timezone, allDay: false, seriesId: "", recurrence: "Once" as const, reminderEnabled: true, leadTime: day, important: true, reminder: noReminder,
     },
   };
   await Effect.runPromise(Effect.provide(outage(cloud, secret, false, "createResponse"), client));
@@ -331,7 +331,7 @@ it('Add, change and delete on the tablet (spec/app/calendarView.md, "Story: Dele
       identity: { owner: lead.owner, calendarId: lead.calendarId, occurrenceId: "grace-hair", sourceRef: "", sourceAccount: 0, kind: "Appointment", billRef: "", billOrigin: "", billAccount: "" },
       details: {
         title: "Hair appointment", location: "", participant: "", notes: "", startAt: hairAt, endAt: hairAt + hour, timezone: lead.timezone, allDay: false,
-        seriesId: "", recurrence: "Once", reminderEnabled: false, leadTime: 0, important: false,
+        seriesId: "", recurrence: "Once", reminderEnabled: false, leadTime: 0, important: false, reminder: noReminder,
       },
     },
     calendarGeneration: lead.generation, displayTimezone: lead.timezone,
@@ -432,7 +432,7 @@ it('Add, change and delete on the tablet (spec/app/calendarView.md, "Story: Dele
     kind: "Appointment", billRef: "", billOrigin: "", billAccount: "",
   }, {
     title: "Standing visit", location: "", participant: "", notes: "", startAt, endAt: startAt + 2 * day,
-    timezone, allDay: false, seriesId, recurrence: "Weekly", reminderEnabled: false, leadTime: 0, important: false,
+    timezone, allDay: false, seriesId, recurrence: "Weekly", reminderEnabled: false, leadTime: 0, important: false, reminder: noReminder,
   }, "CalendarUser"), 1, "CalendarUser"), 1, true, "CalendarStore");
   await run(Effect.flatMap(Effect.flatMap(Effect.service(Instances), (s) => s.calendar(0)), (calendar) => calendar.send({
     type: "publishOccurrence", incoming, seriesVersion: 0, scheduleVerified: true,

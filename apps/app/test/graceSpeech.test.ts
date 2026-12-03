@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// spec/app/wake.md, "Story: Call Grace from any app or while the screen sleeps"; spec/shared/remoteSession.md, "Story: Guarantee unstoppable sub-150ms local senior kill switches"
+// spec/app/wake.md, "Story: Call Grace from any app or while the screen sleeps"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking"
 import { Effect, ManagedRuntime, Stream } from "effect";
 import { afterEach, expect, it, vi } from "vitest";
 import { voiceDisclosure } from "../gen/app__conversation.ts";
@@ -7,8 +7,9 @@ import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
 import { application } from "../src/app.vibe";
 import { SpeechActions } from "../src/graceSpeech.vibe";
 import type { WakePort } from "../src/graceSpeechPlatform.ts";
+import { liveCallWithAnna } from "./liveCall.ts";
 
-const caregiverRequest = Stream.succeed({ mode: "CoPilotPointer", by: "RemotePrimaryCaregiver" } as const);
+const caregiverRequest = Stream.succeed({ who: "anna" });
 
 afterEach(() => {
   localStorage.clear();
@@ -95,14 +96,14 @@ function stubWebViewMic(events: string[]) {
   };
 }
 
-it('graceSpeech scope teardown disarms remoteStopArmed before configure(null) without deadlocking (spec/app/wake.md, "Story: Call Grace from any app or while the screen sleeps"; spec/shared/remoteSession.md, "Story: Guarantee unstoppable sub-150ms local senior kill switches")', async () => {
+it('graceSpeech scope teardown disarms remoteStopArmed before configure(null) without deadlocking (spec/app/wake.md, "Story: Call Grace from any app or while the screen sleeps"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking")', async () => {
   stubAccountFetch();
   const wake = makeFakeWakePort({ blockConfigureWhenRemoteStopArmed: true });
   const runtime = ManagedRuntime.make(application(undefined, undefined, {
     native: false,
     cloud: { url: "https://cloud.example.test", key: "test" },
     wake: wake.port,
-    care: { remoteRequests: caregiverRequest },
+    care: { call: liveCallWithAnna, remoteRequests: caregiverRequest },
   }));
   await runtime.runPromise(Effect.void);
   await wake.waitUntilArmed();
@@ -122,7 +123,7 @@ it('graceSpeech scope teardown disarms remoteStopArmed before configure(null) wi
   expect(elapsedMs).toBeLessThan(1500);
 });
 
-it('graceSpeech suspends native remoteStopArmed while WebView mic is open and re-arms on close (spec/app/wake.md, "Story: Call Grace from any app or while the screen sleeps"; spec/shared/remoteSession.md, "Story: Guarantee unstoppable sub-150ms local senior kill switches")', async () => {
+it('graceSpeech suspends native remoteStopArmed while WebView mic is open and re-arms on close (spec/app/wake.md, "Story: Call Grace from any app or while the screen sleeps"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking")', async () => {
   stubAccountFetch();
   const wake = makeFakeWakePort({ blockConfigureWhenRemoteStopArmed: true });
   const restoreMic = stubWebViewMic(wake.events);
@@ -130,7 +131,7 @@ it('graceSpeech suspends native remoteStopArmed while WebView mic is open and re
     native: false,
     cloud: { url: "https://cloud.example.test", key: "test" },
     wake: wake.port,
-    care: { remoteRequests: caregiverRequest },
+    care: { call: liveCallWithAnna, remoteRequests: caregiverRequest },
   }));
   try {
     await runtime.runPromise(Effect.gen(function* () {

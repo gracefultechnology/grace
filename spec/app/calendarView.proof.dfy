@@ -113,6 +113,24 @@ lemma CalendarChanged(c: app__calendar_Calendar, command: OccurrenceAction, by_:
     case ShowDueReminder => app__calendar_showReminder_ensures(c, app__calendar_CalendarActor.CalendarClock);
     case SnoozeReminder(until) => app__calendar_snooze_ensures(c, until, app__calendar_CalendarActor.CalendarUser);
     case DismissReminder => app__calendar_dismissReminder_ensures(c, app__calendar_CalendarActor.CalendarUser);
+    case RemindAgain => app__calendar_remindAgain_ensures(c, app__calendar_CalendarActor.CalendarClock);
+    case MarkMissed => app__calendar_markMissed_ensures(c, app__calendar_CalendarActor.CalendarClock);
+    case MarkDone(how) =>
+      if by_.ViewUser? {
+        app__calendar_markDone_ensures(c, how, app__calendar_CalendarActor.CalendarUser);
+      } else {
+        assert app__calendar_markDone(c, how, app__calendar_CalendarActor.CalendarUser) ==
+          app__calendar_markDone(c, how, app__calendar_CalendarActor.CalendarStore);
+        app__calendar_markDone_ensures(c, how, app__calendar_CalendarActor.CalendarStore);
+      }
+    case SkipReminder(skipHow) =>
+      if by_.ViewUser? {
+        app__calendar_skipReminder_ensures(c, skipHow, app__calendar_CalendarActor.CalendarUser);
+      } else {
+        assert app__calendar_skipReminder(c, skipHow, app__calendar_CalendarActor.CalendarUser) ==
+          app__calendar_skipReminder(c, skipHow, app__calendar_CalendarActor.CalendarStore);
+        app__calendar_skipReminder_ensures(c, skipHow, app__calendar_CalendarActor.CalendarStore);
+      }
   }
 }
 

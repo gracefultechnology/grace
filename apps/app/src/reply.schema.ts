@@ -9,7 +9,6 @@ import type { Folder } from "../gen/app__emailItem.effect.vibe"
 import type { GuidedStep } from "../gen/app__workspace.effect.vibe"
 import type { FileTab } from "../gen/app__files.effect.vibe"
 import type { HazardKind } from "@repo/concierge"
-import type { RemoteControlMode } from "@repo/shared"
 import { WalkthroughStepOperation, WalkthroughTaskKind } from "./walkthrough.schema.ts"
 
 const Words = Schema.Trimmed.check(Schema.isMinLength(1))
@@ -34,7 +33,7 @@ const careActions = [
   action("dialLocal911", {}),
   action("reportHomeHazard", { hazard: of<Exclude<HazardKind, "NoHazard">>()(["GasLeak", "ActiveFlood", "ElectricalFire"]) }),
   action("morningCheckIn", { mood: Schema.Literals(["Feeling Well", "A Little Tired", "Need Check-In"]) }),
-  action("approveRemoteHelp", { mode: of<RemoteControlMode>()(["ViewOnly", "CoPilotPointer", "ActiveTakeover"]) }),
+  action("approveRemoteHelp", {}),
   action("stopRemoteSharing", {}),
 ] as const
 

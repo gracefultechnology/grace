@@ -48,6 +48,15 @@ A publish may add a new appointment row or refresh any row already present, but
 it never adds a bill the calendar does not have: a new bill enters only through
 the verified import below, which applies the same publishing checks.
 
+A reminder enters the tablet's calendar only, and only by a publish: the
+Reminders form, or Anna's form in the Companion, saves a plan to the
+tablet's store, which publishes each of its times as its own daily series
+with the plan's name, category and family setting. A reminder is never
+published into an email account's calendar, so it never reaches the
+account's company. Every member of a series shares those reminder details,
+as it shares its other settings. Several times a day is several such series
+with one plan.
+
 ```quint
 import calendar as C from "./calendar"
 
@@ -85,7 +94,8 @@ pure val noSeries: SeriesDefinition = { version: -1, details: C::noDetails }
 pure def sameSeriesFields(a: C::EntryDetails, b: C::EntryDetails): bool =
   a.title == b.title and a.location == b.location and a.participant == b.participant and a.notes == b.notes and
   a.timezone == b.timezone and a.allDay == b.allDay and a.seriesId == b.seriesId and a.recurrence == b.recurrence and
-  a.reminderEnabled == b.reminderEnabled and a.leadTime == b.leadTime and a.important == b.important
+  a.reminderEnabled == b.reminderEnabled and a.leadTime == b.leadTime and a.important == b.important and
+  a.reminder == b.reminder
 pure def seriesAt(v: CalendarView, id: str): SeriesDefinition =
   v.series.select(s => s.details.seriesId == id).nthOr(0, noSeries)
 pure def putSeries(definitions: List[SeriesDefinition], definition: SeriesDefinition): List[SeriesDefinition] =
@@ -99,7 +109,8 @@ pure def openCalendar(v: CalendarView, owner: str, calendarId: str, timezone: st
     deletion: if (v.deletion == DeletionPending or v.deletion == DeletionFailed) v.deletion else NoDeletion }
 pure def canPublishOccurrence(v: CalendarView, incoming: C::Calendar, seriesVersion: int, scheduleVerified: bool, by: ViewActor): bool =
   publishAllowed(v, incoming, seriesVersion, scheduleVerified, by) and
-  (incoming.identity.kind != C::Bill or v.entries.some(c => C::sameOccurrence(c, incoming)))
+  (incoming.identity.kind != C::Bill or v.entries.some(c => C::sameOccurrence(c, incoming))) and
+  (incoming.identity.kind != C::Reminder or v.calendarId == tabletCalendarId)
 pure def publishAllowed(v: CalendarView, incoming: C::Calendar, seriesVersion: int, scheduleVerified: bool, by: ViewActor): bool =
   by == ViewStore and v.owner != "" and v.calendarId != "" and v.timezone != "" and
   v.deletion != DeletionPending and not(hasEditing(v)) and validStored(incoming) and
@@ -155,6 +166,16 @@ pure def stepOccurrenceIdentityIsFixed(before: CalendarView, after: CalendarView
   before.entries.every(prior => after.entries.every(laterEntry =>
     C::sameOccurrence(prior, laterEntry) implies prior.identity == laterEntry.identity))
 pure def sometimesCalendarOpen(v: CalendarView): bool = v.opened
+pure def lawRemindersStayOnTheTablet(v: CalendarView, incoming: C::Calendar, seriesVersion: int, scheduleVerified: bool, by: ViewActor): bool =
+  (incoming.identity.kind == C::Reminder and v.calendarId != tabletCalendarId) implies
+    not(canPublishOccurrence(v, incoming, seriesVersion, scheduleVerified, by))
+pure def sometimesSeveralTimesADay(v: CalendarView): bool =
+  v.entries.some(first => v.entries.some(second =>
+    first.identity.kind == C::Reminder and second.identity.kind == C::Reminder and
+    first.phase == C::Saved and second.phase == C::Saved and
+    first.committed.recurrence == C::Daily and second.committed.recurrence == C::Daily and
+    first.committed.reminder.planId == second.committed.reminder.planId and
+    first.committed.seriesId != second.committed.seriesId))
 pure def lawPublishAddsNoBill(v: CalendarView, incoming: C::Calendar, seriesVersion: int, scheduleVerified: bool, by: ViewActor): bool =
   (incoming.identity.kind == C::Bill and not(v.entries.some(c => C::sameOccurrence(c, incoming)))) implies
     not(canPublishOccurrence(v, incoming, seriesVersion, scheduleVerified, by))
@@ -301,7 +322,8 @@ person cannot make up a bill's identity. A bill occurrence enters only by a
 verified import. A new entry, from Add or from Grace's confirmed proposal, may
 be marked important, by the form's Important switch or by the proposal she
 agreed to, and has a positive length, the prototype's one hour by default (`Grace Prototype.html:2172`),
-which edits then keep. A form change applies through Calendar's `formDetails`.
+which edits then keep; it carries no reminder's plan, since a reminder enters
+only by a publish. A form change applies through Calendar's `formDetails`.
 The important mark belongs to the whole repeating event, as the prototype
 draws every repetition of a marked event red (its `red` is a field of the
 event, which repeats on every matching day): editing a repeating event starts
@@ -313,16 +335,20 @@ Calendar is open or that event is selected, and even while a Save of that event
 awaits its storage result: dismissing changes only the reminder, and that save
 then schedules the reminder afresh from what it commits. Like every change to a
 row, Dismiss waits while a deletion question is open, a deletion is being
-stored or a failed deletion is still showing. Every other change by the person
-needs the event's own open form or detail, with no approved Save awaiting its
-result.
+stored or a failed deletion is still showing. Her answer to a due reminder,
+I did it or the tap that confirms Not today, likewise reaches its row from the
+sheet wherever she is. Anna's answer in the Companion reaches it through the
+store, and the clock asks again and marks a reminder missed. Every other
+change by the person needs the event's own open form or detail, with no
+approved Save awaiting its result.
 
 ```quint
 type EntrySeed = { identity: C::EntryIdentity, details: C::EntryDetails }
 type OccurrenceAction = BeginEditing | ChangeDetails({ details: C::EntryDetails }) | CancelEditing |
   ApproveEntry({ revision: int }) | EntryStored({ revision: int, succeeded: bool }) |
   EntryOutdated({ revision: int, latest: C::EntryDetails, version: str }) |
-  AdvanceClock({ now: int }) | ShowDueReminder | SnoozeReminder({ until: int }) | DismissReminder
+  AdvanceClock({ now: int }) | ShowDueReminder | SnoozeReminder({ until: int }) | DismissReminder |
+  RemindAgain | MarkMissed | MarkDone({ how: C::HowConfirmed }) | SkipReminder({ skipHow: C::HowConfirmed })
 pure def mayChangeEntry(c: C::Calendar, command: OccurrenceAction, by: ViewActor): bool = match command {
   | BeginEditing => by == ViewUser and C::canBeginEdit(c, C::CalendarUser)
   | ChangeDetails(_) => by == ViewUser and C::canEdit(c, C::CalendarUser)
@@ -336,6 +362,12 @@ pure def mayChangeEntry(c: C::Calendar, command: OccurrenceAction, by: ViewActor
   | ShowDueReminder => by == ViewClock and C::canShowReminder(c, C::CalendarClock)
   | SnoozeReminder(request) => by == ViewUser and C::canSnooze(c, request.until, C::CalendarUser)
   | DismissReminder => by == ViewUser and C::canDismissReminder(c, C::CalendarUser)
+  | RemindAgain => by == ViewClock and C::canRemindAgain(c, C::CalendarClock)
+  | MarkMissed => by == ViewClock and C::canMarkMissed(c, C::CalendarClock)
+  | MarkDone(answer) => (by == ViewUser and C::canMarkDone(c, answer.how, C::CalendarUser)) or
+      (by == ViewStore and C::canMarkDone(c, answer.how, C::CalendarStore))
+  | SkipReminder(answer) => (by == ViewUser and C::canSkipReminder(c, answer.skipHow, C::CalendarUser)) or
+      (by == ViewStore and C::canSkipReminder(c, answer.skipHow, C::CalendarStore))
 }
 pure def changeEntry(c: C::Calendar, command: OccurrenceAction): C::Calendar = match command {
   | BeginEditing => C::beginEdit(c, C::CalendarUser)
@@ -349,6 +381,10 @@ pure def changeEntry(c: C::Calendar, command: OccurrenceAction): C::Calendar = m
   | ShowDueReminder => C::showReminder(c, C::CalendarClock)
   | SnoozeReminder(request) => C::snooze(c, request.until, C::CalendarUser)
   | DismissReminder => C::dismissReminder(c, C::CalendarUser)
+  | RemindAgain => C::remindAgain(c, C::CalendarClock)
+  | MarkMissed => C::markMissed(c, C::CalendarClock)
+  | MarkDone(answer) => C::markDone(c, answer.how, C::CalendarUser)
+  | SkipReminder(answer) => C::skipReminder(c, answer.skipHow, C::CalendarUser)
 }
 pure def ownedEntryResult(v: CalendarView, c: C::Calendar, command: OccurrenceAction): C::Calendar =
   match command {
@@ -364,6 +400,7 @@ pure def lawEditingShowsTheSeriesMark(v: CalendarView, c: C::Calendar): bool =
 pure def freshEntryAllowed(v: CalendarView, entry: EntrySeed): bool =
   v.deletion == NoDeletion and not(hasEditing(v)) and
   C::canCreate(C::initial, entry.identity, C::CalendarUser) and entry.details.endAt > entry.details.startAt and
+  C::fitsKind(entry.identity.kind, entry.details) and
   entry.identity.owner == v.owner and entry.identity.calendarId == v.calendarId and
   not(v.cancelledIds.contains(entry.identity.occurrenceId)) and
   v.entries.every(c => c.identity.occurrenceId != entry.identity.occurrenceId) and
@@ -374,14 +411,16 @@ pure def canCreateOccurrence(v: CalendarView, entry: EntrySeed, by: ViewActor): 
 pure def createOccurrence(v: CalendarView, entry: EntrySeed, by: ViewActor): CalendarView =
   { ...v, entries: v.entries.append(C::create(C::initial, entry.identity, entry.details, C::CalendarUser)),
     selectedId: entry.identity.occurrenceId, picker: NoPicker }
-pure def dismisses(command: OccurrenceAction): bool = match command {
+pure def reachesFromAnywhere(command: OccurrenceAction): bool = match command {
   | DismissReminder => true
+  | MarkDone(_) => true
+  | SkipReminder(_) => true
   | _ => false
 }
 pure def canChangeOccurrence(v: CalendarView, id: str, command: OccurrenceAction, by: ViewActor): bool =
   val c = entryAt(v, id)
   c.phase != C::Empty and v.deletion == NoDeletion and
-  (by != ViewUser or dismisses(command) or (v.opened and v.selectedId == id and c.approvedRevision == -1)) and
+  (by != ViewUser or reachesFromAnywhere(command) or (v.opened and v.selectedId == id and c.approvedRevision == -1)) and
   mayChangeEntry(c, command, by) and
   (match command {
     | ChangeDetails(request) => not(v.deletedSeries.contains(request.details.seriesId)) and
@@ -413,6 +452,8 @@ pure def sometimesEntrySaveFailed(v: CalendarView): bool = v.entries.some(c => c
 pure def sometimesEntryChangedElsewhere(v: CalendarView): bool = v.entries.some(c => c.storageError == C::ChangedElsewhere)
 pure def sometimesOwnedReminderShown(v: CalendarView): bool = v.entries.some(c => c.reminder == C::ReminderShown)
 pure def sometimesOwnedReminderDismissed(v: CalendarView): bool = v.entries.some(c => c.reminder == C::ReminderDismissed)
+pure def sometimesOwnedReminderDone(v: CalendarView): bool = v.entries.some(c => c.outcome.state == C::Done)
+pure def sometimesOwnedReminderMissed(v: CalendarView): bool = v.entries.some(c => c.outcome.state == C::Missed)
 ```
 
 ### An email account's calendar is asked to keep only what its company keeps
@@ -807,6 +848,8 @@ The selected occurrence remains and matches the form's instants. Choosing Never
 retains only that selected occurrence; other repetitions become tombstones.
 Real local dates, skipped short months and DST resolution use the same calendar
 rules described in Calendar; they are not calculated by adding fixed seconds.
+Calendar's form never saves a reminder's series: a reminder's times are
+saved by the Reminders form through the store and published.
 
 A storage transaction commits the definition and all members together. Its
 receipt binds the selected occurrence ID, draft revision and previous series version.
@@ -853,7 +896,7 @@ pure def canSaveSeries(v: CalendarView, receipt: SeriesReceipt, by: ViewActor): 
   by == ViewStore and v.deletion == NoDeletion and v.selectedId != "" and receipt.occurrenceId == v.selectedId and
   seriesTarget(v) != "" and not(v.deletedSeries.contains(seriesTarget(v))) and
   C::canSaveFailed(selectedOccurrence(v), receipt.revision, C::CalendarStore) and
-  C::validDetails(selectedOccurrence(v).draft) and
+  C::validDetails(selectedOccurrence(v).draft) and not(C::isReminder(selectedOccurrence(v).draft)) and
   receipt.definitionVersion == seriesAt(v, seriesTarget(v)).version and
   (not(receipt.persisted) or validSeriesSchedule(v, receipt))
 pure def saveSeries(v: CalendarView, receipt: SeriesReceipt, by: ViewActor): CalendarView = {
@@ -1002,6 +1045,8 @@ ID for it and at its own revision, as Eliza Cloud's deletion of an instance ID
 removes one occurrence; the rest of the series stays there and here. Delete
 every one deletes the company's event by its ID, at the event's revision read
 just before, and with it the series.
+Deleting a reminder, this time or every day, keeps the outcome each deleted
+occurrence already had, so what happened stays on record.
 Discovered by the proof: a pending or failed whole-series deletion retains a
 recurring selected event. Without that fact an arbitrary pending state could
 treat a nonrepeating event's empty series ID as a deleted series.
@@ -1042,6 +1087,7 @@ pure def alwaysDeletedSeriesStayDeleted(v: CalendarView): bool =
   v.entries.every(c => v.deletedSeries.contains(c.committed.seriesId) implies c.phase == C::Deleted)
 pure def alwaysDeletedSeriesIdsAreNonempty(v: CalendarView): bool =
   not(v.deletedSeries.contains(""))
+pure def lawDeletionKeepsWhatHappened(c: C::Calendar): bool = deletedOccurrence(c).outcome == c.outcome
 pure def lawOneDeletionLeavesOtherOccurrences(v: CalendarView, c: C::Calendar): bool =
   v.scope == ThisOccurrence and c.identity.occurrenceId != v.selectedId implies not(deleteMatches(v, c))
 pure def sometimesSeriesDeleted(v: CalendarView): bool = v.deletedSeries.size() > 0
@@ -1114,14 +1160,18 @@ pure val nextDeletionValues = deletionRequestValues
 
 ```quint
 pure val ownerValues = Set("", "ownerA", "ownerB")
-pure val calendarIdValues = Set("", "calendarA")
+pure val calendarIdValues = Set("", "calendarA", "tablet")
 pure val timezoneValues = Set("", "America/New_York")
-pure val idValues = Set("", "visitA", "periodA", "seriesA", "missing")
+pure val idValues = Set("", "visitA", "periodA", "seriesA", "missing", "pillsA", "pillsB")
 pure val weeklyVisit: C::Calendar = C::save(C::approveSave(
   C::create(C::initial, { ...C::appointmentIdentity, occurrenceId: "seriesA" },
     { ...C::timedDetails, recurrence: C::Weekly, seriesId: "weeklySeries" }, C::CalendarUser),
   1, C::CalendarUser), 1, true, C::CalendarStore)
-pure val incomingValues = C::incomingValues.union(Set(weeklyVisit))
+pure val eveningPills: C::Calendar = C::save(C::approveSave(
+  C::create(C::initial, { ...C::reminderIdentity, occurrenceId: "pillsB" },
+    { ...C::pillsDetails, title: "Evening pills", startAt: 5, endAt: 5, seriesId: "eveningSeries" }, C::CalendarUser),
+  1, C::CalendarUser), 1, true, C::CalendarStore)
+pure val incomingValues = C::incomingValues.union(Set(weeklyVisit, eveningPills))
 pure val reportValues = Set(
   { window: { ...emptyWindow, anchorDay: 7, selectedDay: 7, fromTime: 0, untilTime: 10 }, kind: Later, verified: true },
   { window: { ...emptyWindow, anchorDay: -7, selectedDay: -7, fromTime: -10, untilTime: 0 }, kind: Earlier, verified: true },
@@ -1145,7 +1195,10 @@ pure val commandValues = Set(BeginEditing, ChangeDetails({ details: C::timedDeta
   EntryStored({ revision: 3, succeeded: true }), EntryStored({ revision: 4, succeeded: true }),
   EntryStored({ revision: 1, succeeded: false }), EntryStored({ revision: 2, succeeded: false }),
   EntryOutdated({ revision: 2, latest: { ...C::timedDetails, title: "Changed elsewhere" }, version: "v2" }),
-  AdvanceClock({ now: 3 }), AdvanceClock({ now: 5 }), AdvanceClock({ now: 8 }), ShowDueReminder, SnoozeReminder({ until: 7 }), DismissReminder)
+  AdvanceClock({ now: 3 }), AdvanceClock({ now: 5 }), AdvanceClock({ now: 8 }), ShowDueReminder, SnoozeReminder({ until: 7 }), DismissReminder,
+  AdvanceClock({ now: 1800003 }), AdvanceClock({ now: 3600003 }), SnoozeReminder({ until: 900003 }),
+  RemindAgain, MarkMissed, MarkDone({ how: C::ByTap }), MarkDone({ how: C::ByVoice }), MarkDone({ how: C::InCompanion }),
+  SkipReminder({ skipHow: C::ByTap }), SkipReminder({ skipHow: C::InCompanion }))
 pure val seriesVersionValues = Set(-1, 0, 1, 2)
 pure val latestValues = C::latestValues
 pure val versionValues = C::versionValues

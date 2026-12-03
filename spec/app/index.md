@@ -1,8 +1,14 @@
 # Grace MVP product contract
 
-The current request includes email, calendar, Files, browser and bill payment launched from calendar. Older single-site or pitch-only exclusions do not limit this rebuild. The replacement `prototype/Grace Prototype.html` provides the design and application flows for Home, the rail, Email, Calendar, Files, settings, browser and compact/expanded Grace. Its actual application flows supersede the earlier bill-pay-only prototype; mock provider and storage success are replaced with explicit integration outcomes.
+The current request includes email, calendar with reminders, Photos, Documents, Music, Videos, browser and bill payment launched from calendar. Older single-site or pitch-only exclusions do not limit this rebuild. The replacement `prototype/Grace Prototype.html` provides the design and application flows for Home, the rail, Email, Calendar, Files, settings, browser and compact/expanded Grace. Its actual application flows supersede the earlier bill-pay-only prototype; mock provider and storage success are replaced with explicit integration outcomes.
 
 The visual direction is the prototype's Figtree typography, soft gradient frame, glass surfaces, lilac conversation and familiar browser. Keep the calendar, email and internet previews, persistent labeled Ask Grace entry, compact bottom assistance, expanded chat, website keyboard state and caption strip. No provider page is restyled. Layout dimensions are responsive to measured usable space and native keyboard insets; prototype canvas dimensions are references, not fixed runtime assumptions. Exact tokens, visual comparison, accessible labels and hardware readability are implementation acceptance criteria.
+
+Home's cards run over five pages: Calendar with Email over Internet; Video
+calling and Reminders; Photos with Music over Videos; Documents, with Benefits
+under it, and Rides; Delivery over Services, and Passwords last. Each card
+says only what its owner observed, and a service that is not set up says Not
+set up. Back from any page but the first returns to the first.
 
 - [Device readiness, Home and native settings](./shell.md)
 - [Set-up of a new tablet, resumable across restarts](./setup.md)
@@ -24,13 +30,15 @@ The visual direction is the prototype's Figtree typography, soft gradient frame,
 - [Email accounts, provider sign-in, uses and removal](./accounts.md)
 - [Email connection, reading, attachments and reviewed sending](./email.md)
 - [Message folders, read status, Trash and restoration](./emailItem.md)
-- [Calendar occurrences, recurrence and reminders](./calendar.md)
+- [Calendar occurrences, recurrence, reminders and what happened to each](./calendar.md)
 - [Week and month views, current occurrences and recurring deletion](./calendarView.md)
 - [The calendar question Grace is waiting on and her yes](./proposal.md)
 - [All inboxes, Outbox, account banners and the From address](./mailboxes.md)
-- [Calendars together, tags, the connect banner and an appointment from an email](./calendars.md)
+- [Calendars together, tags, the connect banner, an appointment from an email and today's reminders on Home](./calendars.md)
 - [What Grace may do with email and the calendar, each action routed to its guarded event](./agentActions.md)
-- [Saved photos, documents and Email sharing](./files.md)
+- [Photos and Documents over one library, and Email sharing](./files.md)
+- [Music: radio that shows Playing only when it plays](./music.md)
+- [Videos: family clips and chosen shows](./videos.md)
 - [The vocabulary of a task: its kind, subject and terms](./task.md)
 - [The task kinds: what each needs, its facts and its fill](./taskKinds.md)
 - [A bill as a task kind: its facts and fitting payment](./billKind.md)
@@ -51,7 +59,7 @@ The application in `apps/app` is a Capacitor Android application. The MVP ships 
 
 ## Story: Manage my saved passwords privately
 
-> I can open Passwords from the last Home page, beside Files, and immediately find,
+> I can open Passwords from the last Home page and immediately find,
 > add, change or delete a saved sign-in, even if my tablet has no screen lock.
 > I can tap to show or copy a password. When I ask Grace to sign in on a website,
 > Android lets me choose a matching account. Grace can point to these controls

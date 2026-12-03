@@ -1,16 +1,22 @@
-# Saved photos and documents
+# Photos and Documents over one library
 
-Files is the local library shown in `prototype/Grace Prototype.html`, lines
-2041–2059. Photos is the initial tab; Documents contains PDFs. Email attachment
-saves feed this same library, and sharing a photo opens an email draft. This
-model owns the library and its current selection, not email sending or personal
-memory. Raw document/image bytes remain in the access-controlled content store;
-only immutable references and sanitized display metadata enter this state.
+One local library holds everything saved on the tablet: photos and family
+video clips, PDFs and scanned papers. Two apps show it, each with its own
+Home card. Photos shows the photos; Documents (Files renamed, from
+`prototype/Grace Prototype.html`, lines 2041–2059) shows the PDFs and scans.
+[Videos](./videos.md) plays the clips from the same library. There is no tab
+inside either app: the app that opened says which half of the library shows.
+Email attachment saves, a family member's share from the Companion, the camera
+and Scan a paper all feed this same library, and sharing a photo opens an
+email draft. This model owns the library and its current selection, not email
+sending or personal memory. Raw document/image bytes remain in the
+access-controlled content store; only immutable references and sanitized
+display metadata enter this state.
 
 ## Story: Find and open something I saved
 
-> As an older adult, I want my saved photos and documents in one familiar place,
-> with readable previews and help finding the item I mean.
+> As an older adult, I want my photos in Photos and my papers in Documents,
+> each with readable previews and help finding the item I mean.
 
 ### A library belongs to one owner and identifies files independently of their names
 
@@ -19,11 +25,14 @@ and source attachment reference. Its local ID and content reference are stable.
 Two attachments with the same filename are different files; saving the same
 source again is idempotent. Example values are simulation fixtures, not a fixed
 provider, person or filename. The host authenticates actors independently of
-request JSON and resolves source access before importing content.
+request JSON and resolves source access before importing content. A file is a
+photo, a video, a PDF or a scan; a PDF or a scan has pages and the others
+have none. Photos and videos belong to the Photos side of the library, PDFs
+and scans to the Documents side.
 
 ```quint
 type FileActor = FileUser | FileHost | FileStore
-type FileKind = Photo | Pdf
+type FileKind = Photo | Video | Pdf | Scan
 type FileTab = Photos | Documents
 type FileOperation = NoFileOperation | ReadingCatalog | ReadingFile | Locating | SavingFiles | DeletingPhoto
 type FileFeedback = NoFileFeedback | FilesSaved | PhotoDeleted | CatalogFailed | ContentFailed | WriteFailed | NothingFound | SeveralMatches
@@ -35,7 +44,7 @@ type Files = {
   owner: str, opened: bool, loaded: bool, entries: List[SavedFile], tab: FileTab,
   selected: str, contentReady: bool, generation: int, pending: FileOperation,
   pendingId: str, pendingFiles: List[SavedFile], feedback: FileFeedback,
-  query: str, matches: List[str], page: int
+  query: str, matches: List[str], page: int, seen: List[str]
 }
 type FileEffect = LoadLibrary({ owner: str, generation: int }) |
   SearchFiles({ owner: str, generation: int, query: str }) |
@@ -53,11 +62,12 @@ pure val noPhotoCursor: PhotoCursor = { at: 0, found: -1 }
 pure val emptyFile: SavedFile = { id: "", kind: Photo, name: "", origin: "", account: "", container: "", sourceRef: "", contentRef: "", group: "", savedAt: 0, pages: 0 }
 pure val initial: Files = { owner: "", opened: false, loaded: false, entries: List(), tab: Photos,
   selected: "", contentReady: false, generation: 0, pending: NoFileOperation, pendingId: "",
-  pendingFiles: List(), feedback: NoFileFeedback, query: "", matches: List(), page: 0 }
+  pendingFiles: List(), feedback: NoFileFeedback, query: "", matches: List(), page: 0, seen: List() }
 pure def validFile(file: SavedFile): bool =
   file.id != "" and file.name != "" and file.origin != "" and file.account != "" and file.container != "" and
   file.sourceRef != "" and file.contentRef != "" and file.savedAt >= 0 and
-  (if (file.kind == Pdf) file.pages > 0 else file.pages == 0)
+  (if (isPaged(file.kind)) file.pages > 0 else file.pages == 0)
+pure def isPaged(kind: FileKind): bool = kind == Pdf or kind == Scan
 pure def sameSource(a: SavedFile, b: SavedFile): bool =
   a.origin == b.origin and a.account == b.account and a.container == b.container and a.sourceRef == b.sourceRef
 pure def sameAsset(a: SavedFile, b: SavedFile): bool =
@@ -68,8 +78,9 @@ pure def validCatalog(entries: List[SavedFile]): bool =
 pure def hasFile(f: Files, id: str): bool = f.entries.some(e => e.id == id)
 pure def fileAt(f: Files, id: str): SavedFile = f.entries.select(e => e.id == id).nthOr(0, emptyFile)
 pure def photos(f: Files): List[SavedFile] = f.entries.select(e => e.kind == Photo)
-pure def documents(f: Files): List[SavedFile] = f.entries.select(e => e.kind == Pdf)
-pure def tabFor(file: SavedFile): FileTab = if (file.kind == Photo) Photos else Documents
+pure def videos(f: Files): List[SavedFile] = f.entries.select(e => e.kind == Video)
+pure def documents(f: Files): List[SavedFile] = f.entries.select(e => isPaged(e.kind))
+pure def tabFor(file: SavedFile): FileTab = if (isPaged(file.kind)) Documents else Photos
 pure def alwaysLibraryIdentity(f: Files): bool =
   f.generation >= 0 and ((f.opened or f.loaded or f.pending != NoFileOperation) implies f.owner != "")
 pure def alwaysCatalogValid(f: Files): bool = validCatalog(f.entries) and (not(f.loaded) implies f.entries == List())
@@ -82,7 +93,8 @@ pure def alwaysSelectionExists(f: Files): bool =
 
 ### Opening and retrying load the authoritative local library
 
-Opening Files clears the previous preview but retains the chosen tab. The first
+Opening Photos or Documents clears the previous preview and shows that app's
+half of the library. The first
 open, a retry after load failure, or an open after restart reads the local store.
 A matching successful result alone establishes a loaded library. Saved local
 content can be used offline; an email source needs its own current access when
@@ -92,11 +104,11 @@ An attachment save may load the same catalog in the background without leaving
 the email. That internal load neither opens Files nor authorizes saving content.
 
 ```quint
-pure def canOpenFiles(f: Files, owner: str, by: FileActor): bool =
+pure def canOpenFiles(f: Files, owner: str, tab: FileTab, by: FileActor): bool =
   by == FileUser and owner != "" and (f.owner == "" or owner == f.owner) and
   (f.pending == NoFileOperation or (f.loaded and (f.pending == SavingFiles or f.pending == DeletingPhoto)))
-pure def openFiles(f: Files, owner: str, by: FileActor): FilesResult = {
-  state: { ...f, owner: owner, opened: true, selected: "", contentReady: false, page: 0,
+pure def openFiles(f: Files, owner: str, tab: FileTab, by: FileActor): FilesResult = {
+  state: { ...f, owner: owner, opened: true, tab: tab, selected: "", contentReady: false, page: 0,
     pending: if (f.loaded) f.pending else ReadingCatalog, generation: if (f.loaded) f.generation else f.generation + 1,
     feedback: if (f.pending == NoFileOperation) NoFileFeedback else f.feedback, query: "", matches: List() },
   out: if (f.loaded) List() else List(LoadLibrary({ owner: owner, generation: f.generation + 1 }))
@@ -117,12 +129,6 @@ pure def loadCatalog(f: Files, catalogReport: CatalogReport, by: FileActor): Fil
   { state: { ...f, loaded: catalogReport.succeeded, entries: if (catalogReport.succeeded) catalogReport.entries else List(),
       pending: if (locating) Locating else NoFileOperation, feedback: if (catalogReport.succeeded) NoFileFeedback else CatalogFailed },
     out: if (locating) List(SearchFiles({ owner: f.owner, generation: f.generation, query: f.query })) else List() }
-pure def canChooseTab(f: Files, tab: FileTab, by: FileActor): bool =
-  by == FileUser and f.opened and f.loaded and f.selected == "" and
-  (f.pending == NoFileOperation or f.pending == Locating)
-pure def chooseTab(f: Files, tab: FileTab, by: FileActor): Files =
-  { ...f, tab: tab, query: "", matches: List(), feedback: NoFileFeedback,
-    pending: NoFileOperation, generation: if (f.pending == Locating) f.generation + 1 else f.generation }
 pure def sometimesLibraryLoaded(f: Files): bool = f.loaded
 pure def sometimesCatalogFailure(f: Files): bool = f.feedback == CatalogFailed
 ```
@@ -135,17 +141,19 @@ Previous and Next at actual bounds; document preview identifies its filename and
 shows "Page n of N" for the page on screen, as the prototype does
 (`prototype/Grace Prototype.html`, lines 2050 and 2053). The prototype draws
 only page one of documents such as its four-page "Medicare summary.pdf" (line
-2047); here every page is reachable. A document opens at page 1, and the person
-moves to the previous or next page within 1 to its page count. A photo has no
-page. Corrupt, missing or unsupported content gives a visible failure and
+2047); here every page is reachable. A document or a scan opens at page 1, and
+the person moves to the previous or next page within 1 to its page count. A
+photo has no page. A video is not opened here: Videos plays it. Corrupt,
+missing or unsupported content gives a visible failure and
 Back/Retry. The content renderer must sandbox active content and must not execute
 instructions embedded in a file or upload it merely because it was opened.
 
 ```quint
 pure def canOpenFile(f: Files, id: str, by: FileActor): bool =
-  by == FileUser and f.opened and f.loaded and f.pending == NoFileOperation and hasFile(f, id)
+  by == FileUser and f.opened and f.loaded and f.pending == NoFileOperation and hasFile(f, id) and
+  fileAt(f, id).kind != Video
 pure def openFile(f: Files, id: str, by: FileActor): FilesResult = {
-  state: { ...f, selected: id, tab: tabFor(fileAt(f, id)), contentReady: false, page: if (fileAt(f, id).kind == Pdf) 1 else 0,
+  state: { ...f, selected: id, tab: tabFor(fileAt(f, id)), contentReady: false, page: if (isPaged(fileAt(f, id).kind)) 1 else 0,
     pending: ReadingFile, pendingId: id, generation: f.generation + 1, feedback: NoFileFeedback },
   out: List(ReadFile({ owner: f.owner, generation: f.generation + 1, file: fileAt(f, id) }))
 }
@@ -155,7 +163,8 @@ pure def canContentResult(f: Files, fileReceipt: FileReceipt, by: FileActor): bo
   (fileReceipt.succeeded implies fileReceipt.evidence != "")
 pure def contentResult(f: Files, fileReceipt: FileReceipt, by: FileActor): Files =
   { ...f, pending: NoFileOperation, pendingId: "", contentReady: fileReceipt.succeeded,
-    feedback: if (fileReceipt.succeeded) NoFileFeedback else ContentFailed }
+    feedback: if (fileReceipt.succeeded) NoFileFeedback else ContentFailed,
+    seen: if (fileReceipt.succeeded and not(f.seen.includes(f.pendingId))) f.seen.append(f.pendingId) else f.seen }
 pure def photoPosition(f: Files): int =
   photos(f).foldl(noPhotoCursor, (r, e) => { at: r.at + 1, found: if (e.id == f.selected) r.at else r.found }).found
 pure def canMovePhoto(f: Files, direction: int, by: FileActor): bool =
@@ -170,11 +179,11 @@ pure def backToFiles(f: Files, by: FileActor): Files =
   { ...f, selected: "", contentReady: false, page: 0, pending: NoFileOperation, pendingId: "", generation: f.generation + 1, feedback: NoFileFeedback }
 pure def canMovePage(f: Files, direction: int, by: FileActor): bool =
   by == FileUser and f.opened and f.contentReady and f.pending == NoFileOperation and f.selected != "" and
-  fileAt(f, f.selected).kind == Pdf and (direction == -1 or direction == 1) and
+  isPaged(fileAt(f, f.selected).kind) and (direction == -1 or direction == 1) and
   f.page + direction >= 1 and f.page + direction <= fileAt(f, f.selected).pages
 pure def movePage(f: Files, direction: int, by: FileActor): Files = { ...f, page: f.page + direction }
 pure def alwaysPageInBounds(f: Files): bool =
-  if (f.selected != "" and fileAt(f, f.selected).kind == Pdf) f.page >= 1 and f.page <= fileAt(f, f.selected).pages
+  if (f.selected != "" and isPaged(fileAt(f, f.selected).kind)) f.page >= 1 and f.page <= fileAt(f, f.selected).pages
   else f.page == 0
 pure def alwaysPendingFileExists(f: Files): bool =
   ((f.pending == ReadingFile or f.pending == DeletingPhoto) implies
@@ -184,6 +193,7 @@ pure def alwaysPendingFileExists(f: Files): bool =
   (f.pending == DeletingPhoto implies fileAt(f, f.pendingId).kind == Photo)
 pure def sometimesPhotoOpened(f: Files): bool = f.contentReady and fileAt(f, f.selected).kind == Photo
 pure def sometimesDocumentOpened(f: Files): bool = f.contentReady and fileAt(f, f.selected).kind == Pdf
+pure def sometimesScanOpened(f: Files): bool = f.contentReady and fileAt(f, f.selected).kind == Scan
 pure def sometimesContentFailure(f: Files): bool = f.feedback == ContentFailed
 pure def sometimesLaterPage(f: Files): bool = f.contentReady and f.page > 1
 ```
@@ -192,7 +202,8 @@ pure def sometimesLaterPage(f: Files): bool = f.contentReady and f.page > 1
 
 “Ask Grace to find anything” uses only the owner's permitted file metadata or
 explicitly authorized content. The retrieval adapter supplies current stable
-IDs. A single result highlights the actual row and selects its tab; multiple
+IDs. A single result highlights the actual row and shows the app it belongs
+to, Photos or Documents; multiple
 matches ask which item rather than guessing from a repeated name. No match
 states that plainly. Finding does not open, share or delete content.
 Each explicit find request carries a new generation. A new query replaces the
@@ -202,8 +213,8 @@ Close cancels the find. A result must match the owner, generation and
 exact requested query, so stale retrieval cannot reopen Files or replace the
 current answer.
 
-Grace's find opens Files from any screen (prototype lines 2247 and 2281–2284),
-so it does not need Files to have been opened first. When the library has not
+Grace's find opens the library from any screen (prototype lines 2247 and
+2281–2284), so it does not need Photos or Documents to have been opened first. When the library has not
 been loaded yet, before its first opening or after a restart, the find opens
 Files, keeps the query and reads the catalog for the owner who asked. A
 successful load for that same request generation then starts the search with
@@ -252,6 +263,60 @@ library unloaded.
 ```quint
 pure def sometimesFindWaitsForLibrary(f: Files): bool = f.pending == ReadingCatalog and f.query != ""
 pure def sometimesFoundBeforeLibraryOpened(f: Files): bool = highlightedFile(f) != "" and f.generation == 1
+```
+
+## Story: See my newest photo and papers on Home
+
+> As Margaret, I want the Photos card to show the newest photo and whether
+> family sent something I have not looked at, and the Documents card to show
+> my newest papers, and neither to say "nothing yet" when it just has not
+> looked.
+
+### A file is seen only once it was shown to her
+
+A photo or a paper counts as seen only once its content was read and shown
+to her on the tablet; a save, a find or a failed read never marks it seen.
+
+```quint
+pure def stepSeenOnlyWhenShown(before: Files, via: str, after: Files): bool =
+  after.seen.some(id => not(before.seen.includes(id))) implies (via == "contentResult" and after.contentReady)
+pure def sometimesPhotoSeen(f: Files): bool = photos(f).some(p => f.seen.includes(p.id))
+```
+
+### The Photos and Documents cards say only what the library holds
+
+Until the library has been read, both cards say they have not looked yet,
+never that there is nothing. The Photos card then shows the newest photo,
+with how many photos she has not seen, or No photos yet when there are none.
+The Documents card shows the three newest papers, newest first, or No
+documents yet. The library lists newest first.
+
+```quint
+type LatestPhotoLine = { id: str, unseen: int }
+type NewestDocumentsLine = { ids: List[str] }
+type PhotosGlance = PhotosNotRead | NoPhotos | LatestPhoto(LatestPhotoLine)
+type DocumentsGlance = DocumentsNotRead | NoDocuments | NewestDocuments(NewestDocumentsLine)
+pure def photosGlance(f: Files): PhotosGlance =
+  if (not(f.loaded)) PhotosNotRead
+  else if (photos(f).length() == 0) NoPhotos
+  else LatestPhoto({ id: photos(f).nthOr(0, emptyFile).id,
+    unseen: photos(f).select(p => not(f.seen.includes(p.id))).length() })
+pure def documentsGlance(f: Files): DocumentsGlance =
+  if (not(f.loaded)) DocumentsNotRead
+  else if (documents(f).length() == 0) NoDocuments
+  else NewestDocuments({ ids: documents(f).foldl(List(), (ids, d) => if (ids.length() < 3) ids.append(d.id) else ids) })
+pure def lawNoPhotosOnlyWhenThereAreNone(f: Files): bool =
+  (photosGlance(f) == NoPhotos iff (f.loaded and photos(f).length() == 0)) and
+  (photosGlance(f) == PhotosNotRead iff not(f.loaded))
+pure def lawNoDocumentsOnlyWhenThereAreNone(f: Files): bool =
+  (documentsGlance(f) == NoDocuments iff (f.loaded and documents(f).length() == 0)) and
+  (documentsGlance(f) == DocumentsNotRead iff not(f.loaded))
+pure def sometimesUnseenPhoto(f: Files): bool =
+  val glance = photosGlance(f)
+  match glance { | LatestPhoto(latest) => latest.unseen > 0 | _ => false }
+pure def sometimesNewestDocuments(f: Files): bool =
+  val glance = documentsGlance(f)
+  match glance { | NewestDocuments(_) => true | _ => false }
 ```
 
 ## Story: Save, share and remove the chosen file
@@ -324,7 +389,8 @@ or message it came from. A new camera photo, or a file Files took from the
 system picker, has no mailbox source, so its source is the device:
 origin `device`, the owner's account, the capture or picker session as its
 container, and the capture or picked item's ID as both its source reference and
-its stable local ID. Its content reference names the captured bytes. A photo
+its stable local ID. Its content reference names the captured bytes. Scan a
+paper in Documents is such a capture too, saved as a scan with its pages. A photo
 taken from Email is saved to Files by the same acknowledged write as any
 import before it joins the draft, because its bytes must outlast the camera
 and wait for Send; a photo Files did not keep is not attached, and the draft
@@ -346,13 +412,14 @@ pure def captureFile(capture: DeviceCapture): SavedFile = {
 pure def lawCaptureHasDeviceIdentity(capture: DeviceCapture): bool =
   val file = captureFile(capture)
   (capture.owner != "" and capture.session != "" and capture.captureId != "" and capture.contentRef != "" and
-    capture.name != "" and capture.takenAt >= 0 and (if (capture.kind == Pdf) capture.pages > 0 else capture.pages == 0)) implies
+    capture.name != "" and capture.takenAt >= 0 and (if (isPaged(capture.kind)) capture.pages > 0 else capture.pages == 0)) implies
     (validFile(file) and file.origin == deviceOrigin and file.account == capture.owner and
       file.container == capture.session and file.sourceRef == capture.captureId)
 pure val captureValues = Set(
   { owner: "owner", session: "camera-session", captureId: "capture", contentRef: "blob-capture", name: "Photo.jpg", kind: Photo, takenAt: 1, pages: 0 },
   { owner: "owner", session: "picker-session", captureId: "picked", contentRef: "blob-picked", name: "Program.pdf", kind: Pdf, takenAt: 1, pages: 3 },
-  { owner: "owner", session: "picker-session", captureId: "", contentRef: "blob-picked", name: "Program.pdf", kind: Pdf, takenAt: 1, pages: 0 })
+  { owner: "owner", session: "picker-session", captureId: "", contentRef: "blob-picked", name: "Program.pdf", kind: Pdf, takenAt: 1, pages: 0 },
+  { owner: "owner", session: "scan-session", captureId: "scanned", contentRef: "blob-scan", name: "Letter.jpg", kind: Scan, takenAt: 1, pages: 1 })
 ```
 
 ### Delete is the explicit local action and does not delete its source email
@@ -389,12 +456,11 @@ pure def sharePhoto(f: Files, id: str, generation: int, by: FileActor): FilesRes
 
 ### Close and restart stop previews without inventing a storage result
 
-Close returns Home and clears the preview while preserving the tab and saved
+Close returns Home and clears the preview while preserving the saved
 library. A loaded library can reopen while a write finishes; reopening
-does not change that pending request generation. Tab choice cancels a pending
-find request before showing the chosen index. Reads are cancelled; a storage operation already dispatched
+does not change that pending request generation. Reads are cancelled; a storage operation already dispatched
 may finish and report its matching result. Restart discards the view and reloads
-the durable catalog on the next open. The store serializes commits or compares
+the durable catalog on the next open, and keeps which files she has seen. The store serializes commits or compares
 request versions at commit; a rejected late callback cannot overwrite newer
 storage.
 
@@ -407,7 +473,7 @@ pure def closeFiles(f: Files, by: FileActor): Files =
     generation: if (reading) f.generation + 1 else f.generation }
 pure def canRestartFiles(f: Files, by: FileActor): bool = by == FileHost and f.owner != ""
 pure def restartFiles(f: Files, by: FileActor): Files =
-  { ...initial, owner: f.owner, tab: f.tab, generation: f.generation + 1 }
+  { ...initial, owner: f.owner, tab: f.tab, generation: f.generation + 1, seen: f.seen }
 pure def stepOwnerDoesNotChange(before: Files, after: Files): bool = before.owner != "" implies after.owner == before.owner
 ```
 
@@ -429,12 +495,16 @@ pure def validFiles(f: Files): bool =
 pure val samplePhoto: SavedFile = { id: "photo", kind: Photo, name: "Recital.jpg", origin: "https://mail.example", account: "mail-account", container: "message", sourceRef: "attachment-photo", contentRef: "blob-photo", group: "This week", savedAt: 1, pages: 0 }
 pure val sampleOtherPhoto: SavedFile = { ...samplePhoto, id: "photo2", sourceRef: "attachment-photo2", contentRef: "blob-photo2" }
 pure val samplePdf: SavedFile = { ...samplePhoto, id: "document", kind: Pdf, name: "Visit form.pdf", sourceRef: "attachment-pdf", contentRef: "blob-pdf", pages: 2 }
+pure val sampleScan: SavedFile = { ...samplePhoto, id: "scan", kind: Scan, name: "Letter.jpg", origin: "device", sourceRef: "scan", contentRef: "blob-scan", pages: 1 }
+pure val sampleVideo: SavedFile = { ...samplePhoto, id: "clip", kind: Video, name: "Garden.mp4", sourceRef: "attachment-clip", contentRef: "blob-clip" }
 pure val ownerValues = Set("owner", "other", "")
-pure val idValues = Set("photo", "photo2", "document", "missing", "")
+pure val idValues = Set("photo", "photo2", "document", "scan", "clip", "missing", "")
+pure val tabValues = Set(Photos, Documents)
 pure val directionValues = Set(-1, 1, 0)
 pure val queryValues = Set("", "recital", "form", "photos", "missing", "bad")
 pure val catalogReportValues = Set(
   { owner: "owner", generation: 1, entries: List(samplePhoto, sampleOtherPhoto, samplePdf), succeeded: true, evidence: "catalog" },
+  { owner: "owner", generation: 1, entries: List(samplePhoto, sampleVideo, sampleScan, samplePdf), succeeded: true, evidence: "catalog" },
   { owner: "owner", generation: 1, entries: List(), succeeded: true, evidence: "empty-catalog" },
   { owner: "owner", generation: 2, entries: List(samplePhoto, samplePdf), succeeded: true, evidence: "catalog" },
   { owner: "owner", generation: 3, entries: List(samplePhoto, samplePdf), succeeded: true, evidence: "catalog" },
@@ -453,6 +523,7 @@ pure val fileReceiptValues = Set(
   { owner: "owner", generation: 2, id: "photo", succeeded: true, evidence: "read" },
   { owner: "owner", generation: 2, id: "photo2", succeeded: true, evidence: "read" },
   { owner: "owner", generation: 2, id: "document", succeeded: true, evidence: "read" },
+  { owner: "owner", generation: 2, id: "scan", succeeded: true, evidence: "read" },
   { owner: "owner", generation: 2, id: "photo", succeeded: false, evidence: "" },
   { owner: "owner", generation: 2, id: "", succeeded: true, evidence: "saved" },
   { owner: "owner", generation: 2, id: "", succeeded: false, evidence: "" },

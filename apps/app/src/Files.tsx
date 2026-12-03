@@ -175,7 +175,7 @@ export function Files({ onClose, ...cover }: Pick<ComponentProps<"div">, "inert"
   const importing = !waiting && canImport(readySnapshot);
   const pick = importing ? () => run({ kind: "pick", file: model.tab === "Photos" ? "photo" : "pdf" }) : undefined;
   const capture = importing && model.tab === "Photos" ? () => run({ kind: "capture" }) : undefined;
-  const tab = (next: "Photos" | "Documents") => idle({ type: "chooseTab", tab: next }, () => run({ kind: "tab", tab: next }));
+  const tab = (next: "Photos" | "Documents") => idle({ type: "openFiles", owner: readySnapshot.lease, tab: next }, () => run({ kind: "tab", tab: next }));
   const statusNote = failed || model.feedback === "WriteFailed" ? "The file wasn’t saved or opened." :
     model.feedback === "FilesSaved" ? "Saved in Files." : undefined;
   const browse = (model.loaded || model.pending === "ReadingCatalog") && (

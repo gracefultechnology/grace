@@ -250,11 +250,13 @@ lemma move_ensures(n: Notices, place: Place, by_: NoticeActor)
 {
   if inv(n) && canMove(n, place, by_) {
     if place.Background? {
-      assert everyReminderPosted(n) == n.androidNotifications + ProofLib.Filter((r: string) => !((r in n.androidNotifications)), n.reminders);
+      var posted := n.androidNotifications + ProofLib.Filter((r: string) => !((r in n.androidNotifications)), n.reminders);
+      assert everyReminderPosted(n) == posted + ProofLib.Filter((r: string) => !((r in posted)), n.dueSheet);
       forall r: string
-        ensures r in everyReminderPosted(n) <==> r in n.androidNotifications || r in n.reminders
+        ensures r in everyReminderPosted(n) <==> r in n.androidNotifications || r in n.reminders || r in n.dueSheet
       {
         ProofLib.FilterMember((r: string) => !((r in n.androidNotifications)), n.reminders, r);
+        ProofLib.FilterMember((r: string) => !((r in posted)), n.dueSheet, r);
       }
     } else {
       lawMovingInFrontKeepsTheLine_ensures(n, place, by_);
@@ -349,18 +351,22 @@ lemma ShownFilter(p: Notice -> bool, s: seq<Notice>)
 lemma RemindersFiltered(subject: string, n: Notices)
   ensures forall r :: r in withoutReminder(subject, n).reminders <==> r in n.reminders && r != subject
   ensures forall r :: r in withoutReminder(subject, n).androidNotifications <==> r in n.androidNotifications && r != subject
+  ensures forall r :: r in withoutReminder(subject, n).dueSheet <==> r in n.dueSheet && r != subject
   ensures queued(withoutReminder(subject, n)) == queued(n)
   ensures withoutReminder(subject, n).nextId == n.nextId
 {
   var after := withoutReminder(subject, n);
   assert after.reminders == ProofLib.Filter((r: string) => (r != subject), n.reminders);
   assert after.androidNotifications == ProofLib.Filter((r: string) => (r != subject), n.androidNotifications);
+  assert after.dueSheet == ProofLib.Filter((r: string) => (r != subject), n.dueSheet);
   forall r: string
     ensures r in after.reminders <==> r in n.reminders && r != subject
     ensures r in after.androidNotifications <==> r in n.androidNotifications && r != subject
+    ensures r in after.dueSheet <==> r in n.dueSheet && r != subject
   {
     ProofLib.FilterMember((r: string) => (r != subject), n.reminders, r);
     ProofLib.FilterMember((r: string) => (r != subject), n.androidNotifications, r);
+    ProofLib.FilterMember((r: string) => (r != subject), n.dueSheet, r);
   }
 }
 

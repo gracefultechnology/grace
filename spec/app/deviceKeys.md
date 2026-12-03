@@ -33,7 +33,8 @@ an expanded Grace window. These controls work on the public Passwords Home card.
 On the native Passwords surface or a private website sign-in tab, a retained
 conversation cannot consume Back. In a private tab Android reports whether the page can go Back without sharing the address. Back then follows the selected browser tab’s
 history, or returns Home from another surface, including Settings, keeping the
-tabs. On either the Files or Passwords launcher page, Back returns to the main Home cards. Going Home or
+tabs. On any launcher page other than the main Home cards, Back returns to the
+main Home cards in one step, never to the page before. Going Home or
 returning to the main cards always lands on a resting Home, so the Back after
 it is left unconsumed. The address editor counts only while the Browser surface is shown:
 on any other surface it is hidden and Back passes over it. A website's
@@ -230,10 +231,10 @@ pure val askValues = Set(alertMessage, WR::WebsiteMessage({ dialog: WR::ConfirmM
 Launcher Home is `visit` Home, the same event as Home in the rail: it opens
 the main Home cards and closes any rail popover; the browser is hidden with
 its tabs kept. Grace retains the transcript and task, pauses unfinished work
-and stops speech. Leaving the Passwords card clears its draft and dismisses its
+and stops speech. Leaving the Passwords card's page clears its draft and dismisses its
 keyboard. Other drafts survive. Leaving another surface dismisses the keyboard
-and the address editor. Pressing Home on the main cards or Files preserves an
-open keyboard. Hiding the browser ends the website's question
+and the address editor. Pressing Home on the main cards or any other launcher
+page preserves an open keyboard. Hiding the browser ends the website's question
 over the page, and closing Settings cancels Clear browsing data's
 confirmation (`settingsClosed`). A device that is not ready ignores it.
 Home moves an expanded conversation into the lower pane. Afterwards Back
