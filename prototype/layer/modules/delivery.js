@@ -745,6 +745,7 @@ LAYER.provide('needs:delivery', deliveryNeeds);
 LAYER.provide('delivery', { isSetUp: deliverySetUp, status: () => deliveryGlance().status, open: () => openDelivery(defaultDeliveryView()) });
 LAYER.provide('refills', {
   state: (medId) => setup.delivery.pharmacy && refill.stage !== 'offer' && medId === refill.medId ? refillLine() : null,
+  busy: (medId) => setup.delivery.pharmacy && !['offer', 'failed'].includes(refill.stage) && medId === refill.medId,
   open: (medId, from) => {
     if (refill.stage === 'offer' && medId) refill.medId = medId;
     refill.from = from || null;

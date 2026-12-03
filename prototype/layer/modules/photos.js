@@ -8,7 +8,7 @@ const PICTURES = { stage: 'Lily on stage at her recital', flowers: 'the daisies'
 
 const library = { state: 'reading' };
 const seen = new Set();
-const state = { slide: null, picker: null, undo: null, collageReplaced: false };
+const state = { slide: null, picker: null, undo: null, deleting: false, collageReplaced: false };
 const camillaCollage = (() => {
   const inner = document.querySelector('#home .lc[data-app="Files"] .hfin');
   if (!inner) return '';
@@ -99,10 +99,9 @@ LAYER.hook('axHome', (original) => (app) => {
   if (app === 'Files') {
     stopSlideshow();
     state.picker = null;
+    state.deleting = false;
     X.files.pdf = null;
-    const firstNew = library.state === 'read' ? photos().findIndex(isNew) : -1;
-    X.files.view = firstNew >= 0 ? firstNew : null;
-    if (firstNew >= 0) markSeen(firstNew);
+    X.files.view = null;
   }
   return original(app);
 });
@@ -118,7 +117,8 @@ function gridView() {
       html += `<h3 class="a-h" style="margin:${group === null ? 0 : 22}px 0 ${photo.from ? 4 : 12}px">${esc(photo.when)}</h3>${photo.from ? `<div class="a-s" style="margin:0 0 12px">${esc(photo.from)}</div>` : ''}<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:14px">`;
       group = photo.when;
     }
-    html += `<button data-ax="gx-photo:${index}" data-t="fp-${index}" style="display:block;position:relative;height:150px;padding:0;border:0;border-radius:18px;overflow:hidden;box-shadow:0 2px 10px rgba(60,70,110,.10);cursor:pointer" aria-label="${esc(tileLabel(photo))}">${PHOTO[photo.k]}</button>`;
+    const badge = isNew(photo) ? `<span aria-hidden="true" style="position:absolute;left:10px;top:10px;padding:4px 12px;border-radius:999px;background:var(--gx-primary);color:var(--gx-primary-foreground);font:700 16px/22px ${FONT}">New</span>` : '';
+    html += `<button data-ax="gx-photo:${index}" data-t="fp-${index}" style="display:block;position:relative;height:150px;padding:0;border:0;border-radius:18px;overflow:hidden;box-shadow:0 2px 10px rgba(60,70,110,.10);cursor:pointer" aria-label="${esc(tileLabel(photo))}">${PHOTO[photo.k]}${badge}</button>`;
   });
   return `${html}</div>`;
 }
@@ -141,7 +141,8 @@ function viewerView(index) {
   const all = photos();
   const photo = all[index];
   const nav = (step, label, icon, shown) => `<button class="nav" data-ax="gx-photo-step:${step}" aria-label="${label}"${shown ? '' : ' style="visibility:hidden"'}>${axi(icon, 30, 2.4)}</button>`;
-  return `<div class="a-view">${nav(-1, 'Previous photo', 'chevL', index > 0)}<div class="img" data-t="photo" style="position:relative" role="img" aria-label="${esc(tileLabel(photo))}">${PHOTO[photo.k]}${senderCapsule(photo)}</div>${nav(1, 'Next photo', 'chevR', index < all.length - 1)}</div>`;
+  const buttons = `<div class="a-btns" style="justify-content:center;gap:16px;margin:18px 0 0"><button class="a-btn" data-ax="gx-photo-share" data-t="photo-share">${axi('fwd', 22, 2.2)}Share</button><button class="a-btn warn" data-ax="gx-photo-delete" data-t="photo-delete">${axi('trash', 22, 2.2)}Delete</button></div>`;
+  return `<div style="display:flex;flex-direction:column;height:100%"><div class="a-view" style="flex:1;min-height:0;height:auto">${nav(-1, 'Previous photo', 'chevL', index > 0)}<div class="img" data-t="photo" style="position:relative;height:auto;max-height:100%;aspect-ratio:3/2" role="img" aria-label="${esc(tileLabel(photo))}">${PHOTO[photo.k]}${senderCapsule(photo)}</div>${nav(1, 'Next photo', 'chevR', index < all.length - 1)}</div>${buttons}</div>`;
 }
 
 function slideView() {
@@ -165,7 +166,7 @@ LAYER.view('photos', {
     if (index !== null) {
       const sender = senderOf(photos()[index]);
       const call = callablePeople().includes(sender) ? [{ t: `Video call ${sender}`, ic: 'video', prom: 1, k: `gx-photo-call:${sender}` }] : [];
-      return { title: `Photo ${index + 1} of ${photos().length}`, back: ['Photos', 'gx-photo-back'], actions: [...call, { t: 'Share', ic: 'fwd', k: 'gx-photo-share' }, { t: 'Delete', ic: 'trash', k: 'gx-photo-delete' }] };
+      return { title: `Photo ${index + 1} of ${photos().length}`, back: ['Photos', 'gx-photo-back'], actions: call };
     }
     const canShow = library.state === 'read' && photos().length > 1;
     return { title: 'Photos', actions: canShow ? [{ t: 'Slideshow', ic: 'play', k: 'gx-slideshow' }] : [] };
@@ -187,7 +188,7 @@ LAYER.view('photos', {
     if (index !== null && !state.picker) {
       const photo = photos()[index];
       const sender = senderOf(photo);
-      return `Photos app: photo ${index + 1} of ${photos().length} is open full size (${photo.k}, ${photo.when}${sender ? `, from ${sender}` : ', her own'}). Header buttons: ${callablePeople().includes(sender) ? `Video call ${sender}, ` : ''}Share, Delete.`;
+      return `Photos app: photo ${index + 1} of ${photos().length} is open full size (${photo.k}, ${photo.when}${sender ? `, from ${sender}` : ', her own'}). ${callablePeople().includes(sender) ? `Header button: Video call ${sender}. ` : ''}Under the photo: Share (photo-share) and Delete (photo-delete), which asks first.`;
     }
     return `Photos app${state.picker ? ', choosing a photo to send to Grace' : ''}. Photos you can point at: ${photos().map((photo, position) => `fp-${position} = ${photo.k} (${photo.when}${photo.from ? `, ${photo.from}` : ''}${isNew(photo) ? ', new' : ''})`).join('; ') || 'none'}.`;
   },
@@ -242,6 +243,13 @@ LAYER.act('photo-share', () => {
 });
 
 LAYER.act('photo-delete', () => {
+  if (viewerIndex() !== null) state.deleting = true;
+});
+LAYER.act('photo-keep', () => {
+  state.deleting = false;
+});
+LAYER.act('photo-delete-yes', () => {
+  state.deleting = false;
   const index = viewerIndex();
   if (index === null) return;
   state.undo = { index, photo: photos().splice(index, 1)[0] };
@@ -255,6 +263,12 @@ LAYER.act('photo-undo', () => {
   if (!undo) return;
   photos().splice(Math.min(undo.index, photos().length), 0, undo.photo);
   state.undo = null;
+});
+
+LAYER.dialog('photo-delete', () => {
+  const index = S.view === 'photos' && state.deleting ? viewerIndex() : null;
+  if (index === null) return '';
+  return `<h3 class="a-h" style="font-size:30px;line-height:38px">Delete this photo?</h3><div class="a-btns"><button class="a-btn warn" data-ax="gx-photo-delete-yes" data-t="photo-delete-yes">${axi('trash', 22, 2.2)}Delete it</button><button class="a-btn" data-ax="gx-photo-keep">Keep it</button></div>`;
 });
 
 function stopSlideshow() {
@@ -323,6 +337,7 @@ LAYER.hook('axRender', (original) => () => {
   if (lastView === 'photos' && S.view !== 'photos') {
     stopSlideshow();
     state.picker = null;
+    state.deleting = false;
   }
   lastView = S.view;
   original();
@@ -359,6 +374,14 @@ LAYER.canned((lower) => {
   if (!/\bphotos?\b/.test(lower) || /\b(remind|email|document)\b/.test(lower)) return null;
   const fresh = photos().filter(isNew);
   const senders = [...new Set(fresh.map(senderOf))];
+  const news = fresh.length ? ` ${senders.join(' and ')} sent ${fresh.length === 1 ? 'a new one' : `${fresh.length} new ones`} this week.` : '';
+  if (/\b(show|see|open|look at)\b/.test(lower)) {
+    stopSlideshow();
+    state.picker = null;
+    X.files.view = null;
+    LAYER.open('photos');
+    return `Here are your photos.${news}`;
+  }
   if (!fresh.length) return 'Your photos are in Photos, on the third page of Home.';
   return `${senders.join(' and ')} sent ${fresh.length === 1 ? 'a new photo' : `${fresh.length} new photos`}. They’re in Photos, on the third page of Home.`;
 });

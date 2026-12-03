@@ -14,10 +14,10 @@ const STATIONS = {
   bigband: { name: 'Swing Street Radio', genre: 'Big band', mark: 'Band', from: '--gx-avatar-5', to: '--gx-espresso' },
   jazz: { name: 'Jazz 88.3', genre: 'Jazz', mark: '88.3', from: '--gx-avatar-1', to: '--gx-shade' },
   country: { name: 'Country Gold', genre: 'Country', mark: 'Gold', from: '--gx-visit', to: '--gx-ok' },
-  hymns: { name: 'Sunday Hymns', genre: 'Gospel', mark: 'Hymn', from: '--gx-avatar-6', to: '--gx-primary' },
+  hymns: { name: 'Sunday Hymns', genre: 'Hymns', mark: 'Hymn', from: '--gx-avatar-6', to: '--gx-primary' },
   holiday: { name: 'Holiday Classics', genre: 'Holiday', mark: 'Noel', from: '--gx-alert', to: '--gx-espresso' },
   standards: { name: 'Standards Lounge', genre: 'Standards', mark: 'Song', from: '--gx-info', to: '--gx-primary' },
-  bluegrass: { name: 'Bluegrass Porch', genre: 'Country', mark: 'Folk', from: '--gx-warn', to: '--gx-espresso' },
+  bluegrass: { name: 'Bluegrass Porch', genre: 'Bluegrass', mark: 'Porch', from: '--gx-warn', to: '--gx-espresso' },
 };
 const DEFAULT_STATIONS = ['news', 'classical', 'oldies', 'bigband', 'jazz', 'country'];
 const SONGS = { oldies: 'The Platters · Only You', bigband: 'Glenn Miller · In the Mood', jazz: 'Ella Fitzgerald · Misty', country: 'Patsy Cline · Crazy', holiday: 'Bing Crosby · White Christmas', standards: 'Nat King Cole · Unforgettable', hymns: 'Mahalia Jackson · Precious Lord' };
@@ -230,7 +230,8 @@ function radioRow({ online, onCard }) {
 
 LAYER.card('music', {
   glance: ({ online }) => {
-    if (radio.directory !== 'ready') return { status: 'Not set up', body: LAYER.ui.ghost() };
+    if (radio.directory === 'reaching') return { status: 'Trying again…', body: '' };
+    if (radio.directory !== 'ready') return { status: 'Can’t reach the radio', body: LAYER.ui.quietLine('Open Music to try again.', 'retry') };
     const status = online ? RADIO_WORDS[radio.status] : RADIO_WORDS.stopped;
     return { status, body: radioRow({ online, onCard: true }), label: `Music: ${status}, ${station(radio.station).name}` };
   },
@@ -248,8 +249,8 @@ LAYER.card('videos', {
 });
 
 function musicNotSetUp() {
-  if (radio.directory === 'reaching') return `<div class="gx-empty">${LAYER.ui.spinner()}<p class="a-s">Reaching the radio list…</p></div>`;
-  return `<div class="gx-empty"><span class="gx-empty-art">${axi('radio', 44, 2)}</span><h2 class="a-h">Not set up</h2><p class="a-s">Can’t reach the radio list.</p><button class="a-btn prom" data-ax="gx-music-directory" data-t="music-try">${axi('retry', 22, 2.2)}Try again</button></div>`;
+  if (radio.directory === 'reaching') return `<div class="gx-empty">${LAYER.ui.spinner()}<p class="a-s">Trying again…</p></div>`;
+  return `<div class="gx-empty"><span class="gx-empty-art">${axi('radio', 44, 2)}</span><h2 class="a-h">Can’t reach the radio</h2><p class="a-s">The stations aren’t answering right now.</p><button class="a-btn prom" data-ax="gx-music-directory" data-t="music-try">${axi('retry', 22, 2.2)}Try again</button></div>`;
 }
 
 function musicStateLine() {
@@ -266,14 +267,14 @@ function musicMain() {
   const action = radio.status === 'failed'
     ? `<button class="a-btn prom" data-ax="gx-music-play:${radio.station}" data-t="music-play">${axi('retry', 24, 2.2)}Try again</button>`
     : `<button class="a-btn prom" data-ax="gx-music-toggle" data-t="music-play">${axi(isPlaying() ? 'pause' : 'play', 24, 2.4)}${isPlaying() ? 'Pause' : 'Play'}</button>`;
-  const grid = DEFAULT_STATIONS.map((id) => `<button class="gx-mv-st${id === radio.station ? ' sel' : ''}" data-ax="gx-music-play:${id}" data-t="st-${id}"${id === radio.station ? ' aria-current="true"' : ''}>${stationTile(id, 64)}<span>${esc(station(id).name)}</span></button>`).join('');
+  const grid = DEFAULT_STATIONS.map((id) => `<button class="gx-mv-st${id === radio.station ? ' sel' : ''}" data-ax="gx-music-play:${id}" data-t="st-${id}" aria-label="${esc(station(id).name)}"${id === radio.station ? ' aria-current="true"' : ''}>${stationTile(id, 64)}<span>${esc(station(id).name)}</span></button>`).join('');
   return `<div class="a-panel gx-mv-now">${stationTile(radio.station, 168)}<div class="gx-mv-text"><div class="gx-mv-name">${esc(entry.name)}</div>${musicStateLine()}</div>${action}</div>
   <div class="gx-mv-grid">${grid}</div>
   <div class="a-row gx-mv-more" data-ax="gx-music-more" data-t="music-more" role="button" tabindex="0"><span style="display:flex;color:var(--gx-primary)">${axi('radio', 30, 2)}</span><div class="a-ttl">More stations</div><span class="chev">${axi('chevR', 28, 2.2)}</span></div>`;
 }
 
 function musicMore() {
-  return `<div class="gx-mv-grid" style="margin-top:0">${Object.keys(STATIONS).map((id) => `<button class="gx-mv-st${id === radio.station ? ' sel' : ''}" data-ax="gx-music-play:${id}" data-t="st-${id}"${id === radio.station ? ' aria-current="true"' : ''}>${stationTile(id, 64)}<span><span style="display:block">${esc(STATIONS[id].name)}</span><span class="a-sub" style="display:block">${esc(STATIONS[id].genre)}</span></span></button>`).join('')}</div>`;
+  return `<div class="gx-mv-grid" style="margin-top:0">${Object.keys(STATIONS).map((id) => `<button class="gx-mv-st${id === radio.station ? ' sel' : ''}" data-ax="gx-music-play:${id}" data-t="st-${id}" aria-label="${esc(`${STATIONS[id].name}, ${STATIONS[id].genre}`)}"${id === radio.station ? ' aria-current="true"' : ''}>${stationTile(id, 64)}<span><span style="display:block">${esc(STATIONS[id].name)}</span><span class="a-sub" style="display:block">${esc(STATIONS[id].genre)}</span></span></button>`).join('')}</div>`;
 }
 
 LAYER.view('music', {
@@ -287,14 +288,14 @@ LAYER.view('music', {
     return radio.more ? musicMore() : musicMain();
   },
   state: () => radio.directory !== 'ready'
-    ? 'Music: not set up, the radio list has not answered. Try again is on screen (music-try).'
+    ? 'Music: can’t reach the radio; the stations are not answering. Try again is on screen (music-try).'
     : `Music: ${station(radio.station).name} (${radio.station}), ${RADIO_WORDS[radio.status].toLowerCase()}${songOf(radio.station) ? `, now playing ${songOf(radio.station)}` : ''}. ${radio.more ? 'More stations list is open.' : 'Play or Pause button: music-play. Station tiles: st-<id>. More stations: music-more.'}`,
 });
 
 function videoList() {
   if (!library.setUp) return LAYER.ui.notSetUpPage('film');
   if (!library.list.length) return `<div class="gx-empty"><span class="gx-empty-art">${axi('film', 44, 2)}</span><h2 class="a-h">No videos yet</h2><p class="a-s">Videos your family sends will appear here.</p></div>`;
-  return `<div class="gx-mv-vgrid">${library.list.map((video) => `<button class="gx-mv-vt" data-ax="gx-video-open:${video.id}" data-t="v-${video.id}" aria-label="${esc(`${video.title}, ${whenOf(video)}${isNew(video) ? ', new' : ''}`)}"><span class="gx-mv-frame" style="display:block">${poster(video, 64)}<span class="gx-mv-play">${axi('play', 22, 2.4)}</span>${isNew(video) ? '<span class="gx-mv-dot"></span>' : ''}</span><div class="a-ttl">${esc(video.title)}</div><div class="a-sub">${LAYER.avatar(video.from, 30)}${esc(video.kind === 'clip' ? `${video.from} · ${video.day}` : `${minutes(video.seconds).replace(/:\d+$/, '')} min · added by ${video.from}`)}</div></button>`).join('')}</div>`;
+  return `<div class="gx-mv-vgrid">${library.list.map((video) => `<button class="gx-mv-vt" data-ax="gx-video-open:${video.id}" data-t="v-${video.id}" aria-label="${esc(`${video.title}, ${whenOf(video)}${isNew(video) ? ', new' : ''}`)}"><span class="gx-mv-frame" style="display:block">${poster(video, 64)}<span class="gx-mv-play">${axi('play', 22, 2.4)}</span>${isNew(video) ? '<span class="gx-mv-dot"></span>' : ''}</span><div class="a-ttl">${esc(video.title)}</div><div class="a-sub">${LAYER.avatar(video.from, 30)}${esc(video.kind === 'clip' ? `${video.from} · ${video.day}` : `${Math.floor(video.seconds / 60)} minutes · added by ${video.from}`)}</div></button>`).join('')}</div>`;
 }
 
 function videoPlayer(video) {
@@ -302,7 +303,7 @@ function videoPlayer(video) {
   const next = nextAfter(video);
   const end = library.ended ? `<div class="gx-mv-end"><button class="a-btn prom" data-ax="gx-video-again" data-t="video-again">${axi('retry', 24, 2.2)}Watch again</button>${next && next !== video ? `<button class="a-btn" data-ax="gx-video-open:${next.id}" data-t="video-next"><span class="gx-mv-mini">${poster(next, 24)}</span>Next: ${esc(next.title)}</button>` : ''}</div>` : '';
   const percent = Math.min(100, (library.at / video.seconds) * 100).toFixed(1);
-  const controls = `<div class="gx-mv-controls"><button class="a-btn prom" data-ax="gx-video-toggle" data-t="video-play" aria-label="${library.running ? 'Pause' : 'Play'}" style="width:64px;padding:0;justify-content:center">${axi(library.running ? 'pause' : 'play', 26, 2.4)}</button><span class="gx-mv-bar" role="progressbar" aria-label="Played" aria-valuemin="0" aria-valuemax="${video.seconds}" aria-valuenow="${Math.round(library.at)}"><i style="width:${percent}%"></i></span><span class="gx-mv-time">${minutes(library.at)} / ${minutes(video.seconds)}</span><button class="a-btn" data-ax="gx-video-captions" data-t="video-captions" aria-pressed="${library.captions}">${axi('cc', 24, 2)}Captions ${library.captions ? 'on' : 'off'}</button></div>`;
+  const controls = `<div class="gx-mv-controls"><button class="a-btn prom" data-ax="gx-video-toggle" data-t="video-play" aria-label="${library.running ? 'Pause' : 'Play'}" style="width:64px;padding:0;justify-content:center">${axi(library.running ? 'pause' : 'play', 26, 2.4)}</button><span class="gx-mv-bar" role="progressbar" aria-label="Played" aria-valuemin="0" aria-valuemax="${video.seconds}" aria-valuenow="${Math.round(library.at)}"><i style="width:${percent}%"></i></span><span class="gx-mv-time">${minutes(library.at)} / ${minutes(video.seconds)}</span><button class="a-btn" role="switch" data-ax="gx-video-captions" data-t="video-captions" aria-checked="${library.captions}">${axi('cc', 24, 2)}Captions<span class="a-sw${library.captions ? '' : ' off'}" aria-hidden="true" style="margin-left:6px"></span></button></div>`;
   return `<div class="gx-mv-player"><div class="gx-mv-screen" role="img" aria-label="${esc(video.title)}">${poster(video, 120)}${caption ? `<span class="gx-mv-caption" aria-live="polite">${esc(caption)}</span>` : ''}${end}</div>${library.ended ? '' : controls}</div>`;
 }
 
@@ -371,7 +372,7 @@ LAYER.provide('sound', {
 });
 
 LAYER.states('Music and Videos', () => [
-  radio.directory === 'ready' ? { label: 'Radio list can’t be reached', run: () => { radio.directory = 'unreached'; } } : { label: 'Radio list is back', run: () => { radio.directory = 'ready'; } },
+  radio.directory === 'ready' ? { label: 'Radio can’t be reached', run: () => { radio.directory = 'unreached'; } } : { label: 'Radio is back', run: () => { radio.directory = 'ready'; } },
   library.setUp ? { label: 'Videos not set up', run: () => { library.setUp = false; } } : { label: 'Videos set up', run: () => { library.setUp = true; } },
   ...(library.list.length ? [{ label: 'No videos yet', run: () => { library.list = []; } }] : []),
 ]);
@@ -414,7 +415,7 @@ LAYER.canned((text) => {
     return was ? 'I’ve paused the music.' : 'The music isn’t playing.';
   }
   if (/\b(play|put on)\b.*\b(music|radio|station|big ?band|swing|jazz|classical|country|oldies|news|christmas|holiday|gospel|hymns?|bluegrass|standards)\b/.test(text)) {
-    if (radio.directory !== 'ready') return 'I can’t reach the radio list right now. You can try again in Music.';
+    if (radio.directory !== 'ready') return 'I can’t reach the radio right now. You can try again in Music.';
     const id = (GENRE_WORDS.find(([words]) => words.test(text)) || [null, radio.station])[1];
     playStation(id);
     return `Starting ${station(id).name}.`;
