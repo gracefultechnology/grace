@@ -70,7 +70,7 @@ Pull requests go to `develop`, and `develop` to `main`; what CI runs on each is 
 | `vibestack/util.ts` | source discovery, package fingerprints and citations |
 | `vibestack/testing/check.ts` | the `tests` stage and the rules it holds tests to |
 | `vibestack/gen/vibe.ts` | `gen/<name>.effect.vibe`, read off the generated TypeScript |
-| `vibestack/machine.ts` | what the generated machines of a package share when its program runs, copied into each `gen/` as `gen/_machine.ts`: the proof of an accepted event (`Accepted`, made by `prove`), receipts (`fileReceipt`, `fileDebt`) and senders (`Sender`, made by `authenticated`) |
+| `vibestack/machine.ts` | `gen/_machine.ts`, a copy in each package's `gen/`: what its generated machines share when the program runs, the proof of an accepted event (`Accepted`, made by `prove`), receipts (`fileReceipt`, `fileDebt`) and senders (`Sender`, made by `authenticated`) |
 | `vibestack/gen/react.ts` | `gen/<name>.react.ts` (`useMachine`), in a package that depends on React |
 | `vibestack/scan.ts` | how a spec's lines are read; imports nothing, so Studio's page uses it too |
 | `vibestack/studio/` | Studio, a workspace package with its own spec, checked by `pnpm --filter vibestack-studio check`: change `spec/`, then its shell in `src/`. Under `pnpm dev`, its `dev` script waits for what its build does, Studio's `gen` and the packages it builds on, then rebuilds the page it serves on each save of the page's sources, and builds afresh when the Vite config, `vibestack/design` or the tokens change: reload the browser, no restart |
@@ -90,6 +90,8 @@ Pull requests go to `develop`, and `develop` to `main`; what CI runs on each is 
 | `vibestack/gen/types.ts` | everything decided by a type |
 | `vibestack/gen/print.ts` | expressions |
 | `vibestack/gen/classify.ts` | which definition is a transition, a guard or a rule |
+| `vibestack/gen/admits.ts` | who each transition's guard can admit, read off its conditions on the sender; the subsets a predicate on a sum names |
+| `vibestack/gen/kinds.ts`, `vibestack/kinds.ts` | kinds and instances: what a kind declares, the Quint that asks its rules of a spec's instances beside `reflected`, and running it (SPEC.md, "Kinds and instances") |
 | `vibestack/gen/secrecy.ts` | where a secret may go |
 | `vibestack/gen/typescript.ts`, `vibestack/gen/harness.ts` | `gen/<name>.ts`, and the Quint module `gen/<name>.run.qnt` that simulation runs |
 | `vibestack/selftest.ts`, `vibestack/fixtures/` | the tool selftest and the specs it uses besides the order example |
@@ -162,9 +164,9 @@ See [SPEC.md, "One spec tree"](SPEC.md#one-spec-tree).
 | Source | Output | Written by; kept in Git |
 |---|---|---|
 | `spec/**/*.md` | TypeScript core, Quint harness and Dafny under `gen/` | `spec gen`, `spec check`; no |
-| Generated TypeScript | `gen/<name>.effect.vibe`; `gen/<name>.react.ts` (`useMachine`) in a package that depends on React; driver types in `gen/<name>.conformance.ts` over `gen/_conformance.ts` | `spec gen`; no |
+| Generated TypeScript | `gen/<name>.effect.vibe`; `gen/<name>.react.ts` (`useMachine`) in a package that depends on React; driver types in `gen/<name>.conformance.ts` over `gen/_conformance.ts`; the machine runtime `gen/_machine.ts` | `spec gen`; no |
 | A shell importing `apply`, with no driver | `test/drivers/<name>.ts`, a stub to fill in | `spec check`; yes, once filled in |
-| `src/**/*.schema.{ts,vibe}`, `src/**/*.contract.{ts,vibe}`, the `Schemas` of `gen/*.effect.vibe` | `.cache/generated/tests/` | `vibestack/testing/generate.ts`, before each package test run on `project()`; no |
+| `src/**/*.schema.{ts,vibe}`, `src/**/*.contract.{ts,vibe}`, the `Schemas` of each `gen/*.effect.vibe` of the package's own areas | `.cache/generated/tests/` | `vibestack/testing/generate.ts`, before each package test run on `project()`; no |
 | Component props and `*.meta.tsx` | Stories, catalog and interaction/accessibility tests in `generated/stories/` | `vibestack/stories`; no |
 | `packages/design-system/tokens.json` | Theme CSS in `packages/design-system/generated/` | `vibestack/design`; no |
 | `vibestack/` | Packaged `spec` command in `dist/` | `pnpm build`; no, included in the package |

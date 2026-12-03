@@ -6,7 +6,7 @@ import { Machine } from "../gen/app__network.effect.vibe";
 import { type Discovery, type Event, type ListAction, type NetworkJoin, helpOffered, listAction, wifiSignInOffered } from "../gen/app__network.ts";
 import { useMachine } from "../gen/app__network.react.ts";
 import { enabled, type Workspace } from "../gen/app__workspace.ts";
-import { networkName, networkStepEvent } from "./NoInternet.tsx";
+import { networkName, networkStepEvent } from "./noInternet.ts";
 import { wifiPlugin } from "./surfacePlugin.ts";
 import { graceWifi } from "./preferencesPlugin.ts";
 import { shallowEqual, useWorkspaceActions, useWorkspaceSelector } from "./useApp.ts";

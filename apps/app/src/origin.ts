@@ -1,3 +1,5 @@
+import { withhold } from "./private.ts";
+
 function hostBaseDomain(hostname: string): string {
   const lower = hostname.toLowerCase();
   if (lower === "localhost" || /^\d{1,3}(?:\.\d{1,3}){3}$/u.test(lower) || lower.startsWith("[")) return lower;
@@ -20,4 +22,15 @@ export function sameSiteOrigin(candidateUrl: string, expectedOrigin: string): bo
   if (current.protocol !== expected.protocol) return false;
   if (current.port !== expected.port) return false;
   return hostBaseDomain(current.hostname) === hostBaseDomain(expected.hostname);
+}
+
+/** @throws {never} */
+export function websiteAddress(target: string): URL | undefined {
+  const url = URL.parse(target.trim());
+  return url && url.protocol === "https:" && !url.username && !url.password &&
+    withhold({ text: url.href, passwords: [] }) === url.href ? url : undefined;
+}
+
+export function site(address: string): string {
+  try { return new URL(address).hostname; } catch { return address; }
 }

@@ -9,13 +9,13 @@ import { useMachine } from "../gen/app__notices.react.ts";
 import type { Setup } from "../gen/app__setup.ts";
 import { enabled, type Workspace } from "../gen/app__workspace.ts";
 import { surfaceOwner } from "./managedReads.vibe";
-import { NetworkMark, networkStepWords, networkStepEvent } from "./NoInternet.tsx";
+import { NetworkMark } from "./NoInternet.tsx";
+import { networkStepEvent, networkStepWords } from "./noInternet.ts";
 import { NoticeHost, Reply } from "./notices.vibe";
 import { OverPage } from "./PageLayer.tsx";
-import { type HomeReminderNotice, type HomeReminders, reminderNotice, shallowEqual, useAccounts, useCalendarActions, useCalendarKeys, useMinute, useRuntime, useSetupSelector, useWorkspaceActions, useWorkspaceSelector, WithCalendars } from "./useApp.ts";
+import { type HomeReminderNotice, reminderNotice, shallowEqual, useAccounts, useCalendarActions, useCalendarKeys, useMinute, useRuntime, useSetupSelector, useWorkspaceActions, useWorkspaceSelector, WithCalendars } from "./useApp.ts";
 
-export type ReminderNotice = HomeReminderNotice;
-export type Reminders = HomeReminders;
+type ReminderNotice = HomeReminderNotice;
 
 export const NoticeLayerContext = createContext<HTMLElement | null>(null);
 

@@ -11,9 +11,9 @@ import type { Outcome as CommitmentOutcome } from "../gen/app__commitment.ts";
 import { showsOutage } from "../gen/app__conversation.ts";
 import type { Pace } from "../gen/app__preferences.ts";
 import type { Connectivity } from "../gen/app__shell.ts";
-import { networkStepWords, networkStepEvent } from "./NoInternet.tsx";
+import { networkStepEvent, networkStepWords } from "./noInternet.ts";
 import type { Setup } from "../gen/app__setup.ts";
-import { canApproveCommitment, currentGuidedNameCorrection, enabled, guidanceVisible, guidedDetails, hasNext, localPasswordCommands, mayGuideReadLink, needsRecoveredPublicTab, nextOutcome, priorGuidedMail, resumeAvailable, type Event as WorkspaceEvent, type GuidedStep, type Workspace } from "../gen/app__workspace.ts";
+import { canApproveCommitment, currentGuidedNameCorrection, enabled, guidanceVisible, guidedDetails, hasNext, localPasswordCommands, mayGuideReadLink, needsRecoveredPublicTab, nextOutcome, priorGuidedMail, readsForTask, resumeAvailable, type Event as WorkspaceEvent, type GuidedStep, type Workspace } from "../gen/app__workspace.ts";
 import type { Interaction } from "../gen/app__interaction.ts";
 import { ReplyControls, replyOfferIsVisible } from "./replyControls.vibe";
 import { CalendarNews } from "./calendar.vibe";
@@ -23,7 +23,7 @@ import { OverPage } from "./PageLayer.tsx";
 import { passwordDirection } from "./passwords.vibe";
 import { VoiceNoticeDialog } from "./VoiceNoticeDialog.tsx";
 import { mayOfferTalk, talkNeedsInternet, SpeechActions, type VoiceNotice } from "./graceSpeech.vibe";
-import { useDraft, useHeard, useKeyboardHeight, useSpoken, usePasswordGuide, useReplyControlsSnapshot, useRuntime, useSetupSelector, useWorkspace, useWorkspaceSelector } from "./useApp.ts";
+import { useDraft, useGraceHand, useHeard, useKeyboardHeight, useSpoken, usePasswordGuide, useReplyControlsSnapshot, useRuntime, useSetupSelector, useWorkspace, useWorkspaceSelector } from "./useApp.ts";
 import { privateFormRecovery } from "./nativePage.vibe";
 import { guidedAuthority, guidedOwner } from "./managedReads.vibe";
 
@@ -560,6 +560,7 @@ function GracePanel({ open, onClosed, onHeightChange }: { open: boolean; onClose
     continueWalkthrough, approveWalkthroughCommitment, declineWalkthroughCommitment, checkCommitmentOutcome, retryCommitmentSave,
   } = useWorkspace();
   const guide = usePasswordGuide();
+  const hand = useGraceHand();
   const runtime = useRuntime();
   const [voiceNotice, setVoiceNotice] = useState<VoiceNotice>();
   const authority = useSetupSelector(selectAuthority);
@@ -723,7 +724,7 @@ function GracePanel({ open, onClosed, onHeightChange }: { open: boolean; onClose
   // spec/app/surface.md, "A Grace control is drawn over the page only after the host routes its rect to Grace"
   return (
     <OverPage aria-hidden={!open || undefined} className={cn(besideRail, "pointer-events-none z-[3]")} style={{ bottom: 6 + keyboard }}>
-      <div ref={reportCompactHeight} className="contents">
+      <div ref={reportCompactHeight} className="contents" />
       <GraceWindow size={expanded ? "expanded" : "compact"} open={open} onClosed={onClosed} height={compactHeight} onHeightChange={onHeightChange}
         aria-busy={busy || undefined}
         expandedHeight={`calc(100dvh - ${12 + keyboard}px)`}
@@ -760,7 +761,7 @@ function GracePanel({ open, onClosed, onHeightChange }: { open: boolean; onClose
           )}
           {(currentOffer?.blocked || unavailable === conversation.generation) &&
             <PageText role="status">Grace can’t complete that action here.</PageText>}
-          {can(observation) && observation.choice.allowed && (
+          {can(observation) && observation.choice.allowed && !readsForTask(workspace) && !hand && (
             <AnswerChips>
               <AnswerChip onClick={() => void send(observation)}>Allow Grace to read this browser</AnswerChip>
             </AnswerChips>
@@ -793,7 +794,6 @@ function GracePanel({ open, onClosed, onHeightChange }: { open: boolean; onClose
           {answers.length > 0 && <AnswerChips>{answers.map((text) => <AnswerChip key={text} onClick={() => void say({ tag: "ChooseAnswer", token: conversation.generation, text })}>{text}</AnswerChip>)}</AnswerChips>}
         </GraceMessages>
       </GraceWindow>
-      </div>
       <VoiceNoticeDialog notice={voiceNotice} continueWith={talk} cancel={cancelVoiceNotice} />
     </OverPage>
   );

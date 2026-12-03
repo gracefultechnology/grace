@@ -2,7 +2,7 @@ import type { ComponentProps, ReactNode } from "react";
 import { cn } from "../lib/cn.ts";
 import { Alert } from "./Alert.tsx";
 import { Button } from "./Button.tsx";
-import { appButton } from "./MailActionStatus.tsx";
+import { appButton } from "./mailActions.ts";
 
 export type MailNoticeProps = Omit<ComponentProps<"div">, "children"> & {
   /** What happened, in a sentence. */

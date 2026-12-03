@@ -156,6 +156,40 @@ pure def hear(c: Conversation, token: int, text: str, owner: AudioOwner, by: Con
   submitted(text, c)
 ```
 
+### Grace never hears herself
+
+Her own voice is never the person's. The microphone opens with the tablet's
+echo cancellation and noise suppression (Android's voice-communication
+capture), so what Grace says through the speaker is removed before it reaches
+recognition and the person can still interrupt her by voice. As a backstop,
+an utterance that starts while Grace speaks, or within `echoTailMs` after she
+finishes, and mostly repeats the words she is saying or just said, is her own
+echo: it is discarded and never shown, heard, answered or counted as unusable,
+and it does not interrupt her. She is interrupted once the words heard are not
+her own. With the switch off, nothing but the on-device wake phrase detector
+listens, and it ignores the microphone while anything plays.
+
+```quint
+pure val echoTailMs = 1500
+```
+
+### A spoken answer is a clear yes or no or the words of an offered answer
+
+While a question with answer chips waits, a spoken reply answers it only when
+it says the words of exactly one chip, or is a clear yes or a clear no and
+exactly one chip begins that way. A reply that only repeats words of the
+question or of a chip, such as "open Chase" to "Shall I open the internet and
+go to Chase?", or mixes yes and no, is unclear: Grace asks once more and keeps
+the chips (as for unusable speech), and never acts on it (PRD: a low-confidence
+yes asks again). Anything else is a new request in her own words. Her heard
+words are what the transcript shows as her message, before Grace does anything.
+
+```quint
+type SpokenReply = SaysOneAnswer | ClearYesOrNo | UnclearAnswer | NewRequest
+pure def unclearSpokenAnswer(c: Conversation, reply: SpokenReply): bool =
+  c.question and c.answers.length() > 0 and reply == UnclearAnswer
+```
+
 ### A tapped answer is one of the offered answers and preserves whether the microphone was active
 
 An answer belongs to the current visible question and current generation, and
@@ -279,8 +313,8 @@ pure def sometimesSpeechPaused(c: Conversation): bool = c.turn == Paused
 
 ### Barge-in records how much of Grace's reply was spoken
 
-When the person starts talking over Grace in a voice exchange, the runtime
-stops her speech and reports how many words of her latest reply were spoken
+When the person starts talking over Grace in a voice exchange, and the words
+heard are not Grace's own echo, the runtime stops her speech and reports how many words of her latest reply were spoken
 (prototype 1341–1344; PRD VOICE 02 preserves delivered text). Grace keeps
 listening for the complete utterance under the same generation. The written
 reply stays whole; the transcript marks where she was cut off, and the
@@ -352,17 +386,36 @@ Silence, understandable ambiguity and recognition failure are distinct. The
 first unusable utterance asks once; the second turns capture off and offers
 the existing Talk and Type controls. No guessed request is emitted. The repeat
 request is a question, so Grace listens for its answer as for any question.
+An unclear answer to a question with answer chips is unusable too; Grace then
+asks for the answer again and keeps the same chips, so one tap or one clear
+word still answers it, and after a second unclear answer the chips stay on
+screen with the microphone off. Those retry prompts do not replace the original
+question.
 
 ```quint
 pure def canUnusableSpeech(c: Conversation, token: int, owner: AudioOwner, by: ConversationActor): bool =
   by == ConversationRuntime and c.voice and c.turn == Listening and
   token == c.generation and owner == HumanAudio and c.unusable < 2
+pure def keepsAnswers(c: Conversation): bool = c.question and c.answers.length() > 0
+pure def unusablePrompt(text: str): bool =
+  text == "I didn't catch your answer. Could you say it again, or tap it?" or
+  text == "Tap your answer, or tap Talk to try again." or
+  text == "I didn't catch that. Could you say it again?" or
+  text == "Use Type, or tap Talk to try again."
+pure def currentQuestionText(c: Conversation): str =
+  if (keepsAnswers(c))
+    c.messages.foldl("", (latest, message) =>
+      if (message.author == GraceMessage and not(toldByTablet(message.text)) and not(unusablePrompt(message.text))) message.text else latest)
+  else ""
 pure def unusableSpeech(c: Conversation, token: int, owner: AudioOwner, by: ConversationActor): Conversation =
   { ...appended(GraceMessage,
-      if (c.unusable == 0) "I didn't catch that. Could you say it again?" else "Use Type, or tap Talk to try again.", c),
+      if (c.unusable == 0)
+        (if (keepsAnswers(c)) "I didn't catch your answer. Could you say it again, or tap it?" else "I didn't catch that. Could you say it again?")
+      else
+        (if (keepsAnswers(c)) "Tap your answer, or tap Talk to try again." else "Use Type, or tap Talk to try again."), c),
     unusable: c.unusable + 1, generation: c.generation + 1,
     voice: c.unusable == 0, turn: if (c.unusable == 0) Speaking else Ready,
-    question: c.unusable == 0, answers: List() }
+    question: c.unusable == 0 or keepsAnswers(c), answers: if (keepsAnswers(c)) c.answers else List() }
 
 pure def alwaysRecognitionRetriesAreBounded(c: Conversation): bool =
   c.unusable >= 0 and c.unusable <= 2 and (c.unusable == 2 implies not(c.voice))
@@ -759,15 +812,18 @@ Email's or Settings' "Ask Grace to help" or Home Calendar's "Ask Grace to
 add to your calendar.", starts a turn that is hers, marked
 `AskedForHelp`: only she can start it, and the host tells Grace what she
 asked help with. These other turns add no message in her name, retire an open question
-without answering it and start only while Grace is idle with the microphone off. Whether the current turn was hers is what the request
+without answering it and start only while Grace is idle with the microphone off. A page
+event may also start while Grace is listening, so that once a website Grace opened has
+loaded she says what is open and the one next step; it ends that listening. Whether the current turn was hers is what the request
 record reads: Ask Grace is a tap of hers, and nothing the host starts is.
 
 ```quint
 pure def canHostTurn(c: Conversation, origin: TurnOrigin, by: ConversationActor): bool =
   (if (origin == AskedForHelp) by == ConversationUser else by == ConversationRuntime) and
-  origin != HerRequest and origin != OpeningLine and c.turn == Ready and not(c.voice)
+  origin != HerRequest and origin != OpeningLine and
+  ((c.turn == Ready and not(c.voice)) or (origin == PageEvent and c.turn == Listening))
 pure def hostTurn(c: Conversation, origin: TurnOrigin, by: ConversationActor): Conversation =
-  { ...c, turn: Thinking, generation: c.generation + 1, streamed: 0, origin: origin,
+  { ...c, turn: Thinking, voice: false, generation: c.generation + 1, streamed: 0, origin: origin,
     question: false, answers: List() }
 pure def stepHostTurnsNeverSpeakForHer(before: Conversation, via: str, after: Conversation): bool =
   via == "hostTurn" implies after.messages == before.messages and after.origin != HerRequest and

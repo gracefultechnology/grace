@@ -2,9 +2,8 @@
 // spec/app/wake.md, "Settings and the sleep screen say when wake detection is unavailable"
 // spec/app/shell.md, "Offline, Ask Grace opens a note instead of Grace"
 // spec/app/shell.md, "Story: Reach everyday tasks from Home"; spec/app/mailboxes.md, "Story: See all my email in one place"; spec/app/calendars.md, "Home and the sleep screen show the next saved appointments"; spec/app/workspace.md, "Home, native controls and Close have explicit interruption semantics"; spec/app/deviceKeys.md, "Story: Step back inside Grace before leaving"
-import { createClefDecisionsClient } from "@elizaos/cloud";
-import { AppWindow, AskGraceButton, besideRail, Button, CaptionStrip, type CaptionStripProps, HomeScreen, type HomeScreenProps, ListRow, PortalContainerProvider, Rail, RailButton, RailPopover, SleepScreen, Slider, Spinner, TextScale, WifiSignal, WifiSlash, cn } from "@repo/ui";
-import { Effect, ManagedRuntime } from "effect";
+import { AppWindow, AskGraceButton, besideRail, Button, CaptionStrip, type CaptionStripProps, GraceCursor, HomeScreen, type HomeScreenProps, ListRow, PortalContainerProvider, Rail, RailButton, RailPopover, SleepScreen, Slider, Spinner, TextScale, WifiSignal, WifiSlash, WorkingLabel, cn } from "@repo/ui";
+import { Effect } from "effect";
 import { CalendarDays, Check, House, KeyRound, Mail, Settings as Gear, Volume2, VolumeX } from "lucide-react";
 import { type ReactNode, Suspense, useCallback, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { type Assistance, keyboardCaptionVisible } from "../gen/app__assistant.ts";
@@ -17,24 +16,24 @@ import type { Connectivity, RailPopover as Popover, Surface } from "../gen/app__
 import { sleepHint } from "../gen/app__wake.ts";
 import { type Event as WebsiteEvent, type WebsiteRequests, presented } from "../gen/app__websiteRequests.ts";
 import { canChangeLifecycle, enabled, privateSurfaceActive, type Event as WorkspaceEvent, type Workspace } from "../gen/app__workspace.ts";
-import { agentPlugin } from "./agentPlugin.ts";
-import { application } from "./app.vibe";
 import { Browser } from "./Browser.tsx";
-import { appointmentWeekday, Calendar, hostedAppointmentDate, hostedAppointmentDisplay } from "./Calendar.tsx";
+import { Calendar } from "./Calendar.tsx";
+import { appointmentWeekday, hostedAppointmentDate, hostedAppointmentDisplay } from "./calendarDisplay.ts";
 import { dayOf, relative, timeLabel } from "./calendar.vibe";
 import { Email } from "./Email.tsx";
 import { Files } from "./Files.tsx";
 import { Grace } from "./Grace.tsx";
 import { ManagedRead } from "./ManagedRead.tsx";
 import { type HomeCards, ManagedReads, surfaceOwner } from "./managedReads.vibe";
-import { NetworkMark, networkReading, networkStepWords, networkStepEvent } from "./NoInternet.tsx";
+import { NetworkMark } from "./NoInternet.tsx";
+import { networkReading, networkStepEvent, networkStepWords } from "./noInternet.ts";
 import { showJoinedNetwork, showNetworkList } from "./Wifi.tsx";
 import { NoticeLayerContext, Notices } from "./Notices.tsx";
 import { OverPage, PageBackdrop, PageMeasurer } from "./PageLayer.tsx";
 import { PasswordsApp } from "./PasswordsApp.tsx";
 import { Settings } from "./Settings.tsx";
 import { signalBars } from "./wifi.vibe";
-import { desktopHost, devicePlugin, passwordClient, wifiPlugin } from "./surfacePlugin.ts";
+import { wifiPlugin } from "./surfacePlugin.ts";
 import { homeFilesHint, homeFilesStatus, internetStatusShown, passwordsCard, type SavedPasswords } from "../gen/app__shell.ts";
 import {
   RuntimeContext,
@@ -70,8 +69,10 @@ import {
   WithCalendars,
   WithMailboxes,
   workspaceActionsFor,
+  useGraceHand,
 } from "./useApp.ts";
-import { site } from "./WebsiteRequests.tsx";
+import type { GraceHand } from "./walkthrough.vibe";
+import { site } from "./origin.ts";
 
 // spec/app/deviceKeys.md, "Each Back action is one event its guard allows"
 const websiteBackEvents: Record<"CancelClearData" | "DismissWebsiteRequest", (r: WebsiteRequests) => WebsiteEvent> = {
@@ -750,6 +751,7 @@ function Screen() {
             {!slice.privateSurface && !slice.sleeping && <div ref={setNoticeLayer} className="group/notices contents"><Notices keyboard={keyboard} /></div>}
             {slice.showCaption && <CaptionSection keyboard={keyboard} />}
             {!slice.privateSurface && !slice.websiteKeyboard && !slice.sleeping && <Grace onHeightChange={setGraceHeight} />}
+            {!slice.privateSurface && !slice.sleeping && <GraceHandLayer />}
           </PortalContainerProvider></NoticeLayerContext>
           {portalActive && <OverPage aria-hidden className="fixed inset-0 z-[29] pointer-events-none" />}
           <div ref={bindPortal} className="relative z-30 isolate" />
@@ -760,22 +762,84 @@ function Screen() {
   );
 }
 
-export function createAppRuntime(native: boolean): Runtime {
-  const desktop = native ? undefined : desktopHost();
-  if (desktop !== undefined) {
-    const guideDecision = desktop.guideDecision ?? createClefDecisionsClient({
-      baseUrl: desktop.cloud.url,
-      headers: () => ({ Authorization: `Bearer ${desktop.cloud.key}` }),
-    });
-    return ManagedRuntime.make(application(desktop.surface, wifiPlugin, {
-      native: false,
-      cloud: desktop.cloud,
-      guideDecision,
-      agent: agentPlugin,
-      vault: passwordClient,
-    }));
+type HandPosition = {
+  readonly x: number;
+  readonly y: number;
+  readonly top: boolean;
+  readonly field?: { readonly left: number; readonly bottom: number };
+};
+
+function handTarget(target: GraceHand["target"]): Element | undefined {
+  const named = (role: string, name: string) => [...document.querySelectorAll(role === "button" ? "button, [role=button]" : "input")]
+    .find((element) => (element.getAttribute("aria-label") ?? element.textContent ?? "").trim() === name && element.getClientRects().length > 0);
+  switch (target) {
+    case "collapse": return named("button", "Collapse");
+    case "internet": return named("button", "Internet");
+    case "address": return named("input", "Address");
+    case "go": return named("button", "Go");
   }
-  return ManagedRuntime.make(application(devicePlugin, wifiPlugin, { native, agent: agentPlugin, vault: passwordClient }));
+}
+
+function sameHandPosition(a: HandPosition | undefined, b: HandPosition | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.x === b.x && a.y === b.y && a.top === b.top &&
+    a.field?.left === b.field?.left && a.field?.bottom === b.field?.bottom;
+}
+
+function measureHandPosition(target: GraceHand["target"]): HandPosition | undefined {
+  const box = handTarget(target)?.getBoundingClientRect();
+  if (!box) return undefined;
+  const fieldBox = target === "address" ? handTarget("address")?.getBoundingClientRect() : undefined;
+  return {
+    x: box.left + box.width / 2,
+    y: box.top + box.height / 2,
+    top: target === "collapse",
+    ...(fieldBox ? { field: { left: fieldBox.left, bottom: fieldBox.bottom } } : {}),
+  };
+}
+
+function createHandPositionStore(target: GraceHand["target"] | undefined) {
+  let snapshot: HandPosition | undefined = target ? measureHandPosition(target) : undefined;
+  const subscribe = (notify: () => void) => {
+    if (!target) return () => {};
+    const check = () => {
+      const next = measureHandPosition(target);
+      if (sameHandPosition(snapshot, next)) return;
+      snapshot = next;
+      notify();
+    };
+    const mutations = new MutationObserver(check);
+    mutations.observe(document.body, { childList: true, subtree: true, attributes: true });
+    const resize = new ResizeObserver(check);
+    resize.observe(document.body);
+    window.addEventListener("resize", check);
+    document.addEventListener("transitionend", check);
+    check();
+    return () => {
+      mutations.disconnect();
+      resize.disconnect();
+      window.removeEventListener("resize", check);
+      document.removeEventListener("transitionend", check);
+    };
+  };
+  return { subscribe, get: () => snapshot };
+}
+
+function GraceHandLayer() {
+  const hand = useGraceHand();
+  const target = hand?.target;
+  const store = useMemo(() => createHandPositionStore(target), [target]);
+  const at = useSyncExternalStore(store.subscribe, store.get, store.get);
+  if (!hand || !at) return null;
+  return (
+    <>
+      {hand.typed !== undefined && at.field && (
+        <WorkingLabel text="Grace is typing" placement="below" className="absolute z-6" style={{ left: at.field.left + 24, top: at.field.bottom + 12 }} />
+      )}
+      <GraceCursor aria-label="Grace is working" x={at.x} y={at.y} pressed={hand.pressed} top={at.top} flip={at.x > window.innerWidth - 240} />
+    </>
+  );
 }
 
 const loadingScreen = (

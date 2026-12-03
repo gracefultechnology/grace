@@ -4,6 +4,7 @@ import { createContext, createElement, type ReactNode, use, useMemo, useState, u
 import type { Accounts as AccountsState, Event as AccountEvent } from "../gen/app__accounts.ts";
 import { Machine as Accounts } from "../gen/app__accounts.effect.vibe";
 import { useMachine as useAccountsMachine } from "../gen/app__accounts.react.ts";
+import { sentBy } from "./actors.auth.vibe";
 import { type Event as CalendarEvent, Machine as CalendarMachine } from "../gen/app__calendarView.effect.vibe";
 import { useMachine as useCalendarMachine } from "../gen/app__calendarView.react.ts";
 import type { Event as MailEvent } from "../gen/app__email.effect.vibe";
@@ -47,12 +48,11 @@ import type { MailContent } from "./connector.vibe";
 import { Instances, type Updated } from "./instances.vibe";
 import { type Board, Mail } from "./mail.vibe";
 import { PageHost } from "./page.vibe";
-import { Walkthrough } from "./walkthrough.vibe";
+import { type GraceHand, Walkthrough } from "./walkthrough.vibe";
 import type { NoticeServices } from "./notices.vibe";
 import type { EntryDetails } from "../gen/app__calendar.ts";
 import { type CalendarSource, type CalRow, homeCalendarHint, homeCalendarStatus, type HomeCalendarStatus, managedHomeCalendarStatus, shownReminders, tabletKey, upcoming } from "../gen/app__calendars.ts";
 import { type HomeMailStatus, type MailSource, type Row as MailRow, homeRows, homeStatus, managedHomeStatus, showsMail } from "../gen/app__mailboxes.ts";
-import { sentBy } from "./actors.auth.vibe";
 
 export type Runtime = ManagedRuntime.ManagedRuntime<Workspaces | PageLayers | WebsiteRequests | PageHost | Keyboard | Setup | AccountActions | ManagedReads | FileLibrary | SpeechActions | PasswordView | Passwords | ReplyControls | Agent | Conversation | BrowserGuide | GuidedRecovery | Walkthrough | CalendarNews | Accounts | Proposal | Instances | SignIns | NoticeServices | Library | MailChoices, never>;
 type RuntimeEnv = Runtime extends ManagedRuntime.ManagedRuntime<infer Env, never> ? Env : never;
@@ -258,6 +258,7 @@ const managedHomeChanges = Stream.unwrap(Effect.map(ManagedReads, (reads) => rea
 const autofillSetupChanges = Stream.unwrap(Effect.map(Passwords, (passwords) => SubscriptionRef.changes(passwords.autofillSetupAvailable)));
 const savedPasswordsChanges = Stream.unwrap(Effect.map(Passwords, (passwords) => passwords.saved));
 const replyOfferChanges = Stream.unwrap(Effect.map(ReplyControls, (controls) => controls.state));
+const graceHandChanges = Stream.unwrap(Effect.map(Walkthrough, (walkthrough) => walkthrough.hand));
 const wakeStatusChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => SubscriptionRef.changes(speech.wakeStatus)));
 const heardChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => SubscriptionRef.changes(speech.heard)));
 const spokenChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => SubscriptionRef.changes(speech.spoken)));
@@ -276,6 +277,7 @@ const fileLibraryHomeStores = new WeakMap<Runtime, ValueStore<FileHome | undefin
 const managedReadsStores = new WeakMap<Runtime, ValueStore<ManagedSnapshot>>();
 const managedHomeStores = new WeakMap<Runtime, ValueStore<HomeCards | undefined>>();
 const replyOfferStores = new WeakMap<Runtime, ValueStore<ReplyOffer | undefined>>();
+const graceHandStores = new WeakMap<Runtime, ValueStore<GraceHand | undefined>>();
 const wakeStatusStores = new WeakMap<Runtime, ValueStore<WakeStatus>>();
 const heardStores = new WeakMap<Runtime, ValueStore<Heard>>();
 const spokenStores = new WeakMap<Runtime, ValueStore<Spoken>>();
@@ -321,6 +323,10 @@ function managedReadsStoreFor(runtime: Runtime) {
 
 function managedHomeStoreFor(runtime: Runtime) {
   return createReadStreamStore(managedHomeStores, runtime, () => runtime.runSync(Effect.flatMap(ManagedReads, (managed) => managed.homeCards())), managedHomeChanges);
+}
+
+function graceHandStoreFor(runtime: Runtime) {
+  return createReadStreamStore(graceHandStores, runtime, () => runtime.runSync(Effect.flatMap(Walkthrough, (walkthrough) => walkthrough.currentHand())), graceHandChanges);
 }
 
 function replyOfferStoreFor(runtime: Runtime) {
@@ -827,6 +833,11 @@ export function useManagedReadsSnapshot(): ManagedSnapshot {
 
 export function useManagedHomeCardsSnapshot(): HomeCards | undefined {
   const store = managedHomeStoreFor(useRuntime());
+  return useSyncExternalStore(store.subscribe, store.get, store.get);
+}
+
+export function useGraceHand(): GraceHand | undefined {
+  const store = graceHandStoreFor(useRuntime());
   return useSyncExternalStore(store.subscribe, store.get, store.get);
 }
 

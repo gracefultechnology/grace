@@ -1,6 +1,7 @@
 // spec/app/surface.md, "Story: Use the website under Grace's controls"; spec/app/websiteRequests.md, "Story: Decide what a website may use"; spec/app/websiteRequests.md, "Story: Stay signed in to my websites"; spec/app/deviceKeys.md, "Story: Step back inside Grace before leaving"; spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/browser.md, "A load that ends at another address records where the page really is"; spec/app/workspace.md, "A read plan offered in chat waits for the person to start it"; spec/app/browser.md, "The padlock shows only on a page that loaded over a secure connection"; spec/app/shell.md, "Passwords offers Grace’s help while none are saved, then says only that some are kept on this tablet"; spec/app/shell.md, "Files says No photos yet, and how photos arrive while it holds nothing"
 // The native page plugin is native code and cannot run in a browser: it is faked once, at its boundary.
 // Each routing request waits until the test answers it, as the native router answers after a round trip.
+import { sentBy } from "../src/actors.auth.vibe";
 import { Effect, Fiber, Latch, Layer, ManagedRuntime, Option, Result, Schema } from "effect";
 import { TestClock } from "effect/testing";
 import { act } from "react";
@@ -16,7 +17,8 @@ import type { EmbeddedAgent } from "../src/agentPlugin.ts";
 import { agentTextLimit, personSays, tabletShows } from "../src/agentTurn.ts";
 import { PasswordsClientError } from "@elizaos/os-bridges";
 import character from "../agent/character.json" with { type: "json" };
-import { App, createAppRuntime } from "../src/App.tsx";
+import { App } from "../src/App.tsx";
+import { createAppRuntime } from "../src/runtime.ts";
 import { PasswordBackupConsent } from "../src/PasswordBackupConsent.tsx";
 import { application } from "../src/app.vibe";
 import { Conversation } from "../src/conversation.vibe";
@@ -32,7 +34,6 @@ import { pageCommand } from "@elizaos/os/browser/runtime/page-command.mjs";
 import readVisiblePage from "@elizaos/os/android/browser-surface/resources/read-page.js?raw";
 import { actOnScreen, browserAccountResponse, browserBillingSnapshot, fixtureListener, mount, signInToGrace, tapHomeCalendar, tabletView, wakeBoundary } from "./screen.tsx";
 import "../src/main.css";
-import { sentBy } from "../src/actors.auth.vibe";
 const hello = () => openingLine(false, new Date().getHours());
 
 type Rect = { x: number; y: number; width: number; height: number };
@@ -1712,7 +1713,7 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
       const question = "Shall I call Anne?";
       const chips = ["Yes, call Anne now", "Not now"];
       const asked = JSON.stringify({ text: question, isQuestion: true, answers: chips });
-      const said = ["Call Anne for me", "Yes, please", "Call Anne again", "Call Anne once more", "Mute the next reply", "Read another question", "Read the last question"];
+      const said = ["Call Anne for me", "Yes, please", "Call Anne again", "Phone my sister", "Mute the next reply", "Read another question", "Read the last question"];
       const done = "I’ll ring her now.";
       const micOff = page.getByRole("switch", { name: "Mic off" });
       const talk = async () => {
@@ -1731,6 +1732,42 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
       await expect.element(page.getByRole("button", { name: chips[0] })).toBeEnabled();
       nextTranscript = said[1];
       await expect.poll(() => texts()).toEqual([greeting, voiceInput, voiceOutput, said[0], question, said[1], done]);
+      // spec/app/conversation.md, "Grace never hears herself"; spec/app/conversation.md, "A spoken answer is a clear yes or no or the words of an offered answer"
+      const heard = async (words: string) => {
+        nextTranscript = words;
+        await expect.poll(() => nextTranscript).toBe("");
+      };
+      const pastEchoTail = () => Effect.runPromise(Effect.sleep("2 seconds"));
+      const unclear = "I didn't catch your answer. Could you say it again, or tap it?";
+      replies.push(asked, done);
+      await expect.poll(() => conversation().turn).toBe("Listening");
+      holdComplete = true;
+      await heard("Ring Anne for me");
+      await expect.poll(() => [conversation().turn, texts().at(-1)]).toEqual(["Speaking", question]);
+      await heard("Shall I call Anne");
+      await pastEchoTail();
+      expect([conversation().turn, texts().at(-1), conversation().interrupted.length]).toEqual(["Speaking", question, 0]);
+      holdComplete = false;
+      await act(() => Promise.resolve(release()));
+      await expect.poll(() => conversation().turn).toBe("Listening");
+      await pastEchoTail();
+      await heard("Call Anne");
+      await expect.poll(() => [texts().at(-1), conversation().answers]).toEqual([unclear, chips]);
+      await expect.element(page.getByRole("button", { name: chips[0] })).toBeEnabled();
+      await expect.poll(() => conversation().turn).toBe("Listening");
+      await pastEchoTail();
+      await heard("Yes");
+      await expect.poll(() => texts().slice(-5)).toEqual(["Ring Anne for me", question, unclear, "Yes", done]);
+      const story = "Anne called this morning to say she will visit on Sunday with the children.";
+      replies.push(JSON.stringify({ text: story, isQuestion: false, answers: [] }));
+      await expect.poll(() => conversation().turn).toBe("Listening");
+      holdComplete = true;
+      await pastEchoTail();
+      await heard("What did Anne say");
+      await expect.poll(() => [conversation().turn, texts().at(-1)]).toEqual(["Speaking", story]);
+      holdComplete = false;
+      await heard("Wait, when is that");
+      await expect.poll(() => [conversation().interrupted.length, texts().slice(-3)]).toEqual([1, [story, "Wait, when is that", voiceOutput]]);
       await expect.poll(() => [conversation().turn, conversation().voice, tracks()]).toEqual(["Listening", true, ["ended", "live"]]);
       await stopMic(2);
       expect(conversation().voice).toBe(false);
@@ -1807,10 +1844,10 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
       await expect.poll(() => tracks()).toEqual(Array(9).fill("ended"));
       await expect.poll(() => calls).toEqual([...sessions, ...speechSession, ...speechSession]);
       expect(texts()).toEqual(transcript);
-      expect(requests.map(({ body }) => sentTurn(body).said)).toEqual([voiceInput, ...said]);
+      expect(requests.map(({ body }) => sentTurn(body).said)).toEqual([voiceInput, ...said.slice(0, 2), "Ring Anne for me", "Yes", "What did Anne say", "Wait, when is that", ...said.slice(2)]);
       expect(created).toHaveLength(1);
       expect(refused).toEqual([]);
-      expect(phrases).toEqual([voiceOutput, question, done, ...Array.from({ length: 5 }, () => question), welcome]);
+      expect(phrases).toEqual([voiceOutput, question, done, question, unclear, done, story, voiceOutput, ...Array.from({ length: 5 }, () => question), welcome]);
       return;
     }
     if (journey === "Keep private card inputs out of chat") {

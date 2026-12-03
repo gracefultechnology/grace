@@ -343,6 +343,10 @@ in place of `machine()`, over a `KeyValueStore` layer (`layerFileSystem`,
 sender parameter named `by`, authenticate that sender in your shell and pass
 it separately ([`shell` skill](.agents/skills/shell/SKILL.md)).
 
+`pnpm dev` keeps the app on `localhost`. Studio's App drawer finds the app where a dev server of the project answers on this computer (on Vite's ports 5173 to 5192, whoever started it, or where Studio started it), looking when the drawer opens, when Studio starts or stops the app, and when you ask it to look again, and shows how a device opens it: while it answers on the network, as under `pnpm cli device`, its address and a QR code; otherwise the `pnpm cli device` commands for a phone, the iOS Simulator and an Android emulator. While the app is on the network over http, the simulator commands reuse that server; over https they start one of their own on `127.0.0.1`. Studio never puts the app on the network itself.
+
+Studio prints its address (`studio: http://localhost:4321/…`, or the next free port) and, while it serves, names it in `.studio/serving.json`, where an agent finds it. Started again while that Studio still answers, as by a second `pnpm dev`, it shows and opens that address and starts no second one. `spec studio --open` opens the browser even when its output is not a terminal, as under `pnpm dev`.
+
 | Write | In | Following |
 |---|---|---|
 | HTTP, storage and other I/O | `src/*.vibe` | the [`shell` skill](.agents/skills/shell/SKILL.md) |
@@ -426,6 +430,40 @@ types stage; a spec-only package reports that there is no code to typecheck. To 
 with `tsc`; it has no dependencies. `gen/*.effect.vibe` needs the VibeLang
 toolchain.
 
+## Configuration
+
+Configure Vibestack in an optional root `vibestack.json` (or under `"vibestack"` in `package.json`):
+
+```json
+{
+  "mode": "vibelang",
+  "spec": {
+    "dir": "spec",
+    "exclude": ["models", "product"],
+    "owners": { "assistant": "packages/plugin-assistant" }
+  },
+  "cacheDir": ".spec-cache",
+  "stages": { "types": "vibelang", "tests": "vitest", "explore": "auto" },
+  "signOff": false
+}
+```
+
+`signOff` (default `false`) decides who records the review in `spec/lock.json`.
+Off, a `pnpm check` that passes every other stage, with every story given rules
+and every rule its Quint, records what moved itself and prints it under
+`review`; a push is never held for a separate sign-off. On, each changed
+story, rule and contract stays a failing `review` item until a person reads it
+and runs `pnpm accept`. Obligations that are simulated only are recorded by
+`pnpm accept unproved` in either case.
+
+Run `pnpm check --frozen` in CI: it records nothing and fails, naming each
+item, wherever a check would have changed `spec/lock.json`, so a pull request
+cannot merge with a review its author's check never recorded. A project, or a
+workspace package that checks a spec tree of its own, that already has reviews
+in `spec/lock.json` and names no `signOff` is told once, by name, by the
+`vibestack upgrade` that takes it past 0.3.0, that the default is now `false`;
+set `"signOff": true` there to keep signing off each review.
+
 ## Commands
 
 `<dir>` is any project directory containing `spec/`; it defaults to the
@@ -435,7 +473,8 @@ current one. Installed as a package, use `pnpm exec spec <command> [<dir>]`.
 |---|---|
 | `pnpm dev` | Starts Studio on this project and every workspace package's `dev` script, together |
 | `pnpm studio [<dir>]` | Opens Studio alone, on one project |
-| `pnpm check [<dir>] [--json]` | Checks spec, source and tests, and explores each page; ends with a `next:` line ([JSON shape](CONTRIBUTING.md#changing-the-tools)) |
+| `pnpm cli device [--app <path>] [--port <number>] [--host <address>] [--ios] [--android] [--target <device>] [--https]` | Serves the app on the local network with hot reload and prints its address and QR code for a phone on the same Wi-Fi, or opens it in an iOS Simulator / Android emulator |
+| `pnpm check [<dir>] [--json] [--frozen]` | Checks spec, source and tests, and explores each page; ends with a `next:` line ([JSON shape](CONTRIBUTING.md#changing-the-tools)) |
 | `pnpm quick` | Types, lint and tests of what changed |
 | `pnpm verify` | Everything CI runs: build, types, tests, browser tests, checks, lint, Knip, Madge, jscpd and the selftest, for every workspace package |
 | `pnpm gen [<dir>]` | Generates `gen/` only |
@@ -447,6 +486,7 @@ current one. Installed as a package, use `pnpm exec spec <command> [<dir>]`.
 | `pnpm demo` | Runs the order example's scripted checkout session |
 | `pnpm selftest` | Breaks the pipeline one way at a time and checks each break is caught, checks what the documents name, and installs and checks every example, as three cached tasks |
 | `pnpm build` | Compiles the tools into `dist/`, the packaged `spec` command |
+| `pnpm exec vibestack remote <command>` | Runs this repository's builds, tests, checks and dev servers on boat.dev or SSH boxes; after `setup`, also `vibestack-remote <command>`; see [Remote boxes](#remote-boxes) |
 
 | Exit code | Means |
 |---|---|
@@ -465,6 +505,167 @@ reports user-assisted checks and official landing and no-action scores.
 Task 277 asks for “batteries for iphone 13,” while the official URL expects
 “iphone 13.” The journey keeps the full requested phrase and the evaluator
 keeps its original reference.
+
+## Remote boxes
+
+Twenty agents running `pnpm check` at once will saturate any laptop. `vibestack remote`
+moves the heavy work (installs, builds, tests, Quint model checking, Dafny proofs, browser
+tests, dev servers) to remote Linux boxes. Agents keep running locally and type the same
+commands; nothing in Claude Code, Codex or Antigravity changes.
+
+```sh
+pnpm exec vibestack remote setup          # once per machine, from any directory: the client, the pnpm/npx/pnpx/vsr
+                                          # shims and vibestack-remote in ~/.local/bin, and a block in ~/.zshenv and
+                                          # ~/.bash_profile that keeps them in front of nvm; rerun after updating vibestack
+vibestack-remote add boat                 # boat.dev sandboxes: installs the CLI, logs in, records the largest box your plan allows
+vibestack-remote enable                   # once per repository: every worktree of it now runs remotely
+pnpm check                                # runs on the box; output, exit code and files it writes come back
+pnpm dev                                  # runs on the box; prints [remote] http://localhost:5173
+```
+
+- **Where.** `add boat` gives each worktree its own boat.dev sandbox (x86_64 Ubuntu),
+  sized from the project's largest memory need. The boat plan sets the ceiling: the
+  $20 plan offers up to `large` (8 vCPU, 16 GB), `xlarge` (16 vCPU, 32 GB) needs the
+  $100 plan. `add ssh <host>` adds an always-on box you reach over SSH (a Hetzner
+  dedicated server, exe.dev, any VM); worktrees stick to the box with the most free
+  memory. Both kinds can be configured; `enable --provider <name>` picks one.
+- **Cost.** One sandbox per worktree, created by its first command and stopped 30
+  minutes after its last ends (the box keeps itself on while a command runs; if it prints
+  `[remote] the box cannot keep itself on`, only a connected client does, so stay attached
+  to a long run); the next command resumes it in seconds. `large` bills at
+  twice the rate of `default` (4 vCPU, 8 GB), so keep `memoryGb` honest. New worktrees
+  start from the repository's image, a saved copy of a warmed sandbox, re-saved in the
+  background after a green run when it has fallen behind (at most every 6 hours; a failed
+  save is printed by the next run); `vibestack-remote template --refresh` saves one now. A
+  save keeps the image it replaced until the next save removes it.
+- **Sync.** Before each command the worktree (tracked, untracked and the `include`
+  files below) is snapshotted as a git commit with a private index and pushed over one
+  multiplexed SSH connection; only new objects travel. Commits origin has never cross
+  your link: a box that lacks them fetches them from GitHub itself, asking the client
+  for your `gh` token for that fetch only (it is never stored), and your machine sends
+  only its own commits. It refuses to upload more than 50 MB of history the box lacks
+  (one that could not fetch origin, or made from an old image), runs nothing and says
+  why; `VSR_UPLOAD_HISTORY=1` before the command uploads it. The box rewrites only the
+  files that changed, at the same absolute path as on your machine, so error paths are
+  real local paths and mtime caches stay warm. Files the command writes (the lockfile,
+  snapshots, and ignored files matching `outputs`, by default `gen/**`) come back when it
+  exits; a file you edited meanwhile keeps your version and the box's copy is saved under
+  `.git/vibestack-remote/kept/`. Files matching `lazyOutputs` (by default
+  `gen/traces/**`, often thousands of files) stay on the box, and one `[remote]` line says
+  how many when that changed; `vsr pull` brings them all back, `vsr pull '<glob>'` the
+  ones you need (globs relative to the current directory), with the same rule for files
+  you edited. Dev servers also get your edits
+  live. SSH compresses the traffic, which matters most on a slow link.
+- **Git stays local.** Commit and push as usual; the box never pushes.
+- **Like a local process, that survives you.** Piped stdin reaches the command and Ctrl-C
+  stops it. The command runs on the box as a job, detached from the SSH connection and
+  from the client: when the connection drops it keeps running, and the client reconnects
+  and receives the output it missed, exactly once; after 30 minutes awake without the box
+  (a sleep of your machine does not count) it detaches (exit 75), the run still going.
+  Without a network it asks boat again for a minute before it gives up. SIGTERM or
+  SIGHUP (an agent's tool timeout, a closed terminal) detaches a check, build or test: it
+  keeps running and the client exits 75. Running the same command again on the same files
+  picks it up, live or finished, with the last 400 lines it wrote so far and its exit
+  code, whether or not you committed those files meanwhile, for an hour after it ended;
+  later the same command runs anew, and `vsr attach` collects it for 7 days. Once one
+  command has taken its exit, the same command runs anew: a
+  retry is never served a result it may already have had. `vsr attach` picks up the newest run whatever the files are now and
+  shows all its output (`--tail N`: its last N lines). Several commands can follow one
+  run, and each gets its exit code. A run whose box worktree another command moved to
+  other files is never picked up: it goes on, on a mix of both, says so, and its files
+  are not brought back; the same command run again replaces it. A newer
+  start of the same command in the same directory on changed files (a new log or scratch
+  file in the worktree counts) stops an older one no client is following and says which
+  run it replaced; a run that was replaced or cancelled is not kept, so asking for it
+  again runs it from the beginning. A dev server (`watch`) stops on any signal, 12 hours
+  (`detachHours`) after its client went silent, and when its script is started again in
+  that directory while no client follows it. Any other command detaches like a check, so
+  a server started without `watch` (`pnpm exec vite`, `vsr node server.js`) keeps running
+  after a signal until it has done nothing for 10 minutes with no client, as a server
+  nobody can reach: give its script `watch: true` or stop it with `vsr cancel`.
+- **Exit code.** Always the command's own. Files that could not be brought back are a
+  `[remote]` line, and the next run brings them.
+- **Ports.** Ports a command listens on are forwarded to `localhost` while it runs,
+  on the same port when it is free here. Dev servers (`watch`) print the forwarded URL as
+  `[remote] http://localhost:PORT`. Other commands are checked for ports after their first three seconds.
+- **Secrets.** Ignored files matching `include` (default `.env`, `.env.*`, `.dev.vars`)
+  travel with the worktree (and so into the repository's image saved from it, which
+  stays private to your account); variables named in `env` are copied from your shell, and an
+  `env` entry `NAME=value` sets the variable for every command whatever your shell holds
+  (`VITEST_MAX_WORKERS=2`).
+  `~/.config/vibestack/turbo-cache.json` is copied to each box, so boxes share the
+  Turbo remote cache with your machine and CI. When it also has a `boxToken` (the
+  cache worker's optional `CACHE_BOX_TOKEN`), a box receives only the `apiUrl` and
+  that token, never the write token: what boxes write stays in a box namespace that
+  CI never reads, and boxes share their spec results with each other through it.
+  Set the worker's secret before adding `boxToken`: a box whose token the worker
+  does not accept says so in one `[remote]` line and runs without the remote Turbo
+  cache and without shared spec results. `"sharedCache": { "spec": "r" }` in
+  `~/.config/vibestack/remote.json` makes boxes only import spec results, and
+  `"off"` stops the sharing.
+- **Memory.** Every command runs in its own cgroup capped at its `memoryGb`; a box admits
+  a command only when the limits of what already runs leave room, so one runaway proof
+  cannot take down the others. The box is sized for the largest limit, so a small
+  project limit with one large command keeps most runs light. `vibestack-remote stats`
+  reports peak memory per command and `--write` records suggested limits in
+  `vibestack.json`, never more than the largest box your plan offers.
+
+The project commits what it needs, never where it runs:
+
+```json
+{
+  "remote": {
+    "memoryGb": 4,
+    "commands": { "check": { "memoryGb": 12 }, "dev": { "watch": true }, "deploy": { "local": true } },
+    "include": ["**/.env", "**/.dev.vars"],
+    "outputs": ["gen/**", "**/gen/**"],
+    "lazyOutputs": ["gen/traces/**", "**/gen/traces/**"],
+    "env": ["CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "VITEST_MAX_WORKERS=2"],
+    "provision": ["pnpm exec vibestack doctor --install-dafny"],
+    "start": ["docker compose up -d"]
+  }
+}
+```
+
+`setup` (default: a frozen, offline-preferred pnpm install) runs on the box step by step:
+a worktree runs only the commands it has not yet run against the current lockfile and
+`setupInputs` (files inside submodules included), so appending a command runs just that
+one. `provision` installs what the box needs: it runs when its commands change, when it
+has not run against the lockfiles among `setupInputs` and the files among
+`provisionInputs` (default `**/vibestack/doctor.ts`, which decides what the Dafny install
+holds), or when a tool it installed is gone, and not again because the box stopped and
+resumed. `start` runs once per boot of
+the box in each worktree, after both: the commands that start what the project needs
+running, such as a local database, which no stop survives. An install command (`pnpm
+install`, `pnpm add`) is its own setup, and neither runs before it. Commands run on the
+exact Node `node` names (default 26.13.1). The worktrees of a box share one pnpm store,
+one Turbo cache per repository and every spec result (`.spec-cache` entries) any of them
+computed, so a new worktree starts warm, and the image carries all three to new boxes
+(a box made from it keeps them and drops the image's own worktree and runs; one saved by
+an older vibestack holds none and is replaced after the next green run). A command that
+is not watched stops `timeoutMinutes` (default 1440) after it started, the box's
+preparation not counted (that has its own bound of 3 hours), or when its processes wrote
+nothing and used under 2% of one core for `stallMinutes` (default 45);
+`commands.<script>` sets either for one command. `enable --config <file>`
+stores a file's `remote` block for branches that have none; a branch's own
+`vibestack.json` wins over it. The other `vibestack-remote` commands (in an enabled
+repository `vsr runs`, `vsr attach`, `vsr cancel` and `vsr pull` are the same as the four here):
+
+| Command | Does |
+|---|---|
+| `status` | the worktree's sandbox, plan and image, the box's memory, load and running commands; never starts a sandbox |
+| `stats [--write]` | peak memory per command and suggested limits |
+| `doctor` | checks the client, plan, box and memory limits end to end |
+| `shell` | opens a shell in the worktree on its box |
+| `runs` | the worktree's runs on its box, live and not yet collected: id, age, state, command; never starts or resumes a sandbox |
+| `attach [run] [--tail N]` | follows a run to its end, files and exit code included; resumes a stopped sandbox |
+| `cancel [run]` | stops a run on the box, the newest live one when none is named; naming a finished run drops it; never starts or resumes a sandbox |
+| `pull [glob...]` | brings back the `lazyOutputs` the worktree's box holds, all or the ones the globs match; resumes a stopped sandbox |
+| `template --refresh` | saves the worktree's sandbox as the repository's image now; `status` and `doctor` show the image's age, whether it is behind and the last save's failure |
+| `stop`, `destroy` | stops or deletes the worktree's sandbox |
+| `gc [--yes]` | deletes sandboxes of removed worktrees; `--yes` also deletes `vs …` sandboxes this machine has no record of |
+
+`VIBESTACK_REMOTE=off` runs one command locally.
 
 ## Examples
 

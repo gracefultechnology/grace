@@ -71,6 +71,8 @@ export function guidedPageState(observation: LinkObservation | undefined, url: s
   if (observation === undefined || observation.result.readyState !== "complete" || observation.result.url !== url) return "Unavailable"
   const { blockers, elements } = observation.result
   if (blockers.some((blocker) => blocker.kind === "captcha")) return "PrivateForm"
+  const hasPasswordInput = elements.some((element) => element.sensitive === "password" || element.type === "password")
+  if (blockers.some((blocker) => blocker.covers !== "partial" && blocker.kind === "login-wall") && hasPasswordInput) return "PrivateForm"
   if (blockers.some((blocker) => blocker.covers !== "partial")) return "Unavailable"
   if (use !== "CheckPublicSearchResult" && use !== "CheckPublicSort" && ordinaryGuidedPage(true, true, false, elements.map((element) => pageField(element)))) return "Ordinary"
   if (use === "ReadGuidedContent") return "PrivateForm"

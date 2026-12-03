@@ -1,4 +1,5 @@
 // spec/app/notices.md, "Story: See one message at a time, in the order things happened"; spec/app/notices.md, "A toast stays its whole lifetime unless the person closes it or acts"; spec/app/notices.md, "Coming back online is told once, in a toast"; spec/app/notices.md, "No notice shows over a commitment review or a website's question"
+import { sentBy } from "../src/actors.auth.vibe";
 import { Effect, ManagedRuntime, Stream } from "effect";
 import { act } from "react";
 import { beforeAll, describe, expect, it, onTestFinished } from "vitest";
@@ -10,7 +11,6 @@ import { application } from "../src/app.vibe";
 import { NoticeHost, type Reply } from "../src/notices.vibe";
 import { mockNetworkReach, mount, signInToGrace, tabletView } from "./screen.tsx";
 import "../src/main.css";
-import { sentBy } from "../src/actors.auth.vibe";
 
 beforeAll(() => page.viewport(1280, 800));
 

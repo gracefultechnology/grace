@@ -10,7 +10,7 @@ import { type Files, hasFile, type SavedFile } from "../gen/app__files.ts";
 import { type MailBanner, type MailSource, type Row, accountRows, banners, draftsIn, folderRows, fromChoices, openSource, outboxCount, outboxRows, showsConnect, showsMail, showsOutbox, startFrom, undoable, unreadIn } from "../gen/app__mailboxes.ts";
 import type { Event as WorkspaceEvent } from "../gen/app__workspace.ts";
 import { WindowNotice } from "./Notices.tsx";
-import { networkStepEvent } from "./NoInternet.tsx";
+import { networkStepEvent } from "./noInternet.ts";
 import type { Attached, MailContent } from "./connector.vibe";
 import { EmailCompose } from "./EmailCompose.tsx";
 import { chooseMailLink, type LinkChoice } from "./mailLink.vibe";

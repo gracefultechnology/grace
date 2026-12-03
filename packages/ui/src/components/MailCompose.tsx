@@ -4,10 +4,12 @@ import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { cn, focusRing, withKeys } from "../lib/cn.ts";
 import { AppWindow, type AppWindowProps } from "./AppWindow.tsx";
 import { Button } from "./Button.tsx";
-import { guided, type Guide } from "./GuideAnchor.tsx";
+import type { Guide } from "./GuideAnchor.tsx";
+import { guided } from "./guided.ts";
 import { Menu, MenuLabel, MenuOption } from "./Menu.tsx";
-import { appButton, appProminent, headerPill, pendingMark } from "./MailActionStatus.tsx";
-import { MailContactAvatar, mailIcons, type MailContact } from "./MailMessageRow.tsx";
+import { appButton, appProminent, headerPill, pendingMark } from "./mailActions.ts";
+import { mailIcons } from "./mailIcons.ts";
+import { MailContactAvatar, type MailContact } from "./MailMessageRow.tsx";
 import type { MailPhoto } from "./MailMessageView.tsx";
 import { MailNotice } from "./MailNotice.tsx";
 
