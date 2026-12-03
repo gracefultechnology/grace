@@ -131,11 +131,11 @@ pure def admitted(provider: Provider, a: Accounts, address: str, name: str, use:
     accounts: a.accounts.append({ id: a.nextId, provider: provider, address: address, name: name,
       colour: a.accounts.length() % 5, use: use, sent: 0, fromName: fromName })
   }
-pure def admits(a: Accounts, address: str, name: str): bool =
+pure def mayAdmit(a: Accounts, address: str, name: str): bool =
   address != "" and (accountWith(a, address).id == 0 implies freshName(a, name))
 pure def canSheetResult(a: Accounts, sheet: SheetReport, name: str, by: AccountActor): bool =
   by == AccountConnector and a.signIn.stage == ProviderPage and sheet.attempt == a.signIn.attempt and
-  (sheet.outcome == Allowed implies admits(a, sheet.address, name))
+  (sheet.outcome == Allowed implies mayAdmit(a, sheet.address, name))
 pure def sheetResult(a: Accounts, sheet: SheetReport, name: str, by: AccountActor): Accounts =
   if (sheet.outcome == Allowed) admitted(a.signIn.provider, a, sheet.address, name, sheet.granted, "")
   else { ...a, signIn: closed(a.signIn), problem: if (sheet.outcome == Refused) SignInUnfinished else NoProblem }
@@ -222,7 +222,7 @@ type OtherReport = { attempt: int, outcome: OtherOutcome, address: str }
 pure val otherUse: Use = { mail: true, calendar: false, contacts: true }
 pure def canOtherResult(a: Accounts, check: OtherReport, name: str, fromName: str, by: AccountActor): bool =
   by == AccountConnector and a.signIn.stage == CheckingOther and check.attempt == a.signIn.attempt and
-  (check.outcome == OtherAllowed implies (admits(a, check.address, name) and fromName != ""))
+  (check.outcome == OtherAllowed implies (mayAdmit(a, check.address, name) and fromName != ""))
 pure def otherResult(a: Accounts, check: OtherReport, name: str, fromName: str, by: AccountActor): Accounts =
   val finished = { ...a.signIn, stage: NotSigningIn }
   if (check.outcome == OtherAllowed) admitted(OtherEmail, a, check.address, name, otherUse, fromName)
@@ -237,7 +237,7 @@ pure def submitServers(a: Accounts, by: AccountActor): Accounts = {
 }
 pure def canServersResult(a: Accounts, check: OtherReport, name: str, fromName: str, by: AccountActor): bool =
   by == AccountConnector and a.signIn.stage == CheckingServers and check.attempt == a.signIn.attempt and
-  (check.outcome == OtherAllowed implies (admits(a, check.address, name) and fromName != ""))
+  (check.outcome == OtherAllowed implies (mayAdmit(a, check.address, name) and fromName != ""))
 pure def serversResult(a: Accounts, check: OtherReport, name: str, fromName: str, by: AccountActor): Accounts =
   val finished = { ...a.signIn, stage: NotSigningIn }
   if (check.outcome == OtherAllowed) admitted(OtherEmail, a, check.address, name, otherUse, fromName)

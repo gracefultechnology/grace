@@ -6,11 +6,11 @@ import { headingsAreSound } from "../../gen/outline.ts";
 import { SIGN, edits, nodesOfOutline } from "../markdown.ts";
 import type { JobView } from "../project.ts";
 import {
-  S, can, dirtySpecs, discard, failing, graphOf, isDarkTheme, locate, openComponent, openPrototype, openStateFocus,
-  publish, publishedText, reveal, select, setCmdOpen, setDensity, setDrawer, setView, specLabel, stagesOf, start,
-  studioVersion, toast, toggleRail, toggleTheme, type StageMark, type StudioView,
+  S, can, dirtySpecs, discard, failing, graphOf, locate, openComponent, openPrototype, openStateFocus, pipelineSteps, publish,
+  publishedText, redraw, reveal, select, setCmdOpen, setDrawer, setReviewOpen, specLabel, stagesOf, start, studioVersion, toast,
+  type StageMark, type StageState,
 } from "./studio.ts";
-import { Code, Dot, Icon, IconButton, Markdown, Quint, Tooltip, type IconName } from "./text.tsx";
+import { Code, Dot, Icon, IconButton, Markdown, Quint, Tooltip } from "./text.tsx";
 
 const elapsed = (job: JobView, now: number) => { const s = Math.round(((job.finished ?? now) - job.started) / 1000); return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`; };
 /** A running job's time, ticking. */
@@ -20,17 +20,9 @@ function Elapsed({ job }: { job: JobView }) {
   return <span className="text-mark text-muted-foreground tabular-nums">{elapsed(job, now)}</span>;
 }
 
-type StageState = "idle" | "todo" | "active" | "running" | "ok" | "bad";
 const NODE: Record<Exclude<StageState, "running">, string> = {
   idle: "border-border", todo: "border-warn text-warn", active: "border-primary bg-primary text-primary-foreground",
   ok: "border-ok bg-ok text-card", bad: "border-destructive bg-destructive text-card",
-};
-const PIPELINE_DOT: Record<Exclude<StageState, "running">, string> = {
-  idle: "bg-border", todo: "bg-warn", active: "bg-primary", ok: "bg-ok", bad: "bg-destructive",
-};
-const PIPELINE_TEXT: Record<StageState, string> = {
-  idle: "text-muted-foreground", todo: "text-warn", active: "text-primary font-medium",
-  running: "text-primary font-medium", ok: "text-ok", bad: "text-destructive font-medium",
 };
 
 const Stage = ({ name, state, mark, label }: { name: string; state: StageState; mark: string | number; label: string }) => (
@@ -84,6 +76,7 @@ export function Ask({ open, onOpenChange, title, action, disabled = false, wide 
 
 /** What publishing writes: each changed spec's diff. Refused while a spec has a heading that is empty or not unique. */
 export function PublishDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+  if (!open) return null;
   const dirty = dirtySpecs();
   const unsound = dirty.filter((s) => !s.deleted && !headingsAreSound(s.outline)).map((s) => s.file);
   return (
@@ -101,7 +94,8 @@ export function PublishDialog({ open, onOpenChange }: { open: boolean; onOpenCha
 }
 
 /** Everything a sign-off records, to read before it does, or that the next check records where the project needs no sign-off (spec/index.md, "Story: Sign off"). */
-function ReviewDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+export function ReviewDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+  if (!open) return null;
   const review = S.snap?.review ?? [];
   const signOff = S.snap?.signOff;
   return (
@@ -118,183 +112,10 @@ function ReviewDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (op
   );
 }
 
-interface PipelineStep { name: string; state: StageState; count: number; label: string }
-
-function pipelineSteps(): PipelineStep[] {
-  const snap = S.snap;
-  const dirty = dirtySpecs().length;
-  if (!snap) return [];
-  const { job: running, verdict, waiting } = snap.session;
-  const blocking = failing(snap.check?.results).length;
-  const review = snap.review.length;
-  return [
-    { name: "Edit", state: dirty ? "active" : "idle", count: dirty, label: dirty ? `${dirty} specs changed` : "nothing unpublished" },
-    { name: "Publish", state: dirty ? "todo" : waiting ? "ok" : "idle", count: 0, label: dirty ? "waiting to publish" : waiting ? "published" : "nothing to publish" },
-    { name: "Sync", state: running === "Syncing" ? "running" : waiting ? "todo" : "ok", count: waiting, label: waiting ? `${waiting} changes for the agent` : "in step" },
-    {
-      name: "Check",
-      state: running === "Checking" ? "running" : verdict === "Unknown" ? "idle" : verdict === "Failing" ? "bad" : "ok",
-      count: blocking,
-      label: { Unknown: "not checked since the specs changed", Failing: `${blocking} failing`, Reviewable: "only review left", Green: "all green" }[verdict],
-    },
-    ...(snap.signOff ? [{ name: "Sign off", state: running === "SigningOff" ? "running" : review ? "todo" : verdict === "Green" ? "ok" : "idle", count: review, label: review ? `${review} to review` : "nothing to review" } satisfies PipelineStep] : []),
-  ];
-}
-
-const MODES: { id: StudioView; label: string; icon: IconName; needsComponents?: boolean }[] = [
-  { id: "specs", label: "Stories", icon: "stories" },
-  { id: "states", label: "States", icon: "graph" },
-  { id: "components", label: "Layout", icon: "layout", needsComponents: true },
-  { id: "split", label: "Split", icon: "split", needsComponents: true },
-  { id: "prototypes", label: "Prototypes", icon: "prototype" },
-];
-
-function pipelineHeadline(steps: PipelineStep[]): { text: string; state: StageState } {
-  const running = steps.find((s) => s.state === "running");
-  if (running) return { text: `${running.name}…`, state: "running" };
-  const bad = steps.find((s) => s.state === "bad");
-  if (bad) return { text: bad.label, state: "bad" };
-  const active = steps.find((s) => s.state === "active");
-  if (active) return { text: active.label, state: "active" };
-  const todo = steps.find((s) => s.state === "todo" && s.count > 0);
-  if (todo) return { text: todo.label, state: "todo" };
-  const check = steps.find((s) => s.name === "Check");
-  if (check?.state === "ok") return { text: "All green", state: "ok" };
-  return { text: "In step", state: "idle" };
-}
-
-/** The 48px Top Bar: sidebar toggle, project switcher, active lens switcher, compact status stepper, and icon actions. */
-export function TopBar({ onPublish }: { onPublish: () => void }) {
-  const snap = S.snap;
-  const [asking, setAsking] = useState<"discard" | "review">();
-  const dirty = dirtySpecs();
-  const steps = pipelineSteps();
-  const review = snap?.review.length ?? 0;
-  const running = snap?.session.job && snap.session.job !== "Idle";
-  const hasComponents = !!S.components;
-  const dark = isDarkTheme();
-  const activeProject = S.projects.find((p) => p.id === S.project)?.name ?? snap?.project.name ?? "Vibestack Studio";
-  const blocking = failing(snap?.check?.results).length;
-  const visibleModes = MODES.filter((m) => !m.needsComponents || hasComponents);
-  const openProtoNotes = S.prototypes?.notes.length ?? 0;
-  const headline = steps.length ? pipelineHeadline(steps) : undefined;
-  const statusMark = blocking ? "bad" : snap?.session.waiting ? "review" : snap?.session.previewing ? "ok" : "";
-
-  return (
-    <header className="flex h-12 flex-none items-center justify-between gap-2 border-b border-border bg-card px-3">
-      <div className="flex min-w-0 items-center gap-2">
-        <IconButton
-          name="sidebar"
-          label={S.railCollapsed ? "Show sidebar" : "Hide sidebar"}
-          shortcut="⌘\"
-          align="left"
-          active={!S.railCollapsed}
-          onClick={toggleRail}
-        />
-        <div className="flex items-center gap-2">
-          <span aria-hidden className="grid size-6 flex-none place-items-center rounded-sm bg-primary text-mark font-bold text-primary-foreground">S</span>
-          {S.projects.length > 1 ? (
-            <select aria-label="Project" value={S.project}
-              onChange={(e) => { location.search = `?project=${encodeURIComponent(e.target.value)}`; }}
-              className={cn(focusRing, "max-w-36 truncate rounded-md border border-transparent bg-transparent py-1 pr-2 text-detail font-semibold text-foreground hover:bg-accent")}>
-              {S.projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-            </select>
-          ) : (
-            <span className="max-w-36 truncate text-detail font-semibold">{activeProject}</span>
-          )}
-        </div>
-        <span aria-hidden className="h-4 w-px bg-border" />
-        <div role="tablist" aria-label="Workspace mode" className="flex items-center gap-0.5 rounded-md bg-muted p-0.5">
-          {visibleModes.map((m) => {
-            const active = S.view === m.id;
-            return (
-              <button key={m.id} type="button" role="tab" aria-selected={active}
-                onClick={() => setView(m.id)}
-                className={cn(focusRing, "flex items-center gap-1.5 rounded-sm px-2.5 py-1 text-mark font-medium transition-colors duration-fast",
-                  active ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground")}>
-                <Icon name={m.icon} className="size-3.5" />
-                <span>{m.label}</span>
-                {m.id === "prototypes" && openProtoNotes > 0 && (
-                  <span className="text-muted-foreground tabular-nums">{openProtoNotes}</span>
-                )}
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {steps.length > 0 && headline && (
-        <Tooltip label={steps.map((st) => `${st.name}: ${st.label}`).join(" · ")}>
-          <button type="button" aria-label="Session pipeline" aria-expanded={S.drawer} onClick={() => setDrawer(!S.drawer)}
-            className={cn(focusRing, "hidden items-center gap-2 rounded-full border border-border/70 bg-background/60 px-2.5 py-1 text-mark transition-colors duration-fast hover:bg-accent lg:flex")}>
-            <span aria-hidden className="flex items-center gap-1">
-              {steps.map((st) => (
-                st.state === "running"
-                  ? <Spinner key={st.name} size="sm" label={`${st.name}: running`} className="size-2.5 text-primary" />
-                  : <span key={st.name} className={cn("size-1.5 rounded-full transition-colors duration-fast", PIPELINE_DOT[st.state])} />
-              ))}
-            </span>
-            <span className={cn("text-mark", PIPELINE_TEXT[headline.state])}>{headline.text}</span>
-          </button>
-        </Tooltip>
-      )}
-
-      <div className="flex flex-none items-center gap-1">
-        {S.view === "specs" && (
-          <IconButton
-            name="code"
-            label={S.density === "quint" ? "Hide Quint blocks (Prose only)" : "Show Quint blocks"}
-            active={S.density === "quint"}
-            onClick={() => setDensity(S.density === "quint" ? "prose" : "quint")}
-          />
-        )}
-        <IconButton name={dark ? "sun" : "moon"} label={dark ? "Switch to light theme" : "Switch to dark theme"} onClick={toggleTheme} />
-        <Tooltip label={snap?.session.job === "Checking" ? "Checking…" : "Run check"}>
-          <Button variant="ghost" size="icon" aria-label="Run check" disabled={!can({ type: "check" })}
-            className="size-7 text-muted-foreground hover:text-foreground" onClick={() => start("check")}>
-            {snap?.session.job === "Checking" ? <Spinner size="sm" label="Checking" className="size-3.5 text-primary" /> : <Icon name="play" className="size-3.5" />}
-          </Button>
-        </Tooltip>
-        <Tooltip label={snap?.app.script ? "App & activity" : "Build & activity"} align={dirty.length === 0 && review === 0 ? "right" : "center"}>
-          <Button variant={S.drawer ? "secondary" : "ghost"} size="icon" aria-label={snap?.app.script ? "App" : "Build"} aria-expanded={S.drawer}
-            className={cn("relative size-7 text-muted-foreground hover:text-foreground", S.drawer && "text-primary")}
-            onClick={() => setDrawer(!S.drawer)}>
-            {running ? <Spinner size="sm" label="Job running" className="size-3.5 text-primary" /> : <Icon name="activity" className="size-3.5" />}
-            {!running && statusMark && (
-              <span aria-hidden className={cn("absolute top-1 right-1 size-1.5 rounded-full", statusMark === "bad" ? "bg-destructive" : statusMark === "review" ? "bg-warn" : "bg-ok")} />
-            )}
-          </Button>
-        </Tooltip>
-        {can({ type: "discard" }) && (
-          <IconButton name="undo" label="Discard changes" danger onClick={() => setAsking("discard")} />
-        )}
-        {review > 0 && (
-          <Button variant="outline" size="sm" className="h-7 border-warn px-2 text-mark text-warn hover:bg-warn/10 hover:text-warn" onClick={() => setAsking("review")}>
-            <Icon name="check" className="size-3.5" />Review {review}
-          </Button>
-        )}
-        {dirty.length > 0 ? (
-          <Tooltip label="Publish changes" shortcut="⌘S" align="right">
-            <Button variant="primary" size="sm" className="h-7 px-2.5 text-mark" disabled={!can({ type: "publish", changes: 0 })} onClick={onPublish}>
-              <Icon name="check" className="size-3.5" />Publish {dirty.length}
-            </Button>
-          </Tooltip>
-        ) : (
-          <IconButton name="check" label="Publish" shortcut="⌘S" align="right" disabled onClick={onPublish} />
-        )}
-      </div>
-
-      <Ask open={asking === "discard"} onOpenChange={() => setAsking(undefined)} title={`Discard changes to ${dirty.map((s) => s.file).join(", ")}`} action="Discard" onConfirm={discard} />
-      <ReviewDialog open={asking === "review"} onOpenChange={() => setAsking(undefined)} />
-    </header>
-  );
-}
-
 /** On-demand right Activity Drawer holding Build, Sync, Check stages, App controls, and live Job logs. */
 export function BuildDrawer() {
   const logRef = useRef<HTMLPreElement>(null);
   const snap = S.snap;
-  const [reviewOpen, setReviewOpen] = useState(false);
   const job = snap
     ? [snap.jobs.agent, snap.jobs.accept, snap.jobs.build].filter((j): j is JobView => !!j).sort((a, b) => b.started - a.started)[0]
     : undefined;
@@ -424,8 +245,6 @@ export function BuildDrawer() {
           {check?.finished !== undefined && <span className="text-mark text-muted-foreground">{new Date(check.finished).toLocaleTimeString()}</span>}
         </div>
       </div>
-
-      <ReviewDialog open={reviewOpen} onOpenChange={setReviewOpen} />
     </aside>
   );
 }
@@ -537,5 +356,34 @@ export function CommandPalette() {
         </ul>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** Lazy-loaded overlay bundle: Activity Drawer, Command Palette, and Publish/Review/Confirm Dialogs. */
+export function BuildOverlays({
+  publishing,
+  setPublishing,
+  discarding,
+  setDiscarding,
+}: {
+  publishing: boolean;
+  setPublishing: (open: boolean) => void;
+  discarding: boolean;
+  setDiscarding: (open: boolean) => void;
+}) {
+  const dirty = discarding ? dirtySpecs() : [];
+  return (
+    <>
+      <BuildDrawer />
+      <CommandPalette />
+      <PublishDialog open={publishing} onOpenChange={setPublishing} />
+      <ReviewDialog open={S.reviewOpen} onOpenChange={setReviewOpen} />
+      {discarding && (
+        <Ask open onOpenChange={setDiscarding} title={`Discard changes to ${dirty.map((s) => s.file).join(", ")}`} action="Discard" onConfirm={discard} />
+      )}
+      {S.overwrite.length > 0 && (
+        <Ask open onOpenChange={() => { S.overwrite = []; redraw(); }} title={`${S.overwrite.join(", ")} changed on disk`} action="Overwrite" onConfirm={() => void publish(true)} />
+      )}
+    </>
   );
 }

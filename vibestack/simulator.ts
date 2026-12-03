@@ -2,7 +2,6 @@ import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
-import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import type * as BinaryManager from "@informalsystems/quint/dist/src/rust/binaryManager.js";
 import type * as CliCommands from "@informalsystems/quint/dist/src/cliCommands.js";
@@ -17,7 +16,7 @@ export const compiledAs = (name: string) => `${name}.expr.json`;
 /** What a job is asked of this process (run.ts, `serve`): a command and its arguments, in a directory that holds its files. */
 export interface Job { cwd: string; args: string[] }
 /** What this process says while it runs: that it is ready, what a job writes, and how the job ended. */
-export type Said = { ready: true } | { stream: "stdout" | "stderr"; chunk: string } | { status: number };
+export type Said = { ready: true } | { stream: "stdout" | "stderr"; chunk: string } | { status: number; retire?: true };
 
 const RUNNABLE_ACTION = /^(?:(?:init|step|probe)$|eval_witnessStep_|eval_.+__[12]$)/;
 const TABLE_CACHE_MAX_ENTRIES = 8;
@@ -228,14 +227,30 @@ async function run(input: string, o: { main: string; step: string; invariant: st
   evaluator.stdin!.write(prefix);
   evaluator.stdin!.write(tableBuf);
   evaluator.stdin!.end(suffix);
-  let answer = "";
-  createInterface({ input: evaluator.stdout!, terminal: false }).on("line", (line) => { if (line.trimStart()[0] !== "{") console.log(line); else answer = line; });
+  const stdoutChunks: Buffer[] = [];
+  evaluator.stdout!.on("data", (chunk: Buffer) => stdoutChunks.push(chunk));
   evaluator.stderr!.resume();
   const [code, killed] = await new Promise<[number | null, NodeJS.Signals | null]>((settle) => {
     evaluator.once("error", () => settle([null, null]));
     evaluator.once("close", (exit, by) => settle([exit, by]));
   });
   evaluating = undefined;
+  let answer = "";
+  const fullStdout = stdoutChunks.length === 1 ? stdoutChunks[0].toString("utf8") : Buffer.concat(stdoutChunks).toString("utf8");
+  for (let start = 0; start < fullStdout.length;) {
+    const nl = fullStdout.indexOf("\n", start);
+    const end = nl < 0 ? fullStdout.length : nl;
+    const lineEnd = end > start && fullStdout.charCodeAt(end - 1) === 13 ? end - 1 : end;
+    let firstNonSpace = start;
+    while (firstNonSpace < lineEnd && fullStdout.charCodeAt(firstNonSpace) <= 32) firstNonSpace++;
+    if (firstNonSpace < lineEnd && fullStdout.charCodeAt(firstNonSpace) === 123) {
+      answer = fullStdout.slice(start, lineEnd);
+    } else if (lineEnd > start || nl >= 0) {
+      console.log(fullStdout.slice(start, lineEnd));
+    }
+    if (nl < 0) break;
+    start = nl + 1;
+  }
   if (code !== 0 || killed) return 2;
   const result = NEEDS_JSON_BIG.test(answer) ? (await loadJsonBig())(answer) : JSON.parse(answer);
   const bestTraces = result.bestTraces as { result: boolean; states: { states: Record<string, unknown>[] } }[];
@@ -246,6 +261,8 @@ async function run(input: string, o: { main: string; step: string; invariant: st
       const baseVars = Object.keys(firstNormalized);
       const vars = o.mbt ? [...baseVars, "mbt::actionTaken", "mbt::nondetPicks"] : baseVars;
       const cwd = process.cwd();
+      const description = `Created by Quint on ${new Date().toString()}`;
+      const timestamp = Date.now();
       for (let index = 0; index < bestTraces.length; index++) {
         const trace = bestTraces[index];
         const rawStates = trace.states.states;
@@ -268,8 +285,8 @@ async function run(input: string, o: { main: string; step: string; invariant: st
             "format-description": "https://apalache-mc.org/docs/adr/015adr-trace.html",
             source: input,
             status: trace.result ? "ok" : "violation",
-            description: `Created by Quint on ${new Date().toString()}`,
-            timestamp: Date.now(),
+            description,
+            timestamp,
           },
           vars,
           states,

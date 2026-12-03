@@ -1,4 +1,5 @@
 // spec/app/agentActions.md, "Story: Ask Grace to help with my email"; spec/app/agentActions.md, "Story: Ask Grace about my calendar"; spec/app/calendars.md, "Story: Ask Grace to put an email’s appointment in my calendar"; spec/app/proposal.md, "Story: Say yes to exactly what Grace proposes for my calendar"; spec/app/workspace.md, "Starting a task on the already-loaded page keeps that page open"; spec/app/workspace.md, "Tapping Approve on the review authorizes the exact current commitment"
+import { sentBy } from "../src/actors.auth.vibe";
 import { Effect } from "effect";
 import { act } from "react";
 import { beforeEach, expect, inject, it } from "vitest";
@@ -15,7 +16,6 @@ import { client, otherPassword, script, signIn } from "./cloud.vibe";
 import { androidPagePluginAtItsBoundary, launch } from "./journey.tsx";
 import { actOnScreen, allowOutlook, captureSignedOutChat, connected, mountAccounts } from "./screen.tsx";
 import "../src/main.css";
-import { sentBy } from "../src/actors.auth.vibe";
 
 actOnScreen();
 const chatBodies: string[] = [];

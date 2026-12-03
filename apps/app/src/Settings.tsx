@@ -9,10 +9,11 @@ import { brightnessChoice, type DisplayPreferences, type Pace, type TextSize } f
 import type { Setup } from "../gen/app__setup.ts";
 import type { SettingsPage } from "../gen/app__shell.ts";
 import { enabled } from "../gen/app__workspace.ts";
-import { appointmentWeekday, type HostedAppointment, hostedAppointmentDisplay } from "./Calendar.tsx";
+import { appointmentWeekday, type HostedAppointment, hostedAppointmentDisplay } from "./calendarDisplay.ts";
 import { dayOf, relative } from "./calendar.vibe";
 import { EmailAccounts } from "./EmailAccounts.tsx";
-import { GoogleConnection, GraceAccountSettings, isSetUp } from "./GraceAccountSettings.tsx";
+import { GoogleConnection, GraceAccountSettings } from "./GraceAccountSettings.tsx";
+import { isSetUp } from "./graceAccount.vibe";
 import { SpeechActions, type VoiceNotice } from "./graceSpeech.vibe";
 import { surfaceOwner } from "./managedReads.vibe";
 import { retryPreferences, sampleVoice } from "./preferences.vibe";

@@ -2,7 +2,7 @@ import { useId, type ComponentProps, type ReactNode } from "react";
 import { Search } from "lucide-react";
 import { cn } from "../lib/cn.ts";
 import { FieldRow } from "./FieldGroup.tsx";
-import { bareInput, fieldCapsule } from "./Input.tsx";
+import { bareInput, fieldCapsule } from "./inputStyles.ts";
 import { Label } from "./Label.tsx";
 
 type Field = Omit<ComponentProps<"input">, "children"> & {

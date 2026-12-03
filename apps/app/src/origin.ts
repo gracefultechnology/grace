@@ -21,3 +21,7 @@ export function sameSiteOrigin(candidateUrl: string, expectedOrigin: string): bo
   if (current.port !== expected.port) return false;
   return hostBaseDomain(current.hostname) === hostBaseDomain(expected.hostname);
 }
+
+export function site(address: string): string {
+  try { return new URL(address).hostname; } catch { return address; }
+}

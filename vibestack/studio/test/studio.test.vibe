@@ -583,7 +583,7 @@ describe.concurrent("Studio through its server, its files and a browser", () => 
     // `spec studio --open`, as `pnpm dev` starts it where its output is no terminal: the browser opens on the project,
     // and `.studio/serving.json` names the address while Studio serves, in place of one a stopped Studio left. A second
     // `spec studio`, as a second `pnpm dev`, shows and opens that address and stops, leaving the file to the first.
-    const opener = "#!/bin/sh\nprintf '%s' \"$1\" > \"$(dirname \"$0\")/opened\"\n"
+    const opener = "#!/bin/sh\nd=\"$(dirname \"$0\")\"\nprintf '%s' \"$1\" > \"$d/opened.tmp\" && mv \"$d/opened.tmp\" \"$d/opened\"\n"
     const bin = try scratch({ "open": opener, "xdg-open": opener })
     for (const name of ["open", "xdg-open"]) try fs.chmod(path.join(bin, name), 0o755)
     const opening = try scratch({ "spec/index.md": "# Opened\n", ".studio/serving.json": '{"url":"http://localhost:1/?project=."}\n' })
@@ -712,6 +712,7 @@ describe.concurrent("Studio through its server, its files and a browser", () => 
 
     try on(() => noteCard().getByRole("button", { name: "Resolve note", exact: true }).click())
     try on(() => notesAside().getByText("No notes").waitFor())
+    try on(() => frame().getByRole("button", { name: "Note 1", exact: true }).waitFor({ state: "detached" }))
     const unlinkedAfterDelete = try fs.exists(notesPath)
     const pinsAfterDelete = try on(() => shadowHost().evaluate((host) => host.shadowRoot?.querySelectorAll("button.pin").length ?? -1))
 
