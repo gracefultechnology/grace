@@ -1,5 +1,5 @@
 // spec/shared/emergencyResponse.md, "Story: Trigger unstoppable SOS with direct 911 fallback and BAA-gated dispatch"; spec/concierge/homeServices.md, "Story: Stop a visit or report a hazard at home"
-import { type Emergency, type EmergencyService, sosOpensDialer } from "@repo/shared"
+import { type Emergency, type EmergencyService, sentBy as sharedSentBy, sosOpensDialer } from "@repo/shared"
 import type { EnclaveSosAck, EnclaveSosRequest, EnclaveSyncClient } from "../enclaveClient.vibe"
 import type { EmergencyDialStatus, PrivateViewPlugin } from "../surfacePlugin.ts"
 import type { RefreshCare, SosDelivery, SosEnd, UrgentHazard } from "./model.vibe"
@@ -152,14 +152,14 @@ export effect function sosHandlers(
   }
 
   effect function recordDial(status: EmergencyDialStatus) {
-    const recorded = emergency.record911Dialed(status === "opened" ? "DialerOpened" : "DialerUnavailable", "SosSenior") catch () => undefined
+    const recorded = emergency.record911Dialed(status === "opened" ? "DialerOpened" : "DialerUnavailable", sharedSentBy("SosSenior")) catch () => undefined
     if (recorded === undefined) return
     try Ref.set(refs.lastDial, status)
     if (status === "opened") try deliver(recorded, "dial911")
   }
 
   effect function activate() {
-    const state = emergency.triggerSos("SosSenior") catch () => undefined
+    const state = emergency.triggerSos(sharedSentBy("SosSenior")) catch () => undefined
     if (state === undefined) return false
     try Ref.set(refs.delivery, "Idle")
     try Ref.set(refs.end, null)
@@ -235,7 +235,7 @@ export effect function sosHandlers(
       return try gate.withPermits(1)(effect {
         try stopCountdown()
         const before = try emergency.state()
-        const state = emergency.dialLocal911Fallback("SosSenior") catch () => undefined
+        const state = emergency.dialLocal911Fallback(sharedSentBy("SosSenior")) catch () => undefined
         if (state === undefined) return try refresh("911 could not be opened. Call 911 from any phone.")
         if (before.phase !== "EmergencyActive") {
           try Ref.set(refs.delivery, "Idle")
@@ -249,7 +249,7 @@ export effect function sosHandlers(
     },
     resolveEmergency: () => gate.withPermits(1)(effect {
       try stopCountdown()
-      const state = emergency.resolve("SosSenior") catch () => undefined
+      const state = emergency.resolve(sharedSentBy("SosSenior")) catch () => undefined
       if (state === undefined) return try refresh("No active emergency to resolve")
       try Ref.set(refs.delivery, "Idle")
       try Ref.set(refs.lastDial, null)
