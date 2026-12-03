@@ -3,8 +3,9 @@ import {
   minWormRetentionDays,
   phiEnclaveInitial,
   phiEnclaveLive,
+  platformSentBy,
 } from "@repo/platform";
-import { AuditLogService, auditLogLive, defaultCryptoBackend } from "@repo/shared";
+import { AuditLogService, auditLogLive, defaultCryptoBackend, sentBy } from "@repo/shared";
 import { Effect, Layer, Option, Schema } from "effect";
 import { defineCommand } from "../runner.ts";
 import { privacyMeta } from "./descriptors.ts";
@@ -189,30 +190,30 @@ export const privacyCommand = defineCommand({
           category: "Phi",
           resultKind: "AllowAudit",
           actionCode: "privacy.crypto_shred_dry_run",
-          by: "AuditEnclaveService",
+          by: sentBy("AuditEnclaveService"),
         });
-        const sealed = yield* audit.sealBatch("AuditEnclaveService");
+        const sealed = yield* audit.sealBatch(sentBy("AuditEnclaveService"));
         const verified = yield* audit.verifyChain(sealed.merkleRootHex);
         return { state, record: appended.record, verified };
       }
 
-      yield* phi.requestDeletion(numericOwnerHousehold, "PrivacyOfficer");
+      yield* phi.requestDeletion(numericOwnerHousehold, platformSentBy("PrivacyOfficer"));
       yield* audit.append({
         householdId: opaqueHousehold,
         category: "Phi",
         resultKind: "AllowAudit",
         actionCode: "privacy.deletion_requested_simulated",
-        by: "AuditEnclaveService",
+        by: sentBy("AuditEnclaveService"),
       });
-      const shredded = yield* phi.executeCryptoShred(numericOwnerHousehold, actor);
+      const shredded = yield* phi.executeCryptoShred(numericOwnerHousehold, platformSentBy(actor));
       const appended = yield* audit.append({
         householdId: opaqueHousehold,
         category: "Phi",
         resultKind: "AllowAudit",
         actionCode: "privacy.hdek_crypto_shredded_simulated",
-        by: "AuditEnclaveService",
+        by: sentBy("AuditEnclaveService"),
       });
-      const sealed = yield* audit.sealBatch("AuditEnclaveService");
+      const sealed = yield* audit.sealBatch(sentBy("AuditEnclaveService"));
       const verified = yield* audit.verifyChain(sealed.merkleRootHex);
       return { state: shredded.state, record: appended.record, verified };
     });
