@@ -5,6 +5,7 @@ import { OutboundVoiceProvider, ProviderBoundaryError } from "@repo/concierge"
 import { AuditLogService, bytesToHex, defaultCryptoBackend, splitSecret2of2, verifyAuditChain, zeroize } from "@repo/shared"
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
 import { TestClock } from "effect/testing"
+import { auditEnclaveService } from "../../src/callers.auth.vibe"
 import { sha256HexUtf8 } from "../../src/enclaveCrypto.ts"
 import { type EnclaveDependencies, type EnclaveDbClient, type EnclaveEnv } from "../../src/enclaveRoutes.vibe"
 import { MAX_ENCLAVE_BODY_BYTES, isKmsKeyBoundToHousehold } from "../../src/enclaveSchemas.ts"
@@ -734,7 +735,7 @@ describe(`Phase 2 HIPAA Enclave routes: health, audit chain, PHI routing, Zone-2
         ["GET", "concierge/tasks"], ["GET", "concierge/voice"], ["GET", "emergency/sos"], ["GET", "emergency/break-glass"], ["GET", "documents"],
         ["POST", "audit", { category: "Auth", resultKind: "AllowAudit", actionCode: "homeless.audit" }],
         ["POST", "phi/route", { endpoint: "AwsBedrockZdr" }], ["POST", "privacy/shred", {}],
-        ["POST", "circle", { action: "invite", memberId: "invited", role: "FamilyMember" }],
+        ["POST", "circle", { action: "invite", memberId: "invited", name: "Invited", role: "FamilyMember" }],
         ["POST", "concierge/tasks", { action: "intake", taskId: "task", vaultSlice: "RideSlice", budgetCapCents: 1 }],
         ["POST", "emergency/sos", { action: "triggerSos" }], ["POST", "emergency/break-glass", { action: "invoke" }],
         ["DELETE", "documents?documentId=doc"],
@@ -881,13 +882,13 @@ describe(`Phase 2 HIPAA Enclave routes: health, audit chain, PHI routing, Zone-2
             category: "Auth",
             resultKind: "AllowAudit",
             actionCode: "retention.zero_row_probe",
-            by: "AuditEnclaveService",
+            by: auditEnclaveService,
           })
-          const sealed = try auditSvc.sealBatch("AuditEnclaveService")
+          const sealed = try auditSvc.sealBatch(auditEnclaveService)
           const stateAfterSeal = try auditSvc.state()
           try tx.query("SET LOCAL ROLE grace_app")
           try tx.query("SELECT set_config('app.current_household_id', 'hh_ret_probe', true), set_config('app.current_actor_role', 'FamilyMember', true)")
-          const familyExtendExit = try exit(auditSvc.extendRetention(4000, "AuditEnclaveService"))
+          const familyExtendExit = try exit(auditSvc.extendRetention(4000, auditEnclaveService))
           return {
             appendedRetention: appended.state.retentionDays,
             sealedRetention: sealed.state.retentionDays,
@@ -1073,6 +1074,7 @@ describe(`Phase 2 HIPAA Enclave routes: health, audit chain, PHI routing, Zone-2
       const circleAfterShred = try callEnclave("POST", "/api/product/enclave/circle", {
         action: "invite",
         memberId: "ghost",
+        name: "ghost",
         role: "FamilyMember",
       })
       try expectDeep([circleAfterShred.status, circleAfterShred.body.reason], [403, "care_circle_membership_required"])
@@ -1295,6 +1297,7 @@ describe(`Phase 2 Enclave Care Circle, Zero-Knowledge Vault, Concierge Voice, an
       const invitedEditor = try callEnclave("POST", "/api/product/enclave/circle", {
         action: "invite",
         memberId: "daughter_1",
+        name: "daughter_1",
         role: "CaregiverEditor",
       })
       try expectDeep(invitedEditor.status, 201)
@@ -1357,6 +1360,7 @@ describe(`Phase 2 Enclave Care Circle, Zero-Knowledge Vault, Concierge Voice, an
         const inv = try callEnclave("POST", "/api/product/enclave/circle", {
           action: "invite",
           memberId: invite.memberId,
+          name: invite.memberId,
           role: invite.role,
           ...("isVaultExecutor" in invite ? { isVaultExecutor: invite.isVaultExecutor } : {}),
         })
@@ -1373,6 +1377,7 @@ describe(`Phase 2 Enclave Care Circle, Zero-Knowledge Vault, Concierge Voice, an
       const secondSeniorDenied = try callEnclave("POST", "/api/product/enclave/circle", {
         action: "invite",
         memberId: "imposter",
+        name: "imposter",
         role: "SeniorOwner",
       })
       try expectDeep(secondSeniorDenied.status, 403)
@@ -2248,6 +2253,7 @@ describe(`Phase 2 Enclave Care Circle, Zero-Knowledge Vault, Concierge Voice, an
       const trapInvite = try callEnclave("POST", "/api/product/enclave/circle", {
         action: "invite",
         memberId: "trap_victim",
+        name: "trap_victim",
         role: "FamilyMember",
         accountKey: "acc_beta",
       })
@@ -2292,12 +2298,14 @@ describe(`Phase 2 Enclave Care Circle, Zero-Knowledge Vault, Concierge Voice, an
       const oracleProbeExisting = try callEnclave("POST", "/api/product/enclave/circle", {
         action: "invite",
         memberId: "probe_existing",
+        name: "probe_existing",
         role: "FamilyMember",
         accountKey: "acc_beta",
       })
       const oracleProbeMissing = try callEnclave("POST", "/api/product/enclave/circle", {
         action: "invite",
         memberId: "probe_missing",
+        name: "probe_missing",
         role: "FamilyMember",
         accountKey: "acc_nonexistent_probe",
       })

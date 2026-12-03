@@ -13,6 +13,7 @@ import {
   vaultCryptoLive,
   zeroize,
 } from "@repo/shared"
+import { SenderNotAdmitted, admit, isAdmitted, vaultExecutorSender, vaultSender } from "./callers.auth.vibe"
 import { verifyWrappedKekEnvelopeSignature } from "./enclaveCrypto.ts"
 import {
   auditedDeny,
@@ -83,7 +84,7 @@ export effect function handleVaultEnvelopesPost(request: Request, db: EnclaveDbC
   if (!parsed.ok) return parsed.response
   const body = parsed.body
   return try withHouseholdTransaction(db, account, (caller, tx) => effect {
-    const vaultActor = resolveVaultActor(caller.actorRole)
+    const vaultActor = vaultSender(caller)
     if (!isVaultRolePermitted(vaultActor)) {
       return try auditedDeny(tx, caller.householdId, "Vault", `vault.envelope.actor_denied.${caller.actorRole}`, "AuditEnclaveService", 403, {
         stored: false,
@@ -122,7 +123,7 @@ export effect function handleVaultEnvelopesPost(request: Request, db: EnclaveDbC
       provide vaultCryptoLive(defaultCryptoBackend, loaded.state) {
         const vault = try VaultCryptoService
         return effect {
-          const granted = try vault.grantMemberKey(body.memberId, body.envelope, vaultActor)
+          const granted = try vault.grantMemberKey(body.memberId, body.envelope, try admit(vaultActor, ["VaultPrimaryCaregiver"]))
           try dbQuery(
             tx,
             "INSERT INTO grace_vault_envelopes (household_id, item_id, envelope_kind, origin, vault_epoch, wrapped_kek_blob) VALUES ($1, $2, 'wrappedKek', $3, $4, $5::jsonb) ON CONFLICT (household_id, item_id) DO UPDATE SET vault_epoch = EXCLUDED.vault_epoch, wrapped_kek_blob = EXCLUDED.wrapped_kek_blob, updated_at = NOW() WHERE grace_vault_envelopes.envelope_kind = 'wrappedKek'",
@@ -144,7 +145,7 @@ export effect function handleVaultEnvelopesPost(request: Request, db: EnclaveDbC
             auditSeq: audit.record.seq,
           })
         } catch effect (err) => {
-          if (err instanceof VaultCryptoRejected) {
+          if (err instanceof VaultCryptoRejected || err instanceof SenderNotAdmitted) {
             return try auditedDeny(tx, caller.householdId, "Vault", "vault.kek_envelope.rejected", "AuditEnclaveService", 403, {
               stored: false,
               error: "vault_actor_denied",
@@ -398,7 +399,8 @@ export effect function handleVaultRecoveryPost(request: Request, db: EnclaveDbCl
       const vault = try VaultCryptoService
       return effect {
         if (body.action === "initiate") {
-          if (!caller.isVaultExecutor) {
+          const executor = vaultExecutorSender(caller)
+          if (executor === undefined) {
             return try auditedDeny(tx, caller.householdId, "Vault", "vault.recovery.initiate_not_executor", "AuditEnclaveService", 403, {
               error: "vault_recovery_rejected",
               action: "initiate",
@@ -406,7 +408,7 @@ export effect function handleVaultRecoveryPost(request: Request, db: EnclaveDbCl
           }
           const share = try toShamirShare(body.executorShare)
           const step = try ensuring(
-            vault.initiateRecovery(share, "VaultExecutor"),
+            vault.initiateRecovery(share, executor),
             sync(() => zeroize(share.bytes)),
           )
           try dbQuery(
@@ -430,13 +432,8 @@ export effect function handleVaultRecoveryPost(request: Request, db: EnclaveDbCl
             auditSeq: audit.record.seq,
           })
         }
-        const vetoActor: VaultActor | undefined =
-          caller.actorRole === "SeniorOwner"
-            ? "VaultSenior"
-            : caller.actorRole === "PrimaryCaregiver"
-              ? "VaultPrimaryCaregiver"
-              : undefined
-        if (vetoActor === undefined) {
+        const vetoActor = vaultSender(caller)
+        if (vetoActor === undefined || !isAdmitted(vetoActor, ["VaultSenior", "VaultPrimaryCaregiver"])) {
           return try auditedDeny(tx, caller.householdId, "Vault", "vault.recovery.veto_denied", "AuditEnclaveService", 403, {
             error: "vault_recovery_rejected",
             action: "veto",

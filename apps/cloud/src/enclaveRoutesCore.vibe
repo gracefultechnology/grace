@@ -23,6 +23,7 @@ import {
   minRetentionDays,
   verifyAuditChain,
 } from "@repo/shared"
+import { SenderNotAdmitted, admit, circleSender, enclaveSender, enclaveSystem, zoneOneStagingBroker, zoneTwoBroker } from "./callers.auth.vibe"
 import { generateInviteToken, sha256HexUtf8 } from "./enclaveCrypto.ts"
 import {
   CryptoShredUnavailable,
@@ -33,14 +34,12 @@ import {
   enclaveJson,
   isZoneOneBaaConfigured,
   resolveAuditActor,
-  resolveEnclaveActor,
 } from "./enclaveRoutesShared.vibe"
 import {
   type EnclaveDbClient,
   type EnclaveDbQueryable,
   type EnclaveEnv,
   ZONE_ONE_BAA_ENDPOINTS,
-  brokerForZoneTwoVendor,
   decodeAuditAppendBody,
   decodeCareCircleBody,
   decodePhiRouteBody,
@@ -253,7 +252,6 @@ export effect function handlePhiRoute(request: Request, env: EnclaveEnv, db: Enc
     const serverRlsHousehold = body.targetHousehold ?? enclaveState.ownerHousehold
     const serverKmsHousehold = kmsBoundToHousehold ? enclaveState.ownerHousehold : enclaveState.ownerHousehold + 1
     const serverBaaExecuted = isZoneOneBaaConfigured(env) && isEndpointZoneOneBaa(resolvedEndpoint)
-    const enclaveActor = resolveEnclaveActor(caller.actorRole)
     provide phiEnclaveLive(enclaveState) {
       const phi = try PhiEnclaveService
       return effect {
@@ -262,7 +260,7 @@ export effect function handlePhiRoute(request: Request, env: EnclaveEnv, db: Enc
           kmsHousehold: serverKmsHousehold,
           endpoint: resolvedEndpoint,
           baaExecuted: serverBaaExecuted,
-          by: enclaveActor,
+          by: enclaveSender(caller),
         })
         const audit = try appendPersistedAudit(tx, caller.householdId, {
           category: "Phi",
@@ -300,13 +298,13 @@ export effect function handlePhiRoute(request: Request, env: EnclaveEnv, db: Enc
 
 export effect function handleZoneTwoDispatch(request: Request, db: EnclaveDbClient, account: string) {
   const body = try decodeBodyWith(request, decodeZoneTwoDispatchBody)
-  const actor = brokerForZoneTwoVendor(body.vendor)
+  const actor = zoneTwoBroker(body.vendor)
   return try withHouseholdTransaction(db, account, (caller, tx) => effect {
     provide zoneTwoScrubberLive() {
       const scrubber = try ZoneTwoScrubberService
       return effect {
         if (body.zoneOnePhi !== undefined && body.zoneOnePhi.length > 0) {
-          try scrubber.stageZoneOnePhi(body.zoneOnePhi, "ConciergeBroker")
+          try scrubber.stageZoneOnePhi(body.zoneOnePhi, zoneOneStagingBroker)
         }
         const projected = try scrubber.projectPayload(body.vendor, body.payload)
         if (!projected.ok) {
@@ -406,8 +404,8 @@ export effect function handlePrivacyShred(
       provide phiEnclaveLive(enclaveState) {
         const phi = try PhiEnclaveService
         return effect {
-          try phi.requestDeletion(enclaveState.ownerHousehold, "CaregiverAdmin")
-          const shredded = try phi.executeCryptoShred(enclaveState.ownerHousehold, "EnclaveSystem")
+          try phi.requestDeletion(enclaveState.ownerHousehold, enclaveSender(caller))
+          const shredded = try phi.executeCryptoShred(enclaveState.ownerHousehold, enclaveSystem)
           const shredPort = deps.cryptoShredPort
           if (shredPort === undefined) {
             throw new CryptoShredUnavailable({ reason: "crypto_shred_port_unconfigured" })
@@ -537,15 +535,16 @@ export effect function handleCirclePost(request: Request, db: EnclaveDbClient, a
       const current = try loadCareCircleState(tx, caller.householdId)
       provide careCircleLive(current) {
         const circle = try CareCircleService
+        const by = circleSender(caller)
         return effect {
           const next = match (body) {
-            when { action: "invite", let memberId, let role }: try circle.invite(memberId, role, caller.actorRole);
-            when { action: "accept", let memberId }: try circle.accept(memberId, caller.actorRole);
-            when { action: "revoke", let memberId }: try circle.revoke(memberId, caller.actorRole);
-            when { action: "changeCarePlan", let targetPlan }: try circle.changeCarePlan(targetPlan, caller.actorRole);
-            when { action: "setVaultMode", let targetVaultMode }: try circle.setVaultMode(targetVaultMode, caller.actorRole);
-            when { action: "proposeAction" }: try circle.proposeAction(caller.actorRole);
-            when { action: "seniorVeto" }: try circle.seniorVeto(caller.actorRole);
+            when { action: "invite", let memberId, let name, let role }: try circle.invite(memberId, name, role, by);
+            when { action: "accept", let memberId }: try circle.accept(memberId, by);
+            when { action: "revoke", let memberId }: try circle.revoke(memberId, try admit(by, ["SeniorOwner", "PrimaryCaregiver"]));
+            when { action: "changeCarePlan", let targetPlan }: try circle.changeCarePlan(targetPlan, by);
+            when { action: "setVaultMode", let targetVaultMode }: try circle.setVaultMode(targetVaultMode, by);
+            when { action: "proposeAction" }: try circle.proposeAction(try admit(by, ["PrimaryCaregiver", "CaregiverEditor"]));
+            when { action: "seniorVeto" }: try circle.seniorVeto(try admit(by, ["SeniorOwner"]));
           }
           let issuedInvite: { readonly memberId: string; readonly inviteToken: string } | undefined
           if (body.action === "invite") {
@@ -584,7 +583,7 @@ export effect function handleCirclePost(request: Request, db: EnclaveDbClient, a
             auditSeq: audit.record.seq,
           })
         } catch effect (err) => {
-          if (err instanceof CareCircleRejected) {
+          if (err instanceof CareCircleRejected || err instanceof SenderNotAdmitted) {
             return try auditedDeny(tx, caller.householdId, "Auth", `circle.${body.action}.rejected`, "AuditEnclaveService", 403, {
               error: "care_circle_rejected",
               action: body.action,

@@ -1,0 +1,82 @@
+// spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/shared/careCircle.md, "Story: Invite and verify members of the senior's care circle"
+import { conciergeSentBy } from "@repo/concierge"
+import { type ZoneTwoVendor, platformSentBy } from "@repo/platform"
+import { type ActorRole, sentBy, timingSafeEqualStrings } from "@repo/shared"
+import { resolveConciergeActor, resolveDocumentActor, resolveEmergencyActor, resolveEnclaveActor, resolveVaultActor } from "./enclaveRoutesShared.vibe"
+import { brokerForZoneTwoVendor } from "./enclaveSchemas.ts"
+import type { ResolvedCaller } from "./enclaveStore.vibe"
+
+export error SenderNotAdmitted {
+  sender: string
+}
+
+export function isAdmitted<S extends string, Allowed extends string>(sender: S, allowed: readonly Allowed[]): sender is Extract<S, Allowed> {
+  const value: string = sender
+  return allowed.some((each) => each === value)
+}
+
+export effect function admit<S extends string, const Allowed extends string>(sender: S, allowed: readonly Allowed[]) {
+  if (!isAdmitted(sender, allowed)) throw new SenderNotAdmitted({ sender })
+  return sender
+}
+
+export function circleSender(caller: ResolvedCaller) {
+  return sentBy(caller.actorRole)
+}
+
+export function enclaveSender(caller: ResolvedCaller) {
+  return platformSentBy(resolveEnclaveActor(caller.actorRole))
+}
+
+export function documentSender(caller: ResolvedCaller) {
+  const actor = resolveDocumentActor(caller.actorRole)
+  return actor === undefined ? undefined : sentBy(actor)
+}
+
+export function emergencySender(caller: ResolvedCaller) {
+  const actor = resolveEmergencyActor(caller.actorRole)
+  return actor === undefined ? undefined : sentBy(actor)
+}
+
+export function vaultSender(caller: ResolvedCaller) {
+  const actor = resolveVaultActor(caller.actorRole)
+  return actor === undefined ? undefined : sentBy(actor)
+}
+
+export function vaultExecutorSender(caller: ResolvedCaller) {
+  return caller.isVaultExecutor ? sentBy("VaultExecutor") : undefined
+}
+
+export function conciergeSender(caller: ResolvedCaller, phase: string) {
+  const actor = resolveConciergeActor(caller.actorRole, phase)
+  return actor === undefined ? undefined : conciergeSentBy(actor)
+}
+
+export function voiceEndSender(callerRole: ActorRole) {
+  return match (callerRole) {
+    when "ConciergeAgent": conciergeAi;
+    when "SeniorOwner": conciergeSentBy("SeniorOwner");
+    when "PrimaryCaregiver": conciergeSentBy("PrimaryCaregiver");
+    when "CaregiverEditor": undefined;
+    when "FamilyMember": undefined;
+    when "CareHelper": undefined;
+    when "EmergencyResponder": undefined;
+  }
+}
+
+export function carrierSender(configuredSecret: string, presentedSecret: string) {
+  return configuredSecret.length > 0 && presentedSecret.length > 0 && timingSafeEqualStrings(configuredSecret, presentedSecret)
+    ? conciergeSentBy("CarrierSystem")
+    : undefined
+}
+
+export function zoneTwoBroker(vendor: ZoneTwoVendor) {
+  return platformSentBy(brokerForZoneTwoVendor(vendor))
+}
+
+export const conciergeAi = conciergeSentBy("ConciergeAi")
+export const calleeParty = conciergeSentBy("CalleeParty")
+export const zoneOneStagingBroker = platformSentBy("ConciergeBroker")
+export const enclaveSystem = platformSentBy("EnclaveSystem")
+export const documentPipeline = sentBy("DocEnclavePipeline")
+export const auditEnclaveService = sentBy("AuditEnclaveService")
