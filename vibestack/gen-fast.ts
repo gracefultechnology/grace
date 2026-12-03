@@ -157,7 +157,7 @@ function toolDirStamps(includeLib: boolean, clock?: { maxCtimeMs: number }): [st
   const stdDir = path.join(import.meta.dirname, "std");
   if (fs.existsSync(stdDir)) {
     entries.push(["dir:std", stampOf(stdDir, true, clock)]);
-    for (const name of fs.readdirSync(stdDir).filter((f) => f.endsWith(".md")).sort()) {
+    for (const name of fs.readdirSync(stdDir, { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".md")).sort()) {
       entries.push([`std/${name}`, stampOf(path.join(stdDir, name), true, clock)]);
     }
   }

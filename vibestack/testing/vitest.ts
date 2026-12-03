@@ -5,7 +5,7 @@ import type { Reporter } from "vitest/node";
 import type { PluginOption } from "vite";
 import { withCheckMemo } from "../installed.ts";
 import { escapeRegex } from "../run.ts";
-import { packageFiles, testInputs, testReceipt, workspacePackages, writeWhole } from "../util.ts";
+import { manifest, packageFiles, testInputs, testReceipt, workspacePackages, writeWhole } from "../util.ts";
 
 export interface Project {
   root: string;
@@ -33,8 +33,23 @@ function wantsBrowserProject(argv: readonly string[]): boolean {
   return false;
 }
 
-/** The built JavaScript of each workspace package `root` depends on: what Node loads as it does an installed package's. */
+const CONDITIONS = new Set(["node", "import", "require", "module-sync", "module", "development", "default"]);
+/** The files a package's `exports`, or its `main` and `module`, name under the conditions Node and Vite resolve a test's imports by. */
+const entries = (route: unknown): string[] => typeof route === "string" ? [route]
+  : Object.entries(route ?? {}).flatMap(([key, target]) => Array.isArray(route) || key.startsWith(".") || CONDITIONS.has(key) ? entries(target) : []);
+/** Whether every entry of a workspace package, but its static assets, is JavaScript built into its `dist/`. */
+const built = (directory: string) => {
+  const pkg = manifest(directory);
+  return entries(pkg.exports ?? [pkg.main ?? "index.js", pkg.module]).every((file) => /^(?:\.\/)?dist\/.*\.[cm]?js$|\.(?!(?:[cm]?[jt]sx?|vibex?)$)\w+$/.test(file));
+};
+
+/**
+ * The built JavaScript of each workspace package `root` depends on, for Node to load as it does an installed package's.
+ * None of a package that reaches, by the dependencies its built code may import, a workspace package not `built`:
+ * Node would load that one's source beside the copy Vite loads for the tests.
+ */
 const builtDependencies = (root: string) => workspacePackages(root).slice(1)
+  .filter(({ directory }) => workspacePackages(directory, undefined, ["peerDependencies", "dependencies", "optionalDependencies"]).every((loaded) => built(loaded.directory)))
   .map(({ directory }) => new RegExp(`^${escapeRegex(directory.split(path.sep).join("/"))}/dist/.*\\.[cm]?js$`));
 
 function usesVibe(root: string): boolean {

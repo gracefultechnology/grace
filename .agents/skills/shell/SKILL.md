@@ -124,6 +124,31 @@ it.effect("Check out", effect () => {
 - **`//@` files stay `.ts`** ([prove skill](../prove/SKILL.md)). Effect code
   calls one through a `module` body that says what its functions throw.
 
+## A kind's lowering
+
+A spec that imports a kind declares instances of it, and gen checks each
+against the kind's rules ([SPEC.md, "Kinds and instances"](../../../SPEC.md#kinds-and-instances)).
+What an instance does in the program is written once, in
+`src/kinds/<kind>.vibe`: a function that takes an instance as the adapter
+exports it, a `Bound`, and returns what the program runs, a route or an
+action. Type it from the instance, so that what its handler may do is what
+the instance says: the event of its step alone, a sender of its own, the
+proof of that step to answer with. `route()` in
+`examples/order/src/kinds/endpoint.vibe` of the vibestack repository is
+one:
+
+```vibe
+export function route<I extends Endpoint, In, Ev extends { readonly type: string }, Proof extends Accepted<I["machine"]["spec"], Sends<I, Ev>>, Undecoded, Refused, Needs>(
+  bound: Bound<I, In, Ev>,
+  decode: (input: unknown) => Ev!Undecoded,
+  send: (id: string, event: Sends<I, Ev>, by: Sender<I["as"]>) => Proof!Refused!Needs,
+): Route<I, Proof, Undecoded | Refused, Needs>
+```
+
+Code that serves every instance at once reads `instances` of
+`gen/<name>.ts`, `instances.Endpoint` for the routes, never a list of its own:
+a route the spec gains is then served, and one it loses is not.
+
 ## The React interface
 
 Components are `.tsx` under `src/`, built with Vite. A component reads the
@@ -165,13 +190,29 @@ spacing utilities) from `@repo/design-system`.
 
 A module that exports a component exports nothing else, or Fast Refresh reloads
 the whole page: the lint's `react-refresh/only-export-components` enforces it.
-In `src/main.tsx`, preserve `createRoot` on `import.meta.hot.data` and call
-`runtime.dispose()` inside `import.meta.hot.dispose` so HMR never duplicates
-roots or leaks Effect fibers, SSE streams, or locks. Call
-`import.meta.hot?.accept()` there too, written out in full, because Vite finds
-the call by its text: an edit that reaches the entry, as every `.vibe` edit
-does, reloads the page without it, and with it re-runs the entry, which
-rebuilds the runtime and remounts the app. For native Capacitor
+In `src/main.tsx`, render the app once and accept each `.vibe` module the
+runtime is built from, as the template's entry does:
+`import.meta.hot?.accept("./greeter.vibe", (saved) => …)`, written out in
+full, because Vite finds the call by its text. A saved `.vibe` edit then hands
+the callback the new module and the entry does not run again: build a new
+runtime from it, `await ready(runtime)` from `gen/<name>.react.ts`, which
+builds its layer and keeps its Machine's state for the first render, render
+the same `App` the entry imported over it, which React Refresh keeps up to
+date, with `flushSync`, and only then `dispose()` the old one, so HMR never
+leaks Effect fibers, SSE streams or locks and no mounted component holds a
+disposed runtime. A callback a later save overtook disposes its own runtime
+instead. `useMachine` never shows a runtime's state before that runtime has
+one: a component handed a runtime nothing readied reads `undefined` until its
+machine gives a state. Readied, nothing under a loading gate unmounts and `can`
+answers from the new state at once, so the app keeps what its components hold
+and focus stays where it was. Send what the page was opened with once, from
+the entry on its first runtime, never from an effect that a new runtime runs
+again. A module that failed to evaluate reaches the callback as `undefined`:
+keep the page, since Vite has said why; one that loaded without the layer
+calls `import.meta.hot.invalidate`, which reloads the page. An entry that accepts itself runs
+again instead, renders the `App` it imports anew before React Refresh knows it
+for the same component, and remounts it; one that accepts nothing reloads the
+page. For native Capacitor
 bridges: wrap `plugin.addListener(...)` + `Scope.addFinalizer(() => handle.remove())`
 inside `uninterruptible`, and cache `registerPlugin` proxies on `globalThis`
 (keyed with `Symbol.for(...)`) so HMR never double-registers plugins or drops
@@ -195,9 +236,10 @@ project's `pnpm cli device`:
   when several fit.
 - What a saved edit does was checked in an iOS Simulator and an Android
   emulator, not on a phone: a `.tsx` edit or a design token is a hot update
-  that keeps what was typed; a `.vibe` edit is a hot update of `src/main.tsx`
-  that does not reload the page, and resets the state its components held
-  while the machine's stored state stays.
+  that keeps what was typed. A `.vibe` edit is a hot update that `src/main.tsx`
+  takes without running again, which neither reloads the page nor loses what
+  was typed, focus, on the name field or on Greet, or what a component holds;
+  that was checked in desktop Chromium only.
 - `--https` serves it with a self-signed certificate, for what a phone's
   browser allows only on a secure page; `--ios` and `--android` refuse it,
   since `localhost` is already secure.

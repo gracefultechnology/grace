@@ -17,7 +17,9 @@ export interface Accepted { text: string; unproved: string[] }
 export interface ReviewLock { version: 1; specs: Record<string, Lock>; contracts: Record<string, string>; unproved: Record<string, Accepted> }
 export const ledgerFile = (root: string) => path.join(root, loadConfig(root).spec.dir, "lock.json");
 const emptyLock = (): ReviewLock => ({ version: 1, specs: {}, contracts: {}, unproved: {} });
-export type ReviewSpec = Pick<Spec, "file" | "name" | "preamble" | "rules" | "stories" | "uses">;
+export type ReviewSpec = Pick<Spec, "file" | "name" | "preamble" | "rules" | "stories" | "uses"> & Partial<Pick<Spec, "kinds" | "instances">>;
+/** Every spec a spec imports: those whose definitions its module takes, and the kinds its instances are of. */
+const importsOf = (spec: ReviewSpec): Import[] => (spec.kinds?.length ? [...spec.uses, ...spec.kinds] : spec.uses);
 
 /** One versioned ledger owns review and proof acceptance for the entire spec tree. A check reads it once and passes it on. */
 export function readReviewLock(root: string): ReviewLock {
@@ -130,7 +132,7 @@ function usesOf(spec: ReviewSpec): UseIndex {
     const stars: Import[] = [];
     const byName = new Map<string, Import[]>();
     const byAlias = new Map<string, Import[]>();
-    for (const u of spec.uses) {
+    for (const u of importsOf(spec)) {
       if (u.star) stars.push(u);
       else {
         for (const n of u.names) {
@@ -201,7 +203,12 @@ function directDependencies(spec: ReviewSpec, rule: Rule, specs: readonly Review
   for (const n of names) add(n, unqualified(n));
   for (const [q, n] of qualified) {
     const via = sUses.byAlias.get(q);
-    add(`${q}::${n}`, via ? homes(via, n) : [...unqualified(n), ...homes(spec.uses, n)]);
+    add(`${q}::${n}`, via ? homes(via, n) : [...unqualified(n), ...homes(importsOf(spec), n)]);
+  }
+  // An instance must meet every rule of its kind, whichever it names: a change to any of them is a change to what it means.
+  for (const instance of spec.instances ?? []) if (rule.defs.includes(instance.name)) for (const kind of spec.kinds ?? []) {
+    const of = byName.get(kind.module);
+    if (of && namesOf(of).has(instance.type.split("::").pop()!)) add(instance.type, of.rules.map((x) => [of, x] as const));
   }
   const result = [...edges].map(([key, e]): DirectDep => ({ key, spec: e.spec, rule: e.rule, names: [...e.names] }));
   byRule.set(rule, result);

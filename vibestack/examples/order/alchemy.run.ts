@@ -72,9 +72,9 @@ const VerifyOrderDeploy = Alchemy.Action(
         }),
       );
       const orderId = `smoke-${Date.now()}`;
-      const events = `${base}/api/orders/${orderId}/events`;
-      const send = (event: unknown) => requestJson(events, "POST", { event }, input.shopper);
-      const anonymous = yield* requestJson(events, "POST", { event: { type: "addItem", qty: 2 } });
+      const send = ({ type, ...carried }: { type: string; [field: string]: unknown }) =>
+        requestJson(`${base}/api/orders/${orderId}/${type}`, "POST", carried, input.shopper);
+      const anonymous = yield* requestJson(`${base}/api/orders/${orderId}/addItem`, "POST", { qty: 2 });
       if (anonymous.status !== 401) {
         return yield* Effect.fail(new Error(`expected unsigned request rejection 401, got ${anonymous.status}`));
       }
