@@ -55,6 +55,7 @@ describe("CareCircleService RBAC, care modes, access levels, and senior autonomy
             hasCompanion: true,
             access: "SeeScreen",
             benefitsAccess: false,
+            callsHer: "",
           })
           assert.strictEqual(pairedCallable, true)
           assert.strictEqual(conciergeCallable, false)
@@ -131,11 +132,11 @@ describe("AuditLogService SHA-256 hash chain, Merkle sealing, secret purge, and 
           })
           const second = try audit.append({
             householdId: "hh-101",
-            category: "BreakGlass",
+            category: "RemoteControl",
             resultKind: "AllowAudit",
-            actionCode: "sos.break_glass.invoke",
-            rawPayload: "SECRET-EMERGENCY-NOTE",
-            by: shared.sentBy("AuditResponder"),
+            actionCode: "remote.kill",
+            rawPayload: "SECRET-CALL-NOTE",
+            by: shared.sentBy("AuditSenior"),
           })
 
           const sealed = try audit.sealBatch(shared.sentBy("AuditEnclaveService"))
@@ -379,7 +380,7 @@ describe("VaultCryptoService Argon2id, HPKE/Ed25519, AES-256-GCM, and 72h Shamir
         const conciergeDenied = try exit(
           vault.storeSealedItem("item-bad", "https://bank.example", conciergeSecret, householdKek, shared.sentBy("VaultConcierge")),
         )
-        const responderDenied = try exit(vault.reveal(shared.sentBy("VaultResponder")))
+        const conciergeRevealDenied = try exit(vault.reveal(shared.sentBy("VaultConcierge")))
         const stateAfterStore = try vault.state()
 
         try vault.setSeniorVaultMode("SeniorFull", shared.sentBy("VaultPrimaryCaregiver"))
@@ -444,12 +445,12 @@ describe("VaultCryptoService Argon2id, HPKE/Ed25519, AES-256-GCM, and 72h Shamir
           assert.strictEqual(JSON.stringify(stateAfterStore).includes(secretValue), false)
           assert.strictEqual(JSON.stringify(conciergeDenied).includes(secretValue), false)
           assert.strictEqual(JSON.stringify(conciergeDenied).includes(conciergeSecret), false)
-          assert.strictEqual(JSON.stringify(responderDenied).includes(secretValue), false)
+          assert.strictEqual(JSON.stringify(conciergeRevealDenied).includes(secretValue), false)
           assert.strictEqual(autofillRes.out.some((eff) => eff.tag === "NativeAutofill"), true)
           assert.strictEqual(autofillRes.out.some((eff) => eff.tag === "NativeReveal"), false)
           assert.strictEqual(Exit.isFailure(blockedReveal), true)
           assert.strictEqual(Exit.isFailure(conciergeDenied), true)
-          assert.strictEqual(Exit.isFailure(responderDenied), true)
+          assert.strictEqual(Exit.isFailure(conciergeRevealDenied), true)
           assert.strictEqual(seniorRevealed.out.some((eff) => eff.tag === "NativeReveal"), true)
           assert.strictEqual(rotated.state.epoch, 2)
           assert.strictEqual(rotated.state.needsRotationCount, 3)
@@ -671,47 +672,47 @@ describe("CallingService video calls with screen help", () => {
           calls.send({ type: "ringFromPhone", who: "stranger1", wantsScreen: false, privateContext: "note" }, shared.sentBy("Phone")),
         )
         const graceDenied = try exit(
-          calls.receive({ type: "placeCall", callee: "anna", wantsScreen: false, privateContext: "note" }, shared.sentBy("GraceAgent")),
+          calls.receive({ type: "placeCall", callee: "susan", wantsScreen: false, privateContext: "note" }, shared.sentBy("GraceAgent")),
         )
         const placed = try calls.send(
-          { type: "placeCall", callee: "anna", wantsScreen: false, privateContext: "PRIVATE-BLOOD-PRESSURE-CHECK" },
+          { type: "placeCall", callee: "susan", wantsScreen: false, privateContext: "PRIVATE-BLOOD-PRESSURE-CHECK" },
           shared.sentBy("Tablet"),
         )
         const tabletJoined = try calls.send({ type: "sfuJoined", who: "senior" }, shared.sentBy("CallServer"))
-        const live = try calls.send({ type: "sfuJoined", who: "anna" }, shared.sentBy("CallServer"))
-        const phoneCannotShare = try exit(calls.receive({ type: "startSharing", viewerIds: ["anna"] }, shared.sentBy("Phone")))
-        const callOnlyDenied = try exit(calls.send({ type: "startSharing", viewerIds: ["ben"] }, shared.sentBy("Tablet")))
-        const added = try calls.send({ type: "invitePerson", who: "senior", person: "ben" }, shared.sentBy("Tablet"))
-        try calls.send({ type: "sfuJoined", who: "ben" }, shared.sentBy("CallServer"))
-        const asked = try calls.send({ type: "askScreen", who: "anna" }, shared.sentBy("Phone"))
-        const sharing = try calls.send({ type: "startSharing", viewerIds: ["anna"] }, shared.sentBy("Tablet"))
+        const live = try calls.send({ type: "sfuJoined", who: "susan" }, shared.sentBy("CallServer"))
+        const phoneCannotShare = try exit(calls.receive({ type: "startSharing", viewerIds: ["susan"] }, shared.sentBy("Phone")))
+        const callOnlyDenied = try exit(calls.send({ type: "startSharing", viewerIds: ["lily"] }, shared.sentBy("Tablet")))
+        const added = try calls.send({ type: "invitePerson", who: "senior", person: "lily" }, shared.sentBy("Tablet"))
+        try calls.send({ type: "sfuJoined", who: "lily" }, shared.sentBy("CallServer"))
+        const asked = try calls.send({ type: "askScreen", who: "susan" }, shared.sentBy("Phone"))
+        const sharing = try calls.send({ type: "startSharing", viewerIds: ["susan"] }, shared.sentBy("Tablet"))
         const epoch = sharing.state.viewportEpoch
         const pointed = try calls.receive(
-          { type: "sendScreenMsg", who: "anna", msg: { kind: "Tap", targetViewportEpoch: epoch, hitsStopSafeZone: false } },
+          { type: "sendScreenMsg", who: "susan", msg: { kind: "Tap", targetViewportEpoch: epoch, target: "PlainTarget" } },
           shared.sentBy("Phone"),
         )
-        try calls.send({ type: "confirmBiometric", who: "anna" }, shared.sentBy("Phone"))
-        const inControl = try calls.send({ type: "takeControl", who: "anna" }, shared.sentBy("Phone"))
+        try calls.send({ type: "confirmBiometric", who: "susan" }, shared.sentBy("Phone"))
+        const inControl = try calls.send({ type: "takeControl", who: "susan" }, shared.sentBy("Phone"))
         const tapped = try calls.receive(
-          { type: "sendScreenMsg", who: "anna", msg: { kind: "Tap", targetViewportEpoch: epoch, hitsStopSafeZone: false } },
+          { type: "sendScreenMsg", who: "susan", msg: { kind: "Tap", targetViewportEpoch: epoch, target: "PlainTarget" } },
           shared.sentBy("Phone"),
         )
         const stopPill = try calls.receive(
-          { type: "sendScreenMsg", who: "anna", msg: { kind: "Tap", targetViewportEpoch: epoch, hitsStopSafeZone: true } },
+          { type: "sendScreenMsg", who: "susan", msg: { kind: "Tap", targetViewportEpoch: epoch, target: "StopPillZone" } },
           shared.sentBy("Phone"),
         )
         const passwords = try calls.send({ type: "showScreen", kind: "PasswordsScreen" }, shared.sentBy("Tablet"))
         const hidden = try calls.receive(
           {
             type: "sendScreenMsg",
-            who: "anna",
-            msg: { kind: "Point", targetViewportEpoch: passwords.state.viewportEpoch, hitsStopSafeZone: false },
+            who: "susan",
+            msg: { kind: "Point", targetViewportEpoch: passwords.state.viewportEpoch, target: "PlainTarget" },
           },
           shared.sentBy("Phone"),
         )
         const home = try calls.send({ type: "showScreen", kind: "OrdinaryScreen" }, shared.sentBy("Tablet"))
         const stale = try calls.receive(
-          { type: "sendScreenMsg", who: "anna", msg: { kind: "Point", targetViewportEpoch: epoch, hitsStopSafeZone: false } },
+          { type: "sendScreenMsg", who: "susan", msg: { kind: "Point", targetViewportEpoch: epoch, target: "PlainTarget" } },
           shared.sentBy("Phone"),
         )
         const slowKillDenied = try exit(
@@ -721,9 +722,9 @@ describe("CallingService video calls with screen help", () => {
           { type: "seniorKillSwitch", trigger: "HardwareVolumeChord1s", teardownMs: 42 },
           shared.sentBy("Tablet"),
         )
-        const annaLeft = try calls.send({ type: "leaveCall", who: "anna" }, shared.sentBy("Phone"))
-        const ended = try calls.send({ type: "leaveCall", who: "ben" }, shared.sentBy("Phone"))
-        const malformed = try exit(calls.receive({ type: "sendScreenMsg", who: "anna" }, shared.sentBy("Phone")))
+        const susanLeft = try calls.send({ type: "leaveCall", who: "susan" }, shared.sentBy("Phone"))
+        const ended = try calls.send({ type: "leaveCall", who: "lily" }, shared.sentBy("Phone"))
+        const malformed = try exit(calls.receive({ type: "sendScreenMsg", who: "susan" }, shared.sentBy("Phone")))
 
         try Effect.try(() => {
           assert.strictEqual(Exit.isFailure(strangerDenied), true)
@@ -740,7 +741,7 @@ describe("CallingService video calls with screen help", () => {
           assert.strictEqual(sharing.state.controller, "senior")
           assert.strictEqual(pointed.state.lastCommandStatus, "PointedOnly")
           assert.deepStrictEqual(pointed.out, [])
-          assert.strictEqual(inControl.state.controller, "anna")
+          assert.strictEqual(inControl.state.controller, "susan")
           assert.strictEqual(tapped.state.lastCommandStatus, "AcceptedCommand")
           assert.deepStrictEqual(tapped.out, [{ tag: "InputDispatched", epoch }])
           assert.strictEqual(stopPill.state.lastCommandStatus, "RejectedSafeZonePill")
@@ -753,7 +754,7 @@ describe("CallingService video calls with screen help", () => {
           assert.strictEqual(killed.state.sharePhase, "NotSharing")
           assert.strictEqual(killed.state.phase, "Live")
           assert.strictEqual(killed.state.lastKillTeardownMs, 42)
-          assert.strictEqual(annaLeft.state.phase, "Live")
+          assert.strictEqual(susanLeft.state.phase, "Live")
           assert.strictEqual(ended.state.phase, "Ended")
           assert.strictEqual(ended.state.endReason, "HungUp")
           assert.strictEqual(Exit.isFailure(malformed), true)
@@ -767,21 +768,21 @@ describe("CallingService video calls with screen help", () => {
       provide shared.callingLive() {
         const calls = try shared.CallingService
         try calls.send(
-          { type: "syncCircle", callableIds: ["anna", "tom"], seeIds: ["anna", "tom"], helpIds: ["anna"], primaryId: "anna" },
+          { type: "syncCircle", callableIds: ["susan", "david"], seeIds: ["susan", "david"], helpIds: ["susan"], primaryId: "susan", primaryCaregiverId: "susan" },
           shared.sentBy("CallServer"),
         )
-        const ring = try calls.send({ type: "ringFromPhone", who: "anna", wantsScreen: true, privateContext: "help" }, shared.sentBy("Phone"))
+        const ring = try calls.send({ type: "ringFromPhone", who: "susan", wantsScreen: true, privateContext: "help" }, shared.sentBy("Phone"))
         const tabletEarly = try exit(calls.send({ type: "sfuJoined", who: "senior" }, shared.sentBy("CallServer")))
         try calls.send({ type: "answerCall" }, shared.sentBy("Tablet"))
-        try calls.send({ type: "sfuJoined", who: "anna" }, shared.sentBy("CallServer"))
+        try calls.send({ type: "sfuJoined", who: "susan" }, shared.sentBy("CallServer"))
         const live = try calls.send({ type: "sfuJoined", who: "senior" }, shared.sentBy("CallServer"))
         const notNow = try calls.send({ type: "refuseShare" }, shared.sentBy("Tablet"))
-        try calls.send({ type: "askScreen", who: "anna" }, shared.sentBy("Phone"))
+        try calls.send({ type: "askScreen", who: "susan" }, shared.sentBy("Phone"))
         const counted = try calls.send({ type: "tickShare", elapsedSec: 10 }, shared.sentBy("Tablet"))
         try calls.send({ type: "leaveCall", who: "senior" }, shared.sentBy("Tablet"))
-        try calls.send({ type: "placeCall", callee: "tom", wantsScreen: false, privateContext: "hello" }, shared.sentBy("Tablet"))
+        try calls.send({ type: "placeCall", callee: "david", wantsScreen: false, privateContext: "hello" }, shared.sentBy("Tablet"))
         const missed = try calls.send({ type: "tickRing", elapsedSec: 60 }, shared.sentBy("CallServer"))
-        const toldTom = try calls.send({ type: "confirmMissedPush" }, shared.sentBy("CallServer"))
+        const toldDavid = try calls.send({ type: "confirmMissedPush" }, shared.sentBy("CallServer"))
         try Effect.try(() => {
           assert.deepStrictEqual(ring.out, [{ tag: "RingPushSent", callId: 1, opaqueCategory: "incoming_call" }])
           assert.strictEqual(Exit.isFailure(tabletEarly), true)
@@ -790,68 +791,11 @@ describe("CallingService video calls with screen help", () => {
           assert.strictEqual(live.state.countdownLeft, 10)
           assert.strictEqual(notNow.state.sharePhase, "NotSharing")
           assert.strictEqual(counted.state.sharePhase, "Sharing")
-          assert.deepStrictEqual(counted.state.viewers, ["anna"])
+          assert.deepStrictEqual(counted.state.viewers, ["susan"])
           assert.strictEqual(missed.state.endReason, "Missed")
           assert.strictEqual(missed.state.missedNotified, false)
           assert.deepStrictEqual(missed.out, [{ tag: "MissedCallPushSent", missedCallId: 2 }])
-          assert.strictEqual(toldTom.state.missedNotified, true)
-        })
-      }
-    },
-  )
-})
-
-// spec/shared/emergencyResponse.md, "Story: Trigger unstoppable SOS with direct 911 fallback and BAA-gated dispatch"; spec/shared/emergencyResponse.md, "Story: Issue 15-minute Emergency Medical Break-Glass strictly barred from vault and billing"
-describe("EmergencyService SOS, BAA-gated Tier 1 dispatch, and 15m Medical Break-Glass", () => {
-  it.effect("enforces unstoppable 911 fallback, BAA gating, 15m Break-Glass expiry, and hard deny on vault and billing", () =>
-    effect {
-      provide shared.emergencyLive() {
-        const emergency = try shared.EmergencyService
-        const tier0 = try emergency.triggerSos(shared.sentBy("SosSenior"))
-        const noDialer = try emergency.record911Dialed("DialerUnavailable", shared.sentBy("SosSenior"))
-        const opened = try emergency.record911Dialed("DialerOpened", shared.sentBy("SosSenior"))
-        const redialed = try emergency.dialLocal911Fallback(shared.sentBy("SosSenior"))
-        const bg = try emergency.invokeBreakGlass(shared.sentBy("SosEmergencyResponder"))
-
-        const medAllowed = try emergency.allows("ReadEmergencyMedicalProfile")
-        const dnrAllowed = try emergency.allows("ReadDnrPolstAndInsurance")
-        const vaultDenied = try emergency.allows("AccessPasswordVault")
-        const billingDenied = try emergency.allows("ExecuteBillPayOrFinancial")
-
-        const reattested = try emergency.reattestBreakGlass(shared.sentBy("SosEmergencyResponder"))
-        const secondReattestDenied = try exit(emergency.reattestBreakGlass(shared.sentBy("SosEmergencyResponder")))
-        const expired = try emergency.tickBreakGlassClock(15, shared.sentBy("SosEnclaveHost"))
-        const resolved = try emergency.resolve(shared.sentBy("SosPrimaryCaregiver"))
-        const reviewed = try emergency.completeReview(shared.sentBy("SosPrimaryCaregiver"))
-
-        try emergency.configureTier("Tier1UlDispatch", false, shared.sentBy("SosPrimaryCaregiver"))
-        const tier1NoBaa = try emergency.triggerSos(shared.sentBy("SosSenior"))
-        const fallback911 = try emergency.dialLocal911Fallback(shared.sentBy("SosSenior"))
-        try emergency.resolve(shared.sentBy("SosSenior"))
-
-        try emergency.configureTier("Tier1UlDispatch", true, shared.sentBy("SosPrimaryCaregiver"))
-        const tier1WithBaa = try emergency.triggerSos(shared.sentBy("SosSenior"))
-
-        try Effect.try(() => {
-          assert.deepStrictEqual(
-            [tier0, noDialer, opened, redialed].map((state) => state.direct911Dialed),
-            [false, false, true, true],
-          )
-          assert.strictEqual(redialed.incidentId, tier0.incidentId)
-          assert.strictEqual(bg.breakGlassActive, true)
-          assert.strictEqual(bg.breakGlassRemainingMin, 15)
-          assert.strictEqual(medAllowed, true)
-          assert.strictEqual(dnrAllowed, true)
-          assert.strictEqual(vaultDenied, false)
-          assert.strictEqual(billingDenied, false)
-          assert.strictEqual(reattested.breakGlassReattestations, 1)
-          assert.strictEqual(Exit.isFailure(secondReattestDenied), true)
-          assert.strictEqual(expired.breakGlassActive, false)
-          assert.strictEqual(resolved.phase, "EmergencyResolved")
-          assert.strictEqual(reviewed.reviewPending, false)
-          assert.strictEqual(tier1NoBaa.dispatchScope, "MinimalDispatchOnly")
-          assert.strictEqual(fallback911.direct911Dialed, false)
-          assert.strictEqual(tier1WithBaa.dispatchScope, "FullMedicalProfileWithBaa")
+          assert.strictEqual(toldDavid.state.missedNotified, true)
         })
       }
     },

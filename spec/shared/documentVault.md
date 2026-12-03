@@ -2,7 +2,7 @@
 
 Grace stores household documents—insurance cards, medication schedules, provider directories, legal directives, home troubleshooting guides, care routines and life stories, concierge call summaries, and general documents—inside the HIPAA PHI Enclave encrypted under per-household KMS keys. Unlike the [Zero-Knowledge Shared Password Vault](./vaultCrypto.md), verified documents can supply task-minimized, cited context to Grace's AI assistant and outbound concierge calls strictly under five explicit visibility and sharing scopes.
 
-A pre-index secret-leak quarantine blocks scanned password sheets, PINs, or card CVVs from entering OCR/RAG indexes and prompts migration to the Password Vault. High-sensitivity documents expose only an existence pointer until a primary caregiver grants a single-use 15-minute step-up read lease.
+A pre-index secret-leak quarantine blocks scanned password sheets, PINs, or card CVVs from entering OCR/RAG indexes and prompts migration to the Password Vault. High-sensitivity documents expose only an existence pointer to Grace and to outbound calls until a primary caregiver grants a single-use 15-minute step-up read lease; the lease never stands between Margaret and her own papers. On the tablet, Documents shows the tablet's own papers and the family vault as one list, newest first, and a paper from the tablet reaches the vault only when Margaret taps "Share with Susan".
 
 ## Story: Ingest, sanitize, quarantine secrets, and verify household documents
 
@@ -311,4 +311,45 @@ pure val eval_witness_canArchiveDocument = (
   ("ingestDocument", GeneralDocument, SeniorAndCaregiver, false, DocPrimaryCaregiver),
   ("archiveDocument", DocPrimaryCaregiver)
 )
+```
+
+## Story: Read my own papers and share one with Susan
+
+> As an older adult, I want to open any paper of mine in Documents, my will
+> included, without waiting on anyone, and to send a paper from my tablet to
+> the family's documents only when I tap "Share with Susan" myself.
+
+### Margaret can always open her own papers, and a lease gates only Grace and outbound calls
+
+A paper visible to the senior opens for her whenever it is saved and not archived, whether or not it is high sensitivity and whether or not a step-up lease is running. The lease decides only what Grace may use as context and what an outbound call may share.
+
+```quint
+pure def seniorMayOpen(d: DocumentVault): bool =
+  d.versionNumber > 0 and d.docStatus != ArchivedDoc and d.visibility == SeniorAndCaregiver
+
+pure def lawHerOwnReadingIsNeverGatedByALease(d: DocumentVault, durationMin: int): bool =
+  seniorMayOpen(d) == seniorMayOpen({ ...d, highSensitivity: true, stepUpLeaseRemainingMin: 0 }) and
+    seniorMayOpen(d) == seniorMayOpen({ ...d, stepUpLeaseRemainingMin: durationMin })
+
+pure def sometimesSeniorOpensHighSensitivityWithoutLease(d: DocumentVault): bool =
+  seniorMayOpen(d) and d.highSensitivity and d.stepUpLeaseRemainingMin == 0
+
+pure val eval_witness_sometimesSeniorOpensHighSensitivityWithoutLease = (
+  ("ingestDocument", LegalDirective, SeniorAndCaregiver, true, DocPrimaryCaregiver),
+  ("completeSanitizeAndOcr", false, DocEnclavePipeline)
+)
+```
+
+### A paper from the tablet reaches the family vault only by the senior's own tap, and stays one she can see
+
+The tablet adds a paper to the vault only as the senior, from her tap on "Share with Susan", and what she shares is always visible to her. Nothing on the tablet shares a paper by itself.
+
+```quint
+pure def lawSharedFromTheTabletStaysHers(d: DocumentVault, category: DocCategory, visibility: DocVisibility, highSensitivity: bool): bool =
+  canIngestDocument(d, category, visibility, highSensitivity, DocSenior) implies visibility == SeniorAndCaregiver
+
+pure def sometimesSeniorSharedAPaper(d: DocumentVault): bool =
+  d.versionNumber == 1 and d.visibility == SeniorAndCaregiver and d.docStatus == PendingOcr
+
+pure val eval_witness_sometimesSeniorSharedAPaper = ("ingestDocument", GeneralDocument, SeniorAndCaregiver, false, DocSenior)
 ```

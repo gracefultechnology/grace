@@ -40,7 +40,6 @@ export {
 } from "./vaultCrypto.vibe"
 export * from "./documentVault.vibe"
 export * from "./calling.vibe"
-export * from "./emergency.vibe"
 
 import { createAuditLogLive, type AuditLog } from "./auditLog.vibe"
 import { createVaultCryptoLive, type SharedVault } from "./vaultCrypto.vibe"
