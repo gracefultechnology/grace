@@ -1,5 +1,6 @@
 const { S, X, esc, axi, D0, addD, dLong, dRel, tLab } = G;
 
+const CHASE_BILL = LAYER.need('chaseBill').bill;
 const CHASE_EMAIL = {
   id: 'gx-chase',
   from: 'Chase',
@@ -8,7 +9,7 @@ const CHASE_EMAIL = {
   time: 'Yesterday',
   unread: false,
   folder: 'inbox',
-  body: 'Hello Margaret, the statement for your card ending 7731 is ready. Statement balance: $84.20. Minimum payment: $35.00. Payment due: Nov 12. Sign in at chase.com to see it or pay.',
+  body: `Hello Margaret, the statement for your card ending 7731 is ready. Statement balance: $84.20. Minimum payment: $35.00. Payment due: ${CHASE_BILL.due}. Sign in at chase.com to see it or pay.`,
 };
 if (!X.mail.items.some((mail) => mail.id === CHASE_EMAIL.id)) {
   const afterClinic = X.mail.items.findIndex((mail) => mail.id === 'clinic') + 1;
@@ -25,11 +26,11 @@ const isoDate = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).p
 
 const APPOINTMENT_EMAILS = {
   clinic: { eventId: 1, draft: () => ({ title: 'Doctor’s appointment', date: isoDate(addD(D0, 1)), time: '10:00', where: 'Main St Clinic · 214 Main Street' }), timeSaid: true },
-  book: { eventId: null, draft: () => ({ title: 'Book club', date: isoDate(nextTenth()), time: '14:00', where: '' }), timeSaid: false },
+  book: { eventId: null, draft: () => ({ title: 'Book club', date: isoDate(nextTenth()), time: '09:00', where: '' }), timeSaid: false },
 };
 
 const eventOf = (id) => (id == null ? null : X.cal.events.find((event) => event.id === id) || null);
-const whenOf = (event) => `${dRel(event.day)} at ${tLab(event.start)}`;
+const whenOf = (event) => (event.noTime ? `${dLong(event.day)} · time not given` : `${dRel(event.day)} at ${tLab(event.start)}`);
 
 function calendarRow(mailId) {
   const link = APPOINTMENT_EMAILS[mailId];
@@ -89,7 +90,7 @@ LAYER.hook('axState', (original) => function () {
   }
   if (mail && mail.id === CHASE_EMAIL.id) {
     const bill = LAYER.need('chaseBill');
-    extra.push(bill && bill.result() ? `Under the email: ${bill.result()}.` : 'Under the email: “A bill from Chase · $84.20 due Nov 12” with a “Help me pay this bill” button (target paybill).');
+    extra.push(bill && bill.result() ? `Under the email: ${bill.result()}.` : `Under the email: “A bill from Chase · ${CHASE_BILL.amount} ${CHASE_BILL.dueWords()}” with a “Help me pay this bill” button (target paybill).`);
   }
   return text.replace('Save all to Files button', 'Save all to Photos button') + (extra.length ? ` ${extra.join(' ')}` : '');
 });
@@ -147,14 +148,41 @@ LAYER.act('mail-addcal', (mailId) => {
   const event = X.cal.draft;
   if (!event) return;
   link.eventId = event.id;
-  const when = `${dLong(event.day)} at ${tLab(event.start)}`;
+  if (!link.timeSaid) event.noTime = true;
   const question = link.timeSaid
-    ? `I’ve drafted ${event.title} for ${when}. Shall I add it to your calendar?`
-    : `The email says the 10th but not the time. I’ve drafted ${event.title} for ${when}. Shall I add it to your calendar?`;
+    ? `Shall I add ${event.title} on ${dLong(event.day)} at ${tLab(event.start)} to your calendar?`
+    : `The email says the 10th but not the time. Shall I add ${event.title} on ${dLong(event.day)}, with no time?`;
   const chips = ['Yes, add it', 'No, leave it'];
   const share = LAYER.need('familyShare');
   share.graceBeside(question, chips);
   S.history.splice(S.history.length - 1, 0, { role: 'user', content: `[Event] Margaret tapped “Add to calendar” on the email “${(X.mail.items.find((mail) => mail.id === mailId) || {}).subj}”. A draft is on her calendar, not added yet.` });
+});
+
+LAYER.hook('axRender', (original) => () => {
+  original();
+  X.cal.events.filter((event) => event.noTime).forEach((event) => {
+    document.querySelectorAll(`#screen [data-t="ev${event.id}"] .a-when span`).forEach((label) => {
+      if (label.textContent !== 'No time') label.textContent = 'No time';
+    });
+  });
+});
+
+const WRITE_TO = /^\s*(?:text|message|tell|write(?: to)?|email)\s+(susan|david|lily)\b[\s,:]*(?:that\s+)?(.*)$/i;
+
+LAYER.canned((lower, text) => {
+  const found = WRITE_TO.exec(text);
+  if (!found) return null;
+  const name = found[1][0].toUpperCase() + found[1].slice(1).toLowerCase();
+  const said = found[2].trim().replace(/^i\b/, 'I').replace(/\bi\b/g, 'I');
+  const body = said ? `${said[0].toUpperCase()}${said.slice(1)}${/[.!?]$/.test(said) ? '' : '.'}` : '';
+  S.view = 'email';
+  X.mail.read = null;
+  X.mail.viewer = null;
+  X.mail.pdf = null;
+  X.mail.compose = { to: name, cc: [], bcc: [], subj: '', body, att: [] };
+  X.guide = body ? { target: 'send', kind: 'point' } : null;
+  X._key = null;
+  return body ? `I wrote to ${name}: “${body}” Tap Send.` : `What would you like to say to ${name}?`;
 });
 
 LAYER.canned((lower) => {
@@ -163,7 +191,7 @@ LAYER.canned((lower) => {
   if (/^\s*(yes|yeah|yep|please)\b/.test(lower) && !/\bno\b/.test(lower)) {
     draft.draft = false;
     X.cal.draft = null;
-    G.axTell(`Margaret said yes: ${draft.title} is on her calendar for ${dLong(draft.day)}.`, `You added ${draft.title}.`);
+    G.axTell(`Margaret said yes: ${draft.title} is on her calendar for ${dLong(draft.day)}${draft.noTime ? ', with no time' : ''}.`, `You added ${draft.title}.`);
     return `Added ${draft.title} to ${dLong(draft.day).split(',')[0]}.`;
   }
   if (/^\s*(no|not now|leave it)\b/.test(lower)) {
