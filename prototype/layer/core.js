@@ -1,7 +1,7 @@
 (() => {
   if (new URLSearchParams(location.search).get('layer') === 'off') return;
   const G = window.GraceCore;
-  const { S, X, HM, APPS, AXP, $, esc, axi } = G;
+  const { S, X, HM, APPS, AXP, $, esc, axi, dLong } = G;
 
   Object.assign(AXP, {
     video: '<path d="m16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5"/><rect x="2" y="6" width="14" height="12" rx="2"/>',
@@ -44,7 +44,10 @@
   const COMPACT = { pitch: 1062, step: 354, width: 334 };
   const MAX_SCENARIOS = 8;
   const SCENARIO_ORDER = ['Susan calls', 'Pills are due', 'The car is coming', 'Groceries arrive', 'Benefits needs a paper', 'Susan adds a reminder', 'A service isn’t set up', 'Margaret smells gas'];
-  const NOT_SET_UP_LINE = 'Susan can set this up from her phone.';
+  const ASK_SETUP = 'Ask Susan to set this up';
+  const ASK_SETUP_MS = 1400;
+  const HOME = { street: '48 Elm Street', town: 'Springfield', line: '48 Elm Street, Springfield' };
+  const WEEKDAY = /\b(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\b/;
 
   const cards = new Map();
   const views = new Map();
@@ -70,6 +73,7 @@
   const closedNotices = new Set();
   const call = {};
   const companion = { current: null };
+  const setupAsks = new Map();
   let answerIsRetry = false;
   let started = false;
   let lastCompact = null;
@@ -131,10 +135,44 @@
     quietLine: (text, icon) => `<div class="lwait"><span class="gx-quiet-mark">${axi(icon || 'users', 26, 2)}</span><span>${esc(text)}</span></div>`,
     spinner: () => '<span class="lspin"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" aria-hidden="true" style="color:var(--gx-lavender)"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-opacity=".25" stroke-width="3"/><path d="M12 3a9 9 0 0 1 9 9" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg></span>',
     pendingLine: (text) => `<div class="lwait">${ui.spinner()}<span>${esc(text)}</span></div>`,
-    notSetUpCard: (glance) => ({ status: 'Not set up', body: glance && glance.tall ? ui.ghost() + ui.quietLine(NOT_SET_UP_LINE) : ui.ghost() }),
-    notSetUpPage: (icon) => `<div class="gx-empty"><span class="gx-empty-art">${axi(icon, 44, 2)}</span><h2 class="a-h">Not set up</h2><p class="a-s">${NOT_SET_UP_LINE}</p></div>`,
+    notSetUpCard: () => ({ status: 'Not set up', body: ui.quietLine(ASK_SETUP, 'gear') }),
+    notSetUpPage: (icon) => `<div class="gx-empty"><span class="gx-empty-art">${axi(icon, 44, 2)}</span><h2 class="a-h">Not set up</h2>${askSetupAction(S.view, icon)}</div>`,
     needsInternet: (what) => `<div class="webnote gx-webnote" role="status"><span class="wi">${axi('wifi', 34, 2.2)}</span><h2>${X.cause === 'inet' ? 'Connected, but no internet' : 'Not connected to the internet'}</h2><p>${esc(what || 'This needs the internet.')}</p><button class="a-btn prom" data-ax="fixwifi">${X.cause === 'inet' ? 'Get help' : 'Connect'}</button></div>`,
   };
+
+  function askSetupAction(area, icon) {
+    const asked = setupAsks.get(area);
+    if (asked === 'sending') return ui.pendingLine('Sending to Susan…');
+    if (asked === 'delivered') return ui.quietLine('Susan has your message', 'check');
+    const failed = asked === 'failed' ? '<p class="a-s">Couldn’t reach Susan. Check the internet, then try again.</p>' : '';
+    return `${failed}<button class="a-btn prom" data-ax="gx-ask-setup:${esc(area)}:${esc(icon)}" data-t="ask-setup">${esc(ASK_SETUP)}</button>`;
+  }
+
+  function askSetup(area, icon) {
+    if (setupAsks.get(area) === 'sending' || setupAsks.get(area) === 'delivered') return;
+    setupAsks.set(area, 'sending');
+    setTimeout(() => {
+      const companionApi = provided.get('companion');
+      if (!X.online || !companionApi) {
+        setupAsks.set(area, 'failed');
+      } else {
+        setupAsks.set(area, 'delivered');
+        companionApi.post({ kind: 'setup', area, icon, title: `Mom asked: set up ${titleOfCard(area === 'video' ? 'video' : area)}`, detail: 'From her tablet', buttons: [['Set up', `gx-cp-setup:${area}`, 1]] });
+      }
+      G.render();
+    }, ASK_SETUP_MS);
+  }
+
+  function calendarTruth(text) {
+    if (typeof text !== 'string') return text;
+    const doctor = X.cal.events.find((event) => /patel/i.test(`${event.title} ${event.who || ''}`));
+    const lunch = X.cal.events.find((event) => /lunch/i.test(event.title));
+    const dayName = (event) => dLong(event.day).split(',')[0];
+    let out = text.replace(/Main (Street|St) clinic/g, 'Main St Clinic');
+    if (doctor) out = out.replace(new RegExp(`(Dr\\. Patel )${WEEKDAY.source} at [0-9:]+ ?(AM|PM)`, 'g'), `$1${dayName(doctor)} at ${G.tLab(doctor.start)}`).replace(new RegExp(`remind you ${WEEKDAY.source}`, 'g'), `remind you ${dayName(doctor)}`);
+    if (lunch) out = out.replace(new RegExp(`until ${WEEKDAY.source}, when Susan`, 'g'), `until ${dayName(lunch)}, when Susan`);
+    return out;
+  }
 
   const PEOPLE_ADDED = [['Lily', 'L:#C0567F'], ['Main St Pharmacy', 'P:#2F8F7F'], ['Mike’s Plumbing', 'M:#5B6B8C'], ['Ray', 'R:#7A5A2E']];
   const cast = [...G.PEOPLE, ...PEOPLE_ADDED].map(([name, key]) => ({ name, key }));
@@ -146,6 +184,13 @@
     const base = cards.get(id) || { id, ...CARD_TITLES[id] };
     cards.set(id, { ...base, ...spec });
     if (started) call.homeCards();
+  }
+
+  function resetToFirstScreen(id) {
+    const entry = views.get(id);
+    if (!entry || !entry.reset) return;
+    const live = typeof entry.live === 'function' && guarded(`live ${id}`, () => entry.live(), false);
+    if (!live) guarded(`reset ${id}`, () => entry.reset());
   }
 
   function view(id, spec) {
@@ -324,7 +369,7 @@
       const element = cardElement(id);
       if (!element) continue;
       const tall = !!entry.camillaApp || element.classList.contains('gx-tall');
-      const glance = guarded(`card ${id}`, () => entry.glance({ online: X.online, tall }) || {}, null);
+      const glance = guarded(`card ${id}`, () => entry.glance({ online: X.online, tall, compact: !!HM.cmp }) || {}, null);
       if (!glance) continue;
       const status = !X.online && !entry.local ? 'Last updated a few minutes ago' : glance.status || 'Not set up';
       if (entry.camillaApp) {
@@ -535,7 +580,7 @@
       'MORE APPS ON THIS TABLET',
       `Margaret’s Home also has ${listWords(apps)}. Open one with "app" only when she asks.`,
       '- You never book, order, hire, pay, submit or apply for Margaret. You draft it, read it back, and point at the button; only her own tap does it.',
-      '- An app that says “Not set up” is not connected yet. Say so plainly and offer “Ask Susan to set this up”. Never pretend it works.',
+      '- An app that says “Not set up” is not connected yet. Say only “Not set up. Ask Susan to set this up.” and point at its Ask Susan to set this up button. Never pretend it works.',
       '- Say a thing is done only once the app shows it is done. Until then, say you are waiting for it.',
       ...shared.map((text) => `- ${text}`),
       ...(onScreen.length ? [`ON SCREEN NOW (${(views.get(S.view) || {}).title || S.view})`, ...onScreen.map((text) => `- ${text}`)] : []),
@@ -558,7 +603,7 @@
 
   function noticeHtml(shown, still) {
     const buttons = (shown.b || []).map(([label, key, primary]) => `<button class="nb${primary ? ' p' : ''}" data-ax="${esc(key)}">${esc(label)}</button>`).join('');
-    return `<div class="ntc${still ? ' still' : ''}" role="${shown.c === 'err' ? 'alert' : 'status'}" style="bottom:24px"><span class="ni ${shown.c || ''}">${shown.i || axi('bell', 30, 2.2)}</span><span class="nt"><b>${esc(shown.t)}</b>${shown.l ? `<span>${esc(shown.l)}</span>` : ''}</span>${buttons}<button class="nx" data-ax="${esc(shown.x || 'gx-notice-close')}" aria-label="Close">${axi('x', 26, 2.2)}</button></div>`;
+    return `<div class="ntc${still ? ' still' : ''}" role="${shown.c === 'err' ? 'alert' : 'status'}" style="bottom:24px"><span class="ni ${shown.c || ''}">${shown.i || axi('bell', 30, 2.2)}</span><span class="nt"><b>${esc(shown.t)}</b>${shown.l ? `<span>${esc(shown.l)}</span>` : ''}</span>${buttons}${shown.x === 'none' ? '' : `<button class="nx" data-ax="${esc(shown.x || 'gx-notice-close')}" aria-label="Close">${axi('x', 26, 2.2)}</button>`}</div>`;
   }
 
   function installHooks() {
@@ -592,6 +637,7 @@
         G.notice({ i: axi('wifi', 30, 2.2), c: '', t: views.get(id).needsInternet, l: '', b: [], x: 'ntcx' });
         return true;
       }
+      resetToFirstScreen(id);
       open(id);
       return true;
     });
@@ -665,7 +711,7 @@
         const said = guarded('canned', () => answer(String(text).toLowerCase(), text), null);
         if (said) return said;
       }
-      return original(text);
+      return calendarTruth(original(text));
     });
   }
 
@@ -701,6 +747,10 @@
     act('notice-close', (key) => {
       closedNotices.add(key);
     });
+    act('ask-setup', (rest) => {
+      const [area, icon] = rest.split(':');
+      askSetup(area, icon || 'gear');
+    });
   }
 
   function act(name, handler) {
@@ -708,6 +758,13 @@
   }
 
   function start() {
+    const coreStyle = document.createElement('style');
+    coreStyle.id = 'gx-core';
+    coreStyle.textContent = '#screen.ts-on #home .gx-card .st{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}';
+    document.head.appendChild(coreStyle);
+    S.log.forEach((entry) => {
+      entry.text = calendarTruth(entry.text);
+    });
     buildCards();
     buildScreenParts();
     buildScenarioRow();
@@ -731,6 +788,7 @@
     cast,
     person,
     avatar,
+    home: HOME,
     problems,
     companion: {
       screen: (id, render) => companionScreens.set(id, render),

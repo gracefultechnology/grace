@@ -2,7 +2,6 @@ const { S, X, $, esc, axi } = G;
 
 Object.assign(G.AXP, {
   eye: '<path d="M2.06 12.35a1 1 0 0 1 0-.7 10.75 10.75 0 0 1 19.88 0 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-19.88 0"/><circle cx="12" cy="12" r="3"/>',
-  copy: '<rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
   key: '<path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4"/><path d="m21 2-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/>',
   cloud: '<path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/>',
 });
@@ -15,17 +14,16 @@ const SAVED = [
   { id: 'netflix', site: 'Netflix', address: 'netflix.com', user: 'margaret.h@gmail.com', secret: 'BigBand&Swing9' },
 ];
 const VAULT_WORDS = {
-  vaultClosed: { text: 'These passwords belong to a different Grace account. Ask Susan to help.' },
-  legacy: { text: 'Tap Open to keep using the passwords you saved before.', button: 'Open' },
-  lostKey: { text: 'The passwords you saved before can’t be opened on this tablet. Grace can help you reset each one.' },
+  vaultClosed: { title: 'These passwords aren’t yours', text: 'Ask Susan to help.' },
+  legacy: { title: 'Passwords saved before', text: 'Tap Open to keep using them.', button: 'Open' },
+  lostKey: { title: 'Can’t open these passwords', text: 'Grace can help you reset each one.' },
 };
 const SITE_COLORS = ['--gx-avatar-2', '--gx-avatar-1', '--gx-avatar-3', '--gx-avatar-6', '--gx-avatar-5', '--gx-avatar-4'];
 
-const vault = { phase: 'ready', problem: null, items: SAVED.map((item) => ({ ...item })), page: { kind: 'list' }, confirmDelete: null, fill: true, active: false, nextId: 1 };
+const vault = { phase: 'ready', problem: null, items: SAVED.map((item) => ({ ...item })), page: { kind: 'list' }, confirmDelete: null, fill: true, backedUp: true, active: false, nextId: 1 };
 let openTimer = null;
 
 const itemById = (id) => vault.items.find((item) => item.id === id) || null;
-const dots = (secret) => '•'.repeat(Math.max(8, Math.min(14, secret.length)));
 const siteAvatar = (item, size) => {
   const color = SITE_COLORS[vault.items.indexOf(item) % SITE_COLORS.length] || SITE_COLORS[0];
   return `<span class="a-av" style="width:${size}px;height:${size}px;background:var(${color});color:var(--gx-primary-foreground);font:700 ${Math.round(size * 0.42)}px/1 Figtree,Arial,sans-serif" aria-hidden="true">${esc(item.site[0])}</span>`;
@@ -55,6 +53,9 @@ moduleStyle.textContent = `
 .gx-pw-secret{font-family:var(--gx-font-mono);letter-spacing:.04em}
 .gx-pw-actions{margin-top:26px}
 .gx-pw-delete{margin-top:40px}
+#awin .gx-pw .gx-pw-quiet{background:transparent!important;color:var(--gx-destructive)!important;box-shadow:none!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
+.gx-pw-facts .a-row.gx-pw-reveal{cursor:pointer}
+.gx-pw-tap{font:600 20px/26px Figtree,Arial,sans-serif;color:var(--gx-primary);margin-left:auto}
 .gx-pw-form{max-width:620px}
 .gx-pw-lock{display:flex;justify-content:center;align-items:center;flex:1}
 .gx-pw-msg{max-width:560px}
@@ -67,8 +68,8 @@ function lockArt(size) {
 
 LAYER.card('passwords', {
   glance: ({ tall }) => vault.items.length
-    ? { status: 'Kept on this tablet', body: `<div class="gx-pw-lock">${lockArt(tall ? 190 : 120)}</div>` }
-    : { status: 'None saved yet', body: LAYER.ui.ghost() + LAYER.ui.graceLine('Grace can save them when you sign in.') },
+    ? { status: vault.backedUp ? 'Kept on this tablet · backed up' : 'Kept on this tablet', body: `<div class="gx-pw-lock">${lockArt(tall ? 190 : 120)}</div>` }
+    : { status: 'No passwords yet', body: LAYER.ui.graceLine('Grace can save them when you sign in.') },
 });
 
 function startOpening() {
@@ -99,12 +100,12 @@ LAYER.hook('axRender', (original) => () => {
 
 function vaultMessage() {
   const words = VAULT_WORDS[vault.phase];
-  return `<div class="gx-empty gx-pw"><span class="gx-empty-art">${axi('lock', 44, 2)}</span><p class="a-b gx-pw-msg">${esc(words.text)}</p>${words.button ? `<button class="a-btn prom" data-ax="gx-pw-unlock" data-t="pw-open">${esc(words.button)}</button>` : ''}</div>`;
+  return `<div class="gx-empty gx-pw"><span class="gx-empty-art">${axi('lock', 44, 2)}</span><h2 class="a-h">${esc(words.title)}</h2><p class="a-s gx-pw-msg">${esc(words.text)}</p>${words.button ? `<button class="a-btn prom" data-ax="gx-pw-unlock" data-t="pw-open">${esc(words.button)}</button>` : ''}</div>`;
 }
 
 function listPage() {
   if (!vault.items.length) {
-    return `<div class="gx-empty gx-pw"><div>${lockArt(120)}</div><h2 class="a-h">None saved yet</h2><p class="a-s">Grace can save them when you sign in.</p><button class="a-btn prom" data-ax="gx-pw-add" data-t="pw-add">${axi('plus', 22, 2.4)}Add a password</button></div>${footRows()}`;
+    return `<div class="gx-empty gx-pw"><span class="gx-empty-art">${axi('lock', 44, 2)}</span><h2 class="a-h">No passwords yet</h2><p class="a-s">Grace can save them when you sign in.</p><button class="a-btn prom" data-ax="gx-pw-add" data-t="pw-add">${axi('plus', 22, 2.4)}Add a password</button></div>${footRows()}`;
   }
   const rows = vault.items.map((item) => `<div class="a-row" role="button" tabindex="0" data-ax="gx-pw-open:${item.id}" data-t="pw-${item.id}">${siteAvatar(item, 56)}<div style="min-width:0"><div class="a-ttl">${esc(item.site)}</div><div class="a-sub">${esc(item.user)}</div></div><span class="chev">${axi('chevR', 28, 2.2)}</span></div>`).join('');
   return `<div class="gx-pw"><div class="gx-pw-list">${rows}</div>${footRows()}</div>`;
@@ -115,13 +116,13 @@ function footRows() {
 }
 
 function detailPage(item, shown) {
-  const secret = shown ? `<span class="gx-pw-value gx-pw-secret">${esc(item.secret)}</span>` : `<span class="gx-pw-value" aria-label="Hidden password">${dots(item.secret)}</span>`;
+  const secret = shown ? `<span class="gx-pw-value gx-pw-secret">${esc(item.secret)}</span>` : `<span class="gx-pw-tap">Tap to show</span>`;
   return `<div class="gx-pw"><div class="gx-pw-facts">
     <div class="a-row"><div class="a-sub">Website</div><span class="gx-pw-value">${esc(item.address)}</span></div>
     <div class="a-row"><div class="a-sub">Username</div><span class="gx-pw-value">${esc(item.user)}</span></div>
-    <div class="a-row"><div class="a-sub">Password</div>${secret}</div>
+    <div class="a-row gx-pw-reveal" role="button" tabindex="0" aria-label="${shown ? 'Password shown. Tap to hide' : 'Password. Tap to show'}" data-ax="gx-pw-show" data-t="pw-show"><div class="a-sub">Password</div>${secret}</div>
   </div>
-  <div class="a-btns gx-pw-actions"><button class="a-btn prom" data-ax="gx-pw-show" data-t="pw-show">${axi('eye', 24, 2)}${shown ? 'Hide password' : 'Show password'}</button><button class="a-btn" data-ax="gx-pw-copy" data-t="pw-copy">${axi('copy', 24, 2)}Copy password</button><button class="a-btn" data-ax="gx-pw-change" data-t="pw-change">${axi('pencil', 24, 2)}Change</button></div><div class="gx-pw-delete"><button class="a-btn warn" data-ax="gx-pw-delete" data-t="pw-delete">${axi('trash', 24, 2)}Delete</button></div></div>`;
+  <div class="a-btns gx-pw-actions"><button class="a-btn" data-ax="gx-pw-change" data-t="pw-change">${axi('pencil', 24, 2)}Change</button></div><div class="gx-pw-delete"><button class="a-btn gx-pw-quiet" data-ax="gx-pw-delete" data-t="pw-delete">${axi('trash', 24, 2)}Delete</button></div></div>`;
 }
 
 function field(label, key, value, { secret, placeholder, last }) {
@@ -174,9 +175,9 @@ LAYER.view('passwords', {
   state: () => {
     const page = vault.page;
     if (vault.phase !== 'ready') return 'Passwords: a private screen. Grace cannot see what is on it.';
-    if (page.kind === 'detail') return 'Passwords: a private screen showing one saved password. Buttons: Show password (pw-show), Copy password (pw-copy), Change (pw-change), Delete (pw-delete).';
+    if (page.kind === 'detail') return 'Passwords: a private screen showing one saved password. Tap the password row to show it (pw-show). Buttons: Change (pw-change), Delete (pw-delete).';
     if (page.kind === 'add' || page.kind === 'change') return 'Passwords: a private form. Margaret types here herself; Save is at the top right.';
-    return `Passwords: a private screen. ${vault.items.length ? 'Add a password is at the top right.' : 'None saved yet; Add a password (pw-add).'}`;
+    return `Passwords: a private screen. ${vault.items.length ? 'Add a password is at the top right.' : 'No passwords yet; Add a password (pw-add).'}`;
   },
 });
 
@@ -239,10 +240,6 @@ LAYER.act('pw-page', (kind) => {
 LAYER.act('pw-show', () => {
   vault.page.shown = !vault.page.shown;
 });
-LAYER.act('pw-copy', () => {
-  const item = itemById(vault.page.id);
-  LAYER.tell({ t: 'Password copied', l: `Paste it where ${item.site} asks for it.` });
-});
 LAYER.act('pw-change', () => {
   vault.page = { kind: 'change', id: vault.page.id, draft: { secret: '' }, show: false };
   X._key = null;
@@ -304,7 +301,7 @@ function localAnswer(text) {
   if (/\b(add|new|save)\b/.test(lower)) return { say: 'Tap Add a password at the top. Then type the website, your username and the password.', guide: page.kind === 'list' && vault.items.length ? null : { target: 'pw-add', kind: 'instruction', title: 'Tap Add a password' } };
   if (/\b(change|reset|update)\b/.test(lower)) return page.kind === 'detail' ? { say: 'Tap Change. Change it on the website first, then type the new one here.', guide: { target: 'pw-change', kind: 'instruction', title: 'Tap Change' } } : { say: 'Tap the website’s name, then Change.' };
   if (/\b(delete|remove|forget)\b/.test(lower)) return page.kind === 'detail' ? { say: 'Tap Delete. Passwords asks you before it deletes anything.', guide: { target: 'pw-delete', kind: 'point' } } : { say: 'Tap the website’s name, then Delete.' };
-  if (/\b(show|see|what|forgot|forget|copy)\b/.test(lower)) return page.kind === 'detail' ? { say: 'Tap Show password. I can’t see it myself.', guide: { target: 'pw-show', kind: 'instruction', title: 'Tap Show password' } } : { say: 'Tap the website’s name, then Show password. I can’t see your passwords.' };
+  if (/\b(show|see|what|forgot|forget|copy)\b/.test(lower)) return page.kind === 'detail' ? { say: 'Tap the password to see it. I can’t see it myself.', guide: { target: 'pw-show', kind: 'instruction', title: 'Tap the password' } } : { say: 'Tap the website’s name, then tap the password. I can’t see your passwords.' };
   return { say: 'Your passwords stay private, so what you say here stays on this tablet. Tap a website to see its password.' };
 }
 

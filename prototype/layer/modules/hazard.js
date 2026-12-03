@@ -7,35 +7,46 @@ Object.assign(G.AXP, {
 });
 
 const KINDS = {
-  gas: { label: 'Gas smell', icon: 'wind', told: 'a gas smell', fixingTrade: null },
-  water: { label: 'Water won’t stop', icon: 'droplet', told: 'water that won’t stop', fixingTrade: 'Plumber' },
-  smoke: { label: 'Smoke or sparks', icon: 'flame', told: 'smoke or sparks', fixingTrade: 'Electrician' },
+  gas: { label: 'Gas smell', icon: 'wind', title: 'Mom reported a gas smell', told: 'a gas smell', handled: 'the gas smell', act: 'Leave the house now.', said: 'Grace told her to leave the house.', fixingTrade: null, atHome: true },
+  water: { label: 'Water won’t stop', icon: 'droplet', title: 'Mom reported water that won’t stop', told: 'water that won’t stop', handled: 'the water leak', act: 'If you can, turn off the water at the main valve.', said: 'Grace told her to turn off the water if she can.', fixingTrade: 'Plumber', atHome: true },
+  smoke: { label: 'Smoke or sparks', icon: 'flame', title: 'Mom reported smoke or sparks', told: 'smoke or sparks', handled: 'the smoke or sparks', act: 'Leave the house now.', said: 'Grace told her to leave the house.', fixingTrade: 'Electrician', atHome: true },
+  urgent: { label: 'Asked for help', icon: 'alert', title: 'Mom asked for help', told: 'that she needs help', act: 'I can’t call for help from this tablet. Please use your phone now.', said: 'Grace told her to use her phone.', fixingTrade: null, atHome: false, chips: ['Video call Susan'] },
 };
-const FIXED_REPLY = 'If you smell gas or smoke, leave the house now. I’m letting Susan know.';
+const LETTING = 'I’m letting Susan know.';
 const RECEIPT = 'Susan has your message.';
 const NOT_REACHED = 'I couldn’t reach Susan. Please call her from a phone.';
+const NO_INTERNET = 'I can’t reach Susan without the internet. Please call her from a phone.';
 const RELAY_MS = 2200;
 const SAID = /\b(smell(s|ing)?( of| like)? (gas|smoke)|gas (smell|leak)|leaking gas|smoke|sparks?|on fire|(something|it).{0,12}burning|water (won.?t|will not|doesn.?t|keeps?|is) (stop|running|pouring|coming)|flood(ing|ed)?)\b/i;
+const URGENT = /\b(i (just )?fell|i('ve| have) fallen|fell down|can.?t get up|9\s*1\s*1|nine one one|ambulance|chest pains?|can.?t breathe|i('m| am) hurt)\b|^\s*(please\s+)?(help|help me|i need help)\s*(now|please)?[.!]*\s*$/i;
 
-const hazard = { kind: null, at: null, relay: null, choosing: false, safe: false, attempt: 0 };
+const hazard = { kind: null, at: null, relay: null, choosing: false, handled: false, attempt: 0, confirming: false };
 const minutesNow = () => { const now = new Date(); return now.getHours() * 60 + now.getMinutes(); };
-const isActive = () => !!hazard.kind && !hazard.safe;
-const kindOf = (text) => /gas/i.test(text) ? 'gas' : /water|flood/i.test(text) ? 'water' : 'smoke';
+const isActive = () => !!hazard.kind && !hazard.handled;
+const atHome = () => isActive() && KINDS[hazard.kind].atHome;
+const kindOf = (text) => URGENT.test(text) ? 'urgent' : /gas/i.test(text) ? 'gas' : /water|flood/i.test(text) ? 'water' : SAID.test(text) ? 'smoke' : null;
+const replyOf = (kind) => `${KINDS[kind].act} ${X.online ? LETTING : NO_INTERNET}`;
 
-function graceAnswers(text) {
+function graceSays(text, chips, user) {
   if (!S.open) G.openGrace();
-  S.log.push({ user: S.lastUser, note: null, text });
+  S.log.push({ user: user === undefined ? S.lastUser : user, note: null, text });
   S.liveIdx = S.log.length - 1;
-  S.history.push({ role: 'assistant', content: JSON.stringify({ say: text, chips: [] }) });
-  G.say(text, true, null);
+  S.history.push({ role: 'assistant', content: JSON.stringify({ say: text, chips: chips || [] }) });
+  G.say(text, true, chips || null);
 }
 
-function graceAdds(text) {
-  if (!S.open) return;
-  S.log.push({ user: null, note: null, text });
-  S.liveIdx = S.log.length - 1;
-  S.history.push({ role: 'assistant', content: JSON.stringify({ say: text, chips: [] }) });
-  G.say(text, true, null);
+function answer(kind) {
+  graceSays(replyOf(kind), KINDS[kind].chips);
+  report(kind);
+}
+
+function settle(attempt) {
+  if (hazard.attempt !== attempt || hazard.relay !== 'sending') return;
+  hazard.relay = X.online ? 'delivered' : 'failed';
+  const kind = KINDS[hazard.kind];
+  if (S.open) graceSays(`${kind.act} ${hazard.relay === 'delivered' ? RECEIPT : NOT_REACHED}`, kind.chips, null);
+  else if (hazard.relay === 'delivered') LAYER.tell({ t: RECEIPT, i: G.av('susan', 56), c: 'ok' });
+  G.render();
 }
 
 function report(kind) {
@@ -45,31 +56,44 @@ function report(kind) {
   if (repeated) return;
   hazard.kind = kind;
   hazard.at = minutesNow();
-  hazard.safe = false;
-  hazard.relay = 'sending';
+  hazard.handled = false;
+  hazard.confirming = false;
   X.ntc = null;
   const attempt = ++hazard.attempt;
+  if (!X.online) {
+    hazard.relay = 'failed';
+    return;
+  }
+  hazard.relay = 'sending';
   const services = LAYER.need('services');
   if (services && services.onHazard) services.onHazard(KINDS[kind].fixingTrade);
-  setTimeout(() => {
-    if (hazard.attempt !== attempt || hazard.relay !== 'sending') return;
-    hazard.relay = X.online ? 'delivered' : 'failed';
-    if (hazard.relay === 'delivered') {
-      LAYER.tell({ t: RECEIPT, i: G.av('susan', 56), c: 'ok' });
-      graceAdds(RECEIPT);
-    } else {
-      graceAdds(NOT_REACHED);
-    }
-    G.render();
-  }, RELAY_MS);
+  setTimeout(() => settle(attempt), RELAY_MS);
 }
 
 LAYER.hook('ask', (original) => (text, isEvent) => {
-  if (isEvent || !SAID.test(String(text))) return original(text, isEvent);
+  const calling = LAYER.need('calling');
+  if (!isEvent && isActive() && calling && /^video call susan\.?$/i.test(String(text).trim())) {
+    calling.place('Susan');
+    G.render();
+    return;
+  }
+  const kind = isEvent ? null : kindOf(String(text));
+  if (!kind) return original(text, isEvent);
   S.history.push({ role: 'user', content: String(text) });
-  graceAnswers(FIXED_REPLY);
-  report(kindOf(String(text)));
+  answer(kind);
   G.render();
+});
+
+LAYER.hook('axRender', (original) => () => {
+  const queued = (S.queue || []).findIndex((text) => kindOf(String(text)));
+  if (queued >= 0) {
+    const [text] = S.queue.splice(queued, 1);
+    if (!S.queue.length) S.sys = null;
+    S.lastUser = String(text);
+    S.history.push({ role: 'user', content: String(text) });
+    answer(kindOf(String(text)));
+  }
+  original();
 });
 
 LAYER.dialog('hz-choose', () => {
@@ -88,41 +112,55 @@ LAYER.act('hz-cancel', () => {
 
 LAYER.act('hz-report', (kind) => {
   hazard.choosing = false;
-  if (!KINDS[kind]) return;
+  if (!KINDS[kind] || !KINDS[kind].atHome) return;
   S.lastUser = KINDS[kind].label;
-  graceAnswers(FIXED_REPLY);
+  answer(kind);
   G.setExpanded(false);
-  report(kind);
 });
 
 LAYER.notice('hz-relay', {
   order: 1,
   when: () => {
-    if (!isActive()) return null;
+    if (!isActive() || S.open) return null;
     if (hazard.relay === 'sending') return { t: 'Letting Susan know…', i: LAYER.ui.spinner(), b: [] };
     if (hazard.relay === 'failed') return { t: 'I couldn’t reach Susan.', l: 'Please call her from a phone.', i: axi('alert', 30, 2.2), c: 'err', b: [] };
     return null;
   },
 });
 
-LAYER.act('cmp-hz-safe', () => {
+LAYER.act('cmp-hz-handled', () => {
   if (!isActive()) return;
-  hazard.safe = true;
-  LAYER.tell({ t: 'Susan says it’s safe now', i: G.av('susan', 56), c: 'ok' });
-  const services = LAYER.need('services');
-  if (services && services.onHazard) services.onHazard(null);
+  if (!hazard.confirming && KINDS[hazard.kind].atHome) {
+    hazard.confirming = true;
+    return;
+  }
+  const kind = KINDS[hazard.kind];
+  hazard.handled = true;
+  hazard.confirming = false;
+  const companion = LAYER.need('companion');
+  if (companion) companion.log('check', kind.atHome ? `You marked ${kind.handled} handled` : 'You marked her ask for help handled');
+  LAYER.tell({ t: kind.atHome ? `Susan marked ${kind.handled} handled` : 'Susan saw your message', i: G.av('susan', 56), c: '' });
+});
+
+LAYER.act('cmp-hz-keep', () => {
+  hazard.confirming = false;
 });
 
 LAYER.provide('needs:hazard', () => {
   if (!isActive() || hazard.relay !== 'delivered') return [];
-  return [{ id: 'hazard', kind: 'hazard', icon: KINDS[hazard.kind].icon, action: ['Video call Mom', 'cp-call'], urgent: true, buttons: [['Safe now', 'gx-cmp-hz-safe', 1]], title: `Mom reported ${KINDS[hazard.kind].told} · ${tLab(hazard.at)}`, detail: 'Grace told her to leave if she smells gas or smoke.', art: axi(KINDS[hazard.kind].icon, 24, 2) }];
+  const kind = KINDS[hazard.kind];
+  const buttons = hazard.confirming
+    ? [['Yes, mark handled', 'gx-cmp-hz-handled', 0], ['Keep it', 'gx-cmp-hz-keep', 0]]
+    : [['Mark handled', 'gx-cmp-hz-handled', 0]];
+  const detail = hazard.confirming && kind.atHome ? 'Only do this once someone has checked the house.' : `${tLab(hazard.at)} · ${kind.said}`;
+  return [{ id: 'hazard', kind: 'hazard', icon: kind.icon, action: hazard.confirming ? null : ['Video call Mom', 'cp-call'], urgent: true, buttons, title: kind.title, detail, art: axi(kind.icon, 24, 2) }];
 });
 
 LAYER.provide('hazard', {
-  active: isActive,
-  kind: () => isActive() ? hazard.kind : null,
-  fixingTrade: () => isActive() ? KINDS[hazard.kind].fixingTrade : null,
-  label: () => isActive() ? KINDS[hazard.kind].label : null,
+  active: atHome,
+  kind: () => atHome() ? hazard.kind : null,
+  fixingTrade: () => atHome() ? KINDS[hazard.kind].fixingTrade : null,
+  label: () => atHome() ? KINDS[hazard.kind].label : null,
 });
 
 LAYER.apply('hazard', (value) => {
@@ -131,12 +169,30 @@ LAYER.apply('hazard', (value) => {
   return [];
 });
 
-LAYER.rule('*', 'A problem at home (a gas smell, smoke or sparks, water that won’t stop) is answered on the tablet itself with fixed words before you see it, and Susan is told. If it still reaches you, send "hazard": "gas"|"water"|"smoke" and say only: “If you smell gas or smoke, leave the house now. I’m letting Susan know.” Never say anyone is coming, never give her a number to call, and say Susan got the message only once the tablet shows “Susan has your message.”');
+LAYER.rule('*', 'A problem at home (a gas smell, smoke or sparks, water that won’t stop) or a fall or someone hurt is answered on the tablet itself with fixed words before you see it, and Susan is told. If it still reaches you, send "hazard": "gas"|"water"|"smoke"|"urgent" and say only the fixed words: gas or smoke “Leave the house now. I’m letting Susan know.”; water “If you can, turn off the water at the main valve. I’m letting Susan know.”; a fall or someone hurt “I can’t call for help from this tablet. Please use your phone now. I’m letting Susan know.” Never say anyone is coming, never give her a number to call, never say it is safe, and say Susan got the message only once the tablet shows “Susan has your message.”');
 
 LAYER.scenario('Margaret smells gas', () => {
   G.openGrace();
   G.setExpanded(false);
   S.lastUser = 'I smell gas';
-  graceAnswers(FIXED_REPLY);
-  report('gas');
+  answer('gas');
+});
+
+let safetySheetClosedFor = 0;
+LAYER.sheet('hazard-safety', {
+  rank: -1,
+  render: () => {
+    if (!atHome() || safetySheetClosedFor === hazard.attempt) return '';
+    const kind = KINDS[hazard.kind];
+    const leave = hazard.kind === 'gas' || hazard.kind === 'smoke';
+    const relay = hazard.relay === 'sending'
+      ? LAYER.ui.pendingLine('Letting Susan know…')
+      : hazard.relay === 'delivered'
+        ? `<div class="lwait" role="status"><span style="display:flex;color:var(--gx-ok)">${axi('check', 26, 2.6)}</span><span>${esc(RECEIPT)}</span></div>`
+        : `<div class="lwait" role="alert"><span style="display:flex;color:var(--gx-destructive)">${axi('alert', 26, 2.2)}</span><span>${esc(NOT_REACHED)}</span></div>`;
+    return `<h3 class="a-h" style="font-size:36px;line-height:44px">${esc(leave ? 'Leave the house now' : kind.act)}</h3>${leave ? '<div class="a-b" style="margin-top:10px;font-size:26px;line-height:34px">If you smell gas or smoke, go outside.</div>' : ''}<div style="margin-top:18px">${relay}</div><div class="a-btns"><button class="a-btn" data-ax="gx-hz-safety-close" data-t="hz-close">Close</button></div>`;
+  },
+});
+LAYER.act('hz-safety-close', () => {
+  safetySheetClosedFor = hazard.attempt;
 });
