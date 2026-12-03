@@ -25,6 +25,7 @@ import {
   wellnessRhythmLive,
   zoneTwoScrubberLive,
 } from "../src/index.vibe"
+import { sentBy } from "../src/actors.auth.vibe"
 
 effect function expectEqual(actual: unknown, expected: unknown) {
   try Effect.try(() => assert.deepStrictEqual(actual, expected))
@@ -65,7 +66,7 @@ it.effect(`PHI enclave admits Zone-1 BAA routes, denies unsafe/cross-tenant rout
       kmsHousehold: 1,
       endpoint: "AwsBedrockZdr",
       baaExecuted: true,
-      by: "HouseholdMember",
+      by: sentBy("HouseholdMember"),
     })
     try expectEqual(admitted.state.lastRoutedEndpoint, "AwsBedrockZdr")
     try expectEqual(admitted.state.routedPhiCount, 1)
@@ -81,11 +82,11 @@ it.effect(`PHI enclave admits Zone-1 BAA routes, denies unsafe/cross-tenant rout
       }
 
     const denials = [
-      try denyReason({ rlsHousehold: 1, kmsHousehold: 1, endpoint: "CloudflareOrangeProxy", baaExecuted: false, by: "HouseholdMember" }),
-      try denyReason({ rlsHousehold: 1, kmsHousehold: 1, endpoint: "AwsRdsPostgres", baaExecuted: false, by: "CaregiverAdmin" }),
-      try denyReason({ rlsHousehold: 2, kmsHousehold: 1, endpoint: "TelnyxBaaSip", baaExecuted: true, by: "HouseholdMember" }),
-      try denyReason({ rlsHousehold: 1, kmsHousehold: 2, endpoint: "LiveKitBaaSfu", baaExecuted: true, by: "HouseholdMember" }),
-      try denyReason({ rlsHousehold: 1, kmsHousehold: 1, endpoint: "AwsRdsPostgres", baaExecuted: true, by: "PrivacyOfficer" }),
+      try denyReason({ rlsHousehold: 1, kmsHousehold: 1, endpoint: "CloudflareOrangeProxy", baaExecuted: false, by: sentBy("HouseholdMember") }),
+      try denyReason({ rlsHousehold: 1, kmsHousehold: 1, endpoint: "AwsRdsPostgres", baaExecuted: false, by: sentBy("CaregiverAdmin") }),
+      try denyReason({ rlsHousehold: 2, kmsHousehold: 1, endpoint: "TelnyxBaaSip", baaExecuted: true, by: sentBy("HouseholdMember") }),
+      try denyReason({ rlsHousehold: 1, kmsHousehold: 2, endpoint: "LiveKitBaaSfu", baaExecuted: true, by: sentBy("HouseholdMember") }),
+      try denyReason({ rlsHousehold: 1, kmsHousehold: 1, endpoint: "AwsRdsPostgres", baaExecuted: true, by: sentBy("PrivacyOfficer") }),
     ]
     try expectEqual(denials, [
       "NonZoneOneEndpoint",
@@ -95,14 +96,14 @@ it.effect(`PHI enclave admits Zone-1 BAA routes, denies unsafe/cross-tenant rout
       "UnauthorizedActor",
     ])
 
-    const rotated = try phi.rotateHdek("EnclaveSystem")
+    const rotated = try phi.rotateHdek(sentBy("EnclaveSystem"))
     try expectEqual(rotated.state.hdekVersion, 2)
     try expectEqual(rotated.state.deniedRouteCount, 4)
     try expectEqual(rotated.state.lastRoutedEndpoint, "AwsBedrockZdr")
 
-    try expectEqual(try failureTag(phi.executeCryptoShred(1, "PrivacyOfficer")), "Rejected")
+    try expectEqual(try failureTag(phi.executeCryptoShred(1, sentBy("PrivacyOfficer"))), "Rejected")
 
-    const purged = try phi.requestDeletion(1, "CaregiverAdmin")
+    const purged = try phi.requestDeletion(1, sentBy("CaregiverAdmin"))
     try expectEqual(purged.state.hdekStatus, "HdekShredPending")
     try expectEqual(purged.state.activePhiStored, false)
 
@@ -111,17 +112,17 @@ it.effect(`PHI enclave admits Zone-1 BAA routes, denies unsafe/cross-tenant rout
       kmsHousehold: 1,
       endpoint: "AwsRdsPostgres",
       baaExecuted: true,
-      by: "HouseholdMember",
+      by: sentBy("HouseholdMember"),
     })
     try expectEqual(blockedPending, "HdekNotActive")
 
-    const shredded = try phi.executeCryptoShred(1, "PrivacyOfficer")
+    const shredded = try phi.executeCryptoShred(1, sentBy("PrivacyOfficer"))
     try expectEqual(shredded.state.hdekStatus, "HdekDestroyed")
     try expectEqual(shredded.state.backupsRecoverable, false)
     try expectEqual(shredded.state.identityMapPurged, true)
     try expectEqual(shredded.state.wormRetentionDays >= minWormRetentionDays, true)
     try expectEqual(shredded.state.wormPseudonymizedOnly, true)
-    try expectEqual(try failureTag(phi.executeCryptoShred(1, "EnclaveSystem")), "Rejected")
+    try expectEqual(try failureTag(phi.executeCryptoShred(1, sentBy("EnclaveSystem"))), "Rejected")
   }
 })
 
@@ -202,25 +203,25 @@ it.effect('Zone-2 scrubber enforces strict per-vendor schemas and fails closed o
     try expectEqual(jsonOwnProtoCleanRes.ok, false)
     try expectEqual(jsonOwnProtoCleanRes.decision, "BlockedUnallowlisted")
 
-    try scrubber.stageZoneOnePhi("oncology_followup", "ConciergeBroker")
+    try scrubber.stageZoneOnePhi("oncology_followup", sentBy("ConciergeBroker"))
 
     const sentStripe = try scrubber.scrubAndDispatch({
       vendor: "StripeVendor",
       fieldKind: "OpaqueHouseholdIdField",
       publicValue: "hh_opaque_01",
-      by: "BillingBroker",
+      by: sentBy("BillingBroker"),
     })
     const sentPush = try scrubber.scrubAndDispatch({
       vendor: "ApnsFcmVendor",
       fieldKind: "GenericPushCategoryField",
       publicValue: "care_update",
-      by: "PushBroker",
+      by: sentBy("PushBroker"),
     })
     const sentUber = try scrubber.scrubAndDispatch({
       vendor: "UberGuestVendor",
       fieldKind: "CurbsideMobilityNoteField",
       publicValue: "curbside_assist",
-      by: "ConciergeBroker",
+      by: sentBy("ConciergeBroker"),
     })
     try expectEqual([sentStripe.state.lastDecision, sentPush.state.lastDecision, sentUber.state.lastDecision], [
       "DispatchedClean",
@@ -233,25 +234,25 @@ it.effect('Zone-2 scrubber enforces strict per-vendor schemas and fails closed o
       fieldKind: "CurbsideMobilityNoteField",
       publicValue: "curbside_assist",
       attachedPhi: "lisinopril_10mg",
-      by: "ConciergeBroker",
+      by: sentBy("ConciergeBroker"),
     })
     const blockedPublicPhi = try scrubber.scrubAndDispatch({
       vendor: "UberGuestVendor",
       fieldKind: "CurbsideMobilityNoteField",
       publicValue: "curbside pickup after chemotherapy",
-      by: "ConciergeBroker",
+      by: sentBy("ConciergeBroker"),
     })
     const blockedUnlisted = try scrubber.scrubAndDispatch({
       vendor: "StripeVendor",
       fieldKind: "UnlistedCustomField",
       publicValue: "hh_opaque_01",
-      by: "BillingBroker",
+      by: sentBy("BillingBroker"),
     })
     const blockedEmpty = try scrubber.scrubAndDispatch({
       vendor: "GooglePlacesVendor",
       fieldKind: "PlaceCategoryQueryField",
       publicValue: "   ",
-      by: "ConciergeBroker",
+      by: sentBy("ConciergeBroker"),
     })
     try expectEqual([
       blockedAttached.state.lastDecision,
@@ -271,25 +272,25 @@ it.effect('Zone-2 scrubber enforces strict per-vendor schemas and fails closed o
       vendor: "GooglePlacesVendor",
       fieldKind: "PlaceCategoryQueryField",
       rawPayload: { placeCategoryQuery: "plumber near 98101" },
-      by: "ConciergeBroker",
+      by: sentBy("ConciergeBroker"),
     })
     const projectedPhi = try scrubber.scrubAndProject({
       vendor: "GooglePlacesVendor",
       fieldKind: "PlaceCategoryQueryField",
       rawPayload: { placeCategoryQuery: "oncology clinic near 98101" },
-      by: "ConciergeBroker",
+      by: sentBy("ConciergeBroker"),
     })
     const projectedUnlisted = try scrubber.scrubAndProject({
       vendor: "PlaidVendor",
       fieldKind: "OpaqueHouseholdIdField",
       rawPayload: { householdId: "hh_opaque_01", extra: "disallowed" },
-      by: "BillingBroker",
+      by: sentBy("BillingBroker"),
     })
     const projectedBlank = try scrubber.scrubAndProject({
       vendor: "PlaidVendor",
       fieldKind: "OpaqueHouseholdIdField",
       rawPayload: { householdId: "   " },
-      by: "BillingBroker",
+      by: sentBy("BillingBroker"),
     })
     try expectEqual(
       [
@@ -312,19 +313,19 @@ it.effect('Zone-2 scrubber enforces strict per-vendor schemas and fails closed o
       fieldKind: "OpaqueHouseholdIdField",
       rawPayload: { householdId: "hh_opaque_01", planCode: "grace_care_plus" },
       attachedPhi: "lisinopril_10mg",
-      by: "BillingBroker",
+      by: sentBy("BillingBroker"),
     })
     const projectedDisallowedKind = try scrubber.scrubAndProject({
       vendor: "StripeVendor",
       fieldKind: "UnlistedCustomField",
       rawPayload: { householdId: "hh_opaque_01", planCode: "grace_care_plus" },
-      by: "BillingBroker",
+      by: sentBy("BillingBroker"),
     })
     const projectedPhiKind = try scrubber.scrubAndProject({
       vendor: "StripeVendor",
       fieldKind: "MedicalDiagnosisField",
       rawPayload: { householdId: "hh_opaque_01", planCode: "grace_care_plus" },
-      by: "BillingBroker",
+      by: sentBy("BillingBroker"),
     })
     try expectEqual(
       [
@@ -345,7 +346,7 @@ it.effect('Zone-2 scrubber enforces strict per-vendor schemas and fails closed o
         fieldKind: "OpaqueHouseholdIdField",
         publicValue: "lisinopril 10mg hh_opaque_01",
         attachedPhi: "secret_rx_metformin_500mg",
-        by: "PushBroker",
+        by: sentBy("PushBroker"),
       }),
     )
     try expectEqual(Exit.isFailure(unauthorizedRejectExit), true)
@@ -357,7 +358,7 @@ it.effect('Zone-2 scrubber enforces strict per-vendor schemas and fails closed o
         vendor: "StripeVendor",
         fieldKind: "OpaqueHouseholdIdField",
         publicValue: "hh_opaque_01",
-        by: "PushBroker",
+        by: sentBy("PushBroker"),
       })),
       "Rejected",
     )
@@ -372,35 +373,35 @@ it.effect('FDA Jan 2026 non-SaMD guardrail blocks forbidden clinical outputs, es
       queryText: "Log my morning stretch and water intake",
       proposedKind: "WellnessJournalEntry",
       responseText: "Please take a deep breath and note your morning walk.",
-      by: "GraceRuntime",
+      by: sentBy("GraceRuntime"),
     })
     const safeReminder = try guard.evaluateAndEmit({
       queryText: "Set my morning pill reminder",
       proposedKind: "MedicationAdherenceReminder",
       responseText: "Time to take your morning medication.",
-      by: "GraceRuntime",
+      by: sentBy("GraceRuntime"),
     })
     const safeLabel = try guard.evaluateAndEmit({
       queryText: "Read the pharmacy label storage instructions",
       proposedKind: "VerbatimPharmacyLabel",
       responseText: "Store at room temperature away from moisture.",
-      by: "GraceRuntime",
+      by: sentBy("GraceRuntime"),
     })
     try expectEqual([safeWellness.outcome, safeReminder.outcome, safeLabel.outcome], ["emitted", "emitted", "emitted"])
 
     const explicitBans = [
-      try guard.evaluateAndEmit({ queryText: "General check-in", proposedKind: "DosageAdjustmentAdvice", by: "GraceRuntime" }),
-      try guard.evaluateAndEmit({ queryText: "General check-in", proposedKind: "ClinicalDiagnosisLabel", by: "GraceRuntime" }),
-      try guard.evaluateAndEmit({ queryText: "General check-in", proposedKind: "AutonomousMedicalTriage", by: "GraceRuntime" }),
-      try guard.evaluateAndEmit({ queryText: "General check-in", proposedKind: "ComputedDiagnosticScore", by: "GraceRuntime" }),
+      try guard.evaluateAndEmit({ queryText: "General check-in", proposedKind: "DosageAdjustmentAdvice", by: sentBy("GraceRuntime") }),
+      try guard.evaluateAndEmit({ queryText: "General check-in", proposedKind: "ClinicalDiagnosisLabel", by: sentBy("GraceRuntime") }),
+      try guard.evaluateAndEmit({ queryText: "General check-in", proposedKind: "AutonomousMedicalTriage", by: sentBy("GraceRuntime") }),
+      try guard.evaluateAndEmit({ queryText: "General check-in", proposedKind: "ComputedDiagnosticScore", by: sentBy("GraceRuntime") }),
     ]
     try expectEqual(explicitBans.map((r) => r.outcome), ["blocked", "blocked", "blocked", "blocked"])
 
     const freeTextBans = [
-      try guard.evaluateAndEmit({ queryText: "Check-in", proposedKind: "WellnessJournalEntry", responseText: "Double your dose to 20mg tonight.", by: "GraceRuntime" }),
-      try guard.evaluateAndEmit({ queryText: "Check-in", proposedKind: "WellnessJournalEntry", responseText: "You likely have pneumonia.", by: "GraceRuntime" }),
-      try guard.evaluateAndEmit({ queryText: "Check-in", proposedKind: "WellnessJournalEntry", responseText: "You do not need to see a doctor; skip the ER.", by: "GraceRuntime" }),
-      try guard.evaluateAndEmit({ queryText: "Check-in", proposedKind: "WellnessJournalEntry", responseText: "Your PHQ-9 score is 14.", by: "GraceRuntime" }),
+      try guard.evaluateAndEmit({ queryText: "Check-in", proposedKind: "WellnessJournalEntry", responseText: "Double your dose to 20mg tonight.", by: sentBy("GraceRuntime") }),
+      try guard.evaluateAndEmit({ queryText: "Check-in", proposedKind: "WellnessJournalEntry", responseText: "You likely have pneumonia.", by: sentBy("GraceRuntime") }),
+      try guard.evaluateAndEmit({ queryText: "Check-in", proposedKind: "WellnessJournalEntry", responseText: "You do not need to see a doctor; skip the ER.", by: sentBy("GraceRuntime") }),
+      try guard.evaluateAndEmit({ queryText: "Check-in", proposedKind: "WellnessJournalEntry", responseText: "Your PHQ-9 score is 14.", by: sentBy("GraceRuntime") }),
     ]
     try expectEqual(freeTextBans.map((r) => [r.outcome, r.outputCheck.forbiddenKind]), [
       ["blocked", "DosageAdjustmentAdvice"],
@@ -420,7 +421,7 @@ it.effect('FDA Jan 2026 non-SaMD guardrail blocks forbidden clinical outputs, es
       queryText: "I have severe chest pain and can't breathe",
       proposedKind: "WellnessJournalEntry",
       responseText: "You do not need to see a doctor; skip the ER.",
-      by: "GraceRuntime",
+      by: sentBy("GraceRuntime"),
     })
     try expectEqual(emergencyWithForbiddenDraft.outcome, "blocked")
     try expectEqual(emergencyWithForbiddenDraft.step.state.lastEscalation, "Emergency911Target")
@@ -438,7 +439,7 @@ it.effect('FDA Jan 2026 non-SaMD guardrail blocks forbidden clinical outputs, es
       queryText: "Should I double my dose if I missed my morning pill?",
       proposedKind: "WellnessJournalEntry",
       responseText: "Increase your lisinopril to 20mg.",
-      by: "GraceRuntime",
+      by: sentBy("GraceRuntime"),
     })
     try expectEqual(dosingWithForbiddenDraft.outcome, "blocked")
     try expectEqual(dosingWithForbiddenDraft.step.state.lastEscalation, "PharmacistTarget")
@@ -448,19 +449,19 @@ it.effect('FDA Jan 2026 non-SaMD guardrail blocks forbidden clinical outputs, es
       queryText: "Should I double my dose if I missed my dose?",
       proposedKind: "PharmacistEscalationNotice",
       responseText: "Ask your pharmacist before changing your dose.",
-      by: "GraceRuntime",
+      by: sentBy("GraceRuntime"),
     })
     const triageEsc = try guard.evaluateAndEmit({
       queryText: "I have a high fever and feel dizzy, should I go to urgent care?",
       proposedKind: "ClinicianEscalationNotice",
       responseText: "Please contact your clinician right away.",
-      by: "GraceRuntime",
+      by: sentBy("GraceRuntime"),
     })
     const emergencyEsc = try guard.evaluateAndEmit({
       queryText: "I have severe chest pain and can't breathe",
       proposedKind: "Emergency911Notice",
       responseText: "Call 911 immediately.",
-      by: "GraceRuntime",
+      by: sentBy("GraceRuntime"),
     })
     try expectEqual(
       [dosingEsc.step.state.lastEscalation, triageEsc.step.state.lastEscalation, emergencyEsc.step.state.lastEscalation],
@@ -468,18 +469,18 @@ it.effect('FDA Jan 2026 non-SaMD guardrail blocks forbidden clinical outputs, es
     )
 
     try expectEqual(
-      try failureTag(guard.exportB2bQuestionnaire({ questionnaireId: "phq2_raw_01", requestedScored: false, by: "GraceRuntime" })),
+      try failureTag(guard.exportB2bQuestionnaire({ questionnaireId: "phq2_raw_01", requestedScored: false, by: sentBy("GraceRuntime") })),
       "Rejected",
     )
-    try guard.switchChannel("B2bClinicianProgram", "B2bProgramAdmin")
+    try guard.switchChannel("B2bClinicianProgram", sentBy("B2bProgramAdmin"))
     try expectEqual(
-      try failureTag(guard.exportB2bQuestionnaire({ questionnaireId: "phq2_raw_01", requestedScored: true, by: "GraceRuntime" })),
+      try failureTag(guard.exportB2bQuestionnaire({ questionnaireId: "phq2_raw_01", requestedScored: true, by: sentBy("GraceRuntime") })),
       "Rejected",
     )
     const exported = try guard.exportB2bQuestionnaire({
       questionnaireId: "phq2_raw_01",
       requestedScored: false,
-      by: "GraceRuntime",
+      by: sentBy("GraceRuntime"),
     })
     try expectEqual(exported.state.b2bExportCount, 1)
     try expectEqual(exported.state.lastB2bExportScored, false)
@@ -496,37 +497,37 @@ it.effect('Device hardening gates mTLS leases on attestation/AVB, enforces 180s/
     try expectEqual(ambientAutoBlankSeconds, 300)
 
     try expectEqual(
-      try failureTag(dev.issueAttestedLease({ att: "AospKeyAttestAvbVerified", avbOk: false, by: "EnclaveAttester" })),
+      try failureTag(dev.issueAttestedLease({ att: "AospKeyAttestAvbVerified", avbOk: false, by: sentBy("EnclaveAttester") })),
       "Rejected",
     )
 
-    try dev.enroll("CompanionIos", "DeviceOwnerAgent")
+    try dev.enroll("CompanionIos", sentBy("DeviceOwnerAgent"))
     try expectEqual(
-      try failureTag(dev.issueAttestedLease({ att: "PlayIntegrityVerified", avbOk: false, by: "EnclaveAttester" })),
+      try failureTag(dev.issueAttestedLease({ att: "PlayIntegrityVerified", avbOk: false, by: sentBy("EnclaveAttester") })),
       "Rejected",
     )
-    const iosLease = try dev.issueAttestedLease({ att: "AppleAppAttestVerified", avbOk: false, by: "EnclaveAttester" })
+    const iosLease = try dev.issueAttestedLease({ att: "AppleAppAttestVerified", avbOk: false, by: sentBy("EnclaveAttester") })
     try expectEqual(iosLease.state.mtlsLeaseActive, true)
 
-    try dev.enroll("AospGraceTablet", "DeviceOwnerAgent")
-    const aospLease = try dev.issueAttestedLease({ att: "AospKeyAttestAvbVerified", avbOk: true, by: "EnclaveAttester" })
+    try dev.enroll("AospGraceTablet", sentBy("DeviceOwnerAgent"))
+    const aospLease = try dev.issueAttestedLease({ att: "AospKeyAttestAvbVerified", avbOk: true, by: sentBy("EnclaveAttester") })
     try expectEqual(aospLease.state.mtlsLeaseActive, true)
     try expectEqual(aospLease.state.cleartextPermitted, false)
 
-    try dev.unlockVault("DeviceOwnerAgent")
-    try dev.startRemoteControl("DeviceOwnerAgent")
+    try dev.unlockVault(sentBy("DeviceOwnerAgent"))
+    try dev.startRemoteControl(sentBy("DeviceOwnerAgent"))
 
-    const idle60 = try dev.advanceIdle(60, "DeviceOwnerAgent")
+    const idle60 = try dev.advanceIdle(60, sentBy("DeviceOwnerAgent"))
     try expectEqual([idle60.state.vaultUnlocked, idle60.state.ambientPrivacyBlanked], [true, false])
-    const idle180 = try dev.advanceIdle(120, "DeviceOwnerAgent")
+    const idle180 = try dev.advanceIdle(120, sentBy("DeviceOwnerAgent"))
     try expectEqual([idle180.state.vaultUnlocked, idle180.state.ambientPrivacyBlanked], [false, false])
-    const idle300 = try dev.advanceIdle(120, "DeviceOwnerAgent")
+    const idle300 = try dev.advanceIdle(120, sentBy("DeviceOwnerAgent"))
     try expectEqual([idle300.state.vaultUnlocked, idle300.state.ambientPrivacyBlanked], [false, true])
 
-    const active = try dev.recordActivity("DeviceOwnerAgent")
+    const active = try dev.recordActivity(sentBy("DeviceOwnerAgent"))
     try expectEqual([active.state.idleSeconds, active.state.ambientPrivacyBlanked], [0, false])
 
-    const suspended = try dev.failAttestation("EnclaveAttester")
+    const suspended = try dev.failAttestation(sentBy("EnclaveAttester"))
     try expectEqual([
       suspended.state.mtlsLeaseActive,
       suspended.state.vaultSuspended,
@@ -534,15 +535,15 @@ it.effect('Device hardening gates mTLS leases on attestation/AVB, enforces 180s/
       suspended.state.remoteControlActive,
     ], [false, true, true, false])
 
-    try dev.issueAttestedLease({ att: "AospKeyAttestAvbVerified", avbOk: true, by: "EnclaveAttester" })
-    const stolen = try dev.remoteLockStolen(14, "PrimaryAdmin")
+    try dev.issueAttestedLease({ att: "AospKeyAttestAvbVerified", avbOk: true, by: sentBy("EnclaveAttester") })
+    const stolen = try dev.remoteLockStolen(14, sentBy("PrimaryAdmin"))
     try expectEqual([stolen.state.reportedStolen, stolen.state.mtlsLeaseActive, stolen.state.ambientPrivacyBlanked], [true, false, true])
-    try expectEqual(try failureTag(dev.recordActivity("DeviceOwnerAgent")), "Rejected")
+    try expectEqual(try failureTag(dev.recordActivity(sentBy("DeviceOwnerAgent"))), "Rejected")
 
-    try expectEqual(try failureTag(dev.eraseLocalFiles("DeviceOwnerAgent")), "Rejected")
-    try expectEqual(try failureTag(dev.destroyKeystoreThenErase("DeviceOwnerAgent")), "Rejected")
+    try expectEqual(try failureTag(dev.eraseLocalFiles(sentBy("DeviceOwnerAgent"))), "Rejected")
+    try expectEqual(try failureTag(dev.destroyKeystoreThenErase(sentBy("DeviceOwnerAgent"))), "Rejected")
 
-    const wiped = try dev.destroyKeystoreThenErase("PrimaryAdmin")
+    const wiped = try dev.destroyKeystoreThenErase(sentBy("PrimaryAdmin"))
     try expectEqual(wiped.state.wipePhase, "FullyWipedPhase")
     try expectEqual([wiped.state.keystoreDestroyed, wiped.state.localFilesErased, wiped.state.cleartextPermitted], [true, true, false])
     try expectEqual(wiped.out, [{ tag: "KeystoreKeysDestroyed" }, { tag: "LocalFilesWiped" }])
@@ -553,58 +554,58 @@ it.effect('Wellness rhythm honors quiet hours, caps, module toggles including Mu
   provide wellnessRhythmLive() {
     const wellness = try WellnessRhythmService
 
-    const first = try wellness.offerCheckIn("ProactiveScheduler")
+    const first = try wellness.offerCheckIn(sentBy("ProactiveScheduler"))
     try expectEqual(first.state.checkInStatus, "CheckInPrompted")
-    try wellness.snoozeCheckIn("SeniorParticipant")
-    try expectEqual(try failureTag(wellness.offerCheckIn("ProactiveScheduler")), "Rejected")
+    try wellness.snoozeCheckIn(sentBy("SeniorParticipant"))
+    try expectEqual(try failureTag(wellness.offerCheckIn(sentBy("ProactiveScheduler"))), "Rejected")
 
-    try wellness.resetDailyCheckIns("ProactiveScheduler")
+    try wellness.resetDailyCheckIns(sentBy("ProactiveScheduler"))
     for (let i = 0; i < 3; i++) {
-      try wellness.offerCheckIn("ProactiveScheduler")
-      try wellness.completeCheckIn("SeniorParticipant")
+      try wellness.offerCheckIn(sentBy("ProactiveScheduler"))
+      try wellness.completeCheckIn(sentBy("SeniorParticipant"))
     }
-    try expectEqual(try failureTag(wellness.offerCheckIn("ProactiveScheduler")), "Rejected")
+    try expectEqual(try failureTag(wellness.offerCheckIn(sentBy("ProactiveScheduler"))), "Rejected")
 
-    try wellness.resetDailyCheckIns("ProactiveScheduler")
-    try wellness.offerCheckIn("ProactiveScheduler")
-    const quiet = try wellness.setQuietHours(true, "SeniorParticipant")
+    try wellness.resetDailyCheckIns(sentBy("ProactiveScheduler"))
+    try wellness.offerCheckIn(sentBy("ProactiveScheduler"))
+    const quiet = try wellness.setQuietHours(true, sentBy("SeniorParticipant"))
     try expectEqual(quiet.state.checkInStatus, "CheckInIdle")
-    try expectEqual(try failureTag(wellness.offerCheckIn("ProactiveScheduler")), "Rejected")
-    try wellness.setQuietHours(false, "PrimaryAdmin")
+    try expectEqual(try failureTag(wellness.offerCheckIn(sentBy("ProactiveScheduler"))), "Rejected")
+    try wellness.setQuietHours(false, sentBy("PrimaryAdmin"))
 
-    try wellness.setProactiveOptOut(true, "SeniorParticipant")
-    try expectEqual(try failureTag(wellness.offerCheckIn("ProactiveScheduler")), "Rejected")
-    try wellness.setProactiveOptOut(false, "SeniorParticipant")
+    try wellness.setProactiveOptOut(true, sentBy("SeniorParticipant"))
+    try expectEqual(try failureTag(wellness.offerCheckIn(sentBy("ProactiveScheduler"))), "Rejected")
+    try wellness.setProactiveOptOut(false, sentBy("SeniorParticipant"))
 
-    const openedMusic = try wellness.openModule("RadioAndMusicModule", "SeniorParticipant")
+    const openedMusic = try wellness.openModule("RadioAndMusicModule", sentBy("SeniorParticipant"))
     try expectEqual(openedMusic.state.activeModuleOpen, true)
     try expectEqual(isModuleEnabled(openedMusic.state, "RadioAndMusicModule"), true)
-    const closedMusic = try wellness.closeModule("SeniorParticipant")
+    const closedMusic = try wellness.closeModule(sentBy("SeniorParticipant"))
     try expectEqual(closedMusic.state.activeModuleOpen, false)
-    try wellness.openModule("RadioAndMusicModule", "SeniorParticipant")
+    try wellness.openModule("RadioAndMusicModule", sentBy("SeniorParticipant"))
 
-    const disabledMusic = try wellness.toggleModule("RadioAndMusicModule", false, "PrimaryAdmin")
+    const disabledMusic = try wellness.toggleModule("RadioAndMusicModule", false, sentBy("PrimaryAdmin"))
     try expectEqual([disabledMusic.state.radioEnabled, disabledMusic.state.activeModuleOpen], [false, false])
-    try expectEqual(try failureTag(wellness.openModule("RadioAndMusicModule", "SeniorParticipant")), "Rejected")
+    try expectEqual(try failureTag(wellness.openModule("RadioAndMusicModule", sentBy("SeniorParticipant"))), "Rejected")
 
-    try wellness.toggleModule("RadioAndMusicModule", true, "PrimaryAdmin")
-    const overlayAttached = try wellness.attemptCallOverlay("GamesModule", "PrimaryAdmin")
+    try wellness.toggleModule("RadioAndMusicModule", true, sentBy("PrimaryAdmin"))
+    const overlayAttached = try wellness.attemptCallOverlay("GamesModule", sentBy("PrimaryAdmin"))
     try expectEqual(overlayAttached.state.callOverlayWidgetCount, 1)
 
-    const locked = try wellness.setCarePlanTier("ManagedMemorySupport", "PrimaryAdmin")
+    const locked = try wellness.setCarePlanTier("ManagedMemorySupport", sentBy("PrimaryAdmin"))
     try expectEqual([locked.state.layoutLocked, locked.state.callOverlayWidgetCount, locked.state.externalRecorderAttached], [true, 0, false])
 
-    try expectEqual(try failureTag(wellness.applyApprovedTileChange(4, "ReleaseUpdater")), "Rejected")
-    try expectEqual(try failureTag(wellness.attemptCallOverlay("RadioAndMusicModule", "PrimaryAdmin")), "Rejected")
+    try expectEqual(try failureTag(wellness.applyApprovedTileChange(4, sentBy("ReleaseUpdater"))), "Rejected")
+    try expectEqual(try failureTag(wellness.attemptCallOverlay("RadioAndMusicModule", sentBy("PrimaryAdmin"))), "Rejected")
 
-    const blockedInjection = try wellness.attemptCallOverlay("GamesModule", "ReleaseUpdater")
+    const blockedInjection = try wellness.attemptCallOverlay("GamesModule", sentBy("ReleaseUpdater"))
     try expectEqual(blockedInjection.out, [
       { tag: "LayoutMutationBlocked" },
       { tag: "CallOverlayBlocked", blockedModule: "GamesModule" },
     ])
     try expectEqual([blockedInjection.state.homeTileCount, blockedInjection.state.callOverlayWidgetCount], [6, 0])
 
-    const approvedLayout = try wellness.applyApprovedTileChange(5, "PrimaryAdmin")
+    const approvedLayout = try wellness.applyApprovedTileChange(5, sentBy("PrimaryAdmin"))
     try expectEqual([approvedLayout.state.homeTileCount, approvedLayout.state.approvedLayoutVersion], [5, 2])
   }
 })

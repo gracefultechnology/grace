@@ -5,6 +5,8 @@ import { phiEnclaveLive } from "./phiEnclave.vibe"
 import { wellnessRhythmLive } from "./wellnessRhythm.vibe"
 import { zoneTwoScrubberLive } from "./zoneTwoScrubber.vibe"
 
+export type { Sender as PlatformSender } from "../gen/_machine.ts"
+export { sentBy as platformSentBy } from "./actors.auth.vibe"
 export * from "./zoneTwoSchemas.ts"
 export * from "./nonSamdClassifier.ts"
 export * from "./phiEnclave.vibe"

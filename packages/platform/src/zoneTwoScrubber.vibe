@@ -1,9 +1,11 @@
 // spec/platform/zoneTwoBoundary.md, "Story: Scrub all outbound Zone-2 requests with a fail-closed per-vendor allowlist"; spec/platform/zoneTwoBoundary.md, "Only allowlisted non-PHI fields with clean scrubber checks cross into Zone 2"; spec/platform/zoneTwoBoundary.md, "Story: Keep Stripe metadata strictly opaque and fail closed on unlisted fields"
+import type { Sender } from "../gen/_machine.ts"
 import {
   type BoundaryActor,
   type BoundaryState,
   type BoundaryStep,
   type FieldKind,
+  type Event,
   Machine,
   Rejected as ZoneTwoRejected,
   type ScrubDecision,
@@ -42,7 +44,7 @@ export type ZoneTwoDispatchRequest = {
   readonly fieldKind: FieldKind
   readonly publicValue: string
   readonly attachedPhi?: string
-  readonly by: BoundaryActor
+  readonly by: Sender<BoundaryActor>
 }
 
 export type ZoneTwoProjectedDispatchRequest = {
@@ -50,7 +52,7 @@ export type ZoneTwoProjectedDispatchRequest = {
   readonly fieldKind: FieldKind
   readonly rawPayload: unknown
   readonly attachedPhi?: string
-  readonly by: BoundaryActor
+  readonly by: Sender<BoundaryActor>
 }
 
 export type ZoneTwoProjectedDispatchResult = {
@@ -85,7 +87,7 @@ function refusedProjectionForDecision(
 
 export service ZoneTwoScrubberService {
   state(): BoundaryState!!
-  stageZoneOnePhi(phiNote: string, by: BoundaryActor): BoundaryStep!ZoneTwoRejected
+  stageZoneOnePhi(phiNote: string, by: Sender<BoundaryActor>): BoundaryStep!ZoneTwoRejected
   scrubAndDispatch(req: ZoneTwoDispatchRequest): BoundaryStep!ZoneTwoRejected
   scrubAndProject(req: ZoneTwoProjectedDispatchRequest): ZoneTwoProjectedDispatchResult!ZoneTwoRejected
   projectPayload(vendor: ZoneTwoVendor, rawPayload: unknown): ZoneTwoProjectedPayload!!
@@ -107,14 +109,14 @@ export const zoneTwoScrubberFromMachine = Layer.effect(ZoneTwoScrubberService, e
     fieldKind: FieldKind,
     safePublicValue: string,
     attachedPhi: string,
-    by: BoundaryActor,
+    by: Sender<BoundaryActor>,
   ) {
     const current = try boundary.get()
     const eventType = !canDispatchZoneTwo(current, vendor, fieldKind, safePublicValue, attachedPhi, by)
       && canBlockZoneTwo(current, vendor, fieldKind, safePublicValue, attachedPhi, by)
       ? "blockZoneTwo" as const
       : "dispatchZoneTwo" as const
-    return boundary.send(
+    return boundary.send<Event>(
       { type: eventType, vendor, fieldKind, publicValue: safePublicValue, attachedPhi },
       by,
     ) catch effect (err) => {
@@ -126,10 +128,10 @@ export const zoneTwoScrubberFromMachine = Layer.effect(ZoneTwoScrubberService, e
     effect state() {
       return try boundary.get()
     },
-    effect stageZoneOnePhi(phiNote: string, by: BoundaryActor) {
+    effect stageZoneOnePhi(phiNote: string, by: Sender<BoundaryActor>) {
       return try serial.withPermits(1)(
         effect {
-          return boundary.send({ type: "stageZoneOnePhi", phiNote: phiNote.trim() !== "" ? "[REDACTED_PHI]" : "" }, by) catch effect (err) => {
+          return boundary.send<Event>({ type: "stageZoneOnePhi", phiNote: phiNote.trim() !== "" ? "[REDACTED_PHI]" : "" }, by) catch effect (err) => {
             throw scrubRejected(err)
           }
         },
