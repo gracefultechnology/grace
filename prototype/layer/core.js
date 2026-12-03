@@ -2,6 +2,8 @@
   if (new URLSearchParams(location.search).get('layer') === 'off') return;
   const G = window.GraceCore;
   const { S, X, HM, APPS, AXP, $, esc, axi, dLong } = G;
+  const plainNotice = G.notice;
+  const plainInterrupt = G.interrupt;
 
   Object.assign(AXP, {
     video: '<path d="m16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5"/><rect x="2" y="6" width="14" height="12" rx="2"/>',
@@ -48,6 +50,28 @@
   const ASK_SETUP_MS = 1400;
   const HOME = { street: '48 Elm Street', town: 'Springfield', line: '48 Elm Street, Springfield' };
   const WEEKDAY = /\b(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\b/;
+  const NOTICE_EDGE = 24;
+  const NOTICE_GAP = 16;
+  const UNDO_MS = 20000;
+  const OPENERS = {
+    video: { text: 'Who would you like to call?', chips: ['Call Susan'] },
+    reminders: { text: 'What should I remind you about?', chips: ['Add a reminder', 'What’s left today?'] },
+    music: { text: 'What would you like to hear?', chips: ['Play Oldies 101'] },
+    videos: { text: 'What would you like to watch?', chips: ['Show the newest video'] },
+    delivery: { text: 'I can help you order groceries or a refill.', chips: ['Order groceries', 'Refill my medicine'] },
+    services: { text: 'Tell me what needs fixing.', chips: ['Find a plumber'] },
+    rides: { text: 'Where would you like to go?', chips: ['A ride to Dr. Patel'] },
+    documents: { text: 'Which paper are you looking for?', chips: ['Scan a paper'] },
+    photos: { text: 'Which photos would you like to see?', chips: ['Show Susan’s photos'] },
+    passwords: { text: 'Which password are you looking for?', chips: ['Find a password'] },
+    benefits: { text: 'Ask me what help you can get.', chips: ['What help can I get?'], point: ['bn-start', 'Tap Check what I may get when you’re ready.'] },
+  };
+  const SAID_AS = new Map([['add a reminder', 'remind me'], ['what’s left today?', 'my reminders today'], ['find a password', 'my passwords']]);
+  const MARKED_DONE = /\b(mark|i did|done|finished)\b.*\b(walk|water|pills)\b|\b(walk|water|pills)\b.*\b(done|finished)\b/;
+  const CANNED_FALLBACK = /Of course\. Tell me a little more, and I’ll help you with it\./g;
+  const NAMED_BUTTON = /\bTap ([^.,;]+?)(?: when you’re ready)?[.,]/;
+  const DOCK_GAP = 16;
+  const NOTICE_OBSTACLES = '#gwin, .gx-call-bar, .gx-call-incoming-btns, #apg .a-btn, #apg [data-final], #apg [role="switch"]';
 
   const cards = new Map();
   const views = new Map();
@@ -71,6 +95,9 @@
   const provided = new Map();
   const problems = [];
   const closedNotices = new Set();
+  const heldTells = [];
+  const undo = { notice: null, at: 0 };
+  const cutOff = { g: null, text: '', chips: null, at: -1 };
   const call = {};
   const companion = { current: null };
   const setupAsks = new Map();
@@ -130,13 +157,13 @@
   }
 
   const ui = {
-    ghost: (round) => `<div class="lghost gx-ghost${round ? ' gx-round' : ''}" aria-hidden="true">${[70, 58].map((width) => `<div class="gx-ghost-row"><span class="gx-ghost-mark"></span><span class="gx-ghost-lines"><span class="gx-ghost-line" style="width:${width}%"></span><span class="gx-ghost-line" style="width:${width - 25}%"></span></span></div>`).join('')}</div>`,
+    ghost: (round, rows = 2) => `<div class="lghost gx-ghost${round ? ' gx-round' : ''}" aria-hidden="true">${[70, 58].slice(0, rows).map((width) => `<div class="gx-ghost-row"><span class="gx-ghost-mark"></span><span class="gx-ghost-lines"><span class="gx-ghost-line" style="width:${width}%"></span><span class="gx-ghost-line" style="width:${width - 25}%"></span></span></div>`).join('')}</div>`,
     graceLine: (text) => `<div class="lwait"><span class="gx-grace-mark">${axi('sparkle', 26, 2)}</span><span>${esc(text)}</span></div>`,
     askRow: (text, key) => `<button class="a-row gx-ask-row" data-ax="${esc(key)}"><span class="gx-grace-mark">${axi('sparkle', 28, 2)}</span><span class="a-ttl">${esc(text)}</span></button>`,
     quietLine: (text, icon) => `<div class="lwait"><span class="gx-quiet-mark">${axi(icon || 'users', 26, 2)}</span><span>${esc(text)}</span></div>`,
     spinner: () => '<span class="lspin"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" aria-hidden="true" style="color:var(--gx-lavender)"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-opacity=".25" stroke-width="3"/><path d="M12 3a9 9 0 0 1 9 9" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg></span>',
     pendingLine: (text) => `<div class="lwait">${ui.spinner()}<span>${esc(text)}</span></div>`,
-    notSetUpCard: () => ({ status: 'Not set up', body: ui.quietLine(ASK_SETUP, 'gear') }),
+    notSetUpCard: (context, art, picture) => ({ status: 'Not set up', off: true, body: `${picture ? `<div class="gx-off-pic">${picture}</div>` : ''}<div class="lwait gx-setup-row"><span class="gx-quiet-mark">${axi('gear', 26, 2)}</span><span>${esc(ASK_SETUP)}</span></div>${art || picture ? '' : ui.ghost(false, context && context.tall ? 2 : 1)}`, art: art || '' }),
     notSetUpPage: (icon) => `<div class="gx-empty"><span class="gx-empty-art">${axi(icon, 44, 2)}</span><h2 class="a-h">Not set up</h2>${askSetupAction(S.view, icon)}</div>`,
     needsInternet: (what) => `<div class="webnote gx-webnote" role="status"><span class="wi">${axi('wifi', 34, 2.2)}</span><h2>${X.cause === 'inet' ? 'Connected, but no internet' : 'Not connected to the internet'}</h2><p>${esc(what || 'This needs the internet.')}</p><button class="a-btn prom" data-ax="fixwifi">${X.cause === 'inet' ? 'Get help' : 'Connect'}</button></div>`,
   };
@@ -221,6 +248,143 @@
     if (S.view !== 'home') return false;
     const element = cardElement(id);
     return !!element && pageOfCard(id) === currentPage() && element.style.visibility !== 'hidden';
+  }
+
+  function showingAbout(about) {
+    return typeof about === 'function' ? !!guarded('notice about', about, false) : isShowing(about);
+  }
+
+  function tell(shown, ms) {
+    const notice = { i: axi('check', 30, 2.2), c: 'ok', b: [], x: 'ntcx', ...shown };
+    const duration = ms === undefined ? 8000 : ms;
+    if (shown.about && showingAbout(shown.about)) heldTells.push({ notice, duration });
+    else G.notice(notice, duration);
+  }
+
+  function releaseHeldTell() {
+    if (X.ntc) return;
+    const index = heldTells.findIndex((held) => !showingAbout(held.notice.about));
+    if (index < 0) return;
+    const [held] = heldTells.splice(index, 1);
+    G.notice(held.notice, held.duration);
+  }
+
+  function obstacleUnder(box, element) {
+    const rect = element.getBoundingClientRect();
+    if (!rect.width || rect.left >= box.right || rect.right <= box.left || rect.top >= box.bottom || rect.bottom <= box.top) return null;
+    const hit = document.elementFromPoint((rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2);
+    return hit && element.contains(hit) ? rect : null;
+  }
+
+  function liftNotice() {
+    const note = $('axBan').querySelector('.ntc');
+    if (!note) return;
+    note.style.bottom = `${NOTICE_EDGE}px`;
+    const screen = $('screen');
+    const screenBox = screen.getBoundingClientRect();
+    const scale = screenBox.height / screen.offsetHeight || 1;
+    const box = note.getBoundingClientRect();
+    note.style.visibility = 'hidden';
+    const under = [...document.querySelectorAll(NOTICE_OBSTACLES)].map((element) => obstacleUnder(box, element)).filter(Boolean);
+    note.style.visibility = '';
+    if (!under.length) return;
+    const lift = (screenBox.bottom - Math.min(...under.map((rect) => rect.top))) / scale + NOTICE_GAP;
+    if (lift < screen.offsetHeight / 2) note.style.bottom = `${lift}px`;
+  }
+
+  function ownGreeting() {
+    const current = views.get(S.view);
+    return current && current.greeting ? guarded(`greeting ${S.view}`, () => current.greeting(), '') : '';
+  }
+
+  function opener() {
+    const entry = OPENERS[S.view];
+    if (!entry) return { text: '', chips: null };
+    const pointed = entry.point && $('apg').querySelector(`[data-t="${entry.point[0]}"]`);
+    return pointed ? { text: entry.point[1], chips: null } : entry;
+  }
+
+  function greeting() {
+    return ownGreeting() || opener().text;
+  }
+
+  function greetingChips() {
+    return ownGreeting() ? null : opener().chips;
+  }
+
+  function saidAs(text) {
+    const lower = text.trim().toLowerCase();
+    if (SAID_AS.has(lower)) return SAID_AS.get(lower);
+    if (MARKED_DONE.test(lower) && !/^\s*(did|have|has|was|is|when)\b/.test(lower) && !/\bi did it\b/.test(lower)) return `I did it: ${text}`;
+    return text;
+  }
+
+  function pointAtNamed(text) {
+    const named = NAMED_BUTTON.exec(String(text || ''));
+    if (!named || !views.has(S.view) || X.guide) return;
+    const name = named[1].trim();
+    const target = [...$('apg').querySelectorAll('[data-t]')].find((element) => element.textContent.replace(/\s+/g, ' ').trim() === name);
+    if (!target) return;
+    X.guide = { target: target.dataset.t, kind: 'instruction', title: `Tap ${name}` };
+    G.render();
+  }
+
+  function keepGuideAboveDock() {
+    const page = $('apg');
+    page.style.paddingBottom = '';
+    const dock = $('gwin');
+    if (!X.guide || !S.open || S.expanded || !views.has(S.view) || dock.hidden) return;
+    const target = page.querySelector(`[data-t="${X.guide.target}"]`);
+    const dockBox = dock.getBoundingClientRect();
+    if (!target || !dockBox.height) return;
+    const scale = page.getBoundingClientRect().height / page.offsetHeight || 1;
+    const over = (target.getBoundingClientRect().bottom - dockBox.top) / scale + DOCK_GAP;
+    if (over <= 0) return;
+    const room = page.scrollHeight - page.clientHeight - page.scrollTop;
+    if (room < over) page.style.paddingBottom = `${Math.ceil(over - room)}px`;
+    page.scrollTop += over;
+  }
+
+  function showNotice(shown, ms) {
+    const withUndo = !!shown && (shown.b || []).some(([label]) => label === 'Undo');
+    undo.notice = withUndo ? shown : null;
+    undo.at = Date.now();
+    plainNotice(shown, withUndo ? 0 : ms);
+  }
+
+  function interruptFromLayer(quiet) {
+    const g = S.g;
+    if (g && g.state === 'speaking' && g.record && g.idx < g.words.length) Object.assign(cutOff, { g, text: g.text, chips: g.chips, at: S.liveIdx });
+    plainInterrupt(quiet);
+  }
+
+  function sayAgainAfterInterruption() {
+    if (!cutOff.g) return;
+    const calling = provided.get('calling');
+    if (calling && calling.state().call) return;
+    const { g, text, chips, at } = cutOff;
+    cutOff.g = null;
+    if (S.g !== g || g.state !== 'stopped' || !S.open || S.user) return;
+    if (S.log[at]) delete S.log[at].heard;
+    queueMicrotask(() => G.say(text, true, chips));
+  }
+
+  function dropUndoAfterTap(event) {
+    if (!undo.notice || X.ntc !== undo.notice || Date.now() - undo.at < UNDO_MS || event.target.closest('#axBan')) return;
+    undo.notice = null;
+    X.ntc = null;
+    G.render();
+  }
+
+  function screenNow() {
+    const current = views.get(S.view);
+    return { view: S.view, guide: X.guide, state: current && current.state ? guarded(`state ${S.view}`, () => current.state(), '') : '' };
+  }
+
+  function compactWhenShowing(before) {
+    const after = screenNow();
+    const changed = !before || after.view !== before.view || after.state !== before.state || (after.guide && after.guide !== before.guide);
+    if (S.open && S.expanded && views.has(S.view) && changed) G.setExpanded(false);
   }
 
   function isProtected() {
@@ -329,7 +493,7 @@
     document.querySelectorAll('#home .hgrid > .gx-card').forEach((element) => {
       const head = element.querySelector('.gx-head');
       const body = element.querySelector('.gx-body');
-      if (element.style.visibility === 'hidden' || !head || !body) return;
+      if (!head || !body) return;
       body.querySelectorAll('[data-gx-fit-hidden]').forEach((part) => part.removeAttribute('data-gx-fit-hidden'));
       body.dataset.gxTop = body.dataset.gxTop || parseFloat(body.style.top) || 0;
       body.style.top = `${Math.max(Number(body.dataset.gxTop), head.offsetTop + head.offsetHeight + 16)}px`;
@@ -353,6 +517,7 @@
     paintScenarioRow();
     paintStateRows();
     paintCompanion();
+    liftNotice();
   }
 
   function withoutReminders(run) {
@@ -380,6 +545,7 @@
       setText(element.querySelector('.st'), status);
       if (glance.body !== undefined) setHtml(element.querySelector(entry.camillaApp ? '.hfin' : '.gx-body'), glance.body);
       if (glance.art !== undefined) setHtml(element.querySelector('.gx-art'), glance.art);
+      element.classList.toggle('gx-off', !!glance.off);
       element.setAttribute('aria-label', glance.label || `${entry.title}: ${status}`);
     }
   }
@@ -440,7 +606,18 @@
     $('hArrowR').setAttribute('aria-label', page < last ? `Next page: ${pageLabel(page + 1)}` : 'Last page');
     $('hArrowL').setAttribute('aria-label', page <= 1 ? 'Back to the first page' : `Previous page: ${pageLabel(page - 1)}`);
     paintPager(shifts.length, page);
+    placeLeftArrow();
     showCardsInView();
+  }
+
+  function placeLeftArrow() {
+    const homeBox = $('home').getBoundingClientRect();
+    const scale = homeBox.width / $('home').offsetWidth || 1;
+    const inHome = (x) => (x - homeBox.left) / scale;
+    const cardLeft = inHome(document.querySelector('#home .hgrid').getBoundingClientRect().left);
+    const railRight = inHome($('rail').getBoundingClientRect().right);
+    const arrow = $('hArrowL');
+    arrow.style.setProperty('left', `${Math.max(railRight + 4, cardLeft - 28 - arrow.offsetWidth / 2)}px`, 'important');
   }
 
   function cardMarkup(id, pageIndex, columnIndex, rowIndex, rowsInColumn) {
@@ -599,7 +776,7 @@
 
   function viewSaysOffline() {
     const offlineNotice = ['No internet right now', 'Connected, but no internet'].includes(X._nk);
-    return offlineNotice && !X.ntc && !S.open && views.has(S.view) && !!document.querySelector('#apg .gx-webnote') && Date.now() - X.netBanNew > 8000;
+    return offlineNotice && !X.ntc && !S.open && views.has(S.view) && !!document.querySelector('#apg .gx-webnote');
   }
 
   function noticeHtml(shown, still) {
@@ -634,10 +811,6 @@
     hook('axHome', (original) => (app) => {
       const id = app === 'Files' ? 'photos' : app;
       if (!views.has(id)) return original(app);
-      if (!X.online && cards.has(id) && !cards.get(id).local && views.get(id).needsInternet) {
-        G.notice({ i: axi('wifi', 30, 2.2), c: '', t: views.get(id).needsInternet, l: '', b: [], x: 'ntcx' });
-        return true;
-      }
       resetToFirstScreen(id);
       open(id);
       return true;
@@ -647,13 +820,17 @@
       if (current) {
         const header = current.header ? guarded(`header ${S.view}`, () => current.header(), {}) : {};
         G.hdr(header.title || current.title, { icon: current.icon, ...header });
+        if (!X.online && current.needsInternet) return ui.needsInternet(current.needsInternet);
         return guarded(`view ${S.view}`, () => current.render(), ui.notSetUpPage(current.icon));
       }
       return settingsHtml(original());
     });
     hook('axRender', (original) => () => {
+      releaseHeldTell();
       original();
       paintLayer();
+      keepGuideAboveDock();
+      sayAgainAfterInterruption();
     });
     hook('drawBanner', (original) => () => {
       const previousKey = X._nk;
@@ -669,11 +846,13 @@
         banner.innerHTML = '';
         X._nk = '';
       }
-      if (banner.innerHTML) return;
-      const shown = waitingNotice();
-      if (!shown) return;
-      banner.innerHTML = noticeHtml(shown, previousKey === shown.t);
-      X._nk = shown.t;
+      if (!banner.innerHTML) {
+        const shown = waitingNotice();
+        if (!shown) return;
+        banner.innerHTML = noticeHtml(shown, previousKey === shown.t);
+        X._nk = shown.t;
+      }
+      liftNotice();
     });
     hook('drawSleep', (original) => () => {
       withoutReminders(original);
@@ -694,6 +873,7 @@
       return description ? `${description}\n${camillaState}` : camillaState;
     });
     hook('axApply', (original) => (out) => {
+      const before = { ...screenNow(), guide: null };
       const done = original(out);
       if (answerIsRetry) return done;
       for (const [field, apply] of applies) {
@@ -701,6 +881,7 @@
         const said = guarded(`apply ${field}`, () => apply(out[field], out), []);
         done.push(...(said || []));
       }
+      compactWhenShowing(before);
       return done;
     });
     hook('ask', (original) => (text, isEvent) => {
@@ -708,11 +889,15 @@
       return original(text, isEvent);
     });
     hook('canned', (original) => (text) => {
+      const asked = saidAs(String(text));
       for (const answer of cannedAnswers) {
-        const said = guarded('canned', () => answer(String(text).toLowerCase(), text), null);
-        if (said) return said;
+        const said = guarded('canned', () => answer(asked.toLowerCase(), asked), null);
+        if (!said) continue;
+        compactWhenShowing(null);
+        queueMicrotask(() => pointAtNamed(said));
+        return said;
       }
-      return calendarTruth(original(text));
+      return calendarTruth(original(text)).replace(CANNED_FALLBACK, 'Tell me a little more, and I’ll help.');
     });
   }
 
@@ -761,7 +946,7 @@
   function start() {
     const coreStyle = document.createElement('style');
     coreStyle.id = 'gx-core';
-    coreStyle.textContent = '#screen.ts-on #home .gx-card .st{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}';
+    coreStyle.textContent = '#home .gx-card .st{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#home .gx-card.gx-off .gx-art{opacity:.4}#home .gx-card .gx-off-pic{position:absolute;top:0;right:0;opacity:.4}#home .gx-card .gx-setup-row{flex:none}#home .gx-card .gx-body>.gx-setup-row{order:1;margin-top:auto}';
     document.head.appendChild(coreStyle);
     S.log.forEach((entry) => {
       entry.text = calendarTruth(entry.text);
@@ -771,6 +956,12 @@
     buildScenarioRow();
     installTakeovers();
     installActions();
+    G.notice = showNotice;
+    G.interrupt = interruptFromLayer;
+    $('gwin').addEventListener('transitionend', (event) => {
+      if (event.target === $('gwin')) keepGuideAboveDock();
+    });
+    document.addEventListener('pointerdown', dropUndoAfterTap, true);
     started = true;
     takeovers.unshift(
       { selector: '#hArrowR', handle: () => G.hmGo(Math.min(currentPage() + 1, G.hmp().length - 1)) },
@@ -807,6 +998,10 @@
     isProtected,
     protect: (test) => protections.push(test),
     act,
+    run: (name, value) => {
+      const handler = acts.get(name.startsWith('gx-') ? name : `gx-${name}`);
+      if (handler && guarded(`run ${name}`, () => handler(value || ''), undefined) !== false) G.render();
+    },
     dialog: (id, render) => dialogs.push({ id, render }),
     sheet: (id, spec) => {
       sheets.push({ id, rank: 0, ...spec });
@@ -818,7 +1013,10 @@
       notices.push({ id, order: 0, ...spec });
       notices.sort((a, b) => a.order - b.order);
     },
-    tell: (shown, ms) => G.notice({ i: axi('check', 30, 2.2), c: 'ok', b: [], x: 'ntcx', ...shown }, ms === undefined ? 8000 : ms),
+    tell,
+    greeting,
+    greetingChips,
+    pointAtNamed,
     rule: (scope, text) => rules.push({ scope, text }),
     apply: (field, handler) => applies.set(field, handler),
     canned: (answer) => cannedAnswers.push(answer),
