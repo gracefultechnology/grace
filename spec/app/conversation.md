@@ -382,13 +382,24 @@ request is a question, so Grace listens for its answer as for any question.
 An unclear answer to a question with answer chips is unusable too; Grace then
 asks for the answer again and keeps the same chips, so one tap or one clear
 word still answers it, and after a second unclear answer the chips stay on
-screen with the microphone off.
+screen with the microphone off. Those retry prompts do not replace the original
+question.
 
 ```quint
 pure def canUnusableSpeech(c: Conversation, token: int, owner: AudioOwner, by: ConversationActor): bool =
   by == ConversationRuntime and c.voice and c.turn == Listening and
   token == c.generation and owner == HumanAudio and c.unusable < 2
 pure def keepsAnswers(c: Conversation): bool = c.question and c.answers.length() > 0
+pure def unusablePrompt(text: str): bool =
+  text == "I didn't catch your answer. Could you say it again, or tap it?" or
+  text == "Tap your answer, or tap Talk to try again." or
+  text == "I didn't catch that. Could you say it again?" or
+  text == "Use Type, or tap Talk to try again."
+pure def currentQuestionText(c: Conversation): str =
+  if (keepsAnswers(c))
+    c.messages.foldl("", (latest, message) =>
+      if (message.author == GraceMessage and not(toldByTablet(message)) and not(unusablePrompt(message.text))) message.text else latest)
+  else ""
 pure def unusableSpeech(c: Conversation, token: int, owner: AudioOwner, by: ConversationActor): Conversation =
   { ...appended(GraceMessage,
       if (c.unusable == 0)
