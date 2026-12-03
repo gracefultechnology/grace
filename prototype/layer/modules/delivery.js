@@ -9,7 +9,7 @@ Object.assign(G.AXP, {
 const DEFAULT_LIMIT_DOLLARS = { delivery: 120, services: 150 };
 const DELIVERY_FEE_CENTS = 799;
 const COSIGN_TIMEOUT_MS = 25000;
-const STORE = { name: 'Hillside Market', host: 'hillsidemarket.com', orderNumber: 'HM-48213', address: '12 Elm Street', card: 'Card ••7731' };
+const STORE = { name: 'Hillside Market', host: 'hillsidemarket.com', orderNumber: 'HM-48213', address: '48 Elm Street', card: 'Card ••7731' };
 const PHARMACY = { name: 'Main St Pharmacy', count: 30, cents: 1000, offerDays: 7 };
 
 const FOOD_ART = {
@@ -365,7 +365,7 @@ function refillView() {
   const line = refillLine();
   const choice = (value) => `<button class="spdo${refill.fulfilment === value ? ' sel' : ''}" data-ax="gx-ds-fulfilment:${value}"${refill.stage === 'offer' ? '' : ' aria-disabled="true"'}>${value === 'Delivery' ? 'Bring it to me' : 'I’ll pick it up'}</button>`;
   const action = {
-    offer: `<button class="a-btn prom" data-ax="gx-ds-refill" data-t="ds-refill-ask">Refill</button>`,
+    offer: `<button class="a-btn prom" data-ax="gx-ds-refill" data-t="ds-refill-ask" data-final>Refill</button>`,
     sending: pendingLine(line),
     asked: graceLine(line),
     ready: `${graceLine(line)}<button class="a-btn prom" data-ax="gx-ds-refill-in-hand" data-t="ds-refill-done">I picked it up</button>`,
@@ -590,7 +590,7 @@ LAYER.act('ds-refill', () => {
 LAYER.act('ds-ask-setup', (area) => askSusanToSetUp(area));
 
 const siteRow = (label, value, target) => `<div class="srow"${target ? ` data-t="${target}"` : ''}><span>${esc(label)}</span><b>${esc(value)}</b></div>`;
-const siteButton = (label, key, target, quiet) => `<button class="sbtn2 gx-site-btn${quiet ? ' quiet' : ''}" data-ax="${key}" data-t="${target}">${esc(label)}</button>`;
+const siteButton = (label, key, target, quiet, final) => `<button class="sbtn2 gx-site-btn${quiet ? ' quiet' : ''}" data-ax="${key}" data-t="${target}"${final ? ' data-final' : ''}>${esc(label)}</button>`;
 const siteCard = (heading, action, rows, target) => `<div class="scard gx-site-card"${target ? ` data-t="${target}"` : ''}><div class="gx-site-head">${heading}</div>${action ? `<div class="gx-site-action">${action}</div>` : ''}${rows}</div>`;
 const siteHeading = (text, done) => `<div class="gx-site-title${done ? ' gx-site-done' : ''}">${esc(text)}</div>`;
 const orderOf = () => delivery.order || snapshotOrder('checkout');
@@ -614,7 +614,7 @@ const HILLSIDE_PAGES = {
       describe: () => `Review your order: deliver to ${STORE.address}, pay with ${STORE.card}, total ${money(orderOf().total)}, ${windowSpoken(orderOf().window)}. Targets: hm-summary = the order summary; hm-place = Place order (Margaret taps it; this places the order).`,
       render: () => {
         const order = orderOf();
-        return siteCard(siteHeading('Review your order'), siteButton('Place order', 'gx-hm-step:review', 'hm-place'), `<div data-t="hm-summary">${siteRow('Total', money(order.total))}${siteRow('Delivery time', windowSpoken(order.window))}${siteRow('Deliver to', `Margaret, ${STORE.address}`)}${siteRow('Pay with', STORE.card)}</div>`);
+        return siteCard(siteHeading('Review your order'), siteButton('Place order', 'gx-hm-step:review', 'hm-place', false, true), `<div data-t="hm-summary">${siteRow('Total', money(order.total))}${siteRow('Delivery time', windowSpoken(order.window))}${siteRow('Deliver to', `Margaret, ${STORE.address}`)}${siteRow('Pay with', STORE.card)}</div>`);
       },
     },
     done: {

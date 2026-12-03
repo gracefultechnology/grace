@@ -354,3 +354,11 @@ LAYER.apply('photos', (value) => {
   }
   return said;
 });
+
+LAYER.canned((lower) => {
+  if (!/\bphotos?\b/.test(lower) || /\b(remind|email|document)\b/.test(lower)) return null;
+  const fresh = photos().filter(isNew);
+  const senders = [...new Set(fresh.map(senderOf))];
+  if (!fresh.length) return 'Your photos are in Photos, on the third page of Home.';
+  return `${senders.join(' and ')} sent ${fresh.length === 1 ? 'a new photo' : `${fresh.length} new photos`}. They’re in Photos, on the third page of Home.`;
+});

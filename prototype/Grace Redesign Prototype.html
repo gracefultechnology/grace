@@ -7384,7 +7384,7 @@ LAYER.apply('ask_susan', (asked) => {
 
 LAYER.canned((lower) => {
   if (!/susan/.test(lower) || !/help|ask|tell/.test(lower)) return null;
-  return 'I can’t reach Susan’s phone while the tablet is offline. When the internet is back, I can ask her.';
+  return G.isOnline() ? 'You can video call Susan from Video calling, on the second page of Home.' : 'I can’t reach Susan’s phone while the tablet is offline. When the internet is back, I can ask her.';
 });
 
 const CONTROLS = [
@@ -7473,7 +7473,7 @@ Object.assign(G.AXP, {
 const DEFAULT_LIMIT_DOLLARS = { delivery: 120, services: 150 };
 const DELIVERY_FEE_CENTS = 799;
 const COSIGN_TIMEOUT_MS = 25000;
-const STORE = { name: 'Hillside Market', host: 'hillsidemarket.com', orderNumber: 'HM-48213', address: '12 Elm Street', card: 'Card ••7731' };
+const STORE = { name: 'Hillside Market', host: 'hillsidemarket.com', orderNumber: 'HM-48213', address: '48 Elm Street', card: 'Card ••7731' };
 const PHARMACY = { name: 'Main St Pharmacy', count: 30, cents: 1000, offerDays: 7 };
 
 const FOOD_ART = {
@@ -7829,7 +7829,7 @@ function refillView() {
   const line = refillLine();
   const choice = (value) => `<button class="spdo${refill.fulfilment === value ? ' sel' : ''}" data-ax="gx-ds-fulfilment:${value}"${refill.stage === 'offer' ? '' : ' aria-disabled="true"'}>${value === 'Delivery' ? 'Bring it to me' : 'I’ll pick it up'}</button>`;
   const action = {
-    offer: `<button class="a-btn prom" data-ax="gx-ds-refill" data-t="ds-refill-ask">Refill</button>`,
+    offer: `<button class="a-btn prom" data-ax="gx-ds-refill" data-t="ds-refill-ask" data-final>Refill</button>`,
     sending: pendingLine(line),
     asked: graceLine(line),
     ready: `${graceLine(line)}<button class="a-btn prom" data-ax="gx-ds-refill-in-hand" data-t="ds-refill-done">I picked it up</button>`,
@@ -8054,7 +8054,7 @@ LAYER.act('ds-refill', () => {
 LAYER.act('ds-ask-setup', (area) => askSusanToSetUp(area));
 
 const siteRow = (label, value, target) => `<div class="srow"${target ? ` data-t="${target}"` : ''}><span>${esc(label)}</span><b>${esc(value)}</b></div>`;
-const siteButton = (label, key, target, quiet) => `<button class="sbtn2 gx-site-btn${quiet ? ' quiet' : ''}" data-ax="${key}" data-t="${target}">${esc(label)}</button>`;
+const siteButton = (label, key, target, quiet, final) => `<button class="sbtn2 gx-site-btn${quiet ? ' quiet' : ''}" data-ax="${key}" data-t="${target}"${final ? ' data-final' : ''}>${esc(label)}</button>`;
 const siteCard = (heading, action, rows, target) => `<div class="scard gx-site-card"${target ? ` data-t="${target}"` : ''}><div class="gx-site-head">${heading}</div>${action ? `<div class="gx-site-action">${action}</div>` : ''}${rows}</div>`;
 const siteHeading = (text, done) => `<div class="gx-site-title${done ? ' gx-site-done' : ''}">${esc(text)}</div>`;
 const orderOf = () => delivery.order || snapshotOrder('checkout');
@@ -8078,7 +8078,7 @@ const HILLSIDE_PAGES = {
       describe: () => `Review your order: deliver to ${STORE.address}, pay with ${STORE.card}, total ${money(orderOf().total)}, ${windowSpoken(orderOf().window)}. Targets: hm-summary = the order summary; hm-place = Place order (Margaret taps it; this places the order).`,
       render: () => {
         const order = orderOf();
-        return siteCard(siteHeading('Review your order'), siteButton('Place order', 'gx-hm-step:review', 'hm-place'), `<div data-t="hm-summary">${siteRow('Total', money(order.total))}${siteRow('Delivery time', windowSpoken(order.window))}${siteRow('Deliver to', `Margaret, ${STORE.address}`)}${siteRow('Pay with', STORE.card)}</div>`);
+        return siteCard(siteHeading('Review your order'), siteButton('Place order', 'gx-hm-step:review', 'hm-place', false, true), `<div data-t="hm-summary">${siteRow('Total', money(order.total))}${siteRow('Delivery time', windowSpoken(order.window))}${siteRow('Deliver to', `Margaret, ${STORE.address}`)}${siteRow('Pay with', STORE.card)}</div>`);
       },
     },
     done: {
@@ -10669,6 +10669,14 @@ LAYER.apply('photos', (value) => {
   }
   return said;
 });
+
+LAYER.canned((lower) => {
+  if (!/\bphotos?\b/.test(lower) || /\b(remind|email|document)\b/.test(lower)) return null;
+  const fresh = photos().filter(isNew);
+  const senders = [...new Set(fresh.map(senderOf))];
+  if (!fresh.length) return 'Your photos are in Photos, on the third page of Home.';
+  return `${senders.join(' and ')} sent ${fresh.length === 1 ? 'a new photo' : `${fresh.length} new photos`}. They’re in Photos, on the third page of Home.`;
+});
 })(window.LAYER,window.GraceCore);}catch(error){window.LAYER.problems.push("module photos: "+error.message);console.error(error);}}
 if(window.LAYER){try{(function(LAYER,G){
 const { S, X, $, esc, axi } = G;
@@ -12709,7 +12717,10 @@ LAYER.apply('ride', (value) => {
   return [`Set up a ride to ${placeOf(draft).label} for her to check (not booked)`];
 });
 
-LAYER.canned((lower) => (/\b(ride|car|uber|lyft|taxi)\b/.test(lower) ? 'I can’t get you a ride without the internet. When it’s back, ask me again.' : null));
+LAYER.canned((lower) => {
+  if (!/\b(ride|car|uber|lyft|taxi)\b/.test(lower)) return null;
+  return G.isOnline() ? 'Open Rides and tap where you want to go. I’ll set up the ride for you to check, and you tap Book ride.' : 'I can’t get you a ride without the internet. When it’s back, ask me again.';
+});
 
 LAYER.scenario('The car is coming', () => {
   rides.setUp = true;
@@ -13219,8 +13230,8 @@ LAYER.dialog('sv-hire', () => {
   const why = whyAskSusan(pro, job);
   const lines = [`${priceText(pro.price)}${pro.price.kind === 'visit' ? ', plus the repair' : ''} · ${slotWhen(pro.slot).replace(/^./, (first) => first.toUpperCase())}`, 'They’ll get your address and phone number.', payLine(pro), 'I’ll put it on your calendar.', why].filter(Boolean);
   const button = why
-    ? `<button class="a-btn prom" data-ax="gx-sv-ask-susan" data-t="sv-ask-susan">Ask Susan to OK it</button>`
-    : `<button class="a-btn prom" data-ax="gx-sv-hire" data-t="sv-hire">Hire</button>`;
+    ? `<button class="a-btn prom" data-ax="gx-sv-ask-susan" data-t="sv-ask-susan" data-final>Ask Susan to OK it</button>`
+    : `<button class="a-btn prom" data-ax="gx-sv-hire" data-t="sv-hire" data-final>Hire</button>`;
   return `<div style="display:flex;align-items:center;gap:16px">${avatar(pro.id, 72)}<h3 class="a-h" style="font-size:30px;line-height:38px">Hire ${esc(business(pro.id).name)}?</h3></div><div class="a-b" style="margin-top:14px;display:flex;flex-direction:column;gap:8px">${lines.map((line, index) => `<div${index ? ' style="color:var(--gx-muted-foreground)"' : ' style="font-weight:700"'}>${esc(line)}</div>`).join('')}</div><div class="a-btns">${button}<button class="a-btn" data-ax="gx-sv-hire-close">Cancel</button></div>`;
 });
 

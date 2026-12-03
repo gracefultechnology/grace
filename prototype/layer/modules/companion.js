@@ -1692,7 +1692,7 @@ LAYER.apply('ask_susan', (asked) => {
 
 LAYER.canned((lower) => {
   if (!/susan/.test(lower) || !/help|ask|tell/.test(lower)) return null;
-  return 'I can’t reach Susan’s phone while the tablet is offline. When the internet is back, I can ask her.';
+  return G.isOnline() ? 'You can video call Susan from Video calling, on the second page of Home.' : 'I can’t reach Susan’s phone while the tablet is offline. When the internet is back, I can ask her.';
 });
 
 const CONTROLS = [

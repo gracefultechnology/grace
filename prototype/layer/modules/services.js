@@ -373,8 +373,8 @@ LAYER.dialog('sv-hire', () => {
   const why = whyAskSusan(pro, job);
   const lines = [`${priceText(pro.price)}${pro.price.kind === 'visit' ? ', plus the repair' : ''} · ${slotWhen(pro.slot).replace(/^./, (first) => first.toUpperCase())}`, 'They’ll get your address and phone number.', payLine(pro), 'I’ll put it on your calendar.', why].filter(Boolean);
   const button = why
-    ? `<button class="a-btn prom" data-ax="gx-sv-ask-susan" data-t="sv-ask-susan">Ask Susan to OK it</button>`
-    : `<button class="a-btn prom" data-ax="gx-sv-hire" data-t="sv-hire">Hire</button>`;
+    ? `<button class="a-btn prom" data-ax="gx-sv-ask-susan" data-t="sv-ask-susan" data-final>Ask Susan to OK it</button>`
+    : `<button class="a-btn prom" data-ax="gx-sv-hire" data-t="sv-hire" data-final>Hire</button>`;
   return `<div style="display:flex;align-items:center;gap:16px">${avatar(pro.id, 72)}<h3 class="a-h" style="font-size:30px;line-height:38px">Hire ${esc(business(pro.id).name)}?</h3></div><div class="a-b" style="margin-top:14px;display:flex;flex-direction:column;gap:8px">${lines.map((line, index) => `<div${index ? ' style="color:var(--gx-muted-foreground)"' : ' style="font-weight:700"'}>${esc(line)}</div>`).join('')}</div><div class="a-btns">${button}<button class="a-btn" data-ax="gx-sv-hire-close">Cancel</button></div>`;
 });
 

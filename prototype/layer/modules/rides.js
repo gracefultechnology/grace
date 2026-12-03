@@ -888,7 +888,10 @@ LAYER.apply('ride', (value) => {
   return [`Set up a ride to ${placeOf(draft).label} for her to check (not booked)`];
 });
 
-LAYER.canned((lower) => (/\b(ride|car|uber|lyft|taxi)\b/.test(lower) ? 'I can’t get you a ride without the internet. When it’s back, ask me again.' : null));
+LAYER.canned((lower) => {
+  if (!/\b(ride|car|uber|lyft|taxi)\b/.test(lower)) return null;
+  return G.isOnline() ? 'Open Rides and tap where you want to go. I’ll set up the ride for you to check, and you tap Book ride.' : 'I can’t get you a ride without the internet. When it’s back, ask me again.';
+});
 
 LAYER.scenario('The car is coming', () => {
   rides.setUp = true;
