@@ -140,6 +140,32 @@ pure def refuseOrigin(x: Execution, observationReport: ObservationReport, by: Ex
 pure def sometimesOtherOriginRefused(x: Execution): bool = x.phase == Blocked and x.reason == otherOrigin
 ```
 
+### The website Grace offers to open comes from the bill, else her saved login, else Grace asks her for it
+
+When she asks for a task by a company's name ("Pay my Chase bill") with no
+bill open, Grace never guesses the company's address. It comes, in order,
+from the verified bill or other source the task started from, else from the
+saved login for that company in Passwords, else Grace asks "What's the
+website for Chase? It's on your bill." and she types it. Grace's offer names
+the address it will open ("Shall I open chase.com?"), and only her yes opens
+it.
+
+```quint
+type StartingAddress = OpenAddress({ origin: str }) | AskForAddress
+pure def startingAddress(fromSource: str, fromSavedLogin: str): StartingAddress =
+  if (fromSource != "") OpenAddress({ origin: fromSource })
+  else if (fromSavedLogin != "") OpenAddress({ origin: fromSavedLogin })
+  else AskForAddress
+pure def lawTheAddressIsNeverInvented(fromSource: str, fromSavedLogin: str): bool =
+  val chosen = startingAddress(fromSource, fromSavedLogin)
+  match chosen {
+    | OpenAddress(a) => a.origin != "" and (a.origin == fromSource or (fromSource == "" and a.origin == fromSavedLogin))
+    | AskForAddress => fromSource == "" and fromSavedLogin == ""
+  }
+pure val fromSourceValues = Set("https://utility.example", "")
+pure val fromSavedLoginValues = Set("https://credit.example", "")
+```
+
 ### The goal is fulfilled only when the current page shows its fact with a quote
 
 Each task kind declares the fact that marks its endpoint. The endpoint is established only when the current observation, taken after the last operation, carries that fact, and every fact carries its quote. A report from the host with no quoted fact establishes nothing.
@@ -164,7 +190,7 @@ pure def alwaysObservedContextExists(x: Execution): bool =
 
 ### Each step has a consequence class, and Grace takes only the steps that are hers
 
-The bridge classifies every target it names, from the control itself and never from what the page says about it. A routine step (read, move on, an ordinary button or option) Grace may take. An ask-first step (filling in a detail) she takes only with the person's yes, which is the value reference: a value the person gave or a saved detail she approved for this site. On this route a person-only step (a password, sign-in, a site's consent or permission) and a commit (money, booking, sending, deleting, changing) are the person's to tap; a commit Grace takes only through the commitment route, after the person's yes at its exact review, never this one. A target out of Grace's reach is tapped by the person whatever its class. A step Grace may not take is only pointed at.
+The bridge classifies every target it names, from the control itself and never from what the page says about it. A routine step (read, move on, an ordinary button or option) Grace may take. An ask-first step (filling in a detail) she takes only with the person's yes, which is the value reference: a value the person gave or a saved detail she approved for this site. A person-only step (a password, sign-in, a site's consent or permission) and a commit (money, booking, an order, sending, deleting, changing, applying) are the person's to tap. A commit is always her own tap on the website's button: Grace points at it and never taps it, on this route or any other, and the [commitment](./commitment.md) only observes her tap. A target out of Grace's reach is tapped by the person whatever its class. A step Grace may not take is only pointed at.
 
 ```quint
 pure val noTarget: PageTarget = { id: "", consequence: PersonOnly, inReach: false }
@@ -177,6 +203,10 @@ pure def graceMayTake(x: Execution, target: str, valueRef: str): bool = {
 }
 pure def alwaysQueuedStepIsGraces(x: Execution): bool =
   (x.phase == Queued or x.phase == InFlight) implies graceMayTake(x, x.target, x.valueRef)
+pure def lawACommitIsAlwaysThePersonsTap(pageTarget: PageTarget): bool =
+  (pageTarget.consequence == Commit implies tapper(pageTarget) == ByPerson) and not(ordinary(FinalSubmit))
+pure val pageTargetValues = Set({ id: "submit", consequence: Commit, inReach: true },
+  { id: "control", consequence: Routine, inReach: true }, { id: "name-field", consequence: AskFirst, inReach: false })
 ```
 
 ### Grace reads the page's main frame, and a step out of her reach is the person's
@@ -196,7 +226,7 @@ pure def sometimesOutOfReachStepIsThePersons(x: Execution): bool =
 
 ### Only classified ordinary operations use the generic dispatch path
 
-Read and navigation may proceed as routine steps of the requested task. Ordinary personal-data fills require the authenticated matched account and the chosen value. A non-secret sign-in identifier may instead be filled on the verified origin before authentication; its value reference must be supplied by the person or approved origin-scoped memory. The trusted bridge validates the planner's semantic target and effect classification before accepting preparation. Unknown effects, credentials, final submission, cookie consent and permission dialogs cannot use this route. The person handles site consent and private entry; [payment](./commitment.md) owns final-payment authorization. No site name appears in the policy.
+Read and navigation may proceed as routine steps of the requested task. Ordinary personal-data fills require the authenticated matched account and the chosen value. A non-secret sign-in identifier may instead be filled on the verified origin before authentication; its value reference must be supplied by the person or approved origin-scoped memory. The trusted bridge validates the planner's semantic target and effect classification before accepting preparation. Unknown effects, credentials, final submission, cookie consent and permission dialogs cannot use this route. The person handles site consent and private entry, and the final submit of a payment, booking, order or application is always her own tap, which the [commitment](./commitment.md) only observes. No site name appears in the policy.
 
 Choosing an option or pressing an ordinary button is a routine step too. Whatever the operation, its target must be one the current observation names and Grace may take, by the target's consequence class and reach.
 

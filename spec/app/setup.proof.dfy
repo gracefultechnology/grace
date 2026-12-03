@@ -1,7 +1,6 @@
 lemma skip_ensures(s: Setup, st: SetupStage)
   ensures (inv(s) ==> canSkip(s, st) ==> alwaysTheCurrentStepIsNotAlreadyTrue(skip(s, st)))
   ensures (inv(s) ==> canSkip(s, st) ==> alwaysTheCountFitsTheStepsShown(skip(s, st)))
-  ensures (inv(s) ==> canSkip(s, st) ==> alwaysPutOffAccountIsStillMissing(skip(s, st)))
   ensures (inv(s) ==> canSkip(s, st) ==> alwaysTheEndIsSavedOnlyWhileGraceCanThink(skip(s, st)))
   ensures (inv(s) ==> canSkip(s, st) ==> alwaysEarlierStepsAreSettled(skip(s, st)))
   ensures (inv(s) ==> canSkip(s, st) ==> alwaysAwayMeansSetUpWentAway(skip(s, st)))
@@ -13,7 +12,6 @@ lemma skip_ensures(s: Setup, st: SetupStage)
   ensures (inv(s) ==> canSkip(s, st) ==> stepRestartKeepsTheStep(s, "skip", skip(s, st)))
   ensures (inv(s) ==> canSkip(s, st) ==> stepOnlyItsAnswerASkipOrItsOutcomeAdvances(s, "skip", skip(s, st)))
   ensures (inv(s) ==> canSkip(s, st) ==> stepNeverGoesBack(s, skip(s, st)))
-  ensures (inv(s) ==> canSkip(s, st) ==> stepAccountIsPassedOnlyWithAnAccount(s, skip(s, st)))
   ensures (inv(s) ==> canSkip(s, st) ==> stepSetUpEndsOnlyWhileGraceCanThink(s, skip(s, st)))
   ensures (inv(s) ==> canSkip(s, st) ==> stepTalkIsTriedOnlyWhileGraceSpeaks(s, "skip", skip(s, st)))
   ensures (inv(s) ==> canSkip(s, st) ==> stepEachRunEndsOnce(s, skip(s, st), []))
@@ -24,20 +22,16 @@ lemma skip_ensures(s: Setup, st: SetupStage)
   if inv(s) && canSkip(s, st) {
     assert st == s.progress.step;
     assert alwaysEarlierStepsAreSettled(s);
-    if st.AccountStep? {
-      SetupRecordCurrent(s, false, false);
-    } else {
-      assert !st.HandOverStep?;
-      SetupRecordCurrent(s, false, true);
-      var onward := s.(progress := SetupProgress(nextStep(st), withOutcome(s.progress, st, false)));
-      SetupApplyOneFact(onward, SetupStage.WifiStep);
-      var wifi := onward.(progress := passOne(onward.progress, SetupStage.WifiStep, s.facts));
-      SetupApplyOneFact(wifi, SetupStage.AccountStep);
-      var account := wifi.(progress := passOne(wifi.progress, SetupStage.AccountStep, s.facts));
-      SetupApplyOneFact(account, SetupStage.NameStep);
-      var named := account.(progress := passOne(account.progress, SetupStage.NameStep, s.facts));
-      assert skip(s, st).progress == named.progress;
-    }
+    assert !st.HandOverStep?;
+    SetupRecordCurrent(s, false, true);
+    var onward := s.(progress := SetupProgress(nextStep(st), withOutcome(s.progress, st, false)));
+    SetupApplyOneFact(onward, SetupStage.WifiStep);
+    var wifi := onward.(progress := passOne(onward.progress, SetupStage.WifiStep, s.facts));
+    SetupApplyOneFact(wifi, SetupStage.AccountStep);
+    var account := wifi.(progress := passOne(wifi.progress, SetupStage.AccountStep, s.facts));
+    SetupApplyOneFact(account, SetupStage.NameStep);
+    var named := account.(progress := passOne(account.progress, SetupStage.NameStep, s.facts));
+    assert skip(s, st).progress == named.progress;
   }
 }
 

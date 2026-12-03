@@ -131,6 +131,9 @@ lemma CalendarChanged(c: app__calendar_Calendar, command: OccurrenceAction, by_:
           app__calendar_skipReminder(c, skipHow, app__calendar_CalendarActor.CalendarStore);
         app__calendar_skipReminder_ensures(c, skipHow, app__calendar_CalendarActor.CalendarStore);
       }
+    case ChooseGettingThere(way) => app__calendar_chooseGettingThere_ensures(c, way, app__calendar_CalendarActor.CalendarUser);
+    case RideLinked(pickUpAt) => app__calendar_linkRide_ensures(c, pickUpAt, app__calendar_CalendarActor.CalendarStore);
+    case RideUnlinked => app__calendar_unlinkRide_ensures(c, app__calendar_CalendarActor.CalendarStore);
   }
 }
 

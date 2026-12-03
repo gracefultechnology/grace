@@ -14,7 +14,7 @@ import type { Connectivity } from "../gen/app__shell.ts";
 import { NetworkStepWords } from "./NoInternet.tsx";
 import { networkStepEvent } from "./noInternet.ts";
 import type { Setup } from "../gen/app__setup.ts";
-import { canApproveCommitment, currentGuidedNameCorrection, enabled, guidanceVisible, guidedDetails, hasNext, localPasswordCommands, mayGuideReadLink, needsRecoveredPublicTab, nextOutcome, priorGuidedMail, readsForTask, resumeAvailable, type Event as WorkspaceEvent, type GuidedStep, type Workspace } from "../gen/app__workspace.ts";
+import { canConfirmCommitment, currentGuidedNameCorrection, enabled, guidanceVisible, guidedDetails, hasNext, localPasswordCommands, mayGuideReadLink, needsRecoveredPublicTab, nextOutcome, priorGuidedMail, readsForTask, resumeAvailable, type Event as WorkspaceEvent, type GuidedStep, type Workspace } from "../gen/app__workspace.ts";
 import type { Interaction } from "../gen/app__interaction.ts";
 import { ReplyControls, replyOfferIsVisible } from "./replyControls.vibe";
 import { CalendarNews } from "./calendar.vibe";
@@ -345,7 +345,7 @@ type CommitmentSectionProps = {
 
 function compactCardHeight(workspace: Workspace, hasPlan: boolean, resolvedSuperseded: boolean): number | undefined {
   const { commitment, execution, assistant } = workspace;
-  if (commitment.stage === "Guarded" || commitment.stage === "Authorized") {
+  if (commitment.stage === "Guarded") {
     return Math.min(560, 412 + reviewRowsFor(commitment.proposal).length * 44);
   }
   if (commitment.stage === "Checking" || commitment.saveError || (commitment.stage === "Resolved" && !resolvedSuperseded)) {
@@ -362,7 +362,7 @@ function CommitmentSection({ workspace, compact, onApprove, onDecline, onCheckOu
   const { commitment, device, browser, assistant } = workspace;
   if (commitment.stage === "Empty" || commitment.stage === "Draft" || commitment.stage === "Reviewed") return null;
   const host = siteHost(commitment.key.origin);
-  if (commitment.stage === "Guarded" || commitment.stage === "Authorized") {
+  if (commitment.stage === "Guarded") {
     const tokens = {
       deviceVersion: device.contextVersion,
       browserRevision: browser.revision,
@@ -370,7 +370,7 @@ function CommitmentSection({ workspace, compact, onApprove, onDecline, onCheckOu
       revision: commitment.revision,
       attempt: commitment.attempt,
     };
-    const approvable = canApproveCommitment(workspace, tokens, "Person");
+    const approvable = canConfirmCommitment(workspace, tokens, false, "Person");
     const labels = commitment.key.kind === "BillPay"
       ? billReviewLabels
       : commitment.key.kind === "AppointmentBooking"
@@ -386,7 +386,7 @@ function CommitmentSection({ workspace, compact, onApprove, onDecline, onCheckOu
           className={compact ? "gap-3 py-4" : undefined}
         />
         <AnswerChips>
-          <AnswerChip disabled={!approvable} onClick={onApprove}>Approve & submit</AnswerChip>
+          <AnswerChip disabled={!approvable} onClick={onApprove}>Yes, that's right</AnswerChip>
           <AnswerChip onClick={onDecline}>Cancel</AnswerChip>
         </AnswerChips>
       </>

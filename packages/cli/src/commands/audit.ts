@@ -26,8 +26,6 @@ const AUDIT_CATEGORIES = [
   "Vault",
   "RemoteControl",
   "VoiceCall",
-  "Emergency",
-  "BreakGlass",
   "Auth",
 ] as const satisfies readonly [AuditCategory, ...AuditCategory[]];
 
@@ -42,7 +40,6 @@ const AUDIT_ACTORS = [
   "AuditPrimaryCaregiver",
   "AuditCaregiver",
   "AuditConcierge",
-  "AuditResponder",
   "AuditEnclaveService",
 ] as const satisfies readonly [AuditActor, ...AuditActor[]];
 

@@ -1,4 +1,4 @@
-// spec/app/notices.md, "Story: See one message at a time, in the order things happened"; spec/app/notices.md, "A toast stays its whole lifetime unless the person closes it or acts"; spec/app/notices.md, "Coming back online is told once, in a toast"; spec/app/notices.md, "No notice shows over a commitment review or a website's question"
+// spec/app/notices.md, "Story: See one message at a time, in the order things happened"; spec/app/notices.md, "A notice stays its whole lifetime unless the person closes it or acts"; spec/app/notices.md, "Coming back online is told once, in a notice"; spec/app/notices.md, "No notice or sheet shows over a review or a website's question"
 import { sentBy } from "../src/actors.auth.vibe";
 import { Effect, ManagedRuntime, Stream } from "effect";
 import { act } from "react";
@@ -36,22 +36,20 @@ describe('spec/app/notices.md, "Story: See one message at a time, in the order t
     runtime.runFork(Effect.flatMap(Effect.service(NoticeHost), (host) => Stream.runForEach(host.replies, (reply) => Effect.sync(() => replies.push(reply)))));
 
     await expect.poll(connectivity).toBe("Online");
-    // spec/app/notices.md, "Home shows one banner, for the first cause: no Wi-Fi, a signed-out account, no email, then a reminder"
-    await expect.element(page.getByRole("status").filter({ hasText: "Add your email" })).toBeVisible();
     await reach(false);
     await expect.poll(connectivity).toBe("Offline");
     await reach(true);
     await expect.element(page.getByRole("status").filter({ hasText: "Back online. Grace can talk again." })).toBeVisible();
 
-    await notices((host) => Effect.all([host.raise({ source: "Settings", offer: "Undo", subject: "Text size changed" }), host.raise({ source: "Files", offer: "NoOffer", subject: "Saved to Files" })]));
+    await notices((host) => Effect.all([host.raise({ source: "Settings", offer: "Undo", subject: "Text size changed", told: "Happened" }, true), host.raise({ source: "Documents", offer: "NoOffer", subject: "Saved to Documents", told: "Happened" }, true)]));
     await act(() => userEvent.click(page.getByRole("button", { name: "Undo" })));
     await notices((host) => host.act(1));
     await expect.poll(() => ({ toasts, replies }), { timeout: 15_000 }).toEqual({
-      toasts: [null, "Back online. Grace can talk again.", "Text size changedUndo", "Saved to Files", null],
+      toasts: [null, "Back online. Grace can talk again.", "Text size changedUndo", "Saved to Documents", null],
       replies: [
-        { _tag: "Closed", notice: { id: 0, source: "Connectivity", offer: "NoOffer", subject: "online" } },
-        { _tag: "Undo", notice: { id: 1, source: "Settings", offer: "Undo", subject: "Text size changed" } },
-        { _tag: "Closed", notice: { id: 2, source: "Files", offer: "NoOffer", subject: "Saved to Files" } },
+        { _tag: "Closed", notice: { id: 0, source: "Connectivity", offer: "NoOffer", subject: "online", told: "Happened" } },
+        { _tag: "Undo", notice: { id: 1, source: "Settings", offer: "Undo", subject: "Text size changed", told: "Happened" } },
+        { _tag: "Closed", notice: { id: 2, source: "Documents", offer: "NoOffer", subject: "Saved to Documents", told: "Happened" } },
       ],
     });
 
@@ -60,15 +58,15 @@ describe('spec/app/notices.md, "Story: See one message at a time, in the order t
     const spoken = { generation: 1, workVersion: 1, origin: "Spoken" } as const;
     await question({ type: "propose", ask: addVisit, request: spoken, now: spoken }, "Grace");
     await expect.poll(covered).toBe(true);
-    await notices((host) => host.raise({ source: "Files", offer: "NoOffer", subject: "Moved to Files" }));
+    await notices((host) => host.raise({ source: "Documents", offer: "NoOffer", subject: "Moved to Documents", told: "Happened" }, true));
     await expect.element(page.getByRole("status")).not.toBeInTheDocument();
     await question({ type: "withdraw", interruption: "Cancellation" }, "Host");
-    await expect.element(page.getByRole("status").filter({ hasText: "Moved to Files" })).toBeVisible();
-    expect(toasts.slice(4)).toEqual([null, "Moved to Files"]);
+    await expect.element(page.getByRole("status").filter({ hasText: "Moved to Documents" })).toBeVisible();
+    expect(toasts.slice(4)).toEqual([null, "Moved to Documents"]);
   });
 });
 
-it('Due reminder (spec/app/notices.md, "A due reminder is a banner on Home, a toast elsewhere and an Android notification in the background")', async () => {
+it('Due reminder (spec/app/notices.md, "A due appointment waits in the notice place, and reaches Android only on a tablet Grace does not manage")', async () => {
   const id = "owned-calendar-" + "a".repeat(24) + "-" + "b".repeat(48);
   const reminders = [{ id, title: "Library visit", eventAt: Date.now() + 3600000 }];
   const actions: string[] = [];
@@ -96,21 +94,19 @@ it('Due reminder (spec/app/notices.md, "A due reminder is a banner on Home, a to
   await mount(runtime);
   await signInToGrace(runtime);
   const click = (name: string) => act(() => userEvent.click(page.getByRole("button", { name, exact: true })));
-  await click("Settings");
   entries = reminders;
   await act(() => Promise.resolve(changed?.()));
-  const toast = page.getByText(/^Reminder: Library visit/);
-  await expect.element(toast).toBeVisible();
+  const banner = page.getByText(/^Library visit/);
+  await expect.element(banner).toBeVisible();
   await click("See details");
   await expect.poll(() => actions).toEqual(["open:" + id]);
   await click("Home");
-  const banner = page.getByText(/^Library visit/);
   await expect.element(banner).toBeVisible();
-  await click("Dismiss");
+  await click("Later");
   await expect.poll(() => actions).toEqual(["open:" + id, "dismiss:" + id]);
   await expect.element(banner).toBeVisible();
   accept = true;
-  await click("Dismiss");
+  await click("Later");
   await expect.poll(() => actions).toEqual(["open:" + id, "dismiss:" + id, "dismiss:" + id]);
   await expect.element(banner).not.toBeInTheDocument();
 });

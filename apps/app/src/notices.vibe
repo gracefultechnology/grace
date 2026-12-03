@@ -1,4 +1,4 @@
-// spec/app/notices.md, "Story: See one message at a time, in the order things happened"; spec/app/notices.md, "Story: Never have a decision covered"; spec/app/notices.md, "No notice shows over a commitment review or a website's question"; spec/app/notices.md, "Story: See what needs me on Home"; spec/app/notices.md, "A toast stays its whole lifetime unless the person closes it or acts"; spec/app/notices.md, "Coming back online is told once, in a toast"; spec/app/notices.md, "Home shows one banner, for the first cause: no Wi-Fi, a signed-out account, no email, then a reminder"; spec/app/mailboxes.md, "The Home Email card says No email added yet, Last updated only while it can’t update, or how many are new"; spec/app/mailboxes.md, "A signed-in tablet’s Home Email card says No email added yet until Google mail may be read, then how many are new"; spec/app/notices.md, "Only reminders reach Android, and a new one only while Grace is in the background"
+// spec/app/notices.md, "Story: See one message at a time, in the order things happened"; spec/app/notices.md, "Story: Never have a decision covered"; spec/app/notices.md, "No notice or sheet shows over a review or a website's question"; spec/app/notices.md, "Story: See what is waiting on me"; spec/app/notices.md, "A notice stays its whole lifetime unless the person closes it or acts"; spec/app/notices.md, "Coming back online is told once, in a notice"; spec/app/notices.md, "One waiting notice shows, for the first cause in Camilla's order, then what waits on her answer"; spec/app/notices.md, "A notice says something is done only when its source observed it"; spec/app/notices.md, "Only what is due reaches Android, and a new one only while Grace is in the background"
 import { sentBy } from "./actors.auth.vibe"
 import { type Event, type Notice, type Place, Machine as Notices, type Rejected, initial, lifetimeMs, machine, queued } from "../gen/app__notices.effect.vibe"
 import { Machine as Proposals, asking } from "../gen/app__proposal.effect.vibe"
@@ -7,10 +7,10 @@ import { Machine as Setup } from "../gen/app__setup.effect.vibe"
 import type { ReminderPlugin } from "./accountPlugin.ts"
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
 import { Machine as Accounts, type Accounts as Registry } from "../gen/app__accounts.effect.vibe"
-import { homeSignIn, type MailSource, showsConnect } from "../gen/app__mailboxes.effect.vibe"
+import { homeSignIn, type MailSource } from "../gen/app__mailboxes.effect.vibe"
 import { homeCalendarSignIn, type CalendarSource } from "../gen/app__calendars.effect.vibe"
 import { Instances } from "./instances.vibe"
-import { managedMailMissing, surfaceOwner } from "./managedReads.vibe"
+import { surfaceOwner } from "./managedReads.vibe"
 import { type WiFiPlugin, webView } from "./surfacePlugin.ts"
 
 export data Reply {
@@ -21,7 +21,7 @@ export data Reply {
 }
 
 export service NoticeHost {
-  raise(notice: Omit<Notice, "id">): (number | undefined)!Rejected
+  raise(notice: Omit<Notice, "id">, observed: boolean): (number | undefined)!Rejected
   act(id: number): void!!
   close(id: number): void!!
   reply(reply: Reply): void!!
@@ -57,12 +57,12 @@ const host = (wifi: WiFiPlugin | undefined, reminderPort?: ReminderPlugin) => La
   effect function follow() {
     const { device, assistant } = try workspace.get()
     const n = try notices.get()
-    const place: Place = (try sync(webView.hidden)) || device.readiness === "Sleeping" ? "Background" : device.surface === "Home" ? "Home" : "OtherScreen"
+    const place: Place = (try sync(webView.hidden)) ? "Background" : device.readiness === "Sleeping" ? "Asleep" : device.surface === "Home" ? "Home" : "OtherScreen"
     const expanded = assistant.presentation === "Expanded"
     const question = try proposals.get()
     const blocked = presented(try requests.get()).id !== 0 || (asking(question) && question.agreed === 0)
     if (place !== n.place) try Effect.orDie(notices.send({ type: "move", place }, sentBy("Host")))
-    if (place === "Background" && n.place !== "Background") try report(queued(n))
+    if ((place === "Background" || place === "Asleep") && (n.place === "Home" || n.place === "OtherScreen")) try report(queued(n))
     if (expanded !== n.expanded) try Effect.orDie(notices.send({ type: "expand", expanded }, sentBy("Host")))
     if (blocked !== n.blocked) try Effect.orDie(notices.send({ type: "cover", blocked }, sentBy("App")))
   }
@@ -103,14 +103,13 @@ const host = (wifi: WiFiPlugin | undefined, reminderPort?: ReminderPlugin) => La
       const mailId = homeSignIn(registry, [...currentMail])
       const id = mailId === 0 ? homeCalendarSignIn(registry, [...currentCalendars]) : mailId
       const named = registry.accounts.find((a) => a.id === id)
-      return { signIn: named === undefined ? "" : named.name || named.address, noEmail: showsConnect(registry) }
+      return named === undefined ? "" : named.name || named.address
     })
   }
   const owners = Stream.changes(Stream.map(setups.changes, (s) => surfaceOwner(s, webView.window.location.hash)))
   const tablet = Stream.switchMap(accounts.changes, (registry) => Stream.unwrap(causesOf(registry)))
-  const hosted = Stream.map(setups.changes, (s) => ({ signIn: "", noEmail: managedMailMissing(s) }))
-  const causes = Stream.changesWith(Stream.switchMap(owners, (owner) => owner === "Ours" ? tablet : owner === "Hosted" ? hosted : Stream.make({ signIn: "", noEmail: false })), (a, b) => a.signIn === b.signIn && a.noEmail === b.noEmail)
-  try fork.scoped Stream.runForEach(causes, ({ signIn, noEmail }) => Effect.orDie(notices.send({ type: "observeAccounts", signIn, noEmail }, sentBy("Host"))))
+  const causes = Stream.changes(Stream.switchMap(owners, (owner) => owner === "Ours" ? tablet : Stream.make("")))
+  try fork.scoped Stream.runForEach(causes, (signIn) => Effect.orDie(notices.send({ type: "observeAccounts", signIn }, sentBy("Host"))))
   const workspaceView = Stream.changesWith(
     Stream.map(workspace.changes, ({ device, assistant }) => ({ surface: device.surface, readiness: device.readiness, expanded: assistant.presentation === "Expanded" })),
     (a, b) => a.surface === b.surface && a.readiness === b.readiness && a.expanded === b.expanded
@@ -148,7 +147,8 @@ const host = (wifi: WiFiPlugin | undefined, reminderPort?: ReminderPlugin) => La
           return false
         }
         try follow()
-        return (try notices.get()).place !== "Background"
+        const place = (try notices.get()).place
+        return place === "Home" || place === "OtherScreen"
       })
       if (!active) return
       const received = timeout(effect {
@@ -161,7 +161,8 @@ const host = (wifi: WiFiPlugin | undefined, reminderPort?: ReminderPlugin) => La
           return
         }
         try follow()
-        if ((try notices.get()).place === "Background") return
+        const place = (try notices.get()).place
+        if (place !== "Home" && place !== "OtherScreen") return
         const current = new Set(received.reminders.map((reminder) => reminder.id))
         for (const [subject, id] of known) if (!current.has(id)) try remove(subject)
         const knownIds = new Set(known.values())
@@ -179,7 +180,7 @@ const host = (wifi: WiFiPlugin | undefined, reminderPort?: ReminderPlugin) => La
       })
     })
     const accountChanges = Stream.changes(Stream.map(setup.changes, ({ graceAccount }) => graceAccount.tag))
-    const returnedToForeground = Stream.filter(Stream.changes(Stream.map(notices.changes, (n) => n.place === "Background")), (background) => !background)
+    const returnedToForeground = Stream.filter(Stream.changes(Stream.map(notices.changes, (n) => n.place === "Home" || n.place === "OtherScreen")), (inFront) => inFront)
     try fork.scoped Stream.runForEach(Stream.mergeAll(
       [listen, accountChanges, returnedToForeground, Stream.fromEventListener(webView.document, "visibilitychange")], { concurrency: "unbounded" }), () => refresh)
     try fork.scoped Stream.runForEach(Stream.fromPubSub(replies), (reply) => Effect.ignore(effect {
@@ -205,17 +206,16 @@ const host = (wifi: WiFiPlugin | undefined, reminderPort?: ReminderPlugin) => La
   }
 
   return {
-    effect raise(notice: Omit<Notice, "id">) {
-      return queued(try serial(notices.send({ type: "raise", ...notice }, sentBy("App")))).at(-1)?.id
+    effect raise(notice: Omit<Notice, "id">, observed: boolean) {
+      return queued(try serial(notices.send({ type: "raise", ...notice, observed }, sentBy("App")))).at(-1)?.id
     },
     effect act(id: number) {
       const notice = try serial(ended({ type: "act", id }))
-      if (notice !== undefined) try PubSub.publish(replies, notice.offer === "Undo" ? Reply.Undo({ notice }) : Reply.SeeDetails({ reminder: notice.subject }))
+      if (notice !== undefined) try PubSub.publish(replies, Reply.Undo({ notice }))
     },
     effect close(id: number) {
       const notice = try serial(ended({ type: "closeToast", id }))
-      if (notice?.offer === "SeeDetails") try PubSub.publish(replies, Reply.Dismiss({ reminder: notice.subject }))
-      else if (notice !== undefined) try report([notice])
+      if (notice !== undefined) try report([notice])
     },
     effect reply(reply: Reply) {
       try PubSub.publish(replies, reply)

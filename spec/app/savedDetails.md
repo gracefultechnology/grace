@@ -2,7 +2,11 @@
 
 The list of what Grace remembers about the person, held as one
 [approved personal fact](./memory.md) per key, deleted keys included as
-tombstones. Settings lists the saved ones, each with Delete, and Clear all.
+tombstones. In Settings, the row What Grace remembers, before About this
+tablet, opens the saved ones, each with Delete, and Forget everything at the
+foot, which asks first. Its Websites group, Recent websites and Sign out of
+all websites, belongs to [website requests](./websiteRequests.md), and its
+last line says "Passwords are kept separately, on this tablet."
 Her name from set-up is the fact under the key `name`; Home's greeting and
 Grace's opening line read it here. A form or sign-up that needs
 a saved detail is filled through the queued fill below, checked again at
@@ -12,10 +16,10 @@ greet her by her name.
 
 ## Story: See, change and delete what Grace remembers
 
-> As an older adult, I want one list of the details Grace keeps about me,
-> saved only when I say yes, that I can change or delete one by one or all at
-> once, so that Grace greets me by my name and fills a booking form for me
-> without asking again.
+> As Margaret, I want one page, What Grace remembers, with the details Grace
+> keeps about me, saved only when I say yes, that I can change or delete one
+> by one, or forget all at once after Grace checks with me, so that Grace
+> greets me by my name and fills a booking form for me without asking again.
 
 ### Saved details hold one valid fact per key, and her name only under the name key
 
@@ -77,20 +81,25 @@ pure def forgetDetail(d: SavedDetails, factKey: str, version: int, by: M::Memory
   { facts: withDetail(d.facts, M::forget(detailAt(d, factKey), version, by)) }
 ```
 
-### Clear all deletes every detail at once and keeps each key
+### Forget everything deletes every detail at once, only on her yes to the question, and keeps each key
 
-Only she can clear the list, and only while it holds a detail. Every key, a
+Only she can forget everything, only while the list holds a detail, and
+only by answering Forget everything to the question that first tells her
+Grace will also forget her name; Cancel there changes nothing. Every key, a
 proposal waiting for her yes and a queued fill included, becomes a tombstone
 with a newer revision, as approved memory's Clear all says.
 
 ```quint
-pure def canForgetAll(d: SavedDetails, by: M::MemoryActor): bool = by == M::MemoryUser and d.facts.length() > 0
-pure def forgetAll(d: SavedDetails, by: M::MemoryActor): SavedDetails = { facts: M::clearAll(d.facts) }
+type ForgetAnswer = ForgetEverything | KeepEverything
+pure def canForgetAll(d: SavedDetails, answer: ForgetAnswer, by: M::MemoryActor): bool =
+  by == M::MemoryUser and answer == ForgetEverything and d.facts.length() > 0
+pure def forgetAll(d: SavedDetails, answer: ForgetAnswer, by: M::MemoryActor): SavedDetails = { facts: M::clearAll(d.facts) }
+pure def lawCancelForgetsNothing(d: SavedDetails): bool = not(canForgetAll(d, KeepEverything, M::MemoryUser))
 ```
 
 ### Deleting a detail changes only that detail and never cancels a commitment
 
-Deleting one detail, or all of them, changes nothing but the list: it emits no
+Deleting one detail, or forgetting everything, changes nothing but the list: it emits no
 effect, so a payment, a booking, a calendar entry or any other commitment
 made with the detail stays as it is. Every other detail of the list is left as
 it was.
@@ -107,7 +116,7 @@ pure def lawForgetDetailChangesOnlyThatDetail(d: SavedDetails, factKey: str, ver
 A fill of a form or sign-up field is queued against the detail's current
 revision for one task and verified destination, and dispatched once, with the
 same checks as approved memory. A correction or a deletion of the detail
-first drops its queued fill, and so does Clear all.
+first drops its queued fill, and so does Forget everything.
 
 ```quint
 pure def canQueueDetailFill(d: SavedDetails, factKey: str, fillRequest: M::FillRequest, by: M::MemoryActor): bool =
@@ -130,7 +139,7 @@ pure def lawDeletedDetailDropsItsFill(d: SavedDetails, factKey: str, version: in
   canForgetDetail(d, factKey, version, M::MemoryUser) implies
     not(detailAt(forgetDetail(d, factKey, version, M::MemoryUser), factKey).queued)
 pure def lawClearAllDropsEveryFill(d: SavedDetails): bool =
-  forgetAll(d, M::MemoryUser).facts.every(f => not(f.queued) or f.factKey == "")
+  forgetAll(d, ForgetEverything, M::MemoryUser).facts.every(f => not(f.queued) or f.factKey == "")
 pure def stepDetailFillUsesCurrentApproval(before: SavedDetails, after: SavedDetails, out: List[M::MemoryEffect]): bool =
   out.every(e => match e {
     | FillAuthorized(x) => detailAt(before, x.factKey).status == M::Stored and not(detailAt(before, x.factKey).proposed) and
@@ -143,7 +152,7 @@ pure def stepDetailFillUsesCurrentApproval(before: SavedDetails, after: SavedDet
 ### A changed, deleted or cleared detail has no current saved value
 
 Right after she changes a detail, its fact waits for her yes; right after she
-deletes it, or clears the list, no fact under its key is a valid saved value.
+deletes it, or forgets everything, no fact under its key is a valid saved value.
 So nothing queued or sent with the old value can pass the saved-value check.
 
 ```quint
@@ -154,16 +163,16 @@ pure def lawDeletedDetailIsNotSaved(d: SavedDetails, factKey: str, version: int)
   canForgetDetail(d, factKey, version, M::MemoryUser) implies
     detailAt(forgetDetail(d, factKey, version, M::MemoryUser), factKey).status != M::Stored
 pure def lawClearedDetailIsNotSaved(d: SavedDetails, factKey: str): bool =
-  not(M::validFact(detailAt(forgetAll(d, M::MemoryUser), factKey)) and
-    detailAt(forgetAll(d, M::MemoryUser), factKey).status == M::Stored)
+  not(M::validFact(detailAt(forgetAll(d, ForgetEverything, M::MemoryUser), factKey)) and
+    detailAt(forgetAll(d, ForgetEverything, M::MemoryUser), factKey).status == M::Stored)
 ```
 
 ### Home and Grace greet her by her saved name and by nothing else
 
 The greeting's name is the saved value of the Name fact, or nothing while she
 has none, a proposal waiting for her yes included; it is never a default or a
-name from her account. Deleting her name, alone or with Clear all, leaves the
-greeting without one.
+name from her account. Deleting her name, alone or with Forget everything,
+leaves the greeting without one.
 
 ```quint
 pure def greetingName(d: SavedDetails): str =
@@ -174,7 +183,7 @@ pure def lawGreetingNameIsSaved(d: SavedDetails): bool =
 pure def lawForgottenNameIsNotGreeted(d: SavedDetails, version: int): bool =
   canForgetDetail(d, nameKey, version, M::MemoryUser) implies greetingName(forgetDetail(d, nameKey, version, M::MemoryUser)) == ""
 pure def lawClearedNameIsNotGreeted(d: SavedDetails): bool =
-  greetingName(forgetAll(d, M::MemoryUser)) == ""
+  greetingName(forgetAll(d, ForgetEverything, M::MemoryUser)) == ""
 ```
 
 ### A detail is saved, changed, deleted, cleared, greeted and filled
@@ -197,4 +206,5 @@ pure val dValues = Set(initial, { facts: List(savedName) }, { facts: List(savedN
   { facts: List(M::exampleQueuedFact, M::exampleProposedFact) }, { facts: List(M::forget(savedName, 2, M::MemoryUser)) },
   { facts: List({ ...M::exampleProposedFact, factKey: "name", kind: M::Name, proposal: "Grace" }) })
 pure val versionValues = Set(0, 1, 2, 3, 4)
+pure val answerValues = Set(ForgetEverything, KeepEverything)
 ```

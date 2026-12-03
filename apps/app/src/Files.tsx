@@ -1,4 +1,4 @@
-// spec/app/files.md, "Story: Find and open something I saved"; spec/app/files.md, "Story: Save, share and remove the chosen file"; spec/app/files.md, "Delete is the explicit local action and does not delete its source email"; spec/app/files.md, "Sharing a photo opens a draft without sending it"
+// spec/app/files.md, "Story: Find and open something I saved"; spec/app/files.md, "Story: Save, share and remove the chosen file"; spec/app/files.md, "Delete takes the photo or paper away at once, with Undo, and does not delete its source email"; spec/app/files.md, "Email it to someone else opens a draft without sending it"
 import { AppWindow, Button, EmptyState, FilePhotoViewer, FilesApp, type FilesPhotoGroup, Input, PageText, PdfViewer, RetryNotice, Toast } from "@repo/ui";
 import { Effect } from "effect";
 import { Camera, Folder, Search, Upload } from "lucide-react";
@@ -139,7 +139,7 @@ export function Files({ onClose, ...cover }: Pick<ComponentProps<"div">, "inert"
       </AppWindow>;
       const target = { id: selected.id, lease: readySnapshot.lease, generation: model.generation };
       const idle = (event: Event, act: () => void) => (waiting ? undefined : offered(model, event, act));
-      const remove = idle({ type: "deletePhoto", ...target }, () => run({ kind: "deletePhoto", ...target }));
+      const remove = idle({ type: "deleteFile", ...target }, () => run({ kind: "deletePhoto", ...target }));
       const share = selected.origin === deviceOrigin ? undefined : idle({ type: "sharePhoto", ...target }, () => run({ kind: "sharePhoto", ...target }));
       const previous = idle({ type: "movePhoto", direction: -1 }, () => run({ kind: "photo", direction: -1 }));
       const next = idle({ type: "movePhoto", direction: 1 }, () => run({ kind: "photo", direction: 1 }));

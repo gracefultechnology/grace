@@ -190,10 +190,10 @@ async function createSampleAuditChain(): Promise<{
     });
     yield* audit.append({
       householdId: "hh_101",
-      category: "Emergency",
+      category: "RemoteControl",
       resultKind: "AllowAudit",
-      actionCode: "sos.dispatch.started",
-      by: sentBy("AuditResponder"),
+      actionCode: "remote.kill",
+      by: sentBy("AuditSenior"),
     });
     const sealed = yield* audit.sealBatch(sentBy("AuditEnclaveService"));
     const records = yield* audit.chain();

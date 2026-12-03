@@ -44,7 +44,7 @@ export const tapOnlyCareActions = [
 ] as const satisfies readonly CareAction["kind"][]
 
 export const Action = Schema.Union([
-  action("open", { surface: of<Surface>()(["Home", "Calendar", "Email", "Browser", "Files", "DeviceSettings"]) }),
+  action("open", { surface: of<Surface>()(["Home", "Calendar", "Email", "Browser", "Photos", "Documents", "DeviceSettings"]) }),
   action("showSetting", { page: of<SettingsPage>()(["TextSizeSettings", "BrightnessSettings", "VoiceSettings", "NetworkSettings", "AccountSettings", "EmailCalendarSettings", "AboutSettings"]) }),
   action("setTextSize", { size: of<TextSize>()(["Smaller", "StandardText", "Larger", "Largest"]) }),
   action("setPace", { pace: of<Pace>()(["Slower", "Normal", "Faster"]) }),

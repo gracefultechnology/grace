@@ -4,8 +4,6 @@ lemma lawControlsPreserveBrowser_ensures(b: app__browser_Browser, browserInput: 
   if validBrowser(b) && canControl(b, browserInput, by_) {
     assert app__browser_inv(b);
     match browserInput {
-      case OpenPrivateSignIn(url) => app__browser_openPrivateSignIn_ensures(b, url);
-      case RequestPrivateSignIn(id, revision, origin) => app__browser_openPrivateSignIn_ensures(b, origin);
       case NewTab => app__browser_openTab_ensures(b);
       case SelectTab(id) => app__browser_selectTab_ensures(b, id);
       case CloseTab(id) => app__browser_closeTab_ensures(b, id);
@@ -22,6 +20,7 @@ lemma lawControlsPreserveBrowser_ensures(b: app__browser_Browser, browserInput: 
       case Forward => app__browser_goForward_ensures(b);
       case Reload => app__browser_reload_ensures(b);
       case ReopenWhenOnline(id, revision) => app__browser_reload_ensures(b);
+      case FocusField(id, revision, focused) => app__browser_focusField_ensures(b, id, focused);
       case ResizeTabs(revision, capacity) => app__browser_resize_ensures(b, capacity);
       case RememberPage(id, revision, scroll, pagePanel) => app__browser_rememberPagePosition_ensures(b, scroll, pagePanel);
       case ZoomPage(percent) => app__browser_zoomPage_ensures(b, percent);

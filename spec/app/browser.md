@@ -27,14 +27,17 @@ the tab strip. `capacity` is supplied from measured readable tab width, never
 used to cap the number of tabs. `secure` records whether the tab's last load
 ended on a connection the adapter reported secure; a fresh tab's is not.
 `left` keeps the history, entry and padlock the tab had when its current load
-began, which Stay on a leave-page warning returns it to.
+began, which Stay on a leave-page warning returns it to. `opener` is the tab
+whose link opened this one, or 0, and `privateField` says whether a password
+or sign-in code box on its page has focus.
 
 ```quint
 type Load = Blank | Loading | Loaded | LoadFailed | SecurityBlocked
 type LeftPage = { history: List[str], cursor: int, secure: bool }
 type Tab = {
   id: int, history: List[str], cursor: int, scroll: int,
-  pagePanel: str, load: Load, recency: int, loadVersion: int, zoomPercent: int, secure: bool, left: LeftPage, manualSignIn: bool
+  pagePanel: str, load: Load, recency: int, loadVersion: int, zoomPercent: int, secure: bool, left: LeftPage,
+  opener: int, privateField: bool
 }
 type Browser = {
   tabs: List[Tab], selected: int, serial: int, nextId: int,
@@ -45,7 +48,7 @@ type Browser = {
 pure def blankTab(id: int, recency: int): Tab = {
   id: id, history: List(""), cursor: 0, scroll: 0,
   pagePanel: "", load: Blank, recency: recency, loadVersion: 0, zoomPercent: 100, secure: false,
-  left: { history: List(""), cursor: 0, secure: false }, manualSignIn: false
+  left: { history: List(""), cursor: 0, secure: false }, opener: 0, privateField: false
 }
 pure def leftOf(t: Tab): LeftPage = { history: t.history, cursor: t.cursor, secure: t.secure }
 pure val initial: Browser = {
@@ -83,10 +86,11 @@ draft and any empty-address notice (`addressClosed`).
 pure def addressClosed(tabs: List[Tab], b: Browser): Browser = {
   ...b, tabs: tabs, revision: b.revision + 1, editingAddress: false, addressDraft: "", emptyAddressNotice: false
 }
-pure def openTab(b: Browser): Browser = {
-  ...addressClosed(b.tabs.append(blankTab(b.nextId, b.serial + 1)), b),
+pure def openTabFrom(opener: int, b: Browser): Browser = {
+  ...addressClosed(b.tabs.append({ ...blankTab(b.nextId, b.serial + 1), opener: opener }), b),
   selected: b.nextId, nextId: b.nextId + 1, serial: b.serial + 1
 }
+pure def openTab(b: Browser): Browser = openTabFrom(0, b)
 pure def canSelectTab(b: Browser, id: int): bool = hasTab(b, id)
 pure def selectTab(b: Browser, id: int): Browser = {
   ...addressClosed(b.tabs.listMap(t => if (t.id == id) { ...t, recency: b.serial + 1 } else t), b),
@@ -100,13 +104,13 @@ pure def sometimesAnOlderTabIsSelected(b: Browser): bool = b.tabs.length() >= 2 
 
 A website's link meant for a new window, which the person tapped, opens its
 address in a new tab after the others, selected and loading, as a new tab
-followed by Go would; the page she tapped it on stays in its own tab. The
-surface reports such a window only from the person's tap: a window a script
-opens by itself never opens.
+followed by Go would; the page she tapped it on stays in its own tab, which
+the new tab remembers as its opener. The surface reports such a window only
+from the person's tap: a window a script opens by itself never opens.
 
 ```quint
-pure def canOpenWindow(b: Browser, url: str): bool = url != "" and not(activeTab(b).manualSignIn)
-pure def openWindow(b: Browser, url: str): Browser = navigate(openTab(b), url)
+pure def canOpenWindow(b: Browser, url: str): bool = url != ""
+pure def openWindow(b: Browser, url: str): Browser = navigate(openTabFrom(b.selected, b), url)
 pure def lawANewWindowOpensANewSelectedTab(b: Browser, url: str): bool =
   canOpenWindow(b, url) implies
     (openWindow(b, url).tabs.length() == b.tabs.length() + 1 and openWindow(b, url).selected == b.nextId)
@@ -139,50 +143,36 @@ pure def closeBrowser(b: Browser): Browser = {
 }
 ```
 
-## Story: Sign in privately on a website
+## Story: Sign in on the website I am on
 
-> On a secure website, I can ask Grace to open a separate private sign-in tab
-> and choose a saved login through Android, or type my own. I submit on the
-> site. If it asks for verification, I can open Grace Email to find mail that
-> has already arrived. I can also watch for new mail or use another email app,
-> messages, an authenticator or another device. I return to the same website to finish.
+> On a website, I sign in on the page I am on, as Grace shows me: "Tap the
+> password box, then type your password." Android offers my saved login in
+> that box. Grace reads nothing of the page while I type a password or a
+> code, and once I'm signed in she carries on with me on the same tab.
 
-### A private sign-in tab keeps its purpose until it closes
+### The browser knows when a password or code box has focus, and each change of focus changes the page
 
-Private Sign-in opens from the selected HTTPS website’s origin. The
-person can paste a full HTTPS address directly into its private address bar;
-paths, query values and fragments stay out of the workspace, recent sites,
-conversation and diagnostics. Its native
-process and storage stay isolated for the tab's lifetime. Browser chrome
-gets origins, load outcomes and whether the native tab can go Back or Forward. Grace cannot read or capture private page
-content, send website operations, or offer a password through conversation.
-The private tab can confirm a load at its current origin. It never reports a redirect address or opens another window in the ordinary browser. A private visit never enters recent websites. Closing the tab discards its
-native session; no authenticated session is transferred to another tab.
+Signing in happens on the ordinary tab, never in a separate one, and the
+website keeps the sign-in as any other ([website requests](./websiteRequests.md)).
+The host reports when a password or sign-in code box on the selected, loaded
+page gains or loses focus. While one has focus the page is private: Grace
+reads, captures and points at nothing on it, and the [workspace](./workspace.md)
+sends her no observation of it. Each change of focus is a change of the page,
+so an observation from before it is never used after it. A new load, Back,
+Forward and Reload leave no box focused.
 
-~~~quint
-pure def canOpenPrivateSignIn(b: Browser, url: str): bool =
-  alwaysBrowserCountersAreValid(b) and url != "" and not(activeTab(b).manualSignIn)
-pure def openPrivateSignIn(b: Browser, url: str): Browser = {
-  val tab = { ...blankTab(b.nextId, b.serial + 1), history: List(url),
-    load: Loading, loadVersion: b.revision + 1, manualSignIn: true }
-  {
-    ...addressClosed(b.tabs.append(tab), b),
-    selected: b.nextId, nextId: b.nextId + 1, serial: b.serial + 1
-  }
+```quint
+pure def privateFieldFocused(b: Browser): bool = activeTab(b).privateField
+pure def canFocusField(b: Browser, id: int, focused: bool): bool =
+  id == b.selected and activeTab(b).load == Loaded and activeTab(b).privateField != focused
+pure def focusField(b: Browser, id: int, focused: bool): Browser = {
+  ...b, tabs: b.tabs.listMap(t => if (t.id == b.selected) { ...t, privateField: focused } else t),
+  revision: b.revision + 1
 }
-pure def sometimesPrivateSignInIsOpen(b: Browser): bool = activeTab(b).manualSignIn
-pure def lawPrivateLoadsRefuseOtherAddresses(b: Browser, id: int, loadVersion: int, result: Load, endedAt: str): bool =
-  (tabById(b, id).manualSignIn and endedAt != tabUrl(tabById(b, id))) implies
-    not(canFinishPageLoad(b, id, loadVersion, result, endedAt))
-pure def lawPrivateTabsCannotOpenOrdinaryWindows(b: Browser, url: str): bool =
-  activeTab(b).manualSignIn implies not(canOpenWindow(b, url))
-pure def lawPrivateVisitsStayOutOfRecent(b: Browser, id: int, loadVersion: int, result: Load, secure: bool, endedAt: str): bool =
-  (canFinishPageLoad(b, id, loadVersion, result, endedAt) and tabById(b, id).manualSignIn) implies
-    finishPageLoad(b, id, loadVersion, result, secure, endedAt).recent == b.recent
-pure def lawPrivateTabsRefuseRedirectAddresses(b: Browser, id: int, url: str): bool =
-  url != "" implies ((activeTab(b).manualSignIn implies not(canPageMoved(b, url))) and
-    (tabById(b, id).manualSignIn implies not(canTabMoved(b, id, url))))
-~~~
+pure def lawAFocusChangeChangesThePage(b: Browser, id: int, focused: bool): bool =
+  canFocusField(b, id, focused) implies focusField(b, id, focused).revision == b.revision + 1
+pure def sometimesAPasswordBoxHasFocus(b: Browser): bool = privateFieldFocused(b)
+```
 
 ## Story: Keep every tab reachable when the window changes
 
@@ -217,7 +207,7 @@ pure val tValues = browserTabValues.union(Set(
   { ...blankTab(1, 0), history: List("https://utility.example", "https://utility.example/home"), cursor: 0 },
   { ...blankTab(1, 0), history: List("first", "middle", "last"), cursor: 1 },
   { ...blankTab(1, 0), history: List(), cursor: -1 },
-  { ...blankTab(2, 1), history: List("https://utility.example"), manualSignIn: true }))
+  { ...blankTab(2, 1), history: List("https://utility.example"), opener: 1 }))
 pure val capacityValues = Set(-1, 0, 1, 2, 3)
 ```
 
@@ -247,7 +237,7 @@ pure def navigated(browserTab: Tab, url: str, loadVersion: int): Tab = {
   history: browserTab.history.foldl(List(), (kept, visit) =>
     if (kept.length() <= browserTab.cursor) kept.append(visit) else kept).append(url),
   cursor: browserTab.cursor + 1, scroll: 0, pagePanel: "", load: Loading, loadVersion: loadVersion, secure: false,
-  left: leftOf(browserTab)
+  left: leftOf(browserTab), privateField: false
 }
 pure def canNavigate(b: Browser, url: str): bool = url != ""
 pure def navigate(b: Browser, url: str): Browser =
@@ -308,14 +298,12 @@ thrown away, and the address bar keeps editing until the person submits it
 or dismisses it. A host-observed start at the same address, or without an
 observable new address, reports an empty destination. A completed visit
 then starts a fresh load at its retained address and clears the padlock.
-Its history, forward entries and address edit survive. A private sign-in tab
-never records a move to another address; it can only restart at its own.
+Its history, forward entries and address edit survive.
 
 ```quint
 pure def restartableVisit(t: Tab): bool = tabUrl(t) != "" and t.load != Blank and t.load != Loading
 pure def canPageMoved(b: Browser, url: str): bool =
-  activeTab(b).load != Loading and (not(activeTab(b).manualSignIn) or url == "") and
-    (canNavigate(b, url) or restartableVisit(activeTab(b)))
+  activeTab(b).load != Loading and (canNavigate(b, url) or restartableVisit(activeTab(b)))
 pure def pageMoved(b: Browser, url: str): Browser = if (url == "") reload(b) else {
   ...navigate(b, url),
   editingAddress: b.editingAddress, addressDraft: b.addressDraft, emptyAddressNotice: b.emptyAddressNotice
@@ -341,13 +329,11 @@ while it is loading, the move is refused and the load under way reports its
 result with the address it ended at, which the entry it started then records
 (a load that ends at another address, below). When an unselected page restarts without
 a new observable address, it drops the prior connection mark and retains
-its history and load outcome until a new load can be correlated. A private
-sign-in tab, selected or not, records no move to another address.
+its history and load outcome until a new load can be correlated.
 
 ```quint
 pure def canTabMoved(b: Browser, id: int, url: str): bool =
-  hasTab(b, id) and (not(tabById(b, id).manualSignIn) or url == "") and
-    (canNavigate(b, url) or restartableVisit(tabById(b, id))) and tabById(b, id).load != Loading
+  hasTab(b, id) and (canNavigate(b, url) or restartableVisit(tabById(b, id))) and tabById(b, id).load != Loading
 pure def tabMoved(b: Browser, id: int, url: str): Browser =
   if (id == b.selected) pageMoved(b, url) else {
     ...b, tabs: b.tabs.listMap(t => if (t.id != id) t else if (url == "") { ...t, secure: false }
@@ -361,32 +347,51 @@ pure def lawNoLoadFinishesOnABackgroundTabsMove(b: Browser, id: int, url: str, l
   canTabMoved(b, id, url) and id != b.selected implies not(loadIsCurrent(tabMoved(b, id, url), id, loadVersion, result))
 ```
 
-### Back and Forward stay within the selected tab's history
+### Back and Forward move through the selected tab's history
 
 Navigating after Back drops only that tab's forward entries. A reload is an
 actual load, while switching tabs is not. Empty or unavailable navigation is
 refused without altering the page. Back and Forward are the same move one
 entry either way (`moveInHistory`): it closes the address editor but keeps
-its draft.
+its draft. On the first page of a tab a link opened, Back closes that tab
+and returns to the tab it came from, while that tab is still open (next
+rule).
 
 ```quint
 pure def moveInHistory(offset: int, b: Browser): Browser = {
   ...b, tabs: b.tabs.listMap(t => if (t.id == b.selected)
     { ...t, cursor: t.cursor + offset, scroll: 0, pagePanel: "",
       load: if (t.history.nthOr(t.cursor + offset, "") == "") Blank else Loading,
-      loadVersion: b.revision + 1, secure: false, left: leftOf(t) } else t),
+      loadVersion: b.revision + 1, secure: false, left: leftOf(t), privateField: false } else t),
   revision: b.revision + 1, editingAddress: false
 }
-pure def canGoBack(b: Browser): bool = activeTab(b).cursor > 0
-pure def goBack(b: Browser): Browser = moveInHistory(-1, b)
+pure def openerOf(b: Browser): int = activeTab(b).opener
+pure def returnsToOpener(b: Browser): bool =
+  activeTab(b).cursor == 0 and openerOf(b) != b.selected and hasTab(b, openerOf(b))
+pure def canGoBack(b: Browser): bool = activeTab(b).cursor > 0 or returnsToOpener(b)
+pure def goBack(b: Browser): Browser =
+  if (activeTab(b).cursor > 0) moveInHistory(-1, b) else selectTab(closeTab(b, b.selected), openerOf(b))
 pure def canGoForward(b: Browser): bool = activeTab(b).cursor + 1 < activeTab(b).history.length()
 pure def goForward(b: Browser): Browser = moveInHistory(1, b)
 pure def canReload(b: Browser): bool = tabUrl(activeTab(b)) != ""
 pure def reload(b: Browser): Browser = {
   ...b, tabs: b.tabs.listMap(t => if (t.id == b.selected)
-    { ...t, load: Loading, loadVersion: b.revision + 1, secure: false, left: leftOf(t) } else t),
+    { ...t, load: Loading, loadVersion: b.revision + 1, secure: false, left: leftOf(t), privateField: false } else t),
   revision: b.revision + 1
 }
+```
+
+### Back on the first page of a tab a link opened returns to the page it came from
+
+A tab a link opened starts with only the new page, so Back would have
+nowhere to go. Instead, Back there closes that tab and selects the tab whose
+link opened it, with its page as she left it, as phone browsers do. Once
+that tab is closed, Back on the first page has nowhere to go.
+
+```quint
+pure def lawBackReturnsToTheOpener(b: Browser): bool =
+  (returnsToOpener(b) and canGoBack(b)) implies goBack(b).selected == openerOf(b)
+pure def sometimesALinkOpenedTabCanGoBack(b: Browser): bool = returnsToOpener(b)
 ```
 
 ### Load results must match the tab and request that produced them
@@ -413,12 +418,11 @@ pure def loadIsCurrent(b: Browser, id: int, loadVersion: int, result: Load): boo
   hasTab(b, id) and loadVersion == tabById(b, id).loadVersion and tabById(b, id).load == Loading
   and (result == Loaded or result == LoadFailed or result == SecurityBlocked)
 pure def canFinishPageLoad(b: Browser, id: int, loadVersion: int, result: Load, endedAt: str): bool =
-  loadIsCurrent(b, id, loadVersion, result) and endedAt != "" and
-  (not(tabById(b, id).manualSignIn) or endedAt == tabUrl(tabById(b, id)))
+  loadIsCurrent(b, id, loadVersion, result) and endedAt != ""
 pure def finishPageLoad(b: Browser, id: int, loadVersion: int, result: Load, secure: bool, endedAt: str): Browser = {
   val tab = tabById(b, id)
   val url = if (endedAt == "") tabUrl(tab) else endedAt
-  val remember = result == Loaded and url != "" and not(tab.manualSignIn)
+  val remember = result == Loaded and url != ""
   {
     ...b, tabs: b.tabs.listMap(t => if (t.id == id)
       { ...endedAtCursor(t, endedAt), load: result, secure: secure and result == Loaded } else t),
@@ -563,9 +567,7 @@ page still loading, one that failed and one blocked for security never show
 it, and every new load, Back, Forward and reload takes it away until that
 load ends. While the person types an address the bar shows her draft, not
 the page's address, so the padlock is hidden until she submits or dismisses
-it. The private sign-in bar keeps her draft to itself, out of the browser's
-record (a private sign-in tab, above), so it says whether she is typing
-there (`typingPrivately`), and the padlock hides the same way. An `http://` address, typed or followed from a page, opens as any
+it. An `http://` address, typed or followed from a page, opens as any
 other: the adapter reports its connection as not secure, so the page loads
 without the padlock. On the tablet the surface refuses every certificate
 error and all mixed content, so the adapter reports a page that loaded at an
@@ -575,10 +577,10 @@ a drawing shortcut, not product behavior, since an origin is never itself
 proof that a website is safe.
 
 ```quint
-pure def showsSecureIndicator(b: Browser, typingPrivately: bool): bool =
-  not(b.editingAddress or (typingPrivately and activeTab(b).manualSignIn)) and activeTab(b).load == Loaded and activeTab(b).secure
+pure def showsSecureIndicator(b: Browser): bool =
+  not(b.editingAddress) and activeTab(b).load == Loaded and activeTab(b).secure
 pure def alwaysOnlyALoadedPageIsSecure(b: Browser): bool = b.tabs.every(t => t.secure implies t.load == Loaded)
-pure def sometimesASecurePageShowsThePadlock(b: Browser): bool = showsSecureIndicator(b, false)
+pure def sometimesASecurePageShowsThePadlock(b: Browser): bool = showsSecureIndicator(b)
 pure def sometimesALoadedPageIsNotSecure(b: Browser): bool = activeTab(b).load == Loaded and not(activeTab(b).secure)
 pure def sometimesTypingHidesThePadlock(b: Browser): bool =
   b.editingAddress and activeTab(b).load == Loaded and activeTab(b).secure

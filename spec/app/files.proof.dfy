@@ -147,7 +147,7 @@ lemma writeResult_ensures(f: Files, fileReceipt: FileReceipt, by_: FileActor)
   if inv(f) && canWriteResult(f, fileReceipt, by_) {
     var after := writeResult(f, fileReceipt, by_);
     if fileReceipt.succeeded {
-      if f.pending.DeletingPhoto? {
+      if f.pending.DeletingFile? {
         FilteredCatalog(f.entries, (e: SavedFile) => (e.id != f.pendingId));
         assert after.entries == ProofLib.Filter((e: SavedFile) => (e.id != f.pendingId), f.entries);
       } else {

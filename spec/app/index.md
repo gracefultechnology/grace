@@ -1,6 +1,6 @@
 # Grace MVP product contract
 
-The current request includes email, calendar with reminders, Photos, Documents, Music, Videos, browser and bill payment launched from calendar. Older single-site or pitch-only exclusions do not limit this rebuild. The replacement `prototype/Grace Prototype.html` provides the design and application flows for Home, the rail, Email, Calendar, Files, settings, browser and compact/expanded Grace. Its actual application flows supersede the earlier bill-pay-only prototype; mock provider and storage success are replaced with explicit integration outcomes.
+The current request includes email, the calendar with reminders, Photos, Documents, Music, Videos, video calling, Rides, Delivery, Services, Benefits, Passwords, the browser and bill payment launched from the calendar. Older single-site or pitch-only exclusions do not limit this rebuild. Camilla's prototype, `prototype/Grace Prototype.html`, provides the design and application flows for Home, the rail, Email, Calendar, Photos and Documents (her Files), Settings, the browser and compact and expanded Grace, and stays as she designed it; the new apps build on it in her style. Specs cite her file by function name (`homeCards`, `drawBanner`, `calView`, `calForm`, `mailView`, `filesView`, `setView`) and use her labels verbatim. Her flows supersede the earlier bill-pay-only prototype; mock provider and storage success are replaced with explicit integration outcomes, and nothing says a thing is done before its result is observed.
 
 The visual direction is the prototype's Figtree typography, soft gradient frame, glass surfaces, lilac conversation and familiar browser. Keep the calendar, email and internet previews, persistent labeled Ask Grace entry, compact bottom assistance, expanded chat, website keyboard state and caption strip. No provider page is restyled. Layout dimensions are responsive to measured usable space and native keyboard insets; prototype canvas dimensions are references, not fixed runtime assumptions. Exact tokens, visual comparison, accessible labels and hardware readability are implementation acceptance criteria.
 
@@ -8,11 +8,14 @@ Home's cards run over five pages: Calendar with Email over Internet; Video
 calling and Reminders; Photos with Music over Videos; Documents, with Benefits
 under it, and Rides; Delivery over Services, and Passwords last. Each card
 says only what its owner observed, and a service that is not set up says Not
-set up. Back from any page but the first returns to the first.
+set up, with "Ask Susan to set this up". Back from any page but the first
+returns to the first. Only Margaret's own tap, or Susan's in the Companion,
+submits a payment, booking, order, hire or application: Grace drafts, reads
+back and points at the site's own button.
 
 - [Device readiness, Home and native settings](./shell.md)
 - [Set-up of a new tablet, resumable across restarts](./setup.md)
-- [Wi-Fi selection, private sign-in and connection recovery](./network.md)
+- [Wi-Fi selection, private password entry and connection recovery](./network.md)
 - [Browser tabs, navigation and current-page state](./browser.md)
 - [Browser controls and current host observations](./browserControls.md)
 - [The website drawn under Grace and touch routing](./surface.md)
@@ -22,7 +25,7 @@ set up. Back from any page but the first returns to the first.
 - [Hey Grace, sleep wake and unanswered listening](./wake.md)
 - [One assistance task, compact and expanded presentation](./assistant.md)
 - [Shared conversation controls and service-result routing](./interaction.md)
-- [Toasts, banners and Android notifications](./notices.md)
+- [Notices, sheets and Android notifications](./notices.md)
 - [Approved personal memory and deletion](./memory.md)
 - [Saved details: the list she approves, sees and deletes](./savedDetails.md)
 - [Voice output, pace and readable text preferences](./preferences.md)
@@ -189,7 +192,7 @@ pure val chosenValues = Set(exampleLogin, { ...exampleLogin, revision: 2 })
 pure val latestValues = Set(exampleLogin, { ...exampleLogin, revision: 2 })
 ~~~
 
-### Grace can describe private sign-in without operating the vault
+### Grace can describe signing in without operating the vault
 
 The regular Ask Grace field and microphone accept requests for password help.
 Grace uses the current typed request or a complete human utterance to point
@@ -205,15 +208,18 @@ During a voice conversation, a recognized password request goes
 directly from the final human utterance to password guidance. The request
 stays out of the conversation history and the reasoning agent.
 
-On the Passwords Home card the person may type a local command or explicitly
-start Cloud speech under their signed-in Grace account. The person sees the
-disclosure before first use. Cloud speech receives the microphone audio for a
-single command. Only the current complete utterance can select a known guide
-command. An unmatched or retired utterance is discarded. Neither the recording
-nor its transcript is added to the chat or sent to the reasoning agent. Leaving
-the card, changing accounts, typing, going offline or hiding Grace retires
-capture. Entering or leaving this card clears the unsent draft. When speech is
-unavailable the person can still type. The private Passwords screen keeps its microphone off.
+On the last Home page, beside the Passwords card, Grace answers as on every
+other page. A recognized password phrase, typed or spoken anywhere Grace
+listens, goes to password guidance on the tablet. The guide may listen for one
+command by Cloud speech under the signed-in Grace account, after the person
+has seen the disclosure before first use. Cloud speech receives the microphone
+audio for that single command. Only the current complete utterance can select
+a known guide command. An unmatched or retired utterance is discarded. Neither
+the recording nor its transcript is added to the chat or sent to the reasoning
+agent. Changing accounts, typing, going offline, hiding Grace or opening
+Passwords retires capture. Entering or leaving Passwords clears the unsent
+draft. When speech is unavailable the person can still type. The private
+Passwords screen keeps its microphone off.
 Password guidance recognizes a short list of spoken or typed phrases, such
 as “Open Passwords,” “Where can I find my saved passwords?”, “Show my password,”
 “Copy my password,” and “Use a saved password.” The person chooses the

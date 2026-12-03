@@ -1,4 +1,4 @@
-// spec/app/surface.md, "Story: Use the website under Grace's controls"; spec/app/websiteRequests.md, "Story: Decide what a website may use"; spec/app/websiteRequests.md, "Story: Stay signed in to my websites"; spec/app/deviceKeys.md, "Story: Step back inside Grace before leaving"; spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/browser.md, "A load that ends at another address records where the page really is"; spec/app/workspace.md, "A read plan offered in chat waits for the person to start it"; spec/app/browser.md, "The padlock shows only on a page that loaded over a secure connection"; spec/app/shell.md, "Passwords offers Grace’s help while none are saved, then says only that some are kept on this tablet"; spec/app/shell.md, "Files says No photos yet, and how photos arrive while it holds nothing"
+// spec/app/surface.md, "Story: Use the website under Grace's controls"; spec/app/websiteRequests.md, "Story: Decide what a website may use"; spec/app/websiteRequests.md, "Story: Stay signed in to my websites"; spec/app/deviceKeys.md, "Story: Step back inside Grace before leaving"; spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/browser.md, "A load that ends at another address records where the page really is"; spec/app/workspace.md, "A read plan offered in chat waits for the person to start it"; spec/app/browser.md, "The padlock shows only on a page that loaded over a secure connection"; spec/app/shell.md, "Passwords says None saved yet with Grace's offer, then only that they are kept on this tablet"; spec/app/shell.md, "Photos says No photos yet, and how photos arrive, while it holds none"
 // The native page plugin is native code and cannot run in a browser: it is faked once, at its boundary.
 // Each routing request waits until the test answers it, as the native router answers after a round trip.
 import { sentBy } from "../src/actors.auth.vibe";
@@ -1536,7 +1536,7 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
     const mint = speechPath + "/session";
     const revoke = mint + "/" + sessionId + "/revoke";
     const speechSession = [mint, revoke];
-    const choosePage = (page: "MainCards" | "PasswordsCard") => runtime.runPromise(Effect.flatMap(Workspaces, (machine) =>
+    const choosePage = (page: "MainCards" | "DeliveryAndPasswords") => runtime.runPromise(Effect.flatMap(Workspaces, (machine) =>
       machine.send({ type: "chooseHomePage", page }, sentBy("Person"))));
     const refresh = () => act(async () => { await runtime.runPromise(Effect.flatMap(AccountActions, (account) => account.run({ kind: "refresh" }))); });
     if (wake) {
@@ -1857,7 +1857,7 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
       await press(talkControl);
       await press(continueTalk);
       await expect.poll(() => recordedFrames).toBeGreaterThan(0);
-      await act(() => choosePage("PasswordsCard").then(() => undefined));
+      await act(() => choosePage("DeliveryAndPasswords").then(() => undefined));
       await expect.poll(() => calls).toEqual(speechSession);
       await expect.poll(() => captures.map((track) => track.readyState)).toEqual(["ended"]);
       await act(() => Promise.resolve(sockets.at(-1)?.receive({ t: "stt", event: { type: "end-of-turn", transcript: "fixture stale utterance" } })));
@@ -1891,7 +1891,7 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
 
       return;
     }
-    await act(() => choosePage("PasswordsCard").then(() => undefined));
+    await act(() => choosePage("DeliveryAndPasswords").then(() => undefined));
     await press(ask);
     nextTranscript = "Where can I find my saved passwords?";
     await press(talkControl);
@@ -1905,7 +1905,7 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
     await expect.element(page.getByRole("textbox", { name: "Message to Grace" })).not.toBeInTheDocument();
     const inputCount = audio.mock.calls.length;
     await press(page.getByRole("button", { name: "Close Passwords" }));
-    await act(() => choosePage("PasswordsCard").then(() => undefined));
+    await act(() => choosePage("DeliveryAndPasswords").then(() => undefined));
     accountId = undefined;
     await refresh();
     await press(ask);
@@ -2738,7 +2738,7 @@ it('Remove the chosen saved photo (spec/app/files.md, "Story: Save, share and re
   await mount(runtime);
   await signInToGrace(runtime);
   await act(() => runtime.runPromise(Effect.flatMap(Workspaces, (workspace) =>
-    workspace.send({ type: "chooseHomePage", page: "FilesCard" }, sentBy("Person")))));
+    workspace.send({ type: "chooseHomePage", page: "PhotosAndMusic" }, sentBy("Person")))));
   await expect.poll(() => document.querySelector(`img[alt="${photo.name}"]`)).not.toBeNull();
   await act(() => userEvent.click(page.getByRole("button", { name: /^Files\b/ })));
   const tap = (name: string) => act(() => userEvent.click(page.getByRole("button", { name, exact: true })));

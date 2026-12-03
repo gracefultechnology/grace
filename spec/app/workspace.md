@@ -195,7 +195,6 @@ type Workspace = {
 }
 type WebsiteAnswer = NoWebsiteAnswer | WebsiteAnswered({ task: str, workVersion: int, observation: int })
 type WorkspaceEffect = Execute({ deviceVersion: int, browserRevision: int, effect: X::WebsiteEffect })
-  | Commit({ deviceVersion: int, browserRevision: int, taskVersion: int, effect: CM::CommitmentEffect })
   | WakeFeedback({ signal: W::WakeSignal })
   | PreferenceFeedback({ revision: int, effect: R::PreferenceEffect })
 type WorkspaceResult = { state: Workspace, out: List[WorkspaceEffect] }
@@ -229,10 +228,6 @@ type GoalCompletion = {
   deviceVersion: int, browserRevision: int, taskVersion: int,
   generation: int, observation: int
 }
-type SpokenApproval = {
-  token: int, text: str, owner: C::AudioOwner,
-  complete: bool, approves: bool, correction: bool
-}
 type CommitmentTokens = {
   deviceVersion: int, browserRevision: int, taskVersion: int,
   revision: int, attempt: int
@@ -254,19 +249,18 @@ pure val initial: Workspace = {
   plan: emptyPlan, review: emptyReview(0), commitmentTask: "", observedDevice: 0, observedBrowser: 0,
   website: WR::initial, lastWebsiteAnswer: NoWebsiteAnswer, taskReading: ""
 }
-pure def privateSignInActive(w: Workspace): bool =
-  w.device.surface == S::Browser and B::activeTab(w.browser).manualSignIn
+pure def privateFieldActive(w: Workspace): bool =
+  w.device.surface == S::Browser and B::privateFieldFocused(w.browser)
 pure def privateSurfaceActive(w: Workspace): bool =
-  w.device.surface == S::Passwords or privateSignInActive(w)
-pure def localPasswordCommands(device: S::Shell): bool =
-  device.surface == S::Home and device.homePage == S::PasswordsCard
+  w.device.surface == S::Passwords or privateFieldActive(w)
+pure def localPasswordCommands(device: S::Shell): bool = device.surface == S::Passwords
 pure def readsForTask(w: Workspace): bool =
   w.taskReading != "" and w.taskReading == w.assistant.taskId and A::unfinished(w.assistant) and
   A::isVisible(w.assistant) and w.device.readiness == S::Ready and w.device.surface == S::Browser and
   w.device.railPopover == S::NoPopover
 pure def mayReadBrowser(w: Workspace): bool = S::mayObserveBrowser(w.device) or readsForTask(w)
 pure def mayAssist(w: Workspace): bool =
-  not(privateSignInActive(w)) and w.device.connectivity == S::Online and S::mayRequestReasoning(w.device) and
+  not(privateFieldActive(w)) and w.device.connectivity == S::Online and S::mayRequestReasoning(w.device) and
   mayReadBrowser(w) and A::isVisible(w.assistant)
 pure def observationIsCurrent(w: Workspace): bool =
   w.observedDevice == w.device.contextVersion and w.observedBrowser == w.browser.revision
@@ -522,7 +516,7 @@ reading choice.
 
 ```quint
 pure def canBeginOpening(w: Workspace, taskRequest: TaskRequest, by: WorkspaceActor): bool =
-  by == Person and not(privateSignInActive(w)) and w.device.connectivity == S::Online and
+  by == Person and not(privateFieldActive(w)) and w.device.connectivity == S::Online and
   S::mayRequestReasoning(w.device) and w.device.readiness == S::Ready and w.device.surface == S::Browser and
   w.device.railPopover == S::NoPopover and taskRequest.origin != "" and
   A::canBeginTask(w.assistant, taskRequest.task, taskRequest.goal, C::ConversationUser) and
@@ -552,7 +546,7 @@ Close Grace hides its window and retains the website. All three preserve the
 task and transcript while pausing unfinished work and stopping speech.
 Returning to an application or reopening Grace reveals that same paused task.
 Leaving the surface or sleeping dismisses keyboard focus. The draft survives
-these interruptions unless the person enters or leaves the Passwords card.
+these interruptions unless the person enters or leaves Passwords.
 Opening Grace ends an active address-editor focus. Browser address entry
 still works independently while Grace is closed.
 Choosing Home or Settings moves expanded chat into the lower pane, including
@@ -646,7 +640,7 @@ pure def purgePrivate(w: Workspace, token: int, messageIndex: int, purgeDraft: b
 
 After Email releases the selected message's link, the host opens Browser with
 that link already loading in its own new tab. The existing tabs retain their
-pages, including a tab used for private sign-in. A change of surface or
+pages, including one she is signed in on. A change of surface or
 browser revision since the person chose the link withdraws the handoff.
 
 ```quint
@@ -675,9 +669,12 @@ The pure interaction dispatcher calls existing assistant operations. User
 controls are authenticated as user input and service callbacks as runtime
 input. Typing, answer chips, speech, replies, failures, reading, Repeat and
 keyboard/window controls all update this workspace's actual conversation.
-Every accepted interaction cancels obsolete wake timers. On the Passwords Home card
-the guide handles recognized commands directly. Free text, transcribed words and
-conversation replies cannot enter the general reasoning interaction.
+Every accepted interaction cancels obsolete wake timers. While Passwords is on
+the screen nothing reaches the general reasoning interaction: free text,
+transcribed words and conversation replies stay on the tablet. On the last Home
+page, beside the Passwords card, Grace answers as on every other page; a
+recognized password phrase, said or typed anywhere, goes to password guidance
+on the tablet ([Passwords](./index.md)) and never to the reasoning agent.
 
 Newly submitted content and geometry changes invalidate browser targets and
 payment review. Active work rechecks; already paused work stays paused. A
@@ -687,7 +684,7 @@ including an already submitted response and its generation. Generic task
 observation, preparation and completion wait while the conversation is
 Thinking or has an unanswered question, so an old task cannot act before a
 correction has been interpreted and any needed clarification answered.
-A fully classified payment approval uses its separate atomic route below.
+Her yes to a payment read-back is its own event below, and it submits nothing.
 
 ```quint
 
@@ -877,7 +874,7 @@ pure val eval_witness_canInvalidateGuidance = (
 Choosing Wi-Fi on the rail moves expanded chat into the lower pane, just as
 Home and Settings do. The Wi-Fi popover still toggles on each tap.
 An interruption keeps the task, checkpoint, goal and transcript and stops the
-current voice turn. Entering or leaving the Passwords card clears the draft.
+current voice turn. Entering or leaving Passwords clears the draft.
 Other interruptions preserve it.
 
 ```quint
@@ -920,6 +917,18 @@ pure val eval_witness_canDismissPopover = (
   ("togglePopover", S::WifiPopover, Person),
   ("dismissPopover", Person)
 )
+```
+
+### Opening or closing Grace keeps the Home page in view
+
+With Grace open at the bottom, each Home page shows the same cards in
+narrower columns, so opening, resizing or closing Grace never changes which
+Home page is in view.
+
+```quint
+pure def lawGraceNeverChangesTheHomePageInView(w: Workspace, input: I::Interaction, by: WorkspaceActor): bool =
+  openGrace(w, by).device.homePage == w.device.homePage and closeGrace(w, by).device.homePage == w.device.homePage and
+    interact(w, input, by).device.homePage == w.device.homePage
 ```
 
 ### An enabled wake phrase listens without resuming a website task
@@ -1111,8 +1120,7 @@ page ended at and whether its connection was secure, so a followed redirect
 and the padlock reach the browser as it
 [finishes a page load](./browser.md): a page that a website sent on while it
 loaded, such as from its bare name to `www`, is named by where it really is.
-A report that names no address is refused, and a private sign-in tab's
-report must name the tab's own address. When the person answers Stay to a
+A report that names no address is refused. When the person answers Stay to a
 leave-page warning that her own navigation raised, the host reports that
 load as stayed, and the tab returns to the page she stayed on. A background
 load can complete without disturbing the selected page. A selected-page
@@ -1134,8 +1142,7 @@ pure def begin(w: Workspace, taskRequest: TaskRequest, by: WorkspaceActor): Work
 }
 pure def canChangePage(w: Workspace, browserInput: BC::BrowserInput, by: WorkspaceActor): bool =
   (by == Person or by == Host) and w.device.readiness == S::Ready and w.device.surface == S::Browser and
-  BC::canControl(w.browser, browserInput, if (by == Person) BC::BrowserControlUser else BC::BrowserControlHost) and
-  BC::requestMatchesTask(browserInput, w.execution.task, w.execution.origin)
+  BC::canControl(w.browser, browserInput, if (by == Person) BC::BrowserControlUser else BC::BrowserControlHost)
 pure def changePage(w: Workspace, browserInput: BC::BrowserInput, by: WorkspaceActor): Workspace =
   val browser = BC::control(w.browser, browserInput, if (by == Person) BC::BrowserControlUser else BC::BrowserControlHost)
   val updated = if (browser.revision != w.browser.revision) interrupted(w.device, browser, w)
@@ -1448,8 +1455,6 @@ pure def stepEffectsRequireCurrentContext(before: Workspace, after: Workspace, o
   out.every(effect => match effect {
     | Execute(command) => mayAssist(before) and observationIsCurrent(before) and
         before.execution.phase == X::Queued and after.execution.phase == X::InFlight
-    | Commit(command) => currentCommitmentContext(before) and before.commitment.stage == CM::Authorized and
-        after.commitment.stage == CM::Checking and after.commitment.dispatched
     | PreferenceFeedback(feedback) => feedback.revision == before.preferences.revision and
         sampleMatchesPreferences(feedback.effect, before.preferences.session)
     | WakeFeedback(feedback) => if (feedback.signal == W::WakeChime)
@@ -1992,7 +1997,7 @@ pure val eval_witness_canConfirmGuidedNameCorrection = (
 
 ### Only a current observation of the next outcome advances the plan
 
-The app adapter checks the actual outcome on the named subject under the authenticated account. It supplies an opaque receipt and the context captured with that observation. The host accepts it once, on the visible app, for the same task and revision. Every Browser check requires the current session’s reading permission on an ordinary tab, including checking a page the person opened manually. Two complete main-document observations must identify the same loaded document and URL before a browser receipt can be accepted. A covering blocker, a private field or an unrecognized text input prevents a receipt. For link guidance, a page may have a witnessed idle sign-in form beside public links. Grace can highlight only same-site links that the browser identifies as outside all forms and that carry no query, fragment or connection credentials. Active, filled or edited sign-in fields, a verification challenge, or an unclassified input prevent this exception. The ranking service receives only redacted public link labels. A search field identified as such by the page can remain available for ordinary navigation. An untouched newsletter opt-in with one clearly labeled blank email input and a Subscribe button allows Grace to point to an independently observed public link outside every form, or verify the public document identity or its main heading outside forms. The address used for that evidence must have no credentials, query or fragment. This permission supplies no statement or general page-content evidence. Missing field evidence, a focused or filled text input, and an additional unrecognized control keep the opt-in private. When an observed form prevents a check, Grace explains how the person can turn browser reading off, finish the form in the same tab and decide when to allow reading and resume. If the page is still loading or Grace cannot obtain an observation, Grace offers a retry. Passwords and private sign-in never provide a plan receipt. An app switch pauses guidance. If a replacement decision is pending, the person must keep the old plan before resuming it. After an explicit Resume, a fresh observation may reconcile an outcome the person achieved manually. The final observed outcome completes the task. An attached payment cannot use a plan receipt to complete, and a paused plan cannot accept one. A missing or duplicate result leaves the instruction in place and gives the person a way to retry, and Grace says why the check did not count: what she could not find, that the page changed or is covered, or that the item already satisfied an earlier step. The feedback belongs to the current account and step. A named browser step only accepts a dedicated observation of the approved name in the active page loaded during this plan. The host reads the first level-one heading in the main content through the native visible-text reader, excluding navigation and sidebars. When the main content has no level-one heading, it reads the first one outside navigation, sidebars, the page banner and footers. It compares the heading with the reviewed name after normalizing Unicode, spacing, letter case and apostrophes inside a word. It verifies the visible heading again before accepting the result. The two heading readings must agree. Current main-document observations on either side of each reading must identify the same loaded document and URL and show no covering blocker. Changes elsewhere in that document can occur while the heading is being checked. A navigation label, a browser-tab title or a generic document receipt cannot finish the named step.
+The app adapter checks the actual outcome on the named subject under the authenticated account. It supplies an opaque receipt and the context captured with that observation. The host accepts it once, on the visible app, for the same task and revision. Every Browser check requires the current session’s reading permission on an ordinary tab, including checking a page the person opened manually. Two complete main-document observations must identify the same loaded document and URL before a browser receipt can be accepted. A covering blocker, a private field or an unrecognized text input prevents a receipt. For link guidance, a page may have a witnessed idle sign-in form beside public links. Grace can highlight only same-site links that the browser identifies as outside all forms and that carry no query, fragment or connection credentials. Active, filled or edited sign-in fields, a verification challenge, or an unclassified input prevent this exception. The ranking service receives only redacted public link labels. A search field identified as such by the page can remain available for ordinary navigation. An untouched newsletter opt-in with one clearly labeled blank email input and a Subscribe button allows Grace to point to an independently observed public link outside every form, or verify the public document identity or its main heading outside forms. The address used for that evidence must have no credentials, query or fragment. This permission supplies no statement or general page-content evidence. Missing field evidence, a focused or filled text input, and an additional unrecognized control keep the opt-in private. When an observed form prevents a check, Grace explains how the person can turn browser reading off, finish the form in the same tab and decide when to allow reading and resume. If the page is still loading or Grace cannot obtain an observation, Grace offers a retry. Passwords and a page whose password or code box has focus never provide a plan receipt. An app switch pauses guidance. If a replacement decision is pending, the person must keep the old plan before resuming it. After an explicit Resume, a fresh observation may reconcile an outcome the person achieved manually. The final observed outcome completes the task. An attached payment cannot use a plan receipt to complete, and a paused plan cannot accept one. A missing or duplicate result leaves the instruction in place and gives the person a way to retry, and Grace says why the check did not count: what she could not find, that the page changed or is covered, or that the item already satisfied an earlier step. The feedback belongs to the current account and step. A named browser step only accepts a dedicated observation of the approved name in the active page loaded during this plan. The host reads the first level-one heading in the main content through the native visible-text reader, excluding navigation and sidebars. When the main content has no level-one heading, it reads the first one outside navigation, sidebars, the page banner and footers. It compares the heading with the reviewed name after normalizing Unicode, spacing, letter case and apostrophes inside a word. It verifies the visible heading again before accepting the result. The two heading readings must agree. Current main-document observations on either side of each reading must identify the same loaded document and URL and show no covering blocker. Changes elsewhere in that document can occur while the heading is being checked. A navigation label, a browser-tab title or a generic document receipt cannot finish the named step.
 
 
 For a requested public category price order, the person reviews the category and direction, opens the category and sets the order using the website’s own controls. Grace checks the category independently of the sort state on the same ready, secure document in the reviewed tab and site. The browser observation has to identify Price as selected and the current direction unambiguously on the category’s own sort control. A control that offers to switch to descending identifies ascending only if it is the opposite action of this price sort. A wrong category, wrong direction, covering blocker, private form, stale document or missing evidence leaves the step open. A generic page check cannot finish it.
@@ -2582,10 +2587,12 @@ pure val eval_witness_canReconcileGuidedSave = (
 )
 ```
 
-## Story: Preserve payment authorization and uncertainty across surfaces
+## Story: Tap the website's button myself, and keep what may have happened
 
-> As a person paying a bill, I want Home, Close, Sleep and manual navigation
-> to revoke permission to submit while retaining what may already have happened.
+> As Margaret paying a bill, I want Grace to read back what the website's
+> review shows, ask whether it looks right and point at its button, so that
+> only my own tap sends it. Home, Close, Sleep and moving to another page take
+> back her pointing, while what may already have happened is kept.
 
 ### The active bill is bound to the observed owner and origin once
 
@@ -2640,14 +2647,13 @@ pure def commitmentTokensMatch(w: Workspace, commitmentTokens: CommitmentTokens)
   commitmentTokens.revision == w.commitment.revision and commitmentTokens.attempt == w.commitment.attempt
 ```
 
-### Review readback and durable journaling precede explicit approval
+### Review readback and durable journaling precede her yes
 
 The host acknowledges finished readback of the exact review. Only the durable
 store can acknowledge the unresolved window or report a write failure. A
-failed write leaves a visible retryable save error and never enables submit.
-Approval must be the person's completed, unambiguous response with no
-correction; it is not inferred from speech fragments or website content.
-No readback is acknowledged while a website's question holds the person.
+failed write leaves a visible retryable save error and never lets Grace point
+at the website's button. No readback is acknowledged while a website's
+question holds the person.
 
 ```quint
 pure def canReadBackCommitment(w: Workspace, commitmentTokens: CommitmentTokens, by: WorkspaceActor): bool =
@@ -2665,76 +2671,38 @@ pure def journalCommitment(w: Workspace, commitmentTokens: CommitmentTokens, suc
 }
 ```
 
-### A fully classified spoken approval is recorded and authorized atomically
+### Her yes to the read-back lets Grace point at the website's own button, and submits nothing
 
-The trusted input boundary routes a complete human utterance that explicitly
-approves the current readback here, under authenticated person intent. It
-records the same words through the ordinary hearing contract and authorizes
-that exact payment in one transition. Partial audio, playback, a late token,
-nonapproval or any correction cannot use this route. Other spoken input uses
-the generic interaction path, which invalidates the review. This distinction
-prevents a valid approval from invalidating itself and prevents a correction
-from leaving an old authorization usable. The conversation may think about
-its acknowledgment while this already classified payment decision proceeds.
-The approval waits while a website's question holds the person.
-
-```quint
-
-pure def canApproveSpokenCommitment(w: Workspace, commitmentTokens: CommitmentTokens, spoken: SpokenApproval, by: WorkspaceActor): bool =
-  by == Person and spoken.complete and spoken.approves and not(spoken.correction) and
-  w.assistant.activity == A::ReadyForStep and w.assistant.replacementId == "" and
-  commitmentTokensMatch(w, commitmentTokens) and
-  A::canHear(w.assistant, spoken.token, spoken.text, spoken.owner, C::ConversationRuntime) and
-  CM::canAuthorize(w.commitment, commitmentTokens.revision, spoken.correction, T::Person) and not(heldByWebsite(w))
-pure def approveSpokenCommitment(w: Workspace, commitmentTokens: CommitmentTokens, spoken: SpokenApproval, by: WorkspaceActor): Workspace = {
-  ...w, assistant: { ...w.assistant,
-    conversation: C::hear(w.assistant.conversation, spoken.token, spoken.text, spoken.owner, C::ConversationRuntime) },
-  commitment: CM::authorize(w.commitment, commitmentTokens.revision, spoken.correction, T::Person),
-  wake: W::cancel(w.wake, W::WakeUser)
-}
-pure def lawClassifiedApprovalPreservesTheReviewedStep(w: Workspace, commitmentTokens: CommitmentTokens, spoken: SpokenApproval, by: WorkspaceActor): bool =
-  val approved = approveSpokenCommitment(w, commitmentTokens, spoken, by)
-  canApproveSpokenCommitment(w, commitmentTokens, spoken, by) and w.assistant.presentation == A::Compact implies
-    canSubmitCommitment(approved, commitmentTokens, Actuator) and
-    not(canApproveSpokenCommitment(approved, commitmentTokens, spoken, by))
-pure def lawCorrectedSpeechCannotApprove(w: Workspace, commitmentTokens: CommitmentTokens, spoken: SpokenApproval, by: WorkspaceActor): bool =
-  (not(spoken.complete) or not(spoken.approves) or spoken.correction)
-  implies not(canApproveSpokenCommitment(w, commitmentTokens, spoken, by))
-pure def lawLateSpeechCannotApprove(w: Workspace, commitmentTokens: CommitmentTokens, spoken: SpokenApproval, by: WorkspaceActor): bool =
-  spoken.token != w.assistant.conversation.generation implies not(canApproveSpokenCommitment(w, commitmentTokens, spoken, by))
-pure def sometimesSpokenApprovalIsRecorded(w: Workspace): bool =
-  w.commitment.stage == CM::Authorized and w.assistant.conversation.turn == C::Thinking
-```
-
-### Tapping Approve on the review authorizes the exact current commitment
-
-When Grace presents the reviewed commitment card in her window, the person can
-approve that exact review by tapping Approve without opening the microphone.
-Approval requires the person actor, the current device, browser, task,
-commitment revision and attempt tokens, an active task waiting for a step, a
-ready conversation, and no website request holding the person. It authorizes the
-commitment once and cancels any pending wake timer without invalidating the
-current review.
+After the read-back Grace asks "Does this all look right?". Margaret's "Yes,
+that's right", said or tapped, for the exact current read-back, with nothing
+corrected, while her task waits for this step and no website question holds
+her, is recorded once and lets Grace point at the website's own final button
+and say what it does; it starts no submission, sends nothing to the website
+and leaves the commitment where it was. While Susan's OK is needed and not
+given, her yes still leaves the button unpointed
+([commitment](./commitment.md)). Any correction, a late or partial answer,
+or Grace's own voice cannot give it. Nothing Grace does submits a payment, a
+booking, an order, a hire or an application.
 
 ```quint
-pure def canApproveCommitment(w: Workspace, commitmentTokens: CommitmentTokens, by: WorkspaceActor): bool =
+pure def canConfirmCommitment(w: Workspace, commitmentTokens: CommitmentTokens, hasCorrection: bool, by: WorkspaceActor): bool =
   by == Person and w.assistant.activity == A::ReadyForStep and w.assistant.replacementId == "" and
-  w.assistant.conversation.turn == C::Ready and
   commitmentTokensMatch(w, commitmentTokens) and
-  CM::canAuthorize(w.commitment, commitmentTokens.revision, false, T::Person) and not(heldByWebsite(w))
-pure def approveCommitment(w: Workspace, commitmentTokens: CommitmentTokens, by: WorkspaceActor): Workspace = {
-  ...w,
-  commitment: CM::authorize(w.commitment, commitmentTokens.revision, false, T::Person),
+  CM::canConfirmReadBack(w.commitment, commitmentTokens.revision, hasCorrection, T::Person) and not(heldByWebsite(w))
+pure def confirmCommitment(w: Workspace, commitmentTokens: CommitmentTokens, hasCorrection: bool, by: WorkspaceActor): Workspace = {
+  ...w, commitment: CM::confirmReadBack(w.commitment, commitmentTokens.revision, hasCorrection, T::Person),
   wake: W::cancel(w.wake, W::WakeUser)
 }
-pure def lawTappedApprovalAuthorizesOnce(w: Workspace, commitmentTokens: CommitmentTokens, by: WorkspaceActor): bool =
-  val approved = approveCommitment(w, commitmentTokens, by)
-  canApproveCommitment(w, commitmentTokens, by) and w.assistant.presentation == A::Compact implies
-    canSubmitCommitment(approved, commitmentTokens, Actuator) and
-    not(canApproveCommitment(approved, commitmentTokens, by))
-pure def sometimesTappedApprovalIsAuthorized(w: Workspace): bool =
-  w.commitment.stage == CM::Authorized and w.assistant.conversation.turn == C::Ready
-pure val eval_witness_sometimesTappedApprovalIsAuthorized = (
+pure def lawHerYesOnlyLetsGracePoint(w: Workspace, commitmentTokens: CommitmentTokens, hasCorrection: bool, by: WorkspaceActor): bool =
+  val confirmed = confirmCommitment(w, commitmentTokens, hasCorrection, by)
+  canConfirmCommitment(w, commitmentTokens, hasCorrection, by) implies
+    (confirmed.commitment.stage == w.commitment.stage and confirmed.commitment.attempt == w.commitment.attempt and
+     confirmed.commitment.dispatched == w.commitment.dispatched and not(hasCorrection) and
+     not(canConfirmCommitment(confirmed, commitmentTokens, hasCorrection, by)))
+pure def lawStopTakesHerYesAway(w: Workspace): bool =
+  canStop(w, Person) implies not(CM::mayPointAtSubmit(stop(w, Person).commitment))
+pure def sometimesGraceMayPointAtTheButton(w: Workspace): bool = CM::mayPointAtSubmit(w.commitment)
+pure val eval_witness_sometimesGraceMayPointAtTheButton = (
   ("setAvailability", { connection: S::Online, reasoning: true, microphone: true, observation: false }, Host),
   ("changeLifecycle", StartupSucceeded, Host),
   ("openGrace", Person),
@@ -2748,31 +2716,20 @@ pure val eval_witness_sometimesTappedApprovalIsAuthorized = (
   ("reviewCommitment", { deviceVersion: 7, browserRevision: 3, taskVersion: 1, review: CM::exampleReview }, Host),
   ("readBackCommitment", { deviceVersion: 7, browserRevision: 3, taskVersion: 1, revision: 1, attempt: 0 }, Host),
   ("journalCommitment", { deviceVersion: 7, browserRevision: 3, taskVersion: 1, revision: 1, attempt: 0 }, true, Store),
-  ("approveCommitment", { deviceVersion: 7, browserRevision: 3, taskVersion: 1, revision: 1, attempt: 1 }, Person)
+  ("confirmCommitment", { deviceVersion: 7, browserRevision: 3, taskVersion: 1, revision: 1, attempt: 1 }, false, Person)
 )
 ```
 
-### Final submission checks the current workspace and consumes one payment authorization
+### Only her observed tap on the website's button submits, checked against the current workspace
 
-The actual actuator rechecks the emitted context envelope immediately before
-its external effect. Every departure calls the payment's Stop transition,
-revoking freshness and approval. An interrupted journaled window stays
-Unknown; Resume cannot authorize or submit it again. It must be investigated.
-A directly observed website tap is recorded without an additional effect.
-No submission or tap is recorded while a website's question holds the person.
+The trusted integration observes her tap on the website's own final button
+for the current device, page, task, revision and attempt, with or without
+Grace's pointing, and only that starts outcome checking. Every departure
+calls the commitment's Stop, taking her yes away. An interrupted journaled
+window stays Unknown; Resume cannot submit it again. It must be
+investigated. No tap is recorded while a website's question holds the person.
 
 ```quint
-pure def canSubmitCommitment(w: Workspace, commitmentTokens: CommitmentTokens, by: WorkspaceActor): bool =
-  by == Actuator and commitmentTokensMatch(w, commitmentTokens) and
-  A::canStartStep(w.assistant, w.assistant.taskId, commitmentTokens.taskVersion, "commitment", C::ConversationRuntime) and
-  CM::canSubmit(w.commitment, commitmentTokens.revision, commitmentTokens.attempt, T::Actuator) and not(heldByWebsite(w))
-pure def submitCommitment(w: Workspace, commitmentTokens: CommitmentTokens, by: WorkspaceActor): WorkspaceResult =
-  val submitted = CM::submit(w.commitment, commitmentTokens.revision, commitmentTokens.attempt, T::Actuator)
-  val working = A::startStep(w.assistant, w.assistant.taskId, commitmentTokens.taskVersion, "commitment", C::ConversationRuntime)
-  { state: { ...w, commitment: submitted.state,
-      assistant: A::waitForWebsite(working, working.taskId, working.workVersion, C::ConversationRuntime) },
-    out: submitted.out.listMap(effect => Commit({ deviceVersion: w.device.contextVersion,
-      browserRevision: w.browser.revision, taskVersion: w.assistant.workVersion, effect: effect })) }
 pure def canObserveCommitmentTap(w: Workspace, commitmentTokens: CommitmentTokens, by: WorkspaceActor): bool =
   by == Host and commitmentTokensMatch(w, commitmentTokens) and
   A::canStartStep(w.assistant, w.assistant.taskId, commitmentTokens.taskVersion, "commitment", C::ConversationRuntime) and
@@ -2781,19 +2738,6 @@ pure def observeCommitmentTap(w: Workspace, commitmentTokens: CommitmentTokens, 
   val working = A::startStep(w.assistant, w.assistant.taskId, commitmentTokens.taskVersion, "commitment", C::ConversationRuntime)
   { ...w, commitment: CM::observeManualSubmit(w.commitment, commitmentTokens.attempt, T::Host),
     assistant: A::waitForWebsite(working, working.taskId, working.workVersion, C::ConversationRuntime) }
-pure def lawOneApprovalIssuesExactlyOneSubmission(w: Workspace, commitmentTokens: CommitmentTokens): bool =
-  val submitted = submitCommitment(w, commitmentTokens, Actuator)
-  canSubmitCommitment(w, commitmentTokens, Actuator) implies
-    submitted.out.length() == 1 and not(canSubmitCommitment(submitted.state, commitmentTokens, Actuator))
-pure def lawStopRevokesCommitmentSubmission(w: Workspace, commitmentTokens: CommitmentTokens): bool =
-  canStop(w, Person) implies not(canSubmitCommitment(stop(w, Person), commitmentTokens, Actuator))
-pure def lawHiddenCommitmentCannotSubmit(w: Workspace, commitmentTokens: CommitmentTokens, by: WorkspaceActor): bool =
-  (w.device.surface != S::Browser or not(A::isVisible(w.assistant)) or w.device.readiness != S::Ready)
-  implies not(canSubmitCommitment(w, commitmentTokens, by))
-pure def lawStaleCommitmentContextCannotSubmit(w: Workspace, commitmentTokens: CommitmentTokens, by: WorkspaceActor): bool =
-  (commitmentTokens.deviceVersion != w.device.contextVersion or commitmentTokens.browserRevision != w.browser.revision)
-  implies not(canSubmitCommitment(w, commitmentTokens, by))
-
 pure val eval_witness_canObserveCommitmentTap = (
   ("setAvailability", { connection: S::Online, reasoning: true, microphone: true, observation: false }, Host),
   ("changeLifecycle", StartupSucceeded, Host),
@@ -2887,7 +2831,6 @@ pure def stepDepartureKeepsCommitmentAttempt(before: Workspace, via: str, after:
     via == "chooseHomePage" or via == "chooseSettingsPage" or via == "togglePopover" or via == "dismissPopover")
   implies after.commitment.attempt == before.commitment.attempt and after.commitment.durable == before.commitment.durable and
     not(after.commitment.fresh) and (after.commitment.stage == CM::Empty or not(after.commitment.live)))
-pure def sometimesCommitmentAuthorized(w: Workspace): bool = w.commitment.stage == CM::Authorized
 pure def sometimesCommitmentDispatched(w: Workspace): bool = w.commitment.stage == CM::Checking and w.commitment.dispatched
 pure def sometimesInterruptedCommitmentIsUncertain(w: Workspace): bool =
   w.assistant.activity == A::Paused and w.commitment.result == CM::Unknown and not(w.commitment.live)
@@ -2969,14 +2912,6 @@ pure val inputValues = I::inputValues.union(Set(
   I::Respond({ token: 4, text: "Review the selected-item checks before starting.", isQuestion: false, answers: List(), audible: false })))
 pure val requestedTaskValues = Set("other", "")
 pure val requestedGoalValues = Set("Read another account", "")
-pure val spokenValues = Set(
-  { token: 3, text: "Yes, pay this bill.", owner: C::HumanAudio, complete: true, approves: true, correction: false },
-  { token: 4, text: "Yes, pay this bill.", owner: C::HumanAudio, complete: true, approves: true, correction: false },
-  { token: 5, text: "Yes, pay this bill.", owner: C::HumanAudio, complete: true, approves: true, correction: false },
-  { token: 2, text: "Yes, pay this bill.", owner: C::HumanAudio, complete: true, approves: true, correction: false },
-  { token: 1, text: "Yes, pay this bill.", owner: C::HumanAudio, complete: true, approves: true, correction: false },
-  { token: 2, text: "Yes, but change the amount.", owner: C::HumanAudio, complete: true, approves: true, correction: true },
-  { token: 2, text: "Yes", owner: C::HumanAudio, complete: false, approves: true, correction: false })
 pure val taskRequestValues = Set(
   { owner: "owner", task: "task", goal: "Read the account", origin: "https://utility.example" },
   { owner: "owner", task: "other", goal: "Read another account", origin: "https://credit.example" })
@@ -3127,40 +3062,6 @@ pure val eval_witness_sometimesGuidedGoalIsObserved = (
   ("beginGuided", { owner: "owner", task: "task", goal: "Read the appointment", steps: List(sampleStep) }, Person),
   ("confirmGuided", { ...sampleReport, deviceVersion: 5 }, Host)
 )
-pure val eval_witness_sometimesCommitmentAuthorized = (
-  ("setAvailability", { connection: S::Online, reasoning: true, microphone: true, observation: false }, Host),
-  ("changeLifecycle", StartupSucceeded, Host),
-  ("openGrace", Person),
-  ("interact", I::Resize({ expanded: false }), Person),
-  ("visit", S::Browser, Person),
-  ("setBrowserObservation", { allowed: true, deviceVersion: 6, browserRevision: 1 }, Person),
-  ("begin", { owner: "owner", task: "task", goal: "Read the account", origin: "https://utility.example" }, Person),
-  ("receiveLoad", { id: 1, version: 2, result: B::Loaded, secure: true, endedAt: "https://utility.example" }, Host),
-  ("observe", observed, Host),
-  ("bindCommitment", CM::exampleKey, Person),
-  ("reviewCommitment", { deviceVersion: 7, browserRevision: 3, taskVersion: 1, review: CM::exampleReview }, Host),
-  ("readBackCommitment", { deviceVersion: 7, browserRevision: 3, taskVersion: 1, revision: 1, attempt: 0 }, Host),
-  ("journalCommitment", { deviceVersion: 7, browserRevision: 3, taskVersion: 1, revision: 1, attempt: 0 }, true, Store),
-  ("talk", Person),
-  ("approveSpokenCommitment", { deviceVersion: 7, browserRevision: 3, taskVersion: 1, revision: 1, attempt: 1 }, { token: 4, text: "Yes, pay this bill.", owner: C::HumanAudio, complete: true, approves: true, correction: false }, Person)
-)
-pure val eval_witness_sometimesSpokenApprovalIsRecorded = (
-  ("setAvailability", { connection: S::Online, reasoning: true, microphone: true, observation: false }, Host),
-  ("changeLifecycle", StartupSucceeded, Host),
-  ("openGrace", Person),
-  ("interact", I::Resize({ expanded: false }), Person),
-  ("visit", S::Browser, Person),
-  ("setBrowserObservation", { allowed: true, deviceVersion: 6, browserRevision: 1 }, Person),
-  ("begin", { owner: "owner", task: "task", goal: "Read the account", origin: "https://utility.example" }, Person),
-  ("receiveLoad", { id: 1, version: 2, result: B::Loaded, secure: true, endedAt: "https://utility.example" }, Host),
-  ("observe", observed, Host),
-  ("bindCommitment", CM::exampleKey, Person),
-  ("reviewCommitment", { deviceVersion: 7, browserRevision: 3, taskVersion: 1, review: CM::exampleReview }, Host),
-  ("readBackCommitment", { deviceVersion: 7, browserRevision: 3, taskVersion: 1, revision: 1, attempt: 0 }, Host),
-  ("journalCommitment", { deviceVersion: 7, browserRevision: 3, taskVersion: 1, revision: 1, attempt: 0 }, true, Store),
-  ("talk", Person),
-  ("approveSpokenCommitment", { deviceVersion: 7, browserRevision: 3, taskVersion: 1, revision: 1, attempt: 1 }, { token: 4, text: "Yes, pay this bill.", owner: C::HumanAudio, complete: true, approves: true, correction: false }, Person)
-)
 pure val eval_witness_sometimesCommitmentDispatched = (
   ("setAvailability", { connection: S::Online, reasoning: true, microphone: true, observation: false }, Host),
   ("changeLifecycle", StartupSucceeded, Host),
@@ -3175,9 +3076,7 @@ pure val eval_witness_sometimesCommitmentDispatched = (
   ("reviewCommitment", { deviceVersion: 7, browserRevision: 3, taskVersion: 1, review: CM::exampleReview }, Host),
   ("readBackCommitment", { deviceVersion: 7, browserRevision: 3, taskVersion: 1, revision: 1, attempt: 0 }, Host),
   ("journalCommitment", { deviceVersion: 7, browserRevision: 3, taskVersion: 1, revision: 1, attempt: 0 }, true, Store),
-  ("talk", Person),
-  ("approveSpokenCommitment", { deviceVersion: 7, browserRevision: 3, taskVersion: 1, revision: 1, attempt: 1 }, { token: 4, text: "Yes, pay this bill.", owner: C::HumanAudio, complete: true, approves: true, correction: false }, Person),
-  ("submitCommitment", { deviceVersion: 7, browserRevision: 3, taskVersion: 1, revision: 1, attempt: 1 }, Actuator)
+  ("observeCommitmentTap", { deviceVersion: 7, browserRevision: 3, taskVersion: 1, revision: 1, attempt: 1 }, Host)
 )
 pure val eval_witness_sometimesCommitmentResultFinishesTask = (
   ("setAvailability", { connection: S::Online, reasoning: true, microphone: true, observation: false }, Host),
@@ -3193,9 +3092,7 @@ pure val eval_witness_sometimesCommitmentResultFinishesTask = (
   ("reviewCommitment", { deviceVersion: 7, browserRevision: 3, taskVersion: 1, review: CM::exampleReview }, Host),
   ("readBackCommitment", { deviceVersion: 7, browserRevision: 3, taskVersion: 1, revision: 1, attempt: 0 }, Host),
   ("journalCommitment", { deviceVersion: 7, browserRevision: 3, taskVersion: 1, revision: 1, attempt: 0 }, true, Store),
-  ("talk", Person),
-  ("approveSpokenCommitment", { deviceVersion: 7, browserRevision: 3, taskVersion: 1, revision: 1, attempt: 1 }, { token: 4, text: "Yes, pay this bill.", owner: C::HumanAudio, complete: true, approves: true, correction: false }, Person),
-  ("submitCommitment", { deviceVersion: 7, browserRevision: 3, taskVersion: 1, revision: 1, attempt: 1 }, Actuator),
+  ("observeCommitmentTap", { deviceVersion: 7, browserRevision: 3, taskVersion: 1, revision: 1, attempt: 1 }, Host),
   ("recordCommitment", { deviceVersion: 7, browserRevision: 3, taskVersion: 1, report: CM::exampleOutcome }, Host),
   ("saveCommitment", { key: CM::exampleKey, revision: 3, succeeded: true }, Store)
 )
@@ -3213,9 +3110,7 @@ pure val eval_witness_sometimesInterruptedCommitmentIsUncertain = (
   ("reviewCommitment", { deviceVersion: 7, browserRevision: 3, taskVersion: 1, review: CM::exampleReview }, Host),
   ("readBackCommitment", { deviceVersion: 7, browserRevision: 3, taskVersion: 1, revision: 1, attempt: 0 }, Host),
   ("journalCommitment", { deviceVersion: 7, browserRevision: 3, taskVersion: 1, revision: 1, attempt: 0 }, true, Store),
-  ("talk", Person),
-  ("approveSpokenCommitment", { deviceVersion: 7, browserRevision: 3, taskVersion: 1, revision: 1, attempt: 1 }, { token: 4, text: "Yes, pay this bill.", owner: C::HumanAudio, complete: true, approves: true, correction: false }, Person),
-  ("submitCommitment", { deviceVersion: 7, browserRevision: 3, taskVersion: 1, revision: 1, attempt: 1 }, Actuator),
+  ("observeCommitmentTap", { deviceVersion: 7, browserRevision: 3, taskVersion: 1, revision: 1, attempt: 1 }, Host),
   ("changeLifecycle", SleepDevice, Host)
 )
 pure val eval_witness_sometimesStepLeftToPerson = (
@@ -3271,9 +3166,7 @@ pure val weight_readBackCommitment = 4
 pure val weight_observeCommitmentTap = 16
 pure val weight_talk = 4
 pure val weight_journalCommitment = 24
-pure val weight_approveSpokenCommitment = 64
-pure val weight_approveCommitment = 32
-pure val weight_submitCommitment = 24
+pure val weight_confirmCommitment = 32
 pure val weight_recordCommitment = 24
 pure val weight_completeOrdinary = 24
 pure val weight_refuseOrigin = 8
@@ -3284,7 +3177,7 @@ pure val weight_detectWake = 8
 pure val weight_wakeNoSpeech = 8
 pure val weight_wakeReturn = 8
 pure val tokenValues = Set(-1, 2)
-pure val destinationValues = Set(S::Browser, S::Home, S::DeviceSettings, S::Calendar, S::Email, S::Files)
+pure val destinationValues = Set(S::Browser, S::Home, S::DeviceSettings, S::Calendar, S::Email, S::Documents)
 pure val lifecycleValues = Set(StartupSucceeded, StartupFailed, RetryStartup, SleepDevice, WakeDevice, RestartDevice)
 ```
 
@@ -3411,7 +3304,7 @@ pure val heldTaskSteps = Set("observe", "prepare", "dispatch", "verify", "receiv
   "confirmGuided", "confirmGuidedNamedPage", "confirmGuidedSearch", "confirmGuidedPublicSort",
   "stageGuidedRecord", "confirmGuidedRecord", "confirmGuidedMail",
   "rebindGuidedMail", "expectGuidedCalendar", "observeGuidedCalendar", "reconcileGuidedSave",
-  "reviewCommitment", "readBackCommitment", "approveSpokenCommitment", "approveCommitment", "submitCommitment", "observeCommitmentTap")
+  "reviewCommitment", "readBackCommitment", "confirmCommitment", "observeCommitmentTap")
 pure val heldTaskEvidence = Set("recordCommitment", "reconcilePriorCommitment", "saveCommitment")
 pure def stepAHeldTaskDoesNotAdvance(before: Workspace, via: str, after: Workspace): bool =
   heldByWebsite(before) implies

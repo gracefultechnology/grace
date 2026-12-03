@@ -71,7 +71,7 @@ function coordFromClick(event: MouseEvent<HTMLButtonElement>, fallback?: RemoteP
  * Renders `ViewOnly`, interactive `CoPilotPointer` ring placement, `ActiveTakeover` tap dispatch,
  * waiting/countdown phases, and the opaque privacy slate (`Protected Screen`) shown while the senior is on a private view.
  * The mirrored surface also answers to the arrow keys (Shift for bigger steps) and Enter, and shows a ring where the next touch lands.
- * @model spec/companion/remoteHelp.md
+ * @model spec/shared/calling.md
  * @design packages/design-system/design.md#windows
  */
 export function RemoteMirrorFrame({

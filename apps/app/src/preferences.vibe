@@ -55,7 +55,7 @@ export effect function sampleVoice(name?: string) {
       const rate = speechRatePercent({ ...current.preferences.session, pace: item.effect.pace }) / 100
       const spoke = Effect.try(() => speakSample(rate, item.effect.volume, name)) catch () => false
       if (!spoke) {
-        notices.raise({ source: "Settings", offer: "NoOffer", subject: "The tablet couldn’t play a voice sample." }) catch () => undefined
+        notices.raise({ source: "Settings", offer: "NoOffer", subject: "The tablet couldn’t play a voice sample.", told: "WentWrong" }, false) catch () => undefined
       }
     }
   }
@@ -168,7 +168,7 @@ export const applyDeviceChoices = (port: PreferenceDevice | undefined) => Layer.
     } catch () => undefined
     confirmed = applied
     if (!applied && requested && sameChoice((try workspace.get()).preferences.session, choice)) {
-      notices.raise({ source: "Settings", offer: "NoOffer", subject: "The tablet couldn’t apply that setting." }) catch () => undefined
+      notices.raise({ source: "Settings", offer: "NoOffer", subject: "The tablet couldn’t apply that setting.", told: "WentWrong" }, false) catch () => undefined
     }
   })
 })

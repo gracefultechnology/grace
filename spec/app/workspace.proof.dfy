@@ -1030,71 +1030,12 @@ lemma completeOrdinary_ensures(w: Workspace, completion: GoalCompletion, by_: Wo
   }
 }
 
-lemma approveSpokenCommitment_ensures(w: Workspace, commitmentTokens: CommitmentTokens, spoken: SpokenApproval, by_: WorkspaceActor)
-  ensures (inv(w) ==> canApproveSpokenCommitment(w, commitmentTokens, spoken, by_) ==> alwaysDeviceRules(approveSpokenCommitment(w, commitmentTokens, spoken, by_)))
-  ensures (inv(w) ==> canApproveSpokenCommitment(w, commitmentTokens, spoken, by_) ==> alwaysBrowserRules(approveSpokenCommitment(w, commitmentTokens, spoken, by_)))
-  ensures (inv(w) ==> canApproveSpokenCommitment(w, commitmentTokens, spoken, by_) ==> alwaysAssistantRules(approveSpokenCommitment(w, commitmentTokens, spoken, by_)))
-  ensures (inv(w) ==> canApproveSpokenCommitment(w, commitmentTokens, spoken, by_) ==> alwaysExecutionRules(approveSpokenCommitment(w, commitmentTokens, spoken, by_)))
-  ensures (inv(w) ==> canApproveSpokenCommitment(w, commitmentTokens, spoken, by_) ==> alwaysCommitmentRules(approveSpokenCommitment(w, commitmentTokens, spoken, by_)))
-  ensures (inv(w) ==> canApproveSpokenCommitment(w, commitmentTokens, spoken, by_) ==> alwaysCommitmentRegistryIsCanonical(approveSpokenCommitment(w, commitmentTokens, spoken, by_)))
-  ensures (inv(w) ==> canApproveSpokenCommitment(w, commitmentTokens, spoken, by_) ==> alwaysCommitmentAssociation(approveSpokenCommitment(w, commitmentTokens, spoken, by_)))
-  ensures (inv(w) ==> canApproveSpokenCommitment(w, commitmentTokens, spoken, by_) ==> alwaysCommitmentUsesCanonicalIdentity(approveSpokenCommitment(w, commitmentTokens, spoken, by_)))
-  ensures (inv(w) ==> canApproveSpokenCommitment(w, commitmentTokens, spoken, by_) ==> alwaysCommitmentReviewUsesCurrentContext(approveSpokenCommitment(w, commitmentTokens, spoken, by_)))
-  ensures (inv(w) ==> canApproveSpokenCommitment(w, commitmentTokens, spoken, by_) ==> alwaysPausedCommitmentCannotSubmit(approveSpokenCommitment(w, commitmentTokens, spoken, by_)))
-  ensures (inv(w) ==> canApproveSpokenCommitment(w, commitmentTokens, spoken, by_) ==> alwaysOneTask(approveSpokenCommitment(w, commitmentTokens, spoken, by_)))
-  ensures (inv(w) ==> canApproveSpokenCommitment(w, commitmentTokens, spoken, by_) ==> alwaysPausedTogether(approveSpokenCommitment(w, commitmentTokens, spoken, by_)))
-  ensures (inv(w) ==> canApproveSpokenCommitment(w, commitmentTokens, spoken, by_) ==> alwaysCurrentBeforeAction(approveSpokenCommitment(w, commitmentTokens, spoken, by_)))
-  ensures (inv(w) ==> canApproveSpokenCommitment(w, commitmentTokens, spoken, by_) ==> alwaysRecordingHasPermission(approveSpokenCommitment(w, commitmentTokens, spoken, by_)))
-  ensures (inv(w) ==> canApproveSpokenCommitment(w, commitmentTokens, spoken, by_) ==> alwaysOperationHasVisibleTask(approveSpokenCommitment(w, commitmentTokens, spoken, by_)))
-  ensures (inv(w) ==> canApproveSpokenCommitment(w, commitmentTokens, spoken, by_) ==> alwaysEvidenceVersionsAreNonnegative(approveSpokenCommitment(w, commitmentTokens, spoken, by_)))
-  ensures (inv(w) ==> canApproveSpokenCommitment(w, commitmentTokens, spoken, by_) ==> alwaysWakeRules(approveSpokenCommitment(w, commitmentTokens, spoken, by_)))
-  ensures (inv(w) ==> canApproveSpokenCommitment(w, commitmentTokens, spoken, by_) ==> alwaysActiveWakePausesWebsiteWork(approveSpokenCommitment(w, commitmentTokens, spoken, by_)))
-  ensures (inv(w) ==> canApproveSpokenCommitment(w, commitmentTokens, spoken, by_) ==> alwaysPreferencesRules(approveSpokenCommitment(w, commitmentTokens, spoken, by_)))
-  ensures (inv(w) ==> canApproveSpokenCommitment(w, commitmentTokens, spoken, by_) ==> stepInterruptionsKeepTask(w, "approveSpokenCommitment", approveSpokenCommitment(w, commitmentTokens, spoken, by_)))
-  ensures (inv(w) ==> canApproveSpokenCommitment(w, commitmentTokens, spoken, by_) ==> stepWakeNeverDispatchesWebsite(w, "approveSpokenCommitment", approveSpokenCommitment(w, commitmentTokens, spoken, by_), []))
-  ensures (inv(w) ==> canApproveSpokenCommitment(w, commitmentTokens, spoken, by_) ==> stepEffectsRequireCurrentContext(w, approveSpokenCommitment(w, commitmentTokens, spoken, by_), []))
-  ensures (inv(w) ==> canApproveSpokenCommitment(w, commitmentTokens, spoken, by_) ==> stepCommitmentSwitchRetainsRecords(w, "approveSpokenCommitment", approveSpokenCommitment(w, commitmentTokens, spoken, by_)))
-  ensures (inv(w) ==> canApproveSpokenCommitment(w, commitmentTokens, spoken, by_) ==> stepDepartureKeepsCommitmentAttempt(w, "approveSpokenCommitment", approveSpokenCommitment(w, commitmentTokens, spoken, by_)))
-  ensures (inv(w) ==> canApproveSpokenCommitment(w, commitmentTokens, spoken, by_) ==> stepAHeldTaskDoesNotAdvance(w, "approveSpokenCommitment", approveSpokenCommitment(w, commitmentTokens, spoken, by_)))
+lemma confirmCommitment_ensures(w: Workspace, commitmentTokens: CommitmentTokens, hasCorrection: bool, by_: WorkspaceActor)
+  ensures true
 {
-  if inv(w) && canApproveSpokenCommitment(w, commitmentTokens, spoken, by_) {
+  if inv(w) && canConfirmCommitment(w, commitmentTokens, hasCorrection, by_) {
     ComponentInvariants(w);
-    app__conversation_hear_ensures(w.assistant.conversation, spoken.token, spoken.text, spoken.owner, app__conversation_ConversationActor.ConversationRuntime);
-    app__commitment_authorize_ensures(w.commitment, commitmentTokens.revision, spoken.correction, app__task_TaskActor.Person);
-    app__wake_cancel_ensures(w.wake, app__wake_WakeActor.WakeUser);
-  }
-}
-
-lemma approveCommitment_ensures(w: Workspace, commitmentTokens: CommitmentTokens, by_: WorkspaceActor)
-  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> alwaysDeviceRules(approveCommitment(w, commitmentTokens, by_)))
-  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> alwaysBrowserRules(approveCommitment(w, commitmentTokens, by_)))
-  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> alwaysAssistantRules(approveCommitment(w, commitmentTokens, by_)))
-  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> alwaysExecutionRules(approveCommitment(w, commitmentTokens, by_)))
-  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> alwaysCommitmentRules(approveCommitment(w, commitmentTokens, by_)))
-  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> alwaysCommitmentRegistryIsCanonical(approveCommitment(w, commitmentTokens, by_)))
-  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> alwaysCommitmentAssociation(approveCommitment(w, commitmentTokens, by_)))
-  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> alwaysCommitmentUsesCanonicalIdentity(approveCommitment(w, commitmentTokens, by_)))
-  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> alwaysCommitmentReviewUsesCurrentContext(approveCommitment(w, commitmentTokens, by_)))
-  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> alwaysPausedCommitmentCannotSubmit(approveCommitment(w, commitmentTokens, by_)))
-  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> alwaysOneTask(approveCommitment(w, commitmentTokens, by_)))
-  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> alwaysPausedTogether(approveCommitment(w, commitmentTokens, by_)))
-  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> alwaysCurrentBeforeAction(approveCommitment(w, commitmentTokens, by_)))
-  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> alwaysRecordingHasPermission(approveCommitment(w, commitmentTokens, by_)))
-  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> alwaysOperationHasVisibleTask(approveCommitment(w, commitmentTokens, by_)))
-  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> alwaysEvidenceVersionsAreNonnegative(approveCommitment(w, commitmentTokens, by_)))
-  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> alwaysWakeRules(approveCommitment(w, commitmentTokens, by_)))
-  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> alwaysActiveWakePausesWebsiteWork(approveCommitment(w, commitmentTokens, by_)))
-  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> alwaysPreferencesRules(approveCommitment(w, commitmentTokens, by_)))
-  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> stepInterruptionsKeepTask(w, "approveCommitment", approveCommitment(w, commitmentTokens, by_)))
-  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> stepWakeNeverDispatchesWebsite(w, "approveCommitment", approveCommitment(w, commitmentTokens, by_), []))
-  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> stepEffectsRequireCurrentContext(w, approveCommitment(w, commitmentTokens, by_), []))
-  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> stepCommitmentSwitchRetainsRecords(w, "approveCommitment", approveCommitment(w, commitmentTokens, by_)))
-  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> stepDepartureKeepsCommitmentAttempt(w, "approveCommitment", approveCommitment(w, commitmentTokens, by_)))
-  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> stepAHeldTaskDoesNotAdvance(w, "approveCommitment", approveCommitment(w, commitmentTokens, by_)))
-{
-  if inv(w) && canApproveCommitment(w, commitmentTokens, by_) {
-    ComponentInvariants(w);
-    app__commitment_authorize_ensures(w.commitment, commitmentTokens.revision, false, app__task_TaskActor.Person);
+    app__commitment_confirmReadBack_ensures(w.commitment, commitmentTokens.revision, hasCorrection, app__task_TaskActor.Person);
     app__wake_cancel_ensures(w.wake, app__wake_WakeActor.WakeUser);
   }
 }

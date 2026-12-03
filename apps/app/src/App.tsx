@@ -35,7 +35,7 @@ import { PasswordsApp } from "./PasswordsApp.tsx";
 import { Settings } from "./Settings.tsx";
 import { signalBars } from "./wifi.vibe";
 import { wifiPlugin } from "./surfacePlugin.ts";
-import { homeFilesHint, homeFilesStatus, internetStatusShown, passwordsCard, type SavedPasswords } from "../gen/app__shell.ts";
+import { homePhotosHint, homePhotosStatus, internetStatusShown, passwordsCard, type HomePage, type SavedPasswords } from "../gen/app__shell.ts";
 import {
   RuntimeContext,
   type Runtime,
@@ -87,7 +87,7 @@ const websiteBackEvents: Record<"CancelClearData" | "DismissWebsiteRequest", (r:
   DismissWebsiteRequest: (r) => ({ type: "answer", id: presented(r).id, choice: declineChoice(presented(r).ask) }),
 };
 
-const backEvents: Record<Exclude<BackAction, "Unconsumed" | "PrivatePageBack" | keyof typeof websiteBackEvents>, WorkspaceEvent> = {
+const backEvents: Record<Exclude<BackAction, "Unconsumed" | keyof typeof websiteBackEvents>, WorkspaceEvent> = {
   DismissPopover: { type: "dismissPopover" },
   DismissAddress: { type: "changePage", browserInput: { tag: "DismissAddress" } },
   DismissKeyboard: { type: "interact", input: { tag: "DismissKeyboard" } },
@@ -97,6 +97,11 @@ const backEvents: Record<Exclude<BackAction, "Unconsumed" | "PrivatePageBack" | 
   ShowMainCards: { type: "chooseHomePage", page: "MainCards" },
 };
 
+type CardPage = NonNullable<HomeScreenProps["page"]>;
+const cardPages: Record<HomePage, CardPage> = {
+  MainCards: "MainCards", CallsAndReminders: "FilesCard", PhotosAndMusic: "FilesCard", DocumentsAndRides: "PasswordsCard", DeliveryAndPasswords: "PasswordsCard",
+};
+const homePages: Record<CardPage, HomePage> = { MainCards: "MainCards", FilesCard: "PhotosAndMusic", PasswordsCard: "DeliveryAndPasswords" };
 const lifted = "absolute top-1.5 right-1.5";
 const railClock = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
 const railDate = new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric" });
@@ -120,7 +125,7 @@ const visitHome: WorkspaceEvent = { type: "visit", destination: "Home" };
 const visitCalendar: WorkspaceEvent = { type: "visit", destination: "Calendar" };
 const visitEmail: WorkspaceEvent = { type: "visit", destination: "Email" };
 const visitBrowser: WorkspaceEvent = { type: "visit", destination: "Browser" };
-const visitFiles: WorkspaceEvent = { type: "visit", destination: "Files" };
+const visitPhotos: WorkspaceEvent = { type: "visit", destination: "Photos" };
 const visitPasswords: WorkspaceEvent = { type: "visit", destination: "Passwords" };
 const visitSettings: WorkspaceEvent = { type: "visit", destination: "DeviceSettings" };
 const openGraceEvent: WorkspaceEvent = { type: "openGrace" };
@@ -539,19 +544,19 @@ const selectHomeSlice = (workspace: Workspace | undefined) => {
     canCalendar: enabled(workspace, visitCalendar, "Person"),
     canEmail: enabled(workspace, visitEmail, "Person"),
     canBrowser: enabled(workspace, visitBrowser, "Person"),
-    canFiles: enabled(workspace, visitFiles, "Person"),
+    canFiles: enabled(workspace, visitPhotos, "Person"),
     canPasswords: enabled(workspace, visitPasswords, "Person"),
     canAskGrace: canAskGrace(workspace),
   };
 };
 
-// spec/app/shell.md, "Passwords offers Grace’s help while none are saved, then says only that some are kept on this tablet"
+// spec/app/shell.md, "Passwords says None saved yet with Grace's offer, then only that they are kept on this tablet"
 function passwordsProps(saved: SavedPasswords, open: { disabled: boolean; onClick: () => void }): NonNullable<HomeScreenProps["passwords"]> {
   const view = passwordsCard(saved);
   switch (view) {
     case "PlainPasswords": return open;
-    case "OfferToSave": return { ...open, status: "None saved yet", offer: { message: "Grace offers to save them as you sign in", action: "Add one", onAction: open.disabled ? undefined : open.onClick } };
-    case "KeptOnTablet": return { ...open, status: "Kept only on this tablet", onAdd: open.disabled ? undefined : open.onClick };
+    case "OfferToSave": return { ...open, status: "None saved yet", offer: { message: "Grace can save them when you sign in." } };
+    case "KeptOnTablet": return { ...open, status: "Kept on this tablet", savedLabel: "Kept on this tablet" };
     default: {
       const _exhaustive: never = view;
       return _exhaustive;
@@ -624,7 +629,7 @@ function HomeScreenConnected({
   onAskGrace: (() => void) | undefined;
   extraPage: number;
   onExtraPageChange: (next: number) => void;
-  onPageChange: (page: Workspace["device"]["homePage"]) => boolean;
+  onPageChange: (page: CardPage) => boolean;
 }) {
   const ours = owner === "Ours";
   const nowMs = now.getTime();
@@ -678,12 +683,12 @@ function HomeScreenConnected({
       serviceCards={serviceCards}
       extraPage={extraPage}
       onExtraPageChange={onExtraPageChange}
-      page={slice.homePage}
+      page={cardPages[slice.homePage]}
       onPageChange={onPageChange} />
   );
 }
 
-// spec/app/surface.md, "A Grace control is drawn over the page only after the host routes its rect to Grace"; spec/app/shell.md, "Home cards open their named surface without activating a microphone or controller"; spec/app/shell.md, "Files says No photos yet, and how photos arrive while it holds nothing"; spec/app/shell.md, "Offline, Internet has no status and still opens the browser"; spec/app/calendars.md, "Home’s calendar card says Last updated only while it can’t update, and otherwise what is planned"; spec/app/mailboxes.md, "The Home Email card says No email added yet, Last updated only while it can’t update, or how many are new"
+// spec/app/surface.md, "A Grace control is drawn over the page only after the host routes its rect to Grace"; spec/app/shell.md, "Home cards open their named surface without activating a microphone or controller"; spec/app/shell.md, "Photos says No photos yet, and how photos arrive, while it holds none"; spec/app/shell.md, "Offline, Internet has no status and still opens the browser"; spec/app/calendars.md, "Home’s calendar card says Last updated only while it can’t update, and otherwise what is planned"; spec/app/mailboxes.md, "The Home Email card says No email added yet, Last updated only while it can’t update, or how many are new"
 function HomeSurface({ top, bottom, docked, keyboard, covered, extraPage, onExtraPageChange }: { top: number; bottom: number; docked: boolean; keyboard: number; covered: boolean; extraPage: number; onExtraPageChange: (next: number) => void }) {
   const runtime = useRuntime();
   const slice = useWorkspaceSelector(selectHomeSlice, sameOptionalSlice);
@@ -702,8 +707,8 @@ function HomeSurface({ top, bottom, docked, keyboard, covered, extraPage, onExtr
   const read = useMailContent();
   const updated = useUpdated();
   const now = useMinute();
-  const onPageChange = useCallback((page: Workspace["device"]["homePage"]) => {
-    const event: WorkspaceEvent = { type: "chooseHomePage", page };
+  const onPageChange = useCallback((page: CardPage) => {
+    const event: WorkspaceEvent = { type: "chooseHomePage", page: homePages[page] };
     const allowed = enabled(current(), event, "Person");
     if (allowed) {
       onExtraPageChange(0);
@@ -725,7 +730,7 @@ function HomeSurface({ top, bottom, docked, keyboard, covered, extraPage, onExtr
     calendar: { disabled: !canCalendar, onClick: openSurface("Calendar") },
     email: { disabled: !canEmail, onClick: openSurface("Email") },
     browser: { disabled: !canBrowser, onClick: openSurface("Browser") },
-    files: { disabled: !canFiles, onClick: openSurface("Files") },
+    files: { disabled: !canFiles, onClick: openSurface("Photos") },
     passwords: { disabled: !canPasswords, onClick: openSurface("Passwords") },
   }), [canCalendar, canEmail, canBrowser, canFiles, canPasswords, openSurface]);
 
@@ -743,8 +748,8 @@ function HomeSurface({ top, bottom, docked, keyboard, covered, extraPage, onExtr
   const filesCardProps = useMemo<HomeScreenProps["files"]>(() => ({
     photos,
     document: filesDocument,
-    status: hasFiles && homeFilesStatus(photos.length) === "NoPhotosYet" ? "No photos yet" : undefined,
-    hint: hasFiles && homeFilesHint(photos.length, filesDocument ? 1 : 0) ? "Photos you save from email will appear here." : undefined,
+    status: hasFiles && homePhotosStatus(photos.length) === "NoPhotosYet" ? "No photos yet" : undefined,
+    hint: hasFiles && homePhotosHint(photos.length) ? "Photos your family sends will appear here." : undefined,
     ...visitProps.files,
   }), [photos, filesDocument, hasFiles, visitProps.files]);
 
@@ -995,7 +1000,7 @@ function ActiveSurface({ surface, top, bottom, docked, keyboard, covered, sleepi
       {surface === "Email" && ours && <OverPage className={cn(lifted, besideRail, "z-[2]")} style={boxStyle}><Email {...under(covered)} /></OverPage>}
       {surface === "DeviceSettings" && <OverPage className={cn(lifted, besideRail, "z-[2] max-sm:left-1.5")} style={boxStyle}><SettingsSurface covered={covered} /></OverPage>}
       {surface === "Passwords" && <OverPage className={cn(lifted, besideRail, "z-[2]")} style={boxStyle}><PasswordsSurface covered={covered} /></OverPage>}
-      {surface === "Files" && <OverPage className={cn(lifted, besideRail, "z-[2]")} style={boxStyle}><FilesSurface covered={covered} /></OverPage>}
+      {(surface === "Photos" || surface === "Documents") && <OverPage className={cn(lifted, besideRail, "z-[2]")} style={boxStyle}><FilesSurface covered={covered} /></OverPage>}
       {!ours && (surface === "Email" || surface === "Calendar") && <OverPage className={cn(lifted, besideRail, "z-[2]")} style={boxStyle}><ManagedSurface surface={surface} covered={covered} /></OverPage>}
     </>
   );
@@ -1103,7 +1108,7 @@ function Screen() {
       const now = actions.current();
       if (now.device.readiness !== "Ready") return;
       const requests = website.current();
-      const action = backAction(now.device, now.assistant, now.browser, requests, actions.privateHistory(now.browser.selected));
+      const action = backAction(now.device, now.assistant, now.browser, requests);
       if (action === "CancelClearData" || action === "DismissWebsiteRequest") {
         event.preventDefault();
         void website.send(websiteBackEvents[action](requests));
@@ -1122,7 +1127,6 @@ function Screen() {
       }
       if (action === "Unconsumed") return;
       event.preventDefault();
-      if (action === "PrivatePageBack") return void actions.stepPrivate(now.browser.selected, "HistoryBack");
       if (action === "ShowMainCards") setExtraPage(0);
       void actions.send(backEvents[action]);
     };

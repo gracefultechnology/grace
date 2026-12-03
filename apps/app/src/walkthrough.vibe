@@ -9,8 +9,7 @@ import { captureWebsiteCommand, convertPreparedReview, fillPermitted, journaledT
 import { factsFit, standing, termsFit, type Facts } from "../gen/app__taskKinds.effect.vibe"
 import {
   Machine as Workspaces,
-  canApproveCommitment,
-  canApproveSpokenCommitment,
+  canConfirmCommitment,
   canBeginOnCurrentPage,
   canContinueTask,
   canObserve,
@@ -88,7 +87,7 @@ export service Walkthrough {
   dismissBlocker(target: string): WalkthroughStepOutcome!!
   continueTask(): boolean!!
   stageCommitment(review: CommitWalkthroughReview): boolean!!
-  approveCommitment(token?: number, text?: string): boolean!!
+  approveCommitment(): boolean!!
   declineCommitment(): boolean!!
   checkCommitmentOutcome(): boolean!!
   retryCommitmentSave(): boolean!!
@@ -1115,84 +1114,33 @@ effect function stageTaskCommitment(deps: WalkthroughDeps, review: CommitWalkthr
   return true
 }
 
-effect function approveTaskCommitment(deps: WalkthroughDeps, token?: number, text?: string): boolean!! {
+effect function approveTaskCommitment(deps: WalkthroughDeps): boolean!! {
   const startedAt = try Clock.currentTimeMillis
-  let w0 = try deps.workspace.get()
-  if (w0.commitment.stage === "Guarded" && !w0.commitment.fresh && !w0.commitment.dispatched) {
-    const priorReview = try Ref.get(deps.lastReview)
-    const pendingBefore = try Ref.get(deps.pendingCommit)
-    const fresh = try observeCurrent(deps)
-    const stillThere = fresh !== undefined && pendingBefore !== undefined && fresh.documentId === pendingBefore.documentId &&
-      fresh.targets.some((item) => item.id === pendingBefore.targetId && item.inReach)
-    if (priorReview !== undefined && stillThere && (try stageTaskCommitment(deps, priorReview))) {
-      w0 = try deps.workspace.get()
-    }
-  }
+  const w0 = try deps.workspace.get()
   const tokens = commitmentTokensOf(w0)
-  const spoken = token === undefined ? undefined : { token, text: text ?? "approve", owner: "HumanAudio" as const, complete: true, approves: true, correction: false }
-  const approved = canApproveCommitment(w0, tokens, "Person")
-    ? (deps.workspace.send({ type: "approveCommitment", commitmentTokens: tokens }, sentBy("Person")) catch () => undefined)
-    : spoken !== undefined && canApproveSpokenCommitment(w0, tokens, spoken, "Person")
-      ? (deps.workspace.send({ type: "approveSpokenCommitment", commitmentTokens: tokens, spoken }, sentBy("Person")) catch () => undefined)
-      : undefined
-  if (approved === undefined) return false
-  const submitted = deps.workspace.send({
-    type: "submitCommitment",
-    commitmentTokens: commitmentTokensOf(approved.state),
-  }, sentBy("Actuator")) catch () => undefined
-  const emitted = submitted?.out[0]
-  if (submitted === undefined || emitted === undefined || !currentEffect(submitted.state, emitted, "Actuator")) {
-    return false
-  }
-  const pending = try Ref.getAndSet(deps.pendingCommit, undefined)
-  if (pending === undefined) return false
-  const expiresAt = (try Clock.currentTimeMillis) + 15000
-  const grantId = `grant-${submitted.state.commitment.revision}-${submitted.state.commitment.attempt}-${startedAt}`
-  const tab = activeTab(submitted.state.browser)
-  const id = PageId.make(`tab-${tab.id}`)
-  const command: PageActionCommand = {
-    subaction: "click",
-    snapshotId: pending.snapshotId,
-    nodeId: pending.targetId,
-    taskPolicy: {
-      origin: pending.origin,
-      allowedOrigins: [...new Set([pending.origin, ...pending.allowedOrigins].filter((item) => item.length > 0))],
-      allowSameSiteSubdomains: true,
-      maxConsequence: "stage",
-      expectedSelector: pending.selector,
-      expiresAt,
-      assistantName: "Grace",
-      commitGrant: { grantId, selector: pending.selector, expiresAt },
-      targets: [{ selector: pending.selector, action: "click" }],
-    },
-  }
-  const preSummary = try Ref.get(deps.lastSummary)
-  const preHeading = preSummary?.primaryHeading || pending.heading
-  const preUrl = preSummary?.url || pending.url
-  const execution = deps.page.executePage(id, pending.documentId, command) catch () => undefined
-  const { ok, errText } = actionOutcome(execution)
-  if (ok) try waitForNavigationSettle(deps, true)
-  const after = ok ? (try waitForCommitmentOutcome(deps, pending, preHeading, preUrl)) : undefined
-  if (ok) try recordObservedCommitmentOutcome(deps, after, pending)
-  const summary = after ?? (try Ref.get(deps.lastSummary))
+  const confirmed = canConfirmCommitment(w0, tokens, false, "Person")
+    ? (deps.workspace.send({ type: "confirmCommitment", commitmentTokens: tokens, hasCorrection: false }, sentBy("Person")) catch () => undefined)
+    : undefined
+  const pending = try Ref.get(deps.pendingCommit)
+  const summary = try Ref.get(deps.lastSummary)
   try recordTrace(deps, {
     step: (try Ref.get(deps.trace)).length + 1,
     timestamp: new Date(startedAt).toISOString(),
-    urlOriginPath: originPathOf(summary?.url ?? pending.origin),
+    urlOriginPath: originPathOf(summary?.url ?? pending?.origin ?? ""),
     domRevision: summary?.domRevision ?? 0,
     candidateCount: summary?.controls.length ?? 0,
     blockerKinds: summary ? summary.blockers.map((b) => b.kind) : [],
     darkPatternFlags: summary ? [...summary.darkPatternWarnings] : [],
     action: "approveCommitment",
-    targetRef: pending.targetId,
-    ...(pending.label ? { targetLabel: pending.label } : {}),
+    ...(pending ? { targetRef: pending.targetId } : {}),
+    ...(pending?.label ? { targetLabel: pending.label } : {}),
     consequence: "Commit",
-    gateVerdict: ok && after !== undefined ? "allowed" : "refused",
-    readbackVerified: ok && after !== undefined,
-    ...(ok && after !== undefined ? {} : { reason: errText ?? "Approved commitment execution failed." }),
+    gateVerdict: confirmed !== undefined ? "allowed" : "refused",
+    readbackVerified: false,
+    ...(confirmed !== undefined ? {} : { reason: "Her yes did not match the current read-back." }),
     latencyMs: Math.max(0, (try Clock.currentTimeMillis) - startedAt),
   })
-  return ok && after !== undefined
+  return confirmed !== undefined
 }
 
 export const walkthrough = Layer.provide(
@@ -1235,7 +1183,7 @@ export const walkthrough = Layer.provide(
         return observed !== undefined && (ready.execution.phase !== before.execution.phase || ready.assistant.activity !== before.assistant.activity)
       },
       stageCommitment: (review) => stageTaskCommitment(deps, review),
-      approveCommitment: (token, text) => approveTaskCommitment(deps, token, text),
+      approveCommitment: () => approveTaskCommitment(deps),
       declineCommitment: effect () => {
         try Ref.set(deps.pendingCommit, undefined)
         try Ref.set(deps.lastReview, undefined)

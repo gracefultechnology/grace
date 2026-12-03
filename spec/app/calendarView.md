@@ -1,8 +1,8 @@
 # Calendar views and recurring deletion
 
-`prototype/Grace Prototype.html:1893–1931,2157–2176` defines Week/Month, Today,
-previous/next period, selected-day rows, upcoming previews, event detail and
-Delete only this one / Delete every one / Keep it. This module owns the current
+Camilla's prototype defines Week/Month, Today, previous/next period,
+selected-day rows, Coming up and event detail in `calView`, the form in
+`calForm`, and Delete only this one / Delete every one / Keep it in `calDlg`. This module owns the current
 view and the only live collection of [occurrences](./calendar.md), including
 their drafts and reminder state. Calendar defines the lifecycle; this aggregate
 routes user, store and clock operations to the actual stored values. The runtime
@@ -49,7 +49,7 @@ it never adds a bill the calendar does not have: a new bill enters only through
 the verified import below, which applies the same publishing checks.
 
 A reminder enters the tablet's calendar only, and only by a publish: the
-Reminders form, or Anna's form in the Companion, saves a plan to the
+Reminders form, or Susan's form in the Companion, saves a plan to the
 tablet's store, which publishes each of its times as its own daily series
 with the plan's name, category and family setting. A reminder is never
 published into an email account's calendar, so it never reaches the
@@ -281,25 +281,27 @@ pure def sometimesDetail(v: CalendarView): bool = v.selectedId != ""
 
 ### Coming up lists saved events after the selected day
 
-Below the selected day, Week shows Coming up (`Grace Prototype.html:1914–1916`):
+Below the selected day, Week shows Coming up (`calView`):
 the events of the following days, across the week boundary. The adapter gives
 the interval from the end of the selected day to 14 days later; the UI shows
 the first four by start time. Those 14 days and four rows are the prototype's
 presentation choices. Like the week, it shows only saved, undeleted events of
-this calendar, with the committed fields of an event being edited.
+this calendar, with the committed fields of an event being edited, and never
+a reminder: reminders live in Reminders.
 
 ```quint
 pure def upcomingOccurrences(v: CalendarView, fromTime: int, untilTime: int): List[C::Calendar] =
-  C::visibleEntries(v.entries, v.owner, v.calendarId, fromTime, untilTime)
+  C::visibleEntries(v.entries, v.owner, v.calendarId, fromTime, untilTime).select(c => c.identity.kind != C::Reminder)
 pure def lawComingUpShowsSavedEvents(v: CalendarView, query: C::ViewQuery): bool =
   upcomingOccurrences(v, query.fromTime, query.untilTime).every(c =>
-    c.hasSaved and c.phase != C::Deleted and c.identity.owner == v.owner and c.identity.calendarId == v.calendarId)
+    c.hasSaved and c.phase != C::Deleted and c.identity.owner == v.owner and c.identity.calendarId == v.calendarId and
+    c.identity.kind != C::Reminder)
 ```
 
 ## Story: Edit the selected occurrence and receive its reminders
 
-> As a user, I want the event I edit, save, snooze or dismiss to be the same
-> event I see in my calendar, without a second stale copy continuing its work.
+> As a user, I want the event I edit, save or put off to be the same event I
+> see in my calendar, without a second stale copy continuing its work.
 
 ### Owned occurrence actions preserve one identity and one reminder lifecycle
 
@@ -317,11 +319,11 @@ New unsaved entries disappear on Cancel and retire their occurrence IDs, so an
 old save callback cannot target a new draft with the same ID. Store acknowledgments name the current
 approved revision, and clock events target the canonical occurrence ID rather
 than a captured state. Reminder changes need no artificial content revision.
-The Add form makes a New appointment only (`Grace Prototype.html:1918`); the
+The Add form makes a New appointment only (`calForm`); the
 person cannot make up a bill's identity. A bill occurrence enters only by a
 verified import. A new entry, from Add or from Grace's confirmed proposal, may
 be marked important, by the form's Important switch or by the proposal she
-agreed to, and has a positive length, the prototype's one hour by default (`Grace Prototype.html:2172`),
+agreed to, and has a positive length, the prototype's one hour by default (`axClick`'s `formsave`),
 which edits then keep; it carries no reminder's plan, since a reminder enters
 only by a publish. A form change applies through Calendar's `formDetails`.
 The important mark belongs to the whole repeating event, as the prototype
@@ -330,14 +332,16 @@ event, which repeats on every matching day): editing a repeating event starts
 from its series' settings, mark included, and a series save marks or unmarks
 every member.
 
-Dismiss on the Home banner or the reminder toast reaches the row whether or not
-Calendar is open or that event is selected, and even while a Save of that event
-awaits its storage result: dismissing changes only the reminder, and that save
-then schedules the reminder afresh from what it commits. Like every change to a
-row, Dismiss waits while a deletion question is open, a deletion is being
-stored or a failed deletion is still showing. Her answer to a due reminder,
+Later on the Home banner reaches the row whether or not Calendar is open or
+that event is selected, and even while a Save of that event awaits its
+storage result: putting it off changes only the reminder, and that save then
+schedules the reminder afresh from what it commits. Like every change to a
+row, Later waits while a deletion question is open, a deletion is being
+stored or a failed deletion is still showing. How she gets to an
+appointment is chosen in its open detail; the store links and unlinks its
+ride wherever she is. Her answer to a due reminder,
 I did it or the tap that confirms Not today, likewise reaches its row from the
-sheet wherever she is. Anna's answer in the Companion reaches it through the
+sheet wherever she is. Susan's answer in the Companion reaches it through the
 store, and the clock asks again and marks a reminder missed. Every other
 change by the person needs the event's own open form or detail, with no
 approved Save awaiting its result.
@@ -348,7 +352,8 @@ type OccurrenceAction = BeginEditing | ChangeDetails({ details: C::EntryDetails 
   ApproveEntry({ revision: int }) | EntryStored({ revision: int, succeeded: bool }) |
   EntryOutdated({ revision: int, latest: C::EntryDetails, version: str }) |
   AdvanceClock({ now: int }) | ShowDueReminder | SnoozeReminder({ until: int }) | DismissReminder |
-  RemindAgain | MarkMissed | MarkDone({ how: C::HowConfirmed }) | SkipReminder({ skipHow: C::HowConfirmed })
+  RemindAgain | MarkMissed | MarkDone({ how: C::HowConfirmed }) | SkipReminder({ skipHow: C::HowConfirmed }) |
+  ChooseGettingThere({ way: C::GettingThere }) | RideLinked({ pickUpAt: int }) | RideUnlinked
 pure def mayChangeEntry(c: C::Calendar, command: OccurrenceAction, by: ViewActor): bool = match command {
   | BeginEditing => by == ViewUser and C::canBeginEdit(c, C::CalendarUser)
   | ChangeDetails(_) => by == ViewUser and C::canEdit(c, C::CalendarUser)
@@ -368,6 +373,9 @@ pure def mayChangeEntry(c: C::Calendar, command: OccurrenceAction, by: ViewActor
       (by == ViewStore and C::canMarkDone(c, answer.how, C::CalendarStore))
   | SkipReminder(answer) => (by == ViewUser and C::canSkipReminder(c, answer.skipHow, C::CalendarUser)) or
       (by == ViewStore and C::canSkipReminder(c, answer.skipHow, C::CalendarStore))
+  | ChooseGettingThere(choice) => by == ViewUser and C::canChooseGettingThere(c, choice.way, C::CalendarUser)
+  | RideLinked(ride) => by == ViewStore and C::canLinkRide(c, ride.pickUpAt, C::CalendarStore)
+  | RideUnlinked => by == ViewStore and C::canUnlinkRide(c, C::CalendarStore)
 }
 pure def changeEntry(c: C::Calendar, command: OccurrenceAction): C::Calendar = match command {
   | BeginEditing => C::beginEdit(c, C::CalendarUser)
@@ -385,6 +393,9 @@ pure def changeEntry(c: C::Calendar, command: OccurrenceAction): C::Calendar = m
   | MarkMissed => C::markMissed(c, C::CalendarClock)
   | MarkDone(answer) => C::markDone(c, answer.how, C::CalendarUser)
   | SkipReminder(answer) => C::skipReminder(c, answer.skipHow, C::CalendarUser)
+  | ChooseGettingThere(choice) => C::chooseGettingThere(c, choice.way, C::CalendarUser)
+  | RideLinked(ride) => C::linkRide(c, ride.pickUpAt, C::CalendarStore)
+  | RideUnlinked => C::unlinkRide(c, C::CalendarStore)
 }
 pure def ownedEntryResult(v: CalendarView, c: C::Calendar, command: OccurrenceAction): C::Calendar =
   match command {
@@ -412,6 +423,7 @@ pure def createOccurrence(v: CalendarView, entry: EntrySeed, by: ViewActor): Cal
   { ...v, entries: v.entries.append(C::create(C::initial, entry.identity, entry.details, C::CalendarUser)),
     selectedId: entry.identity.occurrenceId, picker: NoPicker }
 pure def reachesFromAnywhere(command: OccurrenceAction): bool = match command {
+  | SnoozeReminder(_) => true
   | DismissReminder => true
   | MarkDone(_) => true
   | SkipReminder(_) => true
@@ -648,7 +660,7 @@ pure val createdValues = Set(
 ### An exact confirmed appointment enters the calendar without opening it
 
 Grace can propose an appointment while the person stays on Home or another
-screen (`Grace Prototype.html:2105–2106,2133–2137`). The displayed question
+screen (`canned`, `axApply`). The displayed question
 owns one immutable proposal until it is confirmed, corrected or cancelled.
 An open Calendar may show that proposal as an unsaved preview. It has no
 scheduled reminder and cannot start a write.
@@ -831,7 +843,7 @@ pure def lawImportedBillHasVerifiedKey(v: CalendarView, entry: EntrySeed, billEv
 ### Saving a repeating event updates its whole series through the same form
 
 The prototype edits the recurring event, not an isolated repetition
-(`Grace Prototype.html:1894,2165,2171`). The one form and one Save choice apply
+(`evOn`, `calForm`). The one form and one Save choice apply
 to the series without an added scope question. Each series has one versioned
 definition. Opening Edit uses that definition's original anchor date and
 settings, as the prototype does, rather than silently moving the anchor to
@@ -929,7 +941,7 @@ pure def sometimesSeriesStopped(v: CalendarView): bool = v.series.some(s => s.de
 
 ### Closing Calendar cancels unsubmitted edits and retains submitted writes
 
-Close follows the prototype's existing behavior (`Grace Prototype.html:2156`):
+Close follows the prototype's existing behavior (`calView`'s header):
 cancel an unapproved form, clear detail and the deletion question, and return Home.
 A never-saved occurrence is removed and its ID retired; an existing occurrence
 keeps its committed data. This is the owning Calendar route the shell invokes
@@ -961,27 +973,28 @@ pure def sometimesCalendarClosed(v: CalendarView): bool = not(v.opened) and v.ow
 
 ## Story: See a due reminder and open its event
 
-> As a user, I want a due reminder to tell me what is coming wherever I am, and
-> See details to take me straight to that event without dismissing it.
+> As Margaret, I want an appointment's heads-up to tell me what is coming
+> wherever I am, See details to take me straight to that event without
+> putting the heads-up away, and Later to bring it back nearer the time.
 
-### A shown reminder appears on Home or as a toast and See details opens its event
+### A shown reminder appears on Home or as a notice and See details opens its event
 
-On Home, a shown reminder is the banner with the bell, the event's title, its
-day, time and place, See details and Dismiss
-(`Grace Prototype.html:1865–1871`). The banner is hidden while Grace is
-expanded or the tablet sleeps. On any other screen it arrives as the toast
-"Reminder: " followed by the title, the day in lower case, "at" and the time,
-with no comma (`Grace Prototype.html:2275`). See details opens
-Calendar on that exact occurrence's detail (`Grace Prototype.html:2228`). It is
-refused while a form is being edited or a deletion is being stored, so it never
-discards an edit. It leaves the reminder shown (clearing only any
-`ChangedElsewhere` note on that occurrence, like `openOccurrence`); Dismiss on
-the banner, toast or detail dismisses it, and Snooze in the detail hides it and
-shows it again ten minutes later. This deliberately departs from the prototype,
-whose See details also clears the banner (`X.banner=null`,
-`Grace Prototype.html:2228`): the story asks that opening the event not dismiss
-its reminder, so the banner is back on Home until the person dismisses it. The
-detail is the ordinary one, so Back returns to the calendar.
+On Home, a shown heads-up is `drawBanner`'s banner with the bell, the
+event's title, its day, time and place, See details and Later. Its second
+line names the ride when one is linked ("Tomorrow at 10 am · Ride at 9:20
+am"). The banner is hidden while Grace is expanded or the tablet sleeps. On
+any other screen it arrives as the notice "Reminder: " followed by the
+title, the day in lower case, "at" and the time, with no comma. See details
+opens Calendar on that exact occurrence's detail. It is refused while a form
+is being edited or a deletion is being stored, so it never discards an edit.
+It leaves the reminder shown (clearing only any `ChangedElsewhere` note on
+that occurrence, like `openOccurrence`); Later on the banner or notice puts
+it off as Calendar's Later says, an hour before the start, then fifteen
+minutes before, then for good. The detail has no Snooze or Dismiss. This
+departs from the prototype, whose See details also clears the banner (its
+`bandetail`): the story asks that opening the event not put its heads-up
+away, so the banner is back on Home until she answers it. The detail is the
+ordinary one, so Back returns to the calendar.
 
 ```quint
 pure def shownReminders(v: CalendarView): List[C::Calendar] = v.entries.select(c => c.reminder == C::ReminderShown)
@@ -1010,7 +1023,7 @@ pure def sometimesReminderOpened(v: CalendarView): bool =
 
 The prototype has no bill in Calendar, so this follows its event detail: Open
 bill sits in the detail's action row beside Edit and Delete
-(`Grace Prototype.html:1903`), and the status line shows the payment
+(`calView`'s detail), and the status line shows the payment
 aggregate's visible outcome from the handoff registry, Unknown when that record
 is unavailable. Open bill asks the handoff registry to open the bill; it never
 pays, schedules or approves anything. It is offered only for the open, selected,

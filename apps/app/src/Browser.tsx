@@ -3,19 +3,17 @@
 import { AddressBar, BrowserPageState, BrowserTabStrip, BrowserToolbar, BrowserWindow, Button, NewTabPage } from "@repo/ui";
 import { CircleHelp } from "lucide-react";
 import { type ComponentProps, useCallback, useMemo, useRef, useState } from "react";
-import { canStepPrivate, type HistoryDirection } from "../gen/app__deviceKeys.ts";
 import type { Setup } from "../gen/app__setup.ts";
-import { historyFor, pageShows, type PageLayer } from "../gen/app__surface.ts";
+import { pageShows } from "../gen/app__surface.ts";
 import { type BrowserInput, type PrivateInboxVisit, canOpenPrivateVerificationApp, canWatchPrivateInbox } from "../gen/app__browserControls.ts";
 import { type Browser as BrowserModel, type Load, type Tab, type TypedAddress, activeTab, addressDestination, overflowTabs, pageView, showsSecureIndicator, tabUrl, visibleTabs } from "../gen/app__browser.ts";
-import type { Workspace } from "../gen/app__workspace.ts";
 import { parseBrowserAddressInput } from "@elizaos/os-bridges";
 import { networkStepEvent } from "./noInternet.ts";
 import { OverPage, PageArea } from "./PageLayer.tsx";
 import { useWatch } from "./pageWatch.ts";
 import { watchInboxArrival } from "./inboxArrival.vibe";
 import { Part, type VerificationAppHandoff } from "./page.vibe";
-import { useDraft, useGraceHand, usePageLayerSelector, usePasswordGuide, useRuntime, useSetupSelector, useWorkspace } from "./useApp.ts";
+import { useDraft, useGraceHand, usePasswordGuide, useRuntime, useSetupSelector, useWorkspace } from "./useApp.ts";
 import type { PrivateVerificationApp } from "./surfacePlugin.ts";
 import { site } from "./origin.ts";
 import { WebsiteRequests } from "./WebsiteRequests.tsx";
@@ -167,31 +165,21 @@ const selectPrivateInboxKey = (account: Setup | undefined): string => {
 type PrivateToolbarProps = {
   active: Tab;
   browser: BrowserModel;
-  device: Workspace["device"];
   edit: (input: BrowserInput) => void;
-  step: (direction: HistoryDirection) => void;
   navigate: (tab: number, address: string) => Promise<boolean>;
   openVerificationApp: ((app: PrivateVerificationApp) => Promise<VerificationAppHandoff>) | undefined;
   openInbox: SignInHelpProps["openInbox"];
 };
 
-const sameHistory = (
-  a: ReturnType<typeof historyFor> | undefined,
-  b: ReturnType<typeof historyFor> | undefined,
-) => a === b || (a !== undefined && b !== undefined && a.back === b.back && a.forward === b.forward);
-
-function PrivateToolbar({ active, browser, device, edit, step, navigate, openVerificationApp, openInbox }: PrivateToolbarProps) {
+function PrivateToolbar({ active, browser, edit, navigate, openVerificationApp, openInbox }: PrivateToolbarProps) {
   const fieldRef = useRef<HTMLInputElement>(null);
   const helpButtonRef = useRef<HTMLButtonElement>(null);
   const [draft, setDraft] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | undefined>(undefined);
   const inboxKey = useSetupSelector(selectPrivateInboxKey);
-  const selectHistory = useCallback((layer: PageLayer | undefined) => (layer ? historyFor(layer, active.id) : undefined), [active.id]);
-  const history = usePageLayerSelector(selectHistory, sameHistory);
   const [help, setHelp] = useState<{ revision: number; loadVersion: number }>();
   const helpAvailable = draft === null && openVerificationApp !== undefined;
   const currentHelp = helpAvailable && help?.revision === browser.revision && help.loadVersion === active.loadVersion ? help : undefined;
-  const offered = (direction: HistoryDirection) => history !== undefined && canStepPrivate(device, browser, history, direction);
   const go = () => {
     if (draft === null || secureOrigin(draft) === "") {
       setNotice("Enter a secure website address beginning with https://.");
@@ -208,8 +196,8 @@ function PrivateToolbar({ active, browser, device, edit, step, navigate, openVer
   };
   return (
     <>
-      <BrowserToolbar className="pointer-events-auto" canGoBack={offered("HistoryBack")} canGoForward={offered("HistoryForward")} canGo={draft !== null}
-        reloadable onReload={() => edit({ tag: "Reload" })} onBack={() => step("HistoryBack")} onForward={() => step("HistoryForward")}
+      <BrowserToolbar className="pointer-events-auto" canGoBack={false} canGoForward={false} canGo={draft !== null}
+        reloadable onReload={() => edit({ tag: "Reload" })}
         onGo={go} trailing={helpAvailable ? (
           <Button ref={helpButtonRef} variant="capsule" size="pill" aria-expanded={currentHelp !== undefined} onClick={() => {
             setHelp(currentHelp ? undefined : { revision: browser.revision, loadVersion: active.loadVersion });
@@ -230,7 +218,7 @@ function PrivateToolbar({ active, browser, device, edit, step, navigate, openVer
 export function Browser(props: Pick<ComponentProps<"section">, "style" | "inert" | "aria-hidden">) {
   const strip = useWatch(tabStrip);
   const { guide } = usePasswordGuide();
-  const { workspace, can, send, current, closeBrowser, navigatePrivate, stepPrivate, openPrivateVerificationApp, opensWebsites } = useWorkspace();
+  const { workspace, can, send, current, closeBrowser, navigatePrivate, openPrivateVerificationApp, opensWebsites } = useWorkspace();
   const browser = workspace?.browser;
   const active = browser && activeTab(browser);
   const hand = useGraceHand();
@@ -278,8 +266,8 @@ export function Browser(props: Pick<ComponentProps<"section">, "style" | "inert"
           onSelectTab={(id) => edit({ tag: "SelectTab", id })} onCloseTab={(id) => edit({ tag: "CloseTab", id })}
           onNewTab={() => edit({ tag: "NewTab" })} onCloseBrowser={() => { if (can({ type: "closeBrowser" })) void closeBrowser(); }} />
       }
-      toolbar={active.manualSignIn ? <PrivateToolbar key={active.id} active={active} browser={browser} device={workspace.device} edit={edit} navigate={navigatePrivate}
-        step={(direction) => void stepPrivate(active.id, direction)} openInbox={can(email) ? openConnectedInbox : undefined}
+      toolbar={active.manualSignIn ? <PrivateToolbar key={active.id} active={active} browser={browser} edit={edit} navigate={navigatePrivate}
+        openInbox={can(email) ? openConnectedInbox : undefined}
         openVerificationApp={pageShows(workspace.device, workspace.assistant) && canOpenPrivateVerificationApp(browser, active.id, browser.revision, "BrowserControlUser") ? (app) => openPrivateVerificationApp(active.id, browser.revision, app) : undefined} /> : (
         <BrowserToolbar className="pointer-events-auto" canGoBack={offered({ tag: "Back" })} canGoForward={offered({ tag: "Forward" })} canGo={offered(going)}
           reloadable={activeUrl !== ""} onReload={() => edit({ tag: "Reload" })}

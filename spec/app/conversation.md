@@ -471,8 +471,9 @@ Grace receives only a fixed status when such mail is open. The message
 provides no sender, subject, preview, body, attachment details or target
 to Grace and cannot satisfy a guided email read. The person can still read
 the mail in Email and enter requested information directly on the website.
-While private sign-in is active, Grace receives no ambient inbox, mail
-account, target or mail activity information. Other detected private text is
+While a password or sign-in code box on the website has focus, Grace
+receives nothing of the page and no ambient inbox, mail account, target or
+mail activity information. Other detected private text is
 masked before sending. Each thing told keeps to its own line.
 
 ```quint

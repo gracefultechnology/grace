@@ -18,9 +18,8 @@ Grace's own browser. Networks that ask for an account and old WEP networks are n
 listed: Grace cannot join them, and a tablet she manages has no Android
 Wi-Fi screen to send the person to. Grace handles the four outcomes of her
 own join call. Network
-names, credentials and fixed delays in
-`prototype/Grace Prototype.html:1994–2036,2217–2227` are demo data, not
-policy. No password, account password, library-card number or PIN enters
+names, credentials and fixed delays in the prototype's Wi-Fi page and rail
+popover (`setView`, `drawPop`) are demo data, not policy. No password, account password, library-card number or PIN enters
 this model.
 
 ## Story: Join the network I choose

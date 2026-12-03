@@ -22,10 +22,11 @@ import { VoiceNoticeDialog } from "./VoiceNoticeDialog.tsx";
 import { Wifi, WifiHelp } from "./Wifi.tsx";
 
 const names: Record<SettingsPage, PageName> = {
-  TextSizeSettings: "text-size", BrightnessSettings: "brightness", VoiceSettings: "voice", NetworkSettings: "wifi", NetworkHelpSettings: "wifi", AccountSettings: "account", EmailCalendarSettings: "email-calendar", AboutSettings: "about",
+  TextSizeSettings: "text-size", BrightnessSettings: "brightness", VoiceSettings: "voice", NetworkSettings: "wifi", NetworkHelpSettings: "wifi", AccountSettings: "account", EmailCalendarSettings: "email-calendar", PeopleWhoHelpSettings: "about", RememberedSettings: "about", AboutSettings: "about",
 };
 const pages = [...new Set(Object.values(names))];
-const pageEntries = (Object.entries(names) as [SettingsPage, PageName][]).filter(([page]) => page !== "NetworkHelpSettings");
+const unbuilt: readonly SettingsPage[] = ["NetworkHelpSettings", "PeopleWhoHelpSettings", "RememberedSettings"];
+const pageEntries = (Object.entries(names) as [SettingsPage, PageName][]).filter(([page]) => !unbuilt.includes(page));
 const navTargets = new Map(pageEntries.map(([p, name]) => [`nav-${p}`, name]));
 
 const textSizes: Readonly<Record<TextSize, string>> = { Smaller: "Smaller", StandardText: "Normal", Larger: "Larger", Largest: "Largest" };
