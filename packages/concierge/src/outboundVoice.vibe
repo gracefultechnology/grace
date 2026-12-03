@@ -1,12 +1,14 @@
 // spec/concierge/outboundVoice.md, "Story: Place outbound calls from an A-attested shared pool without spoofing or a dedicated agent number"; spec/concierge/outboundVoice.md, "Outbound calls use only the unpublished A-attested shared DID pool and retain zero seconds of raw audio"; spec/concierge/outboundVoice.md, "Story: Disclose AI identity and transcription consent before conversation"; spec/concierge/outboundVoice.md, "Mandatory AI and all-party transcription disclosure precedes any active conversation"; spec/concierge/outboundVoice.md, "Story: Handle clinic hold queues, warm conferences and zero-PHI voicemails"; spec/concierge/outboundVoice.md, "Hold-Monitor pauses LLM inference, warm conference bridges only after disclosure and voicemails exclude all PHI"
+import type { Sender } from "../gen/_machine.ts"
 import {
   type CloudEndpoint,
   type PhiEnclaveRejected,
   PhiEnclaveService,
   type PhiRouteDenied,
   detectPhiLeak,
+  platformSentBy,
 } from "@repo/platform"
-import { type AuditActor, type AuditLogRejected, AuditLogService, type AuditResultKind } from "@repo/shared"
+import { type AuditLogRejected, AuditLogService, type AuditResultKind, sentBy as sharedSentBy } from "@repo/shared"
 import {
   type AttestationLevel,
   type CallPhase,
@@ -80,7 +82,7 @@ export type PlaceOutboundCallRequest = {
   readonly destinationRef: string
   readonly brandedReason: string
   readonly phiDetail: SecretPhiCallDetail
-  readonly by: VoiceActor
+  readonly by: Sender<VoiceActor>
 }
 
 export type PlacedOutboundCallResult = {
@@ -91,7 +93,7 @@ export type PlacedOutboundCallResult = {
 export type DeliverDisclosureRequest = {
   readonly householdId: string
   readonly disclosureText?: string
-  readonly by: VoiceActor
+  readonly by: Sender<VoiceActor>
 }
 
 export type DeliverDisclosureResult = {
@@ -110,7 +112,7 @@ export type BridgeWarmConferenceRequest = {
   readonly kmsHouseholdId?: number
   readonly baaExecuted?: boolean
   readonly participantRef: string
-  readonly by: VoiceActor
+  readonly by: Sender<VoiceActor>
 }
 
 export type BridgeWarmConferenceResult = {
@@ -121,7 +123,7 @@ export type BridgeWarmConferenceResult = {
 export type LeaveVoicemailRequest = {
   readonly householdId: string
   readonly callbackDisplay: string
-  readonly by: VoiceActor
+  readonly by: Sender<VoiceActor>
 }
 
 export type LeaveVoicemailResult = {
@@ -134,15 +136,15 @@ export type EndCallResult = {
   readonly receipt?: HangupReceipt
 }
 
-function voiceAuditActor(by: VoiceActor): AuditActor {
-  return match (by) {
+function voiceAuditActor(by: Sender<VoiceActor>) {
+  return sharedSentBy(match (by) {
     when "SeniorOwner": "AuditSenior";
     when "PrimaryCaregiver": "AuditPrimaryCaregiver";
     when "ConciergeAi": "AuditConcierge";
     when "ConciergeHuman": "AuditConcierge";
     when "CalleeParty": "AuditEnclaveService";
     when "CarrierSystem": "AuditEnclaveService";
-  }
+  })
 }
 
 function consentAuditCode(choice: ConsentState): string {
@@ -177,16 +179,16 @@ export service OutboundVoicePoolService {
   state(): OutboundCall!!
   activeCallRef(): (string | undefined)!!
   placeOutboundCall(req: PlaceOutboundCallRequest): PlacedOutboundCallResult!OutboundVoiceError
-  handlePoolInboundCall(householdId: string, inboundKind: InboundKind, by: VoiceActor): OutboundCall!(OutboundVoiceRejected | AuditLogRejected)
+  handlePoolInboundCall(householdId: string, inboundKind: InboundKind, by: Sender<VoiceActor>): OutboundCall!(OutboundVoiceRejected | AuditLogRejected)
   deliverOpeningDisclosure(req: DeliverDisclosureRequest): DeliverDisclosureResult!(OutboundVoiceRejected | ProviderBoundaryError | AuditLogRejected)
-  recordCalleeConsent(householdId: string, choice: ConsentState, by: VoiceActor): OutboundCall!(OutboundVoiceRejected | AuditLogRejected)
-  enterHoldMonitor(householdId: string, by: VoiceActor): HoldMonitorToggleResult!(OutboundVoiceRejected | ProviderBoundaryError | AuditLogRejected)
-  advanceHoldTick(householdId: string, minutes: number, by: VoiceActor): OutboundCall!(OutboundVoiceRejected | AuditLogRejected)
-  resumeFromHold(householdId: string, by: VoiceActor): HoldMonitorToggleResult!(OutboundVoiceRejected | ProviderBoundaryError | AuditLogRejected)
-  escalateCallToHuman(householdId: string, by: VoiceActor): OutboundCall!(OutboundVoiceRejected | AuditLogRejected)
+  recordCalleeConsent(householdId: string, choice: ConsentState, by: Sender<VoiceActor>): OutboundCall!(OutboundVoiceRejected | AuditLogRejected)
+  enterHoldMonitor(householdId: string, by: Sender<VoiceActor>): HoldMonitorToggleResult!(OutboundVoiceRejected | ProviderBoundaryError | AuditLogRejected)
+  advanceHoldTick(householdId: string, minutes: number, by: Sender<VoiceActor>): OutboundCall!(OutboundVoiceRejected | AuditLogRejected)
+  resumeFromHold(householdId: string, by: Sender<VoiceActor>): HoldMonitorToggleResult!(OutboundVoiceRejected | ProviderBoundaryError | AuditLogRejected)
+  escalateCallToHuman(householdId: string, by: Sender<VoiceActor>): OutboundCall!(OutboundVoiceRejected | AuditLogRejected)
   bridgeWarmConference(req: BridgeWarmConferenceRequest): BridgeWarmConferenceResult!OutboundVoiceError
   leaveZeroPhiVoicemail(req: LeaveVoicemailRequest): LeaveVoicemailResult!(OutboundVoiceRejected | OutboundVoicePolicyError | ProviderBoundaryError | AuditLogRejected)
-  endCall(householdId: string, by: VoiceActor): EndCallResult!(OutboundVoiceRejected | ProviderBoundaryError | AuditLogRejected)
+  endCall(householdId: string, by: Sender<VoiceActor>): EndCallResult!(OutboundVoiceRejected | ProviderBoundaryError | AuditLogRejected)
 }
 
 export const outboundVoicePoolFromMachine = Layer.effect(
@@ -199,8 +201,8 @@ export const outboundVoicePoolFromMachine = Layer.effect(
     const callRefState = try Ref.make<string | undefined>(undefined)
     const gate = try Semaphore.make(1)
 
-    effect function sendVoiceSafe(event: VoiceEvent, by: VoiceActor) {
-      return callMachine.send(event, by) catch effect (err) => {
+    effect function sendVoiceSafe(event: VoiceEvent, by: Sender<VoiceActor>) {
+      return callMachine.send<VoiceEvent>(event, by) catch effect (err) => {
         throw redactVoiceRejected(err)
       }
     }
@@ -208,13 +210,13 @@ export const outboundVoicePoolFromMachine = Layer.effect(
     effect function logVoice(
       householdId: string,
       actionCode: string,
-      by: VoiceActor,
+      by: Sender<VoiceActor>,
       resultKind: AuditResultKind = "AllowAudit",
     ) {
       return try audit.append({ householdId, category: "VoiceCall", resultKind, actionCode, by: voiceAuditActor(by) })
     }
 
-    effect function requireVoiceHousehold(householdId: string, by: VoiceActor) {
+    effect function requireVoiceHousehold(householdId: string, by: Sender<VoiceActor>) {
       return try requireAuditHouseholdId(audit, householdId, "VoiceCall", voiceAuditActor(by))
     }
 
@@ -227,7 +229,7 @@ export const outboundVoicePoolFromMachine = Layer.effect(
     effect function sendVoiceAudited(
       householdId: string,
       event: VoiceEvent,
-      by: VoiceActor,
+      by: Sender<VoiceActor>,
       actionCode: string,
       resultKind: AuditResultKind = "AllowAudit",
     ) {
@@ -246,7 +248,7 @@ export const outboundVoicePoolFromMachine = Layer.effect(
     effect function commitWithCallRef<R>(
       cleanHousehold: string,
       event: VoiceEvent,
-      by: VoiceActor,
+      by: Sender<VoiceActor>,
       actionCode: string,
       runProvider: (callRef: string) => R!ProviderBoundaryError,
       clearRef = false,
@@ -266,8 +268,8 @@ export const outboundVoicePoolFromMachine = Layer.effect(
     effect function gatedCallRefStep<R>(
       householdId: string,
       event: VoiceEvent,
-      by: VoiceActor,
-      guard: (current: OutboundCall, actor: VoiceActor) => boolean,
+      by: Sender<VoiceActor>,
+      guard: (current: OutboundCall, actor: Sender<VoiceActor>) => boolean,
       actionCode: string,
       runProvider: (callRef: string) => R!ProviderBoundaryError,
       clearRef = false,
@@ -306,7 +308,7 @@ export const outboundVoicePoolFromMachine = Layer.effect(
               kmsHousehold: req.kmsHouseholdId ?? 0,
               endpoint: req.voiceEndpoint ?? "TelnyxBaaSip",
               baaExecuted: req.baaExecuted === true,
-              by: "HouseholdMember",
+              by: platformSentBy("HouseholdMember"),
             })
             const phiMarker = req.phiDetail.trim() !== "" ? "[REDACTED_PHI]" : ""
             const preview = previewPlaceOutboundCall(current, source, attestation, brandedReason, phiMarker, req.by)
@@ -384,7 +386,7 @@ export const outboundVoicePoolFromMachine = Layer.effect(
               kmsHousehold: req.kmsHouseholdId ?? 0,
               endpoint: "LiveKitBaaSfu",
               baaExecuted: req.baaExecuted === true,
-              by: "HouseholdMember",
+              by: platformSentBy("HouseholdMember"),
             })
             return try commitWithCallRef(cleanHousehold, { type: "bridgeWarmConference" }, req.by, "outbound_voice_warm_conference_bridged", (ref) => provider.bridgeConference(ref, req.participantRef))
           },

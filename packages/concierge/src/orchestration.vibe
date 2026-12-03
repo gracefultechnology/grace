@@ -1,5 +1,6 @@
 // spec/concierge/orchestration.md, "Story: Scope and execute a concierge request with explicit approval"; spec/concierge/orchestration.md, "No spend or submission occurs without approval of the current quote"; spec/concierge/orchestration.md, "Story: Lock uncertain outcomes and complete only on observed confirmation"; spec/concierge/orchestration.md, "Uncertain submissions block duplicate execution until an authoritative outcome is observed"
-import { type AuditActor, type AuditCategory, type AuditLogRejected, AuditLogService, type AuditResultKind } from "@repo/shared"
+import type { Sender } from "../gen/_machine.ts"
+import { type AuditCategory, type AuditLogRejected, AuditLogService, type AuditResultKind, sentBy as sharedSentBy } from "@repo/shared"
 import {
   type CarePlanMode,
   type ConciergeActor,
@@ -44,51 +45,51 @@ export type IntakeTaskRequest = {
   readonly vaultSlice: ContextSlice
   readonly budgetCapCents: number
   readonly requestsVault: boolean
-  readonly by: ConciergeActor
+  readonly by: Sender<ConciergeActor>
 }
 
 export type PresentQuoteRequest = {
   readonly householdId: string
   readonly amountCents: number
   readonly evidenceRef: string
-  readonly by: ConciergeActor
+  readonly by: Sender<ConciergeActor>
 }
 
 export type QuoteRevisionRequest = {
   readonly householdId: string
   readonly rev: number
-  readonly by: ConciergeActor
+  readonly by: Sender<ConciergeActor>
 }
 
 export type ObserveOutcomeRequest = {
   readonly householdId: string
   readonly confirmed: boolean
   readonly confirmationRef: string
-  readonly by: ConciergeActor
+  readonly by: Sender<ConciergeActor>
 }
 
-function toAuditActor(by: ConciergeActor): AuditActor {
-  return match (by) {
+function toAuditActor(by: Sender<ConciergeActor>) {
+  return sharedSentBy(match (by) {
     when "SeniorOwner": "AuditSenior";
     when "PrimaryCaregiver": "AuditPrimaryCaregiver";
     when "CaregiverEditor": "AuditCaregiver";
     when "ConciergeAi": "AuditConcierge";
     when "ConciergeHuman": "AuditConcierge";
     when "ProviderObserver": "AuditEnclaveService";
-  }
+  })
 }
 
 export service ConciergeOrchestrator {
   static readonly key = "@repo/concierge/ConciergeOrchestrator"
   state(): ConciergeTask!!
   intake(req: IntakeTaskRequest): OrchestrationStep!(OrchestrationRejected | AuditLogRejected)
-  beginAiExecution(householdId: string, by: ConciergeActor): OrchestrationStep!(OrchestrationRejected | AuditLogRejected)
+  beginAiExecution(householdId: string, by: Sender<ConciergeActor>): OrchestrationStep!(OrchestrationRejected | AuditLogRejected)
   presentQuote(req: PresentQuoteRequest): OrchestrationStep!(OrchestrationRejected | AuditLogRejected)
   approveQuote(req: QuoteRevisionRequest): OrchestrationStep!(OrchestrationRejected | AuditLogRejected)
   submitApprovedTask(req: QuoteRevisionRequest): OrchestrationStep!(OrchestrationRejected | AuditLogRejected)
-  escalateToHuman(householdId: string, by: ConciergeActor): OrchestrationStep!(OrchestrationRejected | AuditLogRejected)
+  escalateToHuman(householdId: string, by: Sender<ConciergeActor>): OrchestrationStep!(OrchestrationRejected | AuditLogRejected)
   observeProviderOutcome(req: ObserveOutcomeRequest): OrchestrationStep!(OrchestrationRejected | AuditLogRejected)
-  cancelTask(householdId: string, by: ConciergeActor): OrchestrationStep!(OrchestrationRejected | AuditLogRejected)
+  cancelTask(householdId: string, by: Sender<ConciergeActor>): OrchestrationStep!(OrchestrationRejected | AuditLogRejected)
 }
 
 export const conciergeOrchestratorFromMachine = Layer.effect(
@@ -101,7 +102,7 @@ export const conciergeOrchestratorFromMachine = Layer.effect(
     effect function sendAudited(
       householdId: string,
       event: OrchestrationEvent,
-      by: ConciergeActor,
+      by: Sender<ConciergeActor>,
       category: AuditCategory,
       actionCode: string,
       resultKind: AuditResultKind = "AllowAudit",
@@ -109,7 +110,7 @@ export const conciergeOrchestratorFromMachine = Layer.effect(
       return try sendAuditedStep(
         serial,
         audit,
-        () => taskMachine.send(event, by),
+        () => taskMachine.send<OrchestrationEvent>(event, by),
         () => ({ householdId, category, resultKind, actionCode, by: toAuditActor(by) }),
       )
     }
@@ -130,7 +131,7 @@ export const conciergeOrchestratorFromMachine = Layer.effect(
                 by: toAuditActor(req.by),
               })
             }
-            const next = try taskMachine.send(
+            const next = try taskMachine.send<OrchestrationEvent>(
               {
                 type: "intakeTask",
                 carePlan: req.carePlan,

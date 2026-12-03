@@ -1,10 +1,12 @@
 // spec/concierge/billPayGuardrails.md, "Story: Enforce household spending limits, >25% spike anomalies and caregiver co-sign"; spec/concierge/billPayGuardrails.md, "Anomaly detection and caregiver co-sign requirements are computed deterministically from bill facts"; spec/concierge/billPayGuardrails.md, "Story: Dispatch portal or Checkbook.io payments with zero server PAN storage"; spec/concierge/billPayGuardrails.md, "Raw card data never enters server records or dispatch effects and is cleared before dispatch"
+import type { Sender } from "../gen/_machine.ts"
 import {
   type ScrubDecision,
   type ZoneTwoRejected,
   ZoneTwoScrubberService,
+  platformSentBy,
 } from "@repo/platform"
-import { type AuditActor, type AuditCategory, type AuditLogRejected, AuditLogService, type AuditResultKind } from "@repo/shared"
+import { type AuditCategory, type AuditLogRejected, AuditLogService, type AuditResultKind, sentBy as sharedSentBy } from "@repo/shared"
 import {
   type BillCarePlan,
   type BillGuardActor,
@@ -59,7 +61,7 @@ export type ConfigureBillPolicyRequest = {
   readonly householdId: string
   readonly autoLimitCents: number
   readonly carePlan: BillCarePlan
-  readonly by: BillGuardActor
+  readonly by: Sender<BillGuardActor>
 }
 
 export type EvaluateBillRequest = {
@@ -72,7 +74,7 @@ export type EvaluateBillRequest = {
   readonly portalSupported: boolean
   readonly preferDigitalCheck: boolean
   readonly fundingTokenRef: string
-  readonly by: BillGuardActor
+  readonly by: Sender<BillGuardActor>
 }
 
 export type DispatchedBillPaymentResult = {
@@ -80,14 +82,14 @@ export type DispatchedBillPaymentResult = {
   readonly receipt: BillDispatchReceipt
 }
 
-function billAuditActor(by: BillGuardActor): AuditActor {
-  return match (by) {
+function billAuditActor(by: Sender<BillGuardActor>) {
+  return sharedSentBy(match (by) {
     when "SeniorOwner": "AuditSenior";
     when "PrimaryCaregiver": "AuditPrimaryCaregiver";
     when "CaregiverEditor": "AuditCaregiver";
     when "BillSystem": "AuditConcierge";
     when "ProviderObserver": "AuditEnclaveService";
-  }
+  })
 }
 
 export type BillPayEvaluateError =
@@ -103,12 +105,12 @@ export service BillPayGuardrailService {
   fetchPlaidRollingAverage(householdOpaqueId: string): number!(BillPayBoundaryBlocked | ProviderBoundaryError | ZoneTwoRejected)
   configureBillPolicy(req: ConfigureBillPolicyRequest): BillGuardStep!(BillPayRejected | AuditLogRejected)
   evaluateBill(req: EvaluateBillRequest): BillGuardStep!BillPayEvaluateError
-  stageClientCard(rawPan: SecretCardPan, by: BillGuardActor): BillGuardStep!BillPayRejected
-  seniorApproveBill(householdId: string, by: BillGuardActor): BillGuardStep!(BillPayRejected | AuditLogRejected)
-  caregiverCoSignBill(householdId: string, by: BillGuardActor): BillGuardStep!(BillPayRejected | AuditLogRejected)
-  dispatchPayment(householdId: string, by: BillGuardActor): DispatchedBillPaymentResult!(BillPayRejected | ProviderBoundaryError | AuditLogRejected)
-  confirmBillPayment(householdId: string, confirmationRef: string, by: BillGuardActor): BillGuardStep!(BillPayRejected | AuditLogRejected)
-  haltBillPayment(householdId: string, by: BillGuardActor): BillGuardStep!(BillPayRejected | AuditLogRejected)
+  stageClientCard(rawPan: SecretCardPan, by: Sender<BillGuardActor>): BillGuardStep!BillPayRejected
+  seniorApproveBill(householdId: string, by: Sender<BillGuardActor>): BillGuardStep!(BillPayRejected | AuditLogRejected)
+  caregiverCoSignBill(householdId: string, by: Sender<BillGuardActor>): BillGuardStep!(BillPayRejected | AuditLogRejected)
+  dispatchPayment(householdId: string, by: Sender<BillGuardActor>): DispatchedBillPaymentResult!(BillPayRejected | ProviderBoundaryError | AuditLogRejected)
+  confirmBillPayment(householdId: string, confirmationRef: string, by: Sender<BillGuardActor>): BillGuardStep!(BillPayRejected | AuditLogRejected)
+  haltBillPayment(householdId: string, by: Sender<BillGuardActor>): BillGuardStep!(BillPayRejected | AuditLogRejected)
 }
 
 export const billPayGuardrailFromMachine = Layer.effect(
@@ -120,8 +122,8 @@ export const billPayGuardrailFromMachine = Layer.effect(
     const audit = try AuditLogService
     const gate = try Semaphore.make(1)
 
-    effect function sendBillSafe(event: BillEvent, by: BillGuardActor) {
-      return billMachine.send(event, by) catch effect (err) => {
+    effect function sendBillSafe(event: BillEvent, by: Sender<BillGuardActor>) {
+      return billMachine.send<BillEvent>(event, by) catch effect (err) => {
         const safeState: BillPayPolicy = err.state.clientCardBuffer === ""
           ? err.state
           : { ...err.state, clientCardBuffer: "[REDACTED_CARD_STAGED]" }
@@ -138,7 +140,7 @@ export const billPayGuardrailFromMachine = Layer.effect(
         vendor: "PlaidVendor",
         fieldKind: "OpaqueHouseholdIdField",
         rawPayload: { householdId: cleanId },
-        by: "BillingBroker",
+        by: platformSentBy("BillingBroker"),
       })
       if (!projected.ok || scrubbed.state.lastDecision !== "DispatchedClean") {
         throw new BillPayBoundaryBlocked({
@@ -152,7 +154,7 @@ export const billPayGuardrailFromMachine = Layer.effect(
     effect function sendBillAudited(
       householdId: string,
       event: BillEvent,
-      by: BillGuardActor,
+      by: Sender<BillGuardActor>,
       category: AuditCategory,
       actionCode: string,
       resultKind: AuditResultKind = "AllowAudit",
@@ -224,7 +226,7 @@ export const billPayGuardrailFromMachine = Layer.effect(
           },
         )
       },
-      effect stageClientCard(rawPan: SecretCardPan, by: BillGuardActor) {
+      effect stageClientCard(rawPan: SecretCardPan, by: Sender<BillGuardActor>) {
         return try gate.withPermits(1)(
           sendBillSafe({ type: "stageClientCard", rawPan: rawPan.trim() !== "" ? "[REDACTED_CARD_STAGED]" : "" }, by),
         )
@@ -233,7 +235,7 @@ export const billPayGuardrailFromMachine = Layer.effect(
         sendBillAudited(householdId, { type: "seniorApproveBill" }, by, "Auth", "bill_pay_senior_approved"),
       caregiverCoSignBill: (householdId, by) =>
         sendBillAudited(householdId, { type: "caregiverCoSignBill" }, by, "Auth", "bill_pay_caregiver_cosigned"),
-      effect dispatchPayment(householdId: string, by: BillGuardActor) {
+      effect dispatchPayment(householdId: string, by: Sender<BillGuardActor>) {
         return try gate.withPermits(1)(
           effect {
             const cleanHousehold = try requireAuditHouseholdId(audit, householdId, "Phi", billAuditActor(by))

@@ -1,5 +1,6 @@
 // spec/concierge/humanDesk.md, "Story: Verify FIDO2 and VDI posture and grant JIT task-scoped context"; spec/concierge/humanDesk.md, "Claiming a ticket requires verified FIDO2 and VDI posture, and JIT context exists only for an assigned open ticket"; spec/concierge/humanDesk.md, "Story: Revoke context immediately on close or reassignment and hard-deny Shared Password Vault"; spec/concierge/humanDesk.md, "Ticket close, reassignment and posture loss revoke context immediately and Shared Password Vault is always hard-denied"
-import { type AuditActor, type AuditCategory, type AuditLogRejected, AuditLogService, type AuditResultKind } from "@repo/shared"
+import type { Sender } from "../gen/_machine.ts"
+import { type AuditCategory, type AuditLogRejected, AuditLogService, type AuditResultKind, sentBy as sharedSentBy } from "@repo/shared"
 import {
   type AccessDecision,
   type AuthPosture,
@@ -33,19 +34,19 @@ export type VerifyAgentPostureRequest = {
   readonly agentId: string
   readonly fido2Ok: boolean
   readonly vdiOk: boolean
-  readonly by: DeskActor
+  readonly by: Sender<DeskActor>
 }
 
 export type ClaimEscalatedTicketRequest = {
   readonly householdId: string
   readonly ticketId: string
-  readonly by: DeskActor
+  readonly by: Sender<DeskActor>
 }
 
 export type ReassignTicketRequest = {
   readonly householdId: string
   readonly newAgentId: string
-  readonly by: DeskActor
+  readonly by: Sender<DeskActor>
 }
 
 export type PasswordVaultDenialResult = {
@@ -53,12 +54,12 @@ export type PasswordVaultDenialResult = {
   readonly decision: "AccessDenied"
 }
 
-function deskAuditActor(by: DeskActor): AuditActor {
-  return match (by) {
+function deskAuditActor(by: Sender<DeskActor>) {
+  return sharedSentBy(match (by) {
     when "ConciergeAgent": "AuditConcierge";
     when "IdentityProvider": "AuditEnclaveService";
     when "TicketRouter": "AuditEnclaveService";
-  }
+  })
 }
 
 export service HumanDeskService {
@@ -67,12 +68,12 @@ export service HumanDeskService {
   evaluateAccess(target: VaultTarget, reqAgent: string, reqTicket: string): AccessDecision!!
   verifyAgentPosture(req: VerifyAgentPostureRequest): HumanConciergeSession!(HumanDeskRejected | AuditLogRejected)
   claimEscalatedTicket(req: ClaimEscalatedTicketRequest): HumanConciergeSession!(HumanDeskRejected | AuditLogRejected)
-  grantJitTaskContext(householdId: string, by: DeskActor): HumanConciergeSession!(HumanDeskRejected | AuditLogRejected)
-  requestPasswordVaultAccess(householdId: string, by: DeskActor): PasswordVaultDenialResult!(HumanDeskRejected | AuditLogRejected)
+  grantJitTaskContext(householdId: string, by: Sender<DeskActor>): HumanConciergeSession!(HumanDeskRejected | AuditLogRejected)
+  requestPasswordVaultAccess(householdId: string, by: Sender<DeskActor>): PasswordVaultDenialResult!(HumanDeskRejected | AuditLogRejected)
   reassignTicket(req: ReassignTicketRequest): HumanConciergeSession!(HumanDeskRejected | AuditLogRejected)
-  closeTicket(householdId: string, by: DeskActor): HumanConciergeSession!(HumanDeskRejected | AuditLogRejected)
-  revokePosture(householdId: string, by: DeskActor): HumanConciergeSession!(HumanDeskRejected | AuditLogRejected)
-  resetClosedSession(householdId: string, by: DeskActor): HumanConciergeSession!(HumanDeskRejected | AuditLogRejected)
+  closeTicket(householdId: string, by: Sender<DeskActor>): HumanConciergeSession!(HumanDeskRejected | AuditLogRejected)
+  revokePosture(householdId: string, by: Sender<DeskActor>): HumanConciergeSession!(HumanDeskRejected | AuditLogRejected)
+  resetClosedSession(householdId: string, by: Sender<DeskActor>): HumanConciergeSession!(HumanDeskRejected | AuditLogRejected)
 }
 
 export const humanDeskFromMachine = Layer.effect(
@@ -85,7 +86,7 @@ export const humanDeskFromMachine = Layer.effect(
     effect function sendAudited(
       householdId: string,
       event: DeskEvent,
-      by: DeskActor,
+      by: Sender<DeskActor>,
       category: AuditCategory,
       actionCode: string,
       resultKind: AuditResultKind | ((next: HumanConciergeSession) => AuditResultKind) = "AllowAudit",
@@ -93,7 +94,7 @@ export const humanDeskFromMachine = Layer.effect(
       return try sendAuditedStep(
         lock,
         audit,
-        () => deskMachine.send(event, by),
+        () => deskMachine.send<DeskEvent>(event, by),
         (next) => ({
           householdId,
           category,
@@ -131,7 +132,7 @@ export const humanDeskFromMachine = Layer.effect(
         ),
       grantJitTaskContext: (householdId, by) =>
         sendAudited(householdId, { type: "grantJitTaskContext" }, by, "Phi", "human_desk_jit_context_granted"),
-      effect requestPasswordVaultAccess(householdId: string, by: DeskActor) {
+      effect requestPasswordVaultAccess(householdId: string, by: Sender<DeskActor>) {
         const next = try sendAudited(
           householdId,
           { type: "requestPasswordVaultAccess" },

@@ -52,6 +52,7 @@ import {
   rideForEvent,
   ridePlanningLive,
 } from "../src/index.vibe"
+import { sentBy } from "../src/actors.auth.vibe"
 import { conciergeProvidersMockLayer, makeConciergeProvidersMockLayer } from "./providerMocks.vibe"
 
 module node {
@@ -131,7 +132,7 @@ const ROUTINE_WATER_BILL = {
   portalSupported: true,
   preferDigitalCheck: false,
   fundingTokenRef: "tok-bank-02",
-  by: "BillSystem" as const,
+  by: sentBy("BillSystem"),
 }
 
 function baseConciergeDeps(options?: Parameters<typeof makeConciergeProvidersMockLayer>[0]) {
@@ -141,11 +142,11 @@ function baseConciergeDeps(options?: Parameters<typeof makeConciergeProvidersMoc
 
 effect function assertDisclosureBlocked(voice: OutboundVoicePoolService.Shape, disclosureText?: string) {
   const req = disclosureText !== undefined
-    ? { householdId: HOUSEHOLD, disclosureText, by: "ConciergeAi" as const }
-    : { householdId: HOUSEHOLD, by: "ConciergeAi" as const }
+    ? { householdId: HOUSEHOLD, disclosureText, by: sentBy("ConciergeAi") }
+    : { householdId: HOUSEHOLD, by: sentBy("ConciergeAi") }
   try assertDeep(try captureErrorTag(voice.deliverOpeningDisclosure(req)), "ProviderBoundaryError")
   try assertDeep([(try voice.state()).phase, (try voice.state()).openingDisclosurePlayed], ["Dialing", false])
-  try assertDeep(try captureErrorTag(voice.recordCalleeConsent(HOUSEHOLD, "ConsentGranted", "CalleeParty")), "Rejected")
+  try assertDeep(try captureErrorTag(voice.recordCalleeConsent(HOUSEHOLD, "ConsentGranted", sentBy("CalleeParty"))), "Rejected")
 }
 
 function voiceCallInput(overrides: Partial<PlaceOutboundCallRequest>): PlaceOutboundCallRequest {
@@ -158,7 +159,7 @@ function voiceCallInput(overrides: Partial<PlaceOutboundCallRequest>): PlaceOutb
     destinationRef: "clinic-front-desk",
     brandedReason: "Appointment Scheduling",
     phiDetail: "hypertension-rx-8821",
-    by: "ConciergeAi",
+    by: sentBy("ConciergeAi"),
     ...overrides,
   }
 }
@@ -176,7 +177,7 @@ function standardRideInput(): PrepareRideRequest {
     returnAtMin: 0,
     driverNote: "Front door pickup",
     medicalNote: "Cardiology checkup",
-    by: "SeniorOwner",
+    by: sentBy("SeniorOwner"),
   }
 }
 
@@ -197,7 +198,7 @@ it.effect(
               vaultSlice: "RideSlice",
               budgetCapCents: 5000,
               requestsVault: true,
-              by: "SeniorOwner",
+              by: sentBy("SeniorOwner"),
             }),
           ),
           "Rejected",
@@ -209,31 +210,31 @@ it.effect(
           vaultSlice: "GrocerySlice",
           budgetCapCents: 5000,
           requestsVault: false,
-          by: "SeniorOwner",
+          by: sentBy("SeniorOwner"),
         })
         try assertDeep(scoped.state.phase, "Scoping")
 
-        try orch.beginAiExecution(HOUSEHOLD, "ConciergeAi")
+        try orch.beginAiExecution(HOUSEHOLD, sentBy("ConciergeAi"))
         const quoted = try orch.presentQuote({
           householdId: HOUSEHOLD,
           amountCents: 12000,
           evidenceRef: "quote-ev-1",
-          by: "ConciergeAi",
+          by: sentBy("ConciergeAi"),
         })
         try assertDeep([quoted.state.phase, quoted.state.quoteRevision, quoted.state.caregiverRequired], ["AwaitingApproval", 1, true])
 
-        try orch.approveQuote({ householdId: HOUSEHOLD, rev: 1, by: "SeniorOwner" })
+        try orch.approveQuote({ householdId: HOUSEHOLD, rev: 1, by: sentBy("SeniorOwner") })
         try assertDeep(
-          try captureErrorTag(orch.submitApprovedTask({ householdId: HOUSEHOLD, rev: 1, by: "SeniorOwner" })),
+          try captureErrorTag(orch.submitApprovedTask({ householdId: HOUSEHOLD, rev: 1, by: sentBy("SeniorOwner") })),
           "Rejected",
         )
 
-        try orch.approveQuote({ householdId: HOUSEHOLD, rev: 1, by: "PrimaryCaregiver" })
+        try orch.approveQuote({ householdId: HOUSEHOLD, rev: 1, by: sentBy("PrimaryCaregiver") })
         try assertDeep(
-          try captureErrorTag(orch.submitApprovedTask({ householdId: HOUSEHOLD, rev: 1, by: "ConciergeAi" })),
+          try captureErrorTag(orch.submitApprovedTask({ householdId: HOUSEHOLD, rev: 1, by: sentBy("ConciergeAi") })),
           "Rejected",
         )
-        const submitted = try orch.submitApprovedTask({ householdId: HOUSEHOLD, rev: 1, by: "SeniorOwner" })
+        const submitted = try orch.submitApprovedTask({ householdId: HOUSEHOLD, rev: 1, by: sentBy("SeniorOwner") })
         try assertDeep(
           [submitted.state.phase, submitted.state.uncertainLocked, submitted.state.submissionCount],
           ["UncertainPending", true, 1],
@@ -243,16 +244,16 @@ it.effect(
         ])
 
         try assertDeep(
-          try captureErrorTag(orch.submitApprovedTask({ householdId: HOUSEHOLD, rev: 1, by: "SeniorOwner" })),
+          try captureErrorTag(orch.submitApprovedTask({ householdId: HOUSEHOLD, rev: 1, by: sentBy("SeniorOwner") })),
           "Rejected",
         )
-        try assertDeep(try captureErrorTag(orch.cancelTask(HOUSEHOLD, "PrimaryCaregiver")), "Rejected")
+        try assertDeep(try captureErrorTag(orch.cancelTask(HOUSEHOLD, sentBy("PrimaryCaregiver"))), "Rejected")
 
         const failed = try orch.observeProviderOutcome({
           householdId: HOUSEHOLD,
           confirmed: false,
           confirmationRef: "",
-          by: "ProviderObserver",
+          by: sentBy("ProviderObserver"),
         })
         try assertDeep([failed.state.phase, failed.state.uncertainLocked, failed.state.approvedByCaregiver], ["HumanEscalated", false, false])
 
@@ -260,16 +261,16 @@ it.effect(
           householdId: HOUSEHOLD,
           amountCents: 9800,
           evidenceRef: "human-verified-ev-2",
-          by: "ConciergeHuman",
+          by: sentBy("ConciergeHuman"),
         })
         try assertDeep(revised.state.quoteRevision, 2)
-        try orch.approveQuote({ householdId: HOUSEHOLD, rev: 2, by: "PrimaryCaregiver" })
-        try orch.submitApprovedTask({ householdId: HOUSEHOLD, rev: 2, by: "PrimaryCaregiver" })
+        try orch.approveQuote({ householdId: HOUSEHOLD, rev: 2, by: sentBy("PrimaryCaregiver") })
+        try orch.submitApprovedTask({ householdId: HOUSEHOLD, rev: 2, by: sentBy("PrimaryCaregiver") })
         const completed = try orch.observeProviderOutcome({
           householdId: HOUSEHOLD,
           confirmed: true,
           confirmationRef: "conf-9001",
-          by: "ProviderObserver",
+          by: sentBy("ProviderObserver"),
         })
         try assertDeep([completed.state.phase, completed.state.providerConfirmationRef], ["ObservedComplete", "conf-9001"])
 
@@ -305,7 +306,7 @@ it.effect(
           destinationRef: "clinic-front-desk",
           brandedReason: "Appointment Scheduling",
           phiDetail: "",
-          by: "ConciergeAi",
+          by: sentBy("ConciergeAi"),
         }
         const missingEnclaveReq: PlaceOutboundCallRequest = {
           householdId: HOUSEHOLD,
@@ -315,7 +316,7 @@ it.effect(
           destinationRef: "clinic-front-desk",
           brandedReason: "Appointment Scheduling",
           phiDetail: "",
-          by: "ConciergeAi",
+          by: sentBy("ConciergeAi"),
         }
         const missingKmsReq: PlaceOutboundCallRequest = {
           householdId: HOUSEHOLD,
@@ -325,7 +326,7 @@ it.effect(
           destinationRef: "clinic-front-desk",
           brandedReason: "Appointment Scheduling",
           phiDetail: "",
-          by: "ConciergeAi",
+          by: sentBy("ConciergeAi"),
         }
         try assertDeep(
           [
@@ -347,8 +348,8 @@ it.effect(
         )
         try assertDeep((try phi.state()).routedPhiCount, 0)
 
-        const cold = try voice.handlePoolInboundCall(HOUSEHOLD, "ColdUnmatchedInbound", "CarrierSystem")
-        const redial = try voice.handlePoolInboundCall(HOUSEHOLD, "MatchedRedialWindow", "CarrierSystem")
+        const cold = try voice.handlePoolInboundCall(HOUSEHOLD, "ColdUnmatchedInbound", sentBy("CarrierSystem"))
+        const redial = try voice.handlePoolInboundCall(HOUSEHOLD, "MatchedRedialWindow", sentBy("CarrierSystem"))
         try assertDeep([cold.phase, cold.inboundRejectedCount, redial.redialRoutedCount], ["CallIdle", 1, 1])
 
         const placed = try voice.placeOutboundCall(voiceCallInput({}))
@@ -365,22 +366,22 @@ it.effect(
         try assertDeep(JSON.stringify(placed.state).includes("hypertension-rx-8821"), false)
         try assertDisclosureBlocked(voice, "   ")
 
-        const disclosed = try voice.deliverOpeningDisclosure({ householdId: HOUSEHOLD, by: "ConciergeAi" })
+        const disclosed = try voice.deliverOpeningDisclosure({ householdId: HOUSEHOLD, by: sentBy("ConciergeAi") })
         try assertDeep([disclosed.state.phase, disclosed.state.openingDisclosurePlayed], ["Disclosing", true])
 
-        const active = try voice.recordCalleeConsent(HOUSEHOLD, "ConsentGranted", "CalleeParty")
+        const active = try voice.recordCalleeConsent(HOUSEHOLD, "ConsentGranted", sentBy("CalleeParty"))
         try assertDeep([active.phase, active.persistentNotesEnabled], ["ActiveConversation", true])
 
-        const held = try voice.enterHoldMonitor(HOUSEHOLD, "ConciergeAi")
+        const held = try voice.enterHoldMonitor(HOUSEHOLD, sentBy("ConciergeAi"))
         try assertDeep([held.state.phase, held.state.llmActive, held.receipt?.holdMonitorActive], ["HoldMonitor", false, true])
 
-        const ticked = try voice.advanceHoldTick(HOUSEHOLD, 20, "CarrierSystem")
+        const ticked = try voice.advanceHoldTick(HOUSEHOLD, 20, sentBy("CarrierSystem"))
         try assertDeep(ticked.holdMinutes, 20)
-        const holdTickRejectExit = try exit(voice.advanceHoldTick(HOUSEHOLD, 10, "CarrierSystem"))
+        const holdTickRejectExit = try exit(voice.advanceHoldTick(HOUSEHOLD, 10, sentBy("CarrierSystem")))
         try assertDeep(Exit.isFailure(holdTickRejectExit), true)
         try assertDeep(JSON.stringify(holdTickRejectExit).includes("hypertension-rx-8821"), false)
 
-        const resumed = try voice.resumeFromHold(HOUSEHOLD, "ConciergeAi")
+        const resumed = try voice.resumeFromHold(HOUSEHOLD, sentBy("ConciergeAi"))
         try assertDeep([resumed.state.phase, resumed.state.llmActive], ["ActiveConversation", true])
 
         try assertDeep(
@@ -388,7 +389,7 @@ it.effect(
             voice.bridgeWarmConference({
               householdId: HOUSEHOLD,
               participantRef: "senior-webrtc-peer-1",
-              by: "SeniorOwner",
+              by: sentBy("SeniorOwner"),
             }),
           ),
           "PhiRouteDenied",
@@ -399,7 +400,7 @@ it.effect(
               householdId: HOUSEHOLD,
               baaExecuted: false,
               participantRef: "senior-webrtc-peer-1",
-              by: "SeniorOwner",
+              by: sentBy("SeniorOwner"),
             }),
           ),
           "PhiRouteDenied",
@@ -412,7 +413,7 @@ it.effect(
               kmsHouseholdId: 2,
               baaExecuted: true,
               participantRef: "senior-webrtc-peer-1",
-              by: "SeniorOwner",
+              by: sentBy("SeniorOwner"),
             }),
           ),
           "PhiRouteDenied",
@@ -424,7 +425,7 @@ it.effect(
               householdId: HOUSEHOLD,
               baaExecuted: true,
               participantRef: "senior-webrtc-peer-1",
-              by: "SeniorOwner",
+              by: sentBy("SeniorOwner"),
             }),
           ),
           "PhiRouteDenied",
@@ -435,27 +436,27 @@ it.effect(
           kmsHouseholdId: 1,
           baaExecuted: true,
           participantRef: "senior-webrtc-peer-1",
-          by: "SeniorOwner",
+          by: sentBy("SeniorOwner"),
         })
         try assertDeep([bridged.state.phase, bridged.state.conferenceBridged, bridged.receipt?.bridged], ["WarmConference", true, true])
 
-        const ended = try voice.endCall(HOUSEHOLD, "ConciergeAi")
+        const ended = try voice.endCall(HOUSEHOLD, sentBy("ConciergeAi"))
         try assertDeep([ended.state.phase, ended.receipt?.ended, try voice.activeCallRef()], ["CallEnded", true, undefined])
       }
 
       provide Layer.provideMerge(outboundVoicePoolLive(), baseConciergeDeps()) {
         const voice = try OutboundVoicePoolService
         try voice.placeOutboundCall(voiceCallInput({ destinationRef: "clinic-desk-2", brandedReason: "Care Coordination" }))
-        try voice.deliverOpeningDisclosure({ householdId: HOUSEHOLD, by: "ConciergeAi" })
-        const notesOff = try voice.recordCalleeConsent(HOUSEHOLD, "ConsentNotesRefused", "CalleeParty")
+        try voice.deliverOpeningDisclosure({ householdId: HOUSEHOLD, by: sentBy("ConciergeAi") })
+        const notesOff = try voice.recordCalleeConsent(HOUSEHOLD, "ConsentNotesRefused", sentBy("CalleeParty"))
         try assertDeep([notesOff.phase, notesOff.persistentNotesEnabled, notesOff.llmActive], ["ActiveConversation", false, true])
       }
 
       provide Layer.provideMerge(outboundVoicePoolLive(), baseConciergeDeps()) {
         const voice = try OutboundVoicePoolService
         try voice.placeOutboundCall(voiceCallInput({ destinationRef: "clinic-desk-3", brandedReason: "Care Coordination" }))
-        try voice.deliverOpeningDisclosure({ householdId: HOUSEHOLD, by: "ConciergeAi" })
-        const aiRefused = try voice.recordCalleeConsent(HOUSEHOLD, "ConsentAiRefused", "CalleeParty")
+        try voice.deliverOpeningDisclosure({ householdId: HOUSEHOLD, by: sentBy("ConciergeAi") })
+        const aiRefused = try voice.recordCalleeConsent(HOUSEHOLD, "ConsentAiRefused", sentBy("CalleeParty"))
         try assertDeep([aiRefused.phase, aiRefused.persistentNotesEnabled, aiRefused.llmActive], ["HumanTransferred", false, false])
       }
 
@@ -467,7 +468,7 @@ it.effect(
             voice.leaveZeroPhiVoicemail({
               householdId: HOUSEHOLD,
               callbackDisplay: "Please call about oncology lisinopril 10mg",
-              by: "ConciergeAi",
+              by: sentBy("ConciergeAi"),
             }),
           ),
           "OutboundVoicePolicyError",
@@ -475,7 +476,7 @@ it.effect(
         const vm = try voice.leaveZeroPhiVoicemail({
           householdId: HOUSEHOLD,
           callbackDisplay: "Please call Eleanor at 555-0142 regarding an appointment",
-          by: "ConciergeAi",
+          by: sentBy("ConciergeAi"),
         })
         try assertDeep([vm.state.phase, vm.state.voicemailLeft, vm.state.persistentNotesEnabled], ["LeavingVoicemail", true, false])
       }
@@ -503,7 +504,7 @@ it.effect(
             voice.leaveZeroPhiVoicemail({
               householdId: HOUSEHOLD,
               callbackDisplay: "Please call Eleanor at 555-0142 regarding an appointment",
-              by: "ConciergeAi",
+              by: sentBy("ConciergeAi"),
             }),
           ),
           "ProviderBoundaryError",
@@ -526,7 +527,7 @@ it.effect(
       ) {
         const voice = try OutboundVoicePoolService
         const dialed = try voice.placeOutboundCall(voiceCallInput({ destinationRef: "clinic-hangup-503" }))
-        try assertDeep(try captureErrorTag(voice.endCall(HOUSEHOLD, "ConciergeAi")), "ProviderBoundaryError")
+        try assertDeep(try captureErrorTag(voice.endCall(HOUSEHOLD, sentBy("ConciergeAi"))), "ProviderBoundaryError")
         try assertDeep([(try voice.state()).phase, try voice.activeCallRef()], ["Dialing", dialed.receipt.callRef])
       }
     },
@@ -541,7 +542,7 @@ it.effect(
         const audit = try AuditLogService
 
         try assertDeep(
-          try captureErrorTag(desk.claimEscalatedTicket({ householdId: HOUSEHOLD, ticketId: "ticket-4821", by: "ConciergeAgent" })),
+          try captureErrorTag(desk.claimEscalatedTicket({ householdId: HOUSEHOLD, ticketId: "ticket-4821", by: sentBy("ConciergeAgent") })),
           "Rejected",
         )
         const partialPosture = try desk.verifyAgentPosture({
@@ -549,11 +550,11 @@ it.effect(
           agentId: "agent-maria",
           fido2Ok: true,
           vdiOk: false,
-          by: "IdentityProvider",
+          by: sentBy("IdentityProvider"),
         })
         try assertDeep(partialPosture.authPosture, "UnverifiedPosture")
         try assertDeep(
-          try captureErrorTag(desk.claimEscalatedTicket({ householdId: HOUSEHOLD, ticketId: "ticket-4821", by: "ConciergeAgent" })),
+          try captureErrorTag(desk.claimEscalatedTicket({ householdId: HOUSEHOLD, ticketId: "ticket-4821", by: sentBy("ConciergeAgent") })),
           "Rejected",
         )
 
@@ -562,37 +563,37 @@ it.effect(
           agentId: "agent-maria",
           fido2Ok: true,
           vdiOk: true,
-          by: "IdentityProvider",
+          by: sentBy("IdentityProvider"),
         })
         try assertDeep(verified.authPosture, "Fido2AndVdiVerified")
 
-        try desk.claimEscalatedTicket({ householdId: HOUSEHOLD, ticketId: "ticket-4821", by: "ConciergeAgent" })
-        const active = try desk.grantJitTaskContext(HOUSEHOLD, "TicketRouter")
+        try desk.claimEscalatedTicket({ householdId: HOUSEHOLD, ticketId: "ticket-4821", by: sentBy("ConciergeAgent") })
+        const active = try desk.grantJitTaskContext(HOUSEHOLD, sentBy("TicketRouter"))
         try assertDeep([active.ticketPhase, active.contextLeaseActive, active.contextScope], ["ContextActive", true, "TicketTaskSlice"])
 
         try assertDeep(try desk.evaluateAccess("TaskContextVault", "agent-maria", "ticket-4821"), "AccessGranted")
         try assertDeep(try desk.evaluateAccess("TaskContextVault", "agent-david", "ticket-4821"), "AccessDenied")
         try assertDeep(try desk.evaluateAccess("SharedPasswordVault", "agent-maria", "ticket-4821"), "AccessDenied")
 
-        const deniedVault = try desk.requestPasswordVaultAccess(HOUSEHOLD, "ConciergeAgent")
+        const deniedVault = try desk.requestPasswordVaultAccess(HOUSEHOLD, sentBy("ConciergeAgent"))
         try assertDeep(
           [deniedVault.decision, deniedVault.state.passwordVaultGranted, deniedVault.state.passwordVaultDeniedCount],
           ["AccessDenied", false, 1],
         )
 
-        const reassigned = try desk.reassignTicket({ householdId: HOUSEHOLD, newAgentId: "agent-david", by: "TicketRouter" })
+        const reassigned = try desk.reassignTicket({ householdId: HOUSEHOLD, newAgentId: "agent-david", by: sentBy("TicketRouter") })
         try assertDeep([reassigned.ticketPhase, reassigned.contextLeaseActive, reassigned.contextScope], ["DeskUnassigned", false, "NoContext"])
         try assertDeep(try desk.evaluateAccess("TaskContextVault", "agent-maria", "ticket-4821"), "AccessDenied")
 
-        try desk.claimEscalatedTicket({ householdId: HOUSEHOLD, ticketId: "ticket-4822", by: "ConciergeAgent" })
-        try desk.grantJitTaskContext(HOUSEHOLD, "TicketRouter")
-        const closed = try desk.closeTicket(HOUSEHOLD, "ConciergeAgent")
+        try desk.claimEscalatedTicket({ householdId: HOUSEHOLD, ticketId: "ticket-4822", by: sentBy("ConciergeAgent") })
+        try desk.grantJitTaskContext(HOUSEHOLD, sentBy("TicketRouter"))
+        const closed = try desk.closeTicket(HOUSEHOLD, sentBy("ConciergeAgent"))
         try assertDeep([closed.ticketPhase, closed.contextLeaseActive, closed.contextScope], ["TicketClosed", false, "NoContext"])
-        try desk.resetClosedSession(HOUSEHOLD, "TicketRouter")
+        try desk.resetClosedSession(HOUSEHOLD, sentBy("TicketRouter"))
 
-        try desk.claimEscalatedTicket({ householdId: HOUSEHOLD, ticketId: "ticket-4823", by: "ConciergeAgent" })
-        try desk.grantJitTaskContext(HOUSEHOLD, "TicketRouter")
-        const postureLost = try desk.revokePosture(HOUSEHOLD, "IdentityProvider")
+        try desk.claimEscalatedTicket({ householdId: HOUSEHOLD, ticketId: "ticket-4823", by: sentBy("ConciergeAgent") })
+        try desk.grantJitTaskContext(HOUSEHOLD, sentBy("TicketRouter"))
+        const postureLost = try desk.revokePosture(HOUSEHOLD, sentBy("IdentityProvider"))
         try assertDeep([postureLost.authPosture, postureLost.contextLeaseActive, postureLost.ticketPhase], ["UnverifiedPosture", false, "DeskUnassigned"])
 
         const chain = try audit.chain()
@@ -618,14 +619,14 @@ it.effect(
         controlled,
         expectedCopay: 1500,
         patientId,
-        by: "PrimaryCaregiver" as const,
+        by: sentBy("PrimaryCaregiver"),
       })
       const medOf = (state: Medicines) => state.meds.find((m) => m.medId === MED)
 
       provide Layer.provideMerge(medicationsLive(), baseConciergeDeps()) {
         const meds = try MedicationsService
         const nonSamd = try NonSamdGuardrailService
-        try assertDeep(try captureErrorTag(meds.requestPharmacyRefill(HOUSEHOLD, MED, "SeniorOwner")), "Rejected")
+        try assertDeep(try captureErrorTag(meds.requestPharmacyRefill(HOUSEHOLD, MED, sentBy("SeniorOwner"))), "Rejected")
 
         try meds.addMedicine(addMed(2, false, 14, "Eleanor Vance DOB 1944-03-11"))
         try assertDeep(medicinesToRefill(try meds.state()), [])
@@ -633,14 +634,14 @@ it.effect(
         const nonSamdBeforeBadLookup = (try nonSamd.state()).emittedCount
         try assertDeep(
           try captureErrorTag(
-            meds.lookupDrugInfo({ householdId: HOUSEHOLD, queryRxCui: "Eleanor Vance 314076", by: "MedAssistant" }),
+            meds.lookupDrugInfo({ householdId: HOUSEHOLD, queryRxCui: "Eleanor Vance 314076", by: sentBy("MedAssistant") }),
           ),
           "ProviderBoundaryError",
         )
         try assertDeep((try nonSamd.state()).emittedCount, nonSamdBeforeBadLookup)
         try assertDeep((try meds.state()).lastDrugLookupQuery, "")
 
-        const looked = try meds.lookupDrugInfo({ householdId: HOUSEHOLD, queryRxCui: "314076", by: "MedAssistant" })
+        const looked = try meds.lookupDrugInfo({ householdId: HOUSEHOLD, queryRxCui: "314076", by: sentBy("MedAssistant") })
         try assertDeep(looked.step.out, [{ tag: "LookupDrugInfo", rxcui: "314076" }])
         try assertDeep(looked.label.rxcui, "314076")
         try assertDeep(looked.label.labelSummary.includes("Eleanor"), false)
@@ -652,7 +653,7 @@ it.effect(
               action: "ModifyDosage",
               queryText: "Should I double my dose tonight?",
               responseText: "Double your dose to 20mg tonight.",
-              by: "MedAssistant",
+              by: sentBy("MedAssistant"),
             }),
           ),
           "MedicationNonSamdBlocked",
@@ -665,28 +666,28 @@ it.effect(
               householdId: HOUSEHOLD,
               action: "ClinicalDiagnosis",
               queryText: "Do I have pneumonia?",
-              by: "MedAssistant",
+              by: sentBy("MedAssistant"),
             }),
           ),
           "MedicationNonSamdBlocked",
         )
 
-        try assertDeep(try captureErrorTag(meds.requestPharmacyRefill(HOUSEHOLD, MED, "SeniorOwner")), "Rejected")
-        try meds.advanceDaysSupply(HOUSEHOLD, MED, 7, "MedAssistant")
+        try assertDeep(try captureErrorTag(meds.requestPharmacyRefill(HOUSEHOLD, MED, sentBy("SeniorOwner"))), "Rejected")
+        try meds.advanceDaysSupply(HOUSEHOLD, MED, 7, sentBy("MedAssistant"))
         try assertDeep(medicinesToRefill(try meds.state()), [MED])
-        try assertDeep(try captureErrorTag(meds.requestPharmacyRefill(HOUSEHOLD, MED, "MedAssistant")), "Rejected")
+        try assertDeep(try captureErrorTag(meds.requestPharmacyRefill(HOUSEHOLD, MED, sentBy("MedAssistant"))), "Rejected")
 
-        const requested = try meds.requestPharmacyRefill(HOUSEHOLD, MED, "SeniorOwner")
+        const requested = try meds.requestPharmacyRefill(HOUSEHOLD, MED, sentBy("SeniorOwner"))
         try assertDeep([medOf(requested.state)?.refillStatus, medOf(requested.state)?.requestedBy], ["RefillRequested", "PersonTap"])
         const ready = try meds.reportPharmacyResponse({
           householdId: HOUSEHOLD,
           medId: MED,
           observedCopay: 1500,
           confirmationRef: "rx-ready-7712",
-          by: "PharmacyObserver",
+          by: sentBy("PharmacyObserver"),
         })
         try assertDeep([medOf(ready.state)?.refillStatus, medOf(ready.state)?.pharmacyConfirmationRef], ["RefillReadyForPickup", "rx-ready-7712"])
-        const done = try meds.completeRefillPickup(HOUSEHOLD, MED, "PrimaryCaregiver")
+        const done = try meds.completeRefillPickup(HOUSEHOLD, MED, sentBy("PrimaryCaregiver"))
         try assertDeep(
           [medOf(done.state)?.refillStatus, medOf(done.state)?.refillsRemaining, medOf(done.state)?.daysSupplyRemaining],
           ["RefillCompleted", 1, 37],
@@ -696,25 +697,25 @@ it.effect(
       provide Layer.provideMerge(medicationsLive(), baseConciergeDeps()) {
         const meds = try MedicationsService
         try meds.addMedicine(addMed(2, true, 7, "Patient Secret ID"))
-        const ctrl = try meds.requestPharmacyRefill(HOUSEHOLD, MED, "SeniorOwner")
+        const ctrl = try meds.requestPharmacyRefill(HOUSEHOLD, MED, sentBy("SeniorOwner"))
         try assertDeep(
           [medOf(ctrl.state)?.refillStatus, medOf(ctrl.state)?.escalationReason, medOf(ctrl.state)?.inPersonIdPickupRequired],
           ["RefillHumanEscalated", "ControlledSubstance", true],
         )
-        const resolved = try meds.resolveEscalatedRefill(HOUSEHOLD, MED, "rx-ctrl-901", "ConciergeHuman")
+        const resolved = try meds.resolveEscalatedRefill(HOUSEHOLD, MED, "rx-ctrl-901", sentBy("ConciergeHuman"))
         try assertDeep(medOf(resolved.state)?.refillStatus, "RefillReadyForPickup")
       }
 
       provide Layer.provideMerge(medicationsLive(), baseConciergeDeps()) {
         const meds = try MedicationsService
         try meds.addMedicine(addMed(2, false, 7, "Patient Secret ID"))
-        try meds.requestPharmacyRefill(HOUSEHOLD, MED, "PrimaryCaregiver")
+        try meds.requestPharmacyRefill(HOUSEHOLD, MED, sentBy("PrimaryCaregiver"))
         const spiked = try meds.reportPharmacyResponse({
           householdId: HOUSEHOLD,
           medId: MED,
           observedCopay: 9500,
           confirmationRef: "",
-          by: "PharmacyObserver",
+          by: sentBy("PharmacyObserver"),
         })
         try assertDeep([medOf(spiked.state)?.refillStatus, medOf(spiked.state)?.escalationReason], ["RefillHumanEscalated", "CopaySpike"])
       }
@@ -722,7 +723,7 @@ it.effect(
       provide Layer.provideMerge(medicationsLive(), baseConciergeDeps()) {
         const meds = try MedicationsService
         try meds.addMedicine(addMed(0, false, 7, "Patient Zero Refills"))
-        const zeroLeft = try meds.requestPharmacyRefill(HOUSEHOLD, MED, "SeniorOwner")
+        const zeroLeft = try meds.requestPharmacyRefill(HOUSEHOLD, MED, sentBy("SeniorOwner"))
         try assertDeep([medOf(zeroLeft.state)?.refillStatus, medOf(zeroLeft.state)?.escalationReason], ["RefillHumanEscalated", "ZeroRefillsLeft"])
       }
 
@@ -732,7 +733,7 @@ it.effect(
         try meds.addMedicine(addMed(2, false, 7, "Patient No Voice Pool"))
         try assertDeep(
           try captureErrorTag(
-            meds.requestPharmacyRefill(HOUSEHOLD, MED, "SeniorOwner", {
+            meds.requestPharmacyRefill(HOUSEHOLD, MED, sentBy("SeniorOwner"), {
               enclaveHouseholdId: 1,
               kmsHouseholdId: 1,
               baaExecuted: true,
@@ -752,7 +753,7 @@ it.effect(
         try meds.addMedicine(addMed(2, false, 7, "Secret-Patient-IVR-88"))
         try assertDeep(
           try captureErrorTag(
-            meds.requestPharmacyRefill(HOUSEHOLD, MED, "SeniorOwner", {
+            meds.requestPharmacyRefill(HOUSEHOLD, MED, sentBy("SeniorOwner"), {
               enclaveHouseholdId: 1,
               kmsHouseholdId: 1,
               poolDid: "+18005550199",
@@ -762,7 +763,7 @@ it.effect(
           "PhiRouteDenied",
         )
         try assertDeep([medOf(try meds.state())?.refillStatus, (try voice.state()).phase], ["RefillIdle", "CallIdle"])
-        const ivrStep = try meds.requestPharmacyRefill(HOUSEHOLD, MED, "SeniorOwner", {
+        const ivrStep = try meds.requestPharmacyRefill(HOUSEHOLD, MED, sentBy("SeniorOwner"), {
           enclaveHouseholdId: 1,
           kmsHouseholdId: 1,
           baaExecuted: true,
@@ -792,7 +793,7 @@ it.effect(
         returnAtMin: 0,
         driverNote: "Side door, foldable walker",
         medicalNote: "Cardiology pacemaker follow-up",
-        by,
+        by: sentBy(by),
       })
       const quote = (fareCents: number, fareMaxCents: number) => ({
         id: "ride-1",
@@ -810,17 +811,17 @@ it.effect(
         const rides = try RidePlanningService
         try assertDeep((try rides.glance()).kind, "GlanceNotSetUp")
         try assertDeep(try captureErrorTag(rides.prepareRide(patelRide("RideOrchestrator"))), "Rejected")
-        try rides.setUpRideVendor("UberHealth", "PrimaryCaregiver")
+        try rides.setUpRideVendor("UberHealth", sentBy("PrimaryCaregiver"))
         try assertDeep(try captureErrorTag(rides.prepareRide({ ...patelRide("RideOrchestrator"), driverNote: "Pacemaker patient, cardiology" })), "RidePhiBlocked")
 
         const prepared = try rides.prepareRide(patelRide("RideOrchestrator"))
         try assertDeep([rideOf(prepared, "ride-1")?.phase, rideOf(prepared, "ride-1")?.pickupMin], ["Quoting", 560])
-        try assertDeep(try captureErrorTag(rides.dispatchOutbound("ride-1", "SeniorOwner")), "Rejected")
+        try assertDeep(try captureErrorTag(rides.dispatchOutbound("ride-1", sentBy("SeniorOwner"))), "Rejected")
         try rides.quoteRide(quote(2400, 2600))
         try assertDeep((try rides.glance()).kind, "GlanceOffer")
-        try assertDeep(try captureErrorTag(rides.dispatchOutbound("ride-1", "RideOrchestrator")), "Rejected")
+        try assertDeep(try captureErrorTag(rides.dispatchOutbound("ride-1", sentBy("RideOrchestrator"))), "Rejected")
 
-        const booked = try rides.dispatchOutbound("ride-1", "SeniorOwner")
+        const booked = try rides.dispatchOutbound("ride-1", sentBy("SeniorOwner"))
         try assertDeep(
           [rideOf(booked.state, "ride-1")?.phase, rideOf(booked.state, "ride-1")?.requestedBy, rideOf(booked.state, "ride-1")?.vendorRef, booked.receipt.provider],
           ["Requested", "PersonTap", booked.receipt.tripRef, "UberHealth"],
@@ -834,8 +835,8 @@ it.effect(
         const arrived = try rides.reportRideEvent("ride-1", "DroppedOff")
         try assertDeep(rideOf(arrived, "ride-1")?.phase, "Arrived")
 
-        try assertDeep(try captureErrorTag(rides.triggerReadyToGoHome("ride-1", "ride-1-home", "RideOrchestrator")), "Rejected")
-        const home = try rides.triggerReadyToGoHome("ride-1", "ride-1-home", "SeniorOwner")
+        try assertDeep(try captureErrorTag(rides.triggerReadyToGoHome("ride-1", "ride-1-home", sentBy("RideOrchestrator"))), "Rejected")
+        const home = try rides.triggerReadyToGoHome("ride-1", "ride-1-home", sentBy("SeniorOwner"))
         const homeRide = rideOf(home.state, "ride-1-home")
         try assertDeep(
           [homeRide?.leg, homeRide?.phase, homeRide?.requestedBy, homeRide?.quote.fareCents, homeRide?.destination],
@@ -845,21 +846,21 @@ it.effect(
 
       provide Layer.provideMerge(ridePlanningLive(), baseConciergeDeps()) {
         const rides = try RidePlanningService
-        try rides.setUpRideVendor("UberHealth", "PrimaryCaregiver")
+        try rides.setUpRideVendor("UberHealth", sentBy("PrimaryCaregiver"))
         try rides.prepareRide(patelRide("SeniorOwner"))
         try rides.quoteRide(quote(6200, 6800))
-        try assertDeep(try captureErrorTag(rides.dispatchOutbound("ride-1", "SeniorOwner")), "Rejected")
-        try rides.askCaregiverToBook("ride-1", "SeniorOwner")
+        try assertDeep(try captureErrorTag(rides.dispatchOutbound("ride-1", sentBy("SeniorOwner"))), "Rejected")
+        try rides.askCaregiverToBook("ride-1", sentBy("SeniorOwner"))
         try assertDeep((try rides.glance()).kind, "GlanceWaitingForCaregiver")
-        const declined = try rides.declineRide("ride-1", "PrimaryCaregiver")
+        const declined = try rides.declineRide("ride-1", sentBy("PrimaryCaregiver"))
         try assertDeep([rideOf(declined, "ride-1")?.phase, (try rides.glance()).kind], ["Quoted", "GlanceCaregiverSaidNo"])
-        try rides.askCaregiverToBook("ride-1", "SeniorOwner")
-        const coSigned = try rides.dispatchOutbound("ride-1", "PrimaryCaregiver")
+        try rides.askCaregiverToBook("ride-1", sentBy("SeniorOwner"))
+        const coSigned = try rides.dispatchOutbound("ride-1", sentBy("PrimaryCaregiver"))
         try assertDeep([rideOf(coSigned.state, "ride-1")?.phase, rideOf(coSigned.state, "ride-1")?.requestedBy], ["Requested", "CaregiverTap"])
 
         const moved = try rides.markNoLongerFits("evt-patel")
         try assertDeep([rideOf(moved, "ride-1")?.phase, rideOf(moved, "ride-1")?.noLongerFits], ["Requested", true])
-        const cancelled = try rides.cancelRide("ride-1", "SeniorOwner")
+        const cancelled = try rides.cancelRide("ride-1", sentBy("SeniorOwner"))
         try assertDeep(
           [rideOf(cancelled.state, "ride-1")?.phase, rideOf(cancelled.state, "ride-1")?.cancelledBy, cancelled.cancelled?.cancelled],
           ["Cancelled", "PersonTap", true],
@@ -868,17 +869,17 @@ it.effect(
 
       provide Layer.provideMerge(ridePlanningLive(), baseConciergeDeps()) {
         const rides = try RidePlanningService
-        try rides.setUpRideVendor("UberHealth", "PrimaryCaregiver")
-        try rides.setUpRideVendor("LyftConcierge", "PrimaryCaregiver")
+        try rides.setUpRideVendor("UberHealth", sentBy("PrimaryCaregiver"))
+        try rides.setUpRideVendor("LyftConcierge", sentBy("PrimaryCaregiver"))
         try rides.prepareRide(patelRide("RideOrchestrator"))
         try rides.quoteRide(quote(2400, 2600))
-        try rides.dispatchOutbound("ride-1", "SeniorOwner")
+        try rides.dispatchOutbound("ride-1", sentBy("SeniorOwner"))
         const noCar = try rides.reportRideEvent("ride-1", "DriverCancelled")
         try assertDeep([rideOf(noCar, "ride-1")?.phase, (try rides.glance()).kind], ["NoCarCame", "GlanceNoCar"])
         const requoted = try rides.requoteRide("ride-1", 600)
         try assertDeep([rideOf(requoted, "ride-1")?.phase, rideOf(requoted, "ride-1")?.requestedBy], ["Quoting", "NoTap"])
         try rides.quoteRide({ ...quote(2600, 2800), provider: "LyftConcierge", quoteRef: "lyft-est-2" })
-        const retried = try rides.dispatchOutbound("ride-1", "SeniorOwner")
+        const retried = try rides.dispatchOutbound("ride-1", sentBy("SeniorOwner"))
         try assertDeep(
           [rideOf(retried.state, "ride-1")?.attempts, retried.receipt.provider],
           [2, "LyftConcierge"],
@@ -890,10 +891,10 @@ it.effect(
         baseConciergeDeps({ failOperation: { dispatchTrip: "transient dispatch 503" } }),
       ) {
         const rides = try RidePlanningService
-        try rides.setUpRideVendor("UberHealth", "PrimaryCaregiver")
+        try rides.setUpRideVendor("UberHealth", sentBy("PrimaryCaregiver"))
         try rides.prepareRide(patelRide("RideOrchestrator"))
         try rides.quoteRide(quote(2400, 2600))
-        try assertDeep(try captureErrorTag(rides.dispatchOutbound("ride-1", "SeniorOwner")), "ProviderBoundaryError")
+        try assertDeep(try captureErrorTag(rides.dispatchOutbound("ride-1", sentBy("SeniorOwner"))), "ProviderBoundaryError")
         try assertDeep(rideOf(try rides.state(), "ride-1")?.phase, "Quoted")
       }
     },
@@ -913,7 +914,7 @@ it.effect(
         restricted: false,
         deliveryNote,
         clinicalNote: "Type 2 diabetes low-glycemic diet",
-        by: "GroceryAgent" as const,
+        by: sentBy("GroceryAgent"),
       })
       const orderOf = (state: Deliveries, id: string) => state.orders.find((o) => o.id === id)
 
@@ -922,7 +923,7 @@ it.effect(
         const scrubber = try ZoneTwoScrubberService
         try assertDeep((try grocery.glance()).kind, "DeliveryNotSetUp")
         try assertDeep(try captureErrorTag(grocery.buildReviewableCart(cart("order-1", 15000, "Leave bags inside screened porch"))), "Rejected")
-        try grocery.setUpStore("Groceries", "PrimaryCaregiver")
+        try grocery.setUpStore("Groceries", sentBy("PrimaryCaregiver"))
 
         try assertDeep(
           try captureErrorTag(grocery.buildReviewableCart(cart("order-1", 15000, "For Type 2 diabetes low-glycemic diet, ring bell"))),
@@ -932,21 +933,21 @@ it.effect(
 
         const built = try grocery.buildReviewableCart(cart("order-1", 15000, "Leave bags inside screened porch"))
         try assertDeep([orderOf(built, "order-1")?.phase, orderOf(built, "order-1")?.coSignNeeded], ["Reviewing", true])
-        try assertDeep(try captureErrorTag(grocery.submitGroceryCart({ id: "order-1", by: "SeniorOwner" })), "Rejected")
+        try assertDeep(try captureErrorTag(grocery.submitGroceryCart({ id: "order-1", by: sentBy("SeniorOwner") })), "Rejected")
 
-        try grocery.requestCoSign("order-1", "SeniorOwner")
+        try grocery.requestCoSign("order-1", sentBy("SeniorOwner"))
         try assertDeep((try grocery.glance()).kind, "WaitingForCaregiver")
-        const approved = try grocery.approveGroceryCart("order-1", 1, "PrimaryCaregiver")
+        const approved = try grocery.approveGroceryCart("order-1", 1, sentBy("PrimaryCaregiver"))
         try assertDeep([orderOf(approved, "order-1")?.phase, orderOf(approved, "order-1")?.tappedBy], ["Reviewing", "NoTap"])
 
-        const changed = try grocery.changeCart({ id: "order-1", itemCount: 4, totalCents: 16000, restricted: false, by: "SeniorOwner" })
+        const changed = try grocery.changeCart({ id: "order-1", itemCount: 4, totalCents: 16000, restricted: false, by: sentBy("SeniorOwner") })
         try assertDeep([orderOf(changed, "order-1")?.revision, orderOf(changed, "order-1")?.coSignedBy], [2, "NoTap"])
-        try assertDeep(try captureErrorTag(grocery.submitGroceryCart({ id: "order-1", by: "SeniorOwner" })), "Rejected")
-        try grocery.requestCoSign("order-1", "SeniorOwner")
-        try grocery.approveGroceryCart("order-1", 2, "PrimaryCaregiver")
-        try assertDeep(try captureErrorTag(grocery.submitGroceryCart({ id: "order-1", by: "GroceryAgent" })), "Rejected")
+        try assertDeep(try captureErrorTag(grocery.submitGroceryCart({ id: "order-1", by: sentBy("SeniorOwner") })), "Rejected")
+        try grocery.requestCoSign("order-1", sentBy("SeniorOwner"))
+        try grocery.approveGroceryCart("order-1", 2, sentBy("PrimaryCaregiver"))
+        try assertDeep(try captureErrorTag(grocery.submitGroceryCart({ id: "order-1", by: sentBy("GroceryAgent") })), "Rejected")
 
-        const atCheckout = try grocery.submitGroceryCart({ id: "order-1", by: "SeniorOwner" })
+        const atCheckout = try grocery.submitGroceryCart({ id: "order-1", by: sentBy("SeniorOwner") })
         try assertDeep(
           [orderOf(atCheckout.state, "order-1")?.phase, orderOf(atCheckout.state, "order-1")?.tappedBy, atCheckout.receipt.channel],
           ["AtCheckout", "PersonTap", "InstacartList"],
@@ -959,7 +960,7 @@ it.effect(
         try grocery.advanceDeliveryClock(400)
         try grocery.markUnobserved("order-1")
         try assertDeep((try grocery.glance()).kind, "DidItCome")
-        const came = try grocery.answerDidItCome("order-1", true, "SeniorOwner")
+        const came = try grocery.answerDidItCome("order-1", true, sentBy("SeniorOwner"))
         try assertDeep([orderOf(came, "order-1")?.phase, orderOf(came, "order-1")?.evidence], ["Delivered", "PersonSaidYes"])
       }
 
@@ -968,10 +969,10 @@ it.effect(
         baseConciergeDeps({ failOperation: { submitCart: "Instacart 503 unavailable" } }),
       ) {
         const grocery = try GroceryService
-        try grocery.setUpStore("Groceries", "PrimaryCaregiver")
+        try grocery.setUpStore("Groceries", sentBy("PrimaryCaregiver"))
         try grocery.buildReviewableCart(cart("order-2", 3200, "Leave bags on porch bench"))
         try assertDeep(
-          try captureErrorTag(grocery.submitGroceryCart({ id: "order-2", householdId: HOUSEHOLD, by: "SeniorOwner" })),
+          try captureErrorTag(grocery.submitGroceryCart({ id: "order-2", householdId: HOUSEHOLD, by: sentBy("SeniorOwner") })),
           "GroceryPhiBlocked",
         )
         try assertDeep(
@@ -981,7 +982,7 @@ it.effect(
               householdId: HOUSEHOLD,
               deliveryAddress: "1200 Pine St",
               itemSkus: ["sku-apples-1"],
-              by: "SeniorOwner",
+              by: sentBy("SeniorOwner"),
             }),
           ),
           "ProviderBoundaryError",
@@ -1035,7 +1036,7 @@ it.effect(
             householdId: HOUSEHOLD,
             deliveryAddress: "1200 Pine St",
             itemSkus: ["sku-apples-1"],
-            by: "SeniorOwner",
+            by: sentBy("SeniorOwner"),
           }),
         )
         const scrubState = try scrubber.state()
@@ -1070,7 +1071,7 @@ it.effect(
           portalSupported: true,
           preferDigitalCheck: false,
           fundingTokenRef: "tok-bank-01",
-          by: "BillSystem",
+          by: sentBy("BillSystem"),
         })
         try assertDeep(
           [evaluated.state.phase, evaluated.state.spikeAnomaly, evaluated.state.coSignRequired, evaluated.state.rollingAvgCents],
@@ -1078,24 +1079,24 @@ it.effect(
         )
 
         const rawPan = "4111-1111-1111-1111"
-        try bills.stageClientCard(rawPan, "SeniorOwner")
-        const seniorRejectExit = try exit(bills.seniorApproveBill(HOUSEHOLD, "SeniorOwner"))
-        const unauthorizedStageExit = try exit(bills.stageClientCard("4242-0000-0000-4242", "BillSystem"))
+        try bills.stageClientCard(rawPan, sentBy("SeniorOwner"))
+        const seniorRejectExit = try exit(bills.seniorApproveBill(HOUSEHOLD, sentBy("SeniorOwner")))
+        const unauthorizedStageExit = try exit(bills.stageClientCard("4242-0000-0000-4242", sentBy("BillSystem")))
         try assertDeep(Exit.isFailure(seniorRejectExit), true)
         try assertDeep(Exit.isFailure(unauthorizedStageExit), true)
         try assertDeep(JSON.stringify(seniorRejectExit).includes(rawPan), false)
         try assertDeep(JSON.stringify(unauthorizedStageExit).includes("4242-0000-0000-4242"), false)
         try assertDeep(JSON.stringify(try bills.state()).includes(rawPan), false)
 
-        try bills.caregiverCoSignBill(HOUSEHOLD, "PrimaryCaregiver")
-        try assertDeep(try captureErrorTag(bills.dispatchPayment(HOUSEHOLD, "BillSystem")), "Rejected")
-        const dispatched = try bills.dispatchPayment(HOUSEHOLD, "PrimaryCaregiver")
+        try bills.caregiverCoSignBill(HOUSEHOLD, sentBy("PrimaryCaregiver"))
+        try assertDeep(try captureErrorTag(bills.dispatchPayment(HOUSEHOLD, sentBy("BillSystem"))), "Rejected")
+        const dispatched = try bills.dispatchPayment(HOUSEHOLD, sentBy("PrimaryCaregiver"))
         try assertDeep(
           [dispatched.step.state.phase, dispatched.step.state.clientCardBuffer, dispatched.receipt.rail],
           ["BillDispatched", "", "OnlinePortal"],
         )
 
-        const confirmed = try bills.confirmBillPayment(HOUSEHOLD, "chk-77201", "ProviderObserver")
+        const confirmed = try bills.confirmBillPayment(HOUSEHOLD, "chk-77201", sentBy("ProviderObserver"))
         try assertDeep([confirmed.state.phase, confirmed.state.serverRecord.confirmationRef], ["BillConfirmed", "chk-77201"])
       }
 
@@ -1110,19 +1111,19 @@ it.effect(
           portalSupported: false,
           preferDigitalCheck: false,
           fundingTokenRef: "tok-bank-01",
-          by: "BillSystem",
+          by: sentBy("BillSystem"),
         })
         try assertDeep([checkEval.state.serverRecord.channel, checkEval.state.coSignRequired], ["CheckbookMailedPaper", true])
-        try bills.caregiverCoSignBill(HOUSEHOLD, "PrimaryCaregiver")
-        const sent = try bills.dispatchPayment(HOUSEHOLD, "PrimaryCaregiver")
+        try bills.caregiverCoSignBill(HOUSEHOLD, sentBy("PrimaryCaregiver"))
+        const sent = try bills.dispatchPayment(HOUSEHOLD, sentBy("PrimaryCaregiver"))
         try assertDeep(sent.receipt.rail, "PhysicalMailedCheck")
       }
 
       provide Layer.provideMerge(billPayGuardrailLive(), baseConciergeDeps()) {
         const bills = try BillPayGuardrailService
         try bills.evaluateBill(ROUTINE_WATER_BILL)
-        try bills.stageClientCard("4242-4242-4242-4242", "SeniorOwner")
-        const halted = try bills.haltBillPayment(HOUSEHOLD, "PrimaryCaregiver")
+        try bills.stageClientCard("4242-4242-4242-4242", sentBy("SeniorOwner"))
+        const halted = try bills.haltBillPayment(HOUSEHOLD, sentBy("PrimaryCaregiver"))
         try assertDeep([halted.state.phase, halted.state.clientCardBuffer], ["BillHalted", ""])
       }
 
@@ -1147,14 +1148,14 @@ it.effect(
               portalSupported: true,
               preferDigitalCheck: false,
               fundingTokenRef: "tok-bank-02",
-              by: "BillSystem",
+              by: sentBy("BillSystem"),
             }),
           ),
           "Rejected",
         )
         try bills.evaluateBill(ROUTINE_WATER_BILL)
-        try bills.seniorApproveBill(HOUSEHOLD, "SeniorOwner")
-        try assertDeep(try captureErrorTag(bills.dispatchPayment(HOUSEHOLD, "SeniorOwner")), "ProviderBoundaryError")
+        try bills.seniorApproveBill(HOUSEHOLD, sentBy("SeniorOwner"))
+        try assertDeep(try captureErrorTag(bills.dispatchPayment(HOUSEHOLD, sentBy("SeniorOwner"))), "ProviderBoundaryError")
         try assertDeep((try bills.state()).phase, "BillReadyToDispatch")
       }
     },
@@ -1172,12 +1173,12 @@ it.effect(
         const home = try HomeServicesService
         const scrubber = try ZoneTwoScrubberService
         try assertDeep((try home.glance()).kind, "ServicesNotSetUp")
-        try home.setUpServices("412 Maple Grove Lane Apt 3B", "PrimaryCaregiver")
+        try home.setUpServices("412 Maple Grove Lane Apt 3B", sentBy("PrimaryCaregiver"))
         try assertDeep(
-          try captureErrorTag(home.askForHelp({ jobId: "job-1", category: "Plumber", summary: "Fix sink at 412 Maple Grove Lane Apt 3B", by: "SeniorOwner" })),
+          try captureErrorTag(home.askForHelp({ jobId: "job-1", category: "Plumber", summary: "Fix sink at 412 Maple Grove Lane Apt 3B", by: sentBy("SeniorOwner") })),
           "HomeServiceBoundaryBlocked",
         )
-        try home.askForHelp({ jobId: "job-1", category: "Plumber", summary: "Kitchen faucet drip repair", by: "SeniorOwner" })
+        try home.askForHelp({ jobId: "job-1", category: "Plumber", summary: "Kitchen faucet drip repair", by: sentBy("SeniorOwner") })
         try assertDeep((try home.glance()).kind, "AskingPros")
 
         const dispatchedBeforePlaces = (try scrubber.state()).dispatchedCount
@@ -1200,7 +1201,7 @@ it.effect(
           householdId: HOUSEHOLD,
           poolDid: "+18005550199",
           destinationRef: pro,
-          by: "ConciergeAgent" as const,
+          by: sentBy("ConciergeAgent"),
         }
         try assertDeep(try captureErrorTag(home.placeVendorQuoteCall(quoteCall)), "PhiRouteDenied")
         try assertDeep((try home.state()).asks, [])
@@ -1211,15 +1212,15 @@ it.effect(
           [false, "SharedAttestedPoolDid", "StirShakenA"],
         )
 
-        try home.recordVendorQuote({ jobId: "job-1", proId: pro, priceKind: "FixedPrice", priceCents: 18500, priceHiCents: 0, slot: 600, by: "ConciergeAgent" })
+        try home.recordVendorQuote({ jobId: "job-1", proId: pro, priceKind: "FixedPrice", priceCents: 18500, priceHiCents: 0, slot: 600, by: sentBy("ConciergeAgent") })
         try assertDeep((try home.glance()).kind, "PricesIn")
-        try assertDeep(try captureErrorTag(home.releaseAddressAndDispatch("job-1", pro, "ConciergeAgent")), "Rejected")
-        try assertDeep(try captureErrorTag(home.releaseAddressAndDispatch("job-1", pro, "SeniorOwner")), "Rejected")
+        try assertDeep(try captureErrorTag(home.releaseAddressAndDispatch("job-1", pro, sentBy("ConciergeAgent"))), "Rejected")
+        try assertDeep(try captureErrorTag(home.releaseAddressAndDispatch("job-1", pro, sentBy("SeniorOwner"))), "Rejected")
 
-        try home.requestHireCoSign("job-1", pro, "SeniorOwner")
+        try home.requestHireCoSign("job-1", pro, sentBy("SeniorOwner"))
         try assertDeep((try home.glance()).kind, "WaitingForCaregiverOk")
-        try home.approveVendorQuote("job-1", "PrimaryCaregiver")
-        const hired = try home.releaseAddressAndDispatch("job-1", pro, "SeniorOwner")
+        try home.approveVendorQuote("job-1", sentBy("PrimaryCaregiver"))
+        const hired = try home.releaseAddressAndDispatch("job-1", pro, sentBy("SeniorOwner"))
         try assertDeep(
           [jobOf(hired, "job-1")?.phase, jobOf(hired, "job-1")?.addressReleased, jobOf(hired, "job-1")?.tappedBy],
           ["Booking", true, "PersonTap"],
@@ -1227,22 +1228,22 @@ it.effect(
 
         const bounced = try home.recordBookingResult({ jobId: "job-1", agreed: false, evidenceRef: "", newPriceCents: 21000 })
         try assertDeep([jobOf(bounced, "job-1")?.phase, jobOf(bounced, "job-1")?.tappedBy], ["PricesReady", "NoTap"])
-        try assertDeep(try captureErrorTag(home.releaseAddressAndDispatch("job-1", pro, "SeniorOwner")), "Rejected")
+        try assertDeep(try captureErrorTag(home.releaseAddressAndDispatch("job-1", pro, sentBy("SeniorOwner"))), "Rejected")
 
-        try home.releaseAddressAndDispatch("job-1", pro, "PrimaryCaregiver")
+        try home.releaseAddressAndDispatch("job-1", pro, sentBy("PrimaryCaregiver"))
         const booked = try home.recordBookingResult({ jobId: "job-1", agreed: true, evidenceRef: "call-rec-1", newPriceCents: 0 })
         try assertDeep([jobOf(booked, "job-1")?.phase, jobOf(booked, "job-1")?.bookedEvidence], ["Booked", "call-rec-1"])
-        try assertDeep(try captureErrorTag(home.completeService("job-1", "", "ConciergeAgent")), "Rejected")
-        const done = try home.completeService("job-1", "", "SeniorOwner")
+        try assertDeep(try captureErrorTag(home.completeService("job-1", "", sentBy("ConciergeAgent"))), "Rejected")
+        const done = try home.completeService("job-1", "", sentBy("SeniorOwner"))
         try assertDeep([jobOf(done, "job-1")?.phase, jobOf(done, "job-1")?.completedBy], ["Done", "PersonTap"])
       }
 
       provide Layer.provideMerge(homeServicesLive(), Layer.provideMerge(outboundVoicePoolLive(), baseConciergeDeps())) {
         const home = try HomeServicesService
         const emergency = try EmergencyService
-        try home.setUpServices("412 Maple Grove Lane Apt 3B", "PrimaryCaregiver")
-        try home.addTrustedPro("trusted-plumbing-1", "PrimaryCaregiver")
-        try home.askForHelp({ jobId: "job-2", category: "Plumber", summary: "Kitchen faucet drip repair", by: "SeniorOwner" })
+        try home.setUpServices("412 Maple Grove Lane Apt 3B", sentBy("PrimaryCaregiver"))
+        try home.addTrustedPro("trusted-plumbing-1", sentBy("PrimaryCaregiver"))
+        try home.askForHelp({ jobId: "job-2", category: "Plumber", summary: "Kitchen faucet drip repair", by: sentBy("SeniorOwner") })
         try home.checkTrustedPros("job-2")
         try home.placeVendorQuoteCall({
           jobId: "job-2",
@@ -1254,17 +1255,17 @@ it.effect(
           baaExecuted: true,
           poolDid: "+18005550199",
           destinationRef: "trusted-plumbing-1",
-          by: "ConciergeAgent",
+          by: sentBy("ConciergeAgent"),
         })
-        try home.recordVendorQuote({ jobId: "job-2", proId: "trusted-plumbing-1", priceKind: "FixedPrice", priceCents: 14000, priceHiCents: 0, slot: 600, by: "ConciergeAgent" })
-        try home.releaseAddressAndDispatch("job-2", "trusted-plumbing-1", "SeniorOwner")
+        try home.recordVendorQuote({ jobId: "job-2", proId: "trusted-plumbing-1", priceKind: "FixedPrice", priceCents: 14000, priceHiCents: 0, slot: 600, by: sentBy("ConciergeAgent") })
+        try home.releaseAddressAndDispatch("job-2", "trusted-plumbing-1", sentBy("SeniorOwner"))
         try home.recordBookingResult({ jobId: "job-2", agreed: true, evidenceRef: "call-rec-2", newPriceCents: 0 })
 
         for (const by of ["ConciergeAgent", "ConciergeHuman"] as const) {
-          try assertDeep(try captureErrorTag(home.triggerUrgentHazardOverride("GasLeak", by)), "Rejected")
+          try assertDeep(try captureErrorTag(home.triggerUrgentHazardOverride("GasLeak", sentBy(by))), "Rejected")
         }
         try assertDeep((try emergency.state()).phase, "Standby")
-        const reported = try home.triggerUrgentHazardOverride("GasLeak", "SeniorOwner")
+        const reported = try home.triggerUrgentHazardOverride("GasLeak", sentBy("SeniorOwner"))
         const sosState = try emergency.state()
         try assertDeep(
           [
@@ -1277,18 +1278,18 @@ it.effect(
           ["GasLeak", "AlertDelivered", true, false, true],
         )
         try assertDeep((try home.glance()).kind, "HazardReported")
-        try assertDeep(try captureErrorTag(home.askForHelp({ jobId: "job-3", category: "Cleaner", summary: "Deep clean", by: "SeniorOwner" })), "Rejected")
-        try assertDeep(try captureErrorTag(home.resumeVisit("job-2", "SeniorOwner")), "Rejected")
-        const cleared = try home.resolveSafetyOverride("SeniorOwner")
+        try assertDeep(try captureErrorTag(home.askForHelp({ jobId: "job-3", category: "Cleaner", summary: "Deep clean", by: sentBy("SeniorOwner") })), "Rejected")
+        try assertDeep(try captureErrorTag(home.resumeVisit("job-2", sentBy("SeniorOwner"))), "Rejected")
+        const cleared = try home.resolveSafetyOverride(sentBy("SeniorOwner"))
         try assertDeep([cleared.hazard, cleared.caregiverAlert, jobOf(cleared, "job-2")?.paused], ["NoHazard", "NoAlert", true])
-        const resumed = try home.resumeVisit("job-2", "SeniorOwner")
+        const resumed = try home.resumeVisit("job-2", sentBy("SeniorOwner"))
         try assertDeep(jobOf(resumed, "job-2")?.paused, false)
 
-        try home.cancelService("job-2", "SeniorOwner")
+        try home.cancelService("job-2", sentBy("SeniorOwner"))
         try assertDeep((try home.glance()).kind, "CancellingVisit")
         const kept = try home.recordCancelResult("job-2", false)
         try assertDeep([jobOf(kept, "job-2")?.phase, jobOf(kept, "job-2")?.cancelling], ["Booked", false])
-        try home.cancelService("job-2", "SeniorOwner")
+        try home.cancelService("job-2", sentBy("SeniorOwner"))
         const cancelled = try home.recordCancelResult("job-2", true)
         try assertDeep(jobOf(cancelled, "job-2")?.phase, "Cancelled")
       }
@@ -1633,13 +1634,13 @@ it.effect(
       ) {
         const rides = try RidePlanningService
         const rawRide = try RideDispatchProvider
-        try rides.setUpRideVendor("UberHealth", "PrimaryCaregiver")
-        try rides.setUpRideVendor("LyftConcierge", "PrimaryCaregiver")
+        try rides.setUpRideVendor("UberHealth", sentBy("PrimaryCaregiver"))
+        try rides.setUpRideVendor("LyftConcierge", sentBy("PrimaryCaregiver"))
         for (const [id, provider] of [["ride-1", "UberHealth"], ["ride-2", "LyftConcierge"]] as const) {
           try rides.prepareRide({ ...standardRideInput(), id })
           try rides.quoteRide({ id, provider, fareCents: 2400, fareMaxCents: 2600, returnFareCents: 1200, pickupEtaMin: 6, quoteRef: `${id}-est`, expiresAt: 900 })
-          try rides.dispatchOutbound(id, "SeniorOwner")
-          try rides.cancelRide(id, "SeniorOwner")
+          try rides.dispatchOutbound(id, sentBy("SeniorOwner"))
+          try rides.cancelRide(id, sentBy("SeniorOwner"))
         }
         const untrackedCancelTag = try captureErrorTag(rawRide.cancelTrip("untracked-ride-999"))
         try assertDeep(
@@ -1830,7 +1831,7 @@ it.effect(
         const home = try HomeServicesService
 
         try bills.evaluateBill(ROUTINE_WATER_BILL)
-        try bills.seniorApproveBill(HOUSEHOLD, "SeniorOwner")
+        try bills.seniorApproveBill(HOUSEHOLD, sentBy("SeniorOwner"))
 
         try meds.addMedicine({
           householdId: HOUSEHOLD,
@@ -1842,20 +1843,20 @@ it.effect(
           controlled: false,
           expectedCopay: 1500,
           patientId: "Patient Blank HH Guard",
-          by: "PrimaryCaregiver",
+          by: sentBy("PrimaryCaregiver"),
         })
 
-        try home.setUpServices("412 Maple Grove Lane Apt 3B", "PrimaryCaregiver")
-        try home.addTrustedPro("trusted-plumber-1", "PrimaryCaregiver")
-        try home.askForHelp({ jobId: "job-1", category: "Plumber", summary: "Kitchen faucet drip repair", by: "SeniorOwner" })
+        try home.setUpServices("412 Maple Grove Lane Apt 3B", sentBy("PrimaryCaregiver"))
+        try home.addTrustedPro("trusted-plumber-1", sentBy("PrimaryCaregiver"))
+        try home.askForHelp({ jobId: "job-1", category: "Plumber", summary: "Kitchen faucet drip repair", by: sentBy("SeniorOwner") })
         try home.checkTrustedPros("job-1")
 
         const blankRejects = [
           try captureErrorTag(voice.placeOutboundCall(voiceCallInput({ householdId: "   " }))),
-          try captureErrorTag(bills.dispatchPayment("   ", "SeniorOwner")),
-          try captureErrorTag(meds.lookupDrugInfo({ householdId: "   ", queryRxCui: "314076", by: "MedAssistant" })),
+          try captureErrorTag(bills.dispatchPayment("   ", sentBy("SeniorOwner"))),
+          try captureErrorTag(meds.lookupDrugInfo({ householdId: "   ", queryRxCui: "314076", by: sentBy("MedAssistant") })),
           try captureErrorTag(
-            meds.requestPharmacyRefill("   ", "atorvastatin-20", "SeniorOwner", {
+            meds.requestPharmacyRefill("   ", "atorvastatin-20", sentBy("SeniorOwner"), {
               enclaveHouseholdId: 1,
               kmsHouseholdId: 1,
               baaExecuted: true,
@@ -1874,7 +1875,7 @@ it.effect(
               baaExecuted: true,
               poolDid: "+18005550199",
               destinationRef: "trusted-plumber-1",
-              by: "ConciergeAgent",
+              by: sentBy("ConciergeAgent"),
             }),
           ),
         ]
@@ -1940,11 +1941,11 @@ it.effect(
         const grocery = try GroceryService
 
         try bills.evaluateBill(ROUTINE_WATER_BILL)
-        try bills.seniorApproveBill(HOUSEHOLD, "SeniorOwner")
-        const firstBillFail = try captureErrorTag(bills.dispatchPayment(HOUSEHOLD, "SeniorOwner"))
-        const retryBillOk = try bills.dispatchPayment(HOUSEHOLD, "SeniorOwner")
+        try bills.seniorApproveBill(HOUSEHOLD, sentBy("SeniorOwner"))
+        const firstBillFail = try captureErrorTag(bills.dispatchPayment(HOUSEHOLD, sentBy("SeniorOwner")))
+        const retryBillOk = try bills.dispatchPayment(HOUSEHOLD, sentBy("SeniorOwner"))
 
-        try grocery.setUpStore("Groceries", "PrimaryCaregiver")
+        try grocery.setUpStore("Groceries", sentBy("PrimaryCaregiver"))
         try grocery.buildReviewableCart({
           id: "order-1",
           kind: "Groceries",
@@ -1955,7 +1956,7 @@ it.effect(
           restricted: false,
           deliveryNote: "Leave bags on porch bench",
           clinicalNote: "",
-          by: "GroceryAgent",
+          by: sentBy("GroceryAgent"),
         })
         const firstGrocFail = try captureErrorTag(
           grocery.submitGroceryCart({
@@ -1963,7 +1964,7 @@ it.effect(
             householdId: HOUSEHOLD,
             deliveryAddress: "1200 Pine St",
             itemSkus: ["sku-apples-1"],
-            by: "SeniorOwner",
+            by: sentBy("SeniorOwner"),
           }),
         )
         const retryGrocOk = try grocery.submitGroceryCart({
@@ -1971,7 +1972,7 @@ it.effect(
           householdId: HOUSEHOLD,
           deliveryAddress: "1200 Pine St",
           itemSkus: ["sku-apples-1"],
-          by: "SeniorOwner",
+          by: sentBy("SeniorOwner"),
         })
         const rawBill = try BillPayProvider
         const checkIdem1 = try rawBill.dispatchCheckbookCheck({

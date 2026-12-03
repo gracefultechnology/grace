@@ -8,6 +8,9 @@ import { conciergeOrchestratorLive } from "./orchestration.vibe"
 import { outboundVoicePoolLive } from "./outboundVoice.vibe"
 import { ridePlanningLive } from "./ridePlanning.vibe"
 
+export type { Sender as ConciergeSender } from "../gen/_machine.ts"
+export { sentBy as conciergeSentBy } from "./actors.auth.vibe"
+
 export * from "./providers.vibe"
 export * from "./orchestration.vibe"
 export * from "./outboundVoice.vibe"
