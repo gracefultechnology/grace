@@ -470,7 +470,13 @@ effect function openSite(deps: WalkthroughDeps, request: BeginWalkthroughRequest
   const finished = (target: GraceHand["target"]) => { done.push(target); at.started = undefined; at.next = undefined }
   const opened = effect {
     const start = try deps.workspace.get()
-    if (request.watch !== false && start.assistant.presentation === "Expanded") {
+    if (request.watch === false) {
+      if (start.device.surface !== "Browser") {
+        if ((deps.workspace.send({ type: "visit", destination: "Browser" }, sentBy("Person")) catch () => undefined) === undefined) return false
+      }
+      return try startTask(deps, request, site)
+    }
+    if (start.assistant.presentation === "Expanded") {
       if (!(try tap("collapse"))) return false
       try ensureCompact(deps)
       finished("collapse")

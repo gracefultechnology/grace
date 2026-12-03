@@ -1,4 +1,5 @@
 // spec/app/workspace.md, "Her yes to Grace's help on a website lets Grace read it until that task ends or she closes Grace"
+import { websiteAddress } from "./origin.ts";
 import type { Action } from "./reply.schema.ts";
 
 type ReplyAction = typeof Action.Type;
@@ -14,7 +15,14 @@ export type OfferScreen = { readonly onInternet: boolean; readonly expanded: boo
 
 export const watchAnswers = ["Yes, show me", "No, go ahead"] as const;
 
-export const opensWebsite = (action: ReplyAction): action is OpeningAction => action.kind === "beginTask" && action.site !== undefined;
+const cancelOffer = /\b(?:not now|cancel|never ?mind|stop)\b/iu;
+const negativeOffer = /\b(?:no|nope|not now|cancel|never ?mind)\b/iu;
+const openYes = /\b(?:yes|yeah|yep|sure|ok|okay|please|go ahead|open)\b/iu;
+const watchNo = /\b(?:no|nope|go ahead|just do it|don[’']?t need|no need|not necessary)\b/iu;
+const watchYes = /\b(?:yes|yeah|yep|sure|ok|okay|please|show|watch)\b/iu;
+
+export const opensWebsite = (action: ReplyAction): action is OpeningAction =>
+  action.kind === "beginTask" && action.site !== undefined && websiteAddress(action.site) !== undefined;
 
 const companyOf = (action: OpeningAction) =>
   action.name?.trim() || (URL.parse(action.site ?? "")?.hostname.replace(/^www\./u, "") ?? "the company");
@@ -34,10 +42,21 @@ export function offerOpening(action: OpeningAction, screen: OfferScreen): OfferS
     : { kind: "ask", text: `Shall I open the internet and go to ${companyOf(action)}?`, answers: openAnswers(action), held: { stage: "open", action } };
 }
 
+const openNow = (action: OpeningAction, watch: boolean, skipWatch: boolean): OfferStep => ({
+  kind: "open", text: `Okay, I’m opening ${companyOf(action)}’s website.`, action: { ...action, watch }, skipWatch,
+});
+
 /** @throws {never} */
 export function answerOffer(held: HeldOffer, words: string, screen: OfferScreen): OfferStep | undefined {
-  if (held.stage === "open") return words === openAnswers(held.action)[0] ? afterYes(held.action, screen) : undefined;
-  if (words !== watchAnswers[0] && words !== watchAnswers[1]) return undefined;
-  const skipWatch = screen.skipWatch || words === watchAnswers[1];
-  return { kind: "open", text: `Okay, I’m opening ${companyOf(held.action)}’s website.`, action: { ...held.action, watch: words === watchAnswers[0] }, skipWatch };
+  if (held.stage === "open") {
+    return words === openAnswers(held.action)[0] || (openYes.test(words) && !negativeOffer.test(words))
+      ? afterYes(held.action, screen)
+      : undefined;
+  }
+  if (words === watchAnswers[0]) return openNow(held.action, true, screen.skipWatch);
+  if (words === watchAnswers[1]) return openNow(held.action, false, true);
+  if (cancelOffer.test(words)) return undefined;
+  if (watchNo.test(words)) return openNow(held.action, false, true);
+  if (watchYes.test(words)) return openNow(held.action, true, screen.skipWatch);
+  return undefined;
 }

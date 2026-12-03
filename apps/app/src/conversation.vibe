@@ -579,6 +579,10 @@ export effect function makeOpeningOffers(workspace: Workspaces.Shape, agent: Age
   const skipWatch = try Ref.make(false)
 
   try fork.scoped Stream.runForEach(Stream.changes(Stream.map(workspace.changes, (w) => w.assistant.presentation)), effect (presentation) => {
+    if (presentation === "Closed") {
+      try Ref.set(heldOpening, undefined)
+      return
+    }
     if (presentation !== "Compact") return
     const held = try Ref.get(heldOpening)
     if (held?.stage !== "watch") return
