@@ -16,8 +16,8 @@ export type OfferScreen = { readonly onInternet: boolean; readonly expanded: boo
 export const watchAnswers = ["Yes, show me", "No, go ahead"] as const;
 
 const cancelOffer = /\b(?:not now|cancel|never ?mind|stop)\b/iu;
-const negativeOffer = /\b(?:no|nope|not now|cancel|never ?mind)\b/iu;
-const openYes = /\b(?:yes|yeah|yep|sure|ok|okay|please|go ahead|open)\b/iu;
+const negativeOffer = /\b(?:no|nope|not|don[’']?t|cancel|never ?mind|stop)\b/iu;
+const openYes = /\b(?:yes|yeah|yep|sure|ok|okay|please|go ahead)\b/iu;
 const watchNo = /\b(?:no|nope|go ahead|just do it|don[’']?t need|no need|not necessary)\b/iu;
 const watchYes = /\b(?:yes|yeah|yep|sure|ok|okay|please|show|watch)\b/iu;
 
@@ -57,6 +57,6 @@ export function answerOffer(held: HeldOffer, words: string, screen: OfferScreen)
   if (words === watchAnswers[1]) return openNow(held.action, false, true);
   if (cancelOffer.test(words)) return undefined;
   if (watchNo.test(words)) return openNow(held.action, false, true);
-  if (watchYes.test(words)) return openNow(held.action, true, screen.skipWatch);
+  if (watchYes.test(words) && !negativeOffer.test(words)) return openNow(held.action, true, screen.skipWatch);
   return undefined;
 }
