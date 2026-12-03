@@ -5,6 +5,7 @@ import {
   machine,
   NotAnEvent,
   Rejected,
+  type admits,
   evaluateRemoteCommand,
   maxKillTeardownMs,
   maxPeople,
@@ -23,6 +24,9 @@ import {
   type ScreenMsg,
   type SharePhase,
 } from "../gen/shared__calling.effect.vibe"
+import type { Sender } from "../gen/_machine.ts"
+
+type By<Step extends keyof typeof admits> = Sender<(typeof admits)[Step][number]>
 
 export {
   NotAnEvent as CallingNotAnEvent,
@@ -51,8 +55,8 @@ export type {
 export service CallingService {
   static readonly key = "@repo/shared/CallingService"
   state(): Call!!
-  send(event: CallEvent, by: CallDevice): CallStepResult!Rejected
-  receive(input: unknown, by: CallDevice): CallStepResult!(Rejected | NotAnEvent)
+  send<E extends CallEvent>(event: E, by: By<E["type"]>): CallStepResult!Rejected
+  receive(input: unknown, by: By<CallEvent["type"]>): CallStepResult!(Rejected | NotAnEvent)
 }
 
 export const callingLive = (start?: Call) =>

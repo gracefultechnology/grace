@@ -4,6 +4,7 @@ import {
   Machine,
   machine,
   Rejected,
+  type admits,
   breakGlassAllows,
   maxBreakGlassMin,
   sosOpensDialer,
@@ -15,6 +16,9 @@ import {
   type EmergencyPhase,
   type SosTier,
 } from "../gen/shared__emergencyResponse.effect.vibe"
+import type { Sender } from "../gen/_machine.ts"
+
+type By<Step extends keyof typeof admits> = Sender<(typeof admits)[Step][number]>
 
 export { Rejected as EmergencyRejected, breakGlassAllows, maxBreakGlassMin, sosOpensDialer }
 export type { BreakGlassCapability, Dial911Result, DispatchPayloadScope, Emergency, EmergencyActor, EmergencyPhase, SosTier }
@@ -22,16 +26,16 @@ export type { BreakGlassCapability, Dial911Result, DispatchPayloadScope, Emergen
 export service EmergencyService {
   static readonly key = "@repo/shared/EmergencyService"
   state(): Emergency!!
-  configureTier(tier: SosTier, executedBaa: boolean, by: EmergencyActor): Emergency!Rejected
-  triggerSos(by: EmergencyActor): Emergency!Rejected
-  dialLocal911Fallback(by: EmergencyActor): Emergency!Rejected
-  record911Dialed(result: Dial911Result, by: EmergencyActor): Emergency!Rejected
-  invokeBreakGlass(by: EmergencyActor): Emergency!Rejected
-  reattestBreakGlass(by: EmergencyActor): Emergency!Rejected
-  tickBreakGlassClock(elapsedMin: number, by: EmergencyActor): Emergency!Rejected
+  configureTier(tier: SosTier, executedBaa: boolean, by: By<"configureSosTier">): Emergency!Rejected
+  triggerSos(by: By<"triggerSos">): Emergency!Rejected
+  dialLocal911Fallback(by: By<"dialLocal911Fallback">): Emergency!Rejected
+  record911Dialed(result: Dial911Result, by: By<"record911Dialed">): Emergency!Rejected
+  invokeBreakGlass(by: By<"invokeMedicalBreakGlass">): Emergency!Rejected
+  reattestBreakGlass(by: By<"reattestMedicalBreakGlass">): Emergency!Rejected
+  tickBreakGlassClock(elapsedMin: number, by: By<"tickBreakGlassClock">): Emergency!Rejected
   allows(capability: BreakGlassCapability): boolean!!
-  resolve(by: EmergencyActor): Emergency!Rejected
-  completeReview(by: EmergencyActor): Emergency!Rejected
+  resolve(by: By<"resolveEmergency">): Emergency!Rejected
+  completeReview(by: By<"completeIncidentReview">): Emergency!Rejected
 }
 
 export const emergencyLive = (start?: Emergency) =>

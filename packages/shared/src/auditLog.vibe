@@ -4,6 +4,7 @@ import {
   Machine,
   machine,
   Rejected,
+  type admits,
   minRetentionDays,
   type AuditActor,
   type AuditCategory,
@@ -14,6 +15,10 @@ import {
   type AuditStepResult,
   type SecretAuditPayload,
 } from "../gen/shared__auditLog.effect.vibe"
+import type { Sender } from "../gen/_machine.ts"
+
+type By<Step extends keyof typeof admits> = Sender<(typeof admits)[Step][number]>
+import { sentBy } from "./actors.auth.vibe"
 import type { CryptoBackend } from "./cryptoTypes.ts"
 import {
   GENESIS_AUDIT_HASH_HEX,
@@ -43,7 +48,7 @@ export interface AppendAuditInput {
   readonly resultKind: AuditResultKind
   readonly actionCode: string
   readonly rawPayload?: SecretAuditPayload
-  readonly by: AuditActor
+  readonly by: By<"appendAudit">
 }
 
 export interface AppendAuditOutput {
@@ -64,8 +69,8 @@ export service AuditLogService {
   state(): AuditLog!!
   chain(): readonly ChainedAuditRecord[]!!
   append(input: AppendAuditInput): AppendAuditOutput!Rejected
-  sealBatch(by: AuditActor): SealBatchOutput!Rejected
-  extendRetention(targetDays: number, by: AuditActor): AuditStepResult!Rejected
+  sealBatch(by: By<"sealMerkleBatch">): SealBatchOutput!Rejected
+  extendRetention(targetDays: number, by: By<"extendRetention">): AuditStepResult!Rejected
   verifyChain(expectedRootHex?: string): AuditChainVerification!!
 }
 
@@ -100,7 +105,7 @@ export const createAuditLogLive = (
                     },
                     input.by,
                   )
-                  const purged = try m.send({ type: "purgeEphemeralRaw" }, "AuditEnclaveService")
+                  const purged = try m.send({ type: "purgeEphemeralRaw" }, sentBy("AuditEnclaveService"))
                   const nowMs = try Clock.currentTimeMillis
                   const prevHashHex =
                     records.length > 0 ? records[records.length - 1].entryHashHex : GENESIS_AUDIT_HASH_HEX
