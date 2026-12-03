@@ -416,7 +416,7 @@ export const agent = Layer.effect(Agent, effect {
     switch (action.kind) {
       case "beginTask": {
         const goal = action.goal?.trim() || words.trim() || action.task
-        return (try guide.begin({ kind: action.task, goal, owner })) ? "Applied" : "OwnerRefused"
+        return (try guide.begin({ kind: action.task, goal, owner, ...(action.site !== undefined ? { site: action.site } : {}), ...(action.watch !== undefined ? { watch: action.watch } : {}), ...(action.name !== undefined ? { name: action.name } : {}) })) ? "Applied" : "OwnerRefused"
       }
       case "walkthroughStep": {
         try ensureWalkthrough(guide, s, owner, words)

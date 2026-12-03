@@ -6,6 +6,7 @@ import { Machine as Workspaces, enabled, privateSurfaceActive, replyControlConte
 import { Machine as Setup, type GraceAccount, maySendManagedMail, mayChangeManaged } from "../gen/app__setup.effect.vibe"
 import { ManagedReads, type ManagedSnapshot, type ProposedWork } from "./managedReads.vibe"
 import { NativePage } from "./nativePage.vibe"
+import { websiteAddress } from "./origin.ts"
 import { withhold } from "./private.ts"
 import type { Action } from "./reply.schema.ts"
 import { FileLibrary } from "./fileLibrary.vibe"
@@ -21,7 +22,7 @@ type Control =
   | { kind: "cancelReview"; title: string; number: number }
   | { kind: "managed"; title: string; proposed: ProposedWork }
   | { kind: "read"; title: string; accountId: string; grant: string; id: string }
-  | { kind: "beginWalkthrough"; title: string; task: WalkthroughTaskKind; goal: string }
+  | { kind: "beginWalkthrough"; title: string; task: WalkthroughTaskKind; goal: string; site?: string }
   | { kind: "walkthroughStep"; title: string; operation: WalkthroughStepOperation; target: string; value?: string; option?: string; direction?: "up" | "down" }
   | { kind: "stageCommitment"; title: string; summary: string; target: string; amountCents?: number; currency?: string; recurring?: boolean }
   | { kind: "approveCommitment"; title: string; token: number; text: string }
@@ -54,13 +55,6 @@ const surfaceName: Record<Extract<Suggested, { kind: "open" }>["surface"], strin
 const settingName: Record<SettingsPage, string> = {
   TextSizeSettings: "Text size", BrightnessSettings: "Brightness", VoiceSettings: "Voice", NetworkSettings: "Wi-Fi", NetworkHelpSettings: "Wi-Fi",
   AccountSettings: "Account", EmailCalendarSettings: "Email and Calendar", AboutSettings: "About this tablet",
-}
-
-function website(target: string) {
-  try {
-    const url = new URL(target)
-    return url.protocol === "https:" && !url.username && !url.password && withhold({ text: url.href, passwords: [] }) === url.href ? url : undefined
-  } catch { return undefined }
 }
 
 function ownerControl(title: string, event: Event): Control {
@@ -107,7 +101,7 @@ function plan(action: Suggested, w: Workspace, { managed, signIn, fileSearch }: 
     ) : undefined
     case "privateSignIn": return signIn && ownerControl("Open Private sign-in for " + new URL(signIn.origin).hostname, { type: "changePage", browserInput: signIn })
     case "navigate": {
-      const url = website(action.url)
+      const url = websiteAddress(action.url)
       return url ? { kind: "website", title: "Open " + url.hostname, url: url.href } : undefined
     }
     case "guide": {
@@ -168,9 +162,10 @@ function plan(action: Suggested, w: Workspace, { managed, signIn, fileSearch }: 
     case "dismissReminder": return undefined
     case "beginTask": {
       const goal = (action.goal ?? action.task).trim()
-      return w.device.surface === "Browser" && !privateSurfaceActive(w) && safeText(goal, 160)
-        ? { kind: "beginWalkthrough", title: "Start guided walkthrough", task: action.task, goal }
-        : undefined
+      const site = action.site === undefined ? undefined : websiteAddress(action.site)
+      if (privateSurfaceActive(w) || !safeText(goal, 160) || (action.site !== undefined && site === undefined)) return undefined
+      if (site !== undefined) return { kind: "beginWalkthrough", title: "Open " + site.hostname.replace(/^www\./u, ""), task: action.task, goal, site: site.href }
+      return w.device.surface === "Browser" ? { kind: "beginWalkthrough", title: "Start guided walkthrough", task: action.task, goal } : undefined
     }
     case "walkthroughStep":
       return w.device.surface === "Browser" && !privateSurfaceActive(w) && safeText(action.target, 120) &&
@@ -299,7 +294,7 @@ export const replyControls = Layer.effect(ReplyControls, effect {
       }
       case "managed": return try managed.stage(choice.proposed)
       case "beginWalkthrough":
-        return Option.isSome(walkthrough) && (try walkthrough.value.begin({ kind: choice.task, goal: choice.goal, owner: ownerOf((try setup.get()).graceAccount) }))
+        return Option.isSome(walkthrough) && (try walkthrough.value.begin({ kind: choice.task, goal: choice.goal, owner: ownerOf((try setup.get()).graceAccount), ...(choice.site !== undefined ? { site: choice.site } : {}) }))
       case "walkthroughStep":
         return Option.isSome(walkthrough) && (try walkthrough.value.step({
           operation: choice.operation,
