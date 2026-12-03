@@ -883,7 +883,7 @@ pure def sometimesSubmitted(j: Job): bool = j.stage == Pending`);
       "pure def alwaysChecked(c: Counter): bool = if (c.count == 0) true else c.count / (c.count - c.count) == 1",
     ].join("\n")));
     const error = runtime.said("always", /the simulator could not run/);
-    assert.match(error?.detail ?? "", /message: "error: Invariant violated"[\s\S]*Division by zero/, runtime.text);
+    assert.match(stripVTControlCharacters(error?.detail ?? ""), /message: "error: Invariant violated"[\s\S]*Division by zero/, runtime.text);
   });
 
   test("a guardless event that breaks a rule and that other transitions call is named as a helper taken for an event", async () => {
@@ -4485,7 +4485,7 @@ pure def lawOwn(own: int): bool = shadowOwn(own) == own`));
     const renamed = await check(root);
     const types = renamed.results.find((r) => r.stage === "types")!;
     assert.equal(types.ok, false, renamed.results.map(show).join("\n"));
-    assert.match(types.detail, /TS2307: Cannot find module ['"][^'"]*app\.vibe['"]/);
+    assert.match(stripVTControlCharacters(types.detail), /TS2307: Cannot find module ['"][^'"]*app\.vibe['"]/);
     assert.ok(!fs.existsSync(sidecar));
   });
 
@@ -4623,7 +4623,7 @@ pure def lawOwn(own: int): bool = shadowOwn(own) == own`));
       'const task = await toolchainFingerprint();',
       'const proof = await entry(".", "prove", "same obligation", { key: "same obligation" }).then(() => "accepted", (error) => error.message);',
       'console.log(JSON.stringify({ task, proof }));',
-    ].join("\n")], root, { ...process.env, PATH: path.join(root, "without-verifiers") });
+    ].join("\n")], root, { ...process.env, HOME: path.join(root, "without-verifiers"), XDG_CACHE_HOME: path.join(root, "without-verifiers"), PATH: path.join(root, "without-verifiers") });
     assert.equal(unavailable.status, 0, unavailable.stderr);
     const omitted = JSON.parse(unavailable.stdout);
     assert.equal(omitted.task.dafny, null);

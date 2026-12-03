@@ -1244,10 +1244,8 @@ jobs:
             exit 1
           fi
           status=0
-          pnpm all check --only --continue --concurrency=2 --summarize --log-order=stream -- --frozen & checks=$!
-          pnpm all "${rest[@]}" --only --continue --concurrency=2 --summarize --log-order=stream & others=$!
-          wait $checks || status=1
-          wait $others || status=1
+          pnpm all check --only --continue --concurrency=2 --summarize --log-order=stream -- --frozen || status=1
+          pnpm all "${rest[@]}" --only --continue --concurrency=2 --summarize --log-order=stream || status=1
           exit $status
       - id: fixture-tasks
         if: ${{ matrix.lane != 'product' && !cancelled() && steps.setup.outcome == 'success' }}
