@@ -17,8 +17,10 @@ import {
   workerOnlyProviders,
 } from "vibestack/alchemy";
 import type { TodoRoom } from "./deploy/worker.ts";
+import { eventsRoute, instances } from "./gen/server.ts";
 
 const webDir = path.resolve(import.meta.dirname, "dist/web");
+const endpointPaths = new Set(instances.Endpoint.map((endpoint) => endpoint.path));
 
 const makeFullstackWorker = (webAssets: HashedAssetDirectory) =>
   Workers.Worker("FullstackTodoWorker", {
@@ -28,7 +30,7 @@ const makeFullstackWorker = (webAssets: HashedAssetDirectory) =>
       directory: webAssets.directory,
       hash: webAssets.hash,
       notFoundHandling: "single-page-application",
-      runWorkerFirst: ["/api/*"],
+      runWorkerFirst: ["/api/*", ...[...endpointPaths].filter((route) => !route.startsWith("/api/"))],
     },
     env: {
       ROOM: Workers.DurableObject<TodoRoom>("TodoRoom", {
@@ -75,7 +77,7 @@ const VerifyFullstackDeploy = Alchemy.Action(
         return yield* Effect.fail(new Error(`SPA root check failed: status=${spa.status}`));
       }
       const room = `smoke-${Date.now()}`;
-      const eventsUrl = `${base}/api/events?room=${encodeURIComponent(room)}`;
+      const eventsUrl = `${base}${eventsRoute.path}?room=${encodeURIComponent(room)}`;
       const created = yield* requestJson(eventsUrl, "POST", {
         type: "request",
         client: "smoke",

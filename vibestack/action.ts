@@ -37,31 +37,22 @@ const isolatedEnv = (() => {
   };
 })();
 
+/**
+ * Give a run `input` at `target` as a hard link to the blob of its text in `sharedDir`, so that runs reading the same
+ * text share one file. A blob's name vouches for nothing: anyone can leave a file of that name, and an edit to a run's
+ * copy edits the blob. So a link to a blob found there is read back and kept only if it holds the text; otherwise the
+ * blob is written anew, and where no link can be made, the run gets a file of its own.
+ */
 function writeSharedInput(sharedDir: string, target: string, input: Input) {
-  const hash = input.sharedKey ?? createHash("sha256").update(input.text).digest("hex");
-  const blob = path.join(sharedDir, `${hash}.blob`);
-  const ensureBlob = () => {
-    if (fs.existsSync(blob)) return;
-    try { writeWhole(blob, input.text); } catch (e) { if (!fs.existsSync(blob)) throw e; }
-  };
-  ensureBlob();
-  try {
-    fs.linkSync(blob, target);
-    return;
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") {
-      try {
-        ensureBlob();
-        fs.linkSync(blob, target);
-        return;
-      } catch { /* fall through to clone/copy */ }
-    }
+  const blob = path.join(sharedDir, `${input.sharedKey ?? createHash("sha256").update(input.text).digest("hex")}.blob`);
+  const bytes = Buffer.from(input.text);
+  const link = () => { try { fs.linkSync(blob, target); return true; } catch { return false; } };
+  if (link()) {
+    if (fs.readFileSync(target).equals(bytes)) return;
+    fs.rmSync(target);
   }
-  try {
-    fs.copyFileSync(blob, target, fs.constants.COPYFILE_FICLONE);
-  } catch {
-    fs.writeFileSync(target, input.text);
-  }
+  try { writeWhole(blob, bytes); } catch { return fs.writeFileSync(target, bytes); }
+  if (!link()) fs.writeFileSync(target, bytes);
 }
 
 /** What a run of a tool said: its exit status, all it wrote to the terminal, and every file it wrote beside its inputs. */
@@ -127,7 +118,7 @@ const TOOLS = {
  * the version of what it holds" records the digest of the code that decides it (cache.ts, `answeringCode`) for this
  * version, and fails on any change to that code until the digest is recorded again.
  */
-export const ANSWERS = 1;
+export const ANSWERS = 2;
 
 /**
  * Run a tool with `args` in `dir`, a directory of the project or an absolute one, made anew with only `files` in it, or

@@ -2,12 +2,14 @@ import fs from "node:fs";
 import path from "node:path";
 import type * as TS from "typescript";
 import { isExcludedSpecPath, loadConfig } from "./config.ts";
-import { generate, type Model, type Origin } from "./gen.ts";
+import { generate, kindModel, type Model, type Origin } from "./gen.ts";
 import { writeConformance } from "./conform.ts";
 import { refusalFile, simulated, witnessFile } from "./gen/harness.ts";
+import { kindOf, reflectFile } from "./gen/kinds.ts";
+import type { Held } from "./kinds.ts";
 import { fail } from "./gen/types.ts";
 import type { Unit } from "./prove.ts";
-import { modules, originalColumn, type Spec } from "./parse.ts";
+import { isKind, modules, originalColumn, type Spec } from "./parse.ts";
 import { defines, parsedSourceFile } from "./review.ts";
 import { act, type Ran } from "./action.ts";
 import type { Memory } from "./cache.ts";
@@ -120,20 +122,52 @@ export function generated(root: string, spec: Spec, ir: any, models: Map<string,
     const rule = spec.rules.find((r) => r.locals.includes(untracked));
     throw new Error(`${spec.file}:${rule?.line ?? 1}: \`${untracked}\` is a top-level definition with no rule assignment; start it on its own line in the same column as the definition above it`);
   }
+  if (isKind(spec)) {
+    const state = (ir.modules?.find((m: any) => m.name === spec.name)?.declarations ?? []).find((d: any) => d.kind === "def" && d.name === "initial");
+    if (state) throw new Error(`${spec.file}: a spec under kinds/ is a kind, which holds no machine of its own; move its \`initial\` and transitions to a spec outside kinds/`);
+    const kind = kindModel(spec.name, spec.file, spec.imports, kindOf(spec, ir));
+    models.set(spec.name, kind);
+    return kind;
+  }
   const origins = new Map<string, Origin>();
   for (const r of spec.rules) for (const d of r.defs) origins.set(d, { rule: r.key, line: r.line });
   const model = generate(ir, spec.name, spec.file, (d) => origins.get(d), models);
   const write = (name: string, text: string) => put(root, path.join(dir, name), text, staged);
-  write(`${spec.name}.ts`, model.ts);
   write(`${spec.name}.run.qnt`, model.harness);
   if (model.guardHarness) write(`${spec.name}.guard.run.qnt`, model.guardHarness);
   if (model.witness) write(witnessFile(spec.name), model.witness.harness);
   if (model.refusal) write(refusalFile(spec.name), model.refusal.harness);
-  writeFaces(root, root, dir, spec, model.ts, staged);
+  // A spec that holds instances has its module written once they are checked, with them in it (`instantiated`).
+  if (!spec.instances.length) {
+    write(`${spec.name}.ts`, model.ts);
+    writeFaces(root, root, dir, spec, model.ts, staged);
+  }
   if (model.opaques.length) write(`${spec.name}.sim.qnt`, simulated(spec.qnt, model.opaques));
   writeConformance(model, write);
   models.set(spec.name, model);
   return model;
+}
+
+/**
+ * The module of a spec whose instances were checked (kinds.ts): gen/<name>.ts with each instance as a constant after
+ * the spec's own definitions, its faces, and gen/<name>.reflect.qnt, the Quint that was checked.
+ */
+export function instantiated(root: string, spec: Spec, model: Model, held: Held, staged?: Map<string, string>): Model {
+  const dir = genDir(root, staged);
+  model.ts = [model.ts.trimEnd(), ...held.ts, ""].join("\n");
+  // Code proved beside the module reads it as gen/<name>.ts has it, instances included; a proof bundle's prefixed copies need none.
+  const render = model.render;
+  model.render = (prefix, docs) => (prefix ? render(prefix, docs) : [render(prefix, docs).trimEnd(), ...held.ts, ""].join("\n"));
+  put(root, path.join(dir, `${spec.name}.ts`), model.ts, staged);
+  put(root, path.join(dir, reflectFile(spec.name)), held.reflect, staged);
+  writeFaces(root, root, dir, spec, model.ts, staged);
+  return model;
+}
+
+/** Takes back what a generation staged for a spec that turned out not to be valid, so that its last modules stay. */
+export function unstaged(root: string, name: string, staged: Map<string, string>) {
+  const dir = path.join(root, "gen");
+  for (const file of [...staged.keys()]) if (path.dirname(file) === dir && path.basename(file).startsWith(`${name}.`)) staged.delete(file);
 }
 
 interface PackageFaceInfo { pkg: ReturnType<typeof manifest>; ns: string; hasReact: boolean }

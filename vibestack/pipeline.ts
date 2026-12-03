@@ -19,10 +19,11 @@ import { doctor, formatDoctorReport } from "./doctor.ts";
 import { cleanCommand, worktreesCommand } from "./worktrees.ts";
 import { launchCreate, launchStudio, runCiCommand, runConformanceCommand, runExploreCommand, startPhaseTimings } from "./commands.ts";
 import { formatUpgradeResult, initProject, linkAgents, upgradeProject, type InitOptions } from "./upgrade.ts";
-import { readSpecs, badSpecName, specFiles, specName, isStd, located, type Spec } from "./parse.ts";
+import { readSpecs, badSpecName, specFiles, specName, isKind, isStd, located, type Spec } from "./parse.ts";
+import { holding, holdingAll, type Held } from "./kinds.ts";
 import { citationLookup, pending, pendingKey, pendingContracts, changesLedger, reviewedLock, writeReviewLock, pendingSpecs, moved, showPending, showRecorded, ledgerFile, readReviewLock, writeLedger, type Pending, type Accepted, type ReviewLock } from "./review.ts";
 import { dafnyVersion, entry, installedProgram, isUnsure, otherToolBuild, recall, remembered, store, certifyInstallation, collectGarbage, explainMisses, isActionEntry, openCache, withStableInstallation, type Memory } from "./cache.ts";
-import { generated, keepLast, mirrorGen, publishGen, typecheckAll, proofUnits, proofFiles, strayProofFiles } from "./units.ts";
+import { generated, instantiated, keepLast, mirrorGen, publishGen, typecheckAll, unstaged, proofUnits, proofFiles, strayProofFiles } from "./units.ts";
 import { simulation, type Simulation } from "./simulate.ts";
 import { runTasks } from "./tasks.ts";
 import { tests } from "./testing/check.ts";
@@ -98,25 +99,42 @@ function lockProject(root: string, cache = cacheDirectory(root)): () => void {
  * (units.ts, `keepLast`). The owners' gen/ follows once every module is written (units.ts, `mirrorGen`).
  */
 async function* generating(memory: Memory, specs: Spec[], output = memory.root, staged?: Map<string, string>): AsyncGenerator<{ spec: Spec; model: Model; error?: undefined } | { spec: Spec; model?: undefined; error: Error }> {
+  type Generated = { spec: Spec; model: Model; error?: undefined } | { spec: Spec; model?: undefined; error: Error };
   const models = new Map<string, Model>();
   const typed = typecheckAll(memory, specs, output, staged);
-  const built = new Map<string, Promise<{ spec: Spec; model: Model; error?: undefined } | { spec: Spec; model?: undefined; error: Error }>>();
+  const built = new Map<string, Promise<Generated>>();
   for (const spec of specs) {
-    const depPromises = spec.imports.map((i) => built.get(i)).filter((p): p is NonNullable<typeof p> => p !== undefined);
-    const task = (async () => {
+    const needs = [...spec.imports, ...spec.kinds.map((kind) => kind.module)];
+    const depPromises = needs.map((i) => built.get(i)).filter((p): p is NonNullable<typeof p> => p !== undefined);
+    const task = (async (): Promise<Generated> => {
       if (depPromises.length) await Promise.all(depPromises);
-      const missing = spec.imports.find((i) => !models.has(i));
+      const missing = needs.find((i) => !models.has(i));
       if (missing) return { spec, error: new Error(`it imports ${missing}, which is not a valid model`) };
       return typed.get(spec.name)!.then((ir) => ({ spec, model: generated(output, spec, ir, models, staged) })).catch((error: Error) => ({ spec, error }));
-    })().then((done) => {
-      if ("error" in done && !staged) keepLast(output, spec.name);
-      return done;
-    });
+    })();
     void task.catch(() => {});
     built.set(spec.name, task);
   }
+  // A spec that holds instances is valid once each meets its kind's rules (kinds.ts): on its own, and then beside
+  // every other instance of the project, which is known only when every such spec has been read.
+  const kinds = async () => new Map((await Promise.all(specs.filter(isKind).map((spec) => built.get(spec.name)!))).flatMap((done) => (done.model?.kind ? [[done.spec.name, done.model.kind] as const] : [])));
+  const held = new Map(specs.filter((spec) => spec.instances.length).map((spec) => [spec.name, built.get(spec.name)!.then(async (done) =>
+    (done.model ? holding(memory, spec, specs, done.model, await kinds()).catch((error: Error) => error) : undefined))] as const));
+  const across = Promise.all(held.values()).then((all) => holdingAll(memory, specs, all.filter((h): h is Held => !!h && !(h instanceof Error))));
+  const finished = new Map(specs.map((spec) => [spec.name, built.get(spec.name)!.then(async (done): Promise<Generated> => {
+    const mine = await held.get(spec.name);
+    if (!done.model || !mine) return done;
+    const error = mine instanceof Error ? mine : await across.then((found) => (found.has(spec.name) ? new Error(found.get(spec.name)!.join("\n")) : undefined), (failed: Error) => failed);
+    if (!error && !(mine instanceof Error)) return { spec, model: instantiated(output, spec, done.model, mine, staged) };
+    if (staged) unstaged(output, spec.name, staged);
+    return { spec, error: error ?? new Error("its instances could not be checked") };
+  }).then((done) => {
+    if ("error" in done && done.error && !staged) keepLast(output, spec.name);
+    return done;
+  })] as const));
+  for (const task of finished.values()) void task.catch(() => {});
   try {
-    for (const spec of specs) yield await built.get(spec.name)!;
+    for (const spec of specs) yield await finished.get(spec.name)!;
   } finally {
     // A caller that stops early must not restore gen/ while a typecheck still writes into it.
     await Promise.allSettled(typed.values());
@@ -124,6 +142,13 @@ async function* generating(memory: Memory, specs: Spec[], output = memory.root, 
 }
 
 const canSimulate = (model: Model) => !!model.stateType || !!model.laws.length || !!model.evals.length;
+
+/** What a valid model holds, for its line of the report: a kind's types and rules, or how many of each role a spec defines. */
+function modelled(spec: Spec, model: Model): string {
+  if (model.kind) return `a kind: ${model.kind.types.join(", ") || "no type"}, ${model.kind.rules.length} rule(s) for its instances`;
+  const parts = [[model.transitions.length, "transitions"], [model.always.length, "always"], [model.steps.length, "step"], [model.leadsTo.length, "leadsTo"], [model.sometimes.length, "sometimes"], [model.laws.length, "laws"], [spec.instances.length, "instances"], [model.opaques.length, "opaque"]];
+  return parts.filter(([n]) => n).map((p) => p.join(" ")).join(", ") || "definitions only";
+}
 
 /** Warm the normal simulation actions for these module names in a disposable project, using a snapshot from readSpecs. */
 export async function precomputeSimulations(root: string, specs: Spec[], targets: readonly string[]): Promise<Result[]> {
@@ -165,7 +190,7 @@ async function precomputedSimulations(root: string, specs: Spec[], targets: read
     if (selected.has(name)) return;
     const spec = byName.get(name);
     if (!spec) throw new Error(`no spec has the module name "${name}"`);
-    for (const imported of spec.imports) include(imported);
+    for (const imported of [...spec.imports, ...spec.kinds.map((kind) => kind.module)]) include(imported);
     selected.set(name, spec);
   };
   for (const name of requested) include(name);
@@ -856,10 +881,9 @@ async function checkLocked(root: string, accept: false | "frozen" | "reviews" | 
         skip(`always, sometimes and replay of ${spec.file}`, "it is not a valid model");
         continue;
       }
-      models.push(model);
       valid.push(spec);
-      const parts = [[model.transitions.length, "transitions"], [model.always.length, "always"], [model.steps.length, "step"], [model.leadsTo.length, "leadsTo"], [model.sometimes.length, "sometimes"], [model.laws.length, "laws"], [model.opaques.length, "opaque"]];
-      report({ ok: true, stage: "model", summary: `${spec.file}: ${parts.filter(([n]) => n).map((p) => p.join(" ")).join(", ") || "definitions only"}`, detail: "", where: spec.file });
+      if (!model.kind) models.push(model);
+      report({ ok: true, stage: "model", summary: `${spec.file}: ${modelled(spec, model)}`, detail: "", where: spec.file });
       if (!canSimulate(model)) continue;
       if (observe && !simulations.length) simulatedAll = observe("simulation");
       const simulated = simulation(memory, spec, specs, model, () => loadDomain(spec.name), seed).then((simulation) => {

@@ -4,9 +4,10 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Alert, Button, Dialog, DialogClose, DialogContent, DialogTitle, Input, Skeleton, Spinner, cn, focusRing } from "@repo/ui";
 import { headingsAreSound } from "../../gen/outline.ts";
 import { SIGN, edits, nodesOfOutline } from "../markdown.ts";
+import type { DeviceCommand, DeviceView, QrCode as QrModules } from "../device.ts";
 import type { JobView } from "../project.ts";
 import {
-  S, can, dirtySpecs, discard, failing, graphOf, locate, openComponent, openPrototype, openStateFocus, pipelineSteps, publish,
+  S, can, dirtySpecs, discard, failing, findDevice, graphOf, locate, openComponent, openPrototype, openStateFocus, pipelineSteps, publish,
   publishedText, redraw, reveal, select, setCmdOpen, setDrawer, setReviewOpen, specLabel, stagesOf, start, studioVersion, toast,
   type StageMark, type StageState,
 } from "./studio.ts";
@@ -48,6 +49,45 @@ const Stages = ({ running }: { running: boolean }) => (
     })}
   </ol>
 );
+
+/** `text` drawn as the QR code `qr` the server made of it, its dark modules dark in either theme. */
+function QrCode({ text, qr }: { text: string; qr: QrModules }) {
+  return (
+    <svg role="img" aria-label={`QR code for ${text}`} viewBox={`0 0 ${qr.size} ${qr.size}`} shapeRendering="crispEdges" className="size-28 flex-none rounded-md bg-background text-foreground dark:invert">
+      <path d={qr.modules} fill="currentColor" />
+    </svg>
+  );
+}
+
+const DEVICE_NAMES: Record<DeviceCommand["device"], string> = { phone: "Phone on this Wi-Fi", ios: "iOS Simulator", android: "Android emulator" };
+
+/** Where a phone, simulator or emulator opens the app: its address on the network, or the commands that serve it there. */
+function Devices({ device }: { device: DeviceView }) {
+  const copy = (command: string) => { navigator.clipboard.writeText(command).then(() => toast("Command copied"), () => toast("Could not copy")); };
+  if (!device.network && device.commands.length === 0) return null;
+  return (
+    <div role="group" aria-label="On a device" className="flex flex-col gap-2">
+      {device.network && (
+        <div className="flex items-center gap-3">
+          <QrCode text={device.network.urls[0]} qr={device.network.qr} />
+          <div className="flex min-w-0 flex-col gap-1.5">
+            {device.network.urls.map((url) => <a key={url} href={url} target="_blank" rel="noreferrer" className="font-mono text-mark break-all text-foreground hover:underline">{url}</a>)}
+            <span className="text-mark text-warn">{device.network.warning}</span>
+          </div>
+        </div>
+      )}
+      {device.commands.map(({ device: on, command }) => (
+        <div key={on} className="flex flex-col gap-1">
+          <span className="text-mark text-muted-foreground">{DEVICE_NAMES[on]}</span>
+          <div className="flex items-center gap-1">
+            <code className="flex-1 rounded-md bg-muted px-2 py-1 font-mono text-mark break-words">{command}</code>
+            <IconButton name="copy" label={`Copy ${command}`} align="right" onClick={() => copy(command)} />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
 
 /** Line diff (../markdown.ts, `edits`), with three lines of context around each change. */
 function diff(a: string, b: string) {
@@ -138,6 +178,8 @@ export function BuildDrawer() {
   const review = snap.review.length;
   const steps = pipelineSteps();
   const copyPrompt = () => { navigator.clipboard.writeText(snap.prompt).then(() => toast("Sync prompt copied"), () => toast("Could not copy")); };
+  const appUrl = (snap.session.previewing ? snap.app.url : undefined) ?? S.device?.local ?? S.device?.network?.urls[0];
+  const elsewhere = !snap.session.previewing && appUrl !== undefined;
 
   return (
     <aside aria-label="Build" className="fixed top-12 right-0 bottom-0 z-30 flex w-90 max-w-[92vw] flex-col gap-5 overflow-auto border-l border-border bg-card p-4 shadow-lg">
@@ -192,19 +234,21 @@ export function BuildDrawer() {
       {(snap.app.script || snap.app.buildable) && (
         <div className="flex flex-col gap-2 border-t border-border pt-4">
           <div className="flex items-center gap-1.5">
-            <Dot mark={snap.session.previewing ? "ok" : ""} label={snap.session.previewing ? "running" : "stopped"} />
+            <Dot mark={snap.session.previewing || elsewhere ? "ok" : ""} label={snap.session.previewing ? "running" : elsewhere ? "running outside Studio" : "stopped"} />
             <span className="flex-1 truncate text-detail font-semibold">App {snap.app.script && <span className="font-mono text-mark font-normal text-muted-foreground">pnpm {snap.app.script}</span>}</span>
-            {snap.session.previewing && snap.app.url && (
+            {appUrl && (
               <Tooltip label="Open app in browser" align="right">
                 <Button variant="ghost" size="icon" className="size-7 text-muted-foreground hover:text-foreground" asChild>
-                  <a href={snap.app.url} target="_blank" rel="noreferrer" aria-label="Open app"><Icon name="open" className="size-3.5" /></a>
+                  <a href={appUrl} target="_blank" rel="noreferrer" aria-label="Open app"><Icon name="open" className="size-3.5" /></a>
                 </Button>
               </Tooltip>
             )}
+            <IconButton name="refresh" label="Look for the app on this computer again" align="right" onClick={findDevice} />
             {snap.app.buildable && <IconButton name="check" label="Build app" disabled={!can({ type: "build" })} align="right" onClick={() => start("build")} />}
             {snap.app.script && can({ type: "preview" }) && <IconButton name="play" label="Start app" align="right" onClick={() => start("app", { start: true })} />}
             {can({ type: "endPreview" }) && <IconButton name="stop" label="Stop app" align="right" onClick={() => start("app", { start: false })} />}
           </div>
+          {S.device && <Devices device={S.device} />}
           {snap.app.log.length > 0 && <Code className="max-h-40">{snap.app.log.slice(-40).join("\n")}</Code>}
         </div>
       )}

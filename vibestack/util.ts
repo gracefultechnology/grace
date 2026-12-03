@@ -842,8 +842,8 @@ const prosePattern = (specDir: string) => {
   return pattern;
 };
 
-/** A package and the workspace packages it depends on, and theirs, each once: by its real directory and the name it is depended on by. */
-export function workspacePackages(root: string, observe?: (directory: string) => void): { directory: string; name: string }[] {
+/** A package and the workspace packages it depends on by `fields`, and theirs, each once: by its real directory and the name it is depended on by. */
+export function workspacePackages(root: string, observe?: (directory: string) => void, fields = ["peerDependencies", "devDependencies", "dependencies", "optionalDependencies"]): { directory: string; name: string }[] {
   const found = new Map<string, string>();
   const pending = [{ directory: root, name: "." }];
   for (const { directory, name } of pending) {
@@ -852,7 +852,7 @@ export function workspacePackages(root: string, observe?: (directory: string) =>
     found.set(from, name);
     observe?.(from);
     const pkg = manifest(from);
-    for (const [dependency, version] of Object.entries({ ...pkg.peerDependencies, ...pkg.devDependencies, ...pkg.dependencies, ...pkg.optionalDependencies }).sort(([a], [b]) => a.localeCompare(b))) {
+    for (const [dependency, version] of Object.entries<unknown>(Object.assign({}, ...fields.map((field) => pkg[field]))).sort(([a], [b]) => a.localeCompare(b))) {
       const at = path.join(from, "node_modules", dependency);
       if (String(version).startsWith("workspace:") && fs.existsSync(at)) pending.push({ directory: at, name: dependency });
     }

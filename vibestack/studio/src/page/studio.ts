@@ -6,6 +6,7 @@ import { enabled as allowed, type Event as SessionEvent, type Session } from "..
 import { enabled, step, type Event as Edit, type Outline, type Rule, type Story } from "../../gen/outline.ts";
 import { bodyOf, nodeId, nodesOfOutline, specOrder, textBody, textOf, type Item } from "../markdown.ts";
 import type { Result } from "../../../pipeline.ts";
+import type { DeviceView } from "../device.ts";
 import type { Snapshot, SpecView } from "../project.ts";
 import type { SimResult, SpecModelGraph } from "../graph.ts";
 import type { ComponentIndex } from "../../../stories/emit.ts";
@@ -81,6 +82,8 @@ export const S = {
   density: "quint" as "prose" | "quint",
   railCollapsed: false,
   drawer: false,
+  /** Where a phone, simulator or emulator opens the app, as the server last found it while the drawer was open. */
+  device: undefined as DeviceView | undefined,
   cmdOpen: false,
   reviewOpen: false,
   theme: "system" as "system" | "dark" | "light",
@@ -177,7 +180,26 @@ export function setAllStoriesOpen(spec: Working, open: boolean) {
 
 export function setDrawer(open: boolean) {
   S.drawer = open;
+  if (open) findDevice();
+  else S.device = undefined;
   redraw();
+}
+
+let deviceAsked = 0;
+
+/** Ask the server where a device opens the app now, showing nothing of an earlier answer and keeping only the latest one. */
+export function findDevice() {
+  const asked = ++deviceAsked;
+  S.device = undefined;
+  redraw();
+  (api("device") as Promise<DeviceView>).then((device) => {
+    if (asked !== deviceAsked) return;
+    S.device = device;
+    redraw();
+  }, (e: Error) => {
+    if (asked !== deviceAsked) return;
+    toast(e.message);
+  });
 }
 
 export function setCmdOpen(open: boolean) {
@@ -726,7 +748,9 @@ export function connect(): () => void {
     if (!S.snap) return;
     const { session, jobs, check, app } = JSON.parse((e as MessageEvent).data);
     const ended = S.snap.session.job !== "Idle" && session.job === "Idle";
+    const moved = S.snap.session.previewing !== session.previewing || S.snap.app.url !== app.url;
     Object.assign(S.snap, { session, jobs, check, app });
+    if (moved && S.drawer) findDevice();
     if (ended) refresh().catch((error: Error) => toast(error.message));
     else redraw();
   });

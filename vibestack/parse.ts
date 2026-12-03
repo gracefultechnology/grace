@@ -17,13 +17,30 @@ export interface Story { title: string; line: number; prose: string }
  */
 export interface Import { module: string; alias?: string; star: boolean; names: string[] }
 export interface SpecReference { target: string; line: number }
+/**
+ * A value of a kind's record type that a spec declares, `pure val holdRoute: Endpoint = …`: its name, the type as the
+ * spec writes it, and the line it starts on. Its lines are held back from the spec's own module (`Spec.held`).
+ */
+export interface Instance { name: string; type: string; line: number }
 interface SpecImport extends Import { target?: string; line: number; column: number; pathLine?: number; pathColumn?: number; pathLength?: number }
 const importSources = new WeakMap<Spec, SpecImport[]>();
 /**
  * `tangled` is `qnt` before the list helpers were expanded, to map Quint's columns back. `code` is `qnt` as Quint reads
  * it (`codeOf`): what decides a run of Quint on `qnt`, whatever its prose, comments and layout.
  */
-export interface Spec { name: string; file: string; preamble: string; references: SpecReference[]; links: string[]; rules: Rule[]; stories: Story[]; imports: string[]; uses: Import[]; qnt: string; tangled: string; code: string; builtins: string[] }
+export interface Spec {
+  name: string; file: string; preamble: string; references: SpecReference[]; links: string[]; rules: Rule[]; stories: Story[]; imports: string[]; uses: Import[]; qnt: string; tangled: string; code: string; builtins: string[];
+  /** The kinds it imports, the instances of them it declares, and their Quint, each line where the spec has it and every other line empty: what gen/kinds.ts checks, and the spec's own module never holds. */
+  kinds: Import[]; instances: Instance[]; held: string;
+}
+/**
+ * Whether a spec is a kind: a library of record types and the rules their instances must meet, under kinds/ in the
+ * project or in std/, or std/machine.md, which says what a machine is to them. Quint evaluates a kind's rules on each
+ * instance (gen/kinds.ts); nothing translates one, so it may use Quint a spec may not: tuples, sets of records.
+ */
+export const isKind = (spec: Pick<Spec, "name" | "file">) => spec.name.startsWith("kinds__") || (isStd(spec.file) && spec.name === "machine");
+/** Which lines of a spec are Quint, by their index. */
+const quintLines = new WeakMap<Spec, boolean[]>();
 const specIndexCache = new WeakMap<Spec[], Map<string, Spec>>();
 function specIndex(specs: Spec[]): Map<string, Spec> {
   let index = specIndexCache.get(specs);
@@ -89,6 +106,7 @@ function parseSpecInternal(root: string, file: string, text = fs.readFileSync(lo
   const storyByTitle = new Map<string, Story>();
   const ruleKeys = new Set<string>();
   const qnt: string[] = [];
+  const written: boolean[] = [];
   const references: SpecReference[] = [];
   let preamble = "";
   let story: Story | undefined;
@@ -126,6 +144,7 @@ function parseSpecInternal(root: string, file: string, text = fs.readFileSync(lo
       block += text + "\n";
       rule!.code += text + "\n";
       qnt.push(text);
+      written[i] = true;
       return;
     }
     if (kind === "close" && quint) {
@@ -182,9 +201,10 @@ function parseSpecInternal(root: string, file: string, text = fs.readFileSync(lo
   }
   try {
     const sources = importsOf(tangled, scannedTangled);
-    const spec: Spec = { name, file, preamble, references, links: [], rules, stories, imports: sources.map((i) => i.module), uses: sources, qnt: "", tangled, code: "", builtins: [] };
+    const spec: Spec = { name, file, preamble, references, links: [], rules, stories, imports: sources.map((i) => i.module), uses: sources, qnt: "", tangled, code: "", builtins: [], kinds: [], instances: [], held: "" };
     if (!deferFinish) finish(spec, tangled);
     importSources.set(spec, sources);
+    quintLines.set(spec, written);
     return spec;
   } catch (e) {
     throw new Error(`${file}:${(e as Error).message}`, { cause: e });
@@ -439,7 +459,7 @@ export const bareQuint = (text: string) => {
 };
 
 /** Expand total collection operations without moving the source lines. */
-function expandBuiltins(text: string, module: string): { text: string; names: string[] } {
+export function expandBuiltins(text: string, module: string): { text: string; names: string[] } {
   if (!HAS_BUILTIN.test(text)) return { text, names: [] };
   const { mask } = scan(text);
   const used = new Set<string>();
@@ -480,6 +500,7 @@ export function readSpecs(root: string, texts?: Record<string, string>, ownerNam
   const byFile = new Map<string, Spec>();
   const byName = new Map<string, Spec>();
   const add = (spec: Spec) => {
+    if (spec.name === "machine" && !isStd(spec.file)) throw new Error(`${spec.file}: the module name machine is the tools' std/machine.md, which every kind imports; name this spec otherwise`);
     const previous = byName.get(spec.name);
     if (previous) throw new Error(`${previous.file} and ${spec.file} have the same module name ${spec.name}; keep only one`);
     all.push(spec);
@@ -511,7 +532,9 @@ export function readSpecs(root: string, texts?: Record<string, string>, ownerNam
     });
     if (!found.length && (library || isStd(spec.file))) {
       // A bare sibling import may name a library shipped with the tools, after the local path was tried.
-      const sibling = link.match(/^(?:\.\/)?([a-z][A-Za-z0-9]*)(?:\.md)?$/);
+      // So may a kind shipped with them, from the project's own spec root or its kinds/ (`./kinds/owned`, `../machine`).
+      const below = path.posix.relative(specDir, dest).replace(/\.md$/, "");
+      const sibling = link.match(/^(?:\.\/)?([a-z][A-Za-z0-9]*)(?:\.md)?$/) ?? (isKind({ name: below.split("/").join("__"), file: `std/${below}.md` }) ? [link, below] : null);
       const bundled = isStd(spec.file) ? candidates : sibling ? [`std/${sibling[1]}.md`] : [];
       for (const file of bundled) if (fs.existsSync(located(root, file))) found.push(byFile.get(file) ?? add(parseSpecInternal(root, file, undefined, specDir, true)));
     }
@@ -529,16 +552,36 @@ export function readSpecs(root: string, texts?: Record<string, string>, ownerNam
         { line: imported.line, column: imported.column, length: imported.module.length, value: implicitAlias ? `${dep.name} as ${implicitAlias}` : dep.name });
       return { module: dep.name, alias: imported.alias ?? implicitAlias, star: imported.star, names: imported.names };
     });
-    spec.imports = spec.uses.map((i) => i.module);
-    let sourceText = spec.tangled;
-    if (replacements.length) {
-      const lines = spec.tangled.split("\n");
-      for (const { line, column, length, value } of replacements.sort((a, b) => b.line - a.line || b.column - a.column))
-        lines[line - 1] = lines[line - 1].slice(0, column) + value + lines[line - 1].slice(column + length);
-      sourceText = lines.join("\n");
+    const lines = spec.tangled.split("\n");
+    for (const { line, column, length, value } of replacements.sort((a, b) => b.line - a.line || b.column - a.column))
+      lines[line - 1] = lines[line - 1].slice(0, column) + value + lines[line - 1].slice(column + length);
+    // A spec that is not a kind keeps the kinds it imports and its instances of them out of its own module.
+    const held = lines.map(() => "");
+    const hold = (from: number, to: number) => { for (let i = from; i <= to; i++) { held[i] = lines[i]; lines[i] = ""; } };
+    if (!isKind(spec)) {
+      const kinds = spec.uses.filter((use) => isKind(byName.get(use.module)!));
+      // Only a record type of a kind makes an instance: a value of one of its plain sums, such as `Get`, is the spec's own.
+      const typed = new Map(kinds.flatMap((use) => [...byName.get(use.module)!.tangled.matchAll(/^\s*type\s+(\w+)\s*=\s*\{/gm)]
+        .filter((type) => use.star || use.alias !== undefined || use.names.includes(type[1])).map((type) => [use.alias ? `${use.alias}::${type[1]}` : type[1], use.module] as const)));
+      for (const [at, use] of spec.uses.entries()) if (kinds.includes(use)) hold(imports[at].line - 1, (imports[at].pathLine ?? imports[at].line) - 1);
+      const quint = quintLines.get(spec) ?? [];
+      const starts = (i: number) => (quint[i] ? lines[i].match(/^(\s*)(?:pure\s+)?(?:def|val|type|const|import)\s+(\w+)(?:\s*:\s*([\w:]+)\s*=)?/) : null);
+      for (let i = 0; i < lines.length; i++) {
+        const start = starts(i);
+        if (!start || !/^\s*pure\s+val\s/.test(lines[i]) || !typed.has(start[3])) continue;
+        let end = i;
+        while (quint[end + 1] && !((starts(end + 1)?.[1].length ?? Infinity) <= start[1].length)) end++;
+        spec.instances.push({ name: start[2], type: start[3], line: i + 1 });
+        hold(i, end);
+        i = end;
+      }
+      spec.kinds = kinds;
+      spec.uses = spec.uses.filter((use) => !kinds.includes(use));
+      spec.held = held.join("\n");
     }
+    spec.imports = spec.uses.map((i) => i.module);
     try {
-      finish(spec, sourceText);
+      finish(spec, replacements.length || spec.kinds.length ? lines.join("\n") : spec.tangled);
     } catch (e) {
       throw new Error(`${spec.file}:${(e as Error).message}`, { cause: e });
     }
@@ -556,7 +599,7 @@ export function readSpecs(root: string, texts?: Record<string, string>, ownerNam
     if (inTrail.has(spec.name)) throw new Error(`specs import each other in a circle: ${[...trail, spec.name].join(" -> ")}`);
     trail.push(spec.name);
     inTrail.add(spec.name);
-    for (const name of spec.imports) visit(byName.get(name)!);
+    for (const name of [...spec.imports, ...spec.kinds.map((kind) => kind.module)]) visit(byName.get(name)!);
     inTrail.delete(spec.name);
     trail.pop();
     visited.add(spec);

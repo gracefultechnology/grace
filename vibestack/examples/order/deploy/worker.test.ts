@@ -49,19 +49,23 @@ test(
     const base = url.replace(/\/$/, "");
     const id = `order-${Date.now()}`;
 
-    const post = (body: unknown, headers: Record<string, string> = {}) =>
-      HttpClient.post(`${base}/api/orders/${id}/events`, { body: HttpBody.jsonUnsafe(body), headers });
-    const send = (event: unknown, by: keyof typeof senderTokens) =>
-      post({ event }, { authorization: `Bearer ${Redacted.value(senderTokens[by])}` });
+    const post = (step: string, body: unknown, headers: Record<string, string> = {}) =>
+      HttpClient.post(`${base}/api/orders/${id}/${step}`, { body: HttpBody.jsonUnsafe(body), headers });
+    const send = ({ type, ...carried }: { type: string; [field: string]: unknown }, by: keyof typeof senderTokens) =>
+      post(type, carried, { authorization: `Bearer ${Redacted.value(senderTokens[by])}` });
 
-    const unsigned = yield* post({ event: { type: "addItem", qty: 3 } });
+    const unsigned = yield* post("addItem", { qty: 3 });
     expect(unsigned.status).toBe(401);
     yield* unsigned.text;
-    const forged = yield* post({ event: { type: "addItem", qty: 3 } }, { authorization: "Bearer forged" });
+    const forged = yield* post("addItem", { qty: 3 }, { authorization: "Bearer forged" });
     expect(forged.status).toBe(401);
     yield* forged.text;
+    const noRoute = yield* send({ type: "events" }, "Shopper");
+    expect(noRoute.status).toBe(404);
+    yield* noRoute.text;
     const bodySender = yield* post(
-      { event: { type: "addItem", qty: 3 }, by: "Staff" },
+      "addItem",
+      { qty: 3, by: "Staff" },
       { authorization: `Bearer ${Redacted.value(senderTokens.Shopper)}` },
     );
     expect(bodySender.status).toBe(400);
@@ -80,8 +84,8 @@ test(
     yield* submit.text;
 
     const shopperHold = yield* send({ type: "hold" }, "Shopper");
-    expect(shopperHold.status).toBe(409);
-    expect(yield* shopperHold.json).toMatchObject({ ok: false, order: { status: "Pending" } });
+    expect(shopperHold.status).toBe(403);
+    expect(yield* shopperHold.json).toMatchObject({ ok: false, error: "/api/orders/:id/hold is sent as Staff" });
 
     const hold = yield* send({ type: "hold" }, "Staff");
     expect(hold.status).toBe(200);

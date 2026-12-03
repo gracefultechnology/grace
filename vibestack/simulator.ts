@@ -111,6 +111,47 @@ async function compile(input: string, main: string) {
   return 0;
 }
 
+/** The file an `evaluate` writes: one state, whose fields are the values asked for. */
+export const VALUES = "values.itf.json";
+
+/**
+ * `evaluate <input> --main <module> --out <ir>`: the IR of a typecheck, or its errors, where a typecheck writes them;
+ * and, where there is no error, the value of every `pure val` of the module named `eval_…`, as one state of a trace.
+ * Quint evaluates them here, in this process: nothing is simulated.
+ */
+async function evaluate(input: string, main: string, out: string) {
+  const quint = await loadParser();
+  const typed = await (await (await quint.load({ input, main, out })).asyncChain(quint.parse)).asyncChain(quint.typecheck);
+  quint.writeOutputToJson(out, typed.isRight() ? typed.value : typed.value.stage);
+  if (typed.isLeft()) return 1;
+  const names = typed.value.modules.find((m) => m.name === main)?.declarations.flatMap((d) => (d.kind === "def" && d.qualifier === "pureval" && d.name.startsWith("eval_") ? [d.name] : [])) ?? [];
+  const [{ Evaluator }, { newTraceRecorder }, { newRng }, { toItf }] = await Promise.all([
+    import("@informalsystems/quint/dist/src/runtime/impl/evaluator.js"),
+    import("@informalsystems/quint/dist/src/runtime/trace.js"),
+    import("@informalsystems/quint/dist/src/rng.js"),
+    import("@informalsystems/quint/dist/src/itf.js"),
+  ]);
+  const rng = newRng(1n);
+  const evaluator = new Evaluator(typed.value.resolver.table, newTraceRecorder(0, rng, 1), rng);
+  const asked = quint.toExpr(typed.value, `{ ${names.map((name) => `${name}: ${name}`).join(", ")} }`).unwrap();
+  const state = evaluator.evaluate(asked);
+  if (state.isLeft()) {
+    // Which of them could not be computed, each on its own, for the error to name what was asked.
+    for (const name of names) {
+      const one = evaluator.evaluate(quint.toExpr(typed.value, name).unwrap());
+      if (one.isLeft()) console.error(`error: ${name}: ${one.value.message ?? one.value.code}`);
+    }
+    return 2;
+  }
+  const trace = toItf(names, [state.value]);
+  if (trace.isLeft()) {
+    console.error(`error: ${trace.value}`);
+    return 2;
+  }
+  fs.writeFileSync(VALUES, quint.json.stringify(trace.value, quint.bigintCheckerReplacer));
+  return 0;
+}
+
 function expandOutItf(template: string, index: number, autoAppend: boolean): string {
   if (template.includes("{seq}")) return template.replaceAll("{seq}", String(index));
   if (autoAppend) {
@@ -304,6 +345,7 @@ function answer(args: string[]) {
   const { positionals: [command, input], values } = parseArgs({ args, allowPositionals: true, options: { out: text, main: text, step: text, invariant: text, "max-samples": text, "max-steps": text, "n-traces": text, "n-threads": text, seed: text, mbt: { type: "boolean", default: false }, "out-itf": text } });
   if (command === "typecheck") return typecheck(input, values.out);
   if (command === "compile") return compile(input, values.main);
+  if (command === "evaluate") return evaluate(input, values.main, values.out);
   return run(input, { main: values.main, step: values.step, invariant: values.invariant, samples: Number(values["max-samples"]), steps: Number(values["max-steps"]), traces: Number(values["n-traces"]), threads: Number(values["n-threads"]), seed: BigInt(values.seed), mbt: values.mbt, itf: values["out-itf"] });
 }
 
