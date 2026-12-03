@@ -3,8 +3,8 @@ import { ChevronLeft, ChevronRight, Forward } from "lucide-react";
 import { cn } from "../lib/cn.ts";
 import { AppWindow, type AppWindowProps } from "./AppWindow.tsx";
 import { Button } from "./Button.tsx";
-import { headerPill } from "./MailActionStatus.tsx";
-import { mailIcons } from "./MailMessageRow.tsx";
+import { headerPill } from "./mailActions.ts";
+import { mailIcons } from "./mailIcons.ts";
 import { RetryNotice } from "./RetryNotice.tsx";
 
 const pill = { size: 22, strokeWidth: 2.2, "aria-hidden": true } as const;

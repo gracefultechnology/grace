@@ -1,4 +1,5 @@
 // spec/app/accounts.md, "Story: Connect the email I already use"; spec/app/mailboxes.md, "Story: See all my email in one place"; spec/app/email.md, "Story: Write or reply and confirm before sending"; spec/app/files.md, "Story: Save, share and remove the chosen file"; spec/app/mailboxes.md, "Story: Send from the right address"; spec/app/emailItem.md, "Story: Delete a message and recover it safely"
+import { sentBy } from "../src/actors.auth.vibe";
 import { Effect, Fiber, Latch, Layer, ManagedRuntime, Schema } from "effect";
 import { FetchHttpClient } from "effect/http";
 import { act } from "react";
@@ -22,7 +23,6 @@ import { AccountActions } from "../src/graceAccount.vibe";
 import { client, expire, outage, script, signIn } from "./cloud.vibe";
 import { actOnScreen, allowOutlook, browserAccountResponse, connected, tabletView } from "./screen.tsx";
 import "../src/main.css";
-import { sentBy } from "../src/actors.auth.vibe";
 
 actOnScreen();
 
@@ -777,6 +777,22 @@ it("Write or reply and confirm before sending", async () => {
   await act(() => userEvent.keyboard("{Enter}"));
   await expect.element(page.getByRole("group", { name: tip }).getByRole("button", { name: /Recital photos/ })).toBeVisible();
   await click(page.getByRole("button", { name: "Close this tip" }));
+  // spec/app/conversation.md, "Losing the connection, or Send without it, shows the no-internet message and keeps the draft"; spec/app/conversation.md, "Offline, the no-internet message offers the tablet's one step"
+  const grace = page.getByRole("region", { name: "Grace", exact: true });
+  const told = grace.getByText(/^Grace needs the internet to talk\./);
+  const message = page.getByRole("textbox", { name: "Message to Grace" });
+  await host("Offline");
+  await expect.element(told).toBeVisible();
+  await act(() => message.fill("Thank you"));
+  await act(() => userEvent.keyboard("{Enter}"));
+  await expect.element(message).toHaveValue("Thank you");
+  expect(told.elements()).toHaveLength(1);
+  await expect.element(grace.getByRole("button", { name: "Connect", exact: true })).toBeVisible();
+  await host("Online");
+  await expect.element(grace.getByRole("button", { name: "Connect", exact: true })).not.toBeInTheDocument();
+  await expect.element(told).toBeVisible();
+  await expect.element(message).toHaveValue("Thank you");
+  await act(() => message.fill(""));
   await click(page.getByRole("button", { name: "Close Grace", exact: true }));
   await expect.poll(async () => {
     if (refused.query()) await click(refused);

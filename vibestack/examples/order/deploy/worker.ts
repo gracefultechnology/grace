@@ -6,6 +6,7 @@ import {
   enabled,
   parseEvent,
   parseSender,
+  step,
 } from "../gen/index.ts";
 import { type Sent, balance, replay } from "../src/ledger.ts";
 import type { OrderWorkerEnv } from "../alchemy.run.ts";
@@ -21,9 +22,25 @@ type DispatchResult =
   | { readonly ok: true; readonly snapshot: OrderSnapshot }
   | { readonly ok: false; readonly error: string; readonly snapshot: OrderSnapshot };
 
+const MAX_BODY_BYTES = 16_384;
+const SAFE_ID = /^[a-zA-Z0-9._-]{1,64}$/;
+
+const securityHeaders = {
+  "x-content-type-options": "nosniff",
+  "x-frame-options": "DENY",
+  "referrer-policy": "strict-origin-when-cross-origin",
+};
+
 const jsonHeaders = {
   "content-type": "application/json; charset=utf-8",
   "cache-control": "no-store",
+  ...securityHeaders,
+};
+
+const htmlHeaders = {
+  "content-type": "text/html; charset=utf-8",
+  "cache-control": "public, max-age=300",
+  ...securityHeaders,
 };
 
 const jsonResponse = (body: unknown, status = 200) =>
@@ -67,42 +84,148 @@ const parseStoredLog = (raw: unknown): Sent[] => {
   return valid;
 };
 
+const readJsonBounded = async (
+  request: Request,
+  maxBytes: number,
+): Promise<{ readonly ok: true; readonly data: unknown } | { readonly ok: false; readonly status: 400 | 413; readonly error: string }> => {
+  const contentLength = request.headers.get("content-length");
+  if (contentLength !== null) {
+    const parsedLength = Number(contentLength);
+    if (Number.isFinite(parsedLength) && parsedLength > maxBytes) {
+      return { ok: false, status: 413, error: "request body too large" };
+    }
+  }
+  if (!request.body) {
+    return { ok: false, status: 400, error: "invalid JSON body" };
+  }
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        return { ok: false, status: 413, error: "request body too large" };
+      }
+      chunks.push(value);
+    }
+  } catch {
+    return { ok: false, status: 400, error: "invalid JSON body" };
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  try {
+    return { ok: true, data: JSON.parse(new TextDecoder().decode(merged)) as unknown };
+  } catch {
+    return { ok: false, status: 400, error: "invalid JSON body" };
+  }
+};
+
 export class OrderBookDO extends DurableObject {
-  private readLog(): Sent[] {
-    return parseStoredLog(this.ctx.storage.kv.get<unknown>("log"));
+  private cache?: { order: Order; log: Sent[] };
+  private tableReady = false;
+
+  private ensureTable(): void {
+    if (this.tableReady) return;
+    this.ctx.storage.sql.exec(
+      "CREATE TABLE IF NOT EXISTS order_events (seq INTEGER PRIMARY KEY AUTOINCREMENT, event TEXT NOT NULL, by_role TEXT NOT NULL)",
+    );
+    this.tableReady = true;
   }
 
-  private snapshotOf(id: string, log: readonly Sent[]): OrderSnapshot {
-    const order = replay([...log]);
+  private ensureLoaded(): { order: Order; log: Sent[] } {
+    if (this.cache) return this.cache;
+    this.ensureTable();
+    const rows = this.ctx.storage.sql
+      .exec<{ event: string; by_role: string }>("SELECT event, by_role FROM order_events ORDER BY seq ASC")
+      .toArray();
+    const log: Sent[] = [];
+    for (const row of rows) {
+      try {
+        const event = parseEvent(JSON.parse(row.event));
+        const by = parseSender(row.by_role);
+        if (event !== undefined && by !== undefined) log.push({ event, by });
+      } catch {
+        continue;
+      }
+    }
+    if (log.length === 0) {
+      const legacy = parseStoredLog(this.ctx.storage.kv.get<unknown>("log"));
+      if (legacy.length > 0) {
+        this.ctx.storage.transactionSync(() => {
+          for (const entry of legacy) {
+            this.ctx.storage.sql.exec(
+              "INSERT INTO order_events (event, by_role) VALUES (?, ?)",
+              JSON.stringify(entry.event),
+              entry.by,
+            );
+          }
+        });
+        log.push(...legacy);
+      }
+    }
+    this.cache = { order: replay(log), log };
+    return this.cache;
+  }
+
+  private snapshotOf(id: string, order: Order, log: readonly Sent[]): OrderSnapshot {
     return { id, order, balance: balance(order), log };
   }
 
   async getSnapshot(id: string): Promise<OrderSnapshot> {
-    return this.snapshotOf(id, this.readLog());
+    const current = this.ensureLoaded();
+    return this.snapshotOf(id, current.order, current.log);
   }
 
   async dispatch(id: string, event: Event, by: Role): Promise<DispatchResult> {
-    const log = this.readLog();
-    const current = replay(log);
-    if (!enabled(current, event, by)) {
+    const current = this.ensureLoaded();
+    if (!enabled(current.order, event, by)) {
       return {
         ok: false,
-        error: `${event.type} is not allowed for a ${current.status} order`,
-        snapshot: this.snapshotOf(id, log),
+        error: `${event.type} is not allowed for a ${current.order.status} order`,
+        snapshot: this.snapshotOf(id, current.order, current.log),
       };
     }
-    const nextLog: Sent[] = [...log, { event, by }];
-    this.ctx.storage.kv.put("log", nextLog);
-    return { ok: true, snapshot: this.snapshotOf(id, nextLog) };
+    const nextOrder = step(current.order, event, by);
+    try {
+      this.ctx.storage.sql.exec(
+        "INSERT INTO order_events (event, by_role) VALUES (?, ?)",
+        JSON.stringify(event),
+        by,
+      );
+    } catch (error) {
+      this.cache = undefined;
+      throw error;
+    }
+    const nextLog: Sent[] = [...current.log, { event, by }];
+    this.cache = { order: nextOrder, log: nextLog };
+    return { ok: true, snapshot: this.snapshotOf(id, nextOrder, nextLog) };
   }
 }
 
-const parseOrderPath = (pathname: string): { id: string; events: boolean } | undefined => {
+type OrderRoute =
+  | { readonly kind: "ok"; readonly id: string; readonly events: boolean }
+  | { readonly kind: "invalid" }
+  | { readonly kind: "none" };
+
+const parseOrderPath = (pathname: string): OrderRoute => {
   const match = /^\/api\/orders\/([^/]+)(\/events)?$/.exec(pathname);
-  if (!match) return undefined;
-  const id = decodeURIComponent(match[1]);
-  if (id.length === 0) return undefined;
-  return { id, events: match[2] === "/events" };
+  if (!match) return { kind: "none" };
+  let id: string;
+  try {
+    id = decodeURIComponent(match[1]!);
+  } catch {
+    return { kind: "invalid" };
+  }
+  if (!SAFE_ID.test(id)) return { kind: "invalid" };
+  return { kind: "ok", id, events: match[2] === "/events" };
 };
 
 let senders: ReadonlyMap<string, Role> | undefined;
@@ -122,15 +245,16 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (request.method === "GET" && url.pathname === "/") {
-      return new Response(inspectorHtml, {
-        headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
-      });
+      return new Response(inspectorHtml, { headers: htmlHeaders });
     }
     if (request.method === "GET" && url.pathname === "/api/health") {
       return jsonResponse({ ok: true, example: "order" });
     }
     const route = parseOrderPath(url.pathname);
-    if (!route) {
+    if (route.kind === "invalid") {
+      return jsonResponse({ ok: false, error: "invalid order id" }, 400);
+    }
+    if (route.kind === "none") {
       return jsonResponse({ error: "not found" }, 404);
     }
     const stub = env.ORDER_BOOK.getByName(route.id);
@@ -142,7 +266,11 @@ export default {
       if (by === undefined) {
         return jsonResponse({ ok: false, error: "sign in: send Authorization: Bearer <token>" }, 401);
       }
-      const body: unknown = await request.json().catch(() => undefined);
+      const parsed = await readJsonBounded(request, MAX_BODY_BYTES);
+      if (!parsed.ok) {
+        return jsonResponse({ ok: false, error: parsed.error }, parsed.status);
+      }
+      const body = parsed.data;
       if (!isRecord(body)) {
         return jsonResponse({ ok: false, error: "body must be a JSON object with event" }, 400);
       }

@@ -173,6 +173,12 @@ it is missing, where it is missing it.
   Settings › Wi‑Fi. It says the goal, not "Fix": often nothing is broken and no network is chosen yet. Grace needs
   the internet to talk, so she is never the first stop; Home's banner names her ("Grace, email and websites need
   it.") so nothing else has to.
+- **Two causes.** No Wi‑Fi: the struck-through mark and Connect. On Wi‑Fi with no internet through it: the full mark with
+  a red exclamation point and Get help (no icon), which opens what to try under Settings › Wi‑Fi. Connect would be
+  wrong there.
+- **Her words.** A draft stays in the field, and words she was saying join it; nothing sends by itself. Back online,
+  Grace answers a question she missed or says a cut-off reply again, unless she has written something since.
+- **One step at a time.** An open note, or Grace's window, takes Home's banner's button.
 - **One colour.** What the tablet says about having no internet is grey (`bubble-system`) with a white pill, in Grace's
   window and in an app's banner alike. A dark `primary` banner is kept for what needs her, such as signing in again.
 - **Quiet consequences.** What is saved stays, with "Last updated" in place of its status. Controls stay as they

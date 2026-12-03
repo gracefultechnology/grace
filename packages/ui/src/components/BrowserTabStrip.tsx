@@ -2,7 +2,7 @@ import type { ComponentProps } from "react";
 import * as Popover from "@radix-ui/react-popover";
 import { ChevronDown, Plus, X } from "lucide-react";
 import { cn, focusRing } from "../lib/cn.ts";
-import { usePortalContainer } from "../lib/portal.tsx";
+import { usePortalContainer } from "../lib/portalContext.ts";
 import { BrowserTab, type BrowserTabProps, TabFavicon } from "./BrowserTab.tsx";
 
 export type BrowserTabStripLabels = {

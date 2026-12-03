@@ -464,6 +464,14 @@ pure def finishSpeech(a: Assistant, token: int, played: bool, by: C::Conversatio
 pure def canQuiet(a: Assistant, by: C::ConversationActor): bool = isVisible(a)
 pure def quiet(a: Assistant, by: C::ConversationActor): Assistant =
   { ...a, conversation: C::quiet(a.conversation, by) }
+pure def canKeepHeard(a: Assistant, token: int, text: str, by: C::ConversationActor): bool =
+  isVisible(a) and C::canKeepHeard(a.conversation, token, text, by)
+pure def keepHeard(a: Assistant, token: int, text: str, by: C::ConversationActor): Assistant =
+  { ...a, conversation: C::keepHeard(a.conversation, token, text, by) }
+pure def canAnswerAgain(a: Assistant, token: int, by: C::ConversationActor): bool =
+  isVisible(a) and C::canAnswerAgain(a.conversation, token, by)
+pure def answerAgain(a: Assistant, token: int, by: C::ConversationActor): Assistant =
+  { ...a, conversation: C::answerAgain(a.conversation, token, by) }
 pure def canSilence(a: Assistant, token: int, by: C::ConversationActor): bool =
   isVisible(a) and C::canSilence(a.conversation, token, by)
 pure def silence(a: Assistant, token: int, by: C::ConversationActor): Assistant =

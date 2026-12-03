@@ -2,9 +2,8 @@
 // spec/app/wake.md, "Settings and the sleep screen say when wake detection is unavailable"
 // spec/app/shell.md, "Offline, Ask Grace opens a note instead of Grace"
 // spec/app/shell.md, "Story: Reach everyday tasks from Home"; spec/app/mailboxes.md, "Story: See all my email in one place"; spec/app/calendars.md, "Home and the sleep screen show the next saved appointments"; spec/app/workspace.md, "Home, native controls and Close have explicit interruption semantics"; spec/app/deviceKeys.md, "Story: Step back inside Grace before leaving"
-import { createClefDecisionsClient } from "@elizaos/cloud";
-import { AppWindow, AskGraceButton, besideRail, Button, CaptionStrip, type CaptionStripProps, HomeScreen, type HomeScreenProps, ListRow, PortalContainerProvider, Rail, RailButton, RailPopover, SleepScreen, Slider, Spinner, TextScale, WifiSignal, WifiSlash, cn } from "@repo/ui";
-import { Effect, ManagedRuntime } from "effect";
+import { AppWindow, AskGraceButton, besideRail, Button, CaptionStrip, type CaptionStripProps, GraceCursor, HomeScreen, type HomeScreenProps, ListRow, PortalContainerProvider, Rail, RailButton, RailPopover, SleepScreen, Slider, Spinner, TextScale, WifiSignal, WifiSlash, WorkingLabel, cn } from "@repo/ui";
+import { Effect } from "effect";
 import { CalendarDays, Check, House, KeyRound, Mail, Settings as Gear, Volume2, VolumeX, Wifi } from "lucide-react";
 import { type ReactNode, Suspense, useCallback, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { type Assistance, keyboardCaptionVisible } from "../gen/app__assistant.ts";
@@ -17,22 +16,23 @@ import type { Connectivity, RailPopover as Popover, Surface } from "../gen/app__
 import { sleepHint } from "../gen/app__wake.ts";
 import { type Event as WebsiteEvent, type WebsiteRequests, presented } from "../gen/app__websiteRequests.ts";
 import { canChangeLifecycle, enabled, privateSurfaceActive, type Event as WorkspaceEvent, type Workspace } from "../gen/app__workspace.ts";
-import { agentPlugin } from "./agentPlugin.ts";
-import { application } from "./app.vibe";
 import { Browser } from "./Browser.tsx";
-import { appointmentWeekday, Calendar, hostedAppointmentDate, hostedAppointmentDisplay } from "./Calendar.tsx";
+import { Calendar } from "./Calendar.tsx";
+import { appointmentWeekday, hostedAppointmentDate, hostedAppointmentDisplay } from "./calendarDisplay.ts";
 import { dayOf, relative, timeLabel } from "./calendar.vibe";
 import { Email } from "./Email.tsx";
 import { Files } from "./Files.tsx";
 import { Grace } from "./Grace.tsx";
 import { ManagedRead } from "./ManagedRead.tsx";
 import { type HomeCards, ManagedReads, surfaceOwner } from "./managedReads.vibe";
+import { NetworkMark, NetworkStepWords } from "./NoInternet.tsx";
+import { networkReading, networkStepEvent } from "./noInternet.ts";
 import { NoticeBanner, Notices } from "./Notices.tsx";
 import { OverPage, PageBackdrop, PageMeasurer } from "./PageLayer.tsx";
 import { PasswordsApp } from "./PasswordsApp.tsx";
 import { Settings } from "./Settings.tsx";
 import { signalBars } from "./wifi.vibe";
-import { desktopHost, devicePlugin, passwordClient, wifiPlugin } from "./surfacePlugin.ts";
+import { wifiPlugin } from "./surfacePlugin.ts";
 import { homeFilesHint, homeFilesStatus, internetStatusShown, passwordsCard, type SavedPasswords } from "../gen/app__shell.ts";
 import {
   RuntimeContext,
@@ -69,8 +69,10 @@ import {
   WithCalendars,
   WithMailboxes,
   workspaceActionsFor,
+  useGraceHand,
 } from "./useApp.ts";
-import { site } from "./WebsiteRequests.tsx";
+import type { GraceHand } from "./walkthrough.vibe";
+import { site } from "./origin.ts";
 
 // spec/app/deviceKeys.md, "Each Back action is one event its guard allows"
 const websiteBackEvents: Record<"CancelClearData" | "DismissWebsiteRequest", (r: WebsiteRequests) => WebsiteEvent> = {
@@ -104,7 +106,7 @@ const under = (covered: boolean) => (covered ? { inert: true, "aria-hidden": tru
 const tile = { size: 28, strokeWidth: 1.9 };
 const wifiWords: Record<Connectivity, string> = {
   Offline: "Not connected", Scanning: "Looking for networks", NoNetworks: "No networks found", Connecting: "Connecting",
-  Online: "Connected", CaptivePortal: "Needs sign-in", WrongPassword: "Wrong password", ConnectionFailed: "Couldn't connect",
+  Online: "Connected", CaptivePortal: "Needs sign-in", WrongPassword: "Wrong password", ConnectionFailed: "Couldn't connect", WifiOnly: "No internet",
 };
 
 const visitHome: WorkspaceEvent = { type: "visit", destination: "Home" };
@@ -250,9 +252,10 @@ const sameOptionalSlice = <T extends Record<string, unknown>>(a: T | undefined, 
   a === b || (a !== undefined && b !== undefined && shallowEqual(a, b));
 
 function popoverLayout(anchor: number) {
-  const top = anchor > 0 ? Math.max(20, Math.min(anchor - 58, window.innerHeight - 300)) : 20;
-  const arrowTop = anchor > 0 ? Math.max(38, anchor - top) : 58;
-  return { top, arrowTop };
+  const fromBottom = window.innerHeight - anchor;
+  if (anchor > 0 && fromBottom < 300) return { bottom: 20, arrowBottom: Math.max(58, fromBottom - 20) };
+  const top = anchor > 0 ? Math.max(20, anchor - 58) : 20;
+  return { top, arrowTop: anchor > 0 ? Math.max(58, anchor - top) : 58 };
 }
 
 function VolumePopover({ anchor }: { anchor: number }) {
@@ -260,9 +263,9 @@ function VolumePopover({ anchor }: { anchor: number }) {
   const canMuteToggle = useWorkspaceSelector((w) => w !== undefined && enabled(w, { type: "changePreferences", settings: muteChoice(w.preferences.session, !w.preferences.session.muted) }, "Person"));
   const { current, send } = useWorkspaceActions();
   if (!volume) return null;
-  const { top, arrowTop } = popoverLayout(anchor);
+  const layout = popoverLayout(anchor);
   return (
-    <RailPopover className="left-3" top={top} arrowTop={arrowTop} icon={volume.muted ? <VolumeX size={30} strokeWidth={2} /> : <Volume2 size={30} strokeWidth={2} />} title="Volume"
+    <RailPopover className="left-3" {...layout} icon={volume.muted ? <VolumeX size={30} strokeWidth={2} /> : <Volume2 size={30} strokeWidth={2} />} title="Volume"
       value={volume.muted ? "Muted" : `${volume.volume}%`} onClose={() => { if (enabled(current(), dismissPopoverEvent, "Person")) void send(dismissPopoverEvent); }}
       note={volume.muted ? "Grace will show her words on screen while you’re muted." : "Grace’s voice, videos and sounds all use this volume."}
       actions={<Button variant={volume.muted ? "prominent" : "tinted"} size="pill" disabled={!canMuteToggle} onClick={() => {
@@ -287,6 +290,7 @@ function VolumePopover({ anchor }: { anchor: number }) {
 const selectWifiPopoverSlice = (workspace: Workspace | undefined) => workspace && {
   connectivity: workspace.device.connectivity,
   canNetworkSettings: enabled(workspace, networkSettingsEvent, "Person"),
+  canStep: enabled(workspace, networkStepEvent(workspace.device.connectivity), "Person"),
 };
 
 function WifiPopover({ anchor, wifiSsid }: { anchor: number; wifiSsid: string | null }) {
@@ -294,62 +298,41 @@ function WifiPopover({ anchor, wifiSsid }: { anchor: number; wifiSsid: string | 
   const { current, send } = useWorkspaceActions();
   if (!slice) return null;
   const online = slice.connectivity === "Online";
-  const { top, arrowTop } = popoverLayout(anchor);
+  const layout = popoverLayout(anchor);
   return (
-    <RailPopover className="left-3" top={top} arrowTop={arrowTop} icon={online ? <Wifi size={30} strokeWidth={2} /> : <WifiSlash size={30} />} title="Wi-Fi"
+    <RailPopover className="left-3" {...layout} icon={online ? <Wifi size={30} strokeWidth={2} /> : <NetworkMark connectivity={slice.connectivity} />} title="Wi-Fi"
       value={wifiWords[slice.connectivity]} onClose={() => { if (enabled(current(), dismissPopoverEvent, "Person")) void send(dismissPopoverEvent); }}
       note={online ? undefined : "Grace, email and websites need it."}
       actions={online ? (
         <Button variant="tinted" size="pill" disabled={!slice.canNetworkSettings} onClick={() => void send(networkSettingsEvent)}>Choose another network</Button>
       ) : (
-        <Button variant="prominent" size="pill" disabled={!slice.canNetworkSettings} onClick={() => void send(networkSettingsEvent)}><Wifi aria-hidden size={22} strokeWidth={2.2} />Connect</Button>
+        <Button variant="prominent" size="pill" disabled={!slice.canStep} onClick={() => void send(networkStepEvent(slice.connectivity))}><NetworkStepWords connectivity={slice.connectivity} /></Button>
       )}>
       {online && <ListRow className="mt-[18px] bg-glass/70" leading={<Check size={30} strokeWidth={2.6} aria-hidden className="shrink-0 text-ok" />} title={wifiSsid ?? "Internet connection"} subtitle="Strong signal" />}
+      {slice.connectivity === "WifiOnly" && <ListRow className="mt-[18px] bg-glass/70" leading={<NetworkMark connectivity={slice.connectivity} />} title={wifiSsid ?? "Your Wi-Fi"} subtitle="Connected, but no internet" />}
     </RailPopover>
   );
 }
 
-const selectCanConnect = (workspace: Workspace | undefined) => workspace !== undefined && enabled(workspace, networkSettingsEvent, "Person");
+const selectAskNote = (workspace: Workspace | undefined) => workspace && {
+  connectivity: workspace.device.connectivity,
+  canStep: enabled(workspace, networkStepEvent(workspace.device.connectivity), "Person"),
+};
 
 function AskPopover({ anchor }: { anchor: number }) {
-  const canConnect = useWorkspaceSelector(selectCanConnect);
+  const slice = useWorkspaceSelector(selectAskNote, sameOptionalSlice);
   const { current, send } = useWorkspaceActions();
-  const { top, arrowTop } = popoverLayout(anchor);
+  if (!slice) return null;
+  const layout = popoverLayout(anchor);
   return (
-    <RailPopover className="left-3" top={top} arrowTop={arrowTop} icon={<WifiSlash size={30} />} title="Grace is offline"
+    <RailPopover className="left-3" {...layout} icon={<NetworkMark connectivity={slice.connectivity} />} title="Grace is offline"
       onClose={() => { if (enabled(current(), dismissPopoverEvent, "Person")) void send(dismissPopoverEvent); }}
-      note="Grace needs the internet to talk. Connect to Wi-Fi and she’ll be right back."
-      actions={<Button variant="prominent" size="pill" disabled={!canConnect} onClick={() => void send(networkSettingsEvent)}><Wifi aria-hidden size={22} strokeWidth={2.2} />Connect</Button>} />
+      note={slice.connectivity === "WifiOnly" ? "Your Wi-Fi is connected, but the internet isn’t coming through. Grace will be right back when it does." : "Grace needs the internet to talk. Connect to Wi-Fi and she’ll be right back."}
+      actions={<Button variant="prominent" size="pill" disabled={!slice.canStep} onClick={() => void send(networkStepEvent(slice.connectivity))}><NetworkStepWords connectivity={slice.connectivity} /></Button>} />
   );
 }
 
-const railSignal = (() => {
-  let bars: number | undefined;
-  const listeners = new Set<() => void>();
-  const read = () => {
-    if (!wifiPlugin) return;
-    void wifiPlugin.getWifiState().then((state) => {
-      const next = state.connected && typeof state.rssi === "number" ? signalBars(state.rssi) : undefined;
-      if (next === bars) return;
-      bars = next;
-      for (const listener of listeners) listener();
-    }, () => undefined);
-  };
-  return {
-    get: () => bars,
-    subscribe: (listener: () => void) => {
-      listeners.add(listener);
-      if (listeners.size === 1) {
-        read();
-        window.addEventListener("android-network-changed", read);
-      }
-      return () => {
-        listeners.delete(listener);
-        if (listeners.size === 0) window.removeEventListener("android-network-changed", read);
-      };
-    },
-  };
-})();
+const railSignal = networkReading((plugin) => plugin.getWifiState().then((state) => (state.connected && typeof state.rssi === "number" ? signalBars(state.rssi) : undefined)));
 
 const strengthWords = ["no", "weak", "good", "strong"];
 
@@ -357,6 +340,7 @@ function railWifi(connectivity: Connectivity, bars: number | undefined): { icon:
   switch (connectivity) {
     case "Online": return { icon: <WifiSignal size={28} strength={bars ?? 3} />, label: bars === undefined ? "Wi-Fi, connected" : `Wi-Fi, connected, ${strengthWords[bars]} signal` };
     case "Connecting": return { icon: <WifiSignal size={28} strength={0} joining />, label: "Wi-Fi, connecting" };
+    case "WifiOnly": return { icon: <WifiSignal size={28} strength={bars ?? 3} noInternet />, label: "Wi-Fi, connected, but no internet" };
     case "CaptivePortal": return { icon: <WifiSlash />, label: "Wi-Fi, sign-in needed" };
     case "Offline": case "Scanning": case "NoNetworks": case "WrongPassword": case "ConnectionFailed": return { icon: <WifiSlash />, label: "Wi-Fi, not connected" };
   }
@@ -786,6 +770,7 @@ function Screen() {
             {!slice.privateSurface && !slice.sleeping && <Notices above={toastAbove} />}
             {slice.showCaption && <CaptionSection keyboard={keyboard} />}
             {!slice.privateSurface && !slice.websiteKeyboard && !slice.sleeping && <Grace onHeightChange={setGraceHeight} />}
+            {!slice.privateSurface && !slice.sleeping && <GraceHandLayer />}
           </PortalContainerProvider>
           {portalActive && <OverPage aria-hidden className="fixed inset-0 z-[29] pointer-events-none" />}
           <div ref={bindPortal} className="relative z-30 isolate" />
@@ -796,22 +781,84 @@ function Screen() {
   );
 }
 
-export function createAppRuntime(native: boolean): Runtime {
-  const desktop = native ? undefined : desktopHost();
-  if (desktop !== undefined) {
-    const guideDecision = desktop.guideDecision ?? createClefDecisionsClient({
-      baseUrl: desktop.cloud.url,
-      headers: () => ({ Authorization: `Bearer ${desktop.cloud.key}` }),
-    });
-    return ManagedRuntime.make(application(desktop.surface, wifiPlugin, {
-      native: false,
-      cloud: desktop.cloud,
-      guideDecision,
-      agent: agentPlugin,
-      vault: passwordClient,
-    }));
+type HandPosition = {
+  readonly x: number;
+  readonly y: number;
+  readonly top: boolean;
+  readonly field?: { readonly left: number; readonly bottom: number };
+};
+
+function handTarget(target: GraceHand["target"]): Element | undefined {
+  const named = (role: string, name: string) => [...document.querySelectorAll(role === "button" ? "button, [role=button]" : "input")]
+    .find((element) => (element.getAttribute("aria-label") ?? element.textContent ?? "").trim() === name && element.getClientRects().length > 0);
+  switch (target) {
+    case "collapse": return named("button", "Collapse");
+    case "internet": return named("button", "Internet");
+    case "address": return named("input", "Address");
+    case "go": return named("button", "Go");
   }
-  return ManagedRuntime.make(application(devicePlugin, wifiPlugin, { native, agent: agentPlugin, vault: passwordClient }));
+}
+
+function sameHandPosition(a: HandPosition | undefined, b: HandPosition | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.x === b.x && a.y === b.y && a.top === b.top &&
+    a.field?.left === b.field?.left && a.field?.bottom === b.field?.bottom;
+}
+
+function measureHandPosition(target: GraceHand["target"]): HandPosition | undefined {
+  const box = handTarget(target)?.getBoundingClientRect();
+  if (!box) return undefined;
+  const fieldBox = target === "address" ? handTarget("address")?.getBoundingClientRect() : undefined;
+  return {
+    x: box.left + box.width / 2,
+    y: box.top + box.height / 2,
+    top: target === "collapse",
+    ...(fieldBox ? { field: { left: fieldBox.left, bottom: fieldBox.bottom } } : {}),
+  };
+}
+
+function createHandPositionStore(target: GraceHand["target"] | undefined) {
+  let snapshot: HandPosition | undefined = target ? measureHandPosition(target) : undefined;
+  const subscribe = (notify: () => void) => {
+    if (!target) return () => {};
+    const check = () => {
+      const next = measureHandPosition(target);
+      if (sameHandPosition(snapshot, next)) return;
+      snapshot = next;
+      notify();
+    };
+    const mutations = new MutationObserver(check);
+    mutations.observe(document.body, { childList: true, subtree: true, attributes: true });
+    const resize = new ResizeObserver(check);
+    resize.observe(document.body);
+    window.addEventListener("resize", check);
+    document.addEventListener("transitionend", check);
+    check();
+    return () => {
+      mutations.disconnect();
+      resize.disconnect();
+      window.removeEventListener("resize", check);
+      document.removeEventListener("transitionend", check);
+    };
+  };
+  return { subscribe, get: () => snapshot };
+}
+
+function GraceHandLayer() {
+  const hand = useGraceHand();
+  const target = hand?.target;
+  const store = useMemo(() => createHandPositionStore(target), [target]);
+  const at = useSyncExternalStore(store.subscribe, store.get, store.get);
+  if (!hand || !at) return null;
+  return (
+    <>
+      {hand.typed !== undefined && at.field && (
+        <WorkingLabel text="Grace is typing" placement="below" className="absolute z-6" style={{ left: at.field.left + 24, top: at.field.bottom + 12 }} />
+      )}
+      <GraceCursor aria-label="Grace is working" x={at.x} y={at.y} pressed={hand.pressed} top={at.top} flip={at.x > window.innerWidth - 240} />
+    </>
+  );
 }
 
 const loadingScreen = (

@@ -1236,7 +1236,17 @@ jobs:
           -t "Gmail signup to Calendar|Follow one reviewed plan across apps|An authenticated restart restores the reviewed plan paused at its next outcome|Open a control from the agent reply|Return to owned Google mail and calendar|Sign in privately on a website|Approve the website’s exact label for one step"
       - id: verify-tasks
         if: ${{ matrix.lane == 'product' && !inputs.cross_app_only && !cancelled() && steps.setup.outcome == 'success' }}
-        run: pnpm all build typecheck test test:browser check //#lint:js //#lint:css //#analyze //#selftest:docs //#selftest:examples --concurrency=2 --continue=dependencies-successful --summarize --log-order=stream
+        run: |
+          prepare=(build typecheck test test:browser)
+          rest=(//#lint:js //#lint:css //#analyze //#selftest:docs //#selftest:examples:assistant //#selftest:examples:dashboard //#selftest:examples:fullstack //#selftest:examples:order)
+          if ! pnpm all "${prepare[@]}" --concurrency=2 --continue=dependencies-successful --summarize --log-order=stream; then
+            pnpm all "${rest[@]}" --concurrency=2 --continue=dependencies-successful --summarize --log-order=stream
+            exit 1
+          fi
+          status=0
+          pnpm all check --only --continue --concurrency=2 --summarize --log-order=stream -- --frozen || status=1
+          pnpm all "${rest[@]}" --only --continue --concurrency=2 --summarize --log-order=stream || status=1
+          exit $status
       - id: fixture-tasks
         if: ${{ matrix.lane != 'product' && !cancelled() && steps.setup.outcome == 'success' }}
         env:
@@ -1429,6 +1439,8 @@ jobs:
             tasks: "//#selftest:tools:a"
           - lane: selftest-b
             tasks: "//#selftest:tools:b"
+          - lane: selftest-c
+            tasks: "//#selftest:tools:c"
           - lane: selftest-rest
             tasks: "//#selftest:tools:rest"
     environment: *cache-environment

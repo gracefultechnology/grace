@@ -54,7 +54,7 @@ const ROW=52,AREA=132,GW_BASE=260,ROWS_CAP=300; /* compact chat is a fixed three
 const S={open:false,started:false,g:null,user:null,mic:true,listening:false,kb:null,kbField:null,history:[],sound:true,tok:0,speed:1,log:[],liveIdx:0,expanded:false,lastUser:null,
   view:'home',browserClosed:true,page:'newtab',hist:['newtab'],hi:0,site:{username:'margaret.h',password:'',amount:null,date:'',err:''},guide:null,cursor:null,tipGiven:false,asstIdx:null};
 let sample=null,ctl=null,workTimer=null,listenTimer=null,sendTimer=null,ttsTimer=null,pendingSay=null,pendingAfter=null,toastT=null;
-(async()=>{try{sample=await window.claude?.use?.('sample');}catch(e){sample=null;}if(!sample)setNote('Live replies are unavailable in this view, so Grace uses a short fallback line.');})();
+(async()=>{try{sample=await window.claude?.use?.('sample');}catch(e){sample=null;}if(!sample)setNote('Live replies are unavailable in this view, so Grace uses sample answers.');})();
 function setNote(t){$('aiNote').textContent=t;}
 function toast(t){const el=$('toast');el.textContent=t;el.classList.add('on');clearTimeout(toastT);toastT=setTimeout(()=>el.classList.remove('on'),2600);}
 function words(t){return String(t).trim().split(/\s+/).filter(Boolean);}
@@ -118,11 +118,12 @@ function renderSite(){
       <div style="position:absolute;left:40px;top:372px;display:flex;gap:16px;align-items:center"><button class="sbtn2" data-act="submit" data-t="submit">Submit payment</button><button class="sbtn2" style="background:var(--card);color:var(--site-brand);box-shadow:inset 0 0 0 1px var(--site-brand)" data-act="edit">Edit</button></div>`;
     if(p==='done')h+=`<div class="scard" style="top:84px"><div style="font-size:24px;font-weight:700;color:var(--site-ok)">Payment scheduled</div><p style="font-size:18px;line-height:26px">Thanks. Your payment of ${amtText()} to card ••7731 is scheduled for ${esc(s.date)}.</p><div data-t="confirmation" style="display:inline-block;font-size:18px">Confirmation <b>4F7K-22Q</b></div></div>`;
   }
+  if(AXREADY&&!X.online&&(p==='newtab'||S._offPage))h=`<div class="webnote" role="status"><span class="wi">${netMark(34)}</span><h2>${noInet()?'Connected, but no internet':'Not connected to the internet'}</h2><p>Websites need the internet.</p><button class="a-btn prom" data-netfix>${netBtn()}</button></div>`;
   const keep=$('pg').scrollTop;$('pg').innerHTML=h;
   {const dis=(k,v)=>{const b=document.querySelector('[data-b="'+k+'"]');if(b){b.setAttribute('aria-disabled',String(v));}};dis('back',S.hi<=0);dis('fwd',S.hi>=S.hist.length-1);dis('go',S.page==='newtab'&&S.addrTyping==null);}
   {const pg=$('pg');let mb=0;for(const c of pg.children)mb=Math.max(mb,c.offsetTop+c.offsetHeight);if(mb){const e=document.createElement('div');e.style.cssText=`position:absolute;left:0;top:${mb}px;width:1px;height:${S.kb==='site'?Math.max(48,Math.round(pg.clientHeight/2)):48}px`;pg.appendChild(e);}pg.scrollTop=keep;} /* re-drawing the page (e.g. each keystroke) must not move it; with the keyboard up there is room to keep the field in the middle, so typing never shifts the page */ /* a little room after the last thing, like a real page's footer, so a ring and label at the end aren't clipped */
 }
-function go(page,record=true){S.page=page;if(page==='done')S.paid=true;$('pg').scrollTop=0;if(record){S.hist=S.hist.slice(0,S.hi+1);S.hist.push(page);S.hi=S.hist.length-1;}S.site.err='';if(S.guide&&!(PAGES[page].targets||{})[S.guide.target])S.guide=null;render();}
+function go(page,record=true){if(AXREADY&&!X.online)S._offPage=true;S.page=page;if(page==='done')S.paid=true;$('pg').scrollTop=0;if(record){S.hist=S.hist.slice(0,S.hi+1);S.hist.push(page);S.hi=S.hist.length-1;}S.site.err='';if(S.guide&&!(PAGES[page].targets||{})[S.guide.target])S.guide=null;render();}
 
 /* site interactions: these are Margaret's own taps */
 $('pg').addEventListener('click',e=>{
@@ -256,26 +257,30 @@ function renderOverlay(){
 
 /* ================= GRACE WINDOW ================= */
 function gmsg(inner,lead=''){return `<div class="gline"><div class="gb">${TAIL_L}${lead}<span class="gtxt">${inner}</span></div></div>`;}
-function sysMsg(text,btnHtml=''){return `<div class="gline"><div class="gb sys" data-proto-id="grace-offline-bubble">${TAIL_L}<span class="gtxt">${esc(text)}${btnHtml?`<div>${btnHtml}</div>`:''}</span></div></div>`;}
 function umsg(t,rise){return `<div class="uline"><div class="ub${rise?' rise':''}">${TAIL_R}${esc(t)}</div></div>`;}
 function actLine(t){return `<div class="act">${ICON.check}${esc(t)}</div>`;}
 function noteMsg(n,cut){return gmsg(cut?esc(n.replace(/[.,;:!?…]+$/,''))+'— <span class="stn">Interrupted</span>':esc(n)+(/[.!?…]$/.test(n)?'':'.'));}
 function fitFour(el){const LIM=ROWS_CAP-24;const ws=words(el.dataset.full);let i=0;const put=k=>{const t=ws.slice(k).join(' ');el.innerHTML=(k>0?'<span class="lead">…</span>':'')+esc(k>0?t.charAt(0).toLowerCase()+t.slice(1):t);};put(0);while(el.offsetHeight>LIM&&i<ws.length-1){i++;put(i);}}
-function pastEntry(e){if(e.act)return actLine(e.act);let p='';if(e.user)p+=umsg(e.user);if(e.note)p+=noteMsg(e.note,e.cut);if(!e.cut&&(e.text||e.heard))p+=gmsg(e.heard?esc(e.heard.replace(/[,.;:!?]+$/,''))+'— <span class="stn">Interrupted</span>':esc(e.text));return p;}
+const sysMsg=e=>`<div class="gline"><div class="gb sys" data-proto-id="grace-offline-bubble">${TAIL_L}<span class="gtxt">${esc(e.sys)}</span><button class="a-btn" data-netfix>${netBtn()}</button></div></div>`;
+const sysNow=()=>typeof X!=='undefined'&&!X.online&&S.sys&&S.sys.drop===X.drop?S.sys:null;
+const waitMsg=(t,i)=>`<div class="uline"><div class="ub">${TAIL_R}${esc(t)}</div></div><div class="waitl">Waiting to send<button data-wx="${i}">Remove</button></div>`;
+function pastEntry(e){if(e.act)return actLine(e.act);let p='';if(e.user)p+=umsg(e.user);if(e.note)p+=noteMsg(e.note,e.cut);if(e.partial)return p+gmsg(esc(e.partial.replace(/[.!?]+$/,''))+'— <span class="stn">Interrupted</span>');
+ if(!e.cut&&(e.text||e.heard))p+=gmsg(e.heard?esc(e.heard.replace(/[,.;:!?]+$/,''))+'— <span class="stn">Interrupted</span>':esc(e.text));return p;}
 
 function renderGrace(){
   renderStrip();
   const gw=$('gwin');gw.hidden=!S.open||S.kb==='site'||!!S.mini;gw.classList.toggle('exp',S.expanded);
-  $('askT').textContent='Ask Grace';if(S.open)$('askRing').classList.remove('halo');$('askRing').classList.toggle('rest',!S.open); /* the glow is a welcome: a few pulses when the tablet starts, never again after */
+  $('askT').textContent='Ask Grace';if(S.open)$('askRing').classList.remove('halo');$('askRing').classList.toggle('rest',!S.open);
   if(gw.hidden)return;
   const g=S.g;let h='';
-  S.log.slice(0,S.liveIdx).forEach(e=>{h+=pastEntry(e);}); /* the whole conversation, at both sizes: in compact she scrolls it */
+  S.log.slice(0,S.liveIdx).forEach(e=>{const live=g&&g.at===e&&(g.state==='speaking'||g.state==='paused');if(!live){h+=pastEntry(e);return;}
+    const said=g.words.slice(0,Math.max(g.state==='paused'?1:0,g.idx)).join(' '),rest=g.words.slice(g.idx).join(' ');h+=(e.user?umsg(e.user):'')+(e.note?noteMsg(e.note,false):'')+(g.state==='paused'?gmsg(esc(said.replace(/[,.;:!?]+$/,''))+'— <span class="stn">Paused</span>'):gmsg(esc(said)+(rest?' <span class="pale">'+esc(rest)+'</span>':''),EQ));});
   const cur=S.log[S.liveIdx];
   const liveUser=S.user||(cur&&cur.user?cur.user:null);
   if(liveUser)h+=umsg(liveUser,!!S.user);
-  const beat=Date.now()-(S._sentAt||0)<1000; /* her message gets its moment before Grace's bubble arrives */
-  if(S.user&&!g&&!beat)h+=gmsg('',DOTS); /* the moment she sends, Grace's thinking bubble appears under it */
-  if(g&&!beat){const st=g.state; /* during her beat, Grace's reply waits off-screen: one thing at a time, no jump */
+  const beat=Date.now()-(S._sentAt||0)<1000;
+  if(S.user&&!g&&!beat)h+=gmsg('',DOTS);
+  if(g&&!beat&&!g.at){const st=g.state;
     if(cur&&cur.note&&!g.note&&st!=='thinking')h+=noteMsg(cur.note,false);
     if(st==='thinking'){if(!beat)h+=gmsg('',DOTS);}
     else if(st==='working'||st==='acting'){const w=g.words,said=w.slice(0,g.idx).join(' '),rest=w.slice(g.idx).join(' ');h+=gmsg(esc(said)+(rest?' <span class="pale">'+esc(rest)+'</span>':''),SPIN);}
@@ -287,13 +292,11 @@ function renderGrace(){
     }
   }
   const myTurn=!g||['done','paused','stopped','workPaused'].includes(g.state)||S.listening;
-  /* suggestions belong to the message that asked: they sit in the conversation right under it and scroll with it.
-     Only on Margaret's turn after a closed question; fade while she talks; hidden while she types. */
-  if(AXREADY&&!X.online){h+=sysMsg('Grace is offline. Grace needs the internet to talk. Connect to Wi-Fi and she’ll be right back.',`<button class="gb-act" data-ax="fixwifi">${axi('wifi',22,2.2)}Connect</button>`);}
   const chips=(g&&g.state==='done'&&g.chips)||[];
   const chipsOn=myTurn&&chips.length&&!(field.value.trim()&&!S.listening);
   const chipHtml=chipsOn?`<div class="sugg${S.listening?' fade':''}" data-sugg="1">`+chips.map((c,i)=>uchip(c,`data-chip="${i}"`)).join('')+'</div>':'';
   if(chipsOn)h+=`<div class="sugg${S.listening?' fade':''}" data-sugg="1">`+chips.map((c,i)=>uchip(c,`data-chip="${i}"`)).join('')+'</div>';
+  (S.queue||[]).forEach((t,i)=>{h+=waitMsg(t,i);});{const sy=sysNow();if(sy)h+=sysMsg(sy);}
   const box=$('msgs'),sz=(S.expanded?'e':'c'),stick=box.scrollHeight-box.scrollTop-box.clientHeight<24||box.dataset.n!==String(h.length)||box.dataset.sz!==sz;box.innerHTML=h;box.dataset.n=String(h.length);box.dataset.sz=sz;sizeCompact();if(!S.expanded&&!S._userScrolled&&!S._touch){S._prog=true;focusMsg();hideAbove();requestAnimationFrame(()=>{S._prog=false;});} /* same frame as the new words: older messages never flash */{const sc=$('scur');sc.style.visibility=S.expanded&&!sc.classList.contains('top')?'hidden':'';}
   const cr=$('crow');cr.hidden=true;cr.innerHTML='';$('gwin').classList.toggle('haschips',!!chipsOn);
   box.querySelectorAll('.gtxt.four[data-full]').forEach(fitFour);drawChips(box);
@@ -355,7 +358,7 @@ function layout(){
   else if(S.expanded){/* Grace's window covers the browser; the browser keeps its size, so the page doesn't move underneath */}
   else{bw.style.bottom=(6+kbH+Math.max(GW_BASE,parseFloat(gw.style.height)||gw.offsetHeight)+6)+'px';} /* uses the window's target height, so the browser moves with it, not after it */ /* the browser's frame makes room when the window grows (suggestions, a long reply); its top and the page's scroll stay put, so the content doesn't move */
   const cmp=S.open&&!gw.hidden&&!S.expanded;hm.classList.toggle('cmp',cmp);hm.style.bottom=bw.style.bottom;if($('awin'))$('awin').style.bottom=bw.style.bottom;hm.scrollTop=0;hm.classList.toggle('tight',cmp&&!!S.kb);if(typeof hmOnLayout==='function')hmOnLayout(); /* keyboard up as well: no room for the cards, so Home shows just the greeting rather than squashed cards */fitCards();clearTimeout(S._fc);S._fc=setTimeout(fitCards,340); /* Home always fits: with Grace open it switches to its short version above her window, never scrolls */ /* Home is the background: it runs under Grace's glass window, and can scroll every card up above it */ /* Home runs a little under Grace's window: the cards slide under her window's edge, so there's no cut line and no shadow needed */$('capStrip').style.bottom=(S.kb?312:6)+'px';
-  $('kb').classList.toggle('on',!!S.kb);
+  $('kb').classList.toggle('on',!!S.kb);$('screen').classList.toggle('kbgrace',S.kb==='grace'&&S.open&&S.expanded);
 }
 function render(){restorePwMic();{const q=S.kb==='grace'?'hidden':'';$('scur').style.visibility=q;$('wlab').style.visibility=q;} /* typing to Grace: her page cues step back */const st=$('pg').scrollTop;renderSite();$('pg').scrollTop=st;renderGrace();layout();requestAnimationFrame(()=>{layout();keepFieldInView();renderOverlay();});setState();}
 $('pg').addEventListener('scroll',()=>renderOverlay(),{passive:true});
@@ -380,7 +383,7 @@ function fitCards(){fitTops();if(!$('thLive')&&$('netThumb'))liveThumb();documen
   const th=card.querySelector('#netThumb');if(th){th.style.visibility='';const btn=card.querySelector('#netBtn');if(btn&&$('home').classList.contains('cmp')&&th.getBoundingClientRect().bottom>btn.getBoundingClientRect().top-12)th.style.visibility='hidden';}});}
 function sizeCompact(){const gw=$('gwin');if(gw.hidden)return;if(S.expanded){gw.style.height=(788-(S.kb?306:0))+'px';return;} /* explicit heights at both sizes, so every change animates */
   const c=oneItem(),sg=c&&c.classList.contains('sugg'),q=sg?c.previousElementSibling:null,h=sg?(q?q.offsetHeight:52):(c?c.offsetHeight:52),lines=Math.max(1,Math.round((h-20)/32));
-  gw.style.height=(thinkPair()?328:260+(lines>=2?32:0)+(sg?70:0))+'px';} /* a question with answers: the question and its answers show together */ /* one row; a two-line message gets one more; longer ones follow what she's reading */
+  gw.style.height=(thinkPair()?328:260+(c&&c.querySelector('.gb.sys .a-btn')?h-52:lines>=2?32:0)+(sg?70:0))+'px';}
 function focusMsg(){const m=$('msgs'),c=oneItem();if(c&&c.classList.contains('sugg')&&!S.expanded){m.scrollTop=m.scrollHeight;S._focusTop=m.scrollTop;return;}if(!c||thinkPair()){m.scrollTop=m.scrollHeight;S._focusTop=m.scrollTop;return;}
   const pt=parseFloat(getComputedStyle(m).paddingTop)||0,pb=parseFloat(getComputedStyle(m).paddingBottom)||0,vis=m.clientHeight-pt-pb;
   let top=c.offsetTop-pt-Math.max(0,(vis-c.offsetHeight)/2);const pale=c.querySelector('.pale'); /* a short message sits centred between the toolbars */
@@ -394,7 +397,7 @@ function focusMsg(){const m=$('msgs'),c=oneItem();if(c&&c.classList.contains('su
 function hideAbove(){$('msgs').querySelectorAll('.above').forEach(c=>c.classList.remove('above'));} /* nothing is hidden: the whole conversation is there; the current message is simply framed in the middle row, with earlier ones passing under the glass toolbar */
 $('ov').addEventListener('click',e=>{if(!e.target.closest('[data-gclose]'))return;e.stopPropagation();S.guide=null;renderOverlay();render();},true);
 $('crow').addEventListener('click',e=>{const b=e.target.closest('[data-chip]');if(!b||!S.g||!S.g.chips)return;field.value=S.g.chips[+b.dataset.chip];send();});
-$('msgs').addEventListener('click',e=>{const wf=e.target.closest('[data-ax="fixwifi"]');if(wf&&AXREADY){hideGrace();S.view='settings';X.set.page='Wi-Fi';Object.assign(X.wifi,{join:null,detail:null,forgetAsk:null});render();return;}const b=e.target.closest('[data-chip]');if(!b||!S.g||!S.g.chips)return;const t=S.g.chips[+b.dataset.chip];field.value=t;send();});
+$('msgs').addEventListener('click',e=>{const b=e.target.closest('[data-chip]');if(!b||!S.g||!S.g.chips)return;const t=S.g.chips[+b.dataset.chip];field.value=t;send();});
 
 /* ================= SPEECH OUT ================= */
 let voice=null;
@@ -411,7 +414,7 @@ $('voiceSel').addEventListener('change',e=>{voice=speechSynthesis.getVoices().fi
 $('voiceTry').addEventListener('click',()=>{if(!window.speechSynthesis)return;try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(GREETING);if(voice)u.voice=voice;speechSynthesis.speak(u);}catch(e){}});
 if(window.speechSynthesis){pickVoice();speechSynthesis.onvoiceschanged=pickVoice;}
 function stopTTS(){S.tok++;clearInterval(ttsTimer);ttsTimer=null;try{window.speechSynthesis&&speechSynthesis.cancel();}catch(e){}}
-function say(text,record,chips){stopTTS();S.user=null;S.g={text,words:words(text),idx:0,state:'speaking',record,chips:chips||null};render();playFrom(0);}
+function say(text,record,chips){stopTTS();S.user=null;S.g={text,words:words(text),idx:0,state:'speaking',record,chips:chips||null,born:Date.now()};render();playFrom(0);}
 function playFrom(i){
   const g=S.g,tok=++S.tok,n=g.words.length;
   const finish=()=>{if(tok!==S.tok)return;clearInterval(ttsTimer);g.idx=n;if(g.state==='working'||g.state==='acting'){renderGrace();workAfterSpeech();return;}g.state='done';render();afterGrace();};
@@ -641,15 +644,18 @@ function dedupe(say,working){
     return true;});
   return out.join('').trim();
 }
+function canned(t){if(t.includes('\n'))return [...new Set(t.split('\n').filter(x=>x.trim()&&!/^\[/.test(x)).map(x=>canned(x)))].filter((x,i,a)=>a.length<2||x!=='Hello, Margaret.'||i===0).join(' ');t=t.toLowerCase();return /^(hi|hello|hey)\b/.test(t.trim())?'Hello, Margaret.':/remind|glasses/.test(t)?'I’ll remind you Thursday at 9 AM to bring your glasses to Dr. Patel.':/calendar|today|appointment|doctor/.test(t)?'You have Dr. Patel Thursday at 10 AM, at the Main Street clinic. Nothing else until Saturday, when Susan picks you up for lunch at noon.':/email|susan|mail/.test(t)?'You have two new emails. Susan sent photos from Lily’s recital, and Main St Clinic sent a reminder about your appointment.':/bill|pay|chase/.test(t)?'Your Chase bill is $84.20, due tomorrow. I can walk you through paying it whenever you’re ready.':/weather/.test(t)?'It will be sunny this afternoon, about 52 degrees. A light coat should be enough.':/thank/.test(t)?'You’re welcome, Margaret.':'Of course. Tell me a little more, and I’ll help you with it.';}
 async function ask(text,isEvent){
+  if(!X.online){S.history.push({role:'user',content:text});return;}
+  const retry=S._retry;S._retry=false;S.pend=isEvent?S.pend:text;
   S.history.push({role:'user',content:text+'\n\n[Screen now] '+pageState()});
   S.g={state:'thinking'};render();
-  if(!sample){setTimeout(()=>{if(S.g?.state==='thinking')say("I can’t reach my helper right now. In the full version I’d answer you here.",false);},900);return;}
+  if(!sample){const g=S.g;setTimeout(()=>{if(S.g!==g||!X.online)return;const reply=canned(text);S.log.push({user:isEvent?null:S.lastUser,note:null,text:reply});S.liveIdx=S.log.length-1;S.history.push({role:'assistant',content:JSON.stringify({say:reply})});say(reply,true);},2600);return;}
   ctl=new AbortController();const my=ctl;
   const turns=[{role:'user',content:rules()},{role:'assistant',content:JSON.stringify({working:null,action:'none',fill:null,say:GREETING,guide:null,chips:[]})},...S.history.slice(-24)];
   try{
     const r=await sample.json(turns,{modelTier:'quick',cache:false,signal:my.signal});if(my.signal.aborted)return;
-    const out=typeof r==='object'&&r?r:{};S.offer=null;
+    const out=typeof r==='object'&&r?r:{};S.offer=null;if(retry){out.action='none';out.device=out.app=out.calendar=out.email=null;out.fill=null;}
     const saidYes=/\b(yes|yeah|yep|sure|ok|okay|please|show|go ahead|open)\b/i.test(S.lastUser||'')&&!/\b(no|nope|not now)\b/i.test(S.lastUser||'');
     S._consent=(!!S.showOffered||!!S.openOffered)&&saidYes; /* she just agreed to Grace opening or doing it: never ask again */
     S._consentShow=!!S.showOffered&&!/\b(no|nope|not now|just do it|don'?t need|no need|not necessary)\b/i.test(S.lastUser||''); /* she just said yes to "shall I show you?" */
@@ -745,13 +751,16 @@ function dock(){
   const eq=$('capEq');eq.hidden=quiet||!(S.mic&&(S.listening||!has));eq.className='eq '+(S.listening?'live':'idle');
   $('sendB').hidden=quiet||!has||S.listening;
   const g0=S.guide,pageAsks=!!(g0&&!S.expanded&&S.view==='browser'&&(g0.kind||'point')!=='working'&&!(g0.kind==='point'&&!TAPT.includes(g0.target)&&!FIELDS.includes(g0.target))); /* her next step is on the page */
-  const chipsUp=!!document.querySelector('#msgs [data-chip],#crow [data-chip]'); /* one call to action at a time: suggestions (or a step on the page) take the focus, the helper text steps back */
-  field.placeholder=(quiet||pageAsks||chipsUp)&&S.kb!=='grace'?'':S.kb==='grace'?'Type a message':(S.mic?'Talk or tap to type a message':'Tap to type a message, or turn on the mic');
+  const chipsUp=!!document.querySelector('#msgs [data-chip],#crow [data-chip]');
+  const off=typeof X!=='undefined'&&!X.online;if(off){mb.innerHTML=ICON.micOff+'<span>Mic off</span><span class="trk off"><i></i></span>';mb.setAttribute('aria-checked','false');eq.hidden=true;}mb.setAttribute('aria-disabled','false');mb.style.opacity='';
+  field.placeholder=off?'Type a message':(quiet||pageAsks||chipsUp)&&S.kb!=='grace'?'':S.kb==='grace'?'Type a message':(S.mic?'Talk or tap to type a message':'Tap to type a message, or turn on the mic');
   autosize();layout();if(S.kb==='site')renderStrip();
-  $('simGo').disabled=!S.open||!S.mic||S.kb==='grace';$('simNote').textContent=!S.open?'Tap Ask Grace first':(!S.mic?'Mic is off':(S.kb==='grace'?'Margaret is typing to Grace':''));
+  $('simGo').disabled=!S.open||!S.mic||S.kb==='grace'||off;$('simNote').textContent=off?'Grace is offline':!S.open?'Tap Ask Grace first':(!S.mic?'Mic is off':(S.kb==='grace'?'Margaret is typing to Grace':''));
 }
 function send(){
   const t=field.value.trim();stopListening();if(!t)return;
+  if(!X.online){if(S.kb==='grace')closeKb();field.value='';(S.queue=S.queue||[]).push(t);S._userScrolled=false;tellNet();render();return;}
+  S.resume=null;
   field.value='';if(S.micBefore){S.mic=true;S.micBefore=false;}if(S.kb==='grace')closeKb();interrupt(true);stopTTS();clearTimeout(workTimer);
   S.liveIdx=S.log.length;S.g=null;S.user=t;S.lastUser=t;S._sentAt=Date.now();S._userScrolled=false;S._touch=false;clearTimeout(S._st);S._st=setTimeout(()=>{if(S.open)renderGrace();},1020);render();if(!answerResume(t)&&!answerOffer(t))ask(t,false);
 }
@@ -759,8 +768,8 @@ $('sendB').addEventListener('click',send);
 field.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();send();}});
 $('cap').addEventListener('pointerdown',e=>{if(e.target!==field)e.preventDefault();openKb('grace');});
 field.addEventListener('focus',()=>{if(S.kb!=='grace')openKb('grace');}); 
-field.addEventListener('input',()=>{const has=!!field.value.trim();if(has!==!!S._hadText){S._hadText=has;renderGrace();}else dock();}); /* her first letter steps the suggested answers aside; clearing the field brings them back */ /* typing on a real keyboard grows the field too */
-$('micB').addEventListener('click',()=>{S.mic=!S.mic;S.micBefore=false;if(S.mic&&S.kb==='grace')closeKb();if(!S.mic)stopListening();renderGrace();setState();});
+field.addEventListener('input',()=>{const has=!!field.value.trim();if(has!==!!S._hadText){S._hadText=has;renderGrace();}else dock();});
+$('micB').addEventListener('click',()=>{if(!X.online){tellNet();render();return;}S.mic=!S.mic;S.micBefore=false;if(S.mic&&S.kb==='grace')closeKb();if(!S.mic)stopListening();renderGrace();setState();});
 
 const kb=$('kb');let layer='abc',shift=true;
 const L={abc:[['q','w','e','r','t','y','u','i','o','p'],['a','s','d','f','g','h','j','k','l'],['⇧','z','x','c','v','b','n','m','⌫'],['123','space','.','GO','Hide']],
@@ -793,6 +802,7 @@ function openKb(which,fid){
   else if(which==='site')interrupt(true);
   if(which==='site')S._wasExp=S.expanded;
   S.kb=which;S.kbField=fid||null;stopListening();if(S.mic&&which==='grace'){S.mic=false;S.micBefore=true;}
+  if(which==='grace'){S._up=false;S._userScrolled=false;}
   shift=which==='grace'?!field.value.trim():false;layer='abc';drawKb();kb.setAttribute('aria-hidden','false');render();if(which==='site')settleField();
 }
 function closeKb(){if(!S.kb)return;const was=S.kb;S.kb=null;S.talkOverKb=false;S.kbField=null;kb.setAttribute('aria-hidden','true');field.blur();if(was==='grace'&&S.micBefore&&!field.value.trim()){S.mic=true;S.micBefore=false;}render();}
@@ -801,7 +811,7 @@ $('screen').addEventListener('pointerdown',e=>{if(!S.kb)return;if(e.target.close
 
 /* ---------- simulated voice in ---------- */
 function stopListening(){if(!S.listening&&!listenTimer&&!sendTimer)return;S.listening=false;clearInterval(listenTimer);listenTimer=null;clearTimeout(sendTimer);sendTimer=null;renderGrace();setState();}
-function speakAsMargaret(text){text=text.trim();if(!text||!S.open||!S.mic||S.kb==='grace')return;if(S.kb==='site')S.talkOverKb=true;interrupt();stopListening();
+function speakAsMargaret(text){text=text.trim();if(!text||!S.open||!S.mic||S.kb==='grace'||!X.online)return;if(S.kb==='site')S.talkOverKb=true;interrupt();stopListening();
   const ws=words(text);let i=0;S.listening=true;if(field.value.trim())field.value=field.value.trim()+' ';renderGrace();
   listenTimer=setInterval(()=>{field.value+=(i&&!field.value.endsWith(' ')?' ':'')+ws[i];i++;dock();
     if(i>=ws.length){clearInterval(listenTimer);listenTimer=null;sendTimer=setTimeout(()=>{sendTimer=null;if(S.listening){S.listening=false;send();}},1300/S.speed);}},(reduce?150:300)/S.speed);}
@@ -817,20 +827,21 @@ $('chips').innerHTML=CH.map(c=>'<button class="chip" type="button">'+esc(c)+'</b
 $('chips').addEventListener('click',e=>{const b=e.target.closest('.chip');if(b)speakAsMargaret(b.textContent);});
 
 /* ---------- open / hide / header ---------- */
-function openGrace(){S.open=true;S.mini=false;S.expanded=true; /* Ask Grace opens her full screen */
-  if(S.closedMid&&ACT){S.closedMid=false;S.expanded=false; /* a task is waiting: open at normal size so the page shows */
+function openOffline(){X.pop=null;drawPop();S.open=true;S.mini=false;S.expanded=true;if(!S.started&&!sample)S.log=[{user:'What’s on my calendar this week?',note:null,text:canned('calendar')},{user:'Did Susan write to me?',note:null,text:canned('email')}];S.started=true;S.liveIdx=S.log.length;S.g=null;render();}
+function openGrace(){if((S.resume||(S.queue||[]).length)&&X.online){setTimeout(resumeGrace,400);}if(AXREADY)S.open=true;S.mini=false;S.expanded=true;
+  if(S.closedMid&&ACT){S.closedMid=false;S.expanded=false;
     const A=ACT,k=A.i,next=A.steps[k],part=next&&A.phase!=='move',task=A.a.type==='open'?'opening Chase':'filling in the form';
     const parts=A.steps.slice(0,k).map(x=>x.did);if(part)parts.push('started to '+next.todo);
     const tail=part?', but hadn’t finished':(next?`, but hadn’t ${next.todo} yet`:'');
     const q=parts.length?`You closed me while I was ${task}. I’d ${parts.join(' and ')}${tail}. Shall I carry on?`:`You closed me just as I was starting on ${task}. Shall I carry on?`;
     S.resumeOffer=true;S.log.push({user:null,note:null,text:q});S.liveIdx=S.log.length-1;
     S.history.push({role:'assistant',content:JSON.stringify({working:null,action:'none',fill:null,say:q,guide:null,chips:['Yes, carry on','No, thanks'],note:'Margaret closed your window mid-task; you were paused there.'})});
-    say(q,true,['Yes, carry on','No, thanks']);return;}if(!S.started){S.started=true;S.log=[{user:null,note:null,text:GREETING}];S.liveIdx=0;say(GREETING,false);}else render();}
+    say(q,true,['Yes, carry on','No, thanks']);return;}if(!S.started){S.started=true;S.log=sample?[]:[{user:'What’s on my calendar this week?',note:null,text:canned('calendar')},{user:'Did Susan write to me?',note:null,text:canned('email')}];S.log.push({user:null,note:null,text:'Welcome back, Margaret. What can I help with?'});S.liveIdx=S.log.length-1;say('Welcome back, Margaret. What can I help with?',false);}else render();}
 function hideGrace(){const st=S.g&&S.g.state;
   if(st==='working'||st==='acting'){stopTTS();clearTimeout(workTimer);S.g.wasActing=st==='acting';S.g.state='workPaused';if(ACT){pauseAct();S.closedMid=true;}}
-  $('scur').hidden=true;showWork(null);if(S.guide&&S.guide.kind==='working')S.guide=null; /* her G and working label leave with her; the page stays as it is */
+  $('scur').hidden=true;showWork(null);if(S.guide&&S.guide.kind==='working')S.guide=null;
   if(S.g?.state==='speaking')pause();stopListening();if(S.kb==='grace')closeKb();S.open=false;render();}
-$('askB').addEventListener('click',()=>{if(typeof X!=='undefined'&&!X.online&&!S.open){X.pop=X.pop==='Ask'?null:'Ask';drawPop();return;}if(!S.open)openGrace();else if(S.mini){S.mini=false;render();}}); /* like an iOS app icon: opens Grace; while she's open it does nothing (brings her back if she's in the one-line bar). Closing is the ✕ */
+$('askB').addEventListener('click',()=>{if(typeof X!=='undefined'&&X.pop){X.pop=null;drawPop();}if(typeof X!=='undefined'&&!X.online&&!S.open){openOffline();return;}if(!S.open)openGrace();else if(S.mini){S.mini=false;render();}});
 /* sizes: closed (the ✕; Ask Grace opens her), normal, full screen (Expand / Collapse). The one-line bar is parked */
 $('closeX').addEventListener('click',()=>{$('spdPop').hidden=true;S.expanded=false;hideGrace();}); /* ✕ closes Grace, like closing an app; Ask Grace opens her again */
 $('closeG').addEventListener('click',()=>{S.mini=true;S.expanded=false;$('spdPop').hidden=true;render();});
@@ -863,10 +874,9 @@ document.querySelectorAll('[data-chatbg]').forEach(b=>b.addEventListener('click'
 document.querySelectorAll('[data-chipstyle]').forEach(b=>b.addEventListener('click',()=>{const g=b.dataset.chipstyle==='glass';$('screen').classList.toggle('chips-glass',g);document.querySelectorAll('[data-chipstyle]').forEach(x=>x.setAttribute('aria-checked',String(x===b)));}));
 $('restartB').addEventListener('click',()=>{S.sound=VDEF;dropAct();stopTTS();stopListening();clearTimeout(workTimer);ctl?.abort();
   setTimeout(startPulse,300);Object.assign(S,{closedMid:false,resumeOffer:false,left:false,task:false,mini:false,paid:false,offer:null,watch:null,showOffered:false,openOffered:false,addrTyping:null,view:'home',browserClosed:true,open:false,started:false,g:null,user:null,kb:null,kbField:null,history:[],log:[],liveIdx:0,expanded:false,lastUser:null,page:'newtab',hist:['newtab'],hi:0,site:{username:'margaret.h',password:'',amount:null,date:'',err:''},guide:null,cursor:null,tipGiven:false,pendingEvents:[]});
-  pendingAfter=null;field.value='';render();});
+  Object.assign(X,{online:true,cause:null,netCheck:null,ntc:null,outX:false,netBan:false,netBanX:false});Object.assign(S,{micNet:false,pend:null,_up:false,queue:[],sys:null,resume:null,_offPage:false,_retry:false});X.wifi.steps=false;pendingAfter=null;field.value='';render();});
 var AXREADY=false;
-/* ================= APPS AND DEVICE: Calendar, Email, Settings, Volume, Wi-Fi, text size, "Hey Grace" ================= */
-const AXP={folder:'<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',image:'<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21"/>',back:'<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>',x:'<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',plus:'<path d="M12 5v14"/><path d="M5 12h14"/>',minus:'<path d="M5 12h14"/>',chevR:'<path d="m9 18 6-6-6-6"/>',chevL:'<path d="m15 18-6-6 6-6"/>',
+const AXP={retry:'<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>',folder:'<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',image:'<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21"/>',back:'<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>',x:'<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',plus:'<path d="M12 5v14"/><path d="M5 12h14"/>',minus:'<path d="M5 12h14"/>',chevR:'<path d="m9 18 6-6-6-6"/>',chevL:'<path d="m15 18-6-6 6-6"/>',
  clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',pin:'<path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/>',users:'<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/>',
  bell:'<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',repeat:'<path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/>',
  phone:'<path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2Z"/>',
@@ -923,8 +933,7 @@ $('bwin').insertAdjacentHTML('afterend','<div class="bwin appw" id="awin" data-p
 $('screen').insertAdjacentHTML('beforeend','<div class="axdim" id="axDim"></div><div id="axPop"></div><div id="axBan"></div><div id="axScrim"></div><div class="zzsleep" id="axSleep" data-proto-id="sleep-screen" hidden></div><div class="axtoast" id="axToast" role="status"></div>');
 
 /* ---------- helpers ---------- */
-function axToast(html,undo){const t=$('axToast');t.innerHTML=html+(undo?`<button class="axundo" data-ax="undo">${axi('undo',20,2.4)}Undo</button>`:'');t.classList.add('on');
- const gw=$('gwin');t.style.bottom=(S.open&&!gw.hidden&&!S.expanded?(parseFloat(gw.style.height)||gw.offsetHeight)+24:24)+'px';clearTimeout(X._tt);X._tt=setTimeout(()=>{t.classList.remove('on');X.mail.undo=null;},undo?6000:2600);}
+function axToast(html,undo){if(/^No internet/.test(html))return;const net=/online|^Connected to/i.test(html),err=/couldn|didn.t/i.test(html);notice({i:net?railSig(3):err?axi('alert',30,2.2):axi('check',30,2.8),c:err?'err':net?'':'ok',t:html.replace('. Grace can talk again.',''),l:net?'Grace can talk again.':'',b:undo?[['Undo','undo',1]]:[]},undo?10000:8000);}
 function axTell(forGrace,line){ /* something Margaret did in an app, for Grace's record */ if(S.open&&S.task)siteEvent(forGrace,line,false);else S.history.push({role:'user',content:'[Event] '+forGrace});}
 function axOpen(app,sub){X.view=app;S.view=app;if(sub)Object.assign(X[app==='calendar'?'cal':app==='email'?'mail':'set'],sub);render();}
 function rings(){ /* Grace's pointers inside an app: anchored to the element, so they stay put */ }
@@ -948,38 +957,64 @@ function setVol(v){X.vol=Math.max(0,Math.min(100,Math.round(v)));X.muted=X.vol==
 function railVol(){const t=document.querySelector('.rail [data-rail="Volume"]');if(t)t.innerHTML=axi(X.muted?'spk0':'spk',28,1.9)+'Volume';}
 /* The rail's Wi-Fi glyph follows the design language: signal bars lit to the network's strength while connected, arcs lighting in turn while joining, struck through when there is no internet */
 const railSig=(n,cls='')=>`<svg class="${cls}" aria-hidden="true" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round"><path d="M12 20h.01" stroke-width="2.6"/><path d="M8.5 16.43a5 5 0 0 1 7 0" stroke-width="1.9" stroke-opacity="${n>=1?1:.25}"/><path d="M5 12.86a10 10 0 0 1 14 0" stroke-width="1.9" stroke-opacity="${n>=2?1:.25}"/><path d="M2 8.82a15 15 0 0 1 20 0" stroke-width="1.9" stroke-opacity="${n>=3?1:.25}"/></svg>`;
+const noInet=()=>!X.online&&X.cause==='inet';
+const noNet=(n=28)=>`<span class="nonet">${railSig(3).replace('width="28" height="28"',`width="${n}" height="${n}"`)}<i>!</i></span>`;
+const netMark=(n=28)=>noInet()?noNet(n):wifiSlash(n);
+const netBtn=()=>noInet()?'Get help':'Connect';
+const NETSAY={wifi:'Grace needs the internet to talk. Connect to Wi-Fi and she’ll be right back.',inet:'Your Wi-Fi is connected, but the internet isn’t coming through. Grace will be right back when it does.'};
+const NETKEPT={wifi:'Grace lost the internet. Your words are kept below. Connect to Wi-Fi and she’ll be right back.',inet:'Grace lost the internet. Your words are kept below. She’ll be right back when the internet is.'};
+function tellNet(kept){S.sys={sys:(kept?NETKEPT:NETSAY)[X.cause||'wifi'],drop:X.drop};S.liveIdx=S.log.length;S.user=null;S.g=null;}
+new ResizeObserver(()=>{const b=$('msgs');if(S.open&&S.expanded&&!S._up)b.scrollTop=b.scrollHeight;}).observe($('msgs'));
+$('msgs').addEventListener('wheel',()=>{const b=$('msgs');setTimeout(()=>{S._up=b.scrollTop+b.clientHeight<b.scrollHeight-40;},60);},{passive:true});
+$('msgs').addEventListener('touchmove',()=>{const b=$('msgs');S._up=b.scrollTop+b.clientHeight<b.scrollHeight-40;},{passive:true});
+function netDown(cause){X.ntc=null;clearTimeout(X._tt);X._nk='';if(!X.online){if(X.cause!==cause){X.cause=cause;X.netBanX=false;X.netBan=true;X.netBanNew=Date.now();X._nk='';setTimeout(drawBanner,8100);}render();return;}
+ const heard=S.listening&&field.value.trim();X.online=false;X.drop=(X.drop||0)+1;X.cause=cause;X.netCheck=null;X.netBan=false;X.netBanX=false;clearTimeout(X._nb);X._nb=setTimeout(()=>{if(!X.online){X.netBan=true;X.netBanNew=Date.now();render();setTimeout(drawBanner,8100);}},2000);X.pop=null;drawPop();clearTimeout(X._nt);$('axToast').classList.remove('on');
+ if(S.open){stopListening();const g=S.g,st=g&&g.state;
+  if(st==='thinking'||(S.user&&!g)){ctl?.abort();const last=S.history[S.history.length-1];if(last&&last.role==='user')S.history.pop();if(S.user){S.log.push({user:S.user,text:''});S.resume={ask:S.pend||S.user};}}
+  else if(st==='working'||st==='acting'||st==='workPaused')interrupt(true);
+  else if(g&&g.text){stopTTS();let e=g.at||S.log[S.liveIdx];if(!e||e.text!==g.text){e={user:null,note:null,text:g.text};S.log.push(e);}if(st==='speaking'){S.resume={say:e};const sn=sentsOf(g.text),got=1+Math.floor((Date.now()-(g.born||0))/2600);if(sn.length>1&&got<sn.length)e.partial=sn.slice(0,got).join('').trim();}}
+  S.guide=null;if(heard||S.resume||st==='thinking'||st==='working'||st==='acting'||st==='workPaused')tellNet(!!heard);
+  else if(g){S.g=null;S.liveIdx=S.log.length;}S.micNet=S.mic||S.micBefore;}
+ render();}
+function netUp(msg){if(S.micNet&&S.kb!=='grace'){S.mic=true;S.micBefore=false;}S.micNet=false;S.sys=null;
+ clearTimeout(X._nb);X.netBan=X.netBanX=false;X.online=true;X.cause=null;X.netCheck=null;X.fix=false;S._offPage=false;clearTimeout(X._nt);const W=X.wifi;W.steps=false;if(!W.cur)W.cur='Home Network';render();axToast(msg||'Back online. Grace can talk again.');if(S.open&&(S.resume||(S.queue||[]).length))setTimeout(resumeGrace,900);}
+function sendWaiting(){const q=S.queue||[];if(!X.online||!S.open||!q.length)return;stopTTS();const r=S.resume;if(r&&r.say)r.say.partial=null;const all=[...(r&&r.ask?[r.ask]:[]),...q];S.resume=null;S.queue=[];q.slice(0,-1).forEach(t=>S.log.push({user:t,text:''}));S.liveIdx=S.log.length;S.g=null;S.user=q[q.length-1];S.lastUser=S.user;S._sentAt=Date.now();S._userScrolled=false;render();setTimeout(()=>{if(X.online)ask(all.join('\n'),false);},900);}
+function resumeGrace(){if((S.queue||[]).length){sendWaiting();return;}const q=S.resume;S.resume=null;if(!q||!X.online||!S.open||S.g||S.user||field.value.trim())return;
+ if(q.say){q.say.partial=null;S.liveIdx=S.log.length;S.g={text:q.say.text,words:words(q.say.text),idx:0,state:'speaking',record:false,at:q.say};render();playFrom(0);}
+ else if(q.ask){S.lastUser=q.ask;S.liveIdx=S.log.length;S._retry=true;ask(q.ask+'\n\n[The internet dropped before you answered this. Answer it now, in words only.]',true);}}
+function netFix(){X.pop=null;drawPop();Object.assign(X.wifi,{join:null,detail:null,forgetAsk:null,steps:noInet()});X.netCheck=null;S.view='settings';X.set.page='Wi-Fi';if(S.open){S.expanded=false;hideGrace();}else render();}
+$('msgs').addEventListener('click',e=>{if(e.target.closest('[data-netfix]'))netFix();const w=e.target.closest('[data-wx]');if(w){S.queue.splice(+w.dataset.wx,1);if(!S.queue.length)S.sys=null;render();}});
+$('pg').addEventListener('click',e=>{if(e.target.closest('[data-netfix]'))netFix();});
 function railWifi(){const t=document.querySelector('.rail [data-rail="Wi-Fi"]');if(!t)return;const W=X.wifi,cur=X.online&&W&&W.nets.find(x=>x.n===W.cur),sig=['no','weak','good','strong'];
- const [ic,lab]=W&&W.busy?[railSig(0,'rwc'),'Wi-Fi, connecting to '+W.busy]:W&&W.signin?[wifiSlash(28),'Wi-Fi, sign-in needed']:X.online?[railSig(cur?cur.sig:3),'Wi-Fi, connected'+(cur?', '+sig[cur.sig]+' signal':'')]:[wifiSlash(28),'Wi-Fi, not connected'];
+ const [ic,lab]=W&&W.busy?[railSig(0,'rwc'),'Wi-Fi, connecting to '+W.busy]:W&&W.signin?[wifiSlash(28),'Wi-Fi, sign-in needed']:X.online?[railSig(cur?cur.sig:3),'Wi-Fi, connected'+(cur?', '+sig[cur.sig]+' signal':'')]:noInet()?[noNet(28),'Wi-Fi, connected, but no internet']:[wifiSlash(28),'Wi-Fi, not connected'];
  t.innerHTML=ic+'Wi-Fi';t.setAttribute('aria-label',lab);
  const a=$('askB');if(a){a.classList.toggle('off',!X.online);a.setAttribute('aria-label',X.online?'Ask Grace':'Ask Grace. Grace is offline: she needs the internet to talk.');if(X.online&&X.pop==='Ask'){X.pop=null;drawPop();}}}
 
-/* ---------- rail popovers ---------- */
-function drawPop(){const box=$('axPop');if(!X.pop){box.innerHTML='';document.querySelectorAll('.rail .tile').forEach(t=>t.classList.remove('on'));return;}
+function drawPop(){const box=$('axPop');$('screen').classList.toggle('popup',!!X.pop);if(typeof C!=='undefined'||AXREADY)drawBanner();if(!X.pop){box.innerHTML='';document.querySelectorAll('.rail .tile').forEach(t=>t.classList.remove('on'));return;}
  const t=X.pop==='Ask'?$('askB'):document.querySelector(`.rail [data-rail="${X.pop}"]`),sr=$('screen').getBoundingClientRect(),r=t.getBoundingClientRect(),sc=sr.width/1280;
  const top=Math.max(20,(r.top-sr.top)/sc-30);let h='';railSel();
- if(X.pop==='Volume')h=`<div class="a-h">${axi(X.muted?'spk0':'spk',30,2)}Volume<span class="v">${X.muted?'Muted':X.vol+'%'}</span></div>
+ if(X.pop==='Volume')h=`<div class="a-h">Volume<span class="v">${X.muted?'Muted':X.vol+'%'}</span></div>
   <div class="vol"><button class="rb" data-ax="vol-" aria-label="Quieter">${axi('minus',28,2.6)}</button><div class="tr" data-ax="voltrack"><b style="width:${X.vol}%"></b><i style="left:${X.vol}%"></i></div><button class="rb" data-ax="vol+" aria-label="Louder">${axi('plus',28,2.6)}</button></div>
   <div class="a-s" style="margin-top:16px">${X.muted?'Grace will show her words on screen while you’re muted.':'Grace’s voice, videos and sounds all use this volume.'}</div>
   <div class="a-btns" style="margin-top:18px">${X.muted?`<button class="a-btn prom" data-ax="unmute">${axi('spk',22,2.2)}Unmute</button>`:`<button class="a-btn" data-ax="mute" style="background:color-mix(in srgb,var(--glass) 70%,transparent)">${axi('spk0',22,2.2)}Mute</button>`}</div>`;
- else if(X.pop==='Ask')h=`<div class="a-h">${wifiSlash(30)}Grace is offline<span class="v"></span></div><div class="a-s" style="margin-top:12px">Grace needs the internet to talk. Connect to Wi-Fi and she’ll be right back.</div><div class="a-btns" style="margin-top:18px"><button class="a-btn prom" data-ax="fixwifi">${axi('wifi',22,2.2)}Connect</button></div>`;
- else h=X.online?`<div class="a-h">${axi('wifi',30,2)}Wi-Fi<span class="v">Connected</span></div><div class="a-row" style="margin-top:18px"><span style="color:var(--ok);display:flex">${axi('check',30,2.6)}</span><div><div class="a-ttl">${esc(X.wifi.cur)}</div><div class="a-sub">Strong signal</div></div></div><div class="a-btns" style="margin-top:18px"><button class="a-btn" data-ax="otherNet" style="background:color-mix(in srgb,var(--glass) 70%,transparent)">Choose another network</button></div>`
-  :`<div class="a-h">${wifiSlash(30)}Wi-Fi<span class="v">Not connected</span></div><div class="a-s" style="margin-top:12px">Grace, email and websites need it.</div><div class="a-btns" style="margin-top:18px"><button class="a-btn prom" data-ax="fixwifi">${axi('wifi',22,2.2)}Connect</button></div>`;
+ else if(X.pop==='Ask')h=`<div class="a-h">Grace is offline<span class="v"></span></div><div class="a-s" style="margin-top:12px">${NETSAY[X.cause||'wifi']}</div><div class="a-btns" style="margin-top:18px"><button class="a-btn prom" data-ax="fixwifi">${netBtn()}</button></div>`;
+ else h=X.online?`<div class="a-h">Wi-Fi<span class="v"></span></div><div class="a-row" data-ax="popnet" style="margin-top:16px;cursor:pointer"><span style="color:var(--ok);display:flex">${axi('check',30,2.6)}</span><div><div class="a-ttl">${esc(X.wifi.cur)}</div><div class="a-sub">Connected · Strong signal</div></div><span class="chev">${axi('chevR',26,2.4)}</span></div><div class="a-btns" style="margin-top:18px"><button class="a-btn" data-ax="otherNet" style="background:color-mix(in srgb,var(--glass) 70%,transparent)">Choose another network</button></div>`
+  :`<div class="a-h">Wi-Fi<span class="v"></span></div>${noInet()?`<div class="a-row" style="margin-top:16px">${noNet(30)}<div><div class="a-ttl">${esc(X.wifi.cur)}</div><div class="a-sub">Connected, but no internet</div></div></div>`:`<div class="a-s" style="margin-top:12px">Not connected</div>`}<div class="a-btns" style="margin-top:18px"><button class="a-btn prom" data-ax="fixwifi">${netBtn()}</button></div>`;
  h=h.replace(/<span class="v">([^<]*)<\/span><\/div>/,'<span class="v" style="margin-left:12px">$1</span><span style="flex:1"></span><button class="rpx" data-ax="popclose" aria-label="Close">'+axi('x',22,2)+'</button></div>');
- box.innerHTML=`<div class="rpop" data-proto-id="rail-popover" style="top:${top}px;--ay:${(r.top-sr.top)/sc+r.height/sc/2-top-10}px">${h}</div>`;
- {const el=box.firstElementChild,H=sr.height/sc,fit=Math.min(top,H-20-el.offsetHeight);if(fit<top){el.style.top=fit+'px';el.style.setProperty('--ay',((r.top-sr.top)/sc+r.height/sc/2-fit-10)+'px');}} /* a note near the bottom (Ask Grace) stays on screen, its arrow still at the button */
+ box.innerHTML=`<div class="popdim" data-ax="popclose"></div><div class="rpop" data-proto-id="rail-popover" style="top:${top}px;--ay:${(r.top-sr.top)/sc+r.height/sc/2-top-10}px">${h}</div>`;
+ {const el=box.querySelector('.rpop'),H=sr.height/sc,fit=Math.min(top,H-20-el.offsetHeight);if(fit<top)el.style.top=fit+'px';const ay=(r.top-sr.top)/sc+r.height/sc/2-(fit<top?fit:top)-10;el.style.setProperty('--ay',Math.max(38,Math.min(el.offsetHeight-58,ay))+'px');}
  railSel();}
 
-/* ---------- banners ---------- */
-function drawBanner(){const b=$('axBan');const show=S.view==='home'&&!(S.open&&S.expanded)&&!X.sleep;
- if(!show){b.innerHTML='';return;}
- const out=X.acc.list.find(a=>(a.mail||a.cal)&&!a.ok); /* one cause, one banner: Wi-Fi, then signed out, then no email */
- let k=!X.online&&!X.fix?'wifi':out?'signin':!mailAccs().length?'addmail':X.banner;if(!k){b.innerHTML='';return;}
- const ev=X.cal.events.find(e=>e.id===1);
- const [ic,t,l,btn]=k==='wifi'?[`<span style="display:flex">${wifiSlash(30)}</span>`,'Not connected to the internet','Grace, email and websites need it.',`<button class="a-btn prom" style="height:56px" data-ax="fixwifi">${axi('wifi',22,2.2)}Connect</button>`]
-  :k==='signin'?[`<span style="color:var(--warn);display:flex">${axi('alert',30,2.2)}</span>`,out.name+' needs you to sign in','Until you do, new email and appointments won’t come in.',`<button class="a-btn prom" style="height:56px" data-ax="acresign:${out.id}">Sign in</button>`]
-  :k==='addmail'?[`<span style="display:flex">${axi('mail',30,2)}</span>`,'Add your email','Then your messages, appointments and photos show up here.',`<button class="a-btn prom" style="height:56px" data-ax="acgo">Add email</button>`]
-  :[`<span style="color:var(--alert);display:flex">${axi('bell',30,2.2)}</span>`,ev?ev.title:'Reminder',ev?dRel(ev.day)+' at '+tLab(ev.start)+' · Main St clinic':'',`<button class="a-btn prom" style="height:56px" data-ax="bandetail">See details</button><button class="winx" style="width:56px;height:56px;border-radius:50%" data-ax="bandismiss" aria-label="Dismiss">${axi('x',24,1.75)}</button>`];
- b.innerHTML=`<div class="hban" data-proto-id="${k==='wifi'?'offline-banner':'home-banner'}" style="left:620px;right:26px;top:22px;height:auto;min-height:104px;padding:20px 22px" role="status"><span class="bi">${ic}</span><span class="bt"><b>${esc(t)}</b><span>${esc(l)}</span></span><span class="a-btns">${btn}</span></div>`;}
+function drawBanner(){const b=$('axBan');if(X.sleep){b.innerHTML='';X._nk='';return;}
+ const out=X.acc.list.find(a=>(a.mail||a.cal)&&!a.ok),told=S.open&&!!sysNow(),says=!S.open&&['email','browser'].includes(S.view)||(!S.open&&S.view==='settings'&&X.set.page==='Wi-Fi'),ev=X.cal.events.find(e=>e.id===1);
+ let n=X.ntc;
+ if(!n){if(X.banner)n={i:axi('bell',30,2.2),c:'',t:ev?ev.title:'Reminder',l:ev?dRel(ev.day)+' at '+tLab(ev.start)+' · Main St clinic':'',b:[['See details','bandetail',1],['Later','bandismiss']],x:'bandismiss'};
+  else if(!X.online&&X.netBan&&!X.netBanX&&!told&&!(says&&Date.now()-X.netBanNew>8000))n={i:netMark(30),c:'',t:noInet()?'Connected, but no internet':'No internet right now',l:'Grace and email need it.',b:[[noInet()?'Get help':'Connect','fixwifi',1]],x:'netbanx'};
+  else if(out&&!X.outX)n={i:axi('alert',30,2.2),c:'err',t:out.name+' needs you to sign in',l:'New email won’t come in until you do.',b:[['Sign in','acresign:'+out.id,1]],x:'outx'};}
+ if(!n){b.innerHTML='';X._nk='';return;}
+ const bottom=24,k=n.t,pid=!X.ntc&&!X.banner&&!X.online?'offline-banner':'home-banner';
+ b.innerHTML=`<div class="ntc${X._nk===k?' still':''}" data-proto-id="${pid}" role="${n.c==='err'?'alert':'status'}" style="bottom:${bottom}px"><span class="ni ${n.c}">${n.i}</span><span class="nt"><b>${n.t}</b>${n.l?`<span>${n.l}</span>`:''}</span>${(n.b||[]).map(([t,a,p])=>`<button class="nb${p?' p':''}" data-ax="${a}">${t}</button>`).join('')}${`<button class="nx" data-ax="${n.x||'ntcx'}" aria-label="Close">${axi('x',26,2.2)}</button>`}</div>`;X._nk=k;}
+function notice(n,ms=8000){X.ntc=n;clearTimeout(X._tt);drawBanner();if(ms)X._tt=setTimeout(()=>{X.ntc=null;X.mail.undo=null;drawBanner();},ms);}
 
 /* ---------- Home cards follow the data ---------- */
 /* an empty card keeps its shape: faded rows where its rows would be */
@@ -1137,14 +1172,19 @@ function wifiPage(){const W=X.wifi;
   return `<div class="a-row" data-proto-id="wifi-detail-card" style="margin-top:6px;background:var(--card);box-shadow:var(--shadow-raised)"><span style="color:var(--ok);display:flex">${axi('check',30,2.6)}</span><div><div class="a-ttl">${esc(d.n)}</div><div class="a-sub">Connected · ${['No','Weak','Good','Strong'][d.sig||0]} signal</div></div><span style="margin-left:auto;display:flex">${sigIc(d.sig)}</span></div>
   <div class="a-s" style="margin-top:14px">The tablet joins this network by itself whenever it’s nearby.</div>
   <div class="a-btns" style="margin-top:22px"><button class="a-btn warn" data-ax="wforgetask">${axi('trash',22,2.2)}Forget this network</button></div>`;}
- /* The top row is the one network the tablet is on or trying to join: the network Margaret picks moves up here at once, and leaves the list below */
- const cur=X.online?W.nets.find(x=>x.n===W.cur):null,top=W.busy||W.fail||W.signin||(cur&&cur.n),topNet=W.nets.find(x=>x.n===top),
+ if(W.steps&&noInet()){const c=X.netCheck;
+  return `<div class="a-row" data-proto-id="wifi-help-card" role="status" style="margin-top:6px;background:var(--card);box-shadow:var(--shadow-raised)">${c==='busy'?SPINI.replace('width="26" height="26"','width="30" height="30"'):noNet(30)}<div><div class="a-ttl">${esc(W.cur)}</div><div class="a-sub">${c==='busy'?'Checking…':c==='still'?'Still no internet':'Connected, but no internet'}</div></div></div>
+  <div class="a-b" style="margin-top:18px">${c==='still'?'Still no internet. The tablet keeps trying by itself.':'The tablet is fine, and so is your Wi-Fi. The internet coming into your home has stopped.'}</div>
+  <div class="a-h2" style="margin:20px 0 10px">Try this</div>${[['Unplug the internet box','Wait 30 seconds, then plug it back in.'],['Wait two minutes','Its lights settle, and the tablet reconnects by itself.'],['Still nothing? Call your internet company','There may be an outage. The number is on your bill.']].map(([t,l],i)=>`<div class="a-row" style="margin-top:10px;min-height:84px"><span style="width:44px;height:44px;flex:none;border-radius:50%;background:var(--accent);color:var(--accent-foreground);display:flex;align-items:center;justify-content:center;font:700 var(--text-body)/1 var(--font-sans)">${i+1}</span><div><div class="a-ttl">${t}</div><div class="a-sub">${l}</div></div></div>`).join('')}
+  <div class="a-btns" style="margin-top:20px"><button class="a-btn prom" data-ax="wcheck"${c==='busy'?' aria-disabled="true"':''}>${axi('retry',22,2.2)}Check again</button><button class="a-btn" data-ax="wstepsx">Choose another network</button></div>`;}
+ const cur=X.online||noInet()?W.nets.find(x=>x.n===W.cur):null,top=W.busy||W.fail||W.signin||(cur&&cur.n),topNet=W.nets.find(x=>x.n===top),
   others=W.nets.filter(x=>x.n!==top).sort((a,b)=>(b.known?1:0)-(a.known?1:0)||b.sig-a.sig),list=W.more?others:others.slice(0,SHOWN);
  const lift='background:var(--card);box-shadow:var(--shadow-raised)';
  let h=`<h3 class="a-h" style="font-size:30px;line-height:38px">Wi-Fi</h3>`;
  h+=W.busy?`<div class="a-row" data-proto-id="wifi-top-card" role="status" style="margin-top:18px;${lift}">${SPINI.replace('width="26" height="26"','width="30" height="30"')}<div><div class="a-ttl">${esc(W.busy)}</div><div class="a-sub">Connecting…</div></div><span style="margin-left:auto;display:flex">${sigIc(topNet.sig)}</span></div>`
   :W.fail?`<div class="a-row" data-proto-id="wifi-top-card" style="margin-top:18px;${lift}">${wifiSlash(30)}<div><div class="a-ttl">${esc(W.fail)}</div><div class="a-sub">Couldn’t connect. Move closer to the internet box and try again.</div></div><button class="a-btn prom" style="margin-left:auto;flex:none" data-ax="wretry">Try again</button></div>`
   :W.signin?`<div class="a-row" data-proto-id="wifi-top-card" style="margin-top:18px;${lift}"><span style="display:flex">${sigIc(topNet.sig)}</span><div><div class="a-ttl">${esc(W.signin)}</div><div class="a-sub">Sign in on this network’s page to use the internet</div></div><button class="a-btn prom" style="margin-left:auto;flex:none" data-ax="wsignin">Sign in</button></div>`
+  :cur&&noInet()?`<div class="a-row" data-proto-id="wifi-top-card" style="margin-top:18px;${lift}">${noNet(30)}<div><div class="a-ttl">${esc(cur.n)}</div><div class="a-sub">Connected, but no internet</div></div><button class="a-btn prom" style="margin-left:auto;flex:none" data-ax="wsteps">Get help</button></div>`
   :cur?`<div class="a-row" data-proto-id="wifi-top-card" data-ax="wdetail" style="margin-top:18px;${lift}"><span style="color:var(--ok);display:flex">${axi('check',30,2.6)}</span><div><div class="a-ttl">${esc(cur.n)}</div><div class="a-sub">Connected</div></div><span style="margin-left:auto;display:flex">${sigIc(cur.sig)}</span><span class="chev" style="margin-left:14px">${axi('chevR',26,2.4)}</span></div>`
   :`<div class="a-row" data-proto-id="wifi-top-card" style="margin-top:18px;${lift}">${wifiSlash(30)}<div><div class="a-ttl">Not connected</div><div class="a-sub">Choose your network below</div></div></div>`;
  h+=`<div class="a-h2" data-proto-id="wifi-network-list" style="margin:24px 0 10px">Other networks nearby</div>`+list.map(x=>`<div class="a-row" data-ax="wpick:${esc(x.n)}" data-t="w-${esc(x.n)}" style="min-height:76px;margin-top:10px"><span style="display:flex">${sigIc(x.sig)}</span><div><div class="a-ttl">${esc(x.n)}</div>${W.busy===x.n?'<div class="a-sub">Connecting…</div>':''}</div><span style="margin-left:auto;display:flex;color:var(--muted-foreground)">${x.lock?axi('x',0,0).replace('<svg','<svg style="display:none"')+`<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${LOCK}</svg>`:''}</span><span class="chev" style="margin-left:14px">${axi('chevR',26,2.4)}</span></div>`).join('');
@@ -1174,7 +1214,7 @@ function trustDlg(){const n=X.wifi.trust;if(!n)return '';
   <div class="a-s" style="margin-top:14px">Only trust it if you are at ${esc(n)} now. If you’re not sure, ask Grace.</div>
   <div class="a-btns"><button class="a-btn prom" data-ax="wtrust">${axi('check',22,2.4)}Trust and join</button><button class="a-btn" data-ax="wtrustgrace">Ask Grace</button><button class="a-btn" data-ax="wtrustno">Cancel</button></div></div></div>`;}
 /* Joining: the password page and sign-in sheet close at once and the network waits in the top row. A network that needs web sign-in opens its sign-in page by itself; closing it leaves Sign in in the top row. */
-function wifiConnect(n){const W=X.wifi;Object.assign(W,{busy:n,fail:null,signin:null,join:null,portal:null,show:false});render();setTimeout(()=>{const nt=W.nets.find(x=>x.n===n);W.busy=null;if(nt&&nt.fails&&!nt.failed){nt.failed=true;W.fail=n;render();return;}if(nt&&nt.portal&&!nt.signed){W.signin=n;W.portal=n;W.user='';W.pw='';W.agree=false;render();return;}W.err=0;W.show=false;W.portal=null;W.signin=null;W.cur=n;W.join=null;W.pw='';const k=W.nets.find(x=>x.n===n);if(k)k.known=true;X.online=true;X.fix=false;render();axToast('Connected to '+esc(n)+'. Grace can talk again.');axTell('Margaret joined the Wi-Fi network “'+n+'”. The tablet is online.','You joined '+n+'.');},1600);}
+function wifiConnect(n){const W=X.wifi;Object.assign(W,{busy:n,fail:null,signin:null,join:null,portal:null,show:false});render();setTimeout(()=>{const nt=W.nets.find(x=>x.n===n);W.busy=null;if(nt&&nt.fails&&!nt.failed){nt.failed=true;W.fail=n;render();notice({i:axi('alert',30,2.2),c:'err',t:'Couldn’t join '+esc(n),l:'Move closer to the internet box and try again.',b:[['Try again','wretry',1]],x:'ntcx'},0);return;}if(nt&&nt.portal&&!nt.signed){W.signin=n;W.portal=n;W.user='';W.pw='';W.agree=false;render();return;}W.err=0;W.show=false;W.portal=null;W.signin=null;W.cur=n;W.join=null;W.pw='';const k=W.nets.find(x=>x.n===n);if(k)k.known=true;netUp('Connected to '+esc(n)+'. Grace can talk again.');axTell('Margaret joined the Wi-Fi network “'+n+'”. The tablet is online.','You joined '+n+'.');},1600);}
 /* ---------- EMAIL ACCOUNTS (Settings › Email & calendar) ---------- */
 const PROVS=[['G','Gmail','','gmail.com'],['O','Outlook','Also Hotmail, Live and MSN','outlook.com'],['Y','Yahoo','','yahoo.com'],['i','iCloud','Apple’s email','icloud.com'],['A','AOL','','aol.com'],['@','Other email','','']];
 const PURL={Gmail:'accounts.google.com',Outlook:'login.live.com',Yahoo:'login.yahoo.com',iCloud:'appleid.apple.com',AOL:'login.aol.com'};
@@ -1190,7 +1230,7 @@ function fromFor(to){const L=mailAccs();if(!L.length)return null;const k=X.acc.l
  const cnt={};X.mail.items.filter(m=>m.folder==='sent').forEach(m=>{cnt[m.acct||'gmail']=(cnt[m.acct||'gmail']||0)+1;});return L.slice().sort((a,b)=>(cnt[b.id]||0)-(cnt[a.id]||0))[0].id;}
 function acBan(ic,t,l,btn,x){return `<div class="a-row acban" style="margin:0 0 16px"><span class="acbi">${ic}</span><div><div class="a-ttl">${t}</div><div class="a-sub">${l}</div></div><span style="margin-left:auto;display:flex;gap:10px;align-items:center">${btn||''}${x?`<button class="winx acx" data-ax="${x}" aria-label="Not now">${axi('x',22,2)}</button>`:''}</span></div>`;}
 function mailBanners(){let h='';const bad=X.acc.list.filter(a=>a.mail&&!a.ok);
- if(!X.online)h+=acBan(wifiSlash(28,'var(--primary-foreground)'),'No internet right now','You can still read your emails. What you send waits in Outbox and goes by itself when you’re back online.',`<button class="a-btn" data-ax="fixwifi">Connect</button>`);
+ if(!X.online)h+=acBan(netMark(28),noInet()?'Connected, but no internet':'No internet right now','You can still read your emails. What you send waits in Outbox and goes by itself when you’re back online.',`<button class="a-btn" data-ax="fixwifi">${netBtn()}</button>`).replace('a-row acban','a-row acban sys');
  bad.forEach(a=>{h+=acBan(axi('alert',26,2.2),esc(a.name)+' needs you to sign in again',`Your ${esc(a.name)} emails are still here. New ones arrive once you sign in.${mailAccs().length>1?' Your other email is fine.':''}`,`<button class="a-btn" data-ax="acresign:${a.id}">Sign in again</button>`);});
  if(X.acc.syncing&&accOf(X.acc.syncing))h+=`<div class="a-row" style="margin:0 0 16px;min-height:76px"><span style="display:flex"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="9" style="stroke:var(--lavender)" stroke-opacity=".25" stroke-width="3"/><path d="M12 3a9 9 0 0 1 9 9" style="stroke:var(--guide)" stroke-width="3" stroke-linecap="round"><animateTransform attributeName="transform" type="rotate" from="0 12 12" to="360 12 12" dur="1s" repeatCount="indefinite"/></path></svg></span><div><div class="a-ttl">Getting your ${esc(accShort(X.acc.syncing))} email…</div><div class="a-sub">The newest come first. Older ones keep arriving while you read.</div></div></div>`;
  return h;}
@@ -1289,7 +1329,7 @@ function meDlg(){if(!X.me.dlg)return '';
 
 /* ---------- SETTINGS ---------- */
 function setView(){const P=X.set.page,PIC={'Account':'users','Text size':'type','Brightness':'sun','Grace’s voice':'spk','Wi-Fi':'wifi','Email & calendar':'mail','About this tablet':'info'};
- if(P==='Account')hdr(meDone()?'Account':'Set up Grace',{icon:'users'});else if(P==='Email & calendar'){const o=acHdr();hdr(o.title||'Email & calendar',o.title?o:{icon:'mail'});}else if(P==='Wi-Fi'&&X.wifi.join)hdr('Join '+X.wifi.join,{back:['Wi-Fi','wcancel']});else if(P==='Wi-Fi'&&X.wifi.detail)hdr(X.wifi.detail,{back:['Wi-Fi','wdetailx']});else hdr(P,{icon:PIC[P]||'gear'});
+ if(P==='Account')hdr(meDone()?'Account':'Set up Grace',{icon:'users'});else if(P==='Email & calendar'){const o=acHdr();hdr(o.title||'Email & calendar',o.title?o:{icon:'mail'});}else if(P==='Wi-Fi'&&X.wifi.join)hdr('Join '+X.wifi.join,{back:['Wi-Fi','wcancel']});else if(P==='Wi-Fi'&&X.wifi.steps&&noInet())hdr('No internet',{back:['Wi-Fi','wstepsx']});else if(P==='Wi-Fi'&&X.wifi.detail)hdr(X.wifi.detail,{back:['Wi-Fi','wdetailx']});else hdr(P,{icon:PIC[P]||'gear'});
  const M=X.me,prof=`<div class="a-prof${P==='Account'?' sel':''}" data-ax="spage:Account" data-t="nav-Account"><span class="pav">${M.signed?'M':axi('users',26,2)}</span><div><div class="pn">${M.signed?esc(M.num):'Set up Grace'}</div><div class="ps">${meDone()?'Signed in to Grace':M.signed?'One more step':'So she can talk with you'}</div></div></div>`;
  const nav=`<div class="a-nav" data-proto-id="settings-nav">${prof}${[['type','Text size'],['sun','Brightness'],['spk','Grace’s voice'],['wifi','Wi-Fi'],['mail','Email & calendar'],['info','About this tablet']].map(([i,t])=>`<div class="a-ni${t===P?' sel':''}" data-ax="spage:${t}" data-t="nav-${t}">${axi(i,26,2)}${t}</div>`).join('')}</div>`;
  let r='';
@@ -1326,7 +1366,7 @@ function axRender(){const on=APPS.includes(S.view);$('awin').hidden=!on;
   if(focus){const el=pg.querySelector(`[data-axin="${focus}"]`);if(el){el.focus();try{el.setSelectionRange(selS,selS);}catch(e){}}}
   axGuide();}
  else{$('axScrim').innerHTML='';const r=document.querySelector('.rail');if(r)r.classList.remove('sheet-open');}
- drawBanner();homeCards();railWifi();applyTS();railSel();}
+ drawBanner();homeCards();railWifi();if(typeof drawNetB==='function')drawNetB();applyTS();railSel();}
 
 /* ---------- Grace pointing inside apps ---------- */
 function axGuide(){const g=X.guide;if(!g||!APPS.includes(S.view)||S.expanded)return;const el=$('apg').querySelector(`[data-t="${g.target}"]`);if(!el)return;
@@ -1366,12 +1406,12 @@ Margaret’s tablet also has Calendar, Email and Settings apps, a Volume button 
 - Her calendar and email are hers: DRAFT first, she decides. To add an appointment, send "calendar": {"draft": {...}} and ask (“Bridge club, Saturday at 2 pm. Shall I add it?”, chips ["Yes, add it","Change the time","No"]). Only after she says yes send "calendar": {"add": true}. To answer “what’s on…”, just say it, and point at the row if Calendar is open.
 - Email: when she’s reading an email and wants to reply, send "email": {"reply": "the full reply text in her voice, signed Love, Mom if it’s family"} — the reply opens with your words in it and you point at Send: guide {"target":"send","kind":"instruction","title":"Tap Send when it looks right"}. You never send. To find an email: "email": {"search": "word"}. To read one aloud, say its words. Never tap or follow links in emails. If an email asks for a password or money urgently, say plainly it’s a scam and suggest deleting it.
 - Email accounts: Margaret connects an email herself in Settings › Email & calendar, signing in on the email company’s own page. You never see, type or read passwords or codes. When she asks to put her email (or another email) on the tablet, that counts as asking to open it: send "app":"settings:Email & calendar" and ask which email she uses (chips like ["Gmail","Outlook or Hotmail","Yahoo","I’m not sure"]); then tell her to tap it. If an account needs her to sign in again, say which one. With more than one email, a reply goes from the address the email came to, and a new email from the address she last used with that person; she can change From.
-- Internet not connected: you still work (you run on the tablet). Help her fix it one step at a time: look at the internet box’s lights; unplug it from the wall, count to ten, plug it back in; then send "device": {"wifi_restart": true} when she says it’s done, and say you’re waiting for the internet to come back (about two minutes). Don’t open the website while offline.
+- Internet not connected: you can’t hear or answer Margaret until it is back; the tablet tells her. Never offer to fix it.
 - Files: everything Margaret saves is in the Files app (Photos first, then Documents). To find something, send "files": {"tab":..., "find":...}; the Files app opens on that tab and you ring the item. Then offer the obvious next step (open it). Opening Files when she asks to find something is fine.
 - Inside apps, "guide" targets come from [Screen now] (for example ev1, m-clinic, send, ts-Larger, link). Use kind "point" to show something, "instruction" (with a title of at most 5 words) when she should tap it.
 
 Extra JSON fields (add them to the object; use null when not needed):
- "device": null or {"text_size": "Smaller"|"Normal"|"Larger"|"Largest"|null, "volume": 0-100 or null, "mute": true|false|null, "brightness": 20-100 or null, "speed": 0.8|1|1.15|null, "speak_aloud": true|false|null, "wake_word": true|false|null, "wifi_restart": true|null, "undo": true|null},
+ "device": null or {"text_size": "Smaller"|"Normal"|"Larger"|"Largest"|null, "volume": 0-100 or null, "mute": true|false|null, "brightness": 20-100 or null, "speed": 0.8|1|1.15|null, "speak_aloud": true|false|null, "wake_word": true|false|null, "undo": true|null},
  "app": null or "calendar" | "email" | "files" | "settings:Text size" | "settings:Brightness" | "settings:Grace’s voice" | "settings:Wi-Fi" | "home",
  "calendar": null or {"draft": {"title": "...", "date": "YYYY-MM-DD", "time": "14:00", "where": "" , "repeat": "Never"|"Every week"|"Every month"} } or {"add": true} or {"cancel": true},
  "files": null or {"tab": "Photos"|"Documents", "find": "short name of the photo or document"},
@@ -1390,7 +1430,6 @@ function axApply(out){const acts=[];const d=out.device||{};X.guide=null;
  if(d.speak_aloud===true||d.speak_aloud===false){S.sound=d.speak_aloud;acts.push(S.sound?'Grace speaks out loud':'Grace shows words only');}
  if(d.wake_word===true||d.wake_word===false){X.wake=d.wake_word;acts.push('“Hey Grace” '+(X.wake?'on':'off'));}
  if(acts.length&&!d.undo)X.undoDev=prev;railVol();if(X.pop)drawPop();
- if(d.wifi_restart&&!X.online){acts.push('Waiting for the internet');clearTimeout(X._wf);X._wf=setTimeout(()=>{X.online=true;X.fix=false;render();axToast('Back online');S.log.push({act:'Reconnected to Home Network'});S.liveIdx=S.log.length;S.history.push({role:'user',content:'[Event] The internet is back. Tell Margaret she’s back online and email and the internet work again, in one short sentence.'});if(S.open)ask('[Event] The internet is back.',true);},9000);}
  const c=out.calendar||{};
  if(c.draft&&c.draft.title){const [y,mo,da]=String(c.draft.date||'').split('-').map(Number),[hh,mm]=String(c.draft.time||'14:00').split(':').map(Number);const day=y?new Date(y,mo-1,da):addD(D0,1);
   X.cal.events=X.cal.events.filter(e=>!e.draft);const ev={id:++axId,title:c.draft.title,day,start:(hh||14)*60+(mm||0),end:(hh||14)*60+(mm||0)+60,where:c.draft.where||'',remind:'1 hour before',repeat:c.draft.repeat||'Never',draft:true};X.cal.events.push(ev);X.cal.draft=ev;
@@ -1520,32 +1559,41 @@ function axClick(e){const t=e.target.closest('[data-ax]');if(!t)return;const [k,
   case 'speed':S.speed=+val;break;case 'sound':S.sound=!S.sound;break;case 'wake':X.wake=!X.wake;break;
   case 'vol-':setVol(X.vol-10);return;case 'vol+':setVol(X.vol+10);return;case 'mute':X.muted=true;railVol();drawPop();return;case 'unmute':X.muted=false;if(!X.vol)X.vol=50;railVol();drawPop();return;
   case 'test':try{const u=new SpeechSynthesisUtterance('This is how loud I am.');u.volume=X.vol/100;speechSynthesis.speak(u);}catch(err){}return;
-  case 'otherNet':X.pop=null;drawPop();S.view='settings';X.set.page='Wi-Fi';X.wifi.join=null;break;
+  case 'otherNet':X.pop=null;drawPop();S.view='settings';X.set.page='Wi-Fi';Object.assign(X.wifi,{join:null,detail:null,forgetAsk:null,steps:false});if(S.open)hideGrace();break;
   case 'wmore':X.wifi.more=!X.wifi.more;break;
   case 'wpick':{const x=X.wifi.nets.find(q=>q.n===val);if(!x||X.wifi.busy)return;if(x.lock&&!x.known){X.wifi.join=x.n;X.wifi.pw='';X.wifi.err=0;setTimeout(()=>{const el=document.querySelector('#apg .fgrp input');if(el)el.focus();},0);}else wifiConnect(x.n);break;}
   case 'wcancel':Object.assign(X.wifi,{join:null,portal:null,pw:'',user:'',err:0,show:false});break;
   case 'wagree':X.wifi.agree=!X.wifi.agree;break;
   case 'wretry':{const W=X.wifi;if(W.fail)wifiConnect(W.fail);break;}
+  case 'wsteps':X.wifi.steps=true;X.netCheck=null;break;
+  case 'wstepsx':X.wifi.steps=false;break;
+  case 'wcheck':X.netCheck='busy';clearTimeout(X._nt);X._nt=setTimeout(()=>{if(!X.online){X.netCheck='still';render();}},1600);break;
   case 'wdetail':{const W=X.wifi;if(X.online&&W.cur)W.detail=W.cur;break;}
   case 'wdetailx':X.wifi.detail=null;X.wifi.forgetAsk=null;break;
   case 'wforgetask':X.wifi.forgetAsk=X.wifi.detail;break;
   case 'wforgetno':X.wifi.forgetAsk=null;break;
-  case 'wforgetyes':{const W=X.wifi,n=W.forgetAsk,nt=W.nets.find(x=>x.n===n);if(nt)nt.known=false;Object.assign(W,{forgetAsk:null,detail:null,cur:null});X.online=false;render();axToast('Forgot '+esc(n));axTell('Margaret told the tablet to forget the Wi-Fi network “'+n+'”. The tablet is offline until she chooses a network.','You forgot '+n+'.');return;}
+  case 'wforgetyes':{const W=X.wifi,n=W.forgetAsk,nt=W.nets.find(x=>x.n===n);if(nt)nt.known=false;Object.assign(W,{forgetAsk:null,detail:null,cur:null});netDown('wifi');axToast('Forgot '+esc(n));axTell('Margaret told the tablet to forget the Wi-Fi network “'+n+'”. The tablet is offline until she chooses a network.','You forgot '+n+'.');return;}
   case 'wsignin':{const W=X.wifi;if(W.signin){W.portal=W.signin;W.user='';W.pw='';W.agree=false;}break;}
   case 'wshow':X.wifi.show=!X.wifi.show;break;
   case 'wportal':{const W=X.wifi;if(!(W.user&&W.pw&&W.agree))return;const nt=W.nets.find(x=>x.n===W.portal);nt.signed=true;wifiConnect(W.portal);break;}
-  case 'wgrace':{const W=X.wifi;if(!S.open){S.open=true;S.started=true;}S.expanded=false;render();ask('[Event] Margaret has tried the Wi-Fi password for '+W.join+' '+W.err+' times and it didn’t work. Help her calmly: suggest checking the sticker on the internet box, capital letters, and the Show button. You can’t see or type the password.',true);return;}
+  case 'wgrace':{const W=X.wifi;if(!X.online){openOffline();return;}if(!S.open){S.open=true;S.started=true;}S.expanded=false;render();ask('[Event] Margaret has tried the Wi-Fi password for '+W.join+' '+W.err+' times and it didn’t work. Help her calmly: suggest checking the sticker on the internet box, capital letters, and the Show button. You can’t see or type the password.',true);return;}
   case 'wjoin':{const W=X.wifi,nt=W.nets.find(x=>x.n===W.join)||{};if(!W.pw)return;if(W.pw!==WPW||(nt.acct&&W.user.trim().toLowerCase()!==WUSER)){W.err++;W.pw='';W.show=false;render();return;}if(nt.acct&&!nt.trusted){W.trust=W.join;render();return;}wifiConnect(W.join);break;}
   case 'wtrust':{const W=X.wifi,nt=W.nets.find(x=>x.n===W.trust);nt.trusted=true;W.trust=null;wifiConnect(nt.n);break;}
   case 'wtrustno':X.wifi.trust=null;X.wifi.pw='';break;
-  case 'wtrustgrace':{const W=X.wifi;if(!S.open){S.open=true;S.started=true;}S.expanded=false;render();ask('[Event] The tablet is asking Margaret whether to trust the security certificate of “'+W.trust+'” (from wifi.sunrisecommunity.org) so she can join it. Explain in plain words what that means, and that it is safe to trust only if she is at the community center now. Ask where she is.',true);return;}
-  case 'fixwifi':X.pop=null;drawPop();S.view='settings';X.set.page='Wi-Fi';Object.assign(X.wifi,{join:null,detail:null,forgetAsk:null});break; /* straight to Wi-Fi: Grace needs the internet to talk, so she can't be the first stop */
+  case 'wtrustgrace':{const W=X.wifi;if(!X.online){openOffline();return;}if(!S.open){S.open=true;S.started=true;}S.expanded=false;render();ask('[Event] The tablet is asking Margaret whether to trust the security certificate of “'+W.trust+'” (from wifi.sunrisecommunity.org) so she can join it. Explain in plain words what that means, and that it is safe to trust only if she is at the community center now. Ask where she is.',true);return;}
+  case 'fixwifi':netFix();return;
   case 'bandetail':X.banner=null;S.view='calendar';C.detail=1;break;
+  case 'netbanx':X.netBanX=true;break;
   case 'bandismiss':X.banner=null;break;
   case 'gclose':X.guide=null;break;
+  case 'popnet':X.pop=null;drawPop();S.view='settings';X.set.page='Wi-Fi';Object.assign(X.wifi,{join:null,forgetAsk:null,steps:false,detail:X.online?X.wifi.cur:null});if(S.open)hideGrace();break;
+  case 'toastx':clearTimeout(X._tt);$('axToast').classList.remove('on');X.mail.undo=null;return;
+  case 'outx':X.outX=true;drawBanner();return;
+  case 'ntcx':X.ntc=null;X.mail.undo=null;clearTimeout(X._tt);drawBanner();return;
   case 'popclose':X.pop=null;drawPop();render();return;
   default:return;}
  e.stopPropagation();render();}
+document.addEventListener('click',e=>{const nb=e.target.closest('#axBan .nb');if(!nb)return;const k=nb.dataset.ax.split(':')[0];if(X.ntc){X.ntc=null;clearTimeout(X._tt);}else if(k==='fixwifi')X.netBanX=true;else if(k==='acresign')X.outX=true;else X.banner=null;X._nk='';setTimeout(drawBanner,0);},true);
 document.addEventListener('click',e=>{if(e.target.closest('#awin,#axPop,#axBan,#axScrim,#axToast'))axClick(e);},true);
 document.addEventListener('input',e=>{const el=e.target.closest('[data-axin]');if(!el)return;const k=el.dataset.axin,v=el.value,M=X.mail;
  if(k==='title'||k==='where'){X.cal.form[k]=v;const s=$('ahdr').querySelector('[data-ax="formsave"]');if(s)s.setAttribute('aria-disabled',String(!X.cal.form.title.trim()));return;}
@@ -1566,8 +1614,8 @@ $('axSleep').addEventListener('click',()=>axWakeUp(false));
 /* ---------- rail and home ---------- */
 function axRail(name){if(name==='Settings'){X.pop=null;drawPop();S.view='settings';render();return;}
  if(name==='Volume'||name==='Wi-Fi'){X.pop=X.pop===name?null:name;drawPop();return;}}
-function axHome(app){if(app==='internet'&&!X.online){axToast('Websites need the internet. Tap Connect at the top.');return true;}const a=app==='Calendar'?'calendar':app==='Email'?'email':app==='Files'?'files':null;if(a==='files'){X.files.view=null;X.files.pdf=null;}if(!a)return false;
- if(a==='email'&&!X.online){axToast('Email needs the internet');return true;}S.view=a;X.guide=null;render();return true;}
+function axHome(app){if(app==='internet'&&!X.online){S._offPage=true;showBrowser();return true;}const a=app==='Calendar'?'calendar':app==='Email'?'email':app==='Files'?'files':null;if(a==='files'){X.files.view=null;X.files.pdf=null;}if(!a)return false;
+ S.view=a;X.guide=null;render();return true;}
 $('home').addEventListener('click',e=>{const p=e.target.closest('[data-ev]');if(p){e.stopPropagation();S.view='calendar';X.cal.detail=+p.dataset.ev;render();}},true);
 
 /* ---------- sleep and "Hey Grace" ---------- */
@@ -1577,7 +1625,7 @@ function drawSleep(){const el=$('axSleep');el.hidden=!X.sleep;if(!X.sleep)return
  el.innerHTML=`<div class="t">${((h+11)%12)+1}:${String(m).padStart(2,'0')}</div><div class="d">${esc(dLong(now))}</div>${nx?`<div class="n">${axi('cal',28,2)}${esc(dRel(nx.day))}: ${esc(nx.title)}, ${tLab(nx.start)}</div>`:''}<div class="h">${orb}${X.wake?'Say “Hey Grace”, or touch the screen':'Touch the screen to wake it'}</div>`;}
 function axSleep(){X.sleep=true;X.pop=null;drawPop();if(S.open)hideGrace();drawSleep();render();}
 function axWakeUp(viaVoice){X.sleep=false;drawSleep();render();}
-function axHeyGrace(){if(!X.wake){axToast('“Hey Grace” is off in Settings');return;}
+function axHeyGrace(){if(!X.online&&!S.open){if(X.sleep){X.sleep=false;drawSleep();}openOffline();return;}if(!X.online){tellNet();render();return;}if(!X.wake){axToast('“Hey Grace” is off in Settings');return;}
  const wasSleep=X.sleep,from={view:S.view,open:S.open,expanded:S.expanded};if(wasSleep){X.sleep=false;drawSleep();if(S.view!=='home'&&!APPS.includes(S.view)&&S.view!=='browser')S.view='home';}
  try{const a=new AudioContext(),o=a.createOscillator(),g=a.createGain();o.frequency.value=880;g.gain.value=.08*(X.muted?0:X.vol/100);o.connect(g);g.connect(a.destination);o.start();g.gain.exponentialRampToValueAtTime(.0001,a.currentTime+.35);o.stop(a.currentTime+.4);}catch(e){}
  if(S.open){ /* already open: nothing moves; she stops and listens */ if(S.g&&S.g.state==='speaking'){try{interrupt(true);}catch(e){}}}
@@ -1591,7 +1639,16 @@ function axHeyGrace(){if(!X.wake){axToast('“Hey Grace” is off in Settings');
 
 $('axHeyB').addEventListener('click',()=>axHeyGrace());
 $('axSleepB').addEventListener('click',()=>axSleep());
-$('axNetB').addEventListener('click',()=>{X.online=!X.online;X.fix=false;clearTimeout(X._wf);$('axNetB').textContent=X.online?'Turn the internet off':'Turn the internet back on';if(!X.online&&S.view==='browser'){}render();});
+function drawNetB(){$('axNetB').textContent=X.online?'Wi-Fi drops':'The internet comes back';$('axInetB').disabled=!X.online;$('nbDown').textContent=$('axNetB').textContent;$('nbInet').disabled=!X.online&&X.cause==='inet';$('nbDay').disabled=X.online||!X.netBanX;$('nbTalk').disabled=!S.open||!X.online;$('nbAsk').disabled=!S.open;$('nbTalk').title=S.open?'':'Open Ask Grace first';}
+$('axNetB').addEventListener('click',()=>X.online?netDown('wifi'):netUp());
+$('axInetB').addEventListener('click',()=>netDown('inet'));
+$('nbDown').addEventListener('click',()=>$('axNetB').click());
+$('nbInet').addEventListener('click',()=>netDown('inet'));
+{$('ntOut').addEventListener('click',()=>{const a=X.acc.list[0];if(a){a.ok=!a.ok;X.outX=false;render();}});$('ntOk').addEventListener('click',()=>axToast('Saved to Files'));$('ntUndo').addEventListener('click',()=>axToast('Moved to Trash',1));$('ntErr').addEventListener('click',()=>notice({i:axi('alert',30,2.2),c:'err',t:'Your email wasn’t sent',l:'Something went wrong. It’s still in Drafts.',b:[['Try again','ntcx',1],['Open Drafts','ntcx']],x:'ntcx'},0));}
+{let q=0;const Q=['What will the weather be like?','Remind me to bring my glasses to the doctor','How much is my Chase bill?','Thank you, Grace'];$('nbAsk').addEventListener('click',()=>{if(field.value.trim())return send();const t=Q[q++%Q.length];let k=0;clearInterval(X._ty);X._ty=setInterval(()=>{field.value=t.slice(0,++k);dock();if(k>=t.length){clearInterval(X._ty);renderGrace();setTimeout(send,500);}},28);});}
+$('nbRem').addEventListener('click',()=>{X.banner='rem';render();});
+$('nbDay').addEventListener('click',()=>{X.netBanX=false;render();});
+$('nbTalk').addEventListener('click',()=>{if(S.kb)closeKb();if(!S.mic)S.mic=true;speakAsMargaret('And remind me to bring my glasses to the eye doctor');});
 $('axRemB').addEventListener('click',()=>{X.banner='rem';if(S.view!=='home'){axToast('Reminder: '+esc(X.cal.events[0].title)+' '+dRel(X.cal.events[0].day).toLowerCase()+' at '+tLab(X.cal.events[0].start));}render();});
 
 /* ================= HOME PAGES: Files card + ways to show more apps (A–H) ================= */
@@ -1721,13 +1778,14 @@ function applyHashRoute(){
  const h=(location.hash||'').replace(/^#/, '').toLowerCase();
  if(!h)return;
  stopTTS();stopListening();clearTimeout(workTimer);if(S.kb)closeKb();
- X.pop=null;X.sleep=false;X.guide=null;X.banner=null;X.online=true;X.fix=false;
+ clearTimeout(X._nb);clearTimeout(X._nt);clearTimeout(X._tt);
+ X.pop=null;X.sleep=false;X.guide=null;X.banner=null;X.online=true;X.cause=null;X.fix=false;X.netBan=false;X.netBanX=false;X.netCheck=null;X.ntc=null;X.outX=false;X._nk='';
  X.cal.detail=null;X.cal.form=null;X.cal.dlg=null;X.cal.pick=null;
  X.mail.read=null;X.mail.compose=null;X.mail.viewer=null;X.mail.pdf=null;
  X.files.view=null;X.files.pdf=null;
- Object.assign(X.wifi,{join:null,detail:null,forgetAsk:null,portal:null,trust:null,busy:null,fail:null,signin:null,err:0,pw:'',user:'',show:false});
+ Object.assign(X.wifi,{join:null,detail:null,forgetAsk:null,portal:null,trust:null,busy:null,fail:null,signin:null,steps:false,err:0,pw:'',user:'',show:false});
  Object.assign(X.acc,{page:null,sheet:null,dlg:null,link:null});
- S.open=false;S.mini=false;S.expanded=false;S.guide=null;S.cursor=null;S.view='home';
+ Object.assign(S,{open:false,mini:false,expanded:false,guide:null,cursor:null,view:'home',sys:null,queue:[],resume:null,_offPage:false,_retry:false});
  drawPop();drawSleep();
  switch(h){
   case 'home':hmGo(0,true);break;
@@ -1741,7 +1799,9 @@ function applyHashRoute(){
   case 'settings':S.view='settings';X.set.page='Text size';break;
   case 'wifi':S.view='settings';X.set.page='Wi-Fi';break;
   case 'wifi-join':S.view='settings';X.set.page='Wi-Fi';X.wifi.join='Sunrise Community Center';setTimeout(()=>{const el=document.querySelector('#apg .fgrp input');if(el)el.focus();},0);break;
-  case 'offline':X.online=false;break;
+  case 'wifi-help':netDown('inet');clearTimeout(X._nb);S.view='settings';X.set.page='Wi-Fi';X.wifi.steps=true;break;
+  case 'offline':netDown('wifi');clearTimeout(X._nb);X.netBan=true;X.netBanNew=Date.now();break;
+  case 'no-internet':netDown('inet');clearTimeout(X._nb);X.netBan=true;X.netBanNew=Date.now();break;
   case 'sleep':X.sleep=true;drawSleep();break;
   default:return;
  }

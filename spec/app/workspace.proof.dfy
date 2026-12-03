@@ -1317,6 +1317,43 @@ lemma begin_ensures(w: Workspace, taskRequest: TaskRequest, by_: WorkspaceActor)
   }
 }
 
+lemma beginOpening_ensures(w: Workspace, taskRequest: TaskRequest, by_: WorkspaceActor)
+  ensures (inv(w) ==> canBeginOpening(w, taskRequest, by_) ==> alwaysDeviceRules(beginOpening(w, taskRequest, by_)))
+  ensures (inv(w) ==> canBeginOpening(w, taskRequest, by_) ==> alwaysBrowserRules(beginOpening(w, taskRequest, by_)))
+  ensures (inv(w) ==> canBeginOpening(w, taskRequest, by_) ==> alwaysAssistantRules(beginOpening(w, taskRequest, by_)))
+  ensures (inv(w) ==> canBeginOpening(w, taskRequest, by_) ==> alwaysExecutionRules(beginOpening(w, taskRequest, by_)))
+  ensures (inv(w) ==> canBeginOpening(w, taskRequest, by_) ==> alwaysCommitmentRules(beginOpening(w, taskRequest, by_)))
+  ensures (inv(w) ==> canBeginOpening(w, taskRequest, by_) ==> alwaysCommitmentRegistryIsCanonical(beginOpening(w, taskRequest, by_)))
+  ensures (inv(w) ==> canBeginOpening(w, taskRequest, by_) ==> alwaysCommitmentAssociation(beginOpening(w, taskRequest, by_)))
+  ensures (inv(w) ==> canBeginOpening(w, taskRequest, by_) ==> alwaysCommitmentUsesCanonicalIdentity(beginOpening(w, taskRequest, by_)))
+  ensures (inv(w) ==> canBeginOpening(w, taskRequest, by_) ==> alwaysCommitmentReviewUsesCurrentContext(beginOpening(w, taskRequest, by_)))
+  ensures (inv(w) ==> canBeginOpening(w, taskRequest, by_) ==> alwaysPausedCommitmentCannotSubmit(beginOpening(w, taskRequest, by_)))
+  ensures (inv(w) ==> canBeginOpening(w, taskRequest, by_) ==> alwaysOneTask(beginOpening(w, taskRequest, by_)))
+  ensures (inv(w) ==> canBeginOpening(w, taskRequest, by_) ==> alwaysPausedTogether(beginOpening(w, taskRequest, by_)))
+  ensures (inv(w) ==> canBeginOpening(w, taskRequest, by_) ==> alwaysCurrentBeforeAction(beginOpening(w, taskRequest, by_)))
+  ensures (inv(w) ==> canBeginOpening(w, taskRequest, by_) ==> alwaysRecordingHasPermission(beginOpening(w, taskRequest, by_)))
+  ensures (inv(w) ==> canBeginOpening(w, taskRequest, by_) ==> alwaysOperationHasVisibleTask(beginOpening(w, taskRequest, by_)))
+  ensures (inv(w) ==> canBeginOpening(w, taskRequest, by_) ==> alwaysEvidenceVersionsAreNonnegative(beginOpening(w, taskRequest, by_)))
+  ensures (inv(w) ==> canBeginOpening(w, taskRequest, by_) ==> alwaysWakeRules(beginOpening(w, taskRequest, by_)))
+  ensures (inv(w) ==> canBeginOpening(w, taskRequest, by_) ==> alwaysActiveWakePausesWebsiteWork(beginOpening(w, taskRequest, by_)))
+  ensures (inv(w) ==> canBeginOpening(w, taskRequest, by_) ==> alwaysPreferencesRules(beginOpening(w, taskRequest, by_)))
+  ensures (inv(w) ==> canBeginOpening(w, taskRequest, by_) ==> stepInterruptionsKeepTask(w, "beginOpening", beginOpening(w, taskRequest, by_)))
+  ensures (inv(w) ==> canBeginOpening(w, taskRequest, by_) ==> stepWakeNeverDispatchesWebsite(w, "beginOpening", beginOpening(w, taskRequest, by_), []))
+  ensures (inv(w) ==> canBeginOpening(w, taskRequest, by_) ==> stepEffectsRequireCurrentContext(w, beginOpening(w, taskRequest, by_), []))
+  ensures (inv(w) ==> canBeginOpening(w, taskRequest, by_) ==> stepCommitmentSwitchRetainsRecords(w, "beginOpening", beginOpening(w, taskRequest, by_)))
+  ensures (inv(w) ==> canBeginOpening(w, taskRequest, by_) ==> stepDepartureKeepsCommitmentAttempt(w, "beginOpening", beginOpening(w, taskRequest, by_)))
+  ensures (inv(w) ==> canBeginOpening(w, taskRequest, by_) ==> stepAHeldTaskDoesNotAdvance(w, "beginOpening", beginOpening(w, taskRequest, by_)))
+{
+  if inv(w) && canBeginOpening(w, taskRequest, by_) {
+    ComponentInvariants(w);
+    QuietComponents(w);
+    app__browser_navigate_ensures(w.browser, taskRequest.origin);
+    app__assistant_beginTask_ensures(w.assistant, taskRequest.task, taskRequest.goal, app__conversation_ConversationActor.ConversationUser);
+    app__execution_start_ensures(w.execution, taskRequest.owner, taskRequest.task, taskRequest.origin, app__execution_ExecutionActor.User);
+    app__wake_cancel_ensures(w.wake, app__wake_WakeActor.WakeUser);
+  }
+}
+
 lemma beginOnCurrentPage_ensures(w: Workspace, taskRequest: TaskRequest, by_: WorkspaceActor)
   ensures (inv(w) ==> canBeginOnCurrentPage(w, taskRequest, by_) ==> alwaysDeviceRules(beginOnCurrentPage(w, taskRequest, by_)))
   ensures (inv(w) ==> canBeginOnCurrentPage(w, taskRequest, by_) ==> alwaysBrowserRules(beginOnCurrentPage(w, taskRequest, by_)))

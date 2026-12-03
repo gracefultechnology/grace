@@ -10,12 +10,15 @@ import { type BrowserInput, type PrivateInboxVisit, canOpenPrivateVerificationAp
 import { type Browser as BrowserModel, type Load, type Tab, type TypedAddress, activeTab, addressDestination, overflowTabs, pageView, showsSecureIndicator, tabUrl, visibleTabs } from "../gen/app__browser.ts";
 import type { Workspace } from "../gen/app__workspace.ts";
 import { parseBrowserAddressInput } from "@elizaos/os-bridges";
-import { OverPage, PageArea, useWatch } from "./PageLayer.tsx";
+import { networkStepEvent } from "./noInternet.ts";
+import { OverPage, PageArea } from "./PageLayer.tsx";
+import { useWatch } from "./pageWatch.ts";
 import { watchInboxArrival } from "./inboxArrival.vibe";
 import { Part, type VerificationAppHandoff } from "./page.vibe";
-import { useDraft, usePageLayerSelector, usePasswordGuide, useRuntime, useSetupSelector, useWorkspace } from "./useApp.ts";
+import { useDraft, useGraceHand, usePageLayerSelector, usePasswordGuide, useRuntime, useSetupSelector, useWorkspace } from "./useApp.ts";
 import type { PrivateVerificationApp } from "./surfacePlugin.ts";
-import { WebsiteRequests, site } from "./WebsiteRequests.tsx";
+import { site } from "./origin.ts";
+import { WebsiteRequests } from "./WebsiteRequests.tsx";
 
 const tabStrip = Part.Strip();
 
@@ -230,6 +233,7 @@ export function Browser(props: Pick<ComponentProps<"section">, "style" | "inert"
   const { workspace, can, send, current, closeBrowser, navigatePrivate, stepPrivate, openPrivateVerificationApp, opensWebsites } = useWorkspace();
   const browser = workspace?.browser;
   const active = browser && activeTab(browser);
+  const hand = useGraceHand();
   const [address, setAddress] = useDraft(browser?.editingAddress ? browser.addressDraft : active ? tabUrl(active) : "", browser?.editingAddress ?? false);
   const fieldRef = useRef<HTMLInputElement>(null);
   const [listingTabs, setListingTabs] = useState(false);
@@ -257,7 +261,7 @@ export function Browser(props: Pick<ComponentProps<"section">, "style" | "inert"
     const now = current();
     if (pageShows(now.device, now.assistant) && canWatchPrivateInbox(now.browser, visit)) void send(email);
   };
-  const wifiSettings = { type: "chooseSettingsPage", page: "NetworkSettings" } as const;
+  const networkEvent = networkStepEvent(workspace.device.connectivity);
   const secureAddress = showsSecureIndicator(browser, false) ? activeUrl : undefined;
   const failure = failures[active.load];
   const view = pageView(active, workspace.device.connectivity === "Online" || workspace.device.connectivity === "CaptivePortal");
@@ -280,7 +284,7 @@ export function Browser(props: Pick<ComponentProps<"section">, "style" | "inert"
         <BrowserToolbar className="pointer-events-auto" canGoBack={offered({ tag: "Back" })} canGoForward={offered({ tag: "Forward" })} canGo={offered(going)}
           reloadable={activeUrl !== ""} onReload={() => edit({ tag: "Reload" })}
           onBack={() => edit({ tag: "Back" })} onForward={() => edit({ tag: "Forward" })} goLabel={goWord} onGo={go}>
-          <AddressBar ref={fieldRef} value={address} secureAddress={secureAddress} enterKeyHint="go" aria-invalid={browser.emptyAddressNotice || undefined} notice={browser.emptyAddressNotice ? emptyAddress : fillNotice}
+          <AddressBar ref={fieldRef} value={hand?.typed ?? address} guided={hand?.typed !== undefined} secureAddress={secureAddress} enterKeyHint="go" aria-invalid={browser.emptyAddressNotice || undefined} notice={browser.emptyAddressNotice ? emptyAddress : fillNotice}
             onValueChange={(text) => {
               const input: BrowserInput = { tag: "EditAddress", text };
               if (offered(input)) { setAddress(text); void send({ type: "changePage", browserInput: input }); }
@@ -293,8 +297,8 @@ export function Browser(props: Pick<ComponentProps<"section">, "style" | "inert"
       {browser.emptyAddressNotice && <OverPage className="absolute inset-x-0 top-0 h-20" />}
       {view === "OfflinePage" && (
         <OverPage className="absolute inset-0 overflow-hidden rounded-b-window">
-          <BrowserPageState kind="offline" labels={{ offline: "You’re offline" }} message="Websites need the internet."
-            onConnect={can(wifiSettings) ? () => void send(wifiSettings) : undefined} />
+          <BrowserPageState kind={workspace.device.connectivity === "WifiOnly" ? "noInternet" : "offline"} labels={{ offline: "You’re offline" }} message="Websites need the internet."
+            onConnect={can(networkEvent) ? () => void send(networkEvent) : undefined} onGetHelp={can(networkEvent) ? () => void send(networkEvent) : undefined} />
         </OverPage>
       )}
       {view === "NewTabView" && (

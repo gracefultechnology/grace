@@ -4,7 +4,7 @@ import { cn } from "../lib/cn.ts";
 import { Alert } from "./Alert.tsx";
 import { Button } from "./Button.tsx";
 import { FieldGroup, FieldRow, FormActions, rowAction } from "./FieldGroup.tsx";
-import { bareInput } from "./Input.tsx";
+import { bareInput } from "./inputStyles.ts";
 import { PageText } from "./PageHeading.tsx";
 import { TextField } from "./TextField.tsx";
 

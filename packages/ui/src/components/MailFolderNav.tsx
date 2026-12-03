@@ -2,7 +2,7 @@ import { Fragment, type ComponentProps, type ComponentType } from "react";
 import { ArrowUp, Inbox, TriangleAlert } from "lucide-react";
 import type { IconProps } from "../icons.tsx";
 import { cn } from "../lib/cn.ts";
-import { mailIcons } from "./MailMessageRow.tsx";
+import { mailIcons } from "./mailIcons.ts";
 import { SideNav, SideNavItem, type SideNavProps } from "./SplitView.tsx";
 
 export type MailFolder = "inbox" | "sent" | "drafts" | "trash" | "outbox";

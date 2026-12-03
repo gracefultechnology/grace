@@ -1,4 +1,5 @@
 // spec/app/files.md, "Saving one attachment or all selected photos is one acknowledged local transaction"; spec/app/files.md, "Opening and retrying load the authoritative local library"; spec/app/email.md, "Attachment actions preserve exact asset and message identity"; spec/app/files.md, "A photo taken or a file chosen on the device has its own local source identity"
+import { sentBy } from "./actors.auth.vibe"
 import { canLoadForSave, canSaveFiles, captureFile, type FileFeedback, type Files as FileState, initial, Machine as Files, machine, type SavedFile } from "../gen/app__files.effect.vibe"
 import { Machine as Setup, type GraceAccount } from "../gen/app__setup.effect.vibe"
 import { accountPlugin, type AccountBridge } from "./accountPlugin.ts"
@@ -7,7 +8,6 @@ import type { Attached } from "./connector.vibe"
 import { HeldFile } from "./instances.vibe"
 import type { FilesPort } from "./filesPlugin.ts"
 import { browserFiles } from "./webFiles.vibe"
-import { sentBy } from "./actors.auth.vibe"
 
 export const fileId = Schema.String.check(Schema.isPattern(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/))
 export schema FileLease { lease: fileId }

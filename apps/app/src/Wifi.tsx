@@ -1,11 +1,12 @@
 // spec/app/network.md, "Story: Join the network I choose"; spec/app/network.md, "Story: See why no networks are listed"; spec/app/network.md, "The password goes from Grace's field to Android only, and Show never shares it with Grace"; spec/app/network.md, "Wi-Fi sign-in opens in Grace's browser"; spec/app/network.md, "Forgetting the network takes the person's confirmation"
-import { Button, PageText, SettingsApp, type SettingsAppProps, WifiJoinForm, WifiNetworkList, WifiNetworkPage, type WifiCurrent, type WifiNetwork, type WifiStatus } from "@repo/ui";
+import { Button, PageText, SettingsApp, type SettingsAppProps, WifiHelpPage, WifiJoinForm, WifiNetworkList, WifiNetworkPage, type WifiCurrent, type WifiNetwork, type WifiStatus } from "@repo/ui";
 import { Effect, Exit, ManagedRuntime } from "effect";
 import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
 import { Machine } from "../gen/app__network.effect.vibe";
 import { type Discovery, type Event, type ListAction, type NetworkJoin, helpOffered, listAction, wifiSignInOffered } from "../gen/app__network.ts";
 import { useMachine } from "../gen/app__network.react.ts";
 import { enabled, type Workspace } from "../gen/app__workspace.ts";
+import { networkName, networkStepEvent } from "./noInternet.ts";
 import { wifiPlugin } from "./surfacePlugin.ts";
 import { graceWifi } from "./preferencesPlugin.ts";
 import { shallowEqual, useWorkspaceActions, useWorkspaceSelector } from "./useApp.ts";
@@ -127,21 +128,46 @@ export type WifiFrame = Omit<SettingsAppProps, "children" | "pageTitle" | "onBac
 
 const selectWifiWorkspace = (workspace: Workspace | undefined) => ({
   online: workspace?.device.connectivity === "Online",
+  noInternet: workspace?.device.connectivity === "WifiOnly",
 });
 
 export function Wifi({ frame }: { frame: WifiFrame }) {
-  const { online } = useWorkspaceSelector(selectWifiWorkspace, shallowEqual);
+  const { online, noInternet } = useWorkspaceSelector(selectWifiWorkspace, shallowEqual);
   const { current, send } = useWorkspaceActions();
   const device = useSyncExternalStore(deviceWifiStore.subscribe, deviceWifiStore.get, deviceWifiStore.get);
+  const name = useSyncExternalStore(networkName.subscribe, networkName.get, networkName.get);
+  const onGetHelp = useCallback(() => {
+    const help = networkStepEvent(current().device.connectivity);
+    if (enabled(current(), help, "Person")) void send(help);
+  }, [current, send]);
   const onSignIn = useCallback(() => {
     if (!enabled(current(), showBrowser, "Person")) return;
     void send(showBrowser).then((exit) => {
       if (Exit.isSuccess(exit) && enabled(current(), signInPage, "Person")) void send(signInPage);
     });
   }, [current, send]);
-  if (!wifiPlugin || !graceWifi) return <SettingsApp {...frame}><PageText role="status">{online ? "Connected" : "No internet connection"}</PageText></SettingsApp>;
+  if (!wifiPlugin || !graceWifi) return <SettingsApp {...frame}><PageText role="status">{online ? "Connected" : noInternet ? "Connected, but no internet" : "No internet connection"}</PageText></SettingsApp>;
   if (!device) return <SettingsApp {...frame}>{null}</SettingsApp>;
-  return <WifiNetworks runtime={device} online={online} onSignIn={onSignIn} frame={frame} />;
+  return <WifiNetworks runtime={device} online={online} onSignIn={onSignIn} noInternet={noInternet ? { name: name ?? "Your Wi-Fi" } : undefined} onGetHelp={onGetHelp} frame={frame} />;
+}
+
+/** @model spec/app/shell.md */
+export function WifiHelp({ frame, onBack }: { frame: WifiFrame; onBack: () => void }) {
+  const name = useSyncExternalStore(networkName.subscribe, networkName.get, networkName.get);
+  const [check, setCheck] = useState<"checking" | "still">();
+  const recheck = () => {
+    if (!wifiPlugin) return;
+    setCheck("checking");
+    void wifiPlugin.getConnectivity().then(() => {
+      window.dispatchEvent(new Event("android-network-changed"));
+      setCheck("still");
+    }, () => { setCheck("still"); });
+  };
+  return (
+    <SettingsApp {...frame} pageTitle="No internet" backLabel="Wi-Fi" onBack={onBack}>
+      <WifiHelpPage name={name ?? "Your Wi-Fi"} check={check} onCheck={recheck} onChooseAnother={onBack} />
+    </SettingsApp>
+  );
 }
 
 const row = (offer: Offer): WifiNetwork => ({ id: offer.network.id, name: offer.name, signal: offer.signal, locked: offer.network.authentication !== "OpenNetwork" });
@@ -166,7 +192,7 @@ function PrivateEntry({ n, person, join }: { n: NetworkJoin; person: (event: Eve
 }
 
 /** @model spec/app/network.md */
-export function WifiNetworks({ runtime, online, onSignIn, frame }: { runtime: WifiRuntime; online: boolean; onSignIn: () => void; frame: WifiFrame }) {
+export function WifiNetworks({ runtime, online, onSignIn, noInternet, onGetHelp, frame }: { runtime: WifiRuntime; online: boolean; onSignIn: () => void; noInternet?: WifiNetwork; onGetHelp?: () => void; frame: WifiFrame }) {
   const { state: n, can, send } = useMachine(runtime);
   const pageStore = wifiPageStoreFor(runtime);
   const page = useSyncExternalStore(pageStore.subscribe, pageStore.getPage, pageStore.getPage);
@@ -212,19 +238,20 @@ export function WifiNetworks({ runtime, online, onSignIn, frame }: { runtime: Wi
     : n.phase === "JoinFailed" ? { ...chosen, state: "failed", line: failure(n) }
     : wifiSignInOffered(n, signInRequired, wifiValidated) ? { ...(n.phase === "PortalEntry" ? chosen : identified ?? portal), state: "signIn" }
     : n.phase === "JoinUnconfirmed" ? { ...(connected ?? chosen), state: connected ? "connected" : "failed", line: `Android hasn’t confirmed the connection to ${name}.` }
-    : connected ? { ...connected, state: "connected" } : undefined;
+    : connected ? { ...connected, state: "connected" }
+    : noInternet ? { ...noInternet, signal: 3, state: "noInternet" } : undefined;
   const still = connected && top && top.id !== connected.id ? [{ ...connected, connected: true }] : [];
   const others = n.discovery.tag === "NetworksFound"
     ? n.discovery.networks.flatMap((network) => {
         const offer = offersById.get(network.id);
-        return offer && network.id !== top?.id && network.id !== identified?.id ? [row(offer)] : [];
+        return offer && network.id !== top?.id && network.id !== identified?.id && !(top?.state === "noInternet" && offer.name === top.name) ? [row(offer)] : [];
       })
     : [];
   return (
     <SettingsApp {...frame}>
       <WifiNetworkList status={statuses[n.discovery.tag]} current={top} networks={[...still, ...others]}
         expanded={n.expanded} onExpandedChange={(expanded) => person({ type: "expand", expanded })}
-        onRetry={() => attempt(page.retry())} onSignIn={onSignIn}
+        onRetry={() => attempt(page.retry())} onSignIn={onSignIn} onGetHelp={onGetHelp}
         onOpenCurrent={identified ? () => person({ type: "openDetail" }) : undefined}
         onTurnOn={() => run(page.turnOn())}
         onSelect={(picked) => {

@@ -2,7 +2,7 @@ import type { ComponentProps } from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 import { cn } from "../lib/cn.ts";
-import { usePortalContainer } from "../lib/portal.tsx";
+import { usePortalContainer } from "../lib/portalContext.ts";
 import { Button } from "./Button.tsx";
 
 export type DialogProps = ComponentProps<typeof DialogPrimitive.Root>;
