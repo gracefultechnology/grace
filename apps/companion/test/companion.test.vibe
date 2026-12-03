@@ -14,6 +14,7 @@ import {
   VaultManagerMachine,
   companionApplication,
 } from "../src/companion.vibe"
+import { sentBy } from "../src/actors.auth.vibe"
 import { NOT_CONNECTED } from "../src/companionTypes.ts"
 import { EnclaveClient, EnclaveRequestError, enclaveClientFromHttp, enclaveClientLive } from "../src/enclaveClient.vibe"
 import { createCompanionNativeBridge } from "../src/nativePlugins.ts"
@@ -61,8 +62,8 @@ function connected(fixture: EnclaveFixture = enclaveFixture(), bridge = permissi
 }
 
 effect function sharingScreen(help: RemoteHelpMachine.Shape) {
-  try help.send({ type: "syncMyAccess", role: "PrimaryCaregiver", level: "HelpOnScreen" }, "CompanionHost")
-  try help.send({ type: "observeShare", phase: "LiveScreenSession" }, "CompanionHost")
+  try help.send({ type: "syncMyAccess", role: "PrimaryCaregiver", level: "HelpOnScreen" }, sentBy("CompanionHost"))
+  try help.send({ type: "observeShare", phase: "LiveScreenSession" }, sentBy("CompanionHost"))
 }
 
 effect function refusal<A, E>(action: A!E): unknown!! {
@@ -104,20 +105,20 @@ it.effect(
         const refusedWhileIndependent = try exit(shell.changeCarePlan("Collaborative"))
         const requestsWhileIndependent = fixture.requests.length
 
-        try today.send({ type: "changeCarePlanMode", nextMode: "Collaborative" }, "SeniorOwner")
-        try today.send({ type: "renameSeniorProfile", nextName: "Arthur" }, "SeniorOwner")
-        try today.send({ type: "recordRhythm", kind: "WakeUp", level: "SummaryOnly", minuteOfDay: 460 }, "TabletHost")
-        try today.send({ type: "recordRhythm", kind: "ReminderDue", level: "DetailedTimeline", minuteOfDay: 484 }, "TabletHost")
+        try today.send({ type: "changeCarePlanMode", nextMode: "Collaborative" }, sentBy("SeniorOwner"))
+        try today.send({ type: "renameSeniorProfile", nextName: "Arthur" }, sentBy("SeniorOwner"))
+        try today.send({ type: "recordRhythm", kind: "WakeUp", level: "SummaryOnly", minuteOfDay: 460 }, sentBy("TabletHost"))
+        try today.send({ type: "recordRhythm", kind: "ReminderDue", level: "DetailedTimeline", minuteOfDay: 484 }, sentBy("TabletHost"))
         try today.send(
           { type: "updateTabletHealth", batteryPct: 62, wifi: "WifiConnected", lastSeenMin: 5, graceTalkMin: 0, stuckTask: "StuckWebsitePrompt" },
-          "TabletHost",
+          sentBy("TabletHost"),
         )
         const withStuck = try today.get()
 
         try shell.changeCarePlan("Independent")
         const afterIndependent = try today.get()
         const samePlan = try refusal(shell.changeCarePlan("Independent"))
-        try today.send({ type: "setSharingEnabled", allowSharing: false }, "SeniorOwner")
+        try today.send({ type: "setSharingEnabled", allowSharing: false }, sentBy("SeniorOwner"))
         const afterPause = try today.get()
 
         try Effect.try(() => {
@@ -149,7 +150,7 @@ it.effect(
         const shell = try CompanionShell
         const cal = try SharedCalendarMachine
         try shell.createCalendarEvent({ kind: "Appointment", title: "Dr. Patel", knownPlace: "Riverside Clinic", tellSenior: true })
-        try cal.send({ type: "recordGraceDelivery" }, "GraceAssistant")
+        try cal.send({ type: "recordGraceDelivery" }, sentBy("GraceAssistant"))
         const active = try cal.get()
         try Effect.try(() => {
           assert.strictEqual(active.author, "PrimaryCaregiver")
@@ -162,7 +163,7 @@ it.effect(
         const cal = try SharedCalendarMachine
         try cal.send(
           { type: "createSharedEvent", kind: "Appointment", title: "Eye Exam", knownPlace: "", tellSenior: true },
-          "CaregiverEditor",
+          sentBy("CaregiverEditor"),
         )
         const blankDeleteExit = try exit(shell.deleteCalendarEvent(""))
         try shell.deleteCalendarEvent("Rescheduled with clinic")
@@ -185,11 +186,11 @@ it.effect(
         const shell = try CompanionShell
         const services = try ServicesHubMachine
         const notSetUp = try exit(shell.requestService("HomeHandyman"))
-        try services.send({ type: "setVendorConfigured", domain: "HomeHandyman", on: true }, "ConciergeEngine")
+        try services.send({ type: "setVendorConfigured", domain: "HomeHandyman", on: true }, sentBy("ConciergeEngine"))
         try shell.requestService("HomeHandyman")
         const requested = try services.get()
         const declineBeforeQuote = try exit(shell.declineQuote())
-        try services.send({ type: "presentQuote", quotedCents: 4400, itemCount: 2 }, "ConciergeEngine")
+        try services.send({ type: "presentQuote", quotedCents: 4400, itemCount: 2 }, sentBy("ConciergeEngine"))
         const quoted = try services.get()
         try shell.declineQuote()
         const declined = try services.get()
@@ -243,14 +244,14 @@ it.effect(
 
         try shell.startTrustedCall("VideoCall")
         const ringingRtt = try exit(shell.sendRttMessage("too early"))
-        try help.send({ type: "answerFamilyCall" }, "SeniorTablet")
+        try help.send({ type: "answerFamilyCall" }, sentBy("SeniorTablet"))
         const rtt = try shell.sendRttMessage("On my way")
         try shell.endTrustedCall()
         try shell.startTrustedCall("VoiceOnly")
         try shell.endTrustedCall()
 
         const noEmergency = try exit(shell.resolveEmergencySos())
-        try help.send({ type: "triggerEmergencyResponse" }, "SeniorTablet")
+        try help.send({ type: "triggerEmergencyResponse" }, sentBy("SeniorTablet"))
         try shell.openEmergencyBreakGlass()
         const breakGlassHelp = try help.get()
         try shell.resolveEmergencySos()
@@ -606,9 +607,9 @@ it.effect(
         )
         try shell.stopRemoteScreen()
 
-        try today.send({ type: "changeCarePlanMode", nextMode: "Collaborative" }, "SeniorOwner")
-        try today.send({ type: "recordRhythm", kind: "MealLogged", level: "DetailedTimeline", minuteOfDay: 720 }, "TabletHost")
-        try help.send({ type: "triggerEmergencyResponse" }, "SeniorTablet")
+        try today.send({ type: "changeCarePlanMode", nextMode: "Collaborative" }, sentBy("SeniorOwner"))
+        try today.send({ type: "recordRhythm", kind: "MealLogged", level: "DetailedTimeline", minuteOfDay: 720 }, sentBy("TabletHost"))
+        try help.send({ type: "triggerEmergencyResponse" }, sentBy("SeniorTablet"))
         try shell.unlockVault()
         fixture.status = 503
         const failedPlan = try exit(shell.changeCarePlan("Independent"))
@@ -730,7 +731,7 @@ it.effect(
         release = Promise.withResolvers<void>()
         const lateCall = try fork exit(shell.startTrustedCall("VideoCall"))
         try tryPromise(() => entered.promise)
-        try help.send({ type: "startFamilyCall" }, "PrimaryCaregiver")
+        try help.send({ type: "startFamilyCall" }, sentBy("PrimaryCaregiver"))
         release.resolve()
         const refusedCall = try Fiber.join(lateCall)
 
@@ -738,7 +739,7 @@ it.effect(
         release = Promise.withResolvers<void>()
         const lateViewer = try fork exit(shell.requestRemoteScreen("ViewOnly"))
         try tryPromise(() => entered.promise)
-        try help.send({ type: "chooseHelpMode", mode: "ViewOnly" }, "PrimaryCaregiver")
+        try help.send({ type: "chooseHelpMode", mode: "ViewOnly" }, sentBy("PrimaryCaregiver"))
         release.resolve()
         const refusedViewer = try Fiber.join(lateViewer)
 

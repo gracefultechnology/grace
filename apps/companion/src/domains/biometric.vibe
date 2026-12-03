@@ -1,6 +1,8 @@
 // spec/companion/remoteHelp.md, "Taking control needs a fresh biometric check, and every help mode stays within both role and access"
 import { biometricFresh, type HelpActor, type Machine } from "../../gen/companion__remoteHelp.effect.vibe"
+import type { Sender } from "../../gen/_machine.ts"
 import type { CompanionNativeBridge } from "../nativePlugins.ts"
+import { sentBy } from "../actors.auth.vibe"
 import { bridgeCall, ensureAllowed } from "./session.vibe"
 
 export effect function makeBiometricStepUp(bridge: CompanionNativeBridge, help: Machine.Shape) {
@@ -13,12 +15,12 @@ export effect function makeBiometricStepUp(bridge: CompanionNativeBridge, help: 
       const elapsedSec = ((try Clock.currentTimeNanos) - last) / 1_000_000_000n
       if (elapsedSec > 0n) {
         try Ref.set(syncedNanos, last + elapsedSec * 1_000_000_000n)
-        try Effect.orDie(help.send({ type: "advanceClock", deltaSec: Number(elapsedSec) }, "CompanionHost"))
+        try Effect.orDie(help.send({ type: "advanceClock", deltaSec: Number(elapsedSec) }, sentBy("CompanionHost")))
       }
     })
   }
 
-  return effect (by: Exclude<HelpActor, "SeniorTablet" | "CompanionHost">) => {
+  return effect (by: Sender<Exclude<HelpActor, "SeniorTablet" | "CompanionHost">>) => {
     try syncClock()
     if (biometricFresh(try help.get())) return
     const auth = try bridgeCall("GraceVault", () =>

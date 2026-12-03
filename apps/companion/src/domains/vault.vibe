@@ -7,6 +7,7 @@ import {
 import { EDITOR_ROLES, type HouseholdSession } from "../companionTypes.ts"
 import type { EnclaveClient } from "../enclaveClient.vibe"
 import type { CompanionNativeBridge } from "../nativePlugins.ts"
+import { sentBy } from "../actors.auth.vibe"
 import { actorFor, bridgeCall, ensureAllowed } from "./session.vibe"
 
 export function makeVaultActions(
@@ -20,7 +21,7 @@ export function makeVaultActions(
       const by = try actorFor(session, "vault", EDITOR_ROLES)
       const attested = try bridgeCall("GraceVault", () => bridge.vault.verifyDeviceAttestation())
       if ((try vault.get()).attestation !== attested.status) {
-        try vault.send({ type: "reportAttestation", nextAttestation: attested.status }, "AttestationHost")
+        try vault.send({ type: "reportAttestation", nextAttestation: attested.status }, sentBy("AttestationHost"))
       }
       try ensureAllowed(canUnlockVault(try vault.get(), by), "This device couldn't be verified.")
       const auth = try bridgeCall("GraceVault", () =>

@@ -30,7 +30,7 @@ import {
   type SharedCalendar,
 } from "../../gen/companion__sharedCalendar.ts";
 import type { TodayDigest } from "../../gen/companion__todayDigest.ts";
-import { EDITOR_ROLES, FAMILY_ROLES, areaConnected, roleIn } from "../companionTypes.ts";
+import { EDITOR_ROLES, areaConnected, roleIn } from "../companionTypes.ts";
 import { NotConnected } from "../NotConnected.tsx";
 import { shallowEqual, useActionFeedback, useCalendarSelector, useSession, useTodayDigestSelector } from "../useCompanion.ts";
 
@@ -253,9 +253,8 @@ export function CalendarTab() {
   const [deleteReason, setDeleteReason] = useState("");
 
   const author = roleIn(session, "calendar", EDITOR_ROLES);
-  const remover = roleIn(session, "calendar", FAMILY_ROLES);
-  const needsDeleteReason = calendar.phase === "ActiveEvent" && calendar.author !== remover;
-  const canConfirmDelete = remover !== undefined && canDeleteSharedEvent(calendar, deleteReason.trim(), remover);
+  const needsDeleteReason = calendar.phase === "ActiveEvent" && calendar.author !== author;
+  const canConfirmDelete = author !== undefined && canDeleteSharedEvent(calendar, deleteReason.trim(), author);
 
   const handleDeleteClick = () => {
     if (needsDeleteReason) {
@@ -323,7 +322,7 @@ export function CalendarTab() {
               <SignalBadge tone="info" size="sm" icon={<CheckCircle2 size={14} />}>
                 {receiptLabel(calendar.graceReceipt, seniorLabel)}
               </SignalBadge>
-              {remover !== undefined ? (
+              {author !== undefined ? (
                 <Button
                   variant="outline"
                   size="sm"

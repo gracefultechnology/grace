@@ -13,6 +13,7 @@ import {
   VaultManagerMachine,
   type CompanionOptions,
 } from "../src/companion.vibe";
+import { sentBy } from "../src/actors.auth.vibe";
 import { NOT_CONNECTED } from "../src/companionTypes.ts";
 import { EnclaveClient } from "../src/enclaveClient.vibe";
 import { createCompanionCryptoBackend, createCompanionNativeBridge } from "../src/nativePlugins.ts";
@@ -44,8 +45,8 @@ function shareScreenWithHelp(runtime: Awaited<ReturnType<typeof mountCompanion>>
   return runtime.runPromise(
     Effect.flatMap(RemoteHelpMachine, (m) =>
       Effect.all([
-        m.send({ type: "syncMyAccess", role: "PrimaryCaregiver", level: "HelpOnScreen" }, "CompanionHost"),
-        m.send({ type: "observeShare", phase: "LiveScreenSession" }, "CompanionHost"),
+        m.send({ type: "syncMyAccess", role: "PrimaryCaregiver", level: "HelpOnScreen" }, sentBy("CompanionHost")),
+        m.send({ type: "observeShare", phase: "LiveScreenSession" }, sentBy("CompanionHost")),
       ]),
     ),
   );
@@ -114,11 +115,11 @@ it('Exercises all 3 companion tabs end to end (spec/companion/index.md, "Story: 
   await runtime.runPromise(
     Effect.flatMap(TodayDigestMachine, (m) =>
       Effect.all([
-        m.send({ type: "renameSeniorProfile", nextName: "Arthur" }, "SeniorOwner"),
-        m.send({ type: "changeCarePlanMode", nextMode: "Collaborative" }, "SeniorOwner"),
+        m.send({ type: "renameSeniorProfile", nextName: "Arthur" }, sentBy("SeniorOwner")),
+        m.send({ type: "changeCarePlanMode", nextMode: "Collaborative" }, sentBy("SeniorOwner")),
         m.send(
           { type: "updateTabletHealth", batteryPct: 62, wifi: "WifiConnected", lastSeenMin: 5, graceTalkMin: 0, stuckTask: "StuckWebsitePrompt" },
-          "TabletHost",
+          sentBy("TabletHost"),
         ),
       ]),
     ),
@@ -130,7 +131,7 @@ it('Exercises all 3 companion tabs end to end (spec/companion/index.md, "Story: 
   await expect.element(page.getByRole("button", { name: "Dismiss" })).not.toBeInTheDocument();
 
   await runtime.runPromise(
-    Effect.flatMap(ServicesHubMachine, (m) => m.send({ type: "setVendorConfigured", domain: "BillPayment", on: true }, "ConciergeEngine")),
+    Effect.flatMap(ServicesHubMachine, (m) => m.send({ type: "setVendorConfigured", domain: "BillPayment", on: true }, sentBy("ConciergeEngine"))),
   );
   const carePlanGroup = page.getByRole("radiogroup", { name: "Care Plan Mode" });
   await expect.element(carePlanGroup).toBeVisible();
@@ -138,7 +139,7 @@ it('Exercises all 3 companion tabs end to end (spec/companion/index.md, "Story: 
   await page.getByRole("button", { name: "Bill Pay" }).click();
   await expect.element(page.getByText("Requested")).toBeVisible();
   await runtime.runPromise(
-    Effect.flatMap(ServicesHubMachine, (m) => m.send({ type: "presentQuote", quotedCents: 14500, itemCount: 2 }, "ConciergeEngine")),
+    Effect.flatMap(ServicesHubMachine, (m) => m.send({ type: "presentQuote", quotedCents: 14500, itemCount: 2 }, sentBy("ConciergeEngine"))),
   );
   await expect.element(page.getByText("$145.00")).toBeVisible();
   await page.getByRole("button", { name: "Decline" }).click();
@@ -162,15 +163,15 @@ it('Exercises all 3 companion tabs end to end (spec/companion/index.md, "Story: 
   await page.getByRole("button", { name: "Save Shared Event" }).click();
   await expect.element(page.getByText("Dr. Patel Checkup")).toBeVisible();
   expect(document.body.textContent).not.toMatch(/At home|Family driver|Home ·/);
-  await runtime.runPromise(Effect.flatMap(SharedCalendarMachine, (m) => m.send({ type: "recordGraceDelivery" }, "GraceAssistant")));
+  await runtime.runPromise(Effect.flatMap(SharedCalendarMachine, (m) => m.send({ type: "recordGraceDelivery" }, sentBy("GraceAssistant"))));
   await expect.element(page.getByText("Grace told Arthur")).toBeVisible();
   await page.getByRole("button", { name: "Delete Event" }).click();
   await expect.element(page.getByText("Removed: Dr. Patel Checkup")).toBeVisible();
   await runtime.runPromise(
     Effect.flatMap(SharedCalendarMachine, (m) =>
       Effect.all([
-        m.send({ type: "connectExternalSync", provider: "GoogleCal", direction: "BothWays" }, "PrimaryCaregiver"),
-        m.send({ type: "syncExternalItem", extId: "ext-caregiver-personal", visibility: "CaregiverPersonal" }, "PrimaryCaregiver"),
+        m.send({ type: "connectExternalSync", provider: "GoogleCal", direction: "BothWays" }, sentBy("PrimaryCaregiver")),
+        m.send({ type: "syncExternalItem", extId: "ext-caregiver-personal", visibility: "CaregiverPersonal" }, sentBy("PrimaryCaregiver")),
       ]),
     ),
   );
@@ -191,7 +192,7 @@ it('Exercises all 3 companion tabs end to end (spec/companion/index.md, "Story: 
   await page.getByRole("button", { name: /Video Call Arthur/ }).click();
   await expect.element(page.getByText("Ringing")).toBeVisible();
   await expect.element(page.getByLabelText("Live typing message")).not.toBeInTheDocument();
-  await runtime.runPromise(Effect.flatMap(RemoteHelpMachine, (m) => m.send({ type: "answerFamilyCall" }, "SeniorTablet")));
+  await runtime.runPromise(Effect.flatMap(RemoteHelpMachine, (m) => m.send({ type: "answerFamilyCall" }, sentBy("SeniorTablet"))));
   const sendBtn = page.getByRole("button", { name: "Send" });
   await expect.element(sendBtn).toBeDisabled();
   await userEvent.type(page.getByLabelText("Live typing message"), "Ready to help");
@@ -204,7 +205,7 @@ it('Exercises all 3 companion tabs end to end (spec/companion/index.md, "Story: 
   await page.getByRole("button", { name: "End Call" }).click();
   await expect.element(page.getByRole("button", { name: "End Call" })).not.toBeInTheDocument();
 
-  await runtime.runPromise(Effect.flatMap(RemoteHelpMachine, (m) => m.send({ type: "triggerEmergencyResponse" }, "SeniorTablet")));
+  await runtime.runPromise(Effect.flatMap(RemoteHelpMachine, (m) => m.send({ type: "triggerEmergencyResponse" }, sentBy("SeniorTablet"))));
   await page.getByRole("button", { name: "Request Medical Access (15 min)" }).click();
   await expect.element(page.getByText("Medical access was granted for 15 minutes. Viewing it in this app isn’t set up yet.")).toBeVisible();
   const cancelEmergencyBtn = page.getByRole("button", { name: "Cancel Emergency" });
@@ -230,7 +231,7 @@ it('Exercises all 3 companion tabs end to end (spec/companion/index.md, "Story: 
   await expect.element(page.getByText("Scanned Document")).toBeVisible();
   await runtime.runPromise(
     Effect.flatMap(VaultManagerMachine, (m) =>
-      m.send({ type: "scanDocument", docId: "doc-leak-test", ocrResult: "QuarantinedSecret" }, "PrimaryCaregiver"),
+      m.send({ type: "scanDocument", docId: "doc-leak-test", ocrResult: "QuarantinedSecret" }, sentBy("PrimaryCaregiver")),
     ),
   );
   await expect.element(page.getByText("Held-Back Document")).toBeVisible();
@@ -269,7 +270,7 @@ it(`Denied biometrics and reasoned deletes (spec/companion/sharedCalendar.md, "S
     Effect.flatMap(SharedCalendarMachine, (m) =>
       m.send(
         { type: "createSharedEvent", kind: "Appointment", title: "Eye Exam", knownPlace: "Riverside Clinic", tellSenior: true },
-        "CaregiverEditor",
+        sentBy("CaregiverEditor"),
       ),
     ),
   );

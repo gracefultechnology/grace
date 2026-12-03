@@ -7,6 +7,8 @@ import {
   type HouseholdArea,
   type HouseholdSession,
 } from "../companionTypes.ts"
+import type { Sender } from "../../gen/_machine.ts"
+import { sentBy } from "../actors.auth.vibe"
 import { NativePluginUnavailable } from "../nativePlugins.ts"
 
 export error ActionRefused { reason: string }
@@ -21,9 +23,9 @@ export effect function actorFor<R extends CaregiverRole>(
   session: HouseholdSession,
   area: HouseholdArea,
   allowed: readonly R[],
-): R!ActionRefused {
+): Sender<R>!ActionRefused {
   const role = roleIn(session, area, allowed)
-  if (role !== undefined) return role
+  if (role !== undefined) return sentBy(role)
   throw new ActionRefused({
     reason: areaConnected(session, area) ? "Your role in this household can't do that." : NOT_CONNECTED,
   })

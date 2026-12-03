@@ -1,6 +1,6 @@
 // spec/companion/sharedCalendar.md, "Story: Share events with Tell Senior announcements, transport inference and delivery receipts"; spec/companion/sharedCalendar.md, "Story: Honor senior Take it off veto and require reasons when deleting another author's event"
 import type { EventKind, Machine } from "../../gen/companion__sharedCalendar.effect.vibe"
-import { EDITOR_ROLES, FAMILY_ROLES, type HouseholdSession } from "../companionTypes.ts"
+import { EDITOR_ROLES, type HouseholdSession } from "../companionTypes.ts"
 import { actorFor } from "./session.vibe"
 
 interface CreateCalendarEventInput {
@@ -26,7 +26,7 @@ export function makeCalendarActions(session: HouseholdSession, calendar: Machine
       )
     },
     effect deleteCalendarEvent(reason: string) {
-      const by = try actorFor(session, "calendar", FAMILY_ROLES)
+      const by = try actorFor(session, "calendar", EDITOR_ROLES)
       try calendar.send({ type: "deleteSharedEvent", reason: reason.trim() }, by)
     },
   }
