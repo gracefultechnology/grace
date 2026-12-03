@@ -10,7 +10,7 @@ import type { Folder, MessageRecord } from "../gen/app__emailItem.effect.vibe"
 import { folderRows, fromChoices, mailContext, type MailChoices, Machine as MailChoiceMachine, type MailTold, needsSignIn, openSource, outboxCount, outboxRows, showsMail, showsOutbox, type MailSource } from "../gen/app__mailboxes.effect.vibe"
 import { type Ask, Machine as Proposal, type Pending } from "../gen/app__proposal.effect.vibe"
 import type { SettingsPage, Surface } from "../gen/app__shell.effect.vibe"
-import { Machine as Workspaces, privateSurfaceActive, type Workspace } from "../gen/app__workspace.effect.vibe"
+import { Machine as Workspaces, mayReadBrowser, privateSurfaceActive, type Workspace } from "../gen/app__workspace.effect.vibe"
 import type { Applied, Outcome } from "./agent.vibe"
 import type { MailContent } from "./connector.vibe"
 import { Instances, tablet } from "./instances.vibe"
@@ -56,7 +56,7 @@ export effect function looker() {
     let current = try workspace.get()
     let pageSummary: RedactedPageSummary | undefined = undefined
     if (Option.isSome(walkthrough) && current.device.surface === "Browser" &&
-        current.device.observationAllowed && !privateSurfaceActive(current)) {
+        mayReadBrowser(current) && !privateSurfaceActive(current)) {
       if (refreshPage && current.plan.steps.length === 0) {
         pageSummary = (try walkthrough.value.observe()) ?? (try walkthrough.value.currentSummary())
         current = try workspace.get()
@@ -394,9 +394,9 @@ export function toldOfAccounts(before: Registry, after: Registry): string {
 }
 
 function browserScreen(s: Scene): Part {
-  const { device, browser } = s.workspace
+  const { browser } = s.workspace
   const tab = activeTab(browser)
-  if (privateSurfaceActive(s.workspace) || !device.observationAllowed || tab.load !== "Loaded") return { lines: [], targets: [] }
+  if (privateSurfaceActive(s.workspace) || !mayReadBrowser(s.workspace) || tab.load !== "Loaded") return { lines: [], targets: [] }
   const address = tabUrl(tab)
   if (!URL.canParse(address)) return { lines: [], targets: [] }
   const url = new URL(address)

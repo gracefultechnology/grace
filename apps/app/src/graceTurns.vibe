@@ -7,12 +7,13 @@ import { Agent } from "./agent.vibe"
 import type { EmbeddedAgent } from "./agentPlugin.ts"
 import { agentTextLimit, personSays, tabletShows, turnText } from "./agentTurn.ts"
 import { looker, render, sendable } from "./context.vibe"
-import { Conversation, helpAsked, noInternetText } from "./conversation.vibe"
+import { Conversation, helpAsked, hostStarted, makeOpeningOffers, noInternetText } from "./conversation.vibe"
 import { withhold } from "./private.ts"
 import { Machine as Setup } from "../gen/app__setup.effect.vibe"
 import { ManagedReads, guidedAuthority, guidedOwner } from "./managedReads.vibe"
 import { ReplyControls } from "./replyControls.vibe"
 import { Reply } from "./reply.schema.ts"
+import { opensWebsite } from "./openOffer.ts"
 import { webView } from "./surfacePlugin.ts"
 import { sentBy } from "./actors.auth.vibe"
 
@@ -99,6 +100,7 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
   const managed = try ManagedReads
   const look = try looker()
   const opened = try Ref.make<{ conversation: typeof Creation.Type.data.conversation; messages: number } | undefined>(undefined)
+  const openingOffers = try makeOpeningOffers(workspace, agent, setup)
 
   effect function setReady(raw: unknown) {
     const status = Schema.decodeUnknownEffect(Status)(raw) catch () => undefined
@@ -137,13 +139,17 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
     const message = messages[index]
     const words = transcript.origin === "HerRequest" && message?.author === "HumanMessage" ? message.text : undefined
     const help = transcript.origin === "AskedForHelp" && source.origin === "AskedForHelp" ? source.context : undefined
-    if (transcript.generation !== token || (words === undefined && help === undefined)) return
+    // spec/app/conversation.md, "A turn may start without her words, marked with where it came from"
+    const page = transcript.origin === "PageEvent" && source.origin === "FromPage" ? source.context : undefined
+    if (transcript.generation !== token || (words === undefined && help === undefined && page === undefined)) return
     if (words !== undefined && (try Effect.orDie(Effect.try(() => sendable(transcript)))) === undefined) {
       workspace.send({ type: "purgePrivate", token, messageIndex: index, purgeDraft: false }, sentBy("Host")) catch () => undefined
       return
     }
+    // spec/app/workspace.md, "Her yes to Grace's help on a website lets Grace read it until that task ends or she closes Grace"
+    if (try openingOffers.answer(words, token, source.origin, authority)) return
     const shown = render(try look(), try Clock.currentTimeMillis, { notDone: [], unread: [] }, [], try managed.guidedSelection())
-    const prompt = words === undefined ? `${help}\n${helpAsked}` : `${personSays} ${JSON.stringify(words)}`
+    const prompt = words !== undefined ? `${personSays} ${JSON.stringify(words)}` : page !== undefined ? `${page}\n${hostStarted}` : `${help}\n${helpAsked}`
     const { text } = try Effect.orDie(Effect.try(() => turnText([tabletShows, ...shown.text.split("\n")], prompt, agentTextLimit)))
     effect {
       const current = try Ref.get(opened)
@@ -182,13 +188,20 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
             isQuestion: false, answers: [], audible: false } }, sentBy("Host")) catch () => undefined
           return
         }
+        const opening = reply.actions.filter(opensWebsite)
+        if (words !== undefined && fromPerson(source.origin) && opening.length > 0 && safe === reply.text) {
+          try logInfo("Grace's reply", { actions: ["beginTask with site"], herWords: true, from: source.origin })
+          try openingOffers.offer(opening[0], token, source.origin, authority, shouldSpeak)
+          return
+        }
         const response: Event = { type: "interact", input: { tag: "Respond", token, text: safe,
           isQuestion: reply.isQuestion, answers: choicesSafe ? [...reply.answers] : [], audible: shouldSpeak } }
         if (safe === reply.text && scene.assistant.workVersion === before.assistant.workVersion &&
             sameContext(replyControlContext(before), request.context) && enabled(before, response, "Host")) {
-          try controls.offer(request, step(before, response, "Host").state, reply.actions)
+          try controls.offer(request, step(before, response, "Host").state, reply.actions.filter((action) => !opensWebsite(action)))
         }
         try workspace.send(response, sentBy("Host"))
+        try logInfo("Grace's reply", { actions: reply.actions.map((action) => action.kind === "beginTask" ? `beginTask${action.site === undefined ? "" : " with site"}` : action.kind), herWords: words !== undefined, from: source.origin })
       })
     } catch effect () => {
       try Ref.set(opened, undefined)
