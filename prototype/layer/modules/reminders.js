@@ -1,0 +1,989 @@
+const { S, X, D0, esc, axi, tLab, dLong, dRel, addD, sameD } = G;
+
+Object.assign(G.AXP, {
+  pill: '<path d="m10.5 20.5 10-10a4.95 4.95 0 1 0-7-7l-10 10a4.95 4.95 0 1 0 7 7Z"/><path d="m8.5 8.5 7 7"/>',
+  glass: '<path d="M5.12 4.1A1 1 0 0 1 6.11 3h11.78a1 1 0 0 1 1 1.1L17.19 20.2A2 2 0 0 1 15.2 22H8.8a2 2 0 0 1-2-1.8z"/><path d="M6 12a5 5 0 0 1 6 0 5 5 0 0 0 6 0"/>',
+  utensils: '<path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2"/><path d="M7 2v20"/><path d="M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7"/>',
+  footprints: '<path d="M4 16v-2.38C4 11.5 2.97 10.5 3 8c.03-2.72 1.49-6 4.5-6C9.37 2 10 3.8 10 5.5c0 3.11-2 5.66-2 8.68V16a2 2 0 1 1-4 0Z"/><path d="M20 20v-2.38c0-2.12 1.03-3.12 1-5.62-.03-2.72-1.49-6-4.5-6C14.63 6 14 7.8 14 9.5c0 3.11 2 5.66 2 8.68V20a2 2 0 1 0 4 0Z"/><path d="M16 17h4"/><path d="M4 13h4"/>',
+  wifiOff: '<path d="M12 20h.01"/><path d="M8.5 16.43a5 5 0 0 1 7 0"/><path d="M5 12.86a10 10 0 0 1 5.17-2.69"/><path d="M19 12.86a10 10 0 0 0-2-1.52"/><path d="M2 8.82a15 15 0 0 1 4.18-2.64"/><path d="M22 8.82a15 15 0 0 0-11.29-3.76"/><path d="m2 2 20 20"/>',
+});
+
+const KINDS = {
+  Medicine: { label: 'Pills', icon: 'pill' },
+  Water: { label: 'Water', icon: 'glass' },
+  Meal: { label: 'Meal', icon: 'utensils' },
+  Walk: { label: 'Walk', icon: 'footprints' },
+  Custom: { label: 'Other', icon: 'bell' },
+};
+const KIND_WORDS = [
+  ['Medicine', /pill|medicine|tablet|vitamin|dose|insulin|inhaler|drops|lisinopril|metformin|atorvastatin|aspirin/],
+  ['Water', /water|drink|tea\b/],
+  ['Meal', /breakfast|lunch|dinner|supper|meal|\beat\b|snack/],
+  ['Walk', /walk|exercise|stretch|yoga|steps/],
+];
+const MEDICINE_LIBRARY = [
+  ['lisinopril', 'Lisinopril', '10 mg'],
+  ['metformin', 'Metformin', '500 mg'],
+  ['atorvastatin', 'Atorvastatin', '20 mg'],
+  ['amlodipine', 'Amlodipine', '5 mg'],
+  ['levothyroxine', 'Levothyroxine', '50 mcg'],
+  ['vitamind', 'Vitamin D3', '1000 IU'],
+  ['aspirin', 'Aspirin', '81 mg'],
+];
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const WEEK_ORDER = [1, 2, 3, 4, 5, 6, 0];
+const REPEATS = [['Daily', 'Every day'], ['OnDays', 'Some days'], ['Once', 'Once']];
+const FIRST_PICK_TIME = 360;
+const LAST_PICK_TIME = 1320;
+const MAX_TIMES = 6;
+const MISSED_AFTER = 60;
+const SNOOZE = 15;
+const LOW_DAYS = 7;
+const CAREGIVER = 'Susan';
+
+const R = {
+  clock: null,
+  medicines: {
+    lisinopril: { name: 'Lisinopril', dose: '10 mg', startOfDay: 7 },
+    metformin: { name: 'Metformin', dose: '500 mg', startOfDay: 43 },
+  },
+  plans: [
+    { id: 'morning', title: 'Morning pills', kind: 'Medicine', times: [480], repeat: { kind: 'Daily' }, medIds: ['lisinopril', 'metformin'], photo: true, tellCaregiver: true },
+    { id: 'water', title: 'Glass of water', kind: 'Water', times: [600, 900], repeat: { kind: 'Daily' }, medIds: [], photo: false, tellCaregiver: false },
+    { id: 'walk', title: 'Short walk', kind: 'Walk', times: [690], repeat: { kind: 'Daily' }, medIds: [], photo: false, tellCaregiver: false },
+    { id: 'trash', title: 'Take out the trash', kind: 'Custom', times: [420], repeat: { kind: 'OnDays', days: [1] }, medIds: [], photo: false, tellCaregiver: false },
+  ],
+  outcomes: {},
+  snoozes: {},
+  laters: {},
+  asked: {},
+  setAside: {},
+  draft: null,
+  draftAsks: null,
+  detail: null,
+  form: null,
+  pick: null,
+  deleting: null,
+  undo: null,
+  family: null,
+  nextId: 1,
+};
+
+const realMinutes = () => {
+  const date = new Date();
+  return date.getHours() * 60 + date.getMinutes();
+};
+const now = () => (R.clock === null ? realMinutes() : R.clock);
+const shortTime = (minutes) => (minutes % 60 ? tLab(minutes).replace(/ (am|pm)$/, '') : tLab(minutes));
+const listWords = (words) => (words.length < 2 ? words.join('') : `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`);
+const guessKind = (title) => (KIND_WORDS.find(([, pattern]) => pattern.test(String(title).toLowerCase())) || ['Custom'])[0];
+const planOf = (id) => R.plans.find((plan) => plan.id === id) || null;
+const occurrenceId = (plan, at) => `${plan.id}@${at}`;
+const targetOf = (occurrence) => `rem-${occurrence.plan.id}-${occurrence.at}`;
+const relativeDay = (day) => {
+  const words = dRel(day);
+  return words === 'Today' || words === 'Tomorrow' ? words.toLowerCase() : words;
+};
+const dayShort = (day) => (sameD(day, D0) ? 'Today' : dLong(day).slice(0, 3));
+const withCapital = (text) => text.charAt(0).toUpperCase() + text.slice(1);
+
+function occursOn(plan, day) {
+  if (plan.repeat.kind === 'Daily') return true;
+  if (plan.repeat.kind === 'OnDays') return plan.repeat.days.includes(day.getDay());
+  return sameD(new Date(plan.repeat.day), day);
+}
+
+function stateOf(occurrence) {
+  const outcome = R.outcomes[occurrence.id];
+  if (outcome) return outcome.state;
+  const time = now();
+  if (time >= occurrence.at + MISSED_AFTER) return 'Missed';
+  if (R.snoozes[occurrence.id] && time < R.snoozes[occurrence.id]) return 'Snoozed';
+  if (time >= occurrence.at) return 'Reminded';
+  return 'Pending';
+}
+
+function occurrencesOn(day) {
+  const list = [];
+  for (const plan of R.plans) {
+    if (!occursOn(plan, day)) continue;
+    for (const at of plan.times) list.push({ id: occurrenceId(plan, at), plan, at });
+  }
+  return list.sort((a, b) => a.at - b.at);
+}
+
+function today() {
+  return occurrencesOn(D0).map((occurrence) => ({ ...occurrence, state: stateOf(occurrence) }));
+}
+
+const isOpen = (occurrence) => ['Reminded', 'Snoozed', 'Missed'].includes(occurrence.state);
+
+function tabletWord(occurrence) {
+  const outcome = R.outcomes[occurrence.id];
+  switch (occurrence.state) {
+    case 'Done': return `Done ${shortTime(outcome.at)}`;
+    case 'Skipped': return 'Skipped today';
+    case 'Missed': return 'Not done yet';
+    case 'Snoozed': return `Asks again at ${shortTime(R.snoozes[occurrence.id])}`;
+    case 'Reminded': return 'Due now';
+    default: return tLab(occurrence.at);
+  }
+}
+
+function companionWord(occurrence, tabletOnline) {
+  const outcome = R.outcomes[occurrence.id];
+  if (!tabletOnline && occurrence.state !== 'Done' && occurrence.state !== 'Skipped' && occurrence.state !== 'Pending') return 'Not known · tablet offline';
+  switch (occurrence.state) {
+    case 'Done': return outcome.by === 'Margaret' ? `Done ${shortTime(outcome.at)}` : `Done · Mom said so`;
+    case 'Skipped': return 'Skipped today';
+    case 'Missed': return 'Missed';
+    case 'Snoozed': return `Asks again at ${shortTime(R.snoozes[occurrence.id])}`;
+    case 'Reminded': return 'Asking now';
+    default: return tLab(occurrence.at);
+  }
+}
+
+function settleBefore(minutes) {
+  for (const occurrence of occurrencesOn(D0)) {
+    if (occurrence.at < minutes && !R.outcomes[occurrence.id]) R.outcomes[occurrence.id] = { state: 'Done', at: occurrence.at + 4, by: 'Margaret' };
+  }
+}
+
+function repeatWords(plan) {
+  const repeat = plan.repeat;
+  if (repeat.kind === 'Daily') return 'Every day';
+  if (repeat.kind === 'Once') return dRel(new Date(repeat.day));
+  const days = [...repeat.days].sort((a, b) => WEEK_ORDER.indexOf(a) - WEEK_ORDER.indexOf(b));
+  if (days.length === 7) return 'Every day';
+  if (days.length === 5 && [1, 2, 3, 4, 5].every((day) => days.includes(day))) return 'Weekdays';
+  if (days.length === 2 && days.includes(0) && days.includes(6)) return 'Weekends';
+  return listWords(days.map((day) => `${WEEKDAYS[day]}s`));
+}
+
+const scheduleWords = (plan) => `${repeatWords(plan)} at ${listWords(plan.times.map(tLab))}`;
+
+function medicineLines(plan) {
+  return plan.medIds.map((id) => R.medicines[id]).filter(Boolean).map((medicine) => `${medicine.name} ${medicine.dose}`);
+}
+
+function dosesPerDay(medId) {
+  return R.plans.filter((plan) => plan.medIds.includes(medId) && plan.repeat.kind === 'Daily').reduce((total, plan) => total + plan.times.length, 0);
+}
+
+function supplyNow(medId) {
+  const passed = occurrencesOn(D0).filter((occurrence) => occurrence.plan.medIds.includes(medId) && occurrence.at <= now()).length;
+  return Math.max(0, R.medicines[medId].startOfDay - passed);
+}
+
+function daysLeft(medId) {
+  const perDay = dosesPerDay(medId);
+  return perDay ? Math.floor(supplyNow(medId) / perDay) : null;
+}
+
+function lowMedicines(ids) {
+  return (ids || Object.keys(R.medicines)).filter((id) => {
+    const days = daysLeft(id);
+    return days !== null && days <= LOW_DAYS;
+  });
+}
+
+function refillWords(medId) {
+  const refills = LAYER.need('refills');
+  const said = refills && refills.state ? refills.state(medId) : null;
+  if (said) return said;
+  const days = daysLeft(medId);
+  return days === 1 ? '1 day left' : `${days} days left`;
+}
+
+function pillPhoto(size) {
+  return `<span role="img" aria-label="Photo of the pills" style="display:block;flex:none;width:${size}px;height:${size}px;border-radius:${Math.round(size * 0.24)}px;overflow:hidden;background:var(--gx-warn-soft)"><svg viewBox="0 0 100 100" width="100%" height="100%" aria-hidden="true"><ellipse cx="50" cy="56" rx="40" ry="32" style="fill:var(--gx-background)"/><ellipse cx="50" cy="56" rx="30" ry="23" style="fill:none;stroke:var(--gx-border);stroke-width:1.5"/><circle cx="38" cy="50" r="9" style="fill:var(--gx-rose);opacity:.55"/><rect x="48" y="52" width="26" height="13" rx="6.5" transform="rotate(-24 61 58)" style="fill:var(--gx-panel);stroke:var(--gx-border);stroke-width:1.2"/><rect x="34" y="62" width="24" height="12" rx="6" transform="rotate(18 46 68)" style="fill:var(--gx-lavender-soft);stroke:var(--gx-border);stroke-width:1.2"/></svg></span>`;
+}
+
+function tile(plan, size) {
+  if (plan.photo && plan.kind === 'Medicine') return pillPhoto(size);
+  return `<span aria-hidden="true" style="display:flex;flex:none;align-items:center;justify-content:center;width:${size}px;height:${size}px;border-radius:${Math.round(size * 0.28)}px;background:var(--gx-lavender-soft);color:var(--gx-primary)">${axi(KINDS[plan.kind].icon, Math.round(size * 0.5), 2)}</span>`;
+}
+
+function snapshot() {
+  return JSON.stringify({ plans: R.plans, outcomes: R.outcomes, snoozes: R.snoozes, laters: R.laters, family: R.family });
+}
+
+function remember(label) {
+  R.undo = { label, state: snapshot() };
+}
+
+function tellWithUndo(title, line) {
+  LAYER.tell({ t: title, l: line, b: [['Undo', 'gx-rem-undo', 1]] }, 10000);
+}
+
+function closeNotice() {
+  X.ntc = null;
+  X._nk = '';
+}
+
+function markDone(occurrence, by) {
+  remember('done');
+  R.outcomes[occurrence.id] = { state: 'Done', at: now(), by };
+  delete R.snoozes[occurrence.id];
+  tellWithUndo(`Done ${shortTime(now())}`, occurrence.plan.title);
+  G.axTell(`Margaret said she did “${occurrence.plan.title}” (${tLab(occurrence.at)}).`, `You did ${occurrence.plan.title.toLowerCase()}.`);
+}
+
+function laterUntil(occurrence) {
+  const until = now() + SNOOZE;
+  return until < occurrence.at + MISSED_AFTER ? until : null;
+}
+
+function findOccurrence(id) {
+  return today().find((occurrence) => occurrence.id === id) || null;
+}
+
+function dueOccurrence() {
+  return today().find((occurrence) => occurrence.state === 'Reminded' && R.asked[occurrence.id] && !R.setAside[occurrence.id]) || null;
+}
+
+function answerable(plan) {
+  return today().find((occurrence) => occurrence.plan === plan && isOpen(occurrence)) || null;
+}
+
+function spokenLine(occurrence) {
+  const hour = occurrence.at % 60 ? tLab(occurrence.at) : `${tLab(occurrence.at).replace(/ (am|pm)$/, '')} o’clock`;
+  const medicines = occurrence.plan.medIds.map((id) => R.medicines[id]).filter(Boolean).map((medicine) => medicine.name.toLowerCase());
+  if (R.laters[occurrence.id]) return occurrence.plan.kind === 'Medicine' ? `Did you take your ${occurrence.plan.title.toLowerCase()}?` : `It’s time for ${occurrence.plan.title.toLowerCase()}.`;
+  return `Margaret, it’s ${hour}. Time for your ${occurrence.plan.title.toLowerCase()}${medicines.length ? `: ${listWords(medicines)}` : ''}.`;
+}
+
+function dueSheet() {
+  const occurrence = dueOccurrence();
+  if (!occurrence) return '';
+  const plan = occurrence.plan;
+  const until = laterUntil(occurrence);
+  const voice = X.online
+    ? `<div style="display:flex;align-items:flex-start;gap:12px;padding:14px 20px;border-radius:22px;background:var(--gx-bubble);font:500 22px/30px Figtree,Arial,sans-serif;color:var(--gx-grace-ink)"><span style="display:flex;flex:none;margin-top:2px;color:var(--gx-primary)">${axi('sparkle', 24, 2)}</span><span>${esc(spokenLine(occurrence))}</span></div>`
+    : `<div style="display:flex;align-items:flex-start;gap:12px;padding:14px 20px;border-radius:22px;background:var(--gx-bubble-system);font:500 22px/30px Figtree,Arial,sans-serif;color:var(--gx-foreground)"><span style="display:flex;flex:none;margin-top:2px;color:var(--gx-muted-foreground)">${axi('wifiOff', 24, 2.2)}</span><span>${esc(spokenLine(occurrence))}</span></div>`;
+  const medicines = medicineLines(plan);
+  const second = until
+    ? `<button class="a-btn" data-ax="gx-rem-later:${esc(occurrence.id)}" data-t="rem-later">${axi('clock', 22, 2.2)}Remind me at ${esc(shortTime(until))}</button>`
+    : `<button class="a-btn" data-ax="gx-rem-setaside:${esc(occurrence.id)}">Not now</button>`;
+  return `${voice}<div style="display:flex;align-items:center;gap:22px;margin-top:22px">${tile(plan, 120)}<div style="min-width:0"><h3 class="a-h" style="font-size:30px;line-height:38px">${esc(plan.title)}</h3><div class="a-s" style="margin-top:4px">${esc(tLab(occurrence.at))}</div>${medicines.map((line) => `<div class="a-b" style="margin-top:4px">${esc(line)}</div>`).join('')}</div></div><div class="a-btns"><button class="a-btn prom" data-ax="gx-rem-done:${esc(occurrence.id)}" data-t="rem-done">${axi('check', 22, 2.4)}I did it</button>${second}</div>`;
+}
+
+function cardPanel(occurrence, word, compact) {
+  const plan = occurrence.plan;
+  const alert = occurrence.state === 'Missed';
+  return `<div class="lpanel" style="display:flex;flex-direction:column;gap:6px;padding:22px 24px"><div style="display:flex;align-items:center;gap:18px">${tile(plan, 72)}<b style="font-size:44px;line-height:50px;font-weight:700;white-space:nowrap${alert ? ';color:var(--gx-destructive)' : ''}">${esc(tLab(occurrence.at))}</b></div><b style="display:block;margin-top:8px;font-size:28px;line-height:34px">${esc(plan.title)}</b>${compact ? '' : `<span style="display:block;font-size:20px;line-height:26px;color:var(--gx-muted-foreground)">${esc(word)}</span>`}</div>`;
+}
+
+function nextAfterToday() {
+  for (let offset = 1; offset <= 7; offset += 1) {
+    const day = addD(D0, offset);
+    const first = occurrencesOn(day)[0];
+    if (first) return { ...first, day };
+  }
+  return null;
+}
+
+function glance() {
+  if (!R.plans.length) return { status: 'No reminders yet', body: LAYER.ui.ghost() + LAYER.ui.graceLine('Ask Grace to set a reminder.') };
+  const list = today();
+  const later = nextAfterToday();
+  const laterLine = later ? LAYER.ui.quietLine(`Next: ${later.plan.title}, ${relativeDay(later.day)} at ${tLab(later.at)}`, 'cal') : '';
+  if (!list.length) return { status: 'Nothing today', body: LAYER.ui.ghost() + laterLine };
+  const focus = ['Reminded', 'Missed', 'Snoozed', 'Pending'].map((state) => list.find((occurrence) => occurrence.state === state)).find(Boolean);
+  if (!focus) {
+    const doneCount = list.filter((occurrence) => occurrence.state === 'Done').length;
+    const check = `<div class="lpanel" style="display:flex;align-items:center;gap:18px;padding:22px 24px"><span aria-hidden="true" style="display:flex;align-items:center;justify-content:center;width:72px;height:72px;flex:none;border-radius:50%;background:var(--gx-ok-soft);color:var(--gx-ok)">${axi('check', 40, 3)}</span><b style="font-size:26px;line-height:32px">${doneCount} of ${list.length} done</b></div>`;
+    return { status: 'All done', body: check + laterLine };
+  }
+  const status = focus.state === 'Pending' ? `Next at ${tLab(focus.at)}` : tabletWord(focus);
+  const after = list.filter((occurrence) => occurrence.at > focus.at && occurrence.state === 'Pending').length;
+  const line = after ? `${after} more today` : 'Last one today';
+  const word = medicineLines(focus.plan).map((text) => text.split(' ')[0]).join(' · ') || repeatWords(focus.plan);
+  const compact = G.HM.cmp;
+  return { status, body: cardPanel(focus, word, compact) + (compact ? '' : LAYER.ui.quietLine(line, 'bell')) };
+}
+
+function row(occurrence) {
+  const word = tabletWord(occurrence);
+  const done = occurrence.state === 'Done';
+  const sub = occurrence.state === 'Pending' ? medicineLines(occurrence.plan).join(' · ') : word;
+  const mark = done ? `<span style="display:inline-flex;vertical-align:-3px;margin-right:6px;color:var(--gx-ok)">${axi('check', 20, 3)}</span>` : '';
+  return `<div class="a-row" data-ax="gx-rem-open:${esc(occurrence.plan.id)}" data-t="${esc(targetOf(occurrence))}"><div class="a-when"><b>Today</b><span>${esc(tLab(occurrence.at))}</span></div><span class="a-bar${occurrence.state === 'Missed' ? ' red' : ''}"></span><div style="min-width:0"><div class="a-ttl">${esc(occurrence.plan.title)}</div>${sub ? `<div class="a-sub">${mark}${esc(sub)}</div>` : ''}</div><span class="chev">${axi('chevR', 26, 2.4)}</span></div>`;
+}
+
+function draftRows() {
+  if (!R.draft) return '';
+  const plan = R.draft;
+  return `<div class="a-row a-new" data-t="rem-draft"><div class="a-when"><b>${plan.repeat.kind === 'Once' ? esc(dayShort(new Date(plan.repeat.day))) : 'New'}</b><span>${esc(tLab(plan.times[0]))}</span></div><span class="a-bar"></span><div style="min-width:0"><div class="a-ttl">${esc(plan.title)}</div><div class="a-sub">Not added yet · Grace is asking you</div></div></div>`;
+}
+
+function refillRows(ids) {
+  return lowMedicines(ids).map((id) => `<div class="a-row" data-t="rem-refill-${esc(id)}">${tile({ kind: 'Medicine', photo: false }, 56)}<div style="min-width:0"><div class="a-ttl">${esc(R.medicines[id].name)}</div><div class="a-sub">${esc(refillWords(id))}</div></div><button class="a-btn" style="margin-left:auto" data-ax="gx-rem-refill:${esc(id)}">${axi('pill', 22, 2.2)}Refill</button></div>`).join('');
+}
+
+function listView() {
+  if (!R.plans.length && !R.draft) {
+    return `<div class="gx-empty"><span class="gx-empty-art">${axi('bell', 44, 2)}</span><h2 class="a-h">No reminders yet</h2><div class="lwait" style="margin-top:8px"><span class="gx-grace-mark">${axi('sparkle', 26, 2)}</span><span>Ask Grace to set a reminder.</span></div></div>`;
+  }
+  const list = today();
+  const plans = [...R.plans].sort((a, b) => a.times[0] - b.times[0]);
+  const todayRows = list.map(row).join('') + (R.draft && occursOn(R.draft, D0) ? draftRows() : '');
+  const allRows = plans.map((plan) => `<div class="a-row" data-ax="gx-rem-open:${esc(plan.id)}" data-t="rem-plan-${esc(plan.id)}">${tile(plan, 56)}<div style="min-width:0"><div class="a-ttl">${esc(plan.title)}</div><div class="a-sub">${esc(scheduleWords(plan))}</div></div><span class="chev">${axi('chevR', 26, 2.4)}</span></div>`).join('') + (R.draft && !occursOn(R.draft, D0) ? draftRows() : '');
+  const refills = refillRows();
+  return `<div style="max-width:880px"><div style="display:flex;align-items:baseline;gap:14px;margin:8px 0 14px"><h3 class="a-h">Today</h3><span class="a-s">${list.length ? '' : 'Nothing today'}</span></div>${todayRows}${refills ? `<div style="margin-top:12px">${refills}</div>` : ''}<h3 class="a-h" style="margin:30px 0 14px">All reminders</h3>${allRows}</div>`;
+}
+
+function detailRow(icon, text, extra) {
+  return `<div style="display:flex;align-items:center;gap:16px;margin-top:16px" class="a-b"><span style="color:var(--gx-primary);display:flex;flex:none">${axi(icon, 28, 2)}</span><span style="min-width:0">${esc(text)}</span>${extra || ''}</div>`;
+}
+
+function todayWords(todays) {
+  const words = [...new Set(todays.map(tabletWord))];
+  if (words.length === 1) return words[0].endsWith('today') ? words[0] : `Today: ${words[0]}`;
+  return `Today: ${todays.map((occurrence) => (occurrence.state === 'Pending' ? tLab(occurrence.at) : `${tLab(occurrence.at)} ${tabletWord(occurrence).toLowerCase()}`)).join(' · ')}`;
+}
+
+function todayIcon(todays) {
+  if (todays.some((occurrence) => occurrence.state === 'Missed')) return 'alert';
+  return todays.every((occurrence) => occurrence.state === 'Done' || occurrence.state === 'Skipped') ? 'check' : 'clock';
+}
+
+function detailView(plan) {
+  const open = answerable(plan);
+  const todays = today().filter((occurrence) => occurrence.plan === plan);
+  const canSkip = todays.some((occurrence) => occurrence.state === 'Pending' || isOpen(occurrence));
+  const medicines = medicineLines(plan);
+  const rows = [
+    detailRow('clock', scheduleWords(plan)),
+    medicines.length ? detailRow('pill', medicines.join(' · ')) : '',
+    detailRow('bell', 'Grace says it out loud'),
+    plan.tellCaregiver ? detailRow('users', `${CAREGIVER} hears if it’s not done`) : '',
+    todays.some((occurrence) => occurrence.state !== 'Pending') ? detailRow(todayIcon(todays), todayWords(todays)) : '',
+    ...lowMedicines(plan.medIds).map((id) => detailRow('pill', `${R.medicines[id].name} · ${refillWords(id)}`, `<button class="a-btn" style="margin-left:auto" data-ax="gx-rem-refill:${esc(id)}">Refill</button>`)),
+  ].join('');
+  const photo = plan.photo ? `<div style="flex:none;margin-top:16px">${tile(plan, 140)}</div>` : '';
+  const buttons = [
+    open ? `<button class="a-btn prom" data-ax="gx-rem-done:${esc(open.id)}" data-t="rem-done">${axi('check', 22, 2.4)}I did it</button>` : '',
+    canSkip ? `<button class="a-btn" data-ax="gx-rem-skip:${esc(plan.id)}" data-t="rem-skip">Not today</button>` : '',
+    `<button class="a-btn" data-ax="gx-rem-edit:${esc(plan.id)}" data-t="rem-edit">${axi('pencil', 22, 2.2)}Edit</button>`,
+    `<button class="a-btn warn" data-ax="gx-rem-delete:${esc(plan.id)}" data-t="rem-delete">${axi('trash', 22, 2.2)}Delete</button>`,
+  ].join('');
+  return `<div class="a-panel" style="max-width:880px;padding-top:8px;display:flex;gap:24px;align-items:flex-start"><div style="flex:1;min-width:0">${rows}</div>${photo}</div><div class="a-btns" style="margin-top:22px">${buttons}</div>`;
+}
+
+function blankForm() {
+  return { id: null, title: '', kind: 'Custom', kindChosen: false, medIds: [], times: [540], repeat: 'Daily', days: [1, 2, 3, 4, 5], day: +addD(D0, 1), tellCaregiver: false, tellChosen: false, photo: false };
+}
+
+function formFromPlan(plan) {
+  return {
+    id: plan.id,
+    title: plan.title,
+    kind: plan.kind,
+    kindChosen: true,
+    medIds: [...plan.medIds],
+    times: [...plan.times],
+    repeat: plan.repeat.kind,
+    days: plan.repeat.kind === 'OnDays' ? [...plan.repeat.days] : [1, 2, 3, 4, 5],
+    day: plan.repeat.kind === 'Once' ? plan.repeat.day : +addD(D0, 1),
+    tellCaregiver: plan.tellCaregiver,
+    tellChosen: true,
+    photo: plan.photo,
+  };
+}
+
+const formReady = (form) => !!form.title.trim() && !(form.repeat === 'OnDays' && !form.days.length);
+
+function pickList(items) {
+  return `<div class="apop" style="left:0;top:76px;max-height:360px;overflow:auto">${items.join('')}</div>`;
+}
+
+function formView() {
+  const form = R.form;
+  const pick = R.pick;
+  const segment = (key, options) => `<div class="a-seg">${options.map(([value, label]) => `<button class="spdo${form[key] === value ? ' sel' : ''}" data-ax="gx-rem-f-${key}:${value}" aria-pressed="${form[key] === value}">${esc(label)}</button>`).join('')}</div>`;
+  const timeRows = form.times.map((at, index) => {
+    const list = pick === `time:${index}` ? pickList(Array.from({ length: (LAST_PICK_TIME - FIRST_PICK_TIME) / 30 + 1 }, (_, step) => FIRST_PICK_TIME + step * 30).map((minutes) => `<button class="spdo${minutes === at ? ' sel' : ''}" data-ax="gx-rem-f-time:${index}:${minutes}">${esc(tLab(minutes))}</button>`)) : '';
+    const remove = form.times.length > 1 ? `<button class="a-btn" data-ax="gx-rem-f-untime:${index}" aria-label="Remove ${esc(tLab(at))}">${axi('x', 20, 2.4)}</button>` : '';
+    return `<div class="frow"><span class="l">${index ? 'Another time' : 'Time'}</span><span class="fv">${axi('clock', 24, 2)}${esc(tLab(at))}<span style="flex:1"></span>${remove}<button class="a-btn" style="margin-left:0" data-ax="gx-rem-f-pick:time:${index}">Change</button></span>${list}</div>`;
+  }).join('');
+  const addTime = form.times.length < MAX_TIMES ? `<div class="frow"><span class="fv"><button class="a-btn" style="margin:0" data-ax="gx-rem-f-addtime">${axi('plus', 22, 2.4)}Add another time</button></span></div>` : '';
+  const days = form.repeat === 'OnDays' ? `<div class="frow"><span class="l">Which days</span><div class="a-seg" style="margin-top:8px;gap:6px;padding:6px">${WEEK_ORDER.map((day) => `<button class="spdo${form.days.includes(day) ? ' sel' : ''}" style="padding:0 6px" data-ax="gx-rem-f-day:${day}" aria-pressed="${form.days.includes(day)}" aria-label="${WEEKDAYS[day]}">${WEEKDAYS[day].slice(0, 3)}</button>`).join('')}</div></div>` : '';
+  const onceList = pick === 'day' ? pickList(Array.from({ length: 14 }, (_, offset) => addD(D0, offset)).map((day) => `<button class="spdo${sameD(day, new Date(form.day)) ? ' sel' : ''}" data-ax="gx-rem-f-date:${+day}">${esc(dRel(day) === dLong(day) ? dLong(day) : `${dRel(day)} · ${dLong(day).split(', ')[1]}`)}</button>`)) : '';
+  const once = form.repeat === 'Once' ? `<div class="frow"><span class="l">Day</span><span class="fv">${axi('cal', 24, 2)}${esc(dLong(new Date(form.day)))}<button class="a-btn" data-ax="gx-rem-f-pick:day">Change</button></span>${onceList}</div>` : '';
+  const medicineList = pick === 'med' ? pickList(MEDICINE_LIBRARY.filter(([id]) => !form.medIds.includes(id)).map(([id, name, dose]) => `<button class="spdo" data-ax="gx-rem-f-med:${id}">${esc(`${name} ${dose}`)}</button>`)) : '';
+  const medicines = form.kind === 'Medicine' ? `<div class="fgrp"><div class="frow"><span class="l">Medicines</span>${form.medIds.length ? '' : '<p class="hint" style="margin:6px 0 4px">None added yet</p>'}</div>${form.medIds.map((id) => `<div class="frow"><span class="fv">${axi('pill', 24, 2)}${esc(medicineLines({ medIds: [id] })[0] || id)}<button class="a-btn" data-ax="gx-rem-f-unmed:${esc(id)}">Remove</button></span></div>`).join('')}<div class="frow"><span class="fv"><button class="a-btn" style="margin:0" data-ax="gx-rem-f-pick:med">${axi('plus', 22, 2.4)}Add a medicine</button></span>${medicineList}</div></div>` : '';
+  const photo = `<div class="frow"><span class="l">Photo</span><span class="fv" style="min-height:${form.photo ? 92 : 44}px">${form.photo ? tile({ kind: form.kind, photo: true }, 72) : ''}<button class="a-btn" data-ax="gx-rem-f-photo">${axi('camera', 22, 2.2)}${form.photo ? 'Take it again' : 'Take a photo'}</button></span></div>`;
+  const tell = `<div class="fgrp"><div class="frow" data-ax="gx-rem-f-tell" role="switch" aria-checked="${form.tellCaregiver}" style="display:flex;align-items:center;gap:16px;min-height:76px;padding:10px 26px;cursor:pointer"><span class="a-b" style="flex:1">Tell ${CAREGIVER} if it’s not done</span><span class="a-sw${form.tellCaregiver ? '' : ' off'}"></span></div></div>`;
+  return `<div class="fcol"><div class="fgrp"><div class="frow"><span class="l">What</span><input class="axin" data-axin="gxRemTitle" data-t="rem-what" enterkeyhint="done" value="${esc(form.title)}" placeholder="For example: Morning pills"></div><div class="frow"><span class="l">Kind</span><div style="margin:8px 0 4px">${segment('kind', Object.entries(KINDS).map(([kind, entry]) => [kind, entry.label]))}</div></div>${photo}</div>${medicines}<div class="fgrp">${timeRows}${addTime}<div class="frow"><span class="l">Repeats</span><div style="margin:8px 0 4px">${segment('repeat', REPEATS)}</div></div>${days}${once}</div>${tell}</div>`;
+}
+
+function render() {
+  if (R.form) return formView();
+  const plan = R.detail && planOf(R.detail);
+  if (plan) return detailView(plan);
+  R.detail = null;
+  return listView();
+}
+
+function header() {
+  if (R.form) return { title: R.form.id ? 'Edit reminder' : 'New reminder', back: ['Reminders', 'gx-rem-formcancel'], actions: [{ t: 'Save', ic: 'check', prom: 1, k: 'gx-rem-save', dis: !formReady(R.form) }] };
+  const plan = R.detail && planOf(R.detail);
+  if (plan) return { title: plan.title, back: ['Reminders', 'gx-rem-back'] };
+  return { title: 'Reminders', actions: [{ t: 'Add', ic: 'plus', prom: 1, k: 'gx-rem-add' }] };
+}
+
+function screenState() {
+  if (R.form) {
+    const form = R.form;
+    return `Reminders app: the ${form.id ? 'Edit' : 'New'} reminder form is open (What: “${form.title}”, kind ${KINDS[form.kind].label}, times ${form.times.map(tLab).join(', ')}, repeats ${REPEATS.find(([kind]) => kind === form.repeat)[1]}${form.repeat === 'OnDays' ? ` (${form.days.map((day) => WEEKDAYS[day]).join(', ')})` : ''}, tell ${CAREGIVER} ${form.tellCaregiver ? 'on' : 'off'}). Targets: rem-what = the What box. Margaret taps Save herself.`;
+  }
+  const plan = R.detail && planOf(R.detail);
+  if (plan) return `Reminders app showing one reminder: ${plan.title}, ${scheduleWords(plan)}${plan.medIds.length ? ` (${medicineLines(plan).join(', ')})` : ''}. Buttons: ${answerable(plan) ? 'I did it (rem-done), ' : ''}Not today (rem-skip), Edit (rem-edit), Delete (rem-delete).`;
+  const list = today();
+  return `Reminders app. Today: ${list.map((occurrence) => `${targetOf(occurrence)} = ${occurrence.plan.title} ${tLab(occurrence.at)} (${tabletWord(occurrence)})`).join('; ') || 'nothing'}. All reminders: ${R.plans.map((entry) => `rem-plan-${entry.id} = ${entry.title}, ${scheduleWords(entry)}`).join('; ')}.${R.draft ? ` Draft waiting for her yes: rem-draft = ${R.draft.title}.` : ''}`;
+}
+
+function todayLine() {
+  const list = today();
+  if (!list.length) return 'Reminders today: none.';
+  return `Reminders today (kept apart from appointments): ${list.map((occurrence) => `${occurrence.plan.title} ${tLab(occurrence.at)} (${tabletWord(occurrence)})`).join('; ')}.`;
+}
+
+function summaryFor(day) {
+  const list = occurrencesOn(day).map((occurrence) => ({ ...occurrence, state: sameD(day, D0) ? stateOf(occurrence) : 'Pending' }));
+  if (!list.length) return null;
+  if (!sameD(day, D0)) return { sub: `${list.length === 1 ? '1 reminder' : `${list.length} reminders`} · First at ${tLab(list[0].at)}` };
+  const missed = list.find((occurrence) => occurrence.state === 'Missed');
+  if (missed) return { sub: `${missed.plan.title} not done yet`, alert: true };
+  const answered = list.filter((occurrence) => occurrence.state === 'Done' || occurrence.state === 'Skipped').length;
+  if (answered === list.length) return { sub: 'All done' };
+  const next = list.find((occurrence) => occurrence.state !== 'Done' && occurrence.state !== 'Skipped');
+  const doneCount = list.filter((occurrence) => occurrence.state === 'Done').length;
+  return { sub: `${doneCount} of ${list.length} done · Next: ${next.plan.title} ${next.state === 'Pending' ? `at ${tLab(next.at)}` : tabletWord(next).toLowerCase()}` };
+}
+
+function savePlan(form, addedBy) {
+  const kind = form.kind;
+  const data = {
+    title: form.title.trim(),
+    kind,
+    times: [...new Set(form.times)].sort((a, b) => a - b),
+    repeat: form.repeat === 'OnDays' ? { kind: 'OnDays', days: [...form.days] } : form.repeat === 'Once' ? { kind: 'Once', day: form.day } : { kind: 'Daily' },
+    medIds: kind === 'Medicine' ? [...form.medIds] : [],
+    photo: !!form.photo,
+    tellCaregiver: !!form.tellCaregiver,
+  };
+  const existing = form.id && planOf(form.id);
+  if (existing) {
+    Object.assign(existing, data);
+    return existing;
+  }
+  const plan = { id: `plan${R.nextId++}`, addedBy, ...data };
+  R.plans.push(plan);
+  return plan;
+}
+
+function addMedicine(id) {
+  const entry = MEDICINE_LIBRARY.find(([key]) => key === id);
+  if (entry && !R.medicines[id]) R.medicines[id] = { name: entry[1], dose: entry[2], startOfDay: 30 };
+}
+
+function minutesFrom(text) {
+  if (typeof text === 'number') return Math.max(0, Math.min(1439, Math.round(text)));
+  const match = /^(\d{1,2})(?::(\d{2}))?$/.exec(String(text || '').trim());
+  if (!match) return null;
+  return Math.min(1439, Number(match[1]) * 60 + Number(match[2] || 0));
+}
+
+function fillForm(form, value) {
+  if (value.title) form.title = String(value.title).trim();
+  const kindByLabel = Object.entries(KINDS).find(([kind, entry]) => entry.label === value.kind || kind === value.kind);
+  if (kindByLabel) {
+    form.kind = kindByLabel[0];
+    form.kindChosen = true;
+  } else if (!form.kindChosen) form.kind = guessKind(form.title);
+  const times = (Array.isArray(value.times) ? value.times : value.time ? [value.time] : []).map(minutesFrom).filter((minutes) => minutes !== null);
+  if (times.length) form.times = times.slice(0, MAX_TIMES);
+  const repeat = REPEATS.find(([kind, label]) => label === value.repeat || kind === value.repeat);
+  if (repeat) form.repeat = repeat[0];
+  if (Array.isArray(value.days)) {
+    const days = value.days.map((day) => WEEKDAYS.findIndex((name) => name.toLowerCase().startsWith(String(day).toLowerCase().slice(0, 3)))).filter((day) => day >= 0);
+    if (days.length) {
+      form.days = days;
+      if (!repeat) form.repeat = 'OnDays';
+    }
+  }
+  const [year, month, date] = String(value.date || '').split('-').map(Number);
+  if (year) {
+    form.day = +new Date(year, month - 1, date);
+    if (!repeat) form.repeat = 'Once';
+  }
+  if (Array.isArray(value.medicines)) {
+    const ids = value.medicines.map((name) => (MEDICINE_LIBRARY.find(([, label]) => label.toLowerCase() === String(name).toLowerCase()) || [])[0]).filter(Boolean);
+    ids.forEach(addMedicine);
+    if (ids.length) form.medIds = ids;
+  }
+  if (!form.tellChosen) form.tellCaregiver = form.kind === 'Medicine';
+  return form;
+}
+
+const formFromSpoken = (value) => fillForm(blankForm(), value);
+
+function planPreview(form) {
+  return {
+    id: 'draft',
+    title: form.title,
+    kind: form.kind,
+    times: [...form.times].sort((a, b) => a - b),
+    repeat: form.repeat === 'OnDays' ? { kind: 'OnDays', days: form.days } : form.repeat === 'Once' ? { kind: 'Once', day: form.day } : { kind: 'Daily' },
+    medIds: form.medIds,
+    photo: false,
+    tellCaregiver: form.tellCaregiver,
+    form,
+  };
+}
+
+function setDraft(form) {
+  R.draft = planPreview(form);
+  R.draftAsks = null;
+  if (S.view === 'reminders') {
+    R.form = null;
+    R.detail = null;
+    X._key = null;
+    X.guide = { target: 'rem-draft', kind: 'point' };
+  }
+}
+
+function addDraft() {
+  const form = R.draft.form;
+  const plan = savePlan(form, 'Margaret');
+  R.draft = null;
+  R.draftAsks = null;
+  if (S.view === 'reminders') X.guide = { target: `rem-plan-${plan.id}`, kind: 'confirm' };
+  return plan;
+}
+
+function restartAt(occurrence) {
+  R.clock = occurrence.at;
+  for (const key of [R.outcomes, R.snoozes, R.laters, R.asked, R.setAside]) {
+    for (const id of Object.keys(key)) delete key[id];
+  }
+  settleBefore(occurrence.at);
+  R.asked[occurrence.id] = true;
+}
+
+function pillsAreDue() {
+  const list = today();
+  const pills = list.find((occurrence) => occurrence.plan.kind === 'Medicine' && isOpen(occurrence) && R.asked[occurrence.id]) || list.find((occurrence) => occurrence.plan.kind === 'Medicine');
+  if (!pills) return;
+  if (pills.state === 'Snoozed') {
+    R.clock = R.snoozes[pills.id];
+    R.asked[pills.id] = true;
+    delete R.setAside[pills.id];
+    return;
+  }
+  if (pills.state === 'Reminded' && R.asked[pills.id]) {
+    R.clock = pills.at + MISSED_AFTER;
+    return;
+  }
+  restartAt(pills);
+}
+
+function susanAddsReminder() {
+  let plan = R.plans.find((entry) => entry.title === 'Evening pills');
+  if (!plan) {
+    plan = { id: `plan${R.nextId++}`, title: 'Evening pills', kind: 'Medicine', times: [1200], repeat: { kind: 'Daily' }, medIds: ['metformin'], photo: true, tellCaregiver: true, addedBy: CAREGIVER };
+    R.plans.push(plan);
+  }
+  R.family = { planId: plan.id, title: plan.title, line: scheduleWords(plan), state: 'Told', at: now() };
+  G.axTell(`${CAREGIVER} added the reminder “${plan.title}” (${scheduleWords(plan)}) from her phone. Mention it only if Margaret opens you or asks what’s new.`, `${CAREGIVER} added ${plan.title}.`);
+}
+
+LAYER.card('reminders', { glance });
+
+LAYER.view('reminders', { title: 'Reminders', icon: 'bell', render, header, state: screenState });
+
+LAYER.sheet('reminder-due', { rank: 2, render: dueSheet });
+
+LAYER.dialog('reminder-delete', () => {
+  const plan = S.view === 'reminders' && R.deleting && planOf(R.deleting);
+  if (!plan) return '';
+  const repeats = plan.repeat.kind !== 'Once';
+  const buttons = repeats
+    ? `<button class="a-btn warn" data-ax="gx-rem-delone:${esc(plan.id)}">${axi('trash', 22, 2.2)}Delete only this one</button><button class="a-btn warn" data-ax="gx-rem-delall:${esc(plan.id)}">${axi('trash', 22, 2.2)}Delete every one</button>`
+    : `<button class="a-btn warn" data-ax="gx-rem-delall:${esc(plan.id)}">${axi('trash', 22, 2.2)}Delete it</button>`;
+  return `<h3 class="a-h" style="font-size:30px;line-height:38px">Delete ${esc(plan.title)}?</h3><div class="a-b" style="margin-top:8px;color:var(--gx-muted-foreground)">${repeats ? `It repeats ${esc(repeatWords(plan).toLowerCase())}.` : `${esc(dLong(new Date(plan.repeat.day)))} at ${esc(tLab(plan.times[0]))}.`}</div><div class="a-btns">${buttons}<button class="a-btn" data-ax="gx-rem-keep">Keep it</button></div>`;
+});
+
+LAYER.notice('reminder-family', {
+  order: 20,
+  when: () => (R.family && R.family.state === 'Told' && planOf(R.family.planId)
+    ? { t: `${CAREGIVER} added ${R.family.title}`, l: R.family.line, i: axi('bell', 30, 2.2), b: [['Close', 'gx-rem-family-seen', true], ['Take it off', 'gx-rem-family-off']], x: 'gx-rem-family-seen' }
+    : null),
+});
+
+LAYER.sleepLine(10, () => {
+  const waiting = today().find(isOpen);
+  return waiting ? { text: `${waiting.plan.title} · not done yet`, icon: 'bell' } : null;
+});
+
+const act = (name, handler) => LAYER.act(`rem-${name}`, handler);
+
+function changeForm(change) {
+  if (R.form) change(R.form);
+}
+
+act('add', () => {
+  R.form = blankForm();
+  R.pick = null;
+  X._key = null;
+});
+act('open', (id) => {
+  R.detail = id;
+  if (R.family && R.family.planId === id && R.family.state === 'Told') R.family = { ...R.family, state: 'Seen', at: now() };
+  X._key = null;
+});
+act('back', () => {
+  R.detail = null;
+  X._key = null;
+});
+act('done', (id) => {
+  const occurrence = findOccurrence(id);
+  if (occurrence && isOpen(occurrence)) {
+    closeNotice();
+    markDone(occurrence, 'Margaret');
+  }
+});
+act('later', (id) => {
+  const occurrence = findOccurrence(id);
+  const until = occurrence && laterUntil(occurrence);
+  if (!until) return;
+  R.snoozes[id] = until;
+  R.laters[id] = (R.laters[id] || 0) + 1;
+  R.asked[id] = false;
+});
+act('setaside', (id) => {
+  R.setAside[id] = true;
+});
+act('skip', (planId) => {
+  const plan = planOf(planId);
+  const open = today().filter((occurrence) => occurrence.plan === plan && (occurrence.state === 'Pending' || isOpen(occurrence)));
+  if (!open.length) return;
+  remember('skip');
+  for (const occurrence of open) R.outcomes[occurrence.id] = { state: 'Skipped', at: now(), by: 'Margaret' };
+  tellWithUndo('Skipped today', plan.title);
+  G.axTell(`Margaret said not today to “${plan.title}”.`, `You skipped ${plan.title.toLowerCase()} today.`);
+});
+act('undo', () => {
+  if (!R.undo) return;
+  Object.assign(R, JSON.parse(R.undo.state));
+  R.undo = null;
+  closeNotice();
+});
+act('edit', (id) => {
+  const plan = planOf(id);
+  if (!plan) return;
+  R.form = formFromPlan(plan);
+  R.pick = null;
+  X._key = null;
+});
+act('delete', (id) => {
+  R.deleting = id;
+});
+act('keep', () => {
+  R.deleting = null;
+});
+act('delone', (id) => {
+  const plan = planOf(id);
+  R.deleting = null;
+  if (!plan) return;
+  remember('delete');
+  for (const occurrence of today().filter((entry) => entry.plan === plan && !R.outcomes[entry.id])) R.outcomes[occurrence.id] = { state: 'Skipped', at: now(), by: 'Margaret' };
+  R.detail = null;
+  X._key = null;
+  tellWithUndo('Deleted', `${plan.title}, only today`);
+});
+act('delall', (id) => {
+  const plan = planOf(id);
+  R.deleting = null;
+  if (!plan) return;
+  remember('delete');
+  R.plans = R.plans.filter((entry) => entry !== plan);
+  R.detail = null;
+  X._key = null;
+  tellWithUndo('Deleted', plan.title);
+  G.axTell(`Margaret deleted the reminder “${plan.title}”.`, `You deleted ${plan.title}.`);
+});
+act('formcancel', () => {
+  R.form = null;
+  R.pick = null;
+  X._key = null;
+});
+act('save', () => {
+  const form = R.form;
+  if (!form || !formReady(form)) return;
+  const plan = savePlan(form, 'Margaret');
+  R.form = null;
+  R.pick = null;
+  R.detail = form.id ? plan.id : null;
+  X._key = null;
+  if (!form.id) X.guide = { target: `rem-plan-${plan.id}`, kind: 'confirm' };
+  LAYER.tell({ t: 'Saved', l: `${plan.title} · ${scheduleWords(plan)}` });
+  G.axTell(`Margaret ${form.id ? 'changed' : 'added'} the reminder “${plan.title}” (${scheduleWords(plan)}) herself.`, `You saved ${plan.title}.`);
+});
+act('f-kind', (kind) => changeForm((form) => {
+  form.kind = kind;
+  form.kindChosen = true;
+  if (!form.tellChosen) form.tellCaregiver = kind === 'Medicine';
+}));
+act('f-repeat', (repeat) => changeForm((form) => {
+  form.repeat = repeat;
+  R.pick = null;
+}));
+act('f-day', (value) => changeForm((form) => {
+  const day = Number(value);
+  form.days = form.days.includes(day) ? form.days.filter((entry) => entry !== day) : [...form.days, day];
+}));
+act('f-pick', (which) => {
+  R.pick = R.pick === which ? null : which;
+  G.render();
+  const page = document.getElementById('apg');
+  const list = page.querySelector('.apop');
+  if (list) {
+    const below = list.getBoundingClientRect().bottom - page.getBoundingClientRect().bottom;
+    const scale = page.getBoundingClientRect().height / page.offsetHeight || 1;
+    if (below > 0) page.scrollTop += below / scale + 24;
+  }
+  return false;
+});
+act('f-time', (value) => changeForm((form) => {
+  const [index, minutes] = value.split(':').map(Number);
+  form.times[index] = minutes;
+  R.pick = null;
+}));
+act('f-untime', (index) => changeForm((form) => {
+  form.times.splice(Number(index), 1);
+  R.pick = null;
+}));
+act('f-addtime', () => changeForm((form) => {
+  const last = form.times[form.times.length - 1];
+  form.times.push(Math.min(LAST_PICK_TIME, last + 240));
+  R.pick = null;
+}));
+act('f-date', (value) => changeForm((form) => {
+  form.day = Number(value);
+  R.pick = null;
+}));
+act('f-med', (id) => changeForm((form) => {
+  addMedicine(id);
+  if (!form.medIds.includes(id)) form.medIds.push(id);
+  R.pick = null;
+}));
+act('f-unmed', (id) => changeForm((form) => {
+  form.medIds = form.medIds.filter((entry) => entry !== id);
+}));
+act('f-photo', () => changeForm((form) => {
+  form.photo = true;
+}));
+act('f-tell', () => changeForm((form) => {
+  form.tellCaregiver = !form.tellCaregiver;
+  form.tellChosen = true;
+}));
+act('refill', (medId) => {
+  const refills = LAYER.need('refills');
+  if (refills && refills.open) refills.open(medId);
+  else LAYER.open('delivery');
+});
+act('family-seen', () => {
+  if (R.family) R.family = { ...R.family, state: 'Seen', at: now() };
+});
+act('family-off', () => {
+  if (!R.family) return;
+  remember('family');
+  const plan = planOf(R.family.planId);
+  R.plans = R.plans.filter((entry) => entry !== plan);
+  R.family = { ...R.family, state: 'TakenOff', at: now() };
+  tellWithUndo('Taken off', plan ? plan.title : R.family.title);
+  G.axTell(`Margaret took off the reminder “${R.family.title}” that ${CAREGIVER} added.`, `You took off ${R.family.title}.`);
+});
+
+document.addEventListener('input', (event) => {
+  const input = event.target.closest && event.target.closest('[data-axin="gxRemTitle"]');
+  if (!input || !R.form) return;
+  R.form.title = input.value;
+  if (!R.form.kindChosen) {
+    const kind = guessKind(input.value);
+    if (kind !== R.form.kind) {
+      R.form.kind = kind;
+      if (!R.form.tellChosen) R.form.tellCaregiver = kind === 'Medicine';
+      G.render();
+      return;
+    }
+  }
+  const save = document.querySelector('#ahdr [data-ax="gx-rem-save"]');
+  if (save) save.setAttribute('aria-disabled', String(!formReady(R.form)));
+});
+
+document.addEventListener('click', (event) => {
+  if (!R.pick || !event.target.isConnected || event.target.closest('.apop') || event.target.closest('[data-ax^="gx-rem-f-pick"]')) return;
+  R.pick = null;
+  G.render();
+});
+
+LAYER.scenario('Pills are due', pillsAreDue);
+LAYER.scenario('Susan adds a reminder', susanAddsReminder);
+
+LAYER.hook('axState', (original) => function reminderContext() {
+  return `${original.apply(this, arguments)} ${todayLine()}`;
+});
+
+LAYER.rule('*', 'Reminders (pills, water, walks, chores) live in the Reminders app ("reminders"), apart from appointments; never put one in the calendar. To set one, draft it: "reminder": {"draft": {"title": "Morning pills", "kind": "Pills" | "Water" | "Meal" | "Walk" | "Other", "times": ["08:00"], "repeat": "Every day" | "Some days" | "Once", "days": ["Monday"] (Some days only), "date": "YYYY-MM-DD" (Once only), "medicines": ["Lisinopril"] (Pills only)}}. It shows as "Not added yet · Grace is asking you"; ask "Shall I add it?" with chips "Yes, add it", "Change the time", "No". Only after she says yes send "reminder": {"add": true}; after no, {"cancel": true}. Never say a reminder is set before it is added.');
+LAYER.rule('*', 'When Margaret says she did a reminder that is due or not done yet ("I took them", "I did it"), send "reminder": {"done": true}; "later" or "remind me again" while one is due: {"later": true}. Reminders keep working without the internet.');
+LAYER.rule('reminders', 'Rows: tapping a row opens that reminder. In one reminder, “I did it” (rem-done) answers today’s, “Not today” (rem-skip) skips today, Edit and Delete change it. Point at what she should tap; never delete for her.');
+LAYER.rule('reminders', 'With the New or Edit reminder form open you may fill it: "reminder": {"form": {"title", "kind", "times", "repeat", "days", "medicines"}} (same values as a draft); then point at Save (kind "instruction", "Tap Save"). Margaret taps Save herself.');
+LAYER.rule('reminders', 'Refills: a medicine with a week or less left shows “Refill”. That opens the one refill; you never order it.');
+
+LAYER.apply('reminder', (value) => {
+  const said = [];
+  if (value.form && R.form && S.view === 'reminders') {
+    fillForm(R.form, value.form);
+    X.guide = { target: 'rem-what', kind: 'point' };
+  }
+  if (value.draft && value.draft.title) setDraft(formFromSpoken(value.draft));
+  if (value.cancel && R.draft) R.draft = null;
+  if (value.add && R.draft) said.push(`Added ${addDraft().title}`);
+  if (value.done) {
+    const open = today().find(isOpen);
+    if (open) {
+      markDone(open, 'Margaret');
+      said.push(`${open.plan.title}: done`);
+    }
+  }
+  if (value.later) {
+    const due = dueOccurrence();
+    const until = due && laterUntil(due);
+    if (until) {
+      R.snoozes[due.id] = until;
+      R.laters[due.id] = (R.laters[due.id] || 0) + 1;
+      R.asked[due.id] = false;
+      said.push(`Asks again at ${shortTime(until)}`);
+    }
+  }
+  return said;
+});
+
+const NUMBER_WORDS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, noon: 12 };
+
+function spokenTime(text) {
+  const match = /\b(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|noon)(?::(\d{2}))?\s*(a\.?m\.?|p\.?m\.?|o['’]?clock)?\b/i.exec(text);
+  if (!match || (!match[3] && !/\bat\b|time/i.test(text) && !/^\s*\S+\s*$/.test(text))) return null;
+  let hour = NUMBER_WORDS[match[1].toLowerCase()] || Number(match[1]);
+  if (hour < 1 || hour > 12) return null;
+  const half = String(match[3] || '').toLowerCase();
+  if (half.startsWith('p') && hour < 12) hour += 12;
+  else if (half.startsWith('a') && hour === 12) hour = 0;
+  else if (!half.startsWith('a') && !half.startsWith('p') && hour < 7) hour += 12;
+  return hour * 60 + Number(match[2] || 0);
+}
+
+function draftFromWords(text) {
+  const appointment = X.cal.events.find((event) => event.id === 1);
+  if (/glasses/.test(text) && appointment) {
+    return formFromSpoken({ title: `Bring your glasses to ${appointment.who || 'the doctor'}`, kind: 'Other', times: ['09:00'], repeat: 'Once', date: `${appointment.day.getFullYear()}-${appointment.day.getMonth() + 1}-${appointment.day.getDate()}` });
+  }
+  const match = /remind me (?:to |about )?(.+?)(?:\s+(?:at|every|on|tomorrow|today)\b.*)?$/i.exec(text);
+  if (!match) return null;
+  const form = blankForm();
+  form.title = withCapital(match[1].replace(/[.?!]+$/, '').replace(/^(my|the)\s+/i, ''));
+  form.kind = guessKind(form.title);
+  form.tellCaregiver = form.kind === 'Medicine';
+  const time = spokenTime(text);
+  if (time !== null) form.times = [time];
+  if (/tomorrow/i.test(text)) {
+    form.repeat = 'Once';
+    form.day = +addD(D0, 1);
+  } else if (/today|tonight/i.test(text)) {
+    form.repeat = 'Once';
+    form.day = +D0;
+  }
+  return form;
+}
+
+const whenWords = (plan) => (plan.repeat.kind === 'Once' ? `${relativeDay(new Date(plan.repeat.day))} at ${tLab(plan.times[0])}` : scheduleWords(plan).toLowerCase());
+
+LAYER.canned((lower, text) => {
+  if (R.draft) {
+    if (/^\s*(yes|yes, add it|add it|please do)\b/.test(lower)) {
+      const plan = addDraft();
+      G.render();
+      return `Added. I’ll remind you: ${plan.title.toLowerCase()}, ${whenWords(plan)}.`;
+    }
+    if (/^\s*(no|don.t|never mind)\b/.test(lower)) {
+      R.draft = null;
+      G.render();
+      return 'All right, I won’t add it.';
+    }
+    if (/change the time/.test(lower)) {
+      R.draftAsks = 'time';
+      return 'What time should I remind you?';
+    }
+    const time = R.draftAsks === 'time' ? spokenTime(`at ${text}`) : null;
+    if (time !== null) {
+      R.draft.form.times = [time];
+      setDraft(R.draft.form);
+      G.render();
+      return `${R.draft.title}, ${whenWords(R.draft)}. Shall I add it?`;
+    }
+  }
+  if (/remind me|glasses/.test(lower)) {
+    const form = draftFromWords(lower);
+    if (!form || !form.title) return 'What should I remind you about?';
+    setDraft(form);
+    G.render();
+    return `${R.draft.title}, ${whenWords(R.draft)}. Shall I add it?`;
+  }
+  if (/\b(i did it|i took (them|it|my))\b/.test(lower)) {
+    const open = today().find(isOpen);
+    if (!open) return null;
+    markDone(open, 'Margaret');
+    G.render();
+    return `Got it. ${open.plan.title}, done.`;
+  }
+  if (/did i take|my pills|my medicine/.test(lower)) {
+    const pills = today().filter((occurrence) => occurrence.plan.kind === 'Medicine');
+    const last = [...pills].reverse().find((occurrence) => occurrence.state !== 'Pending');
+    if (!last) return pills.length ? `Your first pills today are at ${tLab(pills[0].at)}.` : 'You have no pills set for today.';
+    if (last.state === 'Done') return `Yes. You took your ${last.plan.title.toLowerCase()} at ${tLab(R.outcomes[last.id].at)}.`;
+    if (last.state === 'Skipped') return `You skipped your ${last.plan.title.toLowerCase()} today.`;
+    return `Not yet. Your ${last.plan.title.toLowerCase()} were at ${tLab(last.at)}.`;
+  }
+  if (/\breminders?\b/.test(lower)) {
+    const summary = summaryFor(D0);
+    return summary ? `Your reminders today: ${summary.sub.replace(' · ', '. ')}.` : 'You have no reminders today.';
+  }
+  return null;
+});
+
+LAYER.provide('reminders', {
+  today: () => today().map((occurrence) => ({ id: occurrence.id, planId: occurrence.plan.id, title: occurrence.plan.title, kind: occurrence.plan.kind, at: occurrence.at, state: occurrence.state, tablet: tabletWord(occurrence), companion: companionWord(occurrence, X.online), tellCaregiver: occurrence.plan.tellCaregiver })),
+  plans: () => R.plans.map((plan) => ({ ...plan, schedule: scheduleWords(plan), medicines: medicineLines(plan) })),
+  medicines: () => Object.entries(R.medicines).map(([id, medicine]) => ({ id, ...medicine, left: supplyNow(id), daysLeft: daysLeft(id) })),
+  addSupply: (medId, count) => {
+    if (R.medicines[medId]) R.medicines[medId].startOfDay += count;
+  },
+  addFromCaregiver: susanAddsReminder,
+  doneByCaregiver: (id) => {
+    const occurrence = findOccurrence(id);
+    if (occurrence && isOpen(occurrence)) R.outcomes[id] = { state: 'Done', at: now(), by: CAREGIVER };
+  },
+  family: () => R.family,
+  summary: summaryFor,
+  open: (planId) => {
+    R.detail = planId || null;
+    R.form = null;
+    LAYER.open('reminders');
+  },
+});
+
+settleBefore(now());
