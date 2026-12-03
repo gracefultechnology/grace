@@ -2,24 +2,10 @@ import { useCallback, useImperativeHandle, useRef, useState, type ComponentProps
 import { ArrowUp } from "lucide-react";
 import { cn } from "../lib/cn.ts";
 import { Button } from "./Button.tsx";
+import { rowAction } from "./FieldGroup.tsx";
+import { secretFieldLabels, type SecretFieldLabels } from "./taskLabels.ts";
 
-export type SecretFieldLabels = {
-  placeholder: string;
-  show: string;
-  hide: string;
-  showName: string;
-  hideName: string;
-  send: string;
-};
-
-export const secretFieldLabels: SecretFieldLabels = {
-  placeholder: "Password",
-  show: "Show",
-  hide: "Hide",
-  showName: "Show password",
-  hideName: "Hide password",
-  send: "Send",
-};
+export type { SecretFieldLabels };
 
 /** How a form whose own button sends the secret asks the field for it. */
 export type SecretFieldHandle = { submit: () => void };
@@ -42,6 +28,8 @@ export type SecretFieldProps = Omit<ComponentProps<"div">, "onSubmit"> & {
   handle?: Ref<SecretFieldHandle>;
   /** Associates an external `Label`'s `htmlFor` with the password input. */
   id?: string;
+  /** `capsule` stands alone; `row` is the value of a `FieldRow` in a `FieldGroup`, with Show as a word at its end. */
+  variant?: "capsule" | "row";
 };
 
 /**
@@ -50,7 +38,7 @@ export type SecretFieldProps = Omit<ComponentProps<"div">, "onSubmit"> & {
  * goes.
  * @design packages/design-system/design.md#grace
  */
-export function SecretField({ id, label, onSubmit, onEmptySubmit, autoFocus, labels: words, send = true, onFilledChange, handle, className, ...props }: SecretFieldProps) {
+export function SecretField({ id, variant = "capsule", label, onSubmit, onEmptySubmit, autoFocus, labels: words, send = true, onFilledChange, handle, className, ...props }: SecretFieldProps) {
   const labels = { ...secretFieldLabels, ...words };
   const inputRef = useRef<HTMLInputElement>(null);
   const [shown, setShown] = useState(false);
@@ -75,9 +63,10 @@ export function SecretField({ id, label, onSubmit, onEmptySubmit, autoFocus, lab
     event.preventDefault();
     submit();
   };
+  const row = variant === "row";
   return (
-    <div className={cn("flex items-end gap-2 font-sans", className)} {...props}>
-      <div className="flex h-16 min-w-0 flex-1 items-center gap-2 rounded-full bg-glass/62 pr-1 pl-6 shadow-capsule backdrop-blur-capsule backdrop-saturate-160 focus-within:shadow-field-focus">
+    <div className={cn("flex items-end gap-2 font-sans", row && "min-w-0 flex-1", className)} {...props}>
+      <div className={row ? "flex min-w-0 flex-1 items-center gap-3" : "flex h-16 min-w-0 flex-1 items-center gap-2 rounded-full bg-glass/62 pr-1 pl-6 shadow-capsule backdrop-blur-capsule backdrop-saturate-160 focus-within:shadow-field-focus"}>
         <input
           id={id}
           ref={holdUntilGone}
@@ -93,15 +82,18 @@ export function SecretField({ id, label, onSubmit, onEmptySubmit, autoFocus, lab
           autoFocus={autoFocus}
           onKeyDown={send ? enter : undefined}
           onInput={(event) => onFilledChange?.(event.currentTarget.value !== "")}
-          className="m-0 h-8 min-w-0 flex-1 border-0 bg-transparent p-0 font-sans text-lead leading-8 font-medium text-grace-ink caret-primary outline-none placeholder:tracking-normal placeholder:text-placeholder placeholder:opacity-100 [&[type=password]]:tracking-[.2em]"
+          className={cn(
+            "m-0 min-w-0 flex-1 border-0 bg-transparent p-0 font-sans caret-primary outline-none placeholder:tracking-normal [&[type=password]]:tracking-[.2em]",
+            row ? "h-11 text-body-lg leading-none font-normal text-foreground placeholder:text-field-placeholder" : "h-8 text-lead leading-8 font-medium text-grace-ink placeholder:text-placeholder placeholder:opacity-100",
+          )}
         />
         <Button
-          variant="plain"
+          variant={row ? "tinted" : "plain"}
           size="compact"
           aria-label={shown ? labels.hideName : labels.showName}
           onPointerDown={(event) => event.preventDefault()}
           onClick={() => setShown((value) => !value)}
-          className="px-5 text-grace-ink"
+          className={row ? rowAction : "px-5 text-grace-ink"}
         >
           {shown ? labels.hide : labels.show}
         </Button>

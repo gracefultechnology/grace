@@ -1,4 +1,5 @@
 // spec/app/workspace.md, "Story: Follow one reviewed plan across apps"; spec/app/surface.md, "Story: Use the website under Grace's controls"
+import { sentBy } from "./actors.auth.vibe"
 import { Machine as WebsiteRequests } from "../gen/app__websiteRequests.effect.vibe"
 import { WebsiteTask } from "./websiteTask.vibe"
 import { Machine as Setup } from "../gen/app__setup.effect.vibe"
@@ -316,7 +317,7 @@ function linkGuidance({ native, fixture, page, website, workspace, setup, recove
       const sameAccount = witnessed && (tryPromise(() => shown.account.current()) catch () => false)
       if (active !== shown) return false
       if (sameAccount && (try currentContext())?.key === start.key) {
-        const accepted = workspace.send({ type: "confirmGuidedNameCorrection", correction }, "Person") catch () => undefined
+        const accepted = workspace.send({ type: "confirmGuidedNameCorrection", correction }, sentBy("Person")) catch () => undefined
         if (accepted !== undefined) {
           try recovery.keepProgress()
           return true
@@ -458,7 +459,7 @@ function linkGuidance({ native, fixture, page, website, workspace, setup, recove
           const correction: GuidedNameCorrection = { ...start.step, owner: start.owner, loadVersion: start.loadVersion,
             documentId: current.documentId, url: start.url.href, href: node.href, original: start.target, label: node.label, witness: { tag: "PublicLinkName" } }
           const offered = hasPublicName(current, start.url, node.label, node.href)
-            ? (workspace.send({ type: "offerGuidedNameCorrection", correction }, "Host") catch () => undefined) : undefined
+            ? (workspace.send({ type: "offerGuidedNameCorrection", correction }, sentBy("Host")) catch () => undefined) : undefined
           const alternateHref = offered === undefined ? undefined : node.href
           const menuGuide = { id: start.id, key: start.key, account, alternateHref, branch: [...branch] }
           active = menuGuide
@@ -493,7 +494,7 @@ function linkGuidance({ native, fixture, page, website, workspace, setup, recove
           }
           continue
         }
-        const recorded = workspace.send({ type: "setGuidedLink", link: { ...start.step, url: winner.href } }, "Host") catch () => undefined
+        const recorded = workspace.send({ type: "setGuidedLink", link: { ...start.step, url: winner.href } }, sentBy("Host")) catch () => undefined
         if (recorded === undefined || (try currentContext())?.key !== start.key) {
           page.clearGuide(start.id) catch () => undefined
           return changed
@@ -638,7 +639,7 @@ export const browserGuide = (native: boolean, fixture?: GuideDecision) => Layer.
     const recorded = workspace.send({ type: "stageGuidedRecord", selection: {
       ...start.step, browserRevision: start.browserRevision, loadVersion: start.loadVersion, documentId: current.documentId,
       domRevision: current.domRevision, key: nonce, coverage: { observed: records.length, total: current.total }, matches: 1
-    } }, "Host") catch () => undefined
+    } }, sentBy("Host")) catch () => undefined
     if (recorded === undefined || !(try stillHere())) {
       page.clearGuide(start.id) catch () => undefined
       return changed
@@ -690,7 +691,7 @@ export const browserGuide = (native: boolean, fixture?: GuideDecision) => Layer.
         report: { owner: current.step.owner, task: current.step.task, version: current.step.version,
           deviceVersion: current.step.deviceVersion, browserRevision: current.browserRevision, step: current.outcome, ...receipt },
         key: picked.key, tabId: current.step.tabId, documentId: detail.documentId, loadVersion: current.loadVersion
-      } }, "Host") catch () => undefined
+      } }, sentBy("Host")) catch () => undefined
       if (recorded === undefined) return "Refused"
       selectedRecord = undefined
       try recovery.keepProgress()

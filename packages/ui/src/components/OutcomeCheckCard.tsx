@@ -1,31 +1,10 @@
 import { cn } from "../lib/cn.ts";
 import { Button } from "./Button.tsx";
 import { Panel, type PanelProps } from "./Panel.tsx";
-import { bookingStatusLabels, PaymentStatusBadge, paymentStatusLabels, type PaymentStatusBadgeProps, type PaymentStatusLabels } from "./PaymentStatusBadge.tsx";
+import { PaymentStatusBadge, type PaymentStatusBadgeProps } from "./PaymentStatusBadge.tsx";
+import type { OutcomeCheckLabels } from "./taskLabels.ts";
 
-export type OutcomeCheckLabels = {
-  title: string;
-  message: string;
-  check: string;
-  open: string;
-  retrySave: string;
-  status: PaymentStatusLabels;
-};
-
-export const billCheckLabels: OutcomeCheckLabels = {
-  title: "Let’s check whether it went through",
-  message: "Please don’t pay again until you’ve checked {site}.",
-  check: "Check again",
-  open: "Open {site}",
-  retrySave: "Try saving again",
-  status: paymentStatusLabels,
-};
-
-export const bookingCheckLabels: OutcomeCheckLabels = {
-  ...billCheckLabels,
-  message: "Please don’t book again until you’ve checked {site}.",
-  status: bookingStatusLabels,
-};
+export type { OutcomeCheckLabels };
 
 export type OutcomeCheckCardProps = Omit<PanelProps, "variant" | "children" | "title"> & {
   /** The task's website: "chase.com". */

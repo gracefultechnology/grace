@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 // spec/app/execution.md, "Story: Get help on the website I chose"; spec/app/taskKinds.md, "Story: Ask every kind the same questions"; spec/app/commitment.md, "Story: Review and authorize the exact payment"; spec/app/workspace.md, "Starting a task on the already-loaded page keeps that page open"; spec/app/workspace.md, "Tapping Approve on the review authorizes the exact current commitment"; spec/app/workspace.md, "Correlated website progress is observed without asking the person to resume"
+import { sentBy } from "../src/actors.auth.vibe"
 import { assert, it } from "@effect/vitest"
 import { Schema } from "effect"
 import { activeTab, tabUrl } from "../gen/app__browser.effect.vibe"
@@ -61,16 +62,16 @@ function walkthroughLayer(fakePage: ReturnType<typeof stubNativePage>) {
 effect function openWalkthroughTab(url: string, microphone: boolean, collapse = false) {
   const desk = try Workspaces
   const guide = try Walkthrough
-  try desk.send({ type: "setAvailability", availability: { connection: "Online", reasoning: true, microphone, observation: false } }, "Host")
-  try desk.send({ type: "changeLifecycle", lifecycle: "StartupSucceeded" }, "Host")
-  try desk.send({ type: "openGrace" }, "Person")
-  if (collapse) try desk.send({ type: "interact", input: { tag: "Resize", expanded: false } }, "Person")
-  try desk.send({ type: "visit", destination: "Browser" }, "Person")
+  try desk.send({ type: "setAvailability", availability: { connection: "Online", reasoning: true, microphone, observation: false } }, sentBy("Host"))
+  try desk.send({ type: "changeLifecycle", lifecycle: "StartupSucceeded" }, sentBy("Host"))
+  try desk.send({ type: "openGrace" }, sentBy("Person"))
+  if (collapse) try desk.send({ type: "interact", input: { tag: "Resize", expanded: false } }, sentBy("Person"))
+  try desk.send({ type: "visit", destination: "Browser" }, sentBy("Person"))
   const afterVisit = try desk.get()
-  try desk.send({ type: "setBrowserObservation", choice: { allowed: true, deviceVersion: afterVisit.device.contextVersion, browserRevision: afterVisit.browser.revision } }, "Person")
-  try desk.send({ type: "changePage", browserInput: { tag: "Navigate", url } }, "Person")
+  try desk.send({ type: "setBrowserObservation", choice: { allowed: true, deviceVersion: afterVisit.device.contextVersion, browserRevision: afterVisit.browser.revision } }, sentBy("Person"))
+  try desk.send({ type: "changePage", browserInput: { tag: "Navigate", url } }, sentBy("Person"))
   const preLoad = try desk.get()
-  try desk.send({ type: "receiveLoad", loadReport: { id: preLoad.browser.tabs[0].id, version: preLoad.browser.revision, result: "Loaded", secure: true, endedAt: url } }, "Host")
+  try desk.send({ type: "receiveLoad", loadReport: { id: preLoad.browser.tabs[0].id, version: preLoad.browser.revision, result: "Loaded", secure: true, endedAt: url } }, sentBy("Host"))
   return { desk, guide }
 }
 
@@ -91,9 +92,9 @@ effect function reportCorrelatedLoad(desk: Workspaces.Shape, kind: "OrdinaryProg
     attempt: commitment.attempt,
   }
   if (!canReceiveProgress(w, progress, "Host")) return
-  const moved = try Effect.orDie(desk.send({ type: "receiveProgress", progress }, "Host"))
+  const moved = try Effect.orDie(desk.send({ type: "receiveProgress", progress }, sentBy("Host")))
   const tab = activeTab(moved.state.browser)
-  try Effect.orDie(desk.send({ type: "receiveLoad", loadReport: { id: tab.id, version: tab.loadVersion, result: "Loaded", secure: true, endedAt: destination } }, "Host"))
+  try Effect.orDie(desk.send({ type: "receiveLoad", loadReport: { id: tab.id, version: tab.loadVersion, result: "Loaded", secure: true, endedAt: destination } }, sentBy("Host")))
 }
 
 it.live("Get help on the website I chose: walkthrough enforces consequence tiers, dark-pattern flags, person-only handoff, and explicit commitment approval", () => effect {
@@ -191,7 +192,7 @@ it.live("Get help on the website I chose: walkthrough enforces consequence tiers
       },
       evidence: "https://payments.portal.example/checkout",
     })
-    try desk.send({ type: "talk" }, "Person")
+    try desk.send({ type: "talk" }, sentBy("Person"))
     const listening = try desk.get()
     const approved = try guide.approveCommitment(listening.assistant.conversation.generation, "yes, pay $84.12")
     const trace = try guide.trajectory()

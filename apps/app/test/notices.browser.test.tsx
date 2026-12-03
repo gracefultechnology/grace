@@ -1,4 +1,5 @@
 // spec/app/notices.md, "Story: See one message at a time, in the order things happened"; spec/app/notices.md, "A toast stays its whole lifetime unless the person closes it or acts"; spec/app/notices.md, "Coming back online is told once, in a toast"; spec/app/notices.md, "No notice shows over a commitment review or a website's question"
+import { sentBy } from "../src/actors.auth.vibe";
 import { Effect, ManagedRuntime, Stream } from "effect";
 import { act } from "react";
 import { beforeAll, describe, expect, it, onTestFinished } from "vitest";
@@ -40,13 +41,13 @@ describe('spec/app/notices.md, "Story: See one message at a time, in the order t
     await reach(false);
     await expect.poll(connectivity).toBe("Offline");
     await reach(true);
-    await expect.element(page.getByRole("status").filter({ hasText: "Back online" })).toBeVisible();
+    await expect.element(page.getByRole("status").filter({ hasText: "Back online. Grace can talk again." })).toBeVisible();
 
     await notices((host) => Effect.all([host.raise({ source: "Settings", offer: "Undo", subject: "Text size changed" }), host.raise({ source: "Files", offer: "NoOffer", subject: "Saved to Files" })]));
     await act(() => userEvent.click(page.getByRole("button", { name: "Undo" })));
     await notices((host) => host.act(1));
     await expect.poll(() => ({ toasts, replies }), { timeout: 15_000 }).toEqual({
-      toasts: [null, "Back online", "Text size changedUndo", "Saved to Files", null],
+      toasts: [null, "Back online. Grace can talk again.", "Text size changedUndo", "Saved to Files", null],
       replies: [
         { _tag: "Closed", notice: { id: 0, source: "Connectivity", offer: "NoOffer", subject: "online" } },
         { _tag: "Undo", notice: { id: 1, source: "Settings", offer: "Undo", subject: "Text size changed" } },
@@ -54,7 +55,7 @@ describe('spec/app/notices.md, "Story: See one message at a time, in the order t
       ],
     });
 
-    const question = (event: ProposalEvent, by: "Grace" | "Host") => runtime.runPromise(Effect.flatMap(Effect.service(Proposals), (p) => p.send(event, by)));
+    const question = (event: ProposalEvent, by: "Grace" | "Host") => runtime.runPromise(Effect.flatMap(Effect.service(Proposals), (p) => p.send(event, sentBy(by))));
     const covered = () => runtime.runPromise(Effect.flatMap(Effect.service(Notices), (n) => Effect.map(n.get(), (x) => x.blocked)));
     const spoken = { generation: 1, workVersion: 1, origin: "Spoken" } as const;
     await question({ type: "propose", ask: addVisit, request: spoken, now: spoken }, "Grace");

@@ -1,6 +1,7 @@
 import { expect, within } from "storybook/test";
 import type { ComponentMeta } from "vibestack/stories";
-import { bookingStatusLabels, type PaymentStatusBadgeProps } from "./PaymentStatusBadge.tsx";
+import type { PaymentStatusBadgeProps } from "./PaymentStatusBadge.tsx";
+import { bookingStatusLabels } from "./taskLabels.ts";
 
 export const meta: ComponentMeta<PaymentStatusBadgeProps> = {
   args: { status: "scheduled", date: "Nov 12", company: "Chase", reference: "4F7K-22Q" },

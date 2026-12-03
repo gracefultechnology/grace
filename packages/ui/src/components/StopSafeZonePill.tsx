@@ -1,7 +1,7 @@
 import type { ComponentProps } from "react";
 import { OctagonX, X } from "lucide-react";
 import { cn, focusRing } from "../lib/cn.ts";
-import { press } from "./Button.tsx";
+import { press } from "./buttonStyles.ts";
 
 export type StopSafeZoneKind = "stop-sharing" | "emergency-cancel";
 

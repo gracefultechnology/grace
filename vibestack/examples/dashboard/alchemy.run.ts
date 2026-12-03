@@ -1,47 +1,71 @@
-import * as Cloudflare from "@alchemy.run/cloudflare";
+import type { Providers } from "@alchemy.run/cloudflare/Providers";
+import * as Workers from "@alchemy.run/cloudflare/Workers";
 import * as Alchemy from "alchemy";
+import * as Output from "alchemy/Output";
+import type { State } from "alchemy/State/State";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
+import {
+  assertStageGuard,
+  resolveAlchemyStateLayer,
+  resolveStage,
+  workerOnlyProviders,
+} from "vibestack/alchemy";
 import type { TrackerDO } from "./deploy/worker.ts";
 
-const resolveState = () =>
-  process.env.ALCHEMY_STATE_STORE === "cloudflare"
-    ? Cloudflare.state({
-        ...(process.env.CLOUDFLARE_ACCOUNT_ID ? { accountId: process.env.CLOUDFLARE_ACCOUNT_ID } : {}),
-      })
-    : Alchemy.localState();
-
-const DashboardWorker = Cloudflare.Worker("DashboardWorker", {
-  main: "./deploy/worker.ts",
-  workersDev: true,
-  env: {
-    TRACKER: Cloudflare.DurableObject<TrackerDO>("TrackerDO", {
-      className: "TrackerDO",
-    }),
-  },
+const SenderTokens = Effect.all({
+  ana: Alchemy.makeRandom("AnaToken"),
+  clock: Alchemy.makeRandom("ClockToken"),
+  notifier: Alchemy.makeRandom("NotifierToken"),
 });
 
-export type DashboardWorkerEnv = Cloudflare.InferEnv<typeof DashboardWorker>;
+type SenderTokens = Effect.Success<typeof SenderTokens>;
 
-const requestJson = (url: string, method: "GET" | "POST", body?: unknown) =>
+const DashboardWorker = (tokens: SenderTokens) =>
+  Workers.Worker("DashboardWorker", {
+    main: "./deploy/worker.ts",
+    workersDev: true,
+    env: {
+      TRACKER: Workers.DurableObject<TrackerDO>("TrackerDO", {
+        className: "TrackerDO",
+      }),
+      SENDER_TOKENS: Output.map(Output.all(tokens.ana, tokens.clock, tokens.notifier), ([ana, clock, notifier]) =>
+        Redacted.make(
+          JSON.stringify({
+            [Redacted.value(ana)]: "ana",
+            [Redacted.value(clock)]: "clock",
+            [Redacted.value(notifier)]: "notifier",
+          }),
+        ),
+      ),
+    },
+  });
+
+export type DashboardWorkerEnv = Workers.InferEnv<ReturnType<typeof DashboardWorker>>;
+
+const requestJson = (url: string, post?: { readonly token?: Redacted.Redacted<string>; readonly body: unknown }) =>
   Effect.gen(function* () {
     const response =
-      method === "GET"
+      post === undefined
         ? yield* HttpClient.get(url)
-        : yield* HttpClient.post(url, { body: HttpBody.jsonUnsafe(body) });
+        : yield* HttpClient.post(url, {
+            body: HttpBody.jsonUnsafe(post.body),
+            headers: post.token === undefined ? {} : { authorization: `Bearer ${Redacted.value(post.token)}` },
+          });
     const data = yield* response.json;
     return { status: response.status, data };
-  }).pipe(Effect.provide(FetchHttpClient.layer));
+  });
 
 const VerifyDashboardDeploy = Alchemy.Action(
   "VerifyDashboardDeploy",
-  (input: { url: string; workerName: string }) =>
+  (input: { url: string; workerName: string; tokens: Record<keyof SenderTokens, Redacted.Redacted<string>> }) =>
     Effect.gen(function* () {
       const base = input.url.replace(/\/$/, "");
-      const health = yield* requestJson(`${base}/api/health`, "GET").pipe(
+      const health = yield* requestJson(`${base}/api/health`).pipe(
         Effect.filterOrFail(
           (res) => res.status === 200,
           (res) => new Error(`health returned ${res.status}`),
@@ -51,46 +75,39 @@ const VerifyDashboardDeploy = Alchemy.Action(
           times: 12,
         }),
       );
+      const { ana, clock, notifier } = input.tokens;
       const room = `smoke-${Date.now()}`;
       const endpoint = `${base}/api/events?room=${encodeURIComponent(room)}`;
 
-      const created = yield* requestJson(endpoint, "POST", {
-        event: { type: "create" },
-        by: "ana",
-      });
+      const anonymous = yield* requestJson(endpoint, { body: { event: { type: "create" } } });
+      if (anonymous.status !== 401) {
+        return yield* Effect.fail(new Error(`unsigned create returned ${anonymous.status}, not 401`));
+      }
+      const created = yield* requestJson(endpoint, { token: ana, body: { event: { type: "create" } } });
       if (created.status !== 200) {
         return yield* Effect.fail(new Error(`create failed with ${created.status}`));
       }
-      const assigned = yield* requestJson(endpoint, "POST", {
-        event: { type: "addOwner", id: 1, owner: "ben" },
-        by: "ana",
+      const assigned = yield* requestJson(endpoint, {
+        token: ana,
+        body: { event: { type: "addOwner", id: 1, owner: "ben" } },
       });
       if (assigned.status !== 200) {
         return yield* Effect.fail(new Error(`addOwner failed with ${assigned.status}`));
       }
       for (let i = 0; i < 3; i += 1) {
-        const ticked = yield* requestJson(endpoint, "POST", {
-          event: { type: "tick" },
-          by: "clock",
-        });
+        const ticked = yield* requestJson(endpoint, { token: clock, body: { event: { type: "tick" } } });
         if (ticked.status !== 200) {
           return yield* Effect.fail(new Error(`tick failed with ${ticked.status}`));
         }
       }
-      const firstNotify = yield* requestJson(endpoint, "POST", {
-        event: { type: "notify" },
-        by: "notifier",
-      });
+      const firstNotify = yield* requestJson(endpoint, { token: notifier, body: { event: { type: "notify" } } });
       const firstBody = firstNotify.data as { readonly out?: readonly unknown[] };
       if (firstNotify.status !== 200 || !Array.isArray(firstBody.out) || firstBody.out.length === 0) {
         return yield* Effect.fail(
           new Error(`expected first notify to emit notes, got ${JSON.stringify(firstBody)}`),
         );
       }
-      const secondNotify = yield* requestJson(endpoint, "POST", {
-        event: { type: "notify" },
-        by: "notifier",
-      });
+      const secondNotify = yield* requestJson(endpoint, { token: notifier, body: { event: { type: "notify" } } });
       const secondBody = secondNotify.data as { readonly out?: readonly unknown[] };
       if (secondNotify.status !== 200 || !Array.isArray(secondBody.out) || secondBody.out.length !== 0) {
         return yield* Effect.fail(
@@ -103,25 +120,47 @@ const VerifyDashboardDeploy = Alchemy.Action(
         emittedFirst: firstBody.out.length,
         emittedSecond: secondBody.out.length,
       };
-    }),
+    }).pipe(Effect.provide(FetchHttpClient.layer)),
 );
+
+const providers = await workerOnlyProviders<Providers>({ from: import.meta.url });
+
+const state = await resolveAlchemyStateLayer<State>({
+  from: import.meta.url,
+  defaultPrefix: "alchemy/vibestack-dashboard/",
+});
 
 export default Alchemy.Stack(
   "VibestackDashboardExample",
   {
-    providers: Cloudflare.providers(),
-    state: resolveState(),
+    providers,
+    state,
   },
   Effect.gen(function* () {
-    const worker = yield* DashboardWorker.pipe(Alchemy.AdoptPolicy.adopt(true));
+    const ctx = yield* Alchemy.AlchemyContext;
+    const stageName = yield* Alchemy.Stage;
+    const stageTarget = resolveStage({ stage: stageName, cwd: import.meta.dirname });
+    assertStageGuard(stageTarget, {});
+    const senderTokens = yield* SenderTokens;
+    const worker = yield* DashboardWorker(senderTokens).pipe(Alchemy.AdoptPolicy.adopt(true));
+    if (ctx.dev) {
+      return {
+        url: worker.url.as<string>(),
+        workerName: worker.workerName,
+        verified: false,
+        senderTokens,
+      };
+    }
     const verification = yield* VerifyDashboardDeploy({
       url: worker.url.as<string>(),
       workerName: worker.workerName,
+      tokens: senderTokens,
     });
     return {
       url: worker.url.as<string>(),
       workerName: worker.workerName,
       verified: verification.verified,
+      senderTokens,
     };
   }),
 );

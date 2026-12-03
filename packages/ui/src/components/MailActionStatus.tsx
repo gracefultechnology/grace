@@ -1,27 +1,11 @@
-import type { ComponentProps, ReactNode } from "react";
+import type { ComponentProps } from "react";
 import { Check, TriangleAlert } from "lucide-react";
 import { cn } from "../lib/cn.ts";
-import { Button, press } from "./Button.tsx";
+import { Button } from "./Button.tsx";
+import { appButton, mailActionStatusLabels, type MailActionStatusLabels, type MailSaveStatus } from "./mailActions.ts";
 import { Spinner } from "./Spinner.tsx";
 
-export type MailSaveStatus = "saving" | "saved" | "failed";
-
-export type MailActionStatusLabels = Record<MailSaveStatus, string> & { retry: string };
-
-export const mailActionStatusLabels: MailActionStatusLabels = {
-  saving: "Saving to Files…",
-  saved: "Saved to Files",
-  failed: "Couldn’t save. Try again.",
-  retry: "Try again",
-};
-
-export const appButton = "leading-none transition-none disabled:text-grace-ink disabled:opacity-40";
-
-export const appProminent = "leading-none active:scale-100 active:bg-primary";
-
-export const headerPill = cn(press, "text-grace-ink active:scale-97 active:bg-transparent");
-
-export const pendingMark = (pending: boolean, icon: ReactNode) => (pending ? <Spinner size="md" aria-hidden /> : icon);
+export type { MailActionStatusLabels, MailSaveStatus };
 
 export type MailActionStatusProps = Omit<ComponentProps<"div">, "children"> & {
   /** What saving actually did. */

@@ -23,7 +23,11 @@
   },
   "include": [
     "vibestack/spec.ts",
+    "vibestack/gen-fast.ts",
     "vibestack/formal.ts",
+    "vibestack/simulator.ts",
+    "vibestack/lsc-worker.ts",
+    "vibestack/conform-worker.ts",
     "vibestack/studio/src/main.vibe",
     "vibestack/studio/gen/*.vibe",
     "vibestack/testing/index.ts",
@@ -35,7 +39,8 @@
     "vibestack/eslint.ts",
     "vibestack/alchemy.ts",
     "vibestack/chromium.ts",
-    "vibestack/config.ts"
+    "vibestack/config.ts",
+    "vibestack/vite.ts"
   ],
   "vibe": {
     "sidecarDir": ".vibe/build"

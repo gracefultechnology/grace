@@ -5,6 +5,7 @@ import { ChevronRight, KeyRound, Plus } from "lucide-react";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { type LoginSummary, type PasswordGuide, type VaultIssue, type VaultNotice } from "../gen/app.ts";
 import { useMachine } from "../gen/app.react.ts";
+import { sentBy } from "./actors.auth.vibe";
 import { Passwords, type PasswordAction } from "./passwords.vibe";
 import { useAutofillSetupAvailable, useRuntime } from "./useApp.ts";
 
@@ -137,7 +138,7 @@ export function PasswordsApp() {
   const finishGuide = useCallback(() => void runtime.runPromiseExit(Effect.flatMap(Effect.service(Passwords), (service) => service.finishGuide())), [runtime]);
   const choose = useCallback((id: string) => {
     const event = { type: "selectLogin", id } as const;
-    if (can(event, "PasswordsPerson")) void send(event, "PasswordsPerson");
+    if (can(event, "PasswordsPerson")) void send(event, sentBy("PasswordsPerson"));
   }, [can, send]);
 
   return (

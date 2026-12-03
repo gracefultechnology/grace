@@ -1,12 +1,11 @@
-import { useId, useRef, type ComponentProps, type ReactNode } from "react";
+import { useRef, type ComponentProps, type ReactNode } from "react";
 import * as Popover from "@radix-ui/react-popover";
 import { cn } from "../lib/cn.ts";
-import { usePortalContainer } from "../lib/portal.tsx";
+import { usePortalContainer } from "../lib/portalContext.ts";
 import { Button } from "./Button.tsx";
 import { CalendarGlyph } from "./CalendarIcon.tsx";
-import { fieldCapsule } from "./Input.tsx";
-import { Label } from "./Label.tsx";
-import { menuOption, menuPanel } from "./Menu.tsx";
+import { FieldGroup, FieldRow, rowAction } from "./FieldGroup.tsx";
+import { menuOption, menuPanel } from "./menuStyles.ts";
 import { SegmentedControl } from "./SegmentedControl.tsx";
 import { Switch } from "./Switch.tsx";
 import { TextField } from "./TextField.tsx";
@@ -39,61 +38,63 @@ export type CalendarPickerFieldProps = {
   disabled?: boolean;
 };
 
-/** A form field whose value is picked from a list under it: Day and Time (prototype `.a-fld` with `.apop`). */
+/** A form row whose value is picked from a list under it: Day and Time (prototype `.frow` with `.apop`). */
 export function CalendarPickerField({ label, value, icon, choices, selected, open, onOpenChange, onPick, changeLabel = "Change", disabled = false }: CalendarPickerFieldProps) {
-  const id = useId();
-  const portalContainer = usePortalContainer();
   const returnFocusRef = useRef(false);
+  const portalContainer = usePortalContainer();
   return (
-    <div role="group" aria-labelledby={id} aria-disabled={disabled || undefined} className="flex flex-col gap-2">
-      <Label id={id} className="pl-[26px]">
-        {label}
-      </Label>
-      <Popover.Root open={open} onOpenChange={onOpenChange}>
-        <Popover.Anchor className={cn(fieldCapsule, "gap-3", disabled && "opacity-40")}>
+    <Popover.Root open={open} onOpenChange={onOpenChange}>
+      <Popover.Anchor asChild>
+        <FieldRow
+          label={label}
+          aria-disabled={disabled || undefined}
+          className={cn(disabled && "opacity-40")}
+          action={
+            <Popover.Trigger asChild>
+              <Button variant="tinted" size="compact" className={cn(rowAction, "transition-none disabled:text-grace-ink")} aria-label={`${changeLabel} ${label}`} disabled={disabled}>
+                {changeLabel}
+              </Button>
+            </Popover.Trigger>
+          }
+        >
           <span className="flex shrink-0">{icon}</span>
-          <span className="min-w-0 flex-1 truncate py-1 leading-none">{value}</span>
-          <Popover.Trigger asChild>
-            <Button variant="tinted" size="compact" className="-mr-[18px] h-12 px-[18px] text-control leading-none transition-none disabled:text-grace-ink" aria-label={`${changeLabel} ${label}`} disabled={disabled}>
-              {changeLabel}
-            </Button>
-          </Popover.Trigger>
-        </Popover.Anchor>
-        <Popover.Portal container={portalContainer ?? undefined}>
-          <Popover.Content
-            side="bottom"
-            align="start"
-            sideOffset={-20}
-            aria-label={label}
-            onOpenAutoFocus={(event) => {
-              returnFocusRef.current = false;
-              event.preventDefault();
-              (event.currentTarget as HTMLElement).focus();
-            }}
-            onEscapeKeyDown={() => {
-              returnFocusRef.current = true;
-            }}
-            onCloseAutoFocus={(event) => {
-              if (!returnFocusRef.current) event.preventDefault();
-              returnFocusRef.current = false;
-            }}
-            className={cn(menuPanel({ surface: "page" }), "max-h-[376px] overflow-auto font-sans [scrollbar-width:none]")}
-          >
-            {choices.map((choice) => (
-              <button
-                key={choice.value}
-                type="button"
-                aria-pressed={choice.value === selected}
-                onClick={() => onPick?.(choice.value)}
-                className={cn(menuOption({ surface: "page", selected: choice.value === selected }))}
-              >
-                {choice.label}
-              </button>
-            ))}
-          </Popover.Content>
-        </Popover.Portal>
-      </Popover.Root>
-    </div>
+          <span className="min-w-0 flex-1 truncate py-1">{value}</span>
+        </FieldRow>
+      </Popover.Anchor>
+      <Popover.Portal container={portalContainer ?? undefined}>
+        <Popover.Content
+          side="bottom"
+          align="start"
+          sideOffset={-12}
+          aria-label={label}
+          onOpenAutoFocus={(event) => {
+            returnFocusRef.current = false;
+            event.preventDefault();
+            (event.currentTarget as HTMLElement).focus();
+          }}
+          onEscapeKeyDown={() => {
+            returnFocusRef.current = true;
+          }}
+          onCloseAutoFocus={(event) => {
+            if (!returnFocusRef.current) event.preventDefault();
+            returnFocusRef.current = false;
+          }}
+          className={cn(menuPanel({ surface: "page" }), "max-h-[376px] overflow-auto font-sans [scrollbar-width:none]")}
+        >
+          {choices.map((choice) => (
+            <button
+              key={choice.value}
+              type="button"
+              aria-pressed={choice.value === selected}
+              onClick={() => onPick?.(choice.value)}
+              className={cn(menuOption({ surface: "page", selected: choice.value === selected }))}
+            >
+              {choice.label}
+            </button>
+          ))}
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
   );
 }
 
@@ -103,7 +104,7 @@ type Choices = {
   onChange?: (value: string) => void;
 };
 
-export type CalendarEventFormProps = Omit<ComponentProps<"div">, "title"> & {
+export type CalendarEventFormProps = Omit<ComponentProps<"form">, "title"> & {
   /** The event's name as typed. */
   title: string;
   /** Called as the name is typed. */
@@ -153,58 +154,58 @@ const defaultLabels = {
 };
 
 function ChoiceField({ label, options, value, onChange, disabled }: Choices & { label: string; disabled: boolean }) {
-  const id = useId();
   return (
-    <div className="flex flex-col gap-2">
-      <Label id={id} className="pl-[26px]">
-        {label}
-      </Label>
+    <FieldRow label={label}>
       <SegmentedControl
-        aria-labelledby={id}
-        className="p-1.5 [&>button]:px-2.5 [&>button]:text-control [&>button]:leading-[normal]"
+        aria-label={label}
+        size="sm"
+        className="my-1.5 flex-1 [&>button]:leading-[normal]"
         value={value}
         disabled={disabled}
         onValueChange={(v) => v && onChange?.(v)}
         options={options.map((o) => ({ value: o, label: o }))}
       />
-    </div>
+    </FieldRow>
   );
 }
 
 function ImportantField({ label, line, checked, onCheckedChange, disabled }: NonNullable<CalendarEventFormProps["important"]> & { label: string; line: string; disabled: boolean }) {
-  const id = useId();
   return (
-    <div role="group" aria-labelledby={id} aria-disabled={disabled || undefined} className="col-span-2 flex flex-col gap-2">
-      <Label id={id} className="pl-[26px]">
-        {label}
-      </Label>
-      <div className={cn(fieldCapsule, "justify-between pr-3", disabled && "opacity-40")}>
-        <span className="flex items-center gap-3">
-          <span aria-hidden className={cn("h-7 w-[3px] rounded-full", checked ? "bg-alert" : "bg-lavender")} />
-          {line}
-        </span>
-        <Switch aria-labelledby={id} checked={checked} onCheckedChange={onCheckedChange} disabled={disabled || !onCheckedChange} />
-      </div>
-    </div>
+    <FieldRow
+      label={label}
+      aria-disabled={disabled || undefined}
+      className={cn(disabled && "opacity-40")}
+      action={<Switch aria-label={label} checked={checked} onCheckedChange={onCheckedChange} disabled={disabled || !onCheckedChange} />}
+    >
+      <span aria-hidden className={cn("h-7 w-[3px] rounded-full", checked ? "bg-alert" : "bg-lavender")} />
+      {line}
+    </FieldRow>
   );
 }
 
 /**
- * A new or changed appointment: what, day, time, where, how it repeats, when to remind and whether it is important
- * (prototype `calForm`, with the owner's Important switch for the prototype's red marking).
+ * A new or changed appointment, as three grouped cards in a centred column: what and where, then day and time, then how
+ * it repeats, when to remind and whether it is important (prototype `calForm`, with the owner's Important switch for the
+ * prototype's red marking). Return moves from What to Where, then submits the form; its window's Save is its main button.
  * @model spec/app/calendar.md
- * @design packages/design-system/design.md#windows
+ * @design packages/design-system/design.md#forms
  */
 export function CalendarEventForm({ title, onTitleChange, where, onWhereChange, day, time, repeat, remind, important, disabled = false, labels = defaultLabels, className, ...props }: CalendarEventFormProps) {
   return (
-    <div className={cn("grid grid-cols-2 gap-x-7 gap-y-4 font-sans", className)} {...props}>
-      <TextField className="col-span-2" label={labels.title} placeholder={labels.titlePlaceholder} value={title} disabled={disabled} onChange={(e) => onTitleChange?.(e.target.value)} />
-      <CalendarPickerField label={labels.day} icon={<CalendarGlyph name="calendar" strokeWidth={2} />} disabled={disabled} {...day} />
-      <CalendarPickerField label={labels.time} icon={<CalendarGlyph name="clock" strokeWidth={2} />} disabled={disabled} {...time} />
-      <TextField className="col-span-2" label={labels.where} placeholder={labels.wherePlaceholder} value={where} disabled={disabled} onChange={(e) => onWhereChange?.(e.target.value)} />
-      <ChoiceField label={labels.repeat} disabled={disabled} {...repeat} />
-      <ChoiceField label={labels.remind} disabled={disabled} {...remind} />
-      {important && <ImportantField label={labels.important} line={labels.importantLine} disabled={disabled} {...important} />}
-    </div>
+    <form className={cn("mx-auto flex max-w-[620px] flex-col gap-4 font-sans", className)} {...props}>
+      <FieldGroup>
+        <TextField variant="row" label={labels.title} placeholder={labels.titlePlaceholder} value={title} disabled={disabled} enterKeyHint="next" autoFocus onChange={(e) => onTitleChange?.(e.target.value)} />
+        <TextField variant="row" label={labels.where} placeholder={labels.wherePlaceholder} value={where} disabled={disabled} enterKeyHint="go" onChange={(e) => onWhereChange?.(e.target.value)} />
+      </FieldGroup>
+      <FieldGroup>
+        <CalendarPickerField label={labels.day} icon={<CalendarGlyph name="calendar" strokeWidth={2} />} disabled={disabled} {...day} />
+        <CalendarPickerField label={labels.time} icon={<CalendarGlyph name="clock" strokeWidth={2} />} disabled={disabled} {...time} />
+      </FieldGroup>
+      <FieldGroup>
+        <ChoiceField label={labels.repeat} disabled={disabled} {...repeat} />
+        <ChoiceField label={labels.remind} disabled={disabled} {...remind} />
+        {important && <ImportantField label={labels.important} line={labels.importantLine} disabled={disabled} {...important} />}
+      </FieldGroup>
+    </form>
   );
 }

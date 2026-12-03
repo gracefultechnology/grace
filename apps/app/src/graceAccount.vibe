@@ -1,4 +1,5 @@
 // spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"; spec/app/setup.md, "An enrolled tablet offers one sign-in to update mail and calendar access"; spec/app/setup.md, "Google sign-in stays with the surface that started it"; spec/app/setup.md, "A supported email code can sign in on the tablet"; spec/app/setup.md, "Google mail and calendar access requires separate consent for the Grace account"
+import { sentBy } from "./actors.auth.vibe"
 import {
   type GoogleLink, type GraceAccount, accountDetails, accountDetailsShown, type GracePlan, type MailLeaseUpgradePhase, type TabletAccountDetails, type TabletMailAuthority, hasActiveSubscription, isTheRequestsOwnReturn, Machine as Setup, mayBeginMailLeaseUpgrade, mayCancelMailLeaseUpgrade, mayCleanupLegacySignIn, mayOfferGoogleLink, mayOpenBillingPortal, mayRedeemMembershipCode, mayStartCheckout, mayStartGoogleSignIn, mayUseTabletEmailCode, tabletAccount, tabletSignInConfirmed, webAccountId
 } from "../gen/app__setup.effect.vibe"
@@ -7,6 +8,10 @@ import { checkoutFromResponse, normalizeSubscriptionCode, snapshotFromResponse, 
 import { accountPlugin, accountReadResponse, type AccountBridge, type TabletAccountRequest } from "./accountPlugin.ts"
 import type { AccountRequest, accountRequests, TabletGoogleRead } from "./cloudRequests.vibe"
 import { androidHost, privateViewPlugin, webView } from "./surfacePlugin.ts"
+
+export function isSetUp(account: GraceAccount | undefined): boolean {
+  return account?.tag !== "GraceSignedOut" && account?.tag !== "GraceDeviceSignedOut" && account?.tag !== "GraceDeviceSignInNeedsCleanup"
+}
 
 const filesScope = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/))
 const Session = Schema.Struct({ account: Schema.NullOr(Schema.Struct({ id: Schema.NonEmptyString, email: Schema.NullOr(Schema.String) })) })
@@ -536,7 +541,7 @@ export const graceAccount = (native: boolean, hasLocalConnector: boolean, plugin
   if (webView.window.location.hash === "#account") {
     try fork.scoped effect {
       try Stream.runHead(Stream.filter(workspace.changes, (w) => w.device.readiness === "Ready"))
-      workspace.send({ type: "chooseSettingsPage", page: "AccountSettings" }, "Person") catch () => undefined
+      workspace.send({ type: "chooseSettingsPage", page: "AccountSettings" }, sentBy("Person")) catch () => undefined
     }
   }
   if (!native) {

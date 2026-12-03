@@ -35,9 +35,36 @@ type HearResult =
       readonly error: string;
     };
 
+interface ValidatedHearInput {
+  readonly event?: Model.Event;
+  readonly saveCard?: string;
+  readonly said?: "begin" | "confirm" | "decline" | "restart";
+  readonly page?: Model.Page;
+  readonly bills: number[];
+  readonly choices: string[];
+}
+
+const MAX_BODY_BYTES = 16_384;
+const MAX_CARD_LENGTH = 128;
+const MAX_ITEMS = 32;
+const SAFE_SESSION = /^[a-zA-Z0-9._-]{1,64}$/;
+
+const securityHeaders = {
+  "x-content-type-options": "nosniff",
+  "x-frame-options": "DENY",
+  "referrer-policy": "strict-origin-when-cross-origin",
+};
+
 const jsonHeaders = {
   "content-type": "application/json; charset=utf-8",
   "cache-control": "no-store",
+  ...securityHeaders,
+};
+
+const htmlHeaders = {
+  "content-type": "text/html; charset=utf-8",
+  "cache-control": "public, max-age=300",
+  ...securityHeaders,
 };
 
 const jsonResponse = (body: unknown, status = 200) =>
@@ -60,7 +87,8 @@ const inspectorHtml = `<!doctype html>
     <ul>
       <li><code>GET /api/health</code></li>
       <li><code>GET /api/state</code></li>
-      <li><code>POST /api/hear</code> with <code>{"saveCard":"4242-...","said":"begin","page":"Genuine","bills":[42],"choices":["Lookup","Review","Speak"]}</code></li>
+      <li><code>POST /api/hear</code> with <code>Authorization: Bearer &lt;token&gt;</code> and <code>{"saveCard":"4242-...","said":"begin","page":"Genuine","bills":[42],"choices":["Lookup","Review","Speak"]}</code></li>
+      <li><code>POST /api/hear</code> with <code>Authorization: Bearer &lt;token&gt;</code> and <code>{"event":{"type":"begin"}}</code>; the token names the sender</li>
     </ul>
   </body>
 </html>`;
@@ -85,9 +113,34 @@ const redactEffect = (effect: Model.Effect): RedactedEffect => {
   }
 };
 
+const refusal = (state: Model.Assistant, type: Model.Event["type"], by: Model.Actor): HearResult => ({
+  ok: false,
+  status: 409,
+  error: `${by} may not ${type} in phase ${state.phase}`,
+});
+
+const parseRedactedEffect = (raw: unknown): RedactedEffect | undefined => {
+  if (!isRecord(raw)) return undefined;
+  if (raw.tag === "Said" && typeof raw.text === "string") {
+    return { tag: "Said", text: raw.text };
+  }
+  if (raw.tag === "Filled" && isPage(raw.page)) {
+    return { tag: "Filled", page: raw.page, cardRedacted: true };
+  }
+  if (
+    raw.tag === "Submitted" &&
+    isPage(raw.page) &&
+    typeof raw.amount === "number" &&
+    Number.isSafeInteger(raw.amount)
+  ) {
+    return { tag: "Submitted", page: raw.page, amount: raw.amount };
+  }
+  return undefined;
+};
+
 const toPublicState = (
   state: Model.Assistant,
-  done: readonly Model.Effect[],
+  done: readonly RedactedEffect[],
 ): PublicAssistantState => ({
   seen: Model.seen(state),
   phase: state.phase,
@@ -101,54 +154,236 @@ const toPublicState = (
   pendingCount: state.pending.length,
   delivered: state.delivered,
   cardSaved: state.card.length > 0,
-  done: done.map(redactEffect),
+  done,
 });
 
+let senderTable: ReadonlyMap<string, Model.Actor> | undefined;
+
+const signedInSender = (request: Request, env: AssistantWorkerEnv): Model.Actor | undefined => {
+  senderTable ??= new Map(
+    Object.entries(JSON.parse(env.SENDER_TOKENS) as Record<string, unknown>).flatMap(([token, name]) => {
+      const sender = Model.parseSender(name);
+      return sender === undefined ? [] : [[token, sender] as const];
+    }),
+  );
+  const token = /^Bearer (\S+)$/i.exec(request.headers.get("authorization") ?? "")?.[1];
+  return token === undefined ? undefined : senderTable.get(token);
+};
+
+const validateHearPayload = (
+  payload: unknown,
+): { readonly ok: true; readonly input: ValidatedHearInput } | { readonly ok: false; readonly error: string } => {
+  if (!isRecord(payload)) {
+    return { ok: false, error: "body must be a JSON object" };
+  }
+  if (Object.hasOwn(payload, "by")) {
+    return { ok: false, error: "the sender comes from sign-in, never from the body" };
+  }
+  if (payload.event !== undefined) {
+    const event = Model.parseEvent(payload.event);
+    if (event === undefined) {
+      return { ok: false, error: "not a well-formed event" };
+    }
+    return { ok: true, input: { event, bills: [], choices: [] } };
+  }
+  let saveCard: string | undefined;
+  if (payload.saveCard !== undefined) {
+    if (typeof payload.saveCard !== "string" || payload.saveCard.length === 0 || payload.saveCard.length > MAX_CARD_LENGTH) {
+      return { ok: false, error: "saveCard must be a non-empty string" };
+    }
+    saveCard = payload.saveCard;
+  }
+  let said: "begin" | "confirm" | "decline" | "restart" | undefined;
+  if (payload.said !== undefined) {
+    if (!isSaid(payload.said)) {
+      return { ok: false, error: "said must be begin, confirm, decline, or restart" };
+    }
+    said = payload.said;
+  }
+  let page: Model.Page | undefined;
+  if (payload.page !== undefined) {
+    if (!isPage(payload.page)) {
+      return { ok: false, error: "page must be Unknown, Genuine, or Lookalike" };
+    }
+    page = payload.page;
+  }
+  const bills: number[] = [];
+  if (payload.bills !== undefined) {
+    if (!Array.isArray(payload.bills) || payload.bills.length > MAX_ITEMS) {
+      return { ok: false, error: "bills must be an array of integers" };
+    }
+    for (const item of payload.bills) {
+      if (typeof item !== "number" || !Number.isSafeInteger(item)) {
+        return { ok: false, error: "bills must contain only integers" };
+      }
+      bills.push(item);
+    }
+  }
+  const choices: string[] = [];
+  if (payload.choices !== undefined) {
+    if (!Array.isArray(payload.choices) || payload.choices.length > MAX_ITEMS) {
+      return { ok: false, error: "choices must be an array of strings" };
+    }
+    for (const item of payload.choices) {
+      if (typeof item !== "string") {
+        return { ok: false, error: "choices must contain only strings" };
+      }
+      choices.push(item);
+    }
+  }
+  return { ok: true, input: { saveCard, said, page, bills, choices } };
+};
+
+const readJsonBounded = async (
+  request: Request,
+  maxBytes: number,
+): Promise<{ readonly ok: true; readonly data: unknown } | { readonly ok: false; readonly status: 400 | 413; readonly error: string }> => {
+  const contentLength = request.headers.get("content-length");
+  if (contentLength !== null) {
+    const parsedLength = Number(contentLength);
+    if (Number.isFinite(parsedLength) && parsedLength > maxBytes) {
+      return { ok: false, status: 413, error: "request body too large" };
+    }
+  }
+  if (!request.body) {
+    return { ok: false, status: 400, error: "invalid JSON body" };
+  }
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        return { ok: false, status: 413, error: "request body too large" };
+      }
+      chunks.push(value);
+    }
+  } catch {
+    return { ok: false, status: 400, error: "invalid JSON body" };
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  try {
+    return { ok: true, data: JSON.parse(new TextDecoder().decode(merged)) as unknown };
+  } catch {
+    return { ok: false, status: 400, error: "invalid JSON body" };
+  }
+};
+
 export class AssistantDO extends DurableObject {
-  private readState(): Model.Assistant {
-    const raw = this.ctx.storage.kv.get<unknown>("state");
-    return Model.parseState(raw) ?? Model.initial;
+  private cache?: { state: Model.Assistant; done: RedactedEffect[]; receipts: Set<number> };
+  private tablesReady = false;
+
+  private ensureTables(): void {
+    if (this.tablesReady) return;
+    this.ctx.storage.sql.exec(
+      "CREATE TABLE IF NOT EXISTS assistant_done (seq INTEGER PRIMARY KEY AUTOINCREMENT, entry TEXT NOT NULL)",
+    );
+    this.ctx.storage.sql.exec(
+      "CREATE TABLE IF NOT EXISTS assistant_receipts (delivery INTEGER PRIMARY KEY)",
+    );
+    this.tablesReady = true;
   }
 
-  private readDone(): Model.Effect[] {
-    const raw = this.ctx.storage.kv.get<unknown>("done");
-    if (!Array.isArray(raw)) return [];
-    const items: Model.Effect[] = [];
-    for (const item of raw) {
-      if (!isRecord(item)) continue;
-      if (item.tag === "Said" && typeof item.text === "string") {
-        items.push({ tag: "Said", text: item.text });
-      } else if (item.tag === "Filled" && isPage(item.page) && typeof item.card === "string") {
-        items.push({ tag: "Filled", page: item.page, card: item.card });
-      } else if (
-        item.tag === "Submitted" &&
-        isPage(item.page) &&
-        typeof item.amount === "number" &&
-        Number.isSafeInteger(item.amount)
-      ) {
-        items.push({ tag: "Submitted", page: item.page, amount: item.amount });
+  private ensureLoaded(): { state: Model.Assistant; done: RedactedEffect[]; receipts: Set<number> } {
+    if (this.cache) return this.cache;
+    this.ensureTables();
+    const rawState = this.ctx.storage.kv.get<unknown>("state");
+    const state = Model.parseState(rawState) ?? Model.initial;
+    const doneRows = this.ctx.storage.sql
+      .exec<{ entry: string }>("SELECT entry FROM assistant_done ORDER BY seq ASC")
+      .toArray();
+    const done: RedactedEffect[] = [];
+    for (const row of doneRows) {
+      try {
+        const parsed = parseRedactedEffect(JSON.parse(row.entry));
+        if (parsed) done.push(parsed);
+      } catch {
+        continue;
       }
     }
-    return items;
+    const receiptRows = this.ctx.storage.sql
+      .exec<{ delivery: number }>("SELECT delivery FROM assistant_receipts")
+      .toArray();
+    const receipts = new Set<number>();
+    for (const row of receiptRows) {
+      if (Number.isSafeInteger(row.delivery)) receipts.add(row.delivery);
+    }
+    const legacyDone = this.ctx.storage.kv.get<unknown>("done");
+    const legacyReceipts = this.ctx.storage.kv.get<unknown>("receipts");
+    if (legacyDone !== undefined || legacyReceipts !== undefined) {
+      const migratedDone: RedactedEffect[] = [];
+      if (done.length === 0 && Array.isArray(legacyDone)) {
+        for (const item of legacyDone) {
+          const parsed = parseRedactedEffect(item);
+          if (parsed) migratedDone.push(parsed);
+        }
+      }
+      const migratedReceipts: number[] = [];
+      if (Array.isArray(legacyReceipts)) {
+        for (const item of legacyReceipts) {
+          if (typeof item === "number" && Number.isSafeInteger(item) && !receipts.has(item)) {
+            migratedReceipts.push(item);
+          }
+        }
+      }
+      this.ctx.storage.transactionSync(() => {
+        for (const entry of migratedDone) {
+          this.ctx.storage.sql.exec("INSERT INTO assistant_done (entry) VALUES (?)", JSON.stringify(entry));
+        }
+        for (const delivery of migratedReceipts) {
+          this.ctx.storage.sql.exec("INSERT OR IGNORE INTO assistant_receipts (delivery) VALUES (?)", delivery);
+        }
+        this.ctx.storage.kv.delete("done");
+        this.ctx.storage.kv.delete("receipts");
+      });
+      done.push(...migratedDone);
+      for (const delivery of migratedReceipts) receipts.add(delivery);
+    }
+    this.cache = { state, done, receipts };
+    return this.cache;
   }
 
-  private readReceipts(): Set<number> {
-    const raw = this.ctx.storage.kv.get<unknown>("receipts");
-    if (!Array.isArray(raw)) return new Set();
-    return new Set(raw.filter((item): item is number => typeof item === "number" && Number.isSafeInteger(item)));
-  }
-
-  private persist(state: Model.Assistant, done: readonly Model.Effect[], receipts: ReadonlySet<number>) {
-    this.ctx.storage.kv.put("state", state);
-    this.ctx.storage.kv.put("done", [...done]);
-    this.ctx.storage.kv.put("receipts", [...receipts]);
+  private commit(
+    nextState: Model.Assistant,
+    addedDone: readonly RedactedEffect[],
+    addedReceipts: readonly number[],
+  ): void {
+    const current = this.ensureLoaded();
+    try {
+      this.ctx.storage.transactionSync(() => {
+        this.ctx.storage.kv.put("state", nextState);
+        for (const entry of addedDone) {
+          this.ctx.storage.sql.exec("INSERT INTO assistant_done (entry) VALUES (?)", JSON.stringify(entry));
+        }
+        for (const delivery of addedReceipts) {
+          this.ctx.storage.sql.exec("INSERT OR IGNORE INTO assistant_receipts (delivery) VALUES (?)", delivery);
+        }
+      });
+    } catch (error) {
+      this.cache = undefined;
+      throw error;
+    }
+    const nextDone = addedDone.length > 0 ? [...current.done, ...addedDone] : current.done;
+    const nextReceipts = new Set(current.receipts);
+    for (const delivery of addedReceipts) nextReceipts.add(delivery);
+    this.cache = { state: nextState, done: nextDone, receipts: nextReceipts };
   }
 
   private deliverPending(
     state: Model.Assistant,
     page: Model.Page,
-    done: Model.Effect[],
-    receipts: Set<number>,
+    seenReceipts: Set<number>,
+    addedDone: RedactedEffect[],
+    addedReceipts: number[],
   ): Model.Assistant {
     let current = state;
     while (current.pending.length > 0) {
@@ -164,9 +399,10 @@ export class AssistantDO extends DurableObject {
       if (carried.tag !== "Said" && (page !== "Genuine" || carried.page !== page)) {
         break;
       }
-      if (!receipts.has(delivery)) {
-        done.push(carried);
-        receipts.add(delivery);
+      if (!seenReceipts.has(delivery)) {
+        addedDone.push(redactEffect(carried));
+        seenReceipts.add(delivery);
+        addedReceipts.push(delivery);
       }
       if (Model.enabled(current, { type: "acknowledge", delivery }, "World")) {
         current = Model.step(current, { type: "acknowledge", delivery }, "World").state;
@@ -199,66 +435,57 @@ export class AssistantDO extends DurableObject {
   }
 
   async getState(): Promise<PublicAssistantState> {
-    return toPublicState(this.readState(), this.readDone());
+    const current = this.ensureLoaded();
+    return toPublicState(current.state, current.done);
   }
 
-  async hear(payload: unknown): Promise<HearResult> {
-    if (!isRecord(payload)) {
-      return { ok: false, status: 400, error: "body must be a JSON object" };
+  async hear(payload: unknown, by: Model.Actor): Promise<HearResult> {
+    const validated = validateHearPayload(payload);
+    if (!validated.ok) {
+      return { ok: false, status: 400, error: validated.error };
     }
-    let state = this.readState();
-    const done = this.readDone();
-    const receipts = this.readReceipts();
+    const { event, saveCard, said, bills, choices } = validated.input;
+    const loaded = this.ensureLoaded();
+    let state = loaded.state;
+    const seenReceipts = new Set(loaded.receipts);
+    const addedDone: RedactedEffect[] = [];
+    const addedReceipts: number[] = [];
     const refused: string[] = [];
 
-    if (payload.event !== undefined) {
-      const event = Model.parseEvent(payload.event);
-      const by = Model.parseSender(payload.by);
-      if (event === undefined || by === undefined) {
-        return { ok: false, status: 400, error: "not a well-formed event or sender" };
-      }
+    if (event !== undefined) {
       if (!Model.enabled(state, event, by)) {
-        return { ok: false, status: 409, error: `${event.type} is not allowed in phase ${state.phase}` };
+        return refusal(state, event.type, by);
       }
       state = Model.step(state, event, by).state;
-      this.persist(state, done, receipts);
-      return { ok: true, state: toPublicState(state, done), refused };
+      this.commit(state, [], []);
+      const committed = this.ensureLoaded();
+      return { ok: true, state: toPublicState(committed.state, committed.done), refused };
     }
 
-    if (typeof payload.saveCard === "string" && payload.saveCard.length > 0) {
-      const saveEvent: Model.Event = { type: "saveCard", card: payload.saveCard };
-      if (!Model.enabled(state, saveEvent, "Person")) {
-        return { ok: false, status: 409, error: "saveCard is not allowed right now" };
+    if (saveCard !== undefined) {
+      const saveEvent: Model.Event = { type: "saveCard", card: saveCard };
+      if (!Model.enabled(state, saveEvent, by)) {
+        return refusal(state, saveEvent.type, by);
       }
-      state = Model.step(state, saveEvent, "Person").state;
+      state = Model.step(state, saveEvent, by).state;
     }
 
-    const page: Model.Page = isPage(payload.page) ? payload.page : state.page;
-    const bills = Array.isArray(payload.bills)
-      ? payload.bills.filter((n): n is number => typeof n === "number" && Number.isSafeInteger(n))
-      : [];
-    const choices = Array.isArray(payload.choices) ? [...payload.choices] : [];
+    const page: Model.Page = validated.input.page ?? state.page;
+    const pendingBills = [...bills];
+    const pendingChoices = [...choices];
 
-    if (payload.said !== undefined) {
-      if (!isSaid(payload.said)) {
-        return { ok: false, status: 400, error: "said must be begin, confirm, decline, or restart" };
+    if (said !== undefined) {
+      state = this.deliverPending(state, page, seenReceipts, addedDone, addedReceipts);
+      state = this.observeWorld(state, page, pendingBills);
+      const saidEvent: Model.Event = { type: said };
+      if (!Model.enabled(state, saidEvent, by)) {
+        return refusal(state, saidEvent.type, by);
       }
-      state = this.deliverPending(state, page, done, receipts);
-      state = this.observeWorld(state, page, bills);
-      const personEvent: Model.Event = { type: payload.said };
-      if (!Model.enabled(state, personEvent, "Person")) {
-        this.persist(state, done, receipts);
-        return {
-          ok: false,
-          status: 409,
-          error: `${payload.said} is not allowed in phase ${state.phase}`,
-        };
-      }
-      state = Model.step(state, personEvent, "Person").state;
-      state = this.deliverPending(state, page, done, receipts);
+      state = Model.step(state, saidEvent, by).state;
+      state = this.deliverPending(state, page, seenReceipts, addedDone, addedReceipts);
 
       while (state.phase === "Planning") {
-        const nextChoice = choices.shift();
+        const nextChoice = pendingChoices.shift();
         const parsed = Model.parseEvent({ type: "choose", choice: nextChoice });
         if (parsed !== undefined && Model.enabled(state, parsed, "Agent")) {
           state = Model.step(state, parsed, "Agent").state;
@@ -270,13 +497,14 @@ export class AssistantDO extends DurableObject {
             break;
           }
         }
-        state = this.deliverPending(state, page, done, receipts);
-        state = this.observeWorld(state, page, bills);
+        state = this.deliverPending(state, page, seenReceipts, addedDone, addedReceipts);
+        state = this.observeWorld(state, page, pendingBills);
       }
     }
 
-    this.persist(state, done, receipts);
-    return { ok: true, state: toPublicState(state, done), refused };
+    this.commit(state, addedDone, addedReceipts);
+    const committed = this.ensureLoaded();
+    return { ok: true, state: toPublicState(committed.state, committed.done), refused };
   }
 }
 
@@ -284,26 +512,29 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (request.method === "GET" && url.pathname === "/") {
-      return new Response(inspectorHtml, {
-        headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
-      });
+      return new Response(inspectorHtml, { headers: htmlHeaders });
     }
     if (request.method === "GET" && url.pathname === "/api/health") {
       return jsonResponse({ ok: true, example: "assistant" });
     }
     const session = url.searchParams.get("session") ?? "default";
+    if (!SAFE_SESSION.test(session)) {
+      return jsonResponse({ ok: false, error: "invalid session" }, 400);
+    }
     const stub = env.ASSISTANT.getByName(session);
     if (request.method === "GET" && url.pathname === "/api/state") {
       return jsonResponse(await stub.getState());
     }
     if (request.method === "POST" && url.pathname === "/api/hear") {
-      let body: unknown;
-      try {
-        body = await request.json();
-      } catch {
-        return jsonResponse({ ok: false, error: "invalid JSON body" }, 400);
+      const by = signedInSender(request, env);
+      if (by === undefined) {
+        return jsonResponse({ ok: false, error: "sign in with a sender token" }, 401);
       }
-      const result = await stub.hear(body);
+      const parsed = await readJsonBounded(request, MAX_BODY_BYTES);
+      if (!parsed.ok) {
+        return jsonResponse({ ok: false, error: parsed.error }, parsed.status);
+      }
+      const result = await stub.hear(parsed.data, by);
       if (!result.ok) {
         return jsonResponse({ ok: false, error: result.error }, result.status);
       }

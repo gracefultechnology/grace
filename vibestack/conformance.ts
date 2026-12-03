@@ -215,16 +215,31 @@ function describeSteps<S, E>(steps: readonly ModelStep<S, E>[]): string {
 }
 
 function deduplicateSpines<S, E>(spines: readonly { targetState: string; steps: readonly ModelStep<S, E>[] }[]): { targetState: string; steps: readonly ModelStep<S, E>[] }[] {
+  const eventKeyCache = new WeakMap<object, string>();
+  const keyOf = (event: Sent<E>): string => {
+    if (event !== null && typeof event === "object") {
+      let cached = eventKeyCache.get(event as object);
+      if (cached === undefined) eventKeyCache.set(event as object, cached = canonical(event, "scalar"));
+      return cached;
+    }
+    return canonical(event, "scalar");
+  };
   const keyed = spines.map((spine) => {
-    const keys = spine.steps.map((step) => canonical(step.event, "scalar"));
+    const keys = spine.steps.map((step) => keyOf(step.event));
     return { spine, keys, joined: keys.join("\0") };
   });
   keyed.sort((a, b) => b.keys.length - a.keys.length || compareText(a.joined, b.joined));
+  const prefixes = new Set<string>();
   const kept: typeof keyed = [];
   for (const candidate of keyed) {
-    const subsumed = kept.some((existing) => candidate.keys.length <= existing.keys.length
-      && candidate.keys.every((key, index) => existing.keys[index] === key));
-    if (!subsumed) kept.push(candidate);
+    if (prefixes.has(candidate.joined)) continue;
+    kept.push(candidate);
+    let prefix = "";
+    for (let i = 0; i < candidate.keys.length; i++) {
+      prefix = i === 0 ? candidate.keys[0] : `${prefix}\0${candidate.keys[i]}`;
+      prefixes.add(prefix);
+    }
+    if (candidate.keys.length === 0) prefixes.add("");
   }
   return kept.map((entry) => entry.spine).reverse();
 }
@@ -235,6 +250,7 @@ const MAX_INLINE_REFUSALS = 64;
 function collectSimpleSpines<S, E>(
   oracle: Oracle<S, E>,
   ordered: readonly PreparedEvent<E>[],
+  isEnabledAt: (state: S, index: number) => boolean,
   abstractKeyOf: (state: S) => string,
   initialAbstract: string,
   maxDepth: number,
@@ -248,9 +264,10 @@ function collectSimpleSpines<S, E>(
     let extended = false;
     if (steps.length < maxDepth) {
       const seenNext = new Set<string>();
-      for (const item of ordered) {
-        const stepped = stepPrepared(oracle, state, item, outputFlag);
-        if (!stepped.allowed) continue;
+      for (let idx = 0; idx < ordered.length; idx++) {
+        if (!isEnabledAt(state, idx)) continue;
+        const item = ordered[idx];
+        const stepped = applyPrepared(oracle, state, item, outputFlag);
         const nextAbstract = abstractKeyOf(stepped.after);
         if (visited.has(nextAbstract)) continue;
         const dedup = `${item.type}\0${nextAbstract}`;
@@ -272,9 +289,10 @@ function collectSimpleSpines<S, E>(
 }
 
 function attachInlineRefusals<S, E>(
-  oracle: Oracle<S, E>,
+  initial: S,
   ordered: readonly PreparedEvent<E>[],
   rawSpines: readonly { targetState: string; steps: readonly ModelStep<S, E>[] }[],
+  isEnabledAt: (state: S, index: number) => boolean,
   modeKeyOf: (state: S) => string,
   includeRefusals: boolean,
 ): ModelPath<S, E>[] {
@@ -288,8 +306,9 @@ function attachInlineRefusals<S, E>(
     const chosen: ModelStep<S, E>[] = [];
     const seenTypesHere = new Set<string>();
     const candidates: ModelStep<S, E>[] = [];
-    for (const item of ordered) {
-      if (oracle.enabled(state, item.raw, item.by)) continue;
+    for (let idx = 0; idx < ordered.length; idx++) {
+      if (isEnabledAt(state, idx)) continue;
+      const item = ordered[idx];
       if (seenTypesHere.has(item.type)) continue;
       const modePair = `${mode}\0${item.type}`;
       if (emittedRefusedTypes.has(item.type) && emittedModeRefusals.has(modePair)) continue;
@@ -310,7 +329,7 @@ function attachInlineRefusals<S, E>(
 
   return rawSpines.map((spine) => {
     const steps: ModelStep<S, E>[] = [];
-    steps.push(...refusalsAt(oracle.initial));
+    steps.push(...refusalsAt(initial));
     for (const step of spine.steps) {
       steps.push(step);
       steps.push(...refusalsAt(step.after));
@@ -358,6 +377,86 @@ function prioritizeSpines<S, E>(
   return selected;
 }
 
+function createPlanStateCache<S, E>(
+  oracle: Oracle<S, E>,
+  ordered: readonly PreparedEvent<E>[],
+  options: PlanOptions<S, E>,
+) {
+  const probeCount = Math.min(48, ordered.length);
+  const predicateEntries = Object.entries(options.predicates ?? {}).sort(([a], [b]) => compareText(a, b));
+  const indicesByType = new Map<string, number[]>();
+  for (let idx = 0; idx < ordered.length; idx++) {
+    const type = ordered[idx].type;
+    const list = indicesByType.get(type);
+    if (list) list.push(idx);
+    else indicesByType.set(type, [idx]);
+  }
+  const typeIndexGroups = [...indicesByType.keys()].sort(compareText).map((name) => indicesByType.get(name)!);
+  const objMasks = new WeakMap<object, Uint8Array>();
+  const primMasks = new Map<unknown, Uint8Array>();
+  const maskFor = (state: S): Uint8Array => {
+    if (state !== null && typeof state === "object") {
+      let mask = objMasks.get(state as object);
+      if (!mask) objMasks.set(state as object, mask = new Uint8Array(ordered.length));
+      return mask;
+    }
+    let mask = primMasks.get(state);
+    if (!mask) primMasks.set(state, mask = new Uint8Array(ordered.length));
+    return mask;
+  };
+  const isEnabledAt = (state: S, index: number, mask = maskFor(state)): boolean => {
+    const cached = mask[index];
+    if (cached !== 0) return cached === 2;
+    const item = ordered[index];
+    const ok = oracle.enabled(state, item.raw, item.by);
+    mask[index] = ok ? 2 : 1;
+    return ok;
+  };
+  const objModeKey = new WeakMap<object, string>();
+  const primModeKey = new Map<unknown, string>();
+  const modeKeyOf = (state: S): string => {
+    const isObj = state !== null && typeof state === "object";
+    const cached = isObj ? objModeKey.get(state as object) : primModeKey.get(state);
+    if (cached !== undefined) return cached;
+    const mask = maskFor(state);
+    let key = "";
+    for (const group of typeIndexGroups) {
+      let any = false;
+      for (const idx of group) {
+        if (isEnabledAt(state, idx, mask)) { any = true; break; }
+      }
+      key += any ? "1" : "0";
+    }
+    if (isObj) objModeKey.set(state as object, key);
+    else primModeKey.set(state, key);
+    return key;
+  };
+  const objAbstractKey = new WeakMap<object, string>();
+  const primAbstractKey = new Map<unknown, string>();
+  const abstractKeyOf = (state: S): string => {
+    const isObj = state !== null && typeof state === "object";
+    const cached = isObj ? objAbstractKey.get(state as object) : primAbstractKey.get(state);
+    if (cached !== undefined) return cached;
+    let key: string;
+    if (options.stateKey) {
+      key = options.stateKey(state);
+    } else {
+      const mask = maskFor(state);
+      let enabledBits = "";
+      for (let idx = 0; idx < probeCount; idx++) enabledBits += isEnabledAt(state, idx, mask) ? "1" : "0";
+      if (!predicateEntries.length) key = enabledBits;
+      else {
+        const predBits = predicateEntries.map(([, fn]) => (fn(state) ? "1" : "0")).join("");
+        key = `${enabledBits}|${predBits}`;
+      }
+    }
+    if (isObj) objAbstractKey.set(state as object, key);
+    else primAbstractKey.set(state, key);
+    return key;
+  };
+  return { maskFor, isEnabledAt, modeKeyOf, abstractKeyOf };
+}
+
 export function planModel<S, E>(
   oracle: Oracle<S, E>,
   events: readonly Sent<E>[],
@@ -389,24 +488,7 @@ export function planModel<S, E>(
   }
 
   const outputFlag: { value: boolean | undefined } = { value: options.hasOutput };
-  const probeEvents = ordered.slice(0, 48);
-  const predicateEntries = Object.entries(options.predicates ?? {}).sort(([a], [b]) => compareText(a, b));
-  const eventsByType = new Map<string, PreparedEvent<E>[]>();
-  for (const item of ordered) {
-    const list = eventsByType.get(item.type);
-    if (list) list.push(item);
-    else eventsByType.set(item.type, [item]);
-  }
-  const transitionNames = [...eventsByType.keys()].sort(compareText);
-  const modeKeyOf = (state: S): string => transitionNames.map((name) =>
-    eventsByType.get(name)!.some((item) => oracle.enabled(state, item.raw, item.by)) ? "1" : "0").join("");
-  const abstractKeyOf = (state: S): string => {
-    if (options.stateKey) return options.stateKey(state);
-    const enabledBits = probeEvents.map((item) => (oracle.enabled(state, item.raw, item.by) ? "1" : "0")).join("");
-    if (!predicateEntries.length) return enabledBits;
-    const predBits = predicateEntries.map(([, fn]) => (fn(state) ? "1" : "0")).join("");
-    return `${enabledBits}|${predBits}`;
-  };
+  const { maskFor, isEnabledAt, modeKeyOf, abstractKeyOf } = createPlanStateCache(oracle, ordered, options);
 
   interface Node {
     concreteKey: string;
@@ -434,18 +516,22 @@ export function planModel<S, E>(
 
   const inspectRefusals = (nodeIndex: number) => {
     const node = nodes[nodeIndex];
-    for (const item of ordered) {
+    const mask = maskFor(node.state);
+    for (let idx = 0; idx < ordered.length; idx++) {
+      const item = ordered[idx];
       if (refusedByType.has(item.type)) continue;
-      if (oracle.enabled(node.state, item.raw, item.by)) continue;
+      if (isEnabledAt(node.state, idx, mask)) continue;
       refusedByType.set(item.type, { nodeIndex, step: { before: node.state, event: item.sent, allowed: false, after: node.state } });
     }
   };
 
   for (let i = 0; i < nodes.length; i++) {
     const node = nodes[i];
+    const mask = maskFor(node.state);
     const expanded = new Set<string>();
-    for (const item of ordered) {
-      if (!oracle.enabled(node.state, item.raw, item.by)) {
+    for (let idx = 0; idx < ordered.length; idx++) {
+      const item = ordered[idx];
+      if (!isEnabledAt(node.state, idx, mask)) {
         if (!refusedByType.has(item.type)) {
           refusedByType.set(item.type, { nodeIndex: i, step: { before: node.state, event: item.sent, allowed: false, after: node.state } });
         }
@@ -524,7 +610,7 @@ export function planModel<S, E>(
 
   let rawSpines: { targetState: string; steps: readonly ModelStep<S, E>[] }[];
   if (strategy === "simple") {
-    const simple = collectSimpleSpines(oracle, ordered, abstractKeyOf, initialAbstract, maxDepth, maxPaths, outputFlag);
+    const simple = collectSimpleSpines(oracle, ordered, isEnabledAt, abstractKeyOf, initialAbstract, maxDepth, maxPaths, outputFlag);
     rawSpines = simple.spines;
     truncated ||= simple.truncated;
   } else {
@@ -555,7 +641,7 @@ export function planModel<S, E>(
     truncated = true;
   }
 
-  const paths = attachInlineRefusals(oracle, ordered, rawSpines, modeKeyOf, includeRefusals);
+  const paths = attachInlineRefusals(oracle.initial, ordered, rawSpines, isEnabledAt, modeKeyOf, includeRefusals);
   const prefixForTransition = new Map<string, { readonly prefix: readonly Sent<E>[]; readonly event: Sent<E> }>();
   for (const [type, { nodeIndex, step }] of acceptedByType) {
     prefixForTransition.set(type, { prefix: nodes[nodeIndex].steps.map((s) => s.event), event: step.event });
@@ -578,6 +664,22 @@ export function planModel<S, E>(
   };
 }
 
+interface PrecomputedStep<S, E> {
+  event: E;
+  allowed: boolean;
+  after: S;
+  out?: unknown;
+}
+
+function validateSent<S, E>(oracle: Oracle<S, E>, found: Found<E>, sent: Sent<E>): { event: E; by: unknown } | string {
+  const { by, ...raw } = sent as Sent<E> & Record<string, unknown>;
+  const event = oracle.parseEvent(raw);
+  if (event === undefined) return `${show(raw)} is not an event of the spec`;
+  if (found.sender ? by === undefined || !oracle.parseSender || oracle.parseSender(by) === undefined : by !== undefined)
+    return found.sender ? "the event needs a valid sender" : "the spec's events have no sender";
+  return { event, by };
+}
+
 /**
  * Run the journeys, deterministic model-based paths, probes of a driver that can `receive`, then seeded random walks;
  * throw a ConformanceError at the first disagreement, shrunk to the fewest events that show it, or an Error at the
@@ -586,6 +688,12 @@ export function planModel<S, E>(
 export async function check<S, E, V>(oracle: Oracle<S, E>, found: Found<E>, driver: Driver<E, V>, options: Options<S, V> = {}) {
   const { differ, run, fail, seen, outcomes, acceptedTransitions, refusedTransitions, keys, walks, steps, seed } = runner(oracle, found, driver, options);
   const ranTraces = new Set<string>();
+  const validatedCache = new Map<Sent<E>, { event: E; by: unknown } | string>();
+  const validatedOf = (sent: Sent<E>) => {
+    let cached = validatedCache.get(sent);
+    if (cached === undefined) validatedCache.set(sent, cached = validateSent(oracle, found, sent));
+    return cached;
+  };
   for (const j of found.journeys) {
     const trace: Trace<E> = j.events.map((e) => [keys[0], e]);
     ranTraces.add(canonical(j.events, "scalar"));
@@ -599,6 +707,7 @@ export async function check<S, E, V>(oracle: Oracle<S, E>, found: Found<E>, driv
     hasOutput: !!found.outputShape,
     seedTraces: [...found.journeys.map((j) => j.events), ...(found.traces ?? [])],
   });
+  const checkOutputs = Boolean(found.outputShape && driver.observeOutput);
   let executedPlans = 0;
   for (const modelPath of plan?.paths ?? []) {
     const key = canonical(modelPath.events, "scalar");
@@ -606,30 +715,55 @@ export async function check<S, E, V>(oracle: Oracle<S, E>, found: Found<E>, driv
     ranTraces.add(key);
     executedPlans++;
     const trace: Trace<E> = modelPath.events.map((e) => [keys[0], e]);
-    const why = await differ(trace);
+    const precomputed: (PrecomputedStep<S, E> | undefined)[] = modelPath.steps.map((step) => {
+      if (!step.allowed && checkOutputs && step.out === undefined) return undefined;
+      const parsed = validatedOf(step.event);
+      if (typeof parsed === "string") return undefined;
+      return { event: parsed.event, allowed: step.allowed, after: step.after, out: step.out };
+    });
+    const why = await differ(trace, precomputed);
     if (why) await fail(`model path "${modelPath.description}"`, trace, why);
   }
   const probes = driver.receive ? await probe(oracle, found, driver, keys[0], run, options.view, plan?.prefixForTransition) : 0;
   const preparedWalkEvents = found.events.map((sent) => {
     const { by, ...event } = sent as Sent<E> & Record<string, unknown>;
-    return { sent, event: event as E, by };
+    return { sent, event: event as E, by, parsed: validatedOf(sent) };
   });
+  type WalkItem = (typeof preparedWalkEvents)[number];
+  const objAllowed = new WeakMap<object, { list: WalkItem[]; set: Set<WalkItem> }>();
+  const primAllowed = new Map<unknown, { list: WalkItem[]; set: Set<WalkItem> }>();
+  const allowedForState = (state: S) => {
+    const isObj = state !== null && typeof state === "object";
+    let entry = isObj ? objAllowed.get(state as object) : primAllowed.get(state);
+    if (!entry) {
+      const list = preparedWalkEvents.filter(({ event, by }) => oracle.enabled(state, event, by));
+      entry = { list, set: new Set(list) };
+      if (isObj) objAllowed.set(state as object, entry);
+      else primAllowed.set(state, entry);
+    }
+    return entry;
+  };
   const random = rng(seed);
   for (let w = 0; w < walks; w++) {
     const model = new Map<string, S>();
     const trace: Trace<E> = [];
+    const precomputed: PrecomputedStep<S, E>[] = [];
     for (let i = 0; i < steps; i++) {
       const key = keys[Math.floor(random() * keys.length)];
       const state = model.get(key) ?? oracle.initial;
-      const allowed = preparedWalkEvents.filter(({ event, by }) => oracle.enabled(state, event, by));
-      const pool = allowed.length && random() < 0.75 ? allowed : preparedWalkEvents;
-      const { sent, event, by } = pool[Math.floor(random() * pool.length)];
-      trace.push([key, sent]);
-      const after = transition(oracle, found, state, event, by);
-      if (typeof after === "string") throw new Error(after);
-      model.set(key, after.after);
+      const { list: allowedList, set: allowedSet } = allowedForState(state);
+      const fromAllowed = allowedList.length > 0 && random() < 0.75;
+      const pool = fromAllowed ? allowedList : preparedWalkEvents;
+      const picked = pool[Math.floor(random() * pool.length)];
+      trace.push([key, picked.sent]);
+      if (typeof picked.parsed === "string") throw new Error(picked.parsed);
+      const allowed = fromAllowed || allowedSet.has(picked);
+      const result = oracle.step(state, picked.parsed.event, picked.parsed.by);
+      const { state: after, out } = found.outputShape ? result as { state: S; out: unknown } : { state: result as S, out: undefined };
+      model.set(key, after);
+      precomputed.push({ event: picked.parsed.event, allowed, after, out });
     }
-    const why = await differ(trace);
+    const why = await differ(trace, precomputed);
     if (why) await fail(`walk ${w + 1} of seed ${seed}`, trace, why);
   }
 
@@ -727,20 +861,25 @@ function runner<S, E, V>(oracle: Oracle<S, E>, found: Found<E>, driver: Driver<E
   const refusedTransitions = new Set<string>();
 
   /** The first way the application differs from the spec along `trace`, or else the spec's state of each key after it. */
-  const run = async (trace: Trace<E>): Promise<Map<string, S> | string> => {
+  const run = async (trace: Trace<E>, precomputed?: readonly (PrecomputedStep<S, E> | undefined)[]): Promise<Map<string, S> | string> => {
     await driver.reset();
     const model = new Map<string, S>();
+    const expectedCanonical = new Map<string, string>();
+    const obsShape = view ? "scalar" : found.shape;
+    const initialWant = canonical(view ? view(oracle.initial) : oracle.initial, obsShape);
     for (const key of keys) {
       const raw = await driver.observe(key);
-      const problem = compareObservation(oracle, found, oracle.initial, raw, view);
+      const { problem } = compareObservationWithCanonical(oracle, found, oracle.initial, raw, view, initialWant);
       if (problem) return `initial ${key}: ${problem}`;
       model.set(key, oracle.initial);
+      expectedCanonical.set(key, initialWant);
     }
     for (const [i, [key, sent]] of trace.entries()) {
       const at = `event ${i + 1}, ${key} ${show(sent)}`;
       const { by, ...rawEvent } = sent as Sent<E> & Record<string, unknown>;
       const before = model.get(key)!;
-      const applied = transition(oracle, found, before, rawEvent, by);
+      const cached = precomputed?.[i];
+      const applied = cached ?? transition(oracle, found, before, rawEvent, by);
       if (typeof applied === "string") return `${at}: ${applied}`;
       const { event, allowed, after, out } = applied;
       const did = await driver.dispatch(key, event, by);
@@ -753,17 +892,25 @@ function runner<S, E, V>(oracle: Oracle<S, E>, found: Found<E>, driver: Driver<E
         const actual = await driver.observeOutput(key);
         if (canonical(actual, found.outputShape) !== canonical(out, found.outputShape)) return `${at}: emitted effects differ from the spec`;
       }
-      model.set(key, after);
+      if (after !== before) {
+        model.set(key, after);
+        expectedCanonical.delete(key);
+      }
       for (const [k, state] of model) {
         const raw = await driver.observe(k);
-        const { problem, have } = compareObservationWithCanonical(oracle, found, state, raw, view);
+        let want = expectedCanonical.get(k);
+        if (want === undefined) {
+          want = canonical(view ? view(state) : state, obsShape);
+          expectedCanonical.set(k, want);
+        }
+        const { problem, have } = compareObservationWithCanonical(oracle, found, state, raw, view, want);
         if (problem) return `${at}: ${k} ${problem}`;
         seen.add(have!);
       }
     }
     return model;
   };
-  const differ = async (trace: Trace<E>) => { const r = await run(trace); return typeof r === "string" ? r : undefined; };
+  const differ = async (trace: Trace<E>, precomputed?: readonly (PrecomputedStep<S, E> | undefined)[]) => { const r = await run(trace, precomputed); return typeof r === "string" ? r : undefined; };
   const fail = async (what: string, trace: Trace<E>, initialWhy?: string) => {
     let why = initialWhy;
     for (let i = trace.length - 1; i >= 0; i--) {
@@ -779,25 +926,54 @@ function runner<S, E, V>(oracle: Oracle<S, E>, found: Found<E>, driver: Driver<E
 
 export type ComparisonShape = "scalar" | { set: ComparisonShape } | { list: ComparisonShape } | { map: ComparisonShape } | { fields: Record<string, ComparisonShape> } | { variants: Record<string, ComparisonShape> };
 
-export function canonical(value: unknown, shape: ComparisonShape): string {
-  const sort = (value: any, shape: ComparisonShape): any => {
-    if (shape !== "scalar" && "variants" in shape) shape = shape.variants[value?.tag] ?? "scalar";
-    if (Array.isArray(value)) {
-      const element = shape !== "scalar" && "set" in shape ? shape.set : shape !== "scalar" && "list" in shape ? shape.list : "scalar";
-      const items = value.map((item) => sort(item, element));
-      if (shape !== "scalar" && "set" in shape) {
-        return items
-          .map((item) => [item, JSON.stringify(item)] as const)
-          .sort((a, b) => compareText(a[1], b[1]))
-          .map(([item]) => item);
-      }
-      return items;
+function serializeCanonical(raw: unknown, shape: ComparisonShape): string | undefined {
+  let value: any = raw;
+  if (value !== null && typeof value === "object" && typeof value.toJSON === "function") {
+    value = value.toJSON();
+  }
+  if (value === null) return "null";
+  const t = typeof value;
+  if (t === "string") return JSON.stringify(value);
+  if (t === "number") return Number.isFinite(value) ? String(value) : "null";
+  if (t === "boolean") return value ? "true" : "false";
+  if (t === "undefined" || t === "function" || t === "symbol") return undefined;
+  if (t === "bigint") throw new TypeError("Do not know how to serialize a BigInt");
+  const current: ComparisonShape = shape !== "scalar" && "variants" in shape
+    ? (typeof value.tag === "string" && Object.hasOwn(shape.variants, value.tag) ? shape.variants[value.tag] : "scalar")
+    : shape;
+  if (Array.isArray(value)) {
+    const setElement = current !== "scalar" && "set" in current ? current.set : undefined;
+    const element: ComparisonShape = setElement ?? (current !== "scalar" && "list" in current ? current.list : "scalar");
+    const len = value.length;
+    if (len === 0) return "[]";
+    const items = new Array<string>(len);
+    for (let i = 0; i < len; i++) {
+      items[i] = serializeCanonical(value[i], element) ?? "null";
     }
-    if (value && typeof value === "object") return Object.fromEntries(Object.keys(value).sort().map((key) => [key,
-      sort(value[key], shape !== "scalar" && "fields" in shape ? shape.fields[key] ?? "scalar" : shape !== "scalar" && "map" in shape ? shape.map : "scalar")]));
-    return value;
-  };
-  const result = JSON.stringify(sort(value, shape));
+    if (setElement !== undefined && len > 1) items.sort(compareText);
+    return `[${items.join(",")}]`;
+  }
+  const keys = Object.keys(value);
+  if (keys.length === 0) return "{}";
+  if (keys.length > 1) keys.sort();
+  const fields = current !== "scalar" && "fields" in current ? current.fields : undefined;
+  const mapShape = fields === undefined && current !== "scalar" && "map" in current ? current.map : undefined;
+  let out = "{";
+  let first = true;
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i];
+    const childShape = fields ? (Object.hasOwn(fields, key) ? fields[key] : "scalar") : (mapShape ?? "scalar");
+    const serialized = serializeCanonical(value[key], childShape);
+    if (serialized === undefined) continue;
+    if (!first) out += ",";
+    else first = false;
+    out += `${JSON.stringify(key)}:${serialized}`;
+  }
+  return `${out}}`;
+}
+
+export function canonical(value: unknown, shape: ComparisonShape): string {
+  const result = serializeCanonical(value, shape);
   if (result === undefined) throw new Error("an observation must be a JSON value");
   return result;
 }
@@ -824,11 +1000,11 @@ export function transition<S, E>(oracle: Oracle<S, E>, found: Found<E>, before: 
   return { event, allowed: oracle.enabled(before, event, by), after, out };
 }
 
-function compareObservationWithCanonical<S, E, V>(oracle: Oracle<S, E>, found: Found<E>, expected: S, raw: unknown, view?: (state: S) => V): { problem?: string; have?: string } {
+function compareObservationWithCanonical<S, E, V>(oracle: Oracle<S, E>, found: Found<E>, expected: S, raw: unknown, view?: (state: S) => V, knownWant?: string): { problem?: string; have?: string } {
   const actual = view ? raw : oracle.parseState(raw);
   if (actual === undefined) return { problem: `reads back as ${show(raw)}, which is not a state the spec allows` };
   const shape = view ? "scalar" : found.shape;
-  const want = canonical(view ? view(expected) : expected, shape);
+  const want = knownWant ?? canonical(view ? view(expected) : expected, shape);
   const have = canonical(actual, shape);
   return want === have ? { have } : { problem: `should be ${want}, but the application has ${have}`, have };
 }

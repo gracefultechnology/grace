@@ -72,13 +72,19 @@ export const deployCommand = defineCommand({
     },
   },
   run: async ({ flags }, ctx) => {
-    const { resolveStage, verifyDeploymentEndpoints } = await import("vibestack/alchemy");
-    const configPath = resolveAlchemyConfig(ctx.rootDir);
-    const target = resolveStage({ stage: flags.stage, cwd: ctx.rootDir });
-
     if (flags["dry-run"] && flags.destroy) {
       return { ok: false, message: "Cannot combine --dry-run and --destroy.", exitCode: 2 };
     }
+    if (flags.stage !== undefined && flags.stage.trim().length === 0) {
+      return { ok: false, message: "Flag --stage requires a non-empty stage name.", exitCode: 2 };
+    }
+    if (flags.url !== undefined && flags.url.trim().length === 0) {
+      return { ok: false, message: "Flag --url requires a non-empty URL.", exitCode: 2 };
+    }
+
+    const { resolveStage, verifyDeploymentEndpoints } = await import("vibestack/alchemy");
+    const configPath = resolveAlchemyConfig(ctx.rootDir);
+    const target = resolveStage({ stage: flags.stage, cwd: ctx.rootDir });
 
     if (flags.verify && flags.url && !flags.destroy && !flags["dry-run"]) {
       const receipt = await verifyDeploymentEndpoints(

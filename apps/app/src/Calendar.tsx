@@ -5,12 +5,12 @@ import { useMemo, useState } from "react";
 import type { Accounts, Event as AccountEvent } from "../gen/app__accounts.ts";
 import type { Calendar as Entry, EntryDetails, Recurrence } from "../gen/app__calendar.ts";
 import { type CalendarSource, type CalRow, connectBanner, dayRows, openSelected, overlaps, rowTag, tabletKey, upcoming } from "../gen/app__calendars.ts";
-import { type Event as CalendarEvent, type FormPicker, keepsRepetition, type ViewWindow, selectedOccurrence, shownPicker } from "../gen/app__calendarView.ts";
+import { type Event as CalendarEvent, type FormPicker, keepsRepetition, selectedOccurrence, shownPicker } from "../gen/app__calendarView.ts";
 import type { Pending } from "../gen/app__proposal.ts";
 import type { Event as WorkspaceEvent } from "../gen/app__workspace.ts";
 import { adding, CalendarNews, dayOf, editingPlan, hour, instant, midnight, minutesOf, navigation, shownDays, timeLabel } from "./calendar.vibe";
+import { calendarGrid, emptyMonth, emptyWeek, formatLongDate, formatRelative, shortDay, shortMonthDay } from "./calendarDisplay.ts";
 import { createDayStarts } from "./calendarWindow.vibe";
-import type { HomeCards } from "./managedReads.vibe";
 import { type CalendarInstance, useAccounts, useCalendarActions, useCalendarKeys, useCalendarNote, useProposal, useRecoveredCalendarDrafts, useRuntime, useWorkspace, WithCalendars } from "./useApp.ts";
 
 type Covered = { inert?: boolean; "aria-hidden"?: boolean };
@@ -19,94 +19,17 @@ const repeats: Record<Recurrence, string> = { Once: "Never", Daily: "Every day",
 const formRepeats: Recurrence[] = ["Once", "Weekly", "Monthly"];
 const repeatLines: Record<Recurrence, string> = { Once: "Doesn’t repeat", Daily: "Repeats every day", Weekly: "Repeats every week", Monthly: "Repeats every month" };
 const reminders: readonly (readonly [string, number])[] = [["Day before", 24 * hour], ["1 hour before", hour]];
-const weekdays = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const snoozeFor = 10 * 60 * 1000;
-const shortWeekday = new Intl.DateTimeFormat(undefined, { weekday: "short" });
-const shortTime = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
-
-export type HostedAppointment = NonNullable<HomeCards["events"]>[number];
-
-export const appointmentWeekday = (date: Date) => shortWeekday.format(date).toUpperCase();
-
-export function hostedAppointmentDate({ isAllDay, startAt }: HostedAppointment): Date {
-  return new Date(isAllDay && startAt.length === 10 ? `${startAt}T12:00:00` : startAt);
-}
-
-export function hostedAppointmentDisplay(event: HostedAppointment) {
-  const date = hostedAppointmentDate(event);
-  return { date, time: event.isAllDay ? "All day" : shortTime.format(date) };
-}
-
-const monthYearFmt = new Intl.DateTimeFormat("en-US", { month: "long", year: "numeric" });
-const monthLongFmt = new Intl.DateTimeFormat("en-US", { month: "long" });
-const monthShortDayFmt = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
-const weekdayLongFmt = new Intl.DateTimeFormat("en-US", { weekday: "long" });
-const longDateFmt = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric" });
-
-const formatLongDate = (n: number) => longDateFmt.format(new Date(midnight(n)));
-const formatRelative = (n: number, today: number) => {
-  const ahead = n - today;
-  if (ahead === 0) return "Today";
-  if (ahead === 1) return "Tomorrow";
-  if (ahead > 1 && ahead < 7) return weekdayLongFmt.format(new Date(midnight(n)));
-  return formatLongDate(n);
-};
 
 const sourcesOf = (views: readonly CalendarInstance[]): CalendarSource[] => views.map((v) => ({ key: v.key, view: v.state }));
 const byStart = (a: CalRow, b: CalRow) => a.details.startAt - b.details.startAt;
-const dateOf = (n: number) => new Date(midnight(n));
 
-const short = (n: number, today: number) => (n === today ? "Today" : weekdays[(dateOf(n).getDay() + 6) % 7]);
 const plural = (n: number, unit: string) => `${n} ${unit}${n === 1 ? "" : "s"}`;
 const lead = (minutes: number) => minutes === 24 * 60 ? "day" : minutes % (24 * 60) === 0 ? plural(minutes / (24 * 60), "day") : minutes % 60 === 0 ? plural(minutes / 60, "hour") : plural(minutes, "minute");
 const leadLabel = (leadTime: number) => reminders.find(([, at]) => at === leadTime)?.[0] ?? (leadTime === 0 ? "When it starts" : `${lead(Math.round(leadTime / 60_000))} before`);
 const reminderLine = (d: EntryDetails) => (!d.reminderEnabled ? "No reminder" : d.leadTime === 0 ? "Reminder when it starts" : `Reminder ${lead(Math.round(d.leadTime / 60_000))} before`);
 const withKept = (offered: number[], kept: number[]) => [...new Set([...offered, ...kept])].sort((x, y) => x - y);
 const span = (d: EntryDetails) => `${timeLabel(d.startAt)} to ${timeLabel(d.endAt)}`;
-
-function period(mode: "WeekView" | "MonthView", anchor: number) {
-  if (mode === "MonthView") return monthYearFmt.format(dateOf(anchor));
-  const days = shownDays(mode, anchor);
-  const first = dateOf(days[0]);
-  const last = dateOf(days[6]);
-  return first.getMonth() === last.getMonth()
-    ? `${monthLongFmt.format(first)} ${first.getDate()} – ${last.getDate()}`
-    : `${monthShortDayFmt.format(first)} – ${monthShortDayFmt.format(last)}`;
-}
-
-const emptyMonth = { weekdays, days: [] };
-const emptyWeek: CalendarAppProps["week"] = [];
-
-export function calendarGrid(w: ViewWindow, today: number, firstEvent: (from: number, until: number) => { title: string; important?: boolean } | undefined,
-  go: (kind: Parameters<typeof navigation>[1], day?: number) => (() => void) | undefined): Pick<CalendarAppProps, "nav" | "week" | "month" | "onSelectDay" | "dayHeading"> {
-  const switchMode = go("SwitchMode");
-  const isMonth = w.mode === "MonthView";
-  const anchorMonth = isMonth ? dateOf(w.anchorDay).getMonth() : -1;
-  return {
-    nav: {
-      period: period(w.mode, w.anchorDay), onPrevious: go("Earlier"), onNext: go("Later"),
-      onModeChange: switchMode && ((mode) => { if ((mode === "month") !== isMonth) switchMode(); }),
-      previousLabel: isMonth ? "Previous month" : "Previous week", nextLabel: isMonth ? "Next month" : "Next week",
-    },
-    week: isMonth ? emptyWeek : shownDays("WeekView", w.anchorDay).map((n) => ({
-      key: String(n), weekday: short(n, today), day: String(dateOf(n).getDate()), today: n === today, selected: n === w.selectedDay, busy: firstEvent(n, n + 1) !== undefined,
-    })),
-    month: isMonth ? {
-      weekdays,
-      days: shownDays("MonthView", w.anchorDay).map((n) => {
-        const d = dateOf(n);
-        const outside = d.getMonth() !== anchorMonth;
-        const first = outside ? undefined : firstEvent(n, n + 1);
-        return {
-          key: String(n), day: String(d.getDate()), outside, today: n === today, selected: n === w.selectedDay,
-          event: first?.title.replace(/’s appointment$| appointment$/, ""), important: first?.important,
-        };
-      }),
-    } : emptyMonth,
-    onSelectDay: go("SelectDay", w.selectedDay) && ((key) => go("SelectDay", Number(key))?.()),
-    dayHeading: formatRelative(w.selectedDay, today),
-  };
-}
 
 const offer = (box: CalendarInstance, event: CalendarEvent) => (box.can(event) ? () => void box.send(event) : undefined);
 
@@ -189,7 +112,7 @@ function Shown({ registry, canAccount, sendAccount, pending, views, now, ...prop
     const item = (r: CalRow): CalendarEventItem => ({
       id: `${r.key}/${r.identity.occurrenceId}`,
       title: r.details.title,
-      dayLabel: short(dayOf(r.details.startAt), today),
+      dayLabel: shortDay(dayOf(r.details.startAt), today),
       startLabel: timeLabel(r.details.startAt),
       who: r.details.participant || undefined,
       where: r.details.location || undefined,
@@ -359,7 +282,7 @@ function Form({ box, entry, today, closeProps, uncertain }: {
     return days.map((n) => {
       const long = formatLongDate(n);
       const rel = formatRelative(n, today);
-      return { value: String(n), label: rel === long ? long : `${rel} · ${monthShortDayFmt.format(dateOf(n))}` };
+      return { value: String(n), label: rel === long ? long : `${rel} · ${shortMonthDay(n)}` };
     });
   }, [pick, today, d.startAt, committedStartAt]);
 

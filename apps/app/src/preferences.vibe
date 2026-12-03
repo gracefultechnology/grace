@@ -1,4 +1,5 @@
 // spec/app/workspace.md, "Preference changes invalidate wake timers and use the same durable settings"; spec/app/preferences.md, "Only the current storage acknowledgement confirms persistence"; spec/app/preferences.md, "Restart restores confirmed preferences and invalidates pending acknowledgements"; spec/app/preferences.md, "Night dimming and sound samples use the current preference without rewriting it"; spec/app/preferences.md, "Story: Adjust Grace without losing my choices"
+import { sentBy } from "./actors.auth.vibe"
 import { initial, machine, Machine as Workspaces, canSavePreferences, type Workspace } from "../gen/app__workspace.effect.vibe"
 import { type DisplayPreferences, effectiveBrightness, muteChoice, restart, speechRatePercent, validSettings, volumeChoice } from "../gen/app__preferences.effect.vibe"
 import type { PreferenceDevice, PreferenceRecords } from "./preferencesPlugin.ts"
@@ -45,7 +46,7 @@ function speakSample(rate: number, volume: number, name?: string) {
 export effect function sampleVoice(name?: string) {
   const workspace = try Workspaces
   const notices = try NoticeHost
-  const result = workspace.send({ type: "samplePreferences" }, "Person") catch () => undefined
+  const result = workspace.send({ type: "samplePreferences" }, sentBy("Person")) catch () => undefined
   if (result === undefined) return
   const current = try workspace.get()
   for (const item of result.out) {
@@ -62,7 +63,7 @@ export effect function sampleVoice(name?: string) {
 
 export effect function retryPreferences() {
   const workspace = try Workspaces
-  workspace.send({ type: "savePreferences" }, "Host") catch () => undefined
+  workspace.send({ type: "savePreferences" }, sentBy("Host")) catch () => undefined
 }
 
 const samePreferences = (a: Workspace["preferences"], b: Workspace["preferences"]) =>
@@ -86,7 +87,7 @@ export const persistPreferences = (port: PreferenceRecords | undefined) => Layer
       const receipt = try Schema.decodeUnknownEffect(WrittenOptions)(try timeout(tryPromise(() => port.write(request)), "4 seconds"))
       return receipt.revision === revision + 1
     } catch () => false
-    workspace.send({ type: "preferencesSaved", saveToken: preferences.requestedRevision, succeeded }, "Store") catch () => undefined
+    workspace.send({ type: "preferencesSaved", saveToken: preferences.requestedRevision, succeeded }, sentBy("Store")) catch () => undefined
   })
 })
 
@@ -128,7 +129,7 @@ export const applyDeviceChoices = (port: PreferenceDevice | undefined) => Layer.
         (muted === session.muted && (muted || step === stepFor(session.volume, volume)))) return
     const settings = muted ? muteChoice(session, true) : volumeChoice(session, Math.round((step - min) / (max - min) * 100))
     if (sameVolume(settings, session)) return
-    try workspace.send({ type: "changePreferences", settings }, "Person", (current) =>
+    try workspace.send({ type: "changePreferences", settings }, sentBy("Person"), (current) =>
       current.device.contextVersion === device.contextVersion && sameSettings(current.preferences.session, session))
     confirmed = { ...confirmed, volume: settings.volume, muted: settings.muted }
   }

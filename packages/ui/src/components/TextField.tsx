@@ -1,7 +1,8 @@
 import { useId, type ComponentProps, type ReactNode } from "react";
 import { Search } from "lucide-react";
 import { cn } from "../lib/cn.ts";
-import { bareInput, fieldCapsule } from "./Input.tsx";
+import { FieldRow } from "./FieldGroup.tsx";
+import { bareInput, fieldCapsule } from "./inputStyles.ts";
 import { Label } from "./Label.tsx";
 
 type Field = Omit<ComponentProps<"input">, "children"> & {
@@ -26,14 +27,28 @@ function Capsule({ icon, action, invalid = false, className, ...props }: Field) 
 export type TextFieldProps = Field & {
   /** The field's name, shown above it, such as "What". */
   label: string;
+  /** `capsule` stands alone; `row` is one row of a `FieldGroup`, with no edge of its own (prototype `.frow`). */
+  variant?: "capsule" | "row";
+  /** A note under the label of a `row`, saying only what the row cannot. */
+  hint?: ReactNode;
 };
 
 /**
- * A labelled text field of an app's form: the name above, the round glass capsule below (prototype .a-fld).
- * @design packages/design-system/design.md#buttons
+ * A labelled text field of an app's form: the name above, the round glass capsule below (prototype .a-fld), or a row of
+ * a `FieldGroup`.
+ * @design packages/design-system/design.md#forms
  */
-export function TextField({ label, id, className, ...props }: TextFieldProps) {
+export function TextField({ label, variant = "capsule", hint, id, className, ...props }: TextFieldProps) {
   const ownId = useId();
+  if (variant === "row") {
+    const { icon, action, invalid = false, ...input } = props;
+    return (
+      <FieldRow label={label} htmlFor={id ?? ownId} hint={hint} action={action} className={className}>
+        {icon}
+        <input id={id ?? ownId} aria-invalid={invalid || undefined} className={cn(bareInput, "h-11 w-full")} {...input} />
+      </FieldRow>
+    );
+  }
   return (
     <div className={cn("flex flex-col gap-2", className)}>
       <Label htmlFor={id ?? ownId} className="pl-[26px]">{label}</Label>

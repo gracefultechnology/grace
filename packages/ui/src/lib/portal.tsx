@@ -1,6 +1,5 @@
-import { createContext, use, type ReactNode } from "react";
-
-const PortalContainerContext = createContext<HTMLElement | null | undefined>(undefined);
+import type { ReactNode } from "react";
+import { PortalContainerContext } from "./portalContext.ts";
 
 export type PortalContainerProviderProps = {
   container?: HTMLElement | null;
@@ -9,8 +8,4 @@ export type PortalContainerProviderProps = {
 
 export function PortalContainerProvider({ container, children }: PortalContainerProviderProps) {
   return <PortalContainerContext value={container}>{children}</PortalContainerContext>;
-}
-
-export function usePortalContainer() {
-  return use(PortalContainerContext);
 }

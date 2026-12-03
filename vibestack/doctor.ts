@@ -2,11 +2,12 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { dafnyVersion } from "./cache.ts";
+import { resolveChromiumPath } from "./chromium.ts";
 import { evaluatorIdentity } from "./installed.ts";
 import { cachedDafnyDir, exec, findBin, findDafny, onPath } from "./run.ts";
-import { GENERATED_AGENT_DIRECTORIES } from "./skill-links.ts";
-import { resolveSolver } from "./toolchain.ts";
+import { GENERATED_AGENT_DIRECTORIES, worktreeHookStatus } from "./skill-links.ts";
+import { readDafnyVersionFast, resolveSolver } from "./toolchain.ts";
+import { fileDigest } from "./util.ts";
 import { formatBytes, staleWorktrees } from "./worktrees.ts";
 
 export interface DoctorCheck {
@@ -80,10 +81,11 @@ export async function installDafny(): Promise<string> {
   const binName = process.platform === "win32" ? "dafny.exe" : "dafny";
   const targetBin = path.join(targetDir, binName);
   console.log(`downloading Dafny ${DAFNY_VERSION}, which the proof stage runs, from ${url} into ${targetDir}`);
-  const staging = fs.mkdtempSync(path.join(os.tmpdir(), "vibestack-dafny-"));
+  const parent = path.dirname(targetDir);
+  fs.mkdirSync(parent, { recursive: true });
+  const staging = fs.mkdtempSync(path.join(parent, ".dafny-install-"));
   const archive = path.join(staging, asset);
   const extracted = path.join(staging, "out");
-  let stagedTarget: string | undefined;
   let backupDir: string | undefined;
   try {
     const response = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(DAFNY_DOWNLOAD_TIMEOUT_MS) });
@@ -101,6 +103,7 @@ export async function installDafny(): Promise<string> {
     if (unzip.status !== 0 || unzip.stopped) {
       throw new Error(`failed to extract ${asset}: ${unzip.stderr || unzip.stdout || unzip.stopped}`);
     }
+    fs.rmSync(archive, { force: true });
     const inner = path.join(extracted, "dafny");
     const sourceDir = fs.existsSync(path.join(inner, binName)) ? inner : extracted;
     const stagedBin = path.join(sourceDir, binName);
@@ -111,18 +114,12 @@ export async function installDafny(): Promise<string> {
     const verify = await exec(stagedBin, ["--version"], sourceDir);
     if (verify.status !== 0) throw new Error(`extracted Dafny failed to run: ${verify.stderr || verify.stdout}`);
 
-    const parent = path.dirname(targetDir);
-    fs.mkdirSync(parent, { recursive: true });
-    stagedTarget = fs.mkdtempSync(path.join(parent, ".dafny-install-"));
-    fs.cpSync(sourceDir, stagedTarget, { recursive: true });
-    makeExecutable(stagedTarget, binName);
     if (fs.existsSync(targetDir)) {
       backupDir = `${targetDir}.bak-${process.pid}-${Date.now()}`;
       fs.renameSync(targetDir, backupDir);
     }
     try {
-      fs.renameSync(stagedTarget, targetDir);
-      stagedTarget = undefined;
+      fs.renameSync(sourceDir, targetDir);
     } catch (error) {
       if (backupDir && fs.existsSync(backupDir) && !fs.existsSync(targetDir)) {
         fs.renameSync(backupDir, targetDir);
@@ -132,7 +129,6 @@ export async function installDafny(): Promise<string> {
     }
     return targetBin;
   } finally {
-    if (stagedTarget) fs.rmSync(stagedTarget, { recursive: true, force: true });
     if (backupDir) fs.rmSync(backupDir, { recursive: true, force: true });
     fs.rmSync(staging, { recursive: true, force: true });
   }
@@ -162,7 +158,7 @@ async function checkDafny(install: boolean): Promise<DoctorCheck> {
       detail: `Dafny 4.11 not found on PATH or in ${cachedDafnyDir()} (run \`vibestack doctor --install-dafny\`)`,
     };
   }
-  const checked = await dafnyVersion();
+  const checked = await readDafnyVersionFast();
   if (checked.problem) {
     const cachedDir = cachedDafnyDir();
     if (install && !dafny.startsWith(cachedDir + path.sep)) {
@@ -205,14 +201,12 @@ function checkQuint(root: string): DoctorCheck {
 }
 
 async function checkChromium(): Promise<DoctorCheck> {
-  try {
-    const { chromium } = await import("playwright");
-    const exe = chromium.executablePath();
-    if (exe && fs.existsSync(exe)) return { name: "chromium", status: "ok", detail: exe };
-    return { name: "chromium", status: "warn", detail: "Chromium not installed (optional unless running browser tests/explore; run `spec ci chromium`)" };
-  } catch {
+  const exe = await resolveChromiumPath();
+  if (exe === undefined) {
     return { name: "chromium", status: "warn", detail: "Playwright not installed (optional unless running browser tests/explore)" };
   }
+  if (exe && fs.existsSync(exe)) return { name: "chromium", status: "ok", detail: exe };
+  return { name: "chromium", status: "warn", detail: "Chromium not installed (optional unless running browser tests/explore; run `spec ci chromium`)" };
 }
 
 function checkSkillLinks(root: string): DoctorCheck {
@@ -252,7 +246,7 @@ function checkManifest(root: string): DoctorCheck {
       if (!fs.existsSync(full)) {
         missing.push(rel);
       } else {
-        const currentHash = createHash("sha256").update(fs.readFileSync(full)).digest("hex");
+        const currentHash = fileDigest(full);
         if (currentHash !== expectedHash) modified.push(rel);
       }
     }
@@ -320,31 +314,41 @@ async function checkWorktrees(root: string): Promise<DoctorCheck | undefined> {
     : { name: "worktrees", status: "ok", detail: "none stale" };
 }
 
+function checkWorktreeHook(root: string): DoctorCheck | undefined {
+  const hook = worktreeHookStatus(root);
+  return hook && { name: "worktree hook", status: hook.ok ? "ok" : "warn", detail: hook.detail };
+}
+
 export async function doctor(root: string, options: DoctorOptions = {}): Promise<DoctorReport> {
   const nodeMajor = Number(process.versions.node.split(".")[0]);
   const nodeCheck: DoctorCheck = nodeMajor >= MIN_NODE
     ? { name: "node", status: "ok", detail: `v${process.versions.node} (${process.execPath})` }
     : { name: "node", status: "fail", detail: `v${process.versions.node} found; requires Node >=${MIN_NODE}` };
 
-  const [pnpmCheck, dafnyCheck, chromiumCheck, worktreesCheck] = await Promise.all([
+  const install = Boolean(options.installDafny);
+  const [pnpmCheck, dafnyCheck, chromiumCheck, worktreesCheck, initialSolverCheck] = await Promise.all([
     checkPnpm(root),
-    checkDafny(Boolean(options.installDafny)),
+    checkDafny(install),
     checkChromium(),
     checkWorktrees(root),
+    install ? Promise.resolve(undefined) : checkSolver(),
   ]);
+  const solverCheck = initialSolverCheck ?? await checkSolver();
 
   const alchemyCheck = checkAlchemy(root);
+  const hookCheck = checkWorktreeHook(root);
   const checks: DoctorCheck[] = [
     nodeCheck,
     pnpmCheck,
     dafnyCheck,
-    await checkSolver(),
+    solverCheck,
     checkQuint(root),
     chromiumCheck,
     checkSkillLinks(root),
     checkManifest(root),
     ...(alchemyCheck ? [alchemyCheck] : []),
     ...(worktreesCheck ? [worktreesCheck] : []),
+    ...(hookCheck ? [hookCheck] : []),
   ];
   return { ok: checks.every((c) => c.status !== "fail"), checks };
 }

@@ -4,6 +4,7 @@ import { createContext, createElement, type ReactNode, use, useMemo, useState, u
 import type { Accounts as AccountsState, Event as AccountEvent } from "../gen/app__accounts.ts";
 import { Machine as Accounts } from "../gen/app__accounts.effect.vibe";
 import { useMachine as useAccountsMachine } from "../gen/app__accounts.react.ts";
+import { sentBy } from "./actors.auth.vibe";
 import { type Event as CalendarEvent, Machine as CalendarMachine } from "../gen/app__calendarView.effect.vibe";
 import { useMachine as useCalendarMachine } from "../gen/app__calendarView.react.ts";
 import type { Event as MailEvent } from "../gen/app__email.effect.vibe";
@@ -48,7 +49,7 @@ import { Instances, type Updated } from "./instances.vibe";
 import { type Board, Mail } from "./mail.vibe";
 import { CarePlatform, type CarePlatformSnapshot } from "./carePlatform.vibe";
 import { PageHost } from "./page.vibe";
-import { Walkthrough } from "./walkthrough.vibe";
+import { type GraceHand, Walkthrough } from "./walkthrough.vibe";
 import type { NoticeServices } from "./notices.vibe";
 import type { EntryDetails } from "../gen/app__calendar.ts";
 import { type CalendarSource, type CalRow, homeCalendarHint, homeCalendarStatus, type HomeCalendarStatus, managedHomeCalendarStatus, shownReminders, tabletKey, upcoming } from "../gen/app__calendars.ts";
@@ -258,6 +259,7 @@ const managedHomeChanges = Stream.unwrap(Effect.map(ManagedReads, (reads) => rea
 const autofillSetupChanges = Stream.unwrap(Effect.map(Passwords, (passwords) => SubscriptionRef.changes(passwords.autofillSetupAvailable)));
 const savedPasswordsChanges = Stream.unwrap(Effect.map(Passwords, (passwords) => passwords.saved));
 const replyOfferChanges = Stream.unwrap(Effect.map(ReplyControls, (controls) => controls.state));
+const graceHandChanges = Stream.unwrap(Effect.map(Walkthrough, (walkthrough) => walkthrough.hand));
 const wakeStatusChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => SubscriptionRef.changes(speech.wakeStatus)));
 const carePlatformChanges = Stream.unwrap(Effect.map(CarePlatform, (care) => care.changes));
 const heardChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => SubscriptionRef.changes(speech.heard)));
@@ -277,6 +279,7 @@ const fileLibraryHomeStores = new WeakMap<Runtime, ValueStore<FileHome | undefin
 const managedReadsStores = new WeakMap<Runtime, ValueStore<ManagedSnapshot>>();
 const managedHomeStores = new WeakMap<Runtime, ValueStore<HomeCards | undefined>>();
 const replyOfferStores = new WeakMap<Runtime, ValueStore<ReplyOffer | undefined>>();
+const graceHandStores = new WeakMap<Runtime, ValueStore<GraceHand | undefined>>();
 const wakeStatusStores = new WeakMap<Runtime, ValueStore<WakeStatus>>();
 const carePlatformStores = new WeakMap<Runtime, ValueStore<CarePlatformSnapshot>>();
 const heardStores = new WeakMap<Runtime, ValueStore<Heard>>();
@@ -324,6 +327,10 @@ function managedReadsStoreFor(runtime: Runtime) {
 
 function managedHomeStoreFor(runtime: Runtime) {
   return createReadStreamStore(managedHomeStores, runtime, () => runtime.runSync(Effect.flatMap(ManagedReads, (managed) => managed.homeCards())), managedHomeChanges);
+}
+
+function graceHandStoreFor(runtime: Runtime) {
+  return createReadStreamStore(graceHandStores, runtime, () => runtime.runSync(Effect.flatMap(Walkthrough, (walkthrough) => walkthrough.currentHand())), graceHandChanges);
 }
 
 function replyOfferStoreFor(runtime: Runtime) {
@@ -595,7 +602,7 @@ export function workspaceActionsFor(runtime: Runtime): WorkspaceActions {
   if (known) return known;
   const current = () => runtime.runSync(Effect.flatMap(Effect.service(Workspaces), (m) => m.get()));
   const sendRaw = (event: Event, by: WorkspaceActor) =>
-    runtime.runPromiseExit(Workspaces.use((machine) => machine.send(event, by)));
+    runtime.runPromiseExit(Workspaces.use((machine) => machine.send(event, sentBy(by))));
   const send = async (event: Event, by: WorkspaceActor = "Person") => {
     if (event.type === "openGrace") await runtime.runPromise(Effect.flatMap(Effect.service(GuidedRecovery), (r) => r.beforeOpen()));
     if (event.type === "abandonTask" && by === "Person") {
@@ -716,7 +723,7 @@ export function useAccounts() {
   return useMemo(() => ({
     accounts,
     can: (event: AccountEvent) => can(event, "AccountPerson"),
-    send: (event: AccountEvent) => send(event, "AccountPerson"),
+    send: (event: AccountEvent) => send(event, sentBy("AccountPerson")),
   }), [accounts, can, send]);
 }
 
@@ -747,7 +754,7 @@ export function useProposal() {
   return useMemo(() => ({
     proposal,
     can: (event: ProposalEvent) => can(event, "Person"),
-    send: (event: ProposalEvent) => send(event, "Person"),
+    send: (event: ProposalEvent) => send(event, sentBy("Person")),
   }), [proposal, can, send]);
 }
 
@@ -854,6 +861,11 @@ export function useManagedHomeCardsSnapshot(): HomeCards | undefined {
   return useSyncExternalStore(store.subscribe, store.get, store.get);
 }
 
+export function useGraceHand(): GraceHand | undefined {
+  const store = graceHandStoreFor(useRuntime());
+  return useSyncExternalStore(store.subscribe, store.get, store.get);
+}
+
 export function useReplyControlsSnapshot(): ReplyOffer | undefined {
   const store = replyOfferStoreFor(useRuntime());
   return useSyncExternalStore(store.subscribe, store.get, store.get);
@@ -908,7 +920,7 @@ function useMailbox(id: number) {
     id,
     state,
     can: (event: MailEvent) => can(event, "MailUser"),
-    send: (event: MailEvent) => send(event, "MailUser"),
+    send: (event: MailEvent) => send(event, sentBy("MailUser")),
   }, [id, state, can, send]);
 }
 
@@ -919,7 +931,7 @@ function useCalendar(key: number) {
     key,
     state,
     can: (event: CalendarEvent) => can(event, "ViewUser"),
-    send: (event: CalendarEvent) => send(event, "ViewUser"),
+    send: (event: CalendarEvent) => send(event, sentBy("ViewUser")),
     settled: (id: string) => runtime.runPromise(Effect.flatMap(Effect.service(CalendarMachine), (box) => settled(box, id))),
     current: () => runtime.runPromise(Effect.flatMap(Effect.service(CalendarMachine), (box) => box.get())),
   }, [key, runtime, state, can, send]);

@@ -8,7 +8,7 @@ const askGrace = fn();
 const lookUp = fn();
 
 export const meta: ComponentMeta<MailServersFormProps> = {
-  args: { domain: "riverview.net", onConnect: connect, onCancel: fn(), onAskGrace: askGrace, onLookUp: lookUp },
+  args: { domain: "riverview.net", onConnect: connect, onAskGrace: askGrace, onLookUp: lookUp },
   examples: {
     "Ask Grace refused": { onAskGrace: undefined },
     "Looked up": { lookup: "found", defaultServers: { incoming: "imap.riverview.net", outgoing: "smtp.riverview.net" } },
@@ -41,7 +41,10 @@ export const meta: ComponentMeta<MailServersFormProps> = {
       const canvas = within(canvasElement);
       connect.mockClear();
       await expect(canvas.getByRole("status")).toHaveTextContent("Grace found the mail settings for riverview.net. Check them, then tap Connect.");
-      await userEvent.click(canvas.getByRole("button", { name: "Connect" }));
+      await expect(canvas.getByRole("textbox", { name: "Incoming mail server" })).toHaveFocus();
+      await userEvent.keyboard("{Enter}");
+      await expect(canvas.getByRole("textbox", { name: "Outgoing mail server" })).toHaveFocus();
+      await userEvent.keyboard("{Enter}");
       await expect(connect).toHaveBeenCalledWith({ incoming: "imap.riverview.net", outgoing: "smtp.riverview.net" });
     },
     "Not found": ({ canvasElement }: { canvasElement: HTMLElement }) =>

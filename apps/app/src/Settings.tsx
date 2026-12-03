@@ -9,22 +9,23 @@ import { brightnessChoice, type DisplayPreferences, type Pace, type TextSize } f
 import type { Setup } from "../gen/app__setup.ts";
 import type { SettingsPage } from "../gen/app__shell.ts";
 import { enabled } from "../gen/app__workspace.ts";
-import { appointmentWeekday, type HostedAppointment, hostedAppointmentDisplay } from "./Calendar.tsx";
+import { appointmentWeekday, type HostedAppointment, hostedAppointmentDisplay } from "./calendarDisplay.ts";
 import { dayOf, relative } from "./calendar.vibe";
 import { EmailAccounts } from "./EmailAccounts.tsx";
-import { GoogleConnection, GraceAccountSettings, isSetUp } from "./GraceAccountSettings.tsx";
+import { GoogleConnection, GraceAccountSettings } from "./GraceAccountSettings.tsx";
+import { isSetUp } from "./graceAccount.vibe";
 import { SpeechActions, type VoiceNotice } from "./graceSpeech.vibe";
 import { surfaceOwner } from "./managedReads.vibe";
 import { retryPreferences, sampleVoice } from "./preferences.vibe";
 import { homeEvents, shallowEqual, useAccounts, useCalendarKeys, useRuntime, useSetupSelector, useWakeStatus, useWebsiteRequests, useWorkspace, WithCalendars } from "./useApp.ts";
 import { VoiceNoticeDialog } from "./VoiceNoticeDialog.tsx";
-import { Wifi } from "./Wifi.tsx";
+import { Wifi, WifiHelp } from "./Wifi.tsx";
 
 const names: Record<SettingsPage, PageName> = {
-  TextSizeSettings: "text-size", BrightnessSettings: "brightness", VoiceSettings: "voice", NetworkSettings: "wifi", AccountSettings: "account", EmailCalendarSettings: "email-calendar", AboutSettings: "about",
+  TextSizeSettings: "text-size", BrightnessSettings: "brightness", VoiceSettings: "voice", NetworkSettings: "wifi", NetworkHelpSettings: "wifi", AccountSettings: "account", EmailCalendarSettings: "email-calendar", AboutSettings: "about",
 };
-const pages = Object.values(names);
-const pageEntries = Object.entries(names) as [SettingsPage, PageName][];
+const pages = [...new Set(Object.values(names))];
+const pageEntries = (Object.entries(names) as [SettingsPage, PageName][]).filter(([page]) => page !== "NetworkHelpSettings");
 const navTargets = new Map(pageEntries.map(([p, name]) => [`nav-${p}`, name]));
 
 const textSizes: Readonly<Record<TextSize, string>> = { Smaller: "Smaller", StandardText: "Normal", Larger: "Larger", Largest: "Largest" };
@@ -195,6 +196,8 @@ export function Settings({ hostedAppointment, ...props }: Pick<ComponentProps<"d
   if (page === "EmailCalendarSettings") {
     return <EmailCalendarSettingsPage frame={frame} choose={choose} />;
   }
+  if (page === "NetworkSettings") return <Wifi frame={frame} />;
+  if (page === "NetworkHelpSettings") return <WifiHelp frame={frame} onBack={() => { choose("wifi"); }} />;
 
   return (
     <SettingsApp {...frame}>
@@ -218,8 +221,6 @@ export function Settings({ hostedAppointment, ...props }: Pick<ComponentProps<"d
           <VoiceSettings preferences={preferences} preview={preview} personName={personName} sampleAllowed={can({ type: "samplePreferences" })} />
           {can(sleepDevice) && <Button variant="tinted" size="pill" className="mt-4" onClick={() => void send(sleepDevice)}>Show sleep screen</Button>}
         </>
-      ) : page === "NetworkSettings" ? (
-        <Wifi />
       ) : page === "AboutSettings" ? (
         <AboutSettingsPage />
       ) : <EmptyState title="Nothing here yet." />}

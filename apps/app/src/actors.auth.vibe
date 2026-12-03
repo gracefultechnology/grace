@@ -1,0 +1,29 @@
+import { authenticated, type Sender } from "../gen/_machine.ts"
+import type { VaultActor } from "../gen/app.effect.vibe"
+import type { AccountActor } from "../gen/app__accounts.effect.vibe"
+import type { ViewActor } from "../gen/app__calendarView.effect.vibe"
+import type { MailActor } from "../gen/app__email.effect.vibe"
+import type { FileActor } from "../gen/app__files.effect.vibe"
+import type { NetworkActor } from "../gen/app__network.effect.vibe"
+import type { NoticeActor } from "../gen/app__notices.effect.vibe"
+import type { ProposalActor } from "../gen/app__proposal.effect.vibe"
+import type { TaskActor } from "../gen/app__task.effect.vibe"
+import type { WebsiteActor } from "../gen/app__websiteRequests.effect.vibe"
+import type { WorkspaceActor } from "../gen/app__workspace.effect.vibe"
+
+type AppActor =
+  | AccountActor
+  | FileActor
+  | MailActor
+  | NetworkActor
+  | NoticeActor
+  | ProposalActor
+  | TaskActor
+  | VaultActor
+  | ViewActor
+  | WebsiteActor
+  | WorkspaceActor
+
+export function sentBy<const By extends AppActor>(actor: By): Sender<By> {
+  return authenticated(actor)
+}

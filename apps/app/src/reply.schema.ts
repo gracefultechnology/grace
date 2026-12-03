@@ -86,7 +86,7 @@ export const Action = Schema.Union([
   action("confirmProposal", {}),
   action("cancelProposal", {}),
   action("findFile", { tab: of<FileTab>()(["Photos", "Documents"]), query: Words }),
-  action("beginTask", { task: WalkthroughTaskKind, goal: Schema.optionalKey(Words) }),
+  action("beginTask", { task: WalkthroughTaskKind, goal: Schema.optionalKey(Words), site: Schema.optionalKey(Words), name: Schema.optionalKey(Words), watch: Schema.optionalKey(Schema.Boolean) }),
   action("walkthroughStep", {
     operation: WalkthroughStepOperation,
     target: Words,

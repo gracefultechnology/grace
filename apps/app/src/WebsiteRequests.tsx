@@ -4,11 +4,8 @@ import { CircleAlert, CircleCheck, X } from "lucide-react";
 import { useState } from "react";
 import { type Ask, type DownloadRecord, type Kinds, type Opening, type WebsiteRequest, presented } from "../gen/app__websiteRequests.ts";
 import { OverPage } from "./PageLayer.tsx";
+import { site } from "./origin.ts";
 import { useWebsiteRequests } from "./useApp.ts";
-
-export function site(address: string): string {
-  return URL.parse(address)?.hostname ?? address;
-}
 
 function devices(kinds: Kinds): string {
   const named = [kinds.camera && "camera", kinds.microphone && "microphone", kinds.location && "location"].filter(Boolean);

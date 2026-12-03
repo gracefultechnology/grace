@@ -1,4 +1,5 @@
 // spec/app/calendarView.md, "Story: Browse my calendar and open an exact occurrence"; spec/app/calendarView.md, "An account's calendar is bound by its store before Calendar opens"; spec/app/calendarView.md, "Navigation clears detail and only accepts a validated calendar interval"; spec/app/calendarView.md, "Saving a repeating event updates its whole series through the same form"; spec/app/calendarView.md, "Closing Calendar cancels unsubmitted edits and retains submitted writes"; spec/app/calendarView.md, "Story: Delete this occurrence or the whole repeating event"; spec/app/calendar.md, "Time only makes an enabled reminder eligible and never executes the task"; spec/app/calendars.md, "Story: See every calendar together and know where each appointment lives"; spec/app/calendars.md, "Her yes is applied as the exact question she was asked"; spec/app/calendars.md, "Grace is told what changed in a calendar, and being told authorizes nothing"; spec/app/calendars.md, "Calendar turns to the day of Grace’s question and of what was just added, but never past an edit"; spec/app/proposal.md, "An agreed question stays exactly as agreed until the calendar answers"; spec/app/calendarView.md, "A shown reminder appears on Home or as a toast and See details opens its event"; spec/app/notices.md, "One toast shows at a time and the others wait their turn in order"; spec/app/notices.md, "A due reminder is a banner on Home, a toast elsewhere and an Android notification in the background"; spec/app/notices.md, "Only the calendar dismisses a reminder, and then it is gone everywhere"; spec/app/calendarView.md, "A change at the company names the revision it read and never overwrites a newer one"
+import { sentBy } from "./actors.auth.vibe"
 import { WebsiteTask } from "./websiteTask.vibe"
 import { Machine as Accounts, type Account, type Accounts as Registry } from "../gen/app__accounts.effect.vibe"
 import { approveSave, create, initial as noEntry, noReminder, save, withCurrent, type Calendar, type EntryDetails } from "../gen/app__calendar.effect.vibe"
@@ -265,8 +266,8 @@ effect function remind(box: CalendarMachine.Shape, current?: CalendarView) {
   for (const c of view.entries) {
     if (c.reminder !== "ReminderWaiting" || c.phase === "Deleted" || c.remindAt > now) continue
     const id = c.identity.occurrenceId
-    box.send({ type: "changeOccurrence", id, command: { tag: "AdvanceClock", now } }, "ViewClock") catch () => undefined
-    box.send({ type: "changeOccurrence", id, command: { tag: "ShowDueReminder" } }, "ViewClock") catch () => undefined
+    box.send({ type: "changeOccurrence", id, command: { tag: "AdvanceClock", now } }, sentBy("ViewClock")) catch () => undefined
+    box.send({ type: "changeOccurrence", id, command: { tag: "ShowDueReminder" } }, sentBy("ViewClock")) catch () => undefined
   }
 }
 
@@ -302,7 +303,7 @@ effect function keep(key: number, box: CalendarMachine.Shape, store: Store, publ
   effect function observed(v: CalendarView, providerId: string, approval: GuidedCalendarApproval) {
     const saved = v.entries.find((c) => c.phase === "Saved" && c.hasSaved && c.identity.occurrenceId === providerId && providerId !== approval.provisional && matchesGuidedApproval(key, c, approval))
     if (saved === undefined || !(try first(`guided@${approval.task}@${saved.identity.occurrenceId}`))) return
-    const recorded = workspace.send({ type: "observeGuidedCalendar", saved: { approval, occurrence: providerId, evidence: "" } }, "Host") catch () => undefined
+    const recorded = workspace.send({ type: "observeGuidedCalendar", saved: { approval, occurrence: providerId, evidence: "" } }, sentBy("Host")) catch () => undefined
     if (recorded !== undefined) try recovery.keepProgress()
   }
   effect function stored(c: Calendar) {
@@ -327,7 +328,7 @@ effect function keep(key: number, box: CalendarMachine.Shape, store: Store, publ
       ? { type: "storeCreated", created: { owner: c.identity.owner, calendarId: c.identity.calendarId, localId: c.identity.occurrenceId, providerId: receipt.providerId, revision: receipt.revision } }
       : single(c) ? { type: "changeOccurrence", id: c.identity.occurrenceId, command: { tag: "EntryStored", revision: receipt.revision, succeeded: receipt.succeeded } }
       : { type: "saveSeries", receipt: seriesReceipt(before, c, receipt) }
-    const adopted = box.send(event, "ViewStore") catch () => undefined
+    const adopted = box.send(event, sentBy("ViewStore")) catch () => undefined
     if (adopted !== undefined && receipt.succeeded && receipt.providerId !== undefined) {
       const created = { owner: c.identity.owner, calendarId: c.identity.calendarId,
         localId: c.identity.occurrenceId, providerId: receipt.providerId, revision: receipt.revision }
@@ -336,7 +337,7 @@ effect function keep(key: number, box: CalendarMachine.Shape, store: Store, publ
     }
     if (guidedFirstDispatch && adopted !== undefined && receipt.succeeded && receipt.providerId !== undefined)
       try observed(try box.get(), receipt.providerId, approval)
-    for (const p of receipt.published) box.send({ type: "publishOccurrence", ...p }, "ViewStore") catch () => undefined
+    for (const p of receipt.published) box.send({ type: "publishOccurrence", ...p }, sentBy("ViewStore")) catch () => undefined
     if (adopted !== undefined && receipt.version !== undefined) try revised(receipt.providerId ?? target.identity.occurrenceId, receipt.version)
   }
   effect function revised(id: string, version: string, latest?: EntryDetails) {
@@ -344,7 +345,7 @@ effect function keep(key: number, box: CalendarMachine.Shape, store: Store, publ
     const row = entryAt(v, id)
     if (row.phase !== "Saved" || (latest === undefined && row.version === version)) return
     const incoming = latest === undefined ? { ...row, version, revision: row.revision + 1 } : withCurrent(latest, row, version)
-    box.send({ type: "publishOccurrence", incoming, seriesVersion: incoming.committed.seriesId === "" ? 0 : seriesAt(v, incoming.committed.seriesId).version, scheduleVerified: true }, "ViewStore") catch () => undefined
+    box.send({ type: "publishOccurrence", incoming, seriesVersion: incoming.committed.seriesId === "" ? 0 : seriesAt(v, incoming.committed.seriesId).version, scheduleVerified: true }, sentBy("ViewStore")) catch () => undefined
   }
   effect function removedBy(v: CalendarView, plan: Removal) {
     if (plan.tag === "Remove") return try store.remove(kept(v, plan.id), plan.scope)
@@ -356,7 +357,7 @@ effect function keep(key: number, box: CalendarMachine.Shape, store: Store, publ
   effect function erased(v: CalendarView) {
     const plan = removal(v)
     const result = try removedBy(v, plan)
-    const answered = Effect.as(box.send({ type: "deletionResult", generation: v.generation, succeeded: result.succeeded, evidence: result.evidence === "" ? "unanswered" : result.evidence }, "ViewStore"), true) catch () => false
+    const answered = Effect.as(box.send({ type: "deletionResult", generation: v.generation, succeeded: result.succeeded, evidence: result.evidence === "" ? "unanswered" : result.evidence }, sentBy("ViewStore")), true) catch () => false
     if (answered && result.succeeded) try deleted(entryAt(v, v.selectedId).committed.title)
     if (answered && result.outdated !== undefined && plan.tag === "Remove") try revised(plan.id, result.outdated.version, result.outdated.latest)
   }
@@ -389,7 +390,7 @@ effect function keep(key: number, box: CalendarMachine.Shape, store: Store, publ
 
 effect function repeat(box: CalendarMachine.Shape, span: Reach, current?: CalendarView) {
   const view = current ?? (try box.get())
-  for (const p of repetitions(view, span)) box.send({ type: "publishOccurrence", ...p }, "ViewStore") catch () => undefined
+  for (const p of repetitions(view, span)) box.send({ type: "publishOccurrence", ...p }, sentBy("ViewStore")) catch () => undefined
 }
 
 effect function spanOf(lead: CalendarMachine.Shape) {
@@ -436,7 +437,7 @@ effect function mayApplyProposal(p: Pending, target: number, w: Workspace) {
     detailsDigest: try approvedDetailsDigest(try Digest.Digest, details)
   }
   const workspace = try Workspaces
-  const armed = workspace.send({ type: "expectGuidedCalendar", approval }, "Host") catch () => undefined
+  const armed = workspace.send({ type: "expectGuidedCalendar", approval }, sentBy("Host")) catch () => undefined
   const account = (try (try Accounts).get()).accounts.find((source) => source.id === target && source.address === identity.owner)
   const connector = try Effect.serviceOption(Connector)
   if (armed === undefined || account === undefined || Option.isNone(connector) ||
@@ -454,7 +455,7 @@ effect function turnTo(workspace: Workspaces.Shape, box: CalendarMachine.Shape, 
   const start = startDay(shown.startAt)
   const report = navigation((try box.get()).window, "SelectDay", start.day)
   if (!showsDay(report, start, shown)) return undefined
-  return box.send({ type: "navigate", report }, by, isCurrent) catch () => undefined
+  return box.send({ type: "navigate", report }, sentBy(by), isCurrent) catch () => undefined
 }
 
 effect function alignSavedDay({ workspace, lead, box, shown, sources, ring, by }: {
@@ -518,7 +519,7 @@ export const calendars = (linked: boolean) => Layer.effect(CalendarNews, effect 
   const publish = (report: CalendarReport) => Effect.asVoid(PubSub.publish(hub, report))
   const lead = try Effect.orDie(shelf.calendar(tablet))
 
-  if ((try lead.get()).owner === "") lead.send({ type: "bindCalendar", owner: "tablet", calendarId: "tablet", timezone: zone() }, "ViewStore") catch () => undefined
+  if ((try lead.get()).owner === "") lead.send({ type: "bindCalendar", owner: "tablet", calendarId: "tablet", timezone: zone() }, sentBy("ViewStore")) catch () => undefined
   try fork.scoped keep(tablet, lead, device, publish, spanOf(lead), workspace, recovery, deletedBy(host))
 
   effect function boxOf(key: number) {
@@ -530,7 +531,7 @@ export const calendars = (linked: boolean) => Layer.effect(CalendarNews, effect 
       const box = try boxOf(key)
       if (box === undefined) continue
       const event = act(box, try box.get())
-      if (event !== undefined) box.send(event, by) catch () => undefined
+      if (event !== undefined) box.send(event, sentBy(by)) catch () => undefined
     }
   }
 
@@ -547,7 +548,7 @@ export const calendars = (linked: boolean) => Layer.effect(CalendarNews, effect 
   try fork.scoped Stream.runForEach(visibility, effect (visible) => {
     const arrived = (try lead.get()).opened
     try each((_, v) => v.owner === "" || (visible && v.opened) ? undefined : visible ? opening(v) : { type: "closeCalendar" }, "ViewUser")
-    if (visible && !arrived) lead.send({ type: "navigate", report: navigation((try lead.get()).window, "Today", dayOf(try Clock.currentTimeMillis)) }, "ViewUser") catch () => undefined
+    if (visible && !arrived) lead.send({ type: "navigate", report: navigation((try lead.get()).window, "Today", dayOf(try Clock.currentTimeMillis)) }, sentBy("ViewUser")) catch () => undefined
   })
 
   try fork.scoped Stream.runForEach(Stream.filter(Stream.tick("30 seconds"), () => !webView.hidden()), effect () => {
@@ -621,7 +622,7 @@ export const calendars = (linked: boolean) => Layer.effect(CalendarNews, effect 
     const same = (r: CalRow, at: Reminded) => r.key === at.key && r.identity.occurrenceId === at.id
     for (const [subject, at] of [...known]) {
       if (due.some((r) => same(r, at))) continue
-      notices.send({ type: "dismissReminder", subject }, "App") catch () => undefined
+      notices.send({ type: "dismissReminder", subject }, sentBy("App")) catch () => undefined
       known.delete(subject)
     }
     const now = try Clock.currentTimeMillis
@@ -632,7 +633,7 @@ export const calendars = (linked: boolean) => Layer.effect(CalendarNews, effect 
       let subject = label
       for (let i = 2; known.has(subject) || taken.includes(subject); i++) subject = `${label} (${i})`
       known.set(subject, { key: r.key, id: r.identity.occurrenceId })
-      const admitted = Effect.as(notices.send({ type: "remind", subject }, "App"), true) catch () => false
+      const admitted = Effect.as(notices.send({ type: "remind", subject }, sentBy("App")), true) catch () => false
       if (!admitted) known.delete(subject)
     }
   })
@@ -660,10 +661,10 @@ export const calendars = (linked: boolean) => Layer.effect(CalendarNews, effect 
     const plan = openingPlan(try lead.get(), try box.get(), key === tablet, dayOf(entryAt(try box.get(), id).committed.startAt), how, id)
     if (plan === undefined) return
     for (const { onLead, event } of plan) {
-      const sent = Effect.as((onLead ? lead : box).send(event, "ViewUser"), true) catch () => false
+      const sent = Effect.as((onLead ? lead : box).send(event, sentBy("ViewUser")), true) catch () => false
       if (!sent) return
     }
-    if (arrive) workspace.send(arrival, "Person") catch () => undefined
+    if (arrive) workspace.send(arrival, sentBy("Person")) catch () => undefined
   }
 
   effect function edit(key: number, id: string) {
@@ -672,13 +673,13 @@ export const calendars = (linked: boolean) => Layer.effect(CalendarNews, effect 
     const plan = editingPlan(try box.get(), id)
     if (plan === undefined) return
     for (const event of plan.events) {
-      const sent = Effect.as(box.send(event, "ViewUser"), true) catch () => false
+      const sent = Effect.as(box.send(event, sentBy("ViewUser")), true) catch () => false
       if (!sent) return
     }
     const { draft, committed } = entryAt(try box.get(), plan.target)
     if (draft.startAt === committed.startAt) return
     const details = { ...draft, startAt: committed.startAt, endAt: committed.startAt + draft.endAt - draft.startAt }
-    box.send({ type: "changeOccurrence", id: plan.target, command: { tag: "ChangeDetails", details } }, "ViewUser") catch () => undefined
+    box.send({ type: "changeOccurrence", id: plan.target, command: { tag: "ChangeDetails", details } }, sentBy("ViewUser")) catch () => undefined
   }
 
   try fork.scoped Stream.runForEach(host.replies, (reply) => Effect.ignore(effect {
@@ -687,7 +688,7 @@ export const calendars = (linked: boolean) => Layer.effect(CalendarNews, effect 
     if (at === undefined) return
     if (reply._tag === "SeeDetails") return try open(at.key, at.id, "Reminder")
     const box = try boxOf(at.key)
-    if (box !== undefined) try box.send({ type: "changeOccurrence", id: at.id, command: { tag: "DismissReminder" } }, "ViewUser")
+    if (box !== undefined) try box.send({ type: "changeOccurrence", id: at.id, command: { tag: "DismissReminder" } }, sentBy("ViewUser"))
   }))
 
   try fork.scoped Stream.runForEach(proposals.changes, effect () => {
@@ -699,8 +700,8 @@ export const calendars = (linked: boolean) => Layer.effect(CalendarNews, effect 
     const kept = target === tablet || (linked && shownKeys(try registry.get()).includes(target))
     const box = kept ? shelf.calendar(target) catch () => undefined : undefined
     const applied = box === undefined || event === undefined || !(try mayApplyProposal(p, target, try workspace.get())) ? false :
-      Effect.as(box.send(event, "ViewConsent"), true) catch () => false
-    proposals.send({ type: "settleAsk", revision: p.revision }, "Host") catch () => undefined
+      Effect.as(box.send(event, sentBy("ViewConsent")), true) catch () => false
+    proposals.send({ type: "settleAsk", revision: p.revision }, sentBy("Host")) catch () => undefined
     if (!applied) try publish({ refused: p.ask })
     try logInfo("Her yes to Grace's calendar question", { ask: p.ask.tag, applied })
   })
@@ -731,8 +732,8 @@ export const calendars = (linked: boolean) => Layer.effect(CalendarNews, effect 
           live.assistant.workVersion !== state.assistant.workVersion) return false
       if (entryAt(ready, identity.occurrenceId).phase !== "Editing") return true
       if (ready.selectedId !== identity.occurrenceId) return false
-      if (!ready.opened) box.send({ type: "openCalendar", owner, calendarId: calendar, timezone: ready.timezone }, "ViewUser") catch () => undefined
-      const dismissed = box.send({ type: "changeOccurrence", id: identity.occurrenceId, command: { tag: "CancelEditing" } }, "ViewUser") catch () => undefined
+      if (!ready.opened) box.send({ type: "openCalendar", owner, calendarId: calendar, timezone: ready.timezone }, sentBy("ViewUser")) catch () => undefined
+      const dismissed = box.send({ type: "changeOccurrence", id: identity.occurrenceId, command: { tag: "CancelEditing" } }, sentBy("ViewUser")) catch () => undefined
       if (dismissed === undefined) return false
       try PubSub.publish(recoveryRefreshes, account.id)
       return true
@@ -758,7 +759,7 @@ export const calendars = (linked: boolean) => Layer.effect(CalendarNews, effect 
     edit,
     add: effect (n) => {
       const id = `tablet-${(try Clock.currentTimeMillis).toString(36)}-${(try Random.nextInt).toString(36)}`
-      lead.send(adding(try lead.get(), n, id), "ViewUser") catch () => undefined
+      lead.send(adding(try lead.get(), n, id), sentBy("ViewUser")) catch () => undefined
     },
     reminderAt: (subject) => known.get(subject)
   }
@@ -775,9 +776,9 @@ export const calendarFeeds = Layer.effectDiscard(effect {
   const lead = try Effect.orDie(shelf.calendar(tablet))
 
   effect function watch(account: Account, box: CalendarMachine.Shape) {
-    if ((try box.get()).owner === "") box.send({ type: "bindCalendar", owner: account.address, calendarId: "primary", timezone: zone() }, "ViewStore") catch () => undefined
+    if ((try box.get()).owner === "") box.send({ type: "bindCalendar", owner: account.address, calendarId: "primary", timezone: zone() }, sentBy("ViewStore")) catch () => undefined
     const bound = try box.get()
-    if ((try workspace.get()).device.surface === "Calendar" && !bound.opened) box.send({ type: "openCalendar", owner: bound.owner, calendarId: bound.calendarId, timezone: bound.timezone }, "ViewUser") catch () => undefined
+    if ((try workspace.get()).device.surface === "Calendar" && !bound.opened) box.send({ type: "openCalendar", owner: bound.owner, calendarId: bound.calendarId, timezone: bound.timezone }, sentBy("ViewUser")) catch () => undefined
     const link = connector.calendar({ provider: account.provider, address: account.address })
     const store: Store = {
       write: effect (entry, view, guidedFirstDispatch) => link.write(entry, view, guidedFirstDispatch) catch () => ({ revision: entry.revision, succeeded: false, published: [] }),
@@ -797,7 +798,7 @@ export const calendarFeeds = Layer.effectDiscard(effect {
       const current = try registry.get()
       if (current.signIn.stage !== "NotSigningIn" || current.signIn.attempt !== attempt ||
           !current.accounts.some((a) => a.id === account.id && a.use.calendar)) return
-      box.send({ type: "reportFeedSignIn", needsSignIn }, "ViewStore") catch () => undefined
+      box.send({ type: "reportFeedSignIn", needsSignIn }, sentBy("ViewStore")) catch () => undefined
     }
     const fill = Stream.runForEach(Stream.merge(grown, again), effect (span) => {
       const v = provided(try box.get())
@@ -805,7 +806,7 @@ export const calendarFeeds = Layer.effectDiscard(effect {
       const attempt = signIn.stage === "NotSigningIn" ? signIn.attempt : -1
       const feed = link.feed({ ...v, window: { ...v.window, ...span } })
       effect {
-        try Stream.runForEach(feed, (p) => Effect.ignore(box.send({ type: "publishOccurrence", ...p }, "ViewStore")))
+        try Stream.runForEach(feed, (p) => Effect.ignore(box.send({ type: "publishOccurrence", ...p }, sentBy("ViewStore"))))
         try shelf.stamp("calendar", account.id)
         try reportSignIn(attempt, false)
       } catch effect (cause) => {

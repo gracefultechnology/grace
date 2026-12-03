@@ -1,4 +1,5 @@
 // spec/app/agentActions.md, "Story: Ask Grace to help with my email"; spec/app/agentActions.md, "Story: Ask Grace about my calendar"; spec/app/calendars.md, "Story: Ask Grace to put an email’s appointment in my calendar"; spec/app/proposal.md, "Story: Say yes to exactly what Grace proposes for my calendar"; spec/app/workspace.md, "Starting a task on the already-loaded page keeps that page open"; spec/app/workspace.md, "Tapping Approve on the review authorizes the exact current commitment"
+import { sentBy } from "../src/actors.auth.vibe";
 import { Effect } from "effect";
 import { act } from "react";
 import { beforeEach, expect, inject, it } from "vitest";
@@ -62,8 +63,8 @@ async function start(withOutlook = false) {
     calendar: (key: number) => run(Effect.flatMap(Effect.flatMap(Effect.service(Instances), (s) => s.calendar(key)), (c) => c.get())),
     asked: () => run(Effect.flatMap(Effect.service(Proposal), (p) => p.get())),
     window: async () => (await run(Effect.flatMap(Effect.service(Workspaces), (w) => w.get()))).assistant.presentation,
-    person: (event: AccountEvent) => run(Effect.flatMap(Effect.service(AccountsMachine), (a) => a.send(event, "AccountPerson"))),
-    visit: (destination: "Email" | "Calendar" | "Home") => run(Effect.flatMap(Effect.service(Workspaces), (w) => w.send({ type: "visit", destination }, "Person"))),
+    person: (event: AccountEvent) => run(Effect.flatMap(Effect.service(AccountsMachine), (a) => a.send(event, sentBy("AccountPerson")))),
+    visit: (destination: "Email" | "Calendar" | "Home") => run(Effect.flatMap(Effect.service(Workspaces), (w) => w.send({ type: "visit", destination }, sentBy("Person")))),
     say: async (said: string, reply: Reply) => {
       await scripted(said, reply);
       await act(() => page.getByRole("textbox", { name: "Message to Grace" }).fill(said));
@@ -539,4 +540,57 @@ it('Walkthrough UI approval (spec/app/workspace.md, "Tapping Approve on the revi
     const log = document.querySelector("[role='log']");
     return log?.lastElementChild?.textContent?.includes("$4,819.50") ?? false;
   }).toBe(true);
+});
+
+// spec/app/workspace.md, "Her yes to Grace's help on a website lets Grace read it until that task ends or she closes Grace"; spec/app/conversation.md, "A turn may start without her words, marked with where it came from"
+it("Grace opens a company's website on her yes, as the prototype shows", async () => {
+  const { secret } = await Effect.runPromise(Effect.provide(signIn(cloud), client));
+  const surface = androidPagePluginAtItsBoundary({});
+  const { ui, workspace } = await launch(surface.plugin, { url: cloud, key: secret });
+  await expect.poll(() => document.querySelector("[data-grace-websites]")).not.toBeNull();
+  const tabletTurn = "(The person has not spoken: the tablet started this turn. Answer what it just told you happened.)";
+  await Effect.runPromise(Effect.provide(script(cloud, secret, [{
+    said: "Can you help me pay my Portal bill?",
+    answer: JSON.stringify({
+      text: "I can help with that.", isQuestion: false, answers: [],
+      actions: [{ kind: "beginTask", task: "PayBill", goal: "Pay my Portal bill", site: "https://portal.example/", name: "Portal" }],
+    }),
+  }, {
+    said: tabletTurn,
+    answer: JSON.stringify({ text: "Here’s Portal’s sign-in page. Tap the password box, then type your password. I won’t see it.", isQuestion: false, answers: [], actions: [] }),
+  }]), client));
+
+  await tap(ui.getByRole("button", { name: "Ask Grace", exact: true }));
+  await act(() => ui.getByRole("textbox", { name: "Message to Grace" }).fill("Can you help me pay my Portal bill?"));
+  await tap(ui.getByRole("button", { name: "Send", exact: true }));
+  await expect.element(ui.getByText("Shall I open the internet and go to Portal?")).toBeVisible();
+  const opened = () => [...surface.called("createSurface"), ...surface.called("navigate")].map((call) => call.url);
+  expect({ surface: workspace().device.surface, opened: opened() }).toEqual({ surface: "Home", opened: [] });
+  await tap(ui.getByRole("button", { name: "Yes, open Portal", exact: true }));
+  await expect.element(ui.getByText("I’ll open Portal’s website. Would you like to watch me do it?")).toBeVisible();
+  expect(workspace().assistant.presentation).toBe("Expanded");
+  await tap(ui.getByRole("button", { name: "Yes, show me", exact: true }));
+  await expect.element(ui.getByText("Okay, I’m opening Portal’s website.")).toBeVisible();
+
+  await expect.element(ui.getByRole("status", { name: "Grace is working" })).toBeInTheDocument();
+  await expect.poll(() => workspace().assistant.presentation, { timeout: 6000 }).toBe("Compact");
+  await expect.poll(() => workspace().device.surface, { timeout: 6000 }).toBe("Browser");
+  await expect.element(ui.getByText("Grace is typing…"), { timeout: 6000 }).toBeVisible();
+  await expect.poll(() => document.querySelector<HTMLInputElement>("input[aria-label='Address']")?.value, { timeout: 6000 }).toBe("portal.example");
+  expect(opened()).toEqual([]);
+  await expect.poll(() => opened().at(-1), { timeout: 8000 }).toBe("https://portal.example");
+  expect({
+    reading: workspace().device.observationAllowed,
+    task: workspace().taskReading === workspace().assistant.taskId,
+    origin: workspace().execution.origin,
+  }).toEqual({ reading: false, task: true, origin: "https://portal.example" });
+  await expect.element(ui.getByRole("button", { name: "Allow Grace to read this browser" })).not.toBeInTheDocument();
+
+  surface.started("https://portal.example");
+  surface.finished("https://portal.example");
+  await expect.poll(() => workspace().browser.tabs[0]?.load).toBe("Loaded");
+  await expect.element(ui.getByText("Here’s Portal’s sign-in page. Tap the password box, then type your password. I won’t see it."), { timeout: 25000 }).toBeVisible();
+
+  await tap(ui.getByRole("button", { name: "Close Grace", exact: true }));
+  expect(workspace().taskReading).toBe("");
 });

@@ -32,10 +32,13 @@ export default {
   "workspaces": {
     ".": {
       "entry": [
+        "vibestack/machine.ts",
+        "vibestack/lsc-worker.ts",
+        "vibestack/conform-worker.ts",
+        "vibestack/remote/box.ts",
         "vibestack/design/cli.ts",
         "vibestack/stories/cli.ts",
         "vibestack/remote-cache.ts",
-        "vibestack/chromium.ts",
         "vibestack/*/test/*.test.ts",
         "vibestack/testing/test/fixture/*/src/*.{schema,contract}.{ts,vibe}"
       ],
@@ -44,9 +47,15 @@ export default {
         "!vibestack/studio/**"
       ],
       "ignoreDependencies": [
-        "alchemy",
-        "lemmascript",
-        "@vitest/browser"
+        "@repo/design-system",
+        "@vitest/browser",
+        "jscpd",
+        "madge"
+      ],
+      "ignoreBinaries": [
+        "boat",
+        "systemd-run",
+        "xz"
       ]
     },
     "packages/ui": {
@@ -69,9 +78,6 @@ export default {
       ]
     },
     "packages/cli": {
-      "entry": [
-        "src/main.ts"
-      ],
       "project": [
         "src/**/*.{ts,vibe,vibex}",
         "test/**/*.{ts,vibe,vibex}"
@@ -123,7 +129,8 @@ export default {
         "test/**/*.{ts,tsx,vibe,vibex}"
       ],
       "ignoreDependencies": [
-        "tailwindcss"
+        "tailwindcss",
+        "vibestack"
       ]
     },
     "apps/app": {
