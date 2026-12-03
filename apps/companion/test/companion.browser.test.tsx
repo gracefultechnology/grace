@@ -123,7 +123,10 @@ it('Exercises all 3 companion tabs end to end (spec/companion/index.md, "Story: 
 
   await runtime.runPromise(
     Effect.flatMap(VaultManagerMachine, (m) =>
-      m.send({ type: "documentListed", docId: "insurance-card", holdsSecret: false }, sentBy("EnclaveRelay")),
+      Effect.all([
+        m.send({ type: "documentListed", docId: "insurance-card", status: "ExtractedUnverified" }, sentBy("EnclaveRelay")),
+        m.send({ type: "documentChecked", docId: "insurance-card" }, sentBy("EnclaveRelay")),
+      ]),
     ),
   );
   await page.getByRole("button", { name: /^People/ }).click();
@@ -136,7 +139,7 @@ it('Exercises all 3 companion tabs end to end (spec/companion/index.md, "Story: 
   await graceCanUse.click();
   await expect.element(graceCanUse).toBeChecked();
   const vault = await runtime.runPromise(Effect.flatMap(VaultManagerMachine, (m) => m.get()));
-  expect(vault.docs).toEqual([{ docId: "insurance-card", familyCanSee: true, graceCanUse: true, holdsSecret: false }]);
+  expect(vault.docs).toEqual([{ docId: "insurance-card", familyCanSee: true, graceCanUse: true, status: "VerifiedDoc" }]);
 });
 
 it(`Reasoned deletes and a missing native vault (spec/companion/sharedCalendar.md, "Story: Let Mom take anything off, and give a reason when deleting someone else's entry")`, async () => {

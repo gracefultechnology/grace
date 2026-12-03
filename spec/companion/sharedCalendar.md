@@ -1,6 +1,6 @@
 # Companion shared calendar and calendar sync
 
-The Calendar tab of the Companion is her calendar shared with her circle, backed by a per-entry history that is never shortened: the month title (tap it for the month grid), a week strip and the day's list. Each day has one **Reminders** row that sums up that day's reminders with how each went, and appointments are rows of their own; a ride is never its own row. The **+** sheet adds an appointment (when, where, **Getting there**) or a reminder in the calendar's words: what it is (Pills, Water, Meal, Walk or Other), its times, and Repeats (Every day, Some days or Once). Rows show "Added by Susan" with her photo. With **Grace tells Mom** on, her tablet shows the notice "Susan added Evening pills · Every day at 8 pm" with OK and Take it off; Grace never announces it on her own, and says it only when Margaret opens Grace or asks what's new. The receipt reads "Grace will tell Mom", then "Mom saw it · 2:10 pm" or "Mom took it off · 2:12 pm". Getting there comes from the [calendar](../app/calendar.md) and the [ride records](../concierge/ridePlanning.md), never from guessing by place name. She can always take an entry off from her tablet, deleting someone else's entry needs a reason kept in its history, and connecting Google Calendar, Apple iCloud, Outlook/M365 or an `.ics` feed from My page never copies a caregiver's personal events into her calendar.
+The Calendar tab of the Companion is her calendar shared with her circle, backed by a per-entry history that is never shortened: the month title (tap it for the month grid), a week strip and the day's list. Each day has one **Reminders** row that sums up that day's reminders with how each went, and appointments are rows of their own; a ride is never its own row. The **+** sheet adds an appointment (when, where, **Getting there**) or a reminder in the calendar's words: what it is (Pills, Water, Meal, Walk or Other), its times, and Repeats (Every day, Some days or Once). Rows show "Added by Susan" with her photo. With **Grace tells** her on (the switch names her as this caregiver calls her: "Grace tells Mom" for Susan), her tablet shows the notice "Susan added Evening pills · Every day at 8 pm" with OK and Take it off; Grace never announces it on her own, and says it only when Margaret opens Grace or asks what's new. The receipt reads "Grace will tell" her, then she "saw it · 2:10 pm" or she "took it off · 2:12 pm", each with the name she is called by. Getting there comes from the [calendar](../app/calendar.md) and the [ride records](../concierge/ridePlanning.md), never from guessing by place name. She can always take an entry off from her tablet, deleting someone else's entry needs a reason kept in its history, and connecting Google Calendar, Apple iCloud, Outlook/M365 or an `.ics` feed from My page never copies a caregiver's personal events into her calendar.
 
 ## Story: Add an appointment or a reminder Mom sees on her tablet
 
@@ -8,9 +8,9 @@ The Calendar tab of the Companion is her calendar shared with her circle, backed
 > tablet uses, choose whether Grace tells Mom by a notice on her tablet, and
 > see whether she saw it or took it off.
 
-### Creating an entry records its author, and Grace tells Mom only by the notice when the switch is on
+### Creating an entry records its author, and Grace tells her only by the notice when the switch is on
 
-Creating an appointment or a reminder records its author, kind and title. With Grace tells Mom on, the receipt starts as "Grace will tell Mom"; switching it off before she saw it clears the receipt. Only her own OK on the tablet's notice makes it "Mom saw it", with the time, and that is added to the entry's history.
+Creating an appointment or a reminder records its author, kind and title. With Grace tells her on, the receipt starts as Grace will tell her; switching it off before she saw it clears the receipt. Only her own OK on the tablet's notice makes it she saw it, with the time, and that is added to the entry's history.
 
 ```quint
 import calendar as CAL from "../app/calendar"
@@ -123,10 +123,10 @@ pure def momSawIt(c: SharedCalendar, atMin: int, by: CalendarRole): SharedCalend
     history: c.history.append({ seqNum: c.nextSeq, actor: SeniorOwner, changeKind: "mom_saw_it", reason: "", receipt: MomSawIt }),
     nextSeq: c.nextSeq + 1 }
 
-pure def alwaysReceiptRequiresTellMom(c: SharedCalendar): bool =
+pure def alwaysReceiptRequiresTellSenior(c: SharedCalendar): bool =
   (c.graceReceipt == GraceWillTell or c.graceReceipt == MomSawIt) implies c.tellMom
 
-pure def stepMomSawItOnlyFromHerTablet(before: SharedCalendar, via: str, after: SharedCalendar): bool =
+pure def stepSeniorSawItOnlyFromHerTablet(before: SharedCalendar, via: str, after: SharedCalendar): bool =
   (after.graceReceipt == MomSawIt and before.graceReceipt != MomSawIt) implies via == "momSawIt"
 
 pure def alwaysCalendarMetadataValid(c: SharedCalendar): bool =
@@ -237,14 +237,14 @@ pure def lawReminderHasNoGettingThere(c: SharedCalendar, way: CAL::GettingThere,
 
 ### Deleting another author's entry needs a reason and keeps history, while she can always take an entry off
 
-An author may delete their own entry with or without a reason, while deleting another author's entry needs one. Her Take it off on the tablet removes any active entry at once, records "Mom took it off" with the time, sets the receipt to it, and adds it to the history.
+An author may delete their own entry with or without a reason, while deleting another author's entry needs one. Her Take it off on the tablet removes any active entry at once, records that she took it off ("Took it off") with the time, sets the receipt to it, and adds it to the history.
 
 ```quint
 pure def canSeniorTakeItOff(c: SharedCalendar, atMin: int, by: CalendarRole): bool =
   by == SeniorOwner and c.phase == ActiveEvent and atMin >= 0
 
 pure def seniorTakeItOff(c: SharedCalendar, atMin: int, by: CalendarRole): SharedCalendar = {
-  val vetoReason = "Mom took it off"
+  val vetoReason = "Took it off"
   { ...c,
     phase: DeletedEvent,
     deletedBy: SeniorOwner,
@@ -321,10 +321,10 @@ pure val daysValues = Set(List(), List(0, 2, 4), List(3, 1))
 pure val atMinValues = Set(-1, 610)
 pure val cValues = Set(initial, createSharedEvent(initial, Appointment, "Dr. Patel", "Main St Clinic", CAL::CarService, true, PrimaryCaregiver))
 
-pure def sometimesMomSawTheNotice(c: SharedCalendar): bool =
+pure def sometimesGraceDeliveryReceiptRecorded(c: SharedCalendar): bool =
   c.graceReceipt == MomSawIt and c.receiptAtMin > 0
 
-pure def sometimesMomTookItOff(c: SharedCalendar): bool =
+pure def sometimesSeniorVetoedEvent(c: SharedCalendar): bool =
   c.phase == DeletedEvent and c.graceReceipt == MomTookItOff
 
 pure def sometimesOtherAuthorDeletedWithReason(c: SharedCalendar): bool =
@@ -339,11 +339,11 @@ pure def sometimesPersonalExternalEventKeptPrivate(c: SharedCalendar): bool =
 pure def sometimesSharedExternalEventImported(c: SharedCalendar): bool =
   c.externalItems.some(extItem => extItem.visibility == SharedWithSenior and extItem.importedToShared)
 
-pure val eval_witness_sometimesMomSawTheNotice = (
+pure val eval_witness_sometimesGraceDeliveryReceiptRecorded = (
   ("createReminder", "Evening pills", CAL::Medicine, CAL::Daily, List(), true, PrimaryCaregiver),
   ("momSawIt", 610, SeniorOwner))
 
-pure val eval_witness_sometimesMomTookItOff = (
+pure val eval_witness_sometimesSeniorVetoedEvent = (
   ("createReminder", "Evening pills", CAL::Medicine, CAL::Daily, List(), true, PrimaryCaregiver),
   ("seniorTakeItOff", 610, SeniorOwner))
 

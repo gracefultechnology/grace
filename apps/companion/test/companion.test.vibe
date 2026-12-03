@@ -128,7 +128,7 @@ it.effect(
           assert.deepStrictEqual(needsShown(withStuck).map((need) => need.kind), ["MissedReminderNeed", "StuckNeed"])
           assert.strictEqual(nothingNeedsYou(offline), false)
           assert.strictEqual(shownWord(offline, offline.entries[1]!), "NotKnownOffline")
-          assert.strictEqual(shownWord(offline, offline.entries[0]!), "MissedWord")
+          assert.strictEqual(shownWord(offline, offline.entries[0]!), "NotMarkedDone")
           assert.deepStrictEqual(fixture.bodies, [{ action: "changeCarePlan", targetPlan: "Independent" }])
           assert.strictEqual(afterIndependent.seniorName, "Margaret")
           assert.strictEqual(afterIndependent.entries.length, 0)
@@ -205,13 +205,15 @@ it.effect(
       provide connected(fixture, bridge) {
         const shell = try CompanionShell
         const vault = try VaultManagerMachine
-        try vault.send({ type: "documentListed", docId: "insurance-card", holdsSecret: false }, sentBy("EnclaveRelay"))
-        try vault.send({ type: "documentListed", docId: "password-sheet", holdsSecret: true }, sentBy("EnclaveRelay"))
+        try vault.send({ type: "documentListed", docId: "insurance-card", status: "ExtractedUnverified" }, sentBy("EnclaveRelay"))
+        try vault.send({ type: "documentListed", docId: "password-sheet", status: "QuarantinedSecret" }, sentBy("EnclaveRelay"))
 
         const unverifiedUnlock = try exit(shell.unlockVault())
         attested = "AttestationVerified"
         const lockedSwitch = try exit(shell.setDocumentSwitches({ docId: "insurance-card", familyCanSee: true, graceCanUse: true }))
         try shell.unlockVault()
+        const uncheckedSwitch = try exit(shell.setDocumentSwitches({ docId: "insurance-card", familyCanSee: true, graceCanUse: true }))
+        try vault.send({ type: "documentChecked", docId: "insurance-card" }, sentBy("EnclaveRelay"))
         try shell.setDocumentSwitches({ docId: "insurance-card", familyCanSee: true, graceCanUse: true })
         const secretSwitch = try exit(shell.setDocumentSwitches({ docId: "password-sheet", familyCanSee: true, graceCanUse: true }))
         const afterSwitches = try vault.get()
@@ -222,6 +224,7 @@ it.effect(
         try Effect.try(() => {
           assert.strictEqual(Exit.isFailure(unverifiedUnlock), true)
           assert.strictEqual(Exit.isFailure(lockedSwitch), true)
+          assert.strictEqual(Exit.isFailure(uncheckedSwitch), true)
           assert.strictEqual(Exit.isFailure(secretSwitch), true)
           assert.deepStrictEqual(afterSwitches.docs.map((doc) => [doc.docId, doc.graceCanUse]), [
             ["insurance-card", true],

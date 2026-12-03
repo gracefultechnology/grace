@@ -6,7 +6,7 @@ The Companion has no Grace entry: nobody talks to Grace from the phone, and Comp
 
 - [Home: is she OK, what needs me, what is happening now, and today](./todayDigest.md)
 - [Calendar shared with her, with reminders, Getting there and calendar sync](./sharedCalendar.md)
-- [Co-sign sheet, Getting there rides and Mom's services, over the concierge models](./servicesHub.md)
+- [Co-sign sheet, Getting there rides and her services, over the concierge models](./servicesHub.md)
 - [Her documents, the activity log and what she lets each person do](./vaultManager.md)
 - [Push notifications and the missed-reminder watcher](./notifications.md)
 
@@ -121,7 +121,7 @@ pure def lawCompanionNeverCaptures(capability: NativeCapability): bool =
 
 ### The join page names who invited and lists, in words, exactly the access she chose
 
-Opening an invite link or scanning the tablet's code fetches the invite: who invited, her first name, and which of five grants she chose. The page names who invited and says "Susan invited you to Margaret's circle" and "Margaret says yes on her tablet", then one line for each grant she chose and no other: "Can call her", "Can see her screen when she shares it", "Can help on her screen when she lets you (after Face ID)", "Can see her calendar" and "Gets her alerts". Helping on her screen comes only with seeing it, and every invite includes video calls. It never says "when you need help". A device that has opened no invite is unpaired and shows nothing of hers.
+Opening an invite link or scanning the tablet's code fetches the invite: who invited, her first name, and which of five grants she chose. The page names who invited and says "Susan invited you to Margaret's circle" and "Margaret says yes on her tablet", then one line for each grant she chose and no other: "Can call her", "Can see her screen", "Can help on her screen (after Face ID)", "Can see her calendar" and "Gets her alerts", the Companion's access words, where "her" reads as the name she is called by ("Can see Margaret's screen" on the join page, "Can see Mom's screen" once Susan chose Mom). Helping on her screen comes only with seeing it, and every invite includes video calls. It never says "when you need help". A device that has opened no invite is unpaired and shows nothing of hers.
 
 ```quint
 type PairingActor = CaregiverTap | SeniorTablet | EnclaveRelay | PhoneOs
@@ -164,8 +164,8 @@ pure val initial: CompanionPairing = {
 
 pure def grantLines(g: Grants): List[str] =
   (if (g.call) List("Can call her") else List())
-    .concat(if (g.screen) List("Can see her screen when she shares it") else List())
-    .concat(if (g.help) List("Can help on her screen when she lets you (after Face ID)") else List())
+    .concat(if (g.screen) List("Can see her screen") else List())
+    .concat(if (g.help) List("Can help on her screen (after Face ID)") else List())
     .concat(if (g.calendar) List("Can see her calendar") else List())
     .concat(if (g.alerts) List("Gets her alerts") else List())
 
@@ -184,8 +184,8 @@ pure def alwaysJoinPageShowsTheInvitedGrants(p: CompanionPairing): bool =
 
 pure def lawGrantLinesMatchGrants(g: Grants): bool =
   (g.call iff grantLines(g).includes("Can call her")) and
-  (g.screen iff grantLines(g).includes("Can see her screen when she shares it")) and
-  (g.help iff grantLines(g).includes("Can help on her screen when she lets you (after Face ID)")) and
+  (g.screen iff grantLines(g).includes("Can see her screen")) and
+  (g.help iff grantLines(g).includes("Can help on her screen (after Face ID)")) and
   (g.calendar iff grantLines(g).includes("Can see her calendar")) and
   (g.alerts iff grantLines(g).includes("Gets her alerts")) and
   not(grantLines(g).includes("when you need help"))
@@ -259,7 +259,7 @@ pure def lawAskAgainOnlyOnce(p: CompanionPairing): bool =
 
 ### A calling photo shows as saved only once the enclave stored it, and the add-photo line after a call appears at most once
 
-On the photo step the caregiver takes or chooses a photo, or picks Later. The photo counts as saved only when the enclave reports it stored, never when the camera returns. After pairing, a call that ends while the caregiver has no photo shows one "Mom saw your initials on this call." line with Add photo, once and never again.
+On the photo step the caregiver takes or chooses a photo, or picks Later. The photo counts as saved only when the enclave reports it stored, never when the camera returns. After pairing, a call that ends while the caregiver has no photo shows one line, that she "saw your initials on this call.", named as this caregiver calls her ("Mom saw your initials on this call." for Susan), with Add photo, once and never again.
 
 ```quint
 pure def canPhotoStored(p: CompanionPairing, by: PairingActor): bool =
@@ -423,12 +423,16 @@ pure def showsFacesScreenSwitch(c: CL::Call, me: str): bool =
   c.sharePhase == CL::Sharing and c.viewers.contains(me)
 
 pure def lawSwitchOnlyWhileSharingWithMe(c: CL::Call, me: str): bool =
-  showsFacesScreenSwitch(c, me) implies (c.sharePhase == CL::Sharing and c.viewers.contains(me))
+  not(showsFacesScreenSwitch({ ...c, sharePhase: CL::NotSharing }, me)) and
+  not(showsFacesScreenSwitch({ ...c, sharePhase: CL::ShareAsked }, me)) and
+  not(showsFacesScreenSwitch({ ...c, sharePhase: CL::ShareCountdown }, me)) and
+  not(showsFacesScreenSwitch({ ...c, viewers: c.viewers.exclude(Set(me)) }, me)) and
+  showsFacesScreenSwitch({ ...c, sharePhase: CL::Sharing, viewers: c.viewers.union(Set(me)) }, me)
 ```
 
 ### Taps point; the one Take control pill shows only to a helper she allowed, on an ordinary screen, and reads Give back control while held
 
-On her shared screen a tap always points. **Take control** shows only to a viewer with Help on her screen access while she holds control and her screen is not a private one; tapping it asks Face ID before control moves. While this phone holds control the pill reads **Give back control**. On a private screen the mirror says "Mom is on a private screen" and offers no pill.
+On her shared screen a tap always points. **Take control** shows only to a viewer with Help on her screen access while she holds control and her screen is not a private one; tapping it asks Face ID before control moves. While this phone holds control the pill reads **Give back control**. On a private screen the mirror says she "is on a private screen", named as this caregiver calls her, and offers no pill.
 
 ```quint
 pure def mayOfferTakeControl(c: CL::Call, me: str): bool =

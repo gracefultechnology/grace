@@ -2,7 +2,7 @@
 
 The Companion's phone gets a push only for what needs the caregiver. Five kinds exist: **Incoming call** (a VoIP wake for her call), **Needs you now** (a problem at home, her asking for help, a call of hers that went unanswered), which comes through even in quiet hours, **Needs you** (a reminder she has not answered, a co-sign, her being stuck on a task), which waits until quiet hours end, **Join approved** (she said yes to a new phone), and none for marketing. Ride and delivery updates show on Home's Now card and push only when the caregiver turned them on. APNs and FCM are relays outside the health enclave and a lock screen is seen by anyone nearby, so a push carries only an opaque event, its kind, a category and a time: never a medicine, a place, an amount or anything she said. The detail stays in the enclave until the phone is unlocked: a problem at home reads only "Grace: something at home needs you" on the lock screen. Every push goes on the standard channel or, for her call, the VoIP channel; none uses Apple's Critical Alerts.
 
-A server-side watcher stands in for a tablet that cannot speak for itself. For each reminder whose plan says "Tell Susan if it's not done", it waits an hour and two minutes past the time; if the tablet was heard from after the reminder came due and nobody answered it, the caregiver hears "Mom hasn't answered her 8 am reminder", and if the tablet has not been heard from since before then, "Can't reach Mom's tablet since 7:40 am". An offline tablet is never reported as a missed reminder, and a late "I did it" stops the watch.
+A server-side watcher stands in for a tablet that cannot speak for itself. For each reminder whose plan says "Tell Susan if it's not done", it waits an hour and two minutes past the time: the hour after which her tablet records the reminder missed, and two minutes for that record to arrive. If the tablet was heard from after the reminder came due and nobody answered it, the caregiver hears that she "hasn't answered her 8 am reminder", and if the tablet has not been heard from since before then, "Can't reach" her "tablet since 7:40 am", each naming her as this caregiver calls her ("Mom hasn't answered her 8 am reminder" for Susan). The phone writes those words from the push's kind and time; the push itself carries no name. An offline tablet is never reported as a missed reminder, and a late "I did it" stops the watch.
 
 ## Story: Get a push only when something needs me, and never her private details
 
@@ -204,7 +204,7 @@ pure def lawAlwaysThroughHaveNoSwitch(n: CompanionNotifications, eventId: str, s
 
 ### A watched reminder pushes only an hour and two minutes after its time, only if unanswered, and an unreachable tablet is never called a missed reminder
 
-The enclave watches each occurrence of a reminder whose plan says to tell the caregiver. The tablet reports when it was last heard from and when a reminder was answered, late or not. An hour and two minutes after the reminder's time, a watch still unanswered fires once, while Missed reminders is on: as a missed reminder at its time if the tablet was heard from at or after that time, or else as a tablet that can't be reached since its last contact. An answered watch never fires.
+The enclave watches each occurrence of a reminder whose plan says to tell the caregiver. The tablet reports when it was last heard from and when a reminder was answered, late or not. An hour and two minutes after the reminder's time (the calendar's hour before Missed, and two minutes for the tablet's record of it to arrive), a watch still unanswered fires once, while Missed reminders is on: as a missed reminder at its time if the tablet was heard from at or after that time, or else as a tablet that can't be reached since its last contact. An answered watch never fires.
 
 ```quint
 pure def watchSource(lastContactMin: int, dueMin: int): AlertSource =
@@ -323,7 +323,7 @@ pure def lawVoipPushRefusedWithoutActiveCall(n: CompanionNotifications, eventId:
   n.activeIncomingCallId == "" implies not(canSendVoipCallPush(n, eventId, callId, by))
 ```
 
-### A problem at home in quiet hours, a held push released, a missed reminder, an unreachable tablet, a paired call and an unlocked detail are reachable
+### A problem at home in quiet hours, a held push released, a ride update pushed, a missed reminder, an unreachable tablet, a paired call and an unlocked detail are reachable
 
 ```quint
 pure val eventIdValues = Set("", "ev-home", "ev-ok", "ev-call", "ev-ride")
@@ -339,6 +339,9 @@ pure def sometimesHomeProblemPushedDuringQuietHours(n: CompanionNotifications): 
 
 pure def sometimesHeldPushReleasedAfterQuietHours(n: CompanionNotifications): bool =
   not(n.quietHoursActive) and n.queuedPushes.some(p => p.kind == NeedsYou and p.category == "needs_ok")
+
+pure def sometimesLogisticsPushSent(n: CompanionNotifications): bool =
+  n.rideUpdatesOn and n.queuedPushes.some(p => p.category == "ride_update")
 
 pure def sometimesMissedReminderPushed(n: CompanionNotifications): bool =
   n.queuedPushes.some(p => p.category == "missed_reminder")
@@ -360,6 +363,10 @@ pure val eval_witness_sometimesHeldPushReleasedAfterQuietHours = (
   ("setQuietHours", true, CompanionUser),
   ("sendAlertPush", "ev-ok", CoSignWaiting, 0, "phi-order", EnclaveNotifier),
   ("setQuietHours", false, CompanionUser))
+
+pure val eval_witness_sometimesLogisticsPushSent = (
+  ("setRideUpdates", true, CompanionUser),
+  ("sendAlertPush", "ev-ride", RideOrDeliveryUpdate, 0, "phi-ride", EnclaveNotifier))
 
 pure val eval_witness_sometimesMissedReminderPushed = (
   ("watchReminder", "occ-8am", 480, EnclaveNotifier),

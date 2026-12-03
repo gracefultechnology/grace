@@ -20,7 +20,7 @@ import { useSession, useTodayDigestSelector } from "../useCompanion.ts";
 
 const selectToday = (today: TodayDigest) => today;
 
-function outcomeText(word: OutcomeWord, minuteOfDay: number, label: string): string {
+function outcomeText(word: OutcomeWord, minuteOfDay: number): string {
   switch (word) {
     case "AtItsTime":
       return formatMinuteOfDay(minuteOfDay);
@@ -31,13 +31,14 @@ function outcomeText(word: OutcomeWord, minuteOfDay: number, label: string): str
       return "Asks again soon";
     case "DoneAt":
       return "Done";
-    case "DoneMomSaidSo":
-      return `Done · ${label} said so`;
+    case "DoneSusanMarkedIt":
+    case "DoneYouMarkedIt":
+      return "Done · you marked it";
     case "SkippedToday":
       return "Skipped today";
     case "NotDoneYet":
-    case "MissedWord":
-      return "Missed";
+    case "NotMarkedDone":
+      return "Not marked done";
     case "NotKnownOffline":
       return "Not known · tablet offline";
   }
@@ -172,7 +173,7 @@ export function TodayTab() {
                 </span>
                 <span className="text-detail text-muted-foreground tabular-nums">
                   {entry.kind === "ReminderItem"
-                    ? outcomeText(shownWord(today, entry), entry.minuteOfDay, label)
+                    ? outcomeText(shownWord(today, entry), entry.minuteOfDay)
                     : formatMinuteOfDay(entry.minuteOfDay)}
                 </span>
               </li>

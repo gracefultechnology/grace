@@ -8,9 +8,9 @@ Home is the Companion's first tab. Its top is her photo and name with one line u
 > reminder with how it went as her tablet recorded it, in the same words the
 > calendar uses, and never a guess or a health score.
 
-### Only her reminders and appointments enter Today, each within the care plan's detail
+### Only her reminders and appointments enter Today, each within the care plan's detail, and a health score never does
 
-The tablet reports each reminder and appointment of the day with its level of detail and its minute of the day, while sharing is on and the level is one the care plan allows. A reminder starts with no outcome; an appointment never has one. A device that has heard nothing from the household starts with no name, the most private care plan, a tablet that has not reported, nothing waiting and nothing under way.
+The tablet reports each reminder and appointment of the day with its level of detail and its minute of the day, while sharing is on and the level is one the care plan allows. A reminder starts with no outcome; an appointment never has one. A health or diagnostic score is refused when it arrives, so Home stays within wellness reminders and care coordination and never shows a clinical score. A device that has heard nothing from the household starts with no name, the most private care plan, a tablet that has not reported, nothing waiting and nothing under way.
 
 ```quint
 import calendar as CAL from "../app/calendar"
@@ -18,7 +18,7 @@ import calendar as CAL from "../app/calendar"
 type DigestActor = SeniorOwner | PrimaryCaregiver | CaregiverEditor | FamilyMember | CareHelper | TabletHost | CloudRelay
 type CarePlanMode = Independent | Collaborative | ManagedMemorySupport
 type VisibilityLevel = SummaryOnly | DetailedTimeline | FullCareOversight
-type TodayKind = ReminderItem | AppointmentItem
+type TodayKind = ReminderItem | AppointmentItem | DiagnosticScore
 type StuckTaskKind = NoStuckTask | StuckWebsitePrompt | StuckSignIn | StuckPaymentReview
 type NeedKind = HazardNeed | SheAskedNeed | MissedCallNeed | MissedReminderNeed | CoSignNeed | StuckNeed
 type NowKind = NothingNow | RideOnItsWay | DeliveryArriving | VisitUnderway
@@ -93,7 +93,7 @@ pure def levelRank(level: VisibilityLevel): int =
   }
 
 pure def canRecordToday(d: TodayDigest, kind: TodayKind, level: VisibilityLevel, minuteOfDay: int, by: DigestActor): bool =
-  by == TabletHost and d.sharingEnabled and
+  by == TabletHost and d.sharingEnabled and kind != DiagnosticScore and
   levelRank(level) <= modeRank(d.careMode) and minuteOfDay >= 0 and minuteOfDay < 1440
 
 pure def recordToday(d: TodayDigest, kind: TodayKind, level: VisibilityLevel, minuteOfDay: int, by: DigestActor): TodayDigest =
@@ -103,6 +103,12 @@ pure def recordToday(d: TodayDigest, kind: TodayKind, level: VisibilityLevel, mi
 
 pure def alwaysAppointmentsHaveNoOutcome(d: TodayDigest): bool =
   d.entries.every(e => e.kind == AppointmentItem implies e.outcome == CAL::noOutcome)
+
+pure def alwaysNoDiagnosticScoresShown(d: TodayDigest): bool =
+  d.entries.every(e => e.kind != DiagnosticScore)
+
+pure def lawDiagnosticScoreAlwaysRefused(d: TodayDigest, level: VisibilityLevel, minuteOfDay: int): bool =
+  not(canRecordToday(d, DiagnosticScore, level, minuteOfDay, TabletHost))
 ```
 
 ### Her display name is dynamic and, once known, never blanked
@@ -122,7 +128,7 @@ pure def stepDisplayNameNeverBlanked(before: TodayDigest, after: TodayDigest): b
 
 ### A reminder's outcome comes only from the tablet, and Home says it in the calendar's Companion words
 
-Only the tablet records how a reminder went, for a reminder it reported: asking, asks again, done, skipped or missed, and done by her or by a caregiver saying so ("Done · Mom said so"). Home shows the calendar's Companion word for it, and a late Done after Missed is recorded like any other outcome.
+Only the tablet records how a reminder went, for a reminder it reported: asking, asks again, done, skipped or missed, and whether it was done by her or marked done by a caregiver. Home shows the calendar's Companion word for it, so the phone and the tablet never word an outcome differently and two different outcomes never read the same on Home, and a late Done after Missed is recorded like any other outcome.
 
 ```quint
 pure def isMissedReminder(e: DigestEntry): bool = e.kind == ReminderItem and e.outcome.state == CAL::Missed
@@ -145,6 +151,10 @@ pure def recordOutcome(d: TodayDigest, seq: int, went: CAL::OutcomeState, momSai
 
 pure def alwaysOutcomesAreRecorded(d: TodayDigest): bool =
   d.entries.every(e => e.kind == ReminderItem implies (e.outcome.state == CAL::Pending iff e.outcome == CAL::noOutcome))
+
+pure def lawEachOutcomeHasDistinctWords(left: CAL::OutcomeState, leftMarked: bool, right: CAL::OutcomeState, rightMarked: bool): bool =
+  (CAL::companionWord(outcomeOf(left, leftMarked), true) == CAL::companionWord(outcomeOf(right, rightMarked), true)) iff
+    (left == right and (left == CAL::Done implies leftMarked == rightMarked))
 ```
 
 ### While the tablet is offline, a reminder not finished at or after its last contact says it is not known
@@ -318,9 +328,9 @@ pure def lawHazardLeads(d: TodayDigest): bool =
     needsShown(d).nthOr(0, { kind: StuckNeed, refId: "", seq: 0, sinceMin: 0, helperOnCall: "" }).kind == HazardNeed
 ```
 
-### A row says another helper is on a call with Mom about it, with Join, only while the relay observes that call
+### A row says another helper is on a call with her about it, with Join, only while the relay observes that call
 
-When the household relay observes a live call with Mom about a Needs you row that another helper is in, the row reads "David is on a call with Mom" and its button becomes **Join**. When the relay observes that call end, the row goes back to its own words and button. Nothing else, such as a helper saying they will handle it, sets it.
+When the household relay observes a live call with her about a Needs you row that another helper is in, the row reads "David is on a call with" and her name as this caregiver calls her, and its button becomes **Join**. When the relay observes that call end, the row goes back to its own words and button. Nothing else, such as a helper saying they will handle it, sets it.
 
 ```quint
 type RowButton = RowOwnButton | JoinTheCall
@@ -387,12 +397,12 @@ pure def lawIndependentCarePlanChangesOnlyByTheSenior(d: TodayDigest, nextMode: 
   (d.careMode == Independent and by != SeniorOwner) implies not(canChangeCarePlanMode(d, nextMode, by))
 ```
 
-### The care plan reads Independent, Together or Managed, each with its one-line meaning, only on Mom's page
+### The care plan reads Independent, Together or Managed, each with its one-line meaning, only on her page
 
-Mom's page names the care plan **Independent** ("Mom approves everything herself"), **Together** ("You help when Mom says yes") or **Managed** ("Screen help starts by itself unless Mom says Not now"). No header or badge shows it anywhere else.
+Her page names the care plan **Independent** ("She approves everything herself"), **Together** ("You help when she says yes") or **Managed** ("Screen help starts by itself unless she says Not now"). The meanings name nobody, so they read the same whatever this caregiver calls her. No header or badge shows the plan anywhere else.
 
 ```quint
-type CarePlanPlace = MomsPage | AnyHeader
+type CarePlanPlace = HerPage | AnyHeader
 
 pure def carePlanName(mode: CarePlanMode): str =
   match mode {
@@ -403,19 +413,19 @@ pure def carePlanName(mode: CarePlanMode): str =
 
 pure def carePlanMeaning(mode: CarePlanMode): str =
   match mode {
-    | Independent => "Mom approves everything herself"
-    | Collaborative => "You help when Mom says yes"
-    | ManagedMemorySupport => "Screen help starts by itself unless Mom says Not now"
+    | Independent => "She approves everything herself"
+    | Collaborative => "You help when she says yes"
+    | ManagedMemorySupport => "Screen help starts by itself unless she says Not now"
   }
 
-pure def showsCarePlan(place: CarePlanPlace): bool = place == MomsPage
+pure def showsCarePlan(place: CarePlanPlace): bool = place == HerPage
 
 pure def lawEachCarePlanHasItsOwnName(left: CarePlanMode, right: CarePlanMode): bool =
   ((carePlanName(left) == carePlanName(right)) iff (left == right)) and
   ((carePlanMeaning(left) == carePlanMeaning(right)) iff (left == right))
 
-pure def lawCarePlanOnlyOnMomsPage(place: CarePlanPlace): bool =
-  showsCarePlan(place) iff place == MomsPage
+pure def lawCarePlanOnlyOnHerPage(place: CarePlanPlace): bool =
+  showsCarePlan(place) iff place == HerPage
 ```
 
 ### Tightening the care plan or pausing sharing clears what is out of scope
@@ -481,7 +491,7 @@ pure val weight_raiseNeed = 3
 pure def sometimesReminderDoneToday(d: TodayDigest): bool =
   d.entries.some(e => e.kind == ReminderItem and e.outcome.state == CAL::Done)
 
-pure def sometimesDoneBecauseMomSaidSo(d: TodayDigest): bool =
+pure def sometimesMarkedDoneByACaregiver(d: TodayDigest): bool =
   d.entries.some(e => e.outcome.state == CAL::Done and e.outcome.who == CAL::Caregiver)
 
 pure def sometimesOfflineHidesLaterOutcomes(d: TodayDigest): bool =
@@ -521,7 +531,7 @@ pure val eval_witness_sometimesReminderDoneToday = (
   ("recordToday", ReminderItem, SummaryOnly, 460, TabletHost),
   ("recordOutcome", 1, CAL::Done, false, TabletHost))
 
-pure val eval_witness_sometimesDoneBecauseMomSaidSo = (
+pure val eval_witness_sometimesMarkedDoneByACaregiver = (
   ("recordToday", ReminderItem, SummaryOnly, 460, TabletHost),
   ("recordOutcome", 1, CAL::Done, true, TabletHost))
 

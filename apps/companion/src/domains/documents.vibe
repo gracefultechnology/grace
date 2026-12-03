@@ -1,4 +1,4 @@
-// spec/companion/vaultManager.md, "Only the primary caregiver changes a document's two switches, only while unlocked, and Grace never uses a document that holds a secret"
+// spec/companion/vaultManager.md, "Only the primary caregiver changes a document's two switches, only while unlocked, and Grace never uses a document that holds a secret or whose words nobody checked"
 import { canSetDocumentSwitches, type Machine } from "../../gen/companion__vaultManager.effect.vibe"
 import { PRIMARY_ROLES, type HouseholdSession } from "../companionTypes.ts"
 import { actorFor, ensureAllowed } from "./session.vibe"
