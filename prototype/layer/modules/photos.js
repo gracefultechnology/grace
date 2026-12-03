@@ -82,7 +82,7 @@ function replacedCollage(body) {
 LAYER.card('photos', {
   glance: () => {
     if (library.state === 'reading') return { status: '\u00a0', label: 'Photos', body: replacedCollage(collage([])) };
-    if (library.state === 'failed') return { status: 'Couldn’t open your photos', body: replacedCollage(collage([])) };
+    if (library.state === 'failed') return { status: 'Couldn’t open your photos', body: replacedCollage(`${collage([]).slice(0, -'</span>'.length)}${LAYER.ui.quietLine('Open Photos to try again', 'retry')}</span>`) };
     if (!photos().length) {
       return { status: 'No photos yet', body: replacedCollage(`<span style="position:absolute;left:24px;right:24px;top:116px;bottom:24px;display:flex;flex-direction:column;gap:14px">${LAYER.ui.ghost()}${LAYER.ui.quietLine('Photos your family sends will appear here.', 'image').replace('class="lwait"', 'class="lwait" style="margin-top:auto"')}</span>`) };
     }
@@ -163,7 +163,7 @@ LAYER.view('photos', {
   icon: 'image',
   header: () => {
     if (state.slide !== null) return { title: 'Slideshow', actions: [{ t: 'Stop', ic: 'stop', prom: 1, k: 'gx-slideshow-stop' }] };
-    if (state.picker) return { title: 'Choose a photo', back: ['Cancel', 'gx-photo-pick-cancel'], actions: [] };
+    if (state.picker) return { title: 'Choose a photo', back: ['Close', 'gx-photo-pick-cancel'], actions: [] };
     const index = viewerIndex();
     if (index !== null) {
       const sender = senderOf(photos()[index]);
@@ -305,7 +305,7 @@ function startSlideshow() {
 
 LAYER.act('slideshow', startSlideshow);
 LAYER.act('photos-ask-grace', () => {
-  LAYER.grace('Which photo are you looking for?');
+  LAYER.grace('Which photos would you like to see?', ['Show Susan’s photos']);
 });
 LAYER.act('slideshow-stop', () => {
   stopSlideshow();
@@ -343,7 +343,7 @@ function composeResult(started) {
   const added = X.mail.items.find((item) => !started.ids.has(item.id));
   if (!added) return null;
   if (added.folder === 'sent') return `Sent to ${started.compose.to}`;
-  if (added.folder === 'outbox') return 'Waiting in Outbox until you’re back online';
+  if (added.folder === 'outbox') return added.gxWaitsFor ? `Not sent yet. ${added.gxWaitsFor} needs you to sign in again.` : 'Waiting in Outbox until you’re back online';
   return added.folder === 'drafts' ? 'Saved to Drafts' : null;
 }
 
