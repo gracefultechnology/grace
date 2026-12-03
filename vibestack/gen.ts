@@ -12,6 +12,8 @@
 import { admission, subsets } from "./gen/admits.ts";
 import { classify, ROLES, SENDER, type ImportedMachine, type Opaque, type Param, type Roles } from "./gen/classify.ts";
 import { harness, HARNESS, type Eval, type Fairness, type WitnessStep } from "./gen/harness.ts";
+import { REFLECTED, type Kind } from "./gen/kinds.ts";
+import { ADAPTER } from "./gen/vibe.ts";
 import { BUILTIN, printer } from "./gen/print.ts";
 import { checkSecrets } from "./gen/secrecy.ts";
 import { EMITTED, HELPERS, typescript } from "./gen/typescript.ts";
@@ -56,19 +58,34 @@ export interface Model extends Roles {
   guideNames: readonly string[];
   witness?: { harness: string; paths: Map<string, string[]> };
   refusal?: { harness: string; guards: ReadonlySet<string> };
+  /** What a kind declares, for a spec that is one (gen/kinds.ts): nothing else of its model is generated. */
+  kind?: Kind;
 }
+
+/**
+ * The model of a kind: what it declares, and nothing to generate, simulate or prove. Quint evaluates a kind's rules on
+ * its instances, and no program runs them.
+ */
+export const kindModel = (name: string, source: string, imports: string[], kind: Kind): Model => ({
+  name, source, imports, kind, stateType: undefined, transitions: [], always: [], sometimes: [], steps: [], leadsTo: [], laws: [], opaques: [], sender: undefined, output: undefined,
+  refines: undefined, admits: undefined, subsets: [], fair: new Map(), within: new Map(), evals: [], uncompared: [], render: () => "", proofTypeOfConstant: () => undefined,
+  decode: (_type, value) => value, canon: (_type, value) => value, holdsSet: () => false, shape: undefined, outputShape: undefined,
+  exports: { types: [], values: [], variants: [], visible: [], samples: [] }, ts: "", harness: "", guardHarness: "", guideNames: [],
+});
 
 /** Where a definition came from in the spec, for doc comments and diagnostics. */
 export interface Origin { rule: string; line: number }
 
 /** Names a spec may not bind: the generated code, the harness, the Std.Collections.Seq of the proofs or the proof library (ProofLib) use them, TypeScript reserves them, or Dafny does and LemmaScript passes them on unchanged. */
-const TAKEN = new Set([...EMITTED, ...HARNESS, ...`
+const TAKEN = new Set([...EMITTED, ...HARNESS, ...REFLECTED, ...`
   Std ProofLib Number Math Object Array JSON Record Set Map String Boolean Symbol Error RangeError undefined NaN Infinity globalThis
   break case catch class const continue debugger default delete do else enum export extends false finally for function
   if import in instanceof new null return super switch this throw true try typeof var void while with yield let static await
   eval arguments implements interface package private protected public
   assigned least greatest older hide
 `.split(/\s+/).filter(Boolean)]);
+/** Whether a name is one gen, TypeScript or an Effect adapter keeps for itself, which a spec's instance cannot take either. */
+export const taken = (n: string) => TAKEN.has(n) || GENERATED.test(n) || ADAPTER.includes(n);
 const RULE_OR_GUARD = new RegExp(`^(${[...ROLES, "can"].join("|")})[A-Z]`);
 const GENERATED = new RegExp(`^(${[...HELPERS, "eval", "Out", "set", "opaque", "table", "else"].join("|")})_|^x\\d+$|__\\d+$`);
 const WITNESS_PREFIX = "eval_witness_";

@@ -4,10 +4,14 @@ import {
   type Server,
   acceptedAs,
   enabled,
+  eventsRoute,
   initial,
+  instances,
   parseEvent,
   parseState,
+  snapshotRoute,
   step,
+  streamRoute,
 } from "../gen/server.ts";
 import type { Todo } from "../gen/todo.ts";
 import type { FullstackWorkerEnv } from "../alchemy.run.ts";
@@ -224,10 +228,10 @@ export class TodoRoom extends DurableObject {
       const state = this.ensureLoaded();
       return jsonResponse({ ok: true, example: "fullstack", version: state.version });
     }
-    if (request.method === "GET" && url.pathname === "/api/snapshot") {
+    if (request.method === "GET" && url.pathname === snapshotRoute.path) {
       return jsonResponse(snapshotOf(this.ensureLoaded()));
     }
-    if (request.method === "GET" && url.pathname === "/api/stream") {
+    if (request.method === "GET" && url.pathname === streamRoute.path) {
       if (this.subscribers.size >= MAX_SUBSCRIBERS) {
         return jsonResponse({ error: "too many subscribers" }, 503);
       }
@@ -258,7 +262,7 @@ export class TodoRoom extends DurableObject {
         },
       });
     }
-    if (request.method === "POST" && url.pathname === "/api/events") {
+    if (request.method === "POST" && url.pathname === eventsRoute.path) {
       const contentType = (request.headers.get("content-type") ?? "").trim().toLowerCase();
       if (!contentType.startsWith("application/json")) {
         return jsonResponse({ error: "send application/json" }, 415);
@@ -286,22 +290,14 @@ export class TodoRoom extends DurableObject {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (url.pathname.startsWith("/api/")) {
-      if (
-        url.pathname === "/api/health" ||
-        url.pathname === "/api/snapshot" ||
-        url.pathname === "/api/events" ||
-        url.pathname === "/api/stream"
-      ) {
-        const room = url.searchParams.get("room") ?? "default";
-        if (!SAFE_ROOM.test(room)) {
-          return jsonResponse({ error: "invalid room" }, 400);
-        }
-        const stub = env.ROOM.getByName(room);
-        return stub.fetch(request);
+    if (url.pathname === "/api/health" || instances.Endpoint.some((endpoint) => endpoint.path === url.pathname)) {
+      const room = url.searchParams.get("room") ?? "default";
+      if (!SAFE_ROOM.test(room)) {
+        return jsonResponse({ error: "invalid room" }, 400);
       }
-      return jsonResponse({ error: "not found" }, 404);
+      return env.ROOM.getByName(room).fetch(request);
     }
+    if (url.pathname.startsWith("/api/")) return jsonResponse({ error: "not found" }, 404);
     return env.ASSETS.fetch(request);
   },
 } satisfies ExportedHandler<FullstackWorkerEnv>;

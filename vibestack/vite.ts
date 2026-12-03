@@ -4,6 +4,9 @@ import fsp from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import type { EnvironmentModuleNode, HmrContext, HotUpdateOptions, ModuleNode, Plugin, ResolvedConfig, UserConfig, ViteDevServer } from "vite";
+import { answerAppDir } from "./device.ts";
+
+export { EXPOSURE, accepts, answerAppDir, appDirAt, lanAddresses } from "./device.ts";
 import { syncDoc, themeCss, tokensCss } from "./design/generate.ts";
 import { buildTokenProject } from "./design/project.ts";
 import { parseTokens } from "./design/tokens.ts";
@@ -1356,10 +1359,11 @@ export function mobileHmr(options: MobileHmrOptions = {}): Plugin {
 }
 
 /**
- * Composable Vibestack Vite dev preset combining `vibelangHmrGuard`, `designTokens`, and `mobileHmr`.
+ * Composable Vibestack Vite dev preset combining `vibelangHmrGuard`, `designTokens`, and `mobileHmr`, with
+ * `answerAppDir` so Studio and `pnpm cli device` find the server.
  */
 export function vibestackVite(options: VibestackViteOptions = {}): Plugin[] {
-  const plugins: Plugin[] = [];
+  const plugins: Plugin[] = [answerAppDir()];
   if (options.vibelangHmr !== false) plugins.push(vibelangHmrGuard(options.vibelangHmr));
   if (options.tokens !== false) plugins.push(designTokens(options.tokens));
   if (options.mobile !== false) plugins.push(mobileHmr(options.mobile));

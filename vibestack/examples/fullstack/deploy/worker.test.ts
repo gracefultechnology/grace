@@ -7,6 +7,7 @@ import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
 import { resolveStage, workerOnlyProviders } from "vibestack/alchemy";
 import Stack from "../alchemy.run.ts";
+import { eventsRoute, snapshotRoute, streamRoute } from "../gen/server.ts";
 
 const stage = resolveStage({ mode: "test", cwd: path.resolve(import.meta.dirname, "..") }).stage;
 const providers = await workerOnlyProviders<Providers>({ from: import.meta.url });
@@ -47,9 +48,9 @@ test(
     const { url } = yield* stack;
     const base = url.replace(/\/$/, "");
     const room = `test-${Date.now()}`;
-    const eventsUrl = `${base}/api/events?room=${encodeURIComponent(room)}`;
-    const snapshotUrl = `${base}/api/snapshot?room=${encodeURIComponent(room)}`;
-    const streamUrl = `${base}/api/stream?room=${encodeURIComponent(room)}`;
+    const eventsUrl = `${base}${eventsRoute.path}?room=${encodeURIComponent(room)}`;
+    const snapshotUrl = `${base}${snapshotRoute.path}?room=${encodeURIComponent(room)}`;
+    const streamUrl = `${base}${streamRoute.path}?room=${encodeURIComponent(room)}`;
 
     const wrongContentType = yield* HttpClient.post(eventsUrl, {
       body: HttpBody.text("plain"),
