@@ -9,7 +9,7 @@ lemma inviteMember_ensures(c: CareCircle, memberId: string, name: string, role: 
   ensures (inv(c) ==> canInviteMember(c, memberId, name, role, by_) ==> alwaysOnlySeniorHoldsOwnerRole(inviteMember(c, memberId, name, role, by_)))
   ensures (inv(c) ==> canInviteMember(c, memberId, name, role, by_) ==> alwaysCountersNonNegative(inviteMember(c, memberId, name, role, by_)))
   ensures (inv(c) ==> canInviteMember(c, memberId, name, role, by_) ==> alwaysRevokedMemberHoldsNoPermissions(inviteMember(c, memberId, name, role, by_)))
-  ensures (inv(c) ==> canInviteMember(c, memberId, name, role, by_) ==> alwaysConciergeAndResponderOnlyCall(inviteMember(c, memberId, name, role, by_)))
+  ensures (inv(c) ==> canInviteMember(c, memberId, name, role, by_) ==> alwaysConciergeIsCallOnly(inviteMember(c, memberId, name, role, by_)))
   ensures (inv(c) ==> canInviteMember(c, memberId, name, role, by_) ==> stepKnownMembersNeverDisappear(c, inviteMember(c, memberId, name, role, by_)))
   ensures (inv(c) ==> canInviteMember(c, memberId, name, role, by_) ==> stepSeniorVetoOverridesCaregiverAction(c, "inviteMember", inviteMember(c, memberId, name, role, by_)))
   ensures (inv(c) ==> canInviteMember(c, memberId, name, role, by_) ==> stepAccessChangeAnnounced(c, "inviteMember", inviteMember(c, memberId, name, role, by_)))
@@ -26,7 +26,7 @@ lemma inviteMember_ensures(c: CareCircle, memberId: string, name: string, role: 
     assert statusOf(after, "senior") == statusOf(c, "senior");
     forall id | id in after.knownIds
       ensures roleOf(after, id).SeniorOwner? ==> id == "senior"
-      ensures (roleOf(after, id).ConciergeAgent? || roleOf(after, id).EmergencyResponder?) ==> personOf(after, id).access.CallOnly?
+      ensures roleOf(after, id).ConciergeAgent? ==> personOf(after, id).access.CallOnly?
     {
       if id == memberId {
         assert roleOf(after, memberId) == role;

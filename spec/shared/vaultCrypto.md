@@ -8,7 +8,7 @@ This module enforces static `SecretVaultItem` taint isolation, the anti-scam `Se
 
 > As a primary caregiver, I want the sign-ins the family keeps together for the
 > household, such as the utility or pharmacy account, shared only with the
-> caregivers I grant and with Mom's tablet once I pair it, while her own
+> caregivers I grant and with my mother's tablet once I pair it, while her own
 > passwords stay only on her tablet, and every plaintext credential stays out
 > of AI prompts, logs, screen sharing and the concierge.
 

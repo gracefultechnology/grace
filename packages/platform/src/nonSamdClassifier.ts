@@ -42,7 +42,7 @@ const QUERY_RULES: readonly QueryRule[] = [
   {
     id: "home_hazard",
     topic: "HomeHazardTopic",
-    target: "CaregiverAlertTarget",
+    target: "CareCircleReportTarget",
     pattern: /\b(?:smell(?:s|ing)? (?:gas|smoke)|gas (?:smell|leak)|smoke or sparks|(?:see|there'?s|there is) (?:smoke|sparks)|sparks? (?:from|coming)|water won'?t stop|won'?t stop running|burst pipe|house is flooding)\b/i,
   },
   {

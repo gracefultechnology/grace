@@ -477,8 +477,8 @@ it.effect('FDA Jan 2026 non-SaMD guardrail blocks forbidden clinical outputs, es
       responseText: "If you smell gas or smoke, leave the house now. I'm letting Susan know.",
       by: sentBy("GraceRuntime"),
     })
-    try expectEqual(hazardEsc.step.out.map((eff) => eff.tag), ["EscalationIssued", "WellnessOutputEmitted", "CaregiverAlertRaised"])
-    try expectEqual(hazardEsc.step.state.lastEmittedKind, "HomeHazardNotice")
+    try expectEqual(hazardEsc.step.out.map((eff) => eff.tag), ["EscalationIssued", "WellnessOutputEmitted", "HomeProblemReported"])
+    try expectEqual([hazardEsc.step.state.lastEscalation, hazardEsc.step.state.lastEmittedKind], ["CareCircleReportTarget", "HomeHazardNotice"])
 
     try expectEqual(
       try failureTag(guard.exportB2bQuestionnaire({ questionnaireId: "phq2_raw_01", requestedScored: false, by: sentBy("GraceRuntime") })),

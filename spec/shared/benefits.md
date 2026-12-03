@@ -151,7 +151,7 @@ pure val lifeline: Program = {
 }
 pure val homeCare: Program = {
   id: "homeCare",
-  plainName: "Help at home",
+  plainName: "Care at home",
   channel: ReferOnly,
   origin: "",
   stateLevel: true,
@@ -772,9 +772,9 @@ pure def alwaysReadyPacketHasNoTap(s: Benefits): bool =
   s.cases.every(k => (k.phase == Ready or k.phase == AtAgency) implies k.tappedBy == NoTap and k.packetRevision >= 1)
 ```
 
-### Grace never fills or speaks a Social Security number, Medicare number or bank detail
+### Grace never fills or speaks a Social Security number, Medicare number or bank detail, and fills the rest only on the agency's listed site
 
-On an agency form Grace may fill the senior's name, address, phone, birth date, household, income range and Medicare dates, and point at everything else. The Social Security number, the Medicare number and bank details are always typed by the senior or her caregiver.
+Grace fills a form only on the page of the origin the catalog lists for that program, never on any other site. There she may fill the senior's name, address, phone, birth date, household, income range and Medicare dates, and point at everything else; this is wider than the name, phone and address Grace fills on other sites, and is allowed only here. The Social Security number, the Medicare number and bank details are always typed by the senior or her caregiver.
 
 ```quint
 type FormField = NameField | AddressField | PhoneField | BirthDateField | HouseholdField | IncomeRangeField | MedicareDatesField | SsnField | MedicareNumberField | BankField
@@ -784,8 +784,18 @@ pure def isSecretIdentifier(formField: FormField): bool =
 
 pure def graceMayFill(formField: FormField): bool = not(isSecretIdentifier(formField))
 
+pure def graceMayFillOn(formField: FormField, pageOrigin: str, listedOrigin: str): bool =
+  listedOrigin != "" and pageOrigin == listedOrigin and graceMayFill(formField)
+
 pure def lawSecretIdentifiersNeverFilled(formField: FormField): bool =
   isSecretIdentifier(formField) implies not(graceMayFill(formField))
+
+pure def lawGraceFillsOnlyOnTheListedOrigin(formField: FormField, pageOrigin: str, listedOrigin: str): bool =
+  not(graceMayFillOn(formField, pageOrigin, "")) and
+    (pageOrigin != listedOrigin implies not(graceMayFillOn(formField, pageOrigin, listedOrigin))) and
+    not(graceMayFillOn(SsnField, listedOrigin, listedOrigin)) and
+    not(graceMayFillOn(MedicareNumberField, listedOrigin, listedOrigin)) and
+    not(graceMayFillOn(BankField, listedOrigin, listedOrigin))
 ```
 
 ## Story: Follow an application by what really happened

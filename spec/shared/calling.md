@@ -97,7 +97,7 @@ pure val graceHelpId: str = "graceHelp"
 pure val maxPeople: int = 4
 pure val ringTimeoutSec: int = 60
 pure val shareAskTimeoutSec: int = 60
-pure val managedCountdownSec: int = 10
+pure val managedCountdownSec: int = 6
 pure val maxKillTeardownMs: int = 150
 
 pure val initial: Call = {
@@ -693,9 +693,11 @@ pure val eval_witness_canRingAnyway = (
 
 ## Story: Someone asks to join
 
-> As a helper, when Mom is already on a call with Susan, I want to see "Mom is
-> on a call with Susan" and "Ask to join" instead of ringing her, and as an
-> older adult I want "David wants to join" inside my call with Add and Not now.
+> As a helper, when she is already on a call with Susan, I want to see that she
+> is on a call with Susan, named by the word I chose for her (as in "Mom is on a
+> call with Susan" when I call her Mom), and "Ask to join" instead of ringing
+> her, and as an older adult I want "David wants to join" inside my call with
+> Add and Not now.
 
 ### A helper asks to join a live call, and only an Add rings them in
 
@@ -731,12 +733,12 @@ pure def sometimesAskedThenAdded(c: Call): bool =
 > and to point and, if I allow it, tap for me during our call, while my
 > Passwords, Documents, Benefits and access settings stay hidden, the secret
 > boxes on websites stay masked, my own buttons stay mine, and Stop is always
-> mine. As a helper, my taps point; to tap for Mom I press "Take control" and
+> mine. As a helper, my taps point; to tap for her I press "Take control" and
 > pass Face ID each time.
 
 ### Sharing starts only from the senior's own tap, or after the Managed countdown for the primary caregiver
 
-A helper whose access lets them see the screen may ask to see it during a Live call; asking alone shows nothing. The tablet starts sharing only from the senior's tap on "Share my screen", naming people who are in the call and may see the screen. The one exception is the primary caregiver under the Managed care plan, whose request starts a 10-second countdown that the senior can stop with "Not now"; sharing starts when it runs out. An unanswered request lapses after 60 seconds, and the helper may withdraw it.
+A helper whose access lets them see the screen may ask to see it during a Live call; asking alone shows nothing. The tablet starts sharing only from the senior's tap on "Share my screen", naming people who are in the call and may see the screen. The one exception is the primary caregiver under the Managed care plan, whose request starts a 6-second countdown that the senior can stop with "Not now"; sharing starts when it runs out. An unanswered request lapses after 60 seconds, and the helper may withdraw it.
 
 ```quint
 pure def canAskScreen(c: Call, who: str, by: CallDevice): bool =

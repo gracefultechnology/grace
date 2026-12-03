@@ -398,7 +398,7 @@ pure val eval_witness_sometimesSomeoneCallable = (
 
 ### Only the senior, or the primary caregiver under the Managed care plan, changes a person's access, and every change is announced
 
-The senior changes anyone's access level; under `ManagedMemorySupport` the primary caregiver may too. Nobody else can, nobody can change the senior's own entry, and the concierge's level never changes. Every change records who changed whose access to what, at that revision, so the senior and the other helpers are told.
+The senior changes anyone's access level; under `ManagedMemorySupport` the primary caregiver may too. Nobody else can, nobody can change the senior's own entry, and the concierge's level never changes: the concierge is always at Video calls only. Every change records who changed whose access to what, at that revision, so the senior and the other helpers are told.
 
 ```quint
 pure def maySetAccess(c: CareCircle, by: ActorRole): bool =
@@ -416,6 +416,9 @@ pure def setAccess(c: CareCircle, memberId: str, level: Access, by: ActorRole): 
   lastAccessChange: AccessChanged({ memberId: memberId, level: level, changedBy: by, atRevision: c.revision + 1 }),
   revision: c.revision + 1
 }
+
+pure def alwaysConciergeIsCallOnly(c: CareCircle): bool =
+  c.knownIds.forall(id => roleOf(c, id) == ConciergeAgent implies personOf(c, id).access == CallOnly)
 
 pure def lawAccessChangeBySeniorOrManagedPrimary(c: CareCircle, memberId: str, level: Access, by: ActorRole): bool =
   canSetAccess(c, memberId, level, by) implies
@@ -472,7 +475,7 @@ pure val eval_witness_sometimesEditorManagesBenefits = (
 
 > As a caregiver, I want to take the photo my mother sees when I call, and see
 > it saved only once Grace has really stored it. As Susan, I want to offer a
-> good photo of Mom for her calling photo, which she uses only if she says yes
+> good photo of my mother for her calling photo, which she uses only if she says yes
 > on her tablet.
 
 ### A calling photo changes only from that person's own confirmed upload
@@ -582,13 +585,16 @@ pure val eval_witness_sometimesHelperCallsHerMom = ("chooseCallsHer", "primary",
 > your message."; if it does not, Grace says "I couldn't reach Susan. Please
 > call her from a phone." Nothing says anyone is coming, nothing dials a
 > number, and the report shows only in the notice slot, never on a card. While
-> the problem is open, visits at home are paused and Services reads "home
-> paused". On Susan's phone the row reads "Mom reported a gas smell · 9:41 am"
-> with "Video call Mom". Susan or I close it when it is dealt with.
+> the problem is open, visits at home are paused, except the plumber's for
+> water that won't stop and the electrician's for smoke or sparks, which go on
+> because they fix it; a gas smell pauses every visit, and Services reads "home
+> paused". On Susan's phone the row names me by the word she chose for me, as
+> in "Mom reported a gas smell · 9:41 am" with "Video call Mom" when she calls
+> me Mom. Susan or I close it when it is dealt with.
 
-### Only the senior's tablet reports a problem at home, and each report alerts Susan's phone
+### Only the senior's tablet reports a problem at home, it is never refused to her, and each report alerts Susan's phone
 
-A report comes only from the senior's own words or tap on the tablet. It names the problem, gets the next report number, and starts an alert to the primary caregiver's phone that is sending until that phone confirms it.
+A report comes only from the senior's own words or tap on the tablet, and it is never refused to her, whatever state the circle is in, a problem already open included. No one else's report is accepted. It names the problem, gets the next report number, and starts an alert to the primary caregiver's phone that is sending until that phone confirms it.
 
 ```quint
 pure def hazardAlertOf(h: HomeHazard): HazardAlert =
@@ -621,8 +627,9 @@ pure def stepReportStartsSusansAlert(before: CareCircle, via: str, after: CareCi
   via == "reportHomeHazard" implies
     hazardAlertOf(after.hazard) == AlertSending and hazardReportOf(after.hazard) == before.hazardReports + 1
 
-pure def lawOnlyTheSeniorReportsAProblemAtHome(c: CareCircle, kind: HazardKind, by: ActorRole): bool =
-  canReportHomeHazard(c, kind, by) implies by == SeniorOwner
+pure def lawOnlyTheSeniorReportsAProblemAtHome(c: CareCircle, kind: HazardKind): bool =
+  canReportHomeHazard(c, kind, SeniorOwner) and
+    Set(PrimaryCaregiver, CaregiverEditor, FamilyMember, CareHelper, ConciergeAgent).forall(r => not(canReportHomeHazard(c, kind, r)))
 
 pure def sometimesHomePaused(c: CareCircle): bool = homePaused(c) and hazardAlertOf(c.hazard) == AlertSending
 ```
@@ -690,6 +697,38 @@ pure val eval_witness_sometimesCouldNotReachSusan = (
   ("reportHomeHazard", WaterWontStop, SeniorOwner),
   ("hazardAlertTimedOut", SeniorOwner)
 )
+```
+
+### While a problem at home is open, every visit pauses except the trade that fixes it, and a gas smell pauses every visit
+
+This is the one model of a problem at home: the services the concierge books read it rather than keeping their own. Water that won't stop is fixed by a plumber and smoke or sparks by an electrician, so their visits go on; every other visit pauses. A gas smell is fixed by the gas utility, not a visit, so it pauses every visit. With no problem open, nothing is paused.
+
+```quint
+type VisitTrade = PlumberVisit | ElectricianVisit | OtherVisit
+
+pure def tradeFixes(kind: HazardKind, trade: VisitTrade): bool =
+  (kind == WaterWontStop and trade == PlumberVisit) or (kind == SmokeOrSparks and trade == ElectricianVisit)
+
+pure def fixesTheProblem(h: HomeHazard, trade: VisitTrade): bool =
+  match h {
+    | HazardReported(x) => tradeFixes(x.kind, trade)
+    | NoHazard => false
+  }
+
+pure def visitPaused(h: HomeHazard, trade: VisitTrade): bool = h != NoHazard and not(fixesTheProblem(h, trade))
+
+pure def lawEachProblemKeepsOnlyItsFixer(h: HomeHazard, trade: VisitTrade): bool =
+  match h {
+    | NoHazard => not(visitPaused(h, trade))
+    | HazardReported(x) =>
+      if (x.kind == GasSmell) visitPaused(h, trade)
+      else if (x.kind == WaterWontStop) (visitPaused(h, trade) iff trade != PlumberVisit)
+      else (visitPaused(h, trade) iff trade != ElectricianVisit)
+  }
+
+pure def sometimesThePlumberKeepsGoing(c: CareCircle): bool = homePaused(c) and not(visitPaused(c.hazard, PlumberVisit))
+
+pure val eval_witness_sometimesThePlumberKeepsGoing = ("reportHomeHazard", WaterWontStop, SeniorOwner)
 ```
 
 ### A problem at home stays open until Margaret or Susan closes it
