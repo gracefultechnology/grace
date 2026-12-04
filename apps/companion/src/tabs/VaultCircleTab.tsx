@@ -1,4 +1,4 @@
-// spec/companion/vaultManager.md, "Story: Choose who sees each of Mom's documents and whether Grace may use it"; spec/companion/vaultManager.md, "Story: Read what happened in the household"
+// spec/companion/vaultManager.md, "Story: Choose who sees each of Margaret's documents and whether Grace may use it"; spec/companion/vaultManager.md, "Story: Read what happened in the household"
 import { Alert, Button, SignalBadge } from "@repo/ui";
 import { Fingerprint, Lock } from "lucide-react";
 import { resolvedSeniorLabel } from "../../gen/companion.ts";

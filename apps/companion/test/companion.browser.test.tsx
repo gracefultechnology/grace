@@ -1,4 +1,4 @@
-// spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"; spec/companion/todayDigest.md, "Story: See at a glance whether Mom is OK"; spec/companion/todayDigest.md, "Story: See first what needs me, and what is happening now"; spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Mom sees on her tablet"; spec/companion/vaultManager.md, "Story: Choose who sees each of Mom's documents and whether Grace may use it"; spec/companion/vaultManager.md, "Story: Read what happened in the household"
+// spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"; spec/companion/todayDigest.md, "Story: See at a glance whether Margaret is OK"; spec/companion/todayDigest.md, "Story: See first what needs me, and what is happening now"; spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"; spec/companion/vaultManager.md, "Story: Choose who sees each of Margaret's documents and whether Grace may use it"; spec/companion/vaultManager.md, "Story: Read what happened in the household"
 import { Effect, Layer } from "effect";
 import { createRoot } from "react-dom/client";
 import { expect, it, onTestFinished } from "vitest";
@@ -107,7 +107,7 @@ it('Exercises all 3 companion tabs end to end (spec/companion/index.md, "Story: 
   await page.getByRole("button", { name: "Save Shared Event" }).click();
   await expect.element(page.getByText("Dr. Patel Checkup")).toBeVisible();
   await expect.element(page.getByText("Grace will tell Margaret")).toBeVisible();
-  await runtime.runPromise(Effect.flatMap(SharedCalendarMachine, (m) => m.send({ type: "momSawIt", atMin: 610 }, sentBy("SeniorOwner"))));
+  await runtime.runPromise(Effect.flatMap(SharedCalendarMachine, (m) => m.send({ type: "sheSawIt", atMin: 610 }, sentBy("SeniorOwner"))));
   await expect.element(page.getByText("Margaret saw it")).toBeVisible();
   await page.getByRole("button", { name: "Delete Event" }).click();
   await expect.element(page.getByText("Removed: Dr. Patel Checkup")).toBeVisible();
@@ -142,13 +142,13 @@ it('Exercises all 3 companion tabs end to end (spec/companion/index.md, "Story: 
   expect(vault.docs).toEqual([{ docId: "insurance-card", familyCanSee: true, graceCanUse: true, status: "VerifiedDoc" }]);
 });
 
-it(`Reasoned deletes and a missing native vault (spec/companion/sharedCalendar.md, "Story: Let Mom take anything off, and give a reason when deleting someone else's entry")`, async () => {
+it(`Reasoned deletes and a missing native vault (spec/companion/sharedCalendar.md, "Story: Let Margaret take anything off, and give a reason when deleting someone else's entry")`, async () => {
   const runtime = await mountCompanion({ session: connectedAs("PrimaryCaregiver"), bridge: permissiveNativeBridge() });
 
   await runtime.runPromise(
     Effect.flatMap(SharedCalendarMachine, (m) =>
       m.send(
-        { type: "createSharedEvent", kind: "Appointment", title: "Eye Exam", place: "Main St Clinic", way: "NotChosen", tellMom: true },
+        { type: "createSharedEvent", kind: "Appointment", title: "Eye Exam", place: "Main St Clinic", way: "NotChosen", graceTells: true },
         sentBy("CaregiverEditor"),
       ),
     ),

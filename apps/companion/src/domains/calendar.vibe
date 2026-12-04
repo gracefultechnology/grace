@@ -1,4 +1,4 @@
-// spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Mom sees on her tablet"; spec/companion/sharedCalendar.md, "Story: Let Mom take anything off, and give a reason when deleting someone else's entry"
+// spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"; spec/companion/sharedCalendar.md, "Story: Let Margaret take anything off, and give a reason when deleting someone else's entry"
 import type { EventKind, Machine } from "../../gen/companion__sharedCalendar.effect.vibe"
 import { EDITOR_ROLES, type HouseholdSession } from "../companionTypes.ts"
 import { actorFor } from "./session.vibe"
@@ -7,7 +7,7 @@ interface CreateCalendarEventInput {
   readonly kind: EventKind
   readonly title: string
   readonly place: string
-  readonly tellMom: boolean
+  readonly graceTells: boolean
 }
 
 export function makeCalendarActions(session: HouseholdSession, calendar: Machine.Shape) {
@@ -17,7 +17,7 @@ export function makeCalendarActions(session: HouseholdSession, calendar: Machine
       const title = input.title.trim()
       if (input.kind === "Reminder") {
         try calendar.send(
-          { type: "createReminder", title, category: "Custom", repeats: "Daily", days: [], tellMom: input.tellMom },
+          { type: "createReminder", title, category: "Custom", repeats: "Daily", days: [], graceTells: input.graceTells },
           by,
         )
         return
@@ -29,7 +29,7 @@ export function makeCalendarActions(session: HouseholdSession, calendar: Machine
           title,
           place: input.place.trim(),
           way: "NotChosen",
-          tellMom: input.tellMom,
+          graceTells: input.graceTells,
         },
         by,
       )

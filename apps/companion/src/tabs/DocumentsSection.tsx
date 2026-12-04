@@ -1,4 +1,4 @@
-// spec/companion/vaultManager.md, "Story: Choose who sees each of Mom's documents and whether Grace may use it"
+// spec/companion/vaultManager.md, "Story: Choose who sees each of Margaret's documents and whether Grace may use it"
 import { Alert, Checkbox } from "@repo/ui";
 import { canSetDocumentSwitches, type CompanionVaultManager, type DocumentShare } from "../../gen/companion__vaultManager.ts";
 import { PRIMARY_ROLES, areaConnected, roleIn } from "../companionTypes.ts";

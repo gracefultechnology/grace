@@ -1,4 +1,4 @@
-// spec/companion/todayDigest.md, "Story: See Mom's day: her reminders and appointments, and how each went"; spec/companion/todayDigest.md, "Story: See at a glance whether Mom is OK"; spec/companion/todayDigest.md, "Story: See first what needs me, and what is happening now"
+// spec/companion/todayDigest.md, "Story: See Margaret's day: her reminders and appointments, and how each went"; spec/companion/todayDigest.md, "Story: See at a glance whether Margaret is OK"; spec/companion/todayDigest.md, "Story: See first what needs me, and what is happening now"
 import { Alert } from "@repo/ui";
 import { CalendarDays, Pill } from "lucide-react";
 import { resolvedSeniorLabel } from "../../gen/companion.ts";

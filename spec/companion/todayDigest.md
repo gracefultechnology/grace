@@ -2,7 +2,7 @@
 
 Home is the Companion's first tab. Its top is her photo and name with one line under it: on a call, offline since when, or when she last talked to Grace, with "Battery low" added when her tablet's battery is under 20%. Below it, **Needs you** lists only what waits on this caregiver: a problem at home, her asking for help, a call of hers that went unanswered, a reminder she missed, a co-sign and her being stuck on a task. One **Now** card shows what is under way: a ride on its way, a delivery arriving or a visit going on. The **Today** strip shows her reminders and appointments of the day, each reminder with how it went in the [calendar's Companion words](../app/calendar.md). Every item obeys her care plan (Independent, Together or Managed) and her sharing switch, and nothing here is a health score. Home tells only what was observed: while her tablet is offline, the top says so with her photo dimmed, the calm "Nothing needs you" line never shows, and nothing after the tablet's last contact is claimed.
 
-## Story: See Mom's day: her reminders and appointments, and how each went
+## Story: See Margaret's day: her reminders and appointments, and how each went
 
 > As Susan opening Home, I want today's reminders and appointments, each
 > reminder with how it went as her tablet recorded it, in the same words the
@@ -136,16 +136,16 @@ pure def isMissedReminder(e: DigestEntry): bool = e.kind == ReminderItem and e.o
 pure def keepMissedReminderRows(needs: List[NeedsYouItem], entries: List[DigestEntry]): List[NeedsYouItem] =
   needs.select(n => n.kind != MissedReminderNeed or entries.some(e => e.seqNum == n.seq and isMissedReminder(e)))
 
-pure def outcomeOf(went: CAL::OutcomeState, momSaidSo: bool): CAL::ReminderOutcome =
+pure def outcomeOf(went: CAL::OutcomeState, caregiverMarked: bool): CAL::ReminderOutcome =
   { ...CAL::noOutcome, state: went,
-    who: if (went != CAL::Done and went != CAL::Skipped) CAL::NoOne else if (momSaidSo) CAL::Caregiver else CAL::ThePerson }
+    who: if (went != CAL::Done and went != CAL::Skipped) CAL::NoOne else if (caregiverMarked) CAL::Caregiver else CAL::ThePerson }
 
-pure def canRecordOutcome(d: TodayDigest, seq: int, went: CAL::OutcomeState, momSaidSo: bool, by: DigestActor): bool =
+pure def canRecordOutcome(d: TodayDigest, seq: int, went: CAL::OutcomeState, caregiverMarked: bool, by: DigestActor): bool =
   by == TabletHost and went != CAL::Pending and
-  d.entries.some(e => e.seqNum == seq and e.kind == ReminderItem and e.outcome != outcomeOf(went, momSaidSo))
+  d.entries.some(e => e.seqNum == seq and e.kind == ReminderItem and e.outcome != outcomeOf(went, caregiverMarked))
 
-pure def recordOutcome(d: TodayDigest, seq: int, went: CAL::OutcomeState, momSaidSo: bool, by: DigestActor): TodayDigest = {
-  val updated = d.entries.listMap(e => if (e.seqNum == seq) { ...e, outcome: outcomeOf(went, momSaidSo) } else e)
+pure def recordOutcome(d: TodayDigest, seq: int, went: CAL::OutcomeState, caregiverMarked: bool, by: DigestActor): TodayDigest = {
+  val updated = d.entries.listMap(e => if (e.seqNum == seq) { ...e, outcome: outcomeOf(went, caregiverMarked) } else e)
   { ...d, entries: updated, needs: keepMissedReminderRows(d.needs, updated) }
 }
 
@@ -178,9 +178,9 @@ pure def lawOnlineOutcomesAreAsRecorded(d: TodayDigest, e: DigestEntry): bool =
   not(tabletOffline(d)) implies shownWord(d, e) == CAL::companionWord(e.outcome, true)
 ```
 
-## Story: See at a glance whether Mom is OK
+## Story: See at a glance whether Margaret is OK
 
-> As Susan, I want the top of Home to tell me in one line whether Mom is on a
+> As Susan, I want the top of Home to tell me in one line whether Margaret is on a
 > call, since when her tablet has been offline, or when she last talked to
 > Grace, and to warn me when her battery is low, without tiles of numbers.
 
@@ -253,11 +253,11 @@ pure def lawBatteryLowOnlyWhileOnline(d: TodayDigest): bool =
 ## Story: See first what needs me, and what is happening now
 
 > As Susan, I want Needs you to hold only what waits on me, most urgent first:
-> a problem at home, Mom asking for me, her call I missed, a reminder she
+> a problem at home, Margaret asking for me, her call I missed, a reminder she
 > missed, a co-sign, or her being stuck. I want rides, deliveries and visits
 > under way on one Now card instead, "Nothing needs you" only when that is
 > true and her tablet is online, and to see when David is already on a call
-> with Mom about a row, so that we don't both ring her.
+> with Margaret about a row, so that we don't both ring her.
 
 ### Needs you rows stand only for what was observed, and a missed reminder row for a reminder the tablet recorded missed
 

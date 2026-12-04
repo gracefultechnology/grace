@@ -1,4 +1,4 @@
-// spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"; spec/companion/todayDigest.md, "Story: See Mom's day: her reminders and appointments, and how each went"; spec/companion/todayDigest.md, "Story: See at a glance whether Mom is OK"; spec/companion/todayDigest.md, "Story: See first what needs me, and what is happening now"; spec/companion/todayDigest.md, "Story: Respect her care plan and sharing on Home"; spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Mom sees on her tablet"; spec/companion/sharedCalendar.md, "Story: Let Mom take anything off, and give a reason when deleting someone else's entry"; spec/companion/vaultManager.md, "Story: Choose who sees each of Mom's documents and whether Grace may use it"; spec/companion/vaultManager.md, "Story: Read what happened in the household"; spec/companion/notifications.md, "Story: Get a push only when something needs me, and never her private details"
+// spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"; spec/companion/todayDigest.md, "Story: See Margaret's day: her reminders and appointments, and how each went"; spec/companion/todayDigest.md, "Story: See at a glance whether Margaret is OK"; spec/companion/todayDigest.md, "Story: See first what needs me, and what is happening now"; spec/companion/todayDigest.md, "Story: Respect her care plan and sharing on Home"; spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"; spec/companion/sharedCalendar.md, "Story: Let Margaret take anything off, and give a reason when deleting someone else's entry"; spec/companion/vaultManager.md, "Story: Choose who sees each of Margaret's documents and whether Grace may use it"; spec/companion/vaultManager.md, "Story: Read what happened in the household"; spec/companion/notifications.md, "Story: Get a push only when something needs me, and never her private details"
 import { assert, it } from "@effect/vitest"
 import * as TestClock from "effect/testing/TestClock"
 import { canChangeCarePlanMode, needsShown, nothingNeedsYou, shownWord } from "../gen/companion__todayDigest.effect.vibe"
@@ -85,7 +85,7 @@ it.effect(
 )
 
 it.effect(
-  `Home shows what the tablet reported, what needs Susan, and the caregiver changes the plan only outside Independent (spec/companion/todayDigest.md, "Story: See Mom's day: her reminders and appointments, and how each went"; spec/companion/todayDigest.md, "Story: See first what needs me, and what is happening now"; spec/companion/todayDigest.md, "A primary caregiver changes the care plan only outside Independent")`,
+  `Home shows what the tablet reported, what needs Susan, and the caregiver changes the plan only outside Independent (spec/companion/todayDigest.md, "Story: See Margaret's day: her reminders and appointments, and how each went"; spec/companion/todayDigest.md, "Story: See first what needs me, and what is happening now"; spec/companion/todayDigest.md, "A primary caregiver changes the care plan only outside Independent")`,
   () =>
     effect {
       const fixture = enclaveFixture()
@@ -100,7 +100,7 @@ it.effect(
         try today.send({ type: "renameSeniorProfile", nextName: "Margaret" }, sentBy("SeniorOwner"))
         try today.send({ type: "recordToday", kind: "ReminderItem", level: "SummaryOnly", minuteOfDay: 460 }, sentBy("TabletHost"))
         try today.send({ type: "recordToday", kind: "ReminderItem", level: "DetailedTimeline", minuteOfDay: 484 }, sentBy("TabletHost"))
-        try today.send({ type: "recordOutcome", seq: 1, went: "Missed", momSaidSo: false }, sentBy("TabletHost"))
+        try today.send({ type: "recordOutcome", seq: 1, went: "Missed", caregiverMarked: false }, sentBy("TabletHost"))
         try today.send({ type: "raiseMissedReminder", seq: 1, atMin: 520 }, sentBy("CloudRelay"))
         try today.send(
           { type: "updateTabletHealth", batteryPct: 15, lastSeenMin: 470, graceTalkMin: 0, onCall: false, stuckTask: "StuckWebsitePrompt" },
@@ -140,27 +140,27 @@ it.effect(
 )
 
 it.effect(
-  `Shared calendar adds an appointment Mom sees on her notice and requires a delete reason for another author (spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Mom sees on her tablet"; spec/companion/sharedCalendar.md, "Story: Let Mom take anything off, and give a reason when deleting someone else's entry")`,
+  `Shared calendar adds an appointment Margaret sees on her notice and requires a delete reason for another author (spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"; spec/companion/sharedCalendar.md, "Story: Let Margaret take anything off, and give a reason when deleting someone else's entry")`,
   () =>
     effect {
       provide connected() {
         const shell = try CompanionShell
         const cal = try SharedCalendarMachine
-        try shell.createCalendarEvent({ kind: "Appointment", title: "Dr. Patel", place: "Main St Clinic", tellMom: true })
+        try shell.createCalendarEvent({ kind: "Appointment", title: "Dr. Patel", place: "Main St Clinic", graceTells: true })
         const waiting = try cal.get()
-        try cal.send({ type: "momSawIt", atMin: 610 }, sentBy("SeniorOwner"))
+        try cal.send({ type: "sheSawIt", atMin: 610 }, sentBy("SeniorOwner"))
         const active = try cal.get()
         try Effect.try(() => {
           assert.strictEqual(waiting.graceReceipt, "GraceWillTell")
           assert.strictEqual(active.author, "PrimaryCaregiver")
           assert.strictEqual(active.place, "Main St Clinic")
-          assert.strictEqual(active.graceReceipt, "MomSawIt")
+          assert.strictEqual(active.graceReceipt, "SheSawIt")
         })
       }
       provide connected() {
         const shell = try CompanionShell
         const cal = try SharedCalendarMachine
-        try shell.createCalendarEvent({ kind: "Reminder", title: "Evening pills", place: "", tellMom: false })
+        try shell.createCalendarEvent({ kind: "Reminder", title: "Evening pills", place: "", graceTells: false })
         const reminder = try cal.get()
         try Effect.try(() => {
           assert.strictEqual(reminder.kind, "Reminder")
@@ -172,7 +172,7 @@ it.effect(
         const shell = try CompanionShell
         const cal = try SharedCalendarMachine
         try cal.send(
-          { type: "createSharedEvent", kind: "Appointment", title: "Eye Exam", place: "", way: "NotChosen", tellMom: true },
+          { type: "createSharedEvent", kind: "Appointment", title: "Eye Exam", place: "", way: "NotChosen", graceTells: true },
           sentBy("CaregiverEditor"),
         )
         const blankDeleteExit = try exit(shell.deleteCalendarEvent(""))
@@ -189,7 +189,7 @@ it.effect(
 )
 
 it.effect(
-  `Her documents open after attestation and Face ID, Grace never uses a secret-holding one, and the household chain is read (spec/companion/vaultManager.md, "Story: Choose who sees each of Mom's documents and whether Grace may use it"; spec/companion/vaultManager.md, "Story: Read what happened in the household")`,
+  `Her documents open after attestation and Face ID, Grace never uses a secret-holding one, and the household chain is read (spec/companion/vaultManager.md, "Story: Choose who sees each of Margaret's documents and whether Grace may use it"; spec/companion/vaultManager.md, "Story: Read what happened in the household")`,
   () =>
     effect {
       const fixture = enclaveFixture()
@@ -300,7 +300,7 @@ it.effect(
           refusal(shell.changeCarePlan("Collaborative")),
           refusal(shell.unlockVault()),
           refusal(shell.setDocumentSwitches({ docId: "insurance-card", familyCanSee: true, graceCanUse: true })),
-          refusal(shell.createCalendarEvent({ kind: "Appointment", title: "Dr. Patel", place: "", tellMom: true })),
+          refusal(shell.createCalendarEvent({ kind: "Appointment", title: "Dr. Patel", place: "", graceTells: true })),
         ])
         try Effect.try(() => assert.deepStrictEqual([...new Set(outcomes)], [NOT_CONNECTED]))
       }

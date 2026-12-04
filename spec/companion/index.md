@@ -12,7 +12,7 @@ The Companion has no Grace entry: nobody talks to Grace from the phone, and Comp
 
 ## Story: Keep companion navigation, naming and semantic tokens consistent
 
-> As Susan on iOS or Android, I want three tabs I can't get lost in, Mom named
+> As Susan on iOS or Android, I want three tabs I can't get lost in, Margaret named
 > the way I call her on every screen, and a Stop sharing control that looks
 > like nothing else so I never misread it.
 
@@ -22,6 +22,7 @@ The bottom bar always exposes exactly three destinations: Home, Calendar and Peo
 
 ```quint
 import calling as CL from "../shared/calling"
+import careCircle as CC from "../shared/careCircle"
 
 type CompanionTab = HomeTab | CalendarTab | PeopleTab
 
@@ -113,7 +114,7 @@ pure def lawCompanionNeverCaptures(capability: NativeCapability): bool =
     not(declaredByCompanion(capability))
 ```
 
-## Story: Join Mom's circle
+## Story: Join Margaret's circle
 
 > As someone Susan or Margaret invited, I want to open the invite, see in plain
 > words what Margaret is letting me do, add the photo she will see, wait for
@@ -133,7 +134,6 @@ type CompanionPairing = {
   inviteCode: str,
   invitedBy: str,
   firstName: str,
-  callsHer: str,
   invitedGrants: Grants,
   shownGrants: Grants,
   joinedWithPasskey: bool,
@@ -151,7 +151,6 @@ pure val initial: CompanionPairing = {
   inviteCode: "",
   invitedBy: "",
   firstName: "",
-  callsHer: "",
   invitedGrants: noGrants,
   shownGrants: noGrants,
   joinedWithPasskey: false,
@@ -191,22 +190,19 @@ pure def lawGrantLinesMatchGrants(g: Grants): bool =
   not(grantLines(g).includes("when you need help"))
 ```
 
-### The caregiver chooses once what to call her, and the choice never goes blank
+### The Companion reads the word for her from the Care Circle, and pairing keeps no copy of its own
 
-From the join page on, the caregiver picks the word they call her. The word is never empty, and until one is picked she is named by her first name.
+The join page asks "What do you call her?". Once the caregiver is a member of her circle, the Companion saves the answer as this caregiver's word in the [Care Circle](../shared/careCircle.md), where it is never blank, and every screen reads it back from there; until a word is saved there, the Companion names her by her first name. Pairing keeps no word of its own, so the phone and the circle never name her differently.
 
 ```quint
-pure def canChooseCallsHer(p: CompanionPairing, word: str, by: PairingActor): bool =
-  by == CaregiverTap and p.stage != Unpaired and word != "" and word != p.callsHer
+pure def companionNameFor(circle: CC::CareCircle, memberId: str): str =
+  resolvedSeniorLabel(CC::personOf(circle, memberId).callsHer, CC::personOf(circle, "senior").name)
 
-pure def chooseCallsHer(p: CompanionPairing, word: str, by: PairingActor): CompanionPairing =
-  { ...p, callsHer: word }
+pure def lawCompanionNamesHerByTheCirclesWord(circle: CC::CareCircle, memberId: str): bool =
+  companionNameFor(circle, memberId) == CC::callsHerFor(circle, memberId)
 
-pure def stepCallsHerNeverBlanked(before: CompanionPairing, after: CompanionPairing): bool =
-  (before.callsHer != "" and after.stage != Unpaired) implies after.callsHer != ""
-
-pure def alwaysCallsHerOnlyWhileInvited(p: CompanionPairing): bool =
-  p.stage == Unpaired implies p.callsHer == ""
+pure val circleValues = Set(CC::initial, CC::chooseCallsHer(CC::initial, "primary", "Mom", CC::PrimaryCaregiver))
+pure val memberIdValues = Set("", "senior", "primary", "editor1")
 ```
 
 ### The Companion is paired only after her own yes on her tablet, after the photo step
@@ -334,7 +330,6 @@ pure def revokeSession(p: CompanionPairing, by: PairingActor): CompanionPairing 
 pure val codeValues = Set("", "JOIN42")
 pure val nameValues = Set("", "Margaret")
 pure val inviterValues = Set("", "Susan")
-pure val wordValues = Set("", "Mom", "Grandma")
 pure val grantsValues = Set(
   noGrants,
   { call: true, screen: false, help: false, calendar: false, alerts: false },
@@ -343,7 +338,7 @@ pure val grantsValues = Set(
 pure val gValues = grantsValues
 
 pure def sometimesPairedWithPhotoAndNotifications(p: CompanionPairing): bool =
-  p.stage == Paired and p.hasPhoto and p.notificationsOn and p.invitedGrants.help and p.callsHer == "Mom"
+  p.stage == Paired and p.hasPhoto and p.notificationsOn and p.invitedGrants.help
 
 pure def sometimesPairedAfterAskingAgain(p: CompanionPairing): bool =
   p.stage == Paired and p.askAgainUsed
@@ -353,7 +348,6 @@ pure def sometimesAddPhotoLineShown(p: CompanionPairing): bool =
 
 pure val eval_witness_sometimesPairedWithPhotoAndNotifications = (
   ("openInvite", "JOIN42", "Susan", "Margaret", { call: true, screen: true, help: true, calendar: true, alerts: true }, EnclaveRelay),
-  ("chooseCallsHer", "Mom", CaregiverTap),
   ("joinCircle", CaregiverTap),
   ("photoStored", EnclaveRelay),
   ("seniorAnswerJoin", true, SeniorTablet),
@@ -393,9 +387,9 @@ pure val eval_witness_canRevokeSession = (
   ("revokeSession", EnclaveRelay))
 ```
 
-## Story: Be in a call with Mom from my phone
+## Story: Be in a call with Margaret from my phone
 
-> As Susan in a video call with Mom, I want one round button that says what it
+> As Susan in a video call with Margaret, I want one round button that says what it
 > will do, to switch between faces and her screen only while she shares it, to
 > point by tapping and to take control only with the one pill she allowed me,
 > and to see plainly when she is on a private screen.
@@ -459,15 +453,15 @@ pure val cValues = Set(CL::initial, liveCall, { ...liveCall, joined: Set("senior
 pure val meValues = Set("susan", "david", "senior")
 ```
 
-## Story: Send photos, stations and shows to Mom
+## Story: Send photos, stations and shows to Margaret
 
-> As Susan, I want to send Mom photos and short clips, choose up to six radio
+> As Susan, I want to send Margaret photos and short clips, choose up to six radio
 > stations for her Music, and send her shows by a YouTube link, with "Sent"
 > shown only once her tablet has them.
 
 ### A clip is at most three minutes, at most six stations are kept, and "Sent" shows only on the tablet's report
 
-The **Send to Mom** button, named as this caregiver calls her, sends photos and clips to her Photos; a clip longer than three minutes is refused. Her Music keeps up to six favourite stations chosen here. Shows arrive by a YouTube link. Each item reads "Sending…" until her tablet reports it in its catalogue, and only then "Sent".
+The **Send to** her button, named as this caregiver calls her (**Send to Mom** for Susan), sends photos and clips to her Photos; a clip longer than three minutes is refused. Her Music keeps up to six favourite stations chosen here. Shows arrive by a YouTube link. Each item reads "Sending…" until her tablet reports it in its catalogue, and only then "Sent".
 
 ```quint
 pure val maxClipSeconds: int = 180

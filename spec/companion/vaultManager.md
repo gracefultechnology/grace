@@ -2,9 +2,9 @@
 
 Her page on the Companion has three groups, each naming her as this caregiver calls her: **About** her, **How** she **gets help** and **Her things** (with Mom chosen at pairing: About Mom, How Mom gets help). Her things holds her **Documents**, **Benefits** and the **Activity** log. Her passwords stay only in her tablet's vault: the Companion lists none, keeps none and saves none. Each document she shared with family has two switches: **Family can see it** and **Grace can use it to help** her, again with the word this caregiver calls her. Changing a switch needs this phone's device attestation (Apple App Attest or Google Play Integrity) and a Face ID or fingerprint unlock; reading the Activity log needs only a verified phone. Each document carries the [document vault's](../shared/documentVault.md) status: a document the enclave quarantined for holding a password, PIN or card code is never one Grace can use, and Grace can use only a document whose words a caregiver checked. Revoking someone from the circle is the [Care Circle's](../shared/careCircle.md), and the rotation it starts for the household's shared sign-ins is the [shared vault's](../shared/vaultCrypto.md). Who may call her and see or help on her screen is the Care Circle's too: the Companion shows a grant Margaret gives as a line (David "can see" her screen, "she sets this") rather than a switch.
 
-## Story: Choose who sees each of Mom's documents and whether Grace may use it
+## Story: Choose who sees each of Margaret's documents and whether Grace may use it
 
-> As Susan, I want each document Mom shared with us to have two plain
+> As Susan, I want each document Margaret shared with us to have two plain
 > switches, Family can see it and Grace can use it to help her, changed only
 > after Face ID on a phone that proved it is genuine.
 

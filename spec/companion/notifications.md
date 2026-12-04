@@ -6,7 +6,7 @@ A server-side watcher stands in for a tablet that cannot speak for itself. For e
 
 ## Story: Get a push only when something needs me, and never her private details
 
-> As Susan, I want my phone to wake me for a problem at home, for Mom asking
+> As Susan, I want my phone to wake me for a problem at home, for Margaret asking
 > for me or for her call I missed, to hold the smaller things until my quiet
 > hours end, never to show her medicines or places on my lock screen, and
 > never to send me marketing.
@@ -198,7 +198,7 @@ pure def lawAlwaysThroughHaveNoSwitch(n: CompanionNotifications, eventId: str, s
 
 ## Story: Tell Susan when a reminder isn't answered
 
-> As Susan, I want to hear when Mom hasn't answered a reminder I asked to be
+> As Susan, I want to hear when Margaret hasn't answered a reminder I asked to be
 > told about, even when her tablet is off, and to be told it is her tablet I
 > can't reach rather than that she missed it when nobody can know.
 
@@ -268,9 +268,9 @@ pure def stepWatcherPushesOnlyWhenDue(before: CompanionNotifications, via: str, 
     before.watches.some(b => b.occurrenceId == w.occurrenceId and (b.fired or (via == "fireReminderWatch" and watchIsDue(before, b)))))
 ```
 
-## Story: Pair VoIP wakes with Mom's incoming call
+## Story: Pair VoIP wakes with Margaret's incoming call
 
-> As Susan, I want my phone to ring for Mom's call through the system's call
+> As Susan, I want my phone to ring for Margaret's call through the system's call
 > screen, and never to be woken that way for anything that is not a call.
 
 ### A VoIP wake needs a live incoming call with the same id and carries no private detail

@@ -4,16 +4,16 @@ The Companion keeps no requests of its own. Rides, deliveries and services live 
 
 The co-sign sheet shows the total large, then two to four item lines, and for a home service the address only once the hire is approved. It has **Approve**, which asks for Face ID above Susan's limit, **Video call** her (named as this caregiver calls her), and **Not now**, which tells her tablet "Susan said not now". When Grace sends the request herself (a ride, a hire), Susan's Approve sends it, since she already chose it with her tap; when the last button sits on someone else's page (a store's Check out, an agency's form), Approve only lets her tap it there, on her tablet, and the Companion never opens that page. Grace drafts, reads back and points, and never submits anything. A vendor that is not set up says "Not set up", and nothing reads booked or ordered until the vendor's own reference has been seen.
 
-## Story: OK what Mom asked for from my phone, and see only what really happened
+## Story: OK what Margaret asked for from my phone, and see only what really happened
 
 > As Susan, I want a request that needs my OK to reach me as one row and one
-> sheet with the price and what it is for, to approve it, call Mom about it or
+> sheet with the price and what it is for, to approve it, call Margaret about it or
 > say not now, and to see "Booked" or "Ordered" only once the company itself
 > confirmed it.
 
 ### The sheet's status line follows the record, and says booked or ordered only with the vendor's reference
 
-A ride, an order or a hire waiting on the caregiver reads "Needs your OK", unless the caregiver already said not now. A ride or hire on its way to the company reads "Sending…" until the company's reference arrives, then "Booked · #88213". An order the caregiver approved, in the revision she approved, reads "Waiting for" her "to check out" (with her name as this caregiver calls her) until her own tap on Check out and then on the store's page, "Sending…" until the store's receipt is seen, then "Ordered · arriving 2–4 pm"; an order changed after the approval needs a new OK, and shows no sheet until she asks again. A ride where no car came reads "Didn't go through · Try again". Anything else shows no sheet.
+A ride, an order or a hire waiting on the caregiver reads "Needs your OK", unless the caregiver already said not now. A ride or hire on its way to the company reads "Sending…" until the company's reference arrives, then "Booked · #88213". An order the caregiver approved, in the revision she approved, reads "Waiting for" her "to check out" (with her name as this caregiver calls her) through her own tap on Check out and her taps on the store's page, and "Ordered · arriving 2–4 pm" once the store's confirmation, with its order number, is seen; the [delivery records](../concierge/groceryAndErrands.md) hold no placed order without it. An order changed after the approval needs a new OK, and shows no sheet until she asks again; an order that never needed the caregiver's OK shows no sheet on her phone. A ride where no car came reads "Didn't go through · Try again". Anything else shows no sheet.
 
 ```quint
 import ridePlanning as RP from "../concierge/ridePlanning"
@@ -38,9 +38,9 @@ pure def orderPlaced(phase: GE::OrderPhase): bool =
 
 pure def orderSheet(phase: GE::OrderPhase, receiptRef: str, declined: bool, approvedThisRevision: bool): SheetStatus =
   if (phase == GE::AwaitingCoSign) (if (declined) NoSheet else NeedsYourOk)
-  else if (phase == GE::Reviewing) (if (approvedThisRevision) WaitingForHerTap else NoSheet)
-  else if (phase == GE::AtCheckout) WaitingForHerTap
-  else if (orderPlaced(phase)) (if (receiptRef != "") Ordered else Sending)
+  else if (not(approvedThisRevision)) NoSheet
+  else if (phase == GE::Reviewing or phase == GE::AtCheckout) WaitingForHerTap
+  else if (orderPlaced(phase) and receiptRef != "") Ordered
   else NoSheet
 
 pure def hireSheet(phase: HS::JobPhase, bookedEvidence: str, declined: bool): SheetStatus =
@@ -63,7 +63,7 @@ pure def lawRideBookedOnlyWithTheCompanysReference(phase: RP::RidePhase, vendorR
 pure def lawOrderedOnlyWithTheStoresReceipt(phase: GE::OrderPhase, receiptRef: str, declined: bool, approved: bool): bool =
   (orderSheet(phase, receiptRef, declined, approved) == Ordered implies receiptRef != "") and
   (orderSheet(phase, receiptRef, declined, approved) == NeedsYourOk implies (phase == GE::AwaitingCoSign and not(declined))) and
-  ((phase == GE::Reviewing and orderSheet(phase, receiptRef, declined, approved) == WaitingForHerTap) implies approved)
+  ((orderSheet(phase, receiptRef, declined, approved) == WaitingForHerTap or orderSheet(phase, receiptRef, declined, approved) == Ordered) implies approved)
 
 pure def lawHireBookedOnlyWithTheProsConfirmation(phase: HS::JobPhase, bookedEvidence: str, declined: bool): bool =
   (hireSheet(phase, bookedEvidence, declined) == Booked implies bookedEvidence != "") and
@@ -130,11 +130,11 @@ pure val rideIdValues = Set("", "ride-1")
 pure val rideVendorRefValues = Set("", "uh-trip-9")
 ```
 
-## Story: See Mom's services and my spending limits on My page
+## Story: See Margaret's services and my spending limits on My page
 
-> As Susan, I want one group on My page that says for each of Mom's services
+> As Susan, I want one group on My page that says for each of Margaret's services
 > whether it is connected or not set up, and one screen where I say how much
-> Mom may spend before I am asked.
+> Margaret may spend before I am asked.
 
 ### Each of her services reads Connected or Not set up from its own records
 
@@ -160,19 +160,19 @@ pure def lawConnectedOnlyWhenSetUp(connected: bool): bool =
 
 ### Spending limits are one screen over the ride, delivery and services caps
 
-"Ask me before" her name "spends more than" shows the ride, delivery and services caps from their records (at first $50, $120 and $150) and **Ask me every time**, which is on only when both the ride and delivery records ask every time. Approve asks for Face ID when a ride, an order or a hire costs more than its own cap here, never at or below it; an application carries no amount and never asks.
+"Ask me before" her name "spends more than" shows the ride, delivery and services caps from their records (at first $50, $120 and $150) and **Ask me every time**, which sets the ask-every-time switch of all three records (the ride, delivery and services settings) and reads on only when all three ask every time. Approve asks for Face ID when a ride, an order or a hire costs more than its own cap here, never at or below it; an application carries no amount and never asks.
 
 ```quint
 type SpendingLimits = { ridesCents: int, deliveryCents: int, servicesCents: int, askEveryTime: bool }
 
 pure def spendingLimits(rs: RP::Rides, ds: GE::Deliveries, ss: HS::Services): SpendingLimits =
   { ridesCents: rs.fareCapCents, deliveryCents: ds.spendCapCents, servicesCents: ss.serviceCapCents,
-    askEveryTime: rs.askEveryTime and ds.askEveryTime }
+    askEveryTime: rs.askEveryTime and ds.askEveryTime and ss.askEveryTime }
 
 pure def lawLimitsComeFromTheirRecords(rs: RP::Rides, ds: GE::Deliveries, ss: HS::Services): bool =
   spendingLimits(rs, ds, ss) ==
     { ridesCents: rs.fareCapCents, deliveryCents: ds.spendCapCents, servicesCents: ss.serviceCapCents,
-      askEveryTime: rs.askEveryTime and ds.askEveryTime }
+      askEveryTime: rs.askEveryTime and ds.askEveryTime and ss.askEveryTime }
 
 pure def capFor(k: OkFor, l: SpendingLimits): int =
   match k {

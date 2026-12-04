@@ -1,4 +1,4 @@
-// spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Mom sees on her tablet"; spec/companion/sharedCalendar.md, "Story: Let Mom take anything off, and give a reason when deleting someone else's entry"; spec/companion/sharedCalendar.md, "Story: Sync my calendars while keeping my personal events private"
+// spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"; spec/companion/sharedCalendar.md, "Story: Let Margaret take anything off, and give a reason when deleting someone else's entry"; spec/companion/sharedCalendar.md, "Story: Sync my calendars while keeping my personal events private"
 import {
   Alert,
   Button,
@@ -66,11 +66,11 @@ function providerLabel(provider: ExternalProvider): string {
 
 function receiptLabel(receipt: GraceReceipt, seniorLabel: string): string {
   switch (receipt) {
-    case "MomSawIt":
+    case "SheSawIt":
       return `${seniorLabel} saw it`;
     case "GraceWillTell":
       return `Grace will tell ${seniorLabel}`;
-    case "MomTookItOff":
+    case "SheTookItOff":
       return `${seniorLabel} took it off`;
     case "ReceiptNone":
       return "On calendar only";
@@ -99,7 +99,7 @@ function historyChangeLabel(changeKind: string, actor: CalendarRole, seniorLabel
       return `${who} removed the event`;
     case "senior_veto":
       return `${seniorLabel} took the event off`;
-    case "mom_saw_it":
+    case "she_saw_it":
       return `${seniorLabel} saw it`;
     default:
       return `${who} updated the event`;
@@ -154,11 +154,11 @@ function SharedEventComposer({
   const [eventKind, setEventKind] = useState<EventKind>("Appointment");
   const [title, setTitle] = useState("");
   const [place, setPlace] = useState("");
-  const [tellMom, setTellMom] = useState(true);
+  const [graceTells, setGraceTells] = useState(true);
 
   const canCreate = eventKind === "Reminder"
-    ? canCreateReminder(calendar, title.trim(), "Custom", "Daily", [], tellMom, author)
-    : canCreateSharedEvent(calendar, eventKind, title.trim(), place.trim(), "NotChosen", tellMom, author);
+    ? canCreateReminder(calendar, title.trim(), "Custom", "Daily", [], graceTells, author)
+    : canCreateSharedEvent(calendar, eventKind, title.trim(), place.trim(), "NotChosen", graceTells, author);
 
   return (
     <div className="flex flex-col gap-3 rounded-tile border border-border bg-surface-subtle p-4">
@@ -201,8 +201,8 @@ function SharedEventComposer({
       <label className="flex min-h-11 cursor-pointer items-center gap-3 rounded-tile bg-card px-3.5 py-2 text-control font-bold text-foreground">
         <Checkbox
           aria-label={`Grace tells ${seniorLabel}`}
-          checked={tellMom}
-          onCheckedChange={(checked) => setTellMom(checked === true)}
+          checked={graceTells}
+          onCheckedChange={(checked) => setGraceTells(checked === true)}
         />
         <span>Grace tells {seniorLabel}</span>
       </label>
@@ -218,7 +218,7 @@ function SharedEventComposer({
               kind: eventKind,
               title,
               place,
-              tellMom,
+              graceTells,
             }),
           ).then((exit) => {
             if (Exit.isSuccess(exit)) {
