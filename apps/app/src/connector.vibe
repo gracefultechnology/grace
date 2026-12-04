@@ -961,7 +961,7 @@ function connectedMail(link: CloudLink, account: AccountRef,
   effect function dispatched(operationId: string, request: ReturnType<typeof post>): SendOutcome!NeedsSignIn {
     return Effect.map(fetched(request, Operation), ({ receipt }) => sendOutcome(receipt)) catch effect (e) => match (e) {
       when NeedsSignIn: throw e;
-      when ProviderRefused: try lookup(operationId);
+      when ProviderRefused: lookup(operationId) catch () => outcome("SendUnknown", "");
       when Unreachable: outcome("SendUnknown", "");
     }
   }
@@ -1053,7 +1053,7 @@ function connectedMail(link: CloudLink, account: AccountRef,
       }
       return preflight catch (e): Dispatch | undefined => match (e) {
         when NeedsSignIn: { send: Effect.fail(new NeedsSignIn()) };
-        when ProviderRefused: { send: Effect.succeed(outcome("SendFailed", `refused:${e.status}`)), unavailable: !certain(e) };
+        when ProviderRefused: { send: Effect.succeed(outcome("SendFailed", `${certain(e) ? "refused" : "unavailable"}:${e.status}`)), unavailable: !certain(e) };
         when Unreachable: e.status === undefined ? undefined : { send: Effect.succeed(outcome("SendFailed", `unavailable:${e.status}`)), unavailable: true };
       }
     },

@@ -76,8 +76,7 @@ const contentKey = (id: number, ref: string) => `${id}/${ref}`
 const changesKey = (id: number) => `changes/${id}`
 const keyPattern = /^(?:mail|calendar|held|changes|mail-updated|calendar-updated)\/(\d+)$/
 const decodeHeld = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Array(Held)))
-const ChangeVersions = Schema.Record(Schema.String, Schema.String)
-type ChangeVersions = typeof ChangeVersions.Type
+schema ChangeVersions = Readonly<Record<string, string>>
 const decodeChanges = Schema.decodeUnknownEffect(Schema.fromJsonString(ChangeVersions))
 const decodeMailRecord = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)))
 
@@ -501,10 +500,12 @@ export const reading = (hidden: () => boolean) => Layer.effectDiscard(effect {
       const key = `${record.identity.ref}@${record.revision}`
       if (record.pending === "NoMessageChange" || sent.has(key)) continue
       const asked = shelf.changeVersion(id, key)
-      if (asked === undefined && record.status === "ChangeUnknown") continue
-      const version = asked ?? shelf.content(id, record.identity.ref)?.version ?? ""
+      const known = asked ?? shelf.content(id, record.identity.ref)?.version
+      const tried = asked !== undefined || record.status === "ChangeUnknown"
+      if (tried && known === undefined) continue
+      const version = known ?? ""
       if (asked === undefined && !(try shelf.claimChange(id, key, version))) continue
-      const op = { identity: record.identity, change: record.pending, revision: record.revision, version, tried: asked !== undefined }
+      const op = { identity: record.identity, change: record.pending, revision: record.revision, version, tried }
       sent.add(key)
       const completed = try ensuring(effect {
         const receipt: ChangeReceipt | undefined = mail.change(op) catch () => undefined

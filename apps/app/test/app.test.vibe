@@ -395,6 +395,11 @@ it.live("Write or reply and confirm before sending: contacts resolve, drafts kee
       try sendBy(mail, "operation-self", { ...reply, replyTo: "", content: { ...content, to: "Owner@Grace.test", subject: "Note to self" } }, none)
       const toSelf = (try Stream.runCollect(mail.list(scope(gmail, "SentFolder"), () => 0))).filter((m) => m.content.subject === "Note to self").map((m) => m.content.ref)
       const selfHeaders = try Effect.forEach(toSelf, (ref) => Effect.map(mail.header(ref, 1), (h) => h.address))
+      try outage(cloud, secret, false, "garbledSend")
+      const unproved = sendBy(mail, "operation-8", { ...draft, attachments: [] }, none) catch (cause) => cause._tag
+      try outage(cloud, secret, false)
+      const reconciled = try mail.lookup("operation-8")
+      try Effect.try(() => assert.deepStrictEqual([unproved, reconciled.resultStatus], [{ resultStatus: "SendUnknown", evidence: "" }, "Sent"]))
       const evidence = (s: { readonly evidence: string }) => s.evidence.startsWith("message:")
       try Effect.try(() => assert.deepStrictEqual({
         people, resolved, saved, drafts, reopened, removed, counts: [both, empty],
@@ -445,7 +450,7 @@ it.live("Browse my calendar and open an exact occurrence, and add and correct an
         const ended = Effect.as(Stream.runForEach(calendar.feed(view(entries)), (p) => sync(() => { found.push(p) })), "Complete") catch (cause) => cause._tag
         return [ended, occurrences(found)] as const
       }
-      const cuts = []
+      const cuts: (readonly [string, string[][]])[] = []
       for (const fault of ["cutFeed", "repeatedFeed"] as const) {
         try outage(cloud, secret, false, fault)
         cuts.push(try partly([]), try partly(imported.map((p) => p.incoming)))

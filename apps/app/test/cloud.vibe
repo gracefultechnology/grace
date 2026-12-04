@@ -166,7 +166,7 @@ schema PageChoice { address: string; choice: "allow" | "cancel" | "unfinished" }
 schema OtherConnect { name?: string; address: string; password: string; incoming?: string; outgoing?: string }
 schema IncomingMail { to: Mailbox; from: Filled; fromEmail: Mailbox; subject: string; body: string }
 schema Expiry { address: string }
-schema Outage { down: boolean; mailFault?: "dispatch" | "lookupMissing" | "deleteDraft" | "sendResponse" | "changeResponse" | "itemChanged"; calendarFault?: "pagedFeed" | "cutFeed" | "repeatedFeed" | "createResponse" | "beforeCreate" | "refuseCreate" | "reauthCreate" | "conflictCreate" }
+schema Outage { down: boolean; mailFault?: "dispatch" | "lookupMissing" | "deleteDraft" | "sendResponse" | "garbledSend" | "changeResponse" | "itemChanged"; calendarFault?: "pagedFeed" | "cutFeed" | "repeatedFeed" | "createResponse" | "beforeCreate" | "refuseCreate" | "reauthCreate" | "conflictCreate" }
 schema ChatContext { includes: string[]; excludes: string[] }
 schema Scripted { said?: string; context?: ChatContext; responseFormat?: "json_object"; answer: string }
 schema ScriptedDecision { goalIncludes: Filled; labels: Filled[] }
@@ -831,6 +831,7 @@ effect function store(site: string) {
     const receipt: Receipt = { ...prepared.receipt, state: "succeeded", dispatchedAt: at, finishedAt: at, providerResult }
     try change(key, (a) => ({ ...a, changes: a.changes.map((c) => c.receipt.requestId === requestId && c.grantId === grantId ? { ...c, receipt } : c) }))
     if (account.mailFault === (proposal.kind === "send" ? "sendResponse" : "changeResponse")) throw new Unavailable()
+    if (proposal.kind === "send" && account.mailFault === "garbledSend") return try HttpServerResponse.json({})
     return try HttpServerResponse.json({ version: 1, receipt, providerExactlyOnce: false })
   }
 
@@ -839,6 +840,7 @@ effect function store(site: string) {
     const { grantId } = try HttpServerRequest.schemaSearchParams(Selected)
     const { account } = try connection(fixed, grantId, true)
     const known = account.changes.find((c) => c.receipt.requestId === requestId && c.grantId === grantId)
+    if (known?.receipt.kind === "send" && account.mailFault === "garbledSend") throw new Expired()
     const missing = account.mailFault === "lookupMissing" || account.mailFault === "sendResponse"
     if (known?.receipt.kind === "send" && (account.mailFault === "dispatch" || missing))
       try change(account.key, (a) => ({ ...a, sendLookups: [...a.sendLookups, missing ? "missing" : known.receipt.state] }))
@@ -1484,7 +1486,7 @@ export effect function expire(cloud: string, key: string, address: string) {
 }
 
 export effect function outage(cloud: string, key: string, down: boolean, fault?: Outage["mailFault"] | Outage["calendarFault"]) {
-  try post(cloud, "/fake/outage", fault === "dispatch" || fault === "lookupMissing" || fault === "deleteDraft" || fault === "sendResponse" || fault === "changeResponse" || fault === "itemChanged" ? { down, mailFault: fault } : { down, calendarFault: fault }, key)
+  try post(cloud, "/fake/outage", fault === "dispatch" || fault === "lookupMissing" || fault === "deleteDraft" || fault === "sendResponse" || fault === "garbledSend" || fault === "changeResponse" || fault === "itemChanged" ? { down, mailFault: fault } : { down, calendarFault: fault }, key)
 }
 
 export effect function sendBy(mail: MailConnection, operationId: string, snapshot: DraftSnapshot, held: ReadonlyMap<string, Attached>): SendOutcome!NeedsSignIn {

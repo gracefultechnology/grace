@@ -48,6 +48,17 @@ function kept(): Accounts {
   return connected(addAccount(goBack(connected(initial, "Gmail", gmail, "Gmail"), "AccountPerson"), "AccountPerson"), "Outlook", outlook, "Outlook");
 }
 
+const refusing = (refuses: (key: string, value: string) => boolean) => {
+  const original: unknown = Reflect.get(Storage.prototype, "setItem");
+  const write = (store: Storage, key: string, value: string) => { if (typeof original === "function") Reflect.apply(original, store, [key, value]); };
+  const full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key, value) {
+    if (refuses(key, value)) throw new DOMException("The store is full", "QuotaExceededError");
+    write(this, key, value);
+  });
+  onTestFinished(() => full.mockRestore());
+  return full;
+};
+
 async function start(withAccounts = true, tabletCalendar?: CalendarView) {
   const { secret, credentialId } = await Effect.runPromise(Effect.provide(signIn(cloud, withAccounts), client));
   const digest = async (purpose: string) => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(purpose + credentialId))), (byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -57,7 +68,7 @@ async function start(withAccounts = true, tabletCalendar?: CalendarView) {
   const fetchOriginal = window.fetch.bind(window);
   const browserSession = vi.spyOn(window, "fetch").mockImplementation((input, init) => {
     const url = new URL(input instanceof Request ? input.url : input, location.href);
-    if (url.origin !== location.origin) return network(url, init?.method ?? "GET") ?? fetchOriginal(input, init);
+    if (url.origin !== location.origin) return fetchOriginal(input, init);
     const account = browserAccountResponse(url, signedIn ? credentialId : undefined);
     if (account) return Promise.resolve(account);
     if (url.pathname === "/api/product/files/scope") return Promise.resolve(Response.json(signedIn ? scope : {}, { status: signedIn ? 200 : 401 }));
@@ -75,7 +86,9 @@ async function start(withAccounts = true, tabletCalendar?: CalendarView) {
     localStorage.setItem("accounts", JSON.stringify(kept()));
   }
   const connectivity = vi.spyOn(window.navigator, "onLine", "get");
-  const open = () => ManagedRuntime.make(application(undefined, undefined, { url: cloud, key: secret }));
+  const reached: typeof window.fetch = (input, init) =>
+    network(new URL(input instanceof Request ? input.url : input, location.href), init?.method ?? "GET") ?? window.fetch(input, init);
+  const open = () => ManagedRuntime.make(Layer.provide(application(undefined, undefined, { url: cloud, key: secret }), Layer.succeed(FetchHttpClient.Fetch, reached)));
   let runtime = open();
   let view = tabletView(runtime);
   onTestFinished(() => view.dispose());
@@ -926,20 +939,10 @@ it('Review an unsent reply (spec/app/email.md, "Only the current approved draft 
   const title = "Re: Reminder: your appointment tomorrow at 10 am";
   const sentCopies = async () => (await company()).boxes.flatMap((box) => box.mail).filter((message) => message.subject === title && message.labels.includes("SENT"));
   const state = () => parseMail(JSON.parse(localStorage.getItem("mail/1") ?? "null"));
-  const refusing = (refuses: (value: string) => boolean) => {
-    const original: unknown = Reflect.get(Storage.prototype, "setItem");
-    const write = (store: Storage, key: string, value: string) => { if (typeof original === "function") Reflect.apply(original, store, [key, value]); };
-    const full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key, value) {
-      if (key === "mail/1" && refuses(value)) throw new DOMException("The store is full", "QuotaExceededError");
-      write(this, key, value);
-    });
-    onTestFinished(() => full.mockRestore());
-    return full;
-  };
   const back = page.getByRole("button", { name: "Back to Main St Clinic’s email" });
   const notice = page.getByText(/the tablet couldn’t keep a copy/);
   const retry = page.getByRole("button", { name: "Try again" });
-  const full = refusing(() => true);
+  const full = refusing((key) => key === "mail/1");
   // spec/app/email.md, "Back preserves the exact draft and storage failure leaves it recoverable"
   await act(() => userEvent.fill(words(), "Please call me tomorrow."));
   await expect.element(page.getByText(/couldn’t keep your latest changes/)).toBeVisible();
@@ -949,19 +952,19 @@ it('Review an unsent reply (spec/app/email.md, "Only the current approved draft 
   await click(retry);
   await expect.poll(() => state()?.draft.body).toBe("Please call me tomorrow.");
   await expect.element(page.getByText(/couldn’t keep your latest changes/)).not.toBeInTheDocument();
-  const shut = refusing(() => true);
+  const shut = refusing((key) => key === "mail/1");
   await click(send);
   await expect.element(notice).toBeVisible();
   expect(await operations()).toEqual([]);
   shut.mockRestore();
-  const issuing = refusing((value) => value.includes('"sendStatus":"Sending"'));
+  const issuing = refusing((key, value) => key === "mail/1" && value.includes('"sendStatus":"Sending"'));
   await click(retry);
   await expect.poll(async () => (await operations()).map((c) => c.receipt.state)).toEqual(["prepared"]);
   await expect.element(notice).toBeVisible();
   await expect.element(send).toBeEnabled();
   expect(await sentCopies()).toEqual([]);
   issuing.mockRestore();
-  const stuck = refusing((value) => !value.includes('"sendStatus":"Reviewing"'));
+  const stuck = refusing((key, value) => key === "mail/1" && !value.includes('"sendStatus":"Reviewing"'));
   await click(send);
   await expect.poll(() => state()?.sendStatus).toBe("Reviewing");
   await expect.poll(() => stuck.mock.results.some((result) => result.type === "throw")).toBe(true);
@@ -1020,13 +1023,13 @@ it('Review an unsent reply (spec/app/email.md, "Only the current approved draft 
   for (let tried = 0; tried < 40 && state()?.outbox[0]?.status === "Waiting"; tried += 1) {
     await host("Offline");
     await host("Online");
-    await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+    await company();
   }
   await expect.poll(() => state()?.outbox.map((q) => [q.status, q.evidence]), { timeout: 15_000 }).toEqual([["DispatchFailed", "unavailable:502"]]);
   network();
   expect(await sentCopies()).toHaveLength(3);
   await replyAgain("And please bring the form.");
-  const unsaved = refusing((value) => value.includes('"sendStatus":"Sent"'));
+  const unsaved = refusing((key, value) => key === "mail/1" && value.includes('"sendStatus":"Sent"'));
   await click(send);
   await expect.poll(sentCopies).toHaveLength(4);
   expect(state()).toMatchObject({ sendStatus: "Sending" });
@@ -1158,6 +1161,22 @@ it("Delete a message and recover it safely", async () => {
   await click(row("Trash"));
   await expect.element(prize).toBeVisible();
   expect((await company()).changes.filter((c) => c.receipt.kind === "trash")).toHaveLength(1);
+  await opened(/Prize Desk/, "A message for Grace");
+  await click(page.getByRole("button", { name: "Restore" }));
+  await expect.poll(labels).toEqual([["INBOX"]]);
+  await click(row("All inboxes"));
+  await expect.element(prize).toBeVisible();
+
+  await opened(/Prize Desk/, "A message for Grace");
+  const unclaimed = refusing((key) => key === "changes/1");
+  await click(page.getByRole("button", { name: "Delete" }));
+  await expect.poll(() => unclaimed.mock.results.some((result) => result.type === "throw")).toBe(true);
+  expect(await labels()).toEqual([["INBOX"]]);
+  await restart(() => unclaimed.mockRestore());
+  await expect.poll(labels, { timeout: 15_000 }).toEqual([["TRASH"]]);
+  expect((await company()).changes.filter((c) => c.receipt.kind === "trash")).toHaveLength(2);
+  await click(page.getByRole("button", { name: /^Email/ }));
+  await click(row("Trash"));
   await opened(/Prize Desk/, "A message for Grace");
   await click(page.getByRole("button", { name: "Restore" }));
   await expect.poll(labels).toEqual([["INBOX"]]);

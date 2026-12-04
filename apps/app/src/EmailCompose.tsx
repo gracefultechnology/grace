@@ -190,7 +190,7 @@ export function EmailCompose({ registry, boxes, box, mail, sender, frame }: Emai
   if (picked) {
     const first = pickerBack(m) === "DiscardToInbox";
     const pick = async (address: string) => {
-      await edit(sendTo(m.draft, picked, address));
+      await edit(sendTo(written, picked, address));
       const from = startFrom(registry, boxSources, address);
       if (first && m.draftAttachments.length === 0 && from !== box.id) void mail.moveDraft(box.id, from);
     };

@@ -315,14 +315,14 @@ effect function prepareReplyHeader(
   rememberHeader(header)
 }
 
-effect function confirmSendOf(shelf: Instances.Shape, id: number, revision: number) {
+effect function confirmed(shelf: Instances.Shape, id: number, revision: number) {
   const box = shelf.mail(id) catch () => undefined
   if (box === undefined) return true
   const m = try box.get()
   if (m.revision !== revision || !recipientsValid(m.draft) || !sendableAttachments(m.draftAttachments)) return true
   const approval: MailEvent = { type: "confirmVisibleSend", revision }
-  const confirmed = box.send(approval, "MailUser") catch () => undefined
-  if (confirmed === undefined) return !enabled(try box.get(), approval, "MailUser")
+  const approved = box.send(approval, "MailUser") catch () => undefined
+  if (approved === undefined) return !enabled(try box.get(), approval, "MailUser")
   if (m.view !== "Inbox") box.send({ type: "showInbox" }, "MailUser") catch () => undefined
   return true
 }
@@ -347,6 +347,20 @@ function prunedBoard(board: Board, a: Registry): Partial<Board> | undefined {
   }
 }
 
+type Unkept = (id: number, revision: number | undefined) => void
+
+function withUnkept(known: ReadonlyMap<number, number>, id: number, revision: number | undefined) {
+  const next = new Map(known)
+  if (revision === undefined) next.delete(id)
+  else next.set(id, revision)
+  return next
+}
+
+effect function confirmSend(shelf: Instances.Shape, id: number, revision: number, unkept: Unkept) {
+  unkept(id, undefined)
+  if (!(try confirmed(shelf, id, revision))) unkept(id, revision)
+}
+
 export const mailing = Layer.effect(Mail, effect {
   const registry = try Accounts
   const shelf = try Instances
@@ -366,13 +380,7 @@ export const mailing = Layer.effect(Mail, effect {
   const nameOf = (to: string, replied?: Replied) => nameIn(board.people?.contacts ?? [], shelf, to, replied)
   const undeleted = (id: number, failed: boolean) => { if (board.undeleted.has(id) !== failed) post({ undeleted: new Set(failed ? [...board.undeleted, id] : [...board.undeleted].filter((x) => x !== id)) }) }
   const refused = (id: number, unsendable: readonly Unsendable[]) => { if (keyOf(board.unsendable.get(id) ?? []) !== keyOf(unsendable)) post({ unsendable: new Map(board.unsendable).set(id, unsendable) }) }
-  const unkept = (id: number, revision: number | undefined) => {
-    if (board.unkept.get(id) === revision) return
-    const next = new Map(board.unkept)
-    if (revision === undefined) next.delete(id)
-    else next.set(id, revision)
-    post({ unkept: next })
-  }
+  const unkept: Unkept = (id, revision) => { if (board.unkept.get(id) !== revision) post({ unkept: withUnkept(board.unkept, id, revision) }) }
   const reachable = effect () => (try workspace.get()).device.connectivity === "Online"
   const ownedMailbox = (id: number) => ownedIn(registry, shelf, id)
   const connectionOf = (account: Account) => connector.mail({ provider: account.provider, address: account.address })
@@ -525,11 +533,6 @@ export const mailing = Layer.effect(Mail, effect {
     if (header !== undefined) box.send({ type: "replyToMessage", header }, "MailHost") catch () => undefined
   }
 
-  effect function confirmSend(id: number, revision: number) {
-    unkept(id, undefined)
-    if (!(try confirmSendOf(shelf, id, revision))) unkept(id, revision)
-  }
-
   effect function moveDraft(from: number, to: number) {
     const drafting = shelf.mail(from) catch () => undefined
     const chosen = shelf.mail(to) catch () => undefined
@@ -605,7 +608,7 @@ export const mailing = Layer.effect(Mail, effect {
 
   return {
     reply: (id) => asBuilt(reply(id)),
-    confirmSend: (id, revision) => asBuilt(confirmSend(id, revision)),
+    confirmSend: (id, revision) => asBuilt(confirmSend(shelf, id, revision, unkept)),
     moveDraft: (from, to) => asBuilt(moveDraft(from, to)),
     save: (id, refs) => asBuilt(save(id, refs)),
     attach: (id, asset) => asBuilt(attach(id, asset)),
