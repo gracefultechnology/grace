@@ -4,12 +4,22 @@ import type { NotifyActor } from "../gen/companion__notifications.effect.vibe"
 import type { CalendarRole } from "../gen/companion__sharedCalendar.effect.vibe"
 import type { DigestActor } from "../gen/companion__todayDigest.effect.vibe"
 import type { VaultRole } from "../gen/companion__vaultManager.effect.vibe"
+import type { GroceryActor } from "../gen/concierge__groceryAndErrands.effect.vibe"
+import type { HomeActor } from "../gen/concierge__homeServices.effect.vibe"
+import type { RideActor } from "../gen/concierge__ridePlanning.effect.vibe"
+import type { CallDevice } from "../gen/shared__calling.effect.vibe"
+import type { ActorRole } from "../gen/shared__careCircle.effect.vibe"
 
 type CompanionActor =
+  | ActorRole
   | CalendarRole
+  | CallDevice
   | DigestActor
+  | GroceryActor
+  | HomeActor
   | NotifyActor
   | PairingActor
+  | RideActor
   | VaultRole
 
 export function sentBy<const By extends CompanionActor>(actor: By): Sender<By> {

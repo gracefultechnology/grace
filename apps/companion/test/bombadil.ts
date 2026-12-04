@@ -1,4 +1,4 @@
-// spec/companion/index.md, "The companion app exposes three primary tabs on distinct routes"; spec/companion/index.md, "Every screen names her as this caregiver calls her, or by her first name, and never by a fixed word"; spec/companion/index.md, "Stop ink colours only the Stop sharing pill, and every control colours itself by a named token role"; spec/companion/todayDigest.md, "Only her reminders and appointments enter Today, each within the care plan's detail, and a health score never does"
+// spec/companion/index.md, "The companion app exposes three primary tabs on distinct routes"; spec/companion/index.md, "Every screen names her as this caregiver calls her, or by her first name, and never by a fixed word"; spec/companion/index.md, "Stop ink colours only the Stop sharing pill, and every control colours itself by a named token role"; spec/companion/index.md, "The join page names who invited and lists, in words, exactly the access she chose"; spec/companion/todayDigest.md, "Only her reminders and appointments enter Today, each within the care plan's detail, and a health score never does"; spec/companion/todayDigest.md, "The care plan reads Independent, Together or Managed, each with its one-line meaning, only on her page"; spec/companion/vaultManager.md, "Story: Choose who sees each of Margaret's documents and whether Grace may use it"
 import { always } from "@antithesishq/bombadil";
 import { extract } from "@antithesishq/bombadil/browser";
 
@@ -39,7 +39,27 @@ const todayHasZeroDiagnosticScores = extract(({ document }) => {
   return !/\b(?:DiagnosticScore|MMSE|MoCA|PHQ-9|GAD-7|diagnosis score|clinical score)\b/i.test(text);
 });
 
+const peopleTabShowsNoPasswords = extract(({ document }) => {
+  const peopleRoot = document.querySelector<HTMLElement>("[data-companion-tab='vault-circle']");
+  if (!peopleRoot) return true;
+  const text = peopleRoot.textContent ?? "";
+  return !/\bpassword\b/i.test(text);
+});
+
+const joinPageNeverSaysWhenYouNeedHelp = extract(({ document }) => {
+  const text = document.body.textContent ?? "";
+  return !/when you need help/i.test(text);
+});
+
+const carePlanOnlyOnHerPage = extract(({ document }) => {
+  const sections = Array.from(document.querySelectorAll<HTMLElement>("[data-care-plan-section]"));
+  return sections.every((section) => section.dataset.carePlanSection === "her-page" && section.closest("[data-companion-tab='vault-circle']") !== null);
+});
+
 export const threeTabsHaveDistinctRoutes = always(() => threeTabsDistinct.current);
 export const herNameIsNeverAFixedWord = always(() => namesHerWithoutAFixedWord.current);
 export const stopInkReservedForStopSafeZoneOnly = always(() => stopInkExclusiveToSafeZone.current);
 export const todayDigestNeverShowsDiagnosticScores = always(() => todayHasZeroDiagnosticScores.current);
+export const peopleTabNeverShowsPasswords = always(() => peopleTabShowsNoPasswords.current);
+export const joinNeverSaysWhenYouNeedHelp = always(() => joinPageNeverSaysWhenYouNeedHelp.current);
+export const carePlanAppearsOnlyOnHerPage = always(() => carePlanOnlyOnHerPage.current);

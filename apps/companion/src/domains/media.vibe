@@ -1,0 +1,146 @@
+// spec/companion/index.md, "Story: Send photos, stations and shows to Margaret"
+import { clipFits, maxClipSeconds, maxStations, roomForStation } from "../../gen/companion.effect.vibe"
+import {
+  ALL_CAREGIVER_ROLES,
+  isYoutubeUrl,
+  newId,
+  type CompanionMediaState,
+  type HouseholdSession,
+} from "../companionTypes.ts"
+import type { EnclaveClient } from "../enclaveClient.vibe"
+import type { ReactiveStore } from "./reactiveStore.ts"
+import { actorFor, ensureAllowed } from "./session.vibe"
+
+export service MediaShareStore {
+  static readonly key = "@repo/companion/MediaShareStore"
+  readonly store: ReactiveStore<CompanionMediaState>
+}
+
+interface SendPhotoOrClipInput {
+  readonly title: string
+  readonly durationSec: number
+}
+
+interface AddRadioStationInput {
+  readonly name: string
+  readonly streamUrl: string
+}
+
+interface SendVideoShowInput {
+  readonly title: string
+  readonly youtubeUrl: string
+}
+
+export function makeMediaActions(
+  session: HouseholdSession,
+  mediaStore: ReactiveStore<CompanionMediaState>,
+  enclave: EnclaveClient.Shape,
+) {
+  return {
+    effect sendPhotoOrClip(input: SendPhotoOrClipInput) {
+      try actorFor(session, "media", ALL_CAREGIVER_ROLES)
+      const title = input.title.trim()
+      try ensureAllowed(title !== "", "Add a caption or choose a photo first.")
+      try ensureAllowed(
+        clipFits(input.durationSec),
+        `Clips can be at most ${Math.floor(maxClipSeconds / 60)} minutes long.`,
+      )
+      const id = `media-${newId()}`
+      const receipt = try enclave.syncMedia({
+        action: "sendPhotoOrClip",
+        kind: "PhotoClip",
+        id,
+        title,
+        durationSec: input.durationSec,
+      })
+      mediaStore.update((current) => ({
+        ...current,
+        items: [
+          ...current.items,
+          {
+            id,
+            kind: "PhotoClip",
+            title,
+            detail: input.durationSec <= 1 ? "Photo" : `${input.durationSec}s clip`,
+            durationSec: input.durationSec,
+            tabletReported: receipt.tabletReported,
+          },
+        ],
+      }))
+      return id
+    },
+    effect addRadioStation(input: AddRadioStationInput) {
+      try actorFor(session, "media", ALL_CAREGIVER_ROLES)
+      const name = input.name.trim()
+      const streamUrl = input.streamUrl.trim()
+      try ensureAllowed(name !== "" && streamUrl !== "", "Enter the station name and stream link.")
+      const current = mediaStore.get()
+      try ensureAllowed(
+        roomForStation(current.stations.length),
+        `You can keep at most ${maxStations} favourite radio stations.`,
+      )
+      const id = `station-${newId()}`
+      const receipt = try enclave.syncMedia({
+        action: "addRadioStation",
+        kind: "RadioStation",
+        id,
+        title: name,
+        url: streamUrl,
+      })
+      mediaStore.update((state) => ({
+        ...state,
+        stations: [
+          ...state.stations,
+          { id, name, streamUrl, tabletReported: receipt.tabletReported },
+        ],
+      }))
+      return id
+    },
+    effect removeRadioStation(stationId: string) {
+      try actorFor(session, "media", ALL_CAREGIVER_ROLES)
+      try enclave.syncMedia({ action: "removeRadioStation", kind: "RadioStation", id: stationId })
+      mediaStore.update((state) => ({
+        ...state,
+        stations: state.stations.filter((station) => station.id !== stationId),
+      }))
+    },
+    effect sendVideoShow(input: SendVideoShowInput) {
+      try actorFor(session, "media", ALL_CAREGIVER_ROLES)
+      const title = input.title.trim()
+      const youtubeUrl = input.youtubeUrl.trim()
+      try ensureAllowed(title !== "", "Enter a title for the show.")
+      try ensureAllowed(isYoutubeUrl(youtubeUrl), "Paste a YouTube link for the show.")
+      const id = `show-${newId()}`
+      const receipt = try enclave.syncMedia({
+        action: "sendVideoShow",
+        kind: "VideoShow",
+        id,
+        title,
+        url: youtubeUrl,
+      })
+      mediaStore.update((current) => ({
+        ...current,
+        items: [
+          ...current.items,
+          {
+            id,
+            kind: "VideoShow",
+            title,
+            detail: youtubeUrl,
+            durationSec: 0,
+            tabletReported: receipt.tabletReported,
+          },
+        ],
+      }))
+      return id
+    },
+    effect confirmMediaOnTablet(itemId: string) {
+      mediaStore.update((current) => ({
+        items: current.items.map((item) => (item.id === itemId ? { ...item, tabletReported: true } : item)),
+        stations: current.stations.map((station) =>
+          station.id === itemId ? { ...station, tabletReported: true } : station,
+        ),
+      }))
+    },
+  }
+}

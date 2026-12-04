@@ -1,0 +1,189 @@
+// spec/companion/index.md, "Story: Be in a call with Margaret from my phone"; spec/shared/calling.md, "Story: Answer a call"; spec/shared/calling.md, "Story: Help on the screen during a call"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking"
+import { mayOfferTakeControl } from "../../gen/companion.effect.vibe"
+import {
+  canAskScreen,
+  canAskToJoin,
+  canCancelCall,
+  canConfirmBiometric,
+  canDeclineCall,
+  canGiveBackControl,
+  canInvitePerson,
+  canLeaveCall,
+  canRingAnyway,
+  canRingFromPhone,
+  canSendScreenMsg,
+  canSetCamera,
+  canSetMic,
+  canStopSeeing,
+  canTakeControl,
+  canWithdrawAsk,
+  type Machine as CallingMachine,
+  type ScreenMsgKind,
+  type ScreenTarget,
+} from "../../gen/shared__calling.effect.vibe"
+import { sentBy } from "../actors.auth.vibe"
+import {
+  ALL_CAREGIVER_ROLES,
+  callerIdForRole,
+  newId,
+  type HouseholdSession,
+} from "../companionTypes.ts"
+import type { EnclaveClient } from "../enclaveClient.vibe"
+import type { CompanionNativeBridge } from "../nativePlugins.ts"
+import { actorFor, bridgeCall, ensureAllowed } from "./session.vibe"
+
+interface SendScreenCommandInput {
+  readonly kind: ScreenMsgKind
+  readonly target?: ScreenTarget
+  readonly viewportEpoch?: number
+}
+
+export function makeCallingActions(
+  session: HouseholdSession,
+  bridge: CompanionNativeBridge,
+  calling: CallingMachine.Shape,
+  enclave: EnclaveClient.Shape,
+) {
+  effect function requireCaller() {
+    const role = try actorFor(session, "calling", ALL_CAREGIVER_ROLES)
+    return callerIdForRole(role)
+  }
+
+  return {
+    effect startVideoCall(wantsScreen = false, context = "") {
+      const me = try requireCaller()
+      const current = try calling.get()
+      try ensureAllowed(
+        canRingFromPhone(current, me, wantsScreen, "Phone"),
+        "Can't start a video call right now.",
+      )
+      const started = try bridgeCall("GraceVoip", () =>
+        bridge.voip.startTrustedCall({ callId: newId(), media: "VideoCall" }),
+      )
+      try ensureAllowed(started.accepted, "Video call couldn't connect on this device.")
+      try enclave.syncCalling({ action: "ringFromPhone", who: me, wantsScreen })
+      try calling.send(
+        { type: "ringFromPhone", who: me, wantsScreen, privateContext: context },
+        sentBy("Phone"),
+      )
+    },
+    effect cancelOutgoingCall() {
+      const me = try requireCaller()
+      const current = try calling.get()
+      try ensureAllowed(canCancelCall(current, me, "Phone"), "No outgoing call to cancel.")
+      try bridgeCall("GraceVoip", () => bridge.voip.endCall({ callId: String(current.callId) }))
+      try enclave.syncCalling({ action: "cancelCall", who: me })
+      try calling.send({ type: "cancelCall", who: me }, sentBy("Phone"))
+    },
+    effect declineIncomingCall() {
+      const me = try requireCaller()
+      const current = try calling.get()
+      try ensureAllowed(canDeclineCall(current, me, "Phone"), "No incoming call to decline.")
+      try enclave.syncCalling({ action: "declineCall", who: me })
+      try calling.send({ type: "declineCall", who: me }, sentBy("Phone"))
+    },
+    effect leaveOrEndCall() {
+      const me = try requireCaller()
+      const current = try calling.get()
+      try ensureAllowed(canLeaveCall(current, me, "Phone"), "You're not in a call right now.")
+      try bridgeCall("GraceVoip", () => bridge.voip.endCall({ callId: String(current.callId) }))
+      try enclave.syncCalling({ action: "leaveCall", who: me })
+      try calling.send({ type: "leaveCall", who: me }, sentBy("Phone"))
+    },
+    effect setCallMic(on: boolean) {
+      const me = try requireCaller()
+      try ensureAllowed(canSetMic(try calling.get(), me, on, "Phone"), "Microphone is already in that state.")
+      try calling.send({ type: "setMic", who: me, on }, sentBy("Phone"))
+    },
+    effect setCallCamera(on: boolean) {
+      const me = try requireCaller()
+      try ensureAllowed(canSetCamera(try calling.get(), me, on, "Phone"), "Camera is already in that state.")
+      try calling.send({ type: "setCamera", who: me, on }, sentBy("Phone"))
+    },
+    effect ringAnyway() {
+      const me = try requireCaller()
+      try ensureAllowed(canRingAnyway(try calling.get(), me, "Phone"), "Can't ring out loud right now.")
+      try enclave.syncCalling({ action: "ringAnyway", who: me })
+      try calling.send({ type: "ringAnyway", who: me }, sentBy("Phone"))
+    },
+    effect askToJoinCall() {
+      const me = try requireCaller()
+      try ensureAllowed(canAskToJoin(try calling.get(), me, "Phone"), "Can't ask to join this call.")
+      try enclave.syncCalling({ action: "askToJoin", who: me })
+      try calling.send({ type: "askToJoin", who: me }, sentBy("Phone"))
+    },
+    effect invitePersonToCall(person: string) {
+      const me = try requireCaller()
+      try ensureAllowed(canInvitePerson(try calling.get(), me, person, "Phone"), "Can't add that person right now.")
+      try enclave.syncCalling({ action: "invitePerson", who: me, person })
+      try calling.send({ type: "invitePerson", who: me, person }, sentBy("Phone"))
+    },
+    effect askToSeeScreen() {
+      const me = try requireCaller()
+      try ensureAllowed(canAskScreen(try calling.get(), me, "Phone"), "Can't ask to see her screen right now.")
+      try enclave.syncCalling({ action: "askScreen", who: me })
+      try calling.send({ type: "askScreen", who: me }, sentBy("Phone"))
+    },
+    effect withdrawScreenAsk() {
+      const me = try requireCaller()
+      try ensureAllowed(canWithdrawAsk(try calling.get(), me, "Phone"), "No screen request to withdraw.")
+      try enclave.syncCalling({ action: "withdrawAsk", who: me })
+      try calling.send({ type: "withdrawAsk", who: me }, sentBy("Phone"))
+    },
+    effect takeScreenControl() {
+      const me = try requireCaller()
+      const current = try calling.get()
+      try ensureAllowed(
+        mayOfferTakeControl(current, me),
+        "Take control isn't available on this screen right now.",
+      )
+      const auth = try bridgeCall("GraceVault", () =>
+        bridge.vault.authenticateBiometric({ reason: "Take control of her screen" }),
+      )
+      try ensureAllowed(auth.verified, "Face ID verification was cancelled or failed.")
+      if (canConfirmBiometric(current, me, "Phone")) {
+        try calling.send({ type: "confirmBiometric", who: me }, sentBy("Phone"))
+      }
+      const afterBio = try calling.get()
+      try ensureAllowed(canTakeControl(afterBio, me, "Phone"), "Control couldn't be taken right now.")
+      try bridgeCall("GraceRtc", () => bridge.rtc.openViewerSession({ mode: "ActiveTakeover" }))
+      try enclave.syncCalling({ action: "takeControl", who: me })
+      try calling.send({ type: "takeControl", who: me }, sentBy("Phone"))
+    },
+    effect giveBackScreenControl() {
+      const me = try requireCaller()
+      try ensureAllowed(canGiveBackControl(try calling.get(), me, "Phone"), "You don't hold screen control.")
+      try enclave.syncCalling({ action: "giveBackControl", who: me })
+      try calling.send({ type: "giveBackControl", who: me }, sentBy("Phone"))
+    },
+    effect stopSeeingScreen() {
+      const me = try requireCaller()
+      try ensureAllowed(canStopSeeing(try calling.get(), me, "Phone"), "Screen sharing isn't active.")
+      try bridgeCall("GraceRtc", () => bridge.rtc.stopViewerSession({ reason: "helper_stopped" }))
+      try enclave.syncCalling({ action: "stopSeeing", who: me })
+      try calling.send({ type: "stopSeeing", who: me }, sentBy("Phone"))
+    },
+    effect sendScreenCommand(input: SendScreenCommandInput) {
+      const me = try requireCaller()
+      const current = try calling.get()
+      try ensureAllowed(canSendScreenMsg(current, me, "Phone"), "Screen help isn't active.")
+      const targetViewportEpoch = input.viewportEpoch ?? current.viewportEpoch
+      const target = input.target ?? "PlainTarget"
+      try enclave.syncCalling({
+        action: "sendScreenMsg",
+        who: me,
+        msgKind: input.kind,
+        viewportEpoch: targetViewportEpoch,
+      })
+      const step = try calling.send(
+        {
+          type: "sendScreenMsg",
+          who: me,
+          msg: { kind: input.kind, targetViewportEpoch, target },
+        },
+        sentBy("Phone"),
+      )
+      return step.state.lastCommandStatus
+    },
+  }
+}
