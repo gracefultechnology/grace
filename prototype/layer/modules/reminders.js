@@ -193,7 +193,7 @@ function companionWord(occurrence, tabletOnline) {
     case 'Skipped': return 'Skipped today';
     case 'Missed': return 'Not done yet';
     case 'Snoozed': return `Asks again at ${tLab(R.snoozes[occurrence.id])}`;
-    case 'Reminded': return askingNow(occurrence) ? `On ${herName()}’s screen now · ${tLab(occurrence.due)}` : 'Not done yet';
+    case 'Reminded': return askingNow(occurrence) ? `On ${herName()}’s screen now` : 'Not done yet';
     default: return tLab(occurrence.at);
   }
 }
@@ -315,7 +315,7 @@ function answerable(plan) {
 }
 
 function spokenLine(occurrence) {
-  const medicines = occurrence.plan.medIds.map((id) => R.medicines[id]).filter(Boolean).map((medicine) => medicine.name.toLowerCase());
+  const medicines = occurrence.plan.medIds.map((id) => R.medicines[id]).filter(Boolean).map((medicine) => medicine.name);
   if (R.laters[occurrence.id]) return occurrence.plan.kind === 'Medicine' ? `Did you take your ${occurrence.plan.title.toLowerCase()}?` : `It’s time for your ${occurrence.plan.title.toLowerCase()}.`;
   return `Margaret, it’s time for your ${occurrence.plan.title.toLowerCase()}${medicines.length ? `: ${listWords(medicines)}` : ''}.`;
 }
@@ -810,7 +810,7 @@ LAYER.act('rem-from', () => {
 function dueSheetGrace() {
   const occurrence = sheetOccurrence();
   if (!occurrence) return null;
-  const medicines = medicineLines(occurrence.plan).map((line) => line.toLowerCase());
+  const medicines = medicineLines(occurrence.plan);
   const done = occurrence.plan.kind === 'Medicine' ? 'when you’ve taken them' : 'when you’ve done it';
   return { text: `It’s your ${occurrence.plan.title.toLowerCase()}${medicines.length ? `: ${listWords(medicines)}` : ''}. Tap I did it ${done}.`, point: 'rem-done' };
 }

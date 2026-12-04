@@ -21,8 +21,8 @@ const TRADES = [
 
 const soonToday = () => Math.min(20 * 60, Math.max(9 * 60, Math.ceil((C.minutesNow() + 60) / 60) * 60));
 const BUSINESSES = {
-  mike: { name: 'Mike’s Plumbing', short: 'Mike’s', avatar: 'M:#5B6B8C', trusted: true, worker: { name: 'Mike', vehicle: 'Blue truck', his: 'his', him: 'him' } },
-  oak: { name: 'Oak Street Plumbing', short: 'Oak Street', avatar: 'O:#3F7F6B' },
+  mike: { name: 'Mike’s Plumbing', short: 'Mike’s', phone: '(555) 010-4417', avatar: 'M:#5B6B8C', trusted: true, worker: { name: 'Mike', vehicle: 'Blue truck', his: 'his', him: 'him' } },
+  oak: { name: 'Oak Street Plumbing', short: 'Oak Street', phone: '(555) 010-3380', avatar: 'O:#3F7F6B' },
   lake: { name: 'Lakeside Drain Co.', short: 'Lakeside', phone: '(555) 010-2231', avatar: 'L:#7A5A2E', worker: { name: 'Dan', vehicle: 'White van', his: 'his', him: 'him' } },
   bolt: { name: 'Bolt Electric', short: 'Bolt', avatar: 'B:#B5643F' },
   volt: { name: 'Volt Brothers', short: 'Volt Brothers', avatar: 'V:#5E8C6A' },
@@ -306,7 +306,7 @@ LAYER.act('sv-ask-grace', () => {
   X.guide = null;
 });
 
-const reportRow = () => `<div class="a-row" data-ax="gx-hz-choose" data-t="sv-report">${C.icon('home', 30)}<div><div class="a-ttl">Report a problem at home</div></div><span class="chev">${axi('chevR', 26, 2.4)}</span></div>`;
+const reportRow = () => `<button class="a-row gx-sv-report" data-ax="gx-hz-choose" data-t="sv-report">${C.icon('home', 30)}<div><div class="a-ttl">Report a problem at home</div></div><span class="chev">${axi('chevR', 26, 2.4)}</span></button>`;
 
 function startView() {
   const job = services.job;
@@ -501,7 +501,7 @@ LAYER.view('services', {
     if (!C.setup.services || (!X.online && !visitInHome()) || hazardActive()) return {};
     if (services.view === 'problem') return { title: services.trade, back: ['Services', 'gx-sv-view:start'] };
     if (services.view === 'confirm') return { title: services.problem, back: [services.trade, `gx-sv-trade:${services.trade}`] };
-    if (services.view === 'job' && services.job) return { title: services.job.problem, back: liveJob() ? ['Services', 'gx-sv-view:start'] : [services.job.trade, `gx-sv-trade:${services.job.trade}`] };
+    if (services.view === 'job' && services.job) return { title: services.job.problem, back: ['Services', 'gx-sv-view:start'] };
     return {};
   },
   render: servicesRender,
@@ -776,7 +776,7 @@ LAYER.notice('sv-answer', {
     const job = services.job;
     if (!job || !job.pick) return null;
     const pro = pickedPro(job);
-    if (job.stage === 'booked' && job.tappedBy === 'susan') return { t: `${business(pro.id).name} is booked`, l: [slotWhen(pro.slot).replace(/^./, (first) => first.toUpperCase()), 'Susan said yes', job.ref ? `Booking ${job.ref.replace('#', '')}` : ''].filter(Boolean).join(' · '), i: avatar(pro.id, 56), b: [] };
+    if (job.stage === 'booked' && job.tappedBy === 'susan') return { t: `${business(pro.id).name} is booked`, l: [slotWhen(pro.slot).replace(/^./, (first) => first.toUpperCase()), 'Susan said yes', job.ref ? `Confirmation ${job.ref.replace('#', '')}` : ''].filter(Boolean).join(' · '), i: avatar(pro.id, 56), b: [] };
     if (job.stage === 'asking' && job.wait.answer === 'notNow') return { t: `Susan said not now to ${business(pro.id).short}`, i: C.susan(56), b: LAYER.need('calling') ? [['Video call Susan', 'gx-ds-call-susan', 1]] : [] };
     return null;
   },
@@ -836,6 +836,7 @@ const STYLE = `
 .gx-sv-quiet{background:transparent;box-shadow:none;margin:0 auto;justify-content:center}
 .gx-sv-list{display:flex;flex-direction:column;gap:12px}
 #apg .gx-sv-list>.a-row{margin-top:0}
+#apg button.gx-sv-report{width:100%;border:0;text-align:left;font:inherit;color:inherit;cursor:pointer}
 .gx-sv-wide{width:var(--gx-action-w);max-width:100%;height:72px;justify-content:center;margin:0 auto;font-size:22px}
 #apg .gx-sv-result{max-width:820px;font-size:34px;line-height:42px;text-wrap:balance}
 .gx-sv-after{margin-top:4px}
