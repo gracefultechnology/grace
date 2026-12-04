@@ -47,8 +47,8 @@ effect function toShamirShare(input: { readonly index: 1 | 2; readonly bytesHex:
   return { index: input.index, bytes, commitmentHex: input.commitmentHex }
 }
 
-function isVaultRolePermitted(actor: VaultActor | undefined): actor is Exclude<VaultActor, "VaultConcierge" | "VaultResponder"> {
-  return actor !== undefined && actor !== "VaultConcierge" && actor !== "VaultResponder"
+function isVaultRolePermitted(actor: VaultActor | undefined): actor is Exclude<VaultActor, "VaultConcierge"> {
+  return actor !== undefined && actor !== "VaultConcierge"
 }
 
 export effect function handleVaultEnvelopesGet(db: EnclaveDbClient, account: string) {
@@ -237,7 +237,7 @@ export effect function handleVaultRecoveryGet(db: EnclaveDbClient, account: stri
       caller.actorRole === "SeniorOwner" ||
       caller.actorRole === "PrimaryCaregiver" ||
       caller.actorRole === "CaregiverEditor" ||
-      (caller.isVaultExecutor && caller.actorRole !== "ConciergeAgent" && caller.actorRole !== "EmergencyResponder")
+      (caller.isVaultExecutor && caller.actorRole !== "ConciergeAgent")
     if (!canReadRecovery) {
       return try auditedDeny(tx, caller.householdId, "Vault", `vault.recovery.read_denied.${caller.actorRole}`, "AuditEnclaveService", 403, {
         error: "vault_recovery_rejected",
@@ -260,7 +260,7 @@ export effect function handleVaultRecoveryGet(db: EnclaveDbClient, account: stri
 export effect function handleVaultRecoveryPost(request: Request, db: EnclaveDbClient, account: string) {
   const body = try decodeBodyWith(request, decodeVaultRecoveryBody)
   return try withHouseholdTransaction(db, account, (caller, tx) => effect {
-    if (caller.actorRole === "ConciergeAgent" || caller.actorRole === "EmergencyResponder") {
+    if (caller.actorRole === "ConciergeAgent") {
       return try auditedDeny(tx, caller.householdId, "Vault", `vault.recovery.actor_denied.${caller.actorRole}`, "AuditEnclaveService", 403, {
         error: "vault_recovery_rejected",
         action: body.action,
@@ -286,8 +286,7 @@ export effect function handleVaultRecoveryPost(request: Request, db: EnclaveDbCl
           execMember === undefined ||
           execMember.status !== "ActiveMember" ||
           execMember.role === "SeniorOwner" ||
-          execMember.role === "ConciergeAgent" ||
-          execMember.role === "EmergencyResponder"
+          execMember.role === "ConciergeAgent"
         ) {
           return try auditedDeny(tx, caller.householdId, "Vault", "vault.recovery.executor_invalid", "AuditEnclaveService", 403, {
             error: "vault_recovery_executor_invalid",

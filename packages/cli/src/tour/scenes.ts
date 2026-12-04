@@ -48,7 +48,6 @@ export type Scene = { readonly title: string } & (
 
 const press = (target: Target, then: Expectation): Step => ({ kind: "press", target, then });
 const fill = (target: Target, value: string): Step => ({ kind: "fill", target, value });
-const wait = (then: Expectation, timeoutMs: number): Step => ({ kind: "wait", then, timeoutMs });
 const pressTwice = (target: Target, then: Expectation): Step => ({ kind: "press", target, then, times: 2 });
 const swipe = (then: Expectation): Step => ({ kind: "swipe", then });
 const verify = (that: Present): Step => ({ kind: "verify", that });
@@ -83,8 +82,6 @@ const navigation: Target = { by: "role", role: "navigation", name: "Companion na
 const tab = (name: string) => button(new RegExp(`^${name}`), { in: navigation });
 const visit = (name: string) => press(tab(name), current(tab(name)));
 const header: Target = { by: "role", role: "banner" };
-const emergencyBanner = text(/^Emergency Active/, { in: { by: "role", role: "alert" } });
-const inEmergency: Place = { in: region("Emergency Help") };
 const inCalling: Place = { in: region("Family calling") };
 const addEvent: readonly [Step, ...Step[]] = [
   press(button("Add Event"), seen(text("New Shared Event"))),
@@ -119,7 +116,7 @@ export const scenes = {
       tablet: [
         swipe(current(button("Page 3"))), verify(seen(button("Passwords"))), still("page-3"),
         page(4), verify(seen(button(/^Call Family\b/))), verify(seen(button(/^Medications\b/))), still("page-4"),
-        page(5), verify(seen(button(/^Rides & Groceries\b/))), verify(seen(button(/^Emergency Help\b/))), still("page-5"),
+        page(5), verify(seen(button(/^Rides & Groceries\b/))), still("page-5"),
         page(6), verify(seen(button(/^Music\b/))), verify(seen(button(/^Home & Concierge\b/))), still("page-6"),
       ],
     },
@@ -190,34 +187,6 @@ export const scenes = {
       { moment: "A real driver, pickup or merchant confirmation", reason: "Providers are mocks. The ride home is offered before any pickup, and the order stops at Order placed." },
     ],
   },
-  "2.4": {
-    title: "Emergency Help: SOS, 911 and medical break-glass",
-    kind: "demoData",
-    takes: {
-      tablet: [
-        ...open(5, "Emergency Help"), still("open"),
-        press(button("Call for Help (10s)"), seen(text(/^Sending SOS in/, inEmergency))), still("countdown"),
-        wait(seen(text("Help is on the way", inEmergency)), 60_000), verify(seen(button("Call 911 Now"))), still("active"),
-        press(button("Share Medical Info (15 min)"), disabled(button("Medical Info Shared (15 min)"))), still("break-glass"),
-        press(button("Close Emergency Help"), gone(region("Emergency Help"))),
-        verify(seen(emergencyBanner)), still("banner"),
-        restart,
-        ...open(5, "Emergency Help"),
-        press(button("Call for Help (10s)"), seen(text(/^Sending SOS in/, inEmergency))),
-        press(button(/Cancel Emergency/), seen(text("Do you need help?"))), still("cancelled"),
-        press(button("Call 911 Now"), seen(text("Dial 911 on the phone keypad."))), verify(seen(button("Call 911 Now"))), still("911"),
-        press(button("End Emergency"), gone(emergencyBanner)),
-        verify(seen(text("Do you need help?"))), still("ended"),
-        press(button("Call for Help (10s)"), seen(text(/^Sending SOS in/, inEmergency))),
-        press(button("Send Now"), seen(text("Help is on the way", inEmergency))), still("send-now"),
-      ],
-    },
-    unfilmable: [
-      { moment: "Help actually being called", reason: "No call is placed and nobody is notified: \"Help is on the way\" is local state, and in this browser recording no dialer opens. In a browser Call 911 Now only says \"Dial 911 on the phone keypad.\" and stays on screen." },
-      { moment: "Medical access ending after 15 minutes", reason: "Nothing on the tablet advances the break-glass clock, and no medical profile is sent." },
-      { moment: "The Android dialer", reason: "The dialer plugin exists only in the native build, where it fills in the number without calling." },
-    ],
-  },
   "2.5": {
     title: "Music and enrichment",
     kind: "demoData",
@@ -231,19 +200,15 @@ export const scenes = {
     unfilmable: [{ moment: "Music playing", reason: "The state toggles, but the app has no audio playback." }],
   },
   "2.6": {
-    title: "Home and concierge, with a hazard override",
+    title: "Home and concierge quote flow",
     kind: "demoData",
     takes: {
       tablet: [
         ...open(6, "Home & Concierge"), still("open"),
         press(button("Request Home Help Quote"), seen(text("Quote ready ($185.00) — Waiting for caregiver approval"))), still("quote"),
-        press(button("Gas Leak"), seen(emergencyBanner)),
-        verify(disabled(button("Gas Leak"))), still("hazard"),
       ],
     },
     unfilmable: [
-      { moment: "Emergency services contacted for a hazard", reason: "The override only sets local emergency state; no dialer or SOS request runs." },
-      { moment: "Water Flood and Electrical Fire", reason: "Not recorded: they run the same override as Gas Leak, and one hazard disables the other two." },
       { moment: "Sending the pro to the home", reason: "The tablet has no way to receive a caregiver's approval, so it stops at Waiting for caregiver approval." },
     ],
   },
@@ -344,7 +309,7 @@ export const scenes = {
     ],
   },
   "3.5": {
-    title: "Help & Screen: screen help, calls, Drop-In and emergency",
+    title: "Help & Screen: screen help, calls and Drop-In",
     kind: "staged",
     takes: {
       companion: [
@@ -417,25 +382,6 @@ export const scenes = {
     unfilmable: [
       { moment: "The consent dialog on the tablet", reason: "Nothing in either app's interface can open it, and a Companion request never reaches the tablet." },
       { moment: "Approving a screen sharing request", reason: "Without the dialog nobody can approve it. Stop Sharing here withdraws a request that was never answered." },
-    ],
-  },
-  "4.2": {
-    title: "Emergency: the two apps, recorded separately",
-    kind: "staged",
-    takes: {
-      tablet: [
-        ...open(5, "Emergency Help"),
-        press(button("Call for Help (10s)"), seen(text(/^Sending SOS in/, inEmergency))), still("countdown"),
-        wait(seen(text("Help is on the way", inEmergency)), 60_000),
-        press(button("Share Medical Info (15 min)"), disabled(button("Medical Info Shared (15 min)"))),
-        press(button("Close Emergency Help"), gone(region("Emergency Help"))),
-        verify(seen(emergencyBanner)), still("banner"),
-      ],
-      companion: [visit("Help"), verify(seen(text("Standby"))), still("standby")],
-    },
-    unfilmable: [
-      { moment: "The Companion receiving the SOS", reason: "Nothing connects the apps; the Companion stays on Standby." },
-      { moment: "A responder opening the medical view", reason: "It appears only after an SOS arrives, and none can." },
     ],
   },
   "4.3": {

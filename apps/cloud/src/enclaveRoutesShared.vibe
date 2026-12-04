@@ -1,7 +1,29 @@
 // spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/shared/auditLog.md, "Story: Append tamper-evident audit records for every sensitive event"
-import type { ConciergeActor, OutboundVoiceProvider } from "@repo/concierge"
+import type {
+  BillGuardActor,
+  BillPayProvider,
+  ConciergeActor,
+  DeskActor,
+  DrugLookupProvider,
+  GroceryActor,
+  GroceryMerchantProvider,
+  HomeActor,
+  MedActor,
+  OutboundVoiceProvider,
+  PlaceSearchProvider,
+  RideActor,
+  RideDispatchProvider,
+} from "@repo/concierge"
 import type { EnclaveActor } from "@repo/platform"
-import type { ActorRole, AuditActor, AuditCategory, DocActor, EmergencyActor, VaultActor } from "@repo/shared"
+import type {
+  ActorRole,
+  AuditActor,
+  AuditCategory,
+  BenefitsActor,
+  CallDevice,
+  DocActor,
+  VaultActor,
+} from "@repo/shared"
 import {
   type EnclaveDbClient,
   type EnclaveDbQueryable,
@@ -47,6 +69,14 @@ export interface CryptoShredPort {
 
 export interface EnclaveDependencies {
   readonly voiceProvider?: Layer.Layer<OutboundVoiceProvider>
+  readonly conciergeProviders?: Layer.Layer<
+    | OutboundVoiceProvider
+    | DrugLookupProvider
+    | RideDispatchProvider
+    | GroceryMerchantProvider
+    | BillPayProvider
+    | PlaceSearchProvider
+  >
   readonly cryptoShredPort?: CryptoShredPort
 }
 
@@ -133,7 +163,6 @@ export function resolveAuditActor(role: ActorRole): AuditActor | undefined {
     when "PrimaryCaregiver": "AuditPrimaryCaregiver";
     when "CaregiverEditor": "AuditCaregiver";
     when "ConciergeAgent": "AuditConcierge";
-    when "EmergencyResponder": "AuditResponder";
     when "FamilyMember": undefined;
     when "CareHelper": undefined;
   }
@@ -149,7 +178,6 @@ export function resolveVaultActor(role: ActorRole): VaultActor | undefined {
     when "PrimaryCaregiver": "VaultPrimaryCaregiver";
     when "CaregiverEditor": "VaultCaregiverEditor";
     when "ConciergeAgent": "VaultConcierge";
-    when "EmergencyResponder": "VaultResponder";
     when "FamilyMember": undefined;
     when "CareHelper": undefined;
   }
@@ -163,19 +191,6 @@ export function resolveConciergeActor(role: ActorRole, phase: string): Concierge
     when "ConciergeAgent": phase === "HumanEscalated" ? "ConciergeHuman" : "ConciergeAi";
     when "FamilyMember": undefined;
     when "CareHelper": undefined;
-    when "EmergencyResponder": undefined;
-  }
-}
-
-export function resolveEmergencyActor(role: ActorRole): EmergencyActor | undefined {
-  return match (role) {
-    when "SeniorOwner": "SosSenior";
-    when "PrimaryCaregiver": "SosPrimaryCaregiver";
-    when "EmergencyResponder": "SosEmergencyResponder";
-    when "ConciergeAgent": "SosConciergeDualApproved";
-    when "CaregiverEditor": undefined;
-    when "FamilyMember": undefined;
-    when "CareHelper": undefined;
   }
 }
 
@@ -187,8 +202,88 @@ export function resolveDocumentActor(role: ActorRole): DocActor | undefined {
     when "ConciergeAgent": "DocConciergeAgent";
     when "FamilyMember": undefined;
     when "CareHelper": undefined;
-    when "EmergencyResponder": undefined;
   }
+}
+
+export function resolveCallDevice(role: ActorRole): CallDevice {
+  return match (role) {
+    when "SeniorOwner": "Tablet";
+    when "PrimaryCaregiver": "Phone";
+    when "CaregiverEditor": "Phone";
+    when "FamilyMember": "Phone";
+    when "CareHelper": "Phone";
+    when "ConciergeAgent": "SupportDesk";
+  }
+}
+
+export function resolveBenefitsActor(role: ActorRole): BenefitsActor | undefined {
+  return match (role) {
+    when "SeniorOwner": "SeniorOnTablet";
+    when "PrimaryCaregiver": "PrimaryInCompanion";
+    when "CaregiverEditor": "EditorInCompanion";
+    when "ConciergeAgent": "ConciergeDesk";
+    when "FamilyMember": undefined;
+    when "CareHelper": undefined;
+  }
+}
+
+export function resolveRideActor(role: ActorRole): RideActor | undefined {
+  return match (role) {
+    when "SeniorOwner": "SeniorOwner";
+    when "PrimaryCaregiver": "PrimaryCaregiver";
+    when "CaregiverEditor": "CaregiverEditor";
+    when "ConciergeAgent": "RideOrchestrator";
+    when "FamilyMember": undefined;
+    when "CareHelper": undefined;
+  }
+}
+
+export function resolveGroceryActor(role: ActorRole): GroceryActor | undefined {
+  return match (role) {
+    when "SeniorOwner": "SeniorOwner";
+    when "PrimaryCaregiver": "PrimaryCaregiver";
+    when "CaregiverEditor": "CaregiverEditor";
+    when "ConciergeAgent": "GroceryAgent";
+    when "FamilyMember": undefined;
+    when "CareHelper": undefined;
+  }
+}
+
+export function resolveMedActor(role: ActorRole): MedActor | undefined {
+  return match (role) {
+    when "SeniorOwner": "SeniorOwner";
+    when "PrimaryCaregiver": "PrimaryCaregiver";
+    when "CaregiverEditor": "CaregiverEditor";
+    when "ConciergeAgent": "MedAssistant";
+    when "FamilyMember": undefined;
+    when "CareHelper": undefined;
+  }
+}
+
+export function resolveBillActor(role: ActorRole): BillGuardActor | undefined {
+  return match (role) {
+    when "SeniorOwner": "SeniorOwner";
+    when "PrimaryCaregiver": "PrimaryCaregiver";
+    when "CaregiverEditor": "CaregiverEditor";
+    when "ConciergeAgent": "BillSystem";
+    when "FamilyMember": undefined;
+    when "CareHelper": undefined;
+  }
+}
+
+export function resolveHomeActor(role: ActorRole): HomeActor | undefined {
+  return match (role) {
+    when "SeniorOwner": "SeniorOwner";
+    when "PrimaryCaregiver": "PrimaryCaregiver";
+    when "CaregiverEditor": "CaregiverEditor";
+    when "ConciergeAgent": "ConciergeAgent";
+    when "FamilyMember": undefined;
+    when "CareHelper": undefined;
+  }
+}
+
+export function resolveDeskActor(role: ActorRole): DeskActor | undefined {
+  return role === "ConciergeAgent" ? "ConciergeAgent" : undefined
 }
 
 export function isZoneOneBaaConfigured(env: EnclaveEnv): boolean {

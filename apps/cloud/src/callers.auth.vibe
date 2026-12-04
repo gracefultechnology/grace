@@ -2,7 +2,20 @@
 import { conciergeSentBy } from "@repo/concierge"
 import { type ZoneTwoVendor, platformSentBy } from "@repo/platform"
 import { type ActorRole, sentBy, timingSafeEqualStrings } from "@repo/shared"
-import { resolveConciergeActor, resolveDocumentActor, resolveEmergencyActor, resolveEnclaveActor, resolveVaultActor } from "./enclaveRoutesShared.vibe"
+import {
+  resolveBenefitsActor,
+  resolveBillActor,
+  resolveCallDevice,
+  resolveConciergeActor,
+  resolveDeskActor,
+  resolveDocumentActor,
+  resolveEnclaveActor,
+  resolveGroceryActor,
+  resolveHomeActor,
+  resolveMedActor,
+  resolveRideActor,
+  resolveVaultActor,
+} from "./enclaveRoutesShared.vibe"
 import { brokerForZoneTwoVendor } from "./enclaveSchemas.ts"
 import type { ResolvedCaller } from "./enclaveStore.vibe"
 
@@ -33,8 +46,12 @@ export function documentSender(caller: ResolvedCaller) {
   return actor === undefined ? undefined : sentBy(actor)
 }
 
-export function emergencySender(caller: ResolvedCaller) {
-  const actor = resolveEmergencyActor(caller.actorRole)
+export function callingSender(caller: ResolvedCaller) {
+  return sentBy(resolveCallDevice(caller.actorRole))
+}
+
+export function benefitsSender(caller: ResolvedCaller) {
+  const actor = resolveBenefitsActor(caller.actorRole)
   return actor === undefined ? undefined : sentBy(actor)
 }
 
@@ -52,6 +69,36 @@ export function conciergeSender(caller: ResolvedCaller, phase: string) {
   return actor === undefined ? undefined : conciergeSentBy(actor)
 }
 
+export function rideSender(caller: ResolvedCaller) {
+  const actor = resolveRideActor(caller.actorRole)
+  return actor === undefined ? undefined : conciergeSentBy(actor)
+}
+
+export function grocerySender(caller: ResolvedCaller) {
+  const actor = resolveGroceryActor(caller.actorRole)
+  return actor === undefined ? undefined : conciergeSentBy(actor)
+}
+
+export function medSender(caller: ResolvedCaller) {
+  const actor = resolveMedActor(caller.actorRole)
+  return actor === undefined ? undefined : conciergeSentBy(actor)
+}
+
+export function billSender(caller: ResolvedCaller) {
+  const actor = resolveBillActor(caller.actorRole)
+  return actor === undefined ? undefined : conciergeSentBy(actor)
+}
+
+export function homeServiceSender(caller: ResolvedCaller) {
+  const actor = resolveHomeActor(caller.actorRole)
+  return actor === undefined ? undefined : conciergeSentBy(actor)
+}
+
+export function deskSender(caller: ResolvedCaller) {
+  const actor = resolveDeskActor(caller.actorRole)
+  return actor === undefined ? undefined : conciergeSentBy(actor)
+}
+
 export function voiceEndSender(callerRole: ActorRole) {
   return match (callerRole) {
     when "ConciergeAgent": conciergeAi;
@@ -60,7 +107,6 @@ export function voiceEndSender(callerRole: ActorRole) {
     when "CaregiverEditor": undefined;
     when "FamilyMember": undefined;
     when "CareHelper": undefined;
-    when "EmergencyResponder": undefined;
   }
 }
 
@@ -75,8 +121,15 @@ export function zoneTwoBroker(vendor: ZoneTwoVendor) {
 }
 
 export const conciergeAi = conciergeSentBy("ConciergeAi")
+export const conciergeHuman = conciergeSentBy("ConciergeHuman")
 export const calleeParty = conciergeSentBy("CalleeParty")
+export const pharmacyObserver = conciergeSentBy("PharmacyObserver")
+export const billProviderObserver = conciergeSentBy("ProviderObserver")
+export const deskIdentityProvider = conciergeSentBy("IdentityProvider")
+export const deskTicketRouter = conciergeSentBy("TicketRouter")
 export const zoneOneStagingBroker = platformSentBy("ConciergeBroker")
 export const enclaveSystem = platformSentBy("EnclaveSystem")
 export const documentPipeline = sentBy("DocEnclavePipeline")
 export const auditEnclaveService = sentBy("AuditEnclaveService")
+export const callServerSender = sentBy("CallServer")
+export const benefitsEnclaveSender = sentBy("BenefitsEnclave")

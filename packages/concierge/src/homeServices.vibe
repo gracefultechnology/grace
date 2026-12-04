@@ -24,6 +24,7 @@ import {
   type ServicesGlance,
   canPlaceVendorQuoteCall,
   canSelectGooglePlacesVendor,
+  decodeState as decodeHomeServicesState,
   initial as homeServicesInitial,
   isHomeCaregiver,
   isHomeHousehold,
@@ -42,7 +43,7 @@ import {
   type ProviderBoundaryError,
 } from "./providers.vibe"
 
-export { HomeServicesRejected, homeServicesInitial, isHomeCaregiver, isHomeHousehold, servicesGlance }
+export { HomeServicesRejected, decodeHomeServicesState, homeServicesInitial, isHomeCaregiver, isHomeHousehold, servicesGlance }
 export type {
   Category,
   HomeActor,

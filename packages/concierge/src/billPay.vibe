@@ -23,6 +23,7 @@ import {
   type ServerBillRecord,
   canDispatchPayment,
   channelForPayee,
+  decodeState as decodeBillPayState,
   dispatchPayment as previewDispatchPayment,
   initial as billPayInitial,
   isBillHousehold,
@@ -38,7 +39,7 @@ import {
   ProviderBoundaryError,
 } from "./providers.vibe"
 
-export { BillPayRejected, billPayInitial, channelForPayee, isSpikeOver25Percent, requiresCoSign }
+export { BillPayRejected, billPayInitial, channelForPayee, decodeBillPayState, isSpikeOver25Percent, requiresCoSign }
 export type {
   BillCarePlan,
   BillGuardActor,

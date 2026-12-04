@@ -1,4 +1,4 @@
-// spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/platform/phiEnclave.md, "Story: Cryptographically shred a household's H-DEK on deletion while keeping 6-year WORM audits"; spec/platform/zoneTwoBoundary.md, "Story: Scrub all outbound Zone-2 requests with a fail-closed per-vendor allowlist"; spec/shared/auditLog.md, "Story: Append tamper-evident audit records for every sensitive event"; spec/shared/careCircle.md, "Story: Invite and verify members of the senior's care circle"
+// spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/platform/phiEnclave.md, "Story: Cryptographically shred a household's H-DEK on deletion while keeping 6-year WORM audits"; spec/platform/zoneTwoBoundary.md, "Story: Scrub all outbound Zone-2 requests with a fail-closed per-vendor allowlist"; spec/shared/auditLog.md, "Story: Append tamper-evident audit records for every sensitive event"; spec/shared/careCircle.md, "Story: Invite and verify members of the senior's care circle"; spec/shared/careCircle.md, "Story: Choose who can call me and see my screen"; spec/shared/careCircle.md, "Story: Set my calling photo"; spec/shared/careCircle.md, "Story: Choose what my phone calls her"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"
 import {
   type BoundaryState,
   type FieldKind,
@@ -21,9 +21,11 @@ import {
   defaultCryptoBackend,
   hashChainEntry,
   minRetentionDays,
+  personOf,
   verifyAuditChain,
 } from "@repo/shared"
 import { SenderNotAdmitted, admit, circleSender, enclaveSender, enclaveSystem, zoneOneStagingBroker, zoneTwoBroker } from "./callers.auth.vibe"
+import { createHttpCryptoShredPort } from "./cryptoShredPort.ts"
 import { generateInviteToken, sha256HexUtf8 } from "./enclaveCrypto.ts"
 import {
   CryptoShredUnavailable,
@@ -60,6 +62,7 @@ import {
   persistCircleEditorProposal,
   persistCircleHouseholdSettings,
   persistCircleInvite,
+  persistCircleMemberProfile,
   persistCircleRevokeAndRotateVault,
   withHouseholdTransaction,
 } from "./enclaveStore.vibe"
@@ -406,7 +409,7 @@ export effect function handlePrivacyShred(
         return effect {
           try phi.requestDeletion(enclaveState.ownerHousehold, enclaveSender(caller))
           const shredded = try phi.executeCryptoShred(enclaveState.ownerHousehold, enclaveSystem)
-          const shredPort = deps.cryptoShredPort
+          const shredPort = deps.cryptoShredPort ?? createHttpCryptoShredPort(env)
           if (shredPort === undefined) {
             throw new CryptoShredUnavailable({ reason: "crypto_shred_port_unconfigured" })
           }
@@ -428,11 +431,14 @@ export effect function handlePrivacyShred(
           try dbQuery(tx, "DELETE FROM grace_vault_recovery WHERE household_id = $1", [caller.householdId])
           try dbQuery(tx, "DELETE FROM grace_concierge_tasks WHERE household_id = $1", [caller.householdId])
           try dbQuery(tx, "DELETE FROM grace_concierge_voice_calls WHERE household_id = $1", [caller.householdId])
-          try dbQuery(tx, "DELETE FROM grace_emergency_incidents WHERE household_id = $1", [caller.householdId])
+          try dbQuery(tx, "DELETE FROM grace_calling_sessions WHERE household_id = $1", [caller.householdId])
+          try dbQuery(tx, "DELETE FROM grace_benefits_state WHERE household_id = $1", [caller.householdId])
+          try dbQuery(tx, "DELETE FROM grace_concierge_verticals WHERE household_id = $1", [caller.householdId])
+          try dbQuery(tx, "DELETE FROM grace_companion_sync WHERE household_id = $1", [caller.householdId])
           try dbQuery(tx, "DELETE FROM grace_care_circle_members WHERE household_id = $1", [caller.householdId])
           try dbQuery(
             tx,
-            "UPDATE grace_households SET active_phi_stored = FALSE, account_key = NULL, organization_id = NULL, updated_at = NOW() WHERE household_id = $1",
+            "UPDATE grace_households SET active_phi_stored = FALSE, account_key = NULL, organization_id = NULL, circle_pass6_json = NULL, updated_at = NOW() WHERE household_id = $1",
             [caller.householdId],
           )
           try dbQuery(
@@ -485,6 +491,7 @@ export effect function handleCircleGet(db: EnclaveDbClient, account: string) {
         memberId,
         role: state.roles[`$${memberId}`],
         status: state.statuses[`$${memberId}`],
+        person: personOf(state, memberId),
       }))
       return enclaveJson(200, {
         householdId: caller.householdId,
@@ -523,10 +530,15 @@ export effect function handleCirclePost(request: Request, db: EnclaveDbClient, a
         })
       }
       if (
-        body.action === "invite" &&
-        body.isVaultExecutor === true &&
-        (body.role === "ConciergeAgent" || body.role === "EmergencyResponder")
+        (body.action === "pairCompanion" || body.action === "setPhoto" || body.action === "chooseCallsHer") &&
+        caller.memberId !== body.memberId
       ) {
+        return try auditedDeny(tx, caller.householdId, "Auth", `circle.${body.action}.identity_mismatch`, "AuditEnclaveService", 403, {
+          error: "care_circle_rejected",
+          action: body.action,
+        })
+      }
+      if (body.action === "invite" && body.isVaultExecutor === true && body.role === "ConciergeAgent") {
         return try auditedDeny(tx, caller.householdId, "Auth", "circle.invite.executor_role_forbidden", "AuditEnclaveService", 403, {
           error: "care_circle_rejected",
           action: "invite",
@@ -542,9 +554,26 @@ export effect function handleCirclePost(request: Request, db: EnclaveDbClient, a
             when { action: "accept", let memberId }: try circle.accept(memberId, by);
             when { action: "revoke", let memberId }: try circle.revoke(memberId, try admit(by, ["SeniorOwner", "PrimaryCaregiver"]));
             when { action: "changeCarePlan", let targetPlan }: try circle.changeCarePlan(targetPlan, by);
+            when { action: "requestManagedPlan" }: try circle.requestManagedPlan(try admit(by, ["PrimaryCaregiver"]));
+            when { action: "declineManagedPlan" }: try circle.declineManagedPlan(try admit(by, ["SeniorOwner"]));
             when { action: "setVaultMode", let targetVaultMode }: try circle.setVaultMode(targetVaultMode, by);
             when { action: "proposeAction" }: try circle.proposeAction(try admit(by, ["PrimaryCaregiver", "CaregiverEditor"]));
             when { action: "seniorVeto" }: try circle.seniorVeto(try admit(by, ["SeniorOwner"]));
+            when { action: "pairCompanion", let memberId }: try circle.pairCompanion(memberId, by);
+            when { action: "setAccess", let memberId, let level }: try circle.setAccess(memberId, level, by);
+            when { action: "setBenefitsAccess", let memberId, let on }: try circle.setBenefitsAccess(memberId, on, try admit(by, ["SeniorOwner"]));
+            when { action: "setPhoto", let memberId, let hash }: try circle.setPhoto(memberId, hash, by);
+            when { action: "offerSeniorPhoto", let hash }: try circle.offerSeniorPhoto(hash, try admit(by, ["PrimaryCaregiver"]));
+            when { action: "answerSeniorPhoto", let use }: try circle.answerSeniorPhoto(use, try admit(by, ["SeniorOwner"]));
+            when { action: "chooseCallsHer", let memberId, let word }: try circle.chooseCallsHer(memberId, word, by);
+            when { action: "reportHomeHazard", let kind }: try circle.reportHomeHazard(kind, try admit(by, ["SeniorOwner"]));
+            when { action: "askSusanForHelp" }: try circle.askSusanForHelp(try admit(by, ["SeniorOwner"]));
+            when { action: "confirmSusanAlert", let concern, let number }: try circle.confirmSusanAlert(concern, number, try admit(by, ["PrimaryCaregiver"]));
+            when { action: "susanAlertTimedOut", let concern }: try circle.susanAlertTimedOut(concern, try admit(by, ["SeniorOwner"]));
+            when { action: "susanAlertOffline", let concern }: try circle.susanAlertOffline(concern, try admit(by, ["SeniorOwner"]));
+            when { action: "susanAlertBackOnline", let concern }: try circle.susanAlertBackOnline(concern, try admit(by, ["SeniorOwner"]));
+            when { action: "closeHomeHazard" }: try circle.closeHomeHazard(try admit(by, ["SeniorOwner", "PrimaryCaregiver"]));
+            when { action: "closeHelpAlert" }: try circle.closeHelpAlert(try admit(by, ["SeniorOwner", "PrimaryCaregiver"]));
           }
           let issuedInvite: { readonly memberId: string; readonly inviteToken: string } | undefined
           if (body.action === "invite") {
@@ -559,6 +588,7 @@ export effect function handleCirclePost(request: Request, db: EnclaveDbClient, a
               next.revision,
               sha256HexUtf8(rawToken),
               body.isVaultExecutor ?? false,
+              personOf(next, body.memberId),
             )
           } else if (body.action === "accept" && inviteTokenHash !== undefined) {
             try persistCircleAccept(tx, caller.householdId, body.memberId, next.revision, caller.accountKey, inviteTokenHash)
@@ -566,6 +596,16 @@ export effect function handleCirclePost(request: Request, db: EnclaveDbClient, a
             try persistCircleRevokeAndRotateVault(tx, caller.householdId, body.memberId, next.revision)
           } else if (body.action === "proposeAction" && caller.actorRole === "CaregiverEditor") {
             try persistCircleEditorProposal(tx, caller.householdId, caller.memberId, next.revision)
+          } else if (body.action === "pairCompanion" || body.action === "setPhoto" || body.action === "chooseCallsHer") {
+            try persistCircleMemberProfile(tx, caller.householdId, body.memberId, personOf(next, body.memberId), next.revision)
+          } else if (body.action === "setAccess" || body.action === "setBenefitsAccess") {
+            try persistCircleMemberProfile(tx, caller.householdId, body.memberId, personOf(next, body.memberId), next.revision)
+            try persistCircleHouseholdSettings(tx, caller.householdId, next)
+          } else if (body.action === "answerSeniorPhoto") {
+            if (body.use) {
+              try persistCircleMemberProfile(tx, caller.householdId, "senior", personOf(next, "senior"), next.revision)
+            }
+            try persistCircleHouseholdSettings(tx, caller.householdId, next)
           } else {
             try persistCircleHouseholdSettings(tx, caller.householdId, next)
           }

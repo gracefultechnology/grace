@@ -90,11 +90,6 @@ function publicVoiceSnapshot(state: OutboundCall) {
 
 export effect function handleConciergeTasksGet(db: EnclaveDbClient, account: string) {
   return try withReadOnlyHousehold(db, account, (caller, tx) => effect {
-    if (caller.actorRole === "EmergencyResponder") {
-      return try auditedDeny(tx, caller.householdId, "Phi", "concierge.task.list.role_denied", "AuditEnclaveService", 403, {
-        error: "concierge_task_rejected",
-      })
-    }
     const tasks = try loadConciergeTasks(tx, caller.householdId)
     return enclaveJson(200, {
       householdId: caller.householdId,
@@ -699,7 +694,7 @@ effect function commitVoiceActionInTx(
 
 export effect function handleConciergeVoiceGet(db: EnclaveDbClient, account: string) {
   return try withReadOnlyHousehold(db, account, (caller, tx) => effect {
-    if (caller.actorRole === "EmergencyResponder" || caller.actorRole === "FamilyMember" || caller.actorRole === "CareHelper") {
+    if (caller.actorRole === "FamilyMember" || caller.actorRole === "CareHelper") {
       return try auditedDeny(tx, caller.householdId, "VoiceCall", "concierge.voice.read.role_denied", "AuditEnclaveService", 403, {
         error: "outbound_voice_rejected",
       })

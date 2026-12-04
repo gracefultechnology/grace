@@ -24,6 +24,7 @@ import {
   boardingBufferFor,
   canBookRide,
   canCancelRide,
+  decodeState as decodeRidesState,
   homeLegNeeded,
   initial as ridePlanningInitial,
   machine,
@@ -37,7 +38,7 @@ import {
   RideDispatchProvider,
 } from "./providers.vibe"
 
-export { RidePlanningRejected, boardingBufferFor, rideForEvent, rideGlance, ridePlanningInitial }
+export { RidePlanningRejected, boardingBufferFor, decodeRidesState, rideForEvent, rideGlance, ridePlanningInitial }
 export type {
   Driver,
   Mobility,
