@@ -793,6 +793,29 @@ pure def sometimesALinkThatCannotOpenIsExplained(s: WebsiteRequests): bool =
   isOtherApp(presented(s).ask) and not(appOpens(presented(s).ask))
 ```
 
+### While Grace is pinned, a website's link opens no other app
+
+While Android reports lock task mode is on, as on a [pinned
+tablet](./shell.md#a-pinned-tablet-starts-only-grace-and-the-web-browser) or
+when a person pins the screen, a tapped `tel:`, `mailto:`, `sms:`, `smsto:`,
+`geo:`, `market:` or `intent:` link is explained as one that cannot open here,
+with only a button to close the notice. Android would otherwise block the app
+without a word while Grace took it as opened, or let an `intent:` link open a
+browser outside Grace's controls. A link that writes an email in Grace's own
+Email still opens it, since that stays in Grace. If lock task mode turns on
+after the question appeared, Continue opens nothing and the person is [told
+it did not open](#when-the-app-or-browser-i-confirmed-does-not-open-i-am-told).
+When the tablet cannot say whether lock task mode is on, the link is treated
+as if it were. With lock task mode off, the link is asked about as above.
+
+```quint
+pure def offeredHandoff(lockTaskActive: bool, handoff: AppHandoff): AppHandoff =
+  if (lockTaskActive and handoff != ComposeEmail) RefusedLink else handoff
+pure def lawWhilePinnedAWebsitesLinkOpensNoOtherApp(lockTaskActive: bool, handoff: AppHandoff): bool =
+  (lockTaskActive implies (opensApp(offeredHandoff(lockTaskActive, handoff)) iff handoff == ComposeEmail)) and
+  (not(lockTaskActive) implies offeredHandoff(lockTaskActive, handoff) == handoff)
+```
+
 ### When the app or browser I confirmed does not open, I am told
 
 Choose for a file request, and Continue for another app or for a refused
