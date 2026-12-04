@@ -1,7 +1,6 @@
 import { createHmac } from "node:crypto";
 import {
   asNumber,
-  asRecord,
   asString,
   bearerToken,
   createEmulatorServer,
@@ -9,6 +8,7 @@ import {
   type EmulatorOptions,
   type RunningEmulator,
 } from "vibestack/emulate";
+import { readFormOrJson } from "./shared.ts";
 
 export interface StripeCustomer {
   readonly id: string;
@@ -51,21 +51,6 @@ export function computeStripeSignatureHeader(payload: string, secret: string, ti
   return `t=${String(timestamp)},v1=${sig}`;
 }
 
-function readParams(json: unknown, rawBody: string): Record<string, string> {
-  const out: Record<string, string> = {};
-  const rec = asRecord(json);
-  if (rec) {
-    for (const [k, v] of Object.entries(rec)) {
-      if (typeof v === "string") out[k] = v;
-      else if (typeof v === "number" || typeof v === "boolean") out[k] = String(v);
-    }
-    return out;
-  }
-  const form = new URLSearchParams(rawBody);
-  for (const [k, v] of form.entries()) out[k] = v;
-  return out;
-}
-
 export async function createStripeEmulator(
   options: StripeEmulatorOptions = {},
 ): Promise<RunningEmulator<StripeEmulatorState>> {
@@ -88,7 +73,7 @@ export async function createStripeEmulator(
         return;
       }
       const state = ctx.getState();
-      const params = readParams(req.body, req.rawBody);
+      const params = readFormOrJson(req.body, req.rawBody);
 
       if (req.method === "GET" && req.pathname === "/v1/prices") {
         sendJson(res, 200, {

@@ -26,7 +26,7 @@
         "emulators/index.ts"
       ],
       "status": "unverified",
-      "contractHash": "5501ddfbf94a6cef4b930b3ba82a39781954bf4efc3c1e4221cd52d942a4e922",
+      "contractHash": "b99058e6f7983e299309c7c57653514e91760e0c7a6a3c83d7043b1ffd7a5e40",
       "notes": "Deterministic Cartesia HTTP + RFC 6455 WebSocket TTS/STT emulator using RIFF/WAVE PCM16 fixtures."
     },
     {
@@ -37,10 +37,11 @@
       "docsUrl": "https://inference-docs.cerebras.ai/api-reference/chat-completions",
       "files": [
         "emulators/cerebras.ts",
-        "emulators/index.ts"
+        "emulators/index.ts",
+        "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "a9e10423f66b4f1edd7904b59a9f206dac15369e50cc8098206265e4738046a8",
+      "contractHash": "f41f9e28df19a6c95458b91ded41a516dc1c2a4c9718cd594ef62de865c1318c",
       "notes": "Stateful Cerebras OpenAI-compatible chat completions (JSON + SSE) and models emulator."
     },
     {
@@ -51,10 +52,11 @@
       "docsUrl": "https://developers.cloudflare.com/workers-ai/get-started/rest-api/",
       "files": [
         "emulators/cloudflare-ai.ts",
-        "emulators/index.ts"
+        "emulators/index.ts",
+        "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "be4aa6aac767987b8ddf6e474f4fca6256f4b9d1ec2c3a84bb644212435fef09",
+      "contractHash": "14a553973bf31e8dbe0d8d3801b71900947c5a6838bd58ee84aa4e7ccf3dfc85",
       "notes": "Stateful Cloudflare Workers AI REST emulator (accounts, embeddings, Clef/Qwen chat completions)."
     },
     {
@@ -93,10 +95,11 @@
       "docsUrl": "https://developers.google.com/gmail/api/reference/rest",
       "files": [
         "emulators/google.ts",
-        "emulators/index.ts"
+        "emulators/index.ts",
+        "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "9ad9f5819444e32cbd1334303c1b734d063eb7fbbc1b9851b0f680f5e021c459",
+      "contractHash": "3efd7d4477f97cd1e548b3c572687bdb18e7e29337693fddbf0892d4e0c1c393",
       "notes": "Stateful Google OAuth2/OIDC, Gmail v1, and Calendar v3 emulator."
     },
     {
@@ -107,10 +110,11 @@
       "docsUrl": "https://github.com/gracefultechnology/grace/blob/develop/apps/cloud/profile.json",
       "files": [
         "emulators/grace-cloud.ts",
-        "emulators/index.ts"
+        "emulators/index.ts",
+        "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "218bdd7f9d3e83234f3e0ec52cf17f8627241892a4ebd9335b1c956305e50688",
+      "contractHash": "50c2bfaa328545577e0017c32ef7139cb103274ffcc2b6d25a326ff76581faa7",
       "notes": "Stateful HTTP + WebSocket Grace Cloud Worker emulator covering auth/session/OTP/mobile-auth/user/files-scope/assetlinks/health/inbox, billing/Stripe webhook, chat completions + decisions, speech relay HTTP+WS, managed Google proxy, and multi-provider mail/calendar."
     },
     {
@@ -135,10 +139,11 @@
       "docsUrl": "https://github.com/ollama/ollama/blob/main/docs/openai.md",
       "files": [
         "emulators/openai.ts",
-        "emulators/index.ts"
+        "emulators/index.ts",
+        "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "3863332a3f402c82fb4fc0174977f803db13fb2736c73822f8b43e9e5adc16e8",
+      "contractHash": "892d4249d2e374343afc0e773d8ed64ef854c37d574bd1d0f353579488f5cff9",
       "notes": "OpenAI-compatible Ollama local LLM emulator (/v1/chat/completions, /v1/models, /api/tags)."
     },
     {
@@ -149,10 +154,11 @@
       "docsUrl": "https://platform.openai.com/docs/api-reference",
       "files": [
         "emulators/openai.ts",
-        "emulators/index.ts"
+        "emulators/index.ts",
+        "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "3863332a3f402c82fb4fc0174977f803db13fb2736c73822f8b43e9e5adc16e8",
+      "contractHash": "892d4249d2e374343afc0e773d8ed64ef854c37d574bd1d0f353579488f5cff9",
       "notes": "Stateful OpenAI chat completions (JSON + SSE), responses, embeddings, and models emulator."
     },
     {
@@ -166,7 +172,7 @@
         "emulators/index.ts"
       ],
       "status": "unverified",
-      "contractHash": "82974b301b898ada9b32de646f186aadf20db17f8fcc07189bde8291759356c4",
+      "contractHash": "176f318757f3802cec42299fee87c0dbb156d211f9288336b3a527a44defce95",
       "notes": "Stateful Upstash/Redis REST key-value, TTL, and pipeline emulator."
     },
     {
@@ -177,10 +183,11 @@
       "docsUrl": "https://docs.stripe.com/api",
       "files": [
         "emulators/stripe.ts",
-        "emulators/index.ts"
+        "emulators/index.ts",
+        "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "7b8be140d6c19f9fd62bc0ba9648ae4ec51cf3fab5c0ab6946a2169358aa829e",
+      "contractHash": "c997a22aa568175a77b0b097ea576dcf130155392efd97457c661203ecac9c23",
       "notes": "Stateful Stripe customers, prices, checkout sessions, billing portal, subscriptions, and HMAC webhook helper."
     }
   ],

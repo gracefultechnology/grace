@@ -5,11 +5,10 @@ import {
   bearerToken,
   createEmulatorServer,
   sendJson,
-  sendSseStream,
   type EmulatorOptions,
   type RunningEmulator,
-  type SseEnvelope,
 } from "vibestack/emulate";
+import { handleScriptControl, sendChatCompletionResponse } from "./shared.ts";
 
 export interface CloudflareAiEmulatorState {
   runs: number;
@@ -59,18 +58,7 @@ export async function createCloudflareAiEmulator(
       scriptedReplies: [],
       accountId: defaultAccountId,
     }),
-    onControl: (req, res, ctx) => {
-      if (req.pathname === "/__control/script" && req.method === "POST") {
-        const body = asRecord(req.body);
-        const replies = Array.isArray(body?.replies)
-          ? body.replies.filter((item): item is string => typeof item === "string")
-          : [];
-        ctx.getState().scriptedReplies = [...replies];
-        sendJson(res, 200, { ok: true, queued: replies.length });
-        return true;
-      }
-      return false;
-    },
+    onControl: (req, res, ctx) => handleScriptControl(req, res, ctx.getState()),
     onRequest: async (req, res, ctx) => {
       if (options.requireAuth && !bearerToken(req.headers)) {
         sendJson(res, 401, { success: false, errors: [{ code: 10000, message: "Authentication error" }] });
@@ -92,37 +80,13 @@ export async function createCloudflareAiEmulator(
         state.runs += 1;
         const prompt = promptFromBody(body);
         const reply = state.scriptedReplies.shift() ?? `Cloudflare AI reply: ${prompt}`;
-        const model = asString(body?.model) ?? "@cf/qwen/qwen3.8-27b";
-        const id = `cf-chat-${String(state.runs)}`;
-        if (asBoolean(body?.stream)) {
-          const frames: SseEnvelope[] = [
-            {
-              data: {
-                id,
-                object: "chat.completion.chunk",
-                model,
-                choices: [{ index: 0, delta: { role: "assistant", content: reply }, finish_reason: null }],
-              },
-            },
-            {
-              data: {
-                id,
-                object: "chat.completion.chunk",
-                model,
-                choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
-              },
-            },
-          ];
-          await sendSseStream(res, frames, { doneSentinel: true });
-          return;
-        }
-        sendJson(res, 200, {
-          id,
-          object: "chat.completion",
+        await sendChatCompletionResponse(res, {
+          id: `cf-chat-${String(state.runs)}`,
+          model: asString(body?.model) ?? "@cf/qwen/qwen3.8-27b",
+          reply,
           created: 1764000000 + state.runs,
-          model,
-          choices: [{ index: 0, message: { role: "assistant", content: reply }, finish_reason: "stop" }],
-          usage: { prompt_tokens: prompt.length, completion_tokens: reply.length, total_tokens: prompt.length + reply.length },
+          stream: asBoolean(body?.stream) ?? false,
+          prompt,
         });
         return;
       }

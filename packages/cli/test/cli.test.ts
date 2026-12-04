@@ -1548,22 +1548,17 @@ describe("project CLI", () => {
 
     const scratch = mkdtempSync(path.join(tmpdir(), "grace-cli-emulate-multi-"));
     const seenHeaders: Record<string, string | undefined>[] = [];
-    const liveServer = http.createServer((req, res) => {
-      seenHeaders.push({
-        a: typeof req.headers["x-first"] === "string" ? req.headers["x-first"] : undefined,
-        b: typeof req.headers["x-second"] === "string" ? req.headers["x-second"] : undefined,
+    const makeEchoServer = (payload: Record<string, unknown>) =>
+      http.createServer((req, res) => {
+        seenHeaders.push({
+          a: typeof req.headers["x-first"] === "string" ? req.headers["x-first"] : undefined,
+          b: typeof req.headers["x-second"] === "string" ? req.headers["x-second"] : undefined,
+        });
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify(payload));
       });
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ id: "live-1", volatileA: "one", volatileB: 1, stable: true }));
-    });
-    const emuServer = http.createServer((req, res) => {
-      seenHeaders.push({
-        a: typeof req.headers["x-first"] === "string" ? req.headers["x-first"] : undefined,
-        b: typeof req.headers["x-second"] === "string" ? req.headers["x-second"] : undefined,
-      });
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ id: "emu-1", volatileA: 999, volatileB: "two", stable: true }));
-    });
+    const liveServer = makeEchoServer({ id: "live-1", volatileA: "one", volatileB: 1, stable: true });
+    const emuServer = makeEchoServer({ id: "emu-1", volatileA: 999, volatileB: "two", stable: true });
     await Promise.all([
       new Promise<void>((resolve) => { liveServer.listen(0, "127.0.0.1", resolve); }),
       new Promise<void>((resolve) => { emuServer.listen(0, "127.0.0.1", resolve); }),

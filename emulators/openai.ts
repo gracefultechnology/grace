@@ -5,11 +5,10 @@ import {
   bearerToken,
   createEmulatorServer,
   sendJson,
-  sendSseStream,
   type EmulatorOptions,
   type RunningEmulator,
-  type SseEnvelope,
 } from "vibestack/emulate";
+import { handleScriptControl, sendChatCompletionResponse } from "./shared.ts";
 
 export interface OpenAiEmulatorState {
   requests: number;
@@ -54,18 +53,7 @@ export async function createOpenAiEmulator(
   return createEmulatorServer<OpenAiEmulatorState>({
     options,
     createInitial: () => ({ requests: 0, scriptedReplies: [] }),
-    onControl: (req, res, ctx) => {
-      if (req.pathname === "/__control/script" && req.method === "POST") {
-        const body = asRecord(req.body);
-        const replies = Array.isArray(body?.replies)
-          ? body.replies.filter((item): item is string => typeof item === "string")
-          : [];
-        ctx.getState().scriptedReplies = [...replies];
-        sendJson(res, 200, { ok: true, queued: replies.length });
-        return true;
-      }
-      return false;
-    },
+    onControl: (req, res, ctx) => handleScriptControl(req, res, ctx.getState()),
     onRequest: async (req, res, ctx) => {
       if (options.requireAuth && !bearerToken(req.headers)) {
         sendJson(res, 401, { error: { message: "Unauthorized", type: "invalid_request_error" } });
@@ -89,42 +77,15 @@ export async function createOpenAiEmulator(
       const state = ctx.getState();
       if (req.method === "POST" && (req.pathname === "/v1/chat/completions" || req.pathname === "/chat/completions")) {
         state.requests += 1;
-        const model = asString(body?.model) ?? defaultModel;
         const prompt = extractPrompt(body);
         const reply = state.scriptedReplies.shift() ?? `OpenAI emulated reply: ${prompt}`;
-        const id = `chatcmpl-openai-${String(state.requests)}`;
-        const created = 1764000000 + state.requests;
-        if (asBoolean(body?.stream)) {
-          const frames: SseEnvelope[] = [
-            {
-              data: {
-                id,
-                object: "chat.completion.chunk",
-                created,
-                model,
-                choices: [{ index: 0, delta: { role: "assistant", content: reply }, finish_reason: null }],
-              },
-            },
-            {
-              data: {
-                id,
-                object: "chat.completion.chunk",
-                created,
-                model,
-                choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
-              },
-            },
-          ];
-          await sendSseStream(res, frames, { doneSentinel: true });
-          return;
-        }
-        sendJson(res, 200, {
-          id,
-          object: "chat.completion",
-          created,
-          model,
-          choices: [{ index: 0, message: { role: "assistant", content: reply }, finish_reason: "stop" }],
-          usage: { prompt_tokens: prompt.length, completion_tokens: reply.length, total_tokens: prompt.length + reply.length },
+        await sendChatCompletionResponse(res, {
+          id: `chatcmpl-openai-${String(state.requests)}`,
+          model: asString(body?.model) ?? defaultModel,
+          reply,
+          created: 1764000000 + state.requests,
+          stream: asBoolean(body?.stream) ?? false,
+          prompt,
         });
         return;
       }

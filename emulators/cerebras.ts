@@ -6,12 +6,11 @@ import {
   createCannedMatcher,
   createEmulatorServer,
   sendJson,
-  sendSseStream,
   type CannedRule,
   type EmulatorOptions,
   type RunningEmulator,
-  type SseEnvelope,
 } from "vibestack/emulate";
+import { handleScriptControl, sendChatCompletionResponse } from "./shared.ts";
 
 export interface CerebrasMessage {
   readonly role: string;
@@ -87,18 +86,7 @@ export async function createCerebrasEmulator(
       scriptedReplies: [],
       lastPrompt: undefined,
     }),
-    onControl: (req, res, ctx) => {
-      if (req.pathname === "/__control/script" && req.method === "POST") {
-        const body = asRecord(req.body);
-        const replies = Array.isArray(body?.replies)
-          ? body.replies.filter((item): item is string => typeof item === "string")
-          : [];
-        ctx.getState().scriptedReplies = [...replies];
-        sendJson(res, 200, { ok: true, queued: replies.length });
-        return true;
-      }
-      return false;
-    },
+    onControl: (req, res, ctx) => handleScriptControl(req, res, ctx.getState()),
     onRequest: async (req, res, ctx) => {
       if (options.requireAuth && !bearerToken(req.headers)) {
         sendJson(res, 401, { error: { message: "Missing Authorization bearer token", type: "invalid_request_error" } });
@@ -126,59 +114,13 @@ export async function createCerebrasEmulator(
         const reply =
           state.scriptedReplies.shift() ??
           (matcher ? matcher.match({ model, messages, stream }) : `I heard you say: ${prompt} What would you like to do next?`);
-        const id = `chatcmpl-cerebras-${String(state.completions)}`;
-        const created = 1764000000 + state.completions;
-
-        if (stream) {
-          const words = reply.split(" ");
-          const frames: SseEnvelope[] = words.map((word, idx) => ({
-            data: {
-              id,
-              object: "chat.completion.chunk",
-              created,
-              model,
-              choices: [
-                {
-                  index: 0,
-                  delta: {
-                    ...(idx === 0 ? { role: "assistant" } : {}),
-                    content: idx === 0 ? word : ` ${word}`,
-                  },
-                  finish_reason: null,
-                },
-              ],
-            },
-          }));
-          frames.push({
-            data: {
-              id,
-              object: "chat.completion.chunk",
-              created,
-              model,
-              choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
-            },
-          });
-          await sendSseStream(res, frames, { doneSentinel: true });
-          return;
-        }
-
-        sendJson(res, 200, {
-          id,
-          object: "chat.completion",
-          created,
+        await sendChatCompletionResponse(res, {
+          id: `chatcmpl-cerebras-${String(state.completions)}`,
           model,
-          choices: [
-            {
-              index: 0,
-              message: { role: "assistant", content: reply },
-              finish_reason: "stop",
-            },
-          ],
-          usage: {
-            prompt_tokens: Math.max(1, prompt.length),
-            completion_tokens: Math.max(1, reply.length),
-            total_tokens: Math.max(2, prompt.length + reply.length),
-          },
+          reply,
+          created: 1764000000 + state.completions,
+          stream,
+          prompt,
         });
         return;
       }
