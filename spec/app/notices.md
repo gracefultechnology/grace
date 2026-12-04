@@ -12,13 +12,15 @@ owner, in the order Camilla's prototype gives them (`drawBanner`):
    Camilla's `.ntc` ("Moved to Trash" with Undo, "Saved to Documents", "Back
    online"), first come, first shown.
 4. **A notice, waiting on her**, in the same place when nothing just
-   happened, the first of: Camilla's appointment heads-up, no internet, an
-   account to sign in to again; then, in the order they came, a missed call,
+   happened, the first of: Grace's line about an alert to Susan, Camilla's
+   appointment heads-up, no internet, an account to sign in to again; then, in the order they came, a missed call,
    a change Susan made, a question only Margaret can answer, and Susan's
    answer to something she asked.
 
 The calendar, Email, Photos, Documents, video calling, Settings and the
 connection raise notices here; each still owns what its notice is about.
+[The care circle](../shared/careCircle.md) owns a problem at home she
+reported, her call for help, and whether Susan's phone has the alert.
 [The calendar view](./calendarView.md) owns whether an appointment or a
 reminder is due and alone dismisses one, [Email](./email.md) owns the Undo it
 offers and withdraws it when it no longer applies, and [the shell](./shell.md)
@@ -74,14 +76,14 @@ type Notices = {
   place: Place, expanded: bool, blocked: bool, online: bool, signIn: str,
   reminders: List[str], androidNotifications: List[str], spoken: int,
   dueSheet: List[str], speakReminders: bool, inCall: bool,
-  managed: bool, carHere: bool, asks: List[HerAsk], app: NoticeApp
+  managed: bool, carHere: bool, asks: List[HerAsk], app: NoticeApp, susanAlert: SusanAlertLine
 }
 pure val initial: Notices = {
   shown: List(), waiting: List(), nextId: 0,
   place: Home, expanded: false, blocked: false, online: true, signIn: "",
   reminders: List(), androidNotifications: List(), spoken: 0,
   dueSheet: List(), speakReminders: true, inCall: false,
-  managed: false, carHere: false, asks: List(), app: NoApp
+  managed: false, carHere: false, asks: List(), app: NoApp, susanAlert: NoSusanAlert
 }
 pure def offerFits(source: Source, offer: Offer): bool =
   offer == NoOffer or source == Email or source == Photos or source == Documents or source == Settings
@@ -241,6 +243,17 @@ on Home or any other screen, but not while she is asleep or Grace is in the
 background, while Grace is expanded, while a decision is open or while a
 sheet is up. It is the first of:
 
+- Grace's line about an alert to Susan, for a problem at home she reported
+  or her call for help, which the care circle owns ("Tell Susan something
+  is wrong at home"), with no button: "If you smell gas or smoke, leave the
+  house now. I'm letting Susan know." or "I can't call for help from this
+  tablet. Please use your phone now. I'm letting Susan know." while the
+  alert is on its way, "Susan has your message." once Susan's phone
+  confirms it, "I couldn't reach Susan. Please call her from a phone." when
+  it could not be delivered, and "I can't reach Susan without the internet.
+  Please call her from a phone." while the tablet has no internet; it is
+  Grace's reply shown on every screen, Services included, while her window
+  is not open, and stays until the care circle closes the alert;
 - the appointment that came due first and is not yet dismissed, with its
   title, day, time and place, See details and Later; Later asks the calendar
   to bring it back once more before the start, as the appointment's own
@@ -266,11 +279,14 @@ has no timer. Her answer goes to the app the notice belongs to, which settles
 it here once it has recorded her answer.
 
 ```quint
-type Waiting = NoWaiting | AppointmentWaiting({ appointment: str }) | OfflineWaiting | SignInWaiting({ account: str })
-  | AskWaiting({ ask: HerAsk })
+type SusanAlertLine = NoSusanAlert | LeaveNowTellingSusan | UseYourPhoneTellingSusan | SusanHasYourMessage
+  | CouldNotReachSusan | NoInternetCallSusan
+type Waiting = NoWaiting | SusanAlertWaiting({ line: SusanAlertLine }) | AppointmentWaiting({ appointment: str })
+  | OfflineWaiting | SignInWaiting({ account: str }) | AskWaiting({ ask: HerAsk })
 pure def visibleAsks(n: Notices): List[HerAsk] = n.asks.select(a => a.app != n.app)
 pure def waitingNotice(n: Notices): Waiting =
   if (not(inFront(n)) or n.expanded or n.blocked or sheetShows(n) != NoSheet or n.shown.length() > 0) NoWaiting
+  else if (n.susanAlert != NoSusanAlert) SusanAlertWaiting({ line: n.susanAlert })
   else if (n.reminders.length() > 0) AppointmentWaiting({ appointment: n.reminders.head() })
   else if (not(n.online)) OfflineWaiting
   else if (n.signIn != "") SignInWaiting({ account: n.signIn })
@@ -286,6 +302,9 @@ pure def canExpand(n: Notices, expanded: bool, by: NoticeActor): bool = by == Ho
 pure def expand(n: Notices, expanded: bool, by: NoticeActor): Notices = { ...n, expanded: expanded }
 pure def canObserveAccounts(n: Notices, signIn: str, by: NoticeActor): bool = by == Host
 pure def observeAccounts(n: Notices, signIn: str, by: NoticeActor): Notices = { ...n, signIn: signIn }
+pure def canObserveSusanAlert(n: Notices, alertLine: SusanAlertLine, by: NoticeActor): bool =
+  by == App and alertLine != n.susanAlert
+pure def observeSusanAlert(n: Notices, alertLine: SusanAlertLine, by: NoticeActor): Notices = { ...n, susanAlert: alertLine }
 pure def canObserveApp(n: Notices, app: NoticeApp, by: NoticeActor): bool = by == Host
 pure def observeApp(n: Notices, app: NoticeApp, by: NoticeActor): Notices = { ...n, app: app }
 pure def canAskHer(n: Notices, kind: AskKind, app: NoticeApp, subject: str, by: NoticeActor): bool =
@@ -296,6 +315,7 @@ pure def canSettleAsk(n: Notices, id: int, by: NoticeActor): bool = by == App an
 pure def settleAsk(n: Notices, id: int, by: NoticeActor): Notices = { ...n, asks: n.asks.select(a => a.id != id) }
 pure def alwaysOneCauseInOrder(n: Notices): bool =
   val w = waitingNotice(n)
+  (n.susanAlert != NoSusanAlert implies (w == NoWaiting or w == SusanAlertWaiting({ line: n.susanAlert }))) and
   (w == OfflineWaiting implies n.reminders.length() == 0) and
   (isSignInWaiting(w) implies (n.online and n.reminders.length() == 0)) and
   (isAskWaiting(w) implies (n.online and n.signIn == "" and n.reminders.length() == 0))
@@ -303,6 +323,8 @@ pure def alwaysAWaitingNoticeNeverRepeatsTheAppOnScreen(n: Notices): bool =
   isAskWaiting(waitingNotice(n)) implies askShown(waitingNotice(n)).app != n.app
 pure def alwaysOneSlotForNotices(n: Notices): bool =
   n.shown.length() > 0 implies waitingNotice(n) == NoWaiting
+pure def sometimesAnAlertToSusanWaits(n: Notices): bool =
+  waitingNotice(n) == SusanAlertWaiting({ line: LeaveNowTellingSusan }) and n.reminders.length() > 0
 pure def sometimesOfflineWaits(n: Notices): bool = waitingNotice(n) == OfflineWaiting
 pure def sometimesSignInWaits(n: Notices): bool = isSignInWaiting(waitingNotice(n))
 pure def sometimesAppointmentWaits(n: Notices): bool = waitingNotice(n) == AppointmentWaiting({ appointment: "event" })
@@ -312,6 +334,7 @@ pure def sometimesAnAskWaitsWhileItsAppIsOpen(n: Notices): bool =
   n.asks.length() > 0 and n.asks.every(a => a.app == n.app) and inFront(n)
 pure val signInValues = Set("", "Gmail")
 pure val appValues = Set(NoApp, CallsApp, RemindersApp, DeliveryApp)
+pure val alertLineValues = Set(NoSusanAlert, LeaveNowTellingSusan, UseYourPhoneTellingSusan, SusanHasYourMessage, CouldNotReachSusan, NoInternetCallSusan)
 ```
 
 ### Coming back online is told once, in a notice

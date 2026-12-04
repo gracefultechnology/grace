@@ -279,9 +279,26 @@ email account: only on the cloud account being usable and the tablet being
 online.
 
 ```quint
-pure def lawGraceThinksWithoutEmail(f: SetupFacts): bool =
-  graceThinks(f) == graceThinks({ ...f, accountConnected: not(f.accountConnected) }) and
-  (graceThinks(f) iff (f.cloudUsable and f.online))
+pure def factsWith(online: bool, connected: bool, usable: bool): SetupFacts =
+  { online: online, accountConnected: connected, cloudUsable: usable, named: false, speechAvailable: false }
+pure def lawGraceThinksWithoutEmail(online: bool, connected: bool, usable: bool): bool =
+  graceThinks(factsWith(online, connected, usable)) == graceThinks(factsWith(online, not(connected), usable)) and
+  (graceThinks(factsWith(online, connected, usable)) iff (usable and online))
+```
+
+### A put-off email step is still missing, and the email step is done only with an account
+
+Not now on the email step never claims an account: while it stays put off
+no email account is connected, and the moment one is connected the step is
+done. The email step is marked done only while an email account is
+connected, so set-up never says her email is connected when it is not.
+
+```quint
+pure def alwaysPutOffEmailIsStillMissing(s: Setup): bool =
+  accountPutOff(s) implies not(s.facts.accountConnected)
+pure def stepEmailIsDoneOnlyWithAnAccount(before: Setup, after: Setup): bool =
+  (outcomeOf(before.progress, AccountStep) != Done and outcomeOf(after.progress, AccountStep) == Done) implies
+    after.facts.accountConnected
 ```
 
 ### Set-up ends only while Grace can think

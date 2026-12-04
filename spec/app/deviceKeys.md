@@ -64,6 +64,7 @@ import preferences as R from "./preferences"
 import wake as W from "./wake"
 import workspace as WS from "./workspace"
 import websiteRequests as WR from "./websiteRequests"
+import notices as N from "./notices"
 type BackAction = CancelClearData | DismissWebsiteRequest | DismissPopover | DismissAddress | DismissKeyboard
   | CollapseGrace | PageBack | GoHome | ShowMainCards | Unconsumed
 pure def addressKeyboardOpen(shell: S::Shell, b: B::Browser): bool =
@@ -134,30 +135,38 @@ pure val rValues = Set(WR::initial, WR::exampleShown, WR::exampleTwoAsk, WR::exa
   { ...askedOnTab1(WR::BlockedSignIn({ provider: "Google" })), shown: false })
 ```
 
-### Back leaves a fullscreen video before anything else
+### Back leaves a fullscreen video before anything but a call
 
-While a website's video is fullscreen over Grace on a ready device, Back
-only leaves fullscreen, by the surface's own `leaveFullscreen`, and is
-consumed, whatever else is open: a Clear browsing data confirmation, a
-website's question, a popover or the address editor waits for the next
-Back. The Back after it is the one `backAction` chooses, as the rules above
-say.
+While a website's video is fullscreen over Grace on a ready device and no
+call holds the screen, Back only leaves fullscreen, by the surface's own
+`leaveFullscreen`, and is consumed, whatever else is open: a review, a
+Clear browsing data confirmation, a website's question, a popover or the
+address editor waits for the next Back. The Back after it is the one the
+rules here choose.
 
 ```quint
-type DeviceBack = LeaveFullscreen | TakeBackAction({ back: BackAction })
+type DeviceBack = LeaveFullscreen | BackDoesNothing | BackLeavesTheCallScreen | BackStepsBackInTheReview
+  | TakeBackAction({ back: BackAction })
+type CallOrSheet = NoCallOrSheet | CallRinging | CallOnItsScreen | SheetShowing | ReviewOpen
 pure def backLeavesFullscreen(shell: S::Shell, layer: P::PageLayer): bool =
   shell.readiness == S::Ready and P::canLeaveFullscreen(layer)
+pure def callHolds(held: CallOrSheet): bool = held == CallRinging or held == CallOnItsScreen
 pure def deviceBack(shell: S::Shell, a: A::Assistant, b: B::Browser, r: WR::WebsiteRequests,
-   layer: P::PageLayer): DeviceBack =
-  if (backLeavesFullscreen(shell, layer)) LeaveFullscreen else TakeBackAction({ back: backAction(shell, a, b, r) })
-pure def lawBackLeavesFullscreenBeforeAnythingElse(shell: S::Shell, a: A::Assistant, b: B::Browser,
-  r: WR::WebsiteRequests, layer: P::PageLayer): bool =
-  (deviceBack(shell, a, b, r, layer) == LeaveFullscreen iff backLeavesFullscreen(shell, layer)) and
-  (deviceBack(shell, a, b, r, layer) == LeaveFullscreen implies P::canLeaveFullscreen(layer))
+   layer: P::PageLayer, held: CallOrSheet): DeviceBack =
+  if (held == CallRinging) BackDoesNothing
+  else if (held == CallOnItsScreen) BackLeavesTheCallScreen
+  else if (backLeavesFullscreen(shell, layer)) LeaveFullscreen
+  else if (held == ReviewOpen) BackStepsBackInTheReview
+  else TakeBackAction({ back: backAction(shell, a, b, r) })
+pure def lawBackLeavesFullscreenBeforeAnythingButACall(shell: S::Shell, a: A::Assistant, b: B::Browser,
+  r: WR::WebsiteRequests, layer: P::PageLayer, held: CallOrSheet): bool =
+  (deviceBack(shell, a, b, r, layer, held) == LeaveFullscreen iff (backLeavesFullscreen(shell, layer) and not(callHolds(held)))) and
+  (deviceBack(shell, a, b, r, layer, held) == LeaveFullscreen implies P::canLeaveFullscreen(layer))
 pure def lawBackAfterFullscreenIsTheBackAction(shell: S::Shell, a: A::Assistant, b: B::Browser,
   r: WR::WebsiteRequests, layer: P::PageLayer): bool =
-  deviceBack(shell, a, b, r, P::leaveFullscreen(layer)) == TakeBackAction({ back: backAction(shell, a, b, r) })
+  deviceBack(shell, a, b, r, P::leaveFullscreen(layer), NoCallOrSheet) == TakeBackAction({ back: backAction(shell, a, b, r) })
 pure val layerValues = Set(P::initial, { ...P::initial, shown: true, fullscreen: true })
+pure val heldValues = Set(NoCallOrSheet, CallRinging, CallOnItsScreen, SheetShowing, ReviewOpen)
 ```
 
 ### Back and Home never end a call, answer a sheet or throw away a review
@@ -166,25 +175,42 @@ While a call is ringing, Back does nothing: Margaret answers or declines on
 the call's own screen. While a live call's screen is showing, Back returns to
 where she was and the call goes on in the rail's call tile
 ([calling](../shared/calling.md)). While a sheet is up, a due reminder or
-"Your car is here", Back passes to what is under it, as the rules above
-choose, and the sheet stays until she answers it. While a review is open, of
-a ride, an order, a hire or an application, Back steps back one step of it
-and keeps her draft. Launcher Home, likewise, never ends a call, answers a
-sheet or throws a draft away.
+"Your car is here", Back does exactly what it would do without the sheet,
+and the sheet stays until she answers it. While a review is open, of a ride,
+an order, a hire or an application, Back steps back one step of it and keeps
+her draft. Launcher Home, likewise, never ends a call or answers a sheet:
+moving the notices to Home keeps every due sheet, the car's and whether a
+call is on ([notices](./notices.md)), and Grace's unsent words survive it
+everywhere but Passwords, as the rule after Launcher Home says.
 
 ```quint
-type CallOrSheet = NoCallOrSheet | CallRinging | CallOnItsScreen | SheetShowing | ReviewOpen
-type BackOverCall = BackDoesNothing | BackLeavesTheCallScreen | BackStepsBackInTheReview | BackPassesUnder({ back: BackAction })
-pure def backOverCall(held: CallOrSheet, under: BackAction): BackOverCall =
-  if (held == CallRinging) BackDoesNothing
-  else if (held == CallOnItsScreen) BackLeavesTheCallScreen
-  else if (held == ReviewOpen) BackStepsBackInTheReview
-  else BackPassesUnder({ back: under })
-pure def lawBackNeverEndsACallOrAnswersASheet(held: CallOrSheet, under: BackAction): bool =
-  (backOverCall(held, under) == BackDoesNothing iff held == CallRinging) and
-  (backOverCall(held, under) == BackLeavesTheCallScreen iff held == CallOnItsScreen) and
-  (backOverCall(held, under) == BackStepsBackInTheReview iff held == ReviewOpen) and
-  ((held == SheetShowing or held == NoCallOrSheet) implies backOverCall(held, under) == BackPassesUnder({ back: under }))
+pure def lawBackNeverEndsACallOrAnswersASheet(shell: S::Shell, a: A::Assistant, b: B::Browser,
+  r: WR::WebsiteRequests, layer: P::PageLayer, held: CallOrSheet): bool =
+  val back = deviceBack(shell, a, b, r, layer, held)
+  (held == CallRinging implies back == BackDoesNothing) and
+  (held == CallOnItsScreen implies back == BackLeavesTheCallScreen) and
+  (held == SheetShowing implies back == deviceBack(shell, a, b, r, layer, NoCallOrSheet)) and
+  ((held == ReviewOpen and not(backLeavesFullscreen(shell, layer))) implies back == BackStepsBackInTheReview)
+pure def lawLauncherHomeKeepsCallsAndSheets(n: N::Notices): bool =
+  val home = N::move(n, N::Home, N::Host)
+  home.dueSheet == n.dueSheet and home.carHere == n.carHere and home.inCall == n.inCall and
+    home.susanAlert == n.susanAlert
+pure val nValues = Set(N::initial, { ...N::initial, dueSheet: List("pills"), carHere: true, inCall: true, place: N::Asleep },
+  { ...N::initial, dueSheet: List("pills"), place: N::Background, managed: true })
+```
+
+### Back on a website moves only the history of the tab in front
+
+Each tab keeps its own history. Back on a website steps back in the tab in
+front, or closes a tab a link opened and returns to the tab it came from;
+every other tab keeps its pages and its place in them, so Back never moves
+Margaret around in a tab she is not looking at.
+
+```quint
+pure def keptAsItWas(before: B::Browser, t: B::Tab): bool =
+  before.tabs.some(u => u.id == t.id and u.history == t.history and u.cursor == t.cursor)
+pure def lawBackMovesOnlyTheTabInFront(b: B::Browser): bool =
+  B::canGoBack(b) implies B::goBack(b).tabs.every(t => t.id == b.selected or keptAsItWas(b, t))
 ```
 
 ### Each Back action is one event its guard allows

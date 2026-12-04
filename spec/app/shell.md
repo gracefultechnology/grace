@@ -47,6 +47,10 @@ References: PRD MVP01–06, ANDROID01–10, ENG02–03; prototype `homeCards`,
 ### Startup distinguishes a usable shell from a recoverable startup failure
 
 ```quint
+import ridePlanning as RP from "../concierge/ridePlanning"
+import groceryAndErrands as GE from "../concierge/groceryAndErrands"
+import homeServices as HS from "../concierge/homeServices"
+import calling as CL from "../shared/calling"
 type Readiness = Starting | Ready | StartupFailed | Sleeping
 type Surface = Home | Calendar | Email | Browser | VideoCalling | Reminders | Photos | Documents | Music | Videos
   | Benefits | Rides | Delivery | Services | Passwords | DeviceSettings
@@ -403,6 +407,47 @@ pure def lawLocalCardsWorkOffline(connectivity: Connectivity, glanceIsLive: bool
   not(cardSaysLastUpdated(RemindersCard, connectivity)) and
     cardShowsLive(RemindersCard, connectivity, glanceIsLive) == glanceIsLive and
     not(cardSaysLastUpdated(PasswordsCard, connectivity))
+```
+
+### Offline, the Rides, Delivery, Services and Video calling cards hide every line that says something is happening now
+
+Each of these four cards takes its line from its own glance: [rides](../concierge/ridePlanning.md),
+[delivery](../concierge/groceryAndErrands.md), [services](../concierge/homeServices.md) and
+[video calling](../shared/calling.md). While the tablet is not connected, a line that says something is
+happening now is not shown, and the card says only "Last updated a few minutes ago" in its place:
+for Rides "Your car is here", "On the way", "Car in 6 min" and "Booking your ride…"; for Delivery
+"Arriving 2–4 pm"; for Services "Mike's arrived", "Booking Mike's…", "Cancelling…" and Grace or her
+team calling around; for Video calling "On a call with David" and "Calling David…". Every other line,
+a ride booked for Friday or a missed call included, stays as it was. Online, every line shows.
+
+```quint
+pure def rideLineIsLive(kind: RP::RideGlanceKind): bool =
+  kind == RP::GlanceCarHere or kind == RP::GlanceOnTheWay or kind == RP::GlanceCarComing or kind == RP::GlanceBooking
+pure def deliveryLineIsLive(kind: GE::DeliveryGlanceKind): bool = kind == GE::Arriving
+pure def servicesLineIsLive(kind: HS::ServicesGlanceKind): bool =
+  kind == HS::VisitArrived or kind == HS::BookingPro or kind == HS::CancellingVisit or
+    kind == HS::AskingPros or kind == HS::DeskLooking
+pure def callingLineIsLive(glance: CL::CallingGlance, callWith: str): bool =
+  glance == CL::OnCallWith({ onCallWho: callWith }) or glance == CL::CallingOut({ callingWho: callWith })
+pure def lineShown(connectivity: Connectivity, live: bool): bool = connectivity == Online or not(live)
+pure def lawOfflineRidesShowNoLiveLine(rideKind: RP::RideGlanceKind, connectivity: Connectivity): bool =
+  (connectivity != Online and lineShown(connectivity, rideLineIsLive(rideKind)) implies not(rideLineIsLive(rideKind))) and
+  (connectivity == Online implies lineShown(connectivity, rideLineIsLive(rideKind))) and
+  not(rideLineIsLive(RP::GlanceBooked))
+pure def lawOfflineDeliveryShowsNoLiveLine(deliveryKind: GE::DeliveryGlanceKind, connectivity: Connectivity): bool =
+  (connectivity != Online and lineShown(connectivity, deliveryLineIsLive(deliveryKind)) implies not(deliveryLineIsLive(deliveryKind))) and
+  (connectivity == Online implies lineShown(connectivity, deliveryLineIsLive(deliveryKind)))
+pure def lawOfflineServicesShowNoLiveLine(servicesKind: HS::ServicesGlanceKind, connectivity: Connectivity): bool =
+  (connectivity != Online and lineShown(connectivity, servicesLineIsLive(servicesKind)) implies not(servicesLineIsLive(servicesKind))) and
+  (connectivity == Online implies lineShown(connectivity, servicesLineIsLive(servicesKind))) and
+  not(servicesLineIsLive(HS::VisitBooked))
+pure def lawOfflineCallingShowsNoLiveLine(glance: CL::CallingGlance, callWith: str, connectivity: Connectivity): bool =
+  (connectivity != Online and lineShown(connectivity, callingLineIsLive(glance, callWith)) implies not(callingLineIsLive(glance, callWith))) and
+  (connectivity == Online implies lineShown(connectivity, callingLineIsLive(glance, callWith))) and
+  not(callingLineIsLive(CL::MissedCallFrom({ missedWho: callWith }), callWith))
+pure val callWithValues = Set("david", "susan")
+pure val glanceValues = Set(CL::OnCallWith({ onCallWho: "david" }), CL::CallingOut({ callingWho: "david" }),
+  CL::MissedCallFrom({ missedWho: "david" }), CL::CallableFaces)
 ```
 
 ## Story: Keep control through interruptions
