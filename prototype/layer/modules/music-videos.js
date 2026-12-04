@@ -28,7 +28,7 @@ const RADIO_WORDS = {
   starting: 'Starting…',
   playing: 'Playing',
   paused: 'Paused',
-  pausedForCall: 'Paused for call',
+  pausedForCall: 'Paused for a call',
   pausedForVideo: 'Paused for video',
   failed: 'This station isn’t working',
 };
@@ -58,8 +58,10 @@ const clips = () => library.list.filter((video) => video.kind === 'clip');
 const isNew = (video) => video.kind === 'clip' && !video.seen;
 const newestClip = () => clips().find((video) => !video.seen) || clips()[0] || null;
 const minutes = (seconds) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
-const whenOf = (video) => video.kind === 'clip' ? `${video.from} · ${video.day}` : `Added by ${video.from}`;
+const whenOf = (video) => `${video.from} · ${video.kind === 'clip' ? video.day : `${Math.floor(video.seconds / 60)} minutes`}`;
+const NEW_DOT = '<span role="img" aria-label="New" style="display:inline-block;width:12px;height:12px;margin-left:10px;border-radius:50%;background:var(--gx-unread);vertical-align:middle"></span>';
 const captionAt = (video, at) => (video.captions || []).filter(([from]) => at >= from).map(([, line]) => line).pop() || '';
+const callable = (video) => video.kind === 'clip' && !!LAYER.need('calling') && LAYER.need('calling').helpers().includes(video.from);
 const nextAfter = (video) => library.list[(library.list.indexOf(video) + 1) % library.list.length];
 
 function stationTile(id, size) {
@@ -215,7 +217,6 @@ moduleStyle.textContent = `
 .gx-mv-vgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:22px 18px}
 .gx-mv-vt{display:block;padding:0;border:0;background:none;text-align:left;cursor:pointer;font-family:Figtree,Arial,sans-serif}
 .gx-mv-vt .gx-mv-frame{position:relative;height:190px;border-radius:18px;overflow:hidden;box-shadow:0 2px 10px color-mix(in oklch,var(--gx-shade) 12%,transparent)}
-.gx-mv-vt .gx-mv-dot{position:absolute;right:14px;top:14px;width:16px;height:16px;box-shadow:0 0 0 3px var(--gx-background)}
 .gx-mv-vt .a-ttl{font-size:22px;line-height:28px;margin-top:12px}
 .gx-mv-vt .a-sub{display:flex;align-items:center;gap:10px}
 .gx-mv-player{display:flex;flex-direction:column;align-items:center;gap:18px}
@@ -242,9 +243,9 @@ function radioRow({ online, onCard }) {
 
 LAYER.card('music', {
   glance: ({ online }) => {
-    const dimRow = (mark) => radioRow({ online: false, onCard: true }).replace('class="lpanel gx-mv-row"', 'class="lpanel gx-mv-row" style="opacity:.55"').replace(/<\/div>$/, `<span class="gx-mv-round" aria-hidden="true">${mark}</span></div>`);
+    const dimRow = (mark) => radioRow({ online: false, onCard: true }).replace('class="lpanel gx-mv-row"', 'class="lpanel gx-mv-row" style="opacity:.55"').replace(/<\/div>$/, mark ? `<span class="gx-mv-round" aria-hidden="true">${mark}</span></div>` : '</div>');
     if (radio.directory === 'reaching') return { status: 'Trying again…', body: dimRow(LAYER.ui.spinner()) };
-    if (radio.directory !== 'ready') return { status: 'Can’t reach the radio', body: dimRow(axi('retry', 28, 2.4)) + LAYER.ui.quietLine('Open Music to try again', 'retry') };
+    if (radio.directory !== 'ready') return { status: 'Can’t reach the radio', body: dimRow('') + LAYER.ui.quietLine('Open Music to try again', 'retry') };
     const status = online ? RADIO_WORDS[radio.status] : 'Radio needs the internet';
     return { status, body: radioRow({ online, onCard: true }), label: `Music: ${status}, ${station(radio.station).name}` };
   },
@@ -255,7 +256,7 @@ LAYER.card('videos', {
   glance: ({ online }) => {
     if (!library.setUp) return LAYER.ui.notSetUpCard();
     const video = newestClip();
-    if (!video) return { status: 'No videos yet', body: LAYER.ui.quietLine('Videos your family sends will appear here.', 'film') };
+    if (!video) return { status: 'No videos yet', body: LAYER.ui.ghost(false, 1) + LAYER.ui.quietLine('Videos your family sends will appear here.', 'film') };
     const status = !video.seen && online ? `New from ${video.from}` : `${video.from} · ${video.day}`;
     const body = `<div class="lpanel gx-mv-row gx-mv-card"><span class="gx-mv-thumb">${poster(video)}<span class="gx-mv-play">${axi('play', 22, 2.4)}</span></span><span class="gx-mv-text"><b>${esc(video.title)}</b></span>${!video.seen ? '<span class="gx-mv-dot" aria-hidden="true"></span>' : ''}<span class="gx-mv-face">${LAYER.avatar(video.from, 40)}</span></div>`;
     return { status, body, label: `Videos: ${status}, ${video.title}` };
@@ -312,13 +313,13 @@ LAYER.view('music', {
 function videoList() {
   if (!library.setUp) return LAYER.ui.notSetUpPage('film');
   if (!library.list.length) return LAYER.ui.empty({ icon: 'film', title: 'No videos yet', line: 'Videos your family sends will appear here.' });
-  return `<div class="gx-mv-vgrid">${library.list.map((video) => `<button class="gx-mv-vt" data-ax="gx-video-open:${video.id}" data-t="v-${video.id}" aria-label="${esc(`${video.title}, ${whenOf(video)}${isNew(video) ? ', new' : ''}`)}"><span class="gx-mv-frame" style="display:block">${poster(video, 64)}<span class="gx-mv-play">${axi('play', 22, 2.4)}</span>${isNew(video) ? '<span class="gx-mv-dot"></span>' : ''}</span><div class="a-ttl">${esc(video.title)}</div><div class="a-sub">${LAYER.avatar(video.from, 30)}${esc(video.kind === 'clip' ? `${video.from} · ${video.day}` : `${Math.floor(video.seconds / 60)} minutes · added by ${video.from}`)}</div></button>`).join('')}</div>`;
+  return `<div class="gx-mv-vgrid">${library.list.map((video) => `<button class="gx-mv-vt" data-ax="gx-video-open:${video.id}" data-t="v-${video.id}" aria-label="${esc(`${video.title}, ${whenOf(video)}${isNew(video) ? ', new' : ''}`)}"><span class="gx-mv-frame" style="display:block">${poster(video, 64)}<span class="gx-mv-play">${axi('play', 22, 2.4)}</span></span><div class="a-ttl">${esc(video.title)}${isNew(video) ? NEW_DOT : ''}</div><div class="a-sub">${LAYER.avatar(video.from, 30)}${esc(whenOf(video))}</div></button>`).join('')}</div>`;
 }
 
 function videoPlayer(video) {
   const caption = library.captions && !library.ended ? captionAt(video, library.at) : '';
   const next = nextAfter(video);
-  const end = library.ended ? `<div class="gx-mv-end"><button class="a-btn prom" data-ax="gx-video-again" data-t="video-again">${axi('retry', 24, 2.2)}Watch again</button>${next && next !== video ? `<button class="a-btn" data-ax="gx-video-open:${next.id}" data-t="video-next"><span class="gx-mv-mini">${poster(next, 24)}</span>Next: ${esc(next.title)}</button>` : ''}</div>` : '';
+  const end = library.ended ? `<div class="gx-mv-end"><button class="a-btn prom" data-ax="gx-video-again" data-t="video-again">${axi('retry', 24, 2.2)}Watch again</button>${next && next !== video ? `<button class="a-btn" data-ax="gx-video-open:${next.id}" data-t="video-next"><span class="gx-mv-mini">${poster(next, 24)}</span>Next: ${esc(next.title)}</button>` : ''}${callable(video) ? `<button class="a-btn" data-ax="gx-photo-call:${esc(video.from)}" data-t="video-call">${axi('video', 22, 2.2)}Video call ${esc(video.from)}</button>` : ''}</div>` : '';
   const percent = Math.min(100, (library.at / video.seconds) * 100).toFixed(1);
   const controls = `<div class="gx-mv-controls"><button class="a-btn prom" data-ax="gx-video-toggle" data-t="video-play" aria-label="${library.running ? 'Pause' : 'Play'}" style="width:64px;padding:0;justify-content:center">${axi(library.running ? 'pause' : 'play', 26, 2.4)}</button><span class="gx-mv-bar" role="progressbar" aria-label="Played" aria-valuemin="0" aria-valuemax="${video.seconds}" aria-valuenow="${Math.round(library.at)}"><i style="width:${percent}%"></i></span><span class="gx-mv-time">${minutes(library.at)} / ${minutes(video.seconds)}</span><button class="a-btn" role="switch" data-ax="gx-video-captions" data-t="video-captions" aria-checked="${library.captions}">${axi('cc', 24, 2)}Captions<span class="a-sw${library.captions ? '' : ' off'}" aria-hidden="true" style="margin-left:6px"></span></button></div>`;
   return `<div class="gx-mv-player"><div class="gx-mv-screen" role="img" aria-label="${esc(video.title)}">${poster(video, 120)}${caption ? `<span class="gx-mv-caption" aria-live="polite">${esc(caption)}</span>` : ''}${end}</div>${library.ended ? '' : controls}</div>`;
@@ -339,7 +340,7 @@ LAYER.view('videos', {
   },
   state: () => {
     const video = library.open && videoById(library.open);
-    if (video) return `Videos: watching "${video.title}" (${whenOf(video)}), ${minutes(library.at)} of ${minutes(video.seconds)}, ${library.ended ? 'finished; Watch again (video-again) and Next (video-next) on screen' : library.running ? 'playing' : 'paused'}, captions ${library.captions ? 'on' : 'off'} (video-captions).`;
+    if (video) return `Videos: watching "${video.title}" (${whenOf(video)}), ${minutes(library.at)} of ${minutes(video.seconds)}, ${library.ended ? `finished; Watch again (video-again), Next (video-next)${callable(video) ? ` and Video call ${video.from} (video-call)` : ''} on screen` : library.running ? 'playing' : 'paused'}, captions ${library.captions ? 'on' : 'off'} (video-captions).`;
     return `Videos: ${library.list.map((entry) => `${entry.id} "${entry.title}" (${whenOf(entry)}${isNew(entry) ? ', new' : ''})`).join('; ')}. Tiles: v-<id>.`;
   },
 });
@@ -447,9 +448,8 @@ LAYER.canned((text) => {
   if (/\b(video|videos|clip|watch)\b/.test(text) && !/video ?call|\bcall\b/.test(text)) {
     if (!library.setUp) {
       LAYER.open('videos');
-      if (LAYER.setupAsked('videos')) return 'Videos isn’t set up yet. Susan’s phone has your message about it.';
-      X.guide = { target: 'ask-setup', kind: 'instruction', title: 'Tap Ask Susan to set this up' };
-      return 'Videos isn’t set up yet. You can ask Susan to set it up.';
+      if (!LAYER.setupAsked('videos')) X.guide = { target: 'ask-setup', kind: 'instruction', title: 'Tap Ask Susan to set this up' };
+      return LAYER.notSetUpSaid('videos');
     }
     const named = library.list.find((entry) => entry.title.toLowerCase().split(/\W+/).some((word) => word.length > 3 && !['plays', 'with', 'from'].includes(word) && text.includes(word)));
     const video = named || newestClip();

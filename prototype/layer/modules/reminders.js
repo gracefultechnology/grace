@@ -26,11 +26,9 @@ remindersStyle.textContent = `
 #awin .gx-rem-acts{display:flex;flex-direction:column;gap:16px;margin-top:22px}
 #awin .gx-rem-status{display:flex;align-items:center;gap:16px;min-height:72px;padding:0 24px;border-radius:22px;background:var(--gx-ok-soft);font:600 24px/30px Figtree,Arial,sans-serif;color:var(--gx-foreground)}
 #awin .gx-rem-status .a-btn{margin:0 0 0 auto}
-#awin .gx-rem-quiet{display:flex;align-items:center;gap:16px;width:100%;min-height:64px;padding:0 24px;border:1px solid var(--gx-border);border-radius:20px;background:var(--gx-background);font:600 22px/28px Figtree,Arial,sans-serif;color:var(--gx-foreground);text-align:left;text-decoration:none;cursor:pointer}
-#awin .gx-rem-quiet span{text-decoration:none}
-#awin .gx-rem-quiet>span:first-child{display:flex;color:var(--gx-muted-foreground)}
-#awin .gx-rem-quiet.warn{color:var(--gx-destructive)}
-#awin .gx-rem-quiet.warn>span:first-child{color:var(--gx-destructive)}
+#awin .gx-rem-more{display:flex;align-items:center;gap:16px}
+#awin .gx-rem-more .a-btn{margin:0}
+#awin .gx-rem-more .a-btn.gx-rem-red{background:transparent!important;color:var(--gx-destructive)!important;box-shadow:none!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
 #awin .a-row .gx-rem-did{height:64px;min-width:64px;margin:0 0 0 auto;padding:0 22px;border-radius:32px;flex:none}
 `;
 document.head.append(remindersStyle);
@@ -69,7 +67,6 @@ const LOW_DAYS = 7;
 const CAREGIVER = 'Susan';
 
 const R = {
-  moved: {},
   unanswered: {},
   medicines: {
     lisinopril: { name: 'Lisinopril', dose: '10 mg', startOfDay: 7 },
@@ -145,7 +142,7 @@ function occurrencesOn(day, plans = R.plans) {
     for (const at of plan.times) {
       if (sameD(day, D0) && (plan.notToday || []).includes(at)) continue;
       const id = occurrenceId(plan, at);
-      list.push({ id, plan, at, day, due: sameD(day, D0) && R.moved[id] !== undefined ? R.moved[id] : at });
+      list.push({ id, plan, at, day, due: at });
     }
   }
   return list.sort((a, b) => a.at - b.at);
@@ -178,7 +175,7 @@ function knownSince(tabletOnline) {
 function familyReceipt(occurrence) {
   const family = R.family;
   if (!family || family.planId !== occurrence.plan.id || occurrence.plan.addedBy !== CAREGIVER) return null;
-  if (family.state === 'Told') return `Grace will tell ${herName()}`;
+  if (family.state === 'Told') return family.shownAt !== undefined ? `On ${herName()}’s screen now · ${tLab(family.shownAt)}` : `Grace will tell ${herName()}`;
   if (family.state === 'Kept') return `${herName()} kept it · ${tLab(family.at)}`;
   return family.state === 'TakenOff' ? null : `${herName()} saw it · ${tLab(family.at)}`;
 }
@@ -249,12 +246,18 @@ function lowMedicines(ids) {
   });
 }
 
+const pharmacyReady = () => {
+  const concierge = LAYER.need('concierge');
+  return !concierge || !!concierge.setup.delivery.pharmacy;
+};
+
 function refillWords(medId) {
   const refills = LAYER.need('refills');
   const said = refills && refills.state ? refills.state(medId) : null;
   if (said) return said;
   const days = daysLeft(medId);
-  return days === 1 ? '1 day left' : `${days} days left`;
+  const left = days === 1 ? '1 day left' : `${days} days left`;
+  return pharmacyReady() ? left : `${left} · Refill isn’t set up`;
 }
 
 function pillPhoto(size) {
@@ -311,7 +314,7 @@ function answerable(plan) {
 
 function spokenLine(occurrence) {
   const medicines = occurrence.plan.medIds.map((id) => R.medicines[id]).filter(Boolean).map((medicine) => medicine.name.toLowerCase());
-  if (R.laters[occurrence.id]) return occurrence.plan.kind === 'Medicine' ? `Did you take your ${occurrence.plan.title.toLowerCase()}?` : `It’s time for ${occurrence.plan.title.toLowerCase()}.`;
+  if (R.laters[occurrence.id]) return occurrence.plan.kind === 'Medicine' ? `Did you take your ${occurrence.plan.title.toLowerCase()}?` : `It’s time for your ${occurrence.plan.title.toLowerCase()}.`;
   return `Margaret, it’s time for your ${occurrence.plan.title.toLowerCase()}${medicines.length ? `: ${listWords(medicines)}` : ''}.`;
 }
 
@@ -397,7 +400,8 @@ function glance() {
   const status = focus.state === 'Pending' ? `Next at ${tLab(focus.at)}` : open.some((occurrence) => occurrence.state === 'Missed') ? `${open.length} not done yet` : tabletWord(focus);
   const next = list.find((occurrence) => occurrence !== focus && occurrence.state === 'Pending');
   const line = next ? `Next: ${tLab(next.at)} ${next.plan.title}` : 'Last one today';
-  const word = medicineLines(focus.plan).map((text) => text.split(' ')[0]).join(' · ');
+  const others = open.filter((occurrence) => occurrence !== focus);
+  const word = others.length === 1 ? `Also ${tLab(others[0].at)} ${others[0].plan.title}` : others.length > 1 ? `Also ${others.length} more` : medicineLines(focus.plan).map((text) => text.split(' ')[0]).join(' · ');
   const compact = G.HM.cmp;
   return { status, body: cardPanel(focus, word, compact) + (compact ? '' : LAYER.ui.quietLine(line, 'bell')) };
 }
@@ -426,7 +430,12 @@ const refillAsked = (medId) => {
   const refills = LAYER.need('refills');
   return !!(refills && refills.busy && refills.busy(medId));
 };
-const refillButton = (medId) => (refillAsked(medId) ? '' : `<button class="a-btn" style="margin-left:auto" data-ax="gx-rem-refill:${esc(medId)}">${axi('pill', 22, 2.2)}Refill</button>`);
+const refillButton = (medId) => {
+  if (refillAsked(medId)) return '';
+  if (pharmacyReady()) return `<button class="a-btn" style="margin-left:auto" data-ax="gx-rem-refill:${esc(medId)}">${axi('pill', 22, 2.2)}Refill</button>`;
+  if (LAYER.setupAsked('delivery')) return `<span class="a-s" style="margin-left:auto;white-space:nowrap">Susan’s phone has it</span>`;
+  return `<button class="a-btn" style="margin-left:auto" data-ax="gx-ask-setup:delivery:basket" data-t="rem-ask-setup">Ask Susan to set this up</button>`;
+};
 
 function refillRows(ids) {
   return lowMedicines(ids).map((id) => `<div class="a-row" data-t="rem-refill-${esc(id)}">${tile({ kind: 'Medicine', photo: false }, 56)}<div style="min-width:0"><div class="a-ttl">${esc(R.medicines[id].name)}</div><div class="a-sub">${esc(refillWords(id))}</div></div>${refillButton(id)}</div>`).join('');
@@ -469,13 +478,6 @@ function detailRow(icon, text, extra) {
   return `<div style="display:flex;align-items:center;gap:16px;margin-top:16px" class="a-b"><span style="color:var(--gx-primary);display:flex;flex:none">${axi(icon, 28, 2)}</span><span style="min-width:0">${esc(text)}</span>${extra || ''}</div>`;
 }
 
-function todayLineOf(occurrence) {
-  if (occurrence.state === 'Pending') return { icon: 'clock', text: `Next at ${tLab(occurrence.at)}` };
-  const word = tabletWord(occurrence);
-  const icon = occurrence.state === 'Done' || occurrence.state === 'Skipped' ? 'check' : 'clock';
-  return { icon, text: `${tLab(occurrence.at)} · ${word.charAt(0).toLowerCase()}${word.slice(1)}` };
-}
-
 function detailView(plan) {
   const open = answerable(plan);
   const todays = today().filter((occurrence) => occurrence.plan === plan);
@@ -483,14 +485,10 @@ function detailView(plan) {
   const canSkip = todays.some((occurrence) => occurrence.state === 'Pending' || isOpen(occurrence));
   const medicines = medicineLines(plan);
   const rows = [
-    detailRow('clock', scheduleWords(plan)),
+    detailRow('repeat', scheduleWords(plan)),
     medicines.length ? detailRow('pill', medicines.join(' · ')) : '',
     detailRow('bell', 'Grace says it out loud'),
     plan.tellCaregiver ? detailRow('users', `Tell ${CAREGIVER} if it’s not done`) : '',
-    ...todays.filter((occurrence, index) => occurrence.state !== 'Pending' || todays.findIndex((entry) => entry.state === 'Pending') === index).map((occurrence) => {
-      const line = todayLineOf(occurrence);
-      return detailRow(line.icon, line.text);
-    }),
     ...lowMedicines(plan.medIds).map((id) => detailRow('pill', `${R.medicines[id].name} · ${refillWords(id)}`, refillButton(id))),
   ].join('');
   const photo = plan.photo ? `<div style="flex:none;margin-top:16px">${tile(plan, 140)}</div>` : '';
@@ -498,14 +496,12 @@ function detailView(plan) {
   const main = open
     ? `<button class="a-btn prom gx-rem-main" data-ax="gx-rem-done:${esc(open.id)}" data-t="rem-done">${axi('check', 24, 2.4)}I did it</button>`
     : lastDone ? `<div class="gx-rem-status" role="status" data-t="rem-status"><span style="display:flex;color:var(--gx-ok)">${axi('check', 28, 3)}</span><span>${esc(tabletWord(lastDone))}</span>${undo}</div>` : '';
-  const quiet = (key, target, icon, label, warn) => `<button class="gx-rem-quiet${warn ? ' warn' : ''}" data-ax="${key}" data-t="${target}"><span>${axi(icon, 24, 2.2)}</span><span>${label}</span></button>`;
-  const actions = [
-    main,
-    canSkip ? quiet(`gx-rem-skip:${esc(plan.id)}`, 'rem-skip', 'x', 'Not today') : '',
-    quiet(`gx-rem-edit:${esc(plan.id)}`, 'rem-edit', 'pencil', 'Edit'),
-    quiet(`gx-rem-delete:${esc(plan.id)}`, 'rem-delete', 'trash', 'Delete', true),
+  const secondary = [
+    canSkip ? `<button class="a-btn" data-ax="gx-rem-skip:${esc(plan.id)}" data-t="rem-skip">${axi('x', 22, 2.2)}Not today</button>` : '',
+    `<button class="a-btn" data-ax="gx-rem-edit:${esc(plan.id)}" data-t="rem-edit">${axi('pencil', 22, 2.2)}Edit</button>`,
+    `<button class="a-btn gx-rem-red" data-ax="gx-rem-delete:${esc(plan.id)}" data-t="rem-delete">${axi('trash', 22, 2.2)}Delete</button>`,
   ].join('');
-  return `<div class="a-panel" style="padding-top:8px;display:flex;gap:24px;align-items:flex-start"><div style="flex:1;min-width:0">${rows}</div>${photo}</div><div class="gx-rem-acts">${actions}</div>`;
+  return `<div class="a-panel" style="padding-top:8px;display:flex;gap:24px;align-items:flex-start"><div style="flex:1;min-width:0">${rows}</div>${photo}</div><div class="gx-rem-acts">${main}<div class="gx-rem-more">${secondary}</div></div>`;
 }
 
 function blankForm() {
@@ -739,9 +735,8 @@ function addDraft() {
 }
 
 function dueNow(occurrence) {
-  if (R.outcomes[occurrence.id] && R.outcomes[occurrence.id].state === 'Done') return;
-  for (const key of [R.outcomes, R.snoozes, R.laters, R.setAside, R.unanswered]) delete key[occurrence.id];
-  R.moved[occurrence.id] = quarterBefore(now());
+  if (R.outcomes[occurrence.id]) return;
+  for (const key of [R.snoozes, R.laters, R.setAside, R.unanswered]) delete key[occurrence.id];
   R.asked[occurrence.id] = true;
   R.showing = null;
 }
@@ -757,14 +752,16 @@ function medicinePlan(asked, addedBy) {
   return { plan, added: true };
 }
 
+const PILL_TIMES = [[660, 'Breakfast pills'], [900, 'Lunch pills'], [1080, 'Afternoon pills'], [1440, 'Evening pills']];
+
 function nextPills() {
-  const medicines = today().filter((occurrence) => occurrence.plan.kind === 'Medicine');
-  const seededMorning = medicines.find((occurrence) => R.outcomes[occurrence.id] && R.outcomes[occurrence.id].seeded);
-  if (seededMorning && !medicines.some((occurrence) => occurrence.state !== 'Done')) {
-    delete R.outcomes[seededMorning.id];
-    seededMorning.state = stateOf(seededMorning);
-  }
-  return medicines.find((occurrence) => isOpen(occurrence) && occurrence.id in R.asked) || medicines.find(isOpen) || medicines.find((occurrence) => occurrence.state === 'Pending') || null;
+  const medicines = () => today().filter((occurrence) => occurrence.plan.kind === 'Medicine');
+  const open = medicines().find((occurrence) => isOpen(occurrence) && occurrence.id in R.asked) || medicines().find(isOpen);
+  if (open) return open;
+  const at = quarterBefore(now());
+  if (R.plans.some((plan) => plan.id === 'pillsNow')) return null;
+  R.plans.push({ id: 'pillsNow', title: PILL_TIMES.find(([until]) => at < until)[1], kind: 'Medicine', times: [at], repeat: { kind: 'Daily' }, medIds: ['metformin'], photo: true, tellCaregiver: true, since: +D0 });
+  return medicines().find((occurrence) => occurrence.plan.id === 'pillsNow') || null;
 }
 
 function pillsAreDue() {
@@ -832,6 +829,7 @@ LAYER.notice('reminder-family', {
   when: () => {
     const plan = R.family && R.family.state === 'Told' && planOf(R.family.planId);
     if (!plan) return null;
+    if (X.online && R.family.shownAt === undefined) R.family.shownAt = now();
     const twin = R.plans.find((entry) => entry !== plan && entry.title.toLowerCase() === plan.title.toLowerCase());
     const line = twin ? `You already have ${twin.title} at ${listWords(twin.times.map(tLab))}. Keep both?` : R.family.line;
     return { t: `${CAREGIVER} added a reminder: ${R.family.title}`, l: line, i: axi('bell', 30, 2.2), b: [[twin ? 'Keep both' : 'Keep it', 'gx-rem-family-keep', 1], ['Take it off', 'gx-rem-family-off']], x: 'none' };
@@ -866,7 +864,7 @@ act('undodone', (id) => {
   delete R.outcomes[id];
   R.undo = null;
   closeNotice();
-  G.axTell(`Margaret undid “${occurrence.plan.title}” (${tLab(occurrence.at)}); it is not marked done.`, `You undid ${occurrence.plan.title.toLowerCase()}.`);
+  G.axTell(`Margaret undid “${occurrence.plan.title}” (${tLab(occurrence.at)}); it is not marked done.`, `${occurrence.plan.title} ${/s$/.test(occurrence.plan.title) ? 'aren’t' : 'isn’t'} marked done anymore.`);
 });
 act('done', (id) => {
   const occurrence = findOccurrence(id);
@@ -1325,7 +1323,15 @@ LAYER.hook('canned', (original) => (text) => {
   return laterReply(lower) || draftReply(lower, String(text)) || missedReply(lower) || original(text);
 });
 
+function whatNowHere() {
+  if (R.form) return 'Say or type what to remind you about, then tap Save.';
+  const plan = R.detail && planOf(R.detail);
+  if (plan) return answerable(plan) ? `You’re looking at ${plan.title}. Tap I did it once it’s done.` : `You’re looking at ${plan.title}. Tap Reminders to go back.`;
+  return 'You’re in Reminders. Tap I did it on one you’ve done, or tap Add for a new one.';
+}
+
 LAYER.canned((lower, text) => {
+  if (S.view === 'reminders' && /\bwhat (do i do|now|next|should i do)\b/.test(lower)) return whatNowHere();
   if (/remind me|glasses/.test(lower)) {
     const form = draftFromWords(text);
     if (!form || !form.title) return 'What should I remind you about?';
@@ -1347,7 +1353,7 @@ LAYER.canned((lower, text) => {
       return tapHere;
     }
     const done = named.length < today().length && [...named].reverse().find((occurrence) => occurrence.state === 'Done');
-    if (done) return `Your ${done.plan.title.toLowerCase()} ${/s$/.test(done.plan.title) ? 'are' : 'is'} already marked done at ${tLab(R.outcomes[done.id].at)}.`;
+    if (done) return `You already ${done.plan.kind === 'Medicine' ? 'took' : 'did'} your ${done.plan.title.toLowerCase()}, at ${tLab(R.outcomes[done.id].at)}.`;
     return 'I don’t see that one due right now.';
   }
   if (/did i take|my pills|my medicine/.test(lower)) {

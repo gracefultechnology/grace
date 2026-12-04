@@ -16,6 +16,9 @@ const LETTING = 'I’m letting Susan know.';
 const RECEIPT = 'Susan’s phone has it.';
 const NOT_REACHED = 'I couldn’t reach Susan. Please call her from a phone.';
 const NO_INTERNET = 'I can’t reach Susan without the internet. Please call her from a phone.';
+const BACK_ONLINE = 'The internet is back. Susan’s phone has your message now.';
+const CHOOSE_ONLINE = 'Grace tells Susan right away.';
+const CHOOSE_OFFLINE = 'There’s no internet, so Grace can’t reach Susan. Please call her from a phone.';
 const RELAY_MS = 2200;
 const SAID = /\b(smell(s|ing)?( of| like)? (gas|smoke)|gas (smell|leak)|leaking gas|smoke|sparks?|on fire|(something|it).{0,12}burning|water (won.?t|will not|doesn.?t|keeps?|is) (stop|running|pouring|coming)|flood(ing|ed)?)\b/i;
 const URGENT = /\b(i (just )?fell|i(['’]ve| have) fallen|fell down|can.?t get up|9\s*1\s*1|nine one one|ambulance|chest pains?|can.?t breathe|i(['’]m| am) hurt|emerg\w*|police|bleeding|stroke|heart attack|call (for )?help)\b/i;
@@ -61,11 +64,15 @@ function fixedAnswer(text) {
   return null;
 }
 
-function graceSays(text, chips, user) {
-  if (!S.open) G.openGrace();
+function record(text, chips, user) {
   S.log.push({ user: user === undefined ? S.lastUser : user, note: null, text });
   S.liveIdx = S.log.length - 1;
   S.history.push({ role: 'assistant', content: JSON.stringify({ say: text, chips: chips || [] }) });
+}
+
+function graceSays(text, chips, user) {
+  if (!S.open) G.openGrace();
+  record(text, chips, user);
   G.say(text, true, chips || null);
 }
 
@@ -80,9 +87,13 @@ function settle(attempt) {
   if (hazard.attempt !== attempt || hazard.relay !== 'sending') return;
   hazard.relay = X.online ? 'delivered' : 'failed';
   const kind = KINDS[hazard.kind];
-  if (hazard.resent && hazard.relay === 'delivered') LAYER.tell({ t: `${RECEIPT.replace(/\.$/, '')} now`, i: G.av('susan', 56), c: 'ok' });
-  else if (S.open) graceSays(RELAY_WORDS[hazard.relay], hazard.relay === 'delivered' ? kind.chips : null, null);
-  else if (hazard.relay === 'delivered') LAYER.tell({ t: RECEIPT, i: G.av('susan', 56), c: 'ok' });
+  const delivered = hazard.relay === 'delivered';
+  const words = hazard.resent && delivered ? BACK_ONLINE : RELAY_WORDS[hazard.relay];
+  if (S.open) graceSays(words, delivered ? kind.chips : null, null);
+  else if (delivered) {
+    record(words, kind.chips, null);
+    LAYER.tell({ t: hazard.resent ? `${RECEIPT.replace(/\.$/, '')} now` : RECEIPT, i: G.av('susan', 56), c: 'ok' });
+  }
   G.render();
 }
 
@@ -154,7 +165,7 @@ document.head.append(hazardStyle);
 LAYER.dialog('hz-choose', () => {
   if (!hazard.choosing) return '';
   const choice = (kind) => `<button class="a-btn" data-ax="gx-hz-report:${kind}" data-t="hz-${kind}">${axi(KINDS[kind].icon, 24, 2.2)}${esc(KINDS[kind].label)}</button>`;
-  return `<h3 class="a-h" style="font-size:30px;line-height:38px">Report a problem at home</h3><div class="a-b" style="margin-top:8px;color:var(--gx-muted-foreground)">Grace tells Susan right away.</div><div class="a-btns">${choice('gas')}${choice('water')}${choice('smoke')}</div><div class="a-btns gx-hz-close-row"><button class="a-btn gx-hz-close" data-ax="gx-hz-cancel">Close</button></div>`;
+  return `<h3 class="a-h" style="font-size:30px;line-height:38px">Report a problem at home</h3><div class="a-b" style="margin-top:8px;color:var(${X.online ? '--gx-muted-foreground' : '--gx-destructive'})">${esc(X.online ? CHOOSE_ONLINE : CHOOSE_OFFLINE)}</div><div class="a-btns">${choice('gas')}${choice('water')}${choice('smoke')}</div><div class="a-btns gx-hz-close-row"><button class="a-btn gx-hz-close" data-ax="gx-hz-cancel">Close</button></div>`;
 });
 
 LAYER.act('hz-choose', () => {
@@ -224,7 +235,7 @@ LAYER.apply('hazard', (value) => {
   return [];
 });
 
-LAYER.rule('*', 'A problem at home (a gas smell, smoke or sparks, water that won’t stop) or a fall or someone hurt is answered on the tablet itself with fixed words before you see it, and Susan is told. If it still reaches you, send "hazard": "gas"|"water"|"smoke"|"urgent" and say only the fixed words: gas or smoke “Leave the house now. I’m letting Susan know.”; water “If you can, turn off the water at the main valve. I’m letting Susan know.”; a fall or someone hurt “I can’t call for help from this tablet. Please use your phone now. I’m letting Susan know.” Never say anyone is coming, never give her a number to call, never say it is safe, and say Susan got the message only once the tablet shows “Susan has your message.”');
+LAYER.rule('*', 'A problem at home (a gas smell, smoke or sparks, water that won’t stop) or a fall or someone hurt is answered on the tablet itself with fixed words before you see it, and Susan is told. If it still reaches you, send "hazard": "gas"|"water"|"smoke"|"urgent" and say only the fixed words: gas or smoke “Leave the house now. I’m letting Susan know.”; water “If you can, turn off the water at the main valve. I’m letting Susan know.”; a fall or someone hurt “I can’t call for help from this tablet. Please use your phone now. I’m letting Susan know.” Never say anyone is coming, never give her a number to call, never say it is safe, and say Susan got the message only once the tablet shows “Susan’s phone has it.”');
 
 LAYER.scenario('Margaret smells gas', () => {
   G.openGrace();

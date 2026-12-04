@@ -275,7 +275,32 @@ const statementPaper = (when) => ({
   spoken: () => `This is your Riverside Bank statement, from ${when}. Your checking balance is $2,140.18.`,
 });
 
-const scanPaper = (when, want) => (want === 'statement' ? statementPaper(when) : {
+const letterPaper = (when) => ({
+  from: '',
+  kind: 'Scan',
+  paper: 'ssaLetter',
+  title: 'Social Security letter',
+  scan: true,
+  read: false,
+  gist: () => 'A Social Security benefit letter for Margaret Hill · $1,412.00 a month in 2026',
+  pages: () => [`${pageHead('var(--gx-info)', 'Social Security Administration', 'Your benefit letter · Margaret Hill')}${line('Monthly benefit for 2026', '$1,412.00')}${line('Letter date', when)}${bars([90, 70, 80])}`],
+  spoken: () => 'This is your Social Security benefit letter. Your benefit is $1,412.00 a month in 2026.',
+});
+
+const heatingPaper = (when) => ({
+  from: '',
+  kind: 'Scan',
+  paper: 'heatingBill',
+  title: 'Heating bill',
+  scan: true,
+  read: false,
+  gist: () => 'An Ohio Gas heating bill for Margaret Hill · $148.62 due Dec 18',
+  pages: () => [`${pageHead('var(--gx-warn)', 'Ohio Gas', 'Heating bill · Margaret Hill')}${line('Account ••7734', '48 Elm Street')}${line('Amount due Dec 18', '$148.62')}${line('Bill date', when)}${bars([70, 90, 60])}`],
+  spoken: () => 'This is your Ohio Gas heating bill. $148.62 is due on December 18.',
+});
+
+const WANT_PAPERS = { statement: statementPaper, 'Social Security letter': letterPaper, 'Heating bill': heatingPaper };
+const scanPaper = (when, want) => (WANT_PAPERS[want] ? WANT_PAPERS[want](when) : {
   from: '',
   kind: 'Scan',
   paper: 'receipt',
@@ -286,7 +311,11 @@ const scanPaper = (when, want) => (want === 'statement' ? statementPaper(when) :
   pages: () => [`<div style="font:700 18px/26px ui-monospace,Menlo,monospace;text-align:center">MAIN ST PHARMACY</div><div style="font:500 16px/24px ui-monospace,Menlo,monospace;text-align:center;color:var(--gx-site-muted)">214 Main St · ${esc(when)}</div>${line('Medicine', '$8.00')}${line('Cough drops', '$3.49')}${line('Tax', '$0.81')}${line('Total paid', '$12.30')}`],
   spoken: () => `This is a receipt from Main St Pharmacy, from ${when}. You paid $12.30. Nothing is due.`,
 });
-const SCAN_WANTS = { statement: { title: 'Scan your bank statement', back: 'Benefits', view: 'benefits', name: 'Bank statement', sees: 'a bank statement' } };
+const SCAN_WANTS = {
+  statement: { title: 'Scan your bank statement', back: 'Benefits', view: 'benefits', name: 'Bank statement', sees: 'a bank statement' },
+  'Social Security letter': { title: 'Scan your Social Security letter', back: 'Benefits', view: 'benefits', name: 'Social Security letter', sees: 'a Social Security letter' },
+  'Heating bill': { title: 'Scan your heating bill', back: 'Benefits', view: 'benefits', name: 'Heating bill', sees: 'a heating bill' },
+};
 
 const metas = new Map();
 function meta(doc) {
@@ -324,13 +353,19 @@ function spokenOf(doc) {
   return paperMeta.spoken ? paperMeta.spoken() : `This is ${titleOf(doc)}.`;
 }
 
-const state = { open: null, page: 0, scan: null, want: null, picker: null, adding: false, reading: null, undo: null, finding: false };
+const state = { open: null, page: 0, scan: null, want: null, wantBack: null, from: null, picker: null, adding: false, reading: null, undo: null, finding: false };
 LAYER.provide('documents', {
-  open: (name) => {
+  open: (name, from) => {
     if (!docByName(name)) return false;
     openDoc(name);
     LAYER.open('documents');
+    state.from = from || null;
     return true;
+  },
+  scan: (want, back) => {
+    LAYER.open('documents');
+    state.wantBack = back || null;
+    LAYER.run('scan', want);
   },
   find: (text) => X.files.docs.find((doc) => (doc.name + ' ' + doc.sub).toLowerCase().includes(String(text).toLowerCase())) || null,
   firstPage: (name) => {
@@ -503,9 +538,9 @@ LAYER.view('documents', {
     state.picker = null;
   },
   header: () => {
-    if (state.scan) return { title: state.want ? SCAN_WANTS[state.want].title : 'Scan a paper', back: [state.want ? SCAN_WANTS[state.want].back : 'Documents', 'gx-scan-cancel'], actions: [] };
+    if (state.scan) return { title: state.want ? SCAN_WANTS[state.want].title : 'Scan a paper', back: [state.want ? state.wantBack || SCAN_WANTS[state.want].back : 'Documents', 'gx-scan-cancel'], actions: [] };
     const doc = state.open && docByName(state.open);
-    if (doc) return { title: titleOf(doc), back: ['Documents', 'gx-doc-back'], actions: [] };
+    if (doc) return { title: titleOf(doc), back: [state.from ? state.from.label : 'Documents', 'gx-doc-back'], actions: [] };
     if (state.picker) return { title: 'Choose a paper', back: ['Close', 'gx-doc-pick-cancel'], actions: [] };
     return { title: 'Documents', actions: [{ t: 'Scan a paper', ic: 'camera', prom: 1, k: 'gx-scan' }] };
   },
@@ -541,8 +576,11 @@ LAYER.act('doc-open', (index) => {
 });
 LAYER.act('doc-back', () => {
   stopReading();
+  const from = state.from;
   state.open = null;
+  state.from = null;
   X._key = null;
+  if (from) LAYER.open(from.view);
 });
 LAYER.act('doc-page', (step) => {
   const doc = docByName(state.open);
@@ -670,6 +708,7 @@ LAYER.act('scan-cancel', () => {
   const want = state.want && SCAN_WANTS[state.want];
   state.scan = null;
   state.want = null;
+  state.wantBack = null;
   X._key = null;
   if (want) LAYER.open(want.view);
 });
@@ -686,6 +725,7 @@ LAYER.act('scan-shoot', () => {
     readScanIfNeeded(X.files.docs[0]);
     state.scan = null;
     state.want = null;
+    state.wantBack = null;
     X._key = null;
     LAYER.tell({ t: 'Saved to Documents' });
     G.axTell(`Margaret scanned a paper; it is saved first in Documents as “${unique}”.`, 'You scanned a paper.');
@@ -745,6 +785,7 @@ LAYER.hook('axRender', (original) => () => {
     state.scan = null;
     state.adding = false;
     state.picker = null;
+    state.from = null;
   }
   lastView = S.view;
   original();
