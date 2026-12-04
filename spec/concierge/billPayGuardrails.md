@@ -1,14 +1,14 @@
 # Household bill-pay guardrails, anomaly alerts and Checkbook dispatch
 
-Grace extends her verified browser-assisted bill payment ([bill facts](../app/billKind.md) and [commitment authorization](../app/commitment.md)) to household and concierge scale with three deterministic safeguards: a household limit Susan, the caregiver, sets, a greater-than-25% bill-spike anomaly detector, and Susan's OK for new payees, anomalies, bills over the limit, the `ManagedMemorySupport` care plan and Checkbook.io checks for payees with no website. Grace reads the bill back and points at the site's own Submit payment; only the person's own tap there pays, or, for a Checkbook.io check, which Grace sends herself, the person's or Susan's tap in the app. A bill that needs Susan's OK pauses at the review: Grace does not point at Submit payment until Susan approves. Grace never stores raw card PAN or CVV values (`SecretCardPan`) on her servers.
+Grace extends her verified browser-assisted bill payment ([bill facts](../app/billKind.md) and [commitment authorization](../app/commitment.md)) to household and concierge scale with three deterministic safeguards: a bill limit Susan, the caregiver, sets on the Companion's one Spending limits screen beside the ride, delivery and services limits, a greater-than-25% bill-spike anomaly detector, and Susan's OK for new payees, anomalies, bills over the limit, every bill when she asked to be asked every time, the `ManagedMemorySupport` care plan and Checkbook.io checks for payees with no website. Grace reads the bill back and points at the site's own Submit payment; only the person's own tap there pays, or, for a Checkbook.io check, which Grace sends herself, the person's or Susan's tap in the app. A bill that needs Susan's OK pauses at the review: Grace does not point at Submit payment until Susan approves. Grace never stores raw card PAN or CVV values (`SecretCardPan`) on her servers.
 
 ## Story: Enforce household spending limits, >25% spike anomalies and caregiver co-sign
 
-> As Margaret or Susan, I want routine bills for payees we know under our household limit to stay simple, while any bill over the limit, more than 25% above the usual, to a new payee or sent by Checkbook.io check waits for Susan's OK.
+> As Margaret or Susan, I want routine bills for payees we know under our bill limit to stay simple, while any bill over the limit, more than 25% above the usual, to a new payee or sent by Checkbook.io check waits for Susan's OK, and Susan wants to set that limit, or to be asked about every bill, on the same Spending limits screen as rides, delivery and services.
 
 ### Anomaly detection and caregiver co-sign requirements are computed deterministically from bill facts
 
-Spike detection uses exact integer arithmetic (`amountCents * 4 > rollingAvgCents * 5` whenever `rollingAvgCents > 0`) so a bill more than 25% above its rolling average always raises `spikeAnomaly`. Any unverified payee, over-limit amount, spike anomaly, portal-less check rail or `ManagedMemorySupport` plan sets `coSignRequired` and routes the bill into `AwaitingCaregiverCoSign`.
+Spike detection uses exact integer arithmetic (`amountCents * 4 > rollingAvgCents * 5` whenever `rollingAvgCents > 0`) so a bill more than 25% above its rolling average always raises `spikeAnomaly`. Any unverified payee, over-limit amount, spike anomaly, portal-less check rail, `ManagedMemorySupport` plan or the caregiver's "Ask me every time" sets `coSignRequired` and routes the bill into `AwaitingCaregiverCoSign`. Only the primary caregiver sets the bill limit, "Ask me every time" for bills and the care plan, between bills; the Companion's Spending limits screen shows and sets them here, so the bill keeps one limit and the screen keeps none of its own. Changed by the plan of 2026-12-03 (IN-18, XC-4): before it, the bill limit was set apart from the Spending limits screen and had no "Ask me every time".
 
 ```quint
 type SecretCardPan = str
@@ -31,6 +31,7 @@ type BillPayPolicy = {
   phase: BillGuardPhase,
   carePlan: BillCarePlan,
   householdAutoLimitCents: int,
+  askEveryTime: bool,
   rollingAvgCents: int,
   payeeVerified: bool,
   portalSupported: bool,
@@ -53,6 +54,7 @@ pure val initial: BillPayPolicy = {
   phase: BillIdle,
   carePlan: Collaborative,
   householdAutoLimitCents: 20000,
+  askEveryTime: false,
   rollingAvgCents: 0,
   payeeVerified: false,
   portalSupported: true,
@@ -87,23 +89,25 @@ pure def channelForPayee(portalSupported: bool, preferDigitalCheck: bool): PayCh
 
 pure def requiresCoSign(
   plan: BillCarePlan,
+  askEveryTime: bool,
   autoLimitCents: int,
   amountCents: int,
   rollingAvgCents: int,
   payeeVerified: bool,
   channel: PayChannel
 ): bool =
+  askEveryTime or
   not(payeeVerified) or
   amountCents > autoLimitCents or
   isSpikeOver25Percent(amountCents, rollingAvgCents) or
   channel != OnlinePortal or
   plan == ManagedMemorySupport
 
-pure def canConfigureBillPolicy(b: BillPayPolicy, autoLimitCents: int, carePlan: BillCarePlan, by: BillGuardActor): bool =
+pure def canConfigureBillPolicy(b: BillPayPolicy, autoLimitCents: int, askEveryTime: bool, carePlan: BillCarePlan, by: BillGuardActor): bool =
   b.phase == BillIdle and autoLimitCents > 0 and by == PrimaryCaregiver
 
-pure def configureBillPolicy(b: BillPayPolicy, autoLimitCents: int, carePlan: BillCarePlan, by: BillGuardActor): BillPayPolicy =
-  { ...b, householdAutoLimitCents: autoLimitCents, carePlan: carePlan }
+pure def configureBillPolicy(b: BillPayPolicy, autoLimitCents: int, askEveryTime: bool, carePlan: BillCarePlan, by: BillGuardActor): BillPayPolicy =
+  { ...b, householdAutoLimitCents: autoLimitCents, askEveryTime: askEveryTime, carePlan: carePlan }
 
 pure def canEvaluateBill(
   b: BillPayPolicy,
@@ -132,7 +136,7 @@ pure def evaluateBill(
 ): BillPayPolicy = {
   val channel = channelForPayee(portalSupported, preferDigitalCheck)
   val spike = isSpikeOver25Percent(amountCents, rollingAvgCents)
-  val coSign = requiresCoSign(b.carePlan, b.householdAutoLimitCents, amountCents, rollingAvgCents, payeeVerified, channel)
+  val coSign = requiresCoSign(b.carePlan, b.askEveryTime, b.householdAutoLimitCents, amountCents, rollingAvgCents, payeeVerified, channel)
   { ...b,
     phase: if (coSign) AwaitingCaregiverCoSign else BillEvaluated,
     rollingAvgCents: rollingAvgCents,
@@ -164,6 +168,7 @@ pure def alwaysAnomalyOrNewPayeeRequiresCaregiverCoSign(b: BillPayPolicy): bool 
   (b.phase != BillIdle implies
     b.coSignRequired == requiresCoSign(
       b.carePlan,
+      b.askEveryTime,
       b.householdAutoLimitCents,
       b.serverRecord.amountCents,
       b.rollingAvgCents,
@@ -299,7 +304,7 @@ pure def alwaysOnlyHerTapPaysOnTheSite(b: BillPayPolicy): bool =
   ((b.phase != BillDispatched and b.phase != BillConfirmed) implies b.paidBy == NoTap)
 ```
 
-### Routine bills, >25% spike alerts, Checkbook checks, a bill paid without the OK and halted anomalies are reachable
+### Routine bills, >25% spike alerts, Checkbook checks, a bill paid without the OK, a routine bill held because Susan asks every time and halted anomalies are reachable
 
 ```quint
 pure val autoLimitCentsValues = Set(10000, 20000)
@@ -325,6 +330,10 @@ pure def sometimesPaidWithoutTheOk(b: BillPayPolicy): bool =
 pure def sometimesBillHalted(b: BillPayPolicy): bool =
   b.phase == BillHalted
 
+pure def sometimesAskEveryTimeHoldsARoutineBill(b: BillPayPolicy): bool =
+  b.phase == AwaitingCaregiverCoSign and b.askEveryTime and b.payeeVerified and not(b.spikeAnomaly) and
+  b.serverRecord.channel == OnlinePortal and b.serverRecord.amountCents <= b.householdAutoLimitCents
+
 pure val eval_witness_sometimesRoutinePortalConfirmed = (
   ("evaluateBill", "city-electric", 8500, 10000, true, true, false, "tok-bank-01", BillSystem),
   ("seniorApproveBill", SeniorOwner),
@@ -345,6 +354,11 @@ pure val eval_witness_sometimesCheckbookMailedConfirmed = (
   ("caregiverCoSignBill", PrimaryCaregiver),
   ("dispatchPayment", PrimaryCaregiver),
   ("confirmBillPayment", "chk-77201", ProviderObserver)
+)
+
+pure val eval_witness_sometimesAskEveryTimeHoldsARoutineBill = (
+  ("configureBillPolicy", 20000, true, Collaborative, PrimaryCaregiver),
+  ("evaluateBill", "city-electric", 8500, 10000, true, true, false, "tok-bank-01", BillSystem)
 )
 
 pure val eval_witness_sometimesPaidWithoutTheOk = (

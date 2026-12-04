@@ -60,6 +60,7 @@ export error BillPayBoundaryBlocked {
 export type ConfigureBillPolicyRequest = {
   readonly householdId: string
   readonly autoLimitCents: number
+  readonly askEveryTime: boolean
   readonly carePlan: BillCarePlan
   readonly by: Sender<BillGuardActor>
 }
@@ -178,7 +179,7 @@ export const billPayGuardrailFromMachine = Layer.effect(
       configureBillPolicy: (req) =>
         sendBillAudited(
           req.householdId,
-          { type: "configureBillPolicy", autoLimitCents: req.autoLimitCents, carePlan: req.carePlan },
+          { type: "configureBillPolicy", autoLimitCents: req.autoLimitCents, askEveryTime: req.askEveryTime, carePlan: req.carePlan },
           req.by,
           "Auth",
           "bill_pay_policy_configured",

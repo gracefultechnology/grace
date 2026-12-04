@@ -727,7 +727,7 @@ pure def alwaysOnlyLinkedRidesStopFitting(rs: Rides): bool =
 
 ### The Home card shows the most urgent ride under way, or one that ended today
 
-The card shows, most urgent first, and never a booked line before the ride service accepted: "Your car is here", "No car came", "Ride not booked", a ride that no longer fits, "Waiting for Susan", "Susan said not now", "On the way", "Car in 6 min", "Booking your ride…", a booked ride ("Friday 9:20 am · Dr. Patel"), "Got there 9:48 am", and an offer whose pickup has not passed ("Ride to Dr. Patel? Friday 9:20 am"). "Got there", "No car came" and "Ride not booked" show only on the day they happened. With nothing to show it says "No rides booked" with "Ask Grace for a ride.", and before set-up "Not set up" with "Susan can set this up from her phone." An appointment's ride is the latest of its rides there that is not cancelled.
+The card shows, most urgent first, and never a booked line before the ride service accepted: "Your car is here", "No car came", "Ride not booked", a ride that no longer fits, "Waiting for Susan", "Susan said not now", "On the way · there 9:52 am", "Car in 6 min", "Booking your ride…", a booked ride ("Friday 9:20 am · Dr. Patel"), "Got there 9:48 am", and an offer whose pickup has not passed ("Ride to Dr. Patel? Friday 9:20 am"). "Got there", "No car came" and "Ride not booked" show only on the day they happened. With nothing to show it says "No rides booked" with "Ask Grace for a ride.", and before set-up "Not set up" with "Susan can set this up from her phone." An appointment's ride is the latest of its rides there that is not cancelled.
 
 ```quint
 type RideGlanceKind =

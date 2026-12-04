@@ -536,11 +536,11 @@ pure def alwaysHazardKeepsTheFixingTradesJobUrgent(s: Services): bool =
 
 ## Story: See Services on Home
 
-> As Margaret, I want the Services card to tell me in one line what matters now: who Grace is calling, the price that is in, waiting for Susan, booking, the visit time, that they are here, or that visits are paused.
+> As Margaret, I want the Services card to tell me in one line what matters now: who Grace is calling, the price that is in, waiting for Susan, booking, the visit time, that they are here, or that Services is paused for a problem at home ("Home paused").
 
 ### The Home card shows the most urgent job
 
-Most urgent first: "Visits paused" (a problem at home is open and no job fixes it), "Mike's didn't come", "No one could come", "Susan said not now", "Waiting for Susan", "Cancelling…", "Mike's arrived", "Booking Mike's…", the booked visit ("Mike's Plumbing · Thursday 10 am"), the prices that are in ("3 plumbers can come", or Grace's pick "Mike's · $180 total"), "A person from Grace's team is calling around", and "Grace is calling 3 plumbers"; an urgent job comes before every other job. With no open job it says "Nothing booked", and before set-up "Not set up".
+Most urgent first: "Home paused" (a problem at home is open and no job fixes it), "Mike's didn't come", "No one could come", "Susan said not now", "Waiting for Susan", "Cancelling…", "Mike's arrived", "Booking Mike's…", the booked visit ("Mike's Plumbing · Thursday 10 am"), the prices that are in ("3 plumbers can come", or Grace's pick "Mike's · $180 total"), "A person from Grace's team is calling around", and "Grace is calling 3 plumbers"; an urgent job comes before every other job. With no open job it says "Nothing booked", and before set-up "Not set up" with "Susan can set this up from her phone."
 
 ```quint
 type ServicesGlanceKind =

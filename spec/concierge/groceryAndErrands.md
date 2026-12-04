@@ -10,7 +10,7 @@ Times are minutes on one clock, and a day is 1440 minutes. Money is in cents. Ea
 
 ### Delivery says Not set up until a caregiver connects a store, and only a caregiver sets the limit
 
-A kind of delivery (groceries or meals) can be ordered, and shows its tile, only after a caregiver connects a store for it; with none connected the Home card says "Not set up". Only a caregiver sets the delivery spending limit, whether she is asked before every order ("Ask me every time"), and what the shopper does when an item is out ("Pick something similar", "Ask Susan", "Skip it and refund"), and lists the staples with how often each is bought.
+A kind of delivery (groceries or meals) can be ordered, and shows its tile, only after a caregiver connects a store for it; with none connected the Home card says "Not set up" with "Susan can set this up from her phone." Only a caregiver sets the delivery spending limit, whether she is asked before every order ("Ask me every time"), and what the shopper does when an item is out ("Pick something similar", "Ask Susan", "Skip it and refund"), and lists the staples with how often each is bought.
 
 ```quint
 type SecretClinicalNote = str
@@ -414,7 +414,7 @@ pure def cancelGroceryOrder(d: Deliveries, id: str, by: GroceryActor): Deliverie
 
 ### The Home card shows the most urgent order under way or one that ended today, or what is due
 
-Most urgent first: "Finish your order" (left at the store's checkout), "Problem with your order", "Did your groceries come?", "Waiting for Susan", "Susan said not now", "Arriving 2–4 pm" (placed or on the way), "Came at 3:12 pm" (only on the day it came), "Ready to check out" (a cart being reviewed, with or without Susan's yes), then, when a staple is due within a day, how many are due ("Milk, eggs and 4 more are due"). Before any store is connected it says "Not set up", and otherwise "Nothing on the way".
+Most urgent first: "Finish your order" (left at the store's checkout), "Problem with your order", "Did your groceries come?", "Waiting for Susan", "Susan said not now", "Arriving 2–4 pm" (placed or on the way), "Came at 3:12 pm" (only on the day it came), "Ready to check out" (a cart being reviewed, with or without Susan's yes), then, when a staple is due within a day, how many are due ("Milk, eggs and 4 more are due"). Before any store is connected it says "Not set up" with "Susan can set this up from her phone.", and otherwise "Nothing on the way".
 
 ```quint
 type DeliveryGlanceKind =
