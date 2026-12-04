@@ -1,24 +1,13 @@
-// spec/shared/emergencyResponse.md, "Story: Trigger unstoppable SOS with direct 911 fallback and BAA-gated dispatch"; spec/shared/calling.md, "Story: Help on the screen during a call"
-import type { HazardKind } from "@repo/concierge"
+// spec/shared/calling.md, "Story: Help on the screen during a call"
 import type { NonSamdGuard, WellnessEnrichment } from "@repo/platform"
-import type { Call, Emergency } from "@repo/shared"
-import type { EmergencyDialStatus } from "../surfacePlugin.ts"
+import type { Call } from "@repo/shared"
 import type { CareServiceSurface } from "./availability.ts"
 
 export type { CareServiceSurface }
-export type UrgentHazard = Exclude<HazardKind, "NoHazard">
-export type SosDelivery = "Idle" | "Pending" | "Recorded" | "Unreachable"
-export type SosEnd = "Retrying" | "Unknown"
 
 export type CarePlatformSnapshot = {
   readonly activeSurface: CareServiceSurface | null
   readonly remote: Call
-  readonly emergency: Emergency
-  readonly sosCountdownSec: number | null
-  readonly sosDelivery: SosDelivery
-  readonly sosEnd: SosEnd | null
-  readonly lastDial: EmergencyDialStatus | null
-  readonly hazard: UrgentHazard | null
   readonly nonSamd: NonSamdGuard
   readonly wellness: WellnessEnrichment
   readonly morningMood: string | null

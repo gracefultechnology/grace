@@ -1,9 +1,8 @@
-// spec/shared/emergencyResponse.md, "Story: Trigger unstoppable SOS with direct 911 fallback and BAA-gated dispatch"; spec/shared/calling.md, "Story: Help on the screen during a call"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking"; spec/platform/nonSamdGuardrails.md, "Story: Restrict consumer AI health and wellness outputs to non-diagnostic, non-dosing boundaries"; spec/platform/wellnessAndEnrichment.md, "Story: Offer senior-paced proactive daily check-ins respecting quiet hours, snooze and opt-out"
+// spec/shared/calling.md, "Story: Help on the screen during a call"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking"; spec/platform/nonSamdGuardrails.md, "Story: Restrict consumer AI health and wellness outputs to non-diagnostic, non-dosing boundaries"; spec/platform/wellnessAndEnrichment.md, "Story: Offer senior-paced proactive daily check-ins respecting quiet hours, snooze and opt-out"
 import { NonSamdGuardrailService, WellnessRhythmService, nonSamdGuardrailLive, wellnessRhythmLive } from "@repo/platform"
-import { type Call, CallingService, EmergencyService, type KillTrigger, callingLive, emergencyLive } from "@repo/shared"
-import type { CarePlatformSnapshot, CareServiceSurface, RunCareEffect, UrgentHazard } from "./care/model.vibe"
+import { type Call, CallingService, type KillTrigger, callingLive } from "@repo/shared"
+import type { CarePlatformSnapshot, CareServiceSurface, RunCareEffect } from "./care/model.vibe"
 import { type RemoteHelpRequest, remoteHandlers, wireWorkspaceAndKillListeners } from "./care/remote.vibe"
-import { makeSosRefs, sosHandlers } from "./care/sos.vibe"
 import { wellnessHandlers } from "./care/wellness.vibe"
 import { createEnclaveClient, type EnclaveSyncClient } from "./enclaveClient.vibe"
 import type { PrivateViewPlugin } from "./surfacePlugin.ts"
@@ -28,43 +27,27 @@ export service CarePlatform {
   killRemoteSession(trigger: KillTrigger): CarePlatformSnapshot!!
   completeMorningCheckIn(mood: string): CarePlatformSnapshot!!
   snoozeMorningCheckIn(): CarePlatformSnapshot!!
-  startSosCountdown(): CarePlatformSnapshot!!
-  cancelSosCountdown(): CarePlatformSnapshot!!
-  triggerEmergencySos(): CarePlatformSnapshot!!
-  retryEmergencySos(): CarePlatformSnapshot!!
-  reportHomeHazard(hazard: UrgentHazard): CarePlatformSnapshot!!
-  call911(): CarePlatformSnapshot!!
-  resolveEmergency(): CarePlatformSnapshot!!
-  dismissSosEnd(): CarePlatformSnapshot!!
 }
 
 const snapshotKeys = [
-  "activeSurface", "remote", "emergency", "sosCountdownSec", "sosDelivery", "sosEnd", "lastDial", "hazard", "nonSamd", "wellness", "morningMood", "lastNotice",
+  "activeSurface", "remote", "nonSamd", "wellness", "morningMood", "lastNotice",
 ] as const satisfies readonly (keyof CarePlatformSnapshot)[]
 
 const carePlatformFromServices = (privacy: PrivateViewPlugin | undefined, boundary: CareBoundary) => Layer.effect(
   CarePlatform,
   effect {
     const remote = try CallingService
-    const emergency = try EmergencyService
     const nonSamd = try NonSamdGuardrailService
     const wellness = try WellnessRhythmService
     const activeSurface = try Ref.make<CareServiceSurface | null>(null)
     const morningMood = try Ref.make<string | null>(null)
     const lastNotice = try Ref.make<string | null>(null)
-    const sos = try makeSosRefs()
     const scope = try Scope.Scope
     const gate = try Semaphore.make(1)
     const enclave = boundary.enclave ?? createEnclaveClient()
     const read = all({
       activeSurface: Ref.get(activeSurface),
       remote: remote.state(),
-      emergency: emergency.state(),
-      sosCountdownSec: Ref.get(sos.countdown),
-      sosDelivery: Ref.get(sos.delivery),
-      sosEnd: Ref.get(sos.end),
-      lastDial: Ref.get(sos.lastDial),
-      hazard: Ref.get(sos.hazard),
       nonSamd: nonSamd.state(),
       wellness: wellness.state(),
       morningMood: Ref.get(morningMood),
@@ -103,7 +86,6 @@ const carePlatformFromServices = (privacy: PrivateViewPlugin | undefined, bounda
       }),
       ...remoteHandlers(remote, gate, scope, privacy, enclave, refresh, run),
       ...wellnessHandlers(wellness, nonSamd, morningMood, run),
-      ...(try sosHandlers(emergency, sos, gate, privacy, enclave, refresh)),
     }
   },
 )
@@ -111,5 +93,5 @@ const carePlatformFromServices = (privacy: PrivateViewPlugin | undefined, bounda
 export const carePlatform = (privacy: PrivateViewPlugin | undefined = undefined, boundary: CareBoundary = {}) =>
   Layer.provide(
     carePlatformFromServices(privacy, boundary),
-    Layer.mergeAll(callingLive(boundary.call), emergencyLive(), nonSamdGuardrailLive(), wellnessRhythmLive()),
+    Layer.mergeAll(callingLive(boundary.call), nonSamdGuardrailLive(), wellnessRhythmLive()),
   )
