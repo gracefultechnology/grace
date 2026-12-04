@@ -15,12 +15,12 @@ const SAVED = [
 ];
 const VAULT_WORDS = {
   vaultClosed: { title: 'These passwords were saved by someone else', text: 'Susan can sort this out.', button: 'Video call Susan', icon: 'video', key: 'gx-ds-call-susan', target: 'pw-call-susan' },
-  legacy: { title: 'Passwords from your old tablet', text: 'Open them to keep using them.', button: 'Open', key: 'gx-pw-unlock', target: 'pw-open' },
+  legacy: { title: 'Passwords from your old tablet', text: 'Move them to this tablet to keep using them.', button: 'Move them here', key: 'gx-pw-unlock', target: 'pw-open' },
   lostKey: { title: 'Can’t open these passwords', text: 'Grace can help you make a new one for each website.', button: 'Ask Grace to help', icon: 'sparkle', key: 'gx-pw-ask-grace', target: 'pw-ask-grace', tone: 'warn' },
 };
 const CLOSED_ANSWERS = {
   vaultClosed: 'These passwords were saved by someone else, so I can’t open them. Susan can sort this out.',
-  legacy: 'Your passwords from your old tablet aren’t open yet. Tap Open to keep using them.',
+  legacy: 'Your passwords from your old tablet aren’t on this one yet. Tap Move them here to keep using them.',
   lostKey: 'These passwords can’t be opened. I can help you make a new one for each website. Which website?',
   opening: 'Passwords is opening. One moment.',
 };
@@ -85,7 +85,7 @@ function sitesRow(compact) {
 
 const PROBLEM_GLANCE = {
   vaultClosed: ['Saved by someone else', 'Susan can sort this out.'],
-  legacy: ['From your old tablet', 'Open Passwords to keep using them.'],
+  legacy: ['From your old tablet', 'Move them here to keep using them.'],
   lostKey: ['Can’t be opened', 'Grace can help you make new ones.'],
 };
 const fadedLock = () => `<span class="gx-pw-faded">${lockArt(110)}</span>`;
@@ -143,7 +143,7 @@ function vaultMessage() {
 
 function listPage() {
   if (!vault.items.length) {
-    return `<div class="gx-pw">${LAYER.ui.empty({ icon: 'lock', title: 'No passwords yet', line: 'Grace can save them when you sign in.', action: `<button class="a-btn prom" data-ax="gx-pw-add" data-t="pw-add">${axi('plus', 22, 2.4)}Add a password</button>` })}${footRows()}</div>`;
+    return `<div class="gx-pw">${LAYER.ui.empty({ icon: 'lock', title: 'No passwords yet', line: 'Grace can save them when you sign in.', action: `<button class="a-btn prom" data-ax="gx-pw-add" data-t="pw-add">${axi('plus', 22, 2.4)}Add a password</button>` })}</div>`;
   }
   const rows = vault.items.map((item) => `<div class="a-row" role="button" tabindex="0" data-ax="gx-pw-open:${item.id}" data-t="pw-${item.id}">${siteAvatar(item, 56)}<div style="min-width:0"><div class="a-ttl">${esc(item.site)}</div><div class="a-sub">${esc(item.user)}</div></div><span class="chev">${axi('chevR', 28, 2.2)}</span></div>`).join('');
   return `<div class="gx-pw"><div class="gx-pw-list">${rows}</div>${footRows()}</div>`;
@@ -374,12 +374,49 @@ function localAnswer(text) {
   return { say: 'Tap a website to see its password. Only you can see them; I never do.' };
 }
 
+const STUCK_HERE = /\bwhat (do i do|now|next|should i do|to do)\b|\bi(?:'m|’m| am) (stuck|lost|confused)\b|\bi don(?:'|’)?t (understand|know what)\b|^\W*help( me)?\W*$/;
+const GO_BACK = /^\W*(please )?(go back|back|take me back)( please)?\W*$/;
+const GO_HOME = /^\W*(please )?((go|take me) home|(go to |show me )?(the )?home screen|close (this|it|the app|passwords))( please)?\W*$/;
+const CLOSED_FOR_HELP = 'I’ve closed Passwords so I can help with that.';
+let closedForHelp = null;
+
+function stuckAnswer() {
+  if (vault.phase !== 'ready') return { say: CLOSED_ANSWERS[vault.phase] };
+  const page = vault.page;
+  if (page.kind === 'detail') return { say: `You’re in your ${itemById(page.id).site} password. Tap the password to see it, or tap Passwords at the top to go back.`, guide: { target: 'pw-show', kind: 'point' } };
+  if (page.kind === 'add' || page.kind === 'change') return { say: 'You’re in Passwords. Type in each box, then tap Save at the top.' };
+  if (page.kind !== 'list') return { say: 'You’re in Passwords. Tap Passwords at the top to go back.' };
+  if (!vault.items.length) return { say: 'You’re in Passwords. Tap Add a password.', guide: { target: 'pw-add', kind: 'point' } };
+  return { say: 'You’re in Passwords. Tap a website to see its password, or tap Add a password.', guide: { target: `pw-${vault.items[0].id}`, kind: 'point' } };
+}
+
+function closePasswords() {
+  X.guide = null;
+  LAYER.showPage('passwords');
+}
+
+function navigationAnswer(lower) {
+  if (STUCK_HERE.test(lower)) return stuckAnswer();
+  if (GO_HOME.test(lower)) {
+    closePasswords();
+    return { say: 'Here’s Home.' };
+  }
+  if (!GO_BACK.test(lower)) return null;
+  const back = $('ahdr').querySelector('[aria-label="Back"]');
+  if (back) {
+    back.click();
+    return { say: 'Going back.' };
+  }
+  closePasswords();
+  return { say: 'Here’s Home.' };
+}
+
 LAYER.hook('ask', (original) => (text, isEvent) => {
   if (S.view !== 'passwords' || isEvent) return original(text, isEvent);
-  const answer = localAnswer(String(text));
+  const answer = navigationAnswer(String(text).toLowerCase()) || localAnswer(String(text));
   if (!answer) {
-    X.guide = null;
-    LAYER.showPage('home');
+    closePasswords();
+    closedForHelp = text;
     return original(text, isEvent);
   }
   S.log.push({ user: S.lastUser, note: null, text: answer.say });
@@ -388,6 +425,20 @@ LAYER.hook('ask', (original) => (text, isEvent) => {
   G.say(answer.say, true);
   G.render();
   return undefined;
+});
+
+LAYER.hook('canned', (original) => (text) => {
+  const reply = original(text);
+  if (closedForHelp !== text) return reply;
+  closedForHelp = null;
+  queueMicrotask(() => {
+    if (!S.g || S.g.text !== reply) return;
+    const said = `${CLOSED_FOR_HELP} ${reply}`;
+    const entry = S.log[S.liveIdx];
+    if (entry && entry.text === reply) entry.text = said;
+    G.say(said, true, S.g.chips);
+  });
+  return reply;
 });
 
 LAYER.rule('*', 'Passwords: Margaret’s passwords are kept only in the Passwords app on this tablet. You never see, ask for, read or say a password or a username. When she asks to open Passwords, send "app": "passwords". On that screen what she says stays on the tablet and you are not asked.');
