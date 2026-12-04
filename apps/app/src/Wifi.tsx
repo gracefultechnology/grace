@@ -3,7 +3,7 @@ import { Button, PageText, SettingsApp, type SettingsAppProps, WifiHelpPage, Wif
 import { Effect, Exit, Schema } from "effect";
 import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
 import { Machine, Schemas, type SecretWifiPassword } from "../gen/app__network.effect.vibe";
-import { type Discovery, type Event, type ListAction, type NetworkJoin, helpOffered, listAction, wifiSignInOffered } from "../gen/app__network.ts";
+import { type Discovery, type Event as NetworkEvent, type ListAction, type NetworkJoin, helpOffered, listAction, wifiSignInOffered } from "../gen/app__network.ts";
 import { useMachine } from "../gen/app__network.react.ts";
 import { enabled, type Workspace } from "../gen/app__workspace.ts";
 import { sentBy } from "./actors.auth.vibe";
@@ -88,9 +88,18 @@ const reasons: Readonly<Partial<Record<Discovery["tag"], string>>> = {
 };
 const actionLabels: Readonly<Record<ListAction, string>> = { NoAction: "", TurnOn: "Turn on", OpenPanel: "Open Android’s Wi-Fi", Rescan: "Look again" };
 const fixSteps = "Check the password on the internet box; capitals count. If it still won’t join, ask whoever looks after this network.";
+function connectivityProbeUrl(): string {
+  const key = "CONNECTIVITY_CHECK_BASE_URL";
+  const viteEnv: Readonly<Record<string, unknown>> = import.meta.env;
+  const fromVite = viteEnv[`VITE_${key}`];
+  if (typeof fromVite === "string" && fromVite.trim() !== "") return `${fromVite.trim().replace(/\/+$/, "")}/generate_204`;
+  const fromProcess = typeof process !== "undefined" ? process.env[key] : undefined;
+  if (typeof fromProcess === "string" && fromProcess.trim() !== "") return `${fromProcess.trim().replace(/\/+$/, "")}/generate_204`;
+  return "http://connectivitycheck.gstatic.com/generate_204";
+}
+
 const showBrowser = { type: "visit", destination: "Browser" } as const;
-const portalProbe = "http://connectivitycheck.gstatic.com/generate_204";
-const signInPage = { type: "changePage", browserInput: { tag: "Navigate", url: portalProbe } } as const;
+const signInPage = () => ({ type: "changePage", browserInput: { tag: "Navigate", url: connectivityProbeUrl() } }) as const;
 const unnamed: WifiNetwork = { name: "Internet connection" };
 const portal: WifiNetwork = { name: "Wi-Fi network" };
 
@@ -113,7 +122,8 @@ export function Wifi({ frame }: { frame: WifiFrame }) {
   const onSignIn = useCallback(() => {
     if (!enabled(current(), showBrowser, "Person")) return;
     void send(showBrowser).then((exit) => {
-      if (Exit.isSuccess(exit) && enabled(current(), signInPage, "Person")) void send(signInPage);
+      const nextPage = signInPage();
+      if (Exit.isSuccess(exit) && enabled(current(), nextPage, "Person")) void send(nextPage);
     });
   }, [current, send]);
   if (!wifiPlugin || !graceWifi) return <SettingsApp {...frame}><PageText role="status">{online ? "Connected" : noInternet ? "Connected, but no internet" : "No internet connection"}</PageText></SettingsApp>;
@@ -147,7 +157,7 @@ function failure(n: NetworkJoin) {
   return n.selected.authentication === "SharedPassword" ? `${n.explanation} ${fixSteps}` : `${n.explanation} Move closer to the internet box and try again.`;
 }
 
-function PrivateEntry({ n, person, join }: { n: NetworkJoin; person: (event: Event) => void; join: (password: SecretWifiPassword) => void }) {
+function PrivateEntry({ n, person, join }: { n: NetworkJoin; person: (event: NetworkEvent) => void; join: (password: SecretWifiPassword) => void }) {
   const [password, setPassword] = useState("");
   return (
     <WifiJoinForm network={ssidOf(n)} password={password} showPassword={n.privateVisible}
@@ -169,7 +179,7 @@ export function WifiNetworks({ runtime, online, onSignIn, noInternet, onGetHelp,
   const { nearby: offers, connected: identified, signInRequired, wifiValidated } = useSyncExternalStore(pageStore.subscribe, pageStore.getOffers, pageStore.getOffers);
   const offersById = useMemo(() => new Map(offers.map((offer) => [offer.network.id, offer])), [offers]);
   if (!n || !page) return <SettingsApp {...frame}>{null}</SettingsApp>;
-  const person = (event: Event) => { if (can(event, "Person")) void send(event, sentBy("Person")); };
+  const person = (event: NetworkEvent) => { if (can(event, "Person")) void send(event, sentBy("Person")); };
   const run = (effect: Effect.Effect<void>) => void runtime.runPromise(effect);
   const attempt = (effect: Effect.Effect<void>) => void runtime.runPromise(Effect.andThen(effect, Effect.flatMap(Effect.service(Machine), (machine) => machine.get())))
     .then((next) => { if (next.phase === "PortalEntry") onSignIn(); }, () => undefined);

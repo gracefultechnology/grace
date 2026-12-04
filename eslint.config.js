@@ -51,6 +51,7 @@ export default vibestackConfig({
           { type: "package", pattern: ["packages/*", "apps/*"], capture: ["name"] },
           { type: "studio", pattern: "vibestack/studio" },
           { type: "tool", pattern: "vibestack" },
+          { type: "emulators", pattern: "emulators" },
         ],
       },
       rules: {
@@ -60,6 +61,7 @@ export default vibestackConfig({
             { from: { element: { type: "package" } }, allow: { to: { element: { type: "package", captured: { name: "{{ from.element.captured.name }}" } } } } },
             { from: { element: { type: "package", captured: { name: "app" } } }, allow: { to: { element: { type: "upstream" } } } },
             { from: { element: { types: ["tool", "studio"] } }, allow: { to: { element: { types: ["tool", "studio"] } } } },
+            { from: { element: { type: "emulators" } }, allow: { to: { element: { types: ["emulators", "tool"] } } } },
           ],
         }],
         "boundaries/no-unknown-dependencies": "error",

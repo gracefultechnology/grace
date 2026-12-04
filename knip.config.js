@@ -37,12 +37,16 @@ export default {
         "vibestack/remote/box.ts",
         "vibestack/design/cli.ts",
         "vibestack/stories/cli.ts",
+        "vibestack/{emulate,qa}/index.ts",
+        "emulators/index.ts",
+        "emulators/test/*.test.ts",
         "vibestack/remote-cache.ts",
         "vibestack/*/test/*.test.ts",
         "vibestack/testing/test/fixture/*/src/*.{schema,contract}.{ts,vibe}"
       ],
       "project": [
         "vibestack/**/*.{ts,tsx,vibe,vibex}",
+        "emulators/**/*.{ts,tsx}",
         "!vibestack/studio/**"
       ],
       "ignoreDependencies": [
@@ -103,6 +107,7 @@ export default {
     },
     "apps/app": {
       "entry": [
+        "test/drivers/*.ts",
         "test/**/*.test.{ts,tsx,vibe}",
         "src/**/*.{schema,contract}.{ts,vibe}"
       ],
