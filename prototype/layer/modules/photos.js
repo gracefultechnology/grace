@@ -174,7 +174,7 @@ LAYER.view('photos', {
   },
   render: () => {
     if (library.state === 'reading') return placeholderGrid();
-    if (library.state === 'failed') return LAYER.ui.empty({ icon: 'image', tone: 'warn', title: 'Couldn’t open your photos', line: 'Your photos are safe. Try again in a moment.', action: `<button class="a-btn prom" data-ax="gx-photos-retry">${axi('retry', 22, 2.2)}Try again</button>` });
+    if (library.state === 'failed') return LAYER.ui.empty({ icon: 'image', tone: 'warn', title: 'Couldn’t open your photos', line: 'The tablet can’t open them right now. Try again in a moment.', action: `<button class="a-btn prom" data-ax="gx-photos-retry">${axi('retry', 22, 2.2)}Try again</button>` });
     if (!photos().length) return LAYER.ui.empty({ icon: 'image', title: 'No photos yet', line: 'Photos your family sends will appear here.' });
     if (state.slide !== null) return slideView();
     const index = state.picker ? null : viewerIndex();

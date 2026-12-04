@@ -26,8 +26,6 @@ moduleStyle.textContent = `
 .gx-rem-list .a-row+.a-row{margin-top:0}
 .gx-rem-group{margin-top:40px}
 .gx-rem-after{margin-top:16px}
-.gx-rem-foot{display:flex;align-items:center;gap:12px;margin-top:40px}
-.gx-rem-foot svg{color:var(--gx-primary);flex:none}
 .gx-remember-draft .a-btns{margin-left:auto;flex:none}
 `;
 document.head.append(moduleStyle);
@@ -53,12 +51,23 @@ function rememberPage() {
     : '<div class="a-s" style="margin-top:12px">No websites yet.</div>';
   return `<div class="gx-rem"><div class="a-s">Grace uses these to help you.</div>${details}
     <div class="gx-rem-group"><h3 class="a-h2">Websites</h3>${sites}<div class="gx-rem-after"><button class="a-btn" data-ax="gx-remember-signout" data-t="remember-signout">Sign out of all websites</button></div></div>
-    <div class="gx-rem-foot a-s">${axi('lock', 24, 2)}Your passwords aren’t here. They’re in Passwords.</div>
+    <div class="gx-rem-group"><div class="a-row" role="button" tabindex="0" data-ax="gx-remember-passwords" data-t="remember-passwords"><span style="display:flex;color:var(--gx-primary)">${axi('lock', 28, 2)}</span><div style="min-width:0"><div class="a-ttl">Open Passwords</div><div class="a-sub">Your passwords are kept there, not here.</div></div><span class="chev">${axi('chevR', 28, 2.2)}</span></div></div>
     ${memory.details.length ? `<div class="gx-rem-after" style="padding-bottom:96px"><button class="a-btn gx-rem-quiet" data-ax="gx-remember-forget-all" data-t="remember-forget-all">Forget everything</button></div>` : ''}</div>`;
 }
 
+LAYER.act('remember-passwords', () => {
+  const passwords = LAYER.need('passwords');
+  if (passwords && passwords.openFrom) passwords.openFrom(['Memory', 'gx-remember-back']);
+});
+
+LAYER.act('remember-back', () => {
+  S.view = 'settings';
+  X.set.page = PAGE;
+  X._key = null;
+});
+
 queueMicrotask(function registerAfterPeopleWhoHelp() {
-  LAYER.settings(PAGE, { icon: 'sparkle', nav: 'Grace remembers', render: rememberPage });
+  LAYER.settings(PAGE, { icon: 'sparkle', nav: 'Memory', render: rememberPage });
 });
 
 LAYER.dialog('remembers-detail', () => {
@@ -177,7 +186,7 @@ LAYER.canned((text) => {
   if (!/\bremember\b|\bforget\b/.test(text) || /\bremind\b/.test(text)) return null;
   S.view = 'settings';
   S.expanded = false;
-  if (X.set.page !== PAGE) X.guide = { target: `nav-${PAGE}`, kind: 'instruction', title: 'Tap Grace remembers' };
-  return 'You can see it in Settings, under Grace remembers.';
+  if (X.set.page !== PAGE) X.guide = { target: `nav-${PAGE}`, kind: 'instruction', title: 'Tap Memory' };
+  return 'You can see it in Settings, under Memory.';
 });
 
