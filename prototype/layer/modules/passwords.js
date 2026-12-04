@@ -18,6 +18,12 @@ const VAULT_WORDS = {
   legacy: { title: 'Passwords from your old tablet', text: 'Open them to keep using them.', button: 'Open', key: 'gx-pw-unlock', target: 'pw-open' },
   lostKey: { title: 'Can’t open these passwords', text: 'Grace can help you make a new one for each website.', button: 'Ask Grace to help', icon: 'sparkle', key: 'gx-pw-ask-grace', target: 'pw-ask-grace' },
 };
+const CLOSED_ANSWERS = {
+  vaultClosed: 'These passwords were saved by someone else, so I can’t open them. Susan can sort this out.',
+  legacy: 'Your passwords from your old tablet aren’t open yet. Tap Open to keep using them.',
+  lostKey: 'These passwords can’t be opened. I can help you make a new one for each website. Which website?',
+  opening: 'Passwords is opening. One moment.',
+};
 const SITE_COLORS = ['--gx-avatar-2', '--gx-avatar-1', '--gx-avatar-3', '--gx-avatar-6', '--gx-avatar-5', '--gx-avatar-4'];
 
 const vault = { phase: 'ready', problem: null, items: SAVED.map((item) => ({ ...item })), page: { kind: 'list' }, confirmDelete: null, fill: true, backedUp: true, active: false, nextId: 1 };
@@ -59,9 +65,6 @@ moduleStyle.textContent = `
 .gx-pw-tap{font:600 20px/26px Figtree,Arial,sans-serif;color:var(--gx-primary);margin-left:auto}
 .gx-pw-faded{opacity:.45;display:block}
 .gx-pw-sites{display:flex;align-items:center;gap:16px;padding:14px 18px}
-.gx-pw-stack{display:flex;flex:none}
-.gx-pw-stack .a-av{box-shadow:0 0 0 3px var(--gx-background)}
-.gx-pw-stack .a-av+.a-av{margin-left:-14px}
 .gx-pw-names{font:600 22px/28px Figtree,Arial,sans-serif;color:var(--gx-foreground);min-width:0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .gx-pw-msg{max-width:560px}
 `;
@@ -72,18 +75,17 @@ function lockArt(size) {
 }
 
 function sitesRow() {
-  const shown = vault.items.slice(0, 3);
   const named = vault.items.slice(0, 2);
   const rest = vault.items.length - named.length;
   const names = named.map((item) => item.site);
   const words = rest > 0 ? `${names.join(', ')} and ${rest} more` : names.join(', ');
-  return `<div class="lpanel gx-pw-sites"><span class="gx-pw-stack">${shown.map((item) => siteAvatar(item, 52)).join('')}</span><span class="gx-pw-names">${esc(words)}</span></div>`;
+  return `<div class="lpanel gx-pw-sites"><span class="gx-pw-names">${esc(words)}</span></div>`;
 }
 
 LAYER.card('passwords', {
-  glance: () => vault.items.length
-    ? { status: vault.backedUp ? `${vault.items.length} saved` : 'Not backed up', art: lockArt(110), body: sitesRow() }
-    : { status: 'No passwords yet', art: `<span class="gx-pw-faded">${lockArt(110)}</span>`, body: LAYER.ui.graceLine('Grace can save them when you sign in.') },
+  glance: (context) => vault.items.length
+    ? { status: vault.backedUp ? `${vault.items.length} saved` : 'Not backed up', art: lockArt(110), body: context.compact ? '' : sitesRow() }
+    : { status: 'No passwords yet', art: `<span class="gx-pw-faded">${lockArt(110)}</span>`, body: LAYER.ui.ghost(false, 1) + LAYER.ui.graceLine('Grace can save them when you sign in.') },
 });
 
 function startOpening() {
@@ -114,19 +116,19 @@ LAYER.hook('axRender', (original) => () => {
 
 function vaultMessage() {
   const words = VAULT_WORDS[vault.phase];
-  return `<div class="gx-empty gx-pw"><span class="gx-empty-art">${axi('lock', 44, 2)}</span><h2 class="a-h">${esc(words.title)}</h2><p class="a-s gx-pw-msg">${esc(words.text)}</p><button class="a-btn prom" data-ax="${words.key}" data-t="${words.target}">${words.icon ? axi(words.icon, 24, 2.2) : ''}${esc(words.button)}</button></div>`;
+  return `<div class="gx-pw">${LAYER.ui.empty({ icon: 'lock', title: words.title, line: words.text, action: `<button class="a-btn prom" data-ax="${words.key}" data-t="${words.target}">${words.icon ? axi(words.icon, 24, 2.2) : ''}${esc(words.button)}</button>` })}</div>`;
 }
 
 function listPage() {
   if (!vault.items.length) {
-    return `<div class="gx-empty gx-pw"><span class="gx-empty-art">${axi('lock', 44, 2)}</span><h2 class="a-h">No passwords yet</h2><p class="a-s">Grace can save them when you sign in.</p><button class="a-btn prom" data-ax="gx-pw-add" data-t="pw-add">${axi('plus', 22, 2.4)}Add a password</button></div>${footRows()}`;
+    return `<div class="gx-pw">${LAYER.ui.empty({ icon: 'lock', title: 'No passwords yet', line: 'Grace can save them when you sign in.', action: `<button class="a-btn prom" data-ax="gx-pw-add" data-t="pw-add">${axi('plus', 22, 2.4)}Add a password</button>` })}${footRows()}</div>`;
   }
   const rows = vault.items.map((item) => `<div class="a-row" role="button" tabindex="0" data-ax="gx-pw-open:${item.id}" data-t="pw-${item.id}">${siteAvatar(item, 56)}<div style="min-width:0"><div class="a-ttl">${esc(item.site)}</div><div class="a-sub">${esc(item.user)}</div></div><span class="chev">${axi('chevR', 28, 2.2)}</span></div>`).join('');
   return `<div class="gx-pw"><div class="gx-pw-list">${rows}</div>${footRows()}</div>`;
 }
 
 function footRows() {
-  return `<div class="gx-pw-foot gx-pw"><div class="a-row" role="button" tabindex="0" data-ax="gx-pw-page:autofill" data-t="pw-autofill"><span class="gx-pw-mark">${axi('key', 28, 2)}</span><div class="a-ttl">Let Grace fill passwords on websites</div><span class="chev">${axi('chevR', 28, 2.2)}</span></div><div class="a-row" role="button" tabindex="0" data-ax="gx-pw-page:backup" data-t="pw-backup"><span class="gx-pw-mark">${axi('cloud', 28, 2)}</span><div style="min-width:0"><div class="a-ttl">Copy in your Google account</div><div class="a-sub">${esc(backupWords())}</div></div><span class="chev">${axi('chevR', 28, 2.2)}</span></div></div>`;
+  return `<div class="gx-pw-foot gx-pw"><div class="a-row" role="button" tabindex="0" data-ax="gx-pw-page:autofill" data-t="pw-autofill"><span class="gx-pw-mark">${axi('key', 28, 2)}</span><div class="a-ttl">Let Grace fill passwords on websites</div><span class="chev">${axi('chevR', 28, 2.2)}</span></div><div class="a-row" role="button" tabindex="0" data-ax="gx-pw-page:backup" data-t="pw-backup"><span class="gx-pw-mark">${axi('cloud', 28, 2)}</span><div style="min-width:0"><div class="a-ttl">Backed up to Google</div><div class="a-sub">${esc(backupWords())}</div></div><span class="chev">${axi('chevR', 28, 2.2)}</span></div></div>`;
 }
 
 function detailPage(item, shown) {
@@ -164,8 +166,8 @@ const backupDay = () => {
   return now.getHours() * 60 + now.getMinutes() >= BACKED_UP_AT ? 'today' : 'yesterday';
 };
 const backupWords = () => {
-  if (!vault.items.length) return 'Nothing to copy yet';
-  return vault.backedUp ? `Saved ${backupDay()} at ${G.tLab(BACKED_UP_AT)}` : 'No copy saved yet';
+  if (!vault.items.length) return 'Nothing to back up yet';
+  return vault.backedUp ? `Last backup ${backupDay()} at ${G.tLab(BACKED_UP_AT)}` : 'Not backed up yet';
 };
 
 function backupPage() {
@@ -183,8 +185,12 @@ LAYER.view('passwords', {
     if (page.kind === 'add') return { title: 'Add a password', back: ['Passwords', 'gx-pw-back'], actions: [{ t: 'Save', k: 'gx-pw-save', prom: true, dis: !formReady() }] };
     if (page.kind === 'change') return { title: `Change ${itemById(page.id).site} password`, back: [itemById(page.id).site, 'gx-pw-back:detail'], actions: [{ t: 'Save', k: 'gx-pw-save', prom: true, dis: !formReady() }] };
     if (page.kind === 'autofill') return { title: 'Fill passwords on websites', back: ['Passwords', 'gx-pw-back'] };
-    if (page.kind === 'backup') return { title: 'Copy in your Google account', back: ['Passwords', 'gx-pw-back'] };
+    if (page.kind === 'backup') return { title: 'Backed up to Google', back: ['Passwords', 'gx-pw-back'] };
     return vault.items.length ? { actions: [{ t: 'Add a password', ic: 'plus', prom: 1, k: 'gx-pw-add' }] } : {};
+  },
+  greeting: () => {
+    if (vault.phase !== 'ready') return CLOSED_ANSWERS[vault.phase] || '';
+    return vault.page.kind === 'detail' ? `This is your ${itemById(vault.page.id).site} sign-in. Tap the password to see it.` : '';
   },
   render: () => {
     if (vault.phase === 'opening') return `<div class="gx-empty">${LAYER.ui.spinner()}<p class="a-s">Opening Passwords…</p></div>`;
@@ -208,7 +214,7 @@ LAYER.view('passwords', {
 LAYER.dialog('passwords-delete', () => {
   const item = vault.confirmDelete && S.view === 'passwords' && itemById(vault.confirmDelete);
   if (!item) return '';
-  return `<div class="a-h">Delete your ${esc(item.site)} password?</div><div class="a-b" style="margin-top:12px">You’ll need to type it the next time you sign in to ${esc(item.site)}.</div><div class="a-btns"><button class="a-btn warn" data-ax="gx-pw-delete-yes" data-t="pw-delete-yes">Delete password</button><button class="a-btn" data-ax="gx-pw-delete-no">Cancel</button></div>`;
+  return `<div class="a-h">Delete your ${esc(item.site)} password?</div><div class="a-b" style="margin-top:12px">You’ll need to type it the next time you sign in to ${esc(item.site)}.</div><div class="a-btns"><button class="a-btn warn" data-ax="gx-pw-delete-yes" data-t="pw-delete-yes">Delete it</button><button class="a-btn" data-ax="gx-pw-delete-no">Keep it</button></div>`;
 });
 
 function setDisabled(disabled) {
@@ -333,7 +339,7 @@ function localAnswer(text) {
   const page = vault.page;
   const lower = text.toLowerCase();
   if (!aboutVault(lower)) return null;
-  if (vault.phase !== 'ready') return { say: 'Your passwords aren’t open yet. Susan can help you with this.' };
+  if (vault.phase !== 'ready') return { say: CLOSED_ANSWERS[vault.phase] };
   if (!vault.items.length && !/\b(add|new|save)\b/.test(lower)) return { say: 'You have no saved passwords yet. When you sign in to a website, I can save the password for you.' };
   if (/\b(add|new|save)\b/.test(lower)) return { say: 'Tap Add a password at the top. Then type the website, your username and the password.', guide: page.kind === 'list' && vault.items.length ? null : { target: 'pw-add', kind: 'instruction', title: 'Tap Add a password' } };
   if (/\b(change|reset|update)\b/.test(lower)) return page.kind === 'detail' ? { say: 'Tap Change. Change it on the website first, then type the new one here.', guide: { target: 'pw-change', kind: 'instruction', title: 'Tap Change' } } : { say: 'Tap the website’s name, then Change.' };

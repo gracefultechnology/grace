@@ -146,10 +146,15 @@ LAYER.hook('axRender', (original) => () => {
   original();
 });
 
+const hazardStyle = document.createElement('style');
+hazardStyle.id = 'gx-hazard';
+hazardStyle.textContent = '.a-dlg .gx-hz-close-row{margin-top:16px!important}.a-dlg .gx-hz-close-row .a-btn.gx-hz-close:not(.prom):not(.warn){background:none!important;box-shadow:none!important;color:var(--gx-primary)!important;height:64px;min-height:64px}';
+document.head.append(hazardStyle);
+
 LAYER.dialog('hz-choose', () => {
   if (!hazard.choosing) return '';
   const choice = (kind) => `<button class="a-btn" data-ax="gx-hz-report:${kind}" data-t="hz-${kind}">${axi(KINDS[kind].icon, 24, 2.2)}${esc(KINDS[kind].label)}</button>`;
-  return `<h3 class="a-h" style="font-size:30px;line-height:38px">Report a problem at home</h3><div class="a-b" style="margin-top:8px;color:var(--gx-muted-foreground)">Grace tells Susan right away.</div><div class="a-btns">${choice('gas')}${choice('water')}${choice('smoke')}</div><div class="a-btns" style="margin-top:16px"><button class="a-btn" data-ax="gx-hz-cancel" style="background:none;box-shadow:none;color:var(--gx-primary);justify-content:center">Close</button></div>`;
+  return `<h3 class="a-h" style="font-size:30px;line-height:38px">Report a problem at home</h3><div class="a-b" style="margin-top:8px;color:var(--gx-muted-foreground)">Grace tells Susan right away.</div><div class="a-btns">${choice('gas')}${choice('water')}${choice('smoke')}</div><div class="a-btns gx-hz-close-row"><button class="a-btn gx-hz-close" data-ax="gx-hz-cancel">Close</button></div>`;
 });
 
 LAYER.act('hz-choose', () => {

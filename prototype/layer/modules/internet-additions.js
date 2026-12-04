@@ -8,6 +8,7 @@ const sitePages = new Map([[CHASE.id, CHASE]]);
 const recentSites = [CHASE.id];
 const browserState = { active: null, scroll: 0 };
 const coSign = { askFirst: false, state: 'none', amount: AMOUNTS.statement, told: false, seenAnswer: false, lastPage: null };
+const paidLog = { told: false };
 const patchedTurns = new WeakSet();
 const READBACK_CHIPS = ['Yes, that’s right', 'No, something’s wrong'];
 const keyboardTold = { password: false };
@@ -25,6 +26,7 @@ internetStyle.textContent = `
 .gx-ext-body h2{margin:0;font-size:26px;line-height:32px}
 .gx-ext-step{margin-top:6px;font-size:17px;color:var(--gx-site-muted)}
 .gx-ext-foot{margin:36px 40px 0;padding-top:16px;border-top:1px solid var(--gx-site-line);display:flex;flex-wrap:wrap;gap:12px 28px;font-size:17px;color:var(--gx-site-muted)}
+.gx-chase-status{color:var(--gx-ok)!important;font-weight:700}
 .gx-ext-link{border:0;background:none;padding:0;font:inherit;color:var(--gx-link);text-decoration:underline;cursor:pointer;min-height:44px}
 `;
 document.head.append(internetStyle);
@@ -148,7 +150,7 @@ function paintChrome(page) {
 }
 
 function paintBrowser() {
-  paintChaseDue();
+  paintChaseAccount();
   const pg = $('pg');
   const other = LAYER.need('site');
   if (browserState.active && (S.page !== 'newtab' || S.browserClosed || (other && other.showing()))) browserState.active = null;
@@ -206,8 +208,16 @@ function trackPayment() {
   coSign.lastPage = S.page;
   if (arrived && S.page === 'review' && coSign.askFirst && coSign.state !== 'asked' && coSign.state !== 'approved') raiseCoSign();
   if (S.page !== 'done') return;
+  if (arrived && S.paid) tellCompanionPaid();
   if (coSign.state === 'asked') coSign.state = 'paidWithoutOk';
   if (coSign.state === 'approved') coSign.state = 'paid';
+}
+
+function tellCompanionPaid() {
+  const companion = LAYER.need('companion');
+  if (paidLog.told || !companion) return;
+  paidLog.told = true;
+  companion.log('check', `${companion.callsHer()} paid Chase ${amountNow()} · Confirmation 4F7K-22Q`);
 }
 
 function onReviewPage() {
@@ -238,7 +248,7 @@ function answerCoSign(approved) {
 
 LAYER.notice('chase-cosign-wait', {
   order: 30,
-  when: () => (coSign.state === 'asked' && !coSign.told && onReviewPage() ? { i: axi('users', 30, 2.2), c: '', t: 'Waiting for Susan’s OK', l: 'Susan will OK this bill on her phone.', b: [] } : null),
+  when: () => (coSign.state === 'asked' && !coSign.told && onReviewPage() ? { i: axi('users', 30, 2.2), c: '', t: 'Waiting for Susan’s OK', l: 'Susan answers on her phone. Nothing is paid yet.', b: [] } : null),
 });
 
 LAYER.notice('chase-cosign', {
@@ -295,15 +305,17 @@ document.addEventListener('click', (event) => {
 
 const inBillFlow = () => !!billOrigin.view && S.view === 'browser' && !S.browserClosed && S.page !== 'newtab' && !browserState.active;
 const onFirstBillPage = () => inBillFlow() && S.page === 'signin' && S.hi <= 1;
+const backLeavesChase = () => inBillFlow() && (onFirstBillPage() || !!S.paid);
+const leaveWords = () => (inBillFlow() ? `Tap ${billOrigin.source}, at the top, to go back.` : '');
 
 function backToBillOrigin(how) {
   const { view, source } = billOrigin;
   billOrigin.view = null;
   if (S.kb === 'site') G.closeKb();
   Object.assign(S, { page: 'newtab', hist: ['newtab'], hi: 0, guide: null, cursor: null, browserClosed: true, task: false, view });
-  S.site = { username: 'margaret.h', password: '', amount: null, date: '', err: '' };
+  if (!S.paid) S.site = { username: 'margaret.h', password: '', amount: null, date: '', err: '' };
   X._key = null;
-  graceReply(`[Event] Margaret ${how} and is back at ${BILL_ORIGINS[source]}. Nothing was paid.`, `You’re back at ${BILL_ORIGINS[source]}.`);
+  graceReply(`[Event] Margaret ${how} and is back at ${BILL_ORIGINS[source]}. ${S.paid ? 'Her Chase payment is scheduled.' : 'Nothing was paid.'}`, `You’re back at ${BILL_ORIGINS[source]}.${S.paid ? ' Your payment is scheduled.' : ''}`);
   G.render();
 }
 
@@ -316,30 +328,50 @@ function leavePaidPayment() {
   Object.assign(S, { page: 'account', hist, hi: hist.length - 1, guide: null });
   if (S.kb === 'site') G.closeKb();
   G.render();
+  graceReply('[What Margaret just did on the page] Margaret tapped Back after Chase showed Payment scheduled. Chase’s card page shows the payment as scheduled.', chaseStep()[1]);
 }
 
 function refusePaidAgain() {
   S.guide = null;
-  graceReply('[What Margaret just did on the page] Margaret tapped Submit payment again after Chase showed Payment scheduled.', `${scheduledWords()} Tap Back.`, { open: true });
+  graceReply('[What Margaret just did on the page] Margaret tapped Submit payment again after Chase showed Payment scheduled.', `${scheduledWords()} ${leaveWords() || 'Tap Back.'}`, { open: true });
 }
 
 function paintBillBack() {
   const back = document.querySelector('#bwin [data-b="back"]');
   const words = back && [...back.childNodes].reverse().find((node) => node.nodeType === Node.TEXT_NODE);
   const page = activePage();
-  const label = onFirstBillPage() ? billOrigin.source : page && page.opener && !page.back ? page.opener.charAt(0).toUpperCase() + page.opener.slice(1) : 'Back';
+  const label = backLeavesChase() ? billOrigin.source : page && page.opener && !page.back ? page.opener.charAt(0).toUpperCase() + page.opener.slice(1) : 'Back';
   if (words && words.textContent !== label) words.textContent = label;
-  $('bwin').classList.toggle('gx-bill-first', onFirstBillPage());
+  $('bwin').classList.toggle('gx-bill-first', backLeavesChase());
   $('bwin').classList.toggle('gx-bill-flow', inBillFlow());
   $('bwin').classList.toggle('gx-chase-paid', paidOnChase());
   if (billOrigin.view && S.view !== 'browser') billOrigin.view = null;
 }
 
+LAYER.takeover('#bwin.gx-bill-first [data-b="back"]', () => backToBillOrigin(S.paid ? `tapped ${billOrigin.source}` : 'tapped Back'));
 LAYER.takeover('#bwin.gx-chase-paid [data-b="back"]', leavePaidPayment);
 LAYER.takeover('#bwin.gx-chase-paid #pg [data-t="submit"]', refusePaidAgain);
-LAYER.takeover('#bwin.gx-bill-first [data-b="back"]', () => backToBillOrigin('tapped Back'));
 LAYER.takeover('#bwin.gx-bill-flow [data-b="closebrowser"]', () => backToBillOrigin('closed the browser'));
 
+LAYER.hook('siteEvent', (original) => (forGrace, line, interrupting = true) => {
+  if (!S.task || !onChase()) {
+    original(forGrace, line, interrupting);
+    return;
+  }
+  const step = chaseStep();
+  const waitingForSusan = coSign.state === 'asked' && onReviewPage();
+  const readBackNow = step && step[0] === 'summary' && !waitingForSusan;
+  if (!step || waitingForSusan || (!S.open && !readBackNow) || (S.open && !S.started)) {
+    original(forGrace, '', false);
+    return;
+  }
+  S.offer = null;
+  S.pendingEvents = [];
+  const [target, text, chips] = step;
+  guideChase(target, text);
+  if (S.g && S.g.text === text && ['speaking', 'paused'].includes(S.g.state)) return;
+  graceReply(`${SITE_EVENT_TAG} ${forGrace}`, text, { open: readBackNow, chips });
+});
 LAYER.hook('ask', (original) => (text, isEvent) => (interceptAsk(text, isEvent) ? Promise.resolve() : original(text, isEvent)));
 LAYER.hook('axRender', (original) => () => {
   original();
@@ -354,6 +386,7 @@ LAYER.apply('say', (value, out) => {
     out.guide = { target: 'summary', kind: 'point', title: '', detail: '' };
     out.chips = [];
   }
+  if (S.paid && onChase() && out.guide && PAY_AGAIN_TARGETS.includes(out.guide.target)) out.guide = null;
   return [];
 });
 
@@ -366,7 +399,8 @@ LAYER.rule('browser', 'If the payment is already scheduled and she asks to pay a
 LAYER.rule('browser', 'This tablet can’t make phone calls. When a website shows a phone number, say the number so she can call from her phone.');
 LAYER.rule('browser', 'Margaret may also open Social Security’s website, ssa.gov, herself from Benefits. There you never type her Social Security number and never submit; she types it and taps Submit application herself.');
 
-const SITE_EVENT = '[what margaret just did on the page]';
+const SITE_EVENT_TAG = '[What Margaret just did on the page]';
+const SITE_EVENT = SITE_EVENT_TAG.toLowerCase();
 const todayTyped = () => `${String(G.D0.getMonth() + 1).padStart(2, '0')}/${String(G.D0.getDate()).padStart(2, '0')}/${G.D0.getFullYear()}`;
 const chaseDue = () => {
   const due = new Date(`${LAYER.need('chaseBill').bill.due}, ${G.D0.getFullYear()}`);
@@ -376,6 +410,7 @@ const chaseDue = () => {
 
 function chaseStep() {
   const site = S.site;
+  if (S.paid && ['signin', 'account', 'pay', 'review'].includes(S.page)) return [null, `${scheduledWords()} ${leaveWords() || (S.page === 'review' ? 'Tap Back.' : '')}`.trim()];
   switch (S.page) {
     case 'signin': return site.password ? ['signin', 'Tap Sign in.'] : ['password', fillsChase() ? 'Tap the password box, then tap Fill my saved password.' : 'Tap the password box, then type your password.'];
     case 'account': return ['paycard', 'You’re signed in. Tap Pay card.'];
@@ -384,13 +419,13 @@ function chaseStep() {
       if (!site.date) return ['date', 'Now tap Payment date, then tap Fill today’s date.'];
       return ['continue', 'Tap Continue. You’ll see it before anything is paid.'];
     case 'review':
-      if (S.paid) return [null, `${scheduledWords()} Tap Back.`];
       return ['summary', `Chase will pay ${amountNow()} from Checking ••4821 ${spokenDate(site.date)}, with no fee. Does this all look right?`, READBACK_CHIPS];
-    case 'done': return ['confirmation', 'Chase says your payment is scheduled.'];
+    case 'done': return [null, `Chase says your payment is scheduled. Confirmation 4F7K-22Q. You’re all done. ${leaveWords()}`.trim()];
     default: return null;
   }
 }
 
+const PAY_AGAIN_TARGETS = ['password', 'signin', 'paycard', 'amount', 'date', 'continue', 'submit'];
 const fillsChase = () => !!(LAYER.need('passwords') && LAYER.need('passwords').fillsChase());
 
 function spokenDate(typed) {
@@ -427,7 +462,7 @@ LAYER.canned((lower) => {
   if (!onChase() || S.page !== 'review' || coSign.state === 'asked') return null;
   if (S.paid) {
     S.guide = null;
-    return /\b(yes|yeah|yep|pay|submit|looks right|that.?s right)\b/.test(lower) ? `${scheduledWords()} Tap Back.` : null;
+    return /\b(yes|yeah|yep|pay|submit|looks right|that.?s right)\b/.test(lower) ? chaseStep()[1] : null;
   }
   if (/^\s*(yes|yeah|yep|it does|looks right|that.?s right)\b/.test(lower)) {
     S.guide = { target: 'submit', kind: 'instruction', title: 'Tap Submit payment', detail: '', scrollUntil: Date.now() + 20000 };
@@ -485,13 +520,24 @@ function paintFillTip() {
 
 new MutationObserver(paintFillTip).observe($('ov'), { childList: true, subtree: true });
 
-function paintChaseDue() {
+function paintChaseAccount() {
   if (S.view !== 'browser' || S.page !== 'account' || activePage()) return;
-  const due = [...$('pg').querySelectorAll('.srow')].find((row) => /Payment due date/.test(row.textContent));
+  const pg = $('pg');
+  const due = [...pg.querySelectorAll('.srow')].find((row) => /Payment due date/.test(row.textContent));
   const value = due && due.querySelector('b:not(.gx-chase-due)');
-  if (!value || due.querySelector('.gx-chase-due')) return;
-  value.hidden = true;
-  value.insertAdjacentHTML('afterend', `<b class="gx-chase-due">${esc(chaseDue())}</b>`);
+  if (value && !due.querySelector('.gx-chase-due')) {
+    value.hidden = true;
+    value.insertAdjacentHTML('afterend', `<b class="gx-chase-due">${esc(chaseDue())}</b>`);
+  }
+  const result = LAYER.need('chaseBill').result();
+  const status = [...pg.querySelectorAll('.scard > div')].find((line) => line.textContent === 'No payment scheduled');
+  if (result && status) {
+    status.textContent = result;
+    status.className = 'gx-chase-status';
+    status.setAttribute('role', 'status');
+  }
+  const payCard = pg.querySelector('[data-t="paycard"]');
+  if (payCard) payCard.hidden = !!result;
 }
 
 LAYER.provide('browserPages', { open: openPage, close: closePage, active: () => browserState.active, reply: graceReply });
@@ -512,6 +558,7 @@ LAYER.provide('chaseCoSign', {
   },
   state: () => coSign.state,
   summary: () => `Chase bill · ${coSign.amount} · new payee`,
+  paid: () => (paidLog.told ? { amount: amountNow(), reference: '4F7K-22Q' } : null),
   approve: () => answerCoSign(true),
   notNow: () => answerCoSign(false),
 });
