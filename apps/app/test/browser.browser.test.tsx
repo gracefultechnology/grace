@@ -364,6 +364,75 @@ it('Enter a website and understand loading or failure (spec/app/browser.md, "Sto
   expect(count("navigate")).toBe(before + 1);
 }, 180_000);
 
+it('Website downloads, file chooser, and blocked sign-in (spec/app/websiteRequests.md, "Story: Save a file a website offers"; spec/app/websiteRequests.md, "Story: Choose a file to send to a website"; spec/app/websiteRequests.md, "Story: Sign in with Google or Facebook on a website")', async () => {
+  await commands.qaProbes({
+    kind: "start",
+    ignoreUrlPatterns: ["/api/auth/", "/api/v1/"],
+    ignoreConsolePatterns: ["Failed to load resource"],
+  });
+  onTestFinished(async () => {
+    await commands.qaProbes({ kind: "stop" });
+  });
+  const device = androidPagePluginAtItsBoundary();
+  const { workspace } = await launch(device.plugin);
+  const address = page.getByRole("textbox", { name: "Address" });
+  const question = page.getByRole("alertdialog");
+
+  await userEvent.click(page.getByRole("button", { name: "Internet" }));
+  await userEvent.type(address, "example.com/portal{Enter}");
+  await expect.poll(() => device.called("createSurface").length).toBe(1);
+  device.started("https://example.com/portal");
+  device.finished("https://example.com/portal");
+  await expect.poll(() => workspace().browser.tabs[0]?.load).toBe("Loaded");
+
+  device.ask("downloadRequested", { requestId: "dl-1", fileName: "statement.pdf" });
+  await expect.element(question).toBeVisible();
+  await expect.element(question.getByText("Save statement.pdf?")).toBeVisible();
+  await userEvent.click(question.getByRole("button", { name: "Save", exact: true }));
+  await expect.poll(() => device.called("saveDownload").map((item) => item.requestId)).toEqual(["dl-1"]);
+  device.ask("downloadFinished", { requestId: "dl-1", status: "saved" });
+  await expect.element(page.getByText("statement.pdf", { exact: true })).toBeVisible();
+  await userEvent.click(page.getByRole("button", { name: "Close", exact: true }));
+  await expect.element(page.getByText("statement.pdf", { exact: true })).not.toBeInTheDocument();
+
+  device.ask("downloadRequested", { requestId: "dl-2", fileName: "promo.pdf" });
+  await expect.element(question.getByText("Save promo.pdf?")).toBeVisible();
+  await userEvent.click(question.getByRole("button", { name: "Don't save", exact: true }));
+  expect(device.called("saveDownload").map((item) => item.requestId)).toEqual(["dl-1"]);
+  await expect.element(page.getByText("promo.pdf", { exact: true })).toBeVisible();
+  await userEvent.click(page.getByRole("button", { name: "Close", exact: true }));
+
+  device.ask("fileChooserRequested", { requestId: "fc-1" });
+  await expect.element(question.getByText("Choose a file to send?")).toBeVisible();
+  await userEvent.click(question.getByRole("button", { name: "Cancel", exact: true }));
+  await expect.poll(() => device.called("answerFileChooser").at(-1)).toMatchObject({ requestId: "fc-1", open: false });
+
+  device.ask("fileChooserRequested", { requestId: "fc-2" });
+  await expect.element(question.getByText("Choose a file to send?")).toBeVisible();
+  await userEvent.click(question.getByRole("button", { name: "Choose a file", exact: true }));
+  await expect.poll(() => device.called("answerFileChooser").at(-1)).toMatchObject({ requestId: "fc-2", open: true });
+
+  device.ask("identityProviderRequested", { requestId: "idp-1", provider: "google" });
+  await expect.element(question.getByText("Google sign-in opens in your browser.")).toBeVisible();
+  await userEvent.click(question.getByRole("button", { name: "Cancel", exact: true }));
+  expect(device.called("openIdentityProvider")).toEqual([]);
+
+  device.ask("identityProviderRequested", { requestId: "idp-2", provider: "facebook" });
+  await expect.element(question.getByText("Facebook sign-in opens in your browser.")).toBeVisible();
+  await userEvent.click(question.getByRole("button", { name: "Continue", exact: true }));
+  await expect.poll(() => device.called("openIdentityProvider").map((item) => item.requestId)).toEqual(["idp-2"]);
+
+  const evidence = await commands.qaProbes({
+    kind: "collect",
+    storyId: 'spec/app/websiteRequests.md, "Story: Save a file a website offers"',
+    checkOverflow: true,
+  });
+  expect(evidence?.pageErrors).toEqual([]);
+  expect(evidence?.consoleErrors).toEqual([]);
+  expect(evidence?.failedRequests).toEqual([]);
+  expect(evidence?.overflowFindings.filter((item) => item.kind === "document-overflow")).toEqual([]);
+});
+
 it.each(["later winner", "earlier winner", "tied latest", "changed scope", "mismatched detail", "wrong record kind", "ambiguous collection", "conflicting counts", "unclear count", "conflicting account", "private form", "newsletter list", "unverified account", "same-name account switch", "short dates", "public list"] as const)('Check the latest item across record pages ($0) (spec/app/workspace.md, "Story: Follow one reviewed plan across apps")', async (scenario) => {
   localStorage.clear();
   const status = scenario === "earlier winner" ? "cancelled" : "completed";

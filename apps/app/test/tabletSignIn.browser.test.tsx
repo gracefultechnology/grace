@@ -2,9 +2,11 @@
 import { Effect, Latch, ManagedRuntime, Schema } from "effect";
 import { act } from "react";
 import { expect, it, onTestFinished, vi } from "vitest";
-import { cdp, page, userEvent } from "vitest/browser";
+import { cdp, commands, page, userEvent } from "vitest/browser";
 import { application } from "../src/app.vibe";
 import { AccountActions } from "../src/graceAccount.vibe";
+import type { PasswordVault } from "../src/passwords.vibe";
+import type { PasswordBackupPlugin } from "../src/surfacePlugin.ts";
 import { actOnScreen, browserBillingSnapshot, tabletView } from "./screen.tsx";
 import "../src/main.css";
 
@@ -654,4 +656,136 @@ it("A signed-in tablet asks to add email on Home until Google mail may be read",
   await act(() => runtime.runPromise(Effect.flatMap(AccountActions, (actions) => actions.run({ kind: "refresh" }))));
   await expect.element(page.getByRole("button", { name: /^Email All caught up/ })).toBeVisible();
   await expect.element(banner).not.toBeInTheDocument();
+});
+
+it('Password backup recovery and account-switch custody (spec/app/setup.md, "Story: Back up and recover my saved passwords"; spec/app/setup.md, "Story: Keep my passwords private when the tablet account changes"; spec/app/handoffs.md, "Story: Close an app without losing what I was doing")', async () => {
+  await commands.qaProbes({
+    kind: "start",
+    ignoreUrlPatterns: ["/api/auth/", "/api/v1/"],
+    ignoreConsolePatterns: ["Failed to load resource"],
+  });
+  let ownerAdmitted = true;
+  let lockCount = 0;
+  let backupOpened = 0;
+  let onOwnerChanged: (() => void) | undefined;
+  const baseStatus = {
+    available: true, locked: false, unlockRemainingMs: null, unlockSeconds: 0, biometric: false, custody: "device-unlocked",
+    autofill: { supported: true, selected: "this-app" },
+  } satisfies Awaited<ReturnType<PasswordVault["status"]>>;
+  const vault: PasswordVault = {
+    status: () => Promise.resolve(ownerAdmitted ? baseStatus : { ...baseStatus, available: false, locked: true, reason: "not-admitted" }),
+    unlock: () => Promise.resolve({ unlockRemainingMs: null }),
+    lock: () => { lockCount += 1; return Promise.resolve(); },
+    anySaved: () => Promise.resolve(true),
+    list: () => Promise.resolve([{ id: "bank-login", revision: 1, updatedAt: 1, label: "Community Bank", username: "pat@example.test", bindings: [] }]),
+    openEditor: () => Promise.resolve({ status: "saved", id: "bank-login", revision: 1 }),
+    remove: () => Promise.resolve(),
+    reveal: () => Promise.resolve({ hidesAfterMs: 30_000 }),
+    copy: () => Promise.resolve({ clearsAfterMs: 45_000 }),
+    openAutofillSettings: () => Promise.resolve({ destination: "autofill-picker" }),
+  };
+  const backup: PasswordBackupPlugin = {
+    addListener: (_event, listener) => {
+      onOwnerChanged = listener;
+      return Promise.resolve({ remove: () => { onOwnerChanged = undefined; return Promise.resolve(); } });
+    },
+    passwordBackupStatus: () => Promise.resolve({ ready: ownerAdmitted }),
+    openBackupRecovery: () => {
+      backupOpened += 1;
+      return Promise.resolve({ status: "opened" });
+    },
+    dismissPasswordRecovery: () => Promise.resolve(),
+  };
+  const runtime = ManagedRuntime.make(application(undefined, undefined, {
+    native: true,
+    account: signedInTablet("custody-owner", "custody-lease"),
+    vault,
+    backup,
+  }));
+  const view = tabletView(runtime);
+  onTestFinished(async () => {
+    await commands.qaProbes({ kind: "stop" });
+    await view.dispose();
+  });
+  await view.render();
+  await act(() => userEvent.click(page.getByRole("button", { name: "More apps", exact: true })));
+  await act(() => userEvent.click(page.getByRole("button", { name: /^Passwords\b/ })));
+  await expect.element(page.getByRole("button", { name: /Community Bank/ })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Backup and recovery", exact: true })).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Backup and recovery", exact: true })));
+  await expect.poll(() => ({ backupOpened, lockCount })).toEqual({ backupOpened: 1, lockCount: 1 });
+  await act(() => userEvent.click(page.getByRole("button", { name: "Close Passwords", exact: true })));
+  await expect.element(page.getByRole("button", { name: /^Email\b/ })).toBeVisible();
+
+  await act(() => userEvent.click(page.getByRole("button", { name: "More apps", exact: true })));
+  await act(() => userEvent.click(page.getByRole("button", { name: /^Passwords\b/ })));
+  await expect.element(page.getByRole("button", { name: /Community Bank/ })).toBeVisible();
+  ownerAdmitted = false;
+  await act(() => { onOwnerChanged?.(); return Promise.resolve(); });
+  await expect.element(page.getByText("Grace can’t verify the account that owns the saved passwords on this tablet.")).toBeVisible();
+  await expect.element(page.getByRole("button", { name: /Community Bank/ })).not.toBeInTheDocument();
+
+  const evidence = await commands.qaProbes({
+    kind: "collect",
+    storyId: 'spec/app/setup.md, "Story: Back up and recover my saved passwords"',
+    checkOverflow: true,
+  });
+  expect(evidence?.pageErrors).toEqual([]);
+  expect(evidence?.consoleErrors).toEqual([]);
+  expect(evidence?.failedRequests).toEqual([]);
+  expect(evidence?.overflowFindings.filter((item) => item.kind === "document-overflow")).toEqual([]);
+});
+
+it('Open a calendar event from Home and close Calendar back to Home (spec/app/handoffs.md, "Story: Open an event from Home"; spec/app/handoffs.md, "Story: Close an app without losing what I was doing")', async () => {
+  await commands.qaProbes({
+    kind: "start",
+    ignoreUrlPatterns: ["/api/auth/", "/api/v1/"],
+    ignoreConsolePatterns: ["Failed to load resource"],
+  });
+  const accountId = "home-event-owner";
+  const leaseVersion = "home-event-lease";
+  const startAt = new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString();
+  const endAt = new Date(Date.now() + 3 * 60 * 60 * 1000).toISOString();
+  const appointment = {
+    externalId: "evt-home-1", etag: "etag-home-1", editable: true, title: "Clinic checkup",
+    description: "Bring prescription list.", location: "Room 204", startAt, endAt, isAllDay: false,
+  };
+  const result = (body: unknown) => Promise.resolve({ status: 200, body: JSON.stringify(body) });
+  const runtime = ManagedRuntime.make(application(undefined, undefined, {
+    native: true,
+    account: {
+      ...signedInTablet(accountId, leaseVersion),
+      readGoogle: (input) => {
+        if (input.route === "status") return result({
+          accountId, provider: "google", side: "owner", mode: "cloud_managed", configured: true, connected: true,
+          identity: { email: "owner@example.test" }, connectionId: "home-google",
+          grantedCapabilities: ["google.gmail.triage", "google.calendar.read"],
+        });
+        if (input.route === "gmail/triage") return result({ accountId, messages: [], nextPageToken: null });
+        return result({ accountId, events: [appointment], nextPageToken: null });
+      },
+    },
+  }));
+  const view = tabletView(runtime);
+  onTestFinished(async () => {
+    await commands.qaProbes({ kind: "stop" });
+    await view.dispose();
+  });
+  await view.render();
+  await expect.element(page.getByRole("button", { name: /Clinic checkup/ })).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("button", { name: /Clinic checkup/ })));
+  await expect.element(page.getByText("Bring prescription list.", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("Room 204", { exact: true })).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Close Calendar", exact: true })));
+  await expect.element(page.getByRole("button", { name: /^Email All caught up/ })).toBeVisible();
+
+  const evidence = await commands.qaProbes({
+    kind: "collect",
+    storyId: 'spec/app/handoffs.md, "Story: Open an event from Home"',
+    checkOverflow: true,
+  });
+  expect(evidence?.pageErrors).toEqual([]);
+  expect(evidence?.consoleErrors).toEqual([]);
+  expect(evidence?.failedRequests).toEqual([]);
+  expect(evidence?.overflowFindings.filter((item) => item.kind === "document-overflow")).toEqual([]);
 });
