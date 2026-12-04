@@ -9,6 +9,6 @@
     "lib": ["es2024", "dom", "dom.iterable"],
     "rootDirs": [".", ".vibe/declarations"]
   },
-  "include": ["src", "test", "*.config.ts"],
+  "include": ["src", "test", "gen/*.ts", "gen/*.vibe", "*.config.ts"],
   "vibe": { "sidecarDir": ".vibe/declarations" }
 }

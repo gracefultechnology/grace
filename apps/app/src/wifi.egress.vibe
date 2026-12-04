@@ -1,0 +1,14 @@
+// spec/app/network.md, "The password goes from Grace's field to Android only, and Show never shares it with Grace"
+import type { JoinableWiFiSecurity } from "@elizaos/os-bridges"
+import { declassifyToAndroidWifi, type SecretWifiPassword } from "../gen/app__network.effect.vibe"
+import type { GraceWifi } from "./preferencesPlugin.ts"
+
+export function joinWifiWithPassword(
+  device: GraceWifi,
+  network: { readonly ssid: string; readonly security: JoinableWiFiSecurity },
+  password: SecretWifiPassword | undefined,
+): Promise<unknown> {
+  return password === undefined
+    ? device.joinWifi({ ssid: network.ssid, security: network.security })
+    : device.joinWifi({ ssid: network.ssid, security: network.security, password: declassifyToAndroidWifi(password) })
+}

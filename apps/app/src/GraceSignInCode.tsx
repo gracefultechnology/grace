@@ -1,6 +1,8 @@
 // spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"
 import { Button, Input, PageText } from "@repo/ui";
+import { Schema } from "effect";
 import { useId, useState } from "react";
+import { Schemas } from "../gen/app__setup.effect.vibe";
 import type { CodeProvider, CodeSignIn } from "./graceAccount.vibe";
 
 export function GraceSignInCode({ provider, pending, run, onClose, onBack = onClose }: {
@@ -22,7 +24,7 @@ export function GraceSignInCode({ provider, pending, run, onClose, onBack = onCl
         const address = destination.trim();
         run({ kind: "sendCode", provider, address }, () => setChallenge(address));
       } else {
-        run({ kind: "verifyCode", provider, address: challenge, code: code.trim() }, onClose);
+        run({ kind: "verifyCode", provider, address: challenge, code: Schema.decodeUnknownSync(Schemas.SecretSignInCode)(code.trim()) }, onClose);
       }
     }}>
       {challenge === "" ? (

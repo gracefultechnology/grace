@@ -331,6 +331,9 @@ email address, and only while its forms are open, and the servers a lookup
 found, only while Mail settings is open. Grace never sees the provider’s page or the password field.
 
 ```quint
+type SecretEmailPassword = str
+pure def declassifyEmailPasswordPresent(password: SecretEmailPassword): bool = password != ""
+pure def declassifyToMailServerCheck(password: SecretEmailPassword): str = password
 pure def alwaysTypedDomainStaysOnItsForm(a: Accounts): bool =
   (a.signIn.domain != "" implies (a.page == OtherEmailPage or a.page == MailServersPage)) and
   (a.signIn.stage == CheckingOther implies (a.page == OtherEmailPage and a.signIn.domain != "")) and

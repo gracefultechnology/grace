@@ -1,0 +1,144 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "service": "autoconfig",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "MAIL_AUTOCONFIG_BASE_URL",
+      "docsUrl": "https://wiki.mozilla.org/Thunderbird:Autoconfiguration",
+      "files": [
+        "apps/app/test/emulators/providers.ts"
+      ],
+      "status": "unverified",
+      "contractHash": "42475f7b772846bafcdde0cf1a63d50d6071c06709c4077e93e8a3347cddf65a",
+      "notes": "Stateful Tier-0 Thunderbird ISPDB XML mail autoconfig emulator."
+    },
+    {
+      "service": "cartesia",
+      "kind": "voice",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "CARTESIA_BASE_URL",
+      "docsUrl": "https://docs.cartesia.ai/",
+      "files": [
+        "apps/app/test/emulators/providers.ts"
+      ],
+      "status": "unverified",
+      "contractHash": "42475f7b772846bafcdde0cf1a63d50d6071c06709c4077e93e8a3347cddf65a",
+      "notes": "Stateful Tier-0 voice STT/TTS HTTP + RFC 6455 WebSocket emulator using deterministic WAV fixtures and VoiceTranscriptMap."
+    },
+    {
+      "service": "cerebras",
+      "kind": "llm",
+      "provider": "canned-fixture",
+      "baseUrlEnv": "CEREBRAS_BASE_URL",
+      "docsUrl": "https://inference-docs.cerebras.ai/",
+      "files": [
+        "packages/cli/test/emulators/llm.ts"
+      ],
+      "status": "unverified",
+      "contractHash": "21a32e10e41d832e6a22e70e897a9cab97cc4e9561d62913b1a8e22bf438870b",
+      "notes": "Strict canned-matcher OpenAI-compatible LLM emulator for Cerebras CLI workflows."
+    },
+    {
+      "service": "cloudflare",
+      "kind": "llm",
+      "provider": "canned-fixture",
+      "baseUrlEnv": "CLOUDFLARE_API_BASE_URL",
+      "docsUrl": "https://developers.cloudflare.com/workers-ai/",
+      "files": [
+        "packages/cli/test/emulators/llm.ts"
+      ],
+      "status": "unverified",
+      "contractHash": "21a32e10e41d832e6a22e70e897a9cab97cc4e9561d62913b1a8e22bf438870b",
+      "notes": "Strict canned-matcher Cloudflare Workers AI / Clef emulator for CLI workflows."
+    },
+    {
+      "service": "dns",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "DNS_DOH_BASE_URL",
+      "docsUrl": "https://developers.google.com/speed/public-dns/docs/doh/json",
+      "files": [
+        "apps/app/test/emulators/providers.ts"
+      ],
+      "status": "unverified",
+      "contractHash": "42475f7b772846bafcdde0cf1a63d50d6071c06709c4077e93e8a3347cddf65a",
+      "notes": "Stateful Tier-0 DNS-over-HTTPS SRV record lookup emulator."
+    },
+    {
+      "service": "google",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "GRACE_GOOGLE_BASE_URL",
+      "docsUrl": "https://developers.google.com/identity/protocols/oauth2",
+      "files": [
+        "apps/app/test/emulators/providers.ts"
+      ],
+      "status": "unverified",
+      "contractHash": "42475f7b772846bafcdde0cf1a63d50d6071c06709c4077e93e8a3347cddf65a",
+      "notes": "Stateful Tier-0 Google OAuth 2.0 PKCE consent and token exchange emulator."
+    },
+    {
+      "service": "graceforseniors",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "VITE_GRACE_CLOUD_API_ORIGIN",
+      "docsUrl": "https://github.com/gracefultechnology/grace/blob/develop/spec/app/setup.md",
+      "files": [
+        "apps/app/test/emulators/grace-cloud.ts"
+      ],
+      "status": "unverified",
+      "contractHash": "5d162e3b299421599de70982904e2dba81874b551defc6e14c6b701aae87317d",
+      "notes": "Stateful Tier-0 HTTP/SSE/WS emulator for Grace Cloud API (auth, billing, Google managed proxy, chat SSE, speech WS)."
+    },
+    {
+      "service": "ollama",
+      "kind": "llm",
+      "provider": "canned-fixture",
+      "baseUrlEnv": "OLLAMA_BASE_URL",
+      "docsUrl": "https://github.com/ollama/ollama/blob/main/docs/api.md",
+      "files": [
+        "packages/cli/test/emulators/llm.ts"
+      ],
+      "status": "unverified",
+      "contractHash": "21a32e10e41d832e6a22e70e897a9cab97cc4e9561d62913b1a8e22bf438870b",
+      "notes": "Strict canned-matcher OpenAI-compatible LLM emulator for local Ollama CLI workflows."
+    },
+    {
+      "service": "openai",
+      "kind": "llm",
+      "provider": "canned-fixture",
+      "baseUrlEnv": "OPENAI_BASE_URL",
+      "docsUrl": "https://platform.openai.com/docs/api-reference",
+      "files": [
+        "packages/cli/test/emulators/llm.ts"
+      ],
+      "status": "unverified",
+      "contractHash": "21a32e10e41d832e6a22e70e897a9cab97cc4e9561d62913b1a8e22bf438870b",
+      "notes": "Strict canned-matcher OpenAI-compatible LLM emulator for CLI workflows."
+    },
+    {
+      "service": "stripe",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "STRIPE_API_BASE_URL",
+      "docsUrl": "https://docs.stripe.com/api",
+      "files": [
+        "apps/app/test/emulators/providers.ts"
+      ],
+      "status": "unverified",
+      "contractHash": "42475f7b772846bafcdde0cf1a63d50d6071c06709c4077e93e8a3347cddf65a",
+      "notes": "Stateful Tier-0 Stripe Checkout, Billing Portal, Subscriptions, and webhook signature emulator."
+    }
+  ],
+  "ignoreHosts": [
+    "connectivitycheck.gstatic.com",
+    "demowebshop.tricentis.com",
+    "katalon-demo-cura.herokuapp.com",
+    "mock.health"
+  ],
+  "ignoreDirs": [
+    "vibestack/studio"
+  ]
+}

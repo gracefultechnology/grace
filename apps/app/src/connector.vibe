@@ -2,9 +2,10 @@
 import type { WebsiteTask } from "./websiteTask.vibe"
 import { Digest } from "effect/crypto"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
-import type { OtherReport, Provider, SheetReport, Use } from "../gen/app__accounts.effect.vibe"
-import { approveDelete, approveSave, beginEdit, confirmDelete, create, edit, initial as noEntry, requestDelete, save, validDetails, validIdentity, type Calendar, type EntryDetails, type Recurrence } from "../gen/app__calendar.effect.vibe"
+import { Schemas as AccountSchemas, type OtherReport, type Provider, type SecretEmailPassword, type SheetReport, type Use } from "../gen/app__accounts.effect.vibe"
+import { approveDelete, approveSave, beginEdit, confirmDelete, create, edit, initial as noEntry, requestDelete, save, validDetails, validIdentity, type Calendar, type EntryDetails, type Recurrence, type ValidDetails, type ValidIdentity } from "../gen/app__calendar.effect.vibe"
 import { seriesAt, type CalendarView, type DeleteScope } from "../gen/app__calendarView.effect.vibe"
+import { Schemas as ConversationSchemas } from "../gen/app__conversation.effect.vibe"
 import type { DraftSnapshot, ListingScope, ReadReceipt, Recipient, ReplyHeader, SendStatus } from "../gen/app__email.effect.vibe"
 import type { ChangeReceipt, Folder, MessageChange, MessageIdentity, MetadataReceipt } from "../gen/app__emailItem.effect.vibe"
 import type { SavedFile } from "../gen/app__files.effect.vibe"
@@ -12,19 +13,19 @@ import { AttachmentContent, ContactList, DraftList, DraftRead, DraftSaved, Feed,
 import type { WireAttachment, WireEvent, WireMessage } from "./connector.schema.ts"
 import type { CloudLink } from "./conversation.vibe"
 import { google } from "./google.vibe"
+import { withInferenceBearer } from "./inference.egress.vibe"
+import { sendMailServerCheck } from "./mailAuth.egress.vibe"
 import { providers } from "./providers.vibe"
 
 export type Routes = { readonly slug: string; readonly accounts: string; readonly mail: string; readonly calendar: string }
-export type SecretPassword = Brand.Branded<Redacted.Redacted<string>, "SecretPassword">
 type Message = typeof WireMessage.Type
 type ProviderEvent = typeof WireEvent.Type
 type Attachment = typeof WireAttachment.Type
-const branded = Brand.nominal<SecretPassword>()
-export const secretPassword = (typed: string): SecretPassword => branded(Redacted.make(typed))
+export const secretPassword = (typed: string): SecretEmailPassword => Schema.decodeUnknownSync(AccountSchemas.SecretEmailPassword)(typed)
 
 export type AccountRef = { readonly provider: Provider; readonly address: string }
 export type SignInRequest = { readonly provider: Provider; readonly attempt: number; readonly renewing: string }
-export type OtherForm = { readonly attempt: number; readonly name?: string; readonly address: string; readonly password: SecretPassword }
+export type OtherForm = { readonly attempt: number; readonly name?: string; readonly address: string; readonly password: SecretEmailPassword }
 export type ServersForm = OtherForm & { readonly incoming: string; readonly outgoing: string }
 export schema MailContent {
   readonly ref: string; readonly from: string; readonly fromAddress: string; readonly subject: string
@@ -43,7 +44,7 @@ type Prepared = { readonly file: SavedFile; readonly part?: Part; readonly reaso
 export type DraftStored = { readonly draftId: string; readonly persisted: boolean; readonly unsendable?: readonly Unsendable[] }
 export type SendOutcome = { readonly resultStatus: Extract<SendStatus, "Sent" | "SendFailed" | "SendUnknown">; readonly evidence: string }
 export type Published = { readonly incoming: Calendar; readonly seriesVersion: number; readonly scheduleVerified: boolean }
-export type Current = { readonly latest: EntryDetails; readonly version: string }
+export type Current = { readonly latest: ValidDetails; readonly version: string }
 export type StoreReceipt = { readonly revision: number; readonly succeeded: boolean; readonly providerId?: string; readonly version?: string; readonly outdated?: Current; readonly published: readonly Published[] }
 export type DeletionReceipt = { readonly succeeded: boolean; readonly evidence: string; readonly outdated?: Current }
 
@@ -317,11 +318,15 @@ const seriesVersionOf = (view: CalendarView, seriesId: string) => seriesId === "
 
 const versionOf = (e: ProviderEvent) => e.etag ?? ""
 
-function refreshed(known: Calendar | undefined, view: CalendarView, e: ProviderEvent, entry: EntryDetails, source: Calendar | undefined): Calendar | undefined {
+function createSavedCalendar(identity: ValidIdentity, entry: ValidDetails, version: string): Calendar {
+  return { ...save(approveSave(create(noEntry, identity, entry, "CalendarUser"), 1, "CalendarUser"), 1, true, "CalendarStore"), version }
+}
+
+function refreshed(known: Calendar | undefined, view: CalendarView, e: ProviderEvent, entry: ValidDetails, source: Calendar | undefined): Calendar | undefined {
   const version = versionOf(e)
   if (known === undefined) {
     const identity = { owner: view.owner, calendarId: view.calendarId, occurrenceId: e.externalId, sourceRef: source?.identity.sourceRef ?? "", sourceAccount: source?.identity.sourceAccount ?? 0, kind: "Appointment" as const, billRef: "", billOrigin: "", billAccount: "" }
-    return validIdentity(identity) ? { ...save(approveSave(create(noEntry, identity, entry, "CalendarUser"), 1, "CalendarUser"), 1, true, "CalendarStore"), version } : undefined
+    return validIdentity(identity) ? createSavedCalendar(identity, entry, version) : undefined
   }
   if (known.phase !== "Saved" || (sameDetails(known.committed, entry) && known.version === version)) return undefined
   const edited = edit(beginEdit(known, "CalendarUser"), entry, "CalendarUser")
@@ -400,6 +405,7 @@ function sendOutcome(r: Receipt): SendOutcome {
 
 effect function connectorTransport(link: CloudLink, onNeedsSignIn: () => void) {
   const http = try HttpClient.HttpClient
+  const secretKey = try Effect.orDie(Schema.decodeUnknownEffect(ConversationSchemas.SecretInferenceKey)(link.key))
 
   effect function reconnects(sent: HttpClientRequest.HttpClientRequest, response: HttpClientResponse.HttpClientResponse) {
     if (!sent.url.includes("/inbox-v1/") && sent.headers["idempotency-key"] === undefined) return true
@@ -411,7 +417,7 @@ effect function connectorTransport(link: CloudLink, onNeedsSignIn: () => void) {
 
   effect function call(request: HttpClientRequest.HttpClientRequest!ConnectorFailure, limit: Duration.Input | null = defaultTimeout) {
     const sent = try request
-    const run = Effect.provideService(http.execute(HttpClientRequest.bearerToken(sent, link.key)), HttpClient.TracerPropagationEnabled, false)
+    const run = Effect.provideService(http.execute(withInferenceBearer(sent, secretKey)), HttpClient.TracerPropagationEnabled, false)
     const response = (limit === null ? run : timeout(run, limit))
       catch effect () => { throw new Unreachable() }
     if (response.status === 401 || (response.status === 409 && (try reconnects(sent, response)))) {
@@ -1097,8 +1103,8 @@ export const connector = (link: CloudLink, locks: Experimental.Locks.Locks!Unrea
       const refused: SheetReport = { attempt: request.attempt, outcome: "Refused", address: "", granted: nothing }
       return request.provider === "OtherEmail" ? refused : (visit(request) catch () => refused)
     },
-    connectOther: (form) => check(form.attempt, { name: form.name, address: form.address, password: Redacted.value(form.password) }),
-    connectServers: (form) => check(form.attempt, { name: form.name, address: form.address, password: Redacted.value(form.password), incoming: form.incoming, outgoing: form.outgoing }),
+    connectOther: (form) => sendMailServerCheck((body) => check(form.attempt, body), form),
+    connectServers: (form) => sendMailServerCheck((body) => check(form.attempt, body), form),
     ownerName: effect () => {
       const { account } = fetched(get("/api/auth/session", {}), OwnerSession) catch effect () => { throw new Unreachable() }
       return account?.name ?? ""

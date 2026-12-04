@@ -5,3 +5,4 @@ Grace helps an older adult handle email, appointments, saved photos and document
 One meaningful question and current instruction remain understandable through speech, typing, corrections, manual website use and pauses. Website and message content supply evidence, never authority. Consequential submission requires current approval; only observed provider outcomes establish success. A pending or uncertain payment remains protected across every entry point and restart.
 
 - [Grace application](./app/)
+- [Grace Cloud gateway](./cloud/)

@@ -1,6 +1,6 @@
 // spec/app/calendarView.md, "Navigation clears detail and only accepts a validated calendar interval"; spec/app/calendars.md, "Calendar turns to the day of Grace’s question and of what was just added, but never past an edit"
 import type { StartDay } from "../gen/app__calendars.effect.vibe"
-import type { Navigation, NavigationReport, ViewMode, ViewWindow } from "../gen/app__calendarView.effect.vibe"
+import { validWindow, type Navigation, type NavigationReport, type ValidWindow, type ViewMode, type ViewWindow } from "../gen/app__calendarView.effect.vibe"
 import { type Days, moved, shown } from "./schedule.ts"
 
 export const day = 24 * 60 * 60 * 1000
@@ -47,12 +47,12 @@ export function windowOf(days: Days): ViewWindow {
   return { ...days, fromTime: midnight(first), untilTime: midnight(until) }
 }
 
-function exact(w: ViewWindow) {
+function exact(w: ValidWindow) {
   const { first, until } = shown(w.mode, w.anchorDay)
-  return w.fromTime < w.untilTime && dayOf(w.fromTime) === first && dayOf(w.untilTime) === until
+  return dayOf(w.fromTime) === first && dayOf(w.untilTime) === until
 }
 
 export function navigation(w: ViewWindow, kind: Navigation, chosen: number): NavigationReport {
   const window = windowOf(moved(w, kind, chosen))
-  return { window, kind, verified: exact(window) }
+  return { window, kind, verified: validWindow(window) && exact(window) }
 }
