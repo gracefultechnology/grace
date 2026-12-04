@@ -1,5 +1,5 @@
 import { Fragment, type ReactNode } from "react";
-import { CircleUserRound, Info, Mail, Shield, Wifi } from "lucide-react";
+import { CircleUserRound, Info, Mail, Shield, Sparkles, Users, Wifi } from "lucide-react";
 import { SpeakerIcon } from "../icons.tsx";
 import { cn } from "../lib/cn.ts";
 import { AppWindow, type AppWindowProps } from "./AppWindow.tsx";
@@ -9,7 +9,17 @@ import { RetryNotice } from "./RetryNotice.tsx";
 import { SunIcon } from "./SettingsBrightness.tsx";
 import { SideNav, SideNavItem } from "./SplitView.tsx";
 
-export type SettingsPage = "text-size" | "brightness" | "voice" | "wifi" | "email-calendar" | "account" | "privacy" | "about";
+export type SettingsPage =
+  | "text-size"
+  | "brightness"
+  | "voice"
+  | "wifi"
+  | "email-calendar"
+  | "account"
+  | "people-who-help"
+  | "remembered"
+  | "privacy"
+  | "about";
 
 const icons: Record<SettingsPage, ReactNode> = {
   "text-size": (
@@ -24,6 +34,8 @@ const icons: Record<SettingsPage, ReactNode> = {
   wifi: <Wifi size={26} strokeWidth={2} aria-hidden />,
   "email-calendar": <Mail size={26} strokeWidth={2} aria-hidden />,
   account: <CircleUserRound size={26} strokeWidth={2} aria-hidden />,
+  "people-who-help": <Users size={26} strokeWidth={2} aria-hidden />,
+  remembered: <Sparkles size={26} strokeWidth={2} aria-hidden />,
   privacy: <Shield size={26} strokeWidth={2} aria-hidden />,
   about: <Info size={26} strokeWidth={2} aria-hidden />,
 };
@@ -37,6 +49,8 @@ const defaultLabels: Record<SettingsPage, string> = {
   wifi: "Wi-Fi",
   "email-calendar": "Email & calendar",
   account: "Account",
+  "people-who-help": "People who help",
+  remembered: "What Grace remembers",
   privacy: "Privacy",
   about: "About this tablet",
 };

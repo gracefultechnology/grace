@@ -426,7 +426,7 @@ function writeAgentData(directory: string, agentOrigin: string) {
 function requiredEnclaveOrigin(value: string | undefined, release: boolean) {
   const url = URL.parse(value?.trim() ?? "");
   if (!url || url.protocol !== "https:" || url.href !== `${url.origin}/` || (release && url.hostname.endsWith(".invalid")))
-    throw new Error("Set GRACE_ENCLAVE_ORIGIN to the enclave's https origin: without it SOS cannot reach anyone");
+    throw new Error("Set GRACE_ENCLAVE_ORIGIN to the enclave's https origin: without it the tablet cannot sync care circle, calling, or home hazard alerts");
   return url.origin;
 }
 

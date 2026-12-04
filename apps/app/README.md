@@ -172,8 +172,7 @@ the web bundle's cloud origins, and the embedded agent's inference endpoint.
 Builds for any profile but the default write their APKs, verification manifest and intermediate files under
 `artifacts/cloud-profiles/<profile>/`. Use the same `--cloud-profile` with `--verify`.
 
-`GRACE_ENCLAVE_ORIGIN`, the enclave's https origin, is required and the build fails without it: SOS
-reaches no one otherwise. CI builds that are never installed name `https://enclave.invalid`.
+`GRACE_ENCLAVE_ORIGIN`, the enclave's https origin, is required and the build fails without it: care circle, calling, and home hazard alerts reach no one otherwise. CI builds that are never installed name `https://enclave.invalid`.
 
 `--release` adds the release APK: `launcher-release.apk`, signed, when `GRACE_KEYSTORE`
 (absolute, or relative to `apps/app`), `GRACE_KEYSTORE_PASSWORD`,

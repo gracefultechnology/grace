@@ -620,11 +620,15 @@ it('Use Home and Settings above Grace (spec/app/shell.md, "Story: Reach everyday
   await tap("Home");
   await expect.element(button("Expand")).toBeVisible();
   await tap("More apps");
-  await expect.element(page.getByRole("button", { name: /^Files\b/ })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: /^Video calling\b/ })).toBeVisible();
   await expect.element(button("Passwords")).not.toBeInTheDocument();
   await tap("More apps");
+  await expect.element(page.getByRole("button", { name: /^Photos\b/ })).toBeVisible();
+  await tap("More apps");
+  await tap("More apps");
   await expect.element(button("Passwords")).toBeVisible();
-  await expect.element(page.getByRole("button", { name: /^Files\b/ })).toBeVisible();
+  await tap("Previous page");
+  await tap("Previous page");
   await tap("Previous page");
   await tap("Previous page");
   await tap("Close Grace");
@@ -814,7 +818,7 @@ it('Manage my saved passwords privately (spec/app/index.md, "Story: Manage my sa
 it('Use the current typed Passwords command when cloud speech is unavailable (spec/app/index.md, "Story: Manage my saved passwords privately")', async () => {
   const runtime = ManagedRuntime.make(application(undefined));
   await mount(runtime);
-  const card = page.getByRole("button", { name: "Page 3", exact: true });
+  const card = page.getByRole("button", { name: "Page 5", exact: true });
   await act(() => userEvent.click(card));
   await act(() => userEvent.click(page.getByRole("button", { name: "Ask Grace" })));
   const mic = page.getByRole("switch", { name: "Mic off" });
@@ -2174,12 +2178,14 @@ it('Return to owned Google mail and calendar (spec/app/setup.md, "Story: Read th
     await expect.element(page.getByRole("button", { name: "Manage connections in Grace account" })).not.toBeInTheDocument();
     await expect.element(page.getByText("previous@example.test", { exact: true })).not.toBeInTheDocument();
     await tap("Close Settings");
-    await tap("Page 2");
-    await tap(/^Files/);
+    await tap("Page 3");
+    await tap(/^Photos/);
     await tap("Piano.png");
     await expect.element(page.getByRole("img", { name: "Piano.png" })).toHaveAttribute("src", "data:image/png;base64," + photos["Piano.png"]);
-    await tap("Back to Files");
-    await act(() => page.getByRole("radio", { name: "Documents" }).click());
+    await tap("Back to Photos");
+    await tap("Close Photos");
+    await tap("Page 4");
+    await tap(/^Documents/);
     await tap("Open " + pdf.name);
     await expect.poll(() => document.querySelector("object[type='application/pdf']")?.getAttribute("data"))
       .toBe("data:application/pdf;base64," + btoa(pdfBytes) + "#page=1");
@@ -2445,7 +2451,7 @@ it('Remove the chosen saved photo (spec/app/files.md, "Story: Save, share and re
   await act(() => runtime.runPromise(Effect.flatMap(Workspaces, (workspace) =>
     workspace.send({ type: "chooseHomePage", page: "PhotosAndMusic" }, sentBy("Person")))));
   await expect.poll(() => document.querySelector(`img[alt="${photo.name}"]`)).not.toBeNull();
-  await act(() => userEvent.click(page.getByRole("button", { name: /^Files\b/ })));
+  await act(() => userEvent.click(page.getByRole("button", { name: /^Photos\b/ })));
   const tap = (name: string) => act(() => userEvent.click(page.getByRole("button", { name, exact: true })));
   await tap("Garden.jpg");
   await tap("Delete");
@@ -2453,11 +2459,11 @@ it('Remove the chosen saved photo (spec/app/files.md, "Story: Save, share and re
   await expect.element(page.getByRole("img", { name: photo.name })).toBeVisible();
   await tap("Try again");
   await expect.poll(() => removals).toEqual([photo.id, photo.id]);
-  await expect.element(page.getByRole("button", { name: "Import photo" })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Add a photo" })).toBeVisible();
   expect(page.getByRole("button", { name: photo.name }).query()).toBeNull();
 
   const handoff = () => act(() => { incoming = request; notify(); return Promise.resolve(); });
-  await tap("Close Files");
+  await tap("Close Photos");
   await expect.element(page.getByText("No photos yet")).toBeVisible();
   await handoff();
   await tap("Cancel");
@@ -2467,7 +2473,7 @@ it('Remove the chosen saved photo (spec/app/files.md, "Story: Save, share and re
   await expect.element(page.getByRole("status").filter({ hasText: "The attachment couldn’t be saved." })).toBeVisible();
   expect(entries).toEqual([]);
   await tap("Save attachment");
-  await expect.element(page.getByRole("button", { name: "Import photo" })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Add a file" })).toBeVisible();
   await handoff();
   await tap("Save attachment");
   await expect.element(page.getByRole("button", { name: "Import photo" })).toBeVisible();
@@ -2541,10 +2547,14 @@ it('Use a standalone vault and private typed guidance (spec/app/index.md, "Story
   await expect.element(page.getByRole("button", { name: /^Passwords\b/ })).not.toBeInTheDocument();
   await swipe("left");
   await expect.element(page.getByRole("button", { name: "Page 3", exact: true })).toHaveAttribute("aria-current", "true");
-  await expect.element(page.getByRole("button", { name: /^Files\b/ })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: /^Photos\b/ })).toBeVisible();
+  await swipe("left");
+  await expect.element(page.getByRole("button", { name: "Page 4", exact: true })).toHaveAttribute("aria-current", "true");
+  await swipe("left");
+  await expect.element(page.getByRole("button", { name: "Page 5", exact: true })).toHaveAttribute("aria-current", "true");
   await expect.element(page.getByRole("button", { name: /^Passwords\b/ })).toBeVisible();
   await swipe("right");
-  await expect.element(filesPage).toHaveAttribute("aria-current", "true");
+  await expect.element(page.getByRole("button", { name: "Page 4", exact: true })).toHaveAttribute("aria-current", "true");
   await act(() => userEvent.click(page.getByRole("button", { name: "More apps" })));
   await act(() => userEvent.click(page.getByRole("button", { name: /^Passwords\b/ })));
   await expect.element(page.getByRole("button", { name: "Add password" })).toBeEnabled();

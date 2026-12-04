@@ -1,53 +1,30 @@
-// spec/app/shell.md, "Story: Reach everyday tasks from Home"
-import { AppWindow, ListRow, Panel } from "@repo/ui";
-import { Car, Music, Phone, Pill, Wrench } from "lucide-react";
-import type { ReactNode } from "react";
-import type { CarePlatformSnapshot, CareServiceSurface } from "./carePlatform.vibe";
-import { CheckInPanel } from "./care/CheckInPanel.tsx";
-import { serviceAvailability } from "./care/availability.ts";
-import { type RunCareAction, useCarePlatformActions, useCarePlatformSelector } from "./useApp.ts";
-
-const SURFACE_META: Record<CareServiceSurface, { readonly title: string; readonly icon: ReactNode }> = {
-  CallFamily: { title: "Call Family", icon: <Phone size={26} aria-hidden /> },
-  Medications: { title: "Medications", icon: <Pill size={26} aria-hidden /> },
-  RidesAndGroceries: { title: "Rides & Groceries", icon: <Car size={26} aria-hidden /> },
-  Music: { title: "Music", icon: <Music size={26} aria-hidden /> },
-  HomeAndConcierge: { title: "Home & Concierge", icon: <Wrench size={26} aria-hidden /> },
-};
-
-const selectNotice = ({ lastNotice }: CarePlatformSnapshot) => lastNotice;
-
-function SurfaceBody({ surface, run }: { surface: CareServiceSurface; run: RunCareAction }) {
-  return (
-    <>
-      {serviceAvailability[surface] === "NotSetUp" && (
-        <Panel variant="white" className="p-5">
-          <div className="text-lead font-bold text-foreground">Not set up on this tablet yet</div>
-        </Panel>
-      )}
-      {surface === "Medications" && <CheckInPanel run={run} />}
-    </>
-  );
-}
+// spec/app/shell.md, "Story: Reach everyday tasks from Home"; spec/shared/calling.md, "Story: Call someone from the tablet"; spec/app/calendar.md, "Story: Be reminded at the time and say I did it"; spec/app/music.md, "Story: Listen to the radio"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/homeServices.md, "Story: Find and hire help"
+import { type ComponentProps, useCallback } from "react";
+import type { CareServiceSurface } from "./carePlatform.vibe";
+import { Music } from "./Music.tsx";
+import { Reminders } from "./Reminders.tsx";
+import { Rides } from "./Rides.tsx";
+import { Services } from "./Services.tsx";
+import { VideoCalling } from "./VideoCalling.tsx";
+import { useCarePlatformActions } from "./useApp.ts";
 
 export function CareSurfaceOverlay({ surface, covered }: { surface: CareServiceSurface; covered: boolean }) {
-  const lastNotice = useCarePlatformSelector(selectNotice);
   const { run } = useCarePlatformActions();
-  const meta = SURFACE_META[surface];
+  const onClose = useCallback(() => {
+    void run((care) => care.closeServiceSurface());
+  }, [run]);
+  const cover: Pick<ComponentProps<"div">, "inert" | "aria-hidden"> = covered ? { inert: true, "aria-hidden": true } : {};
 
-  return (
-    <AppWindow
-      inert={covered || undefined}
-      aria-hidden={covered || undefined}
-      title={meta.title}
-      icon={meta.icon}
-      closeLabel={`Close ${meta.title}`}
-      onClose={() => void run((care) => care.closeServiceSurface())}
-    >
-      <div className="flex flex-col gap-4">
-        {lastNotice && <ListRow role="status" title={lastNotice} />}
-        <SurfaceBody surface={surface} run={run} />
-      </div>
-    </AppWindow>
-  );
+  switch (surface) {
+    case "CallFamily":
+      return <VideoCalling {...cover} onClose={onClose} />;
+    case "Medications":
+      return <Reminders {...cover} onClose={onClose} />;
+    case "RidesAndGroceries":
+      return <Rides {...cover} onClose={onClose} />;
+    case "Music":
+      return <Music {...cover} onClose={onClose} />;
+    case "HomeAndConcierge":
+      return <Services {...cover} onClose={onClose} />;
+  }
 }

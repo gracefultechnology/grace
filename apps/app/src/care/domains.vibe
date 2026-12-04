@@ -1,0 +1,457 @@
+// spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch family clips and saved shows"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/benefits.md, "Story: Answer questions and see what may help me"; spec/shared/careCircle.md, "Story: Tell Susan about a problem at home"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"; spec/concierge/homeServices.md, "Story: Find and hire help"
+import {
+  type Category,
+  type DeliveryKind,
+  type Fulfilment,
+  type GroceryChannel,
+  type GroceryService,
+  type HomeServicesService,
+  type MedicationsService,
+  type PriceKind,
+  type ReturnMode,
+  type RidePlanningService,
+  type RideProvider,
+  type TripPurpose,
+  type WhenMode,
+  conciergeSentBy,
+} from "@repo/concierge"
+import {
+  type Access,
+  type BenefitsService,
+  type CallingService,
+  type CareCircleService,
+  type FactValue,
+  type FieldKey,
+  type HazardKind,
+  alertNumberOf,
+  alertOf,
+  sentBy as sharedSentBy,
+} from "@repo/shared"
+import type { FactProposal } from "../../gen/app__memory.effect.vibe"
+import type { Machine as MusicMachine, Station } from "../../gen/app__music.effect.vibe"
+import type { Machine as SavedDetailsMachine } from "../../gen/app__savedDetails.effect.vibe"
+import type { Machine as VideosMachine } from "../../gen/app__videos.effect.vibe"
+import { sentBy } from "../actors.auth.vibe"
+import type { EnclaveSyncClient } from "../enclaveClient.vibe"
+import type { RunCareEffect } from "./model.vibe"
+import { maxReminderSnoozes, type NewReminderInput, type TabletReminder } from "./reminders.ts"
+
+export function circleHandlers(
+  circle: CareCircleService.Shape,
+  remote: CallingService.Shape,
+  benefits: BenefitsService.Shape,
+  homeServices: HomeServicesService.Shape,
+  enclave: EnclaveSyncClient,
+  scope: Scope.Scope,
+  run: RunCareEffect,
+) {
+  effect function syncCircleToCalling() {
+    const c = try circle.state()
+    const activeIds = c.knownIds.filter((id) => c.statuses[id] === "Active")
+    const callableIds = activeIds.filter((id) => c.people[id]?.hasCompanion === true)
+    const seeIds = activeIds.filter((id) => {
+      const access = c.people[id]?.access
+      return access === "SeeScreen" || access === "HelpOnScreen"
+    })
+    const helpIds = activeIds.filter((id) => c.people[id]?.access === "HelpOnScreen")
+    const primaryCaregiverId = activeIds.find((id) => c.roles[id] === "PrimaryCaregiver") ?? ""
+    const primaryId = c.carePlan === "ManagedCarePlan" ? primaryCaregiverId : ""
+    remote.send({
+      type: "syncCircle",
+      callableIds,
+      seeIds,
+      helpIds,
+      primaryId,
+      primaryCaregiverId,
+    }, sharedSentBy("CallServer")) catch () => undefined
+  }
+
+  return {
+    syncCircleToCalling,
+    handlers: {
+      setCircleAccess: (memberId: string, level: Access) => run(effect () => {
+        try circle.setAccess(memberId, level, sharedSentBy("SeniorOwner"))
+        try syncCircleToCalling()
+        if (enclave.configured) {
+          try fork.in(scope) effect { enclave.postCircle({ action: "setAccess", memberId, level }) catch () => undefined }
+        }
+      }, "Couldn’t update that person’s access"),
+      setCircleBenefitsAccess: (memberId: string, on: boolean) => run(effect () => {
+        try circle.setBenefitsAccess(memberId, on, sharedSentBy("SeniorOwner"))
+        benefits.syncEditorAccess(on, sharedSentBy("BenefitsEnclave")) catch () => undefined
+        if (enclave.configured) {
+          try fork.in(scope) effect { enclave.postCircle({ action: "setBenefitsAccess", memberId, on }) catch () => undefined }
+        }
+      }, "Couldn’t update Benefits access"),
+      setCirclePhoto: (memberId: string, hash: string) => run(effect () => {
+        try circle.setPhoto(memberId, hash, sharedSentBy("SeniorOwner"))
+      }, "Couldn’t update that photo"),
+      answerSeniorPhoto: (use: boolean) => run(effect () => {
+        try circle.answerSeniorPhoto(use, sharedSentBy("SeniorOwner"))
+      }, "Couldn’t update your calling photo"),
+      reportHomeHazard: (kind: HazardKind, online: boolean) => run(effect () => {
+        const reported = try circle.reportHomeHazard(kind, sharedSentBy("SeniorOwner"))
+        homeServices.observeHomeProblem(kind, true) catch () => undefined
+        if (!online) {
+          circle.susanAlertOffline("HomeProblem", sharedSentBy("SeniorOwner")) catch () => undefined
+        } else {
+          const alertNumber = alertNumberOf(alertOf(reported, "HomeProblem"))
+          const delivered = !enclave.configured || (Effect.as(enclave.postCircle({ action: "reportHomeHazard", kind }), true) catch () => false)
+          if (delivered) {
+            circle.confirmSusanAlert("HomeProblem", alertNumber, sharedSentBy("PrimaryCaregiver")) catch () => undefined
+          } else {
+            circle.susanAlertTimedOut("HomeProblem", sharedSentBy("SeniorOwner")) catch () => undefined
+          }
+        }
+      }, "Couldn’t send that home alert"),
+      askSusanForHelp: (online: boolean) => run(effect () => {
+        const reported = try circle.askSusanForHelp(sharedSentBy("SeniorOwner"))
+        if (!online) {
+          circle.susanAlertOffline("HelpAsked", sharedSentBy("SeniorOwner")) catch () => undefined
+        } else {
+          const alertNumber = alertNumberOf(alertOf(reported, "HelpAsked"))
+          const delivered = !enclave.configured || (Effect.as(enclave.postCircle({ action: "askSusanForHelp" }), true) catch () => false)
+          if (delivered) {
+            circle.confirmSusanAlert("HelpAsked", alertNumber, sharedSentBy("PrimaryCaregiver")) catch () => undefined
+          } else {
+            circle.susanAlertTimedOut("HelpAsked", sharedSentBy("SeniorOwner")) catch () => undefined
+          }
+        }
+      }, "Couldn’t send your message to Susan"),
+      closeHomeHazard: () => run(effect () => {
+        const before = try circle.state()
+        try circle.closeHomeHazard(sharedSentBy("SeniorOwner"))
+        for (const hazardKind of before.openProblems) {
+          homeServices.observeHomeProblem(hazardKind, false) catch () => undefined
+        }
+      }, "Couldn’t close the home hazard sheet"),
+      closeHelpAlert: () => run(effect () => {
+        try circle.closeHelpAlert(sharedSentBy("SeniorOwner"))
+      }, "Couldn’t close the help alert"),
+    },
+  }
+}
+
+export function mediaHandlers(
+  music: MusicMachine.Shape,
+  videos: VideosMachine.Shape,
+  run: RunCareEffect,
+) {
+  return {
+    playMusic: (stationId: string) => run(effect () => {
+      try music.send({ type: "play", id: stationId }, sentBy("Listener"))
+      try music.send({ type: "reportPlaying" }, sentBy("MusicPlayer"))
+      videos.send({ type: "observeRadio", playing: true }, sentBy("VideoHost")) catch () => undefined
+    }, "Couldn’t start that radio station"),
+    pauseMusic: () => run(effect () => {
+      try music.send({ type: "pause" }, sentBy("Listener"))
+      videos.send({ type: "observeRadio", playing: false }, sentBy("VideoHost")) catch () => undefined
+    }, "Music isn’t playing"),
+    resumeMusic: () => run(effect () => {
+      try music.send({ type: "resume" }, sentBy("Listener"))
+      try music.send({ type: "reportPlaying" }, sentBy("MusicPlayer"))
+      videos.send({ type: "observeRadio", playing: true }, sentBy("VideoHost")) catch () => undefined
+    }, "Couldn’t resume music"),
+    stopMusic: () => run(effect () => {
+      try music.send({ type: "stopMusic" }, sentBy("Listener"))
+      videos.send({ type: "observeRadio", playing: false }, sentBy("VideoHost")) catch () => undefined
+    }, "Music is already stopped"),
+    tryRadioListAgain: () => run(effect () => {
+      try music.send({ type: "tryRadioListAgain" }, sentBy("Listener"))
+      try music.send({ type: "reportRadioList", reached: true }, sentBy("MusicHost"))
+    }, "Couldn’t reach the radio list"),
+    chooseStations: (stations: readonly Station[]) => run(effect () => {
+      try music.send({ type: "chooseStations", stations }, sentBy("MusicHost"))
+    }, "Couldn’t update stations"),
+    playVideo: (id: string) => run(effect () => {
+      const m = try music.get()
+      if (!m.videoPlaying) music.send({ type: "observeVideo", playing: true }, sentBy("MusicHost")) catch () => undefined
+      try videos.send({ type: "playVideo", id }, sentBy("Viewer"))
+      try videos.send({ type: "reportVideoPlaying" }, sentBy("VideoPlayer"))
+    }, "Couldn’t play that video right now"),
+    pauseVideo: () => run(effect () => {
+      try videos.send({ type: "pauseVideo" }, sentBy("Viewer"))
+      const m = try music.get()
+      if (m.videoPlaying) music.send({ type: "observeVideo", playing: false }, sentBy("MusicHost")) catch () => undefined
+    }, "Video isn’t playing"),
+    resumeVideo: () => run(effect () => {
+      const m = try music.get()
+      if (!m.videoPlaying) music.send({ type: "observeVideo", playing: true }, sentBy("MusicHost")) catch () => undefined
+      try videos.send({ type: "resumeVideo" }, sentBy("Viewer"))
+      try videos.send({ type: "reportVideoPlaying" }, sentBy("VideoPlayer"))
+    }, "Couldn’t resume that video"),
+    endVideo: () => run(effect () => {
+      try videos.send({ type: "reportVideoEnded" }, sentBy("VideoPlayer"))
+      const m = try music.get()
+      if (m.videoPlaying) music.send({ type: "observeVideo", playing: false }, sentBy("MusicHost")) catch () => undefined
+    }, "Couldn’t end that video"),
+    closeVideo: () => run(effect () => {
+      try videos.send({ type: "closeVideo" }, sentBy("Viewer"))
+      const m = try music.get()
+      if (m.videoPlaying) music.send({ type: "observeVideo", playing: false }, sentBy("MusicHost")) catch () => undefined
+    }, "No video is open"),
+    setVideoCaptions: (captions: boolean) => run(effect () => {
+      try videos.send({ type: "setCaptions", captions }, sentBy("Viewer"))
+    }, "Couldn’t change captions"),
+  }
+}
+
+export function benefitsAndMemoryHandlers(
+  benefits: BenefitsService.Shape,
+  savedDetails: SavedDetailsMachine.Shape,
+  remindersRef: Ref.Ref<readonly TabletReminder[]>,
+  enclave: EnclaveSyncClient,
+  scope: Scope.Scope,
+  run: RunCareEffect,
+) {
+  return {
+    setBenefitFact: (key: FieldKey, value: FactValue) => run(effect () => {
+      try benefits.setFact(key, value, sharedSentBy("SeniorOnTablet"))
+      if (enclave.configured) {
+        try fork.in(scope) effect { enclave.postBenefits({ action: "setFact", key, value }) catch () => undefined }
+      }
+    }, "Couldn’t save that answer"),
+    confirmBenefitFact: (key: FieldKey) => run(effect () => {
+      try benefits.confirmFact(key, sharedSentBy("SeniorOnTablet"))
+    }, "Couldn’t confirm that answer"),
+    sayBenefitNotForMe: (programId: string) => run(effect () => {
+      try benefits.sayNotForMe(programId, sharedSentBy("SeniorOnTablet"))
+    }, "Couldn’t hide that program"),
+    prepareBenefitCase: (caseId: string, programId: string) => run(effect () => {
+      try benefits.prepareCase(caseId, programId, sharedSentBy("SeniorOnTablet"))
+    }, "Couldn’t prepare that application"),
+    openBenefitAgencySite: (caseId: string) => run(effect () => {
+      try benefits.openAgencySite(caseId, sharedSentBy("SeniorOnTablet"))
+    }, "Couldn’t open that program site"),
+    recordBenefitTap: (caseId: string) => run(effect () => {
+      try benefits.recordTap(caseId, sharedSentBy("SeniorOnTablet"))
+    }, "Couldn’t record submission"),
+    withdrawBenefitCase: (caseId: string) => run(effect () => {
+      try benefits.withdrawCase(caseId, sharedSentBy("SeniorOnTablet"))
+    }, "Couldn’t withdraw that application"),
+    markBenefitAlreadyHas: (programId: string) => run(effect () => {
+      try benefits.markAlreadyHas(programId, sharedSentBy("SeniorOnTablet"))
+    }, "Couldn’t mark that program"),
+    proposeSavedDetail: (proposedFact: FactProposal) => run(effect () => {
+      try savedDetails.send({ type: "proposeDetail", proposedFact }, sentBy("MemoryUser"))
+    }, "Couldn’t propose that detail"),
+    rememberSavedDetail: (factKey: string, version: number) => run(effect () => {
+      try savedDetails.send({ type: "rememberDetail", factKey, version }, sentBy("MemoryUser"))
+    }, "Couldn’t save that detail"),
+    declineSavedDetail: (factKey: string, version: number) => run(effect () => {
+      try savedDetails.send({ type: "declineDetail", factKey, version }, sentBy("MemoryUser"))
+    }, "Couldn’t dismiss that suggestion"),
+    forgetSavedDetail: (factKey: string, version: number) => run(effect () => {
+      try savedDetails.send({ type: "forgetDetail", factKey, version }, sentBy("MemoryUser"))
+    }, "Couldn’t forget that detail"),
+    forgetAllSavedDetails: () => run(effect () => {
+      try savedDetails.send({ type: "forgetAll", answer: "ForgetEverything" }, sentBy("MemoryUser"))
+    }, "Nothing to forget"),
+    addTabletReminder: (input: NewReminderInput) => run(effect () => {
+      const cleanTitle = input.title.trim()
+      if (cleanTitle === "") return
+      const existing = try Ref.get(remindersRef)
+      const id = `rem-${existing.length + 1}`
+      const added: TabletReminder = {
+        id,
+        planId: `plan-${id}`,
+        title: cleanTitle,
+        category: input.category,
+        timeLabel: input.timeLabel || "9:00 am",
+        recurrence: input.recurrence,
+        days: input.recurrence === "OnDays" ? (input.days && input.days.length > 0 ? input.days : [1, 3, 5]) : [],
+        medIds: input.category === "Medicine" ? (input.medIds ?? []) : [],
+        tellFamily: input.tellFamily,
+        outcome: "Upcoming",
+        snoozes: 0,
+        snoozedUntilLabel: "",
+        doneAtLabel: "",
+        markedByCaregiver: false,
+      }
+      try Ref.set(remindersRef, [...existing, added])
+    }, "Couldn’t add that reminder"),
+    markReminderDone: (id: string, doneAtLabel = "just now") => run(effect () => {
+      const current = try Ref.get(remindersRef)
+      try Ref.set(remindersRef, current.map((r) => (r.id === id ? { ...r, outcome: "Done" as const, doneAtLabel } : r)))
+    }, "Couldn’t mark that reminder done"),
+    skipReminderToday: (id: string) => run(effect () => {
+      const current = try Ref.get(remindersRef)
+      try Ref.set(remindersRef, current.map((r) => (r.id === id ? { ...r, outcome: "Skipped" as const } : r)))
+    }, "Couldn’t skip that reminder"),
+    snoozeReminderLater: (id: string, untilLabel = "in 15 min") => run(effect () => {
+      const current = try Ref.get(remindersRef)
+      try Ref.set(remindersRef, current.map((r) => (
+        r.id === id && r.snoozes < maxReminderSnoozes
+          ? { ...r, outcome: "Snoozed" as const, snoozes: r.snoozes + 1, snoozedUntilLabel: untilLabel }
+          : r
+      )))
+    }, "Couldn’t snooze that reminder"),
+    deleteTabletReminder: (id: string) => run(effect () => {
+      const current = try Ref.get(remindersRef)
+      try Ref.set(remindersRef, current.filter((r) => r.id !== id))
+    }, "Couldn’t delete that reminder"),
+  }
+}
+
+export function conciergeHandlers(
+  rides: RidePlanningService.Shape,
+  grocery: GroceryService.Shape,
+  medications: MedicationsService.Shape,
+  homeServices: HomeServicesService.Shape,
+  run: RunCareEffect,
+) {
+  return {
+    prepareAndQuoteRide: (req: {
+      readonly id: string
+      readonly destination: string
+      readonly purpose: TripPurpose
+      readonly calendarRef: string
+      readonly whenMode: WhenMode
+      readonly whenMin: number
+      readonly returnMode: ReturnMode
+      readonly fareCents: number
+      readonly provider: RideProvider
+    }) => run(effect () => {
+      try rides.prepareRide({
+        id: req.id,
+        purpose: req.purpose,
+        destination: req.destination,
+        calendarRef: req.calendarRef,
+        whenMode: req.whenMode,
+        whenMin: req.whenMin,
+        travelMin: 20,
+        returnMode: req.returnMode,
+        returnAtMin: req.whenMin + 90,
+        driverNote: "Front entrance pickup",
+        medicalNote: "",
+        by: conciergeSentBy("SeniorOwner"),
+      })
+      try rides.quoteRide({
+        id: req.id,
+        provider: req.provider,
+        fareCents: req.fareCents,
+        fareMaxCents: req.fareCents + 300,
+        returnFareCents: req.returnMode === "NoReturn" ? 0 : req.fareCents,
+        pickupEtaMin: 8,
+        quoteRef: `quote-${req.id}`,
+        expiresAt: req.whenMin + 60,
+      })
+    }, "Couldn’t check ride prices right now"),
+    bookRide: (id: string) => run(effect () => {
+      try rides.bookRide(id, conciergeSentBy("SeniorOwner"))
+      rides.assignDriver({ id, firstName: "Carlos", carModel: "Silver Toyota Camry", plate: "7GR-412", etaMin: 6 }) catch () => undefined
+    }, "Couldn’t book that ride"),
+    askCaregiverToBookRide: (id: string) => run(effect () => {
+      try rides.askCaregiverToBook(id, conciergeSentBy("SeniorOwner"))
+    }, "Couldn’t ask Susan to OK that ride"),
+    cancelRide: (id: string) => run(effect () => {
+      try rides.cancelRide(id, conciergeSentBy("SeniorOwner"))
+    }, "Couldn’t cancel that ride"),
+    triggerReadyToGoHome: (id: string, homeId: string) => run(effect () => {
+      try rides.triggerReadyToGoHome(id, homeId, conciergeSentBy("SeniorOwner"))
+    }, "Couldn’t request your ride home"),
+    buildAndSubmitGroceryOrder: (req: {
+      readonly id: string
+      readonly kind: DeliveryKind
+      readonly channel: GroceryChannel
+      readonly itemCount: number
+      readonly totalCents: number
+      readonly askCaregiver: boolean
+    }) => run(effect () => {
+      try grocery.buildReviewableCart({
+        id: req.id,
+        kind: req.kind,
+        channel: req.channel,
+        itemCount: req.itemCount,
+        totalCents: req.totalCents,
+        totalKnown: true,
+        restricted: false,
+        deliveryNote: "Leave by the front door and ring the bell",
+        clinicalNote: "",
+        by: conciergeSentBy("SeniorOwner"),
+      })
+      if (req.askCaregiver) {
+        try grocery.requestCoSign(req.id, conciergeSentBy("SeniorOwner"))
+      } else {
+        try grocery.submitGroceryCart({ id: req.id, by: conciergeSentBy("SeniorOwner") })
+        try grocery.confirmGroceryOrder(req.id, `rcpt-${req.id}`, 180)
+      }
+    }, "Couldn’t place that delivery order"),
+    answerGroceryDidItCome: (id: string, answer: "AllCame" | "SomeMissing" | "NoneCame") => run(effect () => {
+      try grocery.answerDidItCome(id, answer, conciergeSentBy("SeniorOwner"))
+    }, "Couldn’t save your answer"),
+    cancelGroceryOrder: (id: string) => run(effect () => {
+      try grocery.cancelGroceryOrder(id, conciergeSentBy("SeniorOwner"))
+    }, "Couldn’t cancel that order"),
+    requestMedicationRefill: (medId: string, fulfilment: Fulfilment) => run(effect () => {
+      try medications.requestPharmacyRefill("tablet-household", medId, fulfilment, conciergeSentBy("SeniorOwner"))
+      medications.reportPharmacyResponse({
+        householdId: "tablet-household",
+        medId,
+        observedCopay: 1000,
+        confirmationRef: `rx-${medId}`,
+        by: conciergeSentBy("PharmacyObserver"),
+      }) catch () => undefined
+    }, "Couldn’t request that medicine refill"),
+    completeMedicationRefill: (medId: string) => run(effect () => {
+      try medications.completeRefill("tablet-household", medId, conciergeSentBy("SeniorOwner"))
+    }, "Couldn’t update medicine supply"),
+    askForHomeService: (req: {
+      readonly jobId: string
+      readonly category: Category
+      readonly summary: string
+      readonly proId: string
+      readonly priceKind: PriceKind
+      readonly priceCents: number
+      readonly slot: number
+    }) => run(effect () => {
+      try homeServices.askForHelp({
+        jobId: req.jobId,
+        category: req.category,
+        summary: req.summary,
+        by: conciergeSentBy("SeniorOwner"),
+      })
+      try homeServices.searchGooglePlaces({ jobId: req.jobId, categoryQuery: req.category })
+      homeServices.placeVendorQuoteCall({
+        jobId: req.jobId,
+        proId: req.proId,
+        source: "PlacesSearch",
+        householdId: "tablet-household",
+        poolDid: "+15550100001",
+        destinationRef: req.proId,
+        by: conciergeSentBy("ConciergeAgent"),
+      }) catch () => undefined
+      try homeServices.recordVendorQuote({
+        jobId: req.jobId,
+        proId: req.proId,
+        priceKind: req.priceKind,
+        priceCents: req.priceCents,
+        priceHiCents: req.priceCents + 2500,
+        slot: req.slot,
+        by: conciergeSentBy("ConciergeAgent"),
+      })
+    }, "Couldn’t get quotes for that service"),
+    hireHomeService: (jobId: string, proId: string, askCaregiver: boolean) => run(effect () => {
+      if (askCaregiver) {
+        try homeServices.requestHireCoSign(jobId, proId, conciergeSentBy("SeniorOwner"))
+      } else {
+        try homeServices.releaseAddressAndDispatch(jobId, proId, conciergeSentBy("SeniorOwner"))
+        try homeServices.recordBookingResult({
+          jobId,
+          agreed: true,
+          evidenceRef: `book-${jobId}`,
+          newPriceCents: 0,
+          newSlot: 0,
+        })
+      }
+    }, "Couldn’t hire that service"),
+    completeHomeService: (jobId: string) => run(effect () => {
+      homeServices.markArrived(jobId, conciergeSentBy("SeniorOwner")) catch () => undefined
+      try homeServices.completeService(jobId, `inv-${jobId}`, conciergeSentBy("SeniorOwner"))
+    }, "Couldn’t mark that visit complete"),
+    cancelHomeService: (jobId: string) => run(effect () => {
+      try homeServices.cancelService(jobId, conciergeSentBy("SeniorOwner"))
+      homeServices.recordCancelResult(jobId, true) catch () => undefined
+    }, "Couldn’t cancel that service"),
+  }
+}
