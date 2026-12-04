@@ -1,6 +1,5 @@
 const { S, X, esc, axi, addD, D0, dLong } = G;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const SOON_DAYS = 3;
 const DUE_DAYS = 14;
 const CONFIRMATION = 'EH-2026-48817';
 const SEND_MS = 1400;
@@ -18,18 +17,17 @@ Object.entries({
 });
 
 const benefitsStyle = document.createElement('style');
-benefitsStyle.textContent = '#home .lc[data-app="benefits"] .gx-head{right:128px}#awin .gx-bn-wide{width:100%;height:64px;justify-content:center;margin:0}#awin .a-btn.gx-bn-quiet{background:none!important;box-shadow:none!important;color:var(--gx-primary)!important}#awin .gx-bn-tile{justify-content:center;gap:12px;margin:0;min-height:96px}#awin .gx-bn-tile.gx-bn-picked{box-shadow:inset 0 0 0 3px var(--gx-primary)}#awin .gx-bn-tile .gx-bn-check{display:flex;color:var(--gx-primary)}';
+benefitsStyle.textContent = '#home .lc[data-app="benefits"] .gx-head{right:128px}#awin .gx-bn-wide{width:var(--gx-action-w);max-width:100%;height:64px;justify-content:center;margin:0}#awin .gx-bn-acts{margin-top:16px;flex-direction:column;align-items:center}#awin .gx-bn-col .gx-bn-wide{width:100%}#awin .gx-bn-due{color:var(--gx-foreground);font-weight:600}#awin .a-btn.gx-bn-quiet{background:none!important;box-shadow:none!important;color:var(--gx-primary)!important}#awin .gx-bn-tile{justify-content:center;gap:12px;margin:0;min-height:96px}#awin .gx-bn-tile.gx-bn-picked{box-shadow:inset 0 0 0 3px var(--gx-primary)}#awin .gx-bn-tile .gx-bn-check{display:flex;color:var(--gx-primary)}';
 document.head.append(benefitsStyle);
 
 const money = (amount) => `$${amount.toLocaleString('en-US')}`;
 const shortDate = (day) => `${MONTHS[day.getMonth()]} ${day.getDate()}`;
 const longDate = (day, full) => `${dLong(day).split(',')[0]}, ${full ? `${FULL_MONTHS[day.getMonth()]} ${day.getDate()}` : shortDate(day)}`;
 const FULL_MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-const daysUntil = (day) => Math.round((day - D0) / 864e5);
 const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
 
 const QUESTIONS = [
-  { id: 'income', ask: 'About how much money do you get each month, all together?', tiles: [['Under $1,600', [0, 1599]], ['$1,600 to $1,750', [1600, 1750]], ['$1,750 to $2,000', [1751, 2000]], ['Over $2,000', [2001, 1e7]]] },
+  { id: 'income', ask: 'About how much money do you get each month, all together?', tiles: [['Under $990', [0, 990]], ['$990 to $1,580', [991, 1580]], ['$1,580 to $1,780', [1581, 1780]], ['$1,780 to $2,440', [1781, 2440]], ['Over $2,440', [2441, 1e7]]] },
   { id: 'savings', ask: 'How much is in savings, not counting your home and car?', tiles: [['Under $9,000', [0, 8999]], ['$9,000 to $17,000', [9000, 17000]], ['Over $17,000', [17001, 1e9]]] },
   { id: 'heating', ask: 'Do you pay your own heating bill?', tiles: [['Yes', true], ['No', false]] },
   { id: 'help', ask: 'Do you need help with bathing, dressing or meals?', tiles: [['Yes', 'yes'], ['Sometimes', 'sometimes'], ['No', 'no']] },
@@ -38,11 +36,11 @@ const QUESTIONS = [
 const PROGRAMS = [
   { id: 'heating', name: 'Heating help', icon: 'flame', official: 'Home Energy Assistance Program', source: 'Ohio Department of Development', what: 'Puts a one-time credit on your heating bill.', how: 'paper', closesIn: 4, rules: [{ fact: 'heating' }, { fact: 'income', max: 2440 }] },
   { id: 'medicine', name: 'Medicine help', icon: 'pill', official: 'Extra Help with Medicare drug costs', source: 'Social Security', what: 'Lowers what you pay for medicines.', how: 'online', rules: [{ fact: 'medicare' }, { fact: 'income', max: 1956 }, { fact: 'savings', max: 17600 }] },
-  { id: 'medicare', name: 'Medicare help', icon: 'heart', official: 'Medicare Savings Program', source: 'Ohio Medicaid', what: 'Can pay your monthly Medicare bill.', how: 'paper', rules: [{ fact: 'medicare' }, { fact: 'income', max: 1781 }, { fact: 'savings', max: 9660 }] },
+  { id: 'medicare', name: 'Medicare help', icon: 'heart', official: 'Medicare Savings Program', source: 'Ohio Medicaid', what: 'Can pay your monthly Medicare bill.', how: 'paper', rules: [{ fact: 'medicare' }, { fact: 'income', max: 1780 }, { fact: 'savings', max: 9660 }] },
   { id: 'care', name: 'Care at home', icon: 'home', official: 'PASSPORT Medicaid waiver', source: 'Ohio Department of Aging', what: 'Can pay for help at home with bathing, dressing and meals.', how: 'phone', phone: '1-800-555-0142', office: 'Area Agency on Aging, 101 E High St, Springfield', rules: [{ fact: 'help' }] },
   { id: 'phone', name: 'Phone help', icon: 'phone', official: 'Lifeline', source: 'FCC', what: 'Takes money off a phone or internet bill each month.', have: true, rules: [] },
   { id: 'food', name: 'Food help', icon: 'utensils', official: 'Ohio Food Assistance', source: 'Ohio Job and Family Services', what: 'Puts money for groceries on a card each month.', how: 'phone', phone: '1-800-555-0175', rules: [{ fact: 'income', max: 1580 }] },
-  { id: 'income', name: 'Extra Social Security (SSI)', icon: 'coins', official: 'Supplemental Security Income', source: 'Social Security', what: 'Pays a monthly amount to people with very little income.', how: 'phone', phone: '1-800-555-0123', rules: [{ fact: 'income', max: 987 }] },
+  { id: 'income', name: 'Income help', icon: 'coins', official: 'Supplemental Security Income', source: 'Social Security', what: 'Pays a monthly amount to people with very little income.', how: 'phone', phone: '1-800-555-0123', rules: [{ fact: 'income', max: 990 }] },
   { id: 'property', name: 'Property tax help', icon: 'landmark', official: 'Ohio Homestead Exemption', source: 'Ohio Taxation', what: 'Lowers property tax on a home you own and live in.', how: 'paper', rules: [{ fact: 'own' }] },
 ];
 const programOf = (id) => PROGRAMS.find((program) => program.id === id) || null;
@@ -57,9 +55,7 @@ const bn = {
   screen: 'list',
   program: null,
   question: 0,
-  extra: [],
   picked: {},
-  skipped: new Set(),
   reviewScroll: null,
   reviewFrom: null,
   site: null,
@@ -67,7 +63,7 @@ const bn = {
 };
 
 const ANSWERED = {
-  income: { label: '$1,600 to $1,750', value: [1600, 1750] },
+  income: { label: '$1,580 to $1,780', value: [1581, 1780] },
   savings: { label: 'Under $9,000', value: [0, 8999] },
   heating: { label: 'Yes', value: true },
   help: { label: 'Sometimes', value: 'sometimes' },
@@ -76,14 +72,15 @@ const ANSWERED = {
 function ruleOf(rule) {
   const answer = bn.answers[rule.fact];
   if (rule.fact === 'medicare') return { text: 'Medicare Part A and B', said: 'From your Medicare card', meets: true };
-  if (rule.fact === 'own') return { text: 'Owns the home', said: 'Saved: you rent your home', meets: false };
-  if (rule.fact === 'heating') return { text: 'Pays own heating bill', said: answer ? `You said ${answer.label.toLowerCase()}` : 'Not answered yet', meets: answer ? answer.value === true : null };
-  if (rule.fact === 'help') return { text: 'Needs help with bathing, dressing or meals', said: answer ? `You said ${answer.label.toLowerCase()}` : 'Not answered yet', meets: answer ? answer.value !== 'no' : null };
+  if (rule.fact === 'own') return { text: 'You own your home', said: 'Saved: you rent your home', meets: false };
+  if (rule.fact === 'heating') return { text: 'You pay your own heating bill', said: answer ? `You said ${answer.label.toLowerCase()}` : 'Not answered yet', meets: answer ? answer.value === true : null };
+  if (rule.fact === 'help') return { text: 'You need help with bathing, dressing or meals', said: answer ? `You said ${answer.label.toLowerCase()}` : 'Not answered yet', meets: answer ? answer.value !== 'no' : null };
   const noun = rule.fact === 'income' ? 'Income' : 'Savings';
   const tail = rule.fact === 'income' ? ' a month' : '';
   if (!answer) return { text: `${noun} up to ${money(rule.max)}${tail}`, said: 'Not answered yet', meets: null };
   const [low, high] = answer.value;
-  return { text: `${noun} up to ${money(rule.max)}${tail}`, said: `You said ${answer.label.toLowerCase()}`, meets: high <= rule.max ? true : low > rule.max ? false : null };
+  const said = (answer.said && answer.said[rule.max]) || answer.label;
+  return { text: `${noun} up to ${money(rule.max)}${tail}`, said: `You said ${said.toLowerCase()}`, meets: high <= rule.max ? true : low > rule.max ? false : null };
 }
 
 function verdictOf(program) {
@@ -133,8 +130,8 @@ function glanceOf() {
 
 function rowLine(row) {
   const { status, program } = row;
-  if (status.kind === 'more') return { text: `Send a bank statement by ${longDate(status.found.due)}`, soon: daysUntil(status.found.due) <= SOON_DAYS };
-  if (status.kind === 'due') return { text: `Apply by ${longDate(status.due)}`, soon: daysUntil(status.due) <= SOON_DAYS };
+  if (status.kind === 'more') return { text: `Send a bank statement by ${longDate(status.found.due)}`, due: longDate(status.found.due) };
+  if (status.kind === 'due') return { text: `Apply by ${longDate(status.due)}`, due: longDate(status.due) };
   if (status.kind === 'need') return { text: plural(status.verdict.missing.length, 'more question') };
   if (status.kind === 'may') return { text: program.how === 'phone' ? 'You may qualify · call to apply' : 'You may qualify' };
   if (status.kind === 'sending') return { text: 'Sending to Susan…' };
@@ -161,7 +158,7 @@ const fine = (text) => `<p class="a-s" style="margin:26px 0 0">${esc(text)}</p>`
 
 function programRow(row) {
   const line = rowLine(row);
-  return `<div class="a-row" role="button" tabindex="0" data-ax="gx-bn-program:${row.program.id}" data-t="bn-${row.program.id}">${iconTile(row.program.icon, 60)}<div style="min-width:0"><div class="a-ttl">${esc(row.program.name)}</div><div class="a-sub"${line.soon ? ' style="color:var(--gx-destructive);font-weight:700"' : ''}>${esc(line.text)}</div></div>${chevron()}</div>`;
+  return `<div class="a-row" role="button" tabindex="0" data-ax="gx-bn-program:${row.program.id}" data-t="bn-${row.program.id}">${iconTile(row.program.icon, 60)}<div style="min-width:0"><div class="a-ttl">${esc(row.program.name)}</div><div class="a-sub">${line.due ? esc(line.text).replace(esc(line.due), `<span class="gx-bn-due">${esc(line.due)}</span>`) : esc(line.text)}</div></div>${chevron()}</div>`;
 }
 
 function startView() {
@@ -171,8 +168,10 @@ function startView() {
 const START_LABEL = () => 'Start the questions';
 
 function deciderQuestion({ fact, max }) {
-  const ask = fact === 'income' ? `Is the money you get each month under ${money(max)}?` : `Is your savings under ${money(max)}, not counting your home and car?`;
-  return { id: fact, key: `${fact}:${max}`, ask, tiles: [[`Under ${money(max)}`, [0, max - 1], 'Yes'], [`Over ${money(max)}`, [max + 1, 1e9], 'No']] };
+  const before = bn.answers[fact];
+  const amount = fact === 'income' ? `${money(max)} a month` : `${money(max)}, not counting your home and car`;
+  const ask = before ? `One more about ${fact === 'income' ? 'money' : 'savings'}. You said ${before.label.toLowerCase()}. Is it under ${amount}?` : fact === 'income' ? `Is the money you get each month under ${amount}?` : `Is your savings under ${amount}?`;
+  return { id: fact, key: `${fact}:${max}`, max, ask, tiles: [[`Under ${money(max)}`, [0, max], 'Yes'], [`Over ${money(max)}`, [max + 1, 1e9], 'No']] };
 }
 
 function focusQuestion(fact) {
@@ -182,55 +181,29 @@ function focusQuestion(fact) {
   return QUESTIONS.find((question) => question.id === fact);
 }
 
-function deciders() {
-  const found = new Map();
-  PROGRAMS.filter((program) => !bn.notForMe.has(program.id)).forEach((program) => {
-    const verdict = verdictOf(program);
-    if (verdict.kind !== 'need') return;
-    verdict.rules.filter((rule) => rule.meets === null && rule.max && bn.answers[rule.fact]).forEach((rule) => {
-      const key = `${rule.fact}:${rule.max}`;
-      if (!bn.skipped.has(key)) found.set(key, { fact: rule.fact, max: rule.max });
-    });
-  });
-  return [...found.values()].sort((a, b) => (a.fact === b.fact ? a.max - b.max : a.fact === 'income' ? -1 : 1));
-}
-
-const boundsOf = (label) => {
-  const amounts = (label.match(/\$[\d,]+/g) || []).map((amount) => Number(amount.replace(/[$,]/g, '')));
-  return /^Under/.test(label) ? [null, amounts[0]] : /^Over/.test(label) ? [amounts[0], null] : amounts;
-};
-
-function refined(before, label, value) {
-  if (!before || !Array.isArray(before.value)) return { label, value };
-  const [fromA, toA] = boundsOf(before.label);
-  const [fromB, toB] = boundsOf(label);
-  const from = fromA == null ? fromB : fromB == null ? fromA : Math.max(fromA, fromB);
-  const to = toA == null ? toB : toB == null ? toA : Math.min(toA, toB);
-  const text = from == null ? `Under ${money(to)}` : to == null ? `Over ${money(from)}` : `${money(from)} to ${money(to)}`;
-  return { label: text, value: [Math.max(before.value[0], value[0]), Math.min(before.value[1], value[1])] };
+function narrowed(before, question, label, value) {
+  if (!before) return { label, value };
+  return { ...before, value: [Math.max(before.value[0], value[0]), Math.min(before.value[1], value[1])], said: { ...(before.said || {}), [question.max]: label } };
 }
 
 function currentQuestion() {
   if (bn.focus) return { question: focusQuestion(bn.focus.facts[bn.focus.index]), number: bn.focus.index + 1, of: bn.focus.facts.length };
-  const extra = bn.question >= QUESTIONS.length ? bn.extra[bn.question - QUESTIONS.length] : null;
-  return { question: extra ? deciderQuestion(extra) : QUESTIONS[bn.question], number: bn.question + 1, of: null };
+  return { question: QUESTIONS[bn.question], number: bn.question + 1, of: QUESTIONS.length };
 }
 
 const NOT_SURE = {
   income: 'Count Social Security, any pension and other money that comes in each month, before anything is taken out.',
   savings: 'Count bank accounts and cash. Don’t count your home or your car.',
-  heating: 'Say yes if the heating bill comes in your name.',
-  help: 'Think about a usual week. Sometimes counts.',
 };
 
 function questionView() {
   const { question, number, of } = currentQuestion();
   const columns = question.tiles.length === 3 ? 3 : 2;
   const chosen = bn.picked[question.key || question.id];
-  const tile = (label, key, target, picked) => `<div class="a-row gx-bn-tile${picked ? ' gx-bn-picked' : ''}" role="button" tabindex="0" aria-label="${esc(picked ? `${label}, your answer` : label)}" data-ax="${key}" data-t="${target}"${target === 'bn-skip' ? ` style="grid-column:1 / -1;min-height:80px"` : ''}>${picked ? `<span class="gx-bn-check" aria-hidden="true">${axi('check', 26, 2.8)}</span>` : ''}<span class="a-ttl">${esc(label)}</span></div>`;
+  const tile = (label, key, target, picked) => `<div class="a-row gx-bn-tile${picked ? ' gx-bn-picked' : ''}" role="button" tabindex="0" aria-label="${esc(picked ? `${label}, your answer` : label)}" data-ax="${key}" data-t="${target}"${target === 'bn-skip' && question.tiles.length % columns === 0 ? ` style="grid-column:1 / -1;min-height:80px"` : ''}>${picked ? `<span class="gx-bn-check" aria-hidden="true">${axi('check', 26, 2.8)}</span>` : ''}<span class="a-ttl">${esc(label)}</span></div>`;
   const tiles = question.tiles.map(([label, , word], index) => tile(word || label, `gx-bn-answer:${index}`, `bn-answer-${index}`, chosen === label)).join('') + tile('Not sure', 'gx-bn-skip', 'bn-skip', chosen === 'Not sure');
-  const offer = `<div class="a-row" role="button" tabindex="0" data-ax="gx-bn-what-counts" data-t="bn-what-counts" style="min-height:80px;margin-top:22px;cursor:pointer"><span style="display:flex;color:var(--gx-lavender)">${axi('sparkle', 28, 2)}</span><span class="a-b">Not sure what counts? Ask Grace</span><span class="chev">${axi('chevR', 26, 2.2)}</span></div>`;
-  return `<div style="padding-top:28px"><div class="a-s">${of ? `Question ${number} of ${of}` : `Question ${number}`}</div><h2 class="a-h" style="font-size:30px;line-height:38px;margin-top:10px">${esc(question.ask)}</h2><div style="display:grid;grid-template-columns:repeat(${columns},1fr);gap:16px;margin-top:30px">${tiles}</div>${offer}</div>`;
+  const offer = !NOT_SURE[question.id] ? '' : `<div class="a-row" role="button" tabindex="0" data-ax="gx-bn-what-counts" data-t="bn-what-counts" style="min-height:80px;margin-top:22px;cursor:pointer"><span style="display:flex;color:var(--gx-lavender)">${axi('sparkle', 28, 2)}</span><span class="a-b">Not sure what counts? Ask Grace</span><span class="chev">${axi('chevR', 26, 2.2)}</span></div>`;
+  return `<div style="padding-top:28px"><div class="a-s">Question ${number} of ${of}</div><h2 class="a-h" style="font-size:30px;line-height:38px;margin-top:10px">${esc(question.ask)}</h2><div style="display:grid;grid-template-columns:repeat(${columns},1fr);gap:16px;margin-top:30px">${tiles}</div>${offer}</div>`;
 }
 
 function listView() {
@@ -254,7 +227,7 @@ const scannedPaper = (found) => {
 };
 
 function stateBlock(status) {
-  const panel = (mark, title, sub, extra) => `<div class="a-row" style="margin-top:16px;background:var(--gx-card);box-shadow:0 0 0 1px var(--gx-border)">${mark}<div><div class="a-ttl">${esc(title)}</div>${sub ? `<div class="a-sub"${extra || ''}>${esc(sub)}</div>` : ''}</div></div>`;
+  const panel = (mark, title, sub, extra, html) => `<div class="a-row" style="margin-top:16px;background:var(--gx-card);box-shadow:0 0 0 1px var(--gx-border)">${mark}<div><div class="a-ttl">${esc(title)}</div>${sub ? `<div class="a-sub"${extra || ''}>${html ? sub : esc(sub)}</div>` : ''}</div></div>`;
   if (status.kind === 'sending') return panel(LAYER.ui.spinner(), status.found.channel === 'upload' ? `Sending to ${status.found.agency}…` : 'Sending to Susan…', '');
   if (status.kind === 'mail') {
     const missing = status.found.paper === 'form' ? missingPapers(programOf(bn.program)).length : 0;
@@ -264,7 +237,7 @@ function stateBlock(status) {
   if (status.kind === 'sent') return panel(`<span style="display:flex;color:var(--gx-ok)">${axi('check', 30, 2.6)}</span>`, `Sent ${longDate(status.found.at)}`, status.found.confirmation ? `Confirmation ${status.found.confirmation} · waiting to hear` : 'Waiting to hear');
   if (status.kind === 'more' && status.found.scanned && !scannedStatement(status.found)) return panel(`<span style="display:flex;color:var(--gx-destructive)">${axi('alert', 30, 2.4)}</span>`, `This looks like ${scannedPaper(status.found)}, not a bank statement.`, 'Nothing was sent.');
   if (status.kind === 'more' && status.found.scanned) return scannedBlock(status.found);
-  if (status.kind === 'more') return panel(`<span style="display:flex;color:var(--gx-destructive)">${axi('clock', 30, 2.4)}</span>`, 'Needs a bank statement', `Send it to ${status.found.agency} by ${longDate(status.found.due, true)}`, ' style="color:var(--gx-destructive);font-weight:700"');
+  if (status.kind === 'more') return panel(`<span style="display:flex;color:var(--gx-primary)">${axi('clock', 30, 2.4)}</span>`, 'Needs a bank statement', `Send it to ${status.found.agency} by <span class="gx-bn-due">${esc(longDate(status.found.due, true))}</span>`, '', true);
   if (status.kind === 'have') return panel(`<span style="display:flex;color:var(--gx-ok)">${axi('check', 30, 2.6)}</span>`, 'You have it', '');
   if (status.kind === 'no') return panel(`<span style="display:flex;color:var(--gx-muted-foreground)">${axi('x', 28, 2.6)}</span>`, 'You said not for me', '');
   return '';
@@ -294,9 +267,9 @@ function actionsBlock(program, status) {
       : status.found.scanned
       ? `<button class="a-btn prom gx-bn-wide" data-ax="gx-bn-upload:${program.id}" data-t="bn-send" data-final>Send</button><button class="a-btn gx-bn-wide gx-bn-quiet" data-ax="gx-bn-scan-send:${program.id}" data-t="bn-scan-again">${axi('camera', 22, 2.2)}Take it again</button>`
       : `<button class="a-btn prom gx-bn-wide" data-ax="gx-bn-scan-send:${program.id}" data-t="bn-scan-send">${axi('camera', 22, 2.2)}Scan it and send</button>`;
-    return `<div class="a-btns" style="margin-top:16px;flex-direction:column;align-items:stretch">${first}<button class="a-btn gx-bn-wide" data-ax="gx-bn-mail:${program.id}" data-t="bn-mail">Ask Susan to mail it</button></div>`;
+    return `<div class="a-btns gx-bn-acts">${first}<button class="a-btn gx-bn-wide" data-ax="gx-bn-mail:${program.id}" data-t="bn-mail">Ask Susan to mail it</button></div>`;
   }
-  if (status.kind === 'mail' && status.found.paper === 'statement' && !status.found.scanned) return `<div class="a-btns" style="margin-top:16px;flex-direction:column;align-items:stretch"><button class="a-btn prom gx-bn-wide" data-ax="gx-bn-scan-send:${program.id}" data-t="bn-scan-susan">${axi('camera', 22, 2.2)}Scan it for Susan</button></div>`;
+  if (status.kind === 'mail' && status.found.paper === 'statement' && !status.found.scanned) return `<div class="a-btns gx-bn-acts"><button class="a-btn prom gx-bn-wide" data-ax="gx-bn-scan-send:${program.id}" data-t="bn-scan-susan">${axi('camera', 22, 2.2)}Scan it for Susan</button></div>`;
   if (status.kind === 'need') return `<div class="a-btns" style="margin-top:28px"><button class="a-btn prom" data-ax="gx-bn-answer-for:${program.id}" data-t="bn-answer-for">Answer ${plural(status.verdict.missing.length, 'question')}</button>${notForMe}</div>`;
   if (!['may', 'due'].includes(status.kind)) return '';
   if (program.how === 'phone') {
@@ -320,8 +293,8 @@ const SHARED = [
   ['lock', 'Social Security number', () => 'Not saved', 'secret'],
 ];
 const WHO = {
-  online: { saved: 'Grace fills it in', answer: 'You choose it', secret: 'You type it' },
-  paper: { saved: 'On your tablet', answer: 'You said', secret: '' },
+  online: { saved: 'From your tablet', answer: 'You said', secret: 'You type it' },
+  paper: { saved: 'From your tablet', answer: 'You said', secret: '' },
 };
 
 const PAPERS = {
@@ -337,13 +310,13 @@ function papersOf(program) {
   });
 }
 
-function paperRow(program, paper) {
+function paperRow(program, paper, index) {
   const mark = paper.doc
     ? `<span role="img" aria-label="In Documents" style="display:flex;color:var(--gx-ok)">${axi('check', 28, 2.6)}</span>`
     : `<span role="img" aria-label="Not in Documents yet" style="display:flex;color:var(--gx-destructive)">${axi('alert', 28, 2.2)}</span>`;
   const button = paper.doc
     ? `<button class="a-btn" style="margin-left:auto" data-ax="gx-bn-paper:${esc(paper.doc)}">Open</button>`
-    : `<button class="a-btn" style="margin-left:auto" data-ax="gx-bn-scan:${esc(program.id)}:${esc(paper.name)}" data-t="bn-scan">${axi('camera', 22, 2.2)}Scan it</button>`;
+    : `<button class="a-btn" style="margin-left:auto" data-ax="gx-bn-scan:${esc(program.id)}:${esc(paper.name)}" data-t="bn-scan-${index}">${axi('camera', 22, 2.2)}Scan it</button>`;
   return `<div style="display:flex;align-items:center;gap:16px;margin-top:16px">${mark}<div style="min-width:0"><div class="a-b">${esc(paper.name)}</div><div class="a-s">${paper.doc ? 'In Documents' : 'Not in Documents yet'}</div></div>${button}</div>`;
 }
 
@@ -357,11 +330,11 @@ function reviewView() {
   const shared = SHARED.filter(([, , , kind]) => online || kind !== 'secret').map(([icon, label, value, kind]) => reviewLine(icon, label, value(), WHO[online ? 'online' : 'paper'][kind])).join('');
   const list = papersOf(program);
   const missing = list.filter((paper) => !paper.doc).length;
-  const papers = list.map((paper) => paperRow(program, paper)).join('');
+  const papers = list.map((paper, index) => paperRow(program, paper, index)).join('');
   const button = online
     ? `<button class="a-btn prom gx-bn-wide" data-ax="gx-bn-go" data-t="bn-go">Go to ssa.gov</button>`
-    : `<button class="a-btn prom gx-bn-wide" data-ax="gx-bn-mail:${program.id}" data-t="bn-mail">Ask Susan to mail it${missing ? ` · ${plural(missing, 'paper')} missing` : ''}</button>`;
-  return `<div style="display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:24px;align-items:start"><div>${section(online ? 'What you’ll share' : 'What goes on the form')}<div class="a-panel" style="padding-top:10px">${shared}</div></div><div>${section('Papers')}<div class="a-panel" style="padding-top:10px">${papers}</div><div style="margin-top:16px">${button}</div></div></div>`;
+    : `${missing ? `<div class="a-s" style="margin-bottom:8px">${esc(`${plural(missing, 'paper')} still missing`)}</div>` : ''}<button class="a-btn prom gx-bn-wide" data-ax="gx-bn-mail:${program.id}" data-t="bn-mail">Ask Susan to mail it</button>`;
+  return `<div style="display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:24px;align-items:start"><div>${section('What goes on the form')}<div class="a-panel" style="padding-top:10px">${shared}</div></div><div>${section('Papers')}<div class="a-panel" style="padding-top:10px">${papers}</div><div class="gx-bn-col" style="margin-top:16px">${button}</div></div></div>`;
 }
 
 const concierge = () => LAYER.need('concierge');
@@ -395,7 +368,7 @@ function describe() {
   if (!bn.started && bn.screen !== 'question') return `Benefits: nothing checked yet. A ${START_LABEL()} button (target bn-start).`;
   if (bn.screen === 'question') {
     const { question, number, of } = currentQuestion();
-    return `Benefits: question ${number}${of ? ` of ${of}` : ''}, “${question.ask}” Choices: ${question.tiles.map(([label, , word], index) => `${word || label} (target bn-answer-${index})`).join(', ')}; Not sure (bn-skip); Not sure what counts? Ask Grace (bn-what-counts).${bn.picked[question.key || question.id] ? ` She answered ${bn.picked[question.key || question.id]} before.` : ''}`;
+    return `Benefits: question ${number} of ${of}, “${question.ask}” Choices: ${question.tiles.map(([label, , word], index) => `${word || label} (target bn-answer-${index})`).join(', ')}; Not sure (bn-skip)${NOT_SURE[question.id] ? '; Not sure what counts? Ask Grace (bn-what-counts)' : ''}.${bn.picked[question.key || question.id] ? ` She answered ${bn.picked[question.key || question.id]} before.` : ''}`;
   }
   const facts = `Margaret’s answers: ${QUESTIONS.map((question) => `${question.id} ${bn.answers[question.id] ? bn.answers[question.id].label : 'not answered'}`).join(', ')}; Medicare Part A and B; rents her home; has Lifeline.`;
   if (bn.screen === 'program' || bn.screen === 'review') {
@@ -441,7 +414,7 @@ function finishQuestions() {
   G.setExpanded(false);
 }
 
-const coinArt = () => `<span style="position:relative;display:block;width:132px;height:132px" aria-hidden="true"><svg width="132" height="132" viewBox="0 0 132 132" style="display:block;filter:drop-shadow(0 14px 18px rgba(59,47,99,.2))"><defs><clipPath id="gx-coin-front"><circle cx="54" cy="60" r="38"/></clipPath><linearGradient id="gx-coin-face" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--gx-lavender)"/><stop offset="1" style="stop-color:var(--gx-primary)"/></linearGradient></defs><circle cx="86" cy="74" r="36" style="fill:var(--gx-lavender)"/><circle cx="54" cy="60" r="38" fill="url(#gx-coin-face)"/><rect x="10" y="18" width="90" height="36" clip-path="url(#gx-coin-front)" style="fill:var(--gx-lavender);opacity:.35"/><text x="54" y="77" text-anchor="middle" style="fill:var(--gx-card);font:800 48px Figtree,Arial,sans-serif">$</text></svg></span>`;
+const coinArt = () => `<svg width="120" height="116" viewBox="0 0 120 116" aria-hidden="true" style="display:block;filter:drop-shadow(0 14px 18px rgba(59,47,99,.18))"><path d="M14 86v11a46 14 0 0 0 92 0v-11z" fill="#C38A2C"/><ellipse cx="60" cy="86" rx="46" ry="14" fill="#F0C252"/><ellipse cx="60" cy="86" rx="34" ry="9" fill="none" stroke="#D9A13A" stroke-width="3"/><path d="M14 71v11a46 14 0 0 0 92 0v-11z" fill="#C38A2C"/><ellipse cx="60" cy="71" rx="46" ry="14" fill="#F0C252"/><ellipse cx="60" cy="71" rx="34" ry="9" fill="none" stroke="#D9A13A" stroke-width="3"/><path d="M14 56v11a46 14 0 0 0 92 0v-11z" fill="#C38A2C"/><ellipse cx="60" cy="56" rx="46" ry="14" fill="#F0C252"/><ellipse cx="60" cy="56" rx="34" ry="9" fill="none" stroke="#D9A13A" stroke-width="3"/><path d="M14 41v11a46 14 0 0 0 92 0v-11z" fill="#C38A2C"/><ellipse cx="60" cy="41" rx="46" ry="14" fill="#F0C252"/><ellipse cx="60" cy="41" rx="34" ry="9" fill="none" stroke="#D9A13A" stroke-width="3"/><text x="60" y="48" text-anchor="middle" transform="translate(0 41) scale(1 .62) translate(0 -41)" style="fill:#B07A1E;font:800 30px Figtree,Arial,sans-serif">$</text></svg>`;
 
 LAYER.card('benefits', {
   glance: (context) => {
@@ -470,27 +443,18 @@ function greetingOf() {
     const ranges = question.tiles.some(([, value]) => Array.isArray(value));
     return `${question.ask} Tap ${ranges ? 'the closest one' : 'your answer'}, or tap Not sure.`;
   }
-  return bn.started ? '' : `Tap ${START_LABEL()} when you’re ready.`;
+  return bn.started ? '' : LAYER.withChips('I’ll ask you a few questions about money and help at home. Ready?', [START_LABEL()]);
 }
 
 LAYER.act('bn-start', () => {
   bn.question = 0;
-  bn.extra = [];
   bn.focus = null;
   show('question');
 });
 
 function nextQuestion() {
   if (!bn.focus && bn.question + 1 >= QUESTIONS.length) {
-    bn.extra = bn.extra.slice(0, bn.question + 1 - QUESTIONS.length);
-    const next = deciders().find((decider) => !bn.extra.some((asked) => asked.fact === decider.fact && asked.max === decider.max));
-    if (!next) {
-      finishQuestions();
-      return;
-    }
-    bn.extra.push(next);
-    bn.question += 1;
-    X._key = null;
+    finishQuestions();
     return;
   }
   if (bn.focus) {
@@ -512,18 +476,13 @@ LAYER.act('bn-answer', (index) => {
   const { question } = currentQuestion();
   const [label, value] = question.tiles[Number(index)];
   bn.picked[question.key || question.id] = label;
-  if (question.key) bn.answers[question.id] = refined(bn.answers[question.id], label, value);
-  else {
-    bn.answers[question.id] = { label, value };
-    bn.skipped = new Set([...bn.skipped].filter((key) => !key.startsWith(`${question.id}:`)));
-  }
+  bn.answers[question.id] = question.key ? narrowed(bn.answers[question.id], question, label, value) : { label, value };
   nextQuestion();
 });
 LAYER.act('bn-skip', () => {
   const { question } = currentQuestion();
   bn.picked[question.key || question.id] = 'Not sure';
-  if (question.key) bn.skipped.add(question.key);
-  else delete bn.answers[question.id];
+  if (!question.key) delete bn.answers[question.id];
   nextQuestion();
 });
 LAYER.act('bn-what-counts', () => {
@@ -565,11 +524,34 @@ LAYER.act('bn-checked', () => {
   show('checked', null);
 });
 LAYER.act('bn-program', (id) => {
+  const pointed = !!(S.g && S.g.text && programOf(id) && S.g.text.includes(`Tap ${programOf(id).name}.`));
   if (bn.screen === 'checked') bn.reviewFrom = 'checked';
   else if (bn.screen === 'list') bn.reviewFrom = null;
   show('program', id);
+  if (!S.open || !pointed) return;
+  const program = programOf(id);
+  const kind = statusOf(program).kind;
+  if (['may', 'due'].includes(kind) && program.how !== 'phone') LAYER.grace(`Here’s why ${program.name.toLowerCase()} may fit. Tap Start application to see what goes on the form.`);
+  else if (kind === 'need') LAYER.grace(`Tap Answer ${plural(statusOf(program).verdict.missing.length, 'question')} to see if ${program.name.toLowerCase()} fits.`);
 });
-LAYER.act('bn-apply', (id) => show('review', id));
+LAYER.act('bn-apply', (id) => {
+  show('review', id);
+  if (!S.open) return;
+  const program = programOf(id);
+  if (program.how === 'online') {
+    X.guide = { target: 'bn-go', kind: 'instruction', title: 'Tap Go to ssa.gov' };
+    LAYER.grace('This is what you’ll share. Check it, then tap Go to ssa.gov.');
+    return;
+  }
+  const missing = missingPapers(program);
+  if (!missing.length) {
+    X.guide = { target: 'bn-mail', kind: 'instruction', title: 'Tap Ask Susan to mail it' };
+    LAYER.grace(`This is your ${program.name.toLowerCase()} form. All your papers are in. Tap Ask Susan to mail it.`);
+    return;
+  }
+  X.guide = { target: `bn-scan-${papersOf(program).findIndex((paper) => paper.name === missing[0])}`, kind: 'point' };
+  LAYER.grace(`This is your ${program.name.toLowerCase()} form. ${plural(missing.length, 'paper')} ${missing.length === 1 ? 'is' : 'are'} missing. Tap Scan it next to ${spokenPaper(missing[0])}.`);
+});
 LAYER.act('bn-no', (id) => {
   bn.notForMe.add(id);
   show('list', null);
@@ -609,8 +591,8 @@ LAYER.act('bn-go', () => {
 });
 
 const SITE_FIELDS = [['name', 'Full name', 'Margaret Hill'], ['address', 'Mailing address', '48 Elm Street, Springfield, OH'], ['phone', 'Phone', '(555) 201-4442']];
-const SITE_INCOME = ['Under $1,600', '$1,600 to $1,750', '$1,750 to $2,000', 'Over $2,000'];
-const SITE_SAVINGS = ['Under $9,000', '$9,000 to $17,000', 'Over $17,000'];
+const SITE_INCOME = QUESTIONS[0].tiles.map(([label]) => label);
+const SITE_SAVINGS = QUESTIONS[1].tiles.map(([label]) => label);
 
 const siteFilled = () => bn.site.filled || SITE_FIELDS.every(([id]) => bn.site.typed[id]);
 const siteField = (id, label, value, mark) => `<div><label class="slbl" style="margin-top:12px">${esc(label)}</label><div class="sfield" role="textbox" aria-label="${esc(label)}" tabindex="0" data-ax="gx-ssa-type:${id}" data-t="ssa-${id}" style="justify-content:space-between">${value ? esc(value) : `<span style="color:var(--gx-site-placeholder)">${esc(label)}</span>`}${mark ? `<span role="img" aria-label="Grace filled this" style="display:flex;color:var(--gx-lavender)">${axi('sparkle', 20, 2)}</span>` : ''}</div></div>`;
@@ -684,7 +666,7 @@ const ssaPage = {
     if (bn.site.step !== 'about' || bn.site.offer !== 'fill') return;
     bn.site.offer = 'filled';
     bn.site.filled = true;
-    LAYER.need('browserPages').reply('[What Margaret just did on the page] Margaret checked the review in Benefits (name, address and phone: Grace fills it in) and tapped Go to ssa.gov; Grace filled those three boxes on Social Security’s Extra Help form.', 'I filled in your name, address and phone. Type your Social Security number, then tap Next.', { open: true });
+    LAYER.need('browserPages').reply('[What Margaret just did on the page] Margaret checked the review in Benefits (name, address and phone: From your tablet) and tapped Go to ssa.gov; Grace filled those three boxes on Social Security’s Extra Help form.', 'I filled in your name, address and phone. Type your Social Security number, then tap Next.', { open: true });
   },
   back: () => {
     if (!bn.site || bn.site.step !== 'money') return false;
@@ -843,7 +825,8 @@ LAYER.act('bn-upload', (id) => {
     if (!sending || sending.phase !== 'sending') return;
     if (X.online) {
       bn.cases[id] = { phase: 'sent', at: D0, agency: before.agency, paper: 'statement', confirmation: 'OM-2026-30412' };
-      G.axTell(`Margaret tapped Send: ${before.agency} confirmed it received her bank statement (confirmation OM-2026-30412).`, `${before.agency} has your bank statement.`);
+      S.history.push({ role: 'user', content: `[Event] Margaret tapped Send: ${before.agency} confirmed it received her bank statement (confirmation OM-2026-30412).` });
+      LAYER.grace(`${before.agency} has your bank statement. Confirmation OM-2026-30412. You’re all done.`);
     } else {
       bn.cases[id] = { ...before, failedSend: { said: false } };
     }
@@ -862,7 +845,7 @@ LAYER.act('bn-open', (id) => {
 
 LAYER.rule('*', 'To show Margaret a benefits program, add "benefits": {"program": "heating" | "medicine" | "medicare" | "care" | "phone" | "food" | "income" | "property" | "list"}. It only opens the page; she applies herself.');
 LAYER.rule('benefits', 'Benefits shows programs Margaret may qualify for, checked against public rules. Never say she qualifies: say “may”. Only the agency decides. Never advise whether to apply; Susan can call a free Medicare counselor with her.');
-LAYER.rule('benefits', 'When she asks about a program she is unlikely to get, answer with its rule and her answer, for example “Food help has an income limit of $1,580 a month. You said $1,600 to $1,750.”');
+LAYER.rule('benefits', 'When she asks about a program she is unlikely to get, answer with its rule and her answer, for example “Food help has an income limit of $1,580 a month. You said $1,580 to $1,780.”');
 LAYER.rule('benefits', 'To apply online she taps Start application, checks the review, and taps Go to ssa.gov herself. Paper forms go to Susan to mail. You never apply, send or submit for her.');
 
 LAYER.apply('benefits', (value) => {
@@ -879,7 +862,6 @@ const WHAT_HELP = /what help can i get|help (with|paying for) (medicare|medicine
 
 function openQuestions() {
   bn.question = 0;
-  bn.extra = [];
   bn.focus = null;
   show('question');
   S.view = 'benefits';
@@ -907,6 +889,7 @@ LAYER.canned((lower) => {
 });
 
 LAYER.canned((lower) => {
+  if (bn.setUp && !bn.started && S.view === 'benefits' && /^\W*(start the questions|ready|yes|ok|okay)\W*$/.test(lower)) return openQuestions();
   if (!/benefit|food stamps|food help|extra help|medicine help/.test(lower) && !HEATING_HELP.test(lower) && !WHAT_HELP.test(lower)) return null;
   if (!bn.setUp) return LAYER.notSetUpSaid('benefits');
   if (!bn.started) return openQuestions();
@@ -929,12 +912,14 @@ LAYER.provide('needs:benefits', () => (!bn.setUp && setUpAsked() === 'asked' ? [
 
 LAYER.provide('now:benefits', () => {
   const found = bn.cases.medicare;
+  if (bn.setUp && found && found.phase === 'sent' && found.confirmation) return [{ icon: 'coins', title: 'Benefits', detail: `${LAYER.her()} sent her bank statement · ${found.agency} hasn’t answered yet` }];
   if (!bn.setUp || !found || found.phase !== 'more') return [];
   return [{ icon: 'coins', title: 'Benefits', detail: `A paper is due ${dLong(found.due).slice(0, 3)}, ${shortDate(found.due)} · ${LAYER.her()} hasn’t sent it yet` }];
 });
 
 LAYER.provide('benefits', {
   glance: glanceOf,
+  incomeAnswer: () => bn.answers.income || null,
   setUp: (value) => {
     bn.setUp = !!value;
     if (bn.setUp && concierge()) concierge().setup.asked.benefits = null;
@@ -947,6 +932,9 @@ LAYER.provide('benefits', {
     return { id, title: `Mail ${LAYER.herPossessive()} ${program.name.toLowerCase()} form`, detail: missing.length ? `Missing: ${missing.map((name, index) => (index ? spokenPaper(name) : name)).join(', ')}` : program.official, papers, note: missing.length ? 'Add the missing papers before you mail it.' : '' };
   }),
   markMailed: (id) => {
-    if (bn.cases[id] && bn.cases[id].phase === 'mail') bn.cases[id] = { phase: 'sent', at: D0, by: 'susan' };
+    const found = bn.cases[id];
+    if (!found || found.phase !== 'mail') return;
+    bn.cases[id] = { phase: 'sent', at: D0, by: 'susan', paper: found.paper };
+    LAYER.grace(`Susan mailed your ${found.paper === 'statement' ? 'bank statement' : `${programOf(id).name.toLowerCase()} form`}. I’ll tell you when Ohio writes back.`);
   },
 });

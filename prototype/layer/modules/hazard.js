@@ -13,7 +13,7 @@ const KINDS = {
   urgent: { label: 'Asked for help', icon: 'alert', title: (her, words) => (words ? `${her} said: “${words}”` : `${her} asked for help`), told: 'that she needs help', act: 'I can’t call for help from this tablet. Please use your phone now.', said: `Grace told her to use her phone. Call her now.`, fixingTrade: null, atHome: false, chips: ['Video call Susan'] },
 };
 const LETTING = 'I’m letting Susan know.';
-const RECEIPT = 'Susan’s phone has it.';
+const RECEIPT = 'Susan’s phone got your message.';
 const NOT_REACHED = 'I couldn’t reach Susan. Please call her from a phone.';
 const NO_INTERNET = 'I can’t reach Susan without the internet. Please call her from a phone.';
 const BACK_ONLINE = 'The internet is back. Susan’s phone has your message now.';
@@ -76,10 +76,18 @@ function graceSays(text, chips, user) {
   G.say(text, true, chips || null);
 }
 
-const chipsOf = (kind) => (X.online ? KINDS[kind].chips : null);
+const canCallSusan = () => {
+  const calling = LAYER.need('calling');
+  return !!calling && X.online && calling.state().setUp && calling.family().includes('Susan');
+};
+const chipsOf = (kind) => (canCallSusan() ? KINDS[kind].chips || null : null);
+const wordsOf = (words) => (words ? String(words).trim().replace(/[.!]+$/, '') : null);
+const isRepeat = (kind) => isActive() && hazard.kind === kind && hazard.relay !== 'failed';
+const ALREADY = { delivered: 'Susan’s phone already has your message.', sending: 'I’m still sending it to Susan.' };
 
 function answer(kind, words) {
-  graceSays(replyOf(kind), chipsOf(kind));
+  const same = isRepeat(kind) && wordsOf(words) === hazard.words;
+  graceSays(same ? `${KINDS[kind].act} ${ALREADY[hazard.relay]}` : replyOf(kind), chipsOf(kind));
   report(kind, words);
 }
 
@@ -89,9 +97,9 @@ function settle(attempt) {
   const kind = KINDS[hazard.kind];
   const delivered = hazard.relay === 'delivered';
   const words = hazard.resent && delivered ? BACK_ONLINE : RELAY_WORDS[hazard.relay];
-  if (S.open) graceSays(words, delivered ? kind.chips : null, null);
+  if (S.open) graceSays(words, delivered ? chipsOf(hazard.kind) : null, null);
   else if (delivered) {
-    record(words, kind.chips, null);
+    record(words, chipsOf(hazard.kind), null);
     LAYER.tell({ t: hazard.resent ? `${RECEIPT.replace(/\.$/, '')} now` : RECEIPT, i: G.av('susan', 56), c: 'ok' });
   }
   G.render();
@@ -99,11 +107,12 @@ function settle(attempt) {
 
 function report(kind, words) {
   if (!KINDS[kind]) return;
-  const repeated = isActive() && hazard.kind === kind && hazard.relay !== 'failed';
+  const repeated = isRepeat(kind);
   hazard.choosing = false;
-  if (repeated) return;
+  if (repeated && wordsOf(words) === hazard.words) return;
+  hazard.earlier = repeated && hazard.words ? { words: hazard.words, at: hazard.at } : null;
   hazard.kind = kind;
-  hazard.words = words ? String(words).trim().replace(/[.!]+$/, '') : null;
+  hazard.words = wordsOf(words);
   hazard.at = minutesNow();
   hazard.handled = false;
   hazard.confirming = false;
@@ -126,12 +135,16 @@ function send(attempt) {
 
 LAYER.hook('ask', (original) => (text, isEvent) => {
   const calling = LAYER.need('calling');
-  if (!isEvent && isActive() && calling && /^video call susan\.?$/i.test(String(text).trim())) {
-    calling.place('Susan');
+  if (!isEvent && isActive() && /^video call susan\.?$/i.test(String(text).trim())) {
+    if (canCallSusan()) calling.place('Susan');
+    else {
+      S.history.push({ role: 'user', content: String(text) });
+      graceSays('Video calling isn’t set up. Please call Susan from your phone.');
+    }
     G.render();
     return;
   }
-  if (isEvent) return original(text, isEvent);
+  if (isEvent || !X.online) return original(text, isEvent);
   const kind = kindOf(String(text));
   const fixed = kind ? null : fixedAnswer(String(text));
   if (!kind && !fixed) return original(text, isEvent);
@@ -146,7 +159,7 @@ LAYER.hook('axRender', (original) => () => {
     hazard.resent = true;
     send(hazard.attempt);
   }
-  const queued = (S.queue || []).findIndex((text) => kindOf(String(text)));
+  const queued = X.online ? (S.queue || []).findIndex((text) => kindOf(String(text))) : -1;
   if (queued >= 0) {
     const [text] = S.queue.splice(queued, 1);
     if (!S.queue.length) S.sys = null;
@@ -179,6 +192,10 @@ LAYER.act('hz-cancel', () => {
 LAYER.act('hz-report', (kind) => {
   hazard.choosing = false;
   if (!KINDS[kind] || !KINDS[kind].atHome) return;
+  if (!X.online) {
+    report(kind);
+    return;
+  }
   S.lastUser = KINDS[kind].label;
   answer(kind);
   G.setExpanded(false);
@@ -218,7 +235,7 @@ LAYER.provide('needs:hazard', () => {
   const buttons = hazard.confirming
     ? [['Yes, mark handled', 'gx-cmp-hz-handled', 0], ['Keep it', 'gx-cmp-hz-keep', 0]]
     : [['Mark handled', 'gx-cmp-hz-handled', 0]];
-  const detail = hazard.confirming && kind.atHome ? 'Only do this once someone has checked the house.' : `${tLab(hazard.at)} · ${hazard.resent ? `sent when ${LAYER.herPossessive()} internet came back · ` : ''}${kind.said}`;
+  const detail = hazard.confirming && kind.atHome ? 'Only do this once someone has checked the house.' : hazard.earlier ? `${tLab(hazard.at)} · Earlier: “${hazard.earlier.words}” · ${tLab(hazard.earlier.at)}` : `${tLab(hazard.at)} · ${hazard.resent ? `sent when ${LAYER.herPossessive()} internet came back · ` : ''}${kind.said}`;
   return [{ id: 'hazard', kind: 'hazard', icon: kind.icon, action: hazard.confirming ? null : [`Video call ${LAYER.her()}`, 'cp-call'], urgent: true, buttons, title: kind.title(LAYER.her(), hazard.kind === 'urgent' ? hazard.words : null), at: hazard.at, detail, art: axi(kind.icon, 24, 2) }];
 });
 
@@ -235,9 +252,14 @@ LAYER.apply('hazard', (value) => {
   return [];
 });
 
-LAYER.rule('*', 'A problem at home (a gas smell, smoke or sparks, water that won’t stop) or a fall or someone hurt is answered on the tablet itself with fixed words before you see it, and Susan is told. If it still reaches you, send "hazard": "gas"|"water"|"smoke"|"urgent" and say only the fixed words: gas or smoke “Leave the house now. I’m letting Susan know.”; water “If you can, turn off the water at the main valve. I’m letting Susan know.”; a fall or someone hurt “I can’t call for help from this tablet. Please use your phone now. I’m letting Susan know.” Never say anyone is coming, never give her a number to call, never say it is safe, and say Susan got the message only once the tablet shows “Susan’s phone has it.”');
+LAYER.rule('*', 'A problem at home (a gas smell, smoke or sparks, water that won’t stop) or a fall or someone hurt is answered on the tablet itself with fixed words before you see it, and Susan is told. If it still reaches you, send "hazard": "gas"|"water"|"smoke"|"urgent" and say only the fixed words: gas or smoke “Leave the house now. I’m letting Susan know.”; water “If you can, turn off the water at the main valve. I’m letting Susan know.”; a fall or someone hurt “I can’t call for help from this tablet. Please use your phone now. I’m letting Susan know.” Never say anyone is coming, never give her a number to call, never say it is safe, and say Susan got the message only once the tablet shows “Susan’s phone got your message.”');
 
 LAYER.scenario('Margaret smells gas', () => {
+  if (!X.online) {
+    LAYER.open('services');
+    hazard.choosing = true;
+    return;
+  }
   G.openGrace();
   G.setExpanded(false);
   S.lastUser = 'I smell gas';

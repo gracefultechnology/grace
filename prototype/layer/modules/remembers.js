@@ -39,7 +39,7 @@ function draftRow(draft) {
 }
 
 function siteRow(site) {
-  return `<div class="a-row" data-t="site-${esc(site.id)}"><div><div class="a-ttl">${esc(site.name)}</div><div class="a-sub">${esc(site.host)}</div></div><button class="a-btn" data-ax="gx-remember-site:${esc(site.id)}" aria-label="Remove ${esc(site.name)}">Remove</button></div>`;
+  return `<div class="a-row" data-t="site-${esc(site.id)}"><div><div class="a-ttl">${esc(site.name)}</div><div class="a-sub">${esc(site.host)}</div></div><button class="a-btn" data-ax="gx-remember-site:${esc(site.id)}" aria-label="Forget ${esc(site.name)}">Forget</button></div>`;
 }
 
 function rememberPage() {
@@ -50,7 +50,7 @@ function rememberPage() {
     ? `<div class="gx-rem-list" style="margin-top:12px">${recentSites().map(siteRow).join('')}</div>`
     : '<div class="a-s" style="margin-top:12px">No websites yet.</div>';
   return `<div class="gx-rem"><div class="a-s">Grace uses these to help you.</div>${details}
-    <div class="gx-rem-group"><h3 class="a-h2">Websites</h3>${sites}<div class="gx-rem-after"><button class="a-btn" data-ax="gx-remember-signout" data-t="remember-signout">Sign out of all websites</button></div></div>
+    <div class="gx-rem-group"><h3 class="a-h2">Websites you’ve visited</h3>${sites}<div class="gx-rem-after"><button class="a-btn" data-ax="gx-remember-signout" data-t="remember-signout">Sign out of all websites</button></div></div>
     <div class="gx-rem-group"><div class="a-row" role="button" tabindex="0" data-ax="gx-remember-passwords" data-t="remember-passwords"><span style="display:flex;color:var(--gx-primary)">${axi('lock', 28, 2)}</span><div style="min-width:0"><div class="a-ttl">Open Passwords</div><div class="a-sub">Your passwords are kept there, not here.</div></div><span class="chev">${axi('chevR', 28, 2.2)}</span></div></div>
     ${memory.details.length ? `<div class="gx-rem-after" style="padding-bottom:96px"><button class="a-btn gx-rem-quiet" data-ax="gx-remember-forget-all" data-t="remember-forget-all">Forget everything</button></div>` : ''}</div>`;
 }
@@ -111,7 +111,7 @@ LAYER.act('remember-site', (id) => {
   const site = recentSites().find((entry) => entry.id === id);
   if (!site) return;
   LAYER.need('recentSites').remove(id);
-  LAYER.tell({ t: `Removed ${site.name}` });
+  LAYER.tell({ t: `Forgot ${site.name}` });
 });
 LAYER.act('remember-undo', () => {
   const removed = memory.removed;
