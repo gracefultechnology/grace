@@ -6,7 +6,7 @@ Times are minutes on one clock, and a day is 1440 minutes. Money is in cents. Th
 
 ## Story: Susan sets up rides
 
-> As Susan, I want to connect the ride service, give the driver Mom's phone number, set how much a ride may cost before I am asked and say how she gets in a car, so that Mom never has to set anything up and Grace never pretends rides work before they do.
+> As Susan, I want to connect the ride service, give the driver Margaret's phone number, set how much a ride may cost before I am asked and say how she gets in a car, so that Margaret never has to set anything up and Grace never pretends rides work before they do.
 
 ### Rides say Not set up until a caregiver connects a ride service and gives a phone for the driver
 
@@ -479,7 +479,7 @@ pure def alwaysCancelledOnlyByATap(rs: Rides): bool =
 
 ## Story: Susan approves a ride
 
-> As Susan, when Mom asks for a ride over the limit, I want to see the same ride she saw and book it with my own tap on Approve, or say not now so that she is told.
+> As Susan, when Margaret asks for a ride over the limit, I want to see the same ride she saw and book it with my own tap on Approve, or say not now so that she is told.
 
 ### A caregiver's Not now returns the ride to her with that shown
 
@@ -727,7 +727,7 @@ pure def alwaysOnlyLinkedRidesStopFitting(rs: Rides): bool =
 
 ### The Home card shows the most urgent ride under way, or one that ended today
 
-The card shows, most urgent first, and never a booked line before the ride service accepted: "Your car is here", "No car came", "Ride not booked", a ride that no longer fits, "Waiting for Susan", "Susan said not now", "On the way", "Car in 6 min", "Booking your ride…", a booked ride ("Friday 9:20 am · Dr. Patel"), "Got there 9:48 am", and an offer whose pickup has not passed ("Ride to Dr. Patel? Friday 9:20 am"). "Got there", "No car came" and "Ride not booked" show only on the day they happened. With nothing to show it says "No rides booked", and before set-up "Not set up". An appointment's ride is the latest of its rides there that is not cancelled.
+The card shows, most urgent first, and never a booked line before the ride service accepted: "Your car is here", "No car came", "Ride not booked", a ride that no longer fits, "Waiting for Susan", "Susan said not now", "On the way", "Car in 6 min", "Booking your ride…", a booked ride ("Friday 9:20 am · Dr. Patel"), "Got there 9:48 am", and an offer whose pickup has not passed ("Ride to Dr. Patel? Friday 9:20 am"). "Got there", "No car came" and "Ride not booked" show only on the day they happened. With nothing to show it says "No rides booked" with "Ask Grace for a ride.", and before set-up "Not set up" with "Susan can set this up from her phone." An appointment's ride is the latest of its rides there that is not cancelled.
 
 ```quint
 type RideGlanceKind =

@@ -13,6 +13,7 @@ Spike detection uses exact integer arithmetic (`amountCents * 4 > rollingAvgCent
 ```quint
 type SecretCardPan = str
 type BillGuardActor = SeniorOwner | PrimaryCaregiver | CaregiverEditor | BillSystem | ProviderObserver
+type Tapper = NoTap | PersonOnTablet | CaregiverInCompanion
 type BillCarePlan = Independent | Collaborative | ManagedMemorySupport
 type PayChannel = OnlinePortal | CheckbookDigital | CheckbookMailedPaper
 type CheckDeliveryMode = DigitalCheckAch | PhysicalMailedCheck
@@ -37,7 +38,7 @@ type BillPayPolicy = {
   coSignRequired: bool,
   seniorApproved: bool,
   caregiverCoSigned: bool,
-  paidWithoutOk: bool,
+  paidBy: Tapper,
   serverRecord: ServerBillRecord,
   clientCardBuffer: SecretCardPan
 }
@@ -59,7 +60,7 @@ pure val initial: BillPayPolicy = {
   coSignRequired: false,
   seniorApproved: false,
   caregiverCoSigned: false,
-  paidWithoutOk: false,
+  paidBy: NoTap,
   serverRecord: {
     payeeRef: "",
     fundingTokenRef: "",
@@ -175,7 +176,7 @@ pure def alwaysAnomalyOrNewPayeeRequiresCaregiverCoSign(b: BillPayPolicy): bool 
 
 ## Story: A bill that needs Susan's OK pauses at the review
 
-> As Margaret, when a bill needs Susan's OK, I want Grace to tell me so ("This one needs Susan's OK first. I've asked her.") and wait, then show me where to tap once Susan says yes ("Susan said yes. Tap Submit payment."). As Susan, if Mom pays it anyway, I want to see that ("Mom paid Chase $84.20 without your OK").
+> As Margaret, when a bill needs Susan's OK, I want Grace to tell me so ("This one needs Susan's OK first. I've asked her.") and wait, then show me where to tap once Susan says yes ("Susan said yes. Tap Submit payment."). As Susan, if Margaret pays it anyway, I want to see that ("Margaret paid Chase $84.20 without your OK", with her name as my phone calls her).
 
 ### Grace points at Submit payment only on a bill that needs no OK, or that Susan approved
 
@@ -198,7 +199,7 @@ pure def alwaysGracePointsAtSubmitOnlyWhenApproved(b: BillPayPolicy): bool =
 
 ### Raw card data never enters server records or dispatch effects and is cleared before dispatch
 
-`SecretCardPan` statically prevents `clientCardBuffer` from entering `serverRecord` or any `BillPayEffect`. For a portal payee the payment is the person's own tap on the site's Submit payment, recorded as `DispatchPortalPay` with only the opaque `fundingTokenRef`; the site is hers, so a tap before the caregiver's OK still pays, and it is recorded as paid without the OK for the caregiver to see. A Checkbook.io check (`DigitalCheckAch` or `PhysicalMailedCheck`) is sent by Grace, so it goes only on the person's or the caregiver's tap in the app once every OK it needs is in. Either way `clientCardBuffer` is cleared unconditionally. Grace's bill system prepares a payment and never pays. Changed by the owner's decision of 2026-11-30 (DEC 21): before it, the bill system could dispatch an approved payment. Changed by the plan of 2026-12-03 (IN-5): before it, a portal payment that needed the caregiver's OK could not be recorded before her OK, though the person's tap on the site pays it.
+`SecretCardPan` statically prevents `clientCardBuffer` from entering `serverRecord` or any `BillPayEffect`. For a portal payee the payment is the person's own tap on the site's Submit payment, recorded as `DispatchPortalPay` with only the opaque `fundingTokenRef`; the site is hers, so a tap before the caregiver's OK still pays. Such a bill reads as paid without the OK for the caregiver to see; that is worked out from the bill itself (paid, needing her OK, and without it), not stored beside it, and the Companion's row reads it from here. The tablet's own record of that tap ([commitment](../app/commitment.md), "tapped without the OK") is what reaches this bill as the payment. A Checkbook.io check (`DigitalCheckAch` or `PhysicalMailedCheck`) is sent by Grace, so it goes only on the person's or the caregiver's tap in the app once every OK it needs is in. Either way `clientCardBuffer` is cleared unconditionally. Grace's bill system prepares a payment and never pays. Changed by the owner's decision of 2026-11-30 (DEC 21): before it, the bill system could dispatch an approved payment. Changed by the plan of 2026-12-03 (IN-5): before it, a portal payment that needed the caregiver's OK could not be recorded before her OK, though the person's tap on the site pays it.
 
 ```quint
 pure def canStageClientCard(b: BillPayPolicy, by: BillGuardActor): bool =
@@ -224,8 +225,14 @@ pure def herTapOnTheSite(b: BillPayPolicy, by: BillGuardActor): bool =
   by == SeniorOwner and b.serverRecord.channel == OnlinePortal and
   (b.phase == BillEvaluated or b.phase == AwaitingCaregiverCoSign or b.phase == BillReadyToDispatch)
 
+pure def checkTapInTheApp(b: BillPayPolicy, by: BillGuardActor): bool =
+  b.serverRecord.channel != OnlinePortal and b.phase == BillReadyToDispatch and approvalHolds(b) and isBillHousehold(by)
+
+pure def billTapper(by: BillGuardActor): Tapper =
+  if (by == SeniorOwner) PersonOnTablet else if (isBillCaregiver(by)) CaregiverInCompanion else NoTap
+
 pure def canDispatchPayment(b: BillPayPolicy, by: BillGuardActor): bool =
-  (b.phase == BillReadyToDispatch and approvalHolds(b) and isBillHousehold(by)) or herTapOnTheSite(b, by)
+  herTapOnTheSite(b, by) or checkTapInTheApp(b, by)
 
 pure def dispatchPayment(b: BillPayPolicy, by: BillGuardActor): BillGuardStep = {
   val mode = if (b.serverRecord.channel == CheckbookDigital) DigitalCheckAch else PhysicalMailedCheck
@@ -242,7 +249,7 @@ pure def dispatchPayment(b: BillPayPolicy, by: BillGuardActor): BillGuardStep = 
       checkMode: mode
     })
   {
-    state: { ...b, phase: BillDispatched, paidWithoutOk: b.coSignRequired and not(b.caregiverCoSigned), clientCardBuffer: "" },
+    state: { ...b, phase: BillDispatched, paidBy: billTapper(by), clientCardBuffer: "" },
     out: List(eff)
   }
 }
@@ -260,12 +267,13 @@ pure def canHaltBillPayment(b: BillPayPolicy, by: BillGuardActor): bool =
 pure def haltBillPayment(b: BillPayPolicy, by: BillGuardActor): BillPayPolicy =
   { ...b, phase: BillHalted, clientCardBuffer: "" }
 
+pure def paidWithoutOk(b: BillPayPolicy): bool =
+  (b.phase == BillDispatched or b.phase == BillConfirmed) and b.coSignRequired and not(b.caregiverCoSigned)
+
 pure def alwaysDispatchRequiresValidApproval(b: BillPayPolicy): bool =
   (b.phase == BillReadyToDispatch implies approvalHolds(b)) and
   ((b.phase == BillDispatched or b.phase == BillConfirmed) implies (approvalHolds(b) or b.serverRecord.channel == OnlinePortal)) and
-  (b.paidWithoutOk implies
-    (b.coSignRequired and not(b.caregiverCoSigned) and b.serverRecord.channel == OnlinePortal and
-     (b.phase == BillDispatched or b.phase == BillConfirmed))) and
+  (paidWithoutOk(b) implies (b.serverRecord.channel == OnlinePortal and b.paidBy == PersonOnTablet)) and
   (b.phase == BillConfirmed implies b.serverRecord.confirmationRef != "") and
   (b.phase != BillConfirmed implies b.serverRecord.confirmationRef == "")
 
@@ -276,8 +284,19 @@ pure def alwaysZeroPanOrCvvStoredOnGraceServers(b: BillPayPolicy): bool =
 pure def stepCheckbookDispatchAlwaysCoSigned(before: BillPayPolicy, after: BillPayPolicy, out: List[BillPayEffect]): bool =
   out.every(e => match e {
     | DispatchCheckbookCheck(_) => before.caregiverCoSigned and before.coSignRequired and not(before.portalSupported)
-    | DispatchPortalPay(_) => before.portalSupported and (after.paidWithoutOk iff (before.coSignRequired and not(before.caregiverCoSigned)))
+    | DispatchPortalPay(_) => before.portalSupported and (paidWithoutOk(after) iff (before.coSignRequired and not(before.caregiverCoSigned)))
   })
+```
+
+### Only the person's own tap pays a bill on its website, and a check goes on her tap or Susan's in the app
+
+A bill paid on the payee's website is paid by the person's own tap on its Submit payment, on the tablet; the caregiver approves it on her phone but never pays it there, because the site's button is only on the tablet. A Checkbook.io check, which Grace sends, goes on the person's tap or the caregiver's in the app once every OK it needs is in. Until a bill is paid, no one is recorded as having paid it. Discovered by the review of 2026-12-03: before it, the caregiver's tap in the Companion could pay a bill on the payee's website after her own OK.
+
+```quint
+pure def alwaysOnlyHerTapPaysOnTheSite(b: BillPayPolicy): bool =
+  ((b.phase == BillDispatched or b.phase == BillConfirmed) implies
+    (b.paidBy != NoTap and (b.serverRecord.channel == OnlinePortal implies b.paidBy == PersonOnTablet))) and
+  ((b.phase != BillDispatched and b.phase != BillConfirmed) implies b.paidBy == NoTap)
 ```
 
 ### Routine bills, >25% spike alerts, Checkbook checks, a bill paid without the OK and halted anomalies are reachable
@@ -301,7 +320,7 @@ pure def sometimesCheckbookMailedConfirmed(b: BillPayPolicy): bool =
   b.phase == BillConfirmed and b.serverRecord.channel == CheckbookMailedPaper and b.caregiverCoSigned
 
 pure def sometimesPaidWithoutTheOk(b: BillPayPolicy): bool =
-  b.paidWithoutOk
+  paidWithoutOk(b)
 
 pure def sometimesBillHalted(b: BillPayPolicy): bool =
   b.phase == BillHalted
@@ -317,7 +336,7 @@ pure val eval_witness_sometimesSpikeAnomalyCoSignedConfirmed = (
   ("evaluateBill", "city-electric", 14000, 10000, true, true, false, "tok-bank-01", BillSystem),
   ("stageClientCard", "4111-1111-1111-1111", SeniorOwner),
   ("caregiverCoSignBill", PrimaryCaregiver),
-  ("dispatchPayment", PrimaryCaregiver),
+  ("dispatchPayment", SeniorOwner),
   ("confirmBillPayment", "chk-77201", ProviderObserver)
 )
 

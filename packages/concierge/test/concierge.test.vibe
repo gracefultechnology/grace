@@ -1117,7 +1117,8 @@ it.effect(
 
         try bills.caregiverCoSignBill(HOUSEHOLD, sentBy("PrimaryCaregiver"))
         try assertDeep(try captureErrorTag(bills.dispatchPayment(HOUSEHOLD, sentBy("BillSystem"))), "Rejected")
-        const dispatched = try bills.dispatchPayment(HOUSEHOLD, sentBy("PrimaryCaregiver"))
+        try assertDeep(try captureErrorTag(bills.dispatchPayment(HOUSEHOLD, sentBy("PrimaryCaregiver"))), "Rejected")
+        const dispatched = try bills.dispatchPayment(HOUSEHOLD, sentBy("SeniorOwner"))
         try assertDeep(
           [dispatched.step.state.phase, dispatched.step.state.clientCardBuffer, dispatched.receipt.rail],
           ["BillDispatched", "", "OnlinePortal"],
@@ -1295,18 +1296,16 @@ it.effect(
         try home.releaseAddressAndDispatch("job-2", "trusted-plumbing-1", sentBy("SeniorOwner"))
         try home.recordBookingResult({ jobId: "job-2", agreed: true, evidenceRef: "call-rec-2", newPriceCents: 0, newSlot: 0 })
 
-        for (const by of ["ConciergeAgent", "ConciergeHuman"] as const) {
-          try assertDeep(try captureErrorTag(home.reportHomeHazard("GasLeak", sentBy(by))), "Rejected")
-        }
-        const gas = try home.reportHomeHazard("GasLeak", sentBy("SeniorOwner"))
-        try assertDeep([gas.hazard, jobOf(gas, "job-2")?.urgent, (try home.glance()).kind], ["GasLeak", false, "HomePaused"])
+        const gas = try home.observeHomeProblem("GasSmell", true)
+        try assertDeep([gas.openProblems, jobOf(gas, "job-2")?.urgent, (try home.glance()).kind], [["GasSmell"], false, "HomePaused"])
         try assertDeep(try captureErrorTag(home.askForHelp({ jobId: "job-3", category: "Cleaner", summary: "Deep clean", by: sentBy("SeniorOwner") })), "Rejected")
-        try home.clearHomeHazard(sentBy("SeniorOwner"))
-        const flood = try home.reportHomeHazard("ActiveFlood", sentBy("SeniorOwner"))
-        try assertDeep([flood.hazard, jobOf(flood, "job-2")?.urgent, (try home.glance()).kind], ["ActiveFlood", true, "VisitBooked"])
+        const gasAndWater = try home.observeHomeProblem("WaterWontStop", true)
+        try assertDeep([jobOf(gasAndWater, "job-2")?.urgent, (try home.glance()).kind], [false, "HomePaused"])
+        const water = try home.observeHomeProblem("GasSmell", false)
+        try assertDeep([water.openProblems, jobOf(water, "job-2")?.urgent, (try home.glance()).kind], [["WaterWontStop"], true, "VisitBooked"])
         try assertDeep(try captureErrorTag(home.askForHelp({ jobId: "job-3", category: "Cleaner", summary: "Deep clean", by: sentBy("SeniorOwner") })), "Rejected")
-        const cleared = try home.clearHomeHazard(sentBy("SeniorOwner"))
-        try assertDeep(cleared.hazard, "NoHazard")
+        const closed = try home.observeHomeProblem("WaterWontStop", false)
+        try assertDeep(closed.openProblems, [])
 
         try home.cancelService("job-2", sentBy("SeniorOwner"))
         try assertDeep((try home.glance()).kind, "CancellingVisit")

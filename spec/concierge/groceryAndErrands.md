@@ -1,12 +1,12 @@
 # Delivery: groceries and meals ordered by the person's own tap
 
-Delivery reorders the household's usual groceries or a meal. Grace builds a reviewable cart from the staples that are due and what the person says ("add bananas"), picks a delivery window around the calendar, and opens the store's own page with the cart filled when the person taps "Check out at Hillside Market". On that page every real button is the person's: Grace reads the store, total and window aloud and points ("You tap Place order there."), and the person taps. Susan, her caregiver, is asked first when the cart is over the delivery spending limit, holds a restricted item, or she asked to be asked every time; her Approve re-enables Check out, and the person still taps, unless Susan checks out herself in the Companion. An order counts as placed only when Grace sees the store's confirmation, and it moves on only on the store's own messages or the person's answer to "Did your groceries come?". A medicine refill is not a delivery order: the Delivery Medicine tile opens the one refill in [Medicines](./medicationsAndRefills.md). A kind shows only once a caregiver connected a store for it. Clinical dietary notes stay inside Grace and never reach a store. The Home card shows the most urgent order in one line, and nothing that ended before today.
+Delivery reorders the household's usual groceries or a meal. Grace builds a reviewable cart from the staples that are due and what the person says ("add bananas"), picks a delivery window around the calendar, and opens the store's own page with the cart filled when the person taps "Check out at Hillside Market". On that page every real button is the person's: Grace reads the store, total and window aloud and points ("You tap Place order there."), and the person taps. Susan, her caregiver, is asked first when the cart is over the delivery spending limit, holds a restricted item, or she asked to be asked every time; her Approve re-enables Check out, and the person still taps, because the last button is on the store's page, which only the tablet opens. An order counts as placed only when Grace sees the store's confirmation, and it moves on only on the store's own messages or the person's answer to "Did your groceries come?". A medicine refill is not a delivery order: the Delivery Medicine tile opens the one refill in [Medicines](./medicationsAndRefills.md). A kind shows only once a caregiver connected a store for it. Clinical dietary notes stay inside Grace and never reach a store. The Home card shows the most urgent order in one line, and nothing that ended before today.
 
 Times are minutes on one clock, and a day is 1440 minutes. Money is in cents. Each order is keyed by its id; at most one order of each kind is open at a time.
 
 ## Story: Susan sets up stores and the spending limit
 
-> As Susan, I want to connect the grocery store and a restaurant, set how much an order may cost before I am asked, say what the shopper does when an item is out, and list the staples Mom buys, so that she never sets anything up.
+> As Susan, I want to connect the grocery store and a restaurant, set how much an order may cost before I am asked, say what the shopper does when an item is out, and list the staples Margaret buys, so that she never sets anything up.
 
 ### Delivery says Not set up until a caregiver connects a store, and only a caregiver sets the limit
 
@@ -208,28 +208,28 @@ pure def alwaysCartIsSound(d: Deliveries): bool =
   d.orders.every(o => cartIsSound(o))
 ```
 
-### Only the person's own tap, or a caregiver's in the Companion, starts checkout
+### Only the person's own tap starts checkout, on the store's page on her tablet
 
-`submitGroceryCart` is the tap on "Check out at Hillside Market". It opens the store's page with the cart filled, where the person taps each real button, Place order included; Grace taps none. When the cart needs the caregiver's OK, the person's tap ("Ask Susan to OK it") asks her instead, and Check out is enabled again only by the caregiver's Approve of that exact revision ("Susan said yes. Tap Check out when you're ready."), or the caregiver checks out herself. Changed by the owner's decision of 2026-11-30 (DEC 21): before it, Grace's grocery agent could submit an approved cart.
+`submitGroceryCart` is the person's tap on "Check out at Hillside Market". It opens the store's page with the cart filled, where the person taps each real button, Place order included; Grace taps none, and neither does the caregiver, whose phone does not show the store's page. When the cart needs the caregiver's OK, the person's tap ("Ask Susan to OK it") asks her instead, and Check out is enabled again only by the caregiver's Approve of that exact revision ("Susan said yes. Tap Check out when you're ready."). Changed by the owner's decision of 2026-11-30 (DEC 21): before it, Grace's grocery agent could submit an approved cart. Changed by the plan of 2026-12-03 (XC-2): before it, the caregiver could also check out herself from the Companion, though the store's last button is only on the tablet.
 
 ```quint
-pure def coSignHolds(o: DeliveryOrder, by: GroceryActor): bool =
-  not(o.coSignNeeded) or isGroceryCaregiver(by) or (o.coSignedBy == CaregiverInCompanion and o.coSignedRevision == o.revision)
+pure def coSignHolds(o: DeliveryOrder): bool =
+  not(o.coSignNeeded) or (o.coSignedBy == CaregiverInCompanion and o.coSignedRevision == o.revision)
 
 pure def canSubmitGroceryCart(d: Deliveries, id: str, by: GroceryActor): bool =
-  isListMember(by) and d.orders.some(o => o.id == id and o.phase == Reviewing and coSignHolds(o, by))
+  by == SeniorOwner and d.orders.some(o => o.id == id and o.phase == Reviewing and coSignHolds(o))
 
 pure def submitGroceryCart(d: Deliveries, id: str, by: GroceryActor): Deliveries =
   { ...d, orders: d.orders.listMap(o =>
-      if (o.id == id and o.phase == Reviewing and coSignHolds(o, by)) { ...o, phase: AtCheckout, tappedBy: orderTapOf(by) } else o) }
+      if (o.id == id and o.phase == Reviewing and coSignHolds(o)) { ...o, phase: AtCheckout, tappedBy: orderTapOf(by) } else o) }
 
 pure def isTappedPhase(p: OrderPhase): bool =
   p == AtCheckout or p == Placed or p == OnTheWay or p == Unobserved or p == Delivered or p == Problem or p == Settled
 
 pure def onlyATapOrdered(o: DeliveryOrder): bool =
-  (isTappedPhase(o.phase) implies o.tappedBy != NoTap) and
+  (isTappedPhase(o.phase) implies o.tappedBy == PersonOnTablet) and
   ((isTappedPhase(o.phase) and o.coSignNeeded) implies
-    (o.tappedBy == CaregiverInCompanion or (o.coSignedBy == CaregiverInCompanion and o.coSignedRevision == o.revision)))
+    (o.coSignedBy == CaregiverInCompanion and o.coSignedRevision == o.revision))
 
 pure def alwaysOnlyATapPlaces(d: Deliveries): bool =
   d.orders.every(o => onlyATapOrdered(o))
@@ -354,7 +354,7 @@ pure def sometimesProblemSettled(d: Deliveries): bool =
 
 ## Story: Over the limit
 
-> As Susan, I want any order over our delivery limit or with a restricted item to wait for my Approve of that exact cart, and I want to be able to say not now so that Mom is told.
+> As Susan, I want any order over our delivery limit or with a restricted item to wait for my Approve of that exact cart, and I want to be able to say not now so that Margaret is told.
 
 ### An OK covers one revision of the cart, and Not now returns it to the person
 

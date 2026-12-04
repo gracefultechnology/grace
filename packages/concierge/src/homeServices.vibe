@@ -11,7 +11,6 @@ import {
 import {
   type Category,
   type Event as HomeServiceEvent,
-  type HazardKind,
   type HomeActor,
   type Job,
   type JobPhase,
@@ -46,7 +45,6 @@ import {
 export { HomeServicesRejected, homeServicesInitial, isHomeCaregiver, isHomeHousehold, servicesGlance }
 export type {
   Category,
-  HazardKind,
   HomeActor,
   Job,
   JobPhase,
@@ -62,6 +60,8 @@ export error HomeServiceBoundaryBlocked {
   reason: ScrubDecision | "AddressLeakInQuoteSummary" | "NoPlaceCandidatesFound"
   detail: string
 }
+
+export type HazardKind = Services["openProblems"][number]
 
 export type AskForHelpRequest = {
   readonly jobId: string
@@ -148,8 +148,7 @@ export service HomeServicesService {
   offerOtherPrices(jobId: string, by: Sender<HomeActor>): Services!HomeServicesRejected
   cancelService(jobId: string, by: Sender<HomeActor>): Services!HomeServicesRejected
   recordCancelResult(jobId: string, confirmed: boolean): Services!HomeServicesRejected
-  reportHomeHazard(hazard: HazardKind, by: Sender<HomeActor>): Services!HomeServicesRejected
-  clearHomeHazard(by: Sender<HomeActor>): Services!HomeServicesRejected
+  observeHomeProblem(kind: HazardKind, open: boolean): Services!HomeServicesRejected
 }
 
 function jobOf(s: Services, jobId: string): Job | undefined {
@@ -339,11 +338,8 @@ export const homeServicesFromMachine = Layer.effect(
       effect recordCancelResult(jobId: string, confirmed: boolean) {
         return try send({ type: "recordCancelResult", jobId, confirmed }, sentBy("ConciergeAgent"))
       },
-      effect reportHomeHazard(hazard: HazardKind, by: Sender<HomeActor>) {
-        return try send({ type: "reportHomeHazard", hazard }, by)
-      },
-      effect clearHomeHazard(by: Sender<HomeActor>) {
-        return try send({ type: "clearHomeHazard" }, by)
+      effect observeHomeProblem(kind: HazardKind, open: boolean) {
+        return try send({ type: "observeHomeProblem", kind, open }, sentBy("CareCircleRelay"))
       },
     }
   },

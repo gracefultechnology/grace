@@ -1,22 +1,23 @@
 # Services: find, price and hire home help with the person's own tap
 
-Services finds a plumber, cleaner, handyman, yard worker, electrician, or help with errands such as a dry-cleaning pickup. The person picks a kind of help or tells Grace what is wrong, and Grace turns that into a short job summary without personal health details. Grace asks the family's Trusted Pros first, then up to three well-rated local businesses found through Google Places, by calling them from Grace's shared outbound line with the summary and the ZIP code only ("Grace is calling 3 plumbers"; when a person from Grace's team takes over, "A person from Grace's team is calling around"); the street address and phone number stay withheld. Prices fill in as calls finish, each shown as a total ("$180 total", "$150–220 total", "$89 to come out, plus the repair"). The person hires with her own tap on Hire, after Grace reads back "They'll get your address and phone number. You pay Mike's after the work."; Susan, her caregiver, hires with hers in the Companion. Susan's OK is needed when a stranger would enter the home, the price is over the services limit, or she asked to be asked every time; she can approve a price as soon as it is in, and when Mom asked first, Susan's Approve hires the one Mom chose. Grace then calls back with exactly the tapped terms and only then gives the address. If the price or time changes on that call nothing is booked, and a new tap is needed ("Mike's can't do Thursday. They offered Friday 9 am, same price."). A visit counts as booked only on the business's yes on the recorded call, and goes on the calendar; "They're here" records that they came, and the job is done only when she says it is fixed or the invoice arrives. Grace never pays a business: its invoice goes to Bills. A problem at home (a gas smell, water that won't stop, smoke or sparks) is reported and sent to Susan through the [care circle](../shared/careCircle.md); here it pauses the visits of other trades and keeps the job that fixes it going as urgent. Grace never calls 911 or claims help is coming.
+Services finds a plumber, cleaner, handyman, yard worker, electrician, or help with errands such as a dry-cleaning pickup. The person picks a kind of help or tells Grace what is wrong, and Grace turns that into a short job summary without personal health details. Grace asks the family's Trusted Pros first, then up to three well-rated local businesses found through Google Places, by calling them from Grace's shared outbound line with the summary and the ZIP code only ("Grace is calling 3 plumbers"; when a person from Grace's team takes over, "A person from Grace's team is calling around"); the street address and phone number stay withheld. Prices fill in as calls finish, each shown as a total ("$180 total", "$150–220 total", "$89 to come out, plus the repair"). The person hires with her own tap on Hire, after Grace reads back "They'll get your address and phone number. You pay Mike's after the work."; Susan, her caregiver, hires with hers in the Companion. Susan's OK is needed when a stranger would enter the home, the price is over the services limit, or she asked to be asked every time; she can approve a price as soon as it is in, and when Margaret asked first, Susan's Approve hires the one she chose. Grace then calls back with exactly the tapped terms and only then gives the address. If the price or time changes on that call nothing is booked, and a new tap is needed ("Mike's can't do Thursday. They offered Friday 9 am, same price."). A visit counts as booked only on the business's yes on the recorded call, and goes on the calendar; "They're here" records that they came, and the job is done only when she says it is fixed or the invoice arrives. Grace never pays a business: its invoice goes to Bills. A problem at home (a gas smell, water that won't stop, smoke or sparks) is reported, sent to Susan and closed only in the [care circle](../shared/careCircle.md); Services follows what the care circle reports, pausing the visits of other trades and keeping the job that fixes it going as urgent. Grace never calls 911 or claims help is coming.
 
 Money is in cents. Jobs and the businesses asked about each job are kept in two lists, each keyed by id.
 
 ## Story: Susan sets up Services
 
-> As Susan, I want to switch Services on, set how much a job may cost before I am asked and list the pros our family trusts, so that Mom never sets anything up.
+> As Susan, I want to switch Services on, set how much a job may cost before I am asked and list the pros our family trusts, so that Margaret never sets anything up.
 
 ### Services says Not set up until a caregiver switches it on, and only a caregiver sets the limit and the Trusted Pros
 
 Before a caregiver switches Services on with the home address, no job can start and the Home card says "Not set up" with "Susan can set this up from her phone." Only a caregiver sets the services spending limit, whether she is asked before every hire ("Ask me every time"), and adds Trusted Pros. The home address is a secret: it reaches no field the rest of Grace reads.
 
 ```quint
+import careCircle as CC from "../shared/careCircle"
+
 type SecretHomeAddress = str
-type HomeActor = SeniorOwner | PrimaryCaregiver | CaregiverEditor | ConciergeAgent | ConciergeHuman
+type HomeActor = SeniorOwner | PrimaryCaregiver | CaregiverEditor | ConciergeAgent | ConciergeHuman | CareCircleRelay
 type Tapper = NoTap | PersonOnTablet | CaregiverInCompanion
-type HazardKind = NoHazard | GasLeak | ActiveFlood | ElectricalFire
 type Category = Plumber | Cleaner | Handyman | YardWork | Electrician | Errands
 type ProSource = TrustedPro | PlacesSearch | DeskFound
 type PriceKind = FixedPrice | PriceRange | VisitFee
@@ -67,7 +68,7 @@ type Services = {
   serviceCapCents: int,
   askEveryTime: bool,
   trustedPros: Set[str],
-  hazard: HazardKind,
+  openProblems: Set[CC::HazardKind],
   homeAddress: SecretHomeAddress
 }
 
@@ -78,7 +79,7 @@ pure val initial: Services = {
   serviceCapCents: 15000,
   askEveryTime: false,
   trustedPros: Set(),
-  hazard: NoHazard,
+  openProblems: Set(),
   homeAddress: ""
 }
 
@@ -119,22 +120,20 @@ pure def alwaysNoJobBeforeSetUp(s: Services): bool =
 
 ### A job starts from a spoken need or a tile and commits nothing
 
-The person, a caregiver or Grace on the person's spoken request starts a job: a category and a summary. Nothing is committed (no money, no address), so there is no confirm step. At most one job of each category is open. While a problem at home is reported, a new job starts only for the trade that fixes it, and starts as urgent.
+The person, a caregiver or Grace on the person's spoken request starts a job: a category and a summary. Nothing is committed (no money, no address), so there is no confirm step. At most one job of each category is open. While a problem at home is open, a new job starts only for a trade that fixes every open problem, as the care circle says which trade fixes which, and starts as urgent.
 
 ```quint
 pure def isOpenJob(p: JobPhase): bool =
   p != Done and p != NoShow and p != Cancelled
 
-pure def fixingTrade(hazard: HazardKind, category: Category): bool =
-  match hazard {
-    | NoHazard => false
-    | GasLeak => false
-    | ActiveFlood => category == Plumber
-    | ElectricalFire => category == Electrician
-  }
+pure def visitTradeOf(category: Category): CC::VisitTrade =
+  if (category == Plumber) CC::PlumberVisit else if (category == Electrician) CC::ElectricianVisit else CC::OtherVisit
+
+pure def fixingTrade(open: Set[CC::HazardKind], category: Category): bool =
+  open.size() > 0 and open.forall(k => CC::tradeFixes(k, visitTradeOf(category)))
 
 pure def jobHeld(s: Services, category: Category): bool =
-  s.hazard != NoHazard and not(fixingTrade(s.hazard, category))
+  s.openProblems.size() > 0 and not(fixingTrade(s.openProblems, category))
 
 pure def hasJob(s: Services, jobId: str): bool = s.jobs.some(j => j.id == jobId)
 
@@ -150,7 +149,7 @@ pure def askForHelp(s: Services, jobId: str, category: Category, summary: str, b
       summary: summary,
       phase: Asking,
       legwork: GraceCalls,
-      urgent: fixingTrade(s.hazard, category),
+      urgent: fixingTrade(s.openProblems, category),
       trustedChecked: false,
       searchedPlaces: false,
       pickedPro: "",
@@ -349,7 +348,7 @@ pure def alwaysAddressWithheldUntilVendorApproved(s: Services): bool =
 
 ### A caregiver can approve a price as soon as it is in, and Not now returns the job to the person
 
-As soon as a business's price is in, the caregiver can Approve it from the Companion row "Prices are in for Mom's sink"; that OK covers that business at that price revision, so the person's later Hire on it goes straight through. The person's tap on "Ask Susan to OK it" asks the caregiver about one priced business she has not approved; the caregiver's Approve then hires it (above), and Not now returns the job with "Susan said not now" shown. Approving ahead never hires.
+As soon as a business's price is in, the caregiver can Approve it from the Companion row "Prices are in for Margaret's sink" (her name as Susan's phone calls her); that OK covers that business at that price revision, so the person's later Hire on it goes straight through. The person's tap on "Ask Susan to OK it" asks the caregiver about one priced business she has not approved; the caregiver's Approve then hires it (above), and Not now returns the job with "Susan said not now" shown. Approving ahead never hires.
 
 ```quint
 pure def canApproveVendorQuote(s: Services, jobId: str, proId: str, by: HomeActor): bool =
@@ -429,7 +428,7 @@ pure def alwaysBookedHasEvidence(s: Services): bool =
 
 ### "They're here" records the visit, and only "It's fixed" or the invoice completes it
 
-On a booked visit the person or a caregiver taps "They're here", which records that the business came ("Mike's arrived at Mom's 10:04" in the Companion), or "They didn't come", which marks a no-show; Grace can then offer the remaining prices again, which needs a new Hire tap. A visit is done only when the person or a caregiver answers "Is it fixed?" with Yes after the business came, or when Grace records the business's invoice. Changed by DEC 21: before it, Grace's concierge agent could complete a service on its own word. Changed by the plan of 2026-12-03 (SV-3): before it, "They're here" completed the job, so a business that left without fixing anything read as done.
+On a booked visit the person or a caregiver taps "They're here", which records that the business came ("Mike's arrived at Margaret's 10:04" in the Companion), or "They didn't come", which marks a no-show; Grace can then offer the remaining prices again, which needs a new Hire tap. A visit is done only when the person or a caregiver answers "Is it fixed?" with Yes after the business came, or when Grace records the business's invoice. Changed by DEC 21: before it, Grace's concierge agent could complete a service on its own word. Changed by the plan of 2026-12-03 (SV-3): before it, "They're here" completed the job, so a business that left without fixing anything read as done.
 
 ```quint
 pure def canMarkArrived(s: Services, jobId: str, by: HomeActor): bool =
@@ -464,7 +463,7 @@ pure def canOfferOtherPrices(s: Services, jobId: str, by: HomeActor): bool =
 pure def offerOtherPrices(s: Services, jobId: str, by: HomeActor): Services =
   { ...s, jobs: s.jobs.listMap(j =>
       if (j.id == jobId and j.phase == NoShow)
-        { ...j, phase: PricesReady, urgent: j.urgent or fixingTrade(s.hazard, j.category), tappedBy: NoTap, pickedPro: "", pickedSlot: 0,
+        { ...j, phase: PricesReady, urgent: j.urgent or fixingTrade(s.openProblems, j.category), tappedBy: NoTap, pickedPro: "", pickedSlot: 0,
           pickedRevision: 0, pickedPriceCents: 0, coSignNeeded: false, coSignedBy: NoTap, coSignedPro: "", coSignedRevision: 0, bookedEvidence: "" }
       else j) }
 ```
@@ -507,33 +506,32 @@ pure def alwaysCancellingWaitsForTheCall(s: Services): bool =
 
 ### A problem at home pauses other trades' visits and keeps the fixing trade's job going as urgent
 
-Reporting a problem at home is never refused to the person or a caregiver. Water that won't stop is fixed by a plumber and smoke or sparks by an electrician: their open jobs are marked urgent and go on, and a new job for that trade may start, as urgent. Every other job is paused: no call, no hire, and no new job for it. A gas smell is fixed by the gas utility, not a visit, so it pauses every job. Clearing the problem lets paused visits go on. The alert to Susan, and what Grace says ("If you smell gas or smoke, leave the house now. I'm letting Susan know."), belong to the care circle; nothing here says anyone is coming. Changed by the owner's decision of 2026-12-01 to remove emergency from the tablet: before it, a hazard triggered a 911 or utility safety override. Changed by the plan of 2026-12-03 (SV-1, HZ-1): before it, every hazard paused every job, the plumber who would fix the leak included, and the caregiver's alert lived here; the rule "A hazard report pauses every visit and raises the caregiver's urgent alert" (`alwaysHazardTriggersImmediateSafetyOverride`) is replaced by this one.
+Services keeps no problem at home of its own: it follows the [care circle](../shared/careCircle.md), where only Margaret reports a problem and only she or Susan closes it, and each problem the care circle opens or closes reaches Services, which keeps the set of problems open now. Water that won't stop is fixed by a plumber and smoke or sparks by an electrician. A job goes on only when its trade fixes every open problem: then it is marked urgent, and a new job for that trade may start, as urgent. Every other job is paused: no call, no hire, and no new job for it. So with water that won't stop open, the plumber comes; once smoke or sparks is reported too, the plumber is paused as well, because no one visit fixes both. A gas smell is fixed by the gas utility, not a visit, so while it is open every job is paused. When the care circle closes a problem, the visits it alone paused go on. The alert to Susan, and what Grace says ("If you smell gas or smoke, leave the house now. I'm letting Susan know."), belong to the care circle; nothing here says anyone is coming. Changed by the owner's decision of 2026-12-01 to remove emergency from the tablet: before it, a hazard triggered a 911 or utility safety override. Changed by the plan of 2026-12-03 (SV-1, HZ-1): before it, every hazard paused every job, the plumber who would fix the leak included, and Services had its own hazard kinds, report and clear, and the caregiver's alert; the rule "A hazard report pauses every visit and raises the caregiver's urgent alert" (`alwaysHazardTriggersImmediateSafetyOverride`) is replaced by this one, and "Reporting a problem at home is never refused" (`lawHazardReportNeverBlocked`) now lives in the care circle, whose report is never refused to Margaret. Changed by the spec review of 2026-12-04: before it, Services kept only the last problem reported, so reporting water after a gas smell let the plumber's visit go on while the gas smell was still open.
 
 ```quint
-pure def canReportHomeHazard(s: Services, hazard: HazardKind, by: HomeActor): bool =
-  hazard != NoHazard and isHomeHousehold(by)
+pure def canObserveHomeProblem(s: Services, kind: CC::HazardKind, open: bool, by: HomeActor): bool =
+  by == CareCircleRelay and open != s.openProblems.contains(kind)
 
-pure def reportHomeHazard(s: Services, hazard: HazardKind, by: HomeActor): Services =
+pure def observeHomeProblem(s: Services, kind: CC::HazardKind, open: bool, by: HomeActor): Services = {
+  val now = if (open) s.openProblems.union(Set(kind)) else s.openProblems.exclude(Set(kind))
   { ...s,
-    hazard: hazard,
-    jobs: s.jobs.listMap(j => if (isOpenJob(j.phase) and fixingTrade(hazard, j.category)) { ...j, urgent: true } else j) }
+    openProblems: now,
+    jobs: s.jobs.listMap(j => if (isOpenJob(j.phase) and fixingTrade(now, j.category)) { ...j, urgent: true } else j) }
+}
 
-pure def canClearHomeHazard(s: Services, by: HomeActor): bool =
-  isHomeHousehold(by) and s.hazard != NoHazard
-
-pure def clearHomeHazard(s: Services, by: HomeActor): Services =
-  { ...s, hazard: NoHazard }
-
-pure def lawHazardReportNeverBlocked(s: Services, by: HomeActor): bool =
-  isHomeHousehold(by) implies
-    (canReportHomeHazard(s, GasLeak, by) and canReportHomeHazard(s, ActiveFlood, by) and
-      canReportHomeHazard(s, ElectricalFire, by))
+pure def stepHomeProblemFollowsTheCareCircle(before: Services, via: str, after: Services): bool =
+  not(after.openProblems.subseteq(before.openProblems) and before.openProblems.subseteq(after.openProblems)) implies via == "observeHomeProblem"
 
 pure def lawGasPausesEveryTrade(category: Category): bool =
-  not(fixingTrade(GasLeak, category)) and fixingTrade(ActiveFlood, Plumber) and fixingTrade(ElectricalFire, Electrician)
+  not(fixingTrade(Set(CC::GasSmell), category)) and
+  not(fixingTrade(Set(CC::GasSmell, CC::WaterWontStop), category)) and
+  not(fixingTrade(Set(CC::WaterWontStop, CC::SmokeOrSparks), category)) and
+  fixingTrade(Set(CC::WaterWontStop), Plumber) and
+  fixingTrade(Set(CC::SmokeOrSparks), Electrician) and
+  not(fixingTrade(Set(), category))
 
 pure def alwaysHazardKeepsTheFixingTradesJobUrgent(s: Services): bool =
-  s.jobs.every(j => (isOpenJob(j.phase) and fixingTrade(s.hazard, j.category)) implies j.urgent)
+  s.jobs.every(j => (isOpenJob(j.phase) and fixingTrade(s.openProblems, j.category)) implies j.urgent)
 ```
 
 ## Story: See Services on Home
@@ -542,7 +540,7 @@ pure def alwaysHazardKeepsTheFixingTradesJobUrgent(s: Services): bool =
 
 ### The Home card shows the most urgent job
 
-Most urgent first: visits paused by a problem at home (when no job is fixing it), "Mike's didn't come", "No one could come", "Susan said not now", "Waiting for Susan", "Cancelling…", "Mike's arrived", "Booking Mike's…", the booked visit ("Mike's Plumbing · Thursday 10 am"), the prices that are in ("3 plumbers can come", or Grace's pick "Mike's · $180 total"), "A person from Grace's team is calling around", and "Grace is calling 3 plumbers"; an urgent job comes before every other job. With no open job it says "Nothing booked", and before set-up "Not set up".
+Most urgent first: "Visits paused" (a problem at home is open and no job fixes it), "Mike's didn't come", "No one could come", "Susan said not now", "Waiting for Susan", "Cancelling…", "Mike's arrived", "Booking Mike's…", the booked visit ("Mike's Plumbing · Thursday 10 am"), the prices that are in ("3 plumbers can come", or Grace's pick "Mike's · $180 total"), "A person from Grace's team is calling around", and "Grace is calling 3 plumbers"; an urgent job comes before every other job. With no open job it says "Nothing booked", and before set-up "Not set up".
 
 ```quint
 type ServicesGlanceKind =
@@ -573,7 +571,7 @@ pure def servicesGlanceOf(j: Job): ServicesGlance = {
 
 pure def servicesGlance(s: Services): ServicesGlance =
   if (not(s.setUp)) { kind: ServicesNotSetUp, jobId: "", rank: 0 }
-  else if (s.hazard != NoHazard and not(s.jobs.some(j => isOpenJob(j.phase) and fixingTrade(s.hazard, j.category))))
+  else if (s.openProblems.size() > 0 and not(s.jobs.some(j => isOpenJob(j.phase) and fixingTrade(s.openProblems, j.category))))
     { kind: HomePaused, jobId: "", rank: 40 }
   else s.jobs.foldl(nothingBooked, (best, j) =>
     if (servicesGlanceOf(j).rank > best.rank) servicesGlanceOf(j) else best)
@@ -622,7 +620,7 @@ pure def sometimesVisitArrivedNotYetFixed(s: Services): bool =
   s.jobs.some(j => j.phase == Arrived)
 
 pure def sometimesFixingJobKeptDuringAFlood(s: Services): bool =
-  s.hazard == ActiveFlood and s.jobs.some(j => j.urgent and j.category == Plumber and j.phase == Booked)
+  s.openProblems.contains(CC::WaterWontStop) and s.openProblems.size() == 1 and s.jobs.some(j => j.urgent and j.category == Plumber and j.phase == Booked)
 
 pure def sometimesVisitCancelledAfterTheCall(s: Services): bool =
   s.jobs.some(j => j.phase == Cancelled and j.hireTaps > 0)
@@ -715,7 +713,7 @@ pure val eval_witness_sometimesFixingJobKeptDuringAFlood = (
   ("checkTrustedPros", "job-1", ConciergeAgent),
   ("placeVendorQuoteCall", "job-1", "mike", TrustedPro, ConciergeAgent),
   ("recordVendorQuote", "job-1", "mike", FixedPrice, 14000, 0, 600, ConciergeAgent),
-  ("reportHomeHazard", ActiveFlood, SeniorOwner),
+  ("observeHomeProblem", CC::WaterWontStop, true, CareCircleRelay),
   ("releaseAddressAndDispatch", "job-1", "mike", SeniorOwner),
   ("recordBookingResult", "job-1", true, "call-rec-1", 16000, 0, ConciergeAgent)
 )
@@ -746,6 +744,6 @@ pure val eval_witness_sometimesNoOneFound = (
 pure val eval_witness_sometimesHomeShowsVisitsPaused = (
   ("setUpServices", "412 Maple Grove Lane Apt 3B", PrimaryCaregiver),
   ("askForHelp", "job-1", Plumber, "Kitchen sink leaking", SeniorOwner),
-  ("reportHomeHazard", GasLeak, SeniorOwner)
+  ("observeHomeProblem", CC::GasSmell, true, CareCircleRelay)
 )
 ```

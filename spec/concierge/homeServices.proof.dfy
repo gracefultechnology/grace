@@ -5,6 +5,7 @@ lemma recordVendorQuote_ensures(s: Services, jobId: string, proId: string, price
   ensures (inv(s) ==> canRecordVendorQuote(s, jobId, proId, priceKind, priceCents, priceHiCents, slot, by_) ==> alwaysBookedHasEvidence(recordVendorQuote(s, jobId, proId, priceKind, priceCents, priceHiCents, slot, by_)))
   ensures (inv(s) ==> canRecordVendorQuote(s, jobId, proId, priceKind, priceCents, priceHiCents, slot, by_) ==> alwaysCancellingWaitsForTheCall(recordVendorQuote(s, jobId, proId, priceKind, priceCents, priceHiCents, slot, by_)))
   ensures (inv(s) ==> canRecordVendorQuote(s, jobId, proId, priceKind, priceCents, priceHiCents, slot, by_) ==> alwaysHazardKeepsTheFixingTradesJobUrgent(recordVendorQuote(s, jobId, proId, priceKind, priceCents, priceHiCents, slot, by_)))
+  ensures (inv(s) ==> canRecordVendorQuote(s, jobId, proId, priceKind, priceCents, priceHiCents, slot, by_) ==> stepHomeProblemFollowsTheCareCircle(s, "recordVendorQuote", recordVendorQuote(s, jobId, proId, priceKind, priceCents, priceHiCents, slot, by_)))
 {
   if inv(s) && canRecordVendorQuote(s, jobId, proId, priceKind, priceCents, priceHiCents, slot, by_) {
     var a := recordVendorQuote(s, jobId, proId, priceKind, priceCents, priceHiCents, slot, by_);
@@ -13,7 +14,7 @@ lemma recordVendorQuote_ensures(s: Services, jobId: string, proId: string, price
       ensures (onlyATapHired(y) && addressOnlyAfterATap(y))
       ensures bookedWasObserved(y)
       ensures cancellingOnlyAHiredVisit(y)
-      ensures (!((isOpenJob(y.phase) && fixingTrade(a.hazard, y.category))) || y.urgent)
+      ensures (!((isOpenJob(y.phase) && fixingTrade(a.openProblems, y.category))) || y.urgent)
     {
       var i :| 0 <= i < |a.jobs| && a.jobs[i] == y;
       if i < |s.jobs| {
@@ -38,6 +39,7 @@ lemma recordNoQuote_ensures(s: Services, jobId: string, proId: string, saidNo: b
   ensures (inv(s) ==> canRecordNoQuote(s, jobId, proId, saidNo, by_) ==> alwaysBookedHasEvidence(recordNoQuote(s, jobId, proId, saidNo, by_)))
   ensures (inv(s) ==> canRecordNoQuote(s, jobId, proId, saidNo, by_) ==> alwaysCancellingWaitsForTheCall(recordNoQuote(s, jobId, proId, saidNo, by_)))
   ensures (inv(s) ==> canRecordNoQuote(s, jobId, proId, saidNo, by_) ==> alwaysHazardKeepsTheFixingTradesJobUrgent(recordNoQuote(s, jobId, proId, saidNo, by_)))
+  ensures (inv(s) ==> canRecordNoQuote(s, jobId, proId, saidNo, by_) ==> stepHomeProblemFollowsTheCareCircle(s, "recordNoQuote", recordNoQuote(s, jobId, proId, saidNo, by_)))
 {
   if inv(s) && canRecordNoQuote(s, jobId, proId, saidNo, by_) {
     var a := recordNoQuote(s, jobId, proId, saidNo, by_);
@@ -46,7 +48,7 @@ lemma recordNoQuote_ensures(s: Services, jobId: string, proId: string, saidNo: b
       ensures (onlyATapHired(y) && addressOnlyAfterATap(y))
       ensures bookedWasObserved(y)
       ensures cancellingOnlyAHiredVisit(y)
-      ensures (!((isOpenJob(y.phase) && fixingTrade(a.hazard, y.category))) || y.urgent)
+      ensures (!((isOpenJob(y.phase) && fixingTrade(a.openProblems, y.category))) || y.urgent)
     {
       var i :| 0 <= i < |a.jobs| && a.jobs[i] == y;
       if i < |s.jobs| {
@@ -71,6 +73,7 @@ lemma askAPerson_ensures(s: Services, jobId: string, by_: HomeActor)
   ensures (inv(s) ==> canAskAPerson(s, jobId, by_) ==> alwaysBookedHasEvidence(askAPerson(s, jobId, by_)))
   ensures (inv(s) ==> canAskAPerson(s, jobId, by_) ==> alwaysCancellingWaitsForTheCall(askAPerson(s, jobId, by_)))
   ensures (inv(s) ==> canAskAPerson(s, jobId, by_) ==> alwaysHazardKeepsTheFixingTradesJobUrgent(askAPerson(s, jobId, by_)))
+  ensures (inv(s) ==> canAskAPerson(s, jobId, by_) ==> stepHomeProblemFollowsTheCareCircle(s, "askAPerson", askAPerson(s, jobId, by_)))
 {
   if inv(s) && canAskAPerson(s, jobId, by_) {
     var a := askAPerson(s, jobId, by_);
@@ -79,7 +82,7 @@ lemma askAPerson_ensures(s: Services, jobId: string, by_: HomeActor)
       ensures (onlyATapHired(y) && addressOnlyAfterATap(y))
       ensures bookedWasObserved(y)
       ensures cancellingOnlyAHiredVisit(y)
-      ensures (!((isOpenJob(y.phase) && fixingTrade(a.hazard, y.category))) || y.urgent)
+      ensures (!((isOpenJob(y.phase) && fixingTrade(a.openProblems, y.category))) || y.urgent)
     {
       var i :| 0 <= i < |a.jobs| && a.jobs[i] == y;
       if i < |s.jobs| {
@@ -104,6 +107,7 @@ lemma releaseAddressAndDispatch_ensures(s: Services, jobId: string, proId: strin
   ensures (inv(s) ==> canReleaseAddressAndDispatch(s, jobId, proId, by_) ==> alwaysBookedHasEvidence(releaseAddressAndDispatch(s, jobId, proId, by_)))
   ensures (inv(s) ==> canReleaseAddressAndDispatch(s, jobId, proId, by_) ==> alwaysCancellingWaitsForTheCall(releaseAddressAndDispatch(s, jobId, proId, by_)))
   ensures (inv(s) ==> canReleaseAddressAndDispatch(s, jobId, proId, by_) ==> alwaysHazardKeepsTheFixingTradesJobUrgent(releaseAddressAndDispatch(s, jobId, proId, by_)))
+  ensures (inv(s) ==> canReleaseAddressAndDispatch(s, jobId, proId, by_) ==> stepHomeProblemFollowsTheCareCircle(s, "releaseAddressAndDispatch", releaseAddressAndDispatch(s, jobId, proId, by_)))
 {
   if inv(s) && canReleaseAddressAndDispatch(s, jobId, proId, by_) {
     var a := releaseAddressAndDispatch(s, jobId, proId, by_);
@@ -113,7 +117,7 @@ lemma releaseAddressAndDispatch_ensures(s: Services, jobId: string, proId: strin
       ensures (onlyATapHired(y) && addressOnlyAfterATap(y))
       ensures bookedWasObserved(y)
       ensures cancellingOnlyAHiredVisit(y)
-      ensures (!((isOpenJob(y.phase) && fixingTrade(a.hazard, y.category))) || y.urgent)
+      ensures (!((isOpenJob(y.phase) && fixingTrade(a.openProblems, y.category))) || y.urgent)
     {
       var i :| 0 <= i < |a.jobs| && a.jobs[i] == y;
       if i < |s.jobs| {
@@ -138,6 +142,7 @@ lemma approveVendorQuote_ensures(s: Services, jobId: string, proId: string, by_:
   ensures (inv(s) ==> canApproveVendorQuote(s, jobId, proId, by_) ==> alwaysBookedHasEvidence(approveVendorQuote(s, jobId, proId, by_)))
   ensures (inv(s) ==> canApproveVendorQuote(s, jobId, proId, by_) ==> alwaysCancellingWaitsForTheCall(approveVendorQuote(s, jobId, proId, by_)))
   ensures (inv(s) ==> canApproveVendorQuote(s, jobId, proId, by_) ==> alwaysHazardKeepsTheFixingTradesJobUrgent(approveVendorQuote(s, jobId, proId, by_)))
+  ensures (inv(s) ==> canApproveVendorQuote(s, jobId, proId, by_) ==> stepHomeProblemFollowsTheCareCircle(s, "approveVendorQuote", approveVendorQuote(s, jobId, proId, by_)))
 {
   if inv(s) && canApproveVendorQuote(s, jobId, proId, by_) {
     var a := approveVendorQuote(s, jobId, proId, by_);
@@ -147,7 +152,7 @@ lemma approveVendorQuote_ensures(s: Services, jobId: string, proId: string, by_:
       ensures (onlyATapHired(y) && addressOnlyAfterATap(y))
       ensures bookedWasObserved(y)
       ensures cancellingOnlyAHiredVisit(y)
-      ensures (!((isOpenJob(y.phase) && fixingTrade(a.hazard, y.category))) || y.urgent)
+      ensures (!((isOpenJob(y.phase) && fixingTrade(a.openProblems, y.category))) || y.urgent)
     {
       var i :| 0 <= i < |a.jobs| && a.jobs[i] == y;
       if i < |s.jobs| {
@@ -172,6 +177,7 @@ lemma requestHireCoSign_ensures(s: Services, jobId: string, proId: string, by_: 
   ensures (inv(s) ==> canRequestHireCoSign(s, jobId, proId, by_) ==> alwaysBookedHasEvidence(requestHireCoSign(s, jobId, proId, by_)))
   ensures (inv(s) ==> canRequestHireCoSign(s, jobId, proId, by_) ==> alwaysCancellingWaitsForTheCall(requestHireCoSign(s, jobId, proId, by_)))
   ensures (inv(s) ==> canRequestHireCoSign(s, jobId, proId, by_) ==> alwaysHazardKeepsTheFixingTradesJobUrgent(requestHireCoSign(s, jobId, proId, by_)))
+  ensures (inv(s) ==> canRequestHireCoSign(s, jobId, proId, by_) ==> stepHomeProblemFollowsTheCareCircle(s, "requestHireCoSign", requestHireCoSign(s, jobId, proId, by_)))
 {
   if inv(s) && canRequestHireCoSign(s, jobId, proId, by_) {
     var a := requestHireCoSign(s, jobId, proId, by_);
@@ -181,7 +187,7 @@ lemma requestHireCoSign_ensures(s: Services, jobId: string, proId: string, by_: 
       ensures (onlyATapHired(y) && addressOnlyAfterATap(y))
       ensures bookedWasObserved(y)
       ensures cancellingOnlyAHiredVisit(y)
-      ensures (!((isOpenJob(y.phase) && fixingTrade(a.hazard, y.category))) || y.urgent)
+      ensures (!((isOpenJob(y.phase) && fixingTrade(a.openProblems, y.category))) || y.urgent)
     {
       var i :| 0 <= i < |a.jobs| && a.jobs[i] == y;
       if i < |s.jobs| {
@@ -206,6 +212,7 @@ lemma recordBookingResult_ensures(s: Services, jobId: string, agreed: bool, evid
   ensures (inv(s) ==> canRecordBookingResult(s, jobId, agreed, evidenceRef, newPriceCents, newSlot, by_) ==> alwaysBookedHasEvidence(recordBookingResult(s, jobId, agreed, evidenceRef, newPriceCents, newSlot, by_)))
   ensures (inv(s) ==> canRecordBookingResult(s, jobId, agreed, evidenceRef, newPriceCents, newSlot, by_) ==> alwaysCancellingWaitsForTheCall(recordBookingResult(s, jobId, agreed, evidenceRef, newPriceCents, newSlot, by_)))
   ensures (inv(s) ==> canRecordBookingResult(s, jobId, agreed, evidenceRef, newPriceCents, newSlot, by_) ==> alwaysHazardKeepsTheFixingTradesJobUrgent(recordBookingResult(s, jobId, agreed, evidenceRef, newPriceCents, newSlot, by_)))
+  ensures (inv(s) ==> canRecordBookingResult(s, jobId, agreed, evidenceRef, newPriceCents, newSlot, by_) ==> stepHomeProblemFollowsTheCareCircle(s, "recordBookingResult", recordBookingResult(s, jobId, agreed, evidenceRef, newPriceCents, newSlot, by_)))
 {
   if inv(s) && canRecordBookingResult(s, jobId, agreed, evidenceRef, newPriceCents, newSlot, by_) {
     var a := recordBookingResult(s, jobId, agreed, evidenceRef, newPriceCents, newSlot, by_);
@@ -214,7 +221,7 @@ lemma recordBookingResult_ensures(s: Services, jobId: string, agreed: bool, evid
       ensures (onlyATapHired(y) && addressOnlyAfterATap(y))
       ensures bookedWasObserved(y)
       ensures cancellingOnlyAHiredVisit(y)
-      ensures (!((isOpenJob(y.phase) && fixingTrade(a.hazard, y.category))) || y.urgent)
+      ensures (!((isOpenJob(y.phase) && fixingTrade(a.openProblems, y.category))) || y.urgent)
     {
       var i :| 0 <= i < |a.jobs| && a.jobs[i] == y;
       if i < |s.jobs| {
@@ -239,6 +246,7 @@ lemma markArrived_ensures(s: Services, jobId: string, by_: HomeActor)
   ensures (inv(s) ==> canMarkArrived(s, jobId, by_) ==> alwaysBookedHasEvidence(markArrived(s, jobId, by_)))
   ensures (inv(s) ==> canMarkArrived(s, jobId, by_) ==> alwaysCancellingWaitsForTheCall(markArrived(s, jobId, by_)))
   ensures (inv(s) ==> canMarkArrived(s, jobId, by_) ==> alwaysHazardKeepsTheFixingTradesJobUrgent(markArrived(s, jobId, by_)))
+  ensures (inv(s) ==> canMarkArrived(s, jobId, by_) ==> stepHomeProblemFollowsTheCareCircle(s, "markArrived", markArrived(s, jobId, by_)))
 {
   if inv(s) && canMarkArrived(s, jobId, by_) {
     var a := markArrived(s, jobId, by_);
@@ -247,7 +255,7 @@ lemma markArrived_ensures(s: Services, jobId: string, by_: HomeActor)
       ensures (onlyATapHired(y) && addressOnlyAfterATap(y))
       ensures bookedWasObserved(y)
       ensures cancellingOnlyAHiredVisit(y)
-      ensures (!((isOpenJob(y.phase) && fixingTrade(a.hazard, y.category))) || y.urgent)
+      ensures (!((isOpenJob(y.phase) && fixingTrade(a.openProblems, y.category))) || y.urgent)
     {
       var i :| 0 <= i < |a.jobs| && a.jobs[i] == y;
       if i < |s.jobs| {
@@ -272,6 +280,7 @@ lemma completeService_ensures(s: Services, jobId: string, invoiceRef: string, by
   ensures (inv(s) ==> canCompleteService(s, jobId, invoiceRef, by_) ==> alwaysBookedHasEvidence(completeService(s, jobId, invoiceRef, by_)))
   ensures (inv(s) ==> canCompleteService(s, jobId, invoiceRef, by_) ==> alwaysCancellingWaitsForTheCall(completeService(s, jobId, invoiceRef, by_)))
   ensures (inv(s) ==> canCompleteService(s, jobId, invoiceRef, by_) ==> alwaysHazardKeepsTheFixingTradesJobUrgent(completeService(s, jobId, invoiceRef, by_)))
+  ensures (inv(s) ==> canCompleteService(s, jobId, invoiceRef, by_) ==> stepHomeProblemFollowsTheCareCircle(s, "completeService", completeService(s, jobId, invoiceRef, by_)))
 {
   if inv(s) && canCompleteService(s, jobId, invoiceRef, by_) {
     var a := completeService(s, jobId, invoiceRef, by_);
@@ -280,7 +289,7 @@ lemma completeService_ensures(s: Services, jobId: string, invoiceRef: string, by
       ensures (onlyATapHired(y) && addressOnlyAfterATap(y))
       ensures bookedWasObserved(y)
       ensures cancellingOnlyAHiredVisit(y)
-      ensures (!((isOpenJob(y.phase) && fixingTrade(a.hazard, y.category))) || y.urgent)
+      ensures (!((isOpenJob(y.phase) && fixingTrade(a.openProblems, y.category))) || y.urgent)
     {
       var i :| 0 <= i < |a.jobs| && a.jobs[i] == y;
       if i < |s.jobs| {
@@ -305,6 +314,7 @@ lemma reportNoShow_ensures(s: Services, jobId: string, by_: HomeActor)
   ensures (inv(s) ==> canReportNoShow(s, jobId, by_) ==> alwaysBookedHasEvidence(reportNoShow(s, jobId, by_)))
   ensures (inv(s) ==> canReportNoShow(s, jobId, by_) ==> alwaysCancellingWaitsForTheCall(reportNoShow(s, jobId, by_)))
   ensures (inv(s) ==> canReportNoShow(s, jobId, by_) ==> alwaysHazardKeepsTheFixingTradesJobUrgent(reportNoShow(s, jobId, by_)))
+  ensures (inv(s) ==> canReportNoShow(s, jobId, by_) ==> stepHomeProblemFollowsTheCareCircle(s, "reportNoShow", reportNoShow(s, jobId, by_)))
 {
   if inv(s) && canReportNoShow(s, jobId, by_) {
     var a := reportNoShow(s, jobId, by_);
@@ -313,7 +323,7 @@ lemma reportNoShow_ensures(s: Services, jobId: string, by_: HomeActor)
       ensures (onlyATapHired(y) && addressOnlyAfterATap(y))
       ensures bookedWasObserved(y)
       ensures cancellingOnlyAHiredVisit(y)
-      ensures (!((isOpenJob(y.phase) && fixingTrade(a.hazard, y.category))) || y.urgent)
+      ensures (!((isOpenJob(y.phase) && fixingTrade(a.openProblems, y.category))) || y.urgent)
     {
       var i :| 0 <= i < |a.jobs| && a.jobs[i] == y;
       if i < |s.jobs| {
@@ -338,6 +348,7 @@ lemma recordCancelResult_ensures(s: Services, jobId: string, confirmed: bool, by
   ensures (inv(s) ==> canRecordCancelResult(s, jobId, confirmed, by_) ==> alwaysBookedHasEvidence(recordCancelResult(s, jobId, confirmed, by_)))
   ensures (inv(s) ==> canRecordCancelResult(s, jobId, confirmed, by_) ==> alwaysCancellingWaitsForTheCall(recordCancelResult(s, jobId, confirmed, by_)))
   ensures (inv(s) ==> canRecordCancelResult(s, jobId, confirmed, by_) ==> alwaysHazardKeepsTheFixingTradesJobUrgent(recordCancelResult(s, jobId, confirmed, by_)))
+  ensures (inv(s) ==> canRecordCancelResult(s, jobId, confirmed, by_) ==> stepHomeProblemFollowsTheCareCircle(s, "recordCancelResult", recordCancelResult(s, jobId, confirmed, by_)))
 {
   if inv(s) && canRecordCancelResult(s, jobId, confirmed, by_) {
     var a := recordCancelResult(s, jobId, confirmed, by_);
@@ -346,7 +357,7 @@ lemma recordCancelResult_ensures(s: Services, jobId: string, confirmed: bool, by
       ensures (onlyATapHired(y) && addressOnlyAfterATap(y))
       ensures bookedWasObserved(y)
       ensures cancellingOnlyAHiredVisit(y)
-      ensures (!((isOpenJob(y.phase) && fixingTrade(a.hazard, y.category))) || y.urgent)
+      ensures (!((isOpenJob(y.phase) && fixingTrade(a.openProblems, y.category))) || y.urgent)
     {
       var i :| 0 <= i < |a.jobs| && a.jobs[i] == y;
       if i < |s.jobs| {
@@ -364,22 +375,23 @@ lemma recordCancelResult_ensures(s: Services, jobId: string, confirmed: bool, by
   }
 }
 
-lemma reportHomeHazard_ensures(s: Services, hazard: HazardKind, by_: HomeActor)
-  ensures (inv(s) ==> canReportHomeHazard(s, hazard, by_) ==> alwaysNoJobBeforeSetUp(reportHomeHazard(s, hazard, by_)))
-  ensures (inv(s) ==> canReportHomeHazard(s, hazard, by_) ==> alwaysTrustedProsCheckedBeforeGooglePlaces(reportHomeHazard(s, hazard, by_)))
-  ensures (inv(s) ==> canReportHomeHazard(s, hazard, by_) ==> alwaysAddressWithheldUntilVendorApproved(reportHomeHazard(s, hazard, by_)))
-  ensures (inv(s) ==> canReportHomeHazard(s, hazard, by_) ==> alwaysBookedHasEvidence(reportHomeHazard(s, hazard, by_)))
-  ensures (inv(s) ==> canReportHomeHazard(s, hazard, by_) ==> alwaysCancellingWaitsForTheCall(reportHomeHazard(s, hazard, by_)))
-  ensures (inv(s) ==> canReportHomeHazard(s, hazard, by_) ==> alwaysHazardKeepsTheFixingTradesJobUrgent(reportHomeHazard(s, hazard, by_)))
+lemma observeHomeProblem_ensures(s: Services, kind: shared__careCircle_HazardKind, open: bool, by_: HomeActor)
+  ensures (inv(s) ==> canObserveHomeProblem(s, kind, open, by_) ==> alwaysNoJobBeforeSetUp(observeHomeProblem(s, kind, open, by_)))
+  ensures (inv(s) ==> canObserveHomeProblem(s, kind, open, by_) ==> alwaysTrustedProsCheckedBeforeGooglePlaces(observeHomeProblem(s, kind, open, by_)))
+  ensures (inv(s) ==> canObserveHomeProblem(s, kind, open, by_) ==> alwaysAddressWithheldUntilVendorApproved(observeHomeProblem(s, kind, open, by_)))
+  ensures (inv(s) ==> canObserveHomeProblem(s, kind, open, by_) ==> alwaysBookedHasEvidence(observeHomeProblem(s, kind, open, by_)))
+  ensures (inv(s) ==> canObserveHomeProblem(s, kind, open, by_) ==> alwaysCancellingWaitsForTheCall(observeHomeProblem(s, kind, open, by_)))
+  ensures (inv(s) ==> canObserveHomeProblem(s, kind, open, by_) ==> alwaysHazardKeepsTheFixingTradesJobUrgent(observeHomeProblem(s, kind, open, by_)))
+  ensures (inv(s) ==> canObserveHomeProblem(s, kind, open, by_) ==> stepHomeProblemFollowsTheCareCircle(s, "observeHomeProblem", observeHomeProblem(s, kind, open, by_)))
 {
-  if inv(s) && canReportHomeHazard(s, hazard, by_) {
-    var a := reportHomeHazard(s, hazard, by_);
+  if inv(s) && canObserveHomeProblem(s, kind, open, by_) {
+    var a := observeHomeProblem(s, kind, open, by_);
     forall y | y in a.jobs
       ensures (!(y.searchedPlaces) || y.trustedChecked)
       ensures (onlyATapHired(y) && addressOnlyAfterATap(y))
       ensures bookedWasObserved(y)
       ensures cancellingOnlyAHiredVisit(y)
-      ensures (!((isOpenJob(y.phase) && fixingTrade(a.hazard, y.category))) || y.urgent)
+      ensures (!((isOpenJob(y.phase) && fixingTrade(a.openProblems, y.category))) || y.urgent)
     {
       var i :| 0 <= i < |a.jobs| && a.jobs[i] == y;
       if i < |s.jobs| {
@@ -404,6 +416,7 @@ lemma markNoneFound_ensures(s: Services, jobId: string, by_: HomeActor)
   ensures (inv(s) ==> canMarkNoneFound(s, jobId, by_) ==> alwaysBookedHasEvidence(markNoneFound(s, jobId, by_)))
   ensures (inv(s) ==> canMarkNoneFound(s, jobId, by_) ==> alwaysCancellingWaitsForTheCall(markNoneFound(s, jobId, by_)))
   ensures (inv(s) ==> canMarkNoneFound(s, jobId, by_) ==> alwaysHazardKeepsTheFixingTradesJobUrgent(markNoneFound(s, jobId, by_)))
+  ensures (inv(s) ==> canMarkNoneFound(s, jobId, by_) ==> stepHomeProblemFollowsTheCareCircle(s, "markNoneFound", markNoneFound(s, jobId, by_)))
 {
   if inv(s) && canMarkNoneFound(s, jobId, by_) {
     var a := markNoneFound(s, jobId, by_);
@@ -412,7 +425,7 @@ lemma markNoneFound_ensures(s: Services, jobId: string, by_: HomeActor)
       ensures (onlyATapHired(y) && addressOnlyAfterATap(y))
       ensures bookedWasObserved(y)
       ensures cancellingOnlyAHiredVisit(y)
-      ensures (!((isOpenJob(y.phase) && fixingTrade(a.hazard, y.category))) || y.urgent)
+      ensures (!((isOpenJob(y.phase) && fixingTrade(a.openProblems, y.category))) || y.urgent)
     {
       var i :| 0 <= i < |a.jobs| && a.jobs[i] == y;
       if i < |s.jobs| {
@@ -437,6 +450,7 @@ lemma offerOtherPrices_ensures(s: Services, jobId: string, by_: HomeActor)
   ensures (inv(s) ==> canOfferOtherPrices(s, jobId, by_) ==> alwaysBookedHasEvidence(offerOtherPrices(s, jobId, by_)))
   ensures (inv(s) ==> canOfferOtherPrices(s, jobId, by_) ==> alwaysCancellingWaitsForTheCall(offerOtherPrices(s, jobId, by_)))
   ensures (inv(s) ==> canOfferOtherPrices(s, jobId, by_) ==> alwaysHazardKeepsTheFixingTradesJobUrgent(offerOtherPrices(s, jobId, by_)))
+  ensures (inv(s) ==> canOfferOtherPrices(s, jobId, by_) ==> stepHomeProblemFollowsTheCareCircle(s, "offerOtherPrices", offerOtherPrices(s, jobId, by_)))
 {
   if inv(s) && canOfferOtherPrices(s, jobId, by_) {
     var a := offerOtherPrices(s, jobId, by_);
@@ -445,7 +459,7 @@ lemma offerOtherPrices_ensures(s: Services, jobId: string, by_: HomeActor)
       ensures (onlyATapHired(y) && addressOnlyAfterATap(y))
       ensures bookedWasObserved(y)
       ensures cancellingOnlyAHiredVisit(y)
-      ensures (!((isOpenJob(y.phase) && fixingTrade(a.hazard, y.category))) || y.urgent)
+      ensures (!((isOpenJob(y.phase) && fixingTrade(a.openProblems, y.category))) || y.urgent)
     {
       var i :| 0 <= i < |a.jobs| && a.jobs[i] == y;
       if i < |s.jobs| {
@@ -470,6 +484,7 @@ lemma cancelService_ensures(s: Services, jobId: string, by_: HomeActor)
   ensures (inv(s) ==> canCancelService(s, jobId, by_) ==> alwaysBookedHasEvidence(cancelService(s, jobId, by_)))
   ensures (inv(s) ==> canCancelService(s, jobId, by_) ==> alwaysCancellingWaitsForTheCall(cancelService(s, jobId, by_)))
   ensures (inv(s) ==> canCancelService(s, jobId, by_) ==> alwaysHazardKeepsTheFixingTradesJobUrgent(cancelService(s, jobId, by_)))
+  ensures (inv(s) ==> canCancelService(s, jobId, by_) ==> stepHomeProblemFollowsTheCareCircle(s, "cancelService", cancelService(s, jobId, by_)))
 {
   if inv(s) && canCancelService(s, jobId, by_) {
     var a := cancelService(s, jobId, by_);
@@ -478,7 +493,7 @@ lemma cancelService_ensures(s: Services, jobId: string, by_: HomeActor)
       ensures (onlyATapHired(y) && addressOnlyAfterATap(y))
       ensures bookedWasObserved(y)
       ensures cancellingOnlyAHiredVisit(y)
-      ensures (!((isOpenJob(y.phase) && fixingTrade(a.hazard, y.category))) || y.urgent)
+      ensures (!((isOpenJob(y.phase) && fixingTrade(a.openProblems, y.category))) || y.urgent)
     {
       var i :| 0 <= i < |a.jobs| && a.jobs[i] == y;
       if i < |s.jobs| {
@@ -504,4 +519,24 @@ lemma AskOfSound(s: Services, jobId: string, proId: string)
   if |f| > 0 {
     ProofLib.FilterMember((a: ProAsk) => (((a.jobId == jobId) && (a.proId == proId)) && a.status.Priced?), s.asks, f[0]);
   }
+}
+
+lemma lawGasPausesEveryTrade_ensures(category: Category)
+  ensures (lawGasPausesEveryTrade(category) == true)
+{
+  var gas := shared__careCircle_HazardKind.GasSmell;
+  var water := shared__careCircle_HazardKind.WaterWontStop;
+  var smoke := shared__careCircle_HazardKind.SmokeOrSparks;
+  assert gas in [gas];
+  assert gas in [gas, water];
+  assert water in [water, smoke];
+  assert smoke in [water, smoke];
+  assert !shared__careCircle_tradeFixes(gas, visitTradeOf(category));
+  if category.Plumber? {
+    assert !shared__careCircle_tradeFixes(smoke, visitTradeOf(category));
+  } else {
+    assert !shared__careCircle_tradeFixes(water, visitTradeOf(category));
+  }
+  assert forall k :: k in [water] ==> k == water;
+  assert forall k :: k in [smoke] ==> k == smoke;
 }
