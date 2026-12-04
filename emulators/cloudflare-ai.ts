@@ -2,13 +2,12 @@ import {
   asBoolean,
   asRecord,
   asString,
-  bearerToken,
   createEmulatorServer,
   sendJson,
   type EmulatorOptions,
   type RunningEmulator,
 } from "vibestack/emulate";
-import { handleScriptControl, sendChatCompletionResponse } from "./shared.ts";
+import { handleScriptControl, requireBearerAuth, sendChatCompletionResponse } from "./shared.ts";
 
 export interface CloudflareAiEmulatorState {
   runs: number;
@@ -58,10 +57,9 @@ export async function createCloudflareAiEmulator(
       scriptedReplies: [],
       accountId: defaultAccountId,
     }),
-    onControl: (req, res, ctx) => handleScriptControl(req, res, ctx.getState()),
+    onControl: handleScriptControl,
     onRequest: async (req, res, ctx) => {
-      if (options.requireAuth && !bearerToken(req.headers)) {
-        sendJson(res, 401, { success: false, errors: [{ code: 10000, message: "Authentication error" }] });
+      if (requireBearerAuth(req, res, options.requireAuth, { success: false, errors: [{ code: 10000, message: "Authentication error" }] })) {
         return;
       }
       const state = ctx.getState();

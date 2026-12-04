@@ -41,7 +41,7 @@
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "f41f9e28df19a6c95458b91ded41a516dc1c2a4c9718cd594ef62de865c1318c",
+      "contractHash": "609425e535fdd6a93567113dbcccc0e023bbce4967cbaedc8c5a976b41598585",
       "notes": "Stateful Cerebras OpenAI-compatible chat completions (JSON + SSE) and models emulator."
     },
     {
@@ -56,7 +56,7 @@
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "14a553973bf31e8dbe0d8d3801b71900947c5a6838bd58ee84aa4e7ccf3dfc85",
+      "contractHash": "fb9cea7a1918e2778c1f062af38b42ad63c12051dbae835ec042f423d021fe4c",
       "notes": "Stateful Cloudflare Workers AI REST emulator (accounts, embeddings, Clef/Qwen chat completions)."
     },
     {
@@ -99,7 +99,7 @@
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "3efd7d4477f97cd1e548b3c572687bdb18e7e29337693fddbf0892d4e0c1c393",
+      "contractHash": "0f7c1415164e53cd41b8c46f2d4f188b79bfd81568ec8a80d324cf33615ff4e4",
       "notes": "Stateful Google OAuth2/OIDC, Gmail v1, and Calendar v3 emulator."
     },
     {
@@ -114,7 +114,7 @@
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "50c2bfaa328545577e0017c32ef7139cb103274ffcc2b6d25a326ff76581faa7",
+      "contractHash": "ea34268f6d2998c7e75ec6dd53910ec8b9b56422c1195316e89f1a4a695684c5",
       "notes": "Stateful HTTP + WebSocket Grace Cloud Worker emulator covering auth/session/OTP/mobile-auth/user/files-scope/assetlinks/health/inbox, billing/Stripe webhook, chat completions + decisions, speech relay HTTP+WS, managed Google proxy, and multi-provider mail/calendar."
     },
     {
@@ -143,7 +143,7 @@
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "892d4249d2e374343afc0e773d8ed64ef854c37d574bd1d0f353579488f5cff9",
+      "contractHash": "c18cf86c506ada95779dbf2977aa1aeb01badf97612151c04736dd24cdb97590",
       "notes": "OpenAI-compatible Ollama local LLM emulator (/v1/chat/completions, /v1/models, /api/tags)."
     },
     {
@@ -158,7 +158,7 @@
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "892d4249d2e374343afc0e773d8ed64ef854c37d574bd1d0f353579488f5cff9",
+      "contractHash": "c18cf86c506ada95779dbf2977aa1aeb01badf97612151c04736dd24cdb97590",
       "notes": "Stateful OpenAI chat completions (JSON + SSE), responses, embeddings, and models emulator."
     },
     {
@@ -187,7 +187,7 @@
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "c997a22aa568175a77b0b097ea576dcf130155392efd97457c661203ecac9c23",
+      "contractHash": "e5832fccdcbbb79f1f3daf06f2457b8a92d570440122b8e1c4fecf55cf10122d",
       "notes": "Stateful Stripe customers, prices, checkout sessions, billing portal, subscriptions, and HMAC webhook helper."
     }
   ],

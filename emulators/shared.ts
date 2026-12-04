@@ -1,5 +1,5 @@
 import type { ServerResponse } from "node:http";
-import { asRecord, asString, sendJson, sendSseStream, type ParsedRequest, type SseEnvelope } from "vibestack/emulate";
+import { asRecord, asString, bearerToken, sendJson, sendSseStream, type ParsedRequest, type SseEnvelope } from "vibestack/emulate";
 
 interface ScriptableState {
   scriptedReplies: string[];
@@ -25,13 +25,17 @@ export function requestOrigin(req: ParsedRequest): string {
   return req.headers.host ? `http://${req.headers.host}` : req.url.origin;
 }
 
-export function handleScriptControl(req: ParsedRequest, res: ServerResponse, state: ScriptableState): boolean {
+export function handleScriptControl(
+  req: ParsedRequest,
+  res: ServerResponse,
+  ctx: { getState(): ScriptableState },
+): boolean {
   if (req.pathname !== "/__control/script" || req.method !== "POST") return false;
   const body = asRecord(req.body);
   const replies = Array.isArray(body?.replies)
     ? body.replies.filter((item): item is string => typeof item === "string")
     : [];
-  state.scriptedReplies = [...replies];
+  ctx.getState().scriptedReplies = [...replies];
   sendJson(res, 200, { ok: true, queued: replies.length });
   return true;
 }
@@ -107,4 +111,28 @@ export function buildDraftRecord(seq: number, body: Record<string, unknown> | un
     subject: asString(body?.subject) ?? "",
     body: asString(body?.body) ?? "",
   };
+}
+
+export function requireBearerAuth(
+  req: ParsedRequest,
+  res: ServerResponse,
+  required: boolean | undefined,
+  errorBody: unknown,
+): boolean {
+  if (!required || bearerToken(req.headers)) return false;
+  sendJson(res, 401, errorBody);
+  return true;
+}
+
+export function handleModelsList(
+  req: ParsedRequest,
+  res: ServerResponse,
+  models: readonly { readonly id: string; readonly ownedBy: string }[],
+): boolean {
+  if (req.method !== "GET" || (req.pathname !== "/v1/models" && req.pathname !== "/models")) return false;
+  sendJson(res, 200, {
+    object: "list",
+    data: models.map((m) => ({ id: m.id, object: "model", owned_by: m.ownedBy })),
+  });
+  return true;
 }

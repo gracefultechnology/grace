@@ -2,7 +2,6 @@ import {
   asBoolean,
   asRecord,
   asString,
-  bearerToken,
   createCannedMatcher,
   createEmulatorServer,
   sendJson,
@@ -10,7 +9,7 @@ import {
   type EmulatorOptions,
   type RunningEmulator,
 } from "vibestack/emulate";
-import { handleScriptControl, sendChatCompletionResponse } from "./shared.ts";
+import { handleModelsList, handleScriptControl, requireBearerAuth, sendChatCompletionResponse } from "./shared.ts";
 
 export interface CerebrasMessage {
   readonly role: string;
@@ -86,20 +85,12 @@ export async function createCerebrasEmulator(
       scriptedReplies: [],
       lastPrompt: undefined,
     }),
-    onControl: (req, res, ctx) => handleScriptControl(req, res, ctx.getState()),
+    onControl: handleScriptControl,
     onRequest: async (req, res, ctx) => {
-      if (options.requireAuth && !bearerToken(req.headers)) {
-        sendJson(res, 401, { error: { message: "Missing Authorization bearer token", type: "invalid_request_error" } });
+      if (requireBearerAuth(req, res, options.requireAuth, { error: { message: "Missing Authorization bearer token", type: "invalid_request_error" } })) {
         return;
       }
-      if (req.method === "GET" && (req.pathname === "/v1/models" || req.pathname === "/models")) {
-        sendJson(res, 200, {
-          object: "list",
-          data: [
-            { id: defaultModel, object: "model", owned_by: "cerebras" },
-            { id: "llama-3.3-70b", object: "model", owned_by: "cerebras" },
-          ],
-        });
+      if (handleModelsList(req, res, [{ id: defaultModel, ownedBy: "cerebras" }, { id: "llama-3.3-70b", ownedBy: "cerebras" }])) {
         return;
       }
       if (req.method === "POST" && (req.pathname === "/v1/chat/completions" || req.pathname === "/chat/completions")) {
