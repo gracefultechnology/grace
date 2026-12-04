@@ -22,7 +22,7 @@ remindersStyle.textContent = `
 #awin .gx-rem-form .gx-rem-note{margin:10px 0 0;font:600 20px/26px Figtree,Arial,sans-serif;color:var(--gx-destructive)}
 #awin .gx-rem-form .gx-rem-timebtns{display:flex;gap:16px;margin-left:auto}
 #awin .gx-rem-form .gx-rem-timebtns .a-btn{margin:0}
-#awin .gx-rem-main{width:100%;height:72px;justify-content:center;margin:0;font-size:22px}
+#awin .gx-rem-main{width:var(--gx-action-w);max-width:100%;align-self:center;height:72px;justify-content:center;margin:0;font-size:22px}
 #awin .gx-rem-acts{display:flex;flex-direction:column;gap:16px;margin-top:22px}
 #awin .gx-rem-status{display:flex;align-items:center;gap:16px;min-height:72px;padding:0 24px;border-radius:22px;background:var(--gx-ok-soft);font:600 24px/30px Figtree,Arial,sans-serif;color:var(--gx-foreground)}
 #awin .gx-rem-status .a-btn{margin:0 0 0 auto}
@@ -191,7 +191,7 @@ function companionWord(occurrence, tabletOnline) {
     case 'Skipped': return 'Skipped today';
     case 'Missed': return 'Not done yet';
     case 'Snoozed': return `Asks again at ${tLab(R.snoozes[occurrence.id])}`;
-    case 'Reminded': return askingNow(occurrence) ? 'Asking now' : 'Not done yet';
+    case 'Reminded': return askingNow(occurrence) ? `On ${herName()}’s screen now · ${tLab(occurrence.due)}` : 'Not done yet';
     default: return tLab(occurrence.at);
   }
 }
@@ -256,8 +256,8 @@ function refillWords(medId) {
   const said = refills && refills.state ? refills.state(medId) : null;
   if (said) return said;
   const days = daysLeft(medId);
-  const left = days === 1 ? '1 day left' : `${days} days left`;
-  return pharmacyReady() ? left : `${left} · Refill isn’t set up`;
+  const left = `${days} ${days === 1 ? 'day' : 'days'} of pills left`;
+  return pharmacyReady() ? left : `${left} · Refill not set up`;
 }
 
 function pillPhoto(size) {
@@ -291,7 +291,7 @@ function markDone(occurrence, by) {
   R.outcomes[occurrence.id] = { state: 'Done', at: now(), by };
   delete R.snoozes[occurrence.id];
   tellWithUndo(`${occurrence.plan.title} · Done at ${tLab(now())}`, '');
-  G.axTell(`Margaret said she did “${occurrence.plan.title}” (${tLab(occurrence.at)}).`, `You did ${occurrence.plan.title.toLowerCase()}.`);
+  G.axTell(`Margaret said she did “${occurrence.plan.title}” (${tLab(occurrence.at)}).`, `${occurrence.plan.title}: done at ${tLab(now())}.`);
 }
 
 function laterUntil(occurrence) {
@@ -433,7 +433,7 @@ const refillAsked = (medId) => {
 const refillButton = (medId) => {
   if (refillAsked(medId)) return '';
   if (pharmacyReady()) return `<button class="a-btn" style="margin-left:auto" data-ax="gx-rem-refill:${esc(medId)}">${axi('pill', 22, 2.2)}Refill</button>`;
-  if (LAYER.setupAsked('delivery')) return `<span class="a-s" style="margin-left:auto;white-space:nowrap">Susan’s phone has it</span>`;
+  if (LAYER.setupAsked('delivery')) return `<span class="a-s" style="margin-left:auto;white-space:nowrap">Susan’s phone got your message</span>`;
   return `<button class="a-btn" style="margin-left:auto" data-ax="gx-ask-setup:delivery:basket" data-t="rem-ask-setup">Ask Susan to set this up</button>`;
 };
 
@@ -727,7 +727,8 @@ function addDraft() {
   const form = R.draft.form;
   remember('add');
   const plan = savePlan(form, 'Margaret');
-  LAYER.justAdded('gx-rem-undo');
+  const added = snapshot();
+  LAYER.justAdded('gx-rem-undo', { name: `${plan.title}, ${scheduleWords(plan).replace(/^\w/, (first) => first.toLowerCase())}`, redo: () => Object.assign(R, JSON.parse(added)) });
   R.draft = null;
   R.draftAsks = null;
   if (S.view === 'reminders') X.guide = { target: `rem-plan-${plan.id}`, kind: 'confirm' };
@@ -832,7 +833,7 @@ LAYER.notice('reminder-family', {
     if (X.online && R.family.shownAt === undefined) R.family.shownAt = now();
     const twin = R.plans.find((entry) => entry !== plan && entry.title.toLowerCase() === plan.title.toLowerCase());
     const line = twin ? `You already have ${twin.title} at ${listWords(twin.times.map(tLab))}. Keep both?` : R.family.line;
-    return { t: `${CAREGIVER} added a reminder: ${R.family.title}`, l: line, i: axi('bell', 30, 2.2), b: [[twin ? 'Keep both' : 'Keep it', 'gx-rem-family-keep', 1], ['Take it off', 'gx-rem-family-off']], x: 'none' };
+    return { t: R.family.again ? `${CAREGIVER} added it again: ${R.family.title}` : `${CAREGIVER} added a reminder: ${R.family.title}`, l: line, i: axi('bell', 30, 2.2), b: [[twin ? 'Keep both' : 'Keep it', 'gx-rem-family-keep', 1], ['Take it off', 'gx-rem-family-off']], x: 'none' };
   },
 });
 
@@ -1060,7 +1061,7 @@ act('family-again', () => {
   const family = R.family;
   if (!family || family.state !== 'TakenOff' || !family.plan) return;
   if (!planOf(family.plan.id)) R.plans.push(family.plan);
-  R.family = { planId: family.plan.id, title: family.plan.title, line: scheduleWords(family.plan), state: 'Told', at: now() };
+  R.family = { planId: family.plan.id, title: family.plan.title, line: scheduleWords(family.plan), state: 'Told', at: now(), again: true };
   G.axTell(`${CAREGIVER} added the reminder “${family.plan.title}” (${scheduleWords(family.plan)}) again from her phone. Mention it only if Margaret opens you or asks what’s new.`, `${CAREGIVER} added ${family.plan.title} again.`);
 });
 
@@ -1071,10 +1072,12 @@ function removalHeld() {
   return !family.delivered;
 }
 
-LAYER.provide('needs:reminders', () => {
+const TAKEN_OFF_SHOWN_MINUTES = 60;
+
+LAYER.provide('now:reminders', () => {
   const family = R.family;
-  if (!family || family.state !== 'TakenOff' || !family.plan || family.plan.addedBy !== CAREGIVER || removalHeld()) return [];
-  return [{ id: `taken-off-${family.planId}-${family.at}`, kind: 'asked', icon: 'bell', title: `${herName()} took off the ${lowerFirst(family.title)} reminder · ${tLab(family.at)}`, detail: family.line, buttons: [[`Video call ${herName()}`, 'gx-cp-call', 1], ['Add it again', 'gx-rem-family-again', 0]] }];
+  if (!family || family.state !== 'TakenOff' || !family.plan || family.plan.addedBy !== CAREGIVER || removalHeld() || now() - family.at > TAKEN_OFF_SHOWN_MINUTES) return [];
+  return [{ icon: 'bell', title: family.title, detail: `${herName()} took it off · ${tLab(family.at)}`, ref: family.line, callHer: true, actions: [['Add it again', 'gx-rem-family-again']] }];
 });
 
 document.addEventListener('input', (event) => {
@@ -1363,6 +1366,14 @@ LAYER.canned((lower, text) => {
     if (last.state === 'Done') return `Yes. You took your ${last.plan.title.toLowerCase()} at ${tLab(R.outcomes[last.id].at)}.`;
     if (last.state === 'Skipped') return `You skipped your ${last.plan.title.toLowerCase()} today.`;
     return `Not yet. Your ${last.plan.title.toLowerCase()} were at ${tLab(last.at)}.`;
+  }
+  if (/\b(open|show|go to|take me to)\b.*\breminders\b/.test(lower)) {
+    R.detail = null;
+    R.form = null;
+    R.from = null;
+    LAYER.open('reminders');
+    const left = today().filter((occurrence) => isOpen(occurrence) || occurrence.state === 'Pending').length;
+    return `Here are your reminders. ${left ? `${left} ${left === 1 ? 'is' : 'are'} still to do today.` : 'Everything is done for today.'}`;
   }
   if (/\breminders?\b/.test(lower)) return todayAnswer();
   return null;

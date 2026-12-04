@@ -22,7 +22,7 @@ function calendarRow(name) {
   const shared = LAYER.need('companion');
   if (!shared || !shared.seesCalendar) return '';
   const on = shared.seesCalendar(name);
-  return `<div class="a-row gx-people-gap" role="switch" aria-checked="${on}" tabindex="0" data-ax="gx-people-calendar:${esc(name)}" data-t="calendar-${esc(name)}"><div><div class="a-ttl">Can see and add to my calendar</div></div><span class="a-sw${on ? '' : ' off'}"></span></div>`;
+  return `<div class="a-row gx-people-gap" role="switch" aria-checked="${on}" tabindex="0" data-ax="gx-people-calendar:${esc(name)}" data-t="calendar-${esc(name)}"><div><div class="a-ttl">Can see and change my calendar</div></div><span class="a-sw${on ? '' : ' off'}"></span></div>`;
 }
 
 LAYER.act('people-calendar', (name) => {

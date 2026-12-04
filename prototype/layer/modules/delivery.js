@@ -11,6 +11,7 @@ const DEFAULT_LIMIT_DOLLARS = { rides: 50, delivery: 120, services: 150 };
 const DELIVERY_FEE_CENTS = 799;
 const COSIGN_TIMEOUT_MS = 25000;
 const STORE = { name: 'Hillside Market', host: 'hillsidemarket.com', orderNumber: 'HM-48213', address: LAYER.home.street, card: 'Card ••7731' };
+const CHECK_OUT = `Check out at ${STORE.name}`;
 const PHARMACY = { name: 'Main St Pharmacy', count: 30, cents: 1000, offerDays: 7 };
 
 const FOOD_ART = {
@@ -113,9 +114,8 @@ const STYLE = `
 .gx-ds-groups{display:flex;flex-direction:column;gap:14px}
 .gx-ds-groups>h3{margin:8px 0 0}
 .gx-ds-items{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
-.gx-ds-badge{position:absolute;top:10px;right:10px;width:32px;height:32px;border-radius:50%;background:var(--gx-primary);color:#fff;display:flex;align-items:center;justify-content:center}
 .gx-ds-item{display:flex;flex-direction:column;align-items:center;gap:6px;padding:14px 8px 16px;border:0;border-radius:24px;background:var(--gx-panel);font:700 21px/26px Figtree,Arial,sans-serif;color:var(--gx-foreground);position:relative;min-height:150px;cursor:pointer}
-.gx-ds-item[aria-pressed="true"]{background:var(--gx-accent);box-shadow:inset 0 0 0 2.5px var(--gx-primary)}
+.gx-ds-item[aria-pressed="true"]{background:var(--gx-accent)}
 .gx-ds-item.out .gx-ds-tick::before{content:'+';font-size:26px;color:var(--gx-primary)}
 .gx-ds-item .gx-ds-tick{display:flex;align-items:center;gap:6px}
 .gx-ds-item .gx-ds-tick svg{color:var(--gx-primary)}
@@ -129,6 +129,9 @@ const STYLE = `
 .gx-ds-sum{display:flex;flex-direction:column;gap:14px}
 .gx-ds-sum .a-btn{justify-content:center;width:100%;height:auto;min-height:64px;padding:14px 22px;white-space:normal;text-align:center;line-height:26px}
 .gx-c-wide{width:100%;height:64px;justify-content:center;margin:0}
+.gx-c-main{flex-direction:column;align-items:center}
+.gx-c-main .gx-c-wide{width:var(--gx-action-w);max-width:100%}
+.gx-c-main>.a-row,.gx-c-main>p{align-self:stretch}
 .gx-ds-total{font:700 44px/52px Figtree,Arial,sans-serif;color:var(--gx-foreground)}
 #pg [data-gx-site="hillside"] .sbar{background:var(--gx-ok)}
 #pg .gx-site-btn{background:var(--gx-ok)}
@@ -157,7 +160,7 @@ function cosignPanel({ wait, art, title, sub, amount, cancelKey, changeKey, chan
   const heading = late ? 'Susan hasn’t answered' : 'Waiting for Susan’s OK';
   const buttons = late ? callSusan : '';
   const quietLine = !late && isQuietHours() ? `<p class="a-b">${esc(`It’s Susan’s quiet time, so her phone won’t ring. She may answer in the morning. ${nothingYet || 'Nothing is ordered yet.'}`)}</p>` : '';
-  return `<div class="gx-c-wait">${susan(120)}<h2 class="a-h">${heading}</h2>${quietLine}${row}<div class="gx-c-btns">${buttons}<button class="a-btn warn" data-ax="${cancelKey}" data-t="cosign-cancel">Cancel this request</button></div></div>`;
+  return `<div class="gx-c-wait">${susan(120)}<h2 class="a-h">${heading}</h2>${quietLine}${row}<div class="gx-c-btns">${buttons}<button class="a-btn warn" data-ax="${cancelKey}" data-t="cosign-cancel">Stop asking Susan</button></div></div>`;
 }
 
 let cosignCount = 0;
@@ -277,7 +280,7 @@ function refillLine() {
   if (!setup.delivery.pharmacy) return null;
   const days = refillMedicine().daysLeft;
   return {
-    offer: days === 1 ? '1 day left' : `${days} days left`,
+    offer: `${days} ${days === 1 ? 'day' : 'days'} of pills left`,
     sending: 'Sending to Main St Pharmacy…',
     asked: `Refill sent to ${PHARMACY.name}`,
     failed: `Couldn’t send to ${PHARMACY.name}. This needs the internet.`,
@@ -334,28 +337,21 @@ function shopView() {
   const order = delivery.order;
   const approved = order && order.stage === 'approved';
   const shown = lines.filter((line) => delivery.showMore || line.kind !== 'extra' || line.inCart);
-  const more = shown.length < lines.length ? `<button class="a-btn" data-ax="gx-ds-more" data-t="ds-more">${axi('plus', 22, 2.4)}Add groceries</button>` : '';
-  const tile = (line) => `<button class="gx-ds-item${line.inCart ? '' : ' out'}" data-ax="gx-ds-line:${line.id}" data-t="ds-line-${line.id}" aria-pressed="${line.inCart}" aria-label="${esc(line.name)}${line.inCart ? ', on your list' : ', not on your list'}">${line.inCart ? `<span class="gx-ds-badge" aria-hidden="true">${axi('check', 20, 3)}</span>` : ''}${foodArt(line.id, 76)}<span class="gx-ds-tick">${esc(line.name)}</span></button>`;
+  const more = shown.length < lines.length ? `<button class="a-btn" data-ax="gx-ds-more" data-t="ds-more">${axi('plus', 22, 2.4)}Show more groceries</button>` : '';
+  const tile = (line) => `<button class="gx-ds-item${line.inCart ? '' : ' out'}" data-ax="gx-ds-line:${line.id}" data-t="ds-line-${line.id}" aria-pressed="${line.inCart}" aria-label="${esc(line.name)}${line.inCart ? ', on your list' : ', not on your list'}">${foodArt(line.id, 76)}<span class="gx-ds-tick">${esc(line.name)}</span></button>`;
   const onList = shown.filter((line) => line.inCart);
   const offList = shown.filter((line) => !line.inCart);
-  const tiles = `<h3 class="a-h2">On your list (${onList.length})</h3>${onList.length ? `<div class="gx-ds-items" role="group" aria-label="On your list">${onList.map(tile).join('')}</div>` : '<div class="a-s">Nothing yet. Tap what you need below.</div>'}${offList.length ? `<h3 class="a-h2">Add more</h3><div class="gx-ds-items" role="group" aria-label="Add more" data-t="ds-add-more">${offList.map(tile).join('')}</div>` : ''}`;
+  const tiles = `<h3 class="a-h2">On your list (${onList.length})</h3>${onList.length ? `<div class="gx-ds-items" role="group" aria-label="On your list">${onList.map(tile).join('')}</div>` : '<div class="a-s">Nothing yet. Tap what you need below.</div>'}${offList.length ? `<h3 class="a-h2">Add to your list</h3><div class="gx-ds-items" role="group" aria-label="Add to your list" data-t="ds-add-more">${offList.map(tile).join('')}</div>` : ''}`;
   if (order && order.stage === 'placed') {
-    return `<div class="gx-ds-shop"><div class="gx-ds-groups">${tiles}</div><div class="gx-ds-side"><aside class="a-panel gx-ds-sum" aria-label="Your order"><div class="a-ttl" style="display:flex;align-items:center;gap:10px">${axi('store', 26, 2)}${STORE.name}</div><div class="a-b" style="display:flex;align-items:center;gap:10px;color:var(--gx-ok)">${axi('check', 24, 2.6)}<span>${esc(withCapitalFirst(`Arriving ${windowSpoken(order.window)} · Order ${STORE.orderNumber}`))}</span></div><button class="a-btn" data-ax="gx-ds-view:order" data-t="ds-order">Your order</button></aside>${medicineRow()}</div></div>`;
+    return `<div class="gx-ds-shop"><div class="gx-ds-groups">${tiles}</div><div class="gx-ds-side"><aside class="a-panel gx-ds-sum" aria-label="Your order"><div class="a-ttl" style="display:flex;align-items:center;gap:10px">${axi('store', 26, 2)}${STORE.name}</div><div class="a-b" style="display:flex;align-items:center;gap:10px;color:var(--gx-ok)">${axi('check', 24, 2.6)}<span>${esc(withCapitalFirst(`Arriving ${windowSpoken(order.window)} · Order ${STORE.orderNumber}`))}</span></div><button class="a-btn" data-ax="gx-ds-view:order" data-t="ds-order">Your order</button></aside></div></div>`;
   }
   const needsOk = overLimit() && !approved;
   const button = needsOk
     ? `<button class="a-btn prom" data-ax="gx-ds-ask-susan" data-t="ds-ask-susan" data-final${count ? '' : ' aria-disabled="true"'}>Ask Susan to OK it</button>`
-    : `<button class="a-btn prom" data-ax="gx-ds-checkout" data-t="ds-checkout"${count ? '' : ' aria-disabled="true"'}>Check out</button>`;
+    : `<button class="a-btn prom" data-ax="gx-ds-checkout" data-t="ds-checkout"${count ? '' : ' aria-disabled="true"'}>${esc(CHECK_OUT)}</button>`;
   const note = approved ? `<div class="a-s" style="display:flex;align-items:center;gap:12px">${susan(40)}Susan said yes</div>`
     : needsOk ? `<div class="a-s">${spendLimitCents('delivery') ? `Over ${money(spendLimitCents('delivery'))}, so Susan OKs it first.` : 'Susan OKs every order first.'}</div>` : '';
-  return `<div class="gx-ds-shop"><div class="gx-ds-groups">${tiles}</div><div class="gx-ds-side"><aside class="a-panel gx-ds-sum" aria-label="Your order"><div class="a-ttl" style="display:flex;align-items:center;gap:10px">${axi('store', 26, 2)}${STORE.name}</div><div class="gx-ds-total">${money(total)}</div><div class="a-s">${itemsWord(count)}</div><div class="a-s">${esc(withCapitalFirst(`can come ${dayWords(deliveryWindow().day)},`))} <span style="white-space:nowrap">${esc(windowWords(deliveryWindow()))}</span>${esc(afterWords(deliveryWindow()))}</div>${note}${button}${more}</aside>${medicineRow()}</div></div>`;
-}
-
-function medicineRow() {
-  if (!setup.delivery.pharmacy) return '';
-  const medicine = refillMedicine();
-  const offer = refill.stage === 'offer' && medicine.daysLeft <= PHARMACY.offerDays;
-  return `<div class="a-panel gx-ds-sum gx-ds-med"><div style="display:flex;align-items:center;gap:14px"><span class="gx-c-row-art">${foodArt('pills', 52)}</span><div style="min-width:0"><div class="a-ttl">Medicine</div><div class="a-sub">${esc(`${medicine.name} · ${refillLine()}`)}</div></div></div><button class="a-btn" data-ax="gx-ds-view:refill" data-t="ds-refill">${offer ? `${axi('pill', 22, 2.2)}Refill` : 'See medicine'}</button></div>`;
+  return `<div class="gx-ds-shop"><div class="gx-ds-groups">${tiles}</div><div class="gx-ds-side"><aside class="a-panel gx-ds-sum" aria-label="Your order"><div class="a-ttl" style="display:flex;align-items:center;gap:10px">${axi('store', 26, 2)}${STORE.name}</div><div class="gx-ds-total">${money(total)}</div><div class="a-s">${itemsWord(count)}</div><div class="a-s">${esc(withCapitalFirst(`can come ${dayWords(deliveryWindow().day)},`))} <span style="white-space:nowrap">${esc(windowWords(deliveryWindow()))}</span>${esc(afterWords(deliveryWindow()))}</div>${note}${button}${more}</aside></div></div>`;
 }
 
 function orderView() {
@@ -370,7 +366,7 @@ function orderView() {
     case 'placed':
       return `<div class="gx-c-center"><span class="gx-c-mark">${axi('basket', 48, 2)}</span><div class="gx-c-big">Arriving ${esc(windowSpoken(order.window))}</div><div class="a-s">${STORE.name} · Order ${STORE.orderNumber}</div>${photos}<div class="gx-c-btns"><button class="a-btn warn" data-ax="gx-ds-help-site:cancel" data-t="ds-cancel">Cancel order</button></div></div>`;
     case 'approved':
-      return `<div class="gx-c-center">${susan(120)}<div class="gx-c-big">Susan said yes</div><div class="a-s">${STORE.name} · ${itemsWord(order.lines.length)} · ${money(order.total)}</div>${graceLine('Nothing is ordered until you tap Place order there.')}<div class="gx-c-btns"><button class="a-btn prom" data-ax="gx-ds-checkout" data-t="ds-checkout">Check out</button><button class="a-btn" data-ax="gx-ds-view:shop">Change list</button></div></div>`;
+      return `<div class="gx-c-center">${susan(120)}<div class="gx-c-big">Susan said yes</div><div class="a-s">${STORE.name} · ${itemsWord(order.lines.length)} · ${money(order.total)}</div>${graceLine('Nothing is ordered until you tap Place order there.')}<div class="gx-c-btns"><button class="a-btn prom" data-ax="gx-ds-checkout" data-t="ds-checkout">${esc(CHECK_OUT)}</button><button class="a-btn" data-ax="gx-ds-view:shop">Change list</button></div></div>`;
     case 'unconfirmed':
       return `<div class="gx-c-center"><span class="gx-c-mark">${axi('basket', 48, 2)}</span><div class="gx-c-big">Did your groceries come?</div><div class="a-s">${esc(deliveredWords(order))}</div>${photos}<div style="width:520px">${cameButtons(false)}</div></div>`;
     case 'came':
@@ -397,15 +393,28 @@ function refillView() {
     sending: pendingLine(line),
     failed: `<p class="a-b" role="alert" style="margin:0">${esc(line)}</p><button class="a-btn prom gx-c-wide" data-ax="gx-ds-refill" data-t="ds-refill-ask" data-final>Try again</button>`,
     asked: statusRow('check', 'Refill sent', `To ${PHARMACY.name}`),
-    ready: `${statusRow('store', 'Ready to pick up', `At ${PHARMACY.name}`)}<button class="a-btn gx-c-wide" data-ax="gx-ds-refill-in-hand" data-t="ds-refill-done">I picked it up</button>`,
+    ready: `${statusRow('store', 'Ready to pick up', `At ${PHARMACY.name}`)}${rideThere()}<button class="a-btn gx-c-wide" data-ax="gx-ds-refill-in-hand" data-t="ds-refill-done">I picked it up</button>`,
     arriving: `${statusRow('truck', 'On the way', `Arrives ${arrivalDay()}`)}<button class="a-btn gx-c-wide" data-ax="gx-ds-refill-in-hand" data-t="ds-refill-done">It came</button>`,
   }[refill.stage];
   const choosing = ['offer', 'failed'].includes(refill.stage);
   const how = choosing
     ? `<div class="a-seg" role="group" aria-label="How to get it">${choice('Delivery')}${choice('Pickup')}</div>`
-    : `<div class="a-b" style="display:flex;align-items:center;gap:12px">${axi(refill.fulfilment === 'Delivery' ? 'car' : 'store', 26, 2)}${esc(refill.fulfilment === 'Delivery' ? 'Delivery to your home' : `Pick up at ${PHARMACY.name}`)}</div>`;
-  return `<div class="gx-c-col"><div class="a-row"><span class="gx-c-row-art">${foodArt('pills', 60)}</span><div><div class="a-ttl">${esc(`${medicine.name} ${medicine.dose || ''}`.trim())}</div><div class="a-sub">${PHARMACY.count} tablets · ${PHARMACY.name}</div></div><span class="gx-c-amt">${money(PHARMACY.cents)}</span></div>${how}<div class="gx-c-btns" style="flex-direction:column;align-items:stretch">${action}</div></div>`;
+    : `<div class="a-b" style="display:flex;align-items:center;gap:12px">${axi(refill.fulfilment === 'Delivery' ? 'car' : 'store', 26, 2)}${esc(refill.fulfilment === 'Delivery' ? 'Bring it to me' : `I’ll pick it up at ${PHARMACY.name}`)}</div>`;
+  return `<div class="gx-c-col"><div class="a-row"><span class="gx-c-row-art">${foodArt('pills', 60)}</span><div><div class="a-ttl">${esc(`${medicine.name} ${medicine.dose || ''}`.trim())}</div><div class="a-sub">${PHARMACY.count} pills · ${PHARMACY.name}</div></div><span class="gx-c-amt">${money(PHARMACY.cents)}</span></div>${how}<div class="gx-c-btns gx-c-main">${action}</div></div>`;
 }
+
+function rideThere() {
+  const rides = LAYER.need('rides');
+  if (refill.fulfilment === 'Delivery' || !rides || !rides.isSetUp() || !rides.draftTo) return '';
+  return `<button class="a-row" style="border:0;width:100%;text-align:left;font:inherit;cursor:pointer" data-ax="gx-ds-ride-there" data-t="ds-ride-there"><span class="gx-c-row-art">${axi('car', 34, 2)}</span><div><div class="a-ttl">Get a ride there</div><div class="a-sub">${esc(PHARMACY.name)}</div></div><span class="chev">${axi('chevR', 26, 2.4)}</span></button>`;
+}
+
+LAYER.act('ds-ride-there', () => {
+  const rides = LAYER.need('rides');
+  if (rides && rides.draftTo) rides.draftTo('pharmacy', ['Medicine', 'gx-ds-refill-back']);
+});
+
+LAYER.act('ds-refill-back', () => openDelivery('refill'));
 
 function deliveryRender() {
   if (!deliverySetUp()) return notSetUpView('delivery', 'basket');
@@ -422,7 +431,7 @@ LAYER.view('delivery', {
   title: 'Delivery',
   icon: 'basket',
   needsInternet: 'Delivery needs the internet.',
-  greeting: () => (delivery.view === 'shop' && setup.delivery.groceries ? `Your list has ${itemsWord(cartLines().length)}, ${money(cartTotal())}.` : ''),
+  greeting: () => (delivery.view === 'shop' && setup.delivery.groceries ? LAYER.withChips(`Your list has ${itemsWord(cartLines().length)}, ${money(cartTotal())}. Shall I add something, or are you ready to check out?`, ['Add something', 'Check out']) : ''),
   header: () => {
     if (!deliverySetUp() || !X.online) return {};
     if (delivery.view === 'refill' && refill.from) return { title: 'Medicine', back: refill.from, closeName: 'Medicine' };
@@ -432,7 +441,7 @@ LAYER.view('delivery', {
   render: deliveryRender,
   state: () => {
     if (!deliverySetUp()) return 'Delivery app: Not set up. Offer “Ask Susan to set this up” (target ask-setup).';
-    if (delivery.view === 'shop') return `Delivery app, Groceries from ${STORE.name}: in the order ${cartLines().map((line) => line.name).join(', ') || 'nothing'}; not in it ${delivery.lines.filter((line) => !line.inCart).map((line) => line.name).join(', ')}. Total ${money(cartTotal())}. ${overLimit() ? 'Over her limit, so the button is Ask Susan to OK it (target ds-ask-susan).' : 'The button is Check out (target ds-checkout); it opens the store on her order, where she taps Place order herself.'}`;
+    if (delivery.view === 'shop') return `Delivery app, Groceries from ${STORE.name}: in the order ${cartLines().map((line) => line.name).join(', ') || 'nothing'}; not in it ${delivery.lines.filter((line) => !line.inCart).map((line) => line.name).join(', ')}. Total ${money(cartTotal())}. ${overLimit() ? 'Over her limit, so the button is Ask Susan to OK it (target ds-ask-susan).' : `The button is ${CHECK_OUT} (target ds-checkout); it opens the store on her order, where she taps Place order herself.`}`;
     if (delivery.view === 'order' && delivery.order) return `Delivery app, her order: ${deliveryGlance().status}.`;
     if (delivery.view === 'refill') return `Delivery app, Medicine: ${refillMedicine().name} from ${PHARMACY.name}, ${refillLine()}. Refill (target ds-refill-ask) is her tap; she chooses Bring it to me or I’ll pick it up.`;
     return `Delivery app: ${deliveryGlance().status}.`;
@@ -472,9 +481,12 @@ LAYER.act('ds-more', () => {
 LAYER.act('ds-line', (id) => {
   const line = delivery.lines.find((entry) => entry.id === id);
   if (!line) return;
-  line.inCart = !line.inCart;
+  if (line.inCart) {
+    takeOff(line);
+    return;
+  }
+  line.inCart = true;
   if (delivery.order && delivery.order.stage === 'approved') delivery.order = null;
-  if (!line.inCart) LAYER.tell({ t: `${line.name} taken off`, l: '', i: foodArt(line.id, 40), c: '', b: [['Undo', `gx-ds-line-undo:${line.id}`, 1]] }, 10000);
 });
 
 LAYER.act('ds-line-undo', (id) => {
@@ -520,7 +532,7 @@ function orderAnswer(order) {
     case 'placed': return `Your groceries come ${windowSpoken(order.window)}, from ${STORE.name}.`;
     case 'checkout': return `Not yet. Nothing is ordered until you tap Place order on ${STORE.name}’s page.`;
     case 'asking': return order.wait.answer === 'notNow' ? 'Susan said not now, so nothing is ordered.' : 'Not yet. Susan needs to OK it first.';
-    case 'approved': return 'Susan said yes. Tap Check out when you’re ready.';
+    case 'approved': return `Susan said yes. Tap ${CHECK_OUT} when you’re ready.`;
     case 'problem': return order.missing ? `You told me some groceries are missing from order ${STORE.orderNumber}.` : `You told me order ${STORE.orderNumber} didn’t come.`;
     default: return `${deliveryGlance().status}.`;
   }
@@ -582,14 +594,21 @@ LAYER.act('ds-help-site', (kind) => {
   const order = delivery.order;
   if (!order) return;
   order.help = kind === 'problem' ? 'problem' : 'cancel';
-  if (order.help === 'problem' && order.missing) {
-    showMissingReport(order);
+  if (order.help === 'problem') {
+    if (order.missing) showMissingReport(order);
+    else showNothingReport(order);
     return;
   }
   const label = order.help === 'problem' ? 'Report a problem' : 'Cancel order';
   showSite('account', { target: order.help === 'problem' ? 'hm-report' : 'hm-cancel', title: `Tap ${label}` });
   graceSays(`That happens on ${STORE.name}’s page. Tap ${label}.`);
 });
+
+function showNothingReport(order) {
+  order.help = 'problem';
+  showSite('nothing', { target: 'hm-report', title: 'Tap Send report' });
+  graceSays(`Tap Send report to tell ${STORE.name} nothing came.`);
+}
 
 function showMissingReport(order) {
   order.help = 'problem';
@@ -600,7 +619,7 @@ function showMissingReport(order) {
 
 LAYER.act('hm-fix', (kind) => {
   const order = delivery.order;
-  if (!order || site.page !== 'account') return;
+  if (!order || !['account', 'nothing'].includes(site.page)) return;
   if (kind === 'cancel' && order.stage === 'placed') {
     order.stage = 'cancelled';
     removeCalendarEvent();
@@ -651,7 +670,7 @@ LAYER.act('ds-came', (answer) => {
   order.missing = answer === 'some';
   delivery.view = 'order';
   if (order.missing) showMissingReport(order);
-  else openDelivery('order');
+  else showNothingReport(order);
 });
 
 LAYER.act('ds-settle', () => {
@@ -723,6 +742,11 @@ const HILLSIDE_PAGES = {
         return siteCard(siteHeading(`Order ${STORE.orderNumber}`), action, siteRow(itemsWord(order.lines.length), money(order.total)) + siteRow('Delivery', order.stage === 'placed' ? windowSpoken(order.window) : 'Delivered'));
       },
     },
+    nothing: {
+      title: 'Help · Hillside Market', path: '/help',
+      describe: () => `Report a problem with order ${STORE.orderNumber}; "Nothing came" is chosen. Targets: hm-report = Send report (Margaret taps it).`,
+      render: () => siteCard(siteHeading(`Order ${STORE.orderNumber}`), '', `<p class="gx-site-ask">What went wrong?</p><div class="srow gx-site-check" role="checkbox" aria-checked="true" aria-disabled="true"><span class="gx-site-box">${axi('check', 20, 3)}</span><span>Nothing came</span></div><div class="gx-site-action">${siteButton('Send report', 'gx-hm-fix:problem', 'hm-report', false, false)}</div>`),
+    },
     cancelled: {
       title: 'Order cancelled · Hillside Market', path: '/orders/' + STORE.orderNumber,
       describe: () => `Order ${STORE.orderNumber} is cancelled; she won't be charged. Targets: hm-cancelled.`,
@@ -764,7 +788,7 @@ LAYER.notice('ds-answer', {
   when: () => {
     const order = delivery.order;
     if (!order) return null;
-    if (order.stage === 'approved') return { t: 'Susan said yes', l: `Check out at ${STORE.name} when you’re ready.`, i: susan(56), b: [['Check out', 'gx-ds-open-order', 1]] };
+    if (order.stage === 'approved') return { t: 'Susan said yes', l: `Check out at ${STORE.name} when you’re ready.`, i: susan(56), b: [[CHECK_OUT, 'gx-ds-open-order', 1]] };
     if (order.stage === 'asking' && order.wait.answer === 'notNow') return { t: 'Susan said not now to the groceries', i: susan(56), b: LAYER.need('calling') ? [['Video call Susan', 'gx-ds-call-susan', 1]] : [] };
     return null;
   },
@@ -845,7 +869,7 @@ function onlyYouPlace() {
   openDelivery('shop');
   const needsOk = overLimit() && orderStage() !== 'approved';
   X.guide = { target: needsOk ? 'ds-ask-susan' : 'ds-checkout', kind: 'point' };
-  return needsOk ? 'Only you can place the order. Tap Ask Susan to OK it first.' : 'Only you can place the order. Tap Check out, then Place order when it looks right.';
+  return needsOk ? 'Only you can place the order. Tap Ask Susan to OK it first.' : `Only you can place the order. Tap ${CHECK_OUT}, then Place order when it looks right.`;
 }
 
 function addAfterPlaced(lower) {
@@ -865,7 +889,7 @@ function addToList(lower) {
     openDelivery('shop');
     delivery.showMore = true;
     X.guide = { target: 'ds-add-more', kind: 'point', title: 'Tap what you need' };
-    return 'What should I add? Tap it under Add more.';
+    return 'What should I add? Tap it under Add to your list.';
   }
   const fresh = named.filter((line) => !line.inCart);
   const already = named.filter((line) => line.inCart);
@@ -876,9 +900,26 @@ function addToList(lower) {
   const said = [
     fresh.length ? `I added ${namesWords(fresh.map((line) => line.name.toLowerCase()))}.` : '',
     already.length ? `${withCapitalFirst(namesWords(already.map((line) => line.name.toLowerCase())))} ${already.length > 1 ? 'are' : 'is'} already on your list.` : '',
-    `Your list has ${itemsWord(cartLines().length)}, ${money(cartTotal())}. Tap ${overLimit() ? 'Ask Susan to OK it' : 'Check out'} when you’re ready.`,
+    `Your list has ${itemsWord(cartLines().length)}, ${money(cartTotal())}. Tap ${overLimit() ? 'Ask Susan to OK it' : CHECK_OUT} when you’re ready.`,
   ];
   return said.filter(Boolean).join(' ');
+}
+
+const TAKE_OFF = /\b(take|remove|off|don.?t need|no more)\b/;
+
+function takeOffList(lower) {
+  if (!TAKE_OFF.test(lower)) return null;
+  const named = cartLines().filter((line) => new RegExp(`\\b${line.name.toLowerCase().replace(/(e?s)$/, '')}`).test(lower));
+  if (!named.length) return null;
+  named.forEach((line) => takeOff(line));
+  openDelivery('shop');
+  return `I took ${namesWords(named.map((line) => line.name.toLowerCase()))} off. Your list has ${itemsWord(cartLines().length)}, ${money(cartTotal())}.`;
+}
+
+function takeOff(line) {
+  line.inCart = false;
+  if (delivery.order && delivery.order.stage === 'approved') delivery.order = null;
+  LAYER.tell({ t: `${line.name} taken off`, l: '', i: foodArt(line.id, 40), c: '', b: [['Undo', `gx-ds-line-undo:${line.id}`, 1]] }, 10000);
 }
 
 function cancelAnswer() {
@@ -890,14 +931,18 @@ function cancelAnswer() {
   }
   if (stage === 'asking' && !delivery.order.wait.answer) {
     openDelivery('order');
-    X.guide = { target: 'cosign-cancel', kind: 'point', title: 'Tap Cancel this request' };
-    return 'Nothing is ordered. To stop asking Susan, tap Cancel this request.';
+    X.guide = { target: 'cosign-cancel', kind: 'point', title: 'Tap Stop asking Susan' };
+    return 'Nothing is ordered. To stop asking Susan, tap Stop asking Susan.';
   }
   if (['unconfirmed', 'came', 'problem'].includes(stage)) return 'Your groceries were already delivered, so there’s nothing to cancel.';
   return 'You haven’t ordered any groceries, so there’s nothing to cancel.';
 }
 
 LAYER.canned((lower) => {
+  if (S.view === 'delivery' && delivery.view === 'shop' && setup.delivery.groceries) {
+    if (/^\W*add something\W*$/.test(lower)) return addToList('add');
+    if (/^\W*check out\W*$/.test(lower)) return onlyYouPlace();
+  }
   if (/\b(ride|rides|car|taxi|cab|lift|drive me)\b/.test(lower) || /\bremind(er)?\b/.test(lower)) return null;
   if (/\bcancel\b/.test(lower) && /\b(grocer|order|shopping|milk|eggs|delivery)/.test(lower)) return cancelAnswer();
   if (setup.delivery.groceries && [null, 'approved', 'checkout'].includes(orderStage()) && (ASKS_PLACE.test(lower) || (SAYS_YES.test(lower) && S.view === 'delivery' && delivery.view === 'shop' && cartLines().length))) return onlyYouPlace();
@@ -911,15 +956,17 @@ LAYER.canned((lower) => {
       return orderAnswer(delivery.order);
     }
     if (ASKS_WHEN.test(lower)) return LAYER.withChips(cartLines().length ? `You haven’t ordered groceries yet. Your list has ${listWords()}. Shall I open it?` : 'You haven’t ordered groceries yet, and your list is empty. Shall I open it?', ['Open my groceries']);
+    const takenOff = takeOffList(lower);
+    if (takenOff) return takenOff;
     if (/\b(add|put|need|get|buy)\b/.test(lower)) {
       const added = addToList(lower);
       if (added) return added;
     }
     openDelivery('shop');
-    if (!cartLines().length) return `Your list is empty. Tap what you need, then Check out.`;
+    if (!cartLines().length) return `Your list is empty. Tap what you need, then ${CHECK_OUT}.`;
     const needsOk = overLimit();
     X.guide = { target: needsOk ? 'ds-ask-susan' : 'ds-checkout', kind: 'point' };
-    return `Here’s your list: ${listWords()}, ${money(cartTotal())}. ${needsOk ? 'Tap Ask Susan to OK it.' : 'Tap Check out.'}`;
+    return `Here’s your list: ${listWords()}, ${money(cartTotal())}. ${needsOk ? 'Tap Ask Susan to OK it.' : `Tap ${CHECK_OUT}.`}`;
   }
   if (/\b(refill|pharmacy|pills? (are|is) running)/.test(lower)) {
     if (!setup.delivery.pharmacy) return LAYER.notSetUpSaid('pharmacy');

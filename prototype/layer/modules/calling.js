@@ -34,7 +34,6 @@ const LEVELS = [
 const RELATION = { Susan: 'Your daughter', David: 'Your son', Lily: 'Your granddaughter' };
 const AWAY = ['Lily'];
 const HELPERS = ['Susan', 'David'];
-const WHOLE_SCREEN_HIDDEN = ['PasswordsScreen', 'BenefitsScreen', 'AccessSettings', 'DocumentScreen', 'PrivateScreen'];
 const FINAL_WORDS = /^(submit|sign in|book ride|check out|hire|go to|place order|pay|send|approve|allow|delete|share my screen|let \w+ help|answer|end call|cancel order|cancel ride|cancel visit|report a problem|keep it)/i;
 const HER_ANSWERS = /^(ask susan|i did it|not today|yes|no|no, nothing came|some are missing|take it off|they’ve left)\b/i;
 const FINAL_TARGETS = /^(submit|signin|password|username|share-yes|allow-level|call-answer)/;
@@ -261,11 +260,12 @@ function ringAloud() {
   startRing();
 }
 
-function missedFrom(name) {
+function missedFrom(name, declined) {
   stopRing();
   calling.serial += 1;
   calling.call = null;
-  calling.missed = { who: name, at: minutesNow(), seen: false };
+  restoreGrace();
+  calling.missed = { who: name, at: minutesNow(), seen: false, declined: !!declined };
   calling.missedSaid = false;
 }
 
@@ -437,6 +437,10 @@ function clearTold(title) {
   if (X.ntc && X.ntc.t === title) G.notice(null, 0);
 }
 
+function askBeforeHelpingAgain(share) {
+  if (!isManagedHelper(share.by)) share.asked = 'see';
+}
+
 function giveBackNotice(name) {
   clearTold(`${name} is tapping`);
   if (!calling.graceWasPaused) return;
@@ -459,7 +463,7 @@ function screenKindOf() {
   return 'OrdinaryScreen';
 }
 
-const screenHidden = () => S.view !== 'browser' && WHOLE_SCREEN_HIDDEN.includes(screenKindOf());
+const screenHidden = () => LAYER.isProtected();
 
 function isTabletOnly(element) {
   if (!element) return true;
@@ -580,6 +584,7 @@ const helper = {
     const share = calling.share;
     if (!share || !share.control) return;
     share.control = false;
+    askBeforeHelpingAgain(share);
     calling.pointer = null;
     giveBackNotice(share.by);
   },
@@ -600,6 +605,11 @@ const helper = {
   suggestsPhoto: () => {
     calling.proposedPhoto = true;
   },
+  withdrawsPhoto: () => {
+    calling.proposedPhoto = false;
+    if (calling.photoStep === 'proposed') calling.photoStep = null;
+  },
+  suggestedPhoto: (size) => `<span class="a-av" style="width:${size}px;height:${size}px">${portrait('face')}</span>`,
 };
 
 function cardBody(ctx) {
@@ -610,11 +620,13 @@ function cardBody(ctx) {
   return `<div class="gx-call-card-faces${ctx.compact ? ' gx-call-card-compact' : ''}">${faces}</div>${visit ? LAYER.ui.quietLine(`Video visit with ${visit.video} · ${tLab(visit.start)}`, 'video') : ''}`;
 }
 
+const missedTitle = (missed) => (missed.declined ? `${missed.who} called · ${tLab(missed.at)}` : `Missed call from ${missed.who} · ${tLab(missed.at)}`);
+
 function cardStatus(ctx) {
   const current = calling.call;
   if (ctx.online && current && current.phase === 'live') return `On a call with ${listWords(current.members)}`;
   if (ctx.online && current && (current.phase === 'calling' || current.phase === 'ringing') && current.direction === 'out') return `Calling ${current.who}…`;
-  if (calling.missed) return `Missed call from ${calling.missed.who} · ${tLab(calling.missed.at)}`;
+  if (calling.missed) return missedTitle(calling.missed);
   const visit = todaysVisit();
   if (visit && ctx.compact) return `Video visit with ${visit.video} at ${tLab(visit.start)}`;
   return listWords(callable());
@@ -635,7 +647,7 @@ function faceLine(name) {
   const visit = todaysVisit();
   if (!X.online) return name === GRACE_HELP ? 'Needs the internet' : '';
   if (name === GRACE_HELP) return calling.helpStaffed ? 'Help with the tablet' : `Closed now · ${helpOpensWords()}`;
-  if (missed) return `Missed call ${tLab(calling.missed.at)}`;
+  if (missed) return `${calling.missed.declined ? 'Called' : 'Missed call'} ${tLab(calling.missed.at)}`;
   return visit && visit.video === name ? `Visit at ${tLab(visit.start)}` : '';
 }
 
@@ -644,7 +656,7 @@ function faceButton(name) {
   const unstaffed = name === GRACE_HELP && !calling.helpStaffed;
   const off = unstaffed || !X.online;
   const line = faceLine(name);
-  const label = !X.online ? `${name}: video calls need the internet` : unstaffed ? `${name}: closed now, ${helpOpensWords()}` : missed ? `Video call ${name}. Missed call at ${tLab(calling.missed.at)}` : `Video call ${name}`;
+  const label = !X.online ? `${name}: video calls need the internet` : unstaffed ? `${name}: closed now, ${helpOpensWords()}` : missed ? `Video call ${name}. ${calling.missed.declined ? 'Called' : 'Missed call'} at ${tLab(calling.missed.at)}` : `Video call ${name}`;
   return `<button class="gx-call-face${X.online ? '' : ' gx-call-face-off'}" data-ax="gx-call-place:${esc(name)}" data-t="call-${esc(name.replace(/\s+/g, '-'))}" aria-label="${esc(label)}"${off ? ' aria-disabled="true"' : ''}><span class="gx-call-ring">${avatarOf(name, 200)}</span><span class="gx-call-face-name">${esc(name)}</span>${line ? `<span class="gx-call-face-line">${esc(line)}</span>` : ''}</button>`;
 }
 
@@ -669,7 +681,7 @@ LAYER.view('video', {
   render: videoApp,
   state: () => {
     if (!calling.setUp) return 'Video calling: not set up.';
-    const missed = calling.missed ? ` Missed call from ${calling.missed.who} at ${tLab(calling.missed.at)}.` : '';
+    const missed = calling.missed ? ` ${missedTitle(calling.missed)}.` : '';
     return `Video calling: Margaret can call ${listWords(callable()) || 'no one yet'}, and Grace Help for help with the tablet.${missed}`;
   },
 });
@@ -735,10 +747,10 @@ function stage() {
 function incomingScreen() {
   const current = calling.call;
   if (!current || current.phase !== 'incoming' || current.quiet) return '';
-  const line = current.wantsScreen === 'help' ? 'wants to see and help on your screen' : current.wantsScreen ? 'wants to see your screen' : 'Video call';
+  const line = current.wantsScreen === 'help' ? 'wants to help on your screen' : current.wantsScreen ? 'wants to see your screen' : 'Video call';
   const notNow = `<button class="a-btn warn" data-ax="gx-call-decline" data-t="call-decline">${axi('callEnd', 26, 2.2)}Not now</button>`;
   const yes = current.wantsScreen
-    ? `<span class="gx-call-incoming-yes"><button class="a-btn" data-ax="gx-call-answer" data-t="call-answer" data-final>${axi('video', 26, 2.2)}Just talk</button><button class="a-btn prom" data-ax="gx-call-answer-share" data-t="call-answer-share" data-final>${axi('screenShare', 26, 2.2)}Share my screen</button></span>`
+    ? `<span class="gx-call-incoming-yes"><button class="a-btn" data-ax="gx-call-answer" data-t="call-answer" data-final>${axi('video', 26, 2.2)}Just talk</button><button class="a-btn prom" data-ax="gx-call-answer-share" data-t="call-answer-share" data-final>${axi('screenShare', 26, 2.2)}${current.wantsScreen === 'help' ? `Let ${esc(current.who)} help` : 'Share my screen'}</button></span>`
     : `<button class="a-btn prom" data-ax="gx-call-answer" data-t="call-answer" data-final>${axi('video', 26, 2.2)}Answer</button>`;
   return `<div class="gx-call-incoming" role="dialog" aria-modal="true" aria-labelledby="gxIncomingName"><div class="gx-call-incoming-who"><span class="gx-call-wait-face"><span class="gx-call-rings" aria-hidden="true"><i></i><i></i><i></i></span>${avatarOf(current.who, 200)}</span><h2 id="gxIncomingName">${esc(current.who)}</h2><p>${esc(line)}</p></div><div class="gx-call-incoming-btns${current.wantsScreen ? ' gx-call-three' : ''}">${notNow}${yes}</div></div>`;
 }
@@ -796,8 +808,8 @@ function consentSheet() {
   const name = share.by;
   const helps = share.asked === 'help' || share.wantsControl;
   if (share.phase === 'countdown') return `<div class="gx-call-consent">${avatarOf(name, 160)}</div><h2 class="a-h">${esc(name)} will see your screen</h2><p class="a-s">Starts by itself in ${share.left} seconds</p><div class="a-btns"><button class="a-btn" data-ax="gx-share-no" data-t="share-no">Not now</button></div>`;
-  const title = share.wantsControl || (name === GRACE_HELP && helps) ? `${name} wants to help on your screen` : helps ? `${name} wants to see and help on your screen` : `${name} wants to see your screen`;
-  const yes = share.wantsControl || (name === GRACE_HELP && helps) ? `Let ${name === GRACE_HELP ? 'them' : name} help` : 'Share my screen';
+  const title = helps ? `${name} wants to help on your screen` : `${name} wants to see your screen`;
+  const yes = helps ? `Let ${name === GRACE_HELP ? 'them' : name} help` : 'Share my screen';
   return `<div class="gx-call-consent">${avatarOf(name, 160)}</div><h2 class="a-h">${esc(title)}</h2><div class="a-btns"><button class="a-btn prom" data-ax="gx-share-yes" data-t="share-yes" data-final>${esc(yes)}</button><button class="a-btn" data-ax="gx-share-no" data-t="share-no">Not now</button></div>`;
 }
 
@@ -818,7 +830,7 @@ LAYER.dialog('your-photo', photoDialog);
 
 LAYER.notice('missed-call', {
   order: 10,
-  when: () => (calling.missed && !calling.missed.seen && !calling.call && S.view !== 'video' ? { i: avatarOf(calling.missed.who, 56), c: '', t: `Missed call from ${calling.missed.who} · ${tLab(calling.missed.at)}`, b: [[`Video call ${calling.missed.who}`, `gx-call-place:${calling.missed.who}`, 1]], x: 'gx-call-missed-seen' } : null),
+  when: () => (calling.missed && !calling.missed.seen && !calling.call && S.view !== 'video' ? { i: avatarOf(calling.missed.who, 56), c: '', t: missedTitle(calling.missed), b: [[`Video call ${calling.missed.who}`, `gx-call-place:${calling.missed.who}`, 1]], x: 'gx-call-missed-seen' } : null),
 });
 LAYER.notice('quiet-call', {
   order: 5,
@@ -836,12 +848,17 @@ LAYER.act('call-missed-seen', () => {
   if (calling.missed) calling.missed.seen = true;
 });
 LAYER.act('call-ask-grace', () => {
-  LAYER.grace('Who would you like to call?');
+  const current = calling.call;
+  LAYER.grace(current && current.direction === 'out' && RINGING.includes(current.phase) ? `You’re calling ${current.who} now. To call someone else, tap End call first.` : 'Who would you like to call?');
 });
 LAYER.act('call-decline', () => {
   const current = calling.call;
   const companion = LAYER.need('companion');
   if (current && current.direction === 'in' && current.who === 'Susan' && companion && companion.callDeclined) companion.callDeclined();
+  if (current && current.phase === 'incoming') {
+    missedFrom(current.who, true);
+    return;
+  }
   stopRing();
   endCall();
 });
@@ -1059,6 +1076,7 @@ addEventListener('pointerdown', (event) => {
   const share = calling.share;
   if (!share || !share.control || !event.isTrusted || !event.target.closest('#screen') || event.target.closest('.gx-call-top')) return;
   share.control = false;
+  askBeforeHelpingAgain(share);
   calling.pointer = null;
   giveBackNotice(share.by);
   G.render();
@@ -1114,7 +1132,7 @@ const APP_TASK = /\b(need|book|order|refill|find|open|show|play|watch|remind|wri
 function busyRinging(lower) {
   const current = calling.call;
   if (!current || !RINGING.includes(current.phase) || !APP_TASK.test(lower) || /\b(call|answer|hang up|not now)\b/.test(lower)) return null;
-  return current.phase === 'incoming' ? `${current.who} is calling. Tap Answer or Not now first, and then I’ll help with that.` : `You’re calling ${current.who} now. I’ll help with that when the call ends.`;
+  return current.phase === 'incoming' ? `${current.who} is calling. Tap Answer or Not now first, and then I’ll help with that.` : `You’re calling ${current.who} now. Ask me again when the call ends.`;
 }
 
 LAYER.canned((lower) => busyRinging(lower) || voiceCall(lower));
@@ -1150,7 +1168,7 @@ LAYER.apply('call', (value) => {
 });
 
 LAYER.rule('*', 'VIDEO CALLING: Margaret can video call Susan, David and Lily, and "Grace Help" for help with the tablet. Ring someone only when Margaret herself names them in this message ("call Susan", "add David"): put "call":{"action":"call","who":"Susan"} (or "action":"add" during a call) in your answer. If the name matches no one or more than one person, ask "Which one?" and leave "call" out. "call":{"action":"stop sharing"} stops sharing her screen and "call":{"action":"end"} ends the call, only when she asks. Never ring anyone on your own. Never claim a call connected; the screen shows it.');
-LAYER.rule('*', 'SHARING HER SCREEN: Susan or David may ask to see her screen during a call. Only Margaret answers with her own tap on "Share my screen" or "Not now". The top-centre pill "Stop sharing" ends it at any time. Her passwords, documents, benefits and the People who help page are hidden from them; on websites only password and card fields are hidden. A helper can never tap Submit, Book, Hire, Check out or an Allow button for her.');
+LAYER.rule('*', 'SHARING HER SCREEN: Susan or David may ask to see her screen during a call. Only Margaret answers with her own tap on "Share my screen" (or "Let Susan help" when they ask to help) or "Not now". The top-centre pill "Stop sharing" ends it at any time. When she touches her screen she takes control back, and they must ask again. Private screens are hidden whole: her passwords, documents, benefits, the People who help page, a website’s payment and review pages and password keyboard, and anything else marked private; on other website pages only password and card fields are hidden. A helper can never tap Submit, Book, Hire, Check out or an Allow button for her.');
 LAYER.rule('video', 'The Video calling screen shows a face for each person; tapping a face calls them. Point at a face with guide target "call-Susan", "call-David", "call-Lily" or "call-Grace-Help".');
 
 LAYER.scenario('Susan calls', () => helper.calls('Susan', false));
@@ -1164,6 +1182,7 @@ LAYER.canned((lower) => {
 });
 
 LAYER.protect(() => !!calling.photoStep);
+LAYER.protect(() => S.view === 'settings' && X.set.page === 'People who help');
 
 function helperButtons() {
   const current = calling.call;
