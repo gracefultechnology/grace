@@ -33,9 +33,11 @@ const PLACES = {
   susan: { label: 'Susan’s house', spot: 'Susan’s house', person: 'Susan', glyph: 'home', at: [1000, 110], trip: 41, low: 58, high: 66, back: [58, 66], match: /susan/i },
 };
 const WHERE_TO = ['library', 'pharmacy', 'market', 'susan'];
-const LIVE = ['coming', 'here', 'onWay', 'booking', 'asking', 'notNow', 'refused', 'noCar', 'booked', 'arrived'];
+const LIVE = ['coming', 'here', 'onWay', 'booking', 'asking', 'notNow', 'refused', 'noCar', 'left', 'booked', 'arrived'];
 const STUCK = ['refused', 'noCar'];
 const STUCK_NEEDS_SUSAN_MINUTES = 10;
+const WAIT_MINUTES = 5;
+const ANOTHER_CAR_MINUTES = 6;
 
 const rides = {
   setUp: true,
@@ -48,6 +50,7 @@ const rides = {
   nextId: 1,
   nextRef: 0,
   offlineAt: null,
+  walkedAway: [],
 };
 
 const nowMinutes = () => {
@@ -63,7 +66,7 @@ const whenWords = (day, minutes) => `${dayName(day)} ${tLab(minutes)}`;
 const minutesWords = (count) => `${count} ${count === 1 ? 'minute' : 'minutes'}`;
 const concierge = () => LAYER.need('concierge');
 const limitDollars = () => (concierge() ? concierge().spendLimitCents('rides') / 100 : 50);
-const limitLine = () => (limitDollars() === 0 ? 'Susan OKs every ride.' : `Rides over ${money(limitDollars())} need Susan’s OK.`);
+const limitLine = () => (limitDollars() === 0 ? 'Susan OKs every ride first.' : `Over ${money(limitDollars())}, so Susan OKs it first.`);
 const COME_HOME = 'When you’re ready to come home, tell Grace or Susan.';
 const quietHours = () => {
   const hour = new Date().getHours();
@@ -102,7 +105,7 @@ function appointmentsAhead() {
 }
 
 function needsNoCar(event) {
-  return event.getThere === 'caregiver' || event.getThere === 'self';
+  return event.getThere === 'caregiver' || event.getThere === 'self' || event.driveAsk === 'asking';
 }
 
 function rideForEvent(eventId) {
@@ -130,6 +133,7 @@ function arriveAt(trip) {
 }
 
 function fareOf(trip) {
+  if (trip.another) return { low: trip.another, high: trip.another, about: trip.another, both: false, laterHome: false };
   const place = placeOf(trip);
   const both = trip.home === 'at';
   const low = place.low + (both ? place.back[0] : 0);
@@ -151,6 +155,7 @@ function stuckTooLong(ride) {
 }
 
 function companionLine(ride) {
+  if (!rides.setUp) return null;
   if (ride.phase === 'arrived' && sameD(ride.arrivedDay, D0)) return { title: `${LAYER.her()} arrived at ${placeOf(ride).label}`, detail: tLab(ride.arrivedAt) };
   if (STUCK.includes(ride.phase) && !stuckTooLong(ride)) return { title: `Ride to ${placeOf(ride).label}`, detail: `${ride.phase === 'noCar' ? 'No car came' : `${ride.vendor} can’t take it`} · ${LAYER.her()} is choosing`, stuck: true };
   if (!['coming', 'here', 'onWay'].includes(ride.phase) || ride.cancelling) return null;
@@ -158,6 +163,7 @@ function companionLine(ride) {
 }
 
 function pickupWords(trip) {
+  if (trip.another) return `In about ${ANOTHER_CAR_MINUTES} minutes`;
   return trip.now ? 'Now' : whenWords(trip.day, trip.pickup);
 }
 
@@ -188,6 +194,7 @@ function statusOf(ride) {
     case 'notNow': return 'Susan said not now';
     case 'refused': return 'Ride not booked';
     case 'noCar': return 'No car came';
+    case 'left': return `${VENDORS[ride.vendor].driver} left`;
     case 'arrived': return `Got there ${tLab(ride.arrivedAt)}`;
     default: { const unknown = ride.phase; throw Error(`rides: no status for ${unknown}`); }
   }
@@ -403,12 +410,13 @@ function rideCardBody(ride) {
   const toPlace = cardRow(markHtml(place, 56), place.label, place.spot === place.label ? '' : place.spot, target);
   switch (ride.phase) {
     case 'coming': return cardMap({ to: place.at, car: 'approach', eta: ride.eta }, 236) + driverRow(ride, false, target);
-    case 'here': return driverRow(ride, true, target) + LAYER.ui.quietLine(`${VENDORS[ride.vendor].driver} is outside.`, 'car');
+    case 'here': return driverRow(ride, true, target) + LAYER.ui.quietLine(`${VENDORS[ride.vendor].driver} is ${ride.needsMinute ? 'waiting ' : ''}outside.`, 'car');
     case 'onWay': return cardMap({ to: place.at, car: ride.progress }, 236) + toPlace;
     case 'booked': return bookedRows(ride, place);
     case 'asking': return cardRow(LAYER.avatar('Susan', 56), `Ride to ${place.label}`, `${pickupWords(ride)} · About ${money(fareOf(ride).about)}`, target);
     case 'refused': return toPlace + LAYER.ui.quietLine(`${ride.vendor} can’t take this ride.`, 'alert');
     case 'noCar': return toPlace + LAYER.ui.quietLine('Another car can come in 6 minutes.', 'alert');
+    case 'left': return toPlace + LAYER.ui.quietLine(`${VENDORS[ride.vendor].driver} left without you. No charge yet.`, 'alert');
     default: return toPlace;
   }
 }
@@ -551,7 +559,7 @@ function homeHtml() {
 }
 
 function stateMark(ride) {
-  const icon = ['booked', 'arrived'].includes(ride.phase) ? 'check' : ['refused', 'noCar', 'notNow'].includes(ride.phase) ? 'alert' : 'car';
+  const icon = ['booked', 'arrived'].includes(ride.phase) ? 'check' : ['refused', 'noCar', 'left', 'notNow'].includes(ride.phase) ? 'alert' : 'car';
   return `<span class="gx-rides-mark" style="width:56px;height:56px" aria-hidden="true">${axi(icon, 26, icon === 'check' ? 2.6 : 2.2)}</span>`;
 }
 
@@ -595,9 +603,19 @@ function cancelButton(ride) {
   return `<button class="a-btn warn" data-ax="gx-rides-cancel:${ride.id}" data-t="rides-cancel">${axi('x', 22, 2.2)}Cancel ride</button>`;
 }
 
+const anotherFare = (ride) => placeOf(ride).high + 2;
+const otherVendor = (ride) => (ride.vendor === 'Uber' ? 'Lyft' : 'Uber');
+
 function againButton(ride) {
-  const place = placeOf(ride);
-  return `<button class="a-btn prom gx-rides-final" data-ax="gx-rides-again:${ride.id}" data-t="rides-again" data-final>${axi('car', 24, 2.2)}Get another car · About ${money(place.high + 2)}</button>`;
+  return `<button class="a-btn prom gx-rides-final" data-ax="gx-rides-again:${ride.id}" data-t="rides-again" data-final>${axi('car', 24, 2.2)}Book ride · About ${money(anotherFare(ride))}</button>`;
+}
+
+function anotherButton(ride) {
+  return `<button class="a-btn prom" data-ax="gx-rides-another:${ride.id}" data-t="rides-another">${axi('car', 24, 2.2)}Get another car · About ${money(anotherFare(ride))}</button>`;
+}
+
+function videoSusanButton() {
+  return LAYER.need('calling') ? `<button class="a-btn" data-ax="gx-rides-call-susan">${axi('video', 24, 2.2)}Video call Susan</button>` : '';
 }
 
 function driverPanel(ride) {
@@ -635,14 +653,16 @@ function rideHtml(ride) {
       const buttons = ride.waitLong
         ? `<button class="a-btn prom" data-ax="gx-rides-call-susan">${axi('video', 24, 2.2)}Video call Susan</button><button class="a-btn" data-ax="gx-rides-go-home">Close</button>`
         : `<button class="a-btn prom" data-ax="gx-rides-go-home">Close</button>`;
-      return centred(LAYER.avatar('Susan', 112), heading, quietLine, `${summaryRow(ride)}${buttons}<button class="a-btn warn" data-ax="gx-rides-withdraw:${ride.id}" data-t="rides-withdraw">Cancel ride</button>`);
+      return centred(LAYER.avatar('Susan', 112), heading, quietLine, `${summaryRow(ride)}${buttons}<button class="a-btn warn" data-ax="gx-rides-withdraw:${ride.id}" data-t="rides-withdraw">Cancel this request</button>`);
     }
     case 'notNow':
       return centred(LAYER.avatar('Susan', 112), 'Susan said not now', [esc(`The ride to ${place.label} isn’t booked.`)], `<button class="a-btn prom" data-ax="gx-rides-call-susan">${axi('video', 24, 2.2)}Video call Susan</button>`);
     case 'refused':
-      return centred(stateArt('alert', 'warn'), 'Ride not booked', [esc(`${ride.vendor} can’t take this ride. Another company can.`)], againButton(ride));
+      return centred(stateArt('alert', 'warn'), 'Ride not booked', [esc(`${ride.vendor} can’t take this ride. ${otherVendor(ride)} can, for about ${money(anotherFare(ride))}.`)], againButton(ride));
     case 'noCar':
-      return centred(stateArt('car', 'warn'), 'No car came', ['Another car can come in 6 minutes.'], `${againButton(ride)}${LAYER.need('calling') ? `<button class="a-btn" data-ax="gx-rides-call-susan">${axi('video', 24, 2.2)}Video call Susan</button>` : ''}`);
+      return centred(stateArt('car', 'warn'), 'No car came', [`Another car can come in ${ANOTHER_CAR_MINUTES} minutes.`], `${anotherButton(ride)}${videoSusanButton()}`);
+    case 'left':
+      return centred(stateArt('car', 'warn'), `${vendor.driver} left without you`, ['No charge yet.'], `${anotherButton(ride)}${videoSusanButton()}`);
     case 'booking':
       return split(`<div class="gx-rides-status">${LAYER.ui.spinner()}<h2 class="a-h">Booking your ride…</h2></div><p class="a-s">Waiting for an answer. Nothing is booked yet.</p>${factRow({ icon: 'clock', label: 'Pickup', value: pickupWords(ride) })}<div class="gx-rides-fill"></div><div class="a-btns"><button class="a-btn" data-ax="gx-rides-stop:${ride.id}" data-t="rides-stop">${axi('x', 22, 2.2)}Cancel</button></div>`, { to: place.at });
     case 'booked':
@@ -650,7 +670,7 @@ function rideHtml(ride) {
     case 'coming':
       return split(`<div class="gx-rides-eta" role="img" aria-label="${esc(`Car comes in ${minutesWords(ride.eta)}`)}"><b>${ride.eta}</b><span>${ride.eta === 1 ? 'minute' : 'minutes'}</span></div><p class="a-b">${esc(`Your car comes at ${tLab(ride.pickup)}.`)}</p>${driverPanel(ride)}${factRow({ icon: 'flag', label: 'Arrive', value: tLab(ride.arrive) })}<div class="gx-rides-fill"></div><div class="a-btns">${cancelButton(ride)}</div>`, { to: place.at, car: 'approach', eta: ride.eta });
     case 'here':
-      return split(`<div class="gx-rides-status"><span class="gx-rides-ok">${axi('car', 30, 2.2)}</span><h2 class="a-h">Your car is here</h2></div><p class="a-b">${esc(ride.comingOut ? (ride.outDelivered ? `${vendor.driver} knows you’re coming.` : `${vendor.driver} is outside.`) : ride.needsMinute ? `${vendor.driver} waits about 5 minutes.` : `${vendor.driver} is outside.`)}</p>${driverPanel(ride)}<div class="gx-rides-fill"></div><div class="a-btns">${ride.comingOut ? '' : outButtons(ride)}${cancelButton(ride)}</div>`, { to: place.at, car: 'here' });
+      return split(`<div class="gx-rides-status"><span class="gx-rides-ok">${axi('car', 30, 2.2)}</span><h2 class="a-h">Your car is here</h2></div><p class="a-b">${esc(ride.comingOut ? (ride.outDelivered ? `${vendor.driver} knows you’re coming.` : `${vendor.driver} is outside.`) : ride.lastMinute ? `${vendor.driver} can wait about 1 more minute.` : ride.needsMinute ? `${vendor.driver} is waiting outside.` : `${vendor.driver} is outside.`)}</p>${driverPanel(ride)}<div class="gx-rides-fill"></div><div class="a-btns">${ride.comingOut ? '' : outButtons(ride)}${cancelButton(ride)}</div>`, { to: place.at, car: 'here' });
     case 'onWay':
       return split(`<div class="gx-rides-status"><span class="gx-rides-ok">${axi('car', 30, 2.2)}</span><h2 class="a-h">On the way</h2></div>${factRow({ icon: 'flag', label: 'Arrive', value: tLab(ride.arrive) })}${homeLegRow(ride)}`, { to: place.at, car: ride.progress });
     case 'arrived':
@@ -769,10 +789,11 @@ function outButtons(ride) {
 }
 
 function hereSheet() {
-  const ride = rides.list.find((candidate) => candidate.phase === 'here' && !candidate.comingOut && !candidate.needsMinute && !candidate.cancelling);
+  const ride = rides.list.find((candidate) => candidate.phase === 'here' && !candidate.comingOut && (!candidate.needsMinute || candidate.lastMinute) && !candidate.cancelling);
   if (!ride || (S.view === 'rides' && G.isOnline() && rides.screen && rides.screen.name === 'ride' && rides.screen.id === ride.id)) return '';
   const vendor = VENDORS[ride.vendor];
-  return `<div class="gx-rides-sheet-head"><span class="gx-rides-art gx-rides-art-ok">${axi('car', 40, 2.2)}</span><h3 class="a-h gx-rides-dlg-title">Your car is here</h3></div><div class="a-b gx-rides-dlg-line">${esc(`${vendor.driver} is outside in a ${vendor.colour} ${vendor.car}.`)}</div><div class="gx-rides-sheet-plate"><span class="gx-rides-plate">${esc(vendor.plate)}</span></div><div class="a-btns gx-rides-btns">${outButtons(ride)}</div>`;
+  const line = ride.lastMinute ? `${vendor.driver} can wait about 1 more minute.` : `${vendor.driver} is outside in a ${vendor.colour} ${vendor.car}, to take you to ${placeOf(ride).label}.`;
+  return `<div class="gx-rides-sheet-head"><span class="gx-rides-art gx-rides-art-ok">${axi('car', 40, 2.2)}</span><h3 class="a-h gx-rides-dlg-title">Your car is here</h3></div><div class="a-b gx-rides-dlg-line">${esc(line)}</div><div class="gx-rides-sheet-plate"><span class="gx-rides-plate">${esc(vendor.plate)}</span></div><div class="a-btns gx-rides-btns">${outButtons(ride)}<button class="a-btn gx-rides-quiet" data-ax="gx-rides-cancel-ask:${ride.id}" data-t="rides-cancel">Cancel ride</button></div>`;
 }
 
 function videoCallSusan() {
@@ -817,6 +838,8 @@ function endWithVendor(ride, kind, answered) {
 function bookDraft(by) {
   const draft = rides.draft;
   if (!draft || !draft.quote) return null;
+  rides.walkedAway = [];
+  if (draft.replaces && rideById(draft.replaces)) removeRide(draft.replaces);
   const ride = newRide(draft, by);
   rides.draft = null;
   rides.screen = { name: 'ride', id: ride.id };
@@ -858,7 +881,7 @@ LAYER.view('rides', { title: 'Rides', icon: 'car', render, header, state: descri
 LAYER.dialog('rides', dialogHtml);
 LAYER.sheet('rides-here', { rank: 1, render: hereSheet });
 
-const FAILED = ['refused', 'noCar', 'notNow'];
+const FAILED = ['refused', 'noCar', 'left', 'notNow'];
 
 let seenFailure = null;
 
@@ -999,7 +1022,8 @@ LAYER.act('rides-book', () => {
 LAYER.act('rides-again', (id) => {
   const ride = rideById(id);
   if (!ride) return;
-  ride.vendor = 'Lyft';
+  ride.another = anotherFare(ride);
+  ride.vendor = otherVendor(ride);
   ride.now = true;
   ride.day = D0;
   ride.pickup = nowMinutes() + 6;
@@ -1011,6 +1035,22 @@ LAYER.act('rides-again', (id) => {
 });
 LAYER.act('rides-cancel', (id) => {
   rides.dialog = { cancel: Number(id) };
+});
+LAYER.act('rides-cancel-ask', (id) => {
+  const ride = rideById(id);
+  if (!ride) return;
+  if (S.view !== 'rides') LAYER.open('rides');
+  rides.screen = { name: 'ride', id: ride.id };
+  rides.dialog = { cancel: ride.id };
+  X._key = null;
+});
+LAYER.act('rides-another', (id) => {
+  const ride = rideById(id);
+  if (!ride) return;
+  const { eventId, place, placeKey } = ride;
+  ride.noticeClosed = true;
+  if (S.view !== 'rides') LAYER.open('rides');
+  openReview({ eventId, place, placeKey, now: true, day: D0, pickup: nowMinutes() + ANOTHER_CAR_MINUTES, home: 'none', homeAt: roundTo(nowMinutes() + 120, 15), quote: null, vendor: otherVendor(ride), another: anotherFare(ride), replaces: ride.id });
 });
 LAYER.act('rides-cancel-yes', (id) => {
   const ride = rideById(id);
@@ -1042,8 +1082,25 @@ LAYER.act('rides-minute', (id) => {
   const ride = rideById(id);
   if (!ride || ride.phase !== 'here') return;
   ride.needsMinute = true;
-  tellUnlessShowing({ t: `${VENDORS[ride.vendor].driver} waits about 5 minutes`, i: axi('clock', 30, 2.2), c: '' });
+  ride.lastMinute = false;
+  later(ride, (WAIT_MINUTES - 1) * MINUTES_PER_TICK, 'here', (current) => {
+    if (!current.needsMinute || current.comingOut) return;
+    current.lastMinute = true;
+    LAYER.wake();
+    later(current, MINUTES_PER_TICK, 'here', (still) => {
+      if (still.needsMinute && !still.comingOut) driverLeft(still);
+    });
+  });
 });
+
+function driverLeft(ride) {
+  heard(ride, 'left');
+  ride.needsMinute = false;
+  ride.lastMinute = false;
+  ride.noticeClosed = false;
+  rides.walkedAway.push({ id: ride.id, place: placeOf(ride).label, at: nowMinutes() });
+  LAYER.wake();
+}
 LAYER.act('rides-call-susan', () => {
   videoCallSusan();
   return false;
@@ -1065,6 +1122,25 @@ LAYER.notice('rides-coming', {
       ? { t: `Your car comes in ${minutesWords(ride.eta)}`, l: `To ${placeOf(ride).label} · ${vendor.driver} · ${vendor.colour} ${vendor.car}` }
       : { t: `Your car ${ride.pickup > nowMinutes() ? 'is' : 'was'} due at ${tLab(ride.pickup)}`, l: `No internet. This is what ${ride.vendor} said at ${tLab(ride.heardAt)}.` };
     return { i: axi('car', 30, 2.2), ...said, b: [['See the car', 'gx-rides-show', 1]], x: `gx-rides-notice-x:${ride.id}` };
+  },
+});
+LAYER.notice('rides-waiting', {
+  order: 4,
+  owner: 'rides',
+  when: () => {
+    const ride = rides.list.find((candidate) => candidate.phase === 'here' && candidate.needsMinute && !candidate.lastMinute && !candidate.comingOut && !candidate.cancelling);
+    if (!ride) return null;
+    const vendor = VENDORS[ride.vendor];
+    return { i: axi('car', 30, 2.2), c: '', t: `${vendor.driver} is waiting outside`, l: carWords(vendor), b: [['I’m coming out', `gx-rides-out:${ride.id}`, 1], ['Cancel ride', `gx-rides-cancel-ask:${ride.id}`]], x: 'none' };
+  },
+});
+LAYER.notice('rides-left', {
+  order: 4,
+  owner: 'rides',
+  when: () => {
+    const ride = rides.list.find((candidate) => candidate.phase === 'left' && !candidate.noticeClosed);
+    if (!ride) return null;
+    return { i: axi('car', 30, 2.2), c: 'err', t: `${VENDORS[ride.vendor].driver} left without you`, l: 'No charge yet.', b: [['Get another car', `gx-rides-another:${ride.id}`, 1], ...(calling() ? [['Video call Susan', 'gx-rides-call-susan']] : [])], x: `gx-rides-notice-x:${ride.id}` };
   },
 });
 LAYER.notice('rides-answer', {
@@ -1140,11 +1216,11 @@ function showRide(ride, target, title) {
 }
 
 function cancelAnswer(ride) {
-  if (!ride || ['arrived', 'refused', 'noCar', 'notNow'].includes(ride.phase) || ride.phase === 'onWay') return 'No ride is booked, so there’s nothing to cancel.';
+  if (!ride || ['arrived', 'refused', 'noCar', 'left', 'notNow'].includes(ride.phase) || ride.phase === 'onWay') return 'No ride is booked, so there’s nothing to cancel.';
   if (ride.cancelling) return `I’m waiting for ${ride.vendor} to say it’s ${ENDING[ride.cancelling].done}.`;
   if (ride.phase === 'asking') {
-    showRide(ride, 'rides-withdraw', 'Tap Cancel ride');
-    return 'To stop asking Susan, tap Cancel ride. I’ll show you.';
+    showRide(ride, 'rides-withdraw', 'Tap Cancel this request');
+    return 'To stop asking Susan, tap Cancel this request. I’ll show you.';
   }
   if (ride.phase === 'booking') {
     showRide(ride, 'rides-stop', 'Tap Cancel');
@@ -1184,6 +1260,7 @@ function rideReadBack(draft) {
 }
 
 function rideByCaregiver(event) {
+  if (event.driveAsk === 'asking') return `You’ve asked Susan to drive you to ${event.who || `your ${event.title.toLowerCase()}`} on ${dayName(event.day)}. She’ll answer on her phone.`;
   if (event.getThere === 'caregiver') return `Susan is picking you up for ${event.title.replace(/\s+with Susan$/i, '').toLowerCase()} on ${dayName(event.day)}. Do you need a ride another time?`;
   return `You said you’ll get to ${event.title.toLowerCase()} yourself on ${dayName(event.day)}. Do you need a ride another time?`;
 }
@@ -1220,7 +1297,7 @@ LAYER.canned((lower) => {
   if (ride && ride.ref && ride.phase === 'booked') return `Your ride to ${placeOf(ride).label}: ${statusOf(ride)}.`;
   if (found && found.event && needsNoCar(found.event)) return rideByCaregiver(found.event);
   if (!G.isOnline()) return 'I can’t get you a ride without the internet. When it’s back, ask me again.';
-  if (!rides.setUp) return `Rides isn’t set up yet. ${LAYER.setupAsked('rides') ? 'Susan’s phone has your message about it.' : 'You can ask Susan to set it up.'}`;
+  if (!rides.setUp) return LAYER.notSetUpSaid('rides');
   const draft = found && draftFromGrace({ to: found.event ? found.event.title : PLACES[found.key].label, when: found.event ? 'appointment' : cannedWhen(lower) });
   S.view = 'rides';
   if (!draft) {
@@ -1283,13 +1360,19 @@ LAYER.states('Rides', () => {
   ];
 });
 
-LAYER.provide('needs:rides', () => rides.list.filter(stuckTooLong).map((ride) => ({
+LAYER.provide('needs:rides', () => (!rides.setUp ? [] : [...rides.walkedAway.map((away) => ({
+  id: `left-${away.id}`,
+  icon: 'car',
+  title: `${LAYER.her()} didn’t come out to the car`,
+  detail: `${tLab(away.at)} · Ride to ${away.place} · No charge yet`,
+  action: ['Call her phone', 'cp-her-phone'],
+})), ...rides.list.filter(stuckTooLong).map((ride) => ({
   id: `stuck-${ride.id}`,
   icon: 'car',
   title: ride.phase === 'noCar' ? `Ride to ${placeOf(ride).label} didn’t come` : `Ride to ${placeOf(ride).label} wasn’t booked`,
   detail: `${tLab(ride.heardAt)} · ${LAYER.her()} hasn’t booked another car`,
   action: ['Call her phone', 'cp-her-phone'],
-})));
+}))]));
 
 LAYER.hook('axRender', (original) => () => {
   if (!G.isOnline() && rides.offlineAt === null) rides.offlineAt = nowMinutes();
@@ -1318,7 +1401,7 @@ LAYER.provide('rides', {
   setUpAsked: () => !!concierge() && concierge().setup.asked.rides === 'asked',
   limit: limitDollars,
   carSoon: () => !!carSoon(),
-  list: () => rides.list.map((ride) => ({ id: ride.id, place: placeOf(ride).label, phase: ride.phase, status: statusOf(ride), when: pickupWords(ride), about: money(fareOf(ride).about), range: fareRange(ride), now: companionLine(ride), vendor: ride.vendor, ref: ride.ref, driver: ride.ref ? VENDORS[ride.vendor].driver : '', eventId: ride.eventId })),
+  list: () => rides.list.map((ride) => ({ id: ride.id, place: placeOf(ride).label, phase: ride.phase, status: statusOf(ride), when: pickupWords(ride), about: money(fareOf(ride).about), range: fareRange(ride), now: companionLine(ride), vendor: ride.vendor, ref: ride.ref, driver: ride.ref ? VENDORS[ride.vendor].driver : '', car: ride.ref ? `${VENDORS[ride.vendor].colour} ${VENDORS[ride.vendor].car} · ${VENDORS[ride.vendor].plate}` : '', eventId: ride.eventId })),
   cancel: (id) => {
     const ride = rideById(id);
     if (!ride || ride.cancelling) return false;
@@ -1385,6 +1468,7 @@ button.gx-rides-fact{cursor:pointer}
 .gx-rides-line{margin:0}
 .gx-rides-btns{flex-direction:column;align-items:stretch;width:100%;margin-top:28px;gap:16px}
 .gx-rides-btns>.a-btn{justify-content:center}
+.gx-rides-btns>.a-btn.gx-rides-quiet{background:none;box-shadow:none;color:var(--gx-foreground)}
 .gx-rides-summary{text-align:left;margin-bottom:12px}
 .gx-rides-art{width:96px;height:96px;border-radius:30px;display:flex;align-items:center;justify-content:center;background:var(--gx-panel);color:var(--gx-primary)}
 .gx-rides-art-ok{background:var(--gx-accent);color:var(--gx-primary)}

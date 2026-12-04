@@ -376,7 +376,7 @@ LAYER.provide('documents', {
     const doc = docByName(name);
     return doc ? { paper: meta(doc).paper || null, title: meta(doc).title || titleOf(doc) } : null;
   },
-  sharedWith: (name) => X.files.docs.filter((doc) => meta(doc).from === name || meta(doc).sharedWith.includes(name)).map((doc) => ({ title: titleOf(doc), from: meta(doc).from })),
+  sharedWith: (name) => X.files.docs.filter((doc) => meta(doc).from === name || meta(doc).sharedWith.includes(name)).map((doc) => ({ title: titleOf(doc), from: meta(doc).from, gist: meta(doc).gist ? meta(doc).gist() : '' })),
 });
 
 function openDoc(name) {
@@ -472,7 +472,7 @@ LAYER.hook('homeCards', (original) => () => {
 function listRow(doc, index) {
   const paperMeta = meta(doc);
   const own = paperMeta.from === 'Susan';
-  const sharedLine = !own && paperMeta.sharedWith.length ? `<div class="a-sub" style="display:flex;align-items:center;gap:8px;color:var(--gx-label-ink)">${axi('users', 20, 2.2)}Shared with ${esc(paperMeta.sharedWith.map((name) => `${name}’s phone`).join(' and '))}</div>` : '';
+  const sharedLine = !own && paperMeta.sharedWith.length ? `<div class="a-sub" style="display:flex;align-items:center;gap:8px;color:var(--gx-label-ink)">${axi('users', 20, 2.2)}Shared with ${esc(paperMeta.sharedWith.join(' and '))}</div>` : '';
   const label = `${state.picker ? 'Choose' : 'Open'} ${titleOf(doc)}${paperMeta.seen ? '' : ', new'}`;
   return `<div class="a-att gx-doc-item" role="button" tabindex="0" style="margin-top:12px;min-height:88px;cursor:pointer" data-ax="gx-doc-open:${index}" data-t="fd-${index}" aria-label="${esc(label)}">${tileOf(doc)}<div style="min-width:0;flex:1"><div class="a-ttl" style="font-size:22px">${esc(titleOf(doc))}${paperMeta.seen ? '' : unseenDot('New')}</div><div class="a-sub">${esc(doc.sub)}</div>${sharedLine}</div><span class="chev">${axi('chevR', 26, 2.4)}</span></div>`;
 }
@@ -662,30 +662,50 @@ LAYER.act('doc-find', () => {
 });
 
 const PROPER_START = /^(Medicare|Chase|Main|Riverside|Susan)\b/;
+const PAPER_NOUNS = /\b(paper|document|form|letter|card|bill|statement|receipt|recipe)s?\b/;
+const PLAIN_TITLE_WORDS = new Set(['form', 'list', 'statement', 'paper']);
+
 function paperNamed(lower) {
-  return X.files.docs.find((doc) => {
-    const words = titleOf(doc).toLowerCase().split(/[^a-z]+/).filter((word) => word.length > 3);
-    return words.length && words.every((word) => lower.includes(word));
-  }) || null;
+  const said = new Set(lower.split(/[^a-z]+/));
+  const scored = X.files.docs.map((doc) => {
+    const words = [...new Set(titleOf(doc).toLowerCase().split(/[^a-z]+/).filter((word) => word.length > 3 && !PLAIN_TITLE_WORDS.has(word)))];
+    const hits = words.filter((word) => said.has(word) || said.has(`${word}s`)).length;
+    return { doc, hits, whole: hits === words.length };
+  }).filter((entry) => entry.hits).sort((a, b) => b.hits - a.hits);
+  return scored[0] || null;
+}
+
+function askedFor(lower) {
+  const found = /\b([a-z]+ )?(paper|document|form|letter|card|bill|statement|receipt|recipe)s?\b/.exec(lower);
+  if (!found) return 'that paper';
+  const before = found[1] && !/^(my|the|a|an|that|find|where|is|show|open|me|for) $/.test(found[1]) ? found[1] : '';
+  const words = `${before}${found[2]}`;
+  return `${/^[aeiou]/.test(words) ? 'an' : 'a'} ${words}`;
+}
+
+function titleWords(doc) {
+  const title = titleOf(doc);
+  return PROPER_START.test(title) ? title : title.charAt(0).toLowerCase() + title.slice(1);
 }
 
 LAYER.canned((lower) => {
   const finding = !!state.finding && S.log.length - state.finding <= 1;
   state.finding = false;
   const asksToFind = /\b(find|where|show|open|look for|looking for)\b/.test(lower);
-  if (!finding && !asksToFind) return null;
-  const doc = paperNamed(lower);
-  if (!doc && !finding && !/\b(paper|document|form)\b/.test(lower)) return null;
+  if ((!finding && !asksToFind) || /\b[\w-]+\.(com|org|net|gov)\b/.test(lower)) return null;
+  const match = paperNamed(lower);
+  if (!match && !finding && (!PAPER_NOUNS.test(lower) || /\b(chase|e-?mail|pay)\b/.test(lower))) return null;
   stopReading();
   state.open = null;
   state.scan = null;
   state.picker = null;
   LAYER.open('documents');
-  if (!doc) return 'I can’t find that paper. Your papers are listed here.';
+  if (!match) return `I can’t find ${askedFor(lower)}. Your papers are listed here. Tap Scan a paper, at the top, to add it.`;
+  const { doc } = match;
   X.guide = { target: `fd-${docIndex(doc.name)}`, kind: 'point', title: 'Tap to open it' };
-  const title = titleOf(doc);
+  if (!match.whole) return `I found your ${titleWords(doc)}. Is that it? Tap it to open it.`;
   const from = meta(doc).from;
-  return `Here’s the ${PROPER_START.test(title) ? title : title.charAt(0).toLowerCase() + title.slice(1)}${from && from !== 'Susan' ? ` from ${from}` : from ? ' Susan sent' : ''}. Tap it to open it.`;
+  return `Here’s the ${titleWords(doc)}${from && from !== 'Susan' ? ` from ${from}` : from ? ' Susan sent' : ''}. Tap it to open it.`;
 });
 
 function openScan() {

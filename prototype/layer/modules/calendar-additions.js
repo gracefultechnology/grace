@@ -9,10 +9,13 @@ const HOME_AGAIN = { wait: 30, trip: 30, settle: 30 };
 const laterSteps = new Map();
 let lastAdded = null;
 let offeredRide = null;
+let swapOffer = null;
 
 const eventOf = (id) => X.cal.events.find((event) => event.id === id) || null;
 const placeOf = (event) => String(event.where || '').split(' · ')[0].replace(/\bclinic\b/, 'Clinic');
 const rideBooked = (event) => !!(event.ride && event.ride.ref);
+const RIDE_OVER = ['notNow', 'refused', 'noCar', 'left'];
+const rideFor = (event) => ((LAYER.need('rides') || { list: () => [] }).list()).find((ride) => ride.eventId === event.id && !RIDE_OVER.includes(ride.phase)) || null;
 const hasPlace = (event) => !!placeOf(event) && !/pick (you|her) up/i.test(placeOf(event));
 const thingOf = (event) => event.title.split(/ (?:with|at) /)[0].toLowerCase();
 const noPlaceWords = (event) => `This ${thingOf(event)} has no place yet. Tell me where, and I’ll get a price.`;
@@ -78,6 +81,9 @@ function choiceLabel(event, key, label) {
 
 function captionOf(event) {
   if (event.driveAsk === 'asking') return ['clock', 'Waiting for Susan. She’ll answer on her phone.'];
+  if (rideBooked(event)) return ['clock', `Your ride is booked. Pickup ${tLab(event.ride.pickup)}.`];
+  const ride = rideFor(event);
+  if (ride) return ['clock', `${ride.status}.`];
   if (event.driveAsk === 'notNow' && event.getThere !== 'caregiver') return ['alert', 'Susan can’t drive you this time.'];
   if (event.getThere === 'car') return rideBooked(event) ? ['clock', `Your ride is booked. Pickup ${tLab(event.ride.pickup)}.`] : ['car', 'No ride booked yet.'];
   return null;
@@ -86,7 +92,9 @@ function captionOf(event) {
 function choicesHtml(event) {
   const button = (key, label) => `<button class="spdo" data-ax="gx-cal-${key}:${event.id}" data-t="cal-${key}">${esc(label)}</button>`;
   if (event.goAsk === 'where') return `<div class="a-b" style="margin-top:12px;font-weight:700">${esc(`Where is ${thingOf(event)}?`)}</div><div class="gx-cal-go" role="group" aria-label="Where">${button('where-tell', 'Tell Grace')}${button('where-not-now', 'Not now')}</div>`;
-  if (!hasPlace(event) && event.getThere === 'caregiver' && !event.goChanging) return `<div class="a-b gx-cal-caption" role="status">${axi('check', 26, 2.6)}<span>${esc(CHOSEN.caregiver)}</span></div><div class="gx-cal-go">${button('go-change', 'Change')}</div>`;
+  if (rideBooked(event) || rideFor(event)) return `<div class="gx-cal-go"><button class="spdo" data-ax="gx-cal-getthere:${event.id}:car" data-t="cal-getthere-car">See the ride</button></div>`;
+  if (event.driveAsk === 'asking') return `<div class="gx-cal-go">${button('drive-cancel', 'Cancel request')}</div>`;
+  if (event.getThere === 'caregiver' && !event.goChanging) return `<div class="a-b gx-cal-caption" role="status">${axi('check', 26, 2.6)}<span>${esc(CHOSEN.caregiver)}</span></div><div class="gx-cal-go">${button('go-change', 'Change')}</div>`;
   const chosen = chosenKey(event);
   return `<div class="gx-cal-go" role="group" aria-label="Getting there">${GETTING_THERE.map(([key, label]) => `<button class="spdo${chosen === key ? ' sel' : ''}" data-ax="gx-cal-getthere:${event.id}:${key}" data-t="cal-getthere-${key}" aria-pressed="${chosen === key}">${chosen === key ? axi('check', 24, 2.6) : ''}${esc(choiceLabel(event, key, label))}</button>`).join('')}</div>`;
 }
@@ -159,7 +167,9 @@ LAYER.hook('axState', (original) => function calendarContext() {
   const event = S.view === 'calendar' && X.cal.detail && !X.cal.form ? eventOf(X.cal.detail) : null;
   if (!event || !event.where) return state;
   if (!hasPlace(event)) return `Appointment detail extras: ${event.title} has no place yet${event.getThere === 'caregiver' ? '; Getting there says Susan is driving you, with a Change button (cal-go-change)' : ''}. A ride can’t be priced without a place; if she wants one, say “${noPlaceWords(event)}” and send "ride" with the place she names. ${state}`;
-  const ride = rideBooked(event) ? `a ride is booked, pickup ${tLab(event.ride.pickup)}; See the ride = cal-getthere-car` : event.getThere && event.getThere !== 'car' ? 'no ride needed' : 'no ride yet; Book a ride = cal-getthere-car (it opens Rides with a draft; Margaret books there herself)';
+  if (rideBooked(event) || rideFor(event)) return `Appointment detail extras: a ride is arranged (${rideBooked(event) ? `booked, pickup ${tLab(event.ride.pickup)}` : rideFor(event).status}); Getting there shows only See the ride (cal-getthere-car), which has Cancel ride. To change to Susan or herself, ask her first whether to cancel the ride. ${state}`;
+  if (event.driveAsk === 'asking') return `Appointment detail extras: Susan has been asked to drive and hasn’t answered; Getting there shows only Cancel request (cal-drive-cancel). ${state}`;
+  const ride = event.getThere && event.getThere !== 'car' ? 'no ride needed' : 'no ride yet; Book a ride = cal-getthere-car (it opens Rides with a draft; Margaret books there herself)';
   return `Appointment detail extras: Getting there is “${gettingThereLabel(event)}” (choices cal-getthere-car Book a ride, cal-getthere-caregiver Ask Susan to drive, cal-getthere-self I’ll get there myself); ${ride}. ${state}`;
 });
 
@@ -190,7 +200,9 @@ LAYER.act('cal-getthere', (value) => {
     event.goAsk = 'where';
     return;
   }
+  if (key !== 'car' && (rideBooked(event) || rideFor(event))) return;
   event.goChanging = false;
+  if (event.getThere === 'caregiver' && key !== 'caregiver') toldSusanNotDriving(event);
   if (key === 'car') {
     event.getThere = 'car';
     event.driveAsk = null;
@@ -204,6 +216,16 @@ LAYER.act('cal-getthere', (value) => {
   event.getThere = key;
   event.driveAsk = null;
   G.axTell(`Margaret chose “${gettingThereLabel(event)}” for getting to ${event.title}.`, `Getting there: ${gettingThereLabel(event)}.`);
+});
+
+function toldSusanNotDriving(event) {
+  const phone = LAYER.need('companion');
+  if (phone) phone.log('car', `${herName()} will get to ${event.who || event.title} another way. You don’t need to drive.`);
+}
+
+LAYER.act('cal-drive-cancel', (id) => {
+  const event = eventOf(Number(id));
+  if (event && event.driveAsk === 'asking') event.driveAsk = null;
 });
 
 LAYER.act('cal-go-change', (id) => {
@@ -266,10 +288,26 @@ LAYER.act('cal-note', () => {
   X._key = null;
 });
 
+function arrangedAlready(event, key) {
+  if (key !== 'car' && (rideBooked(event) || rideFor(event))) {
+    const ride = rideFor(event);
+    const when = rideBooked(event) ? `Your ride is booked for ${tLab(event.ride.pickup)}.` : `Your ride is ${ride.status.charAt(0).toLowerCase()}${ride.status.slice(1)}.`;
+    swapOffer = event.id;
+    return { text: `${when} Shall I cancel it so ${key === 'caregiver' ? 'Susan can drive you' : 'you can get there yourself'}?`, chips: ['Cancel ride', 'Keep the ride'] };
+  }
+  if (key !== 'caregiver' && event.driveAsk === 'asking') return { text: 'You’ve asked Susan to drive you. She’ll answer on her phone. Tap Cancel request first if you want another way.', chips: null };
+  return null;
+}
+
 LAYER.apply('getting_there', (value) => {
   const event = S.view === 'calendar' && X.cal.detail ? eventOf(X.cal.detail) : null;
   const found = GETTING_THERE.find(([entry, label]) => entry === value || label === value);
   if (!event || !found) return [];
+  const already = arrangedAlready(event, found[0]);
+  if (already) {
+    queueMicrotask(() => LAYER.grace(already.text, already.chips));
+    return ['An arrangement is already in place; asked her first'];
+  }
   X.guide = { target: `cal-getthere-${found[0]}`, kind: 'instruction', title: `Tap ${choiceLabel(event, found[0], found[1])}` };
   return [`Pointed at ${found[1]}; she taps it herself`];
 });
@@ -332,7 +370,28 @@ function tomorrowAnswer() {
   return `Tomorrow, ${dayName(tomorrow)}: ${events.map((event) => `${eventWords(event)} at ${tLab(event.start)}`).join(', then ')}.`;
 }
 
+const ASKS_SUSAN_DRIVE = /\b(ask )?susan (to )?(drive|take|pick)\b|\bcan susan (drive|take)\b/;
+const ASKS_MYSELF = /\b(get there|go|drive) (myself|on my own)\b/;
+
+function swapAnswer(lower) {
+  const offered = swapOffer;
+  swapOffer = null;
+  if (offered && /\bkeep\b/.test(lower)) return 'All right. Your ride stays booked.';
+  const key = ASKS_SUSAN_DRIVE.test(lower) ? 'caregiver' : ASKS_MYSELF.test(lower) ? 'self' : null;
+  if (!key) return null;
+  const shown = S.view === 'calendar' && X.cal.detail ? eventOf(X.cal.detail) : null;
+  const event = shown && shown.where ? shown : upcoming(/hair|salon/.test(lower) ? /hair|salon/i : /lunch/.test(lower) ? /lunch/i : /patel|doctor|clinic/i);
+  if (!event) return null;
+  const already = arrangedAlready(event, key);
+  if (already) return already.chips ? LAYER.withChips(already.text, already.chips) : already.text;
+  if (key === 'caregiver' && event.getThere === 'caregiver') return `Susan is driving you to ${eventWords(event)}.`;
+  if (key === 'caregiver' && event.driveAsk === 'asking') return 'You’ve asked Susan already. She’ll answer on her phone.';
+  return null;
+}
+
 LAYER.canned((lower) => {
+  const swapped = swapAnswer(lower);
+  if (swapped) return swapped;
   const offered = offeredRide;
   offeredRide = null;
   if (offered && /^\W*(no|no thanks|no, thanks|not now)\W*$/.test(lower)) return 'All right. It’s on your calendar.';

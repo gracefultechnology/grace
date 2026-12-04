@@ -18,7 +18,7 @@
   });
 
   const CARD_TITLES = {
-    video: { title: 'Video calling', icon: 'video' },
+    video: { title: 'Video calling', icon: 'video', offline: 'Needs the internet' },
     reminders: { title: 'Reminders', icon: 'bell', local: true },
     photos: { title: 'Photos', icon: 'image', camillaApp: 'Files' },
     music: { title: 'Music', icon: 'music' },
@@ -44,10 +44,38 @@
   const DRUM = { pitch: 990, columns: [[0, 480], [500, 470]] };
   const FLAT = { pitch: 1062, columns: [[0, 520], [540, 502]] };
   const COMPACT = { pitch: 1062, step: 354, width: 334 };
+  const COMPACT_COLUMNS = 3;
   const MAX_SCENARIOS = 8;
   const SCENARIO_ORDER = ['Susan calls', 'Pills are due', 'The car is coming', 'Groceries arrive', 'Benefits needs a paper', 'Susan adds a reminder', 'A service isn’t set up', 'Margaret smells gas'];
   const ASK_SETUP = 'Ask Susan to set this up';
   const ASK_SETUP_MS = 1400;
+  const SETUP_NOUNS = { videos: 'your videos', delivery: 'grocery delivery', groceries: 'grocery delivery', pharmacy: 'the pharmacy', meals: 'meal delivery', services: 'home services', rides: 'rides', video: 'video calling', benefits: 'Benefits', music: 'your radio stations' };
+  const SETUP_VIEWS = { groceries: 'delivery', pharmacy: 'delivery', meals: 'delivery' };
+  const NEXT_STEPS = {
+    calendar: 'Tap an appointment to open it, or tap Add for a new one.',
+    email: 'Tap an email to read it, or tap Write for a new one.',
+    browser: 'Tap Back at the top to go back, or tell me what you need on this page.',
+    video: 'Tap a face to video call them.',
+    reminders: 'Tap I did it on one you’ve done, or tap Add for a new one.',
+    Files: 'Tap a photo to see it bigger.',
+    photos: 'Tap a photo to see it bigger.',
+    music: 'Tap Play, or tap a station to hear it.',
+    videos: 'Tap a video to watch it.',
+    documents: 'Tap a paper to open it, or tap Scan a paper to add one.',
+    benefits: 'Tap Start the 4 questions when you’re ready.',
+    rides: 'Tap where you want to go.',
+    delivery: 'Tap Check out when your list looks right, or tap Add groceries.',
+    services: 'Tap what you need help with.',
+    passwords: 'Tap a website to see its password.',
+    settings: 'Tap a setting on the left to change it.',
+  };
+  const VIEW_TITLES = { calendar: 'Calendar', email: 'Email', browser: 'Internet', settings: 'Settings', Files: 'Photos' };
+  const STUCK_ASKS = /\bwhat (do i do|now|next|should i do|to do)\b|\bi(?:'m|’m| am) (stuck|lost|confused)\b|\bi don(?:'|’)?t (understand|know what)\b/;
+  const HOW_BACK = /\bhow (do|can) i (go|get) (back|out|home)\b|\bhow do i leave\b/;
+  const UNDO_SURE = /\b(take (that|it) off|undo( that| it)?|remove (that|it))\b/;
+  const UNDO_VAGUE = /\b(oops|i made a mistake|my mistake|that(’|')?s wrong|wrong one)\b/;
+  const PUT_BACK = /\b(put it back|bring it back|i want it back)\b/;
+  const POINTED_MS = 8000;
   const SETUP_LINES = { delivery: 'Susan can connect your grocery store and pharmacy.', services: 'Susan can connect the people who fix things at home.', rides: 'Susan can connect a ride service.', video: 'Susan can turn on video calling from her phone.', videos: 'Susan can connect your videos.', music: 'Susan can connect your radio stations.' };
   const HOME = { street: '48 Elm Street', town: 'Springfield', line: '48 Elm Street, Springfield' };
   const WEEKDAY = /\b(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\b/;
@@ -115,7 +143,10 @@
   const closedNotices = new Set();
   const heldTells = [];
   const undo = { notice: null, at: 0 };
-  const lastUndo = { key: '', at: 0 };
+  const lastUndo = { key: '', at: 0, name: '', redo: null };
+  const takenOff = { name: '', redo: null, at: 0 };
+  const pointed = { selector: '', until: 0 };
+  let undoAsked = 0;
   const cutOff = { g: null, text: '', chips: null, at: -1 };
   const screenGreetings = new WeakMap();
   const RESUMED = 'Where we left off: ';
@@ -185,9 +216,9 @@
     quietLine: (text, icon) => `<div class="lwait"><span class="gx-quiet-mark">${axi(icon || 'users', 26, 2)}</span><span>${esc(text)}</span></div>`,
     spinner: () => '<span class="lspin"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" aria-hidden="true" style="color:var(--gx-lavender)"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-opacity=".25" stroke-width="3"/><path d="M12 3a9 9 0 0 1 9 9" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg></span>',
     pendingLine: (text) => `<div class="lwait">${ui.spinner()}<span>${esc(text)}</span></div>`,
-    notSetUpCard: (context, art = '', ghost = art ? '' : ui.ghost(false, 1)) => ({ status: 'Not set up', off: true, body: `${ghost}<div class="lwait gx-setup-row"><span class="gx-quiet-mark">${axi('gear', 22, 2)}</span><span>${esc(ASK_SETUP)}</span></div>`, art }),
+    notSetUpCard: (context, art = '', ghost = ui.ghost(false, 1)) => ({ status: 'Not set up', off: true, body: `${ghost}<div class="lwait gx-setup-row"><span class="gx-quiet-mark">${axi('gear', 22, 2)}</span><span>${esc(ASK_SETUP)}</span></div>`, art }),
     empty: ({ icon, tone, title, line, action }) => `<div class="gx-empty"><span class="gx-empty-art${tone === 'warn' ? ' gx-empty-warn' : ''}">${axi(icon, 44, 2)}</span><h2 class="a-h">${esc(title)}</h2><p class="a-s gx-empty-line">${esc(line)}</p>${action ? `<div class="gx-empty-act">${action}</div>` : ''}</div>`,
-    notSetUpPage: (icon) => ui.empty({ icon, title: `${titleOfCard(S.view)} ${/s$/.test(titleOfCard(S.view)) ? 'aren’t' : 'isn’t'} set up yet`, line: SETUP_LINES[S.view] || 'Susan can set this up from her phone.', action: askSetupAction(S.view, icon) }),
+    notSetUpPage: (icon) => ui.empty({ icon, title: 'Not set up', line: SETUP_LINES[S.view] || 'Susan can set this up from her phone.', action: askSetupAction(S.view, icon) }),
     needsInternet: (what) => `<div class="webnote gx-webnote" role="status"><span class="wi">${axi('wifi', 34, 2.2)}</span><h2>${X.cause === 'inet' ? 'Connected, but no internet' : 'Not connected to the internet'}</h2><p>${esc(what || 'This needs the internet.')}</p><button class="a-btn prom" data-ax="fixwifi">${X.cause === 'inet' ? 'Get help' : 'Connect'}</button></div>`,
   };
 
@@ -212,6 +243,17 @@
       }
       G.render();
     }, ASK_SETUP_MS);
+  }
+
+  function notSetUpSaid(area) {
+    const view = SETUP_VIEWS[area] || area;
+    if (views.has(view) && S.view !== view) {
+      resetToFirstScreen(view);
+      open(view);
+    }
+    const missing = `Susan hasn’t set up ${SETUP_NOUNS[area] || titleOfCard(view)} yet.`;
+    if (setupAsks.get(view) === 'delivered' || setupAsks.get(area) === 'delivered') return `${missing} Susan’s phone has your message about it.`;
+    return S.view === view && !$('apg').querySelector('[data-ax^="gx-ask-setup"]') ? `${missing} She can set it up from her phone.` : `${missing} Tap ${ASK_SETUP}.`;
   }
 
   function calendarTruth(text) {
@@ -436,8 +478,80 @@
     }
   }
 
+  function viewTitle() {
+    return (views.get(S.view) || {}).title || VIEW_TITLES[S.view] || S.view;
+  }
+
+  function nextStepHere() {
+    if (S.view === 'home') return 'Tap a card to open it, or just tell me what you’d like, like “call Susan” or “my pills”.';
+    if ($('apg').querySelector('[data-t="ask-setup"]')) return `You’re in ${viewTitle()}. It’s not set up yet. Tap ${ASK_SETUP}.`;
+    const own = ownGreeting();
+    if (/\bTap\b/.test(own)) return own;
+    return `You’re in ${viewTitle()}. ${NEXT_STEPS[S.view] || 'Tell me what you’d like to do here.'}`;
+  }
+
+  function pointAtChrome(selector) {
+    Object.assign(pointed, { selector, until: Date.now() + POINTED_MS });
+    paintPointed();
+  }
+
+  function paintPointed() {
+    document.querySelectorAll('.gx-pointed').forEach((element) => element.classList.remove('gx-pointed'));
+    if (!pointed.selector || Date.now() > pointed.until) return;
+    const element = document.querySelector(pointed.selector);
+    if (element) element.classList.add('gx-pointed');
+  }
+
+  function howToGoBack() {
+    if (S.view === 'home') return 'You’re on Home. Tap a card to open it.';
+    if (S.view === 'browser') {
+      const back = document.querySelector('#bwin [data-b="back"]');
+      pointAtChrome('#bwin [data-b="back"]');
+      return `Tap ${(back && back.textContent.trim()) || 'Back'}, at the top.`;
+    }
+    const back = $('ahdr').querySelector('[aria-label="Back"]');
+    if (back) {
+      pointAtChrome('#ahdr [aria-label="Back"]');
+      return `Tap ${back.textContent.trim() || 'Back'}, at the top left.`;
+    }
+    pointAtChrome('#ahdr .apx');
+    return 'Tap the X, at the top right, to go back to Home.';
+  }
+
+  function takeOffLast() {
+    const [key, value] = `${lastUndo.key}:`.split(/:(.*)/);
+    const handler = acts.get(key);
+    const { name, redo } = lastUndo;
+    lastUndo.key = '';
+    queueMicrotask(() => {
+      guarded('undo by voice', () => handler(value.replace(/:$/, '')));
+      if (X.ntc && (X.ntc.b || []).some(([label]) => label === 'Undo')) X.ntc = null;
+      if (name && redo) {
+        Object.assign(takenOff, { name, redo, at: Date.now() });
+        tell({ t: `Taken off · ${name.split(',')[0]}`, l: '', b: [['Undo', 'gx-voice-redo', 1]] }, UNDO_MS);
+        Object.assign(lastUndo, { key: 'gx-voice-redo', at: Date.now(), name: '', redo: null });
+      }
+      G.render();
+    });
+    if (/back-on-list|remember-undo|voice-redo/.test(key)) return 'I’ve put it back.';
+    return name ? `I took off ${name}. Say “put it back” if you want it.` : 'Taken off.';
+  }
+
+  function putBack() {
+    const { name, redo } = takenOff;
+    Object.assign(takenOff, { name: '', redo: null, at: 0 });
+    guarded('put back', redo);
+    if (X.ntc && (X.ntc.b || []).some(([, key]) => key === 'gx-voice-redo')) X.ntc = null;
+    lastUndo.key = '';
+    return `I’ve put back ${name}.`;
+  }
+
   function recoveryAnswer(lower) {
-    if (/\bwhat (do i do|now|next|should i do)\b|\bwhat do i do now\b/.test(lower)) return greeting() || (S.view === 'home' ? 'Tap a card to open it, or tell me what you need.' : 'Tell me what you’d like to do here.');
+    if (STUCK_ASKS.test(lower)) {
+      const step = nextStepHere();
+      return S.view === 'home' && !/\bwhat (now|next)\b/.test(lower) ? `That’s all right. ${step}` : step;
+    }
+    if (HOW_BACK.test(lower)) return howToGoBack();
     if (/^\W*(never ?mind|cancel( that| it)?|stop( that| it)?|forget it)\W*$/.test(lower)) {
       X.guide = null;
       return 'All right, I’ve stopped.';
@@ -446,17 +560,16 @@
       queueMicrotask(goBack);
       return S.view === 'home' ? 'You’re on Home.' : 'Going back.';
     }
-    if (/\b(take (that|it) off|undo( that| it)?|oops|i made a mistake|that(’|')?s wrong)\b/.test(lower)) {
-      const [key, value] = `${lastUndo.key}:`.split(/:(.*)/);
-      const handler = Date.now() - lastUndo.at < RECENT_ADD_MS && acts.get(key);
-      if (!handler) return 'That’s all right. Tell me what you’d like to change.';
-      lastUndo.key = '';
-      queueMicrotask(() => {
-        guarded('undo by voice', () => handler(value.replace(/:$/, '')));
-        if (X.ntc && (X.ntc.b || []).some(([label]) => label === 'Undo')) X.ntc = null;
-        G.render();
-      });
-      return /back-on-list|remember-undo/.test(key) ? 'I’ve put it back.' : 'Taken off.';
+    if (PUT_BACK.test(lower) && takenOff.redo && Date.now() - takenOff.at < RECENT_ADD_MS) return putBack();
+    const asked = Date.now() - undoAsked < RECENT_ADD_MS;
+    undoAsked = 0;
+    const recent = Date.now() - lastUndo.at < RECENT_ADD_MS && acts.has(lastUndo.key.split(':')[0]);
+    if (asked && /^\W*keep it\W*$/.test(lower)) return 'All right, I’ve kept it.';
+    if (UNDO_SURE.test(lower) || (asked && /^\W*(yes|take it off)\W*$/.test(lower))) return recent ? takeOffLast() : 'That’s all right. Tell me what you’d like to change.';
+    if (UNDO_VAGUE.test(lower)) {
+      if (!recent || !lastUndo.name) return recent ? takeOffLast() : 'That’s all right. Tell me what you’d like to change.';
+      undoAsked = Date.now();
+      return withChips(`Do you want me to take off ${lastUndo.name.split(',')[0]}?`, ['Take it off', 'Keep it']);
     }
     if (/^\W*(not now|later|maybe later|remind me later)\W*$/.test(lower) && applies.has('reminder')) {
       const [said] = guarded('later by voice', () => applies.get('reminder')({ later: true }, {}), []) || [];
@@ -521,7 +634,7 @@
     const withUndo = !!shown && (shown.b || []).some(([label]) => label === 'Undo');
     undo.notice = withUndo ? shown : null;
     undo.at = Date.now();
-    if (withUndo) Object.assign(lastUndo, { key: String(shown.b.find(([label]) => label === 'Undo')[1]), at: undo.at });
+    if (withUndo) Object.assign(lastUndo, { key: String(shown.b.find(([label]) => label === 'Undo')[1]), at: undo.at, name: '', redo: null });
     plainNotice(shown, withUndo ? UNDO_MS : ms);
   }
 
@@ -707,8 +820,13 @@
     while (container.scrollHeight > container.clientHeight + 1 && fitShown(container).length > 1) fitShown(container).pop().setAttribute('data-gx-fit-hidden', '');
   }
 
+  function dropCamillaFit(records) {
+    for (const { target } of records) if (target.classList.contains('fitoff') && target.closest('.gx-card')) target.classList.remove('fitoff');
+  }
+
   function fitLayerCards() {
     document.querySelectorAll('#home .hgrid > .gx-card').forEach((element) => {
+      element.querySelectorAll('.lpanel.fitoff').forEach((panel) => panel.classList.remove('fitoff'));
       const head = element.querySelector('.gx-head');
       const body = element.querySelector('.gx-body');
       if (!head || !body) return;
@@ -728,6 +846,7 @@
 
   function paintHeader() {
     $('ahdr').classList.toggle('gx-solid', views.has(S.view) || $('apg').scrollTop > 0);
+    paintPointed();
   }
 
   function paintLayer() {
@@ -760,7 +879,7 @@
       const glance = guarded(`card ${id}`, () => entry.glance({ online: X.online, tall, compact: !!HM.cmp }) || {}, null);
       if (!glance) continue;
       const notSetUp = glance.off && glance.status === 'Not set up';
-      const status = notSetUp ? 'Not set up' : !X.online && !entry.local ? 'Last updated a few minutes ago' : glance.status || 'Not set up';
+      const status = notSetUp ? 'Not set up' : !X.online && !entry.local ? glance.offline || entry.offline || 'Last updated a few minutes ago' : glance.status || 'Not set up';
       if (entry.camillaApp) {
         element.querySelectorAll('.ttl').forEach((title) => setText(title, entry.title));
         element.querySelectorAll('.hfdoc').forEach((row) => row.remove());
@@ -786,9 +905,13 @@
 
   function placeCards() {
     if (HM.cmp) {
+      const gap = COMPACT.step - COMPACT.width;
+      const full = COMPACT.step * (COMPACT_COLUMNS - 1) + COMPACT.width;
       HOME_PAGES.forEach((page, pageIndex) => {
         if (pageIndex === 0) return;
-        page.columns.flat().forEach((id, order) => setBox(cardElement(id), { left: pageIndex * COMPACT.pitch + order * COMPACT.step, top: 0, width: COMPACT.width, height: '100%' }, true));
+        const ids = page.columns.flat();
+        const width = Math.min(COMPACT.width * 1.5 + gap / 2, (full - gap * (ids.length - 1)) / ids.length);
+        ids.forEach((id, order) => setBox(cardElement(id), { left: pageIndex * COMPACT.pitch + order * (width + gap), top: 0, width, height: '100%' }, true));
       });
       return HOME_PAGES.map((page, pageIndex) => pageIndex * COMPACT.pitch);
     }
@@ -902,6 +1025,23 @@
       if (entry) guarded(`state ${entry.label}`, () => entry.run());
       G.render();
     });
+  }
+
+  function refocusScaledMessages() {
+    new MutationObserver(() => {
+      if (!S.open || S.expanded || S._userScrolled || X.ts === 'Normal') return;
+      $('gwin').dispatchEvent(new TransitionEvent('transitionend', { propertyName: 'height' }));
+    }).observe($('msgs'), { childList: true });
+  }
+
+  function keepLayerCardsOwnFit() {
+    new MutationObserver(dropCamillaFit).observe($('home'), { attributes: true, attributeFilter: ['class'], subtree: true });
+  }
+
+  function relabelAttachMenu() {
+    const item = document.querySelector('#addpop [data-add="file"], [data-add="file"]');
+    const words = item && [...item.childNodes].find((node) => node.nodeType === Node.TEXT_NODE && /Choose a file/.test(node.textContent));
+    if (words) words.textContent = 'Choose a paper';
   }
 
   function installTakeovers() {
@@ -1059,7 +1199,7 @@
       if (current) {
         const header = current.header ? guarded(`header ${S.view}`, () => current.header(), {}) : {};
         G.hdr(header.title || current.title, { icon: current.icon, ...header });
-        $('ahdr').querySelector('.apx')?.setAttribute('aria-label', `Close ${current.title}`);
+        $('ahdr').querySelector('.apx')?.setAttribute('aria-label', `Close ${header.closeName || current.title}`);
         if (!X.online && current.needsInternet) return ui.needsInternet(current.needsInternet);
         return guarded(`view ${S.view}`, () => current.render(), ui.notSetUpPage(current.icon));
       }
@@ -1124,9 +1264,17 @@
       answerIsRetry = !!S._retry;
       return original(text, isEvent);
     });
+    hook('siteEvent', (original) => (forGrace, line, interrupting = true) => {
+      if (S.task && (S.paid || S.page === 'newtab')) {
+        S.task = false;
+        original(forGrace, '', false);
+        return;
+      }
+      original(forGrace, line, interrupting);
+    });
     hook('canned', (original) => (text) => {
       const asked = saidAs(String(text));
-      const event = /^\s*\[/.test(asked);
+      const event = /^\s*\[/.test(asked) || /^\s*You tapped /.test(asked);
       for (const { answer, events } of cannedAnswers) {
         if (event && !events) continue;
         const said = guarded('canned', () => answer(asked.toLowerCase(), asked), null);
@@ -1136,7 +1284,8 @@
         return followUp(said);
       }
       const plain = calendarTruth(original(text));
-      const recovered = plain.search(CANNED_FALLBACK) >= 0 && !event ? recoveryAnswer(asked.toLowerCase()) : null;
+      if (event && plain.search(CANNED_FALLBACK) >= 0) return greeting() || nextStepHere();
+      const recovered = plain.search(CANNED_FALLBACK) >= 0 ? recoveryAnswer(asked.toLowerCase()) : null;
       return recovered || plain.replace(CANNED_FALLBACK, 'Tell me a little more, and I’ll help.');
     });
   }
@@ -1174,6 +1323,9 @@
     act('notice-close', (key) => {
       closedNotices.add(key);
     });
+    act('voice-redo', () => {
+      if (takenOff.redo) putBack();
+    });
     act('ask-setup', (rest) => {
       const [area, icon] = rest.split(':');
       askSetup(area, icon || 'gear');
@@ -1187,7 +1339,7 @@
   function start() {
     const coreStyle = document.createElement('style');
     coreStyle.id = 'gx-core';
-    coreStyle.textContent = '#home .gx-card .gx-body .lwait:not(:has(.lspin)),#home .lc[data-app="Files"] .lwait:not(:has(.lspin)){padding:0 2px;background:none;box-shadow:none;border-radius:0;color:var(--gx-muted-foreground)}#home .gx-card .gx-body .lwait .gx-grace-mark,#home .gx-card .gx-body .lwait .gx-quiet-mark,#home .lc[data-app="Files"] .lwait .gx-quiet-mark{color:var(--gx-muted-foreground)}#home .gx-card .gx-body .lwait .gx-grace-mark svg,#home .gx-card .gx-body .lwait .gx-quiet-mark svg{width:22px;height:22px}.glab.anch.gx-flip{left:auto!important;right:calc(100% + 22px)}.glab.anch.gx-flip .lbo{transform:none;left:0!important}#home .gx-card .st{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#home .gx-card.gx-off .gx-art{opacity:.4}#home .gx-card .gx-off-pic{position:absolute;top:0;right:0;opacity:.4}#home .gx-card .gx-setup-row{flex:none}#home .gx-card .gx-body>.gx-setup-row{order:1;margin-top:auto}#home.gx-noticed #hPager{visibility:hidden}#axBan .ntc.gx-ntc .nb{min-height:64px}#axBan .ntc.gx-slim{padding:6px 20px 6px 8px;min-height:0}#axBan .ntc.gx-slim .ni{width:40px;height:40px}#axBan .ntc.gx-slim .ni svg{width:22px;height:22px}#axBan .ntc.gx-slim .nt b{font-size:20px}#apg .gx-empty{padding-top:120px}#apg .gx-empty .gx-empty-line{margin:0;max-width:560px}#apg .gx-empty .gx-empty-act{display:flex;flex-direction:column;align-items:center;gap:12px;margin-top:16px;width:100%}#apg .gx-empty .gx-empty-act>.a-btn{width:var(--gx-action-w);max-width:100%;justify-content:center;margin:0}#awin #ahdr.gx-solid{background:var(--gx-background)!important}#gwin .sedge i{-webkit-backdrop-filter:none;backdrop-filter:none}#gwin:not(.exp) #msgs{-webkit-mask-image:linear-gradient(to bottom,transparent 0,transparent 88px,#000 104px);mask-image:linear-gradient(to bottom,transparent 0,transparent 88px,#000 104px)}';
+    coreStyle.textContent = '#home .gx-card .gx-body .lwait:not(:has(.lspin)),#home .lc[data-app="Files"] .lwait:not(:has(.lspin)){padding:0 2px;background:none;box-shadow:none;border-radius:0;color:var(--gx-muted-foreground)}#home .gx-card .gx-body .lwait .gx-grace-mark,#home .gx-card .gx-body .lwait .gx-quiet-mark,#home .lc[data-app="Files"] .lwait .gx-quiet-mark{color:var(--gx-muted-foreground)}#home .gx-card .gx-body .lwait .gx-grace-mark svg,#home .gx-card .gx-body .lwait .gx-quiet-mark svg{width:22px;height:22px}.glab.anch.gx-flip{left:auto!important;right:calc(100% + 22px)}.glab.anch.gx-flip .lbo{transform:none;left:0!important}#home .gx-card .st{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#home .gx-card.gx-off .gx-art{opacity:.4}#home .gx-card .gx-off-pic{position:absolute;top:0;right:0;opacity:.4}#home .gx-card .gx-setup-row{flex:none}#home .gx-card .gx-body>.gx-setup-row{order:1;margin-top:auto}#home.gx-noticed #hPager{visibility:hidden}#axBan .ntc.gx-ntc .nb{min-height:64px}#axBan .ntc.gx-slim{padding:6px 20px 6px 8px;min-height:0}#axBan .ntc.gx-slim .ni{width:40px;height:40px}#axBan .ntc.gx-slim .ni svg{width:22px;height:22px}#axBan .ntc.gx-slim .nt b{font-size:20px}#apg .gx-empty{padding-top:120px}#apg .gx-empty .gx-empty-line{margin:0;max-width:560px}#apg .gx-empty .gx-empty-act{display:flex;flex-direction:column;align-items:center;gap:12px;margin-top:16px;width:100%}#apg .gx-empty .gx-empty-act>.a-btn{width:var(--gx-action-w);max-width:100%;justify-content:center;margin:0}#awin #ahdr.gx-solid{background:var(--gx-background)!important}.gx-pointed{outline:4px solid var(--gx-lavender)!important;outline-offset:4px;border-radius:999px}#gwin .sedge i{-webkit-backdrop-filter:none;backdrop-filter:none}#gwin:not(.exp) #msgs{-webkit-mask-image:linear-gradient(to bottom,transparent 0,transparent 88px,#000 104px);mask-image:linear-gradient(to bottom,transparent 0,transparent 88px,#000 104px)}';
     document.head.appendChild(coreStyle);
     S.log.forEach((entry) => {
       entry.text = calendarTruth(entry.text);
@@ -1195,6 +1347,9 @@
     buildCards();
     buildScreenParts();
     buildScenarioRow();
+    relabelAttachMenu();
+    keepLayerCardsOwnFit();
+    refocusScaledMessages();
     installTakeovers();
     installActions();
     G.notice = showNotice;
@@ -1276,7 +1431,8 @@
     rule: (scope, text) => rules.push({ scope, text }),
     apply: (field, handler) => applies.set(field, handler),
     canned: (answer, { events = false } = {}) => cannedAnswers.push({ answer, events }),
-    justAdded: (key) => Object.assign(lastUndo, { key, at: Date.now() }),
+    justAdded: (key, { name = '', redo = null } = {}) => Object.assign(lastUndo, { key, at: Date.now(), name, redo }),
+    notSetUpSaid,
     grace,
     scenario: (label, run) => scenarios.push({ label, run }),
     states: (name, buttons) => stateGroups.push({ name, buttons }),
