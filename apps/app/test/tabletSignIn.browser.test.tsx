@@ -1,13 +1,13 @@
-// spec/app/mailboxes.md, "A signed-in tablet’s Home Email card says No email added yet until Google mail may be read, then how many are new"; spec/app/calendars.md, "A signed-in tablet’s Home calendar card says what is planned from its Google calendar"; spec/app/notices.md, "One notice says what needs her: a reminder, no internet, a signed-out account, then no email"
+// spec/app/mailboxes.md, "A signed-in tablet’s Home Email card says No email added yet until Google mail may be read, then how many are new"; spec/app/calendars.md, "A signed-in tablet’s Home calendar card says what is planned from its Google calendar"; spec/app/notices.md, "One notice says what needs her: a reminder, no internet, a signed-out account, then no email"; spec/app/setup.md, "Story: Back up and recover my saved passwords"; spec/app/setup.md, "Story: Keep my passwords private when the tablet account changes"; spec/app/handoffs.md, "Story: Open an event from Home"; spec/app/handoffs.md, "Story: Close an app without losing what I was doing"
 import { Effect, Latch, ManagedRuntime, Schema } from "effect";
 import { act } from "react";
 import { expect, it, onTestFinished, vi } from "vitest";
-import { cdp, commands, page, userEvent } from "vitest/browser";
+import { cdp, page, userEvent } from "vitest/browser";
 import { application } from "../src/app.vibe";
 import { AccountActions } from "../src/graceAccount.vibe";
 import type { PasswordVault } from "../src/passwords.vibe";
 import type { PasswordBackupPlugin } from "../src/surfacePlugin.ts";
-import { actOnScreen, browserBillingSnapshot, tabletView } from "./screen.tsx";
+import { actOnScreen, browserBillingSnapshot, startQaProbes, tabletView } from "./screen.tsx";
 import "../src/main.css";
 
 actOnScreen();
@@ -625,25 +625,40 @@ it('Keep the old account while upgrading mail access (spec/app/setup.md, "An enr
   expect(new Set(reads)).toEqual(new Set(["status", "gmail/triage", "gmail/read", "calendar/feed"]));
 });
 
-it("A signed-in tablet asks to add email on Home until Google mail may be read", async () => {
-  const accountId = "banner-owner";
-  const leaseVersion = "banner-lease";
-  let connected = false;
+function googleTabletAccount(options: {
+  accountId: string;
+  leaseVersion: string;
+  email: string;
+  connectionId: string;
+  connected: () => boolean;
+  events?: readonly Record<string, unknown>[];
+}) {
   const result = (body: unknown) => Promise.resolve({ status: 200, body: JSON.stringify(body) });
+  return {
+    ...signedInTablet(options.accountId, options.leaseVersion),
+    readGoogle: (input: { route: string }) => {
+      if (input.route === "status") {
+        const active = options.connected();
+        return result({
+          accountId: options.accountId, provider: "google", side: "owner", mode: "cloud_managed", configured: true, connected: active,
+          identity: active ? { email: options.email } : null, connectionId: active ? options.connectionId : null,
+          grantedCapabilities: active ? ["google.gmail.triage", "google.calendar.read"] : [],
+        });
+      }
+      if (input.route === "gmail/triage") return result({ accountId: options.accountId, messages: [], nextPageToken: null });
+      return result({ accountId: options.accountId, events: options.events ?? [], nextPageToken: null });
+    },
+  };
+}
+
+it("A signed-in tablet asks to add email on Home until Google mail may be read", async () => {
+  let connected = false;
   const runtime = ManagedRuntime.make(application(undefined, undefined, {
     native: true,
-    account: {
-      ...signedInTablet(accountId, leaseVersion),
-      readGoogle: (input) => {
-        if (input.route === "status") return result({
-          accountId, provider: "google", side: "owner", mode: "cloud_managed", configured: true, connected,
-          identity: connected ? { email: "reader@example.test" } : null, connectionId: connected ? "banner-google" : null,
-          grantedCapabilities: connected ? ["google.gmail.triage", "google.calendar.read"] : [],
-        });
-        if (input.route === "gmail/triage") return result({ accountId, messages: [], nextPageToken: null });
-        return result({ accountId, events: [], nextPageToken: null });
-      },
-    },
+    account: googleTabletAccount({
+      accountId: "banner-owner", leaseVersion: "banner-lease", email: "reader@example.test",
+      connectionId: "banner-google", connected: () => connected,
+    }),
   }));
   const view = tabletView(runtime);
   onTestFinished(() => view.dispose());
@@ -658,22 +673,23 @@ it("A signed-in tablet asks to add email on Home until Google mail may be read",
   await expect.element(banner).not.toBeInTheDocument();
 });
 
-it('Password backup recovery and account-switch custody (spec/app/setup.md, "Story: Back up and recover my saved passwords"; spec/app/setup.md, "Story: Keep my passwords private when the tablet account changes"; spec/app/handoffs.md, "Story: Close an app without losing what I was doing")', async () => {
-  await commands.qaProbes({
-    kind: "start",
-    ignoreUrlPatterns: ["/api/auth/", "/api/v1/"],
-    ignoreConsolePatterns: ["Failed to load resource"],
-  });
+it("Password backup recovery and account-switch custody", async () => {
+  const verifyQa = await startQaProbes('spec/app/setup.md, "Story: Back up and recover my saved passwords"');
   let ownerAdmitted = true;
   let lockCount = 0;
   let backupOpened = 0;
   let onOwnerChanged: (() => void) | undefined;
-  const baseStatus = {
-    available: true, locked: false, unlockRemainingMs: null, unlockSeconds: 0, biometric: false, custody: "device-unlocked",
-    autofill: { supported: true, selected: "this-app" },
-  } satisfies Awaited<ReturnType<PasswordVault["status"]>>;
   const vault: PasswordVault = {
-    status: () => Promise.resolve(ownerAdmitted ? baseStatus : { ...baseStatus, available: false, locked: true, reason: "not-admitted" }),
+    status: () => Promise.resolve({
+      available: ownerAdmitted,
+      locked: !ownerAdmitted,
+      unlockRemainingMs: null,
+      unlockSeconds: 0,
+      biometric: false,
+      custody: "device-unlocked",
+      autofill: { supported: true, selected: "this-app" },
+      ...(ownerAdmitted ? {} : { reason: "not-admitted" as const }),
+    }),
     unlock: () => Promise.resolve({ unlockRemainingMs: null }),
     lock: () => { lockCount += 1; return Promise.resolve(); },
     anySaved: () => Promise.resolve(true),
@@ -703,13 +719,14 @@ it('Password backup recovery and account-switch custody (spec/app/setup.md, "Sto
     backup,
   }));
   const view = tabletView(runtime);
-  onTestFinished(async () => {
-    await commands.qaProbes({ kind: "stop" });
-    await view.dispose();
-  });
+  onTestFinished(() => view.dispose());
   await view.render();
-  await act(() => userEvent.click(page.getByRole("button", { name: "More apps", exact: true })));
-  await act(() => userEvent.click(page.getByRole("button", { name: /^Passwords\b/ })));
+  const openPasswords = async () => {
+    await act(() => userEvent.click(page.getByRole("button", { name: "More apps", exact: true })));
+    await act(() => userEvent.click(page.getByRole("button", { name: "More apps", exact: true })));
+    await act(() => userEvent.click(page.getByRole("button", { name: /^Passwords\b/ })));
+  };
+  await openPasswords();
   await expect.element(page.getByRole("button", { name: /Community Bank/ })).toBeVisible();
   await expect.element(page.getByRole("button", { name: "Backup and recovery", exact: true })).toBeVisible();
   await act(() => userEvent.click(page.getByRole("button", { name: "Backup and recovery", exact: true })));
@@ -717,60 +734,33 @@ it('Password backup recovery and account-switch custody (spec/app/setup.md, "Sto
   await act(() => userEvent.click(page.getByRole("button", { name: "Close Passwords", exact: true })));
   await expect.element(page.getByRole("button", { name: /^Email\b/ })).toBeVisible();
 
-  await act(() => userEvent.click(page.getByRole("button", { name: "More apps", exact: true })));
-  await act(() => userEvent.click(page.getByRole("button", { name: /^Passwords\b/ })));
+  await openPasswords();
   await expect.element(page.getByRole("button", { name: /Community Bank/ })).toBeVisible();
   ownerAdmitted = false;
   await act(() => { onOwnerChanged?.(); return Promise.resolve(); });
   await expect.element(page.getByText("Grace can’t verify the account that owns the saved passwords on this tablet.")).toBeVisible();
   await expect.element(page.getByRole("button", { name: /Community Bank/ })).not.toBeInTheDocument();
 
-  const evidence = await commands.qaProbes({
-    kind: "collect",
-    storyId: 'spec/app/setup.md, "Story: Back up and recover my saved passwords"',
-    checkOverflow: true,
-  });
-  expect(evidence?.pageErrors).toEqual([]);
-  expect(evidence?.consoleErrors).toEqual([]);
-  expect(evidence?.failedRequests).toEqual([]);
-  expect(evidence?.overflowFindings.filter((item) => item.kind === "document-overflow")).toEqual([]);
+  await verifyQa();
 });
 
-it('Open a calendar event from Home and close Calendar back to Home (spec/app/handoffs.md, "Story: Open an event from Home"; spec/app/handoffs.md, "Story: Close an app without losing what I was doing")', async () => {
-  await commands.qaProbes({
-    kind: "start",
-    ignoreUrlPatterns: ["/api/auth/", "/api/v1/"],
-    ignoreConsolePatterns: ["Failed to load resource"],
-  });
-  const accountId = "home-event-owner";
-  const leaseVersion = "home-event-lease";
+it("Open a calendar event from Home and close Calendar", async () => {
+  const verifyQa = await startQaProbes('spec/app/handoffs.md, "Story: Open an event from Home"');
   const startAt = new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString();
   const endAt = new Date(Date.now() + 3 * 60 * 60 * 1000).toISOString();
   const appointment = {
     externalId: "evt-home-1", etag: "etag-home-1", editable: true, title: "Clinic checkup",
     description: "Bring prescription list.", location: "Room 204", startAt, endAt, isAllDay: false,
   };
-  const result = (body: unknown) => Promise.resolve({ status: 200, body: JSON.stringify(body) });
   const runtime = ManagedRuntime.make(application(undefined, undefined, {
     native: true,
-    account: {
-      ...signedInTablet(accountId, leaseVersion),
-      readGoogle: (input) => {
-        if (input.route === "status") return result({
-          accountId, provider: "google", side: "owner", mode: "cloud_managed", configured: true, connected: true,
-          identity: { email: "owner@example.test" }, connectionId: "home-google",
-          grantedCapabilities: ["google.gmail.triage", "google.calendar.read"],
-        });
-        if (input.route === "gmail/triage") return result({ accountId, messages: [], nextPageToken: null });
-        return result({ accountId, events: [appointment], nextPageToken: null });
-      },
-    },
+    account: googleTabletAccount({
+      accountId: "home-event-owner", leaseVersion: "home-event-lease", email: "owner@example.test",
+      connectionId: "home-google", connected: () => true, events: [appointment],
+    }),
   }));
   const view = tabletView(runtime);
-  onTestFinished(async () => {
-    await commands.qaProbes({ kind: "stop" });
-    await view.dispose();
-  });
+  onTestFinished(() => view.dispose());
   await view.render();
   await expect.element(page.getByRole("button", { name: /Clinic checkup/ })).toBeVisible();
   await act(() => userEvent.click(page.getByRole("button", { name: /Clinic checkup/ })));
@@ -779,13 +769,5 @@ it('Open a calendar event from Home and close Calendar back to Home (spec/app/ha
   await act(() => userEvent.click(page.getByRole("button", { name: "Close Calendar", exact: true })));
   await expect.element(page.getByRole("button", { name: /^Email All caught up/ })).toBeVisible();
 
-  const evidence = await commands.qaProbes({
-    kind: "collect",
-    storyId: 'spec/app/handoffs.md, "Story: Open an event from Home"',
-    checkOverflow: true,
-  });
-  expect(evidence?.pageErrors).toEqual([]);
-  expect(evidence?.consoleErrors).toEqual([]);
-  expect(evidence?.failedRequests).toEqual([]);
-  expect(evidence?.overflowFindings.filter((item) => item.kind === "document-overflow")).toEqual([]);
+  await verifyQa();
 });

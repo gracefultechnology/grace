@@ -103,7 +103,6 @@ export default {
     },
     "apps/app": {
       "entry": [
-        "test/bombadil.ts",
         "test/drivers/*.ts",
         "test/**/*.test.{ts,tsx,vibe}",
         "src/**/*.{schema,contract}.{ts,vibe}"

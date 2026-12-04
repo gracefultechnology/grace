@@ -301,7 +301,7 @@ const activeQaProbes = new WeakMap<Page, QaProbeHandle>();
 function qaPageFor(page: Page): QaPageLike {
   return {
     url: () => page.url(),
-    on: ((event: "pageerror" | "console" | "response", listener: (value: never) => void) => {
+    on: ((event: "pageerror" | "console" | "response", listener: (...args: unknown[]) => void) => {
       if (event === "pageerror") page.on("pageerror", listener);
       else if (event === "console") page.on("console", listener);
       else page.on("response", listener);

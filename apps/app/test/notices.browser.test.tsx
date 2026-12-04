@@ -1,15 +1,15 @@
-// spec/app/notices.md, "Story: See one message at a time, in the order things happened"; spec/app/notices.md, "A toast stays its whole lifetime unless the person closes it or acts"; spec/app/notices.md, "Coming back online is told once, in a toast"; spec/app/notices.md, "No notice shows over a commitment review or a website's question"
+// spec/app/notices.md, "Story: See one message at a time, in the order things happened"; spec/app/notices.md, "A toast stays its whole lifetime unless the person closes it or acts"; spec/app/notices.md, "Coming back online is told once, in a toast"; spec/app/notices.md, "No notice shows over a commitment review or a website's question"; spec/app/notices.md, "Story: Hear a notice when I ask"
 import { sentBy } from "../src/actors.auth.vibe";
 import { Effect, Exit, ManagedRuntime, Stream } from "effect";
 import { act } from "react";
 import { beforeAll, describe, expect, it, onTestFinished } from "vitest";
-import { commands, page, userEvent } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { Machine as Notices } from "../gen/app__notices.effect.vibe";
 import { type Event as ProposalEvent, Machine as Proposals, addVisit } from "../gen/app__proposal.effect.vibe";
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
 import { application } from "../src/app.vibe";
 import { NoticeHost, type Reply } from "../src/notices.vibe";
-import { mockNetworkReach, mount, signInToGrace, tabletView } from "./screen.tsx";
+import { mockNetworkReach, mount, signInToGrace, startQaProbes, tabletView } from "./screen.tsx";
 import "../src/main.css";
 
 beforeAll(() => page.viewport(1280, 800));
@@ -117,22 +117,15 @@ it('Due reminder (spec/app/notices.md, "A due reminder is a notice on every scre
   await expect.element(notice).not.toBeInTheDocument();
 });
 
-it('Hear a notice only when asked (spec/app/notices.md, "Story: Hear a notice when I ask")', async () => {
-  await commands.qaProbes({
-    kind: "start",
-    ignoreUrlPatterns: ["/api/auth/", "/api/v1/"],
-    ignoreConsolePatterns: ["Failed to load resource"],
-  });
+it("Hear a notice only when asked", async () => {
+  const verifyQa = await startQaProbes('spec/app/notices.md, "Story: Hear a notice when I ask"');
   const runtime = ManagedRuntime.make(application(undefined));
   const view = tabletView(runtime);
-  onTestFinished(async () => {
-    await commands.qaProbes({ kind: "stop" });
-    await view.dispose();
-  });
+  onTestFinished(() => view.dispose());
   await view.render();
   const notices = (use: (host: NoticeHost["Service"]) => Effect.Effect<unknown, unknown>) => runtime.runPromise(Effect.flatMap(Effect.service(NoticeHost), use));
   const readSpoken = () => runtime.runPromise(Effect.flatMap(Effect.service(Notices), (n) => Effect.map(n.get(), (state) => state.spoken)));
-  const askReadAloud = (actor: "Person" | "Host") => runtime.runPromiseExit(Effect.flatMap(Effect.service(Notices), (n) => n.send({ type: "readAloud" }, sentBy(actor))));
+  const askReadAloud = (actor: "Person" | "Host") => runtime.runPromiseExit(Effect.flatMap(Effect.service(Notices), (n) => n.receive({ type: "readAloud" }, sentBy(actor))));
 
   await expect.element(page.getByRole("status").filter({ hasText: "Add your email" })).toBeVisible();
   expect(Exit.isFailure(await askReadAloud("Host"))).toBe(true);
@@ -152,13 +145,5 @@ it('Hear a notice only when asked (spec/app/notices.md, "Story: Hear a notice wh
   expect(Exit.isFailure(await askReadAloud("Person"))).toBe(true);
   expect(await readSpoken()).toBe(2);
 
-  const evidence = await commands.qaProbes({
-    kind: "collect",
-    storyId: 'spec/app/notices.md, "Story: Hear a notice when I ask"',
-    checkOverflow: true,
-  });
-  expect(evidence?.pageErrors).toEqual([]);
-  expect(evidence?.consoleErrors).toEqual([]);
-  expect(evidence?.failedRequests).toEqual([]);
-  expect(evidence?.overflowFindings.filter((item) => item.kind === "document-overflow")).toEqual([]);
+  await verifyQa();
 });
