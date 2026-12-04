@@ -1270,9 +1270,57 @@ jobs:
           if-no-files-found: ignore
           include-hidden-files: true
           retention-days: 1
+  prepare-eliza:
+    name: prepare eliza models
+    if: ${{ !inputs.cross_app_only && (github.event_name != 'workflow_dispatch' || !inputs.benchmarks_only || !(inputs.billworld || inputs.billworld_statement_cohort == 'held-out' || inputs.webarena || inputs.webarena_gitlab || inputs.webarena_rating_only || inputs.webarena_sort_only)) }}
+    runs-on: ubuntu-24.04
+    environment: *cache-environment
+    env: *cache-env
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - id: key
+        run: |
+          h=$(printf '%s\n' "$(git rev-parse HEAD:vendor/eliza)" "$(git rev-parse HEAD:vibestack)" "$(sha256sum .nvmrc pnpm-workspace.yaml tsconfig.base.json turbo.json | sha256sum | cut -d' ' -f1)" | sha256sum | cut -c1-24)
+          echo "key=eliza-gen-turbo-v1-$RUNNER_OS-$RUNNER_ARCH-$h" >> "$GITHUB_OUTPUT"
+      - id: lookup
+        if: env.TURBO_TOKEN == ''
+        continue-on-error: true
+        uses: actions/cache/restore@v6
+        with:
+          path: .turbo/eliza-gen-cache
+          key: ${{ steps.key.outputs.key }}
+          lookup-only: true
+      - if: env.TURBO_TOKEN == '' && steps.lookup.outputs.cache-hit != 'true'
+        uses: ./.github/actions/setup
+        with:
+          job: prepare-eliza
+          verification: "false"
+          cache-verification: "false"
+          skip-prepare: "true"
+      - name: Generate and cache //#gen:eliza once for all parallel jobs
+        id: build-eliza-gen
+        if: env.TURBO_TOKEN == '' && steps.lookup.outputs.cache-hit != 'true'
+        run: |
+          pnpm all //#gen:eliza --only --summarize --log-order=stream
+          hash=$(jq -sr 'map(select(.version == "1" and .execution.exitCode == 0)) | [.[].tasks[] | select(.taskId == "//#gen:eliza" and .execution.exitCode == 0)] | .[0].hash // empty' .turbo/runs/*.json)
+          [[ $hash =~ ^[0-9a-f]{16}$ ]] || exit 0
+          if [[ -s ".turbo/cache/$hash.tar.zst" && -s ".turbo/cache/$hash-meta.json" ]]; then
+            mkdir -p .turbo/eliza-gen-cache
+            cp ".turbo/cache/$hash.tar.zst" ".turbo/cache/$hash-meta.json" .turbo/eliza-gen-cache/
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.build-eliza-gen.outputs.ready == 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v6
+        with:
+          path: .turbo/eliza-gen-cache
+          key: ${{ steps.key.outputs.key }}
   build-and-typecheck:
     name: build & typecheck
-    if: ${{ !inputs.cross_app_only && (github.event_name != 'workflow_dispatch' || !inputs.benchmarks_only || !(inputs.billworld || inputs.billworld_statement_cohort == 'held-out' || inputs.webarena || inputs.webarena_gitlab || inputs.webarena_rating_only || inputs.webarena_sort_only)) }}
+    needs: prepare-eliza
+    if: ${{ !cancelled() && !inputs.cross_app_only && (github.event_name != 'workflow_dispatch' || !inputs.benchmarks_only || !(inputs.billworld || inputs.billworld_statement_cohort == 'held-out' || inputs.webarena || inputs.webarena_gitlab || inputs.webarena_rating_only || inputs.webarena_sort_only)) }}
     runs-on: ubuntu-24.04
     environment: *cache-environment
     env: *cache-env
@@ -1319,7 +1367,8 @@ jobs:
           done
   test-unit:
     name: unit & ui tests
-    if: ${{ !inputs.cross_app_only && (github.event_name != 'workflow_dispatch' || !inputs.benchmarks_only || !(inputs.billworld || inputs.billworld_statement_cohort == 'held-out' || inputs.webarena || inputs.webarena_gitlab || inputs.webarena_rating_only || inputs.webarena_sort_only)) }}
+    needs: prepare-eliza
+    if: ${{ !cancelled() && !inputs.cross_app_only && (github.event_name != 'workflow_dispatch' || !inputs.benchmarks_only || !(inputs.billworld || inputs.billworld_statement_cohort == 'held-out' || inputs.webarena || inputs.webarena_gitlab || inputs.webarena_rating_only || inputs.webarena_sort_only)) }}
     runs-on: ubuntu-24.04
     environment: *cache-environment
     env: *cache-env
@@ -1353,7 +1402,8 @@ jobs:
           include-hidden-files: true
   test-browser:
     name: browser (${{ matrix.shard }}/6)
-    if: ${{ !inputs.cross_app_only && (github.event_name != 'workflow_dispatch' || !inputs.benchmarks_only || !(inputs.billworld || inputs.billworld_statement_cohort == 'held-out' || inputs.webarena || inputs.webarena_gitlab || inputs.webarena_rating_only || inputs.webarena_sort_only)) }}
+    needs: prepare-eliza
+    if: ${{ !cancelled() && !inputs.cross_app_only && (github.event_name != 'workflow_dispatch' || !inputs.benchmarks_only || !(inputs.billworld || inputs.billworld_statement_cohort == 'held-out' || inputs.webarena || inputs.webarena_gitlab || inputs.webarena_rating_only || inputs.webarena_sort_only)) }}
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -1390,7 +1440,7 @@ jobs:
           include-hidden-files: true
   lint-and-analyze:
     name: lint & analyze
-    needs: changes
+    needs: [changes, prepare-eliza]
     if: ${{ !cancelled() && !inputs.cross_app_only && (github.event_name != 'workflow_dispatch' || !inputs.benchmarks_only || !(inputs.billworld || inputs.billworld_statement_cohort == 'held-out' || inputs.webarena || inputs.webarena_gitlab || inputs.webarena_rating_only || inputs.webarena_sort_only)) }}
     runs-on: ubuntu-24.04
     environment: *cache-environment
@@ -1734,7 +1784,7 @@ jobs:
           -t "Gmail signup to Calendar|Follow one reviewed plan across apps|An authenticated restart restores the reviewed plan paused at its next outcome|Open a control from the agent reply|Return to owned Google mail and calendar|Sign in privately on a website|Approve the website’s exact label for one step"
   vibestack-tools:
     name: ${{ matrix.lane }}
-    needs: changes
+    needs: [changes, prepare-eliza]
     if: ${{ !cancelled() && needs.changes.outputs.vibestack != 'false' && !inputs.cross_app_only && (github.event_name != 'workflow_dispatch' || !inputs.benchmarks_only || !(inputs.billworld || inputs.billworld_statement_cohort == 'held-out' || inputs.webarena || inputs.webarena_gitlab || inputs.webarena_rating_only || inputs.webarena_sort_only)) }}
     runs-on: ubuntu-24.04
     strategy:
@@ -1788,7 +1838,8 @@ jobs:
     steps: *verification-steps
   deploy-verify:
     name: workerd deploy verify
-    if: ${{ !inputs.cross_app_only && (github.event_name != 'workflow_dispatch' || !inputs.benchmarks_only || !(inputs.billworld || inputs.billworld_statement_cohort == 'held-out' || inputs.webarena || inputs.webarena_gitlab || inputs.webarena_rating_only || inputs.webarena_sort_only)) }}
+    needs: prepare-eliza
+    if: ${{ !cancelled() && !inputs.cross_app_only && (github.event_name != 'workflow_dispatch' || !inputs.benchmarks_only || !(inputs.billworld || inputs.billworld_statement_cohort == 'held-out' || inputs.webarena || inputs.webarena_gitlab || inputs.webarena_rating_only || inputs.webarena_sort_only)) }}
     runs-on: ubuntu-24.04
     environment: *cache-environment
     env: *cache-env

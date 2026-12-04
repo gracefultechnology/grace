@@ -15,7 +15,7 @@
     "cli": "node packages/cli/src/main.ts",
     "check": "node vibestack/spec.ts check",
     "gen": "node vibestack/spec.ts gen",
-    "gen:eliza": "node -e \"import('node:child_process').then(async({spawn})=>{const run=(a)=>new Promise((res,rej)=>{const p=spawn('pnpm',a,{stdio:'inherit',shell:process.platform==='win32'});p.on('close',c=>c?rej(new Error('exit '+c)):res());});await Promise.all(['cloud','os','core','agent'].map(o=>run(['--dir','vendor/eliza','gen','--owner',o])));await run(['--dir','vendor/eliza','--filter','@elizaos/core','--filter','@elizaos/agent','--filter','@elizaos/cloud','run','build']);await run(['--dir','vendor/eliza','--filter','@elizaos/os','exec','vibelang','-p','tsconfig.build.json']);})\"",
+    "gen:eliza": "pnpm --dir vendor/eliza gen --owner cloud && pnpm --dir vendor/eliza gen --owner os && pnpm --dir vendor/eliza gen --owner core && pnpm --dir vendor/eliza gen --owner agent && pnpm --dir vendor/eliza --filter @elizaos/core --filter @elizaos/agent --filter @elizaos/cloud run build && pnpm --dir vendor/eliza --filter @elizaos/os exec vibelang -p tsconfig.build.json",
     "accept": "node vibestack/spec.ts accept",
     "new": "node vibestack/spec.ts new",
     "demo": "pnpm -C vibestack/examples/order demo",
