@@ -10,6 +10,9 @@ const laterSteps = new Map();
 let lastAdded = null;
 let offeredRide = null;
 let swapOffer = null;
+let rideCancel = null;
+let crossed = null;
+let editing = null;
 
 const eventOf = (id) => X.cal.events.find((event) => event.id === id) || null;
 const placeOf = (event) => String(event.where || '').split(' · ')[0].replace(/\bclinic\b/, 'Clinic');
@@ -93,7 +96,7 @@ function choicesHtml(event) {
   const button = (key, label) => `<button class="spdo" data-ax="gx-cal-${key}:${event.id}" data-t="cal-${key}">${esc(label)}</button>`;
   if (event.goAsk === 'where') return `<div class="a-b" style="margin-top:12px;font-weight:700">${esc(`Where is ${thingOf(event)}?`)}</div><div class="gx-cal-go" role="group" aria-label="Where">${button('where-tell', 'Tell Grace')}${button('where-not-now', 'Not now')}</div>`;
   if (rideBooked(event) || rideFor(event)) return `<div class="gx-cal-go"><button class="spdo" data-ax="gx-cal-getthere:${event.id}:car" data-t="cal-getthere-car">See the ride</button></div>`;
-  if (event.driveAsk === 'asking') return `<div class="gx-cal-go">${button('drive-cancel', 'Cancel request')}</div>`;
+  if (event.driveAsk === 'asking') return `<div class="gx-cal-go">${button('drive-cancel', 'Stop asking Susan')}</div>`;
   if (event.getThere === 'caregiver' && !event.goChanging) return `<div class="a-b gx-cal-caption" role="status">${axi('check', 26, 2.6)}<span>${esc(CHOSEN.caregiver)}</span></div><div class="gx-cal-go">${button('go-change', 'Change')}</div>`;
   const chosen = chosenKey(event);
   return `<div class="gx-cal-go" role="group" aria-label="Getting there">${GETTING_THERE.map(([key, label]) => `<button class="spdo${chosen === key ? ' sel' : ''}" data-ax="gx-cal-getthere:${event.id}:${key}" data-t="cal-getthere-${key}" aria-pressed="${chosen === key}">${chosen === key ? axi('check', 24, 2.6) : ''}${esc(choiceLabel(event, key, label))}</button>`).join('')}</div>`;
@@ -128,8 +131,9 @@ function addSummary(page) {
   const day = X.cal.sel;
   const summary = reminders.summary(day);
   if (!summary) return;
-  const label = sameD(day, D0) ? 'Today' : dLong(day).slice(0, 3);
-  heading.parentElement.insertAdjacentHTML('afterend', `<div class="a-row" data-ax="gx-cal-reminders" data-t="rem-summary"><div class="a-when"><b>${esc(label)}</b><span style="display:flex;justify-content:center;color:var(--gx-primary)">${axi('bell', 26, 2)}</span></div><span class="a-bar${summary.alert ? ' red' : ''}"></span><div style="min-width:0"><div class="a-ttl">Reminders</div><div class="a-sub">${esc(summary.sub)}</div></div><span class="chev">${axi('chevR', 26, 2.4)}</span></div><div style="height:12px"></div>`);
+  const [first, ...rest] = summary.sub.split(' · ');
+  const title = sameD(day, D0) ? 'Reminders today' : `Reminders ${dayName(day)}`;
+  heading.parentElement.parentElement.insertAdjacentHTML('beforeend', `<h3 class="a-h gx-cal-rem-head" style="margin:24px 0 14px">${esc(title)}</h3><div class="a-row" data-ax="gx-cal-reminders" data-t="rem-summary"><div class="a-when"><span style="display:flex;justify-content:center;color:var(--gx-primary)">${axi('bell', 26, 2)}</span></div><span class="a-bar"></span><div style="min-width:0"><div class="a-ttl">${esc(first)}</div>${rest.length ? `<div class="a-sub">${esc(rest.join(' · '))}</div>` : ''}</div><span class="chev">${axi('chevR', 26, 2.4)}</span></div>`);
 }
 
 function addRideLines(page) {
@@ -142,10 +146,146 @@ function addRideLines(page) {
   }
 }
 
-LAYER.hook('calView', (original) => () => String(original()).replace(/data-ax="evdel:\d+"/, '$& data-t="cal-delete"'));
+function keepLength() {
+  const form = X.cal.form;
+  if (form && form.id) {
+    const event = eventOf(form.id);
+    if (event && (!editing || editing.id !== form.id)) editing = { id: event.id, length: event.end - event.start };
+    return editing;
+  }
+  const event = editing && eventOf(editing.id);
+  if (event) event.end = event.start + editing.length;
+  editing = null;
+  return null;
+}
+
+function withOwnEnd(html, kept) {
+  const form = X.cal.form;
+  if (!kept || !form) return html;
+  return html.replace(`${tLab(form.start)} to ${tLab(form.start + 60)}`, `${tLab(form.start)} to ${tLab(form.start + kept.length)}`);
+}
+
+LAYER.hook('calView', (original) => () => {
+  const kept = keepLength();
+  return withOwnEnd(String(original()), kept).replace(/data-ax="evdel:\d+"/, '$& data-t="cal-delete"');
+});
+
+function arrangementOf(event) {
+  const ride = rideFor(event);
+  if (ride && ['booked', 'coming', 'here', 'booking'].includes(ride.phase)) return { kind: 'ride', ride, line: `Your ride${rideBooked(event) ? ` at ${tLab(event.ride.pickup)}` : ''} will be cancelled too.` };
+  if (ride && ride.phase === 'asking') return { kind: 'rideAsk', ride, line: 'Susan won’t be asked to OK the ride.' };
+  if (event.driveAsk === 'asking') return { kind: 'driveAsk', line: 'Susan won’t be asked to drive.' };
+  if (event.getThere === 'caregiver') return { kind: 'susan', line: 'Susan will be told she doesn’t need to drive.' };
+  return null;
+}
+
+function paintDeleteDialog() {
+  const event = X.cal.dlg && eventOf(X.cal.dlg);
+  const dialog = event && $('axScrim').querySelector('.a-dlg');
+  const plan = dialog && arrangementOf(event);
+  if (!plan || dialog.dataset.gxArranged) return;
+  dialog.dataset.gxArranged = '1';
+  const said = dialog.querySelector('.a-b');
+  if (said) said.insertAdjacentHTML('afterend', `<div class="a-b" data-t="cal-delete-also" style="margin-top:8px">${esc(plan.line)}</div>`);
+  dialog.querySelectorAll('[data-ax^="delall:"], [data-ax^="delone:"]').forEach((button) => {
+    button.dataset.ax = `gx-cal-delete:${event.id}:${button.dataset.ax.startsWith('delone') ? 'one' : 'all'}`;
+    if (plan.kind === 'ride' && /Delete it$/.test(button.textContent)) button.lastChild.textContent = 'Delete both';
+  });
+}
+
+function endArrangement(event, plan) {
+  if (!plan) return;
+  if (plan.kind === 'ride') LAYER.run(plan.ride.phase === 'booking' ? 'rides-stop' : 'rides-cancel-yes', String(plan.ride.id));
+  if (plan.kind === 'rideAsk') LAYER.run('rides-withdraw', String(plan.ride.id));
+  const phone = LAYER.need('companion');
+  const what = event.who && !/susan/i.test(event.who) ? event.who : thingOf(event);
+  if (phone && plan.kind === 'susan') phone.log('car', `${herName()} took ${what} off her calendar. You don’t need to drive.`);
+  if (phone && plan.kind === 'driveAsk') phone.log('car', `${herName()} took ${what} off her calendar. You don’t need to answer.`);
+}
+
+LAYER.act('cal-delete', (value) => {
+  const [id, mode] = value.split(':');
+  const event = eventOf(Number(id));
+  if (!event) return;
+  const plan = arrangementOf(event);
+  if (mode === 'one' && event.repeat !== 'Never') {
+    event.skip = (event.skip || []).concat([+X.cal.sel]);
+    event.day = G.addD(event.day, event.repeat === 'Every week' ? 7 : 30);
+  } else X.cal.events = X.cal.events.filter((entry) => entry.id !== event.id);
+  X.cal.dlg = null;
+  X.cal.detail = null;
+  G.axToast(`Deleted ${event.title}`);
+  G.axTell(`Margaret deleted “${event.title}” from her calendar.${plan ? ` ${plan.line}` : ''}`, `You deleted ${event.title}.`);
+  endArrangement(event, plan);
+});
+
+function crossingShown() {
+  if (!crossed) return null;
+  const onIt = crossed.to === 'calendar'
+    ? S.view === 'calendar' && (X.cal.detail === crossed.eventId || (X.cal.form && X.cal.form.id === crossed.eventId))
+    : S.view === 'email' && X.mail.read === crossed.mailId;
+  if (!onIt) crossed = null;
+  return crossed;
+}
+
+function paintCrossingBack() {
+  const shown = crossingShown();
+  const back = shown && $('ahdr').querySelector('[aria-label="Back"]');
+  if (!back || back.dataset.ax !== (shown.to === 'calendar' ? 'calback' : 'mback')) return;
+  const event = eventOf(shown.eventId);
+  back.dataset.ax = 'gx-cal-cross-back';
+  back.lastChild.textContent = shown.to === 'calendar' ? 'Email' : (event ? event.title : 'Calendar');
+}
+
+function showEvent(event) {
+  S.view = 'calendar';
+  X.cal.sel = event.day;
+  X.cal.anchor = event.day;
+  X.cal.detail = event.id;
+  X.cal.form = null;
+  X.cal.dlg = null;
+  X.guide = null;
+  X._key = null;
+}
+
+function showMail(id) {
+  const mail = X.mail.items.find((item) => item.id === id);
+  if (!mail) return false;
+  mail.unread = false;
+  X.cal.detail = null;
+  X.mail.read = id;
+  X.mail.compose = null;
+  X.mail.folder = mail.folder || 'inbox';
+  S.view = 'email';
+  X._key = null;
+  return true;
+}
+
+LAYER.takeover('[data-ax^="gx-mail-event:"]', (element) => {
+  const event = eventOf(Number(element.dataset.ax.split(':')[1]));
+  if (!event) return;
+  crossed = { to: 'calendar', eventId: event.id, mailId: X.mail.read };
+  showEvent(event);
+  G.render();
+});
+
+LAYER.act('cal-cross-back', () => {
+  const shown = crossed;
+  crossed = null;
+  if (!shown) return;
+  if (shown.to === 'calendar') {
+    if (!showMail(shown.mailId)) S.view = 'email';
+    return;
+  }
+  const event = eventOf(shown.eventId);
+  if (event) showEvent(event);
+});
 
 LAYER.hook('axRender', (original) => () => {
   original();
+  paintCrossingBack();
+  if (S.view === 'calendar') paintDeleteDialog();
+  watchRideCancel();
   if (S.view !== 'calendar' || X.cal.form) return;
   const page = $('apg');
   if (X.cal.detail) {
@@ -168,7 +308,7 @@ LAYER.hook('axState', (original) => function calendarContext() {
   if (!event || !event.where) return state;
   if (!hasPlace(event)) return `Appointment detail extras: ${event.title} has no place yet${event.getThere === 'caregiver' ? '; Getting there says Susan is driving you, with a Change button (cal-go-change)' : ''}. A ride can’t be priced without a place; if she wants one, say “${noPlaceWords(event)}” and send "ride" with the place she names. ${state}`;
   if (rideBooked(event) || rideFor(event)) return `Appointment detail extras: a ride is arranged (${rideBooked(event) ? `booked, pickup ${tLab(event.ride.pickup)}` : rideFor(event).status}); Getting there shows only See the ride (cal-getthere-car), which has Cancel ride. To change to Susan or herself, ask her first whether to cancel the ride. ${state}`;
-  if (event.driveAsk === 'asking') return `Appointment detail extras: Susan has been asked to drive and hasn’t answered; Getting there shows only Cancel request (cal-drive-cancel). ${state}`;
+  if (event.driveAsk === 'asking') return `Appointment detail extras: Susan has been asked to drive and hasn’t answered; Getting there shows only Stop asking Susan (cal-drive-cancel). ${state}`;
   const ride = event.getThere && event.getThere !== 'car' ? 'no ride needed' : 'no ride yet; Book a ride = cal-getthere-car (it opens Rides with a draft; Margaret books there herself)';
   return `Appointment detail extras: Getting there is “${gettingThereLabel(event)}” (choices cal-getthere-car Book a ride, cal-getthere-caregiver Ask Susan to drive, cal-getthere-self I’ll get there myself); ${ride}. ${state}`;
 });
@@ -257,6 +397,7 @@ LAYER.act('cal-drive-answer', (value) => {
 });
 
 function tellDrive(event, yes) {
+  if (yes && (rideBooked(event) || rideFor(event))) return;
   LAYER.tell({ t: yes ? CHOSEN.caregiver : 'Susan can’t drive you this time', l: `${event.title} · ${dRel(event.day)} at ${tLab(event.start)}`, i: G.av('susan', 56), c: '', about: () => S.view === 'calendar' && X.cal.detail === event.id });
 }
 LAYER.provide('tellDrive', tellDrive);
@@ -278,24 +419,18 @@ LAYER.act('cal-reminders', () => {
 });
 
 LAYER.act('cal-note', () => {
-  X.cal.detail = null;
-  X.mail.read = 'clinic';
-  X.mail.compose = null;
-  X.mail.folder = 'inbox';
-  const mail = X.mail.items.find((item) => item.id === 'clinic');
-  if (mail) mail.unread = false;
-  S.view = 'email';
-  X._key = null;
+  const from = X.cal.detail;
+  if (showMail('clinic')) crossed = { to: 'email', eventId: from, mailId: 'clinic' };
 });
 
 function arrangedAlready(event, key) {
   if (key !== 'car' && (rideBooked(event) || rideFor(event))) {
     const ride = rideFor(event);
     const when = rideBooked(event) ? `Your ride is booked for ${tLab(event.ride.pickup)}.` : `Your ride is ${ride.status.charAt(0).toLowerCase()}${ride.status.slice(1)}.`;
-    swapOffer = event.id;
+    swapOffer = { eventId: event.id, key };
     return { text: `${when} Shall I cancel it so ${key === 'caregiver' ? 'Susan can drive you' : 'you can get there yourself'}?`, chips: ['Cancel ride', 'Keep the ride'] };
   }
-  if (key !== 'caregiver' && event.driveAsk === 'asking') return { text: 'You’ve asked Susan to drive you. She’ll answer on her phone. Tap Cancel request first if you want another way.', chips: null };
+  if (key !== 'caregiver' && event.driveAsk === 'asking') return { text: 'You’ve asked Susan to drive you. She’ll answer on her phone. To stop asking Susan, tap Stop asking Susan.', chips: null };
   return null;
 }
 
@@ -346,8 +481,56 @@ function hairAnswer(lower) {
   return reply;
 }
 
+const RIDE_WORDS = /\b(rides?|car|uber|lyft|taxi|pick ?up|driver)\b/;
+const DROPS_RIDE = /\b(cancel|call off|stop)\b|\b(don(?:'|’)?t|do not|no longer) need\b/;
+const SWAP_WORDS = { caregiver: 'Ask Susan to drive', self: 'I’ll get there myself' };
+
+function eventNamed(lower) {
+  if (/hair|salon/.test(lower)) return upcoming(/hair|salon/i);
+  if (/lunch/.test(lower)) return upcoming(/lunch/i);
+  if (/doctor|patel|clinic|appointment/.test(lower)) return upcoming(/patel|doctor|clinic/i);
+  return null;
+}
+
+function cancelRideFor(event, swap) {
+  const rides = LAYER.need('rides');
+  const ride = rideFor(event);
+  if (!rides || !ride || !['booked', 'coming', 'here'].includes(ride.phase)) return null;
+  rides.draftFor({ eventId: event.id });
+  LAYER.run('rides-cancel-ask', String(ride.id));
+  const button = document.querySelector('[data-t="rides-cancel-yes"]');
+  const label = button ? button.textContent.trim() : 'Cancel ride';
+  rideCancel = { eventId: event.id, rideId: ride.id, vendor: ride.vendor, both: /both/.test(label), swap: swap || null };
+  X.guide = { target: 'rides-cancel-yes', kind: 'instruction', title: `Tap ${label}` };
+  const now = ride.phase === 'booked' ? `Your ride to ${ride.place} is ${ride.status.charAt(0).toLowerCase()}${ride.status.slice(1)}.` : `Your car to ${ride.place} is ${ride.phase === 'here' ? 'here' : 'coming'}.`;
+  return `${now} To cancel it, tap ${label}.`;
+}
+
+function watchRideCancel() {
+  if (!rideCancel) return;
+  const ride = ((LAYER.need('rides') || { list: () => [] }).list()).find((entry) => entry.id === rideCancel.rideId);
+  if (ride && (ride.status === 'Cancelling…' || document.querySelector('[data-t="rides-cancel-yes"]'))) return;
+  const done = rideCancel;
+  rideCancel = null;
+  const event = eventOf(done.eventId);
+  if (ride || !event) return;
+  if (S.view === 'rides') showEvent(event);
+  const heard = `${done.vendor} says your ${done.both ? 'rides are' : 'ride is'} cancelled.`;
+  queueMicrotask(() => {
+    if (done.swap) X.guide = { target: `cal-getthere-${done.swap}`, kind: 'instruction', title: `Tap ${SWAP_WORDS[done.swap]}` };
+    LAYER.grace(done.swap ? `${heard} Tap ${SWAP_WORDS[done.swap]}.` : heard);
+    G.render();
+  });
+}
+
+function rideCancelAnswer(lower) {
+  if (!RIDE_WORDS.test(lower) || !DROPS_RIDE.test(lower)) return null;
+  const event = eventNamed(lower) || X.cal.events.find((entry) => rideFor(entry)) || null;
+  return event ? cancelRideFor(event) : null;
+}
+
 function cancelAnswer(lower) {
-  if (!/\b(cancel|call off)\b/.test(lower) || !/\b(doctor|doctor’s|doctor's|patel|appointment)\b/.test(lower)) return null;
+  if (!/\b(cancel|call off)\b/.test(lower) || RIDE_WORDS.test(lower) || !/\b(doctor|doctor’s|doctor's|patel|appointment)\b/.test(lower)) return null;
   const event = upcoming(/hair|salon/i.test(lower) ? /hair|salon/i : /patel|doctor|clinic/i);
   if (!event) return null;
   X.cal.form = null;
@@ -377,6 +560,11 @@ function swapAnswer(lower) {
   const offered = swapOffer;
   swapOffer = null;
   if (offered && /\bkeep\b/.test(lower)) return 'All right. Your ride stays booked.';
+  const offeredEvent = offered && eventOf(offered.eventId);
+  if (offeredEvent && /\bcancel\b/.test(lower)) {
+    const asked = cancelRideFor(offeredEvent, offered.key);
+    if (asked) return asked;
+  }
   const key = ASKS_SUSAN_DRIVE.test(lower) ? 'caregiver' : ASKS_MYSELF.test(lower) ? 'self' : null;
   if (!key) return null;
   const shown = S.view === 'calendar' && X.cal.detail ? eventOf(X.cal.detail) : null;
@@ -395,7 +583,7 @@ LAYER.canned((lower) => {
   const offered = offeredRide;
   offeredRide = null;
   if (offered && /^\W*(no|no thanks|no, thanks|not now)\W*$/.test(lower)) return 'All right. It’s on your calendar.';
-  const handled = hairAnswer(lower) || cancelAnswer(lower);
+  const handled = hairAnswer(lower) || rideCancelAnswer(lower) || cancelAnswer(lower);
   if (handled) return handled;
   if (!/calendar|appointment|doctor|today|tomorrow/.test(lower) || /weather|remind|pill|ride\b|\bcar\b|\b(take|drive|get) me (over )?to\b/.test(lower)) return null;
   if (/\btomorrow\b/.test(lower)) return tomorrowAnswer();

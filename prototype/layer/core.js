@@ -71,6 +71,7 @@
   };
   const VIEW_TITLES = { calendar: 'Calendar', email: 'Email', browser: 'Internet', settings: 'Settings', Files: 'Photos' };
   const STUCK_ASKS = /\bwhat (do i do|now|next|should i do|to do)\b|\bi(?:'m|’m| am) (stuck|lost|confused)\b|\bi don(?:'|’)?t (understand|know what)\b/;
+  const GO_HOME = /^\W*(please )?((go|take me) home|(go to |show me )?(the )?home screen|close (this|it|the app))( please)?\W*$/;
   const HOW_BACK = /\bhow (do|can) i (go|get) (back|out|home)\b|\bhow do i leave\b/;
   const UNDO_SURE = /\b(take (that|it) off|undo( that| it)?|remove (that|it))\b/;
   const UNDO_VAGUE = /\b(oops|i made a mistake|my mistake|that(’|')?s wrong|wrong one)\b/;
@@ -141,6 +142,7 @@
   const provided = new Map();
   const problems = [];
   const closedNotices = new Set();
+  const urgentSaid = new Set();
   const heldTells = [];
   const undo = { notice: null, at: 0 };
   const lastUndo = { key: '', at: 0, name: '', redo: null };
@@ -225,7 +227,7 @@
   function askSetupAction(area, icon) {
     const asked = setupAsks.get(area);
     if (asked === 'sending') return ui.pendingLine('Sending to Susan…');
-    if (asked === 'delivered') return ui.quietLine('Susan’s phone has it', 'check');
+    if (asked === 'delivered') return ui.quietLine('Susan’s phone got your message', 'check');
     const failed = asked === 'failed' ? '<p class="a-s">Couldn’t reach Susan. Check the internet, then try again.</p>' : '';
     return `${failed}<button class="a-btn prom" data-ax="gx-ask-setup:${esc(area)}:${esc(icon)}" data-t="ask-setup">${esc(ASK_SETUP)}</button>`;
   }
@@ -559,6 +561,11 @@
     if (/^\W*(please )?(go back|back|take me back)( please)?\W*$/.test(lower)) {
       queueMicrotask(goBack);
       return S.view === 'home' ? 'You’re on Home.' : 'Going back.';
+    }
+    if (GO_HOME.test(lower)) {
+      if (S.view === 'home') return 'You’re on Home.';
+      queueMicrotask(() => showPage('home'));
+      return 'Here’s Home.';
     }
     if (PUT_BACK.test(lower) && takenOff.redo && Date.now() - takenOff.at < RECENT_ADD_MS) return putBack();
     const asked = Date.now() - undoAsked < RECENT_ADD_MS;
@@ -1139,13 +1146,23 @@
   }
 
   function waitingNotice() {
-    if (graceWaitingOnHer()) return null;
+    const waiting = graceWaitingOnHer();
+    if (!waiting) urgentSaid.clear();
     for (const entry of notices) {
-      if (entry.owner && isShowing(entry.owner)) continue;
+      if ((waiting && !entry.urgent) || (entry.owner && isShowing(entry.owner))) continue;
       const shown = guarded(`notice ${entry.id}`, () => entry.when(), null);
-      if (shown && !closedNotices.has(`${entry.id}|${shown.t}`)) return { ...shown, x: shown.x || `gx-notice-close:${entry.id}|${shown.t}` };
+      if (!shown || closedNotices.has(`${entry.id}|${shown.t}`)) continue;
+      if (waiting) sayOverQuestion(entry.id, shown.t);
+      return { ...shown, x: shown.x || `gx-notice-close:${entry.id}|${shown.t}` };
     }
     return null;
+  }
+
+  function sayOverQuestion(id, title) {
+    if (urgentSaid.has(id)) return;
+    urgentSaid.add(id);
+    const chips = S.g && S.g.chips ? [...S.g.chips] : null;
+    queueMicrotask(() => grace(`${title}. We can finish this later.`, chips));
   }
 
   function viewSaysOffline() {
