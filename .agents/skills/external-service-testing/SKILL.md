@@ -20,7 +20,7 @@ pnpm exec vibestack emulate audit --json
 
 (In scaffolded apps with `packages/cli`, `pnpm cli emulate audit --json` runs the same audit.)
 
-The auditor scans `src/` for outbound `https://` and `wss://` URLs, `*_API_KEY` / `*_BASE_URL` environment bindings, and known external SDK imports (`openai`, `@anthropic-ai/sdk`, `stripe`, `@slack/web-api`, `cartesia`, Google Maps, and similar), then cross-references them against `emulators/manifest.json` to flag uncovered services.
+The auditor scans `src/` for outbound `https://` and `wss://` URLs, `*_API_KEY` / `*_BASE_URL` environment bindings, and known external SDK imports (`openai`, `@anthropic-ai/sdk`, `stripe`, `@slack/web-api`, `cartesia`, Google Maps, and similar), then cross-references them against `emulators/manifest.json` (honoring optional `ignoreHosts` and `ignoreDirs` allowlists) to flag uncovered services.
 
 Resolve every uncovered external service before running story QA ([qa-testing skill](../qa-testing/SKILL.md)).
 

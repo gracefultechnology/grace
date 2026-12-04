@@ -9,6 +9,8 @@ const project = path.resolve(import.meta.dirname, "../..");
 const builtCli = path.join(project, "dist/spec.js");
 const sourceCli = path.join(project, "vibestack/spec.ts");
 
+const cite = (specPath: string, title: string): string => `${specPath}, "${title}"`;
+
 function runBuiltCli(root: string, ...args: string[]) {
   const cli = fs.existsSync(builtCli) ? builtCli : sourceCli;
   return exec(process.execPath, [cli, ...args], root);
@@ -62,13 +64,13 @@ export async function verifyEmulateAndQaCli() {
         "",
       ].join("\n"),
       "src/openai.ts": [
-        '// spec/index.md, "Story: Ask the assistant"',
+        `// ${cite("spec/index.md", "Story: Ask the assistant")}`,
         'export const endpoint = process.env.OPENAI_BASE_URL ?? "https://api.openai.com/v1/responses";',
         "export const apiKey = process.env.OPENAI_API_KEY;",
         "",
       ].join("\n"),
       "test/assistant.test.ts": [
-        '// spec/index.md, "Story: Ask the assistant"',
+        `// ${cite("spec/index.md", "Story: Ask the assistant")}`,
         "export const ok = true;",
         "",
       ].join("\n"),
@@ -166,7 +168,7 @@ export async function verifyEmulateAndQaCli() {
     const planJson = JSON.parse(qaPlan.stdout) as { ok: boolean; summary: { total: number; new: number }; stories: { id: string; status: string }[] };
     assert.equal(planJson.ok, true);
     assert.equal(planJson.summary.total, 1);
-    assert.equal(planJson.stories[0]?.id, 'spec/index.md, "Story: Ask the assistant"');
+    assert.equal(planJson.stories[0]?.id, cite("spec/index.md", "Story: Ask the assistant"));
     assert.equal(planJson.stories[0]?.status, "new");
 
     const qaRecord = await runBuiltCli(root, "qa", "record", "--story", "Ask the assistant", "--status", "pass", "--note", "verified in selftest", "--json");

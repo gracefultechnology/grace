@@ -1054,7 +1054,7 @@ export const packageCode = (root: string) => packageFiles(root, (file) => /\.(?:
   enters: (dir) => dir !== "vibestack" || !fs.existsSync(path.join(root, "vibestack/spec.ts")),
 });
 
-function findGitTopLevel(root: string): string | undefined {
+export function findGitTopLevel(root: string): string | undefined {
   let dir: string;
   try { dir = fs.realpathSync(path.resolve(root)); } catch { dir = path.resolve(root); }
   for (;;) {

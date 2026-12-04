@@ -40,9 +40,9 @@ Plan the minimal set of affected stories first:
 pnpm exec vibestack qa plan --changed --json
 ```
 
-(In scaffolded apps with `packages/cli`, `pnpm cli qa plan --changed --json` runs the same command. Use `--base <ref>` to diff against a base branch, `--story <query>` to target specific stories, or `--all` for a full sweep.)
+(In scaffolded apps with `packages/cli`, `pnpm cli qa plan --changed --json` runs the same command. Use `--base <ref>` to diff against a base branch, `--story <query>` to target specific stories, `--all` for a full sweep, or `--summary` on `plan`, `run`, or `status` for compact JSON without the full per-story list.)
 
-`planQa` computes a content-addressed `storyFingerprint` (SHA-256 over the story's prose, its rules, imported specs, citing `src/`/`test/` files and their local relative imports, `emulators/manifest.json` + referenced emulator files, and QA schema version) and classifies every story:
+`planQa` computes a content-addressed `storyFingerprint` (SHA-256 over the story's prose, its rules, imported specs, citing `src/`/`test/` files and their local and workspace imports, owning `package.json`/`tsconfig.json`/`vitest.config.*` and lockfile slice, `emulators/manifest.json` + referenced emulator files, and QA schema version) and classifies every story:
 
 - **`cached`** — matching passing receipt exists and no changed file touches its closure (**skipped**).
 - **`stale`** — story prose, rules, citing code, imported helper, or emulator changed since the last pass.
