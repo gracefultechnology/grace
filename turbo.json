@@ -575,8 +575,7 @@
         ".madgerc",
         ".jscpd.json"
       ],
-      "outputs": [],
-      "cache": false
+      "outputs": []
     },
     "dev": {
       "cache": false,
