@@ -444,6 +444,11 @@ LAYER.canned((text) => {
     return `Starting ${station(id).name}.`;
   }
   if (/\b(video|videos|clip|watch)\b/.test(text) && !/video ?call|\bcall\b/.test(text)) {
+    if (!library.setUp) {
+      LAYER.open('videos');
+      X.guide = { target: 'ask-setup', kind: 'instruction', title: 'Tap Ask Susan to set this up' };
+      return 'Videos isn’t set up yet. You can ask Susan to set it up.';
+    }
     const video = newestClip();
     return video ? `${video.from} sent a video: ${video.title}. It’s in Videos, on the third page of Home.` : 'No videos yet. Videos your family sends will appear in Videos.';
   }

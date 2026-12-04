@@ -57,8 +57,12 @@ moduleStyle.textContent = `
 #awin .gx-pw .gx-pw-actions .a-btn.gx-pw-quiet{background:transparent!important;color:var(--gx-destructive)!important;box-shadow:none!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
 .gx-pw-facts .a-row.gx-pw-reveal{cursor:pointer}
 .gx-pw-tap{font:600 20px/26px Figtree,Arial,sans-serif;color:var(--gx-primary);margin-left:auto}
-.gx-pw-lock{display:flex;justify-content:center;align-items:center;flex:1;min-height:0}
-.gx-pw-faded{opacity:.45}
+.gx-pw-faded{opacity:.45;display:block}
+.gx-pw-sites{display:flex;align-items:center;gap:16px;padding:14px 18px}
+.gx-pw-stack{display:flex;flex:none}
+.gx-pw-stack .a-av{box-shadow:0 0 0 3px var(--gx-background)}
+.gx-pw-stack .a-av+.a-av{margin-left:-14px}
+.gx-pw-names{font:600 22px/28px Figtree,Arial,sans-serif;color:var(--gx-foreground);min-width:0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .gx-pw-msg{max-width:560px}
 `;
 document.head.append(moduleStyle);
@@ -67,10 +71,19 @@ function lockArt(size) {
   return `<svg width="${size}" height="${Math.round(size * 1.08)}" viewBox="0 0 230 250" role="img" aria-label="Lock"><path d="M60 112V78a55 55 0 0 1 110 0v34" fill="none" style="stroke:var(--gx-lavender-soft)" stroke-width="22" stroke-linecap="round"/><rect x="22" y="104" width="186" height="140" rx="34" style="fill:var(--gx-primary)"/><rect x="22" y="104" width="186" height="70" rx="34" style="fill:var(--gx-lavender);opacity:.35"/><circle cx="115" cy="162" r="17" style="fill:var(--gx-primary-foreground)"/><rect x="108" y="170" width="14" height="36" rx="7" style="fill:var(--gx-primary-foreground)"/></svg>`;
 }
 
+function sitesRow() {
+  const shown = vault.items.slice(0, 3);
+  const named = vault.items.slice(0, 2);
+  const rest = vault.items.length - named.length;
+  const names = named.map((item) => item.site);
+  const words = rest > 0 ? `${names.join(', ')} and ${rest} more` : names.join(', ');
+  return `<div class="lpanel gx-pw-sites"><span class="gx-pw-stack">${shown.map((item) => siteAvatar(item, 52)).join('')}</span><span class="gx-pw-names">${esc(words)}</span></div>`;
+}
+
 LAYER.card('passwords', {
-  glance: ({ tall }) => vault.items.length
-    ? { status: vault.backedUp ? 'Kept on this tablet' : 'Not backed up', body: `<div class="gx-pw-lock">${lockArt(tall ? 190 : 120)}</div>` }
-    : { status: 'No passwords yet', body: `<div class="gx-pw-lock gx-pw-faded">${lockArt(tall ? 150 : 90)}</div>${LAYER.ui.graceLine('Grace can save them when you sign in.')}` },
+  glance: () => vault.items.length
+    ? { status: vault.backedUp ? `${vault.items.length} saved` : 'Not backed up', art: lockArt(110), body: sitesRow() }
+    : { status: 'No passwords yet', art: `<span class="gx-pw-faded">${lockArt(110)}</span>`, body: LAYER.ui.graceLine('Grace can save them when you sign in.') },
 });
 
 function startOpening() {
@@ -113,7 +126,7 @@ function listPage() {
 }
 
 function footRows() {
-  return `<div class="gx-pw-foot gx-pw"><div class="a-row" role="button" tabindex="0" data-ax="gx-pw-page:autofill" data-t="pw-autofill"><span class="gx-pw-mark">${axi('key', 28, 2)}</span><div class="a-ttl">Let Grace fill passwords on websites</div><span class="chev">${axi('chevR', 28, 2.2)}</span></div><div class="a-row" role="button" tabindex="0" data-ax="gx-pw-page:backup" data-t="pw-backup"><span class="gx-pw-mark">${axi('cloud', 28, 2)}</span><div style="min-width:0"><div class="a-ttl">Saved copy</div><div class="a-sub">${esc(backupWords())}</div></div><span class="chev">${axi('chevR', 28, 2.2)}</span></div></div>`;
+  return `<div class="gx-pw-foot gx-pw"><div class="a-row" role="button" tabindex="0" data-ax="gx-pw-page:autofill" data-t="pw-autofill"><span class="gx-pw-mark">${axi('key', 28, 2)}</span><div class="a-ttl">Let Grace fill passwords on websites</div><span class="chev">${axi('chevR', 28, 2.2)}</span></div><div class="a-row" role="button" tabindex="0" data-ax="gx-pw-page:backup" data-t="pw-backup"><span class="gx-pw-mark">${axi('cloud', 28, 2)}</span><div style="min-width:0"><div class="a-ttl">Copy in your Google account</div><div class="a-sub">${esc(backupWords())}</div></div><span class="chev">${axi('chevR', 28, 2.2)}</span></div></div>`;
 }
 
 function detailPage(item, shown) {
@@ -146,10 +159,17 @@ function autofillPage() {
 }
 
 const BACKED_UP_AT = 362;
-const backupWords = () => (vault.backedUp ? `Copy saved today at ${G.tLab(BACKED_UP_AT)}` : 'No copy saved yet');
+const backupDay = () => {
+  const now = new Date();
+  return now.getHours() * 60 + now.getMinutes() >= BACKED_UP_AT ? 'today' : 'yesterday';
+};
+const backupWords = () => {
+  if (!vault.items.length) return 'Nothing to copy yet';
+  return vault.backedUp ? `Saved ${backupDay()} at ${G.tLab(BACKED_UP_AT)}` : 'No copy saved yet';
+};
 
 function backupPage() {
-  return `<div class="gx-pw" style="max-width:760px"><div class="a-row"><span class="gx-pw-mark">${axi('check', 30, 2.6)}</span><div><div class="a-ttl">${esc(backupWords())}</div><div class="a-sub">A copy is kept in your Google account, so they’re safe if this tablet breaks.</div></div></div></div>`;
+  return `<div class="gx-pw" style="max-width:760px"><div class="a-row"><span class="gx-pw-mark">${axi('check', 30, 2.6)}</span><div><div class="a-ttl">${esc(backupWords())}</div><div class="a-sub">So your passwords are safe if this tablet breaks.</div></div></div></div>`;
 }
 
 LAYER.view('passwords', {
@@ -163,7 +183,7 @@ LAYER.view('passwords', {
     if (page.kind === 'add') return { title: 'Add a password', back: ['Passwords', 'gx-pw-back'], actions: [{ t: 'Save', k: 'gx-pw-save', prom: true, dis: !formReady() }] };
     if (page.kind === 'change') return { title: `Change ${itemById(page.id).site} password`, back: [itemById(page.id).site, 'gx-pw-back:detail'], actions: [{ t: 'Save', k: 'gx-pw-save', prom: true, dis: !formReady() }] };
     if (page.kind === 'autofill') return { title: 'Fill passwords on websites', back: ['Passwords', 'gx-pw-back'] };
-    if (page.kind === 'backup') return { title: 'Saved copy', back: ['Passwords', 'gx-pw-back'] };
+    if (page.kind === 'backup') return { title: 'Copy in your Google account', back: ['Passwords', 'gx-pw-back'] };
     return vault.items.length ? { actions: [{ t: 'Add a password', ic: 'plus', prom: 1, k: 'gx-pw-add' }] } : {};
   },
   render: () => {
@@ -302,20 +322,34 @@ LAYER.act('pw-unlock', () => {
   startOpening();
 });
 
+const ABOUT_VAULT = /\b(passwords?|usernames?|sign(ed|ing)?[ -]?in|log(ged|ging)?[ -]?in|websites?)\b/;
+const VAULT_ACTION = /^\s*(please\s+)?(add|save|change|reset|update|delete|remove|show|see|copy)\b[^.?!]{0,24}$/;
+
+function aboutVault(lower) {
+  return ABOUT_VAULT.test(lower) || vault.items.some((item) => lower.includes(item.site.toLowerCase())) && !/\b(bill|pay|statement|appointment|refill)\b/.test(lower) || VAULT_ACTION.test(lower);
+}
+
 function localAnswer(text) {
   const page = vault.page;
   const lower = text.toLowerCase();
+  if (!aboutVault(lower)) return null;
   if (vault.phase !== 'ready') return { say: 'Your passwords aren’t open yet. Susan can help you with this.' };
+  if (!vault.items.length && !/\b(add|new|save)\b/.test(lower)) return { say: 'You have no saved passwords yet. When you sign in to a website, I can save the password for you.' };
   if (/\b(add|new|save)\b/.test(lower)) return { say: 'Tap Add a password at the top. Then type the website, your username and the password.', guide: page.kind === 'list' && vault.items.length ? null : { target: 'pw-add', kind: 'instruction', title: 'Tap Add a password' } };
   if (/\b(change|reset|update)\b/.test(lower)) return page.kind === 'detail' ? { say: 'Tap Change. Change it on the website first, then type the new one here.', guide: { target: 'pw-change', kind: 'instruction', title: 'Tap Change' } } : { say: 'Tap the website’s name, then Change.' };
   if (/\b(delete|remove|forget)\b/.test(lower)) return page.kind === 'detail' ? { say: 'Tap Delete. Passwords asks you before it deletes anything.', guide: { target: 'pw-delete', kind: 'point' } } : { say: 'Tap the website’s name, then Delete.' };
   if (/\b(show|see|what|forgot|forget|copy)\b/.test(lower)) return page.kind === 'detail' ? { say: 'Tap the password to see it. I can’t see it myself.', guide: { target: 'pw-show', kind: 'instruction', title: 'Tap the password' } } : { say: 'Tap the website’s name, then tap the password. I can’t see your passwords.' };
-  return { say: 'Your passwords stay private, so what you say here stays on this tablet. Tap a website to see its password.' };
+  return { say: 'Tap a website to see its password. Only you can see them; I never do.' };
 }
 
 LAYER.hook('ask', (original) => (text, isEvent) => {
   if (S.view !== 'passwords' || isEvent) return original(text, isEvent);
   const answer = localAnswer(String(text));
+  if (!answer) {
+    X.guide = null;
+    LAYER.showPage('home');
+    return original(text, isEvent);
+  }
   S.log.push({ user: S.lastUser, note: null, text: answer.say });
   S.liveIdx = S.log.length - 1;
   if (answer.guide) X.guide = answer.guide;
@@ -330,7 +364,7 @@ LAYER.canned((text) => {
   if (!/\bpasswords?\b/.test(text) || /^\s*\[|^\s*margaret (tapped|typed)\b/.test(text)) return null;
   vault.page = { kind: 'list' };
   LAYER.open('passwords');
-  return 'Here are your passwords. They stay on this tablet, and Susan can’t see this screen.';
+  return vault.items.length ? 'Here are your passwords. Only you can see them; I never do.' : 'You have no saved passwords yet. When you sign in to a website, I can save the password for you.';
 });
 
 const chaseFill = () => (vault.fill && vault.phase === 'ready' && !vault.problem ? itemById('chase') : null);
@@ -354,7 +388,7 @@ addEventListener('pointerdown', (event) => {
   G.render();
 }, true);
 
-LAYER.rule('browser', 'Chase sign-in: when Passwords has Chase and “Fill passwords on websites” is on, say “Tap the password box, then tap Fill my saved password. Then tap Sign in.” Only when Passwords has nothing for Chase or filling is off, say “Tap the password box, then type your password.”');
+LAYER.rule('browser', 'Chase sign-in: when Passwords has Chase and “Fill passwords on websites” is on, say “Here’s Chase’s sign-in page. Tap the password box.”, then after she taps it “Tap Fill my saved password.”, then “Tap Sign in.”: one step at a time. Only when Passwords has nothing for Chase or filling is off, say “Tap the password box, then type your password.”');
 
 LAYER.states('Passwords', () => [
   ...(vault.items.length ? [{ label: 'No passwords yet', run: () => { vault.items = []; } }] : []),

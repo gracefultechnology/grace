@@ -47,7 +47,7 @@ function bannerWhen(event, step) {
 
 function bannerWhere(event) {
   if (rideBooked(event)) return `Ride at ${tLab(event.ride.pickup)}`;
-  if (event.getThere === 'car') return 'No ride yet';
+  if (event.getThere === 'car') return 'No ride booked yet';
   return placeOf(event);
 }
 
@@ -69,7 +69,7 @@ function chosenKey(event) {
 
 function choiceLabel(event, key, label) {
   if (key === 'car' && rideBooked(event)) return 'See the ride';
-  if (key === 'caregiver' && event.getThere === 'caregiver') return 'Susan drives';
+  if (key === 'caregiver' && event.getThere === 'caregiver') return CHOSEN.caregiver;
   return label;
 }
 
@@ -77,8 +77,6 @@ function captionOf(event) {
   if (event.driveAsk === 'asking') return ['clock', 'Waiting for Susan. She’ll answer on her phone.'];
   if (event.driveAsk === 'notNow' && event.getThere !== 'caregiver') return ['alert', 'Susan can’t drive you this time.'];
   if (event.getThere === 'car') return rideBooked(event) ? ['clock', `Your ride is booked. Pickup ${tLab(event.ride.pickup)}.`] : ['car', 'No ride booked yet.'];
-  if (event.getThere === 'caregiver') return ['check', 'Susan is driving you.'];
-  if (event.getThere === 'self') return ['check', 'You’ll get there yourself.'];
   return null;
 }
 
@@ -203,7 +201,7 @@ LAYER.act('cal-drive-answer', (value) => {
 });
 
 function tellDrive(event, yes) {
-  LAYER.tell({ t: yes ? 'Susan will drive you' : 'Susan can’t drive you this time', l: `${event.title} · ${dRel(event.day)} at ${tLab(event.start)}`, i: G.av('susan', 56), c: '', about: () => S.view === 'calendar' && X.cal.detail === event.id });
+  LAYER.tell({ t: yes ? CHOSEN.caregiver : 'Susan can’t drive you this time', l: `${event.title} · ${dRel(event.day)} at ${tLab(event.start)}`, i: G.av('susan', 56), c: '', about: () => S.view === 'calendar' && X.cal.detail === event.id });
 }
 LAYER.provide('tellDrive', tellDrive);
 
@@ -243,7 +241,7 @@ LAYER.apply('getting_there', (value) => {
 });
 
 LAYER.rule('calendar', 'Each day in the Calendar has one “Reminders” row (target rem-summary); reminders are never calendar entries. It opens the Reminders app.');
-LAYER.rule('calendar', 'In an appointment’s detail, “Getting there” has three choices: Book a ride (opens Rides with a draft; she books there herself), Ask Susan to drive (sends Susan the question; it says Waiting for Susan until she answers), and I’ll get there myself. To help, send "getting_there": "car" | "caregiver" | "self"; that only points at the choice, and she taps it. Never say a ride is booked unless the detail says “Your ride is booked”, and never say Susan is driving unless it says “Susan is driving you.”');
+LAYER.rule('calendar', 'In an appointment’s detail, “Getting there” has three choices: Book a ride (opens Rides with a draft; she books there herself), Ask Susan to drive (sends Susan the question; it says Waiting for Susan until she answers), and I’ll get there myself. To help, send "getting_there": "car" | "caregiver" | "self"; that only points at the choice, and she taps it. Never say a ride is booked unless the detail says “Your ride is booked”, and never say Susan is driving unless Getting there says “Susan is driving you”.');
 
 function eventWords(event) {
   const where = /pick you up/i.test(placeOf(event)) ? '' : placeOf(event);

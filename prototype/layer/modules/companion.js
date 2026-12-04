@@ -1,4 +1,5 @@
-const { S, X, $, esc, axi, tLab, addD, sameD, dLong, D0 } = G;
+const { S, X, $, esc, axi, addD, sameD, dLong, D0 } = G;
+const tLab = (minute) => G.tLab(minute).replace(/ (am|pm)\b/g, '\u00a0$1');
 
 Object.assign(G.AXP, {
   home: '<path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
@@ -29,17 +30,17 @@ const NAME_CHOICES = ['Mom', 'Margaret', 'Grandma'];
 const CIRCLE = [
   { name: 'Susan', relation: 'daughter', app: true, calendar: true, alerts: true },
   { name: 'David', relation: 'son', app: true, calendar: true, alerts: true },
-  { name: 'Lily', relation: 'granddaughter', app: false, calendar: false, alerts: false },
+  { name: 'Lily', relation: 'granddaughter', app: true, calendar: false, alerts: false },
 ];
 const RELATIONS = ['Son', 'Daughter', 'Grandchild', 'Sibling', 'Friend', 'Other'];
 const PLANS = [
-  { id: 'Independent', meaning: (name) => `${name} says yes to everything herself.` },
+  { id: 'Independent', meaning: (name) => `${name} says yes to everything herself, except spending over your limits.` },
   { id: 'Together', meaning: (name) => `You can help when ${name} says yes.` },
-  { id: 'Managed', meaning: (name) => `You can help on ${name}’s screen 6 seconds after you ask, unless she taps Not now. You approve rides and orders over your limits.` },
+  { id: 'Managed', meaning: (name) => `You can help on ${name}’s screen 6 seconds after you ask, unless she taps Not now.` },
 ];
 const PLAN_RANK = { Independent: 0, Together: 1, Managed: 2 };
 const PLAN_ASKS = {
-  Independent: { tablet: 'You say yes to everything yourself' },
+  Independent: { tablet: `You say yes to everything yourself, except spending over ${ME}’s limits` },
   Together: { title: `${ME} wants to help when you say yes`, tablet: 'She asks each time. You tap Share my screen or Not now.' },
   Managed: { title: `${ME} wants to help on your screen without asking each time`, tablet: 'Her help starts by itself after 6 seconds unless you tap Not now.', limits: true },
 };
@@ -51,7 +52,7 @@ const NOW_SOURCES = ['now:delivery', 'now:services', 'now:rides'];
 const concierge = () => LAYER.need('concierge');
 const SERVICES = [
   { id: 'video', label: 'Video calling', icon: 'video', providers: ['Grace video calling'], signIn: false, address: false, isOn: () => callState().setUp, turn: (on) => callingApi() && callingApi().setSetUp(on) },
-  { id: 'rides', label: 'Ride service', icon: 'car', providers: ['Uber', 'Lyft'], signIn: true, address: true, isOn: () => !!ridesApi() && ridesApi().isSetUp(), turn: (on) => ridesApi() && ridesApi().setUp(on) },
+  { id: 'rides', label: 'Rides', icon: 'car', providers: ['Uber', 'Lyft'], signIn: true, address: true, isOn: () => !!ridesApi() && ridesApi().isSetUp(), turn: (on) => ridesApi() && ridesApi().setUp(on) },
   { id: 'delivery', label: 'Delivery (groceries and medicine)', short: 'Delivery', icon: 'basket', providers: ['Hillside Market', 'Main St Pharmacy'], signIn: true, address: true, parts: [
     { id: 'groceries', label: 'Groceries', provider: 'Hillside Market' },
     { id: 'pharmacy', label: 'Medicine', provider: 'Main St Pharmacy' },
@@ -77,7 +78,7 @@ const GRANTS = [
   ['cal', 'Can see and add to my calendar', (name) => `Can see and add to ${name}’s calendar`],
   ['bell', 'Gets alerts when I need her', (name) => `Gets alerts when ${name} needs you`],
 ];
-const GETTING_THERE = [['car', 'A ride'], ['caregiver', 'You’re driving'], ['self', 'She’ll get there herself']];
+const GETTING_THERE = [['car', 'A ride'], ['caregiver', 'You’re driving'], ['self', 'She gets there herself']];
 const VIEW_PLACES = { home: 'on Home', calendar: 'in Calendar', email: 'in Email', settings: 'in Settings', files: 'in Photos', photos: 'in Photos', browser: 'on a website' };
 const FACE_ID_MS = 1100;
 
@@ -120,6 +121,7 @@ const phone = {
   log: [],
   talkedAt: minutesNow() - 20,
   offlineSince: null,
+  knownReminders: new Map(),
   face: null,
   callView: 'faces',
   callMinimised: false,
@@ -169,9 +171,8 @@ const ago = (minute) => {
   return `at ${tLab(minute)}`;
 };
 const money = (amount) => `$${amount.toFixed(2).replace(/\.00$/, '')}`;
-const keepTogether = (text) => String(text).replace(/ (am|pm)\b/g, '\u00a0$1').replace(/\((\d{3})\) (\d{3})-(\d{4})/g, '($1)\u00a0$2\u2011$3');
+const keepTogether = (text) => String(text).replace(/ (am|pm)\b/g, '\u00a0$1').replace(/(\d)–(\d)/g, '$1\u2060–\u2060$2').replace(/\((\d{3})\) (\d{3})-(\d{4})/g, '($1)\u00a0$2\u2011$3');
 const limitsLine = () => (phone.limits.everyTime ? 'every purchase' : `rides over ${money(phone.limits.rides)}, delivery over ${money(phone.limits.delivery)} and services over ${money(phone.limits.services)}`);
-const limitsValue = () => (phone.limits.everyTime ? 'Every time' : LIMIT_KINDS.map(([kind, label]) => `${label} ${money(phone.limits[kind])}`).join(' · '));
 const eventTitle = (event) => String(event.title).replace(new RegExp(`\\bwith ${ME}\\b`), 'with you');
 const eventWhere = (event) => (event.video === ME ? 'You call her tablet' : /pick you up/i.test(String(event.where || '')) ? '' : String(event.where || ''));
 
@@ -289,7 +290,7 @@ button.gx-cp-row,label.gx-cp-row{cursor:pointer}
 .gx-cp-seg{display:flex;gap:6px;padding:6px;border-radius:var(--gx-r-segment);background:var(--gx-panel)}
 .gx-cp-seg button{flex:1;height:48px;border:0;border-radius:999px;background:transparent;font:700 16px/1 Figtree,Arial,sans-serif;color:var(--gx-foreground);cursor:pointer;padding:0 6px}
 .gx-cp-seg button[aria-pressed="true"]{background:var(--gx-background);color:var(--gx-primary);box-shadow:0 1px 2px color-mix(in oklch,var(--gx-primary) 8%,transparent),0 4px 14px color-mix(in oklch,var(--gx-primary) 12%,transparent)}
-.gx-cp-step{display:flex;align-items:center;gap:4px;margin-left:auto}
+.gx-cp-step{display:flex;align-items:center;gap:4px;margin-left:auto;padding-left:16px;flex:none}
 .gx-cp-step button{width:48px;height:48px;border:0;border-radius:50%;background:var(--gx-background);color:var(--gx-primary);display:flex;align-items:center;justify-content:center;cursor:pointer}
 .gx-cp-step b{min-width:92px;text-align:center;font:700 16px/1 Figtree,Arial,sans-serif}
 .gx-cp-switch{border:0;background:none;padding:0;margin-left:auto;cursor:pointer;display:flex;flex:none;min-width:56px;min-height:48px;align-items:center;justify-content:flex-end}
@@ -362,7 +363,7 @@ button.gx-cp-row,label.gx-cp-row{cursor:pointer}
 .gx-cp-cb i{width:56px;height:56px;border-radius:50%;background:color-mix(in oklch,var(--gx-sleep-ink) 14%,transparent);display:flex;align-items:center;justify-content:center}
 .gx-cp-cb.gx-cp-end i{background:var(--gx-destructive)}
 .gx-cp-cb.gx-cp-answer i{background:var(--gx-ok)}
-.gx-cp-cb[aria-pressed="true"] i{background:var(--gx-sleep-ink);color:var(--gx-sleep)}
+.gx-cp-cb:not(.gx-cp-cam)[aria-pressed="true"] i,.gx-cp-cam[aria-pressed="false"] i{background:var(--gx-sleep-ink);color:var(--gx-sleep)}
 .gx-cp-take{height:52px;padding:0 22px;border:0;border-radius:999px;background:var(--gx-primary);color:var(--gx-primary-foreground);font:700 17px/1 Figtree,Arial,sans-serif;cursor:pointer;display:inline-flex;align-items:center;gap:8px}
 .gx-cp-take.gx-cp-giving{background:var(--gx-sleep-ink);color:var(--gx-sleep)}
 .gx-cp-others{display:flex;gap:14px;justify-content:center}
@@ -417,7 +418,7 @@ const row = (settings) => {
   const label = settings.label ? ` aria-label="${esc(settings.label)}"` : '';
   const detail = settings.detail ? `<span${settings.warn ? ' class="gx-cp-warn"' : ''}>${esc(keepTogether(settings.detail))}</span>` : '';
   const chevron = settings.key && settings.chevron !== false ? `<span class="gx-cp-chev">${axi('chevR', 20, 2.2)}</span>` : '';
-  return `<${tag} class="gx-cp-row"${action}${label}>${settings.lead || ''}<span class="gx-cp-text"><b>${esc(settings.title)}</b>${detail}</span>${settings.side || ''}${chevron}</${tag}>`;
+  return `<${tag} class="gx-cp-row"${action}${label}>${settings.lead || ''}<span class="gx-cp-text"><b>${esc(keepTogether(settings.title))}</b>${detail}</span>${settings.side || ''}${chevron}</${tag}>`;
 };
 const value = (text) => `<span class="gx-cp-value">${esc(text)}</span>`;
 const toggle = (on, key, label) => `<button class="gx-cp-switch" role="switch" aria-checked="${!!on}" aria-label="${esc(label)}" data-ax="gx-${key}"><span class="a-sw${on ? '' : ' off'}"></span></button>`;
@@ -487,7 +488,16 @@ const herPlace = () => {
 
 function observeTablet() {
   if (tabletOffline() && phone.offlineSince === null) phone.offlineSince = minutesNow();
-  if (!tabletOffline()) phone.offlineSince = null;
+  if (!tabletOffline()) {
+    phone.offlineSince = null;
+    const reminders = remindersApi();
+    phone.knownReminders = new Map((reminders ? reminders.today() : []).map((entry) => [entry.id, { state: entry.state, word: entry.companion }]));
+  }
+  const { call: tabletCall } = callState();
+  if (tabletCall && tabletCall.phase === 'unanswered' && tabletCall.who === ME && phone.lastUnanswered !== tabletCall) {
+    phone.lastUnanswered = tabletCall;
+    postNeed({ kind: 'missed-call', title: `Missed call from ${her()}`, detail: tLab(minutesNow()), topic: 'missed-call', buttons: [] });
+  }
   const share = myShare();
   const control = !!(share && share.control);
   if (phone.hadControl && !control && share && !phone.givingBack) phone.tookOver = true;
@@ -529,6 +539,17 @@ function followNowSheet() {
   phone.sheet = replaced ? { kind: 'need', id: replaced.id } : null;
 }
 
+const plainWhen = (when) => {
+  return String(when || '').replace(/ at /, ' ').replace(/^(Today|Tomorrow)\b/, (day) => day.toLowerCase());
+};
+
+function carWhen(when) {
+  const text = String(when || '');
+  if (text === 'Now') return 'car coming now';
+  const today = /^Today(?: at)? (.+)$/.exec(text);
+  return today ? `car at ${today[1]}` : plainWhen(text);
+}
+
 function cosignFromRide(ride) {
   const rides = ridesApi();
   return {
@@ -549,7 +570,7 @@ function cosignFromRide(ride) {
       if (found.phase === 'booking') return { text: 'Sending…' };
       if (found.phase === 'refused') return { text: 'Didn’t go through · Try again', warn: true };
       if (found.phase === 'notNow') return { text: 'You said not now' };
-      if (found.ref) return { text: `Booked · ${found.ref}`, done: true };
+      if (found.ref) return { text: `Booked · ${carWhen(found.when)}`, done: true, ref: `${found.vendor} trip ${String(found.ref).replace(/^#/, '')}` };
       return { text: 'Sending…' };
     },
   };
@@ -566,7 +587,7 @@ function servicesObserver(services) {
     if (!job) return null;
     if (job.stage === 'asking') return { text: 'Needs your OK' };
     if (job.stage === 'booking') return { text: tabletOffline() ? `You said yes · waiting for ${herPossessive()} tablet` : 'Sending…' };
-    if (job.stage === 'booked') return { text: `Booked · ${job.ref} · ${job.when}`, done: true };
+    if (job.stage === 'booked') return { text: `Booked · ${plainWhen(job.when)}`, done: true, ref: job.ref ? `Booking ${job.ref}` : '' };
     if (job.stage === 'arrived') return { text: services.status(), done: true };
     if (job.stage === 'fixed') return { text: 'Done', done: true };
     if (job.stage === 'prices' && job.note) return { text: job.note, warn: true };
@@ -591,8 +612,7 @@ const firstSeen = new Map();
 function needFromRow(source, entry) {
   const hazard = source === 'needs:hazard' || entry.urgent;
   const own = (entry.action && !hazard ? [[entry.action[0], entry.action[1].startsWith('gx-') ? entry.action[1] : `gx-${entry.action[1]}`, 1]] : []).filter(([label]) => !(entry.buttons || []).some(([other]) => other === label));
-  const herPhone = hazard && entry.action ? [[callHerPhone(), 'gx-cp-her-phone', 1]] : [];
-  const buttons = [...herPhone, ...own, ...(entry.buttons || [])].map(([label, key, primary]) => [label, setupKey(key), primary]);
+  const buttons = [...own, ...(entry.buttons || [])].map(([label, key, primary]) => [label, setupKey(key), primary]);
   const approve = buttons.find(([label]) => label === 'Approve');
   const notNow = buttons.find(([label]) => label === 'Not now');
   const kind = NEED_RANK[entry.kind] !== undefined ? entry.kind : hazard ? 'hazard' : approve ? 'cosign' : /asked/i.test(entry.title) && /set up/i.test(entry.title) ? 'setup' : 'asked';
@@ -647,7 +667,7 @@ function providerNeeds() {
   }
   const reminders = remindersApi();
   if (reminders && phone.notifications.missedReminders) {
-    reminders.today().filter((entry) => entry.state === 'Missed' && entry.tellCaregiver).forEach((entry) => list.push({ id: `reminder:${entry.id}`, kind: 'missed-reminder', title: entry.title, detail: `${entry.companion} · ${tLab(entry.at)}`, reminder: entry }));
+    reminders.today().filter((entry) => knownState(entry) === 'Missed' && entry.tellCaregiver).forEach((entry) => list.push({ id: `reminder:${entry.id}`, kind: 'missed-reminder', title: entry.title, detail: `Not marked done · ${tLab(entry.at)}`, reminder: entry }));
   }
   const chase = LAYER.need('chaseCoSign');
   if (chase) {
@@ -665,8 +685,7 @@ function providerNeeds() {
   }
   const benefits = LAYER.need('benefits');
   if (benefits && benefits.needsYou) benefits.needsYou().forEach((entry) => list.push({ id: `benefits:${entry.id}`, kind: 'asked', icon: 'coins', title: entry.title, detail: entry.detail, buttons: [['I mailed it', `gx-cp-benefits-mailed:${entry.id}`, 0]] }));
-  const { missed, call } = callState();
-  if (call && call.phase === 'unanswered' && call.who === ME) list.push({ id: 'missed-call', kind: 'missed-call', title: `Missed call from ${her()}`, detail: tLab(minutesNow()), buttons: [] });
+  const { missed } = callState();
   if (missed && missed.who === ME) list.push({ id: `missed:${missed.at}`, kind: 'asked', icon: 'video', title: `${her()} didn’t answer your call`, detail: tLab(missed.at), buttons: [['Call again', 'gx-cp-call', 0]] });
   NEED_SOURCES.forEach((source) => fromSource(source).forEach((entry) => list.push(needFromRow(source, entry))));
   const askedVideo = phone.needs.some((need) => need.area === 'video' && !need.answered);
@@ -675,7 +694,8 @@ function providerNeeds() {
 }
 
 function needsYou() {
-  return [...providerNeeds(), ...phone.needs.filter((need) => !need.answered)]
+  if (!tabletOffline()) phone.needs.forEach((need) => { need.delivered = true; });
+  return [...providerNeeds(), ...phone.needs.filter((need) => !need.answered && need.delivered)]
     .filter((need) => !phone.dismissed.has(need.id))
     .sort((a, b) => (NEED_RANK[a.kind] ?? 9) - (NEED_RANK[b.kind] ?? 9));
 }
@@ -690,11 +710,25 @@ function setupAsk(item) {
   return { ...item, kind: 'setup', title: `${her()} asked you to set up ${service ? service.short || service.label : item.area}`, detail: tLab(item.at ?? minutesNow()) };
 }
 
+const TRAILING_TIME = / · \d{1,2}(:\d{2})?\s?(am|pm)$/i;
+const topicOf = (need) => need.topic || `${need.kind}:${need.title}:${String(need.detail || '').replace(/\u00a0/g, ' ').replace(TRAILING_TIME, '')}`;
+
 function postNeed(item) {
   const fields = item.kind === 'setup' && item.area ? setupAsk({ at: minutesNow(), ...item }) : item;
-  const need = { id: `own${nextNeedId++}`, at: minutesNow(), ...fields, title: String(fields.title || '').replace(/\bMom\b/g, her()) };
+  const need = { id: `own${nextNeedId++}`, at: minutesNow(), delivered: !tabletOffline(), ...fields, title: String(fields.title || '').replace(/\bMom\b/g, her()) };
+  const same = phone.needs.find((entry) => !entry.answered && !phone.dismissed.has(entry.id) && topicOf(entry) === topicOf(need));
+  if (same) {
+    Object.assign(same, { at: need.at, detail: need.detail, since: need.since, delivered: same.delivered || need.delivered });
+    return same;
+  }
   phone.needs.push(need);
   return need;
+}
+
+function needDetail(need) {
+  if (need.since !== undefined) return `since ${tLab(need.since)}${minutesNow() - need.since >= 5 ? ' · no sign-in yet' : ''}`;
+  const line = need.follows ? fromSource(need.follows)[0] : null;
+  return line ? String(line.title).replace(/ is choosing an? /, ' is choosing another ') : need.detail;
 }
 
 function cosignStatus(need) {
@@ -716,7 +750,8 @@ function nowLines() {
   if (rides) {
     rides.list().filter((ride) => ride.now).forEach((ride) => lines.push({ icon: 'car', title: ride.now.title, detail: ride.now.detail, key: 'rides', source: 'needs:rides' }));
   }
-  NOW_SOURCES.forEach((source) => fromSource(source).forEach((entry) => lines.push({ ...entry, source: source.replace(/^now:/, 'needs:') })));
+  const followed = new Set(phone.needs.filter((need) => need.follows && !need.answered && !phone.dismissed.has(need.id)).map((need) => need.follows));
+  NOW_SOURCES.filter((source) => !followed.has(source)).forEach((source) => fromSource(source).forEach((entry) => lines.push({ ...entry, source: source.replace(/^now:/, 'needs:') })));
   return lines;
 }
 
@@ -749,17 +784,23 @@ function gettingThereWords(event) {
   if (ride) return ride.phase === 'asking' ? 'Ride needs your OK' : ride.ref ? (event.ride && event.ride.pickup != null ? `Ride at ${tLab(event.ride.pickup)}` : `Ride booked · ${ride.when}`) : ride.status;
   if (event.ride && event.ride.ref) return `Ride at ${tLab(event.ride.pickup)}`;
   if (event.getThere === 'caregiver') return 'You’re driving';
-  if (event.getThere === 'self') return 'She’ll get there herself';
   if (event.driveAsk === 'asking') return `${her()} asked you to drive`;
+  if (event.rideAsked !== undefined) {
+    if ((event.getThere || null) === event.rideAskedFrom) return `Asked ${her()} · ${tLab(event.rideAsked)}`;
+    if (event.getThere === 'self') return `${her()} is getting there herself`;
+    if (event.getThere === 'car') return `${her()} chose A ride`;
+  }
+  if (event.getThere === 'self') return 'She gets there herself';
   const rides = ridesApi();
-  if (rides && !rides.isSetUp() && event.getThere === 'car') return 'Ride service not set up';
+  if (rides && !rides.isSetUp() && event.getThere === 'car') return 'Rides not set up';
   return 'No ride booked yet';
 }
 
 function receiptWords(event) {
   const told = phone.told.get(event.id);
   if (!told) return '';
-  if (told.state === 'pending') return `Waiting for ${her()}’s yes`;
+  if (told.state === 'pending') return `Grace will tell ${her()}`;
+  if (told.state === 'kept') return `${her()} kept it · ${tLab(told.at)}`;
   if (told.state === 'seen') return `${her()} saw it · ${tLab(told.at)}`;
   if (told.state === 'off') return `${her()} took it off · ${tLab(told.at)}`;
   return 'Only on the calendar';
@@ -770,8 +811,7 @@ const hazardNeed = () => needsYou().find((need) => need.kind === 'hazard') || nu
 function heroLine() {
   const hazard = hazardNeed();
   if (hazard) {
-    const what = String(hazard.title).replace(new RegExp(`^${her()} `), '');
-    return { text: `${what[0].toUpperCase()}${what.slice(1)}${hazard.at != null ? ` · ${tLab(hazard.at)}` : ''}`, warn: true };
+    return { text: `Sent an alert${hazard.at != null ? ` · ${tLab(hazard.at)}` : ''}`, warn: true };
   }
   const call = myCall();
   if (call && call.phase === 'live') return { text: 'On a call with you' };
@@ -794,16 +834,16 @@ function heroHtml() {
   if (onMyCall) buttons = '';
   else if (offline || noVideo || hazardNeed()) buttons = button(callHerPhone(), 'cp-her-phone', { kind: 'prom', icon: 'phone' });
   else if (other) buttons = button(phone.joining ? 'Asking to join…' : 'Join', 'cp-join', { kind: 'prom', icon: 'video', disabled: phone.joining });
-  else buttons = button('Video call', 'cp-call', { kind: 'prom', icon: 'video' }) + (level === 'call' ? '' : button(`See ${herPossessive()} screen`, 'cp-see', { icon: 'monitor' }));
+  else buttons = button(phone.callAgain ? 'Video call again' : 'Video call', 'cp-call', { kind: 'prom', icon: 'video' }) + (level === 'call' ? '' : button(`See ${herPossessive()} screen`, 'cp-see', { icon: 'monitor' }));
   const said = phone.heroSaid ? `<p class="gx-cp-hero-said" role="status">${esc(phone.heroSaid)}</p>` : '';
-  return `<div class="gx-cp-hero"><div class="gx-cp-hero-top">${herPhoto(84, ring)}<div><h1>${esc(her())}</h1><p${line.warn ? ' class="gx-cp-warn"' : ''}>${esc(line.text)}</p></div></div>${buttons ? `<div class="gx-cp-pair">${buttons}</div>` : ''}${said}</div>`;
+  return `<div class="gx-cp-hero"><div class="gx-cp-hero-top">${herPhoto(84, ring)}<div><h1>${esc(her())}</h1><p${line.warn ? ' class="gx-cp-warn"' : ''}>${esc(keepTogether(line.text))}</p></div></div>${buttons ? `<div class="gx-cp-pair">${buttons}</div>` : ''}${said}</div>`;
 }
 
 function needRow(need) {
   const other = othersCall();
   const aboutThis = other && (!other.about || other.about === need.id) && ['hazard', 'asked', 'stuck', 'missed-call'].includes(need.kind);
   const status = need.kind === 'cosign' ? cosignStatus(need) : null;
-  const detail = aboutThis ? `${other.who} is on a call with ${her()}` : status ? [need.total, status.text].filter(Boolean).join(' · ') : need.detail;
+  const detail = aboutThis ? `${other.who} is on a call with ${her()}` : status ? [need.total, status.text].filter(Boolean).join(' · ') : needDetail(need);
   const actions = aboutThis ? [] : (need.buttons || []).slice(0, 2);
   const alert = ['hazard', 'missed-call', 'missed-reminder', 'unknown-payment'].includes(need.kind) || (status && status.warn);
   const lead = tile(need.icon || NEED_ICON[need.kind] || 'bell', alert ? 'alert' : need.kind === 'cosign' ? '' : '');
@@ -829,21 +869,39 @@ function nowCard() {
 }
 
 const whenLead = (minute, warn) => `<span class="gx-cp-when${warn ? ' gx-cp-warn' : ''}">${esc(keepTogether(tLab(minute)))}</span>`;
-const missedReminder = (entry) => entry.state === 'Missed';
+
+const knownState = (entry) => (tabletOffline() ? (phone.knownReminders.get(entry.id) || {}).state : entry.state);
+const pendingLine = (entry) => entry.receipt || (entry.medicines || []).join(' · ');
+
+function reminderStatus(entry) {
+  if (tabletOffline()) {
+    const since = phone.offlineSince ?? minutesNow();
+    const known = phone.knownReminders.get(entry.id);
+    if (known && ['Done', 'Skipped'].includes(known.state)) return known.word;
+    if (known && known.state !== 'Pending') return `Not done as of ${tLab(since)}`;
+    if (entry.at > minutesNow()) return pendingLine(entry);
+    return entry.at <= since ? `Not done as of ${tLab(since)}` : 'Not known · tablet offline';
+  }
+  switch (entry.state) {
+    case 'Pending': return pendingLine(entry);
+    case 'Reminded': return 'Asking now';
+    case 'Missed': return 'Not marked done';
+    default: return entry.companion;
+  }
+}
 
 function reminderRow(entry) {
-  const done = /^Done/.test(entry.companion);
-  const missed = missedReminder(entry);
-  const since = tabletOffline() ? phone.offlineSince ?? minutesNow() : null;
-  const state = since !== null && !done ? (entry.at <= since ? `Not done as of ${tLab(since)}` : 'Not known') : entry.state === 'Pending' ? entry.receipt || 'Reminder' : entry.companion;
-  const key = missed ? `cp-sheet:reminder:${entry.id}` : 'cp-sheet:reminders';
-  return row({ key, lead: whenLead(entry.at, missed && entry.tellCaregiver), title: entry.title, detail: state, label: `${entry.title}, ${tLab(entry.at)}, ${state}` });
+  const missed = knownState(entry) === 'Missed';
+  const state = reminderStatus(entry);
+  return row({ key: `cp-sheet:reminder:${entry.id}`, lead: whenLead(entry.at, missed && entry.tellCaregiver), title: entry.title, detail: state, label: [entry.title, tLab(entry.at), state].filter(Boolean).join(', ') });
 }
 
 function todayList() {
   const reminders = remindersApi();
   const now = minutesNow();
-  const events = calendarEvents().filter((event) => seesCalendar() && sameD(event.day, D0)).map((event) => ({ at: event.start, left: event.start + 30 >= now, html: row({ key: `cp-event:${event.id}`, lead: whenLead(event.start), title: eventTitle(event), detail: gettingThereWords(event) || eventWhere(event).split(' · ')[0] }) }));
+  const covered = tabletOffline() ? [] : nowLines();
+  const coveredByNow = (event) => event.atHome && !!event.where && covered.some((line) => String(line.detail || '').includes(event.where));
+  const events = calendarEvents().filter((event) => seesCalendar() && sameD(event.day, D0) && !coveredByNow(event)).map((event) => ({ at: event.start, left: event.start + 30 >= now, html: row({ key: `cp-event:${event.id}`, lead: whenLead(event.start), title: eventTitle(event), detail: gettingThereWords(event) || eventWhere(event).split(' · ')[0] }) }));
   const items = reminders ? reminders.today().map((entry) => ({ at: entry.at, left: entry.at >= now || ['Reminded', 'Snoozed'].includes(entry.state), html: reminderRow(entry) })) : [];
   const rows = [...events, ...items].sort((a, b) => a.at - b.at);
   if (!rows.some((entry) => entry.left)) {
@@ -930,10 +988,9 @@ function peopleScreen() {
 
 function serviceRow(service) {
   const on = service.isOn();
-  const detail = typeof service.detail === 'function' ? (on ? service.detail() : '') : service.detail || '';
   const parts = service.parts ? service.parts.filter((part) => service.partOn(part.id)) : null;
-  const state = !on ? 'Not set up' : parts && parts.length < service.parts.length ? `${parts.length} of ${service.parts.length}` : 'Connected';
-  return row({ key: `cp-setup:${service.id}`, lead: tile(service.icon), title: service.short || service.label, detail: parts ? service.parts.map((part) => part.label).join(' · ') : detail, side: value(state) });
+  const state = !on ? 'Not set up' : parts && parts.length < service.parts.length ? `${parts.map((part) => part.label).join(' · ')} connected` : 'Connected';
+  return row({ key: `cp-setup:${service.id}`, lead: tile(service.icon), title: service.short || service.label, detail: state });
 }
 
 function momPage() {
@@ -947,7 +1004,7 @@ function momPage() {
   return `${backButton('People', 'cp-page:')}<div class="gx-cp-profile">${herPhoto(112)}<h1>${esc(her())}</h1><p>${esc(HER_FULL_NAME)}</p></div>
 ${section(`About ${her()}`, about.map(([icon, label, text]) => row({ lead: tile(icon), title: text, detail: label })).join(''))}
 ${section(`How ${her()} gets help`, `${segment('Care plan', PLANS.map((entry) => [entry.id, entry.id]), phone.plan, 'cp-plan')}<p class="gx-cp-note">${esc(plan.meaning(her()))}</p>${waiting}${row({ key: 'cp-page:limits', lead: tile('coins'), title: `You approve ${limitsLine()}`, detail: 'Change limits' })}`)}
-${section('Her things', row({ key: 'cp-sheet:send', lead: tile('share'), title: `Send to ${her()}`, detail: 'Photos, clips, stations and shows' }) + row({ key: 'cp-sheet:documents', lead: tile('file'), title: 'Documents', detail: `${shared} shared with you` }) + row({ key: 'cp-sheet:activity', lead: tile('activity'), title: 'Activity', detail: latest ? latest.text : `Talked to Grace ${ago(phone.talkedAt)}` }))}
+${section('Her things', row({ key: 'cp-sheet:send', lead: tile('share'), title: `Send to ${her()}`, detail: 'Photos, videos, radio and shows' }) + row({ key: 'cp-sheet:documents', lead: tile('file'), title: 'Documents', detail: `${shared} shared with you` }) + row({ key: 'cp-sheet:activity', lead: tile('activity'), title: 'Activity', detail: latest ? latest.text : `Talked to Grace ${ago(phone.talkedAt)}` }))}
 ${section(`${herPossessive()} services`, services)}`;
 }
 
@@ -958,15 +1015,14 @@ function helperPage(name) {
   const invited = phone.invites.some((invite) => invite.name === name);
   const head = `${backButton('People', 'cp-page:')}<div class="gx-cp-profile">${face(name, 112)}<h1>${esc(name)}</h1><p>${esc(relation)}</p></div>`;
   if (!entry.app) return `${head}${section('', row({ lead: tile('userPlus'), title: invited ? `Invited · waiting for ${name} to join` : 'Not on the Companion yet', side: button(invited ? 'Send again' : 'Send invite', `cp-invite-helper:${name}`, { small: true }) }))}`;
-  const sets = `${her()} sets this`;
   const calendar = entry.calendar ? `Can see and add to ${herPossessive()} calendar` : `Can’t see ${herPossessive()} calendar`;
   return `${head}
-${section(`What ${her()} lets ${name} do`, row({ lead: tile('monitor'), title: levelWords(levelOf(name)), detail: sets }) + row({ lead: tile('cal'), title: calendar, detail: sets }) + row({ lead: tile('lock'), title: `Can’t see ${herPossessive()} passwords`, detail: sets }))}`;
+${section(`What ${her()} lets ${name} do`, row({ lead: tile('monitor'), title: levelWords(levelOf(name)) }) + row({ lead: tile('cal'), title: calendar }) + row({ lead: tile('lock'), title: `Can’t see ${herPossessive()} passwords` }))}<p class="gx-cp-note">${esc(`${her()} changes these on her tablet.`)}</p>`;
 }
 
 function myPage() {
   return `${backButton('People', 'cp-page:')}<div class="gx-cp-profile">${face(ME, 112)}<h1>${esc(ME)}</h1><p>Your page</p></div>
-${section('', row({ key: 'cp-sheet:photo', lead: tile('camera'), title: 'Photo', detail: `${her()} sees it when you call` }) + row({ key: 'cp-page:notifications', lead: tile('bell'), title: 'Notifications', side: value(phone.notifications.allowed ? 'On' : 'Off') }) + row({ key: 'cp-page:quiet', lead: tile('moon'), title: 'Quiet hours', side: value(`${tLab(phone.quiet.from)}–${tLab(phone.quiet.to)}`) }) + row({ key: 'cp-page:limits', lead: tile('coins'), title: 'Spending limits', detail: limitsValue() }) + serviceRow(serviceOf('calendar')))}
+${section('', row({ key: 'cp-sheet:photo', lead: tile('camera'), title: 'Photo', detail: `${her()} sees it when you call` }) + row({ key: 'cp-page:notifications', lead: tile('bell'), title: 'Notifications', side: value(phone.notifications.allowed ? 'On' : 'Off') }) + row({ key: 'cp-page:quiet', lead: tile('moon'), title: 'Quiet hours', side: value(`${tLab(phone.quiet.from)}–${tLab(phone.quiet.to)}`) }) + serviceRow(serviceOf('calendar')))}
 ${button('Remove this phone', 'cp-sheet:remove-phone', { kind: 'danger', wide: true })}`;
 }
 
@@ -984,7 +1040,7 @@ ${section('', row({ lead: tile('moon'), title: 'From', side: stepper('From', tLa
 }
 
 function limitsPage() {
-  return `${backButton('Your page', 'cp-page:me')}<h1 class="gx-cp-title">Ask me before ${esc(her())} spends more than</h1>
+  return `${backButton(her(), 'cp-page:mom')}<h1 class="gx-cp-title">Ask me before ${esc(her())} spends more than</h1>
 ${section('', LIMIT_KINDS.map(([kind, label]) => row({ title: label, side: stepper(label, money(phone.limits[kind]), `cp-limit:${kind}`, { disabled: phone.limits.everyTime }) })).join(''))}
 ${section('', row({ lead: tile('shield'), title: 'Ask me every time', side: toggle(phone.limits.everyTime, 'cp-every-time', 'Ask me every time') }) + (LAYER.need('chaseCoSign') ? row({ lead: tile('file'), title: `Ask me before ${her()} pays a new payee`, side: toggle(LAYER.need('chaseCoSign').askFirst(), 'cp-new-payee', `Ask me before ${her()} pays a new payee`) }) : ''))}`;
 }
@@ -1021,22 +1077,23 @@ function cosignSheet(need) {
   const summaryText = String(need.detail || "").replace(/^Needs your OK( · )?/, "");
   const summary = summaryText ? `<p class="gx-cp-note">${esc(keepTogether(summaryText))}</p>` : "";
   const reason = asking && cosignReason(need) ? `<p class="gx-cp-note">${esc(cosignReason(need))}</p>` : '';
-  const state = asking ? '' : `<div class="gx-cp-state${failed ? ' gx-cp-warn' : status.done ? ' gx-cp-done' : ''}" role="status">${status.done ? axi('check', 22, 2.8) : failed ? axi('alert', 22, 2.4) : LAYER.ui.spinner()}${esc(status.text)}</div>`;
+  const state = asking ? '' : `<div class="gx-cp-state${failed ? ' gx-cp-warn' : status.done ? ' gx-cp-done' : ''}" role="status">${status.done ? axi('check', 22, 2.8) : failed ? axi('alert', 22, 2.4) : /^(Sending|Checking)/.test(status.text) ? LAYER.ui.spinner() : axi('clock', 22, 2.4)}${esc(keepTogether(status.text))}</div>`;
   const address = need.address && status.done ? `<p class="gx-cp-note">${esc(need.address)}</p>` : '';
+  const reference = status.ref ? `<p class="gx-cp-note">${esc(status.ref)}</p>` : '';
   const mine = phone.ownRequests.has(need.id);
   const buttons = asking
     ? button(mine ? 'Book ride' : 'Approve', `cp-approve:${need.id}`, { kind: 'prom', wide: true, final: 'cp-approve', icon: 'faceId' }) + (mine ? '' : button(`Video call ${her()}`, 'cp-call', { wide: true, icon: 'video' })) + button(mine ? 'Cancel' : 'Not now', `cp-not-now:${need.id}`, { kind: 'plain', wide: true })
     : failed
       ? button('Try again', `cp-approve:${need.id}`, { kind: 'prom', wide: true, final: 'cp-approve' }) + button(`Video call ${her()}`, 'cp-call', { wide: true, icon: 'video' })
       : button('Close', 'cp-close', { kind: 'plain', wide: true });
-  return sheetFrame(need.title, `<div class="gx-cp-total">${esc(need.total || '')}</div>${summary}${lines ? `<div class="gx-cp-lines">${lines}</div>` : ''}${reason}${state}${address}<div class="gx-cp-btns">${buttons}</div>`);
+  return sheetFrame(need.title, `<div class="gx-cp-total">${esc(need.total || '')}</div>${summary}${lines ? `<div class="gx-cp-lines">${lines}</div>` : ''}${reason}${state}${reference}${address}<div class="gx-cp-btns">${buttons}</div>`);
 }
 
 function needSheet(id) {
   const need = findNeed(id);
   if (!need) return sheetFrame('Needs you', `<div class="gx-cp-calm"><i>${axi('check', 18, 3)}</i>Nothing needs you</div>`);
   if (need.kind === 'cosign') return cosignSheet(need);
-  const detail = need.detail ? `<p>${esc(keepTogether(need.detail))}</p>` : '';
+  const detail = needDetail(need) ? `<p>${esc(keepTogether(needDetail(need)))}</p>` : '';
   const own = (need.buttons || []).filter(([, key]) => !/cp-call|cmp-hz-call|cp-her-phone/.test(key));
   if (need.kind === 'setup') {
     const setup = own.find(([label]) => label === 'Set up');
@@ -1076,9 +1133,11 @@ function eventSheet(id) {
     const ridesReady = rides && rides.isSetUp();
     const choices = GETTING_THERE.map(([kind, label]) => {
       const off = kind === 'car' && !ridesReady;
-      return `<button class="gx-cp-row" role="radio" aria-checked="${event.getThere === kind}" data-ax="gx-cp-getting:${event.id}:${kind}"${off ? ' aria-disabled="true"' : ''}><span class="gx-cp-radio"></span><span class="gx-cp-text"><b>${esc(label)}</b>${off ? '<span>Ride service not set up</span>' : kind === 'car' ? `<span>${esc(`You can book it, or ask ${her()}`)}</span>` : ''}</span></button>`;
+      return `<button class="gx-cp-row" role="radio" aria-checked="${event.getThere === kind}" data-ax="gx-cp-getting:${event.id}:${kind}"${off ? ' aria-disabled="true"' : ''}><span class="gx-cp-radio"></span><span class="gx-cp-text"><b>${esc(label)}</b>${off ? '<span>Rides not set up</span>' : kind === 'car' ? `<span>${esc(`You can book it, or ask ${her()}`)}</span>` : ''}</span></button>`;
     }).join('');
-    return sheetFrame('Getting there', `<div class="gx-cp-section" role="radiogroup" aria-label="Getting there">${choices}</div>${ridesReady ? '' : button('Set up the ride service', 'cp-setup:rides', { wide: true, icon: 'car' })}${button('Done', 'cp-event-back', { kind: 'plain', wide: true })}`);
+    const askable = event.driveAsk !== 'asking' && !rideFor(event) && (!event.getThere || event.getThere === 'car');
+    const ask = !askable ? '' : event.rideAsked !== undefined ? `<p class="gx-cp-note">${esc(`Asked ${her()} · ${tLab(event.rideAsked)}`)}</p>` : button(`Ask ${her()}`, `cp-ask-ride:${event.id}`, { wide: true, icon: 'hand' });
+    return sheetFrame('Getting there', `<div class="gx-cp-section" role="radiogroup" aria-label="Getting there">${choices}</div>${ask}${ridesReady ? '' : button('Set up Rides', 'cp-setup:rides', { wide: true, icon: 'car' })}${button('Done', 'cp-event-back', { kind: 'plain', wide: true })}`);
   }
   const getting = gettingThereWords(event);
   const receipt = receiptWords(event);
@@ -1091,13 +1150,11 @@ function eventSheet(id) {
   ].join('');
   const rides = ridesApi();
   const canBook = !!rides && rides.isSetUp() && !!rides.requestFor && !rideFor(event);
-  const undecided = isAppointment(event) && !event.getThere && event.driveAsk !== 'asking';
   const wantsRide = event.getThere === 'car' && canBook;
-  const asked = event.rideAsked !== undefined ? `<p class="gx-cp-note">${esc(`You asked ${her()} at ${tLab(event.rideAsked)}`)}</p>` : button(`Ask ${her()} about a ride`, `cp-ask-ride:${event.id}`, { kind: 'plain', wide: true });
   const drive = button('Yes, I’ll drive', `gx-cal-drive-answer:${event.id}:yes`, { kind: 'prom', wide: true, icon: 'car' }) + button('Not now', `gx-cal-drive-answer:${event.id}:no`, { kind: 'plain', wide: true });
   const deciding = event.driveAsk === 'asking'
     ? `<div class="gx-cp-btns">${drive}</div>`
-    : wantsRide ? `<div class="gx-cp-btns">${button('Book a ride', `cp-book-ride:${event.id}`, { kind: 'prom', wide: true, icon: 'car' })}${asked}</div>` : undecided ? `<div class="gx-cp-btns">${asked}</div>` : '';
+    : wantsRide ? `<div class="gx-cp-btns">${button('Book a ride', `cp-book-ride:${event.id}`, { kind: 'prom', wide: true, icon: 'car' })}</div>` : '';
   return sheetFrame(eventTitle(event), `<div class="gx-cp-section">${rows}</div>${deciding}${button('Take it off her calendar', `cp-remove-ask:${event.id}`, { kind: 'danger', wide: true, icon: 'trash' })}`);
 }
 
@@ -1122,7 +1179,8 @@ function addSheet() {
     : titleField;
   const where = draft.kind === 'appointment' ? `<input class="gx-cp-field" data-cp-field="where" placeholder="Where" aria-label="Where" autocomplete="off" value="${esc(draft.where)}">` : '';
   const rides = ridesApi();
-  const getting = draft.kind === 'appointment' ? `<h3 class="gx-cp-h">Getting there</h3>${segment('Getting there', GETTING_THERE.filter(([kind]) => kind !== 'car' || (rides && rides.isSetUp())), draft.getThere, 'cp-draft-getting')}` : '';
+  const gettingRows = GETTING_THERE.filter(([kind]) => kind !== 'car' || (rides && rides.isSetUp())).map(([kind, label]) => `<button class="gx-cp-row" role="radio" aria-checked="${draft.getThere === kind}" data-ax="gx-cp-draft-getting:${kind}"><span class="gx-cp-radio"></span><span class="gx-cp-text"><b>${esc(label)}</b></span></button>`).join('');
+  const getting = draft.kind === 'appointment' ? `<h3 class="gx-cp-h">Getting there</h3><div class="gx-cp-section" role="radiogroup" aria-label="Getting there">${gettingRows}</div>` : '';
   const day = row({ lead: tile('cal'), title: 'Day', side: stepper('Day', shortDay(dayOf(draft.day)), 'cp-draft-day') });
   const ready = draft.kind === 'visit' ? !!draft.who : !!draft.title.trim();
   const clash = calendarEvents().find((event) => sameD(event.day, dayOf(draft.day)) && event.start < draft.start + 60 && (event.end || event.start + 60) > draft.start);
@@ -1140,10 +1198,31 @@ function remindersSheet() {
 function reminderSheet(id) {
   const reminders = remindersApi();
   const entry = reminders && reminders.today().find((item) => item.id === id);
-  if (!entry || !missedReminder(entry)) return remindersSheet();
-  const title = `${entry.title} · ${tLab(entry.at)}`;
-  if (phone.sheet.confirming) return sheetFrame(title, `<p class="gx-cp-note">Only if she told you she took them.</p><div class="gx-cp-btns">${button('Yes, mark done', `cp-reminder-done:${entry.id}:sure`, { kind: 'prom', wide: true, icon: 'check' })}${button('Keep it', 'cp-reminder-keep', { kind: 'plain', wide: true })}</div>`);
-  return sheetFrame(title, `<p class="gx-cp-note">${esc(entry.companion)}</p><div class="gx-cp-btns">${button(`Video call ${her()}`, 'cp-call', { kind: 'prom', wide: true, icon: 'video' })}${button('Mark done for her', `cp-reminder-done:${entry.id}`, { wide: true, icon: 'check' })}</div>`);
+  if (!entry) return sheetFrame('Reminder', `<div class="gx-cp-calm">${esc(`It’s no longer on ${herPossessive()} reminders today`)}</div>`);
+  const plan = reminders.plans().find((item) => item.id === entry.planId);
+  const sheet = phone.sheet;
+  const title = entry.title;
+  if (sheet.confirming) return sheetFrame(title, `<p class="gx-cp-note">Only if she told you she took them.</p><div class="gx-cp-btns">${button('Yes, mark done', `cp-reminder-done:${entry.id}:sure`, { kind: 'prom', wide: true, icon: 'check' })}${button('Keep it', 'cp-reminder-keep', { kind: 'plain', wide: true })}</div>`);
+  if (sheet.step === 'time') return sheetFrame(title, `<div class="gx-cp-section">${row({ lead: tile('clock'), title: 'Time', side: stepper('Time', tLab(sheet.time), 'cp-reminder-time-step') })}</div><div class="gx-cp-btns">${button('Save', 'cp-reminder-retime', { kind: 'prom', wide: true })}${button('Cancel', 'cp-reminder-time-cancel', { kind: 'plain', wide: true })}</div>`);
+  const offline = tabletOffline();
+  const state = knownState(entry);
+  const status = state === 'Pending' && !offline ? entry.receipt || '' : reminderStatus(entry);
+  const missed = state === 'Missed' && !offline;
+  const done = /^Done/.test(status);
+  const mine = !!plan && plan.addedBy === ME;
+  const rows = [
+    row({ lead: tile('clock'), title: plan ? plan.schedule : tLab(entry.at) }),
+    ...entry.medicines.map((medicine) => row({ lead: tile('pill'), title: medicine })),
+    status ? row({ lead: tile(missed ? 'alert' : done ? 'check' : 'bell', missed ? 'alert' : done ? 'good' : ''), title: status, warn: missed }) : '',
+    mine ? row({ lead: face(ME, 44), title: 'Added by you' }) : '',
+  ].join('');
+  const actions = [
+    ...(missed ? [button(`Video call ${her()}`, 'cp-call', { kind: 'prom', wide: true, icon: 'video' }), button('Mark done for her', `cp-reminder-done:${entry.id}`, { wide: true, icon: 'check' })] : []),
+    ...(mine && plan.times.length === 1 ? [button('Change time', 'cp-reminder-time', { wide: true, icon: 'clock', disabled: offline })] : []),
+    ...(mine ? [button('Take it off', `cp-reminder-off:${plan.id}`, { kind: 'danger', wide: true, icon: 'trash', disabled: offline })] : []),
+  ].join('');
+  const offlineNote = mine && offline ? `<p class="gx-cp-note">${esc(`${herPossessive()} tablet is offline. You can change this when it’s back.`)}</p>` : '';
+  return sheetFrame(title, `<div class="gx-cp-section">${rows}</div>${offlineNote}${actions ? `<div class="gx-cp-btns">${actions}</div>` : ''}`);
 }
 
 const inviteReady = (invite) => !!invite.name.trim() && !!invite.relation && (invite.relation !== 'Other' || !!(invite.other || '').trim());
@@ -1176,6 +1255,7 @@ function setupSheet() {
   const service = serviceOf(sheet.id);
   if (!service) return '';
   const step = sheet.step || (service.parts ? 'parts' : service.isOn() ? 'connected' : 'provider');
+  const about = service.detail ? `<p class="gx-cp-note">${esc(service.detail)}</p>` : '';
   if (sheet.confirmOff) {
     const line = service.offLine ? service.offLine() : `${her()} can’t use ${service.short || service.label} until you set it up again.`;
     return sheetFrame(`Turn off ${service.short || service.label}?`, `<p class="gx-cp-note">${esc(line)}</p><div class="gx-cp-btns">${button('Turn off', `cp-setup-off:${service.id}`, { kind: 'danger', wide: true })}${button('Keep it', 'cp-setup-keep', { kind: 'plain', wide: true })}</div>`);
@@ -1192,11 +1272,11 @@ function setupSheet() {
     return sheetFrame(service.label, `<div class="gx-cp-result">${axi('check', 22, 2.8)}${esc(`Connected · ${sheet.provider}`)}</div>${button('Close', 'cp-close', { kind: 'plain', wide: true })}`);
   }
   if (step === 'connected') {
-    return sheetFrame(service.label, `${row({ lead: tile(service.icon, 'good'), title: 'Connected', detail: sheet.provider || service.providers[0] })}<div class="gx-cp-btns">${button('Change', 'cp-setup-step:provider', { wide: true })}${button('Turn off', `cp-setup-off-ask:${service.id}`, { kind: 'danger', wide: true })}</div>`);
+    return sheetFrame(service.label, `${about}${row({ lead: tile(service.icon, 'good'), title: 'Connected', detail: sheet.provider || service.providers[0] })}<div class="gx-cp-btns">${button('Change', 'cp-setup-step:provider', { wide: true })}${button('Turn off', `cp-setup-off-ask:${service.id}`, { kind: 'danger', wide: true })}</div>`);
   }
   if (step === 'provider') {
     const choices = service.providers.map((name) => `<button class="gx-cp-row" role="radio" aria-checked="${sheet.provider === name}" data-ax="gx-cp-setup-provider:${esc(name)}"><span class="gx-cp-radio"></span><span class="gx-cp-text"><b>${esc(name)}</b></span></button>`).join('');
-    return sheetFrame(`Set up ${service.label}`, `<h3 class="gx-cp-h">Choose who ${esc(her())} uses</h3><div class="gx-cp-section" role="radiogroup" aria-label="Provider">${choices}</div>${button('Next', 'cp-setup-next', { kind: 'prom', wide: true, disabled: !sheet.provider })}`);
+    return sheetFrame(`Set up ${service.label}`, `${about}<h3 class="gx-cp-h">Choose who ${esc(her())} uses</h3><div class="gx-cp-section" role="radiogroup" aria-label="Provider">${choices}</div>${button('Next', 'cp-setup-next', { kind: 'prom', wide: true, disabled: !sheet.provider })}`);
   }
   if (step === 'signin') {
     return sheetFrame(`Set up ${service.label}`, `<p class="gx-cp-note">${esc(`Sign in to ${sheet.provider} with ${herPossessive()} account. Grace never sees the password.`)}</p>${button(`Sign in to ${sheet.provider}`, 'cp-setup-signin', { kind: 'prom', wide: true })}`);
@@ -1244,7 +1324,7 @@ function activitySheet() {
   return sheetFrame('Activity', `<div class="gx-cp-section">${rows}</div><h3 class="gx-cp-h">Yesterday</h3><div class="gx-cp-section">${yesterday}</div>`);
 }
 
-const SEND_KINDS = [['photos', 'Photos', 'image'], ['clip', 'Video clips', 'film'], ['station', 'Radio stations', 'radio'], ['show', 'Shows', 'video']];
+const SEND_KINDS = [['photos', 'Photos', 'image'], ['clip', 'Videos', 'film'], ['station', 'Radio stations', 'radio'], ['show', 'Shows', 'video']];
 const SEND_CLIPS = [
   { id: 'lily-lesson', kind: 'clip', title: 'Lily’s piano lesson', photo: 'stage', seconds: 72 },
   { id: 'garden-bloom', kind: 'clip', title: 'The garden in bloom', photo: 'garden', seconds: 48 },
@@ -1277,7 +1357,7 @@ function sendSheet() {
     const items = sendable(kind);
     const icon = SEND_KINDS.find(([id]) => id === kind)[2];
     choices = items.length
-      ? `<div class="gx-cp-section" role="radiogroup" aria-label="${esc(SEND_KINDS.find(([id]) => id === kind)[1])}">${items.map((item) => `<button class="gx-cp-row" role="radio" aria-checked="${sheet.item === item.id}" data-ax="gx-cp-send-item:${esc(item.id)}"><span class="gx-cp-radio"></span>${tile(icon)}<span class="gx-cp-text"><b>${esc(item.title)}</b>${item.seconds ? `<span>${esc(lengthWords(item.seconds))}</span>` : ''}</span></button>`).join('')}</div>${kind === 'clip' ? '<p class="gx-cp-note">Clips up to 3 minutes.</p>' : ''}`
+      ? `<div class="gx-cp-section" role="radiogroup" aria-label="${esc(SEND_KINDS.find(([id]) => id === kind)[1])}">${items.map((item) => `<button class="gx-cp-row" role="radio" aria-checked="${sheet.item === item.id}" data-ax="gx-cp-send-item:${esc(item.id)}"><span class="gx-cp-radio"></span>${tile(icon)}<span class="gx-cp-text"><b>${esc(item.title)}</b>${item.seconds ? `<span>${esc(lengthWords(item.seconds))}</span>` : ''}</span></button>`).join('')}</div>${kind === 'clip' ? '<p class="gx-cp-note">Videos up to 3 minutes.</p>' : ''}`
       : `<div class="gx-cp-calm">${esc(`${her()} has all of these`)}</div>`;
     ready = items.some((item) => item.id === sheet.item);
   }
@@ -1319,7 +1399,9 @@ function nowSheet() {
   const ride = rides && rides.list().find((entry) => ['coming', 'here', 'onWay'].includes(entry.phase));
   const driver = ride && ride.driver ? button(`Call ${ride.driver}`, `cp-driver:${ride.driver}`, { wide: true, icon: 'phone' }) + (phone.sheet.said ? `<p class="gx-cp-note" role="status">${esc(phone.sheet.said)}</p>` : '') : '';
   const stuck = rides && rides.list().some((entry) => entry.now && entry.now.stuck) ? button(callHerPhone(), 'cp-her-phone', { kind: 'prom', wide: true, icon: 'phone' }) : '';
-  return sheetFrame('Now', `<div class="gx-cp-section">${lines.map((line) => row({ lead: tile(line.icon || 'car'), title: line.title, detail: line.detail })).join('')}</div>${stuck}${driver}`);
+  const single = lines.length === 1;
+  const rows = lines.map((line) => (single ? row({ lead: tile(line.icon || 'car'), title: line.detail, detail: line.ref || '' }) : row({ lead: tile(line.icon || 'car'), title: line.title, detail: [line.detail, line.ref].filter(Boolean).join(' · ') }))).join('');
+  return sheetFrame(single ? lines[0].title : 'Now', `<div class="gx-cp-section">${rows}</div>${stuck}${driver}`);
 }
 
 function sheetHtml() {
@@ -1382,19 +1464,19 @@ function pairingScreen() {
     top = `<div class="gx-cp-center">${herPhoto(112)}<h1>Margaret invited you to help her</h1><p>After you join, she says yes on her tablet.</p></div>${pairingGrants()}<h3 class="gx-cp-h">What do you call her?</h3>${segment('What do you call her?', [...NAME_CHOICES.map((name) => [name, name]), ['Other', 'Other']], other ? 'Other' : pairing.callsHer, 'cp-calls-her')}${other ? `<input class="gx-cp-field" data-cp-field="callsHer" placeholder="Her name" aria-label="What do you call her?" autocomplete="off" value="${esc(pairing.callsHer === 'Other' ? '' : pairing.callsHer)}">` : ''}`;
     actions = button('Join', 'cp-pair-join', { kind: 'prom', wide: true });
   } else if (pairing.step === 'photo') {
-    top = `<div class="gx-cp-center">${cameraCircle(!pairing.shot)}<h1>Your photo</h1><p>Margaret sees it when you ask to join and when you call.</p></div>`;
+    top = `<div class="gx-cp-center">${cameraCircle(!pairing.shot)}<h1>Your photo</h1><p>${esc(`${her()} sees it when you ask to join and when you call.`)}</p></div>`;
     actions = pairing.shot
       ? button('Use photo', 'cp-pair-ask', { kind: 'prom', wide: true }) + button('Retake', 'cp-pair-shot:0', { wide: true })
       : button('Take photo', 'cp-pair-shot:1', { kind: 'prom', wide: true, icon: 'camera' }) + button('Choose from Photos', 'cp-pair-shot:1', { wide: true, icon: 'image' }) + button('Later', 'cp-pair-ask', { kind: 'plain', wide: true });
   } else if (pairing.step === 'waiting') {
-    top = `<div class="gx-cp-center"><span class="gx-cp-pulse">${herPhoto(140)}</span><h1>Waiting for Margaret</h1><p>Her tablet is asking her now.</p></div>`;
+    top = `<div class="gx-cp-center"><span class="gx-cp-pulse">${herPhoto(140)}</span><h1>${esc(`Waiting for ${her()}`)}</h1><p>Her tablet is asking her now.</p></div>`;
     actions = button('Cancel', 'cp-pair-cancel', { kind: 'plain', wide: true });
   } else if (pairing.step === 'notnow') {
-    top = `<div class="gx-cp-center">${herPhoto(140)}<h1>Margaret said not now</h1>${pairing.asks >= 2 ? '<p>You can ask again tomorrow.</p>' : ''}</div>`;
+    top = `<div class="gx-cp-center">${herPhoto(140)}<h1>${esc(`${her()} said not now`)}</h1>${pairing.asks >= 2 ? '<p>You can ask again tomorrow.</p>' : ''}</div>`;
     actions = button(callHerPhone(), 'cp-her-phone', { kind: 'prom', wide: true, icon: 'phone' }) + (pairing.asks < 2 ? button('Ask again', 'cp-pair-ask', { wide: true }) : '') + button('Close', 'cp-pair-close', { kind: 'plain', wide: true });
   } else if (pairing.step === 'cancelled') {
-    top = `<div class="gx-cp-center">${herPhoto(140)}<h1>Request cancelled</h1><p>Margaret’s tablet no longer asks.</p></div>`;
-    actions = button('Ask Margaret again', 'cp-pair-ask', { kind: 'prom', wide: true }) + button('Close', 'cp-pair-close', { kind: 'plain', wide: true });
+    top = `<div class="gx-cp-center">${herPhoto(140)}<h1>Request cancelled</h1><p>${esc(`${herPossessive()} tablet no longer asks.`)}</p></div>`;
+    actions = button(`Ask ${her()} again`, 'cp-pair-ask', { kind: 'prom', wide: true }) + button('Close', 'cp-pair-close', { kind: 'plain', wide: true });
   } else {
     top = `<div class="gx-cp-center"><span class="gx-cp-empty-art">${axi('bell', 56, 2)}</span><h1>${esc(`Get ${herPossessive()} alerts`)}</h1><p>A missed call, a missed reminder, a request for your OK, or when she asks for you. Problems at home always come through.</p></div>`;
     actions = button('Turn on', 'cp-pair-alerts:1', { kind: 'prom', wide: true }) + button('Not now', 'cp-pair-alerts:0', { kind: 'plain', wide: true });
@@ -1466,7 +1548,7 @@ function callScreen(call) {
   const endWord = others.length ? 'Leave call' : 'End call';
   const bar = call.phase === 'incoming' || (herCalling && !live)
     ? (herCalling ? `<button class="gx-cp-cb" data-ax="gx-cp-decline"><i>${axi('x', 26, 2.4)}</i>Not now</button><button class="gx-cp-cb gx-cp-answer" data-ax="gx-cp-answer"><i>${axi('video', 26, 2.2)}</i>Answer</button>` : `<button class="gx-cp-cb gx-cp-end" data-ax="gx-cp-end"><i>${axi('phoneOff', 26, 2.2)}</i>Cancel</button>`)
-    : `<button class="gx-cp-cb" aria-pressed="${phone.muted}" data-ax="gx-cp-mute"><i>${axi(phone.muted ? 'micOff' : 'mic', 24, 2.2)}</i>${phone.muted ? 'Unmute' : 'Mute'}</button><button class="gx-cp-cb" aria-pressed="${phone.cameraOff}" data-ax="gx-cp-camera"><i>${axi(phone.cameraOff ? 'videoOff' : 'video', 24, 2.2)}</i>${phone.cameraOff ? 'Camera on' : 'Camera off'}</button><button class="gx-cp-cb" data-ax="gx-cp-minimise"><i>${axi('minimize', 24, 2.2)}</i>Hide call</button><button class="gx-cp-cb gx-cp-end" data-ax="gx-cp-end"><i>${axi('phoneOff', 24, 2.2)}</i>${endWord}</button>`;
+    : `<button class="gx-cp-cb" aria-pressed="${phone.muted}" data-ax="gx-cp-mute"><i>${axi(phone.muted ? 'micOff' : 'mic', 24, 2.2)}</i>${phone.muted ? 'Unmute' : 'Mute'}</button><button class="gx-cp-cb gx-cp-cam" aria-pressed="${!phone.cameraOff}" data-ax="gx-cp-camera"><i>${axi(phone.cameraOff ? 'videoOff' : 'video', 24, 2.2)}</i>Camera</button><button class="gx-cp-cb" data-ax="gx-cp-minimise"><i>${axi('minimize', 24, 2.2)}</i>Hide call</button><button class="gx-cp-cb gx-cp-end" data-ax="gx-cp-end"><i>${axi('phoneOff', 24, 2.2)}</i>${endWord}</button>`;
   const heading = herCalling && !live ? `${her()} is calling` : call.phase === 'incoming' ? '' : her();
   const top = `<div class="gx-cp-call-top"><b>${esc(heading)}</b><span data-cp-timer="${live && call.startedAt ? call.startedAt : ''}">${esc(live && call.startedAt ? elapsedText(call) : '')}</span></div>`;
   return `<div class="gx-cp-callwrap">${statusBar()}${top}${switcher}<div class="gx-cp-stage${view === 'screen' ? ' gx-cp-on-screen' : ''}">${stage}</div><div class="gx-cp-callbar">${bar}</div>${big}</div>`;
@@ -1509,6 +1591,7 @@ function openSheet(kind, fields) {
 
 function goTab(tab) {
   phone.heroSaid = '';
+  phone.callAgain = false;
   phone.tab = tab;
   phone.page = null;
   phone.sheet = null;
@@ -1518,6 +1601,11 @@ function goTab(tab) {
 function startCall(wantsScreen) {
   const api = callingApi();
   if (!api || tabletOffline()) return;
+  phone.heroSaid = '';
+  phone.callAgain = false;
+  phone.needs.filter((need) => need.kind === 'missed-call').forEach((need) => {
+    need.answered = true;
+  });
   phone.sheet = null;
   phone.callMinimised = false;
   phone.callView = wantsScreen ? 'screen' : 'faces';
@@ -1552,7 +1640,10 @@ function approve(id) {
   }, FACE_ID_MS);
 }
 
-LAYER.act('cp-tab', (tab) => goTab(tab));
+LAYER.act('cp-tab', (tab) => {
+  giveBackOnLeaving();
+  goTab(tab);
+});
 LAYER.act('cp-close', () => {
   const sheet = phone.sheet;
   if (sheet && sheet.kind === 'need') {
@@ -1581,6 +1672,7 @@ LAYER.act('cp-not-now', (id) => {
   const own = phone.needs.find((entry) => entry.id === id);
   if (own) own.answered = true;
   logActivity('x', `You said not now to ${need.title}`);
+  phone.heroSaid = `You said not now · ${her()} sees it on her tablet`;
   phone.sheet = null;
 });
 LAYER.act('cp-dismiss', (id) => {
@@ -1613,6 +1705,35 @@ LAYER.act('cp-reminder-done', (value) => {
 });
 LAYER.act('cp-reminder-keep', () => {
   phone.sheet.confirming = false;
+});
+const sheetPlan = () => {
+  const reminders = remindersApi();
+  const entry = reminders && phone.sheet && reminders.today().find((item) => item.id === phone.sheet.id);
+  return entry ? reminders.plans().find((plan) => plan.id === entry.planId) || null : null;
+};
+LAYER.act('cp-reminder-time', () => {
+  const plan = sheetPlan();
+  if (!plan || tabletOffline()) return;
+  phone.sheet.step = 'time';
+  phone.sheet.time = plan.times[0];
+});
+LAYER.act('cp-reminder-time-step', (step) => {
+  phone.sheet.time = Math.max(5 * 60, Math.min(22 * 60, phone.sheet.time + 30 * Number(step)));
+});
+LAYER.act('cp-reminder-time-cancel', () => {
+  phone.sheet.step = null;
+});
+LAYER.act('cp-reminder-retime', () => {
+  const plan = sheetPlan();
+  if (!plan || tabletOffline() || !remindersApi().retimeByCaregiver(plan.id, phone.sheet.time)) return;
+  logActivity('bell', `You moved ${plan.title} to ${tLab(phone.sheet.time)}`);
+  phone.sheet = null;
+});
+LAYER.act('cp-reminder-off', (planId) => {
+  const plan = remindersApi() && remindersApi().plans().find((entry) => entry.id === planId);
+  if (!plan || tabletOffline() || !remindersApi().takeOffByCaregiver(planId)) return;
+  logActivity('trash', `You took off ${plan.title}`);
+  phone.sheet = null;
 });
 LAYER.act('cp-call', () => startCall(false));
 LAYER.act('cp-see', () => startCall(true));
@@ -1675,7 +1796,17 @@ LAYER.act('cp-mute', () => {
 LAYER.act('cp-camera', () => {
   phone.cameraOff = !phone.cameraOff;
 });
+function giveBackOnLeaving() {
+  const share = myShare();
+  const api = callingApi();
+  if (!share || !share.control || !api) return;
+  phone.givingBack = true;
+  api.helper.givesBack();
+  phone.shareNote = { text: 'You gave back control', until: Date.now() + 8000 };
+  setTimeout(() => G.render(), 8100);
+}
 LAYER.act('cp-minimise', () => {
+  giveBackOnLeaving();
   phone.callMinimised = true;
 });
 LAYER.act('cp-restore', () => {
@@ -1684,6 +1815,7 @@ LAYER.act('cp-restore', () => {
   if (share && share.phase === 'on') phone.callView = 'screen';
 });
 LAYER.act('cp-call-view', (view) => {
+  if (view !== 'screen') giveBackOnLeaving();
   phone.callView = view;
 });
 LAYER.act('cp-take', () => {
@@ -1698,11 +1830,7 @@ LAYER.act('cp-take', () => {
     G.render();
   }, FACE_ID_MS);
 });
-LAYER.act('cp-give-back', () => {
-  const api = callingApi();
-  phone.givingBack = true;
-  if (api) api.helper.givesBack();
-});
+LAYER.act('cp-give-back', () => giveBackOnLeaving());
 LAYER.act('cp-touch', (unused, element, event) => {
   const share = myShare();
   if (!share || hiddenScreen()) return false;
@@ -1769,6 +1897,8 @@ LAYER.act('cp-ask-ride', (id) => {
   const event = X.cal.events.find((entry) => String(entry.id) === id);
   if (!event) return;
   event.rideAsked = minutesNow();
+  event.rideAskedFrom = event.getThere || null;
+  phone.sheet.step = null;
   logActivity('car', event.getThere === 'car' ? `You asked ${her()} to book a ride to ${event.who || event.title}` : `You asked ${her()} how she’ll get to ${event.who || event.title}`);
 });
 LAYER.act('cp-ride-choose', (id) => {
@@ -1832,7 +1962,8 @@ function removeEvent(event, reason, keptRideTo) {
 LAYER.act('cp-add', () => {
   const nextHour = (Math.floor(minutesNow() / 60) + 1) * 60;
   const late = nextHour > 21 * 60;
-  phone.draft = { kind: 'appointment', title: '', where: '', day: Math.max(late ? 1 : 0, phone.calendarDay), start: late ? 9 * 60 : Math.max(6 * 60, nextHour), who: 'David', tell: true, repeat: 'Daily', medId: '', getThere: 'self' };
+  const day = Math.max(late ? 1 : 0, phone.calendarDay);
+  phone.draft = { kind: 'appointment', title: '', where: '', day, start: day > 0 ? 10 * 60 : Math.max(10 * 60, nextHour), who: 'David', tell: true, repeat: 'Daily', medId: '', getThere: 'self' };
   openSheet('add');
 });
 LAYER.act('cp-draft-kind', (kind) => {
@@ -2140,6 +2271,12 @@ LAYER.act('cp-tablet-seen', (id) => {
   change.done = true;
   if (change.kind === 'added') phone.told.set(change.eventId, { state: 'seen', at: minutesNow() });
 });
+LAYER.act('cp-tablet-keep', (id) => {
+  const change = tabletChanges.find((entry) => entry.id === id);
+  if (!change) return;
+  change.done = true;
+  phone.told.set(change.eventId, { state: 'kept', at: minutesNow() });
+});
 LAYER.act('cp-tablet-off', (id) => {
   const change = tabletChanges.find((entry) => entry.id === id);
   if (!change) return;
@@ -2169,7 +2306,7 @@ LAYER.notice('cp-calendar', {
         requestAnimationFrame(() => G.render());
       }
       change.delivered = true;
-      const what = { clip: 'a video clip', station: 'a radio station', show: 'a show' }[change.item.kind];
+      const what = { clip: 'a video', station: 'a radio station', show: 'a show' }[change.item.kind];
       return { t: `${ME} sent you ${what}`, l: change.item.title, i: G.av('susan', 56), b: [], x: `gx-cp-tablet-seen:${change.id}` };
     }
     if (change.kind === 'removed') return { t: `${ME} took ${change.title} off your calendar`, l: [change.reason, change.keptRideTo ? `Your ride to ${change.keptRideTo} is still booked.` : ''].filter(Boolean).join('. '), i: G.av('susan', 56), b: [], x: `gx-cp-tablet-seen:${change.id}` };
@@ -2178,7 +2315,7 @@ LAYER.notice('cp-calendar', {
       change.done = true;
       return null;
     }
-    return { t: `${ME} added ${event.title}`, l: whenText(event.day, event.start), i: G.av('susan', 56), b: [['OK', `gx-cp-tablet-seen:${change.id}`, true], ['Take it off', `gx-cp-tablet-off:${change.id}`]], x: `gx-cp-tablet-seen:${change.id}` };
+    return { t: `${ME} added ${event.title}`, l: whenText(event.day, event.start), i: G.av('susan', 56), b: [['Keep it', `gx-cp-tablet-keep:${change.id}`, true], ['Take it off', `gx-cp-tablet-off:${change.id}`]], x: `gx-cp-tablet-seen:${change.id}` };
   },
 });
 
@@ -2300,22 +2437,77 @@ document.addEventListener('input', (event) => {
     const next = field.closest('.gx-cp-sheet').querySelector('[data-ax="gx-cp-invite-next"]');
     if (next) next.setAttribute('aria-disabled', String(!inviteReady(phone.invite)));
   }
-  if (name === 'callsHer') phone.pairing.callsHer = field.value || 'Other';
+  if (name === 'callsHer') {
+    phone.pairing.callsHer = field.value || 'Other';
+    const grants = document.querySelector('#gxPhoneScreen .gx-cp-grants');
+    if (grants) grants.outerHTML = pairingGrants();
+  }
 });
 
-LAYER.rule('*', 'SUSAN’S PHONE: Susan, Margaret’s daughter, has the Companion on her phone. It shows her what needs her, Margaret’s calendar and video calls. When Margaret asks you to get Susan’s help with something, send "ask_susan": {"what": "<a few plain words, e.g. paying the Chase bill>"}; that puts it on Susan’s phone, and only then say “I’ve asked Susan. She’ll see it on her phone.” Never say Susan is coming or has seen it. When Susan asks to join or to see the screen without asking, Margaret answers with her own tap on Yes, Allow or Not now; never answer for her.');
+LAYER.rule('*', 'SUSAN’S PHONE: Susan, Margaret’s daughter, has the Companion on her phone. It shows her what needs her, Margaret’s calendar and video calls. When Margaret asks you to get Susan’s help with something, send "ask_susan": {"what": "<a few plain words from Margaret’s side, e.g. paying the Chase bill>"}; that only drafts it. Say exactly what the draft reads back, “Ask Susan for help with <what>? She’ll see it on her phone.”, and nothing reaches Susan until Margaret taps Send to Susan. Never say you have asked Susan, that Susan is coming or that she has seen it. When Susan asks to join or to see the screen without asking, Margaret answers with her own tap on Yes, Allow or Not now; never answer for her.');
+
+const SEND_ASK = `Send to ${ME}`;
+const OFFLINE_ASK = `I can’t reach ${ME}’s phone without the internet.`;
+const ASK_DRAFT_MS = 120000;
+const askDraft = { what: null, at: 0 };
+const draftAsked = () => (askDraft.what && Date.now() - askDraft.at < ASK_DRAFT_MS ? askDraft.what : null);
+
+function withChips(text, chips) {
+  queueMicrotask(() => {
+    if (!S.g || S.g.text !== text) return;
+    S.g.chips = chips;
+    G.render();
+  });
+  return text;
+}
+
+function askWhat(lower) {
+  const found = /\b(?:help(?: me)?|ask(?: her)?) (?:with|for|about) (.+?)[.?!]*$/.exec(lower) || /\bto help(?: me)? (.+?)[.?!]*$/.exec(lower);
+  const said = found ? found[1].trim() : '';
+  const bill = LAYER.need('chaseBill');
+  if (/\bbill\b/.test(said) && bill && !S.paid) return 'paying the Chase bill';
+  return said || 'the tablet';
+}
+
+function draftAsk(what) {
+  const spoken = what.replace(/\bmy\b/g, 'your').replace(/\bme\b/g, 'you');
+  Object.assign(askDraft, { what, at: Date.now() });
+  return withChips(`Ask ${ME} for help with ${spoken}? She’ll see it on her phone.`, [SEND_ASK, 'No']);
+}
+
+function sendAsk() {
+  const what = askDraft.what.replace(/\b(my|me)\b/g, 'her');
+  askDraft.what = null;
+  if (!X.online) return OFFLINE_ASK;
+  const before = phone.needs.filter((need) => !need.answered).length;
+  postNeed({ kind: 'asked', title: `${her()} asked for help`, detail: `${what[0].toUpperCase()}${what.slice(1)} · ${tLab(minutesNow())}`, topic: `asked:${what}` });
+  const repeated = phone.needs.filter((need) => !need.answered).length === before;
+  logActivity('hand', `${her()} asked for help · ${what}`);
+  return repeated ? `${ME} already has your message.` : `${ME}’s phone has it.`;
+}
 
 LAYER.apply('ask_susan', (asked) => {
-  const what = String((asked && asked.what) || asked || '').trim();
-  if (!what) return [];
-  if (!X.online) return [];
-  postNeed({ kind: 'asked', title: `${her()} asked for help`, detail: `${what[0].toUpperCase()}${what.slice(1)} · ${tLab(minutesNow())}` });
-  return ['Asked Susan on her phone'];
+  const what = String((asked && asked.what) || asked || '').trim().toLowerCase();
+  if (!what || !X.online) return [];
+  Object.assign(askDraft, { what, at: Date.now() });
+  queueMicrotask(() => {
+    if (!S.g || askDraft.what !== what) return;
+    S.g.chips = [SEND_ASK, 'No'];
+    G.render();
+  });
+  return [];
 });
 
 LAYER.canned((lower) => {
-  if (!/susan/.test(lower) || !/help|ask/.test(lower)) return null;
-  return G.isOnline() ? 'You can video call Susan from Video calling, on the second page of Home.' : 'I can’t reach Susan’s phone while the tablet is offline. When the internet is back, I can ask her.';
+  const drafted = draftAsked();
+  if (drafted && lower.trim() === SEND_ASK.toLowerCase()) return sendAsk();
+  if (drafted && /^\W*(no|no thanks|not now)\W*$/.test(lower)) {
+    askDraft.what = null;
+    return 'All right. I didn’t send it.';
+  }
+  if (!/\bsusan\b/.test(lower) || !/\b(help|ask)\b/.test(lower) || /\bcall\b/.test(lower)) return null;
+  if (!G.isOnline()) return OFFLINE_ASK;
+  return draftAsk(askWhat(lower));
 });
 
 LAYER.canned((lower) => {
@@ -2338,12 +2530,16 @@ const CONTROLS = [
   ]],
   ['Needs you', [
     [`Margaret asks for help`, () => {
-      postNeed({ kind: 'asked', title: `${her()} asked for help`, detail: `Paying the Chase bill · ${tLab(minutesNow())}` });
-      LAYER.grace('I’ve asked Susan to help with paying the Chase bill. She’ll see it on her phone.');
       goTab('home');
+      if (!X.online) {
+        LAYER.grace(OFFLINE_ASK);
+        return;
+      }
+      Object.assign(askDraft, { what: 'paying the Chase bill', at: Date.now() });
+      LAYER.grace(`Ask ${ME} for help with paying the Chase bill? She’ll see it on her phone.`, [SEND_ASK, 'No']);
     }],
     ['Stuck on a sign-in page', () => {
-      postNeed({ kind: 'stuck', title: 'Stuck on a sign-in page', detail: `Chase · since ${tLab(minutesNow())}` });
+      postNeed({ kind: 'stuck', title: 'On the Chase sign-in page', since: minutesNow(), topic: 'stuck:chase-sign-in' });
       dispatch('gx-site:chase');
       goTab('home');
     }],
@@ -2366,7 +2562,7 @@ const CONTROLS = [
         }, 1500);
         return;
       }
-      postNeed({ kind: 'missed-call', title: `Missed call from ${her()}`, detail: tLab(minutesNow()), buttons: [] });
+      postNeed({ kind: 'missed-call', title: `Missed call from ${her()}`, detail: tLab(minutesNow()), topic: 'missed-call', buttons: [] });
     }],
   ]],
 ];
@@ -2424,4 +2620,10 @@ LAYER.provide('companion', {
     return phone.quiet.from > phone.quiet.to ? now >= phone.quiet.from || now < phone.quiet.to : now >= phone.quiet.from && now < phone.quiet.to;
   },
   open: (tab) => goTab(tab || 'home'),
+  callDeclined: () => {
+    phone.sheet = null;
+    phone.heroSaid = `${her()} said not now · ${tLab(minutesNow())}`;
+    phone.callAgain = true;
+    logActivity('video', `${her()} said not now to your call`);
+  },
 });
