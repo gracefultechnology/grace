@@ -216,10 +216,12 @@ type Endpoint = (typeof instances.Endpoint)[number];
 type OrderRoute =
   | { readonly kind: "ok"; readonly id: string; readonly endpoint: Endpoint }
   | { readonly kind: "invalid" }
+  | { readonly kind: "other method" }
   | { readonly kind: "none" };
 
-/** The endpoint of the spec whose path the request's names, with the order it names (spec/index.md, "Story: Reach the shop over HTTP"). */
-const parseOrderPath = (pathname: string): OrderRoute => {
+/** The endpoint of the spec whose method and path the request's are, with the order it names (spec/index.md, "Story: Reach the shop over HTTP"). */
+const parseOrderPath = (method: string, pathname: string): OrderRoute => {
+  let found: OrderRoute = { kind: "none" };
   for (const endpoint of instances.Endpoint) {
     const [before, after] = endpoint.path.split(":id");
     if (!pathname.startsWith(before) || !pathname.endsWith(after) || pathname.length <= before.length + after.length) continue;
@@ -231,9 +233,11 @@ const parseOrderPath = (pathname: string): OrderRoute => {
     } catch {
       return { kind: "invalid" };
     }
-    return SAFE_ID.test(id) ? { kind: "ok", id, endpoint } : { kind: "invalid" };
+    if (!SAFE_ID.test(id)) return { kind: "invalid" };
+    if (endpoint.method.toUpperCase() === method) return { kind: "ok", id, endpoint };
+    found = { kind: "other method" };
   }
-  return { kind: "none" };
+  return found;
 };
 
 let senders: ReadonlyMap<string, Role> | undefined;
@@ -258,44 +262,44 @@ export default {
     if (request.method === "GET" && url.pathname === "/api/health") {
       return jsonResponse({ ok: true, example: "order" });
     }
-    const route = parseOrderPath(url.pathname);
+    const route = parseOrderPath(request.method, url.pathname);
     if (route.kind === "invalid") {
       return jsonResponse({ ok: false, error: "invalid order id" }, 400);
+    }
+    if (route.kind === "other method") {
+      return jsonResponse({ error: "method not allowed" }, 405);
     }
     if (route.kind === "none") {
       return jsonResponse({ error: "not found" }, 404);
     }
     const { id, endpoint } = route;
     const stub = env.ORDER_BOOK.getByName(id);
-    if (endpoint.method === "Get" && request.method === "GET") {
+    if (endpoint.method === "Get") {
       return jsonResponse(await stub.getSnapshot(id));
     }
-    if (endpoint.method === "Post" && request.method === "POST") {
-      const by = senderOf(request, env);
-      if (by === undefined) {
-        return jsonResponse({ ok: false, error: "sign in: send Authorization: Bearer <token>" }, 401);
-      }
-      if (by !== endpoint.as) {
-        return jsonResponse({ ok: false, error: `${endpoint.path} is sent as ${endpoint.as}` }, 403);
-      }
-      const parsed = await readJsonBounded(request, MAX_BODY_BYTES);
-      if (!parsed.ok) {
-        return jsonResponse({ ok: false, error: parsed.error }, parsed.status);
-      }
-      const body = parsed.data;
-      if (!isRecord(body)) {
-        return jsonResponse({ ok: false, error: "body must be a JSON object with what the step carries" }, 400);
-      }
-      if ("by" in body) {
-        return jsonResponse({ ok: false, error: "the sender comes from sign-in, not from the body" }, 400);
-      }
-      const event = parseEvent({ ...body, type: endpoint.does });
-      if (event === undefined) {
-        return jsonResponse({ ok: false, error: `not what ${endpoint.does} carries` }, 400);
-      }
-      const { snapshot, ...outcome } = await stub.dispatch(id, event, by);
-      return jsonResponse({ ...outcome, ...snapshot }, outcome.ok ? 200 : 409);
+    const by = senderOf(request, env);
+    if (by === undefined) {
+      return jsonResponse({ ok: false, error: "sign in: send Authorization: Bearer <token>" }, 401);
     }
-    return jsonResponse({ error: "method not allowed" }, 405);
+    if (by !== endpoint.as) {
+      return jsonResponse({ ok: false, error: `${endpoint.path} is sent as ${endpoint.as}` }, 403);
+    }
+    const parsed = await readJsonBounded(request, MAX_BODY_BYTES);
+    if (!parsed.ok) {
+      return jsonResponse({ ok: false, error: parsed.error }, parsed.status);
+    }
+    const body = parsed.data;
+    if (!isRecord(body)) {
+      return jsonResponse({ ok: false, error: "body must be a JSON object with what the step carries" }, 400);
+    }
+    if ("by" in body) {
+      return jsonResponse({ ok: false, error: "the sender comes from sign-in, not from the body" }, 400);
+    }
+    const event = parseEvent({ ...body, type: endpoint.does });
+    if (event === undefined) {
+      return jsonResponse({ ok: false, error: `not what ${endpoint.does} carries` }, 400);
+    }
+    const { snapshot, ...outcome } = await stub.dispatch(id, event, by);
+    return jsonResponse({ ...outcome, ...snapshot }, outcome.ok ? 200 : 409);
   },
 } satisfies ExportedHandler<OrderWorkerEnv>;

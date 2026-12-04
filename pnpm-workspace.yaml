@@ -64,7 +64,10 @@ catalog:
   tailwind-merge: ^3.7.0
 
 overrides:
+  "@effect/platform-bun": 4.1.1
   "@effect/platform-node-shared": 4.1.1
+  "@effect/sql-d1": 4.1.1
+  unenv: 2.0.0-rc.24
 
 # madge 8 declares TypeScript 5 as an optional peer; it reads TypeScript 6
 # projects through --ts-config all the same.
@@ -72,10 +75,13 @@ peerDependencyRules:
   allowedVersions:
     "madge>typescript": "6"
 
-allowBuilds:
-  esbuild: true
-  protobufjs: false
-  workerd: true
+onlyBuiltDependencies:
+  - esbuild
+  - workerd
+
+ignoredBuiltDependencies:
+  - dprint
+  - protobufjs
 
 patchedDependencies:
   lemmascript@0.6.10: patches/lemmascript-0.6.10.patch
