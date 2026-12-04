@@ -1,5 +1,5 @@
 // spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Help on the screen during a call"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking"
-import { type CallingService, type KillTrigger, type ScreenKind, type SharePhase, maxKillTeardownMs, sentBy as sharedSentBy } from "@repo/shared"
+import { type CallingService, type KillTrigger, type ScreenKind, type SharePhase, maxKillTeardownMs, sealCallContext, sentBy as sharedSentBy } from "@repo/shared"
 import { Machine as MusicMachine } from "../../gen/app__music.effect.vibe"
 import { Machine as VideosMachine } from "../../gen/app__videos.effect.vibe"
 import { Machine as Workspaces, privateSurfaceActive, type Workspace } from "../../gen/app__workspace.effect.vibe"
@@ -198,7 +198,7 @@ export function remoteHandlers(
       return true
     },
     placeCall: (callee: string, wantsScreen = false) => run(effect () => {
-      try remote.send({ type: "placeCall", callee, wantsScreen, privateContext: "" }, sharedSentBy("Tablet"))
+      try remote.send({ type: "placeCall", callee, wantsScreen, privateContext: sealCallContext("") }, sharedSentBy("Tablet"))
       try syncMediaCallState(false, true)
       try postCallingEnclave({ event: { type: "placeCall", callee, wantsScreen, privateContext: "" } })
     }, "Couldn’t start that video call right now"),

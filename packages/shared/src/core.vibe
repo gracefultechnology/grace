@@ -9,6 +9,7 @@ export {
   AuditLogService,
   AuditLogRejected,
   minRetentionDays,
+  sealAuditPayload,
   type AppendAuditInput,
   type AppendAuditOutput,
   type AuditActor,

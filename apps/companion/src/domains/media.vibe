@@ -53,7 +53,7 @@ export function makeMediaActions(
         title,
         durationSec: input.durationSec,
       })
-      mediaStore.update((current) => ({
+      try sync(() => mediaStore.update((current) => ({
         ...current,
         items: [
           ...current.items,
@@ -66,7 +66,7 @@ export function makeMediaActions(
             tabletReported: receipt.tabletReported,
           },
         ],
-      }))
+      })))
       return id
     },
     effect addRadioStation(input: AddRadioStationInput) {
@@ -74,7 +74,7 @@ export function makeMediaActions(
       const name = input.name.trim()
       const streamUrl = input.streamUrl.trim()
       try ensureAllowed(name !== "" && streamUrl !== "", "Enter the station name and stream link.")
-      const current = mediaStore.get()
+      const current = try sync(() => mediaStore.get())
       try ensureAllowed(
         roomForStation(current.stations.length),
         `You can keep at most ${maxStations} favourite radio stations.`,
@@ -87,22 +87,22 @@ export function makeMediaActions(
         title: name,
         url: streamUrl,
       })
-      mediaStore.update((state) => ({
+      try sync(() => mediaStore.update((state) => ({
         ...state,
         stations: [
           ...state.stations,
           { id, name, streamUrl, tabletReported: receipt.tabletReported },
         ],
-      }))
+      })))
       return id
     },
     effect removeRadioStation(stationId: string) {
       try actorFor(session, "media", ALL_CAREGIVER_ROLES)
       try enclave.syncMedia({ action: "removeRadioStation", kind: "RadioStation", id: stationId })
-      mediaStore.update((state) => ({
+      try sync(() => mediaStore.update((state) => ({
         ...state,
         stations: state.stations.filter((station) => station.id !== stationId),
-      }))
+      })))
     },
     effect sendVideoShow(input: SendVideoShowInput) {
       try actorFor(session, "media", ALL_CAREGIVER_ROLES)
@@ -118,7 +118,7 @@ export function makeMediaActions(
         title,
         url: youtubeUrl,
       })
-      mediaStore.update((current) => ({
+      try sync(() => mediaStore.update((current) => ({
         ...current,
         items: [
           ...current.items,
@@ -131,16 +131,16 @@ export function makeMediaActions(
             tabletReported: receipt.tabletReported,
           },
         ],
-      }))
+      })))
       return id
     },
     effect confirmMediaOnTablet(itemId: string) {
-      mediaStore.update((current) => ({
+      try sync(() => mediaStore.update((current) => ({
         items: current.items.map((item) => (item.id === itemId ? { ...item, tabletReported: true } : item)),
         stations: current.stations.map((station) =>
           station.id === itemId ? { ...station, tabletReported: true } : station,
         ),
-      }))
+      })))
     },
   }
 }

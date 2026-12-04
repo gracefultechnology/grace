@@ -31,6 +31,9 @@ import {
   type ChainedAuditRecord,
 } from "./merkle.ts"
 
+export const sealAuditPayload = (value: string): SecretAuditPayload =>
+  Schema.decodeUnknownSync(Schemas.SecretAuditPayload)(value)
+
 export { Rejected as AuditLogRejected, minRetentionDays }
 export type {
   AuditActor,

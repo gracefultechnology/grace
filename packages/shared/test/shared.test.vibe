@@ -200,8 +200,8 @@ describe("AuditLogService SHA-256 hash chain, Merkle sealing, secret purge, and 
           const outOfRangeIso = shared.formatIsoTimestamp(1e20)
 
           try Effect.try(() => {
-            assert.strictEqual(first.state.ephemeralRaw, "")
-            assert.strictEqual(second.state.ephemeralRaw, "")
+            assert.strictEqual(first.state.ephemeralRaw, shared.sealAuditPayload(""))
+            assert.strictEqual(second.state.ephemeralRaw, shared.sealAuditPayload(""))
             assert.strictEqual(JSON.stringify(records).includes(secretPhi), false)
             assert.strictEqual(first.record.prevHashHex, shared.GENESIS_AUDIT_HASH_HEX)
             assert.strictEqual(second.record.prevHashHex, first.record.entryHashHex)
@@ -669,13 +669,13 @@ describe("CallingService video calls with screen help", () => {
       provide shared.callingLive() {
         const calls = try shared.CallingService
         const strangerDenied = try exit(
-          calls.send({ type: "ringFromPhone", who: "stranger1", wantsScreen: false, privateContext: "note" }, shared.sentBy("Phone")),
+          calls.send({ type: "ringFromPhone", who: "stranger1", wantsScreen: false, privateContext: shared.sealCallContext("note") }, shared.sentBy("Phone")),
         )
         const graceDenied = try exit(
           calls.receive({ type: "placeCall", callee: "susan", wantsScreen: false, privateContext: "note" }, shared.sentBy("GraceAgent")),
         )
         const placed = try calls.send(
-          { type: "placeCall", callee: "susan", wantsScreen: false, privateContext: "PRIVATE-BLOOD-PRESSURE-CHECK" },
+          { type: "placeCall", callee: "susan", wantsScreen: false, privateContext: shared.sealCallContext("PRIVATE-BLOOD-PRESSURE-CHECK") },
           shared.sentBy("Tablet"),
         )
         const tabletJoined = try calls.send({ type: "sfuJoined", who: "senior" }, shared.sentBy("CallServer"))
@@ -771,7 +771,7 @@ describe("CallingService video calls with screen help", () => {
           { type: "syncCircle", callableIds: ["susan", "david"], seeIds: ["susan", "david"], helpIds: ["susan"], primaryId: "susan", primaryCaregiverId: "susan" },
           shared.sentBy("CallServer"),
         )
-        const ring = try calls.send({ type: "ringFromPhone", who: "susan", wantsScreen: true, privateContext: "help" }, shared.sentBy("Phone"))
+        const ring = try calls.send({ type: "ringFromPhone", who: "susan", wantsScreen: true, privateContext: shared.sealCallContext("help") }, shared.sentBy("Phone"))
         const tabletEarly = try exit(calls.send({ type: "sfuJoined", who: "senior" }, shared.sentBy("CallServer")))
         try calls.send({ type: "answerCall" }, shared.sentBy("Tablet"))
         try calls.send({ type: "sfuJoined", who: "susan" }, shared.sentBy("CallServer"))
@@ -780,7 +780,7 @@ describe("CallingService video calls with screen help", () => {
         try calls.send({ type: "askScreen", who: "susan" }, shared.sentBy("Phone"))
         const counted = try calls.send({ type: "tickShare", elapsedSec: 6 }, shared.sentBy("Tablet"))
         try calls.send({ type: "leaveCall", who: "senior" }, shared.sentBy("Tablet"))
-        try calls.send({ type: "placeCall", callee: "david", wantsScreen: false, privateContext: "hello" }, shared.sentBy("Tablet"))
+        try calls.send({ type: "placeCall", callee: "david", wantsScreen: false, privateContext: shared.sealCallContext("hello") }, shared.sentBy("Tablet"))
         const missed = try calls.send({ type: "tickRing", elapsedSec: 60 }, shared.sentBy("CallServer"))
         const toldDavid = try calls.send({ type: "confirmMissedPush" }, shared.sentBy("CallServer"))
         try Effect.try(() => {

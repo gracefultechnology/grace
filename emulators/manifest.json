@@ -55,7 +55,7 @@
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "200a652796a75dccfc8499311720e19316a811e61b49130e3103407c01f7d095",
+      "contractHash": "264969a644e95e65509fc2af4aa5f37e94dc8caa0ce16f4d48e4294b8adfde8c",
       "notes": "Stateful Cerebras OpenAI-compatible chat completions (JSON + SSE) and models emulator."
     },
     {
@@ -84,7 +84,7 @@
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "27b8511070b8b5efc56dc34dbbc0717a1ee254a22917864cfcfb7aabb7fe75a8",
+      "contractHash": "1f18b1b8a7d74d7aaa8cec8256b3f9c3221fa6cf59b8d8c0623d3d042bd8058b",
       "notes": "Stateful Cloudflare Workers AI REST emulator (accounts, embeddings, Clef/Qwen chat completions)."
     },
     {
@@ -183,7 +183,7 @@
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "8c2fa0b4a1748927d1026f5302cefa9beb10d19f6a36a7e7522e20fbeb75f20c",
+      "contractHash": "0b42ad837d369415e75b2454c8e8369b4e7b61b50cdfe0642fd4d4358ec9d038",
       "notes": "Stateful Google OAuth2/OIDC, Gmail v1, and Calendar v3 emulator."
     },
     {
@@ -226,7 +226,7 @@
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "9185a5286ed7947ffb4512208791149235994807fa7983b5c1f49ee614372993",
+      "contractHash": "c7e84cd08d1e304178fcd905dfa492d4110c2f4310bc075ce380a9ffa5419b03",
       "notes": "Stateful HTTP + WebSocket Grace Cloud Worker emulator covering auth/session/OTP/mobile-auth/user/files-scope/assetlinks/health/inbox, billing/Stripe webhook, chat completions + decisions, speech relay HTTP+WS, managed Google proxy, and multi-provider mail/calendar."
     },
     {
@@ -284,7 +284,7 @@
       ],
       "status": "unverified",
       "notes": "Stateful Lyft Healthcare /v1/trips dispatch and cancellation emulator with Bearer auth.",
-      "contractHash": "1fc0e729b3735efcc06af0e97739abc0f3c18d263eddef1582a860c45145ecf3"
+      "contractHash": "368e7010b022da3e76e74752ee2cbe2ec667d41aad1341181e4ddc5d66383f7f"
     },
     {
       "service": "mail-providers",
@@ -326,7 +326,7 @@
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "e6bdc034155ba5468fc9230f7bf17ab4ab98263d5949067cf3b39046a5086a41",
+      "contractHash": "b576819cde273384ecfa43779aed07ae8a804c3dc9fee2996b9991b8db1e8d0f",
       "notes": "OpenAI-compatible Ollama local LLM emulator (/v1/chat/completions, /v1/models, /api/tags)."
     },
     {
@@ -341,7 +341,7 @@
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "e6bdc034155ba5468fc9230f7bf17ab4ab98263d5949067cf3b39046a5086a41",
+      "contractHash": "b576819cde273384ecfa43779aed07ae8a804c3dc9fee2996b9991b8db1e8d0f",
       "notes": "Stateful OpenAI chat completions (JSON + SSE), responses, embeddings, and models emulator."
     },
     {
@@ -426,7 +426,7 @@
         "emulators/stripe.ts"
       ],
       "status": "unverified",
-      "contractHash": "b318ac267daa469cbc1e199bea0419485b648c9616dab28e5cbe9aae4a587c30",
+      "contractHash": "6fb80f57ec3615cddac485cff88c29c2a93dcb1f93bbf88d179d774566ef0ba8",
       "notes": "Stateful Stripe customers, prices, checkout sessions, billing portal, subscriptions, and HMAC webhook helper."
     },
     {
@@ -456,7 +456,7 @@
       ],
       "status": "unverified",
       "notes": "Stateful Uber Health /v1/trips dispatch and cancellation emulator with Bearer auth.",
-      "contractHash": "df57c530753cf90c97966574b3519e1fb060735b0ac02e125d696377218da3d1"
+      "contractHash": "a05447fb1496e40b4e0b63b13775e86dd0cf1676a55d000dc9c9c4f1d054feb8"
     }
   ],
   "ignoreHosts": [

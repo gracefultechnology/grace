@@ -31,6 +31,7 @@ import {
   canSetServiceCap,
   canSetUpServices,
   priceCeiling,
+  Schemas as HomeServicesSchemas,
   type Machine as ServicesMachine,
 } from "../../gen/concierge__homeServices.effect.vibe"
 import {
@@ -41,6 +42,7 @@ import {
   canPrepareRide,
   canSetUpRideVendor,
   homeLegNeeded,
+  Schemas as RideSchemas,
   type Machine as RidesMachine,
   type Mobility,
   type RideProvider,
@@ -168,7 +170,7 @@ function makeCoSignActions(
           returnMode: "ReturnAt",
           returnAtMin: input.returnAtMin,
           driverNote: input.driverNote ?? "Front door",
-          medicalNote: "",
+          medicalNote: Schema.decodeUnknownSync(RideSchemas.SecretMedicalNote)(""),
         },
         by,
       )
@@ -251,31 +253,31 @@ function makeCoSignActions(
     },
     effect stageBillForCoSign(item: BillCoSignItem) {
       try actorFor(session, "services", EDITOR_ROLES)
-      billStore.update((current) => ({
+      try sync(() => billStore.update((current) => ({
         bills: [...current.bills.filter((existing) => existing.id !== item.id), item],
-      }))
+      })))
     },
     effect approveBill(billId: string) {
       try actorFor(session, "services", EDITOR_ROLES)
-      const bill = billStore.get().bills.find((item) => item.id === billId && item.status === "NeedsYourOk")
+      const bill = (try sync(() => billStore.get())).bills.find((item) => item.id === billId && item.status === "NeedsYourOk")
       if (bill === undefined) throw new ActionRefused({ reason: "That bill isn't waiting for your OK." })
       const limits = spendingLimits(try rides.get(), try deliveries.get(), try services.get())
       if (limits.askEveryTime || bill.amountCents > limits.servicesCents) {
         try requireFaceId("Approve bill over your spending limit")
       }
       try enclave.syncBillDecision({ action: "approveBill", id: billId })
-      billStore.update((state) => ({
+      try sync(() => billStore.update((state) => ({
         bills: state.bills.map((item) => (item.id === billId ? { ...item, status: "Approved" } : item)),
-      }))
+      })))
     },
     effect declineBill(billId: string) {
       try actorFor(session, "services", EDITOR_ROLES)
-      const bill = billStore.get().bills.find((item) => item.id === billId && item.status === "NeedsYourOk")
+      const bill = (try sync(() => billStore.get())).bills.find((item) => item.id === billId && item.status === "NeedsYourOk")
       if (bill === undefined) throw new ActionRefused({ reason: "That bill isn't waiting for your OK." })
       try enclave.syncBillDecision({ action: "declineBill", id: billId })
-      billStore.update((state) => ({
+      try sync(() => billStore.update((state) => ({
         bills: state.bills.map((item) => (item.id === billId ? { ...item, status: "Declined" } : item)),
-      }))
+      })))
     },
   }
 }
@@ -344,7 +346,7 @@ function makeServiceSetupActions(
       try ensureAllowed(trimmed !== "", "Enter her home address to turn on Services.")
       try ensureAllowed(canSetUpServices(try services.get(), by), "Services are already set up.")
       try enclave.syncHomeService({ action: "setUpServices" })
-      try services.send({ type: "setUpServices", homeAddress: trimmed }, by)
+      try services.send({ type: "setUpServices", homeAddress: Schema.decodeUnknownSync(HomeServicesSchemas.SecretHomeAddress)(trimmed) }, by)
     },
     effect addTrustedPro(proId: string) {
       const by = try actorFor(session, "services", EDITOR_ROLES)

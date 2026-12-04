@@ -12,7 +12,8 @@ import type { HomeScreenProps } from "./HomeScreen.tsx";
 import { remindersCard, ridesCard, videoCallingCard } from "./HomeServiceCard.meta.tsx";
 import { internet, internetOffline } from "./InternetCard.meta.tsx";
 import { passwords, passwordsEmpty } from "./PasswordsCard.meta.tsx";
-import { BellIcon, Rail, WifiSlash } from "./Rail.tsx";
+import { BellIcon } from "../icons.tsx";
+import { Rail, WifiSlash } from "./Rail.tsx";
 import { homeRail } from "./Rail.meta.tsx";
 import { TabletScreen } from "./TabletScreen.tsx";
 

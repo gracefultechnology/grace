@@ -48,6 +48,30 @@ export function handleScriptControl(req: ParsedRequest, res: ServerResponse, sta
   return true;
 }
 
+export function checkOptionalBearer(
+  req: ParsedRequest,
+  res: ServerResponse,
+  requireAuth: boolean | undefined,
+  unauthorizedBody: unknown,
+): boolean {
+  if (!requireAuth || bearerToken(req.headers)) return true;
+  sendJson(res, 401, unauthorizedBody);
+  return false;
+}
+
+export function handleOpenAiModelsList(
+  req: ParsedRequest,
+  res: ServerResponse,
+  models: ReadonlyArray<{ readonly id: string; readonly owned_by: string }>,
+): boolean {
+  if (req.method !== "GET" || (req.pathname !== "/v1/models" && req.pathname !== "/models")) return false;
+  sendJson(res, 200, {
+    object: "list",
+    data: models.map((m) => ({ id: m.id, object: "model", owned_by: m.owned_by })),
+  });
+  return true;
+}
+
 export async function sendChatCompletionResponse(res: ServerResponse, payload: ChatCompletionPayload): Promise<void> {
   const { id, model, reply, created, stream, prompt } = payload;
   if (stream) {

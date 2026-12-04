@@ -1,8 +1,9 @@
 // spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"; spec/companion/index.md, "Story: Join Margaret's circle"; spec/companion/index.md, "Story: Be in a call with Margaret from my phone"; spec/companion/index.md, "Story: Send photos, stations and shows to Margaret"; spec/companion/todayDigest.md, "Story: See at a glance whether Margaret is OK"; spec/companion/todayDigest.md, "Story: See first what needs me, and what is happening now"; spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"; spec/companion/sharedCalendar.md, "Story: See how Margaret gets to an appointment"; spec/companion/servicesHub.md, "Story: OK what Margaret asked for from my phone, and see only what really happened"; spec/companion/servicesHub.md, "Story: See Margaret's services and my spending limits on My page"; spec/companion/vaultManager.md, "Story: Choose who sees each of Margaret's documents and whether Grace may use it"; spec/companion/vaultManager.md, "Story: Read what happened in the household"; spec/companion/notifications.md, "Story: Get a push only when something needs me, and never her private details"
-import { Effect, Layer } from "effect";
+import { Effect, Layer, Schema } from "effect";
 import { createRoot } from "react-dom/client";
 import { expect, it, onTestFinished } from "vitest";
 import { page, userEvent } from "vitest/browser";
+import { Schemas as GrocerySchemas } from "../gen/concierge__groceryAndErrands.effect.vibe";
 import { App, createCompanionRuntime, primeCompanion } from "../src/App.tsx";
 import { sentBy } from "../src/actors.auth.vibe";
 import {
@@ -263,7 +264,7 @@ it(`Interactive Home Needs you rows handle hazards, co-sign approval and Now car
               totalKnown: true,
               restricted: false,
               deliveryNote: "Porch",
-              clinicalNote: "low-sodium",
+              clinicalNote: Schema.decodeUnknownSync(GrocerySchemas.SecretClinicalNote)("low-sodium"),
             },
             sentBy("GroceryAgent"),
           ),

@@ -17,6 +17,7 @@ import {
   canStopSeeing,
   canTakeControl,
   canWithdrawAsk,
+  Schemas as CallingSchemas,
   type Machine as CallingMachine,
   type ScreenMsgKind,
   type ScreenTarget,
@@ -63,7 +64,7 @@ export function makeCallingActions(
       try ensureAllowed(started.accepted, "Video call couldn't connect on this device.")
       try enclave.syncCalling({ action: "ringFromPhone", who: me, wantsScreen })
       try calling.send(
-        { type: "ringFromPhone", who: me, wantsScreen, privateContext: context },
+        { type: "ringFromPhone", who: me, wantsScreen, privateContext: Schema.decodeUnknownSync(CallingSchemas.SecretCallContext)(context) },
         sentBy("Phone"),
       )
     },

@@ -52,6 +52,7 @@ import {
   initialCall,
   maxStepUpLeaseMin,
   minRetentionDays,
+  sealAuditPayload,
   verifyAuditChain,
   visibleToSeniorPrompt,
 } from "@repo/shared"
@@ -650,7 +651,7 @@ export effect function appendPersistedAudit(db: EnclaveDbQueryable, householdId:
       sealedSeq: nextSeq,
       merkleRoots: priorMerkleCount + 1,
       retentionDays,
-      ephemeralRaw: "",
+      ephemeralRaw: sealAuditPayload(""),
     }
     const outcome: PersistedAuditOutcome = {
       record,
@@ -672,7 +673,7 @@ export effect function appendPersistedAudit(db: EnclaveDbQueryable, householdId:
     sealedSeq: priorSealedSeq,
     merkleRoots: priorMerkleCount,
     retentionDays,
-    ephemeralRaw: "",
+    ephemeralRaw: sealAuditPayload(""),
   }
   const outcome: PersistedAuditOutcome = { record, state }
   return outcome
@@ -686,7 +687,7 @@ function emptyAuditState(retentionDays = minRetentionDays): AuditLog {
     sealedSeq: 0,
     merkleRoots: 0,
     retentionDays,
-    ephemeralRaw: "",
+    ephemeralRaw: sealAuditPayload(""),
   }
 }
 
@@ -729,7 +730,7 @@ export function persistedAuditLogLayer(db: EnclaveDbQueryable, householdId: stri
         sealedSeq,
         merkleRoots,
         retentionDays,
-        ephemeralRaw: "",
+        ephemeralRaw: sealAuditPayload(""),
       }
     },
     effect chain() {
@@ -755,7 +756,7 @@ export function persistedAuditLogLayer(db: EnclaveDbQueryable, householdId: stri
             category: input.category,
             resultKind: input.resultKind,
             actionCode: input.actionCode,
-            rawPayload: "",
+            rawPayload: sealAuditPayload(""),
           },
           input.by,
         )
@@ -801,7 +802,7 @@ export function persistedAuditLogLayer(db: EnclaveDbQueryable, householdId: stri
           sealedSeq: uptoSeq,
           merkleRoots,
           retentionDays,
-          ephemeralRaw: "",
+          ephemeralRaw: sealAuditPayload(""),
         },
         out: [],
         merkleRootHex,

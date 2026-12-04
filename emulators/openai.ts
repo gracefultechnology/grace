@@ -2,13 +2,12 @@ import {
   asBoolean,
   asRecord,
   asString,
-  bearerToken,
   createEmulatorServer,
   sendJson,
   type EmulatorOptions,
   type RunningEmulator,
 } from "vibestack/emulate";
-import { handleScriptControl, sendChatCompletionResponse } from "./shared.ts";
+import { checkOptionalBearer, handleOpenAiModelsList, handleScriptControl, sendChatCompletionResponse } from "./shared.ts";
 
 export interface OpenAiEmulatorState {
   requests: number;
@@ -55,18 +54,10 @@ export async function createOpenAiEmulator(
     createInitial: () => ({ requests: 0, scriptedReplies: [] }),
     onControl: (req, res, ctx) => handleScriptControl(req, res, ctx.getState()),
     onRequest: async (req, res, ctx) => {
-      if (options.requireAuth && !bearerToken(req.headers)) {
-        sendJson(res, 401, { error: { message: "Unauthorized", type: "invalid_request_error" } });
+      if (!checkOptionalBearer(req, res, options.requireAuth, { error: { message: "Unauthorized", type: "invalid_request_error" } })) {
         return;
       }
-      if (req.method === "GET" && (req.pathname === "/v1/models" || req.pathname === "/models")) {
-        sendJson(res, 200, {
-          object: "list",
-          data: [
-            { id: defaultModel, object: "model", owned_by: "openai" },
-            { id: "qwen3:8b", object: "model", owned_by: "ollama" },
-          ],
-        });
+      if (handleOpenAiModelsList(req, res, [{ id: defaultModel, owned_by: "openai" }, { id: "qwen3:8b", owned_by: "ollama" }])) {
         return;
       }
       if (req.method === "GET" && req.pathname === "/api/tags") {

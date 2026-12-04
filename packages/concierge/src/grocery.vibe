@@ -37,6 +37,9 @@ import {
   type ProviderBoundaryError,
 } from "./providers.vibe"
 
+export const sealClinicalNote = (value: string): SecretClinicalNote =>
+  Schema.decodeUnknownSync(Schemas.SecretClinicalNote)(value)
+
 export { GroceryRejected, decodeGroceryState, deliveryGlance, groceryInitial }
 export type {
   ArrivalAnswer,

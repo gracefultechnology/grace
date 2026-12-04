@@ -6,6 +6,7 @@ import {
   NotAnEvent,
   NotAState,
   Rejected,
+  Schemas,
   type admits,
   callingGlance,
   decodeState,
@@ -29,11 +30,15 @@ import {
   type ScreenKind,
   type ScreenMsg,
   type ScreenTarget,
+  type SecretCallContext,
   type SharePhase,
 } from "../gen/shared__calling.effect.vibe"
 import type { Sender } from "../gen/_machine.ts"
 
 type By<Step extends keyof typeof admits> = Sender<(typeof admits)[Step][number]>
+
+export const sealCallContext = (value: string): SecretCallContext =>
+  Schema.decodeUnknownSync(Schemas.SecretCallContext)(value)
 
 export {
   NotAnEvent as CallingNotAnEvent,
@@ -63,6 +68,7 @@ export type {
   ScreenKind,
   ScreenMsg,
   ScreenTarget,
+  SecretCallContext,
   SharePhase,
 }
 

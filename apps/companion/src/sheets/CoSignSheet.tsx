@@ -200,7 +200,7 @@ export function CoSignSheet({
             anomalyLabel={needsFaceId ? "Face ID required" : undefined}
             items={[
               { id: "category", label: job.category, amount: formatCents(totalCents) },
-              ...(showAddress && services.homeAddress ? [{ id: "addr", label: services.homeAddress, amount: "Shared" }] : []),
+              ...(showAddress ? [{ id: "addr", label: "Home address", amount: "Shared" }] : []),
             ]}
             privacyNote={showAddress ? "Address shared with the hired business." : "Her address stays private until approved."}
             approveLabel="Approve"

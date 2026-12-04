@@ -22,6 +22,7 @@ import {
 import { gettingThereFor } from "../gen/companion__sharedCalendar.effect.vibe"
 import { canChangeCarePlanMode, needsShown, nothingNeedsYou, shownWord } from "../gen/companion__todayDigest.effect.vibe"
 import { alertLine, alertOf, callsHerFor, homePaused, personOf, statusOf } from "../gen/shared__careCircle.effect.vibe"
+import { Schemas as GrocerySchemas } from "../gen/concierge__groceryAndErrands.effect.vibe"
 import { Schemas as NotificationSchemas } from "../gen/companion__notifications.effect.vibe"
 import { sentBy } from "../src/actors.auth.vibe"
 import {
@@ -627,7 +628,7 @@ it.effect(
             totalKnown: true,
             restricted: false,
             deliveryNote: "Leave by porch",
-            clinicalNote: "low-sodium",
+            clinicalNote: Schema.decodeUnknownSync(GrocerySchemas.SecretClinicalNote)("low-sodium"),
           },
           sentBy("GroceryAgent"),
         )
@@ -716,28 +717,31 @@ it.effect(
 
         const overLimitClip = try exit(shell.sendPhotoOrClip({ title: "Too long", durationSec: 181 }))
         const photoId = try shell.sendPhotoOrClip({ title: "Garden roses", durationSec: 45 })
-        const beforeConfirmWords = sendWords(mediaStore.get().items[0]!.tabletReported)
+        const beforeConfirmWords = sendWords((try sync(() => mediaStore.get())).items[0]?.tabletReported ?? false)
         try shell.confirmMediaOnTablet(photoId)
-        const afterConfirmWords = sendWords(mediaStore.get().items[0]!.tabletReported)
+        const afterConfirmWords = sendWords((try sync(() => mediaStore.get())).items[0]?.tabletReported ?? false)
         for (let i = 1; i <= 6; i += 1) {
           try shell.addRadioStation({ name: `Station ${i}`, streamUrl: `https://radio.example/${i}` })
         }
         const seventhStation = try exit(shell.addRadioStation({ name: "Station 7", streamUrl: "https://radio.example/7" }))
         try shell.sendVideoShow({ title: "Gardening Hour", youtubeUrl: "https://youtu.be/abc123" })
+        const circleAfter = try circle.get()
+        const todayAfter = try today.get()
+        const mediaAfter = try sync(() => mediaStore.get())
 
         try Effect.try(() => {
-          assert.strictEqual(statusOf(try circle.get(), "david"), "RevokedMember")
-          assert.strictEqual(personOf(try circle.get(), "primary").callsHer, "Mom")
+          assert.strictEqual(statusOf(circleAfter, "david"), "RevokedMember")
+          assert.strictEqual(personOf(circleAfter, "primary").callsHer, "Mom")
           assert.strictEqual(deliveredLine, "SusanHasYourMessage")
           assert.strictEqual(closedHazard, false)
-          assert.strictEqual((try today.get()).needs.length, 0)
+          assert.strictEqual(todayAfter.needs.length, 0)
           assert.strictEqual(notifyAfter.queuedPushes.some((p) => p.category === "missed_reminder"), true)
           assert.strictEqual(notifyAfter.queuedPushes.some((p) => p.channel === "VoipPushKit" && p.pairedCallId === "call-1"), true)
           assert.strictEqual(Exit.isFailure(overLimitClip), true)
           assert.strictEqual(beforeConfirmWords, "Sending…")
           assert.strictEqual(afterConfirmWords, "Sent")
           assert.strictEqual(Exit.isFailure(seventhStation), true)
-          assert.strictEqual(mediaStore.get().items.length, 2)
+          assert.strictEqual(mediaAfter.items.length, 2)
         })
       }
     },
