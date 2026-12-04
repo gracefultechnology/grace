@@ -101,7 +101,7 @@ pure def lawLastEmailOffShowsConnect(registry: A::Accounts, account: int, use: A
 ### The Home Email card says No email added yet, Last updated only while it can’t update, or how many are new
 
 With no account’s Email on, the Home Email card shows faded rows where its
-emails would be and says "No email added yet", and Home’s banner asks her to
+emails would be and says "No email added yet", and the notice asks her to
 add email ([Notices](./notices.md)). Otherwise, while the card can’t update,
 because the tablet is offline or a shown account needs her to sign in again,
 it keeps the email it has and says "Last updated" with when it last did; the
@@ -113,7 +113,7 @@ row; the shell shows the first two in the list’s newest-first order
 (`prototype/Grace Prototype.html:1946–1949`). A hidden account’s unread email
 is never counted and never shown. Tapping the card while offline is the
 notices’ concern, not this card’s. The first shown account that needs her to
-sign in again is the one Home’s banner names, and no email added is the
+sign in again is the one the notice names, and no email added is the
 banner’s Add email.
 
 ```quint
@@ -156,7 +156,7 @@ the inbox has been read, it shows the inbox’s first two emails and says "N
 new", the inbox’s unread count, or "All caught up". It says nothing while
 the inbox is being read or could not be read, never "No email added yet" or
 "All caught up" for an inbox it has not read. While the card says "No email
-added yet", Home's banner says "Add your email", as it does for a tablet with
+added yet", the notice says "Add your email", as it does for a tablet with
 no email of its own.
 
 ```quint

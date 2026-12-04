@@ -1,10 +1,11 @@
 // spec/app/files.md, "Story: Find and open something I saved"; spec/app/files.md, "Story: Save, share and remove the chosen file"; spec/app/files.md, "Delete is the explicit local action and does not delete its source email"; spec/app/files.md, "Sharing a photo opens a draft without sending it"
-import { AppWindow, Button, EmptyState, FilePhotoViewer, FilesApp, type FilesPhotoGroup, Input, PageText, PdfViewer, RetryNotice, Toast } from "@repo/ui";
+import { AppWindow, Button, EmptyState, FilePhotoViewer, FilesApp, type FilesPhotoGroup, Input, PageText, PdfViewer, RetryNotice } from "@repo/ui";
 import { Effect } from "effect";
 import { Camera, Folder, Search, Upload } from "lucide-react";
 import { type ComponentProps, useMemo, useState, useTransition } from "react";
 import { deviceOrigin, enabled, type Event, fileAt, type Files as Library, highlightedFile, type SavedFile } from "../gen/app__files.ts";
 import type { Setup } from "../gen/app__setup.ts";
+import { WindowNotice } from "./Notices.tsx";
 import { canImport, FileLibrary } from "./fileLibrary.vibe";
 import { filesAccount, type Origin } from "./files.vibe";
 import { useFileLibrarySnapshot, useRuntime, useSetupSelector } from "./useApp.ts";
@@ -211,7 +212,7 @@ export function Files({ onClose, ...cover }: Pick<ComponentProps<"div">, "inert"
         photoGroups={groupedPhotos}
         documents={formattedDocuments}
         onOpenPhoto={open} onOpenDocument={open} />
-      {statusNote && <Toast placement="screen">{statusNote}</Toast>}
+      {statusNote && <WindowNotice>{statusNote}</WindowNotice>}
     </>
   );
 }

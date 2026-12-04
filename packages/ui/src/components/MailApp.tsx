@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { TriangleAlert, Wifi } from "lucide-react";
+import { TriangleAlert } from "lucide-react";
 import { AppWindow, type AppWindowProps } from "./AppWindow.tsx";
 import { Banner, BannerButton, type BannerProps } from "./Banner.tsx";
 import { Button } from "./Button.tsx";
@@ -112,7 +112,7 @@ export type MailAppProps = Omit<AppWindowProps, "title" | "icon" | "nav" | "acti
   onConnectWifi?: () => void;
   /** Called by Get help, on Wi-Fi with no internet; without it the banner offers none. */
   onGetHelp?: () => void;
-  /** A note of what just happened, a `Toast` placed on the `screen` (with Undo after a delete). */
+  /** A note of what just happened, a `Notice` placed on the `screen` (with Undo after a delete). */
   toast?: ReactNode;
   /** The list's words, for another language. */
   labels?: Partial<MailAppLabels>;
@@ -198,7 +198,7 @@ export function MailApp({
       >
         {status === "offline" || status === "noInternet" || banners ? (
           <div className="mb-4 flex flex-col gap-4">
-            {status === "offline" && <Banner tone="system" icon={<WifiSlash size={28} className="text-destructive" />} title={l.offline} line={l.offlineLine} actions={onConnectWifi && <BannerButton onClick={onConnectWifi}><Wifi aria-hidden size={22} strokeWidth={2.2} />{l.connectWifi}</BannerButton>} />}
+            {status === "offline" && <Banner tone="system" icon={<WifiSlash size={28} className="text-destructive" />} title={l.offline} line={l.offlineLine} actions={onConnectWifi && <BannerButton onClick={onConnectWifi}>{l.connectWifi}</BannerButton>} />}
             {status === "noInternet" && <Banner tone="system" icon={<WifiSignal size={28} strength={3} noInternet />} title={l.noInternet} line={l.offlineLine} actions={onGetHelp && <BannerButton onClick={onGetHelp}>{l.getHelp}</BannerButton>} />}
             {banners}
           </div>

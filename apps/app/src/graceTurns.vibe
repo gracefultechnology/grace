@@ -1,13 +1,13 @@
 // spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/conversation.md, "Responses have a written equivalent and only current callbacks change the turn"; spec/app/conversation.md, "Detected private content is removed before the conversation continues"; spec/app/conversation.md, "Offline, every failure is told as no internet"
+import { privateNotice } from "../gen/app__conversation.effect.vibe"
 import { audible } from "../gen/app__preferences.effect.vibe"
-import { toldByTablet } from "../gen/app__conversation.effect.vibe"
 import { fromPerson } from "../gen/app__request.effect.vibe"
 import { Machine as Workspaces, enabled, privateSurfaceActive, replyControlContext, step, type Event, type ReplyControlContext } from "../gen/app__workspace.effect.vibe"
 import { Agent } from "./agent.vibe"
 import type { EmbeddedAgent } from "./agentPlugin.ts"
 import { agentTextLimit, personSays, tabletShows, turnText } from "./agentTurn.ts"
 import { looker, render, sendable } from "./context.vibe"
-import { Conversation, helpAsked, hostStarted, makeOpeningOffers, noInternetText } from "./conversation.vibe"
+import { Conversation, helpAsked, hostStarted, makeOpeningOffers, noInternetText, purgePrivateMessages } from "./conversation.vibe"
 import { withhold } from "./private.ts"
 import { Machine as Setup } from "../gen/app__setup.effect.vibe"
 import { ManagedReads, guidedAuthority, guidedOwner } from "./managedReads.vibe"
@@ -134,22 +134,24 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
     const authority = guidedAuthority(try setup.get(), webView.window.location.hash)
     const transcript = scene.assistant.conversation
     const { messages } = transcript
-    const index = messages.findLastIndex((said) => !toldByTablet(said))
+    const index = messages.length - 1
     const source = try turns.turnSource(token)
     const message = messages[index]
     const words = transcript.origin === "HerRequest" && message?.author === "HumanMessage" ? message.text : undefined
+    const before = messages.findLastIndex((said) => said.author !== "HumanMessage" || said.text === privateNotice)
+    const earlier = fromPerson(source.origin) ? [] : messages.slice(before + 1, -1).map((said) => withhold({ text: said.text, passwords: [] }))
     const help = transcript.origin === "AskedForHelp" && source.origin === "AskedForHelp" ? source.context : undefined
     // spec/app/conversation.md, "A turn may start without her words, marked with where it came from"
     const page = transcript.origin === "PageEvent" && source.origin === "FromPage" ? source.context : undefined
     if (transcript.generation !== token || (words === undefined && help === undefined && page === undefined)) return
     if (words !== undefined && (try Effect.orDie(Effect.try(() => sendable(transcript)))) === undefined) {
-      workspace.send({ type: "purgePrivate", token, messageIndex: index, purgeDraft: false }, sentBy("Host")) catch () => undefined
+      try purgePrivateMessages(workspace, token)
       return
     }
     // spec/app/workspace.md, "Her yes to Grace's help on a website lets Grace read it until that task ends or she closes Grace"
     if (try openingOffers.answer(words, token, source.origin, authority)) return
     const shown = render(try look(), try Clock.currentTimeMillis, { notDone: [], unread: [] }, [], try managed.guidedSelection())
-    const prompt = words !== undefined ? `${personSays} ${JSON.stringify(words)}` : page !== undefined ? `${page}\n${hostStarted}` : `${help}\n${helpAsked}`
+    const prompt = words !== undefined ? `${personSays} ${JSON.stringify([...earlier, words].join("\n"))}` : page !== undefined ? `${page}\n${hostStarted}` : `${help}\n${helpAsked}`
     const { text } = try Effect.orDie(Effect.try(() => turnText([tabletShows, ...shown.text.split("\n")], prompt, agentTextLimit)))
     effect {
       const current = try Ref.get(opened)
@@ -169,7 +171,7 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
           const workVersion = scene.assistant.workVersion
           const stillCurrent = (state: typeof before) =>
             state.assistant.workVersion === workVersion && sameContext(replyControlContext(state), request.context) &&
-            (words === undefined || state.assistant.conversation.messages.findLast((said) => !toldByTablet(said))?.text === words)
+            (words === undefined || state.assistant.conversation.messages.at(-1)?.text === words)
           const { origin } = source
           const supported = plan.steps.every((item) => typeof item === "string"
             ? item === "ReadBrowser" || item === "ReadChangedBrowser" || item === "ReadStatement"

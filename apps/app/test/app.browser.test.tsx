@@ -297,7 +297,7 @@ it("Use the website under Grace's controls", async () => {
   await expect.element(level).toHaveAttribute("aria-valuenow", "0");
   await act(() => userEvent.click(volume.getByRole("button", { name: "Unmute" })));
   await expect.element(level).toHaveAttribute("aria-valuenow", "50");
-  await act(() => userEvent.click(volume.element().parentElement!, { position: { x: 1000, y: 700 } }));
+  await act(() => userEvent.click(volume.element().parentElement!, { position: { x: 1000, y: 200 } }));
   await expect.element(volume).not.toBeInTheDocument();
   await act(() => userEvent.click(page.getByRole("button", { name: "Internet" })));
   await enterAddress("example.com");
@@ -641,7 +641,8 @@ it('Use Home and Settings above Grace (spec/app/shell.md, "Story: Reach everyday
   await act(() => userEvent.click(page.getByRole("button", { name: /^Wi-Fi/ })));
   await expect.element(button("Expand")).toBeVisible();
   await tap("Choose another network");
-
+  await expect.element(button("Ask Grace")).toHaveAttribute("aria-pressed", "false");
+  await tap("Ask Grace");
   await tap("Expand");
   await tap("Settings");
   await expect.element(button("Expand")).toBeVisible();
@@ -1109,6 +1110,7 @@ it.skipIf(!inject("realModel"))('Ask in my own words to sign in, answered by the
 it('Use the current typed Passwords command when cloud speech is unavailable (spec/app/index.md, "Story: Manage my saved passwords privately")', async () => {
   const runtime = ManagedRuntime.make(application(undefined));
   await mount(runtime);
+  await act(() => userEvent.click(page.getByRole("status").getByRole("button", { name: "Close", exact: true })));
   const card = page.getByRole("button", { name: "Page 3", exact: true });
   await act(() => userEvent.click(card));
   await act(() => userEvent.click(page.getByRole("button", { name: "Ask Grace" })));

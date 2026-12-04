@@ -91,7 +91,7 @@ const signedInAs = (account: GraceAccount) => account.tag === "GraceSignedIn" ? 
 
 const companies: Record<Provider, string> = { Gmail: "Gmail", Outlook: "Outlook", Yahoo: "Yahoo", ICloud: "iCloud", Aol: "AOL", OtherEmail: "Email" }
 const internetCompanies: Record<string, string> = { "comcast.net": "Comcast", "att.net": "AT&T", "verizon.net": "Verizon", "cox.net": "Cox", "charter.net": "Charter" }
-const noteFor = "2600 millis"
+const noteFor = "8 seconds"
 
 export const domainOf = (address: string) => {
   const at = address.lastIndexOf("@")
