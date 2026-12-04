@@ -16,10 +16,6 @@ function runBuiltCli(root: string, ...args: string[]) {
   return exec(process.execPath, [cli, ...args], root);
 }
 
-function cite(specFile: string, heading: string): string {
-  return `${specFile}, "${heading}"`;
-}
-
 function writeFiles(root: string, files: Record<string, string>) {
   for (const [rel, content] of Object.entries(files)) {
     const full = path.join(root, rel);

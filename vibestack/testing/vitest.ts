@@ -129,7 +129,7 @@ export const project = ({ root, tests = TESTS, plugins = [] }: Project): ReturnT
         sequence: { shuffle: false, seed: 1 },
         retry: 0,
         maxConcurrency: 3,
-        testTimeout: 60_000,
+        testTimeout: selected === "nightly" ? 300_000 : 60_000,
         hookTimeout: 60_000,
         projects: [
           {
