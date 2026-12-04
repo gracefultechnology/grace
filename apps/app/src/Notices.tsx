@@ -1,22 +1,27 @@
 // spec/app/notices.md, "Story: See one message at a time, in the order things happened"; spec/app/notices.md, "Story: See what is waiting on me"; spec/app/notices.md, "One waiting notice shows, for the first cause in Camilla's order, then what waits on her answer"; spec/app/surface.md, "A Grace control is drawn over the page only after the host routes its rect to Grace"
-import { Banner, BellIcon, Button, Toast } from "@repo/ui";
+import { Banner, BellIcon, Button, cn, Notice, NoticeButton, WifiSignal } from "@repo/ui";
 import { Effect, Exit } from "effect";
-import { CircleAlert, X } from "lucide-react";
-import { type SusanAlertLine, type Notice, isBackOnline, waitingNotice } from "../gen/app__notices.ts";
+import { Check, CircleAlert } from "lucide-react";
+import { use, useState } from "react";
+import { createPortal } from "react-dom";
+import { type Notice as Told, type SusanAlertLine, isBackOnline, waitingNotice } from "../gen/app__notices.ts";
 import { useMachine } from "../gen/app__notices.react.ts";
 import { noteHasTheStep } from "../gen/app__shell.ts";
 import { enabled, type Workspace } from "../gen/app__workspace.ts";
-import { NetworkMark, NetworkStepWords } from "./NoInternet.tsx";
-import { networkStepEvent } from "./noInternet.ts";
+import { NetworkMark } from "./NoInternet.tsx";
+import { networkStepEvent, networkStepWords } from "./noInternet.ts";
 import { NoticeHost, Reply } from "./notices.vibe";
 import { OverPage } from "./PageLayer.tsx";
-import { type HomeReminders, shallowEqual, useAccounts, useRuntime, useWorkspaceActions, useWorkspaceSelector } from "./useApp.ts";
+import { type HomeReminderNotice, NoticeLayerContext, shallowEqual, useAccounts, useKeyboardHeight, useRuntime, useWorkspaceActions, useWorkspaceSelector } from "./useApp.ts";
 
-export type Reminders = HomeReminders;
+export type Reminders = (subject: string) => HomeReminderNotice | undefined;
 
-const words = (notice: Notice) => (isBackOnline(notice) ? "Back online. Grace can talk again." : notice.subject);
-const toastButton = "h-11 px-3.5 text-body font-bold text-frame-lilac bg-glass/14 active:bg-glass/24";
+const place = "absolute left-[calc(50%+72px)] z-[28] -translate-x-1/2";
+const words = (notice: Told) => (isBackOnline(notice) ? "Back online. Grace can talk again." : notice.subject);
 const emailSettings = { type: "chooseSettingsPage", page: "EmailCalendarSettings" } as const;
+const wentWrong = (text: string) => /couldn|can['’]t|didn/i.test(text);
+const alert = <CircleAlert aria-hidden size={30} strokeWidth={2.2} />;
+const done = <Check aria-hidden size={30} strokeWidth={2.8} />;
 
 const selectOffline = (workspace: Workspace | undefined) => workspace && {
   connectivity: workspace.device.connectivity,
@@ -35,37 +40,48 @@ function useNotices() {
   return { state, can, host };
 }
 
-type ToastViewProps = {
-  above: number;
-  toast: Notice;
-  canAct: boolean;
-  canClose: boolean;
-  onAct: () => void;
-  onClose: () => void;
-};
+// spec/app/notices.md, "One notice shows at a time and the others wait their turn in order"
+export function WindowNotice({ children, onUndo, onClose }: { children: string; onUndo?: () => void; onClose?: () => void }) {
+  const layer = use(NoticeLayerContext);
+  const keyboard = useKeyboardHeight();
+  const { state } = useNotices();
+  const [closedFor, setClosedFor] = useState<string>();
+  if (state?.blocked || closedFor === children) return null;
+  const close = () => {
+    setClosedFor(children);
+    onClose?.();
+  };
+  const notice = (
+    <Notice icon={wentWrong(children) ? alert : done} tone={wentWrong(children) ? "error" : "ok"} title={children}
+      actions={onUndo && <NoticeButton onClick={onUndo}>Undo</NoticeButton>} onClose={close} />
+  );
+  const style = { bottom: keyboard + 24 };
+  if (!layer) return <div className={place} style={style}>{notice}</div>;
+  return createPortal(<OverPage data-window-notice="" className={place} style={style}>{notice}</OverPage>, layer);
+}
 
-function ToastView({ above, toast, canAct, canClose, onAct, onClose }: ToastViewProps) {
+function NoticeCard({ toast }: { toast: Told }) {
+  const { can, host } = useNotices();
+  const canAct = can({ type: "act", id: toast.id }, "Person");
+  const canClose = can({ type: "closeToast", id: toast.id }, "Person");
+  const onClose = canClose ? host((h) => h.close(toast.id)) : undefined;
+  if (isBackOnline(toast)) return <Notice icon={<WifiSignal size={30} strength={3} />} title={words(toast)} onClose={onClose} />;
+  const wrong = toast.told === "WentWrong" || wentWrong(toast.subject);
   return (
-    <OverPage className="absolute left-1/2 z-[25] -translate-x-1/2" style={{ bottom: above + 24 }}>
-      <Toast key={toast.id} onUndo={toast.offer === "Undo" && canAct ? onAct : undefined}>
-        {words(toast)}
-        {canClose && (
-          <Button variant="plain" size="compact" aria-label="Close" className={toastButton} onClick={onClose}>
-            <X aria-hidden size={20} strokeWidth={2.4} />
-          </Button>
-        )}
-      </Toast>
-    </OverPage>
+    <Notice icon={wrong ? alert : done} tone={wrong ? "error" : "ok"} title={words(toast)} onClose={onClose}
+      actions={toast.offer === "Undo" && canAct ? <NoticeButton onClick={host((h) => h.act(toast.id))}>Undo</NoticeButton> : undefined} />
   );
 }
 
-export function Notices({ above }: { above: number }) {
-  const { state, can, host } = useNotices();
+export function Notices({ keyboard }: { keyboard: number }) {
+  const { state } = useNotices();
   const toast = state?.shown.at(0);
   if (toast === undefined) return null;
-  const canAct = can({ type: "act", id: toast.id }, "Person");
-  const canClose = can({ type: "closeToast", id: toast.id }, "Person");
-  return <ToastView above={above} toast={toast} canAct={canAct} canClose={canClose} onAct={host((h) => h.act(toast.id))} onClose={host((h) => h.close(toast.id))} />;
+  return (
+    <OverPage key={toast.id} className={cn(place, "group-has-[[data-window-notice]]/notices:hidden")} style={{ bottom: keyboard + 24 }}>
+      <NoticeCard toast={toast} />
+    </OverPage>
+  );
 }
 
 // spec/app/shell.md, "Wi-Fi with no internet offers Get help, every other lost connection offers Connect"
@@ -74,8 +90,8 @@ function OfflineBanner() {
   const { send } = useWorkspaceActions();
   if (!slice || slice.graceOpen) return null;
   return (
-    <Banner icon={<NetworkMark connectivity={slice.connectivity} />} title={slice.connectivity === "WifiOnly" ? "Connected, but no internet" : "Not connected to the internet"} line="Grace, email and websites need it."
-      actions={slice.noteOpen ? undefined : <Button variant="prominent" size="compact" disabled={!slice.canStep} onClick={() => void send(networkStepEvent(slice.connectivity))}><NetworkStepWords connectivity={slice.connectivity} /></Button>} />
+    <Banner tone="system" icon={<NetworkMark connectivity={slice.connectivity} />} title={slice.connectivity === "WifiOnly" ? "Connected, but no internet" : "Not connected to the internet"} line="Grace, email and websites need it."
+      actions={slice.noteOpen ? undefined : <Button variant="prominent" size="compact" disabled={!slice.canStep} onClick={() => void send(networkStepEvent(slice.connectivity))}>{networkStepWords(slice.connectivity)}</Button>} />
   );
 }
 

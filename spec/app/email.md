@@ -453,7 +453,7 @@ fresh listing. Every callback is checked against the same immutable mailbox and
 per-message operation revision even after the user opens another message.
 
 Undo appears only after the provider acknowledges the move to Trash, never while
-it is pending, and stays available until the toast closes (six seconds in
+it is pending, and stays available until the toast closes (ten seconds in
 `prototype/Grace Prototype.html:1826`), the next listing refresh, or another
 change to that message, whichever comes first. The host reports the toast
 closing, by its timer or the person's dismissal, through `closeUndoToast`,

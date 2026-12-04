@@ -1247,6 +1247,12 @@ jobs:
           pnpm all check --only --continue --concurrency=2 --summarize --log-order=stream -- --frozen || status=1
           pnpm all "${rest[@]}" --only --continue --concurrency=2 --summarize --log-order=stream || status=1
           exit $status
+      - name: Verify external service emulators and QA story status
+        if: ${{ matrix.lane == 'product' && !inputs.cross_app_only && !cancelled() && steps.setup.outcome == 'success' && steps.verify-tasks.outcome == 'success' }}
+        run: |
+          pnpm cli emulate status
+          pnpm cli emulate audit
+          pnpm cli qa status --summary
       - id: fixture-tasks
         if: ${{ matrix.lane != 'product' && !cancelled() && steps.setup.outcome == 'success' }}
         env:

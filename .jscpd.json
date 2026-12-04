@@ -6,6 +6,7 @@
     "**/.git/**",
     ".worktrees/**",
     ".claude/**",
+    ".muse/worktrees/**",
     "prototype/**",
     "apps/companion/ios/**",
     "apps/companion/android/**",

@@ -6,6 +6,8 @@ import { wifiPlugin } from "./surfacePlugin.ts";
 
 export const networkStepEvent = (connectivity: Connectivity): WorkspaceEvent => ({ type: "chooseSettingsPage", page: networkStep(connectivity) });
 
+export const networkStepWords = (connectivity: Connectivity) => (connectivity === "WifiOnly" ? "Get help" : "Connect");
+
 export function networkReading<T>(ask: (plugin: NonNullable<typeof wifiPlugin>) => Promise<T | undefined>) {
   let value: T | undefined;
   const listeners = new Set<() => void>();

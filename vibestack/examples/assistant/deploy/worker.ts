@@ -153,7 +153,7 @@ const toPublicState = (
   answered: state.answered,
   pendingCount: state.pending.length,
   delivered: state.delivered,
-  cardSaved: state.card.length > 0,
+  cardSaved: Model.declassifyCardSaved(state.card),
   done,
 });
 
@@ -463,7 +463,10 @@ export class AssistantDO extends DurableObject {
     }
 
     if (saveCard !== undefined) {
-      const saveEvent: Model.Event = { type: "saveCard", card: saveCard };
+      const saveEvent = Model.parseEvent({ type: "saveCard", card: saveCard });
+      if (saveEvent === undefined) {
+        return { ok: false, status: 400, error: "saveCard must be a non-empty string" };
+      }
       if (!Model.enabled(state, saveEvent, by)) {
         return refusal(state, saveEvent.type, by);
       }

@@ -1,8 +1,7 @@
 import { Mail } from "lucide-react";
 import { expect, fn, userEvent, within } from "storybook/test";
 import type { ComponentMeta } from "vibestack/stories";
-import { Banner } from "./Banner.tsx";
-import { offline as offlineBanner, reminder } from "./Banner.meta.tsx";
+import { Banner, BannerButton, type BannerProps } from "./Banner.tsx";
 import { Button } from "./Button.tsx";
 import { tapCalls } from "./Button.meta.tsx";
 import { files, filesEmpty } from "./FilesCard.meta.tsx";
@@ -13,11 +12,27 @@ import type { HomeScreenProps } from "./HomeScreen.tsx";
 import { remindersCard, ridesCard, videoCallingCard } from "./HomeServiceCard.meta.tsx";
 import { internet, internetOffline } from "./InternetCard.meta.tsx";
 import { passwords, passwordsEmpty } from "./PasswordsCard.meta.tsx";
-import { Rail } from "./Rail.tsx";
+import { BellIcon, Rail, WifiSlash } from "./Rail.tsx";
 import { homeRail } from "./Rail.meta.tsx";
 import { TabletScreen } from "./TabletScreen.tsx";
 
 const onPageChange = fn();
+
+const offlineBanner: BannerProps = {
+  tone: "system",
+  icon: <WifiSlash size={28} />,
+  title: "Not connected to the internet",
+  line: "Grace and email need it.",
+  actions: <BannerButton>Connect</BannerButton>,
+};
+
+const reminder: BannerProps = {
+  tone: "dark",
+  icon: <BellIcon className="size-7" />,
+  title: "Dr. Patel",
+  line: "Today at 2:30 pm · Suite 400",
+  actions: <BannerButton>See details</BannerButton>,
+};
 
 const videosCard = {
   title: "Videos",

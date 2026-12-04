@@ -345,7 +345,7 @@ it separately ([`shell` skill](.agents/skills/shell/SKILL.md)).
 
 `pnpm dev` keeps the app on `localhost`. Studio's App drawer finds the app where a dev server of the project answers on this computer (on Vite's ports 5173 to 5192, whoever started it, or where Studio started it), looking when the drawer opens, when Studio starts or stops the app, and when you ask it to look again, and shows how a device opens it: while it answers on the network, as under `pnpm cli device`, its address and a QR code; otherwise the `pnpm cli device` commands for a phone, the iOS Simulator and an Android emulator. While the app is on the network over http, the simulator commands reuse that server; over https they start one of their own on `127.0.0.1`. Studio never puts the app on the network itself.
 
-Studio prints its address (`studio: http://localhost:4321/…`, or the next free port) and, while it serves, names it in `.studio/serving.json`, where an agent finds it. Started again while that Studio still answers, as by a second `pnpm dev`, it shows and opens that address and starts no second one. `spec studio --open` opens the browser even when its output is not a terminal, as under `pnpm dev`.
+Studio prints its address (`studio: http://localhost:4321/…`, or the next free port) and, while it serves, names it in `.studio/serving.json`, where an agent finds it. Started again while that Studio still answers, as by a second `pnpm dev`, it shows and opens that address and starts no second one; the app's Vite server is not reused that way, so a second `pnpm dev` starts another on the next free port. `spec studio --open` opens the browser even when its output is not a terminal, as under `pnpm dev`.
 
 | Write | In | Following |
 |---|---|---|
@@ -456,11 +456,17 @@ story, rule and contract stays a failing `review` item until a person reads it
 and runs `pnpm accept`. Obligations that are simulated only are recorded by
 `pnpm accept unproved` in either case.
 
-Run `pnpm check --frozen` in CI: it records nothing and fails, naming each
-item, wherever a check would have changed `spec/lock.json`, so a pull request
-cannot merge with a review its author's check never recorded. A project, or a
-workspace package that checks a spec tree of its own, that already has reviews
-in `spec/lock.json` and names no `signOff` is told once, by name, by the
+A project `create-vibestack` makes as its own repository already runs
+`pnpm check --frozen` on each push and pull request, after
+`pnpm exec vibestack doctor --install`, from its copy of
+`template/.github/workflows/check.yml`: it records nothing and fails,
+naming each item, wherever a check would have changed `spec/lock.json`, so a
+pull request cannot merge with a review its author's check never recorded; run
+it in the CI of a project `vibestack init` adopted, and of one made inside
+another repository, whose workflows GitHub reads only at that repository's
+root. A project, or a workspace package that checks a spec tree of its own,
+that already has reviews in
+`spec/lock.json` and names no `signOff` is told once, by name, by the
 `vibestack upgrade` that takes it past 0.3.0, that the default is now `false`;
 set `"signOff": true` there to keep signing off each review.
 
@@ -474,7 +480,7 @@ current one. Installed as a package, use `pnpm exec spec <command> [<dir>]`.
 | `pnpm dev` | Starts Studio on this project and every workspace package's `dev` script, together |
 | `pnpm studio [<dir>]` | Opens Studio alone, on one project |
 | `pnpm cli device [--app <path>] [--port <number>] [--host <address>] [--ios] [--android] [--target <device>] [--https]` | Serves the app on the local network with hot reload and prints its address and QR code for a phone on the same Wi-Fi, or opens it in an iOS Simulator / Android emulator |
-| `pnpm check [<dir>] [--json] [--frozen]` | Checks spec, source and tests, and explores each page; ends with a `next:` line ([JSON shape](CONTRIBUTING.md#changing-the-tools)) |
+| `pnpm check [<dir>] [--json] [--frozen] [--timings]` | Checks spec, source and tests, and explores each page; ends with a `next:` line ([JSON shape](CONTRIBUTING.md#changing-the-tools)) |
 | `pnpm quick` | Types, lint and tests of what changed |
 | `pnpm verify` | Everything CI runs: build, types, tests, browser tests, checks, lint, Knip, Madge, jscpd and the selftest, for every workspace package |
 | `pnpm gen [<dir>]` | Generates `gen/` only |
@@ -621,7 +627,7 @@ The project commits what it needs, never where it runs:
     "outputs": ["gen/**", "**/gen/**"],
     "lazyOutputs": ["gen/traces/**", "**/gen/traces/**"],
     "env": ["CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "VITEST_MAX_WORKERS=2"],
-    "provision": ["pnpm exec vibestack doctor --install-dafny"],
+    "provision": ["pnpm exec vibestack doctor --install"],
     "start": ["docker compose up -d"]
   }
 }
@@ -630,10 +636,12 @@ The project commits what it needs, never where it runs:
 `setup` (default: a frozen, offline-preferred pnpm install) runs on the box step by step:
 a worktree runs only the commands it has not yet run against the current lockfile and
 `setupInputs` (files inside submodules included), so appending a command runs just that
-one. `provision` installs what the box needs: it runs when its commands change, when it
+one. A plain install step (`pnpm install …`) followed by another step runs again only when
+what it installs changes: the lockfiles, manifests, `.npmrc`, pnpmfile and patches among
+`setupInputs`; the steps after it answer for the other inputs. `provision` installs what the box needs: it runs when its commands change, when it
 has not run against the lockfiles among `setupInputs` and the files among
-`provisionInputs` (default `**/vibestack/doctor.ts`, which decides what the Dafny install
-holds), or when a tool it installed is gone, and not again because the box stopped and
+`provisionInputs` (default `**/vibestack/src/doctor.ts`, which decides what
+`doctor --install` installs), or when a tool it installed is gone, and not again because the box stopped and
 resumed. `start` runs once per boot of
 the box in each worktree, after both: the commands that start what the project needs
 running, such as a local database, which no stop survives. An install command (`pnpm
@@ -649,7 +657,7 @@ nothing and used under 2% of one core for `stallMinutes` (default 45);
 `commands.<script>` sets either for one command. `enable --config <file>`
 stores a file's `remote` block for branches that have none; a branch's own
 `vibestack.json` wins over it. The other `vibestack-remote` commands (in an enabled
-repository `vsr runs`, `vsr attach`, `vsr cancel` and `vsr pull` are the same as the four here):
+repository `vsr status`, `vsr runs`, `vsr attach`, `vsr cancel` and `vsr pull` are the same as the five here):
 
 | Command | Does |
 |---|---|
@@ -666,6 +674,41 @@ repository `vsr runs`, `vsr attach`, `vsr cancel` and `vsr pull` are the same as
 | `gc [--yes]` | deletes sandboxes of removed worktrees; `--yes` also deletes `vs …` sandboxes this machine has no record of |
 
 `VIBESTACK_REMOTE=off` runs one command locally.
+
+### Agents in a cloud container
+
+An agent that itself runs in a cloud container (Claude Code on the web, Codex cloud, a
+devcontainer) has no shims: the container is its box. `CLAUDE.md`, `.claude/skills`, the
+other agents' skill links and the hooks are git-ignored links that `pnpm install` makes
+(`vibestack link`), so the container installs before the agent starts. Paste this as the
+environment's setup script (a devcontainer's `postCreateCommand`):
+
+```bash
+set -e
+nvm install 26 && nvm alias default 26   # or however the image installs Node 26
+npm install -g pnpm@10                   # it switches itself to the version packageManager pins
+pnpm install                             # also runs vibestack link: CLAUDE.md, the skill links, the hooks
+pnpm exec vibestack doctor --install     # Dafny and Z3 (x86_64), Quint's evaluator, Chromium and its libraries
+```
+
+In the vibestack checkout the last line is `node vibestack/spec.ts doctor --install`.
+Dafny publishes no Linux arm64 build, so on an arm64 host (a devcontainer on Apple Silicon)
+use an x64 image (`--platform linux/amd64`) or put Dafny 4.11 and its Z3 on PATH.
+The setup script is the phase with network access, and Codex cloud's agent phase has none by
+default, so nothing `pnpm check` needs is left to download later. It reaches the npm registry
+(or the one `.npmrc` names), `github.com` and `release-assets.githubusercontent.com` (Dafny,
+Quint's evaluator), `cdn.playwright.dev` and `playwright.download.prss.microsoft.com`
+(Chromium) and the distribution's package mirrors (Chromium's libraries, as root or with
+sudo: a sudo that asks for a password asks on the terminal, and with no terminal `doctor`
+names the `sudo` command to run). Add what the project's `remote.setup`, `provision` and `start` run on a box, and set
+its `remote.env` variables as the environment's variables or secrets: no box runs them here.
+Java 17+ is needed only for the optional `quint verify`
+([SPEC.md, "Checking harder"](SPEC.md#checking-harder)), never by `pnpm check`. A fresh
+container has no Turbo or spec cache, so its first `pnpm check` runs everything. Where the
+agent's phase has network, a `~/.config/vibestack/turbo-cache.json` the setup script writes
+from a secret shares the Turbo remote cache; give it `apiUrl` and `boxToken` alone, as a box
+receives it, so the container writes only where CI never reads. The [`remote` skill](.agents/skills/remote/SKILL.md#agents-running-in-a-cloud-container)
+says how an agent develops there.
 
 ## Examples
 

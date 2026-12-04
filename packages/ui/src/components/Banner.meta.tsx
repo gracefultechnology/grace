@@ -1,36 +1,8 @@
-import { CalendarDays, Wifi, X } from "lucide-react";
+import { CalendarDays } from "lucide-react";
 import { expect, fn, userEvent, within } from "storybook/test";
 import type { ComponentMeta } from "vibestack/stories";
-import { BellIcon } from "../icons.tsx";
 import { BannerButton, type BannerProps } from "./Banner.tsx";
-import { Button } from "./Button.tsx";
 import { WifiSlash } from "./Rail.tsx";
-
-export const reminder: BannerProps = {
-  icon: <span className="flex text-alert"><BellIcon className="size-7.5" /></span>,
-  title: "Doctor’s appointment",
-  line: "Tomorrow at 10 am · Main St clinic",
-  actions: (
-    <>
-      <Button variant="prominent" size="compact">See details</Button>
-      <Button variant="plain" size="compact-icon" aria-label="Dismiss">
-        <X aria-hidden size={24} strokeWidth={1.75} />
-      </Button>
-    </>
-  ),
-};
-
-export const offline: BannerProps = {
-  icon: <WifiSlash size={30} />,
-  title: "Not connected to the internet",
-  line: "Grace, email and websites need it.",
-  actions: (
-    <Button variant="prominent" size="compact">
-      <Wifi aria-hidden size={22} strokeWidth={2.2} />
-      Connect
-    </Button>
-  ),
-};
 
 const dismiss = fn();
 
@@ -44,11 +16,11 @@ export const connectCalendar: BannerProps = {
 };
 
 export const meta: ComponentMeta<BannerProps> = {
-  args: reminder,
-  examples: { Offline: offline, System: { tone: "system", icon: <WifiSlash size={28} />, title: "No internet right now", line: "You can still read your emails.", actions: <BannerButton>Connect</BannerButton> }, "Dark with Not now": connectCalendar },
+  args: connectCalendar,
+  examples: { System: { tone: "system", icon: <WifiSlash size={28} />, title: "No internet right now", line: "You can still read your emails.", actions: <BannerButton>Connect</BannerButton> } },
   decorator: (story) => <div className="w-[682px] bg-gradient-frame-soft p-6">{story()}</div>,
   play: {
-    "Dark with Not now": async ({ canvasElement }: { canvasElement: HTMLElement }) => {
+    Default: async ({ canvasElement }: { canvasElement: HTMLElement }) => {
       await userEvent.click(within(canvasElement).getByRole("button", { name: "Not now" }));
       await expect(dismiss).toHaveBeenCalled();
       (document.activeElement as HTMLElement | null)?.blur();

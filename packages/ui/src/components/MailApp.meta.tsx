@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { House, Settings, Volume2, Wifi } from "lucide-react";
+import { Check, House, Settings, Volume2, Wifi } from "lucide-react";
 import { expect, fn, type queries, userEvent, within } from "storybook/test";
 import type { ComponentMeta } from "vibestack/stories";
 import { AskGraceButton } from "./AskGraceButton.tsx";
@@ -9,7 +9,7 @@ import type { MailAccountRow } from "./MailFolderNav.tsx";
 import type { MailContact } from "./MailMessageRow.tsx";
 import { Rail, RailButton } from "./Rail.tsx";
 import { ScreenSlot, TabletScreen } from "./TabletScreen.tsx";
-import { Toast } from "./Toast.tsx";
+import { Notice, NoticeButton } from "./Notice.tsx";
 
 export const onMailScreen = (interact: (canvas: ReturnType<typeof within<typeof queries>>) => Promise<void>) => async ({ canvasElement }: { canvasElement: HTMLElement }) => {
   await interact(within(canvasElement));
@@ -105,9 +105,7 @@ export const meta: ComponentMeta<MailAppProps> = {
       messages: tagged.slice(1),
       banners: <MailSyncingRow name="Yahoo" />,
       toast: (
-        <Toast placement="screen" onUndo={undo}>
-          Moved to Trash
-        </Toast>
+        <Notice placement="screen" icon={<Check aria-hidden size={30} strokeWidth={2.8} />} tone="ok" title="Moved to Trash" actions={<NoticeButton onClick={undo}>Undo</NoticeButton>} onClose={fn()} />
       ),
     },
     "Offline, with banners": {

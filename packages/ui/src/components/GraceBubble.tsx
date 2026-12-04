@@ -82,7 +82,7 @@ export const GraceBubble = memo(function GraceBubble({
 
 export type GraceBubbleActionProps = Omit<ButtonProps, "variant" | "size">;
 
-/** A step in Grace's bubble, such as Connect: a white pill with an icon (22px, stroke 2.2) and a word or two. One to a bubble. */
+/** A step in Grace's bubble, such as Connect: a white pill with a word or two. One to a bubble. */
 export function GraceBubbleAction({ className, ...props }: GraceBubbleActionProps) {
   return <Button variant="capsule" size="compact" className={cn("bg-card text-primary active:bg-accent", className)} {...props} />;
 }

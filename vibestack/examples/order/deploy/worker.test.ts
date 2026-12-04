@@ -63,6 +63,9 @@ test(
     const noRoute = yield* send({ type: "events" }, "Shopper");
     expect(noRoute.status).toBe(404);
     yield* noRoute.text;
+    const otherMethod = yield* HttpClient.get(`${base}/api/orders/${id}/addItem`);
+    expect(otherMethod.status).toBe(405);
+    yield* otherMethod.text;
     const bodySender = yield* post(
       "addItem",
       { qty: 3, by: "Staff" },

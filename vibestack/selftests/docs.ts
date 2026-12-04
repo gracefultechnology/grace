@@ -59,7 +59,7 @@ describe("the documents name what exists", () => {
       // gen/ and generated/ are written by the tools, so a fresh checkout has none; vibestack/gen/ is the translator's source.
       const paths = code.flatMap((span) => [...span.matchAll(/(?<![\w./-])((?:vibestack|docs|packages|apps|\.github|\.agents|\.claude)\/[\w./@-]*)(?![\w<*{…])/g)].map((m) => m[1].replace(/[.:]+$/, "")))
         .filter((file) => !fs.existsSync(path.join(project, file)) && !proposed.includes(file) && !vibestackExports.has(file) && !/^(?!vibestack\/gen\/).*\/(gen|generated)(\/|$)/.test(file));
-      const commands = code.flatMap((span) => [...span.matchAll(/\bpnpm ([a-z][\w:-]*)/g)].map((m) => m[1])).filter((script) => !scripts.has(script)).map((script) => `pnpm ${script}`);
+      const commands = code.flatMap((span) => [...span.matchAll(/\bpnpm (?:run )?([a-z][\w:-]*)/g)].map((m) => m[1])).filter((script) => !scripts.has(script)).map((script) => `pnpm ${script}`);
       return [...links, ...paths, ...commands].map((what) => `${doc}: ${what}`);
     });
     assert.deepEqual([...new Set(lost)], []);
@@ -70,6 +70,22 @@ describe("the documents name what exists", () => {
     const declared = [...fs.readFileSync(LIB_FILE, "utf8").matchAll(/^\s*(?:ghost )?(?:lemma|function|predicate) (\w+)/gm)].map((m) => m[1]);
     assert.ok(declared.length > 30, "vibestack/proof/lib.dfy declares its lemmas one to a line");
     assert.deepEqual(declared.filter((name) => !skill.includes(`\`${name}\``)), []);
+  });
+
+  test("AGENTS.md starts pnpm dev in the background without asking and never for a read-only question or a headless environment, and no tracked document calls Studio Vibe Studio", async () => {
+    const says = (file: string) => {
+      const text = read(file).replace(/\s+/g, " ");
+      return {
+        startsUnasked: /start `pnpm dev`[^.]*? as a background task[^.]*? without asking/.test(text),
+        asksFirst: /ask[^.]*? whether to start `pnpm dev`/.test(text),
+        skipsHeadless: /skip[^.]*? read-only questions[^.]*? headless/i.test(text),
+      };
+    };
+    const agreed = { startsUnasked: true, asksFirst: false, skipsHeadless: true };
+    assert.deepEqual(says("AGENTS.md"), agreed);
+    const markdown = (await trackedEntries()).map((entry) => entry.file).filter((file) => file.endsWith(".md") && fs.existsSync(path.join(project, file)));
+    assert.ok(markdown.includes(".agents/skills/make-a-prototype/SKILL.md") && markdown.includes("README.md"));
+    assert.deepEqual(markdown.filter((file) => read(file).includes("Vibe Studio")), []);
   });
 
   test("each example pins Effect, VibeLang, Vite and Vitest where the tools do", () => {
@@ -107,7 +123,7 @@ describe("the documents name what exists", () => {
       && ((!workspace(file) && !file.startsWith("patches/") && PACKED.includes(file)) || /^(vibestack\/(?!examples\/)|vibestack\/examples\/order\/|\.agents\/skills\/)/.test(file));
     assert.deepEqual({
       docs: missed(docs, () => true),
-      examples: exampleDirs.flatMap((name) => missed(examplesByName[name], (file) => ![toolSource, docsSource, toolMetadata].includes(file) && (file.startsWith(`vibestack/examples/${name}/`) || /^vibestack\/(?!examples\/|studio\/|fixtures\/|(testing|stories|design|remote)\/test\/)/.test(file)))),
+      examples: exampleDirs.flatMap((name) => missed(examplesByName[name], (file) => ![toolSource, docsSource, toolMetadata].includes(file) && (file.startsWith(`vibestack/examples/${name}/`) || /^vibestack\/(?!examples\/|studio\/|fixtures\/|(testing|stories|design|remote|emulate|qa)\/test\/)/.test(file)))),
       otherExamplesInExample: exampleDirs.flatMap((name) => [...examplesByName[name]].filter((file) => file.startsWith("vibestack/examples/") && !file.startsWith(`vibestack/examples/${name}/`))),
       shards: fixtureShards.flatMap((hashed) => missed(hashed, shardInput)),
       packed: missed(packed, (file) => file === ".gitignore" || toolInput(file) || PACKED.includes(file) || /^(packages|spec)\//.test(file)),
@@ -201,7 +217,7 @@ describe("the documents name what exists", () => {
     const staged = await exec("git", ["add", "-A"], root);
     assert.equal(staged.status, 0, staged.stderr);
     const evaluatorHome = path.join(root, "custom quint home");
-    const child = await exec(turbo, ["run", "@repo/kit#test", "--only", "--env-mode=strict", "--cache=local:rw", "--output-logs=full"], root,
+    const child = await exec(turbo, ["run", "@repo/kit#test", "--only", "--env-mode=strict", "--cache=local:rw", "--cache-dir=.turbo/cache", "--output-logs=full"], root,
       { ...process.env, QUINT_HOME: evaluatorHome, TURBO_TELEMETRY_DISABLED: "1" });
     assert.equal(child.status, 0, child.stderr);
     assert.ok(child.stdout.includes(evaluatorHome), child.stdout);

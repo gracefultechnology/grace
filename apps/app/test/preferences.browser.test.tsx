@@ -217,7 +217,7 @@ it('Adjust Grace without losing my choices: follow the tablet\'s volume keys (sp
   stale.release();
   await expect.poll(() => audio.step).toBe(5);
   await expect.poll(saved).toMatchObject({ muted: false, volume: 30 });
-  await act(() => userEvent.click(page.getByRole("button", { name: "Close", exact: true })));
+  await act(() => userEvent.click(page.getByRole("dialog", { name: "Volume" }).getByRole("button", { name: "Close", exact: true })));
   await act(() => userEvent.click(page.getByRole("button", { name: "Settings", exact: true })));
   await act(() => userEvent.click(page.getByRole("button", { name: "Brightness", exact: true })));
   audio.step = 9;

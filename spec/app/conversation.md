@@ -28,7 +28,9 @@ Every new message goes at the end of the transcript. A reader at the end
 follows it; a reader of earlier messages keeps their place and sees that
 something new is unread. A message is hers, Grace's, or a line saying what
 Grace did. `streamed` counts the parts of the current reply that have arrived,
-and `origin` says who started the current turn: the person, with her words or
+and `outage` is the tablet's message about a lost connection that blocked
+something, or empty, and `waiting` holds her messages waiting to be sent;
+neither is part of the transcript. `origin` says who started the current turn: the person, with her words or
 with an Ask Grace button, or the host for a page event, a report of what was
 done elsewhere or Grace's opening line.
 
@@ -58,14 +60,16 @@ type Conversation = {
   draft: str, draftRevision: int, messages: List[Message],
   question: bool, answers: List[str], interrupted: List[Interruption],
   atBottom: bool, unread: bool, readingPosition: int,
-  streamed: int, origin: TurnOrigin
+  streamed: int, origin: TurnOrigin,
+  outage: str, waiting: List[str]
 }
 pure val initial: Conversation = {
   voice: false, turn: Ready, generation: 0, unusable: 0,
   draft: "", draftRevision: 0, messages: List(),
   question: false, answers: List(), interrupted: List(),
   atBottom: true, unread: false, readingPosition: 0,
-  streamed: 0, origin: HerRequest
+  streamed: 0, origin: HerRequest,
+  outage: "", waiting: List()
 }
 pure def appended(author: MessageAuthor, text: str, c: Conversation): Conversation =
   { ...c, messages: c.messages.append({ author: author, text: text }), unread: not(c.atBottom),
@@ -86,7 +90,7 @@ consecutive unusable-speech limit and invalidate old response callbacks.
 ```quint
 pure def canTalk(c: Conversation, by: ConversationActor): bool = by == ConversationUser
 pure def talk(c: Conversation, by: ConversationActor): Conversation =
-  { ...c, voice: true, turn: Listening, generation: c.generation + 1, unusable: 0 }
+  { ...c, voice: true, turn: Listening, generation: c.generation + 1, unusable: 0, outage: "" }
 
 pure def alwaysListeningHasAnActiveExchange(c: Conversation): bool =
   c.turn == Listening implies c.voice
@@ -130,7 +134,7 @@ generation.
 ```quint
 pure def submitted(text: str, c: Conversation): Conversation =
   { ...appended(HumanMessage, text, c), turn: Thinking, generation: c.generation + 1,
-    unusable: 0, question: false, answers: List(), streamed: 0, origin: HerRequest }
+    unusable: 0, question: false, answers: List(), streamed: 0, origin: HerRequest, outage: "" }
 pure def canSendDraft(c: Conversation, revision: int, by: ConversationActor): bool =
   by == ConversationUser and not(c.voice) and c.draft != "" and revision == c.draftRevision
 pure def sendDraft(c: Conversation, revision: int, by: ConversationActor): Conversation =
@@ -223,7 +227,7 @@ pure def canRespond(c: Conversation, token: int, text: str, isQuestion: bool, an
   offersAnswers(answers, isQuestion)
 pure def respond(c: Conversation, token: int, text: str, isQuestion: bool, answers: List[str], audible: bool, by: ConversationActor): Conversation =
   { ...appended(GraceMessage, text, c), question: isQuestion, answers: answers,
-    turn: if (audible) Speaking else if (c.voice) Listening else Ready }
+    turn: if (audible) Speaking else if (c.voice) Listening else Ready, outage: "" }
 pure def stepSpeakingNeverOpensTheMicrophone(before: Conversation, via: str, after: Conversation): bool =
   (via == "respond" or via == "repeatReply" or via == "resumeSpeech") implies (after.voice implies before.voice)
 
@@ -269,13 +273,14 @@ answer. The host repeats only a reply that a lost connection cut off.
 
 ```quint
 pure def latestGraceText(c: Conversation): str =
-  c.messages.foldl("", (latest, message) => if (message.author == GraceMessage and not(toldByTablet(message))) message.text else latest)
+  c.messages.foldl("", (latest, message) => if (message.author == GraceMessage) message.text else latest)
 pure def canRepeatReply(c: Conversation, audible: bool, by: ConversationActor): bool =
   audible and latestGraceText(c) != "" and
   (if (by == ConversationUser) c.turn == Ready or c.turn == Speaking
-   else c.turn == Ready and not(c.voice) and c.draft == "" and tabletSaidLast(c))
+   else c.turn == Ready and not(c.voice) and c.draft == "" and c.outage != "" and c.waiting.length() == 0)
 pure def repeatReply(c: Conversation, audible: bool, by: ConversationActor): Conversation =
-  { ...c, voice: false, turn: Speaking, generation: c.generation + 1 }
+  { ...c, voice: false, turn: Speaking, generation: c.generation + 1,
+    outage: if (by == ConversationRuntime) "" else c.outage }
 pure def stepRepeatNeverOpensListening(before: Conversation, via: str, after: Conversation): bool =
   via == "repeatReply" implies not(after.voice) and after.turn == Speaking
 ```
@@ -335,11 +340,13 @@ end a current listening exchange when capture or the speech service fails.
 The person can choose when to try again.
 
 ```quint
+pure def explained(text: str, c: Conversation): Conversation =
+  if (toldByTablet(text)) { ...c, outage: text } else appended(GraceMessage, text, c)
 pure def canServiceFailure(c: Conversation, token: int, text: str, by: ConversationActor): bool =
   by == ConversationRuntime and token == c.generation and text != "" and
   (c.turn == Thinking or c.turn == Speaking or c.turn == Listening)
 pure def serviceFailure(c: Conversation, token: int, text: str, by: ConversationActor): Conversation =
-  { ...appended(GraceMessage, text, c), voice: false, turn: Ready, generation: c.generation + 1 }
+  { ...explained(text, c), voice: false, turn: Ready, generation: c.generation + 1 }
 ```
 
 ### Silence ends listening without creating an answer
@@ -398,7 +405,7 @@ pure def unusablePrompt(text: str): bool =
 pure def currentQuestionText(c: Conversation): str =
   if (keepsAnswers(c))
     c.messages.foldl("", (latest, message) =>
-      if (message.author == GraceMessage and not(toldByTablet(message)) and not(unusablePrompt(message.text))) message.text else latest)
+      if (message.author == GraceMessage and not(toldByTablet(message.text)) and not(unusablePrompt(message.text))) message.text else latest)
   else ""
 pure def unusableSpeech(c: Conversation, token: int, owner: AudioOwner, by: ConversationActor): Conversation =
   { ...appended(GraceMessage,
@@ -436,12 +443,12 @@ pure def alwaysReadingPositionExists(c: Conversation): bool =
 pure def alwaysGenerationsAreNonnegative(c: Conversation): bool =
   c.generation >= 0 and c.draftRevision >= 0
 pure def alwaysMessagesHaveContent(c: Conversation): bool =
-  c.messages.every(m => m.text != "")
+  c.messages.every(m => m.text != "") and c.waiting.every(text => text != "")
 pure def stepTranscriptIsRetained(before: Conversation, via: str, after: Conversation): bool =
   via == "newConversation" or via == "purgePrivate" or (after.messages.length() >= before.messages.length() and
     before.messages.every(m => after.messages.includes(m)))
 pure def stepDraftSurvivesModeChanges(before: Conversation, via: str, after: Conversation): bool =
-  (via != "editDraft" and via != "sendDraft" and via != "keepHeard" and via != "newConversation" and via != "purgePrivate") implies
+  (via != "editDraft" and via != "sendDraft" and via != "waitToSend" and via != "keepHeard" and via != "newConversation" and via != "purgePrivate") implies
     after.draft == before.draft and after.draftRevision == before.draftRevision
 pure def stepReadingIsNotPulledAway(before: Conversation, via: str, after: Conversation): bool =
   (not(before.atBottom) and via != "readEarlier" and via != "readLatest" and via != "newConversation") implies
@@ -638,41 +645,58 @@ pure def lawSpeechFailuresAreExplainedDistinctly(failure: SpeechFailure, other: 
 ### Offline, the no-internet message offers the tablet's one step
 
 The no-internet message is the tablet's own, written because Grace cannot
-answer: it speaks of her by name, in a grey bubble, and stays grey once the
-tablet is online. It tells Wi‑Fi without internet apart from no Wi‑Fi, and
-says when her words were kept. While the tablet is not connected, the newest
-such message carries the tablet's one step, Connect or, on Wi‑Fi without
-internet, Get help, which closes Grace and opens its Settings page. Other
-messages offer no step, and once the tablet is online the message stays and
-its step goes. Grace never reads these messages as her own: they are not sent
-to her, and Repeat skips them.
+answer: it speaks of her by name, in a grey bubble below everything else in
+the chat. It tells Wi‑Fi without internet apart from no Wi‑Fi, and says when
+her words were kept. It carries the tablet's one step, Connect or, on Wi‑Fi
+without internet, Get help, which closes Grace and opens its Settings page.
+There is at most one, it shows only while the tablet has no internet, and it
+is gone once the internet is back. It is not in the transcript, so Grace never
+reads it as her own and Repeat skips it.
 
 ```quint
-pure def toldByTablet(message: Message): bool =
-  message.author == GraceMessage and
-  (message.text == speechFailureText(NoInternet) or message.text == speechFailureText(WifiWithoutInternet) or
-   message.text == speechFailureText(WordsKept) or message.text == speechFailureText(WordsKeptOnWifi))
+pure def toldByTablet(text: str): bool =
+  text == speechFailureText(NoInternet) or text == speechFailureText(WifiWithoutInternet) or
+  text == speechFailureText(WordsKept) or text == speechFailureText(WordsKeptOnWifi)
 pure def offlineFailure(onWifi: bool, kept: bool): SpeechFailure =
   if (kept) (if (onWifi) WordsKeptOnWifi else WordsKept) else (if (onWifi) WifiWithoutInternet else NoInternet)
 pure def lawOfflineFailuresAreToldByTheTablet(onWifi: bool, kept: bool): bool =
-  toldByTablet({ author: GraceMessage, text: speechFailureText(offlineFailure(onWifi, kept)) })
-pure def offersConnect(online: bool, message: Message): bool = not(online) and toldByTablet(message)
-pure def lawConnectIsOfferedOnlyOffline(author: MessageAuthor, text: str): bool =
-  not(offersConnect(true, { author: author, text: text })) and
-  offersConnect(false, { author: GraceMessage, text: speechFailureText(NoInternet) })
+  toldByTablet(speechFailureText(offlineFailure(onWifi, kept)))
+pure def showsOutage(online: bool, c: Conversation): bool = not(online) and c.outage != ""
+pure def alwaysTheOutageIsTheTabletsOwn(c: Conversation): bool = c.outage == "" or toldByTablet(c.outage)
+pure def stepTheOutageIsNotInTheTranscript(before: Conversation, via: str, after: Conversation): bool =
+  (via == "speechFailure" and after.outage != before.outage) implies after.messages == before.messages
+pure def sometimesOutageTold(c: Conversation): bool = c.outage != ""
 ```
 
-### Losing the connection, or Send without it, shows the no-internet message and keeps the draft
+### Without the internet, only something blocked shows the no-internet message, and typed messages wait
 
-When the connection drops while Grace is open, the no-internet message is
-written at once. Send without a connection writes the same message and sends
-nothing: the words stay in the field for her to send once the tablet is
-online. The message is not repeated while it is already the newest one, and
-no draft sends by itself when the connection comes back. Words she was saying
-when it dropped join the draft, after any words already there, and are never
-sent without her.
+The chat says nothing when the connection drops while she and Grace are
+quiet, or when Grace is opened without it: the notice on the screen says so.
+The message shows when the connection stops something: she sends, taps the
+microphone, or a drop cuts off Grace's answer or what she was saying. Send
+without a connection puts her words in the chat as a message marked "Waiting
+to send", which she can remove. Words she was saying when it dropped join the
+draft, after any words already there, and are never sent without her.
 
 ```quint
+pure def canWaitToSend(c: Conversation, revision: int, by: ConversationActor): bool = canSendDraft(c, revision, by)
+pure def waitToSend(c: Conversation, revision: int, by: ConversationActor): Conversation =
+  { ...c, waiting: c.waiting.append(c.draft), draft: "", draftRevision: c.draftRevision + 1 }
+type WaitingLeft = { index: int, kept: List[str] }
+pure def waitingLeft(position: int, texts: List[str]): WaitingLeft =
+  texts.foldl({ index: 0, kept: List() }, (taken, text) => {
+    index: taken.index + 1,
+    kept: if (taken.index == position) taken.kept else taken.kept.append(text)
+  })
+pure def canRemoveWaiting(c: Conversation, position: int, text: str, by: ConversationActor): bool =
+  by == ConversationUser and position >= 0 and position < c.waiting.length() and c.waiting.nthOr(position, "") == text
+pure def removeWaiting(c: Conversation, position: int, text: str, by: ConversationActor): Conversation =
+  val left = waitingLeft(position, c.waiting).kept
+  { ...c, waiting: left, outage: if (left.length() == 0 and not(awaitsAnswer(c))) "" else c.outage }
+pure def stepWaitingMessagesStayUntilSentOrRemoved(before: Conversation, via: str, after: Conversation): bool =
+  (via != "removeWaiting" and via != "answerAgain" and via != "newConversation") implies
+    (after.waiting == before.waiting or (via == "waitToSend" and after.waiting == before.waiting.append(before.draft)))
+pure def sometimesMessageWaits(c: Conversation): bool = c.waiting.length() > 0
 pure def canKeepHeard(c: Conversation, token: int, text: str, by: ConversationActor): bool =
   by == ConversationRuntime and token == c.generation and c.turn == Ready and not(c.voice) and text != ""
 pure def keepHeard(c: Conversation, token: int, text: str, by: ConversationActor): Conversation =
@@ -682,30 +706,41 @@ pure def stepKeptWordsAreNeverSent(before: Conversation, via: str, after: Conver
 pure def lawNoInternetKeepsTheDraft(c: Conversation): bool =
   val told = speechFailure(c, c.generation, NoInternet, ConversationRuntime)
   told.draft == c.draft and told.draftRevision == c.draftRevision
+pure val positionValues = Set(0, 1)
 ```
 
-### Back online, Grace answers the question she missed or says her cut-off reply again
+### Back online, waiting messages and a missed question get one answer, or Grace says her cut-off reply again
 
-A question still unanswered when the connection dropped is answered once it
-is back, below the tablet's message, if Grace is open, or when Ask Grace next
-opens her, which then takes the place of her greeting. A reply she was saying stays whole, and she says it again from its
-start. Neither happens once she has a draft or has said or chosen something
-since. An answer picked up this way only answers: the host gives the turn no
-request of hers, so it acts on nothing.
+Once the internet is back, if Grace is open, or when she is next opened, her
+waiting messages go together, in order, into the transcript, after a question
+still unanswered when the connection dropped, and Grace gives one answer to
+all of them. That answer takes the place of her greeting. With nothing to
+answer, a reply she was saying stays whole, and she says it again from its
+start, unless Margaret has a draft or has said or chosen something since. Then
+the tablet's message is forgotten. The microphone is turned back on if the
+drop turned it off. An answer picked up this way only answers: the host gives
+the turn no request of hers, so it acts on nothing.
 
 ```quint
-pure def latestSaid(c: Conversation): Message =
-  c.messages.foldl(emptyHumanMessage, (latest, m) => if (toldByTablet(m)) latest else m)
-pure def tabletSaidLast(c: Conversation): bool =
-  c.messages.foldl(false, (told, m) => toldByTablet(m))
-pure def unanswered(c: Conversation): bool =
-  tabletSaidLast(c) and latestSaid(c).author == HumanMessage and latestSaid(c).text != ""
+pure def awaitsAnswer(c: Conversation): bool =
+  c.outage != "" and c.messages.nthOr(c.messages.length() - 1, emptyHumanMessage).author == HumanMessage and
+  c.messages.length() > 0
 pure def canAnswerAgain(c: Conversation, token: int, by: ConversationActor): bool =
-  by == ConversationRuntime and token == c.generation and c.turn == Ready and not(c.voice) and c.draft == "" and unanswered(c)
+  by == ConversationRuntime and token == c.generation and c.turn == Ready and not(c.voice) and
+  (c.waiting.length() > 0 or awaitsAnswer(c))
 pure def answerAgain(c: Conversation, token: int, by: ConversationActor): Conversation =
-  { ...c, turn: Thinking, generation: c.generation + 1, unusable: 0, question: false, answers: List(), streamed: 0, origin: HerRequest }
-pure def stepAnsweringAgainAddsNoWords(before: Conversation, via: str, after: Conversation): bool =
-  via == "answerAgain" implies after.messages == before.messages and not(after.voice)
+  val count = c.messages.length() + c.waiting.length()
+  { ...c, messages: c.messages.concat(c.waiting.listMap(text => { author: HumanMessage, text: text })),
+    waiting: List(), outage: "", readingPosition: if (c.atBottom) count else c.readingPosition,
+    unread: not(c.atBottom),
+    turn: Thinking, generation: c.generation + 1, unusable: 0, question: false, answers: List(), streamed: 0, origin: HerRequest }
+pure def stepAnsweringAgainSendsWhatWaited(before: Conversation, via: str, after: Conversation): bool =
+  via == "answerAgain" implies
+    after.messages.length() == before.messages.length() + before.waiting.length() and
+    after.waiting.length() == 0 and after.outage == "" and not(after.voice)
+pure def canForgetOutage(c: Conversation, token: int, by: ConversationActor): bool =
+  by == ConversationRuntime and token == c.generation and c.outage != "" and c.waiting.length() == 0 and not(awaitsAnswer(c))
+pure def forgetOutage(c: Conversation, token: int, by: ConversationActor): Conversation = { ...c, outage: "" }
 ```
 
 ### Offline, every failure is told as no internet
@@ -738,7 +773,7 @@ pure def canSpeechFailure(c: Conversation, token: int, failure: SpeechFailure, b
   by == ConversationRuntime and token == c.generation and c.turn != Thinking and
   (failure == WebsiteMicrophone implies c.voice)
 pure def speechFailure(c: Conversation, token: int, failure: SpeechFailure, by: ConversationActor): Conversation =
-  { ...appended(GraceMessage, speechFailureText(failure), c), voice: false, turn: Ready, generation: c.generation + 1 }
+  { ...explained(speechFailureText(failure), c), voice: false, turn: Ready, generation: c.generation + 1 }
 pure def stepSpeechFailureStopsVoice(before: Conversation, via: str, after: Conversation): bool =
   via == "speechFailure" implies
     not(after.voice) and after.turn == Ready and after.generation > before.generation and after.question == before.question
@@ -770,7 +805,8 @@ pure def sometimesReplyStreamed(c: Conversation): bool = c.streamed >= 2 and c.t
 
 A page event, a report of what was done on another surface and Grace's
 opening line start a turn that is not hers. The tablet writes its greeting immediately on each ordinary chat
-opening, including offline. It says hello for the time of day on an empty
+opening. Offline it is written only into an empty transcript and never spoken,
+so she finds her earlier messages. It says hello for the time of day on an empty
 transcript and welcomes her back on every reopening with earlier messages.
 The greeting keeps her prior question and answer choices. Her tap on an Ask Grace button, such as
 Email's or Settings' "Ask Grace to help" or Home Calendar's "Ask Grace to
@@ -789,7 +825,7 @@ pure def canHostTurn(c: Conversation, origin: TurnOrigin, by: ConversationActor)
   ((c.turn == Ready and not(c.voice)) or (origin == PageEvent and c.turn == Listening))
 pure def hostTurn(c: Conversation, origin: TurnOrigin, by: ConversationActor): Conversation =
   { ...c, turn: Thinking, voice: false, generation: c.generation + 1, streamed: 0, origin: origin,
-    question: false, answers: List() }
+    question: false, answers: List(), outage: "" }
 pure def stepHostTurnsNeverSpeakForHer(before: Conversation, via: str, after: Conversation): bool =
   via == "hostTurn" implies after.messages == before.messages and after.origin != HerRequest and
     (after.voice implies after.origin == OpeningLine and before.voice)
@@ -861,5 +897,5 @@ The [assistant](./assistant.md) requires `validConversation` of its conversation
 pure def validConversation(c: Conversation): bool =
   alwaysListeningHasAnActiveExchange(c) and alwaysAnswersBelongToTheQuestion(c) and alwaysPausedMicrophoneIsOff(c) and
   alwaysInterruptionsMarkMessages(c) and alwaysRecognitionRetriesAreBounded(c) and alwaysReadingPositionExists(c) and
-  alwaysGenerationsAreNonnegative(c) and alwaysMessagesHaveContent(c)
+  alwaysGenerationsAreNonnegative(c) and alwaysMessagesHaveContent(c) and alwaysTheOutageIsTheTabletsOwn(c)
 ```

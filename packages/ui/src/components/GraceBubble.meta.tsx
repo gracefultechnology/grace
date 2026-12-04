@@ -1,4 +1,3 @@
-import { Wifi } from "lucide-react";
 import { fn } from "storybook/test";
 import type { ComponentMeta } from "vibestack/stories";
 import { tapCalls } from "./Button.meta.tsx";
@@ -20,7 +19,7 @@ export const meta: ComponentMeta<GraceBubbleProps> = {
       activity: undefined,
       children: "Grace needs the internet to talk. Connect to Wi-Fi and she’ll be right back.",
       rest: undefined,
-      action: <GraceBubbleAction onClick={connect}><Wifi aria-hidden size={22} strokeWidth={2.2} />Connect</GraceBubbleAction>,
+      action: <GraceBubbleAction onClick={connect}>Connect</GraceBubbleAction>,
     },
     Removed: { activity: undefined, children: undefined, rest: undefined, removed: true },
   },

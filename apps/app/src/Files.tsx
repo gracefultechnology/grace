@@ -1,10 +1,11 @@
 // spec/app/files.md, "Story: Find and open something I saved"; spec/app/files.md, "Story: Save, share and remove the chosen file"; spec/app/files.md, "Delete takes the photo or paper away at once, with Undo, and does not delete its source email"; spec/app/files.md, "Email it to someone else opens a draft without sending it"
-import { AppWindow, Button, Dialog, DialogActions, DialogContent, DialogTitle, EmptyState, FilePhotoViewer, FilesApp, type FilesPhotoGroup, Input, PageHeading, PageText, Panel, PdfViewer, RetryNotice, Toast } from "@repo/ui";
+import { AppWindow, Button, Dialog, DialogActions, DialogContent, DialogTitle, EmptyState, FilePhotoViewer, FilesApp, type FilesPhotoGroup, Input, PageHeading, PageText, Panel, PdfViewer, RetryNotice } from "@repo/ui";
 import { Effect } from "effect";
 import { Camera, FileText, Folder, Image as ImageIcon, Play, Receipt, Search, Share2, Square, Upload, Video, Volume2 } from "lucide-react";
 import { type ComponentProps, useMemo, useState, useTransition } from "react";
 import { deviceOrigin, enabled, type Event, fileAt, type Files as Library, highlightedFile, type SavedFile } from "../gen/app__files.ts";
 import type { Setup } from "../gen/app__setup.ts";
+import { WindowNotice } from "./Notices.tsx";
 import { canImport, FileLibrary, type FileSnapshot } from "./fileLibrary.vibe";
 import { filesAccount, type Origin } from "./files.vibe";
 import { useCarePlatformActions, useFileLibrarySnapshot, useRuntime, useSetupSelector, useWorkspaceActions } from "./useApp.ts";
@@ -488,7 +489,7 @@ export function Files({ mode, onClose, ...cover }: Covered & { mode?: "photos" |
         onOpenPhoto={open}
         onOpenDocument={open}
       />
-      {statusNote && <Toast placement="screen">{statusNote}</Toast>}
+      {statusNote && <WindowNotice>{statusNote}</WindowNotice>}
     </>
   );
 }

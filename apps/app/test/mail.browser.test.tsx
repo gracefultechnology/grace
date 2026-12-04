@@ -783,22 +783,33 @@ it("Write or reply and confirm before sending", async () => {
   await act(() => userEvent.keyboard("{Enter}"));
   await expect.element(page.getByRole("group", { name: tip }).getByRole("button", { name: /Recital photos/ })).toBeVisible();
   await click(page.getByRole("button", { name: "Close this tip" }));
-  // spec/app/conversation.md, "Losing the connection, or Send without it, shows the no-internet message and keeps the draft"; spec/app/conversation.md, "Offline, the no-internet message offers the tablet's one step"
+  // spec/app/conversation.md, "Without the internet, only something blocked shows the no-internet message, and typed messages wait"; spec/app/conversation.md, "Offline, the no-internet message offers the tablet's one step"
   const grace = page.getByRole("region", { name: "Grace", exact: true });
   const told = grace.getByText(/^Grace needs the internet to talk\./);
   const message = page.getByRole("textbox", { name: "Message to Grace" });
+  await Effect.runPromise(Effect.provide(script(cloud, secret, [{ said: "And Susan?", answer: JSON.stringify({ text: "You’re welcome. Susan is fine.", isQuestion: false, answers: [], actions: [] }) }]), client));
   await host("Offline");
-  await expect.element(told).toBeVisible();
+  expect(told.elements()).toHaveLength(0);
   await act(() => message.fill("Thank you"));
   await act(() => userEvent.keyboard("{Enter}"));
-  await expect.element(message).toHaveValue("Thank you");
+  await expect.element(told).toBeVisible();
+  await expect.element(message).toHaveValue("");
+  await act(() => message.fill("Call Joan"));
+  await act(() => userEvent.keyboard("{Enter}"));
+  await act(() => message.fill("And Susan?"));
+  await act(() => userEvent.keyboard("{Enter}"));
+  await expect.poll(() => grace.getByText("Waiting to send").elements().length).toBe(3);
+  await click(grace.getByRole("button", { name: "Remove", exact: true }).nth(1));
+  await expect.poll(() => grace.getByText("Waiting to send").elements().length).toBe(2);
   expect(told.elements()).toHaveLength(1);
   await expect.element(grace.getByRole("button", { name: "Connect", exact: true })).toBeVisible();
+  // spec/app/conversation.md, "Back online, waiting messages and a missed question get one answer, or Grace says her cut-off reply again"
   await host("Online");
-  await expect.element(grace.getByRole("button", { name: "Connect", exact: true })).not.toBeInTheDocument();
-  await expect.element(told).toBeVisible();
-  await expect.element(message).toHaveValue("Thank you");
-  await act(() => message.fill(""));
+  await expect.element(grace.getByText("You’re welcome. Susan is fine.")).toBeVisible();
+  await expect.element(told).not.toBeInTheDocument();
+  await expect.element(grace.getByText("Waiting to send")).not.toBeInTheDocument();
+  await expect.element(grace.getByText("Thank you", { exact: true })).toBeVisible();
+  await expect.element(grace.getByText("Call Joan")).not.toBeInTheDocument();
   await click(page.getByRole("button", { name: "Close Grace", exact: true }));
   await expect.poll(async () => {
     if (refused.query()) await click(refused);

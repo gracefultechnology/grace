@@ -76,6 +76,7 @@
     "README.md",
     "AGENTS.md",
     "SPEC.md",
+    "pnpm-workspace.yaml",
     "LICENSE"
   ],
   "dependencies": {
@@ -145,6 +146,8 @@
     "./design/project": "./vibestack/design/project.ts",
     "./eslint": "./vibestack/eslint.ts",
     "./alchemy": "./vibestack/alchemy.ts",
+    "./emulate": "./vibestack/emulate/index.ts",
+    "./qa": "./vibestack/qa/index.ts",
     "./chromium": "./vibestack/chromium.ts",
     "./config": "./vibestack/config.ts",
     "./vite": "./vibestack/vite.ts",
@@ -163,6 +166,8 @@
       "./design/project": "./dist/design/project.js",
       "./eslint": "./dist/eslint.js",
       "./alchemy": "./dist/alchemy.js",
+      "./emulate": "./dist/emulate/index.js",
+      "./qa": "./dist/qa/index.js",
       "./chromium": "./dist/chromium.js",
       "./config": "./dist/config.js",
       "./vite": "./dist/vite.js",

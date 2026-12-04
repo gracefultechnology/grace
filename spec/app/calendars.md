@@ -148,7 +148,7 @@ pure def lawNextAppointmentsAreSavedAndFuture(registry: A::Accounts, calendars: 
 While the card can’t update, because the tablet is offline while an email’s
 calendar shows, or the feed for a calendar that shows needs her to sign in
 again, it keeps the appointments it has and says "Last updated" with when
-it last did; Home’s banner says why
+it last did; the notice says why
 ([Notices](./notices.md)). Calendar still reports its own feed's sign-in
 state when that account's Email is off. Only then does it say "Last updated". Otherwise it
 says "Today" when a shown upcoming appointment starts today, "Nothing today"
