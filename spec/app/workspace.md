@@ -482,7 +482,8 @@ about the page in front of her, on the Browser surface with Grace's window
 open, her question is her permission for Grace to read that page for it.
 The question is bound to the current device and browser revision. The
 reading ends when she leaves the browser, the tablet sleeps or restarts, or
-she closes Grace, and reopening Grace does not bring it back. Asking
+Grace's window closes, whether she closes it, a wake ends in silence or a
+recovered plan is discarded, and reopening Grace does not bring it back. Asking
 interrupts outstanding browser work and advances the device context. The
 host cannot grant reading. Native surface refusals still apply.
 
@@ -1702,7 +1703,7 @@ pure val tabRecoveryValues: Set[GuidedTabRecovery] = Set(sampleTabRecovery, { ..
 pure def canDiscardGuidedRecovery(w: Workspace, fence: GuidedFence, by: WorkspaceActor): bool =
   by == Host and w.plan.owner != "" and fence.task == w.assistant.taskId and fence.version == w.assistant.workVersion
 pure def discardGuidedRecovery(w: Workspace, fence: GuidedFence, by: WorkspaceActor): Workspace = {
-  ...w, plan: emptyPlan, review: emptyReview(w.review.revision + 1),
+  ...w, device: withoutPageReading(w.device), plan: emptyPlan, review: emptyReview(w.review.revision + 1),
   assistant: restartedAssistant(w.assistant), commitment: quietCommitment(w.commitment), wake: W::cancel(w.wake, W::WakeHost)
 }
 pure def lawOtherOwnersCannotRestoreGuided(w: Workspace, recovery: GuidedRecovery, by: WorkspaceActor): bool =
