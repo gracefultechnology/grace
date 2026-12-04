@@ -69,7 +69,7 @@ export default async function setup(project: TestProject) {
     const stripe = try acquireRelease(tryPromise(() => startStripeEmulator()), (running) => promise(() => running.stop()))
     return {
       site: served,
-      cloud: try serve(cloud(served, createCloudControlPlane)),
+      cloud: try serve(cloud(served, (hooks) => Effect.try(() => createCloudControlPlane(hooks)))),
       groundProxy: names.proxy,
       mailDiscovery: mailDiscovery.origin,
       stripe: stripe.origin,

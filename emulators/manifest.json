@@ -38,7 +38,7 @@
         "apps/app/test/cloud.vibe"
       ],
       "status": "unverified",
-      "contractHash": "18827acdb462c7f615852dc7795bfd4ec25c5a9a44c8a766316d2efd53c8f145",
+      "contractHash": "6ba0070bd037c880333bf53b4975a68798a1c9f62254811aa2ba7178d2c280fd",
       "notes": "Google OAuth consent/token/userinfo, Gmail API, and Calendar API routes backed by vibestack/emulate control plane."
     },
     {
@@ -52,7 +52,7 @@
         "apps/app/test/cloud.vibe"
       ],
       "status": "unverified",
-      "contractHash": "18827acdb462c7f615852dc7795bfd4ec25c5a9a44c8a766316d2efd53c8f145",
+      "contractHash": "6ba0070bd037c880333bf53b4975a68798a1c9f62254811aa2ba7178d2c280fd",
       "notes": "Grace / Eliza Cloud HTTP, SSE chat completions, decisions, mail/calendar proxy, and voice WebSocket emulator with /__control/* plane."
     },
     {

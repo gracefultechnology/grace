@@ -513,7 +513,9 @@ effect function now(afterSeconds = 0) {
   return new Date((try Clock.currentTimeMillis) + afterSeconds * 1000).toISOString()
 }
 
-effect function store(site: string, makeControl?: (hooks: CloudControlHooks) => CloudControlPlane) {
+type CloudControlFactory = (hooks: CloudControlHooks) => CloudControlPlane!unknown
+
+effect function store(site: string, makeControl?: CloudControlFactory) {
   const accounts = try SubscriptionRef.make(new Map<string, Account>())
   const issued = try Ref.make(0)
   const googleCodes = try Ref.make(new Map<string, GoogleConsent>())
@@ -529,7 +531,7 @@ effect function store(site: string, makeControl?: (hooks: CloudControlHooks) => 
       turns: members.reduce((total, account) => total + account.turns.length, 0),
     }
   }
-  const control = makeControl === undefined ? undefined : try Effect.orDie(Effect.try(() => makeControl({
+  const control = makeControl === undefined ? undefined : try Effect.orDie(makeControl({
     reset: (namespace) => runPromise(effect {
       if (namespace === undefined) {
         try SubscriptionRef.set(accounts, new Map())
@@ -570,7 +572,7 @@ effect function store(site: string, makeControl?: (hooks: CloudControlHooks) => 
       for (const name of [...names].sort()) out[name] = summarizeNamespace(all, name)
       return out
     }),
-  })))
+  }))
   effect function tracked<R>(handler: HttpServerResponse.HttpServerResponse!{ readonly _tag: string }!R, otherwise = invalid) {
     if (control !== undefined) {
       const request = try HttpServerRequest.HttpServerRequest
@@ -1497,7 +1499,7 @@ effect function store(site: string, makeControl?: (hooks: CloudControlHooks) => 
   ] as const
 }
 
-export function cloud(site: string, makeControl?: (hooks: CloudControlHooks) => CloudControlPlane) {
+export function cloud(site: string, makeControl?: CloudControlFactory) {
   const cors = HttpMiddleware.cors({
     allowedOrigins: (origin) => firstParty.test(origin), credentials: true, maxAge: 86400,
     allowedMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
