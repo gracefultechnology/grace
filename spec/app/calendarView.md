@@ -861,8 +861,9 @@ The selected occurrence remains and matches the form's instants. Choosing Never
 retains only that selected occurrence; other repetitions become tombstones.
 Real local dates, skipped short months and DST resolution use the same calendar
 rules described in Calendar; they are not calculated by adding fixed seconds.
-Calendar's form never saves a reminder's series: a reminder's times are
-saved by the Reminders form through the store and published.
+Calendar's form never saves a reminder's series, nor a series that any
+reminder belongs to: a reminder's times are saved by the Reminders form
+through the store and published.
 
 A storage transaction commits the definition and all members together. Its
 receipt binds the selected occurrence ID, draft revision and previous series version.
