@@ -1,4 +1,6 @@
-// spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"
+// spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"; spec/cloud/index.md, "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud"
+import { stripeWebhookRoute } from "../gen/cloud.ts";
+
 export function forwardedRequest(request: Request, name: string, value: string): Request {
   const headers = new Headers(request.headers);
   headers.set(name, value);
@@ -6,7 +8,7 @@ export function forwardedRequest(request: Request, name: string, value: string):
 }
 
 export function stripeWebhookRequest(request: Request, url: URL): Request {
-  if (request.method !== "POST" || url.pathname !== "/api/v1/billing/webhook") return request;
+  if (request.method !== stripeWebhookRoute.method.toUpperCase() || url.pathname !== stripeWebhookRoute.path) return request;
   const destination = new URL(url);
   destination.pathname = "/api/stripe/webhook";
   return new Request(destination, request);

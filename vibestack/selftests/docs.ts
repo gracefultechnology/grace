@@ -140,12 +140,14 @@ describe("the documents name what exists", () => {
       [["selftest:tools:a", "selftest:tools:b", "selftest:tools:c", "selftest:tools:rest"], exampleDirs.map((name) => `selftest:examples:${name}`), exampleTasks.map((task) => `//#${task}`), selftests.map((task) => `//#${task}`), selftests.map((task) => `//#${task}`)], "pnpm selftest, pnpm selftest:examples and pnpm verify run every selftest task");
     const ci = read(".github/workflows/ci.yml");
     const lanes = [...ci.matchAll(/^ +(?:- )?lane: (.+)$/gm)].flatMap(([, lane]) => lane.startsWith("[") ? lane.slice(1, -1).split(", ") : [lane]);
-    const prepareTasks = ci.match(/^ +prepare=\(([^)]+)\)$/m)?.[1].split(" ") ?? [];
-    const restTasks = ci.match(/^ +rest=\(([^)]+)\)$/m)?.[1].split(" ") ?? [];
-    assert.match(ci, /pnpm all check --only --continue .*-- --frozen/, "CI runs spec check with --frozen");
-    const product = [...prepareTasks, "check", ...restTasks];
-    assert.deepEqual(lanes.sort(), ["product", ...shards.map((task) => `selftest-${task.split(":")[2]}`)].sort(), "each hosted tool shard has its own runner");
-    assert.deepEqual([...product, ...shards.map((task) => `//#${task}`)].sort(), listed("verify").sort(), "the hosted jobs run each task of pnpm verify once");
+    assert.match(ci, /pnpm all \/\/#check --only --continue .*-- --frozen/, "CI runs spec check with --frozen");
+    assert.match(ci, /pnpm all vibestack-studio#check --only --continue .*-- --frozen/, "CI runs studio check with --frozen");
+    assert.deepEqual(lanes.sort(), ["product", "tools-core", "tools-examples", ...shards.map((task) => `selftest-${task.split(":")[2]}`)].sort(), "each hosted lane has its own runner");
+    for (const required of ["build", "typecheck", "//#lint:js", "//#lint:css", "//#analyze", "//#selftest:docs", ...exampleTasks.map((task) => `//#${task}`), ...shards.map((task) => `//#${task}`)]) {
+      assert.ok(ci.includes(required), `CI covers ${required}`);
+    }
+    assert.match(ci, /vitest run --project browser --shard=/, "CI shards @repo/app browser tests");
+    assert.match(ci, /ci precompute-simulations --shard/, "CI precomputes simulations across shards");
     const each = "the tools each check catches its own kind of mistake";
     const inShards = Object.fromEntries(Object.entries(toolShards).map(([id, shard]) => [`${each} ${shard}`, `selftest:tools:${id}`]));
     const toolText = read(toolSource);

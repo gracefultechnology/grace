@@ -1,0 +1,7 @@
+// spec/cloud/index.md, "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud"
+import { authenticated, type Sender } from "../gen/_machine.ts"
+import type { CloudActor } from "../gen/cloud.effect.vibe"
+
+export function sentBy<const By extends CloudActor>(actor: By): Sender<By> {
+  return authenticated(actor)
+}

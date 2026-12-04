@@ -1,7 +1,19 @@
 // spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"; spec/app/setup.md, "Story: Approve a password backup in my browser"
 // spec/app/conversation.md, "Story: Talk with Grace through her cloud voice"; spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"
+// spec/cloud/index.md, "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud"; spec/cloud/index.md, "Story: Keep browser session tokens secret at the cloud gateway"
 import { cachedGraceReadOnlyCloudWorker, nativeAssetLinks, type CloudBindings } from "@elizaos/cloud-worker"
 import { HttpServerResponse } from "effect/http"
+import type { Sender } from "../gen/_machine.ts"
+import {
+  type CloudActor, type Event, type SecretSessionToken, type admits,
+  Machine, Schemas, androidCallbackRoute, assetLinksRoute, billingLimitsRoute, chatCompletionsRoute,
+  declassifySessionPresent, decodeEvent, filesScopeRoute, passwordApproveRoute, speechConsentRoute,
+  speechRevokeRoute, speechSessionRoute, stripeWebhookRoute, subscriptionCheckoutRoute,
+  subscriptionPortalRoute, subscriptionRedeemRoute,
+} from "../gen/cloud.effect.vibe"
+import { sentBy } from "./actors.auth.vibe"
+import { matchesEndpoint, route } from "./kinds/endpoint.vibe"
+import { sessionScopeDigest, withSessionBearer } from "./session.egress.vibe"
 import { forwardedRequest, isReturnTemplate, stripeWebhookRequest } from "./workerRequest.ts"
 
 type GraceCloud = CloudBindings & {
@@ -10,29 +22,61 @@ type GraceCloud = CloudBindings & {
   INFERENCE_CACHE_REST_TOKEN?: string
 }
 const sessionCookie = "__Host-eliza-session="
-const sessionToken = /^eliza_session_[A-Za-z0-9_-]{43}$/
-const hostedSessionRoutes: ReadonlySet<string> = new Set<`${"GET" | "POST"} /${string}`>([
-  "GET /api/v1/billing/limits",
-  "POST /api/v1/chat/completions",
-  "POST /api/v1/subscription/redeem",
-  "POST /api/v1/subscriptions/checkout",
-  "POST /api/v1/subscriptions/portal",
-  "POST /api/v1/voice/speech/consent",
-  "POST /api/v1/voice/speech/session",
-])
-const hostedSpeechRevoke = /^POST \/api\/v1\/voice\/speech\/session\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/revoke$/
+const sessionTokenPattern = /^eliza_session_[A-Za-z0-9_-]{43}$/
+const safeCookieValue = /^[!#$%&'()*+\-./0-9:<=>?@A-Z[\]^_`a-z{|}~]+$/
+const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+const hostedSessionEndpoints = [
+  billingLimitsRoute.instance,
+  chatCompletionsRoute.instance,
+  subscriptionRedeemRoute.instance,
+  subscriptionCheckoutRoute.instance,
+  subscriptionPortalRoute.instance,
+  speechConsentRoute.instance,
+  speechSessionRoute.instance,
+  speechRevokeRoute.instance,
+] as const
 
-function browserSessionCookie(request: Request): string | undefined {
+effect function sendGatewayEvent<E extends Event>(event: E, by: Sender<(typeof admits)[E["type"]][number]>) {
+  return try (try Machine).send(event, by)
+}
+
+export const gatewayRoutes = [
+  route(chatCompletionsRoute, decodeEvent, sendGatewayEvent),
+  route(subscriptionRedeemRoute, decodeEvent, sendGatewayEvent),
+  route(subscriptionCheckoutRoute, decodeEvent, sendGatewayEvent),
+  route(subscriptionPortalRoute, decodeEvent, sendGatewayEvent),
+  route(speechConsentRoute, decodeEvent, sendGatewayEvent),
+  route(speechSessionRoute, decodeEvent, sendGatewayEvent),
+  route(speechRevokeRoute, decodeEvent, sendGatewayEvent),
+  route(stripeWebhookRoute, decodeEvent, sendGatewayEvent),
+] as const
+
+export error NoGatewayRoute { method: string; path: string }
+
+export effect function admitGatewayRoute(method: string, pathname: string, actor: CloudActor) {
+  const by = sentBy(actor)
+  for (const candidate of gatewayRoutes) {
+    if (matchesEndpoint(candidate.endpoint, method, pathname, uuidPattern)) {
+      return try candidate.answer(by)
+    }
+  }
+  throw new NoGatewayRoute({ method, path: pathname })
+}
+
+function browserSessionToken(request: Request, pattern: RegExp): SecretSessionToken | undefined {
   const cookies = (request.headers.get("cookie") ?? "").split(";").map((part) => part.trim()).filter((part) => part.startsWith(sessionCookie))
-  return cookies.length === 1 ? cookies[0] : undefined
+  if (cookies.length !== 1) return undefined
+  const raw = cookies[0].slice(sessionCookie.length)
+  if (!pattern.test(raw)) return undefined
+  const decoded = Option.getOrUndefined(Schema.decodeUnknownOption(Schemas.SecretSessionToken)(raw))
+  return decoded !== undefined && declassifySessionPresent(decoded) ? decoded : undefined
 }
 
 export function hostedSessionRequest(request: Request, url: URL, webOrigin: string): Request {
   if (request.headers.get("origin") !== webOrigin || request.headers.has("authorization")) return request
-  const route = `${request.method} ${url.pathname}`
-  if (!hostedSessionRoutes.has(route) && !hostedSpeechRevoke.test(route)) return request
-  const session = browserSessionCookie(request)?.slice(sessionCookie.length)
-  return session !== undefined && sessionToken.test(session) ? forwardedRequest(request, "authorization", `Bearer ${session}`) : request
+  if (!hostedSessionEndpoints.some((endpoint) => matchesEndpoint(endpoint, request.method, url.pathname, uuidPattern))) return request
+  const token = browserSessionToken(request, sessionTokenPattern)
+  return token !== undefined ? withSessionBearer(request, token) : request
 }
 
 effect function scopeDigest(parts: readonly string[]) {
@@ -46,16 +90,17 @@ function scopeResponse(status: number, payload: unknown) {
 }
 
 const cloud = cachedGraceReadOnlyCloudWorker<GraceCloud>(async (request, _env, db, account) => {
-  if (new URL(request.url).pathname !== "/api/product/files/scope" || request.method !== "GET") return scopeResponse(404, { error: "not_found" })
-  const credential = browserSessionCookie(request)
-  if (credential === undefined) return scopeResponse(401, { error: "authentication_required" })
+  const pathname = new URL(request.url).pathname
+  if (!matchesEndpoint(filesScopeRoute.instance, request.method, pathname)) return scopeResponse(404, { error: "not_found" })
+  const token = browserSessionToken(request, safeCookieValue)
+  if (token === undefined) return scopeResponse(401, { error: "authentication_required" })
   const result = await db.query<{ organization_id: string }>("SELECT organization_id FROM accounts WHERE key = $1 AND status = 'active'", [account])
   const organization = result.rows[0]?.organization_id
   if (!organization) return scopeResponse(401, { error: "authentication_required" })
   return runPromise(effect {
     provide Digest.layerWebCrypto {
       const owner = try scopeDigest(["grace/files/owner", account, organization])
-      const session = try scopeDigest(["grace/files/session", owner, credential])
+      const session = try sessionScopeDigest(owner, sessionCookie, token)
       return scopeResponse(200, { accountId: account, owner, session })
     }
   })
@@ -67,15 +112,15 @@ const worker = {
     const url = new URL(request.url)
     if (url.pathname.startsWith("/api/product/enclave/"))
       return HttpServerResponse.toWeb(HttpServerResponse.jsonUnsafe({ error: "enclave_route_not_served_here" }, { status: 403, headers: { "cache-control": "no-store" } }))
-    if (url.origin === env.WEB_ORIGIN && url.pathname === "/.well-known/assetlinks.json" && request.method === "GET") return nativeAssetLinks(env)
+    if (url.origin === env.WEB_ORIGIN && matchesEndpoint(assetLinksRoute.instance, request.method, url.pathname)) return nativeAssetLinks(env)
     if ((url.origin === env.WEB_ORIGIN || url.origin === env.PUBLIC_API_ORIGIN) && isReturnTemplate(url.pathname))
       return HttpServerResponse.toWeb(HttpServerResponse.empty({ status: 404 }))
-    if (url.origin === env.WEB_ORIGIN && url.pathname === "/android/auth/callback" && (request.method === "GET" || request.method === "HEAD")) {
+    if (url.origin === env.WEB_ORIGIN && url.pathname === androidCallbackRoute.instance.path && (request.method === "GET" || request.method === "HEAD")) {
       return cloud.fetch(forwardedRequest(request, "x-forwarded-host", url.host), env, lifetime)
     }
     if (url.origin === env.WEB_ORIGIN && env.ASSETS && !url.pathname.startsWith("/api/")) {
       const page = await env.ASSETS.fetch(request)
-      if (url.pathname !== "/android/passwords/approve") return page
+      if (url.pathname !== passwordApproveRoute.instance.path) return page
       const response = HttpServerResponse.fromWeb(page)
       return HttpServerResponse.toWeb(HttpServerResponse.setHeaders(response, {
         "content-security-policy": [

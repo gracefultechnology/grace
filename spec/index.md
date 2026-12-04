@@ -9,3 +9,4 @@ One meaningful question and current instruction remain understandable through sp
 - [Grace caregiver companion app](./companion/)
 - [Cloud concierge, outbound voice pool and service fulfillment](./concierge/)
 - [Grace platform security, compliance and wellness boundaries](./platform/)
+- [Grace Cloud gateway](./cloud/)

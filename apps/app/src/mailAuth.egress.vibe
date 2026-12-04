@@ -1,0 +1,23 @@
+// spec/app/accounts.md, "Nothing she types to sign in enters the tablet’s state"
+import { declassifyToMailServerCheck, type SecretEmailPassword } from "../gen/app__accounts.effect.vibe"
+
+export type MailServerCheckBody = {
+  readonly name?: string
+  readonly address: string
+  readonly password: string
+  readonly incoming?: string
+  readonly outgoing?: string
+}
+
+export function sendMailServerCheck<R>(
+  send: (body: MailServerCheckBody) => R,
+  form: { readonly name?: string; readonly address: string; readonly password: SecretEmailPassword; readonly incoming?: string; readonly outgoing?: string },
+): R {
+  return send({
+    ...(form.name === undefined ? {} : { name: form.name }),
+    address: form.address,
+    password: declassifyToMailServerCheck(form.password),
+    ...(form.incoming === undefined ? {} : { incoming: form.incoming }),
+    ...(form.outgoing === undefined ? {} : { outgoing: form.outgoing }),
+  })
+}
