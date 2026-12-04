@@ -1565,7 +1565,7 @@ describe("project CLI", () => {
         readonly data: {
           readonly ok: boolean;
           readonly stories?: unknown;
-          readonly summary: { readonly total: number; readonly new: number };
+          readonly summary: { readonly total: number; readonly uncovered: number };
         };
       };
       expect(qaStatusParsed.ok).toBe(true);
@@ -1573,7 +1573,7 @@ describe("project CLI", () => {
       expect(qaStatusParsed.data.ok).toBe(true);
       expect(qaStatusParsed.data.stories).toBeUndefined();
       expect(qaStatusParsed.data.summary.total).toBe(1);
-      expect(qaStatusParsed.data.summary.new).toBe(1);
+      expect(qaStatusParsed.data.summary.uncovered).toBe(1);
     } finally {
       rmSync(scratch, { recursive: true, force: true });
     }
