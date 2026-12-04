@@ -3,6 +3,7 @@
 import { Base64Url } from "effect/encoding"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import policy from "../agent/policy.json" with { type: "json" }
+import { createCloudControlPlane } from "./emulators/index.ts"
 
 type Attachment = { partId: string; attachmentId: string | null; filename: string; mimeType: string; size: number; pages?: number; data?: string }
 
@@ -86,6 +87,7 @@ type GoogleConsent = { state: string; address: string; token: string; expiresAt:
 type Session = { sessionId: string; provider: Slug; loginHint: string; status: "pending" | "allowed" | "cancelled" | "refused"; address: string }
 
 type Account = {
+  namespace: string
   key: string
   credentialId: string
   code: string
@@ -437,8 +439,9 @@ function box(provider: Slug, address: string, grantId: string, at: number, site:
   }
 }
 
-function seed(n: number, grantId: string | null, at: number, site: string): Account {
+function seed(n: number, grantId: string | null, at: number, site: string, namespace = "default"): Account {
   return {
+    namespace,
     key: `fake-key-${uuid(n)}`, credentialId: uuid(n), code: `code-${n}`, expiresAt: new Date(at + lifetimes.credential * 1000).toISOString(), acknowledged: false,
     boxes: grantId === null ? [] : [box("google", owner, grantId, at, site, uuid(n))], sessions: [], outage: false, script: [...scripted],
     turns: [], changes: [], sendLookups: [], draftDeletes: [], googleRequests: [], speech: [], calendarCreateRequests: 0
@@ -516,7 +519,91 @@ effect function store(site: string) {
   const googleCodes = try Ref.make(new Map<string, GoogleConsent>())
   const googleLinks = try Ref.make(new Map<string, string>())
   const arrivalBaselines = try Ref.make(new Map<string, readonly string[]>())
-  const calendarCreates = try SynchronizedRef.make(new Map<string, { intent: string; event: Appointment }>())
+  const calendarCreates = try SynchronizedRef.make(new Map<string, { key: string; intent: string; event: Appointment }>())
+  const summarizeNamespace = (all: ReadonlyMap<string, Account>, namespace: string) => {
+    const members = [...all.values()].filter((account) => account.namespace === namespace)
+    return {
+      accounts: members.length,
+      googleRequests: members.flatMap((account) => account.googleRequests),
+      speechSessions: members.reduce((total, account) => total + account.speech.length, 0),
+      turns: members.reduce((total, account) => total + account.turns.length, 0),
+    }
+  }
+  const control = createCloudControlPlane({
+    reset: (namespace) => runPromise(effect {
+      if (namespace === undefined) {
+        try SubscriptionRef.set(accounts, new Map())
+        try Ref.set(googleCodes, new Map())
+        try Ref.set(googleLinks, new Map())
+        try Ref.set(arrivalBaselines, new Map())
+        try SynchronizedRef.set(calendarCreates, new Map())
+        return
+      }
+      const removedKeys = new Set<string>()
+      const removedGrants = new Set<string>()
+      const removedSessions = new Set<string>()
+      try SubscriptionRef.update(accounts, (all) => {
+        const remaining = new Map(all)
+        for (const [key, account] of all) {
+          if (account.namespace === namespace) {
+            removedKeys.add(key)
+            for (const b of account.boxes) removedGrants.add(b.grantId)
+            for (const s of account.sessions) removedSessions.add(s.sessionId)
+            remaining.delete(key)
+          }
+        }
+        return remaining
+      })
+      try Ref.update(googleCodes, (all) => new Map([...all].filter(([, grant]) => !removedSessions.has(grant.state))))
+      try Ref.update(googleLinks, (all) => new Map([...all].filter(([grantId]) => !removedGrants.has(grantId))))
+      try Ref.update(arrivalBaselines, (all) => new Map([...all].filter(([entry]) => !removedKeys.has(entry.split("/")[0] ?? ""))))
+      try SynchronizedRef.update(calendarCreates, (all) => new Map([...all].filter(([, entry]) => !removedKeys.has(entry.key))))
+    }),
+    snapshot: (namespace) => runPromise(effect {
+      return summarizeNamespace(try SubscriptionRef.get(accounts), namespace)
+    }),
+    snapshotAll: () => runPromise(effect {
+      const all = try SubscriptionRef.get(accounts)
+      const names = new Set<string>(["default"])
+      for (const account of all.values()) names.add(account.namespace)
+      const out: Record<string, unknown> = {}
+      for (const name of [...names].sort()) out[name] = summarizeNamespace(all, name)
+      return out
+    }),
+  })
+  effect function tracked<R>(handler: HttpServerResponse.HttpServerResponse!{ readonly _tag: string }!R, otherwise = invalid) {
+    const request = try HttpServerRequest.HttpServerRequest
+    const parsed = new URL(request.url, "http://127.0.0.1")
+    const { namespace } = control.namespaceOf(request.headers)
+    control.recordRequest({ method: request.method, url: request.url, headers: request.headers })
+    const fault = control.consumeFault(request.method, parsed.pathname, namespace)
+    if (fault !== undefined) {
+      if (fault.delayMs !== undefined && fault.delayMs > 0) try sleep(fault.delayMs)
+      if (fault.stall) return try Effect.never
+      if (fault.status !== undefined) {
+        const headers: Record<string, string> = {
+          ...fault.headers,
+          ...fault.retryAfter !== undefined ? { "retry-after": String(fault.retryAfter) } : {}
+        }
+        return try orDie(HttpServerResponse.json(fault.body ?? { ok: false, error: `http_${fault.status}` }, { status: fault.status, headers }))
+      }
+    }
+    return try answered(handler, otherwise)
+  }
+  effect function controlRoute() {
+    const request = try HttpServerRequest.HttpServerRequest
+    const parsed = new URL(request.url, "http://127.0.0.1")
+    const rawBody = request.method === "POST" || request.method === "DELETE" ? (try request.text) : ""
+    const body: unknown = rawBody.trim() === "" ? undefined : (Effect.try((): unknown => JSON.parse(rawBody)) catch () => undefined)
+    const result = try tryPromise(() => control.handleControl({
+      method: request.method,
+      pathname: parsed.pathname,
+      searchParams: parsed.searchParams,
+      headers: request.headers,
+      body,
+    }))
+    return try HttpServerResponse.json(result.body, { status: result.status })
+  }
   const origin = effect {
     const request = try HttpServerRequest.HttpServerRequest
     return `http://${request.headers["host"]}`
@@ -537,7 +624,8 @@ effect function store(site: string) {
     const request = try HttpServerRequest.HttpServerRequest
     const key = request.headers["authorization"]?.replace(/^Bearer /, "") ?? ""
     const found = (try SubscriptionRef.get(accounts)).get(key)
-    if (!found) throw new Unauthorized()
+    const resolved = control.namespaceOf(request.headers)
+    if (!found || (resolved.explicit !== undefined && found.namespace !== resolved.explicit)) throw new Unauthorized()
     return found
   }
 
@@ -574,9 +662,11 @@ effect function store(site: string) {
   }
 
   effect function signIn() {
+    const request = try HttpServerRequest.HttpServerRequest
+    const { namespace } = control.namespaceOf(request.headers)
     const body = try HttpServerRequest.schemaBodyJson(SignIn, exact)
     const n = try next()
-    const account = seed(n, body.serverAuthCode === undefined ? null : uuid(try next()), try Clock.currentTimeMillis, site)
+    const account = seed(n, body.serverAuthCode === undefined ? null : uuid(try next()), try Clock.currentTimeMillis, site, namespace)
     try SubscriptionRef.update(accounts, (all) => new Map(all).set(account.key, account))
     const google = account.boxes.find((b) => b.provider === "google")
     return try HttpServerResponse.json({
@@ -918,7 +1008,7 @@ effect function store(site: string) {
         if (known !== undefined && known.intent !== intent) throw new Rebound()
         if (known !== undefined) return [known.event, receipts] as const
         const event = try create
-        return [event, new Map(receipts).set(mutation, { intent, event })] as const
+        return [event, new Map(receipts).set(mutation, { key, intent, event })] as const
       })
     }
     const saved = try insert
@@ -1343,58 +1433,64 @@ effect function store(site: string) {
   }
 
   const company = (mail: `/${string}`, calendar: `/${string}`, accountsAt: `/${string}`, fixed?: Slug) => [
-    HttpRouter.route("GET", accountsAt, answered(connected(fixed))),
-    HttpRouter.route("GET", `${mail}/search`, answered(search(fixed))),
-    HttpRouter.route("GET", `${mail}/read`, answered(readMail(fixed))),
-    HttpRouter.route("GET", `${mail}/inbox-v1/attachment`, answered(attachment(fixed))),
-    HttpRouter.route("GET", `${mail}/inbox-v1/drafts`, answered(draftList(fixed))),
-    HttpRouter.route("GET", `${mail}/inbox-v1/draft`, answered(draftContent(fixed))),
-    HttpRouter.route("POST", `${mail}/inbox-v1/operations`, answered(prepareOperation(fixed))),
-    HttpRouter.route("POST", `${mail}/inbox-v1/operations/:requestId/dispatch`, answered(dispatchOperation(fixed))),
-    HttpRouter.route("GET", `${mail}/inbox-v1/operations/:requestId`, answered(observeOperation(fixed))),
-    HttpRouter.route("POST", `${mail}/drafts`, answered(saveDraft(fixed))),
-    HttpRouter.route("DELETE", `${mail}/drafts/:draftId`, answered(deleteDraft(fixed))),
-    HttpRouter.route("GET", `${mail}/contacts`, answered(contacts(fixed))),
-    HttpRouter.route("GET", `${calendar}/feed`, answered(calendarFeed(fixed))),
-    HttpRouter.route("POST", `${calendar}/events`, answered(addAppointment(fixed), refusedAs("Invalid calendar event request."))),
-    HttpRouter.route("GET", `${calendar}/events/:eventId`, answered(readAppointment(fixed))),
-    HttpRouter.route("PATCH", `${calendar}/events/:eventId`, answered(moveAppointment(fixed), refusedAs("Invalid calendar event update request."))),
-    HttpRouter.route("DELETE", `${calendar}/events/:eventId`, answered(removeAppointment(fixed), { status: 400, body: { error: "Invalid calendar event delete request." } }))
+    HttpRouter.route("GET", accountsAt, tracked(connected(fixed))),
+    HttpRouter.route("GET", `${mail}/search`, tracked(search(fixed))),
+    HttpRouter.route("GET", `${mail}/read`, tracked(readMail(fixed))),
+    HttpRouter.route("GET", `${mail}/inbox-v1/attachment`, tracked(attachment(fixed))),
+    HttpRouter.route("GET", `${mail}/inbox-v1/drafts`, tracked(draftList(fixed))),
+    HttpRouter.route("GET", `${mail}/inbox-v1/draft`, tracked(draftContent(fixed))),
+    HttpRouter.route("POST", `${mail}/inbox-v1/operations`, tracked(prepareOperation(fixed))),
+    HttpRouter.route("POST", `${mail}/inbox-v1/operations/:requestId/dispatch`, tracked(dispatchOperation(fixed))),
+    HttpRouter.route("GET", `${mail}/inbox-v1/operations/:requestId`, tracked(observeOperation(fixed))),
+    HttpRouter.route("POST", `${mail}/drafts`, tracked(saveDraft(fixed))),
+    HttpRouter.route("DELETE", `${mail}/drafts/:draftId`, tracked(deleteDraft(fixed))),
+    HttpRouter.route("GET", `${mail}/contacts`, tracked(contacts(fixed))),
+    HttpRouter.route("GET", `${calendar}/feed`, tracked(calendarFeed(fixed))),
+    HttpRouter.route("POST", `${calendar}/events`, tracked(addAppointment(fixed), refusedAs("Invalid calendar event request."))),
+    HttpRouter.route("GET", `${calendar}/events/:eventId`, tracked(readAppointment(fixed))),
+    HttpRouter.route("PATCH", `${calendar}/events/:eventId`, tracked(moveAppointment(fixed), refusedAs("Invalid calendar event update request."))),
+    HttpRouter.route("DELETE", `${calendar}/events/:eventId`, tracked(removeAppointment(fixed), { status: 400, body: { error: "Invalid calendar event delete request." } }))
   ]
 
   return [
-    HttpRouter.route("POST", "/api/v1/app-auth/mobile/google", answered(signIn(), mobileInvalid)),
-    HttpRouter.route("POST", "/api/v1/app-auth/mobile/ack", answered(acknowledge(), mobileInvalid)),
-    HttpRouter.route("GET", "/api/v1/eliza/google/status", answered(googleStatus())),
+    HttpRouter.route("POST", "/__control/reset", answered(controlRoute())),
+    HttpRouter.route("GET", "/__control/requests", answered(controlRoute())),
+    HttpRouter.route("GET", "/__control/state", answered(controlRoute())),
+    HttpRouter.route("GET", "/__control/fault", answered(controlRoute())),
+    HttpRouter.route("POST", "/__control/fault", answered(controlRoute())),
+    HttpRouter.route("DELETE", "/__control/fault", answered(controlRoute())),
+    HttpRouter.route("POST", "/api/v1/app-auth/mobile/google", tracked(signIn(), mobileInvalid)),
+    HttpRouter.route("POST", "/api/v1/app-auth/mobile/ack", tracked(acknowledge(), mobileInvalid)),
+    HttpRouter.route("GET", "/api/v1/eliza/google/status", tracked(googleStatus())),
     ...company("/api/v1/eliza/google/gmail", "/api/v1/eliza/google/calendar", "/api/v1/eliza/google/accounts", "google"),
     ...company("/api/v1/eliza/mail/:provider", "/api/v1/eliza/calendar/:provider", "/api/v1/eliza/mail/:provider/accounts"),
-    HttpRouter.route("POST", "/api/v1/eliza/connections/other", answered(connectOther())),
-    HttpRouter.route("GET", "/api/auth/session", answered(session())),
-    HttpRouter.route("POST", "/api/v1/eliza/connections/:provider/sessions", answered(startSession())),
-    HttpRouter.route("GET", "/api/v1/eliza/connections/sessions/:sessionId", answered(sessionOutcome())),
-    HttpRouter.route("DELETE", "/api/v1/eliza/connections/sessions/:sessionId", answered(closeSession())),
-    HttpRouter.route("POST", "/api/v1/chat/completions", answered(chat())),
-    HttpRouter.route("POST", "/api/v1/decisions", answered(decide())),
-    HttpRouter.route("POST", "/api/v1/voice/speech/session", answered(speechSession())),
-    HttpRouter.route("POST", "/api/v1/voice/speech/session/:sessionId/revoke", answered(speechRevoke())),
-    HttpRouter.route("GET", "/api/v1/voice/speech/ws", answered(speechRelay())),
-    HttpRouter.route("GET", googleConsentPath, answered(googlePage())),
-    HttpRouter.route("POST", googleConsentPath, answered(googleAuthorize())),
-    HttpRouter.route("POST", "/token", answered(googleToken())),
-    HttpRouter.route("GET", "/oauth2/v3/userinfo", answered(googleIdentity())),
-    HttpRouter.route("GET", googleCallbackPath, answered(googleCallback())),
-    HttpRouter.route("GET", googleGmail, answered(gmailList())),
-    HttpRouter.route("GET", `${googleGmail}/:message`, answered(gmailRead())),
-    HttpRouter.route("GET", `${googleCalendar}/:calendar/events`, answered(googleCalendarList())),
-    HttpRouter.route("POST", `${googleCalendar}/:calendar/events`, answered(googleCalendarInsert())),
-    HttpRouter.route("GET", "/fake/signin/:sessionId", answered(signInPage())),
-    HttpRouter.route("POST", "/fake/signin/:sessionId", answered(choose())),
-    HttpRouter.route("POST", "/fake/gmail/incoming", answered(receiveMail())),
-    HttpRouter.route("GET", "/api/v1/eliza/google/gmail/inbox-v1/arrival", answered(inboxArrival())),
-    HttpRouter.route("POST", "/fake/expire", answered(expire())),
-    HttpRouter.route("POST", "/fake/outage", answered(outage())),
-    HttpRouter.route("POST", "/fake/chat/script", answered(script())),
-    HttpRouter.route("GET", "/fake/account", answered(inspect()))
+    HttpRouter.route("POST", "/api/v1/eliza/connections/other", tracked(connectOther())),
+    HttpRouter.route("GET", "/api/auth/session", tracked(session())),
+    HttpRouter.route("POST", "/api/v1/eliza/connections/:provider/sessions", tracked(startSession())),
+    HttpRouter.route("GET", "/api/v1/eliza/connections/sessions/:sessionId", tracked(sessionOutcome())),
+    HttpRouter.route("DELETE", "/api/v1/eliza/connections/sessions/:sessionId", tracked(closeSession())),
+    HttpRouter.route("POST", "/api/v1/chat/completions", tracked(chat())),
+    HttpRouter.route("POST", "/api/v1/decisions", tracked(decide())),
+    HttpRouter.route("POST", "/api/v1/voice/speech/session", tracked(speechSession())),
+    HttpRouter.route("POST", "/api/v1/voice/speech/session/:sessionId/revoke", tracked(speechRevoke())),
+    HttpRouter.route("GET", "/api/v1/voice/speech/ws", tracked(speechRelay())),
+    HttpRouter.route("GET", googleConsentPath, tracked(googlePage())),
+    HttpRouter.route("POST", googleConsentPath, tracked(googleAuthorize())),
+    HttpRouter.route("POST", "/token", tracked(googleToken())),
+    HttpRouter.route("GET", "/oauth2/v3/userinfo", tracked(googleIdentity())),
+    HttpRouter.route("GET", googleCallbackPath, tracked(googleCallback())),
+    HttpRouter.route("GET", googleGmail, tracked(gmailList())),
+    HttpRouter.route("GET", `${googleGmail}/:message`, tracked(gmailRead())),
+    HttpRouter.route("GET", `${googleCalendar}/:calendar/events`, tracked(googleCalendarList())),
+    HttpRouter.route("POST", `${googleCalendar}/:calendar/events`, tracked(googleCalendarInsert())),
+    HttpRouter.route("GET", "/fake/signin/:sessionId", tracked(signInPage())),
+    HttpRouter.route("POST", "/fake/signin/:sessionId", tracked(choose())),
+    HttpRouter.route("POST", "/fake/gmail/incoming", tracked(receiveMail())),
+    HttpRouter.route("GET", "/api/v1/eliza/google/gmail/inbox-v1/arrival", tracked(inboxArrival())),
+    HttpRouter.route("POST", "/fake/expire", tracked(expire())),
+    HttpRouter.route("POST", "/fake/outage", tracked(outage())),
+    HttpRouter.route("POST", "/fake/chat/script", tracked(script())),
+    HttpRouter.route("GET", "/fake/account", tracked(inspect()))
   ] as const
 }
 
@@ -1408,12 +1504,12 @@ export function cloud(site: string) {
       "X-PAYMENT-RESPONSE", "X-PAYMENT-STATUS", "X-Steward-Tenant", "X-Eliza-CSRF", "X-Cli-Session-Verifier", "Idempotency-Key", "If-Match", "X-Content-SHA256",
       "X-Content-Length", "X-Storage-Object-Key", "X-Storage-Prefix", "X-Storage-Recursive", "X-Affiliate-Code", "X-ElizaOS-Client-Id", "X-Eliza-Client-Id",
       "X-ElizaOS-UI-Language", "X-Eliza-UI-Language", "X-ElizaOS-Turn-Correlation", "X-ElizaOS-Turn-Attempt", "Traceparent", "Tracestate", "X-Eliza-Trace-Id",
-      "X-Eliza-Telemetry"
+      "X-Eliza-Telemetry", "X-Vibestack-Namespace"
     ],
     exposedHeaders: [
       "Retry-After", "Server-Timing", "X-Request-ID", "X-Eliza-Trace-Id", "X-Eliza-Preforward-Ms", "X-Eliza-Auth-Trace", "X-Eliza-Inference-Path",
       "X-Eliza-Provider-Request-Id", "X-Eliza-Stream-Scope-Ms", "X-Eliza-Stream-Body-Ms", "X-Eliza-Stream-Parse-Ms", "X-Eliza-Stream-Bridge-Ms",
-      "X-Eliza-TTS-Provider", "X-Eliza-TTS-Speed", "X-Eliza-TTS-Timing"
+      "X-Eliza-TTS-Provider", "X-Eliza-TTS-Speed", "X-Eliza-TTS-Timing", "X-Vibestack-Namespace"
     ]
   })
   return Layer.mergeAll(HttpRouter.addAll(store(site)), HttpRouter.middleware(cors, { global: true }))

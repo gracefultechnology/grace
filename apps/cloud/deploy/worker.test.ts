@@ -16,6 +16,8 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { expect } from "vitest";
 import { hashAssetDirectory, resolveStage } from "vibestack/alchemy";
+import { createEmulatorControlClient } from "vibestack/emulate";
+import { armRedisCommandFault, startRedisRestEmulator } from "../test/emulators/redis-rest.ts";
 
 const cloudDir = path.resolve(import.meta.dirname, "..");
 const workerBundlePath = path.join(cloudDir, "dist/bundle/worker.mjs");
@@ -268,36 +270,17 @@ test('retire prepaid speech and chat after preserving each account’s receipts 
     INSERT INTO cached_service_tickets VALUES ('a','customer','chat','${requests}chat:${hello}','{"kind":"known","actual":9}',1,1),
       ('b','customer','tts','${requests}tts:${speak}','{"kind":"release"}',NULL,NULL),
       ('c','customer','stt','${namespace}speech:session:6d4cfe57-163f-445d-a55e-1cb07e213d9c:1:stt','{"kind":"known","actual":4}',1,1)`);
-  let stopInterrupted = false;
-  const rest = http.createServer(async (request, response) => {
-    try {
-      if (request.headers.authorization !== "Bearer fixture") throw new Error("Invalid fixture token");
-      const chunks: Buffer[] = [];
-      for await (const chunk of request) chunks.push(Buffer.from(chunk));
-      const args: unknown = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-      if (!Array.isArray(args) || !args.every((arg): arg is string | number => typeof arg === "string" || typeof arg === "number")) throw new Error("Invalid Redis command");
-      if (stopInterrupted && args[0] === "EVAL") {
-        stopInterrupted = false;
-        response.writeHead(503).end();
-        return;
-      }
-      response.writeHead(200, { "content-type": "application/json" });
-      response.end(JSON.stringify({ result: await cache.command(args) }));
-    } catch {
-      response.writeHead(500);
-      response.end();
-    }
-  });
-  yield* Effect.addFinalizer(() => Effect.promise(() => new Promise<void>((resolve) => rest.close(() => resolve()))));
-  yield* Effect.promise(() => new Promise<void>((resolve) => rest.listen(0, "127.0.0.1", resolve)));
-  const address = rest.address();
-  if (!address || typeof address === "string") throw new Error("Missing fixture cache port");
+  const rest = yield* Effect.acquireRelease(
+    Effect.promise(() => startRedisRestEmulator({ token: "fixture", execute: (args) => cache.command(args) })),
+    (emulator) => Effect.promise(() => emulator.stop()),
+  );
+  const restControl = createEmulatorControlClient(rest.origin);
   const inventory = path.join(directory, "receipt-keys");
   const marker = namespace + "inventory:epoch-a:paused";
   fs.writeFileSync(inventory, [marker + ":begin", requests + "tts:" + retry, marker + ":complete", ""].join("\n"), { mode: 0o600 });
   const cutover = (...args: readonly string[]) => promisify(execFile)(process.execPath, ["dist/src/migrate.js", ...args], {
     cwd: cloudDir, env: { ...process.env, CLOUD_ENVIRONMENT: "staging", DATABASE_URL: pg.url,
-      INFERENCE_CACHE_REST_URL: `http://127.0.0.1:${address.port}`, INFERENCE_CACHE_REST_TOKEN: "fixture" },
+      INFERENCE_CACHE_REST_URL: rest.origin, INFERENCE_CACHE_REST_TOKEN: "fixture" },
   });
   yield* Effect.promise(() => cache.command(["SET", namespace + "ledger", "epoch-a"]));
   yield* Effect.promise(() => cache.command(["SET", namespace + "sealed", "epoch-a"]));
@@ -313,7 +296,7 @@ test('retire prepaid speech and chat after preserving each account’s receipts 
   const late = "INSERT INTO cached_service_tickets(hold_key,organization_id,service) VALUES ('late','customer','chat')";
   pg.sql("BEGIN; " + late + "; ROLLBACK");
   yield* Effect.promise(() => cache.command(["SET", namespace + "ledger", "epoch-a"]));
-  stopInterrupted = true;
+  yield* Effect.promise(() => armRedisCommandFault(rest.origin, { command: "EVAL", status: 503, remaining: 1 }));
   yield* Effect.promise(() => expect(pause()).rejects.toThrow());
   expect(() => pg.sql(late)).toThrow();
   yield* Effect.promise(pause);
@@ -333,4 +316,6 @@ test('retire prepaid speech and chat after preserving each account’s receipts 
   expect(yield* Effect.promise(() => cache.command(["HGET", legacyInferenceReplayKey(cache, "customer", "inference"), hello]))).toBe("chargeable");
   expect(yield* Effect.promise(() => cache.command(["HMGET", legacyInferenceReplayKey(cache, "customer", "speech"), speak, retry]))).toEqual(["free", "chargeable"]);
   expect(yield* Effect.promise(() => cache.command(["EXISTS", legacyInferenceReplayKey(cache, "someone-else", "speech")]))).toBe(0);
+  const recorded = yield* Effect.promise(() => restControl.requests({ method: "POST", path: "/" }));
+  expect(recorded.length).toBeGreaterThan(0);
 })), 150_000);

@@ -1,0 +1,95 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "service": "autoconfig",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "VITE_GRACE_MAIL_DISCOVERY_ORIGIN",
+      "docsUrl": "https://wiki.mozilla.org/Thunderbird:Autoconfiguration:ConfigFileFormat",
+      "files": [
+        "apps/app/test/emulators/autoconfig.ts"
+      ],
+      "status": "unverified",
+      "contractHash": "8514623b00de3c410f0fbc7ebb87fbfc8d2b14a2847e5a401b161e7b64070893",
+      "notes": "Tier-0 vibestack/emulate server for Mozilla Thunderbird ISPDB and host/.well-known mail autoconfig XML."
+    },
+    {
+      "service": "dns",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "VITE_GRACE_MAIL_DISCOVERY_ORIGIN",
+      "docsUrl": "https://developers.google.com/speed/public-dns/docs/doh/json",
+      "files": [
+        "apps/app/test/emulators/autoconfig.ts"
+      ],
+      "status": "unverified",
+      "contractHash": "8514623b00de3c410f0fbc7ebb87fbfc8d2b14a2847e5a401b161e7b64070893",
+      "notes": "Tier-0 vibestack/emulate server for Google DoH JSON SRV resolution (_imaps._tcp and _submission._tcp)."
+    },
+    {
+      "service": "google",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "VITE_GRACE_CLOUD_API_ORIGIN",
+      "docsUrl": "https://developers.google.com/identity/protocols/oauth2",
+      "files": [
+        "apps/app/test/emulators/cloud.ts",
+        "apps/app/test/cloud.vibe"
+      ],
+      "status": "unverified",
+      "contractHash": "2bd48c026a19de8337c3f69d7d57b1feb37fffc4e298905746850a1825b25227",
+      "notes": "Google OAuth consent/token/userinfo, Gmail API, and Calendar API routes backed by vibestack/emulate control plane."
+    },
+    {
+      "service": "graceforseniors",
+      "kind": "ws",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "VITE_GRACE_CLOUD_API_ORIGIN",
+      "docsUrl": "https://api.graceforseniors.com",
+      "files": [
+        "apps/app/test/emulators/cloud.ts",
+        "apps/app/test/cloud.vibe"
+      ],
+      "status": "unverified",
+      "contractHash": "2bd48c026a19de8337c3f69d7d57b1feb37fffc4e298905746850a1825b25227",
+      "notes": "Grace / Eliza Cloud HTTP, SSE chat completions, decisions, mail/calendar proxy, and voice WebSocket emulator with /__control/* plane."
+    },
+    {
+      "service": "redis-rest",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "INFERENCE_CACHE_REST_URL",
+      "docsUrl": "https://upstash.com/docs/redis/features/restapi",
+      "files": [
+        "apps/cloud/test/emulators/redis-rest.ts"
+      ],
+      "status": "unverified",
+      "contractHash": "d38be193d33382a8ef422a2bee6a3830e67c678196078ccde730b1baf0e572b3",
+      "notes": "Tier-0 vibestack/emulate server for Upstash/Redis REST inference cache commands and cutover fault injection."
+    },
+    {
+      "service": "stripe",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "GRACE_STRIPE_BASE_URL",
+      "docsUrl": "https://docs.stripe.com/api/checkout/sessions",
+      "files": [
+        "apps/app/test/emulators/stripe.ts"
+      ],
+      "status": "unverified",
+      "contractHash": "f867a9d4a29ee084e60eeb30a1b6dd0b6f071445f1dd59aa08478675448d19ed",
+      "notes": "Tier-0 vibestack/emulate server for Stripe Checkout sessions, Billing Portal sessions, and HMAC-signed webhooks."
+    }
+  ],
+  "ignoreHosts": [
+    "connectivitycheck.gstatic.com",
+    "demowebshop.tricentis.com",
+    "katalon-demo-cura.herokuapp.com",
+    "mock.health"
+  ],
+  "ignoreDirs": [
+    "packages/cli/src/lib",
+    "vibestack"
+  ]
+}

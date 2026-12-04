@@ -1,0 +1,203 @@
+// @vitest-environment happy-dom
+// spec/app/accounts.md, "Mail settings can be looked up from her address, and fill the form for her to check"; spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"; spec/app/conversation.md, "Story: Talk or type without losing the conversation"
+import { assert, it } from "@effect/vitest"
+import * as KeyValueStore from "effect/persistence/KeyValueStore"
+import { inject } from "vitest"
+import { createEmulatorControlClient, NAMESPACE_HEADER } from "vibestack/emulate"
+import policy from "../../agent/policy.json" with { type: "json" }
+import { Machine as Accounts } from "../../gen/app__accounts.effect.vibe"
+import { machine as setupMachine } from "../../gen/app__setup.effect.vibe"
+import { machine as workspaceMachine, Machine as Workspaces } from "../../gen/app__workspace.effect.vibe"
+import { accounts, MailDiscovery, signIns, SignIns } from "../../src/accounts.vibe"
+import { sentBy } from "../../src/actors.auth.vibe"
+import { instances } from "../../src/instances.vibe"
+import { signStripeWebhook } from "./index.ts"
+
+const cloud = inject("cloud")
+const mailDiscovery = inject("mailDiscovery")
+const stripe = inject("stripe")
+
+const CheckoutSession = Schema.Struct({
+  id: Schema.String,
+  status: Schema.String,
+  payment_status: Schema.String,
+  url: Schema.String,
+  subscription: Schema.NullOr(Schema.String),
+})
+const PortalSession = Schema.Struct({ id: Schema.String, url: Schema.String })
+const WebhookEnvelope = Schema.Struct({
+  ok: Schema.Literal(true),
+  header: Schema.Literal("stripe-signature"),
+  webhook: Schema.Struct({ id: Schema.String, type: Schema.String, payload: Schema.String, signature: Schema.String }),
+})
+const CloudState = Schema.Struct({ accounts: Schema.Number, googleRequests: Schema.Array(Schema.String), speechSessions: Schema.Number, turns: Schema.Number })
+const SignedInCredential = Schema.Struct({ credentialId: Schema.String, secret: Schema.String, code: Schema.String })
+
+function postJson(url: string, headers: Readonly<Record<string, string>>, body?: object) {
+  return tryPromise(async () => {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: body === undefined ? headers : { "content-type": "application/json", ...headers },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    })
+    return response.json()
+  })
+}
+
+function discoveryTestLayer(origin: string) {
+  const storage = Layer.provideMerge(accounts, KeyValueStore.layerMemory)
+  const core = Layer.mergeAll(storage, workspaceMachine(), setupMachine())
+  const shelf = Layer.provideMerge(instances, core)
+  const opened = Layer.provideMerge(
+    Layer.effectDiscard(effect {
+      const workspace = try Workspaces
+      try Effect.orDie(workspace.send({ type: "changeLifecycle", lifecycle: "StartupSucceeded" }, sentBy("Host")))
+      try Effect.orDie(workspace.send({ type: "chooseSettingsPage", page: "EmailCalendarSettings" }, sentBy("Person")))
+    }),
+    shelf,
+  )
+  return Layer.provideMerge(signIns, Layer.merge(opened, Layer.succeed(MailDiscovery, { origin })))
+}
+
+effect function lookUpDomain(domain: string) {
+  const registry = try Accounts
+  const flows = try SignIns
+  const submitted = try registry.send({ type: "submitOther", domain }, sentBy("AccountPerson"))
+  try registry.send({ type: "otherResult", check: { attempt: submitted.signIn.attempt, outcome: "OtherNeedsServers", address: `owner@${domain}` }, name: "", fromName: "" }, sentBy("AccountConnector"))
+  try flows.lookUp()
+  const { lookup, incoming, outgoing } = (try registry.get()).signIn
+  return { lookup, incoming, outgoing }
+}
+
+it.live('Mail settings can be looked up from her address, and fill the form for her to check (spec/app/accounts.md, "Mail settings can be looked up from her address, and fill the form for her to check")', () => effect {
+  const control = createEmulatorControlClient(mailDiscovery)
+  try tryPromise(() => control.reset())
+  provide discoveryTestLayer(mailDiscovery) {
+    const registry = try Accounts
+    try registry.send({ type: "chooseProvider", provider: "OtherEmail" }, sentBy("AccountPerson"))
+    const riverview = try lookUpDomain("riverview.net")
+
+    try registry.send({ type: "goBack" }, sentBy("AccountPerson"))
+    const srv = try lookUpDomain("srv-mail.test")
+
+    try tryPromise(() => control.armFault({ method: "GET", path: "/thunderbird/v1.1/*", status: 503, remaining: 1 }))
+    try registry.send({ type: "goBack" }, sentBy("AccountPerson"))
+    const faulted = try lookUpDomain("riverview.net")
+
+    const recorded = try tryPromise(() => control.requests({ method: "GET" }))
+    try tryPromise(() => control.reset())
+
+    try Effect.try(() => assert.deepStrictEqual({
+      riverview,
+      srv,
+      faulted,
+      sawThunderbird: recorded.some((r) => r.path === "/thunderbird/v1.1/riverview.net"),
+      sawDnsSrv: recorded.some((r) => r.path === "/dns/resolve" && r.query.name === "_imaps._tcp.srv-mail.test"),
+    }, {
+      riverview: { lookup: "LookupFound", incoming: "mail.riverview.net", outgoing: "smtp.riverview.net" },
+      srv: { lookup: "LookupFound", incoming: "imap.srv-mail.test", outgoing: "smtp.srv-mail.test" },
+      faulted: { lookup: "LookupMissed", incoming: "", outgoing: "" },
+      sawThunderbird: true,
+      sawDnsSrv: true,
+    }))
+  }
+})
+
+it.live('Sign in to Grace and manage my subscription: Stripe checkout, portal, webhooks, faults, and namespace isolation (spec/app/setup.md, "Story: Sign in to Grace and manage my subscription")', () => effect {
+  const nsA = "stripe-journey-a"
+  const nsB = "stripe-journey-b"
+  const controlA = createEmulatorControlClient(stripe, nsA)
+  const controlB = createEmulatorControlClient(stripe, nsB)
+  try tryPromise(() => controlA.reset())
+  try tryPromise(() => controlB.reset())
+
+  const checkoutPayload = { customer: "cus_grace_1", mode: "subscription", success_url: "https://app.grace.test/#paid", cancel_url: "https://app.grace.test/#canceled" }
+  const first = try Schema.decodeUnknownEffect(CheckoutSession)(try postJson(`${stripe}/v1/checkout/sessions`, { "idempotency-key": "idem-1", [NAMESPACE_HEADER]: nsA }, checkoutPayload))
+  const replayed = try Schema.decodeUnknownEffect(CheckoutSession)(try postJson(`${stripe}/v1/checkout/sessions`, { "idempotency-key": "idem-1", [NAMESPACE_HEADER]: nsA }, checkoutPayload))
+  const pageStatus = (try tryPromise(() => fetch(first.url, { headers: { [NAMESPACE_HEADER]: nsA } }))).status
+  const completed = try Schema.decodeUnknownEffect(CheckoutSession)(try postJson(`${first.url}/complete`, { accept: "application/json", [NAMESPACE_HEADER]: nsA }))
+  const completedAgain = try Schema.decodeUnknownEffect(CheckoutSession)(try postJson(`${first.url}/complete`, { accept: "application/json", [NAMESPACE_HEADER]: nsA }))
+  const foreignRead = (try tryPromise(() => fetch(`${stripe}/v1/checkout/sessions/${first.id}`, { headers: { [NAMESPACE_HEADER]: nsB } }))).status
+
+  const portal = try Schema.decodeUnknownEffect(PortalSession)(try postJson(`${stripe}/v1/billing_portal/sessions`, { [NAMESPACE_HEADER]: nsA }, { customer: "cus_grace_1", return_url: "https://app.grace.test/#account" }))
+  const portalStatus = (try tryPromise(() => fetch(portal.url, { headers: { [NAMESPACE_HEADER]: nsA } }))).status
+
+  const timestamp = 1795640000
+  const webhook = try Schema.decodeUnknownEffect(WebhookEnvelope)(try postJson(`${stripe}/__control/webhook`, { [NAMESPACE_HEADER]: nsA }, { type: "checkout.session.completed", timestamp, data: { id: first.id } }))
+  const expectedSig = signStripeWebhook(webhook.webhook.payload, "whsec_grace_fixture_secret", timestamp)
+
+  try tryPromise(() => controlA.armFault({ method: "POST", path: "/v1/billing_portal/sessions", status: 429, retryAfter: 3, remaining: 1 }))
+  const throttled = try tryPromise(() => fetch(`${stripe}/v1/billing_portal/sessions`, {
+    method: "POST",
+    headers: { "content-type": "application/json", [NAMESPACE_HEADER]: nsA },
+    body: JSON.stringify({ customer: "cus_grace_1" }),
+  }))
+  const requestsA = try tryPromise(() => controlA.requests())
+  try tryPromise(() => controlA.reset())
+  try tryPromise(() => controlB.reset())
+
+  try Effect.try(() => assert.deepStrictEqual({
+    idempotent: first.id === replayed.id,
+    pageStatus,
+    completed: { status: completed.status, paid: completed.payment_status, sameSubscription: completed.subscription !== null && completed.subscription === completedAgain.subscription },
+    foreignRead,
+    portalStatus,
+    signatureMatches: webhook.webhook.signature === expectedSig,
+    throttled: { status: throttled.status, retryAfter: throttled.headers.get("retry-after") },
+    recordedCount: requestsA.length > 0,
+  }, {
+    idempotent: true,
+    pageStatus: 200,
+    completed: { status: "complete", paid: "paid", sameSubscription: true },
+    foreignRead: 404,
+    portalStatus: 200,
+    signatureMatches: true,
+    throttled: { status: 429, retryAfter: "3" },
+    recordedCount: true,
+  }))
+})
+
+it.live('Talk or type without losing the conversation: Grace Cloud control plane enforces namespace isolation, request logging, faults, and reset (spec/app/conversation.md, "Story: Talk or type without losing the conversation")', () => effect {
+  const nsA = "cloud-iso-a"
+  const nsB = "cloud-iso-b"
+  const controlA = createEmulatorControlClient(cloud, nsA)
+  const controlB = createEmulatorControlClient(cloud, nsB)
+  try tryPromise(() => controlA.reset())
+  try tryPromise(() => controlB.reset())
+
+  const binding = { clientId: "grace-test", environment: "test", redirectUri: "grace://auth" }
+  const codeVerifier = "v".repeat(43)
+  const steward = { clientId: "steward-test", challengeId: "c".repeat(43), idToken: "t".repeat(20), codeVerifier }
+  const signedIn = try Schema.decodeUnknownEffect(SignedInCredential)(try postJson(`${cloud}/api/v1/app-auth/mobile/google`, { [NAMESPACE_HEADER]: nsA }, { ...binding, state: "state", codeVerifier, steward, serverAuthCode: "server-auth-code" }))
+  try postJson(`${cloud}/api/v1/app-auth/mobile/ack`, { [NAMESPACE_HEADER]: nsA }, { ...binding, state: "state", codeVerifier, ...signedIn })
+
+  const crossNamespaceStatus = (try tryPromise(() => fetch(`${cloud}/api/auth/session`, {
+    headers: { authorization: `Bearer ${signedIn.secret}`, [NAMESPACE_HEADER]: nsB },
+  }))).status
+  const stateBefore = try Schema.decodeUnknownEffect(CloudState)(try tryPromise(() => controlA.state()))
+
+  try tryPromise(() => controlA.armFault({ method: "POST", path: "/api/v1/chat/completions", status: 503, retryAfter: 2, remaining: 1 }))
+  const chatBody = JSON.stringify({ model: policy.model, messages: [{ role: "user", content: "Hello Grace." }], stream: false })
+  const chatHeaders = { "content-type": "application/json", authorization: `Bearer ${signedIn.secret}`, [NAMESPACE_HEADER]: nsA }
+  const faultedChat = try tryPromise(() => fetch(`${cloud}/api/v1/chat/completions`, { method: "POST", headers: chatHeaders, body: chatBody }))
+  const recoveredChat = (try tryPromise(() => fetch(`${cloud}/api/v1/chat/completions`, { method: "POST", headers: chatHeaders, body: chatBody }))).status
+  const recordedA = try tryPromise(() => controlA.requests({ path: "/api/v1/chat/completions" }))
+  try tryPromise(() => controlA.reset())
+  const stateAfter = try Schema.decodeUnknownEffect(CloudState)(try tryPromise(() => controlA.state()))
+
+  try Effect.try(() => assert.deepStrictEqual({
+    crossNamespaceStatus,
+    accountsBefore: stateBefore.accounts,
+    faulted: { status: faultedChat.status, retryAfter: faultedChat.headers.get("retry-after") },
+    recoveredChat,
+    recordedChatCalls: recordedA.length,
+    accountsAfterReset: stateAfter.accounts,
+  }, {
+    crossNamespaceStatus: 401,
+    accountsBefore: 1,
+    faulted: { status: 503, retryAfter: "2" },
+    recoveredChat: 200,
+    recordedChatCalls: 2,
+    accountsAfterReset: 0,
+  }))
+})
