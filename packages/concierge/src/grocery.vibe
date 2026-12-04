@@ -20,6 +20,7 @@ import {
   type OrderPhase,
   Rejected as GroceryRejected,
   type ArrivalAnswer,
+  Schemas,
   type SecretClinicalNote,
   type SubstitutionPolicy,
   canBuildReviewableCart,
@@ -71,7 +72,7 @@ export type BuildGroceryCartRequest = {
   readonly totalKnown: boolean
   readonly restricted: boolean
   readonly deliveryNote: string
-  readonly clinicalNote: SecretClinicalNote
+  readonly clinicalNote: string
   readonly by: Sender<GroceryActor>
 }
 
@@ -190,7 +191,7 @@ export const groceryFromMachine = Layer.effect(
               totalKnown: req.totalKnown,
               restricted: req.restricted,
               deliveryNote,
-              clinicalNote: req.clinicalNote,
+              clinicalNote: Schema.decodeUnknownSync(Schemas.SecretClinicalNote)(req.clinicalNote),
             }
             const current = try groceryMachine.get()
             if (canBuildReviewableCart(current, req.id, req.kind, req.channel, req.itemCount, req.totalCents, req.totalKnown, req.restricted, deliveryNote, req.by)) {

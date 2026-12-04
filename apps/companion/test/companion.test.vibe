@@ -22,6 +22,7 @@ import {
 import { gettingThereFor } from "../gen/companion__sharedCalendar.effect.vibe"
 import { canChangeCarePlanMode, needsShown, nothingNeedsYou, shownWord } from "../gen/companion__todayDigest.effect.vibe"
 import { alertLine, alertOf, callsHerFor, homePaused, personOf, statusOf } from "../gen/shared__careCircle.effect.vibe"
+import { Schemas as NotificationSchemas } from "../gen/companion__notifications.effect.vibe"
 import { sentBy } from "../src/actors.auth.vibe"
 import {
   BillCoSignStore,
@@ -695,7 +696,7 @@ it.effect(
         try circle.send({ type: "reportHomeHazard", kind: "GasSmell" }, sentBy("SeniorOwner"))
         try today.send({ type: "raiseNeed", kind: "HazardNeed", refId: "hazard-1", atMin: 581 }, sentBy("CloudRelay"))
         try notify.send(
-          { type: "sendAlertPush", eventId: "ev-home", source: "HomeHazard", atMin: 581, alertNumber: 1, phiSnippet: "gas" },
+          { type: "sendAlertPush", eventId: "ev-home", source: "HomeHazard", atMin: 581, alertNumber: 1, phiSnippet: Schema.decodeUnknownSync(NotificationSchemas.SecretPhiSnippet)("gas") },
           sentBy("EnclaveNotifier"),
         )
         try shell.confirmAlertPushArrived("ev-home")

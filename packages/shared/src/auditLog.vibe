@@ -4,6 +4,7 @@ import {
   Machine,
   machine,
   Rejected,
+  Schemas,
   type admits,
   minRetentionDays,
   type AuditActor,
@@ -47,7 +48,7 @@ export interface AppendAuditInput {
   readonly category: AuditCategory
   readonly resultKind: AuditResultKind
   readonly actionCode: string
-  readonly rawPayload?: SecretAuditPayload
+  readonly rawPayload?: string
   readonly by: By<"appendAudit">
 }
 
@@ -101,7 +102,7 @@ export const createAuditLogLive = (
                       category: input.category,
                       resultKind: input.resultKind,
                       actionCode,
-                      rawPayload: "",
+                      rawPayload: Schema.decodeUnknownSync(Schemas.SecretAuditPayload)(""),
                     },
                     input.by,
                   )

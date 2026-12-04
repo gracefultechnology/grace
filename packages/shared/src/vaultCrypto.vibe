@@ -4,6 +4,7 @@ import {
   Machine,
   machine,
   Rejected,
+  Schemas,
   type admits,
   canCompleteExecutorRecovery,
   canStoreVaultItem,
@@ -86,7 +87,7 @@ export service VaultCryptoService {
   storeSealedItem(
     itemId: string,
     origin: string,
-    plaintextSecret: SecretVaultItem,
+    plaintextSecret: string,
     householdKek: Uint8Array,
     by: By<"storeVaultItem">,
   ): StoredVaultItemResult!(Rejected | VaultCryptoError)
@@ -158,7 +159,10 @@ export const createVaultCryptoLive = (backend: CryptoBackend, start?: SharedVaul
               effect {
                 const current = try m.get()
                 if (!canStoreVaultItem(current, by)) {
-                  const rejectedStep = try m.send({ type: "storeVaultItem", secretPayload: "" }, by)
+                  const rejectedStep = try m.send(
+                    { type: "storeVaultItem", secretPayload: Schema.decodeUnknownSync(Schemas.SecretVaultItem)("") },
+                    by,
+                  )
                   throw new VaultCryptoError({ reason: `Unexpected authorization state: ${rejectedStep.state.lastActionSummary}` })
                 }
                 const plainBytes = utf8ToBytes(plaintextSecret)
@@ -177,7 +181,10 @@ export const createVaultCryptoLive = (backend: CryptoBackend, start?: SharedVaul
                   sync(() => zeroize(plainBytes)),
                 )
                 const opaqueRef = sealed.ciphertextHex.length > 0 ? sealed.ciphertextHex : sealed.authTagHex
-                const step = try m.send({ type: "storeVaultItem", secretPayload: opaqueRef }, by)
+                const step = try m.send(
+                  { type: "storeVaultItem", secretPayload: Schema.decodeUnknownSync(Schemas.SecretVaultItem)(opaqueRef) },
+                  by,
+                )
                 return { step, sealed }
               },
             ),

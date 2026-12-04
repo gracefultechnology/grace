@@ -17,6 +17,7 @@ import {
   type RideQuote,
   type Rides,
   type RiderPhone,
+  Schemas,
   type SecretMedicalNote,
   type TripPurpose,
   type VendorRideEvent,
@@ -72,7 +73,7 @@ export type PrepareRideRequest = {
   readonly returnMode: ReturnMode
   readonly returnAtMin: number
   readonly driverNote: string
-  readonly medicalNote: SecretMedicalNote
+  readonly medicalNote: string
   readonly by: Sender<RideActor>
 }
 
@@ -179,7 +180,7 @@ export const ridePlanningFromMachine = Layer.effect(
               returnMode: req.returnMode,
               returnAtMin: req.returnAtMin,
               driverNote,
-              medicalNote: req.medicalNote,
+              medicalNote: Schema.decodeUnknownSync(Schemas.SecretMedicalNote)(req.medicalNote),
             },
             req.by,
           ),

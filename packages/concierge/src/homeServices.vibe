@@ -19,6 +19,7 @@ import {
   type ProAsk,
   type ProSource,
   Rejected as HomeServicesRejected,
+  Schemas,
   type SecretHomeAddress,
   type Services,
   type ServicesGlance,
@@ -127,7 +128,7 @@ export service HomeServicesService {
   static readonly key = "@repo/concierge/HomeServicesService"
   state(): Services!!
   glance(): ServicesGlance!!
-  setUpServices(homeAddress: SecretHomeAddress, by: Sender<HomeActor>): Services!HomeServicesRejected
+  setUpServices(homeAddress: string, by: Sender<HomeActor>): Services!HomeServicesRejected
   setServiceCap(serviceCapCents: number, askEveryTime: boolean, by: Sender<HomeActor>): Services!HomeServicesRejected
   addTrustedPro(proId: string, by: Sender<HomeActor>): Services!HomeServicesRejected
   askForHelp(req: AskForHelpRequest): Services!(HomeServicesRejected | HomeServiceBoundaryBlocked)
@@ -176,8 +177,11 @@ export const homeServicesFromMachine = Layer.effect(
       effect glance() {
         return servicesGlance(try homeMachine.get())
       },
-      effect setUpServices(homeAddress: SecretHomeAddress, by: Sender<HomeActor>) {
-        return try send({ type: "setUpServices", homeAddress }, by)
+      effect setUpServices(homeAddress: string, by: Sender<HomeActor>) {
+        return try send(
+          { type: "setUpServices", homeAddress: Schema.decodeUnknownSync(Schemas.SecretHomeAddress)(homeAddress) },
+          by,
+        )
       },
       effect setServiceCap(serviceCapCents: number, askEveryTime: boolean, by: Sender<HomeActor>) {
         return try send({ type: "setServiceCap", serviceCapCents, askEveryTime }, by)

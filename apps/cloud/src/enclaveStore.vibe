@@ -1344,7 +1344,7 @@ effect function decodeVoiceCallRow(row: Readonly<Record<string, unknown>>): Pers
       conferenceBridged: readBool(row, "conference_bridged", false),
       voicemailLeft: readBool(row, "voicemail_left", false),
       voicemailMessage: readString(row, "voicemail_message"),
-      privatePhiContext: "",
+      privatePhiContext: outboundVoiceInitial.privatePhiContext,
       inboundRejectedCount: readInt(row, "inbound_rejected_count", 0),
       redialRoutedCount: readInt(row, "redial_routed_count", 0),
     },
