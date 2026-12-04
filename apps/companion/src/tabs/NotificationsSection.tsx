@@ -1,0 +1,56 @@
+// spec/companion/notifications.md, "Story: Get a push only when something needs me, and never her private details"; spec/companion/notifications.md, "Story: Tell Susan when a reminder isn't answered"
+import { Alert, SettingsSwitchRow, SignalBadge } from "@repo/ui";
+import type { CompanionNotifications } from "../../gen/companion__notifications.ts";
+import { useActionFeedback, useNotificationsSelector } from "../useCompanion.ts";
+
+const selectNotifications = (notifications: CompanionNotifications) => notifications;
+
+export function NotificationsSection() {
+  const notifications = useNotificationsSelector(selectNotifications);
+  const { error, run } = useActionFeedback();
+
+  return (
+    <section
+      aria-label="Notifications"
+      className="flex flex-col gap-3 rounded-card border border-border bg-card p-5 shadow-float"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="m-0 text-body font-bold text-foreground">Notifications</h2>
+        {notifications.heldPushes.length > 0 ? (
+          <SignalBadge tone="info" size="sm">
+            {notifications.heldPushes.length} held for quiet hours
+          </SignalBadge>
+        ) : null}
+      </div>
+
+      {error ? <Alert variant="caution">{error}</Alert> : null}
+
+      <div className="flex flex-col gap-2">
+        <SettingsSwitchRow
+          title="Quiet hours"
+          subtitle="Hold Needs you alerts until quiet hours end. Problems at home, her asks, and missed calls always come through."
+          checked={notifications.quietHoursActive}
+          onCheckedChange={(checked) => void run((shell) => shell.setQuietHours(checked))}
+        />
+        <SettingsSwitchRow
+          title="Missed reminders"
+          subtitle="Tell you when she hasn't answered a watched reminder"
+          checked={notifications.missedRemindersOn}
+          onCheckedChange={(checked) => void run((shell) => shell.setMissedReminders(checked))}
+        />
+        <SettingsSwitchRow
+          title="Ride and delivery updates"
+          subtitle="Send push alerts in addition to Home's Now card"
+          checked={notifications.rideUpdatesOn}
+          onCheckedChange={(checked) => void run((shell) => shell.setRideUpdates(checked))}
+        />
+      </div>
+
+      {notifications.watches.length > 0 ? (
+        <p className="m-0 text-detail text-muted-foreground">
+          Watching {notifications.watches.length} reminder{notifications.watches.length === 1 ? "" : "s"}.
+        </p>
+      ) : null}
+    </section>
+  );
+}

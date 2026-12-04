@@ -6,7 +6,17 @@ export function connectedAs(role: CaregiverRole): HouseholdSession {
   return {
     kind: "Connected",
     role,
-    areas: ["today", "circle", "vault", "documents", "calendar"],
+    areas: [
+      "today",
+      "circle",
+      "vault",
+      "documents",
+      "calendar",
+      "services",
+      "calling",
+      "media",
+      "notifications",
+    ],
   };
 }
 

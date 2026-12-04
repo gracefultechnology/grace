@@ -1,23 +1,55 @@
-// spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"; spec/companion/sharedCalendar.md, "Story: Let Margaret take anything off, and give a reason when deleting someone else's entry"
-import type { EventKind, Machine } from "../../gen/companion__sharedCalendar.effect.vibe"
+// spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"; spec/companion/sharedCalendar.md, "Story: See how Margaret gets to an appointment"; spec/companion/sharedCalendar.md, "Story: Let Margaret take anything off, and give a reason when deleting someone else's entry"; spec/companion/sharedCalendar.md, "Story: Sync my calendars while keeping my personal events private"
+import type { GettingThere, Recurrence, ReminderCategory } from "../../gen/app__calendar.effect.vibe"
+import {
+  canConnectExternalSync,
+  canSetGettingThere,
+  canSetGraceTells,
+  canSyncExternalItem,
+  type EventKind,
+  type ExternalProvider,
+  type ExternalVisibility,
+  type Machine as SharedCalendarMachine,
+  type SyncDirection,
+} from "../../gen/companion__sharedCalendar.effect.vibe"
+import {
+  rideForEvent,
+  type Machine as RidesMachine,
+} from "../../gen/concierge__ridePlanning.effect.vibe"
 import { EDITOR_ROLES, type HouseholdSession } from "../companionTypes.ts"
-import { actorFor } from "./session.vibe"
+import { actorFor, ensureAllowed } from "./session.vibe"
 
 interface CreateCalendarEventInput {
   readonly kind: EventKind
   readonly title: string
   readonly place: string
   readonly graceTells: boolean
+  readonly way?: GettingThere
+  readonly category?: ReminderCategory
+  readonly repeats?: Recurrence
+  readonly days?: readonly number[]
 }
 
-export function makeCalendarActions(session: HouseholdSession, calendar: Machine.Shape) {
+export function makeCalendarActions(
+  session: HouseholdSession,
+  calendar: SharedCalendarMachine.Shape,
+  rides: RidesMachine.Shape,
+) {
   return {
     effect createCalendarEvent(input: CreateCalendarEventInput) {
       const by = try actorFor(session, "calendar", EDITOR_ROLES)
       const title = input.title.trim()
       if (input.kind === "Reminder") {
+        const repeats = input.repeats ?? "Daily"
+        const days = repeats === "OnDays" ? [...(input.days ?? [])] : []
         try calendar.send(
-          { type: "createReminder", title, category: "Custom", repeats: "Daily", days: [], graceTells: input.graceTells },
+          {
+            type: "createReminder",
+            title,
+            category: input.category ?? "Custom",
+            repeats,
+            days,
+            graceTells: input.graceTells,
+          },
           by,
         )
         return
@@ -28,15 +60,50 @@ export function makeCalendarActions(session: HouseholdSession, calendar: Machine
           kind: input.kind,
           title,
           place: input.place.trim(),
-          way: "NotChosen",
+          way: input.way ?? "NotChosen",
           graceTells: input.graceTells,
         },
         by,
       )
     },
+    effect setGettingThere(way: GettingThere, eventRef?: string) {
+      const by = try actorFor(session, "calendar", EDITOR_ROLES)
+      const cal = try calendar.get()
+      const ref = eventRef && eventRef.trim() !== "" ? eventRef.trim() : cal.title
+      const rideLinked = rideForEvent(try rides.get(), ref) !== ""
+      try ensureAllowed(
+        canSetGettingThere(cal, way, rideLinked, by),
+        rideLinked ? "Cancel the linked ride before changing how she gets there." : "Can't change Getting there right now.",
+      )
+      try calendar.send({ type: "setGettingThere", way, rideLinked }, by)
+    },
+    effect setGraceTells(graceTells: boolean) {
+      const by = try actorFor(session, "calendar", EDITOR_ROLES)
+      try ensureAllowed(
+        canSetGraceTells(try calendar.get(), graceTells, by),
+        "Grace notice preference can't be changed after she responded.",
+      )
+      try calendar.send({ type: "setGraceTells", graceTells }, by)
+    },
     effect deleteCalendarEvent(reason: string) {
       const by = try actorFor(session, "calendar", EDITOR_ROLES)
       try calendar.send({ type: "deleteSharedEvent", reason: reason.trim() }, by)
+    },
+    effect connectExternalCalendar(provider: ExternalProvider, direction: SyncDirection) {
+      const by = try actorFor(session, "calendar", EDITOR_ROLES)
+      try ensureAllowed(
+        canConnectExternalSync(try calendar.get(), provider, direction, by),
+        "A calendar is already connected.",
+      )
+      try calendar.send({ type: "connectExternalSync", provider, direction }, by)
+    },
+    effect syncExternalCalendarItem(extId: string, visibility: ExternalVisibility) {
+      const by = try actorFor(session, "calendar", EDITOR_ROLES)
+      try ensureAllowed(
+        canSyncExternalItem(try calendar.get(), extId.trim(), visibility, by),
+        "Connect a calendar before syncing items.",
+      )
+      try calendar.send({ type: "syncExternalItem", extId: extId.trim(), visibility }, by)
     },
   }
 }
