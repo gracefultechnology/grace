@@ -141,7 +141,7 @@ pure def outcomeOf(went: CAL::OutcomeState, caregiverMarked: bool): CAL::Reminde
     who: if (went != CAL::Done and went != CAL::Skipped) CAL::NoOne else if (caregiverMarked) CAL::Caregiver else CAL::ThePerson }
 
 pure def canRecordOutcome(d: TodayDigest, seq: int, went: CAL::OutcomeState, caregiverMarked: bool, by: DigestActor): bool =
-  by == TabletHost and went != CAL::Pending and
+  by == TabletHost and went != CAL::Upcoming and
   d.entries.some(e => e.seqNum == seq and e.kind == ReminderItem and e.outcome != outcomeOf(went, caregiverMarked))
 
 pure def recordOutcome(d: TodayDigest, seq: int, went: CAL::OutcomeState, caregiverMarked: bool, by: DigestActor): TodayDigest = {
@@ -150,7 +150,7 @@ pure def recordOutcome(d: TodayDigest, seq: int, went: CAL::OutcomeState, caregi
 }
 
 pure def alwaysOutcomesAreRecorded(d: TodayDigest): bool =
-  d.entries.every(e => e.kind == ReminderItem implies (e.outcome.state == CAL::Pending iff e.outcome == CAL::noOutcome))
+  d.entries.every(e => e.kind == ReminderItem implies (e.outcome.state == CAL::Upcoming iff e.outcome == CAL::noOutcome))
 
 pure def lawEachOutcomeHasDistinctWords(left: CAL::OutcomeState, leftMarked: bool, right: CAL::OutcomeState, rightMarked: bool): bool =
   (CAL::companionWord(outcomeOf(left, leftMarked), true) == CAL::companionWord(outcomeOf(right, rightMarked), true)) iff
