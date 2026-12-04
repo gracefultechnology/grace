@@ -1,7 +1,8 @@
 // spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"; spec/app/setup.md, "An enrolled tablet offers one sign-in to update mail and calendar access"; spec/app/setup.md, "Google sign-in stays with the surface that started it"; spec/app/setup.md, "A supported email code can sign in on the tablet"; spec/app/setup.md, "Google mail and calendar access requires separate consent for the Grace account"
 import { sentBy } from "./actors.auth.vibe"
+import { sendBrowserCodeVerify, sendTabletCodeVerify } from "./accountAuth.egress.vibe"
 import {
-  type GoogleLink, type GraceAccount, accountDetails, accountDetailsShown, type GracePlan, type MailLeaseUpgradePhase, type TabletAccountDetails, type TabletMailAuthority, hasActiveSubscription, isTheRequestsOwnReturn, Machine as Setup, mayBeginMailLeaseUpgrade, mayCancelMailLeaseUpgrade, mayCleanupLegacySignIn, mayOfferGoogleLink, mayOpenBillingPortal, mayRedeemMembershipCode, mayStartCheckout, mayStartGoogleSignIn, mayUseTabletEmailCode, tabletAccount, tabletSignInConfirmed, webAccountId
+  type GoogleLink, type GraceAccount, accountDetails, accountDetailsShown, type GracePlan, type MailLeaseUpgradePhase, type SecretSignInCode, type TabletAccountDetails, type TabletMailAuthority, hasActiveSubscription, isTheRequestsOwnReturn, Machine as Setup, mayBeginMailLeaseUpgrade, mayCancelMailLeaseUpgrade, mayCleanupLegacySignIn, mayOfferGoogleLink, mayOpenBillingPortal, mayRedeemMembershipCode, mayStartCheckout, mayStartGoogleSignIn, mayUseTabletEmailCode, tabletAccount, tabletSignInConfirmed, webAccountId
 } from "../gen/app__setup.effect.vibe"
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
 import { checkoutFromResponse, normalizeSubscriptionCode, snapshotFromResponse, type BillingSnapshot } from "@elizaos/cloud"
@@ -91,7 +92,7 @@ type AccountOperation =
   | { kind: "sendCode"; provider: CodeProvider; address: string }
   | { kind: "redeemMembershipCode"; code: string; expectedAccountId: string }
   | { kind: "connectGoogle"; expectedEmail: string }
-  | { kind: "verifyCode"; provider: CodeProvider; address: string; code: string }
+  | { kind: "verifyCode"; provider: CodeProvider; address: string; code: SecretSignInCode }
 export type Operation = AccountOperation | UpgradeOperation
 type Transport = {
   request<P extends AccountRequest>(path: P, method: typeof accountRequests[P], body?: Record<string, string | boolean>): Response!unknown
@@ -153,9 +154,11 @@ export effect function browserSignInProviders() {
 
 export effect function browserCodeSignIn(operation: CodeSignIn) {
   const address: Record<string, string> = operation.provider === "email" ? { email: operation.address } : { phone: operation.address }
-  const phase = operation.kind === "sendCode" ? "send" : "verify"
-  const body = operation.kind === "sendCode" ? address : { ...address, code: operation.code }
-  try accepted(webTransport, `/api/auth/${operation.provider}/${phase}`, "POST", body)
+  if (operation.kind === "sendCode") {
+    try accepted(webTransport, `/api/auth/${operation.provider}/send`, "POST", address)
+    return
+  }
+  try sendBrowserCodeVerify((body) => accepted(webTransport, `/api/auth/${operation.provider}/verify`, "POST", body), address, operation.code)
 }
 
 effect function session(transport: Transport) {
@@ -404,7 +407,7 @@ export const graceAccount = (native: boolean, hasLocalConnector: boolean, plugin
         }
         const verify = plugin.verifySignInCode?.bind(plugin)
         if (verify === undefined) return false
-        const reply = try tryPromise(() => verify({ address: operation.address, code: operation.code }))
+        const reply = try tryPromise(() => sendTabletCodeVerify(verify, operation.address, operation.code))
         const verified = try Schema.decodeUnknownEffect(TabletCodeVerified)(reply)
         return verified.kind === "signedIn" && (try refresh()).tag === "GraceDeviceSignedIn"
       }

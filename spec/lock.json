@@ -34,7 +34,7 @@
       ],
       "Story: Connect the email I already use / Nothing she types to sign in enters the tablet’s state": [
         "2b5bbfb0dcb3",
-        "897061af8517",
+        "d6ec1a8b3ee7",
         "472934334829"
       ],
       "Story: Connect the email I already use / The settings pages go back one step at a time": [
@@ -409,6 +409,10 @@
       "Story: Talk with Grace through her cloud voice / She is told once, before her first Talk, where her voice goes": [
         "b1e0f7608c21",
         "3aa7a88b4e76"
+      ],
+      "Story: Talk with Grace through her cloud voice / Cloud speech tokens and inference keys leave only to their cloud endpoints": [
+        "54d00e99abc0",
+        "b70d423f251b"
       ],
       "Story: Talk with Grace through her cloud voice / Talk and the wake phrase open cloud capture only for the current exchange": [
         "ff4d2fe105c9",
@@ -2467,7 +2471,7 @@
       ],
       "Story: Join the network I choose / The password goes from Grace's field to Android only, and Show never shares it with Grace": [
         "de48af064f68",
-        "f2886f387723",
+        "2ed93a8f4ced",
         "f93171b6f7b0"
       ],
       "Story: Join the network I choose / Only the current OS result can complete or challenge the join": [
@@ -2790,6 +2794,10 @@
       "## Story: Sign in to Grace and manage my subscription": [
         "50d6a8c9e095"
       ],
+      "Story: Sign in to Grace and manage my subscription / Sign-in verification codes are secret and leave only to verify sign-in": [
+        "823063ae248f",
+        "e7532527d5c5"
+      ],
       "Story: Sign in to Grace and manage my subscription / Subscription actions belong to the Grace account that is signed in": [
         "a5d3aea7fccf",
         "0bbc11bf15c1",
@@ -2945,9 +2953,71 @@
         "b657e9bf5ce5"
       ]
     },
+    "spec/cloud/index.md": {
+      "@document": [
+        "1408c5dd6821"
+      ],
+      "## Domain": [
+        "e3b0c44298fc"
+      ],
+      "Domain / Gateway actors and counters": [
+        "0280bcf7dfde",
+        "fea9680a14ce"
+      ],
+      "Domain / Gateway counters never go negative and active speech always follows consent": [
+        "e3b0c44298fc",
+        "9d5c15327aa9",
+        "72f81b8deba1"
+      ],
+      "## Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud": [
+        "59c228b307ca"
+      ],
+      "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Signed-in browser mutations drive chat, billing, and cloud speech": [
+        "e3b0c44298fc",
+        "1fd6ea1357b4",
+        "72f81b8deba1"
+      ],
+      "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Stripe delivers billing webhooks at its registered route": [
+        "e3b0c44298fc",
+        "fdb415186f4a",
+        "72f81b8deba1"
+      ],
+      "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Chat turns and webhooks only advance through their own routes": [
+        "e3b0c44298fc",
+        "07c63b5f612f",
+        "72f81b8deba1"
+      ],
+      "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Speech sessions, chat, billing, and webhooks are all reachable": [
+        "e3b0c44298fc",
+        "9ad90f0f5589",
+        "72f81b8deba1"
+      ],
+      "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Read-only routes serve asset links, callbacks, approval pages, billing limits, and file scopes": [
+        "e3b0c44298fc",
+        "54f44b428637",
+        "e5a159acca1d"
+      ],
+      "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Hosted browser mutation routes require a signed-in browser sender": [
+        "e3b0c44298fc",
+        "c94402f2d3a5",
+        "47d069f77ab1"
+      ],
+      "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Billing webhook delivery requires the Stripe webhook sender": [
+        "e3b0c44298fc",
+        "97ea97b3eaee",
+        "47d069f77ab1"
+      ],
+      "## Story: Keep browser session tokens secret at the cloud gateway": [
+        "1a560bbcc410"
+      ],
+      "Story: Keep browser session tokens secret at the cloud gateway / Browser session tokens are secret and only leave through named egress sinks": [
+        "e3b0c44298fc",
+        "3b0d0cc11834"
+      ]
+    },
     "spec/index.md": {
       "@document": [
-        "4aaa973285cf"
+        "00f60eee0f86"
       ]
     }
   },

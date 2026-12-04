@@ -1,0 +1,7 @@
+// spec/app/conversation.md, "Cloud speech tokens and inference keys leave only to their cloud endpoints"
+import { HttpClientRequest } from "effect/http"
+import { declassifyToInferenceHeader, type SecretInferenceKey } from "../gen/app__conversation.effect.vibe"
+
+export function withInferenceBearer(request: HttpClientRequest.HttpClientRequest, key: SecretInferenceKey): HttpClientRequest.HttpClientRequest {
+  return HttpClientRequest.bearerToken(request, declassifyToInferenceHeader(key))
+}

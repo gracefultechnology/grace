@@ -1,6 +1,6 @@
 // spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/conversation.md, "Talk and the wake phrase open cloud capture only for the current exchange"; spec/app/conversation.md, "Grace never hears herself"; spec/app/conversation.md, "A spoken answer is a clear yes or no or the words of an offered answer"; spec/app/conversation.md, "Listening waits for her first word for as long as Grace is open"; spec/app/wake.md, "Story: Call Grace from any app or while the screen sleeps"
 import { Machine as PasswordViews, type GuideMic } from "../gen/app.effect.vibe"
-import { currentQuestionText, echoTailMs, failureWhile, firstWordLimitMs, sendsHerVoice, showsHeardWords, speechFailureText, unclearSpokenAnswer, voiceDisclosure } from "../gen/app__conversation.effect.vibe"
+import { Schemas as ConversationSchemas, currentQuestionText, echoTailMs, failureWhile, firstWordLimitMs, sendsHerVoice, showsHeardWords, speechFailureText, type SecretSpeechToken, unclearSpokenAnswer, voiceDisclosure } from "../gen/app__conversation.effect.vibe"
 import type { SpeechFailure } from "../gen/app__conversation.ts"
 import { Machine as Setup, type Setup as SetupState } from "../gen/app__setup.effect.vibe"
 import { Machine as Workspaces, canDetectWake, listeningAfterWake, localPasswordCommands, priorWindow, privateSurfaceActive, type Workspace } from "../gen/app__workspace.effect.vibe"
@@ -10,13 +10,15 @@ import { apiOrigin } from "./graceAccount.vibe"
 import { echoes, spokenAnswer } from "./heard.ts"
 import { gracePlayback, openMicrophone, openSpeechSocket, releaseSpeechSocket, speechFrame, type Microphone, type WakePort } from "./graceSpeechPlatform.ts"
 import { Passwords } from "./passwords.vibe"
+import { sendSpeechHello } from "./speech.egress.vibe"
 import { webView } from "./surfacePlugin.ts"
 import { sentBy } from "./actors.auth.vibe"
 
 const route = "/api/v1/voice/speech"
 const leaseToken = /^(?:[A-Za-z0-9_-]{43}|[a-f0-9]{64})$/
 
-schema Lease { version: 1; sessionId: string; token: string; expiresAt: string; wsUrl: string }
+schema RawLease { version: 1; sessionId: string; token: string; expiresAt: string; wsUrl: string }
+type Lease = { readonly version: 1; readonly sessionId: string; readonly token: SecretSpeechToken; readonly expiresAt: string; readonly wsUrl: string }
 schema Transcript { type: string; transcript?: string }
 schema Ready { t: "ready"; version: 1; sampleRate: 16000; channels: 1 }
 schema Input { t: "stt"; event: Transcript }
@@ -108,12 +110,12 @@ effect function mint(native: boolean) {
   if (native) {
     if (!accountPlugin) throw busy()
     const plugin = accountPlugin
-    return try Schema.decodeUnknownEffect(Lease)(try tryPromise(() => plugin.startSpeech()))
+    return try Schema.decodeUnknownEffect(RawLease)(try tryPromise(() => plugin.startSpeech()))
   }
-  return try Schema.decodeUnknownEffect(Lease)(try cloudPost(route + "/session", { consent: true }))
+  return try Schema.decodeUnknownEffect(RawLease)(try cloudPost(route + "/session", { consent: true }))
 }
 
-function revoke(native: boolean, lease: typeof Lease.Type) {
+function revoke(native: boolean, lease: { readonly sessionId: string }) {
   if (native && accountPlugin) {
     const plugin = accountPlugin
     return Effect.ignore(timeout(tryPromise(() => plugin.stopSpeech({ sessionId: lease.sessionId })), "3 seconds"))
@@ -121,7 +123,7 @@ function revoke(native: boolean, lease: typeof Lease.Type) {
   return Effect.ignore(timeout(cloudPost(route + "/session/" + encodeURIComponent(lease.sessionId) + "/revoke", {}), "3 seconds"))
 }
 
-effect function checkedLease(native: boolean) {
+effect function checkedLease(native: boolean): Lease!unknown {
   const lease = try timeout(mint(native), speechStartupLimit)
   const verified = effect {
     const url = try Effect.try(() => new URL(lease.wsUrl))
@@ -131,7 +133,8 @@ effect function checkedLease(native: boolean) {
       url.searchParams.size !== 1 || url.searchParams.get("sessionId") !== lease.sessionId ||
       !/^[a-f0-9-]{36}$/i.test(lease.sessionId) || !leaseToken.test(lease.token) ||
       !(Date.parse(lease.expiresAt) > (try Clock.currentTimeMillis))) throw busy()
-    return lease
+    const token = try Schema.decodeUnknownEffect(ConversationSchemas.SecretSpeechToken)(lease.token)
+    return { ...lease, token } satisfies Lease
   }
   return verified catch effect (failure) => {
     try revoke(native, lease)
@@ -348,7 +351,8 @@ effect function runSpeech(native: boolean, workspace: Workspaces.Shape, mic: Ref
     }
     if (!sameCard(latestWorkspace)) throw new SpeechEnded()
     if (frame.kind === "open") {
-      try wire(socket, { t: "hello", token: lease.token, errorReasons: true, extend: true })
+      if (socket.readyState !== 1) throw busy()
+      try Effect.try(() => sendSpeechHello(socket, lease.token))
       return
     }
     if (frame.kind === "closed") throw ready ? new SpeechEnded() : busy()

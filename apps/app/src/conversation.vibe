@@ -1,6 +1,6 @@
 // spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/conversation.md, "A turn may start without her words, marked with where it came from"; spec/app/mailboxes.md, "Grace is told what Margaret did with her email, and being told authorizes nothing"; spec/app/calendars.md, "Grace is told what changed in a calendar, and being told authorizes nothing"; spec/app/accounts.md, "Grace is told what happened to the accounts, never what was typed"; spec/app/request.md, "Only a current request from the person's own turn may ask for an action on any surface"; spec/app/conversation.md, "Responses have a written equivalent and only current callbacks change the turn"; spec/app/conversation.md, "A current speech or response failure leaves a usable typed fallback"; spec/app/conversation.md, "Detected private content is removed before the conversation continues"; spec/app/conversation.md, "Each turn sends a bounded window of the transcript"; spec/app/conversation.md, "Offline, every failure is told as no internet"
 import { WebsiteTask } from "./websiteTask.vibe"
-import { offlineFailure, speechFailureText, toldByTablet } from "../gen/app__conversation.effect.vibe"
+import { Schemas as ConversationSchemas, offlineFailure, speechFailureText, toldByTablet } from "../gen/app__conversation.effect.vibe"
 import character from "../agent/character.json" with { type: "json" }
 import policy from "../agent/policy.json" with { type: "json" }
 import { Digest } from "effect/crypto"
@@ -32,6 +32,7 @@ import { comparableName, NativePage, guidedPageState } from "./nativePage.vibe"
 import { type LinkObservation, PageId } from "./nativePage.schema.ts"
 import { statementRead } from "./statement.vibe"
 import { Walkthrough } from "./walkthrough.vibe"
+import { withInferenceBearer } from "./inference.egress.vibe"
 import { sentBy } from "./actors.auth.vibe"
 
 export type CloudLink = { readonly url: string; readonly key: string; readonly model?: string }
@@ -125,7 +126,9 @@ effect function ask(access: ChatAccess, messages: readonly { role: string; conte
     model: hosted ? policy.model : access.model ?? policy.model, messages, reasoning_effort: "none", stream: true, response_format: { type: "json_object" }
   })
   const id = try Effect.try(() => webView.window.crypto.randomUUID())
-  const authenticated = hosted ? HttpClientRequest.setHeader(request, "x-eliza-account-id", access.accountId) : HttpClientRequest.bearerToken(request, access.key)
+  const authenticated = hosted
+    ? HttpClientRequest.setHeader(request, "x-eliza-account-id", access.accountId)
+    : withInferenceBearer(request, try Effect.orDie(Schema.decodeUnknownEffect(ConversationSchemas.SecretInferenceKey)(access.key)))
   const execute = HttpClient.execute(HttpClientRequest.setHeader(authenticated, "idempotency-key", id))
   const dispatch = hosted ? Effect.provideService(execute, FetchHttpClient.Fetch, accountFetch) :
     Effect.provideService(execute, FetchHttpClient.RequestInit, { credentials: "omit", cache: "no-store", redirect: "error" })

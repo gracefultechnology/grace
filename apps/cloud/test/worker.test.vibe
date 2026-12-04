@@ -1,7 +1,11 @@
 import { assert, describe, it } from "@effect/vitest"
 import { NodeFileSystem } from "@effect/platform-node"
+import { Digest } from "effect/crypto"
 import { HttpClientRequest, HttpClientResponse, HttpServerResponse } from "effect/http"
-import worker, { hostedSessionRequest } from "../src/worker.vibe"
+import { Machine, Schemas, instances, machine } from "../gen/cloud.effect.vibe"
+import { NotThisSender } from "../src/kinds/endpoint.vibe"
+import { sessionScopeDigest } from "../src/session.egress.vibe"
+import worker, { NoGatewayRoute, admitGatewayRoute, gatewayRoutes, hostedSessionRequest } from "../src/worker.vibe"
 import { stripeWebhookRequest } from "../src/workerRequest.ts"
 
 schema Vars {
@@ -45,7 +49,7 @@ effect function assetLinks(environment: "staging" | "production") {
   }
 }
 
-describe("Sign in to Grace and manage my subscription (spec/app/setup.md, \"Story: Sign in to Grace and manage my subscription\")", () => {
+describe('Sign in to Grace and manage my subscription (spec/cloud/index.md, "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud"; spec/app/setup.md, "Story: Sign in to Grace and manage my subscription")', () => {
   it.effect("a debug build verifies its sign-in return only on staging, and production verifies only the release build", () => effect {
     provide NodeFileSystem.layer {
       assert.deepStrictEqual(try assetLinks("staging"), { environment: "staging", status: 200, statements: association(debugCertificate), app: [200, "Grace"], callback: 503, templates: [404, 404, 404] })
@@ -101,4 +105,47 @@ it.effect('Keep the signed-in browser session for chat, voice and membership (sp
     try outbound("POST", redeem),
     try outbound("POST", redeem, { ...browser, Origin: "https://foreign.example.test" }),
   ], [[bearer, "{}"], [bearer, "{}"], [bearer, "{}"], [null, ""], [null, ""], [null, "{}"], [null, "{}"], [null, "{}"], ["Bearer explicit", "{}"], [bearer, "{}"], [null, ""], [null, "{}"], [bearer, "{}"], [null, "{}"]])
+})
+
+
+describe('Route hosted browser sessions and Stripe webhooks through Grace Cloud (spec/cloud/index.md, "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud")', () => {
+  it.effect("lowers all declared mutating Endpoint instances and enforces sender admission with receipts", () => effect {
+    provide machine() {
+      assert.strictEqual(instances.Endpoint.length, 13)
+      assert.strictEqual(gatewayRoutes.length, 8)
+      const chat = try admitGatewayRoute("POST", "/api/v1/chat/completions", "SignedInBrowser")
+      assert.deepStrictEqual({ step: chat.receipt.step, effect: chat.receipt.effect, chatTurns: chat.proof.chatTurns }, {
+        step: "forwardChat", effect: "/api/v1/chat/completions", chatTurns: 1,
+      })
+      const opened = try admitGatewayRoute("POST", "/api/v1/voice/speech/session", "SignedInBrowser")
+      assert.strictEqual(opened.proof.speechSessions, 1)
+      const revoked = try admitGatewayRoute("POST", "/api/v1/voice/speech/session/00000000-0000-4000-8000-000000000001/revoke", "SignedInBrowser")
+      assert.strictEqual(revoked.proof.speechSessions, 0)
+      const webhook = try admitGatewayRoute("POST", "/api/v1/billing/webhook", "StripeWebhookSender")
+      assert.strictEqual(webhook.proof.webhooksDelivered, 1)
+      assert.isTrue(admitGatewayRoute("POST", "/api/v1/billing/webhook", "SignedInBrowser") catch (error) => error instanceof NotThisSender)
+      assert.isTrue(admitGatewayRoute("POST", "/api/v1/chat/completions", "StripeWebhookSender") catch (error) => error instanceof NotThisSender)
+      assert.isTrue(admitGatewayRoute("GET", "/api/v1/chat/completions", "SignedInBrowser") catch (error) => error instanceof NoGatewayRoute)
+      const finalState = try (try Machine).get()
+      assert.deepStrictEqual({ chatTurns: finalState.chatTurns, speechSessions: finalState.speechSessions, webhooksDelivered: finalState.webhooksDelivered }, {
+        chatTurns: 1, speechSessions: 0, webhooksDelivered: 1,
+      })
+    }
+  })
+})
+
+describe('Keep browser session tokens secret at the cloud gateway (spec/cloud/index.md, "Story: Keep browser session tokens secret at the cloud gateway")', () => {
+  it.effect("derives the exact SHA-256 session scope digest through the egress module", () => effect {
+    provide Digest.layerWebCrypto {
+      const raw = "eliza_session_" + "a".repeat(43)
+      const owner = "0".repeat(64)
+      const prefix = "__Host-eliza-session="
+      const token = try Schema.decodeUnknownEffect(Schemas.SecretSessionToken)(raw)
+      const actual = try sessionScopeDigest(owner, prefix, token)
+      const expectedBytes = new TextEncoder().encode(JSON.stringify(["grace/files/session", owner, prefix + raw]))
+      const expectedDigest = try (try Digest.Digest).digest(Digest.sha256, expectedBytes)
+      const expected = Array.from(expectedDigest, (byte) => byte.toString(16).padStart(2, "0")).join("")
+      assert.strictEqual(actual, expected)
+    }
+  })
 })

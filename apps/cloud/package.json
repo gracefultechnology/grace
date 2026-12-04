@@ -11,8 +11,8 @@
     "test:deploy": "ALCHEMY_FAST_DISTILLED=1 vitest run --config deploy/vitest.config.ts",
     "dev": "pnpm build && wrangler dev --local --port 8787",
     "dev:cf": "pnpm build && ALCHEMY_FAST_DISTILLED=1 alchemy --fast-distilled dev --config alchemy.run.ts",
-    "bundle": "pnpm build && bundle() { VITE_GRACE_CLOUD_API_ORIGIN=\"$2\" VITE_GRACE_CLOUD_WEB_ORIGIN=\"$3\" pnpm --filter @repo/app build --outDir \"../cloud/.wrangler/assets/$1\" --emptyOutDir && cp -R ../../vendor/eliza/packages/cloud-worker/dist/pages/. \".wrangler/assets/$1/\" && wrangler deploy --env \"$1\" --dry-run --outdir \".wrangler/bundle/$1\"; } && bundle staging https://api-staging.graceforseniors.com https://app-staging.graceforseniors.com && bundle production https://api.graceforseniors.com https://app.graceforseniors.com",
-    "deploy": "pnpm bundle && pnpm --filter @repo/app test:browser test/browser.browser.test.tsx -t 'Browse and return to the page I left' && wrangler deploy --env production",
+    "bundle": "pnpm build && bundle() { VITE_GRACE_CLOUD_API_ORIGIN=\"$2\" VITE_GRACE_CLOUD_WEB_ORIGIN=\"$3\" pnpm --filter @repo/app build --outDir \"../cloud/.wrangler/assets/$1\" --emptyOutDir && cp -R ../../vendor/eliza/packages/cloud-worker/dist/pages/. \".wrangler/assets/$1/\"; } && bundle staging https://api-staging.graceforseniors.com https://app-staging.graceforseniors.com && bundle production https://api.graceforseniors.com https://app.graceforseniors.com",
+    "deploy": "pnpm bundle && pnpm --filter @repo/app test:browser test/browser.browser.test.tsx -t 'Browse and return to the page I left' && ALCHEMY_FAST_DISTILLED=1 alchemy --fast-distilled deploy --config alchemy.run.ts --stage production --adopt --yes --no-input",
     "deploy:plan": "pnpm build && ALCHEMY_FAST_DISTILLED=1 alchemy --fast-distilled plan --config alchemy.run.ts --adopt",
     "deploy:alchemy": "pnpm bundle && ALCHEMY_FAST_DISTILLED=1 alchemy --fast-distilled deploy --config alchemy.run.ts --adopt --yes --no-input",
     "migrate": "pnpm build && node --env-file-if-exists=.dev.vars dist/src/migrate.js"
