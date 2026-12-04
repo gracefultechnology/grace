@@ -8,7 +8,7 @@ export type StoryCoverage = "covered" | "uncovered";
 
 /** Canonical QA story record derived directly from `spec/**\/*.md` `## Story:` headings. */
 export interface QaStory {
-  /** Exact Vibestack citation identifier: `spec/path.md, "Story: Title"`. */
+  /** Exact Vibestack citation identifier: `<spec-path>, "Story: Title"`. */
   id: string;
   /** Filesystem-safe deterministic slug unique within the project. */
   slug: string;
@@ -125,23 +125,26 @@ function indexCitations(rows: readonly Citation[]): Map<string, Set<string>> {
   return byTarget;
 }
 
-/**
- * Discover every `## Story:` heading across `spec/**\/*.md` and join it with all
- * citing source, test, and QA files across the root and monorepo workspace packages.
- */
-export function discoverStories(root: string): QaStory[] {
+export interface DiscoverStoriesOptions {
+  /** Optional pre-parsed specs to avoid reparsing `spec/**\/*.md` twice. */
+  specs?: readonly Spec[];
+  /** Optional pre-scanned citations to avoid re-reading code files twice. */
+  citations?: readonly Citation[];
+}
+
+/** Spec-only story metadata (before joining with citing `src/`, `test/`, and `qa/` files). */
+export type QaStorySpecBase = Omit<QaStory, "srcFiles" | "testFiles" | "qaFiles" | "coverage">;
+
+/** Extract deterministic spec-only story records from parsed specs (sorted by `spec.file` before slug disambiguation). */
+export function extractStoriesFromSpecs(root: string, specs: readonly Spec[]): QaStorySpecBase[] {
   const resolvedRoot = fs.realpathSync(path.resolve(root));
-  if (!specFiles(resolvedRoot).length) return [];
-
-  const specs = readSpecs(resolvedRoot);
-  const byName = new Map(specs.map((spec) => [spec.name, spec]));
-  const dirs = discoverCodeDirs(resolvedRoot);
-  const citedByTarget = indexCitations(citations(resolvedRoot, dirs));
-
+  if (!specs.length) return [];
+  const orderedSpecs = [...specs].sort((a, b) => a.file.localeCompare(b.file));
+  const byName = new Map(orderedSpecs.map((spec) => [spec.name, spec]));
   const usedSlugs = new Map<string, number>();
-  const stories: QaStory[] = [];
+  const stories: QaStorySpecBase[] = [];
 
-  for (const spec of specs) {
+  for (const spec of orderedSpecs) {
     if (isStd(spec.file) || isKind(spec)) continue;
     const specOwner = owner(resolvedRoot, spec.file);
     const importedSpecs = transitiveImportedSpecs(spec, byName);
@@ -149,26 +152,6 @@ export function discoverStories(root: string): QaStory[] {
     for (const story of spec.stories) {
       if (!STORY_HEADING.test(story.title)) continue;
       const storyRules = spec.rules.filter((rule) => rule.story === story.title);
-
-      const citingFiles = new Set<string>();
-      const collect = (targetHeading: string) => {
-        const files = citedByTarget.get(`${spec.file}\0${targetHeading}`);
-        if (files) for (const file of files) citingFiles.add(file);
-      };
-      collect(story.title);
-      for (const rule of storyRules) collect(heading(rule));
-
-      const srcFiles: string[] = [];
-      const testFiles: string[] = [];
-      const qaFiles: string[] = [];
-
-      for (const file of [...citingFiles].sort()) {
-        const qa = isQaPath(file);
-        const test = isRunnableTestPath(file);
-        if (qa) qaFiles.push(file);
-        if (test) testFiles.push(file);
-        if (!qa && !test) srcFiles.push(file);
-      }
 
       const baseSlug = slugifyStory(spec.file, story.title);
       const count = usedSlugs.get(baseSlug) ?? 0;
@@ -186,15 +169,61 @@ export function discoverStories(root: string): QaStory[] {
         prose: story.prose,
         rules: storyRules,
         importedSpecs,
-        srcFiles,
-        testFiles,
-        qaFiles,
-        coverage: testFiles.length > 0 || qaFiles.length > 0 ? "covered" : "uncovered",
       });
     }
   }
 
   return stories.sort((a, b) => a.spec.localeCompare(b.spec) || a.line - b.line);
+}
+
+/** Join spec-only story metadata with scanned citations into full `QaStory` records. */
+export function attachCitationsToStories(
+  baseStories: readonly QaStorySpecBase[],
+  rows: readonly Citation[],
+): QaStory[] {
+  const citedByTarget = indexCitations(rows);
+  return baseStories.map((story) => {
+    const citingFiles = new Set<string>();
+    const collect = (targetHeading: string) => {
+      const files = citedByTarget.get(`${story.spec}\0${targetHeading}`);
+      if (files) for (const file of files) citingFiles.add(file);
+    };
+    collect(story.title);
+    for (const rule of story.rules) collect(heading(rule));
+
+    const srcFiles: string[] = [];
+    const testFiles: string[] = [];
+    const qaFiles: string[] = [];
+
+    for (const file of [...citingFiles].sort()) {
+      const qa = isQaPath(file);
+      const test = isRunnableTestPath(file);
+      if (qa) qaFiles.push(file);
+      if (test) testFiles.push(file);
+      if (!qa && !test) srcFiles.push(file);
+    }
+
+    return {
+      ...story,
+      srcFiles,
+      testFiles,
+      qaFiles,
+      coverage: testFiles.length > 0 || qaFiles.length > 0 ? "covered" : "uncovered",
+    };
+  });
+}
+
+/**
+ * Discover every `## Story:` heading across `spec/**\/*.md` and join it with all
+ * citing source, test, and QA files across the root and monorepo workspace packages.
+ */
+export function discoverStories(root: string, options: DiscoverStoriesOptions = {}): QaStory[] {
+  const resolvedRoot = fs.realpathSync(path.resolve(root));
+  const specs = options.specs ?? (specFiles(resolvedRoot).length ? readSpecs(resolvedRoot) : []);
+  if (!specs.length) return [];
+  const baseStories = extractStoriesFromSpecs(resolvedRoot, specs);
+  const rows = options.citations ?? citations(resolvedRoot, discoverCodeDirs(resolvedRoot));
+  return attachCitationsToStories(baseStories, rows);
 }
 
 /** Match stories by exact `id`, `slug`, `title`, or case-insensitive substring query. */

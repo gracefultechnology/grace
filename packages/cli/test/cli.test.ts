@@ -150,6 +150,8 @@ describe("project CLI", () => {
     expect(human.out()).toContain("walkthrough");
     expect(human.out()).toContain("benchmark");
     expect(human.out()).toContain("prototype-sync");
+    expect(human.out()).toContain("emulate");
+    expect(human.out()).toContain("qa");
 
     const structured = createRecorder();
     expect(await runCli({ argv: ["help", "--json"], commands, rootDir: templateRoot, cwd: templateRoot, io: structured.io })).toBe(0);
@@ -167,6 +169,8 @@ describe("project CLI", () => {
       "walkthrough",
       "benchmark",
       "prototype-sync",
+      "emulate",
+      "qa",
     ]);
 
     const single = createRecorder();
@@ -1512,6 +1516,135 @@ describe("project CLI", () => {
       expect(postResyncPayload.data.violations).toEqual([]);
     } finally {
       rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+
+  test("delegates emulate status and qa plan --summary with JSON output", async () => {
+    const emulateRes = createRecorder();
+    expect(await runCli({
+      argv: ["emulate", "status", "--json"],
+      commands,
+      rootDir: templateRoot,
+      cwd: templateRoot,
+      io: emulateRes.io,
+    })).toBe(0);
+    const emulateParsed = parseJson(emulateRes.out()) as {
+      readonly ok: boolean;
+      readonly command: string;
+      readonly data: { readonly ok: boolean };
+    };
+    expect(emulateParsed.ok).toBe(true);
+    expect(emulateParsed.command).toBe("emulate");
+    expect(emulateParsed.data.ok).toBe(true);
+
+    const qaSummaryRes = createRecorder();
+    expect(await runCli({
+      argv: ["qa", "plan", "--all", "--summary", "--json"],
+      commands,
+      rootDir: templateRoot,
+      cwd: templateRoot,
+      io: qaSummaryRes.io,
+    })).toBe(0);
+    const qaSummaryParsed = parseJson(qaSummaryRes.out()) as {
+      readonly ok: boolean;
+      readonly command: string;
+      readonly data: {
+        readonly ok: boolean;
+        readonly summary: { readonly total: number };
+        readonly stories?: unknown;
+        readonly selectedStoryIds?: readonly string[];
+      };
+    };
+    expect(qaSummaryParsed.ok).toBe(true);
+    expect(qaSummaryParsed.command).toBe("qa");
+    expect(qaSummaryParsed.data.ok).toBe(true);
+    expect(qaSummaryParsed.data.summary.total).toBeGreaterThan(0);
+    expect(qaSummaryParsed.data.stories).toBeUndefined();
+    expect(Array.isArray(qaSummaryParsed.data.selectedStoryIds)).toBe(true);
+  });
+
+  test("preserves repeated multiple flags for --header and --ignore-key in emulate", async () => {
+    const tmpDir = mkdtempSync(path.join(tmpdir(), "cli-emulate-multi-"));
+    const seenHeaders: Record<string, string | undefined>[] = [];
+    const makeHeaderEchoServer = (payload: Record<string, unknown>) =>
+      http.createServer((req, res) => {
+        seenHeaders.push({
+          a: typeof req.headers["x-first"] === "string" ? req.headers["x-first"] : undefined,
+          b: typeof req.headers["x-second"] === "string" ? req.headers["x-second"] : undefined,
+        });
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify(payload));
+      });
+    const liveServer = makeHeaderEchoServer({ id: "live-1", volatileA: "one", volatileB: 1, stable: true });
+    const emuServer = makeHeaderEchoServer({ id: "emu-1", volatileA: 999, volatileB: "two", stable: true });
+    await Promise.all([
+      new Promise<void>((resolve) => { liveServer.listen(0, "127.0.0.1", resolve); }),
+      new Promise<void>((resolve) => { emuServer.listen(0, "127.0.0.1", resolve); }),
+    ]);
+    try {
+      const livePort = (liveServer.address() as AddressInfo).port;
+      const emuPort = (emuServer.address() as AddressInfo).port;
+      const captureFile = "captures/multi.json";
+      const captureRec = createRecorder();
+      expect(await runCli({
+        argv: [
+          "emulate",
+          "capture",
+          "--service",
+          "demo",
+          "--url",
+          `http://127.0.0.1:${String(livePort)}/v1/check`,
+          "--header",
+          "X-First: alpha",
+          "--header",
+          "X-Second: beta",
+          "--out",
+          captureFile,
+          "--json",
+        ],
+        commands,
+        rootDir: tmpDir,
+        cwd: tmpDir,
+        io: captureRec.io,
+      })).toBe(0);
+      expect(seenHeaders[0]).toEqual({ a: "alpha", b: "beta" });
+
+      const verifyRec = createRecorder();
+      expect(await runCli({
+        argv: [
+          "emulate",
+          "verify",
+          "--service",
+          "demo",
+          "--capture",
+          captureFile,
+          "--emulator-url",
+          `http://127.0.0.1:${String(emuPort)}`,
+          "--path",
+          "/v1/check",
+          "--header",
+          "X-First: gamma",
+          "--header",
+          "X-Second: delta",
+          "--ignore-key",
+          "volatileA",
+          "--ignore-key",
+          "volatileB",
+          "--json",
+        ],
+        commands,
+        rootDir: tmpDir,
+        cwd: tmpDir,
+        io: verifyRec.io,
+      })).toBe(0);
+      expect(seenHeaders[1]).toEqual({ a: "gamma", b: "delta" });
+      expect(parseJson(verifyRec.out())).toMatchObject({ ok: true, command: "emulate", data: { ok: true } });
+    } finally {
+      await Promise.all([
+        new Promise<void>((resolve) => { liveServer.close(() => { resolve(); }); }),
+        new Promise<void>((resolve) => { emuServer.close(() => { resolve(); }); }),
+      ]);
+      rmSync(tmpDir, { recursive: true, force: true });
     }
   });
 });

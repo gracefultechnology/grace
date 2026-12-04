@@ -181,7 +181,9 @@ function copySources(from: string, to: string): void {
 }
 /** `root` with its own copy of the toolchain, and of node_modules only the packages and the executables `tools`. */
 function toolchain(root: string, ...tools: string[]): string {
-  copySources(path.join(project, "vibestack"), path.join(root, "vibestack"));
+  const toolsDir = path.join(root, "vibestack");
+  copySources(path.join(project, "vibestack"), toolsDir);
+  fs.writeFileSync(path.join(toolsDir, "package.json"), '{"type":"module"}\n');
   const modules = path.join(root, "node_modules");
   fs.mkdirSync(path.join(modules, ".bin"), { recursive: true });
   for (const entry of fs.readdirSync(nodeModules).filter((f) => f !== ".bin"))
@@ -4181,6 +4183,10 @@ ${route("flipRoute", "Post", at, "flip", "senderName(Owner)")}`, "A desk");
     assert.match(generated, /^export const takeRoute: TakeRoute = \{"as":"Clerk","does":"take","machine":\{"spec":"till"\},"method":"Post","path":"\/take"\};$/m);
     assert.match(generated, /^export const instances: \{ readonly Endpoint: readonly \[TakeRoute, ReadRoute, ReplaceRoute\] \} = \{ Endpoint: \[takeRoute, readRoute, replaceRoute\] \};$/m);
     assert.match(generated, /^export const replaceRoute: ReplaceRoute = \{"as":"Clerk","does":"take","machine":\{"spec":"till"\},"method":"Put","path":"\/take"\};$/m);
+    // A proof has nothing to say of an instance, and LemmaScript cannot read a tuple of records: it knows each instance's type by name and skips its constant.
+    assert.match(generated, /^\/\/@ declare-type TakeRoute = string\nexport interface TakeRoute \{/m);
+    assert.match(generated, /^\/\/@ skip\nexport const takeRoute: TakeRoute = /m);
+    assert.match(generated, /^\/\/@ skip\nexport const instances: /m);
     assert.match(read("gen/till.effect.vibe", valid.root), /^export const takeRoute: adapter_runtime\.Bound<T\.TakeRoute, undefined, T\.Event, "till"> = /m);
     assert.deepEqual(fs.readdirSync(path.join(valid.root, "gen")).filter((f) => /reflect|kinds|machine/.test(f)).sort(), ["_machine.ts", "desk.reflect.qnt", "kinds__endpoint.qnt", "machine.qnt", "till.reflect.qnt"]);
     const broken: [string[], string, string[]][] = [

@@ -1,8 +1,10 @@
 import {
+  asBoolean,
   asNumber,
   asRecord,
   asString,
   createCannedMatcher,
+  createEmulatorControlClient,
   createEmulatorServer,
   sendJson,
   UnmatchedCannedRequestError,
@@ -10,6 +12,7 @@ import {
   type CannedRule,
   type FaultRuleInput,
   type RecordedRequest,
+  type RequestLogFilter,
   type RunningEmulator,
 } from "vibestack/emulate";
 
@@ -125,8 +128,12 @@ export async function startAssistantEmulator(
       receipts: [],
       modelCalls: 0,
     }),
-    onReset: (_params, ctx) => {
-      matchers.delete(ctx.namespace);
+    onReset: (params, ctx) => {
+      if (asBoolean(params.all) === true) {
+        matchers.clear();
+      } else {
+        matchers.delete(ctx.namespace);
+      }
     },
     onRequest: (req, res, ctx) => {
       const state = ctx.getState();
@@ -320,21 +327,18 @@ export async function postWorldPerform(
 }
 
 export async function armEmulatorFault(origin: string, fault: FaultRuleInput): Promise<void> {
-  const res = await requestJson(origin, "POST", "/__control/fault", fault);
-  if (res.status !== 200) {
-    throw new Error(`failed to arm fault (${res.status})`);
-  }
+  await createEmulatorControlClient(origin, fault.namespace).armFault(fault);
 }
 
 export async function listControlRequests(
   origin: string,
   query = "",
 ): Promise<readonly RecordedRequest[]> {
-  const suffix = query ? `?${query}` : "";
-  const res = await requestJson(origin, "GET", `/__control/requests${suffix}`);
-  const requests = asRecord(res.body)?.requests;
-  if (res.status !== 200 || !Array.isArray(requests)) {
-    throw new Error(`failed to read control requests (${res.status})`);
-  }
-  return requests as readonly RecordedRequest[];
+  const params = new URLSearchParams(query);
+  const filter: RequestLogFilter = {
+    ...(params.get("path") ? { path: params.get("path")! } : {}),
+    ...(params.get("method") ? { method: params.get("method")! } : {}),
+    ...(params.get("namespace") ? { namespace: params.get("namespace")! } : {}),
+  };
+  return createEmulatorControlClient(origin).requests(filter);
 }

@@ -5,13 +5,20 @@ export type FlagKind = "boolean" | "string";
 export interface FlagSpec {
   readonly kind: FlagKind;
   readonly short?: string;
+  readonly multiple?: boolean;
   readonly description: string;
 }
 
 export type FlagSpecs = Readonly<Record<string, FlagSpec>>;
 
 export type FlagValues<F extends FlagSpecs> = {
-  readonly [K in keyof F]: F[K]["kind"] extends "boolean" ? boolean : string | undefined;
+  readonly [K in keyof F]: F[K]["multiple"] extends true
+    ? F[K]["kind"] extends "boolean"
+      ? readonly boolean[]
+      : readonly string[]
+    : F[K]["kind"] extends "boolean"
+      ? boolean
+      : string | undefined;
 };
 
 export interface CliIo {
@@ -41,12 +48,23 @@ export interface CommandSpec<F extends FlagSpecs = FlagSpecs> {
   ) => CommandResult | Promise<CommandResult>;
 }
 
+export interface LazyCommandSpec<F extends FlagSpecs = FlagSpecs> {
+  readonly name: string;
+  readonly summary: string;
+  readonly usage?: string;
+  readonly flags?: F;
+  readonly load: () => Promise<CommandSpec<F>["run"]>;
+}
+
 export interface RegisteredCommand {
   readonly name: string;
   readonly summary: string;
   readonly usage?: string;
   readonly flags: FlagSpecs;
   readonly execute: (argv: readonly string[], ctx: CliContext) => Promise<CommandResult>;
+  readonly parse?: (argv: readonly string[]) =>
+    | { readonly kind: "ok"; readonly json: boolean; readonly help: boolean; readonly run: (ctx: CliContext) => Promise<CommandResult> }
+    | { readonly kind: "error"; readonly json: boolean; readonly help: boolean; readonly message: string };
 }
 
 export interface RunCliOptions {
@@ -63,7 +81,11 @@ function buildParseConfig(flags: FlagSpecs): ParseArgsOptionsConfig {
     help: { type: "boolean", short: "h" },
   };
   for (const [name, spec] of Object.entries(flags)) {
-    config[name] = spec.short ? { type: spec.kind, short: spec.short } : { type: spec.kind };
+    config[name] = {
+      type: spec.kind,
+      ...(spec.short !== undefined ? { short: spec.short } : {}),
+      ...(spec.multiple === true ? { multiple: true } : {}),
+    };
   }
   return config;
 }
@@ -87,10 +109,16 @@ function extractFlags<F extends FlagSpecs>(
   specs: F,
   values: Record<string, string | boolean | (string | boolean)[] | undefined>,
 ): FlagValues<F> {
-  const parsed: Record<string, boolean | string | undefined> = {};
+  const parsed: Record<string, boolean | string | readonly boolean[] | readonly string[] | undefined> = {};
   for (const [name, spec] of Object.entries(specs)) {
     const raw = values[name];
-    if (spec.kind === "boolean") {
+    if (spec.multiple === true) {
+      if (spec.kind === "boolean") {
+        parsed[name] = Array.isArray(raw) ? raw.filter((item): item is boolean => typeof item === "boolean") : [];
+      } else {
+        parsed[name] = Array.isArray(raw) ? raw.filter((item): item is string => typeof item === "string") : [];
+      }
+    } else if (spec.kind === "boolean") {
       parsed[name] = raw === true;
     } else {
       parsed[name] = typeof raw === "string" ? raw : undefined;
@@ -99,20 +127,70 @@ function extractFlags<F extends FlagSpecs>(
   return parsed as FlagValues<F>;
 }
 
-export function defineCommand<const F extends FlagSpecs = Record<never, never>>(
-  spec: CommandSpec<F>,
+function registerCommand<F extends FlagSpecs>(
+  meta: { readonly name: string; readonly summary: string; readonly usage?: string; readonly flags?: F },
+  invoke: (args: { readonly flags: FlagValues<F>; readonly positionals: readonly string[] }, ctx: CliContext) => CommandResult | Promise<CommandResult>,
 ): RegisteredCommand {
-  if (spec.name === "help") {
+  if (meta.name === "help") {
     throw new Error('Command name "help" is reserved.');
   }
-  const flags = (spec.flags ?? {}) as F;
+  const flags = (meta.flags ?? {}) as F;
   validateFlagSpecs(flags);
   const parseConfig = buildParseConfig(flags);
+
+  const runParsed = async (
+    parsed: ReturnType<typeof parseArgs>,
+    ctx: CliContext,
+  ): Promise<CommandResult> => {
+    try {
+      return await invoke(
+        {
+          flags: extractFlags(flags, parsed.values),
+          positionals: parsed.positionals,
+        },
+        ctx,
+      );
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : String(error);
+      return { ok: false, message, exitCode: 1 };
+    }
+  };
+
   return {
-    name: spec.name,
-    summary: spec.summary,
-    ...(spec.usage !== undefined ? { usage: spec.usage } : {}),
+    name: meta.name,
+    summary: meta.summary,
+    ...(meta.usage !== undefined ? { usage: meta.usage } : {}),
     flags,
+    parse: (argv) => {
+      try {
+        const parsed = parseArgs({
+          args: [...argv],
+          options: parseConfig,
+          allowPositionals: true,
+          strict: true,
+        });
+        return {
+          kind: "ok",
+          json: parsed.values.json === true,
+          help: parsed.values.help === true,
+          run: (ctx) => runParsed(parsed, ctx),
+        };
+      } catch (error: unknown) {
+        const loose = parseArgs({
+          args: [...argv],
+          options: parseConfig,
+          allowPositionals: true,
+          strict: false,
+        });
+        const message = error instanceof Error ? error.message : String(error);
+        return {
+          kind: "error",
+          json: loose.values.json === true,
+          help: loose.values.help === true,
+          message,
+        };
+      }
+    },
     execute: async (argv, ctx) => {
       let parsed: ReturnType<typeof parseArgs>;
       try {
@@ -126,20 +204,24 @@ export function defineCommand<const F extends FlagSpecs = Record<never, never>>(
         const message = error instanceof Error ? error.message : String(error);
         return { ok: false, message, exitCode: 2 };
       }
-      try {
-        return await spec.run(
-          {
-            flags: extractFlags(flags, parsed.values),
-            positionals: parsed.positionals,
-          },
-          ctx,
-        );
-      } catch (error: unknown) {
-        const message = error instanceof Error ? error.message : String(error);
-        return { ok: false, message, exitCode: 1 };
-      }
+      return runParsed(parsed, ctx);
     },
   };
+}
+
+export function defineCommand<const F extends FlagSpecs = Record<never, never>>(
+  spec: CommandSpec<F>,
+): RegisteredCommand {
+  return registerCommand(spec, spec.run);
+}
+
+export function defineLazyCommand<const F extends FlagSpecs = Record<never, never>>(
+  spec: LazyCommandSpec<F>,
+): RegisteredCommand {
+  return registerCommand(spec, async (args, ctx) => {
+    const run = await spec.load();
+    return run(args, ctx);
+  });
 }
 
 function describeFlag(name: string, spec: FlagSpec): string {
@@ -323,20 +405,33 @@ export async function runCli(options: RunCliOptions): Promise<number> {
     return 2;
   }
 
-  const cmdFlags = detectCommandGlobalFlags(command.flags, tail);
-  const json = leading.json || cmdFlags.json;
-  if (leading.help || cmdFlags.help) {
-    emitHelp(options.io, json, options.commands, command);
-    return 0;
+  let json: boolean;
+  let result: CommandResult;
+  if (command.parse) {
+    const parsed = command.parse(tail);
+    json = leading.json || parsed.json;
+    if (parsed.kind === "error") {
+      if (leading.help || parsed.help) {
+        emitHelp(options.io, json, options.commands, command);
+        return 0;
+      }
+      emitFailure(options.io, json, command.name, parsed.message);
+      return 2;
+    }
+    if (leading.help || parsed.help) {
+      emitHelp(options.io, json, options.commands, command);
+      return 0;
+    }
+    result = await parsed.run({ rootDir: options.rootDir, cwd: options.cwd, json, io: options.io });
+  } else {
+    const cmdFlags = detectCommandGlobalFlags(command.flags, tail);
+    json = leading.json || cmdFlags.json;
+    if (leading.help || cmdFlags.help) {
+      emitHelp(options.io, json, options.commands, command);
+      return 0;
+    }
+    result = await command.execute(tail, { rootDir: options.rootDir, cwd: options.cwd, json, io: options.io });
   }
-
-  const ctx: CliContext = {
-    rootDir: options.rootDir,
-    cwd: options.cwd,
-    json,
-    io: options.io,
-  };
-  const result = await command.execute(tail, ctx);
   if (!result.ok) {
     emitFailure(options.io, json, command.name, result.message, result.data);
     return result.exitCode ?? 1;
