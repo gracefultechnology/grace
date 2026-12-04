@@ -159,6 +159,8 @@ const viewerIndex = () => {
   return index !== null && index !== undefined && photos()[index] ? index : null;
 };
 
+const PHOTOS_FAILED = 'I can’t open your photos right now. Tap Try again.';
+
 LAYER.view('photos', {
   title: 'Photos',
   icon: 'image',
@@ -174,13 +176,22 @@ LAYER.view('photos', {
   },
   render: () => {
     if (library.state === 'reading') return placeholderGrid();
-    if (library.state === 'failed') return LAYER.ui.empty({ icon: 'image', tone: 'warn', title: 'Couldn’t open your photos', line: 'The tablet can’t open them right now. Try again in a moment.', action: `<button class="a-btn prom" data-ax="gx-photos-retry">${axi('retry', 22, 2.2)}Try again</button>` });
+    if (library.state === 'failed') return LAYER.ui.empty({ icon: 'image', tone: 'warn', title: 'Couldn’t open your photos', line: 'The tablet can’t open them right now. Try again in a moment.', action: `<button class="a-btn prom" data-ax="gx-photos-retry" data-t="photos-retry">${axi('retry', 22, 2.2)}Try again</button>` });
     if (!photos().length) return LAYER.ui.empty({ icon: 'image', title: 'No photos yet', line: 'Photos your family sends will appear here.' });
     if (state.slide !== null) return slideView();
     const index = state.picker ? null : viewerIndex();
     if (index !== null) return viewerView(index);
     X.files.view = null;
     return gridView();
+  },
+  greeting: () => {
+    if (library.state === 'failed') return PHOTOS_FAILED;
+    const index = state.picker || state.slide !== null ? null : viewerIndex();
+    if (index === null) return '';
+    const photo = photos()[index];
+    const sender = senderOf(photo);
+    const next = index < photos().length - 1 ? ' Tap the arrow to see the next one.' : '';
+    return `This is ${sender ? `${sender}’s` : 'your'} photo from ${String(photo.when || 'before').replace(/^(This|Last|Yesterday|Today)\b/, (word) => word.toLowerCase())}.${next}`;
   },
   state: () => {
     if (library.state !== 'read') return library.state === 'failed' ? 'Photos app: the photos could not be opened. A “Try again” button is on screen.' : 'Photos app: opening her photos.';
@@ -304,6 +315,11 @@ function startSlideshow() {
 
 LAYER.act('slideshow', startSlideshow);
 LAYER.act('photos-ask-grace', () => {
+  if (library.state === 'failed') {
+    LAYER.grace(PHOTOS_FAILED);
+    queueMicrotask(() => LAYER.pointAtNamed(PHOTOS_FAILED));
+    return;
+  }
   LAYER.grace('Which photos would you like to see?', ['Show Susan’s photos']);
 });
 LAYER.act('slideshow-stop', () => {
@@ -418,5 +434,8 @@ LAYER.canned((lower) => {
   state.picker = null;
   X.files.view = null;
   LAYER.open('photos');
+  if (library.state === 'failed') return PHOTOS_FAILED;
+  if (library.state === 'reading') return 'I’m opening your photos.';
+  if (!photos().length) return 'You don’t have any photos yet. Photos your family sends will appear here.';
   return `Here are your photos.${news}`;
 });

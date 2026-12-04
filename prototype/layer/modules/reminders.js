@@ -175,8 +175,8 @@ function knownSince(tabletOnline) {
 function familyReceipt(occurrence) {
   const family = R.family;
   if (!family || family.planId !== occurrence.plan.id || occurrence.plan.addedBy !== CAREGIVER) return null;
-  if (family.state === 'Told') return family.shownAt !== undefined ? `On ${herName()}’s screen now · ${tLab(family.shownAt)}` : `Grace will tell ${herName()}`;
-  if (family.state === 'Kept') return `${herName()} kept it · ${tLab(family.at)}`;
+  if (family.state === 'Told') return family.shownAt !== undefined ? `Asking ${herName()} to keep it` : `Grace will tell ${herName()}`;
+  if (family.state === 'Kept') return `${herName()} kept it · ${family.line.charAt(0).toLowerCase()}${family.line.slice(1)}`;
   return family.state === 'TakenOff' ? null : `${herName()} saw it · ${tLab(family.at)}`;
 }
 
@@ -369,10 +369,11 @@ function dueSheet() {
   return `${voice}<div style="display:flex;align-items:center;gap:22px;margin-top:22px">${tile(plan, 120)}<div style="min-width:0"><h3 class="a-h" style="font-size:30px;line-height:38px">${esc(plan.title)}</h3><div class="a-s" style="margin-top:4px">${esc(now() - occurrence.at >= SNOOZE ? `Due at ${tLab(occurrence.at)}` : tLab(occurrence.at))}</div>${medicines.map((line) => `<div class="a-b" style="margin-top:4px">${esc(line)}</div>`).join('')}</div></div><div class="a-btns"><button class="a-btn prom" data-ax="gx-rem-done:${esc(occurrence.id)}" data-t="rem-done">${axi('check', 22, 2.4)}I did it</button>${second}</div>`;
 }
 
-function cardPanel(occurrence, word, compact) {
-  const plan = occurrence.plan;
-  const bar = `<span aria-hidden="true" style="flex:none;align-self:stretch;width:6px;border-radius:3px;background:${occurrence.state === 'Missed' ? 'var(--gx-destructive)' : 'var(--gx-lavender-soft)'}"></span>`;
-  return `<div class="lpanel" style="display:flex;align-items:center;gap:18px;padding:22px 24px">${bar}${tile(plan, 72)}<div style="min-width:0"><b style="display:block;font-size:28px;line-height:34px;white-space:nowrap">${esc(tLab(occurrence.at))}</b><b style="display:block;font-size:28px;line-height:34px;font-weight:600">${esc(plan.title)}</b>${compact || !word ? '' : `<span style="display:block;font-size:20px;line-height:26px;color:var(--gx-muted-foreground)">${esc(word)}</span>`}</div></div>`;
+const CARD_ROWS = 3;
+
+function cardRow(occurrence) {
+  const late = occurrence.state === 'Missed';
+  return `<div class="lpanel" style="display:flex;align-items:center;gap:18px;padding:16px 20px"><div style="width:74px;flex:none;text-align:center"><span style="display:block;font-size:22px;line-height:28px;font-weight:700;color:${late ? 'var(--gx-destructive)' : 'var(--gx-foreground)'}">${esc(tLab(occurrence.at))}</span></div><div aria-hidden="true" style="width:2px;align-self:stretch;border-radius:1px;background:${late ? 'var(--gx-destructive)' : 'var(--gx-lavender)'}"></div><div style="min-width:0"><b style="display:block;font-size:24px;line-height:30px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(occurrence.plan.title)}</b><span style="display:block;font-size:20px;line-height:26px;color:var(--gx-muted-foreground);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(occurrence.state === 'Pending' ? 'Later today' : tabletWord(occurrence))}</span></div></div>`;
 }
 
 function nextAfterToday() {
@@ -398,12 +399,10 @@ function glance() {
   }
   const open = list.filter(isOpen);
   const status = focus.state === 'Pending' ? `Next at ${tLab(focus.at)}` : open.some((occurrence) => occurrence.state === 'Missed') ? `${open.length} not done yet` : tabletWord(focus);
-  const next = list.find((occurrence) => occurrence !== focus && occurrence.state === 'Pending');
-  const line = next ? `Next: ${tLab(next.at)} ${next.plan.title}` : 'Last one today';
-  const others = open.filter((occurrence) => occurrence !== focus);
-  const word = others.length === 1 ? `Also ${tLab(others[0].at)} ${others[0].plan.title}` : others.length > 1 ? `Also ${others.length} more` : medicineLines(focus.plan).map((text) => text.split(' ')[0]).join(' · ');
-  const compact = G.HM.cmp;
-  return { status, body: cardPanel(focus, word, compact) + (compact ? '' : LAYER.ui.quietLine(line, 'bell')) };
+  const ahead = list.filter((occurrence) => isOpen(occurrence) || occurrence.state === 'Pending');
+  const shown = ahead.slice(0, CARD_ROWS);
+  const more = ahead.length - shown.length;
+  return { status, body: shown.map(cardRow).join('') + (more > 0 ? LAYER.ui.quietLine(`And ${more} more today`, 'bell') : '') };
 }
 
 function row(occurrence, dueNowId) {
@@ -453,7 +452,7 @@ function listView() {
     .sort((a, b) => a.at - b.at).map((entry) => entry.html).join('');
   const allRows = plans.map((plan) => `<div class="a-row" data-ax="gx-rem-open:${esc(plan.id)}" data-t="rem-plan-${esc(plan.id)}">${tile(plan, 56)}<div style="min-width:0"><div class="a-ttl">${esc(plan.title)}</div><div class="a-sub">${esc(planLine(plan))}</div></div><span class="chev">${axi('chevR', 26, 2.4)}</span></div>`).join('') + (R.draft && !draftToday ? draftRows() : '');
   const refills = refillRows();
-  return `<div><div style="display:flex;align-items:baseline;gap:14px;margin:8px 0 14px"><h3 class="a-h">Today</h3><span class="a-s">${list.length ? '' : 'Nothing today'}</span></div>${todayRows}${refills ? `<div style="margin-top:12px">${refills}</div>` : ''}<h3 class="a-h" style="margin:30px 0 14px">All reminders</h3>${allRows}</div>`;
+  return `<div><div style="display:flex;align-items:baseline;gap:14px;margin:8px 0 14px"><h3 class="a-h">Today</h3><span class="a-s">${list.length ? '' : 'Nothing today'}</span></div>${todayRows}${refills ? `<h3 class="a-h" style="margin:30px 0 14px">Medicine</h3>${refills}` : ''}<h3 class="a-h" style="margin:30px 0 14px">All reminders</h3>${allRows}</div>`;
 }
 
 function firstTime(plan) {
@@ -790,22 +789,28 @@ function susanAddsReminder(spec) {
 
 LAYER.card('reminders', { glance });
 
-LAYER.view('reminders', { title: 'Reminders', icon: 'bell', render, header, state: screenState, live: formDirty, reset: () => { endForm(); R.detail = null; R.from = null; } });
+LAYER.view('reminders', { title: 'Reminders', icon: 'bell', render, header, state: screenState, greeting: () => (R.form && !R.form.id ? 'What should I remind you about? Say it, or type it under What.' : ''), live: formDirty, reset: () => { endForm(); R.detail = null; R.from = null; } });
 LAYER.act('rem-from', () => {
   const back = R.from;
   R.from = null;
   if (back) LAYER.open(back.view);
 });
 
-LAYER.sheet('reminder-due', { rank: 2, render: dueSheet });
+function dueSheetGrace() {
+  const occurrence = sheetOccurrence();
+  if (!occurrence) return null;
+  const medicines = medicineLines(occurrence.plan).map((line) => line.toLowerCase());
+  const done = occurrence.plan.kind === 'Medicine' ? 'when you’ve taken them' : 'when you’ve done it';
+  return { text: `It’s your ${occurrence.plan.title.toLowerCase()}${medicines.length ? `: ${listWords(medicines)}` : ''}. Tap I did it ${done}.`, point: 'rem-done' };
+}
+
+LAYER.sheet('reminder-due', { rank: 2, render: dueSheet, grace: dueSheetGrace });
 
 LAYER.dialog('reminder-delete', () => {
   const plan = S.view === 'reminders' && R.deleting && planOf(R.deleting);
   if (!plan) return '';
   const repeats = plan.repeat.kind !== 'Once';
-  const buttons = repeats
-    ? `<button class="a-btn warn" data-ax="gx-rem-delone:${esc(plan.id)}">${axi('trash', 22, 2.2)}Delete only this one</button><button class="a-btn warn" data-ax="gx-rem-delall:${esc(plan.id)}">${axi('trash', 22, 2.2)}Delete every one</button>`
-    : `<button class="a-btn warn" data-ax="gx-rem-delall:${esc(plan.id)}">${axi('trash', 22, 2.2)}Delete it</button>`;
+  const buttons = `<button class="a-btn warn" data-ax="gx-rem-delall:${esc(plan.id)}">${axi('trash', 22, 2.2)}${repeats ? 'Delete every one' : 'Delete it'}</button>`;
   return `<h3 class="a-h" style="font-size:30px;line-height:38px">Delete ${esc(plan.title)}?</h3><div class="a-b" style="margin-top:8px;color:var(--gx-muted-foreground)">${repeats ? `It repeats ${esc(repeatSentence(plan))}.` : `${esc(dLong(new Date(plan.repeat.day)))} at ${esc(tLab(plan.times[0]))}.`}</div><div class="a-btns">${buttons}<button class="a-btn" data-ax="gx-rem-keep">Keep it</button></div>`;
 });
 
@@ -821,7 +826,8 @@ LAYER.notice('reminder-held', {
     const occurrence = heldOccurrence();
     if (!occurrence) return null;
     if (inCall()) return { t: dueWords(occurrence.plan), l: 'After your call', i: axi('bell', 30, 2.2) };
-    return { t: dueWords(occurrence.plan), l: carSoon() ? 'After your ride' : tLab(occurrence.due), i: axi('bell', 30, 2.2), b: [['Show', `gx-rem-show:${occurrence.id}`, 1]] };
+    const plural = /s$/.test(occurrence.plan.title);
+    return { t: dueWords(occurrence.plan), l: carSoon() ? 'After your ride' : tLab(occurrence.due), i: axi('bell', 30, 2.2), b: [['Show', `gx-rem-show:${occurrence.id}`, 1]], waiting: carSoon() ? '' : `${occurrence.plan.title} ${plural ? 'are' : 'is'} waiting. I’ll show ${plural ? 'them' : 'it'} when you finish here.` };
   },
 });
 
@@ -896,7 +902,7 @@ act('skip', (planId) => {
   if (!open.length) return;
   remember('skip');
   for (const occurrence of open) R.outcomes[occurrence.id] = { state: 'Skipped', at: now(), by: 'Margaret' };
-  tellWithUndo('Skipped today', plan.title);
+  tellWithUndo(`${plan.title} skipped today`, '');
   G.axTell(`Margaret said not today to “${plan.title}”.`, `You skipped ${plan.title.toLowerCase()} today.`);
 });
 act('undo', () => {
@@ -915,16 +921,6 @@ act('delete', (id) => {
 });
 act('keep', () => {
   R.deleting = null;
-});
-act('delone', (id) => {
-  const plan = planOf(id);
-  R.deleting = null;
-  if (!plan) return;
-  remember('delete');
-  for (const occurrence of today().filter((entry) => entry.plan === plan && !R.outcomes[entry.id])) R.outcomes[occurrence.id] = { state: 'Skipped', at: now(), by: 'Margaret' };
-  R.detail = null;
-  X._key = null;
-  tellWithUndo('Deleted', `${plan.title}, only today`);
 });
 act('delall', (id) => {
   const plan = planOf(id);
