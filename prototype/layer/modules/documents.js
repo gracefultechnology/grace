@@ -275,6 +275,16 @@ const statementPaper = (when) => ({
   spoken: () => `This is your Riverside Bank statement, from ${when}. Your checking balance is $2,140.18.`,
 });
 
+const LETTER_BENEFIT = 1412;
+const LOW_LETTER_BENEFIT = 940;
+
+function letterBenefit() {
+  const benefits = LAYER.need('benefits');
+  const answer = benefits && benefits.incomeAnswer ? benefits.incomeAnswer() : null;
+  const amount = answer && answer.value[1] < LETTER_BENEFIT ? LOW_LETTER_BENEFIT : LETTER_BENEFIT;
+  return `$${amount.toLocaleString('en-US')}.00`;
+}
+
 const letterPaper = (when) => ({
   from: '',
   kind: 'Scan',
@@ -282,9 +292,9 @@ const letterPaper = (when) => ({
   title: 'Social Security letter',
   scan: true,
   read: false,
-  gist: () => 'A Social Security benefit letter for Margaret Hill · $1,412.00 a month in 2026',
-  pages: () => [`${pageHead('var(--gx-info)', 'Social Security Administration', 'Your benefit letter · Margaret Hill')}${line('Monthly benefit for 2026', '$1,412.00')}${line('Letter date', when)}${bars([90, 70, 80])}`],
-  spoken: () => 'This is your Social Security benefit letter. Your benefit is $1,412.00 a month in 2026.',
+  gist: () => `A Social Security benefit letter for Margaret Hill · ${letterBenefit()} a month in 2026`,
+  pages: () => [`${pageHead('var(--gx-info)', 'Social Security Administration', 'Your benefit letter · Margaret Hill')}${line('Monthly benefit for 2026', letterBenefit())}${line('Letter date', when)}${bars([90, 70, 80])}`],
+  spoken: () => `This is your Social Security benefit letter. Your benefit is ${letterBenefit()} a month in 2026.`,
 });
 
 const heatingPaper = (when) => ({
@@ -680,7 +690,20 @@ function askedFor(lower) {
   if (!found) return 'that paper';
   const before = found[1] && !/^(my|the|a|an|that|find|where|is|show|open|me|for) $/.test(found[1]) ? found[1] : '';
   const words = `${before}${found[2]}`;
-  return `${/^[aeiou]/.test(words) ? 'an' : 'a'} ${words}`;
+  return `${/^[aeiou]/.test(words) ? 'an' : 'a'} ${words}${askedSource(lower)}`;
+}
+
+function askedSource(lower) {
+  const found = /\b(from|about)\s+([a-z][a-z ]*?)\s*[?.!]*$/.exec(lower);
+  if (!found) return '';
+  const own = /^(my|your|her|his|the|a|an) /.test(found[2]);
+  const named = own ? found[2].replace(/^my /, 'your ') : found[2].replace(/\b[a-z]/g, (first) => first.toUpperCase());
+  return ` ${found[1]} ${named}`;
+}
+
+function askedNoun(lower) {
+  const found = PAPER_NOUNS.exec(lower);
+  return found ? found[1] : '';
 }
 
 function titleWords(doc) {
@@ -689,6 +712,12 @@ function titleWords(doc) {
 }
 
 LAYER.canned((lower) => {
+  const offered = state.offered;
+  state.offered = null;
+  if (offered && S.log.length - offered.at <= 2 && /^(no|nope|not that|that’s not it|that's not it|not it)\b/.test(lower)) {
+    LAYER.open('documents');
+    return `Tap Scan a paper, at the top, to add your ${offered.noun}.`;
+  }
   const finding = !!state.finding && S.log.length - state.finding <= 1;
   state.finding = false;
   const asksToFind = /\b(find|where|show|open|look for|looking for)\b/.test(lower);
@@ -703,6 +732,12 @@ LAYER.canned((lower) => {
   if (!match) return `I can’t find ${askedFor(lower)}. Your papers are listed here. Tap Scan a paper, at the top, to add it.`;
   const { doc } = match;
   X.guide = { target: `fd-${docIndex(doc.name)}`, kind: 'point', title: 'Tap to open it' };
+  const noun = askedNoun(lower);
+  if (!match.whole && noun && !titleOf(doc).toLowerCase().includes(noun)) {
+    state.offered = { noun, at: S.log.length };
+    const wanted = [...titleOf(doc).split(' ').filter((word) => lower.includes(word.toLowerCase())), noun].join(' ');
+    return `I don’t have a copy of your ${wanted}. I found your ${titleWords(doc)}. Is that what you need?`;
+  }
   if (!match.whole) return `I found your ${titleWords(doc)}. Is that it? Tap it to open it.`;
   const from = meta(doc).from;
   return `Here’s the ${titleWords(doc)}${from && from !== 'Susan' ? ` from ${from}` : from ? ' Susan sent' : ''}. Tap it to open it.`;
