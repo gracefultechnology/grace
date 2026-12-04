@@ -2906,54 +2906,87 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
     }
   });
 
-  test("emulate and qa commands delegate structured JSON and preserve repeated flags", async () => {
-    const statusRec = createRecorder();
-    expect(await runCli({ argv: ["emulate", "status", "--json"], commands, rootDir: templateRoot, cwd: templateRoot, io: statusRec.io })).toBe(0);
-    const statusPayload = parseJson(statusRec.out()) as {
-      readonly ok: boolean;
-      readonly command: string;
-      readonly data: { readonly ok: boolean; readonly summary: { readonly total: number } };
-    };
-    expect(statusPayload.ok).toBe(true);
-    expect(statusPayload.command).toBe("emulate");
-    expect(statusPayload.data.ok).toBe(true);
+  test("emulate and qa commands report help manifests and summary QA status", async () => {
+    const emulateHelp = createRecorder();
+    expect(await runCli({ argv: ["emulate", "--help", "--json"], commands, rootDir: templateRoot, cwd: templateRoot, io: emulateHelp.io })).toBe(0);
+    expect(parseJson(emulateHelp.out())).toMatchObject({
+      ok: true,
+      command: "help",
+      data: {
+        name: "emulate",
+        flags: {
+          header: { kind: "string", multiple: true },
+          "ignore-key": { kind: "string", multiple: true },
+        },
+      },
+    });
 
-    const qaRec = createRecorder();
-    expect(
-      await runCli({ argv: ["qa", "plan", "--all", "--summary", "--json"], commands, rootDir: templateRoot, cwd: templateRoot, io: qaRec.io }),
-    ).toBe(0);
-    const qaPayload = parseJson(qaRec.out()) as {
-      readonly ok: boolean;
-      readonly command: string;
-      readonly data: { readonly ok: boolean; readonly stories?: unknown; readonly summary: { readonly total: number } };
-    };
-    expect(qaPayload.ok).toBe(true);
-    expect(qaPayload.command).toBe("qa");
-    expect(qaPayload.data.ok).toBe(true);
-    expect(qaPayload.data.stories).toBeUndefined();
-    expect(qaPayload.data.summary.total).toBeGreaterThan(0);
+    const qaHelp = createRecorder();
+    expect(await runCli({ argv: ["qa", "--help", "--json"], commands, rootDir: templateRoot, cwd: templateRoot, io: qaHelp.io })).toBe(0);
+    expect(parseJson(qaHelp.out())).toMatchObject({
+      ok: true,
+      command: "help",
+      data: {
+        name: "qa",
+        flags: {
+          summary: { kind: "boolean" },
+        },
+      },
+    });
 
-    const scratch = mkdtempSync(path.join(tmpdir(), "grace-cli-emulate-multi-"));
+    const scratch = mkdtempSync(path.join(tmpdir(), "cli-qa-summary-"));
+    try {
+      mkdirSync(path.join(scratch, "spec"), { recursive: true });
+      writeFileSync(path.join(scratch, "package.json"), JSON.stringify({ name: "qa-fixture", private: true, type: "module" }), "utf8");
+      writeFileSync(
+        path.join(scratch, "spec/index.md"),
+        ["# Demo", "", "## Story: Greet the user", "", "> As a user, I see a greeting.", ""].join("\n"),
+        "utf8",
+      );
+
+      const qaStatus = createRecorder();
+      expect(await runCli({ argv: ["qa", "status", "--summary", "--json"], commands, rootDir: scratch, cwd: scratch, io: qaStatus.io })).toBe(0);
+      const qaStatusParsed = parseJson(qaStatus.out()) as {
+        readonly ok: boolean;
+        readonly command: string;
+        readonly data: {
+          readonly ok: boolean;
+          readonly stories?: unknown;
+          readonly summary: { readonly total: number; readonly uncovered: number };
+        };
+      };
+      expect(qaStatusParsed.ok).toBe(true);
+      expect(qaStatusParsed.command).toBe("qa");
+      expect(qaStatusParsed.data.ok).toBe(true);
+      expect(qaStatusParsed.data.stories).toBeUndefined();
+      expect(qaStatusParsed.data.summary.total).toBe(1);
+      expect(qaStatusParsed.data.summary.uncovered).toBe(1);
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+
+  test("preserves repeated multiple flags for --header and --ignore-key in emulate", async () => {
+    const scratch = mkdtempSync(path.join(tmpdir(), "cli-emulate-multi-"));
     const seenHeaders: Record<string, string | undefined>[] = [];
-    const liveServer = http.createServer((req, res) => {
-      seenHeaders.push({
-        a: typeof req.headers["x-first"] === "string" ? req.headers["x-first"] : undefined,
-        b: typeof req.headers["x-second"] === "string" ? req.headers["x-second"] : undefined,
+    const makeServer = (body: Record<string, unknown>) =>
+      http.createServer((req, res) => {
+        seenHeaders.push({
+          a: typeof req.headers["x-first"] === "string" ? req.headers["x-first"] : undefined,
+          b: typeof req.headers["x-second"] === "string" ? req.headers["x-second"] : undefined,
+        });
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify(body));
       });
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ id: "live-1", volatileA: "one", volatileB: 1, stable: true }));
-    });
-    const emuServer = http.createServer((req, res) => {
-      seenHeaders.push({
-        a: typeof req.headers["x-first"] === "string" ? req.headers["x-first"] : undefined,
-        b: typeof req.headers["x-second"] === "string" ? req.headers["x-second"] : undefined,
-      });
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ id: "emu-1", volatileA: 999, volatileB: "two", stable: true }));
-    });
+    const liveServer = makeServer({ id: "live-1", volatileA: "one", volatileB: 1, stable: true });
+    const emuServer = makeServer({ id: "emu-1", volatileA: 999, volatileB: "two", stable: true });
     await Promise.all([
-      new Promise<void>((resolve) => { liveServer.listen(0, "127.0.0.1", resolve); }),
-      new Promise<void>((resolve) => { emuServer.listen(0, "127.0.0.1", resolve); }),
+      new Promise<void>((resolve) => {
+        liveServer.listen(0, "127.0.0.1", resolve);
+      }),
+      new Promise<void>((resolve) => {
+        emuServer.listen(0, "127.0.0.1", resolve);
+      }),
     ]);
     try {
       const livePort = (liveServer.address() as AddressInfo).port;
@@ -3019,8 +3052,16 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
       expect(parseJson(verifyRec.out())).toMatchObject({ ok: true, command: "emulate", data: { ok: true } });
     } finally {
       await Promise.all([
-        new Promise<void>((resolve) => { liveServer.close(() => { resolve(); }); }),
-        new Promise<void>((resolve) => { emuServer.close(() => { resolve(); }); }),
+        new Promise<void>((resolve) => {
+          liveServer.close(() => {
+            resolve();
+          });
+        }),
+        new Promise<void>((resolve) => {
+          emuServer.close(() => {
+            resolve();
+          });
+        }),
       ]);
       rmSync(scratch, { recursive: true, force: true });
     }

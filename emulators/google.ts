@@ -10,6 +10,7 @@ import {
   type EmulatorOptions,
   type RunningEmulator,
 } from "vibestack/emulate";
+import { buildDraftRecord, readFormOrJson, type DraftRecord } from "./shared.ts";
 
 export interface GoogleEmailMessage {
   readonly id: string;
@@ -38,7 +39,7 @@ export interface GoogleEmulatorState {
   authCodes: Record<string, { readonly email: string; readonly scope: string }>;
   tokens: Record<string, { readonly email: string; readonly scope: string; readonly revoked: boolean }>;
   messages: GoogleEmailMessage[];
-  drafts: { readonly id: string; readonly to: string; readonly subject: string; readonly body: string }[];
+  drafts: DraftRecord[];
   events: GoogleCalendarEvent[];
 }
 
@@ -75,20 +76,6 @@ function defaultGoogleState(): GoogleEmulatorState {
       },
     ],
   };
-}
-
-function readFormOrJson(json: unknown, rawBody: string): Record<string, string> {
-  const out: Record<string, string> = {};
-  const rec = asRecord(json);
-  if (rec) {
-    for (const [k, v] of Object.entries(rec)) {
-      if (typeof v === "string") out[k] = v;
-    }
-    return out;
-  }
-  const params = new URLSearchParams(rawBody);
-  for (const [k, v] of params.entries()) out[k] = v;
-  return out;
 }
 
 function formatGmailMessage(msg: GoogleEmailMessage) {
@@ -229,7 +216,8 @@ export async function createGoogleEmulator(
           sendJson(res, 404, { error: { code: 404, message: "Message not found" } });
           return;
         }
-        const updated: GoogleEmailMessage = { ...state.messages[idx]!, trashed: true };
+        const existing = state.messages[idx];
+        const updated: GoogleEmailMessage = { ...existing, trashed: true };
         state.messages[idx] = updated;
         sendJson(res, 200, formatGmailMessage(updated));
         return;
@@ -266,12 +254,7 @@ export async function createGoogleEmulator(
         if (req.method === "POST") {
           const body = asRecord(req.body);
           state.seq += 1;
-          const draft = {
-            id: `draft-${String(state.seq)}`,
-            to: asString(body?.to) ?? "",
-            subject: asString(body?.subject) ?? "",
-            body: asString(body?.body) ?? "",
-          };
+          const draft = buildDraftRecord(state.seq, body);
           state.drafts.push(draft);
           sendJson(res, 200, draft);
           return;
@@ -315,7 +298,7 @@ export async function createGoogleEmulator(
         }
         if (req.method === "PATCH") {
           const body = asRecord(req.body);
-          const current = state.events[idx]!;
+          const current = state.events[idx];
           const updated: GoogleCalendarEvent = {
             ...current,
             summary: asString(body?.summary) ?? current.summary,

@@ -9,6 +9,8 @@ const project = path.resolve(import.meta.dirname, "../..");
 const builtCli = path.join(project, "dist/spec.js");
 const sourceCli = path.join(project, "vibestack/spec.ts");
 
+const cite = (specPath: string, title: string): string => `${specPath}, "${title}"`;
+
 function runBuiltCli(root: string, ...args: string[]) {
   const cli = fs.existsSync(builtCli) ? builtCli : sourceCli;
   return exec(process.execPath, [cli, ...args], root);

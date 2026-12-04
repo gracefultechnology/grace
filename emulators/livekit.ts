@@ -126,16 +126,17 @@ export async function createLiveKitEmulator(
       state.wsSessions += 1;
       const roomName = url.searchParams.get("room") ?? "grace-room-1";
       const identity = url.searchParams.get("identity") ?? `peer-${String(state.wsSessions)}`;
-      if (!state.rooms[roomName]) {
+      let room = state.rooms[roomName];
+      if (!room) {
         state.seq += 1;
-        state.rooms[roomName] = {
+        room = {
           sid: `RM_emu_${String(state.seq)}`,
           name: roomName,
           participants: [],
           createdAt: 1764000000 + state.seq,
         };
+        state.rooms[roomName] = room;
       }
-      const room = state.rooms[roomName]!;
       if (!room.participants.includes(identity)) room.participants.push(identity);
 
       const ws = acceptWebSocket(req, socket, {

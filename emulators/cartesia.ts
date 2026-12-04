@@ -108,7 +108,7 @@ export async function createCartesiaEmulator(
             return;
           }
           state.sttCalls += 1;
-          let text = "Hello Grace";
+          let text: string;
           try {
             const parsed = asRecord(JSON.parse(data) as unknown);
             if (asString(parsed?.type) === "finalize") {

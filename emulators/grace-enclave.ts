@@ -6,6 +6,7 @@ import {
   createEmulatorServer,
   sendJson,
   type EmulatorOptions,
+  type ParsedRequest,
   type RunningEmulator,
 } from "vibestack/emulate";
 
@@ -66,6 +67,13 @@ export interface GraceEnclaveEmulatorOptions extends EmulatorOptions {
   readonly allowedStaticTokens?: Readonly<Record<string, { readonly id: string; readonly email: string }>>;
 }
 
+interface EnclaveSessionInfo {
+  readonly accountId: string;
+  readonly email: string;
+}
+
+type ReplyFn = (status: number, body: unknown) => void;
+
 const SECURITY_HEADERS: Readonly<Record<string, string>> = {
   "strict-transport-security": "max-age=63072000; includeSubDomains; preload",
   "x-content-type-options": "nosniff",
@@ -98,18 +106,8 @@ function createHousehold(householdId: string): EnclaveHouseholdState {
       homeHazard: null,
       helpAlert: null,
     },
-    calling: {
-      phase: "Idle",
-      activeCall: null,
-      screenShare: "Off",
-      missedCount: 0,
-    },
-    benefits: {
-      facts: {},
-      cases: {},
-      catalogLoaded: true,
-      editorAccess: true,
-    },
+    calling: { phase: "Idle", activeCall: null, screenShare: "Off", missedCount: 0 },
+    benefits: { facts: {}, cases: {}, catalogLoaded: true, editorAccess: true },
     vaultEnvelopes: [],
     vaultRecovery: { status: "Idle" },
     documents: {},
@@ -166,11 +164,11 @@ async function resolveSession(
   token: string | undefined,
   namespace: string | undefined,
   options: GraceEnclaveEmulatorOptions,
-): Promise<{ readonly accountId: string; readonly email: string } | undefined> {
+): Promise<EnclaveSessionInfo | undefined> {
   if (!token) return undefined;
-  if (options.allowedStaticTokens && options.allowedStaticTokens[token]) {
-    const user = options.allowedStaticTokens[token]!;
-    return { accountId: user.id, email: user.email };
+  const staticUser = options.allowedStaticTokens?.[token];
+  if (staticUser) {
+    return { accountId: staticUser.id, email: staticUser.email };
   }
   if (options.graceCloudOrigin) {
     const headers: Record<string, string> = { authorization: `Bearer ${token}`, accept: "application/json" };
@@ -208,7 +206,7 @@ function applyCircleAction(circle: Record<string, unknown>, body: Readonly<Recor
     for (const item of people) {
       const person = asRecord(item);
       if (person && person.id === body.memberId) {
-        (person as Record<string, unknown>).callsHer = asString(body.word);
+        person.callsHer = asString(body.word);
       }
     }
   } else if (action === "reportHomeHazard") {
@@ -227,9 +225,310 @@ function applyCircleAction(circle: Record<string, unknown>, body: Readonly<Recor
     circle.helpAlert = { status: "Retrying", concern: asString(body.concern) ?? "General" };
   } else if (action === "closeHelpAlert") {
     circle.helpAlert = null;
-  } else if (action === "pairCompanion" || action === "setAccess" || action === "setBenefitsAccess" || action === "setPhoto" || action === "invite" || action === "revoke") {
+  } else if (
+    action === "pairCompanion" ||
+    action === "setAccess" ||
+    action === "setBenefitsAccess" ||
+    action === "setPhoto" ||
+    action === "invite" ||
+    action === "revoke"
+  ) {
     circle.lastMutation = { action, ...body };
   }
+}
+
+async function handleCoreAndPrivacyRoutes(
+  req: ParsedRequest,
+  hh: EnclaveHouseholdState,
+  session: EnclaveSessionInfo,
+  options: GraceEnclaveEmulatorOptions,
+  reply: ReplyFn,
+): Promise<boolean> {
+  const { householdId } = hh;
+  if (req.method === "POST" && req.pathname === "/api/product/enclave/audit") {
+    const body = asRecord(req.body) ?? {};
+    const entry = appendAudit(
+      hh,
+      asString(body.actor) ?? session.email,
+      asString(body.category) ?? "Audit",
+      asString(body.summary) ?? "audit_event",
+    );
+    reply(200, { householdId, entry, auditSeq: entry.seq });
+    return true;
+  }
+  if (req.method === "POST" && req.pathname === "/api/product/enclave/phi/route") {
+    const body = asRecord(req.body) ?? {};
+    const endpoint = asString(body.endpoint) ?? "";
+    const zoneOne = body.zoneOneBaa === true || endpoint.includes("enclave");
+    if (!zoneOne) {
+      const entry = appendAudit(hh, session.email, "Phi", `Denied non-BAA PHI route: ${endpoint}`);
+      reply(403, { error: "phi_route_denied", auditSeq: entry.seq });
+      return true;
+    }
+    const entry = appendAudit(hh, session.email, "Phi", `Allowed Zone-1 PHI route: ${endpoint}`);
+    reply(200, { householdId, allowed: true, zone: "Zone1", auditSeq: entry.seq });
+    return true;
+  }
+  if (req.method === "POST" && req.pathname === "/api/product/enclave/zone2/dispatch") {
+    const body = asRecord(req.body) ?? {};
+    const payload = asString(body.payload) ?? JSON.stringify(body);
+    if (/\b\d{3}-\d{2}-\d{4}\b/.test(payload)) {
+      const entry = appendAudit(hh, session.email, "Phi", "Blocked Zone-2 dispatch containing raw SSN");
+      reply(403, { error: "phi_leak_detected", auditSeq: entry.seq });
+      return true;
+    }
+    const entry = appendAudit(hh, session.email, "Phi", "Dispatched scrubbed Zone-2 payload");
+    reply(200, { householdId, dispatched: true, scrubbed: true, auditSeq: entry.seq });
+    return true;
+  }
+  if (req.method === "POST" && req.pathname === "/api/product/enclave/privacy/shred") {
+    if (options.kmsEndpointUrl) {
+      const kmsRes = await fetch(new URL("/", options.kmsEndpointUrl), {
+        method: "POST",
+        headers: {
+          "content-type": "application/x-amz-json-1.1",
+          "x-amz-target": "TrentService.ScheduleKeyDeletion",
+        },
+        body: JSON.stringify({ KeyId: hh.kmsKeyArn, PendingWindowInDays: 7, householdId }),
+      });
+      if (!kmsRes.ok) {
+        reply(503, { error: "crypto_shred_unavailable" });
+        return true;
+      }
+    }
+    if (options.s3EndpointUrl) {
+      const bucket = options.s3PhiBucket ?? "grace-phi-enclave";
+      const s3Res = await fetch(
+        new URL(`/${encodeURIComponent(bucket)}/households/${encodeURIComponent(householdId)}`, options.s3EndpointUrl),
+        { method: "DELETE" },
+      );
+      if (!s3Res.ok) {
+        reply(503, { error: "crypto_shred_unavailable" });
+        return true;
+      }
+    }
+    hh.hdekStatus = "Shredded";
+    hh.documents = {};
+    hh.vaultEnvelopes = [];
+    const entry = appendAudit(hh, session.email, "Privacy", `Cryptographically shredded H-DEK ${hh.kmsKeyArn}`);
+    reply(200, {
+      householdId,
+      hdekStatus: hh.hdekStatus,
+      kmsScheduledDeletion: true,
+      s3ObjectsPurged: true,
+      auditSeq: entry.seq,
+    });
+    return true;
+  }
+  return false;
+}
+
+function handleCareVaultDocumentRoutes(
+  req: ParsedRequest,
+  hh: EnclaveHouseholdState,
+  session: EnclaveSessionInfo,
+  requestCount: number,
+  reply: ReplyFn,
+): boolean {
+  const { householdId } = hh;
+  if (req.pathname === "/api/product/enclave/circle") {
+    if (req.method === "GET") {
+      reply(200, { householdId, state: hh.circle });
+      return true;
+    }
+    if (req.method === "POST") {
+      const body = asRecord(req.body) ?? {};
+      const action = asString(body.action) ?? "update";
+      applyCircleAction(hh.circle, body);
+      const entry = appendAudit(hh, session.email, "CareCircle", `circle:${action}`);
+      reply(200, { householdId, action, state: hh.circle, auditSeq: entry.seq });
+      return true;
+    }
+  }
+  if (req.pathname === "/api/product/enclave/calling") {
+    if (req.method === "GET") {
+      reply(200, { householdId, glance: { phase: hh.calling.phase, missedCount: hh.calling.missedCount }, state: hh.calling });
+      return true;
+    }
+    if (req.method === "POST") {
+      const body = asRecord(req.body) ?? {};
+      const action = asString(body.action) ?? asString(asRecord(body.event)?.type) ?? "event";
+      hh.calling = { ...hh.calling, lastAction: action, ...(asString(body.phase) ? { phase: asString(body.phase) } : {}) };
+      const entry = appendAudit(hh, session.email, "Calling", `calling:${action}`);
+      reply(200, {
+        householdId,
+        glance: { phase: hh.calling.phase, missedCount: hh.calling.missedCount },
+        state: hh.calling,
+        out: [],
+        auditSeq: entry.seq,
+      });
+      return true;
+    }
+  }
+  if (req.pathname === "/api/product/enclave/benefits") {
+    if (req.method === "GET") {
+      reply(200, { householdId, glance: { caseCount: Object.keys(asRecord(hh.benefits.cases) ?? {}).length }, nextQuestion: null, state: hh.benefits });
+      return true;
+    }
+    if (req.method === "POST") {
+      const body = asRecord(req.body) ?? {};
+      const action = asString(body.action) ?? "update";
+      const factKey = asString(body.key);
+      const caseId = asString(body.caseId);
+      if (action === "setFact" && factKey) {
+        const facts = asRecord(hh.benefits.facts) ?? {};
+        facts[factKey] = body.value;
+        hh.benefits.facts = facts;
+      } else if (action === "prepareCase" && caseId) {
+        const cases = asRecord(hh.benefits.cases) ?? {};
+        cases[caseId] = { caseId, programId: asString(body.programId) ?? "liheap", status: "Prepared" };
+        hh.benefits.cases = cases;
+      }
+      const entry = appendAudit(hh, session.email, "Benefits", `benefits:${action}`);
+      reply(200, {
+        householdId,
+        action,
+        glance: { caseCount: Object.keys(asRecord(hh.benefits.cases) ?? {}).length },
+        nextQuestion: null,
+        state: hh.benefits,
+        auditSeq: entry.seq,
+      });
+      return true;
+    }
+  }
+  if (req.pathname === "/api/product/enclave/vault/envelopes") {
+    if (req.method === "GET") {
+      reply(200, { householdId, envelopes: hh.vaultEnvelopes });
+      return true;
+    }
+    if (req.method === "POST") {
+      const body = asRecord(req.body) ?? {};
+      hh.vaultEnvelopes.push(body);
+      const entry = appendAudit(hh, session.email, "Vault", "Stored sealed vault envelope");
+      reply(200, { householdId, count: hh.vaultEnvelopes.length, auditSeq: entry.seq });
+      return true;
+    }
+  }
+  if (req.pathname === "/api/product/enclave/vault/recovery") {
+    if (req.method === "GET") {
+      reply(200, { householdId, state: hh.vaultRecovery });
+      return true;
+    }
+    if (req.method === "POST") {
+      const body = asRecord(req.body) ?? {};
+      hh.vaultRecovery = { ...hh.vaultRecovery, ...body };
+      const entry = appendAudit(hh, session.email, "Vault", `vault_recovery:${asString(body.action) ?? "update"}`);
+      reply(200, { householdId, state: hh.vaultRecovery, auditSeq: entry.seq });
+      return true;
+    }
+  }
+  if (req.pathname === "/api/product/enclave/documents") {
+    if (req.method === "GET") {
+      reply(200, { householdId, documents: Object.values(hh.documents) });
+      return true;
+    }
+    if (req.method === "POST") {
+      const body = asRecord(req.body) ?? {};
+      const id = asString(body.id) ?? `doc-${String(Object.keys(hh.documents).length + 1)}`;
+      const doc: EnclaveDocumentRecord = {
+        id,
+        title: asString(body.title) ?? "Untitled Document",
+        kind: asString(body.kind) ?? "Document",
+        mimeType: asString(body.mimeType) ?? "application/pdf",
+        quarantined: body.quarantined === true,
+        createdAt: new Date(1764000000000 + requestCount * 1000).toISOString(),
+      };
+      hh.documents[id] = doc;
+      const entry = appendAudit(hh, session.email, "Documents", `Saved document ${id}`);
+      reply(200, { householdId, document: doc, auditSeq: entry.seq });
+      return true;
+    }
+    if (req.method === "DELETE") {
+      const id = req.query.id ?? "";
+      delete hh.documents[id];
+      const entry = appendAudit(hh, session.email, "Documents", `Deleted document ${id}`);
+      reply(200, { householdId, deleted: true, id, auditSeq: entry.seq });
+      return true;
+    }
+  }
+  return false;
+}
+
+function handleConciergeAndCompanionRoutes(
+  req: ParsedRequest,
+  hh: EnclaveHouseholdState,
+  session: EnclaveSessionInfo,
+  reply: ReplyFn,
+): boolean {
+  const { householdId } = hh;
+  if (req.pathname === "/api/product/enclave/concierge/tasks") {
+    if (req.method === "GET") {
+      reply(200, { householdId, tasks: hh.conciergeTasks });
+      return true;
+    }
+    if (req.method === "POST") {
+      const body = asRecord(req.body) ?? {};
+      hh.conciergeTasks.push(body);
+      const entry = appendAudit(hh, session.email, "Concierge", `task:${asString(body.action) ?? "create"}`);
+      reply(200, { householdId, tasks: hh.conciergeTasks, auditSeq: entry.seq });
+      return true;
+    }
+  }
+  if (req.pathname === "/api/product/enclave/concierge/voice") {
+    if (req.method === "GET") {
+      reply(200, { householdId, state: hh.conciergeVoice });
+      return true;
+    }
+    if (req.method === "POST") {
+      const body = asRecord(req.body) ?? {};
+      const action = asString(body.action) ?? "update";
+      hh.conciergeVoice = { ...hh.conciergeVoice, lastAction: action };
+      const entry = appendAudit(hh, session.email, "VoiceCall", `voice:${action}`);
+      reply(200, { householdId, action, state: hh.conciergeVoice, auditSeq: entry.seq });
+      return true;
+    }
+  }
+  const verticalPrefix = "/api/product/enclave/concierge/";
+  if (req.pathname.startsWith(verticalPrefix)) {
+    const vertical = req.pathname.slice(verticalPrefix.length);
+    const vState = CONCIERGE_VERTICALS.has(vertical) ? hh.conciergeVerticals[vertical] : undefined;
+    if (vState) {
+      if (req.method === "GET") {
+        reply(200, { householdId, vertical, state: vState });
+        return true;
+      }
+      if (req.method === "POST") {
+        const body = asRecord(req.body) ?? {};
+        const action = asString(body.action) ?? "update";
+        vState.lastAction = action;
+        vState.lastPayload = body;
+        const entry = appendAudit(hh, session.email, "Concierge", `${vertical}:${action}`);
+        reply(200, { householdId, vertical, action, state: vState, result: { ok: true }, auditSeq: entry.seq });
+        return true;
+      }
+    }
+  }
+  const companionPrefix = "/api/product/enclave/companion/";
+  if (req.pathname.startsWith(companionPrefix)) {
+    const area = req.pathname.slice(companionPrefix.length);
+    const record = COMPANION_AREAS.has(area) ? hh.companion[area] : undefined;
+    if (record) {
+      if (req.method === "GET") {
+        reply(200, { householdId, area, revision: record.revision, data: record.data });
+        return true;
+      }
+      if (req.method === "POST") {
+        const body = asRecord(req.body) ?? {};
+        const data = asRecord(body.data) ?? body;
+        record.revision += 1;
+        record.data = { ...record.data, ...data };
+        const entry = appendAudit(hh, session.email, "CompanionSync", `companion:${area}:rev${String(record.revision)}`);
+        reply(200, { householdId, area, revision: record.revision, data: record.data, auditSeq: entry.seq });
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 export async function createGraceEnclaveEmulator(
@@ -239,16 +538,13 @@ export async function createGraceEnclaveEmulator(
 
   return createEmulatorServer<GraceEnclaveEmulatorState>({
     options,
-    createInitial: () => ({
-      households: {},
-      requestCount: 0,
-    }),
+    createInitial: () => ({ households: {}, requestCount: 0 }),
     onRequest: async (req, res, ctx) => {
       const state = ctx.getState();
       state.requestCount += 1;
       const requestId = typeof req.headers["x-request-id"] === "string" ? req.headers["x-request-id"] : `enc-${String(state.requestCount)}`;
       const headers: Record<string, string> = { ...SECURITY_HEADERS, "x-request-id": requestId };
-      const reply = (status: number, body: unknown): void => {
+      const reply: ReplyFn = (status, body) => {
         sendJson(res, status, body, headers);
       };
 
@@ -256,12 +552,10 @@ export async function createGraceEnclaveEmulator(
         reply(403, { error: "cloudflare_edge_forbidden" });
         return;
       }
-
       if (req.pathname.startsWith("/api/product/enclave/emergency")) {
         reply(404, { error: "not_found" });
         return;
       }
-
       if (req.method === "POST" && req.pathname === "/api/product/enclave/concierge/voice/carrier") {
         const providedSecret = typeof req.headers["x-grace-carrier-secret"] === "string"
           ? req.headers["x-grace-carrier-secret"].trim()
@@ -290,21 +584,12 @@ export async function createGraceEnclaveEmulator(
         reply(401, { error: "session_required" });
         return;
       }
-
-      const householdId = session.accountId;
-      const hh = getOrCreateHousehold(state, householdId);
+      const hh = getOrCreateHousehold(state, session.accountId);
 
       if (req.method === "GET" && req.pathname === "/api/product/enclave/health") {
-        reply(200, {
-          ok: true,
-          zone: "Zone1BaaEnclave",
-          householdId,
-          hdekStatus: hh.hdekStatus,
-          auditEntries: hh.audit.length,
-        });
+        reply(200, { ok: true, zone: "Zone1BaaEnclave", householdId: hh.householdId, hdekStatus: hh.hdekStatus, auditEntries: hh.audit.length });
         return;
       }
-
       if (req.method === "GET" && req.pathname === "/api/product/enclave/audit/chain") {
         let valid = true;
         let expectedPrev = "0".repeat(64);
@@ -312,293 +597,16 @@ export async function createGraceEnclaveEmulator(
           if (item.prevHash !== expectedPrev) valid = false;
           expectedPrev = item.hash;
         }
-        reply(200, { householdId, valid, length: hh.audit.length, entries: hh.audit });
+        reply(200, { householdId: hh.householdId, valid, length: hh.audit.length, entries: hh.audit });
         return;
       }
-
       if (hh.hdekStatus === "Shredded") {
         reply(403, { error: "household_shredded", reason: "HdekNotActive", hdekStatus: hh.hdekStatus });
         return;
       }
-
-      if (req.method === "POST" && req.pathname === "/api/product/enclave/audit") {
-        const body = asRecord(req.body) ?? {};
-        const entry = appendAudit(
-          hh,
-          asString(body.actor) ?? session.email,
-          asString(body.category) ?? "Audit",
-          asString(body.summary) ?? "audit_event",
-        );
-        reply(200, { householdId, entry, auditSeq: entry.seq });
-        return;
-      }
-
-      if (req.method === "POST" && req.pathname === "/api/product/enclave/phi/route") {
-        const body = asRecord(req.body) ?? {};
-        const endpoint = asString(body.endpoint) ?? "";
-        const zoneOne = body.zoneOneBaa === true || endpoint.includes("enclave");
-        if (!zoneOne) {
-          const entry = appendAudit(hh, session.email, "Phi", `Denied non-BAA PHI route: ${endpoint}`);
-          reply(403, { error: "phi_route_denied", auditSeq: entry.seq });
-          return;
-        }
-        const entry = appendAudit(hh, session.email, "Phi", `Allowed Zone-1 PHI route: ${endpoint}`);
-        reply(200, { householdId, allowed: true, zone: "Zone1", auditSeq: entry.seq });
-        return;
-      }
-
-      if (req.method === "POST" && req.pathname === "/api/product/enclave/zone2/dispatch") {
-        const body = asRecord(req.body) ?? {};
-        const payload = asString(body.payload) ?? JSON.stringify(body);
-        if (/\b\d{3}-\d{2}-\d{4}\b/.test(payload)) {
-          const entry = appendAudit(hh, session.email, "Phi", "Blocked Zone-2 dispatch containing raw SSN");
-          reply(403, { error: "phi_leak_detected", auditSeq: entry.seq });
-          return;
-        }
-        const entry = appendAudit(hh, session.email, "Phi", "Dispatched scrubbed Zone-2 payload");
-        reply(200, { householdId, dispatched: true, scrubbed: true, auditSeq: entry.seq });
-        return;
-      }
-
-      if (req.method === "POST" && req.pathname === "/api/product/enclave/privacy/shred") {
-        if (options.kmsEndpointUrl) {
-          const kmsRes = await fetch(new URL("/", options.kmsEndpointUrl), {
-            method: "POST",
-            headers: {
-              "content-type": "application/x-amz-json-1.1",
-              "x-amz-target": "TrentService.ScheduleKeyDeletion",
-            },
-            body: JSON.stringify({ KeyId: hh.kmsKeyArn, PendingWindowInDays: 7, householdId }),
-          });
-          if (!kmsRes.ok) {
-            reply(503, { error: "crypto_shred_unavailable" });
-            return;
-          }
-        }
-        if (options.s3EndpointUrl) {
-          const bucket = options.s3PhiBucket ?? "grace-phi-enclave";
-          const s3Res = await fetch(
-            new URL(`/${encodeURIComponent(bucket)}/households/${encodeURIComponent(householdId)}`, options.s3EndpointUrl),
-            { method: "DELETE" },
-          );
-          if (!s3Res.ok) {
-            reply(503, { error: "crypto_shred_unavailable" });
-            return;
-          }
-        }
-        hh.hdekStatus = "Shredded";
-        hh.documents = {};
-        hh.vaultEnvelopes = [];
-        const entry = appendAudit(hh, session.email, "Privacy", `Cryptographically shredded H-DEK ${hh.kmsKeyArn}`);
-        reply(200, {
-          householdId,
-          hdekStatus: hh.hdekStatus,
-          kmsScheduledDeletion: true,
-          s3ObjectsPurged: true,
-          auditSeq: entry.seq,
-        });
-        return;
-      }
-
-      if (req.pathname === "/api/product/enclave/circle") {
-        if (req.method === "GET") {
-          reply(200, { householdId, state: hh.circle });
-          return;
-        }
-        if (req.method === "POST") {
-          const body = asRecord(req.body) ?? {};
-          const action = asString(body.action) ?? "update";
-          applyCircleAction(hh.circle, body);
-          const entry = appendAudit(hh, session.email, "CareCircle", `circle:${action}`);
-          reply(200, { householdId, action, state: hh.circle, auditSeq: entry.seq });
-          return;
-        }
-      }
-
-      if (req.pathname === "/api/product/enclave/calling") {
-        if (req.method === "GET") {
-          reply(200, { householdId, glance: { phase: hh.calling.phase, missedCount: hh.calling.missedCount }, state: hh.calling });
-          return;
-        }
-        if (req.method === "POST") {
-          const body = asRecord(req.body) ?? {};
-          const action = asString(body.action) ?? asString(asRecord(body.event)?.type) ?? "event";
-          hh.calling = { ...hh.calling, lastAction: action, ...(asString(body.phase) ? { phase: asString(body.phase) } : {}) };
-          const entry = appendAudit(hh, session.email, "Calling", `calling:${action}`);
-          reply(200, {
-            householdId,
-            glance: { phase: hh.calling.phase, missedCount: hh.calling.missedCount },
-            state: hh.calling,
-            out: [],
-            auditSeq: entry.seq,
-          });
-          return;
-        }
-      }
-
-      if (req.pathname === "/api/product/enclave/benefits") {
-        if (req.method === "GET") {
-          reply(200, { householdId, glance: { caseCount: Object.keys(asRecord(hh.benefits.cases) ?? {}).length }, nextQuestion: null, state: hh.benefits });
-          return;
-        }
-        if (req.method === "POST") {
-          const body = asRecord(req.body) ?? {};
-          const action = asString(body.action) ?? "update";
-          if (action === "setFact" && asString(body.key)) {
-            const facts = asRecord(hh.benefits.facts) ?? {};
-            (facts as Record<string, unknown>)[asString(body.key)!] = body.value;
-            hh.benefits.facts = facts;
-          } else if (action === "prepareCase" && asString(body.caseId)) {
-            const cases = asRecord(hh.benefits.cases) ?? {};
-            (cases as Record<string, unknown>)[asString(body.caseId)!] = {
-              caseId: asString(body.caseId),
-              programId: asString(body.programId) ?? "liheap",
-              status: "Prepared",
-            };
-            hh.benefits.cases = cases;
-          }
-          const entry = appendAudit(hh, session.email, "Benefits", `benefits:${action}`);
-          reply(200, {
-            householdId,
-            action,
-            glance: { caseCount: Object.keys(asRecord(hh.benefits.cases) ?? {}).length },
-            nextQuestion: null,
-            state: hh.benefits,
-            auditSeq: entry.seq,
-          });
-          return;
-        }
-      }
-
-      if (req.pathname === "/api/product/enclave/vault/envelopes") {
-        if (req.method === "GET") {
-          reply(200, { householdId, envelopes: hh.vaultEnvelopes });
-          return;
-        }
-        if (req.method === "POST") {
-          const body = asRecord(req.body) ?? {};
-          hh.vaultEnvelopes.push(body);
-          const entry = appendAudit(hh, session.email, "Vault", "Stored sealed vault envelope");
-          reply(200, { householdId, count: hh.vaultEnvelopes.length, auditSeq: entry.seq });
-          return;
-        }
-      }
-
-      if (req.pathname === "/api/product/enclave/vault/recovery") {
-        if (req.method === "GET") {
-          reply(200, { householdId, state: hh.vaultRecovery });
-          return;
-        }
-        if (req.method === "POST") {
-          const body = asRecord(req.body) ?? {};
-          hh.vaultRecovery = { ...hh.vaultRecovery, ...body };
-          const entry = appendAudit(hh, session.email, "Vault", `vault_recovery:${asString(body.action) ?? "update"}`);
-          reply(200, { householdId, state: hh.vaultRecovery, auditSeq: entry.seq });
-          return;
-        }
-      }
-
-      if (req.pathname === "/api/product/enclave/documents") {
-        if (req.method === "GET") {
-          reply(200, { householdId, documents: Object.values(hh.documents) });
-          return;
-        }
-        if (req.method === "POST") {
-          const body = asRecord(req.body) ?? {};
-          const id = asString(body.id) ?? `doc-${String(Object.keys(hh.documents).length + 1)}`;
-          const doc: EnclaveDocumentRecord = {
-            id,
-            title: asString(body.title) ?? "Untitled Document",
-            kind: asString(body.kind) ?? "Document",
-            mimeType: asString(body.mimeType) ?? "application/pdf",
-            quarantined: body.quarantined === true,
-            createdAt: new Date(1764000000000 + state.requestCount * 1000).toISOString(),
-          };
-          hh.documents[id] = doc;
-          const entry = appendAudit(hh, session.email, "Documents", `Saved document ${id}`);
-          reply(200, { householdId, document: doc, auditSeq: entry.seq });
-          return;
-        }
-        if (req.method === "DELETE") {
-          const id = req.query.id ?? "";
-          delete hh.documents[id];
-          const entry = appendAudit(hh, session.email, "Documents", `Deleted document ${id}`);
-          reply(200, { householdId, deleted: true, id, auditSeq: entry.seq });
-          return;
-        }
-      }
-
-      if (req.pathname === "/api/product/enclave/concierge/tasks") {
-        if (req.method === "GET") {
-          reply(200, { householdId, tasks: hh.conciergeTasks });
-          return;
-        }
-        if (req.method === "POST") {
-          const body = asRecord(req.body) ?? {};
-          hh.conciergeTasks.push(body);
-          const entry = appendAudit(hh, session.email, "Concierge", `task:${asString(body.action) ?? "create"}`);
-          reply(200, { householdId, tasks: hh.conciergeTasks, auditSeq: entry.seq });
-          return;
-        }
-      }
-
-      if (req.pathname === "/api/product/enclave/concierge/voice") {
-        if (req.method === "GET") {
-          reply(200, { householdId, state: hh.conciergeVoice });
-          return;
-        }
-        if (req.method === "POST") {
-          const body = asRecord(req.body) ?? {};
-          const action = asString(body.action) ?? "update";
-          hh.conciergeVoice = { ...hh.conciergeVoice, lastAction: action };
-          const entry = appendAudit(hh, session.email, "VoiceCall", `voice:${action}`);
-          reply(200, { householdId, action, state: hh.conciergeVoice, auditSeq: entry.seq });
-          return;
-        }
-      }
-
-      const verticalPrefix = "/api/product/enclave/concierge/";
-      if (req.pathname.startsWith(verticalPrefix)) {
-        const vertical = req.pathname.slice(verticalPrefix.length);
-        if (CONCIERGE_VERTICALS.has(vertical)) {
-          const vState = hh.conciergeVerticals[vertical]!;
-          if (req.method === "GET") {
-            reply(200, { householdId, vertical, state: vState });
-            return;
-          }
-          if (req.method === "POST") {
-            const body = asRecord(req.body) ?? {};
-            const action = asString(body.action) ?? "update";
-            vState.lastAction = action;
-            vState.lastPayload = body;
-            const entry = appendAudit(hh, session.email, "Concierge", `${vertical}:${action}`);
-            reply(200, { householdId, vertical, action, state: vState, result: { ok: true }, auditSeq: entry.seq });
-            return;
-          }
-        }
-      }
-
-      const companionPrefix = "/api/product/enclave/companion/";
-      if (req.pathname.startsWith(companionPrefix)) {
-        const area = req.pathname.slice(companionPrefix.length);
-        if (COMPANION_AREAS.has(area)) {
-          const record = hh.companion[area]!;
-          if (req.method === "GET") {
-            reply(200, { householdId, area, revision: record.revision, data: record.data });
-            return;
-          }
-          if (req.method === "POST") {
-            const body = asRecord(req.body) ?? {};
-            const data = asRecord(body.data) ?? body;
-            record.revision += 1;
-            record.data = { ...record.data, ...data };
-            const entry = appendAudit(hh, session.email, "CompanionSync", `companion:${area}:rev${String(record.revision)}`);
-            reply(200, { householdId, area, revision: record.revision, data: record.data, auditSeq: entry.seq });
-            return;
-          }
-        }
-      }
-
+      if (await handleCoreAndPrivacyRoutes(req, hh, session, options, reply)) return;
+      if (handleCareVaultDocumentRoutes(req, hh, session, state.requestCount, reply)) return;
+      if (handleConciergeAndCompanionRoutes(req, hh, session, reply)) return;
       reply(404, { error: "not_found" });
     },
   });

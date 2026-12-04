@@ -1,0 +1,218 @@
+import type { ServerResponse } from "node:http";
+import {
+  asNumber,
+  asRecord,
+  asString,
+  bearerToken,
+  createEmulatorServer,
+  sendJson,
+  sendSseStream,
+  type EmulatorOptions,
+  type ParsedRequest,
+  type RunningEmulator,
+  type SseEnvelope,
+} from "vibestack/emulate";
+
+interface ScriptableState {
+  scriptedReplies: string[];
+}
+
+interface ChatCompletionPayload {
+  readonly id: string;
+  readonly model: string;
+  readonly reply: string;
+  readonly created: number;
+  readonly stream: boolean;
+  readonly prompt: string;
+}
+
+export interface DraftRecord {
+  readonly id: string;
+  readonly to: string;
+  readonly subject: string;
+  readonly body: string;
+}
+
+export function requestOrigin(req: ParsedRequest): string {
+  return req.headers.host ? `http://${req.headers.host}` : req.url.origin;
+}
+
+export function handleScriptControl(req: ParsedRequest, res: ServerResponse, state: ScriptableState): boolean {
+  if (req.pathname !== "/__control/script" || req.method !== "POST") return false;
+  const body = asRecord(req.body);
+  const replies = Array.isArray(body?.replies)
+    ? body.replies.filter((item): item is string => typeof item === "string")
+    : [];
+  state.scriptedReplies = [...replies];
+  sendJson(res, 200, { ok: true, queued: replies.length });
+  return true;
+}
+
+export async function sendChatCompletionResponse(res: ServerResponse, payload: ChatCompletionPayload): Promise<void> {
+  const { id, model, reply, created, stream, prompt } = payload;
+  if (stream) {
+    const words = reply.split(" ");
+    const frames: SseEnvelope[] = words.map((word, idx) => ({
+      data: {
+        id,
+        object: "chat.completion.chunk",
+        created,
+        model,
+        choices: [
+          {
+            index: 0,
+            delta: {
+              ...(idx === 0 ? { role: "assistant" } : {}),
+              content: idx === 0 ? word : ` ${word}`,
+            },
+            finish_reason: null,
+          },
+        ],
+      },
+    }));
+    frames.push({
+      data: {
+        id,
+        object: "chat.completion.chunk",
+        created,
+        model,
+        choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+      },
+    });
+    await sendSseStream(res, frames, { doneSentinel: true });
+    return;
+  }
+
+  sendJson(res, 200, {
+    id,
+    object: "chat.completion",
+    created,
+    model,
+    choices: [{ index: 0, message: { role: "assistant", content: reply }, finish_reason: "stop" }],
+    usage: {
+      prompt_tokens: Math.max(1, prompt.length),
+      completion_tokens: Math.max(1, reply.length),
+      total_tokens: Math.max(2, prompt.length + reply.length),
+    },
+  });
+}
+
+export function readFormOrJson(json: unknown, rawBody: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  const rec = asRecord(json);
+  if (rec) {
+    for (const [k, v] of Object.entries(rec)) {
+      if (typeof v === "string") out[k] = v;
+      else if (typeof v === "number" || typeof v === "boolean") out[k] = String(v);
+    }
+    return out;
+  }
+  const params = new URLSearchParams(rawBody);
+  for (const [k, v] of params.entries()) out[k] = v;
+  return out;
+}
+
+export function buildDraftRecord(seq: number, body: Record<string, unknown> | undefined): DraftRecord {
+  return {
+    id: `draft-${String(seq)}`,
+    to: asString(body?.to) ?? "",
+    subject: asString(body?.subject) ?? "",
+    body: asString(body?.body) ?? "",
+  };
+}
+
+export interface RideDispatchTrip {
+  readonly trip_id: string;
+  readonly tripRef: string;
+  readonly id: string;
+  readonly provider: string;
+  readonly pickupTimeMin: number;
+  readonly mobilityClass: string;
+  readonly driverNote: string;
+  status: "dispatched" | "cancelled";
+  readonly createdAt: string;
+  cancelledAt?: string;
+}
+
+export interface RideDispatchEmulatorState {
+  seq: number;
+  trips: Record<string, RideDispatchTrip>;
+}
+
+export interface RideDispatchEmulatorOptions extends EmulatorOptions {
+  readonly requireAuth?: boolean;
+}
+
+export async function createRideDispatchEmulator(
+  config: { readonly label: string; readonly tripPrefix: string; readonly defaultProvider: string },
+  options: RideDispatchEmulatorOptions = {},
+): Promise<RunningEmulator<RideDispatchEmulatorState>> {
+  const requireAuth = options.requireAuth ?? true;
+  return createEmulatorServer<RideDispatchEmulatorState>({
+    options,
+    createInitial: () => ({ seq: 0, trips: {} }),
+    onRequest: (req, res, ctx) => {
+      if (requireAuth && !bearerToken(req.headers)) {
+        sendJson(res, 401, { error: "unauthorized", message: "Bearer token required" });
+        return;
+      }
+      const state = ctx.getState();
+      if (req.method === "GET" && req.pathname === "/v1/trips") {
+        sendJson(res, 200, { trips: Object.values(state.trips) });
+        return;
+      }
+      if (req.method === "POST" && req.pathname === "/v1/trips") {
+        const body = asRecord(req.body);
+        const pickupTimeMin = asNumber(body?.pickupTimeMin) ?? 15;
+        const mobilityClass = asString(body?.mobilityClass) ?? "Standard";
+        const driverNote = asString(body?.driverNote) ?? "";
+        const provider = asString(body?.provider) ?? config.defaultProvider;
+        if (!Number.isInteger(pickupTimeMin) || pickupTimeMin <= 0) {
+          sendJson(res, 400, { error: "invalid_pickup_time" });
+          return;
+        }
+        state.seq += 1;
+        const tripRef = `${config.tripPrefix}-${String(state.seq)}`;
+        const trip: RideDispatchTrip = {
+          trip_id: tripRef,
+          tripRef,
+          id: tripRef,
+          provider,
+          pickupTimeMin,
+          mobilityClass,
+          driverNote,
+          status: "dispatched",
+          createdAt: new Date(1764000000000 + state.seq * 1000).toISOString(),
+        };
+        state.trips[tripRef] = trip;
+        sendJson(res, 200, trip);
+        return;
+      }
+      const cancelMatch = /^\/v1\/trips\/([^/]+)\/cancel$/.exec(req.pathname);
+      if (req.method === "POST" && cancelMatch && cancelMatch[1]) {
+        const tripRef = decodeURIComponent(cancelMatch[1]);
+        const existing = state.trips[tripRef];
+        if (!existing) {
+          sendJson(res, 404, { error: "trip_not_found", tripRef });
+          return;
+        }
+        existing.status = "cancelled";
+        existing.cancelledAt = new Date(1764000000000 + (state.seq + 1) * 1000).toISOString();
+        sendJson(res, 200, { trip_id: tripRef, tripRef, cancelled: true, status: existing.status });
+        return;
+      }
+      const getMatch = /^\/v1\/trips\/([^/]+)$/.exec(req.pathname);
+      if (req.method === "GET" && getMatch && getMatch[1]) {
+        const tripRef = decodeURIComponent(getMatch[1]);
+        const existing = state.trips[tripRef];
+        if (!existing) {
+          sendJson(res, 404, { error: "trip_not_found", tripRef });
+          return;
+        }
+        sendJson(res, 200, existing);
+        return;
+      }
+      sendJson(res, 404, { error: `Unhandled ${config.label} route: ${req.method} ${req.pathname}` });
+    },
+  });
+}

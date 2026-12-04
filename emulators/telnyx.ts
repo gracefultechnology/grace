@@ -148,9 +148,9 @@ export async function createTelnyxEmulator(
       const actionMatch = /^\/v2\/calls\/([^/]+)\/actions\/(speak|transcription_stop|transcription_start|hold|unhold|bridge|hangup)$/.exec(
         req.pathname,
       );
-      if (req.method === "POST" && actionMatch) {
-        const callRef = decodeURIComponent(actionMatch[1]!);
-        const action = actionMatch[2]!;
+      if (req.method === "POST" && actionMatch && actionMatch[1] && actionMatch[2]) {
+        const callRef = decodeURIComponent(actionMatch[1]);
+        const action = actionMatch[2];
         const call = state.calls[callRef];
         if (!call) {
           sendJson(res, 404, { errors: [{ code: "90018", title: "Call does not exist" }] });
@@ -189,8 +189,8 @@ export async function createTelnyxEmulator(
       }
 
       const getMatch = /^\/v2\/calls\/([^/]+)$/.exec(req.pathname);
-      if (req.method === "GET" && getMatch) {
-        const callRef = decodeURIComponent(getMatch[1]!);
+      if (req.method === "GET" && getMatch && getMatch[1]) {
+        const callRef = decodeURIComponent(getMatch[1]);
         const call = state.calls[callRef];
         if (!call) {
           sendJson(res, 404, { errors: [{ code: "90018", title: "Call does not exist" }] });

@@ -12,12 +12,11 @@ import {
   parseCookies,
   randomToken,
   sendJson,
-  sendSseStream,
   type EmulatorOptions,
   type ParsedRequest,
   type RunningEmulator,
-  type SseEnvelope,
 } from "vibestack/emulate";
+import { buildDraftRecord, handleScriptControl, requestOrigin, sendChatCompletionResponse, type DraftRecord } from "./shared.ts";
 
 export interface GraceCloudSession {
   readonly token: string;
@@ -58,16 +57,12 @@ export interface GraceCloudEmulatorState {
   googleCapabilities: string[];
   mail: GraceCloudMailItem[];
   calendar: GraceCloudCalendarItem[];
-  drafts: { readonly id: string; readonly to: string; readonly subject: string; readonly body: string }[];
+  drafts: DraftRecord[];
   scriptedReplies: string[];
   connectedProviders: Record<string, { readonly address: string; readonly name: string }>;
 }
 
 const SESSION_COOKIE = "__Host-eliza-session";
-
-function requestOrigin(req: ParsedRequest): string {
-  return req.headers.host ? `http://${req.headers.host}` : req.url.origin;
-}
 
 function sha256Hex(parts: readonly string[]): string {
   return createHash("sha256").update(JSON.stringify(parts)).digest("hex");
@@ -364,21 +359,13 @@ async function handleInferenceAndSpeechRoutes(
     const last = asRecord(messages.at(-1));
     const prompt = asString(last?.content) ?? "hello";
     const reply = state.scriptedReplies.shift() ?? `I heard you say: ${prompt} What would you like to do next?`;
-    const model = asString(body?.model) ?? "qwen-3.8-27b";
-    const id = `grace-chat-${String(state.seq)}`;
-    if (asBoolean(body?.stream)) {
-      const frames: SseEnvelope[] = [
-        { data: { id, object: "chat.completion.chunk", model, choices: [{ index: 0, delta: { role: "assistant", content: reply }, finish_reason: null }] } },
-        { data: { id, object: "chat.completion.chunk", model, choices: [{ index: 0, delta: {}, finish_reason: "stop" }] } },
-      ];
-      await sendSseStream(res, frames, { doneSentinel: true });
-      return true;
-    }
-    sendJson(res, 200, {
-      id,
-      object: "chat.completion",
-      model,
-      choices: [{ index: 0, message: { role: "assistant", content: reply }, finish_reason: "stop" }],
+    await sendChatCompletionResponse(res, {
+      id: `grace-chat-${String(state.seq)}`,
+      model: asString(body?.model) ?? "qwen-3.8-27b",
+      reply,
+      created: 1764000000 + state.seq,
+      stream: asBoolean(body?.stream) ?? false,
+      prompt,
     });
     return true;
   }
@@ -496,7 +483,7 @@ function handleGoogleAndMailRoutes(req: ParsedRequest, res: ServerResponse, stat
   if (req.method === "POST" && req.pathname === "/api/v1/eliza/google/gmail/trash") {
     const id = asString(body?.id) ?? "";
     const idx = state.mail.findIndex((m) => m.id === id);
-    if (idx >= 0) state.mail[idx] = { ...state.mail[idx]!, trashed: true };
+    if (idx >= 0) state.mail[idx] = { ...state.mail[idx], trashed: true };
     sendJson(res, 200, { ok: true, id, trashed: true });
     return true;
   }
@@ -523,12 +510,7 @@ function handleGoogleAndMailRoutes(req: ParsedRequest, res: ServerResponse, stat
   if (req.pathname.startsWith("/api/v1/eliza/google/gmail/inbox-v1/draft") || req.pathname === "/api/v1/eliza/google/gmail/drafts") {
     if (req.method === "POST") {
       state.seq += 1;
-      const draft = {
-        id: `draft-${String(state.seq)}`,
-        to: asString(body?.to) ?? "",
-        subject: asString(body?.subject) ?? "",
-        body: asString(body?.body) ?? "",
-      };
+      const draft = buildDraftRecord(state.seq, body);
       state.drafts.push(draft);
       sendJson(res, 200, { ok: true, draft });
       return true;
@@ -616,18 +598,7 @@ export async function createGraceCloudEmulator(
   return createEmulatorServer<GraceCloudEmulatorState>({
     options,
     createInitial: defaultGraceCloudState,
-    onControl: (req, res, ctx) => {
-      if (req.pathname === "/__control/script" && req.method === "POST") {
-        const body = asRecord(req.body);
-        const replies = Array.isArray(body?.replies)
-          ? body.replies.filter((item): item is string => typeof item === "string")
-          : [];
-        ctx.getState().scriptedReplies = [...replies];
-        sendJson(res, 200, { ok: true, queued: replies.length });
-        return true;
-      }
-      return false;
-    },
+    onControl: (req, res, ctx) => handleScriptControl(req, res, ctx.getState()),
     onRequest: async (req, res, ctx) => {
       const state = ctx.getState();
 
@@ -669,7 +640,7 @@ export async function createGraceCloudEmulator(
           ws.sendText(JSON.stringify({ type: "transcript", final: true, text }));
         },
         onText: (raw, ws) => {
-          let transcript = raw;
+          let transcript: string;
           try {
             const msg = asRecord(JSON.parse(raw) as unknown);
             if (asString(msg?.type) === "speak") {

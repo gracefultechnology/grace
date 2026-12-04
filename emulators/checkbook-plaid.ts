@@ -73,8 +73,9 @@ export async function createCheckbookPlaidEmulator(
         const idempotencyKey = typeof idempotencyHeader === "string" && idempotencyHeader.trim() !== ""
           ? idempotencyHeader.trim()
           : undefined;
-        if (idempotencyKey && state.byIdempotencyKey[idempotencyKey]) {
-          const existing = state.payments[state.byIdempotencyKey[idempotencyKey]!];
+        const existingId = idempotencyKey ? state.byIdempotencyKey[idempotencyKey] : undefined;
+        if (existingId) {
+          const existing = state.payments[existingId];
           if (existing) {
             sendJson(res, 200, { ...existing, idempotentReplay: true });
             return;

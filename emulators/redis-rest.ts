@@ -30,20 +30,26 @@ function readEntry(store: Record<string, RedisEntry>, key: string): string | nul
   return entry.value;
 }
 
+function argStr(value: unknown): string {
+  if (typeof value === "string") return value;
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  return "";
+}
+
 function executeCommand(state: RedisRestEmulatorState, args: readonly unknown[]): unknown {
   state.commands += 1;
-  const cmd = String(args[0] ?? "").toUpperCase();
+  const cmd = argStr(args[0]).toUpperCase();
   if (cmd === "PING") return "PONG";
   if (cmd === "GET") {
-    const key = String(args[1] ?? "");
+    const key = argStr(args[1]);
     return readEntry(state.store, key);
   }
   if (cmd === "SET") {
-    const key = String(args[1] ?? "");
-    const val = String(args[2] ?? "");
+    const key = argStr(args[1]);
+    const val = argStr(args[2]);
     let expiresAtMs: number | undefined;
     for (let i = 3; i < args.length; i += 2) {
-      const flag = String(args[i] ?? "").toUpperCase();
+      const flag = argStr(args[i]).toUpperCase();
       const ttl = Number(args[i + 1]);
       if (flag === "EX" && Number.isFinite(ttl)) expiresAtMs = Date.now() + ttl * 1000;
       if (flag === "PX" && Number.isFinite(ttl)) expiresAtMs = Date.now() + ttl;
@@ -54,7 +60,7 @@ function executeCommand(state: RedisRestEmulatorState, args: readonly unknown[])
   if (cmd === "DEL") {
     let removed = 0;
     for (let i = 1; i < args.length; i += 1) {
-      const key = String(args[i] ?? "");
+      const key = argStr(args[i]);
       if (Object.hasOwn(state.store, key)) {
         delete state.store[key];
         removed += 1;
@@ -63,7 +69,7 @@ function executeCommand(state: RedisRestEmulatorState, args: readonly unknown[])
     return removed;
   }
   if (cmd === "INCR") {
-    const key = String(args[1] ?? "");
+    const key = argStr(args[1]);
     const current = Number(readEntry(state.store, key) ?? "0");
     const next = Number.isFinite(current) ? current + 1 : 1;
     const existing = state.store[key];
@@ -73,7 +79,7 @@ function executeCommand(state: RedisRestEmulatorState, args: readonly unknown[])
     return next;
   }
   if (cmd === "EXPIRE") {
-    const key = String(args[1] ?? "");
+    const key = argStr(args[1]);
     const ttl = Number(args[2]);
     const current = readEntry(state.store, key);
     if (current === null || !Number.isFinite(ttl)) return 0;
@@ -81,7 +87,7 @@ function executeCommand(state: RedisRestEmulatorState, args: readonly unknown[])
     return 1;
   }
   if (cmd === "TTL") {
-    const key = String(args[1] ?? "");
+    const key = argStr(args[1]);
     const current = readEntry(state.store, key);
     if (current === null) return -2;
     const entry = state.store[key];
@@ -89,7 +95,7 @@ function executeCommand(state: RedisRestEmulatorState, args: readonly unknown[])
     return Math.max(0, Math.ceil((entry.expiresAtMs - Date.now()) / 1000));
   }
   if (cmd === "EXISTS") {
-    const key = String(args[1] ?? "");
+    const key = argStr(args[1]);
     return readEntry(state.store, key) !== null ? 1 : 0;
   }
   return null;

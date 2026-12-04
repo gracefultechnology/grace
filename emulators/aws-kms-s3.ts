@@ -98,10 +98,10 @@ export async function createAwsKmsS3Emulator(
       }
 
       const purgeMatch = /^\/([^/]+)\/households\/([^/]+)$/.exec(req.pathname);
-      if (req.method === "DELETE" && purgeMatch) {
+      if (req.method === "DELETE" && purgeMatch && purgeMatch[1] && purgeMatch[2]) {
         state.s3Requests += 1;
-        const bucket = decodeURIComponent(purgeMatch[1]!);
-        const householdId = decodeURIComponent(purgeMatch[2]!);
+        const bucket = decodeURIComponent(purgeMatch[1]);
+        const householdId = decodeURIComponent(purgeMatch[2]);
         const prefix = `${bucket}/households/${householdId}`;
         let purgedCount = 0;
         for (const key of Object.keys(state.objects)) {
@@ -116,10 +116,10 @@ export async function createAwsKmsS3Emulator(
       }
 
       const objectMatch = /^\/([^/]+)\/(.+)$/.exec(req.pathname);
-      if (objectMatch) {
+      if (objectMatch && objectMatch[1] && objectMatch[2]) {
         state.s3Requests += 1;
-        const bucket = decodeURIComponent(objectMatch[1]!);
-        const objectKey = decodeURIComponent(objectMatch[2]!);
+        const bucket = decodeURIComponent(objectMatch[1]);
+        const objectKey = decodeURIComponent(objectMatch[2]);
         const fullKey = `${bucket}/${objectKey}`;
         if (req.method === "PUT") {
           state.objects[fullKey] = req.rawBytes.toString("base64");

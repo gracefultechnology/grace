@@ -63,9 +63,9 @@ export async function createRxNormOpenFdaEmulator(
       const state = ctx.getState();
 
       const rxMatch = /^\/REST\/rxcui\/([^/]+)\/properties\.json$/.exec(req.pathname);
-      if (req.method === "GET" && rxMatch) {
+      if (req.method === "GET" && rxMatch && rxMatch[1]) {
         state.rxNormLookups += 1;
-        const rxcui = decodeURIComponent(rxMatch[1]!);
+        const rxcui = decodeURIComponent(rxMatch[1]);
         const drug = state.drugs[rxcui];
         if (!drug) {
           sendJson(res, 200, { properties: {} });

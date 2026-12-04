@@ -14,7 +14,7 @@ async function wsRoundTrip(url: string, outbound: string | Uint8Array, expectedM
     const ws = new WebSocket(url);
     const received: string[] = [];
     ws.addEventListener("open", () => {
-      ws.send(outbound);
+      ws.send(typeof outbound === "string" ? outbound : new Uint8Array(outbound));
     });
     ws.addEventListener("message", (event) => {
       received.push(typeof event.data === "string" ? event.data : String(event.data));

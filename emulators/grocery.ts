@@ -60,8 +60,8 @@ export async function createGroceryEmulator(
         const idempotencyKey = typeof idempotencyHeader === "string" && idempotencyHeader.trim() !== ""
           ? idempotencyHeader.trim()
           : undefined;
-        if (idempotencyKey && state.byIdempotencyKey[idempotencyKey]) {
-          const existingId = state.byIdempotencyKey[idempotencyKey]!;
+        const existingId = idempotencyKey ? state.byIdempotencyKey[idempotencyKey] : undefined;
+        if (existingId) {
           const existing = state.orders[existingId];
           if (existing) {
             sendJson(res, 200, { ...existing, idempotentReplay: true });
@@ -89,8 +89,8 @@ export async function createGroceryEmulator(
       }
 
       const getMatch = /^\/v1\/orders\/([^/]+)$/.exec(req.pathname);
-      if (req.method === "GET" && getMatch) {
-        const orderId = decodeURIComponent(getMatch[1]!);
+      if (req.method === "GET" && getMatch && getMatch[1]) {
+        const orderId = decodeURIComponent(getMatch[1]);
         const existing = state.orders[orderId];
         if (!existing) {
           sendJson(res, 404, { error: "order_not_found", orderId });
