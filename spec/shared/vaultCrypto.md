@@ -1,23 +1,24 @@
 # Zero-Knowledge E2EE Shared Password Vault and Executor Recovery
 
-Grace's Shared Password Vault extends local hardware-backed custody (`PasswordVaultStore` / `PasswordBackupEnvelope`) to multi-caregiver households without exposing plaintext credentials to Grace Cloud, LLMs, screen sharing, transcripts, or human concierge staff. Caregiver devices derive keys via Argon2id (`m=64 MiB, t=3, p=4`, mobile floor `p=1`), wrap scoped Household KEKs per member using RFC 9180 HPKE (`X25519 + HKDF-SHA256`) signed by the granting primary caregiver's Ed25519 key, and encrypt each credential under a random AES-256-GCM per-item DEK sealed on-device by Android StrongBox or iOS Secure Enclave.
+The senior's own passwords are not kept here. They stay only in the tablet's hardware-backed vault (`PasswordVaultStore` / `PasswordBackupEnvelope`), the Passwords card says they are "Kept on this tablet", and no caregiver device lists, reads or edits them. This shared vault is not used for the tablet's passwords; it holds only the credentials the caregivers keep together for the household, without exposing plaintext to Grace Cloud, LLMs, screen sharing, transcripts or human concierge staff. Caregiver devices derive keys via Argon2id (`m=64 MiB, t=3, p=4`, mobile floor `p=1`), wrap scoped Household KEKs per member using RFC 9180 HPKE (`X25519 + HKDF-SHA256`) signed by the granting primary caregiver's Ed25519 key, and encrypt each credential under a random AES-256-GCM per-item DEK sealed on-device by Android StrongBox or iOS Secure Enclave.
 
-This module enforces static `SecretVaultItem` taint isolation, the anti-scam `SeniorAutofillOnly` mode, epoch rotation with external password rotation checklists on member revocation, and the 72-hour 2-of-2 Shamir Executor Vault Recovery protocol—kept strictly separate from [15-minute Emergency Medical Break-Glass](./emergencyResponse.md).
+This module enforces static `SecretVaultItem` taint isolation, the anti-scam `SeniorAutofillOnly` mode, epoch rotation with external password rotation checklists on member revocation, and the 72-hour 2-of-2 Shamir Executor Vault Recovery protocol. There is no emergency or break-glass path into it.
 
 ## Story: Pair the senior tablet and enforce zero-knowledge secret isolation
 
-> As a primary caregiver and older adult, I want to pair the senior tablet with
-> HPKE-wrapped scoped keys so the senior signs in effortlessly without typing a
-> master password, while keeping plaintext credentials out of LLM prompts, logs,
-> screen sharing, and concierge sessions.
+> As a primary caregiver, I want the sign-ins the family keeps together for the
+> household, such as the utility or pharmacy account, shared only with the
+> caregivers I grant and with my mother's tablet once I pair it, while her own
+> passwords stay only on her tablet, and every plaintext credential stays out
+> of AI prompts, logs, screen sharing and the concierge.
 
 ### Plaintext secrets stay strictly inside SecretVaultItem and never leak to public state or unauthorized roles
 
-The primary caregiver pairs the senior tablet after hardware attestation and SAS/QR verification, grants scoped keys to invited caregivers, and stores credentials inside `SecretVaultItem`. Static secrecy verification guarantees `SecretVaultItem` can only enter `sealedSecret` or native autofill/reveal effects (`NativeAutofill`, `NativeReveal`)—never public notices, summaries, or non-secret state. `VaultConcierge` and `VaultResponder` are hard-denied from storing, autofilling, or revealing vault entries. Either `VaultPrimaryCaregiver` or `VaultSenior` may switch `seniorVaultMode`; in `SeniorAutofillOnly` anti-scam mode, the paired senior tablet can autofill verified HTTPS origins seamlessly while native plaintext reveal and senior credential writes require `SeniorFull` mode.
+The primary caregiver pairs the senior tablet after hardware attestation and SAS/QR verification, grants scoped keys to invited caregivers, and stores the household's shared credentials inside `SecretVaultItem`; the senior's own passwords never enter this vault. Static secrecy verification guarantees `SecretVaultItem` can only enter `sealedSecret` or native autofill/reveal effects (`NativeAutofill`, `NativeReveal`)—never public notices, summaries, or non-secret state. `VaultConcierge` is hard-denied from storing, autofilling, or revealing vault entries. Either `VaultPrimaryCaregiver` or `VaultSenior` may switch `seniorVaultMode`; in `SeniorAutofillOnly` anti-scam mode, the paired senior tablet can autofill verified HTTPS origins seamlessly while native plaintext reveal and senior credential writes require `SeniorFull` mode.
 
 ```quint
 type VaultMode = SeniorFull | SeniorAutofillOnly
-type VaultActor = VaultSenior | VaultPrimaryCaregiver | VaultCaregiverEditor | VaultExecutor | VaultConcierge | VaultResponder | VaultEnclave
+type VaultActor = VaultSenior | VaultPrimaryCaregiver | VaultCaregiverEditor | VaultExecutor | VaultConcierge | VaultEnclave
 type RecoveryPhase = RecoveryIdle | RecoveryPending72h | RecoveryVetoed | RecoveryCompleted
 type SecretVaultItem = str
 type VaultEffect =
@@ -150,13 +151,10 @@ pure def stepAutofillOnlyNeverRevealsSecret(before: SharedVault, via: str, after
 pure def lawAutofillOnlyBlocksSeniorReveal(v: SharedVault): bool =
   v.seniorVaultMode == SeniorAutofillOnly implies not(canRevealVaultItem(v, VaultSenior))
 
-pure def lawConciergeAndResponderHardDeniedOnVault(v: SharedVault, origin: str): bool =
+pure def lawConciergeHardDeniedOnVault(v: SharedVault, origin: str): bool =
   not(canStoreVaultItem(v, VaultConcierge)) and
-  not(canStoreVaultItem(v, VaultResponder)) and
   not(canRevealVaultItem(v, VaultConcierge)) and
-  not(canRevealVaultItem(v, VaultResponder)) and
-  not(canAutofillOnVerifiedOrigin(v, origin, VaultConcierge)) and
-  not(canAutofillOnVerifiedOrigin(v, origin, VaultResponder))
+  not(canAutofillOnVerifiedOrigin(v, origin, VaultConcierge))
 
 pure def lawPublicVaultNoticeIgnoresSecretPayload(
   v: SharedVault,

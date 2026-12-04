@@ -4,6 +4,7 @@ import {
   Machine,
   machine,
   Rejected,
+  type admits,
   canCompleteExecutorRecovery,
   canStoreVaultItem,
   recoveryDelayHours,
@@ -15,6 +16,9 @@ import {
   type VaultMode,
   type VaultStepResult,
 } from "../gen/shared__vaultCrypto.effect.vibe"
+import type { Sender } from "../gen/_machine.ts"
+
+type By<Step extends keyof typeof admits> = Sender<(typeof admits)[Step][number]>
 import {
   UnsupportedBrowserKdfError,
   assertEnvelopeScope,
@@ -73,30 +77,30 @@ export service VaultCryptoService {
     nonce: Uint8Array,
     profile?: Argon2Profile,
   ): Uint8Array!(VaultCryptoError | UnsupportedBrowserKdf)
-  pairSeniorTablet(by: VaultActor): VaultStepResult!Rejected
+  pairSeniorTablet(by: By<"pairSeniorTablet">): VaultStepResult!Rejected
   grantMemberKey(
     memberId: string,
     wrappedEnvelope: WrappedKekEnvelope,
-    by: VaultActor,
+    by: By<"grantMemberKey">,
   ): GrantedMemberEnvelope!(Rejected | VaultCryptoError)
   storeSealedItem(
     itemId: string,
     origin: string,
     plaintextSecret: SecretVaultItem,
     householdKek: Uint8Array,
-    by: VaultActor,
+    by: By<"storeVaultItem">,
   ): StoredVaultItemResult!(Rejected | VaultCryptoError)
   openSealedItem(sealed: SealedVaultCiphertext, householdKek: Uint8Array): Uint8Array!VaultCryptoError
-  autofill(origin: string, by: VaultActor): VaultStepResult!Rejected
-  reveal(by: VaultActor): VaultStepResult!Rejected
-  setSeniorVaultMode(mode: VaultMode, by: VaultActor): VaultStepResult!Rejected
-  revokeMemberAndRotateEpoch(memberId: string, by: VaultActor): VaultStepResult!Rejected
-  clearRotatedFlag(by: VaultActor): VaultStepResult!Rejected
+  autofill(origin: string, by: By<"autofillOnVerifiedOrigin">): VaultStepResult!Rejected
+  reveal(by: By<"revealVaultItem">): VaultStepResult!Rejected
+  setSeniorVaultMode(mode: VaultMode, by: By<"setSeniorVaultMode">): VaultStepResult!Rejected
+  revokeMemberAndRotateEpoch(memberId: string, by: By<"revokeMemberAndRotateEpoch">): VaultStepResult!Rejected
+  clearRotatedFlag(by: By<"clearRotatedItemFlag">): VaultStepResult!Rejected
   splitRecoveryKey(kek: Uint8Array): SplitRecoveryKeyResult!VaultCryptoError
-  initiateRecovery(executorShare: ShamirShare, by: VaultActor): VaultStepResult!Rejected
-  advanceRecoveryClock(deltaHours: number, by: VaultActor): VaultStepResult!Rejected
-  vetoRecovery(by: VaultActor): VaultStepResult!Rejected
-  completeRecovery(by: VaultActor): CompletedRecoveryResult!(Rejected | VaultCryptoError)
+  initiateRecovery(executorShare: ShamirShare, by: By<"initiateExecutorRecovery">): VaultStepResult!Rejected
+  advanceRecoveryClock(deltaHours: number, by: By<"advanceRecoveryClock">): VaultStepResult!Rejected
+  vetoRecovery(by: By<"vetoExecutorRecovery">): VaultStepResult!Rejected
+  completeRecovery(by: By<"completeExecutorRecovery">): CompletedRecoveryResult!(Rejected | VaultCryptoError)
 }
 
 export const createVaultCryptoLive = (backend: CryptoBackend, start?: SharedVault) =>

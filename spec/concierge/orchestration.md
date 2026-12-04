@@ -4,7 +4,7 @@ Every cloud concierge request follows one deterministic task lifecycle from inta
 
 ## Story: Scope and execute a concierge request with explicit approval
 
-> As an older adult or caregiver, I want every concierge task to stay within my chosen budget cap and minimal context slice, never spend money without approval of the exact quoted terms and allow safe human escalation or cancellation before submission.
+> As Margaret or Susan, I want every concierge task to stay within my chosen budget cap and minimal context slice, never spend money without approval of the exact quoted terms and allow safe human escalation or cancellation before submission.
 
 ### A concierge task starts at intake with no context slice, quote or submission
 
@@ -161,7 +161,7 @@ pure def stepNoUnapprovedSubmissionEmitted(before: ConciergeTask, after: Concier
 
 ## Story: Lock uncertain outcomes and complete only on observed confirmation
 
-> As an older adult or caregiver, I want an in-flight or uncertain provider submission locked against duplicate ordering, escalated cleanly to a human specialist when needed and marked complete only when the provider's confirmation is observed.
+> As Margaret or Susan, I want an in-flight or uncertain provider submission locked against duplicate ordering, escalated cleanly to a human specialist when needed and marked complete only when the provider's confirmation is observed.
 
 ### Uncertain submissions block duplicate execution until an authoritative outcome is observed
 

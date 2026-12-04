@@ -3,6 +3,7 @@ export * from "./shamir.ts"
 export * from "./quarantine.ts"
 export * from "./merkle.ts"
 export * from "./cryptoTypes.ts"
+export { sentBy } from "./actors.auth.vibe"
 export * from "./careCircle.vibe"
 export {
   AuditLogService,
@@ -39,7 +40,6 @@ export {
 } from "./vaultCrypto.vibe"
 export * from "./documentVault.vibe"
 export * from "./calling.vibe"
-export * from "./emergency.vibe"
 
 import { createAuditLogLive, type AuditLog } from "./auditLog.vibe"
 import { createVaultCryptoLive, type SharedVault } from "./vaultCrypto.vibe"

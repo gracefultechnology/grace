@@ -1,16 +1,18 @@
 // spec/concierge/orchestration.md, "Story: Scope and execute a concierge request with explicit approval"; spec/concierge/humanDesk.md, "Story: Verify FIDO2 and VDI posture and grant JIT task-scoped context"; spec/concierge/outboundVoice.md, "Story: Place outbound calls from an A-attested shared pool without spoofing or a dedicated agent number"
-import type { AppendAuditInput, AuditActor, AuditCategory, AuditLogService } from "@repo/shared"
+import type { Sender } from "../gen/_machine.ts"
+import { sentBy } from "./actors.auth.vibe"
+import type { AppendAuditInput, AuditCategory, AuditLogService } from "@repo/shared"
 
 export type VoiceCallPort<Req, Call, E1, E2> = {
   readonly placeOutboundCall: (req: Req) => Call!E1
-  readonly endCall: (householdId: string, by: "ConciergeAi") => unknown!E2
+  readonly endCall: (householdId: string, by: Sender<"ConciergeAi">) => unknown!E2
 }
 
 export effect function requireAuditHouseholdId(
   audit: AuditLogService.Shape,
   householdId: string,
   category: AuditCategory,
-  by: AuditActor,
+  by: AppendAuditInput["by"],
 ) {
   const clean = householdId.trim()
   if (clean === "") {
@@ -54,12 +56,12 @@ export effect function placeVoiceCallAndCommit<Req extends { readonly householdI
         effect {
           try restore(Effect.void)
           const committed = commit(call) catch effect (err) => {
-            try Effect.ignore(voicePool.endCall(callReq.householdId, "ConciergeAi"))
+            try Effect.ignore(voicePool.endCall(callReq.householdId, sentBy("ConciergeAi")))
             throw err
           }
           return { call, committed }
         },
-        () => Effect.ignore(voicePool.endCall(callReq.householdId, "ConciergeAi")),
+        () => Effect.ignore(voicePool.endCall(callReq.householdId, sentBy("ConciergeAi"))),
       )
     },
   )

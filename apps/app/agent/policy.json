@@ -79,10 +79,9 @@
       "GRACE_BROWSER": {
         "returns": [
           "navigate",
-          "browse",
-          "privateSignIn"
+          "browse"
         ],
-        "becomes": "spec/app/workspace.md changePage, with the browserControls.md input Navigate, Back, Forward, Reload or NewTab; privateSignIn only offers Private sign-in, and the person's own tap sends RequestPrivateSignIn for the page and revision of that reply"
+        "becomes": "spec/app/workspace.md changePage, with the browserControls.md input Navigate, Back, Forward, Reload or NewTab"
       },
       "GRACE_GUIDE": {
         "returns": [
@@ -137,21 +136,12 @@
         ],
         "becomes": "spec/app/workspace.md begin, observe, prepare, dispatch, verify and commitment transitions through spec/app/execution.md, spec/app/prep.md, spec/app/taskKinds.md (BillPay, AppointmentBooking, WebWalkthrough), spec/app/taskBridge.md, spec/app/actuation.md and spec/app/commitment.md"
       },
-      "GRACE_EMERGENCY": {
-        "returns": [
-          "startSosCountdown",
-          "cancelSosCountdown",
-          "dialLocal911",
-          "reportHomeHazard"
-        ],
-        "becomes": "spec/shared/emergencyResponse.md unstoppable SOS and the tablet's 911 dialer, and spec/concierge/homeServices.md urgent home hazards through the same SOS"
-      },
       "GRACE_REMOTE_HELP": {
         "returns": [
           "approveRemoteHelp",
           "stopRemoteSharing"
         ],
-        "becomes": "spec/shared/remoteSession.md consent-gated remote screen sharing, hardware FLAG_SECURE redaction, stale-tap rejection, and unstoppable sub-150ms local senior kill switches"
+        "becomes": "spec/shared/calling.md screen help during a call: sharing only after her yes, protected screens hidden, and Stop sharing at once"
       },
       "GRACE_WELLNESS": {
         "returns": [

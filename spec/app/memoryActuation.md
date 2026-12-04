@@ -113,7 +113,7 @@ pure def lawSavedOperationUsesExactTaskOriginKind(f: M::PersonalFact, saved: Sav
 ### Correction and deletion revoke the old command without changing Workspace
 
 The same original receipt fails after a correction proposal, confirmed
-correction, deletion or Clear all, even if Workspace has not changed.
+correction, deletion or Forget everything, even if Workspace has not changed.
 Non-fill plans derived from memory, such as navigating to a saved provider,
 retain their original owner/key/revision dependencies. The host checks every
 dependency with `currentFactRevision` before the next external action; a stale
@@ -154,7 +154,7 @@ pure def lawClearAllRevokesReceipts(facts: List[M::PersonalFact], authorization:
 
 The fact a receipt is checked against is the one her
 [saved details](./savedDetails.md) hold under the receipt's key now, never a
-copy kept with the command. Changing that detail, deleting it or Clear all
+copy kept with the command. Changing that detail, deleting it or Forget everything
 therefore refuses the command at dispatch, even if Workspace has not changed.
 None of these touches Workspace or any commitment: a payment, a booking or a
 calendar entry made before stays as it is.
@@ -172,7 +172,7 @@ pure def lawDeletedDetailRevokesSavedCommand(w: WS::Workspace, pendingEffect: WS
   SD::canForgetDetail(d, receiptKey(saved.authorization), version, M::MemoryUser) implies
     not(currentSavedDetailEffect(w, pendingEffect, SD::forgetDetail(d, receiptKey(saved.authorization), version, M::MemoryUser), saved, by))
 pure def lawClearAllRevokesSavedCommand(w: WS::Workspace, pendingEffect: WS::WorkspaceEffect, d: SD::SavedDetails, saved: SavedFill, by: WS::WorkspaceActor): bool =
-  not(currentSavedDetailEffect(w, pendingEffect, SD::forgetAll(d, M::MemoryUser), saved, by))
+  not(currentSavedDetailEffect(w, pendingEffect, SD::forgetAll(d, SD::ForgetEverything, M::MemoryUser), saved, by))
 ```
 
 ## Story: Fill a booking or sign-up form for me

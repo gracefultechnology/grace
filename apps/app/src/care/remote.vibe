@@ -1,5 +1,5 @@
 // spec/shared/calling.md, "Story: Help on the screen during a call"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking"
-import { type CallingService, type KillTrigger, type SharePhase, maxKillTeardownMs } from "@repo/shared"
+import { type CallingService, type KillTrigger, type SharePhase, maxKillTeardownMs, sentBy as sharedSentBy } from "@repo/shared"
 import { Machine as Workspaces, privateSurfaceActive } from "../../gen/app__workspace.effect.vibe"
 import type { EnclaveSyncClient } from "../enclaveClient.vibe"
 import type { PrivateViewPlugin, RemoteKillSwitchEvent } from "../surfacePlugin.ts"
@@ -56,7 +56,7 @@ export effect function executeKillSwitch(
     const slaBreached = teardownMs >= maxKillTeardownMs
     let killRecorded = false
     if (!slaBreached) {
-      killRecorded = Effect.as(remote.send({ type: "seniorKillSwitch", trigger, teardownMs }, "Tablet"), true) catch effect (error) => {
+      killRecorded = Effect.as(remote.send({ type: "seniorKillSwitch", trigger, teardownMs }, sharedSentBy("Tablet")), true) catch effect (error) => {
         try logError("Remote kill switch rejected (teardown " + String(teardownMs) + "ms)", error)
         return false
       }
@@ -64,7 +64,7 @@ export effect function executeKillSwitch(
       try logError("Remote kill switch SLA breach (teardown " + String(teardownMs) + "ms >= " + String(maxKillTeardownMs) + "ms)", { trigger, teardownMs })
     }
     if (!killRecorded) {
-      remote.send({ type: "stopSharing" }, "Tablet") catch effect (error) =>
+      remote.send({ type: "stopSharing" }, sharedSentBy("Tablet")) catch effect (error) =>
         try logError("Remote kill fallback stop failed", error)
     }
     if (nativePromise !== undefined) {
@@ -113,12 +113,12 @@ export effect function wireWorkspaceAndKillListeners(
     let changed = false
     if (isPrivate && !protectedMirrored) {
       protectedMirrored = true
-      const entered = remote.send({ type: "showScreen", kind: "PasswordsScreen" }, "Tablet") catch () => undefined
+      const entered = remote.send({ type: "showScreen", kind: "PasswordsScreen" }, sharedSentBy("Tablet")) catch () => undefined
       if (entered?.state.videoRedacted) try applyRemoteRedaction(privacy, true)
       changed = true
     } else if (!isPrivate && protectedMirrored) {
       protectedMirrored = false
-      const left = remote.send({ type: "showScreen", kind: "OrdinaryScreen" }, "Tablet") catch () => undefined
+      const left = remote.send({ type: "showScreen", kind: "OrdinaryScreen" }, sharedSentBy("Tablet")) catch () => undefined
       if (left !== undefined && !left.state.videoRedacted) try applyRemoteRedaction(privacy, false)
       changed = true
     }
@@ -136,7 +136,7 @@ export effect function wireWorkspaceAndKillListeners(
     if (changed) try refresh()
   })
   try fork.scoped Stream.runForEach(inbound, (request) => gate.withPermits(1)(effect {
-    remote.receive({ type: "askScreen", who: request.who }, "Phone") catch effect (error) => try logWarning("Remote help request refused", error)
+    remote.receive({ type: "askScreen", who: request.who }, sharedSentBy("Phone")) catch effect (error) => try logWarning("Remote help request refused", error)
     try refresh(null)
   }))
   const listen = privacy?.addListener?.bind(privacy)
@@ -171,10 +171,10 @@ export function remoteHandlers(
     },
     approveRemoteHelp: () => run(effect () => {
       const asked = try remote.state()
-      const next = try remote.send({ type: "startSharing", viewerIds: [asked.shareAskedBy] }, "Tablet")
+      const next = try remote.send({ type: "startSharing", viewerIds: [asked.shareAskedBy] }, sharedSentBy("Tablet"))
       if (next.state.videoRedacted) try applyRemoteRedaction(privacy, true)
     }),
-    declineRemoteHelp: () => run(() => Effect.asVoid(remote.send({ type: "refuseShare" }, "Tablet"))),
+    declineRemoteHelp: () => run(() => Effect.asVoid(remote.send({ type: "refuseShare" }, sharedSentBy("Tablet")))),
     killRemoteSession,
   }
 }

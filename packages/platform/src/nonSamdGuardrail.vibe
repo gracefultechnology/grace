@@ -1,9 +1,11 @@
 // spec/platform/nonSamdGuardrails.md, "Story: Restrict consumer AI health and wellness outputs to non-diagnostic, non-dosing boundaries"; spec/platform/nonSamdGuardrails.md, "Forbidden clinical outputs are blocked and clinical queries trigger mandatory escalation"; spec/platform/nonSamdGuardrails.md, "Story: Export B2B clinician questionnaires strictly unscored and raw-capture-only"; spec/platform/nonSamdGuardrails.md, "B2B questionnaire exports require B2B channel enrollment and forbid algorithmic scoring"
+import type { Sender } from "../gen/_machine.ts"
 import {
   type EscalationTarget,
   type GuardActor,
   type GuardEffect,
   type GuardStep,
+  type Event,
   Machine,
   type NonSamdGuard,
   type ProgramChannel,
@@ -12,6 +14,7 @@ import {
   Rejected as NonSamdRejected,
   initial as nonSamdInitial,
   isClinicalQuery,
+  isUrgentTopic,
   machine,
 } from "../gen/platform__nonSamdGuardrails.effect.vibe"
 import {
@@ -38,7 +41,7 @@ export type EvaluateHealthOutputRequest = {
   readonly queryText: string
   readonly proposedKind: ProposedOutputKind
   readonly responseText?: string
-  readonly by: GuardActor
+  readonly by: Sender<GuardActor>
 }
 
 export type EvaluateHealthOutputResult = {
@@ -51,12 +54,12 @@ export type EvaluateHealthOutputResult = {
 export type B2bQuestionnaireExportRequest = {
   readonly questionnaireId: string
   readonly requestedScored: boolean
-  readonly by: GuardActor
+  readonly by: Sender<GuardActor>
 }
 
 export service NonSamdGuardrailService {
   state(): NonSamdGuard!!
-  switchChannel(channel: ProgramChannel, by: GuardActor): GuardStep!NonSamdRejected
+  switchChannel(channel: ProgramChannel, by: Sender<GuardActor>): GuardStep!NonSamdRejected
   evaluateAndEmit(req: EvaluateHealthOutputRequest): EvaluateHealthOutputResult!NonSamdRejected
   exportB2bQuestionnaire(req: B2bQuestionnaireExportRequest): GuardStep!NonSamdRejected
 }
@@ -68,18 +71,18 @@ export const nonSamdGuardrailFromMachine = Layer.effect(NonSamdGuardrailService,
     effect state() {
       return try guard.get()
     },
-    effect switchChannel(channel: ProgramChannel, by: GuardActor) {
-      return try serial.withPermits(1)(guard.send({ type: "switchChannel", nextChannel: channel }, by))
+    effect switchChannel(channel: ProgramChannel, by: Sender<GuardActor>) {
+      return try serial.withPermits(1)(guard.send<Event>({ type: "switchChannel", nextChannel: channel }, by))
     },
     effect evaluateAndEmit(req: EvaluateHealthOutputRequest) {
       return try serial.withPermits(1)(effect {
         const query = classifyHealthQuery(req.queryText)
         const outputCheck = classifyProposedOutput(req.proposedKind, req.responseText)
-        const needsEscalation = isClinicalQuery(query.topic) || query.topic === "EmergencyDistressTopic"
+        const needsEscalation = isClinicalQuery(query.topic) || isUrgentTopic(query.topic)
         if (!outputCheck.allowed && outputCheck.forbiddenKind !== undefined) {
-          const blockedStep = try guard.send({ type: "blockForbiddenOutput", outputKind: outputCheck.forbiddenKind }, req.by)
+          const blockedStep = try guard.send<Event>({ type: "blockForbiddenOutput", outputKind: outputCheck.forbiddenKind }, req.by)
           if (needsEscalation) {
-            const escalatedStep = try guard.send({ type: "escalateClinicalQuery", topic: query.topic }, req.by)
+            const escalatedStep = try guard.send<Event>({ type: "escalateClinicalQuery", topic: query.topic }, req.by)
             return {
               outcome: "blocked" as const,
               query,
@@ -90,15 +93,15 @@ export const nonSamdGuardrailFromMachine = Layer.effect(NonSamdGuardrailService,
           return { outcome: "blocked" as const, query, outputCheck, step: blockedStep }
         }
         if (needsEscalation) {
-          const step = try guard.send({ type: "escalateClinicalQuery", topic: query.topic }, req.by)
+          const step = try guard.send<Event>({ type: "escalateClinicalQuery", topic: query.topic }, req.by)
           return { outcome: "escalated" as const, query, outputCheck, step }
         }
-        const step = try guard.send({ type: "emitWellnessOutput", topic: query.topic, outputKind: req.proposedKind }, req.by)
+        const step = try guard.send<Event>({ type: "emitWellnessOutput", topic: query.topic, outputKind: req.proposedKind }, req.by)
         return { outcome: "emitted" as const, query, outputCheck, step }
       })
     },
     effect exportB2bQuestionnaire(req: B2bQuestionnaireExportRequest) {
-      return try serial.withPermits(1)(guard.send({
+      return try serial.withPermits(1)(guard.send<Event>({
         type: "exportB2bQuestionnaire",
         questionnaireId: req.questionnaireId.trim(),
         requestedScored: req.requestedScored,

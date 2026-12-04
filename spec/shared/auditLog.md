@@ -1,6 +1,6 @@
 # Immutable HIPAA and SOC 2 Audit Log
 
-Every sensitive action across Grace—PHI reads, Password Vault custody changes, remote screen sessions, outbound voice calls, SOS triggers, medical break-glass invocations, and authentication events—emits an append-only, hash-chained audit record inside the HIPAA PHI Enclave. Hourly Merkle roots seal batches into an immutable 6-year WORM archive (`>= 2,192` days including leap days), while static secret taint isolation ensures raw PHI or credentials never enter public audit entries.
+Every sensitive action across Grace—PHI reads, Password Vault custody changes, remote screen sessions, outbound voice calls, and authentication events—emits an append-only, hash-chained audit record inside the HIPAA PHI Enclave. Hourly Merkle roots seal batches into an immutable 6-year WORM archive (`>= 2,192` days including leap days), while static secret taint isolation ensures raw PHI or credentials never enter public audit entries.
 
 ## Story: Append tamper-evident audit records for every sensitive event
 
@@ -13,9 +13,9 @@ Every sensitive action across Grace—PHI reads, Password Vault custody changes,
 Every `AuditEntry` records its sequence number, `AuditCategory`, `AuditResultKind`, acting principal, non-empty public `actionCode`, previous hash head, and chained digest. `lastSeq` always equals the number of appended entries, each new entry links its `prevHash` to the prior `headHash`, and existing entries are never removed or overwritten. Hourly enclave sealing advances `sealedSeq` up to `lastSeq` and increments `merkleRoots` while emitting a signed WORM batch notice.
 
 ```quint
-type AuditCategory = Phi | Vault | RemoteControl | VoiceCall | Emergency | BreakGlass | Auth
+type AuditCategory = Phi | Vault | RemoteControl | VoiceCall | Auth
 type AuditResultKind = AllowAudit | DenyAudit | ErrorAudit
-type AuditActor = AuditSenior | AuditPrimaryCaregiver | AuditCaregiver | AuditConcierge | AuditResponder | AuditEnclaveService
+type AuditActor = AuditSenior | AuditPrimaryCaregiver | AuditCaregiver | AuditConcierge | AuditEnclaveService
 type SecretAuditPayload = str
 type AuditEntry = {
   entrySeq: int,
@@ -64,9 +64,7 @@ pure def categoryWeight(cat: AuditCategory): int =
     | Vault => 2
     | RemoteControl => 3
     | VoiceCall => 4
-    | Emergency => 5
-    | BreakGlass => 6
-    | Auth => 7
+    | Auth => 5
   }
 
 pure def resultWeight(resKind: AuditResultKind): int =
@@ -221,12 +219,12 @@ pure def lawRetentionCanNeverDropBelowSixYears(log: AuditLog, targetDays: int, b
 pure def sometimesRetentionExtended(log: AuditLog): bool =
   log.retentionDays > minRetentionDays
 
-pure val actionCodeValues = Set("", "phi.read", "vault.unlock", "remote.kill", "sos.trigger")
+pure val actionCodeValues = Set("", "phi.read", "vault.unlock", "remote.kill", "call.start")
 pure val targetDaysValues = Set(365, 2191, 2192, 2555, 3650)
 pure val logValues = Set(initial)
 pure val eval_witness_sometimesMultiCategoryAuditSealed = (
   ("appendAudit", Phi, AllowAudit, "phi.read", "raw-phi", AuditPrimaryCaregiver),
-  ("appendAudit", BreakGlass, AllowAudit, "sos.trigger", "raw-med", AuditResponder),
+  ("appendAudit", RemoteControl, AllowAudit, "remote.kill", "raw-call", AuditSenior),
   ("sealMerkleBatch", AuditEnclaveService)
 )
 pure val eval_witness_sometimesSensitivePayloadPurged = (

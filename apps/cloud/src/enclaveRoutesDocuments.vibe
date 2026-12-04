@@ -9,13 +9,13 @@ import {
   existencePointerOnly,
   visibleToSeniorPrompt,
 } from "@repo/shared"
+import { SenderNotAdmitted, admit, documentPipeline, documentSender } from "./callers.auth.vibe"
 import {
   InvalidRequestBody,
   auditedDeny,
   decodeCiphertextBody,
   enclaveJson,
   resolveAuditActor,
-  resolveDocumentActor,
   withReadOnlyHousehold,
 } from "./enclaveRoutesShared.vibe"
 import {
@@ -93,7 +93,7 @@ export effect function handleDocumentsPost(request: Request, db: EnclaveDbClient
   if (!parsed.ok) return parsed.response
   const body = parsed.body
   return try withHouseholdTransaction(db, account, (caller, tx) => effect {
-    const docActor = resolveDocumentActor(caller.actorRole)
+    const docActor = documentSender(caller)
     if (docActor === undefined) {
       return try auditedDeny(tx, caller.householdId, "Phi", `documents.actor_denied.${caller.actorRole}`, "AuditEnclaveService", 403, {
         stored: false,
@@ -141,7 +141,7 @@ export effect function handleDocumentsPost(request: Request, db: EnclaveDbClient
             rawText: scanInput,
             by: docActor,
           })
-          const sanitized = try vault.sanitizeAndOcr(scanInput, "DocEnclavePipeline")
+          const sanitized = try vault.sanitizeAndOcr(scanInput, documentPipeline)
           if (existing === undefined) {
             try insertIngestedDocument(tx, caller.householdId, body.documentId, sanitized.state, body.ciphertextHex)
           } else {
@@ -196,7 +196,7 @@ export effect function handleDocumentsPost(request: Request, db: EnclaveDbClient
       return effect {
         const next = match (transition) {
           when { action: "verify", let allowAgentContext, let allowExternalCall }:
-            try vault.verify({ allowAgentContext, allowExternalCall, by: docActor });
+            try vault.verify({ allowAgentContext, allowExternalCall, by: try admit(docActor, ["DocPrimaryCaregiver", "DocCaregiverEditor"]) });
           when { action: "updateScopes", let visibilityScope, let allowAgentContext, let allowExternalCall, let highSensitivity }:
             try vault.updateScopes({
               visibility: visibilityScope,
@@ -206,7 +206,7 @@ export effect function handleDocumentsPost(request: Request, db: EnclaveDbClient
               by: docActor,
             });
           when { action: "grantStepUpLease", let durationMin }:
-            try vault.grantStepUpLease(durationMin, docActor);
+            try vault.grantStepUpLease(durationMin, try admit(docActor, ["DocPrimaryCaregiver"]));
           when { action: "archive" }:
             try vault.archive(docActor);
         }
@@ -231,7 +231,7 @@ export effect function handleDocumentsPost(request: Request, db: EnclaveDbClient
           documentResponsePayload(caller.householdId, transition.documentId, transition.action, next, persisted.stepUpLeaseUntil, audit.record.seq),
         )
       } catch effect (err) => {
-        if (err instanceof DocumentVaultRejected) {
+        if (err instanceof DocumentVaultRejected || err instanceof SenderNotAdmitted) {
           return try auditedDeny(tx, caller.householdId, "Phi", `documents.${transition.action}.rejected`, "AuditEnclaveService", 403, {
             error: "document_transition_denied",
             action: transition.action,

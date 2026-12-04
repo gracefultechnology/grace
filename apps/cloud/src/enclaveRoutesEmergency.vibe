@@ -7,6 +7,7 @@ import {
   emergencyLive,
   maxBreakGlassMin,
 } from "@repo/shared"
+import { SenderNotAdmitted, admit, emergencySender } from "./callers.auth.vibe"
 import {
   auditedDeny,
   decodeBodyWith,
@@ -56,7 +57,7 @@ export effect function handleEmergencySosGet(db: EnclaveDbClient, account: strin
 export effect function handleEmergencySosPost(request: Request, env: EnclaveEnv, db: EnclaveDbClient, account: string) {
   const body = try decodeBodyWith(request, decodeEmergencySosBody)
   return try withHouseholdTransaction(db, account, (caller, tx) => effect {
-    const emergencyActor = resolveEmergencyActor(caller.actorRole)
+    const emergencyActor = emergencySender(caller)
     if (emergencyActor === undefined) {
       return try auditedDeny(tx, caller.householdId, "Emergency", `emergency.${body.action}.role_denied`, "AuditEnclaveService", 403, {
         error: "emergency_sos_rejected",
@@ -79,7 +80,7 @@ export effect function handleEmergencySosPost(request: Request, env: EnclaveEnv,
         const alreadyDone = (emergencyActor === "SosSenior" || (emergencyActor === "SosPrimaryCaregiver" && body.action !== "dial911")) && !replaced &&
           (stale || (body.action === "triggerSos" && active) || (body.action === "resolve" && !active))
         if (replaced) {
-          try persistEmergencyState(tx, caller.householdId, try emergency.resolve(emergencyActor), false)
+          try persistEmergencyState(tx, caller.householdId, try emergency.resolve(try admit(emergencyActor, ["SosSenior", "SosPrimaryCaregiver"])), false)
           try appendPersistedAudit(tx, caller.householdId, {
             category: "Emergency",
             resultKind: "AllowAudit",
@@ -88,13 +89,13 @@ export effect function handleEmergencySosPost(request: Request, env: EnclaveEnv,
           })
         }
         const next = alreadyDone ? current : match (body) {
-          when { action: "configureTier", let tier }: try emergency.configureTier(tier, serverUlBaaExecuted, emergencyActor);
-          when { action: "triggerSos" }: try emergency.triggerSos(emergencyActor);
+          when { action: "configureTier", let tier }: try emergency.configureTier(tier, serverUlBaaExecuted, try admit(emergencyActor, ["SosPrimaryCaregiver"]));
+          when { action: "triggerSos" }: try emergency.triggerSos(try admit(emergencyActor, ["SosSenior", "SosPrimaryCaregiver"]));
           when { action: "dial911" }: body.result === undefined
-            ? try emergency.dialLocal911Fallback(emergencyActor)
-            : try Effect.andThen(emergency.dialLocal911Fallback(emergencyActor), emergency.record911Dialed(body.result, emergencyActor));
-          when { action: "resolve" }: try emergency.resolve(emergencyActor);
-          when { action: "completeReview" }: try emergency.completeReview(emergencyActor);
+            ? try emergency.dialLocal911Fallback(try admit(emergencyActor, ["SosSenior"]))
+            : try Effect.andThen(emergency.dialLocal911Fallback(try admit(emergencyActor, ["SosSenior"])), emergency.record911Dialed(body.result, try admit(emergencyActor, ["SosSenior"])));
+          when { action: "resolve" }: try emergency.resolve(try admit(emergencyActor, ["SosSenior", "SosPrimaryCaregiver"]));
+          when { action: "completeReview" }: try emergency.completeReview(try admit(emergencyActor, ["SosPrimaryCaregiver"]));
         }
         if (!alreadyDone) try persistEmergencyState(tx, caller.householdId, next, false)
         const audit = try appendPersistedAudit(tx, caller.householdId, {
@@ -117,7 +118,7 @@ export effect function handleEmergencySosPost(request: Request, env: EnclaveEnv,
           auditSeq: audit.record.seq,
         })
       } catch effect (err) => {
-        if (err instanceof EmergencyRejected) {
+        if (err instanceof EmergencyRejected || err instanceof SenderNotAdmitted) {
           return try auditedDeny(tx, caller.householdId, "Emergency", `emergency.${body.action}.rejected`, "AuditEnclaveService", 403, {
             error: "emergency_sos_rejected",
             action: body.action,
@@ -190,7 +191,7 @@ export effect function handleEmergencyBreakGlassGet(db: EnclaveDbClient, account
 export effect function handleEmergencyBreakGlassPost(request: Request, db: EnclaveDbClient, account: string) {
   const body = try decodeBodyWith(request, decodeEmergencyBreakGlassBody)
   return try withHouseholdTransaction(db, account, (caller, tx) => effect {
-    const emergencyActor = resolveEmergencyActor(caller.actorRole)
+    const emergencyActor = emergencySender(caller)
     if (emergencyActor === undefined) {
       return try auditedDeny(tx, caller.householdId, "BreakGlass", `emergency.break_glass.${body.action}.role_denied`, "AuditEnclaveService", 403, {
         allowed: false,
@@ -210,7 +211,7 @@ export effect function handleEmergencyBreakGlassPost(request: Request, db: Encla
           if (requestedCap === "AccessPasswordVault" || requestedCap === "ExecuteBillPayOrFinancial") {
             return try respondBreakGlassCapability(tx, caller.householdId, requestedCap, false, current, "emergency.break_glass.invoke")
           }
-          const next = try emergency.invokeBreakGlass(emergencyActor)
+          const next = try emergency.invokeBreakGlass(try admit(emergencyActor, ["SosPrimaryCaregiver", "SosConciergeDualApproved", "SosEmergencyResponder"]))
           try persistEmergencyState(tx, caller.householdId, next, true)
           const allowed = try emergency.allows(requestedCap)
           return try respondBreakGlassCapability(tx, caller.householdId, requestedCap, allowed, next, "emergency.break_glass.invoke")
@@ -237,7 +238,7 @@ export effect function handleEmergencyBreakGlassPost(request: Request, db: Encla
           auditSeq: audit.record.seq,
         })
       } catch effect (err) => {
-        if (err instanceof EmergencyRejected) {
+        if (err instanceof EmergencyRejected || err instanceof SenderNotAdmitted) {
           return try auditedDeny(tx, caller.householdId, "BreakGlass", `emergency.break_glass.${body.action}.rejected`, "AuditResponder", 403, {
             allowed: false,
             error: "emergency_break_glass_rejected",

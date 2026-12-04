@@ -1,4 +1,4 @@
-// spec/app/calendarView.md, "Story: Browse my calendar and open an exact occurrence"; spec/app/calendarView.md, "Story: Delete this occurrence or the whole repeating event"; spec/app/calendarView.md, "Owned occurrence actions preserve one identity and one reminder lifecycle"; spec/app/calendarView.md, "The form opens its Day or its Time list, one at a time"; spec/app/calendar.md, "Story: Add and correct an appointment or bill reminder"; spec/app/calendar.md, "Story: See a reminder and choose what to do"; spec/app/calendars.md, "Story: See every calendar together and know where each appointment lives"; spec/app/calendars.md, "Tags show only when an email’s calendar is on"; spec/app/calendars.md, "The connect banner shows until an email’s calendar is on or she says Not now"; spec/app/calendars.md, "While Grace asks, the appointment shows on its day as not added yet"; spec/app/calendars.md, "Home and the sleep screen show the next saved appointments"; spec/app/calendarView.md, "A shown reminder appears on Home or as a toast and See details opens its event"; spec/app/calendars.md, "Grace is told what changed in a calendar, and being told authorizes nothing"; spec/app/workspace.md, "Guidance is visible only on its current surface and target"; spec/app/calendarView.md, "A change at the company names the revision it read and never overwrites a newer one"
+// spec/app/calendarView.md, "Story: Browse my calendar and open an exact occurrence"; spec/app/calendarView.md, "Story: Delete this occurrence or the whole repeating event"; spec/app/calendarView.md, "Owned occurrence actions preserve one identity and one reminder lifecycle"; spec/app/calendarView.md, "The form opens its Day or its Time list, one at a time"; spec/app/calendar.md, "Story: Add and correct an appointment or bill reminder"; spec/app/calendar.md, "Story: See a reminder and choose what to do"; spec/app/calendars.md, "Story: See every calendar together and know where each appointment lives"; spec/app/calendars.md, "Tags show only when an email’s calendar is on"; spec/app/calendars.md, "The connect banner shows until an email’s calendar is on or she says Not now"; spec/app/calendars.md, "While Grace asks, the appointment shows on its day as not added yet"; spec/app/calendars.md, "Home and the sleep screen show the next saved appointments"; spec/app/calendarView.md, "A shown reminder appears on Home or as a notice and See details opens its event"; spec/app/calendars.md, "Grace is told what changed in a calendar, and being told authorizes nothing"; spec/app/workspace.md, "Guidance is visible only on its current surface and target"; spec/app/calendarView.md, "A change at the company names the revision it read and never overwrites a newer one"
 import { Banner, BannerButton, CalendarApp, type CalendarAppProps, CalendarDeleteDialog, type CalendarEventItem, CalendarGlyph } from "@repo/ui";
 import { Effect, Exit } from "effect";
 import { useMemo, useState } from "react";
@@ -15,11 +15,10 @@ import { type CalendarInstance, useAccounts, useCalendarActions, useCalendarKeys
 
 type Covered = { inert?: boolean; "aria-hidden"?: boolean };
 
-const repeats: Record<Recurrence, string> = { Once: "Never", Daily: "Every day", Weekly: "Every week", Monthly: "Every month" };
+const repeats: Record<Recurrence, string> = { Once: "Never", Daily: "Every day", OnDays: "Some days", Weekly: "Every week", Monthly: "Every month" };
 const formRepeats: Recurrence[] = ["Once", "Weekly", "Monthly"];
-const repeatLines: Record<Recurrence, string> = { Once: "Doesn’t repeat", Daily: "Repeats every day", Weekly: "Repeats every week", Monthly: "Repeats every month" };
+const repeatLines: Record<Recurrence, string> = { Once: "Doesn’t repeat", Daily: "Repeats every day", OnDays: "Repeats on some days", Weekly: "Repeats every week", Monthly: "Repeats every month" };
 const reminders: readonly (readonly [string, number])[] = [["Day before", 24 * hour], ["1 hour before", hour]];
-const snoozeFor = 10 * 60 * 1000;
 
 const sourcesOf = (views: readonly CalendarInstance[]): CalendarSource[] => views.map((v) => ({ key: v.key, view: v.state }));
 const byStart = (a: CalRow, b: CalRow) => a.details.startAt - b.details.startAt;
@@ -146,8 +145,6 @@ function Shown({ registry, canAccount, sendAccount, pending, views, now, ...prop
     const d = entry.committed;
     const deletion = open.state.deletion;
     const id = entry.identity.occurrenceId;
-    const showing = entry.reminder === "ReminderShown";
-    const reminderCommand = (command: Extract<CalendarEvent, { type: "changeOccurrence" }>["command"]) => (showing ? offer(open, { type: "changeOccurrence", id, command }) : undefined);
     const calendarName = open.key === tabletKey ? "On this tablet" : registry.accounts.find((a) => a.id === open.key)?.name ?? "";
     return (
       <>
@@ -156,7 +153,6 @@ function Shown({ registry, canAccount, sendAccount, pending, views, now, ...prop
             title: d.title, when: `${formatLongDate(dayOf(d.startAt))} · ${span(d)}`, where: d.location || undefined, who: d.participant || undefined,
             reminder: reminderLine(d), repeat: repeatLines[d.recurrence], note: d.notes || undefined,
             notice: entry.storageError === "ChangedElsewhere" ? `${calendarName} has a newer version of this appointment, so the tablet didn’t change it. This is how it is now.` : undefined,
-            onDismissReminder: reminderCommand({ tag: "DismissReminder" }), onSnoozeReminder: reminderCommand({ tag: "SnoozeReminder", until: now + snoozeFor }),
             onEdit: actions && editingPlan(open.state, id) ? () => actions.edit(open.key, id) : undefined, onDelete: offer(open, { type: "requestDeletion" }),
           }} />
         <CalendarDeleteDialog open={deletion !== "NoDeletion"} title={`Delete ${d.title}?`}

@@ -1,4 +1,4 @@
-// spec/app/agentActions.md, "Story: Ask Grace to help with my email"; spec/app/agentActions.md, "Story: Ask Grace about my calendar"; spec/app/calendars.md, "Story: Ask Grace to put an email’s appointment in my calendar"; spec/app/proposal.md, "Story: Say yes to exactly what Grace proposes for my calendar"; spec/app/workspace.md, "Starting a task on the already-loaded page keeps that page open"; spec/app/workspace.md, "Tapping Approve on the review authorizes the exact current commitment"
+// spec/app/agentActions.md, "Story: Ask Grace to help with my email"; spec/app/agentActions.md, "Story: Ask Grace about my calendar"; spec/app/calendars.md, "Story: Ask Grace to put an email’s appointment in my calendar"; spec/app/proposal.md, "Story: Say yes to exactly what Grace proposes for my calendar"; spec/app/workspace.md, "Starting a task on the already-loaded page keeps that page open"; spec/app/workspace.md, "Her yes to the read-back lets Grace point at the website's own button, and submits nothing"
 import { sentBy } from "../src/actors.auth.vibe";
 import { Effect } from "effect";
 import { act } from "react";
@@ -373,7 +373,7 @@ it('Grace is told about my email accounts (spec/app/accounts.md, "Story: Connect
   expect(toldGrace()).not.toContain("Not-the-password-7");
 });
 
-it('Walkthrough UI approval (spec/app/workspace.md, "Tapping Approve on the review authorizes the exact current commitment")', async () => {
+it('Walkthrough UI approval (spec/app/workspace.md, "Her yes to the read-back lets Grace point at the website's own button, and submits nothing")', async () => {
   const { secret } = await Effect.runPromise(Effect.provide(signIn(cloud), client));
   let stage: "login" | "review" | "confirmed" = "login";
   let domRevision = 1;

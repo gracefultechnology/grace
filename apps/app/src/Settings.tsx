@@ -1,4 +1,4 @@
-// spec/app/shell.md, "Settings and rail popovers preserve the surface underneath"; spec/app/websiteRequests.md, "Story: Stay signed in to my websites"; spec/app/websiteRequests.md, "Website sign-ins last across tabs and Close browser until browsing data is cleared after one confirmation"; spec/app/accounts.md, "Story: Connect the email I already use"
+// spec/app/shell.md, "Settings and rail popovers preserve the surface underneath"; spec/app/websiteRequests.md, "Story: Stay signed in to my websites"; spec/app/websiteRequests.md, "Website sign-ins last across tabs and Close browser until she signs out of all websites after one confirmation"; spec/app/accounts.md, "Story: Connect the email I already use"
 // spec/app/wake.md, "Settings and the sleep screen say when wake detection is unavailable"
 import { Alert, Button, Dialog, DialogContent, DialogTitle, EmptyState, ListRow, PageText, RetryNotice, SettingsAbout, SettingsApp, type SettingsAppProps, SettingsBrightness, SettingsTextSize, SettingsVoice, Spinner, type SettingsPage as PageName, type WakeState } from "@repo/ui";
 import { Effect } from "effect";
@@ -22,10 +22,11 @@ import { VoiceNoticeDialog } from "./VoiceNoticeDialog.tsx";
 import { Wifi, WifiHelp } from "./Wifi.tsx";
 
 const names: Record<SettingsPage, PageName> = {
-  TextSizeSettings: "text-size", BrightnessSettings: "brightness", VoiceSettings: "voice", NetworkSettings: "wifi", NetworkHelpSettings: "wifi", AccountSettings: "account", EmailCalendarSettings: "email-calendar", AboutSettings: "about",
+  TextSizeSettings: "text-size", BrightnessSettings: "brightness", VoiceSettings: "voice", NetworkSettings: "wifi", NetworkHelpSettings: "wifi", AccountSettings: "account", EmailCalendarSettings: "email-calendar", PeopleWhoHelpSettings: "about", RememberedSettings: "about", AboutSettings: "about",
 };
 const pages = [...new Set(Object.values(names))];
-const pageEntries = (Object.entries(names) as [SettingsPage, PageName][]).filter(([page]) => page !== "NetworkHelpSettings");
+const unbuilt: readonly SettingsPage[] = ["NetworkHelpSettings", "PeopleWhoHelpSettings", "RememberedSettings"];
+const pageEntries = (Object.entries(names) as [SettingsPage, PageName][]).filter(([page]) => !unbuilt.includes(page));
 const navTargets = new Map(pageEntries.map(([p, name]) => [`nav-${p}`, name]));
 
 const textSizes: Readonly<Record<TextSize, string>> = { Smaller: "Smaller", StandardText: "Normal", Larger: "Larger", Largest: "Largest" };

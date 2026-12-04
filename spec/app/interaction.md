@@ -181,3 +181,36 @@ pure val inputValues = Set(DismissGuidance({ revision: 1 }), ShowGuidance({ revi
   HostTurn({ turnOrigin: C::PageEvent }), HostTurn({ turnOrigin: C::HerRequest }),
   KeepHeard({ token: 0, text: "And remind me" }), AnswerAgain({ token: 0 }))
 ```
+
+## Story: Grace knows what is on my screen, and nothing private on it
+
+> As Margaret, I want Grace to know in one line what I am looking at
+> ("Rides: ride to Dr. Patel, Friday at 9:20 am, not booked yet."), so she
+> can help with it, without ever being told a password, a card number, or a
+> medicine name on a screen I keep private.
+
+### Grace's description of the screen never carries a password or card number, a medicine name on a protected screen, or a benefits fact outside Benefits
+
+With every turn the host gives Grace one line describing the screen and the
+full rules only of the app on it, with the rules every app shares: Grace
+never submits, an app that is not connected says Not set up, and nothing is
+called done before its result is seen. The line is built from what the
+screen shows, through this check: a password or card number never goes in
+it, a medicine name goes in only while the screen is not protected (as
+[handoffs](./handoffs.md) names protected screens), and a benefits fact only
+while Benefits is open.
+
+```quint
+type ScreenDetail = PasswordDetail | CardNumberDetail | MedicineName | BenefitsFact | OrdinaryDetail
+pure def mayDescribe(detail: ScreenDetail, protectedScreen: bool, benefitsOpen: bool): bool =
+  if (detail == PasswordDetail or detail == CardNumberDetail) false
+  else if (detail == MedicineName) not(protectedScreen)
+  else if (detail == BenefitsFact) benefitsOpen
+  else true
+pure def lawNoPasswordOrCardEverReachesGrace(detail: ScreenDetail, protectedScreen: bool, benefitsOpen: bool): bool =
+  (detail == PasswordDetail or detail == CardNumberDetail) implies not(mayDescribe(detail, protectedScreen, benefitsOpen))
+pure def lawAProtectedScreenNamesNoMedicine(detail: ScreenDetail, benefitsOpen: bool): bool =
+  detail == MedicineName implies not(mayDescribe(detail, true, benefitsOpen))
+pure def lawBenefitsFactsOnlyInBenefits(detail: ScreenDetail, protectedScreen: bool): bool =
+  detail == BenefitsFact implies not(mayDescribe(detail, protectedScreen, false))
+```

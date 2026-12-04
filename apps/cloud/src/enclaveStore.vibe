@@ -899,7 +899,10 @@ export effect function loadCareCircleState(db: EnclaveDbQueryable, householdId: 
     knownIds,
     roles,
     statuses,
+    people: {},
     pendingCaregiverAction: readBool(hhRow, "pending_caregiver_action", false) || anyPendingProposal,
+    managedPlanRequested: false,
+    lastAccessChange: { tag: "NoAccessChange" },
     seniorVetoCount: readInt(hhRow, "senior_veto_count", 0),
     revision: Math.max(hhRevision, maxMemberRevision),
   }

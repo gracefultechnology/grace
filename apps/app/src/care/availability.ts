@@ -1,5 +1,5 @@
 // spec/app/shell.md, "Story: Reach everyday tasks from Home"
-export type CareServiceSurface = "CallFamily" | "Medications" | "RidesAndGroceries" | "EmergencyHelp" | "Music" | "HomeAndConcierge";
+export type CareServiceSurface = "CallFamily" | "Medications" | "RidesAndGroceries" | "Music" | "HomeAndConcierge";
 
 export type ServiceAvailability = "NotSetUp" | "Ready";
 
@@ -7,7 +7,6 @@ export const serviceAvailability: Readonly<Record<CareServiceSurface, ServiceAva
   CallFamily: "NotSetUp",
   Medications: "NotSetUp",
   RidesAndGroceries: "NotSetUp",
-  EmergencyHelp: "Ready",
   Music: "NotSetUp",
   HomeAndConcierge: "NotSetUp",
 };

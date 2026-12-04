@@ -4,6 +4,7 @@ import {
   Machine,
   machine,
   Rejected,
+  type admits,
   visibleToSeniorPrompt,
   eligibleForAgentRetrieval,
   eligibleForExternalCall,
@@ -15,6 +16,9 @@ import {
   type DocVisibility,
   type DocumentVault,
 } from "../gen/shared__documentVault.effect.vibe"
+import type { Sender } from "../gen/_machine.ts"
+
+type By<Step extends keyof typeof admits> = Sender<(typeof admits)[Step][number]>
 import { scanForLeakedSecrets, type SecretScanResult } from "./quarantine.ts"
 
 export {
@@ -32,7 +36,7 @@ export interface IngestDocumentInput {
   readonly visibility: DocVisibility
   readonly highSensitivity: boolean
   readonly rawText?: string
-  readonly by: DocActor
+  readonly by: By<"ingestDocument">
 }
 
 export interface IngestDocumentResult {
@@ -48,7 +52,7 @@ export interface SanitizeDocumentResult {
 export interface VerifyDocumentInput {
   readonly allowAgentContext: boolean
   readonly allowExternalCall: boolean
-  readonly by: DocActor
+  readonly by: By<"verifyExtraction">
 }
 
 export interface UpdateScopesInput {
@@ -56,7 +60,7 @@ export interface UpdateScopesInput {
   readonly allowAgentContext: boolean
   readonly allowExternalCall: boolean
   readonly highSensitivity: boolean
-  readonly by: DocActor
+  readonly by: By<"updateScopes">
 }
 
 export interface DocumentRetrievalFlags {
@@ -70,12 +74,12 @@ export service DocumentVaultService {
   static readonly key = "@repo/shared/DocumentVaultService"
   state(): DocumentVault!!
   ingest(input: IngestDocumentInput): IngestDocumentResult!Rejected
-  sanitizeAndOcr(rawText: string, by: DocActor): SanitizeDocumentResult!Rejected
+  sanitizeAndOcr(rawText: string, by: By<"completeSanitizeAndOcr">): SanitizeDocumentResult!Rejected
   verify(input: VerifyDocumentInput): DocumentVault!Rejected
   updateScopes(input: UpdateScopesInput): DocumentVault!Rejected
-  grantStepUpLease(durationMin: number, by: DocActor): DocumentVault!Rejected
-  tickStepUpLease(elapsedMin: number, by: DocActor): DocumentVault!Rejected
-  archive(by: DocActor): DocumentVault!Rejected
+  grantStepUpLease(durationMin: number, by: By<"grantStepUpLease">): DocumentVault!Rejected
+  tickStepUpLease(elapsedMin: number, by: By<"tickStepUpLease">): DocumentVault!Rejected
+  archive(by: By<"archiveDocument">): DocumentVault!Rejected
   retrievalFlags(forSeniorChat?: boolean): DocumentRetrievalFlags!!
 }
 

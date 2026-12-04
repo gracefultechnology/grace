@@ -324,6 +324,15 @@
         "ea57443d391c",
         "f47b824821ea"
       ],
+      "Story: Talk or type without losing the conversation / Grace never hears herself": [
+        "a2abb53aceb6",
+        "257de1c89592"
+      ],
+      "Story: Talk or type without losing the conversation / A spoken answer is a clear yes or no or the words of an offered answer": [
+        "98c6f7f5312f",
+        "23718fdef016",
+        "25a493f15de0"
+      ],
       "Story: Talk or type without losing the conversation / A tapped answer is one of the offered answers and preserves whether the microphone was active": [
         "a5a10563aa7e",
         "52261bc2fc2a",
@@ -350,7 +359,7 @@
         "25a493f15de0"
       ],
       "Story: Talk or type without losing the conversation / Barge-in records how much of Grace's reply was spoken": [
-        "b1937eae0601",
+        "8641ab1810f9",
         "dcce90611f43",
         "25a493f15de0"
       ],
@@ -370,9 +379,9 @@
         "04ef41aaff7c"
       ],
       "Story: Talk or type without losing the conversation / Unusable speech gets one repeat request and then stops listening": [
-        "8beb9537ee60",
-        "78274cc8366a",
-        "25a493f15de0"
+        "630e7f3fc294",
+        "edae69339d59",
+        "038ae4f18a7b"
       ],
       "Story: Talk or type without losing the conversation / New messages do not pull the reader away from earlier messages": [
         "c61429e27b2b",
@@ -472,7 +481,7 @@
       "Story: Talk with Grace through her cloud voice / A conversation is valid when it meets every rule above": [
         "e4684076fc2a",
         "5d408bb63f96",
-        "44c462dc8f39"
+        "9c2058a653d0"
       ]
     },
     "spec/app/assistant.md": {
@@ -551,17 +560,17 @@
       "Story: Keep voice and typing available in either Grace window / The container routes deliberate controls into its one conversation": [
         "d13764c340c1",
         "6a6e9eca7b4f",
-        "4f62a374f9c2"
+        "e399825778a2"
       ],
       "Story: Keep voice and typing available in either Grace window / Hidden assistance is quiet and every task status has its necessary context": [
         "535daa1e2cd5",
         "dae2c5860aeb",
-        "92af63faa995"
+        "0d48255979ff"
       ],
       "Story: Keep voice and typing available in either Grace window / An assistant is valid when it meets every rule above": [
         "a3f03784d0a3",
         "0afc3e4872cb",
-        "8b00042dd64e"
+        "f53fc3d3ca0e"
       ],
       "Story: Keep voice and typing available in either Grace window / Pausing, reconciliation, replacement and verified outcomes are reachable": [
         "e3b0c44298fc",
@@ -882,12 +891,12 @@
       "Story: Use the same conversation through every input and window control / Each interaction uses the existing guarded assistant operation": [
         "fb16429d46dc",
         "46a60d74b6a6",
-        "9d7a95329aa9"
+        "e74b34125d7a"
       ],
       "Story: Use the same conversation through every input and window control / The workspace can distinguish new requests, changed geometry and local reading": [
         "3b05a530bd9c",
         "a652e60ff639",
-        "51ac5b3102ca"
+        "846aac031200"
       ]
     },
     "spec/app/browserControls.md": {
@@ -1555,57 +1564,57 @@
       "Story: Leave and return without hidden work / The workspace contains the actual device, page, conversation and operation": [
         "6ddce4e37738",
         "303def6e5d56",
-        "597730795366"
+        "548adafd7ab3"
       ],
       "Story: Leave and return without hidden work / Device changes and permission changes stop work before the new context is used": [
         "fbd13af4a6b6",
         "e67ce9e80235",
-        "2876805380eb"
+        "31d4d708eba0"
       ],
       "Story: Leave and return without hidden work / The person can allow Grace to read her browser and revoke that choice": [
         "a2157b99d874",
         "d571f85a86ad",
-        "7591c081b493"
+        "04567f14b8fd"
       ],
       "Story: Leave and return without hidden work / Her yes to Grace's help on a website lets Grace read it until that task ends or she closes Grace": [
         "27654550d02e",
         "2be8a6082840",
-        "527898bc5ed1"
+        "b3da780cf8c5"
       ],
       "Story: Leave and return without hidden work / Home, native controls and Close have explicit interruption semantics": [
         "1ef357945636",
         "8574b785b246",
-        "0a3bf98677ba"
+        "e88b0cadf00e"
       ],
       "Story: Leave and return without hidden work / A released email link opens Browser and its fresh tab together": [
         "b73548ec2a5e",
         "182b9dafd61a",
-        "86732d60ef7e"
+        "c419af32f2d1"
       ],
       "Story: Leave and return without hidden work / Conversation input and geometry use the same owned assistant state": [
         "67da1b9d378c",
         "7b1329feb14c",
-        "4e71ed2b5eae"
+        "8bbed73cb379"
       ],
       "Story: Leave and return without hidden work / Guidance is visible only on its current surface and target": [
         "58aac33519e0",
         "b1995830c73c",
-        "78e7180b399e"
+        "391b8ca93d2f"
       ],
       "Story: Leave and return without hidden work / Home pages and rail overlays invalidate the covered page": [
         "043047513b70",
         "a5dc18bfdeaa",
-        "527898bc5ed1"
+        "b3da780cf8c5"
       ],
       "Story: Leave and return without hidden work / An enabled wake phrase listens without resuming a website task": [
         "0f8707261d74",
         "2e41b00c94dd",
-        "e92caa02216b"
+        "fa49f4a83760"
       ],
       "Story: Leave and return without hidden work / Preference changes invalidate wake timers and use the same durable settings": [
         "5a4b027ee309",
         "6ec4762a6e1e",
-        "7cab35e0c4d4"
+        "ad9c379c21a3"
       ],
       "## Story: Resume against the current website": [
         "e790f633ce5e"
@@ -1613,42 +1622,42 @@
       "Story: Resume against the current website / Starting and changing pages use the browser's real navigation state": [
         "0fc5879cfc5a",
         "987a58acace7",
-        "b0e3cb732ebc"
+        "b5eb067ddbf5"
       ],
       "Story: Resume against the current website / Starting a task on the already-loaded page keeps that page open": [
         "28ee06640cc1",
         "5c5925157f83",
-        "7591c081b493"
+        "04567f14b8fd"
       ],
       "Story: Resume against the current website / Correlated website progress is observed without asking the person to resume": [
         "f1be4aaa8d49",
         "f5a7a4f86b84",
-        "abae7ed41c16"
+        "b64aeadcfca2"
       ],
       "Story: Resume against the current website / A page that moves by itself where the person is not looking only records where it went": [
         "9e4b7487701e",
         "deb6a786d7a6",
-        "7591c081b493"
+        "04567f14b8fd"
       ],
       "Story: Resume against the current website / Reconciliation binds the current page and device versions to the one task": [
         "bbc44ef1a28b",
         "aab15ddeb85e",
-        "7591c081b493"
+        "04567f14b8fd"
       ],
       "Story: Resume against the current website / A page on another origin, or a step that is the person's, blocks the task where she can see it": [
         "bb1a12ad5d6b",
         "150a07a23c46",
-        "418ad34f7666"
+        "f4c1a957070d"
       ],
       "Story: Resume against the current website / Dispatch checks the context again and readback establishes the result": [
         "19ed52a7a4a6",
         "8fe85bd9db47",
-        "a738d38336ec"
+        "0d0719a1939d"
       ],
       "Story: Resume against the current website / An ordinary website goal finishes only on an observation quoting its fact": [
         "c1622c29d465",
         "ab27dbcbd7bc",
-        "487d3498d245"
+        "f5e08b1382a0"
       ],
       "## Story: Follow one reviewed plan across apps": [
         "b3a0b2ddaac5"
@@ -1656,42 +1665,42 @@
       "Story: Follow one reviewed plan across apps / The person starts a sequence of outcomes without opening a website": [
         "fb447440ce0d",
         "830074ab5aaa",
-        "89f4d6f0d3d1"
+        "f8d7b583bb61"
       ],
       "Story: Follow one reviewed plan across apps / An authenticated restart restores the reviewed plan paused at its next outcome": [
         "5e5580997fab",
         "eb86fbc54cf9",
-        "3beb0527e2d3"
+        "b595f1413d22"
       ],
       "Story: Follow one reviewed plan across apps / A read plan offered in chat waits for the person to start it": [
         "5fff0ebc0e88",
         "234db07435d0",
-        "4c324a7d60f4"
+        "41ebb9fc4e24"
       ],
       "Story: Follow one reviewed plan across apps / Only the person can revise the next public page or category to its observed label": [
         "18ba9f3b7e42",
         "8052b44d060c",
-        "f88a941bbb11"
+        "af4e559731d9"
       ],
       "Story: Follow one reviewed plan across apps / Only a current observation of the next outcome advances the plan": [
         "9939f425ee6a",
         "8f413883c4fc",
-        "900293b3de9c"
+        "059a6ca1418f"
       ],
       "Story: Follow one reviewed plan across apps / The person searches the reviewed site and Grace checks that exact query": [
         "b616447fb9e3",
         "c68f0296c5ef",
-        "51cce7a0b61c"
+        "43ea88efe3f8"
       ],
       "Story: Follow one reviewed plan across apps / The latest matching record must be selected on its collection and verified on arrival": [
         "ad3372434e9a",
         "e8dc05afa217",
-        "5c74286db7d9"
+        "a98c38a9523b"
       ],
       "Story: Follow one reviewed plan across apps / A calendar save must come from the selected email and a separately approved write": [
         "7ea0e12ccfe2",
         "d98d6e0d2952",
-        "fb8cdfbec25c"
+        "d62b7f62073e"
       ],
       "## Story: Preserve payment authorization and uncertainty across surfaces": [
         "06c844cd45c1"
@@ -1699,32 +1708,32 @@
       "Story: Preserve payment authorization and uncertainty across surfaces / The active bill is bound to the observed owner and origin once": [
         "80f204218f9d",
         "f7e8c97622a2",
-        "7591c081b493"
+        "04567f14b8fd"
       ],
       "Story: Preserve payment authorization and uncertainty across surfaces / Review readback and durable journaling precede explicit approval": [
         "42d6282be6c1",
         "65da3d810af5",
-        "8c48d4747d03"
+        "6e124dee905e"
       ],
       "Story: Preserve payment authorization and uncertainty across surfaces / A fully classified spoken approval is recorded and authorized atomically": [
         "f172974a3dbb",
         "1b9ef903c387",
-        "27e3dbcb1e96"
+        "315a0accda3a"
       ],
       "Story: Preserve payment authorization and uncertainty across surfaces / Tapping Approve on the review authorizes the exact current commitment": [
         "46b7601bb41c",
         "256eca964568",
-        "27e3dbcb1e96"
+        "315a0accda3a"
       ],
       "Story: Preserve payment authorization and uncertainty across surfaces / Final submission checks the current workspace and consumes one payment authorization": [
         "4df9c169b1c9",
         "e2fd3e607e7d",
-        "d408f0169c0e"
+        "70155264707b"
       ],
       "Story: Preserve payment authorization and uncertainty across surfaces / Verified provider outcomes finish the task while storage retains the payment record": [
         "a197214497d1",
         "aaa79202c3f0",
-        "00d2218fa10a"
+        "4d8933e611eb"
       ],
       "## Story: Open an available control from Grace's reply": [
         "5357d94da22f"
@@ -1732,7 +1741,7 @@
       "Story: Open an available control from Grace's reply / A reply offers controls for its current turn and visible context": [
         "c8b80c095c51",
         "bc4d526933b7",
-        "7591c081b493"
+        "04567f14b8fd"
       ],
       "## Story: Wait for my answer to a website": [
         "ca38fb613fc4"
@@ -1740,7 +1749,7 @@
       "Story: Wait for my answer to a website / No task step is taken while a website's question holds the person, and the task goes on after her answer": [
         "15fa6f80ad86",
         "d8067942b66c",
-        "bac8b6dfe25e"
+        "67f048bd1e7f"
       ]
     },
     "spec/app/actuation.md": {
@@ -1753,12 +1762,12 @@
       "Story: Stop old website actions before they reach the page / The actuator must still have the exact current browser command": [
         "3b22409edae8",
         "067f85ef848f",
-        "7591c081b493"
+        "04567f14b8fd"
       ],
       "Story: Stop old website actions before they reach the page / Finite examples include current commands and requests fenced by Stop": [
         "dcd9b3daac72",
         "9df6eefba987",
-        "8e9d0f9bfc64"
+        "ba053877eb88"
       ]
     },
     "spec/app/request.md": {
@@ -2230,17 +2239,17 @@
       "Story: Step back inside Grace before leaving / Back closes the nearest open thing first and leaves only from a resting Home": [
         "bf9e461095b7",
         "3bedf1a56a4b",
-        "83c936edc7a5"
+        "81fd7ee3f7ff"
       ],
       "Story: Step back inside Grace before leaving / Back leaves a fullscreen video before anything else": [
         "b6a87e15518a",
         "1b7dbcb7f5f8",
-        "b29a6234f92c"
+        "6cf1fee59dce"
       ],
       "Story: Step back inside Grace before leaving / Each Back action is one event its guard allows": [
         "5e36b5c20f5b",
         "0e2cfd8046b1",
-        "ce9ca2b026a5"
+        "ac0ee8145253"
       ],
       "## Story: Return to Home from the launcher": [
         "dfd667d21fbb"
@@ -2248,7 +2257,7 @@
       "Story: Return to Home from the launcher / After launcher Home only Grace's own window is left for Back": [
         "846c01c16acd",
         "ec35a1001ad7",
-        "3e01dc359c7b"
+        "b49c9794ec42"
       ],
       "## Story: Answer a website before Grace goes on": [
         "724912abc462"
@@ -2419,17 +2428,17 @@
       "Story: Forget or correct a detail before a queued fill reaches the website / A saved fill also requires the current command's task, origin and field kind": [
         "2170a6e7c63c",
         "5b750613dbfb",
-        "a31059f108ef"
+        "358928723c7e"
       ],
       "Story: Forget or correct a detail before a queued fill reaches the website / Correction and deletion revoke the old command without changing Workspace": [
         "fad0ce89b231",
         "ea246e88bf00",
-        "c4d5d08075b0"
+        "e4e7b41cf45c"
       ],
       "Story: Forget or correct a detail before a queued fill reaches the website / A queued fill is checked against the current detail in her saved details": [
         "32de2621cbc7",
         "165e22a19ab5",
-        "24392a030841"
+        "a1bef679820b"
       ],
       "## Story: Fill a booking or sign-up form for me": [
         "4caaf984d235"
@@ -2437,12 +2446,12 @@
       "Story: Fill a booking or sign-up form for me / A form field is filled from her own answer or from a current saved detail": [
         "a775e57839fb",
         "4a34211aad1b",
-        "4ba2e155b23e"
+        "4bb7482c62d5"
       ],
       "Story: Fill a booking or sign-up form for me / Finite examples retain the original receipt after correction and deletion": [
         "290d8f510576",
         "6fe978988562",
-        "95a93949697f"
+        "fedaa136e9ba"
       ]
     },
     "spec/app/network.md": {
@@ -2889,12 +2898,12 @@
       "Story: Review the payment I actually chose / A conversion preserves the live preparation and captured context": [
         "7f2672cc0140",
         "d56adfff5b34",
-        "d3a84548b308"
+        "85d51bcceda0"
       ],
       "Story: Review the payment I actually chose / Finite examples cover a current handoff and retired source or destination versions": [
         "5c50d7926f68",
         "9d84bb0764ba",
-        "87952ce1e899"
+        "f21a9fcb7988"
       ],
       "## Story: Grace types into a task's form only after I said yes": [
         "02734bae7447"
@@ -2902,7 +2911,7 @@
       "Story: Grace types into a task's form only after I said yes / A fill of a task's form needs the person's yes to the fill offer for the task being prepared": [
         "a8b6b64d2247",
         "b8539fd281f1",
-        "779715e160bc"
+        "d5823b2f1e06"
       ],
       "## Story: See where my task stands": [
         "8ef6fdab17d1"
@@ -2910,12 +2919,12 @@
       "Story: See where my task stands / The step shown is on the task's plan: the preparation's step until the hand-off, then the commitment's": [
         "aa1bd3b3ed63",
         "a3dbf1e3ce97",
-        "21c97e6690ac"
+        "259860989d0b"
       ],
       "Story: See where my task stands / The task is done only once a positive outcome and its reference are saved": [
         "2d974e76cf9b",
         "9734727bbdd6",
-        "68776bc47ccd"
+        "de9e991b2e42"
       ]
     },
     "spec/app/taskCalendar.md": {
@@ -3680,6 +3689,7 @@
   },
   "contracts": {
     "apps/app/src/agentTurn.ts": "e3a82480a6d4",
+    "apps/app/src/heard.ts": "39a6612f1a9a",
     "apps/app/src/private.ts": "3cb7f89f0a0d",
     "apps/app/src/schedule.ts": "d94e1fe49c9c",
     "apps/app/src/words.ts": "7c23737b0990"

@@ -472,7 +472,7 @@ export const agent = Layer.effect(Agent, effect {
         return (try guide.stageCommitment(review)) ? "Applied" : "OwnerRefused"
       }
       case "approveCommitment":
-        return (try guide.approveCommitment(request.generation, words || "approve")) ? "Applied" : "OwnerRefused"
+        return (try guide.approveCommitment()) ? "Applied" : "OwnerRefused"
       case "declineCommitment":
         return (try guide.declineCommitment()) ? "Applied" : "OwnerRefused"
     }

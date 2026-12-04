@@ -1,4 +1,4 @@
-// spec/app/surface.md, "Story: Use the website under Grace's controls"; spec/app/websiteRequests.md, "Story: Decide what a website may use"; spec/app/websiteRequests.md, "Story: Stay signed in to my websites"; spec/app/deviceKeys.md, "Story: Step back inside Grace before leaving"; spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/browser.md, "A load that ends at another address records where the page really is"; spec/app/workspace.md, "A read plan offered in chat waits for the person to start it"; spec/app/browser.md, "The padlock shows only on a page that loaded over a secure connection"; spec/app/shell.md, "Passwords offers Grace’s help while none are saved, then says only that some are kept on this tablet"; spec/app/shell.md, "Files says No photos yet, and how photos arrive while it holds nothing"
+// spec/app/surface.md, "Story: Use the website under Grace's controls"; spec/app/websiteRequests.md, "Story: Decide what a website may use"; spec/app/websiteRequests.md, "Story: Stay signed in to my websites"; spec/app/deviceKeys.md, "Story: Step back inside Grace before leaving"; spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/browser.md, "A load that ends at another address records where the page really is"; spec/app/workspace.md, "A read plan offered in chat waits for the person to start it"; spec/app/browser.md, "The padlock shows only on a page that loaded over a secure connection"; spec/app/shell.md, "Passwords says None saved yet with Grace's offer, then only that they are kept on this tablet"; spec/app/shell.md, "Photos says No photos yet, and how photos arrive, while it holds none"
 // The native page plugin is native code and cannot run in a browser: it is faked once, at its boundary.
 // Each routing request waits until the test answers it, as the native router answers after a round trip.
 import { sentBy } from "../src/actors.auth.vibe";
@@ -16,7 +16,6 @@ import { machineOver, Machine as Workspaces, type GuidedCheckpoint } from "../ge
 import type { EmbeddedAgent } from "../src/agentPlugin.ts";
 import { agentTextLimit, personSays, tabletShows } from "../src/agentTurn.ts";
 import { PasswordsClientError } from "@elizaos/os-bridges";
-import character from "../agent/character.json" with { type: "json" };
 import { App } from "../src/App.tsx";
 import { createAppRuntime } from "../src/runtime.ts";
 import { PasswordBackupConsent } from "../src/PasswordBackupConsent.tsx";
@@ -24,7 +23,7 @@ import { application } from "../src/app.vibe";
 import { Conversation } from "../src/conversation.vibe";
 import { guidedRecovery, GuidedRecovery } from "../src/guidedRecovery.vibe";
 import { FileCatalog, FileLease, FileStorage } from "../src/files.vibe";
-import { AccountActions, apiOrigin } from "../src/graceAccount.vibe";
+import { AccountActions } from "../src/graceAccount.vibe";
 import { ManagedReads } from "../src/managedReads.vibe";
 import type { PasswordVault } from "../src/passwords.vibe";
 import type { GraceAction } from "../src/agent.vibe";
@@ -51,7 +50,6 @@ const graceWindow = () => document.querySelector<HTMLElement>("section[aria-labe
 function fakePlugin(controlPage?: (options: Record<string, unknown>) => unknown, autoRoute = false, readPage?: (options: Record<string, unknown>) => unknown) {
   const calls: Call[] = [];
   const android: { allows: boolean; verdict?: Promise<void> } = { allows: true };
-  const privateSignIn = { allows: true };
   const held = { starts: false };
   const starts: (() => void)[] = [];
   const unanswered: (() => void)[] = [];
@@ -64,9 +62,6 @@ function fakePlugin(controlPage?: (options: Record<string, unknown>) => unknown,
         return Promise.resolve({ remove: () => Promise.resolve() });
       }
       calls.push({ method, options, graceShown: graceWindow() !== null });
-      if (method === "createSurface" && options.purpose === "manual-sign-in" && !privateSignIn.allows) {
-        return Promise.reject(new Error("Android private WebView unavailable"));
-      }
       if (method === "readPage" && readPage) return Promise.resolve(readPage(options));
       if (method === "controlPage" && controlPage) return Promise.resolve(controlPage(options));
       if (method === "answerSitePermission") {
@@ -91,7 +86,6 @@ function fakePlugin(controlPage?: (options: Record<string, unknown>) => unknown,
   return {
     plugin,
     android,
-    privateSignIn,
     held,
     /** The page starts what Grace asked last: a command superseded before it started never starts. */
     start: () => act(() => Promise.resolve(starts.splice(0).at(-1)?.())),
@@ -450,7 +444,7 @@ it("Use the website under Grace's controls", async () => {
   await native.report("tab-1", "https://example.com/", 100, { pageError: "net::ERR_CONNECTION_RESET" });
   await failure("This page didn't open.");
 
-  // spec/app/browser.md, "Back and Forward stay within the selected tab's history": the tablet's Back key goes back in the page.
+  // spec/app/browser.md, "Back and Forward move through the selected tab's history": the tablet's Back key goes back in the page.
   const address = page.getByRole("textbox", { name: "Address" });
   await act(() => userEvent.clear(address));
   // spec/app/browser.md, "A page that moves by itself keeps the address the person is typing"
@@ -503,7 +497,7 @@ it("Use the website under Grace's controls", async () => {
   await expect.poll(() => native.calls("destroySurface")).toMatchObject([{ id: "tab-1" }]);
   await backToHomeThenLeaveToAndroid();
 
-  // spec/app/websiteRequests.md, "Website sign-ins last across tabs and Close browser until browsing data is cleared after one confirmation"
+  // spec/app/websiteRequests.md, "Website sign-ins last across tabs and Close browser until she signs out of all websites after one confirmation"
   // spec/app/surface.md, "A Grace control is drawn over the page only after the host routes its rect to Grace": what covers a
   // page that may still be shown, Settings or Home, is drawn once the host routes it.
   const tapRouted = async (name: string) => {
@@ -815,295 +809,6 @@ it('Manage my saved passwords privately (spec/app/index.md, "Story: Manage my sa
   await act(() => userEvent.click(backup));
   await expect.poll(() => recoveryOpened).toBe(true);
   expect(unlock).not.toHaveBeenCalled();
-});
-
-const fillField = (field: Locator, text: string): PromiseLike<void> => act(() => field.fill(text));
-
-async function askForPrivateSignIn(native: ReturnType<typeof fakePlugin>, request: string, enter = fillField) {
-  await act(() => userEvent.click(page.getByRole("button", { name: "Ask Grace" })));
-  const message = page.getByRole("textbox", { name: "Message to Grace" });
-  await expect.poll(async () => { await native.route(); return message.query() !== null; }).toBe(true);
-  await enter(message, request);
-  await act(() => userEvent.click(page.getByRole("button", { name: "Send", exact: true })));
-}
-
-async function signInPrivately(native: ReturnType<typeof fakePlugin>, enter = fillField, platform: Extract<Parameters<typeof application>[2], { native: boolean }> = { native: false }, deliverAfterEmptyPoll?: () => Promise<void>) {
-  let finishFirstLaunch: (() => void) | undefined;
-  const firstAppLaunch = new Promise<void>((resolve) => { finishFirstLaunch = resolve; });
-  const openApp = platform.openPrivateVerificationApp;
-  const runtime = ManagedRuntime.make(application(native.plugin, undefined, openApp ? {
-    ...platform,
-    openPrivateVerificationApp: async (choice) => {
-      if (choice.app === "email") await firstAppLaunch;
-      await openApp(choice);
-    },
-  } : platform));
-  const workspaceState = () => runtime.runSync(Effect.flatMap(Effect.service(Workspaces), (machine) => machine.get()));
-  const browserState = () => workspaceState().browser;
-  await mount(runtime);
-  await askForPrivateSignIn(native, "use a saved password", enter);
-  await expect.element(page.getByText("Open a secure website first.")).toBeVisible();
-  expect(native.calls("createSurface")).toEqual([]);
-  await enter(page.getByRole("textbox", { name: "Address" }), "https://utility.example/normal");
-  await act(() => userEvent.keyboard("{Enter}"));
-  await expect.poll(() => native.calls("createSurface").length).toBe(1);
-  await native.route();
-  await native.started("tab-1");
-  await native.report("tab-1", "https://utility.example/normal", 100);
-  const signInHelp = page.getByRole("button", { name: "Sign-in help" });
-  await expect.element(signInHelp).not.toBeInTheDocument();
-  await expect.element(page.getByRole("button", { name: "Private sign-in", exact: true })).not.toBeInTheDocument();
-  await expect.element(page.getByText("Ask Grace to use a saved password.")).toBeVisible();
-  await askForPrivateSignIn(native, "fill my password", enter);
-  await expect.poll(() => native.calls("createSurface")[1]).toMatchObject({
-    url: "https://utility.example", purpose: "manual-sign-in", storage: "isolated", process: "isolated",
-  });
-  expect(native.calls("createSurface")[1]).not.toHaveProperty("profileKey");
-  const verified = { pageError: null, securityBlocked: false };
-  const finishPrivateVisit = async (url: string, canGoBack: boolean, canGoForward: boolean) => {
-    await native.started("tab-2", url);
-    await native.report("tab-2", url, 100, { ...verified, canGoBack, canGoForward });
-  };
-  await native.route();
-  await finishPrivateVisit("https://utility.example", false, false);
-  await expect.poll(async () => {
-    await native.route();
-    return browserState().tabs.find((tab) => tab.id === 2)?.load;
-  }).toBe("Loaded");
-  const address = page.getByRole("textbox", { name: "Private website address" });
-  await expect.element(address).toHaveAccessibleDescription("Encrypted connection");
-  await enter(address, "https://utility.example/enter/sample?ref=one-time");
-  await expect.element(address).toHaveAccessibleDescription("");
-  await act(() => userEvent.keyboard("{Enter}"));
-  await expect.poll(() => native.calls("navigate").at(-1)).toMatchObject({
-    url: "https://utility.example/enter/sample?ref=one-time", id: "tab-2",
-  });
-  const back = page.getByRole("button", { name: "Back", exact: true });
-  const waitForBack = (enabled: boolean) => expect.poll(async () => {
-    await native.route();
-    return back.query()?.matches(":enabled");
-  }).toBe(enabled);
-  await finishPrivateVisit("https://utility.example/enter/sample?ref=one-time", true, false);
-  await waitForBack(true);
-  await expect.element(address).toHaveValue("https://utility.example");
-  expect(await pressBack()).toBe(true);
-  await expect.poll(() => native.calls("goBack").at(-1)?.id).toBe("tab-2");
-  await finishPrivateVisit("https://utility.example", false, true);
-  await waitForBack(false);
-  await act(() => userEvent.click(page.getByRole("button", { name: "Forward", exact: true })));
-  await expect.poll(() => native.calls("goForward").at(-1)?.id).toBe("tab-2");
-  await finishPrivateVisit("https://utility.example/account?ref=one-time", true, false);
-  await expect.element(address).toHaveAccessibleDescription("Encrypted connection");
-  const state = JSON.stringify(browserState());
-  expect(state).not.toContain("one-time");
-  expect(browserState().recent).toEqual(["https://utility.example/normal"]);
-  const visit = () => ({ workspace: workspaceState(), navigations: native.calls("navigate"), surfaces: native.calls("createSurface") });
-  let before = visit();
-  const help = page.getByRole("region", { name: "Sign-in help" });
-  const { tap, routeTo } = routedControls(native);
-  await tap(signInHelp);
-  await routeTo(help);
-  const watchMail = help.getByRole("button", { name: "Watch for new mail" });
-  const openConnectedInbox = help.getByRole("button", { name: "Open Grace Email" });
-  if (deliverAfterEmptyPoll) {
-    const checkMailAndReturn = async (subject: RegExp) => {
-      await tap(openConnectedInbox);
-      await routeTo(page.getByRole("heading", { name: "Inbox", exact: true }));
-      await expect.element(page.getByRole("button", { name: subject })).toBeVisible();
-      await tap(page.getByRole("button", { name: "Home", exact: true }));
-      await tap(page.getByRole("button", { name: "Internet", exact: true }));
-      await routeTo(address);
-      await expect.element(address).toHaveValue("https://utility.example");
-      expect(workspaceState().plan).toEqual(before.workspace.plan);
-      expect(browserState().selected).toBe(before.workspace.browser.selected);
-      expect(visit().surfaces).toEqual(before.surfaces);
-      expect(visit().navigations).toEqual(before.navigations);
-      await tap(signInHelp);
-      await routeTo(help);
-      await expect.element(help.getByRole("status")).not.toBeInTheDocument();
-      before = visit();
-    };
-    await checkMailAndReturn(/Already delivered to Grace Email/);
-    await tap(watchMail);
-    await expect.element(help.getByRole("status")).toHaveTextContent("Watching for new mail in your connected inbox.");
-    await tap(help.getByRole("button", { name: "Stop watching" }));
-    await expect.element(help.getByRole("status")).not.toBeInTheDocument();
-    await tap(watchMail);
-    await expect.element(help.getByRole("status")).toHaveTextContent("Watching for new mail in your connected inbox.");
-    await deliverAfterEmptyPoll();
-    await expect.poll(() => help.getByRole("status").query()?.textContent, { timeout: 12000 }).toBe("New mail arrived");
-    expect(visit()).toEqual(before);
-    await checkMailAndReturn(/Ordinary inbox arrival/);
-  } else {
-    await expect.element(openConnectedInbox).not.toBeInTheDocument();
-    await expect.element(watchMail).not.toBeInTheDocument();
-  }
-  const openMessages = help.getByRole("button", { name: "Open messages" });
-  if (openApp) {
-    const openEmail = help.getByRole("button", { name: "Open email app" });
-    await tap(openEmail);
-    await expect.element(openEmail).toBeDisabled();
-    await expect.element(openMessages).toBeDisabled();
-    await act(() => { finishFirstLaunch?.(); return firstAppLaunch; });
-    await expect.element(help.getByRole("status")).toMatchTextContent("Back or the app switcher");
-    expect(visit()).toEqual(before);
-  }
-  await tap(openMessages);
-  await expect.element(help.getByRole("status")).toMatchTextContent("couldn’t open");
-  await expect.element(help.getByText(/another device/)).toBeVisible();
-  await expect.element(address).toBeVisible();
-  expect(visit()).toEqual(before);
-  await tap(help.getByRole("button", { name: "Dismiss" }));
-  await expect.element(help).not.toBeInTheDocument();
-  await tap(signInHelp);
-  await expect.element(help.getByRole("status")).not.toBeInTheDocument();
-  await native.started("tab-2");
-  await expect.poll(async () => { await native.route(); return help.query(); }).toBeNull();
-  await expect.element(signInHelp).not.toBeInTheDocument();
-  await native.report("tab-2", "https://utility.example", 100, verified);
-  await routeTo(signInHelp);
-  await expect.element(help).not.toBeInTheDocument();
-  await expect.element(page.getByRole("button", { name: "Ask Grace" })).not.toBeInTheDocument();
-  await act(() => userEvent.click(page.getByRole("button", { name: "Close Private sign-in", exact: true })));
-  await askForPrivateSignIn(native, "sign me in to pay my bill", enter);
-  await expect.poll(() => native.calls("createSurface").at(-1)).toMatchObject({
-    id: "tab-3", url: "https://utility.example", purpose: "manual-sign-in", storage: "isolated", process: "isolated",
-  });
-  expect(browserState().recent).toEqual(["https://utility.example/normal"]);
-  return browserState;
-}
-
-it('Sign in privately on a website (spec/app/browser.md, "Story: Sign in privately on a website")', async () => {
-  // spec/app/browserControls.md, "Only the person can open a verification app from the current private tab"
-  // spec/app/browserControls.md, "Story: Ask Grace to start a private sign-in for my bill"
-  const native = fakePlugin(undefined, true);
-  const { agent, requests, answer, created, refused } = deviceAgent();
-  const openVerificationApp = vi.fn<NonNullable<Extract<Parameters<typeof application>[2], { native: boolean }>["openPrivateVerificationApp"]>>()
-    .mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("No messages app could open"));
-  const browserState = await signInPrivately(native, undefined, { native: true, agent, openPrivateVerificationApp: openVerificationApp });
-  await native.started("tab-3");
-  await native.report("tab-3", "https://issuer.example/private?ref=one-time", 100, { pageError: null, securityBlocked: false });
-  await expect.poll(() => browserState().tabs.find((tab) => tab.id === 3)?.load).toBe("Loaded");
-  const privateAddress = page.getByRole("textbox", { name: "Private website address" });
-  await expect.element(privateAddress).toHaveValue("https://utility.example");
-  await expect.element(privateAddress).toHaveAccessibleDescription("");
-  expect(JSON.stringify(browserState())).not.toContain("one-time");
-  await expect.element(page.getByRole("button", { name: "Sign-in help" })).not.toBeInTheDocument();
-  expect(openVerificationApp.mock.calls).toEqual([[{ app: "email" }], [{ app: "messages" }]]);
-  await act(() => userEvent.click(page.getByRole("button", { name: "Close Private sign-in", exact: true })));
-  native.privateSignIn.allows = false;
-  await askForPrivateSignIn(native, "use a saved password");
-  const unavailable = page.getByRole("status").filter({ hasText: "Android System WebView" });
-  await expect.element(unavailable).toBeVisible();
-  await expect.element(unavailable.getByRole("heading")).toHaveTextContent("Private sign-in couldn’t open");
-  const retry = unavailable.getByRole("button", { name: "Try again" });
-  await expect.element(retry).toBeEnabled();
-  native.privateSignIn.allows = true;
-  await act(() => userEvent.click(retry));
-  const attempts = () => native.calls("createSurface").filter(({ id }) => id === "tab-4");
-  const privateAttempt = { url: "https://utility.example", purpose: "manual-sign-in", storage: "isolated", process: "isolated" };
-  await expect.poll(attempts).toMatchObject([privateAttempt, privateAttempt]);
-  await native.report("tab-4", "https://utility.example", 100);
-  await expect.element(unavailable).not.toBeInTheDocument();
-  expect(browserState().recent).toEqual(["https://utility.example/normal"]);
-
-  await act(() => userEvent.click(page.getByRole("button", { name: "Close Private sign-in", exact: true })));
-  await act(() => userEvent.click(page.getByRole("button", { name: "Ask Grace" })));
-  await act(() => userEvent.click(page.getByRole("button", { name: "Allow Grace to read this browser" })));
-  const message = page.getByRole("textbox", { name: "Message to Grace" });
-  const ask = async (words: string) => {
-    await act(() => userEvent.type(message, words));
-    await act(() => userEvent.click(page.getByRole("button", { name: "Send", exact: true })));
-  };
-  const privateSurfaces = () => native.calls("createSurface").filter(({ purpose }) => purpose === "manual-sign-in");
-  const opened = privateSurfaces().length;
-  const offer = page.getByRole("button", { name: "Open Private sign-in for utility.example" });
-  const signInReply = { text: "Tap Open Private sign-in, then choose your saved sign-in.", isQuestion: false, answers: [], actions: [{ kind: "privateSignIn" }] };
-  await ask("Please sign me in to this website");
-  await expect.poll(() => sentTurn(requests[0]?.body).said).toBe("Please sign me in to this website");
-  expect(sentTurn(requests[0].body).shown.startsWith(tabletShows)).toBe(true);
-  expect(sentTurn(requests[0].body).shown).toContain("utility.example");
-  await answer(0, signInReply);
-  await expect.element(offer).toBeVisible();
-  await native.report("tab-1", "https://utility.example/bills", 100);
-  await expect.element(offer).not.toBeInTheDocument();
-  expect(privateSurfaces()).toHaveLength(opened);
-
-  await native.report("tab-1", "http://utility.example/plain", 100);
-  await ask("Log me in on this page");
-  await expect.poll(() => sentTurn(requests[1]?.body).said).toBe("Log me in on this page");
-  expect(sentTurn(requests[1].body).shown).not.toContain("utility.example");
-  await answer(1, signInReply);
-  await expect.poll(() => page.getByText(signInReply.text, { exact: true }).elements().length).toBe(2);
-  expect(page.getByRole("button", { name: /^Open Private sign-in/ }).query()).toBeNull();
-
-  await native.report("tab-1", "https://utility.example/bills", 100);
-  const refusedTargets = ["Sign me in to clinic.example", "Sign me in to Maple Clinic", "Log me in here or on clinic.example", "What is the weather today?"];
-  for (const words of refusedTargets) {
-    const index = requests.length;
-    await ask(words);
-    await expect.poll(() => sentTurn(requests[index]?.body).said).toBe(words);
-    await answer(index, signInReply);
-    await expect.poll(() => page.getByText(signInReply.text, { exact: true }).elements().length).toBe(index + 1);
-    expect(offer.query()).toBeNull();
-  }
-  const sameHost = requests.length;
-  await ask("Can you log me in to utility.example?");
-  await expect.poll(() => sentTurn(requests[sameHost]?.body).said).toBe("Can you log me in to utility.example?");
-  await answer(sameHost, signInReply);
-  await expect.element(offer).toBeVisible();
-  expect(privateSurfaces()).toHaveLength(opened);
-  await act(() => userEvent.click(offer));
-  await expect.poll(() => privateSurfaces().at(-1)).toMatchObject({ id: "tab-5", url: "https://utility.example", storage: "isolated", process: "isolated" });
-  expect(browserState().recent).toEqual(["https://utility.example/bills", "http://utility.example/plain", "https://utility.example/normal"]);
-  expect(created).toHaveLength(1);
-  expect(requests.map(({ path }) => path)).toEqual(Array(3 + refusedTargets.length).fill(`/api/conversations/${created[0].id}/messages/stream`));
-  expect(refused).toEqual([]);
-  await backToHomeThenLeaveToAndroid();
-}, 120_000);
-
-it.skipIf(!inject("realModel"))('Ask in my own words to sign in, answered by the real model (spec/app/browserControls.md, "Story: Ask Grace to start a private sign-in for my bill")', async () => {
-  const examples = character.messageExamples.map(({ examples: lines }) => lines.map(({ name, content }) => `${name}: ${content.text}`).join("\n"));
-  const system = [character.system, ...character.bio, ...character.style.all, ...character.style.chat, ...examples].join("\n\n");
-  const native = fakePlugin(undefined, true);
-  const { agent, requests, created, refused } = deviceAgent((history, text) => commands.realModel(system, [...history, { role: "user", content: text }]));
-  const runtime = ManagedRuntime.make(application(native.plugin, undefined, { native: true, agent }));
-  const workspace = () => runtime.runSync(Effect.flatMap(Workspaces, (machine) => machine.get()));
-  await mount(runtime);
-  const message = page.getByRole("textbox", { name: "Message to Grace" });
-  const offer = page.getByRole("button", { name: /^Open Private sign-in/ });
-  const answered = async (words: string) => {
-    const count = requests.length;
-    await act(() => userEvent.type(message, words));
-    await act(() => userEvent.click(page.getByRole("button", { name: "Send", exact: true })));
-    await expect.poll(() => sentTurn(requests[count]?.body).said).toBe(words);
-    await expect.poll(() => workspace().assistant.conversation.turn, { timeout: 90000 }).not.toBe("Thinking");
-    const offered = offer.query()?.textContent ?? "";
-    await act(() => runtime.runPromise(Effect.flatMap(Workspaces, (machine) => machine.send({ type: "newConversation" }, sentBy("Person")))));
-    return offered;
-  };
-  await act(() => userEvent.click(page.getByRole("button", { name: "Ask Grace" })));
-  expect(await answered("Please sign me in")).toBe("");
-  await act(() => userEvent.click(page.getByRole("button", { name: "Close Grace", exact: true })));
-  await act(() => userEvent.click(page.getByRole("button", { name: "Internet" })));
-  await act(() => userEvent.type(page.getByRole("textbox", { name: "Address" }), "https://utility.example/bills{Enter}"));
-  await expect.poll(() => native.calls("createSurface").length).toBe(1);
-  await native.started("tab-1");
-  await native.report("tab-1", "https://utility.example/bills", 100);
-  await act(() => userEvent.click(page.getByRole("button", { name: "Ask Grace" })));
-  await act(() => userEvent.click(page.getByRole("button", { name: "Allow Grace to read this browser" })));
-  const cases: [string, string][] = [
-    ["Please sign me in", "Open Private sign-in for utility.example"],
-    ["log me in here", "Open Private sign-in for utility.example"],
-    ["use my password on this site", "Open Private sign-in for utility.example"],
-    ["What is the weather today?", ""],
-    ["Sign me in to Chase", ""],
-  ];
-  for (const [words, expected] of cases) expect([words, await answered(words)]).toEqual([words, expected]);
-  await native.report("tab-1", "http://utility.example/bills", 100);
-  expect(await answered("Please sign me in")).toBe("");
-  expect(created).toHaveLength(cases.length + 2);
-  expect(refused).toEqual([]);
 });
 
 it('Use the current typed Passwords command when cloud speech is unavailable (spec/app/index.md, "Story: Manage my saved passwords privately")', async () => {
@@ -1536,7 +1241,7 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
     const mint = speechPath + "/session";
     const revoke = mint + "/" + sessionId + "/revoke";
     const speechSession = [mint, revoke];
-    const choosePage = (page: "MainCards" | "PasswordsCard") => runtime.runPromise(Effect.flatMap(Workspaces, (machine) =>
+    const choosePage = (page: "MainCards" | "DeliveryAndPasswords") => runtime.runPromise(Effect.flatMap(Workspaces, (machine) =>
       machine.send({ type: "chooseHomePage", page }, sentBy("Person"))));
     const refresh = () => act(async () => { await runtime.runPromise(Effect.flatMap(AccountActions, (account) => account.run({ kind: "refresh" }))); });
     if (wake) {
@@ -1713,7 +1418,7 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
       const question = "Shall I call Anne?";
       const chips = ["Yes, call Anne now", "Not now"];
       const asked = JSON.stringify({ text: question, isQuestion: true, answers: chips });
-      const said = ["Call Anne for me", "Yes, please", "Call Anne again", "Call Anne once more", "Mute the next reply", "Read another question", "Read the last question"];
+      const said = ["Call Anne for me", "Yes, please", "Call Anne again", "Phone my sister", "Mute the next reply", "Read another question", "Read the last question"];
       const done = "I’ll ring her now.";
       const micOff = page.getByRole("switch", { name: "Mic off" });
       const talk = async () => {
@@ -1732,6 +1437,42 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
       await expect.element(page.getByRole("button", { name: chips[0] })).toBeEnabled();
       nextTranscript = said[1];
       await expect.poll(() => texts()).toEqual([greeting, voiceInput, voiceOutput, said[0], question, said[1], done]);
+      // spec/app/conversation.md, "Grace never hears herself"; spec/app/conversation.md, "A spoken answer is a clear yes or no or the words of an offered answer"
+      const heard = async (words: string) => {
+        nextTranscript = words;
+        await expect.poll(() => nextTranscript).toBe("");
+      };
+      const pastEchoTail = () => Effect.runPromise(Effect.sleep("2 seconds"));
+      const unclear = "I didn't catch your answer. Could you say it again, or tap it?";
+      replies.push(asked, done);
+      await expect.poll(() => conversation().turn).toBe("Listening");
+      holdComplete = true;
+      await heard("Ring Anne for me");
+      await expect.poll(() => [conversation().turn, texts().at(-1)]).toEqual(["Speaking", question]);
+      await heard("Shall I call Anne");
+      await pastEchoTail();
+      expect([conversation().turn, texts().at(-1), conversation().interrupted.length]).toEqual(["Speaking", question, 0]);
+      holdComplete = false;
+      await act(() => Promise.resolve(release()));
+      await expect.poll(() => conversation().turn).toBe("Listening");
+      await pastEchoTail();
+      await heard("Call Anne");
+      await expect.poll(() => [texts().at(-1), conversation().answers]).toEqual([unclear, chips]);
+      await expect.element(page.getByRole("button", { name: chips[0] })).toBeEnabled();
+      await expect.poll(() => conversation().turn).toBe("Listening");
+      await pastEchoTail();
+      await heard("Yes");
+      await expect.poll(() => texts().slice(-5)).toEqual(["Ring Anne for me", question, unclear, "Yes", done]);
+      const story = "Anne called this morning to say she will visit on Sunday with the children.";
+      replies.push(JSON.stringify({ text: story, isQuestion: false, answers: [] }));
+      await expect.poll(() => conversation().turn).toBe("Listening");
+      holdComplete = true;
+      await pastEchoTail();
+      await heard("What did Anne say");
+      await expect.poll(() => [conversation().turn, texts().at(-1)]).toEqual(["Speaking", story]);
+      holdComplete = false;
+      await heard("Wait, when is that");
+      await expect.poll(() => [conversation().interrupted.length, texts().slice(-3)]).toEqual([1, [story, "Wait, when is that", voiceOutput]]);
       await expect.poll(() => [conversation().turn, conversation().voice, tracks()]).toEqual(["Listening", true, ["ended", "live"]]);
       await stopMic(2);
       expect(conversation().voice).toBe(false);
@@ -1808,10 +1549,10 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
       await expect.poll(() => tracks()).toEqual(Array(9).fill("ended"));
       await expect.poll(() => calls).toEqual([...sessions, ...speechSession, ...speechSession]);
       expect(texts()).toEqual(transcript);
-      expect(requests.map(({ body }) => sentTurn(body).said)).toEqual([voiceInput, ...said]);
+      expect(requests.map(({ body }) => sentTurn(body).said)).toEqual([voiceInput, ...said.slice(0, 2), "Ring Anne for me", "Yes", "What did Anne say", "Wait, when is that", ...said.slice(2)]);
       expect(created).toHaveLength(1);
       expect(refused).toEqual([]);
-      expect(phrases).toEqual([voiceOutput, question, done, ...Array.from({ length: 5 }, () => question), welcome]);
+      expect(phrases).toEqual([voiceOutput, question, done, question, unclear, done, story, voiceOutput, ...Array.from({ length: 5 }, () => question), welcome]);
       return;
     }
     if (journey === "Keep private card inputs out of chat") {
@@ -1821,7 +1562,7 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
       await press(talkControl);
       await press(continueTalk);
       await expect.poll(() => recordedFrames).toBeGreaterThan(0);
-      await act(() => choosePage("PasswordsCard").then(() => undefined));
+      await act(() => choosePage("DeliveryAndPasswords").then(() => undefined));
       await expect.poll(() => calls).toEqual(speechSession);
       await expect.poll(() => captures.map((track) => track.readyState)).toEqual(["ended"]);
       await act(() => Promise.resolve(sockets.at(-1)?.receive({ t: "stt", event: { type: "end-of-turn", transcript: "fixture stale utterance" } })));
@@ -1855,7 +1596,7 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
 
       return;
     }
-    await act(() => choosePage("PasswordsCard").then(() => undefined));
+    await act(() => choosePage("DeliveryAndPasswords").then(() => undefined));
     await press(ask);
     nextTranscript = "Where can I find my saved passwords?";
     await press(talkControl);
@@ -1869,7 +1610,7 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
     await expect.element(page.getByRole("textbox", { name: "Message to Grace" })).not.toBeInTheDocument();
     const inputCount = audio.mock.calls.length;
     await press(page.getByRole("button", { name: "Close Passwords" }));
-    await act(() => choosePage("PasswordsCard").then(() => undefined));
+    await act(() => choosePage("DeliveryAndPasswords").then(() => undefined));
     accountId = undefined;
     await refresh();
     await press(ask);
@@ -2702,7 +2443,7 @@ it('Remove the chosen saved photo (spec/app/files.md, "Story: Save, share and re
   await mount(runtime);
   await signInToGrace(runtime);
   await act(() => runtime.runPromise(Effect.flatMap(Workspaces, (workspace) =>
-    workspace.send({ type: "chooseHomePage", page: "FilesCard" }, sentBy("Person")))));
+    workspace.send({ type: "chooseHomePage", page: "PhotosAndMusic" }, sentBy("Person")))));
   await expect.poll(() => document.querySelector(`img[alt="${photo.name}"]`)).not.toBeNull();
   await act(() => userEvent.click(page.getByRole("button", { name: /^Files\b/ })));
   const tap = (name: string) => act(() => userEvent.click(page.getByRole("button", { name, exact: true })));
@@ -2813,84 +2554,6 @@ it('Use a standalone vault and private typed guidance (spec/app/index.md, "Story
   await act(() => userEvent.type(draft, "Open passwords"));
   await act(() => userEvent.click(page.getByRole("button", { name: "Send", exact: true })));
   await expect.element(page.getByRole("button", { name: "Add password" })).toBeEnabled();
-});
-
-it('Use private sign-in in the standalone browser (spec/app/browser.md, "Story: Sign in privately on a website")', async () => {
-  // spec/app/browserControls.md, "A new-mail hint belongs to one approved private visit"
-  const native = fakePlugin();
-  const cloud = inject("cloud");
-  const { secret } = await Effect.runPromise(Effect.provide(signIn(cloud), client));
-  const headers = { Authorization: `Bearer ${secret}` };
-  const status = await fetch(new URL("/api/v1/eliza/google/status", cloud), { headers });
-  const connected = Schema.decodeUnknownSync(Schema.Struct({ connectionId: Schema.String, identity: Schema.Struct({ email: Schema.String }) }))(await status.json());
-  const account = { id: "sign-in-help-owner", email: connected.identity.email };
-  const browserFetch = window.fetch.bind(window);
-  const deliver = async (subject: string) => {
-    const delivered = await browserFetch(new URL("/fake/gmail/incoming", cloud), {
-      method: "POST", headers: { ...headers, "Content-Type": "application/json" },
-      body: JSON.stringify({ to: account.email, from: "Synthetic delivery", fromEmail: "arrivals@grace.test",
-        subject, body: "Your appointment details are available." }),
-    });
-    expect(delivered.ok).toBe(true);
-  };
-  const grant = connected.connectionId;
-  const configuredApi: unknown = apiOrigin;
-  const api = typeof configuredApi === "string" && configuredApi ? new URL(configuredApi, window.location.href).origin : window.location.origin;
-  const requests: { grant: string | null; since: string | null; arrived: boolean; cursor: string }[] = [];
-  const provider = vi.spyOn(window, "fetch").mockImplementation(async (input, init) => {
-    const url = new URL(input instanceof Request ? input.url : input, window.location.href);
-    if (url.origin !== api) return browserFetch(input, init);
-    switch (url.pathname) {
-      case "/api/auth/session": return Response.json({ account });
-      case "/api/v1/billing/limits": return Response.json(browserBillingSnapshot());
-      case "/api/v1/eliza/google/status": return Response.json({
-        accountId: account.id, provider: "google", side: "owner", mode: "cloud_managed", configured: true, connected: true,
-        identity: { email: account.email }, connectionId: grant, grantedCapabilities: ["google.gmail.triage"],
-      });
-      case "/api/v1/eliza/google/gmail/triage": {
-        const search = new URL("/api/v1/eliza/google/gmail/search", cloud);
-        search.searchParams.set("query", "in:inbox");
-        search.searchParams.set("grantId", grant);
-        const result = await browserFetch(search, { headers, signal: init?.signal });
-        if (!result.ok) return result;
-        const inbox = Schema.decodeUnknownSync(Schema.Struct({
-          messages: Schema.Array(Schema.Unknown), nextPageToken: Schema.NullOr(Schema.String),
-        }))(await result.json());
-        return Response.json({ accountId: account.id, ...inbox });
-      }
-      case "/api/v1/eliza/google/gmail/inbox-v1/arrival": {
-        expect(init?.method).toBe("GET");
-        expect(init?.body).toBeUndefined();
-        const result = await browserFetch(new URL(url.pathname + url.search, cloud), { headers, signal: init?.signal });
-        if (!result.ok) return result;
-        const { arrived, cursor } = Schema.decodeUnknownSync(Schema.Struct({ arrived: Schema.Boolean, cursor: Schema.String }))(await result.json());
-        requests.push({ grant: url.searchParams.get("grantId"), since: url.searchParams.get("cursor"), arrived, cursor });
-        return Response.json({ arrived, cursor });
-      }
-      default: return url.pathname.startsWith("/api/") ? new Response(null, { status: 404 }) : browserFetch(input, init);
-    }
-  });
-  try {
-    await deliver("Already delivered to Grace Email");
-    await signInPrivately(native, async (field, text) => {
-      await act(() => userEvent.clear(field));
-      await act(() => userEvent.type(field, text));
-    }, { native: false }, async () => {
-      await expect.poll(() => requests.some(({ since, arrived }) => since !== null && !arrived), { timeout: 12000 }).toBe(true);
-      await expect.element(page.getByRole("status").filter({ hasText: "Watching for new mail in your connected inbox." })).toBeVisible();
-      expect(page.getByText("New mail arrived", { exact: true }).query()).toBeNull();
-      await deliver("Ordinary inbox arrival");
-    });
-    const baseline = requests[0]?.cursor;
-    expect(requests.map(({ grant }) => grant)).toEqual(requests.map(() => grant));
-    expect(requests.map(({ since, arrived }) => ({ since, arrived }))).toEqual([
-      { since: null, arrived: false }, { since: null, arrived: false },
-      { since: baseline, arrived: false }, { since: baseline, arrived: true },
-    ]);
-    expect(requests.at(-1)?.cursor).not.toBe(baseline);
-  } finally {
-    provider.mockRestore();
-  }
 });
 
 const passwordBackupApproval = {
@@ -4002,7 +3665,6 @@ async function startPublicReadPlan(native: ReturnType<typeof fakePlugin>, tap: A
   await expect.poll(async () => { await native.route(); return native.calls("createSurface").at(-1)?.id; }).toBe(`tab-${tab}`);
   await loadHome();
   await tap(button("Ask Grace"));
-  await tap(button("Allow Grace to read this browser"));
 }
 
 it('Check a public search the person performs (spec/app/workspace.md, "The person searches the reviewed site and Grace checks that exact query")', async () => {

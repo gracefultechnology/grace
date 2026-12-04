@@ -1,9 +1,12 @@
 // spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/groceryAndErrands.md, "Only the person's own tap, or a caregiver's in the Companion, starts checkout"; spec/concierge/groceryAndErrands.md, "An order counts as placed only on the store's confirmation, and moves on only on what is observed"; spec/concierge/groceryAndErrands.md, "Story: Over the limit"
+import type { Sender } from "../gen/_machine.ts"
+import { sentBy } from "./actors.auth.vibe"
 import {
   type ScrubDecision,
   type ZoneTwoRejected,
   ZoneTwoScrubberService,
   detectPhiLeak,
+  platformSentBy,
 } from "@repo/platform"
 import {
   type DeliveryGlance,
@@ -16,6 +19,7 @@ import {
   Machine,
   type OrderPhase,
   Rejected as GroceryRejected,
+  type ArrivalAnswer,
   type SecretClinicalNote,
   type SubstitutionPolicy,
   canBuildReviewableCart,
@@ -33,6 +37,7 @@ import {
 
 export { GroceryRejected, deliveryGlance, groceryInitial }
 export type {
+  ArrivalAnswer,
   DeliveryGlance,
   DeliveryKind,
   DeliveryOrder,
@@ -51,8 +56,9 @@ export error GroceryPhiBlocked {
 
 export type ConfigureGroceryPolicyRequest = {
   readonly spendCapCents: number
+  readonly askEveryTime: boolean
   readonly policy: SubstitutionPolicy
-  readonly by: GroceryActor
+  readonly by: Sender<GroceryActor>
 }
 
 export type BuildGroceryCartRequest = {
@@ -65,7 +71,7 @@ export type BuildGroceryCartRequest = {
   readonly restricted: boolean
   readonly deliveryNote: string
   readonly clinicalNote: SecretClinicalNote
-  readonly by: GroceryActor
+  readonly by: Sender<GroceryActor>
 }
 
 export type ChangeGroceryCartRequest = {
@@ -73,7 +79,7 @@ export type ChangeGroceryCartRequest = {
   readonly itemCount: number
   readonly totalCents: number
   readonly restricted: boolean
-  readonly by: GroceryActor
+  readonly by: Sender<GroceryActor>
 }
 
 export type SubmitGroceryCartRequest = {
@@ -81,7 +87,7 @@ export type SubmitGroceryCartRequest = {
   readonly householdId?: string
   readonly deliveryAddress?: string
   readonly itemSkus?: readonly string[]
-  readonly by: GroceryActor
+  readonly by: Sender<GroceryActor>
 }
 
 export type SubmittedGroceryCartResult = {
@@ -99,21 +105,22 @@ export service GroceryService {
   static readonly key = "@repo/concierge/GroceryService"
   state(): Deliveries!!
   glance(): DeliveryGlance!!
-  setUpStore(kind: DeliveryKind, by: GroceryActor): Deliveries!GroceryRejected
+  setUpStore(kind: DeliveryKind, by: Sender<GroceryActor>): Deliveries!GroceryRejected
   configureGroceryPolicy(req: ConfigureGroceryPolicyRequest): Deliveries!GroceryRejected
-  setStaple(stapleName: string, everyDays: number, by: GroceryActor): Deliveries!GroceryRejected
+  setStaple(stapleName: string, everyDays: number, by: Sender<GroceryActor>): Deliveries!GroceryRejected
   buildReviewableCart(req: BuildGroceryCartRequest): Deliveries!(GroceryRejected | GroceryPhiBlocked | ZoneTwoRejected)
   changeCart(req: ChangeGroceryCartRequest): Deliveries!GroceryRejected
-  requestCoSign(id: string, by: GroceryActor): Deliveries!GroceryRejected
-  approveGroceryCart(id: string, rev: number, by: GroceryActor): Deliveries!GroceryRejected
-  declineGroceryCart(id: string, by: GroceryActor): Deliveries!GroceryRejected
+  requestCoSign(id: string, by: Sender<GroceryActor>): Deliveries!GroceryRejected
+  approveGroceryCart(id: string, rev: number, by: Sender<GroceryActor>): Deliveries!GroceryRejected
+  declineGroceryCart(id: string, by: Sender<GroceryActor>): Deliveries!GroceryRejected
   submitGroceryCart(req: SubmitGroceryCartRequest): SubmittedGroceryCartResult!GroceryServiceError
   confirmGroceryOrder(id: string, receiptRef: string, windowEnd: number): Deliveries!GroceryRejected
   observeOnTheWay(id: string): Deliveries!GroceryRejected
   observeDelivered(id: string, missingItems: number): Deliveries!GroceryRejected
   markUnobserved(id: string): Deliveries!GroceryRejected
-  answerDidItCome(id: string, came: boolean, by: GroceryActor): Deliveries!GroceryRejected
-  cancelGroceryOrder(id: string, by: GroceryActor): Deliveries!GroceryRejected
+  answerDidItCome(id: string, answer: ArrivalAnswer, by: Sender<GroceryActor>): Deliveries!GroceryRejected
+  settleProblem(id: string, by: Sender<GroceryActor>): Deliveries!GroceryRejected
+  cancelGroceryOrder(id: string, by: Sender<GroceryActor>): Deliveries!GroceryRejected
   observeOrderCancelled(id: string): Deliveries!GroceryRejected
   advanceDeliveryClock(minutes: number): Deliveries!GroceryRejected
 }
@@ -132,7 +139,7 @@ export const groceryFromMachine = Layer.effect(
           vendor: "InstacartVendor",
           fieldKind: "DeliveryAddressField",
           publicValue: deliveryNote,
-          by: "ConciergeBroker",
+          by: platformSentBy("ConciergeBroker"),
         })
         if (scrubbed.state.lastDecision !== "DispatchedClean") {
           throw new GroceryPhiBlocked({
@@ -148,8 +155,8 @@ export const groceryFromMachine = Layer.effect(
       }
     }
 
-    effect function observe(event: GroceryEvent, by: GroceryActor) {
-      return try gate.withPermits(1)(groceryMachine.send(event, by))
+    effect function observe(event: GroceryEvent, by: Sender<GroceryActor>) {
+      return try gate.withPermits(1)(groceryMachine.send<GroceryEvent>(event, by))
     }
 
     return {
@@ -159,13 +166,13 @@ export const groceryFromMachine = Layer.effect(
       effect glance() {
         return deliveryGlance(try groceryMachine.get())
       },
-      effect setUpStore(kind: DeliveryKind, by: GroceryActor) {
+      effect setUpStore(kind: DeliveryKind, by: Sender<GroceryActor>) {
         return try observe({ type: "setUpStore", kind }, by)
       },
       effect configureGroceryPolicy(req: ConfigureGroceryPolicyRequest) {
-        return try observe({ type: "configureGroceryPolicy", spendCapCents: req.spendCapCents, policy: req.policy }, req.by)
+        return try observe({ type: "configureGroceryPolicy", spendCapCents: req.spendCapCents, askEveryTime: req.askEveryTime, policy: req.policy }, req.by)
       },
-      effect setStaple(stapleName: string, everyDays: number, by: GroceryActor) {
+      effect setStaple(stapleName: string, everyDays: number, by: Sender<GroceryActor>) {
         return try observe({ type: "setStaple", stapleName, everyDays }, by)
       },
       effect buildReviewableCart(req: BuildGroceryCartRequest) {
@@ -188,10 +195,10 @@ export const groceryFromMachine = Layer.effect(
             if (canBuildReviewableCart(current, req.id, req.kind, req.channel, req.itemCount, req.totalCents, req.totalKnown, req.restricted, deliveryNote, req.by)) {
               try blockPhi(req.channel, deliveryNote)
               if (req.clinicalNote.trim() !== "") {
-                try scrubber.stageZoneOnePhi(req.clinicalNote, "ConciergeBroker")
+                try scrubber.stageZoneOnePhi(req.clinicalNote, platformSentBy("ConciergeBroker"))
               }
             }
-            return try groceryMachine.send(event, req.by)
+            return try groceryMachine.send<GroceryEvent>(event, req.by)
           },
         )
       },
@@ -201,13 +208,13 @@ export const groceryFromMachine = Layer.effect(
           req.by,
         )
       },
-      effect requestCoSign(id: string, by: GroceryActor) {
+      effect requestCoSign(id: string, by: Sender<GroceryActor>) {
         return try observe({ type: "requestCoSign", id }, by)
       },
-      effect approveGroceryCart(id: string, rev: number, by: GroceryActor) {
+      effect approveGroceryCart(id: string, rev: number, by: Sender<GroceryActor>) {
         return try observe({ type: "approveGroceryCart", id, rev }, by)
       },
-      effect declineGroceryCart(id: string, by: GroceryActor) {
+      effect declineGroceryCart(id: string, by: Sender<GroceryActor>) {
         return try observe({ type: "declineGroceryCart", id }, by)
       },
       effect submitGroceryCart(req: SubmitGroceryCartRequest) {
@@ -216,7 +223,7 @@ export const groceryFromMachine = Layer.effect(
             const current = try groceryMachine.get()
             const order = orderOf(current, req.id)
             if (order === undefined || !canSubmitGroceryCart(current, req.id, req.by)) {
-              try groceryMachine.send({ type: "submitGroceryCart", id: req.id }, req.by)
+              try groceryMachine.send<GroceryEvent>({ type: "submitGroceryCart", id: req.id }, req.by)
               throw new GroceryPhiBlocked({ decision: "BlockedPhiDetected", detail: "The cart cannot be checked out now" })
             }
             try blockPhi(order.channel, order.deliveryNote)
@@ -231,7 +238,7 @@ export const groceryFromMachine = Layer.effect(
                   vendor: "InstacartVendor",
                   fieldKind: "DeliveryAddressField",
                   rawPayload: rawMeta,
-                  by: "ConciergeBroker",
+                  by: platformSentBy("ConciergeBroker"),
                 })
                 if (!projected.ok || scrubbed.state.lastDecision !== "DispatchedClean") {
                   throw new GroceryPhiBlocked({
@@ -260,35 +267,38 @@ export const groceryFromMachine = Layer.effect(
             ])
             uninterruptible {
               const receipt = try merchant.submitCart({ ...basePayload, idempotencyKey })
-              const state = try groceryMachine.send({ type: "submitGroceryCart", id: req.id }, req.by)
+              const state = try groceryMachine.send<GroceryEvent>({ type: "submitGroceryCart", id: req.id }, req.by)
               return { state, receipt }
             }
           },
         )
       },
       effect confirmGroceryOrder(id: string, receiptRef: string, windowEnd: number) {
-        return try observe({ type: "confirmGroceryOrder", id, receiptRef: receiptRef.trim(), windowEnd }, "MerchantObserver")
+        return try observe({ type: "confirmGroceryOrder", id, receiptRef: receiptRef.trim(), windowEnd }, sentBy("MerchantObserver"))
       },
       effect observeOnTheWay(id: string) {
-        return try observe({ type: "observeOnTheWay", id }, "MerchantObserver")
+        return try observe({ type: "observeOnTheWay", id }, sentBy("MerchantObserver"))
       },
       effect observeDelivered(id: string, missingItems: number) {
-        return try observe({ type: "observeDelivered", id, missingItems }, "MerchantObserver")
+        return try observe({ type: "observeDelivered", id, missingItems }, sentBy("MerchantObserver"))
       },
       effect markUnobserved(id: string) {
-        return try observe({ type: "markUnobserved", id }, "GroceryAgent")
+        return try observe({ type: "markUnobserved", id }, sentBy("GroceryAgent"))
       },
-      effect answerDidItCome(id: string, came: boolean, by: GroceryActor) {
-        return try observe({ type: "answerDidItCome", id, came }, by)
+      effect settleProblem(id: string, by: Sender<GroceryActor>) {
+        return try observe({ type: "settleProblem", id }, by)
       },
-      effect cancelGroceryOrder(id: string, by: GroceryActor) {
+      effect answerDidItCome(id: string, answer: ArrivalAnswer, by: Sender<GroceryActor>) {
+        return try observe({ type: "answerDidItCome", id, answer }, by)
+      },
+      effect cancelGroceryOrder(id: string, by: Sender<GroceryActor>) {
         return try observe({ type: "cancelGroceryOrder", id }, by)
       },
       effect observeOrderCancelled(id: string) {
-        return try observe({ type: "observeOrderCancelled", id }, "MerchantObserver")
+        return try observe({ type: "observeOrderCancelled", id }, sentBy("MerchantObserver"))
       },
       effect advanceDeliveryClock(minutes: number) {
-        return try observe({ type: "advanceDeliveryClock", minutes }, "GroceryAgent")
+        return try observe({ type: "advanceDeliveryClock", minutes }, sentBy("GroceryAgent"))
       },
     }
   },

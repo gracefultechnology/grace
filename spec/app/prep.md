@@ -86,9 +86,9 @@ pure val weight_handOff = 3
 pure val weight_retire = 3
 ```
 
-### Opening a selected bill requests private sign-in without assuming account access
+### Opening a selected bill asks her to sign in on the site without assuming account access
 
-The source link is evidence of the requested bill, not authority for website actions. The trusted bridge verifies the official origin and actual authenticated account. Passwords and codes are entered privately on the site; wrong credentials, CAPTCHA, unavailable verification and session expiry are explained rather than bypassed. A push approval waits for the resulting browser state; Grace never controls the phone.
+The source link is evidence of the requested bill, not authority for website actions. The trusted bridge verifies the official origin and actual authenticated account. She signs in on the website's own page, in the ordinary tab, as in the prototype's Chase sign-in; there is no separate sign-in tab, and Grace does not look while a password or code field has focus ([Browser](./browser.md)). Wrong credentials, CAPTCHA, unavailable verification and session expiry are explained rather than bypassed. A push approval waits for the resulting browser state; Grace never controls the phone.
 
 ```quint
 pure def canBegin(b: Prep, key: T::Subject, evidence: str, by: T::TaskActor): bool =
@@ -104,15 +104,15 @@ pure def inspectAccess(b: Prep, accessReport: AccessReport, by: T::TaskActor): P
 }
 pure def alwaysBoundSubject(b: Prep): bool = b.phase == NoTask or T::validKey(b.key)
 pure def alwaysVersion(b: Prep): bool = b.version >= 0
-pure def sometimesPrivateSignIn(b: Prep): bool = b.phase == NeedsAccess
+pure def sometimesSignInNeeded(b: Prep): bool = b.phase == NeedsAccess
 ```
 
-### Private sign-in never supplies payment consent
+### Signing in never supplies payment consent
 
 While sign-in is required, the bill preparation has no bill facts, confirmed amount, selected payment or permission to fill a payment form. Selecting a saved login in Passwords leaves the preparation at this step until the trusted account-access report arrives. The BillWorld login exercise checks the corresponding site behavior by verifying that opening the account leaves its payment history and funding unchanged.
 
 ```quint
-pure def alwaysPrivateLoginHasNoPaymentAuthority(b: Prep): bool =
+pure def alwaysSigningInHasNoPaymentAuthority(b: Prep): bool =
   b.phase == NeedsAccess implies
     (not(b.factsConfirmed) and b.fillBy == NotAsked and not(T::hasTerms(b.choice)) and b.facts == initial.facts)
 ```
@@ -145,7 +145,7 @@ pure def sometimesCostStillNeedsObservation(b: Prep): bool = b.phase == Choosing
 
 ### The person checks the bill facts before any payment question, and saying they look wrong reads them again
 
-Grace states the bill and asks "Does that look right to you?" with the answers "Yes, that's right" and "That doesn't look right", and asks about paying only in the next turn (prototype/Grace Prototype.html:1512, 1516). This follows the prototype rather than the single combined proposal question of PRD JOURNEY 06-07 (prototype/prd.md:1879-1880). "Yes, that's right" is its own answer, recorded before any choice: no amount, date or funding method is accepted for the bill until the person has confirmed the facts read for the current version, and every new reading of the facts needs a new yes. When the person says the facts look wrong, Grace slows down, asks what seems different and says that nothing has been paid: the shown facts and any choice are discarded, the preparation version advances so that a report about the disputed reading cannot return, and no choice can be made until the facts are read again for the new version. Disputing never prepares, fills or hands off a payment.
+Grace states the bill and asks "Does that look right to you?" with the answers "Yes, that's right" and "That doesn't look right", and asks about paying only in the next turn (the prototype's `canned` bill turn). This follows the prototype rather than the single combined proposal question of PRD JOURNEY 06-07 (prototype/prd.md:1879-1880). "Yes, that's right" is its own answer, recorded before any choice: no amount, date or funding method is accepted for the bill until the person has confirmed the facts read for the current version, and every new reading of the facts needs a new yes. When the person says the facts look wrong, Grace slows down, asks what seems different and says that nothing has been paid: the shown facts and any choice are discarded, the preparation version advances so that a report about the disputed reading cannot return, and no choice can be made until the facts are read again for the new version. Disputing never prepares, fills or hands off a payment.
 
 ```quint
 pure def canConfirmFacts(b: Prep, by: T::TaskActor): bool =
@@ -164,9 +164,9 @@ pure def lawDisputingFactsCommitsNothing(b: Prep, by: T::TaskActor): bool =
     disputeFacts(b, by).version > b.version and not(canChoose(disputeFacts(b, by), b.choice, by))
 ```
 
-### Choosing an amount, date and funding method is separate from approving submission
+### Choosing an amount, date and funding method is separate from her own tap that submits
 
-The default is one understandable proposal only when its facts, including the fee, are observed; it is never silently selected. An unknown fee does not mean free. Otherwise ask one missing choice at a time. Any supported amount, date and existing funding method may be selected, not only the prototype's two radio choices. Relative or ambiguous dates must be resolved by the person before an exact day enters this model. Fees are part of the proposal and must be reviewed against the final form because they may depend on the chosen date or funding method. A choice is valid terms for the task's kind that fit the current facts, and once chosen it keeps fitting them through the form and the review; for a bill that is a valid proposal in the bill's currency, from one of its funding methods, while online payment is allowed and nothing is scheduled or settled. For a visit it is one of the offered times. Grace asks separately about a calendar clash. A yes chooses that time only if it came from the person for the current visit, preparation version, exact offered slot and calendar read that showed the clash. A regular choice or an edit at the provider supplies no clash approval. Replacing a choice resets the fill answer.
+The default is one understandable proposal only when its facts, including the fee, are observed; it is never silently selected. An unknown fee does not mean free. Otherwise ask one missing choice at a time. Any supported amount, date and existing funding method may be selected, not only the prototype's two radio choices. Relative or ambiguous dates must be resolved by the person before an exact day enters this model. Fees are part of the proposal and must be reviewed against the final form because they may depend on the chosen date or funding method. A choice is valid terms for the task's kind that fit the current facts, and once chosen it keeps fitting them through the form and the review; for a bill that is a valid proposal in the bill's currency, from one of its funding methods, while online payment is allowed and nothing is scheduled or settled. For a visit it is one of the offered times. Grace asks separately about a calendar clash. A yes chooses that time only if it came from the person for the current visit, preparation version, exact offered slot and calendar read that showed the clash. A regular choice or an edit at the provider supplies no clash approval. Replacing a choice resets the fill answer. A choice never submits anything: only her own tap on the website's own button does ([Commitment](./commitment.md)).
 
 ```quint
 type ClashConsent = { key: T::Subject, version: int, slot: T::Slot, diaryRef: str }
@@ -207,7 +207,7 @@ pure val eval_witness_sometimesAClashIsAccepted = (
 
 ### The person's answer to the fill offer decides whether Grace may fill the task's form
 
-Grace offers to fill in only values the person already chose, and fills them only after a yes to that specific offer, with the answers "Yes, fill it in" and "No, I'll do it". For a bill these are the amount and the payment date: "Shall I fill in $84.20 and today's date for you?" (prototype/Grace Prototype.html:1503, 1513). In the prototype that limit is only an instruction to the model: its code fills the form whenever the model asks to fill on the payment page (prototype/Grace Prototype.html:1635), whatever the answer was. This spec deliberately departs from that and makes the answer a recorded state. Every new choice asks again. After "No, I'll do it", Grace points and waits while the person types, and the form is checked as it is read back. The person may change the answer while the form is being prepared.
+Grace offers to fill in only values the person already chose, and fills them only after a yes to that specific offer, with the answers "Yes, fill it in" and "No, I'll do it". For a bill these are the amount and the payment date: "Shall I fill in $84.20 and today's date for you?" (the prototype's `canned` bill turn). In the prototype that limit is only an instruction to the model: its code fills the form whenever the model asks to fill on the payment page (`axApply`), whatever the answer was. This spec deliberately departs from that and makes the answer a recorded state. Every new choice asks again. After "No, I'll do it", Grace points and waits while the person types, and the form is checked as it is read back. The person may change the answer while the form is being prepared.
 
 The person's answer applies to the offer version shown when they tapped it. A changed choice, a later answer, or another run makes that tap stale. Accepting an answer advances the version, so an earlier tap cannot undo it. The offer is the same for every kind of task: Grace offers to type only what the person chose. A fill is what the registry says the current choice types, for a bill only its amount and day, and never nothing. `graceMayFill` holds for a fill only while the form is being prepared, the preparation is live, the answer is "Yes, fill it in", and the fill is exactly that of the current choice. This model dispatches no website operation, so it records the answer and defines `graceMayFill` but cannot itself stop a fill. The [fill gate](./taskBridge.md) refuses Grace's fill of the task's form at the actuator unless the answer was "Yes, fill it in" for this task, and the actuator types a task's fill only when `graceMayFill` holds for exactly the values it would type.
 
@@ -296,7 +296,7 @@ pure val eval_witness_sometimesWalkthroughHandedOff = (
 
 ### A choice the person makes on the page itself becomes the choice to check
 
-The person may pick an amount or type a date on the website instead of saying it (prototype/Grace Prototype.html:1038, 1683). The trusted host reports what the form now holds for this bill and the current preparation version, and whether the change came from the person's own taps or typing on the page, as the prototype tells her own input apart from Grace's (prototype/Grace Prototype.html:1038, 1683). Only a change the host attributes to the person can become the choice: Grace's own fill, a value the website prefilled or selected by default, and a value the website changed by itself never replace the choice the person made. Terms from the person's own change that differ from the current choice become the choice when they are valid for the task's kind and fit the current facts: for a bill, a valid proposal in the bill's currency, with one of its funding methods, while online payment is allowed and nothing is scheduled or settled. The preparation goes back to preparing the form under a new version, whether or not the earlier form had been verified, so the review never goes ahead with the old choice: only a form that matches the new choice can be verified for review. Any other difference leaves the form unverifiable until it matches the choice or the preparation is blocked. Because the person filled the values herself, Grace does not offer to fill them again. A provider edit cannot accept a calendar clash. Grace takes that answer separately for the currently reviewed visit and time.
+The person may pick an amount or type a date on the website instead of saying it (`siteEvent`). The trusted host reports what the form now holds for this bill and the current preparation version, and whether the change came from the person's own taps or typing on the page, as the prototype tells her own input apart from Grace's (`siteEvent`, `axApply`). Only a change the host attributes to the person can become the choice: Grace's own fill, a value the website prefilled or selected by default, and a value the website changed by itself never replace the choice the person made. Terms from the person's own change that differ from the current choice become the choice when they are valid for the task's kind and fit the current facts: for a bill, a valid proposal in the bill's currency, with one of its funding methods, while online payment is allowed and nothing is scheduled or settled. The preparation goes back to preparing the form under a new version, whether or not the earlier form had been verified, so the review never goes ahead with the old choice: only a form that matches the new choice can be verified for review. Any other difference leaves the form unverifiable until it matches the choice or the preparation is blocked. Because the person filled the values herself, Grace does not offer to fill them again. A provider edit cannot accept a calendar clash. Grace takes that answer separately for the currently reviewed visit and time.
 
 ```quint
 pure def canAdoptFormChoice(b: Prep, formReport: T::ReviewReport, personEdited: bool, by: T::TaskActor): bool =

@@ -633,14 +633,14 @@ it('Delete one occurrence, then its series (spec/app/calendarView.md, "Story: De
 }, journey);
 
 it('See a due reminder (spec/app/calendarView.md, "Story: See a due reminder and open its event")', async () => {
-  // spec/app/notices.md, "Story: See what needs me on Home"
+  // spec/app/notices.md, "Story: See what is waiting on me"
   const today = dayOf(Date.now());
   const now = midnight(today) + 6 * hour;
   vi.setSystemTime(now);
   onTestFinished(() => { vi.useRealTimers(); });
   const { card, run } = await start({ clockAt: now });
   const reach = mockNetworkReach();
-  // spec/app/calendarView.md, "A shown reminder appears on Home or as a toast and See details opens its event"; spec/app/calendars.md, "Home and the sleep screen show the next saved appointments"
+  // spec/app/calendarView.md, "A shown reminder appears on Home or as a notice and See details opens its event"; spec/app/calendars.md, "Home and the sleep screen show the next saved appointments"
   const addToday = async (title: string, time: string) => {
     await click("Add");
     await act(() => userEvent.fill(page.getByRole("textbox", { name: "What" }), title));
@@ -665,7 +665,7 @@ it('See a due reminder (spec/app/calendarView.md, "Story: See a due reminder and
   await click("Settings");
   await expect.element(reminded("Pill pickup", "7 am")).toBeVisible();
   await click("Home");
-  await expireToast("SeeDetails");
+  await expireToast("Undo");
   await expect.element(reminded("Pill pickup", "7 am"), { timeout: 15000 }).not.toBeInTheDocument();
   await expect.element(homeCalendarLauncher()).toHaveAccessibleName("Calendar Today");
   await click("Dismiss");
@@ -674,33 +674,33 @@ it('See a due reminder (spec/app/calendarView.md, "Story: See a due reminder and
   await expect.element(reminded("Tea with Joan", "8 am")).toBeVisible();
   await expect.element(reminded("Pill pickup", "7 am")).not.toBeInTheDocument();
   await click("Home");
-  // spec/app/notices.md, "Home shows one banner, for the first cause: no Wi-Fi, a signed-out account, no email, then a reminder"
+  // spec/app/notices.md, "One waiting notice shows, for the first cause in Camilla's order, then what waits on her answer"
   await reach(false);
   await expect.element(page.getByText("Not connected to the internet")).toBeVisible();
-  await expireToast("SeeDetails");
+  await expireToast("Undo");
   await expect.element(page.getByRole("button", { name: "See details" })).not.toBeInTheDocument();
   await reach(true);
   await expect.element(page.getByText("Not connected to the internet")).not.toBeInTheDocument();
   await click("See details");
   await expect.element(page.getByText(/8 am to 9 am/)).toBeVisible();
   await expect.element(page.getByText(/^Reminder day before/)).toBeVisible();
-  await click("Snooze");
+  await expect.element(page.getByRole("button", { name: "Snooze", exact: true })).not.toBeInTheDocument();
   await expect.element(page.getByRole("button", { name: "Dismiss", exact: true })).not.toBeInTheDocument();
   await click("Back to Calendar");
   await click("Close Calendar");
+  await click("Dismiss");
   await expect.element(page.getByRole("button", { name: "See details" })).not.toBeInTheDocument();
   // spec/app/calendar.md, "Time only makes an enabled reminder eligible and never executes the task"
-  await run(TestClock.adjust("11 minutes"));
+  await run(TestClock.adjust("50 minutes"));
   await tapHomeCalendar();
   await click("Close Calendar");
   await click("See details");
-  await expect.element(page.getByText(/8 am to 9 am/)).toBeVisible();
-  await click("Dismiss");
-  await expect.element(page.getByRole("button", { name: "Snooze", exact: true })).not.toBeInTheDocument();
-  await expect.element(reminded("Tea with Joan", "8 am")).not.toBeInTheDocument();
+  await expect.element(page.getByText(/7 am to 8 am/)).toBeVisible();
   await click("Back to Calendar");
   await click("Close Calendar");
+  await click("Dismiss");
   await expect.element(page.getByRole("button", { name: "See details" })).not.toBeInTheDocument();
+  await expect.element(reminded("Pill pickup", "7 am")).not.toBeInTheDocument();
   // spec/app/calendars.md, "Home’s calendar card says Last updated only while it can’t update, and otherwise what is planned"
   await tapHomeCalendar();
   vi.setSystemTime(midnight(today) + 10 * hour);

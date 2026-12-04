@@ -1,18 +1,18 @@
-// spec/app/shell.md, "Story: Reach everyday tasks from Home"; spec/app/deviceKeys.md, "Story: Step back inside Grace before leaving"; spec/shared/calling.md, "Story: Help on the screen during a call"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking"; spec/shared/calling.md, "Story: Help on the screen during a call"; spec/shared/emergencyResponse.md, "Story: Issue 15-minute Emergency Medical Break-Glass strictly barred from vault and billing"; spec/platform/wellnessAndEnrichment.md, "Story: Offer senior-paced proactive daily check-ins respecting quiet hours, snooze and opt-out"
+// spec/app/shell.md, "Story: Reach everyday tasks from Home"; spec/app/deviceKeys.md, "Story: Step back inside Grace before leaving"; spec/shared/calling.md, "Story: Help on the screen during a call"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking"; spec/shared/calling.md, "Story: Help on the screen during a call"; spec/platform/wellnessAndEnrichment.md, "Story: Offer senior-paced proactive daily check-ins respecting quiet hours, snooze and opt-out"
 import { Effect, ManagedRuntime, Queue, Stream } from "effect";
 import { act } from "react";
-import { expect, it, onTestFinished } from "vitest";
-import { type Locator, page, userEvent } from "vitest/browser";
+import { expect, it } from "vitest";
+import { page, userEvent } from "vitest/browser";
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
 import { Agent } from "../src/agent.vibe";
 import { application } from "../src/app.vibe";
 import { CarePlatform, type RemoteHelpRequest } from "../src/carePlatform.vibe";
+import { sentBy } from "../src/actors.auth.vibe";
 import type { WakePort } from "../src/graceSpeechPlatform.ts";
 import type { CareAction } from "../src/reply.schema.ts";
 import { careStep, ReplyControls } from "../src/replyControls.vibe";
 import type { PrivateViewKind, PrivateViewPlugin, RemoteKillSwitchEvent, RemoteKillTrigger } from "../src/surfacePlugin.ts";
 import type { Runtime } from "../src/useApp.ts";
-import { fakeEnclave } from "./fakeEnclave.ts";
 import { liveCallWithAnna } from "./liveCall.ts";
 import { actOnScreen, mount } from "./screen.tsx";
 import "../src/main.css";
@@ -37,7 +37,6 @@ function fakePrivateView() {
       protections.push(input);
       return Promise.resolve();
     },
-    openVerificationApp: () => Promise.resolve(),
     terminateRemoteSession: ({ trigger }) => {
       terminations.push(trigger);
       return Promise.resolve({ teardownMs: 12 });
@@ -75,7 +74,7 @@ function caregiverRequests() {
   };
 }
 
-it('Reach all six Home service cards past Page 3 while preserving Pages 1-3 and the left rail (spec/app/shell.md, "Story: Reach everyday tasks from Home")', async () => {
+it('Reach the five Home service cards past Page 3 while preserving Pages 1-3 and the left rail (spec/app/shell.md, "Story: Reach everyday tasks from Home")', async () => {
   const runtime = ManagedRuntime.make(application(undefined));
   await mount(runtime);
   const rail = page.getByRole("navigation", { name: "Rail" });
@@ -103,13 +102,14 @@ it('Reach all six Home service cards past Page 3 while preserving Pages 1-3 and 
 
   await act(() => userEvent.click(next));
   await expect.element(page.getByRole("button", { name: /^Rides & Groceries\b/ })).toBeVisible();
-  await expect.element(page.getByRole("button", { name: /^Emergency Help\b/ })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: /^Music\b/ })).toBeVisible();
+  expect(page.getByRole("button", { name: /Emergency/i }).query()).toBeNull();
 
   await act(() => userEvent.click(next));
-  await expect.element(page.getByRole("button", { name: /^Music\b/ })).toBeVisible();
   await expect.element(page.getByRole("button", { name: /^Home & Concierge\b/ })).toBeVisible();
   expect(page.getByRole("button", { name: /Games & Music/i }).query()).toBeNull();
   expect(page.getByRole("button", { name: /Sleep Screen/i }).query()).toBeNull();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Page 5", exact: true })));
 
   await act(() => userEvent.click(page.getByRole("button", { name: /^Music\b/ })));
   await expect.element(page.getByRole("region", { name: "Music", exact: true })).toBeVisible();
@@ -124,51 +124,6 @@ it('Reach all six Home service cards past Page 3 while preserving Pages 1-3 and 
   await act(() => userEvent.click(rail.getByRole("button", { name: "Home", exact: true })));
   await expect.element(page.getByRole("region", { name: "Music", exact: true })).not.toBeInTheDocument();
   await expect.element(page.getByRole("button", { name: "Page 1", exact: true })).toHaveAttribute("aria-current", "true");
-
-  for (let step = 0; step < 4; step += 1) {
-    await act(() => userEvent.click(next));
-  }
-  await act(() => userEvent.click(page.getByRole("button", { name: /^Emergency Help\b/ })));
-  await expect.element(page.getByRole("region", { name: "Emergency Help", exact: true })).toBeVisible();
-  await act(() => userEvent.click(page.getByRole("button", { name: "Call for Help (10s)" })));
-  await expect.element(page.getByRole("button", { name: /Cancel Emergency/ })).toBeVisible();
-  await act(() => userEvent.click(page.getByRole("button", { name: /Cancel Emergency/ })));
-  await act(() => userEvent.click(page.getByRole("button", { name: "Call 911 Now" })));
-  await expect.element(page.getByRole("region", { name: "Emergency Help" }).getByText(/can’t open a phone dialer/)).toBeVisible();
-  await expect.element(page.getByRole("button", { name: "Call 911 Now" })).toBeVisible();
-  await act(() => userEvent.click(page.getByRole("button", { name: "Close Emergency Help" })));
-  await expect.element(page.getByRole("alert")).toBeVisible();
-  await expect.element(page.getByText(/Emergency Active/)).toBeVisible();
-
-  await act(() => userEvent.click(rail.getByRole("button", { name: "Settings", exact: true })));
-  await expect.element(page.getByRole("button", { name: "Close Settings", exact: true })).toBeVisible();
-  await expect.element(page.getByRole("button", { name: "Open Emergency Help" })).toBeVisible();
-  await act(() => userEvent.click(page.getByRole("button", { name: "Open Emergency Help" })));
-  await expect.element(page.getByRole("region", { name: "Emergency Help", exact: true })).toBeVisible();
-  await expect.element(page.getByRole("button", { name: "Open Emergency Help" })).not.toBeInTheDocument();
-
-  await act(() => userEvent.click(rail.getByRole("button", { name: "Settings", exact: true })));
-  await expect.element(page.getByRole("button", { name: "Close Settings", exact: true })).toBeVisible();
-  await act(() => runtime.runPromise(Effect.flatMap(Workspaces, (machine) =>
-    machine.send({ type: "changeLifecycle", lifecycle: "SleepDevice" }, "Host"))));
-  await expect.element(page.getByRole("button", { name: "Wake Grace", exact: true })).toBeVisible();
-  await expect.element(page.getByRole("button", { name: "Open Emergency Help" })).toBeVisible();
-  await act(() => userEvent.click(page.getByRole("button", { name: "Open Emergency Help" })));
-  await expect.element(page.getByRole("button", { name: "Wake Grace", exact: true })).not.toBeInTheDocument();
-  await expect.element(page.getByRole("region", { name: "Emergency Help", exact: true })).toBeVisible();
-  await expect.element(page.getByRole("button", { name: "Open Emergency Help" })).not.toBeInTheDocument();
-  const wsAfterBanner = await runtime.runPromise(Effect.flatMap(Workspaces, (machine) => machine.get()));
-  expect(wsAfterBanner.device.readiness).toBe("Ready");
-  expect(wsAfterBanner.device.surface).toBe("Home");
-
-  await expect.element(page.getByRole("alert").getByRole("button", { name: "Call 911" })).toBeVisible();
-
-  const snapEmergency = await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()));
-  expect(snapEmergency.emergency.phase).toBe("EmergencyActive");
-  expect(snapEmergency.emergency.direct911Dialed).toBe(false);
-  expect(snapEmergency.lastDial).toBe("unavailable");
-  await act(() => userEvent.click(page.getByRole("button", { name: "End Emergency" })));
-  await act(() => userEvent.click(page.getByRole("button", { name: "Close Emergency Help" })));
 
   for (let step = 0; step < 3; step += 1) {
     await act(() => userEvent.click(next));
@@ -190,113 +145,6 @@ it('Reach all six Home service cards past Page 3 while preserving Pages 1-3 and 
     await expect.element(page.getByText("Not set up on this tablet yet")).toBeVisible();
     expect(page.getByRole("button", { name: /Video|Voice|Book|Place Order|Review Cart|Quote/ }).query()).toBeNull();
   }
-});
-
-it('SOS, hazards and 911 say only what was observed (spec/shared/emergencyResponse.md, "Story: Trigger unstoppable SOS with direct 911 fallback and BAA-gated dispatch")', async () => {
-  let status = 200;
-  let dialer: () => Promise<{ status: "opened" | "unavailable" }> = () => Promise.resolve({ status: "unavailable" });
-  let dials = 0;
-  const enclave = fakeEnclave(() => status);
-  const privateView: PrivateViewPlugin = {
-    ...fakePrivateView().plugin,
-    dialEmergency: () => {
-      dials += 1;
-      return dialer();
-    },
-  };
-  const requests = Effect.runSync(Queue.unbounded<RemoteHelpRequest>());
-  const runtime = ManagedRuntime.make(application(undefined, undefined, {
-    native: false, privateView, care: { enclave: enclave.client, call: liveCallWithAnna, remoteRequests: Stream.fromQueue(requests) },
-  }));
-  await mount(runtime);
-  const snapshot = () => runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()));
-  const open = () => act(() => runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.openServiceSurface("HomeAndConcierge"))));
-  const help = page.getByRole("region", { name: "Emergency Help", exact: true });
-  const call911 = help.getByRole("button", { name: "Call 911 Now" });
-
-  await open();
-  await act(() => userEvent.click(page.getByRole("region", { name: "Home & Concierge", exact: true }).getByRole("button", { name: "Emergency Help" })));
-  await act(() => userEvent.click(help.getByRole("button", { name: "Gas Leak" })));
-  await expect.element(help.getByText("Alert recorded. No one has answered yet.")).toBeVisible();
-  await expect.element(help.getByText(/Gas leak: get outside/)).toBeVisible();
-  await expect.element(help.getByText(/can’t open a phone dialer/)).toBeVisible();
-  await expect.element(call911).toBeVisible();
-  expect(enclave.bodies).toEqual([JSON.stringify({ action: "triggerSos" })]);
-  expect(dials).toBe(1);
-  expect((await snapshot()).emergency.direct911Dialed).toBe(false);
-  expect(page.getByText(/Help is on the way|911 called/).query()).toBeNull();
-
-  const uncovered = (button: Locator) => {
-    const element = button.element();
-    const { left, top, width, height } = element.getBoundingClientRect();
-    return element.contains(document.elementFromPoint(left + width / 2, top + height / 2));
-  };
-  onTestFinished(() => page.viewport(1280, 800));
-  for (const [width, height] of [[1024, 768], [800, 1280], [1280, 720]] as const) {
-    await page.viewport(width, height);
-    await expect.poll(() => [uncovered(help.getByRole("button", { name: "Close Emergency Help" })), uncovered(page.getByRole("alert").getByRole("button", { name: "Call 911" }))]).toEqual([true, true]);
-  }
-  await page.viewport(1280, 800);
-
-  dialer = () => Promise.resolve({ status: "opened" });
-  await act(() => userEvent.click(call911));
-  await expect.element(help.getByText(/911 dialer opened/)).toBeVisible();
-  await expect.element(call911).toBeVisible();
-  await expect.poll(() => enclave.bodies.at(-1)).toBe(JSON.stringify({ action: "dial911", result: "DialerOpened", incidentId: 1 }));
-  expect((await snapshot()).emergency.direct911Dialed).toBe(true);
-  await act(() => userEvent.click(call911));
-  await expect.poll(() => dials).toBe(3);
-
-  await act(() => { Queue.offerUnsafe(requests, { who: "anna" }); return Promise.resolve(); });
-  const approval = page.getByRole("dialog", { name: "Remote Help Request" });
-  await act(() => userEvent.click(approval.getByRole("button", { name: "Call 911" })));
-  await expect.poll(() => dials).toBe(4);
-  await act(() => userEvent.click(approval.getByRole("button", { name: "Decline" })));
-
-  await act(() => { Queue.offerUnsafe(requests, { who: "anna" }); return Promise.resolve(); });
-  await act(() => userEvent.click(approval.getByRole("button", { name: "Approve Sharing" })));
-  const stopSharing = page.getByRole("button", { name: "Stop Sharing" });
-  await page.viewport(800, 1280);
-  await expect.poll(() => [stopSharing, page.getByRole("alert").getByRole("button", { name: "Call 911" })].map(uncovered)).toEqual([true, true]);
-  expect(stopSharing.element().getBoundingClientRect().top)
-    .toBeGreaterThanOrEqual(document.querySelector("[data-emergency-senior-banner]")?.getBoundingClientRect().bottom ?? Infinity);
-  await page.viewport(1280, 800);
-  await act(() => userEvent.click(stopSharing));
-
-  status = 503;
-  await act(() => userEvent.click(help.getByRole("button", { name: "End Emergency" })));
-  await expect.poll(() => enclave.bodies.at(-1)).toBe(JSON.stringify({ action: "resolve", incidentId: 1 }));
-  expect((await snapshot()).emergency.direct911Dialed).toBe(false);
-  await act(() => userEvent.click(help.getByRole("button", { name: "Close Emergency Help" })));
-  const untold = page.getByText(/caregivers may still see the alert as active/);
-  await expect.element(untold).toBeVisible();
-  await open();
-  await act(() => userEvent.click(page.getByRole("region", { name: "Home & Concierge", exact: true }).getByRole("button", { name: "Emergency Help" })));
-  await expect.element(untold).toBeVisible();
-  expect(uncovered(help.getByRole("button", { name: "Close Emergency Help" }))).toBe(true);
-  await act(() => userEvent.click(page.getByRole("button", { name: "OK", exact: true })));
-  await expect.element(untold).not.toBeInTheDocument();
-
-  status = 503;
-  dialer = () => Promise.reject(new Error("no dialer"));
-  await act(() => userEvent.click(help.getByRole("button", { name: "Call for Help (10s)" })));
-  await act(() => userEvent.click(help.getByRole("button", { name: "Send Now" })));
-  await expect.element(help.getByText("Couldn’t reach help. Call 911.")).toBeVisible();
-  await act(() => userEvent.click(call911));
-  await expect.poll(() => dials).toBe(6);
-  expect((await snapshot()).sosDelivery).not.toBe("Recorded");
-  expect((await snapshot()).emergency.direct911Dialed).toBe(false);
-  await expect.element(help.getByText("Couldn’t reach help. Call 911.")).toBeVisible();
-  status = 200;
-  await act(() => userEvent.click(help.getByRole("button", { name: "Try Alert Again" })));
-  await expect.element(help.getByText("Alert recorded. No one has answered yet.")).toBeVisible();
-
-  await act(() => runtime.runPromise(Effect.flatMap(Workspaces, (machine) =>
-    machine.send({ type: "chooseSettingsPage", page: "AboutSettings" }, "Person"))));
-  await act(() => userEvent.click(page.getByRole("button", { name: "Clear browsing data" })));
-  await expect.element(page.getByRole("dialog")).toBeVisible();
-  await act(() => userEvent.click(page.getByRole("alert").getByRole("button", { name: "Call 911" })));
-  await expect.poll(() => dials).toBe(7);
 });
 
 it('Kill active and counting-down remote sessions under 150ms via StopSafeZonePill, hardware chord and local voice (spec/shared/calling.md, "Story: Stop sharing at once and keep talking")', async () => {
@@ -439,26 +287,14 @@ it('Agent refuses consent care actions while ReplyControls tap executes (spec/sh
       agent.apply(
         [
           { kind: "approveRemoteHelp" },
-          { kind: "cancelSosCountdown" },
-          { kind: "dialLocal911" },
-          { kind: "startSosCountdown" },
-          { kind: "reportHomeHazard", hazard: "ActiveFlood" },
         ],
         request,
       ),
     ),
   );
-  expect(refusedOutcomes.map((item) => item.outcome)).toEqual([
-    "OwnerRefused",
-    "OwnerRefused",
-    "OwnerRefused",
-    "OwnerRefused",
-    "OwnerRefused",
-  ]);
+  expect(refusedOutcomes.map((item) => item.outcome)).toEqual(["OwnerRefused"]);
   const snapAfterRefusal = await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()));
   expect(snapAfterRefusal.remote.sharePhase).toBe("ShareAsked");
-  expect(snapAfterRefusal.emergency).toMatchObject({ phase: "Standby", direct911Dialed: false });
-  expect(snapAfterRefusal.sosCountdownSec).toBeNull();
 
   await act(() => runtime.runPromise(Effect.gen(function* () {
     const machine = yield* Workspaces;
@@ -471,17 +307,17 @@ it('Agent refuses consent care actions while ReplyControls tap executes (spec/sh
         microphone: current.device.microphoneAllowed,
         observation: current.device.observationAllowed,
       },
-    }, "Host");
-    yield* machine.send({ type: "openGrace" }, "Person");
-    yield* machine.send({ type: "interact", input: { tag: "TypeIntoChat" } }, "Person");
-    yield* machine.send({ type: "interact", input: { tag: "EditDraft", text: "Allow drop-in for family 1 and approve screen help" } }, "Person");
+    }, sentBy("Host"));
+    yield* machine.send({ type: "openGrace" }, sentBy("Person"));
+    yield* machine.send({ type: "interact", input: { tag: "TypeIntoChat" } }, sentBy("Person"));
+    yield* machine.send({ type: "interact", input: { tag: "EditDraft", text: "Allow drop-in for family 1 and approve screen help" } }, sentBy("Person"));
     const drafted = yield* machine.get();
-    yield* machine.send({ type: "interact", input: { tag: "SendDraft", revision: drafted.assistant.conversation.draftRevision } }, "Person");
+    yield* machine.send({ type: "interact", input: { tag: "SendDraft", revision: drafted.assistant.conversation.draftRevision } }, sentBy("Person"));
     const thinking = yield* machine.get();
     yield* machine.send({
       type: "interact",
       input: { tag: "Respond", token: thinking.assistant.conversation.generation, text: "Tap a button below.", isQuestion: false, answers: [], audible: false },
-    }, "Host");
+    }, sentBy("Host"));
   })));
 
   const offerAndGet = (actions: readonly CareAction[]) =>
@@ -496,11 +332,8 @@ it('Agent refuses consent care actions while ReplyControls tap executes (spec/sh
       }),
     ));
 
-  const offeredApprove = await offerAndGet([
-    { kind: "approveRemoteHelp" },
-    { kind: "dialLocal911" },
-  ]);
-  expect(offeredApprove?.labels).toEqual(["Approve screen sharing", "Call 911"]);
+  const offeredApprove = await offerAndGet([{ kind: "approveRemoteHelp" }]);
+  expect(offeredApprove?.labels).toEqual(["Approve screen sharing"]);
 
   const choseApprove = await act(() => runtime.runPromise(
     Effect.flatMap(ReplyControls, (controls) => controls.choose(offeredApprove!.id, 0)),
@@ -510,12 +343,6 @@ it('Agent refuses consent care actions while ReplyControls tap executes (spec/sh
   expect(afterApprove.remote.sharePhase).toBe("Sharing");
   expect(afterApprove.remote.viewers).toEqual(["anna"]);
 
-  const offered911 = await offerAndGet([{ kind: "dialLocal911" }]);
-  const chose911 = await act(() => runtime.runPromise(Effect.flatMap(ReplyControls, (controls) => controls.choose(offered911!.id, 0))));
-  expect(chose911).toBe(true);
-  const after911 = await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()));
-  expect([after911.emergency.phase, after911.emergency.direct911Dialed, after911.lastDial]).toEqual(["EmergencyActive", false, "unavailable"]);
-  expect(careStep({ kind: "dialLocal911" }, after911).available).toBe(true);
 
   const snoozedSnap = await act(() => runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snoozeMorningCheckIn())));
   expect(careStep({ kind: "morningCheckIn", mood: "Feeling Well" }, snoozedSnap).available).toBe(false);

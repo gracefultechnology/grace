@@ -101,8 +101,9 @@ pure def lawLastEmailOffShowsConnect(registry: A::Accounts, account: int, use: A
 ### The Home Email card says No email added yet, Last updated only while it can’t update, or how many are new
 
 With no account’s Email on, the Home Email card shows faded rows where its
-emails would be and says "No email added yet", and Home’s banner asks her to
-add email ([Notices](./notices.md)). Otherwise, while the card can’t update,
+emails would be and says "No email added yet"; email is optional, so no
+banner asks her to add it, and Email offers Connect your email whenever she
+wants it ([set-up](./setup.md)). Otherwise, while the card can’t update,
 because the tablet is offline or a shown account needs her to sign in again,
 it keeps the email it has and says "Last updated" with when it last did; the
 banner says why, so the card has no note or button of its own. Only then does
@@ -113,8 +114,7 @@ row; the shell shows the first two in the list’s newest-first order
 (`prototype/Grace Prototype.html:1946–1949`). A hidden account’s unread email
 is never counted and never shown. Tapping the card while offline is the
 notices’ concern, not this card’s. The first shown account that needs her to
-sign in again is the one Home’s banner names, and no email added is the
-banner’s Add email.
+sign in again is the one Home’s banner names.
 
 ```quint
 type HomeMailStatus = NoEmailAdded | LastUpdated | NewCount({ count: int }) | AllCaughtUp
@@ -435,7 +435,7 @@ pure def lawStartFromIsAChoice(registry: A::Accounts, sources: List[MailSource],
 
 ### Writing starts at Who is it to?, and Cc and Bcc show once opened or used
 
-Write, Forward and Share from Files open the recipient picker for To before
+Write, Forward and Share from Photos or Documents open the recipient picker for To before
 the composer (`prototype/Grace Prototype.html:2009–2011`). That first
 picker’s Back reads "Inbox" and discards the new email. Write opens it in the
 account a new email starts from, and the first person she picks there moves

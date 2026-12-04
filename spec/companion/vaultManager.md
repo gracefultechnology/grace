@@ -1,39 +1,28 @@
-# Companion Vault and Circle manager
+# Companion: her documents and the activity log
 
-The Vault & Circle tab of the Caregiver Companion App (`apps/companion`) manages the Zero-Knowledge E2EE Shared Password Vault (`GraceVault`), the Shared Document & Context Vault (`GraceScanner`), Care Circle member access revocations, and the plain-language household audit log. Every vault operation requires both verified hardware device attestation (Apple App Attest or Google Play Integrity) and an active biometric unlock. Raw credential inputs carry the `SecretCredentialInput` taint type so Quint statically proves no raw secret ever enters UI metadata, audit logs, or document scopes. Revoking a circle member rotates the vault epoch and automatically flags every previously viewable entry `needsRotation`.
+Her page on the Companion has three groups, each naming her as this caregiver calls her: **About** her, **How** she **gets help** and **Her things** (with Mom chosen at pairing: About Mom, How Mom gets help). Her things holds her **Documents**, **Benefits** and the **Activity** log. Her passwords stay only in her tablet's vault: the Companion lists none, keeps none and saves none. Each document she shared with family has two switches: **Family can see it** and **Grace can use it to help** her, again with the word this caregiver calls her. Changing a switch needs this phone's device attestation (Apple App Attest or Google Play Integrity) and a Face ID or fingerprint unlock; reading the Activity log needs only a verified phone. Each document carries the [document vault's](../shared/documentVault.md) status: a document the enclave quarantined for holding a password, PIN or card code is never one Grace can use, and Grace can use only a document whose words a caregiver checked. Revoking someone from the circle is the [Care Circle's](../shared/careCircle.md), and the rotation it starts for the household's shared sign-ins is the [shared vault's](../shared/vaultCrypto.md). Who may call her and see or help on her screen is the Care Circle's too: the Companion shows a grant Margaret gives as a line (David "can see" her screen, "she sets this") rather than a switch.
 
-## Story: Gate all vault operations on biometrics and device attestation while isolating raw secrets
+## Story: Choose who sees each of Margaret's documents and whether Grace may use it
 
-> As a primary caregiver managing our family's shared passwords, I want every vault action gated by biometrics and hardware attestation, raw credentials isolated strictly to sealed native writes, and any revoked member's previously viewable entries flagged for rotation.
+> As Susan, I want each document Margaret shared with us to have two plain
+> switches, Family can see it and Grace can use it to help her, changed only
+> after Face ID on a phone that proved it is genuine.
 
-### Biometric unlock and verified attestation gate every vault session and password mutation
+### Face ID on a verified phone opens the switches, and a failed attestation closes them at once
 
-Vault unlock succeeds only when `attestation == AttestationVerified`. If device attestation fails or is downgraded, the companion immediately locks the vault, closes any active vault or audit view, and refuses further mutations. Saving or rotating a credential accepts `SecretCredentialInput` and routes it exclusively into the `SealedVaultWrite` native effect while writing only non-secret metadata (`itemId`, `label`, `revision`, `itemEpoch`) and public audit summaries (`eventKind`, `targetId`). Revoking a circle member increments `vaultEpoch` and sets `needsRotation = true` on any item the revoked member could previously view until the primary caregiver rotates the secret under the new epoch.
+Unlocking succeeds only on a phone whose attestation is verified, after its own biometric check. If attestation fails or is downgraded, the Companion locks at once and closes the Activity log. A caregiver may lock again at any time.
 
 ```quint
-type VaultRole = PrimaryCaregiver | CaregiverEditor | AttestationHost
+import documentVault as DV from "../shared/documentVault"
+
+type VaultRole = PrimaryCaregiver | CaregiverEditor | AttestationHost | EnclaveRelay
 type AttestationStatus = AttestationPending | AttestationVerified | AttestationFailed
-type DocVisibility = SeniorAndCaregiver | CaregiverOnly
-type OcrStatus = DocNone | ExtractedUnverified | VerifiedDoc | QuarantinedSecret
-type SecretCredentialInput = str
 
-type CredentialMeta = {
-  hasItem: bool,
-  itemId: str,
-  label: str,
-  revision: int,
-  itemEpoch: int,
-  viewableByMember: bool,
-  needsRotation: bool
-}
-
-type DocumentMeta = {
+type DocumentShare = {
   docId: str,
-  ocrStatus: OcrStatus,
-  visibility: DocVisibility,
-  agentContextAllowed: bool,
-  externalCallShareable: bool,
-  highSensitivityRequired: bool
+  familyCanSee: bool,
+  graceCanUse: bool,
+  status: DV::DocStatus
 }
 
 type VaultAuditEntry = {
@@ -42,18 +31,13 @@ type VaultAuditEntry = {
   targetId: str
 }
 
-type VaultEffect = SealedVaultWrite({ itemId: str, epoch: int, secretPayload: SecretCredentialInput })
-  | VaultAuditEmitted({ eventKind: str, targetId: str })
+type VaultEffect = VaultAuditEmitted({ eventKind: str, targetId: str })
 
 type CompanionVaultManager = {
   attestation: AttestationStatus,
   biometricUnlocked: bool,
   vaultSessionActive: bool,
-  vaultEpoch: int,
-  memberActive: bool,
-  memberRevoked: bool,
-  item: CredentialMeta,
-  doc: DocumentMeta,
+  docs: List[DocumentShare],
   auditLogOpen: bool,
   auditInspectionCount: int,
   auditEntries: List[VaultAuditEntry],
@@ -65,34 +49,11 @@ type VaultStep = {
   out: List[VaultEffect]
 }
 
-pure val emptyItem: CredentialMeta = {
-  hasItem: false,
-  itemId: "",
-  label: "",
-  revision: 0,
-  itemEpoch: 0,
-  viewableByMember: false,
-  needsRotation: false
-}
-
-pure val emptyDoc: DocumentMeta = {
-  docId: "",
-  ocrStatus: DocNone,
-  visibility: CaregiverOnly,
-  agentContextAllowed: false,
-  externalCallShareable: false,
-  highSensitivityRequired: true
-}
-
 pure val initial: CompanionVaultManager = {
   attestation: AttestationPending,
   biometricUnlocked: false,
   vaultSessionActive: false,
-  vaultEpoch: 1,
-  memberActive: true,
-  memberRevoked: false,
-  item: emptyItem,
-  doc: emptyDoc,
+  docs: List(),
   auditLogOpen: false,
   auditInspectionCount: 0,
   auditEntries: List(),
@@ -101,9 +62,6 @@ pure val initial: CompanionVaultManager = {
 
 pure def vaultGateOpen(v: CompanionVaultManager): bool =
   v.biometricUnlocked and v.attestation == AttestationVerified
-
-pure def declassifyHasCredential(secretInput: SecretCredentialInput): bool =
-  secretInput != ""
 
 pure def canReportAttestation(v: CompanionVaultManager, nextAttestation: AttestationStatus, by: VaultRole): bool =
   by == AttestationHost and nextAttestation != v.attestation
@@ -126,221 +84,120 @@ pure def canLockVault(v: CompanionVaultManager, by: VaultRole): bool =
 pure def lockVault(v: CompanionVaultManager, by: VaultRole): CompanionVaultManager =
   { ...v, biometricUnlocked: false, vaultSessionActive: false, auditLogOpen: false }
 
-pure def canSavePasswordItem(v: CompanionVaultManager, itemId: str, label: str, secretInput: SecretCredentialInput, shareWithMember: bool, by: VaultRole): bool =
-  (by == PrimaryCaregiver or by == CaregiverEditor) and vaultGateOpen(v) and
-  not(v.item.needsRotation) and
-  itemId != "" and label != "" and declassifyHasCredential(secretInput) and
-  (not(shareWithMember) or v.memberActive)
-
-pure def savePasswordItem(v: CompanionVaultManager, itemId: str, label: str, secretInput: SecretCredentialInput, shareWithMember: bool, by: VaultRole): VaultStep = {
-  val nextItem = {
-    hasItem: true,
-    itemId: itemId,
-    label: label,
-    revision: v.item.revision + 1,
-    itemEpoch: v.vaultEpoch,
-    viewableByMember: shareWithMember and v.memberActive,
-    needsRotation: false
-  }
-  { state: { ...v,
-      item: nextItem,
-      auditEntries: v.auditEntries.append({ seqNum: v.nextSeq, eventKind: "password_saved", targetId: itemId }),
-      nextSeq: v.nextSeq + 1 },
-    out: List(
-      SealedVaultWrite({ itemId: itemId, epoch: v.vaultEpoch, secretPayload: secretInput }),
-      VaultAuditEmitted({ eventKind: "password_saved", targetId: itemId })) }
-}
-
-pure def canRevokeMemberAccess(v: CompanionVaultManager, by: VaultRole): bool =
-  by == PrimaryCaregiver and vaultGateOpen(v) and v.memberActive
-
-pure def revokeMemberAccess(v: CompanionVaultManager, by: VaultRole): VaultStep = {
-  val mustRotate = v.item.hasItem and v.item.viewableByMember
-  val auditTarget = if (mustRotate) v.item.itemId else "circle"
-  val updatedItem = if (mustRotate) { ...v.item, needsRotation: true } else v.item
-  { state: { ...v,
-      vaultEpoch: v.vaultEpoch + 1,
-      memberActive: false,
-      memberRevoked: true,
-      item: updatedItem,
-      auditEntries: v.auditEntries.append({ seqNum: v.nextSeq, eventKind: "member_revoked", targetId: auditTarget }),
-      nextSeq: v.nextSeq + 1 },
-    out: List(VaultAuditEmitted({ eventKind: "member_revoked", targetId: auditTarget })) }
-}
-
-pure def canRotateFlaggedPassword(v: CompanionVaultManager, secretInput: SecretCredentialInput, by: VaultRole): bool =
-  by == PrimaryCaregiver and vaultGateOpen(v) and v.item.hasItem and
-  v.item.needsRotation and declassifyHasCredential(secretInput)
-
-pure def rotateFlaggedPassword(v: CompanionVaultManager, secretInput: SecretCredentialInput, by: VaultRole): VaultStep = {
-  val rotatedItem = {
-    ...v.item,
-    revision: v.item.revision + 1,
-    itemEpoch: v.vaultEpoch,
-    viewableByMember: false,
-    needsRotation: false
-  }
-  { state: { ...v,
-      item: rotatedItem,
-      auditEntries: v.auditEntries.append({ seqNum: v.nextSeq, eventKind: "password_rotated", targetId: v.item.itemId }),
-      nextSeq: v.nextSeq + 1 },
-    out: List(
-      SealedVaultWrite({ itemId: v.item.itemId, epoch: v.vaultEpoch, secretPayload: secretInput }),
-      VaultAuditEmitted({ eventKind: "password_rotated", targetId: v.item.itemId })) }
-}
-
 pure def alwaysVaultActionRequiresBiometricAndAttestation(v: CompanionVaultManager): bool =
   (v.biometricUnlocked implies v.attestation == AttestationVerified) and
-  ((v.vaultSessionActive or v.auditLogOpen) implies vaultGateOpen(v))
+  (v.vaultSessionActive implies vaultGateOpen(v)) and
+  (v.auditLogOpen implies v.attestation == AttestationVerified)
 
-pure def alwaysRevocationFlagsPreviouslyViewableItems(v: CompanionVaultManager): bool =
-  (v.memberRevoked and v.item.hasItem and v.item.viewableByMember) implies v.item.needsRotation
+pure def lawUnverifiedAttestationBlocksDocumentSwitches(v: CompanionVaultManager, docId: str, familyCanSee: bool, graceCanUse: bool, by: VaultRole): bool =
+  v.attestation != AttestationVerified implies not(canSetDocumentSwitches(v, docId, familyCanSee, graceCanUse, by))
+```
 
-pure def alwaysVaultCountersConsistent(v: CompanionVaultManager): bool =
-  v.vaultEpoch >= 1 and v.nextSeq >= 1 and v.auditInspectionCount >= 0 and
-  v.item.revision >= 0 and v.item.itemEpoch >= 0 and v.item.itemEpoch <= v.vaultEpoch and
-  not(v.memberActive and v.memberRevoked)
+### Only the primary caregiver changes a document's two switches, only while unlocked, and Grace never uses a document that holds a secret or whose words nobody checked
+
+The enclave lists each document she shared with family, with Family can see it on, Grace can use it off, and the document vault's status: quarantined for holding a password, PIN or card code, words not yet checked, or words checked by a caregiver. The enclave reports when a caregiver checks a document's words. While the phone is unlocked, the primary caregiver may turn Family can see it and Grace can use it on or off; an editor sees the switches as lines. Grace can use a document only while family can see it and only once its words were checked, and never a quarantined one, so neither Grace nor an outbound call reads from it. Each change is recorded in the household's log.
+
+```quint
+pure def hasDoc(v: CompanionVaultManager, docId: str): bool = v.docs.some(d => d.docId == docId)
+
+pure def listable(status: DV::DocStatus): bool =
+  status == DV::QuarantinedSecret or status == DV::ExtractedUnverified or status == DV::VerifiedDoc
+
+pure def canDocumentListed(v: CompanionVaultManager, docId: str, status: DV::DocStatus, by: VaultRole): bool =
+  by == EnclaveRelay and docId != "" and not(hasDoc(v, docId)) and listable(status)
+
+pure def documentListed(v: CompanionVaultManager, docId: str, status: DV::DocStatus, by: VaultRole): CompanionVaultManager =
+  { ...v, docs: v.docs.append({ docId: docId, familyCanSee: true, graceCanUse: false, status: status }) }
+
+pure def canDocumentChecked(v: CompanionVaultManager, docId: str, by: VaultRole): bool =
+  by == EnclaveRelay and v.docs.some(d => d.docId == docId and d.status == DV::ExtractedUnverified)
+
+pure def documentChecked(v: CompanionVaultManager, docId: str, by: VaultRole): CompanionVaultManager =
+  { ...v, docs: v.docs.listMap(d => if (d.docId == docId and d.status == DV::ExtractedUnverified) { ...d, status: DV::VerifiedDoc } else d) }
+
+pure def graceMayUse(d: DocumentShare, familyCanSee: bool): bool =
+  familyCanSee and d.status == DV::VerifiedDoc
+
+pure def canSetDocumentSwitches(v: CompanionVaultManager, docId: str, familyCanSee: bool, graceCanUse: bool, by: VaultRole): bool =
+  by == PrimaryCaregiver and vaultGateOpen(v) and
+  v.docs.some(d => d.docId == docId and not(d.familyCanSee == familyCanSee and d.graceCanUse == graceCanUse)) and
+  v.docs.every(d => d.docId == docId implies (graceCanUse implies graceMayUse(d, familyCanSee)))
+
+pure def setDocumentSwitches(v: CompanionVaultManager, docId: str, familyCanSee: bool, graceCanUse: bool, by: VaultRole): VaultStep =
+  { state: { ...v,
+      docs: v.docs.listMap(d => if (d.docId == docId) { ...d, familyCanSee: familyCanSee, graceCanUse: graceCanUse } else d),
+      auditEntries: v.auditEntries.append({ seqNum: v.nextSeq, eventKind: "doc_switches_changed", targetId: docId }),
+      nextSeq: v.nextSeq + 1 },
+    out: List(VaultAuditEmitted({ eventKind: "doc_switches_changed", targetId: docId })) }
+
+pure def alwaysQuarantinedDocNeverSharedWithAgent(v: CompanionVaultManager): bool =
+  v.docs.every(d => d.status == DV::QuarantinedSecret implies not(d.graceCanUse))
+
+pure def alwaysExternalCallShareRequiresVerifiedDoc(v: CompanionVaultManager): bool =
+  v.docs.every(d => d.graceCanUse implies (d.familyCanSee and d.status == DV::VerifiedDoc))
 
 pure def stepVaultMutationRequiresBiometricAndAttestation(before: CompanionVaultManager, via: str, after: CompanionVaultManager, out: List[VaultEffect]): bool =
-  ((via == "savePasswordItem" or via == "revokeMemberAccess" or via == "rotateFlaggedPassword" or
-    via == "scanDocument" or via == "verifyScannedDocument" or via == "updateDocumentScopes" or
-    via == "inspectAuditLog") implies vaultGateOpen(before)) and
+  (via == "setDocumentSwitches" implies vaultGateOpen(before)) and
   out.every(eff => match eff {
-    | SealedVaultWrite(w) => vaultGateOpen(before) and w.epoch == after.vaultEpoch
     | VaultAuditEmitted(_) => vaultGateOpen(before)
   })
 
-pure def lawUnverifiedAttestationBlocksPasswordSave(v: CompanionVaultManager, itemId: str, label: str, secretInput: SecretCredentialInput, shareWithMember: bool, by: VaultRole): bool =
-  v.attestation != AttestationVerified implies not(canSavePasswordItem(v, itemId, label, secretInput, shareWithMember, by))
+pure def lawEditorCannotChangeSwitches(v: CompanionVaultManager, docId: str, familyCanSee: bool, graceCanUse: bool): bool =
+  not(canSetDocumentSwitches(v, docId, familyCanSee, graceCanUse, CaregiverEditor))
 ```
 
-## Story: Scan, verify and configure 5-scope document sharing and inspect the household audit log
+## Story: Read what happened in the household
 
-> As a caregiver scanning insurance cards, medication lists, or directives on the Vault & Circle tab, I want OCR outputs verified before external sharing, password sheets quarantined away from RAG, five explicit visibility/sharing scopes enforced, and the household audit log inspectable under biometric lock.
+> As Susan, I want the Activity log of what Grace and the family did, in plain
+> words, on a phone that proved it is genuine, without Face ID standing in the
+> way.
 
-### Document OCR verification gates external-call sharing and quarantines leaked secrets
+### The Activity log opens on a verified phone, and its record only grows
 
-Scanned documents enter with `CaregiverOnly` visibility, `agentContextAllowed: false`, `externalCallShareable: false`, and `highSensitivityRequired: true`. If the secret-leak detector flags `QuarantinedSecret`, the document cannot be verified or shared with Grace's agent context or outbound calls. Only a `VerifiedDoc` with `agentContextAllowed == true` may toggle `externalCallShareable == true`. Caregivers inspect the append-only household audit log while the biometric and attestation gate is open.
+A caregiver opens the Activity log on a phone whose attestation is verified; no biometric unlock is needed. Its entries are only ever added.
 
 ```quint
-pure def canScanDocument(v: CompanionVaultManager, docId: str, ocrResult: OcrStatus, by: VaultRole): bool =
-  (by == PrimaryCaregiver or by == CaregiverEditor) and vaultGateOpen(v) and
-  docId != "" and (ocrResult == ExtractedUnverified or ocrResult == QuarantinedSecret)
-
-pure def scanDocument(v: CompanionVaultManager, docId: str, ocrResult: OcrStatus, by: VaultRole): VaultStep = {
-  val auditKind = if (ocrResult == QuarantinedSecret) "doc_secret_quarantined" else "doc_scanned"
-  val nextDoc = {
-    docId: docId,
-    ocrStatus: ocrResult,
-    visibility: CaregiverOnly,
-    agentContextAllowed: false,
-    externalCallShareable: false,
-    highSensitivityRequired: true
-  }
-  { state: { ...v,
-      doc: nextDoc,
-      auditEntries: v.auditEntries.append({ seqNum: v.nextSeq, eventKind: auditKind, targetId: docId }),
-      nextSeq: v.nextSeq + 1 },
-    out: List(VaultAuditEmitted({ eventKind: auditKind, targetId: docId })) }
-}
-
-pure def canVerifyScannedDocument(v: CompanionVaultManager, by: VaultRole): bool =
-  by == PrimaryCaregiver and vaultGateOpen(v) and v.doc.ocrStatus == ExtractedUnverified
-
-pure def verifyScannedDocument(v: CompanionVaultManager, by: VaultRole): VaultStep =
-  { state: { ...v,
-      doc: { ...v.doc, ocrStatus: VerifiedDoc },
-      auditEntries: v.auditEntries.append({ seqNum: v.nextSeq, eventKind: "doc_verified", targetId: v.doc.docId }),
-      nextSeq: v.nextSeq + 1 },
-    out: List(VaultAuditEmitted({ eventKind: "doc_verified", targetId: v.doc.docId })) }
-
-pure def canUpdateDocumentScopes(v: CompanionVaultManager, visibility: DocVisibility, allowAgent: bool, allowExternalCall: bool, requireHighSensitivity: bool, by: VaultRole): bool =
-  by == PrimaryCaregiver and vaultGateOpen(v) and
-  v.doc.ocrStatus != DocNone and v.doc.ocrStatus != QuarantinedSecret and
-  (allowExternalCall implies (v.doc.ocrStatus == VerifiedDoc and allowAgent))
-
-pure def updateDocumentScopes(v: CompanionVaultManager, visibility: DocVisibility, allowAgent: bool, allowExternalCall: bool, requireHighSensitivity: bool, by: VaultRole): VaultStep = {
-  val updatedDoc = {
-    ...v.doc,
-    visibility: visibility,
-    agentContextAllowed: allowAgent,
-    externalCallShareable: allowExternalCall,
-    highSensitivityRequired: requireHighSensitivity
-  }
-  { state: { ...v,
-      doc: updatedDoc,
-      auditEntries: v.auditEntries.append({ seqNum: v.nextSeq, eventKind: "doc_scopes_updated", targetId: v.doc.docId }),
-      nextSeq: v.nextSeq + 1 },
-    out: List(VaultAuditEmitted({ eventKind: "doc_scopes_updated", targetId: v.doc.docId })) }
-}
-
 pure def canInspectAuditLog(v: CompanionVaultManager, by: VaultRole): bool =
-  (by == PrimaryCaregiver or by == CaregiverEditor) and vaultGateOpen(v)
+  (by == PrimaryCaregiver or by == CaregiverEditor) and v.attestation == AttestationVerified
 
 pure def inspectAuditLog(v: CompanionVaultManager, by: VaultRole): CompanionVaultManager =
   { ...v, auditLogOpen: true, auditInspectionCount: v.auditInspectionCount + 1 }
 
-pure def alwaysQuarantinedDocNeverSharedWithAgent(v: CompanionVaultManager): bool =
-  v.doc.ocrStatus == QuarantinedSecret implies
-    (not(v.doc.agentContextAllowed) and not(v.doc.externalCallShareable))
+pure def alwaysVaultCountersConsistent(v: CompanionVaultManager): bool =
+  v.nextSeq >= 1 and v.auditInspectionCount >= 0 and v.auditEntries.length() == v.nextSeq - 1
 
-pure def alwaysExternalCallShareRequiresVerifiedDoc(v: CompanionVaultManager): bool =
-  v.doc.externalCallShareable implies (v.doc.ocrStatus == VerifiedDoc and v.doc.agentContextAllowed)
+pure def stepAuditLogOnlyGrows(before: CompanionVaultManager, after: CompanionVaultManager): bool =
+  after.auditEntries.length() >= before.auditEntries.length()
 ```
 
-### Revocation flagging, rotation, document verification, quarantine and audit inspection are reachable
+### Shared documents, Grace allowed to use a checked one, a quarantined document, and the Activity log are reachable
 
 ```quint
-pure val itemIdValues = Set("", "login1")
-pure val labelValues = Set("", "Utility Portal")
 pure val docIdValues = Set("", "doc1", "doc2")
 pure val attestedVault: CompanionVaultManager = reportAttestation(initial, AttestationVerified, AttestationHost)
 pure val vValues = Set(initial, attestedVault, unlockVault(attestedVault, PrimaryCaregiver),
   reportAttestation(initial, AttestationFailed, AttestationHost))
 
-pure def sometimesRevocationFlagsNeedsRotation(v: CompanionVaultManager): bool =
-  v.memberRevoked and v.item.hasItem and v.item.needsRotation
-
-pure def sometimesRotatedAfterRevocation(v: CompanionVaultManager): bool =
-  v.memberRevoked and v.item.hasItem and not(v.item.needsRotation) and v.item.itemEpoch == v.vaultEpoch
-
 pure def sometimesVerifiedDocSharedForExternalCalls(v: CompanionVaultManager): bool =
-  v.doc.ocrStatus == VerifiedDoc and v.doc.externalCallShareable and v.doc.visibility == SeniorAndCaregiver
+  v.docs.some(d => d.graceCanUse and d.familyCanSee and d.status == DV::VerifiedDoc)
 
 pure def sometimesSecretDocQuarantined(v: CompanionVaultManager): bool =
-  v.doc.ocrStatus == QuarantinedSecret
+  v.docs.some(d => d.status == DV::QuarantinedSecret)
 
 pure def sometimesAuditLogInspected(v: CompanionVaultManager): bool =
   v.auditLogOpen and v.auditInspectionCount > 0
 
-pure val eval_witness_sometimesRevocationFlagsNeedsRotation = (
-  ("reportAttestation", AttestationVerified, AttestationHost),
-  ("unlockVault", PrimaryCaregiver),
-  ("savePasswordItem", "login1", "Utility Portal", "sec-val", true, PrimaryCaregiver),
-  ("revokeMemberAccess", PrimaryCaregiver))
-
-pure val eval_witness_sometimesRotatedAfterRevocation = (
-  ("reportAttestation", AttestationVerified, AttestationHost),
-  ("unlockVault", PrimaryCaregiver),
-  ("savePasswordItem", "login1", "Utility Portal", "sec-val", true, PrimaryCaregiver),
-  ("revokeMemberAccess", PrimaryCaregiver),
-  ("rotateFlaggedPassword", "sec-new", PrimaryCaregiver))
-
 pure val eval_witness_sometimesVerifiedDocSharedForExternalCalls = (
   ("reportAttestation", AttestationVerified, AttestationHost),
   ("unlockVault", PrimaryCaregiver),
-  ("scanDocument", "doc1", ExtractedUnverified, PrimaryCaregiver),
-  ("verifyScannedDocument", PrimaryCaregiver),
-  ("updateDocumentScopes", SeniorAndCaregiver, true, true, false, PrimaryCaregiver))
+  ("documentListed", "doc1", DV::ExtractedUnverified, EnclaveRelay),
+  ("documentChecked", "doc1", EnclaveRelay),
+  ("setDocumentSwitches", "doc1", true, true, PrimaryCaregiver))
 
-pure val eval_witness_sometimesSecretDocQuarantined = (
-  ("reportAttestation", AttestationVerified, AttestationHost),
-  ("unlockVault", PrimaryCaregiver),
-  ("scanDocument", "doc2", QuarantinedSecret, CaregiverEditor))
+pure val eval_witness_sometimesSecretDocQuarantined = ("documentListed", "doc2", DV::QuarantinedSecret, EnclaveRelay)
 
 pure val eval_witness_sometimesAuditLogInspected = (
   ("reportAttestation", AttestationVerified, AttestationHost),
-  ("unlockVault", PrimaryCaregiver),
   ("inspectAuditLog", PrimaryCaregiver))
 
 pure val eval_witness_canLockVault = (

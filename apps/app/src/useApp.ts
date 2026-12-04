@@ -5,7 +5,7 @@ import type { Accounts as AccountsState, Event as AccountEvent } from "../gen/ap
 import { Machine as Accounts } from "../gen/app__accounts.effect.vibe";
 import { useMachine as useAccountsMachine } from "../gen/app__accounts.react.ts";
 import { sentBy } from "./actors.auth.vibe";
-import { type Event as CalendarEvent, Machine as CalendarMachine } from "../gen/app__calendarView.effect.vibe";
+import { entryAt, type Event as CalendarEvent, Machine as CalendarMachine } from "../gen/app__calendarView.effect.vibe";
 import { useMachine as useCalendarMachine } from "../gen/app__calendarView.react.ts";
 import type { Event as MailEvent } from "../gen/app__email.effect.vibe";
 import type { Files as LibraryFiles, SavedFile } from "../gen/app__files.effect.vibe";
@@ -14,11 +14,9 @@ import { GuidedRecovery } from "./guidedRecovery.vibe";
 import { useMachine as useMailMachine } from "../gen/app__email.react.ts";
 import type { Event as ProposalEvent, Machine as Proposal } from "../gen/app__proposal.effect.vibe";
 import { useMachine as useProposalMachine } from "../gen/app__proposal.react.ts";
-import { Machine as PageLayers, historyFor } from "../gen/app__surface.effect.vibe";
+import { Machine as PageLayers } from "../gen/app__surface.effect.vibe";
 import type { PageLayer } from "../gen/app__surface.ts";
 import type { Machine as MailChoices } from "../gen/app__mailboxes.effect.vibe";
-import type { PrivateVerificationApp } from "./surfacePlugin.ts";
-import type { HistoryDirection } from "../gen/app__deviceKeys.ts";
 import { type Event as WebsiteEvent, Machine as WebsiteRequests } from "../gen/app__websiteRequests.effect.vibe";
 import { useMachine as useWebsiteRequestsMachine } from "../gen/app__websiteRequests.react.ts";
 import { type Event, type GuidedNameCorrection, type WorkspaceActor, Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
@@ -42,7 +40,7 @@ import { type MailServers, type OtherDetails, SignIns } from "./accounts.vibe";
 import type { Agent } from "./agent.vibe";
 import { Keyboard } from "./app.vibe";
 import { BrowserGuide, type BrowserGuidance } from "./browserGuide.vibe";
-import { CalendarNews, dayOf, horizon, longDate, midnight, type Opening, openingPlan, relative, settled, timeLabel } from "./calendar.vibe";
+import { CalendarNews, dayOf, horizon, laterCommand, longDate, midnight, type Opening, openingPlan, relative, settled, timeLabel } from "./calendar.vibe";
 import { Conversation, type PersonTurn } from "./conversation.vibe";
 import type { MailContent } from "./connector.vibe";
 import { Instances, type Updated } from "./instances.vibe";
@@ -587,10 +585,6 @@ type WorkspaceActions = {
   readonly declineWalkthroughCommitment: () => Promise<boolean>;
   readonly checkCommitmentOutcome: () => Promise<boolean>;
   readonly retryCommitmentSave: () => Promise<boolean>;
-  readonly privateHistory: (tab: number) => ReturnType<typeof historyFor>;
-  readonly stepPrivate: (tab: number, direction: HistoryDirection) => Promise<boolean>;
-  readonly navigatePrivate: (tab: number, address: string) => Promise<boolean>;
-  readonly openPrivateVerificationApp: (tab: number, revision: number, app: PrivateVerificationApp) => ReturnType<PageHost["Service"]["openPrivateVerificationApp"]> extends Effect.Effect<infer A, unknown, unknown> ? Promise<A> : never;
   readonly opensWebsites: boolean;
   readonly closeBrowser: () => Promise<unknown>;
 };
@@ -632,10 +626,6 @@ export function workspaceActionsFor(runtime: Runtime): WorkspaceActions {
     declineWalkthroughCommitment: () => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.declineCommitment())),
     checkCommitmentOutcome: () => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.checkCommitmentOutcome())),
     retryCommitmentSave: () => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.retryCommitmentSave())),
-    privateHistory: (tab: number) => runtime.runSync(Effect.flatMap(Effect.service(PageLayers), (layer) => Effect.map(layer.get(), (state) => historyFor(state, tab)))),
-    stepPrivate: (tab: number, direction: HistoryDirection) => runtime.runPromise(Effect.flatMap(Effect.service(PageHost), (host) => host.stepPrivate(tab, direction))),
-    navigatePrivate: (tab: number, address: string) => runtime.runPromise(Effect.flatMap(Effect.service(PageHost), (host) => host.navigatePrivate(tab, address))),
-    openPrivateVerificationApp: (tab: number, revision: number, app: PrivateVerificationApp) => runtime.runPromise(Effect.flatMap(Effect.service(PageHost), (host) => host.openPrivateVerificationApp(tab, revision, app))),
     opensWebsites: pageHostFor(runtime).opensWebsites,
     closeBrowser: () => runtime.runPromiseExit(Effect.flatMap(Effect.service(PageHost), (host) => host.closeBrowser())),
   };
@@ -674,10 +664,6 @@ export function useWorkspace() {
       declineWalkthroughCommitment: actions.declineWalkthroughCommitment,
       checkCommitmentOutcome: actions.checkCommitmentOutcome,
       retryCommitmentSave: actions.retryCommitmentSave,
-      privateHistory: actions.privateHistory,
-      stepPrivate: actions.stepPrivate,
-      navigatePrivate: actions.navigatePrivate,
-      openPrivateVerificationApp: actions.openPrivateVerificationApp,
       opensWebsites: actions.opensWebsites,
       closeBrowser: actions.closeBrowser,
     };
@@ -1161,7 +1147,7 @@ export function reminderNotice(registry: AccountsState, views: readonly Calendar
       line: [day + at, d.location.split(" · ")[0]].filter(Boolean).join(" · "),
       toast: `${d.title} ${day === "Today" || day === "Tomorrow" ? day.toLowerCase() : day}${at}`,
       seeDetails: visiting && opensOccurrence(views, r, "Reminder"),
-      dismiss: box.can({ type: "changeOccurrence", id: r.identity.occurrenceId, command: { tag: "DismissReminder" } }),
+      dismiss: box.can({ type: "changeOccurrence", id: r.identity.occurrenceId, command: laterCommand(entryAt(box.state, r.identity.occurrenceId)) }),
     };
   };
 }

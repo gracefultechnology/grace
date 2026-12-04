@@ -1,32 +1,10 @@
 // spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"
-import {
-  Alert,
-  CompanionTabBar,
-  RetryNotice,
-  SignalBadge,
-  Spinner,
-  StopSafeZonePill,
-} from "@repo/ui";
-import { ShieldCheck } from "lucide-react";
+import { CompanionTabBar, RetryNotice, Spinner } from "@repo/ui";
 import { Component, Suspense, lazy, useState, type ReactNode } from "react";
-import { canResolveEmergencyResponse } from "../gen/companion__remoteHelp.ts";
-import { resolvedSeniorLabel, tabRoute, type CompanionTab } from "../gen/companion.ts";
-import type { CompanionRemoteHelp } from "../gen/companion__remoteHelp.ts";
-import type { TodayDigest } from "../gen/companion__todayDigest.ts";
+import { tabRoute, type CompanionTab } from "../gen/companion.ts";
 import { createCompanionRuntime } from "./companion.vibe";
-import { FAMILY_ROLES, PRIMARY_ROLES, areaConnected, careModeLabel, roleIn } from "./companionTypes.ts";
-import type { CallTranscript } from "./tabs/CallsSection.tsx";
 import { TodayTab } from "./tabs/TodayTab.tsx";
-import {
-  CompanionContext,
-  primeCompanion,
-  shallowEqual,
-  useActionFeedback,
-  useRemoteHelpSelector,
-  useSession,
-  useTodayDigestSelector,
-  type PrimedCompanion,
-} from "./useCompanion.ts";
+import { CompanionContext, primeCompanion, type PrimedCompanion } from "./useCompanion.ts";
 
 export { createCompanionRuntime, primeCompanion };
 
@@ -38,21 +16,9 @@ export interface AppProps {
 const CalendarTab = lazy(() =>
   import("./tabs/CalendarTab.tsx").then((mod) => ({ default: mod.CalendarTab })),
 );
-const ServicesTab = lazy(() =>
-  import("./tabs/ServicesTab.tsx").then((mod) => ({ default: mod.ServicesTab })),
-);
-const HelpScreenTab = lazy(() =>
-  import("./tabs/HelpScreenTab.tsx").then((mod) => ({ default: mod.HelpScreenTab })),
-);
 const VaultCircleTab = lazy(() =>
   import("./tabs/VaultCircleTab.tsx").then((mod) => ({ default: mod.VaultCircleTab })),
 );
-
-const selectHeaderInfo = (today: TodayDigest) => ({
-  seniorName: today.seniorName,
-  careMode: today.careMode,
-});
-const selectHelp = (help: CompanionRemoteHelp) => help;
 
 const tabLoadingFallback = (
   <div role="status" className="flex min-h-48 items-center justify-center">
@@ -89,71 +55,6 @@ class CompanionErrorBoundary extends Component<{ readonly children: ReactNode },
   }
 }
 
-function CompanionHeader() {
-  const { seniorName, careMode } = useTodayDigestSelector(selectHeaderInfo, shallowEqual);
-  const session = useSession();
-  const seniorLabel = resolvedSeniorLabel(seniorName);
-
-  return (
-    <header
-      data-companion-header
-      className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-2 border-b border-border bg-card/95 px-5 py-3.5 shadow-sm backdrop-blur-nav"
-    >
-      <div className="flex items-center gap-2.5">
-        <h1 className="m-0 text-title-sm leading-8 font-bold text-foreground">{seniorLabel}</h1>
-        {areaConnected(session, "today") ? (
-          <SignalBadge tone="lavender" size="sm" icon={<ShieldCheck size={14} />}>
-            {careModeLabel(careMode)}
-          </SignalBadge>
-        ) : null}
-      </div>
-    </header>
-  );
-}
-
-function CompanionSafeZoneOverlay() {
-  const session = useSession();
-  const help = useRemoteHelpSelector(selectHelp);
-  const remoteRole = roleIn(session, "remote", FAMILY_ROLES);
-  const emergencyRole = roleIn(session, "emergency", PRIMARY_ROLES);
-  const canStopRemote = remoteRole !== undefined && help.helpMode !== "NoRemoteMode";
-  const canResolveEmergency = emergencyRole !== undefined && canResolveEmergencyResponse(help, emergencyRole);
-  const { error, run } = useActionFeedback();
-
-  if (!canStopRemote && !canResolveEmergency && !error) return null;
-
-  return (
-    <div
-      data-companion-safe-zone-overlay
-      className="pointer-events-none fixed right-0 bottom-28 left-0 z-40 mx-auto flex w-full max-w-2xl flex-col items-end gap-2 px-4"
-    >
-      {error ? (
-        <Alert variant="caution" className="pointer-events-auto w-full">
-          {error}
-        </Alert>
-      ) : null}
-      <div className="flex flex-wrap justify-end gap-2">
-        {canStopRemote ? (
-          <StopSafeZonePill
-            kind="stop-sharing"
-            size="compact"
-            className="pointer-events-auto"
-            onClick={() => void run((shell) => shell.stopRemoteScreen())}
-          />
-        ) : null}
-        {canResolveEmergency ? (
-          <StopSafeZonePill
-            kind="emergency-cancel"
-            size="compact"
-            className="pointer-events-auto"
-            onClick={() => void run((shell) => shell.resolveEmergencySos())}
-          />
-        ) : null}
-      </div>
-    </div>
-  );
-}
-
 function CompanionTabBarConnected({
   activeTab,
   onSelectTab,
@@ -170,7 +71,6 @@ function CompanionTabBarConnected({
 
 function CompanionShellView({ initialTab }: { readonly initialTab: CompanionTab }) {
   const [activeTab, setActiveTab] = useState<CompanionTab>(initialTab);
-  const [sentMessages, setSentMessages] = useState<CallTranscript["sentMessages"]>([]);
 
   return (
     <div
@@ -178,16 +78,10 @@ function CompanionShellView({ initialTab }: { readonly initialTab: CompanionTab 
       className="h-dvh w-full overflow-y-auto scroll-pb-32 bg-background font-sans text-foreground"
     >
       <div className="mx-auto flex min-h-full w-full max-w-2xl flex-col">
-        <CompanionHeader />
-
-        <main className="flex-1 scroll-pb-32 px-4 pt-4 pb-36">
+        <main className="flex-1 scroll-pb-32 px-4 pt-6 pb-36">
           <Suspense fallback={tabLoadingFallback}>
             {activeTab === "HomeTab" ? (
-              <div className="flex flex-col gap-4">
-                <TodayTab />
-                <ServicesTab />
-                <HelpScreenTab sentMessages={sentMessages} setSentMessages={setSentMessages} />
-              </div>
+              <TodayTab />
             ) : null}
             {activeTab === "CalendarTab" ? <CalendarTab /> : null}
             {activeTab === "PeopleTab" ? <VaultCircleTab /> : null}
@@ -195,7 +89,6 @@ function CompanionShellView({ initialTab }: { readonly initialTab: CompanionTab 
         </main>
       </div>
 
-      <CompanionSafeZoneOverlay />
       <CompanionTabBarConnected activeTab={activeTab} onSelectTab={setActiveTab} />
     </div>
   );

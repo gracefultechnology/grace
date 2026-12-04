@@ -1,8 +1,8 @@
-// spec/app/calendarView.md, "Story: Browse my calendar and open an exact occurrence"; spec/app/calendarView.md, "An account's calendar is bound by its store before Calendar opens"; spec/app/calendarView.md, "Navigation clears detail and only accepts a validated calendar interval"; spec/app/calendarView.md, "Saving a repeating event updates its whole series through the same form"; spec/app/calendarView.md, "Closing Calendar cancels unsubmitted edits and retains submitted writes"; spec/app/calendarView.md, "Story: Delete this occurrence or the whole repeating event"; spec/app/calendar.md, "Time only makes an enabled reminder eligible and never executes the task"; spec/app/calendars.md, "Story: See every calendar together and know where each appointment lives"; spec/app/calendars.md, "Her yes is applied as the exact question she was asked"; spec/app/calendars.md, "Grace is told what changed in a calendar, and being told authorizes nothing"; spec/app/calendars.md, "Calendar turns to the day of Grace’s question and of what was just added, but never past an edit"; spec/app/proposal.md, "An agreed question stays exactly as agreed until the calendar answers"; spec/app/calendarView.md, "A shown reminder appears on Home or as a toast and See details opens its event"; spec/app/notices.md, "One toast shows at a time and the others wait their turn in order"; spec/app/notices.md, "A due reminder is a banner on Home, a toast elsewhere and an Android notification in the background"; spec/app/notices.md, "Only the calendar dismisses a reminder, and then it is gone everywhere"; spec/app/calendarView.md, "A change at the company names the revision it read and never overwrites a newer one"
+// spec/app/calendarView.md, "Story: Browse my calendar and open an exact occurrence"; spec/app/calendarView.md, "An account's calendar is bound by its store before Calendar opens"; spec/app/calendarView.md, "Navigation clears detail and only accepts a validated calendar interval"; spec/app/calendarView.md, "Saving a repeating event updates its whole series through the same form"; spec/app/calendarView.md, "Closing Calendar cancels unsubmitted edits and retains submitted writes"; spec/app/calendarView.md, "Story: Delete this occurrence or the whole repeating event"; spec/app/calendar.md, "Time only makes an enabled reminder eligible and never executes the task"; spec/app/calendars.md, "Story: See every calendar together and know where each appointment lives"; spec/app/calendars.md, "Her yes is applied as the exact question she was asked"; spec/app/calendars.md, "Grace is told what changed in a calendar, and being told authorizes nothing"; spec/app/calendars.md, "Calendar turns to the day of Grace’s question and of what was just added, but never past an edit"; spec/app/proposal.md, "An agreed question stays exactly as agreed until the calendar answers"; spec/app/calendarView.md, "A shown reminder appears on Home or as a notice and See details opens its event"; spec/app/notices.md, "One notice shows at a time and the others wait their turn in order"; spec/app/notices.md, "A due appointment waits in the notice place, and reaches Android only on a tablet Grace does not manage"; spec/app/notices.md, "Only the calendar dismisses an appointment or a reminder, and then it is gone everywhere"; spec/app/calendarView.md, "A change at the company names the revision it read and never overwrites a newer one"
 import { sentBy } from "./actors.auth.vibe"
 import { WebsiteTask } from "./websiteTask.vibe"
 import { Machine as Accounts, type Account, type Accounts as Registry } from "../gen/app__accounts.effect.vibe"
-import { approveSave, create, initial as noEntry, noReminder, save, withCurrent, type Calendar, type EntryDetails } from "../gen/app__calendar.effect.vibe"
+import { approveSave, create, initial as noEntry, laterStop, noReminder, save, withCurrent, type Calendar, type EntryDetails } from "../gen/app__calendar.effect.vibe"
 import { askedDay, calendarFree, type CalendarSource, type CalRow, changeOf, confirmationOf, confirmRing, type DayToShow, deletionOf, preservesCreatedEmailDetail, savedDay, shownReminders, showsDay, told, toldCreated, type CalendarTold } from "../gen/app__calendars.effect.vibe"
 import { type Machine as CalendarMachine, enabled, entryAt, keepsRepetition, step, seriesAt, type CalendarView, type DeleteScope, type Event as CalendarEvent, type SeriesReceipt, type ViewWindow } from "../gen/app__calendarView.effect.vibe"
 import { planned, repetitions as repeatsOf, shifted } from "./schedule.ts"
@@ -24,6 +24,8 @@ import { webView } from "./surfacePlugin.ts"
 export { day, dayOf, instant, midnight, navigation, shownDays } from "./calendarWindow.vibe"
 
 export const hour = 60 * 60 * 1000
+export const laterCommand = (c: Calendar) =>
+  laterStop(c) !== 0 ? { tag: "SnoozeReminder" as const, until: laterStop(c) } : { tag: "DismissReminder" as const }
 export const horizon = 60 * day
 
 export const minutesOf = (at: number) => {
@@ -101,7 +103,7 @@ const kept = (v: CalendarView, id: string) => v.entries.find((m) => m.identity.o
 
 const idAt = (v: CalendarView, seriesId: string, place: number) => place === 0 ? rootOf(v, seriesId) : `${seriesId}@${place}`
 
-const seriesAnchor = (v: CalendarView, d: EntryDetails) => ({ repeat: d.recurrence, day: dayOf(d.startAt), place: placeOf(v, d) ?? 0 })
+const seriesAnchor = (v: CalendarView, d: EntryDetails) => ({ repeat: d.recurrence, day: dayOf(d.startAt), place: placeOf(v, d) ?? 0, weekdays: d.reminder.days })
 
 function liveFrom(v: CalendarView, seriesId: string, from: number) {
   const { details: d } = seriesAt(v, seriesId)
@@ -290,7 +292,7 @@ function matchesGuidedApproval(key: number, c: Calendar, approval: GuidedCalenda
 }
 
 const deletedBy = (host: NoticeHost.Shape) => effect (title: string) => {
-  host.raise({ source: "Calendar", offer: "NoOffer", subject: `Deleted ${title}` }) catch () => undefined
+  host.raise({ source: "Calendar", offer: "NoOffer", subject: `Deleted ${title}`, told: "Happened" }, true) catch () => undefined
 }
 
 effect function keep(key: number, box: CalendarMachine.Shape, store: Store, publish: CalendarNews.Shape["publish"], span: Reach!!, workspace: Workspaces.Shape, recovery: GuidedRecovery.Shape, deleted: (title: string) => void!!) {
@@ -599,7 +601,7 @@ export const calendars = (linked: boolean) => Layer.effect(CalendarNews, effect 
 
   effect function heard(report: CalendarReport) {
     if (!("told" in report) || (report.told.news !== "AddedAppointment" && report.told.news !== "ChangedAppointment")) return undefined
-    host.raise({ source: "Calendar", offer: "NoOffer", subject: "Saved to your calendar" }) catch () => undefined
+    host.raise({ source: "Calendar", offer: "NoOffer", subject: "Saved to your calendar", told: "Happened" }, true) catch () => undefined
     const ring = confirmRing(report.told)
     if (!ring.shown) return undefined
     const a = try registry.get()
@@ -688,7 +690,7 @@ export const calendars = (linked: boolean) => Layer.effect(CalendarNews, effect 
     if (at === undefined) return
     if (reply._tag === "SeeDetails") return try open(at.key, at.id, "Reminder")
     const box = try boxOf(at.key)
-    if (box !== undefined) try box.send({ type: "changeOccurrence", id: at.id, command: { tag: "DismissReminder" } }, sentBy("ViewUser"))
+    if (box !== undefined) try box.send({ type: "changeOccurrence", id: at.id, command: laterCommand(entryAt(try box.get(), at.id)) }, sentBy("ViewUser"))
   }))
 
   try fork.scoped Stream.runForEach(proposals.changes, effect () => {

@@ -1,6 +1,6 @@
 # Benefits
 
-Grace helps the senior find state and federal programs she may qualify for, prepares each application, and follows it by what really happened. The engine is pure: it screens her confirmed facts against a catalog of public rules kept as data, each program written as alternative paths of criteria that meet, fail or are not known yet. Missing data is never a yes and never a no, a fact read from a document counts only after a person confirms it, a stale rule or an uncovered state says "not set up", and Grace asks only the question that unblocks the most programs. Only the senior's own tap on the tablet, or a caregiver's in the Companion, sends an application; Grace prepares and points, never submits, and never fills a Social Security number, Medicare number or bank detail. Status moves only on evidence: a confirmation page or agency email for "sent", and a letter a person confirmed for a decision. Benefits are as private as the vault: the senior, the primary caregiver, and an editor the senior chose are the only people who see or change them. The screening runs in the enclave; the tablet and the Companion read its results.
+Grace helps the senior find state and federal programs she may qualify for, prepares each application, and follows it by what really happened. The engine is pure: it screens her confirmed facts against a catalog of public rules kept as data, each program written as alternative paths of criteria that meet, fail or are not known yet. Missing data is never a yes and never a no, a fact read from a document counts only after a person confirms it, a stale rule or an uncovered state says "not set up", and Grace asks only the question that unblocks the most programs. Only the senior's own tap on the tablet, or a caregiver's in the Companion, sends an application; Grace prepares and points, never submits, and never fills a Social Security number, Medicare number or bank detail. Status moves only on evidence: a confirmation page or agency email for "sent", and a letter a person confirmed for a decision. Benefits are as private as the vault: the senior, the primary caregiver, and an editor the senior chose are the only people who see or change them. While the senior shares her screen, Benefits hides itself from the helper like Passwords and Documents do ([video calls with screen help](./calling.md)), and Grace reads its facts only while Benefits is open. The screening runs in the enclave; the tablet and the Companion read its results.
 
 The access that lets an editor manage benefits is set in the [Care Circle](./careCircle.md).
 
@@ -12,7 +12,7 @@ The access that lets an editor manage benefits is set in the [Care Circle](./car
 
 ### Facts carry where they came from, and a fact read from a document counts only once a person confirms it
 
-Each fact holds its value, where it came from (said by the senior, entered by a caregiver, read from a document, or a saved detail) and whether it is proposed or confirmed. The senior and caregivers who manage benefits enter confirmed facts in their own name; the enclave proposes facts it read from a document, which count for nothing until the senior or such a caregiver confirms them. A value must fit its field: amounts are ranges in cents, a household has at least one person, and a residence names a state.
+Each fact holds its value, where it came from (said by the senior, entered by a caregiver, read from a document, or a saved detail) and whether it is proposed or confirmed. A fact read from a document names that document, which stays in Documents and opens from there ("Medicare summary · Open in Documents"); Benefits keeps no copy of it. The senior and caregivers who manage benefits enter confirmed facts in their own name; the enclave proposes facts it read from a document, which count for nothing until the senior or such a caregiver confirms them. A value must fit its field: amounts are ranges in cents, a household has at least one person, and a residence names a state.
 
 ```quint
 type BenefitsActor = SeniorOnTablet | PrimaryInCompanion | EditorInCompanion | BenefitsEnclave | GraceAgent | ConciergeDesk
@@ -98,6 +98,7 @@ type Benefits = {
   catalog: Catalog,
   facts: FieldKey -> Fact,
   alreadyHas: Set[str],
+  notForMe: Set[str],
   cases: List[BenefitCase],
   editorAccess: bool,
   today: int,
@@ -150,7 +151,7 @@ pure val lifeline: Program = {
 }
 pure val homeCare: Program = {
   id: "homeCare",
-  plainName: "Help at home",
+  plainName: "Care at home",
   channel: ReferOnly,
   origin: "",
   stateLevel: true,
@@ -172,6 +173,7 @@ pure val initial: Benefits = {
   catalog: firstCatalog,
   facts: Map(),
   alreadyHas: Set(),
+  notForMe: Set(),
   cases: List(),
   editorAccess: false,
   today: 100,
@@ -207,8 +209,11 @@ pure def fits(key: FieldKey, value: FactValue): bool =
     | Place(x) => key == Residence and x.stateCode != ""
   }
 
+pure def proposedFact(value: FactValue, doc: str): Fact =
+  { value: value, source: FromDocument({ doc: doc }), status: Proposed, confirmedBy: NoTap }
+
 pure def proposedInto(facts: FieldKey -> Fact, key: FieldKey, value: FactValue, doc: str): FieldKey -> Fact =
-  facts.put(key, { value: value, source: FromDocument({ doc: doc }), status: Proposed, confirmedBy: NoTap })
+  facts.put(key, proposedFact(value, doc))
 
 pure def canSetFact(s: Benefits, key: FieldKey, value: FactValue, by: BenefitsActor): bool =
   mayManage(s, by) and fits(key, value)
@@ -531,11 +536,116 @@ pure val eval_witness_canLoadCatalog =
   ("loadCatalog", { ...firstCatalog, version: 2, fpl: { baseCents: 1596000, perExtraCents: 560000, expires: 800 } }, BenefitsEnclave)
 ```
 
+## Story: See benefits on Home
+
+> As an older adult, I want the Benefits card to tell me the one thing that
+> matters: "Nothing checked yet" with "Ask Grace what help you can get." before
+> we start, then "Heating help · send by Dec 7" when an application waits on
+> me, "2 questions to answer", "You may qualify for 3", "Waiting to hear on 2"
+> or "Checked Dec 1", and "Not set up" when Grace has no programs to check. It
+> never says I qualify, only that I may. A program I said "Not for me" to stops
+> being counted.
+
+### The Benefits card shows one state, the most pressing first
+
+The card's state is, in order: not set up when the catalog holds no programs; the application that waits on her, with its date, which warns when it is three days away or less; nothing checked yet before she has confirmed any fact or started any application; the number of questions that still block a program; the number of programs she may qualify for that she has neither applied to nor turned down; the number of applications sent and waiting for an answer; and otherwise the day it was last checked. "May qualify" counts only programs whose rule a path fully meets, and "waiting to hear" only applications that were sent.
+
+```quint
+type BenefitsGlance =
+  BenefitsNotSetUp
+  | NothingCheckedYet
+  | WaitsOnHer({ waitingProgram: str, sendBy: int, soon: bool })
+  | QuestionsToAnswer({ questions: int })
+  | MayQualifyFor({ mayCount: int })
+  | WaitingToHear({ sentCount: int })
+  | CheckedOn({ checkedDay: int })
+type WaitingCase = { found: bool, waitingId: str, waitingBy: int }
+
+pure def waitsOnHer(k: BenefitCase): bool =
+  k.phase == Ready or k.phase == AtAgency or (k.phase == MoreAsked and not(k.moreAnswered))
+
+pure def firstWaiting(s: Benefits): WaitingCase =
+  s.cases.foldl({ found: false, waitingId: "", waitingBy: 0 }, (w, k) =>
+    if (not(w.found) and waitsOnHer(k)) { found: true, waitingId: k.program, waitingBy: k.deadline } else w)
+
+pure def questionCount(s: Benefits): int =
+  allFields.foldl(0, (n, f) => if (blockedCount(s.facts, s.alreadyHas, s.catalog, s.today, f) > 0) n + 1 else n)
+
+pure def mayQualifyCount(s: Benefits): int =
+  s.catalog.programs.foldl(0, (n, prog) =>
+    if (isMayQualify(screen(s.facts, s.alreadyHas, prog, s.catalog, s.today)) and not(s.notForMe.contains(prog.id)) and
+      not(s.cases.some(k => k.program == prog.id and isOpen(k)))) n + 1 else n)
+
+pure def sentCount(s: Benefits): int =
+  s.cases.foldl(0, (n, k) => if (k.phase == SentUnconfirmed or k.phase == Submitted) n + 1 else n)
+
+pure def anyFactConfirmed(s: Benefits): bool = allFields.some(f => factCounts(s.facts, f))
+
+pure def benefitsGlance(s: Benefits): BenefitsGlance = {
+  val waiting = firstWaiting(s)
+  if (s.catalog.programs.length() == 0) BenefitsNotSetUp
+  else if (waiting.found)
+    WaitsOnHer({ waitingProgram: waiting.waitingId, sendBy: waiting.waitingBy, soon: waiting.waitingBy > 0 and waiting.waitingBy - s.today <= 3 })
+  else if (not(anyFactConfirmed(s)) and s.cases.length() == 0) NothingCheckedYet
+  else if (questionCount(s) > 0) QuestionsToAnswer({ questions: questionCount(s) })
+  else if (mayQualifyCount(s) > 0) MayQualifyFor({ mayCount: mayQualifyCount(s) })
+  else if (sentCount(s) > 0) WaitingToHear({ sentCount: sentCount(s) })
+  else CheckedOn({ checkedDay: s.today })
+}
+
+pure def lawMayQualifyCountsOnlyProgramsAPathMeets(s: Benefits): bool = {
+  val g = benefitsGlance(s)
+  match g {
+    | MayQualifyFor(x) => x.mayCount > 0 and s.catalog.programs.some(prog => isMayQualify(screen(s.facts, s.alreadyHas, prog, s.catalog, s.today)))
+    | _ => true
+  }
+}
+
+pure def lawWaitingCountsOnlySentApplications(s: Benefits): bool = {
+  val g = benefitsGlance(s)
+  match g {
+    | WaitingToHear(x) => x.sentCount > 0 and s.cases.some(k => k.phase == SentUnconfirmed or k.phase == Submitted)
+    | _ => true
+  }
+}
+
+pure def lawSendByWarnsWithinThreeDays(s: Benefits): bool = {
+  val g = benefitsGlance(s)
+  match g {
+    | WaitsOnHer(x) => x.soon iff (x.sendBy > 0 and x.sendBy - s.today <= 3)
+    | _ => true
+  }
+}
+
+pure def lawNotSetUpOnlyWithoutPrograms(s: Benefits): bool =
+  (benefitsGlance(s) == BenefitsNotSetUp) iff (s.catalog.programs.length() == 0)
+```
+
+### "Not for me" stops a program being counted, and she can change her mind
+
+The senior or a caregiver who manages benefits may say "Not for me" to a program, which then no longer counts towards "You may qualify for"; saying it again for the same program does nothing, and an application can still be started for it later.
+
+```quint
+pure def canSayNotForMe(s: Benefits, programId: str, by: BenefitsActor): bool =
+  mayManage(s, by) and s.catalog.programs.some(prog => prog.id == programId) and not(s.notForMe.contains(programId))
+
+pure def sayNotForMe(s: Benefits, programId: str, by: BenefitsActor): Benefits =
+  { ...s, notForMe: s.notForMe.union(Set(programId)), revision: s.revision + 1 }
+
+pure def sometimesSaidNotForMe(s: Benefits): bool = s.notForMe.contains("lifeline")
+
+pure val eval_witness_sometimesSaidNotForMe = ("sayNotForMe", "lifeline", SeniorOnTablet)
+```
+
 ## Story: Apply only with my own tap
 
-> As an older adult, I want Grace to get an application ready and show me where
-> to tap, but nothing is ever sent unless I, or my caregiver in the Companion,
-> taps Submit ourselves.
+> As an older adult, I want one review before anything goes anywhere: on a
+> program's page "Start application" opens a single review of what will be
+> shared, the documents that go with it and what is still missing, and its one
+> button, "Go to ssa.gov", opens the agency's own site for me to finish; a paper
+> program says "Ask Susan to mail it". Grace gets everything ready and shows me
+> where to tap, but nothing is ever sent unless I, or my caregiver in the
+> Companion, taps the agency's own Submit.
 
 ### A case starts only for a program she may qualify for, and only a person's own tap sends it
 
@@ -595,7 +705,10 @@ pure def canOpenAgencySite(s: Benefits, caseId: str, by: BenefitsActor): bool =
 
 pure def openAgencySite(s: Benefits, caseId: str, by: BenefitsActor): Benefits = {
   ...s,
-  cases: s.cases.listMap(k => if (k.caseId == caseId) { ...k, phase: AtAgency, openedOrigin: k.listedOrigin } else k),
+  cases: s.cases.listMap(k =>
+    if (k.caseId == caseId and k.phase == Ready and k.channel == Online and k.listedOrigin != "" and not(k.scamFlagged))
+      { ...k, phase: AtAgency, openedOrigin: k.listedOrigin }
+    else k),
   revision: s.revision + 1
 }
 
@@ -606,7 +719,11 @@ pure def canRecordTap(s: Benefits, caseId: str, by: BenefitsActor): bool =
 
 pure def recordTap(s: Benefits, caseId: str, by: BenefitsActor): Benefits = {
   ...s,
-  cases: s.cases.listMap(k => if (k.caseId == caseId) { ...k, phase: SentUnconfirmed, openedOrigin: "", tappedBy: tapperOf(by) } else k),
+  cases: s.cases.listMap(k =>
+    if (k.caseId == caseId and not(k.scamFlagged) and
+      ((k.phase == AtAgency and k.channel == Online) or (k.phase == Ready and k.channel == PaperForm)))
+      { ...k, phase: SentUnconfirmed, openedOrigin: "", tappedBy: tapperOf(by), evidence: NoEvidence }
+    else k),
   revision: s.revision + 1
 }
 
@@ -640,7 +757,8 @@ pure def canFeeAsked(s: Benefits, caseId: str, by: BenefitsActor): bool =
 
 pure def feeAsked(s: Benefits, caseId: str, by: BenefitsActor): Benefits = {
   ...s,
-  cases: s.cases.listMap(k => if (k.caseId == caseId) { ...k, phase: Ready, openedOrigin: "", scamFlagged: true } else k),
+  cases: s.cases.listMap(k =>
+    if (k.caseId == caseId and k.phase == AtAgency) { ...k, phase: Ready, openedOrigin: "", scamFlagged: true } else k),
   revision: s.revision + 1
 }
 
@@ -650,7 +768,8 @@ pure def canRevisePacket(s: Benefits, caseId: str, by: BenefitsActor): bool =
 pure def revisePacket(s: Benefits, caseId: str, by: BenefitsActor): Benefits = {
   ...s,
   cases: s.cases.listMap(k =>
-    if (k.caseId == caseId) { ...k, phase: Ready, openedOrigin: "", packetRevision: k.packetRevision + 1, tappedBy: NoTap, scamFlagged: false }
+    if (k.caseId == caseId and (k.phase == Ready or k.phase == AtAgency))
+      { ...k, phase: Ready, openedOrigin: "", packetRevision: k.packetRevision + 1, tappedBy: NoTap, scamFlagged: false }
     else k),
   revision: s.revision + 1
 }
@@ -665,9 +784,9 @@ pure def alwaysReadyPacketHasNoTap(s: Benefits): bool =
   s.cases.every(k => (k.phase == Ready or k.phase == AtAgency) implies k.tappedBy == NoTap and k.packetRevision >= 1)
 ```
 
-### Grace never fills or speaks a Social Security number, Medicare number or bank detail
+### Grace never fills or speaks a Social Security number, Medicare number or bank detail, and fills the rest only on the agency's listed site
 
-On an agency form Grace may fill the senior's name, address, phone, birth date, household, income range and Medicare dates, and point at everything else. The Social Security number, the Medicare number and bank details are always typed by the senior or her caregiver.
+Grace fills a form only on the page of the origin the catalog lists for that program, never on any other site. There she may fill the senior's name, address, phone, birth date, household, income range and Medicare dates, and point at everything else; this is wider than the name, phone and address Grace fills on other sites, and is allowed only here. The Social Security number, the Medicare number and bank details are always typed by the senior or her caregiver.
 
 ```quint
 type FormField = NameField | AddressField | PhoneField | BirthDateField | HouseholdField | IncomeRangeField | MedicareDatesField | SsnField | MedicareNumberField | BankField
@@ -677,8 +796,18 @@ pure def isSecretIdentifier(formField: FormField): bool =
 
 pure def graceMayFill(formField: FormField): bool = not(isSecretIdentifier(formField))
 
+pure def graceMayFillOn(formField: FormField, pageOrigin: str, listedOrigin: str): bool =
+  listedOrigin != "" and pageOrigin == listedOrigin and graceMayFill(formField)
+
 pure def lawSecretIdentifiersNeverFilled(formField: FormField): bool =
   isSecretIdentifier(formField) implies not(graceMayFill(formField))
+
+pure def lawGraceFillsOnlyOnTheListedOrigin(formField: FormField, pageOrigin: str, listedOrigin: str): bool =
+  not(graceMayFillOn(formField, pageOrigin, "")) and
+    (pageOrigin != listedOrigin implies not(graceMayFillOn(formField, pageOrigin, listedOrigin))) and
+    not(graceMayFillOn(SsnField, listedOrigin, listedOrigin)) and
+    not(graceMayFillOn(MedicareNumberField, listedOrigin, listedOrigin)) and
+    not(graceMayFillOn(BankField, listedOrigin, listedOrigin))
 ```
 
 ## Story: Follow an application by what really happened
@@ -698,7 +827,8 @@ pure def canRecordEvidence(s: Benefits, caseId: str, evidence: Evidence, by: Ben
 
 pure def recordEvidence(s: Benefits, caseId: str, evidence: Evidence, by: BenefitsActor): Benefits = {
   ...s,
-  cases: s.cases.listMap(k => if (k.caseId == caseId) { ...k, phase: Submitted, evidence: evidence } else k),
+  cases: s.cases.listMap(k =>
+    if (k.caseId == caseId and k.phase == SentUnconfirmed) { ...k, phase: Submitted, evidence: evidence } else k),
   revision: s.revision + 1
 }
 
@@ -709,7 +839,7 @@ pure def canConfirmLetter(s: Benefits, caseId: str, says: LetterSays, date: int,
 pure def confirmLetter(s: Benefits, caseId: str, says: LetterSays, date: int, by: BenefitsActor): Benefits = {
   ...s,
   cases: s.cases.listMap(k =>
-    if (k.caseId == caseId) {
+    if (k.caseId == caseId and (k.phase == SentUnconfirmed or k.phase == Submitted or k.phase == MoreAsked)) {
       ...k,
       phase: if (says == SaysApproved) Approved else if (says == SaysDenied) Denied else MoreAsked,
       evidence: LetterConfirmed,
@@ -726,7 +856,7 @@ pure def canAnswerMoreAsked(s: Benefits, caseId: str, by: BenefitsActor): bool =
 pure def answerMoreAsked(s: Benefits, caseId: str, by: BenefitsActor): Benefits = {
   ...s,
   cases: s.cases.listMap(k =>
-    if (k.caseId == caseId) {
+    if (k.caseId == caseId and k.phase == MoreAsked) {
       ...k, phase: SentUnconfirmed, tappedBy: tapperOf(by), evidence: NoEvidence, letterBy: NoTap,
       deadline: 0, deadlineOnCalendar: false, moreAnswered: true
     } else k),
@@ -883,7 +1013,8 @@ pure val factsValues = Set(
 pure val sValues = Set(
   initial,
   setFact(setFact(setFact(initial, MedicareA, YesNo({ yes: true }), SeniorOnTablet), HouseholdSize, Count({ n: 1 }), SeniorOnTablet), MonthlyIncome, Amount({ lo: 100000, hi: 120000 }), SeniorOnTablet),
-  { ...initial, editorAccess: true, alreadyHas: Set("msp") }
+  { ...initial, editorAccess: true, alreadyHas: Set("msp") },
+  { ...initial, catalog: { ...firstCatalog, programs: List() } }
 )
 pure val eval_witness_sometimesCaregiverCompletesProfile =
   ("setFact", MonthlyIncome, Amount({ lo: 150000, hi: 260000 }), PrimaryInCompanion)

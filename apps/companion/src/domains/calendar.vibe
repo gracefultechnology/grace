@@ -1,32 +1,41 @@
-// spec/companion/sharedCalendar.md, "Story: Share events with Tell Senior announcements, transport inference and delivery receipts"; spec/companion/sharedCalendar.md, "Story: Honor senior Take it off veto and require reasons when deleting another author's event"
+// spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"; spec/companion/sharedCalendar.md, "Story: Let Margaret take anything off, and give a reason when deleting someone else's entry"
 import type { EventKind, Machine } from "../../gen/companion__sharedCalendar.effect.vibe"
-import { EDITOR_ROLES, FAMILY_ROLES, type HouseholdSession } from "../companionTypes.ts"
+import { EDITOR_ROLES, type HouseholdSession } from "../companionTypes.ts"
 import { actorFor } from "./session.vibe"
 
 interface CreateCalendarEventInput {
   readonly kind: EventKind
   readonly title: string
-  readonly knownPlace: string
-  readonly tellSenior: boolean
+  readonly place: string
+  readonly graceTells: boolean
 }
 
 export function makeCalendarActions(session: HouseholdSession, calendar: Machine.Shape) {
   return {
     effect createCalendarEvent(input: CreateCalendarEventInput) {
       const by = try actorFor(session, "calendar", EDITOR_ROLES)
+      const title = input.title.trim()
+      if (input.kind === "Reminder") {
+        try calendar.send(
+          { type: "createReminder", title, category: "Custom", repeats: "Daily", days: [], graceTells: input.graceTells },
+          by,
+        )
+        return
+      }
       try calendar.send(
         {
           type: "createSharedEvent",
           kind: input.kind,
-          title: input.title.trim(),
-          knownPlace: input.knownPlace.trim(),
-          tellSenior: input.tellSenior,
+          title,
+          place: input.place.trim(),
+          way: "NotChosen",
+          graceTells: input.graceTells,
         },
         by,
       )
     },
     effect deleteCalendarEvent(reason: string) {
-      const by = try actorFor(session, "calendar", FAMILY_ROLES)
+      const by = try actorFor(session, "calendar", EDITOR_ROLES)
       try calendar.send({ type: "deleteSharedEvent", reason: reason.trim() }, by)
     },
   }

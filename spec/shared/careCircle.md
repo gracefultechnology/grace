@@ -1,6 +1,6 @@
-# Care Circle, Roles, Care Modes and Senior Autonomy
+# Care Circle: people, access, care plans and a problem at home
 
-Every Grace household revolves around one active `SeniorOwner` supported by an invitation-only Care Circle. Canonical `ActorRole`, `CarePlanMode`, and `VaultMode` values govern what each participant can view, edit, or approve across the Senior Tablet, the Caregiver Companion App, and the Cloud Concierge. This model anchors role authorization for [audit logging](./auditLog.md), [shared password custody](./vaultCrypto.md), [document scoping](./documentVault.md), [video calls with screen help](./calling.md), [benefits](./benefits.md), and [emergency response](./emergencyResponse.md).
+Every Grace household revolves around one senior, Margaret, supported by an invitation-only Care Circle: her daughter Susan, the primary caregiver, and the other people Margaret lets in. Each person's role, photo, access level and Companion pairing, the household's care plan and vault mode, the problems at home that Margaret reported and the alerts sent to Susan's phone live here, and every device reads them from here: the tablet, the Companion and the cloud concierge. This model anchors who may do what for [audit logging](./auditLog.md), [the shared vault](./vaultCrypto.md), [documents](./documentVault.md), [video calls with screen help](./calling.md) and [benefits](./benefits.md). There is no emergency responder and no emergency, 911 or SOS path: when something is wrong at home, Margaret tells Grace and Grace tells Susan.
 
 ## Story: Invite and verify members of the senior's care circle
 
@@ -11,18 +11,22 @@ Every Grace household revolves around one active `SeniorOwner` supported by an i
 
 ### The senior owner always exists and only the senior or primary caregiver may invite
 
-A household starts with an active `SeniorOwner` and an active `PrimaryCaregiver` in `Independent` care mode and `SeniorFull` vault mode. Only `SeniorOwner` or `PrimaryCaregiver` may issue invitations, and no invitation may ever assign a second `SeniorOwner`. An invited member remains pending until accepting under their assigned role. Revoking a member marks them revoked without deleting their historical identity and never removes the `SeniorOwner`.
+A household starts with an active `SeniorOwner` and an active `PrimaryCaregiver` in `Independent` care mode and `SeniorFull` vault mode, with no problem at home open and no alert sent to Susan. Only `SeniorOwner` or `PrimaryCaregiver` may issue invitations, and no invitation may ever assign a second `SeniorOwner`. An invited member remains pending until accepting under their assigned role. Revoking a member marks them revoked without deleting their historical identity and never removes the `SeniorOwner`.
 
 ```quint
-type ActorRole = SeniorOwner | PrimaryCaregiver | CaregiverEditor | FamilyMember | CareHelper | ConciergeAgent | EmergencyResponder
+type ActorRole = SeniorOwner | PrimaryCaregiver | CaregiverEditor | FamilyMember | CareHelper | ConciergeAgent
 type CarePlanMode = Independent | Collaborative | ManagedMemorySupport
 type VaultMode = SeniorFull | SeniorAutofillOnly
 type MemberStatus = InvitedMember | ActiveMember | RevokedMember
 type CareAction = ViewDigest | EditCalendar | ManageVault | ManageBenefits | ApproveSpend | ViewAuditLog
 type Photo = NoPhoto | PhotoRef({ hash: str })
 type Access = CallOnly | SeeScreen | HelpOnScreen
-type Person = { name: str, photo: Photo, hasCompanion: bool, access: Access, benefitsAccess: bool }
+type Person = { name: str, photo: Photo, hasCompanion: bool, access: Access, benefitsAccess: bool, callsHer: str }
 type AccessChange = NoAccessChange | AccessChanged({ memberId: str, level: Access, changedBy: ActorRole, atRevision: int })
+type HazardKind = GasSmell | WaterWontStop | SmokeOrSparks
+type AlertConcern = HomeProblem | HelpAsked
+type Delivery = AlertSending | AlertDelivered | AlertNotDelivered | AlertNoInternet
+type SusanAlert = NoAlert | AlertSent({ delivery: Delivery, number: int })
 type CareCircle = {
   carePlan: CarePlanMode,
   vaultMode: VaultMode,
@@ -34,10 +38,14 @@ type CareCircle = {
   managedPlanRequested: bool,
   lastAccessChange: AccessChange,
   seniorVetoCount: int,
+  proposedSeniorPhoto: str,
+  openProblems: Set[HazardKind],
+  alerts: AlertConcern -> SusanAlert,
+  alertsSent: int,
   revision: int
 }
 
-pure val noPerson: Person = { name: "", photo: NoPhoto, hasCompanion: false, access: CallOnly, benefitsAccess: false }
+pure val noPerson: Person = { name: "", photo: NoPhoto, hasCompanion: false, access: CallOnly, benefitsAccess: false, callsHer: "" }
 
 pure val initial: CareCircle = {
   carePlan: Independent,
@@ -46,12 +54,16 @@ pure val initial: CareCircle = {
   roles: Map().put("senior", SeniorOwner).put("primary", PrimaryCaregiver),
   statuses: Map().put("senior", ActiveMember).put("primary", ActiveMember),
   people: Map()
-    .put("senior", { name: "Me", photo: NoPhoto, hasCompanion: false, access: CallOnly, benefitsAccess: true })
-    .put("primary", { name: "Primary caregiver", photo: NoPhoto, hasCompanion: false, access: HelpOnScreen, benefitsAccess: true }),
+    .put("senior", { name: "Margaret", photo: NoPhoto, hasCompanion: false, access: CallOnly, benefitsAccess: true, callsHer: "" })
+    .put("primary", { name: "Susan", photo: NoPhoto, hasCompanion: false, access: HelpOnScreen, benefitsAccess: true, callsHer: "" }),
   pendingCaregiverAction: false,
   managedPlanRequested: false,
   lastAccessChange: NoAccessChange,
   seniorVetoCount: 0,
+  proposedSeniorPhoto: "",
+  openProblems: Set(),
+  alerts: Map().put(HomeProblem, NoAlert).put(HelpAsked, NoAlert),
+  alertsSent: 0,
   revision: 0
 }
 
@@ -82,7 +94,8 @@ pure def inviteMember(c: CareCircle, memberId: str, name: str, role: ActorRole, 
     photo: NoPhoto,
     hasCompanion: false,
     access: defaultAccess(role),
-    benefitsAccess: role == PrimaryCaregiver
+    benefitsAccess: role == PrimaryCaregiver,
+    callsHer: ""
   }),
   revision: c.revision + 1
 }
@@ -113,7 +126,7 @@ pure def alwaysOnlySeniorHoldsOwnerRole(c: CareCircle): bool =
   c.knownIds.forall(id => roleOf(c, id) == SeniorOwner implies id == "senior")
 
 pure def alwaysCountersNonNegative(c: CareCircle): bool =
-  c.revision >= 0 and c.seniorVetoCount >= 0
+  c.revision >= 0 and c.seniorVetoCount >= 0 and c.alertsSent >= 0
 
 pure def stepKnownMembersNeverDisappear(before: CareCircle, after: CareCircle): bool =
   before.knownIds.subseteq(after.knownIds) and after.revision >= before.revision
@@ -132,9 +145,9 @@ pure def sometimesMemberRevoked(c: CareCircle): bool =
 > revoked members immediately stripped of access, and my own veto to override
 > pending caregiver actions.
 
-### Role permissions exclude revoked members and bar concierge or emergency roles from vault or spend control
+### Role permissions exclude revoked members and bar the concierge from vault, benefits or spend control
 
-Active members hold only the permissions granted to their `ActorRole`. `SeniorOwner` and `PrimaryCaregiver` may perform all household coordination actions, managing benefits included. `CaregiverEditor` may view the digest, edit the calendar and manage non-financial vault scopes, and manages benefits only while the senior has given that person benefits access; an editor may not approve spend thresholds or export the full audit log. `FamilyMember` and `CareHelper` may view scoped digests. `ConciergeAgent` holds no standing circle permission: help from the concierge on the screen belongs to the services area, not the circle, and it is strictly barred from Password Vault management, benefits and spend approval. `EmergencyResponder` holds zero standing circle permissions outside active SOS medical break-glass. A revoked or merely invited member holds zero permissions. Screen help is not a circle permission: it follows each person's access level.
+Active members hold only the permissions granted to their `ActorRole`. `SeniorOwner` and `PrimaryCaregiver` may perform all household coordination actions, managing benefits included. `CaregiverEditor` may view the digest, edit the calendar and manage non-financial vault scopes, and manages benefits only while the senior has given that person benefits access; an editor may not approve spend thresholds or export the full audit log. `FamilyMember` and `CareHelper` may view scoped digests. `ConciergeAgent` holds no standing circle permission: help from the concierge on the screen belongs to the services area, not the circle, and it is strictly barred from vault management, benefits and spend approval. A revoked or merely invited member holds zero permissions. Screen help is not a circle permission: it follows each person's access level.
 
 ```quint
 pure def roleAllowsAction(role: ActorRole, careAction: CareAction): bool =
@@ -146,7 +159,6 @@ pure def roleAllowsAction(role: ActorRole, careAction: CareAction): bool =
     | FamilyMember => careAction == ViewDigest
     | CareHelper => careAction == ViewDigest
     | ConciergeAgent => false
-    | EmergencyResponder => false
   }
 
 pure def hasPermission(c: CareCircle, memberId: str, careAction: CareAction): bool =
@@ -164,8 +176,8 @@ pure def alwaysRevokedMemberHoldsNoPermissions(c: CareCircle): bool =
       not(hasPermission(c, id, ApproveSpend)) and
       not(hasPermission(c, id, ViewAuditLog)))
 
-pure def lawConciergeAndResponderNeverManageVaultOrSpend(c: CareCircle, memberId: str): bool =
-  (roleOf(c, memberId) == ConciergeAgent or roleOf(c, memberId) == EmergencyResponder) implies
+pure def lawConciergeNeverManagesVaultOrSpend(c: CareCircle, memberId: str): bool =
+  roleOf(c, memberId) == ConciergeAgent implies
     not(hasPermission(c, memberId, ManageVault)) and not(hasPermission(c, memberId, ApproveSpend)) and
       not(hasPermission(c, memberId, ManageBenefits))
 ```
@@ -310,6 +322,19 @@ pure val eval_witness_canDeclineManagedPlan = (
 )
 ```
 
+### Each care plan has one short name
+
+People see the care plans as "Independent", "Together" and "Managed", shown with their meaning only on Margaret's page in the Companion.
+
+```quint
+pure def carePlanName(plan: CarePlanMode): str =
+  match plan {
+    | Independent => "Independent"
+    | Collaborative => "Together"
+    | ManagedMemorySupport => "Managed"
+  }
+```
+
 ## Story: Choose who can call me and see my screen
 
 > As an older adult, I want each person in my circle shown with their name and
@@ -319,7 +344,7 @@ pure val eval_witness_canDeclineManagedPlan = (
 
 ### Each person has a name, a photo or none, and an access level that starts from their role
 
-Every invited person gets a name, no photo yet, no Companion yet, and a starting access level from their role: Help on screen for the primary caregiver, See screen for an editor, Call only for everyone else. Access is ordered Call only, then See screen, then Help on screen. The concierge and an emergency responder never rise above Call only.
+Every invited person gets a name, no photo yet, no Companion yet, and a starting access level from their role: Help on screen for the primary caregiver, See screen for an editor, Call only for everyone else. Access is ordered Call only, then See screen, then Help on screen. On the tablet the three levels read "Video calls only", "Can see my screen" and "Can help on my screen".
 
 ```quint
 pure def accessRank(level: Access): int =
@@ -329,19 +354,28 @@ pure def accessRank(level: Access): int =
     | HelpOnScreen => 2
   }
 
-pure def alwaysConciergeAndResponderOnlyCall(c: CareCircle): bool =
-  c.knownIds.forall(id =>
-    (roleOf(c, id) == ConciergeAgent or roleOf(c, id) == EmergencyResponder) implies personOf(c, id).access == CallOnly)
+pure def accessWordsOnTablet(level: Access): str =
+  match level {
+    | CallOnly => "Video calls only"
+    | SeeScreen => "Can see my screen"
+    | HelpOnScreen => "Can help on my screen"
+  }
+
+pure def lawInvitedAccessFollowsRole(c: CareCircle, memberId: str, name: str, role: ActorRole, by: ActorRole): bool =
+  canInviteMember(c, memberId, name, role, by) implies
+    personOf(inviteMember(c, memberId, name, role, by), memberId).access == defaultAccess(role) and
+      personOf(inviteMember(c, memberId, name, role, by), memberId).photo == NoPhoto and
+      not(personOf(inviteMember(c, memberId, name, role, by), memberId).hasCompanion)
 ```
 
-### A person is callable only when active, paired with the Companion, and not the concierge or an emergency responder
+### A person is callable only when active, paired with the Companion, and not the concierge
 
-A person pairs their own Companion once they are an active member. Only an active member other than the senior who has paired the Companion, and who is neither the concierge nor an emergency responder, can be called or call the tablet.
+A person pairs their own Companion once they are an active member. Only an active member other than the senior who has paired the Companion, and who is not the concierge, can be called or call the tablet.
 
 ```quint
 pure def callable(c: CareCircle, memberId: str): bool =
   memberId != "senior" and isActiveMember(c, memberId) and personOf(c, memberId).hasCompanion and
-    roleOf(c, memberId) != ConciergeAgent and roleOf(c, memberId) != EmergencyResponder
+    roleOf(c, memberId) != ConciergeAgent
 
 pure def canPairCompanion(c: CareCircle, memberId: str, by: ActorRole): bool =
   memberId != "senior" and isActiveMember(c, memberId) and by == roleOf(c, memberId) and
@@ -367,7 +401,7 @@ pure val eval_witness_sometimesSomeoneCallable = (
 
 ### Only the senior, or the primary caregiver under the Managed care plan, changes a person's access, and every change is announced
 
-The senior changes anyone's access level; under `ManagedMemorySupport` the primary caregiver may too. Nobody else can, nobody can change the senior's own entry, and the concierge and emergency responders stay at Call only. Every change records who changed whose access to what, at that revision, so the senior and the other helpers are told.
+The senior changes anyone's access level; under `ManagedMemorySupport` the primary caregiver may too. Nobody else can, nobody can change the senior's own entry, and the concierge's level never changes: the concierge is always at Video calls only. Every change records who changed whose access to what, at that revision, so the senior and the other helpers are told.
 
 ```quint
 pure def maySetAccess(c: CareCircle, by: ActorRole): bool =
@@ -376,7 +410,7 @@ pure def maySetAccess(c: CareCircle, by: ActorRole): bool =
 pure def canSetAccess(c: CareCircle, memberId: str, level: Access, by: ActorRole): bool =
   maySetAccess(c, by) and memberId != "senior" and c.knownIds.contains(memberId) and
     statusOf(c, memberId) != RevokedMember and
-    roleOf(c, memberId) != ConciergeAgent and roleOf(c, memberId) != EmergencyResponder and
+    roleOf(c, memberId) != ConciergeAgent and
     personOf(c, memberId).access != level
 
 pure def setAccess(c: CareCircle, memberId: str, level: Access, by: ActorRole): CareCircle = {
@@ -385,6 +419,9 @@ pure def setAccess(c: CareCircle, memberId: str, level: Access, by: ActorRole): 
   lastAccessChange: AccessChanged({ memberId: memberId, level: level, changedBy: by, atRevision: c.revision + 1 }),
   revision: c.revision + 1
 }
+
+pure def alwaysConciergeIsCallOnly(c: CareCircle): bool =
+  c.knownIds.forall(id => roleOf(c, id) == ConciergeAgent implies personOf(c, id).access == CallOnly)
 
 pure def lawAccessChangeBySeniorOrManagedPrimary(c: CareCircle, memberId: str, level: Access, by: ActorRole): bool =
   canSetAccess(c, memberId, level, by) implies
@@ -440,7 +477,9 @@ pure val eval_witness_sometimesEditorManagesBenefits = (
 ## Story: Set my calling photo
 
 > As a caregiver, I want to take the photo my mother sees when I call, and see
-> it saved only once Grace has really stored it.
+> it saved only once Grace has really stored it. As Susan, I want to offer a
+> good photo of my mother for her calling photo, which she uses only if she says yes
+> on her tablet.
 
 ### A calling photo changes only from that person's own confirmed upload
 
@@ -463,6 +502,348 @@ pure def lawPhotoOnlyByItsOwner(c: CareCircle, memberId: str, hash: str, by: Act
 pure def sometimesPhotoSaved(c: CareCircle): bool = personOf(c, "primary").photo != NoPhoto
 
 pure val hashValues = Set("", "a1b2", "c3d4")
-pure val nameValues = Set("", "Ed", "Anna")
+pure val nameValues = Set("", "Ed", "David")
 pure val eval_witness_sometimesPhotoSaved = ("setPhoto", "primary", "a1b2", PrimaryCaregiver)
+```
+
+### Margaret's photo changes only by her own upload or her yes to the photo Susan offered
+
+The primary caregiver may offer a stored photo of the senior. It waits on the tablet, "Use this photo of you?", until the senior taps Use, which makes it her photo, or Not now, which drops it. Nothing else changes her photo but her own upload.
+
+```quint
+pure def photoOf(c: CareCircle, memberId: str): Photo = personOf(c, memberId).photo
+
+pure def canOfferSeniorPhoto(c: CareCircle, hash: str, by: ActorRole): bool =
+  by == PrimaryCaregiver and isActiveMember(c, "primary") and hash != "" and hash != c.proposedSeniorPhoto
+
+pure def offerSeniorPhoto(c: CareCircle, hash: str, by: ActorRole): CareCircle =
+  { ...c, proposedSeniorPhoto: hash, revision: c.revision + 1 }
+
+pure def canAnswerSeniorPhoto(c: CareCircle, use: bool, by: ActorRole): bool =
+  by == SeniorOwner and c.proposedSeniorPhoto != ""
+
+pure def answerSeniorPhoto(c: CareCircle, use: bool, by: ActorRole): CareCircle = {
+  ...c,
+  people: if (use) c.people.put("senior", { ...personOf(c, "senior"), photo: PhotoRef({ hash: c.proposedSeniorPhoto }) }) else c.people,
+  proposedSeniorPhoto: "",
+  revision: c.revision + 1
+}
+
+pure def stepSeniorPhotoOnlyByHerOrHerYes(before: CareCircle, via: str, after: CareCircle): bool =
+  photoOf(after, "senior") != photoOf(before, "senior") implies
+    (via == "setPhoto" or (via == "answerSeniorPhoto" and photoOf(after, "senior") == PhotoRef({ hash: before.proposedSeniorPhoto })))
+
+pure def sometimesSeniorUsedOfferedPhoto(c: CareCircle): bool =
+  photoOf(c, "senior") == PhotoRef({ hash: "c3d4" })
+
+pure val eval_witness_sometimesSeniorUsedOfferedPhoto = (
+  ("offerSeniorPhoto", "c3d4", PrimaryCaregiver),
+  ("answerSeniorPhoto", true, SeniorOwner)
+)
+```
+
+## Story: Choose what my phone calls her
+
+> As a caregiver, I want my Companion to call my mother what I call her, Mom,
+> Margaret, Grandma or my own word, chosen once when I pair, and her first name
+> until I choose.
+
+### Each helper's phone calls her by the word that helper chose, or by her first name
+
+Each active member who is not the senior chooses their own word for her. Until they do, their phone uses her name as the circle holds it, which is her first name: every person's name in the circle is the first name they go by, the name under their face. Her full name appears only on her page.
+
+```quint
+pure def callsHerFor(c: CareCircle, memberId: str): str =
+  if (personOf(c, memberId).callsHer == "") personOf(c, "senior").name else personOf(c, memberId).callsHer
+
+pure def canChooseCallsHer(c: CareCircle, memberId: str, word: str, by: ActorRole): bool =
+  memberId != "senior" and isActiveMember(c, memberId) and by == roleOf(c, memberId) and word != "" and
+    word != personOf(c, memberId).callsHer
+
+pure def chooseCallsHer(c: CareCircle, memberId: str, word: str, by: ActorRole): CareCircle = {
+  ...c,
+  people: c.people.put(memberId, { ...personOf(c, memberId), callsHer: word }),
+  revision: c.revision + 1
+}
+
+pure def alwaysSeniorHasAName(c: CareCircle): bool = personOf(c, "senior").name != ""
+
+pure def lawCallsHerIsNeverBlank(c: CareCircle, memberId: str): bool =
+  personOf(c, "senior").name != "" implies callsHerFor(c, memberId) != ""
+
+pure def sometimesHelperCallsHerMom(c: CareCircle): bool = callsHerFor(c, "primary") == "Mom"
+
+pure val wordValues = Set("", "Mom", "Grandma")
+pure val eval_witness_sometimesHelperCallsHerMom = ("chooseCallsHer", "primary", "Mom", PrimaryCaregiver)
+```
+
+## Story: Tell Susan something is wrong at home
+
+> As an older adult, when I smell gas, the water won't stop or I see smoke or
+> sparks, I want to tell Grace on any screen, or tap "Report a problem at home"
+> at the foot of Services and choose "Gas smell", "Water won't stop" or "Smoke
+> or sparks", and have Susan told at once. Grace answers with one fixed line:
+> "If you smell gas or smoke, leave the house now. I'm letting Susan know."
+> Only when Susan's phone confirms it got the alert does Grace say "Susan has
+> your message."; if it does not, Grace says "I couldn't reach Susan. Please
+> call her from a phone." If the tablet has no internet, Grace says at once "I
+> can't reach Susan without the internet. Please call her from a phone." and
+> sends the alert again when the internet is back. When I tell Grace I fell or
+> need help, Susan's phone is alerted the same way, after Grace's line "I can't
+> call for help from this tablet. Please use your phone now. I'm letting Susan
+> know.", and the same words follow. Nothing says anyone is coming, nothing
+> dials a number, and Grace's words are her reply to me, shown in the notice
+> slot when I am on another screen, never on a card. If I report a second
+> problem while one is open, both stay open. While a problem is open, visits at
+> home are paused, except the plumber's for water that won't stop and the
+> electrician's for smoke or sparks, which go on because they fix it, as long
+> as every open problem is one their trade fixes; a gas smell pauses every
+> visit, and Services reads "home paused". On Susan's phone the row names me by
+> the word she chose for me, as in "Mom reported a gas smell · 9:41 am" with
+> "Video call Mom" when she calls me Mom. When it is dealt with, I tell Grace
+> so, as in "Grace, the water's fixed", or Susan closes it from that row on
+> her phone.
+
+### Only the senior's tablet reports a problem at home, it is never refused to her, a second report keeps the first open, and each report alerts Susan's phone
+
+A report comes only from the senior's own words or tap on the tablet, and it is never refused to her, whatever state the circle is in, a problem already open included. No one else's report is accepted. It adds its problem to the problems already open, so a second report never replaces the first, gets the next alert number, and starts an alert to the primary caregiver's phone that is sending until that phone confirms it. A problem is open exactly while its alert to Susan stands, and every alert sent carries a number between 1 and the number of alerts sent.
+
+```quint
+pure def alertOf(c: CareCircle, concern: AlertConcern): SusanAlert = c.alerts.getOr(concern, NoAlert)
+
+pure def deliveryOf(a: SusanAlert): Delivery =
+  match a {
+    | AlertSent(x) => x.delivery
+    | NoAlert => AlertNotDelivered
+  }
+
+pure def alertNumberOf(a: SusanAlert): int =
+  match a {
+    | AlertSent(x) => x.number
+    | NoAlert => 0
+  }
+
+pure def homePaused(c: CareCircle): bool = c.openProblems.size() > 0
+
+pure def sendAlert(concern: AlertConcern, c: CareCircle): CareCircle = {
+  ...c,
+  alerts: c.alerts.put(concern, AlertSent({ delivery: AlertSending, number: c.alertsSent + 1 })),
+  alertsSent: c.alertsSent + 1,
+  revision: c.revision + 1
+}
+
+pure def canReportHomeHazard(c: CareCircle, kind: HazardKind, by: ActorRole): bool = by == SeniorOwner
+
+pure def reportHomeHazard(c: CareCircle, kind: HazardKind, by: ActorRole): CareCircle =
+  { ...sendAlert(HomeProblem, c), openProblems: c.openProblems.union(Set(kind)) }
+
+pure def alwaysAlertsNumbered(c: CareCircle): bool =
+  Set(HomeProblem, HelpAsked).forall(concern =>
+    alertOf(c, concern) == NoAlert or
+      (alertNumberOf(alertOf(c, concern)) >= 1 and alertNumberOf(alertOf(c, concern)) <= c.alertsSent))
+
+pure def alwaysOpenProblemHasItsAlert(c: CareCircle): bool =
+  homePaused(c) iff alertOf(c, HomeProblem) != NoAlert
+
+pure def stepReportStartsSusansAlert(before: CareCircle, via: str, after: CareCircle): bool =
+  via == "reportHomeHazard" implies
+    deliveryOf(alertOf(after, HomeProblem)) == AlertSending and
+      alertNumberOf(alertOf(after, HomeProblem)) == before.alertsSent + 1 and
+      before.openProblems.subseteq(after.openProblems) and homePaused(after)
+
+pure def lawOnlyTheSeniorReportsAProblemAtHome(c: CareCircle, kind: HazardKind): bool =
+  canReportHomeHazard(c, kind, SeniorOwner) and
+    Set(PrimaryCaregiver, CaregiverEditor, FamilyMember, CareHelper, ConciergeAgent).forall(r => not(canReportHomeHazard(c, kind, r)))
+
+pure def sometimesHomePaused(c: CareCircle): bool = homePaused(c) and deliveryOf(alertOf(c, HomeProblem)) == AlertSending
+
+pure def sometimesTwoProblemsOpen(c: CareCircle): bool = c.openProblems.size() >= 2
+
+pure val eval_witness_sometimesTwoProblemsOpen = (
+  ("reportHomeHazard", GasSmell, SeniorOwner),
+  ("reportHomeHazard", WaterWontStop, SeniorOwner)
+)
+```
+
+### A fall or a call for help alerts Susan's phone the same way
+
+When Margaret tells Grace she fell or needs help, the [guardrails](../platform/nonSamdGuardrails.md) answer with their fixed line and the tablet asks the care circle to alert the primary caregiver's phone. Only the senior's tablet asks, it is never refused to her, and the alert gets the next number and is sending until that phone confirms it, exactly as for a problem at home. It pauses no visit.
+
+```quint
+pure def canAskSusanForHelp(c: CareCircle, by: ActorRole): bool = by == SeniorOwner
+
+pure def askSusanForHelp(c: CareCircle, by: ActorRole): CareCircle = sendAlert(HelpAsked, c)
+
+pure def stepHelpStartsSusansAlert(before: CareCircle, via: str, after: CareCircle): bool =
+  via == "askSusanForHelp" implies
+    deliveryOf(alertOf(after, HelpAsked)) == AlertSending and
+      alertNumberOf(alertOf(after, HelpAsked)) == before.alertsSent + 1 and
+      after.openProblems.subseteq(before.openProblems) and before.openProblems.subseteq(after.openProblems)
+
+pure def lawOnlyTheSeniorAsksSusanForHelp(c: CareCircle): bool =
+  canAskSusanForHelp(c, SeniorOwner) and
+    Set(PrimaryCaregiver, CaregiverEditor, FamilyMember, CareHelper, ConciergeAgent).forall(r => not(canAskSusanForHelp(c, r)))
+
+pure def sometimesSusanHasTheHelpAlert(c: CareCircle): bool = deliveryOf(alertOf(c, HelpAsked)) == AlertDelivered and alertOf(c, HelpAsked) != NoAlert
+
+pure val eval_witness_sometimesSusanHasTheHelpAlert = (
+  ("askSusanForHelp", SeniorOwner),
+  ("confirmSusanAlert", HelpAsked, 1, PrimaryCaregiver)
+)
+```
+
+### Grace says Susan has the message only after Susan's phone confirms it, says she could not reach her otherwise, and says at once when there is no internet
+
+What Grace says follows each alert. While it is sending, her first line: for a problem at home that she is letting Susan know and to leave if there is gas or smoke; for a fall or a call for help that the tablet can't call for help and to use the phone. Once the primary caregiver's phone confirms the alert with this very number, that Susan has the message: the Companion sends that confirmation as its delivery receipt, when the push reaches the phone, before she opens it; once the tablet's wait for that confirmation runs out, that she could not reach Susan; when the tablet finds it has no internet while the alert is sending, at once that she can't reach Susan without the internet, and when the internet is back the alert is sending again under the same number. A late confirmation still counts. Nothing but that confirmation makes an alert delivered. These lines are Grace's reply to Margaret; on any other screen they show in the one [notice slot](../app/notices.md), never on a card.
+
+```quint
+type AlertLine = NoAlertLine | LeaveNowTellingSusan | UseYourPhoneTellingSusan | SusanHasYourMessage | CouldNotReachSusan | NoInternetCallSusan
+
+pure def alertLine(concern: AlertConcern, a: SusanAlert): AlertLine =
+  match a {
+    | NoAlert => NoAlertLine
+    | AlertSent(x) =>
+      if (x.delivery == AlertDelivered) SusanHasYourMessage
+      else if (x.delivery == AlertNotDelivered) CouldNotReachSusan
+      else if (x.delivery == AlertNoInternet) NoInternetCallSusan
+      else if (concern == HomeProblem) LeaveNowTellingSusan
+      else UseYourPhoneTellingSusan
+  }
+
+pure def withDelivery(a: SusanAlert, delivery: Delivery): SusanAlert =
+  match a {
+    | AlertSent(x) => AlertSent({ ...x, delivery: delivery })
+    | NoAlert => NoAlert
+  }
+
+pure def deliver(concern: AlertConcern, c: CareCircle, delivery: Delivery): CareCircle =
+  { ...c, alerts: c.alerts.put(concern, withDelivery(alertOf(c, concern), delivery)), revision: c.revision + 1 }
+
+pure def canConfirmSusanAlert(c: CareCircle, concern: AlertConcern, number: int, by: ActorRole): bool =
+  by == PrimaryCaregiver and alertOf(c, concern) != NoAlert and alertNumberOf(alertOf(c, concern)) == number and
+    deliveryOf(alertOf(c, concern)) != AlertDelivered
+
+pure def confirmSusanAlert(c: CareCircle, concern: AlertConcern, number: int, by: ActorRole): CareCircle =
+  deliver(concern, c, AlertDelivered)
+
+pure def canSusanAlertTimedOut(c: CareCircle, concern: AlertConcern, by: ActorRole): bool =
+  by == SeniorOwner and alertOf(c, concern) != NoAlert and deliveryOf(alertOf(c, concern)) == AlertSending
+
+pure def susanAlertTimedOut(c: CareCircle, concern: AlertConcern, by: ActorRole): CareCircle =
+  deliver(concern, c, AlertNotDelivered)
+
+pure def canSusanAlertOffline(c: CareCircle, concern: AlertConcern, by: ActorRole): bool =
+  by == SeniorOwner and alertOf(c, concern) != NoAlert and deliveryOf(alertOf(c, concern)) == AlertSending
+
+pure def susanAlertOffline(c: CareCircle, concern: AlertConcern, by: ActorRole): CareCircle =
+  deliver(concern, c, AlertNoInternet)
+
+pure def canSusanAlertBackOnline(c: CareCircle, concern: AlertConcern, by: ActorRole): bool =
+  by == SeniorOwner and alertOf(c, concern) != NoAlert and deliveryOf(alertOf(c, concern)) == AlertNoInternet
+
+pure def susanAlertBackOnline(c: CareCircle, concern: AlertConcern, by: ActorRole): CareCircle =
+  deliver(concern, c, AlertSending)
+
+pure def stepDeliveredOnlyFromSusansPhone(before: CareCircle, via: str, after: CareCircle): bool =
+  Set(HomeProblem, HelpAsked).forall(concern =>
+    (deliveryOf(alertOf(after, concern)) == AlertDelivered and alertOf(after, concern) != NoAlert and
+      alertOf(after, concern) != alertOf(before, concern)) implies via == "confirmSusanAlert")
+
+pure def lawSusanHasItOnlyWhenDelivered(concern: AlertConcern, a: SusanAlert): bool =
+  (alertLine(concern, a) == SusanHasYourMessage) iff (a != NoAlert and deliveryOf(a) == AlertDelivered)
+
+pure def lawNoInternetIsSaidAtOnce(concern: AlertConcern, a: SusanAlert): bool =
+  (alertLine(concern, a) == NoInternetCallSusan) iff (a != NoAlert and deliveryOf(a) == AlertNoInternet)
+
+pure def sometimesSusanHasTheMessage(c: CareCircle): bool = alertLine(HomeProblem, alertOf(c, HomeProblem)) == SusanHasYourMessage
+pure def sometimesCouldNotReachSusan(c: CareCircle): bool = alertLine(HomeProblem, alertOf(c, HomeProblem)) == CouldNotReachSusan
+pure def sometimesNoInternetToReachSusan(c: CareCircle): bool = alertLine(HomeProblem, alertOf(c, HomeProblem)) == NoInternetCallSusan
+
+pure val concernValues = Set(HomeProblem, HelpAsked)
+pure val numberValues = Set(0, 1, 2)
+pure val aValues = Set(
+  NoAlert,
+  AlertSent({ delivery: AlertSending, number: 1 }),
+  AlertSent({ delivery: AlertDelivered, number: 2 }),
+  AlertSent({ delivery: AlertNotDelivered, number: 1 }),
+  AlertSent({ delivery: AlertNoInternet, number: 1 })
+)
+pure val eval_witness_sometimesSusanHasTheMessage = (
+  ("reportHomeHazard", GasSmell, SeniorOwner),
+  ("confirmSusanAlert", HomeProblem, 1, PrimaryCaregiver)
+)
+pure val eval_witness_sometimesCouldNotReachSusan = (
+  ("reportHomeHazard", WaterWontStop, SeniorOwner),
+  ("susanAlertTimedOut", HomeProblem, SeniorOwner)
+)
+pure val eval_witness_sometimesNoInternetToReachSusan = (
+  ("reportHomeHazard", GasSmell, SeniorOwner),
+  ("susanAlertOffline", HomeProblem, SeniorOwner)
+)
+pure val eval_witness_canSusanAlertBackOnline = (
+  ("reportHomeHazard", GasSmell, SeniorOwner),
+  ("susanAlertOffline", HomeProblem, SeniorOwner),
+  ("susanAlertBackOnline", HomeProblem, SeniorOwner)
+)
+```
+
+### While a problem at home is open, a visit goes on only when its trade fixes every open problem, and a gas smell pauses every visit
+
+This is the one model of a problem at home: the services the concierge books read it rather than keeping their own. Water that won't stop is fixed by a plumber and smoke or sparks by an electrician. A visit goes on only when its trade fixes every problem open, so the plumber keeps coming for water that won't stop alone, and pauses once smoke or sparks are reported too. A gas smell is fixed by the gas utility, not a visit, so while it is open every visit pauses. With no problem open, nothing is paused.
+
+```quint
+type VisitTrade = PlumberVisit | ElectricianVisit | OtherVisit
+
+pure def tradeFixes(kind: HazardKind, trade: VisitTrade): bool =
+  (kind == WaterWontStop and trade == PlumberVisit) or (kind == SmokeOrSparks and trade == ElectricianVisit)
+
+pure def visitPaused(problems: Set[HazardKind], trade: VisitTrade): bool = problems.exists(kind => not(tradeFixes(kind, trade)))
+
+pure def lawEachProblemKeepsOnlyItsFixer(problems: Set[HazardKind], trade: VisitTrade): bool =
+  visitPaused(problems, trade) iff
+    (problems.contains(GasSmell) or
+      (problems.contains(WaterWontStop) and trade != PlumberVisit) or
+      (problems.contains(SmokeOrSparks) and trade != ElectricianVisit))
+
+pure def sometimesThePlumberKeepsGoing(c: CareCircle): bool = homePaused(c) and not(visitPaused(c.openProblems, PlumberVisit))
+
+pure val problemsValues = Set(
+  Set(GasSmell),
+  Set(WaterWontStop),
+  Set(SmokeOrSparks),
+  Set(WaterWontStop, SmokeOrSparks),
+  Set(GasSmell, WaterWontStop)
+)
+pure val eval_witness_sometimesThePlumberKeepsGoing = ("reportHomeHazard", WaterWontStop, SeniorOwner)
+```
+
+### A problem at home stays open until Margaret or Susan closes it, and so does a call for help
+
+Only the senior or the primary caregiver closes the reported problems, all of them at once, and the alert about them; nothing else ends them, so visits stay paused until one of them does. The senior closes them by telling Grace it is dealt with, which is the tablet's own request, so Grace's reply keeps no button for it; the primary caregiver closes them from the alert's row in the Companion. The alert for a fall or a call for help stays on Susan's phone the same way until one of them closes it.
+
+```quint
+pure def canCloseHomeHazard(c: CareCircle, by: ActorRole): bool =
+  (by == SeniorOwner or by == PrimaryCaregiver) and homePaused(c)
+
+pure def closeHomeHazard(c: CareCircle, by: ActorRole): CareCircle =
+  { ...c, openProblems: Set(), alerts: c.alerts.put(HomeProblem, NoAlert), revision: c.revision + 1 }
+
+pure def canCloseHelpAlert(c: CareCircle, by: ActorRole): bool =
+  (by == SeniorOwner or by == PrimaryCaregiver) and alertOf(c, HelpAsked) != NoAlert
+
+pure def closeHelpAlert(c: CareCircle, by: ActorRole): CareCircle =
+  { ...c, alerts: c.alerts.put(HelpAsked, NoAlert), revision: c.revision + 1 }
+
+pure def stepProblemClosedOnlyBySeniorOrSusan(before: CareCircle, via: str, after: CareCircle): bool =
+  (homePaused(before) and not(homePaused(after)) implies via == "closeHomeHazard") and
+    ((alertOf(before, HelpAsked) != NoAlert and alertOf(after, HelpAsked) == NoAlert) implies via == "closeHelpAlert")
+
+pure val eval_witness_canCloseHomeHazard = (
+  ("reportHomeHazard", SmokeOrSparks, SeniorOwner),
+  ("closeHomeHazard", PrimaryCaregiver)
+)
+pure val eval_witness_canCloseHelpAlert = (
+  ("askSusanForHelp", SeniorOwner),
+  ("closeHelpAlert", SeniorOwner)
+)
 ```

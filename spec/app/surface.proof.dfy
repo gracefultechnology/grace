@@ -1,20 +1,3 @@
-lemma TabMembership(tabs: seq<int>, tab: int, present: bool, item: int)
-  ensures (item in withTab(tabs, tab, present)) == (if item == tab then present else item in tabs)
-{
-  if present {
-    ProofLib.FilterMember((set_x: int) => !(set_x in tabs), [tab], item);
-  } else {
-    ProofLib.FilterMember((set_x: int) => !(set_x in [tab]), tabs, item);
-  }
-}
-
-lemma lawHistoryAppliesOnlyToItsTab_ensures(l: PageLayer, history: PrivateHistory, tab: int)
-  ensures (lawHistoryAppliesOnlyToItsTab(l, history, tab) == true)
-{
-  TabMembership(l.privateBack, history.tab, history.back, tab);
-  TabMembership(l.privateForward, history.tab, history.forward, tab);
-}
-
 lemma reclaim_ensures(l: PageLayer, tab: int, selected: int)
   ensures (inv(l) ==> canReclaim(l, tab, selected) ==> alwaysRectsAreWellFormed(reclaim(l, tab, selected)))
   ensures (inv(l) ==> canReclaim(l, tab, selected) ==> alwaysVersionIsNonnegative(reclaim(l, tab, selected)))

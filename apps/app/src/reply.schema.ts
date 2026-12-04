@@ -7,8 +7,7 @@ import type { Recurrence } from "../gen/app__calendar.effect.vibe"
 import type { DeleteScope } from "../gen/app__calendarView.effect.vibe"
 import type { Folder } from "../gen/app__emailItem.effect.vibe"
 import type { GuidedStep } from "../gen/app__workspace.effect.vibe"
-import type { FileTab } from "../gen/app__files.effect.vibe"
-import type { HazardKind } from "@repo/concierge"
+import type { LibraryApp } from "../gen/app__files.effect.vibe"
 import { WalkthroughStepOperation, WalkthroughTaskKind } from "./walkthrough.schema.ts"
 
 const Words = Schema.Trimmed.check(Schema.isMinLength(1))
@@ -28,10 +27,6 @@ const action = <const Kind extends string, const Fields extends Schema.Struct.Fi
   Schema.Struct({ kind: Schema.Literal(kind), ...fields })
 
 const careActions = [
-  action("startSosCountdown", {}),
-  action("cancelSosCountdown", {}),
-  action("dialLocal911", {}),
-  action("reportHomeHazard", { hazard: of<Exclude<HazardKind, "NoHazard">>()(["GasLeak", "ActiveFlood", "ElectricalFire"]) }),
   action("morningCheckIn", { mood: Schema.Literals(["Feeling Well", "A Little Tired", "Need Check-In"]) }),
   action("approveRemoteHelp", {}),
   action("stopRemoteSharing", {}),
@@ -40,11 +35,11 @@ const careActions = [
 export type CareAction = (typeof careActions)[number]["Type"]
 
 export const tapOnlyCareActions = [
-  "startSosCountdown", "cancelSosCountdown", "dialLocal911", "reportHomeHazard", "approveRemoteHelp",
+  "approveRemoteHelp",
 ] as const satisfies readonly CareAction["kind"][]
 
 export const Action = Schema.Union([
-  action("open", { surface: of<Surface>()(["Home", "Calendar", "Email", "Browser", "Files", "DeviceSettings"]) }),
+  action("open", { surface: of<Surface>()(["Home", "Calendar", "Email", "Browser", "Photos", "Documents", "DeviceSettings"]) }),
   action("showSetting", { page: of<SettingsPage>()(["TextSizeSettings", "BrightnessSettings", "VoiceSettings", "NetworkSettings", "AccountSettings", "EmailCalendarSettings", "AboutSettings"]) }),
   action("setTextSize", { size: of<TextSize>()(["Smaller", "StandardText", "Larger", "Largest"]) }),
   action("setPace", { pace: of<Pace>()(["Slower", "Normal", "Faster"]) }),
@@ -55,7 +50,6 @@ export const Action = Schema.Union([
   action("undoSetting", {}),
   action("navigate", { url: Words }),
   action("browse", { control: of<BrowserInput["tag"]>()(["Back", "Forward", "Reload", "NewTab"]) }),
-  action("privateSignIn", {}),
   action("guide", { target: Words, emphasis: Schema.Literals(["point", "instruction", "confirm"]), title: Words, detail: Schema.optionalKey(Words) }),
   action("searchMail", { query: Words }),
   action("openMessage", { message: Words }),
@@ -85,7 +79,7 @@ export const Action = Schema.Union([
   action("dismissReminder", { entry: Words }),
   action("confirmProposal", {}),
   action("cancelProposal", {}),
-  action("findFile", { tab: of<FileTab>()(["Photos", "Documents"]), query: Words }),
+  action("findFile", { tab: of<LibraryApp>()(["Photos", "Documents"]), query: Words }),
   action("beginTask", { task: WalkthroughTaskKind, goal: Schema.optionalKey(Words), site: Schema.optionalKey(Words), name: Schema.optionalKey(Words), watch: Schema.optionalKey(Schema.Boolean) }),
   action("walkthroughStep", {
     operation: WalkthroughStepOperation,

@@ -14,6 +14,7 @@ import {
   OutboundVoiceProvider,
   OutboundVoiceRejected,
   ProviderBoundaryError,
+  type ConciergeSender,
   type VoiceActor,
   type VoicemailReceipt,
   conciergeOrchestratorLive,
@@ -28,14 +29,14 @@ import {
   phiEnclaveInitial,
   phiEnclaveLive,
 } from "@repo/platform"
-import { type ActorRole, type AuditLogRejected, timingSafeEqualStrings } from "@repo/shared"
+import { type ActorRole, type AuditLogRejected } from "@repo/shared"
+import { calleeParty, carrierSender, conciergeAi, conciergeSender, voiceEndSender } from "./callers.auth.vibe"
 import {
   type EnclaveDependencies,
   auditedDeny,
   decodeBodyWith,
   enclaveJson,
   resolveAuditActor,
-  resolveConciergeActor,
   withReadOnlyHousehold,
 } from "./enclaveRoutesShared.vibe"
 import {
@@ -106,7 +107,7 @@ export effect function handleConciergeTasksPost(request: Request, db: EnclaveDbC
   const body = try decodeBodyWith(request, decodeConciergeTaskBody)
   return try withHouseholdTransaction(db, account, (caller, tx) => effect {
     const taskState = try loadConciergeTaskState(tx, caller.householdId, body.taskId)
-    const conciergeActor = resolveConciergeActor(caller.actorRole, taskState.phase)
+    const conciergeActor = conciergeSender(caller, taskState.phase)
     if (conciergeActor === undefined) {
       return try auditedDeny(tx, caller.householdId, "Phi", `concierge.task.${body.action}.role_denied`, "AuditEnclaveService", 403, {
         error: "concierge_task_rejected",
@@ -225,7 +226,7 @@ type VoiceExternalPlan =
       readonly expectedPhase: OutboundCall["phase"]
       readonly expectedCallRef: string | undefined
       readonly expectedCallSeq: number | undefined
-      readonly endActor: VoiceActor
+      readonly endActor: ConciergeSender<VoiceActor>
       readonly callRef: string | undefined
     }
 
@@ -257,13 +258,6 @@ function voiceStartCall(body: typeof ConciergeVoiceBodySchema.Type, persistedSta
         redialRoutedCount: persistedState.redialRoutedCount,
       }
     : persistedState
-}
-
-function resolveVoiceEndActor(callerRole: ActorRole): VoiceActor | undefined {
-  if (callerRole === "ConciergeAgent") return "ConciergeAi"
-  if (callerRole === "SeniorOwner") return "SeniorOwner"
-  if (callerRole === "PrimaryCaregiver") return "PrimaryCaregiver"
-  return undefined
 }
 
 function unexpectedProviderCall(operation: string): ProviderBoundaryError {
@@ -359,19 +353,19 @@ effect function runDialTransitions(
     destinationRef: body.destinationRef,
     brandedReason: body.brandedReason,
     phiDetail: body.phiDetail ?? "",
-    by: "ConciergeAi",
+    by: conciergeAi,
   })
   let latest = dialed.state
   if (body.deliverDisclosure === true) {
     const disclosed = try voice.deliverOpeningDisclosure({
       householdId,
       disclosureText: body.disclosureText ?? DEFAULT_OPENING_DISCLOSURE,
-      by: "ConciergeAi",
+      by: conciergeAi,
     })
     latest = disclosed.state
   }
   if (body.consentChoice !== undefined) {
-    latest = try voice.recordCalleeConsent(householdId, body.consentChoice, "CalleeParty")
+    latest = try voice.recordCalleeConsent(householdId, body.consentChoice, calleeParty)
   }
   return { state: latest, receipt: dialed.receipt }
 }
@@ -415,7 +409,7 @@ effect function prepareVoiceActionInTx(
     provide Layer.provideMerge(outboundVoicePoolLive(startCall), voiceDeps) {
       const voice = try OutboundVoicePoolService
       return effect {
-        const next = try voice.recordCalleeConsent(householdId, body.consentChoice, "CalleeParty")
+        const next = try voice.recordCalleeConsent(householdId, body.consentChoice, calleeParty)
         try persistConciergeVoiceState(db, householdId, next, persisted.callRef, persisted.callSeq)
         const response = voiceActionJson(auditSink, householdId, "consent", next)
         return { kind: "responded" as const, response }
@@ -427,7 +421,7 @@ effect function prepareVoiceActionInTx(
   }
 
   if (body.action === "end") {
-    const endActor = resolveVoiceEndActor(callerRole)
+    const endActor = voiceEndSender(callerRole)
     if (endActor === undefined || startCall.phase === "CallIdle" || startCall.phase === "CallEnded") {
       return try rejectVoicePrepared(db, householdId)
     }
@@ -666,7 +660,7 @@ effect function commitVoiceActionInTx(
         const left = try voice.leaveZeroPhiVoicemail({
           householdId,
           callbackDisplay: body.callbackDisplay,
-          by: "ConciergeAi",
+          by: conciergeAi,
         })
         try persistConciergeVoiceState(db, householdId, left.state, persisted.callRef, persisted.callSeq)
         return voiceActionJson(auditSink, householdId, "voicemail", left.state, receipts.voicemail ?? null)
@@ -675,7 +669,7 @@ effect function commitVoiceActionInTx(
         const disclosed = try voice.deliverOpeningDisclosure({
           householdId,
           disclosureText: plan.disclosureText,
-          by: "ConciergeAi",
+          by: conciergeAi,
         })
         try persistConciergeVoiceState(db, householdId, disclosed.state, persisted.callRef, persisted.callSeq)
         return voiceActionJson(auditSink, householdId, "disclose", disclosed.state, receipts.disclosure ?? null)
@@ -776,9 +770,8 @@ export effect function handleCarrierVoiceWebhook(
   db: EnclaveDbClient,
   householdId: string,
 ) {
-  const configuredSecret = env.CARRIER_WEBHOOK_SECRET?.trim() ?? ""
-  const presentedSecret = request.headers.get("x-grace-carrier-secret")?.trim() ?? ""
-  if (configuredSecret.length === 0 || presentedSecret.length === 0 || !timingSafeEqualStrings(configuredSecret, presentedSecret)) {
+  const carrier = carrierSender(env.CARRIER_WEBHOOK_SECRET?.trim() ?? "", request.headers.get("x-grace-carrier-secret")?.trim() ?? "")
+  if (carrier === undefined) {
     return enclaveJson(401, { error: "carrier_authentication_required" })
   }
   const body = try decodeBodyWith(request, decodeConciergeVoiceBody)
@@ -796,7 +789,7 @@ export effect function handleCarrierVoiceWebhook(
     provide Layer.provideMerge(outboundVoicePoolLive(persisted.state), voiceDeps) {
       const voice = try OutboundVoicePoolService
       return effect {
-        const next = try voice.handlePoolInboundCall(householdId, body.inboundKind, "CarrierSystem")
+        const next = try voice.handlePoolInboundCall(householdId, body.inboundKind, carrier)
         try persistConciergeVoiceState(tx, householdId, next, persisted.callRef, persisted.callSeq)
         return voiceActionJson(auditSink, householdId, "inbound", next)
       } catch effect (err) => {

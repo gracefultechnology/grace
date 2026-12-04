@@ -1,29 +1,31 @@
 # Rides: Grace sets a ride up, the person's own tap books it
 
-Rides work like a very simple car service for an older adult. She picks where to go (an appointment, a saved place or somewhere else), now or later, sees the times and the fare, and books the ride with one tap of her own. Grace may find the place, work out when to leave, fetch the fare from the ride service and point at the button, but she never books, retries or cancels a ride herself. A caregiver can book or co-sign a ride from the Companion with her own tap. Every ride goes to a ride service that has signed a HIPAA business associate agreement (Uber Health or Lyft Concierge), the driver sees only a pickup note, and what the ride is for stays private. Live progress (a driver on the way, the car at the door, the trip, the arrival, no car coming) comes only from the ride service's own reports, so Grace never claims a car is coming or has arrived before the service says so. A ride linked to a calendar appointment shows on that appointment, and the Home card shows the one ride that matters most right now.
+Rides work like a very simple car service for an older adult. She picks where to go (her next appointment, a saved place or somewhere else she tells Grace), now or later, sees the pickup time, when she gets there, the ride home and about what it costs, and books with one tap of her own on Book ride. Grace may find the place, work out when to leave, fetch the fare from the ride service and point at the button, but she never books, retries or cancels a ride herself. Susan, her caregiver, can book or approve a ride from the Companion with her own tap. Every ride goes to a ride service that has signed a HIPAA business associate agreement (Uber Health or Lyft Concierge), the driver sees only a pickup note, and what the ride is for stays private. A ride to an appointment books the ride home at the same tap, at a set time by default. Live progress (booking, a car on the way, the car at the door, the trip, the arrival, no car coming) comes only from the ride service's own reports, so Grace never claims a ride is booked, coming or there before the service says so. A ride linked to a calendar appointment shows on that appointment, and the Home card shows the one ride that matters most right now, and nothing older than today. The tablet places no phone calls: Susan has the driver's number in the Companion.
 
-Times are minutes on one clock. Money is in cents. The list of rides holds every ride the household has set up, each keyed by its id.
+Times are minutes on one clock, and a day is 1440 minutes. Money is in cents. The list of rides holds every ride the household has set up, each keyed by its id; a ride home is a ride of its own, linked to the ride there.
 
-## Story: A caregiver sets up rides
+## Story: Susan sets up rides
 
-> As a caregiver, I want to connect the ride service, set the fare limit and say how my mother gets in a car, so that she never has to configure anything and Grace never pretends rides work before they do.
+> As Susan, I want to connect the ride service, give the driver Margaret's phone number, set how much a ride may cost before I am asked and say how she gets in a car, so that Margaret never has to set anything up and Grace never pretends rides work before they do.
 
-### Rides say they are not set up until a caregiver connects a ride service
+### Rides say Not set up until a caregiver connects a ride service and gives a phone for the driver
 
-Until a caregiver connects Uber Health or Lyft Concierge, no ride can be set up, and the Home card says "Not set up". Only a caregiver sets the fare limit, whether she approves every ride and the person's mobility.
+Until a caregiver connects Uber Health or Lyft Concierge and gives the phone the driver will call (a mobile or a landline), no ride can be set up, and the Home card says "Not set up" with "Susan can set this up from her phone." Only a caregiver sets that phone, the spending limit for rides, whether she is asked before every ride ("Ask me every time"), and the person's mobility.
 
 ```quint
 type SecretMedicalNote = str
 type RideActor = SeniorOwner | PrimaryCaregiver | CaregiverEditor | RideOrchestrator | DriverWebhook
-type RideTap = NoTap | PersonTap | CaregiverTap
+type Tapper = NoTap | PersonOnTablet | CaregiverInCompanion
 type Mobility = Standard | WheelchairAccessible | DoorThroughDoor
+type RiderPhone = NoRiderPhone | Landline | MobilePhone
 type RideProvider = UberHealth | LyftConcierge
 type TripPurpose = MedicalAppointment | Errand
 type WhenMode = Now | PickupAt | ArriveBy
 type ReturnMode = NoReturn | ReturnAt | ReturnWhenReady
 type Leg = Outbound | RideHome
 type RidePhase = Quoting | Quoted | AwaitingCoSign | Requested | DriverAssigned | CarHere | OnTrip | Arrived | Cancelled | NoCarCame
-type VendorRideEvent = CarArrived | PickedUp | DroppedOff | NoDriverFound | DriverCancelled
+type VendorRideEvent = CarArrived | PickedUp | DroppedOff | NoDriverFound | DriverCancelled | RequestRefused
+type NoCarCause = NotMissed | NoDriverAvailable | DriverWithdrew | ServiceRefused
 type RideQuote = {
   provider: RideProvider,
   fareCents: int,
@@ -58,22 +60,25 @@ type Ride = {
   preparedByGrace: bool,
   coSignNeeded: bool,
   caregiverDeclined: bool,
-  requestedBy: RideTap,
-  returnAuthorizedBy: RideTap,
-  cancelledBy: RideTap,
+  requestedBy: Tapper,
+  returnAuthorizedBy: Tapper,
+  cancelledBy: Tapper,
   vendorRef: str,
-  driverCancelled: bool,
+  noCarCause: NoCarCause,
   noLongerFits: bool,
   rideHomeId: str,
   attempts: int,
+  endedAt: int,
+  cancelFeeCents: int,
   driverNote: str,
   privateMedicalNote: SecretMedicalNote
 }
 type Rides = {
   rides: List[Ride],
   vendors: Set[RideProvider],
+  riderPhone: RiderPhone,
   fareCapCents: int,
-  coSignAll: bool,
+  askEveryTime: bool,
   mobility: Mobility,
   clock: int
 }
@@ -81,8 +86,9 @@ type Rides = {
 pure val initial: Rides = {
   rides: List(),
   vendors: Set(),
+  riderPhone: NoRiderPhone,
   fareCapCents: 5000,
-  coSignAll: false,
+  askEveryTime: false,
   mobility: Standard,
   clock: 0
 }
@@ -105,10 +111,10 @@ pure def isRideCaregiver(by: RideActor): bool =
 pure def isRideTapper(by: RideActor): bool =
   by == SeniorOwner or isRideCaregiver(by)
 
-pure def tapOf(by: RideActor): RideTap =
-  if (by == SeniorOwner) PersonTap else if (isRideCaregiver(by)) CaregiverTap else NoTap
+pure def tapOf(by: RideActor): Tapper =
+  if (by == SeniorOwner) PersonOnTablet else if (isRideCaregiver(by)) CaregiverInCompanion else NoTap
 
-pure def ridesSetUp(rs: Rides): bool = rs.vendors.size() > 0
+pure def ridesSetUp(rs: Rides): bool = rs.vendors.size() > 0 and rs.riderPhone != NoRiderPhone
 
 pure def canSetUpRideVendor(rs: Rides, provider: RideProvider, by: RideActor): bool =
   isRideCaregiver(by) and not(rs.vendors.contains(provider))
@@ -116,11 +122,11 @@ pure def canSetUpRideVendor(rs: Rides, provider: RideProvider, by: RideActor): b
 pure def setUpRideVendor(rs: Rides, provider: RideProvider, by: RideActor): Rides =
   { ...rs, vendors: rs.vendors.union(Set(provider)) }
 
-pure def canConfigureRides(rs: Rides, fareCapCents: int, coSignAll: bool, mobility: Mobility, by: RideActor): bool =
-  isRideCaregiver(by) and fareCapCents >= 0
+pure def canConfigureRides(rs: Rides, fareCapCents: int, askEveryTime: bool, mobility: Mobility, riderPhone: RiderPhone, by: RideActor): bool =
+  isRideCaregiver(by) and fareCapCents >= 0 and riderPhone != NoRiderPhone
 
-pure def configureRides(rs: Rides, fareCapCents: int, coSignAll: bool, mobility: Mobility, by: RideActor): Rides =
-  { ...rs, fareCapCents: fareCapCents, coSignAll: coSignAll, mobility: mobility }
+pure def configureRides(rs: Rides, fareCapCents: int, askEveryTime: bool, mobility: Mobility, riderPhone: RiderPhone, by: RideActor): Rides =
+  { ...rs, fareCapCents: fareCapCents, askEveryTime: askEveryTime, mobility: mobility, riderPhone: riderPhone }
 
 pure def alwaysNoRideBeforeSetUp(rs: Rides): bool =
   (not(ridesSetUp(rs)) implies rs.rides.length() == 0) and rs.fareCapCents >= 0 and rs.clock >= 0
@@ -128,11 +134,11 @@ pure def alwaysNoRideBeforeSetUp(rs: Rides): bool =
 
 ## Story: Book a ride
 
-> As an older adult, I want to pick where I am going and when, see the pickup time, the arrival time and about what it costs, and book the ride with one tap of my own. When Grace sets a ride up for me from my calendar, I still decide.
+> As Margaret, I want to pick where I am going and when, see the pickup time, when I get there, my ride home and about what it costs, and book the whole trip with one tap of my own on Book ride. When Grace sets a ride up for me from my calendar, I still decide.
 
 ### Grace and the household may set a ride up, which leaves it waiting for the ride service's price
 
-Grace, the person or a caregiver can set up a ride to a named place: now, picked up at a time, or there by a time. For an appointment Grace works out the pickup from the arrival time, the travel time, a check-in lead and a boarding buffer for the person's mobility. A ride for a medical appointment always plans a way home. The driver sees only the pickup note; what the visit is for is kept private. A new ride needs an id no other ride has.
+Grace, the person or a caregiver can set up a ride to a named place: now, picked up at a time, or there by a time. For an appointment Grace works out the pickup from the arrival time, the travel time, a check-in lead and a boarding buffer for the person's mobility. A ride to a medical appointment always plans a way home: a ride home at a set time (by default the appointment's end plus 30 minutes, which Grace fills in), or "When I call for it", which is offered only when the driver's phone is a mobile she can text from. The driver sees only the pickup note; what the visit is for is kept private. A new ride needs an id no other ride has.
 
 ```quint
 pure def boardingBufferFor(mobility: Mobility): int =
@@ -154,6 +160,11 @@ pure def pickupFor(whenMode: WhenMode, whenMin: int, travelMin: int, checkInLead
 
 pure def hasRide(rs: Rides, id: str): bool = rs.rides.some(r => r.id == id)
 
+pure def returnFits(rs: Rides, purpose: TripPurpose, returnMode: ReturnMode, returnAtMin: int, pickupMin: int, travelMin: int): bool =
+  (purpose == MedicalAppointment implies returnMode != NoReturn) and
+  (returnMode == ReturnAt implies returnAtMin > pickupMin + travelMin) and
+  (returnMode == ReturnWhenReady implies rs.riderPhone == MobilePhone)
+
 pure def canPrepareRide(
   rs: Rides,
   id: str,
@@ -168,11 +179,9 @@ pure def canPrepareRide(
   by: RideActor
 ): bool = {
   val pickupMin = pickupFor(whenMode, whenMin, travelMin, checkInLeadFor(purpose), boardingBufferFor(rs.mobility), rs.clock)
-  (by == RideOrchestrator or isRideTapper(by)) and ridesSetUp(rs) and
-  id != "" and not(hasRide(rs, id)) and destination != "" and travelMin > 0 and
-  pickupMin >= rs.clock and
-  (purpose == MedicalAppointment implies returnMode != NoReturn) and
-  (returnMode == ReturnAt implies returnAtMin > pickupMin + travelMin)
+  (isRideTapper(by) or (by == RideOrchestrator and graceMayOffer(rs, purpose, calendarRef, pickupMin))) and
+  ridesSetUp(rs) and id != "" and not(hasRide(rs, id)) and destination != "" and travelMin > 0 and
+  pickupMin >= rs.clock and returnFits(rs, purpose, returnMode, returnAtMin, pickupMin, travelMin)
 }
 
 pure def prepareRide(
@@ -220,10 +229,12 @@ pure def prepareRide(
     returnAuthorizedBy: NoTap,
     cancelledBy: NoTap,
     vendorRef: "",
-    driverCancelled: false,
+    noCarCause: NotMissed,
     noLongerFits: false,
     rideHomeId: "",
     attempts: 0,
+    endedAt: 0,
+    cancelFeeCents: 0,
     driverNote: driverNote,
     privateMedicalNote: medicalNote
   }
@@ -243,13 +254,33 @@ pure def alwaysPickupLeavesTimeForTheDoor(rs: Rides): bool =
   rs.rides.every(r => pickupLeavesTimeForTheDoor(r) and appointmentPlansTheWayHome(r))
 ```
 
-### The fare shown is the ride service's own quote, and a co-sign is needed over the limit
+### Grace offers one ride at a time, for an appointment at most three days ahead
 
-Only a quote from a connected ride service moves a ride from getting a price to quoted, with a fare, a fare range, the fare home, minutes until pickup, the service's quote reference and when the quote expires. A ride needs a caregiver's co-sign when she approves every ride, or when the top of the fare range, with the fare home if the ride plans one, is over the fare limit.
+Grace sets a ride up on her own only for a medical appointment on the calendar whose pickup is at most three days away, and only while no other ride she offered, and nobody has booked yet, is still waiting for a decision. She fetches its price when the person opens it. The Home card then asks "Ride to Dr. Patel? Friday 9:20 am".
+
+```quint
+pure def isOfferPhase(p: RidePhase): bool =
+  p == Quoting or p == Quoted or p == AwaitingCoSign
+
+pure def isGraceOffer(r: Ride): bool =
+  r.preparedByGrace and r.attempts == 0 and isOfferPhase(r.phase)
+
+pure def graceOfferOpen(rs: Rides): bool = rs.rides.some(r => isGraceOffer(r))
+
+pure def graceMayOffer(rs: Rides, purpose: TripPurpose, calendarRef: str, pickupMin: int): bool =
+  purpose == MedicalAppointment and calendarRef != "" and pickupMin <= rs.clock + 3 * 1440 and not(graceOfferOpen(rs))
+
+pure def sometimesGraceOffersARide(rs: Rides): bool =
+  graceOfferOpen(rs)
+```
+
+### The fare shown is the ride service's own quote, and Susan is asked when it is over the limit
+
+A ride getting a price has no quote yet, and only a quote from a connected ride service moves it to quoted, with a fare, a fare range, the fare home, minutes until pickup, the service's quote reference and when the quote expires. The person sees "About $24" with the range, or "there and back" with both fares. A ride needs a caregiver's OK when she asked to be asked every time, or when the top of the fare range, with the fare home if the ride plans one, is over the rides limit. Discovered by the proof: without "a ride getting a price has no quote yet", a ride cancelled while getting a price could not be shown to have had its fare shown.
 
 ```quint
 pure def needsCoSign(rs: Rides, r: Ride, fareMaxCents: int, returnFareCents: int): bool =
-  rs.coSignAll or fareMaxCents + (if (r.returnMode == NoReturn) 0 else returnFareCents) > rs.fareCapCents
+  rs.askEveryTime or fareMaxCents + (if (r.returnMode == NoReturn) 0 else returnFareCents) > rs.fareCapCents
 
 pure def quoteFits(r: Ride, rs: Rides, provider: RideProvider, fareCents: int, fareMaxCents: int, returnFareCents: int, pickupEtaMin: int, quoteRef: str, expiresAt: int): bool =
   r.phase == Quoting and rs.vendors.contains(provider) and
@@ -304,17 +335,22 @@ pure def quoteRide(
 pure def isBookedPhase(p: RidePhase): bool =
   p == Requested or p == DriverAssigned or p == CarHere or p == OnTrip or p == Arrived
 
+pure def quoteShown(q: RideQuote, returnMode: ReturnMode): bool =
+  q.quoteRef != "" and q.fareCents > 0 and q.fareMaxCents >= q.fareCents and
+  (returnMode == NoReturn implies q.returnFareCents == 0) and
+  (returnMode != NoReturn implies q.returnFareCents > 0)
+
 pure def fareWasShown(r: Ride): bool =
-  (r.phase != Quoting and not(r.phase == Cancelled and r.quote.quoteRef == "")) implies
-    r.quote.quoteRef != "" and r.quote.fareCents > 0 and r.quote.fareMaxCents >= r.quote.fareCents
+  ((r.phase != Quoting and not(r.phase == Cancelled and r.quote.quoteRef == "")) implies quoteShown(r.quote, r.returnMode)) and
+  (r.phase == Quoting implies r.quote.quoteRef == "")
 
 pure def alwaysRequestedFareWasShown(rs: Rides): bool =
   rs.rides.every(r => fareWasShown(r))
 ```
 
-### Only the person's own tap, or a caregiver's in the Companion, books a ride
+### Only the person's own tap, or a caregiver's in the Companion, books a ride, and the ride home with it
 
-`dispatchOutbound` is the tap on Book ride. It needs a quoted ride whose quote has not expired and still fits its appointment. Grace and the ride service can never book it. When a co-sign is needed, the person's tap asks the caregiver instead, and only the caregiver's own tap books it. A ride home at a set time is booked by the same tap, which is recorded on the ride. Changed by the owner's decision of 2026-11-30 (DEC 21): before it, Grace's ride orchestrator could dispatch a ride at or under the fare limit with no tap at all.
+`bookRide` is the tap on Book ride. It needs a quoted ride whose quote has not expired and still fits its appointment. Grace and the ride service can never book it. When the caregiver's OK is needed, the person's tap ("Ask Susan to OK it") asks her instead, and the caregiver's own tap on Approve books it, because the person already chose. A ride home at a set time is booked with the ride service by the same tap, as its own ride picked up at that time from the appointment, at the fare home that was shown; a ride home "When I call for it" is agreed to by that tap and booked later. Changed by the owner's decision of 2026-11-30 (DEC 21): before it, Grace's ride orchestrator could dispatch a ride at or under the fare limit with no tap at all. Changed by the plan of 2026-12-03 (RI-2): before it, Grace sent the ride home at a set time herself when that time came, at the old price.
 
 ```quint
 pure def bookableNow(r: Ride, clock: int): bool =
@@ -339,34 +375,80 @@ pure def declineRide(rs: Rides, id: str, by: RideActor): Rides =
 pure def tapMayBook(r: Ride, clock: int, by: RideActor): bool =
   bookableNow(r, clock) and isRideTapper(by) and (r.coSignNeeded implies isRideCaregiver(by))
 
-pure def canDispatchOutbound(rs: Rides, id: str, by: RideActor): bool =
-  rs.rides.some(r => r.id == id and tapMayBook(r, rs.clock, by))
+pure def homeLegNeeded(r: Ride): bool =
+  r.leg == Outbound and r.returnMode == ReturnAt and r.rideHomeId == ""
 
-pure def dispatchOutbound(rs: Rides, id: str, by: RideActor): Rides =
-  { ...rs, rides: rs.rides.listMap(r =>
-      if (r.id == id and tapMayBook(r, rs.clock, by))
+pure def homeIdFits(rs: Rides, r: Ride, homeId: str): bool =
+  if (homeLegNeeded(r)) homeId != "" and homeId != r.id and not(hasRide(rs, homeId)) else homeId == ""
+
+pure def bookingFits(rs: Rides, r: Ride, id: str, homeId: str, by: RideActor): bool =
+  id != "" and r.id == id and tapMayBook(r, rs.clock, by) and homeIdFits(rs, r, homeId)
+
+pure def scheduledHomeFor(r: Ride, homeId: str, tap: Tapper): Ride =
+  { ...r,
+    id: homeId,
+    leg: RideHome,
+    returnOf: r.id,
+    pickup: r.destination,
+    destination: r.pickup,
+    whenMode: PickupAt,
+    whenMin: r.returnAtMin,
+    pickupMin: r.returnAtMin,
+    returnMode: NoReturn,
+    returnAtMin: 0,
+    phase: Requested,
+    quote: { ...r.quote, fareCents: r.quote.returnFareCents, fareMaxCents: r.quote.returnFareCents, returnFareCents: 0 },
+    driver: noDriver,
+    liveEtaMin: 0,
+    preparedByGrace: false,
+    caregiverDeclined: false,
+    requestedBy: tap,
+    returnAuthorizedBy: NoTap,
+    cancelledBy: NoTap,
+    vendorRef: "",
+    noCarCause: NotMissed,
+    noLongerFits: false,
+    rideHomeId: "",
+    attempts: 1,
+    endedAt: 0,
+    cancelFeeCents: 0 }
+
+pure def canBookRide(rs: Rides, id: str, homeId: str, by: RideActor): bool =
+  rs.rides.some(r => bookingFits(rs, r, id, homeId, by))
+
+pure def bookRide(rs: Rides, id: str, homeId: str, by: RideActor): Rides = {
+  val homes = rs.rides.select(r => bookingFits(rs, r, id, homeId, by) and homeLegNeeded(r)).listMap(r => scheduledHomeFor(r, homeId, tapOf(by)))
+  { ...rs,
+    rides: rs.rides.listMap(r =>
+      if (bookingFits(rs, r, id, homeId, by))
         { ...r,
           phase: Requested,
           requestedBy: tapOf(by),
-          returnAuthorizedBy: if (r.returnMode == ReturnAt) tapOf(by) else NoTap,
+          returnAuthorizedBy: if (r.returnMode == NoReturn) NoTap else tapOf(by),
+          rideHomeId: if (homeLegNeeded(r)) homeId else r.rideHomeId,
           caregiverDeclined: false,
           attempts: r.attempts + 1 }
-      else r) }
+      else r).concat(homes) }
+}
 
 pure def onlyATapBooked(r: Ride): bool =
   (isBookedPhase(r.phase) or r.phase == NoCarCame) implies r.requestedBy != NoTap
 
 pure def coSignedWhenNeeded(r: Ride): bool =
-  ((isBookedPhase(r.phase) or r.phase == NoCarCame) and r.coSignNeeded) implies r.requestedBy == CaregiverTap
+  ((isBookedPhase(r.phase) or r.phase == NoCarCame) and r.coSignNeeded) implies r.requestedBy == CaregiverInCompanion
+
+pure def returnAgreedByTheSameTap(r: Ride): bool =
+  (r.returnAuthorizedBy != NoTap implies r.returnMode != NoReturn and r.returnAuthorizedBy == r.requestedBy) and
+  ((r.returnMode != NoReturn and (isBookedPhase(r.phase) or r.phase == NoCarCame)) implies r.returnAuthorizedBy != NoTap)
 
 pure def alwaysOnlyATapBooksARide(rs: Rides): bool =
-  rs.rides.every(r => onlyATapBooked(r) and coSignedWhenNeeded(r) and r.attempts >= 0 and
-    (r.returnAuthorizedBy != NoTap implies r.returnMode == ReturnAt and r.requestedBy != NoTap))
+  rs.rides.every(r => onlyATapBooked(r) and coSignedWhenNeeded(r) and returnAgreedByTheSameTap(r) and r.attempts >= 0 and
+    ((isBookedPhase(r.phase) or r.phase == NoCarCame) implies r.attempts > 0))
 ```
 
-### A ride is cancelled only by a person's tap, never automatically
+### A ride is cancelled only by a person's tap, never automatically, and cancelling the ride there cancels the ride home
 
-The person or a caregiver can cancel a ride that has not picked her up yet, and a ride whose car never came. Nothing else cancels a ride: a moved appointment or an expired quote waits for a decision, because cancelling can cost a fee.
+The person or a caregiver can cancel a ride that has not picked her up yet, and a ride whose car never came; cancelling the ride there also cancels its ride home if that has not picked her up. Nothing else cancels a ride: a moved appointment or an expired quote waits for a decision, because cancelling can cost a fee. The fee is shown ("Cancel ride? Uber may charge $5.") only when the ride service reports one.
 
 ```quint
 pure def isCancellable(p: RidePhase): bool =
@@ -376,21 +458,32 @@ pure def isCancellable(p: RidePhase): bool =
 pure def canCancelRide(rs: Rides, id: str, by: RideActor): bool =
   isRideTapper(by) and rs.rides.some(r => r.id == id and isCancellable(r.phase))
 
-pure def cancelRide(rs: Rides, id: str, by: RideActor): Rides =
+pure def cancelRide(rs: Rides, id: str, by: RideActor): Rides = {
+  val going = rs.rides.some(r => r.id == id and isCancellable(r.phase))
   { ...rs, rides: rs.rides.listMap(r =>
-      if (r.id == id and isCancellable(r.phase)) { ...r, phase: Cancelled, cancelledBy: tapOf(by), liveEtaMin: 0 } else r) }
+      if (going and (r.id == id or (r.leg == RideHome and r.returnOf == id)) and isCancellable(r.phase))
+        { ...r, phase: Cancelled, cancelledBy: tapOf(by), liveEtaMin: 0 }
+      else r) }
+}
+
+pure def canReportCancelFee(rs: Rides, id: str, feeCents: int, by: RideActor): bool =
+  by == DriverWebhook and feeCents >= 0 and rs.rides.some(r => r.id == id and r.vendorRef != "" and isCancellable(r.phase))
+
+pure def reportCancelFee(rs: Rides, id: str, feeCents: int, by: RideActor): Rides =
+  { ...rs, rides: rs.rides.listMap(r =>
+      if (r.id == id and r.vendorRef != "" and isCancellable(r.phase)) { ...r, cancelFeeCents: feeCents } else r) }
 
 pure def alwaysCancelledOnlyByATap(rs: Rides): bool =
-  rs.rides.every(r => r.phase == Cancelled implies r.cancelledBy != NoTap)
+  rs.rides.every(r => (r.phase == Cancelled implies r.cancelledBy != NoTap) and r.cancelFeeCents >= 0)
 ```
 
-## Story: A caregiver co-signs a ride
+## Story: Susan approves a ride
 
-> As a caregiver, when my mother asks for a ride over the fare limit, I want to see the same ride she saw and book it with my own tap, or decline it so that she is told.
+> As Susan, when Margaret asks for a ride over the limit, I want to see the same ride she saw and book it with my own tap on Approve, or say not now so that she is told.
 
-### A caregiver's decline returns the ride to her with the decline shown
+### A caregiver's Not now returns the ride to her with that shown
 
-Declining a ride waiting for the caregiver returns it to quoted with the decline recorded, so the tablet can say the caregiver said no; nothing is booked. Asking again clears it. (The caregiver's own tap that books the ride is `dispatchOutbound`, above.)
+Not now on a ride waiting for the caregiver returns it to quoted with the decline recorded, so the tablet can say "Susan said not now"; nothing is booked. Asking again clears it. (The caregiver's own tap that books the ride is `bookRide`, above.)
 
 ```quint
 pure def declinedOnlyWhileQuoted(r: Ride): bool =
@@ -402,11 +495,11 @@ pure def alwaysDeclineLeavesTheRideUnbooked(rs: Rides): bool =
 
 ## Story: Ride day
 
-> As an older adult, on the day of my ride I want to see who is coming, in what car and how soon, and be told when the car is at the door, and I want none of that said before the ride service says it.
+> As Margaret, on the day of my ride I want to see who is coming, in what car and how soon, and be told when the car is at the door, and I want none of that said before the ride service says it.
 
-### The ride service's reports alone move a booked ride through the car coming, the car here, the trip and the arrival
+### The ride service's reports alone move a booked ride through booking, the car coming, the car here, the trip and the arrival
 
-After the person's tap, the ride service first accepts the request with its own reference. Then only its reports move the ride: a driver assigned (with first name, car and plate), the car at the door, picked up, dropped off, or no car (no driver found, or the driver cancelled). Grace never infers any of these from a time or an estimate.
+After the person's tap the ride shows "Booking your ride…" until the ride service accepts the request with its own reference, or refuses it ("Ride not booked"). Then only its reports move the ride: a driver assigned (with first name, car and plate), the car at the door, picked up, dropped off, or no car (no driver found, or the driver cancelled). Grace never infers any of these from a time or an estimate. The time a ride got there, or found no car, is kept so the card can show it for that day only.
 
 ```quint
 pure def vendorNextPhase(p: RidePhase, vendorEvent: VendorRideEvent): RidePhase =
@@ -416,6 +509,17 @@ pure def vendorNextPhase(p: RidePhase, vendorEvent: VendorRideEvent): RidePhase 
     | DroppedOff => if (p == OnTrip) Arrived else p
     | NoDriverFound => if (p == Requested or p == DriverAssigned or p == CarHere) NoCarCame else p
     | DriverCancelled => if (p == Requested or p == DriverAssigned or p == CarHere) NoCarCame else p
+    | RequestRefused => if (p == Requested) NoCarCame else p
+  }
+
+pure def noCarCauseOf(vendorEvent: VendorRideEvent, before: NoCarCause): NoCarCause =
+  match vendorEvent {
+    | NoDriverFound => NoDriverAvailable
+    | DriverCancelled => DriverWithdrew
+    | RequestRefused => ServiceRefused
+    | CarArrived => before
+    | PickedUp => before
+    | DroppedOff => before
   }
 
 pure def canAcceptRequest(rs: Rides, id: str, vendorRef: str, by: RideActor): bool =
@@ -440,7 +544,8 @@ pure def assignDriver(rs: Rides, id: str, firstName: str, carModel: str, plate: 
 
 pure def eventFits(r: Ride, vendorEvent: VendorRideEvent): bool =
   vendorNextPhase(r.phase, vendorEvent) != r.phase and
-  (vendorEvent == NoDriverFound or vendorEvent == DriverCancelled or r.vendorRef != "")
+  (if (vendorEvent == RequestRefused) r.vendorRef == ""
+   else (vendorEvent == NoDriverFound or vendorEvent == DriverCancelled or r.vendorRef != ""))
 
 pure def canReportRideEvent(rs: Rides, id: str, vendorEvent: VendorRideEvent, by: RideActor): bool =
   by == DriverWebhook and rs.rides.some(r => r.id == id and eventFits(r, vendorEvent))
@@ -451,7 +556,8 @@ pure def reportRideEvent(rs: Rides, id: str, vendorEvent: VendorRideEvent, by: R
         { ...r,
           phase: vendorNextPhase(r.phase, vendorEvent),
           liveEtaMin: if (vendorEvent == CarArrived or vendorEvent == PickedUp) r.liveEtaMin else 0,
-          driverCancelled: vendorEvent == DriverCancelled }
+          noCarCause: noCarCauseOf(vendorEvent, r.noCarCause),
+          endedAt: if (vendorEvent == CarArrived or vendorEvent == PickedUp) r.endedAt else rs.clock }
       else r) }
 
 pure def isVendorPhase(p: RidePhase): bool =
@@ -460,7 +566,7 @@ pure def isVendorPhase(p: RidePhase): bool =
 pure def liveRideIsKnown(r: Ride): bool =
   ((r.phase == DriverAssigned or r.phase == CarHere or r.phase == OnTrip or r.phase == Arrived) implies r.vendorRef != "") and
   ((r.phase == DriverAssigned or r.phase == CarHere or r.phase == OnTrip) implies r.driver.firstName != "" and r.driver.plate != "") and
-  r.liveEtaMin >= 0
+  r.liveEtaMin >= 0 and r.endedAt >= 0
 
 pure def alwaysLiveRideCameFromTheService(rs: Rides): bool =
   rs.rides.every(r => liveRideIsKnown(r))
@@ -472,23 +578,19 @@ pure def stepLivePhasesOnlyFromTheService(before: Rides, via: str, after: Rides)
 
 ## Story: The ride home
 
-> As an older adult, after my appointment I want a ride home, at the time I chose when I booked or when I say I am ready, and never one I did not ask for.
+> As Margaret, after my appointment I want to get home at the time I chose when I booked, or, if I chose "When I call for it", when I text the ride service or Susan sends it from her phone, and never in a car I did not ask for. The tablet is at home, so nothing about my ride home waits on it.
 
-### The ride home is requested by the tap that booked it, or by the person's or caregiver's own tap when she is ready
+### A ride home when she is ready is started by her text to the ride service, or gets a new price and a tap
 
-Once the outbound ride has arrived, its ride home is requested at most once, as its own ride from the appointment back home with the fare home that was shown. For a ride home at a set time, the tap that booked the outbound ride already asked for it, and Grace sends it once that time comes. For a ride home when she is ready, it takes the person's or caregiver's own tap, or the ride service's report that the rider said she is ready in its own text or call.
+For a ride home "When I call for it", once the ride there has arrived, the ride home is started at most once, as its own ride from the appointment back home. The ride service's report that she texted that she is ready books it at the fare home she was shown, on the tap that agreed to it. Otherwise the person's or a caregiver's tap starts it waiting for a new price, and it is booked like any ride, by a tap on Book ride or the caregiver's Approve. Grace never starts or books a ride home herself. Changed by the plan of 2026-12-03 (RI-2, RI-4): before it, Grace requested a ride home at a set time when it came due, and a tap requested a ride home at once at the old price.
 
 ```quint
-pure def homeIsDue(r: Ride, clock: int, by: RideActor): bool =
-  r.leg == Outbound and r.phase == Arrived and r.rideHomeId == "" and r.returnMode != NoReturn and
-  ((isRideTapper(by)) or
-   (by == DriverWebhook and r.returnMode == ReturnWhenReady) or
-   (by == RideOrchestrator and r.returnMode == ReturnAt and r.returnAuthorizedBy != NoTap and clock >= r.returnAtMin))
+pure def homeIsDue(r: Ride, by: RideActor): bool =
+  r.leg == Outbound and r.phase == Arrived and r.rideHomeId == "" and r.returnMode == ReturnWhenReady and
+  (isRideTapper(by) or by == DriverWebhook)
 
-pure def homeTapOf(r: Ride, by: RideActor): RideTap =
-  if (isRideTapper(by)) tapOf(by) else if (by == DriverWebhook) PersonTap else r.returnAuthorizedBy
-
-pure def rideHomeFor(r: Ride, homeId: str, by: RideActor): Ride =
+pure def whenReadyHomeFor(r: Ride, homeId: str, clock: int, by: RideActor): Ride = {
+  val texted = by == DriverWebhook
   { ...r,
     id: homeId,
     leg: RideHome,
@@ -496,37 +598,42 @@ pure def rideHomeFor(r: Ride, homeId: str, by: RideActor): Ride =
     pickup: r.destination,
     destination: r.pickup,
     whenMode: Now,
+    whenMin: clock,
+    pickupMin: clock,
     returnMode: NoReturn,
     returnAtMin: 0,
-    phase: Requested,
-    quote: { ...r.quote, fareCents: r.quote.returnFareCents, fareMaxCents: r.quote.returnFareCents, returnFareCents: 0 },
+    phase: if (texted) Requested else Quoting,
+    quote: if (texted) { ...r.quote, fareCents: r.quote.returnFareCents, fareMaxCents: r.quote.returnFareCents, returnFareCents: 0 } else noQuote,
     driver: noDriver,
     liveEtaMin: 0,
     preparedByGrace: false,
-    coSignNeeded: false,
+    coSignNeeded: if (texted) r.coSignNeeded else false,
     caregiverDeclined: false,
-    requestedBy: homeTapOf(r, by),
+    requestedBy: if (texted) r.returnAuthorizedBy else NoTap,
     returnAuthorizedBy: NoTap,
     cancelledBy: NoTap,
     vendorRef: "",
-    driverCancelled: false,
+    noCarCause: NotMissed,
     noLongerFits: false,
     rideHomeId: "",
-    attempts: 1 }
+    attempts: if (texted) 1 else 0,
+    endedAt: 0,
+    cancelFeeCents: 0 }
+}
 
 pure def canTriggerReadyToGoHome(rs: Rides, id: str, homeId: str, by: RideActor): bool =
-  homeId != "" and not(hasRide(rs, homeId)) and rs.rides.some(r => r.id == id and homeIsDue(r, rs.clock, by))
+  id != "" and homeId != "" and not(hasRide(rs, homeId)) and rs.rides.some(r => r.id == id and homeIsDue(r, by))
 
 pure def triggerReadyToGoHome(rs: Rides, id: str, homeId: str, by: RideActor): Rides = {
-  val home = rs.rides.select(r => r.id == id and homeIsDue(r, rs.clock, by)).listMap(r => rideHomeFor(r, homeId, by))
+  val home = rs.rides.select(r => r.id == id and homeIsDue(r, by)).listMap(r => whenReadyHomeFor(r, homeId, rs.clock, by))
   { ...rs,
-    rides: rs.rides.listMap(r => if (r.id == id and homeIsDue(r, rs.clock, by)) { ...r, rideHomeId: homeId } else r).concat(home) }
+    rides: rs.rides.listMap(r => if (r.id == id and homeIsDue(r, by)) { ...r, rideHomeId: homeId } else r).concat(home) }
 }
 
 pure def homeLegIsLinked(r: Ride): bool =
-  (r.leg == RideHome implies r.returnOf != "" and r.returnMode == NoReturn and r.rideHomeId == "") and
+  (r.leg == RideHome implies r.returnOf != "" and r.returnMode == NoReturn and r.rideHomeId == "" and not(r.preparedByGrace)) and
   (r.leg == Outbound implies r.returnOf == "") and
-  (r.rideHomeId != "" implies r.leg == Outbound and r.phase == Arrived and r.returnMode != NoReturn)
+  (r.rideHomeId != "" implies r.leg == Outbound and r.returnMode != NoReturn and r.attempts > 0)
 
 pure def alwaysRideHomeFollowsTheArrival(rs: Rides): bool =
   rs.rides.every(r => homeLegIsLinked(r))
@@ -534,11 +641,11 @@ pure def alwaysRideHomeFollowsTheArrival(rs: Rides): bool =
 
 ## Story: No car came
 
-> As an older adult, when no car comes or the driver cancels, I want to be told plainly, see a new price, and decide myself whether to try again.
+> As Margaret, when the ride service cannot take my ride, no car comes or the driver cancels, I want to be told plainly, see a new price ("Get another car · $26"), and decide myself whether to try again.
 
 ### After no car came Grace may fetch a new price, and trying again is a new tap
 
-When the ride service reports no driver or a cancelled driver, the ride shows that no car came. Grace may re-quote it, from the same service or the second one, which clears the old booking and leaves it waiting for a price; it is booked again only by a new tap. Grace also re-quotes a quote that expired or a ride that no longer fits its appointment, with the new time. Changed by DEC 21: before it, failover moved a stalled ride straight to the next provider and dispatched it.
+When the ride service refuses the request, reports no driver or reports that the driver cancelled, the ride shows "Ride not booked" or "No car came", with the cause kept. Grace may re-quote it, from the same service or the second one, which clears the old booking and leaves it waiting for a price; it is booked again only by a new tap. Grace also re-quotes a quote that expired or a ride that no longer fits its appointment, with the new time. Changed by DEC 21: before it, failover moved a stalled ride straight to the next provider and dispatched it.
 
 ```quint
 pure def mayRequote(r: Ride, clock: int): bool =
@@ -568,8 +675,10 @@ pure def requoteRide(rs: Rides, id: str, whenMin: int, by: RideActor): Rides =
           requestedBy: NoTap,
           returnAuthorizedBy: NoTap,
           vendorRef: "",
-          driverCancelled: false,
-          noLongerFits: false }
+          noCarCause: NotMissed,
+          noLongerFits: false,
+          endedAt: 0,
+          cancelFeeCents: 0 }
       else r) }
 
 pure def canAdvanceRideClock(rs: Rides, minutes: int, by: RideActor): bool =
@@ -579,7 +688,8 @@ pure def advanceRideClock(rs: Rides, minutes: int, by: RideActor): Rides =
   { ...rs, clock: rs.clock + minutes }
 
 pure def noCarIsNeverSuccess(r: Ride): bool =
-  r.driverCancelled implies r.phase == NoCarCame or r.phase == Cancelled
+  (r.phase == NoCarCame implies r.noCarCause != NotMissed) and
+  (r.noCarCause != NotMissed implies (r.phase == NoCarCame or r.phase == Cancelled))
 
 pure def alwaysNoCarCameIsShownAsIs(rs: Rides): bool =
   rs.rides.every(r => noCarIsNeverSuccess(r))
@@ -587,11 +697,11 @@ pure def alwaysNoCarCameIsShownAsIs(rs: Rides): bool =
 
 ## Story: The appointment moved
 
-> As an older adult, when my appointment moves or is cancelled, I want Grace to tell me my ride no longer fits and let me change the time or cancel it, without changing anything on her own.
+> As Margaret, when my appointment moves or is cancelled, I want Grace to tell me my ride no longer fits and let me change the time or cancel it, without changing anything on her own.
 
 ### A moved appointment flags its rides and changes nothing else
 
-When the linked calendar appointment moves or is deleted, Grace flags each of its rides that has not picked the person up yet as no longer fitting. The ride keeps its phase: a booked ride stays booked until a person cancels it, and a quoted one cannot be booked until Grace re-quotes it with the new time.
+When the linked calendar appointment moves or is deleted, Grace flags each of its rides that has not picked the person up yet, the ride home included, as no longer fitting. The ride keeps its phase: a booked ride stays booked until a person cancels it, and a quoted one cannot be booked until Grace re-quotes it with the new time.
 
 ```quint
 pure def mayNoLongerFit(r: Ride, calendarRef: str): bool =
@@ -613,52 +723,70 @@ pure def alwaysOnlyLinkedRidesStopFitting(rs: Rides): bool =
 
 ## Story: See my ride on Home and on my calendar
 
-> As an older adult, I want the Rides card on Home to show the one ride that matters now, in plain words, and each appointment to show the ride booked for it.
+> As Margaret, I want the Rides card on Home to show the one ride that matters now, in plain words, never a ride from another day, and each appointment to show the ride booked for it.
 
-### The Home card shows the most urgent ride, and each appointment shows its own ride
+### The Home card shows the most urgent ride under way, or one that ended today
 
-The card shows, most urgent first: the car at the door, no car came, a ride that no longer fits, waiting for the caregiver, the caregiver said no, on the way, a car coming, a booked ride, there, Grace's offer and getting a price. With nothing to show it says there is no ride, and before set-up it says rides are not set up. An appointment's ride is the latest of its outbound rides that is not cancelled.
+The card shows, most urgent first, and never a booked line before the ride service accepted: "Your car is here", "No car came", "Ride not booked", a ride that no longer fits, "Waiting for Susan", "Susan said not now", "On the way · there 9:52 am", "Car in 6 min", "Booking your ride…", a booked ride ("Friday 9:20 am · Dr. Patel"), "Got there 9:48 am", and an offer whose pickup has not passed ("Ride to Dr. Patel? Friday 9:20 am"). "Got there", "No car came" and "Ride not booked" show only on the day they happened. With nothing to show it says "No rides booked" with "Ask Grace for a ride.", and before set-up "Not set up" with "Susan can set this up from her phone." An appointment's ride is the latest of its rides there that is not cancelled.
 
 ```quint
 type RideGlanceKind =
-  GlanceNotSetUp | GlanceIdle | GlanceGettingPrice | GlanceOffer | GlanceArrived | GlanceBooked | GlanceCarComing
-  | GlanceOnTheWay | GlanceCaregiverSaidNo | GlanceWaitingForCaregiver | GlanceDoesNotFit | GlanceNoCar | GlanceCarHere
+  GlanceNotSetUp | GlanceIdle | GlanceOffer | GlanceArrived | GlanceBooked | GlanceBooking | GlanceCarComing
+  | GlanceOnTheWay | GlanceCaregiverSaidNo | GlanceWaitingForCaregiver | GlanceDoesNotFit | GlanceNotBooked | GlanceNoCar | GlanceCarHere
 type RideGlance = { kind: RideGlanceKind, rideId: str, minutes: int, rank: int }
 
-pure def glanceOf(r: Ride): RideGlance =
-  if (r.phase == CarHere) { kind: GlanceCarHere, rideId: r.id, minutes: 0, rank: 12 }
-  else if (r.phase == NoCarCame) { kind: GlanceNoCar, rideId: r.id, minutes: 0, rank: 11 }
-  else if (r.noLongerFits and r.phase != Cancelled) { kind: GlanceDoesNotFit, rideId: r.id, minutes: r.pickupMin, rank: 10 }
+pure val idleGlance: RideGlance = { kind: GlanceIdle, rideId: "", minutes: 0, rank: 0 }
+
+pure def sameDay(a: int, b: int): bool = a / 1440 == b / 1440
+
+pure def isUnderWay(p: RidePhase): bool =
+  isOfferPhase(p) or p == Requested or p == DriverAssigned or p == CarHere or p == OnTrip
+
+pure def glanceOf(r: Ride, clock: int): RideGlance =
+  if (r.phase == CarHere) { kind: GlanceCarHere, rideId: r.id, minutes: 0, rank: 13 }
+  else if (r.phase == NoCarCame and sameDay(r.endedAt, clock) and r.noCarCause != ServiceRefused) { kind: GlanceNoCar, rideId: r.id, minutes: 0, rank: 12 }
+  else if (r.phase == NoCarCame and sameDay(r.endedAt, clock)) { kind: GlanceNotBooked, rideId: r.id, minutes: 0, rank: 11 }
+  else if (r.noLongerFits and isUnderWay(r.phase)) { kind: GlanceDoesNotFit, rideId: r.id, minutes: r.pickupMin, rank: 10 }
   else if (r.phase == AwaitingCoSign) { kind: GlanceWaitingForCaregiver, rideId: r.id, minutes: r.pickupMin, rank: 9 }
   else if (r.phase == Quoted and r.caregiverDeclined) { kind: GlanceCaregiverSaidNo, rideId: r.id, minutes: 0, rank: 8 }
   else if (r.phase == OnTrip) { kind: GlanceOnTheWay, rideId: r.id, minutes: r.liveEtaMin, rank: 7 }
   else if (r.phase == DriverAssigned) { kind: GlanceCarComing, rideId: r.id, minutes: r.liveEtaMin, rank: 6 }
-  else if (r.phase == Requested) { kind: GlanceBooked, rideId: r.id, minutes: r.pickupMin, rank: 5 }
-  else if (r.phase == Arrived) { kind: GlanceArrived, rideId: r.id, minutes: 0, rank: 4 }
-  else if (r.phase == Quoted) { kind: GlanceOffer, rideId: r.id, minutes: r.pickupMin, rank: 3 }
-  else if (r.phase == Quoting) { kind: GlanceGettingPrice, rideId: r.id, minutes: r.pickupMin, rank: 2 }
-  else { kind: GlanceIdle, rideId: "", minutes: 0, rank: 0 }
+  else if (r.phase == Requested and r.vendorRef == "") { kind: GlanceBooking, rideId: r.id, minutes: r.pickupMin, rank: 5 }
+  else if (r.phase == Requested) { kind: GlanceBooked, rideId: r.id, minutes: r.pickupMin, rank: 4 }
+  else if (r.phase == Arrived and sameDay(r.endedAt, clock)) { kind: GlanceArrived, rideId: r.id, minutes: r.endedAt, rank: 3 }
+  else if ((r.phase == Quoted or r.phase == Quoting) and r.pickupMin >= clock) { kind: GlanceOffer, rideId: r.id, minutes: r.pickupMin, rank: 2 }
+  else idleGlance
 
 pure def rideGlance(rs: Rides): RideGlance =
   if (not(ridesSetUp(rs))) { kind: GlanceNotSetUp, rideId: "", minutes: 0, rank: 0 }
-  else rs.rides.foldl({ kind: GlanceIdle, rideId: "", minutes: 0, rank: 0 }, (best, r) =>
-    if (glanceOf(r).rank > best.rank) glanceOf(r) else best)
+  else rs.rides.foldl(idleGlance, (best, r) =>
+    if (glanceOf(r, rs.clock).rank > best.rank) glanceOf(r, rs.clock) else best)
 
 pure def rideForEvent(rs: Rides, calendarRef: str): str =
   rs.rides.foldl("", (found, r) =>
     if (calendarRef != "" and r.calendarRef == calendarRef and r.leg == Outbound and r.phase != Cancelled) r.id else found)
 
+pure def cardLineIsCurrent(r: Ride, clock: int): bool =
+  (glanceOf(r, clock).rank > 0 implies (isUnderWay(r.phase) or sameDay(r.endedAt, clock))) and
+  (glanceOf(r, clock).kind == GlanceBooked implies r.vendorRef != "")
+
+pure def alwaysCardShowsOnlyARideUnderWayOrToday(rs: Rides): bool =
+  rs.rides.every(r => cardLineIsCurrent(r, rs.clock))
+
 pure def sometimesHomeShowsTheCarAtTheDoor(rs: Rides): bool =
   rideGlance(rs).kind == GlanceCarHere
+
+pure def sometimesHomeShowsBookingBeforeTheServiceAccepts(rs: Rides): bool =
+  rideGlance(rs).kind == GlanceBooking
 ```
 
-## Rides people book, co-sign, ride home in, retry and cancel are all reachable
+## Rides people book, approve, ride home in, retry and cancel are all reachable
 
 ### Each kind of ride is reachable
 
 ```quint
 pure val idValues = Set("ride-1", "ride-2")
-pure val homeIdValues = Set("ride-1-home")
+pure val homeIdValues = Set("", "ride-1-home")
 pure val destinationValues = Set("Dr. Patel")
 pure val calendarRefValues = Set("", "evt-patel")
 pure val whenMinValues = Set(600, 660)
@@ -678,19 +806,29 @@ pure val firstNameValues = Set("Maria")
 pure val carModelValues = Set("Silver Camry")
 pure val plateValues = Set("7KLM204")
 pure val etaMinValues = Set(6)
-pure val minutesValues = Set(30, 700)
+pure val feeCentsValues = Set(500)
+pure val minutesValues = Set(30, 700, 1440)
 
 pure def sometimesPersonBookedRideArrives(rs: Rides): bool =
-  rs.rides.some(r => r.phase == Arrived and r.requestedBy == PersonTap and r.preparedByGrace)
+  rs.rides.some(r => r.phase == Arrived and r.requestedBy == PersonOnTablet and r.preparedByGrace)
 
 pure def sometimesCoSignedRideArrives(rs: Rides): bool =
-  rs.rides.some(r => r.phase == Arrived and r.coSignNeeded and r.requestedBy == CaregiverTap)
+  rs.rides.some(r => r.phase == Arrived and r.coSignNeeded and r.requestedBy == CaregiverInCompanion)
 
-pure def sometimesRideHomeRequestedWhenReady(rs: Rides): bool =
-  rs.rides.some(r => r.leg == RideHome and r.phase == Requested and r.requestedBy == PersonTap)
+pure def sometimesRideHomeBookedAtTheSameTap(rs: Rides): bool =
+  rs.rides.some(r => r.leg == RideHome and r.phase == Requested and r.whenMode == PickupAt and r.requestedBy == PersonOnTablet)
+
+pure def sometimesRideHomeStartedByHerText(rs: Rides): bool =
+  rs.rides.some(r => r.leg == RideHome and r.phase == Requested and r.whenMode == Now)
+
+pure def sometimesRideHomeWaitsForANewPrice(rs: Rides): bool =
+  rs.rides.some(r => r.leg == RideHome and r.phase == Quoting)
 
 pure def sometimesNoCarRetriedWithANewTap(rs: Rides): bool =
   rs.rides.some(r => r.attempts > 1 and r.phase == Requested)
+
+pure def sometimesServiceRefusedTheRide(rs: Rides): bool =
+  rideGlance(rs).kind == GlanceNotBooked
 
 pure def sometimesCaregiverDeclined(rs: Rides): bool =
   rs.rides.some(r => r.caregiverDeclined)
@@ -698,14 +836,18 @@ pure def sometimesCaregiverDeclined(rs: Rides): bool =
 pure def sometimesRideNoLongerFits(rs: Rides): bool =
   rs.rides.some(r => r.noLongerFits and r.phase == Requested)
 
-pure def sometimesRideCancelledByTap(rs: Rides): bool =
-  rs.rides.some(r => r.phase == Cancelled and r.cancelledBy == PersonTap)
+pure def sometimesRideAndRideHomeCancelledByTap(rs: Rides): bool =
+  rs.rides.some(r => r.phase == Cancelled and r.cancelledBy == PersonOnTablet and r.leg == RideHome)
+
+pure def sometimesArrivalLeftTheCardNextDay(rs: Rides): bool =
+  rs.rides.some(r => r.phase == Arrived) and rideGlance(rs).kind == GlanceIdle
 
 pure val eval_witness_sometimesPersonBookedRideArrives = (
   ("setUpRideVendor", UberHealth, PrimaryCaregiver),
+  ("configureRides", 5000, false, Standard, MobilePhone, PrimaryCaregiver),
   ("prepareRide", "ride-1", MedicalAppointment, "Dr. Patel", "evt-patel", ArriveBy, 600, 20, ReturnWhenReady, 720, "Side door, walker", "Cardiology follow-up", RideOrchestrator),
   ("quoteRide", "ride-1", UberHealth, 2400, 2600, 1200, 6, "uh-est-1", 900, RideOrchestrator),
-  ("dispatchOutbound", "ride-1", SeniorOwner),
+  ("bookRide", "ride-1", "", SeniorOwner),
   ("acceptRequest", "ride-1", "uh-trip-9", DriverWebhook),
   ("assignDriver", "ride-1", "Maria", "Silver Camry", "7KLM204", 6, DriverWebhook),
   ("reportRideEvent", "ride-1", CarArrived, DriverWebhook),
@@ -715,53 +857,96 @@ pure val eval_witness_sometimesPersonBookedRideArrives = (
 
 pure val eval_witness_sometimesHomeShowsTheCarAtTheDoor = (
   ("setUpRideVendor", UberHealth, PrimaryCaregiver),
-  ("prepareRide", "ride-1", MedicalAppointment, "Dr. Patel", "evt-patel", ArriveBy, 600, 20, ReturnWhenReady, 720, "Side door, walker", "Cardiology follow-up", RideOrchestrator),
+  ("configureRides", 5000, false, Standard, Landline, PrimaryCaregiver),
+  ("prepareRide", "ride-1", MedicalAppointment, "Dr. Patel", "evt-patel", ArriveBy, 600, 20, ReturnAt, 720, "Side door, walker", "Cardiology follow-up", RideOrchestrator),
   ("quoteRide", "ride-1", UberHealth, 2400, 2600, 1200, 6, "uh-est-1", 900, RideOrchestrator),
-  ("dispatchOutbound", "ride-1", SeniorOwner),
+  ("bookRide", "ride-1", "ride-1-home", SeniorOwner),
   ("acceptRequest", "ride-1", "uh-trip-9", DriverWebhook),
   ("assignDriver", "ride-1", "Maria", "Silver Camry", "7KLM204", 6, DriverWebhook),
   ("reportRideEvent", "ride-1", CarArrived, DriverWebhook)
 )
 
+pure val eval_witness_sometimesHomeShowsBookingBeforeTheServiceAccepts = (
+  ("setUpRideVendor", UberHealth, PrimaryCaregiver),
+  ("configureRides", 5000, false, Standard, Landline, PrimaryCaregiver),
+  ("prepareRide", "ride-1", Errand, "Dr. Patel", "", Now, 600, 20, NoReturn, 720, "Side door, walker", "Cardiology follow-up", SeniorOwner),
+  ("quoteRide", "ride-1", UberHealth, 2400, 2600, 0, 6, "uh-est-1", 900, RideOrchestrator),
+  ("bookRide", "ride-1", "", SeniorOwner)
+)
+
 pure val eval_witness_sometimesCoSignedRideArrives = (
   ("setUpRideVendor", UberHealth, PrimaryCaregiver),
+  ("configureRides", 5000, false, Standard, MobilePhone, PrimaryCaregiver),
   ("prepareRide", "ride-1", MedicalAppointment, "Dr. Patel", "evt-patel", ArriveBy, 600, 20, ReturnWhenReady, 720, "Side door, walker", "Cardiology follow-up", SeniorOwner),
   ("quoteRide", "ride-1", UberHealth, 6200, 6800, 1200, 6, "uh-est-1", 900, RideOrchestrator),
   ("askCaregiverToBook", "ride-1", SeniorOwner),
-  ("dispatchOutbound", "ride-1", PrimaryCaregiver),
+  ("bookRide", "ride-1", "", PrimaryCaregiver),
   ("acceptRequest", "ride-1", "uh-trip-9", DriverWebhook),
   ("assignDriver", "ride-1", "Maria", "Silver Camry", "7KLM204", 6, DriverWebhook),
   ("reportRideEvent", "ride-1", PickedUp, DriverWebhook),
   ("reportRideEvent", "ride-1", DroppedOff, DriverWebhook)
 )
 
-pure val eval_witness_sometimesRideHomeRequestedWhenReady = (
+pure val eval_witness_sometimesRideHomeBookedAtTheSameTap = (
   ("setUpRideVendor", UberHealth, PrimaryCaregiver),
+  ("configureRides", 5000, false, Standard, Landline, PrimaryCaregiver),
+  ("prepareRide", "ride-1", MedicalAppointment, "Dr. Patel", "evt-patel", ArriveBy, 600, 20, ReturnAt, 720, "Side door, walker", "Cardiology follow-up", RideOrchestrator),
+  ("quoteRide", "ride-1", UberHealth, 2400, 2600, 1200, 6, "uh-est-1", 900, RideOrchestrator),
+  ("bookRide", "ride-1", "ride-1-home", SeniorOwner)
+)
+
+pure val eval_witness_sometimesRideHomeStartedByHerText = (
+  ("setUpRideVendor", UberHealth, PrimaryCaregiver),
+  ("configureRides", 5000, false, Standard, MobilePhone, PrimaryCaregiver),
   ("prepareRide", "ride-1", MedicalAppointment, "Dr. Patel", "evt-patel", ArriveBy, 600, 20, ReturnWhenReady, 720, "Side door, walker", "Cardiology follow-up", RideOrchestrator),
   ("quoteRide", "ride-1", UberHealth, 2400, 2600, 1200, 6, "uh-est-1", 900, RideOrchestrator),
-  ("dispatchOutbound", "ride-1", SeniorOwner),
+  ("bookRide", "ride-1", "", SeniorOwner),
   ("acceptRequest", "ride-1", "uh-trip-9", DriverWebhook),
   ("assignDriver", "ride-1", "Maria", "Silver Camry", "7KLM204", 6, DriverWebhook),
   ("reportRideEvent", "ride-1", PickedUp, DriverWebhook),
   ("reportRideEvent", "ride-1", DroppedOff, DriverWebhook),
-  ("triggerReadyToGoHome", "ride-1", "ride-1-home", SeniorOwner)
+  ("triggerReadyToGoHome", "ride-1", "ride-1-home", DriverWebhook)
+)
+
+pure val eval_witness_sometimesRideHomeWaitsForANewPrice = (
+  ("setUpRideVendor", UberHealth, PrimaryCaregiver),
+  ("configureRides", 5000, false, Standard, MobilePhone, PrimaryCaregiver),
+  ("prepareRide", "ride-1", MedicalAppointment, "Dr. Patel", "evt-patel", ArriveBy, 600, 20, ReturnWhenReady, 720, "Side door, walker", "Cardiology follow-up", RideOrchestrator),
+  ("quoteRide", "ride-1", UberHealth, 2400, 2600, 1200, 6, "uh-est-1", 900, RideOrchestrator),
+  ("bookRide", "ride-1", "", SeniorOwner),
+  ("acceptRequest", "ride-1", "uh-trip-9", DriverWebhook),
+  ("assignDriver", "ride-1", "Maria", "Silver Camry", "7KLM204", 6, DriverWebhook),
+  ("reportRideEvent", "ride-1", PickedUp, DriverWebhook),
+  ("reportRideEvent", "ride-1", DroppedOff, DriverWebhook),
+  ("triggerReadyToGoHome", "ride-1", "ride-1-home", PrimaryCaregiver)
 )
 
 pure val eval_witness_sometimesNoCarRetriedWithANewTap = (
   ("setUpRideVendor", UberHealth, PrimaryCaregiver),
   ("setUpRideVendor", LyftConcierge, PrimaryCaregiver),
+  ("configureRides", 5000, false, Standard, Landline, PrimaryCaregiver),
   ("prepareRide", "ride-1", Errand, "Dr. Patel", "", Now, 600, 20, NoReturn, 720, "Side door, walker", "Cardiology follow-up", SeniorOwner),
   ("quoteRide", "ride-1", UberHealth, 2400, 2600, 0, 6, "uh-est-1", 900, RideOrchestrator),
-  ("dispatchOutbound", "ride-1", SeniorOwner),
+  ("bookRide", "ride-1", "", SeniorOwner),
   ("reportRideEvent", "ride-1", NoDriverFound, DriverWebhook),
   ("requoteRide", "ride-1", 600, RideOrchestrator),
   ("quoteRide", "ride-1", LyftConcierge, 2400, 2600, 0, 6, "uh-est-1", 900, RideOrchestrator),
-  ("dispatchOutbound", "ride-1", SeniorOwner)
+  ("bookRide", "ride-1", "", SeniorOwner)
+)
+
+pure val eval_witness_sometimesServiceRefusedTheRide = (
+  ("setUpRideVendor", UberHealth, PrimaryCaregiver),
+  ("configureRides", 5000, false, Standard, Landline, PrimaryCaregiver),
+  ("prepareRide", "ride-1", Errand, "Dr. Patel", "", Now, 600, 20, NoReturn, 720, "Side door, walker", "Cardiology follow-up", SeniorOwner),
+  ("quoteRide", "ride-1", UberHealth, 2400, 2600, 0, 6, "uh-est-1", 900, RideOrchestrator),
+  ("bookRide", "ride-1", "", SeniorOwner),
+  ("reportRideEvent", "ride-1", RequestRefused, DriverWebhook)
 )
 
 pure val eval_witness_sometimesCaregiverDeclined = (
   ("setUpRideVendor", UberHealth, PrimaryCaregiver),
-  ("prepareRide", "ride-1", MedicalAppointment, "Dr. Patel", "evt-patel", ArriveBy, 600, 20, ReturnWhenReady, 720, "Side door, walker", "Cardiology follow-up", SeniorOwner),
+  ("configureRides", 5000, false, Standard, Landline, PrimaryCaregiver),
+  ("prepareRide", "ride-1", MedicalAppointment, "Dr. Patel", "evt-patel", ArriveBy, 600, 20, ReturnAt, 720, "Side door, walker", "Cardiology follow-up", SeniorOwner),
   ("quoteRide", "ride-1", UberHealth, 6200, 6800, 1200, 6, "uh-est-1", 900, RideOrchestrator),
   ("askCaregiverToBook", "ride-1", SeniorOwner),
   ("declineRide", "ride-1", PrimaryCaregiver)
@@ -769,24 +954,52 @@ pure val eval_witness_sometimesCaregiverDeclined = (
 
 pure val eval_witness_sometimesRideNoLongerFits = (
   ("setUpRideVendor", UberHealth, PrimaryCaregiver),
-  ("prepareRide", "ride-1", MedicalAppointment, "Dr. Patel", "evt-patel", ArriveBy, 600, 20, ReturnWhenReady, 720, "Side door, walker", "Cardiology follow-up", RideOrchestrator),
+  ("configureRides", 5000, false, Standard, Landline, PrimaryCaregiver),
+  ("prepareRide", "ride-1", MedicalAppointment, "Dr. Patel", "evt-patel", ArriveBy, 600, 20, ReturnAt, 720, "Side door, walker", "Cardiology follow-up", RideOrchestrator),
   ("quoteRide", "ride-1", UberHealth, 2400, 2600, 1200, 6, "uh-est-1", 900, RideOrchestrator),
-  ("dispatchOutbound", "ride-1", SeniorOwner),
+  ("bookRide", "ride-1", "ride-1-home", SeniorOwner),
   ("markNoLongerFits", "evt-patel", RideOrchestrator)
 )
 
-pure val eval_witness_sometimesRideCancelledByTap = (
+pure val eval_witness_sometimesRideAndRideHomeCancelledByTap = (
   ("setUpRideVendor", UberHealth, PrimaryCaregiver),
-  ("prepareRide", "ride-1", Errand, "Dr. Patel", "", Now, 600, 20, NoReturn, 720, "Side door, walker", "Cardiology follow-up", SeniorOwner),
+  ("configureRides", 5000, false, Standard, Landline, PrimaryCaregiver),
+  ("prepareRide", "ride-1", MedicalAppointment, "Dr. Patel", "evt-patel", ArriveBy, 600, 20, ReturnAt, 720, "Side door, walker", "Cardiology follow-up", SeniorOwner),
+  ("quoteRide", "ride-1", UberHealth, 2400, 2600, 1200, 6, "uh-est-1", 900, RideOrchestrator),
+  ("bookRide", "ride-1", "ride-1-home", SeniorOwner),
   ("cancelRide", "ride-1", SeniorOwner)
+)
+
+pure val eval_witness_sometimesArrivalLeftTheCardNextDay = (
+  ("setUpRideVendor", UberHealth, PrimaryCaregiver),
+  ("configureRides", 5000, false, Standard, Landline, PrimaryCaregiver),
+  ("prepareRide", "ride-1", Errand, "Dr. Patel", "", Now, 600, 20, NoReturn, 720, "Side door, walker", "Cardiology follow-up", SeniorOwner),
+  ("quoteRide", "ride-1", UberHealth, 2400, 2600, 0, 6, "uh-est-1", 900, RideOrchestrator),
+  ("bookRide", "ride-1", "", SeniorOwner),
+  ("acceptRequest", "ride-1", "uh-trip-9", DriverWebhook),
+  ("assignDriver", "ride-1", "Maria", "Silver Camry", "7KLM204", 6, DriverWebhook),
+  ("reportRideEvent", "ride-1", PickedUp, DriverWebhook),
+  ("reportRideEvent", "ride-1", DroppedOff, DriverWebhook),
+  ("advanceRideClock", 1440, RideOrchestrator)
 )
 
 pure val eval_witness_canRequoteRide = (
   ("setUpRideVendor", UberHealth, PrimaryCaregiver),
+  ("configureRides", 5000, false, Standard, Landline, PrimaryCaregiver),
   ("prepareRide", "ride-1", Errand, "Dr. Patel", "", Now, 600, 20, NoReturn, 720, "Side door, walker", "Cardiology follow-up", SeniorOwner),
   ("quoteRide", "ride-1", UberHealth, 2400, 2600, 0, 6, "uh-est-1", 900, RideOrchestrator),
-  ("dispatchOutbound", "ride-1", SeniorOwner),
+  ("bookRide", "ride-1", "", SeniorOwner),
   ("reportRideEvent", "ride-1", DriverCancelled, DriverWebhook),
   ("requoteRide", "ride-1", 600, RideOrchestrator)
+)
+
+pure val eval_witness_canReportCancelFee = (
+  ("setUpRideVendor", UberHealth, PrimaryCaregiver),
+  ("configureRides", 5000, false, Standard, Landline, PrimaryCaregiver),
+  ("prepareRide", "ride-1", Errand, "Dr. Patel", "", Now, 600, 20, NoReturn, 720, "Side door, walker", "Cardiology follow-up", SeniorOwner),
+  ("quoteRide", "ride-1", UberHealth, 2400, 2600, 0, 6, "uh-est-1", 900, RideOrchestrator),
+  ("bookRide", "ride-1", "", SeniorOwner),
+  ("acceptRequest", "ride-1", "uh-trip-9", DriverWebhook),
+  ("reportCancelFee", "ride-1", 500, DriverWebhook)
 )
 ```

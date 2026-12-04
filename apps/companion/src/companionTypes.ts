@@ -1,5 +1,4 @@
-// spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"; spec/companion/servicesHub.md, "Story: Track active concierge requests and inspect itemized quotes"; spec/companion/sharedCalendar.md, "Story: Share events with Tell Senior announcements, transport inference and delivery receipts"
-import type { ServiceDomain } from "../gen/companion__servicesHub.ts";
+// spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"; spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"
 import type { CarePlanMode, DigestActor } from "../gen/companion__todayDigest.ts";
 
 export type CaregiverRole = Exclude<DigestActor, "SeniorOwner" | "TabletHost" | "CloudRelay">;
@@ -9,10 +8,6 @@ export type HouseholdArea =
   | "circle"
   | "vault"
   | "documents"
-  | "remote"
-  | "calls"
-  | "emergency"
-  | "services"
   | "calendar";
 
 export type HouseholdSession =
@@ -76,29 +71,10 @@ export function careModeLabel(mode: CarePlanMode): string {
   }
 }
 
-/** @throws {never} */
-export function serviceLabel(domain: ServiceDomain): string {
-  switch (domain) {
-    case "BillPayment":
-      return "Bill Pay";
-    case "GroceryOrder":
-      return "Groceries";
-    case "RideTrip":
-      return "Rides";
-    case "RxRefill":
-      return "Refills";
-    case "ClinicBooking":
-      return "Appointments";
-    case "HomeHandyman":
-      return "Home Services";
-  }
-}
-
 const AUDIT_ACTION_LABELS: Readonly<Record<string, string>> = {
   remote_session_stopped_safe_zone: "Screen sharing stopped",
   remote_session_stopped_sla_breach: "Screen sharing stop was slow or unconfirmed",
-  vault_password_sealed: "Password saved to vault",
-  vault_flagged_password_rotated: "Password updated",
+  doc_switches_changed: "Document sharing changed",
 };
 
 /** @throws {never} */

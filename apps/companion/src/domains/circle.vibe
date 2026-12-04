@@ -9,7 +9,7 @@ export function makeCircleActions(session: HouseholdSession, today: Machine.Shap
     effect changeCarePlan(nextMode: CarePlanMode) {
       const by = try actorFor(session, "circle", PRIMARY_ROLES)
       try ensureAllowed((try today.get()).careMode !== nextMode, "That plan is already on.")
-      try ensureAllowed(canChangeCarePlanMode(try today.get(), nextMode, by), "Only the care recipient can change this plan.")
+      try ensureAllowed(canChangeCarePlanMode(try today.get(), nextMode, by), "Only she can change this plan while it is Independent.")
       try enclave.changeCarePlan(nextMode)
       try today.send({ type: "changeCarePlanMode", nextMode }, by)
     },

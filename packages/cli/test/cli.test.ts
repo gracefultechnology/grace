@@ -7,7 +7,7 @@ import type { AddressInfo } from "node:net";
 import os, { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { AuditLogService, auditLogLive, minRetentionDays, type ChainedAuditRecord } from "@repo/shared";
+import { AuditLogService, auditLogLive, minRetentionDays, sentBy, type ChainedAuditRecord } from "@repo/shared";
 import { Effect } from "effect";
 import { describe, expect, test } from "vitest";
 import {
@@ -180,23 +180,23 @@ async function createSampleAuditChain(): Promise<{
       category: "Phi",
       resultKind: "AllowAudit",
       actionCode: "phi.read.profile",
-      by: "AuditPrimaryCaregiver",
+      by: sentBy("AuditPrimaryCaregiver"),
     });
     yield* audit.append({
       householdId: "hh_101",
       category: "Vault",
       resultKind: "AllowAudit",
       actionCode: "vault.envelope.grant",
-      by: "AuditPrimaryCaregiver",
+      by: sentBy("AuditPrimaryCaregiver"),
     });
     yield* audit.append({
       householdId: "hh_101",
-      category: "Emergency",
+      category: "RemoteControl",
       resultKind: "AllowAudit",
-      actionCode: "sos.dispatch.started",
-      by: "AuditResponder",
+      actionCode: "remote.kill",
+      by: sentBy("AuditSenior"),
     });
-    const sealed = yield* audit.sealBatch("AuditEnclaveService");
+    const sealed = yield* audit.sealBatch(sentBy("AuditEnclaveService"));
     const records = yield* audit.chain();
     return { records, merkleRootHex: sealed.merkleRootHex };
   });

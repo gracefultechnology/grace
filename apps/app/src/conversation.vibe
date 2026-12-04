@@ -4,7 +4,7 @@ import { offlineFailure, speechFailureText, toldByTablet } from "../gen/app__con
 import character from "../agent/character.json" with { type: "json" }
 import policy from "../agent/policy.json" with { type: "json" }
 import { Digest } from "effect/crypto"
-// spec/app/workspace.md, "Story: Follow one reviewed plan across apps"; spec/app/browserControls.md, "A direct request uses the selected page and revision"
+// spec/app/workspace.md, "Story: Follow one reviewed plan across apps"
 import { Machine as Accounts, type Accounts as Registry } from "../gen/app__accounts.effect.vibe"
 import { activeTab, tabUrl } from "../gen/app__browser.effect.vibe"
 import { openSelected, sourceAt } from "../gen/app__calendars.effect.vibe"
@@ -58,7 +58,7 @@ export service Conversation {
 const origins: Record<PersonTurn["tag"], "Typed" | "Tapped"> = { SendDraft: "Typed", ChooseAnswer: "Tapped" }
 const newsLimit = 50
 const apology = "Sorry, I didn’t catch that. Could you say it again?"
-const noControls = "This conversation shows no controls under your reply. Never offer {kind:\"privateSignIn\"}. If the person asks to sign in, direct them to the website’s own sign-in form. Never offer " + tapOnlyCareActions.join(", ") + " here either: they cannot run and no button appears. For an emergency or a gas leak, flood or fire, tell the person to open Emergency Help on Home and tap Call 911 Now, or to call 911 from any phone."
+const noControls = "This conversation shows no controls under your reply. If the person asks to sign in, direct them to the website’s own sign-in form. Never offer " + tapOnlyCareActions.join(", ") + " here either: they cannot run and no button appears."
 export const hostStarted = "(The person has not spoken: the tablet started this turn. Answer what it just told you happened.)"
 export const helpAsked = "(The person tapped Ask Grace: what they want help with is what the tablet just told you.)"
 const askedForHelp = { tag: "HostTurn", turnOrigin: "AskedForHelp" } as const
@@ -542,8 +542,13 @@ export effect function tellNoInternet(workspace: Workspaces.Shape, kept = false)
 
 export const noInternetText = ({ device }: { readonly device: { readonly connectivity: string } }) => speechFailureText(offlineFailure(device.connectivity === "WifiOnly", false))
 
+// spec/app/workspace.md, "Her question about the page lets Grace read it until she leaves the browser or closes Grace"
 effect function sayOnline(workspace: Workspaces.Shape, input: PersonTurn, say: Effect.Effect<boolean>) {
-  if (input.tag !== "SendDraft" || (try workspace.get()).device.connectivity === "Online") return try say
+  const { device, browser } = try workspace.get()
+  if (input.tag === "SendDraft" && device.surface === "Browser" && !device.observationAllowed) {
+    workspace.send({ type: "askAboutPage", pageQuestion: { deviceVersion: device.contextVersion, browserRevision: browser.revision } }, sentBy("Person")) catch () => undefined
+  }
+  if (input.tag !== "SendDraft" || device.connectivity === "Online") return try say
   try tellNoInternet(workspace)
   return false
 }

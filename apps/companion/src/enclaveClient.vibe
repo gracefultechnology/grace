@@ -43,8 +43,6 @@ export service EnclaveClient {
   appendAudit(input: EnclaveAuditAppendInput): void!EnclaveRequestError
   fetchAuditChain(): readonly EnclaveAuditChainRecord[]!EnclaveRequestError
   changeCarePlan(targetPlan: CarePlanMode): void!EnclaveRequestError
-  resolveEmergency(): void!EnclaveRequestError
-  openBreakGlass(): void!EnclaveRequestError
 }
 
 function configuredEnclaveOrigin(): string {
@@ -78,8 +76,6 @@ function refusingShape(reason: string): EnclaveClient.Shape {
     appendAudit: () => reject("/api/product/enclave/audit"),
     fetchAuditChain: () => reject("/api/product/enclave/audit/chain"),
     changeCarePlan: () => reject("/api/product/enclave/circle"),
-    resolveEmergency: () => reject("/api/product/enclave/emergency/sos"),
-    openBreakGlass: () => reject("/api/product/enclave/emergency/break-glass"),
   }
 }
 
@@ -142,12 +138,6 @@ function makeRemoteEnclaveLayer(origin: string): Layer.Layer<EnclaveClient, neve
         },
         effect changeCarePlan(targetPlan: CarePlanMode) {
           try postJson("/api/product/enclave/circle", { action: "changeCarePlan", targetPlan })
-        },
-        effect resolveEmergency() {
-          try postJson("/api/product/enclave/emergency/sos", { action: "resolve" })
-        },
-        effect openBreakGlass() {
-          try postJson("/api/product/enclave/emergency/break-glass", { action: "invoke" })
         },
       }
     },

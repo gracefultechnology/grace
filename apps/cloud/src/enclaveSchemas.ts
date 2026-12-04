@@ -158,6 +158,7 @@ export const CareCircleBodySchema = Schema.Union([
   Schema.Struct({
     action: Schema.Literal("invite"),
     memberId: NonBlankText,
+    name: NonBlankText,
     role: ActorRoleSchema,
     isVaultExecutor: Schema.optionalKey(Schema.Boolean),
   }),
