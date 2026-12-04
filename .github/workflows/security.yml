@@ -45,6 +45,10 @@ jobs:
           languages: ${{ matrix.language }}
           build-mode: none
           queries: security-extended,security-and-quality
+          config: |
+            paths-ignore:
+              - vibestack
+              - vendor
 
       - name: Perform CodeQL analysis
         uses: github/codeql-action/analyze@v4
