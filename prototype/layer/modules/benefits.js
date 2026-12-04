@@ -1,8 +1,10 @@
 const { S, X, esc, axi, addD, D0, dLong } = G;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const FULL_MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const DUE_DAYS = 14;
 const CONFIRMATION = 'EH-2026-48817';
 const SEND_MS = 1400;
+const AGENCY_ANSWER_MS = 2600;
 const UPLOAD_STOPPED = 'It didn’t send. The internet stopped. Tap Send again.';
 
 Object.entries({
@@ -11,6 +13,7 @@ Object.entries({
   heart: '<path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/>',
   home: '<path d="M3 9.5 12 3l9 6.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
   utensils: '<path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2"/><path d="M7 2v20"/><path d="M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7"/>',
+  list: '<path d="M3 12h.01"/><path d="M3 18h.01"/><path d="M3 6h.01"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M8 6h13"/>',
   landmark: '<path d="M3 22h18"/><path d="M6 18v-7"/><path d="M10 18v-7"/><path d="M14 18v-7"/><path d="M18 18v-7"/><path d="M12 2 20 7H4z"/>',
 }).forEach(([name, path]) => {
   if (!G.AXP[name]) G.AXP[name] = path;
@@ -21,9 +24,9 @@ benefitsStyle.textContent = '#home .lc[data-app="benefits"] .gx-head{right:128px
 document.head.append(benefitsStyle);
 
 const money = (amount) => `$${amount.toLocaleString('en-US')}`;
-const shortDate = (day) => `${MONTHS[day.getMonth()]} ${day.getDate()}`;
-const longDate = (day, full) => `${dLong(day).split(',')[0]}, ${full ? `${FULL_MONTHS[day.getMonth()]} ${day.getDate()}` : shortDate(day)}`;
-const FULL_MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const shortDate = (day) => `${FULL_MONTHS[day.getMonth()]} ${day.getDate()}`;
+const longDate = (day) => `${dLong(day).split(',')[0]}, ${shortDate(day)}`;
+const phoneDate = (day) => `${dLong(day).slice(0, 3)}, ${MONTHS[day.getMonth()]} ${day.getDate()}`;
 const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
 
 const QUESTIONS = [
@@ -36,7 +39,7 @@ const QUESTIONS = [
 const PROGRAMS = [
   { id: 'heating', name: 'Heating help', icon: 'flame', official: 'Home Energy Assistance Program', source: 'Ohio Department of Development', what: 'Puts a one-time credit on your heating bill.', how: 'paper', closesIn: 4, rules: [{ fact: 'heating' }, { fact: 'income', max: 2440 }] },
   { id: 'medicine', name: 'Medicine help', icon: 'pill', official: 'Extra Help with Medicare drug costs', source: 'Social Security', what: 'Lowers what you pay for medicines.', how: 'online', rules: [{ fact: 'medicare' }, { fact: 'income', max: 1956 }, { fact: 'savings', max: 17600 }] },
-  { id: 'medicare', name: 'Medicare help', icon: 'heart', official: 'Medicare Savings Program', source: 'Ohio Medicaid', what: 'Can pay your monthly Medicare bill.', how: 'paper', rules: [{ fact: 'medicare' }, { fact: 'income', max: 1780 }, { fact: 'savings', max: 9660 }] },
+  { id: 'medicare', name: 'Medicare help', icon: 'heart', official: 'Medicare Savings Program', source: 'Ohio Medicaid', mailTo: 'Ohio Medicaid, PO Box 1461, Columbus, OH 43216', what: 'Can pay your monthly Medicare bill.', how: 'paper', rules: [{ fact: 'medicare' }, { fact: 'income', max: 1780 }, { fact: 'savings', max: 9660 }] },
   { id: 'care', name: 'Care at home', icon: 'home', official: 'PASSPORT Medicaid waiver', source: 'Ohio Department of Aging', what: 'Can pay for help at home with bathing, dressing and meals.', how: 'phone', phone: '1-800-555-0142', office: 'Area Agency on Aging, 101 E High St, Springfield', rules: [{ fact: 'help' }] },
   { id: 'phone', name: 'Phone help', icon: 'phone', official: 'Lifeline', source: 'FCC', what: 'Takes money off a phone or internet bill each month.', have: true, rules: [] },
   { id: 'food', name: 'Food help', icon: 'utensils', official: 'Ohio Food Assistance', source: 'Ohio Job and Family Services', what: 'Puts money for groceries on a card each month.', how: 'phone', phone: '1-800-555-0175', rules: [{ fact: 'income', max: 1580 }] },
@@ -114,7 +117,7 @@ function glanceOf() {
   const urgent = first('more') || first('due');
   if (urgent) {
     const due = urgent.status.found ? urgent.status.found.due : urgent.status.due;
-    const status = urgent.status.kind === 'more' ? `Needs a bank statement by ${dLong(due).slice(0, 3)}, ${shortDate(due)}` : `${urgent.program.name} · apply by ${shortDate(due)}`;
+    const status = urgent.status.kind === 'more' ? `Needs a bank statement by ${longDate(due)}` : `${urgent.program.name} · apply by ${shortDate(due)}`;
     return { kind: 'nextStep', status, due };
   }
   const open = unanswered().length;
@@ -200,9 +203,9 @@ function questionView() {
   const { question, number, of } = currentQuestion();
   const columns = question.tiles.length === 3 ? 3 : 2;
   const chosen = bn.picked[question.key || question.id];
-  const tile = (label, key, target, picked) => `<div class="a-row gx-bn-tile${picked ? ' gx-bn-picked' : ''}" role="button" tabindex="0" aria-label="${esc(picked ? `${label}, your answer` : label)}" data-ax="${key}" data-t="${target}"${target === 'bn-skip' && question.tiles.length % columns === 0 ? ` style="grid-column:1 / -1;min-height:80px"` : ''}>${picked ? `<span class="gx-bn-check" aria-hidden="true">${axi('check', 26, 2.8)}</span>` : ''}<span class="a-ttl">${esc(label)}</span></div>`;
+  const tile = (label, key, target, picked) => `<div class="a-row gx-bn-tile${picked ? ' gx-bn-picked' : ''}" role="button" tabindex="0" aria-label="${esc(picked ? `${label}, your answer` : label)}" data-ax="${key}" data-t="${target}"${target === 'bn-skip' ? ' style="grid-column:1 / -1;min-height:80px"' : ''}>${picked ? `<span class="gx-bn-check" aria-hidden="true">${axi('check', 26, 2.8)}</span>` : ''}<span class="a-ttl">${esc(label)}</span></div>`;
   const tiles = question.tiles.map(([label, , word], index) => tile(word || label, `gx-bn-answer:${index}`, `bn-answer-${index}`, chosen === label)).join('') + tile('Not sure', 'gx-bn-skip', 'bn-skip', chosen === 'Not sure');
-  const offer = !NOT_SURE[question.id] ? '' : `<div class="a-row" role="button" tabindex="0" data-ax="gx-bn-what-counts" data-t="bn-what-counts" style="min-height:80px;margin-top:22px;cursor:pointer"><span style="display:flex;color:var(--gx-lavender)">${axi('sparkle', 28, 2)}</span><span class="a-b">Not sure what counts? Ask Grace</span><span class="chev">${axi('chevR', 26, 2.2)}</span></div>`;
+  const offer = !NOT_SURE[question.id] ? '' : `<div style="margin-top:22px">${LAYER.ui.askRow('Not sure what counts? Ask Grace', 'gx-bn-what-counts').replace('<button ', '<button data-t="bn-what-counts" ')}</div>`;
   return `<div style="padding-top:28px"><div class="a-s">Question ${number} of ${of}</div><h2 class="a-h" style="font-size:30px;line-height:38px;margin-top:10px">${esc(question.ask)}</h2><div style="display:grid;grid-template-columns:repeat(${columns},1fr);gap:16px;margin-top:30px">${tiles}</div>${offer}</div>`;
 }
 
@@ -212,7 +215,7 @@ function listView() {
   const waiting = rows.filter((row) => ORDER[row.status.kind] > ORDER.need);
   const checked = checkedOnly();
   const first = startWith();
-  return `<div>${active.length ? `${section('May help you')}${first ? `<p class="a-s" style="margin:-4px 0 12px">${esc(`Start with ${first.name}`)}</p>` : ''}${active.map(programRow).join('')}` : ''}${waiting.length ? `${section('Waiting')}${waiting.map(programRow).join('')}` : ''}${section('Not a match')}<div class="a-row" role="button" tabindex="0" data-ax="gx-bn-checked" data-t="bn-checked">${iconTile('check', 60)}<div><div class="a-ttl">${esc(`${plural(checked.length, 'program')} that don’t fit, and why`)}</div></div>${chevron()}</div>${fine('Each program’s office decides, not Grace.')}</div>`;
+  return `<div>${active.length ? `${section('May help you')}${first ? `<p class="a-s" style="margin:-4px 0 12px">${esc(`Start with ${first.name}`)}</p>` : ''}${active.map(programRow).join('')}` : ''}${waiting.length ? `${section('Waiting')}${waiting.map(programRow).join('')}` : ''}${section('Not a match')}<div class="a-row" role="button" tabindex="0" data-ax="gx-bn-checked" data-t="bn-checked">${iconTile('list', 60)}<div><div class="a-ttl">${esc(`${plural(checked.length, 'program')} that don’t fit, and why`)}</div></div>${chevron()}</div>${fine('Each program’s office decides, not Grace.')}</div>`;
 }
 
 function checkedView() {
@@ -228,16 +231,17 @@ const scannedPaper = (found) => {
 
 function stateBlock(status) {
   const panel = (mark, title, sub, extra, html) => `<div class="a-row" style="margin-top:16px;background:var(--gx-card);box-shadow:0 0 0 1px var(--gx-border)">${mark}<div><div class="a-ttl">${esc(title)}</div>${sub ? `<div class="a-sub"${extra || ''}>${html ? sub : esc(sub)}</div>` : ''}</div></div>`;
-  if (status.kind === 'sending') return panel(LAYER.ui.spinner(), status.found.channel === 'upload' ? `Sending to ${status.found.agency}…` : 'Sending to Susan…', '');
+  if (status.kind === 'sending') return panel(LAYER.ui.spinner(), status.found.channel === 'upload' ? `Sending to ${status.found.agency}…` : 'Sending to Susan…', status.found.channel === 'upload' ? 'Nothing is sent until they answer.' : '');
   if (status.kind === 'mail') {
     const missing = status.found.paper === 'form' ? missingPapers(programOf(bn.program)).length : 0;
     return panel(`<span style="display:flex;color:var(--gx-primary)">${axi('users', 30, 2.2)}</span>`, 'Susan has your request', missing ? `${plural(missing, 'paper')} still missing. Nothing is sent yet.` : 'She’ll tell you when it’s in the mail. Nothing is sent yet.');
   }
   if (status.kind === 'sent' && status.found.by === 'susan') return panel(`<span style="display:flex;color:var(--gx-ok)">${axi('check', 30, 2.6)}</span>`, 'Susan mailed it', 'Waiting to hear');
+  if (status.kind === 'sent' && status.found.channel === 'upload') return panel(`<span style="display:flex;color:var(--gx-ok)">${axi('check', 30, 2.6)}</span>`, `${status.found.agency} has your bank statement`, `Confirmation ${status.found.confirmation} · waiting to hear`);
   if (status.kind === 'sent') return panel(`<span style="display:flex;color:var(--gx-ok)">${axi('check', 30, 2.6)}</span>`, `Sent ${longDate(status.found.at)}`, status.found.confirmation ? `Confirmation ${status.found.confirmation} · waiting to hear` : 'Waiting to hear');
   if (status.kind === 'more' && status.found.scanned && !scannedStatement(status.found)) return panel(`<span style="display:flex;color:var(--gx-destructive)">${axi('alert', 30, 2.4)}</span>`, `This looks like ${scannedPaper(status.found)}, not a bank statement.`, 'Nothing was sent.');
   if (status.kind === 'more' && status.found.scanned) return scannedBlock(status.found);
-  if (status.kind === 'more') return panel(`<span style="display:flex;color:var(--gx-primary)">${axi('clock', 30, 2.4)}</span>`, 'Needs a bank statement', `Send it to ${status.found.agency} by <span class="gx-bn-due">${esc(longDate(status.found.due, true))}</span>`, '', true);
+  if (status.kind === 'more') return panel(`<span style="display:flex;color:var(--gx-primary)">${axi('clock', 30, 2.4)}</span>`, 'Needs a bank statement', `Send it to ${status.found.agency} by <span class="gx-bn-due">${esc(longDate(status.found.due))}</span>`, '', true);
   if (status.kind === 'have') return panel(`<span style="display:flex;color:var(--gx-ok)">${axi('check', 30, 2.6)}</span>`, 'You have it', '');
   if (status.kind === 'no') return panel(`<span style="display:flex;color:var(--gx-muted-foreground)">${axi('x', 28, 2.6)}</span>`, 'You said not for me', '');
   return '';
@@ -248,7 +252,7 @@ function scannedBlock(found) {
   const page = documents ? documents.firstPage(found.scanned) : '';
   const thumb = page ? `<span role="img" aria-label="Your photo of the bank statement" style="flex:none;width:156px;height:160px;overflow:hidden;border-radius:10px;box-shadow:0 0 0 1px var(--gx-border);background:#fff"><span class="a-pdf" style="display:block;transform:scale(.3);transform-origin:top left">${page}</span></span>` : '';
   const stopped = found.failedSend ? `<div class="a-sub" role="alert" style="color:var(--gx-destructive);font-weight:700">${esc(UPLOAD_STOPPED)}</div>` : '';
-  return `<div class="a-row" data-t="bn-photo" style="margin-top:16px;align-items:flex-start;gap:24px;background:var(--gx-card);box-shadow:0 0 0 1px var(--gx-border)">${thumb}<div><div class="a-ttl">Your bank statement is ready to send</div><div class="a-sub">Check that every word is clear.</div>${stopped}</div></div>`;
+  return `<div class="a-row" data-t="bn-photo" style="margin-top:16px;align-items:flex-start;gap:24px;background:var(--gx-card);box-shadow:0 0 0 1px var(--gx-border)">${thumb}<div><div class="a-ttl">${esc(`Ready to send to ${found.agency}`)}</div><div class="a-sub">Check that every word is clear.</div>${stopped}</div></div>`;
 }
 
 function rulesBlock(program, status) {
@@ -275,7 +279,7 @@ function actionsBlock(program, status) {
   if (program.how === 'phone') {
     return `${section('How to apply')}<div class="a-panel"><div class="a-h" style="font-size:30px;line-height:38px">Call ${esc(program.phone)}</div>${program.office ? `<div class="a-s" style="margin-top:8px">Or visit the ${esc(program.office)}</div>` : ''}</div><div class="a-btns" style="margin-top:22px">${program.office ? `<button class="a-btn prom" data-ax="gx-bn-ride" data-t="bn-ride">${axi('car', 22, 2.2)}Book a ride</button>` : ''}${notForMe}</div>`;
   }
-  return `<div class="a-btns" style="margin-top:28px"><button class="a-btn prom" data-ax="gx-bn-apply:${program.id}" data-t="bn-apply">Start application</button>${notForMe}</div>`;
+  return `<div class="a-btns gx-bn-acts"><button class="a-btn prom gx-bn-wide" data-ax="gx-bn-apply:${program.id}" data-t="bn-apply">Start application</button>${notForMe.replace('class="a-btn"', 'class="a-btn gx-bn-wide"')}</div>`;
 }
 
 function programView() {
@@ -420,7 +424,7 @@ LAYER.card('benefits', {
   glance: (context) => {
     const glance = glanceOf();
     if (glance.kind === 'notSetUp') return LAYER.ui.notSetUpCard(context, coinArt());
-    const body = glance.kind === 'start' && context.online ? LAYER.ui.graceLine('Answer a few questions to see what help you may get.') : '';
+    const body = glance.kind === 'start' && context.online && !context.compact ? LAYER.ui.graceLine('Answer a few questions to see what help you may get.') : '';
     return { status: glance.status, body, art: coinArt() };
   },
 });
@@ -443,7 +447,7 @@ function greetingOf() {
     const ranges = question.tiles.some(([, value]) => Array.isArray(value));
     return `${question.ask} Tap ${ranges ? 'the closest one' : 'your answer'}, or tap Not sure.`;
   }
-  return bn.started ? '' : LAYER.withChips('I’ll ask you a few questions about money and help at home. Ready?', [START_LABEL()]);
+  return bn.started ? '' : { text: 'I’ll ask you a few questions about money and help at home. Ready?', chips: [START_LABEL()], point: 'bn-start' };
 }
 
 LAYER.act('bn-start', () => {
@@ -753,7 +757,7 @@ LAYER.notice('benefits-more', {
   when: () => {
     const found = bn.cases.medicare;
     if (bn.moreSeen || !found || found.phase !== 'more') return null;
-    return { i: axi('file', 30, 2.2), t: 'Medicare help needs your bank statement', l: `Send it by ${longDate(found.due, true)}.`, b: [['See what to send', 'gx-bn-open:medicare', 1]] };
+    return { i: axi('file', 30, 2.2), t: 'Medicare help needs your bank statement', l: `Send it by ${longDate(found.due)}.`, b: [['See what to send', 'gx-bn-open:medicare', 1]] };
   },
 });
 
@@ -798,7 +802,11 @@ LAYER.hook('axRender', (original) => () => {
     bn.cases[waiting.id] = { ...bn.cases[waiting.id], scanned: X.files.docs[0].name, failedSend: null };
     bn.scanFor = null;
     X.ntc = null;
-    if (bn.cases[waiting.id].phase === 'more' && scannedStatement(bn.cases[waiting.id])) queueMicrotask(() => LAYER.grace('Here’s your photo. If any words are blurry, tap Take it again.'));
+    if (bn.cases[waiting.id].phase === 'more' && scannedStatement(bn.cases[waiting.id])) queueMicrotask(() => {
+      LAYER.grace('Here’s your photo. If every word is clear, tap Send. If not, tap Take it again.');
+      X.guide = { target: 'bn-send', kind: 'point' };
+      G.render();
+    });
     show('program', waiting.id);
     bn.reviewFrom = null;
     S.view = 'benefits';
@@ -824,14 +832,16 @@ LAYER.act('bn-upload', (id) => {
     const sending = bn.cases[id];
     if (!sending || sending.phase !== 'sending') return;
     if (X.online) {
-      bn.cases[id] = { phase: 'sent', at: D0, agency: before.agency, paper: 'statement', confirmation: 'OM-2026-30412' };
+      bn.cases[id] = { phase: 'sent', at: D0, agency: before.agency, paper: 'statement', confirmation: 'OM-2026-30412', channel: 'upload' };
+      const phone = LAYER.need('companion');
+      if (phone) phone.log('coins', `${LAYER.her()} sent her bank statement to ${before.agency} · Confirmation OM-2026-30412`);
       S.history.push({ role: 'user', content: `[Event] Margaret tapped Send: ${before.agency} confirmed it received her bank statement (confirmation OM-2026-30412).` });
       LAYER.grace(`${before.agency} has your bank statement. Confirmation OM-2026-30412. You’re all done.`);
     } else {
       bn.cases[id] = { ...before, failedSend: { said: false } };
     }
     G.render();
-  }, SEND_MS);
+  }, AGENCY_ANSWER_MS);
 });
 
 LAYER.act('bn-open', (id) => {
@@ -910,12 +920,6 @@ LAYER.canned((lower) => {
 
 LAYER.provide('needs:benefits', () => (!bn.setUp && setUpAsked() === 'asked' ? [{ id: 'setup', kind: 'setup', icon: 'coins', title: `${LAYER.her()} asked: set up Benefits`, detail: 'From her tablet', buttons: [['Set up', 'gx-cp-setup-benefits', 1]] }] : []));
 
-LAYER.provide('now:benefits', () => {
-  const found = bn.cases.medicare;
-  if (bn.setUp && found && found.phase === 'sent' && found.confirmation) return [{ icon: 'coins', title: 'Benefits', detail: `${LAYER.her()} sent her bank statement · ${found.agency} hasn’t answered yet` }];
-  if (!bn.setUp || !found || found.phase !== 'more') return [];
-  return [{ icon: 'coins', title: 'Benefits', detail: `A paper is due ${dLong(found.due).slice(0, 3)}, ${shortDate(found.due)} · ${LAYER.her()} hasn’t sent it yet` }];
-});
 
 LAYER.provide('benefits', {
   glance: glanceOf,
@@ -924,12 +928,13 @@ LAYER.provide('benefits', {
     bn.setUp = !!value;
     if (bn.setUp && concierge()) concierge().setup.asked.benefits = null;
   },
-  needsYou: () => Object.entries(bn.cases).filter(([, found]) => found.phase === 'mail').map(([id, found]) => {
-    if (found.paper === 'statement') return { id, title: `Mail ${LAYER.herPossessive()} bank statement`, detail: found.scanned ? `${LAYER.her()} scanned it · print it from her Documents` : `Get it from ${LAYER.her()} or her Documents` };
+  needsYou: () => Object.entries(bn.cases).filter(([, found]) => found.phase === 'mail' || (bn.setUp && found.phase === 'more' && found.due && (found.due - D0) / 864e5 <= 3)).map(([id, found]) => {
     const program = programOf(id);
+    if (found.phase === 'more') return { id, title: `${LAYER.herPossessive()} bank statement for ${program.name}`, detail: `Due ${phoneDate(found.due)} · ${LAYER.her()} hasn’t sent it yet` };
+    if (found.paper === 'statement') return { id, mail: true, title: `Mail ${LAYER.herPossessive()} bank statement`, detail: found.due ? `Due ${phoneDate(found.due)} · ${program.source}` : program.source, lines: [found.due ? `Mail it to ${program.source} by ${longDate(found.due)}` : `Mail it to ${program.source}`, program.mailTo, found.scanned ? `${LAYER.her()} scanned it. Print it from her Documents.` : `${LAYER.her()} hasn’t scanned it yet. Get the paper from her.`].filter(Boolean) };
     const missing = missingPapers(program);
     const papers = papersOf(program).map((paper) => ({ name: paper.name, state: paper.doc ? `In ${LAYER.herPossessive()} Documents` : 'Missing', missing: !paper.doc }));
-    return { id, title: `Mail ${LAYER.herPossessive()} ${program.name.toLowerCase()} form`, detail: missing.length ? `Missing: ${missing.map((name, index) => (index ? spokenPaper(name) : name)).join(', ')}` : program.official, papers, note: missing.length ? 'Add the missing papers before you mail it.' : '' };
+    return { id, mail: true, title: `Mail ${LAYER.herPossessive()} ${program.name.toLowerCase()} form`, detail: missing.length ? `Missing: ${missing.map((name, index) => (index ? spokenPaper(name) : name)).join(', ')}` : program.official, papers, note: missing.length ? 'Add the missing papers before you mail it.' : '' };
   }),
   markMailed: (id) => {
     const found = bn.cases[id];

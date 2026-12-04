@@ -38,7 +38,7 @@ const VIDEOS = [
     captions: [[0, 'Okay Mom, Lily is on next.'], [6, '♪ piano playing ♪'], [20, 'She practiced every night this week.'], [30, '♪ piano playing ♪'], [37, '[applause]'], [40, 'We love you, Mom!']] },
   { id: 'pepper', kind: 'clip', from: 'David', day: 'Tuesday', title: 'Pepper finds the box', photo: 'cat', seconds: 24, seen: true,
     captions: [[0, 'Mom, look at Pepper.'], [6, '[laughing]'], [12, 'She has been in there all morning.'], [19, 'Okay, bye Mom!']] },
-  { id: 'lake', kind: 'clip', from: 'Susan', day: 'Nov 22', title: 'Sunset at the lake', photo: 'lake', seconds: 31, seen: true,
+  { id: 'lake', kind: 'clip', from: 'Susan', day: 'November 22', title: 'Sunset at the lake', photo: 'lake', seconds: 31, seen: true,
     captions: [[0, 'Look how still the water is.'], [14, '[birds calling]'], [24, 'Wish you were here, Mom.']] },
   { id: 'welk', kind: 'show', from: 'Susan', title: 'Lawrence Welk', seconds: 3120, art: { from: '--gx-rose', to: '--gx-espresso', icon: 'music' },
     captions: [[0, '♪ Winter wonderland ♪'], [60, 'A-one, an’ a-two.']] },
@@ -58,7 +58,7 @@ const clips = () => library.list.filter((video) => video.kind === 'clip');
 const isNew = (video) => video.kind === 'clip' && !video.seen;
 const newestClip = () => clips().find((video) => !video.seen) || clips()[0] || null;
 const minutes = (seconds) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
-const whenOf = (video) => `${video.from} · ${video.kind === 'clip' ? video.day : `${Math.floor(video.seconds / 60)} minutes`}`;
+const whenOf = (video) => `${video.from} · ${video.kind === 'clip' ? video.day : `a ${Math.floor(video.seconds / 60)}-minute show`}`;
 const NEW_DOT = '<span role="img" aria-label="New" style="display:inline-block;width:12px;height:12px;margin-left:10px;border-radius:50%;background:var(--gx-unread);vertical-align:middle"></span>';
 const captionAt = (video, at) => (video.captions || []).filter(([from]) => at >= from).map(([, line]) => line).pop() || '';
 const callable = (video) => video.kind === 'clip' && !!LAYER.need('calling') && LAYER.need('calling').helpers().includes(video.from);
@@ -246,7 +246,7 @@ LAYER.card('music', {
     const dimRow = (mark) => radioRow({ online: false, onCard: true }).replace('class="lpanel gx-mv-row"', 'class="lpanel gx-mv-row" style="opacity:.55"').replace(/<\/div>$/, mark ? `<span class="gx-mv-round" aria-hidden="true">${mark}</span></div>` : '</div>');
     if (radio.directory === 'reaching') return { status: 'Trying again…', body: dimRow(LAYER.ui.spinner()) };
     if (radio.directory !== 'ready') return { status: 'Can’t reach the radio', body: dimRow('') + LAYER.ui.quietLine('Open Music to try again', 'retry') };
-    const status = online ? RADIO_WORDS[radio.status] : 'Radio needs the internet';
+    const status = online ? RADIO_WORDS[radio.status] : 'Needs the internet';
     return { status, body: radioRow({ online, onCard: true }), label: `Music: ${status}, ${station(radio.station).name}` };
   },
   local: true,
@@ -300,6 +300,7 @@ LAYER.view('music', {
   title: 'Music',
   icon: 'music',
   needsInternet: 'Music needs the internet.',
+  greeting: () => (radio.directory !== 'ready' && radio.directory !== 'reaching' ? { text: 'I can’t reach the radio right now. Tap Try again.', point: 'music-try' } : ''),
   header: () => radio.more ? { title: 'More stations', back: ['Music', 'gx-music-back'] } : {},
   render: () => {
     if (!G.isOnline()) return LAYER.ui.needsInternet('Music needs the internet.');
@@ -329,6 +330,11 @@ LAYER.view('videos', {
   title: 'Videos',
   icon: 'film',
   needsInternet: 'Videos need the internet.',
+  greeting: () => {
+    const video = library.open && videoById(library.open);
+    if (video) return library.ended ? '' : `This is ${video.title}, from ${video.from}. ${library.running ? 'Tap Pause to stop it.' : 'Tap Play to watch it.'}`;
+    return library.setUp && !library.list.length ? 'No videos yet. When your family sends one, it will be here.' : '';
+  },
   header: () => {
     const video = library.open && videoById(library.open);
     return video ? { title: video.title, back: ['Videos', 'gx-video-close'] } : {};
