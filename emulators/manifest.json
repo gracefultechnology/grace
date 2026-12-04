@@ -11,7 +11,7 @@
         "apps/app/test/emulators/autoconfig.ts"
       ],
       "status": "unverified",
-      "contractHash": "8514623b00de3c410f0fbc7ebb87fbfc8d2b14a2847e5a401b161e7b64070893",
+      "contractHash": "c64c4278f9b08d273119441b6f1b9a9106cc5bd5a1fbbbc4fbf057758bff8e74",
       "notes": "Tier-0 vibestack/emulate server for Mozilla Thunderbird ISPDB and host/.well-known mail autoconfig XML."
     },
     {
@@ -24,7 +24,7 @@
         "apps/app/test/emulators/autoconfig.ts"
       ],
       "status": "unverified",
-      "contractHash": "8514623b00de3c410f0fbc7ebb87fbfc8d2b14a2847e5a401b161e7b64070893",
+      "contractHash": "c64c4278f9b08d273119441b6f1b9a9106cc5bd5a1fbbbc4fbf057758bff8e74",
       "notes": "Tier-0 vibestack/emulate server for Google DoH JSON SRV resolution (_imaps._tcp and _submission._tcp)."
     },
     {
@@ -38,7 +38,7 @@
         "apps/app/test/cloud.vibe"
       ],
       "status": "unverified",
-      "contractHash": "2bd48c026a19de8337c3f69d7d57b1feb37fffc4e298905746850a1825b25227",
+      "contractHash": "18827acdb462c7f615852dc7795bfd4ec25c5a9a44c8a766316d2efd53c8f145",
       "notes": "Google OAuth consent/token/userinfo, Gmail API, and Calendar API routes backed by vibestack/emulate control plane."
     },
     {
@@ -52,7 +52,7 @@
         "apps/app/test/cloud.vibe"
       ],
       "status": "unverified",
-      "contractHash": "2bd48c026a19de8337c3f69d7d57b1feb37fffc4e298905746850a1825b25227",
+      "contractHash": "18827acdb462c7f615852dc7795bfd4ec25c5a9a44c8a766316d2efd53c8f145",
       "notes": "Grace / Eliza Cloud HTTP, SSE chat completions, decisions, mail/calendar proxy, and voice WebSocket emulator with /__control/* plane."
     },
     {
@@ -65,7 +65,7 @@
         "apps/cloud/test/emulators/redis-rest.ts"
       ],
       "status": "unverified",
-      "contractHash": "d38be193d33382a8ef422a2bee6a3830e67c678196078ccde730b1baf0e572b3",
+      "contractHash": "dd918e98063800f6c44e02c977e2c7ceb094ed2775665215f70baee0ad1ce915",
       "notes": "Tier-0 vibestack/emulate server for Upstash/Redis REST inference cache commands and cutover fault injection."
     },
     {
@@ -78,7 +78,7 @@
         "apps/app/test/emulators/stripe.ts"
       ],
       "status": "unverified",
-      "contractHash": "f867a9d4a29ee084e60eeb30a1b6dd0b6f071445f1dd59aa08478675448d19ed",
+      "contractHash": "c0ca566dfeeebc15ca9d67df9fb77dae117ac964a9833e58d0810d04f8b9de6d",
       "notes": "Tier-0 vibestack/emulate server for Stripe Checkout sessions, Billing Portal sessions, and HMAC-signed webhooks."
     }
   ],

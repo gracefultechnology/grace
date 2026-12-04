@@ -65,8 +65,12 @@ function sendXml(res: ServerResponse, xml: string): void {
   res.end(xml);
 }
 
+function isUnknownArray(raw: unknown): raw is readonly unknown[] {
+  return Array.isArray(raw);
+}
+
 function parseSrvList(raw: unknown): readonly SrvRecord[] | undefined {
-  if (!Array.isArray(raw)) return undefined;
+  if (!isUnknownArray(raw)) return undefined;
   const out: SrvRecord[] = [];
   for (const item of raw) {
     const rec = asRecord(item);

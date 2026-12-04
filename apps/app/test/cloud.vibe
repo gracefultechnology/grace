@@ -3,7 +3,7 @@
 import { Base64Url } from "effect/encoding"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import policy from "../agent/policy.json" with { type: "json" }
-import { createCloudControlPlane } from "./emulators/index.ts"
+import type { CloudControlHooks, CloudControlPlane } from "./emulators/cloud.ts"
 
 type Attachment = { partId: string; attachmentId: string | null; filename: string; mimeType: string; size: number; pages?: number; data?: string }
 
@@ -513,7 +513,7 @@ effect function now(afterSeconds = 0) {
   return new Date((try Clock.currentTimeMillis) + afterSeconds * 1000).toISOString()
 }
 
-effect function store(site: string) {
+effect function store(site: string, makeControl?: (hooks: CloudControlHooks) => CloudControlPlane) {
   const accounts = try SubscriptionRef.make(new Map<string, Account>())
   const issued = try Ref.make(0)
   const googleCodes = try Ref.make(new Map<string, GoogleConsent>())
@@ -529,7 +529,7 @@ effect function store(site: string) {
       turns: members.reduce((total, account) => total + account.turns.length, 0),
     }
   }
-  const control = createCloudControlPlane({
+  const control = makeControl === undefined ? undefined : try Effect.orDie(Effect.try(() => makeControl({
     reset: (namespace) => runPromise(effect {
       if (namespace === undefined) {
         try SubscriptionRef.set(accounts, new Map())
@@ -570,27 +570,30 @@ effect function store(site: string) {
       for (const name of [...names].sort()) out[name] = summarizeNamespace(all, name)
       return out
     }),
-  })
+  })))
   effect function tracked<R>(handler: HttpServerResponse.HttpServerResponse!{ readonly _tag: string }!R, otherwise = invalid) {
-    const request = try HttpServerRequest.HttpServerRequest
-    const parsed = new URL(request.url, "http://127.0.0.1")
-    const { namespace } = control.namespaceOf(request.headers)
-    control.recordRequest({ method: request.method, url: request.url, headers: request.headers })
-    const fault = control.consumeFault(request.method, parsed.pathname, namespace)
-    if (fault !== undefined) {
-      if (fault.delayMs !== undefined && fault.delayMs > 0) try sleep(fault.delayMs)
-      if (fault.stall) return try Effect.never
-      if (fault.status !== undefined) {
-        const headers: Record<string, string> = {
-          ...fault.headers,
-          ...fault.retryAfter !== undefined ? { "retry-after": String(fault.retryAfter) } : {}
+    if (control !== undefined) {
+      const request = try HttpServerRequest.HttpServerRequest
+      const parsed = new URL(request.url, "http://127.0.0.1")
+      const { namespace } = try Effect.orDie(Effect.try(() => control.namespaceOf(request.headers)))
+      try Effect.orDie(Effect.try(() => control.recordRequest({ method: request.method, url: request.url, headers: request.headers })))
+      const fault = try Effect.orDie(Effect.try(() => control.consumeFault(request.method, parsed.pathname, namespace)))
+      if (fault !== undefined) {
+        if (fault.delayMs !== undefined && fault.delayMs > 0) try sleep(fault.delayMs)
+        if (fault.stall) return try Effect.never
+        if (fault.status !== undefined) {
+          const headers: Record<string, string> = {
+            ...fault.headers,
+            ...fault.retryAfter !== undefined ? { "retry-after": String(fault.retryAfter) } : {}
+          }
+          return try orDie(HttpServerResponse.json(fault.body ?? { ok: false, error: `http_${fault.status}` }, { status: fault.status, headers }))
         }
-        return try orDie(HttpServerResponse.json(fault.body ?? { ok: false, error: `http_${fault.status}` }, { status: fault.status, headers }))
       }
     }
     return try answered(handler, otherwise)
   }
   effect function controlRoute() {
+    if (control === undefined) return try HttpServerResponse.json({ ok: false, error: "control_unavailable" }, { status: 404 })
     const request = try HttpServerRequest.HttpServerRequest
     const parsed = new URL(request.url, "http://127.0.0.1")
     const rawBody = request.method === "POST" || request.method === "DELETE" ? (try request.text) : ""
@@ -624,8 +627,8 @@ effect function store(site: string) {
     const request = try HttpServerRequest.HttpServerRequest
     const key = request.headers["authorization"]?.replace(/^Bearer /, "") ?? ""
     const found = (try SubscriptionRef.get(accounts)).get(key)
-    const resolved = control.namespaceOf(request.headers)
-    if (!found || (resolved.explicit !== undefined && found.namespace !== resolved.explicit)) throw new Unauthorized()
+    const resolved = control === undefined ? undefined : try Effect.orDie(Effect.try(() => control.namespaceOf(request.headers)))
+    if (!found || (resolved?.explicit !== undefined && found.namespace !== resolved.explicit)) throw new Unauthorized()
     return found
   }
 
@@ -663,7 +666,7 @@ effect function store(site: string) {
 
   effect function signIn() {
     const request = try HttpServerRequest.HttpServerRequest
-    const { namespace } = control.namespaceOf(request.headers)
+    const namespace = control === undefined ? "default" : (try Effect.orDie(Effect.try(() => control.namespaceOf(request.headers)))).namespace
     const body = try HttpServerRequest.schemaBodyJson(SignIn, exact)
     const n = try next()
     const account = seed(n, body.serverAuthCode === undefined ? null : uuid(try next()), try Clock.currentTimeMillis, site, namespace)
@@ -1494,7 +1497,7 @@ effect function store(site: string) {
   ] as const
 }
 
-export function cloud(site: string) {
+export function cloud(site: string, makeControl?: (hooks: CloudControlHooks) => CloudControlPlane) {
   const cors = HttpMiddleware.cors({
     allowedOrigins: (origin) => firstParty.test(origin), credentials: true, maxAge: 86400,
     allowedMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
@@ -1512,7 +1515,7 @@ export function cloud(site: string) {
       "X-Eliza-TTS-Provider", "X-Eliza-TTS-Speed", "X-Eliza-TTS-Timing", "X-Vibestack-Namespace"
     ]
   })
-  return Layer.mergeAll(HttpRouter.addAll(store(site)), HttpRouter.middleware(cors, { global: true }))
+  return Layer.mergeAll(HttpRouter.addAll(store(site, makeControl)), HttpRouter.middleware(cors, { global: true }))
 }
 
 export const client = Layer.mergeAll(KeyValueStore.layerMemory, FetchHttpClient.layer, Layer.succeed(HttpClient.TracerPropagationEnabled, false))

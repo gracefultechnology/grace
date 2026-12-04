@@ -47,6 +47,10 @@ function isRedisCommand(raw: unknown): raw is readonly RedisArg[] {
   );
 }
 
+function isRedisPipeline(raw: unknown): raw is readonly (readonly RedisArg[])[] {
+  return Array.isArray(raw) && raw.every(isRedisCommand);
+}
+
 function consumeCommandFault(state: RedisRestState, command: string): RedisCommandFault | undefined {
   const upper = command.toUpperCase();
   for (let i = 0; i < state.commandFaults.length; i += 1) {
@@ -193,7 +197,7 @@ export async function startRedisRestEmulator(
       }
 
       if (req.method === "POST" && req.pathname === "/pipeline") {
-        if (!Array.isArray(req.body) || !req.body.every(isRedisCommand)) {
+        if (!isRedisPipeline(req.body)) {
           sendJson(res, 400, { error: "ERR invalid pipeline payload" });
           return;
         }

@@ -72,6 +72,10 @@ function parseFaultHeaders(raw: unknown): Record<string, string> | undefined {
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
+function isUnknownArray(raw: unknown): raw is readonly unknown[] {
+  return Array.isArray(raw);
+}
+
 function parseFaultRule(raw: unknown, fallbackNs: string | undefined): FaultRuleInput | string {
   const rec = asRecord(raw);
   if (!rec) return "invalid_fault_rule";
@@ -87,18 +91,21 @@ function parseFaultRule(raw: unknown, fallbackNs: string | undefined): FaultRule
     status = 503;
   }
   const headers = parseFaultHeaders(rec.headers);
+  const namespace = cleanNamespace(asString(rec.namespace)) ?? fallbackNs;
+  const remaining = asNumber(rec.remaining ?? rec.count) ?? 1;
+  const retryAfter = asNumber(rec.retryAfter ?? rec.retry_after);
   return {
-    method: asString(rec.method),
     path: asString(rec.path) ?? "*",
-    namespace: cleanNamespace(asString(rec.namespace)) ?? fallbackNs,
+    method: asString(rec.method),
+    remaining,
     status,
-    retryAfter: asNumber(rec.retryAfter ?? rec.retry_after),
-    ...(headers ? { headers } : {}),
-    body: rec.body,
-    remaining: asNumber(rec.remaining ?? rec.count) ?? 1,
+    namespace,
+    retryAfter,
     delayMs,
     stall,
     dropConnection,
+    body: rec.body,
+    ...(headers ? { headers } : {}),
   };
 }
 
@@ -201,7 +208,7 @@ export function createCloudControlPlane(hooks: CloudControlHooks): CloudControlP
             faults.clear(targetNs);
             return { status: 200, body: { ok: true, armed: faults.list(targetNs) } };
           }
-          const rawRules = Array.isArray(body.rules) ? body.rules : [body];
+          const rawRules: readonly unknown[] = isUnknownArray(body.rules) ? body.rules : [body];
           const parsedRules: FaultRuleInput[] = [];
           for (const rawRule of rawRules) {
             const parsedRule = parseFaultRule(rawRule, resolved.explicit);

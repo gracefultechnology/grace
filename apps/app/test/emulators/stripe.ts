@@ -215,7 +215,7 @@ export async function startStripeEmulator(
           if (wantsJson(req.headers)) {
             sendJson(res, 200, updated);
           } else {
-            sendRedirect(res, updated.success_url, 303);
+            sendRedirect(res, updated.success_url, undefined, 303);
           }
           return;
         }
@@ -224,7 +224,7 @@ export async function startStripeEmulator(
         if (wantsJson(req.headers)) {
           sendJson(res, 200, updated);
         } else {
-          sendRedirect(res, updated.cancel_url, 303);
+          sendRedirect(res, updated.cancel_url, undefined, 303);
         }
         return;
       }

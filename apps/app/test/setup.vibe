@@ -1,7 +1,7 @@
 import { ExperimentalNodeHttpServer } from "vibelang-runtime/experimental/platform-node"
 import type { TestProject } from "vitest/node"
 import { answered, cloud } from "./cloud.vibe"
-import { startMailDiscoveryEmulator, startStripeEmulator } from "./emulators/index.ts"
+import { createCloudControlPlane, startMailDiscoveryEmulator, startStripeEmulator } from "./emulators/index.ts"
 import { loopbackNames, secureListener } from "./tls.ts"
 
 const Amount = Schema.String.check(Schema.isPattern(/^\d+\.\d{2}$/))
@@ -69,7 +69,7 @@ export default async function setup(project: TestProject) {
     const stripe = try acquireRelease(tryPromise(() => startStripeEmulator()), (running) => promise(() => running.stop()))
     return {
       site: served,
-      cloud: try serve(cloud(served)),
+      cloud: try serve(cloud(served, createCloudControlPlane)),
       groundProxy: names.proxy,
       mailDiscovery: mailDiscovery.origin,
       stripe: stripe.origin,
