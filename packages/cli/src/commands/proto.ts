@@ -509,6 +509,45 @@ async function ownerRulesCheck(probe: ProbePage): Promise<CheckOutcome> {
   return { name: "ownerRules", ok: issues.length === 0, detail: issues.length === 0 ? "No 911, SOS or emergency on screen; final buttons carry data-t; no layer problems or page errors." : issues.join("; ") };
 }
 
+async function mirrorCheck(browser: Browser, url: string): Promise<CheckOutcome> {
+  const probe = await openPage(browser, url);
+  for (const selector of ['.gx-cp [data-ax="gx-cp-call"]', '[data-ax="gx-call-answer"]', '.gx-cp [data-ax="gx-cp-see"]', '[data-ax="gx-share-yes"]']) {
+    await probe.page.locator(selector).first().click();
+    await probe.page.waitForTimeout(SETTLE_MS * 2);
+  }
+  const { onlyTablet, onlyMirror } = await probe.page.evaluate(() => {
+    const shown = (root: Node) => {
+      const found = new Set<string>();
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const text = node.textContent?.trim() ?? "";
+        const box = node.parentElement?.getBoundingClientRect();
+        if (text && !/^\d+:\d\d$/.test(text) && box && box.width > 0 && box.height > 0) found.add(text);
+      }
+      return found;
+    };
+    const mirror = document.getElementById("gxCpMirror")?.shadowRoot;
+    const tablet = shown(document.getElementById("screen") as Node);
+    const copy = mirror ? shown(mirror) : new Set<string>();
+    return { onlyTablet: [...tablet].filter((text) => !copy.has(text)), onlyMirror: [...copy].filter((text) => !tablet.has(text)) };
+  });
+  await probe.page.close();
+  const ok = onlyTablet.length === 0 && onlyMirror.length === 0;
+  return { name: "mirror", ok, detail: ok ? "With a share on, Susan's mirror shows the same text as Margaret's screen." : `Only on the tablet: ${onlyTablet.join(" / ") || "none"}; only in the mirror: ${onlyMirror.join(" / ") || "none"}` };
+}
+
+async function medicineTimesCheck(browser: Browser, url: string): Promise<CheckOutcome> {
+  const probe = await openPage(browser, url);
+  const clashes = await probe.page.evaluate(() => {
+    for (let press = 0; press < 2; press += 1) [...document.querySelectorAll<HTMLButtonElement>("button.sbtn")].find((button) => button.textContent?.trim() === "Pills are due")?.click();
+    type Plan = { title: string; kind: string; times: readonly number[]; medIds: readonly string[] };
+    const plans = ((window as unknown as { LAYER: { need: (name: string) => { plans: () => readonly Plan[] } } }).LAYER.need("reminders").plans()).filter((plan) => plan.kind === "Medicine");
+    return plans.flatMap((plan, index) => plans.slice(index + 1).filter((other) => other.medIds.some((id) => plan.medIds.includes(id)) && other.times.some((at) => plan.times.some((time) => Math.abs(at - time) < 120))).map((other) => `${plan.title} and ${other.title}`));
+  });
+  await probe.page.close();
+  return { name: "medicineTimes", ok: clashes.length === 0, detail: clashes.length === 0 ? "After Pills are due twice, no two medicine plans give the same medicine within 2 hours." : `Same medicine within 2 hours: ${clashes.join("; ")}` };
+}
+
 async function nextStepsCheck(probe: ProbePage): Promise<CheckOutcome> {
   const missing = await probe.page.evaluate(async () => {
     type Layer = { nextStepViews: () => readonly string[]; nextStepHere: () => string; open: (id: string) => void };
@@ -607,6 +646,8 @@ async function check(rootDir: string, shotsDir: string | undefined): Promise<Com
       checks.push(await nextStepsCheck(probe));
       await probe.page.close();
       checks.push(await pointedTargetsCheck(browser, builtUrl));
+      checks.push(await medicineTimesCheck(browser, builtUrl));
+      checks.push(await mirrorCheck(browser, builtUrl));
       if (shotsDir) await calendarShots(browser, camillaUrl, builtUrl, shotsDir, shots);
     } finally {
       await browser.close();
