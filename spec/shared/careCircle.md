@@ -600,8 +600,9 @@ pure val eval_witness_sometimesHelperCallsHerMom = ("chooseCallsHer", "primary",
 > as every open problem is one their trade fixes; a gas smell pauses every
 > visit, and Services reads "home paused". On Susan's phone the row names me by
 > the word she chose for me, as in "Mom reported a gas smell · 9:41 am" with
-> "Video call Mom" when she calls me Mom. Susan or I close it when it is dealt
-> with.
+> "Video call Mom" when she calls me Mom. When it is dealt with, I tell Grace
+> so, as in "Grace, the water's fixed", or Susan closes it from that row on
+> her phone.
 
 ### Only the senior's tablet reports a problem at home, it is never refused to her, a second report keeps the first open, and each report alerts Susan's phone
 
@@ -693,7 +694,7 @@ pure val eval_witness_sometimesSusanHasTheHelpAlert = (
 
 ### Grace says Susan has the message only after Susan's phone confirms it, says she could not reach her otherwise, and says at once when there is no internet
 
-What Grace says follows each alert. While it is sending, her first line: for a problem at home that she is letting Susan know and to leave if there is gas or smoke; for a fall or a call for help that the tablet can't call for help and to use the phone. Once the primary caregiver's phone confirms the alert with this very number, that Susan has the message; once the tablet's wait for that confirmation runs out, that she could not reach Susan; when the tablet finds it has no internet while the alert is sending, at once that she can't reach Susan without the internet, and when the internet is back the alert is sending again under the same number. A late confirmation still counts. Nothing but that confirmation makes an alert delivered. These lines are Grace's reply to Margaret; on any other screen they show in the one [notice slot](../app/notices.md), never on a card.
+What Grace says follows each alert. While it is sending, her first line: for a problem at home that she is letting Susan know and to leave if there is gas or smoke; for a fall or a call for help that the tablet can't call for help and to use the phone. Once the primary caregiver's phone confirms the alert with this very number, that Susan has the message: the Companion sends that confirmation as its delivery receipt, when the push reaches the phone, before she opens it; once the tablet's wait for that confirmation runs out, that she could not reach Susan; when the tablet finds it has no internet while the alert is sending, at once that she can't reach Susan without the internet, and when the internet is back the alert is sending again under the same number. A late confirmation still counts. Nothing but that confirmation makes an alert delivered. These lines are Grace's reply to Margaret; on any other screen they show in the one [notice slot](../app/notices.md), never on a card.
 
 ```quint
 type AlertLine = NoAlertLine | LeaveNowTellingSusan | UseYourPhoneTellingSusan | SusanHasYourMessage | CouldNotReachSusan | NoInternetCallSusan
@@ -818,7 +819,7 @@ pure val eval_witness_sometimesThePlumberKeepsGoing = ("reportHomeHazard", Water
 
 ### A problem at home stays open until Margaret or Susan closes it, and so does a call for help
 
-Only the senior or the primary caregiver closes the reported problems, all of them at once, and the alert about them; nothing else ends them, so visits stay paused until one of them does. The alert for a fall or a call for help stays on Susan's phone the same way until one of them closes it.
+Only the senior or the primary caregiver closes the reported problems, all of them at once, and the alert about them; nothing else ends them, so visits stay paused until one of them does. The senior closes them by telling Grace it is dealt with, which is the tablet's own request, so Grace's reply keeps no button for it; the primary caregiver closes them from the alert's row in the Companion. The alert for a fall or a call for help stays on Susan's phone the same way until one of them closes it.
 
 ```quint
 pure def canCloseHomeHazard(c: CareCircle, by: ActorRole): bool =

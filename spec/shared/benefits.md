@@ -209,8 +209,11 @@ pure def fits(key: FieldKey, value: FactValue): bool =
     | Place(x) => key == Residence and x.stateCode != ""
   }
 
+pure def proposedFact(value: FactValue, doc: str): Fact =
+  { value: value, source: FromDocument({ doc: doc }), status: Proposed, confirmedBy: NoTap }
+
 pure def proposedInto(facts: FieldKey -> Fact, key: FieldKey, value: FactValue, doc: str): FieldKey -> Fact =
-  facts.put(key, { value: value, source: FromDocument({ doc: doc }), status: Proposed, confirmedBy: NoTap })
+  facts.put(key, proposedFact(value, doc))
 
 pure def canSetFact(s: Benefits, key: FieldKey, value: FactValue, by: BenefitsActor): bool =
   mayManage(s, by) and fits(key, value)
@@ -702,7 +705,10 @@ pure def canOpenAgencySite(s: Benefits, caseId: str, by: BenefitsActor): bool =
 
 pure def openAgencySite(s: Benefits, caseId: str, by: BenefitsActor): Benefits = {
   ...s,
-  cases: s.cases.listMap(k => if (k.caseId == caseId) { ...k, phase: AtAgency, openedOrigin: k.listedOrigin } else k),
+  cases: s.cases.listMap(k =>
+    if (k.caseId == caseId and k.phase == Ready and k.channel == Online and k.listedOrigin != "" and not(k.scamFlagged))
+      { ...k, phase: AtAgency, openedOrigin: k.listedOrigin }
+    else k),
   revision: s.revision + 1
 }
 
@@ -713,7 +719,11 @@ pure def canRecordTap(s: Benefits, caseId: str, by: BenefitsActor): bool =
 
 pure def recordTap(s: Benefits, caseId: str, by: BenefitsActor): Benefits = {
   ...s,
-  cases: s.cases.listMap(k => if (k.caseId == caseId) { ...k, phase: SentUnconfirmed, openedOrigin: "", tappedBy: tapperOf(by) } else k),
+  cases: s.cases.listMap(k =>
+    if (k.caseId == caseId and not(k.scamFlagged) and
+      ((k.phase == AtAgency and k.channel == Online) or (k.phase == Ready and k.channel == PaperForm)))
+      { ...k, phase: SentUnconfirmed, openedOrigin: "", tappedBy: tapperOf(by), evidence: NoEvidence }
+    else k),
   revision: s.revision + 1
 }
 
@@ -747,7 +757,8 @@ pure def canFeeAsked(s: Benefits, caseId: str, by: BenefitsActor): bool =
 
 pure def feeAsked(s: Benefits, caseId: str, by: BenefitsActor): Benefits = {
   ...s,
-  cases: s.cases.listMap(k => if (k.caseId == caseId) { ...k, phase: Ready, openedOrigin: "", scamFlagged: true } else k),
+  cases: s.cases.listMap(k =>
+    if (k.caseId == caseId and k.phase == AtAgency) { ...k, phase: Ready, openedOrigin: "", scamFlagged: true } else k),
   revision: s.revision + 1
 }
 
@@ -757,7 +768,8 @@ pure def canRevisePacket(s: Benefits, caseId: str, by: BenefitsActor): bool =
 pure def revisePacket(s: Benefits, caseId: str, by: BenefitsActor): Benefits = {
   ...s,
   cases: s.cases.listMap(k =>
-    if (k.caseId == caseId) { ...k, phase: Ready, openedOrigin: "", packetRevision: k.packetRevision + 1, tappedBy: NoTap, scamFlagged: false }
+    if (k.caseId == caseId and (k.phase == Ready or k.phase == AtAgency))
+      { ...k, phase: Ready, openedOrigin: "", packetRevision: k.packetRevision + 1, tappedBy: NoTap, scamFlagged: false }
     else k),
   revision: s.revision + 1
 }
@@ -815,7 +827,8 @@ pure def canRecordEvidence(s: Benefits, caseId: str, evidence: Evidence, by: Ben
 
 pure def recordEvidence(s: Benefits, caseId: str, evidence: Evidence, by: BenefitsActor): Benefits = {
   ...s,
-  cases: s.cases.listMap(k => if (k.caseId == caseId) { ...k, phase: Submitted, evidence: evidence } else k),
+  cases: s.cases.listMap(k =>
+    if (k.caseId == caseId and k.phase == SentUnconfirmed) { ...k, phase: Submitted, evidence: evidence } else k),
   revision: s.revision + 1
 }
 
@@ -826,7 +839,7 @@ pure def canConfirmLetter(s: Benefits, caseId: str, says: LetterSays, date: int,
 pure def confirmLetter(s: Benefits, caseId: str, says: LetterSays, date: int, by: BenefitsActor): Benefits = {
   ...s,
   cases: s.cases.listMap(k =>
-    if (k.caseId == caseId) {
+    if (k.caseId == caseId and (k.phase == SentUnconfirmed or k.phase == Submitted or k.phase == MoreAsked)) {
       ...k,
       phase: if (says == SaysApproved) Approved else if (says == SaysDenied) Denied else MoreAsked,
       evidence: LetterConfirmed,
@@ -843,7 +856,7 @@ pure def canAnswerMoreAsked(s: Benefits, caseId: str, by: BenefitsActor): bool =
 pure def answerMoreAsked(s: Benefits, caseId: str, by: BenefitsActor): Benefits = {
   ...s,
   cases: s.cases.listMap(k =>
-    if (k.caseId == caseId) {
+    if (k.caseId == caseId and k.phase == MoreAsked) {
       ...k, phase: SentUnconfirmed, tappedBy: tapperOf(by), evidence: NoEvidence, letterBy: NoTap,
       deadline: 0, deadlineOnCalendar: false, moreAnswered: true
     } else k),

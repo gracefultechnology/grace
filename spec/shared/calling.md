@@ -239,7 +239,8 @@ pure def syncSetUp(c: Call, ready: bool, staffed: bool, by: CallDevice): Call =
   { ...c, configured: ready, supportStaffed: staffed }
 
 pure def canPlaceCall(c: Call, callee: str, by: CallDevice): bool =
-  by == Tablet and noCallNow(c) and c.configured and mayBeInCall(c, callee)
+  by == Tablet and noCallNow(c) and c.configured and mayBeInCall(c, callee) and
+    (callee == graceHelpId implies c.supportStaffed)
 
 pure def placeCall(c: Call, callee: str, wantsScreen: bool, privateContext: SecretCallContext, by: CallDevice): CallStepResult = {
   state: freshCall(seniorId, callee, wantsScreen, privateContext, c),
