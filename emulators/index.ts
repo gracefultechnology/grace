@@ -1,16 +1,32 @@
+import { createAwsKmsS3Emulator, type AwsKmsS3EmulatorState } from "./aws-kms-s3.ts";
 import { createCartesiaEmulator, type CartesiaEmulatorState } from "./cartesia.ts";
 import { createCerebrasEmulator, type CerebrasEmulatorState } from "./cerebras.ts";
+import { createCheckbookPlaidEmulator, type CheckbookPlaidEmulatorState } from "./checkbook-plaid.ts";
 import { createCloudflareAiEmulator, type CloudflareAiEmulatorState } from "./cloudflare-ai.ts";
 import { createConnectivityEmulator, type ConnectivityEmulatorState } from "./connectivity.ts";
 import { createDnsAutoconfigEmulator, type DnsAutoconfigEmulatorState } from "./dns-autoconfig.ts";
 import { createGoogleEmulator, type GoogleEmulatorState } from "./google.ts";
+import { createGooglePlacesEmulator, type GooglePlacesEmulatorState } from "./google-places.ts";
 import { createGraceCloudEmulator, type GraceCloudEmulatorState } from "./grace-cloud.ts";
+import { createGraceEnclaveEmulator, type GraceEnclaveEmulatorState } from "./grace-enclave.ts";
+import { createGroceryEmulator, type GroceryEmulatorState } from "./grocery.ts";
+import { createLiveKitEmulator, type LiveKitEmulatorState } from "./livekit.ts";
+import { createLyftHealthcareEmulator, type LyftHealthcareEmulatorState } from "./lyft-healthcare.ts";
 import { createMailProvidersEmulator, type MailProvidersEmulatorState } from "./mail-providers.ts";
 import { createOpenAiEmulator, type OpenAiEmulatorState } from "./openai.ts";
 import { createRedisRestEmulator, type RedisRestEmulatorState } from "./redis-rest.ts";
+import { createRxNormOpenFdaEmulator, type RxNormOpenFdaEmulatorState } from "./rxnorm-openfda.ts";
 import { createStripeEmulator, type StripeEmulatorState } from "./stripe.ts";
+import { createTelnyxEmulator, type TelnyxEmulatorState } from "./telnyx.ts";
+import { createUberHealthEmulator, type UberHealthEmulatorState } from "./uber-health.ts";
 import type { RunningEmulator } from "vibestack/emulate";
 
+export {
+  createAwsKmsS3Emulator,
+  type AwsKmsS3EmulatorOptions,
+  type AwsKmsS3EmulatorState,
+  type KmsKeyState,
+} from "./aws-kms-s3.ts";
 export { createCartesiaEmulator, type CartesiaEmulatorOptions, type CartesiaEmulatorState } from "./cartesia.ts";
 export {
   createCerebrasEmulator,
@@ -19,6 +35,13 @@ export {
   type CerebrasEmulatorState,
   type CerebrasMessage,
 } from "./cerebras.ts";
+export {
+  createCheckbookPlaidEmulator,
+  type BillPayRail,
+  type CheckbookPaymentRecord,
+  type CheckbookPlaidEmulatorOptions,
+  type CheckbookPlaidEmulatorState,
+} from "./checkbook-plaid.ts";
 export { createCloudflareAiEmulator, type CloudflareAiEmulatorOptions, type CloudflareAiEmulatorState } from "./cloudflare-ai.ts";
 export { createConnectivityEmulator, type ConnectivityEmulatorState, type ConnectivityMode } from "./connectivity.ts";
 export { createDnsAutoconfigEmulator, type DnsAutoconfigEmulatorState, type DomainMailConfig } from "./dns-autoconfig.ts";
@@ -29,12 +52,45 @@ export {
   type GoogleEmulatorState,
 } from "./google.ts";
 export {
+  createGooglePlacesEmulator,
+  type EmulatedPlace,
+  type GooglePlacesEmulatorOptions,
+  type GooglePlacesEmulatorState,
+} from "./google-places.ts";
+export {
   createGraceCloudEmulator,
   type GraceCloudCalendarItem,
   type GraceCloudEmulatorState,
   type GraceCloudMailItem,
   type GraceCloudSession,
 } from "./grace-cloud.ts";
+export {
+  createGraceEnclaveEmulator,
+  type EnclaveAuditEntry,
+  type EnclaveCompanionAreaRecord,
+  type EnclaveDocumentRecord,
+  type EnclaveHouseholdState,
+  type GraceEnclaveEmulatorOptions,
+  type GraceEnclaveEmulatorState,
+} from "./grace-enclave.ts";
+export {
+  createGroceryEmulator,
+  type GroceryEmulatorOptions,
+  type GroceryEmulatorState,
+  type GroceryOrderRecord,
+} from "./grocery.ts";
+export {
+  createLiveKitEmulator,
+  type LiveKitEmulatorOptions,
+  type LiveKitEmulatorState,
+  type LiveKitRoom,
+} from "./livekit.ts";
+export {
+  createLyftHealthcareEmulator,
+  type LyftHealthcareEmulatorOptions,
+  type LyftHealthcareEmulatorState,
+  type LyftHealthcareTrip,
+} from "./lyft-healthcare.ts";
 export {
   createMailProvidersEmulator,
   type MailProviderSlug,
@@ -46,6 +102,12 @@ export {
 export { createOpenAiEmulator, type OpenAiEmulatorOptions, type OpenAiEmulatorState } from "./openai.ts";
 export { createRedisRestEmulator, type RedisEntry, type RedisRestEmulatorOptions, type RedisRestEmulatorState } from "./redis-rest.ts";
 export {
+  createRxNormOpenFdaEmulator,
+  type DrugCatalogEntry,
+  type RxNormOpenFdaEmulatorOptions,
+  type RxNormOpenFdaEmulatorState,
+} from "./rxnorm-openfda.ts";
+export {
   computeStripeSignatureHeader,
   createStripeEmulator,
   type StripeCheckoutSession,
@@ -54,6 +116,19 @@ export {
   type StripeEmulatorState,
   type StripeSubscription,
 } from "./stripe.ts";
+export {
+  createTelnyxEmulator,
+  type TelnyxCallActionLog,
+  type TelnyxCallRecord,
+  type TelnyxEmulatorOptions,
+  type TelnyxEmulatorState,
+} from "./telnyx.ts";
+export {
+  createUberHealthEmulator,
+  type UberHealthEmulatorOptions,
+  type UberHealthEmulatorState,
+  type UberHealthTrip,
+} from "./uber-health.ts";
 
 export interface DevelopEmulators {
   readonly graceCloud: RunningEmulator<GraceCloudEmulatorState>;
@@ -71,6 +146,19 @@ export interface DevelopEmulators {
   readonly origins: readonly string[];
   resetAll(namespace?: string): void;
   stopAll(): Promise<void>;
+}
+
+export interface AllGraceEmulators extends DevelopEmulators {
+  readonly uberHealth: RunningEmulator<UberHealthEmulatorState>;
+  readonly lyftHealthcare: RunningEmulator<LyftHealthcareEmulatorState>;
+  readonly telnyx: RunningEmulator<TelnyxEmulatorState>;
+  readonly livekit: RunningEmulator<LiveKitEmulatorState>;
+  readonly rxnormOpenfda: RunningEmulator<RxNormOpenFdaEmulatorState>;
+  readonly grocery: RunningEmulator<GroceryEmulatorState>;
+  readonly checkbookPlaid: RunningEmulator<CheckbookPlaidEmulatorState>;
+  readonly googlePlaces: RunningEmulator<GooglePlacesEmulatorState>;
+  readonly awsKmsS3: RunningEmulator<AwsKmsS3EmulatorState>;
+  readonly graceEnclave: RunningEmulator<GraceEnclaveEmulatorState>;
 }
 
 export async function startDevelopEmulators(): Promise<DevelopEmulators> {
@@ -150,6 +238,104 @@ export async function startDevelopEmulators(): Promise<DevelopEmulators> {
     },
     stopAll: async () => {
       await Promise.all(all.map((item) => item.stop()));
+    },
+  };
+}
+
+export async function startAllGraceEmulators(): Promise<AllGraceEmulators> {
+  const [
+    base,
+    uberHealth,
+    lyftHealthcare,
+    telnyx,
+    livekit,
+    rxnormOpenfda,
+    grocery,
+    checkbookPlaid,
+    googlePlaces,
+    awsKmsS3,
+  ] = await Promise.all([
+    startDevelopEmulators(),
+    createUberHealthEmulator(),
+    createLyftHealthcareEmulator(),
+    createTelnyxEmulator(),
+    createLiveKitEmulator(),
+    createRxNormOpenFdaEmulator(),
+    createGroceryEmulator(),
+    createCheckbookPlaidEmulator(),
+    createGooglePlacesEmulator(),
+    createAwsKmsS3Emulator(),
+  ]);
+
+  const graceEnclave = await createGraceEnclaveEmulator({
+    graceCloudOrigin: base.graceCloud.origin,
+    kmsEndpointUrl: awsKmsS3.origin,
+    s3EndpointUrl: awsKmsS3.origin,
+    s3PhiBucket: "grace-phi-enclave",
+  });
+
+  const phase2: readonly RunningEmulator<unknown>[] = [
+    uberHealth,
+    lyftHealthcare,
+    telnyx,
+    livekit,
+    rxnormOpenfda,
+    grocery,
+    checkbookPlaid,
+    googlePlaces,
+    awsKmsS3,
+    graceEnclave,
+  ];
+
+  const env: Readonly<Record<string, string>> = {
+    ...base.env,
+    UBER_HEALTH_API_URL: uberHealth.origin,
+    UBER_HEALTH_API_KEY: "emu-uber-health-key",
+    LYFT_HEALTHCARE_API_URL: lyftHealthcare.origin,
+    LYFT_HEALTHCARE_API_KEY: "emu-lyft-healthcare-key",
+    TELNYX_BAA_API_URL: telnyx.origin,
+    TELNYX_BAA_API_KEY: "emu-telnyx-baa-key",
+    TELNYX_CONNECTION_ID: "conn-emu-1",
+    CARRIER_WEBHOOK_SECRET: "emu-carrier-webhook-secret",
+    LIVEKIT_BAA_URL: livekit.origin,
+    RXNAV_BASE_URL: rxnormOpenfda.origin,
+    OPENFDA_BASE_URL: rxnormOpenfda.origin,
+    OPENFDA_API_KEY: "emu-openfda-key",
+    GROCERY_API_URL: grocery.origin,
+    GROCERY_API_KEY: "emu-grocery-key",
+    CHECKBOOK_API_URL: checkbookPlaid.origin,
+    CHECKBOOK_API_KEY: "emu-checkbook-key",
+    PLAID_API_URL: checkbookPlaid.origin,
+    PLAID_API_KEY: "emu-plaid-key",
+    GOOGLE_PLACES_API_URL: googlePlaces.origin,
+    GOOGLE_PLACES_API_KEY: "emu-google-places-key",
+    KMS_ENDPOINT_URL: awsKmsS3.origin,
+    S3_ENDPOINT_URL: awsKmsS3.origin,
+    S3_PHI_BUCKET: "grace-phi-enclave",
+    GRACE_ENCLAVE_ORIGIN: graceEnclave.origin,
+    VITE_GRACE_ENCLAVE_ORIGIN: graceEnclave.origin,
+  };
+
+  return {
+    ...base,
+    uberHealth,
+    lyftHealthcare,
+    telnyx,
+    livekit,
+    rxnormOpenfda,
+    grocery,
+    checkbookPlaid,
+    googlePlaces,
+    awsKmsS3,
+    graceEnclave,
+    env,
+    origins: [...base.origins, ...phase2.map((item) => item.origin)],
+    resetAll: (namespace?: string) => {
+      base.resetAll(namespace);
+      for (const item of phase2) item.reset(namespace);
+    },
+    stopAll: async () => {
+      await Promise.all([base.stopAll(), ...phase2.map((item) => item.stop())]);
     },
   };
 }

@@ -2705,6 +2705,10 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
       expect(afterDarkMedia).toContain("--shadow-guide-ok:");
       expect(afterDarkMedia).toContain("--drop-shadow-label:");
       expect(afterDarkMedia).toContain("--drop-shadow-calendar:");
+      expect(afterDarkMedia).toContain("--gradient-frame:");
+      expect(afterDarkMedia).toContain("--gradient-frame-soft:");
+      expect(afterDarkMedia).toContain("--gradient-ring:");
+      expect(afterDarkMedia).toContain("--gradient-sheen:");
       for (const line of referenceTokensCss.slice(0, lightIndex).split("\n")) {
         const trimmed = line.trim();
         if (trimmed.startsWith("--")) {

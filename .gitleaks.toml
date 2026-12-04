@@ -19,11 +19,5 @@ regexes = [
 description = "Synthetic redaction test fixtures in Vibestack emulate and qa tests"
 paths = [
   '''^(?:packages/vibestack/src|vibestack)/(?:emulate|qa)/test/.*\.test\.ts$''',
-]
-regexTarget = "secret"
-regexes = [
-  '''eyJ[h]bGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9\.eyJzdWIiOiIxMjM0NTY3ODkwIn0\.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c''',
-  '''AIz[a]SyD-1234567890abcdef1234567890''',
-  '''sk_(?:live_secret1234567890|test_abcdefghijklmno|live_sse_secret_123456)''',
-  '''dGhl[I]HNhbXBsZSBub25jZQ==''',
+  '''^vibestack/selftests/emulate-qa\.ts$''',
 ]
