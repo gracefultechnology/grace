@@ -19,6 +19,7 @@ A ride, an order or a hire waiting on the caregiver reads "Needs your OK", unles
 import ridePlanning as RP from "../concierge/ridePlanning"
 import groceryAndErrands as GE from "../concierge/groceryAndErrands"
 import homeServices as HS from "../concierge/homeServices"
+import careCircle as CC from "../shared/careCircle"
 import sharedCalendar as SC from "./sharedCalendar"
 import calendar as CAL from "../app/calendar"
 
