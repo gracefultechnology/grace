@@ -11,7 +11,7 @@ Every Grace household revolves around one senior, Margaret, supported by an invi
 
 ### The senior owner always exists and only the senior or primary caregiver may invite
 
-A household starts with an active `SeniorOwner` and an active `PrimaryCaregiver` in `Independent` care mode and `SeniorFull` vault mode. Only `SeniorOwner` or `PrimaryCaregiver` may issue invitations, and no invitation may ever assign a second `SeniorOwner`. An invited member remains pending until accepting under their assigned role. Revoking a member marks them revoked without deleting their historical identity and never removes the `SeniorOwner`.
+A household starts with an active `SeniorOwner` and an active `PrimaryCaregiver` in `Independent` care mode and `SeniorFull` vault mode, with no problem at home open and no alert sent to Susan. Only `SeniorOwner` or `PrimaryCaregiver` may issue invitations, and no invitation may ever assign a second `SeniorOwner`. An invited member remains pending until accepting under their assigned role. Revoking a member marks them revoked without deleting their historical identity and never removes the `SeniorOwner`.
 
 ```quint
 type ActorRole = SeniorOwner | PrimaryCaregiver | CaregiverEditor | FamilyMember | CareHelper | ConciergeAgent
