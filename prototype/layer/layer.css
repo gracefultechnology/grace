@@ -56,3 +56,7 @@
 #home.cmp .gx-card .gx-rides-mark,#home.cmp .gx-card .gx-mv-tile,#home.cmp .gx-card .gx-mv-thumb,#home.cmp .gx-card .gx-mv-face{display:none}
 #home.cmp .lc[data-app="reminders"] .gx-body .lpanel>span[aria-hidden]+span[aria-hidden]{display:none!important}
 #home.cmp .lc[data-app="reminders"] .gx-body .lpanel>div{display:flex!important;flex-direction:column-reverse}
+:root{--gx-action-w:620px}
+#apg>:first-child:is([class^="gx-"],[class*=" gx-"]){margin-top:12px}
+#apg>.gx-rides-split:first-child{min-height:calc(100% - 12px)}
+#apg .gx-empty .a-btns>.a-btn.prom:only-child{width:var(--gx-action-w);max-width:100%;justify-content:center}

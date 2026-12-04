@@ -58,7 +58,7 @@ function rememberPage() {
 }
 
 queueMicrotask(function registerAfterPeopleWhoHelp() {
-  LAYER.settings(PAGE, { icon: 'sparkle', render: rememberPage });
+  LAYER.settings(PAGE, { icon: 'sparkle', nav: 'Grace remembers', render: rememberPage });
 });
 
 LAYER.dialog('remembers-detail', () => {
@@ -173,5 +173,11 @@ LAYER.apply('remember', (value) => {
   return [];
 });
 
-LAYER.canned((text) => /\bremember\b|\bforget\b/.test(text) && !/\bremind\b/.test(text) ? 'You can see what I remember about you in Settings, under What Grace remembers.' : null);
+LAYER.canned((text) => {
+  if (!/\bremember\b|\bforget\b/.test(text) || /\bremind\b/.test(text)) return null;
+  S.view = 'settings';
+  S.expanded = false;
+  if (X.set.page !== PAGE) X.guide = { target: `nav-${PAGE}`, kind: 'instruction', title: 'Tap Grace remembers' };
+  return 'You can see it in Settings, under Grace remembers.';
+});
 

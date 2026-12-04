@@ -117,7 +117,7 @@ function pickWords(job) {
   const pro = gracePick(job);
   if (!pro) return '';
   const why = job.urgent ? 'They can come soonest.' : business(pro.id).trusted ? 'Susan has used them.' : 'They cost the least for the whole job.';
-  return `I suggest ${business(pro.id).short}: ${priceSaid(pro.price)}, ${slotWhen(pro.slot)}. ${why}`;
+  return `I suggest ${business(pro.id).short}: ${priceSaid(pro.price)}, ${slotWhen(pro.slot)}. ${why} Tap ${business(pro.id).name} to hire them.`;
 }
 
 function whyAskSusan(pro) {
@@ -148,6 +148,12 @@ function startJob(tradeId, problem, urgent) {
 function settleCalls(job) {
   if (stillCalling(job) || !['calling', 'team'].includes(job.stage)) return;
   job.stage = priced(job).length ? 'prices' : 'none';
+  pointAtPick(job);
+}
+
+function pointAtPick(job) {
+  const pro = job.stage === 'prices' && gracePick(job);
+  if (pro && S.view === 'services') X.guide = { target: `sv-pro-${pro.id}`, kind: 'instruction', title: `Tap ${business(pro.id).name}` };
 }
 
 function askTeam() {
@@ -230,7 +236,7 @@ function cancelVisit() {
 const isVisitDay = (job) => { const pro = pickedPro(job); return !!pro && pro.slot.day === 0; };
 
 function servicesGlance(context) {
-  if (!C.setup.services) return LAYER.ui.notSetUpCard(context, '', toolboxPicture());
+  if (!C.setup.services) return LAYER.ui.notSetUpCard(context, toolboxArt(130));
   const job = services.job;
   const art = '';
   const row = (lead, title, sub) => `<div class="lpanel gx-c-card-row">${lead}<div style="min-width:0"><b>${esc(title)}</b>${sub ? `<span class="s">${esc(sub)}</span>` : ''}</div></div>`;
@@ -303,14 +309,14 @@ function confirmView() {
     const pro = pickedPro(live);
     return C.decision({ art: avatar(pro.id, 96), title: visitWords(live), lines: ['Finish or cancel that first.'], primary: { label: 'Open the visit', key: 'gx-sv-view:job', target: 'sv-open-visit' } });
   }
-  return C.decision({ art: `<span class="gx-c-row-art" style="width:96px;height:96px;margin:0 auto">${axi(trade.icon, 48, 2)}</span>`, title: `Grace will call ${QUOTES[trade.id]().length} ${trade.many} for prices.`, lines: ['Nothing is booked.'], primary: { label: 'Get prices', key: 'gx-sv-get-prices', target: 'sv-get-prices', icon: 'phone' } });
+  return C.decision({ art: `<span class="gx-c-row-art" style="width:96px;height:96px;margin:0 auto">${axi(trade.icon, 48, 2)}</span>`, title: `I’ll call ${QUOTES[trade.id]().length} ${trade.many} for prices.`, lines: ['Nothing gets booked.'], primary: { label: 'Get prices', key: 'gx-sv-get-prices', target: 'sv-get-prices', icon: 'phone' } });
 }
 
 function visitWords(job) {
   const pro = pickedPro(job);
   const name = business(pro.id).name;
   if (job.stage === 'asking') return `${name} is waiting for Susan’s OK.`;
-  if (job.stage === 'booking') return `Grace is booking ${name}.`;
+  if (job.stage === 'booking') return `I’m booking ${name}.`;
   if (job.stage === 'arrived') return `${name} came ${problemNoun(job.problem)}.`;
   return `${name} comes ${slotWhen(pro.slot)} ${problemNoun(job.problem)}.`;
 }
@@ -329,7 +335,7 @@ function proRow(pro) {
   if (pro.answer === 'calling') return `<div class="a-row">${avatar(pro.id, 64)}<div><div class="a-ttl">${esc(name)}</div><div class="a-sub">Calling…</div></div><span style="margin-left:auto">${LAYER.ui.spinner()}</span></div>`;
   if (pro.answer !== 'priced') return `<div class="a-row gx-sv-dim">${avatar(pro.id, 64)}<div><div class="a-ttl">${esc(name)}</div><div class="a-sub">${DIM[pro.answer]}</div></div>${pro.answer === 'didntCome' ? '' : `<span class="gx-c-amt" style="color:var(--gx-muted-foreground)">${axi('phoneOff', 26, 2.2)}</span>`}</div>`;
   const clash = clashOf(pro);
-  const sub = [slotTitle(pro.slot), clash ? clashWords(clash) : '', pro.price.kind === 'visit' ? 'Repair costs extra' : '', business(pro.id).trusted ? 'Susan has used them' : '', pro.fromTeam ? 'Grace found them' : ''].filter(Boolean).join(' · ');
+  const sub = [slotTitle(pro.slot), clash ? clashWords(clash) : '', pro.price.kind === 'visit' ? 'Repair costs extra' : '', business(pro.id).trusted ? 'Susan has used them' : '', pro.fromTeam ? 'My team found them' : ''].filter(Boolean).join(' · ');
   return `<div class="a-row" data-ax="gx-sv-hire-open:${pro.id}" data-t="sv-pro-${pro.id}">${avatar(pro.id, 64)}<div style="min-width:0"><div class="a-ttl">${esc(name)}</div><div class="a-sub">${esc(sub)}</div></div><span class="gx-c-amt">${esc(priceText(pro.price))}</span><span class="chev" style="margin-left:0">${axi('chevR', 26, 2.4)}</span></div>`;
 }
 
@@ -340,9 +346,9 @@ function jobView() {
   const pro = pickedPro(job);
   switch (job.stage) {
     case 'asking':
-      return C.cosignPanel({ wait: job.wait, art: avatar(pro.id, 64), title: business(pro.id).name, sub: `${slotTitle(pro.slot)} · ${job.problem}`, amount: priceText(pro.price), cancelKey: 'gx-sv-cancel-request', changeKey: 'gx-sv-cancel-request', changeLabel: 'Choose another' });
+      return C.cosignPanel({ wait: job.wait, art: avatar(pro.id, 64), title: business(pro.id).name, sub: `${slotTitle(pro.slot)} · ${job.problem}`, amount: priceText(pro.price), cancelKey: 'gx-sv-cancel-request', changeKey: 'gx-sv-cancel-request', changeLabel: 'Choose another', nothingYet: 'Nothing is booked yet.' });
     case 'booking':
-      return `<div class="gx-c-center">${avatar(pro.id, 120)}<div class="gx-c-big">Booking ${esc(business(pro.id).short)}…</div><div class="a-s">${esc(slotTitle(pro.slot))} · ${esc(priceText(pro.price))}</div>${C.pendingLine(job.tappedBy === 'susan' ? `Susan said yes. Grace is calling ${business(pro.id).short}.` : `Grace is calling ${business(pro.id).short}.`)}</div>`;
+      return `<div class="gx-c-center">${avatar(pro.id, 120)}<div class="gx-c-big">Booking ${esc(business(pro.id).short)}…</div><div class="a-s">${esc(slotTitle(pro.slot))} · ${esc(priceText(pro.price))}</div>${C.pendingLine(job.tappedBy === 'susan' ? `Susan said yes. I’m calling ${business(pro.id).short}.` : `I’m calling ${business(pro.id).short}.`)}</div>`;
     case 'booked':
     case 'cancelling':
     case 'arrived':
@@ -351,8 +357,8 @@ function jobView() {
       return visitView(job, pro);
     default: {
       const pick = job.stage === 'prices' ? gracePick(job) : null;
-      const head = job.stage === 'team' ? C.pendingLine('A person from Grace’s team is calling around')
-        : job.stage === 'calling' ? C.pendingLine(`Grace is calling ${job.pros.length} ${trade.many}`)
+      const head = job.stage === 'team' ? C.pendingLine('A person from my team is calling around')
+        : job.stage === 'calling' ? C.pendingLine(`I’m calling ${job.pros.length} ${trade.many}`)
         : '';
       const foot = job.stage === 'none'
         ? `<div class="gx-c-grace">${axi('sparkle', 26, 2)}<span>No one can come yet. Want a person from my team to look?</span><button class="a-btn prom" style="margin-left:auto" data-ax="gx-sv-team" data-t="sv-team">Yes, please</button></div>`
@@ -375,9 +381,9 @@ function visitView(job, pro) {
   if (job.stage === 'fixed') return `<div class="gx-c-center"><span class="gx-c-mark ok">${axi('check', 52, 2.6)}</span><div class="gx-c-big">Fixed</div><div class="a-s">${esc(name)} · ${esc(job.problem)}</div><div class="a-s">${esc(payLine())}</div><button class="a-btn" data-ax="gx-sv-new">Find help</button></div>`;
   if (job.stage === 'arrived') {
     const short = business(pro.id).short;
-    if (!job.left) return C.decision({ art: avatar(pro.id, 96), title: job.arrivedBy === 'vendor' ? `${short} says they’ve arrived · ${tLab(job.arrivedAt)}` : `${short} arrived at ${tLab(job.arrivedAt)}`, lines: [job.problem], primary: { label: 'They’ve left', key: 'gx-sv-left', target: 'sv-left', icon: 'door' } });
+    if (!job.left) return arrivalView(job, pro);
     if (!job.notFixed) return C.decision({ art: avatar(pro.id, 96), title: `${short} left`, lines: [`${job.problem}. Is it fixed now?`], primary: { label: 'Yes, it’s fixed', key: 'gx-sv-fixed:yes', target: 'sv-fixed', icon: 'check' }, secondary: { label: 'Not yet', key: 'gx-sv-fixed:no' } });
-    const back = job.comeBack === 'calling' ? C.pendingLine(`Grace is calling ${short}…`) : job.comeBack === 'yes' ? C.graceLine(`${short} said they’ll come back. They’ll call you to pick a time.`) : `<button class="a-btn" data-ax="gx-sv-come-back" data-t="sv-come-back">${axi('phone', 22, 2.2)}Ask ${esc(short)} to come back</button>`;
+    const back = job.comeBack === 'calling' ? C.pendingLine(`I’m calling ${short}…`) : job.comeBack === 'yes' ? C.graceLine(`${short} said they’ll come back. They’ll call you to pick a time.`) : `<button class="a-btn" data-ax="gx-sv-come-back" data-t="sv-come-back">${axi('phone', 22, 2.2)}Ask ${esc(short)} to come back</button>`;
     const callSusan = LAYER.need('calling') ? `<button class="a-btn prom" data-ax="gx-ds-call-susan">${axi('video', 22, 2.2)}Video call Susan</button>` : '';
     return `<div class="gx-c-center">${avatar(pro.id, 120)}<div class="gx-c-big">Not fixed yet</div><div class="a-s">${esc(`${job.problem} · Susan can see it on her phone`)}</div><div class="gx-c-btns">${callSusan}${job.comeBack ? '' : back}</div>${job.comeBack ? back : ''}</div>`;
   }
@@ -391,9 +397,30 @@ function visitView(job, pro) {
   return `<div class="gx-c-center">${avatar(pro.id, 120)}<div class="gx-c-big gx-sv-result">${esc(`${name} comes ${slotWhen(pro.slot)}`)}</div><div class="a-s">${esc(`${priceText(pro.price)} · You pay after the work · On your calendar`)}</div><div class="gx-sv-after">${actions}</div></div>`;
 }
 
+function costWords(price) {
+  return price.kind === 'visit' ? `${C.money(price.a)} to come out, repair costs extra` : priceText(price);
+}
+
+function arrivalView(job, pro) {
+  const name = business(pro.id).name;
+  const short = business(pro.id).short;
+  const saidBy = job.arrivedBy === 'vendor';
+  const title = X.online ? (saidBy ? `${name} says they’re here` : `${name} is here`) : saidBy ? `${name} said they arrived at ${tLab(job.arrivedAt)}` : `${name} arrived at ${tLab(job.arrivedAt)}`;
+  const lines = X.online
+    ? [`${job.problem} · ${costWords(pro.price)}`, `When they’re done, tap ${short} has left.`]
+    : [job.problem, saidBy ? `No internet. This is what ${short} said at ${tLab(job.arrivedAt)}.` : 'No internet right now.'];
+  const left = X.online
+    ? `<button class="a-btn" data-ax="gx-sv-left" data-t="sv-left">${axi('door', 22, 2.2)}${esc(short)} has left</button>`
+    : `<button class="a-btn" aria-disabled="true" data-t="sv-left">${axi('door', 22, 2.2)}${esc(short)} has left</button>`;
+  return `<div class="gx-empty gx-rides-centre">${avatar(pro.id, 88)}<h2 class="a-h">${esc(title)}</h2>${lines.map((line) => `<p class="a-s gx-rides-line">${esc(line)}</p>`).join('')}<div class="a-btns gx-rides-btns">${left}</div></div>`;
+}
+
+const visitInHome = () => { const job = services.job; return !!job && job.stage === 'arrived' && !job.left && services.view === 'job'; };
+
 function servicesRender() {
   if (hazardActive()) return hazardView();
   if (!C.setup.services) return `${C.notSetUpView('services', 'wrench')}<div class="gx-c-col" style="margin-top:28px">${reportRow()}</div>`;
+  if (!X.online && visitInHome()) return arrivalView(services.job, pickedPro(services.job));
   if (!X.online) return `${LAYER.ui.needsInternet('Services needs the internet.')}<div class="gx-c-col" style="margin-top:12px">${reportRow()}</div>`;
   if (services.view === 'problem' && services.trade) return problemView();
   if (services.view === 'confirm' && services.trade && services.problem) return confirmView();
@@ -405,16 +432,27 @@ LAYER.view('services', {
   title: 'Services',
   icon: 'wrench',
   header: () => {
-    if (!C.setup.services || !X.online || hazardActive()) return {};
+    if (!C.setup.services || (!X.online && !visitInHome()) || hazardActive()) return {};
     if (services.view === 'problem') return { title: services.trade, back: ['Services', 'gx-sv-view:start'] };
     if (services.view === 'confirm') return { title: services.problem, back: [services.trade, `gx-sv-trade:${services.trade}`] };
     if (services.view === 'job' && services.job) return { title: services.job.problem, back: liveJob() ? ['Services', 'gx-sv-view:start'] : [services.job.trade, `gx-sv-trade:${services.job.trade}`] };
     return {};
   },
   render: servicesRender,
+  greeting: servicesGreeting,
   protected: () => !!services.hire,
   state: servicesState,
 });
+
+function servicesGreeting() {
+  if (!C.setup.services || !X.online || hazardActive()) return '';
+  const live = liveJob();
+  if (live) return `${visitWords(live)} What can I help with?`;
+  if (services.view === 'problem' && services.trade) return offerChips(askWhat(tradeOf(services.trade)), tradeOf(services.trade).problems);
+  return '';
+}
+
+const askWhat = (trade) => ['Plumber', 'Electrician', 'Handyman'].includes(trade.id) ? 'What needs fixing?' : 'What do you need?';
 
 function servicesState() {
   if (!C.setup.services) return 'Services app: Not set up (target ask-setup). The row Report a problem at home (target sv-report) still works.';
@@ -583,9 +621,9 @@ function noShow(job) {
   const missed = business(pro.id).short;
   job.stage = next ? 'prices' : 'none';
   job.missedBy = pro.id;
-  job.note = next ? `${missed} didn’t come. ${business(next.id).short} said they can come ${slotWhen(next.slot)}. Grace will call ${business(next.id).short} first to check.` : `${missed} didn’t come.`;
+  job.note = next ? `${missed} didn’t come. ${business(next.id).short} can come ${slotWhen(next.slot)}. I’ll call them first to check.` : `${missed} didn’t come.`;
   const phone = LAYER.need('companion');
-  if (phone && phone.post) phone.post({ kind: 'asked', icon: 'wrench', title: `${missed} didn’t come to ${LAYER.herPossessive()} · due ${tLab(pro.slot.start)}`, detail: job.problem });
+  if (phone && phone.post) phone.post({ kind: 'asked', icon: 'wrench', title: `${missed} didn’t come to ${LAYER.herPossessive()} · was due at ${tLab(pro.slot.start)}`, detail: job.problem, follows: 'now:services' });
   X._key = null;
 }
 
@@ -609,7 +647,7 @@ LAYER.act('sv-fixed', (answer) => {
 
 LAYER.act('sv-left', () => {
   const job = services.job;
-  if (job && job.stage === 'arrived') job.left = true;
+  if (job && job.stage === 'arrived' && X.online) job.left = true;
 });
 
 LAYER.act('sv-come-back', () => {
@@ -698,7 +736,7 @@ const STYLE = `
 .gx-sv-dim{opacity:.6}
 .gx-sv-list{display:flex;flex-direction:column;gap:12px}
 #apg .gx-sv-list>.a-row{margin-top:0}
-.gx-sv-wide{width:100%;max-width:430px;height:72px;justify-content:center;margin:0 auto;font-size:22px}
+.gx-sv-wide{width:var(--gx-action-w);max-width:100%;height:72px;justify-content:center;margin:0 auto;font-size:22px}
 #apg .gx-sv-result{max-width:820px;font-size:34px;line-height:42px;text-wrap:balance}
 .gx-sv-after{margin-top:4px}
 `;
@@ -708,9 +746,9 @@ const TRADE_WORDS = [
   [/plumb|leak|sink|toilet|drain|faucet|pipe/i, 'Plumber'],
   [/\b(outlet|flicker|light switch|lights? (went|are|is) out|no power|electrician)/i, 'Electrician'],
   [/handyman|shel(f|ves)|sticking door|door (sticks|is stuck)|hang (a|two|some|the|my)/i, 'Handyman'],
+  [/errand|dry cleaning|carry|helper/i, 'Errands and help'],
   [/\bclean(er|ers|ing)?\b|\bmaids?\b/i, 'Cleaner'],
   [/\byard\b|lawn|leaves|gutter|garden/i, 'Yard work'],
-  [/errand|dry cleaning|carry|helper/i, 'Errands and help'],
 ];
 const tradeIn = (text) => (TRADE_WORDS.find(([pattern]) => pattern.test(text)) || [])[1] || null;
 
@@ -720,12 +758,29 @@ LAYER.rule('*', 'Help at home (plumber, electrician, handyman, cleaner, yard wor
 LAYER.apply('service', (value) => {
   if (!C.setup.services || !value || hazardActive()) return [];
   const trade = TRADES.find((entry) => entry.id === value.trade) || tradeOf(tradeIn(String(value.problem || '')) || 'Plumber');
-  const problem = String(value.problem || trade.problems[0]).replace(/^./, (first) => first.toUpperCase());
   if (liveJob()) return [];
-  openProblem(trade.id, problem);
   S.view = 'services';
+  if (namesOnlyTrade(value.problem, trade)) {
+    askProblem(trade);
+    return [`Opened ${trade.id}: ${askWhat(trade)} Rows: ${trade.problems.join('; ')}`];
+  }
+  openProblem(trade.id, String(value.problem).replace(/^./, (first) => first.toUpperCase()));
   return [];
 });
+
+function namesOnlyTrade(problem, trade) {
+  const asked = String(problem || '').trim().toLowerCase().replace(/^(a|an|some)\s+/, '').replace(/\s+(please|now|today)$/, '');
+  return !asked || [trade.id, trade.many, trade.id.replace(/s$/, '') + 's'].map((word) => word.toLowerCase()).includes(asked) || /^(plumber|electrician|handyman|cleaner|helper)s?$/.test(asked);
+}
+
+function askProblem(trade) {
+  services.trade = trade.id;
+  services.problem = null;
+  services.view = 'problem';
+  services.hire = null;
+  X._key = null;
+  return offerChips(askWhat(trade), trade.problems);
+}
 
 function offerChips(reply, chips) {
   queueMicrotask(() => {
@@ -739,7 +794,7 @@ function offerChips(reply, chips) {
 function showChaseBill(lead) {
   const documents = LAYER.need('documents');
   const bill = LAYER.need('chaseBill').bill;
-  if (S.paid) return `${lead}Your Chase bill is already paid.`;
+  if (S.paid) return `${lead}${LAYER.need('chaseBill').scheduled()}`;
   if (!documents || !documents.open('Chase statement.pdf')) return `${lead}Your Chase bill is ${bill.amount}, ${bill.dueWords()}.`;
   S.expanded = false;
   X.guide = { target: 'paybill', kind: 'instruction', title: 'Tap Help me pay this bill' };
@@ -778,16 +833,28 @@ function answerAboutJob(lower, trade) {
   return live.stage === 'booked' && /^\s*(is|are|did|has)\b/.test(lower) ? `Yes. ${visitWords(live)}` : visitWords(live);
 }
 
+function hireAnswer(lower) {
+  if (!/\b(hire|book)\b/.test(lower) || /\b(ride|car|appointment|visit)\b/.test(lower)) return null;
+  if (S.view === 'services' && services.view === 'confirm' && !liveJob()) return `I can’t hire for you. Tap Get prices, and I’ll call ${QUOTES[services.trade]().length} ${tradeOf(services.trade).many}.`;
+  const job = services.job;
+  if (!job || !['calling', 'prices'].includes(job.stage)) return null;
+  const choices = priced(job);
+  const named = choices.find((pro) => new RegExp(`\\b${business(pro.id).short.split(/[’']/)[0].toLowerCase()}`).test(lower));
+  if (!named && !/\bhire\b|\b(cheap\w*|one|them|him|her)\b/.test(lower)) return null;
+  showJobView();
+  if (!choices.length) return 'I can’t hire for you. Once the prices are in, tap the one you want.';
+  const pro = named || (/\bcheap/.test(lower) ? choices.slice().sort((a, b) => ceiling(a.price) - ceiling(b.price))[0] : pickedPro(job) || choices[0]);
+  X.guide = { target: `sv-pro-${pro.id}`, kind: 'instruction', title: `Tap ${business(pro.id).name}` };
+  return `I can’t hire for you. Tap ${business(pro.id).name}, then ${whyAskSusan(pro) ? 'Ask Susan to OK it' : 'Hire'}.`;
+}
+
 LAYER.canned((lower, text) => {
   const offer = services.offer;
   services.offer = null;
   if (offer && /^\s*(yes|yeah|ok|okay|sure|please)\b/.test(lower)) {
     S.view = 'services';
     if (!offer.problem) {
-      services.trade = offer.trade;
-      services.view = 'problem';
-      X._key = null;
-      return 'Tap what needs fixing.';
+      return askProblem(tradeOf(offer.trade));
     }
     openProblem(offer.trade, offer.problem);
     return `Tap Get prices, and I’ll call ${QUOTES[offer.trade]().length} ${tradeOf(offer.trade).many}. Nothing gets booked.`;
@@ -802,6 +869,8 @@ LAYER.canned((lower, text) => {
     if (/\bchase\b|^\s*(yes,? )?pay (it|my bills?)\b|\bpay my bills?\b/.test(lower)) return showChaseBill('');
     return null;
   }
+  const hiring = hireAnswer(lower);
+  if (hiring) return hiring;
   const tradeId = tradeIn(lower);
   if (!tradeId || /\b(remind|ride|calendar|email)\b/.test(lower)) return null;
   if (!C.setup.services) return 'Services isn’t set up yet. You can ask Susan to set it up.';
@@ -814,8 +883,9 @@ LAYER.canned((lower, text) => {
     showJobView();
     return `${visitWords(live)} Once that’s done, I can find help with this too.`;
   }
-  const problem = trade.problems.find((entry) => lower.includes(entry.split(' ').slice(-2).join(' ').toLowerCase())) || String(text).trim().replace(/^(should i|can you|could you|please)\s+/i, '').replace(/^(i need|find me|get me|call)\s+(a|an|some)?\s*/i, '').replace(/[.!?]+$/, '');
+  const problem = trade.problems.find((entry) => lower.includes(entry.split(' ').slice(-2).join(' ').toLowerCase())) || String(text).trim().replace(/^(should i|can you|could you|please)\s+/i, '').replace(/^(i need|i want|find me|find|get me|call)\s+(a|an|some)?\s*/i, '').replace(/[.!?]+$/, '');
   S.view = 'services';
+  if (namesOnlyTrade(problem, trade)) return askProblem(trade);
   openProblem(trade.id, problem.replace(/^./, (first) => first.toUpperCase()));
   return `Tap Get prices, and I’ll call ${QUOTES[trade.id]().length} ${trade.many}. Nothing gets booked.`;
 });

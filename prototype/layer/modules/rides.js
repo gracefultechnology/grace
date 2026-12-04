@@ -161,7 +161,7 @@ function pickupWords(trip) {
 }
 
 function homeWords(trip) {
-  return trip.home === 'at' ? tLab(trip.homeAt) : trip.home === 'call' ? 'When I call for it' : 'None';
+  return trip.home === 'at' ? tLab(trip.homeAt) : trip.home === 'call' ? 'When I call for it' : 'Not booked';
 }
 
 function rideById(id) {
@@ -642,7 +642,7 @@ function rideHtml(ride) {
     case 'refused':
       return centred(stateArt('alert', 'warn'), 'Ride not booked', [esc(`${ride.vendor} can’t take this ride. Another company can.`)], `${againButton(ride)}<button class="a-btn" data-ax="gx-rides-close:${ride.id}">Close</button>`);
     case 'noCar':
-      return centred(stateArt('car', 'warn'), 'No car came', ['Another car can come in 6 minutes.'], `${againButton(ride)}<button class="a-btn" data-ax="gx-rides-close:${ride.id}">Close</button>`);
+      return centred(stateArt('car', 'warn'), 'No car came', ['Another car can come in 6 minutes.'], `${againButton(ride)}${LAYER.need('calling') ? `<button class="a-btn" data-ax="gx-rides-call-susan">${axi('video', 24, 2.2)}Video call Susan</button>` : ''}<button class="a-btn" data-ax="gx-rides-close:${ride.id}">Close</button>`);
     case 'booking':
       return split(`<div class="gx-rides-status">${LAYER.ui.spinner()}<h2 class="a-h">Booking your ride…</h2></div><p class="a-s">Waiting for an answer. Nothing is booked yet.</p>${factRow({ icon: 'clock', label: 'Pickup', value: pickupWords(ride) })}<div class="gx-rides-fill"></div><div class="a-btns"><button class="a-btn" data-ax="gx-rides-stop:${ride.id}" data-t="rides-stop">${axi('x', 22, 2.2)}Cancel</button></div>`, { to: place.at });
     case 'booked':
@@ -1043,14 +1043,19 @@ LAYER.act('rides-go-home', () => {
   S.view = 'home';
 });
 
+const carSoon = () => rides.list.find((candidate) => candidate.phase === 'coming' && candidate.eta <= 10 && !candidate.cancelling) || null;
+
 LAYER.notice('rides-coming', {
-  order: 15,
+  order: 5,
   owner: 'rides',
   when: () => {
-    const ride = rides.list.find((candidate) => candidate.phase === 'coming' && candidate.eta <= 10 && !candidate.noticeClosed && !candidate.cancelling);
-    if (!ride) return null;
+    const ride = carSoon();
+    if (!ride || ride.noticeClosed) return null;
     const vendor = VENDORS[ride.vendor];
-    return { i: axi('car', 30, 2.2), t: `Your car comes in ${minutesWords(ride.eta)}`, l: `To ${placeOf(ride).label} · ${vendor.driver} · ${vendor.colour} ${vendor.car}`, b: [['See the car', 'gx-rides-show', 1]], x: `gx-rides-notice-x:${ride.id}` };
+    const said = X.online
+      ? { t: `Your car comes in ${minutesWords(ride.eta)}`, l: `To ${placeOf(ride).label} · ${vendor.driver} · ${vendor.colour} ${vendor.car}` }
+      : { t: `Your car ${ride.pickup > nowMinutes() ? 'is' : 'was'} due at ${tLab(ride.pickup)}`, l: `No internet. This is what ${ride.vendor} said at ${tLab(ride.heardAt)}.` };
+    return { i: axi('car', 30, 2.2), ...said, b: [['See the car', 'gx-rides-show', 1]], x: `gx-rides-notice-x:${ride.id}` };
   },
 });
 LAYER.notice('rides-answer', {
@@ -1073,6 +1078,7 @@ LAYER.sleepLine(5, () => {
   const ride = carOnItsWay();
   if (!ride) return null;
   const vendor = VENDORS[ride.vendor];
+  if (!X.online) return { icon: 'car', text: ride.phase === 'here' ? `${ride.vendor} said your car was here · no internet to check` : `Car due at ${tLab(ride.pickup)} · no internet to check` };
   return { icon: 'car', text: ride.phase === 'here' ? `Your car is here · ${vendor.driver}, ${vendor.colour} ${vendor.car}` : `Your car comes in ${minutesWords(ride.eta)} · ${vendor.driver}, ${vendor.colour} ${vendor.car}` };
 });
 
@@ -1125,7 +1131,7 @@ function showRide(ride, target, title) {
 }
 
 function cancelAnswer(ride) {
-  if (!ride || ['arrived', 'refused', 'noCar', 'notNow'].includes(ride.phase) || ride.phase === 'onWay') return 'You have no rides booked.';
+  if (!ride || ['arrived', 'refused', 'noCar', 'notNow'].includes(ride.phase) || ride.phase === 'onWay') return 'No ride is booked, so there’s nothing to cancel.';
   if (ride.cancelling) return `I’m waiting for ${ride.vendor} to say it’s ${ENDING[ride.cancelling].done}.`;
   if (ride.phase === 'asking') {
     showRide(ride, 'rides-withdraw', 'Tap Cancel ride');
@@ -1150,7 +1156,7 @@ LAYER.canned((lower) => {
   if (/\b(cancel|stop)\b/.test(lower)) return cancelAnswer(ride);
   if (ASKS_ABOUT.test(lower) && !(ride && ride.ref)) {
     const offer = nextOffer();
-    return offer ? `You have no rides booked. The ride to ${placeOf(offer).label} on ${dayName(offer.day)} isn’t booked yet.` : 'You have no rides booked.';
+    return offer ? `No ride is booked yet. Shall I get one for ${placeOf(offer).label} on ${dayName(offer.day)}?` : 'No ride is booked yet.';
   }
   return null;
 });
@@ -1307,6 +1313,7 @@ LAYER.provide('rides', {
   },
   setUpAsked: () => !!concierge() && concierge().setup.asked.rides === 'asked',
   limit: limitDollars,
+  carSoon: () => !!carSoon(),
   list: () => rides.list.map((ride) => ({ id: ride.id, place: placeOf(ride).label, phase: ride.phase, status: statusOf(ride), when: pickupWords(ride), about: money(fareOf(ride).about), range: fareRange(ride), now: companionLine(ride), vendor: ride.vendor, ref: ride.ref, driver: ride.ref ? VENDORS[ride.vendor].driver : '', eventId: ride.eventId })),
   cancel: (id) => {
     const ride = rideById(id);
