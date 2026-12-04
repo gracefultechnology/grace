@@ -42,6 +42,10 @@ export interface EmulatorEntry {
 export interface EmulatorManifest {
   readonly version: 1;
   readonly entries: readonly EmulatorEntry[];
+  /** Optional hostnames (exact or `*.domain`) excluded from `emulate audit` (e.g. static user-facing links). */
+  readonly ignoreHosts?: readonly string[];
+  /** Optional relative directories excluded from `emulate audit` (e.g. emulator harness directories). */
+  readonly ignoreDirs?: readonly string[];
 }
 
 /** Entry decorated with live hash resolution and staleness diagnostics. */
@@ -119,6 +123,20 @@ function validateEntry(raw: unknown, index: number, source: string): EmulatorEnt
   };
 }
 
+function normalizeOptionalStringList(
+  raw: unknown,
+  fieldName: string,
+  source: string,
+  transform: (item: string) => string,
+): readonly string[] | undefined {
+  if (raw === undefined) return undefined;
+  if (!Array.isArray(raw) || raw.some((item) => typeof item !== "string")) {
+    throw new Error(`${source}: ${fieldName} must be a string array`);
+  }
+  const normalized = [...new Set(raw.map((item) => transform(item.trim())).filter(Boolean))].sort();
+  return normalized.length > 0 ? normalized : undefined;
+}
+
 /** Load and validate `emulators/manifest.json` (returning an empty manifest if absent). */
 export function loadManifest(root: string, manifestPath = DEFAULT_MANIFEST_PATH): EmulatorManifest {
   const fullPath = path.resolve(root, manifestPath);
@@ -136,18 +154,30 @@ export function loadManifest(root: string, manifestPath = DEFAULT_MANIFEST_PATH)
   if (!Array.isArray(rec.entries)) {
     throw new Error(`${manifestPath}: entries must be an array`);
   }
+  const ignoreHosts = normalizeOptionalStringList(rec.ignoreHosts, "ignoreHosts", manifestPath, (h) => h.toLowerCase());
+  const ignoreDirs = normalizeOptionalStringList(rec.ignoreDirs, "ignoreDirs", manifestPath, normalizeRelPosix);
   return {
     version: 1,
     entries: rec.entries.map((entry, idx) => validateEntry(entry, idx, manifestPath)),
+    ...(ignoreHosts ? { ignoreHosts } : {}),
+    ...(ignoreDirs ? { ignoreDirs } : {}),
   };
 }
 
 /** Atomically write `emulators/manifest.json` with deterministically sorted entries. */
 export function saveManifest(root: string, manifest: EmulatorManifest, manifestPath = DEFAULT_MANIFEST_PATH): string {
   const fullPath = path.resolve(root, manifestPath);
+  const ignoreHosts = manifest.ignoreHosts
+    ? [...new Set(manifest.ignoreHosts.map((h) => h.trim().toLowerCase()).filter(Boolean))].sort()
+    : undefined;
+  const ignoreDirs = manifest.ignoreDirs
+    ? [...new Set(manifest.ignoreDirs.map((d) => normalizeRelPosix(d.trim())).filter(Boolean))].sort()
+    : undefined;
   const sorted: EmulatorManifest = {
     version: 1,
     entries: [...manifest.entries].sort((a, b) => a.service.localeCompare(b.service)),
+    ...(ignoreHosts && ignoreHosts.length > 0 ? { ignoreHosts } : {}),
+    ...(ignoreDirs && ignoreDirs.length > 0 ? { ignoreDirs } : {}),
   };
   saveJsonAtomic(fullPath, sorted);
   return fullPath;
@@ -158,25 +188,53 @@ export function upsertManifestEntry(manifest: EmulatorManifest, entry: EmulatorE
   const filtered = manifest.entries.filter((e) => e.service !== entry.service);
   filtered.push(entry);
   filtered.sort((a, b) => a.service.localeCompare(b.service));
-  return { version: 1, entries: filtered };
+  return {
+    version: 1,
+    entries: filtered,
+    ...(manifest.ignoreHosts ? { ignoreHosts: manifest.ignoreHosts } : {}),
+    ...(manifest.ignoreDirs ? { ignoreDirs: manifest.ignoreDirs } : {}),
+  };
 }
 
-/** Compute deterministic SHA-256 hash over an emulator's source/fixture files relative to `root`. */
-export function computeContractHash(root: string, files: readonly string[]): string {
+function resolveSafeContractPath(resolvedRoot: string, rel: string): string {
+  if (path.isAbsolute(rel)) {
+    throw new Error(`Emulator contract file must be relative to project root: ${rel}`);
+  }
+  const abs = path.resolve(resolvedRoot, rel);
+  const relative = path.relative(resolvedRoot, abs);
+  if (relative === "" || relative.startsWith("..") || path.isAbsolute(relative)) {
+    throw new Error(`Emulator contract file escapes project root: ${rel}`);
+  }
+  return abs;
+}
+
+function inspectContractFiles(
+  root: string,
+  files: readonly string[],
+): { readonly contractHash: string; readonly missingFiles: readonly string[] } {
+  const resolvedRoot = path.resolve(root);
   const hash = createHash("sha256");
   hash.update("vibestack-emulator-contract-v1\0");
   const normalized = [...new Set(files.map(normalizeRelPosix))].sort();
+  const missingFiles: string[] = [];
   for (const rel of normalized) {
-    const abs = path.resolve(root, rel);
+    const abs = resolveSafeContractPath(resolvedRoot, rel);
     hash.update(`F:${rel}\0`);
-    if (fs.existsSync(abs) && fs.statSync(abs).isFile()) {
+    const stat = fs.statSync(abs, { throwIfNoEntry: false });
+    if (stat?.isFile()) {
       hash.update(fs.readFileSync(abs));
     } else {
+      missingFiles.push(rel);
       hash.update("<missing>");
     }
     hash.update("\0");
   }
-  return hash.digest("hex");
+  return { contractHash: hash.digest("hex"), missingFiles };
+}
+
+/** Compute deterministic SHA-256 hash over an emulator's source/fixture files relative to `root`. */
+export function computeContractHash(root: string, files: readonly string[]): string {
+  return inspectContractFiles(root, files).contractHash;
 }
 
 /**
@@ -197,11 +255,7 @@ export function resolveManifestStatus(
   let stale = 0;
 
   const entries: ResolvedEmulatorEntry[] = manifest.entries.map((entry) => {
-    const currentContractHash = computeContractHash(root, entry.files);
-    const missingFiles = entry.files.filter((rel) => {
-      const abs = path.resolve(root, rel);
-      return !fs.existsSync(abs) || !fs.statSync(abs).isFile();
-    });
+    const { contractHash: currentContractHash, missingFiles } = inspectContractFiles(root, entry.files);
 
     let effectiveStatus: EmulatorVerificationStatus = entry.status;
     let reason: string | undefined;
@@ -283,6 +337,10 @@ export interface AuditExternalServicesOptions {
   readonly manifestPath?: string;
   /** Override directories to scan (relative to `root`). Defaults to workspace `src/` directories. */
   readonly scanDirs?: readonly string[];
+  /** Additional hostnames (exact or `*.domain`) to ignore beyond `manifest.ignoreHosts`. */
+  readonly ignoreHosts?: readonly string[];
+  /** Additional relative directories to ignore beyond `manifest.ignoreDirs`. */
+  readonly ignoreDirs?: readonly string[];
 }
 
 const KNOWN_SDK_TO_SERVICE: Readonly<Record<string, string>> = {
@@ -380,9 +438,48 @@ function inferServiceFromSdk(specifier: string): string | undefined {
   return undefined;
 }
 
-function inferServiceFromHost(hostname: string, pathname: string): string | undefined {
+const SKIP_FIXTURE_FILE_RE = /\.(?:meta|stories)\.[mc]?[tj]sx?$/i;
+
+function isReservedRfc2606Host(lowerHost: string): boolean {
+  return (
+    lowerHost === "invalid" ||
+    lowerHost.endsWith(".invalid") ||
+    lowerHost === "example" ||
+    lowerHost.endsWith(".example") ||
+    lowerHost === "example.com" ||
+    lowerHost.endsWith(".example.com") ||
+    lowerHost === "example.org" ||
+    lowerHost.endsWith(".example.org") ||
+    lowerHost === "example.net" ||
+    lowerHost.endsWith(".example.net") ||
+    lowerHost === "test" ||
+    lowerHost.endsWith(".test") ||
+    lowerHost === "localhost" ||
+    lowerHost.endsWith(".localhost") ||
+    lowerHost.endsWith(".local")
+  );
+}
+
+function isIgnoredHost(lowerHost: string, ignoreHosts: readonly string[]): boolean {
+  for (const pattern of ignoreHosts) {
+    const clean = pattern.startsWith("*.") ? pattern.slice(2) : pattern;
+    if (!clean) continue;
+    if (lowerHost === clean || lowerHost.endsWith(`.${clean}`)) return true;
+  }
+  return false;
+}
+
+function isIgnoredDir(relPath: string, ignoreDirs: readonly string[]): boolean {
+  const norm = normalizeRelPosix(relPath);
+  for (const dir of ignoreDirs) {
+    if (norm === dir || norm.startsWith(`${dir}/`)) return true;
+  }
+  return false;
+}
+
+function inferServiceFromHost(hostname: string, pathname: string, ignoreHosts: readonly string[]): string | undefined {
   const lower = hostname.toLowerCase();
-  if (IGNORED_URL_HOSTS.has(lower) || lower.endsWith(".local") || lower.endsWith(".localhost")) return undefined;
+  if (IGNORED_URL_HOSTS.has(lower) || isReservedRfc2606Host(lower) || isIgnoredHost(lower, ignoreHosts)) return undefined;
   if (lower === "maps.googleapis.com" || (lower.endsWith("googleapis.com") && pathname.includes("/maps"))) {
     return "google-maps";
   }
@@ -405,36 +502,168 @@ function inferServiceFromEnv(envVar: string): string {
   return normalizeServiceSlug(stripped);
 }
 
-function discoverSrcDirs(root: string): string[] {
-  const dirs: string[] = [];
-  const candidate = (rel: string): void => {
-    const full = path.join(root, rel);
-    if (fs.existsSync(full) && fs.statSync(full).isDirectory()) dirs.push(rel);
-  };
-  candidate("src");
-  for (const group of ["apps", "packages"]) {
-    const groupPath = path.join(root, group);
-    if (!fs.existsSync(groupPath) || !fs.statSync(groupPath).isDirectory()) continue;
-    for (const entry of fs.readdirSync(groupPath, { withFileTypes: true })) {
-      if (entry.isDirectory()) candidate(`${group}/${entry.name}/src`);
+function parsePnpmWorkspaceGlobs(root: string): { readonly includes: string[]; readonly excludes: string[] } | undefined {
+  const wsFile = path.join(root, "pnpm-workspace.yaml");
+  if (!fs.existsSync(wsFile)) return undefined;
+  const content = fs.readFileSync(wsFile, "utf8");
+  const includes: string[] = [];
+  const excludes: string[] = [];
+  let inPackages = false;
+  for (const rawLine of content.split(/\r?\n/)) {
+    const noComment = rawLine.replace(/#.*$/, "");
+    if (!noComment.trim()) continue;
+    if (/^\s*packages\s*:\s*$/.test(noComment)) {
+      inPackages = true;
+      continue;
+    }
+    if (inPackages) {
+      if (!/^\s/.test(noComment)) {
+        inPackages = false;
+        continue;
+      }
+      const itemMatch = /^\s*-\s*(.+?)\s*$/.exec(noComment);
+      if (!itemMatch) continue;
+      let val = itemMatch[1]!.trim();
+      if ((val.startsWith("'") && val.endsWith("'")) || (val.startsWith('"') && val.endsWith('"'))) {
+        val = val.slice(1, -1);
+      }
+      val = val.trim();
+      if (!val) continue;
+      if (val.startsWith("!")) excludes.push(normalizeRelPosix(val.slice(1)));
+      else includes.push(normalizeRelPosix(val));
     }
   }
-  return dirs.sort();
+  return includes.length > 0 ? { includes, excludes } : undefined;
 }
 
-function walkSourceFiles(root: string, relDir: string, out: string[]): void {
-  const fullDir = path.resolve(root, relDir);
+function expandWorkspacePattern(root: string, pattern: string): string[] {
+  const results: string[] = [];
+  if (!pattern.includes("*")) {
+    const full = path.join(root, pattern);
+    if (fs.statSync(full, { throwIfNoEntry: false })?.isDirectory()) results.push(pattern);
+    return results;
+  }
+  if (pattern.endsWith("/*")) {
+    const parent = pattern.slice(0, -2);
+    const parentFull = path.join(root, parent);
+    if (!fs.statSync(parentFull, { throwIfNoEntry: false })?.isDirectory()) return results;
+    for (const entry of fs.readdirSync(parentFull, { withFileTypes: true })) {
+      if (!entry.isDirectory() || SKIP_DIR_NAMES.has(entry.name)) continue;
+      results.push(parent ? `${parent}/${entry.name}` : entry.name);
+    }
+  }
+  return results;
+}
+
+function discoverSrcDirs(root: string, ignoreDirs: readonly string[]): string[] {
+  const dirs = new Set<string>();
+  const candidate = (rel: string): void => {
+    const norm = normalizeRelPosix(rel);
+    if (isIgnoredDir(norm, ignoreDirs)) return;
+    const full = path.join(root, norm);
+    if (fs.statSync(full, { throwIfNoEntry: false })?.isDirectory()) dirs.add(norm);
+  };
+  candidate("src");
+
+  const ws = parsePnpmWorkspaceGlobs(root);
+  if (ws) {
+    const excluded = new Set<string>();
+    for (const pat of ws.excludes) {
+      for (const expanded of expandWorkspacePattern(root, pat)) excluded.add(expanded);
+    }
+    for (const pat of ws.includes) {
+      for (const pkgDir of expandWorkspacePattern(root, pat)) {
+        if (excluded.has(pkgDir) || isIgnoredDir(pkgDir, ignoreDirs)) continue;
+        candidate(`${pkgDir}/src`);
+      }
+    }
+  } else {
+    for (const group of ["apps", "packages"]) {
+      const groupPath = path.join(root, group);
+      if (!fs.statSync(groupPath, { throwIfNoEntry: false })?.isDirectory()) continue;
+      for (const entry of fs.readdirSync(groupPath, { withFileTypes: true })) {
+        if (entry.isDirectory()) candidate(`${group}/${entry.name}/src`);
+      }
+    }
+  }
+  return [...dirs].sort();
+}
+
+function walkSourceFiles(root: string, relDir: string, ignoreDirs: readonly string[], out: string[]): void {
+  const normDir = normalizeRelPosix(relDir);
+  if (isIgnoredDir(normDir, ignoreDirs)) return;
+  const fullDir = path.resolve(root, normDir);
   if (!fs.existsSync(fullDir)) return;
   for (const entry of fs.readdirSync(fullDir, { withFileTypes: true })) {
     if (SKIP_DIR_NAMES.has(entry.name)) continue;
-    const childRel = normalizeRelPosix(path.posix.join(normalizeRelPosix(relDir), entry.name));
+    const childRel = normalizeRelPosix(path.posix.join(normDir, entry.name));
     if (entry.isDirectory()) {
       if (entry.name === "test" || entry.name === "tests" || entry.name === "__tests__") continue;
-      walkSourceFiles(root, childRel, out);
-    } else if (entry.isFile() && SOURCE_FILE_RE.test(entry.name) && !entry.name.endsWith(".d.ts")) {
+      if (isIgnoredDir(childRel, ignoreDirs)) continue;
+      walkSourceFiles(root, childRel, ignoreDirs, out);
+    } else if (
+      entry.isFile() &&
+      SOURCE_FILE_RE.test(entry.name) &&
+      !entry.name.endsWith(".d.ts") &&
+      !SKIP_FIXTURE_FILE_RE.test(entry.name)
+    ) {
       out.push(childRel);
     }
   }
+}
+
+function stripCommentsPreservingLines(content: string): string[] {
+  const rawLines = content.split(/\r?\n/);
+  const result: string[] = [];
+  let inBlockComment = false;
+
+  for (const rawLine of rawLines) {
+    let out = "";
+    let quote: string | undefined;
+    let escaped = false;
+
+    for (let i = 0; i < rawLine.length; i += 1) {
+      const ch = rawLine[i]!;
+      const next = rawLine[i + 1];
+
+      if (inBlockComment) {
+        if (ch === "*" && next === "/") {
+          inBlockComment = false;
+          i += 1;
+          out += " ";
+        }
+        continue;
+      }
+      if (escaped) {
+        escaped = false;
+        out += ch;
+        continue;
+      }
+      if (quote) {
+        out += ch;
+        if (ch === "\\") escaped = true;
+        else if (ch === quote) quote = undefined;
+        continue;
+      }
+      if (ch === '"' || ch === "'" || ch === "`") {
+        quote = ch;
+        out += ch;
+        continue;
+      }
+      if (ch === "/" && next === "/") {
+        break;
+      }
+      if (ch === "/" && next === "*") {
+        inBlockComment = true;
+        i += 1;
+        out += " ";
+        continue;
+      }
+      out += ch;
+    }
+    result.push(out);
+  }
+  return result;
 }
 
 function entryCoversService(entry: ResolvedEmulatorEntry, service: string, refs: readonly ExternalServiceReference[]): boolean {
@@ -459,9 +688,18 @@ export function auditExternalServices(root: string, options?: AuditExternalServi
   const manifestData = loadManifest(resolvedRoot, manifestPath);
   const resolvedManifest = resolveManifestStatus(resolvedRoot, manifestData, manifestPath);
 
-  const scanDirs = options?.scanDirs ? [...options.scanDirs] : discoverSrcDirs(resolvedRoot);
+  const ignoreHosts = [
+    ...(manifestData.ignoreHosts ?? []),
+    ...(options?.ignoreHosts ?? []).map((h) => h.trim().toLowerCase()).filter(Boolean),
+  ];
+  const ignoreDirs = [
+    ...(manifestData.ignoreDirs ?? []),
+    ...(options?.ignoreDirs ?? []).map((d) => normalizeRelPosix(d.trim())).filter(Boolean),
+  ];
+
+  const scanDirs = options?.scanDirs ? [...options.scanDirs] : discoverSrcDirs(resolvedRoot, ignoreDirs);
   const files: string[] = [];
-  for (const dir of scanDirs) walkSourceFiles(resolvedRoot, dir, files);
+  for (const dir of scanDirs) walkSourceFiles(resolvedRoot, dir, ignoreDirs, files);
   files.sort();
 
   const byService = new Map<string, ExternalServiceReference[]>();
@@ -473,76 +711,53 @@ export function auditExternalServices(root: string, options?: AuditExternalServi
     }
   };
 
-  const stripInlineComment = (line: string): string => {
-    let quote: string | undefined;
-    let escaped = false;
-    for (let i = 0; i < line.length; i += 1) {
-      const ch = line[i]!;
-      if (escaped) {
-        escaped = false;
-        continue;
-      }
-      if (quote) {
-        if (ch === "\\") escaped = true;
-        else if (ch === quote) quote = undefined;
-        continue;
-      }
-      if (ch === '"' || ch === "'" || ch === "`") {
-        quote = ch;
-        continue;
-      }
-      if (ch === "/" && line[i + 1] === "/") {
-        return line.slice(0, i);
-      }
-    }
-    return line;
-  };
-
   for (const relFile of files) {
     const content = fs.readFileSync(path.join(resolvedRoot, relFile), "utf8");
-    const lines = content.split(/\r?\n/);
+    const lines = stripCommentsPreservingLines(content);
     for (let i = 0; i < lines.length; i += 1) {
-      const rawLine = lines[i]!;
-      const trimmed = rawLine.trim();
-      if (trimmed.startsWith("//") || trimmed.startsWith("*")) continue;
-      const line = stripInlineComment(rawLine);
+      const line = lines[i]!;
       if (!line.trim()) continue;
       const lineNo = i + 1;
 
-      IMPORT_SPECIFIER_RE.lastIndex = 0;
-      for (const match of line.matchAll(IMPORT_SPECIFIER_RE)) {
-        const specifier = match[1]!;
-        const service = inferServiceFromSdk(specifier);
-        if (service) {
-          record({ kind: "sdk", service, value: specifier, file: relFile, line: lineNo });
-        }
-      }
-
-      URL_LITERAL_RE.lastIndex = 0;
-      for (const match of line.matchAll(URL_LITERAL_RE)) {
-        const rawUrl = match[1]!;
-        // Ignore template strings with bare variables before hostname
-        if (rawUrl.includes("${")) {
-          const prefix = rawUrl.split("${")[0]!;
-          if (!/^https?:\/\/[^/]+/.test(prefix) && !/^wss?:\/\/[^/]+/.test(prefix)) continue;
-        }
-        try {
-          const parsed = new URL(rawUrl.replace(/\$\{[^}]+\}/g, "placeholder"));
-          const service = inferServiceFromHost(parsed.hostname, parsed.pathname);
+      if (line.includes("from") || line.includes("import") || line.includes("require")) {
+        IMPORT_SPECIFIER_RE.lastIndex = 0;
+        for (const match of line.matchAll(IMPORT_SPECIFIER_RE)) {
+          const specifier = match[1]!;
+          const service = inferServiceFromSdk(specifier);
           if (service) {
-            record({ kind: "url", service, value: rawUrl, file: relFile, line: lineNo });
+            record({ kind: "sdk", service, value: specifier, file: relFile, line: lineNo });
           }
-        } catch {
-          // Skip invalid URL literals
         }
       }
 
-      ENV_PATTERN_RE.lastIndex = 0;
-      for (const match of line.matchAll(ENV_PATTERN_RE)) {
-        const envName = match[1]!;
-        const service = inferServiceFromEnv(envName);
-        if (service && service !== "app" && service !== "vite" && service !== "public" && service !== "node") {
-          record({ kind: "env", service, value: envName, file: relFile, line: lineNo });
+      if (line.includes("://")) {
+        URL_LITERAL_RE.lastIndex = 0;
+        for (const match of line.matchAll(URL_LITERAL_RE)) {
+          const rawUrl = match[1]!;
+          if (rawUrl.includes("${")) {
+            const prefix = rawUrl.split("${")[0]!;
+            if (!/^https?:\/\/[^/]+/.test(prefix) && !/^wss?:\/\/[^/]+/.test(prefix)) continue;
+          }
+          try {
+            const parsed = new URL(rawUrl.replace(/\$\{[^}]+\}/g, "placeholder"));
+            const service = inferServiceFromHost(parsed.hostname, parsed.pathname, ignoreHosts);
+            if (service) {
+              record({ kind: "url", service, value: rawUrl, file: relFile, line: lineNo });
+            }
+          } catch {
+            // Skip invalid URL literals
+          }
+        }
+      }
+
+      if (line.includes("_")) {
+        ENV_PATTERN_RE.lastIndex = 0;
+        for (const match of line.matchAll(ENV_PATTERN_RE)) {
+          const envName = match[1]!;
+          const service = inferServiceFromEnv(envName);
+          if (service && service !== "app" && service !== "vite" && service !== "public" && service !== "node") {
+            record({ kind: "env", service, value: envName, file: relFile, line: lineNo });
+          }
         }
       }
     }
@@ -615,17 +830,40 @@ async function writeFetchResponse(fetchRes: Response, outgoing: ServerResponse):
   const setCookies = typeof fetchRes.headers.getSetCookie === "function" ? fetchRes.headers.getSetCookie() : [];
   fetchRes.headers.forEach((value, key) => {
     const lower = key.toLowerCase();
-    if (lower === "content-length" || lower === "transfer-encoding" || lower === "set-cookie") return;
+    if (lower === "transfer-encoding" || lower === "set-cookie") return;
     headers[lower] = value;
   });
   if (setCookies.length > 0) {
     headers["set-cookie"] = setCookies;
   }
-  const arrayBuf = await fetchRes.arrayBuffer();
-  const body = Buffer.from(arrayBuf);
-  headers["content-length"] = String(body.byteLength);
+
+  if (fetchRes.status === 204 || fetchRes.status === 304 || fetchRes.body === null) {
+    outgoing.writeHead(fetchRes.status, headers);
+    outgoing.end();
+    return;
+  }
+
   outgoing.writeHead(fetchRes.status, headers);
-  outgoing.end(body);
+  outgoing.flushHeaders();
+  const reader = fetchRes.body.getReader();
+  const onClose = (): void => {
+    void reader.cancel().catch(() => undefined);
+  };
+  outgoing.once("close", onClose);
+  try {
+    while (!outgoing.writableEnded && !outgoing.destroyed) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value && value.byteLength > 0) {
+        outgoing.write(Buffer.from(value.buffer, value.byteOffset, value.byteLength));
+      }
+    }
+  } finally {
+    outgoing.off("close", onClose);
+    if (!outgoing.writableEnded && !outgoing.destroyed) {
+      outgoing.end();
+    }
+  }
 }
 
 function toWebRequest(parsed: ParsedRequest, origin: string): Request {
@@ -637,11 +875,11 @@ function toWebRequest(parsed: ParsedRequest, origin: string): Request {
     headers.set(k, v);
   }
   headers.set("x-vibestack-namespace", parsed.namespace);
-  const hasBody = parsed.method !== "GET" && parsed.method !== "HEAD" && parsed.rawBody.length > 0;
+  const hasBody = parsed.method !== "GET" && parsed.method !== "HEAD" && parsed.rawBytes.byteLength > 0;
   return new Request(url.toString(), {
     method: parsed.method,
     headers,
-    ...(hasBody ? { body: parsed.rawBody } : {}),
+    ...(hasBody ? { body: new Uint8Array(parsed.rawBytes) } : {}),
   });
 }
 

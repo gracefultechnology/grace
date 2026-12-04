@@ -8,15 +8,21 @@ import {
   attachQaProbes,
   clearQaCache,
   computeStoryFingerprint,
+  createQaFingerprintMemo,
   defineStoryFlow,
   discoverStories,
   findStories,
   getChangedFiles,
+  getCurrentBranch,
+  getDefaultBranch,
   OVERFLOW_CHECK_SCRIPT,
   planQa,
+  QA_INDEX_FILE,
   QA_RECEIPTS_FILE,
   readQaReceipts,
   recordQaReceipt,
+  recordQaReceipts,
+  resolveSurgicalTestFilter,
   runQaCommand,
   slugifyStory,
   writeEvidenceBundle,
@@ -25,6 +31,7 @@ import {
   type QaResponseLike,
 } from "../index.ts";
 
+const cite = (specPath: string, title: string): string => `${specPath}, "${title}"`;
 const tempDirs: string[] = [];
 
 function makeProject(files: Record<string, string>): string {
@@ -101,18 +108,18 @@ function makeTwoStoryProject(): string {
     ].join("\n"),
     "src/helpers/format.ts": 'export const normalizeTitle = (s: string) => s.trim();\n',
     "src/create.ts": [
-      '// spec/index.md, "Story: Create item"',
+      `// ${cite("spec/index.md", "Story: Create item")}`,
       'import { normalizeTitle } from "./helpers/format.js";',
       "export const createItem = (title: string) => normalizeTitle(title);",
       "",
     ].join("\n"),
     "src/delete.ts": [
-      '// spec/index.md, "Deleted items are removed"',
+      `// ${cite("spec/index.md", "Deleted items are removed")}`,
       "export const deleteItem = (items: string[], id: string) => items.filter((item) => item !== id);",
       "",
     ].join("\n"),
     "test/create.test.ts": [
-      '// spec/index.md, "Story: Create item"',
+      `// ${cite("spec/index.md", "Story: Create item")}`,
       'import { describe, expect, it } from "vitest";',
       'import { createItem } from "../src/create.ts";',
       'describe("create item", () => {',
@@ -121,7 +128,7 @@ function makeTwoStoryProject(): string {
       "",
     ].join("\n"),
     "test/delete.test.ts": [
-      '// spec/index.md, "Story: Delete item"',
+      `// ${cite("spec/index.md", "Story: Delete item")}`,
       'import { describe, expect, it } from "vitest";',
       'import { deleteItem } from "../src/delete.ts";',
       'describe("delete item", () => {',
@@ -142,7 +149,7 @@ afterEach(() => {
 describe("qa stories discovery", () => {
   it("extracts Story headings from spec/**/*.md and maps citing src/test/qa files", () => {
     const root = makeTwoStoryProject();
-    writeFile(root, "qa/create.flow.ts", '// spec/index.md, "Story: Create item"\nexport const flow = true;\n');
+    writeFile(root, "qa/create.flow.ts", `// ${cite("spec/index.md", "Story: Create item")}\nexport const flow = true;\n`);
 
     const stories = discoverStories(root);
     expect(stories.map((s) => s.title)).toEqual([
@@ -152,7 +159,7 @@ describe("qa stories discovery", () => {
     ]);
 
     const createStory = stories[0];
-    expect(createStory.id).toBe('spec/index.md, "Story: Create item"');
+    expect(createStory.id).toBe(cite("spec/index.md", "Story: Create item"));
     expect(createStory.slug).toBe(slugifyStory("spec/index.md", "Story: Create item"));
     expect(createStory.rules.map((r) => r.key)).toEqual(["Story: Create item / Title must be non-empty"]);
     expect(createStory.srcFiles).toEqual(["src/create.ts"]);
@@ -188,8 +195,8 @@ describe("qa stories discovery", () => {
         "",
       ].join("\n"),
       "apps/app/package.json": JSON.stringify({ name: "@repo/app", type: "module" }, null, 2),
-      "apps/app/src/greet.ts": '// spec/app/index.md, "Story: Greet visitor"\nexport const greet = (n: string) => `Hi ${n}`;\n',
-      "apps/app/test/greet.test.ts": '// spec/app/index.md, "Story: Greet visitor"\nexport const ok = true;\n',
+      "apps/app/src/greet.ts": `// ${cite("spec/app/index.md", "Story: Greet visitor")}\n` + 'export const greet = (n: string) => `Hi ${n}`;\n',
+      "apps/app/test/greet.test.ts": `// ${cite("spec/app/index.md", "Story: Greet visitor")}\nexport const ok = true;\n`,
     });
 
     const stories = discoverStories(root);
@@ -239,7 +246,7 @@ describe("qa caching and surgical invalidation", () => {
     writeFile(
       root,
       "src/create.ts",
-      '// spec/index.md, "Story: Create item"\nimport { normalizeTitle } from "./helpers/format.js";\nexport const createItem = (title: string) => normalizeTitle(title).toUpperCase();\n',
+      `// ${cite("spec/index.md", "Story: Create item")}\nimport { normalizeTitle } from "./helpers/format.js";\nexport const createItem = (title: string) => normalizeTitle(title).toUpperCase();\n`,
     );
     const afterSrcEdit = planQa(root, { changed: true });
     expect(byTitle(afterSrcEdit, "Story: Create item").status).toBe("stale");
@@ -315,7 +322,7 @@ describe("qa caching and surgical invalidation", () => {
       root,
       "src/create.ts",
       [
-        '// spec/index.md, "Story: Create item"',
+        `// ${cite("spec/index.md", "Story: Create item")}`,
         'import { describe } from "vitest";',
         'import "./helpers/setup.ts";',
         'import { widget } from "./helpers/widget.js";',
@@ -359,6 +366,28 @@ describe("qa caching and surgical invalidation", () => {
     // Non-git directory returns empty changed files cleanly.
     const nonGit = makeProject({ "package.json": "{}" });
     expect(getChangedFiles(nonGit)).toEqual([]);
+  });
+
+  it("produces bit-for-bit identical fingerprints with shared QaFingerprintMemo vs standalone calls", () => {
+    const root = makeTwoStoryProject();
+    writeFile(root, "emulators/billing.ts", "export const ok = true;\n");
+    writeFile(
+      root,
+      "emulators/manifest.json",
+      JSON.stringify({ version: 1, entries: [{ service: "billing", files: ["emulators/billing.ts"], status: "unverified" }] }),
+    );
+
+    const stories = discoverStories(root);
+    const memo = createQaFingerprintMemo();
+    for (const story of stories) {
+      const memoized = computeStoryFingerprint(root, story, { memo });
+      const fresh = computeStoryFingerprint(root, story);
+      expect(memoized).toEqual(fresh);
+    }
+    expect(memo.fileDigests.size).toBeGreaterThan(0);
+    expect(memo.directImports.size).toBeGreaterThan(0);
+    expect(memo.closures.size).toBeGreaterThan(0);
+    expect(memo.emulators.size).toBe(1);
   });
 });
 
@@ -454,7 +483,7 @@ describe("qa evidence probes, redaction, and story flow descriptors", () => {
       emit("response", failedRes);
 
       const bundle = await probes.collect({
-        storyId: 'spec/index.md, "Story: Create item"',
+        storyId: cite("spec/index.md", "Story: Create item"),
         checkOverflow: true,
         captureAriaSnapshot: true,
         emulatorOrigins: [origin],
@@ -512,16 +541,16 @@ describe("qa evidence probes, redaction, and story flow descriptors", () => {
     const flow = defineStoryFlow({
       id: "create-item",
       title: "Create item end to end",
-      stories: ['spec/index.md, "Story: Create item"'],
+      stories: [cite("spec/index.md", "Story: Create item")],
       run: () => {},
     });
     expect(flow.id).toBe("create-item");
-    expect(flow.stories).toEqual(['spec/index.md, "Story: Create item"']);
+    expect(flow.stories).toEqual([cite("spec/index.md", "Story: Create item")]);
 
     expect(() => defineStoryFlow({
       id: "",
       title: "bad",
-      stories: ['spec/index.md, "Story: Create item"'],
+      stories: [cite("spec/index.md", "Story: Create item")],
       run: () => {},
     })).toThrow(/flow\.id/);
   });
@@ -599,7 +628,7 @@ describe("qa CLI commands", () => {
       root,
       "test/create.test.ts",
       [
-        '// spec/index.md, "Story: Create item"',
+        `// ${cite("spec/index.md", "Story: Create item")}`,
         'import { describe, expect, it } from "vitest";',
         'import { createItem } from "../src/create.ts";',
         'describe("create item", () => {',
@@ -617,7 +646,7 @@ describe("qa CLI commands", () => {
     expect(fs.existsSync(failJson.evidence[0].summaryPath)).toBe(true);
     const receipts = readQaReceipts(root);
     const branch = Object.keys(receipts.branches)[0];
-    expect(receipts.branches[branch]['spec/index.md, "Story: Create item"'].status).toBe("fail");
+    expect(receipts.branches[branch][cite("spec/index.md", "Story: Create item")].status).toBe("fail");
 
     // --json errors emit structured { ok: false, error } to stdout
     const badFlag = await invoke(["plan", "--bogus", "--json"], root);
@@ -634,5 +663,369 @@ describe("qa CLI commands", () => {
     const cleanJson = JSON.parse(cleanRes.stdout);
     expect(cleanJson.removed).toBe(true);
     expect(clearQaCache(root).removed).toBe(false);
+  });
+
+  it("supports --summary on plan and status and env branch fallback when .git/HEAD is absent", async () => {
+    const root = makeTwoStoryProject();
+    const prevRemote = process.env.VIBESTACK_REMOTE_BRANCH;
+    const prevHead = process.env.GITHUB_HEAD_REF;
+    const prevRef = process.env.GITHUB_REF_NAME;
+    try {
+      delete process.env.VIBESTACK_REMOTE_BRANCH;
+      delete process.env.GITHUB_HEAD_REF;
+      delete process.env.GITHUB_REF_NAME;
+      expect(getCurrentBranch(root)).toBe("default");
+
+      process.env.GITHUB_REF_NAME = "ci-ref-branch";
+      expect(getCurrentBranch(root)).toBe("ci-ref-branch");
+
+      process.env.GITHUB_HEAD_REF = "pr-head-branch";
+      expect(getCurrentBranch(root)).toBe("pr-head-branch");
+
+      process.env.VIBESTACK_REMOTE_BRANCH = "remote-box-branch";
+      expect(getCurrentBranch(root)).toBe("remote-box-branch");
+
+      const planSummary = await invoke(["plan", "--changed", "--summary", "--json"], root);
+      expect(planSummary.code).toBe(0);
+      const planJson = JSON.parse(planSummary.stdout);
+      expect(planJson.ok).toBe(true);
+      expect(planJson.branch).toBe("remote-box-branch");
+      expect(planJson.stories).toBeUndefined();
+      expect(planJson.summary).toMatchObject({ total: 3, new: 2, uncovered: 1, selected: 2 });
+      expect(planJson.selectedStoryIds).toHaveLength(2);
+      expect(planJson.selectedTestFiles).toEqual(["test/create.test.ts", "test/delete.test.ts"]);
+      expect(Array.isArray(planJson.unmappedChangedFiles)).toBe(true);
+
+      const statusSummary = await invoke(["status", "--summary", "--json"], root);
+      expect(statusSummary.code).toBe(0);
+      const statusJson = JSON.parse(statusSummary.stdout);
+      expect(statusJson.ok).toBe(true);
+      expect(statusJson.branch).toBe("remote-box-branch");
+      expect(statusJson.stories).toBeUndefined();
+      expect(statusJson.coverage).toEqual({ covered: 2, uncovered: 1, total: 3 });
+      expect(statusJson.selectedStoryIds).toHaveLength(3);
+    } finally {
+      if (prevRemote === undefined) delete process.env.VIBESTACK_REMOTE_BRANCH;
+      else process.env.VIBESTACK_REMOTE_BRANCH = prevRemote;
+      if (prevHead === undefined) delete process.env.GITHUB_HEAD_REF;
+      else process.env.GITHUB_HEAD_REF = prevHead;
+      if (prevRef === undefined) delete process.env.GITHUB_REF_NAME;
+      else process.env.GITHUB_REF_NAME = prevRef;
+    }
+  });
+
+  it("supports --changed --no-cache without expanding to untouched cached stories, plus --summary, --flag=value, and --note values starting with --", async () => {
+    const root = makeTwoStoryProject();
+    initGitRepo(root);
+
+    // Run once to cache both stories.
+    const first = await invoke(["run", "--changed", "--json"], root);
+    expect(first.code).toBe(0);
+
+    // Edit ONLY src/create.ts and re-cache it on disk (simulating a story whose files are changed in git AND already cached).
+    writeFile(
+      root,
+      "src/create.ts",
+      `// ${cite("spec/index.md", "Story: Create item")}\nimport { normalizeTitle } from "./helpers/format.js";\nexport const createItem = (title: string) => normalizeTitle(title).trim();\n`,
+    );
+    const second = await invoke(["run", "--changed", "--summary", "--json"], root);
+    expect(second.code).toBe(0);
+    const secondJson = JSON.parse(second.stdout);
+    expect(secondJson.ranTestFiles).toEqual(["test/create.test.ts"]);
+    expect(secondJson.plan.stories).toBeUndefined();
+    expect(secondJson.plan.selectedStoryIds).toEqual([cite("spec/index.md", "Story: Create item")]);
+
+    // Now BOTH stories are cached, while only src/create.ts is modified in git.
+    // `--changed --no-cache` must re-run ONLY Create item, NOT untouched Delete item!
+    const rerun = await invoke(["run", "--changed", "--no-cache", "--summary", "--json"], root);
+    expect(rerun.code).toBe(0);
+    const rerunJson = JSON.parse(rerun.stdout);
+    expect(rerunJson.skipped).toBe(false);
+    expect(rerunJson.ranTestFiles).toEqual(["test/create.test.ts"]);
+    expect(rerunJson.plan.stories).toBeUndefined();
+
+    // `--flag=value` syntax and `--note "--foo"` values starting with `--` work cleanly.
+    const rec = await invoke(["record", "--story=Export report", "--status=pass", "--note", "--verified-by-qa", "--json"], root);
+    expect(rec.code).toBe(0);
+    const recJson = JSON.parse(rec.stdout);
+    expect(recJson.receipt.note).toBe("--verified-by-qa");
+  });
+
+  it("never false-passes when Vitest skips a *.browser.test.* or unmatched file, and partitions browser tests", async () => {
+    const root = makeProject({
+      "package.json": JSON.stringify({ name: "browser-partition-fixture", type: "module" }, null, 2),
+      "vitest.config.ts": [
+        'import { defineConfig } from "vitest/config";',
+        "export default defineConfig({",
+        "  test: {",
+        "    passWithNoTests: true,",
+        '    include: ["test/**/*.test.ts"],',
+        '    exclude: ["test/**/*.browser.test.ts"],',
+        "  },",
+        "});",
+        "",
+      ].join("\n"),
+      "spec/index.md": [
+        "# Browser Test Fixture",
+        "",
+        "## Story: Render widget",
+        "",
+        "Widget renders in browser.",
+        "",
+      ].join("\n"),
+      "test/widget.browser.test.ts": [
+        `// ${cite("spec/index.md", "Story: Render widget")}`,
+        'import { expect, it } from "vitest";',
+        'it("renders", () => { expect(true).toBe(true); });',
+        "",
+      ].join("\n"),
+    });
+
+    // Because vitest.config.ts excludes *.browser.test.ts and sets passWithNoTests: true,
+    // Vitest exits 0 with 0 executed tests. qa run MUST fail instead of false-passing!
+    const res = await invoke(["run", "--all", "--json"], root);
+    expect(res.code).toBe(1);
+    const json = JSON.parse(res.stdout);
+    expect(json.ok).toBe(false);
+    expect(json.recorded).toHaveLength(1);
+    expect(json.recorded[0].status).toBe("fail");
+    expect(json.recorded[0].note).toContain("test file was not executed by Vitest");
+    expect(json.evidence).toHaveLength(1);
+  });
+
+  it("uses surgical Vitest -t filtering for block-cited stories and falls back safely for file-level citations", async () => {
+    const root = makeProject({
+      "package.json": JSON.stringify({ name: "surgical-fixture", type: "module" }, null, 2),
+      "spec/index.md": [
+        "# Multi-story file",
+        "",
+        "## Story: Alpha flow",
+        "",
+        "Alpha works.",
+        "",
+        "## Story: Beta flow",
+        "",
+        "Beta works.",
+        "",
+      ].join("\n"),
+      "test/flows.test.ts": [
+        'import { describe, expect, it } from "vitest";',
+        "",
+        `// ${cite("spec/index.md", "Story: Alpha flow")}`,
+        'describe("alpha flow", () => {',
+        '  it("passes alpha", () => { expect(1 + 1).toBe(2); });',
+        "});",
+        "",
+        `// ${cite("spec/index.md", "Story: Beta flow")}`,
+        'describe("beta flow", () => {',
+        '  it("fails beta intentionally", () => { expect(1).toBe(2); });',
+        "});",
+        "",
+      ].join("\n"),
+    });
+
+    const stories = discoverStories(root);
+    const alpha = stories.find((s) => s.title === "Story: Alpha flow")!;
+    const filter = resolveSurgicalTestFilter(path.join(root, "test/flows.test.ts"), [alpha]);
+    expect(filter?.pattern).toBe("alpha flow");
+
+    // Running ONLY Alpha flow passes even though Beta flow in the same file fails!
+    const alphaRun = await invoke(["run", "--story", "Alpha flow", "--json"], root);
+    expect(alphaRun.code).toBe(0);
+    const alphaJson = JSON.parse(alphaRun.stdout);
+    expect(alphaJson.ok).toBe(true);
+    expect(alphaJson.recorded).toHaveLength(1);
+    expect(alphaJson.recorded[0].status).toBe("pass");
+
+    // Adding a file-level citation above imports disables surgical filtering safely.
+    const fileLevelRoot = makeTwoStoryProject();
+    const createStory = discoverStories(fileLevelRoot).find((s) => s.title === "Story: Create item")!;
+    expect(resolveSurgicalTestFilter(path.join(fileLevelRoot, "test/create.test.ts"), [createStory])).toBeUndefined();
+  });
+});
+
+describe("qa disk index, branch detection, workspace imports, and evidence edge cases", () => {
+  it("persists .cache/qa/index.json, serves settled hits, invalidates on edit, and supports batched recordQaReceipts", () => {
+    const root = makeTwoStoryProject();
+    const firstPlan = planQa(root, { changed: true });
+    const indexFile = path.join(root, QA_INDEX_FILE);
+    expect(fs.existsSync(indexFile)).toBe(true);
+
+    // Simulate settled timestamps so the next planQa hits the disk index without waiting 3s.
+    const rawIndex = JSON.parse(fs.readFileSync(indexFile, "utf8")) as {
+      version: number;
+      specIndex?: { configStamps: Record<string, string>; specStamps: Record<string, string> };
+      files: Record<string, { settled: boolean }>;
+    };
+    expect(rawIndex.version).toBe(1);
+    expect(Object.keys(rawIndex.files).length).toBeGreaterThan(0);
+    for (const entry of Object.values(rawIndex.files)) entry.settled = true;
+    if (rawIndex.specIndex) {
+      for (const [k, v] of Object.entries(rawIndex.specIndex.configStamps)) {
+        rawIndex.specIndex.configStamps[k] = v.replace(/^unsettled:/, "");
+      }
+      for (const [k, v] of Object.entries(rawIndex.specIndex.specStamps)) {
+        rawIndex.specIndex.specStamps[k] = v.replace(/^unsettled:/, "");
+      }
+    }
+    fs.writeFileSync(indexFile, JSON.stringify(rawIndex));
+
+    const secondPlan = planQa(root, { changed: true });
+    expect(secondPlan.stories.map((s) => [s.story.id, s.fingerprint])).toEqual(
+      firstPlan.stories.map((s) => [s.story.id, s.fingerprint]),
+    );
+
+    // Batch-record all receipts in a single call.
+    const batchRecorded = recordQaReceipts(
+      root,
+      secondPlan.selectedStories.map((e) => ({
+        storyId: e.story.id,
+        fingerprint: e.fingerprint,
+        status: "pass" as const,
+        testFiles: e.story.testFiles,
+      })),
+    );
+    expect(batchRecorded).toHaveLength(2);
+    expect(planQa(root, { changed: true }).selectedStories).toEqual([]);
+
+    // Editing a file invalidates its stat stamp and changes the story fingerprint immediately.
+    writeFile(root, "src/helpers/format.ts", "export const normalizeTitle = (s: string) => s.trim().toLowerCase();\n");
+    const afterEdit = planQa(root, { changed: true });
+    expect(afterEdit.stories.find((e) => e.story.title === "Story: Create item")!.status).toBe("stale");
+    expect(afterEdit.stories.find((e) => e.story.title === "Story: Delete item")!.status).toBe("cached");
+  });
+
+  it("detects develop as defaultBranch, auto-detects GITHUB_BASE_REF, and warns on missing --base ref", () => {
+    const root = makeTwoStoryProject();
+    const run = (args: string[]) => {
+      const res = spawnSync("git", args, { cwd: root, encoding: "utf8" });
+      if (res.status !== 0) throw new Error(`git ${args.join(" ")} failed: ${res.stderr}`);
+    };
+    run(["init", "-b", "develop"]);
+    run(["config", "user.email", "qa-test@example.com"]);
+    run(["config", "user.name", "QA Test"]);
+    run(["add", "-A"]);
+    run(["commit", "-m", "initial on develop"]);
+    run(["checkout", "-b", "feat/work"]);
+    writeFile(root, "src/create.ts", `// ${cite("spec/index.md", "Story: Create item")}\nexport const createItem = (t: string) => t.trim();\n`);
+    run(["add", "-A"]);
+    run(["commit", "-m", "edit create"]);
+
+    expect(getDefaultBranch(root)).toBe("develop");
+
+    // Explicit invalid --base ref produces a clear warning instead of failing silently.
+    const badBasePlan = planQa(root, { changed: true, base: "refs/heads/nonexistent-branch" });
+    expect(badBasePlan.warnings.some((w) => w.includes("nonexistent-branch"))).toBe(true);
+
+    // Auto-detects GITHUB_BASE_REF in CI when --base is omitted.
+    const prevBaseRef = process.env.GITHUB_BASE_REF;
+    try {
+      process.env.GITHUB_BASE_REF = "develop";
+      const ciPlan = planQa(root, { changed: true });
+      expect(ciPlan.warnings).toEqual([]);
+      expect(ciPlan.changedFiles).toContain("src/create.ts");
+    } finally {
+      if (prevBaseRef === undefined) delete process.env.GITHUB_BASE_REF;
+      else process.env.GITHUB_BASE_REF = prevBaseRef;
+    }
+  });
+
+  it("tracks workspace package imports and owning config files in story fingerprints", () => {
+    const root = makeProject({
+      "package.json": JSON.stringify({ name: "ws-root", private: true }, null, 2),
+      "pnpm-workspace.yaml": "packages:\n  - apps/*\n  - packages/*\n",
+      "spec/app/index.md": "# App\n\n## Story: Format greeting\n\nUses shared formatter.\n",
+      "packages/shared/package.json": JSON.stringify({
+        name: "@repo/shared",
+        type: "module",
+        exports: { ".": "./src/index.ts" },
+      }, null, 2),
+      "packages/shared/src/index.ts": 'export const format = (s: string) => `Hello, ${s}!`;\n',
+      "apps/app/package.json": JSON.stringify({
+        name: "@repo/app",
+        type: "module",
+        dependencies: { "@repo/shared": "workspace:*" },
+      }, null, 2),
+      "apps/app/src/greet.ts": `// ${cite("spec/app/index.md", "Story: Format greeting")}\nimport { format } from "@repo/shared";\nexport const greet = (n: string) => format(n);\n`,
+      "apps/app/test/greet.test.ts": `// ${cite("spec/app/index.md", "Story: Format greeting")}\nexport const ok = true;\n`,
+    });
+
+    const plan1 = planQa(root, { all: true });
+    const entry1 = plan1.stories[0];
+    expect(entry1.closureFiles).toContain("packages/shared/src/index.ts");
+    expect(entry1.trackedFiles).toContain("apps/app/package.json");
+    recordQaReceipt(root, { storyId: entry1.story.id, fingerprint: entry1.fingerprint, status: "pass" });
+    expect(planQa(root, { changed: true }).selectedStories).toEqual([]);
+
+    // Editing workspace package source invalidates the citing app story!
+    writeFile(root, "packages/shared/src/index.ts", 'export const format = (s: string) => `Hi, ${s}!`;\n');
+    const plan2 = planQa(root, { changed: true });
+    expect(plan2.stories[0].status).toBe("stale");
+    recordQaReceipt(root, { storyId: plan2.stories[0].story.id, fingerprint: plan2.stories[0].fingerprint, status: "pass" });
+
+    // Editing owning package.json invalidates the story too!
+    writeFile(
+      root,
+      "apps/app/package.json",
+      JSON.stringify({ name: "@repo/app", type: "module", version: "1.0.1", dependencies: { "@repo/shared": "workspace:*" } }, null, 2),
+    );
+    expect(planQa(root, { changed: true }).stories[0].status).toBe("stale");
+  });
+
+  it("caps long evidence slugs, resets /g ignore patterns, and passes emulatorNamespace", async () => {
+    const root = makeProject({ "package.json": "{}" });
+    const seenRequests: Array<{ url: string; nsHeader: string | undefined }> = [];
+    const server = http.createServer((req, res) => {
+      seenRequests.push({
+        url: req.url ?? "",
+        nsHeader: typeof req.headers["x-vibestack-namespace"] === "string" ? req.headers["x-vibestack-namespace"] : undefined,
+      });
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ requests: [] }));
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const addr = server.address();
+    const origin = `http://127.0.0.1:${typeof addr === "object" && addr ? addr.port : 0}`;
+
+    try {
+      const listeners = new Map<string, Set<(...args: any[]) => void>>();
+      const page: QaPageLike = {
+        on(event, listener) {
+          let set = listeners.get(event);
+          if (!set) listeners.set(event, set = new Set());
+          set.add(listener);
+        },
+      };
+      const probes = attachQaProbes(page, {
+        ignoreConsolePatterns: [/expected-noise/g],
+        ignoreUrlPatterns: [/\/health/g],
+      });
+      // Emit matching error twice to verify global /g regex lastIndex is reset on every call!
+      for (let i = 0; i < 3; i++) {
+        for (const fn of listeners.get("console") ?? []) {
+          fn({ type: () => "error", text: () => "expected-noise happened" });
+        }
+        for (const fn of listeners.get("response") ?? []) {
+          fn({ url: () => "http://localhost:5173/health", status: () => 503 });
+        }
+      }
+      expect(probes.consoleErrors).toHaveLength(0);
+      expect(probes.failedRequests).toHaveLength(0);
+
+      const bundle = await probes.collect({
+        storyId: "long-slug-story",
+        emulatorOrigins: [origin],
+        emulatorNamespace: "test-ns-42",
+      });
+      expect(seenRequests).toEqual([
+        { url: "/__control/requests?namespace=test-ns-42", nsHeader: "test-ns-42" },
+      ]);
+
+      const longSlug = "story-".repeat(40);
+      const written = writeEvidenceBundle(root, longSlug, bundle);
+      expect(path.basename(written.evidenceDir).length).toBeLessThanOrEqual(96);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 });
