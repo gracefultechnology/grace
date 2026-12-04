@@ -108,7 +108,7 @@ function closePage(where) {
   G.render();
 }
 
-function openChase() {
+function showChase() {
   closeOtherSites();
   S.view = 'browser';
   S.browserClosed = false;
@@ -121,6 +121,10 @@ function openChase() {
   $('pg').scrollTop = 0;
   remember(CHASE.id);
   G.render();
+}
+
+function openChase() {
+  showChase();
   G.siteEvent('Margaret opened chase.com from her recent websites; Chase’s sign-in page is showing.', 'You opened chase.com.');
 }
 
@@ -419,7 +423,7 @@ function chaseStep() {
       if (!site.date) return ['date', 'Now tap Payment date, then tap Fill today’s date.'];
       return ['continue', 'Tap Continue. You’ll see it before anything is paid.'];
     case 'review':
-      return ['summary', `Chase will pay ${amountNow()} from Checking ••4821 ${spokenDate(site.date)}, with no fee. Does this all look right?`, READBACK_CHIPS];
+      return ['summary', `Chase will pay ${amountNow()} from your checking account ending in 4821 ${spokenDate(site.date)}, with no fee. Does this all look right?`, READBACK_CHIPS];
     case 'done': return [null, `Chase says your payment is scheduled. Confirmation 4F7K-22Q. You’re all done. ${leaveWords()}`.trim()];
     default: return null;
   }
@@ -445,6 +449,33 @@ function guideChase(target, text) {
 }
 
 const onChase = () => S.view === 'browser' && !S.browserClosed && !activePage() && S.page !== 'newtab';
+const pointAtPassword = () => {
+  S.guide = { target: 'password', kind: 'instruction', title: 'Tap the password box', detail: '', scrollUntil: Date.now() + 20000 };
+};
+const billOwed = () => {
+  const bill = LAYER.need('chaseBill');
+  return bill && !S.paid && bill.bill.submittedAt === null ? bill.bill : null;
+};
+
+LAYER.canned((lower) => {
+  const owed = billOwed();
+  if (/^\s*help me pay this bill\W*$/.test(lower) && owed && onChase() && S.page === 'signin') {
+    S.task = true;
+    S.history.push({ role: 'user', content: `[Event] Margaret asked for help paying her Chase bill (${owed.amount}, due ${owed.due}) on Chase’s sign-in page.` });
+    pointAtPassword();
+    return chaseStep()[1];
+  }
+  if (!/\b(open|go to|show me|take me to)\b.*\bchase(\.com)?\b/.test(lower) || /\b(email|statement|paper|bill)\b/.test(lower)) return null;
+  if (!X.online) return 'Chase needs the internet.';
+  showChase();
+  pointAtPassword();
+  if (!owed) return 'Here’s Chase. Tap the password box to sign in.';
+  const text = `Here’s Chase. Tap the password box to sign in. Want help paying the ${owed.amount} bill?`;
+  queueMicrotask(() => {
+    if (S.g && S.g.text === text) S.g.chips = ['Help me pay this bill'];
+  });
+  return text;
+});
 
 LAYER.canned((lower) => {
   if (!lower.startsWith(SITE_EVENT) || !onChase() || (coSign.state === 'asked' && onReviewPage())) return null;

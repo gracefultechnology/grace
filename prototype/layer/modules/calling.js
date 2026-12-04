@@ -35,8 +35,8 @@ const RELATION = { Susan: 'Your daughter', David: 'Your son', Lily: 'Your grandd
 const AWAY = ['Lily'];
 const HELPERS = ['Susan', 'David'];
 const WHOLE_SCREEN_HIDDEN = ['PasswordsScreen', 'BenefitsScreen', 'AccessSettings', 'DocumentScreen', 'PrivateScreen'];
-const FINAL_WORDS = /^(submit|sign in|book ride|check out|hire|go to|place order|pay|send|approve|allow|delete|share my screen|let grace help tap|answer|end call)/i;
-const HER_ANSWERS = /^(ask susan|i did it|not today|yes|no|no, nothing came|some are missing|take it off)\b/i;
+const FINAL_WORDS = /^(submit|sign in|book ride|check out|hire|go to|place order|pay|send|approve|allow|delete|share my screen|let \w+ help|answer|end call|cancel order|cancel ride|cancel visit|report a problem|keep it)/i;
+const HER_ANSWERS = /^(ask susan|i did it|not today|yes|no|no, nothing came|some are missing|take it off|they’ve left)\b/i;
 const FINAL_TARGETS = /^(submit|signin|password|username|share-yes|allow-level|call-answer)/;
 
 const MARGARET_SCENE = { wall: ['#EFE2D2', '#D3BFA7'], light: 'rgba(255,246,226,.95)', shirt: '#7E6AA3', skin: '#EBC6AE', shade: '#D3A78C', hair: '#E2DED8' };
@@ -623,7 +623,7 @@ function cardStatus(ctx) {
 LAYER.card('video', {
   glance(ctx) {
     if (!calling.setUp) return LAYER.ui.notSetUpCard(ctx, '', `<div class="gx-ghost gx-call-card-faces${ctx.compact ? ' gx-call-card-compact' : ''}" aria-hidden="true">${'<span class="gx-ghost-mark gx-call-ghost-face"></span>'.repeat(3)}</div>`);
-    if (!callable().length) return { status: 'No one to call yet', body: LAYER.ui.quietLine('Susan can add family from her phone.') };
+    if (!callable().length) return { status: 'No one to call yet', body: LAYER.ui.ghost(true, 3) + LAYER.ui.quietLine('Susan can add family from her phone.') };
     return { status: cardStatus(ctx), body: cardBody(ctx) };
   },
 });
@@ -761,10 +761,13 @@ function stopPart(withFace) {
 }
 
 function callPart() {
-  if (!callAway() || railHasRoom()) return '';
+  if (!callAway()) return '';
   const current = calling.call;
   const speaker = speakerOf(current);
-  return `<button class="gx-call-pill-part gx-call-pill-call" data-ax="gx-call-show" data-t="call-tile" aria-label="Back to your call with ${esc(listWords(current.members))}"><span class="gx-call-ring gx-call-ring-ok">${avatarOf(speaker, 40)}</span><b>Back to call</b><span data-gx-elapsed>${elapsedText()}</span></button>`;
+  const back = `<button class="gx-call-pill-part gx-call-pill-call" data-ax="gx-call-show" data-t="call-tile" aria-label="Back to your call with ${esc(listWords(current.members))}"><span class="gx-call-ring gx-call-ring-ok">${avatarOf(speaker, 48)}</span><span class="gx-call-pill-who">${esc(speaker.split(' ')[0])} · <span data-gx-elapsed>${elapsedText()}</span></span></button>`;
+  const mute = `<button class="gx-call-cap${current.muted ? ' gx-call-pressed' : ''}" data-ax="gx-call-mute" data-t="call-mute" aria-pressed="${current.muted}">${axi(current.muted ? 'micOff' : 'mic', 24, 2.2)}${current.muted ? 'Unmute' : 'Mute'}</button>`;
+  const end = `<button class="gx-call-cap gx-call-cap-end" data-ax="gx-call-end" data-t="call-end" aria-label="End call">${axi('callEnd', 24, 2.2)}End</button>`;
+  return `<span class="gx-call-pill-group">${back}${mute}${end}</span>`;
 }
 
 function topPill() {
@@ -782,22 +785,8 @@ function helperPointer() {
   return `<div class="gcur gx-call-pointer" style="left:${pointer.x.toFixed(0)}px;top:${pointer.y.toFixed(0)}px" data-serial="${pointer.serial}" aria-hidden="true">${pointer.tapped ? '<span class="rip"></span>' : ''}<span class="orb"><span class="ring"><span class="disc">${avatarOf(share.by, 46)}</span></span></span><span class="ctag${pointer.y < 96 ? ' gx-tag-below' : ''}${pointer.x > $('screen').offsetWidth - 360 ? ' gx-tag-left' : ''}">${esc(pointer.tag)}</span></div>`;
 }
 
-function railHasRoom() {
-  const groups = [...$('rail').querySelectorAll(':scope > .tiles')];
-  const above = groups[groups.length - 2];
-  const below = groups[groups.length - 1];
-  return !!above && !!below && below.offsetTop - (above.offsetTop + above.offsetHeight) >= 68;
-}
-
 function callAway() {
   return live() && (calling.call.minimised || S.open);
-}
-
-function railTile() {
-  const current = calling.call;
-  if (!callAway() || !railHasRoom()) return '';
-  const speaker = speakerOf(current);
-  return `<button class="gx-call-rail-call" data-ax="gx-call-show" data-t="call-tile" aria-label="Back to your call with ${esc(listWords(current.members))}"><span class="gx-call-ring gx-call-ring-ok">${avatarOf(speaker, 42)}</span><span class="gx-call-rail-words"><b>Back to call</b></span></button>`;
 }
 
 function consentSheet() {
@@ -807,8 +796,8 @@ function consentSheet() {
   const name = share.by;
   const helps = share.asked === 'help' || share.wantsControl;
   if (share.phase === 'countdown') return `<div class="gx-call-consent">${avatarOf(name, 160)}</div><h2 class="a-h">${esc(name)} will see your screen</h2><p class="a-s">Starts by itself in ${share.left} seconds</p><div class="a-btns"><button class="a-btn" data-ax="gx-share-no" data-t="share-no">Not now</button></div>`;
-  const title = share.wantsControl || (name === GRACE_HELP && helps) ? `${name} wants to tap on your screen` : helps ? `${name} wants to see and help on your screen` : `${name} wants to see your screen`;
-  const yes = share.wantsControl || (name === GRACE_HELP && helps) ? `Let ${name} tap` : 'Share my screen';
+  const title = share.wantsControl || (name === GRACE_HELP && helps) ? `${name} wants to help on your screen` : helps ? `${name} wants to see and help on your screen` : `${name} wants to see your screen`;
+  const yes = share.wantsControl || (name === GRACE_HELP && helps) ? `Let ${name === GRACE_HELP ? 'them' : name} help` : 'Share my screen';
   return `<div class="gx-call-consent">${avatarOf(name, 160)}</div><h2 class="a-h">${esc(title)}</h2><div class="a-btns"><button class="a-btn prom" data-ax="gx-share-yes" data-t="share-yes" data-final>${esc(yes)}</button><button class="a-btn" data-ax="gx-share-no" data-t="share-no">Not now</button></div>`;
 }
 
@@ -824,7 +813,6 @@ function photoDialog() {
 LAYER.overlay('call-incoming', incomingScreen);
 LAYER.overlay('top-pill', topPill);
 LAYER.overlay('helper-pointer', helperPointer);
-LAYER.railTile('call', railTile);
 LAYER.sheet('share-consent', { rank: 0.5, render: consentSheet });
 LAYER.dialog('your-photo', photoDialog);
 
@@ -1099,7 +1087,7 @@ function voiceCall(lower) {
   if (!add && !/\b(video ?call|call|ring)\b/.test(lower)) return null;
   if (!/\b(susan|david|lily|grace help|someone|family|daughter|son)\b/.test(lower) && !add) return null;
   if (!X.online) return 'Video calls need the internet. You can still call Susan from your phone.';
-  if (!calling.setUp) return 'Video calling isn’t set up yet. Ask Susan to set this up.';
+  if (!calling.setUp) return LAYER.notSetUpSaid('video');
   const choices = callable();
   const names = matchName(lower);
   if (!choices.length && !names.includes(GRACE_HELP)) return 'No one to call yet. Susan can add family from her phone. You can still call Grace Help for help with the tablet.';
@@ -1120,7 +1108,16 @@ function voiceCall(lower) {
   return `Calling ${name}.`;
 }
 
-LAYER.canned((lower) => voiceCall(lower));
+const RINGING = ['calling', 'ringing', 'incoming'];
+const APP_TASK = /\b(need|book|order|refill|find|open|show|play|watch|remind|write|email|send|pay|scan|buy|take me|get me)\b/;
+
+function busyRinging(lower) {
+  const current = calling.call;
+  if (!current || !RINGING.includes(current.phase) || !APP_TASK.test(lower) || /\b(call|answer|hang up|not now)\b/.test(lower)) return null;
+  return current.phase === 'incoming' ? `${current.who} is calling. Tap Answer or Not now first, and then I’ll help with that.` : `You’re calling ${current.who} now. I’ll help with that when the call ends.`;
+}
+
+LAYER.canned((lower) => busyRinging(lower) || voiceCall(lower));
 
 function lastUserText() {
   const entry = [...S.history].reverse().find((item) => item.role === 'user');
@@ -1179,9 +1176,6 @@ function helperButtons() {
     add('Susan calls in quiet hours', () => helper.calls('Susan', false, true));
     add('Susan plans a video visit', () => helper.plansVisit('Susan'));
     add('Susan suggests a photo', () => helper.suggestsPhoto());
-    add(calling.family.length ? 'No one to call yet' : 'Family is added', () => {
-      calling.family = calling.family.length ? [] : [...FAMILY];
-    });
     add(calling.setUp ? 'Video calling not set up' : 'Video calling set up', () => {
       calling.setUp = !calling.setUp;
     });
@@ -1241,7 +1235,7 @@ LAYER.provide('calling', {
   setSetUp: (value) => {
     calling.setUp = !!value;
   },
-  state: () => ({ call: calling.call, share: calling.share, pointer: calling.pointer, missed: calling.missed, setUp: calling.setUp, plan: calling.plan }),
+  state: () => ({ call: calling.call, share: calling.share, pointer: calling.pointer, missed: calling.missed, setUp: calling.setUp, plan: calling.plan, photo: calling.photo, proposedPhoto: calling.proposedPhoto }),
   place,
   answer,
   endCall,
@@ -1334,8 +1328,13 @@ style.textContent = `
 .gx-call-pill-call{padding:0 18px 0 6px;gap:10px}
 .gx-call-pill-status{cursor:default;padding-left:8px}
 .gx-call-pill-call .gx-call-ring{padding:3px}
-.gx-call-pill-call .a-av{width:40px;height:40px}
 .gx-call-pill-call [data-gx-elapsed]{color:var(--gx-ok);font-weight:700;font-variant-numeric:tabular-nums}
+.gx-call-pill-group{display:flex;align-items:center}
+.gx-call-pill-call .a-av{width:48px;height:48px}
+.gx-call-pill-who{font-weight:700}
+.gx-call-cap{height:64px;min-width:64px;display:flex;align-items:center;gap:8px;margin-left:16px;padding:0 24px;border:0;border-radius:999px;background:var(--gx-accent);color:var(--gx-foreground);font:700 20px/1 Figtree,Arial,sans-serif;cursor:pointer}
+.gx-call-cap.gx-call-pressed{background:var(--gx-primary);color:var(--gx-primary-foreground)}
+.gx-call-cap-end{background:var(--gx-destructive);color:var(--gx-destructive-foreground)}
 .gx-call-pill-divider{width:1.5px;align-self:stretch;margin:14px 0;background:color-mix(in oklch,var(--gx-shade) 16%,transparent)}
 .gx-call-top .gx-call-pill-call+.gx-call-pill-divider+.gx-call-pill-part{padding-left:18px}
 .gx-call-pill-words{display:flex;align-items:center;gap:12px}
@@ -1350,11 +1349,6 @@ style.textContent = `
 .gcur.gx-call-pointer .ctag.gx-tag-left{left:auto;right:44px;border-radius:22px 22px 6px 22px}
 .gcur.gx-call-pointer .ctag.gx-tag-below.gx-tag-left{border-radius:22px 6px 22px 22px}
 @keyframes gxCallFade{to{opacity:0}}
-.gx-call-rail-call{width:116px;height:64px;display:flex;align-items:center;gap:6px;padding:0 4px;border:0;border-radius:16px;background:color-mix(in oklch,var(--gx-glass) 72%,transparent);box-shadow:inset 0 0 0 1px var(--gx-glass),0 4px 12px color-mix(in oklch,var(--gx-shade) 12%,transparent);font-family:Figtree,Arial,sans-serif;color:var(--gx-foreground);cursor:pointer;box-sizing:border-box}
-.gx-call-rail-call .gx-call-ring{padding:4px}
-.gx-call-rail-words{display:flex;flex-direction:column;min-width:0;text-align:left}
-.gx-call-rail-words b{font:700 17px/20px Figtree,Arial,sans-serif}
-.gx-call-rail-words span{font:600 17px/21px Figtree,Arial,sans-serif;color:var(--gx-ok);font-variant-numeric:tabular-nums}
 .gx-call-consent{display:flex;justify-content:center;margin-bottom:22px}
 .gx-call-photo-camera{height:240px;border-radius:22px;overflow:hidden;margin-bottom:22px}
 #screen.gx-call-covers .harrow,#screen.gx-call-covers .hpager{visibility:hidden}

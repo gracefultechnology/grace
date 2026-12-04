@@ -255,8 +255,17 @@ function toRecipient(said, name) {
     .replace(pronoun === 'he' ? /\bhis\b/gi : /(?!)/, 'your');
 }
 
+const BARE_SEND = /^\s*(?:please\s+)?(?:send|post|mail)(?:\s+(?:it|this|the email|my email))?(?:\s+now)?\s*[.!?]?\s*$/;
+
 LAYER.canned((lower) => {
-  if (S.view !== 'email' || !X.mail.compose || !X.mail.compose.body || !/^\s*(?:please\s+)?(?:send|post|mail)\b|\bsend (?:it|this|the email)\b/.test(lower)) return null;
+  const draft = S.view === 'email' && X.mail.compose && X.mail.compose.body ? X.mail.compose : null;
+  const agency = /\bsend\b/.test(lower) && LAYER.need('benefits') ? /\b(medicaid|medicare|benefits?)\b/.exec(lower) : null;
+  if (agency) {
+    LAYER.open('benefits');
+    return `Papers for ${/^benefit/.test(agency[1]) ? 'your benefits' : agency[1].replace(/^./, (first) => first.toUpperCase())} go from Benefits, not email. Benefits is on the screen now.`;
+  }
+  if (draft && /^\s*(?:please\s+)?(?:send|post|mail)\b/.test(lower)) X.guide = null;
+  if (!draft || !(BARE_SEND.test(lower) || new RegExp(`^\\s*(?:please\\s+)?send (?:it|this|the email) to ${String(draft.to).toLowerCase()}\\W*$`).test(lower))) return null;
   X.guide = { target: 'send', kind: 'point' };
   G.setExpanded(false);
   return 'I don’t send it for you. Tap Send when it looks right.';
