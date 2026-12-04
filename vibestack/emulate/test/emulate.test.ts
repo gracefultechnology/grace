@@ -1,10 +1,12 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { inflateSync } from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  acceptWebSocket,
   assertNoSecrets,
   auditExternalServices,
   bearerToken,
@@ -12,6 +14,7 @@ import {
   computeContractHash,
   crc32,
   createCannedMatcher,
+  createEmulatorControlClient,
   createEmulatorServer,
   createPngFixture,
   createVoiceTranscriptMap,
@@ -22,11 +25,13 @@ import {
   FaultArmory,
   formatCannedSseStream,
   loadManifest,
+  matchesPathGlob,
   paginateSlice,
   pcm16Tone,
   REDACTED,
   redactHeaders,
   redactPayload,
+  redactStringSecrets,
   redactUrl,
   RequestLog,
   resolveManifestStatus,
@@ -37,6 +42,7 @@ import {
   sendHtml,
   sendJson,
   sendRedirect,
+  sendSseStream,
   UnmatchedCannedRequestError,
   verifyEmulatorParity,
   verifyPkceS256,
@@ -379,6 +385,7 @@ describe("emulate/server", () => {
       cookies: {},
       query: {},
       headers: {},
+      rawBytes: Buffer.alloc(0),
       rawBody: "",
       body: undefined,
       params: {},
@@ -884,7 +891,7 @@ describe("emulate/cli", () => {
         stdout: (l) => lines.push(l),
         stderr: (l) => errors.push(l),
       });
-      return { code, stdout: lines.join("\n"), stderr: errors.join("\n") };
+      return { code, stdout: lines.join(""), stderr: errors.join("") };
     };
 
     // 1. audit -> uncovered stripe -> exit 1
@@ -1185,5 +1192,644 @@ describe("emulate/verifier-regressions", () => {
     );
     const auditRes = auditExternalServices(auditDir);
     expect(auditRes.uncovered.map((s) => s.service)).toEqual(["google-maps"]);
+  });
+
+  it("supports per-route preflightHeaders, onUpgrade WebSocket/socket handlers with namespace context, and filters RFC 2606 + meta/stories fixtures", async () => {
+    const srv = await createEmulatorServer<{ upgrades: string[] }>({
+      createInitial: () => ({ upgrades: [] }),
+      preflightHeaders: (pathname) => (pathname.startsWith("/slack/") ? "Authorization, X-Slack-Workspace" : undefined),
+      onRequest: (_req, res, ctx) => {
+        sendJson(res, 200, { namespace: ctx.namespace, upgrades: ctx.getState().upgrades });
+      },
+      onUpgrade: (req, socket, _head, ctx) => {
+        const cur = ctx.getState();
+        ctx.setState({ upgrades: [...cur.upgrades, req.url ?? "/"] });
+        socket.write(
+          `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nX-Ns: ${ctx.namespace}\r\n\r\n`,
+        );
+      },
+    });
+    runningServers.push(srv);
+
+    // 1. preflightHeaders overrides /slack/* and falls back elsewhere
+    const slackPreflight = await fetch(`${srv.origin}/slack/chat.postMessage`, {
+      method: "OPTIONS",
+      headers: { "access-control-request-headers": "X-Ignored" },
+    });
+    expect(slackPreflight.status).toBe(204);
+    expect(slackPreflight.headers.get("access-control-allow-headers")).toBe("Authorization, X-Slack-Workspace");
+
+    const otherPreflight = await fetch(`${srv.origin}/other`, {
+      method: "OPTIONS",
+      headers: { "access-control-request-headers": "X-Fallback-Header" },
+    });
+    expect(otherPreflight.status).toBe(204);
+    expect(otherPreflight.headers.get("access-control-allow-headers")).toBe("X-Fallback-Header");
+
+    // 2. onUpgrade resolves namespace, mutates state, and tears down open upgrade sockets on stop()
+    const rawResponse = await new Promise<string>((resolve, reject) => {
+      const sock = net.createConnection({ host: "127.0.0.1", port: srv.port }, () => {
+        sock.write(
+          [
+            "GET /ws/voice HTTP/1.1",
+            `Host: 127.0.0.1:${srv.port}`,
+            "Upgrade: websocket",
+            "Connection: Upgrade",
+            "X-Vibestack-Namespace: voice-ns",
+            "",
+            "",
+          ].join("\r\n"),
+        );
+      });
+      sock.once("data", (chunk) => {
+        resolve(chunk.toString("utf8"));
+      });
+      sock.once("error", reject);
+    });
+    expect(rawResponse).toContain("101 Switching Protocols");
+    expect(rawResponse).toContain("X-Ns: voice-ns");
+    expect(srv.getState("voice-ns")).toEqual({ upgrades: ["/ws/voice"] });
+    expect(srv.getState("default")).toEqual({ upgrades: [] });
+
+    // stop() must close open upgrade socket cleanly without hanging
+    await srv.stop();
+    runningServers.pop();
+
+    // 3. auditExternalServices ignores RFC 2606 TLDs and *.meta.ts(x) / *.stories.ts(x) fixtures
+    const filterDir = makeTempDir("vs-emu-rfc2606-");
+    fs.mkdirSync(path.join(filterDir, "src"), { recursive: true });
+    fs.writeFileSync(
+      path.join(filterDir, "src", "urls.ts"),
+      [
+        'export const a = "https://spec.invalid/docs";',
+        'export const b = "https://foo.example/api";',
+        'export const c = "https://bar.test/v1";',
+        'export const d = "https://sub.localhost/health";',
+        'export const real = "https://api.cerebras.ai/v1/chat/completions";',
+      ].join("\n"),
+    );
+    fs.writeFileSync(
+      path.join(filterDir, "src", "Card.meta.tsx"),
+      'export const fixtureUrl = "https://api.stripe.com/v1/charges";\n',
+    );
+    fs.writeFileSync(
+      path.join(filterDir, "src", "Card.stories.tsx"),
+      'export const storyUrl = "https://api.openai.com/v1/models";\n',
+    );
+    const filteredAudit = auditExternalServices(filterDir);
+    expect(filteredAudit.uncovered.map((s) => s.service)).toEqual(["cerebras"]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 7. Review hardening: rawBytes, binary/SSE capture, WS codec, control client,
+//    globs, segment-boundary log, path traversal, audit allowlists, CLI flags
+// ---------------------------------------------------------------------------
+
+function makeMaskedClientFrame(opcode: number, payload: Buffer, fin = true): Buffer {
+  const mask = Buffer.from([0x12, 0x34, 0x56, 0x78]);
+  const len = payload.byteLength;
+  let header: Buffer;
+  if (len < 126) {
+    header = Buffer.alloc(2);
+    header[0] = (fin ? 0x80 : 0x00) | (opcode & 0x0f);
+    header[1] = 0x80 | len;
+  } else {
+    header = Buffer.alloc(4);
+    header[0] = (fin ? 0x80 : 0x00) | (opcode & 0x0f);
+    header[1] = 0x80 | 126;
+    header.writeUInt16BE(len, 2);
+  }
+  const masked = Buffer.alloc(len);
+  for (let i = 0; i < len; i += 1) {
+    masked[i] = payload[i]! ^ mask[i % 4]!;
+  }
+  return Buffer.concat([header, mask, masked]);
+}
+
+function decodeServerFrames(buf: Buffer): Array<{ readonly opcode: number; readonly payload: Buffer }> {
+  const frames: Array<{ readonly opcode: number; readonly payload: Buffer }> = [];
+  let offset = 0;
+  while (offset + 2 <= buf.byteLength) {
+    const opcode = buf[offset]! & 0x0f;
+    let len = buf[offset + 1]! & 0x7f;
+    offset += 2;
+    if (len === 126) {
+      len = buf.readUInt16BE(offset);
+      offset += 2;
+    }
+    frames.push({ opcode, payload: buf.subarray(offset, offset + len) });
+    offset += len;
+  }
+  return frames;
+}
+
+describe("emulate/hardening", () => {
+  it("preserves exact rawBytes in parseRequest and wrapEmulateService and streams SSE responses without buffering", async () => {
+    const wav = createWavFixture({ durationMs: 50, sampleRate: 16_000, transcriptTag: "hello raw bytes" });
+    const expectedHash = createHash("sha256").update(wav).digest("hex");
+
+    const srv = await createEmulatorServer<Record<string, never>>({
+      createInitial: () => ({}),
+      onRequest: async (req, res) => {
+        if (req.pathname === "/stt") {
+          const gotHash = createHash("sha256").update(req.rawBytes).digest("hex");
+          sendJson(res, 200, { byteLength: req.rawBytes.byteLength, sha256: gotHash });
+          return;
+        }
+        if (req.pathname === "/sse") {
+          await sendSseStream(
+            res,
+            [
+              { event: "delta", data: { chunk: 1 } },
+              { event: "delta", data: { chunk: 2 } },
+            ],
+            { delayMs: 10, doneSentinel: "[DONE]", extraHeaders: { "x-stream-mode": "test" } },
+          );
+          return;
+        }
+        sendJson(res, 404, { error: "not_found" });
+      },
+    });
+    runningServers.push(srv);
+
+    const sttRes = await fetch(`${srv.origin}/stt`, {
+      method: "POST",
+      headers: { "content-type": "audio/wav" },
+      body: new Uint8Array(wav),
+    });
+    expect(sttRes.status).toBe(200);
+    expect(await sttRes.json()).toEqual({ byteLength: wav.byteLength, sha256: expectedHash });
+
+    const sseRes = await fetch(`${srv.origin}/sse`);
+    expect(sseRes.status).toBe(200);
+    expect(sseRes.headers.get("x-stream-mode")).toBe("test");
+    const sseText = await sseRes.text();
+    expect(sseText).toContain("event: delta\ndata: {\"chunk\":1}\n\n");
+    expect(sseText).toContain("data: [DONE]\n\n");
+
+    // wrapEmulateService preserves binary upload bytes and streams SSE chunks immediately
+    let releaseSecondChunk!: () => void;
+    const secondChunkGate = new Promise<void>((resolve) => {
+      releaseSecondChunk = resolve;
+    });
+    const wrapped = await wrapEmulateService({
+      service: "stream-and-binary",
+      target: {
+        fetch: async (request: Request) => {
+          const url = new URL(request.url);
+          if (url.pathname === "/upload") {
+            const bytes = Buffer.from(await request.arrayBuffer());
+            const hash = createHash("sha256").update(bytes).digest("hex");
+            return new Response(JSON.stringify({ byteLength: bytes.byteLength, sha256: hash }), {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            });
+          }
+          const stream = new ReadableStream<Uint8Array>({
+            async start(controller) {
+              const enc = new TextEncoder();
+              controller.enqueue(enc.encode('data: {"n":1}\n\n'));
+              await secondChunkGate;
+              controller.enqueue(enc.encode('data: {"n":2}\n\n'));
+              controller.close();
+            },
+          });
+          return new Response(stream, {
+            status: 200,
+            headers: { "content-type": "text/event-stream" },
+          });
+        },
+      },
+    });
+    runningServers.push(wrapped);
+
+    const upRes = await fetch(`${wrapped.origin}/upload`, {
+      method: "POST",
+      headers: { "content-type": "audio/wav" },
+      body: new Uint8Array(wav),
+    });
+    expect(await upRes.json()).toEqual({ byteLength: wav.byteLength, sha256: expectedHash });
+
+    const streamRes = await fetch(`${wrapped.origin}/events`);
+    const reader = streamRes.body!.getReader();
+    const decoder = new TextDecoder();
+    const firstRead = await reader.read();
+    expect(decoder.decode(firstRead.value)).toContain('{"n":1}');
+    releaseSecondChunk();
+    let rest = "";
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      rest += decoder.decode(value, { stream: true });
+    }
+    expect(rest).toContain('{"n":2}');
+  });
+
+  it("enforces * vs ** globs, segment-boundary RequestLog, namespace fault isolation, status validation, custom fault headers, dropConnection, and control client", async () => {
+    expect(matchesPathGlob("/v1/*/messages", "/v1/chat/messages")).toBe(true);
+    expect(matchesPathGlob("/v1/*/messages", "/v1/a/b/messages")).toBe(false);
+    expect(matchesPathGlob("/v1/**/messages", "/v1/a/b/messages")).toBe(true);
+    expect(matchesPathGlob("/v1/**/messages", "/v1/messages")).toBe(true);
+    expect(matchesPathGlob("*", "/any/depth/path")).toBe(true);
+
+    const log = new RequestLog(10);
+    const mkReq = (pathname: string) => ({
+      method: "GET",
+      url: new URL(`http://127.0.0.1${pathname}`),
+      pathname,
+      namespace: "default",
+      cookies: {},
+      query: {},
+      headers: {},
+      rawBytes: Buffer.alloc(0),
+      rawBody: "",
+      body: undefined,
+      params: {},
+    });
+    log.record(mkReq("/v1/chat"));
+    log.record(mkReq("/v1/chat/messages"));
+    log.record(mkReq("/v1/chatrooms"));
+    expect(log.list({ path: "/v1/chat" }).map((r) => r.path)).toEqual(["/v1/chat", "/v1/chat/messages"]);
+
+    const srv = await createEmulatorServer<{ hits: number }>({
+      createInitial: () => ({ hits: 0 }),
+      onRequest: (_req, res, ctx) => {
+        const cur = ctx.getState();
+        ctx.setState({ hits: cur.hits + 1 });
+        sendJson(res, 200, { ok: true, hits: cur.hits + 1 });
+      },
+    });
+    runningServers.push(srv);
+
+    // Invalid status returns 400 on POST /__control/fault
+    const badStatus = await fetch(`${srv.origin}/__control/fault`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ path: "/v1/ping", status: 999 }),
+    });
+    expect(badStatus.status).toBe(400);
+
+    // Namespace isolation on POST & DELETE /__control/fault + control client
+    const nsA = createEmulatorControlClient(srv.origin, "ns-a");
+    const nsB = createEmulatorControlClient(srv.origin, "ns-b");
+
+    const armedA = await nsA.armFault({
+      path: "/v1/ping",
+      status: 503,
+      headers: { "x-fault-tag": "from-a" },
+      remaining: 1,
+    });
+    expect(armedA).toHaveLength(1);
+    expect(armedA[0]!.namespace).toBe("ns-a");
+
+    const armedB = await nsB.armFault({ path: "/v1/ping", status: 429, remaining: 1 });
+    expect(armedB).toHaveLength(1);
+    expect(armedB[0]!.namespace).toBe("ns-b");
+    expect(await nsA.listFaults()).toHaveLength(1);
+
+    // Custom fault header returned on fault response
+    const hitA = await fetch(`${srv.origin}/v1/ping`, { headers: { "x-vibestack-namespace": "ns-a" } });
+    expect(hitA.status).toBe(503);
+    expect(hitA.headers.get("x-fault-tag")).toBe("from-a");
+
+    // DELETE /__control/fault returns only targetNs armed rules
+    const clearedB = await nsB.clearFaults();
+    expect(clearedB).toHaveLength(0);
+
+    // dropConnection terminates the TCP connection without HTTP response
+    await nsA.armFault({ path: "/v1/drop", dropConnection: true, remaining: 1 });
+    await expect(
+      fetch(`${srv.origin}/v1/drop`, { headers: { "x-vibestack-namespace": "ns-a" } }),
+    ).rejects.toThrow();
+
+    // Control client state, requests, reset
+    await fetch(`${srv.origin}/v1/ok`, { headers: { "x-vibestack-namespace": "ns-a" } });
+    expect(await nsA.state<{ hits: number }>()).toEqual({ hits: 1 });
+    expect((await nsA.requests({ path: "/v1/ok" })).length).toBe(1);
+    await nsA.reset();
+    expect(await nsA.state<{ hits: number }>()).toEqual({ hits: 0 });
+    expect(await nsA.requests()).toHaveLength(0);
+  });
+
+  it("handles RFC 6455 WebSocket handshake, fragmented continuation frames, ping/pong, binary frames, and maxFrameBytes cap via acceptWebSocket", async () => {
+    const receivedTexts: string[] = [];
+    const receivedBinaries: Buffer[] = [];
+    const closeEvents: Array<{ code: number; reason: string }> = [];
+
+    const srv = await createEmulatorServer<Record<string, never>>({
+      createInitial: () => ({}),
+      onRequest: (_req, res) => sendJson(res, 200, { ok: true }),
+      onUpgrade: (req, socket, head) => {
+        acceptWebSocket(req, socket, {
+          head,
+          maxFrameBytes: 64,
+          maxBufferBytes: 128,
+          onText: (text, ws) => {
+            receivedTexts.push(text);
+            ws.sendText(`echo:${text}`);
+          },
+          onBinary: (data, ws) => {
+            receivedBinaries.push(data);
+            ws.sendBinary(Buffer.concat([Buffer.from([0xaa]), data]));
+          },
+          onClose: (code, reason) => {
+            closeEvents.push({ code, reason });
+          },
+        });
+      },
+    });
+    runningServers.push(srv);
+
+    const openRawWs = () =>
+      new Promise<{ sock: net.Socket; handshake: string }>((resolve, reject) => {
+        const sock = net.createConnection({ host: "127.0.0.1", port: srv.port }, () => {
+          sock.setNoDelay(true);
+          sock.write(
+            [
+              "GET /ws HTTP/1.1",
+              `Host: 127.0.0.1:${srv.port}`,
+              "Upgrade: websocket",
+              "Connection: Upgrade",
+              "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==",
+              "Sec-WebSocket-Version: 13",
+              "",
+              "",
+            ].join("\r\n"),
+          );
+        });
+        let raw = Buffer.alloc(0);
+        const onData = (chunk: Buffer): void => {
+          raw = Buffer.concat([raw, chunk]);
+          const idx = raw.indexOf("\r\n\r\n");
+          if (idx !== -1) {
+            sock.off("data", onData);
+            resolve({ sock, handshake: raw.subarray(0, idx).toString("utf8") });
+          }
+        };
+        sock.on("data", onData);
+        sock.once("error", reject);
+      });
+
+    const { sock, handshake } = await openRawWs();
+    expect(handshake).toContain("101 Switching Protocols");
+    expect(handshake).toContain("Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=");
+
+    const chunks: Buffer[] = [];
+    sock.on("data", (d: Buffer) => chunks.push(d));
+
+    const waitUntil = async (predicate: () => boolean, timeoutMs = 2000): Promise<void> => {
+      const deadline = Date.now() + timeoutMs;
+      while (!predicate() && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 10));
+      }
+    };
+
+    // Send fragmented text message ("hel" + "lo") + ping + binary frame
+    sock.write(makeMaskedClientFrame(0x1, Buffer.from("hel"), false));
+    sock.write(makeMaskedClientFrame(0x0, Buffer.from("lo"), true));
+    sock.write(makeMaskedClientFrame(0x9, Buffer.from("pi")));
+    sock.write(makeMaskedClientFrame(0x2, Buffer.from([1, 2, 3]), true));
+
+    await waitUntil(() => decodeServerFrames(Buffer.concat(chunks)).length >= 3);
+    const serverFrames = decodeServerFrames(Buffer.concat(chunks));
+    expect(receivedTexts).toEqual(["hello"]);
+    expect(receivedBinaries).toEqual([Buffer.from([1, 2, 3])]);
+    expect(serverFrames.some((f) => f.opcode === 0x1 && f.payload.toString("utf8") === "echo:hello")).toBe(true);
+    expect(serverFrames.some((f) => f.opcode === 0xa && f.payload.toString("utf8") === "pi")).toBe(true);
+    expect(serverFrames.some((f) => f.opcode === 0x2 && f.payload.equals(Buffer.from([0xaa, 1, 2, 3])))).toBe(true);
+
+    // Oversized frame (> maxFrameBytes=64) triggers close 1009
+    sock.write(makeMaskedClientFrame(0x1, Buffer.alloc(80, 0x61), true));
+    await waitUntil(() => closeEvents.some((e) => e.code === 1009));
+    expect(closeEvents.some((e) => e.code === 1009)).toBe(true);
+    sock.destroy();
+  });
+
+  it("captures and verifies binary and SSE responses, redacts ASIA/SSE secrets, and allows optional merged array keys", async () => {
+    const png = createPngFixture({ width: 4, height: 4 });
+    const fakeAsia = "ASIAIOSFODNN7EXAMPLE";
+    expect(redactStringSecrets(`key=${fakeAsia}`)).not.toContain(fakeAsia);
+    expect(redactUrl("https://api.test/v1?token=rawsecret&ok=1")).toContain("token=[REDACTED]");
+
+    const upstream = await createEmulatorServer<Record<string, never>>({
+      createInitial: () => ({}),
+      onRequest: async (req, res) => {
+        if (req.pathname === "/tile.png") {
+          sendBytes(res, 200, png, "image/png");
+          return;
+        }
+        if (req.pathname === "/stream") {
+          await sendSseStream(
+            res,
+            [
+              { event: "delta", data: { text: "hi", apiKey: "sk_live_sse_secret_123456" } },
+              { event: "delta", data: { text: " there" } },
+            ],
+            { doneSentinel: "[DONE]" },
+          );
+          return;
+        }
+        sendJson(res, 404, { error: "not_found" });
+      },
+    });
+    const emu = await createEmulatorServer<Record<string, never>>({
+      createInitial: () => ({}),
+      onRequest: async (req, res) => {
+        if (req.pathname === "/tile.png") {
+          sendBytes(res, 200, createPngFixture({ width: 8, height: 8 }), "image/png");
+          return;
+        }
+        if (req.pathname === "/stream") {
+          await sendSseStream(
+            res,
+            [{ event: "delta", data: { text: "deterministic" } }],
+            { doneSentinel: "[DONE]" },
+          );
+          return;
+        }
+        sendJson(res, 404, { error: "not_found" });
+      },
+    });
+    runningServers.push(upstream, emu);
+
+    // Binary capture produces structured binary descriptor without UTF-8 corruption
+    const binCap = await captureExchange({ url: `${upstream.origin}/tile.png` });
+    expect(binCap.response.body).toEqual({
+      kind: "binary",
+      contentType: "image/png",
+      byteLength: png.byteLength,
+      sha256: createHash("sha256").update(png).digest("hex"),
+    });
+    const binParity = await verifyEmulatorParity({
+      realCapture: binCap,
+      emulatorOrigin: emu.origin,
+      path: "/tile.png",
+    });
+    expect(binParity.ok).toBe(true);
+
+    // SSE capture parses frames, redacts secrets inside SSE JSON, and passes parity with optional keys
+    const sseCap = await captureExchange({ url: `${upstream.origin}/stream` });
+    expect(Array.isArray(sseCap.response.body)).toBe(true);
+    expect(JSON.stringify(sseCap)).not.toContain("sk_live_sse_secret_123456");
+    expect(() => assertNoSecrets(sseCap)).not.toThrow();
+
+    const sseParity = await verifyEmulatorParity({
+      realCapture: sseCap,
+      emulatorOrigin: emu.origin,
+      path: "/stream",
+    });
+    expect(sseParity.ok).toBe(true);
+
+    // Optional key merged from heterogeneous array objects allowed when absent, required key still enforced
+    const expectedMerged = extractShape([
+      { id: 1, detail: "extra" },
+      { id: 2 },
+    ]);
+    expect(diffShapes(expectedMerged, extractShape([{ id: 3 }])).ok).toBe(true);
+    const missingRequired = diffShapes(expectedMerged, extractShape([{ detail: "only-optional" }]));
+    expect(missingRequired.ok).toBe(false);
+    expect(missingRequired.issues.some((i) => i.kind === "missing-key" && i.path === "$[].id")).toBe(true);
+  });
+
+  it("rejects contract path traversal, strips block comments, reads pnpm-workspace.yaml, respects ignoreHosts/ignoreDirs, and hardens emulate CLI", async () => {
+    const root = makeTempDir("vs-emu-hardening-");
+
+    // 1. Path traversal rejected in computeContractHash and resolveManifestStatus
+    expect(() => computeContractHash(root, ["../outside.ts"])).toThrow(/escapes project root/);
+    expect(() =>
+      resolveManifestStatus(root, {
+        version: 1,
+        entries: [
+          {
+            service: "evil",
+            kind: "http",
+            provider: "vibestack-custom",
+            baseUrlEnv: "EVIL_BASE_URL",
+            files: ["../outside.ts"],
+            status: "verified",
+            contractHash: "abc",
+          },
+        ],
+      }),
+    ).toThrow(/escapes project root/);
+
+    // 2. pnpm-workspace.yaml discovery + .example.com + block comments + ignoreHosts/ignoreDirs
+    fs.writeFileSync(root + "/pnpm-workspace.yaml", "packages:\n  - 'services/*'\n  - 'harness/*'\n");
+    fs.mkdirSync(path.join(root, "services", "api", "src"), { recursive: true });
+    fs.mkdirSync(path.join(root, "harness", "fake", "src"), { recursive: true });
+    fs.writeFileSync(
+      path.join(root, "services", "api", "src", "client.ts"),
+      [
+        "/* block comment https://api.stripe.com/v1/charges",
+        ' * and "https://api.openai.com/v1/models" */',
+        'export const docExample = "https://api.example.com/v1";',
+        'export const docOrg = "https://sub.example.org/v1";',
+        'export const bankLink = "https://www.chase.com/personal";',
+        'export const live = "https://api.cerebras.ai/v1/chat/completions";',
+      ].join("\n"),
+    );
+    fs.writeFileSync(
+      path.join(root, "harness", "fake", "src", "emu.ts"),
+      'export const ignoredDirUrl = "https://api.slack.com/api/chat.postMessage";\n',
+    );
+    saveManifest(root, {
+      version: 1,
+      ignoreHosts: ["chase.com"],
+      ignoreDirs: ["harness/fake"],
+      entries: [],
+    });
+
+    const audit = auditExternalServices(root);
+    expect(audit.uncovered.map((s) => s.service)).toEqual(["cerebras"]);
+
+    // 3. CLI: unknown flags exit 2, unknown subcommand honors --json, malformed capture errors cleanly, directory --capture verifies all
+    const runCli = async (args: string[]) => {
+      const outChunks: string[] = [];
+      const errChunks: string[] = [];
+      const code = await runEmulateCommand(args, root, {
+        stdout: (c) => outChunks.push(c),
+        stderr: (c) => errChunks.push(c),
+      });
+      return { code, stdout: outChunks.join(""), stderr: errChunks.join("") };
+    };
+
+    const bogusFlag = await runCli(["status", "--strict_verified", "--json"]);
+    expect(bogusFlag.code).toBe(2);
+    expect((JSON.parse(bogusFlag.stdout) as { ok: boolean; error: string }).error).toContain("--strict_verified");
+
+    const bogusSub = await runCli(["nonexistent", "--json"]);
+    expect(bogusSub.code).toBe(1);
+    expect((JSON.parse(bogusSub.stdout) as { ok: boolean; error: string }).error).toContain("unknown emulate command");
+
+    const badCapPath = path.join(root, "bad-capture.json");
+    fs.writeFileSync(badCapPath, JSON.stringify({ hello: "world" }));
+    const badCapRes = await runCli([
+      "verify",
+      "--service",
+      "demo",
+      "--capture",
+      "bad-capture.json",
+      "--emulator-url",
+      "http://127.0.0.1:9999",
+      "--json",
+    ]);
+    expect(badCapRes.code).toBe(1);
+    expect((JSON.parse(badCapRes.stdout) as { error: string }).error).toContain("Invalid capture file");
+
+    // Directory --capture verifies multiple endpoints in one command
+    const multiSrv = await createEmulatorServer<Record<string, never>>({
+      createInitial: () => ({}),
+      onRequest: (req, res) => {
+        if (req.pathname === "/v1/a") sendJson(res, 200, { a: 1 });
+        else if (req.pathname === "/v1/b") sendJson(res, 200, { b: "ok" });
+        else sendJson(res, 404, { error: "not_found" });
+      },
+    });
+    runningServers.push(multiSrv);
+
+    const capDir = path.join(root, "emulators", "captures", "multi");
+    await runCli([
+      "capture",
+      "--service",
+      "multi",
+      "--url",
+      `${multiSrv.origin}/v1/a`,
+      "--out",
+      "emulators/captures/multi/a.json",
+      "--json",
+    ]);
+    await runCli([
+      "capture",
+      "--service",
+      "multi",
+      "--url",
+      `${multiSrv.origin}/v1/b`,
+      "--out",
+      "emulators/captures/multi/b.json",
+      "--json",
+    ]);
+    expect(fs.readdirSync(capDir).sort()).toEqual(["a.json", "b.json"]);
+
+    const dirVer = await runCli([
+      "verify",
+      "--service",
+      "multi",
+      "--capture",
+      "emulators/captures/multi",
+      "--emulator-url",
+      multiSrv.origin,
+      "--json",
+    ]);
+    expect(dirVer.code).toBe(0);
+    const dirVerJson = JSON.parse(dirVer.stdout) as {
+      ok: boolean;
+      count: number;
+      manifestEntry: { status: string; verifiedEndpoints: string[] };
+    };
+    expect(dirVerJson.ok).toBe(true);
+    expect(dirVerJson.count).toBe(2);
+    expect(dirVerJson.manifestEntry.status).toBe("verified");
+    expect(dirVerJson.manifestEntry.verifiedEndpoints).toEqual(["GET /v1/a", "GET /v1/b"]);
   });
 });

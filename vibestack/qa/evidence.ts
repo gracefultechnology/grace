@@ -1,4 +1,6 @@
+import { createHash } from "node:crypto";
 import path from "node:path";
+import { assertNoSecrets, redactPayload, redactStringSecrets, redactUrl } from "../redact.ts";
 import { writeWhole } from "../run.ts";
 
 export interface QaConsoleMessageLike {
@@ -92,6 +94,7 @@ export interface QaCollectOptions {
   captureAriaSnapshot?: boolean;
   screenshotPath?: string;
   emulatorOrigins?: readonly string[];
+  emulatorNamespace?: string;
   notes?: readonly string[];
 }
 
@@ -197,79 +200,13 @@ export const OVERFLOW_CHECK_SCRIPT = `(() => {
   return findings;
 })()`;
 
-const REDACTED = "[REDACTED]";
-const SENSITIVE_KEY = /^(?:authorization|proxy[-_]?authorization|cookie|cookies|set[-_]?cookie|x[-_]?api[-_]?key|auth|token|tokens|sig|signature|signatures|secret|secrets|password|passwords|passwd|credential|credentials|api[-_]?keys?|access[-_]?tokens?|refresh[-_]?tokens?|id[-_]?tokens?|auth[-_]?tokens?|session[-_]?tokens?|csrf[-_]?tokens?|bearer[-_]?tokens?|private[-_]?keys?|client[-_]?secrets?|webhook[-_]?secrets?|signing[-_]?secrets?)$|(?:ApiKey|ApiKeys|AccessToken|AccessTokens|RefreshToken|RefreshTokens|IdToken|AuthToken|SessionToken|CsrfToken|PrivateKey|PrivateKeys|ClientSecret|ClientSecrets|WebhookSecret|SigningSecret|Password|Passwords|Secret|Secrets|Credential|Credentials)$|(?:^|[_-])(?:api[_-]?keys?|access[_-]?tokens?|refresh[_-]?tokens?|auth[_-]?tokens?|private[_-]?keys?|client[_-]?secrets?|webhook[_-]?secrets?|passwords?|passwd|credentials?|secrets?|signatures?)(?:$|[_-])/i;
-const SENSITIVE_PARAM = /^(?:key|api_?key|apikey|token|access_?token|refresh_?token|id_?token|secret|client_?secret|sig|signature|password|passwd|auth|credential)$/i;
-const INLINE_URL_RE = /\b(?:https?|wss?):\/\/[^\s"'`<>()[\]{}]+/gi;
-const RELATIVE_SECRET_QUERY_RE = /([?&#])(key|api_?key|apikey|token|access_?token|refresh_?token|id_?token|secret|client_?secret|sig|signature|password|passwd|auth|credential)=([^&#\s"'`<>]+)/gi;
-const SECRET_VALUE_PATTERNS: readonly RegExp[] = [
-  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
-  /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi,
-  /\bBasic\s+[A-Za-z0-9+/=]{8,}/gi,
-  /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g,
-  /\bsk(?:_(?:live|test)|-[a-z]+)?[_-][A-Za-z0-9]{12,}\b/g,
-  /\bwhsec_[A-Za-z0-9]{12,}\b/g,
-  /\b(?:gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{20,})\b/g,
-  /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g,
-  /\bAIza[0-9A-Za-z_-]{20,}\b/g,
-  /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g,
-];
-
-function redactUrlString(raw: string): string {
-  try {
-    const parsed = new URL(raw);
-    let changed = false;
-    if (parsed.username || parsed.password) {
-      if (parsed.username) parsed.username = REDACTED;
-      if (parsed.password) parsed.password = REDACTED;
-      changed = true;
-    }
-    for (const [key] of parsed.searchParams) {
-      if (SENSITIVE_PARAM.test(key)) {
-        parsed.searchParams.set(key, REDACTED);
-        changed = true;
-      }
-    }
-    if (parsed.hash && parsed.hash.includes("=")) {
-      const nextHash = parsed.hash.replace(RELATIVE_SECRET_QUERY_RE, `$1$2=${REDACTED}`);
-      if (nextHash !== parsed.hash) {
-        parsed.hash = nextHash;
-        changed = true;
-      }
-    }
-    return changed ? parsed.toString() : raw;
-  } catch {
-    return raw.replace(RELATIVE_SECRET_QUERY_RE, `$1$2=${REDACTED}`);
-  }
-}
-
-function redactStringValue(value: string): string {
-  let out = /^(?:https?|wss?):\/\//i.test(value)
-    ? redactUrlString(value)
-    : value.replace(INLINE_URL_RE, (matched) => redactUrlString(matched));
-  out = out.replace(RELATIVE_SECRET_QUERY_RE, `$1$2=${REDACTED}`);
-  for (const pattern of SECRET_VALUE_PATTERNS) {
-    out = out.replace(pattern, REDACTED);
-  }
-  return out;
-}
-
-function redactUnknown(value: unknown, seen = new WeakSet<object>()): unknown {
-  if (typeof value === "string") return redactStringValue(value);
-  if (!value || typeof value !== "object") return value;
-  if (seen.has(value)) return "[Circular]";
-  seen.add(value);
-  if (Array.isArray(value)) return value.map((item) => redactUnknown(item, seen));
-  const out: Record<string, unknown> = {};
-  for (const [key, entry] of Object.entries(value)) {
-    out[key] = SENSITIVE_KEY.test(key) ? REDACTED : redactUnknown(entry, seen);
-  }
-  return out;
-}
-
 function matchesAny(value: string, patterns: readonly (string | RegExp)[] | undefined): boolean {
   if (!patterns?.length) return false;
-  return patterns.some((pattern) => typeof pattern === "string" ? value.includes(pattern) : pattern.test(value));
+  return patterns.some((pattern) => {
+    if (typeof pattern === "string") return value.includes(pattern);
+    pattern.lastIndex = 0;
+    return pattern.test(value);
+  });
 }
 
 /**
@@ -285,7 +222,7 @@ export function attachQaProbes(page: QaPageLike, options: QaProbeOptions = {}): 
 
   const onPageError = (error: Error) => {
     const message = error instanceof Error ? (error.stack || error.message) : String(error);
-    pageErrors.push(redactStringValue(message));
+    pageErrors.push(redactStringSecrets(message));
   };
 
   const onConsole = (message: QaConsoleMessageLike) => {
@@ -294,8 +231,8 @@ export function attachQaProbes(page: QaPageLike, options: QaProbeOptions = {}): 
     if (matchesAny(text, options.ignoreConsolePatterns)) return;
     const loc = message.location?.();
     consoleErrors.push({
-      text: redactStringValue(text),
-      ...(loc?.url ? { url: redactStringValue(loc.url) } : {}),
+      text: redactStringSecrets(text),
+      ...(loc?.url ? { url: redactStringSecrets(redactUrl(loc.url)) } : {}),
       ...(loc?.lineNumber !== undefined ? { lineNumber: loc.lineNumber } : {}),
       ...(loc?.columnNumber !== undefined ? { columnNumber: loc.columnNumber } : {}),
     });
@@ -311,7 +248,7 @@ export function attachQaProbes(page: QaPageLike, options: QaProbeOptions = {}): 
     const method = req?.method?.();
     const resourceType = req?.resourceType?.();
     failedRequests.push({
-      url: redactStringValue(rawUrl),
+      url: redactStringSecrets(redactUrl(rawUrl)),
       status,
       ...(statusText ? { statusText } : {}),
       ...(method ? { method } : {}),
@@ -365,10 +302,15 @@ export function attachQaProbes(page: QaPageLike, options: QaProbeOptions = {}): 
 
     if (collectOptions.emulatorOrigins?.length && fetchImpl) {
       emulatorRequests = [];
+      const ns = collectOptions.emulatorNamespace?.trim();
       for (const origin of collectOptions.emulatorOrigins) {
         const cleanOrigin = origin.replace(/\/+$/, "");
+        const reqUrl = ns
+          ? `${cleanOrigin}/__control/requests?namespace=${encodeURIComponent(ns)}`
+          : `${cleanOrigin}/__control/requests`;
         try {
-          const response = await fetchImpl(`${cleanOrigin}/__control/requests`, {
+          const response = await fetchImpl(reqUrl, {
+            ...(ns ? { headers: { "x-vibestack-namespace": ns } } : {}),
             signal: AbortSignal.timeout(5_000),
           });
           if (!response.ok) {
@@ -383,7 +325,7 @@ export function attachQaProbes(page: QaPageLike, options: QaProbeOptions = {}): 
               : [];
           emulatorRequests.push({
             origin: cleanOrigin,
-            requests: redactUnknown(list) as unknown[],
+            requests: redactPayload(list),
           });
         } catch (error) {
           emulatorRequests.push({
@@ -403,7 +345,7 @@ export function attachQaProbes(page: QaPageLike, options: QaProbeOptions = {}): 
       storyId: collectOptions.storyId ?? "unknown",
       status: inferredStatus,
       timestamp: new Date().toISOString(),
-      ...(pageUrl ? { url: redactStringValue(pageUrl) } : {}),
+      ...(pageUrl ? { url: redactStringSecrets(redactUrl(pageUrl)) } : {}),
       consoleErrors: consoleErrors.map((e) => ({ ...e })),
       pageErrors: [...pageErrors],
       failedRequests: failedRequests.map((r) => ({ ...r })),
@@ -429,12 +371,18 @@ export function attachQaProbes(page: QaPageLike, options: QaProbeOptions = {}): 
   };
 }
 
+const MAX_SLUG_LENGTH = 96;
+
 function sanitizeSlug(slug: string): string {
   const cleaned = slug
     .replaceAll("\\", "/")
     .replace(/[^a-zA-Z0-9_-]+/g, "-")
     .replace(/^-+|-+$/g, "");
-  return cleaned || "story";
+  if (!cleaned) return "story";
+  if (cleaned.length <= MAX_SLUG_LENGTH) return cleaned;
+  const suffix = createHash("sha256").update(slug).digest("hex").slice(0, 8);
+  const prefix = cleaned.slice(0, MAX_SLUG_LENGTH - 9).replace(/-+$/, "");
+  return `${prefix}-${suffix}`;
 }
 
 export interface WrittenEvidenceBundle {
@@ -456,7 +404,8 @@ export function writeEvidenceBundle(root: string, storySlug: string, bundle: QaE
     throw new Error(`invalid story slug for evidence bundle: ${storySlug}`);
   }
   const summaryPath = path.join(evidenceDir, "summary.json");
-  const redacted = redactUnknown(bundle) as QaEvidenceBundle;
+  const redacted = redactPayload(bundle);
+  assertNoSecrets(redacted, `evidence bundle for ${storySlug}`);
   writeWhole(summaryPath, `${JSON.stringify(redacted, null, 2)}\n`);
   return { evidenceDir, summaryPath, bundle: redacted };
 }

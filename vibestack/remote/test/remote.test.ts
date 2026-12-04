@@ -134,6 +134,19 @@ describe("snapshot", () => {
     expect(jobKeyOf(inv, first, {})).not.toBe(jobKeyOf(inv, edited, {}));
   });
 
+  it("leaves out files an earlier snapshot took while they were untracked once git ignores them, and keeps an ignored file HEAD tracks", async () => {
+    const dir = repo({ "a.txt": "a\n" });
+    write(dir, "kept.log", "tracked though ignored\n");
+    git(dir, "add", "kept.log");
+    git(dir, "commit", "-qm", "kept");
+    write(dir, "artifacts/run/out.txt", "output\n");
+    const index = path.join(dir, ".git", "vsr.index");
+    const tree = async () => git(dir, "ls-tree", "-r", "--name-only", (await snapshot({ worktree: dir, indexFile: index }, opts)).commit).split("\n").sort();
+    expect(await tree()).toEqual(["a.txt", "artifacts/run/out.txt", "kept.log"]);
+    fs.appendFileSync(path.join(dir, ".git", "info", "exclude"), "/artifacts/\n*.log\n");
+    expect(await tree()).toEqual(["a.txt", "kept.log"]);
+  });
+
   it("records deletions of tracked files", async () => {
     const dir = repo({ "a.txt": "a\n", "b.txt": "b\n" });
     fs.rmSync(path.join(dir, "b.txt"));

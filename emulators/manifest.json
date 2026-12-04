@@ -1,0 +1,195 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "service": "autoconfig",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "AUTOCONFIG_BASE_URL",
+      "docsUrl": "https://wiki.mozilla.org/Thunderbird:Autoconfiguration:ConfigFileFormat",
+      "files": [
+        "emulators/dns-autoconfig.ts",
+        "emulators/index.ts"
+      ],
+      "status": "unverified",
+      "contractHash": "589dbba70649aeee906832b94fa1e915ad1fb033b29024fbde123d3fd6db93c2",
+      "notes": "Stateful Mozilla/Thunderbird and domain autoconfig XML emulator."
+    },
+    {
+      "service": "cartesia",
+      "kind": "voice",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "CARTESIA_BASE_URL",
+      "docsUrl": "https://docs.cartesia.ai/api-reference/endpoints",
+      "files": [
+        "emulators/cartesia.ts",
+        "emulators/index.ts"
+      ],
+      "status": "unverified",
+      "contractHash": "5501ddfbf94a6cef4b930b3ba82a39781954bf4efc3c1e4221cd52d942a4e922",
+      "notes": "Deterministic Cartesia HTTP + RFC 6455 WebSocket TTS/STT emulator using RIFF/WAVE PCM16 fixtures."
+    },
+    {
+      "service": "cerebras",
+      "kind": "llm",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "CEREBRAS_BASE_URL",
+      "docsUrl": "https://inference-docs.cerebras.ai/api-reference/chat-completions",
+      "files": [
+        "emulators/cerebras.ts",
+        "emulators/index.ts"
+      ],
+      "status": "unverified",
+      "contractHash": "a9e10423f66b4f1edd7904b59a9f206dac15369e50cc8098206265e4738046a8",
+      "notes": "Stateful Cerebras OpenAI-compatible chat completions (JSON + SSE) and models emulator."
+    },
+    {
+      "service": "cloudflare",
+      "kind": "llm",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "CLOUDFLARE_API_BASE_URL",
+      "docsUrl": "https://developers.cloudflare.com/workers-ai/get-started/rest-api/",
+      "files": [
+        "emulators/cloudflare-ai.ts",
+        "emulators/index.ts"
+      ],
+      "status": "unverified",
+      "contractHash": "be4aa6aac767987b8ddf6e474f4fca6256f4b9d1ec2c3a84bb644212435fef09",
+      "notes": "Stateful Cloudflare Workers AI REST emulator (accounts, embeddings, Clef/Qwen chat completions)."
+    },
+    {
+      "service": "connectivity-check",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "CONNECTIVITY_CHECK_BASE_URL",
+      "docsUrl": "https://developer.android.com/training/basics/network-ops/reading-network-state",
+      "files": [
+        "emulators/connectivity.ts",
+        "emulators/index.ts"
+      ],
+      "status": "unverified",
+      "contractHash": "2dfa5adc56715fa747847d5d48a8dd24047e1f52ad2ab24d9a9ad271fc4ae565",
+      "notes": "Stateful captive-portal and /generate_204 connectivity probe emulator."
+    },
+    {
+      "service": "dns",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "DNS_BASE_URL",
+      "docsUrl": "https://developers.google.com/speed/public-dns/docs/doh/json",
+      "files": [
+        "emulators/dns-autoconfig.ts",
+        "emulators/index.ts"
+      ],
+      "status": "unverified",
+      "contractHash": "589dbba70649aeee906832b94fa1e915ad1fb033b29024fbde123d3fd6db93c2",
+      "notes": "Stateful DNS-over-HTTPS SRV resolver emulator for email server discovery."
+    },
+    {
+      "service": "google",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "GOOGLE_API_BASE_URL",
+      "docsUrl": "https://developers.google.com/gmail/api/reference/rest",
+      "files": [
+        "emulators/google.ts",
+        "emulators/index.ts"
+      ],
+      "status": "unverified",
+      "contractHash": "9ad9f5819444e32cbd1334303c1b734d063eb7fbbc1b9851b0f680f5e021c459",
+      "notes": "Stateful Google OAuth2/OIDC, Gmail v1, and Calendar v3 emulator."
+    },
+    {
+      "service": "graceforseniors",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "GRACE_CLOUD_API_ORIGIN",
+      "docsUrl": "https://github.com/gracefultechnology/grace/blob/develop/apps/cloud/profile.json",
+      "files": [
+        "emulators/grace-cloud.ts",
+        "emulators/index.ts"
+      ],
+      "status": "unverified",
+      "contractHash": "218bdd7f9d3e83234f3e0ec52cf17f8627241892a4ebd9335b1c956305e50688",
+      "notes": "Stateful HTTP + WebSocket Grace Cloud Worker emulator covering auth/session/OTP/mobile-auth/user/files-scope/assetlinks/health/inbox, billing/Stripe webhook, chat completions + decisions, speech relay HTTP+WS, managed Google proxy, and multi-provider mail/calendar."
+    },
+    {
+      "service": "mail-providers",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "MAIL_PROVIDERS_BASE_URL",
+      "docsUrl": "https://learn.microsoft.com/en-us/graph/api/resources/mail-api-overview",
+      "files": [
+        "emulators/mail-providers.ts",
+        "emulators/index.ts"
+      ],
+      "status": "unverified",
+      "contractHash": "4691db5963b9e0eb6b2aa63b4d8c81956800a666fdfe0476a9c2e0ba0070500a",
+      "notes": "Stateful Outlook/Graph, Yahoo, iCloud, AOL, and generic IMAP/SMTP/CalDAV provider emulator."
+    },
+    {
+      "service": "ollama",
+      "kind": "llm",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "OLLAMA_BASE_URL",
+      "docsUrl": "https://github.com/ollama/ollama/blob/main/docs/openai.md",
+      "files": [
+        "emulators/openai.ts",
+        "emulators/index.ts"
+      ],
+      "status": "unverified",
+      "contractHash": "3863332a3f402c82fb4fc0174977f803db13fb2736c73822f8b43e9e5adc16e8",
+      "notes": "OpenAI-compatible Ollama local LLM emulator (/v1/chat/completions, /v1/models, /api/tags)."
+    },
+    {
+      "service": "openai",
+      "kind": "llm",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "OPENAI_BASE_URL",
+      "docsUrl": "https://platform.openai.com/docs/api-reference",
+      "files": [
+        "emulators/openai.ts",
+        "emulators/index.ts"
+      ],
+      "status": "unverified",
+      "contractHash": "3863332a3f402c82fb4fc0174977f803db13fb2736c73822f8b43e9e5adc16e8",
+      "notes": "Stateful OpenAI chat completions (JSON + SSE), responses, embeddings, and models emulator."
+    },
+    {
+      "service": "redis-rest",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "INFERENCE_CACHE_REST_URL",
+      "docsUrl": "https://upstash.com/docs/redis/features/restapi",
+      "files": [
+        "emulators/redis-rest.ts",
+        "emulators/index.ts"
+      ],
+      "status": "unverified",
+      "contractHash": "82974b301b898ada9b32de646f186aadf20db17f8fcc07189bde8291759356c4",
+      "notes": "Stateful Upstash/Redis REST key-value, TTL, and pipeline emulator."
+    },
+    {
+      "service": "stripe",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "STRIPE_API_BASE_URL",
+      "docsUrl": "https://docs.stripe.com/api",
+      "files": [
+        "emulators/stripe.ts",
+        "emulators/index.ts"
+      ],
+      "status": "unverified",
+      "contractHash": "7b8be140d6c19f9fd62bc0ba9648ae4ec51cf3fab5c0ab6946a2169358aa829e",
+      "notes": "Stateful Stripe customers, prices, checkout sessions, billing portal, subscriptions, and HMAC webhook helper."
+    }
+  ],
+  "ignoreHosts": [
+    "demowebshop.tricentis.com",
+    "katalon-demo-cura.herokuapp.com",
+    "mock.health"
+  ],
+  "ignoreDirs": [
+    "vibestack/studio/src"
+  ]
+}

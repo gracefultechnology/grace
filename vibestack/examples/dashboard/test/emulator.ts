@@ -1,6 +1,7 @@
 import {
   asRecord,
   asString,
+  createEmulatorControlClient,
   createEmulatorServer,
   sendJson,
   type FaultRuleInput,
@@ -65,78 +66,57 @@ export async function startChatEmulator(): Promise<RunningEmulator<ChatEmulatorS
   });
 }
 
-async function requestJson(
-  origin: string,
-  method: "GET" | "POST",
-  pathname: string,
-  body?: unknown,
-  headers?: Readonly<Record<string, string>>,
-): Promise<ChatHttpResponse> {
-  const res = await fetch(`${origin}${pathname}`, {
-    method,
-    headers: {
-      ...(body !== undefined ? { "content-type": "application/json" } : {}),
-      ...headers,
-    },
-    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-  });
-  const retryAfterHeader = res.headers.get("retry-after");
-  const retryAfter = retryAfterHeader ? Number(retryAfterHeader) : undefined;
-  const parsedBody = await res.json();
-  return {
-    status: res.status,
-    ...(retryAfter !== undefined && Number.isFinite(retryAfter) ? { retryAfter } : {}),
-    body: parsedBody,
-  };
-}
-
 export async function postChatWebhook(
   origin: string,
   handle: string,
   text: string,
   namespace?: string,
 ): Promise<ChatHttpResponse> {
-  return requestJson(
-    origin,
-    "POST",
-    "/v1/chat/messages",
-    { handle, text },
-    namespace ? { "x-vibestack-namespace": namespace } : undefined,
-  );
+  const res = await fetch(`${origin}/v1/chat/messages`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      ...(namespace ? { "x-vibestack-namespace": namespace } : {}),
+    },
+    body: JSON.stringify({ handle, text }),
+  });
+  const retryAfterHeader = res.headers.get("retry-after");
+  const retryAfter = retryAfterHeader ? Number(retryAfterHeader) : undefined;
+  return {
+    status: res.status,
+    ...(retryAfter !== undefined && Number.isFinite(retryAfter) ? { retryAfter } : {}),
+    body: await res.json(),
+  };
 }
 
 export async function armChatFault(origin: string, fault: FaultRuleInput): Promise<void> {
-  const res = await requestJson(origin, "POST", "/__control/fault", fault);
-  if (res.status !== 200) {
-    throw new Error(`failed to arm chat fault (${res.status})`);
-  }
+  await createEmulatorControlClient(origin, fault.namespace).armFault(fault);
 }
 
 export async function listChatControlRequests(
   origin: string,
   query = "",
 ): Promise<readonly RecordedRequest[]> {
-  const suffix = query ? `?${query}` : "";
-  const res = await requestJson(origin, "GET", `/__control/requests${suffix}`);
-  const requests = asRecord(res.body)?.requests;
-  if (res.status !== 200 || !Array.isArray(requests)) {
-    throw new Error(`failed to read chat control requests (${res.status})`);
-  }
-  return requests as readonly RecordedRequest[];
+  const search = new URLSearchParams(query);
+  const namespace = search.get("namespace") ?? undefined;
+  const pathFilter = search.get("path") ?? undefined;
+  const methodFilter = search.get("method") ?? undefined;
+  return createEmulatorControlClient(origin).requests({
+    ...(pathFilter ? { path: pathFilter } : {}),
+    ...(methodFilter ? { method: methodFilter } : {}),
+    ...(namespace ? { namespace } : {}),
+  });
 }
 
 export async function listPostedChatMessages(
   origin: string,
   namespace?: string,
 ): Promise<readonly PostedChatMessage[]> {
-  const res = await requestJson(
-    origin,
-    "GET",
-    "/v1/chat/messages",
-    undefined,
-    namespace ? { "x-vibestack-namespace": namespace } : undefined,
-  );
-  const messages = asRecord(res.body)?.messages;
+  const res = await fetch(`${origin}/v1/chat/messages`, {
+    headers: namespace ? { "x-vibestack-namespace": namespace } : undefined,
+  });
+  const payload = await res.json();
+  const messages = asRecord(payload)?.messages;
   if (res.status !== 200 || !Array.isArray(messages)) {
     throw new Error(`failed to read posted chat messages (${res.status})`);
   }

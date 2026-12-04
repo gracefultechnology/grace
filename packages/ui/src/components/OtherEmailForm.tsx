@@ -59,7 +59,9 @@ export function OtherEmailForm({ defaultName = "", defaultAddress = "", problem,
   const [filled, setFilled] = useState(false);
   const passwordId = useId();
   const secretRef = useRef<SecretFieldHandle>(null);
-  const ready = name.trim() !== "" && /@.+\./.test(address) && accepts(address.trim()) && filled && !checking && onNext !== undefined;
+  const atIndex = address.indexOf("@");
+  const hasEmailDomain = atIndex >= 0 && address.lastIndexOf(".") > atIndex + 1;
+  const ready = name.trim() !== "" && hasEmailDomain && accepts(address.trim()) && filled && !checking && onNext !== undefined;
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (ready) secretRef.current?.submit();

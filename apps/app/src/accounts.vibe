@@ -124,11 +124,29 @@ function noteOf(before: Registry, after: Registry): string | undefined {
 type Held = OtherForm & { readonly name: string; readonly domain: string }
 
 const lookupDeadline = "8 seconds"
-const setupFiles = (domain: string) => [
-  `https://autoconfig.${domain}/mail/config-v1.1.xml`,
-  `https://${domain}/.well-known/autoconfig/mail/config-v1.1.xml`,
-  `https://autoconfig.thunderbird.net/v1.1/${encodeURIComponent(domain)}`
-]
+function configuredLookupBase(envKey: string): string | undefined {
+  const viteEnv: Readonly<Record<string, unknown>> = import.meta.env
+  const fromVite = viteEnv[`VITE_${envKey}`]
+  if (typeof fromVite === "string" && fromVite.trim() !== "") return fromVite.trim().replace(/\/+$/, "")
+  const fromProcess = typeof process !== "undefined" ? process.env[envKey] : undefined
+  if (typeof fromProcess === "string" && fromProcess.trim() !== "") return fromProcess.trim().replace(/\/+$/, "")
+  return undefined
+}
+const setupFiles = (domain: string) => {
+  const base = configuredLookupBase("AUTOCONFIG_BASE_URL")
+  if (base !== undefined) {
+    return [
+      `${base}/autoconfig/${encodeURIComponent(domain)}/mail/config-v1.1.xml`,
+      `${base}/well-known/${encodeURIComponent(domain)}/mail/config-v1.1.xml`,
+      `${base}/v1.1/${encodeURIComponent(domain)}`
+    ]
+  }
+  return [
+    `https://autoconfig.${domain}/mail/config-v1.1.xml`,
+    `https://${domain}/.well-known/autoconfig/mail/config-v1.1.xml`,
+    `https://autoconfig.thunderbird.net/v1.1/${encodeURIComponent(domain)}`
+  ]
+}
 const records: readonly { readonly service: string; readonly kind: ServerKind; readonly security: Security }[] = [
   { service: "_imaps._tcp", kind: "ImapServer", security: "SecureDirect" },
   { service: "_submission._tcp", kind: "SmtpServer", security: "SecureUpgrade" }
@@ -245,7 +263,8 @@ export const signIns = Layer.effect(SignIns, effect {
   }
 
   effect function listedIn(service: string, domain: string) {
-    const url = `https://dns.google/resolve?name=${encodeURIComponent(`${service}.${domain}`)}&type=SRV`
+    const dohBase = configuredLookupBase("DNS_BASE_URL") ?? "https://dns.google"
+    const url = `${dohBase}/resolve?name=${encodeURIComponent(`${service}.${domain}`)}&type=SRV`
     return try Schema.decodeUnknownEffect(Schema.fromJsonString(Resolved))(try fetchedText(url))
   }
 
