@@ -248,7 +248,8 @@ pure def sometimesARealNavigationLoads(b: Browser): bool = activeTab(b).load == 
 
 ### Typed text that is not a web address searches with the default provider
 
-Go turns what the person typed into a destination. The adapter reads the
+The empty address bar says "Search or type a website", Camilla's words. Go
+turns what the person typed into a destination. The adapter reads the
 text with the browser's own address parsing, adding `https:` when the person
 typed no scheme: it is a web address, words to search for, or nothing that
 names a page. A web address opens as read. Any other text that has something
@@ -504,8 +505,10 @@ pure def sometimesAHungLoadOffersReload(b: Browser): bool = activeTab(b).load ==
 Internet opens whether or not the tablet is connected. A network that asks
 for its sign-in counts as connected here, so its sign-in page can show. While
 the tablet is not connected, the page area shows Grace's offline page in the browser's own grey, never a
-blank or black page and never plum: "You're offline" over "Websites need the
-internet.", with one Connect, which opens Settings › Wi‑Fi as Home's offline
+blank or black page and never plum, in Camilla's words: "Not connected to the
+internet" over "Websites need the internet." ("Connected, but no internet"
+when Wi‑Fi is joined and the internet does not answer), with one Connect,
+which opens Settings › Wi‑Fi as Home's offline
 banner does ([Notices](./notices.md)). It covers every tab, whatever its page, because
 nothing a website draws can arrive. The tabs keep their pages while offline.
 When the connection returns the browser carries on: a new tab shows the
@@ -623,9 +626,11 @@ pure val percentValues = Set(-1, 0, 100, 125, 150, 200)
 
 ### Recent websites can be removed individually or cleared after one confirmation
 
-The new-tab view renders at most two rows of these records according to its
-available width. Each nonempty destination appears once. Removing a shortcut
-does not close its tab or delete the provider's records. Cancelling Clear
+The new-tab view keeps Camilla's "You're ready to browse the internet." and
+shows up to six of these records under it as tiles, newest first. Each
+nonempty destination appears once. One is removed, or all are cleared, in
+Settings › What Grace remembers, not on the new tab. Removing one does not
+close its tab or delete the provider's records. Cancelling Clear
 keeps the list unchanged; a changed history invalidates the pending question.
 The simulation includes the destination recorded after a completed visit so
 it can exercise removing that recent website.

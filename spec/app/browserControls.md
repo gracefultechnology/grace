@@ -122,6 +122,22 @@ pure val browserInputValues = Set(NewTab, Back, Forward, Reload, ExplainEmptyAdd
   ReopenWhenOnline({ id: 1, revision: 1 }), ReopenWhenOnline({ id: 1, revision: 0 }))
 ```
 
+### Only a current report from the host changes whether a password box has focus
+
+Only the browser host reports that a password or code box gained or lost
+focus, and only for the current revision of the selected tab. A stale or
+background report, or anything the person or a page sends, can never mark
+a page as no longer private.
+
+```quint
+pure def lawOnlyACurrentHostReportChangesPasswordFocus(b: B::Browser, id: int, revision: int, focused: bool): bool =
+  not(canControl(b, FocusField({ id: id, revision: revision, focused: focused }), BrowserControlUser)) and
+  ((revision != b.revision or id != b.selected) implies
+    not(canControl(b, FocusField({ id: id, revision: revision, focused: focused }), BrowserControlHost)))
+pure val idValues = Set(1, 2)
+pure val revisionValues = Set(0, 1, 2, 3)
+```
+
 ## Story: Find a sign-in code
 
 > When a website sends me a sign-in code by email, Grace offers one chip,

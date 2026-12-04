@@ -13,7 +13,7 @@ and so is opening an email's link over the device, Email and the Browser.
 
 ## Story: Open the same task from any surface
 
-> As a person finding a task in email, my calendar, my files or my conversation with Grace, such as a bill to pay or a visit to book, I want to return to its existing commitment and outcome instead of accidentally starting another attempt.
+> As a person finding a task in email, my calendar, my Documents or my conversation with Grace, such as a bill to pay or a visit to book, I want to return to its existing commitment and outcome instead of accidentally starting another attempt.
 
 ### Domain projections retain the same task subject
 
@@ -314,7 +314,9 @@ The pill is offered on a usable bill source: a confirmed bill email never
 flagged as a scam, a saved bill in Documents or a saved bill occurrence in
 Calendar. It opens the bill's own verified address. It is withheld while the
 bill's commitment holds a payment that went through, one the company is
-still processing, or an attempt whose result is not known yet.
+still processing, or an attempt whose result is not known yet, so it never
+stands beside a result line that says the bill is paid, waiting for Susan,
+waiting for the company or not sure yet (next story).
 
 ```quint
 pure def paymentMadeOrUnsure(source: TaskSource, commitment: CM::Commitment): bool =
@@ -323,12 +325,15 @@ pure def paymentMadeOrUnsure(source: TaskSource, commitment: CM::Commitment): bo
      (commitment.result == CM::Unknown and commitment.attempt > 0))
 pure def offersHelpToPay(source: TaskSource, commitment: CM::Commitment): bool =
   usableSource(source) and source.key.kind == T::BillPay and not(paymentMadeOrUnsure(source, commitment))
-pure def lawNoPayPillOnAPaidOrUnsureBill(source: TaskSource, commitment: CM::Commitment): bool =
-  (sourceMatchesCommitment(source, commitment) and
-    (CM::positiveOutcome(commitment.result) or commitment.result == CM::Pending or (commitment.result == CM::Unknown and commitment.attempt > 0)))
-    implies not(offersHelpToPay(source, commitment))
-pure def lawThePayPillIsOnlyOnABill(source: TaskSource, commitment: CM::Commitment): bool =
-  offersHelpToPay(source, commitment) implies (usableSource(source) and source.key.kind == T::BillPay)
+pure def lawNoPayPillBesideAPaidOrUnsureLine(source: TaskSource, commitment: CM::Commitment): bool =
+  val line = resultLine(source, commitment)
+  match line {
+    | ResultDone(done) => not(offersHelpToPay(source, commitment))
+    | WaitingForCompany => not(offersHelpToPay(source, commitment))
+    | NotSureYet => not(offersHelpToPay(source, commitment))
+    | WaitingForSusan => not(offersHelpToPay(source, commitment))
+    | _ => true
+  }
 ```
 
 ## Story: Return to the task and see its actual result
@@ -364,14 +369,15 @@ The result line is shown in the same words on the bill email, the Documents
 bill viewer, the Calendar due entry and Susan's Companion activity row:
 nothing yet ("You owe $84.20 · due Dec 12"), "Not known yet" for a record
 that is not this bill's, "Not sure it went through yet" with "Don't pay again
-yet.", "Waiting for Chase", "Payment scheduled · $84.20 · Thursday, Nov 12 ·
+yet.", "Waiting for Susan" while a bill waits for the OK she has been asked
+for ([commitment](./commitment.md)), "Waiting for Chase", "Payment scheduled · $84.20 · Thursday, Nov 12 ·
 Confirmation 4F7K-22Q" (or "Visit booked", "Done on chase.com"), "Chase sent
 this payment back", or "It didn't go through". A done line always carries the
 company's reference. The line is computed from the commitment and never
 stored beside it.
 
 ```quint
-type ResultLine = NothingYet | NotKnownYet | NotSureYet | WaitingForCompany
+type ResultLine = NothingYet | NotKnownYet | NotSureYet | WaitingForSusan | WaitingForCompany
   | ResultDone({ result: CM::Outcome, reference: str }) | SentBack | DidNotGoThrough
 pure def resultLine(source: TaskSource, commitment: CM::Commitment): ResultLine =
   if (commitment.stage == CM::Empty) NothingYet
@@ -380,6 +386,7 @@ pure def resultLine(source: TaskSource, commitment: CM::Commitment): ResultLine 
   else if (commitment.result == CM::Returned) SentBack
   else if (commitment.result == CM::VerifiedFailure) DidNotGoThrough
   else if (commitment.result == CM::Pending) WaitingForCompany
+  else if (CM::waitsForSusan(commitment)) WaitingForSusan
   else if (commitment.result == CM::Unknown and commitment.attempt > 0) NotSureYet
   else NothingYet
 pure def lawEverySourceOfOneSubjectShowsTheSameLine(first: TaskSource, second: TaskSource, commitment: CM::Commitment): bool =
@@ -428,19 +435,19 @@ pure val commitmentsValues = Set(List(),
 ## Story: Keep my private screens to myself while I share my screen
 
 > As Margaret sharing my screen with Susan in a video call, I want Passwords,
-> my Documents and Benefits hidden from her and her taps there refused, and
+> my Documents, Benefits and the page that says who may help me hidden from
+> her and her taps there refused, and
 > on a website the password, card and code boxes masked, so that each device
 > acts only as itself.
 
-### The tablet names the kind of screen showing, and Passwords, Documents and Benefits are protected
+### The tablet names the kind of screen showing, and Passwords, Documents, Benefits and People who help are protected
 
 [Video calling](../shared/calling.md) reads only this to decide whether the
-screen Susan sees is a protected one. Passwords, Documents and Benefits are
-protected screens; anything else, a website included, is an ordinary screen,
-where calling masks the website's secret boxes and drops remote input into
-them, and the [browser](./browser.md) keeps Grace from reading a page while a
-password or code box has focus. Settings › People who help joins this list
-when Settings names that page.
+screen Susan sees is a protected one. Passwords, Documents, Benefits and
+Settings › People who help are protected screens; anything else, a website
+included, is an ordinary screen, where calling masks the website's secret
+boxes and drops remote input into them, and the [browser](./browser.md)
+keeps Grace from reading a page while a password or code box has focus.
 
 ```quint
 import calling as CL from "../shared/calling"
@@ -448,9 +455,11 @@ pure def screenKindOf(device: S::Shell): CL::ScreenKind =
   if (device.surface == S::Passwords) CL::PasswordsScreen
   else if (device.surface == S::Documents) CL::DocumentsScreen
   else if (device.surface == S::Benefits) CL::BenefitsScreen
+  else if (device.surface == S::DeviceSettings and device.settingsPage == S::PeopleWhoHelpSettings) CL::AccessSettings
   else CL::OrdinaryScreen
 pure def lawPrivateAppsAreProtected(device: S::Shell): bool =
-  (device.surface == S::Passwords or device.surface == S::Documents or device.surface == S::Benefits) iff
+  (device.surface == S::Passwords or device.surface == S::Documents or device.surface == S::Benefits or
+    (device.surface == S::DeviceSettings and device.settingsPage == S::PeopleWhoHelpSettings)) iff
     CL::isProtectedScreen(screenKindOf(device))
 ```
 

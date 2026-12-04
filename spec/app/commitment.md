@@ -216,7 +216,8 @@ pure def alwaysOkBelongsToAWindow(p: Commitment): bool = p.ok != NoOkNeeded impl
 pure def stepOnlyTheCheckOrSusansAnswerLetsGracePoint(before: Commitment, via: str, after: Commitment): bool =
   ((before.ok == OkNotChecked and after.ok == NoOkNeeded) implies via == "checkOk") and
   ((before.ok != OkGiven and after.ok == OkGiven) implies via == "receiveOk")
-pure def sometimesWaitingForSusan(p: Commitment): bool = p.stage == Guarded and p.ok == OkAsked
+pure def waitsForSusan(p: Commitment): bool = p.stage == Guarded and p.ok == OkAsked
+pure def sometimesWaitingForSusan(p: Commitment): bool = waitsForSusan(p)
 pure def sometimesSusanSaidYes(p: Commitment): bool = mayPointAtSubmit(p) and p.ok == OkGiven
 ```
 
@@ -237,16 +238,19 @@ When the result of her observed tap is still not known 15 minutes later, the
 Companion shows Susan a Needs-you row, "Chase payment · not confirmed yet",
 with Open. A result that is known, good or bad, or one the company is still
 processing, is never shown as not confirmed, and nothing Grace merely
-offered or pointed at is either: only a tap that was seen, on an attempt
-whose window was saved before the tap.
+offered or pointed at is either: only a tap that was seen, and only once a
+quarter of an hour has passed since it.
 
 ```quint
 pure val unconfirmedAfterMinutes = 15
 pure def tellSusanNotConfirmed(p: Commitment, minutesSinceTap: int): bool =
   p.stage == Checking and p.dispatched and p.result == Unknown and minutesSinceTap >= unconfirmedAfterMinutes
-pure def lawSusanIsToldOnlyOfASavedAttempt(p: Commitment, minutesSinceTap: int): bool =
-  (validCommitment(p) and tellSusanNotConfirmed(p, minutesSinceTap)) implies
-    (p.attempt > 0 and p.durable.evidence != "" and not(p.confirmed) and not(positiveOutcome(p.durable.result)))
+pure def lawOnlyASeenTapStillUnknownAfterAQuarterHourIsShownToSusan(p: Commitment, minutesSinceTap: int, outcomeReport: OutcomeReport): bool =
+  (mayPointAtSubmit(p) implies not(tellSusanNotConfirmed(p, minutesSinceTap))) and
+  (canObserveManualSubmit(p, p.attempt, T::Host) implies
+    (tellSusanNotConfirmed(observeManualSubmit(p, p.attempt, T::Host), minutesSinceTap) iff minutesSinceTap >= unconfirmedAfterMinutes)) and
+  ((canRecordOutcome(p, outcomeReport, T::Host) and outcomeReport.result != Unknown) implies
+    not(tellSusanNotConfirmed(recordOutcome(p, outcomeReport, T::Host), minutesSinceTap)))
 pure val minutesSinceTapValues = Set(0, 14, 15, 60)
 ```
 

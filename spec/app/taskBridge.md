@@ -158,7 +158,7 @@ pure val preparationValues = {
 pure val wValues = {
   val started = WS::changeLifecycle(WS::initial, WS::StartupSucceeded, WS::Host)
   val opened = WS::openGrace(WS::visit(started, S::Browser, WS::Person), WS::Person)
-  val allowed = WS::setBrowserObservation(opened, { allowed: true,
+  val allowed = WS::askAboutPage(opened, {
     deviceVersion: opened.device.contextVersion, browserRevision: opened.browser.revision }, WS::Person)
   val available = WS::setAvailability(allowed,
     { connection: S::Online, reasoning: true, microphone: true, observation: true }, WS::Host)
@@ -434,7 +434,7 @@ pure val readValues: Set[FormRead] = {
 > whether it waits for me, waits for the website, is done, did not go through
 > or could not continue, in plain words that name the company: "Waiting for
 > Chase", "Not sure it went through yet. Don't pay again yet." with one Check
-> on Chase, "Payment scheduled · $84.20 · Thursday, Nov 12 · Confirmation
+> on Chase, "Waiting for Susan" while a bill waits for her OK, "Payment scheduled · $84.20 · Thursday, Nov 12 · Confirmation
 > 4F7K-22Q", "Chase sent this payment back", "Visit booked". Grace has no
 > review card of her own: the review is the website's, which she reads back,
 > and Cancel stops the task, after which she says "Okay, I've stopped there.
@@ -538,7 +538,9 @@ pure def lawARejectedOrReturnedTaskShowsTheOutcome(view: TaskView): bool =
 A linked attempt with a verified failure or return did not go through. A positive
 outcome is done when its current result, evidence and reference are all saved.
 During a person's form entry, her yes to the read-back and her tap on the
-website's button the task waits for her. A paused task is stopped,
+website's button the task waits for her. Once Susan has been asked for her
+OK on a bill's window and has not yet answered, the task waits for Susan,
+and Grace's line reads "Waiting for Susan" ([commitment](./commitment.md)). A paused task is stopped,
 a blocked preparation could not continue, and an attempt being checked waits
 for the website at the outcome step. A completed task shows its outcome or
 Calendar recording. A failure or return stays on the outcome step.
@@ -551,7 +553,7 @@ A new begin on the same subject and a later attempt cannot inherit the old statu
 The durable commitment stays with its subject.
 
 ```quint
-type TaskStatus = InProgress | WaitingForPerson | Stopped | WaitingForProvider | Done | DidNotGoThrough | CouldNotContinue
+type TaskStatus = InProgress | WaitingForPerson | WaitingForSusan | Stopped | WaitingForProvider | Done | DidNotGoThrough | CouldNotContinue
 pure def waitsForPerson(shown: K::StepKind): bool =
   shown == K::AccessStep or shown == K::ConfirmStep or shown == K::ChoiceStep or shown == K::FillStep or
     shown == K::ConsentStep or shown == K::SubmitStep
@@ -565,6 +567,7 @@ pure def taskStatus(view: TaskView): TaskStatus =
   else if (p.phase == P::NoTask or not(p.live) or (mine and not(c.live))) Stopped
   else if (p.phase == P::Blocked) CouldNotContinue
   else if (mine and c.stage == CM::Checking) WaitingForProvider
+  else if (mine and CM::waitsForSusan(c)) WaitingForSusan
   else if (waitsForPerson(currentStep(view)) or (p.phase == P::Preparing and p.fillBy == P::PersonFills)) WaitingForPerson
   else InProgress
 
@@ -579,9 +582,14 @@ pure def lawTheStatusAgreesWithTheStep(view: TaskView): bool =
     | Done => shown == K::OutcomeStep or shown == K::RecordStep
     | DidNotGoThrough => shown == K::OutcomeStep
     | WaitingForProvider => shown == K::OutcomeStep
+    | WaitingForSusan => shown == K::ConsentStep or shown == K::SubmitStep
     | WaitingForPerson => waitsForPerson(shown) or (shown == K::FormStep and view.preparation.fillBy == P::PersonFills)
     | _ => true
   }
+pure def lawWaitingForSusanOnlyWhileHerOkIsMissing(view: TaskView): bool =
+  taskStatus(view) == WaitingForSusan iff
+    (joined(view) and view.preparation.phase != P::NoTask and view.preparation.live and view.preparation.phase != P::Blocked and
+     view.workspace.commitment.live and CM::waitsForSusan(view.workspace.commitment))
 pure def lawUnlinkedResultsCannotFinishThePreparation(view: TaskView): bool =
   not(joined(view)) implies (currentStep(view) == preparationStep(view.preparation) and
     taskStatus(view) != Done and taskStatus(view) != DidNotGoThrough and taskStatus(view) != WaitingForProvider)
@@ -630,7 +638,11 @@ pure val viewValues: Set[TaskView] = {
     key: v.workspace.commitment.key, revision: v.workspace.commitment.revision, succeeded: true }, WS::Store) })
   val ended = saved.map(v => { ...v, progress: progressAtEnd(v, T::Host),
     preparation: P::retire(v.preparation, v.preparation.version, T::Host) })
-  guarded.union(checking).union(observed)
+  val waitingForSusan = guarded.map(v => {
+    val checked = WS::checkSusansOk(v.workspace, AC::sampleCommitmentTokens(v.workspace), true, WS::Host)
+    { ...v, workspace: WS::askSusan(checked, AC::sampleCommitmentTokens(checked), WS::Host) }
+  })
+  guarded.union(checking).union(observed).union(waitingForSusan)
     .union(saved).union(ended)
     .union(ended.map(v => { ...v, preparation: P::begin(v.preparation, v.preparation.key, "another request", T::Person) }))
     .union(guarded.map(v => { ...v, preparation: P::decideFill(chosen, P::PersonFills, chosen.version, T::Person) }))
