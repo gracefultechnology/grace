@@ -282,6 +282,9 @@ lemma SeriesMember(v: CalendarView, receipt: SeriesReceipt, by_: ViewActor, c: a
     if c.identity.occurrenceId == v.selectedId {
       CalendarSameKey(v, c, selected);
       if receipt.persisted {
+        assert c == selected;
+        assert scheduleFor(receipt.schedules, c.identity.occurrenceId).include_;
+        assert app__calendar_fitsKind(c.identity.kind, c.draft);
         app__calendar_save_ensures(c, receipt.revision, true, app__calendar_CalendarActor.CalendarStore);
       } else {
         app__calendar_saveFailed_ensures(c, receipt.revision, app__calendar_CalendarActor.CalendarStore);
@@ -299,6 +302,7 @@ lemma SeriesMember(v: CalendarView, receipt: SeriesReceipt, by_: ViewActor, c: a
       } else {
         var details := selected.draft.(startAt := schedule.startAt, endAt := schedule.endAt);
         assert app__calendar_validDetails(details);
+        assert app__calendar_fitsKind(c.identity.kind, details);
         app__calendar_beginEdit_ensures(c, app__calendar_CalendarActor.CalendarUser);
         var began := app__calendar_beginEdit(c, app__calendar_CalendarActor.CalendarUser);
         app__calendar_edit_ensures(began, details, app__calendar_CalendarActor.CalendarUser);
@@ -610,7 +614,7 @@ lemma deletionResult_ensures(v: CalendarView, generation: int, succeeded: bool, 
     {
       var i :| 0 <= i < |after.entries| && after.entries[i] == c;
       var prior := v.entries[i];
-      assert c == (if deleteMatches(v, prior) then deletedOccurrence(prior) else prior);
+      assert c == (if deleteMatches(v, prior) then deletedOccurrence(prior, v.scope) else prior);
       if c.committed.seriesId in after.deletedSeries && !(c.committed.seriesId in v.deletedSeries) {
         ProofLib.FilterMember((set_x: string) => !((set_x in v.deletedSeries)), [selectedOccurrence(v).committed.seriesId], c.committed.seriesId);
       }
@@ -1161,8 +1165,10 @@ lemma lawComingUpShowsSavedEvents_ensures(v: CalendarView, query: app__calendar_
   ensures (lawComingUpShowsSavedEvents(v, query) == true)
 {
   forall c | c in upcomingOccurrences(v, query.fromTime, query.untilTime)
-    ensures c.hasSaved && !c.phase.Deleted? && c.identity.owner == v.owner && c.identity.calendarId == v.calendarId
+    ensures c.hasSaved && !c.phase.Deleted? && c.identity.owner == v.owner && c.identity.calendarId == v.calendarId && !c.identity.kind.Reminder?
   {
+    var visible := app__calendar_visibleEntries(v.entries, v.owner, v.calendarId, query.fromTime, query.untilTime);
+    ProofLib.FilterMember((c: app__calendar_Calendar) => (!c.identity.kind.Reminder?), visible, c);
     ProofLib.FilterMember((c: app__calendar_Calendar) => app__calendar_inView(c, v.owner, v.calendarId, query.fromTime, query.untilTime), v.entries, c);
   }
 }

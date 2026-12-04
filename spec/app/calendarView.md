@@ -910,6 +910,7 @@ pure def canSaveSeries(v: CalendarView, receipt: SeriesReceipt, by: ViewActor): 
   seriesTarget(v) != "" and not(v.deletedSeries.contains(seriesTarget(v))) and
   C::canSaveFailed(selectedOccurrence(v), receipt.revision, C::CalendarStore) and
   C::validDetails(selectedOccurrence(v).draft) and not(C::isReminder(selectedOccurrence(v).draft)) and
+  v.entries.every(c => seriesMemberAffected(v, c) implies c.identity.kind != C::Reminder) and
   receipt.definitionVersion == seriesAt(v, seriesTarget(v)).version and
   (not(receipt.persisted) or validSeriesSchedule(v, receipt))
 pure def saveSeries(v: CalendarView, receipt: SeriesReceipt, by: ViewActor): CalendarView = {

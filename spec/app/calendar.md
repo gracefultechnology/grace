@@ -365,7 +365,7 @@ pure def canShowReminder(c: Calendar, by: CalendarActor): bool =
 pure def showReminder(c: Calendar, by: CalendarActor): Calendar =
   { ...c, reminder: ReminderShown,
     outcome: if (c.identity.kind != Reminder) c.outcome
-      else if (c.outcome.state == Pending) { ...c.outcome, state: Reminded, asked: c.outcome.asked + 1, saidAt: c.clock }
+      else if (c.outcome.state == Upcoming) { ...c.outcome, state: Reminded, asked: c.outcome.asked + 1, saidAt: c.clock }
       else { ...c.outcome, state: Reminded } }
 pure val hourBefore: int = 3600000
 pure val quarterBefore: int = 900000
@@ -490,13 +490,13 @@ time: there is no lead time to choose.
 
 ```quint
 pure def alwaysReminderComesAtItsTime(c: Calendar): bool =
-  (c.hasSaved and c.identity.kind == Reminder and c.reminder == ReminderWaiting and c.outcome.state == Pending) implies
+  (c.hasSaved and c.identity.kind == Reminder and c.reminder == ReminderWaiting and c.outcome.state == Upcoming) implies
     c.remindAt == c.committed.startAt
 ```
 
 ### Each time a reminder comes due has one outcome, and only a person finishes it
 
-Each occurrence of a reminder is waiting (Pending), being asked about
+Each occurrence of a reminder is waiting (Upcoming), being asked about
 (Reminded), put off with Later (Snoozed), Done, Skipped or Missed. Done and
 Skipped come only from a person: Margaret's tap, or her voice for Done, on
 the tablet, or Susan's tap in the Companion, which reaches the tablet through
@@ -507,11 +507,11 @@ An appointment's or a bill's occurrence keeps no outcome, and neither does
 an occurrence never saved.
 
 ```quint
-type OutcomeState = Pending | Reminded | Snoozed | Done | Skipped | Missed
+type OutcomeState = Upcoming | Reminded | Snoozed | Done | Skipped | Missed
 type Confirmer = NoOne | ThePerson | Caregiver
 type HowConfirmed = NotConfirmed | ByTap | ByVoice | InCompanion
 type ReminderOutcome = { state: OutcomeState, snoozes: int, asked: int, saidAt: int, who: Confirmer, how: HowConfirmed, at: int }
-pure val noOutcome: ReminderOutcome = { state: Pending, snoozes: 0, asked: 0, saidAt: 0, who: NoOne, how: NotConfirmed, at: 0 }
+pure val noOutcome: ReminderOutcome = { state: Upcoming, snoozes: 0, asked: 0, saidAt: 0, who: NoOne, how: NotConfirmed, at: 0 }
 pure def finished(o: ReminderOutcome): bool = o.state == Done or o.state == Skipped or o.state == Missed
 pure def answerable(c: Calendar): bool = c.identity.kind == Reminder and c.hasSaved and c.phase != Deleted
 pure def beingAsked(o: ReminderOutcome): bool = o.state == Reminded or o.state == Snoozed
@@ -526,11 +526,11 @@ pure def canMarkDone(c: Calendar, how: HowConfirmed, by: CalendarActor): bool =
    (by == CalendarStore and how == InCompanion and (beingAsked(c.outcome) or c.outcome.state == Missed)))
 pure def markDone(c: Calendar, how: HowConfirmed, by: CalendarActor): Calendar = answered(Done, how, c)
 pure def canSkipReminder(c: Calendar, how: HowConfirmed, by: CalendarActor): bool =
-  answerable(c) and (c.outcome.state == Pending or beingAsked(c.outcome)) and
+  answerable(c) and (c.outcome.state == Upcoming or beingAsked(c.outcome)) and
   ((by == CalendarUser and how == ByTap) or (by == CalendarStore and how == InCompanion))
 pure def skipReminder(c: Calendar, how: HowConfirmed, by: CalendarActor): Calendar = answered(Skipped, how, c)
 pure def alwaysOnlyRemindersHaveOutcomes(c: Calendar): bool =
-  (c.identity.kind != Reminder or not(c.hasSaved) or c.outcome.state == Pending) implies c.outcome == noOutcome
+  (c.identity.kind != Reminder or not(c.hasSaved) or c.outcome.state == Upcoming) implies c.outcome == noOutcome
 pure def alwaysAnsweredSaysWhoAndHow(c: Calendar): bool =
   ((c.outcome.state == Done or c.outcome.state == Skipped) iff c.outcome.who != NoOne) and
   (c.outcome.who == NoOne iff c.outcome.how == NotConfirmed) and
@@ -627,7 +627,7 @@ outcome has one word on the tablet and one in the Companion:
 
 | Outcome | Tablet | Companion |
 |---|---|---|
-| Pending | its time | its time |
+| Upcoming | its time | its time |
 | Reminded | Due now | Asking now |
 | Snoozed | Asks again at 8:15 | Asks again at 8:15 |
 | Done | Done 8:04, or Done · Susan marked it when Susan tapped it | Done 8:04, or Done · you marked it when Susan tapped it |

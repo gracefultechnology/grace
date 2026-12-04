@@ -355,7 +355,7 @@ pure def reminderGlance(calendars: List[CalendarSource], fromTime: int, untilTim
   val due = today.select(c => c.outcome.state == C::Reminded)
   val missed = today.select(c => c.outcome.state == C::Missed)
   val later = today.select(c => c.outcome.state == C::Snoozed)
-  val coming = today.select(c => c.outcome.state == C::Pending)
+  val coming = today.select(c => c.outcome.state == C::Upcoming)
   val soonest = earliest(coming)
   val d = due.nthOr(0, C::initial)
   val m = missed.nthOr(0, C::initial)
@@ -436,10 +436,12 @@ the saved appointments still to come, never a reminder.
 ```quint
 type RideLine = { id: str, rideAt: int }
 type SleepLine = SleepNothing | SleepReminder(ReminderLine) | SleepRide(RideLine) | SleepAppointment(CalRow)
-pure def ridesToday(registry: A::Accounts, calendars: List[CalendarSource], fromTime: int, dayEnd: int): List[C::Calendar] =
-  calendars.foldl(List(), (rides, s) => rides.concat(if (showsCalendar(registry, s.key))
+pure def sourceRides(registry: A::Accounts, s: CalendarSource, fromTime: int, dayEnd: int): List[C::Calendar] =
+  if (showsCalendar(registry, s.key))
     s.view.entries.select(c => c.rideAt >= fromTime and c.rideAt < dayEnd and c.rideAt > 0 and c.phase == C::Saved)
-  else List()))
+  else List()
+pure def ridesToday(registry: A::Accounts, calendars: List[CalendarSource], fromTime: int, dayEnd: int): List[C::Calendar] =
+  calendars.foldl(List(), (rides, s) => rides.concat(sourceRides(registry, s, fromTime, dayEnd)))
 pure def firstRow(rows: List[CalRow]): CalRow =
   rows.foldl(rows.nthOr(0, { key: -1, identity: C::noIdentity, details: C::noDetails, draft: false }),
     (best, r) => if (r.details.startAt < best.details.startAt) r else best)
@@ -594,11 +596,13 @@ has no row.
 
 ```quint
 type EmailCalendarRow = NoCalendarRow | InYourCalendar(CalRow) | OfferAddToCalendar
-pure def savedFromEmail(registry: A::Accounts, calendars: List[CalendarSource], account: int, ref: str): List[CalRow] =
-  calendars.foldl(List(), (rows, s) => rows.concat(if (showsCalendar(registry, s.key))
+pure def sourceSavedFromEmail(registry: A::Accounts, s: CalendarSource, account: int, ref: str): List[CalRow] =
+  if (showsCalendar(registry, s.key))
     s.view.entries.select(c => matchesEmail(c.identity, account, ref) and c.hasSaved and c.phase != C::Deleted)
       .listMap(c => savedRow(s.key, c))
-  else List()))
+  else List()
+pure def savedFromEmail(registry: A::Accounts, calendars: List[CalendarSource], account: int, ref: str): List[CalRow] =
+  calendars.foldl(List(), (rows, s) => rows.concat(sourceSavedFromEmail(registry, s, account, ref)))
 pure def emailCalendarRow(registry: A::Accounts, calendars: List[CalendarSource], sources: List[M::MailSource],
     pending: P::Pending, review: V::AppointmentReview): EmailCalendarRow =
   val mail = openMail(registry, sources)

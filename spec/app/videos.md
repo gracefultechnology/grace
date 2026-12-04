@@ -81,6 +81,16 @@ pure def sometimesEndScreen(v: Videos): bool = v.playback == VideoEnded
 pure def sometimesVideoFailed(v: Videos): bool = v.playback == VideoFailed
 ```
 
+### Every clip from the library has an id
+
+Discovered by the proof: the library only ever sends clips that carry an
+id, so a tap on Play always names a real clip. Without this rule a list
+holding a clip with no id would let Play start a video that is not there.
+
+```quint
+pure def alwaysEveryClipHasAnId(v: Videos): bool = v.clips.every(c => c != "")
+```
+
 ### Captions are on unless she turns them off
 
 Captions start on and change only when she turns them off or on, with the
