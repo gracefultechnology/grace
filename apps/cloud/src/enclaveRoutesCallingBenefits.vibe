@@ -55,7 +55,7 @@ export effect function handleCallingGet(db: EnclaveDbClient, account: string) {
     const state = try loadCallingState(tx, caller.householdId)
     return enclaveJson(200, {
       householdId: caller.householdId,
-      glance: callingGlance(state),
+      glance: callingGlance(state, ""),
       state,
     })
   })
@@ -101,7 +101,7 @@ export effect function handleCallingPost(request: Request, db: EnclaveDbClient, 
         })
         return enclaveJson(200, {
           householdId: caller.householdId,
-          glance: callingGlance(stepped.state),
+          glance: callingGlance(stepped.state, ""),
           state: stepped.state,
           out: stepped.out,
           auditSeq: audit.record.seq,

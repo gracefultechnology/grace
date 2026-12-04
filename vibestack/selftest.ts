@@ -8323,7 +8323,7 @@ await win.close();
     const flow = managedAt("0.3.2", flowWorkspace);
     const flowLink = await postinstallLink(flow);
     assert.deepEqual([flowLink.status, read("pnpm-workspace.yaml", flow).match(/^overrides:.*$/gm), installs(linkPnpm)], [0, ["overrides: {}"], 3], `overrides written in flow style are left as they are: ${flowLink.stdout}${flowLink.stderr}`);
-    assert.match(flowLink.stderr, /overrides is not a block of indented lines, so it was left as it is; add @effect\/platform-bun: 4\.1\.1, @effect\/platform-node-shared: 4\.1\.1, @effect\/sql-d1: 4\.1\.1, cross-spawn: ">=7\.1\.0", tar: ">=8\.0\.0", unenv: 2\.0\.0-rc\.24 to it/, flowLink.stderr);
+    assert.match(flowLink.stderr, /overrides is not a block of indented lines, so it was left as it is; add @effect\/platform-bun: 4\.1\.1, @effect\/platform-node-shared: 4\.1\.1, @effect\/sql-d1: 4\.1\.1, cross-spawn: >=7\.1\.0, tar: >=8\.0\.0, unenv: 2\.0\.0-rc\.24 to it/, flowLink.stderr);
     const moved = managedAt("0.3.3", withoutUnenv.replace('"@effect/platform-bun": 4.1.1', '"@effect/platform-bun": 4.1.0').replace("\nonlyBuiltDependencies:", "  unenv: 2.0.0-rc.30\n\nonlyBuiltDependencies:").replace('  "@effect/sql-d1": 4.1.1\n', ""));
     const movedUpgrade = await upgradeLatest(moved, "0.3.3", "--dry-run");
     assert.match(movedUpgrade.stdout, /^ {2}aligned pins: overrides\.@effect\/platform-bun -> 4\.1\.1$/m, `an upgrade of a root a later release made moves a stale Effect override to its Effect, adds nothing back, and leaves the overrides that do not follow Effect: ${movedUpgrade.stdout}${movedUpgrade.stderr}`);

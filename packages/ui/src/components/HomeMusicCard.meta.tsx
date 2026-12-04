@@ -1,5 +1,6 @@
-import { expect, fn, userEvent, within } from "storybook/test";
+import { fn } from "storybook/test";
 import type { ComponentMeta } from "vibestack/stories";
+import { tapCalls } from "./Button.meta.tsx";
 import type { HomeMusicCardProps } from "./HomeMusicCard.tsx";
 
 const onOpen = fn();
@@ -22,10 +23,6 @@ export const meta: ComponentMeta<HomeMusicCardProps> = {
   },
   decorator: (story) => <div className="bg-gradient-frame-soft p-12">{story()}</div>,
   play: {
-    Default: async ({ canvasElement }: { canvasElement: HTMLElement }) => {
-      const canvas = within(canvasElement);
-      await userEvent.click(canvas.getByRole("button", { name: "Pause" }));
-      await expect(onTogglePlay).toHaveBeenCalled();
-    },
+    Default: tapCalls("Pause", onTogglePlay),
   },
 };

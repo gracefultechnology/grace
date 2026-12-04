@@ -98,10 +98,9 @@ module node {
       heard.resolve(undefined)
       if (answer !== undefined) res.writeHead(answer.status, answer.headers).end(answer.body)
     })
-    await new Promise<void>((resolve) => { server.listen(0, "127.0.0.1", resolve) })
-    const address = server.address()
+    const url = await listenLoopback(server)
     return {
-      url: `http://127.0.0.1:${String(typeof address === "object" && address !== null ? address.port : 0)}`,
+      url,
       paths,
       answerWith: (next: ElizaAnswer | undefined): void => {
         answer = next
@@ -115,68 +114,54 @@ module node {
     }
   }
 
+  async function listenLoopback(server: http.Server): Promise<string> {
+    await new Promise<void>((resolve) => { server.listen(0, "127.0.0.1", resolve) })
+    const addr = server.address()
+    return `http://127.0.0.1:${String(typeof addr === "object" && addr !== null ? addr.port : 0)}`
+  }
+
+  function upstreamReplyFor(method: string, rawUrl: string, targetHeader: unknown): readonly [number, unknown] {
+    if (method === "POST" && rawUrl === "/" && targetHeader === "TrentService.ScheduleKeyDeletion") {
+      return [200, { KeyState: "PendingDeletion" }]
+    }
+    if (method === "DELETE" && rawUrl.includes("/households/")) return [200, { purged: true }]
+    if (rawUrl === "/v1/trips") return [200, { trip_id: "enclave-ride-trip-1" }]
+    if (rawUrl.startsWith("/v1/trips/") && rawUrl.endsWith("/cancel")) return [200, { cancelled: true }]
+    if (rawUrl === "/v1/orders") return [200, { order_id: "enclave-grocery-ord-1" }]
+    if (rawUrl.startsWith("/REST/rxcui/") && rawUrl.endsWith("/properties.json")) {
+      return [200, { properties: { rxcui: "314076", name: "lisinopril 10 MG Oral Tablet" } }]
+    }
+    if (rawUrl.startsWith("/drug/label.json")) {
+      return [200, { results: [{ openfda: { generic_name: ["LISINOPRIL"] }, indications_and_usage: ["Indicated for hypertension."], storage_and_handling: ["Store at room temperature."] }] }]
+    }
+    if (rawUrl === "/v3/payment/portal") return [200, { paymentRef: "enclave-portal-pay-1" }]
+    if (rawUrl === "/v3/check/digital") return [200, { check_id: "enclave-digital-chk-1" }]
+    if (rawUrl === "/v3/check/physical") return [200, { check_id: "enclave-physical-chk-1" }]
+    if (rawUrl === "/v1/rolling-average") return [200, { rolling_average_cents: 10000 }]
+    if (rawUrl === "/v1/places:searchText") {
+      return [200, { places: [{ id: "enclave-place-1", displayName: { text: "Reliable Plumbing" }, primaryType: "plumber", rating: 4.9 }] }]
+    }
+    if (rawUrl === "/v2/calls") return [200, { data: { call_control_id: "enclave-voice-call-1" } }]
+    if (rawUrl.startsWith("/v2/calls/")) return [200, { data: { result: "ok" } }]
+    return [404, { error: "not_found" }]
+  }
+
   /** @throws {never} */
   export async function startLoopbackEnclaveUpstreams() {
     const requests: string[] = []
     const server = http.createServer((req, res) => {
-      const chunks: Buffer[] = []
-      req.on("data", (chunk: Buffer) => chunks.push(chunk))
+      req.resume()
       req.on("end", () => {
         const rawUrl = req.url ?? "/"
         const method = req.method ?? "GET"
         requests.push(`${method} ${rawUrl}`)
-        const send = (status: number, body: unknown) => {
-          res.writeHead(status, { "content-type": "application/json" })
-          res.end(JSON.stringify(body))
-        }
-        if (method === "POST" && rawUrl === "/" && req.headers["x-amz-target"] === "TrentService.ScheduleKeyDeletion") {
-          return send(200, { KeyState: "PendingDeletion" })
-        }
-        if (method === "DELETE" && rawUrl.includes("/households/")) {
-          return send(200, { purged: true })
-        }
-        if (rawUrl === "/v1/trips") return send(200, { trip_id: "enclave-ride-trip-1" })
-        if (rawUrl.startsWith("/v1/trips/") && rawUrl.endsWith("/cancel")) return send(200, { cancelled: true })
-        if (rawUrl === "/v1/orders") return send(200, { order_id: "enclave-grocery-ord-1" })
-        if (rawUrl.startsWith("/REST/rxcui/") && rawUrl.endsWith("/properties.json")) {
-          return send(200, { properties: { rxcui: "314076", name: "lisinopril 10 MG Oral Tablet" } })
-        }
-        if (rawUrl.startsWith("/drug/label.json")) {
-          return send(200, {
-            results: [
-              {
-                openfda: { generic_name: ["LISINOPRIL"] },
-                indications_and_usage: ["Indicated for hypertension."],
-                storage_and_handling: ["Store at room temperature."],
-              },
-            ],
-          })
-        }
-        if (rawUrl === "/v3/payment/portal") return send(200, { paymentRef: "enclave-portal-pay-1" })
-        if (rawUrl === "/v3/check/digital") return send(200, { check_id: "enclave-digital-chk-1" })
-        if (rawUrl === "/v3/check/physical") return send(200, { check_id: "enclave-physical-chk-1" })
-        if (rawUrl === "/v1/rolling-average") return send(200, { rolling_average_cents: 10000 })
-        if (rawUrl === "/v1/places:searchText") {
-          return send(200, {
-            places: [
-              {
-                id: "enclave-place-1",
-                displayName: { text: "Reliable Plumbing" },
-                primaryType: "plumber",
-                rating: 4.9,
-              },
-            ],
-          })
-        }
-        if (rawUrl === "/v2/calls") return send(200, { data: { call_control_id: "enclave-voice-call-1" } })
-        if (rawUrl.startsWith("/v2/calls/")) return send(200, { data: { result: "ok" } })
-        return send(404, { error: "not_found" })
+        const [status, body] = upstreamReplyFor(method, rawUrl, req.headers["x-amz-target"])
+        res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body))
       })
     })
-    await new Promise<void>((resolve) => { server.listen(0, "127.0.0.1", resolve) })
-    const address = server.address()
+    const url = await listenLoopback(server)
     return {
-      url: `http://127.0.0.1:${String(typeof address === "object" && address !== null ? address.port : 0)}`,
+      url,
       requests,
       close: () => {
         server.close()
@@ -2300,10 +2285,10 @@ describe(`Phase 2 Enclave Care Circle, Zero-Knowledge Vault, and Concierge Voice
 
 describe(`Pass 6 Enclave routes: CareCircle Pass 6, Calling, Benefits, all 6 Concierge verticals, Companion sync, and HTTP CryptoShredPort (spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"; spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/benefits.md, "Story: Find help I may qualify for"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/medicationsAndRefills.md, "Story: Keep the list of medicines and look up labels without identity"; spec/concierge/billPayGuardrails.md, "Story: Enforce household spending limits, >25% spike anomalies and caregiver co-sign"; spec/concierge/homeServices.md, "Story: Find and hire help"; spec/concierge/humanDesk.md, "Story: Verify FIDO2 and VDI posture and grant JIT task-scoped context"; spec/companion/index.md, "Story: Join Margaret's circle"; spec/platform/phiEnclave.md, "Story: Cryptographically shred a household's H-DEK on deletion while keeping 6-year WORM audits")`, () => {
   it.effect("persists and enforces Pass 6 CareCircle, Calling, Benefits, all 6 Concierge verticals, Companion sync, and env-driven KMS+S3 crypto-shred under grace_app", () => effect {
-    provide Layer.mergeAll(NodeFileSystem.layer, storeLayer({ kind: "pglite", file: undefined })) {
-      const store = try Store
+    provide Layer.mergeAll(storeLayer({ kind: "pglite", file: undefined }), NodeFileSystem.layer) {
       try setupEnclaveDatabase()
       try seedHousehold("hh_alpha", "acc_alpha")
+      const store = try Store
       try store.transaction(effect (tx) => {
         try tx.query("UPDATE grace_care_circle_members SET account_key = 'acc_alpha_senior' WHERE household_id = 'hh_alpha' AND member_id = 'senior'")
       })

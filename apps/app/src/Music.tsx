@@ -1,13 +1,9 @@
 // spec/app/music.md, "Story: Listen to the radio"; spec/app/music.md, "Music pauses when a call or video starts and resumes only on her tap"
 import { Alert, AppWindow, Button, EmptyState, PageHeading, PageText, Panel, RetryNotice, SignalBadge } from "@repo/ui";
 import { Music as MusicIcon, Pause, Play, Radio, Square, WifiOff } from "lucide-react";
-import { type ComponentProps, useState } from "react";
+import { useState } from "react";
 import type { Playback, Station } from "../gen/app__music.ts";
-import { useCarePlatform, useCarePlatformActions, useWorkspaceSelector } from "./useApp.ts";
-
-type Covered = Pick<ComponentProps<"div">, "inert" | "aria-hidden">;
-
-const selectOnline = (w: { device: { connectivity: string } } | undefined) => w?.device.connectivity === "Online";
+import { type Covered, selectOnline, useCarePlatform, useCarePlatformActions, useWorkspaceSelector } from "./useApp.ts";
 
 const extraStations: readonly Station[] = [
   { id: "bbc-world", name: "World Service", genre: "news" },

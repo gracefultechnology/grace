@@ -2,12 +2,8 @@
 import type { Fulfilment, OrderPhase } from "@repo/concierge";
 import { Alert, AppWindow, Button, ListRow, PageHeading, PageText, Panel, SegmentedControl, SignalBadge } from "@repo/ui";
 import { Car, Check, Minus, Package, Pill, Plus, ShoppingBag, WifiOff } from "lucide-react";
-import { type ComponentProps, useState } from "react";
-import { useCarePlatform, useCarePlatformActions, useWorkspaceActions, useWorkspaceSelector } from "./useApp.ts";
-
-type Covered = Pick<ComponentProps<"div">, "inert" | "aria-hidden">;
-
-const selectOnline = (w: { device: { connectivity: string } } | undefined) => w?.device.connectivity === "Online";
+import { useState } from "react";
+import { type Covered, selectOnline, useCarePlatform, useCarePlatformActions, useWorkspaceActions, useWorkspaceSelector } from "./useApp.ts";
 
 const usualItems = [
   { id: "milk", name: "2% Milk (half gallon)", priceCents: 350 },

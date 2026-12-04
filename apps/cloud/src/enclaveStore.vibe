@@ -53,6 +53,7 @@ import {
   maxStepUpLeaseMin,
   minRetentionDays,
   sealAuditPayload,
+  sealVaultItem,
   verifyAuditChain,
   visibleToSeniorPrompt,
 } from "@repo/shared"
@@ -903,6 +904,14 @@ function defaultPersonName(memberId: string): string {
   return memberId
 }
 
+effect function decodeMemberBasics(row: Record<string, unknown>) {
+  const memberId = try decodeText(row, "member_id")
+  if (memberId.length === 0) return undefined
+  const role = try decodeLiteral(row, "actor_role", ACTOR_ROLES)
+  const status = try decodeLiteral(row, "member_status", MEMBER_STATUSES)
+  return { memberId, role, status }
+}
+
 export effect function loadCareCircleState(db: EnclaveDbQueryable, householdId: string) {
   const hhRow = (try dbQuery(
     db,
@@ -924,10 +933,9 @@ export effect function loadCareCircleState(db: EnclaveDbQueryable, householdId: 
   let maxMemberRevision = 0
   let anyPendingProposal = false
   for (const row of memberRows) {
-    const memberId = try decodeText(row, "member_id")
-    if (memberId.length === 0) continue
-    const role = try decodeLiteral(row, "actor_role", ACTOR_ROLES)
-    const status = try decodeLiteral(row, "member_status", MEMBER_STATUSES)
+    const basic = try decodeMemberBasics(row)
+    if (basic === undefined) continue
+    const { memberId, role, status } = basic
     const storedAccess = try decodeLiteral(row, "access_level", ACCESS_LEVELS)
     const rawName = readString(row, "display_name", "")
     const access: Access =
@@ -1168,10 +1176,9 @@ export effect function loadSharedVaultState(db: EnclaveDbQueryable, householdId:
   const memberEpoch: Record<string, number> = {}
   const memberRoles = new Map<string, { readonly role: ActorRole; readonly status: MemberStatus }>()
   for (const row of memberRows) {
-    const memberId = try decodeText(row, "member_id")
-    if (memberId.length === 0) continue
-    const role = try decodeLiteral(row, "actor_role", ACTOR_ROLES)
-    const status = try decodeLiteral(row, "member_status", MEMBER_STATUSES)
+    const basic = try decodeMemberBasics(row)
+    if (basic === undefined) continue
+    const { memberId, role, status } = basic
     memberRoles.set(memberId, { role, status })
     if (status === "ActiveMember" && (role === "SeniorOwner" || role === "PrimaryCaregiver")) {
       activeMemberIds.push(memberId)
@@ -1214,7 +1221,7 @@ export effect function loadSharedVaultState(db: EnclaveDbQueryable, householdId:
     memberEpoch,
     itemCount,
     needsRotationCount,
-    sealedSecret: "",
+    sealedSecret: sealVaultItem(""),
     lastActionSummary: "idle",
     recoveryPhase,
     recoveryElapsedHours: recovery?.elapsedHours ?? 0,

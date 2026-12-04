@@ -1,12 +1,7 @@
 // spec/app/videos.md, "Story: Watch family clips and saved shows"; spec/app/videos.md, "Captions are on unless she turns them off"; spec/app/videos.md, "The end screen's Next names the video that comes next, and there is none after the last"
 import { Alert, AppWindow, Button, EmptyState, ListRow, PageHeading, PageText, Panel, SettingsSwitchRow, SignalBadge } from "@repo/ui";
 import { Clapperboard, Pause, Play, RotateCcw, Subtitles, Video, WifiOff, X } from "lucide-react";
-import type { ComponentProps } from "react";
-import { useCarePlatform, useCarePlatformActions, useWorkspaceActions, useWorkspaceSelector } from "./useApp.ts";
-
-type Covered = Pick<ComponentProps<"div">, "inert" | "aria-hidden">;
-
-const selectOnline = (w: { device: { connectivity: string } } | undefined) => w?.device.connectivity === "Online";
+import { type Covered, selectOnline, useCarePlatform, useCarePlatformActions, useWorkspaceActions, useWorkspaceSelector } from "./useApp.ts";
 
 const clipMeta: Readonly<Record<string, { readonly title: string; readonly sender: string; readonly senderId: string; readonly duration: string }>> = {
   "clip-leo-recital": { title: "Leo’s piano recital", sender: "Susan", senderId: "susan", duration: "2 min" },

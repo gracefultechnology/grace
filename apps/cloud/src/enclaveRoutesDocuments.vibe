@@ -250,7 +250,7 @@ export effect function handleDocumentsDelete(url: URL, db: EnclaveDbClient, acco
     throw new InvalidRequestBody({ detail: "missing_document_id" })
   }
   return try withHouseholdTransaction(db, account, (caller, tx) => effect {
-    if (caller.actorRole !== "SeniorOwner" && caller.actorRole !== "PrimaryCaregiver") {
+    if (caller.actorRole !== "PrimaryCaregiver" && caller.actorRole !== "SeniorOwner") {
       return try auditedDeny(tx, caller.householdId, "Phi", `documents.delete.role_denied.${caller.actorRole}`, "AuditEnclaveService", 403, {
         deleted: false,
         error: "document_actor_denied",

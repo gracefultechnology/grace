@@ -142,7 +142,6 @@ export effect function handleConciergeRidesPost(
             let returnMode,
             let returnAtMin,
             let driverNote,
-            let medicalNote,
           }:
             try rides.prepareRide({
               id,
@@ -155,7 +154,7 @@ export effect function handleConciergeRidesPost(
               returnMode,
               returnAtMin,
               driverNote,
-              medicalNote: medicalNote ?? "",
+              medicalNote: ("medicalNote" in body ? body.medicalNote : undefined) ?? "",
               by,
             });
           when {
@@ -286,7 +285,6 @@ export effect function handleConciergeGroceryPost(
             let totalKnown,
             let restricted,
             let deliveryNote,
-            let clinicalNote,
           }:
             try grocery.buildReviewableCart({
               id,
@@ -297,7 +295,7 @@ export effect function handleConciergeGroceryPost(
               totalKnown,
               restricted,
               deliveryNote,
-              clinicalNote: clinicalNote ?? "",
+              clinicalNote: ("clinicalNote" in body ? body.clinicalNote : undefined) ?? "",
               by,
             });
           when { action: "changeCart", let id, let itemCount, let totalCents, let restricted }:
@@ -305,7 +303,9 @@ export effect function handleConciergeGroceryPost(
           when { action: "requestCoSign", let id }: try grocery.requestCoSign(id, by);
           when { action: "approveGroceryCart", let id, let rev }: try grocery.approveGroceryCart(id, rev, by);
           when { action: "declineGroceryCart", let id }: try grocery.declineGroceryCart(id, by);
-          when { action: "submitGroceryCart", let id, let deliveryAddress, let itemSkus }: do {
+          when { action: "submitGroceryCart", let id }: do {
+            const deliveryAddress = "deliveryAddress" in body ? body.deliveryAddress : undefined
+            const itemSkus = "itemSkus" in body ? body.itemSkus : undefined
             const submitted = try grocery.submitGroceryCart({
               id,
               householdId: caller.householdId,
@@ -385,6 +385,24 @@ export effect function handleConciergeMedicationsGet(db: EnclaveDbClient, accoun
   })
 }
 
+function verticalOkJson(
+  householdId: string,
+  vertical: string,
+  action: string,
+  state: unknown,
+  result: unknown,
+  auditSeq: number | undefined,
+) {
+  return enclaveJson(200, {
+    householdId,
+    vertical,
+    action,
+    state,
+    ...(result === undefined ? {} : { result }),
+    ...(auditSeq === undefined ? {} : { auditSeq }),
+  })
+}
+
 export effect function handleConciergeMedicationsPost(
   request: Request,
   env: EnclaveEnv,
@@ -422,7 +440,6 @@ export effect function handleConciergeMedicationsPost(
             let refillsLeft,
             let controlled,
             let expectedCopay,
-            let patientId,
           }:
             (try meds.addMedicine({
               householdId: caller.householdId,
@@ -433,10 +450,11 @@ export effect function handleConciergeMedicationsPost(
               refillsLeft,
               controlled,
               expectedCopay,
-              patientId: patientId ?? "",
+              patientId: ("patientId" in body ? body.patientId : undefined) ?? "",
               by,
             })).state;
-          when { action: "evaluateMedicationGuidance", let clinicalAction, let queryText, let responseText }: do {
+          when { action: "evaluateMedicationGuidance", let clinicalAction, let queryText }: do {
+            const responseText = "responseText" in body ? body.responseText : undefined
             result = try meds.evaluateMedicationGuidance({
               householdId: caller.householdId,
               action: clinicalAction,
@@ -470,14 +488,7 @@ export effect function handleConciergeMedicationsPost(
         }
         if (auditSink.dbFailure !== undefined) throw auditSink.dbFailure
         try persistConciergeVerticalState(tx, caller.householdId, "medications", next)
-        return enclaveJson(200, {
-          householdId: caller.householdId,
-          vertical: "medications",
-          action: body.action,
-          state: next,
-          ...(result === undefined ? {} : { result }),
-          ...(auditSink.lastAuditSeq === undefined ? {} : { auditSeq: auditSink.lastAuditSeq }),
-        })
+        return verticalOkJson(caller.householdId, "medications", body.action, next, result, auditSink.lastAuditSeq)
       } catch effect (err) => {
         if (auditSink.dbFailure !== undefined) throw auditSink.dbFailure
         if (err instanceof MedicationNonSamdBlocked) {
@@ -563,13 +574,13 @@ export effect function handleConciergeBillPayPost(
             action: "evaluateBill",
             let payeeRef,
             let amountCents,
-            let rollingAvgCents,
-            let usePlaidRollingAvg,
             let payeeVerified,
             let portalSupported,
             let preferDigitalCheck,
             let fundingTokenRef,
-          }:
+          }: do {
+            const rollingAvgCents = "rollingAvgCents" in body ? body.rollingAvgCents : undefined
+            const usePlaidRollingAvg = "usePlaidRollingAvg" in body ? body.usePlaidRollingAvg : undefined
             (try billPay.evaluateBill({
               householdId: caller.householdId,
               payeeRef,
@@ -581,7 +592,8 @@ export effect function handleConciergeBillPayPost(
               preferDigitalCheck,
               fundingTokenRef,
               by,
-            })).state;
+            })).state
+          };
           when { action: "seniorApproveBill" }: (try billPay.seniorApproveBill(caller.householdId, by)).state;
           when { action: "caregiverCoSignBill" }: (try billPay.caregiverCoSignBill(caller.householdId, by)).state;
           when { action: "dispatchPayment" }: do {
@@ -595,14 +607,7 @@ export effect function handleConciergeBillPayPost(
         }
         if (auditSink.dbFailure !== undefined) throw auditSink.dbFailure
         try persistConciergeVerticalState(tx, caller.householdId, "bill-pay", next)
-        return enclaveJson(200, {
-          householdId: caller.householdId,
-          vertical: "bill-pay",
-          action: body.action,
-          state: next,
-          ...(result === undefined ? {} : { result }),
-          ...(auditSink.lastAuditSeq === undefined ? {} : { auditSeq: auditSink.lastAuditSeq }),
-        })
+        return verticalOkJson(caller.householdId, "bill-pay", body.action, next, result, auditSink.lastAuditSeq)
       } catch effect (err) => {
         if (auditSink.dbFailure !== undefined) throw auditSink.dbFailure
         if (err instanceof BillPayBoundaryBlocked) {
@@ -771,12 +776,14 @@ export effect function handleConciergeHumanDeskPost(request: Request, db: Enclav
   const body = try decodeBodyWith(request, decodeConciergeHumanDeskBody)
   return try withHouseholdTransaction(db, account, (caller, tx) => effect {
     const agentBy = deskSender(caller)
-    const isAdmin = caller.actorRole === "SeniorOwner" || caller.actorRole === "PrimaryCaregiver"
-    if (agentBy === undefined && !isAdmin) {
-      return try auditedDeny(tx, caller.householdId, "Auth", `concierge.human_desk.${body.action}.role_denied`, "AuditEnclaveService", 403, {
+    const denyDeskRole = () =>
+      auditedDeny(tx, caller.householdId, "Auth", `concierge.human_desk.${body.action}.role_denied`, "AuditEnclaveService", 403, {
         error: "concierge_human_desk_denied",
         action: body.action,
       })
+    const isAdmin = caller.actorRole === "SeniorOwner" || caller.actorRole === "PrimaryCaregiver"
+    if (agentBy === undefined && !isAdmin) {
+      return try denyDeskRole()
     }
     const current = try loadConciergeVerticalState(tx, caller.householdId, "human-desk", humanDeskInitial, decodeHumanDeskState)
     const auditSink = createAuditPersistenceSink()
@@ -787,10 +794,7 @@ export effect function handleConciergeHumanDeskPost(request: Request, db: Enclav
         let next = current
         if (body.action === "claimEscalatedTicket" || body.action === "requestPasswordVaultAccess" || body.action === "closeTicket") {
           if (agentBy === undefined) {
-            return try auditedDeny(tx, caller.householdId, "Auth", `concierge.human_desk.${body.action}.role_denied`, "AuditEnclaveService", 403, {
-              error: "concierge_human_desk_denied",
-              action: body.action,
-            })
+            return try denyDeskRole()
           }
           if (body.action === "claimEscalatedTicket") {
             next = try desk.claimEscalatedTicket({ householdId: caller.householdId, ticketId: body.ticketId, by: agentBy })
@@ -818,14 +822,7 @@ export effect function handleConciergeHumanDeskPost(request: Request, db: Enclav
         }
         if (auditSink.dbFailure !== undefined) throw auditSink.dbFailure
         try persistConciergeVerticalState(tx, caller.householdId, "human-desk", next)
-        return enclaveJson(200, {
-          householdId: caller.householdId,
-          vertical: "human-desk",
-          action: body.action,
-          state: next,
-          ...(result === undefined ? {} : { result }),
-          ...(auditSink.lastAuditSeq === undefined ? {} : { auditSeq: auditSink.lastAuditSeq }),
-        })
+        return verticalOkJson(caller.householdId, "human-desk", body.action, next, result, auditSink.lastAuditSeq)
       } catch effect (err) => {
         if (auditSink.dbFailure !== undefined) throw auditSink.dbFailure
         if (err instanceof HumanDeskRejected || err instanceof AuditLogRejected) {

@@ -167,6 +167,24 @@ export interface RideDispatchEmulatorOptions extends EmulatorOptions {
   readonly requireAuth?: boolean;
 }
 
+export function readIdempotencyKey(req: ParsedRequest): string | undefined {
+  const raw = req.headers["idempotency-key"];
+  return typeof raw === "string" && raw.trim() !== "" ? raw.trim() : undefined;
+}
+
+export function replayIdempotentRecord<T extends object>(
+  res: ServerResponse,
+  idempotencyKey: string | undefined,
+  byKey: Record<string, string>,
+  records: Record<string, T>,
+): boolean {
+  const existingId = idempotencyKey ? byKey[idempotencyKey] : undefined;
+  const existing = existingId ? records[existingId] : undefined;
+  if (!existing) return false;
+  sendJson(res, 200, { ...existing, idempotentReplay: true });
+  return true;
+}
+
 export async function createRideDispatchEmulator(
   config: { readonly label: string; readonly tripPrefix: string; readonly defaultProvider: string },
   options: RideDispatchEmulatorOptions = {},
@@ -176,8 +194,7 @@ export async function createRideDispatchEmulator(
     options,
     createInitial: () => ({ seq: 0, trips: {} }),
     onRequest: (req, res, ctx) => {
-      if (requireAuth && !bearerToken(req.headers)) {
-        sendJson(res, 401, { error: "unauthorized", message: "Bearer token required" });
+      if (!checkOptionalBearer(req, res, requireAuth, { error: "unauthorized", message: "Bearer token required" })) {
         return;
       }
       const state = ctx.getState();

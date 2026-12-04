@@ -348,14 +348,20 @@ it.effect(
         })
       }
 
-      provide companionApplication({ bridge: permissiveNativeBridge() }) {
-        const shell = try CompanionShell
-        const outcomes = try all([
+      effect function collectCoreRefusals(shell: CompanionShell.Shape) {
+        return try all([
           refusal(shell.changeCarePlan("Collaborative")),
           refusal(shell.unlockVault()),
           refusal(shell.setDocumentSwitches({ docId: "insurance-card", familyCanSee: true, graceCanUse: true })),
-          refusal(shell.createCalendarEvent({ kind: "Appointment", title: "Dr. Patel", place: "", graceTells: true })),
         ])
+      }
+
+      provide companionApplication({ bridge: permissiveNativeBridge() }) {
+        const shell = try CompanionShell
+        const outcomes = [
+          ...(try collectCoreRefusals(shell)),
+          try refusal(shell.createCalendarEvent({ kind: "Appointment", title: "Dr. Patel", place: "", graceTells: true })),
+        ]
         try Effect.try(() => assert.deepStrictEqual([...new Set(outcomes)], [NOT_CONNECTED]))
       }
 
@@ -366,11 +372,7 @@ it.effect(
         enclaveLayer: respondingEnclave(fixture),
       }) {
         const shell = try CompanionShell
-        const outcomes = try all([
-          refusal(shell.changeCarePlan("Collaborative")),
-          refusal(shell.unlockVault()),
-          refusal(shell.setDocumentSwitches({ docId: "insurance-card", familyCanSee: true, graceCanUse: true })),
-        ])
+        const outcomes = try collectCoreRefusals(shell)
         try Effect.try(() => {
           assert.strictEqual(outcomes.includes("succeeded"), false)
           assert.deepStrictEqual(fixture.requests, [])

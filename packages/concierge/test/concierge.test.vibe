@@ -831,24 +831,17 @@ it.effect(
         const voice = try OutboundVoicePoolService
         const audit = try AuditLogService
         try meds.addMedicine(addMed(2, false, 7, "Secret-Patient-IVR-88"))
+        const ivrBase = { enclaveHouseholdId: 1, kmsHouseholdId: 1, poolDid: "+18005550199", pharmacyRef: "pharmacy-ivr-1" } as const
         try assertDeep(
           try captureErrorTag(
-            meds.requestPharmacyRefill(HOUSEHOLD, MED, "Pickup", sentBy("SeniorOwner"), {
-              enclaveHouseholdId: 1,
-              kmsHouseholdId: 1,
-              poolDid: "+18005550199",
-              pharmacyRef: "pharmacy-ivr-1",
-            }),
+            meds.requestPharmacyRefill(HOUSEHOLD, MED, "Pickup", sentBy("SeniorOwner"), ivrBase),
           ),
           "PhiRouteDenied",
         )
         try assertDeep([medOf(try meds.state())?.refillStatus, (try voice.state()).phase], ["RefillIdle", "CallIdle"])
         const ivrStep = try meds.requestPharmacyRefill(HOUSEHOLD, MED, "Pickup", sentBy("SeniorOwner"), {
-          enclaveHouseholdId: 1,
-          kmsHouseholdId: 1,
+          ...ivrBase,
           baaExecuted: true,
-          poolDid: "+18005550199",
-          pharmacyRef: "pharmacy-ivr-1",
         })
         try assertDeep([medOf(ivrStep.state)?.refillStatus, (try voice.state()).phase], ["RefillRequested", "Dialing"])
         try assertDeep(JSON.stringify(try audit.chain()).includes("Secret-Patient-IVR-88"), false)
@@ -2144,22 +2137,11 @@ it.effect(
             brandedReason: req.brandedReason,
           }
         },
-        effect playDisclosure(callRef, disclosureText) {
-          return { callRef, disclosed: true as const, disclosureText }
-        },
-        effect setHoldMonitor(callRef, active) {
-          return { callRef, holdMonitorActive: active }
-        },
-        effect bridgeConference(callRef, participantRef) {
-          return { callRef, participantRef, bridged: true as const }
-        },
-        effect leaveVoicemail(callRef, message) {
-          return { callRef, message }
-        },
-        effect hangup(callRef) {
-          hungUpCalls.push(callRef)
-          return { callRef, ended: true as const }
-        },
+        effect playDisclosure(callRef, disclosureText) { return { callRef, disclosed: true as const, disclosureText } },
+        effect setHoldMonitor(callRef, active) { return { callRef, holdMonitorActive: active } },
+        effect bridgeConference(callRef, participantRef) { return { callRef, participantRef, bridged: true as const } },
+        effect leaveVoicemail(callRef, message) { return { callRef, message } },
+        effect hangup(callRef) { hungUpCalls.push(callRef); return { callRef, ended: true as const } },
       })
 
       provide Layer.provideMerge(
@@ -2213,18 +2195,18 @@ it.effect(
           }
 
           provide makeConciergeProvidersHttpLayer(loopbackEnv) {
-            const voice = try OutboundVoiceProvider
-            const drug = try DrugLookupProvider
-            const ride = try RideDispatchProvider
-            const grocery = try GroceryMerchantProvider
-            const bill = try BillPayProvider
             const places = try PlaceSearchProvider
+            const bill = try BillPayProvider
+            const grocery = try GroceryMerchantProvider
+            const ride = try RideDispatchProvider
+            const drug = try DrugLookupProvider
+            const voice = try OutboundVoiceProvider
 
             const dialed = try voice.dialFromSharedPool({
-              poolDid: "+18005550199",
-              attestation: "StirShakenA",
-              destinationRef: "+12065550100",
               brandedReason: "Appointment Scheduling",
+              destinationRef: "+12065550100",
+              attestation: "StirShakenA",
+              poolDid: "+18005550199",
             })
             try voice.playDisclosure(dialed.callRef, "Automated assistant call.")
             try voice.setHoldMonitor(dialed.callRef, true)

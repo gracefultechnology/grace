@@ -28,6 +28,7 @@ export {
   VaultCryptoError,
   UnsupportedBrowserKdf,
   recoveryDelayHours,
+  sealVaultItem,
   type CompletedRecoveryResult,
   type GrantedMemberEnvelope,
   type RecoveryPhase,

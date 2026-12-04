@@ -2,12 +2,12 @@ import {
   asNumber,
   asRecord,
   asString,
-  bearerToken,
   createEmulatorServer,
   sendJson,
   type EmulatorOptions,
   type RunningEmulator,
 } from "vibestack/emulate";
+import { checkOptionalBearer, readIdempotencyKey, replayIdempotentRecord } from "./shared.ts";
 
 export type BillPayRail = "portal" | "digital_check" | "physical_check";
 
@@ -52,8 +52,7 @@ export async function createCheckbookPlaidEmulator(
       defaultRollingAverageCents: defaultAvg,
     }),
     onRequest: (req, res, ctx) => {
-      if (requireAuth && !bearerToken(req.headers)) {
-        sendJson(res, 401, { error: "unauthorized", message: "Bearer token required" });
+      if (!checkOptionalBearer(req, res, requireAuth, { error: "unauthorized", message: "Bearer token required" })) {
         return;
       }
       const state = ctx.getState();
@@ -69,17 +68,9 @@ export async function createCheckbookPlaidEmulator(
           req.pathname === "/v3/check/digital" ||
           req.pathname === "/v3/check/physical")
       ) {
-        const idempotencyHeader = req.headers["idempotency-key"];
-        const idempotencyKey = typeof idempotencyHeader === "string" && idempotencyHeader.trim() !== ""
-          ? idempotencyHeader.trim()
-          : undefined;
-        const existingId = idempotencyKey ? state.byIdempotencyKey[idempotencyKey] : undefined;
-        if (existingId) {
-          const existing = state.payments[existingId];
-          if (existing) {
-            sendJson(res, 200, { ...existing, idempotentReplay: true });
-            return;
-          }
+        const idempotencyKey = readIdempotencyKey(req);
+        if (replayIdempotentRecord(res, idempotencyKey, state.byIdempotencyKey, state.payments)) {
+          return;
         }
         const body = asRecord(req.body) ?? {};
         state.seq += 1;

@@ -20,17 +20,14 @@ const namesHerWithoutAFixedWord = extract(({ document }) => {
   return !/\bMum\b|Care recipient/i.test(text);
 });
 
-const stopInkExclusiveToSafeZone = extract(({ document, window }) => {
-  const controls = Array.from(
-    document.querySelectorAll<HTMLElement>("button, a, [role='button'], [role='tab']"),
-  );
-  for (const control of controls) {
-    if (control.hasAttribute("data-safe-zone") || control.closest("[data-safe-zone]")) continue;
-    const bg = window.getComputedStyle(control).backgroundColor;
-    if (bg === "rgb(20, 20, 20)" || bg === "oklch(0.191 0 0)") return false;
-  }
-  return true;
-});
+const stopInkExclusiveToSafeZone = extract(({ document, window }) =>
+  [...document.querySelectorAll<HTMLElement>("button, a, [role='button'], [role='tab']")]
+    .filter((el) => !el.hasAttribute("data-safe-zone") && !el.closest("[data-safe-zone]"))
+    .every((el) => {
+      const color = window.getComputedStyle(el).backgroundColor;
+      return color !== "rgb(20, 20, 20)" && color !== "oklch(0.191 0 0)";
+    }),
+);
 
 const todayHasZeroDiagnosticScores = extract(({ document }) => {
   const todayRoot = document.querySelector<HTMLElement>("[data-companion-tab='today']");

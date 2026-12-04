@@ -405,17 +405,23 @@ function RememberedSettingsPage() {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={website.requests?.clearing === "ConfirmingClear"} onOpenChange={(open) => { if (!open) clear(false); }}>
-        <DialogContent className="gap-0">
-          <DialogTitle>Sign out of all websites?</DialogTitle>
-          <p className="m-0 mt-2 text-body-lg leading-[30px] text-muted-foreground">You will be signed out of every website.</p>
-          <div className="mt-6 flex flex-col gap-3">
-            <Button variant="tinted-warn" size="pill" className="w-full" onClick={() => clear(true)}>Clear</Button>
-            <Button variant="tinted" size="pill" className="w-full" onClick={() => clear(false)}>Cancel</Button>
-          </div>
-        </DialogContent>
-      </Dialog>
+      <ClearBrowsingDialog open={website.requests?.clearing === "ConfirmingClear"} title="Sign out of all websites?" onAnswer={clear} />
     </div>
+  );
+}
+
+function ClearBrowsingDialog({ open, title, onAnswer }: { open: boolean; title: string; onAnswer: (confirmed: boolean) => void }) {
+  return (
+    <Dialog open={open} onOpenChange={(isOpen) => { if (!isOpen) onAnswer(false); }}>
+      <DialogContent className="gap-0">
+        <DialogTitle>{title}</DialogTitle>
+        <p className="m-0 mt-2 text-body-lg leading-[30px] text-muted-foreground">You will be signed out of every website.</p>
+        <div className="mt-6 flex flex-col gap-3">
+          <Button variant="tinted-warn" size="pill" className="w-full" onClick={() => onAnswer(true)}>Clear</Button>
+          <Button variant="tinted" size="pill" className="w-full" onClick={() => onAnswer(false)}>Cancel</Button>
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -436,16 +442,7 @@ function AboutSettingsPage() {
           <Button variant="plain" size="compact-icon" aria-label="Close" onClick={() => { if (website.can({ type: "dismissClearFailed" })) void website.send({ type: "dismissClearFailed" }); }}><X aria-hidden /></Button>
         </Alert>
       )}
-      <Dialog open={website.requests?.clearing === "ConfirmingClear"} onOpenChange={(open) => { if (!open) clear(false); }}>
-        <DialogContent className="gap-0">
-          <DialogTitle>Clear browsing data?</DialogTitle>
-          <p className="m-0 mt-2 text-body-lg leading-[30px] text-muted-foreground">You will be signed out of every website.</p>
-          <div className="mt-6 flex flex-col gap-3">
-            <Button variant="tinted-warn" size="pill" className="w-full" onClick={() => clear(true)}>Clear</Button>
-            <Button variant="tinted" size="pill" className="w-full" onClick={() => clear(false)}>Cancel</Button>
-          </div>
-        </DialogContent>
-      </Dialog>
+      <ClearBrowsingDialog open={website.requests?.clearing === "ConfirmingClear"} title="Clear browsing data?" onAnswer={clear} />
     </>
   );
 }

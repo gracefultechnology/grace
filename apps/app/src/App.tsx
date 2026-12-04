@@ -885,19 +885,20 @@ function PasswordsSurface({ covered }: { covered: boolean }) {
   );
 }
 
-function FilesSurface({ mode, covered }: { mode: "photos" | "documents"; covered: boolean }) {
+function useCloseToHome() {
   const { current, send } = useWorkspaceActions();
-  const onClose = useCallback(() => {
+  return useCallback(() => {
     if (enabled(current(), visitHome, "Person")) void send(visitHome);
   }, [current, send]);
+}
+
+function FilesSurface({ mode, covered }: { mode: "photos" | "documents"; covered: boolean }) {
+  const onClose = useCloseToHome();
   return <Files mode={mode} {...under(covered)} onClose={onClose} />;
 }
 
 function RoutedSurface({ surface, covered }: { surface: Exclude<Surface, "Home" | "Browser" | "Calendar" | "Email" | "DeviceSettings" | "Passwords" | "Photos" | "Documents">; covered: boolean }) {
-  const { current, send } = useWorkspaceActions();
-  const onClose = useCallback(() => {
-    if (enabled(current(), visitHome, "Person")) void send(visitHome);
-  }, [current, send]);
+  const onClose = useCloseToHome();
   const cover = under(covered);
   switch (surface) {
     case "VideoCalling": return <LazyVideoCalling {...cover} onClose={onClose} />;

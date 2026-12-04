@@ -373,7 +373,7 @@ it('Grace is told about my email accounts (spec/app/accounts.md, "Story: Connect
   expect(toldGrace()).not.toContain("Not-the-password-7");
 });
 
-it('Walkthrough UI approval (spec/app/workspace.md, "Her yes to the read-back lets Grace point at the website's own button, and submits nothing")', async () => {
+it(`Walkthrough UI approval (spec/app/workspace.md, "Her yes to the read-back lets Grace point at the website's own button, and submits nothing")`, async () => {
   const { secret } = await Effect.runPromise(Effect.provide(signIn(cloud), client));
   let stage: "login" | "review" | "confirmed" = "login";
   let domRevision = 1;

@@ -59,7 +59,7 @@ effect function ensureMockAllowed(
   }
 }
 
-export const makeOutboundVoiceProviderMock = (options?: ConciergeProvidersMockOptions) =>
+const makeOutboundVoiceProviderMock = (options?: ConciergeProvidersMockOptions) =>
   Layer.effect(
     OutboundVoiceProvider,
     effect {
@@ -120,7 +120,7 @@ export const makeOutboundVoiceProviderMock = (options?: ConciergeProvidersMockOp
     },
   )
 
-export const makeDrugLookupProviderMock = (options?: ConciergeProvidersMockOptions) =>
+const makeDrugLookupProviderMock = (options?: ConciergeProvidersMockOptions) =>
   Layer.effect(
     DrugLookupProvider,
     effect {
@@ -156,7 +156,7 @@ export const makeDrugLookupProviderMock = (options?: ConciergeProvidersMockOptio
     },
   )
 
-export const makeRideDispatchProviderMock = (options?: ConciergeProvidersMockOptions) =>
+const makeRideDispatchProviderMock = (options?: ConciergeProvidersMockOptions) =>
   Layer.effect(
     RideDispatchProvider,
     effect {
@@ -189,7 +189,7 @@ export const makeRideDispatchProviderMock = (options?: ConciergeProvidersMockOpt
     },
   )
 
-export const makeGroceryMerchantProviderMock = (options?: ConciergeProvidersMockOptions) =>
+const makeGroceryMerchantProviderMock = (options?: ConciergeProvidersMockOptions) =>
   Layer.effect(
     GroceryMerchantProvider,
     effect {
@@ -216,7 +216,7 @@ export const makeGroceryMerchantProviderMock = (options?: ConciergeProvidersMock
     },
   )
 
-export const makeBillPayProviderMock = (options?: ConciergeProvidersMockOptions) =>
+const makeBillPayProviderMock = (options?: ConciergeProvidersMockOptions) =>
   Layer.effect(
     BillPayProvider,
     effect {
@@ -278,7 +278,7 @@ export const makeBillPayProviderMock = (options?: ConciergeProvidersMockOptions)
     },
   )
 
-export const makePlaceSearchProviderMock = (options?: ConciergeProvidersMockOptions) =>
+const makePlaceSearchProviderMock = (options?: ConciergeProvidersMockOptions) =>
   Layer.effect(
     PlaceSearchProvider,
     effect {

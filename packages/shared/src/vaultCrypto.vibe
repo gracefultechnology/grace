@@ -39,6 +39,9 @@ import {
   type ShamirShare,
 } from "./shamir.ts"
 
+export const sealVaultItem = (value: string): SecretVaultItem =>
+  Schema.decodeUnknownSync(Schemas.SecretVaultItem)(value)
+
 export { Rejected as VaultCryptoRejected, recoveryDelayHours }
 export type { RecoveryPhase, SecretVaultItem, SharedVault, VaultActor, VaultEffect, VaultStepResult }
 

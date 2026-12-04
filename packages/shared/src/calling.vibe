@@ -84,12 +84,8 @@ export const callingLive = (start?: Call) =>
     Layer.effect(
       CallingService,
       effect {
-        const m = try Machine
-        return {
-          state: () => m.get(),
-          send: (event, by) => m.send(event, by),
-          receive: (input, by) => m.receive(input, by),
-        }
+        const svc = try Machine
+        return { state: svc.get, send: svc.send, receive: svc.receive }
       },
     ),
     machine(start),

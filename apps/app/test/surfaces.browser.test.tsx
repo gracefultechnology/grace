@@ -36,11 +36,16 @@ async function setOnline(runtime: ReturnType<typeof ManagedRuntime.make>) {
   );
 }
 
-it('Video calling lifecycle, RailCallTile on Home, and People who help Settings (spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Keep the call while using the tablet"; spec/shared/careCircle.md, "Story: Choose who can call me and see my screen")', async () => {
-  const enclave = fakeEnclave();
-  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: false, care: { enclave: enclave.client } }));
+async function mountOnline(options?: Parameters<typeof application>[2]) {
+  const runtime = ManagedRuntime.make(application(undefined, undefined, options));
   await mount(runtime);
   await setOnline(runtime);
+  return runtime;
+}
+
+it('Video calling lifecycle, RailCallTile on Home, and People who help Settings (spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Keep the call while using the tablet"; spec/shared/careCircle.md, "Story: Choose who can call me and see my screen")', async () => {
+  const enclave = fakeEnclave();
+  await mountOnline({ native: false, care: { enclave: enclave.client } });
 
   await act(() => userEvent.click(page.getByRole("button", { name: "Page 2", exact: true })));
   await act(() => userEvent.click(page.getByRole("button", { name: /^Video calling\b/ })));
@@ -70,9 +75,7 @@ it('Video calling lifecycle, RailCallTile on Home, and People who help Settings 
 });
 
 it('Reminders due actions, adding a reminder, and Medicine refills (spec/app/calendar.md, "Story: Be reminded at the time and say I did it"; spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap")', async () => {
-  const runtime = ManagedRuntime.make(application(undefined));
-  await mount(runtime);
-  await setOnline(runtime);
+  const runtime = await mountOnline();
 
   await act(() => userEvent.click(page.getByRole("button", { name: "Page 2", exact: true })));
   await act(() => userEvent.click(page.getByRole("button", { name: /^Reminders\b/ })));
@@ -95,9 +98,7 @@ it('Reminders due actions, adding a reminder, and Medicine refills (spec/app/cal
 });
 
 it('Music inline Home control, Music app stations, and Videos playback with captions and end screen (spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch family clips and saved shows")', async () => {
-  const runtime = ManagedRuntime.make(application(undefined));
-  await mount(runtime);
-  await setOnline(runtime);
+  await mountOnline();
 
   await act(() => userEvent.click(page.getByRole("button", { name: "Page 3", exact: true })));
   await act(() => userEvent.click(page.getByRole("button", { name: "Play", exact: true })));
@@ -125,9 +126,7 @@ it('Music inline Home control, Music app stations, and Videos playback with capt
 
 it('Benefits screening, Photos vs Documents split, Rides, Delivery, Services, What Grace remembers, and Home hazard safety sheet (spec/shared/benefits.md, "Story: Answer questions and see what may help me"; spec/app/files.md, "Story: Find and open something I saved"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/homeServices.md, "Story: Find and hire help"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/careCircle.md, "Story: Tell Susan about a problem at home")', async () => {
   const enclave = fakeEnclave();
-  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: false, care: { enclave: enclave.client } }));
-  await mount(runtime);
-  await setOnline(runtime);
+  await mountOnline({ native: false, care: { enclave: enclave.client } });
 
   await act(() => userEvent.click(page.getByRole("button", { name: "Page 4", exact: true })));
   await act(() => userEvent.click(page.getByRole("button", { name: /^Documents\b/ })));

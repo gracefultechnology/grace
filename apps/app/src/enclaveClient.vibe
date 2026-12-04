@@ -29,7 +29,7 @@ export type EnclaveAuditInput = {
   readonly sealBatch?: boolean
 }
 
-export error EnclaveRequestError {
+error EnclaveRequestError {
   readonly path: string
   readonly status: number
 }

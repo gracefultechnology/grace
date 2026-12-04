@@ -1,13 +1,9 @@
 // spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Answer a call"; spec/shared/calling.md, "Story: Help on the screen during a call"; spec/shared/calling.md, "Story: Keep the call while using the tablet"; spec/shared/calling.md, "Story: Someone asks to join"; spec/shared/calling.md, "Story: Get help from Grace Help"
 import { Alert, AppWindow, Avatar, Button, Dialog, DialogActions, DialogContent, DialogTitle, EmptyState, ListRow, PageHeading, PageText, Panel, SettingsSwitchRow, SignalBadge, StopSafeZonePill } from "@repo/ui";
 import { HeadphoneOff, Mic, MicOff, MonitorUp, PhoneOff, UserPlus, Video, VideoOff } from "lucide-react";
-import { type ComponentProps, useState } from "react";
+import { useState } from "react";
 import { type CarePlatformSnapshot, isRemoteStopPillVisible } from "./carePlatform.vibe";
-import { useCarePlatform, useCarePlatformActions, useWorkspaceActions, useWorkspaceSelector } from "./useApp.ts";
-
-type Covered = Pick<ComponentProps<"div">, "inert" | "aria-hidden">;
-
-const selectOnline = (w: { device: { connectivity: string } } | undefined) => w?.device.connectivity === "Online";
+import { type Covered, selectOnline, useCarePlatform, useCarePlatformActions, useWorkspaceActions, useWorkspaceSelector } from "./useApp.ts";
 
 function personLabel(snapshot: CarePlatformSnapshot, id: string): string {
   if (id === "graceHelp") return "Grace Help";

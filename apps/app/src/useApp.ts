@@ -883,7 +883,13 @@ export function useCarePlatformSelector<T>(
   return useStoreSelector(carePlatformStoreFor(useRuntime()), select, equals);
 }
 
-export type RunCareAction = ReturnType<typeof makeCarePlatformActions>["run"];
+export type Covered = Pick<import("react").ComponentProps<"div">, "inert" | "aria-hidden">;
+
+export const selectOnline = (w: { device: { connectivity: string } } | undefined) => w?.device.connectivity === "Online";
+
+export function useCarePlatform(): CarePlatformSnapshot {
+  return useCarePlatformSelector((snapshot) => snapshot);
+}
 
 export function useCarePlatformActions() {
   return carePlatformActionsFor(useRuntime());

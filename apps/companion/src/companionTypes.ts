@@ -1,5 +1,5 @@
 // spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"; spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"; spec/companion/servicesHub.md, "Story: OK what Margaret asked for from my phone, and see only what really happened"
-import type { CarePlanMode, DigestActor } from "../gen/companion__todayDigest.ts";
+import type { DigestActor } from "../gen/companion__todayDigest.ts";
 
 export type CaregiverRole = Exclude<DigestActor, "SeniorOwner" | "TabletHost" | "CloudRelay">;
 
@@ -70,7 +70,6 @@ export const NOT_CONNECTED = "Not connected to a household yet.";
 
 export const PRIMARY_ROLES = ["PrimaryCaregiver"] as const;
 export const EDITOR_ROLES = ["PrimaryCaregiver", "CaregiverEditor"] as const;
-export const FAMILY_ROLES = ["PrimaryCaregiver", "CaregiverEditor", "FamilyMember"] as const;
 export const ALL_CAREGIVER_ROLES = ["PrimaryCaregiver", "CaregiverEditor", "FamilyMember", "CareHelper"] as const;
 
 /** @throws {never} */
@@ -140,18 +139,6 @@ export function formatMinuteOfDay(minuteOfDay: number): string {
   const period = hour24 >= 12 ? "PM" : "AM";
   const hour12 = hour24 % 12 === 0 ? 12 : hour24 % 12;
   return `${hour12}:${String(minute).padStart(2, "0")} ${period}`;
-}
-
-/** @throws {never} */
-export function careModeLabel(mode: CarePlanMode): string {
-  switch (mode) {
-    case "Independent":
-      return "Independent";
-    case "Collaborative":
-      return "Together";
-    case "ManagedMemorySupport":
-      return "Managed";
-  }
 }
 
 /** @throws {never} */

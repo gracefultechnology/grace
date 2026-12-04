@@ -136,6 +136,12 @@ export function PairingFlow({
 
   const grants = grantLines(pairing.shownGrants).map((line) => personalizeGrantLine(line, pairing.firstName));
 
+  const cancelBtn = (
+    <Button variant="outline" size="md" className="min-h-12 rounded-full" onClick={() => void run((shell) => shell.cancelPairing())}>
+      Cancel
+    </Button>
+  );
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent closeLabel="Close pairing">
@@ -189,9 +195,7 @@ export function PairingFlow({
               >
                 Join
               </Button>
-              <Button variant="outline" size="md" className="min-h-12 rounded-full" onClick={() => void run((shell) => shell.cancelPairing())}>
-                Cancel
-              </Button>
+              {cancelBtn}
             </DialogActions>
           </div>
         ) : null}
@@ -225,9 +229,7 @@ export function PairingFlow({
               <Button variant="outline" size="md" className="min-h-12 rounded-full" onClick={() => void run((shell) => shell.skipPairingPhoto())}>
                 Later
               </Button>
-              <Button variant="outline" size="md" className="min-h-12 rounded-full" onClick={() => void run((shell) => shell.cancelPairing())}>
-                Cancel
-              </Button>
+              {cancelBtn}
             </DialogActions>
           </div>
         ) : null}
@@ -236,9 +238,7 @@ export function PairingFlow({
           <div className="flex flex-col gap-3">
             <Alert variant="info">Waiting for {pairing.firstName} to tap Yes on her tablet.</Alert>
             <DialogActions>
-              <Button variant="outline" size="md" className="min-h-12 rounded-full" onClick={() => void run((shell) => shell.cancelPairing())}>
-                Cancel
-              </Button>
+              {cancelBtn}
             </DialogActions>
           </div>
         ) : null}

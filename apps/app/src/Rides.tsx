@@ -2,12 +2,8 @@
 import type { ReturnMode, Ride, RidePhase } from "@repo/concierge";
 import { Alert, AppWindow, Button, EmptyState, ListRow, PageHeading, PageText, Panel, SignalBadge } from "@repo/ui";
 import { Car, Check, MapPin, WifiOff, X } from "lucide-react";
-import { type ComponentProps, useState } from "react";
-import { useCarePlatform, useCarePlatformActions, useWorkspaceSelector } from "./useApp.ts";
-
-type Covered = Pick<ComponentProps<"div">, "inert" | "aria-hidden">;
-
-const selectOnline = (w: { device: { connectivity: string } } | undefined) => w?.device.connectivity === "Online";
+import { useState } from "react";
+import { type Covered, selectOnline, useCarePlatform, useCarePlatformActions, useWorkspaceSelector } from "./useApp.ts";
 
 const savedPlaces = [
   { id: "clinic", name: "Main St Clinic", address: "214 Main Street", purpose: "MedicalAppointment" as const, fareCents: 1850 },

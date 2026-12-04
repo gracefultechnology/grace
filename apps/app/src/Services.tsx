@@ -3,13 +3,9 @@ import type { Category, JobPhase } from "@repo/concierge";
 import { homePaused, visitPaused } from "@repo/shared";
 import { Alert, AppWindow, Button, Input, ListRow, PageHeading, PageText, Panel, SignalBadge } from "@repo/ui";
 import { Check, MessageCircleHeart, ShieldAlert, WifiOff, Wrench } from "lucide-react";
-import { type ComponentProps, useState } from "react";
+import { useState } from "react";
 import { HazardChooserDialog } from "./HazardSheet.tsx";
-import { useCarePlatform, useCarePlatformActions, useWorkspaceSelector } from "./useApp.ts";
-
-type Covered = Pick<ComponentProps<"div">, "inert" | "aria-hidden">;
-
-const selectOnline = (w: { device: { connectivity: string } } | undefined) => w?.device.connectivity === "Online";
+import { type Covered, selectOnline, useCarePlatform, useCarePlatformActions, useWorkspaceSelector } from "./useApp.ts";
 
 const trades: readonly { readonly category: Category; readonly label: string; readonly defaultSummary: string; readonly quoteCents: number }[] = [
   { category: "Plumber", label: "Plumber", defaultSummary: "Leaky kitchen faucet", quoteCents: 14500 },

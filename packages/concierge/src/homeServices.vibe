@@ -1,12 +1,12 @@
 // spec/concierge/homeServices.md, "Story: Find and hire help"; spec/concierge/homeServices.md, "Only the person's own tap, or a caregiver's in the Companion, hires and releases the address"; spec/concierge/homeServices.md, "Story: Visit day"; spec/concierge/homeServices.md, "Story: A problem at home pauses other visits and keeps the job that fixes it"
-import type { Sender } from "../gen/_machine.ts"
 import { sentBy } from "./actors.auth.vibe"
+import type { Sender } from "../gen/_machine.ts"
 import {
-  type ScrubDecision,
-  type ZoneTwoRejected,
-  ZoneTwoScrubberService,
   detectPhiLeak,
   platformSentBy,
+  ZoneTwoScrubberService,
+  type ScrubDecision,
+  type ZoneTwoRejected,
 } from "@repo/platform"
 import {
   type Category,

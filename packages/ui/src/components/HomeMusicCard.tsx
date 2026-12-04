@@ -1,8 +1,8 @@
 import { useId, type ComponentProps } from "react";
 import { Pause, Play, Radio } from "lucide-react";
+import { CardSheen } from "../lib/CardSheen.tsx";
 import { cn, focusRing } from "../lib/cn.ts";
 import { Button } from "./Button.tsx";
-import { turnsNear } from "./launcherTurn.ts";
 
 export type HomeMusicCardProps = Omit<ComponentProps<"div">, "title" | "onClick"> & {
   /** The app's name, defaulting to `"Music"`. */
@@ -23,7 +23,6 @@ export type HomeMusicCardProps = Omit<ComponentProps<"div">, "title" | "onClick"
   compact?: boolean;
 };
 
-const still = "group-data-dragging/home:[animation-play-state:paused] group-data-turning/home:[animation-play-state:paused] group-data-offpage/card:[animation-play-state:paused]";
 
 /**
  * Home's Music launcher card: the one Home card that holds an inline Play / Pause control beside
@@ -55,9 +54,7 @@ export function HomeMusicCard({
       )}
       {...props}
     >
-      <span aria-hidden {...turnsNear} className={cn("pointer-events-none absolute inset-0 overflow-hidden rounded-card", turnsNear.className)}>
-        <span className={cn("absolute inset-0 animate-sheen-pan bg-gradient-sheen bg-size-[400%_100%] bg-position-[50%_0] bg-no-repeat motion-reduce:animate-none", still)} />
-      </span>
+      <CardSheen />
       <button
         type="button"
         aria-describedby={detail ? detailId : undefined}

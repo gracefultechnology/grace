@@ -197,6 +197,10 @@ function verifyAuditPage(anchorHashHex: string, afterSeq: number, records: reado
   return { ok: true, count: records.length, headHashHex: prevHashHex }
 }
 
+function isHouseholdAdmin(role: string): boolean {
+  return role === "SeniorOwner" || role === "PrimaryCaregiver"
+}
+
 export effect function handleAuditChain(url: URL, db: EnclaveDbClient, account: string) {
   const expectedRoot = url.searchParams.get("expectedRoot") ?? undefined
   const page = try parseAuditPage(url)
@@ -207,7 +211,7 @@ export effect function handleAuditChain(url: URL, db: EnclaveDbClient, account: 
     db,
     account,
     (caller, tx) => effect {
-      if (caller.actorRole !== "SeniorOwner" && caller.actorRole !== "PrimaryCaregiver") {
+      if (!isHouseholdAdmin(caller.actorRole)) {
         return try auditedDeny(tx, caller.householdId, "Auth", "audit.chain.role_denied", "AuditEnclaveService", 403, {
           error: "audit_chain_denied",
         })
@@ -392,7 +396,7 @@ export effect function handlePrivacyShred(
     db,
     account,
     (caller, tx) => effect {
-      if (caller.actorRole !== "SeniorOwner" && caller.actorRole !== "PrimaryCaregiver") {
+      if (!isHouseholdAdmin(caller.actorRole)) {
         return try auditedDeny(tx, caller.householdId, "Phi", "privacy.hdek.crypto_shred_role_denied", "AuditEnclaveService", 403, {
           error: "privacy_shred_forbidden",
           actorRole: caller.actorRole,

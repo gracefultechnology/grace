@@ -79,6 +79,18 @@ export function CoSignSheet({
     });
   };
 
+  const runAndClose = (action: Parameters<typeof run>[0]) => {
+    void run(action).then((exit) => {
+      if (Exit.isSuccess(exit)) onClose();
+    });
+  };
+  const callHerBtn = (
+    <Button variant="outline" size="md" className="min-h-12 rounded-full text-control font-bold" onClick={callHer}>
+      <Video aria-hidden size={18} />
+      Video call {nameForHer}
+    </Button>
+  );
+
   if (target.kind === "ride") {
     const ride = rides.rides.find((item) => item.id === target.id);
     if (!ride) return null;
@@ -108,21 +120,10 @@ export function CoSignSheet({
             approveLabel="Approve"
             declineLabel="Not now"
             pending={status !== "NeedsYourOk"}
-            onApprove={() => {
-              void run((shell) => shell.approveRide(ride.id)).then((exit) => {
-                if (Exit.isSuccess(exit)) onClose();
-              });
-            }}
-            onDecline={() => {
-              void run((shell) => shell.declineRide(ride.id)).then((exit) => {
-                if (Exit.isSuccess(exit)) onClose();
-              });
-            }}
+            onApprove={() => runAndClose((shell) => shell.approveRide(ride.id))}
+            onDecline={() => runAndClose((shell) => shell.declineRide(ride.id))}
           />
-          <Button variant="outline" size="md" className="min-h-12 rounded-full text-control font-bold" onClick={callHer}>
-            <Video aria-hidden size={18} />
-            Video call {nameForHer}
-          </Button>
+          {callHerBtn}
         </DialogContent>
       </Dialog>
     );
@@ -155,21 +156,10 @@ export function CoSignSheet({
             approveLabel="Approve"
             declineLabel="Not now"
             pending={status !== "NeedsYourOk"}
-            onApprove={() => {
-              void run((shell) => shell.approveOrder(order.id)).then((exit) => {
-                if (Exit.isSuccess(exit)) onClose();
-              });
-            }}
-            onDecline={() => {
-              void run((shell) => shell.declineOrder(order.id)).then((exit) => {
-                if (Exit.isSuccess(exit)) onClose();
-              });
-            }}
+            onApprove={() => runAndClose((shell) => shell.approveOrder(order.id))}
+            onDecline={() => runAndClose((shell) => shell.declineOrder(order.id))}
           />
-          <Button variant="outline" size="md" className="min-h-12 rounded-full text-control font-bold" onClick={callHer}>
-            <Video aria-hidden size={18} />
-            Video call {nameForHer}
-          </Button>
+          {callHerBtn}
         </DialogContent>
       </Dialog>
     );
@@ -206,21 +196,10 @@ export function CoSignSheet({
             approveLabel="Approve"
             declineLabel="Not now"
             pending={status !== "NeedsYourOk" && job.phase !== "PricesReady"}
-            onApprove={() => {
-              void run((shell) => shell.approveHire(job.id, proId)).then((exit) => {
-                if (Exit.isSuccess(exit)) onClose();
-              });
-            }}
-            onDecline={() => {
-              void run((shell) => shell.declineHire(job.id)).then((exit) => {
-                if (Exit.isSuccess(exit)) onClose();
-              });
-            }}
+            onApprove={() => runAndClose((shell) => shell.approveHire(job.id, proId))}
+            onDecline={() => runAndClose((shell) => shell.declineHire(job.id))}
           />
-          <Button variant="outline" size="md" className="min-h-12 rounded-full text-control font-bold" onClick={callHer}>
-            <Video aria-hidden size={18} />
-            Video call {nameForHer}
-          </Button>
+          {callHerBtn}
         </DialogContent>
       </Dialog>
     );

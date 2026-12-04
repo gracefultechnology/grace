@@ -8,7 +8,7 @@ import { type AccountBridge } from "./accountPlugin.ts"
 import { completion, FileCatalog as Catalog, FileEntry as Entry, fileId, FileLease as Lease, FileStorage, filesAccount, accountRefreshes, Preview, savedFile, type Origin } from "./files.vibe"
 
 const importId = fileId
-export const libraryOnScreen = (surface: string) => surface === "Photos" || surface === "Documents"
+const libraryOnScreen = (surface: string) => surface === "Photos" || surface === "Documents"
 schema AttachmentImport { id?: importId }
 
 type Closed = { kind: "out" | "signedOut" | "opening" | "unavailable" | "unsupported" }

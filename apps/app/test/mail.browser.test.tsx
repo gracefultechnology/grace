@@ -505,26 +505,24 @@ it("See all my email in one place", async () => {
   await expect.element(page.getByText(/^From Main St Clinic · Saved /)).toBeVisible();
   await click(page.getByRole("button", { name: "Close Documents" }));
   await click(page.getByRole("button", { name: "Page 3", exact: true }));
-  await click(page.getByRole("button", { name: /^Photos/ }));
-  await click(piano);
   const share = page.getByRole("button", { name: "Share" });
   const recipients = page.getByRole("heading", { name: "Who is it to?" });
-  await expect.element(share).toBeVisible();
-  await click(share);
-  await click(page.getByRole("button", { name: "Email it to someone else" }));
-  // spec/app/mailboxes.md, "Writing starts at Who is it to?, and Cc and Bcc show once opened or used"
-  await expect.element(recipients).toBeVisible();
+  const openPhotoEmailCompose = async () => {
+    await click(page.getByRole("button", { name: /^Photos/ }));
+    await click(piano);
+    await expect.element(share).toBeVisible();
+    await click(share);
+    await click(page.getByRole("button", { name: "Email it to someone else" }));
+    // spec/app/mailboxes.md, "Writing starts at Who is it to?, and Cc and Bcc show once opened or used"
+    await expect.element(recipients).toBeVisible();
+  };
+  await openPhotoEmailCompose();
   await click(page.getByRole("button", { name: "Back to Inbox" }));
   await expect.element(page.getByText("Email discarded")).toBeVisible();
   await expect.element(row("Inbox")).toHaveAttribute("aria-current", "page");
   await click(page.getByRole("button", { name: "Close Email" }));
   await click(page.getByRole("button", { name: "Page 3", exact: true }));
-  await click(page.getByRole("button", { name: /^Photos/ }));
-  await click(piano);
-  await expect.element(share).toBeVisible();
-  await click(share);
-  await click(page.getByRole("button", { name: "Email it to someone else" }));
-  await expect.element(recipients).toBeVisible();
+  await openPhotoEmailCompose();
   await click(page.getByRole("button", { name: "Susan" }));
   await expect.element(subject()).toHaveValue("A photo");
   await expect.element(page.getByRole("img", { name: "Piano.png" })).toBeVisible();

@@ -357,20 +357,14 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
     ).json()) as { readonly cancelled: boolean };
     expect(lyftCancel.cancelled).toBe(true);
 
-    const groc1 = (await (
-      await fetch(`${emulators.grocery.origin}/v1/orders`, {
+    const postGroceryOrder = () =>
+      fetch(`${emulators.grocery.origin}/v1/orders`, {
         method: "POST",
         headers: { ...auth, "Idempotency-Key": "idem-groc-1" },
         body: JSON.stringify({ merchant: "Whole Foods", totalCents: 4820 }),
-      })
-    ).json()) as { readonly order_id: string };
-    const groc2 = (await (
-      await fetch(`${emulators.grocery.origin}/v1/orders`, {
-        method: "POST",
-        headers: { ...auth, "Idempotency-Key": "idem-groc-1" },
-        body: JSON.stringify({ merchant: "Whole Foods", totalCents: 4820 }),
-      })
-    ).json()) as { readonly order_id: string; readonly idempotentReplay: boolean };
+      }).then((r) => r.json());
+    const groc1 = (await postGroceryOrder()) as { readonly order_id: string };
+    const groc2 = (await postGroceryOrder()) as { readonly order_id: string; readonly idempotentReplay: boolean };
     expect(groc2.order_id).toBe(groc1.order_id);
     expect(groc2.idempotentReplay).toBe(true);
 

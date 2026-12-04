@@ -2,12 +2,12 @@ import {
   asNumber,
   asRecord,
   asString,
-  bearerToken,
   createEmulatorServer,
   sendJson,
   type EmulatorOptions,
   type RunningEmulator,
 } from "vibestack/emulate";
+import { checkOptionalBearer, readIdempotencyKey, replayIdempotentRecord } from "./shared.ts";
 
 export interface GroceryOrderRecord {
   readonly order_id: string;
@@ -44,8 +44,7 @@ export async function createGroceryEmulator(
       byIdempotencyKey: {},
     }),
     onRequest: (req, res, ctx) => {
-      if (requireAuth && !bearerToken(req.headers)) {
-        sendJson(res, 401, { error: "unauthorized", message: "Bearer token required" });
+      if (!checkOptionalBearer(req, res, requireAuth, { error: "unauthorized", message: "Bearer token required" })) {
         return;
       }
       const state = ctx.getState();
@@ -56,17 +55,9 @@ export async function createGroceryEmulator(
       }
 
       if (req.method === "POST" && req.pathname === "/v1/orders") {
-        const idempotencyHeader = req.headers["idempotency-key"];
-        const idempotencyKey = typeof idempotencyHeader === "string" && idempotencyHeader.trim() !== ""
-          ? idempotencyHeader.trim()
-          : undefined;
-        const existingId = idempotencyKey ? state.byIdempotencyKey[idempotencyKey] : undefined;
-        if (existingId) {
-          const existing = state.orders[existingId];
-          if (existing) {
-            sendJson(res, 200, { ...existing, idempotentReplay: true });
-            return;
-          }
+        const idempotencyKey = readIdempotencyKey(req);
+        if (replayIdempotentRecord(res, idempotencyKey, state.byIdempotencyKey, state.orders)) {
+          return;
         }
         const body = asRecord(req.body) ?? {};
         state.seq += 1;

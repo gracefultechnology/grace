@@ -51,7 +51,7 @@ import { wellnessHandlers } from "./care/wellness.vibe"
 import { createEnclaveClient, type EnclaveSyncClient } from "./enclaveClient.vibe"
 import type { PrivateViewPlugin } from "./surfacePlugin.ts"
 
-export type { CarePlatformSnapshot, CareServiceSurface, RemoteHelpRequest, TabletReminder, NewReminderInput }
+export type { CarePlatformSnapshot, CareServiceSurface, RemoteHelpRequest, NewReminderInput }
 export { isRemoteSessionStoppable, isRemoteStopPillVisible } from "./care/remote.vibe"
 
 export type CareBoundary = {

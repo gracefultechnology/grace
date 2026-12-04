@@ -430,7 +430,6 @@
         "!.claude/worktrees/**",
         "!.muse/worktrees/**",
         "!**/{node_modules,dist,.vibe,.cache,.spec-cache,.turbo,.alchemy,.wrangler,generated,storybook-static,__traces__}/**",
-        "!apps/companion/{ios,android}/**",
         "!{apps,packages,vibestack/studio,vibestack/examples}/**/gen/**"
       ],
       "outputs": []

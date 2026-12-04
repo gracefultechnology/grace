@@ -33,14 +33,14 @@ function screenKindOf(state: Workspace): ScreenKind {
   return "OrdinaryScreen"
 }
 
-export effect function applyRemoteRedaction(privacy: PrivateViewPlugin | undefined, active: boolean) {
+effect function applyRemoteRedaction(privacy: PrivateViewPlugin | undefined, active: boolean) {
   if (privacy !== undefined) {
     timeout(tryPromise(() => privacy.protect({ view: "remoteRedacted", active })), "2 seconds") catch effect (error) =>
       try logWarning("Remote screen redaction change failed", error)
   }
 }
 
-export effect function executeKillSwitch(
+effect function executeKillSwitch(
   remote: CallingService.Shape,
   gate: Semaphore.Semaphore,
   scope: Scope.Scope,

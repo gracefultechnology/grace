@@ -1,4 +1,5 @@
 import { useId, type ComponentProps, type ReactNode } from "react";
+import { CardSheen } from "../lib/CardSheen.tsx";
 import { cn, focusRing } from "../lib/cn.ts";
 import { turnsNear } from "./launcherTurn.ts";
 
@@ -26,7 +27,6 @@ const heads = {
   medium: { head: "top-[22px] left-[26px]", title: "text-title-sm leading-8", body: "inset-x-[22px] top-[100px] bottom-[22px]" },
 };
 
-const still = "group-data-dragging/home:[animation-play-state:paused] group-data-turning/home:[animation-play-state:paused] group-data-offpage/card:[animation-play-state:paused]";
 
 /**
  * A Home launcher card: clear glass that opens its app, with the app's name, a status line and a preview of what is
@@ -53,9 +53,7 @@ export function LauncherCard({ title, status, size = "large", art, compact = fal
       )}
       {...props}
     >
-      <span aria-hidden {...turnsNear} className={cn("pointer-events-none absolute inset-0 overflow-hidden rounded-card", turnsNear.className)}>
-        <span className={cn("absolute inset-0 animate-sheen-pan bg-gradient-sheen bg-size-[400%_100%] bg-position-[50%_0] bg-no-repeat motion-reduce:animate-none", still)} />
-      </span>
+      <CardSheen />
       {art ? <span {...turnsNear} className={cn("absolute", compact ? "top-2 right-2" : "-top-[34px] -right-5", turnsNear.className)}>{art}</span> : null}
       <span className={cn("absolute", head.head, headClassName)}>
         <span className={cn("block font-bold", head.title, titleClassName)}>{title}</span>

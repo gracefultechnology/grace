@@ -285,16 +285,20 @@ it(`Interactive Home Needs you rows handle hazards, co-sign approval and Now car
   expect(deliveries.orders[0]?.coSignedBy).toBe("CaregiverInCompanion");
 });
 
-it(`Video call and screen help flow switches to Screen, points, takes control and stops sharing (spec/companion/index.md, "Story: Be in a call with Margaret from my phone")`, async () => {
+async function mountAsMargaret() {
   const runtime = await mountCompanion({
     bridge: permissiveNativeBridge(),
     session: connectedAs("PrimaryCaregiver"),
     enclaveLayer: acceptingEnclave,
   });
-
   await runtime.runPromise(
     Effect.flatMap(TodayDigestMachine, (m) => m.send({ type: "renameSeniorProfile", nextName: "Margaret" }, sentBy("SeniorOwner"))),
   );
+  return runtime;
+}
+
+it(`Video call and screen help flow switches to Screen, points, takes control and stops sharing (spec/companion/index.md, "Story: Be in a call with Margaret from my phone")`, async () => {
+  const runtime = await mountAsMargaret();
   await page.getByRole("button", { name: "Video call Margaret" }).click();
   await runtime.runPromise(
     Effect.flatMap(CallingMachine, (m) =>
@@ -317,15 +321,7 @@ it(`Video call and screen help flow switches to Screen, points, takes control an
 });
 
 it(`People My page manages Care Circle, Services, Spending limits, Notifications and Media sharing (spec/companion/servicesHub.md, "Story: See Margaret's services and my spending limits on My page"; spec/companion/notifications.md, "Story: Get a push only when something needs me, and never her private details"; spec/companion/index.md, "Story: Send photos, stations and shows to Margaret")`, async () => {
-  const runtime = await mountCompanion({
-    bridge: permissiveNativeBridge(),
-    session: connectedAs("PrimaryCaregiver"),
-    enclaveLayer: acceptingEnclave,
-  });
-
-  await runtime.runPromise(
-    Effect.flatMap(TodayDigestMachine, (m) => m.send({ type: "renameSeniorProfile", nextName: "Margaret" }, sentBy("SeniorOwner"))),
-  );
+  await mountAsMargaret();
   await page.getByRole("button", { name: "Send to Margaret" }).click();
   await userEvent.type(page.getByLabelText("Photo or clip caption"), "Garden roses");
   await page.getByRole("button", { name: "Send to Margaret" }).last().click();

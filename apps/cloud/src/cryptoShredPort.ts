@@ -17,10 +17,10 @@ export interface HttpCryptoShredPort {
 const DEFAULT_SHRED_TIMEOUT_MS = 8_000
 
 function parseAllowedOrigin(raw: string | undefined): URL | undefined {
-  const trimmed = raw?.trim() ?? ""
-  if (trimmed === "") return undefined
-  const parsed = URL.parse(trimmed)
-  return parsed !== null && isAllowedProviderUrl(parsed) ? parsed : undefined
+  const origin = raw?.trim()
+  if (!origin) return undefined
+  const url = URL.parse(origin)
+  return url && isAllowedProviderUrl(url) ? url : undefined
 }
 
 /** @throws {never} */

@@ -21,6 +21,22 @@ import { ALL_CAREGIVER_ROLES, memberIdForRole, type HouseholdSession } from "../
 import type { EnclaveClient } from "../enclaveClient.vibe"
 import { actorFor, ensureAllowed } from "./session.vibe"
 
+effect function syncCallsHerIfGiven(
+  session: HouseholdSession,
+  circle: CareCircleMachine.Shape,
+  enclave: EnclaveClient.Shape,
+  callsHerWord?: string,
+) {
+  const trimmedWord = callsHerWord?.trim() ?? ""
+  if (trimmedWord === "" || session.kind !== "Connected") return
+  const memberId = memberIdForRole(session.role)
+  const by = try actorFor(session, "circle", ALL_CAREGIVER_ROLES)
+  if (canChooseCallsHer(try circle.get(), memberId, trimmedWord, by)) {
+    try enclave.syncCircleAction({ action: "chooseCallsHer", memberId, word: trimmedWord })
+    try circle.send({ type: "chooseCallsHer", memberId, word: trimmedWord }, by)
+  }
+}
+
 export function makePairingActions(
   session: HouseholdSession,
   pairing: PairingMachine.Shape,
@@ -85,15 +101,7 @@ export function makePairingActions(
     },
     effect finishPairingNotifications(granted: boolean, callsHerWord?: string) {
       const current = try pairing.get()
-      const trimmedWord = callsHerWord?.trim() ?? ""
-      if (trimmedWord !== "" && session.kind === "Connected") {
-        const memberId = memberIdForRole(session.role)
-        const by = try actorFor(session, "circle", ALL_CAREGIVER_ROLES)
-        if (canChooseCallsHer(try circle.get(), memberId, trimmedWord, by)) {
-          try enclave.syncCircleAction({ action: "chooseCallsHer", memberId, word: trimmedWord })
-          try circle.send({ type: "chooseCallsHer", memberId, word: trimmedWord }, by)
-        }
-      }
+      try syncCallsHerIfGiven(session, circle, enclave, callsHerWord)
       try ensureAllowed(
         canNotificationsAnswered(current, granted, "PhoneOs"),
         "Finish waiting for her yes first.",
@@ -103,15 +111,7 @@ export function makePairingActions(
     },
     effect skipPairingNotifications(callsHerWord?: string) {
       const current = try pairing.get()
-      const trimmedWord = callsHerWord?.trim() ?? ""
-      if (trimmedWord !== "" && session.kind === "Connected") {
-        const memberId = memberIdForRole(session.role)
-        const by = try actorFor(session, "circle", ALL_CAREGIVER_ROLES)
-        if (canChooseCallsHer(try circle.get(), memberId, trimmedWord, by)) {
-          try enclave.syncCircleAction({ action: "chooseCallsHer", memberId, word: trimmedWord })
-          try circle.send({ type: "chooseCallsHer", memberId, word: trimmedWord }, by)
-        }
-      }
+      try syncCallsHerIfGiven(session, circle, enclave, callsHerWord)
       try ensureAllowed(canSkipNotifications(current, "CaregiverTap"), "Finish waiting for her yes first.")
       try pairing.send({ type: "skipNotifications" }, sentBy("CaregiverTap"))
     },
