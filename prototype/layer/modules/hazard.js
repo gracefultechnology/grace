@@ -15,7 +15,8 @@ const KINDS = {
 const LETTING = 'I’m letting Susan know.';
 const RECEIPT = 'Susan’s phone got your message.';
 const NOT_REACHED = 'I couldn’t reach Susan. Please call her from a phone.';
-const NO_INTERNET = 'I can’t reach Susan without the internet. Please call her from a phone.';
+const NO_INTERNET = 'There’s no internet, so I can’t reach Susan. Call her from your phone.';
+const URGENT_OFFLINE = 'I can’t call for help from this tablet, and there’s no internet to reach Susan. Please use your phone now.';
 const BACK_ONLINE = 'The internet is back. Susan’s phone has your message now.';
 const CHOOSE_ONLINE = 'Grace tells Susan right away.';
 const CHOOSE_OFFLINE = 'There’s no internet, so Grace can’t reach Susan. Call her from your phone.';
@@ -43,7 +44,7 @@ const askedWhich = () => {
   return !!last && last.role === 'assistant' && last.content.includes(WHICH_HELP);
 };
 const kindOf = (text) => URGENT.test(text) || (askedWhich() && !SAYS_TABLET.test(text) && SAYS_HURT.test(text)) ? 'urgent' : !SAID.test(text) ? null : /gas/i.test(text) ? 'gas' : /water|flood/i.test(text) ? 'water' : 'smoke';
-const replyOf = (kind) => `${KINDS[kind].act} ${X.online ? LETTING : NO_INTERNET}`;
+const replyOf = (kind) => X.online ? `${KINDS[kind].act} ${LETTING}` : kind === 'urgent' ? URGENT_OFFLINE : `${KINDS[kind].act} ${NO_INTERNET}`;
 const RELAY_WORDS = { delivered: RECEIPT, sending: 'I’m still sending it to Susan.', failed: NOT_REACHED };
 
 function safetyAnswer() {
@@ -58,7 +59,7 @@ function susanAnswer() {
 
 function fixedAnswer(text) {
   if (BARE_HELP.test(text)) return [WHICH_HELP, [HURT, WITH_TABLET]];
-  if (TABLET_HELP.test(text) || text.trim().replace(/[.!]$/, '').toLowerCase() === WITH_TABLET.toLowerCase() || (askedWhich() && SAYS_TABLET.test(text))) return [TABLET_REPLY, ['Video call Grace Help', 'Video call Susan']];
+  if (X.online && (TABLET_HELP.test(text) || text.trim().replace(/[.!]$/, '').toLowerCase() === WITH_TABLET.toLowerCase() || (askedWhich() && SAYS_TABLET.test(text)))) return [TABLET_REPLY, ['Video call Grace Help', 'Video call Susan']];
   if (!hazard.kind || !KINDS[hazard.kind].atHome) return null;
   if (ASKS_SAFE.test(text)) return [safetyAnswer()];
   if (ASKS_SUSAN.test(text)) return [susanAnswer()];
@@ -94,6 +95,10 @@ function answer(kind, words) {
 
 function settle(attempt) {
   if (hazard.attempt !== attempt || hazard.relay !== 'sending') return;
+  if (S.user || (S.queue || []).length) {
+    setTimeout(() => settle(attempt), RELAY_MS / 2);
+    return;
+  }
   hazard.relay = X.online ? 'delivered' : 'failed';
   const kind = KINDS[hazard.kind];
   const delivered = hazard.relay === 'delivered';
@@ -129,6 +134,7 @@ function report(kind, words) {
 
 function send(attempt) {
   hazard.relay = 'sending';
+  hazard.sentAt = minutesNow();
   const services = LAYER.need('services');
   if (services && services.onHazard) services.onHazard(KINDS[hazard.kind].fixingTrade);
   setTimeout(() => settle(attempt), RELAY_MS);
@@ -145,15 +151,19 @@ LAYER.hook('ask', (original) => (text, isEvent) => {
     G.render();
     return;
   }
-  if (isEvent || !X.online) return original(text, isEvent);
+  if (isEvent || !X.online || !answerTyped(text)) return original(text, isEvent);
+  G.render();
+});
+
+function answerTyped(text) {
   const kind = kindOf(String(text));
   const fixed = kind ? null : fixedAnswer(String(text));
-  if (!kind && !fixed) return original(text, isEvent);
+  if (!kind && !fixed) return false;
   S.history.push({ role: 'user', content: String(text) });
   if (kind) answer(kind, kind !== 'urgent' || URGENT.test(String(text)) ? text : HURT);
   else graceSays(fixed[0], fixed[1]);
-  G.render();
-});
+  return true;
+}
 
 LAYER.hook('axRender', (original) => () => {
   if (X.online && hazard.kind && hazard.relay === 'failed' && !hazard.handled) {
@@ -237,11 +247,13 @@ LAYER.provide('needs:hazard', () => {
   const buttons = hazard.confirming
     ? [['Yes, mark handled', 'gx-cmp-hz-handled', 0], ['Keep it', 'gx-cmp-hz-keep', 0]]
     : [['Mark handled', 'gx-cmp-hz-handled', 0]];
-  const detail = hazard.confirming && kind.atHome ? 'Only do this once someone has checked the house.' : hazard.earlier ? `${tLab(hazard.at)} · Earlier: “${hazard.earlier.words}” · ${tLab(hazard.earlier.at)}` : `${tLab(hazard.at)} · ${hazard.resent ? `sent when ${LAYER.herPossessive()} internet came back · ` : ''}${kind.said}`;
+  const detail = hazard.confirming && kind.atHome ? 'Only do this once someone has checked the house.' : hazard.earlier ? `${tLab(hazard.at)} · Earlier: “${hazard.earlier.words}” · ${tLab(hazard.earlier.at)}` : `${tLab(hazard.at)} · ${hazard.resent ? `sent at ${tLab(hazard.sentAt)} when ${LAYER.herPossessive()} tablet came back online · ` : ''}${kind.said}`;
   return [{ id: 'hazard', kind: 'hazard', icon: kind.icon, action: hazard.confirming ? null : [`Video call ${LAYER.her()}`, 'cp-call'], urgent: true, buttons, title: kind.title(LAYER.her(), hazard.kind === 'urgent' ? hazard.words : null), at: hazard.at, detail, art: axi(kind.icon, 24, 2) }];
 });
 
 LAYER.provide('hazard', {
+  answerTyped,
+  kindOf: (text) => kindOf(String(text)) || (fixedAnswer(String(text)) ? 'fixed' : null),
   active: atHome,
   kind: () => atHome() ? hazard.kind : null,
   fixingTrade: () => atHome() ? KINDS[hazard.kind].fixingTrade : null,

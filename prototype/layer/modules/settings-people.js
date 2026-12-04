@@ -42,8 +42,8 @@ function listPage() {
   const { members, invites } = circle();
   if (!members.length && !invites.length) return `<div class="gx-people"><div class="a-panel gx-people-empty"><div class="a-ttl">No one helps yet</div><div class="a-sub">Susan adds people from her phone.</div></div></div>`;
   const rows = members.map((name) => (helpers.includes(name)
-    ? `<div class="a-row" data-ax="gx-people-open:${esc(name)}" data-t="person-${esc(name)}">${api.avatarOf(name, 64)}<div><div class="a-ttl">${esc(name)}</div><div class="a-sub">${esc(api.levelOf(name).name)}</div></div><span class="chev">${axi('chevR', 26, 2.2)}</span></div>`
-    : `<div class="a-row" data-t="person-${esc(name)}">${api.avatarOf(name, 64)}<div><div class="a-ttl">${esc(name)}</div><div class="a-sub">${esc(api.levelOf(name).name)}</div></div></div>`)).join('');
+    ? `<div class="a-row" data-ax="gx-people-open:${esc(name)}" data-t="person-${esc(name)}">${api.avatarOf(name, 64)}<div><div class="a-ttl">${esc(name)}</div><div class="a-sub">${esc(api.summaryOf(name))}</div></div><span class="chev">${axi('chevR', 26, 2.2)}</span></div>`
+    : `<div class="a-row" data-t="person-${esc(name)}">${api.avatarOf(name, 64)}<div><div class="a-ttl">${esc(name)}</div><div class="a-sub">${esc(api.summaryOf(name))}</div></div></div>`)).join('');
   const waiting = invites.map((name) => `<div class="a-row" data-t="person-${esc(name)}">${LAYER.avatar(name, 64)}<div><div class="a-ttl">${esc(name)}</div><div class="a-sub">Invited by Susan · not joined yet</div></div></div>`).join('');
   return `<div class="gx-people">${rows}${waiting}<div class="a-s gx-people-gap">To add someone, ask Susan. She adds people from her phone.</div></div>`;
 }

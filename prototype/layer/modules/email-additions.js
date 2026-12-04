@@ -16,6 +16,12 @@ if (!X.mail.items.some((mail) => mail.id === CHASE_EMAIL.id)) {
   X.mail.items.splice(afterClinic || X.mail.items.length, 0, CHASE_EMAIL);
 }
 
+const recitalMail = X.mail.items.find((mail) => mail.id === 'susan');
+const recitalPhotos = X.files.photos.filter((photo) => /Lily’s recital/.test(photo.from || '')).map((photo) => photo.k);
+if (recitalMail && recitalPhotos.length) recitalMail.photos = recitalPhotos;
+const groupOf = (mail) => `From ${mail.from}${/^Photos from (.+)$/.test(mail.subj) ? ` · ${/^Photos from (.+)$/.exec(mail.subj)[1]}` : ''}`;
+const unsaved = (mail) => (mail.photos || []).filter((key) => !X.files.photos.some((photo) => photo.k === key));
+
 const nextTenth = () => {
   const date = new Date(D0);
   if (date.getDate() > 10) date.setMonth(date.getMonth() + 1);
@@ -36,7 +42,7 @@ function calendarRow(mailId) {
   const link = APPOINTMENT_EMAILS[mailId];
   const event = eventOf(link.eventId);
   if (event && !event.draft) {
-    return `<div class="a-row" role="button" tabindex="0" data-ax="gx-mail-event:${event.id}" data-t="incal" style="min-height:76px;max-width:760px;margin:0 0 18px;cursor:pointer"><span style="display:flex;color:var(--gx-primary)">${axi('cal', 28, 2.2)}</span><span class="a-ttl" style="font-size:22px">In your calendar · ${esc(whenOf(event))}</span><span class="chev">${axi('chevR', 26, 2.2)}</span></div>`;
+    return `<div class="a-row" role="button" tabindex="0" data-ax="gx-mail-event:${event.id}" data-t="incal" style="min-height:76px;max-width:760px;margin:0 0 18px;cursor:pointer"><span style="display:flex;color:var(--gx-primary)">${axi('cal', 28, 2.2)}</span><span class="a-ttl" style="font-size:22px">On your calendar · ${esc(whenOf(event))}</span><span class="chev">${axi('chevR', 26, 2.2)}</span></div>`;
   }
   if (event && event.draft) {
     return `<div class="a-row" role="group" data-t="incal" style="min-height:76px;max-width:880px;margin:0 0 18px;gap:16px"><span style="display:flex;color:var(--gx-lavender)">${axi('cal', 28, 2.2)}</span><span class="a-ttl" style="font-size:22px;flex:1">Not in your calendar yet. Add it?</span><button class="a-btn prom" data-ax="gx-mail-draft:add" data-t="draft-add" data-final>Yes, add it</button><button class="a-btn" data-ax="gx-mail-draft:cancel" data-t="draft-cancel">No, leave it</button></div>`;
@@ -99,9 +105,26 @@ LAYER.hook('mailView', (original) => () => {
   if (rendering) moveHeld('outbox', HELD);
   if (S.view !== 'email') return html;
   relabelHeader();
-  const relabelled = holdUntilSignedIn(html.replace('data-ax="saveall" data-t="saveall">', 'data-ax="gx-mail-save-all" data-t="saveall">').replace('Save all to Files', 'Save all to Photos'));
+  const reading = X.mail.items.find((item) => item.id === X.mail.read);
+  const saved = reading && reading.photos && !unsaved(reading).length;
+  const relabelled = holdUntilSignedIn(html.replace('data-ax="saveall" data-t="saveall">', `data-ax="${saved ? 'gx-mail-open-photos' : 'gx-mail-save-all'}" data-t="saveall">`).replace('Save all to Files', saved ? 'In Photos' : 'Save all to Photos'));
   return X.mail.read && !X.mail.compose && !X.mail.viewer && !X.mail.pdf ? readerAdditions(relabelled) : relabelled;
 });
+
+addEventListener('click', (event) => {
+  if (!event.target.closest('#apg [data-ax="send"], #apg [data-ax="gx-mail-send-held"]') || !X.mail.compose || !X.mail.compose.to) return;
+  const { to } = X.mail.compose;
+  const before = X.mail.items.length;
+  setTimeout(() => {
+    const sent = X.mail.items.length > before ? X.mail.items[X.mail.items.length - 1] : null;
+    if (!sent || sent.from !== to) return;
+    const service = (accountOf(sent.acct) || { name: 'Gmail' }).name;
+    const said = sent.gxWaitsFor ? `Your email to ${to} isn’t sent yet. ${sent.gxWaitsFor} needs you to sign in again.` : sent.folder === 'sent' ? `${service} says your email to ${to} was sent.` : `Your email to ${to} is waiting in the Outbox. It will go when the internet is back.`;
+    if (S.open) LAYER.grace(said);
+    else S.log.push({ user: null, note: null, text: said });
+    G.render();
+  });
+}, true);
 
 let heldId = 0;
 LAYER.act('mail-send-held', () => {
@@ -153,7 +176,7 @@ LAYER.hook('axState', (original) => function () {
   const extra = [];
   if (mail && APPOINTMENT_EMAILS[mail.id]) {
     const event = eventOf(APPOINTMENT_EMAILS[mail.id].eventId);
-    extra.push(event && !event.draft ? `Under the subject: “In your calendar · ${whenOf(event)}” (target incal; tapping it opens the event).` : event ? 'Under the subject: a draft of this appointment is waiting for her yes.' : 'Under the subject: an “Add to calendar” button (target addcal).');
+    extra.push(event && !event.draft ? `Under the subject: “On your calendar · ${whenOf(event)}” (target incal; tapping it opens the event).` : event ? 'Under the subject: a draft of this appointment is waiting for her yes.' : 'Under the subject: an “Add to calendar” button (target addcal).');
   }
   if (mail && mail.id === CHASE_EMAIL.id) {
     const bill = LAYER.need('chaseBill');
@@ -165,15 +188,19 @@ LAYER.hook('axState', (original) => function () {
 LAYER.act('mail-save-all', () => {
   const mail = X.mail.items.find((item) => item.id === X.mail.read);
   if (!mail || !mail.photos) return;
-  mail.photos.forEach((key) => G.fSave('photo', { k: key, from: `From ${mail.from}` }));
-  LAYER.tell({ t: `${mail.photos.length} photos saved to Photos` });
+  const fresh = unsaved(mail);
+  fresh.forEach((key) => G.fSave('photo', { k: key, from: groupOf(mail) }));
+  LAYER.tell({ t: `${fresh.length} new ${fresh.length === 1 ? 'photo' : 'photos'} saved to Photos` });
+});
+LAYER.act('mail-open-photos', () => {
+  LAYER.open('photos');
   return false;
 });
 LAYER.act('mail-save-photo', () => {
   const viewer = X.mail.viewer;
   const mail = viewer && X.mail.items.find((item) => item.id === viewer.id);
   if (!mail) return;
-  G.fSave('photo', { k: mail.photos[viewer.i], from: `From ${mail.from}` });
+  G.fSave('photo', { k: mail.photos[viewer.i], from: groupOf(mail) });
   LAYER.tell({ t: 'Saved to Photos' });
   return false;
 });
@@ -306,4 +333,4 @@ LAYER.canned((lower) => {
   return null;
 });
 
-LAYER.rule('email', 'In an email about an appointment, a row under the subject says “In your calendar · …” (target incal), or there is an “Add to calendar” button (target addcal) that makes a draft for her yes. Never add it without her yes. A bill email shows “Help me pay this bill” (target paybill); point at it, never pay. Saving photos goes to Photos and saving a paper goes to Documents.');
+LAYER.rule('email', 'In an email about an appointment, a row under the subject says “On your calendar · …” (target incal), or there is an “Add to calendar” button (target addcal) that makes a draft for her yes. Never add it without her yes. A bill email shows “Help me pay this bill” (target paybill); point at it, never pay. Saving photos goes to Photos and saving a paper goes to Documents.');

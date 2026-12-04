@@ -396,7 +396,7 @@ LAYER.apply('say', (value, out) => {
 
 LAYER.protect(() => S.view === 'browser' && (['pay', 'review'].includes(S.page) || (S.kb === 'site' && S.kbField === 'password') || !!(activePage() && activePage().isProtected)));
 
-LAYER.rule('browser', 'You never tap a website’s final button (Submit payment, Place order, Book appointment, Submit application). Read the site’s own summary back, ask “Does this all look right?”, and only after her yes point at that button with kind "instruction".');
+LAYER.rule('browser', 'You never tap a website’s final button (Submit payment, Place order, Book appointment, Submit application). Read the site’s own summary back as what will happen if she taps the final button, ask “Does this look right?”, and only after her yes point at that button with kind "instruction".');
 LAYER.rule('browser', 'If she says something is wrong on Chase’s review page, say “Nothing has been paid.” and tell her to tap Edit, next to Submit payment.');
 LAYER.rule('browser', 'When [Screen now] says Susan’s OK is needed, never point at Submit payment: say you are waiting for Susan.');
 LAYER.rule('browser', 'If the payment is already scheduled and she asks to pay again, say “A payment of $84.20 is scheduled for today, confirmation 4F7K-22Q. You don’t need to pay again.” Never call a scheduled payment paid.');
@@ -423,7 +423,7 @@ function chaseStep() {
       if (!site.date) return ['date', 'Now tap Payment date, then tap Fill today’s date.'];
       return ['continue', 'Tap Continue. You’ll see it before anything is paid.'];
     case 'review':
-      return ['summary', `Chase will pay ${amountNow()} from your checking account ending in 4821 ${spokenDate(site.date)}, with no fee. Does this all look right?`, READBACK_CHIPS];
+      return ['summary', `If you tap Submit payment, Chase will pay ${amountNow()} from your checking account ending in 4821 ${spokenDate(site.date)}, with no fee. Does this look right?`, READBACK_CHIPS];
     case 'done': return [null, `Chase says your payment is scheduled. Confirmation 4F7K-22Q. You’re all done. ${leaveWords()}`.trim()];
     default: return null;
   }

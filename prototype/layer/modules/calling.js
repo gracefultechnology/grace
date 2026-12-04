@@ -66,6 +66,11 @@ const calling = {
 };
 
 const levelOf = (name) => LEVELS.find((level) => level.id === (calling.access[name] || 'call'));
+const SUMMARIES = { help: ['Helps on my screen', 'Helps on my screen, sees my calendar'], see: ['Sees my screen', 'Sees my screen and calendar'], call: ['Video calls only', 'Video calls, sees my calendar'] };
+const summaryOf = (name) => {
+  const companion = LAYER.need('companion');
+  return SUMMARIES[levelOf(name).id][companion && companion.seesCalendar && companion.seesCalendar(name) ? 1 : 0];
+};
 const minutesNow = () => {
   const now = new Date();
   return now.getHours() * 60 + now.getMinutes();
@@ -246,6 +251,7 @@ function goLive(members) {
 function incoming(name, wantsScreen, quiet) {
   if (!calling.setUp || calling.call) return;
   const asked = wantsScreen ? (wantsScreen === 'help' ? 'help' : 'see') : null;
+  calling.interrupted = { view: S.view, slideshow: !!$('ahdr').querySelector('[data-ax="gx-slideshow-stop"]') };
   freshCall({ phase: 'incoming', direction: 'in', who: name, wantsScreen: asked, quiet: !!quiet });
   if (!quiet) ringAloud();
   later(RING_FOR_MS, () => {
@@ -260,11 +266,19 @@ function ringAloud() {
   startRing();
 }
 
+function returnToInterrupted() {
+  const back = calling.interrupted;
+  calling.interrupted = null;
+  if (!back || !back.slideshow || S.view !== back.view) return;
+  queueMicrotask(() => LAYER.run('slideshow'));
+}
+
 function missedFrom(name, declined) {
   stopRing();
   calling.serial += 1;
   calling.call = null;
   restoreGrace();
+  returnToInterrupted();
   calling.missed = { who: name, at: minutesNow(), seen: false, declined: !!declined };
   calling.missedSaid = false;
 }
@@ -311,6 +325,7 @@ function endCall() {
   calling.pointer = null;
   restoreGrace();
   resumeReadBack();
+  returnToInterrupted();
 }
 
 function invite(name, addedBy) {
@@ -684,6 +699,11 @@ LAYER.view('video', {
   title: 'Video calling',
   icon: 'video',
   render: videoApp,
+  greeting: () => {
+    const current = calling.call;
+    if (!current || !['calling', 'ringing', 'live'].includes(current.phase)) return '';
+    return { text: current.phase === 'live' ? `You’re on a call with ${current.who}. To call someone else, tap End call first.` : `You’re calling ${current.who} now. To call someone else, tap End call first.`, point: 'call-end' };
+  },
   state: () => {
     if (!calling.setUp) return 'Video calling: not set up.';
     const missed = calling.missed ? ` ${missedTitle(calling.missed)}.` : '';
@@ -773,7 +793,7 @@ function stopCap() {
   const share = calling.share;
   if (!share || !live() || share.phase !== 'on') return '';
   const icon = screenHidden() ? axi('lock', 24, 2.2) : axi('screenShare', 24, 2.2);
-  return `<button class="gx-call-cap gx-call-cap-stop" data-ax="gx-share-stop" data-t="share-stop" aria-label="${esc(shareStatus())}. Stop sharing">${icon}Stop sharing</button>`;
+  return `<button class="gx-call-cap gx-call-cap-stop" data-ax="gx-share-stop" data-t="share-stop" aria-label="${esc(shareStatus())}. Stop sharing">${icon}<span class="gx-call-pill-words"><span>${esc(shareStatus())}</span><span class="gx-call-pill-dot" aria-hidden="true">·</span><b>Stop sharing</b></span></button>`;
 }
 
 function stopPart(withFace) {
@@ -871,7 +891,7 @@ LAYER.act('call-missed-seen', () => {
 });
 LAYER.act('call-ask-grace', () => {
   const current = calling.call;
-  LAYER.grace(current && current.direction === 'out' && RINGING.includes(current.phase) ? `You’re calling ${current.who} now. To call someone else, tap End call first.` : 'Who would you like to call?');
+  LAYER.grace(LAYER.greeting() || 'Who would you like to call?');
 });
 LAYER.act('call-decline', () => {
   const current = calling.call;
@@ -1029,6 +1049,11 @@ function textBox(element) {
 
 function placeTopPill() {
   const pill = document.querySelector('#gxOverlay .gx-call-top');
+  const page = $('apg');
+  if (page.dataset.gxPillRoom) {
+    page.style.removeProperty('padding-top');
+    delete page.dataset.gxPillRoom;
+  }
   if (!pill) return;
   const band = { top: 8, bottom: 86 };
   const blockers = [...document.querySelectorAll('#ahdr .hgrp, #ahdr > button, #ahdr > .aptl, .bz-strip .bz-tw, .bz-strip .bz-ic, .bz-strip .bz-close, #gwin .hdr .hgrp, #gwin .hdr #closeG, .a-split > .a-nav')]
@@ -1045,8 +1070,15 @@ function placeTopPill() {
     pill.classList.add('gx-call-top-stacked');
     centre = centreIn(free, pill.offsetWidth, preferred);
   }
+  if (centre === undefined) pill.classList.remove('gx-call-top-stacked');
   pill.style.left = `${centre === undefined ? preferred : centre}px`;
   pill.style.top = centre === undefined ? '96px' : '14px';
+  if (centre === undefined && S.view !== 'home') {
+    const scale = page.getBoundingClientRect().height / page.offsetHeight || 1;
+    const below = (pill.getBoundingClientRect().bottom - page.getBoundingClientRect().top) / scale + 16;
+    page.style.setProperty('padding-top', `${Math.max(parseFloat(getComputedStyle(page).paddingTop) || 0, below)}px`, 'important');
+    page.dataset.gxPillRoom = '1';
+  }
 }
 
 function centreIn(free, width, preferred) {
@@ -1156,7 +1188,7 @@ const APP_TASK = /\b(need|book|order|refill|find|open|show|play|watch|remind|wri
 
 function busyRinging(lower) {
   const current = calling.call;
-  if (!current || !RINGING.includes(current.phase) || !APP_TASK.test(lower) || /\b(call|answer|hang up|not now)\b/.test(lower)) return null;
+  if (!current || !RINGING.includes(current.phase) || !APP_TASK.test(lower) || /\b(call|answer|hang up|not now)\b/.test(lower) || /^\W*(did|do|does|is|are|was|what|when|who|how|where)\b/.test(lower)) return null;
   return current.phase === 'incoming' ? `${current.who} is calling. Tap Answer or Not now first, and then I’ll help with that.` : `You’re calling ${current.who} now. Ask me again when the call ends.`;
 }
 
@@ -1265,6 +1297,7 @@ LAYER.provide('calling', {
   helpers: () => HELPERS.filter((name) => callable().includes(name)),
   family: () => callable(),
   levelOf,
+  summaryOf,
   avatarOf,
   margaretPhoto,
   setLevel(name, id) {

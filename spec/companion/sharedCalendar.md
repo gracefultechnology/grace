@@ -208,6 +208,11 @@ pure def lawDeletingOtherAuthorWithoutReasonRefused(c: SharedCalendar, by: Calen
 > As a caregiver, I want to add a reminder with a picture and a repeat that Mom
 > will hear, and to see an appointment's ride as booked only once the ride
 > service has confirmed it.
+>
+> When I add a reminder for Mom, its row on my phone reads “Grace will tell
+> Mom”, then “Asking Mom to keep it” while her tablet shows my reminder with
+> Keep it and Take it off, then “Mom kept it · 7:40 am” or “Mom took it off ·
+> 7:42 am”.
 
 ### A reminder carries an icon and a repeat and never a ride
 

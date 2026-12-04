@@ -509,6 +509,35 @@ async function ownerRulesCheck(probe: ProbePage): Promise<CheckOutcome> {
   return { name: "ownerRules", ok: issues.length === 0, detail: issues.length === 0 ? "No 911, SOS or emergency on screen; final buttons carry data-t; no layer problems or page errors." : issues.join("; ") };
 }
 
+async function nextStepsCheck(probe: ProbePage): Promise<CheckOutcome> {
+  const missing = await probe.page.evaluate(async () => {
+    type Layer = { nextStepViews: () => readonly string[]; nextStepHere: () => string; open: (id: string) => void };
+    const layer = (window as unknown as { LAYER: Layer }).LAYER;
+    const core = (window as unknown as { GraceCore: { S: { view: string }; render: () => void } }).GraceCore;
+    const found: string[] = [];
+    for (const id of layer.nextStepViews()) {
+      if (id === "Files") continue;
+      core.S.view = id;
+      core.render();
+      layer.open(id);
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      const step = layer.nextStepHere();
+      const shown = [...document.querySelectorAll<HTMLElement>("#screen button, #screen [data-t], #screen [data-ax], #screen [data-b]")]
+        .filter((element) => element.getClientRects().length)
+        .flatMap((element) => [element.textContent ?? "", element.getAttribute("aria-label") ?? ""])
+        .map((label) => label.replace(/\s+/g, " ").trim())
+        .filter((label) => label.length > 1);
+      for (const [, named] of step.matchAll(/\b[Tt]ap ([A-Z][^,.;]*)/g)) {
+        if (!shown.some((label) => named === label || named.startsWith(`${label} `))) found.push(`${id}: "Tap ${named}"`);
+      }
+    }
+    core.S.view = "home";
+    core.render();
+    return found;
+  });
+  return { name: "nextSteps", ok: missing.length === 0, detail: missing.length === 0 ? "Every button Grace names in a next step is on that screen." : `Named but not on screen: ${missing.join("; ")}` };
+}
+
 const POINTED_ASKS = ["Pay my Chase bill", "Scan a paper", "Refill my pills", "Book a ride to the doctor", "Order groceries", "Show my Chase password"] as const;
 
 async function pointedTargetsCheck(browser: Browser, url: string): Promise<CheckOutcome> {
@@ -575,6 +604,7 @@ async function check(rootDir: string, shotsDir: string | undefined): Promise<Com
       checks.push(...(await pageChecks(probe, shotsDir, shots)));
       checks.push(await deadCardCheck(probe));
       checks.push(await ownerRulesCheck(probe));
+      checks.push(await nextStepsCheck(probe));
       await probe.page.close();
       checks.push(await pointedTargetsCheck(browser, builtUrl));
       if (shotsDir) await calendarShots(browser, camillaUrl, builtUrl, shotsDir, shots);

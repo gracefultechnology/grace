@@ -29,6 +29,8 @@ const noPlaceWords = (event) => `This ${thingOf(event)} has no place yet. Tell m
 const driveAsked = (event) => DRIVE_ASKED.includes(event.driveAsk);
 const gettingThereLabel = (event) => event.driveAsk === 'queued' ? 'Not sent to Susan yet' : driveAsked(event) ? 'Waiting for Susan' : CHOSEN[event.getThere] || 'Not chosen yet';
 const herName = () => LAYER.her();
+const ridesOff = () => { const rides = LAYER.need('rides'); return !!rides && !rides.isSetUp(); };
+const noRideWords = (event) => (event.rideCancelled ? 'No ride booked' : 'No ride booked yet');
 const dayName = (day) => day.toLocaleDateString('en-US', { weekday: 'long' });
 
 const moduleStyle = document.createElement('style');
@@ -61,7 +63,7 @@ function bannerWhen(event, step) {
 
 function bannerWhere(event) {
   if (rideBooked(event)) return `Ride at ${tLab(event.ride.pickup)}`;
-  if (event.getThere === 'car') return 'No ride booked yet';
+  if (event.getThere === 'car') return noRideWords(event);
   return placeOf(event);
 }
 
@@ -83,6 +85,7 @@ function chosenKey(event) {
 
 function choiceLabel(event, key, label) {
   if (key === 'car' && rideBooked(event)) return 'See the ride';
+  if (key === 'car' && ridesOff()) return 'Rides · Not set up';
   if (key === 'caregiver' && event.getThere === 'caregiver') return CHOSEN.caregiver;
   return label;
 }
@@ -95,7 +98,7 @@ function captionOf(event) {
   const ride = rideFor(event);
   if (ride) return ['clock', `${ride.status}.`];
   if (event.driveAsk === 'notNow' && event.getThere !== 'caregiver') return ['alert', 'Susan can’t drive you this time.'];
-  if (event.getThere === 'car') return ['car', 'No ride booked yet.'];
+  if (event.getThere === 'car') return ['car', `${noRideWords(event)}.`];
   return null;
 }
 
@@ -194,7 +197,7 @@ function arrangementOf(event) {
   }
   if (ride && ride.phase === 'asking') return { kind: 'rideAsk', ride, line: 'Susan won’t be asked to OK the ride.' };
   if (driveAsked(event)) return { kind: 'driveAsk', line: 'Susan won’t be asked to drive.' };
-  if (event.getThere === 'caregiver') return { kind: 'susan', line: 'Susan will be told she doesn’t need to drive.' };
+  if (event.getThere === 'caregiver') return { kind: 'susan', offline: !G.isOnline(), line: G.isOnline() ? 'Susan will be told she doesn’t need to drive.' : 'Susan will be told when the internet is back.' };
   return null;
 }
 
@@ -272,6 +275,15 @@ function tellRidesGone() {
   if (!gone.length) return;
   gone.forEach((entry) => deletedRides.splice(deletedRides.indexOf(entry), 1));
   queueMicrotask(() => gone.forEach((entry) => LAYER.tell({ t: `Deleted ${entry.title}`, l: `${entry.vendor} says ${entry.both ? 'both rides are' : 'the ride is'} cancelled.` })));
+  const last = S.log[S.log.length - 1];
+  if (!last || !/\btap Cancel (both rides|ride)\b/.test(last.text || '')) return;
+  rideCancel = null;
+  if (X.guide && X.guide.target === 'rides-cancel-yes') X.guide = null;
+  const [entry] = gone;
+  queueMicrotask(() => {
+    LAYER.grace(`${entry.vendor} says ${entry.both ? 'both rides are' : 'your ride is'} cancelled.`);
+    G.render();
+  });
 }
 
 LAYER.provide('now:drive', () => offCalendar.filter((entry) => entry.state === 'delivered' && entry.day >= D0).map((entry) => ({
@@ -292,7 +304,8 @@ LAYER.act('cal-delete', (value) => {
   X.cal.dlg = null;
   X.cal.detail = null;
   LAYER.dropHeld((notice) => notice.eventId === event.id);
-  G.axToast(plan && plan.offline ? `Deleted ${event.title}. Your ride is still booked. I’ll cancel it when the internet is back.` : `Deleted ${event.title}`);
+  if (plan && plan.kind === 'susan' && plan.offline) LAYER.tell({ t: `Deleted ${event.title}`, l: 'Not sent to Susan yet · No internet', i: axi('wifi', 30, 2.2), c: '' });
+  else G.axToast(plan && plan.offline ? `Deleted ${event.title}. Your ride is still booked. I’ll cancel it when the internet is back.` : `Deleted ${event.title}`);
   G.axTell(`Margaret deleted “${event.title}” from her calendar.${plan ? ` ${plan.line}` : ''}`, `You deleted ${event.title}.`);
   endArrangement(event, plan);
 });
@@ -422,6 +435,10 @@ LAYER.act('cal-getthere', (value) => {
     return;
   }
   if (key !== 'car' && (rideBooked(event) || rideFor(event))) return;
+  if (key === 'car' && ridesOff() && !rideBooked(event) && !rideFor(event)) {
+    LAYER.open('rides');
+    return;
+  }
   event.goChanging = false;
   if (event.getThere === 'caregiver' && key !== 'caregiver') toldSusanNotDriving(event);
   if (key === 'car') {
@@ -592,13 +609,15 @@ function watchRideCancel() {
   if (ride && (ride.status === 'Cancelling…' || document.querySelector('[data-t="rides-cancel-yes"]'))) return;
   const done = rideCancel;
   rideCancel = null;
+  if (ride) return;
   const event = eventOf(done.eventId);
-  if (ride || !event) return;
-  if (S.view === 'rides' && !done.stay) showEvent(event);
-  const heard = `${done.vendor} says your ${done.both ? 'rides are' : 'ride is'} cancelled.`;
+  if (event && S.view === 'rides' && !done.stay) showEvent(event);
+  if (X.guide && X.guide.target === 'rides-cancel-yes') X.guide = null;
+  const heard = `${done.vendor} says ${done.both ? 'both rides are' : 'your ride is'} cancelled.`;
+  const swap = event && done.swap;
   queueMicrotask(() => {
-    if (done.swap) X.guide = { target: `cal-getthere-${done.swap}`, kind: 'instruction', title: `Tap ${SWAP_WORDS[done.swap]}` };
-    LAYER.grace(done.swap ? `${heard} Tap ${SWAP_WORDS[done.swap]}.` : heard);
+    if (swap) X.guide = { target: `cal-getthere-${swap}`, kind: 'instruction', title: `Tap ${SWAP_WORDS[swap]}` };
+    LAYER.grace(swap ? `${heard} Tap ${SWAP_WORDS[swap]}.` : heard);
     G.render();
   });
 }
@@ -658,6 +677,48 @@ function swapAnswer(lower) {
   return null;
 }
 
+const ADD_ASK = /^\W*(?:please\s+)?(?:(?:can|could|would) you\s+)?(?:add|put|i have|i(?:'|’)ve got)\s+(?:a |an |my )?(.+?)\s+(?:on |to )?(?:my calendar\s+)?(?:on |for )?(today|tomorrow|(?:next |this )?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday))\s+at\s+(noon|midday|\d{1,2}(?::\d{2})?\s*(?:am|pm|a\.m\.|p\.m\.)?)(?:\s+(?:on|to) my calendar)?\W*$/i;
+const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+const DRAFT_CHIPS = ['Yes, add it', 'Change it', 'Not now'];
+const draftDay = (day) => (sameD(day, D0) ? 'today' : sameD(day, G.addD(D0, 1)) ? 'tomorrow' : dayName(day));
+let spokenDraft = null;
+
+function draftOf(text) {
+  const found = ADD_ASK.exec(text.trim());
+  if (!found) return null;
+  const [, title, dayWord, timeWord] = found;
+  const day = dayWord.toLowerCase();
+  const date = day === 'today' ? D0 : day === 'tomorrow' ? G.addD(D0, 1) : G.addD(D0, ((WEEKDAYS.indexOf(day.replace(/^(next|this) /, '')) - D0.getDay() + 6) % 7) + 1);
+  const [, hours, minutes = '0', half] = /^(\d{1,2})(?::(\d{2}))?\s*(a|p)?/i.exec(timeWord.replace(/^(noon|midday)$/i, '12 pm').replace(/\./g, ''));
+  const hour = Number(hours) % 12 + ((half ? half.toLowerCase() === 'p' : Number(hours) === 12 || Number(hours) < 8) ? 12 : 0);
+  const pad = (value) => String(value).padStart(2, '0');
+  return { title: title.replace(/\s+on my calendar$/i, '').replace(/^\w/, (first) => first.toUpperCase()), date: `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`, time: `${pad(hour)}:${pad(Number(minutes))}`, day: date, start: hour * 60 + Number(minutes) };
+}
+
+function draftAnswer(lower, text) {
+  const pending = spokenDraft && X.cal.draft && X.cal.draft.id === spokenDraft ? X.cal.draft : null;
+  if (pending && /^\W*(yes|yes, add it|add it|yes please)\W*$/.test(lower)) {
+    LAYER.call.axApply({ calendar: { add: true } });
+    spokenDraft = null;
+    lastAdded = pending.id;
+    LAYER.tell({ t: 'Added to your calendar', l: `${pending.title} · ${dRel(pending.day)} at ${tLab(pending.start)}`, i: axi('cal', 30, 2.2), b: [['Undo', 'gx-cal-undo-add', true]] });
+    return `${pending.title} is on your calendar for ${draftDay(pending.day)} at ${tLab(pending.start)}.`;
+  }
+  if (pending && /^\W*(change it|change)\W*$/.test(lower)) return LAYER.withChips('What should I change: the day, the time or the name?', ['The day', 'The time', 'The name']);
+  if (pending && /^\W*(not now|no|no thanks|never ?mind)\W*$/.test(lower)) {
+    LAYER.call.axApply({ calendar: { cancel: true } });
+    spokenDraft = null;
+    return 'All right. I didn’t add it.';
+  }
+  const draft = draftOf(text);
+  if (!draft) return null;
+  LAYER.call.axApply({ calendar: { draft } });
+  spokenDraft = X.cal.draft && X.cal.draft.id;
+  return LAYER.withChips(`${draft.title}, ${draftDay(draft.day)} at ${tLab(draft.start)}. Shall I add it?`, DRAFT_CHIPS);
+}
+
+LAYER.canned(draftAnswer);
+
 LAYER.canned((lower) => {
   const swapped = swapAnswer(lower);
   if (swapped) return swapped;
@@ -688,11 +749,15 @@ LAYER.provide('calendar', {
   appointments: () => X.cal.events.filter((event) => !event.draft).map((event) => ({ id: event.id, title: event.title, day: event.day, start: event.start, end: event.end, where: event.where, who: event.who || '', getThere: event.getThere || null, ride: event.ride || null })),
   linkRide: (eventId, ride) => {
     const event = eventOf(eventId);
-    if (event) event.ride = { pickup: ride.pickup, ref: ride.ref || null };
+    if (!event) return;
+    event.ride = { pickup: ride.pickup, ref: ride.ref || null };
+    event.rideCancelled = false;
   },
   clearRide: (eventId) => {
     const event = eventOf(eventId);
-    if (event) delete event.ride;
+    if (!event) return;
+    event.rideCancelled = rideBooked(event);
+    delete event.ride;
   },
   addRide: ({ key, title, day, start, end }) => {
     const found = X.cal.events.find((event) => event.rideKey === key);
