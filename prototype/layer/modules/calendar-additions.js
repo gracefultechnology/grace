@@ -1,18 +1,20 @@
 const { S, X, $, esc, axi, tLab, dLong, dRel, sameD, D0 } = G;
 
-const GETTING_THERE = [['car', 'Get a ride'], ['caregiver', 'Ask Susan to drive'], ['self', 'I’ll get there myself']];
+const GETTING_THERE = [['car', 'Book a ride'], ['caregiver', 'Ask Susan to drive'], ['self', 'I’ll get there myself']];
 const CHOSEN = { car: 'Ride', caregiver: 'Susan is driving you', self: 'You’ll get there yourself' };
 const LATER_STEPS = { 'Day before': ['day', 'hour', 'quarter'], '1 hour before': ['hour', 'quarter'], No: ['day'] };
 const LATER_TOLD = { hour: 'I’ll remind you again 1 hour before', quarter: 'I’ll remind you again 15 minutes before' };
 const BANNER_EVENT = 1;
+const HOME_AGAIN = { wait: 30, trip: 30, settle: 30 };
 const laterSteps = new Map();
 let lastAdded = null;
+let offeredRide = null;
 
 const eventOf = (id) => X.cal.events.find((event) => event.id === id) || null;
-const placeOf = (event) => String(event.where || '').split(' · ')[0];
+const placeOf = (event) => String(event.where || '').split(' · ')[0].replace(/\bclinic\b/, 'Clinic');
 const rideBooked = (event) => !!(event.ride && event.ride.ref);
 const gettingThereLabel = (event) => event.driveAsk === 'asking' ? 'Waiting for Susan' : CHOSEN[event.getThere] || 'Not chosen yet';
-const herName = () => (LAYER.need('companion') && LAYER.need('companion').callsHer ? LAYER.need('companion').callsHer() : 'Mom');
+const herName = () => LAYER.her();
 const dayName = (day) => day.toLocaleDateString('en-US', { weekday: 'long' });
 
 const moduleStyle = document.createElement('style');
@@ -125,6 +127,8 @@ function addRideLines(page) {
   }
 }
 
+LAYER.hook('calView', (original) => () => String(original()).replace(/data-ax="evdel:\d+"/, '$& data-t="cal-delete"'));
+
 LAYER.hook('axRender', (original) => () => {
   original();
   if (S.view !== 'calendar' || X.cal.form) return;
@@ -147,8 +151,8 @@ LAYER.hook('axState', (original) => function calendarContext() {
   const state = original.apply(this, arguments);
   const event = S.view === 'calendar' && X.cal.detail && !X.cal.form ? eventOf(X.cal.detail) : null;
   if (!event || !event.where) return state;
-  const ride = rideBooked(event) ? `a ride is booked, pickup ${tLab(event.ride.pickup)}; See the ride = cal-getthere-car` : event.getThere && event.getThere !== 'car' ? 'no ride needed' : 'no ride yet; Get a ride = cal-getthere-car (it opens Rides with a draft; Margaret books there herself)';
-  return `Appointment detail extras: Getting there is “${gettingThereLabel(event)}” (choices cal-getthere-car Get a ride, cal-getthere-caregiver Ask Susan to drive, cal-getthere-self I’ll get there myself); ${ride}. ${state}`;
+  const ride = rideBooked(event) ? `a ride is booked, pickup ${tLab(event.ride.pickup)}; See the ride = cal-getthere-car` : event.getThere && event.getThere !== 'car' ? 'no ride needed' : 'no ride yet; Book a ride = cal-getthere-car (it opens Rides with a draft; Margaret books there herself)';
+  return `Appointment detail extras: Getting there is “${gettingThereLabel(event)}” (choices cal-getthere-car Book a ride, cal-getthere-caregiver Ask Susan to drive, cal-getthere-self I’ll get there myself); ${ride}. ${state}`;
 });
 
 LAYER.takeover('#axBan .nb[data-ax="bandismiss"]', () => {
@@ -195,8 +199,13 @@ LAYER.act('cal-drive-answer', (value) => {
   if (!event || event.driveAsk !== 'asking') return;
   event.driveAsk = answer === 'yes' ? null : 'notNow';
   if (answer === 'yes') event.getThere = 'caregiver';
-  LAYER.tell({ t: answer === 'yes' ? 'Susan will drive you' : 'Susan can’t drive you this time', l: `${event.title} · ${dRel(event.day)} ${tLab(event.start)}`, i: G.av('susan', 56), c: '', about: () => S.view === 'calendar' && X.cal.detail === event.id });
+  tellDrive(event, answer === 'yes');
 });
+
+function tellDrive(event, yes) {
+  LAYER.tell({ t: yes ? 'Susan will drive you' : 'Susan can’t drive you this time', l: `${event.title} · ${dRel(event.day)} at ${tLab(event.start)}`, i: G.av('susan', 56), c: '', about: () => S.view === 'calendar' && X.cal.detail === event.id });
+}
+LAYER.provide('tellDrive', tellDrive);
 
 LAYER.provide('needs:drive', () => X.cal.events.filter((event) => event.driveAsk === 'asking').map((event) => ({
   id: `drive-${event.id}`,
@@ -234,7 +243,7 @@ LAYER.apply('getting_there', (value) => {
 });
 
 LAYER.rule('calendar', 'Each day in the Calendar has one “Reminders” row (target rem-summary); reminders are never calendar entries. It opens the Reminders app.');
-LAYER.rule('calendar', 'In an appointment’s detail, “Getting there” has three choices: Get a ride (opens Rides with a draft; she books there herself), Ask Susan to drive (sends Susan the question; it says Waiting for Susan until she answers), and I’ll get there myself. To help, send "getting_there": "car" | "caregiver" | "self"; that only points at the choice, and she taps it. Never say a ride is booked unless the detail says “Your ride is booked”, and never say Susan is driving unless it says “Susan is driving you.”');
+LAYER.rule('calendar', 'In an appointment’s detail, “Getting there” has three choices: Book a ride (opens Rides with a draft; she books there herself), Ask Susan to drive (sends Susan the question; it says Waiting for Susan until she answers), and I’ll get there myself. To help, send "getting_there": "car" | "caregiver" | "self"; that only points at the choice, and she taps it. Never say a ride is booked unless the detail says “Your ride is booked”, and never say Susan is driving unless it says “Susan is driving you.”');
 
 function eventWords(event) {
   const where = /pick you up/i.test(placeOf(event)) ? '' : placeOf(event);
@@ -249,8 +258,56 @@ function dayWords(day) {
   return dayName(day);
 }
 
+const upcoming = (pattern) => X.cal.events.find((event) => !event.draft && event.kind !== 'Reminder' && pattern.test(`${event.title} ${event.who || ''} ${event.where || ''}`) && event.day >= D0) || null;
+
+function hairAnswer(lower) {
+  if (!/\b(hair|haircut|salon)\b/.test(lower) || !/\b(book|make|get|need|schedule|set up)\b/.test(lower) || /\b(ride|car|drive)\b/.test(lower)) return null;
+  const event = upcoming(/hair|salon/i);
+  if (!event) return null;
+  const already = `You already have a hair appointment ${dayName(event.day)} at ${tLab(event.start)} at ${placeOf(event)}.`;
+  if (rideBooked(event) || event.getThere === 'caregiver') return already;
+  offeredRide = event.id;
+  const reply = `${already} Want a ride there?`;
+  queueMicrotask(() => {
+    if (!S.g || S.g.text !== reply) return;
+    S.g.chips = [`Book a ride to ${placeOf(event)}`, 'No'];
+    G.render();
+  });
+  return reply;
+}
+
+function cancelAnswer(lower) {
+  if (!/\b(cancel|call off)\b/.test(lower) || !/\b(doctor|doctor’s|doctor's|patel|appointment)\b/.test(lower)) return null;
+  const event = upcoming(/hair|salon/i.test(lower) ? /hair|salon/i : /patel|doctor|clinic/i);
+  if (!event) return null;
+  X.cal.form = null;
+  X.cal.detail = event.id;
+  X._key = null;
+  S.view = 'calendar';
+  queueMicrotask(() => {
+    X.guide = { target: 'cal-delete', kind: 'instruction', title: 'Tap Delete', keepAboveDock: true };
+    if (S.open && S.expanded) G.setExpanded(false);
+    G.render();
+  });
+  const office = placeOf(event);
+  return `To cancel, call ${office || 'the office'}. I can take it off your calendar: tap Delete.`;
+}
+
+function tomorrowAnswer() {
+  const tomorrow = G.addD(D0, 1);
+  const events = X.cal.events.filter((event) => !event.draft && event.kind !== 'Reminder' && sameD(event.day, tomorrow)).sort((a, b) => a.start - b.start);
+  if (!events.length) return `Nothing is on your calendar tomorrow, ${dayName(tomorrow)}.`;
+  return `Tomorrow, ${dayName(tomorrow)}: ${events.map((event) => `${eventWords(event)} at ${tLab(event.start)}`).join(', then ')}.`;
+}
+
 LAYER.canned((lower) => {
-  if (!/calendar|appointment|doctor|today/.test(lower) || /weather|remind|pill|ride\b|\bcar\b|\b(take|drive|get) me (over )?to\b/.test(lower)) return null;
+  const offered = offeredRide;
+  offeredRide = null;
+  if (offered && /^\W*(no|no thanks|no, thanks|not now)\W*$/.test(lower)) return 'All right. It’s on your calendar.';
+  const handled = hairAnswer(lower) || cancelAnswer(lower);
+  if (handled) return handled;
+  if (!/calendar|appointment|doctor|today|tomorrow/.test(lower) || /weather|remind|pill|ride\b|\bcar\b|\b(take|drive|get) me (over )?to\b/.test(lower)) return null;
+  if (/\btomorrow\b/.test(lower)) return tomorrowAnswer();
   const now = new Date().getHours() * 60 + new Date().getMinutes();
   const week = G.addD(D0, 7);
   const ahead = X.cal.events
@@ -261,8 +318,13 @@ LAYER.canned((lower) => {
   return ahead.map((event) => `${dayWords(event.day)} at ${tLab(event.start)}: ${eventWords(event)}.`).join(' ');
 });
 
+function homeAgain(event) {
+  const ride = event.ride || {};
+  return (ride.homeAt == null ? event.end + HOME_AGAIN.wait : ride.homeAt) + (ride.trip == null ? HOME_AGAIN.trip : ride.trip);
+}
+
 LAYER.provide('calendar', {
-  busyAt: (day, start, end, except) => X.cal.events.find((event) => !event.draft && event.kind !== 'Reminder' && event.id !== except && event.where && !event.atHome && sameD(event.day, day) && start < event.end + 60 && end > event.start - 60) || null,
+  busyAt: (day, start, end, except) => X.cal.events.find((event) => !event.draft && event.kind !== 'Reminder' && event.id !== except && event.where && !event.atHome && sameD(event.day, day) && start < homeAgain(event) + HOME_AGAIN.settle && end > event.start - 60) || null,
   appointments: () => X.cal.events.filter((event) => !event.draft).map((event) => ({ id: event.id, title: event.title, day: event.day, start: event.start, end: event.end, where: event.where, who: event.who || '', getThere: event.getThere || null, ride: event.ride || null })),
   linkRide: (eventId, ride) => {
     const event = eventOf(eventId);
@@ -271,6 +333,14 @@ LAYER.provide('calendar', {
   clearRide: (eventId) => {
     const event = eventOf(eventId);
     if (event) delete event.ride;
+  },
+  addRide: ({ key, title, day, start, end }) => {
+    const found = X.cal.events.find((event) => event.rideKey === key);
+    if (found) Object.assign(found, { title, day, start, end: end || start + 30 });
+    else X.cal.events.push({ id: Math.max(0, ...X.cal.events.map((item) => item.id)) + 100, rideKey: key, title, day, start, end: end || start + 30, where: '', remind: 'No', repeat: 'Never' });
+  },
+  removeRide: (key) => {
+    X.cal.events = X.cal.events.filter((event) => event.rideKey !== key);
   },
   add: (entry) => {
     const event = { id: Math.max(0, ...X.cal.events.map((item) => item.id)) + 100, remind: '1 hour before', repeat: 'Never', where: '', ...entry };

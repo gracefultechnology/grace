@@ -68,8 +68,14 @@ function stationTile(id, size) {
   return `<span class="gx-mv-tile" aria-hidden="true" style="width:${size}px;height:${size}px;border-radius:${Math.round(size * 0.24)}px;padding:0 0 ${Math.round(size * 0.12)}px ${Math.round(size * 0.12)}px;background:linear-gradient(135deg,var(${entry.from}),var(${entry.to}))"><span class="gx-mv-mark" style="font-size:${fontSize}px;line-height:${Math.round(fontSize * 1.1)}px">${esc(entry.mark)}</span></span>`;
 }
 
+const SCENES = {
+  welk: '<svg viewBox="0 0 160 100" preserveAspectRatio="xMidYMid slice"><rect width="160" height="100" fill="#3A1F2E"/><path d="M0 0h160v14H0z" fill="#7A2E3F"/><path d="M0 0h26c-4 30-4 62 0 100H0z" fill="#8E3446"/><path d="M160 0h-26c4 30 4 62 0 100h26z" fill="#8E3446"/><ellipse cx="80" cy="30" rx="58" ry="40" fill="#F6D58A" opacity=".18"/><path d="M18 78h124v22H18z" fill="#6B4430"/><path d="M18 78h124v4H18z" fill="#8C5C40"/><g fill="#2B2230"><circle cx="50" cy="44" r="6"/><path d="M42 52h16l2 26H40z"/><circle cx="80" cy="40" r="6.5"/><path d="M71 48h18l2 30H69z"/><circle cx="110" cy="44" r="6"/><path d="M102 52h16l2 26h-20z"/></g><path d="M56 58l14-6" stroke="#E7C36A" stroke-width="3" stroke-linecap="round"/><path d="M86 52l10 12" stroke="#E7C36A" stroke-width="2.5" stroke-linecap="round"/><path d="M112 58c6 0 8 8 2 12" stroke="#E7C36A" stroke-width="3" fill="none" stroke-linecap="round"/><g fill="#F6D58A"><circle cx="40" cy="20" r="1.6"/><circle cx="64" cy="16" r="1.4"/><circle cx="96" cy="16" r="1.4"/><circle cx="120" cy="20" r="1.6"/></g></svg>',
+  painting: '<svg viewBox="0 0 160 100" preserveAspectRatio="xMidYMid slice"><rect width="160" height="100" fill="#DCE7EE"/><path d="M0 76h160v24H0z" fill="#B9A58C"/><path d="M58 92l22-82 22 82" stroke="#7A5A3A" stroke-width="3.5" fill="none" stroke-linecap="round"/><path d="M80 10v84" stroke="#7A5A3A" stroke-width="3"/><path d="M48 64h64" stroke="#7A5A3A" stroke-width="4" stroke-linecap="round"/><rect x="46" y="18" width="68" height="46" rx="2" fill="#FBFAF6" stroke="#8C6A48" stroke-width="2"/><path d="M50 22h60v38H50z" fill="#A9C6DE"/><path d="M50 60l18-24 10 12 12-20 20 32z" fill="#5C7189"/><path d="M68 36l-5 7 5-2 4 3zM90 28l-6 10 6-3 5 4z" fill="#FFFFFF"/><path d="M50 60h60v-6c-10-3-22 2-30-1s-20 2-30 1z" fill="#3F6B52"/><circle cx="102" cy="30" r="4" fill="#F6E7B2"/><path d="M124 70l14-26" stroke="#A0522D" stroke-width="3" stroke-linecap="round"/><path d="M137 46l3-6" stroke="#3F6B52" stroke-width="4" stroke-linecap="round"/></svg>',
+};
+
 function poster(video, size) {
   if (video.photo) return `<span class="gx-mv-poster" aria-hidden="true">${PHOTO[video.photo] || ''}</span>`;
+  if (SCENES[video.id]) return `<span class="gx-mv-poster" aria-hidden="true">${SCENES[video.id]}</span>`;
   return `<span class="gx-mv-poster" aria-hidden="true" style="background:linear-gradient(160deg,var(${video.art.from}),var(${video.art.to}))"><span class="gx-mv-motif">${axi(video.art.icon, size || 56, 1.6)}</span></span>`;
 }
 
@@ -183,6 +189,7 @@ moduleStyle.textContent = `
 .gx-mv-thumb{position:relative;width:112px;height:72px;flex:none;border-radius:14px;overflow:hidden}
 .gx-mv-poster{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--gx-primary-foreground)}
 .gx-mv-poster>img,.gx-mv-poster>svg:not([aria-hidden]){width:100%;height:100%;object-fit:cover;display:block}
+.gx-mv-off{opacity:.45;pointer-events:none}
 .gx-mv-play{position:absolute;left:50%;top:50%;width:44px;height:44px;margin:-22px 0 0 -22px;border-radius:50%;background:color-mix(in oklch,var(--gx-background) 92%,transparent);color:var(--gx-primary);display:flex;align-items:center;justify-content:center}
 .gx-mv-motif{position:absolute;right:8%;bottom:10%;display:flex;opacity:.5}
 .gx-mv-face{display:flex;flex:none;margin-left:-34px;margin-top:44px;border-radius:50%;box-shadow:0 0 0 3px var(--gx-background)}
@@ -254,11 +261,6 @@ LAYER.card('videos', {
   },
 });
 
-function musicNotSetUp() {
-  if (radio.directory === 'reaching') return `<div class="gx-empty">${LAYER.ui.spinner()}<p class="a-s">Trying again…</p></div>`;
-  return `<div class="gx-empty"><span class="gx-empty-art gx-empty-warn">${axi('radio', 44, 2)}</span><h2 class="a-h">Can’t reach the radio</h2><p class="a-s">The stations aren’t answering right now.</p><button class="a-btn prom" data-ax="gx-music-directory" data-t="music-try">${axi('retry', 22, 2.2)}Try again</button></div>`;
-}
-
 function musicStateLine() {
   if (radio.status === 'starting') return `<div class="gx-mv-state a-s">${LAYER.ui.spinner()}Starting…</div>`;
   if (radio.status === 'failed') return `<div class="gx-mv-state a-s err" role="alert">${axi('alert', 24, 2.2)}${RADIO_WORDS.failed}</div>`;
@@ -268,15 +270,24 @@ function musicStateLine() {
   return `<div class="gx-mv-state a-s">${radio.status === 'playing' ? axi('music', 24, 2.2) : ''}${esc(song || RADIO_WORDS[radio.status])}</div>`;
 }
 
+function unreachableHero() {
+  const reaching = radio.directory === 'reaching';
+  const line = reaching ? `<div class="gx-mv-state a-s">${LAYER.ui.spinner()}Trying again…</div>` : '<div class="gx-mv-state a-s">The stations aren’t answering right now.</div>';
+  const action = reaching ? '' : `<button class="a-btn prom" data-ax="gx-music-directory" data-t="music-try">${axi('retry', 24, 2.2)}Try again</button>`;
+  return `<div class="a-panel gx-mv-now" role="alert"><span class="gx-empty-art gx-empty-warn" style="width:168px;height:168px;border-radius:40px;margin:0">${axi('radio', 72, 2)}</span><div class="gx-mv-text"><div class="gx-mv-name">Can’t reach the radio</div>${line}</div>${action}</div>`;
+}
+
 function musicMain() {
   const entry = station(radio.station);
+  const reachable = radio.directory === 'ready';
   const action = radio.status === 'failed'
     ? `<button class="a-btn prom" data-ax="gx-music-play:${radio.station}" data-t="music-play">${axi('retry', 24, 2.2)}Try again</button>`
     : `<button class="a-btn prom" data-ax="gx-music-toggle" data-t="music-play">${axi(isPlaying() ? 'pause' : 'play', 24, 2.4)}${isPlaying() ? 'Pause' : 'Play'}</button>`;
-  const grid = DEFAULT_STATIONS.map((id) => `<button class="gx-mv-st${id === radio.station ? ' sel' : ''}" data-ax="gx-music-play:${id}" data-t="st-${id}" aria-label="${esc(station(id).name)}"${id === radio.station ? ' aria-current="true"' : ''}>${stationTile(id, 64)}<span>${esc(station(id).name)}</span></button>`).join('');
-  return `<div class="a-panel gx-mv-now">${stationTile(radio.station, 168)}<div class="gx-mv-text"><div class="gx-mv-name">${esc(entry.name)}</div>${musicStateLine()}</div>${action}</div>
-  <div class="gx-mv-grid">${grid}</div>
-  <div class="a-row gx-mv-more" data-ax="gx-music-more" data-t="music-more" role="button" tabindex="0"><span style="display:flex;color:var(--gx-primary)">${axi('radio', 30, 2)}</span><div class="a-ttl">More stations</div><span class="chev">${axi('chevR', 28, 2.2)}</span></div>`;
+  const grid = DEFAULT_STATIONS.map((id) => `<button class="gx-mv-st${reachable && id === radio.station ? ' sel' : ''}" data-ax="gx-music-play:${id}" data-t="st-${id}" aria-label="${esc(station(id).name)}"${reachable && id === radio.station ? ' aria-current="true"' : ''}${reachable ? '' : ' aria-disabled="true" tabindex="-1"'}>${stationTile(id, 64)}<span>${esc(station(id).name)}</span></button>`).join('');
+  const hero = reachable ? `<div class="a-panel gx-mv-now">${stationTile(radio.station, 168)}<div class="gx-mv-text"><div class="gx-mv-name">${esc(entry.name)}</div>${musicStateLine()}</div>${action}</div>` : unreachableHero();
+  return `${hero}
+  <div class="gx-mv-grid${reachable ? '' : ' gx-mv-off'}">${grid}</div>
+  <div class="a-row gx-mv-more${reachable ? '' : ' gx-mv-off'}" data-ax="gx-music-more" data-t="music-more" role="button" tabindex="${reachable ? 0 : -1}"${reachable ? '' : ' aria-disabled="true"'}><span style="display:flex;color:var(--gx-primary)">${axi('radio', 30, 2)}</span><div class="a-ttl">More stations</div><span class="chev">${axi('chevR', 28, 2.2)}</span></div>`;
 }
 
 function musicMore() {
@@ -290,8 +301,7 @@ LAYER.view('music', {
   header: () => radio.more ? { title: 'More stations', back: ['Music', 'gx-music-back'] } : {},
   render: () => {
     if (!G.isOnline()) return LAYER.ui.needsInternet('Music needs the internet.');
-    if (radio.directory !== 'ready') return musicNotSetUp();
-    return radio.more ? musicMore() : musicMain();
+    return radio.more && radio.directory === 'ready' ? musicMore() : musicMain();
   },
   state: () => radio.directory !== 'ready'
     ? 'Music: can’t reach the radio; the stations are not answering. Try again is on screen (music-try).'

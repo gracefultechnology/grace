@@ -54,7 +54,7 @@
   const NOTICE_GAP = 16;
   const UNDO_MS = 20000;
   const OPENERS = {
-    video: { text: 'Who would you like to call?', chips: ['Call Susan'] },
+    video: { text: 'Who would you like to call?', chips: ['Video call Susan'] },
     reminders: { text: 'What should I remind you about?', chips: ['Add a reminder', 'What’s left today?'] },
     music: { text: 'What would you like to hear?', chips: ['Play Oldies 101'] },
     videos: { text: 'What would you like to watch?', chips: ['Show the newest video'] },
@@ -72,6 +72,21 @@
   const NAMED_BUTTON = /\bTap ([^.,;]+?)(?: when you’re ready)?[.,]/;
   const DOCK_GAP = 16;
   const NOTICE_OBSTACLES = '#gwin, .gx-call-bar, .gx-call-incoming-btns, #apg .a-btn, #apg [data-final], #apg [role="switch"]';
+  const VOLUME_STEP = 10;
+  const TEXT_STEPS = ['Smaller', 'Normal', 'Larger', 'Largest'];
+  const TEXT_WORDS = /\b(text|words?|letters|print|font|writing)\b/;
+  const DEVICE_ASKS = [
+    { asks: /\b(louder|turn (it|the volume|the sound) up|turn up the (volume|sound)|volume up|can[’']?t hear)\b/, run: () => stepVolume(1) },
+    { asks: /\b(softer|quieter|turn (it|the volume|the sound) down|turn down the (volume|sound)|volume down|too loud)\b/, run: () => stepVolume(-1) },
+    { asks: (lower) => /\b(bigger|larger)\b/.test(lower) && (TEXT_WORDS.test(lower) || /^\W*(make it |a bit |even )?(bigger|larger)\W*$/.test(lower)), run: () => stepText(1) },
+    { asks: (lower) => /\bsmaller\b/.test(lower) && (TEXT_WORDS.test(lower) || /^\W*(make it |a bit |even )?smaller\W*$/.test(lower)), run: () => stepText(-1) },
+  ];
+  const ABILITIES = { asks: /\bwhat (else )?can you do\b|\bhow can you help\b|\bwhat do you do\b/, say: 'I can video call your family, remind you, book rides, order groceries, find a plumber, read your email and help with bills.', chips: ['Video call Susan', 'Book a ride', 'Order groceries'] };
+  const FOLLOW_UPS = [[/The ride to (.+?) on \w+ isn’t booked yet\./, (found) => [`Book the ride to ${found[1]}`]]];
+  const OFFLINE_ASKS = [
+    [/\b(call|ring|phone)\b/, 'Video calls need the internet. You can call Susan from a phone.'],
+    [/\b(order|buy|book|hire|pay|send)\b/, 'That needs the internet, so I can’t do it now. Ask me again when it’s back.'],
+  ];
 
   const cards = new Map();
   const views = new Map();
@@ -163,7 +178,7 @@
     quietLine: (text, icon) => `<div class="lwait"><span class="gx-quiet-mark">${axi(icon || 'users', 26, 2)}</span><span>${esc(text)}</span></div>`,
     spinner: () => '<span class="lspin"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" aria-hidden="true" style="color:var(--gx-lavender)"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-opacity=".25" stroke-width="3"/><path d="M12 3a9 9 0 0 1 9 9" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg></span>',
     pendingLine: (text) => `<div class="lwait">${ui.spinner()}<span>${esc(text)}</span></div>`,
-    notSetUpCard: (context, art, picture) => ({ status: 'Not set up', off: true, body: `${picture ? `<div class="gx-off-pic">${picture}</div>` : ''}<div class="lwait gx-setup-row"><span class="gx-quiet-mark">${axi('gear', 26, 2)}</span><span>${esc(ASK_SETUP)}</span></div>${art || picture ? '' : ui.ghost(false, context && context.tall ? 2 : 1)}`, art: art || '' }),
+    notSetUpCard: (context) => ({ status: 'Not set up', off: true, body: `<div class="lwait gx-setup-row"><span class="gx-quiet-mark">${axi('gear', 26, 2)}</span><span>${esc(ASK_SETUP)}</span></div>${ui.ghost(false, context && context.tall ? 2 : 1)}`, art: '' }),
     notSetUpPage: (icon) => `<div class="gx-empty"><span class="gx-empty-art">${axi(icon, 44, 2)}</span><h2 class="a-h">Not set up</h2>${askSetupAction(S.view, icon)}</div>`,
     needsInternet: (what) => `<div class="webnote gx-webnote" role="status"><span class="wi">${axi('wifi', 34, 2.2)}</span><h2>${X.cause === 'inet' ? 'Connected, but no internet' : 'Not connected to the internet'}</h2><p>${esc(what || 'This needs the internet.')}</p><button class="a-btn prom" data-ax="fixwifi">${X.cause === 'inet' ? 'Get help' : 'Connect'}</button></div>`,
   };
@@ -185,7 +200,7 @@
         setupAsks.set(area, 'failed');
       } else {
         setupAsks.set(area, 'delivered');
-        companionApi.post({ kind: 'setup', area, icon, title: `Mom asked: set up ${titleOfCard(area === 'video' ? 'video' : area)}`, detail: 'From her tablet', buttons: [['Set up', `gx-cp-setup:${area}`, 1]] });
+        companionApi.post({ kind: 'setup', area, icon, title: `${companionApi.callsHer()} asked: set up ${titleOfCard(area === 'video' ? 'video' : area)}`, detail: 'From her tablet', buttons: [['Set up', `gx-cp-setup:${area}`, 1]] });
       }
       G.render();
     }, ASK_SETUP_MS);
@@ -202,10 +217,12 @@
     return out;
   }
 
-  const PEOPLE_ADDED = [['Lily', 'L:#C0567F'], ['Main St Pharmacy', 'P:#2F8F7F'], ['Mike’s Plumbing', 'M:#5B6B8C'], ['Ray', 'R:#7A5A2E']];
-  const cast = [...G.PEOPLE, ...PEOPLE_ADDED].map(([name, key]) => ({ name, key }));
+  const AVATAR_TONE = { navy: 'var(--gx-avatar-2)', green: 'var(--gx-avatar-3)', slate: 'var(--gx-avatar-4)', clay: 'var(--gx-avatar-5)', plum: 'var(--gx-avatar-6)' };
+  const PEOPLE_ADDED = [['Lily', `L:${AVATAR_TONE.plum}`], ['Main St Pharmacy', `P:${AVATAR_TONE.green}`], ['Mike’s Plumbing', `M:${AVATAR_TONE.slate}`], ['Ray', `R:${AVATAR_TONE.clay}`]];
+  const PEOPLE_TONED = { David: `D:${AVATAR_TONE.slate}` };
+  const cast = [...G.PEOPLE, ...PEOPLE_ADDED].map(([name, key]) => ({ name, key: PEOPLE_TONED[name] || key }));
   const person = (name) => cast.find((entry) => entry.name === name) || null;
-  const avatar = (name, size) => G.av((person(name) || { key: `${String(name || '?')[0]}:#6B5FA8` }).key, size);
+  const avatar = (name, size) => G.av((person(name) || { key: `${String(name || '?')[0]}:${AVATAR_TONE.slate}` }).key, size);
 
   function card(id, spec) {
     if (!CARD_TITLES[id]) throw Error(`LAYER.card: no card "${id}"; cards are ${Object.keys(CARD_TITLES).join(', ')}`);
@@ -272,18 +289,35 @@
   function obstacleUnder(box, element) {
     const rect = element.getBoundingClientRect();
     if (!rect.width || rect.left >= box.right || rect.right <= box.left || rect.top >= box.bottom || rect.bottom <= box.top) return null;
-    const hit = document.elementFromPoint((rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2);
+    const x = (rect.left + rect.right) / 2;
+    const y = (rect.top + rect.bottom) / 2;
+    if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return rect;
+    const hit = document.elementFromPoint(x, y);
     return hit && element.contains(hit) ? rect : null;
+  }
+
+  function settledBox(element) {
+    const running = element.getAnimations().filter((animation) => animation.playState === 'running');
+    const at = running.map((animation) => animation.currentTime);
+    running.forEach((animation) => {
+      animation.currentTime = Math.max(0, animation.effect.getComputedTiming().activeDuration - 1);
+    });
+    const box = element.getBoundingClientRect();
+    running.forEach((animation, index) => {
+      animation.currentTime = at[index];
+    });
+    return box;
   }
 
   function liftNotice() {
     const note = $('axBan').querySelector('.ntc');
+    $('home').classList.toggle('gx-noticed', !!note && S.view === 'home');
     if (!note) return;
     note.style.bottom = `${NOTICE_EDGE}px`;
     const screen = $('screen');
     const screenBox = screen.getBoundingClientRect();
     const scale = screenBox.height / screen.offsetHeight || 1;
-    const box = note.getBoundingClientRect();
+    const box = settledBox(note);
     note.style.visibility = 'hidden';
     const under = [...document.querySelectorAll(NOTICE_OBSTACLES)].map((element) => obstacleUnder(box, element)).filter(Boolean);
     note.style.visibility = '';
@@ -319,6 +353,97 @@
     return text;
   }
 
+  function withChips(reply, chips) {
+    queueMicrotask(() => {
+      if (!S.g || S.g.text !== reply) return;
+      S.g.chips = chips;
+      G.render();
+    });
+    return reply;
+  }
+
+  function followUp(said) {
+    for (const [pattern, chips] of FOLLOW_UPS) {
+      const found = pattern.exec(said);
+      if (found) return withChips(said, chips(found));
+    }
+    return said;
+  }
+
+  function rememberDevice() {
+    X.undoDev = { ts: X.ts, vol: X.vol, muted: X.muted, bright: X.bright, speed: S.speed, sound: S.sound, wake: X.wake };
+  }
+
+  function stepVolume(direction) {
+    const from = X.muted ? 0 : X.vol;
+    const to = clamp(from + direction * VOLUME_STEP, 0, 100);
+    if (to === from) return direction > 0 ? 'It’s as loud as it goes.' : 'The sound is already off. Say “louder” to bring it back.';
+    rememberDevice();
+    X.vol = to;
+    X.muted = to === 0;
+    X.pop = 'Volume';
+    clearTimeout(X._pt);
+    X._pt = setTimeout(() => {
+      if (X.pop !== 'Volume') return;
+      X.pop = null;
+      G.render();
+    }, 3500);
+    if (to === 0) return 'The sound is off now. Say “louder” to bring it back.';
+    return `I turned it ${direction > 0 ? 'up' : 'down'}. Say “louder” or “softer” to change it again.`;
+  }
+
+  function stepText(direction) {
+    const at = Math.max(0, TEXT_STEPS.indexOf(X.ts));
+    const next = TEXT_STEPS[clamp(at + direction, 0, TEXT_STEPS.length - 1)];
+    if (next === X.ts) return direction > 0 ? 'The words are as big as they go.' : 'The words are as small as they go.';
+    rememberDevice();
+    X.ts = next;
+    return direction > 0 ? 'The words are bigger now. Say “smaller” to go back.' : 'The words are smaller now. Say “bigger” to go back.';
+  }
+
+  function deviceAnswer(lower) {
+    const found = DEVICE_ASKS.find(({ asks }) => (typeof asks === 'function' ? asks(lower) : asks.test(lower)));
+    return found ? found.run() : null;
+  }
+
+  function abilitiesAnswer(lower) {
+    return ABILITIES.asks.test(lower) ? withChips(ABILITIES.say, ABILITIES.chips) : null;
+  }
+
+  function sendPhotoAnswer(lower) {
+    if (!/\bsend\b/.test(lower) || !/\b(photo|picture)s?\b/.test(lower) || !views.has('photos')) return null;
+    resetToFirstScreen('photos');
+    X.files.view = null;
+    open('photos');
+    return 'Tap a photo, then tap Share.';
+  }
+
+  function passwordAnswer(lower) {
+    const vault = provided.get('passwords');
+    const id = /\bpasswords?\b/.test(lower) && vault && vault.siteIn ? vault.siteIn(lower) : null;
+    if (!id || !acts.has('gx-pw-open')) return null;
+    open('passwords');
+    acts.get('gx-pw-open')(id);
+    X.guide = { target: 'pw-show', kind: 'instruction', title: 'Tap the password' };
+    return 'Tap the password to see it.';
+  }
+
+  function answerOfflineHere(event) {
+    if (X.online) return;
+    if (event.type === 'click' ? !event.target.closest('#sendB') : event.target !== $('field') || event.key !== 'Enter' || event.shiftKey) return;
+    const asked = $('field').value.trim();
+    const found = OFFLINE_ASKS.find(([pattern]) => pattern.test(asked.toLowerCase()));
+    if (!found) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    $('field').value = '';
+    if (S.kb === 'grace') G.closeKb();
+    S.log.push({ user: asked, note: null, text: found[1] });
+    S.liveIdx = S.log.length - 1;
+    S.lastUser = asked;
+    G.say(found[1], true);
+  }
+
   function pointAtNamed(text) {
     const named = NAMED_BUTTON.exec(String(text || ''));
     if (!named || !views.has(S.view) || X.guide) return;
@@ -333,7 +458,7 @@
     const page = $('apg');
     page.style.paddingBottom = '';
     const dock = $('gwin');
-    if (!X.guide || !S.open || S.expanded || !views.has(S.view) || dock.hidden) return;
+    if (!X.guide || !S.open || S.expanded || !(views.has(S.view) || X.guide.keepAboveDock) || dock.hidden) return;
     const target = page.querySelector(`[data-t="${X.guide.target}"]`);
     const dockBox = dock.getBoundingClientRect();
     if (!target || !dockBox.height) return;
@@ -398,7 +523,10 @@
   }
 
   function grace(text, chips) {
-    if (!S.open) G.openGrace();
+    if (!S.open) {
+      G.openGrace();
+      if (/^Welcome back/.test((S.log[S.log.length - 1] || {}).text || '')) S.log.pop();
+    }
     S.log.push({ user: null, note: null, text });
     S.liveIdx = S.log.length - 1;
     S.history.push({ role: 'assistant', content: JSON.stringify({ say: text, chips: chips || [] }) });
@@ -506,6 +634,10 @@
       only.style.maxHeight = '';
       only.style.overflow = '';
     });
+  }
+
+  function paintHeader() {
+    $('ahdr').classList.toggle('gx-solid', views.has(S.view) || $('apg').scrollTop > 0);
   }
 
   function paintLayer() {
@@ -828,8 +960,8 @@
     hook('axRender', (original) => () => {
       releaseHeldTell();
       original();
+      paintHeader();
       paintLayer();
-      keepGuideAboveDock();
       sayAgainAfterInterruption();
     });
     hook('drawBanner', (original) => () => {
@@ -890,12 +1022,14 @@
     });
     hook('canned', (original) => (text) => {
       const asked = saidAs(String(text));
-      for (const answer of cannedAnswers) {
+      const event = /^\s*\[/.test(asked);
+      for (const { answer, events } of cannedAnswers) {
+        if (event && !events) continue;
         const said = guarded('canned', () => answer(asked.toLowerCase(), asked), null);
         if (!said) continue;
         compactWhenShowing(null);
         queueMicrotask(() => pointAtNamed(said));
-        return said;
+        return followUp(said);
       }
       return calendarTruth(original(text)).replace(CANNED_FALLBACK, 'Tell me a little more, and I’ll help.');
     });
@@ -908,7 +1042,7 @@
     const navAnchor = aboutRow < 0 ? -1 : html.lastIndexOf('<div class="a-ni', aboutRow);
     let out = html;
     if (navAnchor >= 0 && settingsPages.length) {
-      const rows = settingsPages.map((entry) => `<div class="a-ni${entry.name === page ? ' sel' : ''}" data-ax="spage:${esc(entry.name)}" data-t="nav-${esc(entry.name)}">${axi(entry.icon, 26, 2)}${esc(entry.name)}</div>`).join('');
+      const rows = settingsPages.map((entry) => `<div class="a-ni${entry.name === page ? ' sel' : ''}" data-ax="spage:${esc(entry.name)}" data-t="nav-${esc(entry.name)}">${axi(entry.icon, 26, 2)}${esc(entry.nav || entry.name)}</div>`).join('');
       out = out.slice(0, navAnchor) + rows + out.slice(navAnchor);
     }
     const additions = settingsAdditions.filter((entry) => entry.page === page).map((entry) => guarded(`settings ${page}`, () => entry.render(), '')).join('');
@@ -930,6 +1064,7 @@
       card(id, { glance: ui.notSetUpCard });
       view(id, { title: entry.title, icon: entry.icon, render: () => ui.notSetUpPage(entry.icon) });
     }
+    for (const answer of [deviceAnswer, abilitiesAnswer, sendPhotoAnswer, passwordAnswer]) cannedAnswers.push({ answer, events: false });
     act('notice-close', (key) => {
       closedNotices.add(key);
     });
@@ -946,7 +1081,7 @@
   function start() {
     const coreStyle = document.createElement('style');
     coreStyle.id = 'gx-core';
-    coreStyle.textContent = '#home .gx-card .st{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#home .gx-card.gx-off .gx-art{opacity:.4}#home .gx-card .gx-off-pic{position:absolute;top:0;right:0;opacity:.4}#home .gx-card .gx-setup-row{flex:none}#home .gx-card .gx-body>.gx-setup-row{order:1;margin-top:auto}';
+    coreStyle.textContent = '#home .gx-card .st{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#home .gx-card.gx-off .gx-art{opacity:.4}#home .gx-card .gx-off-pic{position:absolute;top:0;right:0;opacity:.4}#home .gx-card .gx-setup-row{flex:none}#home .gx-card .gx-body>.gx-setup-row{order:1;margin-top:auto}#home.gx-noticed #hPager{visibility:hidden}#awin #ahdr.gx-solid{background:var(--gx-background)!important}#gwin .sedge i{-webkit-backdrop-filter:none;backdrop-filter:none}#gwin:not(.exp) #msgs{-webkit-mask-image:linear-gradient(to bottom,transparent 0,transparent 88px,#000 104px);mask-image:linear-gradient(to bottom,transparent 0,transparent 88px,#000 104px)}';
     document.head.appendChild(coreStyle);
     S.log.forEach((entry) => {
       entry.text = calendarTruth(entry.text);
@@ -962,6 +1097,13 @@
       if (event.target === $('gwin')) keepGuideAboveDock();
     });
     document.addEventListener('pointerdown', dropUndoAfterTap, true);
+    $('apg').addEventListener('scroll', paintHeader, { passive: true });
+    document.addEventListener('click', answerOfflineHere, true);
+    document.addEventListener('keydown', answerOfflineHere, true);
+    hook('axRender', (original) => () => {
+      original();
+      keepGuideAboveDock();
+    });
     started = true;
     takeovers.unshift(
       { selector: '#hArrowR', handle: () => G.hmGo(Math.min(currentPage() + 1, G.hmp().length - 1)) },
@@ -1019,11 +1161,12 @@
     pointAtNamed,
     rule: (scope, text) => rules.push({ scope, text }),
     apply: (field, handler) => applies.set(field, handler),
-    canned: (answer) => cannedAnswers.push(answer),
+    canned: (answer, { events = false } = {}) => cannedAnswers.push({ answer, events }),
     grace,
     scenario: (label, run) => scenarios.push({ label, run }),
     states: (name, buttons) => stateGroups.push({ name, buttons }),
     takeover: (selector, handle) => takeovers.push({ selector, handle }),
+    wake,
     sleepLine: (order, line) => {
       sleepLines.push({ order, line });
       sleepLines.sort((a, b) => a.order - b.order);
