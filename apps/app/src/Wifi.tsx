@@ -1,8 +1,8 @@
 // spec/app/network.md, "Story: Join the network I choose"; spec/app/network.md, "Story: See why no networks are listed"; spec/app/network.md, "The password goes from Grace's field to Android only, and Show never shares it with Grace"; spec/app/network.md, "Wi-Fi sign-in opens in Grace's browser"; spec/app/network.md, "Forgetting the network takes the person's confirmation"
 import { Button, PageText, SettingsApp, type SettingsAppProps, WifiHelpPage, WifiJoinForm, WifiNetworkList, WifiNetworkPage, type WifiCurrent, type WifiNetwork, type WifiStatus } from "@repo/ui";
-import { Effect, Exit } from "effect";
+import { Effect, Exit, Schema } from "effect";
 import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
-import { Machine } from "../gen/app__network.effect.vibe";
+import { Machine, Schemas, type SecretWifiPassword } from "../gen/app__network.effect.vibe";
 import { type Discovery, type Event as NetworkEvent, type ListAction, type NetworkJoin, helpOffered, listAction, wifiSignInOffered } from "../gen/app__network.ts";
 import { useMachine } from "../gen/app__network.react.ts";
 import { enabled, type Workspace } from "../gen/app__workspace.ts";
@@ -157,7 +157,7 @@ function failure(n: NetworkJoin) {
   return n.selected.authentication === "SharedPassword" ? `${n.explanation} ${fixSteps}` : `${n.explanation} Move closer to the internet box and try again.`;
 }
 
-function PrivateEntry({ n, person, join }: { n: NetworkJoin; person: (event: NetworkEvent) => void; join: (password: string) => void }) {
+function PrivateEntry({ n, person, join }: { n: NetworkJoin; person: (event: NetworkEvent) => void; join: (password: SecretWifiPassword) => void }) {
   const [password, setPassword] = useState("");
   return (
     <WifiJoinForm network={ssidOf(n)} password={password} showPassword={n.privateVisible}
@@ -167,7 +167,7 @@ function PrivateEntry({ n, person, join }: { n: NetworkJoin; person: (event: Net
       }}
       onShowPasswordChange={(visible) => person({ type: "showPrivate", visible })}
       error={n.explanation && (helpOffered(n) ? `${n.explanation} ${fixSteps}` : n.explanation)}
-      onJoin={() => { setPassword(""); join(password); }} />
+      onJoin={() => { setPassword(""); join(Schema.decodeUnknownSync(Schemas.SecretWifiPassword)(password)); }} />
   );
 }
 

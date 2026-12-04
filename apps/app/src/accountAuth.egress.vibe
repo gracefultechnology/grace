@@ -1,0 +1,18 @@
+// spec/app/setup.md, "Sign-in verification codes are secret and leave only to verify sign-in"
+import { declassifyToAuthVerify, type SecretSignInCode } from "../gen/app__setup.effect.vibe"
+
+export function sendBrowserCodeVerify<R>(
+  send: (body: Record<string, string>) => R,
+  address: Record<string, string>,
+  code: SecretSignInCode,
+): R {
+  return send({ ...address, code: declassifyToAuthVerify(code) })
+}
+
+export function sendTabletCodeVerify<R>(
+  verify: (payload: { readonly address: string; readonly code: string }) => R,
+  address: string,
+  code: SecretSignInCode,
+): R {
+  return verify({ address, code: declassifyToAuthVerify(code) })
+}

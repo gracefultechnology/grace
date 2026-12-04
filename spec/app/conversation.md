@@ -564,6 +564,19 @@ cloud voice.
 pure val voiceDisclosure = "When you talk to Grace, your voice goes to Grace's cloud service to be understood."
 ```
 
+### Cloud speech tokens and inference keys leave only to their cloud endpoints
+
+A speech WebSocket lease token and a direct inference API key stay branded as
+secrets inside the tablet shell and leave only to authenticate the speech
+socket handshake or the inference bearer header.
+
+```quint
+type SecretSpeechToken = str
+type SecretInferenceKey = str
+pure def declassifyToSpeechAuth(token: SecretSpeechToken): str = token
+pure def declassifyToInferenceHeader(key: SecretInferenceKey): str = key
+```
+
 ### Talk and the wake phrase open cloud capture only for the current exchange
 
 Talk or an admitted wake phrase opens one cloud speech session for its

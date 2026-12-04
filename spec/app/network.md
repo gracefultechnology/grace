@@ -96,6 +96,9 @@ the person's field only. Grace may explain the controls; she never sees what
 was typed.
 
 ```quint
+type SecretWifiPassword = str
+pure def declassifyWifiPasswordEntered(password: SecretWifiPassword): bool = password != ""
+pure def declassifyToAndroidWifi(password: SecretWifiPassword): str = password
 pure def canReportEntry(n: NetworkJoin, version: int, by: NetworkActor): bool =
   by == Person and version == n.version and n.phase == PrivateEntry
 pure def reportEntry(n: NetworkJoin, version: int, ready: bool, by: NetworkActor): NetworkJoin = {

@@ -1,9 +1,10 @@
 // spec/app/network.md, "Story: Join the network I choose"; spec/app/network.md, "Story: See why no networks are listed"; spec/app/network.md, "The password goes from Grace's field to Android only, and Show never shares it with Grace"; spec/app/network.md, "Wi-Fi sign-in opens in Grace's browser"; spec/app/network.md, "Forgetting the network takes the person's confirmation"
-import { type Authentication, type JoinResult, type Network, type NetworkJoin, type ScanResult, Machine, canTurnOn, machine } from "../gen/app__network.effect.vibe"
+import { type Authentication, type JoinResult, type Network, type NetworkJoin, type ScanResult, type SecretWifiPassword, Machine, canTurnOn, machine } from "../gen/app__network.effect.vibe"
 import type { JoinableWiFiSecurity } from "@elizaos/os-bridges"
 import type { GraceWifi } from "./preferencesPlugin.ts"
 import { type WiFiPlugin, webView } from "./surfacePlugin.ts"
 import { sentBy } from "./actors.auth.vibe"
+import { joinWifiWithPassword } from "./wifi.egress.vibe"
 
 export type Offer = { readonly network: Network; readonly name: string; readonly bssid: string; readonly signal: number; readonly security: JoinableWiFiSecurity }
 type ScanListing = { readonly nearby: readonly Offer[]; readonly connected?: { readonly name: string; readonly id?: string; readonly signal?: number } }
@@ -13,7 +14,7 @@ export type Offers = { readonly subscribe: (listener: () => void) => () => void;
 export service WifiPage {
   readonly offers: Offers
   choose(offer: Offer): void!!
-  join(password: string): void!!
+  join(password: SecretWifiPassword): void!!
   retry(): void!!
   openPanel(): void!!
   turnOn(): void!!
@@ -155,14 +156,14 @@ const host = (wifi: WiFiPlugin, device: GraceWifi) => Layer.effect(WifiPage, eff
     if (result !== "Joined" && (next?.phase === "JoinUnconfirmed" || next?.phase === "JoinFailed")) try look
   }
 
-  effect function attempt(n: NetworkJoin | undefined, password: string | undefined) {
+  effect function attempt(n: NetworkJoin | undefined, password: SecretWifiPassword | undefined) {
     if (!n) return
     const offer = offerOf(n)
     requested = offer ? { version: n.version, offer } : undefined
     if (n.phase !== "Joining") return
     if (offer === undefined) return try answer(n, "Unavailable", "The tablet can’t see this network now.")
     if (offer.network.remembered) return try answer(n, "Joined", "")
-    const joined = ask(Schema.decodeUnknownEffect(Join), () => device.joinWifi({ ssid: offer.name, security: offer.security, ...(password === undefined ? {} : { password }) }), "30 seconds") catch (refused) => refused.code
+    const joined = ask(Schema.decodeUnknownEffect(Join), () => joinWifiWithPassword(device, { ssid: offer.name, security: offer.security }, password), "30 seconds") catch (refused) => refused.code
     if (typeof joined === "string") {
       if (joined === "INVALID_ARGUMENT" && n.selected.authentication === "SharedPassword") return try answer(n, "RejectedCredentials", "Android won’t take that password. Wi-Fi passwords have 8 to 63 characters.")
       return try answer(n, "Unavailable", refusals[joined] ?? "The tablet couldn’t join " + offer.name + ".")
@@ -189,7 +190,7 @@ const host = (wifi: WiFiPlugin, device: GraceWifi) => Layer.effect(WifiPage, eff
     effect choose(offer: Offer) {
       try attempt(networks.send({ type: "choose", network: offer.network }, sentBy("Person")) catch () => undefined, undefined)
     },
-    effect join(password: string) {
+    effect join(password: SecretWifiPassword) {
       try attempt(networks.send({ type: "join" }, sentBy("Person")) catch () => undefined, password)
     },
     effect retry() {
