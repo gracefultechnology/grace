@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState, type ComponentProps, type MouseEvent, type PointerEvent, type ReactNode } from "react";
+import { useCallback, useMemo, useRef, type ComponentProps, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import { cn } from "../lib/cn.ts";
 import { play, prefersStill } from "../lib/motion.ts";
 import { useSize } from "../lib/observe.ts";
@@ -6,13 +6,20 @@ import { FilesCard, type FilesCardProps } from "./FilesCard.tsx";
 import { HomeCalendarCard, type HomeCalendarCardProps } from "./HomeCalendarCard.tsx";
 import { HomeEmailCard, type HomeEmailCardProps } from "./HomeEmailCard.tsx";
 import { HomeGreeting } from "./HomeGreeting.tsx";
-import { showTurn, type Turning, turningOf, turnsFar } from "./launcherTurn.ts";
+import { HomeMusicCard, type HomeMusicCardProps } from "./HomeMusicCard.tsx";
 import { HomePager, type HomePagerProps } from "./HomePager.tsx";
 import { HomeServiceCard, type HomeServiceCardProps } from "./HomeServiceCard.tsx";
 import { InternetCard, type InternetCardProps } from "./InternetCard.tsx";
+import { showTurn, type Turning, turningOf, turnsFar } from "./launcherTurn.ts";
 import { PasswordsCard, type PasswordsCardProps } from "./PasswordsCard.tsx";
 
-const pages = ["MainCards", "FilesCard", "PasswordsCard"] as const;
+const pages = [
+  "MainCards",
+  "CallsAndReminders",
+  "PhotosAndMusic",
+  "DocumentsAndRides",
+  "DeliveryAndPasswords",
+] as const;
 
 export type HomePage = (typeof pages)[number];
 
@@ -27,27 +34,39 @@ export type HomeScreenProps = Omit<ComponentProps<"div">, "children"> & {
   line?: string;
   /** A notification at the top right, beside the greeting: a `Banner`. */
   banner?: ReactNode;
-  /** The Calendar card: today and the next events. */
+  /** Page 1 left: Calendar card with today and next events. */
   calendar: HomeCalendarCardProps;
-  /** The Email card: the newest emails, or what waits for the internet. */
+  /** Page 1 top-right: Email card with newest messages or offline note. */
   email: HomeEmailCardProps;
-  /** The Internet card: a preview of the browser's page and Open. */
+  /** Page 1 bottom-right: Internet card with browser preview. */
   internet: InternetCardProps;
-  /** The Files card: the newest photos and document. */
-  files: FilesCardProps;
-  /** The Passwords card, half height on the last page of Home's carousel beside Files; it never previews a sign-in. */
+  /** Page 2 left: Video calling card showing care circle or active call glance. */
+  videoCalling: HomeServiceCardProps;
+  /** Page 2 right: Reminders card showing today's reminders and medicines. */
+  reminders: HomeServiceCardProps;
+  /** Page 3 left: Photos card showing the newest saved photos. */
+  photos: FilesCardProps;
+  /** Page 3 top-right: Music card with station name and inline Play / Pause button. */
+  music: HomeMusicCardProps;
+  /** Page 3 bottom-right: Videos card showing newest family clip or shows. */
+  videos: HomeServiceCardProps;
+  /** Page 4 top-left: Documents card showing saved scans and PDFs. */
+  documents: HomeServiceCardProps;
+  /** Page 4 bottom-left: Benefits card showing programs check status. */
+  benefits: HomeServiceCardProps;
+  /** Page 4 right: Rides card showing next ride or Where to? glance. */
+  rides: HomeServiceCardProps;
+  /** Page 5 top-left: Delivery card showing groceries and medicine refills. */
+  delivery: HomeServiceCardProps;
+  /** Page 5 bottom-left: Services card showing home services and quotes. */
+  services: HomeServiceCardProps;
+  /** Page 5 top-right: Passwords card, half height; never previews a sign-in. */
   passwords?: PasswordsCardProps;
-  /** Optional service launcher cards arranged in stacked 2-card columns after Passwords on the same drum carousel. */
-  serviceCards?: readonly HomeServiceCardProps[];
-  /** Controlled 1-based extra service page offset past the last core page (`0` shows the core page); omit to manage locally. */
-  extraPage?: number;
-  /** Called when the user navigates to or from an extra service page (`0` returns to the core page). */
-  onExtraPageChange?: (extraPage: number) => void;
   /** How Home fills its space; give a `compact` or `greeting` Home a `bottom` that clears Grace's window. */
   layout?: HomeLayout;
   /** Space reserved at the bottom for Grace's compact window or caption strip while Home stays full-screen so card shadows are never clipped. */
   bottomInset?: number;
-  /** The page in view. */
+  /** The page in view across the 5-page Home carousel. */
   page?: HomePage;
   /** Asks for another page: an arrow or a dot was tapped, or Home was swiped sideways. False refuses it, and a swipe settles back. */
   onPageChange?: (page: HomePage) => boolean | undefined;
@@ -55,61 +74,71 @@ export type HomeScreenProps = Omit<ComponentProps<"div">, "children"> & {
   pager?: Pick<HomePagerProps, "nextLabel" | "backLabel" | "pageLabel">;
 };
 
-type SlotRect = { x: number; top: number; w: number; h: number };
+type SlotRect = { x: number; top: number; w: number; h: number; col: number; row: "full" | "top" | "bottom" };
 
 const VIEW = 1042;
-const columnGap = 20;
+const PAGE_STEP = 990;
+const COLUMN_GAP = 20;
+const COLUMNS_IN_VIEW = 2;
 const SWIPE = { threshold: 6, overscroll: 60, flick: 0.5, stale: 80 };
-const filesSlot: SlotRect = { x: 990, top: 0, w: 520, h: 560 };
-const passwordsSlot: SlotRect = { x: filesSlot.x + filesSlot.w + columnGap, top: 0, w: VIEW - filesSlot.w - columnGap, h: 290 };
-const SERVICE_W = 511;
-const SERVICE_H = 270;
-const SERVICE_TOP = [0, 290] as const;
 const DRUM_HIDE_PAST = 420;
-const slots = {
-  calendar: { x: 0, top: 0, w: 480, h: 560 },
-  email: { x: 500, top: 0, w: 470, h: 290 },
-  internet: { x: 500, top: 310, w: 470, h: 250 },
-  files: filesSlot,
-  passwords: passwordsSlot,
-} satisfies Record<string, SlotRect>;
-const endsAt = ({ x, w }: SlotRect) => x + w - VIEW;
-const shifts: Record<HomePage, number> = { MainCards: 0, FilesCard: endsAt(filesSlot), PasswordsCard: endsAt(passwordsSlot) };
-const columns: Record<keyof typeof slots, number> = { calendar: 0, email: 1, internet: 2, files: 3, passwords: 4 };
-const COLUMNS_IN_VIEW = 3;
-const columnShifts: Record<HomePage, number> = { MainCards: 0, FilesCard: columns.files + 1 - COLUMNS_IN_VIEW, PasswordsCard: columns.passwords + 1 - COLUMNS_IN_VIEW };
 const RADIUS = 400;
-/** How far in from its near edge the eye stays for a card turning off the left, so it narrows to a strip that ends at the rail's inner edge rather than hanging across the rail. */
 const LEFT_EYE = 1500;
-/** A card turning off the left fades out over its last `fade` px in view and is gone with `gone` px still in, so a page never rests on a strip of the card before it. */
 const LEFT_FADE = { gone: 24, fade: 120 };
-const leftShown = (right: number) => Math.min(1, Math.max(0, (right - LEFT_FADE.gone) / LEFT_FADE.fade));
 const STAGE = { width: 1268, height: 788, rail: 138 };
 
+const slots = {
+  calendar: { x: 0, top: 0, w: 480, h: 560, col: 0, row: "full" },
+  email: { x: 500, top: 0, w: 470, h: 290, col: 1, row: "top" },
+  internet: { x: 500, top: 310, w: 470, h: 250, col: 1, row: "bottom" },
+  videoCalling: { x: PAGE_STEP, top: 0, w: 480, h: 560, col: 2, row: "full" },
+  reminders: { x: PAGE_STEP + 500, top: 0, w: 470, h: 560, col: 3, row: "full" },
+  photos: { x: PAGE_STEP * 2, top: 0, w: 480, h: 560, col: 4, row: "full" },
+  music: { x: PAGE_STEP * 2 + 500, top: 0, w: 470, h: 270, col: 5, row: "top" },
+  videos: { x: PAGE_STEP * 2 + 500, top: 290, w: 470, h: 270, col: 5, row: "bottom" },
+  documents: { x: PAGE_STEP * 3, top: 0, w: 480, h: 270, col: 6, row: "top" },
+  benefits: { x: PAGE_STEP * 3, top: 290, w: 480, h: 270, col: 6, row: "bottom" },
+  rides: { x: PAGE_STEP * 3 + 500, top: 0, w: 470, h: 560, col: 7, row: "full" },
+  delivery: { x: PAGE_STEP * 4, top: 0, w: 480, h: 270, col: 8, row: "top" },
+  services: { x: PAGE_STEP * 4, top: 290, w: 480, h: 270, col: 8, row: "bottom" },
+  passwords: { x: PAGE_STEP * 4 + 500, top: 0, w: 470, h: 290, col: 9, row: "top" },
+} satisfies Record<string, SlotRect>;
+
 type Slot = keyof typeof slots;
+
+const allSlots: readonly Slot[] = [
+  "calendar",
+  "email",
+  "internet",
+  "videoCalling",
+  "reminders",
+  "photos",
+  "music",
+  "videos",
+  "documents",
+  "benefits",
+  "rides",
+  "delivery",
+  "services",
+  "passwords",
+];
+
+const shifts: Record<HomePage, number> = {
+  MainCards: 0,
+  CallsAndReminders: PAGE_STEP,
+  PhotosAndMusic: PAGE_STEP * 2,
+  DocumentsAndRides: PAGE_STEP * 3,
+  DeliveryAndPasswords: PAGE_STEP * 4,
+};
+
+const leftShown = (right: number) => Math.min(1, Math.max(0, (right - LEFT_FADE.gone) / LEFT_FADE.fade));
+
 type Pose = { transform: string; away: number; side: 1 | -1; level: 0 | 1 | 2; hidden: boolean; shown: number };
 type CardPose = { rect: SlotRect; frame: HTMLElement; face: HTMLElement; turning: Turning; transform?: string; level?: number; hidden?: boolean; shown?: number };
 type Rail = { stage: HTMLElement; cards: CardPose[] };
 type CardFrame = { left: number; top: number | string; width: number; height: number | string };
 type CardView = { full: boolean; rest: number; viewWidth: number };
-
-const EMPTY_SERVICES: readonly HomeServiceCardProps[] = [];
 type Swipe = { pointer: number; x: number; k: number; from: number; shift: number; moved: boolean; at: number; speed: number };
-
-function serviceSlotOf(index: number, hasPasswords: boolean): SlotRect {
-  const col = Math.floor(index / 2);
-  const row = index % 2;
-  const startX = (hasPasswords ? passwordsSlot.x + passwordsSlot.w : filesSlot.x + filesSlot.w) + columnGap;
-  return { x: startX + col * (SERVICE_W + columnGap), top: SERVICE_TOP[row] ?? 0, w: SERVICE_W, h: SERVICE_H };
-}
-
-function buildSlotRects(hasPasswords: boolean, serviceCount: number): Record<string, SlotRect> {
-  const rects: Record<string, SlotRect> = { ...slots };
-  for (let i = 0; i < serviceCount; i += 1) {
-    rects[`service-${i}`] = serviceSlotOf(i, hasPasswords);
-  }
-  return rects;
-}
 
 function drum({ x, top, w }: SlotRect, shift: number): Pose {
   const left = x - shift;
@@ -161,10 +190,10 @@ function drum({ x, top, w }: SlotRect, shift: number): Pose {
 const poseAt = (full: boolean, rect: SlotRect, shift: number): Pose =>
   full ? drum(rect, shift) : { transform: `translate3d(${(-shift).toFixed(1)}px, 0, 0)`, away: 0, side: 1, level: 2, hidden: false, shown: 1 };
 
-function railOf(stage: HTMLElement, rects: Record<string, SlotRect>): Rail {
+function railOf(stage: HTMLElement): Rail {
   const cards = [...stage.querySelectorAll<HTMLElement>("[data-home-card]")].flatMap((face) => {
-    const slot = face.dataset.homeCard;
-    const rect = slot ? rects[slot] : undefined;
+    const slot = face.dataset.homeCard as Slot | undefined;
+    const rect = slot ? slots[slot] : undefined;
     const frame = face.parentElement;
     return rect && frame ? [{ rect, frame, face, turning: turningOf(face) }] : [];
   });
@@ -218,18 +247,14 @@ function placeCard(key: string, frame: CardFrame, content: ReactNode, { full, re
 }
 
 /**
- * Home: the greeting, the launcher cards in one carousel that turns them away round its edges like the side of a drum,
- * the pager, and a banner when there is news. Each page shows two neighbouring sections and the next steps on by one:
- * Calendar with Email and Internet, Email and Internet with Files, then Files with Passwords, followed by optional
- * stacked 2-card service columns on the same drum. Above Grace's compact window the cards stand in narrow columns that
- * slide flat, three to a page. With the keyboard up as well, only the greeting stays. It lies under the rail, which is
- * glass, so a card rolling off the left shows through it as it turns and fades out, and a page never rests on a strip of
- * the card before it. Place it on the `TabletScreen` beside the `Rail`. A swipe
- * moves the cards by their transforms until it settles on a page: the nearest, or the next one in the direction of a
- * quick flick. The far side of a turning card dims under one haze that only fades, so the card's content is in the page
- * once and nothing repaints.
- * The prototype's `#home[data-hmode]` control-panel modes A–F and H are experiments; only mode G, progressive blur and
- * its default, is the design.
+ * Home: the greeting, the 14 launcher cards across the 5-page drum carousel (`spec/app/shell.md`),
+ * the pager, and a banner when there is news. Each page keeps Camilla's 480 / 20 / 470 column rhythm
+ * with 52px of the next page peeking on the right:
+ * 1. Calendar + Email/Internet (`MainCards`)
+ * 2. Video calling + Reminders (`CallsAndReminders`)
+ * 3. Photos + Music/Videos (`PhotosAndMusic`)
+ * 4. Documents/Benefits + Rides (`DocumentsAndRides`)
+ * 5. Delivery/Services + Passwords (`DeliveryAndPasswords`).
  * @model spec/app/shell.md
  * @design packages/design-system/design.md#glass
  * @design packages/design-system/design.md#screens
@@ -242,11 +267,17 @@ export function HomeScreen({
   calendar,
   email,
   internet,
-  files,
+  videoCalling,
+  reminders,
+  photos,
+  music,
+  videos,
+  documents,
+  benefits,
+  rides,
+  delivery,
+  services,
   passwords,
-  serviceCards,
-  extraPage,
-  onExtraPageChange,
   layout = "full",
   bottomInset = 0,
   page = "MainCards",
@@ -258,39 +289,23 @@ export function HomeScreen({
   const full = layout === "full";
   const compact = layout === "compact";
   const [measure, measured] = useSize<HTMLDivElement>();
-  const [localExtraPage, setLocalExtraPage] = useState(0);
   const box = measured ?? STAGE;
   const availableHeight = Math.max(0, box.height - bottomInset);
   const across = (box.width - STAGE.rail) / (STAGE.width - STAGE.rail);
   const scale = Math.min(1, across, full ? box.height / STAGE.height : 1);
   const stageWidth = compact ? Math.max(STAGE.width, box.width) : STAGE.width;
   const x = compact ? 0 : Math.max(0, (box.width - STAGE.rail - (STAGE.width - STAGE.rail) * scale) / 2);
-  const columnStep = (stageWidth - STAGE.rail + columnGap) / COLUMNS_IN_VIEW;
-  const viewWidth = compact ? COLUMNS_IN_VIEW * columnStep - columnGap : VIEW;
-  const hasPasswords = Boolean(passwords);
-  const serviceList = serviceCards ?? EMPTY_SERVICES;
-  const extraCount = Math.ceil(serviceList.length / 2);
-  const lastBasePage: HomePage = hasPasswords ? "PasswordsCard" : "FilesCard";
-  const shown = pages.slice(0, pages.indexOf(lastBasePage) + 1);
-  const totalPages = shown.length + extraCount;
-  const committed = shown.includes(page) ? page : "MainCards";
-  const rawExtra = extraPage ?? localExtraPage;
-  const clampedExtra = Math.max(0, Math.min(extraCount, rawExtra));
-  const effectiveExtra = committed === lastBasePage ? clampedExtra : 0;
-  const activeIndex = shown.indexOf(committed) + effectiveExtra;
-  const slotRects = useMemo(() => buildSlotRects(hasPasswords, serviceList.length), [hasPasswords, serviceList.length]);
-  const baseLastColumn = hasPasswords ? columns.passwords : columns.files;
+  const columnStep = (stageWidth - STAGE.rail + COLUMN_GAP) / COLUMNS_IN_VIEW;
+  const viewWidth = compact ? COLUMNS_IN_VIEW * columnStep - COLUMN_GAP : VIEW;
+  const committed = pages.includes(page) ? page : "MainCards";
+  const activeIndex = pages.indexOf(committed);
   const stopAt = (index: number) => {
-    if (index < shown.length) {
-      const base = shown[index] ?? "MainCards";
-      return compact ? columnShifts[base] * columnStep : shifts[base];
-    }
-    const extra = index - (shown.length - 1);
-    return compact ? (baseLastColumn + extra + 1 - COLUMNS_IN_VIEW) * columnStep : endsAt(serviceSlotOf((extra - 1) * 2, hasPasswords));
+    const target = pages[Math.max(0, Math.min(pages.length - 1, index))] ?? "MainCards";
+    return compact ? pages.indexOf(target) * COLUMNS_IN_VIEW * columnStep : shifts[target];
   };
   const nearestTo = (at: number) => {
     let best = 0;
-    for (let i = 1; i < totalPages; i += 1) {
+    for (let i = 1; i < pages.length; i += 1) {
       if (Math.abs(stopAt(i) - at) < Math.abs(stopAt(best) - at)) best = i;
     }
     return best;
@@ -310,7 +325,7 @@ export function HomeScreen({
     const entering = railRef.current?.stage !== stage;
     const layoutChanged = lastLayoutRef.current !== undefined && lastLayoutRef.current !== layout;
     lastLayoutRef.current = layout;
-    const rail = entering || layoutChanged || !railRef.current ? railOf(stage, slotRects) : railRef.current;
+    const rail = entering || layoutChanged || !railRef.current ? railOf(stage) : railRef.current;
     railRef.current = rail;
     if (entering || layoutChanged) {
       delete stage.dataset.turning;
@@ -319,17 +334,11 @@ export function HomeScreen({
       turnTo(rail, full, rest);
     }
     if (entering) play(stage, [{ opacity: 0 }, { opacity: 1 }], { duration: "quick", ease: "out-cubic" });
-  }, [full, layout, rest, slotRects]);
-  const navigateTo = (targetIndex: number, alwaysNotifyBase: boolean): boolean => {
-    const clamped = Math.max(0, Math.min(totalPages - 1, targetIndex));
-    const targetBase = shown[Math.min(clamped, shown.length - 1)] ?? "MainCards";
-    const targetExtra = Math.max(0, clamped - (shown.length - 1));
-    if (targetBase !== committed || (alwaysNotifyBase && targetExtra === 0 && effectiveExtra === 0)) {
-      if (onPageChange?.(targetBase) === false) return false;
-    }
-    if (extraPage === undefined) setLocalExtraPage(targetExtra);
-    if (targetExtra !== effectiveExtra) onExtraPageChange?.(targetExtra);
-    return true;
+  }, [full, layout, rest]);
+  const navigateTo = (targetIndex: number): boolean => {
+    const clamped = Math.max(0, Math.min(pages.length - 1, targetIndex));
+    const target = pages[clamped] ?? "MainCards";
+    return onPageChange?.(target) !== false;
   };
   const startDrag = (event: PointerEvent<HTMLDivElement>) => {
     if (!event.isPrimary || event.button !== 0) return;
@@ -352,7 +361,7 @@ export function HomeScreen({
       event.currentTarget.setPointerCapture(event.pointerId);
       rail.stage.dataset.dragging = "";
     }
-    const shift = Math.max(stopAt(0) - SWIPE.overscroll, Math.min(stopAt(totalPages - 1) + SWIPE.overscroll, swipe.from - (event.clientX - swipe.x) / swipe.k));
+    const shift = Math.max(stopAt(0) - SWIPE.overscroll, Math.min(stopAt(pages.length - 1) + SWIPE.overscroll, swipe.from - (event.clientX - swipe.x) / swipe.k));
     const elapsed = event.timeStamp - swipe.at;
     if (elapsed > 0) swipe.speed = (shift - swipe.shift) / elapsed;
     swipe.at = event.timeStamp;
@@ -369,9 +378,9 @@ export function HomeScreen({
     delete rail.stage.dataset.dragging;
     const near = nearestTo(swipe.shift);
     const flick = event.timeStamp - swipe.at <= SWIPE.stale && Math.abs(swipe.speed) >= SWIPE.flick ? Math.sign(swipe.speed) : 0;
-    const onward = near === activeIndex ? Math.max(0, Math.min(totalPages - 1, activeIndex + flick)) : near;
+    const onward = near === activeIndex ? Math.max(0, Math.min(pages.length - 1, activeIndex + flick)) : near;
     const over = cancelled ? activeIndex : flick === 0 ? near : flick === Math.sign(swipe.shift - swipe.from) ? onward : activeIndex;
-    const accepted = over === activeIndex || navigateTo(over, false);
+    const accepted = over === activeIndex || navigateTo(over);
     turnTo(rail, full, stopAt(accepted ? over : activeIndex));
   };
   const swallowSwipeClick = (event: MouseEvent) => {
@@ -385,31 +394,26 @@ export function HomeScreen({
     calendar: useMemo(() => <HomeCalendarCard {...calendar} compact={compact} className={cn("size-full", calendar.className)} />, [calendar, compact]),
     email: useMemo(() => <HomeEmailCard {...email} compact={compact} className={cn("size-full", email.className)} />, [email, compact]),
     internet: useMemo(() => <InternetCard {...internet} compact={compact} className={cn("size-full", internet.className)} />, [internet, compact]),
-    files: useMemo(() => <FilesCard {...files} compact={compact} className={cn("size-full", files.className)} />, [files, compact]),
+    videoCalling: useMemo(() => <HomeServiceCard size="large" {...videoCalling} compact={compact} className={cn("size-full", videoCalling.className)} />, [videoCalling, compact]),
+    reminders: useMemo(() => <HomeServiceCard size="large" {...reminders} compact={compact} className={cn("size-full", reminders.className)} />, [reminders, compact]),
+    photos: useMemo(() => <FilesCard title="Photos" {...photos} compact={compact} className={cn("size-full", photos.className)} />, [photos, compact]),
+    music: useMemo(() => <HomeMusicCard {...music} compact={compact} className={cn("size-full", music.className)} />, [music, compact]),
+    videos: useMemo(() => <HomeServiceCard size="medium" {...videos} compact={compact} className={cn("size-full", videos.className)} />, [videos, compact]),
+    documents: useMemo(() => <HomeServiceCard size="medium" {...documents} compact={compact} className={cn("size-full", documents.className)} />, [documents, compact]),
+    benefits: useMemo(() => <HomeServiceCard size="medium" {...benefits} compact={compact} className={cn("size-full", benefits.className)} />, [benefits, compact]),
+    rides: useMemo(() => <HomeServiceCard size="large" {...rides} compact={compact} className={cn("size-full", rides.className)} />, [rides, compact]),
+    delivery: useMemo(() => <HomeServiceCard size="medium" {...delivery} compact={compact} className={cn("size-full", delivery.className)} />, [delivery, compact]),
+    services: useMemo(() => <HomeServiceCard size="medium" {...services} compact={compact} className={cn("size-full", services.className)} />, [services, compact]),
     passwords: useMemo(() => passwords && <PasswordsCard {...passwords} compact={compact} className={cn("size-full", passwords.className)} />, [passwords, compact]),
   };
   const view: CardView = { full, rest, viewWidth };
-  const place = (slot: Slot) =>
-    placeCard(
-      slot,
-      full ? { left: slots[slot].x, top: slots[slot].top, width: slots[slot].w, height: slots[slot].h } : { left: columns[slot] * columnStep, top: 0, width: columnStep - columnGap, height: "100%" },
-      cards[slot],
-      view,
-    );
-  const services = useMemo(
-    () =>
-      serviceList.map((card, index) => {
-        const rect = serviceSlotOf(index, hasPasswords);
-        const col = Math.floor(index / 2);
-        const row = index % 2;
-        const paired = row === 1 || index + 1 < serviceList.length;
-        const frame = full
-          ? { left: rect.x, top: rect.top, width: rect.w, height: rect.h }
-          : { left: (baseLastColumn + 1 + col) * columnStep, top: paired ? (row === 0 ? 0 : "calc(50% + 6px)") : 0, width: columnStep - columnGap, height: paired ? "calc(50% - 6px)" : "100%" };
-        return placeCard(`service-${index}`, frame, <HomeServiceCard {...card} compact={compact} className={cn("size-full", card.className)} />, { full, rest, viewWidth });
-      }),
-    [serviceList, hasPasswords, full, compact, columnStep, baseLastColumn, rest, viewWidth],
-  );
+  const frameOf = (slot: Slot): CardFrame => {
+    const rect = slots[slot];
+    if (full) return { left: rect.x, top: rect.top, width: rect.w, height: rect.h };
+    const top = rect.row === "bottom" ? "calc(50% + 6px)" : 0;
+    const height = rect.row === "full" ? "100%" : "calc(50% - 6px)";
+    return { left: rect.col * columnStep, top, width: columnStep - COLUMN_GAP, height };
+  };
   return (
     <div
       ref={measure}
@@ -429,18 +433,16 @@ export function HomeScreen({
         {!compact && banner ? <div className="absolute top-4 right-5 left-[614px] z-[310]">{banner}</div> : null}
         {layout !== "greeting" && (
           <div
-            key={`${hasPasswords ? "cards-with-passwords" : "cards"}-${serviceList.length}`}
+            key={passwords ? "cards-with-passwords" : "cards"}
             ref={settle}
             onTransitionEnd={(event) => {
               if (event.propertyName === "transform" && event.target instanceof HTMLElement && "homeCard" in event.target.dataset) delete event.currentTarget.dataset.turning;
             }}
             className={cn("group/home absolute", full ? "top-40 left-[182px] h-[560px] w-[1042px]" : "top-2 right-0 bottom-0 left-[138px] overflow-x-clip overflow-y-visible")}>
-            {(["calendar", "email", "internet", "files"] as const).map(place)}
-            {passwords && place("passwords")}
-            {services}
+            {allSlots.map((slot) => (slot === "passwords" && !passwords ? null : placeCard(slot, frameOf(slot), cards[slot], view)))}
           </div>
         )}
-        <HomePager data-home-pager page={activeIndex} count={totalPages} compact={compact} arrows={layout !== "greeting"} onPageChange={(i) => { navigateTo(i, true); }} {...pager} />
+        <HomePager data-home-pager page={activeIndex} count={pages.length} compact={compact} arrows={layout !== "greeting"} onPageChange={(i) => { navigateTo(i); }} {...pager} />
       </div>
     </div>
   );

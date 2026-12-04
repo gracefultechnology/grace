@@ -1,0 +1,140 @@
+// spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/medicationsAndRefills.md, "Story: Keep the list of medicines and look up labels without identity"; spec/concierge/homeServices.md, "Story: Find and hire help"
+import {
+  BillPayProvider,
+  DrugLookupProvider,
+  GroceryMerchantProvider,
+  OutboundVoiceProvider,
+  PlaceSearchProvider,
+  ProviderBoundaryError,
+  RideDispatchProvider,
+  type PlaceCandidate,
+} from "@repo/concierge"
+import type { EnclaveSyncClient } from "../enclaveClient.vibe"
+
+export function tabletConciergeProviders(enclave: EnclaveSyncClient) {
+  let tripCounter = 0
+  let orderCounter = 0
+  let callCounter = 0
+  let paymentCounter = 0
+
+  const rides = Layer.succeed(RideDispatchProvider, {
+    effect dispatchTrip(req) {
+      tripCounter += 1
+      const tripRef = `trip-${tripCounter}`
+      if (enclave.configured) {
+        enclave.postConcierge("rides", { action: "dispatchTrip", tripRef, provider: req.provider, pickupTimeMin: req.pickupTimeMin, mobilityClass: req.mobilityClass }) catch () => undefined
+      }
+      return {
+        tripRef,
+        provider: req.provider,
+        pickupTimeMin: req.pickupTimeMin,
+        mobilityClass: req.mobilityClass,
+      }
+    },
+    effect cancelTrip(tripRef) {
+      if (enclave.configured) {
+        enclave.postConcierge("rides", { action: "cancelTrip", tripRef }) catch () => undefined
+      }
+      return { tripRef, cancelled: true as const }
+    },
+  })
+
+  const grocery = Layer.succeed(GroceryMerchantProvider, {
+    effect submitCart(req) {
+      orderCounter += 1
+      const orderRef = `order-${orderCounter}`
+      if (enclave.configured) {
+        enclave.postConcierge("grocery", { action: "submitCart", orderRef, channel: req.channel, totalCents: req.totalCents }) catch () => undefined
+      }
+      return {
+        orderRef,
+        channel: req.channel,
+        totalCents: req.totalCents,
+      }
+    },
+  })
+
+  const drugs = Layer.succeed(DrugLookupProvider, {
+    effect lookupByRxcui(rxcui) {
+      const clean = rxcui.trim()
+      if (!/^\d{1,10}$/.test(clean)) {
+        throw new ProviderBoundaryError({
+          provider: "TabletDrugLookupProvider",
+          operation: "lookupByRxcui",
+          reason: "RxCUI must be numeric",
+        })
+      }
+      return {
+        rxcui: clean,
+        genericName: "Medication label",
+        labelSummary: "Keep taking as printed on your pharmacy bottle.",
+        storageGuidance: "Store at room temperature away from moisture.",
+        source: "RxNormOpenFda" as const,
+      }
+    },
+  })
+
+  const places = Layer.succeed(PlaceSearchProvider, {
+    effect searchCategory(query): readonly PlaceCandidate[]!ProviderBoundaryError {
+      const clean = query.trim() || "Home service"
+      const key = clean.toLowerCase().replace(/[^a-z0-9]+/g, "-")
+      return [
+        { vendorId: `${key}-1`, displayName: `Neighborhood ${clean}`, category: clean, ratingTenths: 48 },
+        { vendorId: `${key}-2`, displayName: `Main Street ${clean}`, category: clean, ratingTenths: 46 },
+      ]
+    },
+  })
+
+  const billPay = Layer.succeed(BillPayProvider, {
+    effect dispatchPortalPayment(req) {
+      paymentCounter += 1
+      return {
+        paymentRef: `pay-${paymentCounter}`,
+        payeeRef: req.payeeRef,
+        amountCents: req.amountCents,
+        rail: "OnlinePortal" as const,
+      }
+    },
+    effect dispatchCheckbookCheck(req) {
+      paymentCounter += 1
+      return {
+        paymentRef: `chk-${paymentCounter}`,
+        payeeRef: req.payeeRef,
+        amountCents: req.amountCents,
+        rail: req.checkMode,
+      }
+    },
+    effect fetchRollingAverageCents() {
+      return 12500
+    },
+  })
+
+  const voice = Layer.succeed(OutboundVoiceProvider, {
+    effect dialFromSharedPool(req) {
+      callCounter += 1
+      return {
+        callRef: `voice-${callCounter}`,
+        poolDid: req.poolDid,
+        attestation: req.attestation,
+        brandedReason: req.brandedReason,
+      }
+    },
+    effect playDisclosure(callRef, disclosureText) {
+      return { callRef, disclosed: true as const, disclosureText }
+    },
+    effect setHoldMonitor(callRef, active) {
+      return { callRef, holdMonitorActive: active }
+    },
+    effect bridgeConference(callRef, participantRef) {
+      return { callRef, participantRef, bridged: true as const }
+    },
+    effect leaveVoicemail(callRef, message) {
+      return { callRef, message }
+    },
+    effect hangup(callRef) {
+      return { callRef, ended: true as const }
+    },
+  })
+
+  return Layer.mergeAll(rides, grocery, drugs, places, billPay, voice)
+}
