@@ -1,31 +1,90 @@
-// spec/shared/careCircle.md, "Story: Invite and verify members of the senior's care circle"; spec/shared/careCircle.md, "Story: Enforce role permissions and senior autonomy veto"; spec/shared/careCircle.md, "Story: Change care plan mode and vault protection mode with proper authority"; spec/shared/careCircle.md, "Story: Choose who can call me and see my screen"; spec/shared/careCircle.md, "Story: Set my calling photo"
+// spec/shared/careCircle.md, "Story: Invite and verify members of the senior's care circle"; spec/shared/careCircle.md, "Story: Enforce role permissions and senior autonomy veto"; spec/shared/careCircle.md, "Story: Change care plan mode and vault protection mode with proper authority"; spec/shared/careCircle.md, "Story: Choose who can call me and see my screen"; spec/shared/careCircle.md, "Story: Set my calling photo"; spec/shared/careCircle.md, "Story: Choose what my phone calls her"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"
 
 import {
   Machine,
   machine,
+  NotAState,
   Rejected,
   type admits,
+  accessRank,
+  accessWordsOnTablet,
+  alertLine,
+  alertNumberOf,
+  alertOf,
   callable,
+  callsHerFor,
+  carePlanName,
+  decodeState,
+  deliveryOf,
   hasPermission,
+  homePaused,
+  initial,
   maySetAccess,
   personOf,
+  photoOf,
+  tradeFixes,
+  visitPaused,
   type Access,
   type AccessChange,
   type ActorRole,
+  type AlertConcern,
+  type AlertLine,
   type CareAction,
   type CareCircle,
   type CarePlanMode,
+  type Delivery,
+  type HazardKind,
   type MemberStatus,
   type Person,
   type Photo,
+  type SusanAlert,
   type VaultMode,
+  type VisitTrade,
 } from "../gen/shared__careCircle.effect.vibe"
 import type { Sender } from "../gen/_machine.ts"
 
 type By<Step extends keyof typeof admits> = Sender<(typeof admits)[Step][number]>
 
-export { Rejected as CareCircleRejected, callable, hasPermission, maySetAccess, personOf }
-export type { Access, AccessChange, ActorRole, CareAction, CareCircle, CarePlanMode, MemberStatus, Person, Photo, VaultMode }
+export {
+  NotAState as CareCircleNotAState,
+  Rejected as CareCircleRejected,
+  accessRank,
+  accessWordsOnTablet,
+  alertLine,
+  alertNumberOf,
+  alertOf,
+  callable,
+  callsHerFor,
+  carePlanName,
+  decodeState as decodeCareCircleState,
+  deliveryOf,
+  hasPermission,
+  homePaused,
+  initial as initialCareCircle,
+  maySetAccess,
+  personOf,
+  photoOf,
+  tradeFixes,
+  visitPaused,
+}
+export type {
+  Access,
+  AccessChange,
+  ActorRole,
+  AlertConcern,
+  AlertLine,
+  CareAction,
+  CareCircle,
+  CarePlanMode,
+  Delivery,
+  HazardKind,
+  MemberStatus,
+  Person,
+  Photo,
+  SusanAlert,
+  VaultMode,
+  VisitTrade,
+}
 
 export service CareCircleService {
   static readonly key = "@repo/shared/CareCircleService"
@@ -43,6 +102,17 @@ export service CareCircleService {
   setAccess(memberId: string, level: Access, by: By<"setAccess">): CareCircle!Rejected
   setBenefitsAccess(memberId: string, on: boolean, by: By<"setBenefitsAccess">): CareCircle!Rejected
   setPhoto(memberId: string, hash: string, by: By<"setPhoto">): CareCircle!Rejected
+  offerSeniorPhoto(hash: string, by: By<"offerSeniorPhoto">): CareCircle!Rejected
+  answerSeniorPhoto(use: boolean, by: By<"answerSeniorPhoto">): CareCircle!Rejected
+  chooseCallsHer(memberId: string, word: string, by: By<"chooseCallsHer">): CareCircle!Rejected
+  reportHomeHazard(kind: HazardKind, by: By<"reportHomeHazard">): CareCircle!Rejected
+  askSusanForHelp(by: By<"askSusanForHelp">): CareCircle!Rejected
+  confirmSusanAlert(concern: AlertConcern, number: number, by: By<"confirmSusanAlert">): CareCircle!Rejected
+  susanAlertTimedOut(concern: AlertConcern, by: By<"susanAlertTimedOut">): CareCircle!Rejected
+  susanAlertOffline(concern: AlertConcern, by: By<"susanAlertOffline">): CareCircle!Rejected
+  susanAlertBackOnline(concern: AlertConcern, by: By<"susanAlertBackOnline">): CareCircle!Rejected
+  closeHomeHazard(by: By<"closeHomeHazard">): CareCircle!Rejected
+  closeHelpAlert(by: By<"closeHelpAlert">): CareCircle!Rejected
   canAct(memberId: string, action: CareAction): boolean!!
   isCallable(memberId: string): boolean!!
 }
@@ -68,6 +138,17 @@ export const careCircleLive = (start?: CareCircle) =>
           setAccess: (memberId, level, by) => m.send({ type: "setAccess", memberId, level }, by),
           setBenefitsAccess: (memberId, on, by) => m.send({ type: "setBenefitsAccess", memberId, on }, by),
           setPhoto: (memberId, hash, by) => m.send({ type: "setPhoto", memberId, hash }, by),
+          offerSeniorPhoto: (hash, by) => m.send({ type: "offerSeniorPhoto", hash }, by),
+          answerSeniorPhoto: (use, by) => m.send({ type: "answerSeniorPhoto", use }, by),
+          chooseCallsHer: (memberId, word, by) => m.send({ type: "chooseCallsHer", memberId, word }, by),
+          reportHomeHazard: (kind, by) => m.send({ type: "reportHomeHazard", kind }, by),
+          askSusanForHelp: (by) => m.send({ type: "askSusanForHelp" }, by),
+          confirmSusanAlert: (concern, number, by) => m.send({ type: "confirmSusanAlert", concern, number }, by),
+          susanAlertTimedOut: (concern, by) => m.send({ type: "susanAlertTimedOut", concern }, by),
+          susanAlertOffline: (concern, by) => m.send({ type: "susanAlertOffline", concern }, by),
+          susanAlertBackOnline: (concern, by) => m.send({ type: "susanAlertBackOnline", concern }, by),
+          closeHomeHazard: (by) => m.send({ type: "closeHomeHazard" }, by),
+          closeHelpAlert: (by) => m.send({ type: "closeHelpAlert" }, by),
           canAct: (memberId, action) =>
             effect {
               return hasPermission(try m.get(), memberId, action)

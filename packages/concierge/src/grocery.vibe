@@ -24,6 +24,7 @@ import {
   type SubstitutionPolicy,
   canBuildReviewableCart,
   canSubmitGroceryCart,
+  decodeState as decodeGroceryState,
   deliveryGlance,
   initial as groceryInitial,
   machine,
@@ -35,7 +36,7 @@ import {
   type ProviderBoundaryError,
 } from "./providers.vibe"
 
-export { GroceryRejected, deliveryGlance, groceryInitial }
+export { GroceryRejected, decodeGroceryState, deliveryGlance, groceryInitial }
 export type {
   ArrivalAnswer,
   DeliveryGlance,

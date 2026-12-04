@@ -8,7 +8,7 @@ import { makeBillPayProviderHttp } from "./providers/billPay.vibe"
 import { makePlaceSearchProviderHttp } from "./providers/places.vibe"
 import type { ConciergeProvidersHttpEnv } from "./providers/env.ts"
 
-export { RXCUI_VALIDATION_ERROR, isValidRxCui, type RxNormOpenFdaOptions } from "./providerHttp.ts"
+export { RXCUI_VALIDATION_ERROR, isAllowedProviderUrl, isSafePathSegmentId, isValidRxCui, type RxNormOpenFdaOptions } from "./providerHttp.ts"
 export { ProviderBoundaryError } from "./providers/boundary.vibe"
 export type { ConciergeProvidersHttpEnv } from "./providers/env.ts"
 export { type SharedPoolDialRequest, type OutboundDialReceipt, type DisclosureReceipt, type HoldMonitorReceipt, type ConferenceBridgeReceipt, type VoicemailReceipt, type HangupReceipt, OutboundVoiceProvider } from "./providers/voice.vibe"

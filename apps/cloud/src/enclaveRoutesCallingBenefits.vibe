@@ -1,0 +1,273 @@
+// spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Answer a call"; spec/shared/calling.md, "Story: Help on the screen during a call"; spec/shared/benefits.md, "Story: Find help I may qualify for"; spec/shared/benefits.md, "Story: Apply only with my own tap"; spec/shared/benefits.md, "Story: Let my caregiver help with benefits"; spec/companion/index.md, "Story: Join Margaret's circle"
+import {
+  BenefitsNotAnEvent,
+  BenefitsRejected,
+  BenefitsService,
+  CallingNotAnEvent,
+  CallingRejected,
+  CallingService,
+  benefitsGlance,
+  benefitsLive,
+  callable,
+  callingGlance,
+  callingLive,
+  hasPermission,
+  mayViewBenefits,
+  nextBenefitsQuestion,
+  personOf,
+} from "@repo/shared"
+import {
+  benefitsEnclaveSender,
+  benefitsSender,
+  callServerSender,
+  callingSender,
+} from "./callers.auth.vibe"
+import {
+  InvalidRequestBody,
+  auditedDeny,
+  decodeBodyWith,
+  enclaveJson,
+  resolveAuditActor,
+  resolveBenefitsActor,
+  withReadOnlyHousehold,
+} from "./enclaveRoutesShared.vibe"
+import {
+  type CompanionSyncArea,
+  type EnclaveDbClient,
+  decodeBenefitsBody,
+  decodeCallingBody,
+  decodeCompanionSyncBody,
+} from "./enclaveSchemas.ts"
+import {
+  appendPersistedAudit,
+  loadBenefitsState,
+  loadCallingState,
+  loadCareCircleState,
+  loadCompanionSync,
+  persistBenefitsState,
+  persistCallingState,
+  persistCompanionSync,
+  withHouseholdTransaction,
+} from "./enclaveStore.vibe"
+
+export effect function handleCallingGet(db: EnclaveDbClient, account: string) {
+  return try withReadOnlyHousehold(db, account, (caller, tx) => effect {
+    const state = try loadCallingState(tx, caller.householdId)
+    return enclaveJson(200, {
+      householdId: caller.householdId,
+      glance: callingGlance(state),
+      state,
+    })
+  })
+}
+
+export effect function handleCallingPost(request: Request, db: EnclaveDbClient, account: string) {
+  const body = try decodeBodyWith(request, decodeCallingBody)
+  return try withHouseholdTransaction(db, account, (caller, tx) => effect {
+    const current = try loadCallingState(tx, caller.householdId)
+    provide callingLive(current) {
+      const calls = try CallingService
+      return effect {
+        const stepped = match (body) {
+          when { action: "syncCircle" }: do {
+            const circle = try loadCareCircleState(tx, caller.householdId)
+            const callableIds = circle.knownIds.filter((id) => id !== "graceHelp" && callable(circle, id))
+            const seeIds = callableIds.filter((id) => {
+              const access = personOf(circle, id).access
+              return access === "SeeScreen" || access === "HelpOnScreen"
+            })
+            const helpIds = seeIds.filter((id) => personOf(circle, id).access === "HelpOnScreen")
+            const primaryCaregiverId = circle.knownIds.find(
+              (id) => circle.roles[`$${id}`] === "PrimaryCaregiver" && circle.statuses[`$${id}`] === "ActiveMember",
+            ) ?? ""
+            const primaryId = helpIds.includes(primaryCaregiverId) ? primaryCaregiverId : ""
+            try calls.send(
+              { type: "syncCircle", callableIds, seeIds, helpIds, primaryId, primaryCaregiverId },
+              callServerSender,
+            )
+          };
+          when { action: "sfuJoined", let who }: try calls.send({ type: "sfuJoined", who }, callServerSender);
+          when { action: "tickRing", let elapsedSec }: try calls.send({ type: "tickRing", elapsedSec }, callServerSender);
+          when { action: "confirmMissedPush" }: try calls.send({ type: "confirmMissedPush" }, callServerSender);
+          when { let event }: try calls.receive(event, callingSender(caller));
+        }
+        try persistCallingState(tx, caller.householdId, stepped.state)
+        const actionCode = "action" in body ? `calling.${body.action}` : "calling.event"
+        const audit = try appendPersistedAudit(tx, caller.householdId, {
+          category: "RemoteControl",
+          resultKind: "AllowAudit",
+          actionCode,
+          by: resolveAuditActor(caller.actorRole) ?? "AuditEnclaveService",
+        })
+        return enclaveJson(200, {
+          householdId: caller.householdId,
+          glance: callingGlance(stepped.state),
+          state: stepped.state,
+          out: stepped.out,
+          auditSeq: audit.record.seq,
+        })
+      } catch effect (err) => {
+        if (err instanceof CallingNotAnEvent) {
+          throw new InvalidRequestBody({ detail: "invalid_calling_event" })
+        }
+        if (err instanceof CallingRejected) {
+          return try auditedDeny(tx, caller.householdId, "RemoteControl", "calling.rejected", "AuditEnclaveService", 403, {
+            error: "calling_rejected",
+          })
+        }
+        throw err
+      }
+    }
+  })
+}
+
+export effect function handleBenefitsGet(db: EnclaveDbClient, account: string) {
+  return try withReadOnlyHousehold(db, account, (caller, tx) => effect {
+    const actor = resolveBenefitsActor(caller.actorRole)
+    const circle = try loadCareCircleState(tx, caller.householdId)
+    const state = try loadBenefitsState(tx, caller.householdId)
+    const allowed =
+      actor !== undefined &&
+      hasPermission(circle, caller.memberId, "ManageBenefits") &&
+      (actor !== "EditorInCompanion" || state.editorAccess || personOf(circle, caller.memberId).benefitsAccess) &&
+      (actor === "EditorInCompanion" || mayViewBenefits(state, actor))
+    if (!allowed) {
+      return try auditedDeny(tx, caller.householdId, "Phi", "benefits.read.role_denied", "AuditEnclaveService", 403, {
+        error: "benefits_access_denied",
+      })
+    }
+    return enclaveJson(200, {
+      householdId: caller.householdId,
+      glance: benefitsGlance(state),
+      nextQuestion: nextBenefitsQuestion(state.facts, state.alreadyHas, state.catalog, state.today),
+      state,
+    })
+  })
+}
+
+export effect function handleBenefitsPost(request: Request, db: EnclaveDbClient, account: string) {
+  const body = try decodeBodyWith(request, decodeBenefitsBody)
+  return try withHouseholdTransaction(db, account, (caller, tx) => effect {
+    const actor = benefitsSender(caller)
+    const circle = try loadCareCircleState(tx, caller.householdId)
+    const canManage = hasPermission(circle, caller.memberId, "ManageBenefits")
+    const isAdmin = caller.actorRole === "SeniorOwner" || caller.actorRole === "PrimaryCaregiver"
+    const enclaveOnlyAction =
+      body.action === "proposeFact" ||
+      body.action === "observeDay" ||
+      body.action === "feeAsked" ||
+      body.action === "recordEvidence" ||
+      body.action === "syncEditorAccess" ||
+      body.action === "loadCatalog"
+    if (actor === undefined || !canManage || (enclaveOnlyAction && !isAdmin)) {
+      return try auditedDeny(tx, caller.householdId, "Phi", `benefits.${body.action}.role_denied`, "AuditEnclaveService", 403, {
+        error: "benefits_access_denied",
+        action: body.action,
+      })
+    }
+    const current = try loadBenefitsState(tx, caller.householdId)
+    const circleEditorAccess = caller.actorRole === "CaregiverEditor" ? personOf(circle, caller.memberId).benefitsAccess : current.editorAccess
+    provide benefitsLive(current) {
+      const benefits = try BenefitsService
+      return effect {
+        if (caller.actorRole === "CaregiverEditor" && circleEditorAccess !== current.editorAccess) {
+          try benefits.syncEditorAccess(circleEditorAccess, benefitsEnclaveSender)
+        }
+        const next = match (body) {
+          when { action: "setFact", let key, let value }: try benefits.setFact(key, value, actor);
+          when { action: "proposeFact", let key, let value, let doc }: try benefits.proposeFact(key, value, doc, benefitsEnclaveSender);
+          when { action: "confirmFact", let key }: try benefits.confirmFact(key, actor);
+          when { action: "observeDay", let day }: try benefits.observeDay(day, benefitsEnclaveSender);
+          when { action: "sayNotForMe", let programId }: try benefits.sayNotForMe(programId, actor);
+          when { action: "prepareCase", let caseId, let programId }: try benefits.prepareCase(caseId, programId, actor);
+          when { action: "openAgencySite", let caseId }: try benefits.openAgencySite(caseId, actor);
+          when { action: "recordTap", let caseId }: try benefits.recordTap(caseId, actor);
+          when { action: "feeAsked", let caseId }: try benefits.feeAsked(caseId, benefitsEnclaveSender);
+          when { action: "revisePacket", let caseId }: try benefits.revisePacket(caseId, actor);
+          when { action: "recordEvidence", let caseId, let evidence }: try benefits.recordEvidence(caseId, evidence, benefitsEnclaveSender);
+          when { action: "confirmLetter", let caseId, let says, let date }: try benefits.confirmLetter(caseId, says, date, actor);
+          when { action: "answerMoreAsked", let caseId }: try benefits.answerMoreAsked(caseId, actor);
+          when { action: "withdrawCase", let caseId }: try benefits.withdrawCase(caseId, actor);
+          when { action: "syncEditorAccess", let on }: try benefits.syncEditorAccess(on, benefitsEnclaveSender);
+          when { action: "markAlreadyHas", let programId }: try benefits.markAlreadyHas(programId, actor);
+          when { action: "loadCatalog", let cat }: try benefits.receive({ type: "loadCatalog", cat }, benefitsEnclaveSender);
+        }
+        try persistBenefitsState(tx, caller.householdId, next)
+        const audit = try appendPersistedAudit(tx, caller.householdId, {
+          category: "Phi",
+          resultKind: "AllowAudit",
+          actionCode: `benefits.${body.action}`,
+          by: resolveAuditActor(caller.actorRole) ?? "AuditEnclaveService",
+        })
+        return enclaveJson(200, {
+          householdId: caller.householdId,
+          action: body.action,
+          glance: benefitsGlance(next),
+          nextQuestion: nextBenefitsQuestion(next.facts, next.alreadyHas, next.catalog, next.today),
+          state: next,
+          auditSeq: audit.record.seq,
+        })
+      } catch effect (err) => {
+        if (err instanceof BenefitsNotAnEvent) {
+          throw new InvalidRequestBody({ detail: "invalid_benefits_event" })
+        }
+        if (err instanceof BenefitsRejected) {
+          return try auditedDeny(tx, caller.householdId, "Phi", `benefits.${body.action}.rejected`, "AuditEnclaveService", 403, {
+            error: "benefits_rejected",
+            action: body.action,
+          })
+        }
+        throw err
+      }
+    }
+  })
+}
+
+export effect function handleCompanionSyncGet(area: CompanionSyncArea, db: EnclaveDbClient, account: string) {
+  return try withReadOnlyHousehold(db, account, (caller, tx) => effect {
+    if (caller.actorRole === "ConciergeAgent") {
+      return try auditedDeny(tx, caller.householdId, "Auth", `companion.${area}.read.role_denied`, "AuditEnclaveService", 403, {
+        error: "companion_sync_denied",
+        area,
+      })
+    }
+    const stored = try loadCompanionSync(tx, caller.householdId, area)
+    return enclaveJson(200, {
+      householdId: caller.householdId,
+      area,
+      revision: stored.revision,
+      data: stored.data,
+    })
+  })
+}
+
+export effect function handleCompanionSyncPost(
+  area: CompanionSyncArea,
+  request: Request,
+  db: EnclaveDbClient,
+  account: string,
+) {
+  const body = try decodeBodyWith(request, decodeCompanionSyncBody)
+  return try withHouseholdTransaction(db, account, (caller, tx) => effect {
+    if (caller.actorRole === "ConciergeAgent") {
+      return try auditedDeny(tx, caller.householdId, "Auth", `companion.${area}.write.role_denied`, "AuditEnclaveService", 403, {
+        error: "companion_sync_denied",
+        area,
+      })
+    }
+    const saved = try persistCompanionSync(tx, caller.householdId, area, body.data)
+    const audit = try appendPersistedAudit(tx, caller.householdId, {
+      category: "Auth",
+      resultKind: "AllowAudit",
+      actionCode: `companion.${area}.${body.action ?? "sync"}`,
+      by: resolveAuditActor(caller.actorRole) ?? "AuditEnclaveService",
+    })
+    return enclaveJson(200, {
+      householdId: caller.householdId,
+      area,
+      revision: saved.revision,
+      data: saved.data,
+      auditSeq: audit.record.seq,
+    })
+  })
+}

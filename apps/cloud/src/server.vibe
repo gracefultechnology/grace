@@ -1,5 +1,6 @@
 // spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"
 import { Store, parseStoreLocation, storeLayer } from "@elizaos/cloud-worker"
+import { createHttpCryptoShredPort } from "./cryptoShredPort.ts"
 import type { EnclaveDependencies } from "./enclaveRoutes.vibe"
 import type { CryptoShredPort } from "./enclaveRoutesShared.vibe"
 import { EnclaveServerEnvSchema, type EnclaveDbClient, type EnclaveDbQueryable, type EnclaveEnv } from "./enclaveSchemas.ts"
@@ -371,11 +372,14 @@ export effect function startEnclaveHttpServer(options: StartEnclaveServerOptions
 
 effect function bootZoneOneEnclaveServer(env: typeof EnclaveServerEnvSchema.Type) {
   const db = createStoreEnclaveDbClient(try Store)
-  try logWarning(JSON.stringify({ event: "enclave_crypto_shred_port_unconfigured", behavior: "fail_closed_503" }))
+  const configuredShredPort = createHttpCryptoShredPort(env)
+  if (configuredShredPort === undefined) {
+    try logWarning(JSON.stringify({ event: "enclave_crypto_shred_port_unconfigured", behavior: "fail_closed_503" }))
+  }
   const server = try startEnclaveHttpServer({
     env,
     db,
-    deps: { cryptoShredPort: createFailClosedCryptoShredPort() },
+    deps: { cryptoShredPort: configuredShredPort ?? createFailClosedCryptoShredPort() },
     config: {
       host: env.HOST ?? "0.0.0.0",
       port: env.PORT ?? 8443,

@@ -27,6 +27,7 @@ import {
   allowedNonSamdAction,
   canLookupDrugInfo,
   canRequestPharmacyRefill,
+  decodeState as decodeMedicationsState,
   initial as medicationsInitial,
   machine,
   medicinesToRefill,
@@ -42,7 +43,7 @@ import {
   isValidRxCui,
 } from "./providers.vibe"
 
-export { MedicationsRejected, allowedNonSamdAction, medicationsInitial, medicinesToRefill }
+export { MedicationsRejected, allowedNonSamdAction, decodeMedicationsState, medicationsInitial, medicinesToRefill }
 export type {
   ClinicalAction,
   EscalationReason,

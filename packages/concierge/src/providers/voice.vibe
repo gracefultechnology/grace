@@ -112,11 +112,12 @@ export function makeOutboundVoiceProviderHttp(env: ConciergeProvidersHttpEnv, ti
       const ref = try requireSafePathSegmentId("TelnyxBaaVoiceProvider", "playDisclosure", "callRef", callRef)
       const text = try requireNonBlankField("TelnyxBaaVoiceProvider", "playDisclosure", "disclosureText", disclosureText)
       const { config } = try requireTelnyxBaa("playDisclosure")
+      const voice = env.TELNYX_VOICE?.trim() || "female"
       try runProviderHttp("TelnyxBaaVoiceProvider", "playDisclosure", () =>
         postBearerJson(
           config,
           `/v2/calls/${encodeURIComponent(ref)}/actions/speak`,
-          { payload: text, voice: "female", language: "en-US" },
+          { payload: text, voice, language: "en-US" },
           timeoutMs,
           fetchImpl,
         ),
@@ -164,11 +165,12 @@ export function makeOutboundVoiceProviderHttp(env: ConciergeProvidersHttpEnv, ti
       const ref = try requireSafePathSegmentId("TelnyxBaaVoiceProvider", "leaveVoicemail", "callRef", callRef)
       const message = try requireZeroPhiField("TelnyxBaaVoiceProvider", "leaveVoicemail", "zeroPhiMessage", zeroPhiMessage)
       const { config } = try requireTelnyxBaa("leaveVoicemail")
+      const voice = env.TELNYX_VOICE?.trim() || "female"
       try runProviderHttp("TelnyxBaaVoiceProvider", "leaveVoicemail", () =>
         postBearerJson(
           config,
           `/v2/calls/${encodeURIComponent(ref)}/actions/speak`,
-          { payload: message, voice: "female", language: "en-US" },
+          { payload: message, voice, language: "en-US" },
           timeoutMs,
           fetchImpl,
         ),

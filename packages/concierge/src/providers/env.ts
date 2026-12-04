@@ -4,6 +4,7 @@ export type ConciergeProvidersHttpEnv = {
   readonly TELNYX_BAA_API_URL?: string
   readonly TELNYX_BAA_API_KEY?: string
   readonly TELNYX_CONNECTION_ID?: string
+  readonly TELNYX_VOICE?: string
   readonly LIVEKIT_BAA_URL?: string
   readonly RXNAV_BASE_URL?: string
   readonly OPENFDA_BASE_URL?: string

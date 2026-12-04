@@ -1,4 +1,4 @@
-// spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/platform/zoneTwoBoundary.md, "Story: Scrub all outbound Zone-2 requests with a fail-closed per-vendor allowlist"; spec/shared/auditLog.md, "Story: Append tamper-evident audit records for every sensitive event"; spec/shared/careCircle.md, "Story: Invite and verify members of the senior's care circle"; spec/shared/vaultCrypto.md, "Story: Pair the senior tablet and enforce zero-knowledge secret isolation"; spec/shared/emergencyResponse.md, "Story: Issue 15-minute Emergency Medical Break-Glass strictly barred from vault and billing"; spec/concierge/orchestration.md, "Story: Scope and execute a concierge request with explicit approval"; spec/concierge/outboundVoice.md, "Story: Place outbound calls from an A-attested shared pool without spoofing or a dedicated agent number"
+// spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/platform/zoneTwoBoundary.md, "Story: Scrub all outbound Zone-2 requests with a fail-closed per-vendor allowlist"; spec/shared/auditLog.md, "Story: Append tamper-evident audit records for every sensitive event"; spec/shared/careCircle.md, "Story: Invite and verify members of the senior's care circle"; spec/shared/vaultCrypto.md, "Story: Pair the senior tablet and enforce zero-knowledge secret isolation"; spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/benefits.md, "Story: Find help I may qualify for"; spec/concierge/orchestration.md, "Story: Scope and execute a concierge request with explicit approval"; spec/concierge/outboundVoice.md, "Story: Place outbound calls from an A-attested shared pool without spoofing or a dedicated agent number"
 import type { BoundaryActor, CloudEndpoint, FieldKind, ZoneTwoProjectedPayload, ZoneTwoVendor } from "@repo/platform"
 import { Schema } from "effect"
 
@@ -23,7 +23,6 @@ export const EnclaveEnvSchema = Schema.Struct({
   WEB_ORIGIN: ServiceOrigin,
   PUBLIC_API_ORIGIN: ServiceOrigin,
   ZONE1_BAA_EXECUTED: Schema.optionalKey(ExecutedBaa),
-  DISPATCH_UL_BAA_EXECUTED: Schema.optionalKey(ExecutedBaa),
   TELNYX_BAA_EXECUTED: Schema.optionalKey(ExecutedBaa),
   TELNYX_BAA_API_URL: Schema.optionalKey(Schema.String),
   TELNYX_BAA_API_KEY: Schema.optionalKey(Schema.String),
@@ -34,6 +33,27 @@ export const EnclaveEnvSchema = Schema.Struct({
   AWS_REGION: Schema.optionalKey(Schema.String),
   AWS_ACCOUNT_ID: Schema.optionalKey(Schema.String),
   KMS_HDEK_ALIAS_PREFIX: Schema.optionalKey(Schema.String),
+  KMS_ENDPOINT_URL: Schema.optionalKey(Schema.String),
+  KMS_API_KEY: Schema.optionalKey(Schema.String),
+  S3_ENDPOINT_URL: Schema.optionalKey(Schema.String),
+  S3_API_KEY: Schema.optionalKey(Schema.String),
+  S3_PHI_BUCKET: Schema.optionalKey(Schema.String),
+  RXNAV_BASE_URL: Schema.optionalKey(Schema.String),
+  OPENFDA_BASE_URL: Schema.optionalKey(Schema.String),
+  OPENFDA_API_KEY: Schema.optionalKey(Schema.String),
+  UBER_HEALTH_API_URL: Schema.optionalKey(Schema.String),
+  UBER_HEALTH_API_KEY: Schema.optionalKey(Schema.String),
+  LYFT_HEALTHCARE_API_URL: Schema.optionalKey(Schema.String),
+  LYFT_HEALTHCARE_API_KEY: Schema.optionalKey(Schema.String),
+  GROCERY_API_URL: Schema.optionalKey(Schema.String),
+  GROCERY_API_KEY: Schema.optionalKey(Schema.String),
+  CHECKBOOK_API_URL: Schema.optionalKey(Schema.String),
+  CHECKBOOK_API_KEY: Schema.optionalKey(Schema.String),
+  PLAID_API_URL: Schema.optionalKey(Schema.String),
+  PLAID_API_KEY: Schema.optionalKey(Schema.String),
+  GOOGLE_PLACES_API_URL: Schema.optionalKey(Schema.String),
+  GOOGLE_PLACES_API_KEY: Schema.optionalKey(Schema.String),
+  CONCIERGE_HTTP_TIMEOUT_MS: Schema.optionalKey(Schema.String),
 })
 
 export type EnclaveEnv = typeof EnclaveEnvSchema.Type
@@ -91,10 +111,11 @@ const FORBIDDEN_SYSTEM_ACTORS: ReadonlySet<string> = new Set([
   "EnclaveSystem",
   "PrivacyOfficer",
   "VaultEnclave",
-  "SosEnclaveHost",
   "AuditEnclaveService",
   "ProviderObserver",
   "CarrierSystem",
+  "CallServer",
+  "BenefitsEnclave",
 ])
 
 const NonBlankText = Schema.NonEmptyString.check(Schema.isPattern(/\S/))
@@ -106,7 +127,7 @@ const HexWrappedDek = Schema.String.check(Schema.isPattern(/^(?:[0-9a-f]{2}){16,
 const PositiveInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
 const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 
-const AuditCategorySchema = Schema.Literals(["Phi", "Vault", "RemoteControl", "VoiceCall", "Emergency", "BreakGlass", "Auth"])
+const AuditCategorySchema = Schema.Literals(["Phi", "Vault", "RemoteControl", "VoiceCall", "Auth"])
 const AuditResultKindSchema = Schema.Literals(["AllowAudit", "DenyAudit", "ErrorAudit"])
 
 export const AuditAppendBodySchema = Schema.Struct({
@@ -149,10 +170,12 @@ const ActorRoleSchema = Schema.Literals([
   "FamilyMember",
   "CareHelper",
   "ConciergeAgent",
-  "EmergencyResponder",
 ])
 const CarePlanModeSchema = Schema.Literals(["Independent", "Collaborative", "ManagedMemorySupport"])
 const VaultModeSchema = Schema.Literals(["SeniorFull", "SeniorAutofillOnly"])
+const AccessLevelSchema = Schema.Literals(["CallOnly", "SeeScreen", "HelpOnScreen"])
+const HazardKindSchema = Schema.Literals(["GasSmell", "WaterWontStop", "SmokeOrSparks"])
+const AlertConcernSchema = Schema.Literals(["HomeProblem", "HelpAsked"])
 
 export const CareCircleBodySchema = Schema.Union([
   Schema.Struct({
@@ -165,9 +188,26 @@ export const CareCircleBodySchema = Schema.Union([
   Schema.Struct({ action: Schema.Literal("accept"), memberId: NonBlankText, inviteToken: NonBlankText }),
   Schema.Struct({ action: Schema.Literal("revoke"), memberId: NonBlankText }),
   Schema.Struct({ action: Schema.Literal("changeCarePlan"), targetPlan: CarePlanModeSchema }),
+  Schema.Struct({ action: Schema.Literal("requestManagedPlan") }),
+  Schema.Struct({ action: Schema.Literal("declineManagedPlan") }),
   Schema.Struct({ action: Schema.Literal("setVaultMode"), targetVaultMode: VaultModeSchema }),
   Schema.Struct({ action: Schema.Literal("proposeAction") }),
   Schema.Struct({ action: Schema.Literal("seniorVeto") }),
+  Schema.Struct({ action: Schema.Literal("pairCompanion"), memberId: NonBlankText }),
+  Schema.Struct({ action: Schema.Literal("setAccess"), memberId: NonBlankText, level: AccessLevelSchema }),
+  Schema.Struct({ action: Schema.Literal("setBenefitsAccess"), memberId: NonBlankText, on: Schema.Boolean }),
+  Schema.Struct({ action: Schema.Literal("setPhoto"), memberId: NonBlankText, hash: NonBlankText }),
+  Schema.Struct({ action: Schema.Literal("offerSeniorPhoto"), hash: NonBlankText }),
+  Schema.Struct({ action: Schema.Literal("answerSeniorPhoto"), use: Schema.Boolean }),
+  Schema.Struct({ action: Schema.Literal("chooseCallsHer"), memberId: NonBlankText, word: NonBlankText }),
+  Schema.Struct({ action: Schema.Literal("reportHomeHazard"), kind: HazardKindSchema }),
+  Schema.Struct({ action: Schema.Literal("askSusanForHelp") }),
+  Schema.Struct({ action: Schema.Literal("confirmSusanAlert"), concern: AlertConcernSchema, number: PositiveInt }),
+  Schema.Struct({ action: Schema.Literal("susanAlertTimedOut"), concern: AlertConcernSchema }),
+  Schema.Struct({ action: Schema.Literal("susanAlertOffline"), concern: AlertConcernSchema }),
+  Schema.Struct({ action: Schema.Literal("susanAlertBackOnline"), concern: AlertConcernSchema }),
+  Schema.Struct({ action: Schema.Literal("closeHomeHazard") }),
+  Schema.Struct({ action: Schema.Literal("closeHelpAlert") }),
 ])
 
 const WrappedKekEnvelopeSchema = Schema.Struct({
@@ -300,37 +340,301 @@ export const ConciergeVoiceBodySchema = Schema.Union([
   }),
 ])
 
-const SosTierSchema = Schema.Literals(["Tier0CaregiverAnd911", "Tier1UlDispatch"])
-const BreakGlassCapabilitySchema = Schema.Literals([
-  "ReadEmergencyMedicalProfile",
-  "ReadDnrPolstAndInsurance",
-  "AccessPasswordVault",
-  "ExecuteBillPayOrFinancial",
+export const CallingBodySchema = Schema.Union([
+  Schema.Struct({ action: Schema.Literal("syncCircle") }),
+  Schema.Struct({ action: Schema.Literal("sfuJoined"), who: NonBlankText }),
+  Schema.Struct({ action: Schema.Literal("tickRing"), elapsedSec: PositiveInt }),
+  Schema.Struct({ action: Schema.Literal("confirmMissedPush") }),
+  Schema.Struct({ event: Schema.Unknown }),
 ])
 
-export const EmergencySosBodySchema = Schema.Union([
-  Schema.Struct({ action: Schema.Literal("configureTier"), tier: SosTierSchema }),
-  Schema.Struct({ action: Schema.Literal("triggerSos"), replaces: Schema.optionalKey(PositiveInt) }),
-  Schema.Struct({
-    action: Schema.Literal("dial911"),
-    incidentId: Schema.optionalKey(PositiveInt),
-    result: Schema.optionalKey(Schema.Literals(["DialerOpened", "DialerUnavailable"])),
-  }),
-  Schema.Struct({ action: Schema.Literal("resolve"), incidentId: Schema.optionalKey(PositiveInt) }),
-  Schema.Struct({ action: Schema.Literal("completeReview") }),
+const BenefitsFieldKeySchema = Schema.Literals([
+  "Residence",
+  "BirthDay",
+  "HouseholdSize",
+  "MonthlyIncome",
+  "CountableAssets",
+  "MedicareA",
+  "MedicareB",
+  "MedicareD",
+  "Medicaid",
+  "DisabilityBenefit",
+  "DailyHelp",
+  "CitizenOrQualified",
+  "Homeowner",
+  "PaysHeating",
+  "Veteran",
 ])
 
-export const EmergencyBreakGlassBodySchema = Schema.Union([
-  Schema.Struct({
-    action: Schema.Literal("invoke"),
-    capability: Schema.optionalKey(BreakGlassCapabilitySchema),
-  }),
-  Schema.Struct({
-    action: Schema.Literal("checkCapability"),
-    capability: BreakGlassCapabilitySchema,
-  }),
-  Schema.Struct({ action: Schema.Literal("reattest") }),
+const BenefitsFactValueSchema = Schema.Union([
+  Schema.Struct({ tag: Schema.Literal("Amount"), lo: NonNegativeInt, hi: NonNegativeInt }),
+  Schema.Struct({ tag: Schema.Literal("YesNo"), yes: Schema.Boolean }),
+  Schema.Struct({ tag: Schema.Literal("OnDay"), day: Schema.Int }),
+  Schema.Struct({ tag: Schema.Literal("Count"), n: PositiveInt }),
+  Schema.Struct({ tag: Schema.Literal("Place"), stateCode: NonBlankText, countyFips: Schema.String }),
 ])
+
+const BenefitsEvidenceSchema = Schema.Literals(["NoEvidence", "ConfirmationPage", "AgencyEmail", "LetterConfirmed"])
+const BenefitsLetterSaysSchema = Schema.Literals(["SaysApproved", "SaysDenied", "AsksForMore"])
+
+export const BenefitsBodySchema = Schema.Union([
+  Schema.Struct({ action: Schema.Literal("setFact"), key: BenefitsFieldKeySchema, value: BenefitsFactValueSchema }),
+  Schema.Struct({ action: Schema.Literal("proposeFact"), key: BenefitsFieldKeySchema, value: BenefitsFactValueSchema, doc: NonBlankText }),
+  Schema.Struct({ action: Schema.Literal("confirmFact"), key: BenefitsFieldKeySchema }),
+  Schema.Struct({ action: Schema.Literal("observeDay"), day: PositiveInt }),
+  Schema.Struct({ action: Schema.Literal("sayNotForMe"), programId: NonBlankText }),
+  Schema.Struct({ action: Schema.Literal("prepareCase"), caseId: NonBlankText, programId: NonBlankText }),
+  Schema.Struct({ action: Schema.Literal("openAgencySite"), caseId: NonBlankText }),
+  Schema.Struct({ action: Schema.Literal("recordTap"), caseId: NonBlankText }),
+  Schema.Struct({ action: Schema.Literal("feeAsked"), caseId: NonBlankText }),
+  Schema.Struct({ action: Schema.Literal("revisePacket"), caseId: NonBlankText }),
+  Schema.Struct({ action: Schema.Literal("recordEvidence"), caseId: NonBlankText, evidence: BenefitsEvidenceSchema }),
+  Schema.Struct({ action: Schema.Literal("confirmLetter"), caseId: NonBlankText, says: BenefitsLetterSaysSchema, date: NonNegativeInt }),
+  Schema.Struct({ action: Schema.Literal("answerMoreAsked"), caseId: NonBlankText }),
+  Schema.Struct({ action: Schema.Literal("withdrawCase"), caseId: NonBlankText }),
+  Schema.Struct({ action: Schema.Literal("syncEditorAccess"), on: Schema.Boolean }),
+  Schema.Struct({ action: Schema.Literal("markAlreadyHas"), programId: NonBlankText }),
+  Schema.Struct({ action: Schema.Literal("loadCatalog"), cat: Schema.Unknown }),
+])
+
+const RideProviderSchema = Schema.Literals(["UberHealth", "LyftConcierge"])
+const MobilitySchema = Schema.Literals(["Standard", "WheelchairAccessible", "DoorThroughDoor"])
+const RiderPhoneSchema = Schema.Literals(["NoRiderPhone", "Landline", "MobilePhone"])
+const TripPurposeSchema = Schema.Literals(["MedicalAppointment", "Errand"])
+const WhenModeSchema = Schema.Literals(["Now", "PickupAt", "ArriveBy"])
+const ReturnModeSchema = Schema.Literals(["NoReturn", "ReturnAt", "ReturnWhenReady"])
+const VendorRideEventSchema = Schema.Literals(["CarArrived", "PickedUp", "DroppedOff", "NoDriverFound", "DriverCancelled", "RequestRefused"])
+
+export const ConciergeRidesBodySchema = Schema.Union([
+  Schema.Struct({ action: Schema.Literal("setUpRideVendor"), provider: RideProviderSchema }),
+  Schema.Struct({
+    action: Schema.Literal("configureRides"),
+    fareCapCents: NonNegativeInt,
+    askEveryTime: Schema.Boolean,
+    mobility: MobilitySchema,
+    riderPhone: RiderPhoneSchema,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("prepareRide"),
+    id: NonBlankText,
+    purpose: TripPurposeSchema,
+    destination: NonBlankText,
+    calendarRef: Schema.String,
+    whenMode: WhenModeSchema,
+    whenMin: NonNegativeInt,
+    travelMin: NonNegativeInt,
+    returnMode: ReturnModeSchema,
+    returnAtMin: NonNegativeInt,
+    driverNote: NonBlankText,
+    medicalNote: Schema.optionalKey(Schema.String),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("quoteRide"),
+    id: NonBlankText,
+    provider: RideProviderSchema,
+    fareCents: NonNegativeInt,
+    fareMaxCents: NonNegativeInt,
+    returnFareCents: NonNegativeInt,
+    pickupEtaMin: NonNegativeInt,
+    quoteRef: NonBlankText,
+    expiresAt: PositiveInt,
+  }),
+  Schema.Struct({ action: Schema.Literal("askCaregiverToBook"), id: NonBlankText }),
+  Schema.Struct({ action: Schema.Literal("declineRide"), id: NonBlankText }),
+  Schema.Struct({ action: Schema.Literal("bookRide"), id: NonBlankText }),
+  Schema.Struct({
+    action: Schema.Literal("assignDriver"),
+    id: NonBlankText,
+    firstName: NonBlankText,
+    carModel: NonBlankText,
+    plate: NonBlankText,
+    etaMin: NonNegativeInt,
+  }),
+  Schema.Struct({ action: Schema.Literal("reportRideEvent"), id: NonBlankText, vendorEvent: VendorRideEventSchema }),
+  Schema.Struct({ action: Schema.Literal("cancelRide"), id: NonBlankText }),
+  Schema.Struct({ action: Schema.Literal("requoteRide"), id: NonBlankText, whenMin: NonNegativeInt }),
+  Schema.Struct({ action: Schema.Literal("markNoLongerFits"), calendarRef: NonBlankText }),
+  Schema.Struct({ action: Schema.Literal("advanceRideClock"), minutes: PositiveInt }),
+  Schema.Struct({ action: Schema.Literal("triggerReadyToGoHome"), id: NonBlankText, homeId: NonBlankText }),
+  Schema.Struct({ action: Schema.Literal("riderSaidReady"), id: NonBlankText, homeId: NonBlankText, vendorRef: NonBlankText }),
+])
+
+const DeliveryKindSchema = Schema.Literals(["Groceries", "Meals"])
+const GroceryChannelSchema = Schema.Literals(["InstacartList", "KrogerCart", "MealSite"])
+const SubstitutionPolicySchema = Schema.Literals(["PickSimilar", "AskCaregiver", "SkipAndRefund"])
+const ArrivalAnswerSchema = Schema.Literals(["AllCame", "NoneCame", "SomeMissing"])
+
+export const ConciergeGroceryBodySchema = Schema.Union([
+  Schema.Struct({ action: Schema.Literal("setUpStore"), kind: DeliveryKindSchema }),
+  Schema.Struct({
+    action: Schema.Literal("configureGroceryPolicy"),
+    spendCapCents: NonNegativeInt,
+    askEveryTime: Schema.Boolean,
+    policy: SubstitutionPolicySchema,
+  }),
+  Schema.Struct({ action: Schema.Literal("setStaple"), stapleName: NonBlankText, everyDays: PositiveInt }),
+  Schema.Struct({
+    action: Schema.Literal("buildReviewableCart"),
+    id: NonBlankText,
+    kind: DeliveryKindSchema,
+    channel: GroceryChannelSchema,
+    itemCount: PositiveInt,
+    totalCents: NonNegativeInt,
+    totalKnown: Schema.Boolean,
+    restricted: Schema.Boolean,
+    deliveryNote: NonBlankText,
+    clinicalNote: Schema.optionalKey(Schema.String),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("changeCart"),
+    id: NonBlankText,
+    itemCount: PositiveInt,
+    totalCents: NonNegativeInt,
+    restricted: Schema.Boolean,
+  }),
+  Schema.Struct({ action: Schema.Literal("requestCoSign"), id: NonBlankText }),
+  Schema.Struct({ action: Schema.Literal("approveGroceryCart"), id: NonBlankText, rev: PositiveInt }),
+  Schema.Struct({ action: Schema.Literal("declineGroceryCart"), id: NonBlankText }),
+  Schema.Struct({
+    action: Schema.Literal("submitGroceryCart"),
+    id: NonBlankText,
+    deliveryAddress: Schema.optionalKey(NonBlankText),
+    itemSkus: Schema.optionalKey(Schema.Array(NonBlankText)),
+  }),
+  Schema.Struct({ action: Schema.Literal("confirmGroceryOrder"), id: NonBlankText, receiptRef: NonBlankText, windowEnd: NonNegativeInt }),
+  Schema.Struct({ action: Schema.Literal("observeOnTheWay"), id: NonBlankText }),
+  Schema.Struct({ action: Schema.Literal("observeDelivered"), id: NonBlankText, missingItems: NonNegativeInt }),
+  Schema.Struct({ action: Schema.Literal("markUnobserved"), id: NonBlankText }),
+  Schema.Struct({ action: Schema.Literal("answerDidItCome"), id: NonBlankText, answer: ArrivalAnswerSchema }),
+  Schema.Struct({ action: Schema.Literal("settleProblem"), id: NonBlankText }),
+  Schema.Struct({ action: Schema.Literal("cancelGroceryOrder"), id: NonBlankText }),
+  Schema.Struct({ action: Schema.Literal("observeOrderCancelled"), id: NonBlankText }),
+  Schema.Struct({ action: Schema.Literal("advanceDeliveryClock"), minutes: PositiveInt }),
+])
+
+const FulfilmentSchema = Schema.Literals(["Pickup", "Delivery"])
+const ClinicalActionSchema = Schema.Literals(["RemindDose", "LookupLabel", "RequestRefill", "ModifyDosage", "ClinicalDiagnosis"])
+
+export const ConciergeMedicationsBodySchema = Schema.Union([
+  Schema.Struct({
+    action: Schema.Literal("addMedicine"),
+    medId: NonBlankText,
+    name: NonBlankText,
+    rxCui: NonBlankText,
+    daysSupply: PositiveInt,
+    refillsLeft: NonNegativeInt,
+    controlled: Schema.Boolean,
+    expectedCopay: NonNegativeInt,
+    patientId: Schema.optionalKey(Schema.String),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("evaluateMedicationGuidance"),
+    clinicalAction: ClinicalActionSchema,
+    queryText: NonBlankText,
+    responseText: Schema.optionalKey(Schema.String),
+  }),
+  Schema.Struct({ action: Schema.Literal("lookupDrugInfo"), queryRxCui: NonBlankText }),
+  Schema.Struct({ action: Schema.Literal("advanceDaysSupply"), medId: NonBlankText, daysElapsed: PositiveInt }),
+  Schema.Struct({ action: Schema.Literal("requestPharmacyRefill"), medId: NonBlankText, fulfilment: FulfilmentSchema }),
+  Schema.Struct({
+    action: Schema.Literal("reportPharmacyResponse"),
+    medId: NonBlankText,
+    observedCopay: NonNegativeInt,
+    confirmationRef: NonBlankText,
+  }),
+  Schema.Struct({ action: Schema.Literal("resolveEscalatedRefill"), medId: NonBlankText, confirmationRef: NonBlankText }),
+  Schema.Struct({ action: Schema.Literal("completeRefill"), medId: NonBlankText }),
+])
+
+export const ConciergeBillPayBodySchema = Schema.Union([
+  Schema.Struct({
+    action: Schema.Literal("configureBillPolicy"),
+    autoLimitCents: NonNegativeInt,
+    askEveryTime: Schema.Boolean,
+    carePlan: CarePlanModeSchema,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("evaluateBill"),
+    payeeRef: NonBlankText,
+    amountCents: PositiveInt,
+    rollingAvgCents: Schema.optionalKey(NonNegativeInt),
+    usePlaidRollingAvg: Schema.optionalKey(Schema.Boolean),
+    payeeVerified: Schema.Boolean,
+    portalSupported: Schema.Boolean,
+    preferDigitalCheck: Schema.Boolean,
+    fundingTokenRef: NonBlankText,
+  }),
+  Schema.Struct({ action: Schema.Literal("seniorApproveBill") }),
+  Schema.Struct({ action: Schema.Literal("caregiverCoSignBill") }),
+  Schema.Struct({ action: Schema.Literal("dispatchPayment") }),
+  Schema.Struct({ action: Schema.Literal("confirmBillPayment"), confirmationRef: NonBlankText }),
+  Schema.Struct({ action: Schema.Literal("haltBillPayment") }),
+])
+
+const HomeServiceCategorySchema = Schema.Literals(["Plumber", "Cleaner", "Handyman", "YardWork", "Electrician", "Errands"])
+const PriceKindSchema = Schema.Literals(["FixedPrice", "PriceRange", "VisitFee"])
+
+export const ConciergeHomeServicesBodySchema = Schema.Union([
+  Schema.Struct({ action: Schema.Literal("setUpServices"), homeAddress: NonBlankText }),
+  Schema.Struct({ action: Schema.Literal("setServiceCap"), serviceCapCents: NonNegativeInt, askEveryTime: Schema.Boolean }),
+  Schema.Struct({ action: Schema.Literal("addTrustedPro"), proId: NonBlankText }),
+  Schema.Struct({ action: Schema.Literal("askForHelp"), jobId: NonBlankText, category: HomeServiceCategorySchema, summary: NonBlankText }),
+  Schema.Struct({ action: Schema.Literal("checkTrustedPros"), jobId: NonBlankText }),
+  Schema.Struct({ action: Schema.Literal("searchGooglePlaces"), jobId: NonBlankText, categoryQuery: NonBlankText }),
+  Schema.Struct({
+    action: Schema.Literal("recordVendorQuote"),
+    jobId: NonBlankText,
+    proId: NonBlankText,
+    priceKind: PriceKindSchema,
+    priceCents: NonNegativeInt,
+    priceHiCents: NonNegativeInt,
+    slot: PositiveInt,
+  }),
+  Schema.Struct({ action: Schema.Literal("recordNoQuote"), jobId: NonBlankText, proId: NonBlankText, saidNo: Schema.Boolean }),
+  Schema.Struct({ action: Schema.Literal("markNoneFound"), jobId: NonBlankText }),
+  Schema.Struct({ action: Schema.Literal("askAPerson"), jobId: NonBlankText }),
+  Schema.Struct({ action: Schema.Literal("requestHireCoSign"), jobId: NonBlankText, proId: NonBlankText }),
+  Schema.Struct({ action: Schema.Literal("approveVendorQuote"), jobId: NonBlankText, proId: NonBlankText }),
+  Schema.Struct({ action: Schema.Literal("declineVendorQuote"), jobId: NonBlankText }),
+  Schema.Struct({ action: Schema.Literal("releaseAddressAndDispatch"), jobId: NonBlankText, proId: NonBlankText }),
+  Schema.Struct({
+    action: Schema.Literal("recordBookingResult"),
+    jobId: NonBlankText,
+    agreed: Schema.Boolean,
+    evidenceRef: Schema.String,
+    newPriceCents: NonNegativeInt,
+    newSlot: NonNegativeInt,
+  }),
+  Schema.Struct({ action: Schema.Literal("markArrived"), jobId: NonBlankText }),
+  Schema.Struct({ action: Schema.Literal("completeService"), jobId: NonBlankText, invoiceRef: NonBlankText }),
+  Schema.Struct({ action: Schema.Literal("reportNoShow"), jobId: NonBlankText }),
+  Schema.Struct({ action: Schema.Literal("offerOtherPrices"), jobId: NonBlankText }),
+  Schema.Struct({ action: Schema.Literal("cancelService"), jobId: NonBlankText }),
+  Schema.Struct({ action: Schema.Literal("recordCancelResult"), jobId: NonBlankText, confirmed: Schema.Boolean }),
+  Schema.Struct({ action: Schema.Literal("observeHomeProblem"), kind: HazardKindSchema, open: Schema.Boolean }),
+])
+
+const VaultTargetSchema = Schema.Literals(["TaskContextVault", "SharedPasswordVault"])
+
+export const ConciergeHumanDeskBodySchema = Schema.Union([
+  Schema.Struct({ action: Schema.Literal("verifyAgentPosture"), agentId: NonBlankText, fido2Ok: Schema.Boolean, vdiOk: Schema.Boolean }),
+  Schema.Struct({ action: Schema.Literal("claimEscalatedTicket"), ticketId: NonBlankText }),
+  Schema.Struct({ action: Schema.Literal("grantJitTaskContext") }),
+  Schema.Struct({ action: Schema.Literal("requestPasswordVaultAccess") }),
+  Schema.Struct({ action: Schema.Literal("evaluateAccess"), target: VaultTargetSchema, reqAgent: NonBlankText, reqTicket: NonBlankText }),
+  Schema.Struct({ action: Schema.Literal("reassignTicket"), newAgentId: NonBlankText }),
+  Schema.Struct({ action: Schema.Literal("closeTicket") }),
+  Schema.Struct({ action: Schema.Literal("revokePosture") }),
+  Schema.Struct({ action: Schema.Literal("resetClosedSession") }),
+])
+
+export const CompanionSyncAreaSchema = Schema.Literals(["digest", "calendar", "services", "notifications", "pairing", "media"])
+export type CompanionSyncArea = typeof CompanionSyncAreaSchema.Type
+
+export const CompanionSyncBodySchema = Schema.Struct({
+  action: Schema.optionalKey(NonBlankText),
+  data: Schema.Record(Schema.String, Schema.Unknown),
+})
 
 const DocCategorySchema = Schema.Literals([
   "InsuranceCard",
@@ -389,10 +693,17 @@ export const decodeVaultEnvelopeBody = Schema.decodeUnknownOption(VaultEnvelopeB
 export const decodeVaultRecoveryBody = Schema.decodeUnknownOption(VaultRecoveryBodySchema)
 export const decodeConciergeTaskBody = Schema.decodeUnknownOption(ConciergeTaskBodySchema)
 export const decodeConciergeVoiceBody = Schema.decodeUnknownOption(ConciergeVoiceBodySchema)
-export const decodeEmergencySosBody = Schema.decodeUnknownOption(EmergencySosBodySchema)
-export const isCallForHelp = Schema.is(Schema.Struct({ action: Schema.Literals(["triggerSos", "dial911"]) }))
-export const decodeEmergencyBreakGlassBody = Schema.decodeUnknownOption(EmergencyBreakGlassBodySchema)
+export const isUrgentHomeAlert = Schema.is(Schema.Struct({ action: Schema.Literals(["reportHomeHazard", "askSusanForHelp"]) }))
 export const decodeDocumentActionBody = Schema.decodeUnknownOption(DocumentActionBodySchema)
+export const decodeCallingBody = Schema.decodeUnknownOption(CallingBodySchema)
+export const decodeBenefitsBody = Schema.decodeUnknownOption(BenefitsBodySchema)
+export const decodeConciergeRidesBody = Schema.decodeUnknownOption(ConciergeRidesBodySchema)
+export const decodeConciergeGroceryBody = Schema.decodeUnknownOption(ConciergeGroceryBodySchema)
+export const decodeConciergeMedicationsBody = Schema.decodeUnknownOption(ConciergeMedicationsBodySchema)
+export const decodeConciergeBillPayBody = Schema.decodeUnknownOption(ConciergeBillPayBodySchema)
+export const decodeConciergeHomeServicesBody = Schema.decodeUnknownOption(ConciergeHomeServicesBodySchema)
+export const decodeConciergeHumanDeskBody = Schema.decodeUnknownOption(ConciergeHumanDeskBodySchema)
+export const decodeCompanionSyncBody = Schema.decodeUnknownOption(CompanionSyncBodySchema)
 
 const FORBIDDEN_VAULT_KEYS: ReadonlySet<string> = new Set([
   "plaintext",
