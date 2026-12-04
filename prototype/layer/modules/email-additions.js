@@ -45,7 +45,7 @@ function calendarRow(mailId) {
     return `<div class="a-row" role="button" tabindex="0" data-ax="gx-mail-event:${event.id}" data-t="incal" style="min-height:76px;max-width:760px;margin:0 0 18px;cursor:pointer"><span style="display:flex;color:var(--gx-primary)">${axi('cal', 28, 2.2)}</span><span class="a-ttl" style="font-size:22px">On your calendar · ${esc(whenOf(event))}</span><span class="chev">${axi('chevR', 26, 2.2)}</span></div>`;
   }
   if (event && event.draft) {
-    return `<div class="a-row" role="group" data-t="incal" style="min-height:76px;max-width:880px;margin:0 0 18px;gap:16px"><span style="display:flex;color:var(--gx-lavender)">${axi('cal', 28, 2.2)}</span><span class="a-ttl" style="font-size:22px;flex:1">Not in your calendar yet. Add it?</span><button class="a-btn prom" data-ax="gx-mail-draft:add" data-t="draft-add" data-final>Yes, add it</button><button class="a-btn" data-ax="gx-mail-draft:cancel" data-t="draft-cancel">No, leave it</button></div>`;
+    return `<div class="a-row" role="group" data-t="incal" style="min-height:76px;max-width:880px;margin:0 0 18px;gap:16px"><span style="display:flex;color:var(--gx-lavender)">${axi('cal', 28, 2.2)}</span><span class="a-ttl" style="font-size:22px;flex:1">Not on your calendar yet. Add it?</span><button class="a-btn prom" data-ax="gx-mail-draft:add" data-t="draft-add" data-final>Yes, add it</button><button class="a-btn" data-ax="gx-mail-draft:cancel" data-t="draft-cancel">No, leave it</button></div>`;
   }
   return `<div class="a-btns" style="margin:0 0 18px"><button class="a-btn" data-ax="gx-mail-addcal:${esc(mailId)}" data-t="addcal">${axi('cal', 22, 2.2)}Add to calendar</button></div>`;
 }
@@ -107,7 +107,7 @@ LAYER.hook('mailView', (original) => () => {
   relabelHeader();
   const reading = X.mail.items.find((item) => item.id === X.mail.read);
   const saved = reading && reading.photos && !unsaved(reading).length;
-  const relabelled = holdUntilSignedIn(html.replace('data-ax="saveall" data-t="saveall">', `data-ax="${saved ? 'gx-mail-open-photos' : 'gx-mail-save-all'}" data-t="saveall">`).replace('Save all to Files', saved ? 'In Photos' : 'Save all to Photos'));
+  const relabelled = holdUntilSignedIn(html.replace('data-ax="saveall" data-t="saveall">', `data-ax="${saved ? 'gx-mail-open-photos' : 'gx-mail-save-all'}" data-t="saveall">`).replace(/(<svg\b(?:(?!<svg\b)[\s\S])*?<\/svg>)?Save all to Files/, (found, icon) => (saved ? `${axi('image', 22, 2.2)}In Photos` : `${icon || ''}Save all to Photos`)));
   return X.mail.read && !X.mail.compose && !X.mail.viewer && !X.mail.pdf ? readerAdditions(relabelled) : relabelled;
 });
 

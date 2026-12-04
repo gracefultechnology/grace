@@ -34,9 +34,9 @@ const LEVELS = [
 const RELATION = { Susan: 'Your daughter', David: 'Your son', Lily: 'Your granddaughter' };
 const AWAY = ['Lily'];
 const HELPERS = ['Susan', 'David'];
-const FINAL_WORDS = /^(submit|sign in|book ride|check out|hire|go to|place order|pay|send|approve|allow|delete|share my screen|let \w+ help|answer|end call|cancel order|cancel ride|cancel visit|report a problem|keep it)/i;
-const HER_ANSWERS = /^(ask susan|i did it|not today|yes|no|no, nothing came|some are missing|take it off|they’ve left)\b/i;
-const FINAL_TARGETS = /^(submit|signin|password|username|share-yes|allow-level|call-answer)/;
+const FINAL_WORDS = /^(submit|sign in|book ride|check out|hire|go to|place order|pay|send|approve|allow|delete|share my screen|let \w+ help|answer|end call|cancel order|cancel ride|cancel visit|report a problem|keep it|get another car|book with)/i;
+const HER_ANSWERS = /^(ask susan|i did it|not today|yes|no|no, nothing came|some are missing|take it off|they’ve left|i’m coming out|i need a minute|they’re here|they didn’t come)\b/i;
+const FINAL_TARGETS = /^(submit|signin|password|username|share-yes|allow-level|call-answer|rides-out|rides-minute|sv-here)/;
 
 const MARGARET_SCENE = { wall: ['#EFE2D2', '#D3BFA7'], light: 'rgba(255,246,226,.95)', shirt: '#7E6AA3', skin: '#EBC6AE', shade: '#D3A78C', hair: '#E2DED8' };
 
@@ -533,10 +533,7 @@ function pointAt(element, tapped, spot) {
   }, POINTER_FADES_AFTER_MS + 400);
 }
 
-function quietCause() {
-  const companion = LAYER.need('companion');
-  return companion && companion.quietNow && companion.quietNow() ? 'Quiet hours are on' : 'Do not disturb is on';
-}
+const quietCause = () => 'Quiet hours are on';
 
 const helper = {
   calls: (name, wantsScreen, quiet) => incoming(name || 'Susan', wantsScreen, quiet),
@@ -656,7 +653,10 @@ LAYER.card('video', {
   glance(ctx) {
     if (!calling.setUp) return LAYER.ui.notSetUpCard(ctx, '', `<div class="gx-ghost gx-call-card-faces${ctx.compact ? ' gx-call-card-compact' : ''}" aria-hidden="true">${'<span class="gx-ghost-mark gx-call-ghost-face"></span>'.repeat(3)}</div>`);
     if (!callable().length) return { status: 'No one to call yet', body: LAYER.ui.ghost(true, 3) + LAYER.ui.quietLine('Susan can add family from her phone.') };
-    return { status: cardStatus(ctx), body: cardBody(ctx) };
+    const status = cardStatus(ctx);
+    const visit = todaysVisit();
+    const plain = !calling.missed && !(calling.call && ['live', 'calling', 'ringing'].includes(calling.call.phase));
+    return { status, body: cardBody(ctx), label: visit && plain && ctx.online ? `Video calling: Video visit with ${visit.video} at ${tLab(visit.start)}` : undefined };
   },
 });
 
@@ -702,7 +702,7 @@ LAYER.view('video', {
   greeting: () => {
     const current = calling.call;
     if (!current || !['calling', 'ringing', 'live'].includes(current.phase)) return '';
-    return { text: current.phase === 'live' ? `You’re on a call with ${current.who}. To call someone else, tap End call first.` : `You’re calling ${current.who} now. To call someone else, tap End call first.`, point: 'call-end' };
+    return { text: current.phase === 'live' ? `You’re on a call with ${current.who}. To call someone else, tap End call first.` : `You’re calling ${current.who} now. To call someone else, tap Cancel first.`, point: 'call-end' };
   },
   state: () => {
     if (!calling.setUp) return 'Video calling: not set up.';
@@ -725,7 +725,7 @@ function tile(name) {
 
 function callBar(withControls) {
   const current = calling.call;
-  if (!withControls) return `<div class="gx-call-bar"><button class="pill main gx-call-end-button" data-ax="gx-call-end" data-t="call-end">${axi('callEnd', 24, 2.2)}End call</button></div>`;
+  if (!withControls) return `<div class="gx-call-bar"><button class="pill main gx-call-end-button" data-ax="gx-call-end" data-t="call-end" aria-label="${esc(`Cancel the call to ${current.who}`)}">${axi('callEnd', 24, 2.2)}Cancel</button></div>`;
   const sharing = calling.share && calling.share.phase === 'on';
   const support = current.members.includes(GRACE_HELP);
   return `<div class="gx-call-bar">
@@ -759,7 +759,7 @@ function stage() {
   if (!current || current.phase === 'incoming') return '';
   if (current.phase === 'calling') return waitScreen(current.who, { title: current.who, line: 'Calling…', rings: true });
   if (current.phase === 'ringing') return waitScreen(current.who, { title: current.who, line: 'Ringing', rings: true });
-  if (current.phase === 'unanswered') return waitScreen(current.who, { title: `${current.who} didn’t answer`, line: 'You can try again later.' }, `<button class="a-btn prom" data-ax="gx-call-place:${esc(current.who)}">Video call ${esc(current.who)} again</button><button class="a-btn" data-ax="gx-call-end">Close</button>`);
+  if (current.phase === 'unanswered') return waitScreen(current.who, { title: `${current.who} didn’t answer`, line: `${current.who}’s phone shows your missed call.` }, `<button class="a-btn prom" data-ax="gx-call-place:${esc(current.who)}">Video call ${esc(current.who)} again</button><button class="a-btn" data-ax="gx-call-end">Close</button>`);
   if (current.phase === 'offline') return waitScreen(current.who, { title: X.cause === 'inet' ? 'Connected, but no internet' : 'Not connected to the internet', line: 'The call ended.' }, `<button class="a-btn prom" data-ax="fixwifi">${X.cause === 'inet' ? 'Get help' : 'Connect'}</button><button class="a-btn" data-ax="gx-call-end">Close</button>`);
   if (current.phase === 'dropped') return waitScreen(current.dropped, { title: `${current.dropped}’s connection dropped`, line: 'The call ended.' }, `<button class="a-btn prom" data-ax="gx-call-place:${esc(current.dropped)}">Video call ${esc(current.dropped)} again</button><button class="a-btn" data-ax="gx-call-end">Close</button>`);
   if (current.minimised || S.open) return '';
@@ -876,7 +876,7 @@ LAYER.notice('missed-call', {
 });
 LAYER.notice('quiet-call', {
   order: 5,
-  when: () => (calling.call && calling.call.phase === 'incoming' && calling.call.quiet ? { i: avatarOf(calling.call.who, 56), c: '', t: `${calling.call.who} is calling`, l: `${quietCause()}, so the tablet didn’t ring.`, b: [['Not now', 'gx-call-decline'], ['Answer', 'gx-call-answer', 1]], x: 'none' } : null),
+  when: () => (calling.call && calling.call.phase === 'incoming' && calling.call.quiet ? { i: avatarOf(calling.call.who, 56), c: '', t: `${calling.call.who} is calling`, l: 'It’s quiet hours, so the tablet didn’t ring.', b: [['Not now', 'gx-call-decline'], ['Answer', 'gx-call-answer', 1]], x: 'none' } : null),
 });
 LAYER.notice('suggested-photo', {
   order: 20,
@@ -1144,6 +1144,16 @@ function matchName(lower) {
   return names.filter((name) => lower.includes(name.toLowerCase()));
 }
 
+function lonelyCall(lower) {
+  if (!X.online) return 'Video calls need the internet. You can still call Susan from your phone.';
+  if (!calling.setUp) return LAYER.notSetUpSaid('video');
+  const name = matchName(lower).find((entry) => callable().includes(entry)) || callable()[0];
+  if (!name) return 'No one to call yet. Susan can add family from her phone.';
+  LAYER.open('video');
+  X.guide = { target: `call-${name.replace(/\s+/g, '-')}`, kind: 'point' };
+  return `Would you like to video call ${name}? Tap ${name}.`;
+}
+
 function voiceCall(lower) {
   if (/\b(stop sharing|stop showing)\b/.test(lower) && calling.share) {
     stopSharing();
@@ -1159,7 +1169,10 @@ function voiceCall(lower) {
   }
   if (/\b(remind|reminder|later|tomorrow|tonight)\b|\bat \d|\d\s*(am|pm)\b/.test(lower)) return null;
   const add = /\badd\b/.test(lower) && live();
-  if (!add && !/\b(video ?call|call|ring)\b/.test(lower)) return null;
+  const lonely = /\b(lonely|miss (susan|david|lily|my family))\b/.test(lower) && !/\bcalls?\b|’s\b|'s\b/.test(lower) && !/^\W*(did|do|does|is|are|was|what|when|who|how|where|have)\b/.test(lower);
+  if (lonely && !add) return lonelyCall(lower);
+  const talk = /\b(talk (to|with)|see) (susan|david|lily)\b/.test(lower) && !/^\W*(did|do|does|is|are|was|what|when|who|how|where|have|will|can \w+ see)\b/.test(lower);
+  if (!add && !talk && !/\b(video ?call|call|ring)\b/.test(lower)) return null;
   if (!/\b(susan|david|lily|grace help|someone|family|daughter|son)\b/.test(lower) && !add) return null;
   if (!X.online) return 'Video calls need the internet. You can still call Susan from your phone.';
   if (!calling.setUp) return LAYER.notSetUpSaid('video');
@@ -1188,7 +1201,7 @@ const APP_TASK = /\b(need|book|order|refill|find|open|show|play|watch|remind|wri
 
 function busyRinging(lower) {
   const current = calling.call;
-  if (!current || !RINGING.includes(current.phase) || !APP_TASK.test(lower) || /\b(call|answer|hang up|not now)\b/.test(lower) || /^\W*(did|do|does|is|are|was|what|when|who|how|where)\b/.test(lower)) return null;
+  if (!current || !RINGING.includes(current.phase) || (current.phase !== 'incoming' && S.view === 'video') || !APP_TASK.test(lower) || /\b(call|answer|hang up|not now)\b/.test(lower) || /^\W*(did|do|does|is|are|was|what|when|who|how|where)\b/.test(lower)) return null;
   return current.phase === 'incoming' ? `${current.who} is calling. Tap Answer or Not now first, and then I’ll help with that.` : `You’re calling ${current.who} now. Ask me again when the call ends.`;
 }
 
@@ -1249,7 +1262,7 @@ function helperButtons() {
   if (!current) {
     add('Susan calls to help with the screen', () => helper.calls('Susan', 'help'));
     add('David called, no answer', () => helper.missedCall('David'));
-    add(quietCause() === 'Quiet hours are on' ? 'Susan calls in quiet hours' : 'Susan calls on Do not disturb', () => helper.calls('Susan', false, true));
+    add('Susan calls in quiet hours', () => helper.calls('Susan', false, true));
     add('Susan plans a video visit', () => helper.plansVisit('Susan'));
     add('Susan suggests a photo', () => helper.suggestsPhoto());
     add(calling.setUp ? 'Video calling not set up' : 'Video calling set up', () => {
@@ -1315,6 +1328,10 @@ LAYER.provide('calling', {
   },
   setSetUp: (value) => {
     calling.setUp = !!value;
+  },
+  joins: (name, relation) => {
+    if (!calling.family.includes(name)) calling.family.push(name);
+    RELATION[name] = `Your ${relation.toLowerCase()}`;
   },
   state: () => ({ call: calling.call, share: calling.share, pointer: calling.pointer, missed: calling.missed, setUp: calling.setUp, plan: calling.plan, photo: calling.photo, proposedPhoto: calling.proposedPhoto }),
   place,

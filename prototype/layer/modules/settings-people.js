@@ -50,6 +50,7 @@ function listPage() {
 
 LAYER.settings(PAGE, {
   icon: 'users',
+  nav: 'Helpers',
   render: () => (people.open ? personPage(people.open) : listPage()),
 });
 

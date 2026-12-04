@@ -426,7 +426,7 @@ LAYER.apply('photos', (value) => {
 });
 
 LAYER.canned((lower) => {
-  if (!/\bphotos?\b/.test(lower) || /\b(remind|email|document)\b/.test(lower)) return null;
+  if (!/\b(photos?|pictures?|pics)\b/.test(lower) || /\b(remind|email|document)\b/.test(lower)) return null;
   const fresh = photos().filter(isNew);
   const senders = [...new Set(fresh.map(senderOf))];
   const news = fresh.length ? ` ${senders.join(' and ')} sent ${fresh.length === 1 ? 'a new one' : `${fresh.length} new ones`} this week.` : '';
