@@ -254,6 +254,7 @@ pure def privateFieldActive(w: Workspace): bool =
 pure def privateSurfaceActive(w: Workspace): bool =
   w.device.surface == S::Passwords or privateFieldActive(w)
 pure def localPasswordCommands(device: S::Shell): bool = device.surface == S::Passwords
+pure def withoutPageReading(device: S::Shell): S::Shell = { ...device, observationAllowed: false }
 pure def readsForTask(w: Workspace): bool =
   w.taskReading != "" and w.taskReading == w.assistant.taskId and A::unfinished(w.assistant) and
   A::isVisible(w.assistant) and w.device.readiness == S::Ready and w.device.surface == S::Browser and
@@ -280,8 +281,7 @@ pure def interrupted(device: S::Shell, browser: B::Browser, w: Workspace): Works
     ...quiet, conversation: C::editDraft(quiet.conversation, "", C::ConversationUser), keyboard: A::NoKeyboard
   } else quiet
   {
-    ...w, device: if (device.observationAllowed and (device.surface != S::Browser or device.readiness != S::Ready))
-      { ...device, observationAllowed: false } else device,
+    ...w, device: if (device.surface != S::Browser or device.readiness != S::Ready) withoutPageReading(device) else device,
     browser: if (leavesSurface and browser.editingAddress) B::dismissAddress(browser) else browser,
     assistant: if (leavesSurface and A::canDismissKeyboard(assistant, C::ConversationUser))
       A::dismissKeyboard(assistant, C::ConversationUser) else assistant,
@@ -397,7 +397,7 @@ pure def restartedAssistant(a: A::Assistant): A::Assistant = {
 pure def pausedLifecycle(device: S::Shell, closeAfterPause: bool, w: Workspace): Workspace =
   val stopped = interrupted(device, w.browser, w)
   if (closeAfterPause and A::isVisible(stopped.assistant))
-    { ...stopped, assistant: A::close(stopped.assistant, C::ConversationUser), taskReading: "" } else stopped
+    { ...stopped, device: withoutPageReading(stopped.device), assistant: A::close(stopped.assistant, C::ConversationUser), taskReading: "" } else stopped
 pure def changeLifecycle(w: Workspace, lifecycle: Lifecycle, by: WorkspaceActor): Workspace =
   val device = match lifecycle {
     | StartupSucceeded => S::finishStartup(w.device, true)
@@ -507,7 +507,8 @@ pure val pageQuestionValues = Set(
   { deviceVersion: 7, browserRevision: 0 },
   { deviceVersion: 6, browserRevision: 1 },
   { deviceVersion: 7, browserRevision: 1 },
-  { deviceVersion: 8, browserRevision: 1 })
+  { deviceVersion: 8, browserRevision: 1 },
+  { deviceVersion: 7, browserRevision: 3 })
 ```
 
 ### Her yes to Grace's help on a website lets Grace read it until that task ends or she closes Grace
@@ -592,7 +593,7 @@ pure def openGrace(w: Workspace, by: WorkspaceActor): Workspace =
 pure def canCloseGrace(w: Workspace, by: WorkspaceActor): bool =
   by == Person and A::canClose(w.assistant, C::ConversationUser)
 pure def closeGrace(w: Workspace, by: WorkspaceActor): Workspace = {
-  ...w, device: if (w.device.observationAllowed) S::setObservationPermission(w.device, false) else w.device,
+  ...w, device: withoutPageReading(w.device),
   assistant: A::close(w.assistant, C::ConversationUser), review: emptyReview(w.review.revision + 1), execution: quietExecution(w.execution),
   commitment: quietCommitment(w.commitment), wake: W::cancel(w.wake, W::WakeUser), taskReading: ""
 }
@@ -1025,6 +1026,7 @@ pure def canWakeReturn(w: Workspace, timer: W::WakeTimer, by: WorkspaceActor): b
   timer.conversationVersion == w.assistant.conversation.generation and A::isVisible(w.assistant)
 pure def wakeReturn(w: Workspace, timer: W::WakeTimer, by: WorkspaceActor): Workspace = {
   ...w, wake: W::returnAfterSilence(w.wake, timer, W::WakeHost).state,
+  device: if (w.wake.prior == W::WasClosed) withoutPageReading(w.device) else w.device,
   assistant: if (w.wake.prior == W::WasClosed) A::close(w.assistant, C::ConversationUser)
     else A::resize(w.assistant, w.wake.prior == W::WasExpanded, C::ConversationUser),
   commitment: if (w.wake.prior == W::WasClosed) quietCommitment(w.commitment) else w.commitment,
@@ -1747,7 +1749,8 @@ pure val eval_witness_canResumePublicTab = (
   ("restoreGuided", { owner: "owner", checkpoint: { ...guidedCheckpointSample, request: { owner: "owner", task: "task",
     goal: "Read the account", steps: List(sampleSearchStep) }, receipts: List(), workVersion: 1 } }, Store),
   ("openGrace", Person),
-  ("resumePublicTab", { ...sampleTabRecovery, version: 2, deviceVersion: 7, browserRevision: 3, loadVersion: 2,
+  ("askAboutPage", { deviceVersion: 7, browserRevision: 3 }, Person),
+  ("resumePublicTab", { ...sampleTabRecovery, version: 3, deviceVersion: 8, browserRevision: 3, loadVersion: 2,
     url: "https://utility.example/help" }, Person)
 )
 ```
