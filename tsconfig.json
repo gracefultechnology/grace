@@ -7,7 +7,9 @@
       ".vibe/declarations"
     ],
     "paths": {
-      "vibestack/testing": ["./vibestack/testing/index.ts"]
+      "vibestack/testing": ["./vibestack/testing/index.ts"],
+      "vibestack/emulate": ["./vibestack/emulate/index.ts"],
+      "vibestack/qa": ["./vibestack/qa/index.ts"]
     },
     "types": [
       "node"
@@ -15,6 +17,7 @@
   },
   "include": [
     "vibestack",
+    "emulators",
     "gen/*.ts",
     "gen/*.vibe"
   ],
