@@ -52,7 +52,7 @@
   const WEEKDAY = /\b(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\b/;
   const NOTICE_EDGE = 24;
   const NOTICE_GAP = 16;
-  const UNDO_MS = 20000;
+  const UNDO_MS = 10000;
   const OPENERS = {
     video: { text: 'Who would you like to call?', chips: ['Video call Susan'] },
     reminders: { text: 'What should I remind you about?', chips: ['Add a reminder', 'What’s left today?'] },
@@ -82,7 +82,7 @@
     { asks: (lower) => /\bsmaller\b/.test(lower) && (TEXT_WORDS.test(lower) || /^\W*(make it |a bit |even )?smaller\W*$/.test(lower)), run: () => stepText(-1) },
   ];
   const ABILITIES = { asks: /\bwhat (else )?can you do\b|\bhow can you help\b|\bwhat do you do\b/, say: 'I can video call your family, remind you, book rides, order groceries, find a plumber, read your email and help with bills.', chips: ['Video call Susan', 'Book a ride', 'Order groceries'] };
-  const FOLLOW_UPS = [[/The ride to (.+?) on \w+ isn’t booked yet\./, (found) => [`Book the ride to ${found[1]}`]]];
+  const FOLLOW_UPS = [[/Shall I get one for (.+?) on \w+\?/, (found) => [`Book the ride to ${found[1]}`]]];
   const OFFLINE_ASKS = [
     [/\b(call|ring|phone)\b/, 'Video calls need the internet. You can call Susan from a phone.'],
     [/\b(order|buy|book|hire|pay|send)\b/, 'That needs the internet, so I can’t do it now. Ask me again when it’s back.'],
@@ -113,6 +113,9 @@
   const heldTells = [];
   const undo = { notice: null, at: 0 };
   const cutOff = { g: null, text: '', chips: null, at: -1 };
+  const screenGreetings = new WeakMap();
+  const RESUMED = 'Where we left off: ';
+  let askRowTapped = false;
   const call = {};
   const companion = { current: null };
   const setupAsks = new Map();
@@ -178,7 +181,7 @@
     quietLine: (text, icon) => `<div class="lwait"><span class="gx-quiet-mark">${axi(icon || 'users', 26, 2)}</span><span>${esc(text)}</span></div>`,
     spinner: () => '<span class="lspin"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" aria-hidden="true" style="color:var(--gx-lavender)"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-opacity=".25" stroke-width="3"/><path d="M12 3a9 9 0 0 1 9 9" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg></span>',
     pendingLine: (text) => `<div class="lwait">${ui.spinner()}<span>${esc(text)}</span></div>`,
-    notSetUpCard: (context) => ({ status: 'Not set up', off: true, body: `<div class="lwait gx-setup-row"><span class="gx-quiet-mark">${axi('gear', 26, 2)}</span><span>${esc(ASK_SETUP)}</span></div>${ui.ghost(false, context && context.tall ? 2 : 1)}`, art: '' }),
+    notSetUpCard: (context, art = '') => ({ status: 'Not set up', off: true, body: `<div class="lwait gx-setup-row"><span class="gx-quiet-mark">${axi('gear', 22, 2)}</span><span>${esc(ASK_SETUP)}</span></div>`, art }),
     notSetUpPage: (icon) => `<div class="gx-empty"><span class="gx-empty-art">${axi(icon, 44, 2)}</span><h2 class="a-h">Not set up</h2>${askSetupAction(S.view, icon)}</div>`,
     needsInternet: (what) => `<div class="webnote gx-webnote" role="status"><span class="wi">${axi('wifi', 34, 2.2)}</span><h2>${X.cause === 'inet' ? 'Connected, but no internet' : 'Not connected to the internet'}</h2><p>${esc(what || 'This needs the internet.')}</p><button class="a-btn prom" data-ax="fixwifi">${X.cause === 'inet' ? 'Get help' : 'Connect'}</button></div>`,
   };
@@ -219,8 +222,7 @@
 
   const AVATAR_TONE = { navy: 'var(--gx-avatar-2)', green: 'var(--gx-avatar-3)', slate: 'var(--gx-avatar-4)', clay: 'var(--gx-avatar-5)', plum: 'var(--gx-avatar-6)' };
   const PEOPLE_ADDED = [['Lily', `L:${AVATAR_TONE.plum}`], ['Main St Pharmacy', `P:${AVATAR_TONE.green}`], ['Mike’s Plumbing', `M:${AVATAR_TONE.slate}`], ['Ray', `R:${AVATAR_TONE.clay}`]];
-  const PEOPLE_TONED = { David: `D:${AVATAR_TONE.slate}` };
-  const cast = [...G.PEOPLE, ...PEOPLE_ADDED].map(([name, key]) => ({ name, key: PEOPLE_TONED[name] || key }));
+  const cast = [...G.PEOPLE, ...PEOPLE_ADDED].map(([name, key]) => ({ name, key }));
   const person = (name) => cast.find((entry) => entry.name === name) || null;
   const avatar = (name, size) => G.av((person(name) || { key: `${String(name || '?')[0]}:${AVATAR_TONE.slate}` }).key, size);
 
@@ -474,7 +476,7 @@
     const withUndo = !!shown && (shown.b || []).some(([label]) => label === 'Undo');
     undo.notice = withUndo ? shown : null;
     undo.at = Date.now();
-    plainNotice(shown, withUndo ? 0 : ms);
+    plainNotice(shown, withUndo ? UNDO_MS : ms);
   }
 
   function interruptFromLayer(quiet) {
@@ -483,13 +485,52 @@
     plainInterrupt(quiet);
   }
 
+  function dropResumedCopy() {
+    const last = S.log[S.log.length - 1];
+    const before = S.log[S.log.length - 2];
+    if (!last || !before || last.user || before.user || last.text !== `${RESUMED}${before.text}`) return;
+    S.log.splice(S.log.length - 2, 1);
+    S.liveIdx = S.log.length - 1;
+  }
+
+  function greetNewScreen() {
+    const entry = S.log[S.log.length - 1];
+    if (!S.open || S.expanded || !entry || entry.user || !S.g || S.g.text !== entry.text || S.g.state === 'thinking') return;
+    const saidOn = screenGreetings.get(entry);
+    if (saidOn === undefined) {
+      if (/^Welcome back/.test(entry.text) || (entry.text === greeting() && entry.text)) screenGreetings.set(entry, S.view);
+      return;
+    }
+    if (saidOn === S.view || $('field').value.trim()) return;
+    screenGreetings.set(entry, S.view);
+    const text = greeting();
+    if (!text) {
+      if (S.g.chips) S.g.chips = null;
+      return;
+    }
+    entry.text = text;
+    if (X.guide && !$('apg').querySelector(`[data-t="${X.guide.target}"]`)) X.guide = null;
+    queueMicrotask(() => {
+      G.say(text, false, greetingChips());
+      pointAtNamed(text);
+    });
+  }
+
+  function keepPointerOnScreen() {
+    const page = $('apg');
+    const label = page.querySelector('.glab.anch');
+    if (!label) return;
+    label.classList.remove('gx-flip');
+    if (label.getBoundingClientRect().right > page.getBoundingClientRect().right) label.classList.add('gx-flip');
+  }
+
   function sayAgainAfterInterruption() {
     if (!cutOff.g) return;
     const calling = provided.get('calling');
     if (calling && calling.state().call) return;
     const { g, text, chips, at } = cutOff;
     cutOff.g = null;
-    if (S.g !== g || g.state !== 'stopped' || !S.open || S.user) return;
+    if (S.g !== g || g.state !== 'stopped' || !S.open || S.user || at !== S.log.length - 1) return;
     if (S.log[at]) delete S.log[at].heard;
     queueMicrotask(() => G.say(text, true, chips));
   }
@@ -527,7 +568,9 @@
       G.openGrace();
       if (/^Welcome back/.test((S.log[S.log.length - 1] || {}).text || '')) S.log.pop();
     }
-    S.log.push({ user: null, note: null, text });
+    const entry = { user: null, note: null, text };
+    if (askRowTapped) screenGreetings.set(entry, S.view);
+    S.log.push(entry);
     S.liveIdx = S.log.length - 1;
     S.history.push({ role: 'assistant', content: JSON.stringify({ say: text, chips: chips || [] }) });
     G.say(text, true, chips || null);
@@ -652,9 +695,9 @@
     liftNotice();
   }
 
-  function withoutReminders(run) {
+  function appointmentsOnly(run) {
     const all = X.cal.events;
-    X.cal.events = all.filter((event) => event.kind !== 'Reminder');
+    X.cal.events = all.filter((event) => event.kind !== 'Reminder' && !event.rideKey);
     try {
       return run();
     } finally {
@@ -669,7 +712,8 @@
       const tall = !!entry.camillaApp || element.classList.contains('gx-tall');
       const glance = guarded(`card ${id}`, () => entry.glance({ online: X.online, tall, compact: !!HM.cmp }) || {}, null);
       if (!glance) continue;
-      const status = !X.online && !entry.local ? 'Last updated a few minutes ago' : glance.status || 'Not set up';
+      const notSetUp = glance.off && glance.status === 'Not set up';
+      const status = notSetUp ? 'Not set up' : !X.online && !entry.local ? 'Last updated a few minutes ago' : glance.status || 'Not set up';
       if (entry.camillaApp) {
         element.querySelectorAll('.ttl').forEach((title) => setText(title, entry.title));
         element.querySelectorAll('.hfdoc').forEach((row) => row.remove());
@@ -918,7 +962,7 @@
 
   function installHooks() {
     hook('homeCards', (original) => () => {
-      withoutReminders(original);
+      appointmentsOnly(original);
       paintCards();
     });
     hook('hmGeom', (original) => () => {
@@ -962,7 +1006,10 @@
       original();
       paintHeader();
       paintLayer();
+      keepPointerOnScreen();
+      dropResumedCopy();
       sayAgainAfterInterruption();
+      greetNewScreen();
     });
     hook('drawBanner', (original) => () => {
       const previousKey = X._nk;
@@ -987,7 +1034,7 @@
       liftNotice();
     });
     hook('drawSleep', (original) => () => {
-      withoutReminders(original);
+      appointmentsOnly(original);
       if (!X.sleep) return;
       const line = sleepLines.map((entry) => guarded('sleep line', () => entry.line(), null)).find(Boolean);
       if (!line) return;
@@ -1081,7 +1128,7 @@
   function start() {
     const coreStyle = document.createElement('style');
     coreStyle.id = 'gx-core';
-    coreStyle.textContent = '#home .gx-card .st{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#home .gx-card.gx-off .gx-art{opacity:.4}#home .gx-card .gx-off-pic{position:absolute;top:0;right:0;opacity:.4}#home .gx-card .gx-setup-row{flex:none}#home .gx-card .gx-body>.gx-setup-row{order:1;margin-top:auto}#home.gx-noticed #hPager{visibility:hidden}#awin #ahdr.gx-solid{background:var(--gx-background)!important}#gwin .sedge i{-webkit-backdrop-filter:none;backdrop-filter:none}#gwin:not(.exp) #msgs{-webkit-mask-image:linear-gradient(to bottom,transparent 0,transparent 88px,#000 104px);mask-image:linear-gradient(to bottom,transparent 0,transparent 88px,#000 104px)}';
+    coreStyle.textContent = '#home .gx-card .gx-body .lwait:not(:has(.lspin)){padding:0 2px;background:none;box-shadow:none;border-radius:0;color:var(--gx-muted-foreground)}#home .gx-card .gx-body .lwait .gx-grace-mark,#home .gx-card .gx-body .lwait .gx-quiet-mark{color:var(--gx-muted-foreground)}#home .gx-card .gx-body .lwait .gx-grace-mark svg,#home .gx-card .gx-body .lwait .gx-quiet-mark svg{width:22px;height:22px}.glab.anch.gx-flip{left:auto!important;right:calc(100% + 22px)}.glab.anch.gx-flip .lbo{transform:none;left:0!important}#home .gx-card .st{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#home .gx-card.gx-off .gx-art{opacity:.4}#home .gx-card .gx-off-pic{position:absolute;top:0;right:0;opacity:.4}#home .gx-card .gx-setup-row{flex:none}#home .gx-card .gx-body>.gx-setup-row{order:1;margin-top:auto}#home.gx-noticed #hPager{visibility:hidden}#awin #ahdr.gx-solid{background:var(--gx-background)!important}#gwin .sedge i{-webkit-backdrop-filter:none;backdrop-filter:none}#gwin:not(.exp) #msgs{-webkit-mask-image:linear-gradient(to bottom,transparent 0,transparent 88px,#000 104px);mask-image:linear-gradient(to bottom,transparent 0,transparent 88px,#000 104px)}';
     document.head.appendChild(coreStyle);
     S.log.forEach((entry) => {
       entry.text = calendarTruth(entry.text);
@@ -1100,6 +1147,11 @@
     $('apg').addEventListener('scroll', paintHeader, { passive: true });
     document.addEventListener('click', answerOfflineHere, true);
     document.addEventListener('keydown', answerOfflineHere, true);
+    document.addEventListener('click', (event) => {
+      if (!event.target.closest('.gx-ask-row')) return;
+      askRowTapped = true;
+      setTimeout(() => { askRowTapped = false; });
+    }, true);
     hook('axRender', (original) => () => {
       original();
       keepGuideAboveDock();
@@ -1159,6 +1211,7 @@
     greeting,
     greetingChips,
     pointAtNamed,
+    withChips,
     rule: (scope, text) => rules.push({ scope, text }),
     apply: (field, handler) => applies.set(field, handler),
     canned: (answer, { events = false } = {}) => cannedAnswers.push({ answer, events }),
