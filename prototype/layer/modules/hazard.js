@@ -8,8 +8,8 @@ Object.assign(G.AXP, {
 
 const KINDS = {
   gas: { label: 'Gas smell', icon: 'wind', title: (her) => `${her} reported a gas smell`, told: 'a gas smell', handled: 'the gas smell', act: 'Leave the house now.', said: 'Grace told her to leave the house.', fixingTrade: null, atHome: true },
-  water: { label: 'Water won’t stop', icon: 'droplet', title: (her) => `${her} reported water that won’t stop`, told: 'water that won’t stop', handled: 'the water leak', act: 'If you can, turn off the water at the main valve.', said: 'Grace told her to turn off the water if she can.', fixingTrade: 'Plumber', atHome: true },
-  smoke: { label: 'Smoke or sparks', icon: 'flame', title: (her) => `${her} reported smoke or sparks`, told: 'smoke or sparks', handled: 'the smoke or sparks', act: 'Leave the house now.', said: 'Grace told her to leave the house.', fixingTrade: 'Electrician', atHome: true },
+  water: { findNow: 'Find a plumber now', findWhen: 'When the water is off, tap Find a plumber now.', label: 'Water won’t stop', icon: 'droplet', title: (her) => `${her} reported water that won’t stop`, told: 'water that won’t stop', handled: 'the water leak', act: 'If you can, turn off the water at the main valve.', said: 'Grace told her to turn off the water if she can.', fixingTrade: 'Plumber', atHome: true },
+  smoke: { findNow: 'Find an electrician now', findWhen: 'When you’re out of the house, tap Find an electrician now.', label: 'Smoke or sparks', icon: 'flame', title: (her) => `${her} reported smoke or sparks`, told: 'smoke or sparks', handled: 'the smoke or sparks', act: 'Leave the house now.', said: 'Grace told her to leave the house.', fixingTrade: 'Electrician', atHome: true },
   urgent: { label: 'Asked for help', icon: 'alert', title: (her, words) => (words ? `${her} said: “${words}”` : `${her} asked for help`), told: 'that she needs help', act: 'I can’t call for help from this tablet. Please use your phone now.', said: `Grace told her to use her phone. Call her now.`, fixingTrade: null, atHome: false, chips: ['Video call Susan'] },
 };
 const LETTING = 'I’m letting Susan know.';
@@ -18,7 +18,8 @@ const NOT_REACHED = 'I couldn’t reach Susan. Please call her from a phone.';
 const NO_INTERNET = 'I can’t reach Susan without the internet. Please call her from a phone.';
 const BACK_ONLINE = 'The internet is back. Susan’s phone has your message now.';
 const CHOOSE_ONLINE = 'Grace tells Susan right away.';
-const CHOOSE_OFFLINE = 'There’s no internet, so Grace can’t reach Susan. Please call her from a phone.';
+const CHOOSE_OFFLINE = 'There’s no internet, so Grace can’t reach Susan. Call her from your phone.';
+const LEAVE_NOW = 'If you smell gas or smoke, leave the house now.';
 const RELAY_MS = 2200;
 const SAID = /\b(smell(s|ing)?( of| like)? (gas|smoke)|gas (smell|leak)|leaking gas|smoke|sparks?|on fire|(something|it).{0,12}burning|water (won.?t|will not|doesn.?t|keeps?|is) (stop|running|pouring|coming)|flood(ing|ed)?)\b/i;
 const URGENT = /\b(i (just )?fell|i(['’]ve| have) fallen|fell down|can.?t get up|9\s*1\s*1|nine one one|ambulance|chest pains?|can.?t breathe|i(['’]m| am) hurt|emerg\w*|police|bleeding|stroke|heart attack|call (for )?help)\b/i;
@@ -96,7 +97,7 @@ function settle(attempt) {
   hazard.relay = X.online ? 'delivered' : 'failed';
   const kind = KINDS[hazard.kind];
   const delivered = hazard.relay === 'delivered';
-  const words = hazard.resent && delivered ? BACK_ONLINE : RELAY_WORDS[hazard.relay];
+  const words = `${hazard.resent && delivered ? BACK_ONLINE : RELAY_WORDS[hazard.relay]}${delivered && canFindNow() ? ` ${kind.findWhen}` : ''}`;
   if (S.open) graceSays(words, delivered ? chipsOf(hazard.kind) : null, null);
   else if (delivered) {
     record(words, chipsOf(hazard.kind), null);
@@ -178,7 +179,8 @@ document.head.append(hazardStyle);
 LAYER.dialog('hz-choose', () => {
   if (!hazard.choosing) return '';
   const choice = (kind) => `<button class="a-btn" data-ax="gx-hz-report:${kind}" data-t="hz-${kind}">${axi(KINDS[kind].icon, 24, 2.2)}${esc(KINDS[kind].label)}</button>`;
-  return `<h3 class="a-h" style="font-size:30px;line-height:38px">Report a problem at home</h3><div class="a-b" style="margin-top:8px;color:var(${X.online ? '--gx-muted-foreground' : '--gx-destructive'})">${esc(X.online ? CHOOSE_ONLINE : CHOOSE_OFFLINE)}</div><div class="a-btns">${choice('gas')}${choice('water')}${choice('smoke')}</div><div class="a-btns gx-hz-close-row"><button class="a-btn gx-hz-close" data-ax="gx-hz-cancel">Close</button></div>`;
+  const leave = X.online ? '' : `<div class="a-caution" data-t="hz-leave" style="margin-bottom:16px">${axi('alert', 28, 2.2)}<span>${esc(LEAVE_NOW)}</span></div>`;
+  return `${leave}<h3 class="a-h" style="font-size:30px;line-height:38px">Report a problem at home</h3><div class="a-b" style="margin-top:8px;color:var(${X.online ? '--gx-muted-foreground' : '--gx-destructive'})">${esc(X.online ? CHOOSE_ONLINE : CHOOSE_OFFLINE)}</div><div class="a-btns">${choice('gas')}${choice('water')}${choice('smoke')}</div><div class="a-btns gx-hz-close-row"><button class="a-btn gx-hz-close" data-ax="gx-hz-cancel">Close</button></div>`;
 });
 
 LAYER.act('hz-choose', () => {
@@ -267,12 +269,17 @@ LAYER.scenario('Margaret smells gas', () => {
 });
 
 let safetySheetClosedFor = 0;
+const canFindNow = () => {
+  const services = LAYER.need('services');
+  return X.online && !!KINDS[hazard.kind].findNow && !!services && services.isSetUp();
+};
 LAYER.sheet('hazard-safety', {
   rank: -1,
   render: () => {
     if (!hazard.kind || !KINDS[hazard.kind].atHome || safetySheetClosedFor === hazard.attempt) return '';
     const kind = KINDS[hazard.kind];
     const leave = hazard.kind === 'gas' || hazard.kind === 'smoke';
+    const findNow = canFindNow() ? kind.findNow : '';
     const relay = hazard.handled
       ? `<div class="lwait" role="status">${G.av('susan', 40)}<span>Susan saw your message</span></div>`
       : hazard.relay === 'sending'
@@ -280,9 +287,14 @@ LAYER.sheet('hazard-safety', {
       : hazard.relay === 'delivered'
         ? `<div class="lwait" role="status"><span style="display:flex;color:var(--gx-ok)">${axi('check', 26, 2.6)}</span><span>${esc(RECEIPT)}</span></div>`
         : `<div class="lwait" role="alert"><span style="display:flex;color:var(--gx-destructive)">${axi('alert', 26, 2.2)}</span><span>${esc(NOT_REACHED)}</span></div>`;
-    return `<h3 class="a-h" style="font-size:36px;line-height:44px">${esc(leave ? 'Leave the house now' : kind.act)}</h3>${hazard.kind === 'gas' ? '<div class="a-b" style="margin-top:10px;font-size:26px;line-height:34px">Don’t switch lights on or off.</div>' : ''}<div style="margin-top:18px">${relay}</div><div class="a-btns"><button class="a-btn" data-ax="gx-hz-safety-close" data-t="hz-close">Close</button></div>`;
+    return `<h3 class="a-h" style="font-size:36px;line-height:44px">${esc(leave ? 'Leave the house now' : kind.act)}</h3>${hazard.kind === 'gas' ? '<div class="a-b" style="margin-top:10px;font-size:26px;line-height:34px">Don’t switch lights on or off.</div>' : ''}<div style="margin-top:18px">${relay}</div>${findNow ? `<div class="a-btns"><button class="a-btn prom" data-ax="gx-hz-find-now" data-t="hz-find-now">${axi('wrench', 24, 2.2)}${esc(findNow)}</button></div>` : ''}<div class="a-btns${findNow ? ' gx-hz-close-row' : ''}"><button class="a-btn${findNow ? ' gx-hz-close' : ''}" data-ax="gx-hz-safety-close" data-t="hz-close">Close</button></div>`;
   },
 });
 LAYER.act('hz-safety-close', () => {
   safetySheetClosedFor = hazard.attempt;
+});
+LAYER.act('hz-find-now', () => {
+  safetySheetClosedFor = hazard.attempt;
+  LAYER.open('services');
+  LAYER.run('sv-find-now');
 });

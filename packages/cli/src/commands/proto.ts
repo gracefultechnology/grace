@@ -509,6 +509,38 @@ async function ownerRulesCheck(probe: ProbePage): Promise<CheckOutcome> {
   return { name: "ownerRules", ok: issues.length === 0, detail: issues.length === 0 ? "No 911, SOS or emergency on screen; final buttons carry data-t; no layer problems or page errors." : issues.join("; ") };
 }
 
+const POINTED_ASKS = ["Pay my Chase bill", "Scan a paper", "Refill my pills", "Book a ride to the doctor", "Order groceries", "Show my Chase password"] as const;
+
+async function pointedTargetsCheck(browser: Browser, url: string): Promise<CheckOutcome> {
+  const hidden: string[] = [];
+  for (const asked of POINTED_ASKS) {
+    const page = await browser.newPage({ viewport: VIEWPORT });
+    await page.goto(url);
+    await page.waitForTimeout(900);
+    await page.click("#askB");
+    await page.waitForFunction(() => !(document.getElementById("simGo") as HTMLButtonElement).disabled, null, { timeout: 8000 });
+    await page.evaluate((text) => {
+      const field = document.getElementById("simText") as HTMLTextAreaElement;
+      field.value = text;
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+      (document.getElementById("simGo") as HTMLButtonElement).click();
+    }, asked);
+    const ringed = await page.waitForFunction(() => [...document.querySelectorAll(".gring")].some((ring) => ring.getBoundingClientRect().width > 0), null, { timeout: 8000 }).then(() => true, () => false);
+    await page.waitForTimeout(SETTLE_MS);
+    const hit = ringed ? await page.evaluate(() => {
+      const ring = [...document.querySelectorAll(".gring")].find((element) => element.getBoundingClientRect().width > 0);
+      if (!ring) return null;
+      const box = ring.getBoundingClientRect();
+      const under = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+      const target = under && under.closest("[data-t]");
+      return target && document.getElementById("apg")?.contains(target) ? (target as HTMLElement).dataset.t ?? null : null;
+    }) : null;
+    if (!hit) hidden.push(`"${asked}" ${ringed ? "points at something covered" : "points at nothing"}`);
+    await page.close();
+  }
+  return { name: "pointedTargets", ok: hidden.length === 0, detail: hidden.length === 0 ? `Each of ${POINTED_ASKS.length} pointed targets is on top where Grace points.` : hidden.join("; ") };
+}
+
 async function calendarShots(browser: Browser, camillaUrl: string, builtUrl: string, shotsDir: string, shots: string[]): Promise<void> {
   for (const [name, url] of [["camilla", camillaUrl], ["layer", builtUrl], ["layer-off", `${builtUrl}?layer=off`]] as const) {
     const probe = await openPage(browser, url);
@@ -544,6 +576,7 @@ async function check(rootDir: string, shotsDir: string | undefined): Promise<Com
       checks.push(await deadCardCheck(probe));
       checks.push(await ownerRulesCheck(probe));
       await probe.page.close();
+      checks.push(await pointedTargetsCheck(browser, builtUrl));
       if (shotsDir) await calendarShots(browser, camillaUrl, builtUrl, shotsDir, shots);
     } finally {
       await browser.close();
