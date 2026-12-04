@@ -50,8 +50,8 @@ const NEED_RANK = { hazard: 0, asked: 1, 'missed-call': 2, stuck: 3, 'unknown-pa
 const NEED_ICON = { hazard: 'alert', asked: 'hand', 'missed-call': 'video', stuck: 'monitor', 'unknown-payment': 'alert', 'missed-reminder': 'bell', cosign: 'check', setup: 'gear', told: 'car' };
 const NEED_SOURCES = ['needs:hazard', 'needs:calling', 'needs:rides', 'needs:drive', 'needs:delivery', 'needs:services', 'needs:benefits', 'needs:billPay', 'needs:internet', 'needs:photos', 'needs:documents'];
 const SERVICE_VISIT_EVENT = 'gx-sv-visit';
-const NOW_SOURCES = ['now:delivery', 'now:services', 'now:rides', 'now:reminders'];
-const LIVE_NOW = (line) => ['delivery', 'services', 'rides'].includes(line.area) || String(line.area).startsWith('ride-');
+const NOW_SOURCES = ['now:delivery', 'now:services', 'now:rides', 'now:reminders', 'now:drive'];
+const LIVE_NOW = (line) => ['delivery', 'services', 'rides', 'drive'].includes(line.area) || String(line.area).startsWith('ride-');
 const concierge = () => LAYER.need('concierge');
 const SERVICES = [
   { id: 'video', label: 'Video calling', icon: 'video', offLine: () => `${her()} can’t call or be called until you turn it back on.`, providers: ['Grace video calling'], signIn: false, address: false, isOn: () => callState().setUp, turn: (on) => callingApi() && callingApi().setSetUp(on) },
@@ -64,7 +64,7 @@ const SERVICES = [
   }, isOn: () => !!concierge() && (concierge().setup.delivery.groceries || concierge().setup.delivery.pharmacy), turn: (on) => {
     if (concierge()) concierge().setup.delivery.groceries = concierge().setup.delivery.pharmacy = on;
   } },
-  { id: 'services', label: 'Services', detail: 'Plumbers, cleaners and helpers', icon: 'wrench', providers: ['Grace Help'], signIn: true, address: true, isOn: () => !!concierge() && concierge().setup.services, turn: (on) => {
+  { id: 'services', label: 'Services', detail: 'Plumbers, cleaners and helpers', icon: 'wrench', providers: ['Grace’s team'], signIn: true, address: true, isOn: () => !!concierge() && concierge().setup.services, turn: (on) => {
     if (on) dispatch('gx-cmp-setup:services');
     else if (concierge()) concierge().setup.services = false;
   } },
@@ -779,7 +779,6 @@ function providerNeeds() {
   const { missed } = callState();
   if (missed && missed.who === ME && !missed.declined) list.push({ id: `missed:${missed.at}`, kind: 'asked', icon: 'video', title: `${her()} didn’t answer your call`, detail: tLab(missed.at), buttons: [['Call again', 'gx-cp-call', 0]] });
   NEED_SOURCES.forEach((source) => fromSource(source).forEach((entry) => list.push(needFromRow(source, entry))));
-  fromSource('now:drive').forEach((entry, index) => list.push({ id: `drive-off:${index}:${entry.title}`, kind: 'told', icon: entry.icon || 'car', title: entry.title, detail: entry.detail, okKey: entry.actions && entry.actions[0] ? entry.actions[0][1] : null }));
   return list;
 }
 
@@ -986,7 +985,6 @@ function needRow(need) {
   const actions = aboutThis || ['hazard', 'setup'].includes(need.kind) ? [] : (need.buttons || []).slice(0, 2);
   const alert = ['hazard', 'missed-call', 'missed-reminder', 'unknown-payment'].includes(need.kind) || (status && status.warn);
   const lead = tile(need.icon || NEED_ICON[need.kind] || 'bell', alert ? 'alert' : need.kind === 'cosign' ? '' : '');
-  if (need.kind === 'told') return `<div class="gx-cp-need">${row({ lead, title: need.title, detail })}<div class="gx-cp-pair gx-cp-row-action">${button('OK', need.okKey ? `cp-reply:${need.okKey}` : `cp-dismiss:${need.id}`, { small: true })}</div></div>`;
   const buttons = actions.length ? `<div class="gx-cp-pair gx-cp-row-action">${actions.map(([label, key, primary], index) => button(label, key, { small: true, kind: primary && index === 0 && need.kind === 'hazard' ? 'prom' : '' })).join('')}</div>` : '';
   return `<div class="gx-cp-need">${row({ key: `cp-need:${need.id}`, lead, title: need.title, detail, warn: need.kind === 'hazard' || (status && status.warn) })}${buttons}</div>`;
 }
@@ -2989,6 +2987,7 @@ LAYER.start = ((start) => () => {
 
 LAYER.provide('companion', {
   callsHer: her,
+  tookOff: ({ title, day, start }) => phone.takenOff.push({ title: eventTitle({ title }), day, start, at: minutesNow() }),
   circle: () => phone.circle.map((entry) => entry.name),
   seesCalendar: (name) => !!(helper(name) || {}).calendar,
   setCalendar: (name, on) => {

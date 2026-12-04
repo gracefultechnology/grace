@@ -91,12 +91,18 @@ function captionOf(event) {
   if (event.driveAsk === 'queued') return ['wifi', 'Not sent yet · No internet. I’ll ask Susan when the internet is back.'];
   if (event.driveAsk === 'sending') return ['clock', 'Sending to Susan…'];
   if (event.driveAsk === 'asking') return ['clock', 'Waiting for Susan. She’ll answer on her phone.'];
-  if (rideBooked(event)) return ['clock', `Your ride is booked. Pickup ${tLab(event.ride.pickup)}.`];
+  if (rideBooked(event)) return ['clock', bookedCaption(event)];
   const ride = rideFor(event);
   if (ride) return ['clock', `${ride.status}.`];
   if (event.driveAsk === 'notNow' && event.getThere !== 'caregiver') return ['alert', 'Susan can’t drive you this time.'];
-  if (event.getThere === 'car') return rideBooked(event) ? ['clock', `Your ride is booked. Pickup ${tLab(event.ride.pickup)}.`] : ['car', 'No ride booked yet.'];
+  if (event.getThere === 'car') return ['car', 'No ride booked yet.'];
   return null;
+}
+
+function bookedCaption(event) {
+  const ride = rideFor(event);
+  const home = ride && ride.homeAt !== null ? ride.homeAt : null;
+  return home === null ? `Your ride is booked. Pickup ${tLab(event.ride.pickup)}.` : `Your rides are booked. Pickup ${tLab(event.ride.pickup)}, home at ${tLab(home)}.`;
 }
 
 function choicesHtml(event) {
@@ -204,6 +210,8 @@ function paintDeleteDialog() {
     button.dataset.ax = `gx-cal-delete:${event.id}:${button.dataset.ax.startsWith('delone') ? 'one' : 'all'}`;
     if (plan.kind === 'ride' && /Delete it$/.test(button.textContent)) button.lastChild.textContent = plan.offline ? 'Delete the appointment only' : plan.both ? 'Delete and cancel rides' : 'Delete and cancel ride';
   });
+  const keep = dialog.querySelector('[data-ax="keep"]');
+  if (keep) keep.textContent = 'Keep the appointment';
 }
 
 function endArrangement(event, plan) {
@@ -216,7 +224,7 @@ function endArrangement(event, plan) {
   const phone = LAYER.need('companion');
   const what = event.who && !/susan/i.test(event.who) ? event.who : thingOf(event);
   if (phone && plan.kind === 'susan') {
-    offCalendar.push({ id: event.id, what, title: event.title, day: event.day, start: event.start, state: 'queued', seen: false });
+    offCalendar.push({ id: event.id, what, title: event.title, day: event.day, start: event.start, state: 'queued' });
     sendOffCalendar();
   }
   if (phone && plan.kind === 'driveAsk' && event.driveAsk === 'asking') phone.log('car', `${herName()} took ${what} off her calendar. You don’t need to answer.`);
@@ -232,6 +240,7 @@ function sendOffCalendar() {
         return;
       }
       entry.state = 'delivered';
+      phone.tookOff({ title: entry.title, day: entry.day, start: entry.start });
       phone.log('car', `${herName()} took ${entry.title.replace(/\bwith Susan\b/, 'with you')} off her calendar · You don’t need to drive`);
       LAYER.tell({ t: `Deleted ${entry.title}`, l: 'Susan’s phone got the message.' });
       G.render();
@@ -265,16 +274,11 @@ function tellRidesGone() {
   queueMicrotask(() => gone.forEach((entry) => LAYER.tell({ t: `Deleted ${entry.title}`, l: `${entry.vendor} says ${entry.both ? 'both rides are' : 'the ride is'} cancelled.` })));
 }
 
-LAYER.provide('now:drive', () => offCalendar.filter((entry) => entry.state === 'delivered' && !entry.seen).map((entry) => ({
+LAYER.provide('now:drive', () => offCalendar.filter((entry) => entry.state === 'delivered' && entry.day >= D0).map((entry) => ({
   icon: 'car',
-  title: `${LAYER.her()} took ${entry.title.replace(/\bwith Susan\b/, 'with you')} off her calendar`,
-  detail: `${dayName(entry.day).slice(0, 3)} ${tLab(entry.start)} · You don’t need to drive`,
-  actions: [['OK', `gx-cal-off-seen:${entry.id}`]],
+  title: `${entry.what.charAt(0).toUpperCase()}${entry.what.slice(1)} is off ${LAYER.herPossessive()} calendar`,
+  detail: `You don’t need to drive ${sameD(entry.day, D0) ? 'today' : dayName(entry.day)}`,
 })));
-
-LAYER.act('cal-off-seen', (id) => {
-  offCalendar.filter((entry) => entry.id === Number(id)).forEach((entry) => { entry.seen = true; });
-});
 
 LAYER.act('cal-delete', (value) => {
   const [id, mode] = value.split(':');
@@ -573,14 +577,13 @@ function cancelRideFor(event, swap) {
   const rides = LAYER.need('rides');
   const ride = rideFor(event);
   if (!rides || !ride || !['booked', 'coming', 'here'].includes(ride.phase)) return null;
-  rides.draftFor({ eventId: event.id });
+  const stay = rides.draftFor({ eventId: event.id }) === 'showing';
   LAYER.run('rides-cancel-ask', String(ride.id));
   const button = document.querySelector('[data-t="rides-cancel-yes"]');
   const label = button ? button.textContent.trim() : 'Cancel ride';
-  rideCancel = { eventId: event.id, rideId: ride.id, vendor: ride.vendor, both: /both/.test(label), swap: swap || null };
+  rideCancel = { eventId: event.id, rideId: ride.id, vendor: ride.vendor, both: /both/.test(label), swap: swap || null, stay };
   X.guide = { target: 'rides-cancel-yes', kind: 'instruction', title: `Tap ${label}` };
-  const now = ride.phase === 'booked' ? `Your ride to ${ride.place} is ${ride.status.charAt(0).toLowerCase()}${ride.status.slice(1)}.` : `Your car to ${ride.place} is ${ride.phase === 'here' ? 'here' : 'coming'}.`;
-  return `${now} To cancel it, tap ${label}.`;
+  return rides.cancelLine(ride.id);
 }
 
 function watchRideCancel() {
@@ -591,7 +594,7 @@ function watchRideCancel() {
   rideCancel = null;
   const event = eventOf(done.eventId);
   if (ride || !event) return;
-  if (S.view === 'rides') showEvent(event);
+  if (S.view === 'rides' && !done.stay) showEvent(event);
   const heard = `${done.vendor} says your ${done.both ? 'rides are' : 'ride is'} cancelled.`;
   queueMicrotask(() => {
     if (done.swap) X.guide = { target: `cal-getthere-${done.swap}`, kind: 'instruction', title: `Tap ${SWAP_WORDS[done.swap]}` };

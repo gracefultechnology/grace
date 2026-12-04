@@ -265,13 +265,14 @@ function confirmBooking(ride) {
   ride.ref = nextRef(ride.vendor);
   ride.bookedAt = nowMinutes();
   linkToCalendar(ride);
-  const byWhom = ride.by === 'susan' ? 'Susan booked your ride' : 'Your ride is booked';
+  const byWhom = bookedWords(ride);
   if (ride.now) {
     heard(ride, 'coming');
     ride.eta = 6;
     ride.pickup = nowMinutes() + ride.eta;
     linkToCalendar(ride);
     countDown(ride);
+    showOverBooking(ride);
     tellUnlessShowing({ t: byWhom, l: `Your car comes in ${minutesWords(ride.eta)} · to ${placeOf(ride).label}`, i: axi('car', 30, 2.2) });
     wakeForCar();
     readBackBooking(ride);
@@ -282,11 +283,16 @@ function confirmBooking(ride) {
   readBackBooking(ride);
 }
 
+function bookedWords(ride) {
+  if (ride.by === 'susan') return bothLegs(ride) ? 'Susan booked your rides' : 'Susan booked your ride';
+  return bothLegs(ride) ? 'Your rides are booked' : 'Your ride is booked';
+}
+
 function readBackBooking(ride) {
   if (!S.open || ride.by === 'susan') return;
   const vendor = vendorOf(ride);
   const when = ride.now ? `${vendor.driver} comes at ${tLab(ride.pickup)} in a ${vendor.colour} ${vendor.car}` : `Pickup ${whenWords(ride.day, ride.pickup)}${ride.home === 'at' ? `, ride home ${tLab(ride.homeAt)}` : ''}`;
-  LAYER.grace(`${ride.vendor} says ${ride.anotherCar ? 'another car is coming' : 'your ride is booked'}. ${when}. You’re all done.`);
+  LAYER.grace(`${ride.vendor} says ${ride.anotherCar ? 'another car is coming' : bookedWords(ride).replace(/^Your/, 'your')}. ${when}. You’re all done.`);
 }
 
 function countDown(ride) {
@@ -317,6 +323,16 @@ function carArrived(ride) {
   ride.eta = 0;
   ride.comingOut = false;
   ride.needsMinute = false;
+  showOverBooking(ride);
+}
+
+function showOverBooking(ride) {
+  if (S.view !== 'rides' || !rides.screen || rides.screen.name !== 'review') return;
+  rides.screen = { name: 'ride', id: ride.id };
+  rides.dialog = null;
+  rides.from = null;
+  if (X.guide && /^rides-/.test(X.guide.target)) X.guide = null;
+  X._key = null;
 }
 
 function drive(ride) {
@@ -390,8 +406,10 @@ function enterScreen() {
 }
 
 document.addEventListener('click', (event) => {
-  const row = event.target.closest && event.target.closest('#home .lc[data-app="rides"] [data-gx-rides-row]');
-  rides.cardRow = row ? row.dataset.gxRidesRow : null;
+  const card = event.target.closest && event.target.closest('#home .lc[data-app="rides"]');
+  const row = card && event.target.closest('[data-gx-rides-row]');
+  const offer = card && !row && rides.setUp && G.isOnline() && !focusRide() && nextOffer();
+  rides.cardRow = row ? row.dataset.gxRidesRow : offer ? `event:${offer.eventId}` : null;
 }, true);
 
 function cardMap(options, height) {
@@ -615,8 +633,12 @@ function summaryRow(ride) {
   return `<div class="a-row gx-rides-summary">${markHtml(place, 56)}<span class="gx-rides-fact-text"><span class="a-ttl">${esc(place.label)}</span><span class="a-sub">${esc(`${pickupWords(ride)} · About ${money(fareOf(ride).about)}`)}</span></span></div>`;
 }
 
+const bothLegs = (ride) => ride.home === 'at' && !ride.another;
+const cancelLabel = (ride) => (bothLegs(ride) ? 'Cancel both rides' : 'Cancel ride');
+const pickupSaid = (ride) => (ride.now ? `now, ${tLab(ride.pickup)}` : `${sameD(ride.day, D0) ? 'today' : dayName(ride.day)} ${tLab(ride.pickup)}`);
+
 function cancelButton(ride) {
-  return `<button class="a-btn warn" data-ax="gx-rides-cancel:${ride.id}" data-t="rides-cancel">${axi('x', 22, 2.2)}${ride.home === 'at' ? 'Cancel rides' : 'Cancel ride'}</button>`;
+  return `<button class="a-btn warn" data-ax="gx-rides-cancel:${ride.id}" data-t="rides-cancel">${axi('x', 22, 2.2)}${cancelLabel(ride)}</button>`;
 }
 
 const anotherFare = (ride) => placeOf(ride).high + 2;
@@ -688,7 +710,7 @@ function rideHtml(ride) {
       return split(`<div class="gx-rides-status">${LAYER.ui.spinner()}<h2 class="a-h">Booking your ride…</h2></div><p class="a-s">Waiting for an answer. Nothing is booked yet.</p>${factRow({ icon: 'clock', label: 'Pickup', value: pickupWords(ride) })}<div class="gx-rides-fill"></div><div class="a-btns"><button class="a-btn" data-ax="gx-rides-stop:${ride.id}" data-t="rides-stop">${axi('x', 22, 2.2)}Cancel</button></div>`);
     case 'booked': {
       const onCalendar = calendarWords(ride);
-      return split(`<div class="gx-rides-status"><span class="gx-rides-ok">${axi('check', 30, 2.6)}</span><h2 class="a-h">${ride.by === 'susan' ? 'Susan booked your ride' : 'Your ride is booked'}</h2></div>${factRow({ icon: 'clock', label: 'Pickup', value: pickupWords(ride) })}${getThereRow(ride, ride.home === 'at' ? '' : onCalendar)}${homeLegRow(ride, onCalendar)}${ride.home === 'call' && onCalendar ? `<p class="a-s gx-rides-note">${esc(onCalendar)}</p>` : ''}<div class="gx-rides-fill"></div><div class="a-btns">${cancelButton(ride)}</div>`);
+      return split(`<div class="gx-rides-status"><span class="gx-rides-ok">${axi('check', 30, 2.6)}</span><h2 class="a-h">${bookedWords(ride)}</h2></div>${factRow({ icon: 'clock', label: 'Pickup', value: pickupWords(ride) })}${getThereRow(ride, ride.home === 'at' ? '' : onCalendar)}${homeLegRow(ride, onCalendar)}${ride.home === 'call' && onCalendar ? `<p class="a-s gx-rides-note">${esc(onCalendar)}</p>` : ''}<div class="gx-rides-fill"></div><div class="a-btns">${cancelButton(ride)}</div>`);
     }
     case 'coming':
       return split(`<div class="gx-rides-eta" role="img" aria-label="${esc(`Car comes in ${minutesWords(ride.eta)}`)}"><b>${ride.eta}</b><span>${ride.eta === 1 ? 'minute' : 'minutes'}</span></div><p class="a-b">${esc(`Your car comes at ${tLab(ride.pickup)}.`)}</p>${driverPanel(ride)}${getThereRow(ride)}<div class="gx-rides-fill"></div><div class="a-btns">${cancelButton(ride)}</div>`, { to: place.at, car: 'approach', eta: ride.eta });
@@ -790,11 +812,25 @@ function dialogHtml() {
   if (rides.dialog.cancel) {
     const ride = rideById(rides.dialog.cancel);
     if (!ride) return '';
-    const both = ride.home === 'at';
-    const lines = [both ? `The ride home at ${tLab(ride.homeAt)} will be cancelled too.` : '', feeWords(ride)].filter(Boolean).map((line) => `<div class="a-b gx-rides-dlg-line">${esc(line)}</div>`).join('');
-    return `<h3 class="a-h gx-rides-dlg-title">${esc(both ? `Cancel your rides to ${placeOf(ride).label}?` : `Cancel your ride to ${placeOf(ride).label}?`)}</h3>${lines}<div class="a-btns gx-rides-btns"><button class="a-btn prom" data-ax="gx-rides-dialog-close">${both ? 'Keep the rides' : 'Keep the ride'}</button><button class="a-btn warn" data-ax="gx-rides-cancel-yes:${ride.id}" data-t="rides-cancel-yes" data-final>${axi('x', 22, 2.2)}${both ? 'Cancel both rides' : 'Cancel ride'}</button></div>`;
+    const both = bothLegs(ride);
+    const lines = [both ? `Pickup ${pickupSaid(ride)} and ride home ${tLab(ride.homeAt)}.` : '', feeWords(ride)].filter(Boolean).map((line) => `<div class="a-b gx-rides-dlg-line">${esc(line)}</div>`).join('');
+    return `<h3 class="a-h gx-rides-dlg-title">${esc(`${both ? 'Cancel both rides' : 'Cancel your ride'} to ${placeOf(ride).label}?`)}</h3>${lines}<div class="a-btns gx-rides-btns"><button class="a-btn prom" data-ax="gx-rides-dialog-close">${both ? 'Keep the rides' : 'Keep the ride'}</button><button class="a-btn warn" data-ax="gx-rides-cancel-yes:${ride.id}" data-t="rides-cancel-yes" data-final>${axi('x', 22, 2.2)}${cancelLabel(ride)}</button></div>`;
+  }
+  if (rides.dialog.already) {
+    const ride = rideById(rides.dialog.already);
+    if (!ride) return '';
+    return `<h3 class="a-h gx-rides-dlg-title">${esc(`You already have a ride to ${placeOf(ride).label}`)}</h3><div class="a-b gx-rides-dlg-line">${esc(activeWords(ride))}</div><div class="a-btns gx-rides-btns"><button class="a-btn prom" data-ax="gx-rides-open:${ride.id}" data-t="rides-see">${axi('car', 24, 2.2)}See your ride</button><button class="a-btn" data-ax="gx-rides-book-another">Book another ride</button></div>`;
   }
   return '';
+}
+
+function activeWords(ride) {
+  const vendor = vendorOf(ride);
+  if (ride.phase === 'here') return `${vendor.driver} is outside now.`;
+  if (ride.phase === 'coming') return `Your car comes in ${minutesWords(ride.eta)}.`;
+  if (ride.phase === 'onWay') return `You’re on the way. You get there at ${tLab(ride.arrive)}.`;
+  if (ride.phase === 'asking') return 'Susan hasn’t said yes yet.';
+  return `${ride.vendor} is booking it now.`;
 }
 
 function feeWords(ride) {
@@ -856,7 +892,7 @@ function chargedToCancel(ride) {
 }
 
 function cancelledWords(ride) {
-  return `${ride.vendor} says ${ride.home === 'at' ? 'both rides are' : 'it’s'} cancelled. ${ride.charged ? `They charged ${money(CANCEL_FEE)}.` : 'No charge.'}`;
+  return `${ride.vendor} says ${bothLegs(ride) ? 'both rides are' : 'it’s'} cancelled. ${ride.charged ? `They charged ${money(CANCEL_FEE)}.` : 'No charge.'}`;
 }
 
 function endWithVendor(ride, kind, answered, { fromTablet = true } = {}) {
@@ -996,6 +1032,7 @@ LAYER.act('rides-open', (id) => {
     LAYER.open('rides');
   }
   rides.screen = { name: 'ride', id: ride.id };
+  rides.dialog = null;
   X._key = null;
 });
 LAYER.act('rides-notice-x', (id) => {
@@ -1064,7 +1101,19 @@ LAYER.act('rides-homeshift', (step) => {
   if (!draft) return;
   draft.homeAt = Math.max(arriveAt(draft) + 30, Math.min(22 * 60, draft.homeAt + Number(step)));
 });
+const ACTIVE = ['booking', 'asking', 'coming', 'here', 'onWay'];
+const activeRideTo = (trip) => rides.list.find((ride) => ACTIVE.includes(ride.phase) && !ride.cancelling && tripKey(ride) === tripKey(trip)) || null;
+
 LAYER.act('rides-book', () => {
+  const already = rides.draft && activeRideTo(rides.draft);
+  if (already) {
+    rides.dialog = { already: already.id };
+    return;
+  }
+  bookDraft('margaret');
+});
+LAYER.act('rides-book-another', () => {
+  rides.dialog = null;
   bookDraft('margaret');
 });
 function rebook(ride, vendor) {
@@ -1098,7 +1147,7 @@ LAYER.act('rides-cancel-yes', (id) => {
   const ride = rideById(id);
   rides.dialog = null;
   if (!ride || ride.cancelling) return;
-  endWithVendor(ride, 'cancel', () => LAYER.tell({ t: ride.home === 'at' ? 'Rides cancelled' : 'Ride cancelled', l: cancelledWords(ride), i: axi('check', 30, 2.6) }));
+  endWithVendor(ride, 'cancel', () => LAYER.tell({ t: bothLegs(ride) ? 'Rides cancelled' : 'Ride cancelled', l: cancelledWords(ride), i: axi('check', 30, 2.6) }));
 });
 LAYER.act('rides-withdraw', (id) => {
   removeRide(id);
@@ -1123,6 +1172,11 @@ LAYER.act('rides-out', (id) => {
   if (!ride || ride.phase !== 'here') return;
   ride.comingOut = true;
   tellDriver(ride, 'outDelivered');
+  const call = calling() && calling().state().call;
+  if (call && call.phase === 'live') {
+    LAYER.grace(`Tell ${call.who || 'Susan'} you’re going out. Tap End call when you’re ready.`);
+    LAYER.point('#screen [data-t="call-end"]');
+  }
 });
 LAYER.act('rides-minute', (id) => {
   const ride = rideById(id);
@@ -1156,15 +1210,20 @@ LAYER.act('rides-go-home', () => {
   S.view = 'home';
 });
 
+function rideOnScreen(ride) {
+  if (S.view !== 'rides') return LAYER.isShowing('rides');
+  const screen = rides.screen || { name: 'home' };
+  return screen.name === 'home' || (screen.name === 'ride' && screen.id === ride.id);
+}
+
 const carSoon = () => rides.list.find((candidate) => candidate.phase === 'coming' && candidate.eta <= 10 && !candidate.cancelling) || null;
 
 LAYER.notice('rides-coming', {
   urgent: true,
   order: 5,
-  owner: 'rides',
   when: () => {
     const ride = carSoon();
-    if (!ride || ride.noticeClosed) return null;
+    if (!ride || ride.noticeClosed || rideOnScreen(ride)) return null;
     const vendor = vendorOf(ride);
     const said = X.online
       ? { t: `Your car comes in ${minutesWords(ride.eta)}`, l: `To ${placeOf(ride).label} · ${vendor.driver} · ${vendor.colour} ${vendor.car}` }
@@ -1175,10 +1234,9 @@ LAYER.notice('rides-coming', {
 LAYER.notice('rides-waiting', {
   urgent: true,
   order: 4,
-  owner: 'rides',
   when: () => {
     const ride = rides.list.find((candidate) => candidate.phase === 'here' && candidate.needsMinute && !candidate.lastMinute && !candidate.comingOut && !candidate.cancelling);
-    if (!ride) return null;
+    if (!ride || rideOnScreen(ride)) return null;
     const vendor = vendorOf(ride);
     const car = `${carWords(vendor)} · ${vendor.plate}`;
     return { i: axi('car', 30, 2.2), c: '', t: `${vendor.driver} is waiting outside`, l: ride.minuteDelivered ? `${vendor.driver} knows you need a minute · ${car}` : car, b: [['I’m coming out', `gx-rides-out:${ride.id}`, 1], ['Cancel ride', `gx-rides-cancel-ask:${ride.id}`]], x: 'none' };
@@ -1187,10 +1245,9 @@ LAYER.notice('rides-waiting', {
 LAYER.notice('rides-out', {
   urgent: true,
   order: 4,
-  owner: 'rides',
   when: () => {
     const ride = rides.list.find((candidate) => candidate.phase === 'here' && candidate.comingOut && !candidate.cancelling);
-    if (!ride) return null;
+    if (!ride || rideOnScreen(ride)) return null;
     const vendor = vendorOf(ride);
     if (!ride.outDelivered) return { i: LAYER.ui.spinner(), c: '', t: `Telling ${vendor.driver} you’re coming…`, l: `${carWords(vendor)} · ${vendor.plate}`, b: [], x: 'none' };
     return { i: axi('check', 30, 2.6), c: '', t: `${vendor.driver} knows you’re coming`, l: `${carWords(vendor)} · ${vendor.plate}`, b: [['See the car', 'gx-rides-show', 1]], x: 'none' };
@@ -1199,10 +1256,9 @@ LAYER.notice('rides-out', {
 LAYER.notice('rides-left', {
   urgent: true,
   order: 4,
-  owner: 'rides',
   when: () => {
     const ride = rides.list.find((candidate) => candidate.phase === 'left' && !candidate.noticeClosed);
-    if (!ride) return null;
+    if (!ride || rideOnScreen(ride)) return null;
     return { i: axi('car', 30, 2.2), c: 'err', t: `${vendorOf(ride).driver} left without you`, l: 'No charge yet.', b: [[`Get another car · About ${money(anotherFare(ride))}`, `gx-rides-another:${ride.id}`, 1], ...(calling() ? [['Video call Susan', 'gx-rides-call-susan']] : [])], x: `gx-rides-notice-x:${ride.id}` };
   },
 });
@@ -1236,7 +1292,7 @@ LAYER.sleepLine(20, () => {
 });
 
 LAYER.rule('*', 'Rides: to get Margaret a car, send "ride": {"to": the place or appointment (for example "Dr. Patel", "Riverside Library", "Main St Pharmacy", "Hillside Market", "Susan’s house"), "when": "appointment" | "now" | "today" | "tomorrow" | null, "time": "HH:MM" pickup or null, "home": "at" | "call" | "none" | null}. The Rides app opens on the ride for her to check; point at rides-book and she taps it. You never book. "ride": {"cancel": true} only shows her the Cancel ride question; she taps it herself.');
-LAYER.rule('rides', 'Rides over Susan’s limit (Susan sets it on her phone; see [Screen now]) need Susan’s OK: the button reads Ask Susan to OK it, and Susan’s Approve books it. Say a ride is booked only when the screen says Your ride is booked. When the car is here, tell her to tap I’m coming out; say she is on her way only when the screen says On the way. The tablet places no phone calls; Susan can call the driver from her phone. If she asks about the ride home, say: Tap When I’m ready, and I’ll get your car when you tell me. For Somewhere else, ask where and send "ride" with that place.');
+LAYER.rule('rides', 'Rides over Susan’s limit (Susan sets it on her phone; see [Screen now]) need Susan’s OK: the button reads Ask Susan to OK it, and Susan’s Approve books it. Say a ride is booked only when the screen says Your ride is booked (Your rides are booked when the ride home is booked too). When the car is here, tell her to tap I’m coming out; say she is on her way only when the screen says On the way. The tablet places no phone calls; Susan can call the driver from her phone. If she asks about the ride home, say: Tap When I’m ready, and I’ll get your car when you tell me. For Somewhere else, ask where and send "ride" with that place.');
 
 LAYER.apply('ride', (value) => {
   if (!rides.setUp) return ['Rides are not set up'];
@@ -1246,7 +1302,7 @@ LAYER.apply('ride', (value) => {
     S.view = 'rides';
     rides.screen = { name: 'ride', id: ride.id };
     rides.dialog = { cancel: ride.id };
-    return [`Showed the Cancel ride question for the ride to ${placeOf(ride).label}`];
+    return [`Showed the ${cancelLabel(ride)} question for the ride to ${placeOf(ride).label}`];
   }
   const draft = draftFromGrace(value || {});
   if (!draft) return [];
@@ -1289,6 +1345,21 @@ function showRide(ride, target, title) {
   X.guide = { target, kind: 'instruction', title };
 }
 
+function cancelLine(ride) {
+  const place = placeOf(ride).label;
+  const them = bothLegs(ride) ? 'them' : 'it';
+  const now = ride.phase !== 'booked' ? `Your car to ${place} is ${ride.phase === 'here' ? 'here' : 'coming'}.`
+    : bothLegs(ride) ? `Your rides to ${place} are booked: pickup ${pickupSaid(ride)}, ride home ${tLab(ride.homeAt)}.`
+      : `Your ride to ${place} is booked: pickup ${pickupSaid(ride)}.`;
+  return [now, `To cancel ${them}, tap ${cancelLabel(ride)}.`, feeWords(ride)].filter(Boolean).join(' ');
+}
+
+function offerCancel(ride) {
+  showRide(ride, 'rides-cancel-yes', `Tap ${cancelLabel(ride)}`);
+  rides.dialog = { cancel: ride.id };
+  return cancelLine(ride);
+}
+
 function cancelAnswer(ride, placeLabel) {
   if (!ride || !ENDABLE.includes(ride.phase)) return placeLabel ? `You don’t have a ride booked to ${placeLabel}, so there’s nothing to cancel.` : 'No ride is booked, so there’s nothing to cancel.';
   if (ride.endQueued) return `There’s no internet, so the ride isn’t cancelled yet. I’ll cancel it when the internet is back.`;
@@ -1301,8 +1372,7 @@ function cancelAnswer(ride, placeLabel) {
     showRide(ride, 'rides-stop', 'Tap Cancel');
     return 'To stop it, tap Cancel. I’ll show you.';
   }
-  showRide(ride, 'rides-cancel', 'Tap Cancel ride');
-  return `To cancel, tap Cancel ride. I’ll show you.${feeWords(ride) ? ` ${feeWords(ride)}` : ''}`;
+  return offerCancel(ride);
 }
 
 LAYER.canned((lower) => {
@@ -1416,6 +1486,7 @@ LAYER.scenario('The car is coming', () => {
   ride.arrive = ride.pickup + PLACES.library.trip;
   linkToCalendar(ride);
   countDown(ride);
+  showOverBooking(ride);
   wakeForCar();
 });
 
@@ -1478,6 +1549,7 @@ LAYER.provide('rides', {
     const event = eventById(eventId);
     if (!event) return;
     const ride = rideForEvent(event.id);
+    if (ride && showingRide(ride.id)) return 'showing';
     X.cal.detail = null;
     LAYER.open('rides');
     if (ride) {
@@ -1498,6 +1570,7 @@ LAYER.provide('rides', {
   },
   setUpAsked: () => !!concierge() && concierge().setup.asked.rides === 'asked',
   limit: limitDollars,
+  cancelLine: (id) => (rideById(id) ? cancelLine(rideById(id)) : ''),
   carSoon: () => !!carSoon(),
   list: () => rides.list.map((ride) => ({ id: ride.id, place: placeOf(ride).label, phase: ride.phase, status: statusOf(ride), when: pickupWords(ride), about: money(fareOf(ride).about), range: fareRange(ride), now: companionLine(ride), vendor: ride.vendor, ref: ride.ref, driver: ride.ref ? vendorOf(ride).driver : '', car: ride.ref ? `${vendorOf(ride).colour} ${vendorOf(ride).car} · ${vendorOf(ride).plate}` : '', eventId: ride.eventId, homeAt: ride.home === 'at' ? ride.homeAt : null })),
   cancel: (id, cancelled) => {

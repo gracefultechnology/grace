@@ -9,7 +9,7 @@ Object.assign(G.AXP, {
 const KINDS = {
   gas: { label: 'Gas smell', icon: 'wind', title: (her) => `${her} reported a gas smell`, told: 'a gas smell', handled: 'the gas smell', act: 'Leave the house now.', said: 'Grace told her to leave the house.', fixingTrade: null, atHome: true },
   water: { findNow: 'Find a plumber now', findWhen: 'When the water is off, tap Find a plumber now.', label: 'Water won’t stop', icon: 'droplet', title: (her) => `${her} reported water that won’t stop`, told: 'water that won’t stop', handled: 'the water leak', act: 'If you can, turn off the water at the main valve.', said: 'Grace told her to turn off the water if she can.', fixingTrade: 'Plumber', atHome: true },
-  smoke: { findNow: 'Find an electrician now', findWhen: 'When you’re out of the house, tap Find an electrician now.', label: 'Smoke or sparks', icon: 'flame', title: (her) => `${her} reported smoke or sparks`, told: 'smoke or sparks', handled: 'the smoke or sparks', act: 'Leave the house now.', said: 'Grace told her to leave the house.', fixingTrade: 'Electrician', atHome: true },
+  smoke: { label: 'Smoke or sparks', icon: 'flame', title: (her) => `${her} reported smoke or sparks`, told: 'smoke or sparks', handled: 'the smoke or sparks', act: 'Leave the house now.', said: 'Grace told her to leave the house.', fixingTrade: 'Electrician', atHome: true },
   urgent: { label: 'Asked for help', icon: 'alert', title: (her, words) => (words ? `${her} said: “${words}”` : `${her} asked for help`), told: 'that she needs help', act: 'I can’t call for help from this tablet. Please use your phone now.', said: `Grace told her to use her phone. Call her now.`, fixingTrade: null, atHome: false, chips: ['Video call Susan'] },
 };
 const LETTING = 'I’m letting Susan know.';

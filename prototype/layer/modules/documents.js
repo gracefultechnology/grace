@@ -9,6 +9,12 @@ const SAVE_SCAN_MS = 1400;
 const FONT = 'Figtree,Arial,sans-serif';
 const shortDay = (date) => date.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' });
 const monthDay = (date) => dLong(date).split(', ')[1];
+const bookClubDay = () => {
+  const date = new Date(D0);
+  if (date.getDate() > 10) date.setMonth(date.getMonth() + 1);
+  date.setDate(10);
+  return date.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
+};
 const appointmentDay = () => (X.cal.events.find((event) => event.id === 1) || { day: addD(D0, 1) }).day;
 
 let askGrace = null;
@@ -231,21 +237,21 @@ const PAPERS = {
   'Medicare summary.pdf': {
     from: 'Medicare',
     sharedWith: ['Susan'],
-    gist: () => 'Not a bill · The most you may be billed is $36.20',
+    gist: () => 'Not a bill · You may owe up to $36.20 later',
     pages: () => [
       pageHead('var(--gx-ok)', 'Medicare Summary Notice', 'This is not a bill') + line('Main St Clinic', 'Approved') + line('Clearview Optical', 'Approved') + line('The most you may be billed', '$36.20'),
       morePage('var(--gx-ok)', 'Medicare Summary Notice', 'Your claims in detail'),
       morePage('var(--gx-ok)', 'Medicare Summary Notice', 'How to appeal'),
       morePage('var(--gx-ok)', 'Medicare Summary Notice', 'Where to get help'),
     ],
-    spoken: () => 'This is your Medicare Summary Notice. It is not a bill. Two visits were approved, at Main St Clinic and Clearview Optical. The most you may be billed is $36.20.',
+    spoken: () => 'This is your Medicare Summary Notice. It is not a bill. Two visits were approved, at Main St Clinic and Clearview Optical. You may owe up to $36.20 later.',
   },
   'Book club list.pdf': {
     from: 'Riverside Book Club',
     short: 'the book club',
-    gist: () => 'The book club meets on the 10th',
-    pages: () => [pageHead('var(--gx-primary)', 'Riverside Book Club', 'Who’s coming') + line('Next meeting', 'the 10th') + line('Where', 'Riverside Library') + bars([70, 90, 60])],
-    spoken: () => 'This is the Riverside Book Club list. The next meeting is on the 10th, at Riverside Library.',
+    gist: () => `The book club meets ${bookClubDay()} · At Riverside Library`,
+    pages: () => [pageHead('var(--gx-primary)', 'Riverside Book Club', 'Who’s coming') + line('Next meeting', bookClubDay()) + line('Where', 'Riverside Library') + bars([70, 90, 60])],
+    spoken: () => `This is the Riverside Book Club list. The next meeting is ${bookClubDay()}, at Riverside Library.`,
   },
 };
 
@@ -486,9 +492,9 @@ LAYER.hook('homeCards', (original) => () => {
 function listRow(doc, index) {
   const paperMeta = meta(doc);
   const own = paperMeta.from === 'Susan';
-  const sharedLine = !own && paperMeta.sharedWith.length ? `<div class="a-sub" style="display:flex;align-items:center;gap:8px;color:var(--gx-label-ink)">${axi('users', 20, 2.2)}Shared with ${esc(paperMeta.sharedWith.join(' and '))}</div>` : '';
+  const subline = [doc.sub, !own && paperMeta.sharedWith.length ? `Shared with ${paperMeta.sharedWith.join(' and ')}` : ''].filter(Boolean).join(' · ');
   const label = `${state.picker ? 'Choose' : 'Open'} ${titleOf(doc)}${paperMeta.seen ? '' : ', new'}`;
-  return `<div class="a-att gx-doc-item" role="button" tabindex="0" style="margin-top:12px;min-height:88px;cursor:pointer" data-ax="gx-doc-open:${index}" data-t="fd-${index}" aria-label="${esc(label)}">${tileOf(doc)}<div style="min-width:0;flex:1"><div class="a-ttl" style="font-size:22px">${esc(titleOf(doc))}${paperMeta.seen ? '' : unseenDot('New')}</div><div class="a-sub">${esc(doc.sub)}</div>${sharedLine}</div><span class="chev">${axi('chevR', 26, 2.4)}</span></div>`;
+  return `<div class="a-att gx-doc-item" role="button" tabindex="0" style="margin-top:12px;min-height:88px;cursor:pointer" data-ax="gx-doc-open:${index}" data-t="fd-${index}" aria-label="${esc(label)}">${tileOf(doc)}<div style="min-width:0;flex:1"><div class="a-ttl" style="font-size:22px">${esc(titleOf(doc))}${paperMeta.seen ? '' : unseenDot('New')}</div><div class="a-sub">${esc(subline)}</div></div><span class="chev">${axi('chevR', 26, 2.4)}</span></div>`;
 }
 
 

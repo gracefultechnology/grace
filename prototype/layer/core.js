@@ -531,7 +531,7 @@
     if (S.view === 'home') return 'Tap a card to open it, or just tell me what you’d like, like “call Susan” or “my pills”.';
     if ($('apg').querySelector('[data-t="ask-setup"]')) return `You’re in ${viewTitle()}. It’s not set up yet. Tap ${ASK_SETUP}.`;
     const own = screenGreeting().text;
-    if (/\bTap\b/.test(own)) return own;
+    if (/\btap\b/i.test(own)) return own;
     return `You’re in ${viewTitle()}. ${NEXT_STEPS[S.view] || 'Tell me what you’d like to do here.'}`;
   }
 
@@ -1532,6 +1532,7 @@
     greeting,
     greetingChips,
     pointAtGreeting: () => pointAtGreeting(screenGreeting()),
+    point: (selector) => pointAtChrome(selector),
     pointAtNamed,
     withChips,
     rule: (scope, text) => rules.push({ scope, text }),
