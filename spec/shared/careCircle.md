@@ -1,6 +1,6 @@
 # Care Circle: people, access, care plans and a problem at home
 
-Every Grace household revolves around one senior, Margaret, supported by an invitation-only Care Circle: her daughter Susan, the primary caregiver, and the other people Margaret lets in. Each person's role, photo, access level and Companion pairing, the household's care plan and vault mode, and a problem at home that Margaret reported live here, and every device reads them from here: the tablet, the Companion and the cloud concierge. This model anchors who may do what for [audit logging](./auditLog.md), [the shared vault](./vaultCrypto.md), [documents](./documentVault.md), [video calls with screen help](./calling.md) and [benefits](./benefits.md). There is no emergency responder and no emergency, 911 or SOS path: when something is wrong at home, Margaret tells Grace and Grace tells Susan.
+Every Grace household revolves around one senior, Margaret, supported by an invitation-only Care Circle: her daughter Susan, the primary caregiver, and the other people Margaret lets in. Each person's role, photo, access level and Companion pairing, the household's care plan and vault mode, the problems at home that Margaret reported and the alerts sent to Susan's phone live here, and every device reads them from here: the tablet, the Companion and the cloud concierge. This model anchors who may do what for [audit logging](./auditLog.md), [the shared vault](./vaultCrypto.md), [documents](./documentVault.md), [video calls with screen help](./calling.md) and [benefits](./benefits.md). There is no emergency responder and no emergency, 911 or SOS path: when something is wrong at home, Margaret tells Grace and Grace tells Susan.
 
 ## Story: Invite and verify members of the senior's care circle
 
@@ -24,8 +24,9 @@ type Access = CallOnly | SeeScreen | HelpOnScreen
 type Person = { name: str, photo: Photo, hasCompanion: bool, access: Access, benefitsAccess: bool, callsHer: str }
 type AccessChange = NoAccessChange | AccessChanged({ memberId: str, level: Access, changedBy: ActorRole, atRevision: int })
 type HazardKind = GasSmell | WaterWontStop | SmokeOrSparks
-type HazardAlert = AlertSending | AlertDelivered | AlertNotDelivered
-type HomeHazard = NoHazard | HazardReported({ kind: HazardKind, alert: HazardAlert, report: int })
+type AlertConcern = HomeProblem | HelpAsked
+type Delivery = AlertSending | AlertDelivered | AlertNotDelivered | AlertNoInternet
+type SusanAlert = NoAlert | AlertSent({ delivery: Delivery, number: int })
 type CareCircle = {
   carePlan: CarePlanMode,
   vaultMode: VaultMode,
@@ -38,8 +39,9 @@ type CareCircle = {
   lastAccessChange: AccessChange,
   seniorVetoCount: int,
   proposedSeniorPhoto: str,
-  hazard: HomeHazard,
-  hazardReports: int,
+  openProblems: Set[HazardKind],
+  alerts: AlertConcern -> SusanAlert,
+  alertsSent: int,
   revision: int
 }
 
@@ -59,8 +61,9 @@ pure val initial: CareCircle = {
   lastAccessChange: NoAccessChange,
   seniorVetoCount: 0,
   proposedSeniorPhoto: "",
-  hazard: NoHazard,
-  hazardReports: 0,
+  openProblems: Set(),
+  alerts: Map().put(HomeProblem, NoAlert).put(HelpAsked, NoAlert),
+  alertsSent: 0,
   revision: 0
 }
 
@@ -123,7 +126,7 @@ pure def alwaysOnlySeniorHoldsOwnerRole(c: CareCircle): bool =
   c.knownIds.forall(id => roleOf(c, id) == SeniorOwner implies id == "senior")
 
 pure def alwaysCountersNonNegative(c: CareCircle): bool =
-  c.revision >= 0 and c.seniorVetoCount >= 0 and c.hazardReports >= 0
+  c.revision >= 0 and c.seniorVetoCount >= 0 and c.alertsSent >= 0
 
 pure def stepKnownMembersNeverDisappear(before: CareCircle, after: CareCircle): bool =
   before.knownIds.subseteq(after.knownIds) and after.revision >= before.revision
@@ -547,7 +550,7 @@ pure val eval_witness_sometimesSeniorUsedOfferedPhoto = (
 
 ### Each helper's phone calls her by the word that helper chose, or by her first name
 
-Each active member who is not the senior chooses their own word for her. Until they do, their phone uses her first name. Her full name appears only on her page.
+Each active member who is not the senior chooses their own word for her. Until they do, their phone uses her name as the circle holds it, which is her first name: every person's name in the circle is the first name they go by, the name under their face. Her full name appears only on her page.
 
 ```quint
 pure def callsHerFor(c: CareCircle, memberId: str): str =
@@ -583,125 +586,209 @@ pure val eval_witness_sometimesHelperCallsHerMom = ("chooseCallsHer", "primary",
 > "If you smell gas or smoke, leave the house now. I'm letting Susan know."
 > Only when Susan's phone confirms it got the alert does Grace say "Susan has
 > your message."; if it does not, Grace says "I couldn't reach Susan. Please
-> call her from a phone." Nothing says anyone is coming, nothing dials a
-> number, and the report shows only in the notice slot, never on a card. While
-> the problem is open, visits at home are paused, except the plumber's for
-> water that won't stop and the electrician's for smoke or sparks, which go on
-> because they fix it; a gas smell pauses every visit, and Services reads "home
-> paused". On Susan's phone the row names me by the word she chose for me, as
-> in "Mom reported a gas smell · 9:41 am" with "Video call Mom" when she calls
-> me Mom. Susan or I close it when it is dealt with.
+> call her from a phone." If the tablet has no internet, Grace says at once "I
+> can't reach Susan without the internet. Please call her from a phone." and
+> sends the alert again when the internet is back. When I tell Grace I fell or
+> need help, Susan's phone is alerted the same way, after Grace's line "I can't
+> call for help from this tablet. Please use your phone now. I'm letting Susan
+> know.", and the same words follow. Nothing says anyone is coming, nothing
+> dials a number, and Grace's words are her reply to me, shown in the notice
+> slot when I am on another screen, never on a card. If I report a second
+> problem while one is open, both stay open. While a problem is open, visits at
+> home are paused, except the plumber's for water that won't stop and the
+> electrician's for smoke or sparks, which go on because they fix it, as long
+> as every open problem is one their trade fixes; a gas smell pauses every
+> visit, and Services reads "home paused". On Susan's phone the row names me by
+> the word she chose for me, as in "Mom reported a gas smell · 9:41 am" with
+> "Video call Mom" when she calls me Mom. Susan or I close it when it is dealt
+> with.
 
-### Only the senior's tablet reports a problem at home, it is never refused to her, and each report alerts Susan's phone
+### Only the senior's tablet reports a problem at home, it is never refused to her, a second report keeps the first open, and each report alerts Susan's phone
 
-A report comes only from the senior's own words or tap on the tablet, and it is never refused to her, whatever state the circle is in, a problem already open included. No one else's report is accepted. It names the problem, gets the next report number, and starts an alert to the primary caregiver's phone that is sending until that phone confirms it.
+A report comes only from the senior's own words or tap on the tablet, and it is never refused to her, whatever state the circle is in, a problem already open included. No one else's report is accepted. It adds its problem to the problems already open, so a second report never replaces the first, gets the next alert number, and starts an alert to the primary caregiver's phone that is sending until that phone confirms it. A problem is open exactly while its alert to Susan stands, and every alert sent carries a number between 1 and the number of alerts sent.
 
 ```quint
-pure def hazardAlertOf(h: HomeHazard): HazardAlert =
-  match h {
-    | HazardReported(x) => x.alert
-    | NoHazard => AlertNotDelivered
+pure def alertOf(c: CareCircle, concern: AlertConcern): SusanAlert = c.alerts.getOr(concern, NoAlert)
+
+pure def deliveryOf(a: SusanAlert): Delivery =
+  match a {
+    | AlertSent(x) => x.delivery
+    | NoAlert => AlertNotDelivered
   }
 
-pure def hazardReportOf(h: HomeHazard): int =
-  match h {
-    | HazardReported(x) => x.report
-    | NoHazard => 0
+pure def alertNumberOf(a: SusanAlert): int =
+  match a {
+    | AlertSent(x) => x.number
+    | NoAlert => 0
   }
 
-pure def homePaused(c: CareCircle): bool = c.hazard != NoHazard
+pure def homePaused(c: CareCircle): bool = c.openProblems.size() > 0
 
-pure def canReportHomeHazard(c: CareCircle, kind: HazardKind, by: ActorRole): bool = by == SeniorOwner
-
-pure def reportHomeHazard(c: CareCircle, kind: HazardKind, by: ActorRole): CareCircle = {
+pure def sendAlert(concern: AlertConcern, c: CareCircle): CareCircle = {
   ...c,
-  hazard: HazardReported({ kind: kind, alert: AlertSending, report: c.hazardReports + 1 }),
-  hazardReports: c.hazardReports + 1,
+  alerts: c.alerts.put(concern, AlertSent({ delivery: AlertSending, number: c.alertsSent + 1 })),
+  alertsSent: c.alertsSent + 1,
   revision: c.revision + 1
 }
 
-pure def alwaysHazardReportNumbered(c: CareCircle): bool =
-  (c.hazard == NoHazard or (hazardReportOf(c.hazard) >= 1 and hazardReportOf(c.hazard) == c.hazardReports))
+pure def canReportHomeHazard(c: CareCircle, kind: HazardKind, by: ActorRole): bool = by == SeniorOwner
+
+pure def reportHomeHazard(c: CareCircle, kind: HazardKind, by: ActorRole): CareCircle =
+  { ...sendAlert(HomeProblem, c), openProblems: c.openProblems.union(Set(kind)) }
+
+pure def alwaysAlertsNumbered(c: CareCircle): bool =
+  Set(HomeProblem, HelpAsked).forall(concern =>
+    alertOf(c, concern) == NoAlert or
+      (alertNumberOf(alertOf(c, concern)) >= 1 and alertNumberOf(alertOf(c, concern)) <= c.alertsSent))
+
+pure def alwaysOpenProblemHasItsAlert(c: CareCircle): bool =
+  homePaused(c) iff alertOf(c, HomeProblem) != NoAlert
 
 pure def stepReportStartsSusansAlert(before: CareCircle, via: str, after: CareCircle): bool =
   via == "reportHomeHazard" implies
-    hazardAlertOf(after.hazard) == AlertSending and hazardReportOf(after.hazard) == before.hazardReports + 1
+    deliveryOf(alertOf(after, HomeProblem)) == AlertSending and
+      alertNumberOf(alertOf(after, HomeProblem)) == before.alertsSent + 1 and
+      before.openProblems.subseteq(after.openProblems) and homePaused(after)
 
 pure def lawOnlyTheSeniorReportsAProblemAtHome(c: CareCircle, kind: HazardKind): bool =
   canReportHomeHazard(c, kind, SeniorOwner) and
     Set(PrimaryCaregiver, CaregiverEditor, FamilyMember, CareHelper, ConciergeAgent).forall(r => not(canReportHomeHazard(c, kind, r)))
 
-pure def sometimesHomePaused(c: CareCircle): bool = homePaused(c) and hazardAlertOf(c.hazard) == AlertSending
+pure def sometimesHomePaused(c: CareCircle): bool = homePaused(c) and deliveryOf(alertOf(c, HomeProblem)) == AlertSending
+
+pure def sometimesTwoProblemsOpen(c: CareCircle): bool = c.openProblems.size() >= 2
+
+pure val eval_witness_sometimesTwoProblemsOpen = (
+  ("reportHomeHazard", GasSmell, SeniorOwner),
+  ("reportHomeHazard", WaterWontStop, SeniorOwner)
+)
 ```
 
-### Grace says Susan has the message only after Susan's phone confirms it, and says she could not reach her otherwise
+### A fall or a call for help alerts Susan's phone the same way
 
-What Grace says follows the alert: while it is sending, the fixed line that she is letting Susan know; once the primary caregiver's phone confirms the alert for this very report, that Susan has the message; once the tablet's wait for that confirmation runs out, that she could not reach Susan. A late confirmation still counts. Nothing but that confirmation makes the alert delivered.
+When Margaret tells Grace she fell or needs help, the [guardrails](../platform/nonSamdGuardrails.md) answer with their fixed line and the tablet asks the care circle to alert the primary caregiver's phone. Only the senior's tablet asks, it is never refused to her, and the alert gets the next number and is sending until that phone confirms it, exactly as for a problem at home. It pauses no visit.
 
 ```quint
-type HazardLine = NoHazardLine | LeaveNowTellingSusan | SusanHasYourMessage | CouldNotReachSusan
+pure def canAskSusanForHelp(c: CareCircle, by: ActorRole): bool = by == SeniorOwner
 
-pure def hazardLine(h: HomeHazard): HazardLine =
-  match h {
-    | NoHazard => NoHazardLine
-    | HazardReported(x) =>
-      if (x.alert == AlertDelivered) SusanHasYourMessage
-      else if (x.alert == AlertNotDelivered) CouldNotReachSusan
-      else LeaveNowTellingSusan
+pure def askSusanForHelp(c: CareCircle, by: ActorRole): CareCircle = sendAlert(HelpAsked, c)
+
+pure def stepHelpStartsSusansAlert(before: CareCircle, via: str, after: CareCircle): bool =
+  via == "askSusanForHelp" implies
+    deliveryOf(alertOf(after, HelpAsked)) == AlertSending and
+      alertNumberOf(alertOf(after, HelpAsked)) == before.alertsSent + 1 and
+      after.openProblems.subseteq(before.openProblems) and before.openProblems.subseteq(after.openProblems)
+
+pure def lawOnlyTheSeniorAsksSusanForHelp(c: CareCircle): bool =
+  canAskSusanForHelp(c, SeniorOwner) and
+    Set(PrimaryCaregiver, CaregiverEditor, FamilyMember, CareHelper, ConciergeAgent).forall(r => not(canAskSusanForHelp(c, r)))
+
+pure def sometimesSusanHasTheHelpAlert(c: CareCircle): bool = deliveryOf(alertOf(c, HelpAsked)) == AlertDelivered and alertOf(c, HelpAsked) != NoAlert
+
+pure val eval_witness_sometimesSusanHasTheHelpAlert = (
+  ("askSusanForHelp", SeniorOwner),
+  ("confirmSusanAlert", HelpAsked, 1, PrimaryCaregiver)
+)
+```
+
+### Grace says Susan has the message only after Susan's phone confirms it, says she could not reach her otherwise, and says at once when there is no internet
+
+What Grace says follows each alert. While it is sending, her first line: for a problem at home that she is letting Susan know and to leave if there is gas or smoke; for a fall or a call for help that the tablet can't call for help and to use the phone. Once the primary caregiver's phone confirms the alert with this very number, that Susan has the message; once the tablet's wait for that confirmation runs out, that she could not reach Susan; when the tablet finds it has no internet while the alert is sending, at once that she can't reach Susan without the internet, and when the internet is back the alert is sending again under the same number. A late confirmation still counts. Nothing but that confirmation makes an alert delivered. These lines are Grace's reply to Margaret; on any other screen they show in the one [notice slot](../app/notices.md), never on a card.
+
+```quint
+type AlertLine = NoAlertLine | LeaveNowTellingSusan | UseYourPhoneTellingSusan | SusanHasYourMessage | CouldNotReachSusan | NoInternetCallSusan
+
+pure def alertLine(concern: AlertConcern, a: SusanAlert): AlertLine =
+  match a {
+    | NoAlert => NoAlertLine
+    | AlertSent(x) =>
+      if (x.delivery == AlertDelivered) SusanHasYourMessage
+      else if (x.delivery == AlertNotDelivered) CouldNotReachSusan
+      else if (x.delivery == AlertNoInternet) NoInternetCallSusan
+      else if (concern == HomeProblem) LeaveNowTellingSusan
+      else UseYourPhoneTellingSusan
   }
 
-pure def canConfirmHazardAlert(c: CareCircle, report: int, by: ActorRole): bool =
-  by == PrimaryCaregiver and c.hazard != NoHazard and hazardReportOf(c.hazard) == report and
-    hazardAlertOf(c.hazard) != AlertDelivered
-
-pure def confirmHazardAlert(c: CareCircle, report: int, by: ActorRole): CareCircle = {
-  val h = c.hazard
-  match h {
-    | HazardReported(x) => { ...c, hazard: HazardReported({ ...x, alert: AlertDelivered }), revision: c.revision + 1 }
-    | NoHazard => c
+pure def withDelivery(a: SusanAlert, delivery: Delivery): SusanAlert =
+  match a {
+    | AlertSent(x) => AlertSent({ ...x, delivery: delivery })
+    | NoAlert => NoAlert
   }
-}
 
-pure def canHazardAlertTimedOut(c: CareCircle, by: ActorRole): bool =
-  by == SeniorOwner and c.hazard != NoHazard and hazardAlertOf(c.hazard) == AlertSending
+pure def deliver(concern: AlertConcern, c: CareCircle, delivery: Delivery): CareCircle =
+  { ...c, alerts: c.alerts.put(concern, withDelivery(alertOf(c, concern), delivery)), revision: c.revision + 1 }
 
-pure def hazardAlertTimedOut(c: CareCircle, by: ActorRole): CareCircle = {
-  val h = c.hazard
-  match h {
-    | HazardReported(x) => { ...c, hazard: HazardReported({ ...x, alert: AlertNotDelivered }), revision: c.revision + 1 }
-    | NoHazard => c
-  }
-}
+pure def canConfirmSusanAlert(c: CareCircle, concern: AlertConcern, number: int, by: ActorRole): bool =
+  by == PrimaryCaregiver and alertOf(c, concern) != NoAlert and alertNumberOf(alertOf(c, concern)) == number and
+    deliveryOf(alertOf(c, concern)) != AlertDelivered
+
+pure def confirmSusanAlert(c: CareCircle, concern: AlertConcern, number: int, by: ActorRole): CareCircle =
+  deliver(concern, c, AlertDelivered)
+
+pure def canSusanAlertTimedOut(c: CareCircle, concern: AlertConcern, by: ActorRole): bool =
+  by == SeniorOwner and alertOf(c, concern) != NoAlert and deliveryOf(alertOf(c, concern)) == AlertSending
+
+pure def susanAlertTimedOut(c: CareCircle, concern: AlertConcern, by: ActorRole): CareCircle =
+  deliver(concern, c, AlertNotDelivered)
+
+pure def canSusanAlertOffline(c: CareCircle, concern: AlertConcern, by: ActorRole): bool =
+  by == SeniorOwner and alertOf(c, concern) != NoAlert and deliveryOf(alertOf(c, concern)) == AlertSending
+
+pure def susanAlertOffline(c: CareCircle, concern: AlertConcern, by: ActorRole): CareCircle =
+  deliver(concern, c, AlertNoInternet)
+
+pure def canSusanAlertBackOnline(c: CareCircle, concern: AlertConcern, by: ActorRole): bool =
+  by == SeniorOwner and alertOf(c, concern) != NoAlert and deliveryOf(alertOf(c, concern)) == AlertNoInternet
+
+pure def susanAlertBackOnline(c: CareCircle, concern: AlertConcern, by: ActorRole): CareCircle =
+  deliver(concern, c, AlertSending)
 
 pure def stepDeliveredOnlyFromSusansPhone(before: CareCircle, via: str, after: CareCircle): bool =
-  (hazardAlertOf(after.hazard) == AlertDelivered and after.hazard != before.hazard) implies via == "confirmHazardAlert"
+  Set(HomeProblem, HelpAsked).forall(concern =>
+    (deliveryOf(alertOf(after, concern)) == AlertDelivered and alertOf(after, concern) != NoAlert and
+      alertOf(after, concern) != alertOf(before, concern)) implies via == "confirmSusanAlert")
 
-pure def lawSusanHasItOnlyWhenDelivered(h: HomeHazard): bool =
-  (hazardLine(h) == SusanHasYourMessage) iff (h != NoHazard and hazardAlertOf(h) == AlertDelivered)
+pure def lawSusanHasItOnlyWhenDelivered(concern: AlertConcern, a: SusanAlert): bool =
+  (alertLine(concern, a) == SusanHasYourMessage) iff (a != NoAlert and deliveryOf(a) == AlertDelivered)
 
-pure def sometimesSusanHasTheMessage(c: CareCircle): bool = hazardLine(c.hazard) == SusanHasYourMessage
-pure def sometimesCouldNotReachSusan(c: CareCircle): bool = hazardLine(c.hazard) == CouldNotReachSusan
+pure def lawNoInternetIsSaidAtOnce(concern: AlertConcern, a: SusanAlert): bool =
+  (alertLine(concern, a) == NoInternetCallSusan) iff (a != NoAlert and deliveryOf(a) == AlertNoInternet)
 
-pure val reportValues = Set(0, 1, 2)
-pure val hValues = Set(
-  NoHazard,
-  HazardReported({ kind: GasSmell, alert: AlertSending, report: 1 }),
-  HazardReported({ kind: WaterWontStop, alert: AlertDelivered, report: 2 }),
-  HazardReported({ kind: SmokeOrSparks, alert: AlertNotDelivered, report: 1 })
+pure def sometimesSusanHasTheMessage(c: CareCircle): bool = alertLine(HomeProblem, alertOf(c, HomeProblem)) == SusanHasYourMessage
+pure def sometimesCouldNotReachSusan(c: CareCircle): bool = alertLine(HomeProblem, alertOf(c, HomeProblem)) == CouldNotReachSusan
+pure def sometimesNoInternetToReachSusan(c: CareCircle): bool = alertLine(HomeProblem, alertOf(c, HomeProblem)) == NoInternetCallSusan
+
+pure val concernValues = Set(HomeProblem, HelpAsked)
+pure val numberValues = Set(0, 1, 2)
+pure val aValues = Set(
+  NoAlert,
+  AlertSent({ delivery: AlertSending, number: 1 }),
+  AlertSent({ delivery: AlertDelivered, number: 2 }),
+  AlertSent({ delivery: AlertNotDelivered, number: 1 }),
+  AlertSent({ delivery: AlertNoInternet, number: 1 })
 )
 pure val eval_witness_sometimesSusanHasTheMessage = (
   ("reportHomeHazard", GasSmell, SeniorOwner),
-  ("confirmHazardAlert", 1, PrimaryCaregiver)
+  ("confirmSusanAlert", HomeProblem, 1, PrimaryCaregiver)
 )
 pure val eval_witness_sometimesCouldNotReachSusan = (
   ("reportHomeHazard", WaterWontStop, SeniorOwner),
-  ("hazardAlertTimedOut", SeniorOwner)
+  ("susanAlertTimedOut", HomeProblem, SeniorOwner)
+)
+pure val eval_witness_sometimesNoInternetToReachSusan = (
+  ("reportHomeHazard", GasSmell, SeniorOwner),
+  ("susanAlertOffline", HomeProblem, SeniorOwner)
+)
+pure val eval_witness_canSusanAlertBackOnline = (
+  ("reportHomeHazard", GasSmell, SeniorOwner),
+  ("susanAlertOffline", HomeProblem, SeniorOwner),
+  ("susanAlertBackOnline", HomeProblem, SeniorOwner)
 )
 ```
 
-### While a problem at home is open, every visit pauses except the trade that fixes it, and a gas smell pauses every visit
+### While a problem at home is open, a visit goes on only when its trade fixes every open problem, and a gas smell pauses every visit
 
-This is the one model of a problem at home: the services the concierge books read it rather than keeping their own. Water that won't stop is fixed by a plumber and smoke or sparks by an electrician, so their visits go on; every other visit pauses. A gas smell is fixed by the gas utility, not a visit, so it pauses every visit. With no problem open, nothing is paused.
+This is the one model of a problem at home: the services the concierge books read it rather than keeping their own. Water that won't stop is fixed by a plumber and smoke or sparks by an electrician. A visit goes on only when its trade fixes every problem open, so the plumber keeps coming for water that won't stop alone, and pauses once smoke or sparks are reported too. A gas smell is fixed by the gas utility, not a visit, so while it is open every visit pauses. With no problem open, nothing is paused.
 
 ```quint
 type VisitTrade = PlumberVisit | ElectricianVisit | OtherVisit
@@ -709,44 +796,53 @@ type VisitTrade = PlumberVisit | ElectricianVisit | OtherVisit
 pure def tradeFixes(kind: HazardKind, trade: VisitTrade): bool =
   (kind == WaterWontStop and trade == PlumberVisit) or (kind == SmokeOrSparks and trade == ElectricianVisit)
 
-pure def fixesTheProblem(h: HomeHazard, trade: VisitTrade): bool =
-  match h {
-    | HazardReported(x) => tradeFixes(x.kind, trade)
-    | NoHazard => false
-  }
+pure def visitPaused(problems: Set[HazardKind], trade: VisitTrade): bool = problems.exists(kind => not(tradeFixes(kind, trade)))
 
-pure def visitPaused(h: HomeHazard, trade: VisitTrade): bool = h != NoHazard and not(fixesTheProblem(h, trade))
+pure def lawEachProblemKeepsOnlyItsFixer(problems: Set[HazardKind], trade: VisitTrade): bool =
+  visitPaused(problems, trade) iff
+    (problems.contains(GasSmell) or
+      (problems.contains(WaterWontStop) and trade != PlumberVisit) or
+      (problems.contains(SmokeOrSparks) and trade != ElectricianVisit))
 
-pure def lawEachProblemKeepsOnlyItsFixer(h: HomeHazard, trade: VisitTrade): bool =
-  match h {
-    | NoHazard => not(visitPaused(h, trade))
-    | HazardReported(x) =>
-      if (x.kind == GasSmell) visitPaused(h, trade)
-      else if (x.kind == WaterWontStop) (visitPaused(h, trade) iff trade != PlumberVisit)
-      else (visitPaused(h, trade) iff trade != ElectricianVisit)
-  }
+pure def sometimesThePlumberKeepsGoing(c: CareCircle): bool = homePaused(c) and not(visitPaused(c.openProblems, PlumberVisit))
 
-pure def sometimesThePlumberKeepsGoing(c: CareCircle): bool = homePaused(c) and not(visitPaused(c.hazard, PlumberVisit))
-
+pure val problemsValues = Set(
+  Set(GasSmell),
+  Set(WaterWontStop),
+  Set(SmokeOrSparks),
+  Set(WaterWontStop, SmokeOrSparks),
+  Set(GasSmell, WaterWontStop)
+)
 pure val eval_witness_sometimesThePlumberKeepsGoing = ("reportHomeHazard", WaterWontStop, SeniorOwner)
 ```
 
-### A problem at home stays open until Margaret or Susan closes it
+### A problem at home stays open until Margaret or Susan closes it, and so does a call for help
 
-Only the senior or the primary caregiver closes a reported problem; nothing else ends it, so visits stay paused until one of them does.
+Only the senior or the primary caregiver closes the reported problems, all of them at once, and the alert about them; nothing else ends them, so visits stay paused until one of them does. The alert for a fall or a call for help stays on Susan's phone the same way until one of them closes it.
 
 ```quint
 pure def canCloseHomeHazard(c: CareCircle, by: ActorRole): bool =
-  (by == SeniorOwner or by == PrimaryCaregiver) and c.hazard != NoHazard
+  (by == SeniorOwner or by == PrimaryCaregiver) and homePaused(c)
 
 pure def closeHomeHazard(c: CareCircle, by: ActorRole): CareCircle =
-  { ...c, hazard: NoHazard, revision: c.revision + 1 }
+  { ...c, openProblems: Set(), alerts: c.alerts.put(HomeProblem, NoAlert), revision: c.revision + 1 }
+
+pure def canCloseHelpAlert(c: CareCircle, by: ActorRole): bool =
+  (by == SeniorOwner or by == PrimaryCaregiver) and alertOf(c, HelpAsked) != NoAlert
+
+pure def closeHelpAlert(c: CareCircle, by: ActorRole): CareCircle =
+  { ...c, alerts: c.alerts.put(HelpAsked, NoAlert), revision: c.revision + 1 }
 
 pure def stepProblemClosedOnlyBySeniorOrSusan(before: CareCircle, via: str, after: CareCircle): bool =
-  (before.hazard != NoHazard and after.hazard == NoHazard) implies via == "closeHomeHazard"
+  (homePaused(before) and not(homePaused(after)) implies via == "closeHomeHazard") and
+    ((alertOf(before, HelpAsked) != NoAlert and alertOf(after, HelpAsked) == NoAlert) implies via == "closeHelpAlert")
 
 pure val eval_witness_canCloseHomeHazard = (
   ("reportHomeHazard", SmokeOrSparks, SeniorOwner),
   ("closeHomeHazard", PrimaryCaregiver)
+)
+pure val eval_witness_canCloseHelpAlert = (
+  ("askSusanForHelp", SeniorOwner),
+  ("closeHelpAlert", SeniorOwner)
 )
 ```
