@@ -59,10 +59,9 @@ moduleStyle.textContent = `
 .gx-pw-secret{font-weight:600;letter-spacing:.04em}
 .gx-pw-actions{margin-top:26px;display:flex;align-items:center;gap:16px}
 #awin .gx-pw .gx-pw-actions .a-btn{margin:0}
-#awin .gx-pw .gx-pw-actions .a-btn.gx-pw-white{background:var(--gx-background)!important;color:var(--gx-foreground)!important;box-shadow:inset 0 0 0 2px var(--gx-border)!important}
-#awin .gx-pw .gx-pw-actions .a-btn.gx-pw-quiet{background:transparent!important;color:var(--gx-destructive)!important;box-shadow:none!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
 .gx-pw-facts .a-row.gx-pw-reveal{cursor:pointer}
-.gx-pw-tap{font:600 20px/26px Figtree,Arial,sans-serif;color:var(--gx-primary);margin-left:auto}
+.gx-pw-tap{display:inline-flex;align-items:center;gap:10px}
+#pg .sbtn2.gx-pw-fill-inline{display:flex;align-items:center;gap:8px;margin-top:12px;background:transparent;color:var(--gx-site-brand);box-shadow:inset 0 0 0 1px var(--gx-site-brand)}
 .gx-pw-faded{opacity:.45;display:block}
 .gx-pw-sites{display:flex;align-items:center;gap:14px;padding:10px 16px}
 .gx-pw-card-list{display:flex;flex-direction:column;gap:10px}
@@ -154,13 +153,13 @@ function footRows() {
 }
 
 function detailPage(item, shown) {
-  const secret = shown ? `<span class="gx-pw-value gx-pw-secret">${esc(item.secret)}</span>` : `<span class="gx-pw-tap">Tap to show</span>`;
+  const secret = shown ? `<span class="gx-pw-value gx-pw-secret">${esc(item.secret)}</span>` : `<span class="gx-pw-value gx-pw-tap">${axi('eye', 26, 2.2)}Tap to show</span>`;
   return `<div class="gx-pw"><div class="gx-pw-facts">
     <div class="a-row"><div class="a-sub">Website</div><span class="gx-pw-value">${esc(item.address)}</span></div>
     <div class="a-row"><div class="a-sub">Username</div><span class="gx-pw-value">${esc(item.user)}</span></div>
     <div class="a-row gx-pw-reveal" role="button" tabindex="0" aria-label="${shown ? 'Password shown. Tap to hide' : 'Password. Tap to show'}" data-ax="gx-pw-show" data-t="pw-show"><div class="a-sub">Password</div>${secret}</div>
   </div>
-  <div class="gx-pw-actions"><button class="a-btn gx-pw-white" data-ax="gx-pw-change" data-t="pw-change">${axi('pencil', 24, 2)}Change</button><button class="a-btn gx-pw-quiet" data-ax="gx-pw-delete" data-t="pw-delete">${axi('trash', 24, 2)}Delete</button></div></div>`;
+  <div class="gx-pw-actions a-btns"><button class="a-btn" data-ax="gx-pw-change" data-t="pw-change">${axi('pencil', 22, 2.2)}Change</button><button class="a-btn warn" data-ax="gx-pw-delete" data-t="pw-delete">${axi('trash', 22, 2.2)}Delete</button></div></div>`;
 }
 
 function field(label, key, value, { secret, placeholder, last }) {
@@ -451,13 +450,14 @@ LAYER.canned((text) => {
 });
 
 const chaseFill = () => (vault.fill && vault.phase === 'ready' && !vault.problem ? itemById('chase') : null);
-const fillOffered = () => !!chaseFill() && S.view === 'browser' && S.page === 'signin' && S.kb === 'site' && S.kbField === 'password' && !(LAYER.need('browserPages') && LAYER.need('browserPages').active());
+const fillOffered = () => !!chaseFill() && X.online && S.view === 'browser' && !S.browserClosed && S.page === 'signin' && !S.site.password && !(LAYER.need('browserPages') && LAYER.need('browserPages').active());
 
-LAYER.overlay('pw-fill-offer', () => {
-  if (!fillOffered()) return '';
-  const keyboard = $('kb');
-  return `<button class="a-btn prom gx-pw-fill-offer" data-gx-pw-fill style="position:absolute;right:32px;bottom:${(keyboard ? keyboard.offsetHeight : 320) + 16}px;z-index:1">${axi('key', 22, 2.2)}Fill my saved password</button>`;
-});
+function paintFillButton() {
+  const box = fillOffered() && $('pg').querySelector('[data-t="password"]');
+  if (box && !$('pg').querySelector('[data-gx-pw-fill]')) box.insertAdjacentHTML('afterend', `<button class="sbtn2 gx-pw-fill-inline" data-gx-pw-fill data-t="pwfill">${axi('key', 22, 2.2)}Fill my saved password</button>`);
+}
+
+new MutationObserver(paintFillButton).observe($('pg'), { childList: true });
 
 addEventListener('pointerdown', (event) => {
   if (!event.target.closest || !event.target.closest('[data-gx-pw-fill]') || !fillOffered()) return;
@@ -471,7 +471,7 @@ addEventListener('pointerdown', (event) => {
   G.render();
 }, true);
 
-LAYER.rule('browser', 'Chase sign-in: when Passwords has Chase and “Let Grace fill passwords” is on, say “Here’s Chase’s sign-in page. Tap the password box.”, then after she taps it “Tap Fill my saved password.”, then “Tap Sign in.”: one step at a time. Only when Passwords has nothing for Chase or filling is off, say “Tap the password box, then type your password.”');
+LAYER.rule('browser', 'Chase sign-in: when Passwords has Chase and “Let Grace fill passwords” is on, a “Fill my saved password” button (target pwfill) sits under the password box: say “Here’s Chase’s sign-in page. Tap Fill my saved password.”, then “Tap Sign in.”: one step at a time. Only when Passwords has nothing for Chase or filling is off, say “Tap the password box, then type your password.”');
 
 LAYER.states('Passwords', () => [
   ...(vault.items.length ? [{ label: 'No passwords yet', run: () => { vault.items = []; } }] : []),

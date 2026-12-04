@@ -1,6 +1,7 @@
 const { S, X, $, esc, axi } = G;
 const NEWTAB_SCREEN = 'Browser page: An empty new tab. No website is open. Targets you can point at: none.';
 const RECENT_LIMIT = 6;
+const SAMPLE_NOTE = 'Sample page · not a real website';
 const CHASE = { id: 'chase', host: 'chase.com', name: 'Chase', letter: 'C', color: 'var(--gx-site-brand)' };
 const AMOUNTS = { statement: '$84.20', minimum: '$35.00' };
 
@@ -9,9 +10,9 @@ const recentSites = [CHASE.id];
 const browserState = { active: null, scroll: 0 };
 const coSign = { askFirst: false, state: 'none', amount: AMOUNTS.statement, told: false, seenAnswer: false, lastPage: null };
 const paidLog = { told: false };
+const unsent = { payment: false };
 const patchedTurns = new WeakSet();
 const READBACK_CHIPS = ['Yes, that’s right', 'No, something’s wrong'];
-const keyboardTold = { password: false };
 const BILL_ORIGINS = { Email: 'the Chase email', Documents: 'the Chase statement' };
 const billOrigin = { view: null, source: null };
 
@@ -166,7 +167,7 @@ function paintBrowser() {
     if (S.page === 'newtab') paintRecent(pg);
     return;
   }
-  const html = `<div class="gx-ext-page" data-gx-site="${esc(page.id)}"><div class="sbar">${esc(page.brand)}<span>Website mock · not a real page</span></div>${page.render()}</div>`;
+  const html = `<div class="gx-ext-page" data-gx-site="${esc(page.id)}"><div class="sbar">${esc(page.brand)}<span>${SAMPLE_NOTE}</span></div>${page.render()}</div>`;
   if (pg.querySelector('[data-gx-site]') && pg.__gxSite === html) return;
   pg.innerHTML = html;
   pg.__gxSite = html;
@@ -221,7 +222,7 @@ function tellCompanionPaid() {
   const companion = LAYER.need('companion');
   if (paidLog.told || !companion) return;
   paidLog.told = true;
-  companion.log('check', `${companion.callsHer()} paid Chase ${amountNow()} · Confirmation 4F7K-22Q`);
+  companion.log('check', `${companion.callsHer()} scheduled a Chase payment · ${amountNow()} · Confirmation 4F7K-22Q`);
 }
 
 function onReviewPage() {
@@ -349,12 +350,29 @@ function paintBillBack() {
   $('bwin').classList.toggle('gx-bill-first', backLeavesChase());
   $('bwin').classList.toggle('gx-bill-flow', inBillFlow());
   $('bwin').classList.toggle('gx-chase-paid', paidOnChase());
+  $('bwin').classList.toggle('gx-chase-offline', !X.online && !S.paid && onReviewPage());
   if (billOrigin.view && S.view !== 'browser') billOrigin.view = null;
 }
 
 LAYER.takeover('#bwin.gx-bill-first [data-b="back"]', () => backToBillOrigin(S.paid ? `tapped ${billOrigin.source}` : 'tapped Back'));
 LAYER.takeover('#bwin.gx-chase-paid [data-b="back"]', leavePaidPayment);
 LAYER.takeover('#bwin.gx-chase-paid #pg [data-t="submit"]', refusePaidAgain);
+LAYER.takeover('#bwin.gx-chase-offline #pg [data-t="submit"]', submitOffline);
+
+function submitOffline() {
+  unsent.payment = true;
+  S._offPage = true;
+  S.guide = null;
+  if (S.kb === 'site') G.closeKb();
+  G.render();
+}
+
+function tellUnsent() {
+  if (!unsent.payment || !X.online || !onReviewPage()) return;
+  unsent.payment = false;
+  S.guide = { target: 'submit', kind: 'instruction', title: 'Tap Submit payment', detail: '', scrollUntil: Date.now() + 20000 };
+  queueMicrotask(() => graceReply('[What Margaret just did on the page] Margaret tapped Submit payment while the tablet had no internet, so Chase never got it. The review page is showing again; nothing is paid.', 'The internet was off when you tapped Submit payment, so Chase didn’t get it. Nothing is paid. Tap Submit payment when you’re ready.', { open: true }));
+}
 LAYER.takeover('#bwin.gx-bill-flow [data-b="closebrowser"]', () => backToBillOrigin('closed the browser'));
 
 LAYER.hook('siteEvent', (original) => (forGrace, line, interrupting = true) => {
@@ -382,7 +400,7 @@ LAYER.hook('axRender', (original) => () => {
   patchLastTurn();
   trackPayment();
   paintBillBack();
-  followKeyboard();
+  tellUnsent();
 });
 
 LAYER.apply('say', (value, out) => {
@@ -416,7 +434,7 @@ function chaseStep() {
   const site = S.site;
   if (S.paid && ['signin', 'account', 'pay', 'review'].includes(S.page)) return [null, `${scheduledWords()} ${leaveWords() || (S.page === 'review' ? 'Tap Back.' : '')}`.trim()];
   switch (S.page) {
-    case 'signin': return site.password ? ['signin', 'Tap Sign in.'] : ['password', fillsChase() ? 'Tap the password box, then tap Fill my saved password.' : 'Tap the password box, then type your password.'];
+    case 'signin': return site.password ? ['signin', 'Tap Sign in.'] : fillsChase() ? ['pwfill', 'Tap Fill my saved password.'] : ['password', 'Tap the password box, then type your password.'];
     case 'account': return ['paycard', 'You’re signed in. Tap Pay card.'];
     case 'pay':
       if (!site.amount) return ['amount', `Tap Statement balance, ${AMOUNTS.statement}.`];
@@ -450,8 +468,9 @@ function guideChase(target, text) {
 
 const onChase = () => S.view === 'browser' && !S.browserClosed && !activePage() && S.page !== 'newtab';
 const pointAtPassword = () => {
-  S.guide = { target: 'password', kind: 'instruction', title: 'Tap the password box', detail: '', scrollUntil: Date.now() + 20000 };
+  S.guide = fillsChase() ? { target: 'pwfill', kind: 'instruction', title: 'Tap Fill my saved password', detail: '', scrollUntil: Date.now() + 20000 } : { target: 'password', kind: 'instruction', title: 'Tap the password box', detail: '', scrollUntil: Date.now() + 20000 };
 };
+const signInWords = () => (fillsChase() ? 'Tap Fill my saved password.' : 'Tap the password box to sign in.');
 const billOwed = () => {
   const bill = LAYER.need('chaseBill');
   return bill && !S.paid && bill.bill.submittedAt === null ? bill.bill : null;
@@ -469,8 +488,8 @@ LAYER.canned((lower) => {
   if (!X.online) return 'Chase needs the internet.';
   showChase();
   pointAtPassword();
-  if (!owed) return 'Here’s Chase. Tap the password box to sign in.';
-  const text = `Here’s Chase. Tap the password box to sign in. Want help paying the ${owed.amount} bill?`;
+  if (!owed) return `Here’s Chase. ${signInWords()}`;
+  const text = `Here’s Chase. ${signInWords()} Want help paying the ${owed.amount} bill?`;
   queueMicrotask(() => {
     if (S.g && S.g.text === text) S.g.chips = ['Help me pay this bill'];
   });
@@ -507,7 +526,6 @@ LAYER.canned((lower) => {
 });
 
 const dateFillOffered = () => onChase() && S.page === 'pay' && S.kb === 'site' && S.kbField === 'date';
-const passwordBoxOpen = () => onChase() && S.page === 'signin' && S.kb === 'site' && S.kbField === 'password' && !S.site.password && fillsChase();
 
 LAYER.overlay('chase-date-fill', () => {
   if (!dateFillOffered()) return '';
@@ -526,19 +544,8 @@ addEventListener('pointerdown', (event) => {
   G.render();
 }, true);
 
-function followKeyboard() {
-  if (!passwordBoxOpen()) keyboardTold.password = false;
-  else if (!keyboardTold.password) {
-    keyboardTold.password = true;
-    queueMicrotask(() => {
-      if (passwordBoxOpen()) graceReply('[What Margaret just did on the page] Margaret tapped the password box.', 'Tap Fill my saved password.');
-    });
-  }
-}
-
 const FILL_TIPS = {
   date: { offered: () => onChase() && S.page === 'pay' && !S.site.date, before: 'Tap Payment date', typing: 'Tap the Fill today’s date button' },
-  password: { offered: () => onChase() && S.page === 'signin' && !S.site.password && fillsChase(), before: 'Tap the password box', typing: 'Tap Fill my saved password' },
 };
 
 function paintFillTip() {
@@ -571,7 +578,7 @@ function paintChaseAccount() {
   if (payCard) payCard.hidden = !!result;
 }
 
-LAYER.provide('browserPages', { open: openPage, close: closePage, active: () => browserState.active, reply: graceReply });
+LAYER.provide('browserPages', { open: openPage, close: closePage, active: () => browserState.active, opener: () => (activePage() || {}).opener || null, reply: graceReply });
 LAYER.provide('recentSites', {
   list: () => recentSites.map(pageOf).filter(Boolean).map(({ id, host, name }) => ({ id, host, name })),
   remove: (id) => {

@@ -33,6 +33,8 @@ const TABLET_REPLY = 'Someone can see your screen on a video call. Who would you
 const SAYS_TABLET = /\b(the )?tablet\b|screen|computer/i;
 const SAYS_HURT = /\b(hurt|fell|yes|i am|i['’]m)\b/i;
 const ASKS_SAFE = /\b(safe|go (back )?in|back inside|okay now|ok now|all clear|can i (go|come))\b/i;
+const GOT_OUT = /\b(i(['’]m| am) (now )?(outside|out|safe)\b|i (just )?(left|got out|went out)\b|i(['’]ve| have) (left|got out|gone out)\b)/i;
+const WATER_OFF = /\b(turned (it|the water) off|turned off the (water|valve)|water is off|it(['’]s| is) off)\b/i;
 const ASKS_SUSAN = /\b(susan|message|told|tell)\b/i;
 
 const hazard = { kind: null, words: null, at: null, relay: null, choosing: false, handled: false, attempt: 0, confirming: false };
@@ -52,6 +54,13 @@ function safetyAnswer() {
   return `I can’t tell if it’s safe. ${wait} ${hazard.handled ? 'Susan saw your message.' : RELAY_WORDS[hazard.relay]}`;
 }
 
+function gotOutAnswer(text) {
+  const susan = hazard.handled ? 'Susan saw your message.' : RELAY_WORDS[hazard.relay];
+  if (hazard.kind !== 'water') return `Good. Stay outside. ${susan}`;
+  if (!canFindNow()) return `Good. ${susan}`;
+  return WATER_OFF.test(text) ? `Good. Tap ${KINDS.water.findNow}.` : `Good. ${KINDS.water.findWhen}`;
+}
+
 function susanAnswer() {
   if (hazard.handled) return 'Yes. Susan saw your message.';
   return hazard.relay === 'delivered' ? `Yes. ${RECEIPT}` : RELAY_WORDS[hazard.relay];
@@ -61,6 +70,7 @@ function fixedAnswer(text) {
   if (BARE_HELP.test(text)) return [WHICH_HELP, [HURT, WITH_TABLET]];
   if (X.online && (TABLET_HELP.test(text) || text.trim().replace(/[.!]$/, '').toLowerCase() === WITH_TABLET.toLowerCase() || (askedWhich() && SAYS_TABLET.test(text)))) return [TABLET_REPLY, ['Video call Grace Help', 'Video call Susan']];
   if (!hazard.kind || !KINDS[hazard.kind].atHome) return null;
+  if (GOT_OUT.test(text) || (hazard.kind === 'water' && WATER_OFF.test(text))) return [gotOutAnswer(text)];
   if (ASKS_SAFE.test(text)) return [safetyAnswer()];
   if (ASKS_SUSAN.test(text)) return [susanAnswer()];
   return null;

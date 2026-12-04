@@ -80,7 +80,6 @@
   const UNDO_VAGUE = /\b(oops|i made a mistake|my mistake|that(’|')?s wrong|wrong one)\b/;
   const PUT_BACK = /\b(put|bring)\b.{0,40}\bback\b|\bi want it back\b/;
   const POINTED_MS = 8000;
-  const SETUP_LINES = { delivery: 'Susan can set up your grocery store and pharmacy.', services: 'Susan can set up people to help at home.', rides: 'Susan can set up a ride service.', video: 'Susan can set up video calling from her phone.', videos: 'Susan can set up your videos.', music: 'Susan can set up your radio stations.' };
   const OFFLINE_LINES = { music: 'The radio needs the internet.', videos: 'Videos need the internet.', rides: 'Booking a ride needs the internet.', delivery: 'Ordering needs the internet.', services: 'Finding help needs the internet.', benefits: 'Checking benefits needs the internet.', video: 'Video calls need the internet.' };
   const HOME = { street: '48 Elm Street', town: 'Springfield', line: '48 Elm Street, Springfield' };
   const WEEKDAY = /\b(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\b/;
@@ -111,7 +110,14 @@
   const VOLUME_STEP = 10;
   const TEXT_STEPS = ['Smaller', 'Normal', 'Larger', 'Largest'];
   const TEXT_WORDS = /\b(text|words?|letters|print|font|writing)\b/;
+  const TIME_ASKS = /\bwhat time is it\b|\bwhat(’|')?s the time\b|\b(what|which) (day|date) is it\b|\bwhat(’|')?s (the date|today(’|')?s date)\b|\bwhat is (the date|today(’|')?s date)\b|\bwhat day is today\b/;
+  const DO_IT_FOR_ME = /\b(you do it|do it for me|you (do|book|send|order|submit|pay|place|finish|sign) (it|that|this|the \w+)|go ahead and (order|book|send|submit|pay|place|do it|finish)|(send|submit|book|order|pay|place|finish) it|place the order|(send|submit) the application|yes,? (go ahead|do it|send|submit|order|book))\b/;
+  const FINAL_BUTTONS = '[data-final], [data-t="ds-checkout"], [data-t="send"], [data-t="submit"], [data-t="bn-apply"], [data-t="ssa-submit"]';
+  const FINAL_VERBS = [[/^book/i, 'book the ride'], [/^(place order|check out)/i, 'place the order'], [/^submit payment/i, 'send the payment'], [/application/i, 'send the application'], [/^send/i, 'send it'], [/^hire/i, 'hire them'], [/^ask susan/i, 'ask Susan'], [/^refill/i, 'order the refill']];
+  const NOT_DONE_YET = { delivery: 'Your order isn’t placed yet.', rides: 'Your ride isn’t booked yet.', services: 'Nobody is booked yet.', benefits: 'Nothing is sent yet.', email: 'Your email isn’t sent yet.', browser: 'Nothing is sent yet.' };
+  const FALLBACK_SAY = 'I’m not sure what you need. You can say “Video call Susan” or “What’s left today?”';
   const DEVICE_ASKS = [
+    { asks: TIME_ASKS, run: () => timeNow() },
     { asks: /\b(can[’']?t see|cannot see|too small|hard to (read|see))\b/, run: () => withChips(stepText(1).replace('The words are bigger now.', 'I’ve made the words bigger.'), ['Video call Susan']) },
     { asks: /\b(louder|turn (it|the volume|the sound) up|turn up the (volume|sound)|volume up|can[’']?t hear)\b/, run: () => stepVolume(1) },
     { asks: /\b(softer|quieter|turn (it|the volume|the sound) down|turn down the (volume|sound)|volume down|too loud)\b/, run: () => stepVolume(-1) },
@@ -170,6 +176,8 @@
   let answerIsRetry = false;
   let started = false;
   let lastCompact = null;
+  let interrupted = null;
+  let lastView = null;
 
   const titleOfCard = (id) => (CARD_TITLES[id] || {}).title || CAMILLA_TITLES[id] || id;
   const listWords = (words) => words.length < 2 ? words.join('') : words.slice(0, -1).join(', ') + ' and ' + words[words.length - 1];
@@ -231,7 +239,7 @@
     pendingLine: (text) => `<div class="lwait">${ui.spinner()}<span>${esc(text)}</span></div>`,
     notSetUpCard: (context, art = '') => ({ status: 'Not set up', off: true, body: `<div class="lwait gx-setup-row"><span class="gx-quiet-mark">${axi('gear', 22, 2)}</span><span>${esc(SETUP_CARD_LINE)}</span></div>`, art }),
     empty: ({ icon, tone, title, line, action }) => `<div class="gx-empty"><span class="gx-empty-art${tone === 'warn' ? ' gx-empty-warn' : ''}">${axi(icon, 44, 2)}</span><h2 class="a-h">${esc(title)}</h2><p class="a-s gx-empty-line">${esc(line)}</p>${action ? `<div class="gx-empty-act">${action}</div>` : ''}</div>`,
-    notSetUpPage: (icon) => ui.empty({ icon, title: 'Not set up', line: SETUP_LINES[S.view] || 'Susan can set this up from her phone.', action: askSetupAction(S.view, icon) }),
+    notSetUpPage: (icon) => ui.empty({ icon, title: 'Not set up', line: SETUP_CARD_LINE, action: askSetupAction(S.view, icon) }),
     needsInternet: (what) => `<div class="webnote gx-webnote" role="status"><span class="wi">${axi('wifi', 34, 2.2)}</span><h2>${X.cause === 'inet' ? 'Connected, but no internet' : 'No internet right now'}</h2><p>${esc(OFFLINE_LINES[S.view] || what || 'This needs the internet.')}</p><button class="a-btn prom" data-ax="fixwifi">${X.cause === 'inet' ? 'Get help' : 'Connect'}</button></div>`,
   };
 
@@ -310,6 +318,7 @@
     X.guide = null;
     X._key = null;
     S.view = id;
+    if (S.open && S.expanded) G.setExpanded(false);
     G.render();
   }
 
@@ -323,6 +332,7 @@
   }
 
   function isShowing(id) {
+    if (S.open && S.expanded) return false;
     if (S.view === id) return true;
     if (S.view !== 'home') return false;
     const element = cardElement(id);
@@ -504,6 +514,40 @@
     return direction > 0 ? 'The words are bigger now. Say “smaller” to go back.' : 'The words are smaller now. Say “bigger” to go back.';
   }
 
+  function timeNow() {
+    const now = new Date();
+    return `It’s ${G.tLab(now.getHours() * 60 + now.getMinutes())} on ${now.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}.`;
+  }
+
+  function finalButton() {
+    const shown = (element) => element.getClientRects().length && element.getAttribute('aria-disabled') !== 'true';
+    const inApp = views.has(S.view) ? [...$('apg').querySelectorAll(FINAL_BUTTONS)].find(shown) : null;
+    if (inApp) return { element: inApp, site: false };
+    const onSite = S.view === 'browser' ? [...$('pg').querySelectorAll(FINAL_BUTTONS)].find(shown) : null;
+    if (onSite) return { element: onSite, site: true };
+    const onMail = S.view === 'email' ? [...$('apg').querySelectorAll('[data-t="send"]')].find(shown) : null;
+    return onMail ? { element: onMail, site: false } : null;
+  }
+
+  function onlyYouCan(lower) {
+    if (!DO_IT_FOR_ME.test(lower)) return null;
+    const found = finalButton();
+    if (!found) {
+      const step = nextStepHere();
+      queueMicrotask(() => pointAtStep(step));
+      return `Only you can do that. ${step}`;
+    }
+    const label = found.element.textContent.replace(/\s+/g, ' ').trim();
+    const verb = (FINAL_VERBS.find(([pattern]) => pattern.test(label)) || [null, 'do that'])[1];
+    const target = found.element.dataset.t;
+    queueMicrotask(() => {
+      if (found.site) S.guide = { target, kind: 'instruction', title: `Tap ${label}`, detail: '', scrollUntil: Date.now() + 20000 };
+      else if (target) X.guide = { target, kind: 'instruction', title: `Tap ${label}` };
+      G.render();
+    });
+    return `Only you can ${verb}. Tap ${label}.`;
+  }
+
   function deviceAnswer(lower) {
     const found = DEVICE_ASKS.find(({ asks }) => (typeof asks === 'function' ? asks(lower) : asks.test(lower)));
     return found ? found.run() : null;
@@ -535,7 +579,7 @@
   }
 
   function nextStepHere() {
-    if (S.view === 'home') return 'Tap a card to open it, or just tell me what you’d like, like “call Susan” or “my pills”.';
+    if (S.view === 'home') return 'Tap a card to open it, or tell me what you need, for example “call Susan” or “my pills”.';
     if ($('apg').querySelector('[data-t="ask-setup"]')) return `You’re in ${viewTitle()}. It’s not set up yet. Tap ${ASK_SETUP}.`;
     const own = screenGreeting().text;
     if (/\btap\b/i.test(own)) return own;
@@ -641,7 +685,7 @@
     const ringing = current && CALL_RINGING.includes(current.phase);
     if (current && (ringing || current.phase === 'live')) {
       queueMicrotask(() => pointAtChrome('#screen [data-t="call-end"]'));
-      return ringing ? `Your call to ${current.who || 'them'} is still ringing. To stop it, tap End call.` : `You’re still on the call with ${current.who || 'them'}. To hang up, tap End call.`;
+      return ringing ? `Your call to ${current.who || 'them'} is still ringing. To stop it, tap Cancel.` : `You’re still on the call with ${current.who || 'them'}. To hang up, tap End call.`;
     }
     const guiding = !!X.guide;
     X.guide = null;
@@ -725,7 +769,7 @@
 
   function cachedCalendar(asked) {
     const said = guarded('cached calendar', () => calendarTruth(call.canned(asked)), '');
-    return said && said.search(CANNED_FALLBACK) < 0 && !/Tell me a little more/.test(said) ? `Here’s your calendar from a few minutes ago. ${said}` : null;
+    return said && said.search(CANNED_FALLBACK) < 0 && !said.includes(FALLBACK_SAY) ? `Here’s your calendar from a few minutes ago. ${said}` : null;
   }
 
   function pointAtNamed(text) {
@@ -831,13 +875,18 @@
     const page = $('apg');
     const label = page.querySelector('.glab.anch');
     if (!label) return;
-    label.classList.remove('gx-flip', 'gx-above');
+    label.classList.remove('gx-flip', 'gx-above', 'gx-below');
     const room = page.getBoundingClientRect();
     if (label.getBoundingClientRect().right <= room.right) return;
     label.classList.add('gx-flip');
     if (label.getBoundingClientRect().left >= room.left) return;
-    label.classList.remove('gx-flip');
-    label.classList.add('gx-above');
+    label.classList.replace('gx-flip', 'gx-below');
+    const dock = $('gwin');
+    const floor = S.open && !dock.hidden && !S.expanded ? Math.min(room.bottom, settledBox(dock).top) : room.bottom;
+    if (label.getBoundingClientRect().bottom <= floor) return;
+    label.classList.replace('gx-below', 'gx-above');
+    if (label.getBoundingClientRect().top >= $('ahdr').getBoundingClientRect().bottom) return;
+    label.classList.replace('gx-above', 'gx-below');
   }
 
   function sayAgainAfterInterruption() {
@@ -901,7 +950,8 @@
     return firstShown(sheets, 'sheet');
   }
 
-  function grace(text, chips) {
+  function grace(text, chips, { local = false } = {}) {
+    if (!X.online && !local) return;
     if (!S.open) {
       G.openGrace();
       if (S.view !== 'home') G.setExpanded(false, true);
@@ -1361,7 +1411,7 @@
       }
       const shown = guarded(`notice ${entry.id}`, () => entry.when(), null);
       if (!shown || closedNotices.has(`${entry.id}|${shown.t}`)) continue;
-      if (waiting) sayOverQuestion(entry.id, shown.t);
+      if (waiting) sayOverQuestion(entry.id, shown.say || shown.t);
       return { ...shown, x: shown.x || `gx-notice-close:${entry.id}|${shown.t}` };
     }
     return strip;
@@ -1370,8 +1420,32 @@
   function sayOverQuestion(id, title) {
     if (urgentSaid.has(id)) return;
     urgentSaid.add(id);
-    const chips = S.g && S.g.chips ? [...S.g.chips] : null;
-    queueMicrotask(() => grace(`${title}. We can finish this later.`, chips));
+    const browser = provided.get('browserPages');
+    const app = S.view === 'browser' && browser && browser.opener() ? browser.opener() : S.view;
+    interrupted = { app, text: S.g ? S.g.text : '' };
+    lastView = S.view;
+    const undone = NOT_DONE_YET[app] ? ` ${NOT_DONE_YET[app]}` : '';
+    queueMicrotask(() => grace(`${title}.${undone} We can finish it after.`));
+  }
+
+  function resumeInterrupted() {
+    const arrived = S.view !== lastView;
+    lastView = S.view;
+    if (!interrupted || !arrived || S.view !== interrupted.app || !views.has(S.view) || inLiveCall()) return;
+    const { app, text } = interrupted;
+    interrupted = null;
+    const labelOf = (element) => element.textContent.replace(/\s+/g, ' ').trim();
+    const steps = `${screenGreeting().text} ${NEXT_STEPS[app] || ''}`.toLowerCase();
+    const buttons = [...$('apg').querySelectorAll('[data-t]')].filter((element) => element.getClientRects().length && labelOf(element));
+    const target = buttons.find((element) => steps.includes(`tap ${labelOf(element).toLowerCase()}`)) || (finalButton() || {}).element || buttons.find((element) => element.matches('.a-btn.prom'));
+    const button = target && labelOf(target);
+    const said = NOT_DONE_YET[app] && target && target.dataset.t ? `${NOT_DONE_YET[app]} Tap ${button} to finish.` : text ? `${RESUMED}${text}` : '';
+    if (!said) return;
+    queueMicrotask(() => {
+      grace(said);
+      if (target) X.guide = { target: target.dataset.t, kind: 'instruction', title: `Tap ${button}` };
+      G.render();
+    });
   }
 
   function viewSaysOffline() {
@@ -1381,7 +1455,7 @@
 
   function noticeHtml(shown, still) {
     if (shown.strip) return `<div class="ntc gx-slim${still ? ' still' : ''}" role="status" style="bottom:24px"><span class="ni">${shown.i || axi('bell', 30, 2.2)}</span><span class="nt"><b>${esc(shown.t)}</b></span></div>`;
-    if (inLiveCall() && shown.l) return `<div class="ntc gx-slim gx-call-strip${still ? ' still' : ''}" role="status" style="bottom:24px"><span class="ni">${shown.i || axi('bell', 30, 2.2)}</span><span class="nt"><b>${esc(shown.t)}</b></span></div>`;
+    if (inLiveCall() && shown.l) return `<div class="ntc gx-slim gx-call-strip${still ? ' still' : ''}" role="status" style="bottom:24px"><span class="ni">${shown.i || axi('bell', 30, 2.2)}</span><span class="nt"><b>${esc(shown.say || shown.t)}</b></span></div>`;
     const buttons = (shown.b || []).map(([label, key, primary]) => `<button class="nb${primary ? ' p' : ''}" data-ax="${esc(key)}">${esc(label)}</button>`).join('');
     return `<div class="ntc gx-ntc${still ? ' still' : ''}" role="${shown.c === 'err' ? 'alert' : 'status'}" style="bottom:24px"><span class="ni ${shown.c || ''}">${shown.i || axi('bell', 30, 2.2)}</span><span class="nt"><b>${esc(shown.t)}</b>${shown.l ? `<span>${esc(shown.l)}</span>` : ''}</span>${buttons}${shown.x === 'none' ? '' : `<button class="nx" data-ax="${esc(shown.x || 'gx-notice-close')}" aria-label="Close">${axi('x', 26, 2.2)}</button>`}</div>`;
   }
@@ -1438,9 +1512,11 @@
       dropResumedCopy();
       sayAgainAfterInterruption();
       greetNewScreen();
+      resumeInterrupted();
     });
     hook('drawBanner', (original) => () => {
       const previousKey = X._nk;
+      if (!X.online && X.ntc && X.ntc.l === 'Grace can talk again.') X.ntc = /Outbox/.test(X.ntc.t) ? { i: axi('send', 30, 2.2), c: '', t: 'Waiting in Outbox', l: 'It goes by itself when the internet is back.', b: [] } : { ...X.ntc, i: axi('check', 30, 2.8), c: 'ok', l: '' };
       original();
       const banner = $('axBan');
       const offlineLine = banner.querySelector('.ntc .nt span');
@@ -1514,8 +1590,8 @@
       }
       const plain = calendarTruth(original(text));
       if (event && plain.search(CANNED_FALLBACK) >= 0) return greeting() || nextStepHere();
-      const recovered = plain.search(CANNED_FALLBACK) >= 0 ? recoveryAnswer(asked.toLowerCase()) || (sheetGrace() || {}).text : null;
-      return recovered || plain.replace(CANNED_FALLBACK, 'Tell me a little more, and I’ll help.');
+      const recovered = plain.search(CANNED_FALLBACK) >= 0 ? recoveryAnswer(asked.toLowerCase()) || onlyYouCan(asked.toLowerCase()) || (sheetGrace() || {}).text : null;
+      return recovered || plain.replace(CANNED_FALLBACK, FALLBACK_SAY);
     });
   }
 
@@ -1568,7 +1644,7 @@
   function start() {
     const coreStyle = document.createElement('style');
     coreStyle.id = 'gx-core';
-    coreStyle.textContent = '#home .gx-card .gx-body .lwait:not(:has(.lspin)),#home .lc[data-app="Files"] .lwait:not(:has(.lspin)){padding:0 2px;background:none;box-shadow:none;border-radius:0;color:var(--gx-muted-foreground)}#home .gx-card .gx-body .lwait .gx-grace-mark,#home .gx-card .gx-body .lwait .gx-quiet-mark,#home .lc[data-app="Files"] .lwait .gx-quiet-mark{color:var(--gx-muted-foreground)}#home .gx-card .gx-body .lwait .gx-grace-mark svg,#home .gx-card .gx-body .lwait .gx-quiet-mark svg{width:22px;height:22px}.glab.anch.gx-flip{left:auto!important;right:calc(100% + 22px)}.glab.anch.gx-flip .lbo{transform:none;left:0!important}.glab.anch.gx-above{left:0!important;right:0!important;margin-inline:auto;width:max-content;top:auto!important;bottom:calc(100% + 18px)!important}#home .gx-card .st{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#home .gx-card.gx-off .gx-art{opacity:.4}#home .gx-card .gx-off-pic{position:absolute;top:0;right:0;opacity:.4}#home .gx-card .gx-setup-row{flex:none}#home .gx-card .gx-body>.gx-setup-row{order:1;margin-top:auto}#home.gx-noticed #hPager{visibility:hidden}#axBan .ntc.gx-ntc .nb{min-height:64px}#axBan .ntc.gx-slim{padding:6px 20px 6px 8px;min-height:0}#axBan .ntc.gx-slim .ni{width:40px;height:40px}#axBan .ntc.gx-slim .ni svg{width:22px;height:22px}#axBan .ntc.gx-slim .nt b{font-size:20px}#axBan .ntc.gx-slim.gx-call-strip .nt b{font-size:24px;line-height:30px}#apg .gx-empty{padding-top:120px}#apg .gx-empty .gx-empty-line{margin:0;max-width:560px}#apg .gx-empty .gx-empty-act{display:flex;flex-direction:column;align-items:center;gap:12px;margin-top:16px;width:100%}#apg .gx-empty .gx-empty-act>.a-btn{width:var(--gx-action-w);max-width:100%;justify-content:center;margin:0}#awin #ahdr.gx-solid{background:var(--gx-background)!important}.gx-pointed{outline:4px solid var(--gx-lavender)!important;outline-offset:4px;border-radius:999px}#gwin .sedge i{-webkit-backdrop-filter:none;backdrop-filter:none}#gwin:not(.exp) #msgs{-webkit-mask-image:linear-gradient(to bottom,transparent 0,transparent 88px,#000 104px);mask-image:linear-gradient(to bottom,transparent 0,transparent 88px,#000 104px)}';
+    coreStyle.textContent = '#home .gx-card .gx-body .lwait:not(:has(.lspin)),#home .lc[data-app="Files"] .lwait:not(:has(.lspin)){padding:0 2px;background:none;box-shadow:none;border-radius:0;color:var(--gx-muted-foreground)}#home .gx-card .gx-body .lwait .gx-grace-mark,#home .gx-card .gx-body .lwait .gx-quiet-mark,#home .lc[data-app="Files"] .lwait .gx-quiet-mark{color:var(--gx-muted-foreground)}#home .gx-card .gx-body .lwait .gx-grace-mark svg,#home .gx-card .gx-body .lwait .gx-quiet-mark svg{width:22px;height:22px}.glab.anch.gx-flip{left:auto!important;right:calc(100% + 22px)}.glab.anch.gx-flip .lbo{transform:none;left:0!important}.glab.anch.gx-above{left:0!important;right:0!important;margin-inline:auto;width:max-content;top:auto!important;bottom:calc(100% + 18px)!important}.glab.anch.gx-below{left:0!important;right:0!important;margin-inline:auto;width:max-content;bottom:auto!important;top:calc(100% + 18px)!important}.glab.anch.gx-below .lbo{transform:scale(-1,-1)}#home .gx-card .st{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#home .gx-card.gx-off .gx-art{opacity:.4}#home .gx-card .gx-off-pic{position:absolute;top:0;right:0;opacity:.4}#home .gx-card .gx-setup-row{flex:none}#home .gx-card .gx-body>.gx-setup-row{order:1;margin-top:auto}#home.gx-noticed #hPager{visibility:hidden}#axBan .ntc.gx-ntc .nb{min-height:64px}#axBan .ntc.gx-slim{padding:6px 20px 6px 8px;min-height:0}#axBan .ntc.gx-slim .ni{width:40px;height:40px}#axBan .ntc.gx-slim .ni svg{width:22px;height:22px}#axBan .ntc.gx-slim .nt b{font-size:20px}#axBan .ntc.gx-slim.gx-call-strip .nt b{font-size:24px;line-height:30px}#apg .gx-empty{padding-top:120px}#apg .gx-empty .gx-empty-line{margin:0;max-width:560px}#apg .gx-empty .gx-empty-act{display:flex;flex-direction:column;align-items:center;gap:12px;margin-top:16px;width:100%}#apg .gx-empty .gx-empty-act>.a-btn{width:var(--gx-action-w);max-width:100%;justify-content:center;margin:0}#awin #ahdr.gx-solid{background:var(--gx-background)!important}.gx-pointed{outline:4px solid var(--gx-lavender)!important;outline-offset:4px;border-radius:999px}#gwin .sedge i{-webkit-backdrop-filter:none;backdrop-filter:none}#gwin:not(.exp) #msgs{-webkit-mask-image:linear-gradient(to bottom,transparent 0,transparent 88px,#000 104px);mask-image:linear-gradient(to bottom,transparent 0,transparent 88px,#000 104px)}';
     document.head.appendChild(coreStyle);
     S.log.forEach((entry) => {
       entry.text = calendarTruth(entry.text);
