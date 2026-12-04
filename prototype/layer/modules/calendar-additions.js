@@ -13,6 +13,9 @@ let offeredRide = null;
 const eventOf = (id) => X.cal.events.find((event) => event.id === id) || null;
 const placeOf = (event) => String(event.where || '').split(' · ')[0].replace(/\bclinic\b/, 'Clinic');
 const rideBooked = (event) => !!(event.ride && event.ride.ref);
+const hasPlace = (event) => !!placeOf(event) && !/pick (you|her) up/i.test(placeOf(event));
+const thingOf = (event) => event.title.split(/ (?:with|at) /)[0].toLowerCase();
+const noPlaceWords = (event) => `This ${thingOf(event)} has no place yet. Tell me where, and I’ll get a price.`;
 const gettingThereLabel = (event) => event.driveAsk === 'asking' ? 'Waiting for Susan' : CHOSEN[event.getThere] || 'Not chosen yet';
 const herName = () => LAYER.her();
 const dayName = (day) => day.toLocaleDateString('en-US', { weekday: 'long' });
@@ -20,8 +23,8 @@ const dayName = (day) => day.toLocaleDateString('en-US', { weekday: 'long' });
 const moduleStyle = document.createElement('style');
 moduleStyle.id = 'gx-style-calendar-additions';
 moduleStyle.textContent = `
-.gx-cal-go{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
-.gx-cal-go .spdo{flex:1 1 0;min-width:200px;height:auto;min-height:64px;padding:10px 18px;border-radius:22px;background:var(--gx-accent);color:var(--gx-foreground);font-weight:500;line-height:24px}
+.gx-cal-go{display:flex;flex-direction:column;gap:16px;margin-top:12px}
+.gx-cal-go .spdo{width:100%;justify-content:flex-start;height:auto;min-height:64px;padding:10px 18px;border-radius:22px;background:var(--gx-accent);color:var(--gx-foreground);font-weight:500;line-height:24px}
 .gx-cal-go .spdo.sel{background:var(--gx-background);color:var(--gx-primary);font-weight:700;box-shadow:inset 0 0 0 3px var(--gx-primary)}
 .gx-cal-go .spdo svg{flex:none}
 .gx-cal-caption{display:flex;align-items:center;gap:12px;margin-top:12px}
@@ -80,11 +83,17 @@ function captionOf(event) {
   return null;
 }
 
-function gettingThereRow(event) {
+function choicesHtml(event) {
+  const button = (key, label) => `<button class="spdo" data-ax="gx-cal-${key}:${event.id}" data-t="cal-${key}">${esc(label)}</button>`;
+  if (event.goAsk === 'where') return `<div class="a-b" style="margin-top:12px;font-weight:700">${esc(`Where is ${thingOf(event)}?`)}</div><div class="gx-cal-go" role="group" aria-label="Where">${button('where-tell', 'Tell Grace')}${button('where-not-now', 'Not now')}</div>`;
+  if (!hasPlace(event) && event.getThere === 'caregiver' && !event.goChanging) return `<div class="a-b gx-cal-caption" role="status">${axi('check', 26, 2.6)}<span>${esc(CHOSEN.caregiver)}</span></div><div class="gx-cal-go">${button('go-change', 'Change')}</div>`;
   const chosen = chosenKey(event);
-  const choices = GETTING_THERE.map(([key, label]) => `<button class="spdo${chosen === key ? ' sel' : ''}" data-ax="gx-cal-getthere:${event.id}:${key}" data-t="cal-getthere-${key}" aria-pressed="${chosen === key}">${chosen === key ? axi('check', 24, 2.6) : ''}${esc(choiceLabel(event, key, label))}</button>`).join('');
-  const caption = captionOf(event);
-  return `<div class="a-b" data-t="cal-getthere" style="display:flex;align-items:center;gap:16px;margin-top:16px"><span style="color:var(--gx-primary);display:flex">${axi('car', 28, 2)}</span>Getting there</div><div class="gx-cal-go" role="group" aria-label="Getting there">${choices}</div>${caption ? `<div class="a-b gx-cal-caption" role="status">${axi(caption[0], 26, 2.2)}<span>${esc(caption[1])}</span></div>` : ''}`;
+  return `<div class="gx-cal-go" role="group" aria-label="Getting there">${GETTING_THERE.map(([key, label]) => `<button class="spdo${chosen === key ? ' sel' : ''}" data-ax="gx-cal-getthere:${event.id}:${key}" data-t="cal-getthere-${key}" aria-pressed="${chosen === key}">${chosen === key ? axi('check', 24, 2.6) : ''}${esc(choiceLabel(event, key, label))}</button>`).join('')}</div>`;
+}
+
+function gettingThereRow(event) {
+  const caption = event.goAsk === 'where' ? null : captionOf(event);
+  return `<div class="a-b" data-t="cal-getthere" style="display:flex;align-items:center;gap:16px;margin-top:16px"><span style="color:var(--gx-primary);display:flex">${axi('car', 28, 2)}</span>Getting there</div>${choicesHtml(event)}${caption ? `<div class="a-b gx-cal-caption" role="status">${axi(caption[0], 26, 2.2)}<span>${esc(caption[1])}</span></div>` : ''}`;
 }
 
 function addToDetail(page, event) {
@@ -149,6 +158,7 @@ LAYER.hook('axState', (original) => function calendarContext() {
   const state = original.apply(this, arguments);
   const event = S.view === 'calendar' && X.cal.detail && !X.cal.form ? eventOf(X.cal.detail) : null;
   if (!event || !event.where) return state;
+  if (!hasPlace(event)) return `Appointment detail extras: ${event.title} has no place yet${event.getThere === 'caregiver' ? '; Getting there says Susan is driving you, with a Change button (cal-go-change)' : ''}. A ride can’t be priced without a place; if she wants one, say “${noPlaceWords(event)}” and send "ride" with the place she names. ${state}`;
   const ride = rideBooked(event) ? `a ride is booked, pickup ${tLab(event.ride.pickup)}; See the ride = cal-getthere-car` : event.getThere && event.getThere !== 'car' ? 'no ride needed' : 'no ride yet; Book a ride = cal-getthere-car (it opens Rides with a draft; Margaret books there herself)';
   return `Appointment detail extras: Getting there is “${gettingThereLabel(event)}” (choices cal-getthere-car Book a ride, cal-getthere-caregiver Ask Susan to drive, cal-getthere-self I’ll get there myself); ${ride}. ${state}`;
 });
@@ -176,6 +186,11 @@ LAYER.act('cal-getthere', (value) => {
   const [id, key] = value.split(':');
   const event = eventOf(Number(id));
   if (!event || !GETTING_THERE.some(([entry]) => entry === key)) return;
+  if (key === 'car' && !hasPlace(event)) {
+    event.goAsk = 'where';
+    return;
+  }
+  event.goChanging = false;
   if (key === 'car') {
     event.getThere = 'car';
     event.driveAsk = null;
@@ -189,6 +204,25 @@ LAYER.act('cal-getthere', (value) => {
   event.getThere = key;
   event.driveAsk = null;
   G.axTell(`Margaret chose “${gettingThereLabel(event)}” for getting to ${event.title}.`, `Getting there: ${gettingThereLabel(event)}.`);
+});
+
+LAYER.act('cal-go-change', (id) => {
+  const event = eventOf(Number(id));
+  if (event) event.goChanging = true;
+});
+
+LAYER.act('cal-where-tell', (id) => {
+  const event = eventOf(Number(id));
+  if (!event) return;
+  event.goAsk = null;
+  LAYER.grace(noPlaceWords(event));
+});
+
+LAYER.act('cal-where-not-now', (id) => {
+  const event = eventOf(Number(id));
+  if (!event) return;
+  event.goAsk = null;
+  event.goChanging = false;
 });
 
 LAYER.act('cal-drive-answer', (value) => {
@@ -209,7 +243,7 @@ LAYER.provide('needs:drive', () => X.cal.events.filter((event) => event.driveAsk
   id: `drive-${event.id}`,
   kind: 'asked',
   icon: 'car',
-  title: `Can you drive ${herName()} to ${event.who || event.title.charAt(0).toLowerCase() + event.title.slice(1)}?`,
+  title: `Can you drive ${herName()} to ${event.who || `her ${event.title.charAt(0).toLowerCase()}${event.title.slice(1)}`}?`,
   detail: `${dayName(event.day)} ${tLab(event.start)}`,
   buttons: [['Yes, I’ll drive', `gx-cal-drive-answer:${event.id}:yes`, 1], ['Not now', `gx-cal-drive-answer:${event.id}:no`]],
 })));
@@ -268,7 +302,7 @@ function hairAnswer(lower) {
   const reply = `${already} Want a ride there?`;
   queueMicrotask(() => {
     if (!S.g || S.g.text !== reply) return;
-    S.g.chips = [`Book a ride to ${placeOf(event)}`, 'No'];
+    S.g.chips = [`Book a ride to ${placeOf(event)}`, 'Not now'];
     G.render();
   });
   return reply;

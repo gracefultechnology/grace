@@ -4,6 +4,10 @@
 .gx-card.gx-tall .gx-head .ttl{font-size:30px;line-height:36px}
 .gx-card .gx-art{position:absolute;right:-20px;top:-34px;pointer-events:none}
 .gx-card .gx-art:empty{display:none}
+.gx-card:not(.gx-tall) .gx-art{top:-20px;right:-10px}
+.gx-card:not(.gx-tall) .gx-art>span{width:auto!important;height:auto!important}
+.gx-card:not(.gx-tall) .gx-art svg{max-height:96px;width:auto}
+.lwait>span:last-child{text-wrap:balance}
 .gx-card .gx-body{position:absolute;left:22px;right:22px;top:100px;bottom:22px;display:flex;flex-direction:column;gap:12px}
 .gx-card.gx-tall .gx-body{left:24px;right:24px;top:116px;bottom:24px;gap:14px}
 .gx-card .gx-body>.lwait:last-child{margin-top:auto}

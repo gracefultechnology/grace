@@ -21,9 +21,9 @@ const TRADES = [
 
 const soonToday = () => Math.min(20 * 60, Math.max(9 * 60, Math.ceil((C.minutesNow() + 60) / 60) * 60));
 const BUSINESSES = {
-  mike: { name: 'Mike’s Plumbing', short: 'Mike’s', avatar: 'M:#5B6B8C', trusted: true },
+  mike: { name: 'Mike’s Plumbing', short: 'Mike’s', avatar: 'M:#5B6B8C', trusted: true, worker: { name: 'Mike', vehicle: 'Blue truck · Mike’s Plumbing' } },
   oak: { name: 'Oak Street Plumbing', short: 'Oak Street', avatar: 'O:#3F7F6B' },
-  lake: { name: 'Lakeside Drain Co.', short: 'Lakeside', avatar: 'L:#7A5A2E' },
+  lake: { name: 'Lakeside Drain Co.', short: 'Lakeside', avatar: 'L:#7A5A2E', worker: { name: 'Dan', vehicle: 'White van · Lakeside' } },
   bolt: { name: 'Bolt Electric', short: 'Bolt', avatar: 'B:#B5643F' },
   volt: { name: 'Volt Brothers', short: 'Volt Brothers', avatar: 'V:#5E8C6A' },
   spark: { name: 'Spark Line Electric', short: 'Spark Line', avatar: 'S:#8A5FB0' },
@@ -79,6 +79,15 @@ const priceText = (price) => price.kind === 'total' ? `${C.money(price.a)} total
 const priceSaid = (price) => price.kind === 'total' ? `${C.money(price.a)} in total` : price.kind === 'range' ? `${C.money(price.a)} to ${C.money(price.b)}` : `${C.money(price.a)} to come out, plus the repair`;
 const payLine = (who) => `${who || 'You'} pay${who ? 's' : ''} after the work is done.`;
 const VISIT_DAY = [9 * 60, 18 * 60];
+const OPEN_HOURS = [8 * 60, 18 * 60];
+const OPEN_CHECK_MS = 30000;
+const isOpen = () => C.minutesNow() >= OPEN_HOURS[0] && C.minutesNow() < OPEN_HOURS[1];
+const opensAt = () => tLab(OPEN_HOURS[0]);
+const closedWords = (trade) => `${trade.many.replace(/^./, (first) => first.toUpperCase())} are closed now.`;
+const getPricesLabel = () => (isOpen() ? 'Get prices' : `Call them at ${opensAt()}`);
+const getPricesWords = (trade) => (isOpen()
+  ? `Tap Get prices, and I’ll call ${QUOTES[trade.id]().length} ${trade.many}. Nothing gets booked.`
+  : `${closedWords(trade)} Tap ${getPricesLabel()}, and I’ll call ${QUOTES[trade.id]().length} of them then. Nothing gets booked.`);
 const busyAt = (slot) => { const calendar = LAYER.need('calendar'); return calendar ? calendar.busyAt(slotDate(slot), slot.start, slot.start + 60, 'gx-sv-visit') : null; };
 const clashOf = (pro) => (pro && pro.slot ? busyAt(pro.slot) : null);
 const clashWords = (event) => event.who ? `You’re at ${event.who} then` : `You have ${event.title.replace(/^./, (first) => first.toLowerCase())} then`;
@@ -130,10 +139,30 @@ function startJob(tradeId, problem, urgent) {
   const trade = tradeOf(tradeId);
   const quotes = QUOTES[trade.id]().map(withFreeSlots);
   const run = {};
-  services.job = { run, trade: trade.id, problem, urgent: !!urgent, stage: 'calling', pros: quotes.map((quote) => ({ ...quote, answer: 'calling' })), pick: null, wait: null, note: '', tappedBy: null, saidAt: null, arrivedAt: null, notFixed: false };
+  const open = isOpen();
+  services.job = { run, trade: trade.id, problem, urgent: !!urgent, stage: open ? 'calling' : 'waiting', pros: quotes.map((quote) => ({ ...quote, answer: open ? 'calling' : 'waiting' })), pick: null, wait: null, note: '', tappedBy: null, saidAt: null, arrivedAt: null, notFixed: false };
   services.view = 'job';
   services.hire = null;
   X._key = null;
+  whenOpen(() => services.job && services.job.run === run, () => callAll(services.job, quotes));
+}
+
+function whenOpen(still, go) {
+  if (!still()) return;
+  if (isOpen()) {
+    go();
+    return;
+  }
+  setTimeout(() => whenOpen(still, go), OPEN_CHECK_MS);
+}
+
+function callAll(started, quotes) {
+  const run = started.run;
+  if (started.stage === 'waiting') {
+    started.stage = 'calling';
+    started.pros.forEach((pro) => { pro.answer = 'calling'; });
+    G.render();
+  }
   quotes.forEach((quote, index) => setTimeout(() => {
     const job = services.job;
     if (!job || job.run !== run) return;
@@ -212,7 +241,7 @@ function book(proId, tappedBy) {
 function whenOnline(still, finish) {
   setTimeout(() => {
     if (!still()) return;
-    if (!X.online) {
+    if (!X.online || !isOpen()) {
       whenOnline(still, finish);
       return;
     }
@@ -236,14 +265,15 @@ function cancelVisit() {
 const isVisitDay = (job) => { const pro = pickedPro(job); return !!pro && pro.slot.day === 0; };
 
 function servicesGlance(context) {
-  if (!C.setup.services) return LAYER.ui.notSetUpCard(context, toolboxArt(130));
+  const art = toolboxArt(CARD_ART_WIDTH);
+  if (!C.setup.services) return LAYER.ui.notSetUpCard(context, art);
   const job = services.job;
-  const art = '';
   const row = (lead, title, sub) => `<div class="lpanel gx-c-card-row">${lead}<div style="min-width:0"><b>${esc(title)}</b>${sub ? `<span class="s">${esc(sub)}</span>` : ''}</div></div>`;
-  if (!job || ['fixed', 'cancelled'].includes(job.stage)) return { status: 'Nothing booked', art, body: toolboxPicture() };
+  if (!job || ['fixed', 'cancelled'].includes(job.stage)) return { status: 'Nothing booked', art, body: '' };
   const trade = tradeOf(job.trade);
   const pro = pickedPro(job);
   switch (job.stage) {
+    case 'waiting': return { status: `Grace calls ${job.pros.length} ${trade.many} at ${opensAt()}`, art, body: row(`<span class="gx-c-row-art">${axi(trade.icon, 30, 2)}</span>`, job.problem, '') };
     case 'calling': return { status: `Grace is calling ${job.pros.length} ${trade.many}`, art, body: row(`<span class="gx-c-row-art">${axi(trade.icon, 30, 2)}</span>`, job.problem, '') };
     case 'team': return { status: 'Grace’s team is calling around', art, body: row(`<span class="gx-c-row-art">${axi(trade.icon, 30, 2)}</span>`, job.problem, '') };
     case 'none': return { status: 'No prices yet', art, body: row(`<span class="gx-c-row-art">${axi(trade.icon, 30, 2)}</span>`, job.problem, '') };
@@ -252,14 +282,14 @@ function servicesGlance(context) {
       return { status: `${priced(job).length} ${priced(job).length === 1 ? trade.id.toLowerCase() : trade.many} can come`, art, body: row(avatar(pick.id, 52), `${business(pick.id).short} · ${priceText(pick.price)}`, clashOf(pick) ? clashWords(clashOf(pick)) : 'Grace suggests') };
     }
     case 'asking': return { status: job.wait.answer === 'notNow' ? 'Susan said not now' : 'Waiting for Susan’s OK', art, body: row(C.susan(52), `${business(pro.id).short} · ${priceText(pro.price)}`, '') };
-    case 'booking': return { status: `Booking ${business(pro.id).short}`, art, body: row(avatar(pro.id, 52), business(pro.id).name, slotTitle(pro.slot)) };
+    case 'booking': return { status: isOpen() ? `Booking ${business(pro.id).short}` : `Grace calls ${business(pro.id).short} at ${opensAt()}`, art, body: row(avatar(pro.id, 52), business(pro.id).name, slotTitle(pro.slot)) };
     case 'cancelling': return { status: `Cancelling ${business(pro.id).short}`, art, body: row(avatar(pro.id, 52), business(pro.id).name, slotTitle(pro.slot)) };
     case 'arrived': return { status: job.notFixed ? 'Not fixed yet' : job.left ? `${business(pro.id).short} left` : job.arrivedBy === 'vendor' ? `${business(pro.id).short} says they’re here` : `${business(pro.id).short} is here`, art, body: row(avatar(pro.id, 52), job.problem, job.left ? '' : `Since ${tLab(job.arrivedAt)}`) };
     default: return { status: `${business(pro.id).name} · ${slotTitle(pro.slot)}`, art, body: row(avatar(pro.id, 52), job.problem, priceText(pro.price)) };
   }
 }
 
-const toolboxPicture = () => `<div style="display:flex;justify-content:flex-end;padding-right:4px">${toolboxArt(104)}</div>`;
+const CARD_ART_WIDTH = 123;
 
 function toolboxArt(width) {
   return `<svg width="${width}" height="${Math.round(width * 0.78)}" viewBox="0 0 200 156" aria-hidden="true" style="display:block;filter:drop-shadow(0 14px 18px rgba(59,47,99,.2))"><defs><linearGradient id="gx-toolbox" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8E7BEE"/><stop offset="1" stop-color="#4B3C8C"/></linearGradient></defs><path d="M70 52V36a10 10 0 0 1 10-10h40a10 10 0 0 1 10 10v16" stroke="#3B2F63" stroke-width="10" fill="none"/><g transform="rotate(-38 150 40)"><rect x="132" y="8" width="16" height="78" rx="8" fill="#B9C1D0"/><path d="M122 6a18 18 0 0 0 36 0l-8 0-4 8h-12l-4-8z" fill="#CDD3DF"/></g><rect x="14" y="50" width="172" height="98" rx="20" fill="url(#gx-toolbox)"/><rect x="14" y="50" width="172" height="30" rx="14" fill="#fff" opacity=".12"/><rect x="86" y="72" width="28" height="18" rx="5" fill="#F3C443"/></svg>`;
@@ -299,7 +329,7 @@ function hazardView() {
 function problemView() {
   const trade = tradeOf(services.trade);
   const rows = trade.problems.map((problem) => `<div class="a-row" data-ax="gx-sv-problem:${esc(problem)}" data-t="sv-problem">${C.icon(trade.icon, 30)}<div><div class="a-ttl">${esc(problem)}</div></div><span class="chev">${axi('chevR', 26, 2.4)}</span></div>`).join('');
-  return `<div class="gx-c-col"><h2 class="a-h">What do you need?</h2><div class="gx-sv-list">${rows}</div>${LAYER.ui.askRow('Something else? Tell Grace', 'gx-sv-ask-grace')}</div>`;
+  return `<div class="gx-c-col"><h2 class="a-h">${esc(askWhat(trade))}</h2><div class="gx-sv-list">${rows}</div>${LAYER.ui.askRow('Something else? Tell Grace', 'gx-sv-ask-grace')}</div>`;
 }
 
 function confirmView() {
@@ -309,14 +339,16 @@ function confirmView() {
     const pro = pickedPro(live);
     return C.decision({ art: avatar(pro.id, 96), title: visitWords(live), lines: ['Finish or cancel that first.'], primary: { label: 'Open the visit', key: 'gx-sv-view:job', target: 'sv-open-visit' } });
   }
-  return C.decision({ art: `<span class="gx-c-row-art" style="width:96px;height:96px;margin:0 auto">${axi(trade.icon, 48, 2)}</span>`, title: `I’ll call ${QUOTES[trade.id]().length} ${trade.many} for prices.`, lines: ['Nothing gets booked.'], primary: { label: 'Get prices', key: 'gx-sv-get-prices', target: 'sv-get-prices', icon: 'phone' } });
+  const count = QUOTES[trade.id]().length;
+  const title = isOpen() ? `I’ll call ${count} ${trade.many} for prices.` : `${closedWords(trade)} I’ll call ${count} of them at ${opensAt()}.`;
+  return C.decision({ art: `<span class="gx-empty-art">${axi(trade.icon, 44, 2)}</span>`, title, lines: ['Nothing gets booked.'], primary: { label: getPricesLabel(), key: 'gx-sv-get-prices', target: 'sv-get-prices', icon: 'phone' } });
 }
 
 function visitWords(job) {
   const pro = pickedPro(job);
   const name = business(pro.id).name;
   if (job.stage === 'asking') return `${name} is waiting for Susan’s OK.`;
-  if (job.stage === 'booking') return `I’m booking ${name}.`;
+  if (job.stage === 'booking') return isOpen() ? `I’m booking ${name}.` : `I’ll call ${name} at ${opensAt()} to book. Nothing is booked yet.`;
   if (job.stage === 'arrived') return `${name} came ${problemNoun(job.problem)}.`;
   return `${name} comes ${slotWhen(pro.slot)} ${problemNoun(job.problem)}.`;
 }
@@ -332,6 +364,7 @@ const DIM = { noAnswer: 'Didn’t answer', saidNo: 'Said no', didntCome: 'Didn�
 
 function proRow(pro) {
   const name = business(pro.id).name;
+  if (pro.answer === 'waiting') return `<div class="a-row">${avatar(pro.id, 64)}<div><div class="a-ttl">${esc(name)}</div><div class="a-sub">${esc(`Waiting for ${opensAt()}`)}</div></div></div>`;
   if (pro.answer === 'calling') return `<div class="a-row">${avatar(pro.id, 64)}<div><div class="a-ttl">${esc(name)}</div><div class="a-sub">Calling…</div></div><span style="margin-left:auto">${LAYER.ui.spinner()}</span></div>`;
   if (pro.answer !== 'priced') return `<div class="a-row gx-sv-dim">${avatar(pro.id, 64)}<div><div class="a-ttl">${esc(name)}</div><div class="a-sub">${DIM[pro.answer]}</div></div>${pro.answer === 'didntCome' ? '' : `<span class="gx-c-amt" style="color:var(--gx-muted-foreground)">${axi('phoneOff', 26, 2.2)}</span>`}</div>`;
   const clash = clashOf(pro);
@@ -348,7 +381,7 @@ function jobView() {
     case 'asking':
       return C.cosignPanel({ wait: job.wait, art: avatar(pro.id, 64), title: business(pro.id).name, sub: `${slotTitle(pro.slot)} · ${job.problem}`, amount: priceText(pro.price), cancelKey: 'gx-sv-cancel-request', changeKey: 'gx-sv-cancel-request', changeLabel: 'Choose another', nothingYet: 'Nothing is booked yet.' });
     case 'booking':
-      return `<div class="gx-c-center">${avatar(pro.id, 120)}<div class="gx-c-big">Booking ${esc(business(pro.id).short)}…</div><div class="a-s">${esc(slotTitle(pro.slot))} · ${esc(priceText(pro.price))}</div>${C.pendingLine(job.tappedBy === 'susan' ? `Susan said yes. I’m calling ${business(pro.id).short}.` : `I’m calling ${business(pro.id).short}.`)}</div>`;
+      return `<div class="gx-c-center">${avatar(pro.id, 120)}<div class="gx-c-big">${esc(isOpen() ? `Booking ${business(pro.id).short}…` : `${business(pro.id).short} isn’t booked yet`)}</div><div class="a-s">${esc(slotTitle(pro.slot))} · ${esc(priceText(pro.price))}</div>${bookingLine(job, pro)}</div>`;
     case 'booked':
     case 'cancelling':
     case 'arrived':
@@ -357,7 +390,8 @@ function jobView() {
       return visitView(job, pro);
     default: {
       const pick = job.stage === 'prices' ? gracePick(job) : null;
-      const head = job.stage === 'team' ? C.pendingLine('A person from my team is calling around')
+      const head = job.stage === 'waiting' ? C.graceLine(`${closedWords(trade)} I’ll call ${job.pros.length} of them at ${opensAt()}. Nothing gets booked.`)
+        : job.stage === 'team' ? C.pendingLine('A person from my team is calling around')
         : job.stage === 'calling' ? C.pendingLine(`I’m calling ${job.pros.length} ${trade.many}`)
         : '';
       const foot = job.stage === 'none'
@@ -368,6 +402,13 @@ function jobView() {
       return `<div class="gx-c-col">${head}<div class="gx-sv-list">${job.pros.map(proRow).join('')}</div>${foot}</div>`;
     }
   }
+}
+
+function bookingLine(job, pro) {
+  const short = business(pro.id).short;
+  const said = job.tappedBy === 'susan' ? 'Susan said yes. ' : '';
+  if (!isOpen()) return C.graceLine(`${said}I’ll call ${short} at ${opensAt()}. Nothing is booked yet.`);
+  return C.pendingLine(`${said}I’m calling ${short}.`);
 }
 
 function allClashWords(job) {
@@ -390,7 +431,7 @@ function visitView(job, pro) {
 
   const today = isVisitDay(job) && job.stage === 'booked';
   const actions = job.stage === 'cancelling'
-    ? C.pendingLine(`Calling ${business(pro.id).short} to cancel…`)
+    ? (isOpen() ? C.pendingLine(`Calling ${business(pro.id).short} to cancel…`) : C.graceLine(`I’ll call ${business(pro.id).short} at ${opensAt()} to cancel.`))
     : today
       ? `<div class="gx-c-btns"><button class="a-btn prom" data-ax="gx-sv-here" data-t="sv-here">${axi('door', 22, 2.2)}They’re here</button><button class="a-btn" data-ax="gx-sv-no-show">They didn’t come</button></div>`
       : `<div class="gx-c-btns"><button class="a-btn warn" data-ax="gx-sv-cancel" data-t="sv-cancel">${axi('x', 22, 2.2)}Cancel visit</button><button class="a-btn" data-ax="gx-sv-close" data-t="sv-close">Close</button></div>`;
@@ -402,17 +443,18 @@ function costWords(price) {
 }
 
 function arrivalView(job, pro) {
-  const name = business(pro.id).name;
-  const short = business(pro.id).short;
+  const company = business(pro.id);
+  const { name, short, worker } = company;
   const saidBy = job.arrivedBy === 'vendor';
   const title = X.online ? (saidBy ? `${name} says they’re here` : `${name} is here`) : saidBy ? `${name} said they arrived at ${tLab(job.arrivedAt)}` : `${name} arrived at ${tLab(job.arrivedAt)}`;
-  const lines = X.online
-    ? [`${job.problem} · ${costWords(pro.price)}`, `When they’re done, tap ${short} has left.`]
-    : [job.problem, saidBy ? `No internet. This is what ${short} said at ${tLab(job.arrivedAt)}.` : 'No internet right now.'];
-  const left = X.online
-    ? `<button class="a-btn" data-ax="gx-sv-left" data-t="sv-left">${axi('door', 22, 2.2)}${esc(short)} has left</button>`
-    : `<button class="a-btn" aria-disabled="true" data-t="sv-left">${axi('door', 22, 2.2)}${esc(short)} has left</button>`;
-  return `<div class="gx-empty gx-rides-centre">${avatar(pro.id, 88)}<h2 class="a-h">${esc(title)}</h2>${lines.map((line) => `<p class="a-s gx-rides-line">${esc(line)}</p>`).join('')}<div class="a-btns gx-rides-btns">${left}</div></div>`;
+  const who = worker
+    ? `<div class="a-row gx-sv-worker">${LAYER.avatar(worker.name, 72)}<div style="min-width:0"><div class="a-ttl">${esc(`${worker.name} from ${name}`)}</div><div class="a-sub">${esc(worker.vehicle)}</div></div></div>`
+    : '';
+  const check = worker ? `Ask to see their ${short} ID before you let them in.` : `${short} didn’t say who is coming. Ask to see their ID before you let them in.`;
+  const lines = [saidBy ? check : '', X.online ? `${job.problem} · ${costWords(pro.price)}` : job.problem, !X.online && saidBy ? `No internet. This is what ${short} said at ${tLab(job.arrivedAt)}.` : !X.online ? 'No internet right now.' : ''].filter(Boolean);
+  const callSusan = LAYER.need('calling') ? `<button class="a-btn" data-ax="gx-ds-call-susan">${axi('video', 22, 2.2)}Video call Susan</button>` : '';
+  const left = `<button class="a-btn" ${X.online ? 'data-ax="gx-sv-left"' : 'aria-disabled="true"'} data-t="sv-left">${axi('door', 22, 2.2)}${esc(short)} has left</button>`;
+  return `<div class="gx-empty gx-rides-centre">${worker ? '' : avatar(pro.id, 88)}<h2 class="a-h">${esc(title)}</h2>${who}${lines.map((line, index) => `<p class="a-s gx-rides-line"${index === 0 && saidBy ? ' style="font-weight:700;color:var(--gx-foreground)"' : ''}>${esc(line)}</p>`).join('')}<div class="a-btns gx-rides-btns">${callSusan}${left}</div></div>`;
 }
 
 const visitInHome = () => { const job = services.job; return !!job && job.stage === 'arrived' && !job.left && services.view === 'job'; };
@@ -448,20 +490,26 @@ function servicesGreeting() {
   if (!C.setup.services || !X.online || hazardActive()) return '';
   const live = liveJob();
   if (live) return `${visitWords(live)} What can I help with?`;
-  if (services.view === 'problem' && services.trade) return offerChips(askWhat(tradeOf(services.trade)), tradeOf(services.trade).problems);
+  if (services.view === 'problem' && services.trade) return pointAtProblems(tradeOf(services.trade));
   return '';
 }
 
-const askWhat = (trade) => ['Plumber', 'Electrician', 'Handyman'].includes(trade.id) ? 'What needs fixing?' : 'What do you need?';
+const fixes = (trade) => ['Plumber', 'Electrician', 'Handyman'].includes(trade.id);
+const askWhat = (trade) => fixes(trade) ? 'What needs fixing?' : 'What do you need?';
+
+function pointAtProblems(trade) {
+  X.guide = { target: 'sv-problem', kind: 'instruction', title: `Tap ${trade.problems[0]}` };
+  return fixes(trade) ? 'Tap what’s wrong, or tell me.' : 'Tap what you need, or tell me.';
+}
 
 function servicesState() {
   if (!C.setup.services) return 'Services app: Not set up (target ask-setup). The row Report a problem at home (target sv-report) still works.';
   const job = services.job;
   if (hazardActive()) return 'Services: only the caution is shown while the problem at home is open; nothing can be started until Susan marks it handled.';
-  if (services.view === 'problem') return `Services, ${services.trade}: what do you need? Rows: ${tradeOf(services.trade).problems.join('; ')} (target sv-problem).`;
-  if (services.view === 'confirm') return liveJob() ? `Services, “${services.problem}”: ${visitWords(liveJob())} A new search waits until that is finished or cancelled (target sv-open-visit).` : `Services, “${services.problem}”: Grace will call ${tradeOf(services.trade).many} for prices once Margaret taps Get prices (target sv-get-prices). Nothing is booked.`;
+  if (services.view === 'problem') return `Services, ${services.trade}: ${askWhat(tradeOf(services.trade))} Rows: ${tradeOf(services.trade).problems.join('; ')} (target sv-problem).`;
+  if (services.view === 'confirm') return liveJob() ? `Services, “${services.problem}”: ${visitWords(liveJob())} A new search waits until that is finished or cancelled (target sv-open-visit).` : `Services, “${services.problem}”: ${isOpen() ? '' : `${closedWords(tradeOf(services.trade))} `}Grace will call ${tradeOf(services.trade).many} for prices ${isOpen() ? '' : `at ${opensAt()} `}once Margaret taps ${getPricesLabel()} (target sv-get-prices). Nothing is booked.`;
   if (services.view === 'job' && job) {
-    const rows = job.pros.map((pro) => `${business(pro.id).name}: ${pro.answer === 'priced' ? `${priceText(pro.price)}, ${slotWhen(pro.slot)} (target sv-pro-${pro.id})` : DIM[pro.answer] || 'calling now'}`).join('; ');
+    const rows = job.pros.map((pro) => `${business(pro.id).name}: ${pro.answer === 'priced' ? `${priceText(pro.price)}, ${slotWhen(pro.slot)} (target sv-pro-${pro.id})` : DIM[pro.answer] || (pro.answer === 'waiting' ? `waiting for ${opensAt()}` : 'calling now')}`).join('; ');
     return `Services, ${job.trade} for “${job.problem}”: ${servicesGlance().status}. ${rows}. ${job.stage === 'prices' ? `Grace suggests: ${pickWords(job)}` : ''} She hires by tapping a row, then Hire in the box that opens; that is always her own tap.`;
   }
   return 'Services: tiles Plumber, Electrician, Handyman, Cleaner, Yard work, Errands and help; and the row Report a problem at home (target sv-report).';
@@ -514,6 +562,10 @@ function openProblem(tradeId, problem) {
   services.view = 'confirm';
   services.hire = null;
   X._key = null;
+}
+
+function pointAtGetPrices() {
+  X.guide = { target: 'sv-get-prices', kind: 'instruction', title: `Tap ${getPricesLabel()}` };
 }
 
 LAYER.act('sv-problem', (problem) => openProblem(services.trade, problem));
@@ -605,7 +657,7 @@ function markArrived(job, arrivedBy) {
   job.arrivedBy = arrivedBy;
   job.arrivedAt = C.minutesNow();
   const event = X.cal.events.find((entry) => entry.id === 'gx-sv-visit');
-  if (event) event.where = `Arrived ${tLab(job.arrivedAt)}`;
+  if (event) event.where = arrivedBy === 'vendor' ? `Says they arrived ${tLab(job.arrivedAt)}` : `Arrived ${tLab(job.arrivedAt)}`;
 }
 
 LAYER.act('sv-no-show', () => noShow(services.job));
@@ -623,7 +675,7 @@ function noShow(job) {
   job.missedBy = pro.id;
   job.note = next ? `${missed} didn’t come. ${business(next.id).short} can come ${slotWhen(next.slot)}. I’ll call them first to check.` : `${missed} didn’t come.`;
   const phone = LAYER.need('companion');
-  if (phone && phone.post) phone.post({ kind: 'asked', icon: 'wrench', title: `${missed} didn’t come to ${LAYER.herPossessive()} · was due at ${tLab(pro.slot.start)}`, detail: job.problem, follows: 'now:services' });
+  if (phone && phone.post) phone.post({ kind: 'asked', icon: 'wrench', title: `${missed} didn’t come`, lead: `Was due at ${tLab(pro.slot.start)}`, detail: `Was due at ${tLab(pro.slot.start)} · ${job.problem}`, follows: 'now:services' });
   X._key = null;
 }
 
@@ -720,7 +772,7 @@ LAYER.provide('now:services', () => {
 
 LAYER.provide('services', {
   isSetUp: () => C.setup.services,
-  job: () => (services.job ? { stage: services.job.stage, pick: services.job.pick, tappedBy: services.job.tappedBy, note: services.job.note, ref: services.job.ref || null, when: pickedPro(services.job) ? slotTitle(pickedPro(services.job).slot) : null } : null),
+  job: () => (services.job ? { stage: services.job.stage, pick: services.job.pick, tappedBy: services.job.tappedBy, note: services.job.note, ref: services.job.ref || null, opensAt: isOpen() ? null : opensAt(), when: pickedPro(services.job) ? slotTitle(pickedPro(services.job).slot) : null } : null),
   status: () => servicesGlance().status,
   onHazard: (fixingTrade) => {
     services.hazardTrade = fixingTrade || null;
@@ -752,7 +804,7 @@ const TRADE_WORDS = [
 ];
 const tradeIn = (text) => (TRADE_WORDS.find(([pattern]) => pattern.test(text)) || [])[1] || null;
 
-LAYER.rule('services', 'Services: Grace calls businesses for prices; she discloses she is an AI. When she asks for help at home, send "service": {"trade": "Plumber"|"Electrician"|"Handyman"|"Cleaner"|"Yard work"|"Errands and help", "problem": "Kitchen sink is leaking"}; that only opens the problem with its Get prices button, and you say “Tap Get prices, and I’ll call 3 plumbers. Nothing gets booked.” Her tap on Get prices starts the calls. If a visit is already booked or waiting for Susan, say so first (who, when, for what) and never start a second search; to cancel, point at Cancel visit. While a problem at home is open, never start Services. Margaret hires by tapping a row and then Hire herself; you never hire. If Susan must OK it, the box says Ask Susan to OK it. Never say a visit is booked until Services shows it.');
+LAYER.rule('services', 'Services: Grace calls businesses for prices; she discloses she is an AI. When she asks for help at home, send "service": {"trade": "Plumber"|"Electrician"|"Handyman"|"Cleaner"|"Yard work"|"Errands and help", "problem": "Kitchen sink is leaking"}; that only opens the problem with its Get prices button, and you say “Tap Get prices, and I’ll call 3 plumbers. Nothing gets booked.” Businesses are open 8 am to 6 pm; outside those hours the button reads Call them at 8 am, and you say the plumbers are closed now and you’ll call them at 8 am. Her tap on Get prices starts the calls. If a visit is already booked or waiting for Susan, say so first (who, when, for what) and never start a second search; to cancel, point at Cancel visit. While a problem at home is open, never start Services. Margaret hires by tapping a row and then Hire herself; you never hire. If Susan must OK it, the box says Ask Susan to OK it. Never say a visit is booked until Services shows it.');
 LAYER.rule('*', 'Help at home (plumber, electrician, handyman, cleaner, yard work, errands) is the Services app. When she asks for one, send "service" with the trade and her problem in her words. Paying a bill (electric, gas, water or any other) is never Services.');
 
 LAYER.apply('service', (value) => {
@@ -762,9 +814,10 @@ LAYER.apply('service', (value) => {
   S.view = 'services';
   if (namesOnlyTrade(value.problem, trade)) {
     askProblem(trade);
-    return [`Opened ${trade.id}: ${askWhat(trade)} Rows: ${trade.problems.join('; ')}`];
+    return [`Opened ${trade.id}: ${askWhat(trade)} Rows: ${trade.problems.join('; ')}. Say “${fixes(trade) ? 'Tap what’s wrong, or tell me.' : 'Tap what you need, or tell me.'}” and offer no chips.`];
   }
   openProblem(trade.id, String(value.problem).replace(/^./, (first) => first.toUpperCase()));
+  pointAtGetPrices();
   return [];
 });
 
@@ -779,7 +832,7 @@ function askProblem(trade) {
   services.view = 'problem';
   services.hire = null;
   X._key = null;
-  return offerChips(askWhat(trade), trade.problems);
+  return pointAtProblems(trade);
 }
 
 function offerChips(reply, chips) {
@@ -817,7 +870,7 @@ function answerAboutJob(lower, trade) {
   if (!job) {
     if (cancel) return `No ${trade.id.toLowerCase()} is booked, so there’s nothing to cancel.`;
     services.offer = { trade: trade.id, problem: null };
-    return offerChips(`No ${trade.id.toLowerCase()} is booked. Shall I find one?`, ['Yes, find one', 'No']);
+    return offerChips(`No ${trade.id.toLowerCase()} is booked. Shall I find one?`, ['Yes, find one', 'Not now']);
   }
   showJobView();
   if (!live) return cancel ? `Nothing is booked yet, so there’s nothing to cancel. ${servicesGlance().status}.` : `Not yet. ${servicesGlance().status}.`;
@@ -835,7 +888,7 @@ function answerAboutJob(lower, trade) {
 
 function hireAnswer(lower) {
   if (!/\b(hire|book)\b/.test(lower) || /\b(ride|car|appointment|visit)\b/.test(lower)) return null;
-  if (S.view === 'services' && services.view === 'confirm' && !liveJob()) return `I can’t hire for you. Tap Get prices, and I’ll call ${QUOTES[services.trade]().length} ${tradeOf(services.trade).many}.`;
+  if (S.view === 'services' && services.view === 'confirm' && !liveJob()) return `I can’t hire for you. ${getPricesWords(tradeOf(services.trade))}`;
   const job = services.job;
   if (!job || !['calling', 'prices'].includes(job.stage)) return null;
   const choices = priced(job);
@@ -857,9 +910,14 @@ LAYER.canned((lower, text) => {
       return askProblem(tradeOf(offer.trade));
     }
     openProblem(offer.trade, offer.problem);
-    return `Tap Get prices, and I’ll call ${QUOTES[offer.trade]().length} ${tradeOf(offer.trade).many}. Nothing gets booked.`;
+    pointAtGetPrices();
+    return getPricesWords(tradeOf(offer.trade));
   }
-  if (offer && /^\s*no\b/.test(lower)) return 'All right. I won’t call anyone.';
+  if (offer && /^\s*(no|not now)\b/.test(lower)) return 'All right. I won’t call anyone.';
+  if (S.view === 'services' && services.view === 'confirm' && !liveJob() && /^\s*(yes|yeah|yep|ok|okay|sure|please|go ahead)\b/.test(lower)) {
+    pointAtGetPrices();
+    return `Tap ${getPricesLabel()}.`;
+  }
   if (/^\s*help me pay the chase bill\b/.test(lower)) {
     queueMicrotask(() => LAYER.run('pay-bill', 'Home'));
     return 'Opening Chase for you.';
@@ -873,7 +931,7 @@ LAYER.canned((lower, text) => {
   if (hiring) return hiring;
   const tradeId = tradeIn(lower);
   if (!tradeId || /\b(remind|ride|calendar|email)\b/.test(lower)) return null;
-  if (!C.setup.services) return 'Services isn’t set up yet. You can ask Susan to set it up.';
+  if (!C.setup.services) return `Services isn’t set up yet. ${LAYER.setupAsked('services') ? 'Susan’s phone has your message about it.' : 'You can ask Susan to set it up.'}`;
   const trade = tradeOf(tradeId);
   const about = answerAboutJob(lower, trade);
   if (about) return about;
@@ -887,7 +945,8 @@ LAYER.canned((lower, text) => {
   S.view = 'services';
   if (namesOnlyTrade(problem, trade)) return askProblem(trade);
   openProblem(trade.id, problem.replace(/^./, (first) => first.toUpperCase()));
-  return `Tap Get prices, and I’ll call ${QUOTES[trade.id]().length} ${trade.many}. Nothing gets booked.`;
+  pointAtGetPrices();
+  return getPricesWords(trade);
 });
 
 const pastQuarter = (minutesAgo) => Math.max(0, Math.floor((C.minutesNow() - minutesAgo) / 15) * 15);
