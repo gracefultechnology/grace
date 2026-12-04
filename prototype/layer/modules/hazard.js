@@ -13,7 +13,7 @@ const KINDS = {
   urgent: { label: 'Asked for help', icon: 'alert', title: (her, words) => (words ? `${her} said: “${words}”` : `${her} asked for help`), told: 'that she needs help', act: 'I can’t call for help from this tablet. Please use your phone now.', said: `Grace told her to use her phone. Call her now.`, fixingTrade: null, atHome: false, chips: ['Video call Susan'] },
 };
 const LETTING = 'I’m letting Susan know.';
-const RECEIPT = 'Susan has your message.';
+const RECEIPT = 'Susan’s phone has it.';
 const NOT_REACHED = 'I couldn’t reach Susan. Please call her from a phone.';
 const NO_INTERNET = 'I can’t reach Susan without the internet. Please call her from a phone.';
 const RELAY_MS = 2200;

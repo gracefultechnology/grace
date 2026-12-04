@@ -126,7 +126,7 @@ const billDueWords = () => {
   return days === 1 ? `due tomorrow, ${dLong(BILL_DUE).split(',')[0]}` : `due ${dLong(BILL_DUE)}`;
 };
 const BILL = { payee: 'Chase', amount: '$84.20', due: monthDay(BILL_DUE), dueWords: billDueWords, site: 'chase.com', submittedAt: null };
-const unconfirmedWords = () => `You tapped Submit at ${tLab(BILL.submittedAt)}, but Chase hasn’t confirmed it yet. Please don’t pay again. Susan knows.`;
+const unconfirmedWords = () => `You tapped Submit payment at ${tLab(BILL.submittedAt)}, but Chase hasn’t confirmed it yet. Please don’t pay again. Susan knows.`;
 
 function scheduledWords() {
   if (!S.paid) return null;
@@ -255,7 +255,7 @@ LIBRARY_ADDITIONS.forEach(({ at, doc }) => {
   if (!X.files.docs.some((existing) => existing.name === doc.name)) X.files.docs.splice(at, 0, doc);
 });
 
-const DOWNLOADS = [{ name: 'Library card renewal.pdf', sub: 'From Riverside Library · Saved today', pages: 1 }];
+const DOWNLOADS = [{ name: 'Library card renewal.pdf', sub: 'From Riverside Library · Emailed today', pages: 1 }];
 PAPERS['Library card renewal.pdf'] = {
   from: 'Riverside Library',
   gist: () => 'Nothing is due · Your card is good until Dec 31, 2028',
@@ -324,7 +324,7 @@ function spokenOf(doc) {
   return paperMeta.spoken ? paperMeta.spoken() : `This is ${titleOf(doc)}.`;
 }
 
-const state = { open: null, page: 0, scan: null, want: null, picker: null, adding: false, reading: null, undo: null };
+const state = { open: null, page: 0, scan: null, want: null, picker: null, adding: false, reading: null, undo: null, finding: false };
 LAYER.provide('documents', {
   open: (name) => {
     if (!docByName(name)) return false;
@@ -333,6 +333,10 @@ LAYER.provide('documents', {
     return true;
   },
   find: (text) => X.files.docs.find((doc) => (doc.name + ' ' + doc.sub).toLowerCase().includes(String(text).toLowerCase())) || null,
+  firstPage: (name) => {
+    const doc = docByName(name);
+    return doc ? pagesOf(doc)[0] : '';
+  },
   paperOf: (name) => {
     const doc = docByName(name);
     return doc ? { paper: meta(doc).paper || null, title: meta(doc).title || titleOf(doc) } : null;
@@ -384,12 +388,11 @@ function stopReading() {
 }
 
 function tileOf(doc, size) {
-  const scan = meta(doc).kind === 'Scan';
   const small = size === 'card';
   const box = small ? 'width:44px;height:52px;border-radius:10px;gap:2px;font:800 11px/1 ' + FONT : '';
-  const ink = scan ? 'var(--gx-info)' : 'var(--gx-destructive)';
-  if (small) return `<span style="${box};background:var(--gx-card);box-shadow:0 1px 4px rgba(60,70,110,.14);display:flex;flex-direction:column;align-items:center;justify-content:center;color:${ink};flex:none">${axi(scan ? 'camera' : 'file', 24, 2)}</span>`;
-  return `<span class="ft" style="color:${ink}">${axi(scan ? 'camera' : 'file', 30, 2)}</span>`;
+  const ink = 'var(--gx-destructive)';
+  if (small) return `<span style="${box};background:var(--gx-card);box-shadow:0 1px 4px rgba(60,70,110,.14);display:flex;flex-direction:column;align-items:center;justify-content:center;color:${ink};flex:none">${axi('file', 24, 2)}</span>`;
+  return `<span class="ft" style="color:${ink}">${axi('file', 30, 2)}</span>`;
 }
 
 const unseenDot = (label) => `<span role="img" aria-label="${label}" style="display:inline-block;width:12px;height:12px;margin-left:10px;border-radius:50%;background:var(--gx-unread);vertical-align:middle"></span>`;
@@ -443,7 +446,7 @@ function listRow(doc, index) {
 function listView() {
   const all = X.files.docs;
   if (!all.length) {
-    return `<div class="gx-empty"><span class="gx-empty-art">${axi('file', 44, 2)}</span><h2 class="a-h">No documents yet</h2><p class="a-s" style="display:flex;align-items:center;gap:10px"><span style="display:flex;color:var(--gx-lavender)">${axi('sparkle', 24, 2)}</span>Ask Grace to scan a paper.</p></div>`;
+    return LAYER.ui.empty({ icon: 'file', title: 'No documents yet', line: 'Ask Grace to scan a paper.' });
   }
   if (state.picker) return `<p class="a-s" style="margin:0 0 6px">Choose the paper to send to Grace</p>${all.map(listRow).join('')}`;
   return `${all.map(listRow).join('')}${X.online ? LAYER.ui.askRow('Ask Grace to find a paper', 'gx-doc-find') : ''}`;
@@ -520,7 +523,7 @@ LAYER.view('documents', {
       const paperMeta = meta(doc);
       const pages = pagesOf(doc);
       const gist = gistReady(doc) ? ` Grace’s reading of it (target gist): “${paperMeta.gist()}”.` : paperMeta.scan ? ' It is a scan Grace has not read yet.' : '';
-      const bill = paperMeta.bill ? (S.paid ? ` ${LAYER.need('chaseBill').result()}.` : BILL.submittedAt !== null ? ` Margaret tapped Submit at ${tLab(BILL.submittedAt)}, but Chase hasn’t confirmed the payment: a “Check with Chase” button (target checkchase) opens chase.com. She must not pay again.` : ' It is a bill: the “Help me pay this bill” button is target paybill.') : '';
+      const bill = paperMeta.bill ? (S.paid ? ` ${LAYER.need('chaseBill').result()}.` : BILL.submittedAt !== null ? ` Margaret tapped Submit payment at ${tLab(BILL.submittedAt)}, but Chase hasn’t confirmed the payment: a “Check with Chase” button (target checkchase) opens chase.com. She must not pay again.` : ' It is a bill: the “Help me pay this bill” button is target paybill.') : '';
       return `Documents app: “${titleOf(doc)}” is open, page ${Math.min(state.page, pages.length - 1) + 1} of ${pages.length}.${gist}${bill} The page says: “${spokenOf(doc)}” Targets: page, readaloud (Read it to me), askgrace.`;
     }
     return `Documents app, the list${state.picker ? ' (choosing a file to send to Grace)' : ''}. Papers you can point at: ${X.files.docs.map((doc, index) => `fd-${index} = ${doc.name} (${doc.sub}${meta(doc).seen ? '' : ', new'})`).join('; ') || 'none'}.`;
@@ -617,6 +620,34 @@ LAYER.act('doc-undo', () => {
 
 LAYER.act('doc-find', () => {
   LAYER.grace('Which paper are you looking for?');
+  state.finding = S.log.length;
+});
+
+const PROPER_START = /^(Medicare|Chase|Main|Riverside|Susan)\b/;
+function paperNamed(lower) {
+  return X.files.docs.find((doc) => {
+    const words = titleOf(doc).toLowerCase().split(/[^a-z]+/).filter((word) => word.length > 3);
+    return words.length && words.every((word) => lower.includes(word));
+  }) || null;
+}
+
+LAYER.canned((lower) => {
+  const finding = !!state.finding && S.log.length - state.finding <= 1;
+  state.finding = false;
+  const asksToFind = /\b(find|where|show|open|look for|looking for)\b/.test(lower);
+  if (!finding && !asksToFind) return null;
+  const doc = paperNamed(lower);
+  if (!doc && !finding && !/\b(paper|document|form)\b/.test(lower)) return null;
+  stopReading();
+  state.open = null;
+  state.scan = null;
+  state.picker = null;
+  LAYER.open('documents');
+  if (!doc) return 'I can’t find that paper. Your papers are listed here.';
+  X.guide = { target: `fd-${docIndex(doc.name)}`, kind: 'point', title: 'Tap to open it' };
+  const title = titleOf(doc);
+  const from = meta(doc).from;
+  return `Here’s the ${PROPER_START.test(title) ? title : title.charAt(0).toLowerCase() + title.slice(1)}${from && from !== 'Susan' ? ` from ${from}` : from ? ' Susan sent' : ''}. Tap it to open it.`;
 });
 
 function openScan() {
@@ -648,7 +679,7 @@ LAYER.act('scan-shoot', () => {
   setTimeout(() => {
     const when = monthDay(D0);
     const want = state.want;
-    const name = want ? SCAN_WANTS[want].name : `Scan · ${when}`;
+    const name = want ? SCAN_WANTS[want].name : 'Paper you scanned';
     const unique = X.files.docs.some((doc) => doc.name === name) ? `${name} (${X.files.docs.filter((doc) => doc.name.startsWith(name)).length + 1})` : name;
     X.files.docs.unshift({ name: unique, sub: 'Scanned today', pages: 1 });
     metas.set(unique, { ...scanPaper(when, want), seen: false, sharedWith: [] });
@@ -679,7 +710,7 @@ LAYER.act('doc-add-file', (index) => {
   const file = left[Number(index)];
   state.adding = false;
   if (!file) return;
-  G.fSave('doc', { ...file });
+  G.fSave('doc', { ...file, sub: file.sub.replace('Emailed', 'Saved') });
   meta(file).seen = false;
   LAYER.tell({ t: 'Saved to Documents' });
 });

@@ -53,7 +53,7 @@ function rememberPage() {
     : '<div class="a-s" style="margin-top:12px">No websites yet.</div>';
   return `<div class="gx-rem"><div class="a-s">Grace uses these to help you.</div>${details}
     <div class="gx-rem-group"><h3 class="a-h2">Websites</h3>${sites}<div class="gx-rem-after"><button class="a-btn" data-ax="gx-remember-signout" data-t="remember-signout">Sign out of all websites</button></div></div>
-    <div class="gx-rem-foot a-s">${axi('lock', 24, 2)}Passwords are kept separately, on this tablet.</div>
+    <div class="gx-rem-foot a-s">${axi('lock', 24, 2)}Your passwords aren’t here. They’re in Passwords.</div>
     ${memory.details.length ? `<div class="gx-rem-after" style="padding-bottom:96px"><button class="a-btn gx-rem-quiet" data-ax="gx-remember-forget-all" data-t="remember-forget-all">Forget everything</button></div>` : ''}</div>`;
 }
 

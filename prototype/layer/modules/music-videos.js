@@ -242,8 +242,9 @@ function radioRow({ online, onCard }) {
 
 LAYER.card('music', {
   glance: ({ online }) => {
-    if (radio.directory === 'reaching') return { status: 'Trying again…', body: '' };
-    if (radio.directory !== 'ready') return { status: 'Can’t reach the radio', body: LAYER.ui.quietLine('Open Music to try again', 'retry') };
+    const dimRow = (mark) => radioRow({ online: false, onCard: true }).replace('class="lpanel gx-mv-row"', 'class="lpanel gx-mv-row" style="opacity:.55"').replace(/<\/div>$/, `<span class="gx-mv-round" aria-hidden="true">${mark}</span></div>`);
+    if (radio.directory === 'reaching') return { status: 'Trying again…', body: dimRow(LAYER.ui.spinner()) };
+    if (radio.directory !== 'ready') return { status: 'Can’t reach the radio', body: dimRow(axi('retry', 28, 2.4)) + LAYER.ui.quietLine('Open Music to try again', 'retry') };
     const status = online ? RADIO_WORDS[radio.status] : 'Radio needs the internet';
     return { status, body: radioRow({ online, onCard: true }), label: `Music: ${status}, ${station(radio.station).name}` };
   },
@@ -310,7 +311,7 @@ LAYER.view('music', {
 
 function videoList() {
   if (!library.setUp) return LAYER.ui.notSetUpPage('film');
-  if (!library.list.length) return `<div class="gx-empty"><span class="gx-empty-art">${axi('film', 44, 2)}</span><h2 class="a-h">No videos yet</h2><p class="a-s">Videos your family sends will appear here.</p></div>`;
+  if (!library.list.length) return LAYER.ui.empty({ icon: 'film', title: 'No videos yet', line: 'Videos your family sends will appear here.' });
   return `<div class="gx-mv-vgrid">${library.list.map((video) => `<button class="gx-mv-vt" data-ax="gx-video-open:${video.id}" data-t="v-${video.id}" aria-label="${esc(`${video.title}, ${whenOf(video)}${isNew(video) ? ', new' : ''}`)}"><span class="gx-mv-frame" style="display:block">${poster(video, 64)}<span class="gx-mv-play">${axi('play', 22, 2.4)}</span>${isNew(video) ? '<span class="gx-mv-dot"></span>' : ''}</span><div class="a-ttl">${esc(video.title)}</div><div class="a-sub">${LAYER.avatar(video.from, 30)}${esc(video.kind === 'clip' ? `${video.from} · ${video.day}` : `${Math.floor(video.seconds / 60)} minutes · added by ${video.from}`)}</div></button>`).join('')}</div>`;
 }
 
@@ -446,11 +447,17 @@ LAYER.canned((text) => {
   if (/\b(video|videos|clip|watch)\b/.test(text) && !/video ?call|\bcall\b/.test(text)) {
     if (!library.setUp) {
       LAYER.open('videos');
+      if (LAYER.setupAsked('videos')) return 'Videos isn’t set up yet. Susan’s phone has your message about it.';
       X.guide = { target: 'ask-setup', kind: 'instruction', title: 'Tap Ask Susan to set this up' };
       return 'Videos isn’t set up yet. You can ask Susan to set it up.';
     }
-    const video = newestClip();
-    return video ? `${video.from} sent a video: ${video.title}. It’s in Videos, on the third page of Home.` : 'No videos yet. Videos your family sends will appear in Videos.';
+    const named = library.list.find((entry) => entry.title.toLowerCase().split(/\W+/).some((word) => word.length > 3 && !['plays', 'with', 'from'].includes(word) && text.includes(word)));
+    const video = named || newestClip();
+    if (!video) return 'No videos yet. Videos your family sends will appear in Videos.';
+    closeVideo();
+    LAYER.open('videos');
+    X.guide = { target: `v-${video.id}`, kind: 'point', title: 'Tap to play' };
+    return `Here’s the video ${video.from} ${video.kind === 'clip' ? 'sent' : 'added'}: ${video.title}. Tap it to play.`;
   }
   return null;
 });
