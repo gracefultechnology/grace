@@ -5,7 +5,6 @@ import {
   bearerToken,
   createEmulatorServer,
   NAMESPACE_HEADER,
-  ownGet,
   sendJson,
   type EmulatorOptions,
   type RunningEmulator,
@@ -20,15 +19,13 @@ interface RedisCommandFault {
 }
 
 export interface RedisRestState {
-  strings: Record<string, string>;
-  hashes: Record<string, Record<string, string>>;
   commandsExecuted: number;
   commandFaults: RedisCommandFault[];
 }
 
 export interface RedisRestEmulatorOptions {
   readonly token?: string;
-  readonly execute?: (args: readonly RedisArg[]) => Promise<unknown>;
+  readonly execute: (args: readonly RedisArg[]) => Promise<unknown>;
   readonly options?: EmulatorOptions;
 }
 
@@ -64,91 +61,14 @@ function consumeCommandFault(state: RedisRestState, command: string): RedisComma
   return undefined;
 }
 
-function executeInMemory(state: RedisRestState, args: readonly RedisArg[]): unknown {
-  const cmd = String(args[0]).toUpperCase();
-  const str = (index: number): string => String(args[index] ?? "");
-  switch (cmd) {
-    case "PING":
-      return "PONG";
-    case "GET":
-      return ownGet(state.strings, str(1)) ?? null;
-    case "SET": {
-      const key = str(1);
-      const value = str(2);
-      const flags = args.slice(3).map((part) => String(part).toUpperCase());
-      if (flags.includes("NX") && ownGet(state.strings, key) !== undefined) return null;
-      state.strings[key] = value;
-      return "OK";
-    }
-    case "DEL": {
-      let deleted = 0;
-      for (const rawKey of args.slice(1)) {
-        const key = String(rawKey);
-        if (ownGet(state.strings, key) !== undefined) {
-          delete state.strings[key];
-          deleted += 1;
-        }
-        if (ownGet(state.hashes, key) !== undefined) {
-          delete state.hashes[key];
-          deleted += 1;
-        }
-      }
-      return deleted;
-    }
-    case "EXISTS": {
-      let count = 0;
-      for (const rawKey of args.slice(1)) {
-        const key = String(rawKey);
-        if (ownGet(state.strings, key) !== undefined || ownGet(state.hashes, key) !== undefined) count += 1;
-      }
-      return count;
-    }
-    case "MGET":
-      return args.slice(1).map((rawKey) => ownGet(state.strings, String(rawKey)) ?? null);
-    case "HGET": {
-      const hash = ownGet(state.hashes, str(1));
-      return hash ? (ownGet(hash, str(2)) ?? null) : null;
-    }
-    case "HSET": {
-      const key = str(1);
-      const hash = ownGet(state.hashes, key) ?? {};
-      state.hashes[key] = hash;
-      let added = 0;
-      for (let i = 2; i + 1 < args.length; i += 2) {
-        const field = str(i);
-        if (ownGet(hash, field) === undefined) added += 1;
-        hash[field] = str(i + 1);
-      }
-      return added;
-    }
-    case "HSETNX": {
-      const key = str(1);
-      const field = str(2);
-      const hash = ownGet(state.hashes, key) ?? {};
-      state.hashes[key] = hash;
-      if (ownGet(hash, field) !== undefined) return 0;
-      hash[field] = str(3);
-      return 1;
-    }
-    case "HMGET": {
-      const hash = ownGet(state.hashes, str(1));
-      return args.slice(2).map((field) => (hash ? (ownGet(hash, String(field)) ?? null) : null));
-    }
-    default:
-      throw new Error(`Unsupported in-memory Redis command: ${cmd}`);
-  }
-}
-
 export async function startRedisRestEmulator(
-  config: RedisRestEmulatorOptions = {},
+  config: RedisRestEmulatorOptions,
 ): Promise<RunningEmulator<RedisRestState>> {
   const expectedToken = config.token;
 
   return createEmulatorServer<RedisRestState>({
     options: config.options,
     createInitial: () => ({
-      strings: {},
-      hashes: {},
       commandsExecuted: 0,
       commandFaults: [],
     }),
@@ -175,7 +95,7 @@ export async function startRedisRestEmulator(
       const state = ctx.getState();
       const runCommand = async (args: readonly RedisArg[]) => {
         state.commandsExecuted += 1;
-        return config.execute ? await config.execute(args) : executeInMemory(state, args);
+        return await config.execute(args);
       };
 
       if (req.method === "POST" && req.pathname === "/") {

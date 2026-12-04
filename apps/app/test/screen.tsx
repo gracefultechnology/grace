@@ -3,7 +3,7 @@ import { TestClock } from "effect/testing";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterAll, beforeAll, beforeEach, expect, onTestFinished } from "vitest";
-import { page, userEvent } from "vitest/browser";
+import { commands, page, userEvent } from "vitest/browser";
 import { type Accounts, allowedUse, chooseProvider, initial, type Provider, sheetResult } from "../gen/app__accounts.ts";
 import { Machine as Setup, signedInTablet } from "../gen/app__setup.effect.vibe";
 import { application } from "../src/app.vibe";
@@ -173,4 +173,22 @@ export async function signInToGrace(runtime: Runtime) {
   await expect.poll(async () => (await runtime.runPromise(Effect.flatMap(Setup, (setup) => setup.get()))).graceAccount.tag).toBe("AccountUnavailable");
   await act(() => runtime.runPromise(Effect.flatMap(Setup, (setup) => setup.send({ type: "reportGraceAccount",
     report: signedInTablet, link: { tag: "GoogleLinkUnknown" } }))));
+}
+
+export async function startQaProbes(storyId: string) {
+  await commands.qaProbes({
+    kind: "start",
+    ignoreUrlPatterns: ["/api/auth/", "/api/v1/"],
+    ignoreConsolePatterns: ["Failed to load resource", "not wrapped in act"],
+  });
+  onTestFinished(async () => {
+    await commands.qaProbes({ kind: "stop" });
+  });
+  return async () => {
+    const evidence = await commands.qaProbes({ kind: "collect", storyId, checkOverflow: true });
+    expect(evidence?.pageErrors).toEqual([]);
+    expect(evidence?.consoleErrors).toEqual([]);
+    expect(evidence?.failedRequests).toEqual([]);
+    expect(evidence?.overflowFindings.filter((item) => item.kind === "document-overflow")).toEqual([]);
+  };
 }
