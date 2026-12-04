@@ -19,7 +19,8 @@ greet her by her name.
 > As Margaret, I want one page, What Grace remembers, with the details Grace
 > keeps about me, saved only when I say yes, that I can change or delete one
 > by one, or forget all at once after Grace checks with me, so that Grace
-> greets me by my name and fills a booking form for me without asking again.
+> greets me by my name and fills a booking form for me so that I don't have
+> to type my details again.
 
 ### Saved details hold one valid fact per key, and her name only under the name key
 

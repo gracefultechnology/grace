@@ -130,7 +130,8 @@ pure val titleValues = Set("", "In the Mood")
 
 While a call rings the music plays quieter. While a call is on nothing
 plays, and Play waits. When the call ends, music the call paused loads
-again, and shows Playing only once the player says so.
+again, and shows Playing only once the player says so; if a video started
+during the call, the music waits Paused for video instead.
 
 ```quint
 pure def canObserveRinging(m: Music, ringing: bool, by: MusicActor): bool = by == MusicHost
@@ -140,7 +141,8 @@ pure def observeCall(m: Music, inCall: bool, by: MusicActor): Music =
   if (inCall)
     { ...m, inCall: true, ringing: false, title: "",
       playback: if (m.playback == Playing or m.playback == Loading) PausedForCall else m.playback }
-  else { ...m, inCall: false, playback: if (m.playback == PausedForCall) Loading else m.playback }
+  else { ...m, inCall: false,
+    playback: if (m.playback != PausedForCall) m.playback else if (m.videoPlaying) PausedForVideo else Loading }
 pure def alwaysQuietDuringACall(m: Music): bool =
   m.inCall implies (m.playback != Playing and m.playback != Loading)
 pure def alwaysPausedForCallOnlyInACall(m: Music): bool = m.playback == PausedForCall implies m.inCall

@@ -154,7 +154,7 @@ lemma monthly_ensures(from: Civil, index: int)
 lemma shifted_ensures(repeat: Repeat, day: int, k: int)
   ensures ((k == 0) ==> (shifted(repeat, day, k) == day))
   ensures ((k != 0) ==> repeat.Once? ==> (shifted(repeat, day, k) == -1))
-  ensures ((k != 0) ==> repeat.Daily? ==> (shifted(repeat, day, k) == (if ((day + k) >= 0) then (day + k) else -1)))
+  ensures ((k != 0) ==> (repeat.Daily? || repeat.OnDays?) ==> (shifted(repeat, day, k) == (if ((day + k) >= 0) then (day + k) else -1)))
   ensures ((k != 0) ==> repeat.Weekly? ==> (shifted(repeat, day, k) == (if ((day + (7 * k)) >= 0) then (day + (7 * k)) else -1)))
 {
   monthly_ensures(civilOf(day), (civilOf(day).month + k));

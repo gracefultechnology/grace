@@ -103,7 +103,7 @@ const kept = (v: CalendarView, id: string) => v.entries.find((m) => m.identity.o
 
 const idAt = (v: CalendarView, seriesId: string, place: number) => place === 0 ? rootOf(v, seriesId) : `${seriesId}@${place}`
 
-const seriesAnchor = (v: CalendarView, d: EntryDetails) => ({ repeat: d.recurrence, day: dayOf(d.startAt), place: placeOf(v, d) ?? 0 })
+const seriesAnchor = (v: CalendarView, d: EntryDetails) => ({ repeat: d.recurrence, day: dayOf(d.startAt), place: placeOf(v, d) ?? 0, weekdays: d.reminder.days })
 
 function liveFrom(v: CalendarView, seriesId: string, from: number) {
   const { details: d } = seriesAt(v, seriesId)

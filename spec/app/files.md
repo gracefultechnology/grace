@@ -48,7 +48,7 @@ and a paper from Susan's family vault has the vault as its origin.
 ```quint
 type FileActor = FileUser | FileHost | FileStore
 type FileKind = Photo | Video | Pdf | Scan
-type FileTab = Photos | Documents
+type LibraryApp = Photos | Documents
 type FileOperation = NoFileOperation | ReadingCatalog | ReadingFile | Locating | SavingFiles | DeletingFile
   | RestoringFile | SendingToFamily
 type FileFeedback = NoFileFeedback | FilesSaved | FileDeleted | DeleteUndone | CatalogFailed | ContentFailed | WriteFailed
@@ -58,7 +58,7 @@ type SavedFile = {
   sourceRef: str, contentRef: str, group: str, savedAt: int, pages: int
 }
 type Files = {
-  owner: str, opened: bool, loaded: bool, entries: List[SavedFile], tab: FileTab,
+  owner: str, opened: bool, loaded: bool, entries: List[SavedFile], tab: LibraryApp,
   selected: str, contentReady: bool, generation: int, pending: FileOperation,
   pendingId: str, pendingFiles: List[SavedFile], feedback: FileFeedback,
   query: str, matches: List[str], page: int, seen: List[str],
@@ -102,7 +102,7 @@ pure def fileAt(f: Files, id: str): SavedFile = f.entries.select(e => e.id == id
 pure def photos(f: Files): List[SavedFile] = f.entries.select(e => e.kind == Photo)
 pure def videos(f: Files): List[SavedFile] = f.entries.select(e => e.kind == Video)
 pure def documents(f: Files): List[SavedFile] = f.entries.select(e => isPaged(e.kind))
-pure def tabFor(file: SavedFile): FileTab = if (isPaged(file.kind)) Documents else Photos
+pure def tabFor(file: SavedFile): LibraryApp = if (isPaged(file.kind)) Documents else Photos
 pure def alwaysLibraryIdentity(f: Files): bool =
   f.generation >= 0 and ((f.opened or f.loaded or f.pending != NoFileOperation) implies f.owner != "")
 pure def alwaysCatalogValid(f: Files): bool = validCatalog(f.entries) and (not(f.loaded) implies f.entries == List())
@@ -129,12 +129,12 @@ An attachment save may load the same catalog in the background without leaving
 the email. That internal load neither opens Photos or Documents nor authorizes saving content.
 
 ```quint
-pure def canOpenFiles(f: Files, owner: str, tab: FileTab, by: FileActor): bool =
+pure def canOpenFiles(f: Files, owner: str, tab: LibraryApp, by: FileActor): bool =
   by == FileUser and owner != "" and (f.owner == "" or owner == f.owner) and
   (f.pending == NoFileOperation or (f.loaded and isWrite(f.pending)))
 pure def isWrite(op: FileOperation): bool =
   op == SavingFiles or op == DeletingFile or op == RestoringFile or op == SendingToFamily
-pure def openFiles(f: Files, owner: str, tab: FileTab, by: FileActor): FilesResult = {
+pure def openFiles(f: Files, owner: str, tab: LibraryApp, by: FileActor): FilesResult = {
   state: { ...f, owner: owner, opened: true, tab: tab, selected: "", contentReady: false, page: 0,
     pending: if (f.loaded) f.pending else ReadingCatalog, generation: if (f.loaded) f.generation else f.generation + 1,
     feedback: if (f.pending == NoFileOperation) NoFileFeedback else f.feedback, query: "", matches: List() },

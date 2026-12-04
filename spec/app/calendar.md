@@ -551,7 +551,8 @@ Grace asks about a reminder at its time, and asks once more 30 minutes
 later if it is still not answered: at most twice for one occurrence. For a
 medicine the second time is a question, "Did you take…?". Later brings the
 sheet back after fifteen minutes with a chime, which is not another time of
-asking.
+asking, and she may say Later again when it comes back: at most twice for
+one occurrence.
 
 ```quint
 pure val reaskAfter: int = 1800000
@@ -590,9 +591,11 @@ pure def alwaysVoiceOnlyWhileListening(c: Calendar): bool =
 An hour after its time an occurrence still not answered is Missed; Later
 never moves that hour. The family is told of a missed reminder only when its
 plan says to tell them; the Companion's alert is raised by the service that
-watches the occurrence, and the tablet says only what it saw. A late tap of
-I did it, by Margaret or by Susan, still records Done at its real time and
-ends the alert.
+watches the occurrence, two minutes after the hour so the tablet's own word
+can reach it first, and the tablet says only what it saw. A late tap of I
+did it, by Margaret or by Susan, still records Done, stamped with the
+tablet's time when the tap reached it, not the reminder's time, and ends the
+alert.
 
 ```quint
 pure val missedAfter: int = 3600000
@@ -607,6 +610,8 @@ pure def alwaysMissedOnlyAfterTheHour(c: Calendar): bool =
   c.outcome.state == Missed implies c.clock >= c.committed.startAt + missedAfter
 pure def lawLateDoneEndsTheAlert(c: Calendar, how: HowConfirmed, by: CalendarActor): bool =
   canMarkDone(c, how, by) implies not(familyAlert(markDone(c, how, by)))
+pure def lawDoneIsStampedWhenItReachesTheTablet(c: Calendar, how: HowConfirmed, by: CalendarActor): bool =
+  canMarkDone(c, how, by) implies markDone(c, how, by).outcome.at == c.clock
 pure def lawFamilyHearsOnlyWhatTheyAskedFor(c: Calendar): bool =
   familyAlert(c) implies (c.committed.reminder.tellFamily and c.outcome.state == Missed and c.identity.kind == Reminder)
 pure def sometimesFamilyAlerted(c: Calendar): bool = familyAlert(c)
@@ -625,25 +630,27 @@ outcome has one word on the tablet and one in the Companion:
 | Pending | its time | its time |
 | Reminded | Due now | Asking now |
 | Snoozed | Asks again at 8:15 | Asks again at 8:15 |
-| Done | Done 8:04 | Done 8:04, or Done · Mom said so when Susan tapped it |
+| Done | Done 8:04, or Done · Susan marked it when Susan tapped it | Done 8:04, or Done · you marked it when Susan tapped it |
 | Skipped | Skipped today | Skipped today |
-| Missed | Not done yet | Missed |
+| Missed | Not done yet | Not marked done |
 | not finished while the tablet is offline | (never) | Not known · tablet offline |
 
 The tablet never says an outcome is not known: it is the tablet that
 records it. The Companion says Not known only for one not yet finished
 while the tablet cannot be reached, never for one done, skipped or missed.
-Nothing says Done before a person said so.
+Nothing says Done before a person said so, and a Done that Susan tapped
+says so on both. The Companion's Missed word says what the tablet observed,
+not a judgement.
 
 ```quint
-type OutcomeWord = AtItsTime | DueNow | AskingNow | AsksAgainAt | DoneAt | DoneMomSaidSo | SkippedToday
-  | NotDoneYet | MissedWord | NotKnownOffline
+type OutcomeWord = AtItsTime | DueNow | AskingNow | AsksAgainAt | DoneAt | DoneSusanMarkedIt | DoneYouMarkedIt
+  | SkippedToday | NotDoneYet | NotMarkedDone | NotKnownOffline
 pure def offersDone(c: Calendar): bool = canMarkDone(c, ByTap, CalendarUser)
 pure def offersNotToday(c: Calendar): bool = canSkipReminder(c, ByTap, CalendarUser)
 pure def tabletWord(o: ReminderOutcome): OutcomeWord =
   if (o.state == Reminded) DueNow
   else if (o.state == Snoozed) AsksAgainAt
-  else if (o.state == Done) DoneAt
+  else if (o.state == Done) (if (o.who == Caregiver) DoneSusanMarkedIt else DoneAt)
   else if (o.state == Skipped) SkippedToday
   else if (o.state == Missed) NotDoneYet
   else AtItsTime
@@ -651,9 +658,9 @@ pure def companionWord(o: ReminderOutcome, tabletReachable: bool): OutcomeWord =
   if (not(tabletReachable) and not(finished(o))) NotKnownOffline
   else if (o.state == Reminded) AskingNow
   else if (o.state == Snoozed) AsksAgainAt
-  else if (o.state == Done) (if (o.who == Caregiver) DoneMomSaidSo else DoneAt)
+  else if (o.state == Done) (if (o.who == Caregiver) DoneYouMarkedIt else DoneAt)
   else if (o.state == Skipped) SkippedToday
-  else if (o.state == Missed) MissedWord
+  else if (o.state == Missed) NotMarkedDone
   else AtItsTime
 pure def lawDoneIsOfferedOnlyWhileItCanBeAnswered(c: Calendar): bool =
   offersDone(c) implies (answerable(c) and (beingAsked(c.outcome) or c.outcome.state == Missed))
@@ -661,9 +668,10 @@ pure def lawTheTabletAlwaysKnows(o: ReminderOutcome): bool = tabletWord(o) != No
 pure def lawNotKnownOnlyWhileOffline(o: ReminderOutcome, tabletReachable: bool): bool =
   (companionWord(o, tabletReachable) == NotKnownOffline) iff (not(tabletReachable) and not(finished(o)))
 pure def lawDoneWordOnlyWhenDone(o: ReminderOutcome, tabletReachable: bool): bool =
-  ((tabletWord(o) == DoneAt) iff (o.state == Done)) and
-  ((companionWord(o, tabletReachable) == DoneAt or companionWord(o, tabletReachable) == DoneMomSaidSo) iff o.state == Done) and
-  (companionWord(o, tabletReachable) == DoneMomSaidSo iff (o.state == Done and o.who == Caregiver))
+  ((tabletWord(o) == DoneAt or tabletWord(o) == DoneSusanMarkedIt) iff (o.state == Done)) and
+  ((companionWord(o, tabletReachable) == DoneAt or companionWord(o, tabletReachable) == DoneYouMarkedIt) iff o.state == Done) and
+  (tabletWord(o) == DoneSusanMarkedIt iff (o.state == Done and o.who == Caregiver)) and
+  (companionWord(o, tabletReachable) == DoneYouMarkedIt iff (o.state == Done and o.who == Caregiver))
 pure val oValues = Set(noOutcome, { ...noOutcome, state: Reminded, asked: 1 }, { ...noOutcome, state: Snoozed, asked: 1, snoozes: 1 },
   { ...noOutcome, state: Done, asked: 1, who: ThePerson, how: ByTap }, { ...noOutcome, state: Done, asked: 1, who: Caregiver, how: InCompanion },
   { ...noOutcome, state: Skipped, who: ThePerson, how: ByTap }, { ...noOutcome, state: Missed, asked: 2 })
@@ -745,8 +753,8 @@ Deleting one occurrence leaves its series rule available for later dates;
 Calendar view's deleted-series tombstone alone blocks materializing an entire
 canceled series. The calendar adapter computes the next valid local date in the named timezone,
 then supplies its validated instants. Monthly recurrence preserves the original local day of the month and skips
-months that do not contain that day, matching the prototype's `evOn` predicate
-at line 1894. January 31 therefore next occurs March 31; it does not clamp to
+months that do not contain that day, matching the prototype's `evOn`
+predicate. January 31 therefore next occurs March 31; it does not clamp to
 February's last day or roll into March. Use calendar arithmetic, never a fixed
 number of seconds. Weekly recurrence preserves the local weekday and wall time.
 An invalid or ambiguous local time requires an explicit validated resolution
@@ -819,7 +827,18 @@ pure val dayBeforeDetails: EntryDetails =
 pure val savedPills: Calendar =
   save(approveSave(create(initial, reminderIdentity, pillsDetails, CalendarUser), 1, CalendarUser), 1, true, CalendarStore)
 pure val nowValues = Set(3, 5, 8, 10003, 900003, 1800003, 1810003, 3600000, 3600003, 3700003, 6300000)
-pure val untilValues = Set(4, 7, 900003, 1810003, 2700003, 3600000, 6300000)
+pure val untilValues = Set(4, 7, 900003, 1800003, 1810003, 2700003, 3600000, 6300000)
+pure val eval_witness_sometimesLaterTwice = (
+  ("create", reminderIdentity, pillsDetails, CalendarUser),
+  ("approveSave", 1, CalendarUser),
+  ("save", 1, true, CalendarStore),
+  ("advanceTime", 3, CalendarClock),
+  ("showReminder", CalendarClock),
+  ("snooze", 900003, CalendarUser),
+  ("advanceTime", 900003, CalendarClock),
+  ("showReminder", CalendarClock),
+  ("snooze", 1800003, CalendarUser)
+)
 pure val wayValues = Set(NotChosen, CarService, FamilyDrives, OnMyOwn)
 pure val howValues = Set(ByTap, ByVoice, InCompanion, NotConfirmed)
 pure val identityValues = Set(noIdentity, appointmentIdentity, billIdentity, reminderIdentity)

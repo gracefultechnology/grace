@@ -50,8 +50,9 @@ the verified import below, which applies the same publishing checks.
 
 A reminder enters the tablet's calendar only, and only by a publish: the
 Reminders form, or Susan's form in the Companion, saves a plan to the
-tablet's store, which publishes each of its times as its own daily series
-with the plan's name, category and family setting. A reminder is never
+tablet's store, which publishes each of its times as its own series, every
+day or on the plan's days, with the plan's name, category and family
+setting. A reminder is never
 published into an email account's calendar, so it never reaches the
 account's company. Every member of a series shares those reminder details,
 as it shares its other settings. Several times a day is several such series
@@ -901,7 +902,7 @@ pure def seriesMemberResult(v: CalendarView, c: C::Calendar, receipt: SeriesRece
   if (not(seriesMemberAffected(v, c))) c
   else if (not(receipt.persisted))
     (if (c.identity.occurrenceId == v.selectedId) C::saveFailed(c, receipt.revision, C::CalendarStore) else c)
-  else if (not(scheduleFor(receipt.schedules, c.identity.occurrenceId).include)) deletedOccurrence(c)
+  else if (not(scheduleFor(receipt.schedules, c.identity.occurrenceId).include)) deletedOccurrence(c, EntireSeries)
   else if (c.identity.occurrenceId == v.selectedId) C::save(c, receipt.revision, true, C::CalendarStore)
   else C::save(C::approveSave(editing, editing.revision, C::CalendarUser), editing.revision, true, C::CalendarStore)
 pure def canSaveSeries(v: CalendarView, receipt: SeriesReceipt, by: ViewActor): bool =
@@ -1059,7 +1060,9 @@ removes one occurrence; the rest of the series stays there and here. Delete
 every one deletes the company's event by its ID, at the event's revision read
 just before, and with it the series.
 Deleting a reminder, this time or every day, keeps the outcome each deleted
-occurrence already had, so what happened stays on record.
+occurrence already had, so what happened stays on record; Delete only this
+one of a reminder not yet done, skipped or missed records it Skipped today
+by her tap, as Not today would.
 Discovered by the proof: a pending or failed whole-series deletion retains a
 recurring selected event. Without that fact an arbitrary pending state could
 treat a nonrepeating event's empty series ID as a deleted series.
@@ -1080,13 +1083,16 @@ pure def approveDeletion(v: CalendarView, scope: DeleteScope, by: ViewActor): Ca
 pure def deleteMatches(v: CalendarView, c: C::Calendar): bool =
   c.identity.occurrenceId == v.selectedId or
     (v.scope == EntireSeries and c.committed.seriesId == selectedOccurrence(v).committed.seriesId)
-pure def deletedOccurrence(c: C::Calendar): C::Calendar =
+pure def skippedToday(c: C::Calendar, scope: DeleteScope): C::Calendar =
+  if (scope == ThisOccurrence and C::canSkipReminder(c, C::ByTap, C::CalendarUser)) C::skipReminder(c, C::ByTap, C::CalendarUser)
+  else c
+pure def deletedOccurrence(c: C::Calendar, scope: DeleteScope): C::Calendar =
   if (c.phase == C::Deleted) c else
-    C::confirmDelete(C::approveDelete(C::requestDelete(c, C::CalendarUser), C::CalendarUser), true, C::CalendarStore)
+    C::confirmDelete(C::approveDelete(C::requestDelete(skippedToday(c, scope), C::CalendarUser), C::CalendarUser), true, C::CalendarStore)
 pure def canDeletionResult(v: CalendarView, generation: int, evidence: str, by: ViewActor): bool =
   by == ViewStore and v.deletion == DeletionPending and generation == v.generation and evidence != ""
 pure def deletionResult(v: CalendarView, generation: int, succeeded: bool, evidence: str, by: ViewActor): CalendarView =
-  { ...v, entries: if (succeeded) v.entries.listMap(c => if (deleteMatches(v, c)) deletedOccurrence(c) else c) else v.entries,
+  { ...v, entries: if (succeeded) v.entries.listMap(c => if (deleteMatches(v, c)) deletedOccurrence(c, v.scope) else c) else v.entries,
     deletedSeries: if (succeeded and v.scope == EntireSeries)
       v.deletedSeries.union(Set(selectedOccurrence(v).committed.seriesId)) else v.deletedSeries,
     selectedId: if (succeeded) "" else v.selectedId,
@@ -1100,7 +1106,11 @@ pure def alwaysDeletedSeriesStayDeleted(v: CalendarView): bool =
   v.entries.every(c => v.deletedSeries.contains(c.committed.seriesId) implies c.phase == C::Deleted)
 pure def alwaysDeletedSeriesIdsAreNonempty(v: CalendarView): bool =
   not(v.deletedSeries.contains(""))
-pure def lawDeletionKeepsWhatHappened(c: C::Calendar): bool = deletedOccurrence(c).outcome == c.outcome
+pure def lawDeletionKeepsWhatHappened(c: C::Calendar, scope: DeleteScope): bool =
+  (C::finished(c.outcome) or scope == EntireSeries) implies deletedOccurrence(c, scope).outcome == c.outcome
+pure def lawOnlyThisOneIsSkippedToday(c: C::Calendar): bool =
+  C::canSkipReminder(c, C::ByTap, C::CalendarUser) implies
+    deletedOccurrence(c, ThisOccurrence).outcome == C::skipReminder(c, C::ByTap, C::CalendarUser).outcome
 pure def lawOneDeletionLeavesOtherOccurrences(v: CalendarView, c: C::Calendar): bool =
   v.scope == ThisOccurrence and c.identity.occurrenceId != v.selectedId implies not(deleteMatches(v, c))
 pure def sometimesSeriesDeleted(v: CalendarView): bool = v.deletedSeries.size() > 0
