@@ -16,7 +16,7 @@ import {
 
 export interface CloudControlHooks {
   readonly reset: (namespace?: string) => void | Promise<void>;
-  readonly snapshot: (namespace: string) => unknown | Promise<unknown>;
+  readonly snapshot: (namespace: string) => Promise<unknown>;
   readonly snapshotAll: () => Record<string, unknown> | Promise<Record<string, unknown>>;
 }
 

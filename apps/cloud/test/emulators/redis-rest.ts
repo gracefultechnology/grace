@@ -28,7 +28,7 @@ export interface RedisRestState {
 
 export interface RedisRestEmulatorOptions {
   readonly token?: string;
-  readonly execute?: (args: readonly RedisArg[]) => Promise<unknown> | unknown;
+  readonly execute?: (args: readonly RedisArg[]) => Promise<unknown>;
   readonly options?: EmulatorOptions;
 }
 

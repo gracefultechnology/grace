@@ -38,7 +38,7 @@
         "apps/app/test/cloud.vibe"
       ],
       "status": "unverified",
-      "contractHash": "6ba0070bd037c880333bf53b4975a68798a1c9f62254811aa2ba7178d2c280fd",
+      "contractHash": "ca51a51a81fe8b2b4ecdd4631e1d338b3b35c6bf2495e572c924db22be511243",
       "notes": "Google OAuth consent/token/userinfo, Gmail API, and Calendar API routes backed by vibestack/emulate control plane."
     },
     {
@@ -52,7 +52,7 @@
         "apps/app/test/cloud.vibe"
       ],
       "status": "unverified",
-      "contractHash": "6ba0070bd037c880333bf53b4975a68798a1c9f62254811aa2ba7178d2c280fd",
+      "contractHash": "ca51a51a81fe8b2b4ecdd4631e1d338b3b35c6bf2495e572c924db22be511243",
       "notes": "Grace / Eliza Cloud HTTP, SSE chat completions, decisions, mail/calendar proxy, and voice WebSocket emulator with /__control/* plane."
     },
     {
@@ -65,7 +65,7 @@
         "apps/cloud/test/emulators/redis-rest.ts"
       ],
       "status": "unverified",
-      "contractHash": "dd918e98063800f6c44e02c977e2c7ceb094ed2775665215f70baee0ad1ce915",
+      "contractHash": "9feaa982b49b21cea0af8dc53e003cefcf23e5bf9dc72d7d5f3051a226fc8264",
       "notes": "Tier-0 vibestack/emulate server for Upstash/Redis REST inference cache commands and cutover fault injection."
     },
     {
