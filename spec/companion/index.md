@@ -39,7 +39,7 @@ pure def lawEachTabHasDistinctRoute(leftTab: CompanionTab, rightTab: CompanionTa
 
 ### Every screen names her as this caregiver calls her, or by her first name, and never by a fixed word
 
-At pairing the caregiver answers "What do you call her?" with Mom, Margaret, Grandma or a word of their own. Every header, button ("Send to Mom", "Video call Mom") and push names her with that word. Until a word is chosen, she is named by her first name from the invite; the Companion never puts a fixed "Mum" or "Care recipient" in her place.
+During pairing, right after her yes, the caregiver answers "What do you call her?" with Mom, Margaret, Grandma or a word of their own. Every header, button ("Send to Mom", "Video call Mom") and push names her with that word. Until a word is chosen, she is named by her first name from the invite; the Companion never puts a fixed "Mum" or "Care recipient" in her place.
 
 ```quint
 pure def resolvedSeniorLabel(callsHer: str, firstName: str): str =
@@ -192,7 +192,7 @@ pure def lawGrantLinesMatchGrants(g: Grants): bool =
 
 ### The Companion reads the word for her from the Care Circle, and pairing keeps no copy of its own
 
-The join page asks "What do you call her?". Once the caregiver is a member of her circle, the Companion saves the answer as this caregiver's word in the [Care Circle](../shared/careCircle.md), where it is never blank, and every screen reads it back from there; until a word is saved there, the Companion names her by her first name. Pairing keeps no word of its own, so the phone and the circle never name her differently.
+The question "What do you call her?" comes only after her yes on her tablet has made the caregiver a member of her circle, on the notifications page, so the answer always has a member to belong to: the Companion saves it at once as this caregiver's word in the [Care Circle](../shared/careCircle.md), where it is never blank, and every screen reads it back from there; until a word is saved there, the Companion names her by her first name. Pairing keeps no word of its own, so the phone and the circle never name her differently.
 
 ```quint
 pure def companionNameFor(circle: CC::CareCircle, memberId: str): str =
@@ -201,6 +201,10 @@ pure def companionNameFor(circle: CC::CareCircle, memberId: str): str =
 pure def lawCompanionNamesHerByTheCirclesWord(circle: CC::CareCircle, memberId: str): bool =
   companionNameFor(circle, memberId) == CC::callsHerFor(circle, memberId)
 
+pure def asksWhatYouCallHer(stage: PairingStep): bool = stage == NotificationsStep
+
+pure def alwaysCallsHerAskedOnlyAfterHerYes(p: CompanionPairing): bool =
+  asksWhatYouCallHer(p.stage) implies (p.seniorSaidYes and p.joinedWithPasskey)
 pure val circleValues = Set(CC::initial, CC::chooseCallsHer(CC::initial, "primary", "Mom", CC::PrimaryCaregiver))
 pure val memberIdValues = Set("", "senior", "primary", "editor1")
 ```

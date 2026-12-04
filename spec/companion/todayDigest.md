@@ -14,6 +14,7 @@ The tablet reports each reminder and appointment of the day with its level of de
 
 ```quint
 import calendar as CAL from "../app/calendar"
+import careCircle as CC from "../shared/careCircle"
 
 type DigestActor = SeniorOwner | PrimaryCaregiver | CaregiverEditor | FamilyMember | CareHelper | TabletHost | CloudRelay
 type CarePlanMode = Independent | Collaborative | ManagedMemorySupport
@@ -145,7 +146,7 @@ pure def canRecordOutcome(d: TodayDigest, seq: int, went: CAL::OutcomeState, car
   d.entries.some(e => e.seqNum == seq and e.kind == ReminderItem and e.outcome != outcomeOf(went, caregiverMarked))
 
 pure def recordOutcome(d: TodayDigest, seq: int, went: CAL::OutcomeState, caregiverMarked: bool, by: DigestActor): TodayDigest = {
-  val updated = d.entries.listMap(e => if (e.seqNum == seq) { ...e, outcome: outcomeOf(went, caregiverMarked) } else e)
+  val updated = d.entries.listMap(e => if (e.seqNum == seq and e.kind == ReminderItem) { ...e, outcome: outcomeOf(went, caregiverMarked) } else e)
   { ...d, entries: updated, needs: keepMissedReminderRows(d.needs, updated) }
 }
 
@@ -257,11 +258,13 @@ pure def lawBatteryLowOnlyWhileOnline(d: TodayDigest): bool =
 > missed, a co-sign, or her being stuck. I want rides, deliveries and visits
 > under way on one Now card instead, "Nothing needs you" only when that is
 > true and her tablet is online, and to see when David is already on a call
-> with Margaret about a row, so that we don't both ring her.
+> with Margaret about a row, so that we don't both ring her. When she reports
+> a problem at home or asks for help, I want to see what she reported, video
+> call her, and say it's dealt with, which closes it on her tablet too.
 
 ### Needs you rows stand only for what was observed, and a missed reminder row for a reminder the tablet recorded missed
 
-The household relay raises a row when it observes something waiting on the caregiver: a problem at home she reported (raised with the caregiver's urgent push), her ask for help, a call of hers that went unanswered, or a co-sign. It raises a missed-reminder row only for a reminder the tablet recorded as missed while sharing is on, and the row goes when the tablet records another outcome for it or the entry leaves Home. Each row appears once, and only the relay clears a row, when what it stood for is resolved, such as a call back connecting. The stuck row is never stored: it is the stuck task the tablet reported, "Stuck on a sign-in page · 2:05 pm", with See her screen.
+The household relay raises a row when it observes something waiting on the caregiver: a problem at home she reported (raised with the caregiver's urgent push), her ask for help, a call of hers that went unanswered, or a co-sign. It raises a missed-reminder row only for a reminder the tablet recorded as missed while sharing is on, and the row goes when the tablet records another outcome for it or the entry leaves Home. Each row appears once, and only the relay clears a row, when what it stood for is resolved, such as a call back connecting; a problem at home and her ask are resolved only by the Care Circle closing them, below. The stuck row is never stored: it is the stuck task the tablet reported, "Stuck on a sign-in page · 2:05 pm", with See her screen.
 
 ```quint
 pure def hasNeed(d: TodayDigest, kind: NeedKind, refId: str, seq: int): bool =
@@ -282,7 +285,7 @@ pure def raiseMissedReminder(d: TodayDigest, seq: int, atMin: int, by: DigestAct
   { ...d, needs: d.needs.append({ kind: MissedReminderNeed, refId: "reminder", seq: seq, sinceMin: atMin, helperOnCall: "" }) }
 
 pure def canResolveNeed(d: TodayDigest, kind: NeedKind, refId: str, by: DigestActor): bool =
-  by == CloudRelay and d.needs.some(n => n.kind == kind and n.refId == refId)
+  by == CloudRelay and kind != HazardNeed and kind != SheAskedNeed and d.needs.some(n => n.kind == kind and n.refId == refId)
 
 pure def resolveNeed(d: TodayDigest, kind: NeedKind, refId: str, by: DigestActor): TodayDigest =
   { ...d, needs: d.needs.select(n => not(n.kind == kind and n.refId == refId)) }
@@ -315,8 +318,11 @@ pure def stuckRows(d: TodayDigest): List[NeedsYouItem] =
   if (d.health.stuckTask != NoStuckTask) List({ kind: StuckNeed, refId: "tablet", seq: 0, sinceMin: d.health.stuckSinceMin, helperOnCall: "" })
   else List()
 
+pure def rowsRanked(d: TodayDigest, r: int): List[NeedsYouItem] = d.needs.select(n => needRank(n.kind) == r)
+
 pure def needsShown(d: TodayDigest): List[NeedsYouItem] =
-  List(1, 2, 3, 4, 5).foldl(List(), (acc, r) => acc.concat(d.needs.select(n => needRank(n.kind) == r))).concat(stuckRows(d))
+  rowsRanked(d, 1).concat(rowsRanked(d, 2)).concat(rowsRanked(d, 3)).concat(rowsRanked(d, 4)).concat(rowsRanked(d, 5))
+    .concat(stuckRows(d))
 
 pure def nothingNeedsYou(d: TodayDigest): bool = not(tabletOffline(d)) and needsShown(d).length() == 0
 
@@ -326,6 +332,87 @@ pure def lawCalmLineNeverShowsWhileOffline(d: TodayDigest): bool =
 pure def lawHazardLeads(d: TodayDigest): bool =
   d.needs.some(n => n.kind == HazardNeed) implies
     needsShown(d).nthOr(0, { kind: StuckNeed, refId: "", seq: 0, sinceMin: 0, helperOnCall: "" }).kind == HazardNeed
+```
+
+### A problem at home or her ask reads in the Care Circle's words, offers Video call, and goes only when the Care Circle closes it
+
+The row for a problem at home names her as this caregiver calls her and every problem open in the [Care Circle](../shared/careCircle.md), with the time it came: "Mom reported a gas smell · 9:41 am", or "Mom reported a gas smell and water that won't stop · 9:41 am" when two are open. Her ask reads "Mom asked for help · 9:41 am". Both rows, and a missed call's, offer **Video call** her ("Video call Mom"); a missed reminder's opens the reminder, a co-sign's opens the sheet and being stuck offers See her screen. On Susan's phone only, a problem at home or her ask also offers **It's dealt with**, which closes all the problems at home, or her ask, in the Care Circle, the same close Margaret has on her tablet; no other helper's phone shows it. The household relay takes a problem-at-home or ask row away only when the Care Circle reports that one closed, whether Susan closed it here or Margaret on her tablet; nothing else clears it.
+
+```quint
+type RowAction = VideoCallHer | OpenTheReminder | OpenTheSheet | SeeHerScreen
+type RowClose = NoClose | ClosesHomeProblems | ClosesHerAsk
+
+pure def rowAction(kind: NeedKind): RowAction =
+  match kind {
+    | HazardNeed => VideoCallHer
+    | SheAskedNeed => VideoCallHer
+    | MissedCallNeed => VideoCallHer
+    | MissedReminderNeed => OpenTheReminder
+    | CoSignNeed => OpenTheSheet
+    | StuckNeed => SeeHerScreen
+  }
+
+pure def rowClose(kind: NeedKind): RowClose =
+  match kind {
+    | HazardNeed => ClosesHomeProblems
+    | SheAskedNeed => ClosesHerAsk
+    | MissedCallNeed => NoClose
+    | MissedReminderNeed => NoClose
+    | CoSignNeed => NoClose
+    | StuckNeed => NoClose
+  }
+
+pure def hazardRowWords(problems: Set[CC::HazardKind]): List[str] =
+  (if (problems.contains(CC::GasSmell)) List("a gas smell") else List())
+    .concat(if (problems.contains(CC::WaterWontStop)) List("water that won't stop") else List())
+    .concat(if (problems.contains(CC::SmokeOrSparks)) List("smoke or sparks") else List())
+
+pure def showsDealtWith(circle: CC::CareCircle, kind: NeedKind, me: CC::ActorRole): bool =
+  me == CC::PrimaryCaregiver and
+    ((rowClose(kind) == ClosesHomeProblems and CC::canCloseHomeHazard(circle, me)) or
+      (rowClose(kind) == ClosesHerAsk and CC::canCloseHelpAlert(circle, me)))
+
+pure def dealtWithInCircle(circle: CC::CareCircle, kind: NeedKind, me: CC::ActorRole): CC::CareCircle =
+  if (not(showsDealtWith(circle, kind, me))) circle
+  else if (rowClose(kind) == ClosesHomeProblems) CC::closeHomeHazard(circle, me)
+  else CC::closeHelpAlert(circle, me)
+
+pure def closedRowKind(concern: CC::AlertConcern): NeedKind =
+  if (concern == CC::HomeProblem) HazardNeed else SheAskedNeed
+
+pure def canCircleClosed(d: TodayDigest, concern: CC::AlertConcern, by: DigestActor): bool =
+  by == CloudRelay and d.needs.some(n => n.kind == closedRowKind(concern))
+
+pure def circleClosed(d: TodayDigest, concern: CC::AlertConcern, by: DigestActor): TodayDigest =
+  { ...d, needs: d.needs.select(n => n.kind != closedRowKind(concern)) }
+
+pure def lawHazardRowNamesEveryOpenProblem(problems: Set[CC::HazardKind]): bool =
+  (problems.contains(CC::GasSmell) iff hazardRowWords(problems).includes("a gas smell")) and
+    (problems.contains(CC::WaterWontStop) iff hazardRowWords(problems).includes("water that won't stop")) and
+    (problems.contains(CC::SmokeOrSparks) iff hazardRowWords(problems).includes("smoke or sparks"))
+
+pure def lawHazardAndAskRowsOfferVideoCall(kind: NeedKind): bool =
+  (kind == HazardNeed or kind == SheAskedNeed) implies rowAction(kind) == VideoCallHer
+
+pure def lawDealtWithClosesItInTheCircle(circle: CC::CareCircle, kind: NeedKind, me: CC::ActorRole): bool =
+  showsDealtWith(circle, kind, me) implies
+    ((kind == HazardNeed implies not(CC::homePaused(dealtWithInCircle(circle, kind, me)))) and
+      (kind == SheAskedNeed implies CC::alertOf(dealtWithInCircle(circle, kind, me), CC::HelpAsked) == CC::NoAlert))
+
+pure def lawOnlySusansPhoneShowsDealtWith(circle: CC::CareCircle, kind: NeedKind, me: CC::ActorRole): bool =
+  showsDealtWith(circle, kind, me) implies (me == CC::PrimaryCaregiver and (kind == HazardNeed or kind == SheAskedNeed))
+
+pure def stepHazardAndAskRowsGoOnlyWhenTheCircleCloses(before: TodayDigest, via: str, after: TodayDigest): bool =
+  Set(HazardNeed, SheAskedNeed).forall(k =>
+    (before.needs.some(n => n.kind == k) and not(after.needs.some(n => n.kind == k))) implies via == "circleClosed")
+
+pure val problemsValues = Set(Set(), Set(CC::GasSmell), Set(CC::GasSmell, CC::WaterWontStop), Set(CC::WaterWontStop, CC::SmokeOrSparks))
+pure val circleValues = Set(
+  CC::initial,
+  CC::reportHomeHazard(CC::initial, CC::GasSmell, CC::SeniorOwner),
+  CC::askSusanForHelp(CC::initial, CC::SeniorOwner))
+pure val meValues = Set(CC::PrimaryCaregiver, CC::FamilyMember, CC::SeniorOwner)
+pure val concernValues = Set(CC::HomeProblem, CC::HelpAsked)
 ```
 
 ### A row says another helper is on a call with her about it, with Join, only while the relay observes that call
@@ -461,7 +548,7 @@ pure def lawIndependentBlocksDetailedTimeline(d: TodayDigest, kind: TodayKind, m
   d.careMode == Independent implies not(canRecordToday(d, kind, DetailedTimeline, minuteOfDay, TabletHost))
 ```
 
-### Outcomes, an offline tablet, every kind of Needs you row, a stuck task, a helper on a call about a row, the Now card, a privacy pause and managed oversight are reachable
+### Outcomes, an offline tablet, every kind of Needs you row, a problem at home closed, a stuck task, a helper on a call about a row, the Now card, a privacy pause and managed oversight are reachable
 
 ```quint
 pure val batteryPctValues = Set(-5, 0, 15, 85, 100, 105)
@@ -548,6 +635,10 @@ pure val eval_witness_sometimesMissedReminderNeedsYou = (
 pure val eval_witness_sometimesMissedCallNeedsYou = ("raiseNeed", MissedCallNeed, "call-1", 490, CloudRelay)
 
 pure val eval_witness_sometimesHazardNeedsYou = ("raiseNeed", HazardNeed, "call-1", 490, CloudRelay)
+
+pure val eval_witness_canCircleClosed = (
+  ("raiseNeed", HazardNeed, "call-1", 490, CloudRelay),
+  ("circleClosed", CC::HomeProblem, CloudRelay))
 
 pure val eval_witness_sometimesCoSignNeedsYou = ("raiseNeed", CoSignNeed, "ride-1", 490, CloudRelay)
 

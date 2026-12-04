@@ -91,9 +91,9 @@ pure def lawApproveOnlyReopensThirdPartyButtons(k: OkFor): bool =
 
 pure def lawApprovingAnOrderNeverChecksItOut(ds: GE::Deliveries, orderId: str, rev: int): bool =
   GE::approveGroceryCart(ds, orderId, rev, GE::PrimaryCaregiver).orders.every(o =>
-    (GE::isTappedPhase(o.phase) implies ds.orders.some(b => b.id == o.id and b.phase == o.phase)) and
-    ((o.id == orderId and ds.orders.some(b => b.id == orderId and b.phase == GE::AwaitingCoSign and b.revision == rev)) implies
-      orderSheetOf(o) == WaitingForHerTap))
+    GE::isTappedPhase(o.phase) implies ds.orders.some(b => b.id == o.id and b.phase == o.phase)) and
+  (ds.orders.some(b => b.id == orderId and b.phase == GE::AwaitingCoSign and b.revision == rev and b.coSignNeeded) implies
+    GE::approveGroceryCart(ds, orderId, rev, GE::PrimaryCaregiver).orders.some(o => o.id == orderId and orderSheetOf(o) == WaitingForHerTap))
 
 pure val orderIdValues = Set("order-1")
 pure val revValues = Set(0, 1)

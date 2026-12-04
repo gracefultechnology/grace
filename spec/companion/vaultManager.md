@@ -120,8 +120,8 @@ pure def graceMayUse(d: DocumentShare, familyCanSee: bool): bool =
 
 pure def canSetDocumentSwitches(v: CompanionVaultManager, docId: str, familyCanSee: bool, graceCanUse: bool, by: VaultRole): bool =
   by == PrimaryCaregiver and vaultGateOpen(v) and
-  v.docs.some(d => d.docId == docId and not(d.familyCanSee == familyCanSee and d.graceCanUse == graceCanUse) and
-    (graceCanUse implies graceMayUse(d, familyCanSee)))
+  v.docs.some(d => d.docId == docId and not(d.familyCanSee == familyCanSee and d.graceCanUse == graceCanUse)) and
+  v.docs.every(d => d.docId == docId implies (graceCanUse implies graceMayUse(d, familyCanSee)))
 
 pure def setDocumentSwitches(v: CompanionVaultManager, docId: str, familyCanSee: bool, graceCanUse: bool, by: VaultRole): VaultStep =
   { state: { ...v,

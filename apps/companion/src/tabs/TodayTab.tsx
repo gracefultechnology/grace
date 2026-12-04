@@ -62,7 +62,7 @@ function needText(kind: NeedKind, label: string, today: TodayDigest): string {
     case "HazardNeed":
       return `${label} reported a problem at home`;
     case "SheAskedNeed":
-      return `${label} asked for you`;
+      return `${label} asked for help`;
     case "MissedCallNeed":
       return `You missed ${label}'s call`;
     case "MissedReminderNeed":
