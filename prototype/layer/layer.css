@@ -46,3 +46,13 @@
 .gx-phone-screen{position:relative;width:100%;height:100%;border-radius:38px;overflow:hidden;background:var(--gx-background);color:var(--gx-foreground);font-family:Figtree,Arial,sans-serif}
 @media (max-width:1000px){.gx-phone-col{padding:24px 0}}
 [data-gx-fit-hidden]{display:none!important}
+#ahdr .hgrp .pill.main{height:64px!important}
+#ahdr .hgrp .pill.main+.winx,#ahdr .hgrp .pill.main+.pill.main{margin-left:16px}
+#home.cmp .gx-card .gx-head,#home.cmp .gx-card.gx-tall .gx-head{right:26px}
+#home.cmp .gx-card.gx-tall .gx-head .ttl{font-size:26px;line-height:32px}
+#home.cmp .gx-card .gx-art{display:none}
+#home.cmp .gx-card .gx-head .st{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+#home.cmp .gx-card .gx-body b,#home.cmp .gx-card .gx-body .gx-rides-text span{white-space:normal;text-overflow:clip;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+#home.cmp .gx-card .gx-rides-mark,#home.cmp .gx-card .gx-mv-tile,#home.cmp .gx-card .gx-mv-thumb,#home.cmp .gx-card .gx-mv-face{display:none}
+#home.cmp .lc[data-app="reminders"] .gx-body .lpanel>span[aria-hidden]+span[aria-hidden]{display:none!important}
+#home.cmp .lc[data-app="reminders"] .gx-body .lpanel>div{display:flex!important;flex-direction:column-reverse}

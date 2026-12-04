@@ -204,6 +204,7 @@ export function checkBytes(camilla: string, built: string, sources: LayerSources
   const difference = firstDifference(Buffer.from(camilla, "utf8"), Buffer.from(reduced, "utf8"));
   const fresh = buildPrototype(camilla, sources) === built;
   const forbidden = [sources.core, sources.css, ...sources.modules.map(({ source }) => source)].join("\n").match(/\b911\b|\bSOS\b|emergenc/i);
+  const fixedName = hardCodedHerName(sources);
   return [
     {
       name: "byteEquality",
@@ -215,7 +216,20 @@ export function checkBytes(camilla: string, built: string, sources: LayerSources
     },
     { name: "fresh", ok: fresh, detail: fresh ? "The built file matches the current layer sources." : "The built file is stale: run pnpm cli proto build." },
     { name: "ownerWordsInSources", ok: forbidden === null, detail: forbidden === null ? "No 911, SOS or emergency in the layer sources." : `The layer sources contain "${forbidden[0]}".` },
+    { name: "herNameFromPairing", ok: fixedName === null, detail: fixedName === null ? "Every Companion line names her through LAYER.her(), the name Susan chose at pairing." : `${fixedName} hard-codes "Mom": build it from LAYER.her() or LAYER.herPossessive().` },
   ];
+}
+
+const PAIRING_NAME_DEFAULT = /callsHer: 'Mom'|NAME_CHOICES = /;
+const FAMILY_VIDEO_CAPTIONS = /captions: \[/;
+
+function hardCodedHerName(sources: LayerSources): string | null {
+  const files = [{ name: "core", source: sources.core }, ...sources.modules];
+  for (const { name, source } of files) {
+    const index = source.split("\n").findIndex((line) => /\bMom\b/.test(line) && !FAMILY_VIDEO_CAPTIONS.test(line) && !(name === "companion" && PAIRING_NAME_DEFAULT.test(line)));
+    if (index >= 0) return `${name}.js:${index + 1}`;
+  }
+  return null;
 }
 
 const VIEWPORT = { width: 1700, height: 1100 };

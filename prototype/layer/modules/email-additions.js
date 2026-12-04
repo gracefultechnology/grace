@@ -1,4 +1,4 @@
-const { S, X, esc, axi, D0, addD, dLong, dRel, tLab } = G;
+const { S, X, $, esc, axi, D0, addD, dLong, dRel, tLab } = G;
 
 const CHASE_BILL = LAYER.need('chaseBill').bill;
 const CHASE_EMAIL = {
@@ -71,13 +71,80 @@ function relabelHeader() {
   }
 }
 
+const accountOf = (id) => X.acc.list.find((account) => account.id === id) || null;
+const sendingAccount = (compose) => accountOf(compose.from) || accountOf(X.acc.last[compose.to]) || X.acc.list.find((account) => account.mail) || null;
+const signedOutSender = () => {
+  const compose = X.mail.compose;
+  const account = compose && sendingAccount(compose);
+  return account && !account.ok ? account : null;
+};
+const HELD = 'gx-held';
+const waitingForSignIn = () => X.mail.items.filter((mail) => mail.gxWaitsFor && (mail.folder === 'outbox' || mail.folder === HELD));
+const moveHeld = (from, to) => waitingForSignIn().forEach((mail) => {
+  if (mail.folder === from) mail.folder = to;
+});
+let rendering = false;
+
+function holdUntilSignedIn(html) {
+  if (X.mail.compose && signedOutSender()) return html.replace('data-ax="send" data-t="send"', 'data-ax="gx-mail-send-held" data-t="send"');
+  const waiting = waitingForSignIn();
+  if (X.mail.folder !== 'outbox' || X.mail.read || !waiting.length) return html;
+  const note = `<div class="a-s" data-t="outbox-wait" style="margin:0 0 14px">Waits here until ${esc(waiting[0].gxWaitsFor)} is signed in again.</div>`;
+  return html.replace('<div style="margin-top:18px">', `<div style="margin-top:18px">${note}`);
+}
+
 LAYER.hook('mailView', (original) => () => {
+  if (rendering) moveHeld(HELD, 'outbox');
   const html = original();
+  if (rendering) moveHeld('outbox', HELD);
   if (S.view !== 'email') return html;
   relabelHeader();
-  const relabelled = html.replace('data-ax="saveall" data-t="saveall">', 'data-ax="gx-mail-save-all" data-t="saveall">').replace('Save all to Files', 'Save all to Photos');
+  const relabelled = holdUntilSignedIn(html.replace('data-ax="saveall" data-t="saveall">', 'data-ax="gx-mail-save-all" data-t="saveall">').replace('Save all to Files', 'Save all to Photos'));
   return X.mail.read && !X.mail.compose && !X.mail.viewer && !X.mail.pdf ? readerAdditions(relabelled) : relabelled;
 });
+
+let heldId = 0;
+LAYER.act('mail-send-held', () => {
+  const compose = X.mail.compose;
+  const account = signedOutSender();
+  if (!compose || !compose.to || !account) return;
+  if (compose.draftId) X.mail.items = X.mail.items.filter((mail) => mail.id !== compose.draftId);
+  X.acc.last[compose.to] = account.id;
+  X.mail.items.push({ id: `gx-held-${++heldId}`, acct: account.id, from: compose.to, av: 'D:var(--gx-avatar-4)', subj: compose.subj || '(no subject)', time: 'Just now', folder: 'outbox', body: compose.body, gxWaitsFor: account.name });
+  if (compose.replyTo) X.mail.read = null;
+  X.mail.compose = null;
+  X.guide = null;
+  G.notice({ i: axi('alert', 30, 2.2), c: 'err', t: 'Not sent yet', l: `${account.name} needs you to sign in again.`, b: [['Sign in again', `acresign:${account.id}`, 1]], x: 'ntcx' }, 0);
+  G.axTell(`Margaret tapped Send, but ${account.name} is signed out: the email to ${compose.to} is waiting in Outbox, not sent.`, `You tapped Send. Your email to ${compose.to} is waiting.`);
+});
+
+LAYER.hook('axRender', (original) => () => {
+  waitingForSignIn().filter((mail) => (accountOf(mail.acct) || {}).ok).forEach((mail) => {
+    delete mail.gxWaitsFor;
+  });
+  moveHeld('outbox', HELD);
+  rendering = true;
+  try {
+    original();
+  } finally {
+    rendering = false;
+    moveHeld(HELD, 'outbox');
+  }
+  keepSendAboveDock();
+});
+if ($('gwin') && window.ResizeObserver) new ResizeObserver(() => keepSendAboveDock()).observe($('gwin'));
+
+function keepSendAboveDock() {
+  const page = $('apg');
+  const dock = $('gwin');
+  if (!page || !dock || S.view !== 'email' || !X.mail.compose || !X.guide || X.guide.target !== 'send' || !S.open || S.expanded || dock.hidden) return;
+  const send = page.querySelector('[data-t="send"]');
+  const dockBox = dock.getBoundingClientRect();
+  if (!send || !dockBox.height) return;
+  const scale = page.getBoundingClientRect().height / page.offsetHeight || 1;
+  const over = (send.getBoundingClientRect().bottom - dockBox.top) / scale + 16;
+  if (over > 0) page.scrollTop += over;
+}
 
 LAYER.hook('axState', (original) => function () {
   const text = original.apply(this, arguments);
@@ -90,7 +157,7 @@ LAYER.hook('axState', (original) => function () {
   }
   if (mail && mail.id === CHASE_EMAIL.id) {
     const bill = LAYER.need('chaseBill');
-    extra.push(bill && bill.result() ? `Under the email: ${bill.result()}.` : `Under the email: “A bill from Chase · ${CHASE_BILL.amount} ${CHASE_BILL.dueWords()}” with a “Help me pay this bill” button (target paybill).`);
+    extra.push(bill && bill.result() ? `Under the email: ${bill.result()}.` : bill && bill.unconfirmed() ? `Under the email: “A bill from Chase · ${CHASE_BILL.amount} · Sent ${tLab(CHASE_BILL.submittedAt)}, not confirmed yet” with a “Check with Chase” button (target checkchase). ${bill.unconfirmed()}` : `Under the email: “A bill from Chase · ${CHASE_BILL.amount} ${CHASE_BILL.dueWords()}” with a “Help me pay this bill” button (target paybill).`);
   }
   return text.replace('Save all to Files button', 'Save all to Photos button') + (extra.length ? ` ${extra.join(' ')}` : '');
 });
@@ -168,12 +235,34 @@ LAYER.hook('axRender', (original) => () => {
 });
 
 const WRITE_TO = /^\s*(?:text|message|tell|write(?: to)?|email)\s+(susan|david|lily)\b[\s,:]*(?:that\s+)?(.*)$/i;
+const RECIPIENT_PRONOUNS = { Susan: 'she', Lily: 'she', David: 'he' };
+const OBJECT_ENDS = /^(?:[.,!?;]|$|\s+(?:on|at|in|soon|today|tomorrow|tonight|this|next|again|too|so|very|and|a lot|lots|sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b)/i;
+
+function toRecipient(said, name) {
+  const pronoun = RECIPIENT_PRONOUNS[name];
+  const object = pronoun === 'she' ? 'her' : 'him';
+  return said
+    .replace(new RegExp(`\\b${pronoun} is\\b`, 'gi'), 'you are')
+    .replace(new RegExp(`\\b${pronoun}(?:’s|'s)\\b`, 'gi'), 'you’re')
+    .replace(new RegExp(`\\b${pronoun}(?:’ll|'ll| will)\\b`, 'gi'), 'you’ll')
+    .replace(new RegExp(`\\b${pronoun}\\b`, 'gi'), 'you')
+    .replace(new RegExp(`\\b${object}self\\b`, 'gi'), 'yourself')
+    .replace(new RegExp(`\\b${object}\\b(?=(.*))`, 'gi'), (word, rest) => (pronoun === 'he' || OBJECT_ENDS.test(rest) ? 'you' : 'your'))
+    .replace(pronoun === 'he' ? /\bhis\b/gi : /^$/, 'your');
+}
+
+LAYER.canned((lower) => {
+  if (S.view !== 'email' || !X.mail.compose || !X.mail.compose.body || !/^\s*(?:please\s+)?(?:send|post|mail)\b|\bsend (?:it|this|the email)\b/.test(lower)) return null;
+  X.guide = { target: 'send', kind: 'point' };
+  G.setExpanded(false);
+  return 'I don’t send it for you. Tap Send when it looks right.';
+});
 
 LAYER.canned((lower, text) => {
   const found = WRITE_TO.exec(text);
   if (!found) return null;
   const name = found[1][0].toUpperCase() + found[1].slice(1).toLowerCase();
-  const said = found[2].trim().replace(/^i\b/, 'I').replace(/\bi\b/g, 'I');
+  const said = toRecipient(found[2].trim().replace(/^i\b/, 'I').replace(/\bi\b/g, 'I'), name);
   const body = said ? `${said[0].toUpperCase()}${said.slice(1)}${/[.!?]$/.test(said) ? '' : '.'}` : '';
   S.view = 'email';
   X.mail.read = null;
@@ -182,7 +271,8 @@ LAYER.canned((lower, text) => {
   X.mail.compose = { to: name, cc: [], bcc: [], subj: '', body, att: [] };
   X.guide = body ? { target: 'send', kind: 'point' } : null;
   X._key = null;
-  return body ? `I wrote to ${name}: “${body}” Tap Send.` : `What would you like to say to ${name}?`;
+  if (body && S.open) G.setExpanded(false);
+  return body ? `Here’s your email to ${name}: “${body}” Tap Send when it looks right.` : `What would you like to say to ${name}?`;
 });
 
 LAYER.canned((lower) => {
