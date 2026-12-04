@@ -76,6 +76,21 @@ export {
 } from "./lib/cloudflare-ai.ts";
 export { resolveLlmConfig, type LlmConfig, type LlmProvider } from "./lib/llm.ts";
 export {
+  generatePrototypeTokensCss,
+  loadWorkspaceTokens,
+  parseFontsourceFaces,
+  resolveFontPackageDir,
+  runPrototypeSync,
+  type FileSyncStatus,
+  type FontFaceSpec,
+  type GeneratedPrototypeTokens,
+  type PrototypeSyncMode,
+  type PrototypeSyncReport,
+  type PrototypeViolation,
+  type SyncedCssSummary,
+  type SyncedFontSummary,
+} from "./lib/prototype-sync.ts";
+export {
   buildShowcaseManifest,
   renderShowcaseGalleryHtml,
   writeShowcaseGallery,

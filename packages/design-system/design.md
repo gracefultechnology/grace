@@ -1,7 +1,7 @@
 # Design system
 
 Grace's tablet: one indigo on lilac light and clear glass. A fixed 1280×800 product surface, from
-`prototype/Grace Prototype.html`. Color carries meaning; position and weight carry hierarchy.
+`prototype/index.html`. Color carries meaning; position and weight carry hierarchy.
 
 - **Surfaces.** The `screen` sits under `bg-gradient-frame`. The rail and the browser window are glass
   over it; app windows and Grace's window are white (`background`). `panel` is a row or panel on white; `card` a white
@@ -192,7 +192,7 @@ it is missing, where it is missing it.
 
 ## Screens
 
-Each screen-level component's stories against the state of `prototype/Grace Prototype.html` that they show, by
+Each screen-level component's stories against the state of `prototype/index.html` that they show, by
 the line of the function that draws it. The prototype draws from today's date; the stories hold it at 8:56 or 8:57 PM
 on Friday, November 13, 2026. Open the story and that line side by side. Unless its row maps it, an `Empty` or
 `Placement …` story is the bare component and its props (`hdr()` 1885 draws the header's icon and title);
