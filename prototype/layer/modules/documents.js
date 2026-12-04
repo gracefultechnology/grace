@@ -1,4 +1,4 @@
-const { S, X, $, esc, axi, D0, addD, dLong, tLab, PHOTO } = G;
+const { S, X, $, esc, axi, D0, addD, sameD, dLong, tLab, PHOTO } = G;
 
 Object.assign(G.AXP, { stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>' });
 
@@ -128,11 +128,22 @@ const billDueWords = () => {
 const BILL = { payee: 'Chase', amount: '$84.20', due: monthDay(BILL_DUE), dueWords: billDueWords, site: 'chase.com', submittedAt: null };
 const unconfirmedWords = () => `You tapped Submit at ${tLab(BILL.submittedAt)}, but Chase hasn’t confirmed it yet. Please don’t pay again. Susan knows.`;
 
+function scheduledWords() {
+  if (!S.paid) return null;
+  const amount = S.site.amount === 'minimum' ? '$35.00' : '$84.20';
+  const day = paidDay();
+  return `A payment of ${amount} is scheduled for ${sameD(day, D0) ? 'today' : dLong(day)}, confirmation 4F7K-22Q. You don’t need to pay again.`;
+}
+
+function paidDay() {
+  const [month, day, year] = String(S.site.date || '').split('/').map(Number);
+  return year ? new Date(year, month - 1, day) : BILL_DUE;
+}
+
 function paymentResult() {
   if (!S.paid) return null;
   const amount = S.site.amount === 'minimum' ? '$35.00' : '$84.20';
-  const [month, day, year] = String(S.site.date || '').split('/').map(Number);
-  const date = shortDay(year ? new Date(year, month - 1, day) : BILL_DUE);
+  const date = shortDay(paidDay());
   return `Payment scheduled · ${amount} · ${date} · Confirmation 4F7K-22Q`;
 }
 
@@ -161,7 +172,8 @@ function helpPayBill(source) {
   S.task = true;
   S.history.push({ role: 'user', content: `[Event] Margaret tapped “Help me pay this bill” on her Chase statement (${BILL.amount}, due ${BILL.due}) in ${source}. The tablet opened Chase’s sign-in page.` });
   const passwords = LAYER.need('passwords');
-  graceBeside(passwords && passwords.fillsChase() ? 'Here’s Chase’s sign-in page. Tap the password box, then tap Fill my saved password. Then tap Sign in.' : 'Here’s Chase’s sign-in page. Tap the password box, then type your password.');
+  graceBeside(passwords && passwords.fillsChase() ? 'Here’s Chase’s sign-in page. Tap the password box.' : 'Here’s Chase’s sign-in page. Tap the password box, then type your password.');
+  S.guide = { target: 'password', kind: 'instruction', title: 'Tap the password box', detail: '', scrollUntil: Date.now() + 20000 };
 }
 
 function billRow(source) {
@@ -178,7 +190,7 @@ LAYER.act('check-chase', () => {
   return false;
 });
 LAYER.canned((lower) => (BILL.submittedAt !== null && !S.paid && /\b(chase|bill|pay|paying|payment|paid)\b/.test(lower) && !/\belectric/.test(lower) ? unconfirmedWords() : null));
-LAYER.provide('chaseBill', { bill: BILL, row: billRow, result: paymentResult, help: helpPayBill, submitted: (minute) => { BILL.submittedAt = minute; }, unconfirmed: () => (BILL.submittedAt !== null && !S.paid ? unconfirmedWords() : null) });
+LAYER.provide('chaseBill', { bill: BILL, row: billRow, result: paymentResult, scheduled: scheduledWords, help: helpPayBill, submitted: (minute) => { BILL.submittedAt = minute; }, unconfirmed: () => (BILL.submittedAt !== null && !S.paid ? unconfirmedWords() : null) });
 LAYER.rule('*', `THE CHASE BILL: $84.20, ${billDueWords()} (${BILL.due}). Whenever you mention when it is due, say “${billDueWords()}”, never another day.`);
 
 const line = (label, value) => `<div style="display:flex;justify-content:space-between;gap:20px;padding:10px 0;border-bottom:1.5px solid var(--gx-site-line);font:500 18px/26px ${FONT}"><span>${esc(label)}</span><b>${esc(value)}</b></div>`;
@@ -251,9 +263,22 @@ PAPERS['Library card renewal.pdf'] = {
   spoken: () => 'This is your library card renewal from Riverside Library. Your card is good until December 31, 2028. Nothing is due.',
 };
 
-const scanPaper = (when) => ({
+const statementPaper = (when) => ({
   from: '',
   kind: 'Scan',
+  paper: 'statement',
+  title: 'Bank statement',
+  scan: true,
+  read: false,
+  gist: () => `A Riverside Bank statement for Margaret Hill · balance $2,140.18 on ${when}`,
+  pages: () => [`${pageHead('var(--gx-info)', 'Riverside Bank', 'Statement · Margaret Hill')}${line('Checking ••4821', '$2,140.18')}${line('Statement date', when)}${bars([80, 60, 90])}`],
+  spoken: () => `This is your Riverside Bank statement, from ${when}. Your checking balance is $2,140.18.`,
+});
+
+const scanPaper = (when, want) => (want === 'statement' ? statementPaper(when) : {
+  from: '',
+  kind: 'Scan',
+  paper: 'receipt',
   title: 'Main St Pharmacy receipt',
   scan: true,
   read: false,
@@ -261,6 +286,7 @@ const scanPaper = (when) => ({
   pages: () => [`<div style="font:700 18px/26px ui-monospace,Menlo,monospace;text-align:center">MAIN ST PHARMACY</div><div style="font:500 16px/24px ui-monospace,Menlo,monospace;text-align:center;color:var(--gx-site-muted)">214 Main St · ${esc(when)}</div>${line('Medicine', '$8.00')}${line('Cough drops', '$3.49')}${line('Tax', '$0.81')}${line('Total paid', '$12.30')}`],
   spoken: () => `This is a receipt from Main St Pharmacy, from ${when}. You paid $12.30. Nothing is due.`,
 });
+const SCAN_WANTS = { statement: { title: 'Scan your bank statement', back: 'Benefits', view: 'benefits', name: 'Bank statement', sees: 'a bank statement' } };
 
 const metas = new Map();
 function meta(doc) {
@@ -298,7 +324,7 @@ function spokenOf(doc) {
   return paperMeta.spoken ? paperMeta.spoken() : `This is ${titleOf(doc)}.`;
 }
 
-const state = { open: null, page: 0, scan: null, picker: null, adding: false, reading: null, undo: null };
+const state = { open: null, page: 0, scan: null, want: null, picker: null, adding: false, reading: null, undo: null };
 LAYER.provide('documents', {
   open: (name) => {
     if (!docByName(name)) return false;
@@ -307,6 +333,10 @@ LAYER.provide('documents', {
     return true;
   },
   find: (text) => X.files.docs.find((doc) => (doc.name + ' ' + doc.sub).toLowerCase().includes(String(text).toLowerCase())) || null,
+  paperOf: (name) => {
+    const doc = docByName(name);
+    return doc ? { paper: meta(doc).paper || null, title: meta(doc).title || titleOf(doc) } : null;
+  },
   sharedWith: (name) => X.files.docs.filter((doc) => meta(doc).from === name || meta(doc).sharedWith.includes(name)).map((doc) => ({ title: titleOf(doc), from: meta(doc).from })),
 });
 
@@ -453,11 +483,11 @@ function viewerView(doc) {
 function scanView() {
   const saving = state.scan === 'saving';
   const corner = (position) => `<span style="position:absolute;${position};width:46px;height:46px;border:4px solid var(--gx-glass);border-radius:10px;opacity:.9"></span>`;
-  const paperHtml = scanPaper(monthDay(D0)).pages()[0];
+  const paperHtml = scanPaper(monthDay(D0), state.want).pages()[0];
   const action = saving
     ? `<div class="a-s" role="status" style="display:flex;align-items:center;gap:14px;height:64px;color:var(--gx-foreground)">${LAYER.ui.spinner()}Saving…</div>`
     : `<button class="a-btn prom" data-ax="gx-scan-shoot" data-t="shutter">${axi('camera', 24, 2.2)}Take the photo</button>`;
-  return `<div style="display:flex;flex-direction:column;align-items:center;gap:20px"><div style="position:relative;width:720px;height:440px;border-radius:24px;overflow:hidden;background:var(--gx-device);display:flex;align-items:center;justify-content:center" role="img" aria-label="The camera sees a receipt on the table"><div style="width:300px;padding:26px 24px;background:var(--gx-card);border-radius:6px;transform:rotate(-2deg);box-shadow:0 8px 24px rgba(0,0,0,.35)${saving ? ';outline:4px solid var(--gx-lavender)' : ''}">${paperHtml}</div>${corner('left:150px;top:34px;border-right:0;border-bottom:0')}${corner('right:150px;top:34px;border-left:0;border-bottom:0')}${corner('left:150px;bottom:34px;border-right:0;border-top:0')}${corner('right:150px;bottom:34px;border-left:0;border-top:0')}</div><p class="a-s" style="margin:0">Lay the paper flat, inside the corners.</p>${action}${saving ? '' : `<button class="a-btn" data-ax="gx-doc-add" data-t="doc-add">${axi('down', 22, 2.2)}Add a paper from your email</button>`}</div>`;
+  return `<div style="display:flex;flex-direction:column;align-items:center;gap:20px"><div style="position:relative;width:720px;height:440px;border-radius:24px;overflow:hidden;background:var(--gx-device);display:flex;align-items:center;justify-content:center" role="img" aria-label="The camera sees ${state.want ? SCAN_WANTS[state.want].sees : 'a receipt'} on the table"><div style="width:300px;padding:26px 24px;background:var(--gx-card);border-radius:6px;transform:rotate(-2deg);box-shadow:0 8px 24px rgba(0,0,0,.35)${saving ? ';outline:4px solid var(--gx-lavender)' : ''}">${paperHtml}</div>${corner('left:150px;top:34px;border-right:0;border-bottom:0')}${corner('right:150px;top:34px;border-left:0;border-bottom:0')}${corner('left:150px;bottom:34px;border-right:0;border-top:0')}${corner('right:150px;bottom:34px;border-left:0;border-top:0')}</div><p class="a-s" style="margin:0">Lay the paper flat, inside the corners.</p>${action}${saving ? '' : `<button class="a-btn" data-ax="gx-doc-add" data-t="doc-add">${axi('down', 22, 2.2)}Add a paper from your email</button>`}</div>`;
 }
 
 LAYER.view('documents', {
@@ -470,7 +500,7 @@ LAYER.view('documents', {
     state.picker = null;
   },
   header: () => {
-    if (state.scan) return { title: 'Scan a paper', back: ['Documents', 'gx-scan-cancel'], actions: [] };
+    if (state.scan) return { title: state.want ? SCAN_WANTS[state.want].title : 'Scan a paper', back: [state.want ? SCAN_WANTS[state.want].back : 'Documents', 'gx-scan-cancel'], actions: [] };
     const doc = state.open && docByName(state.open);
     if (doc) return { title: titleOf(doc), back: ['Documents', 'gx-doc-back'], actions: [] };
     if (state.picker) return { title: 'Choose a paper', back: ['Close', 'gx-doc-pick-cancel'], actions: [] };
@@ -484,7 +514,7 @@ LAYER.view('documents', {
     return listView();
   },
   state: () => {
-    if (state.scan) return 'Documents app: the camera is open to scan a paper. Margaret taps “Take the photo” (target shutter) herself.';
+    if (state.scan) return `Documents app: the camera is open to scan ${state.want ? SCAN_WANTS[state.want].sees : 'a paper'}. Margaret taps “Take the photo” (target shutter) herself.`;
     const doc = state.open && docByName(state.open);
     if (doc) {
       const paperMeta = meta(doc);
@@ -591,6 +621,7 @@ LAYER.act('doc-find', () => {
 
 function openScan() {
   state.scan = 'aim';
+  state.want = null;
   state.open = null;
   state.picker = null;
   S.view = 'documents';
@@ -598,26 +629,32 @@ function openScan() {
   X._key = null;
 }
 
-LAYER.act('scan', () => {
+LAYER.act('scan', (want) => {
   state.scan = 'aim';
+  state.want = SCAN_WANTS[want] ? want : null;
   state.open = null;
   X._key = null;
 });
 LAYER.act('scan-cancel', () => {
+  const want = state.want && SCAN_WANTS[state.want];
   state.scan = null;
+  state.want = null;
   X._key = null;
+  if (want) LAYER.open(want.view);
 });
 LAYER.act('scan-shoot', () => {
   if (state.scan !== 'aim') return false;
   state.scan = 'saving';
   setTimeout(() => {
     const when = monthDay(D0);
-    const name = `Scan · ${when}`;
+    const want = state.want;
+    const name = want ? SCAN_WANTS[want].name : `Scan · ${when}`;
     const unique = X.files.docs.some((doc) => doc.name === name) ? `${name} (${X.files.docs.filter((doc) => doc.name.startsWith(name)).length + 1})` : name;
     X.files.docs.unshift({ name: unique, sub: 'Scanned today', pages: 1 });
-    metas.set(unique, { ...scanPaper(when), seen: false, sharedWith: [] });
+    metas.set(unique, { ...scanPaper(when, want), seen: false, sharedWith: [] });
     readScanIfNeeded(X.files.docs[0]);
     state.scan = null;
+    state.want = null;
     X._key = null;
     LAYER.tell({ t: 'Saved to Documents' });
     G.axTell(`Margaret scanned a paper; it is saved first in Documents as “${unique}”.`, 'You scanned a paper.');

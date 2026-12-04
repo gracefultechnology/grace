@@ -142,7 +142,9 @@ function viewerView(index) {
   const all = photos();
   const photo = all[index];
   const nav = (step, label, icon, shown) => `<button class="nav" data-ax="gx-photo-step:${step}" aria-label="${label}"${shown ? '' : ' style="visibility:hidden"'}>${axi(icon, 30, 2.4)}</button>`;
-  const buttons = `<div class="a-btns" style="justify-content:center;gap:16px;margin:18px 0 0"><button class="a-btn" data-ax="gx-photo-share" data-t="photo-share">${axi('fwd', 22, 2.2)}Share</button><button class="a-btn warn" data-ax="gx-photo-delete" data-t="photo-delete">${axi('trash', 22, 2.2)}Delete</button></div>`;
+  const sender = senderOf(photo);
+  const call = callablePeople().includes(sender) ? `<button class="a-btn prom" data-ax="gx-photo-call:${esc(sender)}" data-t="photo-call">${axi('video', 22, 2.2)}Video call ${esc(sender)}</button>` : '';
+  const buttons = `<div class="a-btns" style="justify-content:center;gap:24px;margin:18px 0 0">${call}<button class="a-btn" data-ax="gx-photo-share" data-t="photo-share">${axi('fwd', 22, 2.2)}Share</button><button class="a-btn warn" data-ax="gx-photo-delete" data-t="photo-delete">${axi('trash', 22, 2.2)}Delete</button></div>`;
   const result = state.result && state.result.key === photo.k ? `<div class="lwait" role="status" style="justify-content:center;margin-top:14px"><span style="display:flex;color:var(--gx-ok)">${axi('check', 26, 2.6)}</span><span>${esc(state.result.text)}</span></div>` : '';
   return `<div style="display:flex;flex-direction:column;height:100%"><div class="a-view" style="flex:1;min-height:0;height:auto">${nav(-1, 'Previous photo', 'chevL', index > 0)}<div class="img" data-t="photo" style="position:relative;height:auto;max-height:100%;aspect-ratio:3/2" role="img" aria-label="${esc(tileLabel(photo))}">${PHOTO[photo.k]}${senderCapsule(photo)}</div>${nav(1, 'Next photo', 'chevR', index < all.length - 1)}</div>${result}${buttons}</div>`;
 }
@@ -166,9 +168,7 @@ LAYER.view('photos', {
     if (state.picker) return { title: 'Choose a photo', back: ['Close', 'gx-photo-pick-cancel'], actions: [] };
     const index = viewerIndex();
     if (index !== null) {
-      const sender = senderOf(photos()[index]);
-      const call = callablePeople().includes(sender) ? [{ t: `Video call ${sender}`, ic: 'video', prom: 1, k: `gx-photo-call:${sender}` }] : [];
-      return { title: `Photo ${index + 1} of ${photos().length}`, back: ['Photos', 'gx-photo-back'], actions: call };
+      return { title: `Photo ${index + 1} of ${photos().length}`, back: ['Photos', 'gx-photo-back'], actions: [] };
     }
     const canShow = library.state === 'read' && photos().length > 1;
     return { title: 'Photos', actions: canShow ? [{ t: 'Slideshow', ic: 'play', k: 'gx-slideshow' }] : [] };
@@ -190,7 +190,7 @@ LAYER.view('photos', {
     if (index !== null && !state.picker) {
       const photo = photos()[index];
       const sender = senderOf(photo);
-      return `Photos app: photo ${index + 1} of ${photos().length} is open full size (${photo.k}, ${photo.when}${sender ? `, from ${sender}` : ', her own'}). ${callablePeople().includes(sender) ? `Header button: Video call ${sender}. ` : ''}Under the photo: Share (photo-share) and Delete (photo-delete), which asks first.`;
+      return `Photos app: photo ${index + 1} of ${photos().length} is open full size (${photo.k}, ${photo.when}${sender ? `, from ${sender}` : ', her own'}). Under the photo: ${callablePeople().includes(sender) ? `Video call ${sender} (photo-call), ` : ''}Share (photo-share) and Delete (photo-delete), which asks first.`;
     }
     return `Photos app${state.picker ? ', choosing a photo to send to Grace' : ''}. Photos you can point at: ${photos().map((photo, position) => `fp-${position} = ${photo.k} (${photo.when}${photo.from ? `, ${photo.from}` : ''}${isNew(photo) ? ', new' : ''})`).join('; ') || 'none'}.`;
   },

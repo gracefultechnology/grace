@@ -9,6 +9,8 @@ const recentSites = [CHASE.id];
 const browserState = { active: null, scroll: 0 };
 const coSign = { askFirst: false, state: 'none', amount: AMOUNTS.statement, told: false, seenAnswer: false, lastPage: null };
 const patchedTurns = new WeakSet();
+const READBACK_CHIPS = ['Yes, that’s right', 'No, something’s wrong'];
+const keyboardTold = { password: false };
 const BILL_ORIGINS = { Email: 'the Chase email', Documents: 'the Chase statement' };
 const billOrigin = { view: null, source: null };
 
@@ -305,6 +307,22 @@ function backToBillOrigin(how) {
   G.render();
 }
 
+const scheduledWords = () => LAYER.need('chaseBill').scheduled();
+const paidOnChase = () => !!S.paid && onChase() && ['pay', 'review', 'done'].includes(S.page);
+
+function leavePaidPayment() {
+  const account = S.hist.indexOf('account');
+  const hist = account >= 0 ? S.hist.slice(0, account + 1) : ['newtab', 'account'];
+  Object.assign(S, { page: 'account', hist, hi: hist.length - 1, guide: null });
+  if (S.kb === 'site') G.closeKb();
+  G.render();
+}
+
+function refusePaidAgain() {
+  S.guide = null;
+  graceReply('[What Margaret just did on the page] Margaret tapped Submit payment again after Chase showed Payment scheduled.', `${scheduledWords()} Tap Back.`, { open: true });
+}
+
 function paintBillBack() {
   const back = document.querySelector('#bwin [data-b="back"]');
   const words = back && [...back.childNodes].reverse().find((node) => node.nodeType === Node.TEXT_NODE);
@@ -313,9 +331,12 @@ function paintBillBack() {
   if (words && words.textContent !== label) words.textContent = label;
   $('bwin').classList.toggle('gx-bill-first', onFirstBillPage());
   $('bwin').classList.toggle('gx-bill-flow', inBillFlow());
+  $('bwin').classList.toggle('gx-chase-paid', paidOnChase());
   if (billOrigin.view && S.view !== 'browser') billOrigin.view = null;
 }
 
+LAYER.takeover('#bwin.gx-chase-paid [data-b="back"]', leavePaidPayment);
+LAYER.takeover('#bwin.gx-chase-paid #pg [data-t="submit"]', refusePaidAgain);
 LAYER.takeover('#bwin.gx-bill-first [data-b="back"]', () => backToBillOrigin('tapped Back'));
 LAYER.takeover('#bwin.gx-bill-flow [data-b="closebrowser"]', () => backToBillOrigin('closed the browser'));
 
@@ -325,6 +346,7 @@ LAYER.hook('axRender', (original) => () => {
   patchLastTurn();
   trackPayment();
   paintBillBack();
+  followKeyboard();
 });
 
 LAYER.apply('say', (value, out) => {
@@ -340,7 +362,7 @@ LAYER.protect(() => S.view === 'browser' && (['pay', 'review'].includes(S.page) 
 LAYER.rule('browser', 'You never tap a website’s final button (Submit payment, Place order, Book appointment, Submit application). Read the site’s own summary back, ask “Does this all look right?”, and only after her yes point at that button with kind "instruction".');
 LAYER.rule('browser', 'If she says something is wrong on Chase’s review page, say “Nothing has been paid.” and tell her to tap Edit, next to Submit payment.');
 LAYER.rule('browser', 'When [Screen now] says Susan’s OK is needed, never point at Submit payment: say you are waiting for Susan.');
-LAYER.rule('browser', `If the payment is already scheduled and she asks to pay again, say “A payment of $84.20 is already scheduled for ${LAYER.need('chaseBill').bill.due}. You don’t need to pay again.”`);
+LAYER.rule('browser', 'If the payment is already scheduled and she asks to pay again, say “A payment of $84.20 is scheduled for today, confirmation 4F7K-22Q. You don’t need to pay again.” Never call a scheduled payment paid.');
 LAYER.rule('browser', 'This tablet can’t make phone calls. When a website shows a phone number, say the number so she can call from her phone.');
 LAYER.rule('browser', 'Margaret may also open Social Security’s website, ssa.gov, herself from Benefits. There you never type her Social Security number and never submit; she types it and taps Submit application herself.');
 
@@ -355,19 +377,34 @@ const chaseDue = () => {
 function chaseStep() {
   const site = S.site;
   switch (S.page) {
-    case 'signin': return site.password ? ['signin', 'Tap Sign in.'] : ['password', 'Tap the password box, then type your password.'];
+    case 'signin': return site.password ? ['signin', 'Tap Sign in.'] : ['password', fillsChase() ? 'Tap the password box, then tap Fill my saved password.' : 'Tap the password box, then type your password.'];
     case 'account': return ['paycard', 'You’re signed in. Tap Pay card.'];
     case 'pay':
       if (!site.amount) return ['amount', `Tap Statement balance, ${AMOUNTS.statement}.`];
-      if (!site.date) return ['date', `Now tap Payment date and type today’s date, ${todayTyped()}.`];
+      if (!site.date) return ['date', 'Now tap Payment date, then tap Fill today’s date.'];
       return ['continue', 'Tap Continue. You’ll see it before anything is paid.'];
-    case 'review': return ['summary', `Chase will pay ${amountNow()} from Checking ••4821 on ${site.date}, with no fee. Does this all look right?`, ['Yes', 'Something’s wrong']];
+    case 'review':
+      if (S.paid) return [null, `${scheduledWords()} Tap Back.`];
+      return ['summary', `Chase will pay ${amountNow()} from Checking ••4821 ${spokenDate(site.date)}, with no fee. Does this all look right?`, READBACK_CHIPS];
     case 'done': return ['confirmation', 'Chase says your payment is scheduled.'];
     default: return null;
   }
 }
 
+const fillsChase = () => !!(LAYER.need('passwords') && LAYER.need('passwords').fillsChase());
+
+function spokenDate(typed) {
+  const [month, day, year] = String(typed || '').split('/').map(Number);
+  if (!year) return `on ${typed}`;
+  const date = new Date(year, month - 1, day);
+  return `${G.sameD(date, G.D0) ? 'today, ' : 'on '}${G.dLong(date)}`;
+}
+
 function guideChase(target, text) {
+  if (!target) {
+    S.guide = null;
+    return;
+  }
   const tap = /^(?:.*?\.\s)?(?:Now )?tap ([^,.]+)/i.exec(text);
   S.guide = { target, kind: tap ? 'instruction' : 'point', title: tap ? `Tap ${tap[1]}` : '', detail: '', scrollUntil: Date.now() + 20000 };
 }
@@ -388,6 +425,10 @@ LAYER.canned((lower) => {
 
 LAYER.canned((lower) => {
   if (!onChase() || S.page !== 'review' || coSign.state === 'asked') return null;
+  if (S.paid) {
+    S.guide = null;
+    return /\b(yes|yeah|yep|pay|submit|looks right|that.?s right)\b/.test(lower) ? `${scheduledWords()} Tap Back.` : null;
+  }
   if (/^\s*(yes|yeah|yep|it does|looks right|that.?s right)\b/.test(lower)) {
     S.guide = { target: 'submit', kind: 'instruction', title: 'Tap Submit payment', detail: '', scrollUntil: Date.now() + 20000 };
     return 'Tap Submit payment. This sends the payment.';
@@ -398,6 +439,51 @@ LAYER.canned((lower) => {
   }
   return null;
 });
+
+const dateFillOffered = () => onChase() && S.page === 'pay' && S.kb === 'site' && S.kbField === 'date';
+const passwordBoxOpen = () => onChase() && S.page === 'signin' && S.kb === 'site' && S.kbField === 'password' && !S.site.password && fillsChase();
+
+LAYER.overlay('chase-date-fill', () => {
+  if (!dateFillOffered()) return '';
+  const keyboard = $('kb');
+  return `<button class="a-btn prom" data-gx-date-fill style="position:absolute;right:32px;bottom:${(keyboard ? keyboard.offsetHeight : 320) + 16}px;z-index:1;height:64px">${axi('cal', 22, 2.2)}Fill today’s date</button>`;
+});
+
+addEventListener('pointerdown', (event) => {
+  if (!event.target.closest || !event.target.closest('[data-gx-date-fill]') || !dateFillOffered()) return;
+  event.preventDefault();
+  event.stopPropagation();
+  S.site.date = todayTyped();
+  G.closeKb();
+  S.guide = { target: 'continue', kind: 'instruction', title: 'Tap Continue', detail: '', scrollUntil: Date.now() + 20000 };
+  graceReply(`[What Margaret just did on the page] Margaret tapped Fill today’s date. The Payment date box now says ${todayTyped()}.`, 'Today’s date is in. Tap Continue. You’ll see it before anything is paid.');
+  G.render();
+}, true);
+
+function followKeyboard() {
+  if (!passwordBoxOpen()) keyboardTold.password = false;
+  else if (!keyboardTold.password) {
+    keyboardTold.password = true;
+    queueMicrotask(() => {
+      if (passwordBoxOpen()) graceReply('[What Margaret just did on the page] Margaret tapped the password box.', 'Tap Fill my saved password.');
+    });
+  }
+}
+
+const FILL_TIPS = {
+  date: { offered: () => onChase() && S.page === 'pay' && !S.site.date, before: 'Tap Payment date', typing: 'Tap the Fill today’s date button' },
+  password: { offered: () => onChase() && S.page === 'signin' && !S.site.password && fillsChase(), before: 'Tap the password box', typing: 'Tap Fill my saved password' },
+};
+
+function paintFillTip() {
+  const tip = S.guide && FILL_TIPS[S.guide.target];
+  const words = $('ov').querySelector('.glab .t');
+  if (!tip || !words || !tip.offered()) return;
+  const text = S.kb === 'site' && S.kbField === S.guide.target ? tip.typing : tip.before;
+  if (words.textContent !== text) words.textContent = text;
+}
+
+new MutationObserver(paintFillTip).observe($('ov'), { childList: true, subtree: true });
 
 function paintChaseDue() {
   if (S.view !== 'browser' || S.page !== 'account' || activePage()) return;
