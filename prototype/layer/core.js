@@ -48,11 +48,13 @@
   const SCENARIO_ORDER = ['Susan calls', 'Pills are due', 'The car is coming', 'Groceries arrive', 'Benefits needs a paper', 'Susan adds a reminder', 'A service isn’t set up', 'Margaret smells gas'];
   const ASK_SETUP = 'Ask Susan to set this up';
   const ASK_SETUP_MS = 1400;
+  const SETUP_LINES = { delivery: 'Susan can connect your grocery store and pharmacy.', services: 'Susan can connect the people who fix things at home.', rides: 'Susan can connect a ride service.', video: 'Susan can turn on video calling from her phone.', videos: 'Susan can connect your videos.', music: 'Susan can connect your radio stations.' };
   const HOME = { street: '48 Elm Street', town: 'Springfield', line: '48 Elm Street, Springfield' };
   const WEEKDAY = /\b(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\b/;
   const NOTICE_EDGE = 24;
   const NOTICE_GAP = 16;
   const UNDO_MS = 10000;
+  const RECENT_ADD_MS = 120000;
   const OPENERS = {
     video: { text: 'Who would you like to call?', chips: ['Video call Susan'] },
     reminders: { text: 'What should I remind you about?', chips: ['Add a reminder', 'What’s left today?'] },
@@ -76,6 +78,7 @@
   const TEXT_STEPS = ['Smaller', 'Normal', 'Larger', 'Largest'];
   const TEXT_WORDS = /\b(text|words?|letters|print|font|writing)\b/;
   const DEVICE_ASKS = [
+    { asks: /\b(can[’']?t see|cannot see|too small|hard to (read|see))\b/, run: () => withChips(stepText(1).replace('The words are bigger now.', 'I’ve made the words bigger.'), ['Video call Susan']) },
     { asks: /\b(louder|turn (it|the volume|the sound) up|turn up the (volume|sound)|volume up|can[’']?t hear)\b/, run: () => stepVolume(1) },
     { asks: /\b(softer|quieter|turn (it|the volume|the sound) down|turn down the (volume|sound)|volume down|too loud)\b/, run: () => stepVolume(-1) },
     { asks: (lower) => /\b(bigger|larger)\b/.test(lower) && (TEXT_WORDS.test(lower) || /^\W*(make it |a bit |even )?(bigger|larger)\W*$/.test(lower)), run: () => stepText(1) },
@@ -112,6 +115,7 @@
   const closedNotices = new Set();
   const heldTells = [];
   const undo = { notice: null, at: 0 };
+  const lastUndo = { key: '', at: 0 };
   const cutOff = { g: null, text: '', chips: null, at: -1 };
   const screenGreetings = new WeakMap();
   const RESUMED = 'Where we left off: ';
@@ -181,15 +185,16 @@
     quietLine: (text, icon) => `<div class="lwait"><span class="gx-quiet-mark">${axi(icon || 'users', 26, 2)}</span><span>${esc(text)}</span></div>`,
     spinner: () => '<span class="lspin"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" aria-hidden="true" style="color:var(--gx-lavender)"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-opacity=".25" stroke-width="3"/><path d="M12 3a9 9 0 0 1 9 9" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg></span>',
     pendingLine: (text) => `<div class="lwait">${ui.spinner()}<span>${esc(text)}</span></div>`,
-    notSetUpCard: (context, art = '') => ({ status: 'Not set up', off: true, body: `<div class="lwait gx-setup-row"><span class="gx-quiet-mark">${axi('gear', 22, 2)}</span><span>${esc(ASK_SETUP)}</span></div>`, art }),
-    notSetUpPage: (icon) => `<div class="gx-empty"><span class="gx-empty-art">${axi(icon, 44, 2)}</span><h2 class="a-h">Not set up</h2>${askSetupAction(S.view, icon)}</div>`,
+    notSetUpCard: (context, art = '', ghost = art ? '' : ui.ghost(false, 1)) => ({ status: 'Not set up', off: true, body: `${ghost}<div class="lwait gx-setup-row"><span class="gx-quiet-mark">${axi('gear', 22, 2)}</span><span>${esc(ASK_SETUP)}</span></div>`, art }),
+    empty: ({ icon, tone, title, line, action }) => `<div class="gx-empty"><span class="gx-empty-art${tone === 'warn' ? ' gx-empty-warn' : ''}">${axi(icon, 44, 2)}</span><h2 class="a-h">${esc(title)}</h2><p class="a-s gx-empty-line">${esc(line)}</p>${action ? `<div class="gx-empty-act">${action}</div>` : ''}</div>`,
+    notSetUpPage: (icon) => ui.empty({ icon, title: `${titleOfCard(S.view)} ${/s$/.test(titleOfCard(S.view)) ? 'aren’t' : 'isn’t'} set up yet`, line: SETUP_LINES[S.view] || 'Susan can set this up from her phone.', action: askSetupAction(S.view, icon) }),
     needsInternet: (what) => `<div class="webnote gx-webnote" role="status"><span class="wi">${axi('wifi', 34, 2.2)}</span><h2>${X.cause === 'inet' ? 'Connected, but no internet' : 'Not connected to the internet'}</h2><p>${esc(what || 'This needs the internet.')}</p><button class="a-btn prom" data-ax="fixwifi">${X.cause === 'inet' ? 'Get help' : 'Connect'}</button></div>`,
   };
 
   function askSetupAction(area, icon) {
     const asked = setupAsks.get(area);
     if (asked === 'sending') return ui.pendingLine('Sending to Susan…');
-    if (asked === 'delivered') return ui.quietLine('Susan has your message', 'check');
+    if (asked === 'delivered') return ui.quietLine('Susan’s phone has it', 'check');
     const failed = asked === 'failed' ? '<p class="a-s">Couldn’t reach Susan. Check the internet, then try again.</p>' : '';
     return `${failed}<button class="a-btn prom" data-ax="gx-ask-setup:${esc(area)}:${esc(icon)}" data-t="ask-setup">${esc(ASK_SETUP)}</button>`;
   }
@@ -351,6 +356,8 @@
   function saidAs(text) {
     const lower = text.trim().toLowerCase();
     if (SAID_AS.has(lower)) return SAID_AS.get(lower);
+    if (/\balready (took|taken|had|drank) (them|it|my|the)\b/.test(lower)) return 'I took them';
+    if (/\balready did (it|that)\b/.test(lower)) return 'I did it';
     if (MARKED_DONE.test(lower) && !/^\s*(did|have|has|was|is|when)\b/.test(lower) && !/\bi did it\b/.test(lower)) return `I did it: ${text}`;
     return text;
   }
@@ -420,6 +427,44 @@
     return 'Tap a photo, then tap Share.';
   }
 
+  function goBack() {
+    const back = $('ahdr').querySelector('[aria-label="Back"]');
+    if (back && S.view !== 'home') back.click();
+    else if (S.view !== 'home') {
+      S.view = 'home';
+      G.render();
+    }
+  }
+
+  function recoveryAnswer(lower) {
+    if (/\bwhat (do i do|now|next|should i do)\b|\bwhat do i do now\b/.test(lower)) return greeting() || (S.view === 'home' ? 'Tap a card to open it, or tell me what you need.' : 'Tell me what you’d like to do here.');
+    if (/^\W*(never ?mind|cancel( that| it)?|stop( that| it)?|forget it)\W*$/.test(lower)) {
+      X.guide = null;
+      return 'All right, I’ve stopped.';
+    }
+    if (/^\W*(please )?(go back|back|take me back)( please)?\W*$/.test(lower)) {
+      queueMicrotask(goBack);
+      return S.view === 'home' ? 'You’re on Home.' : 'Going back.';
+    }
+    if (/\b(take (that|it) off|undo( that| it)?|oops|i made a mistake|that(’|')?s wrong)\b/.test(lower)) {
+      const [key, value] = `${lastUndo.key}:`.split(/:(.*)/);
+      const handler = Date.now() - lastUndo.at < RECENT_ADD_MS && acts.get(key);
+      if (!handler) return 'That’s all right. Tell me what you’d like to change.';
+      lastUndo.key = '';
+      queueMicrotask(() => {
+        guarded('undo by voice', () => handler(value.replace(/:$/, '')));
+        if (X.ntc && (X.ntc.b || []).some(([label]) => label === 'Undo')) X.ntc = null;
+        G.render();
+      });
+      return /back-on-list|remember-undo/.test(key) ? 'I’ve put it back.' : 'Taken off.';
+    }
+    if (/^\W*(not now|later|maybe later|remind me later)\W*$/.test(lower) && applies.has('reminder')) {
+      const [said] = guarded('later by voice', () => applies.get('reminder')({ later: true }, {}), []) || [];
+      if (said) return `All right. ${said.replace(/^Asks again/, 'I’ll ask again')}.`;
+    }
+    return null;
+  }
+
   function passwordAnswer(lower) {
     const vault = provided.get('passwords');
     const id = /\bpasswords?\b/.test(lower) && vault && vault.siteIn ? vault.siteIn(lower) : null;
@@ -476,6 +521,7 @@
     const withUndo = !!shown && (shown.b || []).some(([label]) => label === 'Undo');
     undo.notice = withUndo ? shown : null;
     undo.at = Date.now();
+    if (withUndo) Object.assign(lastUndo, { key: String(shown.b.find(([label]) => label === 'Undo')[1]), at: undo.at });
     plainNotice(shown, withUndo ? UNDO_MS : ms);
   }
 
@@ -566,6 +612,7 @@
   function grace(text, chips) {
     if (!S.open) {
       G.openGrace();
+      if (S.view !== 'home') G.setExpanded(false, true);
       if (/^Welcome back/.test((S.log[S.log.length - 1] || {}).text || '')) S.log.pop();
     }
     const entry = { user: null, note: null, text };
@@ -941,7 +988,18 @@
     ].join('\n');
   }
 
+  function graceWaitingOnHer() {
+    return S.open && !!((S.g && S.g.chips && S.g.chips.length) || X.guide);
+  }
+
+  function inLiveCall() {
+    const calling = provided.get('calling');
+    const current = calling && calling.state().call;
+    return !!current && current.phase === 'live' && !current.minimised;
+  }
+
   function waitingNotice() {
+    if (graceWaitingOnHer()) return null;
     for (const entry of notices) {
       if (entry.owner && isShowing(entry.owner)) continue;
       const shown = guarded(`notice ${entry.id}`, () => entry.when(), null);
@@ -956,8 +1014,12 @@
   }
 
   function noticeHtml(shown, still) {
+    if (inLiveCall() && shown.l) {
+      const strip = `${shown.t.replace(/ (is|are) due$/, '')} · ${shown.l.charAt(0).toLowerCase()}${shown.l.slice(1)}`;
+      return `<div class="ntc gx-slim${still ? ' still' : ''}" role="status" style="bottom:24px"><span class="ni">${shown.i || axi('bell', 30, 2.2)}</span><span class="nt"><b>${esc(strip)}</b></span></div>`;
+    }
     const buttons = (shown.b || []).map(([label, key, primary]) => `<button class="nb${primary ? ' p' : ''}" data-ax="${esc(key)}">${esc(label)}</button>`).join('');
-    return `<div class="ntc${still ? ' still' : ''}" role="${shown.c === 'err' ? 'alert' : 'status'}" style="bottom:24px"><span class="ni ${shown.c || ''}">${shown.i || axi('bell', 30, 2.2)}</span><span class="nt"><b>${esc(shown.t)}</b>${shown.l ? `<span>${esc(shown.l)}</span>` : ''}</span>${buttons}${shown.x === 'none' ? '' : `<button class="nx" data-ax="${esc(shown.x || 'gx-notice-close')}" aria-label="Close">${axi('x', 26, 2.2)}</button>`}</div>`;
+    return `<div class="ntc gx-ntc${still ? ' still' : ''}" role="${shown.c === 'err' ? 'alert' : 'status'}" style="bottom:24px"><span class="ni ${shown.c || ''}">${shown.i || axi('bell', 30, 2.2)}</span><span class="nt"><b>${esc(shown.t)}</b>${shown.l ? `<span>${esc(shown.l)}</span>` : ''}</span>${buttons}${shown.x === 'none' ? '' : `<button class="nx" data-ax="${esc(shown.x || 'gx-notice-close')}" aria-label="Close">${axi('x', 26, 2.2)}</button>`}</div>`;
   }
 
   function installHooks() {
@@ -977,6 +1039,7 @@
     hook('hmReset', (original) => () => {
       const compactChanged = lastCompact !== null && lastCompact !== HM.cmp;
       const keep = compactChanged ? nearestPage(HM.shift, G.hmp()) : HM.page;
+      if (lastCompact !== HM.cmp) paintCards();
       lastCompact = HM.cmp;
       original();
       const shifts = G.hmp();
@@ -996,6 +1059,7 @@
       if (current) {
         const header = current.header ? guarded(`header ${S.view}`, () => current.header(), {}) : {};
         G.hdr(header.title || current.title, { icon: current.icon, ...header });
+        $('ahdr').querySelector('.apx')?.setAttribute('aria-label', `Close ${current.title}`);
         if (!X.online && current.needsInternet) return ui.needsInternet(current.needsInternet);
         return guarded(`view ${S.view}`, () => current.render(), ui.notSetUpPage(current.icon));
       }
@@ -1015,19 +1079,12 @@
       const previousKey = X._nk;
       original();
       const banner = $('axBan');
-      if (X.sleep) return;
-      if (activeSheet()) {
-        banner.innerHTML = '';
-        X._nk = '';
-        return;
-      }
-      if (banner.innerHTML && viewSaysOffline()) {
+      if (!X.sleep && (activeSheet() || (banner.innerHTML && viewSaysOffline()))) {
         banner.innerHTML = '';
         X._nk = '';
       }
-      if (!banner.innerHTML) {
-        const shown = waitingNotice();
-        if (!shown) return;
+      const shown = !X.sleep && !activeSheet() && !banner.innerHTML && waitingNotice();
+      if (shown) {
         banner.innerHTML = noticeHtml(shown, previousKey === shown.t);
         X._nk = shown.t;
       }
@@ -1078,7 +1135,9 @@
         queueMicrotask(() => pointAtNamed(said));
         return followUp(said);
       }
-      return calendarTruth(original(text)).replace(CANNED_FALLBACK, 'Tell me a little more, and I’ll help.');
+      const plain = calendarTruth(original(text));
+      const recovered = plain.search(CANNED_FALLBACK) >= 0 && !event ? recoveryAnswer(asked.toLowerCase()) : null;
+      return recovered || plain.replace(CANNED_FALLBACK, 'Tell me a little more, and I’ll help.');
     });
   }
 
@@ -1128,7 +1187,7 @@
   function start() {
     const coreStyle = document.createElement('style');
     coreStyle.id = 'gx-core';
-    coreStyle.textContent = '#home .gx-card .gx-body .lwait:not(:has(.lspin)){padding:0 2px;background:none;box-shadow:none;border-radius:0;color:var(--gx-muted-foreground)}#home .gx-card .gx-body .lwait .gx-grace-mark,#home .gx-card .gx-body .lwait .gx-quiet-mark{color:var(--gx-muted-foreground)}#home .gx-card .gx-body .lwait .gx-grace-mark svg,#home .gx-card .gx-body .lwait .gx-quiet-mark svg{width:22px;height:22px}.glab.anch.gx-flip{left:auto!important;right:calc(100% + 22px)}.glab.anch.gx-flip .lbo{transform:none;left:0!important}#home .gx-card .st{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#home .gx-card.gx-off .gx-art{opacity:.4}#home .gx-card .gx-off-pic{position:absolute;top:0;right:0;opacity:.4}#home .gx-card .gx-setup-row{flex:none}#home .gx-card .gx-body>.gx-setup-row{order:1;margin-top:auto}#home.gx-noticed #hPager{visibility:hidden}#awin #ahdr.gx-solid{background:var(--gx-background)!important}#gwin .sedge i{-webkit-backdrop-filter:none;backdrop-filter:none}#gwin:not(.exp) #msgs{-webkit-mask-image:linear-gradient(to bottom,transparent 0,transparent 88px,#000 104px);mask-image:linear-gradient(to bottom,transparent 0,transparent 88px,#000 104px)}';
+    coreStyle.textContent = '#home .gx-card .gx-body .lwait:not(:has(.lspin)),#home .lc[data-app="Files"] .lwait:not(:has(.lspin)){padding:0 2px;background:none;box-shadow:none;border-radius:0;color:var(--gx-muted-foreground)}#home .gx-card .gx-body .lwait .gx-grace-mark,#home .gx-card .gx-body .lwait .gx-quiet-mark,#home .lc[data-app="Files"] .lwait .gx-quiet-mark{color:var(--gx-muted-foreground)}#home .gx-card .gx-body .lwait .gx-grace-mark svg,#home .gx-card .gx-body .lwait .gx-quiet-mark svg{width:22px;height:22px}.glab.anch.gx-flip{left:auto!important;right:calc(100% + 22px)}.glab.anch.gx-flip .lbo{transform:none;left:0!important}#home .gx-card .st{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#home .gx-card.gx-off .gx-art{opacity:.4}#home .gx-card .gx-off-pic{position:absolute;top:0;right:0;opacity:.4}#home .gx-card .gx-setup-row{flex:none}#home .gx-card .gx-body>.gx-setup-row{order:1;margin-top:auto}#home.gx-noticed #hPager{visibility:hidden}#axBan .ntc.gx-ntc .nb{min-height:64px}#axBan .ntc.gx-slim{padding:6px 20px 6px 8px;min-height:0}#axBan .ntc.gx-slim .ni{width:40px;height:40px}#axBan .ntc.gx-slim .ni svg{width:22px;height:22px}#axBan .ntc.gx-slim .nt b{font-size:20px}#apg .gx-empty{padding-top:120px}#apg .gx-empty .gx-empty-line{margin:0;max-width:560px}#apg .gx-empty .gx-empty-act{display:flex;flex-direction:column;align-items:center;gap:12px;margin-top:16px;width:100%}#apg .gx-empty .gx-empty-act>.a-btn{width:var(--gx-action-w);max-width:100%;justify-content:center;margin:0}#awin #ahdr.gx-solid{background:var(--gx-background)!important}#gwin .sedge i{-webkit-backdrop-filter:none;backdrop-filter:none}#gwin:not(.exp) #msgs{-webkit-mask-image:linear-gradient(to bottom,transparent 0,transparent 88px,#000 104px);mask-image:linear-gradient(to bottom,transparent 0,transparent 88px,#000 104px)}';
     document.head.appendChild(coreStyle);
     S.log.forEach((entry) => {
       entry.text = calendarTruth(entry.text);
@@ -1144,6 +1203,8 @@
       if (event.target === $('gwin')) keepGuideAboveDock();
     });
     document.addEventListener('pointerdown', dropUndoAfterTap, true);
+    document.addEventListener('animationend', liftNotice, true);
+    document.addEventListener('transitionend', liftNotice, true);
     $('apg').addEventListener('scroll', paintHeader, { passive: true });
     document.addEventListener('click', answerOfflineHere, true);
     document.addEventListener('keydown', answerOfflineHere, true);
@@ -1215,6 +1276,7 @@
     rule: (scope, text) => rules.push({ scope, text }),
     apply: (field, handler) => applies.set(field, handler),
     canned: (answer, { events = false } = {}) => cannedAnswers.push({ answer, events }),
+    justAdded: (key) => Object.assign(lastUndo, { key, at: Date.now() }),
     grace,
     scenario: (label, run) => scenarios.push({ label, run }),
     states: (name, buttons) => stateGroups.push({ name, buttons }),
@@ -1226,6 +1288,7 @@
     },
     settings: (name, spec) => settingsPages.push({ name, icon: 'gear', ...spec }),
     settingsAddition: (page, render) => settingsAdditions.push({ page, render }),
+    setupAsked: (area) => setupAsks.get(area) === 'delivered',
     provide: (name, api) => provided.set(name, api),
     need: (name) => provided.get(name),
     hook,

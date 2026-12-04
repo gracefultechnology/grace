@@ -129,7 +129,6 @@ function placeholderGrid() {
   return `<div class="a-s" role="status" style="display:flex;align-items:center;gap:14px;margin-bottom:18px;color:var(--gx-foreground)">${LAYER.ui.spinner()}Opening your photos…</div><div style="display:grid;grid-template-columns:repeat(3,1fr);gap:14px" aria-hidden="true">${tiles}</div>`;
 }
 
-const emptyPage = (icon, title, line, button) => `<div class="gx-empty"><span class="gx-empty-art">${axi(icon, 44, 2)}</span><h2 class="a-h">${esc(title)}</h2>${line ? `<p class="a-s">${esc(line)}</p>` : ''}${button || ''}</div>`;
 
 function senderCapsule(photo) {
   const sender = senderOf(photo);
@@ -175,8 +174,8 @@ LAYER.view('photos', {
   },
   render: () => {
     if (library.state === 'reading') return placeholderGrid();
-    if (library.state === 'failed') return emptyPage('image', 'Couldn’t open your photos', '', '<button class="a-btn prom" data-ax="gx-photos-retry" style="margin-top:12px">' + axi('retry', 22, 2.2) + 'Try again</button>');
-    if (!photos().length) return emptyPage('image', 'No photos yet', 'Photos your family sends will appear here.');
+    if (library.state === 'failed') return LAYER.ui.empty({ icon: 'image', tone: 'warn', title: 'Couldn’t open your photos', line: 'Your photos are safe. Try again in a moment.', action: `<button class="a-btn prom" data-ax="gx-photos-retry">${axi('retry', 22, 2.2)}Try again</button>` });
+    if (!photos().length) return LAYER.ui.empty({ icon: 'image', title: 'No photos yet', line: 'Photos your family sends will appear here.' });
     if (state.slide !== null) return slideView();
     const index = state.picker ? null : viewerIndex();
     if (index !== null) return viewerView(index);
@@ -415,13 +414,9 @@ LAYER.canned((lower) => {
   const fresh = photos().filter(isNew);
   const senders = [...new Set(fresh.map(senderOf))];
   const news = fresh.length ? ` ${senders.join(' and ')} sent ${fresh.length === 1 ? 'a new one' : `${fresh.length} new ones`} this week.` : '';
-  if (/\b(show|see|open|look at)\b/.test(lower)) {
-    stopSlideshow();
-    state.picker = null;
-    X.files.view = null;
-    LAYER.open('photos');
-    return `Here are your photos.${news}`;
-  }
-  if (!fresh.length) return 'Your photos are in Photos, on the third page of Home.';
-  return `${senders.join(' and ')} sent ${fresh.length === 1 ? 'a new photo' : `${fresh.length} new photos`}. They’re in Photos, on the third page of Home.`;
+  stopSlideshow();
+  state.picker = null;
+  X.files.view = null;
+  LAYER.open('photos');
+  return `Here are your photos.${news}`;
 });

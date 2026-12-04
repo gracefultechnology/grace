@@ -770,7 +770,7 @@ function nowLines() {
   const followed = new Set(phone.needs.filter((need) => need.follows && !need.answered && !phone.dismissed.has(need.id)).map((need) => need.follows));
   NOW_SOURCES.filter((source) => !followed.has(source)).forEach((source) => fromSource(source).forEach((entry) => lines.push({ ...entry, source: source.replace(/^now:/, 'needs:') })));
   const chase = LAYER.need('chaseCoSign');
-  const paid = chase && chase.state() === 'none' && chase.paid();
+  const paid = chase && chase.paid && chase.state() === 'none' && chase.paid();
   if (paid) lines.push({ icon: 'file', title: 'Chase bill', detail: `Scheduled ${paid.amount} · Confirmation ${paid.reference}` });
   return lines;
 }

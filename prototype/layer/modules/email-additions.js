@@ -234,7 +234,11 @@ LAYER.hook('axRender', (original) => () => {
   });
 });
 
-const WRITE_TO = /^\s*(?:text|message|tell|write(?: to)?|email)\s+(susan|david|lily)\b[\s,:]*(?:that\s+)?(.*)$/i;
+const WRITE_TO = [
+  /^\s*(?:please\s+)?(?:send|write)\s+(?:to\s+)?(susan|david|lily)\s+(?:a|an)\s+(?:message|email|note)\b[\s,:]*(?:(?:that|saying)\s+)?(.*)$/i,
+  /^\s*(?:please\s+)?(?:send|write)\s+(?:a|an)\s+(?:message|email|note)\s+to\s+(susan|david|lily)\b[\s,:]*(?:(?:that|saying)\s+)?(.*)$/i,
+  /^\s*(?:please\s+)?(?:text|message|tell|write(?: to)?|email)\s+(susan|david|lily)\b[\s,:]*(?:that\s+)?(.*)$/i,
+];
 const RECIPIENT_PRONOUNS = { Susan: 'she', Lily: 'she', David: 'he' };
 const OBJECT_ENDS = /^(?:[.,!?;]|$|\s+(?:on|at|in|soon|today|tomorrow|tonight|this|next|again|too|so|very|and|a lot|lots|sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b)/i;
 
@@ -248,7 +252,7 @@ function toRecipient(said, name) {
     .replace(new RegExp(`\\b${pronoun}\\b`, 'gi'), 'you')
     .replace(new RegExp(`\\b${object}self\\b`, 'gi'), 'yourself')
     .replace(new RegExp(`\\b${object}\\b(?=(.*))`, 'gi'), (word, rest) => (pronoun === 'he' || OBJECT_ENDS.test(rest) ? 'you' : 'your'))
-    .replace(pronoun === 'he' ? /\bhis\b/gi : /^$/, 'your');
+    .replace(pronoun === 'he' ? /\bhis\b/gi : /(?!)/, 'your');
 }
 
 LAYER.canned((lower) => {
@@ -259,7 +263,7 @@ LAYER.canned((lower) => {
 });
 
 LAYER.canned((lower, text) => {
-  const found = WRITE_TO.exec(text);
+  const found = WRITE_TO.map((pattern) => pattern.exec(text)).find(Boolean);
   if (!found) return null;
   const name = found[1][0].toUpperCase() + found[1].slice(1).toLowerCase();
   const said = toRecipient(found[2].trim().replace(/^i\b/, 'I').replace(/\bi\b/g, 'I'), name);

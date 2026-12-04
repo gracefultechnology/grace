@@ -729,7 +729,9 @@ function setDraft(form) {
 
 function addDraft() {
   const form = R.draft.form;
+  remember('add');
   const plan = savePlan(form, 'Margaret');
+  LAYER.justAdded('gx-rem-undo');
   R.draft = null;
   R.draftAsks = null;
   if (S.view === 'reminders') X.guide = { target: `rem-plan-${plan.id}`, kind: 'confirm' };

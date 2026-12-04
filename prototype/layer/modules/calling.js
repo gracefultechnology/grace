@@ -20,6 +20,9 @@ const RING_FOR_MS = 30000;
 const ANSWER_AFTER_MS = 3200;
 const NO_ANSWER_AFTER_MS = 9000;
 const DELIVERED_AFTER_MS = 1200;
+const QUIET_FROM = 22 * 60;
+const QUIET_UNTIL = 7 * 60;
+const VISIT_AFTER_QUIET = 10 * 60;
 const JOIN_AFTER_MS = 2600;
 const COUNTDOWN_SECONDS = 6;
 const POINTER_FADES_AFTER_MS = 3000;
@@ -216,8 +219,8 @@ function place(name) {
   freshCall({ phase: 'calling', direction: 'out', who: name });
   holdReadBack();
   if (S.open) G.hideGrace();
-  later(DELIVERED_AFTER_MS, () => {
-    calling.call.phase = 'ringing';
+  if (answersOnCompanion(name)) later(DELIVERED_AFTER_MS, () => {
+    if (calling.call.phase === 'calling') calling.call.phase = 'ringing';
   });
   if (AWAY.includes(name) || answersOnCompanion(name)) later(answersOnCompanion(name) ? RING_FOR_MS : NO_ANSWER_AFTER_MS, () => {
     if (calling.call.phase !== 'live') calling.call.phase = 'unanswered';
@@ -501,7 +504,7 @@ function pointAt(element, tapped, spot) {
   const name = calling.share.by;
   const tag = tapped === 'refused' ? 'Only you can tap this' : calling.share.control ? `${name} is tapping` : name;
   const selector = !element ? null : element.dataset.t ? `[data-t="${element.dataset.t}"]` : element.dataset.app ? `#home .hgrid > .lc[data-app="${element.dataset.app}"]` : null;
-  calling.pointer = { x, y, tag, tapped: !!tapped, element, selector, serial: (calling.pointer ? calling.pointer.serial : 0) + 1 };
+  calling.pointer = { x, y, tag, tapped: !!tapped, refused: tapped === 'refused', element, selector, serial: (calling.pointer ? calling.pointer.serial : 0) + 1 };
   const serial = calling.pointer.serial;
   setTimeout(() => {
     if (calling.pointer && calling.pointer.serial === serial) {
@@ -589,9 +592,10 @@ const helper = {
   plansVisit: (name) => {
     const who = name || 'Susan';
     X.cal.events = X.cal.events.filter((event) => !event.video);
-    const start = (Math.floor(minutesNow() / 60) + 1) * 60;
-    const late = start > 21 * 60;
-    X.cal.events.push({ id: 'gx-visit', title: `Video visit with ${who}`, day: late ? G.addD(G.D0, 1) : G.D0, start: late ? 10 * 60 : start, end: (late ? 10 * 60 : start) + 30, where: `${who} calls you here`, remind: '10 minutes before', repeat: 'Never', video: who });
+    const next = (Math.floor(minutesNow() / 60) + 1) * 60;
+    const late = next >= QUIET_FROM;
+    const start = late || next < QUIET_UNTIL ? VISIT_AFTER_QUIET : next;
+    X.cal.events.push({ id: 'gx-visit', title: `Video visit with ${who}`, day: late ? G.addD(G.D0, 1) : G.D0, start, end: start + 30, where: `${who} will video call you`, remind: '10 minutes before', repeat: 'Never', video: who });
   },
   suggestsPhoto: () => {
     calling.proposedPhoto = true;
@@ -600,7 +604,7 @@ const helper = {
 
 function cardBody(ctx) {
   const current = calling.call;
-  const ringed = (name) => (ctx.online && current && current.members.includes(name) ? ' gx-call-ring-ok' : '');
+  const ringed = (name) => (ctx.online && current && current.members.includes(name) ? ' gx-call-ring-ok' : calling.missed && calling.missed.who === name ? ' gx-call-ring-warn' : '');
   const faces = callable().slice(0, 3).map((name) => `<span class="gx-call-card-face"><span class="gx-call-ring${ringed(name)}">${avatarOf(name, ctx.compact ? 64 : 120)}</span><span>${esc(name)}</span></span>`).join('');
   const visit = ctx.compact ? null : todaysVisit();
   return `<div class="gx-call-card-faces${ctx.compact ? ' gx-call-card-compact' : ''}">${faces}</div>${visit ? LAYER.ui.quietLine(`Video visit with ${visit.video} · ${tLab(visit.start)}`, 'video') : ''}`;
@@ -610,7 +614,7 @@ function cardStatus(ctx) {
   const current = calling.call;
   if (ctx.online && current && current.phase === 'live') return `On a call with ${listWords(current.members)}`;
   if (ctx.online && current && (current.phase === 'calling' || current.phase === 'ringing') && current.direction === 'out') return `Calling ${current.who}…`;
-  if (calling.missed && calling.missed.seen) return `Missed call from ${calling.missed.who}`;
+  if (calling.missed) return `Missed call from ${calling.missed.who} · ${tLab(calling.missed.at)}`;
   const visit = todaysVisit();
   if (visit && ctx.compact) return `Video visit with ${visit.video} at ${tLab(visit.start)}`;
   return listWords(callable());
@@ -618,7 +622,7 @@ function cardStatus(ctx) {
 
 LAYER.card('video', {
   glance(ctx) {
-    if (!calling.setUp) return LAYER.ui.notSetUpCard(ctx);
+    if (!calling.setUp) return LAYER.ui.notSetUpCard(ctx, '', `<div class="gx-ghost gx-call-card-faces${ctx.compact ? ' gx-call-card-compact' : ''}" aria-hidden="true">${'<span class="gx-ghost-mark gx-call-ghost-face"></span>'.repeat(3)}</div>`);
     if (!callable().length) return { status: 'No one to call yet', body: LAYER.ui.quietLine('Susan can add family from her phone.') };
     return { status: cardStatus(ctx), body: cardBody(ctx) };
   },
@@ -655,7 +659,7 @@ function videoApp() {
   const offline = X.online ? '' : LAYER.ui.quietLine('Video calls need the internet.', 'wifi');
   const faces = `<div class="gx-call-faces">${[...callable(), GRACE_HELP].map(faceButton).join('')}</div>`;
   const askRow = X.online ? LAYER.ui.askRow('Ask Grace to call someone', 'gx-call-ask-grace') : '';
-  if (!callable().length) return `${offline}<div class="gx-empty gx-call-none"><span class="gx-empty-art">${axi('video', 44, 2)}</span><h2 class="a-h">No one to call yet</h2><p class="a-s">Susan can add family from her phone.</p></div>${helpRow()}`;
+  if (!callable().length) return `${offline}${LAYER.ui.empty({ icon: 'video', title: 'No one to call yet', line: 'Susan can add family from her phone.' })}${helpRow()}`;
   return `${offline}${faces}${askRow}`;
 }
 
@@ -1254,17 +1258,21 @@ style.textContent = `
 .gx-call-face:active{transform:scale(.98)}
 .gx-call-face[aria-disabled="true"]{cursor:default}
 .gx-call-face-off .gx-call-ring{opacity:.45}
-.gx-call-none{padding:48px 40px 24px}
-.gx-call-help-row{max-width:760px;margin:0 auto;width:100%}
+.gx-call-help-row{max-width:760px;margin:0 auto;width:100%;text-align:left;justify-content:flex-start}
+.gx-call-help-row>div{flex:1}
 .gx-call-help-row[aria-disabled="true"]{opacity:.6}
 .gx-call-face-name{font:700 26px/32px Figtree,Arial,sans-serif;text-align:center}
 .gx-call-face-line{font:500 20px/26px Figtree,Arial,sans-serif;color:var(--gx-muted-foreground);text-align:center}
 .gx-call-ring{display:inline-flex;border-radius:50%;padding:5px;box-shadow:inset 0 0 0 0 transparent}
 .gx-call-ring-ok{box-shadow:inset 0 0 0 5px var(--gx-ok)}
+.gx-call-ring-warn{box-shadow:inset 0 0 0 5px var(--gx-destructive)}
 .gx-call-help-av{background:var(--gx-accent);color:var(--gx-primary)}
 .gx-call-card-faces{flex:1;display:flex;justify-content:center;gap:16px;align-items:flex-start;padding-top:8px}
 .gx-call-card-face{display:flex;flex-direction:column;align-items:center;gap:6px;font:700 22px/28px Figtree,Arial,sans-serif;color:var(--gx-foreground)}
 .gx-call-card-compact{gap:12px}
+.gx-ghost.gx-call-card-faces{flex-direction:row;flex:none}
+.gx-ghost .gx-call-ghost-face{width:120px;height:120px;border-radius:50%}
+.gx-call-card-compact .gx-call-ghost-face{width:64px;height:64px}
 .gx-call-card-compact .gx-call-card-face{font-size:18px;line-height:24px}
 #gxCallStage{position:absolute;left:144px;top:6px;width:1130px;bottom:6px;z-index:30;pointer-events:none}
 #gxCallStage:empty{display:none}
