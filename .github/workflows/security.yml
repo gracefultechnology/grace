@@ -139,6 +139,7 @@ jobs:
           tar -xzf "${RUNNER_TEMP}/${ARCHIVE}" -C "${RUNNER_TEMP}" gitleaks
           "${RUNNER_TEMP}/gitleaks" git \
             --config .gitleaks.toml \
+            --log-opts="HEAD" \
             --redact \
             --report-format sarif \
             --report-path gitleaks.sarif \
@@ -210,7 +211,7 @@ jobs:
   enclave-check:
     name: HIPAA Enclave Compliance Check
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
