@@ -2,7 +2,7 @@
 import { Banner, BellIcon, Button, Toast } from "@repo/ui";
 import { Effect, Exit } from "effect";
 import { CircleAlert, X } from "lucide-react";
-import { type Notice, isBackOnline, waitingNotice } from "../gen/app__notices.ts";
+import { type SusanAlertLine, type Notice, isBackOnline, waitingNotice } from "../gen/app__notices.ts";
 import { useMachine } from "../gen/app__notices.react.ts";
 import { noteHasTheStep } from "../gen/app__shell.ts";
 import { enabled, type Workspace } from "../gen/app__workspace.ts";
@@ -93,6 +93,16 @@ function SignInBanner({ name }: { name: string }) {
   );
 }
 
+// spec/app/notices.md, "One waiting notice shows, for the first cause in Camilla's order, then what waits on her answer"
+const susanAlertWords: Record<SusanAlertLine, string> = {
+  NoSusanAlert: "",
+  LeaveNowTellingSusan: "If you smell gas or smoke, leave the house now. I'm letting Susan know.",
+  UseYourPhoneTellingSusan: "I can't call for help from this tablet. Please use your phone now. I'm letting Susan know.",
+  SusanHasYourMessage: "Susan has your message.",
+  CouldNotReachSusan: "I couldn't reach Susan. Please call her from a phone.",
+  NoInternetCallSusan: "I can't reach Susan without the internet. Please call her from a phone.",
+};
+
 export function NoticeBanner({ reminders }: { reminders?: Reminders }) {
   const { state, host } = useNotices();
   if (state === undefined) return null;
@@ -101,6 +111,8 @@ export function NoticeBanner({ reminders }: { reminders?: Reminders }) {
     case "NoWaiting":
     case "AskWaiting":
       return null;
+    case "SusanAlertWaiting":
+      return <Banner icon={<CircleAlert aria-hidden size={30} strokeWidth={2.2} className="text-warn" />} title={susanAlertWords[waiting.line]} />;
     case "OfflineWaiting":
       return <OfflineBanner />;
     case "SignInWaiting":

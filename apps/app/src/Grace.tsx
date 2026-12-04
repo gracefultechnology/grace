@@ -1,7 +1,7 @@
 // spec/app/assistant.md, "Story: Keep control of one task across windows and pauses"; spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/workspace.md, "Story: Follow one reviewed plan across apps"
 import {
   AnswerChip, AnswerChips, besideRail, billCheckLabels, billReviewLabels, bookingCheckLabels, bookingReviewLabels,
-  cn, GraceBubble, GraceBubbleAction, GraceCapsule, GraceDock, GraceHeader, GraceMessages, GracePill, GraceVoiceMenu, type GraceVoiceMenuProps,
+  cn, GraceBubble, GraceBubbleAction, GraceDock, GraceHeader, GraceMessages, GraceVoiceMenu, type GraceVoiceMenuProps,
   GraceWindow, OutcomeCheckCard, type OutcomeCheckLabels, PageText, type PaymentStatus, paymentStatusLabels,
   TaskProblem, TaskReviewCard, type TaskReviewLabels, type TaskReviewRow, useReducedMotion, UserBubble, WorkingLabel,
 } from "@repo/ui";
@@ -14,7 +14,7 @@ import type { Connectivity } from "../gen/app__shell.ts";
 import { NetworkStepWords } from "./NoInternet.tsx";
 import { networkStepEvent } from "./noInternet.ts";
 import type { Setup } from "../gen/app__setup.ts";
-import { canConfirmCommitment, currentGuidedNameCorrection, enabled, guidanceVisible, guidedDetails, hasNext, localPasswordCommands, mayGuideReadLink, needsRecoveredPublicTab, nextOutcome, priorGuidedMail, readsForTask, resumeAvailable, type Event as WorkspaceEvent, type GuidedStep, type Workspace } from "../gen/app__workspace.ts";
+import { canConfirmCommitment, currentGuidedNameCorrection, enabled, guidanceVisible, guidedDetails, hasNext, localPasswordCommands, mayGuideReadLink, needsRecoveredPublicTab, nextOutcome, priorGuidedMail, resumeAvailable, type Event as WorkspaceEvent, type GuidedStep, type Workspace } from "../gen/app__workspace.ts";
 import type { Interaction } from "../gen/app__interaction.ts";
 import { ReplyControls, replyOfferIsVisible } from "./replyControls.vibe";
 import { CalendarNews } from "./calendar.vibe";
@@ -24,7 +24,7 @@ import { OverPage } from "./PageLayer.tsx";
 import { passwordDirection } from "./passwords.vibe";
 import { VoiceNoticeDialog } from "./VoiceNoticeDialog.tsx";
 import { mayOfferTalk, SpeechActions, type VoiceNotice } from "./graceSpeech.vibe";
-import { useDraft, useGraceHand, useHeard, useKeyboardHeight, useSpoken, usePasswordGuide, useReplyControlsSnapshot, useRuntime, useSetupSelector, useWorkspace, useWorkspaceSelector } from "./useApp.ts";
+import { useDraft, useHeard, useKeyboardHeight, useSpoken, usePasswordGuide, useReplyControlsSnapshot, useRuntime, useSetupSelector, useWorkspace, useWorkspaceSelector } from "./useApp.ts";
 import { privateFormRecovery } from "./nativePage.vibe";
 import { guidedAuthority, guidedOwner } from "./managedReads.vibe";
 
@@ -545,7 +545,6 @@ function GracePanel({ top, open, onClosed, onHeightChange }: { top: number; open
     continueWalkthrough, approveWalkthroughCommitment, declineWalkthroughCommitment, checkCommitmentOutcome, retryCommitmentSave,
   } = useWorkspace();
   const guide = usePasswordGuide();
-  const hand = useGraceHand();
   const runtime = useRuntime();
   const [voiceNotice, setVoiceNotice] = useState<VoiceNotice>();
   const authority = useSetupSelector(selectAuthority);
@@ -631,14 +630,6 @@ function GracePanel({ top, open, onClosed, onHeightChange }: { top: number; open
     checkSurface === device.surface &&
     (assistant.activity === "ReadyForStep" || assistant.activity === "Rechecking") && assistant.replacementId === "" &&
     conversation.turn === "Ready" && !conversation.question;
-  const observation = {
-    type: "setBrowserObservation",
-    choice: {
-      allowed: !device.observationAllowed,
-      deviceVersion: device.contextVersion,
-      browserRevision: browser.revision,
-    },
-  } as const;
   const scopeKey = `${owner}|${assistant.taskId}|${assistant.workVersion}|${conversation.generation}|${next}|${device.contextVersion}|${browser.revision}`;
   const endTask = () => {
     setEndFailure(undefined);
@@ -718,11 +709,6 @@ function GracePanel({ top, open, onClosed, onHeightChange }: { top: number; open
             onResume={() => paused ? void (hasPlan ? resumeReadPlan() : continueWalkthrough()) : interact({ tag: "ResumeSpeech" })}
             voice={<GraceVoice expanded={expanded} />}
             showGuide={can({ type: "interact", input: showGuide })} onShowGuide={() => interact(showGuide)}
-            trailing={can(observation) && !observation.choice.allowed ? (
-              <GraceCapsule>
-                <GracePill className="px-4" onClick={() => void send(observation)}>Turn off browser reading</GracePill>
-              </GraceCapsule>
-            ) : undefined}
             expanded={expanded} onExpandedChange={(larger) => interact({ tag: "Resize", expanded: larger })} nudge={nudge}
             onClose={() => { if (can({ type: "closeGrace" })) void send({ type: "closeGrace" }); }} />
         }
@@ -745,11 +731,6 @@ function GracePanel({ top, open, onClosed, onHeightChange }: { top: number; open
           )}
           {(currentOffer?.blocked || unavailable === conversation.generation) &&
             <PageText role="status">Grace can’t complete that action here.</PageText>}
-          {can(observation) && observation.choice.allowed && !readsForTask(workspace) && !hand && (
-            <AnswerChips>
-              <AnswerChip onClick={() => void send(observation)}>Allow Grace to read this browser</AnswerChip>
-            </AnswerChips>
-          )}
           {showReview && <ReadPlanReviewSection goal={review.request.goal} keyedReviewSteps={keyedReviewSteps} failed={startFailure === review.revision}
             onStart={() => {
               setStartFailure(undefined);
