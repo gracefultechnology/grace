@@ -545,7 +545,8 @@ an embedded frame of another origin is already denied by the surface and is
 refused here without asking. A request names a set of devices, such as
 camera and microphone together, and one answer allows or denies them all, as
 the surface grants or denies the whole set. The person is asked once per
-website and set of devices: their Don't allow, and their Allow once Android
+website and set of devices, in its own words ("chase.com wants to use your
+location", with Allow once and Don't allow): their Don't allow, and their Allow once Android
 allowed it (next rule), is remembered for that origin and that exact set for
 this browsing session; every request for the same website and set already
 waiting shares the answer, Don't allow at once and Allow by waiting for

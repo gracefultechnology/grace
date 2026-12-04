@@ -113,7 +113,7 @@ async function start(withAccounts = true, tabletCalendar?: CalendarView) {
       expect(restored.messages.map((message) => message.identity)).toEqual(expect.arrayContaining(box.messages.map((message) => message.identity)));
     },
     workspaceEvent: (event: WorkspaceEvent) => act(() => runtime.runPromise(Effect.flatMap(Workspaces, (desk) => desk.send(event, sentBy("Person"))))),
-    browserTabs: () => runtime.runPromise(Effect.flatMap(Workspaces, (desk) => Effect.map(desk.get(), (w) => w.browser.tabs.map((tab) => [tab.id, tabUrl(tab), tab.manualSignIn])))),
+    browserTabs: () => runtime.runPromise(Effect.flatMap(Workspaces, (desk) => Effect.map(desk.get(), (w) => w.browser.tabs.map((tab) => [tab.id, tabUrl(tab), tab.privateField])))),
     pendingLink: (account: number) => runtime.runPromise(Effect.gen(function*() {
       const shelf = yield* Instances;
       const box = yield* shelf.mail(account);
@@ -994,10 +994,6 @@ it('Open a link from the email I chose (spec/app/handoffs.md, "A link Email rele
   await expect.element(address).toHaveValue(target ?? "");
   const first = await browserTabs();
   expect(first.slice(0, -1)).toEqual(changedTabs);
-  await workspaceEvent({ type: "changePage", browserInput: { tag: "OpenPrivateSignIn", url: "https://utility.example" } });
-  await expect.element(page.getByRole("textbox", { name: "Private website address" })).toBeVisible();
-  const withPrivateTab = await browserTabs();
-  expect(withPrivateTab.at(-1)?.[2]).toBe(true);
   await workspaceEvent({ type: "visit", destination: "Home" });
   await openEmail();
   await click(page.getByRole("button", { name: "Back to Inbox" }));
@@ -1009,7 +1005,7 @@ it('Open a link from the email I chose (spec/app/handoffs.md, "A link Email rele
   await click(ordinary);
   await expect.element(address).toHaveValue(destination ?? "");
   const after = await browserTabs();
-  expect(after.slice(0, -1)).toEqual(withPrivateTab);
+  expect(after.slice(0, -1)).toEqual(first);
   expect(after.at(-1)).toEqual([expect.any(Number), destination, false]);
   expect(await sent()).toEqual(priorMail);
 });

@@ -17,7 +17,6 @@ import { useMachine as useProposalMachine } from "../gen/app__proposal.react.ts"
 import { Machine as PageLayers } from "../gen/app__surface.effect.vibe";
 import type { PageLayer } from "../gen/app__surface.ts";
 import type { Machine as MailChoices } from "../gen/app__mailboxes.effect.vibe";
-import type { PrivateVerificationApp } from "./surfacePlugin.ts";
 import { type Event as WebsiteEvent, Machine as WebsiteRequests } from "../gen/app__websiteRequests.effect.vibe";
 import { useMachine as useWebsiteRequestsMachine } from "../gen/app__websiteRequests.react.ts";
 import { type Event, type GuidedNameCorrection, type WorkspaceActor, Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
@@ -586,8 +585,6 @@ type WorkspaceActions = {
   readonly declineWalkthroughCommitment: () => Promise<boolean>;
   readonly checkCommitmentOutcome: () => Promise<boolean>;
   readonly retryCommitmentSave: () => Promise<boolean>;
-  readonly navigatePrivate: (tab: number, address: string) => Promise<boolean>;
-  readonly openPrivateVerificationApp: (tab: number, revision: number, app: PrivateVerificationApp) => ReturnType<PageHost["Service"]["openPrivateVerificationApp"]> extends Effect.Effect<infer A, unknown, unknown> ? Promise<A> : never;
   readonly opensWebsites: boolean;
   readonly closeBrowser: () => Promise<unknown>;
 };
@@ -629,8 +626,6 @@ export function workspaceActionsFor(runtime: Runtime): WorkspaceActions {
     declineWalkthroughCommitment: () => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.declineCommitment())),
     checkCommitmentOutcome: () => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.checkCommitmentOutcome())),
     retryCommitmentSave: () => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.retryCommitmentSave())),
-    navigatePrivate: (tab: number, address: string) => runtime.runPromise(Effect.flatMap(Effect.service(PageHost), (host) => host.navigatePrivate(tab, address))),
-    openPrivateVerificationApp: (tab: number, revision: number, app: PrivateVerificationApp) => runtime.runPromise(Effect.flatMap(Effect.service(PageHost), (host) => host.openPrivateVerificationApp(tab, revision, app))),
     opensWebsites: pageHostFor(runtime).opensWebsites,
     closeBrowser: () => runtime.runPromiseExit(Effect.flatMap(Effect.service(PageHost), (host) => host.closeBrowser())),
   };
@@ -669,8 +664,6 @@ export function useWorkspace() {
       declineWalkthroughCommitment: actions.declineWalkthroughCommitment,
       checkCommitmentOutcome: actions.checkCommitmentOutcome,
       retryCommitmentSave: actions.retryCommitmentSave,
-      navigatePrivate: actions.navigatePrivate,
-      openPrivateVerificationApp: actions.openPrivateVerificationApp,
       opensWebsites: actions.opensWebsites,
       closeBrowser: actions.closeBrowser,
     };

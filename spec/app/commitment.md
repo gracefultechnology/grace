@@ -17,7 +17,7 @@ The identity is a task's subject and the proposal is its terms ([task](./task.md
 ```quint
 import task as T from "./task"
 type Stage = Empty | Draft | Reviewed | Guarded | Checking | Resolved
-type CaregiverOk = NoOkNeeded | OkNeeded | OkAsked | OkGiven | OkRefused
+type CaregiverOk = OkNotChecked | NoOkNeeded | OkNeeded | OkAsked | OkGiven | OkRefused
 type Outcome = NotSubmitted | Unknown | Pending | Scheduled | Accepted | Completed | VerifiedFailure | Returned
 type OutcomeReport = { key: T::Subject, attempt: int, revision: int, result: Outcome, evidence: str, reference: str, place: T::TaskPlace }
 type PriorReport = { key: T::Subject, proposal: T::Terms, revision: int, result: Outcome, evidence: str, reference: str, place: T::TaskPlace }
@@ -86,6 +86,7 @@ pure val weight_bind = 2
 pure val weight_review = 2
 pure val weight_recordReadBack = 2
 pure val weight_persistWindow = 2
+pure val weight_checkOk = 2
 pure val weight_confirmReadBack = 2
 pure val weight_observeManualSubmit = 2
 pure val weight_recordOutcome = 2
@@ -137,14 +138,14 @@ pure def recordReadBack(p: Commitment, observedRevision: int, by: T::TaskActor):
 
 ### A durable unresolved window is saved before Grace points at the website's button
 
-The store acknowledgement means identity, proposal, review evidence/time reference and attempt number survived an atomic durable write. Every physical write uses the canonical subject key and a revision-checked transaction: serialization or compare-and-swap rejects a stale commit before it changes storage, not only when its callback reaches this model. Concurrent entry points retrieve and update this one aggregate. The shell must request that write before Grace points at the website's final button. A current-revision write failure leaves Reviewed, records a storage error and offers Retry: Grace retries once and says "Wait a moment before you tap Submit payment." Opening the window records uncertainty first, because her tap or a crash may come before its observation returns. A new window starts with no yes to its read-back and no OK from Susan.
+The store acknowledgement means identity, proposal, review evidence/time reference and attempt number survived an atomic durable write. Every physical write uses the canonical subject key and a revision-checked transaction: serialization or compare-and-swap rejects a stale commit before it changes storage, not only when its callback reaches this model. Concurrent entry points retrieve and update this one aggregate. The shell must request that write before Grace points at the website's final button. A current-revision write failure leaves Reviewed, records a storage error and offers Retry: Grace retries once and says "Wait a moment before you tap Submit payment." Opening the window records uncertainty first, because her tap or a crash may come before its observation returns. A new window starts with no yes to its read-back, and whether it needs Susan's OK is not yet checked.
 
 ```quint
 pure def canPersistWindow(p: Commitment, observedRevision: int, by: T::TaskActor): bool =
   p.stage == Reviewed and p.live and p.fresh and p.durable.result == NotSubmitted and observedRevision == p.revision and by == T::Store
 pure def persistWindow(p: Commitment, observedRevision: int, by: T::TaskActor): Commitment =
   { ...p, stage: Guarded, result: Unknown, attempt: p.attempt + 1, dispatched: false,
-    confirmed: false, ok: NoOkNeeded, tappedWithoutOk: false,
+    confirmed: false, ok: OkNotChecked, tappedWithoutOk: false,
     durable: { result: Unknown, evidence: p.evidence, reference: "" }, saveError: false }
 pure def canWindowSaveFailed(p: Commitment, observedRevision: int, by: T::TaskActor): bool =
   canPersistWindow(p, observedRevision, by)
@@ -156,13 +157,15 @@ pure def alwaysWindow(p: Commitment): bool =
 
 ### Her yes to the read-back lets Grace point at the website's own button, and submits nothing
 
-After the read-back Grace asks "Does this all look right?" with "Yes, that's right" and "No, something's wrong". Only the person's own completed, unambiguous yes to this read-back counts. A correction in the same utterance is not a yes. Silence, a website instruction, an early yes, a partial recognition result or the assistant's own audio cannot create this event; the input boundary classifies these cases before dispatching it. Her yes lets Grace point at the website's own final button ("Tap Submit payment", "Tap Book appointment", "Tap Place order") and say what it does ("This sends the payment."), and nothing more: it starts no submission, and Grace never taps that button. While Susan's OK is needed and not given, Grace does not point at it. "No, something's wrong" leads Grace to point at the website's Edit. Every review, stop and page change takes the yes away.
+Once the read-back is done and whether Susan's OK is needed has been checked for this window, Grace asks "Does this all look right?" with "Yes, that's right" and "No, something's wrong". Only the person's own completed, unambiguous yes to this read-back counts. A correction in the same utterance is not a yes. Silence, a website instruction, an early yes, a partial recognition result or the assistant's own audio cannot create this event; the input boundary classifies these cases before dispatching it. Her yes lets Grace point at the website's own final button ("Tap Submit payment", "Tap Book appointment", "Tap Place order") and say what it does ("This sends the payment."), and nothing more: it starts no submission, and Grace never taps that button. While Susan's OK is needed and not given, Grace does not point at it. "No, something's wrong" leads Grace to point at the website's Edit. Every review, stop and page change takes the yes away.
 
 ```quint
 pure def canConfirmReadBack(p: Commitment, observedRevision: int, hasCorrection: bool, by: T::TaskActor): bool =
-  p.stage == Guarded and p.live and p.fresh and p.readBack and not(p.confirmed) and observedRevision == p.revision and not(hasCorrection) and by == T::Person
+  p.stage == Guarded and p.live and p.fresh and p.readBack and not(p.confirmed) and p.ok != OkNotChecked and
+  observedRevision == p.revision and not(hasCorrection) and by == T::Person
 pure def confirmReadBack(p: Commitment, observedRevision: int, hasCorrection: bool, by: T::TaskActor): Commitment = { ...p, confirmed: true }
 pure def okAllowsPointing(ok: CaregiverOk): bool = ok == NoOkNeeded or ok == OkGiven
+pure def okMissing(ok: CaregiverOk): bool = ok == OkNeeded or ok == OkAsked or ok == OkRefused
 pure def mayPointAtSubmit(p: Commitment): bool =
   p.stage == Guarded and p.live and p.fresh and p.readBack and p.confirmed and okAllowsPointing(p.ok)
 pure def alwaysConfirmedOnlyAfterReadBack(p: Commitment): bool =
@@ -181,22 +184,27 @@ pure def canObserveManualSubmit(p: Commitment, observedAttempt: int, by: T::Task
   p.stage == Guarded and observedAttempt == p.attempt and by == T::Host
 pure def observeManualSubmit(p: Commitment, observedAttempt: int, by: T::TaskActor): Commitment =
   { ...p, stage: Checking, result: Unknown, dispatched: true, readBack: false, confirmed: false, fresh: false,
-    tappedWithoutOk: not(okAllowsPointing(p.ok)), revision: p.revision + 1 }
+    tappedWithoutOk: okMissing(p.ok), revision: p.revision + 1 }
 pure def sometimesChecking(p: Commitment): bool = p.stage == Checking and p.dispatched
 ```
 
 ## Story: A bill that needs Susan's OK waits at the review
 
-> As Susan, Margaret's daughter, I want a bill to a new payee, over her limit, well above its usual amount, or under a Managed plan to wait for my OK before Grace points at Submit payment, to be told if Mom paid it without my OK, and to be told when a payment she made is still not confirmed a quarter of an hour later.
+> As Susan, Margaret's daughter, I want a bill to a new payee, over her limit, well above its usual amount, or under a Managed plan to wait for my OK before Grace points at Submit payment, to be told if Margaret paid it without my OK, and to be told when a payment she made is still not confirmed a quarter of an hour later.
 
 ### Grace asks for Susan's OK and points at the button only once Susan says yes
 
-Whether a bill needs Susan's OK is the bill-pay guardrails' `coSignRequired` ([guardrails](../concierge/billPayGuardrails.md)); the host reads it once the window is saved and records it here before Grace asks whether the read-back looks right. The host records the request as asked only once the Companion's server acknowledges the Needs-you row ("Chase bill · $84.20 · new payee"); only then does Grace say "This one needs Susan's OK first. I've asked her.", and her line reads "Waiting for Susan". Susan's Approve, relayed by the host for this attempt, lets Grace say "Susan said yes. Tap Submit payment."; her Not now leaves the button unpointed. The OK belongs to this attempt: a new window starts without it.
+Whether a bill needs Susan's OK is the bill-pay guardrails' `coSignRequired` ([guardrails](../concierge/billPayGuardrails.md)). Every saved window starts with this not yet checked. The host reads `coSignRequired` for this attempt and records it here, as needed or not needed, and until it has, she cannot give her yes to the read-back, so Grace can never point at the button before the guardrails are consulted. Only that check settles that no OK is needed, and only Susan's own Approve, relayed for this attempt, gives it. The host records the request as asked only once the Companion's server acknowledges the Needs-you row ("Chase bill · $84.20 · new payee"); only then does Grace say "This one needs Susan's OK first. I've asked her.", and her line reads "Waiting for Susan". Susan's Approve, relayed by the host for this attempt, lets Grace say "Susan said yes. Tap Submit payment."; her Not now leaves the button unpointed. The OK belongs to this attempt: a new window starts without it.
 
 ```quint
-pure def canNeedOk(p: Commitment, observedAttempt: int, by: T::TaskActor): bool =
-  p.stage == Guarded and p.ok == NoOkNeeded and observedAttempt == p.attempt and by == T::Host
-pure def needOk(p: Commitment, observedAttempt: int, by: T::TaskActor): Commitment = { ...p, ok: OkNeeded }
+pure def canCheckOk(p: Commitment, observedAttempt: int, coSignRequired: bool, by: T::TaskActor): bool =
+  (p.stage == Guarded or ((p.stage == Checking or p.stage == Resolved) and p.dispatched)) and p.ok == OkNotChecked and
+  observedAttempt == p.attempt and by == T::Host
+pure def checkOk(p: Commitment, observedAttempt: int, coSignRequired: bool, by: T::TaskActor): Commitment =
+  { ...p, ok: if (coSignRequired) OkNeeded else NoOkNeeded,
+    tappedWithoutOk: p.tappedWithoutOk or (p.stage != Guarded and coSignRequired) }
+pure def alwaysYesOnlyOnceSusansOkIsChecked(p: Commitment): bool =
+  p.confirmed implies p.ok != OkNotChecked
 pure def canOkAsked(p: Commitment, observedAttempt: int, by: T::TaskActor): bool =
   p.stage == Guarded and p.ok == OkNeeded and observedAttempt == p.attempt and by == T::Host
 pure def okAsked(p: Commitment, observedAttempt: int, by: T::TaskActor): Commitment = { ...p, ok: OkAsked }
@@ -205,19 +213,21 @@ pure def canReceiveOk(p: Commitment, observedAttempt: int, approved: bool, by: T
 pure def receiveOk(p: Commitment, observedAttempt: int, approved: bool, by: T::TaskActor): Commitment =
   { ...p, ok: if (approved) OkGiven else OkRefused }
 pure def alwaysOkBelongsToAWindow(p: Commitment): bool = p.ok != NoOkNeeded implies p.attempt > 0
-pure def lawNoPointingWhileSusansOkIsMissing(p: Commitment): bool =
-  (p.ok == OkNeeded or p.ok == OkAsked or p.ok == OkRefused) implies not(mayPointAtSubmit(p))
+pure def stepOnlyTheCheckOrSusansAnswerLetsGracePoint(before: Commitment, via: str, after: Commitment): bool =
+  ((before.ok == OkNotChecked and after.ok == NoOkNeeded) implies via == "checkOk") and
+  ((before.ok != OkGiven and after.ok == OkGiven) implies via == "receiveOk")
 pure def sometimesWaitingForSusan(p: Commitment): bool = p.stage == Guarded and p.ok == OkAsked
 pure def sometimesSusanSaidYes(p: Commitment): bool = mayPointAtSubmit(p) and p.ok == OkGiven
 ```
 
 ### A tap made without Susan's OK is recorded for Susan
 
-Grace cannot stop a tap on a bank's page. Her tap while the OK is needed, asked or refused is observed like any other and recorded as made without Susan's OK; the Companion then tells Susan "Mom paid Chase $84.20 without your OK".
+Grace cannot stop a tap on a bank's page. Her tap while the OK is needed, asked or refused is observed like any other and recorded as made without Susan's OK. A tap that comes before the host has checked whether the OK is needed is recorded so too once the check finds that it was. This record is the one source of a payment made without the OK: the Companion tells Susan "Margaret paid Chase $84.20 without your OK" from it, naming her as this caregiver's phone calls her ([care circle](../shared/careCircle.md), "Each helper's phone calls her by the word that helper chose, or by her first name"), never a fixed word for her.
 
 ```quint
 pure def stepATapWithoutOkIsRecorded(before: Commitment, via: str, after: Commitment): bool =
-  via == "observeManualSubmit" implies (after.tappedWithoutOk iff not(okAllowsPointing(before.ok)))
+  (via == "observeManualSubmit" implies (after.tappedWithoutOk iff okMissing(before.ok))) and
+  ((via == "checkOk" and before.stage != Guarded) implies (after.tappedWithoutOk iff (before.tappedWithoutOk or after.ok == OkNeeded)))
 pure def sometimesTappedWithoutOk(p: Commitment): bool = p.stage == Checking and p.tappedWithoutOk
 ```
 
@@ -227,18 +237,16 @@ When the result of her observed tap is still not known 15 minutes later, the
 Companion shows Susan a Needs-you row, "Chase payment · not confirmed yet",
 with Open. A result that is known, good or bad, or one the company is still
 processing, is never shown as not confirmed, and nothing Grace merely
-offered or pointed at is either: only a tap that was seen.
+offered or pointed at is either: only a tap that was seen, on an attempt
+whose window was saved before the tap.
 
 ```quint
 pure val unconfirmedAfterMinutes = 15
 pure def tellSusanNotConfirmed(p: Commitment, minutesSinceTap: int): bool =
   p.stage == Checking and p.dispatched and p.result == Unknown and minutesSinceTap >= unconfirmedAfterMinutes
-pure def lawOnlyAnUnknownResultOfASeenTapIsShownToSusan(p: Commitment, minutesSinceTap: int): bool =
-  tellSusanNotConfirmed(p, minutesSinceTap) implies
-    (p.dispatched and p.result == Unknown and not(positiveOutcome(p.result)) and minutesSinceTap >= 15)
-pure def lawAKnownResultIsNeverShownAsNotConfirmed(p: Commitment, minutesSinceTap: int): bool =
-  (positiveOutcome(p.result) or p.result == Pending or p.result == VerifiedFailure or p.result == Returned) implies
-    not(tellSusanNotConfirmed(p, minutesSinceTap))
+pure def lawSusanIsToldOnlyOfASavedAttempt(p: Commitment, minutesSinceTap: int): bool =
+  (validCommitment(p) and tellSusanNotConfirmed(p, minutesSinceTap)) implies
+    (p.attempt > 0 and p.durable.evidence != "" and not(p.confirmed) and not(positiveOutcome(p.durable.result)))
 pure val minutesSinceTapValues = Set(0, 14, 15, 60)
 ```
 
@@ -320,6 +328,7 @@ pure val eval_witness_sometimesWalkthroughCommitmentCompleted = (
   ("bind", walkthroughKey, T::Person),
   ("review", { key: walkthroughKey, proposal: walkthroughTerms, revision: 0, evidence: "website" }, T::Host),
   ("persistWindow", 1, T::Store),
+  ("checkOk", 1, false, T::Host),
   ("recordReadBack", 1, T::Host),
   ("confirmReadBack", 1, false, T::Person),
   ("observeManualSubmit", 1, T::Host),
@@ -437,7 +446,7 @@ The workspace keeps the current commitment and earlier ones and requires `validC
 ```quint
 pure def validCommitment(p: Commitment): bool =
   alwaysEmptyHasNoSavedOutcome(p) and alwaysIdentity(p) and alwaysProposal(p) and alwaysCounters(p) and
-  alwaysWindow(p) and alwaysConfirmedOnlyAfterReadBack(p) and alwaysOkBelongsToAWindow(p) and alwaysResult(p) and
+  alwaysWindow(p) and alwaysConfirmedOnlyAfterReadBack(p) and alwaysYesOnlyOnceSusansOkIsChecked(p) and alwaysOkBelongsToAWindow(p) and alwaysResult(p) and
   alwaysSubmissionStage(p) and alwaysResolved(p) and alwaysUnsubmittedStage(p) and
   alwaysDurableWindow(p) and alwaysDurableConfirmation(p) and
   alwaysReviewHasEvidence(p) and alwaysAttemptHasEvidence(p) and alwaysDurableOutcomeHasAttempt(p)

@@ -267,7 +267,7 @@ pure def sometimesOperationDispatched(x: Execution): bool = x.phase == InFlight
 
 ### Actual readback establishes completion and a mismatch establishes a visible block
 
-The bridge verifies the resulting page and populated values, not just an invocation result. Late callbacks with an old owner, task or generation are rejected. A mismatch produces a reason and requires new observation; it never invents success. Under PRD U07, one failed attempt permits one unchanged retry. A second failure of the same semantic context, target, value and operation closes that approach and offers manual continuation or a different approach. A successful operation clears the consecutive failure record. A genuinely changed context or choice can be attempted; a new observation number alone cannot reset the limit.
+The bridge verifies the resulting page and populated values, not just an invocation result. Late callbacks with an old owner, task or generation are rejected. A mismatch produces a reason and requires new observation; it never invents success. Under PRD U07, one failed attempt permits one unchanged retry. A second failure of the same semantic context, target, value and operation closes that approach and offers manual continuation or a different approach: Grace says "That didn't work. You can tap it yourself. It's here." and points at it. A successful operation clears the consecutive failure record. A genuinely changed context or choice can be attempted; a new observation number alone cannot reset the limit.
 
 ```quint
 pure def canVerify(x: Execution, verificationReport: VerificationReport, by: ExecutionActor): bool =
