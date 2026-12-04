@@ -285,8 +285,7 @@ function Mail({ registry, accountCan, accountSend, boxes, ...props }: MailProps)
         <Button variant="prominent" size="pill" onClick={() => follow(m.link.link, "cancel")}>Stay in email</Button>
         <Button variant="tinted" size="pill" onClick={() => follow(m.link.link, "confirm")}>Open in Browser</Button>
       </>}><BrowserDialogText className="break-all">{m.link.link}</BrowserDialogText></BrowserDialog>}
-      {unopenedLink === linkSource && <WindowNotice>This link couldn’t open.</WindowNotice>}
-      {toast}
+      {unopenedLink === linkSource ? <WindowNotice>This link couldn’t open.</WindowNotice> : toast}
       </>
     );
   }
@@ -297,7 +296,7 @@ function Mail({ registry, accountCan, accountSend, boxes, ...props }: MailProps)
   const failed = shown.filter((b) => b.state.readKind === "Search" && b.state.readStatus === "ReadFailed");
   const search = (query: string): MailEvent => ({ type: "readMail", kind: "Search", ref: query, approved: true });
   const undo = shown.flatMap((b) => undoable(b.state).map((r) => ({ b, event: { type: "undoMessageTrash", target: { ref: r.identity.ref, revision: r.undoRevision } } satisfies MailEvent })))[0];
-  const toast = undo ? <WindowNotice key={undo.event.target.ref} onUndo={offer(undo.b, undo.event)}>Moved to Trash</WindowNotice>
+  const toast = undo ? <WindowNotice key={undo.event.target.ref} onUndo={offer(undo.b, undo.event)} onClose={mail ? () => void mail.closeUndo(undo.b.id, undo.event.target) : undefined}>Moved to Trash</WindowNotice>
     : note ? <WindowNotice key={note.id}>{note.text}</WindowNotice> : undefined;
   const writable = mail && fromChoices(registry, sources).some((a) => shown.find((b) => b.id === a.id)?.can({ type: "startDraft", reply: false }));
   const replace = (b: MailInstance, event: MailEvent): Promise<unknown> => {

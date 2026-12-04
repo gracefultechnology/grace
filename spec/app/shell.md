@@ -190,6 +190,12 @@ cannot answer. The Ask Grace orb then greys and stops moving, and a tap still
 opens her chat, where her earlier messages are and what she types waits to be
 sent. Ask Grace closes an open rail note.
 
+```quint
+pure def lawRailNoteClosesOffline(s: Shell): bool =
+  (s.readiness == Ready and s.railPopover != NoPopover and s.connectivity != Online) implies
+    (canDismissPopover(s) and dismissPopover(s).railPopover == NoPopover)
+```
+
 ## Story: Know why a Home card is empty
 
 > As a person using Grace, I want each Home card to say what is in it or why
@@ -347,7 +353,7 @@ rather than repeating the shell's rules.
 
 ```quint
 pure def validShell(s: Shell): bool =
-  alwaysContextVersionIsNonnegative(s) and alwaysReturnDestinationIsAnApplication(s) and alwaysNetworkHelpIsForWifiWithoutInternet(s) and alwaysAskNoteOnlyWhileOffline(s)
+  alwaysContextVersionIsNonnegative(s) and alwaysReturnDestinationIsAnApplication(s) and alwaysNetworkHelpIsForWifiWithoutInternet(s)
 ```
 
 ## Story: Keep the tablet to Grace

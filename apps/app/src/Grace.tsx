@@ -210,7 +210,7 @@ function GraceComposer({
   const pendingEditRef = useRef<Promise<unknown>>(Promise.resolve());
   const [draft, setDraft] = useDraft(conversationDraft, typing, generation);
   return (
-    <GraceDock value={heard ?? draft} listening={heard !== undefined} placeholder={localCommands ? "Type a Passwords command" : undefined} maxLines={expanded ? 6 : 4} mic={voice}
+    <GraceDock value={heard ?? draft} listening={heard !== undefined} placeholder={localCommands ? "Type a Passwords command" : needsInternet ? "Type a message" : undefined} maxLines={expanded ? 6 : 4} mic={voice}
       quiet={((localCommands || (!reasoningAvailable && !needsInternet)) && passwordDirection(draft) === "NoPasswordGuide") || turn === "Thinking"}
       micUnavailable={!canTalk ? (localCommands ? "Type a Passwords command" : "Type your request") : needsMicPermission ? "Allow the microphone to talk to Grace" : undefined}
       onFixMic={needsMicPermission ? () => talk() : undefined} fixMicLabel={needsMicPermission ? "Allow mic" : undefined}

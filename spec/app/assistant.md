@@ -475,7 +475,7 @@ pure def answerAgain(a: Assistant, token: int, by: C::ConversationActor): Assist
 pure def canWaitToSend(a: Assistant, revision: int, by: C::ConversationActor): bool =
   isVisible(a) and C::canWaitToSend(a.conversation, revision, by)
 pure def waitToSend(a: Assistant, revision: int, by: C::ConversationActor): Assistant =
-  { ...a, conversation: C::waitToSend(a.conversation, revision, by) }
+  { ...a, conversation: C::waitToSend(a.conversation, revision, by), keyboard: NoKeyboard }
 pure def canRemoveWaiting(a: Assistant, position: int, text: str, by: C::ConversationActor): bool =
   isVisible(a) and C::canRemoveWaiting(a.conversation, position, text, by)
 pure def removeWaiting(a: Assistant, position: int, text: str, by: C::ConversationActor): Assistant =

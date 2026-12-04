@@ -90,7 +90,7 @@ consecutive unusable-speech limit and invalidate old response callbacks.
 ```quint
 pure def canTalk(c: Conversation, by: ConversationActor): bool = by == ConversationUser
 pure def talk(c: Conversation, by: ConversationActor): Conversation =
-  { ...c, voice: true, turn: Listening, generation: c.generation + 1, unusable: 0 }
+  { ...c, voice: true, turn: Listening, generation: c.generation + 1, unusable: 0, outage: "" }
 
 pure def alwaysListeningHasAnActiveExchange(c: Conversation): bool =
   c.turn == Listening implies c.voice
@@ -134,7 +134,7 @@ generation.
 ```quint
 pure def submitted(text: str, c: Conversation): Conversation =
   { ...appended(HumanMessage, text, c), turn: Thinking, generation: c.generation + 1,
-    unusable: 0, question: false, answers: List(), streamed: 0, origin: HerRequest }
+    unusable: 0, question: false, answers: List(), streamed: 0, origin: HerRequest, outage: "" }
 pure def canSendDraft(c: Conversation, revision: int, by: ConversationActor): bool =
   by == ConversationUser and not(c.voice) and c.draft != "" and revision == c.draftRevision
 pure def sendDraft(c: Conversation, revision: int, by: ConversationActor): Conversation =
@@ -227,7 +227,7 @@ pure def canRespond(c: Conversation, token: int, text: str, isQuestion: bool, an
   offersAnswers(answers, isQuestion)
 pure def respond(c: Conversation, token: int, text: str, isQuestion: bool, answers: List[str], audible: bool, by: ConversationActor): Conversation =
   { ...appended(GraceMessage, text, c), question: isQuestion, answers: answers,
-    turn: if (audible) Speaking else if (c.voice) Listening else Ready }
+    turn: if (audible) Speaking else if (c.voice) Listening else Ready, outage: "" }
 pure def stepSpeakingNeverOpensTheMicrophone(before: Conversation, via: str, after: Conversation): bool =
   (via == "respond" or via == "repeatReply" or via == "resumeSpeech") implies (after.voice implies before.voice)
 
@@ -824,7 +824,7 @@ pure def canHostTurn(c: Conversation, origin: TurnOrigin, by: ConversationActor)
   ((c.turn == Ready and not(c.voice)) or (origin == PageEvent and c.turn == Listening))
 pure def hostTurn(c: Conversation, origin: TurnOrigin, by: ConversationActor): Conversation =
   { ...c, turn: Thinking, voice: false, generation: c.generation + 1, streamed: 0, origin: origin,
-    question: false, answers: List() }
+    question: false, answers: List(), outage: "" }
 pure def stepHostTurnsNeverSpeakForHer(before: Conversation, via: str, after: Conversation): bool =
   via == "hostTurn" implies after.messages == before.messages and after.origin != HerRequest and
     (after.voice implies after.origin == OpeningLine and before.voice)

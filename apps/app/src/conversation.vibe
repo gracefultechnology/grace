@@ -20,7 +20,7 @@ import { Agent, type GraceAction } from "./agent.vibe"
 import { BrowserGuide } from "./browserGuide.vibe"
 import { accountFetch, apiOrigin, browserSessionScope, nativeBrowserGuideLease } from "./graceAccount.vibe"
 import { CalendarNews } from "./calendar.vibe"
-import { confidentialMail, type Help, helpWith, type Last, looker, render, sendable, type Scene, toldOfAccounts, toldOfCalendar, toldOfMail, vocabulary } from "./context.vibe"
+import { confidentialMail, type Help, helpWith, type Last, looker, privateMessageIndex, render, sendable, type Scene, toldOfAccounts, toldOfCalendar, toldOfMail, vocabulary } from "./context.vibe"
 import { followAccounts, Instances, tablet } from "./instances.vibe"
 import { webView } from "./surfacePlugin.ts"
 import { withhold } from "./private.ts"
@@ -534,11 +534,29 @@ effect function watchNews(
   try fork.scoped Stream.runForEach(news.reports, effect (report) => tell(toldOfCalendar(try look(false), report)))
 }
 
+export effect function purgePrivateMessages(workspace: Workspaces.Shape, token: number) {
+  let current = try workspace.get()
+  if (current.assistant.conversation.generation !== token) return false
+  let purged = false
+  while (true) {
+    const bad = try Effect.orDie(Effect.try(() => privateMessageIndex(current.assistant.conversation)))
+    if (bad < 0) return purged
+    const next = workspace.send({ type: "purgePrivate", token: current.assistant.conversation.generation, messageIndex: bad, purgeDraft: false }, sentBy("Host")) catch () => undefined
+    if (next === undefined) return true
+    current = next.state
+    purged = true
+  }
+}
+
 // spec/app/conversation.md, "Without the internet, only something blocked shows the no-internet message, and typed messages wait"
 export effect function tellNoInternet(workspace: Workspaces.Shape, kept = false) {
   const { assistant: { conversation }, device } = try workspace.get()
   if (localPasswordCommands(device) || device.connectivity === "Online" || (conversation.outage !== "" && !kept)) return
-  workspace.send({ type: "interact", input: { tag: "SpeechFailure", token: conversation.generation, failure: offlineFailure(device.connectivity === "WifiOnly", kept) } }, sentBy("Host")) catch () => undefined
+  const failure = offlineFailure(device.connectivity === "WifiOnly", kept)
+  const input = conversation.turn === "Thinking"
+    ? { tag: "ServiceFailure" as const, token: conversation.generation, text: speechFailureText(failure) }
+    : { tag: "SpeechFailure" as const, token: conversation.generation, failure }
+  workspace.send({ type: "interact", input }, sentBy("Host")) catch () => undefined
 }
 
 export const noInternetText = ({ device }: { readonly device: { readonly connectivity: string } }) => speechFailureText(offlineFailure(device.connectivity === "WifiOnly", false))
@@ -740,7 +758,7 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
     if (privateSurfaceActive(w)) return
     const outgoing = try Effect.orDie(Effect.try(() => sendable(w.assistant.conversation)))
     if (outgoing === undefined) {
-      workspace.send({ type: "purgePrivate", token, messageIndex: w.assistant.conversation.messages.length - 1, purgeDraft: false }, sentBy("Host")) catch () => undefined
+      try purgePrivateMessages(workspace, token)
       return
     }
     const authority = guidedAuthority(try setup.get(), webView.window.location.hash)

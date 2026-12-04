@@ -238,11 +238,12 @@ mailbox needs sign-in.
 ```quint
 pure def isClosed(kind: BannerKind, subject: str, n: Notices): bool =
   n.closed.includes({ kind: kind, subject: subject })
-pure def reminderFirst(n: Notices): bool =
-  n.reminders.length() > 0 and not(isClosed(ReminderBanner, n.reminders.head(), n))
+pure def openReminders(n: Notices): List[str] =
+  n.reminders.select(r => not(isClosed(ReminderBanner, r, n)))
 pure def bannerOf(n: Notices): Banner =
+  val open = openReminders(n)
   if (n.place == Background or n.blocked) { kind: NoBanner, subject: "" }
-  else if (reminderFirst(n)) { kind: ReminderBanner, subject: n.reminders.head() }
+  else if (open.length() > 0) { kind: ReminderBanner, subject: open.head() }
   else if (not(n.online) and not(n.toldInChat) and not(isClosed(OfflineBanner, "", n))) { kind: OfflineBanner, subject: "" }
   else if (n.online and n.signIn != "" and not(isClosed(SignInBanner, n.signIn, n))) { kind: SignInBanner, subject: n.signIn }
   else if (n.online and n.noEmail and n.place == Home and not(isClosed(AddEmailBanner, "", n))) { kind: AddEmailBanner, subject: "" }
@@ -262,10 +263,11 @@ pure def observeAccounts(n: Notices, signIn: str, noEmail: bool, by: NoticeActor
     closed: n.closed.select(b => (b.kind == SignInBanner implies b.subject == signIn) and (b.kind == AddEmailBanner implies noEmail)) }
 pure def alwaysTheNoticeShownIsTrue(n: Notices): bool =
   val shown = bannerOf(n)
-  (shown.kind == OfflineBanner implies not(n.online)) and
-  (shown.kind == SignInBanner implies shown.subject == n.signIn) and
-  (shown.kind == AddEmailBanner implies (n.noEmail and n.place == Home)) and
-  (shown.kind == ReminderBanner implies n.reminders.includes(shown.subject))
+  val open = openReminders(n)
+  (shown.kind == OfflineBanner implies (not(n.online) and not(n.toldInChat) and open.length() == 0)) and
+  (shown.kind == SignInBanner implies (n.online and shown.subject == n.signIn and open.length() == 0)) and
+  (shown.kind == AddEmailBanner implies (n.online and n.noEmail and n.place == Home and open.length() == 0 and (n.signIn == "" or isClosed(SignInBanner, n.signIn, n)))) and
+  (shown.kind == ReminderBanner implies (n.reminders.includes(shown.subject) and not(isClosed(ReminderBanner, shown.subject, n))))
 pure def sometimesOfflineBanner(n: Notices): bool = bannerOf(n).kind == OfflineBanner
 pure def sometimesSignInBanner(n: Notices): bool = bannerOf(n).kind == SignInBanner
 pure def sometimesAddEmailBanner(n: Notices): bool = bannerOf(n).kind == AddEmailBanner

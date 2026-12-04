@@ -7,7 +7,7 @@ import { useMachine as useAccountsMachine } from "../gen/app__accounts.react.ts"
 import { sentBy } from "./actors.auth.vibe";
 import { type Event as CalendarEvent, Machine as CalendarMachine } from "../gen/app__calendarView.effect.vibe";
 import { useMachine as useCalendarMachine } from "../gen/app__calendarView.react.ts";
-import type { Event as MailEvent } from "../gen/app__email.effect.vibe";
+import type { Event as MailEvent, MessageTarget } from "../gen/app__email.effect.vibe";
 import type { Files as LibraryFiles, SavedFile } from "../gen/app__files.effect.vibe";
 import { Library } from "./files.vibe";
 import { GuidedRecovery } from "./guidedRecovery.vibe";
@@ -58,6 +58,7 @@ export type Runtime = ManagedRuntime.ManagedRuntime<Workspaces | PageLayers | We
 type RuntimeEnv = Runtime extends ManagedRuntime.ManagedRuntime<infer Env, never> ? Env : never;
 
 export const RuntimeContext = createContext<Runtime | null>(null);
+export const NoticeLayerContext = createContext<HTMLElement | null>(null);
 
 export function useRuntime(): Runtime {
   const runtime = use(RuntimeContext);
@@ -893,6 +894,7 @@ type MailActions = {
   readonly nameOf: Mail["Service"]["nameOf"];
   readonly reply: (id: number) => Promise<void>;
   readonly confirmSend: (id: number, revision: number) => Promise<void>;
+  readonly closeUndo: (id: number, target: MessageTarget) => Promise<void>;
   readonly moveDraft: (from: number, to: number) => Promise<void>;
   readonly save: (id: number, refs: readonly string[]) => Promise<void>;
   readonly attach: (id: number, asset: SavedFile) => Promise<boolean>;
@@ -916,6 +918,7 @@ function mailActionsFor(runtime: Runtime, resolved?: Mail["Service"]): MailActio
     nameOf: mail.nameOf,
     reply: (id: number) => runtime.runPromise(mail.reply(id)),
     confirmSend: (id: number, revision: number) => runtime.runPromise(mail.confirmSend(id, revision)),
+    closeUndo: (id: number, target: MessageTarget) => runtime.runPromise(mail.closeUndo(id, target)),
     moveDraft: (from: number, to: number) => runtime.runPromise(mail.moveDraft(from, to)),
     save: (id: number, refs: readonly string[]) => runtime.runPromise(mail.save(id, refs)),
     attach: (id: number, asset: SavedFile) => runtime.runPromise(mail.attach(id, asset)),
@@ -937,6 +940,7 @@ export function useMail() {
     nameOf: actions.nameOf,
     reply: actions.reply,
     confirmSend: actions.confirmSend,
+    closeUndo: actions.closeUndo,
     moveDraft: actions.moveDraft,
     save: actions.save,
     attach: actions.attach,
@@ -1035,7 +1039,7 @@ export function useCalendarActions(): CalendarActions | undefined {
 }
 
 export type HomeReminderNotice = { title: string; line: string; seeDetails: boolean; dismiss: boolean };
-export type HomeReminders = (subject: string) => HomeReminderNotice | undefined;
+type HomeReminders = (subject: string) => HomeReminderNotice | undefined;
 
 const homeWeekdays = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const byStart = (a: CalRow, b: CalRow) => a.details.startAt - b.details.startAt;

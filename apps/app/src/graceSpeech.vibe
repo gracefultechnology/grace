@@ -530,11 +530,11 @@ effect function watchReturn(workspace: Workspaces.Shape, replies: Conversation.S
     const { device, assistant: { presentation, keyboard, conversation } } = state
     if (presentation === "Closed") return "Closed"
     if (device.connectivity !== "Online" || !device.reasoningAvailable || conversation.turn !== "Ready" || conversation.voice) return "Wait"
-    if (conversation.outage !== "") return "Resume"
-    return keyboard === "NoKeyboard" && mayOfferTalk(state) ? "Listen" : "Wait"
+    if (conversation.outage !== "" || conversation.waiting.length > 0) return "Resume"
+    return keyboard === "NoKeyboard" && mayOfferTalk(state) ? "Listen" : "DropMic"
   }))
   try Stream.runForEach(steps, effect (next) => {
-    if (next === "Closed") try Ref.set(micLost, false)
+    if (next === "Closed" || next === "DropMic") try Ref.set(micLost, false)
     if (next === "Resume") try replies.resume(try Ref.getAndSet(cutOff, false))
     if (next === "Listen" && (try Ref.getAndSet(micLost, false))) try fork.scoped Effect.ignore(listen)
   })

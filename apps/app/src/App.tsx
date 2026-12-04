@@ -1,6 +1,6 @@
 // spec/app/index.md, "Story: Manage my saved passwords privately"
 // spec/app/wake.md, "Settings and the sleep screen say when wake detection is unavailable"
-// spec/app/shell.md, "Offline, Ask Grace opens a note instead of Grace"
+// spec/app/shell.md, "Offline, Ask Grace opens her chat"
 // spec/app/shell.md, "Story: Reach everyday tasks from Home"; spec/app/mailboxes.md, "Story: See all my email in one place"; spec/app/calendars.md, "Home and the sleep screen show the next saved appointments"; spec/app/workspace.md, "Home, native controls and Close have explicit interruption semantics"; spec/app/deviceKeys.md, "Story: Step back inside Grace before leaving"
 import { AppWindow, AskGraceButton, besideRail, Button, CaptionStrip, type CaptionStripProps, GraceCursor, HomeScreen, type HomeScreenProps, ListRow, PortalContainerProvider, Rail, RailButton, RailPopover, SleepScreen, Slider, Spinner, TextScale, WifiSignal, WifiSlash, WorkingLabel, cn } from "@repo/ui";
 import { Effect } from "effect";
@@ -27,8 +27,8 @@ import { ManagedRead } from "./ManagedRead.tsx";
 import { type HomeCards, ManagedReads, surfaceOwner } from "./managedReads.vibe";
 import { NetworkMark } from "./NoInternet.tsx";
 import { networkReading, networkStepEvent, networkStepWords } from "./noInternet.ts";
-import { showJoinedNetwork, showNetworkList } from "./Wifi.tsx";
-import { NoticeLayerContext, Notices } from "./Notices.tsx";
+import { showJoinedNetwork, showNetworkList } from "./wifiStore.ts";
+import { Notices } from "./Notices.tsx";
 import { OverPage, PageBackdrop, PageMeasurer } from "./PageLayer.tsx";
 import { PasswordsApp } from "./PasswordsApp.tsx";
 import { Settings } from "./Settings.tsx";
@@ -36,6 +36,7 @@ import { signalBars } from "./wifi.vibe";
 import { wifiPlugin } from "./surfacePlugin.ts";
 import { homeFilesHint, homeFilesStatus, internetStatusShown, passwordsCard, type SavedPasswords } from "../gen/app__shell.ts";
 import {
+  NoticeLayerContext,
   RuntimeContext,
   type Runtime,
   canAskGrace,

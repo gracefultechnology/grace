@@ -1,64 +1,18 @@
 // spec/app/network.md, "Story: Join the network I choose"; spec/app/network.md, "Story: See why no networks are listed"; spec/app/network.md, "The password goes from Grace's field to Android only, and Show never shares it with Grace"; spec/app/network.md, "Wi-Fi sign-in opens in Grace's browser"; spec/app/network.md, "Forgetting the network takes the person's confirmation"
 import { Button, PageText, SettingsApp, type SettingsAppProps, WifiHelpPage, WifiJoinForm, WifiNetworkList, WifiNetworkPage, type WifiCurrent, type WifiNetwork, type WifiStatus } from "@repo/ui";
-import { Effect, Exit, ManagedRuntime } from "effect";
+import { Effect, Exit } from "effect";
 import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
 import { Machine } from "../gen/app__network.effect.vibe";
 import { type Discovery, type Event, type ListAction, type NetworkJoin, helpOffered, listAction, wifiSignInOffered } from "../gen/app__network.ts";
 import { useMachine } from "../gen/app__network.react.ts";
 import { enabled, type Workspace } from "../gen/app__workspace.ts";
+import { sentBy } from "./actors.auth.vibe";
 import { networkName, networkStepEvent } from "./noInternet.ts";
 import { wifiPlugin } from "./surfacePlugin.ts";
 import { graceWifi } from "./preferencesPlugin.ts";
 import { shallowEqual, useWorkspaceActions, useWorkspaceSelector } from "./useApp.ts";
-import { type Offer, WifiPage, ssidOf, wifiPage } from "./wifi.vibe";
-import { sentBy } from "./actors.auth.vibe";
-
-export type WifiRuntime = ManagedRuntime.ManagedRuntime<WifiPage | Machine, never>;
-
-const deviceWifiStore = (() => {
-  let active: WifiRuntime | undefined;
-  let subscribers = 0;
-  let wanted: "list" | "joined" | undefined;
-  const listeners = new Set<() => void>();
-  const emit = () => {
-    for (const listener of listeners) listener();
-  };
-  const turnTo = () => {
-    const page = wanted;
-    if (!active || page === undefined) return;
-    wanted = undefined;
-    const events: readonly Event[] = page === "joined" ? [{ type: "cancel" }, { type: "openDetail" }] : [{ type: "cancel" }, { type: "closeDetail" }];
-    void active.runPromise(Effect.flatMap(Effect.service(Machine), (machine) => Effect.forEach(events, (event) => Effect.ignore(machine.send(event, sentBy("Person"))))));
-  };
-  return {
-    show: (page: "list" | "joined") => {
-      wanted = page;
-      turnTo();
-    },
-    get: () => active,
-    subscribe: (listener: () => void) => {
-      listeners.add(listener);
-      subscribers += 1;
-      if (!active && wifiPlugin && graceWifi) {
-        active = ManagedRuntime.make(wifiPage(wifiPlugin, graceWifi));
-        turnTo();
-        emit();
-      }
-      return () => {
-        listeners.delete(listener);
-        subscribers -= 1;
-        if (subscribers === 0 && active) {
-          const closing = active;
-          active = undefined;
-          void closing.dispose();
-        }
-      };
-    },
-  };
-})();
-
-export const showNetworkList = () => deviceWifiStore.show("list");
-export const showJoinedNetwork = () => deviceWifiStore.show("joined");
+import { type Offer, WifiPage, ssidOf } from "./wifi.vibe";
+import { deviceWifiStore, type WifiRuntime } from "./wifiStore.ts";
 
 type WifiOfferSnapshot = ReturnType<WifiPage["Service"]["offers"]["current"]>;
 const emptyOffers: WifiOfferSnapshot = { nearby: [], connected: undefined, signInRequired: false, wifiValidated: false };

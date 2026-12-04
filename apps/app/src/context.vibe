@@ -147,12 +147,19 @@ export function confidentialMail(c: MailContent | undefined): boolean {
 
 const confidentialMailNotice = "A private sign-in email is open. The person handles it directly."
 
+export function privateMessageIndex(c: Conversation): number {
+  const history = sentHistory(c)
+  const offset = c.messages.length - history.length
+  const bad = history.findIndex(({ author, text }) => author === "HumanMessage" && withhold({ text, passwords: [] }) !== text)
+  return bad < 0 ? -1 : offset + bad
+}
+
 export function sendable(c: Conversation) {
-  const messages = sentHistory(c).map(({ author, text }) => ({
+  if (privateMessageIndex(c) >= 0) return undefined
+  return sentHistory(c).map(({ author, text }) => ({
     role: author === "HumanMessage" ? "user" : "assistant",
     content: withhold({ text, passwords: [] }),
   }))
-  return messages.at(-1)?.content === c.messages.at(-1)?.text ? messages : undefined
 }
 
 const whenFormat = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" })

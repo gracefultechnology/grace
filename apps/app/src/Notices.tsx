@@ -2,7 +2,7 @@
 import { cn, BellIcon, MailIcon, Notice, NoticeButton, WifiSignal } from "@repo/ui";
 import { Effect, Exit } from "effect";
 import { Check, CircleAlert } from "lucide-react";
-import { createContext, use, useState, type ReactNode } from "react";
+import { use, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { type Banner, type Notice as Told, bannerOf, isBackOnline } from "../gen/app__notices.ts";
 import { useMachine } from "../gen/app__notices.react.ts";
@@ -13,16 +13,14 @@ import { NetworkMark } from "./NoInternet.tsx";
 import { networkStepEvent, networkStepWords } from "./noInternet.ts";
 import { NoticeHost, Reply } from "./notices.vibe";
 import { OverPage } from "./PageLayer.tsx";
-import { type HomeReminderNotice, reminderNotice, shallowEqual, useAccounts, useCalendarActions, useCalendarKeys, useMinute, useRuntime, useSetupSelector, useWorkspaceActions, useWorkspaceSelector, WithCalendars } from "./useApp.ts";
+import { type HomeReminderNotice, NoticeLayerContext, reminderNotice, shallowEqual, useAccounts, useCalendarActions, useCalendarKeys, useKeyboardHeight, useMinute, useRuntime, useSetupSelector, useWorkspaceActions, useWorkspaceSelector, WithCalendars } from "./useApp.ts";
 
 type ReminderNotice = HomeReminderNotice;
-
-export const NoticeLayerContext = createContext<HTMLElement | null>(null);
 
 const place = "absolute left-[calc(50%+72px)] z-[28] -translate-x-1/2";
 const emailSettings = { type: "chooseSettingsPage", page: "EmailCalendarSettings" } as const;
 const visitCalendar = { type: "visit", destination: "Calendar" } as const;
-const wentWrong = (text: string) => /couldn|can’t|didn/i.test(text);
+const wentWrong = (text: string) => /couldn|can['’]t|didn/i.test(text);
 const alert = <CircleAlert aria-hidden size={30} strokeWidth={2.2} />;
 const done = <Check aria-hidden size={30} strokeWidth={2.8} />;
 
@@ -33,6 +31,7 @@ const selectOffline = (workspace: Workspace | undefined) => workspace && {
 type Offline = ReturnType<typeof selectOffline>;
 const sameOffline = (a: Offline, b: Offline) => a === b || (a !== undefined && b !== undefined && shallowEqual(a, b));
 const selectCanOpenEmailSettings = (workspace: Workspace | undefined) => workspace !== undefined && enabled(workspace, emailSettings, "Person");
+const selectOnHome = (workspace: Workspace | undefined) => workspace !== undefined && workspace.device.surface === "Home" && workspace.assistant.presentation === "Closed";
 const selectReminderVisit = (workspace: Workspace | undefined) =>
   workspace !== undefined && (workspace.device.surface === "Calendar" || enabled(workspace, visitCalendar, "Person"));
 const selectOurs = (setup: Setup | undefined) => surfaceOwner(setup, window.location.hash) === "Ours";
@@ -45,16 +44,23 @@ function useNotices() {
 }
 
 // spec/app/notices.md, "One toast shows at a time and the others wait their turn in order"
-export function WindowNotice({ children, onUndo }: { children: string; onUndo?: () => void }) {
+export function WindowNotice({ children, onUndo, onClose }: { children: string; onUndo?: () => void; onClose?: () => void }) {
   const layer = use(NoticeLayerContext);
-  const [closed, setClosed] = useState(false);
-  if (closed) return null;
+  const keyboard = useKeyboardHeight();
+  const { state } = useNotices();
+  const [closedFor, setClosedFor] = useState<string>();
+  if (state?.blocked || closedFor === children) return null;
+  const close = () => {
+    setClosedFor(children);
+    onClose?.();
+  };
   const notice = (
     <Notice icon={wentWrong(children) ? alert : done} tone={wentWrong(children) ? "error" : "ok"} title={children}
-      actions={onUndo && <NoticeButton onClick={onUndo}>Undo</NoticeButton>} onClose={() => setClosed(true)} />
+      actions={onUndo && <NoticeButton onClick={onUndo}>Undo</NoticeButton>} onClose={close} />
   );
-  if (!layer) return <div className={cn(place, "bottom-6")}>{notice}</div>;
-  return createPortal(<OverPage data-window-notice="" className={cn(place, "bottom-6")}>{notice}</OverPage>, layer);
+  const style = { bottom: keyboard + 24 };
+  if (!layer) return <div className={place} style={style}>{notice}</div>;
+  return createPortal(<OverPage data-window-notice="" className={place} style={style}>{notice}</OverPage>, layer);
 }
 
 function Toast({ toast }: { toast: Told }) {
@@ -143,9 +149,10 @@ function bannerNotice({ kind, subject }: Banner, onClose: () => void): ReactNode
 
 export function Notices({ keyboard }: { keyboard: number }) {
   const { state, host } = useNotices();
+  const onHome = useWorkspaceSelector(selectOnHome);
   if (state === undefined) return null;
   const toast = state.shown.at(0);
   const banner = bannerOf(state);
-  const notice = toast ? <Toast key={toast.id} toast={toast} /> : bannerNotice(banner, host((h) => h.closeBanner(banner.kind)));
+  const notice = toast ? <Toast key={toast.id} toast={toast} /> : banner.kind === "AddEmailBanner" && !onHome ? null : bannerNotice(banner, host((h) => h.closeBanner(banner.kind)));
   return notice && <OverPage key={toast?.id ?? banner.kind} className={cn(place, "group-has-[[data-window-notice]]/notices:hidden")} style={{ bottom: keyboard + 24 }}>{notice}</OverPage>;
 }
