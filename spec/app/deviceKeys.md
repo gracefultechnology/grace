@@ -179,10 +179,12 @@ pure val layerValues = Set(P::initial, { ...P::initial, shown: true, fullscreen:
 | PageBack | `changePage` with the browser control Back | changes the page, so it pauses unfinished work and stops speech |
 | PrivatePageBack | go Back in the selected private Android page | the tab stays open and Android retains its private history |
 | GoHome | `visit` Home | pauses unfinished work, stops speech, dismisses keyboards; tabs kept |
-| ShowMainCards | `chooseHomePage` with the main cards | pauses unfinished work, stops speech |
+| ShowMainCards | `chooseHomePage` with the main cards | pauses unfinished work, stops speech; from the Passwords card, clears its draft |
 
-Each workspace event cancels a pending wake timer and keeps the transcript,
-the task and the draft; the two website requests events change nothing
+Each workspace event cancels a pending wake timer and keeps the transcript
+and the task. Each keeps the draft too, except ShowMainCards from the
+Passwords card: what was typed there is local to that card and is cleared as
+it is left, as it is for launcher Home. The two website requests events change nothing
 outside what websites ask. Back never accepts what a website asks: the only
 OK it gives closes an alert, which has no other button. Going back in a page
 happens only in the shown browser's selected tab, and every action is taken
@@ -210,6 +212,27 @@ pure def lawBackActionIsAllowed(shell: S::Shell, a: A::Assistant, b: B::Browser,
     | ShowMainCards => WS::canChooseHomePage(w, S::MainCards, WS::Person)
     | Unconsumed => true
   }
+pure def afterBack(chosen: BackAction, w: WS::Workspace): WS::Workspace = match chosen {
+  | DismissPopover => WS::dismissPopover(w, WS::Person)
+  | DismissAddress => WS::changePage(w, BC::DismissAddress, WS::Person)
+  | DismissKeyboard => WS::interact(w, I::DismissKeyboard, WS::Person)
+  | CollapseGrace => WS::interact(w, I::Resize({ expanded: false }), WS::Person)
+  | PageBack => WS::changePage(w, BC::Back, WS::Person)
+  | GoHome => WS::visit(w, S::Home, WS::Person)
+  | ShowMainCards => WS::chooseHomePage(w, S::MainCards, WS::Person)
+  | _ => w
+}
+pure def lawBackClearsADraftOnlyLeavingThePasswordsCard(shell: S::Shell, drafting: A::Assistant, b: B::Browser, r: WR::WebsiteRequests, history: P::PrivateHistory): bool =
+  val chosen = backAction(shell, drafting, b, r, history)
+  val after = afterBack(chosen, workspaceOf(shell, drafting, b)).assistant
+  val clears = chosen == ShowMainCards and shell.homePage == S::PasswordsCard
+  after.taskId == drafting.taskId and after.goal == drafting.goal and
+  after.conversation.messages == drafting.conversation.messages and
+  after.conversation.draft == (if (clears) "" else drafting.conversation.draft)
+pure val draftingValues = Set(A::initial,
+  A::editDraft(A::chooseType(A::open(A::initial, C::ConversationUser), C::ConversationUser), "Call Mary", C::ConversationUser),
+  A::dismissKeyboard(A::editDraft(A::chooseType(A::open(A::initial, C::ConversationUser), C::ConversationUser), "Call Mary", C::ConversationUser), C::ConversationUser),
+  A::resize(A::dismissKeyboard(A::editDraft(A::chooseType(A::open(A::initial, C::ConversationUser), C::ConversationUser), "Call Mary", C::ConversationUser), C::ConversationUser), false, C::ConversationUser))
 pure def lawBackNeverAcceptsWhatAWebsiteAsks(ask: WR::Ask): bool =
   WR::fits(ask, declineChoice(ask)) and (WR::grants(WR::answerFor(ask, declineChoice(ask))) implies ask == alertMessage)
 pure val askValues = Set(alertMessage, WR::WebsiteMessage({ dialog: WR::ConfirmMessage }),
