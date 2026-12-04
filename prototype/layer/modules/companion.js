@@ -46,15 +46,15 @@ const PLAN_ASKS = {
   Managed: { title: `${ME} wants to help on your screen without asking each time`, tablet: 'Her help starts by itself after 6 seconds unless you tap Not now.', limits: true },
 };
 const REMOVE_REASONS = ['It was cancelled', 'It moved to another day', 'It was added by mistake'];
-const NEED_RANK = { hazard: 0, asked: 1, 'missed-call': 2, stuck: 3, 'unknown-payment': 4, 'missed-reminder': 5, cosign: 6, setup: 7, told: 8 };
-const NEED_ICON = { hazard: 'alert', asked: 'hand', 'missed-call': 'video', stuck: 'monitor', 'unknown-payment': 'alert', 'missed-reminder': 'bell', cosign: 'check', setup: 'gear', told: 'car' };
+const NEED_RANK = { hazard: 0, asked: 1, 'missed-call': 2, stuck: 3, 'unknown-payment': 4, 'missed-reminder': 5, deadline: 5.5, cosign: 6, setup: 7, told: 8 };
+const NEED_ICON = { hazard: 'alert', asked: 'hand', 'missed-call': 'video', stuck: 'monitor', 'unknown-payment': 'alert', 'missed-reminder': 'bell', deadline: 'cal', cosign: 'check', setup: 'gear', told: 'car' };
 const NEED_SOURCES = ['needs:hazard', 'needs:calling', 'needs:rides', 'needs:drive', 'needs:delivery', 'needs:services', 'needs:benefits', 'needs:billPay', 'needs:internet', 'needs:photos', 'needs:documents'];
 const SERVICE_VISIT_EVENT = 'gx-sv-visit';
 const NOW_SOURCES = ['now:delivery', 'now:services', 'now:rides', 'now:reminders', 'now:drive'];
 const LIVE_NOW = (line) => ['delivery', 'services', 'rides', 'drive'].includes(line.area) || String(line.area).startsWith('ride-');
 const concierge = () => LAYER.need('concierge');
 const SERVICES = [
-  { id: 'video', label: 'Video calling', icon: 'video', offLine: () => `${her()} can’t call or be called until you turn it back on.`, providers: ['Grace video calling'], signIn: false, address: false, isOn: () => callState().setUp, turn: (on) => callingApi() && callingApi().setSetUp(on) },
+  { id: 'video', label: 'Video calling', icon: 'video', hers: true, providers: ['Grace video calling'], signIn: false, address: false, isOn: () => callState().setUp, turn: (on) => callingApi() && callingApi().setSetUp(on) },
   { id: 'rides', label: 'Rides', icon: 'car', providers: ['Uber', 'Lyft'], signIn: true, address: true, isOn: () => !!ridesApi() && ridesApi().isSetUp(), turn: (on) => ridesApi() && ridesApi().setUp(on) },
   { id: 'delivery', label: 'Delivery', detail: 'Groceries and medicine', icon: 'basket', providers: ['Hillside Market', 'Main St Pharmacy'], signIn: true, address: true, parts: [
     { id: 'groceries', label: 'Groceries', provider: 'Hillside Market' },
@@ -76,10 +76,10 @@ const SETUP_MS = 1200;
 const LIMIT_KINDS = [['rides', 'Rides'], ['delivery', 'Delivery'], ['services', 'Services']];
 const GRANTS = [
   ['video', 'Can video call me', (name) => `Can video call ${name}`],
-  ['monitor', 'Can see my screen when I share it', (name) => `Can see ${name}’s screen when she shares it`],
-  ['hand', 'Can help on my screen when I let her', (name) => `Can help on ${name}’s screen when she lets you (after Face ID)`],
+  ['monitor', 'Can see my screen when I share it', (name) => `Can see ${name}’s screen`],
+  ['hand', 'Can help on my screen when I let her', (name) => `Can help on ${name}’s screen`],
   ['cal', 'Can see and change my calendar', (name) => `Can see and change ${name}’s calendar`],
-  ['bell', 'Gets alerts when I need her', (name) => `Can get alerts when ${name} needs you`],
+  ['bell', 'Gets alerts when I need her', (name) => `Gets alerts when ${name} needs you`],
 ];
 const GETTING_THERE = [['car', 'Book a ride'], ['caregiver', 'I’ll drive her'], ['self', 'She gets there herself']];
 const GETTING_THERE_LOGGED = { car: 'a ride', caregiver: 'you’re driving', self: 'she gets there herself' };
@@ -165,14 +165,18 @@ const levelOf = (name) => {
   if (api) return api.levelOf(name).id;
   return { Susan: 'help', David: 'see' }[name] || 'call';
 };
-const levelWords = (level) => ({ call: `Can video call ${her()}`, see: `Can see ${herPossessive()} screen`, help: `Can help on ${herPossessive()} screen` })[level];
 const dayOf = (offset) => addD(D0, offset);
 const offsetOf = (date) => Math.round((date - D0) / 864e5);
+const shiftMonth = (date, by) => {
+  const first = new Date(date.getFullYear(), date.getMonth() + by, 1);
+  return new Date(first.getFullYear(), first.getMonth(), Math.min(date.getDate(), new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate()));
+};
 const shortDay = (date) => {
   const offset = offsetOf(date);
   if (offset === 0) return 'Today';
   if (offset === 1) return 'Tomorrow';
-  return dLong(date).split(',')[0];
+  if (offset > 1 && offset < 7) return dLong(date).split(',')[0];
+  return date.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
 };
 const whenText = (date, start) => `${shortDay(date)} at ${tLab(start)}`;
 const lowerFirst = (text) => `${String(text).charAt(0).toLowerCase()}${String(text).slice(1)}`;
@@ -191,7 +195,7 @@ const money = (amount) => `$${amount.toFixed(2).replace(/\.00$/, '')}`;
 const keepTogether = (text) => String(text).replace(/ (am|pm)\b/g, '\u00a0$1').replace(/(\d)–(\d)/g, '$1\u2060–\u2060$2').replace(/\((\d{3})\) (\d{3})-(\d{4})/g, '($1)\u00a0$2\u2011$3');
 const limitsLine = () => (phone.limits.everyTime ? 'every purchase' : `rides over ${money(phone.limits.rides)}, delivery over ${money(phone.limits.delivery)} and services over ${money(phone.limits.services)}`);
 const eventTitle = (event) => String(event.title).replace(new RegExp(`\\bwith ${ME}\\b`), 'with you');
-const eventWhere = (event) => (event.video === ME ? 'You call her tablet' : /pick you up/i.test(String(event.where || '')) ? '' : String(event.where || ''));
+const eventWhere = (event) => (event.video === ME ? 'You call her tablet' : /pick you up/i.test(String(event.where || '')) ? '' : String(event.where || '').replace(/Main (Street|St) clinic/g, 'Main St Clinic'));
 
 const portrait = (() => {
   const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200"><defs><linearGradient id="b" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#EFE4F6"/><stop offset="1" stop-color="#D3C3EA"/></linearGradient></defs><rect width="200" height="200" fill="url(#b)"/><path d="M54 94c0-38 21-60 46-60s46 22 46 60c0 20-5 36-11 44H65c-6-8-11-24-11-44z" fill="#DEDBE3"/><path d="M26 200c6-38 36-58 74-58s68 20 74 58z" fill="#7C68AE"/><path d="M78 146l22 24 22-24z" fill="#F4EFF8"/><rect x="87" y="118" width="26" height="32" rx="11" fill="#E6B693"/><ellipse cx="100" cy="96" rx="33" ry="39" fill="#F2C8A7"/><path d="M65 92c2-29 17-46 36-46 21 0 35 17 34 42-11-15-27-21-43-19-12 2-20 10-27 23z" fill="#DEDBE3"/><circle cx="87" cy="99" r="3.2" fill="#3A2E38"/><circle cx="113" cy="99" r="3.2" fill="#3A2E38"/><g fill="none" stroke="#8B6C9C" stroke-width="2.4"><circle cx="87" cy="99" r="10.5"/><circle cx="113" cy="99" r="10.5"/><path d="M97.5 99h5"/></g><path d="M89 116q11 9 22 0" stroke="#A4584E" stroke-width="3.2" fill="none" stroke-linecap="round"/></svg>';
@@ -278,6 +282,15 @@ button.gx-cp-row,label.gx-cp-row{cursor:pointer}
 .gx-cp-month-btn{display:flex;align-items:center;gap:8px;border:0;background:none;padding:0;font:700 30px/36px Figtree,Arial,sans-serif;color:var(--gx-foreground);cursor:pointer;min-height:48px}
 .gx-cp-month-btn svg{transition:transform var(--gx-duration-base)}
 .gx-cp-month-btn[aria-expanded="true"] svg{transform:rotate(90deg)}
+.gx-cp-cal-title{display:flex;align-items:center;gap:6px;min-width:0}
+.gx-cp-chev-btn{width:44px;height:44px;border:0;border-radius:50%;background:var(--gx-panel);color:var(--gx-primary);display:flex;align-items:center;justify-content:center;cursor:pointer;flex:none}
+.gx-cp-pick-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}
+.gx-cp-pick-head h3{margin:0;font:700 22px/28px Figtree,Arial,sans-serif}
+.gx-cp-pick-head span{display:flex;gap:8px}
+.gx-cp-times{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.gx-cp-times .gx-cp-pick.gx-cp-chiplike{height:44px;padding:0 4px;justify-content:center;font-size:15px;white-space:nowrap}
+.gx-cp-step .gx-cp-step-pick{width:auto;min-width:92px;height:48px;padding:0 10px;border-radius:999px;font:700 16px/1 Figtree,Arial,sans-serif;color:var(--gx-foreground);background:var(--gx-background);text-decoration:underline;text-underline-offset:3px}
+.gx-cp-day[aria-disabled="true"]{opacity:.3;cursor:default}
 .gx-cp-round{width:52px;height:52px;border-radius:50%;border:0;background:var(--gx-primary);color:var(--gx-primary-foreground);display:flex;align-items:center;justify-content:center;cursor:pointer;flex:none}
 .gx-cp-week{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}
 .gx-cp-day{height:72px;border:0;border-radius:18px;background:var(--gx-panel);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;position:relative;cursor:pointer;font:inherit;color:inherit;padding:0}
@@ -369,8 +382,6 @@ button.gx-cp-row,label.gx-cp-row{cursor:pointer}
 .gx-cp-mirror-box{position:relative;width:100%;aspect-ratio:1280/800;overflow:hidden;background:var(--gx-screen)}
 .gx-cp-mirror{position:absolute;left:0;top:0;transform-origin:0 0;pointer-events:none;font-family:Figtree,Arial,sans-serif}
 .gx-cp-stage.gx-cp-on-screen{padding:0;justify-content:center}
-.gx-cp-mirror-said{position:absolute;left:8px;right:56px;bottom:8px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:7px 12px;border-radius:999px;background:color-mix(in oklch,var(--gx-sleep) 78%,transparent);color:var(--gx-sleep-ink);font:700 14px/18px Figtree,Arial,sans-serif;pointer-events:none}
-.gx-cp-mirror-said:empty{display:none}
 .gx-cp-bigger{position:absolute;right:6px;bottom:6px;width:48px;height:48px;border:0;border-radius:50%;background:color-mix(in oklch,var(--gx-sleep) 78%,transparent);color:var(--gx-sleep-ink);display:flex;align-items:center;justify-content:center;cursor:pointer}
 .gx-cp-big{position:absolute;inset:0;z-index:7;background:var(--gx-sleep);overflow:hidden}
 .gx-cp-big-turn{position:absolute;left:100%;top:0;transform-origin:0 0;transform:rotate(90deg);display:flex;align-items:center;gap:12px;padding:8px 12px;box-sizing:border-box}
@@ -392,7 +403,7 @@ button.gx-cp-row,label.gx-cp-row{cursor:pointer}
 .gx-cp-cb i{width:56px;height:56px;border-radius:50%;background:color-mix(in oklch,var(--gx-sleep-ink) 14%,transparent);display:flex;align-items:center;justify-content:center}
 .gx-cp-cb.gx-cp-end i{background:var(--gx-destructive)}
 .gx-cp-cb.gx-cp-answer i{background:var(--gx-ok)}
-.gx-cp-cb:not(.gx-cp-cam)[aria-pressed="true"] i,.gx-cp-cam[aria-pressed="false"] i{background:var(--gx-sleep-ink);color:var(--gx-sleep)}
+.gx-cp-cb[aria-pressed="true"] i,.gx-cp-cam.gx-cp-off i{background:var(--gx-sleep-ink);color:var(--gx-sleep)}
 .gx-cp-take{height:52px;padding:0 22px;border:0;border-radius:999px;background:var(--gx-primary);color:var(--gx-primary-foreground);font:700 17px/1 Figtree,Arial,sans-serif;cursor:pointer;display:inline-flex;align-items:center;gap:8px}
 .gx-cp-take.gx-cp-giving{background:var(--gx-sleep-ink);color:var(--gx-sleep)}
 .gx-cp-others{display:flex;gap:14px;justify-content:center}
@@ -467,7 +478,8 @@ const sheetFrame = (title, body) => `<button class="gx-cp-scrim" data-ax="gx-cp-
 const backButton = (label, key) => `<button class="gx-cp-back" data-ax="gx-${key}">${axi('chevL', 20, 2.4)}${esc(label)}</button>`;
 const stepper = (label, shown, key, options) => {
   const disabled = options && options.disabled ? ' aria-disabled="true"' : '';
-  return `<span class="gx-cp-step" role="group" aria-label="${esc(`${label}, ${shown}`)}"><button data-ax="gx-${key}:-1" aria-label="${esc(`${label}: less`)}"${disabled}>${axi('minus', 18, 2.6)}</button><b>${esc(shown)}</b><button data-ax="gx-${key}:1" aria-label="${esc(`${label}: more`)}"${disabled}>${axi('plus', 18, 2.6)}</button></span>`;
+  const middle = options && options.pick ? `<button class="gx-cp-step-pick" data-ax="gx-${options.pick}" aria-label="${esc(`${label}: ${shown}. Choose`)}">${esc(shown)}</button>` : `<b>${esc(shown)}</b>`;
+  return `<span class="gx-cp-step" role="group" aria-label="${esc(`${label}, ${shown}`)}"><button data-ax="gx-${key}:-1" aria-label="${esc(`${label}: less`)}"${disabled}>${axi('minus', 18, 2.6)}</button>${middle}<button data-ax="gx-${key}:1" aria-label="${esc(`${label}: more`)}"${disabled}>${axi('plus', 18, 2.6)}</button></span>`;
 };
 
 function dispatch(key) {
@@ -676,7 +688,7 @@ function servicesObserver(services, name) {
     if (!job) return null;
     if (job.stage === 'asking') return { text: 'Needs your OK' };
     if (job.stage === 'booking') return { text: tabletOffline() ? `You said yes · waiting for ${herPossessive()} tablet` : job.opensAt ? `You said yes · Grace calls them at ${job.opensAt}` : `Booking ${name}…` };
-    if (job.stage === 'booked') return { text: `Booked · ${plainWhen(job.when)}`, done: true, ref: job.ref ? `Booking ${job.ref}` : '' };
+    if (job.stage === 'booked') return { text: `Booked · ${plainWhen(job.when)}`, done: true, ref: job.ref ? `Confirmation ${job.ref.replace('#', '')}` : '' };
     if (job.stage === 'arrived') return { text: services.status(), done: true };
     if (job.stage === 'fixed') return { text: 'Done', done: true };
     if (job.stage === 'prices' && job.note) return { text: job.note, warn: true };
@@ -704,7 +716,7 @@ function needFromRow(source, entry) {
   const buttons = [...own, ...(entry.buttons || [])].map(([label, key, primary]) => [label, setupKey(key), primary]);
   const approve = buttons.find(([label]) => label === 'Approve');
   const notNow = buttons.find(([label]) => label === 'Not now');
-  const kind = NEED_RANK[entry.kind] !== undefined ? entry.kind : hazard ? 'hazard' : approve ? 'cosign' : /asked/i.test(entry.title) && /set up/i.test(entry.title) ? 'setup' : 'asked';
+  const kind = NEED_RANK[entry.kind] !== undefined ? entry.kind : hazard ? 'hazard' : approve ? 'cosign' : /asked/i.test(entry.title) && /set up/i.test(entry.title) ? 'setup' : 'deadline';
   const lines = entry.lines ? String(entry.lines).split(/, | and (?=\d)/) : [];
   const id = `${source}:${entry.id}`;
   const vendorName = entry.vendor || String(entry.title || '').replace(/ for .*$/, '');
@@ -775,7 +787,7 @@ function providerNeeds() {
     if (state === 'paidWithoutOk') list.push({ id: 'chase-without-ok', kind: 'unknown-payment', icon: 'file', title: `${her()} paid Chase ${amount} without your OK`, detail: 'Chase shows the payment as scheduled' });
   }
   const benefits = LAYER.need('benefits');
-  if (benefits && benefits.needsYou) benefits.needsYou().forEach((entry) => list.push({ id: `benefits:${entry.id}`, kind: 'asked', icon: 'coins', title: entry.title, detail: entry.detail, papers: entry.papers, lines: entry.lines, note: entry.note, buttons: entry.mail ? [['I mailed it', `gx-cp-benefits-mailed:${entry.id}`, 1]] : [] }));
+  if (benefits && benefits.needsYou) benefits.needsYou().forEach((entry) => list.push({ id: `benefits:${entry.id}`, kind: NEED_RANK[entry.kind] !== undefined ? entry.kind : 'asked', icon: 'coins', title: entry.title, detail: entry.detail, papers: entry.papers, lines: entry.lines, note: entry.note, buttons: entry.mail ? [['I mailed it', `gx-cp-benefits-mailed:${entry.id}`, 1]] : [] }));
   const { missed } = callState();
   if (missed && missed.who === ME && !missed.declined) list.push({ id: `missed:${missed.at}`, kind: 'asked', icon: 'video', title: `${her()} didn’t answer your call`, detail: tLab(missed.at), buttons: [['Call again', 'gx-cp-call', 0]] });
   NEED_SOURCES.forEach((source) => fromSource(source).forEach((entry) => list.push(needFromRow(source, entry))));
@@ -896,7 +908,7 @@ function addedBy(event) {
 }
 
 function isAppointment(event) {
-  return !!event.who || /appointment|visit/i.test(event.title) && !event.video;
+  return !!event.appointment || !!event.who || /appointment|visit/i.test(event.title) && !event.video;
 }
 
 function rideFor(event) {
@@ -1061,7 +1073,7 @@ function todayList() {
 
 function videoOffRow() {
   if (!callingApi() || callState().setUp || tabletOffline()) return '';
-  return `<div class="gx-cp-need">${row({ lead: tile('video'), title: 'Video calling isn’t set up', detail: `You can’t see ${herPossessive()} screen until it is` })}<div class="gx-cp-pair gx-cp-row-action">${button('Set up', 'cp-setup:video', { small: true, kind: 'prom' })}</div></div>`;
+  return `<div class="gx-cp-need">${row({ lead: tile('video'), title: 'Video calling isn’t set up', detail: `Set it up to video call ${her()} and see her screen.` })}<div class="gx-cp-pair gx-cp-row-action">${button('Set up', 'cp-setup:video', { small: true, kind: 'prom' })}</div></div>`;
 }
 
 function homeScreen() {
@@ -1072,23 +1084,25 @@ function weekStart(date) {
   return addD(date, -((date.getDay() + 6) % 7));
 }
 
-function dayButton(date, selected, inMonth) {
+function dayButton(date, selected, inMonth, key = 'cp-day', earliest = null) {
   const has = calendarEvents().some((event) => sameD(event.day, date));
   const today = sameD(date, D0);
   const label = `${dLong(date)}${today ? ', today' : ''}${has ? ', has plans' : ''}`;
   const name = inMonth === undefined ? `<b>${esc(dLong(date).slice(0, 3))}</b>` : '';
   const outside = inMonth === false ? ' gx-cp-out' : '';
-  return `<button class="gx-cp-day${today ? ' gx-cp-today' : ''}${outside}" aria-pressed="${sameD(date, selected)}" aria-label="${esc(label)}" data-ax="gx-cp-day:${offsetOf(date)}">${name}<span>${date.getDate()}</span>${has ? '<i></i>' : ''}</button>`;
+  const before = earliest !== null && offsetOf(date) < earliest ? ' aria-disabled="true"' : '';
+  return `<button class="gx-cp-day${today ? ' gx-cp-today' : ''}${outside}" aria-pressed="${sameD(date, selected)}" aria-label="${esc(label)}" data-ax="gx-${key}:${offsetOf(date)}"${before}>${name}<span>${date.getDate()}</span>${has ? '<i></i>' : ''}</button>`;
 }
 
-function monthGrid(selected) {
-  const first = new Date(selected.getFullYear(), selected.getMonth(), 1);
+function monthGrid(selected, options = {}) {
+  const shownMonth = options.month || selected;
+  const first = new Date(shownMonth.getFullYear(), shownMonth.getMonth(), 1);
   const start = weekStart(first);
   const days = Array.from({ length: 42 }, (unused, index) => addD(start, index));
-  const lastRow = days.findLastIndex((date) => date.getMonth() === selected.getMonth());
+  const lastRow = days.findLastIndex((date) => date.getMonth() === first.getMonth());
   const shown = days.slice(0, Math.ceil((lastRow + 1) / 7) * 7);
   const heads = ['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((letter) => `<span aria-hidden="true">${letter}</span>`).join('');
-  return `<div class="gx-cp-month"><div class="gx-cp-month-heads">${heads}</div>${shown.map((date) => dayButton(date, selected, date.getMonth() === selected.getMonth())).join('')}</div>`;
+  return `<div class="gx-cp-month"><div class="gx-cp-month-heads">${heads}</div>${shown.map((date) => dayButton(date, selected, date.getMonth() === first.getMonth(), options.key, options.earliest ?? null)).join('')}</div>`;
 }
 
 function remindersSummary(date) {
@@ -1136,7 +1150,9 @@ function calendarScreen() {
   const month = selected.toLocaleString('en-US', { month: 'long' });
   const week = Array.from({ length: 7 }, (unused, index) => dayButton(addD(weekStart(selected), index), selected)).join('');
   const heading = sameD(selected, D0) ? 'Today' : dLong(selected);
-  return `<div class="gx-cp-cal-head"><button class="gx-cp-month-btn" aria-expanded="${phone.monthOpen}" data-ax="gx-cp-month">${esc(month)}${axi('chevR', 22, 2.6)}</button><button class="gx-cp-round" data-ax="gx-cp-add" aria-label="${esc(`Add to ${herPossessive()} calendar`)}">${axi('plus', 26, 2.6)}</button></div>${phone.monthOpen ? monthGrid(selected) : `<div class="gx-cp-week">${week}</div>`}<h2 class="gx-cp-h">${esc(heading)}</h2>${dayList(selected)}${sameD(selected, D0) ? comingUp() : ''}${remindersSection(selected)}`;
+  const unit = phone.monthOpen ? 'month' : 'week';
+  const nav = `<button class="gx-cp-chev-btn" data-ax="gx-cp-cal-step:-1" aria-label="Previous ${unit}">${axi('chevL', 22, 2.6)}</button><button class="gx-cp-chev-btn" data-ax="gx-cp-cal-step:1" aria-label="Next ${unit}">${axi('chevR', 22, 2.6)}</button>`;
+  return `<div class="gx-cp-cal-head"><div class="gx-cp-cal-title"><button class="gx-cp-month-btn" aria-expanded="${phone.monthOpen}" data-ax="gx-cp-month">${esc(month)}${axi('chevR', 22, 2.6)}</button>${nav}</div><button class="gx-cp-round" data-ax="gx-cp-add" aria-label="${esc(`Add to ${herPossessive()} calendar`)}">${axi('plus', 26, 2.6)}</button></div>${phone.monthOpen ? monthGrid(selected) : `<div class="gx-cp-week">${week}</div>`}<h2 class="gx-cp-h">${esc(heading)}</h2>${dayList(selected)}${sameD(selected, D0) ? comingUp() : ''}${remindersSection(selected)}`;
 }
 
 function personTile(name, label) {
@@ -1182,15 +1198,28 @@ function helperPage(name) {
   const invited = phone.invites.some((invite) => invite.name === name);
   const head = `${backButton('People', 'cp-page:')}<div class="gx-cp-profile">${face(name, 112)}<h1>${esc(name)}</h1><p>${esc(relation)}</p></div>`;
   if (!entry.app) return `${head}${section('', row({ lead: tile('userPlus'), title: invited ? `Invited · waiting for ${name} to join` : 'Not on the Companion yet', side: button(invited ? 'Send again' : 'Send invite', `cp-invite-helper:${name}`, { small: true }) }))}`;
-  const calendar = entry.calendar ? `Can see and change ${herPossessive()} calendar` : `Can’t see ${herPossessive()} calendar`;
   return `${head}
-${section(`What ${her()} lets ${name} do`, row({ lead: tile('video'), title: levelWords('call') }) + (levelOf(name) === 'call' ? '' : row({ lead: tile('monitor'), title: levelWords(levelOf(name)) })) + row({ lead: tile('cal'), title: calendar }))}<p class="gx-cp-note">${esc(`${her()} changes these on her tablet.`)}</p>`;
+${section(`What ${her()} lets ${name} do`, grantRows(name))}<p class="gx-cp-note">${esc(`${her()} changes these on her tablet.`)}</p>`;
+}
+
+function grantRows(name) {
+  const entry = helper(name) || {};
+  const level = levelOf(name);
+  const who = name === ME ? 'you' : 'help';
+  return [
+    ['video', true, `Can video call ${her()}`, `Can’t video call ${her()}`],
+    ['monitor', level !== 'call', `Can see ${herPossessive()} screen`, `Can’t see ${herPossessive()} screen`],
+    ['hand', level === 'help', `Can help on ${herPossessive()} screen`, `Can’t help on ${herPossessive()} screen`],
+    ['cal', !!entry.calendar, `Can see and change ${herPossessive()} calendar`, `Can’t see or change ${herPossessive()} calendar`],
+    ['bell', !!entry.alerts, `Gets alerts when ${her()} needs ${who}`, `Doesn’t get alerts when ${her()} needs ${who}`],
+  ].map(([icon, on, yes, no]) => (on ? row({ lead: tile(icon), title: yes }) : row({ lead: tile(icon), title: no }).replace('class="gx-cp-row"', 'class="gx-cp-row gx-cp-gone"'))).join('');
 }
 
 function myPage() {
   return `${backButton('People', 'cp-page:')}<div class="gx-cp-profile">${face(ME, 112)}<h1>${esc(ME)}</h1><p>Your page</p></div>
-${section('', (callState().proposedPhoto ? row({ key: 'cp-now:photo', lead: tile('camera'), title: 'Photo', detail: `Waiting for ${her()} to choose` }) : row({ key: 'cp-sheet:photo', lead: tile('camera'), title: 'Photo', detail: `${her()} sees it when you call` })) + row({ key: 'cp-page:notifications', lead: tile('bell'), title: 'Notifications', side: value(phone.notifications.allowed ? 'On' : 'Off') }) + row({ key: 'cp-page:quiet', lead: tile('moon'), title: 'Quiet hours', side: value(`${tLab(phone.quiet.from)}–${tLab(phone.quiet.to)}`) }) + serviceRow(serviceOf('calendar')))}
-${section(`${herPossessive()} services`, SERVICES.filter((service) => !service.mine).map(serviceRow).join(''))}
+${section('', (callState().proposedPhoto ? row({ key: 'cp-now:photo', lead: tile('camera'), title: 'Photo', detail: `Waiting for ${her()} to choose` }) : row({ key: 'cp-sheet:photo', lead: tile('camera'), title: 'Photo', detail: `${her()} sees it when you call` })) + row({ key: 'cp-page:notifications', lead: tile('bell'), title: 'Notifications', side: value(phone.notifications.allowed ? 'On' : 'Off') }) + row({ key: 'cp-page:quiet', lead: tile('moon'), title: 'Quiet hours', side: value(`${tLab(phone.quiet.from)} to ${tLab(phone.quiet.to)}`) }) + serviceRow(serviceOf('calendar')))}
+${section(`What ${her()} lets you do`, grantRows(ME))}<p class="gx-cp-note">${esc(`${her()} changes these on her tablet.`)}</p>
+${section(`${herPossessive()} services`, SERVICES.filter((service) => !service.mine && !service.hers).map(serviceRow).join(''))}
 ${button('Remove this phone', 'cp-sheet:remove-phone', { kind: 'danger', wide: true })}`;
 }
 
@@ -1340,7 +1369,7 @@ function eventSheet(id) {
   const getting = gettingThereWords(event);
   const receipt = receiptWords(event);
   const rows = [
-    row({ lead: tile('clock'), title: dLong(event.day), detail: `${tLab(event.start)}${event.end ? `–${tLab(event.end)}` : ''}` }),
+    row({ lead: tile('clock'), title: dLong(event.day), detail: `${tLab(event.start)}${event.end ? ` to ${tLab(event.end)}` : ''}` }),
     eventWhere(event) ? row({ lead: tile('pin'), title: eventWhere(event).split(' · ')[0], detail: eventWhere(event).split(' · ')[1] || '' }) : '',
     getting ? row({ key: 'cp-event-getting', lead: tile('car', /needs your OK/i.test(getting) ? 'alert' : ''), title: 'Getting there', detail: getting, warn: /needs your OK/i.test(getting) }) : '',
     row({ lead: author === 'Grace' ? tile('sparkle') : face(author, 44), title: author === ME ? 'Added by you' : `Added by ${author === HER_FIRST_NAME ? her() : author}`, detail: author === 'Grace' ? 'From her email' : '' }),
@@ -1354,7 +1383,7 @@ function eventSheet(id) {
     ? `<div class="gx-cp-btns">${drive}</div>`
     : liveRide(event) ? `<div class="gx-cp-btns">${button('See the ride', 'cp-event-getting', { kind: 'prom', wide: true, icon: 'car' })}</div>`
       : wantsRide ? `<div class="gx-cp-btns">${button('Book a ride', `cp-book-ride:${event.id}`, { kind: 'prom', wide: true, icon: 'car' })}</div>` : '';
-  return sheetFrame(eventTitle(event), `<div class="gx-cp-section">${rows}</div>${deciding}${button('Take it off her calendar', `cp-remove-ask:${event.id}`, { kind: 'danger', wide: true, icon: 'trash' })}`);
+  return sheetFrame(eventTitle(event), `<div class="gx-cp-section">${rows}</div>${deciding}${button(`Take it off ${herPossessive()} calendar`, `cp-remove-ask:${event.id}`, { kind: 'danger', wide: true, icon: 'trash' })}`);
 }
 
 function addSheet() {
@@ -1363,15 +1392,17 @@ function addSheet() {
   const kinds = [['appointment', 'Appointment'], ['visit', 'Video visit'], ...(reminders ? [['reminder', 'Reminder']] : [])];
   const kindPicker = segment('What to add', kinds, draft.kind, 'cp-draft-kind');
   const tell = row({ lead: tile('bell'), title: `Grace tells ${her()}`, detail: 'She sees it on her tablet', side: toggle(draft.tell, 'cp-draft-tell', `Grace tells ${her()}`) });
-  const time = row({ lead: tile('clock'), title: 'Time', side: stepper('Time', tLab(draft.start), 'cp-draft-time') });
+  if (draft.picking === 'day') return dayPicker(draft);
+  if (draft.picking === 'time') return timePicker(draft);
+  const time = row({ lead: tile('clock'), title: 'Time', side: stepper('Time', tLab(draft.start), 'cp-draft-time', { pick: 'cp-draft-pick:time' }) });
   const titleField = `<input class="gx-cp-field" data-cp-field="title" placeholder="What is it?" aria-label="What is it?" autocomplete="off" value="${esc(draft.title)}">`;
   if (draft.kind === 'reminder') {
     const medicines = reminders.medicines().map((medicine) => [medicine.id, medicine.name]);
     const picker = medicines.length ? `<h3 class="gx-cp-h">Medicine (if any)</h3><div class="gx-cp-faces" role="radiogroup" aria-label="Medicine">${[['', 'None'], ...medicines].map(([id, name]) => `<button class="gx-cp-pick gx-cp-chiplike" role="radio" aria-checked="${draft.medId === id}" data-ax="gx-cp-draft-med:${esc(id)}">${esc(name)}</button>`).join('')}</div>` : '';
     const repeats = segment('Repeats', [['Daily', 'Every day'], ['Weekdays', 'Weekdays'], ['Once', 'Once']], draft.repeat, 'cp-draft-repeat');
     const ready = !!draft.title.trim();
-    const onceDay = draft.repeat === 'Once' ? row({ lead: tile('cal'), title: 'Day', side: stepper('Day', shortDay(dayOf(draft.day)), 'cp-draft-day') }) : '';
-    return sheetFrame(`Add to ${herPossessive()} calendar`, `${kindPicker}${titleField}<h3 class="gx-cp-h">Repeats</h3>${repeats}<div class="gx-cp-section">${onceDay}${time}</div>${picker}<div class="gx-cp-section">${tell}</div>${button('Save', 'cp-draft-save', { kind: 'prom', wide: true, disabled: !ready })}`);
+    const onceDay = draft.repeat === 'Once' ? row({ lead: tile('cal'), title: 'Day', side: stepper('Day', shortDay(dayOf(draft.day)), 'cp-draft-day', { pick: 'cp-draft-pick:day' }) }) : '';
+    return sheetFrame(`Add a reminder for ${her()}`, `${kindPicker}${titleField}<h3 class="gx-cp-h">Repeats</h3>${repeats}<div class="gx-cp-section">${onceDay}${time}</div>${picker}<div class="gx-cp-section">${tell}</div>${button('Save', 'cp-draft-save', { kind: 'prom', wide: true, disabled: !ready })}`);
   }
   const who = draft.kind === 'visit'
     ? `<div class="gx-cp-faces" role="radiogroup" aria-label="Who visits">${phone.circle.map((entry) => `<button class="gx-cp-pick" role="radio" aria-checked="${draft.who === entry.name}" data-ax="gx-cp-draft-who:${esc(entry.name)}">${face(entry.name, 56)}<span>${esc(entry.name === ME ? 'You' : entry.name)}</span></button>`).join('')}</div>`
@@ -1380,11 +1411,25 @@ function addSheet() {
   const rides = ridesApi();
   const gettingRows = GETTING_THERE.filter(([kind]) => kind !== 'car' || (rides && rides.isSetUp())).map(([kind, label]) => `<button class="gx-cp-row" role="radio" aria-checked="${draft.getThere === kind}" data-ax="gx-cp-draft-getting:${kind}"><span class="gx-cp-radio"></span><span class="gx-cp-text"><b>${esc(label)}</b></span></button>`).join('');
   const getting = draft.kind === 'appointment' ? `<h3 class="gx-cp-h">Getting there</h3><div class="gx-cp-section" role="radiogroup" aria-label="Getting there">${gettingRows}</div>` : '';
-  const day = row({ lead: tile('cal'), title: 'Day', side: stepper('Day', shortDay(dayOf(draft.day)), 'cp-draft-day') });
+  const day = row({ lead: tile('cal'), title: 'Day', side: stepper('Day', shortDay(dayOf(draft.day)), 'cp-draft-day', { pick: 'cp-draft-pick:day' }) });
   const ready = draft.kind === 'visit' ? !!draft.who : !!draft.title.trim();
   const clash = calendarEvents().find((event) => sameD(event.day, dayOf(draft.day)) && event.start < draft.start + 60 && (event.end || event.start + 60) > draft.start);
   const clashLine = clash ? `<p class="gx-cp-note gx-cp-clash" role="alert">${esc(`${her()} already has ${eventTitle(clash)} at ${tLab(clash.start)}. Pick another time?`)}</p>` : '';
   return sheetFrame(`Add to ${herPossessive()} calendar`, `${kindPicker}${who}${where}<div class="gx-cp-section">${day}${time}</div>${getting}<div class="gx-cp-section">${tell}</div>${clashLine}${button('Save', 'cp-draft-save', { kind: 'prom', wide: true, disabled: !ready })}`);
+}
+
+const DRAFT_DAYS = 365;
+const DRAFT_TIMES = Array.from({ length: (21 - 6) * 4 + 1 }, (unused, index) => 6 * 60 + index * 15);
+
+function dayPicker(draft) {
+  const month = draft.pickMonth || dayOf(draft.day);
+  const nav = `<span><button class="gx-cp-chev-btn" data-ax="gx-cp-draft-pick-month:-1" aria-label="Previous month">${axi('chevL', 22, 2.6)}</button><button class="gx-cp-chev-btn" data-ax="gx-cp-draft-pick-month:1" aria-label="Next month">${axi('chevR', 22, 2.6)}</button></span>`;
+  return sheetFrame('Choose a day', `<div class="gx-cp-pick-head"><h3>${esc(month.toLocaleString('en-US', { month: 'long', year: 'numeric' }))}</h3>${nav}</div>${monthGrid(dayOf(draft.day), { month, key: 'cp-draft-pick-day', earliest: 0 })}${button('Back', 'cp-draft-pick:', { kind: 'plain', wide: true })}`);
+}
+
+function timePicker(draft) {
+  const times = DRAFT_TIMES.map((start) => `<button class="gx-cp-pick gx-cp-chiplike" role="radio" aria-checked="${draft.start === start}" data-ax="gx-cp-draft-pick-time:${start}">${esc(tLab(start))}</button>`).join('');
+  return sheetFrame('Choose a time', `<div class="gx-cp-times" role="radiogroup" aria-label="Time">${times}</div>${button('Back', 'cp-draft-pick:', { kind: 'plain', wide: true })}`);
 }
 
 function remindersSheet() {
@@ -1465,22 +1510,29 @@ function setupSheet() {
   const step = sheet.step || (service.parts ? 'parts' : service.isOn() ? 'connected' : 'provider');
   const about = service.detail ? `<p class="gx-cp-note">${esc(service.detail)}</p>` : '';
   if (sheet.confirmOff) {
-    const line = service.offLine ? service.offLine() : `${her()} can’t use ${service.short || service.label} until you set it up again.`;
-    return sheetFrame(`Turn off ${service.short || service.label}?`, `<p class="gx-cp-note">${esc(line)}</p><div class="gx-cp-btns">${button('Turn off', `cp-setup-off:${service.id}`, { kind: 'danger', wide: true })}${button('Keep it', 'cp-setup-keep', { kind: 'plain', wide: true })}</div>`);
+    const part = service.parts && service.parts.find((entry) => entry.id === sheet.confirmOff);
+    const name = part ? part.label : service.short || service.label;
+    const line = service.offLine ? service.offLine() : `${her()} can’t use ${name} until you set it up again.`;
+    return sheetFrame(`Turn off ${name}?`, `<p class="gx-cp-note">${esc(line)}</p><div class="gx-cp-btns">${button(`Turn off ${name}`, `cp-setup-off:${part ? `${service.id}/${part.id}` : service.id}`, { kind: 'danger', wide: true })}${button('Keep it', 'cp-setup-keep', { kind: 'plain', wide: true })}</div>`);
+  }
+  const shownPart = step === 'part' && service.parts && service.parts.find((entry) => entry.id === sheet.part);
+  if (shownPart) {
+    return sheetFrame(shownPart.label, `${row({ lead: tile(service.icon, 'good'), title: onWord(service), detail: shownPart.provider })}<div class="gx-cp-btns">${button(`Turn off ${shownPart.label}`, `cp-setup-off-ask:${shownPart.id}`, { kind: 'danger', wide: true })}${button('Back', 'cp-setup-step:parts', { kind: 'plain', wide: true })}</div>`);
   }
   if (step === 'parts') {
     const rows = service.parts.map((part) => {
       const on = service.partOn(part.id);
-      return row({ lead: tile(on ? 'check' : service.icon, on ? 'good' : ''), title: part.provider, detail: `${part.label} · ${on ? onWord(service) : 'Not set up'}`, key: on ? null : `cp-setup-part:${part.id}` });
+      return row({ lead: tile(on ? 'check' : service.icon, on ? 'good' : ''), title: part.provider, detail: `${part.label} · ${on ? onWord(service) : 'Not set up'}`, key: on ? `cp-setup-part-open:${part.id}` : `cp-setup-part:${part.id}` });
     }).join('');
     const anyOn = service.parts.some((part) => service.partOn(part.id));
-    return sheetFrame(`Set up ${service.label}`, `<div class="gx-cp-section">${rows}</div><div class="gx-cp-btns">${anyOn ? button('Turn off', `cp-setup-off-ask:${service.id}`, { kind: 'danger', wide: true }) : ''}${button('Close', 'cp-close', { kind: 'plain', wide: true })}</div>`);
+    return sheetFrame(`Set up ${service.label}`, `<div class="gx-cp-section">${rows}</div><div class="gx-cp-btns">${anyOn ? button(`Turn off ${service.label}`, `cp-setup-off-ask:${service.id}`, { kind: 'danger', wide: true }) : ''}${button('Close', 'cp-close', { kind: 'plain', wide: true })}</div>`);
   }
   if (step === 'done') {
     return sheetFrame(service.label, `<div class="gx-cp-result">${axi('check', 22, 2.8)}${esc(`${onWord(service)} · ${sheet.provider}`)}</div>${button('Close', 'cp-close', { kind: 'plain', wide: true })}`);
   }
   if (step === 'connected') {
-    return sheetFrame(service.label, `${about}${row({ lead: tile(service.icon, 'good'), title: onWord(service), detail: sheet.provider || service.providers[0] })}<div class="gx-cp-btns">${service.providers.length > 1 ? button('Change', 'cp-setup-step:provider', { wide: true }) : ''}${button('Turn off', `cp-setup-off-ask:${service.id}`, { kind: 'danger', wide: true })}</div>`);
+    const off = service.hers ? '' : button(`Turn off ${service.short || service.label}`, `cp-setup-off-ask:${service.id}`, { kind: 'danger', wide: true });
+    return sheetFrame(service.label, `${about}${row({ lead: tile(service.icon, 'good'), title: onWord(service), detail: sheet.provider || service.providers[0] })}<div class="gx-cp-btns">${service.providers.length > 1 ? button('Change', 'cp-setup-step:provider', { wide: true }) : ''}${off}</div>`);
   }
   if (step === 'provider') {
     const choices = service.providers.map((name) => `<button class="gx-cp-row" role="radio" aria-checked="${sheet.provider === name}" data-ax="gx-cp-setup-provider:${esc(name)}"><span class="gx-cp-radio"></span><span class="gx-cp-text"><b>${esc(name)}</b></span></button>`).join('');
@@ -1681,7 +1733,7 @@ function pairingGrants() {
   const chosen = phone.pairing && phone.pairing.callsHer;
   const name = chosen && chosen !== 'Other' && chosen.trim() ? chosen.trim() : HER_FIRST_NAME;
   const grants = GRANTS.map(([icon, , phoneText]) => [icon, phoneText(name)]);
-  return `<ul class="gx-cp-grants">${grants.map(([icon, text]) => `<li>${tile(icon)}${esc(text)}</li>`).join('')}</ul>`;
+  return `<ul class="gx-cp-grants">${grants.map(([icon, text]) => `<li>${tile(icon)}${esc(text)}</li>`).join('')}</ul><p class="gx-cp-note">She says yes each time. You confirm with Face ID before helping.</p>`;
 }
 
 function pairingScreen() {
@@ -1717,14 +1769,15 @@ function pairingScreen() {
   return `<div class="gx-cp-pairing">${dots}<div class="gx-cp-pairing-top">${top}</div><div class="gx-cp-btns">${said}${actions}</div></div>`;
 }
 
-function mirrorBox(share, line, big) {
+const statusLine = (line) => (line ? `<p class="gx-cp-said" role="status"${line === herPlace() ? ' data-cp-place' : ''}>${esc(line)}</p>` : '');
+
+function mirrorBox(share, big) {
   const hidden = hiddenScreen();
   const taps = phone.taps.map((tap) => `<span class="gx-cp-dot" style="left:${tap.x}%;top:${tap.y}%"></span>`).join('');
   const blank = hidden ? `<div class="gx-cp-private">${axi('lock', 34, 2.2)}<span>${esc(`${her()} is on a private screen`)}</span></div>` : '';
   const label = share.control ? `${herPossessive()} screen. Tap to help.` : `${herPossessive()} screen. Tap to point.`;
   const size = big ? '' : `<button class="gx-cp-bigger" data-ax="gx-cp-bigger" aria-label="Bigger">${axi('maximize', 22, 2.2)}</button>`;
-  const place = line === herPlace() ? ' data-cp-place' : '';
-  return `<div class="gx-cp-mirror-box"><div class="gx-cp-mirror" id="gxCpMirror" aria-hidden="true"></div>${blank}<button class="gx-cp-touch" data-ax="gx-cp-touch" aria-label="${esc(label)}"${hidden ? ' aria-disabled="true"' : ''}></button>${taps}<div class="gx-cp-mirror-said" role="status"${place}>${esc(line)}</div>${size}</div>`;
+  return `<div class="gx-cp-mirror-box"><div class="gx-cp-mirror" id="gxCpMirror" aria-hidden="true"></div>${blank}<button class="gx-cp-touch" data-ax="gx-cp-touch" aria-label="${esc(label)}"${hidden ? ' aria-disabled="true"' : ''}></button>${taps}${size}</div>`;
 }
 
 const elapsedText = (call) => {
@@ -1745,8 +1798,7 @@ function controlButton(share) {
 const withdrawButton = () => `<button class="gx-cp-take gx-cp-giving" data-ax="gx-cp-withdraw">Cancel</button>`;
 
 function bigMirror(share, line) {
-  const said = line ? `<p class="gx-cp-said" role="status"${line === herPlace() ? ' data-cp-place' : ''}>${esc(line)}</p>` : '';
-  return `<div class="gx-cp-big" role="dialog" aria-modal="true" aria-label="${esc(`${herPossessive()} screen`)}"><div class="gx-cp-big-turn" style="width:820px;height:366px">${mirrorBox(share, '', true)}<div class="gx-cp-big-bar">${said}${controlButton(share)}<button class="gx-cp-take gx-cp-giving" data-ax="gx-cp-smaller">${axi('minimize', 20, 2.2)}Smaller</button></div></div></div>`;
+  return `<div class="gx-cp-big" role="dialog" aria-modal="true" aria-label="${esc(`${herPossessive()} screen`)}"><div class="gx-cp-big-turn" style="width:820px;height:366px">${mirrorBox(share, true)}<div class="gx-cp-big-bar">${statusLine(line)}${controlButton(share)}<button class="gx-cp-take gx-cp-giving" data-ax="gx-cp-smaller">${axi('minimize', 20, 2.2)}Smaller</button></div></div></div>`;
 }
 
 function callScreen(call) {
@@ -1769,7 +1821,7 @@ function callScreen(call) {
     const refused = phone.shareNote && phone.shareNote.refused && note;
     const line = hiddenScreen() ? '' : helpPending(share) ? helpPendingLine(share) : share.control ? refused || 'You have control' : phone.tookOver ? `${her()} took over` : note || herPlace();
     if (phone.mirrorBig) big = bigMirror(share, line);
-    else stage = `${mirrorBox(share, line, false)}${!share.control && !phone.pointedOnce && !hiddenScreen() ? '<p class="gx-cp-said">Tap her screen to point</p>' : ''}${controlButton(share)}`;
+    else stage = `${mirrorBox(share, false)}${statusLine(line)}${!share.control && !phone.pointedOnce && !hiddenScreen() ? '<p class="gx-cp-said">Tap her screen to point</p>' : ''}${controlButton(share)}`;
   } else {
     const asking = !!share && share.phase !== 'on';
     const joinAsk = call.joinAsk && call.joinAsk !== ME ? `${call.joinAsk} wants to join · ${her()} is choosing` : '';
@@ -1783,10 +1835,10 @@ function callScreen(call) {
   const switcher = sharing ? `<div class="gx-cp-callseg" role="group" aria-label="What you see">${[['faces', 'Video'], ['screen', `${herPossessive()} screen`]].map(([id, text]) => `<button aria-pressed="${view === id}" data-ax="gx-cp-call-view:${id}">${esc(text)}</button>`).join('')}</div>` : '';
   const live = call.phase === 'live';
   const endWord = others.length ? 'Leave' : 'End call';
-  const addButton = live ? `<button class="gx-cp-cb" data-ax="gx-cp-sheet:add-person"><i>${axi('userPlus', 24, 2.2)}</i>Add</button>` : '';
+  const addButton = live ? `<button class="gx-cp-cb" data-ax="gx-cp-sheet:add-person"><i>${axi('userPlus', 24, 2.2)}</i>Add someone</button>` : '';
   const bar = call.phase === 'incoming' || (herCalling && !live)
     ? (herCalling ? `<button class="gx-cp-cb" data-ax="gx-cp-decline"><i>${axi('x', 26, 2.4)}</i>Not now</button><button class="gx-cp-cb gx-cp-answer" data-ax="gx-cp-answer"><i>${axi('video', 26, 2.2)}</i>Answer</button>` : `<button class="gx-cp-cb gx-cp-end" data-ax="gx-cp-end"><i>${axi('phoneOff', 26, 2.2)}</i>Cancel</button>`)
-    : `<button class="gx-cp-cb" aria-pressed="${phone.muted}" data-ax="gx-cp-mute"><i>${axi(phone.muted ? 'micOff' : 'mic', 24, 2.2)}</i>${phone.muted ? 'Unmute' : 'Mute'}</button><button class="gx-cp-cb gx-cp-cam" aria-pressed="${!phone.cameraOff}" data-ax="gx-cp-camera"><i>${axi(phone.cameraOff ? 'videoOff' : 'video', 24, 2.2)}</i>Camera</button>${addButton}<button class="gx-cp-cb" data-ax="gx-cp-minimise" aria-label="Hide call"><i>${axi('minimize', 24, 2.2)}</i>Hide</button><button class="gx-cp-cb gx-cp-end" data-ax="gx-cp-end"${others.length ? ' aria-label="Leave the call"' : ''}><i>${axi('phoneOff', 24, 2.2)}</i>${endWord}</button>`;
+    : `<button class="gx-cp-cb" aria-pressed="${phone.muted}" data-ax="gx-cp-mute"><i>${axi(phone.muted ? 'micOff' : 'mic', 24, 2.2)}</i>${phone.muted ? 'Unmute' : 'Mute'}</button><button class="gx-cp-cb gx-cp-cam${phone.cameraOff ? ' gx-cp-off' : ''}" data-ax="gx-cp-camera"><i>${axi(phone.cameraOff ? 'videoOff' : 'video', 24, 2.2)}</i>${phone.cameraOff ? 'Camera on' : 'Camera off'}</button>${addButton}<button class="gx-cp-cb" data-ax="gx-cp-minimise"><i>${axi('minimize', 24, 2.2)}</i>Hide call</button><button class="gx-cp-cb gx-cp-end" data-ax="gx-cp-end"${others.length ? ' aria-label="Leave the call"' : ''}><i>${axi('phoneOff', 24, 2.2)}</i>${endWord}</button>`;
   const heading = herCalling && !live ? `${her()} is calling` : call.phase === 'incoming' ? '' : her();
   const top = `<div class="gx-cp-call-top"><b>${esc(heading)}</b><span data-cp-timer="${live && call.startedAt ? call.startedAt : ''}">${esc(live && call.startedAt ? elapsedText(call) : '')}</span></div>`;
   return `<div class="gx-cp-callwrap">${statusBar()}${top}${switcher}<div class="gx-cp-stage${view === 'screen' ? ' gx-cp-on-screen' : ''}">${stage}</div><div class="gx-cp-callbar">${bar}</div>${big}</div>`;
@@ -2182,6 +2234,10 @@ LAYER.act('cp-today', () => {
 LAYER.act('cp-month', () => {
   phone.monthOpen = !phone.monthOpen;
 });
+LAYER.act('cp-cal-step', (step) => {
+  const selected = dayOf(phone.calendarDay);
+  phone.calendarDay = offsetOf(phone.monthOpen ? shiftMonth(selected, Number(step)) : addD(selected, 7 * Number(step)));
+});
 LAYER.act('cp-day', (offset) => {
   phone.calendarDay = Number(offset);
   phone.monthOpen = false;
@@ -2331,7 +2387,7 @@ LAYER.act('cp-add', () => {
   const nextHour = (Math.floor(minutesNow() / 60) + 1) * 60;
   const late = nextHour > 21 * 60;
   const day = Math.max(late ? 1 : 0, phone.calendarDay);
-  phone.draft = { kind: 'appointment', title: '', where: '', day, start: freeHour(day, day > 0 ? 10 * 60 : Math.max(10 * 60, nextHour)), who: 'David', tell: true, repeat: 'Daily', medId: '', getThere: 'self' };
+  phone.draft = { kind: 'appointment', title: '', where: '', day, start: freeHour(day, day > 0 ? 10 * 60 : Math.max(10 * 60, nextHour)), who: 'David', tell: true, repeat: 'Daily', medId: '', getThere: null, picking: null, pickMonth: null };
   openSheet('add');
 });
 LAYER.act('cp-draft-kind', (kind) => {
@@ -2341,10 +2397,25 @@ LAYER.act('cp-draft-who', (name) => {
   phone.draft.who = name;
 });
 LAYER.act('cp-draft-day', (step) => {
-  phone.draft.day = Math.max(0, Math.min(60, phone.draft.day + Number(step)));
+  phone.draft.day = Math.max(0, Math.min(DRAFT_DAYS, phone.draft.day + Number(step)));
 });
 LAYER.act('cp-draft-time', (step) => {
-  phone.draft.start = Math.max(6 * 60, Math.min(21 * 60, phone.draft.start + 30 * Number(step)));
+  phone.draft.start = Math.max(DRAFT_TIMES[0], Math.min(DRAFT_TIMES[DRAFT_TIMES.length - 1], phone.draft.start + 15 * Number(step)));
+});
+LAYER.act('cp-draft-pick', (what) => {
+  phone.draft.picking = what || null;
+  phone.draft.pickMonth = what === 'day' ? dayOf(phone.draft.day) : null;
+});
+LAYER.act('cp-draft-pick-month', (step) => {
+  phone.draft.pickMonth = shiftMonth(phone.draft.pickMonth || dayOf(phone.draft.day), Number(step));
+});
+LAYER.act('cp-draft-pick-day', (offset) => {
+  const day = Number(offset);
+  if (day < 0 || day > DRAFT_DAYS) return;
+  Object.assign(phone.draft, { day, picking: null, pickMonth: null });
+});
+LAYER.act('cp-draft-pick-time', (start) => {
+  Object.assign(phone.draft, { start: Number(start), picking: null });
 });
 LAYER.act('cp-draft-tell', () => {
   phone.draft.tell = !phone.draft.tell;
@@ -2376,7 +2447,7 @@ LAYER.act('cp-draft-save', () => {
   const title = visit ? `Video visit with ${draft.who}` : draft.title.trim();
   const event = { id: nextEventId++, title, day: dayOf(draft.day), start: draft.start, end: draft.start + (visit ? 30 : 60), where: visit ? `${draft.who} will video call you` : draft.where.trim(), remind: '1 hour before', repeat: 'Never', by: ME, ...(visit ? { video: draft.who } : {}) };
   if (!visit && draft.where.trim()) event.who = '';
-  if (!visit) event.getThere = draft.getThere;
+  if (!visit) Object.assign(event, { getThere: draft.getThere || null, appointment: true });
   phone.told.set(event.id, { state: draft.tell ? 'pending' : 'none', at: minutesNow() });
   sendChange({ id: `added-${event.id}`, kind: 'added', event, eventId: event.id, title, at: minutesNow(), silent: !draft.tell });
   logActivity('cal', addedWords(title, event.day, event.start));
@@ -2483,19 +2554,28 @@ LAYER.act('cp-setup-confirm', () => {
     G.render();
   }, SETUP_MS);
 });
-LAYER.act('cp-setup-off-ask', () => {
-  phone.sheet.confirmOff = true;
+LAYER.act('cp-setup-off-ask', (id) => {
+  phone.sheet.confirmOff = id;
+});
+LAYER.act('cp-setup-part-open', (id) => {
+  phone.sheet.part = id;
+  phone.sheet.step = 'part';
 });
 LAYER.act('cp-setup-keep', () => {
   phone.sheet.confirmOff = false;
 });
-LAYER.act('cp-setup-off', (id) => {
+LAYER.act('cp-setup-off', (value) => {
+  const [id, partId] = value.split('/');
   const service = serviceOf(id);
-  if (!service) return;
-  service.turn(false);
-  logActivity(service.icon, `You turned off ${service.label}`);
-  if (!service.mine) LAYER.tell({ t: `${ME} turned off ${service.label}`, i: G.av('susan', 56), c: '' });
-  phone.sheet = null;
+  if (!service || service.hers) return;
+  const part = partId && service.parts && service.parts.find((entry) => entry.id === partId);
+  if (part) service.turnPart(part.id, false);
+  else service.turn(false);
+  const label = part ? part.label : service.label;
+  logActivity(service.icon, `You turned off ${label}`);
+  if (!service.mine) LAYER.tell({ t: `${ME} turned off ${label}`, i: G.av('susan', 56), c: '' });
+  if (part && service.isOn()) Object.assign(phone.sheet, { confirmOff: false, step: 'parts', part: null });
+  else phone.sheet = null;
 });
 LAYER.act('cp-invite-helper', (name) => {
   const entry = helper(name);
@@ -2799,7 +2879,44 @@ function refreshMirror() {
   holder.style.height = `${screen.offsetHeight}px`;
   holder.style.overflow = 'hidden';
   root.replaceChildren(copy);
+  const live = screen.querySelectorAll('*');
+  const copied = copy.querySelectorAll('*');
+  live.forEach((element, index) => {
+    if (element.scrollTop || element.scrollLeft) Object.assign(copied[index], { scrollTop: element.scrollTop, scrollLeft: element.scrollLeft });
+  });
 }
+
+let mirrorFrame = 0;
+const refreshMirrorSoon = () => {
+  if (mirrorFrame || !document.getElementById('gxCpMirror')) return;
+  mirrorFrame = requestAnimationFrame(() => {
+    mirrorFrame = 0;
+    refreshMirror();
+  });
+};
+new MutationObserver(refreshMirrorSoon).observe($('screen'), { subtree: true, childList: true, attributes: true, characterData: true });
+$('screen').addEventListener('scroll', refreshMirrorSoon, true);
+
+const WEEK_SWIPE_PX = 40;
+const weekSwipe = { from: null, swallowUntil: 0 };
+document.addEventListener('pointerdown', (event) => {
+  weekSwipe.from = event.target.closest && event.target.closest('#gxPhoneScreen .gx-cp-week') ? { x: event.clientX, y: event.clientY } : null;
+}, true);
+document.addEventListener('pointerup', (event) => {
+  const from = weekSwipe.from;
+  weekSwipe.from = null;
+  if (!from) return;
+  const dx = event.clientX - from.x;
+  if (Math.abs(dx) < WEEK_SWIPE_PX || Math.abs(dx) < Math.abs(event.clientY - from.y)) return;
+  weekSwipe.swallowUntil = event.timeStamp + 400;
+  dispatch(`gx-cp-cal-step:${dx < 0 ? 1 : -1}`);
+}, true);
+window.addEventListener('click', (event) => {
+  if (event.timeStamp > weekSwipe.swallowUntil || !event.isTrusted) return;
+  weekSwipe.swallowUntil = 0;
+  event.stopPropagation();
+  event.preventDefault();
+}, true);
 
 document.addEventListener('input', (event) => {
   const field = event.target.closest && event.target.closest('[data-cp-field]');
@@ -2823,7 +2940,10 @@ document.addEventListener('input', (event) => {
   if (name === 'callsHer') {
     phone.pairing.callsHer = field.value || 'Other';
     const grants = document.querySelector('#gxPhoneScreen .gx-cp-grants');
-    if (grants) grants.outerHTML = pairingGrants();
+    if (grants) {
+      grants.nextElementSibling.remove();
+      grants.outerHTML = pairingGrants();
+    }
   }
 });
 

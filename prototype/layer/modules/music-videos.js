@@ -46,7 +46,7 @@ const VIDEOS = [
     captions: [[0, 'Let’s put a happy little cloud right here.'], [40, 'There are no mistakes, only happy accidents.']] },
 ];
 
-const radio = { directory: 'ready', station: 'oldies', status: 'stopped', more: false, triedOnce: new Set(), stopReason: null };
+const radio = { directory: 'ready', station: 'oldies', status: 'stopped', more: false, triedOnce: new Set(), stopReason: null, byGrace: false };
 const library = { setUp: true, list: VIDEOS.map((video) => ({ ...video })), open: null, at: 0, running: false, ended: false, captions: true };
 let startTimer = null;
 
@@ -86,8 +86,9 @@ function stopStarting() {
   startTimer = null;
 }
 
-function playStation(id) {
+function playStation(id, byGrace = false) {
   stopStarting();
+  radio.byGrace = byGrace;
   radio.station = STATIONS[id] ? id : radio.station;
   radio.more = false;
   radio.status = 'starting';
@@ -101,13 +102,26 @@ function playStation(id) {
       radio.triedOnce.add(chosen);
       radio.status = 'failed';
     } else radio.status = 'playing';
+    if (radio.status === 'playing' && radio.byGrace) tellPlaying();
     G.render();
   }, 1400);
 }
 
+const MUSIC_PAGE = LAYER.pages.findIndex((page) => page.cards.includes('music'));
+
+function tellPlaying() {
+  const name = station(radio.station).name;
+  radio.byGrace = false;
+  G.notice({ i: axi('music', 30, 2.2), c: '', radio: true, t: `Playing ${name}`, l: '', b: [['Pause', 'gx-music-notice-pause', 1]], x: 'ntcx' }, 0);
+  if (S.view === 'home' && MUSIC_PAGE >= 0) G.hmGo(MUSIC_PAGE);
+  if (S.open) LAYER.grace(`${name} is playing. Tap Pause to stop it.`);
+}
+
 function pauseRadio(reason) {
   stopStarting();
+  radio.byGrace = false;
   if (isPlaying()) radio.status = reason || 'paused';
+  if (X.ntc && X.ntc.radio) X.ntc = null;
 }
 
 function toggleRadio() {
@@ -214,7 +228,7 @@ moduleStyle.textContent = `
 .gx-mv-more{margin-top:12px;cursor:pointer}
 .gx-mv-genre{margin:22px 0 10px}
 .gx-mv-genre:first-child{margin-top:0}
-.gx-mv-vgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:22px 18px}
+.gx-mv-vgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:22px 18px;align-items:start}
 .gx-mv-vt{display:block;padding:0;border:0;background:none;text-align:left;cursor:pointer;font-family:Figtree,Arial,sans-serif}
 .gx-mv-vt .gx-mv-frame{position:relative;height:190px;border-radius:18px;overflow:hidden;box-shadow:0 2px 10px color-mix(in oklch,var(--gx-shade) 12%,transparent)}
 .gx-mv-vt .a-ttl{font-size:22px;line-height:28px;margin-top:12px}
@@ -300,7 +314,10 @@ LAYER.view('music', {
   title: 'Music',
   icon: 'music',
   needsInternet: 'Music needs the internet.',
-  greeting: () => (radio.directory !== 'ready' && radio.directory !== 'reaching' ? { text: 'I can’t reach the radio right now. Tap Try again.', point: 'music-try' } : ''),
+  greeting: () => {
+    if (radio.directory !== 'ready' && radio.directory !== 'reaching') return { text: 'I can’t reach the radio right now. Tap Try again.', point: 'music-try' };
+    return radio.status === 'playing' ? { text: `${station(radio.station).name} is playing. Tap Pause to stop it, or tap another station.`, point: 'music-play' } : '';
+  },
   header: () => radio.more ? { title: 'More stations', back: ['Music', 'gx-music-back'] } : {},
   render: () => {
     if (!G.isOnline()) return LAYER.ui.needsInternet('Music needs the internet.');
@@ -352,6 +369,7 @@ LAYER.view('videos', {
 });
 
 LAYER.act('music-toggle', () => toggleRadio());
+LAYER.act('music-notice-pause', () => pauseRadio('paused'));
 LAYER.act('music-play', (id) => playStation(id));
 LAYER.act('music-more', () => {
   radio.more = true;
@@ -420,7 +438,7 @@ LAYER.apply('music', (value) => {
     return was ? ['Music paused'] : [];
   }
   if (value && STATIONS[value.play]) {
-    playStation(value.play);
+    playStation(value.play, true);
     return [`Starting ${STATIONS[value.play].name}`];
   }
   return [];
@@ -448,7 +466,7 @@ LAYER.canned((text) => {
   if (/\b(play|put on)\b.*\b(music|radio|station|big ?band|swing|jazz|classical|country|oldies|news|christmas|holiday|gospel|hymns?|bluegrass|standards)\b/.test(text)) {
     if (radio.directory !== 'ready') return 'I can’t reach the radio right now. You can try again in Music.';
     const id = (GENRE_WORDS.find(([words]) => words.test(text)) || [null, radio.station])[1];
-    playStation(id);
+    playStation(id, true);
     return `Starting ${station(id).name}.`;
   }
   if (/\b(video|videos|clip|watch)\b/.test(text) && !/video ?call|\bcall\b/.test(text)) {

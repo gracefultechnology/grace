@@ -13,6 +13,7 @@
 .gx-card .gx-body>.lwait:last-child{margin-top:auto}
 #home.cmp .gx-card .gx-body{bottom:56px}
 #home.cmp .gx-card.gx-tall .gx-body{bottom:58px}
+#home.cmp .gx-card[data-gx-page-end] .gx-body{right:68px}
 .gx-ghost{display:flex;flex-direction:column;gap:14px;opacity:.55}
 .gx-ghost-row{display:flex;align-items:center;gap:16px}
 .gx-ghost-mark{width:58px;height:58px;flex:none;border-radius:18px;background:var(--gx-accent)}
@@ -61,7 +62,6 @@
 #home.cmp .gx-card .gx-body b,#home.cmp .gx-card .gx-body .gx-rides-text span{white-space:normal;text-overflow:clip;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 #home.cmp .gx-card .gx-rides-mark,#home.cmp .gx-card .gx-mv-tile,#home.cmp .gx-card .gx-mv-thumb,#home.cmp .gx-card .gx-mv-face{display:none}
 #home.cmp .lc[data-app="reminders"] .gx-body .lpanel>span[aria-hidden]+span[aria-hidden]{display:none!important}
-#home.cmp .lc[data-app="reminders"] .gx-body .lpanel>div{display:flex!important;flex-direction:column-reverse}
 :root{--gx-action-w:620px}
 #apg>:first-child:is([class^="gx-"],[class*=" gx-"]){margin-top:12px}
 #apg>.gx-rides-split:first-child{min-height:calc(100% - 12px)}
