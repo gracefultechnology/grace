@@ -162,6 +162,18 @@ lemma writeResult_ensures(f: Files, fileReceipt: FileReceipt, by_: FileActor)
         assert after.entries == ProofLib.Filter((e: SavedFile) => (e.id != f.pendingId), f.entries);
       } else {
         MergeCatalog(f);
+        FilesFilterView(f, "");
+        forall p | p in f.pendingFiles
+          ensures hasFile(after, p.id)
+        {
+          if exists b :: b in f.entries && b.id == p.id {
+            var b :| b in f.entries && b.id == p.id;
+            assert b in after.entries;
+          } else {
+            ProofLib.FilterMember((a: SavedFile) => !((exists b :: b in f.entries && (b.id == a.id))), f.pendingFiles, p);
+            assert p in after.entries;
+          }
+        }
         if f.selected != "" {
           ExistingFileLookup(f, f.selected);
           var chosen := fileAt(f, f.selected);
@@ -200,5 +212,53 @@ lemma openFile_ensures(f: Files, id: string, by_: FileActor)
     assert after.entries == f.entries;
     assert fileAt(after, id) == fileAt(f, id);
     assert validFile(fileAt(f, id));
+  }
+}
+
+lemma undoDelete_ensures(f: Files, by_: FileActor)
+  ensures (inv(f) ==> canUndoDelete(f, by_) ==> alwaysLibraryIdentity(undoDelete(f, by_).state))
+  ensures (inv(f) ==> canUndoDelete(f, by_) ==> alwaysCatalogValid(undoDelete(f, by_).state))
+  ensures (inv(f) ==> canUndoDelete(f, by_) ==> alwaysCatalogLoadHasNoStaleView(undoDelete(f, by_).state))
+  ensures (inv(f) ==> canUndoDelete(f, by_) ==> alwaysSelectionExists(undoDelete(f, by_).state))
+  ensures (inv(f) ==> canUndoDelete(f, by_) ==> alwaysPageInBounds(undoDelete(f, by_).state))
+  ensures (inv(f) ==> canUndoDelete(f, by_) ==> alwaysPendingFileExists(undoDelete(f, by_).state))
+  ensures (inv(f) ==> canUndoDelete(f, by_) ==> alwaysMatchesExist(undoDelete(f, by_).state))
+  ensures (inv(f) ==> canUndoDelete(f, by_) ==> alwaysSlideshowOnlyInAnOpenLibrary(undoDelete(f, by_).state))
+  ensures (inv(f) ==> canUndoDelete(f, by_) ==> alwaysPendingImportValid(undoDelete(f, by_).state))
+  ensures (inv(f) ==> canUndoDelete(f, by_) ==> stepSeenOnlyWhenShown(f, "undoDelete", undoDelete(f, by_).state))
+  ensures (inv(f) ==> canUndoDelete(f, by_) ==> stepASlideshowMarksNothingSeen(f, "undoDelete", undoDelete(f, by_).state))
+  ensures (inv(f) ==> canUndoDelete(f, by_) ==> stepFailedWriteKeepsLibrary(f, "undoDelete", undoDelete(f, by_).state))
+  ensures (inv(f) ==> canUndoDelete(f, by_) ==> stepOnlyAcknowledgedWritesChangeLibrary(f, "undoDelete", undoDelete(f, by_).state))
+  ensures (inv(f) ==> canUndoDelete(f, by_) ==> stepUndoBringsBackWhatWasDeleted(f, "undoDelete", undoDelete(f, by_).state))
+  ensures (inv(f) ==> canUndoDelete(f, by_) ==> stepSentOnlyOnTheirReceipt(f, "undoDelete", undoDelete(f, by_).state))
+  ensures (inv(f) ==> canUndoDelete(f, by_) ==> stepOwnerDoesNotChange(f, undoDelete(f, by_).state))
+{
+  if inv(f) && canUndoDelete(f, by_) {
+    DistinctCatalog([f.removed]);
+  }
+}
+
+lemma PaperIdsFold(all: seq<SavedFile>, xs: seq<SavedFile>, acc: seq<string>)
+  requires |acc| <= documentsOnCard
+  requires forall x :: x in xs ==> x in all
+  requires forall id :: id in acc ==> exists d :: d in all && d.id == id
+  ensures |Std.Collections.Seq.FoldLeft((ids: seq<string>, d: SavedFile) => (if (|ids| < documentsOnCard) then (ids + [d.id]) else ids), acc, xs)| <= documentsOnCard
+  ensures forall id :: id in Std.Collections.Seq.FoldLeft((ids: seq<string>, d: SavedFile) => (if (|ids| < documentsOnCard) then (ids + [d.id]) else ids), acc, xs) ==> exists d :: d in all && d.id == id
+  ensures |acc| > 0 ==> |Std.Collections.Seq.FoldLeft((ids: seq<string>, d: SavedFile) => (if (|ids| < documentsOnCard) then (ids + [d.id]) else ids), acc, xs)| > 0 && Std.Collections.Seq.FoldLeft((ids: seq<string>, d: SavedFile) => (if (|ids| < documentsOnCard) then (ids + [d.id]) else ids), acc, xs)[0] == acc[0]
+  ensures |acc| == 0 && |xs| > 0 ==> |Std.Collections.Seq.FoldLeft((ids: seq<string>, d: SavedFile) => (if (|ids| < documentsOnCard) then (ids + [d.id]) else ids), acc, xs)| > 0 && Std.Collections.Seq.FoldLeft((ids: seq<string>, d: SavedFile) => (if (|ids| < documentsOnCard) then (ids + [d.id]) else ids), acc, xs)[0] == xs[0].id
+  decreases |xs|
+{
+  if |xs| > 0 {
+    assert xs[0] in xs;
+    var next := (if (|acc| < documentsOnCard) then (acc + [xs[0].id]) else acc);
+    PaperIdsFold(all, xs[1..], next);
+  }
+}
+
+lemma lawTheCardShowsTheTwoNewestPapers_ensures(f: Files)
+  ensures (lawTheCardShowsTheTwoNewestPapers(f) == true)
+{
+  if f.loaded && |documents(f)| > 0 {
+    PaperIdsFold(documents(f), documents(f), []);
   }
 }

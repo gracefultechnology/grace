@@ -99,6 +99,23 @@ lemma CalendarChanged(c: app__calendar_Calendar, command: OccurrenceAction, by_:
   ensures !changeEntry(c, command).phase.Empty? ==> changeEntry(c, command).identity == c.identity
   ensures changeEntry(c, command).phase.Empty? ==> command.CancelEditing? && !c.hasSaved
 {
+  if (command.ShowDueReminder? || command.SnoozeReminder? || command.DismissReminder? || command.RemindAgain? || command.MarkMissed? || command.MarkDone? || command.SkipReminder?) {
+    CalendarReminderChanged(c, command, by_);
+  } else {
+    CalendarEntryChanged(c, command, by_);
+  }
+}
+
+lemma CalendarEntryChanged(c: app__calendar_Calendar, command: OccurrenceAction, by_: ViewActor)
+  requires validStored(c) && !c.phase.Deleted?
+  requires mayChangeEntry(c, command, by_)
+  requires !(command.ShowDueReminder? || command.SnoozeReminder? || command.DismissReminder? || command.RemindAgain? || command.MarkMissed? || command.MarkDone? || command.SkipReminder?)
+  ensures app__calendar_validState(changeEntry(c, command))
+  ensures changeEntry(c, command).phase.Empty? || validStored(changeEntry(c, command))
+  ensures !changeEntry(c, command).phase.Deleted?
+  ensures !changeEntry(c, command).phase.Empty? ==> changeEntry(c, command).identity == c.identity
+  ensures changeEntry(c, command).phase.Empty? ==> command.CancelEditing? && !c.hasSaved
+{
   assert app__calendar_inv(c);
   match command {
     case BeginEditing => app__calendar_beginEdit_ensures(c, app__calendar_CalendarActor.CalendarUser);
@@ -110,6 +127,38 @@ lemma CalendarChanged(c: app__calendar_Calendar, command: OccurrenceAction, by_:
       else { app__calendar_saveFailed_ensures(c, revision, app__calendar_CalendarActor.CalendarStore); }
     case EntryOutdated(revision, latest, version) => app__calendar_saveOutdated_ensures(c, revision, latest, version, app__calendar_CalendarActor.CalendarStore);
     case AdvanceClock(now) => app__calendar_advanceTime_ensures(c, now, app__calendar_CalendarActor.CalendarClock);
+    case ShowDueReminder => {}
+    case SnoozeReminder(until) => {}
+    case DismissReminder => {}
+    case RemindAgain => {}
+    case MarkMissed => {}
+    case MarkDone(how) => {}
+    case SkipReminder(skipHow) => {}
+    case ChooseGettingThere(way) => app__calendar_chooseGettingThere_ensures(c, way, app__calendar_CalendarActor.CalendarUser);
+    case RideLinked(pickUpAt) => app__calendar_linkRide_ensures(c, pickUpAt, app__calendar_CalendarActor.CalendarStore);
+    case RideUnlinked => app__calendar_unlinkRide_ensures(c, app__calendar_CalendarActor.CalendarStore);
+  }
+}
+
+lemma CalendarReminderChanged(c: app__calendar_Calendar, command: OccurrenceAction, by_: ViewActor)
+  requires validStored(c) && !c.phase.Deleted?
+  requires mayChangeEntry(c, command, by_)
+  requires (command.ShowDueReminder? || command.SnoozeReminder? || command.DismissReminder? || command.RemindAgain? || command.MarkMissed? || command.MarkDone? || command.SkipReminder?)
+  ensures app__calendar_validState(changeEntry(c, command))
+  ensures changeEntry(c, command).phase.Empty? || validStored(changeEntry(c, command))
+  ensures !changeEntry(c, command).phase.Deleted?
+  ensures !changeEntry(c, command).phase.Empty? ==> changeEntry(c, command).identity == c.identity
+  ensures changeEntry(c, command).phase.Empty? ==> command.CancelEditing? && !c.hasSaved
+{
+  assert app__calendar_inv(c);
+  match command {
+    case BeginEditing => {}
+    case ChangeDetails(details) => {}
+    case CancelEditing => {}
+    case ApproveEntry(revision) => {}
+    case EntryStored(revision, succeeded) => {}
+    case EntryOutdated(revision, latest, version) => {}
+    case AdvanceClock(now) => {}
     case ShowDueReminder => app__calendar_showReminder_ensures(c, app__calendar_CalendarActor.CalendarClock);
     case SnoozeReminder(until) => app__calendar_snooze_ensures(c, until, app__calendar_CalendarActor.CalendarUser);
     case DismissReminder => app__calendar_dismissReminder_ensures(c, app__calendar_CalendarActor.CalendarUser);
@@ -131,9 +180,9 @@ lemma CalendarChanged(c: app__calendar_Calendar, command: OccurrenceAction, by_:
           app__calendar_skipReminder(c, skipHow, app__calendar_CalendarActor.CalendarStore);
         app__calendar_skipReminder_ensures(c, skipHow, app__calendar_CalendarActor.CalendarStore);
       }
-    case ChooseGettingThere(way) => app__calendar_chooseGettingThere_ensures(c, way, app__calendar_CalendarActor.CalendarUser);
-    case RideLinked(pickUpAt) => app__calendar_linkRide_ensures(c, pickUpAt, app__calendar_CalendarActor.CalendarStore);
-    case RideUnlinked => app__calendar_unlinkRide_ensures(c, app__calendar_CalendarActor.CalendarStore);
+    case ChooseGettingThere(way) => {}
+    case RideLinked(pickUpAt) => {}
+    case RideUnlinked => {}
   }
 }
 
