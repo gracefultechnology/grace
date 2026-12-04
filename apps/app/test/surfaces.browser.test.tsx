@@ -43,13 +43,17 @@ async function mountOnline(options?: Parameters<typeof application>[2]) {
   return runtime;
 }
 
+async function openHomeApp(pageNumber: number, cardPattern: RegExp, regionName: string) {
+  await act(() => userEvent.click(page.getByRole("button", { name: `Page ${pageNumber}`, exact: true })));
+  await act(() => userEvent.click(page.getByRole("button", { name: cardPattern })));
+  await expect.element(page.getByRole("region", { name: regionName, exact: true })).toBeVisible();
+}
+
 it('Video calling lifecycle, RailCallTile on Home, and People who help Settings (spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Keep the call while using the tablet"; spec/shared/careCircle.md, "Story: Choose who can call me and see my screen")', async () => {
   const enclave = fakeEnclave();
   await mountOnline({ native: false, care: { enclave: enclave.client } });
 
-  await act(() => userEvent.click(page.getByRole("button", { name: "Page 2", exact: true })));
-  await act(() => userEvent.click(page.getByRole("button", { name: /^Video calling\b/ })));
-  await expect.element(page.getByRole("region", { name: "Video calling", exact: true })).toBeVisible();
+  await openHomeApp(2, /^Video calling\b/, "Video calling");
 
   await act(() => userEvent.click(page.getByRole("button", { name: "Call Susan" })));
   await expect.element(page.getByText(/Calling Susan|Ringing Susan/)).toBeVisible();
@@ -77,9 +81,7 @@ it('Video calling lifecycle, RailCallTile on Home, and People who help Settings 
 it('Reminders due actions, adding a reminder, and Medicine refills (spec/app/calendar.md, "Story: Be reminded at the time and say I did it"; spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap")', async () => {
   const runtime = await mountOnline();
 
-  await act(() => userEvent.click(page.getByRole("button", { name: "Page 2", exact: true })));
-  await act(() => userEvent.click(page.getByRole("button", { name: /^Reminders\b/ })));
-  await expect.element(page.getByRole("region", { name: "Reminders", exact: true })).toBeVisible();
+  await openHomeApp(2, /^Reminders\b/, "Reminders");
 
   await act(() => userEvent.click(page.getByRole("button", { name: "I did it" })));
   await expect.element(page.getByText(/Done just now/)).toBeVisible();

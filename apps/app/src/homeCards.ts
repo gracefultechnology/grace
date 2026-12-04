@@ -196,10 +196,10 @@ export function buildBenefitsCard(
   open: { readonly disabled: boolean; readonly onClick: () => void },
 ): HomeServiceCardProps {
   const glance = benefitsGlance(snapshot.benefits);
-  if (glance === "BenefitsNotSetUp") {
+  if (glance.tag === "BenefitsNotSetUp") {
     return { title: "Benefits", status: "Not set up", rows: [], ...open };
   }
-  if (glance === "NothingCheckedYet") {
+  if (glance.tag === "NothingCheckedYet") {
     return { title: "Benefits", status: "Nothing checked yet", rows: [], ...open };
   }
   if (glance.tag === "MayQualifyFor") {

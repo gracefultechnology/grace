@@ -216,7 +216,7 @@ export function Videos({ onClose, ...cover }: Covered & { onClose: () => void })
 
             <Panel>
               <SettingsSwitchRow
-                label="Captions"
+                title="Captions"
                 description="Show spoken words on screen while videos play."
                 checked={videos.captions}
                 onCheckedChange={(checked) => void run((care) => care.setVideoCaptions(checked))}

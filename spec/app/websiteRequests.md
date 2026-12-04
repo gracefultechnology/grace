@@ -4,8 +4,9 @@ On an ordinary browser tab, websites can do more than load pages. A website can 
 message, offer a file, ask for a file, ask for the camera, microphone or
 location, link to another app, or send a sign-in that refuses to run inside
 Grace. This module holds each such request for the person until it is
-answered, cancelled or refused, and says what the page is told. Signing in
-happens on these same tabs ([the browser](./browser.md)).
+answered, cancelled or refused, and says what the page is told. A [private
+sign-in tab](./browser.md) handles its page separately and does not relay these
+requests to Grace.
 
 Each request names the tab that raised it, as the [browser](./browser.md)
 numbers tabs. Each ordinary Grace tab has its own native browser surface, and the
@@ -38,7 +39,8 @@ The adapter is in `apps/app/src/nativePage.vibe` and its native counterpart is
 `vendor/eliza/packages/os/android/browser-surface/src/main/java/ai/eliza/plugins/browsersurface/BrowserSurfacePlugin.kt`.
 Each ordinary tab's surface is created with isolated storage, the same
 `profileKey` and `answersRequests: true`, so ordinary tabs share one
-browsing profile and their requests wait for Grace. The surface reports with the events `dialogRequested`,
+browsing profile and their requests wait for Grace. A private sign-in surface
+has its own temporary storage and leaves both options unset. The surface reports with the events `dialogRequested`,
 `downloadRequested`, `downloadFinished`, `fileChooserRequested`,
 `sitePermissionRequested`, `sitePermissionWithdrawn`,
 `externalLinkRequested`, `identityProviderRequested` and `pageStarted`, and
@@ -60,7 +62,7 @@ site permission; Grace's remembered decisions are kept here.
 ### A website's request is held only for the current page of the tab I am looking at
 
 A tab is open here from its surface's first page start until the tab is
-closed, Close browser, or signing out of all websites closes its surface. A
+closed, Close browser, or clearing browsing data closes its surface. A
 request from a tab that is not open is refused, as a stale load result is in
 the browser. Each request gets the next number, which is never reused, so an
 answered request cannot come back. Only the selected tab's page, while the
@@ -76,7 +78,7 @@ on its own tab.
 type WebsiteActor = WebsitePerson | WebsiteHost
 type MessageKind = AlertMessage | ConfirmMessage | PromptMessage | LeavePageMessage
 type Kinds = { camera: bool, microphone: bool, location: bool }
-type AppHandoff = NoPhone | ViewInApp | ComposeEmail | RefusedLink
+type AppHandoff = SendToApp | DialApp | ViewInApp | ComposeEmail | RefusedLink
 type Ask = WebsiteMessage({ dialog: MessageKind }) | DownloadOffer({ fileName: str })
   | FileChoice | SitePermission({ origin: str, kinds: Kinds })
   | OtherApp({ handoff: AppHandoff, fallback: str }) | BlockedSignIn({ provider: str })
@@ -213,8 +215,8 @@ pure val reportValues = Set(
   { ...reportedOnFirstPage, ask: SitePermission({ origin: "https://clinic.example", kinds: clinicCall }), topFrame: false },
   { ...reportedOnFirstPage, ask: SitePermission({ origin: "https://maps.example", kinds: whereIAm }) },
   { ...reportedOnFirstPage, ask: SitePermission({ origin: "https://maps.example", kinds: noKinds }) },
-  { ...reportedOnFirstPage, ask: OtherApp({ handoff: NoPhone, fallback: "" }) },
-  { ...reportedOnFirstPage, ask: OtherApp({ handoff: NoPhone, fallback: "" }), fromTap: false },
+  { ...reportedOnFirstPage, ask: OtherApp({ handoff: DialApp, fallback: "" }) },
+  { ...reportedOnFirstPage, ask: OtherApp({ handoff: SendToApp, fallback: "" }), fromTap: false },
   { ...reportedOnFirstPage, ask: OtherApp({ handoff: ViewInApp, fallback: "" }) },
   { ...reportedOnFirstPage, ask: OtherApp({ handoff: ViewInApp, fallback: "https://clinic.example/book" }) },
   { ...reportedOnFirstPage, ask: OtherApp({ handoff: ComposeEmail, fallback: "" }) },
@@ -307,7 +309,7 @@ would end, in one step. Hiding the browser on its own (`hideBrowser`) is the
 same as a view that differs only in being hidden.
 
 Selecting another tab, hiding the browser, the tab's surface starting a new
-page, closing the tab, Close browser and signing out of all websites each end what
+page, closing the tab, Close browser and clearing browsing data each end what
 that page was asking, as the surface ends the same requests when Grace
 presents another surface or none, when its page starts the next one, and when
 its surface is destroyed or its profile purged. A page start ends them
@@ -324,14 +326,14 @@ the request Android is being asked about ends, the earliest one still waiting
 for the same website and devices is asked about next ("Allow asks Android").
 A refused sign-in outlasts selecting another tab
 and hiding the browser, as the surface keeps it; its own tab's page start or
-close, Close browser and signing out of all websites end it. When the shell pauses
+close, Close browser and clearing browsing data end it. When the shell pauses
 the shown page, as it does while Grace's window is in the background, the
 surface cancels its messages and refuses new messages, file requests and site
 permissions at once, and keeps a file request or site permission already
 waiting, since the system picker or Android's permission prompt may be what
 covers the page. Closing a tab, the last one included, forgets no site
-decision: only Close browser and a clean sign-out of all websites do. No page starts
-here while signing out of all websites purges the profile (last rule).
+decision: only Close browser and a clean clearing of browsing data do. No page starts
+here while clearing browsing data purges the profile (last rule).
 
 ```quint
 pure def isDownload(ask: Ask): bool = match ask { | DownloadOffer(d) => true | _ => false }
@@ -449,14 +451,11 @@ pure def sometimesAWebsiteQuestionHoldsThePerson(s: WebsiteRequests): bool = hol
 ## Story: Save a file a website offers
 
 > As an older adult, when a website offers me a statement or a form, I can
-> save it to my Documents and see whether it was saved ("Saved to Documents",
-> with Open), or decline it.
+> save it to my tablet and see whether it was saved, or decline it.
 
 ### A download is saved with a visible status or visibly not saved
 
-Nothing is downloaded until the person chooses to save. A saved file goes to
-Documents, where its row says where it came from ("From medicare.gov · Saved
-today"). A tab offers one
+Nothing is downloaded until the person chooses to save. A tab offers one
 file at a time: a later offer replaces an earlier one still waiting, which is
 recorded as not saved, as the surface keeps only the last. Every offer ends
 in the downloads list as saving, saved, failed or not saved, including an
@@ -502,9 +501,8 @@ pure def sometimesADownloadIsDeclined(s: WebsiteRequests): bool = s.downloads.so
 
 ## Story: Choose a file to send to a website
 
-> As an older adult, when I tap a website's upload button, Grace asks "Send a
-> file to medicare.gov?" with two big choices, From Documents and From
-> Photos, and I pick one or change my mind.
+> As an older adult, when I tap a website's upload button, I can pick a photo
+> or document from my tablet, or change my mind.
 
 ### The file picker opens only after my tap and my choice to choose a file
 
@@ -512,9 +510,8 @@ A request for a file that the person's tap did not start is refused. The
 surface reports a file request only from WebView's file chooser, which a
 page reaches only from the person's activation, so the shell reports it as
 from a tap. A later file request of the tab replaces an earlier one still
-waiting, which gets no file. From Documents or From Photos opens that
-library's picker, where the person picks files or backs out; the files go to
-the page and never to Grace's conversation.
+waiting, which gets no file. Choose opens the system picker, where the person
+picks files or backs out; the files go to the page and never through Grace.
 Opening the picker is Grace's own call, which can fail; the person is then
 told, as when another app does not open, and the page gets no file. Cancel
 gives the page no file.
@@ -545,8 +542,7 @@ an embedded frame of another origin is already denied by the surface and is
 refused here without asking. A request names a set of devices, such as
 camera and microphone together, and one answer allows or denies them all, as
 the surface grants or denies the whole set. The person is asked once per
-website and set of devices, in its own words ("chase.com wants to use your
-location", with Allow once and Don't allow): their Don't allow, and their Allow once Android
+website and set of devices: their Don't allow, and their Allow once Android
 allowed it (next rule), is remembered for that origin and that exact set for
 this browsing session; every request for the same website and set already
 waiting shares the answer, Don't allow at once and Allow by waiting for
@@ -555,7 +551,7 @@ website and set is answered from the stored decision. A request for a
 different set, even one that overlaps, is asked anew. A page is never told
 the opposite of what is stored. A request the page withdraws, or that leaving
 the page ends, is dismissed without remembering anything. Close browser and
-a clean sign-out of all websites forget every decision; closing tabs does
+a clean clearing of browsing data forget every decision; closing tabs does
 not. Grace's
 own microphone ([conversation](./conversation.md), [wake](./wake.md)) is
 governed by Android's permission for Grace and never reads these decisions:
@@ -671,7 +667,7 @@ waiting behind it would never be called:
 The page withdrawing it and everything that ends a page's requests in
 "Looking away from a page ends what it asked, and never accepts it"
 (selecting another tab, hiding the browser, a page start, closing the tab,
-Close browser and confirmed sign-out of all websites) end a request waiting
+Close browser and confirmed clearing of browsing data) end a request waiting
 for Android as any other request, the one being called for included, and
 the earliest one still waiting for that website and set is called next. The
 surface then ends that call itself; an outcome reported for it after is
@@ -749,10 +745,8 @@ pure def sometimesAndroidRefuses(s: WebsiteRequests): bool = s.openings.some(o =
 
 ## Story: Call, email or find a place from a website
 
-> As an older adult, when I tap a phone number on a website, I am told plainly
-> that this tablet can't make phone calls and shown the number in large type;
-> when I tap an email address, Grace asks "Write to help@clinic.com?" and
-> opens a new email in her Email; and a map link asks "Open Maps?".
+> As an older adult, when I tap a phone number, email address or map link on
+> a website, Grace asks before opening another app.
 
 ### Another app opens only after my tap and my confirmation
 
@@ -764,29 +758,21 @@ Cancel leaves them on the page. A tapped one that can never open, such as an
 `intent:` link aimed at Grace itself, is explained plainly with only a button
 to close the notice, never a Continue that would fail. A tab holds one such
 link at a time: a later one replaces an earlier one still waiting, which is
-closed, as the surface keeps only the last. The tablet has no phone: the
-host reports a tapped `tel:`, `sms:` or `smsto:` link as one that cannot open
-here (`NoPhone`), explained as "This tablet can't make phone calls. The
-number is 1-800-555-0123." with the number large and only Close, never a
-Continue; the number shown is the link's own, kept with the adapter. On the
-tablet Grace's own Email is the mail app: while a mailbox is connected, the
-host reports a tapped `mailto:` link as one that writes an email in Grace
-(`ComposeEmail`), asked as "Write to help@clinic.com?" with Write email and
-Cancel, and Write email opens Grace's Email with a new, unsent draft to that
-address, which she sends herself, the website kept in its tab; with no
-mailbox connected it is an ordinary link to another app.
+closed, as the surface keeps only the last. On the tablet Grace's own Email
+is the mail app: while a mailbox is connected, the host reports a tapped
+`mailto:` link as one that writes an email in Grace (`ComposeEmail`), and
+Continue opens Grace's Email with a new, unsent draft to that address, the
+website kept in its tab; with no mailbox connected it is an ordinary link to
+another app.
 
 ```quint
 pure def isOtherApp(ask: Ask): bool = match ask { | OtherApp(o) => true | _ => false }
-pure def opensApp(handoff: AppHandoff): bool = handoff != RefusedLink and handoff != NoPhone
+pure def opensApp(handoff: AppHandoff): bool = handoff != RefusedLink
 pure def appOpens(ask: Ask): bool = match ask { | OtherApp(o) => opensApp(o.handoff) | _ => false }
 pure def lawALinkThatCannotOpenOffersNoContinue(ask: Ask, choice: Choice): bool =
   isOtherApp(ask) and not(appOpens(ask)) and fits(ask, choice) implies
     (not(choice.accept) and answerFor(ask, choice) == Declined)
-pure val askValues = Set(OtherApp({ handoff: NoPhone, fallback: "" }), OtherApp({ handoff: ViewInApp, fallback: "" }),
-  OtherApp({ handoff: RefusedLink, fallback: "" }), FileChoice)
-pure def lawAPhoneNumberNeverOffersToCall(ask: Ask, choice: Choice): bool =
-  (ask == OtherApp({ handoff: NoPhone, fallback: "" }) and fits(ask, choice)) implies answerFor(ask, choice) != OpenOtherApp
+pure val askValues = Set(OtherApp({ handoff: DialApp, fallback: "" }), OtherApp({ handoff: RefusedLink, fallback: "" }), FileChoice)
 pure def sometimesAnotherAppIsConfirmed(s: WebsiteRequests): bool = appOpens(presented(s).ask)
 pure def sometimesAnEmailLinkIsConfirmed(s: WebsiteRequests): bool = presented(s).ask == OtherApp({ handoff: ComposeEmail, fallback: "" })
 pure def sometimesALinkThatCannotOpenIsExplained(s: WebsiteRequests): bool =
@@ -836,27 +822,23 @@ pure val weight_finishOpening = 2
 ## Story: Sign in with Google or Facebook on a website
 
 > As an older adult, when a website's "Sign in with Google" will not work
-> inside Grace, I am told "Google sign-in doesn't work inside Grace." and can
-> sign in another way, with Grace pointing at the website's own email and
-> password option, or video call Susan for help.
+> inside Grace, I am told why and can continue in my tablet's browser.
 
-### A refused sign-in is explained, and goes to the tablet's browser only when she asks for it
+### A refused sign-in is explained with the option to continue in the tablet's browser
 
 The sign-in page is not loaded inside Grace. The request always waits for the
-person, on its own tab, and is never refused for them. Sign in another way
-keeps her on the website, where Grace points at the site's own email and
-password option when there is one; Video call Susan starts a call. Only when
-she asks Grace for it does the sign-in go to the tablet's own browser (Chrome
-on the tablet user QA runs on), with "Tap Home to come back."; that request
-is her yes here. Without such a browser the host reports the sign-in as a
-link that cannot open (`RefusedLink`), explained with only a button to close
-the notice. This is a website's own sign-in, separate from Grace's
+person, on its own tab, and is never refused for them: Continue hands it to
+the tablet's own browser (Chrome on the tablet user QA runs on), where she
+signs in; Cancel keeps the person on the website. Continue is offered only
+when the tablet has such a browser: without one the host reports the sign-in
+as a link that cannot open (`RefusedLink`), explained with only a button to
+close the notice. This is a website's own sign-in, separate from Grace's
 Google sign-in for her mail and her Eliza Cloud account, which never goes
 through a website. Selecting another
 tab or hiding the browser keeps it, as the surface does: no new view ends
 it. Only a page start or
 close of its tab, a later sign-in on the same tab (which replaces it, as the
-surface keeps only the last), Close browser or signing out of all websites ends
+surface keeps only the last), Close browser or clearing browsing data ends
 it.
 
 ```quint
@@ -879,16 +861,17 @@ pure def sometimesASignInWaitsOnAnotherTab(s: WebsiteRequests): bool =
 
 ## Story: Stay signed in to my websites
 
-> As an older adult, when I sign in to my bank or clinic, I stay signed in
-> when I open another tab, close the browser or restart my tablet, until I
-> choose Sign out of all websites.
+> As an older adult, when I sign in to my bank or clinic on an ordinary
+> tab, I stay signed in when I open another ordinary tab, close the browser
+> or restart my tablet, until I choose to clear my browsing data.
 
-### Website sign-ins last across tabs and Close browser until she signs out of all websites after one confirmation
+### Website sign-ins last across tabs and Close browser until browsing data is cleared after one confirmation
 
 Grace keeps one browsing profile for ordinary tabs. Their surfaces use the
 same `profileKey`, and closing those tabs, closing the browser and restarting
-Grace retain that profile's sign-ins. Sign out of all websites, under
-Websites in Settings › What Grace remembers, asks once for confirmation; cancelling it, or
+Grace retain that profile's sign-ins. A private sign-in tab keeps its sign-in
+in isolated storage for that tab's lifetime. Clear
+browsing data, in Settings, asks once for confirmation; cancelling it, or
 leaving Settings while it asks, changes nothing. The shell reports Settings
 closing (`settingsClosed`). Confirming purges the profile (`purgeProfiles`
 with that `profileKey`), which closes the surfaces using the ordinary profile.
@@ -902,8 +885,8 @@ purge ended. The purge resolves once the cookies are removed, and says
 whether the profile is left clean (`clean`). Only a clean purge removes the
 ordinary profile's sign-ins and forgets its site decisions. A purge that is not clean, or
 that fails, forgets nothing here, and the person sees a plain notice that
-they are still signed in ("Couldn't sign you out of every website.") until
-they close it or ask again. It is a separate action from removing recent websites in the
+their browsing data was not cleared until they close it or ask to clear
+again. It is a separate action from Clear recent websites in the
 [browser](./browser.md): that one empties the recent websites list and keeps
 sign-ins, and this one keeps that list.
 

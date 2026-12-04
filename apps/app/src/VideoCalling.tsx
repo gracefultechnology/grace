@@ -250,7 +250,7 @@ export function VideoCalling({ onClose, ...cover }: Covered & { onClose: () => v
 
             <Panel>
               <SettingsSwitchRow
-                label="Quiet hours"
+                title="Quiet hours"
                 description="Silence incoming rings at night while keeping calls from family available if they ring anyway."
                 checked={remote.quietHours}
                 onCheckedChange={(checked) => void run((care) => care.setQuietHours(checked))}

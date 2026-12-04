@@ -135,7 +135,7 @@ function PeopleWhoHelpPage() {
   const [confirmHelpFor, setConfirmHelpFor] = useState<{ id: string; name: string } | null>(null);
   const { circle } = care;
   const activeMembers = circle.knownIds
-    .filter((id) => circle.statuses[id] === "Active")
+    .filter((id) => circle.statuses[id] === "ActiveMember")
     .map((id) => ({
       id,
       role: circle.roles[id],
@@ -193,7 +193,7 @@ function PeopleWhoHelpPage() {
 
               {role === "CaregiverEditor" ? (
                 <SettingsSwitchRow
-                  label={`Let ${person.name} help with Benefits`}
+                  title={`Let ${person.name} help with Benefits`}
                   description="Only turns on if you choose it."
                   checked={person.benefitsAccess}
                   onCheckedChange={(on) => void run((service) => service.setCircleBenefitsAccess(id, on))}

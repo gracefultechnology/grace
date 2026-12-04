@@ -6,7 +6,7 @@ import {
   type Program,
   type Screening,
   nextBenefitsQuestion,
-  screenBenefitProgram,
+  screenBenefitOf,
 } from "@repo/shared";
 import { Alert, AppWindow, Button, EmptyState, ListRow, PageHeading, PageText, Panel, SignalBadge } from "@repo/ui";
 import { Check, ExternalLink, FileCheck2, HelpCircle, ShieldCheck } from "lucide-react";
@@ -120,17 +120,19 @@ const questionCatalog: Readonly<Record<FieldKey, QuestionMeta>> = {
 };
 
 function isMatch(screening: Screening): boolean {
-  return screening === "Deemed" || (typeof screening === "object" && screening.tag === "MayQualify");
+  return screening.tag === "Deemed" || screening.tag === "MayQualify";
 }
 
 function screeningLabel(screening: Screening): { readonly label: string; readonly tone: "ok" | "info" | "neutral" | "warn" } {
-  if (screening === "AlreadyHas") return { label: "Already have", tone: "ok" };
-  if (screening === "Deemed") return { label: "May help you", tone: "ok" };
-  if (screening === "Unlikely") return { label: "Not a match", tone: "neutral" };
-  if (screening === "ReferOnlyResult") return { label: "Local referral", tone: "info" };
-  if (screening === "NotSetUp") return { label: "Not set up", tone: "neutral" };
-  if (screening.tag === "MayQualify") return { label: "May help you", tone: "ok" };
-  return { label: "Needs an answer", tone: "warn" };
+  switch (screening.tag) {
+    case "AlreadyHas": return { label: "Already have", tone: "ok" };
+    case "Deemed": return { label: "May help you", tone: "ok" };
+    case "Unlikely": return { label: "Not a match", tone: "neutral" };
+    case "ReferOnlyResult": return { label: "Local referral", tone: "info" };
+    case "NotSetUp": return { label: "Not set up", tone: "neutral" };
+    case "MayQualify": return { label: "May help you", tone: "ok" };
+    case "NeedAnswers": return { label: "Needs an answer", tone: "warn" };
+  }
 }
 
 function ProgramDetailView({
@@ -147,7 +149,7 @@ function ProgramDetailView({
   onClose: () => void;
 }) {
   const { run } = useCarePlatformActions();
-  const screening = screenBenefitProgram(benefits, program.id);
+  const screening = screenBenefitOf(benefits, program.id);
   const badge = screeningLabel(screening);
   const existingCase = benefits.cases.find((c) => c.program === program.id && c.phase !== "Withdrawn");
   const hostLabel = program.origin ? program.origin.replace(/^https?:\/\//, "") : "program site";
@@ -277,7 +279,7 @@ export function Benefits({ onClose, ...cover }: Covered & { onClose: () => void 
   const [selectedProgramId, setSelectedProgramId] = useState<string | null>(null);
 
   const { benefits } = snapshot;
-  const question = nextBenefitsQuestion(benefits);
+  const question = nextBenefitsQuestion(benefits.facts, benefits.alreadyHas, benefits.catalog, benefits.today);
   const askField = typeof question === "object" && question.tag === "Ask" ? question.askField : undefined;
   const factsCount = Object.keys(benefits.facts).length;
   const programs = benefits.catalog.programs.filter((p) => !benefits.notForMe.includes(p.id));
@@ -290,11 +292,8 @@ export function Benefits({ onClose, ...cover }: Covered & { onClose: () => void 
     return <BenefitsQuestionView cover={cover} askField={askField} onBack={() => setAnswering(false)} onClose={onClose} />;
   }
 
-  const matchedPrograms = programs.filter((p) => isMatch(screenBenefitProgram(benefits, p.id)));
-  const waitingPrograms = programs.filter((p) => {
-    const sc = screenBenefitProgram(benefits, p.id);
-    return typeof sc === "object" && sc.tag === "NeedAnswers";
-  });
+  const matchedPrograms = programs.filter((p) => isMatch(screenBenefitOf(benefits, p.id)));
+  const waitingPrograms = programs.filter((p) => screenBenefitOf(benefits, p.id).tag === "NeedAnswers");
   const otherPrograms = programs.filter((p) => !matchedPrograms.includes(p) && !waitingPrograms.includes(p));
 
   return (
@@ -375,7 +374,7 @@ export function Benefits({ onClose, ...cover }: Covered & { onClose: () => void 
             <PageHeading level="title">Not a match or already enrolled</PageHeading>
             <div className="flex flex-col gap-2.5">
               {otherPrograms.map((program) => {
-                const badge = screeningLabel(screenBenefitProgram(benefits, program.id));
+                const badge = screeningLabel(screenBenefitOf(benefits, program.id));
                 return (
                   <ListRow
                     key={program.id}

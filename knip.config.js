@@ -139,6 +139,7 @@ export default {
     },
     "apps/app": {
       "entry": [
+        "test/drivers/*.ts",
         "test/**/*.test.{ts,tsx,vibe}",
         "src/**/*.{schema,contract}.{ts,vibe}"
       ],

@@ -581,7 +581,7 @@ export effect function handleConciergeBillPayPost(
           }: do {
             const rollingAvgCents = "rollingAvgCents" in body ? body.rollingAvgCents : undefined
             const usePlaidRollingAvg = "usePlaidRollingAvg" in body ? body.usePlaidRollingAvg : undefined
-            (try billPay.evaluateBill({
+            const evaluated = try billPay.evaluateBill({
               householdId: caller.householdId,
               payeeRef,
               amountCents,
@@ -592,7 +592,8 @@ export effect function handleConciergeBillPayPost(
               preferDigitalCheck,
               fundingTokenRef,
               by,
-            })).state
+            })
+            evaluated.state
           };
           when { action: "seniorApproveBill" }: (try billPay.seniorApproveBill(caller.householdId, by)).state;
           when { action: "caregiverCoSignBill" }: (try billPay.caregiverCoSignBill(caller.householdId, by)).state;

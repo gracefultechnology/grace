@@ -348,7 +348,7 @@ it.effect(
         })
       }
 
-      effect function collectCoreRefusals(shell: CompanionShell.Shape) {
+      effect function collectCoreRefusals(shell: CompanionShell["Service"]) {
         return try all([
           refusal(shell.changeCarePlan("Collaborative")),
           refusal(shell.unlockVault()),

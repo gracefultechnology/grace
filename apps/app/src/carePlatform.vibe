@@ -16,7 +16,7 @@ import {
   conciergeLive,
   conciergeSentBy,
 } from "@repo/concierge"
-import { NonSamdGuardrailService, WellnessRhythmService, nonSamdGuardrailLive, wellnessRhythmLive, zoneTwoScrubberLive } from "@repo/platform"
+import { NonSamdGuardrailService, WellnessRhythmService, nonSamdGuardrailLive, phiEnclaveLive, wellnessRhythmLive, zoneTwoScrubberLive } from "@repo/platform"
 import {
   type Access,
   type ActorRole,
@@ -217,7 +217,7 @@ effect function seedTabletDefaults(
   }
   if (boundary.videos === undefined) {
     videos.send({ type: "setUpVideos" }, sentBy("VideoHost")) catch () => undefined
-    videos.send({ type: "observeClips", clips: defaultClips }, sentBy("VideoHost")) catch () => undefined
+    videos.send({ type: "observeClips", clips: [...defaultClips] }, sentBy("VideoHost")) catch () => undefined
     for (const show of defaultShows) {
       videos.send({ type: "addShow", show }, sentBy("VideoHost")) catch () => undefined
     }
@@ -355,6 +355,7 @@ export const carePlatform = (privacy: PrivateViewPlugin | undefined = undefined,
   const enclave = boundary.enclave ?? createEnclaveClient()
   const baseDeps = Layer.mergeAll(
     nonSamdGuardrailLive(),
+    phiEnclaveLive(),
     wellnessRhythmLive(),
     zoneTwoScrubberLive(),
     auditLogLive(),

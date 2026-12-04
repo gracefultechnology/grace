@@ -7,7 +7,7 @@ import {
   type EmulatorOptions,
   type RunningEmulator,
 } from "vibestack/emulate";
-import { checkOptionalBearer, readIdempotencyKey, replayIdempotentRecord } from "./shared.ts";
+import { readIdempotencyKey, replayIdempotentRecord, requireBearerAndList } from "./shared.ts";
 
 export interface GroceryOrderRecord {
   readonly order_id: string;
@@ -44,13 +44,8 @@ export async function createGroceryEmulator(
       byIdempotencyKey: {},
     }),
     onRequest: (req, res, ctx) => {
-      if (!checkOptionalBearer(req, res, requireAuth, { error: "unauthorized", message: "Bearer token required" })) {
-        return;
-      }
       const state = ctx.getState();
-
-      if (req.method === "GET" && req.pathname === "/v1/orders") {
-        sendJson(res, 200, { orders: Object.values(state.orders) });
+      if (requireBearerAndList(req, res, requireAuth, "/v1/orders", "orders", state.orders)) {
         return;
       }
 

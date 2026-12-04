@@ -47,7 +47,7 @@ export function circleHandlers(
 ) {
   effect function syncCircleToCalling() {
     const c = try circle.state()
-    const activeIds = c.knownIds.filter((id) => c.statuses[id] === "Active")
+    const activeIds = c.knownIds.filter((id) => c.statuses[id] === "ActiveMember")
     const callableIds = activeIds.filter((id) => c.people[id]?.hasCompanion === true)
     const seeIds = activeIds.filter((id) => {
       const access = c.people[id]?.access
@@ -55,7 +55,7 @@ export function circleHandlers(
     })
     const helpIds = activeIds.filter((id) => c.people[id]?.access === "HelpOnScreen")
     const primaryCaregiverId = activeIds.find((id) => c.roles[id] === "PrimaryCaregiver") ?? ""
-    const primaryId = c.carePlan === "ManagedCarePlan" ? primaryCaregiverId : ""
+    const primaryId = c.carePlan === "ManagedMemorySupport" ? primaryCaregiverId : ""
     remote.send({
       type: "syncCircle",
       callableIds,
@@ -161,7 +161,7 @@ export function mediaHandlers(
       try music.send({ type: "reportRadioList", reached: true }, sentBy("MusicHost"))
     }, "Couldn’t reach the radio list"),
     chooseStations: (stations: readonly Station[]) => run(effect () => {
-      try music.send({ type: "chooseStations", stations }, sentBy("MusicHost"))
+      try music.send({ type: "chooseStations", stations: [...stations] }, sentBy("MusicHost"))
     }, "Couldn’t update stations"),
     playVideo: (id: string) => run(effect () => {
       const m = try music.get()

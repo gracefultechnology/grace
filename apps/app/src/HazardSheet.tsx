@@ -36,14 +36,16 @@ function deliveryText(line: ReturnType<typeof alertLine>): string {
   switch (line) {
     case "NoAlertLine":
       return "";
-    case "LettingSusanKnow":
-      return "Letting Susan know…";
-    case "SusansPhoneGotIt":
+    case "LeaveNowTellingSusan":
+      return "Leave now — letting Susan know…";
+    case "UseYourPhoneTellingSusan":
+      return "Use your phone — letting Susan know…";
+    case "SusanHasYourMessage":
       return "Susan’s phone got your message.";
     case "CouldNotReachSusan":
       return "I couldn’t reach Susan. Try calling her or a neighbor.";
-    case "NoInternetForSusan":
-      return "No internet right now. Grace will tell Susan as soon as Wi-Fi comes back.";
+    case "NoInternetCallSusan":
+      return "No internet right now. Try calling Susan on your phone.";
   }
 }
 
@@ -88,14 +90,14 @@ export function ActiveHazardSheet() {
 
   const hasHazard = homePaused(circle);
   const helpAlert = alertOf(circle, "HelpAsked");
-  const hasHelp = helpAlert !== "NoAlert";
+  const hasHelp = helpAlert.tag !== "NoAlert";
   const open = hasHazard || hasHelp;
   const activeKinds = circle.openProblems;
   const activeDetails = hazardOptions.filter((h) => activeKinds.includes(h.kind));
   const statusLine = hasHazard
-    ? deliveryText(alertLine(circle, "HomeProblem"))
+    ? deliveryText(alertLine("HomeProblem", alertOf(circle, "HomeProblem")))
     : hasHelp
-      ? deliveryText(alertLine(circle, "HelpAsked"))
+      ? deliveryText(alertLine("HelpAsked", helpAlert))
       : "";
 
   return (

@@ -7,7 +7,7 @@ import {
   type EmulatorOptions,
   type RunningEmulator,
 } from "vibestack/emulate";
-import { checkOptionalBearer, readIdempotencyKey, replayIdempotentRecord } from "./shared.ts";
+import { readIdempotencyKey, replayIdempotentRecord, requireBearerAndList } from "./shared.ts";
 
 export type BillPayRail = "portal" | "digital_check" | "physical_check";
 
@@ -52,13 +52,8 @@ export async function createCheckbookPlaidEmulator(
       defaultRollingAverageCents: defaultAvg,
     }),
     onRequest: (req, res, ctx) => {
-      if (!checkOptionalBearer(req, res, requireAuth, { error: "unauthorized", message: "Bearer token required" })) {
-        return;
-      }
       const state = ctx.getState();
-
-      if (req.method === "GET" && req.pathname === "/v3/payments") {
-        sendJson(res, 200, { payments: Object.values(state.payments) });
+      if (requireBearerAndList(req, res, requireAuth, "/v3/payments", "payments", state.payments)) {
         return;
       }
 

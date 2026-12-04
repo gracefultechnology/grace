@@ -206,7 +206,9 @@ export function remoteHandlers(
       const current = try remote.state()
       if (current.phase !== "Ringing") return
       const joined = current.withWhom !== "" ? ["senior", current.withWhom] : [...current.people]
-      try remote.send({ type: "sfuJoined", joined }, sharedSentBy("CallServer"))
+      for (const who of joined) {
+        remote.send({ type: "sfuJoined", who }, sharedSentBy("CallServer")) catch () => undefined
+      }
       try syncMediaCallState(true, false)
     }, "Couldn’t connect the call right now"),
     receiveIncomingCall: (who: string) => run(effect () => {
@@ -218,7 +220,9 @@ export function remoteHandlers(
       try remote.send({ type: "answerCall" }, sharedSentBy("Tablet"))
       const after = try remote.state()
       const joined = after.caller !== "" ? ["senior", after.caller] : [...after.people]
-      remote.send({ type: "sfuJoined", joined }, sharedSentBy("CallServer")) catch () => undefined
+      for (const who of joined) {
+        remote.send({ type: "sfuJoined", who }, sharedSentBy("CallServer")) catch () => undefined
+      }
       try syncMediaCallState(true, false)
       try postCallingEnclave({ event: { type: "answerCall" } })
     }, "Couldn’t answer the call right now"),
@@ -251,7 +255,7 @@ export function remoteHandlers(
       try remote.send({ type: "turnDownJoin", person }, sharedSentBy("Tablet"))
     }, "Couldn’t update that join request"),
     startScreenSharing: (viewerIds: readonly string[]) => run(effect () => {
-      const next = try remote.send({ type: "startSharing", viewerIds }, sharedSentBy("Tablet"))
+      const next = try remote.send({ type: "startSharing", viewerIds: [...viewerIds] }, sharedSentBy("Tablet"))
       if (next.state.videoRedacted) try applyRemoteRedaction(privacy, true)
       try postCallingEnclave({ event: { type: "startSharing", viewerIds } })
     }, "Couldn’t share your screen right now"),

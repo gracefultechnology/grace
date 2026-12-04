@@ -88,7 +88,7 @@ export function Services({ onClose, ...cover }: Covered & { onClose: () => void 
           <PageHeading level="title">What do you need help with?</PageHeading>
           <div className="flex flex-wrap gap-2.5">
             {trades.map((trade) => {
-              const tradeBlocked = paused && visitPaused(snapshot.circle, tradeForCategory(trade.category));
+              const tradeBlocked = paused && visitPaused(snapshot.circle.openProblems, tradeForCategory(trade.category));
               return (
                 <Button
                   key={trade.category}
@@ -117,7 +117,7 @@ export function Services({ onClose, ...cover }: Covered & { onClose: () => void 
               <Button
                 variant="prominent"
                 size="pill"
-                disabled={!online || (paused && visitPaused(snapshot.circle, tradeForCategory(selectedTrade.category)))}
+                disabled={!online || (paused && visitPaused(snapshot.circle.openProblems, tradeForCategory(selectedTrade.category)))}
                 onClick={() => {
                   const jobId = `job-${selectedTrade.category.toLowerCase()}-${snapshot.services.jobs.length + 1}`;
                   void run((care) =>

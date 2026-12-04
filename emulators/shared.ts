@@ -185,6 +185,24 @@ export function replayIdempotentRecord<T extends object>(
   return true;
 }
 
+export function requireBearerAndList<T>(
+  req: ParsedRequest,
+  res: ServerResponse,
+  requireAuth: boolean,
+  listPath: string,
+  listKey: string,
+  records: Record<string, T>,
+): boolean {
+  if (!checkOptionalBearer(req, res, requireAuth, { error: "unauthorized", message: "Bearer token required" })) {
+    return true;
+  }
+  if (req.method === "GET" && req.pathname === listPath) {
+    sendJson(res, 200, { [listKey]: Object.values(records) });
+    return true;
+  }
+  return false;
+}
+
 export async function createRideDispatchEmulator(
   config: { readonly label: string; readonly tripPrefix: string; readonly defaultProvider: string },
   options: RideDispatchEmulatorOptions = {},
@@ -194,12 +212,8 @@ export async function createRideDispatchEmulator(
     options,
     createInitial: () => ({ seq: 0, trips: {} }),
     onRequest: (req, res, ctx) => {
-      if (!checkOptionalBearer(req, res, requireAuth, { error: "unauthorized", message: "Bearer token required" })) {
-        return;
-      }
       const state = ctx.getState();
-      if (req.method === "GET" && req.pathname === "/v1/trips") {
-        sendJson(res, 200, { trips: Object.values(state.trips) });
+      if (requireBearerAndList(req, res, requireAuth, "/v1/trips", "trips", state.trips)) {
         return;
       }
       if (req.method === "POST" && req.pathname === "/v1/trips") {

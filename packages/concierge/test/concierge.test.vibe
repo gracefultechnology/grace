@@ -2137,11 +2137,11 @@ it.effect(
             brandedReason: req.brandedReason,
           }
         },
-        effect playDisclosure(callRef, disclosureText) { return { callRef, disclosed: true as const, disclosureText } },
-        effect setHoldMonitor(callRef, active) { return { callRef, holdMonitorActive: active } },
-        effect bridgeConference(callRef, participantRef) { return { callRef, participantRef, bridged: true as const } },
-        effect leaveVoicemail(callRef, message) { return { callRef, message } },
-        effect hangup(callRef) { hungUpCalls.push(callRef); return { callRef, ended: true as const } },
+        effect playDisclosure(id, msg) { return { callRef: id, disclosed: true as const, disclosureText: msg } },
+        effect setHoldMonitor(id, active) { return { callRef: id, holdMonitorActive: active } },
+        effect bridgeConference(id, participantRef) { return { callRef: id, participantRef, bridged: true as const } },
+        effect leaveVoicemail(id, message) { return { callRef: id, message } },
+        effect hangup(id) { hungUpCalls.push(id); return { callRef: id, ended: true as const } },
       })
 
       provide Layer.provideMerge(

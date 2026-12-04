@@ -321,7 +321,7 @@ it(`Video call and screen help flow switches to Screen, points, takes control an
 });
 
 it(`People My page manages Care Circle, Services, Spending limits, Notifications and Media sharing (spec/companion/servicesHub.md, "Story: See Margaret's services and my spending limits on My page"; spec/companion/notifications.md, "Story: Get a push only when something needs me, and never her private details"; spec/companion/index.md, "Story: Send photos, stations and shows to Margaret")`, async () => {
-  await mountAsMargaret();
+  const runtime = await mountAsMargaret();
   await page.getByRole("button", { name: "Send to Margaret" }).click();
   await userEvent.type(page.getByLabelText("Photo or clip caption"), "Garden roses");
   await page.getByRole("button", { name: "Send to Margaret" }).last().click();

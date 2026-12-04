@@ -17,6 +17,7 @@ function stubNativePage(
   textRead: () => { url: typeof Url.Type; text: string; heading: string },
 ) {
   return Layer.succeed(NativePage, {
+    privateSignIn: false,
     opensWebsites: false,
     observeLinks: () => Effect.succeed(observe()),
     observePage: () => Effect.succeed(observe()),
