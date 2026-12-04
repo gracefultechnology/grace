@@ -54,7 +54,9 @@
 #ahdr .hgrp .pill.main+.winx,#ahdr .hgrp .pill.main+.pill.main{margin-left:16px}
 #home.cmp .gx-card .gx-head,#home.cmp .gx-card.gx-tall .gx-head{right:26px}
 #home.cmp .gx-card.gx-tall .gx-head .ttl{font-size:26px;line-height:32px}
-#home.cmp .gx-card .gx-art{display:none}
+#home.cmp .gx-card .gx-art,#home.cmp .gx-card:not(.gx-tall) .gx-art{top:-12px;right:-8px}
+#home.cmp .gx-card .gx-art>span{width:auto!important;height:auto!important}
+#home.cmp .gx-card .gx-art svg{max-height:64px;width:auto}
 #home.cmp .gx-card .gx-head .st{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 #home.cmp .gx-card .gx-body b,#home.cmp .gx-card .gx-body .gx-rides-text span{white-space:normal;text-overflow:clip;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 #home.cmp .gx-card .gx-rides-mark,#home.cmp .gx-card .gx-mv-tile,#home.cmp .gx-card .gx-mv-thumb,#home.cmp .gx-card .gx-mv-face{display:none}
@@ -64,3 +66,10 @@
 #apg>:first-child:is([class^="gx-"],[class*=" gx-"]){margin-top:12px}
 #apg>.gx-rides-split:first-child{min-height:calc(100% - 12px)}
 #apg .gx-empty .a-btns>.a-btn.prom:only-child{width:var(--gx-action-w);max-width:100%;justify-content:center}
+
+#screen [data-gx-dialog] .a-btns,#screen .a-btns[class*="gx-"],#apg [class^="gx-"]:has(> :is(.a-row,.a-btn,.spdo,button,[role="button"]) + :is(.a-row,.a-btn,.spdo,button,[role="button"])){gap:16px}
+#screen:has(#gwin:not([hidden])) #apg .gx-empty{padding-top:40px}
+#screen.gx-sheet-ask #rail{z-index:45}
+#screen.gx-sheet-ask #rail>:not(#askB){opacity:.4;pointer-events:none}
+#screen.gx-sheet-ask #gwin:not(.exp){z-index:46}
+#screen.gx-sheet-ask:has(#gwin:not([hidden]):not(.exp)) #gxSheet .a-scrim{align-items:flex-start;padding-top:16px}

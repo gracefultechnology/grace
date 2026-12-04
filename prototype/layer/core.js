@@ -22,12 +22,12 @@
     reminders: { title: 'Reminders', icon: 'bell', local: true },
     photos: { title: 'Photos', icon: 'image', camillaApp: 'Files' },
     music: { title: 'Music', icon: 'music' },
-    videos: { title: 'Videos', icon: 'film' },
+    videos: { title: 'Videos', icon: 'film', offline: 'Needs the internet' },
     documents: { title: 'Documents', icon: 'file' },
-    benefits: { title: 'Benefits', icon: 'coins' },
-    rides: { title: 'Rides', icon: 'car' },
-    delivery: { title: 'Delivery', icon: 'basket' },
-    services: { title: 'Services', icon: 'wrench' },
+    benefits: { title: 'Benefits', icon: 'coins', offline: 'Needs the internet' },
+    rides: { title: 'Rides', icon: 'car', offline: 'Needs the internet' },
+    delivery: { title: 'Delivery', icon: 'basket', offline: 'Needs the internet' },
+    services: { title: 'Services', icon: 'wrench', offline: 'Needs the internet' },
     passwords: { title: 'Passwords', icon: 'lock', local: true },
   };
   const CAMILLA_TITLES = { Calendar: 'Calendar', Email: 'Email', internet: 'Internet' };
@@ -49,6 +49,9 @@
   const SCENARIO_ORDER = ['Susan calls', 'Pills are due', 'The car is coming', 'Groceries arrive', 'Benefits needs a paper', 'Susan adds a reminder', 'A service isn’t set up', 'Margaret smells gas'];
   const ASK_SETUP = 'Ask Susan to set this up';
   const ASK_SETUP_MS = 1400;
+  const SETUP_CARD_LINE = 'Susan can set this up from her phone.';
+  const NEVER_MIND = /^\W*(never ?mind|cancel( that| it)?|stop( that| it)?|forget it)\W*$/;
+  const CALL_RINGING = ['calling', 'ringing'];
   const SETUP_NOUNS = { videos: 'your videos', delivery: 'grocery delivery', groceries: 'grocery delivery', pharmacy: 'the pharmacy', meals: 'meal delivery', services: 'home services', rides: 'rides', video: 'video calling', benefits: 'Benefits', music: 'your radio stations' };
   const SETUP_VIEWS = { groceries: 'delivery', pharmacy: 'delivery', meals: 'delivery' };
   const NEXT_STEPS = {
@@ -62,7 +65,7 @@
     music: 'Tap Play, or tap a station to hear it.',
     videos: 'Tap a video to watch it.',
     documents: 'Tap a paper to open it, or tap Scan a paper to add one.',
-    benefits: 'Tap Start the 4 questions when you’re ready.',
+    benefits: 'Tap Start the questions when you’re ready.',
     rides: 'Tap where you want to go.',
     delivery: 'Tap Check out when your list looks right, or tap Add groceries.',
     services: 'Tap what you need help with.',
@@ -77,7 +80,8 @@
   const UNDO_VAGUE = /\b(oops|i made a mistake|my mistake|that(’|')?s wrong|wrong one)\b/;
   const PUT_BACK = /\b(put it back|bring it back|i want it back)\b/;
   const POINTED_MS = 8000;
-  const SETUP_LINES = { delivery: 'Susan can connect your grocery store and pharmacy.', services: 'Susan can connect the people who fix things at home.', rides: 'Susan can connect a ride service.', video: 'Susan can turn on video calling from her phone.', videos: 'Susan can connect your videos.', music: 'Susan can connect your radio stations.' };
+  const SETUP_LINES = { delivery: 'Susan can set up your grocery store and pharmacy.', services: 'Susan can set up the people who fix things at home.', rides: 'Susan can set up a ride service.', video: 'Susan can set up video calling from her phone.', videos: 'Susan can set up your videos.', music: 'Susan can set up your radio stations.' };
+  const OFFLINE_LINES = { music: 'The radio needs the internet.', videos: 'Videos need the internet.', rides: 'Booking a ride needs the internet.', delivery: 'Ordering needs the internet.', services: 'Finding help needs the internet.', benefits: 'Checking benefits needs the internet.', video: 'Video calls need the internet.' };
   const HOME = { street: '48 Elm Street', town: 'Springfield', line: '48 Elm Street, Springfield' };
   const WEEKDAY = /\b(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\b/;
   const NOTICE_EDGE = 24;
@@ -95,7 +99,7 @@
     documents: { text: 'Which paper are you looking for?', chips: ['Scan a paper'] },
     photos: { text: 'Which photos would you like to see?', chips: ['Show Susan’s photos'] },
     passwords: { text: 'Which password are you looking for?', chips: ['Find a password'] },
-    benefits: { text: 'Ask me what help you can get.', chips: ['What help can I get?'], point: ['bn-start', 'Tap Check what I may get when you’re ready.'] },
+    benefits: { text: 'Ask me what help you can get.', chips: ['What help can I get?'], point: ['bn-start', 'Tap Start the questions when you’re ready.'] },
   };
   const SAID_AS = new Map([['add a reminder', 'remind me'], ['what’s left today?', 'my reminders today'], ['find a password', 'my passwords']]);
   const MARKED_DONE = /\b(mark|i did|done|finished)\b.*\b(walk|water|pills)\b|\b(walk|water|pills)\b.*\b(done|finished)\b/;
@@ -218,10 +222,10 @@
     quietLine: (text, icon) => `<div class="lwait"><span class="gx-quiet-mark">${axi(icon || 'users', 26, 2)}</span><span>${esc(text)}</span></div>`,
     spinner: () => '<span class="lspin"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" aria-hidden="true" style="color:var(--gx-lavender)"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-opacity=".25" stroke-width="3"/><path d="M12 3a9 9 0 0 1 9 9" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg></span>',
     pendingLine: (text) => `<div class="lwait">${ui.spinner()}<span>${esc(text)}</span></div>`,
-    notSetUpCard: (context, art = '', ghost = ui.ghost(false, 1)) => ({ status: 'Not set up', off: true, body: `${ghost}<div class="lwait gx-setup-row"><span class="gx-quiet-mark">${axi('gear', 22, 2)}</span><span>${esc(ASK_SETUP)}</span></div>`, art }),
+    notSetUpCard: (context, art = '', ghost = ui.ghost(false, 1)) => ({ status: 'Not set up', off: true, body: `${ghost}<div class="lwait gx-setup-row"><span class="gx-quiet-mark">${axi('gear', 22, 2)}</span><span>${esc(SETUP_CARD_LINE)}</span></div>`, art }),
     empty: ({ icon, tone, title, line, action }) => `<div class="gx-empty"><span class="gx-empty-art${tone === 'warn' ? ' gx-empty-warn' : ''}">${axi(icon, 44, 2)}</span><h2 class="a-h">${esc(title)}</h2><p class="a-s gx-empty-line">${esc(line)}</p>${action ? `<div class="gx-empty-act">${action}</div>` : ''}</div>`,
     notSetUpPage: (icon) => ui.empty({ icon, title: 'Not set up', line: SETUP_LINES[S.view] || 'Susan can set this up from her phone.', action: askSetupAction(S.view, icon) }),
-    needsInternet: (what) => `<div class="webnote gx-webnote" role="status"><span class="wi">${axi('wifi', 34, 2.2)}</span><h2>${X.cause === 'inet' ? 'Connected, but no internet' : 'Not connected to the internet'}</h2><p>${esc(what || 'This needs the internet.')}</p><button class="a-btn prom" data-ax="fixwifi">${X.cause === 'inet' ? 'Get help' : 'Connect'}</button></div>`,
+    needsInternet: (what) => `<div class="webnote gx-webnote" role="status"><span class="wi">${axi('wifi', 34, 2.2)}</span><h2>${X.cause === 'inet' ? 'Connected, but no internet' : 'No internet right now'}</h2><p>${esc(OFFLINE_LINES[S.view] || what || 'This needs the internet.')}</p><button class="a-btn prom" data-ax="fixwifi">${X.cause === 'inet' ? 'Get help' : 'Connect'}</button></div>`,
   };
 
   function askSetupAction(area, icon) {
@@ -329,6 +333,10 @@
     else G.notice(notice, duration);
   }
 
+  function dropHeld(test) {
+    for (let index = heldTells.length - 1; index >= 0; index -= 1) if (guarded('drop held', () => test(heldTells[index].notice), false)) heldTells.splice(index, 1);
+  }
+
   function releaseHeldTell() {
     if (X.ntc) return;
     const index = heldTells.findIndex((held) => !showingAbout(held.notice.about));
@@ -365,6 +373,7 @@
     $('home').classList.toggle('gx-noticed', !!note && S.view === 'home');
     if (!note) return;
     note.style.bottom = `${NOTICE_EDGE}px`;
+    note.style.top = '';
     const screen = $('screen');
     const screenBox = screen.getBoundingClientRect();
     const scale = screenBox.height / screen.offsetHeight || 1;
@@ -374,27 +383,61 @@
     note.style.visibility = '';
     if (!under.length) return;
     const lift = (screenBox.bottom - Math.min(...under.map((rect) => rect.top))) / scale + NOTICE_GAP;
-    if (lift < screen.offsetHeight / 2) note.style.bottom = `${lift}px`;
+    if (lift < screen.offsetHeight / 2) {
+      note.style.bottom = `${lift}px`;
+      return;
+    }
+    const graceBar = !$('gwin').hidden && $('gwin').classList.contains('exp') && $('gwin').querySelector('.hdr');
+    const bar = graceBar || (S.view === 'home' ? null : $('ahdr'));
+    const barBox = bar && bar.getBoundingClientRect();
+    const below = barBox && barBox.height ? (barBox.bottom - screenBox.top) / scale + NOTICE_GAP : NOTICE_EDGE;
+    note.style.bottom = 'auto';
+    note.style.top = `${below}px`;
   }
+
+  const spoken = (said) => (said && typeof said === 'object' ? { text: said.text || '', chips: said.chips || null, point: said.point || null } : { text: said || '', chips: null, point: null });
 
   function ownGreeting() {
     const current = views.get(S.view);
-    return current && current.greeting ? guarded(`greeting ${S.view}`, () => current.greeting(), '') : '';
+    return spoken(current && current.greeting ? guarded(`greeting ${S.view}`, () => current.greeting(), '') : '');
+  }
+
+  function setupGreeting() {
+    if (!views.has(S.view) || !$('apg').querySelector('.gx-empty') || !/^Not set up$/.test(($('apg').querySelector('.gx-empty .a-h') || {}).textContent || '')) return null;
+    const missing = `Susan hasn’t set up ${SETUP_NOUNS[S.view] || viewTitle()} yet.`;
+    if (setupAsks.get(S.view) === 'delivered') return spoken(`${missing} Susan’s phone has your message about it.`);
+    if (setupAsks.get(S.view) === 'sending') return spoken(`${missing} I’m sending your message to Susan.`);
+    return spoken({ text: `${missing} Tap ${ASK_SETUP}.`, point: 'ask-setup' });
   }
 
   function opener() {
     const entry = OPENERS[S.view];
-    if (!entry) return { text: '', chips: null };
+    if (!entry) return spoken('');
     const pointed = entry.point && $('apg').querySelector(`[data-t="${entry.point[0]}"]`);
-    return pointed ? { text: entry.point[1], chips: null } : entry;
+    return pointed ? spoken({ text: entry.point[1], point: entry.point[0] }) : spoken(entry);
+  }
+
+  function screenGreeting() {
+    const setup = setupGreeting();
+    if (setup) return setup;
+    const own = ownGreeting();
+    return own.text ? own : opener();
   }
 
   function greeting() {
-    return ownGreeting() || opener().text;
+    return screenGreeting().text;
   }
 
   function greetingChips() {
-    return ownGreeting() ? null : opener().chips;
+    return screenGreeting().chips;
+  }
+
+  function pointAtGreeting(said) {
+    if (!said.point || X.guide) return;
+    const target = $('apg').querySelector(`[data-t="${said.point}"]`);
+    if (!target) return;
+    X.guide = { target: said.point, kind: 'instruction', title: `Tap ${target.textContent.replace(/\s+/g, ' ').trim()}` };
+    G.render();
   }
 
   function saidAs(text) {
@@ -487,7 +530,7 @@
   function nextStepHere() {
     if (S.view === 'home') return 'Tap a card to open it, or just tell me what you’d like, like “call Susan” or “my pills”.';
     if ($('apg').querySelector('[data-t="ask-setup"]')) return `You’re in ${viewTitle()}. It’s not set up yet. Tap ${ASK_SETUP}.`;
-    const own = ownGreeting();
+    const own = screenGreeting().text;
     if (/\bTap\b/.test(own)) return own;
     return `You’re in ${viewTitle()}. ${NEXT_STEPS[S.view] || 'Tell me what you’d like to do here.'}`;
   }
@@ -548,16 +591,26 @@
     return `I’ve put back ${name}.`;
   }
 
+  function neverMind() {
+    const calling = provided.get('calling');
+    const current = calling && calling.state().call;
+    const ringing = current && CALL_RINGING.includes(current.phase);
+    if (current && (ringing || current.phase === 'live')) {
+      queueMicrotask(() => pointAtChrome('#screen [data-t="call-end"]'));
+      return ringing ? `Your call to ${current.who || 'them'} is still ringing. To stop it, tap End call.` : `You’re still on the call with ${current.who || 'them'}. To hang up, tap End call.`;
+    }
+    const guiding = !!X.guide;
+    X.guide = null;
+    return guiding ? 'All right, I’ve stopped.' : 'All right.';
+  }
+
   function recoveryAnswer(lower) {
     if (STUCK_ASKS.test(lower)) {
       const step = nextStepHere();
-      return S.view === 'home' && !/\bwhat (now|next)\b/.test(lower) ? `That’s all right. ${step}` : step;
+      return S.view === 'home' && !/^\W*what\b/.test(lower) ? `That’s all right. ${step}` : step;
     }
     if (HOW_BACK.test(lower)) return howToGoBack();
-    if (/^\W*(never ?mind|cancel( that| it)?|stop( that| it)?|forget it)\W*$/.test(lower)) {
-      X.guide = null;
-      return 'All right, I’ve stopped.';
-    }
+    if (NEVER_MIND.test(lower)) return neverMind();
     if (/^\W*(please )?(go back|back|take me back)( please)?\W*$/.test(lower)) {
       queueMicrotask(goBack);
       return S.view === 'home' ? 'You’re on Home.' : 'Going back.';
@@ -625,12 +678,18 @@
     const page = $('apg');
     page.style.paddingBottom = '';
     const dock = $('gwin');
-    if (!X.guide || !S.open || S.expanded || !(views.has(S.view) || X.guide.keepAboveDock) || dock.hidden) return;
+    if (!X.guide || !S.open || S.expanded || dock.classList.contains('exp') || !(views.has(S.view) || X.guide.keepAboveDock) || dock.hidden) return;
     const target = page.querySelector(`[data-t="${X.guide.target}"]`);
-    const dockBox = dock.getBoundingClientRect();
+    const dockBox = settledBox(dock);
     if (!target || !dockBox.height) return;
     const scale = page.getBoundingClientRect().height / page.offsetHeight || 1;
-    const over = (target.getBoundingClientRect().bottom - dockBox.top) / scale + DOCK_GAP;
+    const box = target.getBoundingClientRect();
+    const headroom = (box.top - $('ahdr').getBoundingClientRect().bottom) / scale - DOCK_GAP;
+    const over = Math.min((box.bottom - dockBox.top) / scale + DOCK_GAP, headroom);
+    if (headroom < 0) {
+      page.scrollTop += headroom;
+      return;
+    }
     if (over <= 0) return;
     const room = page.scrollHeight - page.clientHeight - page.scrollTop;
     if (room < over) page.style.paddingBottom = `${Math.ceil(over - room)}px`;
@@ -669,7 +728,8 @@
     }
     if (saidOn === S.view || $('field').value.trim()) return;
     screenGreetings.set(entry, S.view);
-    const text = greeting();
+    const said = screenGreeting();
+    const { text } = said;
     if (!text) {
       if (S.g.chips) S.g.chips = null;
       return;
@@ -677,7 +737,8 @@
     entry.text = text;
     if (X.guide && !$('apg').querySelector(`[data-t="${X.guide.target}"]`)) X.guide = null;
     queueMicrotask(() => {
-      G.say(text, false, greetingChips());
+      G.say(text, false, said.chips);
+      pointAtGreeting(said);
       pointAtNamed(text);
     });
   }
@@ -771,9 +832,26 @@
     nameDialogs(scrim);
   }
 
+  function sheetGrace(shown = activeSheet()) {
+    return shown && shown.entry.grace ? guarded(`sheet grace ${shown.entry.id}`, () => shown.entry.grace(), null) : null;
+  }
+
+  function askAboutSheet(event) {
+    if (!event.target.closest('#askB')) return;
+    const said = sheetGrace();
+    if (!said) return;
+    event.stopImmediatePropagation();
+    event.preventDefault();
+    grace(said.text);
+    G.setExpanded(false, true);
+    G.render();
+    if (said.point) pointAtChrome(`#gxSheet [data-t="${said.point}"]`);
+  }
+
   function paintSheet() {
     const shown = activeSheet();
     const container = $('gxSheet');
+    $('screen').classList.toggle('gx-sheet-ask', !!sheetGrace(shown));
     if (!shown) {
       setHtml(container, '');
       return;
@@ -1148,14 +1226,20 @@
   function waitingNotice() {
     const waiting = graceWaitingOnHer();
     if (!waiting) urgentSaid.clear();
+    let strip = null;
     for (const entry of notices) {
-      if ((waiting && !entry.urgent) || (entry.owner && isShowing(entry.owner))) continue;
+      if (entry.owner && isShowing(entry.owner)) continue;
+      if (waiting && !entry.urgent) {
+        const quiet = strip ? null : guarded(`notice ${entry.id}`, () => entry.when(), null);
+        if (quiet && quiet.waiting) strip = { t: quiet.waiting, i: quiet.i, strip: true, x: 'none' };
+        continue;
+      }
       const shown = guarded(`notice ${entry.id}`, () => entry.when(), null);
       if (!shown || closedNotices.has(`${entry.id}|${shown.t}`)) continue;
       if (waiting) sayOverQuestion(entry.id, shown.t);
       return { ...shown, x: shown.x || `gx-notice-close:${entry.id}|${shown.t}` };
     }
-    return null;
+    return strip;
   }
 
   function sayOverQuestion(id, title) {
@@ -1171,6 +1255,7 @@
   }
 
   function noticeHtml(shown, still) {
+    if (shown.strip) return `<div class="ntc gx-slim${still ? ' still' : ''}" role="status" style="bottom:24px"><span class="ni">${shown.i || axi('bell', 30, 2.2)}</span><span class="nt"><b>${esc(shown.t)}</b></span></div>`;
     if (inLiveCall() && shown.l) {
       const strip = `${shown.t.replace(/ (is|are) due$/, '')} · ${shown.l.charAt(0).toLowerCase()}${shown.l.slice(1)}`;
       return `<div class="ntc gx-slim${still ? ' still' : ''}" role="status" style="bottom:24px"><span class="ni">${shown.i || axi('bell', 30, 2.2)}</span><span class="nt"><b>${esc(strip)}</b></span></div>`;
@@ -1302,7 +1387,7 @@
       }
       const plain = calendarTruth(original(text));
       if (event && plain.search(CANNED_FALLBACK) >= 0) return greeting() || nextStepHere();
-      const recovered = plain.search(CANNED_FALLBACK) >= 0 ? recoveryAnswer(asked.toLowerCase()) : null;
+      const recovered = plain.search(CANNED_FALLBACK) >= 0 ? recoveryAnswer(asked.toLowerCase()) || (sheetGrace() || {}).text : null;
       return recovered || plain.replace(CANNED_FALLBACK, 'Tell me a little more, and I’ll help.');
     });
   }
@@ -1379,6 +1464,7 @@
     document.addEventListener('transitionend', liftNotice, true);
     $('apg').addEventListener('scroll', paintHeader, { passive: true });
     document.addEventListener('click', answerOfflineHere, true);
+    document.addEventListener('click', askAboutSheet, true);
     document.addEventListener('keydown', answerOfflineHere, true);
     document.addEventListener('click', (event) => {
       if (!event.target.closest('.gx-ask-row')) return;
@@ -1431,6 +1517,7 @@
     },
     dialog: (id, render) => dialogs.push({ id, render }),
     sheet: (id, spec) => {
+      if (spec.grace && typeof spec.grace !== 'function') throw Error(`LAYER.sheet: "${id}" grace must be a function`);
       sheets.push({ id, rank: 0, ...spec });
       sheets.sort((a, b) => a.rank - b.rank);
     },
@@ -1441,8 +1528,10 @@
       notices.sort((a, b) => a.order - b.order);
     },
     tell,
+    dropHeld,
     greeting,
     greetingChips,
+    pointAtGreeting: () => pointAtGreeting(screenGreeting()),
     pointAtNamed,
     withChips,
     rule: (scope, text) => rules.push({ scope, text }),

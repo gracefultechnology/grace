@@ -16,7 +16,7 @@ const SAVED = [
 const VAULT_WORDS = {
   vaultClosed: { title: 'These passwords were saved by someone else', text: 'Susan can sort this out.', button: 'Video call Susan', icon: 'video', key: 'gx-ds-call-susan', target: 'pw-call-susan' },
   legacy: { title: 'Passwords from your old tablet', text: 'Open them to keep using them.', button: 'Open', key: 'gx-pw-unlock', target: 'pw-open' },
-  lostKey: { title: 'Can’t open these passwords', text: 'Grace can help you make a new one for each website.', button: 'Ask Grace to help', icon: 'sparkle', key: 'gx-pw-ask-grace', target: 'pw-ask-grace' },
+  lostKey: { title: 'Can’t open these passwords', text: 'Grace can help you make a new one for each website.', button: 'Ask Grace to help', icon: 'sparkle', key: 'gx-pw-ask-grace', target: 'pw-ask-grace', tone: 'warn' },
 };
 const CLOSED_ANSWERS = {
   vaultClosed: 'These passwords were saved by someone else, so I can’t open them. Susan can sort this out.',
@@ -76,11 +76,11 @@ function lockArt(size) {
   return `<svg width="${size}" height="${Math.round(size * 1.08)}" viewBox="0 0 230 250" role="img" aria-label="Lock"><path d="M60 112V78a55 55 0 0 1 110 0v34" fill="none" style="stroke:var(--gx-primary)" stroke-width="22" stroke-linecap="round"/><rect x="22" y="104" width="186" height="140" rx="34" style="fill:var(--gx-primary)"/><rect x="22" y="104" width="186" height="70" rx="34" style="fill:var(--gx-lavender);opacity:.35"/><circle cx="115" cy="162" r="17" style="fill:var(--gx-primary-foreground)"/><rect x="108" y="170" width="14" height="36" rx="7" style="fill:var(--gx-primary-foreground)"/></svg>`;
 }
 
-function sitesRow() {
-  const named = vault.items.slice(0, 3);
+function sitesRow(compact) {
+  const named = vault.items.slice(0, compact ? 1 : 3);
   const rest = vault.items.length - named.length;
   const rows = named.map((item) => `<div class="lpanel gx-pw-sites">${siteAvatar(item, 40)}<span class="gx-pw-names">${esc(item.site)}</span></div>`).join('');
-  return `<div class="gx-pw-card-list">${rows}${rest > 0 ? `<div class="gx-pw-more">And ${rest} more</div>` : ''}</div>`;
+  return `<div class="gx-pw-card-list">${rows}${rest > 0 && !compact ? `<div class="gx-pw-more">And ${rest} more</div>` : ''}</div>`;
 }
 
 const PROBLEM_GLANCE = {
@@ -94,7 +94,7 @@ LAYER.card('passwords', {
   glance: (context) => vault.problem && PROBLEM_GLANCE[vault.problem]
     ? { status: PROBLEM_GLANCE[vault.problem][0], art: fadedLock(), body: LAYER.ui.ghost(false, 1) + LAYER.ui.quietLine(PROBLEM_GLANCE[vault.problem][1], 'lock') }
     : vault.items.length
-    ? { status: vault.backedUp ? `${vault.items.length} saved` : 'Not backed up', art: lockArt(110), body: context.compact ? '' : sitesRow() }
+    ? { status: vault.backedUp ? `${vault.items.length} saved` : 'Not backed up', art: lockArt(110), body: sitesRow(context.compact) }
     : { status: 'No passwords yet', art: fadedLock(), body: LAYER.ui.ghost(false, 1) + LAYER.ui.graceLine('Grace can save them when you sign in.') }
 });
 
@@ -122,6 +122,7 @@ function offerAfterOpening() {
   if (!offer) return;
   entry.text = offer;
   G.say(offer, false, LAYER.greetingChips());
+  LAYER.pointAtGreeting();
 }
 
 LAYER.hook('axRender', (original) => () => {
@@ -137,7 +138,7 @@ LAYER.hook('axRender', (original) => () => {
 
 function vaultMessage() {
   const words = VAULT_WORDS[vault.phase];
-  return `<div class="gx-pw">${LAYER.ui.empty({ icon: 'lock', title: words.title, line: words.text, action: `<button class="a-btn prom" data-ax="${words.key}" data-t="${words.target}">${words.icon ? axi(words.icon, 24, 2.2) : ''}${esc(words.button)}</button>` })}</div>`;
+  return `<div class="gx-pw">${LAYER.ui.empty({ icon: 'lock', tone: words.tone, title: words.title, line: words.text, action: `<button class="a-btn prom" data-ax="${words.key}" data-t="${words.target}">${words.icon ? axi(words.icon, 24, 2.2) : ''}${esc(words.button)}</button>` })}</div>`;
 }
 
 function listPage() {
@@ -149,7 +150,7 @@ function listPage() {
 }
 
 function footRows() {
-  return `<div class="gx-pw-foot gx-pw"><div class="a-row" role="button" tabindex="0" data-ax="gx-pw-page:autofill" data-t="pw-autofill"><span class="gx-pw-mark">${axi('key', 28, 2)}</span><div class="a-ttl">Let Grace fill passwords</div><span class="chev">${axi('chevR', 28, 2.2)}</span></div><div class="a-row" role="button" tabindex="0" data-ax="gx-pw-page:backup" data-t="pw-backup"><span class="gx-pw-mark">${axi('cloud', 28, 2)}</span><div style="min-width:0"><div class="a-ttl">Backed up to Google</div><div class="a-sub">${esc(backupWords())}</div></div><span class="chev">${axi('chevR', 28, 2.2)}</span></div></div>`;
+  return `<div class="gx-pw-foot gx-pw"><div class="a-row" role="button" tabindex="0" data-ax="gx-pw-page:autofill" data-t="pw-autofill"><span class="gx-pw-mark">${axi('key', 28, 2)}</span><div class="a-ttl">Let Grace fill passwords</div><span class="chev">${axi('chevR', 28, 2.2)}</span></div><div class="a-row" role="button" tabindex="0" data-ax="gx-pw-page:backup" data-t="pw-backup"><span class="gx-pw-mark">${axi('cloud', 28, 2)}</span><div style="min-width:0"><div class="a-ttl">${esc(backupTitle())}</div><div class="a-sub">${esc(backupWords())}</div></div><span class="chev">${axi('chevR', 28, 2.2)}</span></div></div>`;
 }
 
 function detailPage(item, shown) {
@@ -186,13 +187,15 @@ const backupDay = () => {
   const now = new Date();
   return now.getHours() * 60 + now.getMinutes() >= BACKED_UP_AT ? 'today' : 'yesterday';
 };
+const backedUp = () => !!vault.items.length && vault.backedUp;
+const backupTitle = () => (backedUp() ? 'Backed up to Google' : 'Google backup');
 const backupWords = () => {
   if (!vault.items.length) return 'Nothing to back up yet';
   return vault.backedUp ? `Last backup ${backupDay()} at ${G.tLab(BACKED_UP_AT)}` : 'Not backed up yet';
 };
 
 function backupPage() {
-  return `<div class="gx-pw" style="max-width:760px"><div class="a-row"><span class="gx-pw-mark">${axi('check', 30, 2.6)}</span><div><div class="a-ttl">${esc(backupWords())}</div><div class="a-sub">So your passwords are safe if this tablet breaks.</div></div></div></div>`;
+  return `<div class="gx-pw" style="max-width:760px"><div class="a-row"><span class="gx-pw-mark">${axi(backedUp() ? 'check' : 'cloud', 30, 2.6)}</span><div><div class="a-ttl">${esc(backupWords())}</div><div class="a-sub">So your passwords are safe if this tablet breaks.</div></div></div></div>`;
 }
 
 LAYER.view('passwords', {
@@ -207,11 +210,12 @@ LAYER.view('passwords', {
     if (page.kind === 'add') return { title: 'Add a password', back: ['Passwords', 'gx-pw-back'], actions: [{ t: 'Save', k: 'gx-pw-save', prom: true, dis: !formReady() }] };
     if (page.kind === 'change') return { title: `Change ${itemById(page.id).site} password`, back: [itemById(page.id).site, 'gx-pw-back:detail'], actions: [{ t: 'Save', k: 'gx-pw-save', prom: true, dis: !formReady() }] };
     if (page.kind === 'autofill') return { title: 'Let Grace fill passwords', back: ['Passwords', 'gx-pw-back'] };
-    if (page.kind === 'backup') return { title: 'Backed up to Google', back: ['Passwords', 'gx-pw-back'] };
+    if (page.kind === 'backup') return { title: backupTitle(), back: ['Passwords', 'gx-pw-back'] };
     return vault.items.length ? { ...from, actions: [{ t: 'Add a password', ic: 'plus', prom: 1, k: 'gx-pw-add' }] } : from;
   },
   greeting: () => {
     if (vault.phase !== 'ready') return CLOSED_ANSWERS[vault.phase] || '';
+    if (!vault.items.length && vault.page.kind === 'list') return { text: 'You have no saved passwords yet. Tap Add a password to save one.', point: 'pw-add' };
     return vault.page.kind === 'detail' ? `This is your ${itemById(vault.page.id).site} sign-in. Tap the password to see it.` : '';
   },
   render: () => {
