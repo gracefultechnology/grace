@@ -58,7 +58,7 @@ const clips = () => library.list.filter((video) => video.kind === 'clip');
 const isNew = (video) => video.kind === 'clip' && !video.seen;
 const newestClip = () => clips().find((video) => !video.seen) || clips()[0] || null;
 const minutes = (seconds) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
-const whenOf = (video) => `${video.from} · ${video.kind === 'clip' ? video.day : `a ${Math.floor(video.seconds / 60)}-minute show`}`;
+const whenOf = (video) => `${video.from} · ${video.kind === 'clip' ? video.day : `${Math.floor(video.seconds / 60)} minutes`}`;
 const NEW_DOT = '<span role="img" aria-label="New" style="display:inline-block;width:12px;height:12px;margin-left:10px;border-radius:50%;background:var(--gx-unread);vertical-align:middle"></span>';
 const captionAt = (video, at) => (video.captions || []).filter(([from]) => at >= from).map(([, line]) => line).pop() || '';
 const callable = (video) => video.kind === 'clip' && !!LAYER.need('calling') && LAYER.need('calling').helpers().includes(video.from);
@@ -114,7 +114,9 @@ function tellPlaying() {
   radio.byGrace = false;
   G.notice({ i: axi('music', 30, 2.2), c: '', radio: true, t: `Playing ${name}`, l: '', b: [['Pause', 'gx-music-notice-pause', 1]], x: 'ntcx' }, 0);
   if (S.view === 'home' && MUSIC_PAGE >= 0) G.hmGo(MUSIC_PAGE);
-  if (S.open) LAYER.grace(`${name} is playing. Tap Pause to stop it.`);
+  if (!S.open) return;
+  LAYER.grace(`${name} is playing. To stop it, tap Pause next to Playing ${name}.`);
+  LAYER.point('.nb[data-ax="gx-music-notice-pause"]');
 }
 
 function pauseRadio(reason) {
@@ -463,7 +465,7 @@ LAYER.canned((text) => {
     pauseRadio('paused');
     return was ? 'I’ve paused the music.' : 'The music isn’t playing.';
   }
-  if (/\b(play|put on)\b.*\b(music|radio|station|big ?band|swing|jazz|classical|country|oldies|news|christmas|holiday|gospel|hymns?|bluegrass|standards)\b/.test(text)) {
+  if (/\b(play|put on|turn on|listen to)\b.*\b(music|radio|station|big ?band|swing|jazz|classical|country|oldies|news|christmas|holiday|gospel|hymns?|bluegrass|standards)\b/.test(text)) {
     if (radio.directory !== 'ready') return 'I can’t reach the radio right now. You can try again in Music.';
     const id = (GENRE_WORDS.find(([words]) => words.test(text)) || [null, radio.station])[1];
     playStation(id, true);

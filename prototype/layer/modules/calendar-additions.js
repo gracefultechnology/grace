@@ -36,10 +36,10 @@ const dayName = (day) => day.toLocaleDateString('en-US', { weekday: 'long' });
 const moduleStyle = document.createElement('style');
 moduleStyle.id = 'gx-style-calendar-additions';
 moduleStyle.textContent = `
-.gx-cal-go{display:flex;flex-direction:column;gap:16px;margin-top:12px}
-.gx-cal-go .spdo{width:100%;justify-content:flex-start;height:auto;min-height:64px;padding:10px 18px;border-radius:22px;background:var(--gx-accent);color:var(--gx-foreground);font-weight:500;line-height:24px}
-.gx-cal-go .spdo.sel{background:var(--gx-background);color:var(--gx-primary);font-weight:700;box-shadow:inset 0 0 0 3px var(--gx-primary)}
-.gx-cal-go .spdo svg{flex:none}
+.gx-cal-go{display:flex;gap:12px;margin-top:12px}
+.a-seg.gx-cal-seg{margin-top:12px;background:var(--gx-accent)}
+.gx-cal-seg .spdo{min-width:0}
+.a-row.gx-cal-ride{width:100%;margin:12px 0 0;border:0;text-align:left;font:inherit;cursor:pointer}
 .gx-cal-caption{display:flex;align-items:center;gap:12px;margin-top:12px}
 .gx-cal-caption svg{flex:none;color:var(--gx-primary)}
 `;
@@ -84,9 +84,8 @@ function chosenKey(event) {
 }
 
 function choiceLabel(event, key, label) {
-  if (key === 'car' && rideBooked(event)) return 'See the ride';
+  if (key === 'car' && (rideBooked(event) || rideFor(event))) return rideTitle(event);
   if (key === 'car' && ridesOff()) return 'Rides · Not set up';
-  if (key === 'caregiver' && event.getThere === 'caregiver') return CHOSEN.caregiver;
   return label;
 }
 
@@ -99,6 +98,7 @@ function captionOf(event) {
   if (ride) return ['clock', `${ride.status}.`];
   if (event.driveAsk === 'notNow' && event.getThere !== 'caregiver') return ['alert', 'Susan can’t drive you this time.'];
   if (event.getThere === 'car') return ['car', `${noRideWords(event)}.`];
+  if (event.getThere === 'caregiver') return ['check', `${CHOSEN.caregiver}.`];
   return null;
 }
 
@@ -108,19 +108,28 @@ function bookedCaption(event) {
   return home === null ? `Your ride is booked. Pickup ${tLab(event.ride.pickup)}.` : `Your rides are booked. Pickup ${tLab(event.ride.pickup)}, home at ${tLab(home)}.`;
 }
 
+const rideTitle = (event) => (!rideBooked(event) ? 'Your ride' : rideFor(event) && rideFor(event).homeAt !== null ? 'Your rides are booked' : 'Your ride is booked');
+
+function rideRow(event) {
+  const ride = rideFor(event);
+  const sub = rideBooked(event) ? bookedCaption(event).replace(/^Your rides? (is|are) booked\. /, '') : `${ride.status}.`;
+  return `<button class="a-row gx-cal-ride" data-ax="gx-cal-getthere:${event.id}:car" data-t="cal-getthere-car"><span style="color:var(--gx-primary);display:flex">${axi('car', 30, 2)}</span><div style="min-width:0"><div class="a-ttl">${esc(rideTitle(event))}</div><div class="a-sub">${esc(sub)}</div></div><span class="chev">${axi('chevR', 26, 2.4)}</span></button>`;
+}
+
 function choicesHtml(event) {
-  const button = (key, label) => `<button class="spdo" data-ax="gx-cal-${key}:${event.id}" data-t="cal-${key}">${esc(label)}</button>`;
-  if (event.goAsk === 'where') return `<div class="a-b" style="margin-top:12px;font-weight:700">${esc(`Where is ${thingOf(event)}?`)}</div><div class="gx-cal-go" role="group" aria-label="Where">${button('where-tell', 'Tell Grace')}${button('where-not-now', 'Not now')}</div>`;
-  if (rideBooked(event) || rideFor(event)) return `<div class="gx-cal-go"><button class="spdo" data-ax="gx-cal-getthere:${event.id}:car" data-t="cal-getthere-car">See the ride</button></div>`;
-  if (driveAsked(event)) return `<div class="gx-cal-go">${button('drive-cancel', 'Stop asking Susan')}</div>`;
-  if (event.getThere === 'caregiver' && !event.goChanging) return `<div class="a-b gx-cal-caption" role="status">${axi('check', 26, 2.6)}<span>${esc(CHOSEN.caregiver)}</span></div><div class="gx-cal-go">${button('go-change', 'Change')}</div>`;
+  const button = (key, label, prom) => `<button class="a-btn${prom ? ' prom' : ''}" data-ax="gx-cal-${key}:${event.id}" data-t="cal-${key}">${esc(label)}</button>`;
+  if (event.goAsk === 'where') return { track: `<div class="a-b" style="margin-top:12px;font-weight:700">${esc(`Where is ${thingOf(event)}?`)}</div><div class="gx-cal-go" role="group" aria-label="Where">${button('where-tell', 'Tell Grace', true)}${button('where-not-now', 'Not now')}</div>`, after: '', captioned: false };
+  if (rideBooked(event) || rideFor(event)) return { track: rideRow(event), after: '', captioned: false };
   const chosen = chosenKey(event);
-  return `<div class="gx-cal-go" role="group" aria-label="Getting there">${GETTING_THERE.map(([key, label]) => `<button class="spdo${chosen === key ? ' sel' : ''}" data-ax="gx-cal-getthere:${event.id}:${key}" data-t="cal-getthere-${key}" aria-pressed="${chosen === key}">${chosen === key ? axi('check', 24, 2.6) : ''}${esc(choiceLabel(event, key, label))}</button>`).join('')}</div>`;
+  const asked = driveAsked(event);
+  const track = `<div class="a-seg gx-cal-seg" role="group" aria-label="Getting there">${GETTING_THERE.map(([key, label]) => `<button class="spdo${chosen === key ? ' sel' : ''}" data-ax="gx-cal-getthere:${event.id}:${key}" data-t="cal-getthere-${key}" aria-pressed="${chosen === key}"${asked && key !== 'caregiver' ? ' aria-disabled="true"' : ''}>${esc(choiceLabel(event, key, label))}</button>`).join('')}</div>`;
+  return { track, after: asked ? `<div class="gx-cal-go">${button('drive-cancel', 'Stop asking Susan')}</div>` : '', captioned: true };
 }
 
 function gettingThereRow(event) {
-  const caption = event.goAsk === 'where' ? null : captionOf(event);
-  return `<div class="a-b" data-t="cal-getthere" style="display:flex;align-items:center;gap:16px;margin-top:16px"><span style="color:var(--gx-primary);display:flex">${axi('car', 28, 2)}</span>Getting there</div>${choicesHtml(event)}${caption ? `<div class="a-b gx-cal-caption" role="status">${axi(caption[0], 26, 2.2)}<span>${esc(caption[1])}</span></div>` : ''}`;
+  const { track, after, captioned } = choicesHtml(event);
+  const caption = captioned ? captionOf(event) : null;
+  return `<div class="a-b" data-t="cal-getthere" style="display:flex;align-items:center;gap:16px;margin-top:16px"><span style="color:var(--gx-primary);display:flex">${axi('car', 28, 2)}</span>Getting there</div>${track}${caption ? `<div class="a-s gx-cal-caption" role="status">${axi(caption[0], 24, 2.2)}<span>${esc(caption[1])}</span></div>` : ''}${after}`;
 }
 
 function addToDetail(page, event) {
@@ -399,8 +408,8 @@ LAYER.hook('axState', (original) => function calendarContext() {
   const state = original.apply(this, arguments);
   const event = S.view === 'calendar' && X.cal.detail && !X.cal.form ? eventOf(X.cal.detail) : null;
   if (!event || !event.where) return state;
-  if (!hasPlace(event)) return `Appointment detail extras: ${event.title} has no place yet${event.getThere === 'caregiver' ? '; Getting there says Susan is driving you, with a Change button (cal-go-change)' : ''}. A ride can’t be priced without a place; if she wants one, say “${noPlaceWords(event)}” and send "ride" with the place she names. ${state}`;
-  if (rideBooked(event) || rideFor(event)) return `Appointment detail extras: a ride is arranged (${rideBooked(event) ? `booked, pickup ${tLab(event.ride.pickup)}` : rideFor(event).status}); Getting there shows only See the ride (cal-getthere-car), which has Cancel ride. To change to Susan or herself, ask her first whether to cancel the ride. ${state}`;
+  if (!hasPlace(event)) return `Appointment detail extras: ${event.title} has no place yet${event.getThere === 'caregiver' ? '; Getting there says Susan is driving you' : ''}. A ride can’t be priced without a place; if she wants one, say “${noPlaceWords(event)}” and send "ride" with the place she names. ${state}`;
+  if (rideBooked(event) || rideFor(event)) return `Appointment detail extras: a ride is arranged (${rideBooked(event) ? `booked, pickup ${tLab(event.ride.pickup)}` : rideFor(event).status}); Getting there shows only the “${rideTitle(event)}” row (cal-getthere-car), which opens the ride with Cancel ride. To change to Susan or herself, ask her first whether to cancel the ride. ${state}`;
   if (event.driveAsk === 'queued') return `Appointment detail extras: Margaret asked for Susan to drive, but there is no internet, so it has NOT been sent; it says Not sent yet and goes when the internet is back. Getting there shows only Stop asking Susan (cal-drive-cancel). ${state}`;
   if (driveAsked(event)) return `Appointment detail extras: Susan has been asked to drive and hasn’t answered; Getting there shows only Stop asking Susan (cal-drive-cancel). ${state}`;
   const ride = event.getThere && event.getThere !== 'car' ? 'no ride needed' : 'no ride yet; Book a ride = cal-getthere-car (it opens Rides with a draft; Margaret books there herself)';
@@ -439,7 +448,6 @@ LAYER.act('cal-getthere', (value) => {
     LAYER.open('rides');
     return;
   }
-  event.goChanging = false;
   if (event.getThere === 'caregiver' && key !== 'caregiver') toldSusanNotDriving(event);
   if (key === 'car') {
     event.getThere = 'car';
@@ -466,11 +474,6 @@ LAYER.act('cal-drive-cancel', (id) => {
   if (event && driveAsked(event)) event.driveAsk = null;
 });
 
-LAYER.act('cal-go-change', (id) => {
-  const event = eventOf(Number(id));
-  if (event) event.goChanging = true;
-});
-
 LAYER.act('cal-where-tell', (id) => {
   const event = eventOf(Number(id));
   if (!event) return;
@@ -482,7 +485,6 @@ LAYER.act('cal-where-not-now', (id) => {
   const event = eventOf(Number(id));
   if (!event) return;
   event.goAsk = null;
-  event.goChanging = false;
 });
 
 LAYER.act('cal-drive-answer', (value) => {

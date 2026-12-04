@@ -20,7 +20,7 @@ Object.entries({
 });
 
 const benefitsStyle = document.createElement('style');
-benefitsStyle.textContent = '#home .lc[data-app="benefits"] .gx-head{right:128px}#awin .gx-bn-wide{width:var(--gx-action-w);max-width:100%;height:64px;justify-content:center;margin:0}#awin .gx-bn-acts{margin-top:16px;flex-direction:column;align-items:center}#awin .gx-bn-col .gx-bn-wide{width:100%}#awin .gx-bn-due{color:var(--gx-foreground);font-weight:600}#awin .a-btn.gx-bn-quiet{background:none!important;box-shadow:none!important;color:var(--gx-primary)!important}#awin .gx-bn-tile{justify-content:center;gap:12px;margin:0;min-height:96px}#awin .gx-bn-tile.gx-bn-picked{box-shadow:inset 0 0 0 3px var(--gx-primary)}#awin .gx-bn-tile .gx-bn-check{display:flex;color:var(--gx-primary)}';
+benefitsStyle.textContent = '#home .lc[data-app="benefits"] .gx-head{right:128px}#awin .gx-bn-wide{width:var(--gx-action-w);max-width:100%;height:64px;justify-content:center;margin:0}#awin .gx-bn-acts{margin-top:16px;flex-direction:column;align-items:center}#awin .gx-bn-col .gx-bn-wide{width:100%}#awin .gx-bn-due{color:var(--gx-foreground);font-weight:600}#awin .a-btn.gx-bn-quiet{background:none!important;box-shadow:none!important;color:var(--gx-primary)!important}#awin .gx-bn-answers{display:flex;flex-direction:column;gap:12px;margin-top:24px}#awin .gx-bn-tile{justify-content:flex-start;gap:12px;margin:0;min-height:96px}#awin .gx-bn-tile.gx-bn-picked{box-shadow:inset 0 0 0 3px var(--gx-primary)}#awin .gx-bn-tile .gx-bn-check{display:flex;color:var(--gx-primary)}';
 document.head.append(benefitsStyle);
 
 const money = (amount) => `$${amount.toLocaleString('en-US')}`;
@@ -38,14 +38,15 @@ const QUESTIONS = [
 
 const PROGRAMS = [
   { id: 'heating', name: 'Heating help', icon: 'flame', official: 'Home Energy Assistance Program', source: 'Ohio Department of Development', what: 'Puts a one-time credit on your heating bill.', how: 'paper', closesIn: 4, rules: [{ fact: 'heating' }, { fact: 'income', max: 2440 }] },
-  { id: 'medicine', name: 'Medicine help', icon: 'pill', official: 'Extra Help with Medicare drug costs', source: 'Social Security', what: 'Lowers what you pay for medicines.', how: 'online', rules: [{ fact: 'medicare' }, { fact: 'income', max: 1956 }, { fact: 'savings', max: 17600 }] },
-  { id: 'medicare', name: 'Medicare help', icon: 'heart', official: 'Medicare Savings Program', source: 'Ohio Medicaid', mailTo: 'Ohio Medicaid, PO Box 1461, Columbus, OH 43216', what: 'Can pay your monthly Medicare bill.', how: 'paper', rules: [{ fact: 'medicare' }, { fact: 'income', max: 1780 }, { fact: 'savings', max: 9660 }] },
+  { id: 'medicine', name: 'Help with medicine costs', icon: 'pill', official: 'Extra Help with Medicare drug costs', source: 'Social Security', what: 'Lowers what you pay for medicines.', how: 'online', rules: [{ fact: 'medicare' }, { fact: 'income', max: 1956 }, { fact: 'savings', max: 17600 }] },
+  { id: 'medicare', name: 'Help with Medicare costs', icon: 'heart', official: 'Medicare Savings Program', source: 'Ohio Medicaid', mailTo: 'Ohio Medicaid, PO Box 1461, Columbus, OH 43216', what: 'Can pay your monthly Medicare bill.', how: 'paper', rules: [{ fact: 'medicare' }, { fact: 'income', max: 1780 }, { fact: 'savings', max: 9660 }] },
   { id: 'care', name: 'Care at home', icon: 'home', official: 'PASSPORT Medicaid waiver', source: 'Ohio Department of Aging', what: 'Can pay for help at home with bathing, dressing and meals.', how: 'phone', phone: '1-800-555-0142', office: 'Area Agency on Aging, 101 E High St, Springfield', rules: [{ fact: 'help' }] },
   { id: 'phone', name: 'Phone help', icon: 'phone', official: 'Lifeline', source: 'FCC', what: 'Takes money off a phone or internet bill each month.', have: true, rules: [] },
   { id: 'food', name: 'Food help', icon: 'utensils', official: 'Ohio Food Assistance', source: 'Ohio Job and Family Services', what: 'Puts money for groceries on a card each month.', how: 'phone', phone: '1-800-555-0175', rules: [{ fact: 'income', max: 1580 }] },
   { id: 'income', name: 'Income help', icon: 'coins', official: 'Supplemental Security Income', source: 'Social Security', what: 'Pays a monthly amount to people with very little income.', how: 'phone', phone: '1-800-555-0123', rules: [{ fact: 'income', max: 990 }] },
   { id: 'property', name: 'Property tax help', icon: 'landmark', official: 'Ohio Homestead Exemption', source: 'Ohio Taxation', what: 'Lowers property tax on a home you own and live in.', how: 'paper', rules: [{ fact: 'own' }] },
 ];
+const inSentence = (program) => program.name.replace(/^[A-Z](?=[a-z])/, (first) => first.toLowerCase());
 const programOf = (id) => PROGRAMS.find((program) => program.id === id) || null;
 
 const bn = {
@@ -202,12 +203,11 @@ const WHAT_COUNTS = { income: 'What counts as money? Ask Grace', savings: 'What 
 
 function questionView() {
   const { question, number, of } = currentQuestion();
-  const columns = question.tiles.length === 3 ? 3 : 2;
   const chosen = bn.picked[question.key || question.id];
-  const tile = (label, key, target, picked) => `<div class="a-row gx-bn-tile${picked ? ' gx-bn-picked' : ''}" role="button" tabindex="0" aria-label="${esc(picked ? `${label}, your answer` : label)}" data-ax="${key}" data-t="${target}"${target === 'bn-skip' ? ' style="grid-column:1 / -1;min-height:80px"' : ''}>${picked ? `<span class="gx-bn-check" aria-hidden="true">${axi('check', 26, 2.8)}</span>` : ''}<span class="a-ttl">${esc(label)}</span></div>`;
+  const tile = (label, key, target, picked) => `<div class="a-row gx-bn-tile${picked ? ' gx-bn-picked' : ''}" role="button" tabindex="0" aria-label="${esc(picked ? `${label}, your answer` : label)}" data-ax="${key}" data-t="${target}">${picked ? `<span class="gx-bn-check" aria-hidden="true">${axi('check', 26, 2.8)}</span>` : ''}<span class="a-ttl">${esc(label)}</span></div>`;
   const tiles = question.tiles.map(([label, , word], index) => tile(word || label, `gx-bn-answer:${index}`, `bn-answer-${index}`, chosen === label)).join('') + tile('Not sure', 'gx-bn-skip', 'bn-skip', chosen === 'Not sure');
   const offer = !NOT_SURE[question.id] ? '' : `<div style="margin-top:22px">${LAYER.ui.askRow(WHAT_COUNTS[question.id], 'gx-bn-what-counts').replace('<button ', '<button data-t="bn-what-counts" ')}</div>`;
-  return `<div style="padding-top:28px"><div class="a-s">Question ${number} of ${of}</div><h2 class="a-h" style="font-size:30px;line-height:38px;margin-top:10px">${esc(question.ask)}</h2><div style="display:grid;grid-template-columns:repeat(${columns},1fr);gap:16px;margin-top:30px">${tiles}</div>${offer}</div>`;
+  return `<div style="padding-top:28px"><div class="a-s">Question ${number} of ${of}</div><h2 class="a-h" style="margin-top:10px">${esc(question.ask)}</h2><div class="gx-bn-answers">${tiles}</div>${offer}</div>`;
 }
 
 function listView() {
@@ -341,7 +341,7 @@ function reviewView() {
   const papers = list.map((paper, index) => paperRow(program, paper, index, paper === next)).join('');
   const button = online
     ? `<button class="a-btn prom gx-bn-wide" data-ax="gx-bn-go" data-t="bn-go">Go to ssa.gov</button>`
-    : `${missing ? `<div class="a-s" style="margin-bottom:8px">${esc(`${plural(missing, 'paper')} still missing`)}</div>` : ''}<button class="a-btn${missing ? '' : ' prom'} gx-bn-wide" data-ax="gx-bn-mail:${program.id}" data-t="bn-mail">Ask Susan to mail the form</button>`;
+    : `${missing ? `<div class="a-s" style="margin-bottom:8px">${esc(`${plural(missing, 'paper')} still missing`)}</div>` : ''}<button class="a-btn${missing ? '' : ' prom'} gx-bn-wide" data-ax="gx-bn-mail:${program.id}" data-t="bn-mail">Ask Susan to mail it</button>`;
   return `<div style="display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:24px;align-items:start"><div>${section('What goes on the form')}<div class="a-panel" style="padding-top:10px">${shared}</div></div><div>${section('Papers')}<div class="a-panel" style="padding-top:10px">${papers}</div><div class="gx-bn-col" style="margin-top:16px">${button}</div></div></div>`;
 }
 
@@ -366,7 +366,7 @@ function headerOf() {
   }
   if (bn.screen === 'checked') return { title: 'Not a match', back: ['Benefits', 'gx-bn-list'] };
   if (bn.screen === 'program') return { title: program.name, back: [bn.reviewFrom === 'checked' ? 'Not a match' : 'Benefits', bn.reviewFrom === 'checked' ? 'gx-bn-checked' : 'gx-bn-list'] };
-  if (bn.screen === 'review') return { title: `Apply for ${program.name.toLowerCase()}`, back: [program.name, `gx-bn-program:${program.id}`] };
+  if (bn.screen === 'review') return { title: `Apply for ${inSentence(program)}`, back: [program.name, `gx-bn-program:${program.id}`] };
   return {};
 }
 
@@ -384,7 +384,7 @@ function describe() {
     const status = statusOf(program);
     const rules = status.verdict.rules.map((rule) => `${rule.text}: ${rule.said} (${rule.meets === true ? 'meets' : rule.meets === false ? 'does not meet' : 'not known'})`).join('; ');
     const where = bn.screen === 'review'
-      ? `the review before applying; its button ${program.how === 'online' ? '“Go to ssa.gov” (target bn-go) opens the agency’s website, where Margaret applies herself' : '“Ask Susan to mail the form” (target bn-mail)'}`
+      ? `the review before applying; its button ${program.how === 'online' ? '“Go to ssa.gov” (target bn-go) opens the agency’s website, where Margaret applies herself' : '“Ask Susan to mail it” (target bn-mail)'}`
       : `the program page; status ${rowLine({ program, status }).text}${status.kind === 'need' ? '; button Answer the missing questions (bn-answer-for)' : ''}${['may', 'due'].includes(status.kind) ? `; buttons ${program.how === 'phone' ? `call ${program.phone}, Book a ride (bn-ride)` : 'Start application (bn-apply)'} and Not for me (bn-no)` : ''}`;
     return `Benefits: ${program.name} (${program.official}), ${where}. Rules: ${rules || 'none'}. ${facts}`;
   }
@@ -539,8 +539,8 @@ LAYER.act('bn-program', (id) => {
   if (!S.open || !pointed) return;
   const program = programOf(id);
   const kind = statusOf(program).kind;
-  if (['may', 'due'].includes(kind) && program.how !== 'phone') LAYER.grace(`Here’s why ${program.name.toLowerCase()} may fit. Tap Start application to see what goes on the form.`);
-  else if (kind === 'need') LAYER.grace(`Tap Answer ${plural(statusOf(program).verdict.missing.length, 'question')} to see if ${program.name.toLowerCase()} fits.`);
+  if (['may', 'due'].includes(kind) && program.how !== 'phone') LAYER.grace(`Here’s why ${inSentence(program)} may fit. Tap Start application to see what goes on the form.`);
+  else if (kind === 'need') LAYER.grace(`Tap Answer ${plural(statusOf(program).verdict.missing.length, 'question')} to see if ${inSentence(program)} fits.`);
 });
 LAYER.act('bn-apply', (id) => {
   show('review', id);
@@ -553,12 +553,12 @@ LAYER.act('bn-apply', (id) => {
   }
   const missing = missingPapers(program);
   if (!missing.length) {
-    X.guide = { target: 'bn-mail', kind: 'instruction', title: 'Tap Ask Susan to mail the form' };
-    LAYER.grace(`This is your ${program.name.toLowerCase()} form. All your papers are in. Tap Ask Susan to mail the form.`);
+    X.guide = { target: 'bn-mail', kind: 'instruction', title: 'Tap Ask Susan to mail it' };
+    LAYER.grace(`This is your form for ${inSentence(program)}. All your papers are in. Tap Ask Susan to mail it.`);
     return;
   }
   X.guide = { target: `bn-scan-${papersOf(program).findIndex((paper) => paper.name === missing[0])}`, kind: 'point' };
-  LAYER.grace(`This is your ${program.name.toLowerCase()} form. ${plural(missing.length, 'paper')} ${missing.length === 1 ? 'is' : 'are'} missing. Tap Scan it next to ${spokenPaper(missing[0])}.`);
+  LAYER.grace(`This is your form for ${inSentence(program)}. ${plural(missing.length, 'paper')} ${missing.length === 1 ? 'is' : 'are'} missing. Tap Scan it next to ${spokenPaper(missing[0])}.`);
 });
 LAYER.act('bn-no', (id) => {
   bn.notForMe.add(id);
@@ -578,8 +578,14 @@ LAYER.act('bn-mail', (id) => {
   setTimeout(() => {
     const sending = bn.cases[id];
     if (!sending || sending.phase !== 'sending') return;
-    if (X.online) bn.cases[id] = { ...sending, phase: 'mail' };
-    else {
+    if (X.online) {
+      bn.cases[id] = { ...sending, phase: 'mail' };
+      const missing = sending.paper === 'form' ? missingPapers(programOf(id)) : [];
+      if (missing.length && S.open && S.view === 'benefits') {
+        X.guide = { target: 'bn-scan-missing', kind: 'point', title: `Tap Scan your ${spokenPaper(missing[0])}` };
+        LAYER.grace(`Susan has your request. ${stillMissing(missing)} Tap Scan your ${spokenPaper(missing[0])}.`);
+      }
+    } else {
       if (before) bn.cases[id] = before;
       else delete bn.cases[id];
       LAYER.tell({ i: axi('wifi', 30, 2.2), c: 'err', t: 'Couldn’t send to Susan.', l: 'This needs the internet.', b: [['Try again', `gx-bn-mail:${id}`, 1]] }, 15000);
@@ -761,7 +767,7 @@ LAYER.notice('benefits-more', {
   when: () => {
     const found = bn.cases.medicare;
     if (bn.moreSeen || !found || found.phase !== 'more') return null;
-    return { i: axi('file', 30, 2.2), t: 'Medicare help needs your bank statement', l: `Send it by ${longDate(found.due)}.`, b: [['See what to send', 'gx-bn-open:medicare', 1]] };
+    return { i: axi('file', 30, 2.2), t: `${programOf('medicare').name} needs your bank statement`, l: `Send it by ${longDate(found.due)}.`, b: [['See what to send', 'gx-bn-open:medicare', 1]] };
   },
 });
 
@@ -807,7 +813,7 @@ function paperScanned(waiting) {
     } else if (asked) LAYER.grace(`${said} Susan can mail the form now.`);
     else {
       X.guide = { target: 'bn-mail', kind: 'point' };
-      LAYER.grace(`${said} All your papers are in. Tap Ask Susan to mail the form.`);
+      LAYER.grace(`${said} All your papers are in. Tap Ask Susan to mail it.`);
     }
     G.render();
   });
@@ -887,7 +893,7 @@ LAYER.apply('benefits', (value) => {
 });
 
 const HEATING_HELP = /heating help|\bhelp\b.{0,30}\bheat|\bheat(ing)?\b.{0,30}\bhelp\b|(afford|pay(ing)? for) (my )?heat/;
-const WHAT_HELP = /what help can i get|help (with|paying for) (medicare|medicine|food|heat)|medicare help/;
+const WHAT_HELP = /what help can i get|help (with|paying for) (medicare|medicine|food|heat)|medicare (help|costs)|medicine costs/;
 
 function openQuestions() {
   bn.question = 0;
@@ -923,17 +929,17 @@ LAYER.canned((lower) => {
   const found = bn.cases.medicare;
   if (!bn.setUp || !found || found.phase !== 'more' || !/\bmedic(aid|are)\b/.test(lower)) return null;
   const due = found.due.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
-  if (!bn.moreSeen) return `${found.agency} needs one bank statement for your Medicare help, by ${due}. Tap See what to send.`;
+  if (!bn.moreSeen) return `${found.agency} needs one bank statement for help with Medicare costs, by ${due}. Tap See what to send.`;
   show('program', 'medicare');
   bn.reviewFrom = null;
   S.view = 'benefits';
   X.pop = null;
-  return `${found.agency} needs one bank statement for your Medicare help, by ${due}. Tap ${found.scanned ? 'Send' : 'Scan it and send'}, or Ask Susan to mail it.`;
+  return `${found.agency} needs one bank statement for help with Medicare costs, by ${due}. Tap ${found.scanned ? 'Send' : 'Scan it and send'}, or Ask Susan to mail it.`;
 });
 
 LAYER.canned((lower) => {
   if (bn.setUp && !bn.started && S.view === 'benefits' && /^\W*(start the questions|ready|yes|ok|okay)\W*$/.test(lower)) return openQuestions();
-  if (!/benefit|food stamps|food help|extra help|medicine help/.test(lower) && !HEATING_HELP.test(lower) && !WHAT_HELP.test(lower)) return null;
+  if (!/benefit|food stamps|food help|extra help|medicine help|medicine costs/.test(lower) && !HEATING_HELP.test(lower) && !WHAT_HELP.test(lower)) return null;
   if (!bn.setUp) return LAYER.notSetUpSaid('benefits');
   if (!bn.started) return openQuestions();
   const asked = /food/.test(lower) ? 'food' : HEATING_HELP.test(lower) ? 'heating' : null;
@@ -954,6 +960,8 @@ LAYER.canned((lower) => {
 LAYER.provide('needs:benefits', () => (!bn.setUp && setUpAsked() === 'asked' ? [{ id: 'setup', kind: 'setup', icon: 'coins', title: `${LAYER.her()} asked: set up Benefits`, detail: 'From her tablet', buttons: [['Set up', 'gx-cp-setup-benefits', 1]] }] : []));
 
 
+const formPapers = (program) => papersOf(program).map((paper) => ({ name: paper.name, state: paper.doc ? `In ${LAYER.herPossessive()} Documents` : 'Missing', missing: !paper.doc }));
+
 LAYER.provide('benefits', {
   glance: glanceOf,
   incomeAnswer: () => bn.answers.income || null,
@@ -961,19 +969,25 @@ LAYER.provide('benefits', {
     bn.setUp = !!value;
     if (bn.setUp && concierge()) concierge().setup.asked.benefits = null;
   },
-  needsYou: () => Object.entries(bn.cases).filter(([, found]) => found.phase === 'mail' || (bn.setUp && found.phase === 'more' && found.due && (found.due - D0) / 864e5 <= 3)).map(([id, found]) => {
+  needsYou: () => Object.entries(bn.cases).filter(([id, found]) => (found.phase === 'mail' && !(found.paper === 'form' && missingPapers(programOf(id)).length)) || (bn.setUp && found.phase === 'more' && (found.failedSend || (found.due && (found.due - D0) / 864e5 <= 3)))).map(([id, found]) => {
     const program = programOf(id);
-    if (found.phase === 'more') return { id, kind: 'deadline', title: `${LAYER.herPossessive()} bank statement for ${program.name}`, detail: `Due ${phoneDate(found.due)} · ${LAYER.her()} hasn’t sent it yet` };
+    if (found.phase === 'more' && found.failedSend) return { id, kind: 'deadline', title: `${LAYER.herPossessive()} bank statement didn’t send`, detail: `Due ${phoneDate(found.due)}` };
+    if (found.phase === 'more') return { id, kind: 'deadline', title: `${LAYER.herPossessive()} bank statement for ${inSentence(program)}`, detail: `Due ${phoneDate(found.due)} · ${LAYER.her()} hasn’t sent it yet` };
     if (found.paper === 'statement') return { id, kind: 'asked', mail: true, title: `Mail ${LAYER.herPossessive()} bank statement`, detail: found.due ? `Due ${phoneDate(found.due)} · ${program.source}` : program.source, lines: [found.due ? `Mail it to ${program.source} by ${longDate(found.due)}` : `Mail it to ${program.source}`, program.mailTo, found.scanned ? `${LAYER.her()} scanned it. Print it from her Documents.` : `${LAYER.her()} hasn’t scanned it yet. Get the paper from her.`].filter(Boolean) };
-    const missing = missingPapers(program);
-    const papers = papersOf(program).map((paper) => ({ name: paper.name, state: paper.doc ? `In ${LAYER.herPossessive()} Documents` : 'Missing', missing: !paper.doc }));
-    if (missing.length) return { id, kind: 'deadline', title: `${LAYER.herPossessive()} ${program.name.toLowerCase()} form`, detail: `Waiting for: ${missing.map((name, index) => (index ? spokenPaper(name) : name)).join(', ')}`, papers, note: `${LAYER.her()} scans the missing papers on her tablet. You can mail it once they’re in.` };
-    return { id, kind: 'asked', mail: true, title: `Mail ${LAYER.herPossessive()} ${program.name.toLowerCase()} form`, detail: `Ready to mail · ${program.official}`, papers };
+    return { id, kind: 'asked', mail: true, title: `Mail ${LAYER.herPossessive()} form for ${inSentence(program)}`, detail: `Ready to mail · ${program.official}`, papers: formPapers(program) };
+  }),
+  now: () => Object.entries(bn.cases).flatMap(([id, found]) => {
+    const program = programOf(id);
+    if (found.channel === 'upload' && found.phase === 'sending') return [{ title: `${LAYER.herPossessive()} bank statement for ${inSentence(program)}`, detail: `Sending to ${found.agency} · not confirmed yet` }];
+    if (found.channel === 'upload' && found.phase === 'sent') return [{ title: `${found.agency} has ${LAYER.herPossessive()} bank statement`, detail: `Confirmation ${found.confirmation} · waiting to hear` }];
+    const missing = found.phase === 'mail' && found.paper === 'form' ? missingPapers(program) : [];
+    if (!missing.length) return [];
+    return [{ title: `${LAYER.herPossessive()} form for ${inSentence(program)}`, detail: `${LAYER.her()} is scanning: ${missing.map((name, index) => (index ? spokenPaper(name) : name)).join(', ')}`, papers: formPapers(program), note: 'You can mail it once every paper is in.' }];
   }),
   markMailed: (id) => {
     const found = bn.cases[id];
     if (!found || found.phase !== 'mail' || (found.paper === 'form' && missingPapers(programOf(id)).length)) return;
     bn.cases[id] = { phase: 'sent', at: D0, by: 'susan', paper: found.paper };
-    LAYER.grace(`Susan mailed your ${found.paper === 'statement' ? 'bank statement' : `${programOf(id).name.toLowerCase()} form`}. I’ll tell you when Ohio writes back.`);
+    LAYER.grace(`Susan mailed your ${found.paper === 'statement' ? 'bank statement' : `form for ${inSentence(programOf(id))}`}. I’ll tell you when Ohio writes back.`);
   },
 });
