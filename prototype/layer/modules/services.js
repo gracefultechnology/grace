@@ -92,10 +92,9 @@ const hazardActive = () => !!hazardApi() && hazardApi().active();
 
 function freeSlot(slot) {
   let next = { ...slot };
-  for (let tries = 0; tries < 14; tries += 1) {
-    const event = busyAt(next);
-    if (!event) return next;
-    next = { day: next.day, start: Math.ceil((event.end + 60) / 60) * 60 };
+  for (let tries = 0; tries < 24; tries += 1) {
+    if (!busyAt(next)) return next;
+    next = { day: next.day, start: Math.floor(next.start / 60) * 60 + 60 };
     if (next.start + 60 > VISIT_DAY[1]) next = { day: next.day + 1, start: VISIT_DAY[0] };
   }
   return next;
@@ -776,7 +775,7 @@ function answerAboutJob(lower, trade) {
     X.guide = { target: 'cosign-cancel', kind: 'instruction', title: 'Tap Cancel this request' };
     return `Tap Cancel this request if you don’t want ${name}.`;
   }
-  return live.stage === 'booked' ? `Yes. ${visitWords(live)}` : visitWords(live);
+  return live.stage === 'booked' && /^\s*(is|are|did|has)\b/.test(lower) ? `Yes. ${visitWords(live)}` : visitWords(live);
 }
 
 LAYER.canned((lower, text) => {
