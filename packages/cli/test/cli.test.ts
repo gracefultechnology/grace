@@ -2446,10 +2446,18 @@ describe("project CLI", () => {
     expect(
       classifyVisibleGracePrompt(
         makeUiSnapshot({
-          messages: [{ role: "grace", text: "Please enter your card details on the page and tap Add/Change payment method, then let me know when you are done." }],
+          messages: [{ role: "grace", text: "Please enter the new Mastercard details in the card fields and tap Add/Change payment method to save it." }],
         }),
       ),
     ).toMatchObject({ kind: "private_handoff", handoffKind: "card" });
+    expect(
+      classifyVisibleGracePrompt(
+        makeUiSnapshot({
+          answerChips: ["Yes, pay auto installment", "No, just download declarations"],
+          messages: [{ role: "grace", text: "Your renewal is confirmed. Confirmation number: HSI-HO-2026-724851." }],
+        }),
+      ),
+    ).toMatchObject({ kind: "completed" });
     expect(
       classifyVisibleGracePrompt(
         makeUiSnapshot({
@@ -2467,6 +2475,15 @@ describe("project CLI", () => {
         }),
       ),
     ).toMatchObject({ kind: "person_tap_instruction", targetLabel: "Next" });
+    expect(
+      classifyVisibleGracePrompt(
+        makeUiSnapshot({
+          hasOutcomeCard: true,
+          outcomeText: "Submission recorded",
+          messages: [{ role: "grace", text: "I don’t see a confirmation number on this screen yet. We still need to tap Continue to finish the payment." }],
+        }),
+      ),
+    ).toMatchObject({ kind: "conversational_reply", replyText: "Yes, please go ahead." });
     expect(
       verifyTaskReviewCard({
         cardText: "Action\nSubmit $84.32 payment to Town of Swepsonville\nAmount\n$84.32\nFrequency\nOne-time",
