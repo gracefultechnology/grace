@@ -69,7 +69,7 @@ describe("direct Quint IR -> Dafny 4.11 proof spine", () => {
   it("verifies existing repo .proof.dfy specs (std/net, template echo & app) with zero edits and zero lsc calls", async () => {
     const templateDir = path.join(REPO_ROOT, "template");
     const targetDir = fs.existsSync(path.join(templateDir, "spec")) ? templateDir : path.join(REPO_ROOT, "vibestack", "examples", "order");
-    const unitNames = fs.existsSync(path.join(templateDir, "spec")) ? ["net.ts", "app__echo.ts", "app__tally.ts", "app.ts"] : ["order.ts"];
+    const unitNames = fs.existsSync(path.join(templateDir, "spec")) ? ["net.ts", "app__echo.ts", "app__tally.ts", "app.ts"] : ["index.ts"];
     const res = await proveProjectSpecs(targetDir, unitNames);
     for (const [name, proof] of res) {
       expect(proof.errors, `${name} errors`).toEqual([]);

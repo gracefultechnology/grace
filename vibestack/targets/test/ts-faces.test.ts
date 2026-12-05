@@ -16,7 +16,7 @@ const REPO_ROOT = path.resolve(import.meta.dirname, "../../..");
 const MACHINE_SRC = path.join(REPO_ROOT, "vibestack/machine.ts");
 const TSC_BIN = path.join(REPO_ROOT, "node_modules/.bin/tsc");
 const VIBELANG_BIN = path.join(REPO_ROOT, "node_modules/.bin/vibelang");
-const REACT_TYPES = path.join(REPO_ROOT, "packages/studio/node_modules/@types/react");
+const REACT_TYPES = path.join(REPO_ROOT, "vibestack/studio/node_modules/@types/react");
 
 const SHARED_TS = `// GENERATED from spec/shared.md by vibestack/spec.ts. Do not edit.
 export type Tag = "A" | "B";

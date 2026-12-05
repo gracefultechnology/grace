@@ -58,6 +58,7 @@ export default {
       ],
       "ignoreBinaries": [
         "boat",
+        "forge",
         "ruff",
         "semgrep",
         "systemd-run",
