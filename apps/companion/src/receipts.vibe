@@ -13,47 +13,39 @@ type SharedCalendarReceipt = Receipt<"companion__sharedCalendar", "create-calend
 type TodayDigestReceipt = Receipt<"companion__todayDigest", "change-care-plan", TodayDigestEvent["type"]>
 type VaultManagerReceipt = Receipt<"companion__vaultManager", "unlock-vault" | "set-document-switches" | "inspect-audit-log", VaultManagerEvent["type"]>
 
-effect function recordCompanionReceipt<Spec extends string, Name extends string, E extends { readonly type: string }>(
-  spec: Spec,
-  name: Name,
-  proof: Accepted<Spec, E>,
-): Receipt<Spec, Name, E["type"]>!! {
-  return try Effect.orDie(Effect.try({ try: () => fileReceipt(spec, name, proof), catch: (e) => e }))
-}
-
 export effect function recordPairingReceipt<E extends PairingEvent>(
   name: "join-circle" | "remove-phone",
   proof: Accepted<"companion", E>,
 ): Receipt<"companion", "join-circle" | "remove-phone", E["type"]>!! {
-  return try recordCompanionReceipt("companion", name, proof)
+  return fileReceipt("companion", name, proof)
 }
 
 export effect function recordNotificationsReceipt<E extends NotificationsEvent>(
   name: "dispatch-alert-push" | "dispatch-voip-push" | "confirm-alert-arrival",
   proof: Accepted<"companion__notifications", E>,
 ): Receipt<"companion__notifications", "dispatch-alert-push" | "dispatch-voip-push" | "confirm-alert-arrival", E["type"]>!! {
-  return try recordCompanionReceipt("companion__notifications", name, proof)
+  return fileReceipt("companion__notifications", name, proof)
 }
 
 export effect function recordSharedCalendarReceipt<E extends SharedCalendarEvent>(
   name: "create-calendar-event" | "delete-calendar-event" | "connect-calendar-sync",
   proof: Accepted<"companion__sharedCalendar", E>,
 ): Receipt<"companion__sharedCalendar", "create-calendar-event" | "delete-calendar-event" | "connect-calendar-sync", E["type"]>!! {
-  return try recordCompanionReceipt("companion__sharedCalendar", name, proof)
+  return fileReceipt("companion__sharedCalendar", name, proof)
 }
 
 export effect function recordTodayDigestReceipt<E extends TodayDigestEvent>(
   name: "change-care-plan",
   proof: Accepted<"companion__todayDigest", E>,
 ): Receipt<"companion__todayDigest", "change-care-plan", E["type"]>!! {
-  return try recordCompanionReceipt("companion__todayDigest", name, proof)
+  return fileReceipt("companion__todayDigest", name, proof)
 }
 
 export effect function recordVaultManagerReceipt<E extends VaultManagerEvent>(
   name: "unlock-vault" | "set-document-switches" | "inspect-audit-log",
   proof: Accepted<"companion__vaultManager", E>,
 ): Receipt<"companion__vaultManager", "unlock-vault" | "set-document-switches" | "inspect-audit-log", E["type"]>!! {
-  return try recordCompanionReceipt("companion__vaultManager", name, proof)
+  return fileReceipt("companion__vaultManager", name, proof)
 }
 
 export const pairingMachineLayer = pairingMachine()

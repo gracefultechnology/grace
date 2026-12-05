@@ -53,7 +53,7 @@ import { makeCaptureFetch } from node
 const testProvidersLayer = () =>
   Layer.mergeAll(auditLogLive(), platformLive(), makeConciergeProvidersMockLayer())
 
-it.effect('Bill needing caregiver OK pauses at review before Submit payment (spec/concierge/billPayGuardrails.md, "Story: A bill that needs Susan\'s OK pauses at the review")', () => effect {
+it.effect(`Bill needing caregiver OK pauses at review before Submit payment (spec/concierge/billPayGuardrails.md, "Story: A bill that needs Susan's OK pauses at the review")`, () => effect {
   provide Layer.provideMerge(billPayGuardrailLive(), testProvidersLayer()) {
     const bills = try BillPayGuardrailService
     try bills.configureBillPolicy({
@@ -179,7 +179,7 @@ it.effect('Caregiver sets up Rides, moved appointment flags linked rides, and Ho
   }
 })
 
-it.effect('All 8 Concierge provider keys egress strictly through branded *.egress.vibe modules (spec/concierge/billPayGuardrails.md, "Story: A bill that needs Susan\'s OK pauses at the review")', () => effect {
+it.effect(`All 8 Concierge provider keys egress strictly through branded *.egress.vibe modules (spec/concierge/billPayGuardrails.md, "Story: A bill that needs Susan's OK pauses at the review")`, () => effect {
   const { seen, fetchImpl } = try Effect.try(() => makeCaptureFetch())
   const httpLayer = makeConciergeProvidersHttpLayer(
     {
