@@ -549,16 +549,33 @@ export const agent = Layer.effect(Agent, effect {
       const applied: Applied[] = []
       const mixedReadPlan = actions.length > 1 && actions.some((action) => action.kind === "proposeReadPlan")
       const hasExplicitStage = actions.some((action) => action.kind === "stageCommitment")
-      const beforeMessages = (try workspace.get()).assistant.conversation.messages.length
+      const initialWs = try workspace.get()
+      const beforeMessages = initialWs.assistant.conversation.messages.length
+      let currentUrl = tabUrl(activeTab(initialWs.browser))
+      let currentDocId = Option.isSome(walkthrough) ? (try walkthrough.value.currentSummary())?.documentId : undefined
+      let pageNavigated = false
       let currentRequest = request
       let showsEmail = false
       for (const action of actions) {
-        const done: Done = mixedReadPlan ? { outcome: "OwnerRefused", showsEmail: false } : try perform(action, currentRequest, hasExplicitStage)
+        const staleAfterNav = pageNavigated && (action.kind === "walkthroughStep" || action.kind === "dismissBlocker" || action.kind === "fill" || action.kind === "stageCommitment")
+        const done: Done = mixedReadPlan
+          ? { outcome: "OwnerRefused", showsEmail: false }
+          : staleAfterNav
+            ? { outcome: "OwnerRefused", showsEmail: false, detail: "The page navigated on the previous action; inspect the new page's Visible controls before taking the next step." }
+            : try perform(action, currentRequest, hasExplicitStage)
         try logInfo("Grace's action", { kind: action.kind, outcome: done.outcome })
         applied.push({ action, outcome: done.outcome, ...(done.detail ? { detail: done.detail } : {}) })
         showsEmail = showsEmail || done.showsEmail
         if (done.outcome === "Applied" && (action.kind === "beginTask" || action.kind === "walkthroughStep" || action.kind === "dismissBlocker" || action.kind === "fill" || action.kind === "stageCommitment")) {
           const after = try workspace.get()
+          const nextUrl = tabUrl(activeTab(after.browser))
+          const nextDocId = Option.isSome(walkthrough) ? (try walkthrough.value.currentSummary())?.documentId : undefined
+          if ((action.kind === "walkthroughStep" || action.kind === "dismissBlocker") &&
+              (nextUrl !== currentUrl || (currentDocId !== undefined && nextDocId !== undefined && nextDocId !== currentDocId))) {
+            pageNavigated = true
+          }
+          currentUrl = nextUrl
+          currentDocId = nextDocId
           if (after.assistant.conversation.messages.length === beforeMessages && after.assistant.conversation.turn !== "Thinking") {
             currentRequest = { ...currentRequest, generation: after.assistant.conversation.generation, workVersion: after.assistant.workVersion }
           }
