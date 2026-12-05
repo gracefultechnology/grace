@@ -9,7 +9,13 @@ import {
   type EmulatorOptions,
   type RunningEmulator,
 } from "vibestack/emulate";
-import { checkOptionalBearer, handleOpenAiModelsList, handleScriptControl, sendChatCompletionResponse } from "./shared.ts";
+import {
+  formatEmulatedReply,
+  handleModelsList,
+  handleScriptControl,
+  requireBearerAuth,
+  sendChatCompletionResponse,
+} from "./shared.ts";
 
 export interface CerebrasMessage {
   readonly role: string;
@@ -87,10 +93,10 @@ export async function createCerebrasEmulator(
     }),
     onControl: (req, res, ctx) => handleScriptControl(req, res, ctx.getState()),
     onRequest: async (req, res, ctx) => {
-      if (!checkOptionalBearer(req, res, options.requireAuth, { error: { message: "Missing Authorization bearer token", type: "invalid_request_error" } })) {
+      if (requireBearerAuth(req, res, options.requireAuth, { error: { message: "Missing Authorization bearer token", type: "invalid_request_error" } })) {
         return;
       }
-      if (handleOpenAiModelsList(req, res, [{ id: defaultModel, owned_by: "cerebras" }, { id: "llama-3.3-70b", owned_by: "cerebras" }])) {
+      if (handleModelsList(req, res, [{ id: defaultModel, ownedBy: "cerebras" }, { id: "llama-3.3-70b", ownedBy: "cerebras" }])) {
         return;
       }
       if (req.method === "POST" && (req.pathname === "/v1/chat/completions" || req.pathname === "/chat/completions")) {
@@ -102,16 +108,32 @@ export async function createCerebrasEmulator(
         state.completions += 1;
         const prompt = extractLastUserMessage(messages);
         state.lastPrompt = prompt;
-        const reply =
+        const rawReply =
           state.scriptedReplies.shift() ??
           (matcher ? matcher.match({ model, messages, stream }) : `I heard you say: ${prompt} What would you like to do next?`);
+        const reply = formatEmulatedReply(rawReply, body?.response_format);
+        const created = 1764000000 + state.completions;
         await sendChatCompletionResponse(res, {
           id: `chatcmpl-cerebras-${String(state.completions)}`,
           model,
           reply,
-          created: 1764000000 + state.completions,
+          created,
           stream,
           prompt,
+          extraUsage: {
+            completion_tokens_details: { reasoning_tokens: 0 },
+            prompt_tokens_details: { cached_tokens: 0, image_tokens: 0 },
+          },
+          extraFields: {
+            system_fingerprint: "fp_emu_cerebras",
+            time_info: {
+              created,
+              queue_time: 0.001,
+              prompt_time: 0.002,
+              completion_time: 0.005,
+              total_time: 0.008,
+            },
+          },
         });
         return;
       }

@@ -1,0 +1,198 @@
+{
+  "version": 1,
+  "capturedAt": "2026-12-05T05:36:14.154Z",
+  "request": {
+    "method": "POST",
+    "url": "https://api.cerebras.ai/v1/chat/completions",
+    "headers": {
+      "authorization": "[REDACTED]",
+      "content-type": "application/json"
+    },
+    "body": {
+      "model": "qwen-3.8-27b",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Reply with JSON {\"text\":\"Hello\",\"isQuestion\":false,\"answers\":[],\"actions\":[]}"
+        }
+      ],
+      "max_completion_tokens": 64,
+      "temperature": 0,
+      "disable_reasoning": true,
+      "response_format": {
+        "type": "json_object"
+      }
+    }
+  },
+  "response": {
+    "status": 200,
+    "contentType": "application/json",
+    "headers": {
+      "alt-svc": "h3=\":443\"; ma=86400",
+      "cf-cache-status": "DYNAMIC",
+      "cf-ray": "a650b126bcc9af77-EWR",
+      "content-encoding": "br",
+      "content-type": "application/json",
+      "date": "Sat, 05 Dec 2026 05:36:14 GMT",
+      "inference-id": "chatcmpl-07c16bc3-84c4-411b-9473-494722216826",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "server": "cloudflare",
+      "set-cookie": "[REDACTED]",
+      "strict-transport-security": "max-age=15552000; includeSubDomains; preload",
+      "x-content-type-options": "nosniff",
+      "x-ratelimit-limit-requests-day": "648000",
+      "x-ratelimit-limit-requests-hour": "27000",
+      "x-ratelimit-limit-requests-minute": "450",
+      "x-ratelimit-limit-tokens-day": "[REDACTED]",
+      "x-ratelimit-limit-tokens-hour": "[REDACTED]",
+      "x-ratelimit-limit-tokens-minute": "[REDACTED]",
+      "x-ratelimit-remaining-requests-day": "647999",
+      "x-ratelimit-remaining-requests-hour": "26999",
+      "x-ratelimit-remaining-requests-minute": "449",
+      "x-ratelimit-remaining-tokens-day": "[REDACTED]",
+      "x-ratelimit-remaining-tokens-hour": "[REDACTED]",
+      "x-ratelimit-remaining-tokens-minute": "[REDACTED]",
+      "x-request-id": "a650b126bcc9af77-CMH"
+    },
+    "body": {
+      "id": "chatcmpl-07c16bc3-84c4-411b-9473-494722216826",
+      "choices": [
+        {
+          "finish_reason": "stop",
+          "index": 0,
+          "message": {
+            "content": "{\"text\":\"Hello\",\"isQuestion\":false,\"answers\":[],\"actions\":[]}",
+            "role": "assistant"
+          }
+        }
+      ],
+      "created": 1796448973,
+      "model": "qwen-3.8-27b",
+      "system_fingerprint": "fp_ff5ec369fa997e38c79b",
+      "object": "chat.completion",
+      "usage": {
+        "total_tokens": 133,
+        "completion_tokens": 17,
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        },
+        "prompt_tokens": 116,
+        "prompt_tokens_details": {
+          "cached_tokens": 0,
+          "image_tokens": 0
+        }
+      },
+      "time_info": {
+        "created": 1796448973.960965,
+        "queue_time": 0.008077971,
+        "prompt_time": 0.00248258,
+        "completion_time": 0.006665334,
+        "total_time": 0.021160602569580078
+      }
+    }
+  },
+  "shape": {
+    "status": 200,
+    "contentType": "application/json",
+    "body": {
+      "kind": "object",
+      "fields": {
+        "choices": {
+          "kind": "array",
+          "item": {
+            "kind": "object",
+            "fields": {
+              "finish_reason": {
+                "kind": "string"
+              },
+              "index": {
+                "kind": "number"
+              },
+              "message": {
+                "kind": "object",
+                "fields": {
+                  "content": {
+                    "kind": "string"
+                  },
+                  "role": {
+                    "kind": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "created": {
+          "kind": "number",
+          "volatile": "unix-timestamp"
+        },
+        "id": {
+          "kind": "string",
+          "volatile": "request-id"
+        },
+        "model": {
+          "kind": "string"
+        },
+        "object": {
+          "kind": "string"
+        },
+        "system_fingerprint": {
+          "kind": "string"
+        },
+        "time_info": {
+          "kind": "object",
+          "fields": {
+            "completion_time": {
+              "kind": "number"
+            },
+            "created": {
+              "kind": "number"
+            },
+            "prompt_time": {
+              "kind": "number"
+            },
+            "queue_time": {
+              "kind": "number"
+            },
+            "total_time": {
+              "kind": "number"
+            }
+          }
+        },
+        "usage": {
+          "kind": "object",
+          "fields": {
+            "completion_tokens": {
+              "kind": "number"
+            },
+            "completion_tokens_details": {
+              "kind": "object",
+              "fields": {
+                "reasoning_tokens": {
+                  "kind": "number"
+                }
+              }
+            },
+            "prompt_tokens": {
+              "kind": "number"
+            },
+            "prompt_tokens_details": {
+              "kind": "object",
+              "fields": {
+                "cached_tokens": {
+                  "kind": "number"
+                },
+                "image_tokens": {
+                  "kind": "number"
+                }
+              }
+            },
+            "total_tokens": {
+              "kind": "number"
+            }
+          }
+        }
+      }
+    }
+  }
+}

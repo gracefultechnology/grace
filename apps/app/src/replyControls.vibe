@@ -6,6 +6,7 @@ import { Machine as Workspaces, enabled, privateSurfaceActive, replyControlConte
 import { Machine as Setup, type GraceAccount, maySendManagedMail, mayChangeManaged } from "../gen/app__setup.effect.vibe"
 import { ManagedReads, type ManagedSnapshot, type ProposedWork } from "./managedReads.vibe"
 import { websiteAddress } from "./origin.ts"
+import { isBlockedLoopbackNavigation } from "./openOffer.ts"
 import { withhold } from "./private.ts"
 import type { Action, CareAction } from "./reply.schema.ts"
 import { CarePlatform, type CarePlatformSnapshot, type CareServiceSurface, isRemoteSessionStoppable } from "./carePlatform.vibe"
@@ -146,6 +147,7 @@ function plan(action: Suggested, w: Workspace, { managed, fileSearch, care }: Re
       { type: "changePage", browserInput: { tag: action.control } },
     ) : undefined
     case "navigate": {
+      if (isBlockedLoopbackNavigation(action.url, w)) return undefined
       const url = websiteAddress(action.url)
       return url ? { kind: "website", title: "Open " + url.hostname, url: url.href } : undefined
     }

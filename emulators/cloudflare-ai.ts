@@ -7,7 +7,12 @@ import {
   type EmulatorOptions,
   type RunningEmulator,
 } from "vibestack/emulate";
-import { checkOptionalBearer, handleScriptControl, sendChatCompletionResponse } from "./shared.ts";
+import {
+  formatEmulatedReply,
+  handleScriptControl,
+  requireBearerAuth,
+  sendChatCompletionResponse,
+} from "./shared.ts";
 
 export interface CloudflareAiEmulatorState {
   runs: number;
@@ -59,7 +64,7 @@ export async function createCloudflareAiEmulator(
     }),
     onControl: (req, res, ctx) => handleScriptControl(req, res, ctx.getState()),
     onRequest: async (req, res, ctx) => {
-      if (!checkOptionalBearer(req, res, options.requireAuth, { success: false, errors: [{ code: 10000, message: "Authentication error" }] })) {
+      if (requireBearerAuth(req, res, options.requireAuth, { success: false, errors: [{ code: 10000, message: "Authentication error" }] })) {
         return;
       }
       const state = ctx.getState();
@@ -77,7 +82,8 @@ export async function createCloudflareAiEmulator(
       if (req.method === "POST" && chatMatch) {
         state.runs += 1;
         const prompt = promptFromBody(body);
-        const reply = state.scriptedReplies.shift() ?? `Cloudflare AI reply: ${prompt}`;
+        const rawReply = state.scriptedReplies.shift() ?? `Cloudflare AI reply: ${prompt}`;
+        const reply = formatEmulatedReply(rawReply, body?.response_format);
         await sendChatCompletionResponse(res, {
           id: `cf-chat-${String(state.runs)}`,
           model: asString(body?.model) ?? "@cf/qwen/qwen3.8-27b",

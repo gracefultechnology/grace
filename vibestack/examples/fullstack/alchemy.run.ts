@@ -41,12 +41,14 @@ const makeFullstackWorker = (webAssets: HashedAssetDirectory) =>
 
 export type FullstackWorkerEnv = Workers.InferEnv<ReturnType<typeof makeFullstackWorker>>;
 
-const requestJson = (url: string, method: "GET" | "POST", body?: unknown) =>
+const requestJson = (url: string, method: "GET" | "POST" | "DELETE", body?: unknown) =>
   Effect.gen(function* () {
     const response =
       method === "GET"
         ? yield* HttpClient.get(url)
-        : yield* HttpClient.post(url, { body: HttpBody.jsonUnsafe(body) });
+        : method === "DELETE"
+          ? yield* HttpClient.del(url)
+          : yield* HttpClient.post(url, { body: HttpBody.jsonUnsafe(body) });
     const data = yield* response.json;
     return { status: response.status, data };
   });
@@ -78,41 +80,47 @@ const VerifyFullstackDeploy = Alchemy.Action(
       }
       const room = `smoke-${Date.now()}`;
       const eventsUrl = `${base}${eventsRoute.path}?room=${encodeURIComponent(room)}`;
-      const created = yield* requestJson(eventsUrl, "POST", {
-        type: "request",
-        client: "smoke",
-        seq: 1,
-        op: { tag: "Create", id: "t1", title: "Verify Alchemy deploy" },
-      });
-      const createdBody = created.data as { readonly ok?: boolean; readonly version?: number };
-      if (created.status !== 200 || createdBody.ok !== true || createdBody.version !== 1) {
-        return yield* Effect.fail(new Error(`create todo failed: ${JSON.stringify(createdBody)}`));
-      }
-      const toggled = yield* requestJson(eventsUrl, "POST", {
-        type: "request",
-        client: "smoke",
-        seq: 2,
-        op: { tag: "SetDone", id: "t1", done: true },
-      });
-      const toggledBody = toggled.data as {
-        readonly ok?: boolean;
-        readonly version?: number;
-        readonly todos?: readonly { readonly id: string; readonly done: boolean }[];
-      };
-      if (
-        toggled.status !== 200 ||
-        toggledBody.ok !== true ||
-        toggledBody.version !== 2 ||
-        toggledBody.todos?.[0]?.done !== true
-      ) {
-        return yield* Effect.fail(new Error(`toggle todo failed: ${JSON.stringify(toggledBody)}`));
-      }
-      return {
-        verified: true,
-        healthStatus: health.status,
-        spaStatus: spa.status,
-        finalVersion: toggledBody.version,
-      };
+      return yield* Effect.gen(function* () {
+        const created = yield* requestJson(eventsUrl, "POST", {
+          type: "request",
+          client: "smoke",
+          seq: 1,
+          op: { tag: "Create", id: "t1", title: "Verify Alchemy deploy" },
+        });
+        const createdBody = created.data as { readonly ok?: boolean; readonly version?: number };
+        if (created.status !== 200 || createdBody.ok !== true || createdBody.version !== 1) {
+          return yield* Effect.fail(new Error(`create todo failed: ${JSON.stringify(createdBody)}`));
+        }
+        const toggled = yield* requestJson(eventsUrl, "POST", {
+          type: "request",
+          client: "smoke",
+          seq: 2,
+          op: { tag: "SetDone", id: "t1", done: true },
+        });
+        const toggledBody = toggled.data as {
+          readonly ok?: boolean;
+          readonly version?: number;
+          readonly todos?: readonly { readonly id: string; readonly done: boolean }[];
+        };
+        if (
+          toggled.status !== 200 ||
+          toggledBody.ok !== true ||
+          toggledBody.version !== 2 ||
+          toggledBody.todos?.[0]?.done !== true
+        ) {
+          return yield* Effect.fail(new Error(`toggle todo failed: ${JSON.stringify(toggledBody)}`));
+        }
+        return {
+          verified: true,
+          healthStatus: health.status,
+          spaStatus: spa.status,
+          finalVersion: toggledBody.version,
+        };
+      }).pipe(
+        Effect.ensuring(
+          Effect.ignore(requestJson(`${base}/api/smoke?room=${encodeURIComponent(room)}`, "DELETE")),
+        ),
+      );
     }).pipe(Effect.provide(FetchHttpClient.layer)),
 );
 

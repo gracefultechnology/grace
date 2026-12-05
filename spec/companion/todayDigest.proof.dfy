@@ -42,7 +42,7 @@ lemma HazardAndAskKept(d: TodayDigest, after: TodayDigest, via: string)
   requires forall n :: n in d.needs && (n.kind.HazardNeed? || n.kind.SheAskedNeed?) ==> n in after.needs
   ensures stepHazardAndAskRowsGoOnlyWhenTheCircleCloses(d, via, after)
 {
-  forall k | k in [typed1_companion__todayDigest(NeedKind.HazardNeed), typed1_companion__todayDigest(NeedKind.SheAskedNeed)]
+  forall k | k in [NeedKind.HazardNeed, NeedKind.SheAskedNeed]
     ensures (exists n :: n in d.needs && (n.kind == k)) ==> (exists n :: n in after.needs && (n.kind == k))
   {
     if exists n :: n in d.needs && (n.kind == k) {
@@ -78,7 +78,7 @@ lemma SameKindsKept(d: TodayDigest, after: TodayDigest, via: string)
   requires forall i :: 0 <= i < |d.needs| ==> after.needs[i].kind == d.needs[i].kind
   ensures stepHazardAndAskRowsGoOnlyWhenTheCircleCloses(d, via, after)
 {
-  forall k | k in [typed1_companion__todayDigest(NeedKind.HazardNeed), typed1_companion__todayDigest(NeedKind.SheAskedNeed)]
+  forall k | k in [NeedKind.HazardNeed, NeedKind.SheAskedNeed]
     ensures (exists n :: n in d.needs && (n.kind == k)) ==> (exists n :: n in after.needs && (n.kind == k))
   {
     if exists n :: n in d.needs && (n.kind == k) {

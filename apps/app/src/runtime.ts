@@ -21,12 +21,16 @@ export function createAppRuntime(native: boolean): Runtime {
       inferenceKey,
       authorizedFetch,
     );
+    const privateView = desktop.privateView;
     return ManagedRuntime.make(application(desktop.surface, wifiPlugin, {
       native: false,
       cloud: desktop.cloud,
       guideDecision,
       agent: agentPlugin,
-      vault: passwordClient,
+      vault: desktop.vault ?? passwordClient,
+      files: desktop.files,
+      account: desktop.account,
+      privateView,
     }));
   }
   return ManagedRuntime.make(application(devicePlugin, wifiPlugin, { native, agent: agentPlugin, vault: passwordClient }));

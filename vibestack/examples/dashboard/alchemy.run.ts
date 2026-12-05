@@ -21,6 +21,7 @@ const SenderTokens = Effect.all({
   ana: Alchemy.makeRandom("AnaToken"),
   clock: Alchemy.makeRandom("ClockToken"),
   notifier: Alchemy.makeRandom("NotifierToken"),
+  sheet: Alchemy.makeRandom("SheetToken"),
 });
 
 type SenderTokens = Effect.Success<typeof SenderTokens>;
@@ -33,29 +34,43 @@ const DashboardWorker = (tokens: SenderTokens) =>
       TRACKER: Workers.DurableObject<TrackerDO>("TrackerDO", {
         className: "TrackerDO",
       }),
-      SENDER_TOKENS: Output.map(Output.all(tokens.ana, tokens.clock, tokens.notifier), ([ana, clock, notifier]) =>
-        Redacted.make(
-          JSON.stringify({
-            [Redacted.value(ana)]: "ana",
-            [Redacted.value(clock)]: "clock",
-            [Redacted.value(notifier)]: "notifier",
-          }),
-        ),
+      SENDER_TOKENS: Output.map(
+        Output.all(tokens.ana, tokens.clock, tokens.notifier, tokens.sheet),
+        ([ana, clock, notifier, sheet]) =>
+          Redacted.make(
+            JSON.stringify({
+              [Redacted.value(ana)]: "ana",
+              [Redacted.value(clock)]: "clock",
+              [Redacted.value(notifier)]: "notifier",
+              [Redacted.value(sheet)]: "sheet",
+            }),
+          ),
       ),
     },
   });
 
 export type DashboardWorkerEnv = Workers.InferEnv<ReturnType<typeof DashboardWorker>>;
 
-const requestJson = (url: string, post?: { readonly token?: Redacted.Redacted<string>; readonly body: unknown }) =>
+const requestJson = (
+  url: string,
+  options?: {
+    readonly method?: "GET" | "POST" | "DELETE";
+    readonly token?: Redacted.Redacted<string>;
+    readonly body?: unknown;
+  },
+) =>
   Effect.gen(function* () {
+    const method = options?.method ?? (options?.body !== undefined ? "POST" : "GET");
+    const headers = options?.token === undefined ? {} : { authorization: `Bearer ${Redacted.value(options.token)}` };
     const response =
-      post === undefined
-        ? yield* HttpClient.get(url)
-        : yield* HttpClient.post(url, {
-            body: HttpBody.jsonUnsafe(post.body),
-            headers: post.token === undefined ? {} : { authorization: `Bearer ${Redacted.value(post.token)}` },
-          });
+      method === "GET"
+        ? yield* HttpClient.get(url, { headers })
+        : method === "DELETE"
+          ? yield* HttpClient.del(url, { headers })
+          : yield* HttpClient.post(url, {
+              body: HttpBody.jsonUnsafe(options?.body),
+              headers,
+            });
     const data = yield* response.json;
     return { status: response.status, data };
   });
@@ -79,47 +94,55 @@ const VerifyDashboardDeploy = Alchemy.Action(
       const room = `smoke-${Date.now()}`;
       const endpoint = `${base}/api/events?room=${encodeURIComponent(room)}`;
 
-      const anonymous = yield* requestJson(endpoint, { body: { event: { type: "create" } } });
-      if (anonymous.status !== 401) {
-        return yield* Effect.fail(new Error(`unsigned create returned ${anonymous.status}, not 401`));
-      }
-      const created = yield* requestJson(endpoint, { token: ana, body: { event: { type: "create" } } });
-      if (created.status !== 200) {
-        return yield* Effect.fail(new Error(`create failed with ${created.status}`));
-      }
-      const assigned = yield* requestJson(endpoint, {
-        token: ana,
-        body: { event: { type: "addOwner", id: 1, owner: "ben" } },
-      });
-      if (assigned.status !== 200) {
-        return yield* Effect.fail(new Error(`addOwner failed with ${assigned.status}`));
-      }
-      for (let i = 0; i < 3; i += 1) {
-        const ticked = yield* requestJson(endpoint, { token: clock, body: { event: { type: "tick" } } });
-        if (ticked.status !== 200) {
-          return yield* Effect.fail(new Error(`tick failed with ${ticked.status}`));
+      return yield* Effect.gen(function* () {
+        const anonymous = yield* requestJson(endpoint, { body: { event: { type: "create" } } });
+        if (anonymous.status !== 401) {
+          return yield* Effect.fail(new Error(`unsigned create returned ${anonymous.status}, not 401`));
         }
-      }
-      const firstNotify = yield* requestJson(endpoint, { token: notifier, body: { event: { type: "notify" } } });
-      const firstBody = firstNotify.data as { readonly out?: readonly unknown[] };
-      if (firstNotify.status !== 200 || !Array.isArray(firstBody.out) || firstBody.out.length === 0) {
-        return yield* Effect.fail(
-          new Error(`expected first notify to emit notes, got ${JSON.stringify(firstBody)}`),
-        );
-      }
-      const secondNotify = yield* requestJson(endpoint, { token: notifier, body: { event: { type: "notify" } } });
-      const secondBody = secondNotify.data as { readonly out?: readonly unknown[] };
-      if (secondNotify.status !== 200 || !Array.isArray(secondBody.out) || secondBody.out.length !== 0) {
-        return yield* Effect.fail(
-          new Error(`expected duplicate notify to emit 0 notes, got ${JSON.stringify(secondBody)}`),
-        );
-      }
-      return {
-        verified: true,
-        healthStatus: health.status,
-        emittedFirst: firstBody.out.length,
-        emittedSecond: secondBody.out.length,
-      };
+        const created = yield* requestJson(endpoint, { token: ana, body: { event: { type: "create" } } });
+        if (created.status !== 200) {
+          return yield* Effect.fail(new Error(`create failed with ${created.status}`));
+        }
+        const assigned = yield* requestJson(endpoint, {
+          token: ana,
+          body: { event: { type: "addOwner", id: 1, owner: "ben" } },
+        });
+        if (assigned.status !== 200) {
+          return yield* Effect.fail(new Error(`addOwner failed with ${assigned.status}`));
+        }
+        for (let i = 0; i < 3; i += 1) {
+          const ticked = yield* requestJson(endpoint, { token: clock, body: { event: { type: "tick" } } });
+          if (ticked.status !== 200) {
+            return yield* Effect.fail(new Error(`tick failed with ${ticked.status}`));
+          }
+        }
+        const firstNotify = yield* requestJson(endpoint, { token: notifier, body: { event: { type: "notify" } } });
+        const firstBody = firstNotify.data as { readonly out?: readonly unknown[] };
+        if (firstNotify.status !== 200 || !Array.isArray(firstBody.out) || firstBody.out.length === 0) {
+          return yield* Effect.fail(
+            new Error(`expected first notify to emit notes, got ${JSON.stringify(firstBody)}`),
+          );
+        }
+        const secondNotify = yield* requestJson(endpoint, { token: notifier, body: { event: { type: "notify" } } });
+        const secondBody = secondNotify.data as { readonly out?: readonly unknown[] };
+        if (secondNotify.status !== 200 || !Array.isArray(secondBody.out) || secondBody.out.length !== 0) {
+          return yield* Effect.fail(
+            new Error(`expected duplicate notify to emit 0 notes, got ${JSON.stringify(secondBody)}`),
+          );
+        }
+        return {
+          verified: true,
+          healthStatus: health.status,
+          emittedFirst: firstBody.out.length,
+          emittedSecond: secondBody.out.length,
+        };
+      }).pipe(
+        Effect.ensuring(
+          Effect.ignore(
+            requestJson(`${base}/api/state?room=${encodeURIComponent(room)}`, { method: "DELETE", token: ana }),
+          ),
+        ),
+      );
     }).pipe(Effect.provide(FetchHttpClient.layer)),
 );
 

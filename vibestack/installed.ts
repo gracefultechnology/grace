@@ -103,8 +103,8 @@ export function isRestoredCiCache(): boolean {
 export function stampsMatchRestored(recorded: string, current: string): boolean {
   if (recorded === current) return true;
   if (!isRestoredCiCache()) return false;
-  const recLines = recorded.split("\n");
-  const curLines = current.split("\n");
+  const recLines = recorded.split(/[\n ]/);
+  const curLines = current.split(/[\n ]/);
   if (recLines.length !== curLines.length) return false;
   for (let i = 0; i < recLines.length; i++) {
     if (recLines[i] === curLines[i]) continue;
