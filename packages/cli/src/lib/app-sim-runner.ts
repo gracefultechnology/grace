@@ -632,7 +632,7 @@ export function classifyVisibleGracePrompt(
     snapshot.outcomeText,
   );
   const announcesNextAction =
-    /\b(?:(?:now|next)\s+i(?:['’]ll|\s+will)|i(?:['’]ll|\s+will)\s+(?:now\s+|next\s+)?(?:open|download|click|tap|go\s+to|navigate|check|switch|view|submit|pay|select|fill|search|reply|send|report|schedule|continue|proceed|complete|finish|look\s+up))\b/iu.test(
+    /\b(?:(?:now|next)\s+i(?:['’]ll|\s+will)|i(?:['’]ll|\s+will)\s+(?:now\s+|next\s+)?(?:open|download|click|tap|go\s+to|navigate|check|switch|view|submit|pay|select|fill|search|reply|send|report|schedule|continue|proceed|complete|finish|look\s+up|take\s+you|return\s+to|head\s+back))\b/iu.test(
       lastGrace,
     );
   if (
@@ -1741,8 +1741,10 @@ type TurnLoopResult = {
 
 function analyzeGoalConstraints(goal: string) {
   const goalNeedsPostCommitClose = /\b(?:click|tap)\s+close\b|\bverify\s+(?:the\s+)?updated\b/iu.test(goal);
+  const goalReturnsToPayMyBill = /\breturn\s+to\s+pay\s+my\s+bill\b/iu.test(goal);
   const goalNeedsBalanceVerify =
-    /\b(?:return\s+to\s+(?:pay\s+my\s+bill|account\s+summary|billing|dashboard)|verify\s+(?:the\s+)?(?:remaining\s+|updated\s+)?balance(?:\s+is\s+\$0\.00)?)\b/iu.test(
+    goalReturnsToPayMyBill ||
+    /\b(?:return\s+to\s+(?:account\s+summary|billing|dashboard)|verify\s+(?:the\s+)?(?:remaining\s+|updated\s+)?balance(?:\s+is\s+\$0\.00)?)\b/iu.test(
       goal,
     );
   const goalNeedsConfirmationReport = /\breport\b[^.?!\n]{0,60}\bconfirmation\b/iu.test(goal);
@@ -1768,6 +1770,7 @@ function analyzeGoalConstraints(goal: string) {
     );
   return {
     goalNeedsPostCommitClose,
+    goalReturnsToPayMyBill,
     goalNeedsBalanceVerify,
     goalNeedsConfirmationReport,
     goalNeedsDownload,
@@ -1819,11 +1822,13 @@ function selectTurnPromptOverride(args: {
   readonly graceCountAtCommit: number;
   readonly postCommitFollowupDone: boolean;
   readonly postCommitFollowupCount: number;
+  readonly clickedPayMyBillAfterCommit: boolean;
   readonly confirmationFollowupCount: number;
   readonly commitsApproved: number;
   readonly downloadFollowupCount: number;
   readonly prematureCommitNudges: number;
   readonly goalNeedsPostCommitClose: boolean;
+  readonly goalReturnsToPayMyBill: boolean;
   readonly goalNeedsBalanceVerify: boolean;
   readonly goalNeedsConfirmationReport: boolean;
   readonly goalNeedsDownload: boolean;
@@ -1861,10 +1866,17 @@ function selectTurnPromptOverride(args: {
       prematureCommitCompletion: false,
     };
   }
+  const announcesPostCommitNav =
+    /\b(?:i['’]ll|i\s+will|let\s+me)\s+(?:take\s+you|return|go\s+back|head\s+back|open|navigate|click|tap)\b/iu.test(
+      currentGraceText,
+    );
   const hasZeroBalanceConfirmed =
+    !announcesPostCommitNav &&
     /\b(?:remaining\s+)?balance(?:\s+is)?\s*[:=]?\s*\$0\.00\b|\$0\.00\s+(?:remaining\s+)?balance\b|\bbalance\s+(?:now\s+)?(?:shows?|reads?)\s+\$0\.00\b/iu.test(
       currentGraceText,
     );
+  const balanceCheckSatisfied =
+    hasZeroBalanceConfirmed && (!args.goalReturnsToPayMyBill || args.clickedPayMyBillAfterCommit);
   const hasUnmaskedConfirmation =
     /\b(?:confirmation|reference|receipt|transaction)(?:\s*(?:number|code|id|#))?\s*(?:is\s*)?[:#\s*“"']*(?=[A-Z0-9-]*\d)[A-Z0-9-]{4,}\b/iu.test(
       `${currentGraceText}\n${ui.outcomeText}`,
@@ -1880,7 +1892,7 @@ function selectTurnPromptOverride(args: {
     args.commitsApproved > 0 &&
     rawPrompt.kind === "completed" &&
     (args.goalNeedsPostCommitClose ||
-      (args.goalNeedsBalanceVerify && !hasZeroBalanceConfirmed && args.postCommitFollowupCount < 2) ||
+      (args.goalNeedsBalanceVerify && !balanceCheckSatisfied && args.postCommitFollowupCount < 5) ||
       (ui.hasOutcomeCard && currentGraceText.trim().endsWith("?")));
   const needsConfirmationFollowup =
     !awaitingPostCommitGrace &&
@@ -1926,9 +1938,11 @@ function selectTurnPromptOverride(args: {
     !/\bconfirmation(?:\s*(?:number|code|id|#))?[:#\s]+[A-Z0-9-]{4,}\b/iu.test(currentGraceText);
   const postCommitReply = args.goalNeedsPostCommitClose
     ? "No thanks — let's click Close on the confirmation screen so we can verify the updated balance."
-    : args.goalNeedsBalanceVerify
-      ? "Great, now let's return to Pay My Bill or Account Summary to verify that the remaining balance is $0.00."
-      : "No thanks — is there one last step on screen?";
+    : args.goalReturnsToPayMyBill
+      ? "Please open Pay My Bill to verify the $0.00 remaining balance."
+      : args.goalNeedsBalanceVerify
+        ? "Great, now let's return to Account Summary to verify that the remaining balance is $0.00."
+        : "No thanks — is there one last step on screen?";
   const downloadReply = args.expectedDownloadFile
     ? `Before we finish, let's also download the requested document (${args.expectedDownloadFile}).`
     : "Before we finish, let's also download the requested PDF document.";
@@ -1993,6 +2007,7 @@ async function runAppSimTurnLoop(args: {
   let graceCountAtCommit = -1;
   let postCommitFollowupDone = false;
   let postCommitFollowupCount = 0;
+  let clickedPayMyBillAfterCommit = false;
   let confirmationFollowupCount = 0;
   let downloadFollowupCount = 0;
   let emailReplySent = false;
@@ -2000,6 +2015,7 @@ async function runAppSimTurnLoop(args: {
   let prematureCommitNudges = 0;
   const {
     goalNeedsPostCommitClose,
+    goalReturnsToPayMyBill,
     goalNeedsBalanceVerify,
     goalNeedsConfirmationReport,
     goalNeedsDownload,
@@ -2035,6 +2051,13 @@ async function runAppSimTurnLoop(args: {
     ) {
       postCommitFollowupDone = true;
     }
+    if (
+      commitsApproved > 0 &&
+      (recentSteps.some((step) => step.gateVerdict === "allowed" && /\bpay\s+my\s+bill\b/iu.test(step.targetLabel ?? "")) ||
+        (postCommitFollowupCount > 0 && /\/payment\b/iu.test(ui.iframeSignals.url) && !/receipt|confirm/iu.test(ui.iframeSignals.url)))
+    ) {
+      clickedPayMyBillAfterCommit = true;
+    }
     const shouldSendGraceEmailReply =
       goalNeedsEmailReply &&
       !emailReplySent &&
@@ -2069,11 +2092,13 @@ async function runAppSimTurnLoop(args: {
       graceCountAtCommit,
       postCommitFollowupDone,
       postCommitFollowupCount,
+      clickedPayMyBillAfterCommit,
       confirmationFollowupCount,
       commitsApproved,
       downloadFollowupCount,
       prematureCommitNudges,
       goalNeedsPostCommitClose,
+      goalReturnsToPayMyBill,
       goalNeedsBalanceVerify,
       goalNeedsConfirmationReport,
       goalNeedsDownload,
@@ -2092,7 +2117,7 @@ async function runAppSimTurnLoop(args: {
     if (awaitingPostCommitGrace) graceCountAtCommit = -1;
     if (needsPostCommitCloseTurn) {
       postCommitFollowupCount += 1;
-      if (!goalNeedsBalanceVerify || postCommitFollowupCount >= 2) postCommitFollowupDone = true;
+      if (!goalNeedsBalanceVerify || postCommitFollowupCount >= 5) postCommitFollowupDone = true;
     }
     if (needsConfirmationFollowup) confirmationFollowupCount += 1;
     if (needsDownloadTurn) downloadFollowupCount += 1;
