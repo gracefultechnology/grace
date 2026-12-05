@@ -2,7 +2,7 @@
 import { sentBy } from "./actors.auth.vibe"
 import { Machine as Accounts, type Account, type Accounts as Registry } from "../gen/app__accounts.effect.vibe"
 import { machine as calendarMachine, Machine as CalendarMachine, parseState as parseCalendar, stored as storedCalendar } from "../gen/app__calendarView.effect.vibe"
-import { type Event as MailEvent, hasMessage, initial as initialMail, listingScope, machine as mailMachine, Machine as MailMachine, messageRecord, parseState as parseMail, retainedOnly, stored as storedMail, type Mailbox, type ReadReceipt } from "../gen/app__email.effect.vibe"
+import { encodeStoredState as encodeStoredMail, type Event as MailEvent, hasMessage, initial as initialMail, listingScope, machine as mailMachine, Machine as MailMachine, messageRecord, parseState as parseMail, parseStoredState as parseStoredMail, retainedOnly, stored as storedMail, type Mailbox, type ReadReceipt } from "../gen/app__email.effect.vibe"
 import type { ChangeReceipt } from "../gen/app__emailItem.effect.vibe"
 import type { SavedFile } from "../gen/app__files.effect.vibe"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
@@ -70,15 +70,22 @@ const decodeHeld = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Array
 const decodeMailRecord = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)))
 
 function currentMailRecord(text: string) {
+  try {
+    const parsed: unknown = JSON.parse(text)
+    if (parseStoredMail(parsed) !== undefined) return text
+  } catch {
+    return undefined
+  }
   const box = Option.getOrUndefined(decodeMailRecord(text))
   if (box === undefined) return undefined
   const current = { ...initialMail, ...box }
   if (typeof box.bill === "object" && box.bill !== null && !("sourceRef" in box.bill)) {
-    const historical = parseMail({ ...current, bill: { ...box.bill, sourceRef: box.messageRef } })
-    return historical === undefined ? undefined : JSON.stringify({ ...historical, bill: initialMail.bill })
+    const candidate = { ...current, bill: { ...box.bill, sourceRef: box.messageRef } }
+    const historical = parseStoredMail(candidate) ?? parseMail(candidate)
+    return historical === undefined ? undefined : encodeStoredMail({ ...historical, bill: initialMail.bill })
   }
-  if (parseMail(current) === undefined) return undefined
-  return Object.keys(initialMail).some((key) => !(key in box)) ? JSON.stringify(current) : text
+  const upgraded = parseStoredMail(current) ?? parseMail(current)
+  return upgraded === undefined ? undefined : encodeStoredMail(upgraded)
 }
 
 function upgradedCalendar(text: string, account: number) {
