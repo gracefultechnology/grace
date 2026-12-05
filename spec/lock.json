@@ -1611,34 +1611,6 @@
         "4f1ffbcb8394"
       ]
     },
-    "spec/kinds/agentAction.md": {
-      "@document": [
-        "61bdc8581fa5"
-      ],
-      "## An agent action": [
-        "e3b0c44298fc"
-      ],
-      "An agent action / An agent action names a reply action, the step it drives, and its sender": [
-        "7c1cb48b4b49",
-        "3fbaa956f2b4",
-        "d7b24eda66f2"
-      ],
-      "An agent action / Every agent action drives a step of its machine": [
-        "e3b0c44298fc",
-        "4761a26f8468",
-        "32d7d2194e61"
-      ],
-      "An agent action / An agent action's sender is admitted by its step's guard": [
-        "e3b0c44298fc",
-        "44987dc926e3",
-        "32d7d2194e61"
-      ],
-      "An agent action / No two agent actions in the project share a reply action name": [
-        "e3b0c44298fc",
-        "5edb2db06ec5",
-        "32d7d2194e61"
-      ]
-    },
     "spec/app/workspace.md": {
       "@document": [
         "c530ebb5503e"
@@ -1830,8 +1802,8 @@
       ],
       "Story: Open an available control from Grace's reply / Workspace reply actions drive person-admitted workspace steps": [
         "326f4f28574b",
-        "1139780e9206",
-        "f73bb225af47"
+        "b11a758ebbd8",
+        "696ecbbac884"
       ],
       "## Story: Wait for my answer to a website": [
         "ca38fb613fc4"
@@ -1843,7 +1815,7 @@
       ],
       "Story: Wait for my answer to a website / Grace's routed workspace actions bind only admitted host steps": [
         "e3b0c44298fc",
-        "b115b22d97c1",
+        "d02431d89c12",
         "696ecbbac884"
       ]
     },
