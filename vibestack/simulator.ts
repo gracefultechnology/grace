@@ -304,6 +304,8 @@ async function run(input: string, o: { main: string; step: string; invariant: st
       const cwd = process.cwd();
       const description = `Created by Quint on ${new Date().toString()}`;
       const timestamp = Date.now();
+      const bundleMode = o.itf.endsWith("bundle.itf.json");
+      const bundledPayloads: unknown[] = [];
       for (let index = 0; index < bestTraces.length; index++) {
         const trace = bestTraces[index];
         const rawStates = trace.states.states;
@@ -319,7 +321,6 @@ async function run(input: string, o: { main: string; step: string; invariant: st
           states.push({ "#meta": { index: i }, ...(norm as Record<string, unknown>) });
         }
         if (!ok) continue;
-        const filename = expandOutItf(o.itf, index, o.traces > 1);
         const payload = {
           "#meta": {
             format: "ITF",
@@ -332,7 +333,15 @@ async function run(input: string, o: { main: string; step: string; invariant: st
           vars,
           states,
         };
-        fs.writeFileSync(path.resolve(cwd, filename), JSON.stringify(payload));
+        if (bundleMode) {
+          bundledPayloads.push(payload);
+        } else {
+          const filename = expandOutItf(o.itf, index, o.traces > 1);
+          fs.writeFileSync(path.resolve(cwd, filename), JSON.stringify(payload));
+        }
+      }
+      if (bundleMode && bundledPayloads.length > 0) {
+        fs.writeFileSync(path.resolve(cwd, o.itf), JSON.stringify(bundledPayloads));
       }
     }
   }

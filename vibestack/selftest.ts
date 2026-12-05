@@ -9,6 +9,7 @@ import { EventEmitter, once } from "node:events";
 import fs from "node:fs";
 import { request as httpRequest } from "node:http";
 import { stripTypeScriptTypes } from "node:module";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { after, beforeEach, describe, test as nodeTest, type TestContext, type TestOptions } from "node:test";
@@ -22,7 +23,7 @@ import { answeringCode, cacheCredentials, collectGarbage, entry, isActionEntry, 
 import { createBatchAuditor, LIB_FILE, isolatedCopies, parseProofFile, readVerdict, splice } from "./prove.ts";
 import { heading, isStd } from "./parse.ts";
 import { precomputeSimulations, prepareSimulationReceipts } from "./formal.ts";
-import { exec, run as tool, toolCpuSeconds } from "./run.ts";
+import { exec, PROGRAM_BYTES, run as tool, slotsFor, toolCpuSeconds } from "./run.ts";
 import { pendingSpecs, showPending, writeLedger } from "./review.ts";
 import { codeDirs, fileCitations, filesUnder, missingCitations, packageScripts, specCompanionPaths, testInputs, testReceipt, watchStamp, writeWhole } from "./util.ts";
 import { profile } from "./testing/profile.ts";
@@ -359,21 +360,26 @@ const notInductive = (s: string) => s.replace(/### Drafts and cancelled orders h
 
 function eachCheckA() {
   beforeEach(ensurePristine);
-  test("the explore stage finds a page that breaks a property, keeps the trace, replays it first, and drops it once fixed", { skip: !["linux-x64", "linux-arm64", "darwin-arm64"].includes(`${process.platform}-${process.arch}`) }, async () => {
+  test("the explore stage finds a page that breaks a property, keeps the trace, replays it first, and drops it once fixed, while another process holds the page's port on [::1]", { skip: !["linux-x64", "linux-arm64", "darwin-arm64"].includes(`${process.platform}-${process.arch}`) }, async () => {
     if (process.env.TURBO_HASH && hostedCachedFixture()) await installChromium("full");
     const remember: Parameters<typeof explore>[1] = (_fingerprint, run) => run();
     const page = (script: string) => `<!doctype html><html><head><title>Page</title></head><body><button>Go</button>${script}</body></html>`;
-    const server = 'import http from "node:http"; import fs from "node:fs";\nconst app = http.createServer((_, res) => { res.writeHead(200, { "content-type": "text/html" }); res.end(fs.readFileSync("index.html")); });\napp.listen(0, "127.0.0.1", () => console.log(`Local: http://localhost:${app.address().port}/`));\n';
+    const silentOnIpv6 = net.createServer((socket) => socket.unref());
+    const port = await new Promise<number>((resolve) => silentOnIpv6.once("error", () => resolve(0)).listen({ host: "::1", port: 0, ipv6Only: true }, () => resolve((silentOnIpv6.address() as net.AddressInfo).port)));
+    silentOnIpv6.unref();
+    const server = `import http from "node:http"; import fs from "node:fs";\nconst app = http.createServer((_, res) => { res.writeHead(200, { "content-type": "text/html" }); res.end(fs.readFileSync("index.html")); });\napp.listen(${port}, "127.0.0.1", () => console.log(\`Local: http://localhost:\${app.address().port}/\`));\n`;
     const manifest = (scripts: Record<string, string>) => JSON.stringify({ name: "page", private: true, type: "module", packageManager: "pnpm@10.24.0", scripts });
     assert.deepEqual(await explore(scratch({ "package.json": manifest({ start: "node server.js" }) }), remember), []);
-    const [unserved, studioOnly, silent] = await Promise.all([
+    const [unserved, studioOnly, silent, unanswered] = await Promise.all([
       explore(scratch({ "package.json": manifest({ build: "true" }), "index.html": page("") }), remember),
       explore(scratch({ "package.json": manifest({ dev: "turbo run dev //#studio" }), "index.html": page("") }), remember),
       explore(scratch({ "package.json": manifest({ start: "node -e \"console.log('starting')\"" }), "index.html": page(""), "src/main.ts": 'import "../../";' }), () => assert.fail("an enclosing import must exercise the server again")),
+      explore(scratch({ "package.json": manifest({ start: "node -e \"console.log('http://localhost:' + 1 + '/')\"" }), "index.html": page("") }), remember),
     ]);
     for (const found of [unserved, studioOnly]) assert.deepEqual(found.map(([ok, stage, summary]) => [ok, stage, summary]), [[false, "explore", "index.html is a page, and package.json has no start or dev script that serves it: add one that prints the address it serves at"]]);
     assert.deepEqual(silent.map(([ok, stage]) => [ok, stage]), [[false, "explore"]]);
     assert.match(silent[0][2], /`pnpm run start` printed no http:\/\/localhost address before it ended/);
+    assert.deepEqual(unanswered.map(([ok, stage, summary]) => [ok, stage, summary]), [[false, "explore", "index.html: `pnpm run start` printed http://localhost:1/, and nothing answered there before it ended"]]);
     const root = scratch({ "package.json": manifest({ start: "node server.js" }), "server.js": server, "index.html": page('<script>throw new Error("broken on load")</script>') });
     const saved = path.join(root, "test/__traces__/bombadil");
     const broken = await explore(root, remember);
@@ -432,6 +438,7 @@ import(${JSON.stringify(fixtureModule)}).then(({ explored }) => {
     assert.match(fixed[0][2], /the replay of test\/__traces__\/bombadil (breaks nothing now|no longer applies to the page), so it was removed/);
     assert.ok(!fs.existsSync(saved));
     assert.ok(!fs.existsSync(path.join(root, "test")), "an exploration leaves no test/ behind for the next check to give Vitest");
+    silentOnIpv6.close();
   });
 
   test("a deep witness is found in the short sweep before the full search", async () => {
@@ -474,46 +481,18 @@ import(${JSON.stringify(fixtureModule)}).then(({ explored }) => {
     assert.match(allowed.again, /gen\/gate\.guard\.run\.qnt/);
   });
 
-  test("selected simulations warm the ordinary check in another project and reject failed inputs", async () => {
+  test("selected simulations reject broken rules and emit partial receipts that warm the ordinary check", async () => {
     const cache = path.join(scratch({}), "formal-cache");
     const seedParent = scratch({});
     const sources = {
-      "spec/base.md": ruleSpec("pure val limit = 2"),
+      "spec/base.md": ruleSpec("pure val limit = -1"),
       "spec/limit.md": ruleSpec('import base as B from "./base"\npure val top = B::limit'),
       "spec/counter.md": ruleSpec('import limit as L from "./limit"\npure val initial: int = 0\npure def canInc(n: int): bool = n < L::top\npure def inc(n: int): int = n + 1\npure def alwaysBounded(n: int): bool = n <= L::top\npure def sometimesFull(n: int): bool = n == L::top'),
       "spec/other.md": ruleSpec("pure val initial: int = 0\npure def bump(n: int): int = n + 1\npure def alwaysNonnegative(n: int): bool = n >= 0"),
     };
     const selected = ["other", "counter", "other"];
-    const simulations = (project: string, names = selected) => withFormalCache(cache, () => precomputeSimulations(project, readSpecs(project), names));
-    const prepare = (project: string, names = selected) => withFormalCache(cache, () => prepareSimulationReceipts(project, readSpecs(project), names, seedParent));
-    const invalid = ruleSpec("pure val bad = unknownValue");
-    const first = scratch({ ...sources, "spec/untouched.md": invalid });
-    const { results: cold, seedDirectory: coldSeed, partialDirectory: coldPartial } = await prepare(first);
-    assert.equal(coldPartial, undefined);
-    assert.deepEqual([...new Set(cold.map((row) => row.where))], ["spec/other.md", "spec/counter.md"]);
-    assert.ok(cold.every((row) => row.ok) && cold.some((row) => row.stage === "sometimes"), JSON.stringify(cold));
-    assert.ok(cold.some((row) => row.stage === "replay" && row.where === "spec/counter.md"), JSON.stringify(cold));
-    assert.ok(fs.readdirSync(path.join(first, "gen/traces")).some((dir) => dir.startsWith("counter.")));
-    assert.ok(!fs.existsSync(path.join(first, "gen/counter.ts")), "partial precomputation does not publish generated modules");
-    const receipts = fs.readdirSync(cache);
-    assert.ok(receipts.length > 0 && receipts.every(isActionEntry));
-    assert.ok(coldSeed);
-    const names = fs.readdirSync(coldSeed);
-    assert.equal(names.filter(isActionEntry).length, 4);
-    assert.equal(names.filter((name) => name.startsWith("simulate-")).length, 2);
-    assert.equal(names.length, 6);
-    fs.rmSync(first, { recursive: true, force: true });
-
-    const same = scratch(sources);
-    const warm = await withFormalCache(cache, () => runIsolated(same));
-    assert.deepEqual(warm.results.filter(({ stage }) => ["always", "sometimes", "replay"].includes(stage)),
-      [...cold].sort((a, b) => a.where!.localeCompare(b.where!)));
-    assert.ok(!fs.existsSync(path.join(same, "gen/traces")), "ordinary check reused every simulation action");
-    assert.ok(receipts.every((file) => fs.existsSync(path.join(cache, file))));
-
-    const changedSources = { ...sources, "spec/base.md": sources["spec/base.md"].replace("= 2", "= -1") };
-    const changed = scratch(changedSources);
-    const rejected = await prepare(changed);
+    const changed = scratch(sources);
+    const rejected = await withFormalCache(cache, () => prepareSimulationReceipts(changed, readSpecs(changed), selected, seedParent));
     assert.ok(rejected.results.some((row) => row.where === "spec/counter.md" && row.stage === "always" && !row.ok && row.detail.includes("initial")), JSON.stringify(rejected));
     assert.ok(rejected.results.some((row) => row.where === "spec/other.md" && row.stage === "replay" && row.ok), JSON.stringify(rejected));
     assert.equal(rejected.seedDirectory, undefined);
@@ -521,61 +500,16 @@ import(${JSON.stringify(fixtureModule)}).then(({ explored }) => {
     assert.ok(partial);
     const partialNames = fs.readdirSync(partial);
     assert.deepEqual([partialNames.filter(isActionEntry).length, partialNames.filter((name) => name.startsWith("simulate-")).length, partialNames.length], [4, 2, 6]);
-    assert.equal(fs.readdirSync(seedParent).length, 2);
+    assert.equal(fs.readdirSync(seedParent).length, 1);
     fs.rmSync(changed, { recursive: true, force: true });
 
-    const mixed = scratch(changedSources);
+    const mixed = scratch(sources);
     fs.cpSync(partial, path.join(mixed, ".spec-cache"), { recursive: true });
     const received = await runIsolated(mixed);
     assert.deepEqual(received.results.filter(({ stage }) => ["always", "sometimes", "replay"].includes(stage)),
       [...rejected.results].sort((a, b) => a.where!.localeCompare(b.where!)));
     assert.ok(received.failed.includes("always"), received.text);
     assert.ok(!fs.existsSync(path.join(mixed, "gen/traces")), "the ordinary check reused the mixed simulation receipts");
-
-    const typecheck = names.find(isActionEntry);
-    assert.ok(typecheck);
-    const legacy = typecheck.replace(/\.zst$/, ".gz");
-    assert.notEqual(legacy, typecheck);
-    fs.writeFileSync(path.join(cache, legacy), gzipSync(zstdDecompressSync(fs.readFileSync(path.join(cache, typecheck)))));
-    fs.rmSync(path.join(cache, typecheck));
-    const warmProducer = scratch(sources);
-    fs.cpSync(coldSeed, path.join(warmProducer, ".spec-cache"), { recursive: true });
-    const prepared = await prepare(warmProducer);
-    assert.deepEqual(prepared.results, cold);
-    const seed = prepared.seedDirectory;
-    assert.ok(seed && seed !== coldSeed);
-    assert.deepEqual(fs.readdirSync(seed).sort(), [...names.filter((name) => name !== typecheck), legacy].sort());
-    assert.deepEqual(fs.readFileSync(path.join(seed, legacy)), fs.readFileSync(path.join(cache, legacy)));
-
-    const compact = scratch(sources);
-    fs.cpSync(seed, path.join(compact, ".spec-cache"), { recursive: true });
-
-    const fallback = scratch(sources);
-    const restored = path.join(fallback, ".spec-cache");
-    fs.cpSync(seed, restored, { recursive: true });
-    const damaged = names.find((name) => name.startsWith("simulate-"));
-    assert.ok(damaged);
-    fs.writeFileSync(path.join(restored, damaged), "truncated receipt");
-
-    const malformed = scratch({ ...sources, "spec/untouched.md": invalid,
-      "spec/other.md": sources["spec/other.md"].replace("n + 1", "n + 2") });
-
-    const [compactRes, fallbackRes] = await Promise.all([
-      runIsolated(compact),
-      runIsolated(fallback),
-      (async () => {
-        await assert.rejects(simulations(malformed, ["other", "untouched"]), /spec\/untouched.md[^]*unknownValue/);
-        const traces = path.join(malformed, "gen/traces");
-        assert.ok(fs.readdirSync(traces).some((dir) => dir.startsWith("other.inv.probe")), "the already started simulation reached the probe before rejection");
-        assert.ok(!fs.existsSync(path.join(malformed, ".spec-cache/lock")));
-        assert.ok((await simulations(malformed, ["other"])).every((row) => row.ok));
-        await assert.rejects(simulations(same, ["missing"]), /no spec has the module name "missing"/);
-      })(),
-    ]);
-    assert.deepEqual(compactRes.results, warm.results);
-    assert.ok(!fs.existsSync(path.join(compact, "gen/traces")), "the ordinary check reused the compact seed");
-    assert.deepEqual(fallbackRes.results, warm.results);
-    assert.ok(fs.existsSync(path.join(fallback, "gen/traces")), "the ordinary check recomputed a damaged result");
   });
 
   test("collection operations preserve structural equality, total lookups and exact integer results", async () => {
@@ -651,6 +585,11 @@ pure def finish(entry: Entry): Entry = match entry {
     assert.equal(domain.lawStepIsItsRecord(3), true);
     assert.deepEqual(domain.shifted(1), [2, 3]);
     assert.deepEqual(domain.finish({ tag: "Open", count: 1, status: "Ready" }), { tag: "Open", count: 1, status: "Done" });
+  });
+
+  test("a check runs one program per CPU, and under a memory limit no more than the limit holds", () => {
+    const GB = 1024 ** 3;
+    assert.deepEqual([slotsFor(16, undefined), slotsFor(8, 14 * GB), slotsFor(8, 64 * GB), slotsFor(8, 1 * GB), slotsFor(8, 8 * PROGRAM_BYTES)], [16, 5, 8, 1, 8]);
   });
 
   test("what Bombadil prints is read as a pass, a broken property, a replay that no longer applies, or why it could not explore", () => {
@@ -819,44 +758,26 @@ pure def sometimesSubmitted(j: Job): bool = j.stage == Pending`);
 
   test("a missing guard is found by simulation, as a trace that the same seed gives again and that is remembered, and the later stages say they were skipped", async () => {
     const root = copyOfProject("spec/index.md", unguarded);
+    const repeat = copyOfProject("spec/index.md", unguarded);
     fs.writeFileSync(path.join(root, "spec/index.proof.dfy"), "lemma overlapsTheSimulation()\n  ensures true\n{\n}\n");
     fs.rmSync(path.join(root, "gen/proof"), { recursive: true, force: true });
-    const tiny = oneRule("counter", "The counter stays small", [
-      "pure val initial: int = 0",
-      "pure def inc(n: int): int = n + 1",
-      "pure def dec(n: int): int = n - 1",
-      "pure def alwaysSmall(n: int): bool = -2 <= n and n <= 2",
-    ].join("\n"));
-    const [first, tinyNormal] = await Promise.all([runIsolated(root), runIsolated(tiny)]);
+    fs.rmSync(path.join(repeat, ".spec-cache"), { recursive: true, force: true });
+    const [first, [again, remembered]] = await Promise.all([
+      runIsolated(root),
+      runIsolated(repeat).then(async (fresh) => [fresh, await runIsolated(repeat)] as const),
+    ]);
     assert.ok(fs.existsSync(path.join(root, "gen/traces")), "a simulation that ran leaves its traces until the next check");
     assert.deepEqual(first.results.filter((r) => r.stage === "proof" || r.stage === "types"), [], first.text);
     assert.match(read("gen/proof/index/index.dfy", root), /lemma overlapsTheSimulation/, "the proofs that ran beside the failing simulation finished before the check returned");
     assert.ok(fs.existsSync(path.join(root, "gen/proof/index.log")), first.text);
-    fs.rmSync(path.join(root, ".spec-cache"), { recursive: true });
-    const [again, fuzzed] = await Promise.all([
-      runIsolated(root),
-      exec(process.execPath, [path.join(project, "vibestack/spec.ts"), "check", "--json", "--nightly"], tiny),
-    ]);
-    const [remembered, repeated] = await Promise.all([
-      runIsolated(root),
-      exec(process.execPath, [path.join(project, "vibestack/spec.ts"), "check", "--json", "--nightly"], tiny),
-    ]);
     const trace = first.said("always", /./);
     assert.equal(trace?.ok, false, first.text);
     assert.match(trace!.detail, /seed \d+; to simulate again: pnpm exec quint run gen\/index\.run\.qnt .* --seed \d+/);
     assert.equal(again.said("always", /./)?.detail, trace!.detail, "the same harness gives the same trace");
     assert.equal(remembered.said("always", /./)?.detail, trace!.detail);
-    assert.ok(!fs.existsSync(path.join(root, "gen/traces")), "a failing simulation is not run again for the same harness");
+    assert.ok(!fs.existsSync(path.join(repeat, "gen/traces")), "a failing simulation is not run again for the same harness");
     assert.ok(first.said("skipped", /^types, proof, tests, traces and explore: /), first.text);
     assert.match(first.next, /^always \(spec\/index\.md\) is the first ✗/);
-    // The nightly profile is part of what is remembered and simulates a different, reproducible set of traces.
-    const tinyTrace = tinyNormal.said("always", /./);
-    assert.equal(tinyTrace?.ok, false, tinyNormal.text);
-    const seeded = answer(fuzzed.stdout).results.find((r: Result) => r.stage === "always").detail;
-    assert.match(seeded, /seed \d+; to simulate again/);
-    assert.notEqual(seeded.match(/seed (\d+)/)[1], tinyTrace!.detail.match(/seed (\d+)/)![1]);
-    assert.equal(answer(repeated.stdout).results.find((r: Result) => r.stage === "always").detail, seeded);
-    assert.equal((await runIsolated(tiny)).said("always", /./)?.detail, tinyTrace!.detail, "the normal profile retains its own seed and remembered result");
   });
 
   test("Quint's violation on stderr counts, while the same text in a failed run's state does not", async () => {
@@ -1213,6 +1134,219 @@ pure def alwaysValid(n: int): bool = n <= 2`);
     // One Node floor: what the command refuses below and `init` writes is the major release .nvmrc pins and the root's `engines` names.
     assert.deepEqual([read(".nvmrc").trim().split(".")[0], JSON.parse(read("package.json")).engines.node], [String(NODE), `>=${NODE}`]);
   });
+
+}
+
+function eachCheckD() {
+  test("worktrees are registered and classed, and clean removes the merged, squashed, cherry-picked and pruned ones and agents' orphans while dirty, locked, recent, gone, fresh, long-lived, stranded, forgotten, main and current ones and those holding a nested repository's unpushed work stay and moved ones are relinked", { skip: process.platform === "win32" }, async () => {
+    const cli = path.join(project, "vibestack/spec.ts");
+    const home = scratch({});
+    const repo = path.join(scratch({}), "repo");
+    const remote = path.join(path.dirname(repo), "origin.git");
+    const env: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(CLAUDE|CODEX_|GEMINI|AI_AGENT|GIT_)|^npm_config_store[-_]dir$/i.test(name)));
+    Object.assign(env, { HOME: home, COREPACK_HOME, npm_config_store_dir: path.join(home, "pnpm-store"), CODEX_THREAD_ID: "thread-1", GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" });
+    const git = (cwd: string, ...args: string[]) => {
+      const r = spawnSync("git", args, { cwd, env, encoding: "utf8" });
+      assert.equal(r.status, 0, `git ${args.join(" ")}: ${r.stderr}`);
+      return r.stdout.trim();
+    };
+    const commit = (cwd: string, file: string) => { fs.writeFileSync(path.join(cwd, file), `${file}\n`); git(cwd, "add", file); git(cwd, "commit", "-qm", file); return git(cwd, "rev-parse", "HEAD"); };
+    const vibestack = async (cwd: string, ...args: string[]) => {
+      const r = await exec(process.execPath, [cli, ...args], cwd, env);
+      assert.equal(r.status, 0, r.stdout + r.stderr);
+      return r.stdout;
+    };
+    fs.mkdirSync(repo);
+    git(path.dirname(repo), "init", "-q", "--bare", "-b", "main", remote);
+    git(repo, "init", "-q", "-b", "main");
+    git(repo, "config", "status.showUntrackedFiles", "no");
+    fs.writeFileSync(path.join(repo, ".gitignore"), "/.claude/\n");
+    git(repo, "add", ".gitignore");
+    commit(repo, "readme");
+    git(repo, "remote", "add", "origin", remote);
+    git(repo, "push", "-q", "-u", "origin", "main");
+    const at = (name: string) => path.join(repo, ".claude/worktrees", name);
+    for (const name of ["squash", "cherry", "dirty", "locked", "pruned", "gone", "idle", "active", "here", "fresh"]) git(repo, "worktree", "add", "-q", "-b", name, at(name), "main");
+    git(repo, "worktree", "add", "-q", "-b", "release/1", at("release"), "main");
+    git(repo, "worktree", "add", "-q", "--detach", at("stranded"), "main");
+    git(repo, "worktree", "add", "-q", "-b", "forgot", at("forgot"), "main");
+    await vibestack(repo, "worktrees");
+    assert.equal(git(repo, "status", "--porcelain", "--untracked-files=all"), "", "a listing keeps its registry out of git");
+    const added = (await vibestack(repo, "worktrees", "add", "merged", "--purpose", "merge me")).trim();
+    assert.equal(added, path.join(repo, ".worktrees/merged"));
+    assert.notEqual(spawnSync("git", ["rev-parse", "--abbrev-ref", "@{u}"], { cwd: added, env }).status, 0, "an added branch tracks nothing until it is pushed");
+    commit(added, "merged");
+    commit(at("release"), "release");
+    commit(at("squash"), "s1");
+    commit(at("squash"), "s2");
+    const picked = commit(at("cherry"), "c1");
+    const strandedHead = commit(at("stranded"), "stranded");
+    for (const name of ["gone", "idle", "active"]) commit(at(name), name);
+    git(at("gone"), "push", "-q", "-u", "origin", "gone");
+    git(at("idle"), "push", "-q", "-u", "origin", "idle");
+    git(repo, "merge", "-q", "--no-ff", "-m", "merge", "merged");
+    git(repo, "merge", "-q", "--no-ff", "-m", "release", "release/1");
+    git(repo, "merge", "-q", "--squash", "squash");
+    git(repo, "commit", "-qm", "squash");
+    commit(repo, "later");
+    git(repo, "cherry-pick", picked);
+    git(repo, "push", "-q", "origin", "main", ":gone");
+    git(repo, "fetch", "-q", "--prune");
+    fs.writeFileSync(path.join(at("dirty"), "draft"), "unsaved\n");
+    git(repo, "worktree", "lock", "--reason", "agent at work", at("locked"));
+    fs.rmSync(at("pruned"), { recursive: true });
+    fs.rmSync(at("stranded"), { recursive: true });
+    fs.writeFileSync(path.join(at("forgot"), "draft"), "unsaved\n");
+    fs.rmSync(path.join(repo, ".git/worktrees/forgot"), { recursive: true });
+    const admin = path.join(repo, ".git/worktrees");
+    for (const name of fs.readdirSync(admin)) {
+      const ago = Date.now() - (["idle", "release"].includes(name) ? 30 : 0.1) * 24 * 3_600_000;
+      for (const file of ["HEAD", "index", "logs/HEAD"]) attempt(() => fs.utimesSync(path.join(admin, name, file), ago / 1000, ago / 1000));
+    }
+    git(repo, "worktree", "add", "-q", "-b", "recent", at("recent"), "main");
+    const orphan = path.join(home, ".codex/worktrees/abc/repo");
+    const unmounted = path.join(home, ".codex/worktrees/def/repo");
+    const clone = path.join(home, ".codex/worktrees/clone");
+    const unlinked = path.join(home, ".codex/worktrees/ghi/repo");
+    const held = path.join(home, ".codex/worktrees/jkl/repo");
+    const heldLib = path.join(held, "vendor/lib");
+    for (const [dir, gitdir] of [[orphan, path.join(home, "deleted/.git/worktrees/repo")], [path.join(orphan, "sub"), path.join(home, "deleted/.git/worktrees/sub")], [held, path.join(home, "deleted/.git/worktrees/held")], [unmounted, "/Volumes/no-such-disk/repo/.git/worktrees/repo"], [unlinked, path.join(clone, ".git/worktrees/repo")]]) {
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, ".git"), `gitdir: ${gitdir}\n`);
+    }
+    fs.mkdirSync(heldLib, { recursive: true });
+    git(heldLib, "init", "-q");
+    const libHead = commit(heldLib, "unpushed");
+    fs.mkdirSync(path.join(home, ".codex/worktrees/shell"));
+    git(home, "init", "-q", clone);
+    fs.mkdirSync(path.join(clone, "nested"));
+    fs.writeFileSync(path.join(clone, "nested/.git"), `gitdir: ${path.join(home, "deleted/.git/worktrees/nested")}\n`);
+
+    const classes = async (cwd: string) => Object.fromEntries((JSON.parse(await vibestack(cwd, "worktrees", "--json")).worktrees as { path: string; class: string; detail?: string }[])
+      .map((w) => [path.basename(w.path), w.detail ? `${w.class} ${w.detail}` : w.class]));
+    assert.deepEqual(await classes(at("here")), {
+      repo: "main", merged: "integrated ancestor", squash: "integrated tree", cherry: "integrated cherry", dirty: "dirty", locked: "locked agent at work",
+      pruned: "prunable", gone: "gone", idle: "idle", active: "active", here: "current", recent: "recent", fresh: "active", release: "active long-lived branch",
+      stranded: `stranded \`git branch <name> ${strandedHead}\` keeps its 1 commit`,
+    });
+    const registryFile = path.join(repo, ".worktrees.json");
+    const registry = read(".worktrees.json", repo);
+    assert.equal(git(repo, "status", "--porcelain"), "", "the registry and .worktrees/ are ignored");
+    await vibestack(repo, "worktrees", "note", at("active"), "finish the parser");
+    const entries = (file = registryFile) => JSON.parse(fs.readFileSync(file, "utf8")).worktrees as Record<string, { purpose?: string; createdBy: { agent: string; session?: string }; createdAt: string }>;
+    assert.deepEqual([entries()[added].purpose, entries()[added].createdBy, entries()[at("active")].purpose, entries()[at("squash")].createdBy.agent], ["merge me", { agent: "codex", session: "thread-1" }, "finish the parser", "claude"]);
+    assert.notEqual(read(".worktrees.json", repo), registry);
+    const written = fs.statSync(registryFile).ino;
+    await vibestack(repo, "worktrees", "note", at("active"), "finish the parser");
+    await classes(repo);
+    assert.equal(fs.statSync(registryFile).ino, written, "a run that changes nothing writes nothing");
+
+    const listed = git(repo, "worktree", "list", "--porcelain");
+    const planned = JSON.parse(await vibestack(at("here"), "clean", "--json"));
+    assert.deepEqual(planned.worktrees.filter((w: { does: string }) => w.does === "remove").map((w: { path: string }) => path.basename(w.path)).sort(), ["cherry", "merged", "pruned", "squash"]);
+    assert.deepEqual(planned.orphans.map((o: { path: string; nested?: string }) => [o.path, o.nested]).sort(), [[path.dirname(orphan), undefined], [path.dirname(held), heldLib]], "an orphan holding a nested repository's unpushed commit names it, and a checkout of the gone repository inside an orphan holds nothing");
+    assert.equal(git(repo, "worktree", "list", "--porcelain"), listed, "a dry run changes nothing");
+    const simulators = ["Library/Developer/CoreSimulator/Devices", "Library/Developer/Xcode/DerivedData"];
+    for (const dir of simulators) fs.mkdirSync(path.join(home, dir, "x"), { recursive: true });
+    const machine = JSON.parse(await vibestack(at("here"), "clean", "--machine", "--json")).machine.map((m: { path: string }) => m.path);
+    assert.deepEqual(simulators.filter((dir) => machine.includes(path.join(home, dir))), process.platform === "darwin" ? simulators : [], "--machine sizes the iOS Simulator's devices and Xcode's DerivedData on a Mac");
+    fs.mkdirSync(path.join(env.XDG_CACHE_HOME || path.join(home, ".cache"), "vibestack"), { recursive: true });
+    assert.match(await vibestack(at("here"), "clean", "--machine"), /^Vibestack cache .* pnpm exec vibestack clean --machine --apply \(removes stale/m, "the cache's row says what frees it as a command a project has");
+    assert.match((await exec(process.execPath, [cli, "doctor"], at("here"), env)).stdout, /worktrees\s+4 stale worktrees/);
+
+    const applied = JSON.parse(await vibestack(at("here"), "clean", "--apply", "--orphans", "--json"));
+    assert.deepEqual(applied.failed, []);
+    assert.deepEqual([applied.orphans.find((o: { path: string }) => o.path === path.dirname(held))?.removes, git(heldLib, "rev-parse", "HEAD")], [false, libHead], "clean --apply --orphans keeps an orphan holding a nested repository's unpushed commit");
+    const remaining = Object.keys(entries()).map((p) => path.basename(p)).sort();
+    assert.deepEqual(remaining, ["active", "dirty", "fresh", "gone", "here", "idle", "locked", "recent", "release", "stranded"]);
+    assert.deepEqual(git(repo, "branch", "--format=%(refname:short)").split("\n").sort(), ["active", "dirty", "forgot", "fresh", "gone", "here", "idle", "locked", "main", "pruned", "recent", "release/1"]);
+    assert.deepEqual([added, at("squash"), at("cherry"), path.dirname(orphan)].filter((p) => fs.existsSync(p)), []);
+    assert.deepEqual([unmounted, unlinked, path.join(at("forgot"), "draft"), at("dirty"), at("locked"), path.join(home, ".codex/worktrees/shell"), clone].filter((p) => !fs.existsSync(p)), []);
+
+    git(repo, "branch", "rescued", strandedHead);
+    const libRemote = path.join(path.dirname(repo), "lib.git");
+    git(path.dirname(repo), "init", "-q", "--bare", libRemote);
+    git(heldLib, "remote", "add", "origin", libRemote);
+    git(heldLib, "push", "-q", "origin", "HEAD");
+    await vibestack(repo, "clean", "--apply", "--idle", "--orphans");
+    assert.equal(fs.existsSync(path.dirname(held)), false, "an orphan goes once its nested repository's commits are pushed");
+    assert.deepEqual([fs.existsSync(at("idle")), fs.existsSync(at("release"))], [false, true], "an idle worktree goes, one on a long-lived branch stays");
+    assert.equal(git(repo, "worktree", "list", "--porcelain").includes(at("stranded")), false, "a stranded worktree goes once a branch holds its commits");
+    assert.match(git(repo, "branch", "--list", "idle"), /idle/, "an idle worktree goes, its pushed branch stays");
+
+    const moved = `${repo}-moved`;
+    fs.renameSync(repo, moved);
+    const relinked = JSON.parse(await vibestack(moved, "clean", "--orphans", "--json"));
+    assert.deepEqual([relinked.orphans, relinked.worktrees.filter((w: { class: string }) => w.class === "moved").length], [[], 8], "a moved repository's worktrees are relinked, never orphans");
+    await vibestack(moved, "clean", "--apply", "--orphans");
+    assert.deepEqual([fs.readFileSync(path.join(moved, ".claude/worktrees/forgot/draft"), "utf8"), fs.readFileSync(path.join(moved, ".claude/worktrees/dirty/draft"), "utf8"), entries(path.join(moved, ".worktrees.json"))[path.join(moved, ".claude/worktrees/active")]?.purpose], ["unsaved\n", "unsaved\n", "finish the parser"]);
+    assert.equal(git(moved, "worktree", "list", "--porcelain").includes(repo + path.sep), false);
+
+    const outer = path.join(moved, ".worktrees/outer");
+    const inner = path.join(outer, ".claude/worktrees/inner");
+    git(moved, "worktree", "add", "-q", "-b", "outer", outer, "main");
+    commit(outer, "outer");
+    git(moved, "merge", "-q", "--no-ff", "-m", "outer", "outer");
+    git(moved, "push", "-q", "origin", "main");
+    git(moved, "worktree", "add", "-q", "-b", "inner", inner, "main");
+    git(moved, "worktree", "lock", inner);
+    fs.writeFileSync(path.join(inner, "draft"), "unsaved\n");
+    const twoHoursAgo = (Date.now() - 2 * 3_600_000) / 1000;
+    for (const name of ["outer", "inner"]) for (const file of ["HEAD", "index", "logs/HEAD"]) attempt(() => fs.utimesSync(path.join(moved, ".git/worktrees", name, file), twoHoursAgo, twoHoursAgo));
+    const nested = JSON.parse(await vibestack(moved, "clean", "--apply", "--json"));
+    assert.deepEqual([nested.worktrees.find((w: { path: string }) => path.basename(w.path) === "outer")?.class, fs.readFileSync(path.join(inner, "draft"), "utf8")], ["holds", "unsaved\n"], "a merged worktree that another worktree sits inside stays");
+
+    const vendored = path.join(moved, ".worktrees/vendored");
+    const lib = path.join(vendored, "vendor/lib");
+    git(moved, "worktree", "add", "-q", "-b", "vendored", vendored, "main");
+    commit(vendored, "vendored");
+    git(moved, "merge", "-q", "--no-ff", "-m", "vendored", "vendored");
+    git(moved, "push", "-q", "origin", "main");
+    fs.appendFileSync(path.join(moved, ".git/info/exclude"), "/vendor/\n");
+    git(vendored, "clone", "-q", remote, lib);
+    commit(lib, "precious");
+    for (const file of ["HEAD", "index", "logs/HEAD"]) attempt(() => fs.utimesSync(path.join(moved, ".git/worktrees/vendored", file), twoHoursAgo, twoHoursAgo));
+    const vendoredClass = async (...flags: string[]) => JSON.parse(await vibestack(moved, "clean", ...flags, "--json")).worktrees.find((w: { path: string }) => w.path === vendored);
+    assert.deepEqual([(await vendoredClass("--apply"))?.class, (await vendoredClass())?.detail, git(lib, "log", "-1", "--format=%s")], ["nested", lib, "precious"], "a merged worktree whose ignored files hold a repository with unpushed commits stays");
+    git(lib, "push", "-q", "origin", "HEAD:refs/heads/lib");
+    const tip = git(moved, "rev-parse", "main");
+    git(moved, "tag", "v1.2", tip);
+    git(moved, "push", "-q", "origin", "v1.2");
+    const [pinned, tracked, tagged] = ["pinned", "tracked", "tagged"].map((name) => path.join(vendored, "vendor", name));
+    for (const dir of [pinned, tracked]) git(vendored, "init", "-q", dir);
+    git(pinned, "fetch", "-q", remote, tip);
+    git(tracked, "remote", "add", "origin", remote);
+    git(tracked, "fetch", "-q", "origin", tip);
+    for (const dir of [pinned, tracked]) git(dir, "checkout", "-q", "--detach", tip);
+    git(vendored, "clone", "-q", "--depth", "1", "--branch", "v1.2", `file://${remote}`, tagged);
+    const nestedIn = async () => { const w = await vendoredClass(); return [w?.class, w?.detail]; };
+    assert.deepEqual(await nestedIn(), ["integrated", "ancestor"], "a nested commit fetched and checked out by hash, with no remote or one that tracks nothing, and a shallow clone of a tag hold no work");
+    const newer = commit(moved, "newer");
+    git(moved, "push", "-q", "origin", "main");
+    git(pinned, "fetch", "-q", remote, newer);
+    git(pinned, "merge", "-q", "--ff-only", "FETCH_HEAD");
+    git(tracked, "fetch", "-q", "origin", newer);
+    git(tracked, "merge", "-q", "--ff-only", newer);
+    git(tracked, "fetch", "-q", "origin", tip);
+    assert.deepEqual(await nestedIn(), ["integrated", "ancestor"], "a nested pinned checkout fast-forwarded to a newer fetched commit, from the last fetch or an earlier one, holds no work");
+    fs.appendFileSync(path.join(tagged, "readme"), "edited\n");
+    assert.deepEqual(await nestedIn(), ["nested", tagged], "a nested pinned checkout with an edited file holds work");
+    git(tagged, "stash", "-q");
+    assert.deepEqual(await nestedIn(), ["nested", tagged], "a nested pinned checkout with a stash holds work");
+    git(tagged, "stash", "drop", "-q");
+    fs.writeFileSync(path.join(tracked, "draft"), "unsaved\n");
+    assert.deepEqual(await nestedIn(), ["nested", tracked], "a nested pinned checkout with an untracked file holds work");
+    fs.rmSync(path.join(tracked, "draft"));
+    commit(pinned, "local");
+    assert.deepEqual(await nestedIn(), ["nested", pinned], "a nested pinned checkout with a commit made in it and no remote holds work");
+    git(pinned, "reflog", "expire", "--expire=now", "--all");
+    assert.deepEqual(await nestedIn(), ["nested", pinned], "a nested commit with no remote holds work once its reflog has expired");
+    fs.rmSync(pinned, { recursive: true });
+    assert.equal((await vendoredClass("--apply"))?.class, "integrated");
+    assert.equal(fs.existsSync(vendored), false, "once the nested repository's commits are pushed, the merged worktree goes");
+  });
+
+  beforeEach(ensurePristine);
 
   test("a test that reaches only generated code, which the spec proves, is caught: a file that imports nothing else, and a test that reaches nothing else through the helpers it calls; two test files of one runner and language are a note", async () => {
     const root = copyOfProject("test/app.test.vibe", (s) => s.replace('from "../src/app.vibe"\n', '$&import { initial } from "../gen/index.effect.vibe"\n')
@@ -3207,6 +3341,94 @@ pure val amountValues = Set(0, 1)`;
   });
 
 // Each of these is a way a false obligation could be reported as proved.
+}
+
+function eachCheckE() {
+  test("selected simulations warm the ordinary check in another project and reject failed inputs", async () => {
+    const cache = path.join(scratch({}), "formal-cache");
+    const seedParent = scratch({});
+    const sources = {
+      "spec/base.md": ruleSpec("pure val limit = 2"),
+      "spec/limit.md": ruleSpec('import base as B from "./base"\npure val top = B::limit'),
+      "spec/counter.md": ruleSpec('import limit as L from "./limit"\npure val initial: int = 0\npure def canInc(n: int): bool = n < L::top\npure def inc(n: int): int = n + 1\npure def alwaysBounded(n: int): bool = n <= L::top\npure def sometimesFull(n: int): bool = n == L::top'),
+      "spec/other.md": ruleSpec("pure val initial: int = 0\npure def bump(n: int): int = n + 1\npure def alwaysNonnegative(n: int): bool = n >= 0"),
+    };
+    const selected = ["other", "counter", "other"];
+    const simulations = (project: string, names = selected) => withFormalCache(cache, () => precomputeSimulations(project, readSpecs(project), names));
+    const prepare = (project: string, names = selected) => withFormalCache(cache, () => prepareSimulationReceipts(project, readSpecs(project), names, seedParent));
+    const invalid = ruleSpec("pure val bad = unknownValue");
+    const first = scratch({ ...sources, "spec/untouched.md": invalid });
+    const { results: cold, seedDirectory: coldSeed, partialDirectory: coldPartial } = await prepare(first);
+    assert.equal(coldPartial, undefined);
+    assert.deepEqual([...new Set(cold.map((row) => row.where))], ["spec/other.md", "spec/counter.md"]);
+    assert.ok(cold.every((row) => row.ok) && cold.some((row) => row.stage === "sometimes"), JSON.stringify(cold));
+    assert.ok(cold.some((row) => row.stage === "replay" && row.where === "spec/counter.md"), JSON.stringify(cold));
+    assert.ok(fs.readdirSync(path.join(first, "gen/traces")).some((dir) => dir.startsWith("counter.")));
+    assert.ok(!fs.existsSync(path.join(first, "gen/counter.ts")), "partial precomputation does not publish generated modules");
+    const receipts = fs.readdirSync(cache);
+    assert.ok(receipts.length > 0 && receipts.every(isActionEntry));
+    assert.ok(coldSeed);
+    const names = fs.readdirSync(coldSeed);
+    assert.equal(names.filter(isActionEntry).length, 4);
+    assert.equal(names.filter((name) => name.startsWith("simulate-")).length, 2);
+    assert.equal(names.length, 6);
+    fs.rmSync(first, { recursive: true, force: true });
+
+    const same = scratch(sources);
+    const warm = await withFormalCache(cache, () => runIsolated(same));
+    assert.deepEqual(warm.results.filter(({ stage }) => ["always", "sometimes", "replay"].includes(stage)),
+      [...cold].sort((a, b) => a.where!.localeCompare(b.where!)));
+    assert.ok(!fs.existsSync(path.join(same, "gen/traces")), "ordinary check reused every simulation action");
+    assert.ok(receipts.every((file) => fs.existsSync(path.join(cache, file))));
+
+    const typecheck = names.find(isActionEntry);
+    assert.ok(typecheck);
+    const legacy = typecheck.replace(/\.zst$/, ".gz");
+    assert.notEqual(legacy, typecheck);
+    fs.writeFileSync(path.join(cache, legacy), gzipSync(zstdDecompressSync(fs.readFileSync(path.join(cache, typecheck)))));
+    fs.rmSync(path.join(cache, typecheck));
+    const warmProducer = scratch(sources);
+    fs.cpSync(coldSeed, path.join(warmProducer, ".spec-cache"), { recursive: true });
+    const prepared = await prepare(warmProducer);
+    assert.deepEqual(prepared.results, cold);
+    const seed = prepared.seedDirectory;
+    assert.ok(seed && seed !== coldSeed);
+    assert.deepEqual(fs.readdirSync(seed).sort(), [...names.filter((name) => name !== typecheck), legacy].sort());
+    assert.deepEqual(fs.readFileSync(path.join(seed, legacy)), fs.readFileSync(path.join(cache, legacy)));
+
+    const compact = scratch(sources);
+    fs.cpSync(seed, path.join(compact, ".spec-cache"), { recursive: true });
+
+    const fallback = scratch(sources);
+    const restored = path.join(fallback, ".spec-cache");
+    fs.cpSync(seed, restored, { recursive: true });
+    const damaged = names.find((name) => name.startsWith("simulate-"));
+    assert.ok(damaged);
+    fs.writeFileSync(path.join(restored, damaged), "truncated receipt");
+
+    const malformed = scratch({ ...sources, "spec/untouched.md": invalid,
+      "spec/other.md": sources["spec/other.md"].replace("n + 1", "n + 2") });
+
+    const [compactRes, fallbackRes] = await Promise.all([
+      runIsolated(compact),
+      runIsolated(fallback),
+      (async () => {
+        await assert.rejects(simulations(malformed, ["other", "untouched"]), /spec\/untouched.md[^]*unknownValue/);
+        const traces = path.join(malformed, "gen/traces");
+        assert.ok(fs.readdirSync(traces).some((dir) => dir.startsWith("other.inv.probe")), "the already started simulation reached the probe before rejection");
+        assert.ok(!fs.existsSync(path.join(malformed, ".spec-cache/lock")));
+        assert.ok((await simulations(malformed, ["other"])).every((row) => row.ok));
+        await assert.rejects(simulations(same, ["missing"]), /no spec has the module name "missing"/);
+      })(),
+    ]);
+    assert.deepEqual(compactRes.results, warm.results);
+    assert.ok(!fs.existsSync(path.join(compact, "gen/traces")), "the ordinary check reused the compact seed");
+    assert.deepEqual(fallbackRes.results, warm.results);
+    assert.ok(fs.existsSync(path.join(fallback, "gen/traces")), "the ordinary check recomputed a damaged result");
+  });
+
+  beforeEach(ensurePristine);
+
   const bumpHeader = "lemma bump_ensures(c: C, k: int)\n  ensures (inv(c) ==> canBump(c, k) ==> alwaysNonNegative(bump(c, k)))\n  ensures (inv(c) ==> canBump(c, k) ==> alwaysBumpsNonNegative(bump(c, k)))\n{\n";
   const magic = (proof?: string) => fixtures(["magic"], (f) => { if (proof !== undefined) f["spec/magic.proof.dfy"] = proof; });
   test("a proof file reaches Std only by the tools' own Std.Collections.Seq, added where the unit uses it, and the tools' library only by its own", () => {
@@ -3829,6 +4051,25 @@ assert.equal((await other).status, 0);
 }
 
 function eachCheckC() {
+  test("the nightly profile is remembered separately from normal and reproduces its own failing trace seed", async () => {
+    const tiny = oneRule("counter", "The counter stays small", [
+      "pure val initial: int = 0",
+      "pure def inc(n: int): int = n + 1",
+      "pure def dec(n: int): int = n - 1",
+      "pure def alwaysSmall(n: int): bool = -2 <= n and n <= 2",
+    ].join("\n"));
+    const tinyNormal = await runIsolated(tiny);
+    const fuzzed = await exec(process.execPath, [path.join(project, "vibestack/spec.ts"), "check", "--json", "--nightly"], tiny);
+    const repeated = await exec(process.execPath, [path.join(project, "vibestack/spec.ts"), "check", "--json", "--nightly"], tiny);
+    const tinyTrace = tinyNormal.said("always", /./);
+    assert.equal(tinyTrace?.ok, false, tinyNormal.text);
+    const seeded = answer(fuzzed.stdout).results.find((r: Result) => r.stage === "always").detail;
+    assert.match(seeded, /seed \d+; to simulate again/);
+    assert.notEqual(seeded.match(/seed (\d+)/)[1], tinyTrace!.detail.match(/seed (\d+)/)![1]);
+    assert.equal(answer(repeated.stdout).results.find((r: Result) => r.stage === "always").detail, seeded);
+    assert.equal((await runIsolated(tiny)).said("always", /./)?.detail, tinyTrace!.detail, "the normal profile retains its own seed and remembered result");
+  });
+
   beforeEach(ensurePristine);
   test("a rule with no formal half is flagged", async () => {
     const failed = await failedStages("spec/index.md", (s) => s + "\n### Refunds arrive within three days\n\nNot yet modelled.\n");
@@ -4200,44 +4441,44 @@ ${route("flipRoute", "Post", at, "flip", "senderName(Owner)")}`, "A desk");
       [[route("takeRoute", "Head", "/take", "take", "senderName(Clerk)")], "takeRoute", ["  [QNT404] Name 'Head' not found"]],
     ];
     // `gen` stops at the first spec that is not valid: of two specs whose routes share a path, that is the desk's.
-    for (const [routes, named, said] of broken) {
+    await Promise.all(broken.map(async ([routes, named, said]) => {
       const specs = { "spec/till.md": till(routes), "spec/desk.md": desk("/flip") };
       const [file, text] = Object.entries(specs).find(([, spec]) => spec.includes(`pure val ${named}`))!;
       const refused = await generating(specs);
       assert.deepEqual([refused.status, refused.said.split("\n").sort(), fs.existsSync(path.join(refused.root, "gen/till.ts"))],
         [1, said.map((entry) => `${file}:${line(text, `pure val ${named}`)}${entry}`).sort(), false], refused.said);
-    }
+    }));
     const same = till([reading, reading.replace("readRoute", "otherReadRoute")]);
-    const refused = await generating({ "spec/till.md": same });
+    const aliased = till([]).replace('import endpoint.* from "./kinds/endpoint"', 'import endpoint as E from "./kinds/endpoint"')
+      .replace("```\n", 'pure val takeRoute: E::Endpoint = { method: E::Post, path: List("/take").nthOr(0, ""), does: "take", as: senderName(Clerk), machine: reflected }\n```\n');
+    const shaped = async (ruleText: string) => {
+      const ran = await generating({ "spec/kinds/endpoint.md": `${kind}\n### Another rule\n\n${F}quint\n${ruleText}\n${F}\n`, "spec/till.md": till([taking]) });
+      return [ran.status, ran.said];
+    };
+    const clashTexts = ([["till", "Till"], ["apply", "apply"]] as const).map(([named, clash]) => [named, clash, till([route(named, "Get", "/t", "", '""')])] as const);
+    const [refused, unasked, allOne, wfCount, clashResults, named, stateful, shadowing] = await Promise.all([
+      generating({ "spec/till.md": same }),
+      generating({ "spec/kinds/endpoint.md": `${kind}\n### Two endpoints differ\n\n${F}quint\npure def wfDiffer(a: Endpoint, b: Endpoint): Set[str] = Set()\n${F}\n`, "spec/till.md": till([taking]) }),
+      shaped("pure def wfAllOne(e: Set[Endpoint]): Set[str] = Set()"),
+      shaped("pure def wfCount(e: Endpoint): int = 0"),
+      Promise.all(clashTexts.map(async ([namedId, clash, text]) => [namedId, clash, text, await generating({ "spec/till.md": text })] as const)),
+      generating({ "spec/till.md": aliased }),
+      generating({ "spec/kinds/endpoint.md": `${kind}\n### A state\n\n${F}quint\npure val initial: Endpoint = { method: Get, path: "", does: "", as: "", machine: { spec: "", steps: Set(), senders: Set(), admits: Set() } }\npure def touch(e: Endpoint): Endpoint = e\n${F}\n`, "spec/till.md": till([taking]) }),
+      generating({ "spec/machine.md": ruleSpec("pure val one = 1"), "spec/till.md": till([taking]) }),
+    ]);
     assert.equal(refused.status, 1, refused.said);
     assert.deepEqual(refused.said.split("\n").sort(), ["readRoute", "otherReadRoute"].map((name) =>
       `spec/till.md:${line(same, `pure val ${name}`)}: ${name} breaks wfAllDistinct beside the project's other Endpoints, "${distinct}" ${rule(distinct)}: "/till"`).sort());
-    const unasked = await generating({ "spec/kinds/endpoint.md": `${kind}\n### Two endpoints differ\n\n${F}quint\npure def wfDiffer(a: Endpoint, b: Endpoint): Set[str] = Set()\n${F}\n`, "spec/till.md": till([taking]) });
     assert.deepEqual([unasked.status, unasked.said], [1, `spec/kinds/endpoint.md:${line(kind, "### No two endpoints") + 7}: wfDiffer: a \`wf\` rule takes one instance of a record type this kind declares, as in \`wfDiffer(x: Endpoint)\`, and nothing else`]);
-    // A rule in another shape than gen can ask, one after another.
-    const shaped = async (rule: string) => {
-      const ran = await generating({ "spec/kinds/endpoint.md": `${kind}\n### Another rule\n\n${F}quint\n${rule}\n${F}\n`, "spec/till.md": till([taking]) });
-      return [ran.status, ran.said];
-    };
     const another = `spec/kinds/endpoint.md:${line(kind, "### No two endpoints") + 7}`;
-    assert.deepEqual(await shaped("pure def wfAllOne(e: Set[Endpoint]): Set[str] = Set()"), [1, `${another}: wfAllOne: a \`wfAll\` rule takes the list of every instance of one record type this kind declares, as in \`wfAllOne(xs: List[Endpoint])\``]);
-    assert.deepEqual(await shaped("pure def wfCount(e: Endpoint): int = 0"), [1, `${another}: wfCount: a \`wf\` rule returns the set of problems it finds, empty where there is none, or a bool`]);
-    // An instance's name, or the interface named after it, is one a spec or the generated code already has.
-    for (const [named, clash] of [["till", "Till"], ["apply", "apply"]] as const) {
-      const text = till([route(named, "Get", "/t", "", '""')]);
-      const ran = await generating({ "spec/till.md": text });
-      assert.deepEqual([ran.status, ran.said], [1, `spec/till.md:${line(text, `pure val ${named}`)}: ${named}: \`${clash}\` is taken, by a field of the instance, a name of the spec or one the generated code uses, where gen writes the instance: name one of them otherwise`]);
+    assert.deepEqual(allOne, [1, `${another}: wfAllOne: a \`wfAll\` rule takes the list of every instance of one record type this kind declares, as in \`wfAllOne(xs: List[Endpoint])\``]);
+    assert.deepEqual(wfCount, [1, `${another}: wfCount: a \`wf\` rule returns the set of problems it finds, empty where there is none, or a bool`]);
+    for (const [namedId, clash, text, ran] of clashResults) {
+      assert.deepEqual([ran.status, ran.said], [1, `spec/till.md:${line(text, `pure val ${namedId}`)}: ${namedId}: \`${clash}\` is taken, by a field of the instance, a name of the spec or one the generated code uses, where gen writes the instance: name one of them otherwise`]);
     }
-    // A kind imported under a name reaches its rules as well, and an instance may use the operations a spec may.
-    const aliased = till([]).replace('import endpoint.* from "./kinds/endpoint"', 'import endpoint as E from "./kinds/endpoint"')
-      .replace("```\n", 'pure val takeRoute: E::Endpoint = { method: E::Post, path: List("/take").nthOr(0, ""), does: "take", as: senderName(Clerk), machine: reflected }\n```\n');
-    const named = await generating({ "spec/till.md": aliased });
     assert.equal(named.status, 0, named.said);
     assert.match(read("gen/till.ts", named.root), /^export const takeRoute: TakeRoute = \{"as":"Clerk","does":"take","machine":\{"spec":"till"\},"method":"Post","path":"\/take"\};$/m);
-    // A spec under kinds/ holds no machine, and a project's spec may not take the name of the tools' std/machine.md.
-    const stateful = await generating({ "spec/kinds/endpoint.md": `${kind}\n### A state\n\n${F}quint\npure val initial: Endpoint = { method: Get, path: "", does: "", as: "", machine: { spec: "", steps: Set(), senders: Set(), admits: Set() } }\npure def touch(e: Endpoint): Endpoint = e\n${F}\n`, "spec/till.md": till([taking]) });
     assert.deepEqual([stateful.status, stateful.said], [1, "spec/kinds/endpoint.md: a spec under kinds/ is a kind, which holds no machine of its own; move its `initial` and transitions to a spec outside kinds/"]);
-    const shadowing = await generating({ "spec/machine.md": ruleSpec("pure val one = 1"), "spec/till.md": till([taking]) });
     assert.deepEqual([shadowing.status, shadowing.said], [1, "spec/machine.md: the module name machine is the tools' std/machine.md, which every kind imports; name this spec otherwise"]);
   });
 
@@ -4587,6 +4828,11 @@ export effect function flipped() {
     const failed = await failedStages("spec/index.md", (s) => s.replace("o.status == Draft and qty > 0 and o.units + qty <= maxUnits", "o.status == Draft and qty > 0 // and o.units + qty <= maxUnits"));
     assert.ok(failed.includes("review"), failed.join());
   });
+
+}
+
+function eachCheckF() {
+  beforeEach(ensurePristine);
 
   test("a comment in the Quint is reviewed, but the model it annotates is not simulated again", async () => {
     const root = copyOfProject("spec/index.md", (s) => s.replace("pure val unitPrice = 5", "pure val unitPrice = 5 /* euros */ // per unit"));
@@ -5778,214 +6024,6 @@ pure def left(a: int, b: int): int = a % b`);
     const corruptThird = await exec(process.execPath, ["--input-type=module", "--eval", corruptScript("c")], corruptProj.root, corruptEnv);
     assert.equal(corruptThird.status, 0, corruptThird.stderr);
     assert.equal(JSON.parse(corruptThird.stdout), "default", "subsequent direct act() after recovery must continue succeeding");
-  });
-
-  test("worktrees are registered and classed, and clean removes the merged, squashed, cherry-picked and pruned ones and agents' orphans while dirty, locked, recent, gone, fresh, long-lived, stranded, forgotten, main and current ones and those holding a nested repository's unpushed work stay and moved ones are relinked", { skip: process.platform === "win32" }, async () => {
-    const cli = path.join(project, "vibestack/spec.ts");
-    const home = scratch({});
-    const repo = path.join(scratch({}), "repo");
-    const remote = path.join(path.dirname(repo), "origin.git");
-    const env: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(CLAUDE|CODEX_|GEMINI|AI_AGENT|GIT_)|^npm_config_store[-_]dir$/i.test(name)));
-    Object.assign(env, { HOME: home, COREPACK_HOME, npm_config_store_dir: path.join(home, "pnpm-store"), CODEX_THREAD_ID: "thread-1", GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" });
-    const git = (cwd: string, ...args: string[]) => {
-      const r = spawnSync("git", args, { cwd, env, encoding: "utf8" });
-      assert.equal(r.status, 0, `git ${args.join(" ")}: ${r.stderr}`);
-      return r.stdout.trim();
-    };
-    const commit = (cwd: string, file: string) => { fs.writeFileSync(path.join(cwd, file), `${file}\n`); git(cwd, "add", file); git(cwd, "commit", "-qm", file); return git(cwd, "rev-parse", "HEAD"); };
-    const vibestack = async (cwd: string, ...args: string[]) => {
-      const r = await exec(process.execPath, [cli, ...args], cwd, env);
-      assert.equal(r.status, 0, r.stdout + r.stderr);
-      return r.stdout;
-    };
-    fs.mkdirSync(repo);
-    git(path.dirname(repo), "init", "-q", "--bare", "-b", "main", remote);
-    git(repo, "init", "-q", "-b", "main");
-    git(repo, "config", "status.showUntrackedFiles", "no");
-    fs.writeFileSync(path.join(repo, ".gitignore"), "/.claude/\n");
-    git(repo, "add", ".gitignore");
-    commit(repo, "readme");
-    git(repo, "remote", "add", "origin", remote);
-    git(repo, "push", "-q", "-u", "origin", "main");
-    const at = (name: string) => path.join(repo, ".claude/worktrees", name);
-    for (const name of ["squash", "cherry", "dirty", "locked", "pruned", "gone", "idle", "active", "here", "fresh"]) git(repo, "worktree", "add", "-q", "-b", name, at(name), "main");
-    git(repo, "worktree", "add", "-q", "-b", "release/1", at("release"), "main");
-    git(repo, "worktree", "add", "-q", "--detach", at("stranded"), "main");
-    git(repo, "worktree", "add", "-q", "-b", "forgot", at("forgot"), "main");
-    await vibestack(repo, "worktrees");
-    assert.equal(git(repo, "status", "--porcelain", "--untracked-files=all"), "", "a listing keeps its registry out of git");
-    const added = (await vibestack(repo, "worktrees", "add", "merged", "--purpose", "merge me")).trim();
-    assert.equal(added, path.join(repo, ".worktrees/merged"));
-    assert.notEqual(spawnSync("git", ["rev-parse", "--abbrev-ref", "@{u}"], { cwd: added, env }).status, 0, "an added branch tracks nothing until it is pushed");
-    commit(added, "merged");
-    commit(at("release"), "release");
-    commit(at("squash"), "s1");
-    commit(at("squash"), "s2");
-    const picked = commit(at("cherry"), "c1");
-    const strandedHead = commit(at("stranded"), "stranded");
-    for (const name of ["gone", "idle", "active"]) commit(at(name), name);
-    git(at("gone"), "push", "-q", "-u", "origin", "gone");
-    git(at("idle"), "push", "-q", "-u", "origin", "idle");
-    git(repo, "merge", "-q", "--no-ff", "-m", "merge", "merged");
-    git(repo, "merge", "-q", "--no-ff", "-m", "release", "release/1");
-    git(repo, "merge", "-q", "--squash", "squash");
-    git(repo, "commit", "-qm", "squash");
-    commit(repo, "later");
-    git(repo, "cherry-pick", picked);
-    git(repo, "push", "-q", "origin", "main", ":gone");
-    git(repo, "fetch", "-q", "--prune");
-    fs.writeFileSync(path.join(at("dirty"), "draft"), "unsaved\n");
-    git(repo, "worktree", "lock", "--reason", "agent at work", at("locked"));
-    fs.rmSync(at("pruned"), { recursive: true });
-    fs.rmSync(at("stranded"), { recursive: true });
-    fs.writeFileSync(path.join(at("forgot"), "draft"), "unsaved\n");
-    fs.rmSync(path.join(repo, ".git/worktrees/forgot"), { recursive: true });
-    const admin = path.join(repo, ".git/worktrees");
-    for (const name of fs.readdirSync(admin)) {
-      const ago = Date.now() - (["idle", "release"].includes(name) ? 30 : 0.1) * 24 * 3_600_000;
-      for (const file of ["HEAD", "index", "logs/HEAD"]) attempt(() => fs.utimesSync(path.join(admin, name, file), ago / 1000, ago / 1000));
-    }
-    git(repo, "worktree", "add", "-q", "-b", "recent", at("recent"), "main");
-    const orphan = path.join(home, ".codex/worktrees/abc/repo");
-    const unmounted = path.join(home, ".codex/worktrees/def/repo");
-    const clone = path.join(home, ".codex/worktrees/clone");
-    const unlinked = path.join(home, ".codex/worktrees/ghi/repo");
-    const held = path.join(home, ".codex/worktrees/jkl/repo");
-    const heldLib = path.join(held, "vendor/lib");
-    for (const [dir, gitdir] of [[orphan, path.join(home, "deleted/.git/worktrees/repo")], [path.join(orphan, "sub"), path.join(home, "deleted/.git/worktrees/sub")], [held, path.join(home, "deleted/.git/worktrees/held")], [unmounted, "/Volumes/no-such-disk/repo/.git/worktrees/repo"], [unlinked, path.join(clone, ".git/worktrees/repo")]]) {
-      fs.mkdirSync(dir, { recursive: true });
-      fs.writeFileSync(path.join(dir, ".git"), `gitdir: ${gitdir}\n`);
-    }
-    fs.mkdirSync(heldLib, { recursive: true });
-    git(heldLib, "init", "-q");
-    const libHead = commit(heldLib, "unpushed");
-    fs.mkdirSync(path.join(home, ".codex/worktrees/shell"));
-    git(home, "init", "-q", clone);
-    fs.mkdirSync(path.join(clone, "nested"));
-    fs.writeFileSync(path.join(clone, "nested/.git"), `gitdir: ${path.join(home, "deleted/.git/worktrees/nested")}\n`);
-
-    const classes = async (cwd: string) => Object.fromEntries((JSON.parse(await vibestack(cwd, "worktrees", "--json")).worktrees as { path: string; class: string; detail?: string }[])
-      .map((w) => [path.basename(w.path), w.detail ? `${w.class} ${w.detail}` : w.class]));
-    assert.deepEqual(await classes(at("here")), {
-      repo: "main", merged: "integrated ancestor", squash: "integrated tree", cherry: "integrated cherry", dirty: "dirty", locked: "locked agent at work",
-      pruned: "prunable", gone: "gone", idle: "idle", active: "active", here: "current", recent: "recent", fresh: "active", release: "active long-lived branch",
-      stranded: `stranded \`git branch <name> ${strandedHead}\` keeps its 1 commit`,
-    });
-    const registryFile = path.join(repo, ".worktrees.json");
-    const registry = read(".worktrees.json", repo);
-    assert.equal(git(repo, "status", "--porcelain"), "", "the registry and .worktrees/ are ignored");
-    await vibestack(repo, "worktrees", "note", at("active"), "finish the parser");
-    const entries = (file = registryFile) => JSON.parse(fs.readFileSync(file, "utf8")).worktrees as Record<string, { purpose?: string; createdBy: { agent: string; session?: string }; createdAt: string }>;
-    assert.deepEqual([entries()[added].purpose, entries()[added].createdBy, entries()[at("active")].purpose, entries()[at("squash")].createdBy.agent], ["merge me", { agent: "codex", session: "thread-1" }, "finish the parser", "claude"]);
-    assert.notEqual(read(".worktrees.json", repo), registry);
-    const written = fs.statSync(registryFile).ino;
-    await vibestack(repo, "worktrees", "note", at("active"), "finish the parser");
-    await classes(repo);
-    assert.equal(fs.statSync(registryFile).ino, written, "a run that changes nothing writes nothing");
-
-    const listed = git(repo, "worktree", "list", "--porcelain");
-    const planned = JSON.parse(await vibestack(at("here"), "clean", "--json"));
-    assert.deepEqual(planned.worktrees.filter((w: { does: string }) => w.does === "remove").map((w: { path: string }) => path.basename(w.path)).sort(), ["cherry", "merged", "pruned", "squash"]);
-    assert.deepEqual(planned.orphans.map((o: { path: string; nested?: string }) => [o.path, o.nested]).sort(), [[path.dirname(orphan), undefined], [path.dirname(held), heldLib]], "an orphan holding a nested repository's unpushed commit names it, and a checkout of the gone repository inside an orphan holds nothing");
-    assert.equal(git(repo, "worktree", "list", "--porcelain"), listed, "a dry run changes nothing");
-    const simulators = ["Library/Developer/CoreSimulator/Devices", "Library/Developer/Xcode/DerivedData"];
-    for (const dir of simulators) fs.mkdirSync(path.join(home, dir, "x"), { recursive: true });
-    const machine = JSON.parse(await vibestack(at("here"), "clean", "--machine", "--json")).machine.map((m: { path: string }) => m.path);
-    assert.deepEqual(simulators.filter((dir) => machine.includes(path.join(home, dir))), process.platform === "darwin" ? simulators : [], "--machine sizes the iOS Simulator's devices and Xcode's DerivedData on a Mac");
-    fs.mkdirSync(path.join(env.XDG_CACHE_HOME || path.join(home, ".cache"), "vibestack"), { recursive: true });
-    assert.match(await vibestack(at("here"), "clean", "--machine"), /^Vibestack cache .* pnpm exec vibestack clean --machine --apply \(removes stale/m, "the cache's row says what frees it as a command a project has");
-    assert.match((await exec(process.execPath, [cli, "doctor"], at("here"), env)).stdout, /worktrees\s+4 stale worktrees/);
-
-    const applied = JSON.parse(await vibestack(at("here"), "clean", "--apply", "--orphans", "--json"));
-    assert.deepEqual(applied.failed, []);
-    assert.deepEqual([applied.orphans.find((o: { path: string }) => o.path === path.dirname(held))?.removes, git(heldLib, "rev-parse", "HEAD")], [false, libHead], "clean --apply --orphans keeps an orphan holding a nested repository's unpushed commit");
-    const remaining = Object.keys(entries()).map((p) => path.basename(p)).sort();
-    assert.deepEqual(remaining, ["active", "dirty", "fresh", "gone", "here", "idle", "locked", "recent", "release", "stranded"]);
-    assert.deepEqual(git(repo, "branch", "--format=%(refname:short)").split("\n").sort(), ["active", "dirty", "forgot", "fresh", "gone", "here", "idle", "locked", "main", "pruned", "recent", "release/1"]);
-    assert.deepEqual([added, at("squash"), at("cherry"), path.dirname(orphan)].filter((p) => fs.existsSync(p)), []);
-    assert.deepEqual([unmounted, unlinked, path.join(at("forgot"), "draft"), at("dirty"), at("locked"), path.join(home, ".codex/worktrees/shell"), clone].filter((p) => !fs.existsSync(p)), []);
-
-    git(repo, "branch", "rescued", strandedHead);
-    const libRemote = path.join(path.dirname(repo), "lib.git");
-    git(path.dirname(repo), "init", "-q", "--bare", libRemote);
-    git(heldLib, "remote", "add", "origin", libRemote);
-    git(heldLib, "push", "-q", "origin", "HEAD");
-    await vibestack(repo, "clean", "--apply", "--idle", "--orphans");
-    assert.equal(fs.existsSync(path.dirname(held)), false, "an orphan goes once its nested repository's commits are pushed");
-    assert.deepEqual([fs.existsSync(at("idle")), fs.existsSync(at("release"))], [false, true], "an idle worktree goes, one on a long-lived branch stays");
-    assert.equal(git(repo, "worktree", "list", "--porcelain").includes(at("stranded")), false, "a stranded worktree goes once a branch holds its commits");
-    assert.match(git(repo, "branch", "--list", "idle"), /idle/, "an idle worktree goes, its pushed branch stays");
-
-    const moved = `${repo}-moved`;
-    fs.renameSync(repo, moved);
-    const relinked = JSON.parse(await vibestack(moved, "clean", "--orphans", "--json"));
-    assert.deepEqual([relinked.orphans, relinked.worktrees.filter((w: { class: string }) => w.class === "moved").length], [[], 8], "a moved repository's worktrees are relinked, never orphans");
-    await vibestack(moved, "clean", "--apply", "--orphans");
-    assert.deepEqual([fs.readFileSync(path.join(moved, ".claude/worktrees/forgot/draft"), "utf8"), fs.readFileSync(path.join(moved, ".claude/worktrees/dirty/draft"), "utf8"), entries(path.join(moved, ".worktrees.json"))[path.join(moved, ".claude/worktrees/active")]?.purpose], ["unsaved\n", "unsaved\n", "finish the parser"]);
-    assert.equal(git(moved, "worktree", "list", "--porcelain").includes(repo + path.sep), false);
-
-    const outer = path.join(moved, ".worktrees/outer");
-    const inner = path.join(outer, ".claude/worktrees/inner");
-    git(moved, "worktree", "add", "-q", "-b", "outer", outer, "main");
-    commit(outer, "outer");
-    git(moved, "merge", "-q", "--no-ff", "-m", "outer", "outer");
-    git(moved, "push", "-q", "origin", "main");
-    git(moved, "worktree", "add", "-q", "-b", "inner", inner, "main");
-    git(moved, "worktree", "lock", inner);
-    fs.writeFileSync(path.join(inner, "draft"), "unsaved\n");
-    const twoHoursAgo = (Date.now() - 2 * 3_600_000) / 1000;
-    for (const name of ["outer", "inner"]) for (const file of ["HEAD", "index", "logs/HEAD"]) attempt(() => fs.utimesSync(path.join(moved, ".git/worktrees", name, file), twoHoursAgo, twoHoursAgo));
-    const nested = JSON.parse(await vibestack(moved, "clean", "--apply", "--json"));
-    assert.deepEqual([nested.worktrees.find((w: { path: string }) => path.basename(w.path) === "outer")?.class, fs.readFileSync(path.join(inner, "draft"), "utf8")], ["holds", "unsaved\n"], "a merged worktree that another worktree sits inside stays");
-
-    const vendored = path.join(moved, ".worktrees/vendored");
-    const lib = path.join(vendored, "vendor/lib");
-    git(moved, "worktree", "add", "-q", "-b", "vendored", vendored, "main");
-    commit(vendored, "vendored");
-    git(moved, "merge", "-q", "--no-ff", "-m", "vendored", "vendored");
-    git(moved, "push", "-q", "origin", "main");
-    fs.appendFileSync(path.join(moved, ".git/info/exclude"), "/vendor/\n");
-    git(vendored, "clone", "-q", remote, lib);
-    commit(lib, "precious");
-    for (const file of ["HEAD", "index", "logs/HEAD"]) attempt(() => fs.utimesSync(path.join(moved, ".git/worktrees/vendored", file), twoHoursAgo, twoHoursAgo));
-    const vendoredClass = async (...flags: string[]) => JSON.parse(await vibestack(moved, "clean", ...flags, "--json")).worktrees.find((w: { path: string }) => w.path === vendored);
-    assert.deepEqual([(await vendoredClass("--apply"))?.class, (await vendoredClass())?.detail, git(lib, "log", "-1", "--format=%s")], ["nested", lib, "precious"], "a merged worktree whose ignored files hold a repository with unpushed commits stays");
-    git(lib, "push", "-q", "origin", "HEAD:refs/heads/lib");
-    const tip = git(moved, "rev-parse", "main");
-    git(moved, "tag", "v1.2", tip);
-    git(moved, "push", "-q", "origin", "v1.2");
-    const [pinned, tracked, tagged] = ["pinned", "tracked", "tagged"].map((name) => path.join(vendored, "vendor", name));
-    for (const dir of [pinned, tracked]) git(vendored, "init", "-q", dir);
-    git(pinned, "fetch", "-q", remote, tip);
-    git(tracked, "remote", "add", "origin", remote);
-    git(tracked, "fetch", "-q", "origin", tip);
-    for (const dir of [pinned, tracked]) git(dir, "checkout", "-q", "--detach", tip);
-    git(vendored, "clone", "-q", "--depth", "1", "--branch", "v1.2", `file://${remote}`, tagged);
-    const nestedIn = async () => { const w = await vendoredClass(); return [w?.class, w?.detail]; };
-    assert.deepEqual(await nestedIn(), ["integrated", "ancestor"], "a nested commit fetched and checked out by hash, with no remote or one that tracks nothing, and a shallow clone of a tag hold no work");
-    const newer = commit(moved, "newer");
-    git(moved, "push", "-q", "origin", "main");
-    git(pinned, "fetch", "-q", remote, newer);
-    git(pinned, "merge", "-q", "--ff-only", "FETCH_HEAD");
-    git(tracked, "fetch", "-q", "origin", newer);
-    git(tracked, "merge", "-q", "--ff-only", newer);
-    git(tracked, "fetch", "-q", "origin", tip);
-    assert.deepEqual(await nestedIn(), ["integrated", "ancestor"], "a nested pinned checkout fast-forwarded to a newer fetched commit, from the last fetch or an earlier one, holds no work");
-    fs.appendFileSync(path.join(tagged, "readme"), "edited\n");
-    assert.deepEqual(await nestedIn(), ["nested", tagged], "a nested pinned checkout with an edited file holds work");
-    git(tagged, "stash", "-q");
-    assert.deepEqual(await nestedIn(), ["nested", tagged], "a nested pinned checkout with a stash holds work");
-    git(tagged, "stash", "drop", "-q");
-    fs.writeFileSync(path.join(tracked, "draft"), "unsaved\n");
-    assert.deepEqual(await nestedIn(), ["nested", tracked], "a nested pinned checkout with an untracked file holds work");
-    fs.rmSync(path.join(tracked, "draft"));
-    commit(pinned, "local");
-    assert.deepEqual(await nestedIn(), ["nested", pinned], "a nested pinned checkout with a commit made in it and no remote holds work");
-    git(pinned, "reflog", "expire", "--expire=now", "--all");
-    assert.deepEqual(await nestedIn(), ["nested", pinned], "a nested commit with no remote holds work once its reflog has expired");
-    fs.rmSync(pinned, { recursive: true });
-    assert.equal((await vendoredClass("--apply"))?.class, "integrated");
-    assert.equal(fs.existsSync(vendored), false, "once the nested repository's commits are pushed, the merged worktree goes");
   });
 
   test("the hook link installs registers each git worktree add with who made it, as a config hook on git 2.54 or later and else a script only where none is, leaves another tool's hook where it is and names the line for it, runs the Vibestack the main worktree installed and never one that is not there, never fails git, asks an agent's session for a missing purpose with a command that needs no install, and uninstalls for good", { skip: process.platform === "win32" }, () => {
@@ -8350,7 +8388,7 @@ await win.close();
 
 const LANES = process.env.CI ? Math.min(4, os.availableParallelism()) : Math.max(4, Math.min(8, os.availableParallelism()));
 const REST_LANES = Math.max(2, Math.floor(LANES / 2));
-const SHARDS = { [toolShards.a]: eachCheckA, [toolShards.b]: eachCheckB, [toolShards.c]: eachCheckC };
+const SHARDS = { [toolShards.a]: eachCheckA, [toolShards.b]: eachCheckB, [toolShards.c]: eachCheckC, [toolShards.d]: eachCheckD, [toolShards.e]: eachCheckE, [toolShards.f]: eachCheckF };
 describe("the tools", { concurrency: true }, () => {
   describe("the command line and what a failed proof leaves to start from", { concurrency: REST_LANES }, theCommandLine);
   describe("each check catches its own kind of mistake", { concurrency: REST_LANES }, eachCheck);

@@ -363,7 +363,19 @@ export function startAttached(exe: string, args: string[], cwd: string, stdio: S
 type Priority = 0 | 1 | 2;
 export interface SlotOptions { global?: boolean; slots?: number }
 interface SlotWaiter { global: boolean; want: number; grant: (owned: { count: number; slots: number[] }) => void }
-const SLOTS = availableParallelism();
+/** What one program a check runs may hold at its peak: a test or proof worker, a typechecker, a model checker. */
+export const PROGRAM_BYTES = 2.5 * 1024 ** 3;
+
+/**
+ * How many programs run at once: one per CPU, and, where the process runs under a memory limit (a cgroup's memory.max:
+ * a remote box's run, a container), no more than that limit holds at `PROGRAM_BYTES` each. Eight programs on an
+ * 8-CPU box limited to 14 GB went past the limit; a machine with no limit runs one per CPU as before.
+ */
+export function slotsFor(cpus: number, limit: number | undefined): number {
+  return Math.max(1, limit ? Math.min(cpus, Math.floor(limit / PROGRAM_BYTES)) : cpus);
+}
+
+const SLOTS = slotsFor(availableParallelism(), process.constrainedMemory() || undefined);
 const LEAF_TOOLS = new Set(["dafny", "quint", "lsc", "vibelang", "tsc", "bombadil"]);
 let busy = 0;
 const waiting: [Set<SlotWaiter>, Set<SlotWaiter>, Set<SlotWaiter>] = [new Set(), new Set(), new Set()];

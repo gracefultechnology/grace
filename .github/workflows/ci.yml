@@ -1877,6 +1877,12 @@ jobs:
             tasks: "//#selftest:tools:b"
           - lane: selftest-c
             tasks: "//#selftest:tools:c"
+          - lane: selftest-d
+            tasks: "//#selftest:tools:d"
+          - lane: selftest-e
+            tasks: "//#selftest:tools:e"
+          - lane: selftest-f
+            tasks: "//#selftest:tools:f"
           - lane: selftest-rest
             tasks: "//#selftest:tools:rest"
     environment: *cache-environment

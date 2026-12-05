@@ -427,7 +427,9 @@ function shimNode(exe: string, text: string, observe: (file: string) => boolean)
   }
   if (!chosen) return undefined;
   const resolved = fs.realpathSync(chosen);
-  return resolved === fs.realpathSync(process.execPath) && observe(resolved) ? executableDigest(resolved) : undefined;
+  return resolved === fs.realpathSync(process.execPath) && observe(resolved)
+    ? `node@${process.versions.node.split(".")[0]}:${process.platform}:${process.arch}`
+    : undefined;
 }
 
 const PNPM_SHIM = [
@@ -1133,7 +1135,8 @@ export function installedProgram(root: string, tool: keyof typeof TOOL_PACKAGES)
           const expected = graph.map(({ dir, name: pkgName }) => contents(dir, pkgName));
           const sourceFileKeys = new Set(files.keys());
           const sourceLinkKeys = new Set(links.keys());
-          const id = sha("view-v2", launcher.digest, JSON.stringify([roots, graph.map(({ version, dependencies }, index) => [version, expected[index], dependencies])]), `node@${process.versions.node}:${process.platform}:${process.arch}`);
+          const nodeMajor = process.versions.node.split(".")[0];
+          const id = sha("view-v2", launcher.digest, JSON.stringify([roots, graph.map(({ version, dependencies }, index) => [version, expected[index], dependencies])]), `node@${nodeMajor}:${process.platform}:${process.arch}`);
           const isolated = isolate(id, launcher.entry, expected, needsScript ? { source: scriptSource, prefix: toolScriptName(tool) } : undefined);
           const sourceFilesSnapshot: [string, string][] = [...files].filter(([f]) => sourceFileKeys.has(f));
           const sourceLinksSnapshot: [string, string][] = [...links].filter(([f]) => sourceLinkKeys.has(f));
@@ -1294,7 +1297,7 @@ const TOOL_DIRS = ["", "gen", "testing", "stories", "design"];
 const SCHEDULING = new Set(["TOOL_TIMEOUT", "WATCH", "ACCOUNTING_TIMEOUT", "onPath", "cachedDafnyDir", "findDafny", "writeWhole", "tryLock", "findBin", "bin",
   "seconds", "psArgs", "processTable", "processes", "readCounters", "startedBy", "darwinCpu", "linuxTicksPerSecond", "cpuCounters", "CpuReading",
   "toolCpuSeconds", "CpuRetry", "CpuWatcher", "watched", "watchTimer", "polling", "watchCpu", "signal", "ending", "endAll", "endsWithTheCheck",
-  "startAttached", "Priority", "SLOTS", "busy", "waiting", "abortedTables", "waitForSlot", "releaseSlot", "inSlot", "startGroup", "NEEDS_DAFNY", "run",
+  "startAttached", "Priority", "PROGRAM_BYTES", "slotsFor", "SLOTS", "busy", "waiting", "abortedTables", "waitForSlot", "releaseSlot", "inSlot", "startGroup", "NEEDS_DAFNY", "run",
   "KEPT_IDLE", "IDLE_GRACE", "trimming", "trimIdle", "heavyPools", "acquireHeavyPermit",
   "SlotOptions", "SlotWaiter", "LEAF_TOOLS", "globalSlots", "registerActivePeer", "activePeerCount", "hasGlobalWaiter", "totalWaiting", "pumpWaiters", "envKeyFor", "isPidAlive"]);
 const DECLARES = new Set(["export", "declare", "async", "function", "const", "let", "var", "class", "interface", "type", "enum", "import"]);
@@ -1400,15 +1403,17 @@ export function otherToolBuild(): { scripts: Set<string>; digest: () => string |
     if (entries.some((entry) => !entry.isDirectory() && !entry.isFile())) return undefined;
     const hash = createHash("sha256");
     for (const file of entries.filter((entry) => entry.isFile()).map((entry) => path.join(entry.parentPath, entry.name)).sort()) {
-      hash.update(`${path.relative(dir, file).split(path.sep).join("/")}\0${fileDigest(file)}\0`);
+      const rel = path.relative(dir, file).split(path.sep).join("/");
+      if (/^(?:remote|qa|emulate)\//.test(rel)) continue;
+      hash.update(`${rel}\0${fileDigest(file)}\0`);
     }
     return hash.digest("hex");
   };
   return { scripts, digest };
 }
 
-/** The code of every tool, which such a page reads. */
-export const toolsCode = () => code([...tools.keys()]);
+/** The code of every tool, which such a page reads (excluding standalone CLI-only subtrees remote, qa, emulate). */
+export const toolsCode = () => code([...tools.keys()].filter((f) => !/^(?:remote|qa|emulate)[\\/]/.test(f)));
 /** The scripts that run when these do. */
 const closure = (...roots: string[]) => {
   const reached = new Set(roots.map((f) => f + ext));
@@ -1475,9 +1480,11 @@ async function toolchainId(root: string, stage: Stage, runsTools = true): Promis
   if (id) return id;
   toolchains.set(known, (id = (async (): Promise<Key> => {
     if (stage === "action") return {};
+    const nodeMajor = process.versions.node.split(".")[0];
+    const formalRuntime = `node@${nodeMajor}:${process.platform}:${process.arch}`;
     const node = `node@${process.versions.node}:${process.platform}:${process.arch}`;
-    if (stage === "prove") return { node, code: code(existingClosure(["prove", "lsc-worker"])), lsc: versions[0], verifier };
-    if (stage === "simulate") return { quint: versions[0], node, code: code(closure("simulate", "units")) };
+    if (stage === "prove") return { node: formalRuntime, code: code(existingClosure(["prove", "lsc-worker"])), lsc: versions[0], verifier };
+    if (stage === "simulate") return { quint: versions[0], node: formalRuntime, code: code(closure("simulate", "units")) };
     const compiler = await findVibelangBinary();
     const vibelang = compiler ? `${versions[stage === "types" || plain ? 1 : 2]}:${executableDigest(compiler)}` : "no vibelang";
     if (stage === "types") return { node, code: code(closure("run", "util")), typescript: versions[0], vibelang };
