@@ -5,12 +5,13 @@ import { createRoot } from "react-dom/client";
 import { expect, it, onTestFinished } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { Schemas as GrocerySchemas } from "../gen/concierge__groceryAndErrands.effect.vibe";
-import { App, createCompanionRuntime, primeCompanion } from "../src/App.tsx";
+import { App } from "../src/App.tsx";
 import { sentBy } from "../src/actors.auth.vibe";
 import {
   CallingMachine,
   CareCircleMachine,
   CompanionShell,
+  createCompanionRuntime,
   DeliveriesMachine,
   NotificationsMachine,
   PairingMachine,
@@ -20,6 +21,7 @@ import {
   VaultManagerMachine,
   type CompanionOptions,
 } from "../src/companion.vibe";
+import { primeCompanion } from "../src/useCompanion.ts";
 import { NOT_CONNECTED } from "../src/companionTypes.ts";
 import { EnclaveClient } from "../src/enclaveClient.vibe";
 import { createCompanionCryptoBackend, createCompanionNativeBridge } from "../src/nativePlugins.ts";

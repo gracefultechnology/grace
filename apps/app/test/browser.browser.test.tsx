@@ -354,7 +354,7 @@ it(`Enter a website and understand loading or failure (spec/app/browser.md, "Sto
   await offer(fallback);
   await expect.poll(() => ({ navigated: count("navigate"), openings: openings() })).toEqual({ navigated: before + 1, openings: [] });
 
-  const expectOpenFailed = async (url: string, error: unknown) => {
+  const expectOpenFailed = async (url: string, error: Error) => {
     opening = () => Promise.reject(error);
     await offer(url);
     await expect.poll(() => openings().map((o) => o.failed)).toEqual([true]);

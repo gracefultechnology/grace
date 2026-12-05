@@ -843,47 +843,6 @@ function isPreSubmitQuestion(after: RedactedPageSummary, preHeading: string): bo
   return prior === "" || trimmed.toLowerCase() === prior.toLowerCase()
 }
 
-function isCommitmentOutcomeSettled(
-  after: RedactedPageSummary,
-  rawText: string,
-  pending: PendingCommitTarget,
-  preHeading: string,
-  preUrl: string,
-): boolean {
-  const visible = outcomeVisibleText(after, rawText)
-  if (failureOutcomePattern.test(visible)) return true
-  const headingTrimmed = after.primaryHeading.trim()
-  const hasRef = referencePattern.test(visible) || structuredCodePattern.test(visible)
-  if (hasRef && !headingTrimmed.endsWith("?")) return true
-  const headingChanged = headingTrimmed !== "" && !headingTrimmed.endsWith("?") &&
-    (preHeading.trim() === "" || headingTrimmed.toLowerCase() !== preHeading.trim().toLowerCase())
-  const urlChanged = preUrl !== "" && after.url !== preUrl
-  const docChanged = after.documentId !== pending.documentId
-  const hasPositive = scheduledOutcomePattern.test(visible) || positiveOutcomePattern.test(visible)
-  if (headingChanged && (hasPositive || urlChanged || docChanged)) return true
-  if ((urlChanged || docChanged) && hasPositive && !headingTrimmed.endsWith("?")) return true
-  return false
-}
-
-effect function waitForCommitmentOutcome(
-  deps: WalkthroughDeps,
-  pending: PendingCommitTarget,
-  preHeading: string,
-  preUrl: string,
-): (RedactedPageSummary | undefined)!! {
-  let latest = try observeCurrent(deps)
-  for (let attempt = 0; attempt < 14; attempt++) {
-    const raw = try Ref.get(deps.lastObservation)
-    if (latest !== undefined && isCommitmentOutcomeSettled(latest, raw?.result.text ?? "", pending, preHeading, preUrl)) {
-      return latest
-    }
-    try sleep("150 millis")
-    const next = try observeCurrent(deps)
-    if (next !== undefined) latest = next
-  }
-  return latest
-}
-
 function stripDuplicateReference(text: string, reference: string): string {
   const ref = reference.trim()
   if (ref === "" || !text.includes(ref)) return text

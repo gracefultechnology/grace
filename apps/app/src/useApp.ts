@@ -1,6 +1,6 @@
 // spec/app/mailboxes.md, "Each account’s state is read from its own mailbox and never stored twice"; spec/app/wake.md, "Settings and the sleep screen say when wake detection is unavailable"
 import { Duration, Effect, type Exit, type ManagedRuntime, Option, Stream, SubscriptionRef } from "effect";
-import { createContext, createElement, type ReactNode, use, useMemo, useState, useSyncExternalStore } from "react";
+import { type ComponentProps, createContext, createElement, type ReactNode, use, useMemo, useState, useSyncExternalStore } from "react";
 import type { Accounts as AccountsState, Event as AccountEvent } from "../gen/app__accounts.ts";
 import { Machine as Accounts } from "../gen/app__accounts.effect.vibe";
 import { useMachine as useAccountsMachine } from "../gen/app__accounts.react.ts";
@@ -883,7 +883,7 @@ export function useCarePlatformSelector<T>(
   return useStoreSelector(carePlatformStoreFor(useRuntime()), select, equals);
 }
 
-export type Covered = Pick<import("react").ComponentProps<"div">, "inert" | "aria-hidden">;
+export type Covered = Pick<ComponentProps<"div">, "inert" | "aria-hidden">;
 
 export const selectOnline = (w: { device: { connectivity: string } } | undefined) => w?.device.connectivity === "Online";
 

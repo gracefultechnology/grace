@@ -672,6 +672,7 @@ it('See a due reminder (spec/app/calendarView.md, "Story: See a due reminder and
   await expect.element(reminded("Tea with Joan")).toBeVisible();
   await expect.element(page.getByText("Not connected to the internet")).not.toBeInTheDocument();
   await reach(true);
+  await expect.element(page.getByText("Back online. Grace can talk again.")).toBeVisible();
   await expireToast("NoOffer");
   await expect.element(reminded("Tea with Joan")).toBeVisible();
   await click("See details");

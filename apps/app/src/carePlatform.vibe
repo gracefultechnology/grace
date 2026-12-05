@@ -43,7 +43,7 @@ import { Machine as SavedDetailsMachine, machine as savedDetailsMachine, type Sa
 import { Machine as VideosMachine, machine as videosMachine, type Show, type Videos } from "../gen/app__videos.effect.vibe"
 import { sentBy } from "./actors.auth.vibe"
 import { benefitsAndMemoryHandlers, circleHandlers, conciergeHandlers, mediaHandlers } from "./care/domains.vibe"
-import type { CarePlatformSnapshot, CareServiceSurface, RefreshCare, RunCareEffect } from "./care/model.vibe"
+import type { CarePlatformSnapshot, CareServiceSurface, RunCareEffect } from "./care/model.vibe"
 import { tabletConciergeProviders } from "./care/providers.vibe"
 import { defaultTabletReminders, type NewReminderInput, type TabletReminder } from "./care/reminders.ts"
 import { type RemoteHelpRequest, remoteHandlers, wireWorkspaceAndKillListeners } from "./care/remote.vibe"
@@ -239,6 +239,7 @@ effect function seedTabletDefaults(
   rides.configureRides(5000, false, "Standard", "MobilePhone", conciergeSentBy("PrimaryCaregiver")) catch () => undefined
   grocery.setUpStore("Groceries", conciergeSentBy("PrimaryCaregiver")) catch () => undefined
   grocery.setUpStore("Meals", conciergeSentBy("PrimaryCaregiver")) catch () => undefined
+  homeServices.setUpServices("Home address on file", conciergeSentBy("PrimaryCaregiver")) catch () => undefined
   medications.addMedicine({
     householdId: "tablet-household",
     medId: "lisinopril-10mg",
@@ -330,6 +331,7 @@ const carePlatformFromServices = (privacy: PrivateViewPlugin | undefined, bounda
     const circleDomain = circleHandlers(circle, remote, benefits, homeServices, enclave, scope, run)
     try wireWorkspaceAndKillListeners(remote, activeSurface, gate, scope, privacy, enclave, refresh, boundary.remoteRequests ?? Stream.empty)
     try circleDomain.syncCircleToCalling()
+    try refresh()
 
     return {
       changes: SubscriptionRef.changes(stateRef),

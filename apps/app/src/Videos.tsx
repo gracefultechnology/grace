@@ -72,7 +72,7 @@ export function Videos({ onClose, ...cover }: Covered & { onClose: () => void })
             </Panel>
           ) : (
             <Panel className="flex flex-col gap-5 p-6">
-              <div className="flex min-h-[260px] flex-col items-center justify-center gap-3 rounded-row bg-surface-soft p-6 text-center">
+              <div className="flex min-h-[260px] flex-col items-center justify-center gap-3 rounded-row bg-surface-subtle p-6 text-center">
                 <Clapperboard size={48} strokeWidth={1.8} className="text-primary" aria-hidden />
                 <PageHeading level="title">{title}</PageHeading>
                 <PageText tone="secondary">

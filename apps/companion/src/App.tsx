@@ -2,12 +2,9 @@
 import { CompanionTabBar, RetryNotice, Spinner } from "@repo/ui";
 import { Component, Suspense, lazy, useState, type ReactNode } from "react";
 import { tabRoute, type CompanionTab } from "../gen/companion.ts";
-import { createCompanionRuntime } from "./companion.vibe";
 import { CallOverlay } from "./sheets/CallOverlay.tsx";
 import { TodayTab } from "./tabs/TodayTab.tsx";
-import { CompanionContext, primeCompanion, type PrimedCompanion } from "./useCompanion.ts";
-
-export { createCompanionRuntime, primeCompanion };
+import { CompanionContext, type PrimedCompanion } from "./useCompanion.ts";
 
 export interface AppProps {
   readonly companion: PrimedCompanion;

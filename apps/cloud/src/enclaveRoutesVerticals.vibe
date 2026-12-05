@@ -792,7 +792,7 @@ export effect function handleConciergeHumanDeskPost(request: Request, db: Enclav
       const desk = try HumanDeskService
       return effect {
         let result: unknown
-        let next = current
+        let next: typeof current
         if (body.action === "claimEscalatedTicket" || body.action === "requestPasswordVaultAccess" || body.action === "closeTicket") {
           if (agentBy === undefined) {
             return try denyDeskRole()

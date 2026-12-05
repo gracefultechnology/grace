@@ -42,7 +42,7 @@ function LiveCallStage({
 
   return (
     <div className="flex flex-col gap-4">
-      <Panel className="flex flex-col gap-5 bg-surface-soft p-6">
+      <Panel className="flex flex-col gap-5 bg-surface-subtle p-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <SignalBadge tone="ok" size="sm">On call</SignalBadge>

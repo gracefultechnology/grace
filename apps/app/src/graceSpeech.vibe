@@ -232,6 +232,57 @@ effect function submitSpokenTurn(workspace: Workspaces.Shape, passwords: Passwor
   try turns.hear(input)
 }
 
+type SpeakingProgress = { token: number; receivedAudio: boolean; text: string; complete: boolean }
+
+effect function trackSpokenProgress(
+  speaker: ReturnType<typeof gracePlayback>,
+  currentSpeaking: () => SpeakingProgress | null,
+  spoken: SubscriptionRef.SubscriptionRef<Spoken>,
+) {
+  let shown: Spoken = undefined
+  try fork.scoped Effect.forever(effect {
+    try Effect.sleep("150 millis")
+    const now = currentSpeaking()
+    const { played, total } = try Effect.try(() => speaker.progress())
+    const expected = now === null ? 0 : now.complete ? total : Math.max(total, now.text.length / charsPerSecond)
+    const next: Spoken = now === null || !now.receivedAudio ? undefined : { token: now.token, fraction: expected > 0 ? Math.min(1, played / expected) : 0 }
+    if (next?.token === shown?.token && Math.abs((next?.fraction ?? 0) - (shown?.fraction ?? 0)) < 0.01) return
+    shown = next
+    try SubscriptionRef.set(spoken, next)
+  })
+}
+
+effect function setUpWakeWithNotice(
+  wake: WakePort | undefined,
+  wakeStatus: SubscriptionRef.SubscriptionRef<WakeStatus>,
+  opening: Semaphore.Semaphore,
+  updateWakeStatus: (value: unknown) => void!!,
+  syncWake: () => void!!,
+  acknowledged?: VoiceNotice,
+) {
+  if (!wake || !(try SubscriptionRef.get(wakeStatus)).available) return undefined
+  if (!(try wakeDisclosed())) {
+    if (acknowledged?.use !== "wake") return { use: "wake" as const, scope: undefined }
+    const saved = Effect.try(() => { webView.window.localStorage.setItem(wakeDisclosureKey, voiceDisclosure); return true }) catch () => false
+    if (!saved) return { use: "wake" as const, scope: undefined }
+  }
+  const value = tryPromise(() => wake.requestPermission()) catch () => undefined
+  try opening.withPermits(1)(effect {
+    try updateWakeStatus(value)
+    try syncWake()
+  })
+  return undefined
+}
+
+effect function sendTtsPhrases(socket: WebSocket, token: number, text: string) {
+  const output = phrases(text)
+  const id = String(token)
+  try wire(socket, { t: "prepare", id })
+  for (const chunk of output) try wire(socket, { t: "tts", id, text: chunk, flush: true })
+  try wire(socket, { t: "finish", id })
+  return { token, receivedAudio: false, text, complete: false }
+}
+
 effect function runSpeech(native: boolean, workspace: Workspaces.Shape, mic: Ref.Ref<VoiceCapture | null>, currentMic: () => VoiceCapture | null, heardIn: Ref.Ref<number | null>, heard: SubscriptionRef.SubscriptionRef<Heard>, said: Ref.Ref<Heard>, connected: SpeechReadiness, spoken: SubscriptionRef.SubscriptionRef<Spoken>, openingCapture: OpeningCapture, wake?: WakePort) {
   const passwords = try Passwords
   const care = try CarePlatform
@@ -277,17 +328,7 @@ effect function runSpeech(native: boolean, workspace: Workspaces.Shape, mic: Ref
   let speaking: { token: number; receivedAudio: boolean; text: string; complete: boolean } | null = null
   let justSaid: { text: string; until: number } | null = null
   let echoOf: string | null = null
-  let shown: Spoken = undefined
-  try fork.scoped Effect.forever(effect {
-    try Effect.sleep("150 millis")
-    const now = speaking
-    const { played, total } = try Effect.try(() => speaker.progress())
-    const expected = now === null ? 0 : now.complete ? total : Math.max(total, now.text.length / charsPerSecond)
-    const next: Spoken = now === null || !now.receivedAudio ? undefined : { token: now.token, fraction: expected > 0 ? Math.min(1, played / expected) : 0 }
-    if (next?.token === shown?.token && Math.abs((next?.fraction ?? 0) - (shown?.fraction ?? 0)) < 0.01) return
-    shown = next
-    try SubscriptionRef.set(spoken, next)
-  })
+  try trackSpokenProgress(speaker, () => speaking, spoken)
   let paused = false
   let finishedToken: number | null = null
   let sendingGeneration: number | null = null
@@ -341,14 +382,8 @@ effect function runSpeech(native: boolean, workspace: Workspaces.Shape, mic: Ref
     if (conversation.turn !== "Speaking" || speaking?.token === conversation.generation || finishedToken === conversation.generation) return
     try stopPlayback()
     const last = conversation.messages.at(-1)
-    if (last?.author !== "GraceMessage") return
-    const output = phrases(last.text)
-    if (output.length === 0) return
-    speaking = { token: conversation.generation, receivedAudio: false, text: last.text, complete: false }
-    const id = String(speaking.token)
-    try wire(socket, { t: "prepare", id })
-    for (const text of output) try wire(socket, { t: "tts", id, text, flush: true })
-    try wire(socket, { t: "finish", id })
+    if (last?.author !== "GraceMessage" || phrases(last.text).length === 0) return
+    speaking = try sendTtsPhrases(socket, conversation.generation, last.text)
   }
 
   try Stream.runForEach(frames, effect (frame) => {
@@ -967,19 +1002,6 @@ export const graceSpeech = (native: boolean, wake?: WakePort) => Layer.effect(Sp
   return {
     wakeStatus, heard, spoken,
     talk: (acknowledged) => listen(acknowledged),
-    setUpWake: (acknowledged) => effect {
-      if (!wake || !(try SubscriptionRef.get(wakeStatus)).available) return undefined
-      if (!(try wakeDisclosed())) {
-        if (acknowledged?.use !== "wake") return { use: "wake", scope: undefined }
-        const saved = Effect.try(() => { webView.window.localStorage.setItem(wakeDisclosureKey, voiceDisclosure); return true }) catch () => false
-        if (!saved) return { use: "wake", scope: undefined }
-      }
-      const value = tryPromise(() => wake.requestPermission()) catch () => undefined
-      try opening.withPermits(1)(effect {
-        try updateWakeStatus(value)
-        try syncWake()
-      })
-      return undefined
-    },
+    setUpWake: (acknowledged) => setUpWakeWithNotice(wake, wakeStatus, opening, updateWakeStatus, syncWake, acknowledged),
   }
 })
