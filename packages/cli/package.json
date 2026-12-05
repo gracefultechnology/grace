@@ -14,7 +14,9 @@
   "devDependencies": {
     "@types/node": "catalog:",
     "typescript": "catalog:",
+    "uqr": "catalog:",
     "vibestack": "workspace:*",
+    "vite": "catalog:",
     "vitest": "catalog:"
   }
 }

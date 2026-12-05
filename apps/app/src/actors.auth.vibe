@@ -6,6 +6,7 @@ import type { MailActor } from "../gen/app__email.effect.vibe"
 import type { FileActor } from "../gen/app__files.effect.vibe"
 import type { NetworkActor } from "../gen/app__network.effect.vibe"
 import type { NoticeActor } from "../gen/app__notices.effect.vibe"
+import type { PreferenceActor } from "../gen/app__preferences.effect.vibe"
 import type { ProposalActor } from "../gen/app__proposal.effect.vibe"
 import type { TaskActor } from "../gen/app__task.effect.vibe"
 import type { WebsiteActor } from "../gen/app__websiteRequests.effect.vibe"
@@ -17,6 +18,7 @@ type AppActor =
   | MailActor
   | NetworkActor
   | NoticeActor
+  | PreferenceActor
   | ProposalActor
   | TaskActor
   | VaultActor

@@ -1,8 +1,9 @@
 // spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/conversation.md, "Responses have a written equivalent and only current callbacks change the turn"; spec/app/conversation.md, "Detected private content is removed before the conversation continues"; spec/app/conversation.md, "Offline, every failure is told as no internet"
+import type { SentBy } from "../gen/_machine.ts"
 import { privateNotice } from "../gen/app__conversation.effect.vibe"
 import { audible } from "../gen/app__preferences.effect.vibe"
 import { fromPerson } from "../gen/app__request.effect.vibe"
-import { Machine as Workspaces, enabled, privateSurfaceActive, replyControlContext, step, type Event, type ReplyControlContext } from "../gen/app__workspace.effect.vibe"
+import { Machine as Workspaces, enabled, privateSurfaceActive, replyControlContext, step, type admits as workspaceAdmits, type Event, type ReplyControlContext } from "../gen/app__workspace.effect.vibe"
 import { Agent } from "./agent.vibe"
 import type { EmbeddedAgent } from "./agentPlugin.ts"
 import { agentTextLimit, personSays, tabletShows, turnText } from "./agentTurn.ts"
@@ -30,6 +31,8 @@ type BridgeEvent = { kind: "data" | "end"; payload: unknown }
 type DecodedEvent = { kind: "data"; value: typeof StreamData.Type } | { kind: "end"; value: typeof StreamEnd.Type }
 
 error TurnUnavailable
+
+type HostWorkspaceEvent = SentBy<Event, typeof workspaceAdmits, "Host">
 
 const turnTimeout = "60 seconds"
 
@@ -102,6 +105,10 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
   const opened = try Ref.make<{ conversation: typeof Creation.Type.data.conversation; messages: number } | undefined>(undefined)
   const openingOffers = try makeOpeningOffers(workspace, agent, setup)
 
+  effect function sendHostEvent(event: HostWorkspaceEvent) {
+    workspace.send(event, sentBy("Host")) catch () => undefined
+  }
+
   effect function setReady(raw: unknown) {
     const status = Schema.decodeUnknownEffect(Status)(raw) catch () => undefined
     const ready = status?.state === "running"
@@ -109,7 +116,7 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
     const { device } = try workspace.get()
     if (device.reasoningAvailable !== ready) {
       const availability = { connection: device.connectivity, reasoning: ready, microphone: device.microphoneAllowed, observation: device.observationAllowed }
-      workspace.send({ type: "setAvailability", availability }, sentBy("Host")) catch () => undefined
+      try sendHostEvent({ type: "setAvailability", availability })
     }
   }
 
@@ -186,8 +193,8 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
             review.generation === token && review.workVersion === workVersion &&
             review.request.owner === guidedOwner(guidedAuthority(try setup.get(), webView.window.location.hash), review.request.steps)
           const planReply = offered ? "Review the selected-item checks before starting." : "I can’t prepare that read plan on this tablet."
-          workspace.send({ type: "interact", input: { tag: "Respond", token, text: planReply,
-            isQuestion: false, answers: [], audible: false } }, sentBy("Host")) catch () => undefined
+          try sendHostEvent({ type: "interact", input: { tag: "Respond", token, text: planReply,
+            isQuestion: false, answers: [], audible: false } })
           return
         }
         const opening = reply.actions.filter(opensWebsite)
@@ -196,7 +203,7 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
           try openingOffers.offer(opening[0], token, source.origin, authority, shouldSpeak)
           return
         }
-        const response: Event = { type: "interact", input: { tag: "Respond", token, text: safe,
+        const response: HostWorkspaceEvent = { type: "interact", input: { tag: "Respond", token, text: safe,
           isQuestion: reply.isQuestion, answers: choicesSafe ? [...reply.answers] : [], audible: shouldSpeak } }
         if (safe === reply.text && scene.assistant.workVersion === before.assistant.workVersion &&
             sameContext(replyControlContext(before), request.context) && enabled(before, response, "Host")) {
@@ -209,7 +216,7 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
       try Ref.set(opened, undefined)
       const now = try workspace.get()
       const text = now.device.connectivity === "Online" ? "Grace couldn’t answer just now. Please try again." : noInternetText(now)
-      workspace.send({ type: "interact", input: { tag: "ServiceFailure", token, text } }, sentBy("Host")) catch () => undefined
+      try sendHostEvent({ type: "interact", input: { tag: "ServiceFailure", token, text } })
     }
   })))
 })
