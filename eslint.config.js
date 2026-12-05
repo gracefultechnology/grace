@@ -51,7 +51,7 @@ export default vibestackConfig({
           { type: "package", pattern: ["packages/*", "apps/*"], capture: ["name"] },
           { type: "studio", pattern: "vibestack/studio" },
           { type: "tool", pattern: "vibestack" },
-          { type: "emulators", pattern: "emulators" },
+          { type: "emulators", pattern: "emulators/**", partialMatch: false },
         ],
       },
       rules: {
