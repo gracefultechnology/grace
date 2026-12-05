@@ -1,0 +1,13 @@
+// spec/concierge/medicationsAndRefills.md, "Story: Keep the list of medicines and look up labels without identity"
+import { declassifyToOpenFdaQuery, type SecretOpenFdaApiKey } from "../../gen/concierge__medicationsAndRefills.effect.vibe"
+import { type FetchedDrugLabel, type RxNormOpenFdaOptions, fetchRxNormOpenFdaLabel } from "../providerHttp.ts"
+
+export function queryRxNormOpenFdaLabel(
+  rxcui: string,
+  apiKey: SecretOpenFdaApiKey | undefined,
+  options?: Omit<RxNormOpenFdaOptions, "openFdaApiKey">,
+): Promise<FetchedDrugLabel> {
+  return apiKey === undefined
+    ? fetchRxNormOpenFdaLabel(rxcui, options)
+    : fetchRxNormOpenFdaLabel(rxcui, { ...options, openFdaApiKey: declassifyToOpenFdaQuery(apiKey) })
+}

@@ -31,11 +31,12 @@ import {
   statusOf,
 } from "@repo/shared"
 import type { FactProposal } from "../../gen/app__memory.effect.vibe"
-import type { Machine as MusicMachine, Station } from "../../gen/app__music.effect.vibe"
+import { Schemas as MusicSchemas, type Machine as MusicMachine, type Station, type ValidStations } from "../../gen/app__music.effect.vibe"
 import type { Machine as SavedDetailsMachine } from "../../gen/app__savedDetails.effect.vibe"
 import type { Machine as VideosMachine } from "../../gen/app__videos.effect.vibe"
 import { sentBy } from "../actors.auth.vibe"
 import type { EnclaveSyncClient } from "../enclaveClient.vibe"
+import { recordMusicReceipt, recordVideosReceipt } from "../receipts.vibe"
 import type { RunCareEffect } from "./model.vibe"
 import { maxReminderSnoozes, type NewReminderInput, type TabletReminder } from "./reminders.ts"
 
@@ -142,7 +143,8 @@ export function mediaHandlers(
 ) {
   return {
     playMusic: (stationId: string) => run(effect () => {
-      try music.send({ type: "play", id: stationId }, sentBy("Listener"))
+      const proven = try music.send({ type: "play", id: stationId }, sentBy("Listener"))
+      try recordMusicReceipt("play-music", proven)
       try music.send({ type: "reportPlaying" }, sentBy("MusicPlayer"))
       videos.send({ type: "observeRadio", playing: true }, sentBy("VideoHost")) catch () => undefined
     }, "Couldn’t start that radio station"),
@@ -164,12 +166,15 @@ export function mediaHandlers(
       try music.send({ type: "reportRadioList", reached: true }, sentBy("MusicHost"))
     }, "Couldn’t reach the radio list"),
     chooseStations: (stations: readonly Station[]) => run(effect () => {
-      try music.send({ type: "chooseStations", stations: [...stations] }, sentBy("MusicHost"))
+      const checked: ValidStations = try Schema.decodeUnknownEffect(MusicSchemas.ValidStations)([...stations])
+      const proven = try music.send({ type: "chooseStations", stations: checked }, sentBy("MusicHost"))
+      try recordMusicReceipt("choose-stations", proven)
     }, "Couldn’t update stations"),
     playVideo: (id: string) => run(effect () => {
       const m = try music.get()
       if (!m.videoPlaying) music.send({ type: "observeVideo", playing: true }, sentBy("MusicHost")) catch () => undefined
-      try videos.send({ type: "playVideo", id }, sentBy("Viewer"))
+      const proven = try videos.send({ type: "playVideo", id }, sentBy("Viewer"))
+      try recordVideosReceipt("play-video", proven)
       try videos.send({ type: "reportVideoPlaying" }, sentBy("VideoPlayer"))
     }, "Couldn’t play that video right now"),
     pauseVideo: () => run(effect () => {
@@ -194,7 +199,8 @@ export function mediaHandlers(
       if (m.videoPlaying) music.send({ type: "observeVideo", playing: false }, sentBy("MusicHost")) catch () => undefined
     }, "No video is open"),
     setVideoCaptions: (captions: boolean) => run(effect () => {
-      try videos.send({ type: "setCaptions", captions }, sentBy("Viewer"))
+      const proven = try videos.send({ type: "setCaptions", captions }, sentBy("Viewer"))
+      try recordVideosReceipt("set-video-captions", proven)
     }, "Couldn’t change captions"),
   }
 }

@@ -1,6 +1,6 @@
 // spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"
 import { Store, parseStoreLocation, storeLayer } from "@elizaos/cloud-worker"
-import { createHttpCryptoShredPort } from "./cryptoShredPort.ts"
+import { createHttpCryptoShredPort } from "./enclave/cryptoShred.egress.vibe"
 import type { EnclaveDependencies } from "./enclaveRoutes.vibe"
 import type { CryptoShredPort } from "./enclaveRoutesShared.vibe"
 import { EnclaveServerEnvSchema, type EnclaveDbClient, type EnclaveDbQueryable, type EnclaveEnv } from "./enclaveSchemas.ts"

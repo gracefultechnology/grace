@@ -1,6 +1,7 @@
 // spec/companion/vaultManager.md, "Only the primary caregiver changes a document's two switches, only while unlocked, and Grace never uses a document that holds a secret or whose words nobody checked"
 import { canSetDocumentSwitches, type Machine } from "../../gen/companion__vaultManager.effect.vibe"
 import { PRIMARY_ROLES, type HouseholdSession } from "../companionTypes.ts"
+import { recordVaultManagerReceipt } from "../receipts.vibe"
 import { actorFor, ensureAllowed } from "./session.vibe"
 
 interface DocumentSwitchesInput {
@@ -17,7 +18,8 @@ export function makeDocumentActions(session: HouseholdSession, vault: Machine.Sh
         canSetDocumentSwitches(try vault.get(), input.docId, input.familyCanSee, input.graceCanUse, by),
         "Unlock with Face ID to change who sees this document.",
       )
-      try vault.send({ type: "setDocumentSwitches", ...input }, by)
+      const proven = try vault.send({ type: "setDocumentSwitches", ...input }, by)
+      try recordVaultManagerReceipt("set-document-switches", proven)
     },
   }
 }

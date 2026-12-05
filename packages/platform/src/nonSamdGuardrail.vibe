@@ -23,6 +23,7 @@ import {
   classifyHealthQuery,
   classifyProposedOutput,
 } from "./nonSamdClassifier.ts"
+import { recordNonSamdReceipt } from "./receipts.vibe"
 
 export {
   type EscalationTarget,
@@ -81,6 +82,7 @@ export const nonSamdGuardrailFromMachine = Layer.effect(NonSamdGuardrailService,
         const needsEscalation = isClinicalQuery(query.topic) || isUrgentTopic(query.topic)
         if (!outputCheck.allowed && outputCheck.forbiddenKind !== undefined) {
           const blockedStep = try guard.send<Event>({ type: "blockForbiddenOutput", outputKind: outputCheck.forbiddenKind }, req.by)
+          try recordNonSamdReceipt("non-samd-block", blockedStep)
           if (needsEscalation) {
             const escalatedStep = try guard.send<Event>({ type: "escalateClinicalQuery", topic: query.topic }, req.by)
             return {
@@ -101,11 +103,15 @@ export const nonSamdGuardrailFromMachine = Layer.effect(NonSamdGuardrailService,
       })
     },
     effect exportB2bQuestionnaire(req: B2bQuestionnaireExportRequest) {
-      return try serial.withPermits(1)(guard.send<Event>({
-        type: "exportB2bQuestionnaire",
-        questionnaireId: req.questionnaireId.trim(),
-        requestedScored: req.requestedScored,
-      }, req.by))
+      return try serial.withPermits(1)(effect {
+        const proven = try guard.send<Event>({
+          type: "exportB2bQuestionnaire",
+          questionnaireId: req.questionnaireId.trim(),
+          requestedScored: req.requestedScored,
+        }, req.by)
+        try recordNonSamdReceipt("non-samd-b2b-export", proven)
+        return proven
+      })
     },
   }
 })

@@ -135,8 +135,13 @@
         "emulators/index.ts",
         "emulators/rxnorm-openfda.ts"
       ],
-      "status": "unverified",
-      "contractHash": "a5aa5497727001d6710aacae3f8633a592c310c48dc3a4788dd7bb709df1d08c",
+      "status": "verified",
+      "contractHash": "4022d52bc6ad7d72676fc0104fb333077de3fcd1a52234c9533878d9df55dc3b",
+      "verifiedAt": "2026-12-05T10:25:02.852Z",
+      "verifiedEndpoints": [
+        "GET /drug/label.json"
+      ],
+      "capturesDir": "../../../../../../../tmp/grace-emu-n5-LTs4CR",
       "notes": "Default openFDA base URL constant covered by rxnorm-openfda emulator."
     },
     {
@@ -149,8 +154,13 @@
         "emulators/index.ts",
         "emulators/rxnorm-openfda.ts"
       ],
-      "status": "unverified",
-      "contractHash": "a5aa5497727001d6710aacae3f8633a592c310c48dc3a4788dd7bb709df1d08c",
+      "status": "verified",
+      "contractHash": "4022d52bc6ad7d72676fc0104fb333077de3fcd1a52234c9533878d9df55dc3b",
+      "verifiedAt": "2026-12-05T10:25:01.973Z",
+      "verifiedEndpoints": [
+        "GET /REST/rxcui/314076/properties.json"
+      ],
+      "capturesDir": "../../../../../../../tmp/grace-emu-n5-LTs4CR",
       "notes": "Default RxNav base URL constant covered by rxnorm-openfda emulator."
     },
     {
@@ -182,8 +192,13 @@
         "emulators/index.ts",
         "emulators/rxnorm-openfda.ts"
       ],
-      "status": "unverified",
-      "contractHash": "a5aa5497727001d6710aacae3f8633a592c310c48dc3a4788dd7bb709df1d08c",
+      "status": "verified",
+      "contractHash": "4022d52bc6ad7d72676fc0104fb333077de3fcd1a52234c9533878d9df55dc3b",
+      "verifiedAt": "2026-12-05T10:25:02.850Z",
+      "verifiedEndpoints": [
+        "GET /drug/label.json"
+      ],
+      "capturesDir": "../../../../../../../tmp/grace-emu-n5-LTs4CR",
       "notes": "Deterministic FDA host alias covered by rxnorm-openfda emulator."
     },
     {
@@ -226,7 +241,7 @@
         "emulators/index.ts"
       ],
       "status": "unverified",
-      "contractHash": "56f22e92185bafe2c21baa1a70eded6dbca86c0133290eb6374f4d575604bfb7",
+      "contractHash": "1278c4d87fcffc7f1d056bd3c6c416a0dc43e59d1218d7cd00d37ff6d7c02729",
       "notes": "Stateful Grace Cloud Zone-1 HIPAA Enclave emulator covering all /api/product/enclave/* routes, Grace Cloud auth, Cloudflare edge rejection, WORM audit chain, Pass 6 circle, calling, benefits, concierge verticals, companion sync, and KMS/S3 crypto-shredding."
     },
     {
@@ -325,8 +340,13 @@
         "emulators/index.ts",
         "emulators/rxnorm-openfda.ts"
       ],
-      "status": "unverified",
-      "contractHash": "a5aa5497727001d6710aacae3f8633a592c310c48dc3a4788dd7bb709df1d08c",
+      "status": "verified",
+      "contractHash": "4022d52bc6ad7d72676fc0104fb333077de3fcd1a52234c9533878d9df55dc3b",
+      "verifiedAt": "2026-12-05T10:25:01.971Z",
+      "verifiedEndpoints": [
+        "GET /REST/rxcui/314076/properties.json"
+      ],
+      "capturesDir": "../../../../../../../tmp/grace-emu-n5-LTs4CR",
       "notes": "Deterministic NIH RxNav host alias covered by rxnorm-openfda emulator."
     },
     {
@@ -369,8 +389,13 @@
         "emulators/index.ts",
         "emulators/rxnorm-openfda.ts"
       ],
-      "status": "unverified",
-      "contractHash": "a5aa5497727001d6710aacae3f8633a592c310c48dc3a4788dd7bb709df1d08c",
+      "status": "verified",
+      "contractHash": "4022d52bc6ad7d72676fc0104fb333077de3fcd1a52234c9533878d9df55dc3b",
+      "verifiedAt": "2026-12-05T10:25:02.847Z",
+      "verifiedEndpoints": [
+        "GET /drug/label.json"
+      ],
+      "capturesDir": "../../../../../../../tmp/grace-emu-n5-LTs4CR",
       "notes": "Deterministic openFDA /drug/label.json monograph lookup emulator."
     },
     {
@@ -411,8 +436,13 @@
         "emulators/index.ts",
         "emulators/rxnorm-openfda.ts"
       ],
-      "status": "unverified",
-      "contractHash": "a5aa5497727001d6710aacae3f8633a592c310c48dc3a4788dd7bb709df1d08c",
+      "status": "verified",
+      "contractHash": "4022d52bc6ad7d72676fc0104fb333077de3fcd1a52234c9533878d9df55dc3b",
+      "verifiedAt": "2026-12-05T10:25:01.962Z",
+      "verifiedEndpoints": [
+        "GET /REST/rxcui/314076/properties.json"
+      ],
+      "capturesDir": "../../../../../../../tmp/grace-emu-n5-LTs4CR",
       "notes": "Deterministic NLM RxNav /REST/rxcui/:rxcui/properties.json drug lookup emulator."
     },
     {

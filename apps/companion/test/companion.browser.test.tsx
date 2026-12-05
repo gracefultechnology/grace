@@ -4,6 +4,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, onTestFinished } from "vitest";
 import { page, userEvent } from "vitest/browser";
+import { Schemas as CompanionSchemas } from "../gen/companion.effect.vibe";
 import { Schemas as GrocerySchemas } from "../gen/concierge__groceryAndErrands.effect.vibe";
 import { App } from "../src/App.tsx";
 import { sentBy } from "../src/actors.auth.vibe";
@@ -52,7 +53,13 @@ const acceptingEnclave = Layer.succeed(EnclaveClient, {
       code,
       invitedBy: "Susan",
       firstName: "Margaret",
-      grants: { call: true, screen: true, help: true, calendar: true, alerts: true },
+      grants: Schema.decodeUnknownSync(CompanionSchemas.ValidGrants)({
+        call: true,
+        screen: true,
+        help: true,
+        calendar: true,
+        alerts: true,
+      }),
     }),
   syncPairing: () => Effect.void,
   fetchDigest: () => Effect.succeed({ seniorName: "Margaret", online: true, batteryPct: 88 }),

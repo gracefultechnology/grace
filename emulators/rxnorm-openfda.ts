@@ -75,7 +75,11 @@ export async function createRxNormOpenFdaEmulator(
           properties: {
             rxcui: drug.rxcui,
             name: drug.genericName,
+            synonym: "",
             tty: "SCD",
+            language: "ENG",
+            suppress: "N",
+            umlscui: "",
           },
         });
         return;
@@ -92,9 +96,19 @@ export async function createRxNormOpenFdaEmulator(
           return;
         }
         sendJson(res, 200, {
-          meta: { results: { limit: 1, skip: 0, total: 1 } },
+          meta: {
+            disclaimer: "Do not rely on openFDA to make decisions regarding medical care.",
+            terms: "https://open.fda.gov/terms/",
+            license: "https://open.fda.gov/license/",
+            last_updated: "2026-01-01",
+            results: { limit: 1, skip: 0, total: 1 },
+          },
           results: [
             {
+              id: `emu-spl-${drug.rxcui}`,
+              set_id: `emu-set-${drug.rxcui}`,
+              version: "1",
+              effective_time: "20260101",
               openfda: {
                 rxcui: [drug.rxcui],
                 generic_name: [drug.genericName],

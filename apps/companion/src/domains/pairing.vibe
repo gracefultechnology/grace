@@ -9,7 +9,9 @@ import {
   canRemoveThisPhone,
   canSkipNotifications,
   canSkipPhoto,
+  validGrants,
   type Machine as PairingMachine,
+  type ValidGrants,
 } from "../../gen/companion.effect.vibe"
 import {
   canChooseCallsHer,
@@ -19,6 +21,7 @@ import {
 import { sentBy } from "../actors.auth.vibe"
 import { ALL_CAREGIVER_ROLES, memberIdForRole, type HouseholdSession } from "../companionTypes.ts"
 import type { EnclaveClient } from "../enclaveClient.vibe"
+import { recordPairingReceipt } from "../receipts.vibe"
 import { actorFor, ensureAllowed } from "./session.vibe"
 
 effect function syncCallsHerIfGiven(
@@ -48,9 +51,11 @@ export function makePairingActions(
       const trimmed = code.trim()
       try ensureAllowed(trimmed !== "", "Enter the invite code from her tablet or message.")
       const invite = try enclave.lookupInvite(trimmed)
+      const grants: ValidGrants = invite.grants
+      try ensureAllowed(validGrants(grants), "This invite couldn't be opened.")
       const current = try pairing.get()
       try ensureAllowed(
-        canOpenInvite(current, invite.code, invite.invitedBy, invite.firstName, invite.grants, "EnclaveRelay"),
+        canOpenInvite(current, invite.code, invite.invitedBy, invite.firstName, grants, "EnclaveRelay"),
         "This invite couldn't be opened.",
       )
       try pairing.send(
@@ -59,7 +64,7 @@ export function makePairingActions(
           code: invite.code,
           inviter: invite.invitedBy,
           name: invite.firstName,
-          grants: invite.grants,
+          grants,
         },
         sentBy("EnclaveRelay"),
       )
@@ -68,7 +73,8 @@ export function makePairingActions(
       const current = try pairing.get()
       try ensureAllowed(canJoinCircle(current, "CaregiverTap"), "Open an invite first.")
       try enclave.syncPairing({ action: "joinCircle", inviteCode: current.inviteCode })
-      try pairing.send({ type: "joinCircle" }, sentBy("CaregiverTap"))
+      const proven = try pairing.send({ type: "joinCircle" }, sentBy("CaregiverTap"))
+      try recordPairingReceipt("join-circle", proven)
     },
     effect storeCallingPhoto(photoHash: string) {
       const trimmed = photoHash.trim()
@@ -119,7 +125,8 @@ export function makePairingActions(
       const current = try pairing.get()
       try ensureAllowed(canRemoveThisPhone(current, "CaregiverTap"), "This phone isn't paired yet.")
       try enclave.syncPairing({ action: "removeThisPhone", inviteCode: current.inviteCode })
-      try pairing.send({ type: "removeThisPhone" }, sentBy("CaregiverTap"))
+      const proven = try pairing.send({ type: "removeThisPhone" }, sentBy("CaregiverTap"))
+      try recordPairingReceipt("remove-phone", proven)
     },
   }
 }

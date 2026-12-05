@@ -1,7 +1,9 @@
 // spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/shared/careCircle.md, "Story: Invite and verify members of the senior's care circle"
 import { conciergeSentBy } from "@repo/concierge"
 import { type ZoneTwoVendor, platformSentBy } from "@repo/platform"
-import { type ActorRole, sentBy, timingSafeEqualStrings } from "@repo/shared"
+import { type ActorRole, sentBy } from "@repo/shared"
+import type { SecretCarrierWebhookSecret } from "../gen/cloud__enclave.effect.vibe"
+import { verifyCarrierWebhookSecret } from "./enclave/carrierAuth.egress.vibe"
 import {
   resolveBenefitsActor,
   resolveBillActor,
@@ -110,8 +112,13 @@ export function voiceEndSender(callerRole: ActorRole) {
   }
 }
 
-export function carrierSender(configuredSecret: string, presentedSecret: string) {
-  return configuredSecret.length > 0 && presentedSecret.length > 0 && timingSafeEqualStrings(configuredSecret, presentedSecret)
+export function carrierSender(
+  configuredSecret: SecretCarrierWebhookSecret | undefined,
+  presentedSecret: SecretCarrierWebhookSecret | undefined,
+) {
+  return configuredSecret !== undefined &&
+    presentedSecret !== undefined &&
+    verifyCarrierWebhookSecret(configuredSecret, presentedSecret)
     ? conciergeSentBy("CarrierSystem")
     : undefined
 }

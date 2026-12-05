@@ -30,6 +30,7 @@ import {
   phiEnclaveLive,
 } from "@repo/platform"
 import { type ActorRole, type AuditLogRejected } from "@repo/shared"
+import { Schemas as EnclaveSchemas } from "../gen/cloud__enclave.effect.vibe"
 import { calleeParty, carrierSender, conciergeAi, conciergeSender, voiceEndSender } from "./callers.auth.vibe"
 import {
   type EnclaveDependencies,
@@ -765,7 +766,13 @@ export effect function handleCarrierVoiceWebhook(
   db: EnclaveDbClient,
   householdId: string,
 ) {
-  const carrier = carrierSender(env.CARRIER_WEBHOOK_SECRET?.trim() ?? "", request.headers.get("x-grace-carrier-secret")?.trim() ?? "")
+  const configuredSecret = Option.getOrUndefined(
+    Schema.decodeUnknownOption(EnclaveSchemas.SecretCarrierWebhookSecret)(env.CARRIER_WEBHOOK_SECRET?.trim() ?? ""),
+  )
+  const presentedSecret = Option.getOrUndefined(
+    Schema.decodeUnknownOption(EnclaveSchemas.SecretCarrierWebhookSecret)(request.headers.get("x-grace-carrier-secret")?.trim() ?? ""),
+  )
+  const carrier = carrierSender(configuredSecret, presentedSecret)
   if (carrier === undefined) {
     return enclaveJson(401, { error: "carrier_authentication_required" })
   }

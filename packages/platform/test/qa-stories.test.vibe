@@ -1,0 +1,82 @@
+// spec/platform/zoneTwoBoundary.md, "Story: Scrub all outbound Zone-2 requests with a fail-closed per-vendor allowlist"; spec/platform/zoneTwoBoundary.md, "Story: Keep Stripe metadata strictly opaque and fail closed on unlisted fields"; spec/platform/deviceHardening.md, "Story: Verify platform attestation before issuing mTLS leases and block cleartext traffic"; spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/platform/nonSamdGuardrails.md, "Story: Restrict consumer AI health and wellness outputs to non-diagnostic, non-dosing boundaries"
+import { assert, it } from "@effect/vitest"
+import {
+  DeviceHardeningService,
+  deviceHardeningLive,
+  hasDetectedPhi,
+  sealPhiField,
+  verifyAttestationCheck,
+  zoneTwoAllowRules,
+} from "../src/index.vibe"
+import { sentBy } from "../src/actors.auth.vibe"
+import {
+  deviceHardeningDriverLayer,
+  nonSamdDriverLayer,
+  phiEnclaveDriverLayer,
+  receiveDeviceHardeningDriver,
+  receiveNonSamdDriver,
+  receivePhiEnclaveDriver,
+  receiveZoneTwoDriver,
+  zoneTwoDriverLayer,
+} from "../src/receipts.vibe"
+
+it.effect('ZoneTwoAllowRule instances and declassifyPhiDetected enforce non-PHI allowlists across all 6 vendors (spec/platform/zoneTwoBoundary.md, "Story: Scrub all outbound Zone-2 requests with a fail-closed per-vendor allowlist"; spec/platform/zoneTwoBoundary.md, "Story: Keep Stripe metadata strictly opaque and fail closed on unlisted fields")', () => effect {
+  const cleanPhi = sealPhiField("")
+  const dirtyPhi = sealPhiField("lisinopril_10mg")
+  try Effect.try(() => {
+    assert.strictEqual(zoneTwoAllowRules.length, 12)
+    assert.strictEqual(zoneTwoAllowRules.every((rule) => !rule.isPhi), true)
+    assert.strictEqual(hasDetectedPhi(cleanPhi), false)
+    assert.strictEqual(hasDetectedPhi(dirtyPhi), true)
+  })
+  provide zoneTwoDriverLayer {
+    const cleanStep = try receiveZoneTwoDriver(
+      { type: "dispatchZoneTwo", vendor: "StripeVendor", fieldKind: "OpaqueHouseholdIdField", publicValue: "hh_opaque_01", attachedPhi: "" },
+      "BillingBroker",
+    )
+    const blockedStep = try receiveZoneTwoDriver(
+      { type: "blockZoneTwo", vendor: "StripeVendor", fieldKind: "UnlistedCustomField", publicValue: "hh_opaque_01", attachedPhi: "" },
+      "BillingBroker",
+    )
+    try Effect.try(() => {
+      assert.strictEqual(cleanStep.receipts.length, 1)
+      assert.strictEqual(blockedStep.receipts.length, 1)
+    })
+  }
+})
+
+it.effect('ValidAttestation brand gates platform mTLS leases and files attestation-verified receipts (spec/platform/deviceHardening.md, "Story: Verify platform attestation before issuing mTLS leases and block cleartext traffic")', () => effect {
+  const validAosp = verifyAttestationCheck({ devPlatform: "AospGraceTablet", att: "AospKeyAttestAvbVerified", avbOk: true })
+  const invalidAosp = verifyAttestationCheck({ devPlatform: "AospGraceTablet", att: "AospKeyAttestAvbVerified", avbOk: false })
+  try Effect.try(() => {
+    assert.isDefined(validAosp)
+    assert.isUndefined(invalidAosp)
+  })
+  provide deviceHardeningLive() {
+    const dev = try DeviceHardeningService
+    const leased = try dev.issueAttestedLease({ att: "AospKeyAttestAvbVerified", avbOk: true, by: sentBy("EnclaveAttester") })
+    try Effect.try(() => assert.strictEqual(leased.state.mtlsLeaseActive, true))
+  }
+  provide deviceHardeningDriverLayer {
+    const leased = try receiveDeviceHardeningDriver({ type: "issueAttestedLease", att: "AospKeyAttestAvbVerified", avbOk: true }, "EnclaveAttester")
+    const wiped = try receiveDeviceHardeningDriver({ type: "destroyHardwareKeystore" }, "PrimaryAdmin")
+    try Effect.try(() => {
+      assert.strictEqual(leased.receipts.length, 1)
+      assert.strictEqual(wiped.receipts.length, 1)
+    })
+  }
+})
+
+it.effect('PHI enclave and non-SaMD drivers file receipts on PHI access and clinical output blocks (spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/platform/nonSamdGuardrails.md, "Story: Restrict consumer AI health and wellness outputs to non-diagnostic, non-dosing boundaries")', () => effect {
+  provide phiEnclaveDriverLayer {
+    const accessed = try receivePhiEnclaveDriver(
+      { type: "accessPhi", rlsHousehold: 1, kmsHousehold: 1, endpoint: "AwsBedrockZdr", baaExecuted: true },
+      "HouseholdMember",
+    )
+    try Effect.try(() => assert.strictEqual(accessed.receipts.length, 1))
+  }
+  provide nonSamdDriverLayer {
+    const blocked = try receiveNonSamdDriver({ type: "blockForbiddenOutput", outputKind: "ClinicalDiagnosisLabel" }, "GraceRuntime")
+    try Effect.try(() => assert.strictEqual(blocked.receipts.length, 1))
+  }
+})

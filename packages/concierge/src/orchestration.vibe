@@ -20,6 +20,7 @@ import {
   needsCaregiverApproval,
 } from "../gen/concierge__orchestration.effect.vibe"
 import { sendAuditedStep } from "./auditedMachine.vibe"
+import { recordOrchestrationReceipt } from "./receipts.vibe"
 
 export {
   OrchestrationRejected,
@@ -110,7 +111,15 @@ export const conciergeOrchestratorFromMachine = Layer.effect(
       return try sendAuditedStep(
         serial,
         audit,
-        () => taskMachine.send<OrchestrationEvent>(event, by),
+        () => effect {
+          const proven = try taskMachine.send<OrchestrationEvent>(event, by)
+          if (event.type === "submitApprovedTask") {
+            try recordOrchestrationReceipt("concierge-task-submit", proven)
+          } else if (event.type === "escalateToHuman") {
+            try recordOrchestrationReceipt("concierge-human-escalate", proven)
+          }
+          return proven
+        },
         () => ({ householdId, category, resultKind, actionCode, by: toAuditActor(by) }),
       )
     }

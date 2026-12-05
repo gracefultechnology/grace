@@ -33,6 +33,7 @@ import {
   requiresCoSign,
 } from "../gen/concierge__billPayGuardrails.effect.vibe"
 import { requireAuditHouseholdId, sendAuditedStep } from "./auditedMachine.vibe"
+import { recordBillPayReceipt } from "./receipts.vibe"
 import { deterministicIdempotencyKey } from "./providerHttp.ts"
 import {
   type BillDispatchReceipt,
@@ -128,13 +129,19 @@ export const billPayGuardrailFromMachine = Layer.effect(
     const sealPan = (value: string): SecretCardPan => Schema.decodeUnknownSync(Schemas.SecretCardPan)(value)
 
     effect function sendBillSafe(event: BillEvent, by: Sender<BillGuardActor>) {
-      return billMachine.send<BillEvent>(event, by) catch effect (err) => {
+      const proven = billMachine.send<BillEvent>(event, by) catch effect (err) => {
         const safeState: BillPayPolicy = { ...err.state, clientCardBuffer: sealPan("[REDACTED_CARD_STAGED]") }
         const safeEvent: BillEvent = err.event.type === "stageClientCard"
           ? { ...err.event, rawPan: sealPan("[REDACTED_CARD_STAGED]") }
           : err.event
         throw new BillPayRejected({ event: safeEvent, state: safeState, by: err.by })
       }
+      if (event.type === "dispatchPayment") {
+        try recordBillPayReceipt("bill-pay-dispatch", proven)
+      } else if (event.type === "confirmBillPayment") {
+        try recordBillPayReceipt("bill-pay-confirm", proven)
+      }
+      return proven
     }
 
     effect function loadPlaidAverage(householdOpaqueId: string) {

@@ -35,6 +35,7 @@ import {
   requestPharmacyRefill as previewPharmacyRefill,
 } from "../gen/concierge__medicationsAndRefills.effect.vibe"
 import { placeVoiceCallAndCommit, requireAuditHouseholdId, sendAuditedStep } from "./auditedMachine.vibe"
+import { recordMedicationsReceipt } from "./receipts.vibe"
 import { type OutboundVoiceError, OutboundVoicePoolService } from "./outboundVoice.vibe"
 import {
   type DrugLabelInfo,
@@ -255,6 +256,7 @@ export const medicationsFromMachine = Layer.effect(
                 by: platformSentBy("GraceRuntime"),
               })
               const step = try medMachine.send<MedEvent>({ type: "lookupDrugInfo", queryRxCui }, req.by)
+              try recordMedicationsReceipt("rx-label-lookup", step)
               try audit.append({ householdId: cleanHousehold, category: "Phi", resultKind: "AllowAudit", actionCode: "med_rxnorm_openfda_label_lookup", by: medAuditActor(req.by) })
               return { step, label }
             }
@@ -273,6 +275,7 @@ export const medicationsFromMachine = Layer.effect(
             }
             effect function commitRefillStep() {
               const step = try medMachine.send<MedEvent>({ type: "requestPharmacyRefill", medId, fulfilment }, by)
+              try recordMedicationsReceipt("rx-refill-request", step)
               const escalated = step.state.meds.find((m) => m.medId === medId)?.refillStatus === "RefillHumanEscalated"
               try audit.append({
                 householdId: cleanHousehold,

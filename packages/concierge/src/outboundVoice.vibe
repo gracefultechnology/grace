@@ -35,6 +35,7 @@ import {
   placeOutboundCall as previewPlaceOutboundCall,
 } from "../gen/concierge__outboundVoice.effect.vibe"
 import { requireAuditHouseholdId } from "./auditedMachine.vibe"
+import { recordOutboundVoiceReceipt } from "./receipts.vibe"
 import {
   type ConferenceBridgeReceipt,
   type DisclosureReceipt,
@@ -205,9 +206,17 @@ export const outboundVoicePoolFromMachine = Layer.effect(
     const gate = try Semaphore.make(1)
 
     effect function sendVoiceSafe(event: VoiceEvent, by: Sender<VoiceActor>) {
-      return callMachine.send<VoiceEvent>(event, by) catch effect (err) => {
+      const proven = callMachine.send<VoiceEvent>(event, by) catch effect (err) => {
         throw redactVoiceRejected(err)
       }
+      if (event.type === "placeOutboundCall") {
+        try recordOutboundVoiceReceipt("voice-dial", proven)
+      } else if (event.type === "bridgeWarmConference") {
+        try recordOutboundVoiceReceipt("voice-bridge", proven)
+      } else if (event.type === "endCall") {
+        try recordOutboundVoiceReceipt("voice-hangup", proven)
+      }
+      return proven
     }
 
     effect function logVoice(

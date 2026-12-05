@@ -1,19 +1,30 @@
 // spec/concierge/ridePlanning.md, "Story: Book a ride"
-import type { Mobility, RideProvider } from "../../gen/concierge__ridePlanning.effect.vibe"
+import {
+  Schemas,
+  type Mobility,
+  type RideProvider,
+  type SecretLyftHealthcareApiKey,
+  type SecretUberHealthApiKey,
+} from "../../gen/concierge__ridePlanning.effect.vibe"
 import {
   ProviderBoundaryError,
   requireZeroPhiField,
   requirePositiveInt,
-  requireHttpsEndpointConfig,
+  requireSealedEndpointConfig,
   requireSafePathSegmentId,
   runProviderHttp,
 } from "./boundary.vibe"
+import { parseHttpsUrl } from "../providerHttp.ts"
 import {
-  parseHttpsUrl,
-  postBearerJson,
-  postRideTrip,
-} from "../providerHttp.ts"
+  cancelLyftHealthcareTrip,
+  cancelUberHealthTrip,
+  sendLyftHealthcareTrip,
+  sendUberHealthTrip,
+} from "./rides.egress.vibe"
 import type { ConciergeProvidersHttpEnv } from "./env.ts"
+
+const sealUberKey = (raw: string): SecretUberHealthApiKey => Schema.decodeUnknownSync(Schemas.SecretUberHealthApiKey)(raw)
+const sealLyftKey = (raw: string): SecretLyftHealthcareApiKey => Schema.decodeUnknownSync(Schemas.SecretLyftHealthcareApiKey)(raw)
 
 export type ActiveRideProvider = RideProvider
 
@@ -49,22 +60,25 @@ function hasCompleteHttpsConfig(apiUrl: string | undefined, apiKey: string | und
 }
 
 export function makeRideDispatchProviderHttp(env: ConciergeProvidersHttpEnv, timeoutMs: number, fetchImpl?: typeof fetch) {
-  effect function configForRide(provider: ActiveRideProvider, operation: string) {
-    if (provider === "LyftConcierge") {
-      return try requireHttpsEndpointConfig(
-        "RideDispatchProvider",
-        operation,
-        env.LYFT_HEALTHCARE_API_URL,
-        env.LYFT_HEALTHCARE_API_KEY,
-        "Lyft Concierge HTTPS API URL and API key are required",
-      )
-    }
-    return try requireHttpsEndpointConfig(
+  effect function requireUberConfig(operation: string) {
+    return try requireSealedEndpointConfig(
       "RideDispatchProvider",
       operation,
       env.UBER_HEALTH_API_URL,
       env.UBER_HEALTH_API_KEY,
+      sealUberKey,
       "Uber Health HTTPS API URL and API key are required",
+    )
+  }
+
+  effect function requireLyftConfig(operation: string) {
+    return try requireSealedEndpointConfig(
+      "RideDispatchProvider",
+      operation,
+      env.LYFT_HEALTHCARE_API_URL,
+      env.LYFT_HEALTHCARE_API_KEY,
+      sealLyftKey,
+      "Lyft Concierge HTTPS API URL and API key are required",
     )
   }
 
@@ -86,15 +100,20 @@ export function makeRideDispatchProviderHttp(env: ConciergeProvidersHttpEnv, tim
         effect dispatchTrip(req: RideDispatchRequest) {
           try requirePositiveInt("RideDispatchProvider", "dispatchTrip", "pickupTimeMin", req.pickupTimeMin)
           const driverNote = try requireZeroPhiField("RideDispatchProvider", "dispatchTrip", "driverNote", req.driverNote)
-          const config = try configForRide(req.provider, "dispatchTrip")
-          const tripRef = try runProviderHttp("RideDispatchProvider", "dispatchTrip", () =>
-            postRideTrip(
-              config,
-              { provider: req.provider, pickupTimeMin: req.pickupTimeMin, mobilityClass: req.mobilityClass, driverNote },
-              timeoutMs,
-              fetchImpl,
-            ),
-          )
+          const payload = { provider: req.provider, pickupTimeMin: req.pickupTimeMin, mobilityClass: req.mobilityClass, driverNote }
+          const tripRef = req.provider === "LyftConcierge"
+            ? try (effect {
+                const config = try requireLyftConfig("dispatchTrip")
+                return try runProviderHttp("RideDispatchProvider", "dispatchTrip", () =>
+                  sendLyftHealthcareTrip(config.apiUrl, config.apiKey, payload, timeoutMs, fetchImpl),
+                )
+              })
+            : try (effect {
+                const config = try requireUberConfig("dispatchTrip")
+                return try runProviderHttp("RideDispatchProvider", "dispatchTrip", () =>
+                  sendUberHealthTrip(config.apiUrl, config.apiKey, payload, timeoutMs, fetchImpl),
+                )
+              })
           recordTripProvider(tripRef, req.provider)
           return { tripRef, provider: req.provider, pickupTimeMin: req.pickupTimeMin, mobilityClass: req.mobilityClass }
         },
@@ -123,10 +142,17 @@ export function makeRideDispatchProviderHttp(env: ConciergeProvidersHttpEnv, tim
             }
             provider = hasUber ? "UberHealth" : "LyftConcierge"
           }
-          const config = try configForRide(provider, "cancelTrip")
-          try runProviderHttp("RideDispatchProvider", "cancelTrip", () =>
-            postBearerJson(config, `/v1/trips/${encodeURIComponent(ref)}/cancel`, {}, timeoutMs, fetchImpl),
-          )
+          if (provider === "LyftConcierge") {
+            const config = try requireLyftConfig("cancelTrip")
+            try runProviderHttp("RideDispatchProvider", "cancelTrip", () =>
+              cancelLyftHealthcareTrip(config.apiUrl, config.apiKey, ref, timeoutMs, fetchImpl),
+            )
+          } else {
+            const config = try requireUberConfig("cancelTrip")
+            try runProviderHttp("RideDispatchProvider", "cancelTrip", () =>
+              cancelUberHealthTrip(config.apiUrl, config.apiKey, ref, timeoutMs, fetchImpl),
+            )
+          }
           tripProviders.delete(ref)
           return { tripRef: ref, cancelled: true as const }
         },

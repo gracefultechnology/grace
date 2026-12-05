@@ -1,18 +1,18 @@
 // spec/concierge/outboundVoice.md, "Story: Place outbound calls from an A-attested shared pool without spoofing or a dedicated agent number"
+import { Schemas, type SecretTelnyxApiKey } from "../../gen/concierge__outboundVoice.effect.vibe"
 import {
   ProviderBoundaryError,
   requireNonBlankField,
   requireZeroPhiField,
-  requireHttpsEndpointConfig,
+  requireSealedEndpointConfig,
   requireSafePathSegmentId,
   runProviderHttp,
 } from "./boundary.vibe"
-import {
-  parseHttpsUrl,
-  postBearerJson,
-  postTelnyxDial,
-} from "../providerHttp.ts"
+import { parseHttpsUrl } from "../providerHttp.ts"
+import { sendTelnyxAction, sendTelnyxDial } from "./telnyx.egress.vibe"
 import type { ConciergeProvidersHttpEnv } from "./env.ts"
+
+const sealTelnyxKey = (raw: string): SecretTelnyxApiKey => Schema.decodeUnknownSync(Schemas.SecretTelnyxApiKey)(raw)
 
 export type SharedPoolDialRequest = {
   readonly poolDid: string
@@ -74,11 +74,12 @@ export function makeOutboundVoiceProviderHttp(env: ConciergeProvidersHttpEnv, ti
         reason: "Executed Telnyx BAA flag TELNYX_BAA_EXECUTED=true is required",
       })
     }
-    const config = try requireHttpsEndpointConfig(
+    const config = try requireSealedEndpointConfig(
       "TelnyxBaaVoiceProvider",
       operation,
       env.TELNYX_BAA_API_URL,
       env.TELNYX_BAA_API_KEY,
+      sealTelnyxKey,
       "Telnyx BAA HTTPS API URL and API key are required",
     )
     const connectionId = env.TELNYX_CONNECTION_ID?.trim() ?? ""
@@ -99,8 +100,9 @@ export function makeOutboundVoiceProviderHttp(env: ConciergeProvidersHttpEnv, ti
       const brandedReason = try requireZeroPhiField("TelnyxBaaVoiceProvider", "dialFromSharedPool", "brandedReason", req.brandedReason)
       const { config, connectionId } = try requireTelnyxBaa("dialFromSharedPool")
       const callRef = try runProviderHttp("TelnyxBaaVoiceProvider", "dialFromSharedPool", () =>
-        postTelnyxDial(
-          config,
+        sendTelnyxDial(
+          config.apiUrl,
+          config.apiKey,
           { connection_id: connectionId, from: poolDid, to: destinationRef, record: "none" },
           timeoutMs,
           fetchImpl,
@@ -114,8 +116,9 @@ export function makeOutboundVoiceProviderHttp(env: ConciergeProvidersHttpEnv, ti
       const { config } = try requireTelnyxBaa("playDisclosure")
       const voice = env.TELNYX_VOICE?.trim() || "female"
       try runProviderHttp("TelnyxBaaVoiceProvider", "playDisclosure", () =>
-        postBearerJson(
-          config,
+        sendTelnyxAction(
+          config.apiUrl,
+          config.apiKey,
           `/v2/calls/${encodeURIComponent(ref)}/actions/speak`,
           { payload: text, voice, language: "en-US" },
           timeoutMs,
@@ -128,8 +131,9 @@ export function makeOutboundVoiceProviderHttp(env: ConciergeProvidersHttpEnv, ti
       const ref = try requireSafePathSegmentId("TelnyxBaaVoiceProvider", "setHoldMonitor", "callRef", callRef)
       const { config } = try requireTelnyxBaa("setHoldMonitor")
       try runProviderHttp("TelnyxBaaVoiceProvider", "setHoldMonitor", () =>
-        postBearerJson(
-          config,
+        sendTelnyxAction(
+          config.apiUrl,
+          config.apiKey,
           `/v2/calls/${encodeURIComponent(ref)}/actions/${active ? "transcription_stop" : "transcription_start"}`,
           {},
           timeoutMs,
@@ -151,8 +155,9 @@ export function makeOutboundVoiceProviderHttp(env: ConciergeProvidersHttpEnv, ti
       }
       const { config } = try requireTelnyxBaa("bridgeConference")
       try runProviderHttp("TelnyxBaaVoiceProvider", "bridgeConference", () =>
-        postBearerJson(
-          config,
+        sendTelnyxAction(
+          config.apiUrl,
+          config.apiKey,
           `/v2/calls/${encodeURIComponent(ref)}/actions/bridge`,
           { call_control_id: participant, sfu_url: livekitSfu.origin },
           timeoutMs,
@@ -167,8 +172,9 @@ export function makeOutboundVoiceProviderHttp(env: ConciergeProvidersHttpEnv, ti
       const { config } = try requireTelnyxBaa("leaveVoicemail")
       const voice = env.TELNYX_VOICE?.trim() || "female"
       try runProviderHttp("TelnyxBaaVoiceProvider", "leaveVoicemail", () =>
-        postBearerJson(
-          config,
+        sendTelnyxAction(
+          config.apiUrl,
+          config.apiKey,
           `/v2/calls/${encodeURIComponent(ref)}/actions/speak`,
           { payload: message, voice, language: "en-US" },
           timeoutMs,
@@ -181,7 +187,7 @@ export function makeOutboundVoiceProviderHttp(env: ConciergeProvidersHttpEnv, ti
       const ref = try requireSafePathSegmentId("TelnyxBaaVoiceProvider", "hangup", "callRef", callRef)
       const { config } = try requireTelnyxBaa("hangup")
       try runProviderHttp("TelnyxBaaVoiceProvider", "hangup", () =>
-        postBearerJson(config, `/v2/calls/${encodeURIComponent(ref)}/actions/hangup`, {}, timeoutMs, fetchImpl),
+        sendTelnyxAction(config.apiUrl, config.apiKey, `/v2/calls/${encodeURIComponent(ref)}/actions/hangup`, {}, timeoutMs, fetchImpl),
       )
       return { callRef: ref, ended: true as const }
     },

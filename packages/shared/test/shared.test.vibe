@@ -274,7 +274,7 @@ describe("VaultCryptoService Argon2id, HPKE/Ed25519, AES-256-GCM, and 72h Shamir
             shared.defaultCryptoBackend.kdf("grace-caregiver-passphrase", nonce, shared.MOBILE_FLOOR_ARGON2_PROFILE),
           ]),
         )
-        const derivedViaVault = try vault.deriveKey("grace-caregiver-passphrase", nonce, shared.MOBILE_FLOOR_ARGON2_PROFILE)
+        const derivedViaVault = try vault.deriveKey(shared.sealVaultPassphrase("grace-caregiver-passphrase"), nonce, shared.MOBILE_FLOOR_ARGON2_PROFILE)
         const allByteValues = Uint8Array.from({ length: 256 }, (_, idx) => idx)
         const allBytesHex = shared.bytesToHex(allByteValues)
         const decodedLower = try Effect.try(() => shared.hexToBytes(allBytesHex))
@@ -286,7 +286,7 @@ describe("VaultCryptoService Argon2id, HPKE/Ed25519, AES-256-GCM, and 72h Shamir
         const subView = allByteValues.subarray(4, 12)
         const copiedSubBuf = shared.toArrayBuffer(subView)
         const weakProfileFail = try exit(
-          vault.deriveKey("grace-caregiver-passphrase", nonce, {
+          vault.deriveKey(shared.sealVaultPassphrase("grace-caregiver-passphrase"), nonce, {
             variant: "argon2id",
             memory: 1024,
             passes: 1,
@@ -494,7 +494,7 @@ describe("VaultCryptoService Argon2id, HPKE/Ed25519, AES-256-GCM, and 72h Shamir
       const nonce = try Effect.try(() => browserShared.defaultCryptoBackend.randomBytes(16))
       provide browserShared.vaultCryptoLive() {
         const browserVault = try browserShared.VaultCryptoService
-        const outcome = browserVault.deriveKey("passphrase", nonce) catch (err) => err._tag
+        const outcome = browserVault.deriveKey(browserShared.sealVaultPassphrase("passphrase"), nonce) catch (err) => err._tag
         try Effect.try(() => assert.strictEqual(outcome, "UnsupportedBrowserKdf"))
       }
 
@@ -539,7 +539,7 @@ describe("VaultCryptoService Argon2id, HPKE/Ed25519, AES-256-GCM, and 72h Shamir
       )
       provide browserShared.vaultCryptoLive(delegated) {
         const delegatedVault = try browserShared.VaultCryptoService
-        const key = try delegatedVault.deriveKey("passphrase", nonce, shared.MOBILE_FLOOR_ARGON2_PROFILE)
+        const key = try delegatedVault.deriveKey(browserShared.sealVaultPassphrase("passphrase"), nonce, shared.MOBILE_FLOOR_ARGON2_PROFILE)
         try Effect.try(() => {
           assert.strictEqual(key.byteLength, 32)
           assert.strictEqual(Exit.isFailure(badDelegateWrap), true)

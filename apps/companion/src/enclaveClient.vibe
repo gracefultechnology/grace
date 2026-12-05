@@ -4,7 +4,7 @@ import type {
   AuditResultKind,
   CarePlanMode,
 } from "@repo/shared"
-import type { Grants } from "../gen/companion.effect.vibe"
+import { Schemas as CompanionSchemas, type ValidGrants } from "../gen/companion.effect.vibe"
 import { NOT_CONNECTED } from "./companionTypes.ts"
 import * as FetchHttpClient from "effect/http/FetchHttpClient"
 
@@ -37,20 +37,12 @@ schema EnclaveAuditChainBody {
   readonly records: readonly EnclaveAuditRecordBody[]
 }
 
-schema EnclaveGrantsBody {
-  readonly call: boolean
-  readonly screen: boolean
-  readonly help: boolean
-  readonly calendar: boolean
-  readonly alerts: boolean
-}
-
-schema EnclaveInviteBody {
-  readonly code: string
-  readonly invitedBy: string
-  readonly firstName: string
-  readonly grants: EnclaveGrantsBody
-}
+const EnclaveInviteBody = Schema.Struct({
+  code: Schema.String,
+  invitedBy: Schema.String,
+  firstName: Schema.String,
+  grants: CompanionSchemas.ValidGrants,
+})
 
 schema EnclaveMediaReceiptBody {
   readonly id: string
@@ -86,7 +78,7 @@ export interface EnclaveInvitePayload {
   readonly code: string
   readonly invitedBy: string
   readonly firstName: string
-  readonly grants: Grants
+  readonly grants: ValidGrants
 }
 
 export type EnclaveMediaReceipt = EnclaveMediaReceiptBody
@@ -221,28 +213,65 @@ function parseEnclaveOrigin(raw: string): ParsedOrigin {
   return { kind: "valid", origin: parsed.origin }
 }
 
+const ROUTE_PATHS = {
+  audit: "/api/product/enclave/audit",
+  auditChain: "/api/product/enclave/audit/chain",
+  circle: "/api/product/enclave/circle",
+  pairing: "/api/product/enclave/companion/pairing",
+  digest: "/api/product/enclave/companion/digest",
+  calendar: "/api/product/enclave/companion/calendar",
+  calling: "/api/product/enclave/calling",
+  documents: "/api/product/enclave/documents",
+  benefits: "/api/product/enclave/benefits",
+  notifications: "/api/product/enclave/companion/notifications",
+  media: "/api/product/enclave/companion/media",
+  rides: "/api/product/enclave/concierge/rides",
+  grocery: "/api/product/enclave/concierge/grocery",
+  homeServices: "/api/product/enclave/concierge/home-services",
+  billPay: "/api/product/enclave/concierge/bill-pay",
+} as const
+
+export const COMPANION_ENCLAVE_ENDPOINTS = [
+  { method: "POST", path: ROUTE_PATHS.audit },
+  { method: "GET", path: ROUTE_PATHS.auditChain },
+  { method: "GET", path: ROUTE_PATHS.circle },
+  { method: "POST", path: ROUTE_PATHS.circle },
+  { method: "POST", path: ROUTE_PATHS.pairing },
+  { method: "GET", path: ROUTE_PATHS.digest },
+  { method: "POST", path: ROUTE_PATHS.calendar },
+  { method: "POST", path: ROUTE_PATHS.calling },
+  { method: "POST", path: ROUTE_PATHS.documents },
+  { method: "GET", path: ROUTE_PATHS.benefits },
+  { method: "POST", path: ROUTE_PATHS.notifications },
+  { method: "POST", path: ROUTE_PATHS.media },
+  { method: "POST", path: ROUTE_PATHS.rides },
+  { method: "POST", path: ROUTE_PATHS.grocery },
+  { method: "POST", path: ROUTE_PATHS.homeServices },
+  { method: "POST", path: ROUTE_PATHS.billPay },
+] as const
+
 function refusingShape(reason: string): EnclaveClient.Shape {
   const reject = (endpoint: string) =>
     Effect.fail(new EnclaveRequestError({ endpoint, status: 0, reason }))
   return {
-    appendAudit: () => reject("/api/product/enclave/audit"),
-    fetchAuditChain: () => reject("/api/product/enclave/audit/chain"),
-    changeCarePlan: () => reject("/api/product/enclave/circle"),
-    fetchCircle: () => reject("/api/product/enclave/circle"),
-    syncCircleAction: () => reject("/api/product/enclave/circle"),
-    lookupInvite: () => reject("/api/product/enclave/companion/pairing"),
-    syncPairing: () => reject("/api/product/enclave/companion/pairing"),
-    fetchDigest: () => reject("/api/product/enclave/companion/digest"),
-    syncCalendar: () => reject("/api/product/enclave/companion/calendar"),
-    syncCalling: () => reject("/api/product/enclave/calling"),
-    syncDocumentSwitches: () => reject("/api/product/enclave/documents"),
-    fetchBenefits: () => reject("/api/product/enclave/benefits"),
-    syncNotifications: () => reject("/api/product/enclave/companion/notifications"),
-    syncMedia: () => reject("/api/product/enclave/companion/media"),
-    syncRide: () => reject("/api/product/enclave/concierge/rides"),
-    syncDelivery: () => reject("/api/product/enclave/concierge/grocery"),
-    syncHomeService: () => reject("/api/product/enclave/concierge/home-services"),
-    syncBillDecision: () => reject("/api/product/enclave/concierge/bill-pay"),
+    appendAudit: () => reject(ROUTE_PATHS.audit),
+    fetchAuditChain: () => reject(ROUTE_PATHS.auditChain),
+    changeCarePlan: () => reject(ROUTE_PATHS.circle),
+    fetchCircle: () => reject(ROUTE_PATHS.circle),
+    syncCircleAction: () => reject(ROUTE_PATHS.circle),
+    lookupInvite: () => reject(ROUTE_PATHS.pairing),
+    syncPairing: () => reject(ROUTE_PATHS.pairing),
+    fetchDigest: () => reject(ROUTE_PATHS.digest),
+    syncCalendar: () => reject(ROUTE_PATHS.calendar),
+    syncCalling: () => reject(ROUTE_PATHS.calling),
+    syncDocumentSwitches: () => reject(ROUTE_PATHS.documents),
+    fetchBenefits: () => reject(ROUTE_PATHS.benefits),
+    syncNotifications: () => reject(ROUTE_PATHS.notifications),
+    syncMedia: () => reject(ROUTE_PATHS.media),
+    syncRide: () => reject(ROUTE_PATHS.rides),
+    syncDelivery: () => reject(ROUTE_PATHS.grocery),
+    syncHomeService: () => reject(ROUTE_PATHS.homeServices),
+    syncBillDecision: () => reject(ROUTE_PATHS.billPay),
   }
 }
 
@@ -300,10 +329,10 @@ function makeRemoteEnclaveLayer(origin: string): Layer.Layer<EnclaveClient, neve
 
       return {
         effect appendAudit(input: EnclaveAuditAppendInput) {
-          try postJson("/api/product/enclave/audit", input)
+          try postJson(ROUTE_PATHS.audit, input)
         },
         effect fetchAuditChain() {
-          const endpoint = "/api/product/enclave/audit/chain"
+          const endpoint = ROUTE_PATHS.auditChain
           const response = try execute(endpoint, HttpClientRequest.get(`${origin}${endpoint}`))
           const raw = try readJson(endpoint, response, "audit chain")
           const decoded = Schema.decodeUnknownEffect(EnclaveAuditChainBody)(raw) catch effect () => {
@@ -312,10 +341,10 @@ function makeRemoteEnclaveLayer(origin: string): Layer.Layer<EnclaveClient, neve
           return decoded.records
         },
         effect changeCarePlan(targetPlan: CarePlanMode) {
-          try postJson("/api/product/enclave/circle", { action: "changeCarePlan", targetPlan })
+          try postJson(ROUTE_PATHS.circle, { action: "changeCarePlan", targetPlan })
         },
         effect fetchCircle() {
-          const endpoint = "/api/product/enclave/circle"
+          const endpoint = ROUTE_PATHS.circle
           const response = try execute(endpoint, HttpClientRequest.get(`${origin}${endpoint}`))
           const raw = try readJson(endpoint, response, "care circle")
           return Schema.decodeUnknownEffect(EnclaveCircleSnapshotBody)(raw) catch effect () => {
@@ -323,10 +352,10 @@ function makeRemoteEnclaveLayer(origin: string): Layer.Layer<EnclaveClient, neve
           }
         },
         effect syncCircleAction(payload: EnclaveCircleActionPayload) {
-          try postJson("/api/product/enclave/circle", payload)
+          try postJson(ROUTE_PATHS.circle, payload)
         },
         effect lookupInvite(code: string) {
-          const endpoint = "/api/product/enclave/companion/pairing"
+          const endpoint = ROUTE_PATHS.pairing
           const response = try postJson(endpoint, { action: "lookupInvite", code })
           const raw = try readJson(endpoint, response, "invite")
           return Schema.decodeUnknownEffect(EnclaveInviteBody)(raw) catch effect () => {
@@ -334,10 +363,10 @@ function makeRemoteEnclaveLayer(origin: string): Layer.Layer<EnclaveClient, neve
           }
         },
         effect syncPairing(payload: EnclavePairingActionPayload) {
-          try postJson("/api/product/enclave/companion/pairing", payload)
+          try postJson(ROUTE_PATHS.pairing, payload)
         },
         effect fetchDigest() {
-          const endpoint = "/api/product/enclave/companion/digest"
+          const endpoint = ROUTE_PATHS.digest
           const response = try execute(endpoint, HttpClientRequest.get(`${origin}${endpoint}`))
           const raw = try readJson(endpoint, response, "digest")
           return Schema.decodeUnknownEffect(EnclaveDigestSummaryBody)(raw) catch effect () => {
@@ -345,16 +374,16 @@ function makeRemoteEnclaveLayer(origin: string): Layer.Layer<EnclaveClient, neve
           }
         },
         effect syncCalendar(payload: EnclaveCalendarActionPayload) {
-          try postJson("/api/product/enclave/companion/calendar", payload)
+          try postJson(ROUTE_PATHS.calendar, payload)
         },
         effect syncCalling(payload: EnclaveCallingActionPayload) {
-          try postJson("/api/product/enclave/calling", payload)
+          try postJson(ROUTE_PATHS.calling, payload)
         },
         effect syncDocumentSwitches(payload: EnclaveDocumentSwitchPayload) {
-          try postJson("/api/product/enclave/documents", payload)
+          try postJson(ROUTE_PATHS.documents, payload)
         },
         effect fetchBenefits() {
-          const endpoint = "/api/product/enclave/benefits"
+          const endpoint = ROUTE_PATHS.benefits
           const response = try execute(endpoint, HttpClientRequest.get(`${origin}${endpoint}`))
           const raw = try readJson(endpoint, response, "benefits")
           return Schema.decodeUnknownEffect(EnclaveBenefitsSummaryBody)(raw) catch effect () => {
@@ -362,26 +391,26 @@ function makeRemoteEnclaveLayer(origin: string): Layer.Layer<EnclaveClient, neve
           }
         },
         effect syncNotifications(payload: EnclaveNotificationActionPayload) {
-          try postJson("/api/product/enclave/companion/notifications", payload)
+          try postJson(ROUTE_PATHS.notifications, payload)
         },
         effect syncMedia(payload: EnclaveMediaActionPayload) {
-          const endpoint = "/api/product/enclave/companion/media"
+          const endpoint = ROUTE_PATHS.media
           const response = try postJson(endpoint, payload)
           const raw = response.json catch effect () => ({ id: payload.id, tabletReported: false })
           const parsed = Schema.decodeUnknownOption(EnclaveMediaReceiptBody)(raw)
           return Option.isSome(parsed) ? parsed.value : { id: payload.id, tabletReported: false }
         },
         effect syncRide(payload: EnclaveConciergeActionPayload) {
-          try postJson("/api/product/enclave/concierge/rides", payload)
+          try postJson(ROUTE_PATHS.rides, payload)
         },
         effect syncDelivery(payload: EnclaveConciergeActionPayload) {
-          try postJson("/api/product/enclave/concierge/grocery", payload)
+          try postJson(ROUTE_PATHS.grocery, payload)
         },
         effect syncHomeService(payload: EnclaveConciergeActionPayload) {
-          try postJson("/api/product/enclave/concierge/home-services", payload)
+          try postJson(ROUTE_PATHS.homeServices, payload)
         },
         effect syncBillDecision(payload: EnclaveConciergeActionPayload) {
-          try postJson("/api/product/enclave/concierge/bill-pay", payload)
+          try postJson(ROUTE_PATHS.billPay, payload)
         },
       }
     },

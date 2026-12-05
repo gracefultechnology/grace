@@ -12,6 +12,8 @@ The person or a caregiver adds a verified medicine to the list under a new id: i
 
 ```quint
 type SecretPatientIdentity = str
+type SecretOpenFdaApiKey = str
+pure def declassifyToOpenFdaQuery(key: SecretOpenFdaApiKey): str = key
 type MedActor = SeniorOwner | PrimaryCaregiver | CaregiverEditor | MedAssistant | PharmacyObserver | ConciergeHuman
 type Tapper = NoTap | PersonOnTablet | CaregiverInCompanion
 type Fulfilment = Pickup | Delivery

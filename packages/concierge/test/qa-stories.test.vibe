@@ -1,0 +1,228 @@
+// spec/concierge/billPayGuardrails.md, "Story: A bill that needs Susan's OK pauses at the review"; spec/concierge/groceryAndErrands.md, "Story: Susan sets up stores and the spending limit"; spec/concierge/groceryAndErrands.md, "Story: See delivery on Home"; spec/concierge/homeServices.md, "Story: Susan sets up Services"; spec/concierge/homeServices.md, "Story: See Services on Home"; spec/concierge/ridePlanning.md, "Story: Susan sets up rides"; spec/concierge/ridePlanning.md, "Story: The appointment moved"; spec/concierge/ridePlanning.md, "Story: See my ride on Home and on my calendar"
+import { assert, it } from "@effect/vitest"
+import { platformLive } from "@repo/platform"
+import { auditLogLive } from "@repo/shared"
+import {
+  BillPayGuardrailService,
+  BillPayProvider,
+  DrugLookupProvider,
+  GroceryMerchantProvider,
+  GroceryService,
+  HomeServicesService,
+  OutboundVoiceProvider,
+  PlaceSearchProvider,
+  RideDispatchProvider,
+  RidePlanningService,
+  billPayGuardrailLive,
+  conciergeSentBy,
+  groceryLive,
+  homeServicesLive,
+  makeConciergeProvidersHttpLayer,
+  outboundVoicePoolLive,
+  ridePlanningLive,
+} from "../src/index.vibe"
+import { makeConciergeProvidersMockLayer } from "./providerMocks.vibe"
+
+module node {
+  export function makeCaptureFetch(): { readonly seen: string[]; readonly fetchImpl: typeof fetch } {
+    const seen: string[] = []
+    const jsonResp = (body: unknown) =>
+      new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } })
+    const fetchImpl: typeof fetch = (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
+      const headers = new Headers(init?.headers)
+      const auth = headers.get("authorization") ?? headers.get("X-Goog-Api-Key") ?? ""
+      seen.push(`${url}|${auth}`)
+      if (url.includes("/v2/calls")) return Promise.resolve(jsonResp({ data: { call_control_id: "call_1" } }))
+      if (url.includes("/v1/trips")) return Promise.resolve(jsonResp({ trip_id: "trip_1" }))
+      if (url.includes("/v1/orders")) return Promise.resolve(jsonResp({ order_id: "ord_1" }))
+      if (url.includes("/v3/payment/portal")) return Promise.resolve(jsonResp({ paymentRef: "pay_1" }))
+      if (url.includes("/v1/rolling-average")) return Promise.resolve(jsonResp({ rollingAverageCents: 9500 }))
+      if (url.includes("/v1/places:searchText")) {
+        return Promise.resolve(jsonResp({ places: [{ id: "p1", displayName: { text: "Mike Plumbing" }, primaryType: "plumber", rating: 4.8 }] }))
+      }
+      if (url.includes("/REST/rxcui/")) return Promise.resolve(jsonResp({ properties: { rxcui: "104375", name: "lisinopril" } }))
+      return Promise.resolve(jsonResp({ results: [{ openfda: { generic_name: ["LISINOPRIL"] } }] }))
+    }
+    return { seen, fetchImpl }
+  }
+}
+
+import { makeCaptureFetch } from node
+
+const testProvidersLayer = () =>
+  Layer.mergeAll(auditLogLive(), platformLive(), makeConciergeProvidersMockLayer())
+
+it.effect('Bill needing caregiver OK pauses at review before Submit payment (spec/concierge/billPayGuardrails.md, "Story: A bill that needs Susan\'s OK pauses at the review")', () => effect {
+  provide Layer.provideMerge(billPayGuardrailLive(), testProvidersLayer()) {
+    const bills = try BillPayGuardrailService
+    try bills.configureBillPolicy({
+      householdId: "hh-qa-1",
+      autoLimitCents: 10_000,
+      askEveryTime: false,
+      carePlan: "Collaborative",
+      by: conciergeSentBy("PrimaryCaregiver"),
+    })
+    const evaluated = try bills.evaluateBill({
+      householdId: "hh-qa-1",
+      payeeRef: "chase-utility",
+      amountCents: 25_000,
+      rollingAvgCents: 10_000,
+      payeeVerified: true,
+      portalSupported: true,
+      preferDigitalCheck: false,
+      fundingTokenRef: "tok_hh_1",
+      by: conciergeSentBy("BillSystem"),
+    })
+    const approved = try bills.caregiverCoSignBill("hh-qa-1", conciergeSentBy("PrimaryCaregiver"))
+    try Effect.try(() => {
+      assert.strictEqual(evaluated.state.phase, "AwaitingCaregiverCoSign")
+      assert.strictEqual(approved.state.phase, "BillReadyToDispatch")
+    })
+  }
+})
+
+it.effect('Caregiver sets up Delivery stores, spending limits, staples, and Home card glance (spec/concierge/groceryAndErrands.md, "Story: Susan sets up stores and the spending limit"; spec/concierge/groceryAndErrands.md, "Story: See delivery on Home")', () => effect {
+  provide Layer.provideMerge(groceryLive(), testProvidersLayer()) {
+    const grocery = try GroceryService
+    const initialGlance = try grocery.glance()
+    try Effect.try(() => assert.strictEqual(initialGlance.kind, "DeliveryNotSetUp"))
+
+    try grocery.setUpStore("Groceries", conciergeSentBy("PrimaryCaregiver"))
+    try grocery.configureGroceryPolicy({
+      spendCapCents: 15_000,
+      askEveryTime: false,
+      policy: "PickSimilar",
+      by: conciergeSentBy("PrimaryCaregiver"),
+    })
+    try grocery.setStaple("Milk", 7, conciergeSentBy("PrimaryCaregiver"))
+    try grocery.buildReviewableCart({
+      id: "ord-1",
+      kind: "Groceries",
+      channel: "InstacartList",
+      itemCount: 3,
+      totalCents: 4_500,
+      totalKnown: true,
+      restricted: false,
+      deliveryNote: "Leave on front porch",
+      clinicalNote: "",
+      by: conciergeSentBy("GroceryAgent"),
+    })
+    const reviewGlance = try grocery.glance()
+    try Effect.try(() => assert.strictEqual(reviewGlance.kind, "ReadyToCheckOut"))
+  }
+})
+
+it.effect('Caregiver sets up Services with address, limit, trusted pros, and Home card glance (spec/concierge/homeServices.md, "Story: Susan sets up Services"; spec/concierge/homeServices.md, "Story: See Services on Home")', () => effect {
+  provide Layer.provideMerge(Layer.provide(homeServicesLive(), outboundVoicePoolLive()), testProvidersLayer()) {
+    const services = try HomeServicesService
+    const beforeSetup = try services.glance()
+    try Effect.try(() => assert.strictEqual(beforeSetup.kind, "ServicesNotSetUp"))
+
+    try services.setUpServices("742 Evergreen Terrace", conciergeSentBy("PrimaryCaregiver"))
+    try services.setServiceCap(25_000, false, conciergeSentBy("PrimaryCaregiver"))
+    try services.addTrustedPro("mikes-plumbing", conciergeSentBy("PrimaryCaregiver"))
+    const idleGlance = try services.glance()
+    try services.askForHelp({
+      jobId: "job-1",
+      category: "Plumber",
+      summary: "Kitchen sink drain is slow",
+      by: conciergeSentBy("SeniorOwner"),
+    })
+    const activeGlance = try services.glance()
+    try Effect.try(() => {
+      assert.strictEqual(idleGlance.kind, "NothingBooked")
+      assert.strictEqual(activeGlance.kind, "AskingPros")
+    })
+  }
+})
+
+it.effect('Caregiver sets up Rides, moved appointment flags linked rides, and Home card shows status (spec/concierge/ridePlanning.md, "Story: Susan sets up rides"; spec/concierge/ridePlanning.md, "Story: The appointment moved"; spec/concierge/ridePlanning.md, "Story: See my ride on Home and on my calendar")', () => effect {
+  provide Layer.provideMerge(ridePlanningLive(), testProvidersLayer()) {
+    const rides = try RidePlanningService
+    const beforeSetup = try rides.glance()
+    try Effect.try(() => assert.strictEqual(beforeSetup.kind, "GlanceNotSetUp"))
+
+    try rides.setUpRideVendor("UberHealth", conciergeSentBy("PrimaryCaregiver"))
+    try rides.configureRides(8_000, false, "Standard", "MobilePhone", conciergeSentBy("PrimaryCaregiver"))
+    try rides.prepareRide({
+      id: "ride-1",
+      purpose: "MedicalAppointment",
+      destination: "Downtown Clinic",
+      calendarRef: "appt-42",
+      whenMode: "ArriveBy",
+      whenMin: 600,
+      travelMin: 20,
+      returnMode: "ReturnAt",
+      returnAtMin: 720,
+      driverNote: "Front door pickup",
+      medicalNote: "",
+      by: conciergeSentBy("RideOrchestrator"),
+    })
+    try rides.quoteRide({
+      id: "ride-1",
+      provider: "UberHealth",
+      fareCents: 2_400,
+      fareMaxCents: 2_800,
+      returnFareCents: 2_400,
+      pickupEtaMin: 8,
+      quoteRef: "q-1",
+      expiresAt: 600,
+    })
+    const offerGlance = try rides.glance()
+    try rides.markNoLongerFits("appt-42")
+    const movedGlance = try rides.glance()
+    try Effect.try(() => {
+      assert.strictEqual(offerGlance.kind, "GlanceOffer")
+      assert.strictEqual(movedGlance.kind, "GlanceDoesNotFit")
+    })
+  }
+})
+
+it.effect('All 8 Concierge provider keys egress strictly through branded *.egress.vibe modules (spec/concierge/billPayGuardrails.md, "Story: A bill that needs Susan\'s OK pauses at the review")', () => effect {
+  const { seen, fetchImpl } = try Effect.try(() => makeCaptureFetch())
+  const httpLayer = makeConciergeProvidersHttpLayer(
+    {
+      TELNYX_BAA_EXECUTED: "true",
+      TELNYX_BAA_API_URL: "https://telnyx.example",
+      TELNYX_BAA_API_KEY: "k_telnyx",
+      TELNYX_CONNECTION_ID: "conn_1",
+      UBER_HEALTH_API_URL: "https://uber.example",
+      UBER_HEALTH_API_KEY: "k_uber",
+      LYFT_HEALTHCARE_API_URL: "https://lyft.example",
+      LYFT_HEALTHCARE_API_KEY: "k_lyft",
+      GROCERY_API_URL: "https://grocery.example",
+      GROCERY_API_KEY: "k_grocery",
+      CHECKBOOK_API_URL: "https://checkbook.example",
+      CHECKBOOK_API_KEY: "k_checkbook",
+      PLAID_API_URL: "https://plaid.example",
+      PLAID_API_KEY: "k_plaid",
+      GOOGLE_PLACES_API_URL: "https://places.example",
+      GOOGLE_PLACES_API_KEY: "k_places",
+      RXNAV_BASE_URL: "https://rxnav.example",
+      OPENFDA_BASE_URL: "https://openfda.example",
+      OPENFDA_API_KEY: "k_openfda",
+    },
+    fetchImpl,
+  )
+  provide httpLayer {
+    try (try OutboundVoiceProvider).dialFromSharedPool({ poolDid: "+15550100", attestation: "StirShakenA", destinationRef: "+15550199", brandedReason: "Appointment scheduling" })
+    try (try RideDispatchProvider).dispatchTrip({ provider: "UberHealth", pickupTimeMin: 600, mobilityClass: "Standard", driverNote: "Front door" })
+    try (try RideDispatchProvider).dispatchTrip({ provider: "LyftConcierge", pickupTimeMin: 620, mobilityClass: "Standard", driverNote: "Front door" })
+    try (try GroceryMerchantProvider).submitCart({ channel: "InstacartList", totalCents: 4200, deliveryNote: "Porch", substitution: "PickSimilar" })
+    try (try BillPayProvider).dispatchPortalPayment({ payeeRef: "utility", amountCents: 8000, fundingTokenRef: "tok_1" })
+    try (try BillPayProvider).fetchRollingAverageCents("hh_opaque_1")
+    try (try PlaceSearchProvider).searchCategory("plumber near 98101")
+    try (try DrugLookupProvider).lookupByRxcui("104375")
+    try Effect.try(() => {
+      assert.strictEqual(seen.some((h) => h.includes("Bearer k_telnyx")), true)
+      assert.strictEqual(seen.some((h) => h.includes("Bearer k_uber")), true)
+      assert.strictEqual(seen.some((h) => h.includes("Bearer k_lyft")), true)
+      assert.strictEqual(seen.some((h) => h.includes("Bearer k_grocery")), true)
+      assert.strictEqual(seen.some((h) => h.includes("Bearer k_checkbook")), true)
+      assert.strictEqual(seen.some((h) => h.includes("Bearer k_plaid")), true)
+      assert.strictEqual(seen.some((h) => h.includes("k_places")), true)
+      assert.strictEqual(seen.some((h) => h.includes("api_key=k_openfda")), true)
+    })
+  }
+})

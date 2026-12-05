@@ -28,6 +28,7 @@ import {
   type HouseholdSession,
 } from "../companionTypes.ts"
 import type { EnclaveClient } from "../enclaveClient.vibe"
+import { recordTodayDigestReceipt } from "../receipts.vibe"
 import { actorFor, ensureAllowed } from "./session.vibe"
 
 interface InviteCircleMemberInput {
@@ -51,7 +52,8 @@ export function makeCircleActions(
         "Only she can change this plan while it is Independent.",
       )
       try enclave.changeCarePlan(nextMode)
-      try today.send({ type: "changeCarePlanMode", nextMode }, by)
+      const proven = try today.send({ type: "changeCarePlanMode", nextMode }, by)
+      try recordTodayDigestReceipt("change-care-plan", proven)
       if (canCircleChangeCarePlanMode(try circle.get(), nextMode, by)) {
         try circle.send({ type: "changeCarePlanMode", targetPlan: nextMode }, by)
       }

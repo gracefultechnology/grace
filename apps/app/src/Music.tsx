@@ -2,7 +2,7 @@
 import { Alert, AppWindow, Button, EmptyState, PageHeading, PageText, Panel, RetryNotice, SignalBadge } from "@repo/ui";
 import { Music as MusicIcon, Pause, Play, Radio, Square, WifiOff } from "lucide-react";
 import { useState } from "react";
-import type { Playback, Station } from "../gen/app__music.ts";
+import { validStations, type Playback, type Station } from "../gen/app__music.ts";
 import { type Covered, selectOnline, useCarePlatform, useCarePlatformActions, useWorkspaceSelector } from "./useApp.ts";
 
 const extraStations: readonly Station[] = [
@@ -144,6 +144,8 @@ export function Music({ onClose, ...cover }: Covered & { onClose: () => void }) 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               {extraStations.map((station) => {
                 const alreadyAdded = music.stations.some((s) => s.id === station.id);
+                const nextStations = [...music.stations, station];
+                const canAdd = !alreadyAdded && validStations(nextStations);
                 return (
                   <Panel key={station.id} className="flex items-center justify-between gap-3">
                     <div>
@@ -153,8 +155,8 @@ export function Music({ onClose, ...cover }: Covered & { onClose: () => void }) 
                     <Button
                       variant="tinted"
                       size="compact"
-                      disabled={alreadyAdded}
-                      onClick={() => void run((care) => care.chooseStations([...music.stations, station]))}
+                      disabled={!canAdd}
+                      onClick={() => void run((care) => care.chooseStations(nextStations))}
                     >
                       {alreadyAdded ? "Added" : "Add"}
                     </Button>

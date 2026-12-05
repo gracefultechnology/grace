@@ -1,0 +1,151 @@
+// spec/shared/auditLog.md, "Story: Append tamper-evident audit records for every sensitive event"; spec/shared/careCircle.md, "Story: Invite and verify members of the senior's care circle"; spec/shared/vaultCrypto.md, "Story: Pair the senior tablet and enforce zero-knowledge secret isolation"; spec/shared/documentVault.md, "Story: Ingest, sanitize, quarantine secrets, and verify household documents"; spec/shared/calling.md, "Story: Call someone from the tablet"
+import { fileReceipt, type Accepted, type Receipt } from "../gen/_machine.ts"
+import {
+  Machine as AuditMachine,
+  decodeEvent as decodeAuditEvent,
+  machine as auditMachine,
+  type AuditActor,
+  type Event as AuditEvent,
+} from "../gen/shared__auditLog.effect.vibe"
+import {
+  Machine as CallingMachine,
+  decodeEvent as decodeCallingEvent,
+  machine as callingMachine,
+  type CallDevice,
+  type Event as CallingEvent,
+} from "../gen/shared__calling.effect.vibe"
+import {
+  Machine as CircleMachine,
+  decodeEvent as decodeCircleEvent,
+  machine as circleMachine,
+  type ActorRole,
+  type Event as CircleEvent,
+} from "../gen/shared__careCircle.effect.vibe"
+import {
+  Machine as DocMachine,
+  decodeEvent as decodeDocEvent,
+  machine as docMachine,
+  type DocActor,
+  type Event as DocEvent,
+} from "../gen/shared__documentVault.effect.vibe"
+import {
+  Machine as VaultMachine,
+  decodeEvent as decodeVaultEvent,
+  machine as vaultMachine,
+  type Event as VaultEvent,
+  type VaultActor,
+} from "../gen/shared__vaultCrypto.effect.vibe"
+import { sentBy } from "./actors.auth.vibe"
+
+type AuditReceipt = Receipt<"shared__auditLog", "audit-worm-append" | "audit-batch-seal", AuditEvent["type"]>
+type CircleReceipt = Receipt<"shared__careCircle", "circle-grant-change", CircleEvent["type"]>
+type VaultReceipt = Receipt<"shared__vaultCrypto", "vault-envelope-commit", VaultEvent["type"]>
+type DocReceipt = Receipt<"shared__documentVault", "doc-visibility-change", DocEvent["type"]>
+type CallReceipt = Receipt<"shared__calling", "call-ring-connect", CallingEvent["type"]>
+
+function sharedRecorder<Spec extends string, Name extends string>(spec: Spec, fixedName: Name) {
+  return <E extends { readonly type: string }>(proof: Accepted<Spec, E>): Receipt<Spec, Name, E["type"]>!! =>
+    Effect.orDie(Effect.try({ try: () => fileReceipt(spec, fixedName, proof), catch: (cause) => cause }))
+}
+
+export const recordAuditLogReceipt = <E extends AuditEvent>(
+  name: "audit-worm-append" | "audit-batch-seal",
+  proof: Accepted<"shared__auditLog", E>,
+): Receipt<"shared__auditLog", "audit-worm-append" | "audit-batch-seal", E["type"]>!! =>
+  Effect.orDie(Effect.try({ try: () => fileReceipt("shared__auditLog", name, proof), catch: (cause) => cause }))
+
+export const recordCareCircleReceipt = sharedRecorder("shared__careCircle", "circle-grant-change")
+export const recordVaultCryptoReceipt = sharedRecorder("shared__vaultCrypto", "vault-envelope-commit")
+export const recordDocumentVaultReceipt = sharedRecorder("shared__documentVault", "doc-visibility-change")
+export const recordCallingReceipt = sharedRecorder("shared__calling", "call-ring-connect")
+
+export const auditLogDriverLayer = auditMachine()
+
+export effect function readAuditLogDriver() {
+  return try (try AuditMachine).get()
+}
+
+export effect function receiveAuditLogDriver(raw: unknown, actor: AuditActor) {
+  const m = try AuditMachine
+  const event = try decodeAuditEvent(raw)
+  const proven = try m.receive(event, sentBy(actor))
+  const receipts: readonly AuditReceipt[] = event.type === "appendAudit"
+    ? [try recordAuditLogReceipt("audit-worm-append", proven)]
+    : event.type === "sealMerkleBatch"
+      ? [try recordAuditLogReceipt("audit-batch-seal", proven)]
+      : []
+  return { state: proven.state, out: proven.out, receipts }
+}
+
+export const careCircleDriverLayer = circleMachine()
+
+export effect function readCareCircleDriver() {
+  return try (try CircleMachine).get()
+}
+
+export effect function receiveCareCircleDriver(raw: unknown, actor: ActorRole) {
+  const m = try CircleMachine
+  const event = try decodeCircleEvent(raw)
+  const proven = try m.receive(event, sentBy(actor))
+  const grantChanged = event.type === "acceptInvite"
+    || event.type === "revokeMember"
+    || event.type === "setAccess"
+    || event.type === "changeCarePlanMode"
+    || event.type === "setVaultMode"
+  const receipts: readonly CircleReceipt[] = grantChanged ? [try recordCareCircleReceipt(proven)] : []
+  return { state: proven, receipts }
+}
+
+export const vaultCryptoDriverLayer = vaultMachine()
+
+export effect function readVaultCryptoDriver() {
+  return try (try VaultMachine).get()
+}
+
+export effect function receiveVaultCryptoDriver(raw: unknown, actor: VaultActor) {
+  const m = try VaultMachine
+  const event = try decodeVaultEvent(raw)
+  const proven = try m.receive(event, sentBy(actor))
+  const committed = event.type === "grantMemberKey"
+    || event.type === "storeVaultItem"
+    || event.type === "revokeMemberAndRotateEpoch"
+    || event.type === "completeExecutorRecovery"
+  const receipts: readonly VaultReceipt[] = committed ? [try recordVaultCryptoReceipt(proven)] : []
+  return { state: proven.state, out: proven.out, receipts }
+}
+
+export const documentVaultDriverLayer = docMachine()
+
+export effect function readDocumentVaultDriver() {
+  return try (try DocMachine).get()
+}
+
+export effect function receiveDocumentVaultDriver(raw: unknown, actor: DocActor) {
+  const m = try DocMachine
+  const event = try decodeDocEvent(raw)
+  const proven = try m.receive(event, sentBy(actor))
+  const visibilityChanged = event.type === "ingestDocument"
+    || event.type === "verifyExtraction"
+    || event.type === "updateScopes"
+    || event.type === "grantStepUpLease"
+  const receipts: readonly DocReceipt[] = visibilityChanged ? [try recordDocumentVaultReceipt(proven)] : []
+  return { state: proven, receipts }
+}
+
+export const callingDriverLayer = callingMachine()
+
+export effect function readCallingDriver() {
+  return try (try CallingMachine).get()
+}
+
+export effect function receiveCallingDriver(raw: unknown, actor: CallDevice) {
+  const m = try CallingMachine
+  const event = try decodeCallingEvent(raw)
+  const proven = try m.receive(event, sentBy(actor))
+  const ringConnected = event.type === "placeCall"
+    || event.type === "answerCall"
+    || event.type === "startSharing"
+    || event.type === "stopSharing"
+  const receipts: readonly CallReceipt[] = ringConnected ? [try recordCallingReceipt(proven)] : []
+  return { state: proven.state, out: proven.out, receipts }
+}

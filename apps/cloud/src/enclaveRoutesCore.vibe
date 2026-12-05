@@ -25,7 +25,7 @@ import {
   verifyAuditChain,
 } from "@repo/shared"
 import { SenderNotAdmitted, admit, circleSender, enclaveSender, enclaveSystem, zoneOneStagingBroker, zoneTwoBroker } from "./callers.auth.vibe"
-import { createHttpCryptoShredPort } from "./cryptoShredPort.ts"
+import { createHttpCryptoShredPort } from "./enclave/cryptoShred.egress.vibe"
 import { generateInviteToken, sha256HexUtf8 } from "./enclaveCrypto.ts"
 import {
   CryptoShredUnavailable,

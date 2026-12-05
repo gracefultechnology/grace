@@ -16,6 +16,8 @@ Before a caregiver switches Services on with the home address, no job can start 
 import careCircle as CC from "../shared/careCircle"
 
 type SecretHomeAddress = str
+type SecretPlacesApiKey = str
+pure def declassifyToPlacesHeader(key: SecretPlacesApiKey): str = key
 type HomeActor = SeniorOwner | PrimaryCaregiver | CaregiverEditor | ConciergeAgent | ConciergeHuman | CareCircleRelay
 type Tapper = NoTap | PersonOnTablet | CaregiverInCompanion
 type Category = Plumber | Cleaner | Handyman | YardWork | Electrician | Errands

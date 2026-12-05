@@ -14,6 +14,10 @@ Until a caregiver connects Uber Health or Lyft Concierge and gives the phone the
 
 ```quint
 type SecretMedicalNote = str
+type SecretUberHealthApiKey = str
+type SecretLyftHealthcareApiKey = str
+pure def declassifyToUberHealthHeader(key: SecretUberHealthApiKey): str = key
+pure def declassifyToLyftHealthcareHeader(key: SecretLyftHealthcareApiKey): str = key
 type RideActor = SeniorOwner | PrimaryCaregiver | CaregiverEditor | RideOrchestrator | DriverWebhook
 type Tapper = NoTap | PersonOnTablet | CaregiverInCompanion
 type Mobility = Standard | WheelchairAccessible | DoorThroughDoor

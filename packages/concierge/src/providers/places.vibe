@@ -1,15 +1,16 @@
 // spec/concierge/homeServices.md, "Story: Find and hire help"
+import { Schemas, type SecretPlacesApiKey } from "../../gen/concierge__homeServices.effect.vibe"
 import {
   type ProviderBoundaryError,
   requireZeroPhiField,
-  requireHttpsEndpointConfig,
+  requireSealedEndpointConfig,
   runProviderHttp,
 } from "./boundary.vibe"
-import {
-  DEFAULT_GOOGLE_PLACES_BASE_URL,
-  postGooglePlacesTextSearch,
-} from "../providerHttp.ts"
+import { DEFAULT_GOOGLE_PLACES_BASE_URL } from "../providerHttp.ts"
+import { searchGooglePlaces } from "./places.egress.vibe"
 import type { ConciergeProvidersHttpEnv } from "./env.ts"
+
+const sealPlacesKey = (raw: string): SecretPlacesApiKey => Schema.decodeUnknownSync(Schemas.SecretPlacesApiKey)(raw)
 
 export type PlaceCandidate = {
   readonly vendorId: string
@@ -27,15 +28,16 @@ export function makePlaceSearchProviderHttp(env: ConciergeProvidersHttpEnv, time
   return Layer.succeed(PlaceSearchProvider, {
     effect searchCategory(query: string) {
       const clean = try requireZeroPhiField("PlaceSearchProvider", "searchCategory", "query", query)
-      const config = try requireHttpsEndpointConfig(
+      const config = try requireSealedEndpointConfig(
         "PlaceSearchProvider",
         "searchCategory",
         env.GOOGLE_PLACES_API_URL ?? DEFAULT_GOOGLE_PLACES_BASE_URL,
         env.GOOGLE_PLACES_API_KEY,
+        sealPlacesKey,
         "Google Places New HTTPS API URL and GOOGLE_PLACES_API_KEY are required",
       )
       return try runProviderHttp("PlaceSearchProvider", "searchCategory", () =>
-        postGooglePlacesTextSearch(config, clean, timeoutMs, fetchImpl),
+        searchGooglePlaces(config.apiUrl, config.apiKey, clean, timeoutMs, fetchImpl),
       )
     },
   })

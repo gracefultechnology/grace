@@ -8,6 +8,7 @@ import { EDITOR_ROLES, type HouseholdSession } from "../companionTypes.ts"
 import type { EnclaveClient } from "../enclaveClient.vibe"
 import type { CompanionNativeBridge } from "../nativePlugins.ts"
 import { sentBy } from "../actors.auth.vibe"
+import { recordVaultManagerReceipt } from "../receipts.vibe"
 import { actorFor, bridgeCall, ensureAllowed } from "./session.vibe"
 
 export function makeVaultActions(
@@ -32,7 +33,8 @@ export function makeVaultActions(
         bridge.vault.authenticateBiometric({ reason: "Unlock Grace Household Vault" }),
       )
       try ensureAllowed(auth.verified, "Biometric verification was cancelled or failed")
-      try vault.send({ type: "unlockVault" }, by)
+      const proven = try vault.send({ type: "unlockVault" }, by)
+      try recordVaultManagerReceipt("unlock-vault", proven)
     },
     effect lockVault() {
       const by = try actorFor(session, "vault", EDITOR_ROLES)
@@ -43,7 +45,8 @@ export function makeVaultActions(
       if ((try vault.get()).attestation !== "AttestationVerified") try attest()
       try ensureAllowed(canInspectAuditLog(try vault.get(), by), "This device couldn't be verified.")
       const records = try enclave.fetchAuditChain()
-      try vault.send({ type: "inspectAuditLog" }, by)
+      const proven = try vault.send({ type: "inspectAuditLog" }, by)
+      try recordVaultManagerReceipt("inspect-audit-log", proven)
       return records
     },
   }

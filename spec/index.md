@@ -11,3 +11,5 @@ One meaningful question and current instruction remain understandable through sp
 - [Grace platform security, compliance and wellness boundaries](./platform/)
 - [Grace Cloud gateway](./cloud/)
 - [Agent action kind](./kinds/agentAction.md)
+- [Enclave endpoint kind](./kinds/enclaveEndpoint.md)
+- [Zone-2 allowlist rule kind](./kinds/zoneTwoRule.md)

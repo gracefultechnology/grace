@@ -548,6 +548,10 @@ export async function createGraceEnclaveEmulator(
         sendJson(res, status, body, headers);
       };
 
+      if (req.method === "GET" && req.pathname === "/health") {
+        reply(200, { status: "ok", zone: "zone-1-hipaa-phi-enclave", zoneMode: "two-zone-hipaa" });
+        return;
+      }
       if (req.headers["cf-ray"] !== undefined || req.headers["cf-connecting-ip"] !== undefined) {
         reply(403, { error: "cloudflare_edge_forbidden" });
         return;
@@ -569,7 +573,10 @@ export async function createGraceEnclaveEmulator(
           reply(403, { error: "carrier_action_forbidden" });
           return;
         }
-        const householdId = asString(body.householdId) ?? req.query.householdId ?? "default-household";
+        const headerHousehold = typeof req.headers["x-grace-household-id"] === "string"
+          ? req.headers["x-grace-household-id"].trim()
+          : "";
+        const householdId = asString(body.householdId) ?? (headerHousehold.length > 0 ? headerHousehold : undefined) ?? req.query.householdId ?? "default-household";
         const hh = getOrCreateHousehold(state, householdId);
         hh.carrierInboundRejected += 1;
         hh.conciergeVoice.coldInboundRejected = hh.carrierInboundRejected;

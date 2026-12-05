@@ -1,3 +1,4 @@
+export * from "./conformanceStep.ts"
 export * from "./sha256.ts"
 export * from "./shamir.ts"
 export * from "./quarantine.ts"
@@ -29,10 +30,12 @@ export {
   UnsupportedBrowserKdf,
   recoveryDelayHours,
   sealVaultItem,
+  sealVaultPassphrase,
   type CompletedRecoveryResult,
   type GrantedMemberEnvelope,
   type RecoveryPhase,
   type SecretVaultItem,
+  type SecretVaultPassphrase,
   type SharedVault,
   type SplitRecoveryKeyResult,
   type StoredVaultItemResult,

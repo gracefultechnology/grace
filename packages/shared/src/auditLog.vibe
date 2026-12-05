@@ -20,6 +20,7 @@ import type { Sender } from "../gen/_machine.ts"
 
 type By<Step extends keyof typeof admits> = Sender<(typeof admits)[Step][number]>
 import { sentBy } from "./actors.auth.vibe"
+import { recordAuditLogReceipt } from "./receipts.vibe"
 import type { CryptoBackend } from "./cryptoTypes.ts"
 import {
   GENESIS_AUDIT_HASH_HEX,
@@ -109,6 +110,7 @@ export const createAuditLogLive = (
                     },
                     input.by,
                   )
+                  try recordAuditLogReceipt("audit-worm-append", appended)
                   const purged = try m.send({ type: "purgeEphemeralRaw" }, sentBy("AuditEnclaveService"))
                   const nowMs = try Clock.currentTimeMillis
                   const prevHashHex =
@@ -131,6 +133,7 @@ export const createAuditLogLive = (
             lock.withPermits(1)(
               effect {
                 const sealed = try m.send({ type: "sealMerkleBatch" }, by)
+                try recordAuditLogReceipt("audit-batch-seal", sealed)
                 const merkleRootHex = computeMerkleRoot(
                   crypto.sha256Hex,
                   records.slice(0, sealed.state.sealedSeq).map((entry) => entry.entryHashHex),
