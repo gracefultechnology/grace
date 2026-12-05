@@ -278,14 +278,19 @@ function parseSearchQuery(words: string): string | undefined {
   return (onSite?.[1] ?? onSite?.[2] ?? onSite?.[3] ?? onSite?.[4] ?? onSite?.[5])?.trim()
 }
 
-function refuseRoutineWalkthroughGuide(action: GraceAction, s: Scene, request: Request): Done | undefined {
-  if (action.kind !== "guide" || s.workspace.device.surface !== "Browser" || s.workspace.execution.phase === "Idle") return undefined
+export function routineWalkthroughGuideDetail(action: GraceAction, surface: Scene["workspace"]["device"]["surface"], summary: Scene["pageSummary"]): string | undefined {
+  if (action.kind !== "guide" || surface !== "Browser" || summary === undefined) return undefined
   const normalized = action.target.trim().replace(/^\[(.+)\]$/u, "$1")
-  const matched = s.pageSummary?.controls.find((item) => item.id === normalized || item.label.toLowerCase() === normalized.toLowerCase())
+  const matched = summary.controls.find((item) => item.id === normalized || item.label.toLowerCase() === normalized.toLowerCase())
   if (matched === undefined || matched.consequence === "PersonOnly") return undefined
-  const detail = matched.consequence === "Commit"
+  return matched.consequence === "Commit"
     ? `Control [${matched.id}] requires approval — emit stageCommitment instead of guide (or stop with actions: [] if the person asked not to submit yet).`
-    : `Control [${matched.id}] is a routine webpage control during an active walkthrough — emit walkthroughStep (${matched.role === "textbox" || matched.role === "searchbox" ? "fill" : matched.role === "combobox" || matched.role === "listbox" ? "select" : "click"}) directly instead of guide.`
+    : `Control [${matched.id}] is a routine webpage control on this website — emit walkthroughStep (${matched.role === "textbox" || matched.role === "searchbox" ? "fill" : matched.role === "combobox" || matched.role === "listbox" ? "select" : "click"}) directly instead of guide.`
+}
+
+function refuseRoutineWalkthroughGuide(action: GraceAction, s: Scene, request: Request): Done | undefined {
+  const detail = routineWalkthroughGuideDetail(action, s.workspace.device.surface, s.pageSummary)
+  if (detail === undefined) return undefined
   return { outcome: mayAct(request, momentOf(s)) ? "OwnerRefused" : "NotHerTurn", showsEmail: false, detail }
 }
 

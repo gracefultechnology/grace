@@ -413,9 +413,10 @@ export function toldOfAccounts(before: Registry, after: Registry): string {
 
 export function browserPointTargets(workspace: Workspace, summary: RedactedPageSummary | undefined): readonly string[] {
   if (summary === undefined) return []
+  const walkthroughContext = workspace.execution.phase !== "Idle" || workspace.commitment.stage !== "Empty"
   return summary.controls
     .slice(0, MAX_REDACTED_CONTROLS)
-    .filter((control) => workspace.execution.phase === "Idle" || control.consequence === "PersonOnly")
+    .filter((control) => !walkthroughContext || control.consequence === "PersonOnly")
     .map((control) => control.id)
 }
 

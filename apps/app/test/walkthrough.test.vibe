@@ -12,6 +12,7 @@ import { buildWalkthroughReview, Walkthrough, walkthrough } from "../src/walkthr
 import { findUncheckedAuthorizationCheckbox, formatRedactedPageLines, incompatibleOperationReason, splitInlineFieldLabels, summarizeRedactedPage } from "../src/walkthrough.schema.ts"
 import { sameSiteOrigin } from "../src/origin.ts"
 import { isBlockedLoopbackNavigation, opensWebsite, resolveOpeningActions } from "../src/openOffer.ts"
+import { routineWalkthroughGuideDetail } from "../src/actions.vibe"
 import { browserPointTargets, formatEarlierWalkthroughDetails, hasPrivateMessageContent } from "../src/context.vibe"
 import { withhold } from "../src/private.ts"
 import { apiOrigin, resolveApiOrigin } from "../src/graceAccount.vibe"
@@ -1105,6 +1106,8 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
   let includesQueryInLocation = false
   let idleGuideTargetsIncludeRoutine = false
   let activeGuideTargetsOnlyPersonOnly = false
+  let postCommitGuideTargetsOnlyPersonOnly = false
+  let routineGuideRefusedEvenWhenIdle = false
   let cookieOverlayIgnoresAccept = false
   let searchInvoicesConsequence: string | undefined = undefined
   let applySortConsequence: string | undefined = undefined
@@ -1290,6 +1293,17 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
     finalStage = final.commitment.stage
     finalResult = final.commitment.result
     finalRef = final.commitment.reference
+    const postCommitTargets = browserPointTargets(final, homeSummary)
+    postCommitGuideTargetsOnlyPersonOnly = final.execution.phase === "Idle" &&
+      !postCommitTargets.includes("e-search-box") &&
+      !postCommitTargets.includes("e-pay-link") &&
+      postCommitTargets.includes("e-sms-opt") &&
+      postCommitTargets.includes("e-search-inv")
+    routineGuideRefusedEvenWhenIdle =
+      (routineWalkthroughGuideDetail({ kind: "guide", target: "e-pay-link", emphasis: "instruction", title: "Click Make A Payment" }, "Browser", homeSummary)?.includes("emit walkthroughStep (click)") ?? false) &&
+      routineWalkthroughGuideDetail({ kind: "guide", target: "e-sms-opt", emphasis: "instruction", title: "Check SMS" }, "Browser", homeSummary) === undefined &&
+      routineWalkthroughGuideDetail({ kind: "guide", target: "e-pay-link", emphasis: "instruction", title: "Click" }, "Email", homeSummary) === undefined &&
+      (routineWalkthroughGuideDetail({ kind: "guide", target: "e-submit-pay", emphasis: "instruction", title: "Submit" }, "Browser", reviewSummary)?.includes("emit stageCommitment") ?? false)
     const confirmedSummary = try guide.currentSummary()
     const confirmedRendered = confirmedSummary
       ? try Effect.orDie(Effect.try(() => withhold({ text: formatRedactedPageLines(confirmedSummary).join("\n"), passwords: [] })))
@@ -1399,6 +1413,8 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
     includesQueryInLocation,
     idleGuideTargetsIncludeRoutine,
     activeGuideTargetsOnlyPersonOnly,
+    postCommitGuideTargetsOnlyPersonOnly,
+    routineGuideRefusedEvenWhenIdle,
     cookieOverlayIgnoresAccept,
     searchInvoicesConsequence,
     applySortConsequence,
@@ -1481,6 +1497,8 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
     includesQueryInLocation: true,
     idleGuideTargetsIncludeRoutine: true,
     activeGuideTargetsOnlyPersonOnly: true,
+    postCommitGuideTargetsOnlyPersonOnly: true,
+    routineGuideRefusedEvenWhenIdle: true,
     cookieOverlayIgnoresAccept: true,
     searchInvoicesConsequence: "PersonOnly",
     applySortConsequence: "Routine",
