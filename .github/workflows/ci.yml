@@ -1849,6 +1849,7 @@ jobs:
           cache-verification: ${{ matrix.lane == 'tools-test' && 'false' || 'true' }}
           skip-prepare: "true"
           install-eliza: ${{ matrix.lane == 'tools-test' && 'true' || 'false' }}
+          install-dafny: ${{ matrix.lane == 'tools-test' && 'true' || 'auto' }}
           install-quint: ${{ matrix.lane == 'tools-test' && 'true' || 'auto' }}
       - name: Run Vibestack root build and tests
         if: matrix.lane == 'tools-test'
