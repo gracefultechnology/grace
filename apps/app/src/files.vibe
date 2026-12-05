@@ -1,6 +1,8 @@
 // spec/app/files.md, "Saving one attachment or all selected photos is one acknowledged local transaction"; spec/app/files.md, "Opening and retrying load the authoritative local library"; spec/app/email.md, "Attachment actions preserve exact asset and message identity"; spec/app/files.md, "A photo taken or a file chosen on the device has its own local source identity"
+import type { Accepted } from "../gen/_machine.ts"
 import { sentBy } from "./actors.auth.vibe"
-import { canLoadForSave, canSaveFiles, captureFile, type FileFeedback, type Files as FileState, initial, Machine as Files, machine, type SavedFile } from "../gen/app__files.effect.vibe"
+import { canLoadForSave, canSaveFiles, captureFile, type Event as FileEvent, type FileFeedback, type Files as FileState, initial, Machine as Files, machine, type SavedFile, validFile, type ValidFile } from "../gen/app__files.effect.vibe"
+import { recordFilesReceipt } from "./receipts.vibe"
 import { Machine as Setup, type GraceAccount } from "../gen/app__setup.effect.vibe"
 import { accountPlugin, type AccountBridge } from "./accountPlugin.ts"
 import { webView } from "./surfacePlugin.ts"
@@ -53,6 +55,11 @@ export const fileStorage = (native: boolean, port: FilesPort | undefined) => Lay
 
 export type Origin = { readonly from: string; readonly subject: string }
 export type SavedPreview = { readonly file: SavedFile; readonly src?: string }
+
+effect function commitSavedFiles(write: boolean!unknown, proof: Accepted<"app__files", Extract<FileEvent, { type: "saveFiles" }>>) {
+  try recordFilesReceipt("save-files", proof)
+  return write catch () => false
+}
 
 export service Library {
   readonly changes: Stream.Stream<FileState>
@@ -107,12 +114,17 @@ export const library = Layer.effect(Library, effect {
       entries, succeeded: catalog !== undefined, evidence: catalog ? lease : "" } }, sentBy("FileStore"))
     const library = try files.get()
     if (!library.loaded) return library.feedback
-    const fileImport = { owner: lease, generation: library.generation, entries: [...chosen], authorization }
+    const validEntries: ValidFile[] = []
+    for (const entry of chosen) {
+      if (!validFile(entry)) return "WriteFailed" as const
+      validEntries.push(entry)
+    }
+    const fileImport = { owner: lease, generation: library.generation, entries: validEntries, authorization }
     if (!canSaveFiles(library, fileImport, "FileHost")) return "WriteFailed" as const
-    try files.send({ type: "saveFiles", fileImport }, sentBy("FileHost"))
+    const savedProof = try files.send({ type: "saveFiles", fileImport }, sentBy("FileHost"))
     const writing = try files.get()
     try SubscriptionRef.set(status, writing)
-    const stored = write catch () => false
+    const stored = try commitSavedFiles(write, savedProof)
     try files.send({ type: "writeResult", fileReceipt: { owner: lease, generation: writing.generation, id: "", succeeded: stored, evidence: stored ? lease : "" } }, sentBy("FileStore"))
     const after = try files.get()
     if (filesAccount((try setup.get()).graceAccount) !== owner) return "WriteFailed" as const

@@ -1,6 +1,7 @@
 // spec/app/workspace.md, "Preference changes invalidate wake timers and use the same durable settings"; spec/app/preferences.md, "Only the current storage acknowledgement confirms persistence"; spec/app/preferences.md, "Restart restores confirmed preferences and invalidates pending acknowledgements"; spec/app/preferences.md, "Night dimming and sound samples use the current preference without rewriting it"; spec/app/preferences.md, "Story: Adjust Grace without losing my choices"
+import type { Bare, SentBy } from "../gen/_machine.ts"
 import { sentBy } from "./actors.auth.vibe"
-import { initial, machine, Machine as Workspaces, canSavePreferences, type Workspace } from "../gen/app__workspace.effect.vibe"
+import { initial, machine, Machine as Workspaces, canSavePreferences, type admits as workspaceAdmits, type Event as WorkspaceEvent, type Workspace } from "../gen/app__workspace.effect.vibe"
 import { Schemas, type DisplayPreferences, type ValidSettings, effectiveBrightness, muteChoice, restart, speechRatePercent, volumeChoice } from "../gen/app__preferences.effect.vibe"
 import type { PreferenceDevice, PreferenceRecords } from "./preferencesPlugin.ts"
 import { NoticeHost } from "./notices.vibe"
@@ -37,10 +38,14 @@ function speakSample(rate: number, volume: number, name?: string) {
   return true
 }
 
+type BarePersonWorkspaceAction = Bare<SentBy<WorkspaceEvent, typeof workspaceAdmits, "Person">>
+type BareHostWorkspaceAction = Bare<SentBy<WorkspaceEvent, typeof workspaceAdmits, "Host">>
+
 export effect function sampleVoice(name?: string) {
   const workspace = try Workspaces
   const notices = try NoticeHost
-  const result = workspace.send({ type: "samplePreferences" }, sentBy("Person")) catch () => undefined
+  const type: BarePersonWorkspaceAction = "samplePreferences"
+  const result = workspace.send({ type }, sentBy("Person")) catch () => undefined
   if (result === undefined) return
   const current = try workspace.get()
   for (const item of result.out) {
@@ -57,7 +62,8 @@ export effect function sampleVoice(name?: string) {
 
 export effect function retryPreferences() {
   const workspace = try Workspaces
-  workspace.send({ type: "savePreferences" }, sentBy("Host")) catch () => undefined
+  const type: BareHostWorkspaceAction = "savePreferences"
+  workspace.send({ type }, sentBy("Host")) catch () => undefined
 }
 
 const samePreferences = (a: Workspace["preferences"], b: Workspace["preferences"]) =>

@@ -133,6 +133,7 @@ export default {
         "alchemy.run.ts",
         "deploy/**/*.test.{ts,vibe}",
         "src/{worker,migrate}.vibe",
+        "test/drivers/*.ts",
         "test/**/*.test.{ts,vibe}"
       ],
       "project": [

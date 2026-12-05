@@ -4,9 +4,9 @@ import { currentEffect } from "../gen/app__actuation.effect.vibe"
 import { activeTab, tabUrl } from "../gen/app__browser.effect.vibe"
 import type { OperationKind } from "../gen/app__execution.effect.vibe"
 import { Machine as Preparations, machine as prepMachine } from "../gen/app__prep.effect.vibe"
-import type { Subject, TaskKind, Terms } from "../gen/app__task.effect.vibe"
+import { validKey, validWalkthrough, type Subject, type TaskKind, type Terms, type ValidKey, type Walkthrough as WalkthroughTerms } from "../gen/app__task.effect.vibe"
 import { captureWebsiteCommand, convertPreparedReview, fillPermitted, journaledTaskAttempt, type TaskProgress } from "../gen/app__taskBridge.effect.vibe"
-import { factsFit, standing, termsFit, type Facts } from "../gen/app__taskKinds.effect.vibe"
+import { factsFit, standing, termsFit, validWalkthroughFacts, type Facts, type WalkthroughFacts } from "../gen/app__taskKinds.effect.vibe"
 import {
   Machine as Workspaces,
   canApproveCommitment,
@@ -70,7 +70,7 @@ export type StepWalkthroughRequest = {
 }
 
 export type CommitWalkthroughReview = {
-  readonly subject: Subject
+  readonly subject: ValidKey
   readonly facts: Facts
   readonly terms: Terms
   readonly evidence: string
@@ -162,42 +162,40 @@ export function buildWalkthroughReview(input: {
   const cost = priced ? input.amountCents : 0
   const currency = cost > 0 ? (input.currency?.trim() || "USD") : ""
   const recurring = input.recurring === true
+  const subject: Subject = {
+    kind: "WebWalkthrough",
+    owner: input.owner,
+    origin,
+    account,
+    ref: `${taskId}-${cleanTarget}`,
+  }
+  const walkthroughFacts: WalkthroughFacts = {
+    goal,
+    summary: cleanSummary,
+    targetRef: cleanTarget,
+    priced,
+    cost,
+    currency,
+    recurringOffered: recurring,
+    asks: [],
+    alreadyCompleted: false,
+    actionAvailable: true,
+    blockedReason: "",
+  }
+  const walkthroughTerms: WalkthroughTerms = {
+    summary: cleanSummary,
+    targetRef: cleanTarget,
+    priced,
+    cost,
+    currency,
+    recurring,
+    shares: [],
+  }
+  if (!validKey(subject) || !validWalkthroughFacts(walkthroughFacts) || !validWalkthrough(walkthroughTerms)) return undefined
   return {
-    subject: {
-      kind: "WebWalkthrough",
-      owner: input.owner,
-      origin,
-      account,
-      ref: `${taskId}-${cleanTarget}`,
-    },
-    facts: {
-      tag: "WalkthroughRead",
-      walkthrough: {
-        goal,
-        summary: cleanSummary,
-        targetRef: cleanTarget,
-        priced,
-        cost,
-        currency,
-        recurringOffered: recurring,
-        asks: [],
-        alreadyCompleted: false,
-        actionAvailable: true,
-        blockedReason: "",
-      },
-    },
-    terms: {
-      tag: "WalkthroughTerms",
-      walkthrough: {
-        summary: cleanSummary,
-        targetRef: cleanTarget,
-        priced,
-        cost,
-        currency,
-        recurring,
-        shares: [],
-      },
-    },
+    subject,
+    facts: { tag: "WalkthroughRead", walkthrough: walkthroughFacts },
+    terms: { tag: "WalkthroughTerms", walkthrough: walkthroughTerms },
     evidence,
     targetRef: cleanTarget,
   }

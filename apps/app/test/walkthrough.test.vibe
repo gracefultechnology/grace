@@ -4,6 +4,7 @@ import { sentBy } from "../src/actors.auth.vibe"
 import { assert, it } from "@effect/vitest"
 import { Schema } from "effect"
 import { activeTab, tabUrl } from "../gen/app__browser.effect.vibe"
+import { validKey } from "../gen/app__task.effect.vibe"
 import { canApproveCommitment, canReceiveProgress, machine as workspaceMachine, Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
 import { NativePage } from "../src/nativePage.vibe"
 import { LinkObservation, Url, type PageActionCommand } from "../src/nativePage.schema.ts"
@@ -160,8 +161,9 @@ it.live("Get help on the website I chose: walkthrough enforces consequence tiers
     const scrolled = try guide.step({ operation: "scroll", target: "e-page", direction: "down" })
     const uncheckAutoPay = try guide.step({ operation: "click", target: "e-autopay" })
     const commitBlocked = try guide.step({ operation: "click", target: "e-submit" })
-    const staged = try guide.stageCommitment({
-      subject: { kind: "WebWalkthrough", owner: "owner-1", origin: "https://secure.portal.example", account: "acct-1", ref: "checkout-1" },
+    const commitSubject = { kind: "WebWalkthrough" as const, owner: "owner-1", origin: "https://secure.portal.example", account: "acct-1", ref: "checkout-1" }
+    const staged = validKey(commitSubject) ? try guide.stageCommitment({
+      subject: commitSubject,
       facts: {
         tag: "WalkthroughRead",
         walkthrough: {
@@ -191,7 +193,7 @@ it.live("Get help on the website I chose: walkthrough enforces consequence tiers
         },
       },
       evidence: "https://payments.portal.example/checkout",
-    })
+    }) : false
     try desk.send({ type: "talk" }, sentBy("Person"))
     const listening = try desk.get()
     const approved = try guide.approveCommitment(listening.assistant.conversation.generation, "yes, pay $84.12")
