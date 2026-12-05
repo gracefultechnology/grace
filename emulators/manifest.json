@@ -41,8 +41,8 @@
         "emulators/shared.ts"
       ],
       "status": "verified",
-      "contractHash": "6a4f4a17ddf2677e8d8f37f29096cb848c719890f6963f88f03a8ecf4a2c98ba",
-      "verifiedAt": "2026-12-05T05:37:00.120Z",
+      "contractHash": "8d7d3a61d4608ad6d005466facf5f59615b4d09269fc6ae8251ecebecd5cb23d",
+      "verifiedAt": "2026-12-05T11:57:58.985Z",
       "verifiedEndpoints": [
         "GET /v1/models",
         "POST /v1/chat/completions"
@@ -62,7 +62,7 @@
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "b1369dbdc2f7606ed32c8b7786fd9a184e646fc2376a9c9c2a3cdabb3f3000fa",
+      "contractHash": "ebaf0aaece92e4916b102d5bf8d51654f0f2af5c7caa2d2645e3e0a9b1a9a6f2",
       "notes": "Stateful Cloudflare Workers AI REST emulator (accounts, embeddings, Clef/Qwen chat completions)."
     },
     {
@@ -106,7 +106,7 @@
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "81850b5f26eb39ff0c47519121d8232d96a862689672d79e849b8aac8d693c7a",
+      "contractHash": "e423ac5575cb30444e39986157ea5aa0db8b923d13ac9c2d27aba159f2330f72",
       "notes": "Stateful Google OAuth2/OIDC (PKCE, /v1/userinfo), full Gmail v1 (profile, history, labels, threads, messages, modify/trash/untrash/delete, RFC822 MIME, attachments, drafts, /__control/inject), and Calendar v3 (If-Match/etag) emulator."
     },
     {
@@ -127,7 +127,7 @@
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "c258390a982f95f50edd6dd41a2527b56ca29f5cab61a8cf8c54dd6eae400379",
+      "contractHash": "110ffb4af0ee9a7b85308f6327e71571f8612fe13f0888e3a1857423c704ae09",
       "notes": "Stateful HTTP + binary WebSocket Grace Cloud Worker emulator matching apps/app Effect Schemas, proxying real HTTP to Google Gmail/Calendar, Mail Providers, Cartesia TTS/STT, Stripe, and live/emulated SSE LLM inference."
     },
     {
@@ -156,7 +156,7 @@
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "1d2f48405b628f18ec578ce3cb42ba27e0d8f7d021ee0c12fdd7ce8297816836",
+      "contractHash": "03733f5b6219b7863a494cd443249c53f6353b6a6776652151778b7b6ed6c848",
       "notes": "OpenAI-compatible Ollama local LLM emulator (/v1/chat/completions, /v1/models, /api/tags)."
     },
     {
@@ -171,7 +171,7 @@
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "1d2f48405b628f18ec578ce3cb42ba27e0d8f7d021ee0c12fdd7ce8297816836",
+      "contractHash": "03733f5b6219b7863a494cd443249c53f6353b6a6776652151778b7b6ed6c848",
       "notes": "Stateful OpenAI chat completions (JSON + SSE), responses, embeddings, and models emulator."
     },
     {
@@ -200,7 +200,7 @@
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "7d9a116ca49e57bbb8a454a454bab6d0289a097616dc0c6e3d950d7a952d3a31",
+      "contractHash": "68ab718583b2042cd062eac9ab869637e9fbf7cdcfc416212882935e6f052f56",
       "notes": "Stateful Stripe customers, prices, checkout sessions, billing portal, subscriptions, and HMAC webhook helper."
     }
   ],

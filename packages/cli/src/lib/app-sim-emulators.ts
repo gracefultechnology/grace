@@ -6,75 +6,53 @@ import { asString, isRecord } from "./guards.ts";
 import { llmApiKey, type LlmConfig } from "./llm.ts";
 import { redactPii } from "./walkthrough-runner.ts";
 
-export type GraceCloudLlmUpstreamMode = "cerebras-live" | "openai-live" | "ollama-live" | "emulator";
+type GraceCloudLlmUpstreamMode = "cerebras-live" | "openai-live" | "ollama-live" | "emulator";
 
-export type GraceCloudLlmUpstream = {
-  readonly mode: GraceCloudLlmUpstreamMode;
-  readonly baseUrl: string;
-  readonly apiKey?: string;
-  readonly model?: string;
-  readonly maxTokens?: number;
-  readonly disableReasoning?: boolean;
-  readonly reasoningEffort?: "none" | "low" | "medium" | "high";
-  readonly temperature?: number;
-  readonly fetchImpl?: typeof fetch;
-};
+type GraceCloudLlmUpstream = Pick<LlmConfig, "baseUrl"> &
+  Partial<Pick<LlmConfig, "model" | "maxTokens" | "disableReasoning" | "reasoningEffort">> & {
+    readonly mode: GraceCloudLlmUpstreamMode;
+    readonly apiKey?: string;
+    readonly temperature?: number;
+    readonly fetchImpl?: typeof fetch;
+  };
 
-export type GraceCloudLlmAuditEvent = {
-  readonly callIndex: number;
-  readonly timestamp: string;
-  readonly mode: GraceCloudLlmUpstreamMode;
-  readonly endpoint: string;
-  readonly requestedModel: string;
-  readonly responseModel: string;
-  readonly responseId: string;
-  readonly httpStatus: number;
-  readonly latencyMs: number;
-  readonly promptTokens: number;
-  readonly completionTokens: number;
-  readonly streamed: boolean;
-  readonly bypassed: false;
-  readonly messageCount: number;
-  readonly systemPromptChars: number;
-  readonly lastUserMessage: string;
-  readonly rawAssistantText: string;
-};
+type AuditStringField =
+  | "timestamp"
+  | "endpoint"
+  | "requestedModel"
+  | "responseModel"
+  | "responseId"
+  | "lastUserMessage"
+  | "rawAssistantText";
 
-export type StartDevelopEmulatorsOptions = {
-  readonly llmUpstream?: GraceCloudLlmUpstream;
-  readonly onLlmAudit?: (event: GraceCloudLlmAuditEvent) => void;
+type AuditNumberField =
+  | "httpStatus"
+  | "latencyMs"
+  | "promptTokens"
+  | "completionTokens"
+  | "messageCount"
+  | "systemPromptChars";
+
+export type GraceCloudLlmAuditEvent = Readonly<Record<AuditStringField, string>> &
+  Readonly<Record<AuditNumberField, number>>;
+
+type BootDevelopEmulatorsOptions = {
+  readonly webOrigin: string;
+  readonly defaultSessionToken: string;
+  readonly llmUpstream: GraceCloudLlmUpstream;
+  readonly onLlmAudit: (event: GraceCloudLlmAuditEvent) => void;
+  readonly seedGoogleMessages?: boolean;
   readonly googleEmail?: string;
   readonly accountEmail?: string;
   readonly accountName?: string;
-  readonly webOrigin?: string;
-  readonly seedGoogleMessages?: boolean;
-  readonly defaultSessionToken?: string;
-  readonly fetchImpl?: typeof fetch;
 };
 
-export type RunningEmulatorHandle = {
-  readonly origin: string;
-  readonly stop: () => Promise<void>;
-  readonly reset: (namespace?: string) => void;
-};
+type EmulatorEndpoint = { readonly origin: string };
 
 export type DevelopEmulatorsHandle = {
-  readonly graceCloud: RunningEmulatorHandle;
-  readonly cerebras: RunningEmulatorHandle;
-  readonly cartesia: RunningEmulatorHandle;
-  readonly google: RunningEmulatorHandle;
-  readonly mailProviders: RunningEmulatorHandle;
-  readonly stripe: RunningEmulatorHandle;
-  readonly dnsAutoconfig: RunningEmulatorHandle;
-  readonly connectivity: RunningEmulatorHandle;
-  readonly redisRest: RunningEmulatorHandle;
-  readonly cloudflareAi: RunningEmulatorHandle;
-  readonly openai: RunningEmulatorHandle;
-  readonly defaultSessionToken: string;
-  readonly defaultAccountId: string;
-  readonly defaultGoogleGrantId: string;
-  readonly origins: readonly string[];
-  readonly resetAll: (namespace?: string) => void;
+  readonly graceCloud: EmulatorEndpoint;
+  readonly google: EmulatorEndpoint;
+  readonly stripe: EmulatorEndpoint;
   readonly stopAll: () => Promise<void>;
 };
 
@@ -129,14 +107,14 @@ export async function resolveGraceCloudLlmUpstream(args: {
 
 export async function bootDevelopEmulators(
   rootDir: string,
-  options?: StartDevelopEmulatorsOptions,
+  options: BootDevelopEmulatorsOptions,
 ): Promise<DevelopEmulatorsHandle> {
   const modPath = path.join(rootDir, "emulators/index.ts");
   const mod: unknown = await import(pathToFileURL(modPath).href);
   if (!isRecord(mod) || typeof mod.startDevelopEmulators !== "function") {
     throw new Error(`startDevelopEmulators export not found at ${modPath}`);
   }
-  const start = mod.startDevelopEmulators as (opts?: StartDevelopEmulatorsOptions) => Promise<DevelopEmulatorsHandle>;
+  const start = mod.startDevelopEmulators as (opts: BootDevelopEmulatorsOptions) => Promise<DevelopEmulatorsHandle>;
   return start(options);
 }
 

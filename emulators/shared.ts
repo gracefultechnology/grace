@@ -16,13 +16,6 @@ interface ChatCompletionPayload {
   readonly extraUsage?: Readonly<Record<string, unknown>>;
 }
 
-export interface DraftRecord {
-  readonly id: string;
-  readonly to: string;
-  readonly subject: string;
-  readonly body: string;
-}
-
 export function requestOrigin(req: ParsedRequest): string {
   const proto = req.headers["x-forwarded-proto"]?.split(",")[0]?.trim() || "http";
   return req.headers.host ? `${proto}://${req.headers.host}` : req.url.origin;
@@ -132,15 +125,6 @@ export function readFormOrJson(json: unknown, rawBody: string): Record<string, s
   const params = new URLSearchParams(rawBody);
   for (const [k, v] of params.entries()) out[k] = v;
   return out;
-}
-
-export function buildDraftRecord(seq: number, body: Record<string, unknown> | undefined): DraftRecord {
-  return {
-    id: `draft-${String(seq)}`,
-    to: asString(body?.to) ?? "",
-    subject: asString(body?.subject) ?? "",
-    body: asString(body?.body) ?? "",
-  };
 }
 
 export function requireBearerAuth(

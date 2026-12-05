@@ -398,25 +398,30 @@ function spawnPythonWorker(args: {
   const reader = output instanceof Readable ? createInterface({ input: output, crlfDelay: Infinity }) : undefined;
   const lines = reader?.[Symbol.asyncIterator]();
   const terminal = new AbortController();
-  const stop = (reason: "spawn" | "exit" | "closed") => terminal.abort(reason);
+  const abortWith = (reason: "spawn" | "exit" | "closed") => () => terminal.abort(reason);
+  const onExit = abortWith("exit");
   const reaped = new Promise<void>((resolve) => {
-    child.once("close", () => resolve());
+    child.once("close", () => {
+      resolve();
+    });
   });
-  child.once("error", () => stop("spawn"));
-  child.once("exit", () => stop("exit"));
-  input?.on("error", () => stop("exit"));
-  output?.on("error", () => stop("exit"));
-  reader?.on("error", () => stop("exit"));
+  child.once("error", abortWith("spawn"));
+  child.once("exit", onExit);
+  for (const emitter of [input, output, reader] as const) {
+    emitter?.on("error", onExit);
+  }
 
   let closing: Promise<void> | undefined;
   const close = () => {
-    closing ??= (async () => {
-      stop("closed");
-      reader?.close();
-      input?.destroy();
-      child.kill("SIGKILL");
-      await reaped;
-    })();
+    if (!closing) {
+      closing = (async () => {
+        terminal.abort("closed");
+        reader?.close();
+        input?.destroy();
+        child.kill("SIGKILL");
+        await reaped;
+      })();
+    }
     return closing;
   };
 
