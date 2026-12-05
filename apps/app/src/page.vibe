@@ -8,7 +8,7 @@ import type { BrowserInput } from "../gen/app__browserControls.effect.vibe"
 import { type AndroidOutcome, type Event as WebsiteEvent, Machine as WebsiteRequests, Rejected as RequestRejected, type WebsiteActor, type WebsiteReply, canFollowView, isLeavePage, isMessage, opensElsewhere } from "../gen/app__websiteRequests.effect.vibe"
 import { type Corners, NativePage, type PageEvent } from "./nativePage.vibe"
 import { PageId, type RequestKey } from "./nativePage.schema.ts"
-import { privateViewPlugin, webView } from "./surfacePlugin.ts"
+import { activePrivateView, webView } from "./surfacePlugin.ts"
 
 type Measured = { page: Rect; corners: Corners; controls: Rect[] }
 
@@ -131,7 +131,8 @@ effect function warn(what: string, page: PageId | undefined, cause: unknown) {
 }
 
 effect function setHostSurface(transparent: boolean) {
-  const toggle = privateViewPlugin?.setHostSurface?.bind(privateViewPlugin)
+  const privacy = activePrivateView()
+  const toggle = privacy?.setHostSurface?.bind(privacy)
   if (toggle !== undefined) tryPromise(() => toggle({ transparent })) catch () => undefined
 }
 
@@ -443,7 +444,7 @@ effect function reopenWhenOnline(workspace: Workspaces.Shape) {
 }
 
 function browserProtection() {
-  const privacy = privateViewPlugin
+  const privacy = activePrivateView()
   let privateWindow = false
   return effect (active: boolean) => {
     if (privacy === undefined || privateWindow === active) return true

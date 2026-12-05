@@ -493,8 +493,8 @@ export effect function handleCircleGet(db: EnclaveDbClient, account: string) {
       const state = try loadCareCircleState(tx, caller.householdId)
       const members = state.knownIds.map((memberId) => ({
         memberId,
-        role: state.roles[`$${memberId}`],
-        status: state.statuses[`$${memberId}`],
+        role: state.roles[memberId],
+        status: state.statuses[memberId],
         person: personOf(state, memberId),
       }))
       return enclaveJson(200, {

@@ -8,6 +8,7 @@ import { openSource, showsMail } from "../gen/app__mailboxes.effect.vibe"
 import { Machine as Workspaces, type ReleasedEmailLink } from "../gen/app__workspace.effect.vibe"
 import { Instances } from "./instances.vibe"
 import { ManagedReads } from "./managedReads.vibe"
+import { Walkthrough } from "./walkthrough.vibe"
 
 type LinkSelection = ReleasedEmailLink & { account: number; ref: string; generation: number; version?: string }
 export type LinkChoice = "open" | "confirm" | "cancel"
@@ -16,6 +17,7 @@ export effect function chooseMailLink(selection: LinkSelection, choice: LinkChoi
   const managed = try ManagedReads
   const shelf = try Instances
   const workspace = try Workspaces
+  const walkthrough = try Effect.serviceOption(Walkthrough)
   const { account, ref, generation, version, link } = selection
   const destination = linkDestination(link)
   if (destination === undefined) return false
@@ -77,6 +79,10 @@ export effect function chooseMailLink(selection: LinkSelection, choice: LinkChoi
   const publication = { link: destination, deviceVersion: selection.deviceVersion, browserRevision: selection.browserRevision }
   const opened = Effect.as(workspace.send({ type: "openReleasedEmailLink", release: publication }, sentBy("Host"), sameRelease(reader)), true) catch () => false
   if (!opened) return false
+  const releasedOrigin = URL.parse(destination)?.origin
+  if (releasedOrigin && Option.isSome(walkthrough)) {
+    try walkthrough.value.allowExtraOrigins([releasedOrigin])
+  }
   const marked = box.send(event, sentBy("MailUser"), sameRelease(reader)) catch () => undefined
   if (marked?.link.status === "LinkReleased") {
     box.send({ type: "linkOpened", link: destination }, sentBy("MailHost"), sameRelease(marked)) catch () => undefined

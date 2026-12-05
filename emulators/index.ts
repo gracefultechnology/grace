@@ -1,3 +1,4 @@
+import type { RunningEmulator } from "vibestack/emulate";
 import { createAwsKmsS3Emulator, type AwsKmsS3EmulatorState } from "./aws-kms-s3.ts";
 import { createCartesiaEmulator, type CartesiaEmulatorState } from "./cartesia.ts";
 import { createCerebrasEmulator, type CerebrasEmulatorState } from "./cerebras.ts";
@@ -7,7 +8,15 @@ import { createConnectivityEmulator, type ConnectivityEmulatorState } from "./co
 import { createDnsAutoconfigEmulator, type DnsAutoconfigEmulatorState } from "./dns-autoconfig.ts";
 import { createGoogleEmulator, type GoogleEmulatorState } from "./google.ts";
 import { createGooglePlacesEmulator, type GooglePlacesEmulatorState } from "./google-places.ts";
-import { createGraceCloudEmulator, type GraceCloudEmulatorState } from "./grace-cloud.ts";
+import {
+  createGraceCloudEmulator,
+  DEFAULT_ACCOUNT_ID,
+  DEFAULT_GOOGLE_GRANT_ID,
+  makeSessionToken,
+  type GraceCloudEmulatorState,
+  type GraceCloudLlmAuditEvent,
+  type GraceCloudLlmUpstream,
+} from "./grace-cloud.ts";
 import { createGraceEnclaveEmulator, type GraceEnclaveEmulatorState } from "./grace-enclave.ts";
 import { createGroceryEmulator, type GroceryEmulatorState } from "./grocery.ts";
 import { createLiveKitEmulator, type LiveKitEmulatorState } from "./livekit.ts";
@@ -19,7 +28,6 @@ import { createRxNormOpenFdaEmulator, type RxNormOpenFdaEmulatorState } from "./
 import { createStripeEmulator, type StripeEmulatorState } from "./stripe.ts";
 import { createTelnyxEmulator, type TelnyxEmulatorState } from "./telnyx.ts";
 import { createUberHealthEmulator, type UberHealthEmulatorState } from "./uber-health.ts";
-import type { RunningEmulator } from "vibestack/emulate";
 
 export {
   createAwsKmsS3Emulator,
@@ -47,9 +55,22 @@ export { createConnectivityEmulator, type ConnectivityEmulatorState, type Connec
 export { createDnsAutoconfigEmulator, type DnsAutoconfigEmulatorState, type DomainMailConfig } from "./dns-autoconfig.ts";
 export {
   createGoogleEmulator,
+  type GoogleAuthCodeRecord,
+  type GoogleCalendarAttendee,
   type GoogleCalendarEvent,
+  type GoogleCalendarReminders,
+  type GoogleCalendarTime,
+  type GoogleDraftRecord,
   type GoogleEmailMessage,
+  type GoogleEmulatorOptions,
   type GoogleEmulatorState,
+  type GoogleHistoryMessageRef,
+  type GoogleHistoryRecord,
+  type GoogleInjectAttachmentInput,
+  type GoogleInjectEmailInput,
+  type GoogleInjectEmailResult,
+  type GoogleMessageAttachment,
+  type GoogleTokenRecord,
 } from "./google.ts";
 export {
   createGooglePlacesEmulator,
@@ -57,13 +78,7 @@ export {
   type GooglePlacesEmulatorOptions,
   type GooglePlacesEmulatorState,
 } from "./google-places.ts";
-export {
-  createGraceCloudEmulator,
-  type GraceCloudCalendarItem,
-  type GraceCloudEmulatorState,
-  type GraceCloudMailItem,
-  type GraceCloudSession,
-} from "./grace-cloud.ts";
+export * from "./grace-cloud.ts";
 export {
   createGraceEnclaveEmulator,
   type EnclaveAuditEntry,
@@ -130,6 +145,18 @@ export {
   type UberHealthTrip,
 } from "./uber-health.ts";
 
+export interface StartDevelopEmulatorsOptions {
+  readonly llmUpstream?: GraceCloudLlmUpstream;
+  readonly onLlmAudit?: (event: GraceCloudLlmAuditEvent) => void;
+  readonly googleEmail?: string;
+  readonly accountEmail?: string;
+  readonly accountName?: string;
+  readonly webOrigin?: string;
+  readonly seedGoogleMessages?: boolean;
+  readonly defaultSessionToken?: string;
+  readonly fetchImpl?: typeof fetch;
+}
+
 export interface DevelopEmulators {
   readonly graceCloud: RunningEmulator<GraceCloudEmulatorState>;
   readonly cerebras: RunningEmulator<CerebrasEmulatorState>;
@@ -142,6 +169,9 @@ export interface DevelopEmulators {
   readonly redisRest: RunningEmulator<RedisRestEmulatorState>;
   readonly cloudflareAi: RunningEmulator<CloudflareAiEmulatorState>;
   readonly openai: RunningEmulator<OpenAiEmulatorState>;
+  readonly defaultSessionToken: string;
+  readonly defaultAccountId: string;
+  readonly defaultGoogleGrantId: string;
   readonly env: Readonly<Record<string, string>>;
   readonly origins: readonly string[];
   resetAll(namespace?: string): void;
@@ -161,9 +191,11 @@ export interface AllGraceEmulators extends DevelopEmulators {
   readonly graceEnclave: RunningEmulator<GraceEnclaveEmulatorState>;
 }
 
-export async function startDevelopEmulators(): Promise<DevelopEmulators> {
+export async function startDevelopEmulators(
+  options: StartDevelopEmulatorsOptions = {},
+): Promise<DevelopEmulators> {
+  const defaultSessionToken = options.defaultSessionToken ?? makeSessionToken(1);
   const [
-    graceCloud,
     cerebras,
     cartesia,
     google,
@@ -175,10 +207,13 @@ export async function startDevelopEmulators(): Promise<DevelopEmulators> {
     cloudflareAi,
     openai,
   ] = await Promise.all([
-    createGraceCloudEmulator(),
     createCerebrasEmulator(),
     createCartesiaEmulator(),
-    createGoogleEmulator(),
+    createGoogleEmulator({
+      defaultEmail: options.googleEmail,
+      defaultName: options.accountName,
+      seedDefaultMessages: options.seedGoogleMessages,
+    }),
     createMailProvidersEmulator(),
     createStripeEmulator(),
     createDnsAutoconfigEmulator(),
@@ -187,6 +222,27 @@ export async function startDevelopEmulators(): Promise<DevelopEmulators> {
     createCloudflareAiEmulator(),
     createOpenAiEmulator(),
   ]);
+
+  const llmUpstream: GraceCloudLlmUpstream = options.llmUpstream ?? {
+    mode: "emulator",
+    baseUrl: `${cerebras.origin}/v1`,
+    model: "qwen-3.8-27b",
+  };
+
+  const graceCloud = await createGraceCloudEmulator({
+    googleOrigin: google.origin,
+    mailProvidersOrigin: mailProviders.origin,
+    cartesiaOrigin: cartesia.origin,
+    stripeOrigin: stripe.origin,
+    llmUpstream,
+    onLlmAudit: options.onLlmAudit,
+    googleEmail: options.googleEmail,
+    accountEmail: options.accountEmail,
+    accountName: options.accountName,
+    webOrigin: options.webOrigin,
+    defaultSessionToken,
+    fetchImpl: options.fetchImpl,
+  });
 
   const all: readonly RunningEmulator<unknown>[] = [
     graceCloud,
@@ -231,6 +287,9 @@ export async function startDevelopEmulators(): Promise<DevelopEmulators> {
     redisRest,
     cloudflareAi,
     openai,
+    defaultSessionToken,
+    defaultAccountId: DEFAULT_ACCOUNT_ID,
+    defaultGoogleGrantId: DEFAULT_GOOGLE_GRANT_ID,
     env,
     origins: all.map((item) => item.origin),
     resetAll: (namespace?: string) => {

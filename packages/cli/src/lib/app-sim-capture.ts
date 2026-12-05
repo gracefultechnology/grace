@@ -3,7 +3,7 @@ import path from "node:path";
 import type { LlmAuditCall } from "./app-sim-host.ts";
 import { isRecord } from "./guards.ts";
 import type { WallClockVideoRecorder } from "./video-media.ts";
-import type { WalkthroughTokenUsage } from "./walkthrough-runner.ts";
+import type { PlaywrightInputPageMethods, WalkthroughTokenUsage } from "./walkthrough-runner.ts";
 
 export type HumanPacingLocatorLike = {
   waitFor(options?: { state?: "visible" | "hidden" | "attached"; timeout?: number }): Promise<void>;
@@ -13,17 +13,8 @@ export type HumanPacingLocatorLike = {
   scrollIntoViewIfNeeded?(options?: { timeout?: number }): Promise<void>;
 };
 
-export type HumanPacingPageLike = {
-  waitForTimeout(timeout: number): Promise<void>;
+export type HumanPacingPageLike = Pick<PlaywrightInputPageMethods, "waitForTimeout" | "mouse" | "keyboard"> & {
   screenshot?(options: { path: string; type?: "png" | "jpeg"; fullPage?: boolean }): Promise<Buffer>;
-  mouse: {
-    move?(x: number, y: number, options?: { steps?: number }): Promise<void>;
-    click(x: number, y: number): Promise<void>;
-  };
-  keyboard?: {
-    type(text: string, options?: { delay?: number }): Promise<void>;
-    press?(key: string): Promise<void>;
-  };
 };
 
 export type LlmAuditChatMessage = {
@@ -31,10 +22,40 @@ export type LlmAuditChatMessage = {
   readonly text: string;
 };
 
-export type LlmAuditDocument = {
+export type GmailAuditSummary = {
+  readonly injectedCount: number;
+  readonly readCount: number;
+  readonly receiptVerifiedInGmail: boolean;
+  readonly emailOtpReadViaGraceEmail: boolean;
+  readonly emailLinkOpenedViaGraceEmail: boolean;
+  readonly subjects: readonly string[];
+};
+
+export type WebArenaEnvironmentKind = "local-stateful-webarena" | "external-webarena";
+
+export type WebArenaGradeFields = {
+  readonly officialScore?: 0 | 1;
+  readonly noActionScore?: 0 | 1;
+  readonly wrongAnswerScore?: 0 | 1 | null;
+  readonly evaluatorRevision?: string;
+  readonly environment?: WebArenaEnvironmentKind;
+};
+
+export function pickWebArenaGradeFields(source: WebArenaGradeFields): WebArenaGradeFields {
+  return {
+    ...(source.officialScore !== undefined ? { officialScore: source.officialScore } : {}),
+    ...(source.noActionScore !== undefined ? { noActionScore: source.noActionScore } : {}),
+    ...(source.wrongAnswerScore !== undefined ? { wrongAnswerScore: source.wrongAnswerScore } : {}),
+    ...(source.evaluatorRevision ? { evaluatorRevision: source.evaluatorRevision } : {}),
+    ...(source.environment ? { environment: source.environment } : {}),
+  };
+}
+
+export type LlmAuditDocument = WebArenaGradeFields & {
   readonly schemaVersion: 1;
   readonly generatedAt: string;
   readonly mode: "full-app";
+  readonly entryMode?: "email" | "direct";
   readonly provider: string;
   readonly model: string;
   readonly videoBasename: string;
@@ -55,6 +76,7 @@ export type LlmAuditDocument = {
   readonly sqlChecks: Readonly<Record<string, boolean>>;
   readonly piiLeakDetected: boolean;
   readonly usage: WalkthroughTokenUsage;
+  readonly gmailAudit?: GmailAuditSummary;
   readonly stateScreenshots: readonly string[];
   readonly chatTranscript: readonly LlmAuditChatMessage[];
   readonly llmCalls: readonly LlmAuditCall[];
@@ -206,10 +228,12 @@ export function buildLlmAuditDocument(args: BuildLlmAuditInput): LlmAuditDocumen
     schemaVersion: 1,
     generatedAt: new Date().toISOString(),
     mode: "full-app",
+    ...(args.entryMode ? { entryMode: args.entryMode } : {}),
     provider: args.provider,
     model: args.model,
     videoBasename: args.videoBasename,
     status: args.status,
+    ...pickWebArenaGradeFields(args),
     directPassThroughCount,
     clefSystemOneCount,
     bypassedCount,
@@ -225,6 +249,7 @@ export function buildLlmAuditDocument(args: BuildLlmAuditInput): LlmAuditDocumen
     sqlChecks: { ...args.sqlChecks },
     piiLeakDetected: args.piiLeakDetected,
     usage: args.usage,
+    ...(args.gmailAudit ? { gmailAudit: args.gmailAudit } : {}),
     stateScreenshots: [...args.stateScreenshots],
     chatTranscript: [...args.chatTranscript],
     llmCalls: [...args.llmCalls],
@@ -236,11 +261,14 @@ export function writeLlmAuditFile(auditPath: string, doc: LlmAuditDocument): voi
   writeFileSync(auditPath, `${JSON.stringify(doc, null, 2)}\n`, "utf8");
 }
 
-export function updateLlmAuditWithGrade(args: {
-  readonly auditPath: string;
-  readonly passed: boolean;
-  readonly sqlChecks: Readonly<Record<string, boolean>>;
-}): void {
+export function updateLlmAuditWithGrade(
+  args: WebArenaGradeFields & {
+    readonly auditPath: string;
+    readonly passed: boolean;
+    readonly sqlChecks: Readonly<Record<string, boolean>>;
+    readonly gmailAudit?: GmailAuditSummary;
+  },
+): void {
   if (!existsSync(args.auditPath)) return;
   try {
     const raw: unknown = JSON.parse(readFileSync(args.auditPath, "utf8"));
@@ -249,6 +277,8 @@ export function updateLlmAuditWithGrade(args: {
       ...raw,
       passed: args.passed,
       sqlChecks: { ...args.sqlChecks },
+      ...(args.gmailAudit ? { gmailAudit: args.gmailAudit } : {}),
+      ...pickWebArenaGradeFields(args),
     };
     writeFileSync(args.auditPath, `${JSON.stringify(updated, null, 2)}\n`, "utf8");
   } catch {

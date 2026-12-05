@@ -14,7 +14,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { depotPaths, type Depot } from "./depot.ts";
-import { withLock } from "./lock.ts";
+import { withLock, writeAtomically } from "./lock.ts";
 import { pnpmSubcommand } from "./project.ts";
 import { expandInclude } from "./tree.ts";
 import type { RunRequest } from "./wire.ts";
@@ -120,11 +120,7 @@ const parseProvision = (value: Record<string, unknown>): ProvisionRecord | null 
   typeof value.commands === "string" && isStrings(value.locks) && isStrings(value.tools) && typeof value.at === "string"
     ? { commands: value.commands, locks: value.locks, tools: value.tools, at: value.at } : null;
 
-const writeJson = (file: string, value: unknown) => {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(`${file}.${process.pid}`, JSON.stringify(value));
-  fs.renameSync(`${file}.${process.pid}`, file);
-};
+const writeJson = (file: string, value: unknown) => writeAtomically(file, JSON.stringify(value));
 
 const run = (command: string, args: readonly string[], env?: NodeJS.ProcessEnv, timeout = 10 * 60_000) => new Promise<{ ok: boolean; stdout: string; stderr: string; missing: boolean }>((resolve) => {
   execFile(command, args, { env, timeout, maxBuffer: 1 << 24 }, (error, stdout, stderr) => {
@@ -259,6 +255,7 @@ export interface PrepareWant {
   readonly phase: (phase: PreparePhase, detail: string) => void;
   readonly say: (text: string) => void;
   readonly stopped: () => boolean;
+  readonly whenStopped?: Promise<unknown>;
   /** Resolves once the box's disk is restored (or cannot be asked); a step that failed on a young box waits for it before trying again. */
   readonly restored?: () => Promise<void>;
   /** Optional clock override returning box uptime in seconds; defaults to `/proc/uptime`. */
@@ -361,7 +358,8 @@ async function patiently(want: PrepareWant, what: "provision" | "start", command
     const uptime = want.uptime ? want.uptime() : uptimeSeconds();
     if (uptime === null || uptime >= youngS) return code;
     want.say(`[remote] ${what} step failed with exit ${code} while the box started minutes ago; retrying once its disk is restored and ${retryMs / 1000}s have passed\n`);
-    await Promise.all([want.restored?.(), sleep(retryMs)]);
+    const wait = Promise.all([want.restored?.(), sleep(retryMs)]);
+    await (want.whenStopped ? Promise.race([wait, want.whenStopped]) : wait);
     if (want.stopped()) return code;
   }
 }

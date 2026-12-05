@@ -14,7 +14,7 @@ import { Machine as Setup } from "../gen/app__setup.effect.vibe"
 import { ManagedReads, guidedAuthority, guidedOwner } from "./managedReads.vibe"
 import { ReplyControls } from "./replyControls.vibe"
 import { Reply } from "./reply.schema.ts"
-import { opensWebsite } from "./openOffer.ts"
+import { opensWebsite, resolveWorkspaceOpeningActions } from "./openOffer.ts"
 import { webView } from "./surfacePlugin.ts"
 import { sentBy } from "./actors.auth.vibe"
 
@@ -158,7 +158,8 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
     // spec/app/workspace.md, "Her yes to Grace's help on a website lets Grace read it until that task ends or she closes Grace"
     if (try openingOffers.answer(words, token, source.origin, authority)) return
     const shown = render(try look(), try Clock.currentTimeMillis, { notDone: [], unread: [] }, [], try managed.guidedSelection())
-    const prompt = words !== undefined ? `${personSays} ${JSON.stringify([...earlier, words].join("\n"))}` : page !== undefined ? `${page}\n${hostStarted}` : `${help}\n${helpAsked}`
+    const safeWords = words === undefined ? undefined : (try Effect.orDie(Effect.try(() => withhold({ text: words, passwords: [] }))))
+    const prompt = safeWords !== undefined ? `${personSays} ${JSON.stringify([...earlier, safeWords].join("\n"))}` : page !== undefined ? `${page}\n${hostStarted}` : `${help}\n${helpAsked}`
     const { text } = try Effect.orDie(Effect.try(() => turnText([tabletShows, ...shown.text.split("\n")], prompt, agentTextLimit)))
     effect {
       const current = try Ref.get(opened)
@@ -197,7 +198,8 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
             isQuestion: false, answers: [], audible: false } })
           return
         }
-        const opening = reply.actions.filter(opensWebsite)
+        const resolvedActions = resolveWorkspaceOpeningActions(reply.actions, before)
+        const opening = resolvedActions.filter(opensWebsite)
         if (words !== undefined && fromPerson(source.origin) && opening.length > 0 && safe === reply.text) {
           try logInfo("Grace's reply", { actions: ["beginTask with site"], herWords: true, from: source.origin })
           try openingOffers.offer(opening[0], token, source.origin, authority, shouldSpeak)
@@ -207,10 +209,10 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
           isQuestion: reply.isQuestion, answers: choicesSafe ? [...reply.answers] : [], audible: shouldSpeak } }
         if (safe === reply.text && scene.assistant.workVersion === before.assistant.workVersion &&
             sameContext(replyControlContext(before), request.context) && enabled(before, response, "Host")) {
-          try controls.offer(request, step(before, response, "Host").state, reply.actions.filter((action) => !opensWebsite(action)))
+          try controls.offer(request, step(before, response, "Host").state, resolvedActions.filter((action) => !opensWebsite(action)))
         }
         try workspace.send(response, sentBy("Host"))
-        try logInfo("Grace's reply", { actions: reply.actions.map((action) => action.kind === "beginTask" ? `beginTask${action.site === undefined ? "" : " with site"}` : action.kind), herWords: words !== undefined, from: source.origin })
+        try logInfo("Grace's reply", { actions: resolvedActions.map((action) => action.kind === "beginTask" ? `beginTask${action.site === undefined ? "" : " with site"}` : action.kind), herWords: words !== undefined, from: source.origin })
       })
     } catch effect () => {
       try Ref.set(opened, undefined)
