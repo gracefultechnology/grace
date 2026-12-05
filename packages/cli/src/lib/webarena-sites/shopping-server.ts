@@ -666,10 +666,23 @@ function renderCategoryPage(
           .map((sub) => `<li><a href="/${escapeHtml(sub.path)}.html">${escapeHtml(sub.title)}</a></li>`)
           .join("")}</ul></div>`
       : "";
-  const bodyHtml = `<h1>${escapeHtml(cat.title)}</h1>
+  const bodyHtml =
+    subcats.length > 0
+      ? `<h1>${escapeHtml(cat.title)}</h1>
+  <div class="layout-sidebar">
+    <aside>${subcatHtml}</aside>
+    <section>
+      <div class="card">
+        <p class="muted">Choose a subcategory to view, filter, and sort products.</p>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;">${subcats
+          .map((sub) => `<a class="btn secondary" href="/${escapeHtml(sub.path)}.html">${escapeHtml(sub.title)}</a>`)
+          .join("")}</div>
+      </div>
+    </section>
+  </div>`
+      : `<h1>${escapeHtml(cat.title)}</h1>
   <div class="layout-sidebar">
     <aside>
-      ${subcatHtml}
       <div class="card">
         <h3>Price</h3>
         <ul>${priceLinks}</ul>
@@ -958,7 +971,7 @@ function renderAccountAndCheckoutPages(args: {
     const rowsHtml = orders
       .map((order) => {
         const items = itemSummaryStmt.all(order.id) as { readonly name: string; readonly sku: string }[];
-        const summary = items.map((i) => `${i.name} (${i.sku})`).join(", ");
+        const summary = items.map((i) => `${i.name} (SKU: ${i.sku})`).join(", ");
         return `<tr>
           <td>${escapeHtml(order.increment_id)}</td>
           <td>${escapeHtml(order.created_at)}</td>

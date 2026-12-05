@@ -1718,7 +1718,7 @@ function analyzeGoalConstraints(goal: string) {
       goal,
     );
   const isReadOnlyGoal = !isMutatingGoal;
-  const goalForbidsCommit = /\b(?:do\s+not\s+make\s+any\s+payment|without\s+submitting\s+any|don['’]t\s+submit|sign[\s-]*in\s+only|zero\s+payments?|make\s+no\s+changes)\b/iu.test(
+  const goalForbidsCommit = /\b(?:do\s+not\s+(?:make\s+any\s+payment|submit)|without\s+submitting\s+any|don['’]?t\s+submit|i\s+will\s+check|sign[\s-]*in\s+only|zero\s+payments?|make\s+no\s+changes)\b/iu.test(
     goal,
   );
   const goalNeedsCommit =
@@ -1732,6 +1732,7 @@ function analyzeGoalConstraints(goal: string) {
     goalNeedsEmailReply,
     replySenderHint,
     isReadOnlyGoal,
+    goalForbidsCommit,
     goalNeedsCommit,
   };
 }
@@ -1779,6 +1780,7 @@ function selectTurnPromptOverride(args: {
   readonly prematureCommitNudges: number;
   readonly goalNeedsPostCommitClose: boolean;
   readonly goalNeedsDownload: boolean;
+  readonly goalForbidsCommit: boolean;
   readonly goalNeedsCommit: boolean;
 }): {
   readonly prompt: VisibleGracePrompt;
@@ -1788,6 +1790,24 @@ function selectTurnPromptOverride(args: {
   readonly prematureCommitCompletion: boolean;
 } {
   const { rawPrompt, currentGraceText, ui } = args;
+  const draftFormReadyWithoutSubmit =
+    args.goalForbidsCommit &&
+    !ui.hasCommitmentCard &&
+    !ui.iframeSignals.hasPasswordInput &&
+    !/\b(?:i['’]ll|i\s+will|let\s+me|now\s+i\s+will)\s+(?:fill|open|go\s+to|look\s+up|check)\b/iu.test(currentGraceText) &&
+    (/\b(?:filled\s+(?:in|out)|drafted|ready\s+for\s+(?:your\s+)?(?:review|check)|ready\s+for\s+you\s+to\s+(?:check|review))\b/iu.test(
+      currentGraceText,
+    ) ||
+      (rawPrompt.kind === "person_tap_instruction" && /\bsubmit\b/iu.test(rawPrompt.targetLabel)));
+  if (draftFormReadyWithoutSubmit) {
+    return {
+      prompt: { kind: "completed", graceText: currentGraceText },
+      awaitingPostCommitGrace: false,
+      needsPostCommitCloseTurn: false,
+      needsDownloadTurn: false,
+      prematureCommitCompletion: false,
+    };
+  }
   const awaitingPostCommitGrace =
     args.graceCountAtCommit >= 0 &&
     ui.hasOutcomeCard &&
@@ -1889,6 +1909,7 @@ async function runAppSimTurnLoop(args: {
     goalNeedsEmailReply,
     replySenderHint,
     isReadOnlyGoal,
+    goalForbidsCommit,
     goalNeedsCommit,
   } = analyzeGoalConstraints(options.goal);
 
@@ -1954,6 +1975,7 @@ async function runAppSimTurnLoop(args: {
       prematureCommitNudges,
       goalNeedsPostCommitClose,
       goalNeedsDownload,
+      goalForbidsCommit,
       goalNeedsCommit,
     });
     const { awaitingPostCommitGrace, needsPostCommitCloseTurn, needsDownloadTurn, prematureCommitCompletion } = override;
