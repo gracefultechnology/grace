@@ -7,7 +7,7 @@ import { approveDelete, approveSave, beginEdit, confirmDelete, create, edit, ini
 import { seriesAt, type CalendarView, type DeleteScope } from "../gen/app__calendarView.effect.vibe"
 import { Schemas as ConversationSchemas } from "../gen/app__conversation.effect.vibe"
 import type { DraftSnapshot, ListingScope, ReadReceipt, Recipient, ReplyHeader, SendStatus } from "../gen/app__email.effect.vibe"
-import type { ChangeReceipt, Folder, MessageChange, MessageIdentity, MetadataReceipt } from "../gen/app__emailItem.effect.vibe"
+import { validIdentity as validMessageIdentity, type ChangeReceipt, type Folder, type MessageChange, type MetadataReceipt, type ValidIdentity as ValidMessageIdentity } from "../gen/app__emailItem.effect.vibe"
 import type { SavedFile } from "../gen/app__files.effect.vibe"
 import { AttachmentContent, ContactList, DraftList, DraftRead, DraftSaved, Feed, Grants, Listing, Operation, OtherCheck, OwnerSession, ReadResponse, ReconnectRefusal, Session, SessionOutcome, Stored } from "./connector.schema.ts"
 import type { WireAttachment, WireEvent, WireMessage } from "./connector.schema.ts"
@@ -37,7 +37,7 @@ export type Opened = { readonly receipt: ReadReceipt; readonly content: MailCont
 export type Contact = { readonly name: string; readonly address: string }
 export type Attached = { readonly mimeType: string; readonly data: string }
 export type Restored = { readonly snapshot: DraftSnapshot; readonly verified: boolean }
-export type ChangeOp = { readonly identity: MessageIdentity; readonly change: Exclude<MessageChange, "NoMessageChange">; readonly revision: number; readonly version: string }
+export type ChangeOp = { readonly identity: ValidMessageIdentity; readonly change: Exclude<MessageChange, "NoMessageChange">; readonly revision: number; readonly version: string }
 export type Unsendable = { readonly name: string; readonly reason: "Unsupported" | "TooLarge" | "Unreadable" }
 type Part = { readonly name: string; readonly mimeType: string; readonly dataBase64: string }
 type Prepared = { readonly file: SavedFile; readonly part?: Part; readonly reason?: Unsendable["reason"] }
@@ -135,7 +135,8 @@ function listed(scope: ListingScope, m: Message, revision: number, replies: Read
   const identity = { owner: scope.owner, provider: scope.provider, account: scope.account, ref: m.externalId }
   const receivedAt = receivedOf(m)
   const replied = replies.get(m.metadata.messageIdHeader ?? "")
-  return receivedAt === undefined ? [] : [{
+  if (receivedAt === undefined || !validMessageIdentity(identity)) return []
+  return [{
     receipt: { seed: { identity, folder: folderOf(m.labels), unread: m.isUnread, answered: replied !== undefined }, revision, evidence: `history:${m.metadata.historyId ?? ""}` },
     content: content(m, receivedAt, "", replied)
   }]

@@ -8,6 +8,7 @@ import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
 import { checkoutFromResponse, normalizeSubscriptionCode, snapshotFromResponse, type BillingSnapshot } from "@elizaos/cloud"
 import { accountPlugin, accountReadResponse, type AccountBridge, type TabletAccountRequest } from "./accountPlugin.ts"
 import type { AccountRequest, accountRequests, TabletGoogleRead } from "./cloudRequests.vibe"
+import { recordSetupReceipt } from "./receipts.vibe"
 import { privateViewPlugin, webView } from "./surfacePlugin.ts"
 
 const filesScope = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/))
@@ -453,6 +454,7 @@ export const graceAccount = (native: boolean, hasLocalConnector: boolean, plugin
       if (device === undefined) return false
       const confirmed = setup.send({ type: "confirmTabletSignIn", accountId: operation.expectedAccountId }) catch () => undefined
       if (confirmed === undefined) return false
+      try recordSetupReceipt(confirmed)
       const stillConfirmed = effect () => (try Ref.get(attempt)) === device && tabletSignInConfirmed(try setup.get())
       try refresh()
       if (!(try tabletHandoff.withPermit(stillConfirmed()))) return false

@@ -1,6 +1,7 @@
 // spec/app/accounts.md, "Story: Connect the email I already use"; spec/app/accounts.md, "Only the current sign-in attempt can add or renew an account"; spec/app/accounts.md, "Other email connects through its own servers, asking for them when the tablet cannot find them"; spec/app/accounts.md, "Nothing she types to sign in enters the tablet’s state"; spec/app/accounts.md, "Accounts start empty and each address is on the tablet once"; spec/app/accounts.md, "Signing in again renews the same account"; spec/app/accounts.md, "The settings pages go back one step at a time"; spec/app/accounts.md, "Mail settings can be looked up from her address, and fill the form for her to check"; spec/app/proposal.md, "Story: Say yes to exactly what Grace proposes for my calendar"
+import type { Bare, SentBy } from "../gen/_machine.ts"
 import { sentBy } from "./actors.auth.vibe"
-import { accountAt, accountWith, freshName, initial as initialAccounts, lookupFinds, Machine as Accounts, parseState as parseAccounts, stored as storedAccounts, told, type Accounts as Registry, type Event, type FoundServer, type OtherReport, type Provider, type SecretEmailPassword, type Security, type ServerKind, type SheetReport } from "../gen/app__accounts.effect.vibe"
+import { accountAt, accountWith, type admits as accountAdmits, decodeEvent as decodeAccountEvent, freshName, initial as initialAccounts, lookupFinds, Machine as Accounts, parseState as parseAccounts, stored as storedAccounts, told, type Accounts as Registry, type Event, type FoundServer, type OtherReport, type Provider, type SecretEmailPassword, type Security, type ServerKind, type SheetReport } from "../gen/app__accounts.effect.vibe"
 import { parseState as parseProposal, stored as storedProposal } from "../gen/app__proposal.effect.vibe"
 import { type GraceAccount, Machine as Setup } from "../gen/app__setup.effect.vibe"
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
@@ -8,6 +9,10 @@ import { Connector, type OtherForm, type ShownPage } from "./connector.vibe"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { compatibleStore, Instances } from "./instances.vibe"
 import { Resolved, serversIn, serversListed, validHostname } from "./mailSettings.ts"
+import { recordAccountsReceipt } from "./receipts.vibe"
+
+type ConnectorAccountEvent = SentBy<Event, typeof accountAdmits, "AccountConnector">
+type BarePersonAccountAction = Bare<SentBy<Event, typeof accountAdmits, "AccountPerson">>
 
 const restarted = Layer.effectDiscard(effect {
   try Effect.orDie((try Accounts).send({ type: "restartAccounts" }, sentBy("AccountHost")))
@@ -51,7 +56,18 @@ const proposalStorage = Layer.unwrap(effect {
   return Layer.provide(storedProposal(proposalKey), compatibleStore(try KeyValueStore.KeyValueStore, proposalKey, (text) => Effect.succeed(validProposal(text))))
 })
 
-export const accounts = Layer.mergeAll(Layer.provideMerge(restarted, accountStorage), proposalStorage)
+const trackedAccounts = Layer.effect(Accounts, effect {
+  const machine = try Accounts
+  const send: Accounts.Shape["send"] = effect (event, by, isCurrent) => {
+    const proven = try machine.send(event, by, isCurrent)
+    if (event.type === "sheetResult" || event.type === "otherResult" || event.type === "serversResult") try recordAccountsReceipt("connect-account", proven)
+    if (event.type === "removeAccount" || event.type === "removeAnyway" || event.type === "discardAndRemove") try recordAccountsReceipt("remove-account", proven)
+    return proven
+  }
+  return { ...machine, send, receive: effect (input, by) => try send(try decodeAccountEvent(input), by) }
+})
+
+export const accounts = Layer.mergeAll(Layer.provideMerge(restarted, Layer.provide(trackedAccounts, accountStorage)), proposalStorage)
 
 export type OtherDetails = { readonly name: string; readonly address: string; readonly password: SecretEmailPassword }
 export type MailServers = { readonly incoming: string; readonly outgoing: string }
@@ -152,7 +168,7 @@ const records: readonly { readonly service: string; readonly kind: ServerKind; r
 const nothingFound: readonly FoundServer[] = []
 const unfinished = (attempt: number): SheetReport => ({ attempt, outcome: "Refused", address: "", granted: { mail: false, calendar: false, contacts: false } })
 const refused = (attempt: number): OtherReport => ({ attempt, outcome: "OtherRefused", address: "" })
-const leaving: readonly Event[] = [{ type: "cancelSignIn" }, { type: "keepAccount" }, { type: "goBack" }, { type: "goBack" }, { type: "goBack" }]
+const leaving: readonly BarePersonAccountAction[] = ["cancelSignIn", "keepAccount", "goBack", "goBack", "goBack"]
 
 export const signIns = Layer.effect(SignIns, effect {
   const registry = try Accounts
@@ -199,13 +215,13 @@ export const signIns = Layer.effect(SignIns, effect {
     try box.send({ type: "readMail", kind: "Search", ref: "", approved: true }, sentBy("MailUser"))
   }
 
-  effect function answer(event: Event, otherwise: Event) {
+  effect function answer(event: ConnectorAccountEvent, otherwise: ConnectorAccountEvent) {
     const taken = registry.send(event, sentBy("AccountConnector")) catch () => undefined
     if (taken === undefined) registry.send(otherwise, sentBy("AccountConnector")) catch () => undefined
   }
 
   effect function leave() {
-    for (const event of leaving) registry.send(event, sentBy("AccountPerson")) catch () => undefined
+    for (const type of leaving) registry.send({ type }, sentBy("AccountPerson")) catch () => undefined
   }
 
   const onPage = Stream.changes(Stream.map(workspace.changes, ({ device }) => device.surface === "DeviceSettings" && device.settingsPage === "EmailCalendarSettings"))

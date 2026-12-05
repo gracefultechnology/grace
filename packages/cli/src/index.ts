@@ -74,7 +74,7 @@ export {
   type CloudflareRunModel,
   type ObservedPageSummary,
 } from "./lib/cloudflare-ai.ts";
-export { resolveLlmConfig, type LlmConfig, type LlmProvider } from "./lib/llm.ts";
+export { llmApiKey, resolveLlmConfig, type LlmConfig, type LlmProvider } from "./lib/llm.ts";
 export {
   generatePrototypeTokensCss,
   loadWorkspaceTokens,

@@ -11,8 +11,13 @@
         "emulators/dns-autoconfig.ts",
         "emulators/index.ts"
       ],
-      "status": "unverified",
-      "contractHash": "589dbba70649aeee906832b94fa1e915ad1fb033b29024fbde123d3fd6db93c2",
+      "status": "verified",
+      "contractHash": "53680d2ae469ced29d18a8c92e760c5fbd9257d3e291b2fe682f81ad2d42de2d",
+      "verifiedAt": "2026-12-05T05:46:22.079Z",
+      "verifiedEndpoints": [
+        "GET /v1.1/comcast.net"
+      ],
+      "capturesDir": "../../../../../../../var/folders/1g/77s889gx10n7mtl6z1nfrxzm0000gn/T/grace-emu-verify-DeSZ71",
       "notes": "Stateful Mozilla/Thunderbird and domain autoconfig XML emulator."
     },
     {
@@ -69,8 +74,13 @@
         "emulators/connectivity.ts",
         "emulators/index.ts"
       ],
-      "status": "unverified",
+      "status": "verified",
       "contractHash": "2dfa5adc56715fa747847d5d48a8dd24047e1f52ad2ab24d9a9ad271fc4ae565",
+      "verifiedAt": "2026-12-05T05:46:21.567Z",
+      "verifiedEndpoints": [
+        "GET /generate_204"
+      ],
+      "capturesDir": "../../../../../../../var/folders/1g/77s889gx10n7mtl6z1nfrxzm0000gn/T/grace-emu-verify-DeSZ71",
       "notes": "Stateful captive-portal and /generate_204 connectivity probe emulator."
     },
     {
@@ -83,8 +93,13 @@
         "emulators/dns-autoconfig.ts",
         "emulators/index.ts"
       ],
-      "status": "unverified",
-      "contractHash": "589dbba70649aeee906832b94fa1e915ad1fb033b29024fbde123d3fd6db93c2",
+      "status": "verified",
+      "contractHash": "53680d2ae469ced29d18a8c92e760c5fbd9257d3e291b2fe682f81ad2d42de2d",
+      "verifiedAt": "2026-12-05T05:46:22.693Z",
+      "verifiedEndpoints": [
+        "GET /resolve"
+      ],
+      "capturesDir": "../../../../../../../var/folders/1g/77s889gx10n7mtl6z1nfrxzm0000gn/T/grace-emu-verify-DeSZ71",
       "notes": "Stateful DNS-over-HTTPS SRV resolver emulator for email server discovery."
     },
     {

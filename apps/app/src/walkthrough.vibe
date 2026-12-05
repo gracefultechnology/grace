@@ -1,12 +1,14 @@
 // spec/app/execution.md, "Story: Get help on the website I chose"; spec/app/prep.md, "Story: Understand the bill before deciding how to pay"; spec/app/commitment.md, "Story: Review and authorize the exact payment"; spec/app/taskBridge.md, "Story: Review the payment I actually chose"; spec/app/actuation.md, "Story: Stop old website actions before they reach the page"
 import { sentBy } from "./actors.auth.vibe"
 import { currentEffect } from "../gen/app__actuation.effect.vibe"
+import type { ValidBill } from "../gen/app__billKind.effect.vibe"
+import type { ValidVisit } from "../gen/app__bookingKind.effect.vibe"
 import { activeTab, tabUrl } from "../gen/app__browser.effect.vibe"
 import type { OperationKind } from "../gen/app__execution.effect.vibe"
 import { Machine as Preparations, machine as prepMachine } from "../gen/app__prep.effect.vibe"
-import { validKey, validWalkthrough, type Subject, type TaskKind, type Terms, type ValidKey, type Walkthrough as WalkthroughTerms } from "../gen/app__task.effect.vibe"
+import { validKey, validWalkthrough, type Subject, type TaskKind, type ValidBooking, type ValidKey, type ValidProposal, type ValidWalkthrough, type Walkthrough as WalkthroughTerms } from "../gen/app__task.effect.vibe"
 import { captureWebsiteCommand, convertPreparedReview, fillPermitted, journaledTaskAttempt, type TaskProgress } from "../gen/app__taskBridge.effect.vibe"
-import { factsFit, standing, termsFit, validWalkthroughFacts, type Facts, type WalkthroughFacts } from "../gen/app__taskKinds.effect.vibe"
+import { factsFit, standing, termsFit, validWalkthroughFacts, type ValidWalkthroughFacts, type WalkthroughFacts } from "../gen/app__taskKinds.effect.vibe"
 import {
   Machine as Workspaces,
   canApproveCommitment,
@@ -31,6 +33,7 @@ import { NativePage, walkthroughPageState } from "./nativePage.vibe"
 import { PageId, type LinkObservation, type PageActionCommand } from "./nativePage.schema.ts"
 import { websiteAddress } from "./origin.ts"
 import { withhold } from "./private.ts"
+import { recordWorkspaceReceipt } from "./receipts.vibe"
 import {
   sameSiteOrigin, summarizeRedactedPage,
   type RedactedPageSummary, type WalkthroughStepOperation, type WalkthroughTaskKind, type WalkthroughTrajectoryEntry
@@ -69,10 +72,20 @@ export type StepWalkthroughRequest = {
   readonly direction?: "up" | "down"
 }
 
+export type ValidatedFacts =
+  | { readonly tag: "BillRead"; readonly bill: ValidBill }
+  | { readonly tag: "VisitRead"; readonly visit: ValidVisit }
+  | { readonly tag: "WalkthroughRead"; readonly walkthrough: ValidWalkthroughFacts }
+
+export type ValidatedTerms =
+  | { readonly tag: "PayTerms"; readonly pay: ValidProposal }
+  | { readonly tag: "BookTerms"; readonly book: ValidBooking }
+  | { readonly tag: "WalkthroughTerms"; readonly walkthrough: ValidWalkthrough }
+
 export type CommitWalkthroughReview = {
   readonly subject: ValidKey
-  readonly facts: Facts
-  readonly terms: Terms
+  readonly facts: ValidatedFacts
+  readonly terms: ValidatedTerms
   readonly evidence: string
   readonly targetRef?: string
 }
@@ -1142,6 +1155,7 @@ effect function approveTaskCommitment(deps: WalkthroughDeps, token?: number, tex
   if (submitted === undefined || emitted === undefined || !currentEffect(submitted.state, emitted, "Actuator")) {
     return false
   }
+  try recordWorkspaceReceipt("submit-commitment", submitted)
   const pending = try Ref.getAndSet(deps.pendingCommit, undefined)
   if (pending === undefined) return false
   const expiresAt = (try Clock.currentTimeMillis) + 15000
