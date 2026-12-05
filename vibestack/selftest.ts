@@ -7964,7 +7964,7 @@ await win.close();
       `export const { JWT_SECRET = "dev" } = process.env;`,
       `export const g = process.env.PASSWORD_MIN_LENGTH ?? "8", h = import.meta.env.VITE_MAPS_API_KEY, i = import.meta.env["VITE_SIGNING_SECRET"];`,
     ]), [1, 3, 6, 7, 8], "a secret named for the page, or given a known default, fails the lint; an empty default or a key that is not secret does not");
-    const hazardsFound = async (lines: string[]) => (await eslint.lintText(lines.join("\n"), { filePath: path.join(project, "apps/app/src/link.ts") }))[0]!.messages
+    const hazardsFound = async (lines: string[]) => (await eslint.lintText(lines.join("\n"), { filePath: path.join(project, "apps/app/src/mailSettings.ts") }))[0]!.messages
       .filter((m) => m.ruleId === "code/hazards" || m.ruleId === "no-eval" || m.ruleId === "no-new-func").map((m) => `${m.line} ${m.ruleId}`);
     assert.deepEqual(await hazardsFound([
       `declare const db: { prepare(q: string): unknown; exec(q: string): unknown }; declare const storage: { sql: { exec(q: string, ...v: unknown[]): unknown } }; declare const frame: Window; declare const id: string, ids: string[], table: string;`,
