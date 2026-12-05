@@ -700,10 +700,27 @@ function emitDatatypes(ctx: EmitCtx): string[] {
   }
 
   if (stateType) {
+    const paramTypes = new Map<string, Set<string>>();
+    for (const t of transitions) {
+      for (const p of t.params) {
+        if (p.name === SENDER) continue;
+        const name = escapeDafny(p.name);
+        const seen = paramTypes.get(name) ?? new Set<string>();
+        seen.add(dafnyType(p.type));
+        paramTypes.set(name, seen);
+      }
+    }
     const ctors = transitions.map((t) => {
       const ps = t.params.filter((p) => p.name !== SENDER);
       const c = dafnyCtorName(t.name);
-      return ps.length ? `${c}(${ps.map((p) => `${escapeDafny(p.name)}: ${dafnyType(p.type)}`).join(", ")})` : c;
+      return ps.length
+        ? `${c}(${ps.map((p) => {
+            const base = escapeDafny(p.name);
+            const dt = dafnyType(p.type);
+            const field = (paramTypes.get(base)?.size ?? 0) > 1 ? escapeDafny(`${t.name}_${p.name}`) : base;
+            return `${field}: ${dt}`;
+          }).join(", ")})`
+        : c;
     }).join(" | ");
     datatypes.push(`datatype ${local("Event")} = ${ctors}`);
   }

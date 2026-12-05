@@ -355,4 +355,38 @@ describe("direct Quint IR -> Dafny 4.11 proof spine", () => {
       fs.rmSync(scratch, { recursive: true, force: true });
     }
   }, 180_000);
+
+  it("disambiguates Event datatype destructors when two transitions share a parameter name with different types", async () => {
+    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "vibestack-event-destructor-"));
+    try {
+      const specDir = path.join(scratch, "spec");
+      fs.mkdirSync(specDir, { recursive: true });
+      fs.writeFileSync(path.join(specDir, "shell.md"), [
+        "# Shell",
+        "",
+        "## Story: Switch pages",
+        "",
+        "### Pages stay valid",
+        "",
+        "```quint",
+        "type HomePage = Main | Extras",
+        "type SettingsPage = Display | Privacy",
+        "type Shell = { home: HomePage, settings: SettingsPage }",
+        "pure val initial: Shell = { home: Main, settings: Display }",
+        "pure def chooseHome(s: Shell, page: HomePage): Shell = { ...s, home: page }",
+        "pure def chooseSettings(s: Shell, page: SettingsPage): Shell = { ...s, settings: page }",
+        "pure def alwaysValid(s: Shell): bool = s.home == Main or s.home == Extras",
+        "```",
+        "",
+      ].join("\n"));
+      const res = await proveProjectSpecs(scratch, ["shell.ts"]);
+      const shell = res.get("shell.ts")!;
+      expect(shell.errors).toEqual([]);
+      expect(shell.unproved).toEqual([]);
+      expect(shell.dfy).toContain("chooseHome(chooseHome_page: HomePage)");
+      expect(shell.dfy).toContain("chooseSettings(chooseSettings_page: SettingsPage)");
+    } finally {
+      fs.rmSync(scratch, { recursive: true, force: true });
+    }
+  }, 180_000);
 });
