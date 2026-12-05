@@ -1,0 +1,27 @@
+// spec/kinds/agentAction.md, "Every agent action's sender is admitted by its transition's guard"
+import type { Accepted, Bound, Sender } from "../../gen/_machine.ts"
+
+interface AgentActionInstance {
+  readonly name: string
+  readonly does: string
+  readonly as: string
+  readonly irreversible: boolean
+  readonly machine: { readonly spec: string }
+}
+
+type Sends<I extends AgentActionInstance, Ev extends { readonly type: string }> = Extract<Ev, { readonly type: I["does"] }>
+
+export function dispatchAgentAction<
+  I extends AgentActionInstance,
+  Ev extends { readonly type: string },
+  Proof extends Accepted<I["machine"]["spec"], Sends<I, Ev>>,
+  Failure,
+  Needs,
+>(
+  _bound: Bound<I, undefined, Ev, I["machine"]["spec"]>,
+  event: Sends<I, Ev>,
+  by: Sender<I["as"]>,
+  send: (event: Sends<I, Ev>, by: Sender<I["as"]>) => Proof!Failure!Needs,
+): Proof!Failure!Needs {
+  return send(event, by)
+}

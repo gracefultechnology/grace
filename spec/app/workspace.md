@@ -3439,3 +3439,11 @@ pure val eval_witness_sometimesAHeldTaskGoesOnAfterHerAnswer = (
 )
 pure val weight_followWebsite = 8
 ```
+
+### Grace's routed workspace actions bind only admitted host steps
+
+```quint
+import agentAction.* from "../kinds/agentAction"
+pure val publishGuidanceAction: AgentAction = { name: "publishGuidance", machine: reflected, does: "publishGuidance", as: senderName(Host), irreversible: false }
+pure val offerReadReviewAction: AgentAction = { name: "offerReadReview", machine: reflected, does: "offerReadReview", as: senderName(Host), irreversible: false }
+```

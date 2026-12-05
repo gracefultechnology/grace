@@ -612,3 +612,10 @@ pure val weight_removeAnyway = 2
 pure val weight_discardAndRemove = 2
 pure val fromNameValues = Set("Margaret Hill", "")
 ```
+
+### Grace's routed inbox filter action binds an admitted accounts step
+
+```quint
+import agentAction.* from "../kinds/agentAction"
+pure val filterInboxAction: AgentAction = { name: "filterInbox", machine: reflected, does: "filterInbox", as: senderName(AccountPerson), irreversible: false }
+```

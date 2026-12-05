@@ -1,6 +1,7 @@
 // spec/app/notices.md, "Story: See one message at a time, in the order things happened"; spec/app/notices.md, "Story: Never have a decision covered"; spec/app/notices.md, "No notice shows over a commitment review or a website's question"; spec/app/notices.md, "Story: See what needs me, wherever I am"; spec/app/notices.md, "A toast stays its whole lifetime unless the person closes it or acts"; spec/app/notices.md, "Coming back online is told once, in a toast"; spec/app/notices.md, "One notice says what needs her: a reminder, no internet, a signed-out account, then no email"; spec/app/mailboxes.md, "The Home Email card says No email added yet, Last updated only while it can’t update, or how many are new"; spec/app/mailboxes.md, "A signed-in tablet’s Home Email card says No email added yet until Google mail may be read, then how many are new"; spec/app/notices.md, "Only reminders reach Android, and a new one only while Grace is in the background"
+import type { Bare, SentBy } from "../gen/_machine.ts"
 import { sentBy } from "./actors.auth.vibe"
-import { type BannerKind, type Event, type Notice, type Place, Machine as Notices, type Rejected, bannerOf, initial, lifetimeMs, machine, noticeClosesItselfMs, queued } from "../gen/app__notices.effect.vibe"
+import { type admits as noticeAdmits, type BannerKind, type Event, type Notice, type Place, Machine as Notices, type Rejected, bannerOf, initial, lifetimeMs, machine, noticeClosesItselfMs, queued } from "../gen/app__notices.effect.vibe"
 import { Machine as Proposals, asking } from "../gen/app__proposal.effect.vibe"
 import { Machine as WebsiteRequests, presented } from "../gen/app__websiteRequests.effect.vibe"
 import { Machine as Setup } from "../gen/app__setup.effect.vibe"
@@ -19,6 +20,10 @@ export data Reply {
   Dismiss { reminder: string }
   Closed { notice: Notice }
 }
+
+type PersonNoticeEvent = SentBy<Event, typeof noticeAdmits, "Person">
+type HostNoticeEvent = SentBy<Event, typeof noticeAdmits, "Host">
+type BareHostNoticeAction = Bare<HostNoticeEvent>
 
 export service NoticeHost {
   raise(notice: Omit<Notice, "id">): (number | undefined)!Rejected
@@ -81,7 +86,11 @@ const host = (wifi: WiFiPlugin | undefined, reminderPort?: ReminderPlugin) => La
     }
   }
 
-  effect function ended(event: Extract<Event, { type: "act" | "closeToast" }>) {
+  effect function sendHost(event: HostNoticeEvent) {
+    return try Effect.orDie(notices.send(event, sentBy("Host")))
+  }
+
+  effect function ended(event: Extract<PersonNoticeEvent, { type: "act" | "closeToast" }>) {
     const notice = (try notices.get()).shown.find((x) => x.id === event.id)
     const sent = notices.send(event, sentBy("Person")) catch () => undefined
     return sent === undefined ? undefined : notice
@@ -139,7 +148,8 @@ const host = (wifi: WiFiPlugin | undefined, reminderPort?: ReminderPlugin) => La
     notices.send({ type: "closeBanner", kind: "OfflineBanner" }, sentBy("Host")) catch () => undefined
   }) : Stream.empty))
   const days = Stream.drop(Stream.changes(Stream.mapEffect(Stream.tick("1 minute"), () => Effect.map(Clock.currentTimeMillis, (now) => new Date(now).toDateString()))), 1)
-  try fork.scoped Stream.runForEach(days, () => Effect.orDie(notices.send({ type: "startDay" }, sentBy("Host"))))
+  const startDay: BareHostNoticeAction = "startDay"
+  try fork.scoped Stream.runForEach(days, () => sendHost({ type: startDay }))
   const showing = Stream.changesWith(Stream.map(notices.changes, (n) => n.shown.at(0)), (a, b) => a?.id === b?.id)
   try fork.scoped Stream.runDrain(Stream.switchMap(showing, (x) => x === undefined ? Stream.empty : Stream.fromEffect(expireAfter(x))))
 

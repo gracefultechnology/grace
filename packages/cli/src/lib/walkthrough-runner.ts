@@ -11,7 +11,7 @@ import {
   type ClairicStatsSink,
   type ObservedPageSummary,
 } from "./cloudflare-ai.ts";
-import type { LlmConfig } from "./llm.ts";
+import { llmApiKey, type LlmConfig } from "./llm.ts";
 import { checkFfmpegAvailable, transcodeWebmToMp4, type VideoArtifactResult, type VideoEncodingConfig } from "./video-media.ts";
 
 export type WalkthroughStatus = "completed" | "needs_person" | "needs_commit_approval" | "blocked" | "max_steps" | "error";
@@ -436,7 +436,7 @@ async function createPlannerBundle(args: {
   }
   const planner = args.eliza.createOpenAICompatiblePlanner({
     baseUrl: llm.baseUrl,
-    apiKey: llm.apiKey,
+    apiKey: llmApiKey(llm),
     model: llm.model,
     maxTokens: llm.maxTokens,
     disableReasoning: llm.disableReasoning,
