@@ -3361,6 +3361,27 @@ pure def lawReplyOfferWaitsForItsResponse(w: Workspace, reply: ReplyControlConte
     w.assistant.conversation.messages.nthOr(messageIndex, C::emptyHumanMessage) == { author: C::GraceMessage, text: messageText }
 ```
 
+### Workspace reply actions drive person-admitted workspace steps
+
+Each workspace action a reply can offer (`open`, `showSetting`, `setTextSize`,
+`setPace`, `setVolume`, `setMuted`, `setBrightness`, `setVoiceOutput`, and
+`undoSetting`) declares the workspace transition it drives and runs as
+`Person`, verified against this machine's admitted senders.
+
+```quint
+import agentAction.* from "../kinds/agentAction"
+
+pure val openSurfaceAction: AgentAction = { name: "open", machine: reflected, does: "visit", as: senderName(Person), irreversible: false }
+pure val showSettingAction: AgentAction = { name: "showSetting", machine: reflected, does: "chooseSettingsPage", as: senderName(Person), irreversible: false }
+pure val setTextSizeAction: AgentAction = { name: "setTextSize", machine: reflected, does: "changePreferences", as: senderName(Person), irreversible: false }
+pure val setPaceAction: AgentAction = { name: "setPace", machine: reflected, does: "changePreferences", as: senderName(Person), irreversible: false }
+pure val setVolumeAction: AgentAction = { name: "setVolume", machine: reflected, does: "changePreferences", as: senderName(Person), irreversible: false }
+pure val setMutedAction: AgentAction = { name: "setMuted", machine: reflected, does: "changePreferences", as: senderName(Person), irreversible: false }
+pure val setBrightnessAction: AgentAction = { name: "setBrightness", machine: reflected, does: "changePreferences", as: senderName(Person), irreversible: false }
+pure val setVoiceOutputAction: AgentAction = { name: "setVoiceOutput", machine: reflected, does: "changePreferences", as: senderName(Person), irreversible: false }
+pure val undoSettingAction: AgentAction = { name: "undoSetting", machine: reflected, does: "undoPreferences", as: senderName(Person), irreversible: false }
+```
+
 ## Story: Wait for my answer to a website
 
 > As an older adult, when a website asks me something while Grace is working
@@ -3443,7 +3464,6 @@ pure val weight_followWebsite = 8
 ### Grace's routed workspace actions bind only admitted host steps
 
 ```quint
-import agentAction.* from "../kinds/agentAction"
 pure val publishGuidanceAction: AgentAction = { name: "publishGuidance", machine: reflected, does: "publishGuidance", as: senderName(Host), irreversible: false }
 pure val offerReadReviewAction: AgentAction = { name: "offerReadReview", machine: reflected, does: "offerReadReview", as: senderName(Host), irreversible: false }
 ```
