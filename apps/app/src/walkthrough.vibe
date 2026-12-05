@@ -266,6 +266,106 @@ function actionOutcome(execution: {
   return { ok, errText }
 }
 
+function isStaleRefError(errText: string | undefined): boolean {
+  return errText !== undefined && /^STALE_REF\b/u.test(errText)
+}
+
+effect function retryStaleStep(input: {
+  readonly deps: WalkthroughDeps
+  readonly id: PageId
+  readonly current: RedactedPageSummary
+  readonly request: StepWalkthroughRequest
+  readonly element: ObservedElement | undefined
+  readonly targetLabel: string
+  readonly consequence: RedactedPageSummary["targets"][number]["consequence"]
+  readonly allowedOrigins: readonly string[]
+}): ({
+  readonly ok: boolean
+  readonly errText: string | undefined
+  readonly snapshotId: string
+  readonly targetId: string
+  readonly selector: string | undefined
+  readonly followableAnchor: boolean
+} | undefined)!! {
+  const freshRaw = input.deps.page.observePage(input.id) catch () => undefined
+  if (freshRaw === undefined || freshRaw.documentId !== input.current.documentId) return undefined
+  const freshSummary = summarizeRedactedPage(freshRaw, input.current.url)
+  if (freshSummary.origin !== input.current.origin) return undefined
+  const expectedSelector = input.element?.targetSelector ?? undefined
+  const expectedLabel = (input.element?.label ?? input.targetLabel).trim().toLowerCase()
+  const freshElement =
+    (expectedSelector ? freshRaw.result.elements.find((item) => item.targetSelector === expectedSelector) : undefined) ??
+    (expectedLabel !== ""
+      ? freshRaw.result.elements.find((item) =>
+          (item.label ?? "").trim().toLowerCase() === expectedLabel &&
+          (input.element === undefined || item.tag === input.element.tag))
+      : undefined)
+  if (freshElement === undefined) return undefined
+  const freshTarget = freshSummary.targets.find((item) => item.id === freshElement.id)
+  if (freshTarget === undefined || !freshTarget.inReach || freshTarget.consequence !== input.consequence ||
+      freshTarget.consequence === "PersonOnly" || freshTarget.consequence === "Commit") return undefined
+  const freshSelector = freshElement.targetSelector ?? expectedSelector
+  const freshExpiresAt = (try Clock.currentTimeMillis) + 15000
+  const retryCommand = commandForStep(
+    input.request,
+    freshSummary.snapshotId,
+    freshElement.id,
+    freshSummary.origin,
+    input.allowedOrigins,
+    freshSelector,
+    freshExpiresAt,
+  )
+  if (retryCommand === undefined) return undefined
+  try Ref.set(input.deps.lastObservation, freshRaw)
+  try Ref.set(input.deps.lastSummary, freshSummary)
+  const retried = input.deps.page.executePage(input.id, freshSummary.documentId, retryCommand) catch () => undefined
+  const outcome = actionOutcome(retried)
+  return {
+    ...outcome,
+    snapshotId: freshSummary.snapshotId,
+    targetId: freshElement.id,
+    selector: freshSelector,
+    followableAnchor: isFollowableTopFrameAnchor(freshElement, freshSummary.url, input.allowedOrigins),
+  }
+}
+
+effect function retryStaleCommit(input: {
+  readonly deps: WalkthroughDeps
+  readonly id: PageId
+  readonly pending: PendingCommitTarget
+  readonly grantId: string
+  readonly allowedOrigins: readonly string[]
+}): ({ readonly ok: boolean; readonly errText: string | undefined } | undefined)!! {
+  const freshRaw = input.deps.page.observePage(input.id) catch () => undefined
+  if (freshRaw === undefined || freshRaw.documentId !== input.pending.documentId) return undefined
+  const freshSummary = summarizeRedactedPage(freshRaw, input.pending.url)
+  if (freshSummary.origin !== input.pending.origin) return undefined
+  const matched = freshRaw.result.elements.find((item) => item.targetSelector === input.pending.selector)
+  if (matched === undefined || matched.disabled === true) return undefined
+  if (!freshSummary.targets.some((item) => item.id === matched.id && item.inReach)) return undefined
+  const freshExpiresAt = (try Clock.currentTimeMillis) + 15000
+  const retryCommand: PageActionCommand = {
+    subaction: "click",
+    snapshotId: freshSummary.snapshotId,
+    nodeId: matched.id,
+    taskPolicy: {
+      origin: input.pending.origin,
+      allowedOrigins: [...input.allowedOrigins],
+      allowSameSiteSubdomains: true,
+      maxConsequence: "stage",
+      expectedSelector: input.pending.selector,
+      expiresAt: freshExpiresAt,
+      assistantName: "Grace",
+      commitGrant: { grantId: input.grantId, selector: input.pending.selector, expiresAt: freshExpiresAt },
+      targets: [{ selector: input.pending.selector, action: "click" }],
+    },
+  }
+  try Ref.set(input.deps.lastObservation, freshRaw)
+  try Ref.set(input.deps.lastSummary, freshSummary)
+  const retried = input.deps.page.executePage(input.id, input.pending.documentId, retryCommand) catch () => undefined
+  return actionOutcome(retried)
+}
+
 type ObservedElement = LinkObservation["result"]["elements"][number]
 
 function isFollowableTopFrameAnchor(
@@ -795,18 +895,42 @@ effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughReque
   const tab = activeTab(dispatched.state.browser)
   const id = PageId.make(`tab-${tab.id}`)
   let executedOperation: WalkthroughStepOperation = effectiveRequest.operation
+  let activeSnapshotId = current.snapshotId
+  let activeTargetId = effectiveTargetId
+  let activeSelector = element?.targetSelector ?? undefined
+  let activeFollowableAnchor = followableAnchor
   let execution = deps.page.executePage(id, current.documentId, command) catch () => undefined
   let { ok, errText } = actionOutcome(execution)
+  if (!ok && isStaleRefError(errText)) {
+    const recovered = try retryStaleStep({
+      deps,
+      id,
+      current,
+      request: effectiveRequest,
+      element,
+      targetLabel: targetControl?.label ?? resolvedId,
+      consequence,
+      allowedOrigins,
+    })
+    if (recovered !== undefined) {
+      ok = recovered.ok
+      errText = recovered.errText
+      activeSnapshotId = recovered.snapshotId
+      activeTargetId = recovered.targetId
+      activeSelector = recovered.selector
+      activeFollowableAnchor = recovered.followableAnchor
+    }
+  }
   if (!ok && errText !== undefined && /^POLICY_BLOCKED\b/u.test(errText) &&
-      effectiveRequest.operation === "click" && followableAnchor) {
+      effectiveRequest.operation === "click" && activeFollowableAnchor) {
     const followCommand = commandForStep(
       { ...request, operation: "follow" },
-      current.snapshotId,
-      effectiveTargetId,
+      activeSnapshotId,
+      activeTargetId,
       current.origin,
       allowedOrigins,
-      element?.targetSelector ?? undefined,
-      expiresAt,
+      activeSelector,
+      (try Clock.currentTimeMillis) + 15000,
     )
     if (followCommand !== undefined) {
       executedOperation = "follow"
@@ -1183,13 +1307,14 @@ effect function approveTaskCommitment(deps: WalkthroughDeps, token?: number, tex
   const grantId = `grant-${submitted.state.commitment.revision}-${submitted.state.commitment.attempt}-${startedAt}`
   const tab = activeTab(submitted.state.browser)
   const id = PageId.make(`tab-${tab.id}`)
+  const commitAllowedOrigins = [...new Set([pending.origin, ...pending.allowedOrigins].filter((item) => item.length > 0))]
   const command: PageActionCommand = {
     subaction: "click",
     snapshotId: pending.snapshotId,
     nodeId: pending.targetId,
     taskPolicy: {
       origin: pending.origin,
-      allowedOrigins: [...new Set([pending.origin, ...pending.allowedOrigins].filter((item) => item.length > 0))],
+      allowedOrigins: commitAllowedOrigins,
       allowSameSiteSubdomains: true,
       maxConsequence: "stage",
       expectedSelector: pending.selector,
@@ -1203,7 +1328,20 @@ effect function approveTaskCommitment(deps: WalkthroughDeps, token?: number, tex
   const preHeading = preSummary?.primaryHeading || pending.heading
   const preUrl = preSummary?.url || pending.url
   const execution = deps.page.executePage(id, pending.documentId, command) catch () => undefined
-  const { ok, errText } = actionOutcome(execution)
+  let { ok, errText } = actionOutcome(execution)
+  if (!ok && isStaleRefError(errText)) {
+    const recovered = try retryStaleCommit({
+      deps,
+      id,
+      pending,
+      grantId,
+      allowedOrigins: commitAllowedOrigins,
+    })
+    if (recovered !== undefined) {
+      ok = recovered.ok
+      errText = recovered.errText
+    }
+  }
   if (ok) try waitForNavigationSettle(deps, true)
   const after = ok ? (try waitForCommitmentOutcome(deps, pending, preHeading, preUrl)) : undefined
   if (ok) try recordObservedCommitmentOutcome(deps, after, pending)

@@ -793,3 +793,139 @@ it.live("Generic commit verbs, key detail preservation, allowExtraOrigins, and D
     }
   }, Effect.sync(() => { Reflect.deleteProperty(webView.window, "__graceDesktopHost") }))
 })
+
+it.live("STALE_REF from viewport resize retries once with fresh snapshotId on same document in executeStep and approveCommitment, and refuses across document change", () => effect {
+  let stage: "pay" | "review" | "confirmed" = "pay"
+  let viewportEpoch = 1
+  let docId = "doc-billpay-1"
+  let failNextOnce = true
+  let failCommitOnce = true
+  let failCrossDocOnce = true
+  const executed: PageActionCommand[] = []
+  const urlFor = () => stage === "pay"
+    ? "https://secure.portal.example/bills"
+    : stage === "review"
+      ? "https://secure.portal.example/bills/review"
+      : "https://secure.portal.example/bills/confirmed"
+  const currentObservation = () => Schema.decodeUnknownSync(LinkObservation)({
+    documentId: docId,
+    frameScope: "main",
+    result: {
+      snapshotId: `snap-${stage}-v${viewportEpoch}`,
+      url: urlFor(),
+      complete: true,
+      readyState: "complete",
+      title: stage === "confirmed" ? "Payment scheduled" : "Pay bills",
+      text: stage === "confirmed"
+        ? "Payment scheduled\nConfirmation #STALE-2026-9001\nTotal amount: $1.00"
+        : stage === "review"
+          ? "Review payment\nTotal amount: $1.00"
+          : "Pay bills",
+      domRevision: viewportEpoch,
+      blockers: [],
+      structuredRegions: {
+        complete: true,
+        pageHeading: stage === "confirmed" ? "Payment scheduled" : stage === "review" ? "Review payment" : "Pay bills",
+        cards: stage === "confirmed"
+          ? [{ regionId: "c-0", heading: "Payment scheduled", textLines: ["Confirmation #STALE-2026-9001"], badges: [], actionRefs: [] }]
+          : [],
+        landmarks: [],
+        tables: [],
+        darkPatterns: [],
+      },
+      elements: stage === "pay"
+        ? [
+            { id: `e-next-v${viewportEpoch}`, tag: "button", role: "button", label: "Next", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "main button#next-step", consequence: "navigate" },
+            { id: `e-other-v${viewportEpoch}`, tag: "button", role: "button", label: "Edit memo", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "main button#edit-memo", consequence: "navigate" },
+          ]
+        : stage === "review"
+          ? [{ id: `e-schedule-v${viewportEpoch}`, tag: "button", role: "button", label: "Schedule payment", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "main button#schedule-pay", consequence: "commit" }]
+          : [],
+    },
+  })
+  const fakePage = stubNativePage(
+    currentObservation,
+    (_id, _doc, command) => effect {
+      executed.push(command)
+      if (command.taskPolicy?.expectedSelector === "main button#next-step" && failNextOnce) {
+        failNextOnce = false
+        viewportEpoch += 1
+        return { documentId: docId, frameScope: "main", result: { ok: false, error: { kind: "STALE_REF", message: "Viewport resized" } } }
+      }
+      if (command.taskPolicy?.expectedSelector === "main button#edit-memo" && failCrossDocOnce) {
+        failCrossDocOnce = false
+        docId = "doc-billpay-changed"
+        viewportEpoch += 1
+        return { documentId: "doc-billpay-1", frameScope: "main", result: { ok: false, error: { kind: "STALE_REF", message: "Document navigated" } } }
+      }
+      if (command.taskPolicy?.expectedSelector === "main button#schedule-pay" && failCommitOnce) {
+        failCommitOnce = false
+        viewportEpoch += 1
+        return { documentId: docId, frameScope: "main", result: { ok: false, error: { kind: "STALE_REF", message: "Review card resized viewport" } } }
+      }
+      viewportEpoch += 1
+      if (command.taskPolicy?.expectedSelector === "main button#next-step") stage = "review"
+      if (command.taskPolicy?.expectedSelector === "main button#schedule-pay") stage = "confirmed"
+      return { documentId: docId, frameScope: "main", result: { dispatched: true, completed: true, requiresReadback: true, domRevision: viewportEpoch } }
+    },
+    () => ({ url: Url.make(urlFor()), text: "$1.00", heading: "Pay bills" }),
+  )
+  provide walkthroughLayer(fakePage) {
+    const { desk, guide } = try openWalkthroughTab("https://secure.portal.example/bills", false, true)
+    try guide.begin({ kind: "PayBill", goal: "Pay $1.00 bill", owner: "owner-1", account: "acct-1" })
+
+    const crossDocStep = try guide.step({ operation: "click", target: "e-other-v1" })
+    const crossDocCommands = executed.filter((cmd) => cmd.taskPolicy?.expectedSelector === "main button#edit-memo")
+
+    try guide.observe()
+    const nextTargetId = (try guide.currentSummary())?.controls.find((c) => c.label === "Next")?.id ?? ""
+    const recoveredStep = try guide.step({ operation: "click", target: nextTargetId })
+    const nextCommands = executed.filter((cmd) => cmd.taskPolicy?.expectedSelector === "main button#next-step")
+
+    const reviewSummary = try guide.currentSummary()
+    const scheduleTargetId = reviewSummary?.controls.find((c) => c.label === "Schedule payment")?.id ?? ""
+    const review = buildWalkthroughReview({
+      workspace: try desk.get(),
+      summaryPage: reviewSummary,
+      owner: "owner-1",
+      summary: "Schedule $1.00 payment",
+      target: scheduleTargetId,
+      amountCents: 100,
+      currency: "USD",
+      recurring: false,
+    })
+    const staged = review !== undefined && (try guide.stageCommitment(review))
+    const approved = try guide.approveCommitment()
+    const commitCommands = executed.filter((cmd) => cmd.taskPolicy?.expectedSelector === "main button#schedule-pay")
+    const final = try desk.get()
+
+    try Effect.try(() => assert.deepStrictEqual({
+      crossDocKind: crossDocStep.kind,
+      crossDocAttempts: crossDocCommands.length,
+      recoveredStepKind: recoveredStep.kind,
+      nextAttemptCount: nextCommands.length,
+      nextUsedFreshSnapshot: nextCommands[0]?.snapshotId !== nextCommands[1]?.snapshotId && nextCommands[0]?.nodeId !== nextCommands[1]?.nodeId,
+      staged,
+      approved,
+      commitAttemptCount: commitCommands.length,
+      commitUsedFreshSnapshot: commitCommands[0]?.snapshotId !== commitCommands[1]?.snapshotId && commitCommands[0]?.nodeId !== commitCommands[1]?.nodeId,
+      commitGrantPreserved: commitCommands[1]?.taskPolicy?.commitGrant?.selector === "main button#schedule-pay" &&
+        commitCommands[1]?.taskPolicy?.expectedSelector === "main button#schedule-pay",
+      finalStage: final.commitment.stage,
+      finalRef: final.commitment.reference,
+    }, {
+      crossDocKind: "Refused",
+      crossDocAttempts: 1,
+      recoveredStepKind: "Applied",
+      nextAttemptCount: 2,
+      nextUsedFreshSnapshot: true,
+      staged: true,
+      approved: true,
+      commitAttemptCount: 2,
+      commitUsedFreshSnapshot: true,
+      commitGrantPreserved: true,
+      finalStage: "Resolved",
+      finalRef: "STALE-2026-9001",
+    }))
+  }
+})
