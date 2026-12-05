@@ -44,6 +44,7 @@ import {
   type VisitTrade,
 } from "../gen/shared__careCircle.effect.vibe"
 import type { Sender } from "../gen/_machine.ts"
+import { recordCareCircleReceipt } from "./receipts.vibe"
 
 type By<Step extends keyof typeof admits> = Sender<(typeof admits)[Step][number]>
 
@@ -130,16 +131,36 @@ export const careCircleLive = (start?: CareCircle) =>
         return {
           state: () => m.get(),
           invite: (memberId, name, role, by) => m.send({ type: "inviteMember", memberId, name, role }, by),
-          accept: (memberId, by) => m.send({ type: "acceptInvite", memberId }, by),
-          revoke: (memberId, by) => m.send({ type: "revokeMember", memberId }, by),
+          accept: (memberId, by) => effect {
+            const proven = try m.send({ type: "acceptInvite", memberId }, by)
+            try recordCareCircleReceipt(proven)
+            return proven
+          },
+          revoke: (memberId, by) => effect {
+            const proven = try m.send({ type: "revokeMember", memberId }, by)
+            try recordCareCircleReceipt(proven)
+            return proven
+          },
           proposeAction: (by) => m.send({ type: "proposeCaregiverAction" }, by),
           seniorVeto: (by) => m.send({ type: "seniorVetoAction" }, by),
-          changeCarePlan: (targetPlan, by) => m.send({ type: "changeCarePlanMode", targetPlan }, by),
+          changeCarePlan: (targetPlan, by) => effect {
+            const proven = try m.send({ type: "changeCarePlanMode", targetPlan }, by)
+            try recordCareCircleReceipt(proven)
+            return proven
+          },
           requestManagedPlan: (by) => m.send({ type: "requestManagedPlan" }, by),
           declineManagedPlan: (by) => m.send({ type: "declineManagedPlan" }, by),
-          setVaultMode: (targetVaultMode, by) => m.send({ type: "setVaultMode", targetVaultMode }, by),
+          setVaultMode: (targetVaultMode, by) => effect {
+            const proven = try m.send({ type: "setVaultMode", targetVaultMode }, by)
+            try recordCareCircleReceipt(proven)
+            return proven
+          },
           pairCompanion: (memberId, by) => m.send({ type: "pairCompanion", memberId }, by),
-          setAccess: (memberId, level, by) => m.send({ type: "setAccess", memberId, level }, by),
+          setAccess: (memberId, level, by) => effect {
+            const proven = try m.send({ type: "setAccess", memberId, level }, by)
+            try recordCareCircleReceipt(proven)
+            return proven
+          },
           setBenefitsAccess: (memberId, on, by) => m.send({ type: "setBenefitsAccess", memberId, on }, by),
           setPhoto: (memberId, hash, by) => m.send({ type: "setPhoto", memberId, hash }, by),
           offerSeniorPhoto: (hash, by) => m.send({ type: "offerSeniorPhoto", hash }, by),

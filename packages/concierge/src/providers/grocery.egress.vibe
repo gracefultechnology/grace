@@ -1,0 +1,20 @@
+// spec/concierge/groceryAndErrands.md, "Story: Restock the usual"
+import { declassifyToGroceryHeader, type SecretGroceryApiKey } from "../../gen/concierge__groceryAndErrands.effect.vibe"
+import { postGroceryOrder } from "../providerHttp.ts"
+
+export function sendGroceryOrder(
+  apiUrl: string,
+  apiKey: SecretGroceryApiKey,
+  payload: Readonly<Record<string, unknown>>,
+  idempotencyKey: string,
+  timeoutMs: number,
+  fetchImpl?: typeof fetch,
+): Promise<string> {
+  return postGroceryOrder(
+    { apiUrl, apiKey: declassifyToGroceryHeader(apiKey) },
+    payload,
+    idempotencyKey,
+    timeoutMs,
+    fetchImpl,
+  )
+}

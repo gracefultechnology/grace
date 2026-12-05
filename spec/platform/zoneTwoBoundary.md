@@ -300,3 +300,21 @@ pure val eval_witness_sometimesSecretPhiBlockedAtBoundary = (
   ("blockZoneTwo", UberGuestVendor, CurbsideMobilityNoteField, "curbside_assist", "lisinopril_10mg", ConciergeBroker)
 )
 ```
+
+### Every Zone-2 vendor allowlist entry is declared as a checked ZoneTwoAllowRule instance
+
+```quint
+import zoneTwoRule.* from "../kinds/zoneTwoRule"
+pure val stripeHouseholdRule: ZoneTwoAllowRule = { vendor: "StripeVendor", fieldKind: "OpaqueHouseholdIdField", actor: senderName(BillingBroker), isPhi: false, opaqueOnly: true, machine: reflected }
+pure val stripePlanRule: ZoneTwoAllowRule = { vendor: "StripeVendor", fieldKind: "GenericPlanCodeField", actor: senderName(BillingBroker), isPhi: false, opaqueOnly: true, machine: reflected }
+pure val plaidHouseholdRule: ZoneTwoAllowRule = { vendor: "PlaidVendor", fieldKind: "OpaqueHouseholdIdField", actor: senderName(BillingBroker), isPhi: false, opaqueOnly: true, machine: reflected }
+pure val instacartHouseholdRule: ZoneTwoAllowRule = { vendor: "InstacartVendor", fieldKind: "OpaqueHouseholdIdField", actor: senderName(ConciergeBroker), isPhi: false, opaqueOnly: false, machine: reflected }
+pure val instacartAddressRule: ZoneTwoAllowRule = { vendor: "InstacartVendor", fieldKind: "DeliveryAddressField", actor: senderName(ConciergeBroker), isPhi: false, opaqueOnly: false, machine: reflected }
+pure val instacartSkusRule: ZoneTwoAllowRule = { vendor: "InstacartVendor", fieldKind: "ItemSkuListField", actor: senderName(ConciergeBroker), isPhi: false, opaqueOnly: false, machine: reflected }
+pure val uberGuestHouseholdRule: ZoneTwoAllowRule = { vendor: "UberGuestVendor", fieldKind: "OpaqueHouseholdIdField", actor: senderName(ConciergeBroker), isPhi: false, opaqueOnly: false, machine: reflected }
+pure val uberGuestAddressRule: ZoneTwoAllowRule = { vendor: "UberGuestVendor", fieldKind: "DeliveryAddressField", actor: senderName(ConciergeBroker), isPhi: false, opaqueOnly: false, machine: reflected }
+pure val uberGuestMobilityRule: ZoneTwoAllowRule = { vendor: "UberGuestVendor", fieldKind: "CurbsideMobilityNoteField", actor: senderName(ConciergeBroker), isPhi: false, opaqueOnly: false, machine: reflected }
+pure val googlePlacesCategoryRule: ZoneTwoAllowRule = { vendor: "GooglePlacesVendor", fieldKind: "PlaceCategoryQueryField", actor: senderName(ConciergeBroker), isPhi: false, opaqueOnly: false, machine: reflected }
+pure val apnsFcmEventRule: ZoneTwoAllowRule = { vendor: "ApnsFcmVendor", fieldKind: "OpaqueEventIdField", actor: senderName(PushBroker), isPhi: false, opaqueOnly: true, machine: reflected }
+pure val apnsFcmCategoryRule: ZoneTwoAllowRule = { vendor: "ApnsFcmVendor", fieldKind: "GenericPushCategoryField", actor: senderName(PushBroker), isPhi: false, opaqueOnly: true, machine: reflected }
+```

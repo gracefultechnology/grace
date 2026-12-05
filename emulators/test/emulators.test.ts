@@ -488,6 +488,10 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
     ).json()) as { readonly token: string; readonly accountId: string };
     const enclaveAuth = { authorization: `Bearer ${session.token}`, "content-type": "application/json" };
 
+    const liveness = await fetch(`${emulators.graceEnclave.origin}/health`);
+    expect(liveness.status).toBe(200);
+    expect(await liveness.json()).toMatchObject({ status: "ok", zone: "zone-1-hipaa-phi-enclave" });
+
     const cfRejected = await fetch(`${emulators.graceEnclave.origin}/api/product/enclave/health`, {
       headers: { ...enclaveAuth, "cf-ray": "abc123-ORD" },
     });

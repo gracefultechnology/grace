@@ -16,6 +16,7 @@ import {
   type Machine as RidesMachine,
 } from "../../gen/concierge__ridePlanning.effect.vibe"
 import { EDITOR_ROLES, type HouseholdSession } from "../companionTypes.ts"
+import { recordSharedCalendarReceipt } from "../receipts.vibe"
 import { actorFor, ensureAllowed } from "./session.vibe"
 
 interface CreateCalendarEventInput {
@@ -41,7 +42,7 @@ export function makeCalendarActions(
       if (input.kind === "Reminder") {
         const repeats = input.repeats ?? "Daily"
         const days = repeats === "OnDays" ? [...(input.days ?? [])] : []
-        try calendar.send(
+        const proven = try calendar.send(
           {
             type: "createReminder",
             title,
@@ -52,9 +53,10 @@ export function makeCalendarActions(
           },
           by,
         )
+        try recordSharedCalendarReceipt("create-calendar-event", proven)
         return
       }
-      try calendar.send(
+      const proven = try calendar.send(
         {
           type: "createSharedEvent",
           kind: input.kind,
@@ -65,6 +67,7 @@ export function makeCalendarActions(
         },
         by,
       )
+      try recordSharedCalendarReceipt("create-calendar-event", proven)
     },
     effect setGettingThere(way: GettingThere, eventRef?: string) {
       const by = try actorFor(session, "calendar", EDITOR_ROLES)
@@ -87,7 +90,8 @@ export function makeCalendarActions(
     },
     effect deleteCalendarEvent(reason: string) {
       const by = try actorFor(session, "calendar", EDITOR_ROLES)
-      try calendar.send({ type: "deleteSharedEvent", reason: reason.trim() }, by)
+      const proven = try calendar.send({ type: "deleteSharedEvent", reason: reason.trim() }, by)
+      try recordSharedCalendarReceipt("delete-calendar-event", proven)
     },
     effect connectExternalCalendar(provider: ExternalProvider, direction: SyncDirection) {
       const by = try actorFor(session, "calendar", EDITOR_ROLES)
@@ -95,7 +99,8 @@ export function makeCalendarActions(
         canConnectExternalSync(try calendar.get(), provider, direction, by),
         "A calendar is already connected.",
       )
-      try calendar.send({ type: "connectExternalSync", provider, direction }, by)
+      const proven = try calendar.send({ type: "connectExternalSync", provider, direction }, by)
+      try recordSharedCalendarReceipt("connect-calendar-sync", proven)
     },
     effect syncExternalCalendarItem(extId: string, visibility: ExternalVisibility) {
       const by = try actorFor(session, "calendar", EDITOR_ROLES)

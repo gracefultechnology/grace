@@ -17,6 +17,7 @@ import {
   type DocumentVault,
 } from "../gen/shared__documentVault.effect.vibe"
 import type { Sender } from "../gen/_machine.ts"
+import { recordDocumentVaultReceipt } from "./receipts.vibe"
 
 type By<Step extends keyof typeof admits> = Sender<(typeof admits)[Step][number]>
 import { scanForLeakedSecrets, type SecretScanResult } from "./quarantine.ts"
@@ -102,6 +103,7 @@ export const documentVaultLive = (start?: DocumentVault) =>
                 },
                 input.by,
               )
+              try recordDocumentVaultReceipt(state)
               return { state, preScan: scanForLeakedSecrets(input.rawText ?? "") }
             },
           sanitizeAndOcr: (rawText, by) =>
@@ -111,26 +113,39 @@ export const documentVaultLive = (start?: DocumentVault) =>
               return { state, scan }
             },
           verify: (input) =>
-            m.send(
-              {
-                type: "verifyExtraction",
-                allowAgentContext: input.allowAgentContext,
-                allowExternalCall: input.allowExternalCall,
-              },
-              input.by,
-            ),
+            effect {
+              const state = try m.send(
+                {
+                  type: "verifyExtraction",
+                  allowAgentContext: input.allowAgentContext,
+                  allowExternalCall: input.allowExternalCall,
+                },
+                input.by,
+              )
+              try recordDocumentVaultReceipt(state)
+              return state
+            },
           updateScopes: (input) =>
-            m.send(
-              {
-                type: "updateScopes",
-                visibility: input.visibility,
-                allowAgentContext: input.allowAgentContext,
-                allowExternalCall: input.allowExternalCall,
-                highSensitivity: input.highSensitivity,
-              },
-              input.by,
-            ),
-          grantStepUpLease: (durationMin, by) => m.send({ type: "grantStepUpLease", durationMin }, by),
+            effect {
+              const state = try m.send(
+                {
+                  type: "updateScopes",
+                  visibility: input.visibility,
+                  allowAgentContext: input.allowAgentContext,
+                  allowExternalCall: input.allowExternalCall,
+                  highSensitivity: input.highSensitivity,
+                },
+                input.by,
+              )
+              try recordDocumentVaultReceipt(state)
+              return state
+            },
+          grantStepUpLease: (durationMin, by) =>
+            effect {
+              const state = try m.send({ type: "grantStepUpLease", durationMin }, by)
+              try recordDocumentVaultReceipt(state)
+              return state
+            },
           tickStepUpLease: (elapsedMin, by) => m.send({ type: "tickStepUpLease", elapsedMin }, by),
           archive: (by) => m.send({ type: "archiveDocument" }, by),
           retrievalFlags: (forSeniorChat = false) =>

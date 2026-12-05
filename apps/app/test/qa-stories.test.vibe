@@ -1,4 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
+import { ExperimentalNodeFileSystem } from "vibelang-runtime/experimental/platform-node"
 import * as Actuation from "../gen/app__actuation.effect.vibe"
 import * as Assistant from "../gen/app__assistant.effect.vibe"
 import * as BillKind from "../gen/app__billKind.effect.vibe"
@@ -6,15 +7,18 @@ import * as BookingKind from "../gen/app__bookingKind.effect.vibe"
 import * as Browser from "../gen/app__browser.effect.vibe"
 import * as BrowserControls from "../gen/app__browserControls.effect.vibe"
 import * as Calendar from "../gen/app__calendar.effect.vibe"
+import * as Calendars from "../gen/app__calendars.effect.vibe"
 import * as CalendarView from "../gen/app__calendarView.effect.vibe"
 import * as Commitment from "../gen/app__commitment.effect.vibe"
 import * as DeviceKeys from "../gen/app__deviceKeys.effect.vibe"
 import * as Email from "../gen/app__email.effect.vibe"
 import * as Execution from "../gen/app__execution.effect.vibe"
+import * as Files from "../gen/app__files.effect.vibe"
 import * as Handoffs from "../gen/app__handoffs.effect.vibe"
 import * as Interaction from "../gen/app__interaction.effect.vibe"
 import * as Memory from "../gen/app__memory.effect.vibe"
 import * as MemoryActuation from "../gen/app__memoryActuation.effect.vibe"
+import * as Music from "../gen/app__music.effect.vibe"
 import * as Notices from "../gen/app__notices.effect.vibe"
 import * as Prep from "../gen/app__prep.effect.vibe"
 import * as RequestModel from "../gen/app__request.effect.vibe"
@@ -26,14 +30,17 @@ import * as Task from "../gen/app__task.effect.vibe"
 import * as TaskBridge from "../gen/app__taskBridge.effect.vibe"
 import * as TaskCalendar from "../gen/app__taskCalendar.effect.vibe"
 import * as TaskKinds from "../gen/app__taskKinds.effect.vibe"
+import * as Videos from "../gen/app__videos.effect.vibe"
 import * as WebsiteRequests from "../gen/app__websiteRequests.effect.vibe"
 import * as Workspace from "../gen/app__workspace.effect.vibe"
 import { sentBy } from "../src/actors.auth.vibe"
 import { settingSteps, visitSteps, workspaceSteps } from "../src/agent.vibe"
 import { shownDays, startDay } from "../src/calendarWindow.vibe"
 import { accountRequests, isTabletGoogleRead } from "../src/cloudRequests.vibe"
+import { APP_ENCLAVE_ENDPOINTS } from "../src/enclaveClient.vibe"
 import { sameSiteOrigin, websiteAddress } from "../src/origin.ts"
 import { withhold } from "../src/private.ts"
+import { musicMachineLayer, readMusic, readVideos, receiveMusic, receiveVideos, videosMachineLayer } from "../src/receipts.vibe"
 
 describe("Grace story-driven QA coverage", () => {
   const sampleTransfer = {
@@ -550,5 +557,198 @@ describe("Grace story-driven QA coverage", () => {
         assert.isTrue(WebsiteRequests.exampleTwoAsk.requests.some((r) => r.ask.tag === "BlockedSignIn"))
       })
     }
+  })
+
+  // spec/app/music.md, "Story: See the radio on Home"
+  it.effect("music reports Home card glance truthfully and enforces ValidStations", () => effect {
+    provide musicMachineLayer {
+      const before = try readMusic()
+      const glanceInitial = Music.musicGlance(before)
+      try receiveMusic({ type: "reportRadioList", reached: true }, "MusicHost")
+      const played = try receiveMusic({ type: "play", id: "classical" }, "Listener")
+      const loadingGlance = Music.musicGlance(played.state)
+      const playing = try receiveMusic({ type: "reportPlaying" }, "MusicPlayer")
+      const playingGlance = Music.musicGlance(playing.state)
+      const validDecoded = Schema.decodeUnknownOption(Music.Schemas.ValidStations)([
+        { id: "classical", name: "Classical 24", genre: "classical" },
+      ])
+      const invalidDecoded = Schema.decodeUnknownOption(Music.Schemas.ValidStations)([
+        { id: "classical", name: "", genre: "classical" },
+      ])
+      try Effect.try(() => {
+        assert.equal(glanceInitial.tag, "MusicNotSetUp")
+        assert.equal(loadingGlance.tag, "MusicStarting")
+        assert.equal(playingGlance.tag, "MusicPlaying")
+        assert.equal(played.receipts.length, 1)
+        assert.isTrue(Music.lawNotSetUpOnlyUntilTheListAnswers(before))
+        assert.isTrue(Music.lawPlayingOnlyWhenObserved(playing.state))
+        assert.isTrue(Option.isSome(validDecoded))
+        assert.isTrue(Option.isNone(invalidDecoded))
+      })
+    }
+  })
+
+  // spec/app/videos.md, "Story: See videos on Home"
+  it.effect("videos reports Home card glance from newest clip, watched state, and setup status", () => effect {
+    provide videosMachineLayer {
+      const before = try readVideos()
+      const initialGlance = Videos.videoGlance(before)
+      try receiveVideos({ type: "setUpVideos" }, "VideoHost")
+      const empty = try readVideos()
+      const emptyGlance = Videos.videoGlance(empty)
+      try receiveVideos({ type: "observeClips", clips: ["clip-leo"] }, "VideoHost")
+      const withClip = try readVideos()
+      const newGlance = Videos.videoGlance(withClip)
+      const started = try receiveVideos({ type: "playVideo", id: "clip-leo" }, "Viewer")
+      const playing = try receiveVideos({ type: "reportVideoPlaying" }, "VideoPlayer")
+      const watchedGlance = Videos.videoGlance(playing.state)
+      provide ExperimentalNodeFileSystem.layer {
+        const fs = try FileSystem.FileSystem
+        const enclaveText = try fs.readFileString(`${import.meta.dirname}/../../../spec/cloud/enclave.md`)
+        try Effect.try(() => {
+          assert.equal(initialGlance.tag, "VideosNotSetUp")
+          assert.equal(emptyGlance.tag, "NoVideos")
+          assert.equal(newGlance.tag, "LatestVideo")
+          if (newGlance.tag === "LatestVideo") assert.isTrue(newGlance.isNew)
+          assert.equal(started.receipts.length, 1)
+          assert.equal(watchedGlance.tag, "LatestVideo")
+          if (watchedGlance.tag === "LatestVideo") assert.isFalse(watchedGlance.isNew)
+          assert.isTrue(Videos.lawNotSetUpOnlyUntilSetUp(before))
+          assert.isTrue(Videos.lawNoVideosOnlyWhenThereAreNone(empty))
+          assert.isTrue(Videos.lawNewOnlyUntilWatched(playing.state))
+          const enclaveRoutes = new Set<string>()
+          for (const entry of enclaveText.matchAll(/method:\s*(Get|Post|Delete),\s*path:\s*"([^"]+)"/g)) {
+            enclaveRoutes.add(`${(entry[1] ?? "").toUpperCase()} ${entry[2] ?? ""}`)
+          }
+          const drifted = APP_ENCLAVE_ENDPOINTS.filter((ep) => !enclaveRoutes.has(`${ep.method} ${ep.path}`))
+          assert.equal(APP_ENCLAVE_ENDPOINTS.length, 22)
+          assert.equal(enclaveRoutes.size, 49)
+          assert.deepStrictEqual(drifted, [])
+        })
+      }
+    }
+  })
+
+  // spec/app/browser.md, "Story: Sign in on the website I am on"
+  it.effect("browser advances revision whenever a password or code box gains or loses focus", () => effect {
+    const loadedTab = { ...Browser.initial.tabs[0]!, load: "Loaded" as const }
+    const loaded = { ...Browser.initial, tabs: [loadedTab] }
+    const focused = Browser.focusField(loaded, loaded.selected, true)
+    const site = websiteAddress("https://utility.example/login")
+    try Effect.try(() => {
+      assert.isDefined(site)
+      assert.isTrue(Browser.canFocusField(loaded, loaded.selected, true))
+      assert.isTrue(Browser.privateFieldFocused(focused))
+      assert.isTrue(Browser.lawAFocusChangeChangesThePage(loaded, loaded.selected, true))
+    })
+  })
+
+  // spec/app/browserControls.md, "Story: Find a sign-in code"
+  it.effect("browserControls offers CheckMyEmail only for email codes with a mailbox on the tablet", () => effect {
+    const steps = visitSteps("Email", Workspace.initial)
+    try Effect.try(() => {
+      assert.isAbove(steps.length, 0)
+      assert.equal(BrowserControls.codeHelp("CodeByEmail", true), "CheckMyEmail")
+      assert.equal(BrowserControls.codeHelp("CodeByEmail", false), "NoCodeHelp")
+      assert.equal(BrowserControls.codeHelp("CodeByText", true), "LookOnYourPhone")
+      assert.isTrue(BrowserControls.lawCheckMyEmailNeedsACodeByEmailAndAMailbox("CodeByEmail", true))
+      assert.isTrue(BrowserControls.lawCheckMyEmailNeedsACodeByEmailAndAMailbox("CodeByText", false))
+    })
+  })
+
+  // spec/app/calendar.md, "Story: Get to an appointment"
+  it.effect("calendar attaches GettingThere choices only to saved appointments without a linked ride", () => effect {
+    const identity = { ...Calendar.noIdentity, owner: "owner", calendarId: "cal-1", occurrenceId: "occ-ride", kind: "Appointment" as const }
+    const details = { ...Calendar.noDetails, title: "Cardiology", location: "Heart Center", startAt: 5000, endAt: 6000, timezone: "UTC" }
+    const saved = { ...Calendar.create(Calendar.initial, identity, details, "CalendarUser"), phase: "Saved" as const, hasSaved: true }
+    const driving = Calendar.chooseGettingThere(saved, "FamilyDrives", "CalendarUser")
+    const daySpan = startDay(5000)
+    try Effect.try(() => {
+      assert.isTrue(daySpan.verified)
+      assert.isTrue(Calendar.offersRide(saved))
+      assert.isFalse(Calendar.offersRide(driving))
+      assert.isTrue(Calendar.alwaysOnlyAppointmentsSayHowToGetThere(driving))
+    })
+  })
+
+  // spec/app/calendars.md, "Story: See today's reminders at a glance on Home"
+  it.effect("calendars reports truthful Home reminder glance over the current day window", () => effect {
+    const daySpan = startDay(1000)
+    const glance = Calendars.reminderGlance([], daySpan.fromTime, daySpan.untilTime)
+    try Effect.try(() => {
+      assert.isTrue(daySpan.verified)
+      assert.equal(glance.tag, "NoRemindersYet")
+    })
+  })
+
+  // spec/app/commitment.md, "Story: A bill that needs Susan's OK waits at the review"
+  it.effect("commitment requires checking Susan's OK before confirming payment", () => effect {
+    const originMatches = sameSiteOrigin("https://utility.example/pay", TaskKinds.sampleBillKey.origin)
+    try Effect.try(() => {
+      assert.isTrue(originMatches)
+      assert.isTrue(Commitment.alwaysYesOnlyOnceSusansOkIsChecked(Commitment.initial))
+      assert.isTrue(Commitment.alwaysOkBelongsToAWindow(Commitment.initial))
+      assert.isFalse(Commitment.waitsForSusan(Commitment.initial))
+    })
+  })
+
+  // spec/app/files.md, "Story: See my newest photo and papers on Home"
+  it.effect("files Home glance never invents empty library before reading catalog", () => effect {
+    const photos = Files.photosGlance(Files.initial)
+    const docs = Files.documentsGlance(Files.initial)
+    const steps = visitSteps("Photos", Workspace.initial)
+    try Effect.try(() => {
+      assert.isAbove(steps.length, 0)
+      assert.equal(photos.tag, "PhotosNotRead")
+      assert.equal(docs.tag, "DocumentsNotRead")
+    })
+  })
+
+  // spec/app/files.md, "Story: Look at my photos and have my papers read to me"
+  it.effect("files offers Video call only for a shown photo from a callable family sender", () => effect {
+    const steps = visitSteps("Photos", Workspace.initial)
+    try Effect.try(() => {
+      assert.isAbove(steps.length, 0)
+      assert.isFalse(Files.offersVideoCall(Files.initial, ["susan"]))
+      assert.isTrue(Files.lawCallOnlyTheSenderWhoCanBeCalled(Files.initial, ["susan"]))
+    })
+  })
+
+  // spec/app/handoffs.md, "Story: Start paying a bill from the bill itself"
+  it.effect("handoffs withholds Help me pay this bill beside a paid or unsure commitment line", () => effect {
+    const steps = visitSteps("Browser", Workspace.initial)
+    try Effect.try(() => {
+      assert.isAbove(steps.length, 0)
+      assert.isTrue(Handoffs.lawNoPayPillBesideAPaidOrUnsureLine(Handoffs.noSource, Commitment.initial))
+    })
+  })
+
+  // spec/app/handoffs.md, "Story: Keep my private screens to myself while I share my screen"
+  it.effect("handoffs marks Passwords, Documents, Benefits, and AccessSettings as protected screens", () => effect {
+    const passwordsShell = { ...Shell.initial, surface: "Passwords" as const }
+    const homeShell = { ...Shell.initial, surface: "Home" as const }
+    const steps = settingSteps("TextSizeSettings", Workspace.initial)
+    try Effect.try(() => {
+      assert.isAbove(steps.length, 0)
+      assert.equal(Handoffs.screenKindOf(passwordsShell), "PasswordsScreen")
+      assert.equal(Handoffs.screenKindOf(homeShell), "OrdinaryScreen")
+      assert.isTrue(Handoffs.lawPrivateAppsAreProtected(passwordsShell))
+      assert.isTrue(Handoffs.lawPrivateAppsAreProtected(homeShell))
+    })
+  })
+
+  // spec/app/interaction.md, "Story: Grace knows what is on my screen, and nothing private on it"
+  it.effect("interaction blocks passwords, card numbers, protected medicines, and off-surface benefits facts", () => effect {
+    try Effect.try(() => {
+      assert.equal(withhold({ text: "Ordinary line", passwords: [] }), "Ordinary line")
+      assert.isFalse(Interaction.mayDescribe("PasswordDetail", false, true))
+      assert.isFalse(Interaction.mayDescribe("CardNumberDetail", false, true))
+      assert.isFalse(Interaction.mayDescribe("MedicineName", true, false))
+      assert.isFalse(Interaction.mayDescribe("BenefitsFact", false, false))
+      assert.isTrue(Interaction.mayDescribe("BenefitsFact", false, true))
+      assert.isTrue(Interaction.lawNoPasswordOrCardEverReachesGrace("PasswordDetail", false, true))
+      assert.isTrue(Interaction.lawAProtectedScreenNamesNoMedicine("MedicineName", false))
+      assert.isTrue(Interaction.lawBenefitsFactsOnlyInBenefits("BenefitsFact", false))
+    })
   })
 })

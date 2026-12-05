@@ -71,13 +71,20 @@ pure val initial: DeviceHardening = {
   localFilesErased: false
 }
 
-pure def validAttestationForPlatform(devPlatform: DevicePlatform, att: AttestationKind, avbOk: bool): bool =
+type AttestationCheck = { devPlatform: DevicePlatform, att: AttestationKind, avbOk: bool }
+
+pure def validAttestation(check: AttestationCheck): bool = {
+  val devPlatform = check.devPlatform
   match devPlatform {
-    | StockAndroidTablet => att == PlayIntegrityVerified
-    | AospGraceTablet => att == AospKeyAttestAvbVerified and avbOk
-    | CompanionIos => att == AppleAppAttestVerified
-    | CompanionAndroid => att == PlayIntegrityVerified
+    | StockAndroidTablet => check.att == PlayIntegrityVerified
+    | AospGraceTablet => check.att == AospKeyAttestAvbVerified and check.avbOk
+    | CompanionIos => check.att == AppleAppAttestVerified
+    | CompanionAndroid => check.att == PlayIntegrityVerified
   }
+}
+
+pure def validAttestationForPlatform(devPlatform: DevicePlatform, att: AttestationKind, avbOk: bool): bool =
+  validAttestation({ devPlatform: devPlatform, att: att, avbOk: avbOk })
 
 pure def canEnrollPlatform(d: DeviceHardening, targetPlatform: DevicePlatform, by: HardeningActor): bool =
   by == DeviceOwnerAgent and d.wipePhase == WipeIdle and targetPlatform != d.platform

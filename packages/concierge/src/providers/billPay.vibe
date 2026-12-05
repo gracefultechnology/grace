@@ -1,19 +1,24 @@
 // spec/concierge/billPayGuardrails.md, "Story: Dispatch portal or Checkbook.io payments with zero server PAN storage"
-import type { CheckDeliveryMode } from "../../gen/concierge__billPayGuardrails.effect.vibe"
+import {
+  Schemas,
+  type CheckDeliveryMode,
+  type SecretCheckbookApiKey,
+  type SecretPlaidApiKey,
+} from "../../gen/concierge__billPayGuardrails.effect.vibe"
 import {
   type ProviderBoundaryError,
   requireNonBlankField,
   requireZeroPhiField,
   requirePositiveInt,
-  requireHttpsEndpointConfig,
+  requireSealedEndpointConfig,
   resolveIdempotencyKey,
   runProviderHttp,
 } from "./boundary.vibe"
-import {
-  fetchPlaidRollingAverage,
-  postBillPayment,
-} from "../providerHttp.ts"
+import { queryPlaidRollingAverage, sendCheckbookPayment } from "./billPay.egress.vibe"
 import type { ConciergeProvidersHttpEnv } from "./env.ts"
+
+const sealCheckbookKey = (raw: string): SecretCheckbookApiKey => Schema.decodeUnknownSync(Schemas.SecretCheckbookApiKey)(raw)
+const sealPlaidKey = (raw: string): SecretPlaidApiKey => Schema.decodeUnknownSync(Schemas.SecretPlaidApiKey)(raw)
 
 export type PortalPaymentRequest = {
   readonly payeeRef: string
@@ -56,16 +61,18 @@ export function makeBillPayProviderHttp(env: ConciergeProvidersHttpEnv, timeoutM
         "bill-portal",
         [payeeRef, req.amountCents, fundingTokenRef],
       )
-      const config = try requireHttpsEndpointConfig(
+      const config = try requireSealedEndpointConfig(
         "BillPayProvider",
         "dispatchPortalPayment",
         env.CHECKBOOK_API_URL,
         env.CHECKBOOK_API_KEY,
+        sealCheckbookKey,
         "Bill-pay HTTPS API URL and API key are required",
       )
       const paymentRef = try runProviderHttp("BillPayProvider", "dispatchPortalPayment", () =>
-        postBillPayment(
-          config,
+        sendCheckbookPayment(
+          config.apiUrl,
+          config.apiKey,
           "/v3/payment/portal",
           { payeeRef, amountCents: req.amountCents, fundingTokenRef },
           idempotencyKey,
@@ -85,16 +92,18 @@ export function makeBillPayProviderHttp(env: ConciergeProvidersHttpEnv, timeoutM
         "bill-check",
         [payeeRef, req.amountCents, req.checkMode],
       )
-      const config = try requireHttpsEndpointConfig(
+      const config = try requireSealedEndpointConfig(
         "BillPayProvider",
         "dispatchCheckbookCheck",
         env.CHECKBOOK_API_URL,
         env.CHECKBOOK_API_KEY,
+        sealCheckbookKey,
         "Checkbook.io HTTPS API URL and API key are required",
       )
       const paymentRef = try runProviderHttp("BillPayProvider", "dispatchCheckbookCheck", () =>
-        postBillPayment(
-          config,
+        sendCheckbookPayment(
+          config.apiUrl,
+          config.apiKey,
           req.checkMode === "PhysicalMailedCheck" ? "/v3/check/physical" : "/v3/check/digital",
           { recipient: payeeRef, amountCents: req.amountCents, deliveryMode: req.checkMode },
           idempotencyKey,
@@ -106,15 +115,16 @@ export function makeBillPayProviderHttp(env: ConciergeProvidersHttpEnv, timeoutM
     },
     effect fetchRollingAverageCents(householdOpaqueId: string) {
       const hh = try requireZeroPhiField("BillPayProvider", "fetchRollingAverageCents", "householdOpaqueId", householdOpaqueId)
-      const config = try requireHttpsEndpointConfig(
+      const config = try requireSealedEndpointConfig(
         "BillPayProvider",
         "fetchRollingAverageCents",
         env.PLAID_API_URL,
         env.PLAID_API_KEY,
+        sealPlaidKey,
         "Plaid HTTPS API URL and API key are required",
       )
       return try runProviderHttp("BillPayProvider", "fetchRollingAverageCents", () =>
-        fetchPlaidRollingAverage(config, hh, timeoutMs, fetchImpl),
+        queryPlaidRollingAverage(config.apiUrl, config.apiKey, hh, timeoutMs, fetchImpl),
       )
     },
   })

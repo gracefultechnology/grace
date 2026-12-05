@@ -34,6 +34,7 @@ import {
   type SharePhase,
 } from "../gen/shared__calling.effect.vibe"
 import type { Sender } from "../gen/_machine.ts"
+import { recordCallingReceipt } from "./receipts.vibe"
 
 type By<Step extends keyof typeof admits> = Sender<(typeof admits)[Step][number]>
 
@@ -85,7 +86,27 @@ export const callingLive = (start?: Call) =>
       CallingService,
       effect {
         const svc = try Machine
-        return { state: svc.get, send: svc.send, receive: svc.receive }
+        return {
+          state: svc.get,
+          send: (event, by) =>
+            effect {
+              const proven = try svc.send(event, by)
+              if (
+                event.type === "placeCall"
+                || event.type === "answerCall"
+                || event.type === "startSharing"
+                || event.type === "stopSharing"
+              ) {
+                try recordCallingReceipt(proven)
+              }
+              return proven
+            },
+          receive: (input, by) =>
+            effect {
+              const proven = try svc.receive(input, by)
+              return proven
+            },
+        }
       },
     ),
     machine(start),

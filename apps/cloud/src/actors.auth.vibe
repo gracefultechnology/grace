@@ -1,7 +1,12 @@
-// spec/cloud/index.md, "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud"
+// spec/cloud/index.md, "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud"; spec/cloud/enclave.md, "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission"
 import { authenticated, type Sender } from "../gen/_machine.ts"
 import type { CloudActor } from "../gen/cloud.effect.vibe"
+import type { EnclaveHttpActor } from "../gen/cloud__enclave.effect.vibe"
 
 export function sentBy<const By extends CloudActor>(actor: By): Sender<By> {
+  return authenticated(actor)
+}
+
+export function enclaveHttpSentBy<const By extends EnclaveHttpActor>(actor: By): Sender<By> {
   return authenticated(actor)
 }

@@ -95,6 +95,7 @@ export default {
       "entry": [
         "src/index.vibe",
         "src/browser.vibe",
+        "test/drivers/*.ts",
         "test/**/*.test.{ts,vibe}"
       ],
       "project": [
@@ -105,6 +106,7 @@ export default {
     "packages/platform": {
       "entry": [
         "src/index.vibe",
+        "test/drivers/*.ts",
         "test/**/*.test.{ts,vibe}"
       ],
       "project": [
@@ -115,6 +117,7 @@ export default {
     "packages/concierge": {
       "entry": [
         "src/index.vibe",
+        "test/drivers/*.ts",
         "test/**/*.test.{ts,vibe}"
       ],
       "project": [
@@ -162,6 +165,7 @@ export default {
     },
     "apps/companion": {
       "entry": [
+        "test/drivers/*.ts",
         "test/**/*.test.{ts,tsx,vibe}"
       ],
       "project": [

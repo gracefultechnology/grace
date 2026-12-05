@@ -1,0 +1,133 @@
+// spec/platform/phiEnclave.md, "Story: Cryptographically shred a household's H-DEK on deletion while keeping 6-year WORM audits"; spec/cloud/enclave.md, "Story: Keep Zone-1 enclave session, carrier, KMS, and S3 credentials secret behind egress sinks"
+import { isAllowedProviderUrl } from "@repo/concierge"
+import {
+  Schemas,
+  declassifyKmsApiKeyPresent,
+  declassifyS3ApiKeyPresent,
+  declassifyToKmsBearerHeader,
+  declassifyToS3BearerHeader,
+  type SecretKmsApiKey,
+  type SecretS3ApiKey,
+} from "../../gen/cloud__enclave.effect.vibe"
+import type { EnclaveEnv } from "../enclaveSchemas.ts"
+
+module node {
+  export interface ShredHttpRequest {
+    readonly method: "POST" | "DELETE"
+    readonly url: URL
+    readonly headers: Readonly<Record<string, string>>
+    readonly body?: string
+    readonly timeoutMs: number
+  }
+
+  /** @throws {Error} */
+  export async function executeShredHttp(
+    request: ShredHttpRequest,
+    fetchImpl?: typeof fetch,
+  ): Promise<Response> {
+    const doFetch = fetchImpl ?? globalThis.fetch
+    return doFetch(request.url, {
+      method: request.method,
+      headers: request.headers,
+      ...(request.body === undefined ? {} : { body: request.body }),
+      redirect: "error",
+      signal: AbortSignal.timeout(request.timeoutMs),
+    })
+  }
+}
+
+import { executeShredHttp } from node
+
+export interface HttpCryptoShredReceipt {
+  readonly kmsScheduledDeletion: boolean
+  readonly s3ObjectsPurged: boolean
+}
+
+export interface HttpCryptoShredPort {
+  shredHousehold(input: {
+    readonly householdId: string
+    readonly kmsKeyArn: string
+  }): Promise<HttpCryptoShredReceipt>
+}
+
+const DEFAULT_SHRED_TIMEOUT_MS = 8_000
+const KMS_BASE_HEADERS: Readonly<Record<string, string>> = {
+  "content-type": "application/x-amz-json-1.1",
+  "x-amz-target": "TrentService.ScheduleKeyDeletion",
+}
+
+function parseAllowedOrigin(raw: string | undefined): URL | undefined {
+  const origin = raw?.trim()
+  if (!origin) return undefined
+  const url = URL.parse(origin)
+  return url && isAllowedProviderUrl(url) ? url : undefined
+}
+
+function parseKmsKey(raw: string | undefined): SecretKmsApiKey | undefined {
+  const trimmed = raw?.trim()
+  if (!trimmed) return undefined
+  const decoded = Option.getOrUndefined(Schema.decodeUnknownOption(Schemas.SecretKmsApiKey)(trimmed))
+  return decoded !== undefined && declassifyKmsApiKeyPresent(decoded) ? decoded : undefined
+}
+
+function parseS3Key(raw: string | undefined): SecretS3ApiKey | undefined {
+  const trimmed = raw?.trim()
+  if (!trimmed) return undefined
+  const decoded = Option.getOrUndefined(Schema.decodeUnknownOption(Schemas.SecretS3ApiKey)(trimmed))
+  return decoded !== undefined && declassifyS3ApiKeyPresent(decoded) ? decoded : undefined
+}
+
+export function createHttpCryptoShredPort(
+  env: EnclaveEnv,
+  fetchImpl?: typeof fetch,
+): HttpCryptoShredPort | undefined {
+  const kmsUrl = parseAllowedOrigin(env.KMS_ENDPOINT_URL)
+  const s3Url = parseAllowedOrigin(env.S3_ENDPOINT_URL)
+  if (kmsUrl === undefined || s3Url === undefined) return undefined
+  const bucket = env.S3_PHI_BUCKET?.trim() || "grace-phi-enclave"
+  const kmsKey = parseKmsKey(env.KMS_API_KEY)
+  const s3Key = parseS3Key(env.S3_API_KEY)
+
+  return {
+    async shredHousehold({ householdId, kmsKeyArn }) {
+      const kmsRes = await executeShredHttp(
+        {
+          method: "POST",
+          url: new URL("/", kmsUrl),
+          headers: kmsKey === undefined
+            ? KMS_BASE_HEADERS
+            : { ...KMS_BASE_HEADERS, authorization: `Bearer ${declassifyToKmsBearerHeader(kmsKey)}` },
+          body: JSON.stringify({
+            KeyId: kmsKeyArn,
+            PendingWindowInDays: 7,
+            householdId,
+          }),
+          timeoutMs: DEFAULT_SHRED_TIMEOUT_MS,
+        },
+        fetchImpl,
+      )
+      if (!kmsRes.ok) {
+        await kmsRes.body?.cancel().catch(() => undefined)
+        throw new Error(`KMS ScheduleKeyDeletion failed with HTTP ${String(kmsRes.status)}`)
+      }
+      await kmsRes.body?.cancel().catch(() => undefined)
+
+      const s3Res = await executeShredHttp(
+        {
+          method: "DELETE",
+          url: new URL(`/${encodeURIComponent(bucket)}/households/${encodeURIComponent(householdId)}`, s3Url),
+          headers: s3Key === undefined ? {} : { authorization: `Bearer ${declassifyToS3BearerHeader(s3Key)}` },
+          timeoutMs: DEFAULT_SHRED_TIMEOUT_MS,
+        },
+        fetchImpl,
+      )
+      if (!s3Res.ok) {
+        await s3Res.body?.cancel().catch(() => undefined)
+        throw new Error(`S3 household purge failed with HTTP ${String(s3Res.status)}`)
+      }
+      await s3Res.body?.cancel().catch(() => undefined)
+
+      return { kmsScheduledDeletion: true, s3ObjectsPurged: true }
+    },
+  }
+}

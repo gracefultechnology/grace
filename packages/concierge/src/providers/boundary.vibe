@@ -4,7 +4,6 @@ import {
   deterministicIdempotencyKey,
   isSafePathSegmentId,
   parseHttpsUrl,
-  type HttpEndpointConfig,
 } from "../providerHttp.ts"
 
 export error ProviderBoundaryError {
@@ -100,19 +99,25 @@ export effect function resolveIdempotencyKey(
   return clean
 }
 
-export effect function requireHttpsEndpointConfig(
+export type SealedEndpointConfig<SecretKey> = {
+  readonly apiUrl: string
+  readonly apiKey: SecretKey
+}
+
+export effect function requireSealedEndpointConfig<SecretKey>(
   provider: string,
   operation: string,
   apiUrl: string | undefined,
   apiKey: string | undefined,
+  sealKey: (raw: string) => SecretKey,
   missingReason: string,
-): HttpEndpointConfig!ProviderBoundaryError {
+): SealedEndpointConfig<SecretKey>!ProviderBoundaryError {
   const parsedUrl = parseHttpsUrl(apiUrl)
   const cleanKey = apiKey?.trim() ?? ""
   if (parsedUrl === undefined || cleanKey === "") {
     throw new ProviderBoundaryError({ provider, operation, reason: missingReason })
   }
-  return { apiUrl: apiUrl?.trim() ?? parsedUrl.origin, apiKey: cleanKey }
+  return { apiUrl: apiUrl?.trim() ?? parsedUrl.origin, apiKey: sealKey(cleanKey) }
 }
 
 export effect function requirePositiveInt(

@@ -1,6 +1,7 @@
 // spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/platform/phiEnclave.md, "Only executed-BAA Zone-1 endpoints matching both RLS and KMS household context admit PHI"; spec/platform/phiEnclave.md, "Story: Cryptographically shred a household's H-DEK on deletion while keeping 6-year WORM audits"; spec/platform/phiEnclave.md, "Deletion purges active PHI first, then shreds the household H-DEK and identity mapping irreversibly"
 import type { Sender } from "../gen/_machine.ts"
 import { sentBy } from "./actors.auth.vibe"
+import { recordPhiEnclaveReceipt } from "./receipts.vibe"
 import {
   type CloudEndpoint,
   type EnclaveActor,
@@ -90,13 +91,15 @@ export const phiEnclaveFromMachine = Layer.effect(PhiEnclaveService, effect {
       return try gate.withPermits(1)(effect {
         const current = try enclave.get()
         if (canAccessPhi(current, req.rlsHousehold, req.kmsHousehold, req.endpoint, req.baaExecuted, req.by)) {
-          return try enclave.send<Event>({
+          const proven = try enclave.send<Event>({
             type: "accessPhi",
             rlsHousehold: req.rlsHousehold,
             kmsHousehold: req.kmsHousehold,
             endpoint: req.endpoint,
             baaExecuted: req.baaExecuted,
           }, req.by)
+          try recordPhiEnclaveReceipt("phi-access", proven)
+          return proven
         }
         const reason = classifyDenialReason(current, req)
         const denied = canRejectUnsafeRoute(current, req.rlsHousehold, req.kmsHousehold, req.endpoint, req.baaExecuted, "EnclaveSystem")
@@ -127,7 +130,11 @@ export const phiEnclaveFromMachine = Layer.effect(PhiEnclaveService, effect {
       return try gate.withPermits(1)(enclave.send<Event>({ type: "requestDeletion", targetHousehold }, by))
     },
     effect executeCryptoShred(targetHousehold: number, by: Sender<EnclaveActor>) {
-      return try gate.withPermits(1)(enclave.send<Event>({ type: "executeCryptoShred", targetHousehold }, by))
+      return try gate.withPermits(1)(effect {
+        const proven = try enclave.send<Event>({ type: "executeCryptoShred", targetHousehold }, by)
+        try recordPhiEnclaveReceipt("crypto-shred", proven)
+        return proven
+      })
     },
     isEndpointZoneOneBaa: isExecutedBaaZoneOne,
   }

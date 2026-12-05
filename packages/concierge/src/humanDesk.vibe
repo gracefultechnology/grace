@@ -18,6 +18,7 @@ import {
   machine,
 } from "../gen/concierge__humanDesk.effect.vibe"
 import { sendAuditedStep } from "./auditedMachine.vibe"
+import { recordHumanDeskReceipt } from "./receipts.vibe"
 
 export { HumanDeskRejected, decodeHumanDeskState, evaluateDeskAccess, humanDeskInitial }
 export type {
@@ -95,7 +96,15 @@ export const humanDeskFromMachine = Layer.effect(
       return try sendAuditedStep(
         lock,
         audit,
-        () => deskMachine.send<DeskEvent>(event, by),
+        () => effect {
+          const proven = try deskMachine.send<DeskEvent>(event, by)
+          if (event.type === "grantJitTaskContext") {
+            try recordHumanDeskReceipt("human-desk-jit-grant", proven)
+          } else if (event.type === "closeTicket") {
+            try recordHumanDeskReceipt("human-desk-ticket-close", proven)
+          }
+          return proven
+        },
         (next) => ({
           householdId,
           category,

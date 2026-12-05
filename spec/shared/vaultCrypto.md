@@ -21,6 +21,8 @@ type VaultMode = SeniorFull | SeniorAutofillOnly
 type VaultActor = VaultSenior | VaultPrimaryCaregiver | VaultCaregiverEditor | VaultExecutor | VaultConcierge | VaultEnclave
 type RecoveryPhase = RecoveryIdle | RecoveryPending72h | RecoveryVetoed | RecoveryCompleted
 type SecretVaultItem = str
+type SecretVaultPassphrase = str
+pure def declassifyToArgon2Kdf(passphrase: SecretVaultPassphrase): str = passphrase
 type VaultEffect =
   NativeAutofill({ origin: str, payload: SecretVaultItem })
   | NativeReveal({ payload: SecretVaultItem })

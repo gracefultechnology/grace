@@ -1,0 +1,18 @@
+// spec/concierge/homeServices.md, "Story: Find and hire help"
+import { declassifyToPlacesHeader, type SecretPlacesApiKey } from "../../gen/concierge__homeServices.effect.vibe"
+import { type FetchedPlaceCandidate, postGooglePlacesTextSearch } from "../providerHttp.ts"
+
+export function searchGooglePlaces(
+  apiUrl: string,
+  apiKey: SecretPlacesApiKey,
+  query: string,
+  timeoutMs: number,
+  fetchImpl?: typeof fetch,
+): Promise<readonly FetchedPlaceCandidate[]> {
+  return postGooglePlacesTextSearch(
+    { apiUrl, apiKey: declassifyToPlacesHeader(apiKey) },
+    query,
+    timeoutMs,
+    fetchImpl,
+  )
+}

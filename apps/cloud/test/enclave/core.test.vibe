@@ -1902,7 +1902,7 @@ describe(`Phase 2 Enclave Care Circle, Zero-Knowledge Vault, and Concierge Voice
       const sendCarrierInbound = () =>
         callEnclave(
           "POST",
-          "/api/product/enclave/concierge/voice",
+          "/api/product/enclave/concierge/voice/carrier",
           { action: "inbound", inboundKind: "ColdUnmatchedInbound" },
           {
             unauthenticated: true,

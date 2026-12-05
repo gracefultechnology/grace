@@ -16,15 +16,26 @@ import {
   type ZoneTwoVendor,
   canBlockZoneTwo,
   canDispatchZoneTwo,
+  declassifyPhiDetected,
   initial as zoneTwoInitial,
+  instances as zoneTwoInstances,
   machine,
 } from "../gen/platform__zoneTwoBoundary.effect.vibe"
+import { recordZoneTwoReceipt } from "./receipts.vibe"
 import {
   type ZoneTwoProjectedPayload,
   type ZoneTwoRefusalReason,
   detectPhiLeak,
   projectForZoneTwo,
 } from "./zoneTwoSchemas.ts"
+
+export const sealPhiField = (value: string): SecretPhiField =>
+  Schema.decodeUnknownSync(Schemas.SecretPhiField)(value)
+
+export const hasDetectedPhi = (phi: SecretPhiField): boolean =>
+  declassifyPhiDetected(phi)
+
+export const zoneTwoAllowRules = zoneTwoInstances.ZoneTwoAllowRule
 
 export {
   type BoundaryActor,
@@ -98,7 +109,7 @@ export const zoneTwoScrubberFromMachine = Layer.effect(ZoneTwoScrubberService, e
   const boundary = try Machine
   const serial = try Semaphore.make(1)
 
-  const sealPhi = (value: string): SecretPhiField => Schema.decodeUnknownSync(Schemas.SecretPhiField)(value)
+  const sealPhi = sealPhiField
 
   function scrubRejected(err: ZoneTwoRejected): ZoneTwoRejected {
     const safeState: BoundaryState = { ...err.state, zoneOnePhiContext: sealPhi("[REDACTED_PHI]") }
@@ -109,21 +120,23 @@ export const zoneTwoScrubberFromMachine = Layer.effect(ZoneTwoScrubberService, e
     vendor: ZoneTwoVendor,
     fieldKind: FieldKind,
     safePublicValue: string,
-    attachedPhi: string,
+    sealedPhi: SecretPhiField,
     by: Sender<BoundaryActor>,
   ) {
     const current = try boundary.get()
-    const sealedPhi = sealPhi(attachedPhi)
-    const eventType = !canDispatchZoneTwo(current, vendor, fieldKind, safePublicValue, sealedPhi, by)
-      && canBlockZoneTwo(current, vendor, fieldKind, safePublicValue, sealedPhi, by)
+    const normalizedPhi = declassifyPhiDetected(sealedPhi) ? sealPhi("phi_detected") : sealPhi("")
+    const eventType = !canDispatchZoneTwo(current, vendor, fieldKind, safePublicValue, normalizedPhi, by)
+      && canBlockZoneTwo(current, vendor, fieldKind, safePublicValue, normalizedPhi, by)
       ? "blockZoneTwo" as const
       : "dispatchZoneTwo" as const
-    return boundary.send<Event>(
-      { type: eventType, vendor, fieldKind, publicValue: safePublicValue, attachedPhi: sealedPhi },
+    const proven = boundary.send<Event>(
+      { type: eventType, vendor, fieldKind, publicValue: safePublicValue, attachedPhi: normalizedPhi },
       by,
     ) catch effect (err) => {
       throw scrubRejected(err)
     }
+    try recordZoneTwoReceipt(eventType === "dispatchZoneTwo" ? "zone2-dispatch" : "zone2-block", proven)
+    return proven
   }
 
   return {
@@ -133,7 +146,9 @@ export const zoneTwoScrubberFromMachine = Layer.effect(ZoneTwoScrubberService, e
     effect stageZoneOnePhi(phiNote: string, by: Sender<BoundaryActor>) {
       return try serial.withPermits(1)(
         effect {
-          return boundary.send<Event>({ type: "stageZoneOnePhi", phiNote: sealPhi(phiNote.trim() !== "" ? "[REDACTED_PHI]" : "") }, by) catch effect (err) => {
+          const sealedInput = sealPhi(phiNote.trim())
+          const redacted = declassifyPhiDetected(sealedInput) ? sealPhi("[REDACTED_PHI]") : sealPhi("")
+          return boundary.send<Event>({ type: "stageZoneOnePhi", phiNote: redacted }, by) catch effect (err) => {
             throw scrubRejected(err)
           }
         },
@@ -143,18 +158,21 @@ export const zoneTwoScrubberFromMachine = Layer.effect(ZoneTwoScrubberService, e
       return try serial.withPermits(1)(effect {
         const publicValue = req.publicValue.trim()
         const phiInPublic = detectPhiLeak(publicValue)
-        const attachedPhi = (req.attachedPhi ?? "") !== "" || phiInPublic ? "phi_detected" : ""
+        const sealedAttached = sealPhi(req.attachedPhi ?? "")
+        const effectivePhi = declassifyPhiDetected(sealedAttached) || phiInPublic ? sealPhi("phi_detected") : sealPhi("")
         const safePublicValue = phiInPublic ? "[REDACTED_PHI]" : publicValue
-        return try sendBoundaryEvent(req.vendor, req.fieldKind, safePublicValue, attachedPhi, req.by)
+        return try sendBoundaryEvent(req.vendor, req.fieldKind, safePublicValue, effectivePhi, req.by)
       })
     },
     effect scrubAndProject(req: ZoneTwoProjectedDispatchRequest) {
       return try serial.withPermits(1)(effect {
         const projected = projectForZoneTwo(req.vendor, req.rawPayload)
+        const sealedAttached = sealPhi(req.attachedPhi ?? "")
+        const hasAttached = declassifyPhiDetected(sealedAttached)
         if (projected.ok) {
-          const attachedPhi = (req.attachedPhi ?? "") !== "" ? "phi_detected" : ""
+          const effectivePhi = hasAttached ? sealPhi("phi_detected") : sealPhi("")
           const publicValue = projectedPublicValue(projected).trim()
-          const step = try sendBoundaryEvent(req.vendor, req.fieldKind, publicValue, attachedPhi, req.by)
+          const step = try sendBoundaryEvent(req.vendor, req.fieldKind, publicValue, effectivePhi, req.by)
           return step.state.lastDecision === "DispatchedClean"
             ? { step, projected }
             : { step, projected: refusedProjectionForDecision(req.vendor, step.state.lastDecision) }
@@ -162,13 +180,13 @@ export const zoneTwoScrubberFromMachine = Layer.effect(ZoneTwoScrubberService, e
         const blockField: FieldKind = projected.decision === "BlockedUnallowlisted"
           ? "UnlistedCustomField"
           : req.fieldKind
-        const attachedPhi = projected.decision === "BlockedPhiDetected" || (req.attachedPhi ?? "") !== ""
-          ? "phi_detected"
-          : ""
+        const effectivePhi = projected.decision === "BlockedPhiDetected" || hasAttached
+          ? sealPhi("phi_detected")
+          : sealPhi("")
         const safePublicValue = projected.decision === "BlockedEmptyValue"
           ? ""
           : "[REDACTED_PHI]"
-        const step = try sendBoundaryEvent(req.vendor, blockField, safePublicValue, attachedPhi, req.by)
+        const step = try sendBoundaryEvent(req.vendor, blockField, safePublicValue, effectivePhi, req.by)
         return { step, projected }
       })
     },

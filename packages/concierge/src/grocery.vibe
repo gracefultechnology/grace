@@ -1,5 +1,6 @@
 // spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/groceryAndErrands.md, "Only the person's own tap starts checkout, on the store's page on her tablet"; spec/concierge/groceryAndErrands.md, "An order counts as placed only on the store's confirmation, and moves on only on what is observed"; spec/concierge/groceryAndErrands.md, "Story: Over the limit"
 import type { Sender } from "../gen/_machine.ts"
+import { recordGroceryReceipt } from "./receipts.vibe"
 import { sentBy } from "./actors.auth.vibe"
 import {
   type ScrubDecision,
@@ -161,7 +162,13 @@ export const groceryFromMachine = Layer.effect(
     }
 
     effect function observe(event: GroceryEvent, by: Sender<GroceryActor>) {
-      return try gate.withPermits(1)(groceryMachine.send<GroceryEvent>(event, by))
+      return try gate.withPermits(1)(effect {
+        const proven = try groceryMachine.send<GroceryEvent>(event, by)
+        if (event.type === "confirmGroceryOrder") {
+          try recordGroceryReceipt("grocery-confirm", proven)
+        }
+        return proven
+      })
     }
 
     return {
@@ -273,6 +280,7 @@ export const groceryFromMachine = Layer.effect(
             uninterruptible {
               const receipt = try merchant.submitCart({ ...basePayload, idempotencyKey })
               const state = try groceryMachine.send<GroceryEvent>({ type: "submitGroceryCart", id: req.id }, req.by)
+              try recordGroceryReceipt("grocery-order", state)
               return { state, receipt }
             }
           },

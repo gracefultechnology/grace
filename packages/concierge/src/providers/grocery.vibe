@@ -1,17 +1,17 @@
 // spec/concierge/groceryAndErrands.md, "Story: Restock the usual"
-import type { GroceryChannel, SubstitutionPolicy } from "../../gen/concierge__groceryAndErrands.effect.vibe"
+import { Schemas, type GroceryChannel, type SecretGroceryApiKey, type SubstitutionPolicy } from "../../gen/concierge__groceryAndErrands.effect.vibe"
 import {
   type ProviderBoundaryError,
   requireZeroPhiField,
   requirePositiveInt,
-  requireHttpsEndpointConfig,
+  requireSealedEndpointConfig,
   resolveIdempotencyKey,
   runProviderHttp,
 } from "./boundary.vibe"
-import {
-  postGroceryOrder,
-} from "../providerHttp.ts"
+import { sendGroceryOrder } from "./grocery.egress.vibe"
 import type { ConciergeProvidersHttpEnv } from "./env.ts"
+
+const sealGroceryKey = (raw: string): SecretGroceryApiKey => Schema.decodeUnknownSync(Schemas.SecretGroceryApiKey)(raw)
 
 export type GroceryCartSubmitRequest = {
   readonly channel: GroceryChannel
@@ -44,16 +44,18 @@ export function makeGroceryMerchantProviderHttp(env: ConciergeProvidersHttpEnv, 
         "grocery",
         [req.channel, req.totalCents, deliveryNote, req.substitution],
       )
-      const config = try requireHttpsEndpointConfig(
+      const config = try requireSealedEndpointConfig(
         "GroceryMerchantProvider",
         "submitCart",
         env.GROCERY_API_URL,
         env.GROCERY_API_KEY,
+        sealGroceryKey,
         "Grocery merchant HTTPS API URL and API key are required",
       )
       const orderRef = try runProviderHttp("GroceryMerchantProvider", "submitCart", () =>
-        postGroceryOrder(
-          config,
+        sendGroceryOrder(
+          config.apiUrl,
+          config.apiKey,
           { channel: req.channel, totalCents: req.totalCents, deliveryNote, substitution: req.substitution },
           idempotencyKey,
           timeoutMs,

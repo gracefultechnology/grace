@@ -12,6 +12,10 @@ Spike detection uses exact integer arithmetic (`amountCents * 4 > rollingAvgCent
 
 ```quint
 type SecretCardPan = str
+type SecretCheckbookApiKey = str
+type SecretPlaidApiKey = str
+pure def declassifyToCheckbookHeader(key: SecretCheckbookApiKey): str = key
+pure def declassifyToPlaidHeader(key: SecretPlaidApiKey): str = key
 type BillGuardActor = SeniorOwner | PrimaryCaregiver | CaregiverEditor | BillSystem | ProviderObserver
 type Tapper = NoTap | PersonOnTablet | CaregiverInCompanion
 type BillCarePlan = Independent | Collaborative | ManagedMemorySupport

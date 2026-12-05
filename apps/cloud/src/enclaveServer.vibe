@@ -1,8 +1,16 @@
-// spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"
+// spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/cloud/enclave.md, "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission"; spec/cloud/enclave.md, "Story: Keep Zone-1 enclave session, carrier, KMS, and S3 credentials secret behind egress sinks"
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
 import { RateLimiter } from "effect/persistence"
+import {
+  Schemas,
+  carrierVoiceWebhookRoute,
+  circlePostRoute,
+  declassifyEnclaveSessionPresent,
+  livenessHealthRoute,
+  type SecretEnclaveSessionToken,
+} from "../gen/cloud__enclave.effect.vibe"
+import { enclaveCallerDigest, withEnclaveSessionBearer } from "./enclave/session.egress.vibe"
 import { attachResponseHeaders, emptyResponse, generateRequestId, jsonResponse, readBoundedJsonBody, sessionToken } from "./enclaveRequest.ts"
-import { sha256HexUtf8 } from "./enclaveCrypto.ts"
 import {
   type EnclaveDependencies,
   type EnclaveSession,
@@ -10,6 +18,7 @@ import {
   handleEnclaveRequest,
 } from "./enclaveRoutes.vibe"
 import { ElizaUserSchema, MAX_ENCLAVE_BODY_BYTES, type EnclaveDbClient, type EnclaveEnv, isElizaRefusal, isUrgentHomeAlert } from "./enclaveSchemas.ts"
+import { matchesEnclaveEndpoint } from "./kinds/enclaveEndpoint.vibe"
 
 export interface EnclaveFetchOptions {
   readonly env: EnclaveEnv
@@ -96,13 +105,20 @@ function attachHeaders(response: Response, requestId: string, extra: Readonly<Re
   })
 }
 
+function parseEnclaveSessionToken(request: Request): SecretEnclaveSessionToken | undefined {
+  const raw = sessionToken(request)
+  if (raw === undefined) return undefined
+  const decoded = Option.getOrUndefined(Schema.decodeUnknownOption(Schemas.SecretEnclaveSessionToken)(raw))
+  return decoded !== undefined && declassifyEnclaveSessionPresent(decoded) ? decoded : undefined
+}
+
 effect function logServerError(event: string, requestId: string, route: string, detail: string) {
   try logError(JSON.stringify({ event, requestId, route, detail }))
 }
 
-effect function askEliza(elizaOrigin: string, token?: string) {
+effect function askEliza(elizaOrigin: string, token?: SecretEnclaveSessionToken) {
   const bare = HttpClientRequest.acceptJson(HttpClientRequest.get(`${elizaOrigin}/api/v1/user`))
-  const request = token === undefined ? bare : HttpClientRequest.bearerToken(bare, token)
+  const request = token === undefined ? bare : withEnclaveSessionBearer(bare, token)
   const asked = effect {
     provide HttpClient.TracerPropagationEnabled = false, FetchHttpClient.RequestInit = { redirect: "manual" } {
       const response = try (try HttpClient.HttpClient).execute(request)
@@ -128,7 +144,7 @@ export effect function requireIdentityService(elizaOrigin: string) {
   try logError(JSON.stringify({ event: "enclave_identity_unavailable_at_start", status: answer.status }))
 }
 
-effect function identifyCaller(elizaOrigin: string, token: string) {
+effect function identifyCaller(elizaOrigin: string, token: SecretEnclaveSessionToken) {
   const answer = try askEliza(elizaOrigin, token)
   if (refusesSession(answer)) throw new SessionRefused()
   if (answer.status === 429) throw new IdentityBusy({ retryAfterSeconds: answer.retryAfter ?? "60" })
@@ -145,8 +161,8 @@ effect function admitAccount(account: string, callsForHelp: boolean) {
   }
 }
 
-effect function asksForHelp(request: Request, route: string) {
-  if (route !== "POST /api/product/enclave/circle") return false
+effect function asksForHelp(request: Request, url: URL) {
+  if (!matchesEnclaveEndpoint(circlePostRoute.instance, request.method, url.pathname)) return false
   const body = try promise(() => readBoundedJsonBody(request.clone(), MAX_ENCLAVE_BODY_BYTES))
   return body.kind === "ok" && isUrgentHomeAlert(body.value)
 }
@@ -158,8 +174,8 @@ function remember(callers: Map<string, RememberedCaller>, caller: string, sessio
   if (callers.size > REMEMBERED_CALLERS && oldest !== undefined) callers.delete(oldest)
 }
 
-effect function enclaveSession(elizaOrigin: string, token: string, callsForHelp: boolean, callers: Map<string, RememberedCaller>) {
-  const caller = sha256HexUtf8(token)
+effect function enclaveSession(elizaOrigin: string, token: SecretEnclaveSessionToken, callsForHelp: boolean, callers: Map<string, RememberedCaller>) {
+  const caller = enclaveCallerDigest(token)
   const asked = effect {
     const session = try identifyCaller(elizaOrigin, token)
     remember(callers, caller, session, try Clock.currentTimeMillis)
@@ -181,7 +197,7 @@ effect function respond(request: Request, options: EnclaveFetchOptions, allowedO
   const requestId = resolveRequestId(request)
   const url = new URL(request.url)
   const route = `${request.method} ${url.pathname}`
-  if (route === "GET /health") {
+  if (matchesEnclaveEndpoint(livenessHealthRoute.instance, request.method, url.pathname)) {
     const probe = tryPromise(() => db.query("SELECT 1"))
     return map(probe, () => responseJson(200, {
       status: "ok",
@@ -202,17 +218,17 @@ effect function respond(request: Request, options: EnclaveFetchOptions, allowedO
   if (request.method === "OPTIONS") return emptyResponse(204, { ...cors, "x-request-id": requestId })
   if (!url.pathname.startsWith(ENCLAVE_PATH)) return responseJson(404, { error: "not_found" }, requestId, cors)
 
-  if (route === "POST /api/product/enclave/concierge/voice" && request.headers.has("x-grace-carrier-secret")) {
+  if (matchesEnclaveEndpoint(carrierVoiceWebhookRoute.instance, request.method, url.pathname)) {
     const targetHousehold = request.headers.get("x-grace-household-id")?.trim() ?? ""
     if (targetHousehold.length === 0) return responseJson(400, { error: "missing_carrier_household_id" }, requestId, cors)
     const webhookResponse = try promise(() => handleCarrierEnclaveWebhook(request, env, db, targetHousehold))
     return attachHeaders(webhookResponse, requestId, cors)
   }
 
-  const token = sessionToken(request)
+  const token = parseEnclaveSessionToken(request)
   if (token === undefined) return responseJson(401, { error: "authentication_required" }, requestId, cors)
   const admitted = effect {
-    const session = try enclaveSession(env.PUBLIC_API_ORIGIN, token, try asksForHelp(request, route), callers)
+    const session = try enclaveSession(env.PUBLIC_API_ORIGIN, token, try asksForHelp(request, url), callers)
     return attachHeaders(try promise(() => handleEnclaveRequest(request, url, env, db, session, deps)), requestId, cors)
   }
   return admitted catch effect (refused) => match (refused) {

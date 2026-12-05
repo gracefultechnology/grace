@@ -1,10 +1,17 @@
-// spec/platform/phiEnclave.md, "Story: Cryptographically shred a household's H-DEK on deletion while keeping 6-year WORM audits"; spec/shared/auditLog.md, "Story: Enforce immutable 6-year HIPAA WORM retention floor"
+// spec/platform/phiEnclave.md, "Story: Cryptographically shred a household's H-DEK on deletion while keeping 6-year WORM audits"; spec/shared/auditLog.md, "Story: Enforce immutable 6-year HIPAA WORM retention floor"; spec/cloud/enclave.md, "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission"; spec/cloud/enclave.md, "Story: Keep Zone-1 enclave session, carrier, KMS, and S3 credentials secret behind egress sinks"
 import { assert, describe, it } from "@effect/vitest"
 import { NodeFileSystem } from "@effect/platform-node"
 import { Store, storeLayer, toText } from "@elizaos/cloud-worker"
 import { HttpClientRequest } from "effect/http"
-import { handleEnclaveRequest } from "../../src/enclaveRoutes.vibe"
+import { Machine, Schemas, instances, machine } from "../../gen/cloud__enclave.effect.vibe"
+import { verifyCarrierWebhookSecret } from "../../src/enclave/carrierAuth.egress.vibe"
+import { createHttpCryptoShredPort } from "../../src/enclave/cryptoShred.egress.vibe"
+import { enclaveCallerDigest, withEnclaveSessionBearer } from "../../src/enclave/session.egress.vibe"
+import { sha256HexUtf8 } from "../../src/enclaveCrypto.ts"
+import { jsonResponse } from "../../src/enclaveRequest.ts"
+import { NoEnclaveRoute, admitEnclaveRoute, enclaveMutationRoutes, handleEnclaveRequest } from "../../src/enclaveRoutes.vibe"
 import { applyGraceMigrations, graceMigrationsDirectory, revokeGraceAppCloudReads, setGraceAppCredential } from "../../src/graceMigrations.vibe"
+import { NotThisSender } from "../../src/kinds/endpoint.vibe"
 import { createStoreEnclaveDbClient } from "../../src/server.vibe"
 
 const household = "hh_schema"
@@ -159,5 +166,96 @@ describe(`The enclave schema (spec/platform/phiEnclave.md, "Story: Cryptographic
       try expectDeep(try rowCounts(), Object.fromEntries(purged.map((name) => [name, false])))
       try expectDeep((try run("SELECT COUNT(*) > 1 AS kept FROM grace_audit_log WHERE household_id = $1", [household]))[0]?.kept, true)
     }
+  })
+})
+
+describe('Route Zone-1 HIPAA enclave endpoints with BAA and sender admission (spec/cloud/enclave.md, "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission")', () => {
+  it.effect("lowers all 49 EnclaveEndpoint instances, enforces sender admission, and files compliance receipts", () => effect {
+    provide machine() {
+      assert.strictEqual(instances.EnclaveEndpoint.length, 49)
+      assert.strictEqual(enclaveMutationRoutes.length, 26)
+      assert.isTrue(instances.EnclaveEndpoint.every((ep) => ep.zone === "Zone1" && ep.baaRequired && ep.auditCategory.length > 0))
+
+      const audit = try admitEnclaveRoute("POST", "/api/product/enclave/audit", "SignedInSession")
+      assert.deepStrictEqual(audit.receipts.map((item) => item.effect), ["/api/product/enclave/audit", "worm-audit-append"])
+      const phi = try admitEnclaveRoute("POST", "/api/product/enclave/phi/route", "SignedInSession")
+      assert.deepStrictEqual(phi.receipts.map((item) => item.effect), ["/api/product/enclave/phi/route", "phi-access"])
+      const zoneTwo = try admitEnclaveRoute("POST", "/api/product/enclave/zone2/dispatch", "SignedInSession")
+      assert.deepStrictEqual(zoneTwo.receipts.map((item) => item.effect), ["/api/product/enclave/zone2/dispatch", "zone2-dispatch"])
+      const shred = try admitEnclaveRoute("POST", "/api/product/enclave/privacy/shred", "SignedInSession")
+      assert.deepStrictEqual(shred.receipts.map((item) => item.effect), ["/api/product/enclave/privacy/shred", "crypto-shred-kms", "crypto-shred-s3"])
+      const carrier = try admitEnclaveRoute("POST", "/api/product/enclave/concierge/voice/carrier", "CarrierWebhook")
+      assert.deepStrictEqual(carrier.receipts.map((item) => item.effect), ["/api/product/enclave/concierge/voice/carrier"])
+
+      assert.isTrue(admitEnclaveRoute("POST", "/api/product/enclave/concierge/voice/carrier", "SignedInSession") catch (err) => err instanceof NotThisSender)
+      assert.isTrue(admitEnclaveRoute("POST", "/api/product/enclave/phi/route", "CarrierWebhook") catch (err) => err instanceof NotThisSender)
+      assert.isTrue(admitEnclaveRoute("GET", "/api/product/enclave/health", "SignedInSession") catch (err) => err instanceof NoEnclaveRoute)
+
+      const finalState = try (try Machine).get()
+      assert.deepStrictEqual(finalState, {
+        auditWrites: 1,
+        phiAdmissions: 1,
+        zoneTwoDispatches: 1,
+        shredExecutions: 1,
+        householdMutations: 0,
+        conciergeMutations: 0,
+        companionSyncs: 0,
+        carrierWebhooks: 1,
+      })
+    }
+  })
+
+  it.effect("keeps app and companion enclaveClient paths aligned with spec/cloud/enclave.md EnclaveEndpoint instances", () => effect {
+    provide NodeFileSystem.layer {
+      const fs = try FileSystem.FileSystem
+      const appSource = try fs.readFileString(`${import.meta.dirname}/../../../app/src/enclaveClient.vibe`)
+      const companionSource = try fs.readFileString(`${import.meta.dirname}/../../../companion/src/enclaveClient.vibe`)
+      const literalPaths = [
+        ...Array.from(appSource.matchAll(/"(\/api\/product\/enclave\/[a-z0-9/-]+)"/g), (match) => match[1] ?? ""),
+        ...Array.from(companionSource.matchAll(/"(\/api\/product\/enclave\/[a-z0-9/-]+)"/g), (match) => match[1] ?? ""),
+      ]
+      assert.isTrue(literalPaths.length >= 20)
+      const modeledPaths = new Set<string>(instances.EnclaveEndpoint.map((endpoint) => endpoint.path))
+      const unmodeled = literalPaths.filter((path) => !modeledPaths.has(path))
+      assert.deepStrictEqual(unmodeled, [])
+    }
+  })
+})
+
+describe('Keep Zone-1 enclave session, carrier, KMS, and S3 credentials secret behind egress sinks (spec/cloud/enclave.md, "Story: Keep Zone-1 enclave session, carrier, KMS, and S3 credentials secret behind egress sinks")', () => {
+  it.effect("routes enclave session tokens, carrier secrets, and KMS/S3 API keys exclusively through their egress modules", () => effect {
+    const rawSession = "eliza_session_" + "e".repeat(43)
+    const brandedSession = try Schema.decodeUnknownEffect(Schemas.SecretEnclaveSessionToken)(rawSession)
+    const prepared = withEnclaveSessionBearer(HttpClientRequest.get("https://api.example.test/api/v1/user"), brandedSession)
+    assert.strictEqual(prepared.headers.authorization, `Bearer ${rawSession}`)
+    assert.strictEqual(enclaveCallerDigest(brandedSession), sha256HexUtf8(rawSession))
+
+    const carrierConfigured = try Schema.decodeUnknownEffect(Schemas.SecretCarrierWebhookSecret)("carrier-secret-fixture")
+    const carrierMatch = try Schema.decodeUnknownEffect(Schemas.SecretCarrierWebhookSecret)("carrier-secret-fixture")
+    const carrierWrong = try Schema.decodeUnknownEffect(Schemas.SecretCarrierWebhookSecret)("wrong-secret-fixture")
+    assert.isTrue(verifyCarrierWebhookSecret(carrierConfigured, carrierMatch))
+    assert.isFalse(verifyCarrierWebhookSecret(carrierConfigured, carrierWrong))
+
+    const seenAuth: string[] = []
+    const stubFetch: typeof fetch = async (_input, init) => {
+      const headers = Headers.fromInput(init?.headers)
+      seenAuth.push(headers.authorization ?? "")
+      return jsonResponse(200, {})
+    }
+    const port = createHttpCryptoShredPort(
+      {
+        WEB_ORIGIN: "https://app.example.test",
+        PUBLIC_API_ORIGIN: "https://api.example.test",
+        KMS_ENDPOINT_URL: "http://127.0.0.1:4101",
+        S3_ENDPOINT_URL: "http://127.0.0.1:4102",
+        KMS_API_KEY: "kms-secret-fixture",
+        S3_API_KEY: "s3-secret-fixture",
+      },
+      stubFetch,
+    )
+    assert.isDefined(port)
+    const receipt = try promise(() => port.shredHousehold({ householdId: "hh_egress", kmsKeyArn: "arn:aws:kms:us-east-1:000000000000:key/hdek-hh_egress" }))
+    assert.deepStrictEqual(receipt, { kmsScheduledDeletion: true, s3ObjectsPurged: true })
+    assert.deepStrictEqual(seenAuth, ["Bearer kms-secret-fixture", "Bearer s3-secret-fixture"])
   })
 })

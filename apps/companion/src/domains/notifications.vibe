@@ -20,6 +20,7 @@ import {
 import { sentBy } from "../actors.auth.vibe"
 import type { EnclaveClient } from "../enclaveClient.vibe"
 import type { CompanionNativeBridge } from "../nativePlugins.ts"
+import { recordNotificationsReceipt } from "../receipts.vibe"
 import { bridgeCall, ensureAllowed } from "./session.vibe"
 
 export function makeNotificationActions(
@@ -61,6 +62,7 @@ export function makeNotificationActions(
         "No matching alert push is waiting for a receipt.",
       )
       const step = try notifications.send({ type: "alertPushArrived", eventId: trimmed }, sentBy("PushArrival"))
+      try recordNotificationsReceipt("confirm-alert-arrival", step)
       for (const eff of step.out) {
         if (eff.tag === "ConfirmToCircle") {
           const currentCircle = try circle.get()
@@ -115,10 +117,12 @@ export function makeNotificationActions(
         "No active incoming call matches that wake.",
       )
       try enclave.syncNotifications({ action: "sendVoipCallPush", eventId: trimmedEvent, callId: trimmedCall })
-      return try notifications.send(
+      const proven = try notifications.send(
         { type: "sendVoipCallPush", eventId: trimmedEvent, callId: trimmedCall },
         sentBy("CallSignaler"),
       )
+      try recordNotificationsReceipt("dispatch-voip-push", proven)
+      return proven
     },
     effect endVoipIncomingCall() {
       try ensureAllowed(canEndIncomingCall(try notifications.get(), "CallSignaler"), "No incoming call is ringing.")

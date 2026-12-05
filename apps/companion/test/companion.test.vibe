@@ -1,6 +1,7 @@
-// spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"; spec/companion/index.md, "Story: Join Margaret's circle"; spec/companion/index.md, "Story: Be in a call with Margaret from my phone"; spec/companion/index.md, "Story: Send photos, stations and shows to Margaret"; spec/companion/todayDigest.md, "Story: See Margaret's day: her reminders and appointments, and how each went"; spec/companion/todayDigest.md, "Story: See at a glance whether Margaret is OK"; spec/companion/todayDigest.md, "Story: See first what needs me, and what is happening now"; spec/companion/todayDigest.md, "Story: Respect her care plan and sharing on Home"; spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"; spec/companion/sharedCalendar.md, "Story: See how Margaret gets to an appointment"; spec/companion/sharedCalendar.md, "Story: Let Margaret take anything off, and give a reason when deleting someone else's entry"; spec/companion/servicesHub.md, "Story: OK what Margaret asked for from my phone, and see only what really happened"; spec/companion/servicesHub.md, "Story: See Margaret's services and my spending limits on My page"; spec/companion/vaultManager.md, "Story: Choose who sees each of Margaret's documents and whether Grace may use it"; spec/companion/vaultManager.md, "Story: Read what happened in the household"; spec/companion/notifications.md, "Story: Get a push only when something needs me, and never her private details"; spec/companion/notifications.md, "Story: Tell Susan when a reminder isn't answered"; spec/companion/notifications.md, "Story: Pair VoIP wakes with Margaret's incoming call"
+// spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"; spec/companion/index.md, "Story: Join Margaret's circle"; spec/companion/index.md, "Story: Be in a call with Margaret from my phone"; spec/companion/index.md, "Story: Send photos, stations and shows to Margaret"; spec/companion/todayDigest.md, "Story: See Margaret's day: her reminders and appointments, and how each went"; spec/companion/todayDigest.md, "Story: See at a glance whether Margaret is OK"; spec/companion/todayDigest.md, "Story: See first what needs me, and what is happening now"; spec/companion/todayDigest.md, "Story: Respect her care plan and sharing on Home"; spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"; spec/companion/sharedCalendar.md, "Story: See how Margaret gets to an appointment"; spec/companion/sharedCalendar.md, "Story: Let Margaret take anything off, and give a reason when deleting someone else's entry"; spec/companion/sharedCalendar.md, "Story: Sync my calendars while keeping my personal events private"; spec/companion/servicesHub.md, "Story: OK what Margaret asked for from my phone, and see only what really happened"; spec/companion/servicesHub.md, "Story: See Margaret's services and my spending limits on My page"; spec/companion/vaultManager.md, "Story: Choose who sees each of Margaret's documents and whether Grace may use it"; spec/companion/vaultManager.md, "Story: Read what happened in the household"; spec/companion/notifications.md, "Story: Get a push only when something needs me, and never her private details"; spec/companion/notifications.md, "Story: Tell Susan when a reminder isn't answered"; spec/companion/notifications.md, "Story: Pair VoIP wakes with Margaret's incoming call"
 import { assert, it } from "@effect/vitest"
 import * as TestClock from "effect/testing/TestClock"
+import { ExperimentalNodeFileSystem } from "vibelang-runtime/experimental/platform-node"
 import {
   callButtonWords,
   controlPillWords,
@@ -42,7 +43,13 @@ import {
   companionApplication,
 } from "../src/companion.vibe"
 import { NOT_CONNECTED } from "../src/companionTypes.ts"
-import { EnclaveClient, EnclaveRequestError, enclaveClientFromHttp, enclaveClientLive } from "../src/enclaveClient.vibe"
+import {
+  COMPANION_ENCLAVE_ENDPOINTS,
+  EnclaveClient,
+  EnclaveRequestError,
+  enclaveClientFromHttp,
+  enclaveClientLive,
+} from "../src/enclaveClient.vibe"
 import { createCompanionNativeBridge } from "../src/nativePlugins.ts"
 import { connectedAs, permissiveNativeBridge, secretOperations } from "./nativeBridge.fixture.ts"
 
@@ -745,6 +752,98 @@ it.effect(
           assert.strictEqual(Exit.isFailure(seventhStation), true)
           assert.strictEqual(mediaAfter.items.length, 2)
         })
+      }
+    },
+)
+
+it.effect(
+  `External calendar sync keeps caregiver personal events private and enclave client enforces ValidGrants (spec/companion/sharedCalendar.md, "Story: Sync my calendars while keeping my personal events private"; spec/companion/index.md, "Story: Join Margaret's circle")`,
+  () =>
+    effect {
+      const fixture = enclaveFixture()
+      provide connected(fixture) {
+        const shell = try CompanionShell
+        const calendar = try SharedCalendarMachine
+
+        const beforeConnect = try refusal(shell.syncExternalCalendarItem("ext-early", "SharedWithSenior"))
+        try shell.connectExternalCalendar("GoogleCal", "BothWays")
+        const duplicateConnect = try refusal(shell.connectExternalCalendar("AppleIcloud", "IntoDayOnly"))
+        try shell.syncExternalCalendarItem("ext-personal", "CaregiverPersonal")
+        try shell.syncExternalCalendarItem("ext-shared", "SharedWithSenior")
+        const synced = try calendar.get()
+        const personalItem = synced.externalItems.find((item) => item.extId === "ext-personal")
+        const sharedItem = synced.externalItems.find((item) => item.extId === "ext-shared")
+
+        const outOnlyLayer = companionApplication({
+          bridge: permissiveNativeBridge(),
+          session: connectedAs("PrimaryCaregiver"),
+          enclaveLayer: respondingEnclave(enclaveFixture()),
+        })
+        let outOnlyImported = true
+        provide outOnlyLayer {
+          const outShell = try CompanionShell
+          const outCal = try SharedCalendarMachine
+          try outShell.connectExternalCalendar("OutlookM365", "OutToProviderOnly")
+          try outShell.syncExternalCalendarItem("ext-outbound", "SharedWithSenior")
+          outOnlyImported = (try outCal.get()).externalItems[0]?.importedToShared ?? true
+        }
+
+        const badGrantsClient = Layer.provide(
+          enclaveClientFromHttp("https://enclave.grace.example"),
+          Layer.succeed(
+            HttpClient.HttpClient,
+            HttpClient.make((req) =>
+              Effect.succeed(
+                HttpClientResponse.fromWeb(
+                  req,
+                  HttpServerResponse.toWeb(
+                    HttpServerResponse.jsonUnsafe(
+                      {
+                        code: "BAD99",
+                        invitedBy: "Susan",
+                        firstName: "Margaret",
+                        grants: { call: true, screen: false, help: true, calendar: true, alerts: true },
+                      },
+                      { status: 200 },
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        )
+        let invalidGrantsFailed = false
+        provide badGrantsClient {
+          const client = try EnclaveClient
+          invalidGrantsFailed = Exit.isFailure(try exit(client.lookupInvite("BAD99")))
+        }
+
+        provide ExperimentalNodeFileSystem.layer {
+          const fs = try FileSystem.FileSystem
+          const enclaveSpec = try fs.readFileString(`${import.meta.dirname}/../../../spec/cloud/enclave.md`)
+          const declaredRoutes = new Set(
+            Array.from(enclaveSpec.matchAll(/method:\s*(Get|Post|Delete),\s*path:\s*"([^"]+)"/g)).map(
+              (match) => `${(match[1] ?? "").toUpperCase()} ${match[2] ?? ""}`,
+            ),
+          )
+          const missingRoutes = COMPANION_ENCLAVE_ENDPOINTS
+            .map((endpoint) => `${endpoint.method} ${endpoint.path}`)
+            .filter((routeKey) => !declaredRoutes.has(routeKey))
+
+          try Effect.try(() => {
+            assert.strictEqual(beforeConnect, "Connect a calendar before syncing items.")
+            assert.strictEqual(duplicateConnect, "A calendar is already connected.")
+            assert.strictEqual(synced.syncConnected, true)
+            assert.strictEqual(synced.syncProvider, "GoogleCal")
+            assert.strictEqual(personalItem?.importedToShared, false)
+            assert.strictEqual(sharedItem?.importedToShared, true)
+            assert.strictEqual(outOnlyImported, false)
+            assert.strictEqual(invalidGrantsFailed, true)
+            assert.strictEqual(COMPANION_ENCLAVE_ENDPOINTS.length, 16)
+            assert.strictEqual(declaredRoutes.size, 49)
+            assert.deepStrictEqual(missingRoutes, [])
+          })
+        }
       }
     },
 )

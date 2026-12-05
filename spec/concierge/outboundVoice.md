@@ -12,6 +12,8 @@ The concierge never originates a call using the older adult's personal phone num
 
 ```quint
 type SecretPhiCallDetail = str
+type SecretTelnyxApiKey = str
+pure def declassifyToTelnyxHeader(key: SecretTelnyxApiKey): str = key
 type VoiceActor = SeniorOwner | PrimaryCaregiver | ConciergeAi | ConciergeHuman | CalleeParty | CarrierSystem
 type CallerIdSource = NoCallerId | SharedAttestedPoolDid | SeniorPersonalNumber
 type AttestationLevel = NoAttestation | StirShakenA | StirShakenB | StirShakenC

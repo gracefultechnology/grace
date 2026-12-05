@@ -1,5 +1,6 @@
 // spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/ridePlanning.md, "Only the person's own tap, or a caregiver's in the Companion, books a ride, and the ride home with it"; spec/concierge/ridePlanning.md, "Story: Ride day"; spec/concierge/ridePlanning.md, "Story: The ride home"; spec/concierge/ridePlanning.md, "Story: No car came"
 import type { Sender } from "../gen/_machine.ts"
+import { recordRideReceipt } from "./receipts.vibe"
 import { sentBy } from "./actors.auth.vibe"
 import { detectPhiLeak } from "@repo/platform"
 import {
@@ -212,7 +213,8 @@ export const ridePlanningFromMachine = Layer.effect(
             uninterruptible {
               const receipt = try dispatchLeg(ride, ride.pickupMin)
               const homeReceipt = homeId === "" ? undefined : try dispatchLeg(ride, ride.returnAtMin)
-              try rides.send<RideEvent>({ type: "bookRide", id, homeId }, by)
+              const booked = try rides.send<RideEvent>({ type: "bookRide", id, homeId }, by)
+              try recordRideReceipt("ride-book", booked)
               const accepted = try rides.send<RideEvent>({ type: "acceptRequest", id, vendorRef: receipt.tripRef }, sentBy("DriverWebhook"))
               if (homeReceipt === undefined) {
                 return { state: accepted, receipt }
@@ -244,6 +246,7 @@ export const ridePlanningFromMachine = Layer.effect(
               cancelled.push(try dispatchProvider.cancelTrip(leg.vendorRef))
             }
             const state = try rides.send<RideEvent>({ type: "cancelRide", id }, by)
+            try recordRideReceipt("ride-cancel", state)
             return { state, cancelled }
           },
         )

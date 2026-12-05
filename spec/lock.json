@@ -138,7 +138,7 @@
       ],
       "Story: Susan sets up rides / Rides say Not set up until a caregiver connects a ride service and gives a phone for the driver": [
         "ca8cb042a8e1",
-        "79b855818e1b"
+        "3b9fc53a5031"
       ],
       "## Story: Book a ride": [
         "d9d4678cf1ed"
@@ -146,27 +146,27 @@
       "Story: Book a ride / Grace and the household may set a ride up, which leaves it waiting for the ride service's price": [
         "c5dd8e5b47d2",
         "994ed7266d55",
-        "3d708e9f3137"
+        "995c9d801ce4"
       ],
       "Story: Book a ride / Grace offers one ride at a time, for an appointment at most three days ahead": [
         "314af046a4ba",
         "141c7df5989d",
-        "da94f4aa3ca7"
+        "603ef820fd84"
       ],
       "Story: Book a ride / The fare shown is the ride service's own quote, and Susan is asked when it is over the limit": [
         "56b3621daa4e",
         "6cf54f48af24",
-        "da94f4aa3ca7"
+        "603ef820fd84"
       ],
       "Story: Book a ride / Only the person's own tap, or a caregiver's in the Companion, books a ride, and the ride home with it": [
         "3795817d1b4f",
         "56bd3a79e8dc",
-        "5f57413e2731"
+        "5a15ff902c6f"
       ],
       "Story: Book a ride / A ride is cancelled only by a person's tap, never automatically, and cancelling the ride there cancels the ride home": [
         "e5b509c95d6c",
         "4972b5410792",
-        "da94f4aa3ca7"
+        "603ef820fd84"
       ],
       "## Story: Susan approves a ride": [
         "9e373f0a6cad"
@@ -174,7 +174,7 @@
       "Story: Susan approves a ride / A caregiver's Not now returns the ride to her with that shown": [
         "75273c97d776",
         "236568b44162",
-        "da94f4aa3ca7"
+        "603ef820fd84"
       ],
       "## Story: Ride day": [
         "83baab3601bf"
@@ -182,7 +182,7 @@
       "Story: Ride day / The ride service's reports alone move a booked ride through booking, the car coming, the car here, the trip and the arrival": [
         "6a6b6cc00125",
         "89d77f834024",
-        "da94f4aa3ca7"
+        "603ef820fd84"
       ],
       "## Story: The ride home": [
         "2c8a069d420b"
@@ -190,7 +190,7 @@
       "Story: The ride home / A ride home when she is ready is started by her text to the ride service, or gets a new price and a tap": [
         "b78c0c849e79",
         "329220a2f931",
-        "97385cb9a309"
+        "ee67acbeb221"
       ],
       "## Story: No car came": [
         "41b31b2614a4"
@@ -198,7 +198,7 @@
       "Story: No car came / After no car came Grace may fetch a new price, and trying again is a new tap": [
         "5ab93d39bc2e",
         "49c1b21f157f",
-        "97385cb9a309"
+        "ee67acbeb221"
       ],
       "## Story: The appointment moved": [
         "1b13552fb0bf"
@@ -206,7 +206,7 @@
       "Story: The appointment moved / A moved appointment flags its rides and changes nothing else": [
         "397960719a2e",
         "7c347d4a6872",
-        "da94f4aa3ca7"
+        "603ef820fd84"
       ],
       "## Story: See my ride on Home and on my calendar": [
         "afe9d2cd2561"
@@ -214,7 +214,7 @@
       "Story: See my ride on Home and on my calendar / The Home card shows the most urgent ride under way, or one that ended today": [
         "ab92c2cfcee5",
         "909115f379a4",
-        "3d708e9f3137"
+        "995c9d801ce4"
       ],
       "## Rides people book, approve, ride home in, retry and cancel are all reachable": [
         "e3b0c44298fc"
@@ -222,7 +222,7 @@
       "Rides people book, approve, ride home in, retry and cancel are all reachable / Each kind of ride is reachable": [
         "e3b0c44298fc",
         "0a3cdafd8e6b",
-        "57229f955355"
+        "e341c9bcb71a"
       ]
     },
     "spec/concierge/groceryAndErrands.md": {
@@ -234,7 +234,7 @@
       ],
       "Story: Susan sets up stores and the spending limit / Delivery says Not set up until a caregiver connects a store, and only a caregiver sets the limit": [
         "20928efb3e40",
-        "05c548dd4e9a"
+        "b5ae7a3d1710"
       ],
       "## Story: Restock the usual": [
         "cfb97acbe2b3"
@@ -242,22 +242,22 @@
       "Story: Restock the usual / Grace may build and change a cart, which only reviews it": [
         "e4c4673af404",
         "551f4f9b26a4",
-        "fa8ddf8967eb"
+        "957713a79afe"
       ],
       "Story: Restock the usual / Only the person's own tap starts checkout, on the store's page on her tablet": [
         "83d3d76c5612",
         "8399e2b47373",
-        "fa8ddf8967eb"
+        "957713a79afe"
       ],
       "Story: Restock the usual / An order counts as placed only on the store's confirmation, and moves on only on what is observed": [
         "c3c80d9176bf",
         "6d334ead1017",
-        "fa8ddf8967eb"
+        "957713a79afe"
       ],
       "Story: Restock the usual / A problem with an order is settled by the person's Got it or the store's refund": [
         "6810a27307a7",
         "e7fe3b53a6a3",
-        "fa8ddf8967eb"
+        "957713a79afe"
       ],
       "## Story: Over the limit": [
         "076a0be33982"
@@ -265,12 +265,12 @@
       "Story: Over the limit / An OK covers one revision of the cart, and Not now returns it to the person": [
         "640f16bdb90a",
         "056aac421111",
-        "fa8ddf8967eb"
+        "957713a79afe"
       ],
       "Story: Over the limit / The person or a caregiver can cancel an order before the store has it": [
         "067bccce56a6",
         "9510cd3b2854",
-        "fa8ddf8967eb"
+        "957713a79afe"
       ],
       "## Story: See delivery on Home": [
         "cccf28022ab1"
@@ -278,7 +278,7 @@
       "Story: See delivery on Home / The Home card shows the most urgent order under way or one that ended today, or what is due": [
         "4af2b48addf5",
         "2b561c88a290",
-        "15cd56f8ac09"
+        "66dc2deb2a19"
       ],
       "## Orders placed, approved, confirmed by the person, missing items, settled and cancelled are reachable": [
         "e3b0c44298fc"
@@ -286,7 +286,7 @@
       "Orders placed, approved, confirmed by the person, missing items, settled and cancelled are reachable / Each kind of order is reachable": [
         "e3b0c44298fc",
         "1bed2ae1768e",
-        "2b62eab9efd0"
+        "b42ad6420894"
       ]
     },
     "spec/shared/careCircle.md": {
@@ -413,7 +413,7 @@
       ],
       "Story: Susan sets up Services / Services says Not set up until a caregiver switches it on, and only a caregiver sets the limit and the Trusted Pros": [
         "0175c6c9d70a",
-        "f38b03226117",
+        "51d468b7c186",
         "7d8ca0a4dece"
       ],
       "## Story: Find and hire help": [
@@ -422,32 +422,32 @@
       "Story: Find and hire help / A job starts from a spoken need or a tile and commits nothing": [
         "885bfc345eab",
         "ed6ecd08b4b5",
-        "6d531a284250"
+        "ca6711c95215"
       ],
       "Story: Find and hire help / Trusted Pros are asked before Google Places, at most three businesses per job, from the shared line without the address": [
         "25154d71ff2c",
         "15caeb70f2c4",
-        "61e442524b4e"
+        "6f5af18b601f"
       ],
       "Story: Find and hire help / Prices fill in as calls finish, and no answer or no prices is said plainly": [
         "cff74b8e35aa",
         "a0e56356e3e5",
-        "f2d69e618442"
+        "57c4314c541e"
       ],
       "Story: Find and hire help / Only the person's own tap, or a caregiver's in the Companion, hires and releases the address": [
         "a08bff97b3b2",
         "257de6f1a931",
-        "f2d69e618442"
+        "57c4314c541e"
       ],
       "Story: Find and hire help / A caregiver can approve a price as soon as it is in, and Not now returns the job to the person": [
         "3e194b7541ce",
         "5fdb902b829a",
-        "7b6430a6bb9b"
+        "3ca01f498053"
       ],
       "Story: Find and hire help / A visit is booked only on the business's yes on the call, and a changed price or time needs a new tap": [
         "c427f0768bb9",
         "2348abd78984",
-        "c163bd23e6e6"
+        "d4a4ab5e9892"
       ],
       "## Story: Visit day": [
         "a0577af15275"
@@ -455,12 +455,12 @@
       "Story: Visit day / \"They're here\" records the visit, and only \"It's fixed\" or the invoice completes it": [
         "b83a8011f3af",
         "65b58069377e",
-        "61e442524b4e"
+        "6f5af18b601f"
       ],
       "Story: Visit day / Cancelling a hired visit waits for the business to hear it": [
         "4054a0a5dfc7",
         "63d186b3462a",
-        "c163bd23e6e6"
+        "d4a4ab5e9892"
       ],
       "## Story: A problem at home pauses other visits and keeps the job that fixes it": [
         "f9fa95c0546b"
@@ -468,7 +468,7 @@
       "Story: A problem at home pauses other visits and keeps the job that fixes it / A problem at home pauses other trades' visits and keeps the fixing trade's job going as urgent": [
         "322c6bb319c4",
         "5e5fbf3572e4",
-        "61e442524b4e"
+        "6f5af18b601f"
       ],
       "## Story: See Services on Home": [
         "60dec6829918"
@@ -476,7 +476,7 @@
       "Story: See Services on Home / The Home card shows the most urgent job": [
         "3b0e2a6b17ae",
         "bd16907106d7",
-        "61e442524b4e"
+        "6f5af18b601f"
       ],
       "## Hires from the tablet and the Companion, approvals ahead, team legwork, changed terms, visits, cancels and problems at home are reachable": [
         "e3b0c44298fc"
@@ -484,7 +484,7 @@
       "Hires from the tablet and the Companion, approvals ahead, team legwork, changed terms, visits, cancels and problems at home are reachable / Each kind of job is reachable": [
         "e3b0c44298fc",
         "a5f46f00801f",
-        "c163bd23e6e6"
+        "d4a4ab5e9892"
       ]
     },
     "spec/shared/calling.md": {
@@ -712,7 +712,7 @@
       "Story: Know why a Home card is empty / Offline, the Rides, Delivery, Services and Video calling cards hide every line that says something is happening now": [
         "0a1f5b1b2214",
         "dc34901b5363",
-        "2aad6b527ce9"
+        "d8d527574871"
       ],
       "## Story: Keep control through interruptions": [
         "e6f15410f9f7"
@@ -3871,9 +3871,127 @@
         "fa9a148d261c"
       ]
     },
+    "spec/kinds/enclaveEndpoint.md": {
+      "@document": [
+        "e141b90b62b7"
+      ],
+      "## An enclave endpoint": [
+        "e3b0c44298fc"
+      ],
+      "An enclave endpoint / An enclave endpoint names a method, path, step, sender, zone, BAA requirement, audit category, and anonymous policy": [
+        "0dc2c95cfee8",
+        "49892abbce42",
+        "d7b24eda66f2"
+      ],
+      "An enclave endpoint / Every enclave endpoint has a non-empty path": [
+        "e3b0c44298fc",
+        "d3c1edb3e4d9",
+        "e18ee53833fb"
+      ],
+      "An enclave endpoint / A mutating enclave endpoint drives a transition of its machine, and a GET drives none": [
+        "e3b0c44298fc",
+        "930439d14479",
+        "e18ee53833fb"
+      ],
+      "An enclave endpoint / Every enclave endpoint's sender is admitted by its transition's guard": [
+        "e3b0c44298fc",
+        "ba392aed149b",
+        "e18ee53833fb"
+      ],
+      "An enclave endpoint / Every enclave endpoint operates in Zone 1 with an executed BAA and an audit category": [
+        "e3b0c44298fc",
+        "93417391aedf",
+        "e18ee53833fb"
+      ],
+      "An enclave endpoint / Anonymous access is permitted only on the liveness probe and the carrier voice webhook": [
+        "e3b0c44298fc",
+        "ad7e8a55c842",
+        "e18ee53833fb"
+      ],
+      "An enclave endpoint / No two enclave endpoints in the project share a method and a path": [
+        "e3b0c44298fc",
+        "f786e194f654",
+        "e18ee53833fb"
+      ]
+    },
+    "spec/cloud/enclave.md": {
+      "@document": [
+        "4594f18ad10a"
+      ],
+      "## Domain": [
+        "e3b0c44298fc"
+      ],
+      "Domain / Enclave HTTP actors and mutation counters": [
+        "4e88fdc844dc",
+        "8f840756ba91"
+      ],
+      "Domain / Enclave mutation counters never go negative": [
+        "e3b0c44298fc",
+        "5e041b82a007",
+        "a995eb67d1ff"
+      ],
+      "## Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission": [
+        "29fc9ace20b8"
+      ],
+      "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission / Signed-in sessions drive core compliance, household, concierge, and companion mutations": [
+        "e3b0c44298fc",
+        "fa995bf40dc1",
+        "a995eb67d1ff"
+      ],
+      "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission / Carrier voice webhooks require the carrier webhook sender": [
+        "e3b0c44298fc",
+        "ba1cb3bf2f37",
+        "a995eb67d1ff"
+      ],
+      "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission / Sensitive enclave counters only advance on their dedicated route transitions": [
+        "e3b0c44298fc",
+        "b0cae06a76fd",
+        "a995eb67d1ff"
+      ],
+      "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission / Core compliance, household, concierge, companion, and carrier webhook routes are all reachable": [
+        "e3b0c44298fc",
+        "d1ab9220695e",
+        "a995eb67d1ff"
+      ],
+      "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission / Liveness probe and core compliance enclave routes": [
+        "e3b0c44298fc",
+        "53608d481ec8",
+        "f4748fff8013"
+      ],
+      "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission / Shared household, calling, benefits, document, and vault enclave routes": [
+        "e3b0c44298fc",
+        "ac85ca6d71e2",
+        "f4748fff8013"
+      ],
+      "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission / Concierge vertical and carrier voice webhook enclave routes": [
+        "e3b0c44298fc",
+        "bf1adfb1f378",
+        "f4748fff8013"
+      ],
+      "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission / Companion sync enclave routes": [
+        "e3b0c44298fc",
+        "ca50b3803c42",
+        "f4748fff8013"
+      ],
+      "## Story: Keep Zone-1 enclave session, carrier, KMS, and S3 credentials secret behind egress sinks": [
+        "6adb73657964"
+      ],
+      "Story: Keep Zone-1 enclave session, carrier, KMS, and S3 credentials secret behind egress sinks / Enclave session tokens leave only into Eliza identity bearer headers and one-way caller digests": [
+        "e3b0c44298fc",
+        "69f000345a71"
+      ],
+      "Story: Keep Zone-1 enclave session, carrier, KMS, and S3 credentials secret behind egress sinks / Carrier webhook shared secrets leave only into timing-safe comparison": [
+        "e3b0c44298fc",
+        "860d9105dd49"
+      ],
+      "Story: Keep Zone-1 enclave session, carrier, KMS, and S3 credentials secret behind egress sinks / KMS and S3 crypto-shred API keys leave only into their respective authorization headers": [
+        "e3b0c44298fc",
+        "d55483def927"
+      ]
+    },
     "spec/cloud/index.md": {
       "@document": [
-        "b4b14bf8f9bd"
+        "6f319ce5d511"
       ],
       "## Domain": [
         "e3b0c44298fc"
@@ -4107,7 +4225,7 @@
       "Story: See how Margaret gets to an appointment / Getting there reads from her choice and the ride records, and says a ride is booked only with the ride company's reference": [
         "0bfcfffa300e",
         "f7475fbd5d3c",
-        "fcc2371691f0"
+        "506df79eddc2"
       ],
       "Story: See how Margaret gets to an appointment / Only an appointment says how she gets there, and it changes only while no ride is linked": [
         "34d926b7d3f6",
@@ -4146,22 +4264,22 @@
       "Story: OK what Margaret asked for from my phone, and see only what really happened / The sheet's status line follows the record, and says booked or ordered only with the vendor's reference": [
         "a557827e4326",
         "f58e747c5207",
-        "e982cdeec58a"
+        "9c39ddc4956e"
       ],
       "Story: OK what Margaret asked for from my phone, and see only what really happened / Approve sends a ride or a hire, but only reopens the last button for her on a store's or an agency's page": [
         "808ab8719284",
         "375ce265b195",
-        "2faeb9f2c1e1"
+        "aca13ce562f4"
       ],
       "Story: OK what Margaret asked for from my phone, and see only what really happened / The sheet shows her home address only for a hire that is approved and being booked": [
         "eda927245b6f",
         "f7d0f2e301ed",
-        "c163bd23e6e6"
+        "d4a4ab5e9892"
       ],
       "Story: OK what Margaret asked for from my phone, and see only what really happened / The Companion starts no vendor request except a ride from an appointment's Getting there": [
         "e6a40fdef1e9",
         "833add4d85f5",
-        "dc053cb51c07"
+        "148e8f2ec55b"
       ],
       "## Story: See Margaret's services and my spending limits on My page": [
         "2a01007bea23"
@@ -4169,12 +4287,12 @@
       "Story: See Margaret's services and my spending limits on My page / Each of her services reads Connected or Not set up from its own records": [
         "1d5afc60d6f3",
         "75fc4df94596",
-        "e982cdeec58a"
+        "9c39ddc4956e"
       ],
       "Story: See Margaret's services and my spending limits on My page / Spending limits are one screen over the ride, delivery and services caps": [
         "b02e09baa314",
         "c0af9ff4fd2b",
-        "1f994378550c"
+        "dc950362e1ba"
       ]
     },
     "spec/companion/todayDigest.md": {
@@ -4342,7 +4460,7 @@
       ],
       "Story: Enforce household spending limits, >25% spike anomalies and caregiver co-sign / Anomaly detection and caregiver co-sign requirements are computed deterministically from bill facts": [
         "f909cf6fd9cc",
-        "1a8432c71986"
+        "de9820504561"
       ],
       "## Story: A bill that needs Susan's OK pauses at the review": [
         "589194379fdd"
@@ -4350,7 +4468,7 @@
       "Story: A bill that needs Susan's OK pauses at the review / Grace points at Submit payment only on a bill that needs no OK, or that Susan approved": [
         "b0a787133262",
         "1e148e5a19dd",
-        "cfaadbab3528"
+        "8f34637841ac"
       ],
       "## Story: Dispatch portal or Checkbook.io payments with zero server PAN storage": [
         "4a1d7c0556a3"
@@ -4358,17 +4476,17 @@
       "Story: Dispatch portal or Checkbook.io payments with zero server PAN storage / Raw card data never enters server records or dispatch effects and is cleared before dispatch": [
         "d0bcc8fa9085",
         "522bfc8cc0bc",
-        "b9f0ee11575b"
+        "7757b077f60b"
       ],
       "Story: Dispatch portal or Checkbook.io payments with zero server PAN storage / Only the person's own tap pays a bill on its website, and a check goes on her tap or Susan's in the app": [
         "7bb3c496454a",
         "a339a106fe38",
-        "cfaadbab3528"
+        "8f34637841ac"
       ],
       "Story: Dispatch portal or Checkbook.io payments with zero server PAN storage / Routine bills, >25% spike alerts, Checkbook checks, a bill paid without the OK, a routine bill held because Susan asks every time and halted anomalies are reachable": [
         "e3b0c44298fc",
         "802e2ff71d61",
-        "f5a0c2cceaed"
+        "449e7038fcd9"
       ]
     },
     "spec/concierge/humanDesk.md": {
@@ -4410,12 +4528,12 @@
       ],
       "Story: Keep the list of medicines and look up labels without identity / Only the household adds a medicine, drug lookups carry no identity and dosing or diagnosis is forbidden": [
         "3b5cf418f934",
-        "268a54fa59fb"
+        "0d49675e4f37"
       ],
       "Story: Keep the list of medicines and look up labels without identity / Every scheduled day that passes lowers the supply, a caregiver can correct it, and the refill offer shows at 7 days or less": [
         "05987ed5f864",
         "798dc37c58cf",
-        "b7f46767783b"
+        "8d5990425e02"
       ],
       "## Story: Refill a medicine with my own tap": [
         "19985ef75938"
@@ -4423,22 +4541,22 @@
       "Story: Refill a medicine with my own tap / Only the person's own tap, or a caregiver's in the Companion, asks the pharmacy for a refill": [
         "e0402856e476",
         "40444a0e184b",
-        "b7f46767783b"
+        "8d5990425e02"
       ],
       "Story: Refill a medicine with my own tap / A refill is asked for only at 7 days of supply or less": [
         "a23a7704445d",
         "1f4cd1d1ee9a",
-        "b7f46767783b"
+        "8d5990425e02"
       ],
       "Story: Refill a medicine with my own tap / Refills go to a person on zero refills, controlled substances or copay spikes, are ready only on the pharmacy's confirmation, and add supply when picked up or delivered": [
         "60b483b29fc1",
         "6bf5c5f5b1a2",
-        "b7f46767783b"
+        "8d5990425e02"
       ],
       "Story: Refill a medicine with my own tap / Routine refills picked up and delivered, all three escalations and label lookups are reachable": [
         "e3b0c44298fc",
         "9acaeeac2d2d",
-        "b7f46767783b"
+        "8d5990425e02"
       ]
     },
     "spec/concierge/orchestration.md": {
@@ -4485,7 +4603,7 @@
       ],
       "Story: Place outbound calls from an A-attested shared pool without spoofing or a dedicated agent number / Outbound calls use only the unpublished A-attested shared DID pool and retain zero seconds of raw audio": [
         "f8698c8e0a75",
-        "27d8250abdd0"
+        "0d710fb29ae1"
       ],
       "## Story: Disclose AI identity and transcription consent before conversation": [
         "054dd5c2e38e"
@@ -4493,7 +4611,7 @@
       "Story: Disclose AI identity and transcription consent before conversation / Mandatory AI and all-party transcription disclosure precedes any active conversation": [
         "ae872d7d84a3",
         "6a1847de59c8",
-        "e04ea7449094"
+        "ef7dbd41a70f"
       ],
       "## Story: Handle clinic hold queues, warm conferences and zero-PHI voicemails": [
         "16527776a340"
@@ -4501,17 +4619,60 @@
       "Story: Handle clinic hold queues, warm conferences and zero-PHI voicemails / Hold-Monitor pauses LLM inference, warm conference bridges only after disclosure and voicemails exclude all PHI": [
         "2727280776c2",
         "117fd3b12201",
-        "e04ea7449094"
+        "ef7dbd41a70f"
       ],
       "Story: Handle clinic hold queues, warm conferences and zero-PHI voicemails / Outbound call paths, refusals, holds, bridges and voicemails are all reachable": [
         "e3b0c44298fc",
         "d7ae72e35230",
-        "e04ea7449094"
+        "ef7dbd41a70f"
       ]
     },
     "spec/index.md": {
       "@document": [
-        "a2dbef69f90c"
+        "d7834d58b695"
+      ]
+    },
+    "spec/kinds/zoneTwoRule.md": {
+      "@document": [
+        "02bc4216a4c6"
+      ],
+      "## A Zone-2 allowlist rule": [
+        "e3b0c44298fc"
+      ],
+      "A Zone-2 allowlist rule / A Zone-2 allowlist rule binds one vendor, one non-PHI field kind and its owning broker": [
+        "e3b0c44298fc",
+        "389e264d8931",
+        "d7b24eda66f2"
+      ],
+      "A Zone-2 allowlist rule / Every Zone-2 rule names a known Zone-2 vendor": [
+        "e3b0c44298fc",
+        "1482727b72dc",
+        "5a6cde005259"
+      ],
+      "A Zone-2 allowlist rule / Every Zone-2 rule targets a boundary machine with dispatchZoneTwo and a known actor": [
+        "e3b0c44298fc",
+        "f073431d097f",
+        "5a6cde005259"
+      ],
+      "A Zone-2 allowlist rule / No Zone-2 allowlist rule may permit PHI or unlisted fields": [
+        "e3b0c44298fc",
+        "287d92121e7d",
+        "5a6cde005259"
+      ],
+      "A Zone-2 allowlist rule / Every Zone-2 rule names the broker actor that owns its vendor": [
+        "e3b0c44298fc",
+        "5003c320848c",
+        "5a6cde005259"
+      ],
+      "A Zone-2 allowlist rule / Stripe and APNs/FCM allowlist rules accept strictly opaque non-PHI fields only": [
+        "e3b0c44298fc",
+        "a4b70aaa1f9e",
+        "5a6cde005259"
+      ],
+      "A Zone-2 allowlist rule / No two Zone-2 allowlist rules declare the same vendor and field kind": [
+        "e3b0c44298fc",
+        "c295e0079d22",
+        "5a6cde005259"
       ]
     },
     "spec/platform/deviceHardening.md": {
@@ -4523,7 +4684,7 @@
       ],
       "Story: Verify platform attestation before issuing mTLS leases and block cleartext traffic / Valid platform attestation gates mTLS leases and failed attestation suspends vault and remote control": [
         "9d0591297610",
-        "17ce436c064c"
+        "2697f3374dbd"
       ],
       "## Story: Enforce two-tier tablet auto-lock and Keystore-first remote crypto-wipe": [
         "2424b9b9a2fe"
@@ -4531,12 +4692,12 @@
       "Story: Enforce two-tier tablet auto-lock and Keystore-first remote crypto-wipe / Inactivity locks vault at 3 minutes and blanks ambient screens at 5 minutes, while remote wipe destroys Keystore keys first": [
         "29b20eae935d",
         "6696b6e6b590",
-        "c38bc5a68e27"
+        "e5113f876a01"
       ],
       "Story: Enforce two-tier tablet auto-lock and Keystore-first remote crypto-wipe / Attested leasing, failure suspension, two-tier auto-lock and Keystore-first wipe are reachable": [
         "e3b0c44298fc",
         "f9cdb174f567",
-        "be3aaac8dad1"
+        "b306129d5daa"
       ]
     },
     "spec/platform/index.md": {
@@ -4675,6 +4836,11 @@
         "e3b0c44298fc",
         "09ccdfc26fe0",
         "7db12a6e560c"
+      ],
+      "Story: Keep Stripe metadata strictly opaque and fail closed on unlisted fields / Every Zone-2 vendor allowlist entry is declared as a checked ZoneTwoAllowRule instance": [
+        "e3b0c44298fc",
+        "c3d20341cc96",
+        "090e6f6abb85"
       ]
     },
     "spec/shared/auditLog.md": {
@@ -4802,7 +4968,7 @@
       ],
       "Story: Pair the senior tablet and enforce zero-knowledge secret isolation / Plaintext secrets stay strictly inside SecretVaultItem and never leak to public state or unauthorized roles": [
         "7080cd1b1647",
-        "c97a7342bb2d"
+        "83e75ee7a7b3"
       ],
       "## Story: Rotate vault epoch on member revocation and flag external credentials": [
         "a93ba65434b1"
@@ -4810,7 +4976,7 @@
       "Story: Rotate vault epoch on member revocation and flag external credentials / Revoking a member removes them from active grants, increments the epoch, and flags viewable items": [
         "32d62e30f5fd",
         "cb7a8f21bff1",
-        "883ccd92b29d"
+        "698e7cc72f26"
       ],
       "## Story: Execute or veto 72-hour 2-of-2 Shamir Executor Vault Recovery": [
         "c08c705541ad"
@@ -4818,7 +4984,7 @@
       "Story: Execute or veto 72-hour 2-of-2 Shamir Executor Vault Recovery / Executor recovery requires both Shamir shares, loud alerts, and 72 uncancelled hours, and aborts immediately on veto": [
         "b2ad53c4011f",
         "f29501f76bf3",
-        "883ccd92b29d"
+        "698e7cc72f26"
       ]
     }
   },

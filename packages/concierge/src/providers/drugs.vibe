@@ -1,4 +1,5 @@
 // spec/concierge/medicationsAndRefills.md, "Story: Keep the list of medicines and look up labels without identity"
+import { Schemas, type SecretOpenFdaApiKey } from "../../gen/concierge__medicationsAndRefills.effect.vibe"
 import {
   ProviderBoundaryError,
   requireNonBlankField,
@@ -7,9 +8,11 @@ import {
 import {
   RXCUI_VALIDATION_ERROR,
   type RxNormOpenFdaOptions,
-  fetchRxNormOpenFdaLabel,
   isValidRxCui,
 } from "../providerHttp.ts"
+import { queryRxNormOpenFdaLabel } from "./drugs.egress.vibe"
+
+const sealOpenFdaKey = (raw: string): SecretOpenFdaApiKey => Schema.decodeUnknownSync(Schemas.SecretOpenFdaApiKey)(raw)
 
 export type DrugLabelInfo = {
   readonly rxcui: string
@@ -24,8 +27,18 @@ export service DrugLookupProvider {
   lookupByRxcui(rxcui: string): DrugLabelInfo!ProviderBoundaryError
 }
 
-export const makeRxNormOpenFdaDrugLookupProvider = (options?: RxNormOpenFdaOptions) =>
-  Layer.succeed(DrugLookupProvider, {
+export const makeRxNormOpenFdaDrugLookupProvider = (options?: RxNormOpenFdaOptions) => {
+  const rawKey = options?.openFdaApiKey?.trim() ?? ""
+  const sealedKey = rawKey !== "" ? sealOpenFdaKey(rawKey) : undefined
+  const baseOptions = options === undefined
+    ? undefined
+    : {
+        ...(options.rxNavBaseUrl === undefined ? {} : { rxNavBaseUrl: options.rxNavBaseUrl }),
+        ...(options.openFdaBaseUrl === undefined ? {} : { openFdaBaseUrl: options.openFdaBaseUrl }),
+        ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
+        ...(options.fetchImpl === undefined ? {} : { fetchImpl: options.fetchImpl }),
+      }
+  return Layer.succeed(DrugLookupProvider, {
     effect lookupByRxcui(rxcui: string) {
       const clean = try requireNonBlankField("RxNormOpenFdaDrugLookupProvider", "lookupByRxcui", "rxcui", rxcui)
       if (!isValidRxCui(clean)) {
@@ -36,7 +49,8 @@ export const makeRxNormOpenFdaDrugLookupProvider = (options?: RxNormOpenFdaOptio
         })
       }
       return try runProviderHttp("RxNormOpenFdaDrugLookupProvider", "lookupByRxcui", () =>
-        fetchRxNormOpenFdaLabel(clean, options),
+        queryRxNormOpenFdaLabel(clean, sealedKey, baseOptions),
       )
     },
   })
+}
