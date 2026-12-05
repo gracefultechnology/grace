@@ -9,7 +9,7 @@ import { type BrowserInput, canOpenPrivateVerificationApp } from "../gen/app__br
 import { type AndroidOutcome, type Event as WebsiteEvent, Machine as WebsiteRequests, Rejected as RequestRejected, type WebsiteActor, type WebsiteReply, canFollowView, isLeavePage, isMessage, opensElsewhere } from "../gen/app__websiteRequests.effect.vibe"
 import { type Corners, NativePage, type PageEvent } from "./nativePage.vibe"
 import { PageId, type RequestKey, Url } from "./nativePage.schema.ts"
-import { type OpenPrivateVerificationApp, type PrivateVerificationApp, privateViewPlugin, webView } from "./surfacePlugin.ts"
+import { activePrivateView, type OpenPrivateVerificationApp, type PrivateVerificationApp, webView } from "./surfacePlugin.ts"
 
 type Measured = { page: Rect; corners: Corners; controls: Rect[] }
 
@@ -138,7 +138,8 @@ effect function warn(what: string, page: PageId | undefined, cause: unknown) {
 }
 
 effect function setHostSurface(transparent: boolean) {
-  const toggle = privateViewPlugin?.setHostSurface?.bind(privateViewPlugin)
+  const privacy = activePrivateView()
+  const toggle = privacy?.setHostSurface?.bind(privacy)
   if (toggle !== undefined) tryPromise(() => toggle({ transparent })) catch () => undefined
 }
 
@@ -465,7 +466,7 @@ effect function reopenWhenOnline(workspace: Workspaces.Shape) {
 }
 
 function browserProtection() {
-  const privacy = privateViewPlugin
+  const privacy = activePrivateView()
   let privateWindow = false
   return effect (active: boolean) => {
     if (privacy === undefined || privateWindow === active) return true
@@ -477,7 +478,8 @@ function browserProtection() {
 
 function browserCommands(workspace: Workspaces.Shape, layer: PageLayers.Shape, native: NativePage.Shape,
   pages: ReadonlyMap<PageId, Page>, signals: Queue.Queue<Signal>, shown: () => PageId | null | undefined, openApp: OpenPrivateVerificationApp | undefined) {
-  const requestApp = openApp ?? privateViewPlugin?.openVerificationApp.bind(privateViewPlugin)
+  const privacy = activePrivateView()
+  const requestApp = openApp ?? privacy?.openVerificationApp.bind(privacy)
   let openingApp = false
   return {
     privateSignIn: native.privateSignIn,

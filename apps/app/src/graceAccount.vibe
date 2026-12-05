@@ -6,10 +6,10 @@ import {
 } from "../gen/app__setup.effect.vibe"
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
 import { checkoutFromResponse, normalizeSubscriptionCode, snapshotFromResponse, type BillingSnapshot } from "@elizaos/cloud"
-import { accountPlugin, accountReadResponse, type AccountBridge, type TabletAccountRequest } from "./accountPlugin.ts"
+import { accountReadResponse, type AccountBridge, type TabletAccountRequest } from "./accountPlugin.ts"
 import type { AccountRequest, accountRequests, TabletGoogleRead } from "./cloudRequests.vibe"
 import { recordSetupReceipt } from "./receipts.vibe"
-import { privateViewPlugin, webView } from "./surfacePlugin.ts"
+import { activeAccountPlugin, activePrivateView, desktopHost, webView } from "./surfacePlugin.ts"
 
 const filesScope = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/))
 const Session = Schema.Struct({ account: Schema.NullOr(Schema.Struct({ id: Schema.NonEmptyString, email: Schema.NullOr(Schema.String) })) })
@@ -51,6 +51,14 @@ schema GoogleAuthorization { authorizeUrl: string }
 
 export const apiOrigin = import.meta.env.VITE_GRACE_CLOUD_API_ORIGIN || (import.meta.env.DEV ? "" : "https://api.graceforseniors.com")
 export const webOrigin = import.meta.env.VITE_GRACE_CLOUD_WEB_ORIGIN || "https://app.graceforseniors.com"
+
+export function resolveApiOrigin(): string {
+  const cloud = desktopHost()?.cloud
+  if (cloud !== undefined) {
+    return (cloud.apiOrigin ?? cloud.url).replace(/\/+$/u, "")
+  }
+  return apiOrigin
+}
 const deviceAttemptKey = "grace-device-sign-in"
 const deviceChallenge = /^[A-Za-z0-9_-]{43}$/
 const deviceState = /^[A-Za-z0-9_-]{43,128}$/
@@ -108,7 +116,7 @@ export function accountFetch(input: RequestInfo | URL, init?: RequestInit) {
 
 const webTransport: Transport = {
   request: (path, method, body) => tryPromise((signal) => accountFetch(
-    apiOrigin + path,
+    resolveApiOrigin() + path,
     {
       method, signal,
       headers: body === undefined ? { Accept: "application/json" } : { Accept: "application/json", "Content-Type": "application/json" },
@@ -116,7 +124,7 @@ const webTransport: Transport = {
     },
   )),
   begin: () => Effect.try(() => webView.window.location.assign(
-    apiOrigin + "/api/auth/google/start",
+    resolveApiOrigin() + "/api/auth/google/start",
   )),
   openExternal: (url) => Effect.try(() => webView.window.location.assign(url)),
 }
@@ -186,9 +194,10 @@ export effect function browserSessionScope() {
 const BrowserGuideLease = Schema.Struct({ id: Schema.NullOr(Schema.NonEmptyString) })
 
 export effect function nativeBrowserGuideLease() {
-  const bridge = accountPlugin
-  if (bridge === undefined) return undefined
-  const response = try tryPromise(() => bridge.browserGuideLease())
+  const bridge = activeAccountPlugin()
+  const lease = bridge?.browserGuideLease?.bind(bridge)
+  if (lease === undefined) return undefined
+  const response = try tryPromise(lease)
   return (try Schema.decodeUnknownEffect(BrowserGuideLease)(response)).id ?? undefined
 }
 
@@ -302,7 +311,7 @@ effect function tabletDetails(plugin: AccountBridge, lease: MailLeaseUpgradePhas
   } catch () => ({ tag: "TabletAccountUnavailable" })
 }
 
-export const graceAccount = (native: boolean, hasLocalConnector: boolean, plugin: AccountBridge | undefined = accountPlugin) => Layer.effect(AccountActions, effect {
+export const graceAccount = (native: boolean, hasLocalConnector: boolean, plugin: AccountBridge | undefined = activeAccountPlugin()) => Layer.effect(AccountActions, effect {
   const setup = try Setup
   const workspace = try Workspaces
   const gate = try Semaphore.make(1)
@@ -516,7 +525,7 @@ export const graceAccount = (native: boolean, hasLocalConnector: boolean, plugin
   }
 
   try fork.scoped gate.withPermit(refresh())
-  const privacy = privateViewPlugin
+  const privacy = activePrivateView()
   if (privacy !== undefined) {
     try fork.scoped Stream.runForEach(Stream.changes(Stream.map(workspace.changes, (w) => accountDetailsShown(w.device))),
       effect (active: boolean) => { tryPromise(() => privacy.protect({ view: "account", active })) catch effect (cause) => try logWarning(active ? "Account page shown with captures allowed" : "Captures still blocked after leaving the Account page", cause) })

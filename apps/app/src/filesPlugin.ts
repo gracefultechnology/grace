@@ -28,4 +28,6 @@ export interface FilesPort {
   stageAttachmentImport?(input: { lease: string; request: string }): Promise<unknown>;
 }
 
+export type FilesClient = FilesPort;
+
 export const filesPlugin = Capacitor.isPluginAvailable("GraceFiles") ? registerPlugin<FilesPort>("GraceFiles") : undefined;

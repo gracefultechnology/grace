@@ -3,10 +3,9 @@ import { Machine as Workspaces, type Workspace } from "../gen/app__workspace.eff
 import { Machine as Setup, type Setup as SetupState, mayReadManaged } from "../gen/app__setup.effect.vibe"
 import { Machine as PageLayers, pageRuns, pageShows } from "../gen/app__surface.effect.vibe"
 import { type PrivateInboxVisit, canWatchPrivateInbox } from "../gen/app__browserControls.effect.vibe"
-import { accountPlugin } from "./accountPlugin.ts"
-import { accountFetch, apiOrigin, nativeBrowserGuideLease } from "./graceAccount.vibe"
+import { accountFetch, nativeBrowserGuideLease, resolveApiOrigin } from "./graceAccount.vibe"
 import { googleRoute, inboxArrivalRoute } from "./cloudRequests.vibe"
-import { webView } from "./surfacePlugin.ts"
+import { activeAccountPlugin, webView } from "./surfacePlugin.ts"
 
 const InboxArrival = Schema.Struct({
   cursor: Schema.NonEmptyString.check(Schema.isMaxLength(4096)),
@@ -39,13 +38,14 @@ error InboxUnavailable
 effect function arrival(owner: InboxOwner, cursor?: string) {
   const raw: unknown = try timeout(effect {
     if (owner.kind === "device") {
-      const bridge = accountPlugin
-      if (bridge === undefined) throw new InboxUnavailable()
-      return try tryPromise(() => bridge.inboxArrival({ lease: owner.lease, cursor }))
+      const bridge = activeAccountPlugin()
+      const check = bridge?.inboxArrival?.bind(bridge)
+      if (check === undefined) throw new InboxUnavailable()
+      return try tryPromise(() => check({ lease: owner.lease, cursor }))
     }
     const params = new URLSearchParams({ grantId: owner.grant })
     if (cursor !== undefined) params.set("cursor", cursor)
-    const response = try tryPromise((signal) => accountFetch(apiOrigin + googleRoute + inboxArrivalRoute + "?" + params, {
+    const response = try tryPromise((signal) => accountFetch(resolveApiOrigin() + googleRoute + inboxArrivalRoute + "?" + params, {
       method: "GET", headers: { Accept: "application/json" }, signal,
     }))
     if (!response.ok) throw new InboxUnavailable()
@@ -65,7 +65,7 @@ export effect function watchInboxArrival(visit: PrivateInboxVisit, notify: (stat
     return
   }
   const stopped = <A>(stream: Stream.Stream<A>) => Stream.map(stream, () => undefined)
-  const bridge = accountPlugin
+  const bridge = activeAccountPlugin()
   const nativeChanged = owner.kind === "device" && bridge !== undefined ? Stream.filterEffect(
     Stream.callback<void>((queue) => acquireRelease(
       promise(() => bridge.addListener("sessionChanged", () => { Queue.offerUnsafe(queue, undefined) })),

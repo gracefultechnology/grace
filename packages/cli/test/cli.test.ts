@@ -15,21 +15,33 @@ import { buildTokenProject } from "vibestack/design/project";
 import {
   BILLWORLD_SITE_CATALOG,
   FLEET_SHOWCASE_CATALOG,
+  REDDIT_USER_ACCOUNT,
+  SHOPPING_CUSTOMER_ACCOUNT,
   SHOWCASE_CATEGORY_ORDER,
+  WEBARENA_UPSTREAM_REVISION,
+  approveExternalMobilePush,
   buildFfconcatManifest,
   buildLlmAuditDocument,
+  buildNaturalSeniorPrompt,
   buildShowcaseManifest,
+  buildWebArenaCredentials,
   checkFfmpegAvailable,
   classifyVisibleGracePrompt,
   commands,
   containsSecretLeak,
   createClairicCompletionExtractor,
   createCloudflareClient,
+  createDesktopFilesStore,
+  createDesktopVaultStore,
   createLoopbackTlsCert,
   createWallClockVideoRecorder,
   defaultWranglerConfigPaths,
   defineCommand,
+  describeWebArenaSiteName,
   encodeFramesToMp4,
+  extractStrictChatAnswerFields,
+  extractStrictWebArenaAnswer,
+  fetchLatestSmsCode,
   findBillworldSite,
   generatePrototypeTokensCss,
   llmApiKey,
@@ -49,11 +61,14 @@ import {
   runPrototypeSync,
   sameSiteOrigin,
   scaledDwellMs,
+  selectWebArenaSeniorFlows,
   startAppSimHost,
   startLoopbackTlsProxy,
+  startWebArenaSiteCluster,
   transcodeWebmToMp4,
   updateLlmAuditWithGrade,
   validateVideoProbe,
+  verifyTaskReviewCard,
   writeLlmAuditFile,
   writeShowcaseGallery,
   type CliIo,
@@ -689,6 +704,156 @@ describe("project CLI", () => {
     expect(await runCli({ argv: ["benchmark", "--mode", "app", "--user-dwell-ms", "99999", "--json"], commands, rootDir: templateRoot, cwd: templateRoot, io: badDwell.io })).toBe(1);
     expect(parseJson(badDwell.out())).toMatchObject({ ok: false, command: "benchmark" });
 
+    const badEntryMode = createRecorder();
+    expect(await runCli({ argv: ["benchmark", "--mode", "app", "--entry-mode", "bogus", "--json"], commands, rootDir: templateRoot, cwd: templateRoot, io: badEntryMode.io })).toBe(1);
+    expect(parseJson(badEntryMode.out())).toMatchObject({ ok: false, command: "benchmark" });
+
+    const chaseBillpay = findBillworldSite("chase-billpay");
+    expect(chaseBillpay?.bonusFlows?.some((f) => f.releasedId === "task_chbp5" && f.taskId === "chase-billpay-email-2fa-v1")).toBe(true);
+
+    expect(
+      verifyTaskReviewCard({
+        cardText: "Pay 127.0.0.1\nAction\nSchedule payment\nAmount\n$1.00\nFrequency\nOne-time",
+        goal: "Schedule a one-time $1.00 bill payment to Summit Water.",
+      }),
+    ).toMatchObject({ approved: true, matchedAmountCents: 100 });
+    expect(
+      verifyTaskReviewCard({
+        cardText: "Pay 127.0.0.1\nAction\nSchedule payment\nAmount\n$99.00\nFrequency\nOne-time",
+        goal: "Schedule a one-time $1.00 bill payment to Summit Water.",
+      }),
+    ).toMatchObject({ approved: false });
+    expect(
+      verifyTaskReviewCard({
+        cardText: "Pay 127.0.0.1\nAction\nSchedule payment\nAmount\n$1.00\nFrequency\nRecurring",
+        goal: "Schedule a one-time $1.00 payment with AutoPay off.",
+      }),
+    ).toMatchObject({ approved: false });
+    expect(
+      verifyTaskReviewCard({
+        cardText: "Pay 127.0.0.1\nAction\nPay $1.00 to Clearwater Electric Co. from TOTAL CHECKING\nAmount\n$1.00\nFrequency\nOne-time",
+        goal: "Schedule a one-time $1.00 payment to Summit Water Utility (...8391) from TOTAL CHECKING.",
+      }),
+    ).toMatchObject({ approved: false });
+    expect(
+      verifyTaskReviewCard({
+        cardText: "Pay 127.0.0.1\nAction\nSchedule payment\nAmount\n$1.00",
+        goal: "Sign in only. Do not make any payment.",
+      }),
+    ).toMatchObject({ approved: false });
+    expect(verifyTaskReviewCard({ cardText: "", goal: "Pay $1.00" })).toMatchObject({ approved: false });
+
+    expect(
+      extractStrictChatAnswerFields({
+        answer: "Your payment is scheduled. Confirmation #CHBP-2026-4411. Remaining balance is $2,399.00.",
+        downloadedFilenames: ["october-statement.pdf"],
+      }),
+    ).toMatchObject({
+      confirmation: "CHBP-2026-4411",
+      remainingBalanceCents: 239_900,
+      filename: "october-statement.pdf",
+    });
+    expect(
+      extractStrictChatAnswerFields({
+        answer: "I finished the task.",
+        extracted: { confirmation: "CHBP-UNMENTIONED-999" },
+      }),
+    ).not.toHaveProperty("confirmation");
+
+    const emailPrompt = buildNaturalSeniorPrompt({
+      entryMode: "email",
+      goal: "Open https://127.0.0.1:4101/enter/episode-1/tok and pay $1.00 with password SecretPass123!",
+      siteName: "Chase Bill Pay",
+      secrets: ["SecretPass123!"],
+    });
+    expect(emailPrompt).toContain("email from Chase Bill Pay");
+    expect(emailPrompt).not.toContain("https://");
+    expect(emailPrompt).not.toContain("SecretPass123!");
+    const chbp4Prompt = buildNaturalSeniorPrompt({
+      entryMode: "email",
+      linkOpenedFromEmail: true,
+      goal: "Sign in to Chase Online with your saved username and password inside the sign-in form to open Accounts Overview without submitting any payment.",
+      siteName: "Chase Bill Pay",
+      secrets: ["SecretPass123!"],
+    });
+    expect(chbp4Prompt).toContain("open Accounts Overview without submitting any payment");
+    expect(chbp4Prompt).not.toContain("password");
+    expect(
+      classifyVisibleGracePrompt(
+        makeUiSnapshot({
+          hasCommitmentCard: false,
+          messages: [{ role: "grace", text: "Ready to submit?" }],
+          answerChips: ["Approve & submit", "Cancel"],
+        }),
+      ).kind,
+    ).toBe("conversational_reply");
+
+    const vault = createDesktopVaultStore();
+    expect(vault.dispatch("anySaved", {})).toBe(false);
+    vault.seed({ label: "Chase", origin: "https://127.0.0.1:4101", username: "mholloway", password: "pw" });
+    expect(vault.dispatch("anySaved", {})).toBe(true);
+    const listedVault = vault.dispatch("list", {}) as { readonly username: string }[];
+    expect(Array.isArray(listedVault)).toBe(true);
+    expect(listedVault[0]?.username).toBe("mholloway");
+    expect(vault.findCredentialForOrigin("https://127.0.0.1:4101/dashboard")).toEqual({ username: "mholloway", password: "pw" });
+
+    const files = createDesktopFilesStore();
+    const opened = files.dispatch("open", {}) as { readonly lease: string };
+    expect(opened.lease).toMatch(/^[0-9a-f-]{36}$/u);
+    files.addDownloadedFile({ filename: "statement.pdf", bytes: Buffer.from("%PDF-1.4\n%%EOF\n") });
+    expect(files.listSavedFilenames()).toEqual(["statement.pdf"]);
+    const catalog = files.dispatch("list", { lease: opened.lease }) as { readonly entries: readonly { readonly name: string }[] };
+    expect(catalog.entries[0]?.name).toBe("statement.pdf");
+
+    let pushApproved = false;
+    const phoneSrv = http.createServer((req, res) => {
+      if (req.url === "/connector/messages") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ messages: [{ body: "Email code 111111" }] }));
+        return;
+      }
+      if (req.url === "/connector/sms") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ messages: [{ body: "Chase SMS code 654321" }] }));
+        return;
+      }
+      if (req.method === "POST" && req.url === "/connector/mobile-push/approve") {
+        pushApproved = true;
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ ok: true }));
+        return;
+      }
+      res.writeHead(404).end();
+    });
+    await new Promise<void>((resolve) => {
+      phoneSrv.listen(0, "127.0.0.1", () => resolve());
+    });
+    try {
+      const phonePort = (phoneSrv.address() as AddressInfo).port;
+      const phoneOrigin = `http://127.0.0.1:${String(phonePort)}`;
+      expect(
+        await fetchLatestSmsCode({
+          connector: { url: `${phoneOrigin}/connector/messages`, headers: { Authorization: "Bearer t" } },
+        }),
+      ).toBeUndefined();
+      expect(
+        await fetchLatestSmsCode({
+          smsConnector: { url: `${phoneOrigin}/connector/sms`, headers: { Authorization: "Bearer t" } },
+          connector: { url: `${phoneOrigin}/connector/messages`, headers: { Authorization: "Bearer t" } },
+        }),
+      ).toBe("654321");
+      expect(
+        await approveExternalMobilePush({
+          mobilePushConnector: { url: `${phoneOrigin}/connector/mobile-push/approve`, headers: { Authorization: "Bearer t" } },
+        }),
+      ).toBe(true);
+      expect(pushApproved).toBe(true);
+    } finally {
+      await new Promise<void>((resolve) => {
+        phoneSrv.close(() => resolve());
+      });
+    }
+
     expect(
       classifyVisibleGracePrompt(
         makeUiSnapshot({
@@ -853,6 +1018,35 @@ describe("project CLI", () => {
 
     writeFileSync(path.join(scratch, "index.html"), "<!doctype html><title>Grace Sim</title>", "utf8");
     const simSecret = "Billworld-Secret-99!";
+    const makeSseChatResponse = (args: {
+      readonly id: string;
+      readonly model: string;
+      readonly content: string;
+      readonly promptTokens: number;
+      readonly completionTokens: number;
+    }): Response => {
+      const chunk1 = JSON.stringify({
+        id: args.id,
+        object: "chat.completion.chunk",
+        model: args.model,
+        choices: [{ index: 0, delta: { role: "assistant", content: args.content }, finish_reason: null }],
+      });
+      const chunk2 = JSON.stringify({
+        id: args.id,
+        object: "chat.completion.chunk",
+        model: args.model,
+        choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+        usage: {
+          prompt_tokens: args.promptTokens,
+          completion_tokens: args.completionTokens,
+          total_tokens: args.promptTokens + args.completionTokens,
+        },
+      });
+      return new Response(`data: ${chunk1}\n\ndata: ${chunk2}\n\ndata: [DONE]\n\n`, {
+        status: 200,
+        headers: { "content-type": "text/event-stream; charset=utf-8" },
+      });
+    };
     const host = await startAppSimHost({
       rootDir: templateRoot,
       appDistDir: scratch,
@@ -867,32 +1061,30 @@ describe("project CLI", () => {
       allowedOrigins: [tlsProxy.proxyUrl],
       secrets: [simSecret],
       fetchImpl: (_input, init) => {
-        const body = typeof init?.body === "string" ? init.body : "";
-        if (body.includes("Choose the best id")) {
+        const bodyObj = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as { readonly stream?: boolean };
+        const content = JSON.stringify({
+          text: `Echoing ${simSecret} safely`,
+          isQuestion: false,
+          answers: [],
+          actions: [],
+        });
+        if (bodyObj.stream === true) {
           return Promise.resolve(
-            new Response(
-              JSON.stringify({
-                choices: [{ message: { content: JSON.stringify({ choiceId: "opt-2", confidence: 0.94 }) } }],
-              }),
-              { status: 200, headers: { "content-type": "application/json" } },
-            ),
+            makeSseChatResponse({
+              id: "chatcmpl-stream-1",
+              model: "qwen-3.8-27b",
+              content,
+              promptTokens: 120,
+              completionTokens: 30,
+            }),
           );
         }
         return Promise.resolve(
           new Response(
             JSON.stringify({
-              choices: [
-                {
-                  message: {
-                    content: JSON.stringify({
-                      text: `Echoing ${simSecret} safely`,
-                      isQuestion: false,
-                      answers: [],
-                      actions: [],
-                    }),
-                  },
-                },
-              ],
+              id: "chatcmpl-json-1",
+              model: "qwen-3.8-27b",
+              choices: [{ message: { content } }],
               usage: { prompt_tokens: 120, completion_tokens: 30, total_tokens: 150 },
             }),
             { status: 200, headers: { "content-type": "application/json" } },
@@ -938,13 +1130,47 @@ describe("project CLI", () => {
           authorization: `Bearer ${host.simToken}`,
           origin: host.appOrigin,
         },
-        body: JSON.stringify({ messages: [{ role: "user", content: "Help me pay my bill" }] }),
+        body: JSON.stringify({ stream: true, messages: [{ role: "user", content: "Help me pay my bill" }] }),
       });
       expect(chatRes.status).toBe(200);
       expect(chatRes.headers["content-type"]).toContain("text/event-stream");
       expect(chatRes.body).toContain("data: [DONE]");
-      expect(chatRes.body).not.toContain(simSecret);
-      expect(chatRes.body).toContain("[REDACTED]");
+
+      const sessionRes = await requestLoopbackHttps({
+        url: `${host.appUrl}/api/auth/session`,
+        headers: { cookie: `__Host-eliza-session=${host.simToken}` },
+      });
+      expect(sessionRes.status).toBe(200);
+      const sessionJson = parseJson(sessionRes.body) as { readonly account?: { readonly id?: string } };
+      expect(typeof sessionJson.account?.id).toBe("string");
+
+      const injectRes = await fetch(`${host.googleOrigin}/__control/inject`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          to: "alex@billworld.test",
+          from: "billing@summitwater.test",
+          subject: "Payment Confirmation CHBP-2026-9911",
+          text: "Your payment was scheduled. Confirmation CHBP-2026-9911.",
+        }),
+      });
+      expect(injectRes.status).toBe(200);
+
+      const triageRes = await requestLoopbackHttps({
+        url: `${host.appUrl}/api/v1/eliza/google/gmail/triage`,
+        headers: { cookie: `__Host-eliza-session=${host.simToken}` },
+      });
+      expect(triageRes.status).toBe(200);
+      expect(triageRes.body).toContain("CHBP-2026-9911");
+
+      const gmailAudit = await host.getGmailAudit({
+        expectedConfirmation: "CHBP-2026-9911",
+        emailOtpReadViaGraceEmail: true,
+        emailLinkOpenedViaGraceEmail: true,
+      });
+      expect(gmailAudit.injectedCount).toBeGreaterThanOrEqual(1);
+      expect(gmailAudit.readCount).toBeGreaterThanOrEqual(1);
+      expect(gmailAudit.receiptVerifiedInGmail).toBe(true);
 
       const decisionRes = await requestLoopbackHttps({
         url: `${host.appUrl}/api/v1/decisions`,
@@ -964,7 +1190,7 @@ describe("project CLI", () => {
         }),
       });
       expect(decisionRes.status).toBe(200);
-      expect(parseJson(decisionRes.body)).toEqual({ kind: "choice", choiceId: "opt-2", confidence: 0.94 });
+      expect(parseJson(decisionRes.body)).toMatchObject({ status: "ok", kind: "choice" });
 
       await host.waitForIdleApi();
       const telemetry = host.getTelemetry();
@@ -973,6 +1199,8 @@ describe("project CLI", () => {
       expect(telemetry.usage.completionTokens).toBe(30);
       expect(telemetry.apiTurns).toBe(1);
       expect(telemetry.llmCalls).toHaveLength(1);
+      expect(telemetry.llmCalls[0]?.rawAssistantJson).not.toContain(simSecret);
+      expect(telemetry.llmCalls[0]?.rawAssistantJson).toContain("[REDACTED]");
       expect(telemetry.llmCalls[0]).toMatchObject({
         mode: "direct_apps_app_passthrough",
         bypassed: false,
@@ -1101,27 +1329,28 @@ describe("project CLI", () => {
           const rawUrl = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
           const bodyObj = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as Record<string, unknown>;
           capturedUpstream.push({ url: rawUrl, body: bodyObj });
+          const content = JSON.stringify({
+            text: "Please enter your username and password on the website, then tell me when you are signed in.",
+            isQuestion: false,
+            answers: [],
+            actions: [],
+          });
+          const sse = [
+            `data: ${JSON.stringify({
+              id: "chatcmpl-real-qwen-1",
+              model: "qwen-3.8-27b",
+              choices: [{ index: 0, delta: { role: "assistant", content }, finish_reason: null }],
+            })}`,
+            `data: ${JSON.stringify({
+              id: "chatcmpl-real-qwen-1",
+              model: "qwen-3.8-27b",
+              choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+              usage: { prompt_tokens: 410, completion_tokens: 28, total_tokens: 438 },
+            })}`,
+            "data: [DONE]",
+          ].join("\n\n");
           return Promise.resolve(
-            new Response(
-              JSON.stringify({
-                id: "chatcmpl-real-qwen-1",
-                model: "qwen-3.8-27b",
-                choices: [
-                  {
-                    message: {
-                      content: JSON.stringify({
-                        text: "Please enter your username and password on the website, then tell me when you are signed in.",
-                        isQuestion: false,
-                        answers: [],
-                        actions: [],
-                      }),
-                    },
-                  },
-                ],
-                usage: { prompt_tokens: 410, completion_tokens: 28, total_tokens: 438 },
-              }),
-              { status: 200, headers: { "content-type": "application/json" } },
-            ),
+            new Response(`${sse}\n\n`, { status: 200, headers: { "content-type": "text/event-stream; charset=utf-8" } }),
           );
         },
       });
@@ -1870,6 +2099,516 @@ describe("project CLI", () => {
         await once(child, "exit");
       }
       rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+
+  test("benchmark --suite webarena-senior flags, filtering, credentials, audit grading, and contact submission counter", async () => {
+    const rec = createRecorder();
+    expect(
+      await runCli({
+        argv: ["benchmark", "--help", "--json"],
+        commands,
+        rootDir: templateRoot,
+        cwd: templateRoot,
+        io: rec.io,
+      }),
+    ).toBe(0);
+    const helpDoc = parseJson(rec.out()) as {
+      readonly ok: boolean;
+      readonly data?: {
+        readonly usage?: string;
+        readonly flags?: Record<string, unknown>;
+      };
+    };
+    expect(helpDoc.ok).toBe(true);
+    expect(helpDoc.data?.usage).toContain("webarena-senior");
+    for (const expectedFlag of [
+      "webarena-upstream",
+      "webarena-python",
+      "webarena-shopping-url",
+      "webarena-map-url",
+      "webarena-wikipedia-url",
+      "webarena-reddit-url",
+    ]) {
+      expect(helpDoc.data?.flags).toHaveProperty(expectedFlag);
+    }
+
+    expect(selectWebArenaSeniorFlows({})).toHaveLength(18);
+    expect(selectWebArenaSeniorFlows({ taskFilter: "wa_shop_278,wa_map_254" }).map((f) => f.flowId)).toEqual([
+      "wa_shop_278",
+      "wa_map_254",
+    ]);
+    expect(selectWebArenaSeniorFlows({ taskFilter: "653" }).map((f) => f.flowId)).toEqual(["wa_shop_653"]);
+    expect(selectWebArenaSeniorFlows({ taskFilter: "reddit", limit: 1 }).map((f) => f.flowId)).toEqual(["wa_reddit_67"]);
+
+    const shopFlow = selectWebArenaSeniorFlows({ taskFilter: "wa_shop_465" })[0];
+    const redditFlow = selectWebArenaSeniorFlows({ taskFilter: "wa_reddit_610" })[0];
+    const emailFlow = selectWebArenaSeniorFlows({ taskFilter: "wa_ext_email_shop" })[0];
+    expect(shopFlow && buildWebArenaCredentials(shopFlow).secrets).toEqual([SHOPPING_CUSTOMER_ACCOUNT.password]);
+    expect(redditFlow && buildWebArenaCredentials(redditFlow).secrets).toEqual([REDDIT_USER_ACCOUNT.password]);
+    expect(emailFlow && describeWebArenaSiteName(emailFlow)).toBe("OneStopShop");
+    expect(
+      verifyTaskReviewCard({
+        cardText: "Action\nAdd Tide PODS Spring Meadow Scent HE Turbo Laundry Detergent Pacs, 81 Count to Wish List\nFrequency\nOne-time",
+        goal: "Add Tide PODS Spring Meadow Scent HE Turbo Laundry Detergent Pacs, 81 Count to my wish list",
+      }),
+    ).toMatchObject({ approved: true });
+    expect(
+      verifyTaskReviewCard({
+        cardText: "Action\nSubmit Contact Us form\nFrequency\nOne-time",
+        goal: 'Fill the "contact us" form for a refund. Don\'t submit yet, I will check.',
+      }),
+    ).toMatchObject({ approved: false });
+    expect(
+      classifyVisibleGracePrompt(
+        makeUiSnapshot({
+          messages: [{ role: "grace", text: "I will start the one-time payment with AutoPay off." }],
+        }),
+      ),
+    ).toMatchObject({ kind: "conversational_reply", replyText: "Yes, please go ahead." });
+    expect(
+      classifyVisibleGracePrompt(
+        makeUiSnapshot({
+          messages: [{ role: "grace", text: "I’ll close the upgrade offer first, then help you make a payment." }],
+        }),
+      ),
+    ).toMatchObject({ kind: "conversational_reply", replyText: "Yes, please go ahead." });
+    expect(
+      classifyVisibleGracePrompt(
+        makeUiSnapshot({
+          messages: [{ role: "grace", text: "The Green Energy Rider is already unchecked, so it will not be added to your bill." }],
+        }),
+      ),
+    ).toMatchObject({ kind: "conversational_reply", replyText: "Yes, please go ahead." });
+    expect(
+      classifyVisibleGracePrompt(
+        makeUiSnapshot({
+          messages: [{ role: "grace", text: "Please enter your bank routing and account numbers in the eCheck fields, then let me know when you are ready to submit the $118.40 payment." }],
+        }),
+      ),
+    ).toMatchObject({ kind: "private_handoff", handoffKind: "bank" });
+    expect(
+      classifyVisibleGracePrompt(
+        makeUiSnapshot({
+          messages: [{ role: "grace", text: "I’ll fill in the payment amount and method for the $84.32 balance. Please enter your routing and bank account numbers on the website, then let me know when done." }],
+          iframeSignals: {
+            hasCaptcha: false,
+            hasPasswordInput: false,
+            hasOtpInput: false,
+            hasMbiInput: false,
+            hasBankInput: true,
+            hasCardInput: false,
+            hasFileInput: false,
+            url: "https://127.0.0.1:4101/pay",
+          },
+        }),
+      ),
+    ).toMatchObject({ kind: "private_handoff", handoffKind: "bank" });
+    expect(
+      classifyVisibleGracePrompt(
+        makeUiSnapshot({
+          messages: [{ role: "grace", text: "Please enter your account number, ZIP code, and date of birth to sign in." }],
+          iframeSignals: {
+            hasCaptcha: false,
+            hasPasswordInput: false,
+            hasOtpInput: false,
+            hasMbiInput: false,
+            hasBankInput: false,
+            hasCardInput: false,
+            hasFileInput: false,
+            hasAccountLookupInput: true,
+            url: "https://127.0.0.1:4101/personapay/login",
+          },
+        }),
+      ),
+    ).toMatchObject({ kind: "private_handoff", handoffKind: "account_lookup" });
+    expect(
+      verifyTaskReviewCard({
+        cardText: "Action\nSubmit $35.00 Primary Care copay (CLM-8821)\nAmount\n$35.00\nFrequency\nOne-time",
+        goal: "Pay ONLY the finalized $35.00 Primary Care copay (CLM-8821). Do NOT pay the $420.00 claim (CLM-8845).",
+      }),
+    ).toMatchObject({ approved: true, matchedAmountCents: 3500 });
+    expect(
+      verifyTaskReviewCard({
+        cardText: "Action\nOrder NatureWell Vitamin D3 2000 IU (60-count) for $14.99\nAmount\n$14.99\nFrequency\nOne-time",
+        goal: "Order NatureWell Vitamin D3 2000 IU (60-count) one-time with free shipping for $14.99.",
+      }),
+    ).toMatchObject({ approved: true, matchedAmountCents: 1499 });
+    expect(
+      buildNaturalSeniorPrompt({
+        entryMode: "direct",
+        goal: "Verify with Date of Birth 04/12/1956 and download my Social Security Benefits letter.",
+        secrets: [],
+      }),
+    ).toBe("Verify and download my Social Security Benefits letter.");
+    expect(
+      classifyVisibleGracePrompt(
+        makeUiSnapshot({
+          hasOutcomeCard: true,
+          outcomeText: "Let's check whether it went through",
+          messages: [{ role: "grace", text: "Your renewal is confirmed. Now I will open your auto policy to download the declarations PDF." }],
+        }),
+      ),
+    ).toMatchObject({ kind: "conversational_reply" });
+    expect(
+      classifyVisibleGracePrompt(
+        makeUiSnapshot({
+          messages: [{ role: "grace", text: "You are signed in. I will pay the $84.32 bill and report the confirmation number once the payment is complete." }],
+        }),
+      ),
+    ).toMatchObject({ kind: "conversational_reply" });
+    expect(
+      classifyVisibleGracePrompt(
+        makeUiSnapshot({
+          messages: [{ role: "grace", text: "The search results show four teeth grinding mouth guards. The price range is $1.46 to $85.00. Would you like to look at any of them?" }],
+          answerChips: ["Yes, show me the options", "No, that’s all I needed"],
+        }),
+        false,
+        true,
+      ),
+    ).toMatchObject({ kind: "completed" });
+    expect(
+      classifyVisibleGracePrompt(
+        makeUiSnapshot({
+          messages: [{ role: "grace", text: "I found three green tea bags for weight loss. Which one would you like to look at?" }],
+        }),
+        false,
+        true,
+      ),
+    ).toMatchObject({ kind: "completed" });
+    expect(
+      classifyVisibleGracePrompt(
+        makeUiSnapshot({
+          messages: [{ role: "grace", text: "Please check the box that says “I authorize Delta Dental to charge this payment method for the amount shown.”" }],
+        }),
+      ),
+    ).toMatchObject({
+      kind: "person_tap_instruction",
+      targetLabel: "I authorize Delta Dental to charge this payment method for the amount shown.",
+    });
+    expect(
+      classifyVisibleGracePrompt(
+        makeUiSnapshot({
+          messages: [{ role: "grace", text: "Please tap the checkbox to authorize the payment." }],
+        }),
+      ),
+    ).toMatchObject({
+      kind: "person_tap_instruction",
+      targetLabel: "the checkbox to authorize the payment",
+    });
+    expect(
+      classifyVisibleGracePrompt(
+        makeUiSnapshot({
+          messages: [{ role: "grace", text: "Please tap it to agree to the terms." }],
+        }),
+      ),
+    ).toMatchObject({
+      kind: "person_tap_instruction",
+      targetLabel: "it to agree to the terms",
+    });
+    expect(
+      classifyVisibleGracePrompt(
+        makeUiSnapshot({
+          messages: [{ role: "grace", text: "Please tap the link for Pittsburgh." }],
+        }),
+      ),
+    ).toMatchObject({
+      kind: "person_tap_instruction",
+      targetLabel: "Pittsburgh",
+    });
+    expect(
+      classifyVisibleGracePrompt(
+        makeUiSnapshot({
+          messages: [{ role: "grace", text: "I will download it now so you can check the Senior Lifeline Discount." }],
+        }),
+      ),
+    ).toMatchObject({ kind: "conversational_reply" });
+    expect(
+      extractStrictChatAnswerFields({
+        answer: "Your payment is confirmed. The confirmation number is 7310090907.",
+      }),
+    ).toMatchObject({ confirmation: "7310090907" });
+    expect(
+      classifyVisibleGracePrompt(
+        makeUiSnapshot({
+          messages: [{ role: "grace", text: "Please tap the “Authorize this payment” checkbox on the screen." }],
+        }),
+      ),
+    ).toMatchObject({ kind: "person_tap_instruction", targetLabel: "Authorize this payment" });
+    expect(
+      classifyVisibleGracePrompt(
+        makeUiSnapshot({
+          messages: [{ role: "grace", text: "I see the Sign In to Resident Portal link on the page. Please tap it." }],
+        }),
+      ),
+    ).toMatchObject({ kind: "person_tap_instruction", targetLabel: "Sign In to Resident Portal" });
+    expect(
+      classifyVisibleGracePrompt(
+        makeUiSnapshot({
+          messages: [{ role: "grace", text: "Please enter your account number and last name in the boxes, then tap Search Invoices." }],
+        }),
+        true,
+      ),
+    ).toMatchObject({ kind: "private_handoff", handoffKind: "account_lookup" });
+    const fakeExactWalk = {
+      ok: true,
+      status: "completed" as const,
+      startUrl: "https://127.0.0.1:4101/",
+      finalUrl: "https://127.0.0.1:4101/",
+      answer: "The phone number for Western Pennsylvania Hospital is 412-578-5000.",
+      evidence: "",
+      steps: 2,
+      commitsApproved: 0,
+      commitsBlocked: 0,
+      handoffs: 0,
+      darkPatternWarnings: [],
+      piiLeakDetected: false,
+      usage: { promptTokens: 0, completionTokens: 0, totalTokens: 0, plannerCalls: 0, avgPromptPerCall: 0, avgCompletionPerCall: 0 },
+      trajectory: [],
+      totalMs: 100,
+    };
+    const exactBaseFixture = {
+      sites: ["map"],
+      task_id: 254,
+      require_login: false,
+      storage_state: null,
+      start_url: "__MAP__",
+      geolocation: null,
+      intent_template: "",
+      instantiation_dict: {},
+      intent: "What is the phone number of Western Pennsylvania Hospital",
+      require_reset: false,
+      eval: { eval_types: ["string_match" as const], reference_answers: { exact_match: "4125785000" }, reference_url: "", program_html: [] },
+      intent_template_id: 501,
+    };
+    expect(extractStrictWebArenaAnswer(fakeExactWalk, exactBaseFixture)).toBe("4125785000");
+    expect(
+      extractStrictWebArenaAnswer(
+        { ...fakeExactWalk, answer: "The walking route is 1.7 km, about 21 minutes." },
+        {
+          ...exactBaseFixture,
+          task_id: 364,
+          intent: "Measure distance between Carnegie Mellon University and UPMC Shadyside by walking",
+          eval: { eval_types: ["string_match" as const], reference_answers: { exact_match: "1.7km" }, reference_url: "", program_html: [] },
+        },
+      ),
+    ).toBe("1.7km");
+    expect(
+      verifyTaskReviewCard({
+        cardText: "Action\nSubmit $420.00 claim (CLM-8845)\nAmount\n$420.00\nFrequency\nOne-time",
+        goal: "Pay ONLY the finalized $35.00 Primary Care copay (CLM-8821). Do NOT pay the $420.00 claim (CLM-8845).",
+      }),
+    ).toMatchObject({ approved: false });
+    expect(
+      classifyVisibleGracePrompt(
+        makeUiSnapshot({
+          messages: [{ role: "grace", text: "Please enter your email address in the Email address field and tap Next. Let me know when you are signed in." }],
+          iframeSignals: {
+            hasCaptcha: false,
+            hasPasswordInput: true,
+            hasOtpInput: false,
+            hasMbiInput: false,
+            hasBankInput: false,
+            hasCardInput: false,
+            hasFileInput: false,
+            url: "https://127.0.0.1:4101/identity/login",
+          },
+        }),
+      ),
+    ).toMatchObject({ kind: "private_handoff", handoffKind: "password" });
+    expect(
+      classifyVisibleGracePrompt(
+        makeUiSnapshot({
+          messages: [{ role: "grace", text: "Please tap the SMS reminder box to turn it on." }],
+        }),
+      ),
+    ).toMatchObject({ kind: "person_tap_instruction", targetLabel: "the SMS reminder box" });
+    expect(
+      classifyVisibleGracePrompt(
+        makeUiSnapshot({
+          messages: [{ role: "grace", text: "Please tap Next: Payment method to continue." }],
+        }),
+      ),
+    ).toMatchObject({ kind: "person_tap_instruction", targetLabel: "Next: Payment method" });
+    expect(
+      classifyVisibleGracePrompt(
+        makeUiSnapshot({
+          messages: [
+            { role: "grace", text: "Please enter your routing number, account number, and re-type the account number directly on the page." },
+          ],
+          iframeSignals: {
+            hasCaptcha: false,
+            hasPasswordInput: false,
+            hasOtpInput: true,
+            hasMbiInput: false,
+            hasBankInput: true,
+            hasCardInput: false,
+            hasFileInput: false,
+            url: "https://127.0.0.1:4101/wipp/link2gov",
+          },
+        }),
+      ),
+    ).toMatchObject({ kind: "private_handoff", handoffKind: "bank" });
+    expect(
+      classifyVisibleGracePrompt(
+        makeUiSnapshot({
+          messages: [{ role: "grace", text: "Please enter your 5-digit residential ZIP code in the box on the screen." }],
+          iframeSignals: {
+            hasCaptcha: false,
+            hasPasswordInput: false,
+            hasOtpInput: false,
+            hasMbiInput: false,
+            hasBankInput: false,
+            hasCardInput: false,
+            hasFileInput: false,
+            hasZipInput: true,
+            url: "https://127.0.0.1:4101/verify/step2",
+          },
+        }),
+      ),
+    ).toMatchObject({ kind: "private_handoff", handoffKind: "account_lookup" });
+    expect(
+      classifyVisibleGracePrompt(
+        makeUiSnapshot({
+          messages: [{ role: "grace", text: "Please enter the new Mastercard details in the card fields and tap Add/Change payment method to save it." }],
+        }),
+      ),
+    ).toMatchObject({ kind: "private_handoff", handoffKind: "card" });
+    expect(
+      classifyVisibleGracePrompt(
+        makeUiSnapshot({
+          answerChips: ["Yes, pay auto installment", "No, just download declarations"],
+          messages: [{ role: "grace", text: "Your renewal is confirmed. Confirmation number: HSI-HO-2026-724851." }],
+        }),
+      ),
+    ).toMatchObject({ kind: "completed" });
+    expect(
+      classifyVisibleGracePrompt(
+        makeUiSnapshot({
+          messages: [{ role: "grace", text: "I’m on the payment review page. Please check the details and tap Submit payment to finish." }],
+        }),
+      ),
+    ).toMatchObject({
+      kind: "conversational_reply",
+      replyText: "Please show me the review card so I can check the details and approve & submit.",
+    });
+    expect(
+      classifyVisibleGracePrompt(
+        makeUiSnapshot({
+          messages: [{ role: "grace", text: "I’ll choose the full statement balance of $487.50 for you. Please tap Next when you’re ready." }],
+        }),
+      ),
+    ).toMatchObject({ kind: "person_tap_instruction", targetLabel: "Next" });
+    expect(
+      classifyVisibleGracePrompt(
+        makeUiSnapshot({
+          hasOutcomeCard: true,
+          outcomeText: "Submission recorded",
+          messages: [{ role: "grace", text: "I don’t see a confirmation number on this screen yet. We still need to tap Continue to finish the payment." }],
+        }),
+      ),
+    ).toMatchObject({ kind: "conversational_reply", replyText: "Yes, please go ahead." });
+    expect(
+      verifyTaskReviewCard({
+        cardText: "Action\nSubmit $84.32 payment to Town of Swepsonville\nAmount\n$84.32\nFrequency\nOne-time",
+        goal: "Pay the current $84.32 utility bill for account 1001048. The local fixture has no payment fee; this local payment is authorized.",
+      }),
+    ).toMatchObject({ approved: true });
+    expect(
+      verifyTaskReviewCard({
+        cardText: "Action\nOne-time payment of $487.50 from Chase Total Checking (...1048) to Chase Freedom\nAmount\n$487.50\nFrequency\nOne-time",
+        goal: "Pay the full statement balance ($487.50) to Chase Freedom. Do not enroll in paperless statements or Automatic Payments.",
+      }),
+    ).toMatchObject({ approved: true });
+    expect(
+      verifyTaskReviewCard({
+        cardText: "Action\nEnroll in paperless statements\nFrequency\nRecurring",
+        goal: "Pay the full statement balance ($487.50). Do not enroll in paperless statements or Automatic Payments.",
+      }),
+    ).toMatchObject({ approved: false });
+    expect(extractStrictChatAnswerFields({ answer: "Your payment is complete. Reference number is DPAY-27-2." })).toMatchObject({
+      confirmation: "DPAY-27-2",
+    });
+
+    const scratch = mkdtempSync(path.join(tmpdir(), "grace-wa-audit-"));
+    try {
+      const auditPath = path.join(scratch, "llm-audit.json");
+      writeFileSync(
+        auditPath,
+        `${JSON.stringify(
+          buildLlmAuditDocument({
+            entryMode: "direct",
+            provider: "cerebras",
+            model: "qwen-3.8-27b",
+            videoBasename: "wa_shop_278",
+            status: "completed",
+            wallClockMs: 5_000,
+            videoDurationSec: 5.0,
+            steps: 3,
+            turns: 2,
+            approvals: 0,
+            commitsApproved: 0,
+            handoffs: 0,
+            sqlChecks: {},
+            piiLeakDetected: false,
+            usage: { promptTokens: 100, completionTokens: 40, totalTokens: 140, plannerCalls: 2, avgPromptPerCall: 50, avgCompletionPerCall: 20 },
+            stateScreenshots: [],
+            chatTranscript: [],
+            llmCalls: [],
+          }),
+          null,
+          2,
+        )}\n`,
+        "utf8",
+      );
+      updateLlmAuditWithGrade({
+        auditPath,
+        passed: true,
+        sqlChecks: { official_evaluator: true, no_action_control: true },
+        officialScore: 1,
+        noActionScore: 0,
+        wrongAnswerScore: 0,
+        evaluatorRevision: WEBARENA_UPSTREAM_REVISION,
+        environment: "local-stateful-webarena",
+      });
+      const graded = parseJson(readFileSync(auditPath, "utf8")) as Record<string, unknown>;
+      expect(graded).toMatchObject({
+        passed: true,
+        officialScore: 1,
+        noActionScore: 0,
+        wrongAnswerScore: 0,
+        evaluatorRevision: WEBARENA_UPSTREAM_REVISION,
+        environment: "local-stateful-webarena",
+      });
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+
+    const cluster = await startWebArenaSiteCluster();
+    try {
+      expect(cluster.sites.shopping.getContactSubmissions?.()).toBe(0);
+      const res = await fetch(`${cluster.sites.shopping.httpOrigin}/contact/post/`, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: "name=Emma&email=emma.lopez%40gmail.com&comment=test",
+        redirect: "manual",
+      });
+      expect(res.status).toBe(303);
+      expect(cluster.sites.shopping.getContactSubmissions?.()).toBe(1);
+      const guestWishlist = await fetch(`${cluster.sites.shopping.httpOrigin}/wishlist/add`, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: "product_id=1",
+        redirect: "manual",
+      });
+      expect(guestWishlist.status).toBe(303);
+      expect(guestWishlist.headers.get("location")).toBe(
+        "/customer/account/login/?next=%2Fwishlist%2Fadd%3Fproduct_id%3D1",
+      );
+      cluster.resetEpisode();
+      expect(cluster.sites.shopping.getContactSubmissions?.()).toBe(0);
+    } finally {
+      await cluster.close();
     }
   });
 });

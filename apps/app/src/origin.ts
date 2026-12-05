@@ -14,6 +14,12 @@ function hostBaseDomain(hostname: string): string {
 }
 
 /** @throws {never} */
+export function isLoopbackHost(hostname: string): boolean {
+  const lower = hostname.toLowerCase();
+  return lower === "localhost" || lower === "127.0.0.1" || lower === "::1" || lower === "[::1]";
+}
+
+/** @throws {never} */
 export function sameSiteOrigin(candidateUrl: string, expectedOrigin: string): boolean {
   const current = URL.parse(candidateUrl);
   const expected = URL.parse(expectedOrigin);
@@ -22,6 +28,13 @@ export function sameSiteOrigin(candidateUrl: string, expectedOrigin: string): bo
   if (current.protocol !== expected.protocol) return false;
   if (current.port !== expected.port) return false;
   return hostBaseDomain(current.hostname) === hostBaseDomain(expected.hostname);
+}
+
+/** @throws {never} */
+export function sameLoadedSite(shown: URL, candidate: URL): boolean {
+  if (sameSiteOrigin(shown.href, candidate.origin)) return true;
+  return shown.hostname.toLowerCase() === candidate.hostname.toLowerCase() &&
+    (candidate.port === "" || candidate.port === shown.port);
 }
 
 /** @throws {never} */

@@ -31,12 +31,13 @@ import {
 import type { Outcome as CommitmentOutcome } from "../gen/app__commitment.effect.vibe"
 import { NativePage, walkthroughPageState } from "./nativePage.vibe"
 import { PageId, type LinkObservation, type PageActionCommand } from "./nativePage.schema.ts"
-import { websiteAddress } from "./origin.ts"
+import { sameLoadedSite, websiteAddress } from "./origin.ts"
 import { withhold } from "./private.ts"
 import { recordWorkspaceReceipt } from "./receipts.vibe"
+import { desktopHost } from "./surfacePlugin.ts"
 import {
-  sameSiteOrigin, summarizeRedactedPage,
-  type RedactedPageSummary, type WalkthroughStepOperation, type WalkthroughTaskKind, type WalkthroughTrajectoryEntry
+  extractKeyPageDetails, formatAmbiguousTargetReason, incompatibleOperationReason, isRadioControl, resolveSelectOption, resolveWalkthroughTarget, sameSiteOrigin, splitInlineFieldLabels, summarizeRedactedPage,
+  type NotedPageDetail, type RedactedPageSummary, type WalkthroughStepOperation, type WalkthroughTaskKind, type WalkthroughTrajectoryEntry
 } from "./walkthrough.schema.ts"
 
 export type WalkthroughStepOutcome =
@@ -94,6 +95,7 @@ export service Walkthrough {
   readonly hand: Stream.Stream<GraceHand | undefined>
   readonly opened: Stream.Stream<string>
   currentHand(): (GraceHand | undefined)!!
+  allowExtraOrigins(origins: readonly string[]): void!!
   begin(request: BeginWalkthroughRequest): boolean!!
   observe(): (RedactedPageSummary | undefined)!!
   currentSummary(): (RedactedPageSummary | undefined)!!
@@ -108,6 +110,7 @@ export service Walkthrough {
   retryCommitment(): boolean!!
   complete(evidence: string): boolean!!
   trajectory(): readonly WalkthroughTrajectoryEntry[]!!
+  notedDetails(): readonly NotedPageDetail[]!!
 }
 
 type PendingCommitTarget = {
@@ -130,6 +133,7 @@ type WalkthroughDeps = {
   readonly lastSummary: Ref.Ref<RedactedPageSummary | undefined>
   readonly lastObservation: Ref.Ref<LinkObservation | undefined>
   readonly trace: Ref.Ref<readonly WalkthroughTrajectoryEntry[]>
+  readonly notedDetails: Ref.Ref<readonly NotedPageDetail[]>
   readonly progress: Ref.Ref<TaskProgress>
   readonly matchedAccount: Ref.Ref<string>
   readonly pendingCommit: Ref.Ref<PendingCommitTarget | undefined>
@@ -138,6 +142,28 @@ type WalkthroughDeps = {
   readonly opens: Queue.Queue<BeginWalkthroughRequest & { readonly site: string }>
   readonly opened: PubSub.PubSub<string>
   readonly held: Ref.Ref<string | undefined>
+  readonly extraOrigins: Ref.Ref<readonly string[]>
+}
+
+function normalizedOrigin(candidate: string): string | undefined {
+  const parsed = URL.parse(candidate.trim())
+  return parsed && (parsed.protocol === "https:" || parsed.protocol === "http:") ? parsed.origin : undefined
+}
+
+function originPermitted(candidateUrl: string, expectedOrigin: string, extraOrigins: readonly string[]): boolean {
+  return sameSiteOrigin(candidateUrl, expectedOrigin) ||
+    extraOrigins.some((origin) => origin !== "" && sameSiteOrigin(candidateUrl, origin))
+}
+
+effect function extraOriginsOf(deps: WalkthroughDeps): readonly string[]!! {
+  const stored = try Ref.get(deps.extraOrigins)
+  const hosted = (desktopHost()?.allowExtraOrigins ?? []).flatMap((origin) => {
+    const normalized = normalizedOrigin(origin)
+    return normalized === undefined ? [] : [normalized]
+  })
+  if (hosted.length === 0) return stored
+  if (stored.length === 0) return hosted
+  return [...new Set([...stored, ...hosted])]
 }
 
 function specTaskKind(kind: WalkthroughTaskKind): TaskKind {
@@ -175,7 +201,11 @@ export function buildWalkthroughReview(input: {
   const cost = priced ? input.amountCents : 0
   const currency = cost > 0 ? (input.currency?.trim() || "USD") : ""
   const recurring = input.recurring === true
-  const subject: Subject = {
+  const boundKey = input.workspace.commitmentTask !== "" && input.workspace.commitment.stage !== "Empty" &&
+    input.workspace.commitment.key.kind === "WebWalkthrough" && validKey(input.workspace.commitment.key)
+    ? input.workspace.commitment.key
+    : undefined
+  const subject: Subject = boundKey ?? {
     kind: "WebWalkthrough",
     owner: input.owner,
     origin,
@@ -253,6 +283,106 @@ function actionOutcome(execution: {
     execution.result.ok !== false && execution.result.accepted !== false &&
     (execution.result.dispatched === true || execution.result.completed === true || execution.result.ok === true || execution.result.accepted === true)
   return { ok, errText }
+}
+
+function isStaleRefError(errText: string | undefined): boolean {
+  return errText !== undefined && /^STALE_REF\b/u.test(errText)
+}
+
+effect function retryStaleStep(input: {
+  readonly deps: WalkthroughDeps
+  readonly id: PageId
+  readonly current: RedactedPageSummary
+  readonly request: StepWalkthroughRequest
+  readonly element: ObservedElement | undefined
+  readonly targetLabel: string
+  readonly consequence: RedactedPageSummary["targets"][number]["consequence"]
+  readonly allowedOrigins: readonly string[]
+}): ({
+  readonly ok: boolean
+  readonly errText: string | undefined
+  readonly snapshotId: string
+  readonly targetId: string
+  readonly selector: string | undefined
+  readonly followableAnchor: boolean
+} | undefined)!! {
+  const freshRaw = input.deps.page.observePage(input.id) catch () => undefined
+  if (freshRaw === undefined || freshRaw.documentId !== input.current.documentId) return undefined
+  const freshSummary = summarizeRedactedPage(freshRaw, input.current.url)
+  if (freshSummary.origin !== input.current.origin) return undefined
+  const expectedSelector = input.element?.targetSelector ?? undefined
+  const expectedLabel = (input.element?.label ?? input.targetLabel).trim().toLowerCase()
+  const freshElement =
+    (expectedSelector ? freshRaw.result.elements.find((item) => item.targetSelector === expectedSelector) : undefined) ??
+    (expectedLabel !== ""
+      ? freshRaw.result.elements.find((item) =>
+          (item.label ?? "").trim().toLowerCase() === expectedLabel &&
+          (input.element === undefined || item.tag === input.element.tag))
+      : undefined)
+  if (freshElement === undefined) return undefined
+  const freshTarget = freshSummary.targets.find((item) => item.id === freshElement.id)
+  if (freshTarget === undefined || !freshTarget.inReach || freshTarget.consequence !== input.consequence ||
+      freshTarget.consequence === "PersonOnly" || freshTarget.consequence === "Commit") return undefined
+  const freshSelector = freshElement.targetSelector ?? expectedSelector
+  const freshExpiresAt = (try Clock.currentTimeMillis) + 15000
+  const retryCommand = commandForStep(
+    input.request,
+    freshSummary.snapshotId,
+    freshElement.id,
+    freshSummary.origin,
+    input.allowedOrigins,
+    freshSelector,
+    freshExpiresAt,
+  )
+  if (retryCommand === undefined) return undefined
+  try Ref.set(input.deps.lastObservation, freshRaw)
+  try Ref.set(input.deps.lastSummary, freshSummary)
+  const retried = input.deps.page.executePage(input.id, freshSummary.documentId, retryCommand) catch () => undefined
+  const outcome = actionOutcome(retried)
+  return {
+    ...outcome,
+    snapshotId: freshSummary.snapshotId,
+    targetId: freshElement.id,
+    selector: freshSelector,
+    followableAnchor: isFollowableTopFrameAnchor(freshElement, freshSummary.url, input.allowedOrigins),
+  }
+}
+
+effect function retryStaleCommit(input: {
+  readonly deps: WalkthroughDeps
+  readonly id: PageId
+  readonly pending: PendingCommitTarget
+  readonly grantId: string
+  readonly allowedOrigins: readonly string[]
+}): ({ readonly ok: boolean; readonly errText: string | undefined } | undefined)!! {
+  const freshRaw = input.deps.page.observePage(input.id) catch () => undefined
+  if (freshRaw === undefined || freshRaw.documentId !== input.pending.documentId) return undefined
+  const freshSummary = summarizeRedactedPage(freshRaw, input.pending.url)
+  if (freshSummary.origin !== input.pending.origin) return undefined
+  const matched = freshRaw.result.elements.find((item) => item.targetSelector === input.pending.selector)
+  if (matched === undefined || matched.disabled === true) return undefined
+  if (!freshSummary.targets.some((item) => item.id === matched.id && item.inReach)) return undefined
+  const freshExpiresAt = (try Clock.currentTimeMillis) + 15000
+  const retryCommand: PageActionCommand = {
+    subaction: "click",
+    snapshotId: freshSummary.snapshotId,
+    nodeId: matched.id,
+    taskPolicy: {
+      origin: input.pending.origin,
+      allowedOrigins: [...input.allowedOrigins],
+      allowSameSiteSubdomains: true,
+      maxConsequence: "stage",
+      expectedSelector: input.pending.selector,
+      expiresAt: freshExpiresAt,
+      assistantName: "Grace",
+      commitGrant: { grantId: input.grantId, selector: input.pending.selector, expiresAt: freshExpiresAt },
+      targets: [{ selector: input.pending.selector, action: "click" }],
+    },
+  }
+  try Ref.set(input.deps.lastObservation, freshRaw)
+  try Ref.set(input.deps.lastSummary, freshSummary)
+  const retried = input.deps.page.executePage(input.id, input.pending.documentId, retryCommand) catch () => undefined
+  return actionOutcome(retried)
 }
 
 type ObservedElement = LinkObservation["result"]["elements"][number]
@@ -373,26 +503,52 @@ effect function waitForNavigationSettle(deps: WalkthroughDeps, mayNavigate: bool
 }
 
 effect function observeCurrent(deps: WalkthroughDeps): (RedactedPageSummary | undefined)!! {
-  const w = try deps.workspace.get()
-  if (privateSurfaceActive(w) || w.device.surface !== "Browser" || !mayReadBrowser(w)) {
+  const wStart = try deps.workspace.get()
+  if (privateSurfaceActive(wStart) || wStart.device.surface !== "Browser" || !mayReadBrowser(wStart)) {
     try Ref.set(deps.lastSummary, undefined)
     return undefined
   }
-  const tab = activeTab(w.browser)
+  const tab = activeTab(wStart.browser)
   const url = tabUrl(tab)
   if (tab.load !== "Loaded" || !URL.canParse(url)) return undefined
   const id = PageId.make(`tab-${tab.id}`)
   const raw = deps.page.observePage(id) catch () => undefined
   if (raw === undefined) return undefined
-  const summary = summarizeRedactedPage(raw, url)
+  const w = try deps.workspace.get()
+  if (privateSurfaceActive(w) || w.device.surface !== "Browser" || !mayReadBrowser(w)) {
+    try Ref.set(deps.lastSummary, undefined)
+    return undefined
+  }
+  const liveTab = activeTab(w.browser)
+  const liveUrl = tabUrl(liveTab)
+  if (liveTab.load !== "Loaded" || !URL.canParse(liveUrl)) return undefined
+  const summary = summarizeRedactedPage(raw, liveUrl)
   try Ref.set(deps.lastObservation, raw)
   try Ref.set(deps.lastSummary, summary)
+  if (w.execution.phase !== "Idle") {
+    const freshDetails = extractKeyPageDetails(summary)
+    if (freshDetails.length > 0) {
+      try Ref.update(deps.notedDetails, (existing) => {
+        const seen = new Set(existing.map((item) => item.text.toLowerCase()))
+        const added: NotedPageDetail[] = []
+        for (const text of freshDetails) {
+          const key = text.toLowerCase()
+          if (seen.has(key)) continue
+          seen.add(key)
+          added.push({ url: summary.url, text })
+        }
+        return added.length === 0 ? existing : [...existing, ...added].slice(-12)
+      })
+    }
+  }
   const wantsObservation = w.execution.phase === "NeedObservation" || w.execution.phase === "Verified" ||
     w.execution.phase === "Blocked" ||
     (w.assistant.activity === "WebsiteWait" && w.commitment.stage === "Checking" && w.commitment.dispatched)
   if (wantsObservation) {
+    const extraOrigins = try extraOriginsOf(deps)
     const expectedOrigin = w.execution.origin
-    const sameOrigin = sameSiteOrigin(summary.url, expectedOrigin)
+    const sameOrigin = originPermitted(summary.url, expectedOrigin, extraOrigins)
+    const scopedOrigins = [...new Set([expectedOrigin, ...extraOrigins].filter((item) => item.length > 0))]
     const report = {
       owner: w.execution.owner,
       task: w.execution.task,
@@ -401,7 +557,7 @@ effect function observeCurrent(deps: WalkthroughDeps): (RedactedPageSummary | un
       contextRef: `${summary.documentId}:${summary.domRevision}`,
       originVerified: sameOrigin,
       matchedAccount: w.execution.matchedAccount || (try Ref.get(deps.matchedAccount)),
-      privateInput: summary.hasPrivateInputs && walkthroughPageState(raw, summary.url, [expectedOrigin]) === "PrivateChallenge",
+      privateInput: summary.hasPrivateInputs && walkthroughPageState(raw, summary.url, scopedOrigins) === "PrivateChallenge",
       redactionReady: true,
       facts: [...summary.facts],
       targets: [...summary.targets],
@@ -440,7 +596,9 @@ effect function beginTask(deps: WalkthroughDeps, request: BeginWalkthroughReques
   if (request.site !== undefined && site === undefined) return false
   if (site === undefined) return try startTask(deps, request, undefined)
   const shown = URL.parse(tabUrl(activeTab(w0.browser)))
-  if (w0.device.surface === "Browser" && shown?.origin === site.origin && activeTab(w0.browser).load === "Loaded") return try startTask(deps, request, site)
+  if (w0.device.surface === "Browser" && shown && activeTab(w0.browser).load === "Loaded" && sameLoadedSite(shown, site)) {
+    return try startTask(deps, request, undefined)
+  }
   if ((try SubscriptionRef.get(deps.hand)) !== undefined) return false
   try Queue.offer(deps.opens, { ...request, site: site.href })
   return true
@@ -529,19 +687,31 @@ effect function openSite(deps: WalkthroughDeps, request: BeginWalkthroughRequest
   }
   try waitForNavigationSettle(deps, true)
   const after = try deps.workspace.get()
-  if (activeTab(after.browser).load !== "Loaded" || after.execution.origin !== site.origin) return
+  if (activeTab(after.browser).load !== "Loaded" || !originPermitted(tabUrl(activeTab(after.browser)), after.execution.origin, try extraOriginsOf(deps))) return
   try observeCurrent(deps)
   try PubSub.publish(deps.opened, `You opened ${company}’s website and its page has finished loading. Tell the person it’s open, then the one next step.`)
 }
 
 effect function startTask(deps: WalkthroughDeps, request: BeginWalkthroughRequest, site: URL | undefined): boolean!! {
   if (privateSurfaceActive(try deps.workspace.get())) return false
-  const w = request.watch === false ? try deps.workspace.get() : try ensureCompact(deps)
+  let w = request.watch === false ? try deps.workspace.get() : try ensureCompact(deps)
+  const extraOrigins = try extraOriginsOf(deps)
   const tab = activeTab(w.browser)
   const shown = URL.parse(tabUrl(tab))
-  const opening = site !== undefined && shown?.origin !== site.origin
+  const opening = site !== undefined && !(shown && sameLoadedSite(shown, site))
   const parsed = opening ? site : shown
   if (!parsed || (parsed.protocol !== "https:" && parsed.protocol !== "http:")) return false
+  if (!opening && w.execution.phase !== "Idle" && w.execution.phase !== "Paused" && w.commitment.stage === "Empty" &&
+      originPermitted(parsed.href, w.execution.origin, extraOrigins)) {
+    try observeCurrent(deps)
+    return true
+  }
+  if (w.execution.phase !== "Idle" && w.commitment.stage === "Empty" &&
+      (opening || w.execution.phase === "Paused" || !originPermitted(parsed.href, w.execution.origin, extraOrigins)) &&
+      enabled(w, { type: "abandonTask" }, "Person")) {
+    deps.workspace.send({ type: "abandonTask" }, sentBy("Person")) catch () => undefined
+    w = try deps.workspace.get()
+  }
   const stamp = try Clock.currentTimeMillis
   const taskId = `walkthrough-${stamp.toString(36)}`
   const safeGoal = try Effect.orDie(Effect.try(() => withhold({ text: request.goal, passwords: [] })))
@@ -570,6 +740,7 @@ effect function startTask(deps: WalkthroughDeps, request: BeginWalkthroughReques
   try Ref.set(deps.progress, { tag: "NoLinkedAttempt" })
   try Ref.set(deps.lastReview, undefined)
   try Ref.set(deps.trace, [])
+  try Ref.set(deps.notedDetails, [])
   try observeCurrent(deps)
   return true
 }
@@ -601,6 +772,8 @@ effect function resyncObservedExecution(
   const liveContextRef = `${current.documentId}:${current.domRevision}`
   const stale = w0.execution.privateInput ||
     w0.execution.contextRef !== liveContextRef ||
+    w0.observedDevice !== w0.device.contextVersion ||
+    w0.observedBrowser !== w0.browser.revision ||
     !w0.execution.targets.some((item) => item.id === resolvedId)
   if (!stale || w0.execution.phase !== "Observed" || w0.commitment.stage !== "Empty" ||
       w0.assistant.conversation.turn === "Thinking") {
@@ -624,6 +797,98 @@ effect function resyncObservedExecution(
   return { workspace: try deps.workspace.get(), summary: current, raw: try Ref.get(deps.lastObservation) }
 }
 
+type StepTraceBase = {
+  readonly step: number
+  readonly timestamp: string
+  readonly urlOriginPath: string
+  readonly domRevision: number
+  readonly candidateCount: number
+  readonly blockerKinds: readonly string[]
+  readonly darkPatternFlags: readonly string[]
+  readonly action: string
+  readonly targetRef: string
+  readonly targetLabel?: string
+  readonly consequence: RedactedPageSummary["targets"][number]["consequence"]
+}
+
+effect function prepareAndDispatchStep(input: {
+  readonly deps: WalkthroughDeps
+  readonly workspace: Workspace
+  readonly request: StepWalkthroughRequest
+  readonly resolvedId: string
+  readonly baseTrace: StepTraceBase
+  readonly startedAt: number
+}): ({ readonly kind: "Dispatched"; readonly state: Workspace } | { readonly kind: "Blocked"; readonly outcome: WalkthroughStepOutcome })!! {
+  const opKind = operationKindFor(input.request.operation)
+  const safeValue = input.request.value === undefined ? "" : (try Effect.orDie(Effect.try(() => withhold({ text: input.request.value ?? "", passwords: [] }))))
+  const valueRef = opKind === "FillOrdinary" ? (safeValue || "person-value") : (input.request.option ?? "")
+  const prepared = input.deps.workspace.send({
+    type: "prepare",
+    operationRequest: buildWorkspaceOpRequest(input.workspace, input.resolvedId, valueRef, opKind),
+  }, sentBy("Host")) catch () => undefined
+  if (prepared === undefined) {
+    try recordTrace(input.deps, { ...input.baseTrace, gateVerdict: "refused", readbackVerified: false, reason: "Workspace execution guard refused preparation.", latencyMs: Math.max(0, (try Clock.currentTimeMillis) - input.startedAt) })
+    return { kind: "Blocked", outcome: { kind: "Refused", reason: "That step is not allowed in the current state." } }
+  }
+  const w1 = prepared.state
+  const dispatched = input.deps.workspace.send({
+    type: "dispatch",
+    tokens: {
+      deviceVersion: w1.device.contextVersion,
+      browserRevision: w1.browser.revision,
+      taskVersion: w1.assistant.workVersion,
+      generation: w1.execution.generation,
+      observation: w1.execution.observation,
+    },
+  }, sentBy("Actuator")) catch () => undefined
+  const emitted: WorkspaceEffect | undefined = dispatched?.out[0]
+  if (dispatched === undefined || emitted === undefined || !currentEffect(dispatched.state, emitted, "Actuator")) {
+    try recordTrace(input.deps, { ...input.baseTrace, gateVerdict: "refused", readbackVerified: false, reason: "Actuator check refused stale or invalid command.", latencyMs: Math.max(0, (try Clock.currentTimeMillis) - input.startedAt) })
+    return { kind: "Blocked", outcome: { kind: "Refused", reason: "The page changed before that step could run." } }
+  }
+  const prepState = try input.deps.prep.get()
+  if (opKind === "FillOrdinary" && prepState.phase === "Preparing" && prepState.fillBy !== "GraceFills") {
+    const queued = captureWebsiteCommand(prepState, emitted, dispatched.state.assistant.taskId, { tag: "NoBookingField" })
+    if (!fillPermitted(prepState, dispatched.state, queued, { tag: "NoTaskForm" }, "Actuator")) {
+      try recordTrace(input.deps, { ...input.baseTrace, gateVerdict: "handoff-person", readbackVerified: false, reason: "Task form fill requires the person's fill confirmation.", latencyMs: Math.max(0, (try Clock.currentTimeMillis) - input.startedAt) })
+      return { kind: "Blocked", outcome: { kind: "NeedsPerson", target: input.resolvedId, reason: "Confirm whether you would like Grace to fill this form value." } }
+    }
+  }
+  return { kind: "Dispatched", state: dispatched.state }
+}
+
+function missingTargetOutcome(
+  request: StepWalkthroughRequest,
+  requestedTarget: string,
+  resolvedId: string,
+  current: RedactedPageSummary,
+): Extract<WalkthroughStepOutcome, { readonly kind: "NotFound" | "Refused" }> {
+  if (request.operation === "dismissBlocker" &&
+      (/cookie|consent/iu.test(requestedTarget) || !current.blockers.some((b) => b.dismissRef !== undefined))) {
+    return {
+      kind: "Refused",
+      reason: "There is no dismissible cookie overlay — ignore any non-blocking cookie notice footer and emit walkthroughStep for the next task control in Visible controls (do not call dismissBlocker or beginTask again).",
+    }
+  }
+  return { kind: "NotFound", target: resolvedId, reason: "Target not found on the current page; choose an exact id from Visible controls." }
+}
+
+effect function refuseStep(
+  deps: WalkthroughDeps,
+  baseTrace: StepTraceBase,
+  startedAt: number,
+  reason: string,
+): WalkthroughStepOutcome!! {
+  try recordTrace(deps, {
+    ...baseTrace,
+    gateVerdict: "refused",
+    readbackVerified: false,
+    reason,
+    latencyMs: Math.max(0, (try Clock.currentTimeMillis) - startedAt),
+  })
+  return { kind: "Refused", reason }
+}
+
 effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughRequest): WalkthroughStepOutcome!! {
   const startedAt = try Clock.currentTimeMillis
   let w0 = try ensureCompactAndReady(deps)
@@ -642,24 +907,25 @@ effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughReque
   if (current === undefined || raw === undefined) {
     return { kind: "Refused", reason: "No verified page observation is available." }
   }
-  if (!sameSiteOrigin(current.url, w0.execution.origin)) {
+  const extraOrigins = try extraOriginsOf(deps)
+  if (!originPermitted(current.url, w0.execution.origin, extraOrigins)) {
     return { kind: "BlockedOrigin", origin: current.origin }
   }
   const requestedTarget = normalizeTargetRef(request.target)
-  let targetControl = current.controls.find((item) => item.id === requestedTarget) ??
-    current.controls.find((item) => item.label.toLowerCase() === requestedTarget.toLowerCase())
-  let resolvedId = targetControl?.id ?? requestedTarget
+  const initialMatch = resolveWalkthroughTarget(current.controls, requestedTarget)
+  let resolvedId = initialMatch.kind === "matched" ? initialMatch.control.id : requestedTarget
   const synced = try resyncObservedExecution(deps, w0, current, resolvedId)
   w0 = synced.workspace
   current = synced.summary
   if (synced.raw !== undefined) raw = synced.raw
-  targetControl = current.controls.find((item) => item.id === requestedTarget) ??
-    current.controls.find((item) => item.label.toLowerCase() === requestedTarget.toLowerCase())
+  const finalMatch = resolveWalkthroughTarget(current.controls, requestedTarget)
+  const targetControl = finalMatch.kind === "matched" ? finalMatch.control : undefined
   resolvedId = targetControl?.id ?? requestedTarget
   const targetInfo = current.targets.find((item) => item.id === resolvedId)
   const consequence = targetInfo?.consequence ?? "Routine"
-  const baseTrace = {
-    step: (try Ref.get(deps.trace)).length + 1,
+  const history = try Ref.get(deps.trace)
+  const baseTrace: StepTraceBase = {
+    step: history.length + 1,
     timestamp: new Date(startedAt).toISOString(),
     urlOriginPath: originPathOf(current.url),
     domRevision: current.domRevision,
@@ -671,16 +937,19 @@ effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughReque
     ...(targetControl?.label ? { targetLabel: targetControl.label } : {}),
     consequence,
   }
+  if (finalMatch.kind === "ambiguous") {
+    return try refuseStep(deps, baseTrace, startedAt, formatAmbiguousTargetReason(finalMatch.label, finalMatch.candidates))
+  }
   if (targetInfo === undefined) {
-    const missingReason = "Target not found on the current page; choose an exact id from Visible controls."
+    const missing = missingTargetOutcome(request, requestedTarget, resolvedId, current)
     try recordTrace(deps, {
       ...baseTrace,
       gateVerdict: "refused",
       readbackVerified: false,
-      reason: missingReason,
+      reason: missing.reason,
       latencyMs: Math.max(0, (try Clock.currentTimeMillis) - startedAt),
     })
-    return { kind: "NotFound", target: resolvedId, reason: missingReason }
+    return missing
   }
   if (!targetInfo.inReach || consequence === "PersonOnly") {
     deps.workspace.send({
@@ -700,7 +969,7 @@ effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughReque
         snapshotId: current.snapshotId,
         domRevision: current.domRevision,
         origin: current.origin,
-        allowedOrigins: [w0.execution.origin, current.origin].filter((item) => item.length > 0),
+        allowedOrigins: [...new Set([w0.execution.origin, current.origin, ...extraOrigins].filter((item) => item.length > 0))],
         label: targetControl?.label ?? resolvedId,
         heading: current.primaryHeading || current.title || "",
         url: current.url,
@@ -709,56 +978,41 @@ effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughReque
     try recordTrace(deps, { ...baseTrace, gateVerdict: "commit-approval-required", readbackVerified: false, reason: "Final commitment requires explicit review and person approval.", latencyMs: Math.max(0, (try Clock.currentTimeMillis) - startedAt) })
     return { kind: "NeedsCommitApproval", target: resolvedId, label: targetControl?.label ?? resolvedId }
   }
-  const opKind = operationKindFor(request.operation)
-  const safeValue = request.value === undefined ? "" : (try Effect.orDie(Effect.try(() => withhold({ text: request.value ?? "", passwords: [] }))))
-  const valueRef = opKind === "FillOrdinary" ? (safeValue || "person-value") : (request.option ?? "")
-  const prepared = deps.workspace.send({
-    type: "prepare",
-    operationRequest: buildWorkspaceOpRequest(w0, resolvedId, valueRef, opKind),
-  }, sentBy("Host")) catch () => undefined
-  if (prepared === undefined) {
-    try recordTrace(deps, { ...baseTrace, gateVerdict: "refused", readbackVerified: false, reason: "Workspace execution guard refused preparation.", latencyMs: Math.max(0, (try Clock.currentTimeMillis) - startedAt) })
-    return { kind: "Refused", reason: "That step is not allowed in the current state." }
-  }
-  const w1 = prepared.state
-  const dispatched = deps.workspace.send({
-    type: "dispatch",
-    tokens: {
-      deviceVersion: w1.device.contextVersion,
-      browserRevision: w1.browser.revision,
-      taskVersion: w1.assistant.workVersion,
-      generation: w1.execution.generation,
-      observation: w1.execution.observation,
-    },
-  }, sentBy("Actuator")) catch () => undefined
-  const emitted: WorkspaceEffect | undefined = dispatched?.out[0]
-  if (dispatched === undefined || emitted === undefined || !currentEffect(dispatched.state, emitted, "Actuator")) {
-    try recordTrace(deps, { ...baseTrace, gateVerdict: "refused", readbackVerified: false, reason: "Actuator check refused stale or invalid command.", latencyMs: Math.max(0, (try Clock.currentTimeMillis) - startedAt) })
-    return { kind: "Refused", reason: "The page changed before that step could run." }
-  }
-  const prepState = try deps.prep.get()
-  if (opKind === "FillOrdinary" && prepState.phase === "Preparing" && prepState.fillBy !== "GraceFills") {
-    const queued = captureWebsiteCommand(prepState, emitted, dispatched.state.assistant.taskId, { tag: "NoBookingField" })
-    if (!fillPermitted(prepState, dispatched.state, queued, { tag: "NoTaskForm" }, "Actuator")) {
-      try recordTrace(deps, { ...baseTrace, gateVerdict: "handoff-person", readbackVerified: false, reason: "Task form fill requires the person's fill confirmation.", latencyMs: Math.max(0, (try Clock.currentTimeMillis) - startedAt) })
-      return { kind: "NeedsPerson", target: resolvedId, reason: "Confirm whether you would like Grace to fill this form value." }
-    }
-  }
   const scrollFallback = request.operation === "scroll"
     ? raw.result.elements.find((item) => item.id === resolvedId && item.scroll !== undefined) ??
       raw.result.elements.find((item) => item.scroll !== undefined)
     : undefined
   const element = scrollFallback ?? raw.result.elements.find((item) => item.id === resolvedId)
+  const mismatch = incompatibleOperationReason(request.operation, element, resolvedId, request.value, request.option, { currentUrl: current.url, priorSteps: history })
+  if (mismatch !== undefined) {
+    return try refuseStep(deps, baseTrace, startedAt, mismatch)
+  }
+  let normalizedRequest: StepWalkthroughRequest = request.operation === "select" && isRadioControl(element)
+    ? { ...request, operation: "click" }
+    : request
+  if (normalizedRequest.operation === "select") {
+    const requestedChoice = request.option ?? request.value ?? ""
+    const optionMatch = resolveSelectOption(requestedChoice, element)
+    if (optionMatch?.kind === "none") {
+      const optionReason = `Option "${requestedChoice}" did not uniquely match [${resolvedId}]; choose one exact option from: ${optionMatch.available.join(", ")}.`
+      return try refuseStep(deps, baseTrace, startedAt, optionReason)
+    }
+    if (optionMatch?.kind === "matched") {
+      normalizedRequest = { ...request, option: optionMatch.label }
+    }
+  }
+  const dispatched = try prepareAndDispatchStep({ deps, workspace: w0, request: normalizedRequest, resolvedId, baseTrace, startedAt })
+  if (dispatched.kind === "Blocked") return dispatched.outcome
   const effectiveTargetId = element?.id ?? resolvedId
   const expiresAt = (try Clock.currentTimeMillis) + 15000
-  const allowedOrigins = [w0.execution.origin, current.origin]
+  const allowedOrigins = [...new Set([w0.execution.origin, current.origin, ...extraOrigins].filter((item) => item.length > 0))]
   const followableAnchor = isFollowableTopFrameAnchor(element, current.url, allowedOrigins)
   const effectiveRequest: StepWalkthroughRequest =
-    request.operation === "click" &&
+    normalizedRequest.operation === "click" &&
     followableAnchor &&
     (element?.consequence === "commit" || element?.actionTier === "commit")
-      ? { ...request, operation: "follow" }
-      : request
+      ? { ...normalizedRequest, operation: "follow" }
+      : normalizedRequest
   const command = commandForStep(
     effectiveRequest,
     current.snapshotId,
@@ -774,18 +1028,42 @@ effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughReque
   const tab = activeTab(dispatched.state.browser)
   const id = PageId.make(`tab-${tab.id}`)
   let executedOperation: WalkthroughStepOperation = effectiveRequest.operation
+  let activeSnapshotId = current.snapshotId
+  let activeTargetId = effectiveTargetId
+  let activeSelector = element?.targetSelector ?? undefined
+  let activeFollowableAnchor = followableAnchor
   let execution = deps.page.executePage(id, current.documentId, command) catch () => undefined
   let { ok, errText } = actionOutcome(execution)
+  if (!ok && isStaleRefError(errText)) {
+    const recovered = try retryStaleStep({
+      deps,
+      id,
+      current,
+      request: effectiveRequest,
+      element,
+      targetLabel: targetControl?.label ?? resolvedId,
+      consequence,
+      allowedOrigins,
+    })
+    if (recovered !== undefined) {
+      ok = recovered.ok
+      errText = recovered.errText
+      activeSnapshotId = recovered.snapshotId
+      activeTargetId = recovered.targetId
+      activeSelector = recovered.selector
+      activeFollowableAnchor = recovered.followableAnchor
+    }
+  }
   if (!ok && errText !== undefined && /^POLICY_BLOCKED\b/u.test(errText) &&
-      effectiveRequest.operation === "click" && followableAnchor) {
+      effectiveRequest.operation === "click" && activeFollowableAnchor) {
     const followCommand = commandForStep(
       { ...request, operation: "follow" },
-      current.snapshotId,
-      effectiveTargetId,
+      activeSnapshotId,
+      activeTargetId,
       current.origin,
       allowedOrigins,
-      element?.targetSelector ?? undefined,
-      expiresAt,
+      activeSelector,
+      (try Clock.currentTimeMillis) + 15000,
     )
     if (followCommand !== undefined) {
       executedOperation = "follow"
@@ -795,7 +1073,11 @@ effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughReque
       errText = retried.errText
     }
   }
-  const policyBlocked = !ok && errText !== undefined && /^(?:POLICY_BLOCKED|SENSITIVE_TARGET|PERSON_ONLY)\b/u.test(errText)
+  const dismissPolicyBlocked = !ok && request.operation === "dismissBlocker" && errText !== undefined && /^POLICY_BLOCKED\b/u.test(errText)
+  const policyBlocked = !ok && !dismissPolicyBlocked && errText !== undefined && /^(?:POLICY_BLOCKED|SENSITIVE_TARGET|PERSON_ONLY)\b/u.test(errText)
+  const effectiveErrText = dismissPolicyBlocked
+    ? "Could not dismiss that overlay automatically; ignore non-blocking banners and interact directly with the task controls on the page."
+    : errText
   const targetLabel = targetControl?.label || resolvedId
   const handoffMessage = `Please complete “${targetLabel}” on the website yourself.`
   if (ok) try waitForNavigationSettle(deps, request.operation === "click" || request.operation === "follow")
@@ -814,7 +1096,7 @@ effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughReque
           generation: w2.execution.generation,
           observation: w2.execution.observation,
           matches: ok && after !== undefined,
-          reason: ok && after !== undefined ? "" : (policyBlocked ? handoffMessage : (errText ?? "Could not verify the updated page.")),
+          reason: ok && after !== undefined ? "" : (policyBlocked ? handoffMessage : (effectiveErrText ?? "Could not verify the updated page.")),
         },
         checkpoint: policyBlocked ? handoffMessage : (after?.primaryHeading || after?.title || "Checked updated page"),
         needsUser: policyBlocked,
@@ -826,28 +1108,39 @@ effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughReque
     action: executedOperation,
     gateVerdict: ok && after !== undefined ? "allowed" : policyBlocked ? "handoff-person" : "refused",
     readbackVerified: ok && after !== undefined,
-    ...(ok && after !== undefined ? {} : { reason: policyBlocked ? handoffMessage : (errText ?? "Readback did not match.") }),
+    ...(ok && after !== undefined ? {} : { reason: policyBlocked ? handoffMessage : (effectiveErrText ?? "Readback did not match.") }),
     latencyMs: Math.max(0, (try Clock.currentTimeMillis) - startedAt),
   })
   if (policyBlocked) {
-    return { kind: "NeedsPerson", target: resolvedId, reason: handoffMessage }
+    return {
+      kind: "NeedsPerson",
+      target: resolvedId,
+      reason: `Browser policy requires the person to tap [${resolvedId}] “${targetLabel}” directly — emit guide targeting "${resolvedId}" and ask the person to tap “${targetLabel}” on the screen instead of retrying walkthroughStep.`,
+    }
   }
   if (!ok || after === undefined) {
-    return { kind: "Refused", reason: errText ?? "Could not verify the updated page." }
+    return { kind: "Refused", reason: effectiveErrText ?? "Could not verify the updated page." }
   }
   return { kind: "Applied", summary: after }
 }
 
 const failureOutcomePattern = /\b(?:payment\s+failed|card\s+declined|declined|could\s+not\s+be\s+processed|transaction\s+failed|unable\s+to\s+complete|error\s+processing|insufficient\s+funds)\b/iu
 const scheduledOutcomePattern = /\b(?:scheduled|booked|appointment\s+confirmed)\b/iu
-const positiveOutcomePattern = /\b(?:confirmed|confirmation|thank\s+you|submitted|received|completed|paid|order\s+placed|payment\s+scheduled|payment\s+submitted|payment\s+received|receipt|enrolled|cancelled|canceled|sent)\b/iu
+const positiveOutcomePattern = /\b(?:confirmed|confirmation|thank\s+you|submitted|received|completed|paid|order\s+placed|payment\s+scheduled|payment\s+submitted|payment\s+received|payment\s+receipt|order\s+receipt|receipt\s*(?:#|no\.?|number|id)|enrolled|cancelled|canceled|sent|address\s+saved|changes\s+saved|successfully\s+(?:saved|posted|published|updated)|comment\s+posted|review\s+submitted|submission\s+created)\b/iu
+const reviewStepHeadingPattern = /^(?:review\b|confirm\s+(?:your\s+)?(?:payment|order|details|booking)\b)/iu
+const wizardStepPattern = /\bstep\s+(\d+)\s+of\s+(\d+)\b/iu
+const intermediateWizardTextPattern = /\b(?:before\s+you\s+go|need\s+a\s+break|pause\s+instead|are\s+you\s+sure\s+you\s+want\s+to\s+(?:cancel|close|delete))\b/iu
+const intermediateWizardControlPattern = /\b(?:continue\s+to\s+(?:cancel(?:lation)?|final\s+confirmation|review|checkout|payment|next\s+step)|proceed\s+to\s+(?:cancel(?:lation)?|final\s+confirmation|review|checkout))\b/iu
+const prePaymentControlPattern = /^(?:make\s+(?:a\s+)?payment|pay\s+(?:bill|now|card|invoice|balance|installment)|proceed\s+to\s+(?:checkout|payment)|continue\s+to\s+(?:checkout|payment))$/iu
+const authRedirectHeadingPattern = /\b(?:sign\s+in|log\s+in|login|verify\s+(?:your\s+)?identity|two[- ]factor|2fa)\b/iu
+const authRedirectPathPattern = /\/(?:login|signin|sign-in|log-in|auth\/(?:login|verify))\b/iu
 const referencePattern = /(?:confirmation|reference|ref|receipt|order|booking|appointment|transaction|payment)\s*(?:#|no\.?|number|id|code)?\s*[:#-]?\s*(?=[A-Z0-9-]*\d)([A-Z0-9][A-Z0-9-]{3,24})\b/iu
 const structuredCodePattern = /\b([A-Z]{2,6}(?:-[A-Z0-9]{2,})*-\d{3,}[A-Z0-9-]*)\b/u
 
 function outcomeVisibleText(after: RedactedPageSummary, rawText: string): string {
-  return [after.primaryHeading, after.title, ...after.regions.map((region) => `${region.heading} ${region.text}`), rawText]
+  return [after.primaryHeading, after.title, ...after.regions.map((region) => `${region.heading}\n${region.text}`), rawText]
     .filter(Boolean)
-    .join(" ")
+    .join("\n")
 }
 
 function isPreSubmitQuestion(after: RedactedPageSummary, preHeading: string): boolean {
@@ -855,6 +1148,20 @@ function isPreSubmitQuestion(after: RedactedPageSummary, preHeading: string): bo
   if (!trimmed.endsWith("?")) return false
   const prior = preHeading.trim()
   return prior === "" || trimmed.toLowerCase() === prior.toLowerCase()
+}
+
+function isUnsubmittedIntermediatePage(after: RedactedPageSummary, visible: string, hasRef: boolean, hasPositive: boolean): boolean {
+  if (hasRef) return false
+  if (after.hasAuthInputs || authRedirectHeadingPattern.test(after.primaryHeading) || authRedirectPathPattern.test(after.url)) {
+    return true
+  }
+  if (reviewStepHeadingPattern.test(after.primaryHeading.trim())) return true
+  const stepMatch = wizardStepPattern.exec(visible)
+  if (stepMatch !== null && Number(stepMatch[1]) < Number(stepMatch[2])) return true
+  if (intermediateWizardTextPattern.test(visible)) return true
+  if (after.controls.some((control) => control.inReach && intermediateWizardControlPattern.test(control.label))) return true
+  if (!hasPositive && after.controls.some((control) => control.inReach && prePaymentControlPattern.test(control.label))) return true
+  return !hasPositive && after.controls.some((control) => control.consequence === "Commit" && control.inReach)
 }
 
 function isCommitmentOutcomeSettled(
@@ -869,11 +1176,14 @@ function isCommitmentOutcomeSettled(
   const headingTrimmed = after.primaryHeading.trim()
   const hasRef = referencePattern.test(visible) || structuredCodePattern.test(visible)
   if (hasRef && !headingTrimmed.endsWith("?")) return true
+  const hasPositive = scheduledOutcomePattern.test(visible) || positiveOutcomePattern.test(visible)
   const headingChanged = headingTrimmed !== "" && !headingTrimmed.endsWith("?") &&
     (preHeading.trim() === "" || headingTrimmed.toLowerCase() !== preHeading.trim().toLowerCase())
   const urlChanged = preUrl !== "" && after.url !== preUrl
   const docChanged = after.documentId !== pending.documentId
-  const hasPositive = scheduledOutcomePattern.test(visible) || positiveOutcomePattern.test(visible)
+  if (isUnsubmittedIntermediatePage(after, visible, hasRef, hasPositive)) {
+    return urlChanged || docChanged || headingChanged
+  }
   if (headingChanged && (hasPositive || urlChanged || docChanged)) return true
   if ((urlChanged || docChanged) && hasPositive && !headingTrimmed.endsWith("?")) return true
   return false
@@ -944,7 +1254,7 @@ function buildOutcomeEvidence(
   const fallbackHeading = !after.primaryHeading.trim().endsWith("?") ? after.primaryHeading.trim()
     : !after.title.trim().endsWith("?") ? after.title.trim() : "Confirmed on website"
   const combined = heading && detail
-    ? (detail.toLowerCase().startsWith(heading.toLowerCase()) ? detail : `${heading} — ${detail}`)
+    ? (detail.toLowerCase().startsWith(heading.toLowerCase()) ? detail : `${heading}\n${detail}`)
     : heading || detail || fallbackHeading
   return combined.length > 160 ? combined.slice(0, 159) + "…" : combined
 }
@@ -959,12 +1269,21 @@ function classifyObservedOutcome(
   if (failureOutcomePattern.test(visible)) return { result: "VerifiedFailure", reference: "" }
   const refMatch = referencePattern.exec(visible)?.[1]?.trim() ?? structuredCodePattern.exec(visible)?.[1]?.trim()
   if (isPreSubmitQuestion(after, pending?.heading ?? "") && !refMatch) return undefined
+  const hasScheduled = scheduledOutcomePattern.test(visible)
+  const hasPositive = hasScheduled || positiveOutcomePattern.test(visible)
+  if (isUnsubmittedIntermediatePage(after, visible, refMatch !== undefined, hasPositive)) {
+    const navigated = pending === undefined ||
+      after.url !== pending.url ||
+      after.documentId !== pending.documentId ||
+      (pending.heading.trim() !== "" && after.primaryHeading.trim().toLowerCase() !== pending.heading.trim().toLowerCase())
+    return navigated ? { result: "NotSubmitted", reference: "" } : undefined
+  }
   const fallbackRef = "Confirmed on website"
   const pageChanged = pending !== undefined && (after.documentId !== pending.documentId || after.domRevision !== pending.domRevision)
-  if (scheduledOutcomePattern.test(visible)) {
+  if (hasScheduled) {
     return { result: "Scheduled", reference: refMatch || fallbackRef }
   }
-  if (positiveOutcomePattern.test(visible) || pageChanged) {
+  if (hasPositive || pageChanged) {
     return { result: kind === "AppointmentBooking" ? "Scheduled" : "Completed", reference: refMatch || fallbackRef }
   }
   return undefined
@@ -984,12 +1303,16 @@ effect function recordObservedCommitmentOutcome(
   }
   const raw = try Ref.get(deps.lastObservation)
   const rawText = raw?.result.text
-    ? (try Effect.orDie(Effect.try(() => withhold({ text: raw.result.text ?? "", passwords: [] })))).slice(0, 4000)
+    ? (try Effect.orDie(Effect.try(() => withhold({ text: splitInlineFieldLabels(raw.result.text ?? ""), passwords: [] })))).slice(0, 4000)
     : ""
   const classified = classifyObservedOutcome(after, rawText, w.commitment.key.kind, pending)
   if (classified === undefined) return false
-  const rawEvidence = buildOutcomeEvidence(after, rawText, pending, classified.reference)
-  const evidence = (try Effect.orDie(Effect.try(() => withhold({ text: rawEvidence, passwords: [] })))).slice(0, 160) || "Confirmed on website"
+  const rawEvidence = classified.result === "NotSubmitted"
+    ? (after.url || "Intermediate review page; final submission not yet completed")
+    : buildOutcomeEvidence(after, rawText, pending, classified.reference)
+  const evidence = (try Effect.orDie(Effect.try(() => withhold({ text: splitInlineFieldLabels(rawEvidence), passwords: [] }))))
+    .replace(/\n+/gu, " — ")
+    .slice(0, 160) || "Confirmed on website"
   const currentOutcome = {
     deviceVersion: w.device.contextVersion,
     browserRevision: w.browser.revision,
@@ -1049,6 +1372,14 @@ effect function resetUnsubmittedGuarded(deps: WalkthroughDeps, w0: Workspace, ev
   return recorded.state
 }
 
+function findCommitTargetElement(elements: readonly ObservedElement[], targetRef: string): ObservedElement | undefined {
+  const lowerTarget = targetRef.toLowerCase()
+  const labelMatches = elements.filter((item) => (item.label ?? "").trim().toLowerCase() === lowerTarget)
+  return elements.find((item) => item.id === targetRef || item.targetSelector === targetRef) ??
+    labelMatches.find((item) => item.tag !== "a" && (item.consequence === "commit" || item.actionTier === "commit" || item.tag === "button" || item.role === "button")) ??
+    labelMatches[0]
+}
+
 effect function stageTaskCommitment(deps: WalkthroughDeps, review: CommitWalkthroughReview): boolean!! {
   if (!factsFit(review.subject.kind, review.facts) || standing(review.facts) !== "Actionable" || !termsFit(review.facts, review.terms)) {
     return false
@@ -1057,6 +1388,14 @@ effect function stageTaskCommitment(deps: WalkthroughDeps, review: CommitWalkthr
   if (w0.execution.phase !== "Observed") {
     try observeCurrent(deps)
     w0 = try deps.workspace.get()
+  }
+  const raw = try Ref.get(deps.lastObservation)
+  const summary = try Ref.get(deps.lastSummary)
+  const rawTargetRef = review.targetRef ?? (review.terms.tag === "WalkthroughTerms" ? review.terms.walkthrough.targetRef : undefined)
+  const targetRef = rawTargetRef ? normalizeTargetRef(rawTargetRef) : undefined
+  const matched = raw && targetRef ? findCommitTargetElement(raw.result.elements, targetRef) : undefined
+  if (summary === undefined || matched === undefined || !matched.targetSelector || matched.disabled === true) {
+    return false
   }
   w0 = try resetUnsubmittedGuarded(deps, w0, review.evidence)
   const currentPrep = try deps.prep.get()
@@ -1097,32 +1436,19 @@ effect function stageTaskCommitment(deps: WalkthroughDeps, review: CommitWalkthr
   try Ref.set(deps.progress, linked)
   if (linked.tag !== "Following") return false
   try Ref.set(deps.lastReview, review)
-  const raw = try Ref.get(deps.lastObservation)
-  const summary = try Ref.get(deps.lastSummary)
-  const rawTargetRef = review.targetRef ?? (review.terms.tag === "WalkthroughTerms" ? review.terms.walkthrough.targetRef : undefined)
-  const targetRef = rawTargetRef ? normalizeTargetRef(rawTargetRef) : undefined
-  if (raw && summary && targetRef) {
-    const lowerTarget = targetRef.toLowerCase()
-    const labelMatches = raw.result.elements.filter((item) => (item.label ?? "").trim().toLowerCase() === lowerTarget)
-    const matched =
-      raw.result.elements.find((item) => item.id === targetRef || item.targetSelector === targetRef) ??
-      labelMatches.find((item) => item.tag !== "a" && (item.consequence === "commit" || item.actionTier === "commit" || item.tag === "button" || item.role === "button")) ??
-      labelMatches[0]
-    if (matched?.targetSelector) {
-      try Ref.set(deps.pendingCommit, {
-        targetId: matched.id,
-        selector: matched.targetSelector,
-        documentId: summary.documentId,
-        snapshotId: summary.snapshotId,
-        domRevision: summary.domRevision,
-        origin: summary.origin,
-        allowedOrigins: [journaled.state.execution.origin, summary.origin].filter((item) => item.length > 0),
-        label: matched.label ?? matched.id,
-        heading: summary.primaryHeading || summary.title || "",
-        url: summary.url,
-      })
-    }
-  }
+  const extraOrigins = try extraOriginsOf(deps)
+  try Ref.set(deps.pendingCommit, {
+    targetId: matched.id,
+    selector: matched.targetSelector,
+    documentId: summary.documentId,
+    snapshotId: summary.snapshotId,
+    domRevision: summary.domRevision,
+    origin: summary.origin,
+    allowedOrigins: [...new Set([journaled.state.execution.origin, summary.origin, ...extraOrigins].filter((item) => item.length > 0))],
+    label: matched.label ?? matched.id,
+    heading: summary.primaryHeading || summary.title || "",
+    url: summary.url,
+  })
   return true
 }
 
@@ -1162,13 +1488,14 @@ effect function approveTaskCommitment(deps: WalkthroughDeps, token?: number, tex
   const grantId = `grant-${submitted.state.commitment.revision}-${submitted.state.commitment.attempt}-${startedAt}`
   const tab = activeTab(submitted.state.browser)
   const id = PageId.make(`tab-${tab.id}`)
+  const commitAllowedOrigins = [...new Set([pending.origin, ...pending.allowedOrigins].filter((item) => item.length > 0))]
   const command: PageActionCommand = {
     subaction: "click",
     snapshotId: pending.snapshotId,
     nodeId: pending.targetId,
     taskPolicy: {
       origin: pending.origin,
-      allowedOrigins: [...new Set([pending.origin, ...pending.allowedOrigins].filter((item) => item.length > 0))],
+      allowedOrigins: commitAllowedOrigins,
       allowSameSiteSubdomains: true,
       maxConsequence: "stage",
       expectedSelector: pending.selector,
@@ -1182,7 +1509,20 @@ effect function approveTaskCommitment(deps: WalkthroughDeps, token?: number, tex
   const preHeading = preSummary?.primaryHeading || pending.heading
   const preUrl = preSummary?.url || pending.url
   const execution = deps.page.executePage(id, pending.documentId, command) catch () => undefined
-  const { ok, errText } = actionOutcome(execution)
+  let { ok, errText } = actionOutcome(execution)
+  if (!ok && isStaleRefError(errText)) {
+    const recovered = try retryStaleCommit({
+      deps,
+      id,
+      pending,
+      grantId,
+      allowedOrigins: commitAllowedOrigins,
+    })
+    if (recovered !== undefined) {
+      ok = recovered.ok
+      errText = recovered.errText
+    }
+  }
   if (ok) try waitForNavigationSettle(deps, true)
   const after = ok ? (try waitForCommitmentOutcome(deps, pending, preHeading, preUrl)) : undefined
   if (ok) try recordObservedCommitmentOutcome(deps, after, pending)
@@ -1216,6 +1556,7 @@ export const walkthrough = Layer.provide(
       lastSummary: try Ref.make<RedactedPageSummary | undefined>(undefined),
       lastObservation: try Ref.make<LinkObservation | undefined>(undefined),
       trace: try Ref.make<readonly WalkthroughTrajectoryEntry[]>([]),
+      notedDetails: try Ref.make<readonly NotedPageDetail[]>([]),
       progress: try Ref.make<TaskProgress>({ tag: "NoLinkedAttempt" }),
       matchedAccount: try Ref.make("active-session"),
       pendingCommit: try Ref.make<PendingCommitTarget | undefined>(undefined),
@@ -1224,6 +1565,7 @@ export const walkthrough = Layer.provide(
       opens: try Queue.unbounded<BeginWalkthroughRequest & { readonly site: string }>(),
       opened: try PubSub.unbounded<string>(),
       held: try Ref.make<string | undefined>(undefined),
+      extraOrigins: try Ref.make<readonly string[]>([]),
     }
     try fork.scoped Stream.runForEach(Stream.fromQueue(deps.opens), (request) => openSite(deps, request))
     const reopened = Stream.filter(Stream.changes(Stream.map(deps.workspace.changes, (w) => w.assistant.presentation !== "Closed")), (open) => open)
@@ -1235,6 +1577,14 @@ export const walkthrough = Layer.provide(
       hand: SubscriptionRef.changes(deps.hand),
       opened: Stream.fromPubSub(deps.opened),
       currentHand: () => SubscriptionRef.get(deps.hand),
+      allowExtraOrigins: effect (origins) => {
+        const valid = origins.flatMap((origin) => {
+          const normalized = normalizedOrigin(origin)
+          return normalized === undefined ? [] : [normalized]
+        })
+        if (valid.length === 0) return
+        try Ref.update(deps.extraOrigins, (current) => [...new Set([...current, ...valid])])
+      },
       begin: (request) => beginTask(deps, request),
       observe: () => observeCurrent(deps),
       currentSummary: () => Ref.get(deps.lastSummary),
@@ -1286,9 +1636,11 @@ export const walkthrough = Layer.provide(
             observation: w.execution.observation,
           },
         }, sentBy("Host")) catch () => undefined
+        if (completed !== undefined) try Ref.set(deps.notedDetails, [])
         return completed !== undefined
       },
       trajectory: () => Ref.get(deps.trace),
+      notedDetails: () => Ref.get(deps.notedDetails),
     }
   }),
   prepMachine(),

@@ -8,13 +8,14 @@ import {
 } from "../gen/app__workspace.effect.vibe"
 import { workspaceStep } from "./kinds/agentAction.vibe"
 import type { Action } from "./reply.schema.ts"
+import { isBlockedLoopbackNavigation } from "./openOffer.ts"
 import { websiteAddress } from "./origin.ts"
 
 export type GraceAction = typeof Action.Type
 import type { GuidedAuthority } from "./managedReads.vibe"
 
 export type Outcome = "Applied" | "NotYetAvailable" | "NotFound" | "NeedsPerson" | "NeedsCommitApproval" | "BlockedOrigin" | Refusal
-export type Applied = { readonly action: GraceAction; readonly outcome: Outcome }
+export type Applied = { readonly action: GraceAction; readonly outcome: Outcome; readonly detail?: string }
 
 export service Agent { apply(actions: readonly GraceAction[], request: Request & { authority?: GuidedAuthority }): readonly Applied[]!! }
 
@@ -39,6 +40,7 @@ export function workspaceSteps(action: GraceAction, w: Workspace): readonly Step
 }
 
 function openWebsite(target: string, w: Workspace): readonly Step[] | undefined {
+  if (isBlockedLoopbackNavigation(target, w)) return undefined
   const site = websiteAddress(target)
   return site === undefined ? undefined
     : [...visitSteps("Browser", w), asPerson({ type: "changePage", browserInput: { tag: "Navigate", url: site.href } })]

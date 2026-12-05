@@ -7,6 +7,7 @@ import { Machine as Setup, type GraceAccount, maySendManagedMail, mayChangeManag
 import { ManagedReads, type ManagedSnapshot, type ProposedWork } from "./managedReads.vibe"
 import { NativePage } from "./nativePage.vibe"
 import { websiteAddress } from "./origin.ts"
+import { isBlockedLoopbackNavigation } from "./openOffer.ts"
 import { withhold } from "./private.ts"
 import type { Action } from "./reply.schema.ts"
 import { FileLibrary } from "./fileLibrary.vibe"
@@ -101,6 +102,7 @@ function plan(action: Suggested, w: Workspace, { managed, signIn, fileSearch }: 
     ) : undefined
     case "privateSignIn": return signIn && ownerControl("Open Private sign-in for " + new URL(signIn.origin).hostname, { type: "changePage", browserInput: signIn })
     case "navigate": {
+      if (isBlockedLoopbackNavigation(action.url, w)) return undefined
       const url = websiteAddress(action.url)
       return url ? { kind: "website", title: "Open " + url.hostname, url: url.href } : undefined
     }

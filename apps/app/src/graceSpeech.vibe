@@ -4,15 +4,14 @@ import { Schemas as ConversationSchemas, currentQuestionText, echoTailMs, failur
 import type { SpeechFailure } from "../gen/app__conversation.ts"
 import { Machine as Setup, type Setup as SetupState } from "../gen/app__setup.effect.vibe"
 import { Machine as Workspaces, canDetectWake, listeningAfterWake, localPasswordCommands, priorWindow, privateSurfaceActive, type Workspace } from "../gen/app__workspace.effect.vibe"
-import { accountPlugin } from "./accountPlugin.ts"
 import { Conversation, noInternetText, tellNoInternet } from "./conversation.vibe"
-import { apiOrigin } from "./graceAccount.vibe"
+import { resolveApiOrigin } from "./graceAccount.vibe"
 import { echoes, spokenAnswer } from "./heard.ts"
 import { gracePlayback, openMicrophone, openSpeechSocket, releaseSpeechSocket, speechFrame, type Microphone, type WakePort } from "./graceSpeechPlatform.ts"
 import { Passwords } from "./passwords.vibe"
 import { recordConversationDebt } from "./receipts.vibe"
 import { sendSpeechHello } from "./speech.egress.vibe"
-import { webView } from "./surfacePlugin.ts"
+import { activeAccountPlugin, desktopHost, webView } from "./surfacePlugin.ts"
 import { sentBy } from "./actors.auth.vibe"
 
 const route = "/api/v1/voice/speech"
@@ -92,7 +91,7 @@ function microphoneGeneration(state: Workspace) {
 }
 
 effect function cloudPost(path: string, body: object) {
-  const post = () => tryPromise((signal) => webView.window.fetch(apiOrigin + path, {
+  const post = () => tryPromise((signal) => webView.window.fetch(resolveApiOrigin() + path, {
     method: "POST", credentials: "include", cache: "no-store", redirect: "error",
     headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal
   }))
@@ -109,17 +108,19 @@ effect function cloudPost(path: string, body: object) {
 
 effect function mint(native: boolean) {
   if (native) {
-    if (!accountPlugin) throw busy()
-    const plugin = accountPlugin
-    return try Schema.decodeUnknownEffect(RawLease)(try tryPromise(() => plugin.startSpeech()))
+    const plugin = activeAccountPlugin()
+    const start = plugin?.startSpeech?.bind(plugin)
+    if (start === undefined) throw busy()
+    return try Schema.decodeUnknownEffect(RawLease)(try tryPromise(start))
   }
   return try Schema.decodeUnknownEffect(RawLease)(try cloudPost(route + "/session", { consent: true }))
 }
 
 function revoke(native: boolean, lease: { readonly sessionId: string }) {
-  if (native && accountPlugin) {
-    const plugin = accountPlugin
-    return Effect.ignore(timeout(tryPromise(() => plugin.stopSpeech({ sessionId: lease.sessionId })), "3 seconds"))
+  const plugin = native ? activeAccountPlugin() : undefined
+  const stop = plugin?.stopSpeech?.bind(plugin)
+  if (stop !== undefined) {
+    return Effect.ignore(timeout(tryPromise(() => stop({ sessionId: lease.sessionId })), "3 seconds"))
   }
   return Effect.ignore(timeout(cloudPost(route + "/session/" + encodeURIComponent(lease.sessionId) + "/revoke", {}), "3 seconds"))
 }
@@ -128,7 +129,8 @@ effect function checkedLease(native: boolean): Lease!unknown {
   const lease = try timeout(mint(native), speechStartupLimit)
   const verified = effect {
     const url = try Effect.try(() => new URL(lease.wsUrl))
-    const expected = try Effect.try(() => new URL(apiOrigin || "http://localhost:8787"))
+    const origin = resolveApiOrigin()
+    const expected = try Effect.try(() => new URL(origin || (desktopHost() !== undefined ? webView.window.location.origin : "http://localhost:8787")))
     if (url.hostname !== expected.hostname || url.port !== expected.port || url.protocol !== (expected.protocol === "https:" ? "wss:" : "ws:") ||
       url.username || url.password || url.hash || url.pathname !== route + "/ws" ||
       url.searchParams.size !== 1 || url.searchParams.get("sessionId") !== lease.sessionId ||
@@ -463,9 +465,10 @@ effect function runSpeech(native: boolean, workspace: Workspaces.Shape, mic: Ref
 }
 
 effect function deviceVoiceNoticeScope() {
-  const plugin = accountPlugin
-  if (!plugin) return undefined
-  const status = tryPromise(() => plugin.speechDisclosure()) catch () => undefined
+  const plugin = activeAccountPlugin()
+  const disclose = plugin?.speechDisclosure?.bind(plugin)
+  if (disclose === undefined) return undefined
+  const status = tryPromise(disclose) catch () => undefined
   if (status?.kind !== "signedIn" || typeof status.voiceDisclosureScope !== "string" || !/^[a-f0-9]{64}$/.test(status.voiceDisclosureScope)) return undefined
   return { voiceDisclosureScope: status.voiceDisclosureScope, storageScope: "device/" + status.voiceDisclosureScope }
 }
@@ -589,7 +592,7 @@ effect function watchWakeTimers(workspace: Workspaces.Shape, connected: SpeechRe
 
 // spec/app/conversation.md, "Talk and the wake phrase open cloud capture only for the current exchange"
 effect function keepSpeechReady(workspace: Workspaces.Shape) {
-  const plugin = accountPlugin
+  const plugin = activeAccountPlugin()
   if (!plugin?.prepareSpeech) return
   const prepare = plugin.prepareSpeech.bind(plugin)
   const touches = Stream.filter(Stream.fromEventListener<PointerEvent>(webView.document, "pointerdown"), (event) => event.isTrusted)
