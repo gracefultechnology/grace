@@ -234,7 +234,7 @@ effect function ensureWalkthrough(guide: Walkthrough.Shape, s: Scene, owner: str
 effect function walkthroughStepOutcome(workspace: Workspaces.Shape, guide: Walkthrough.Shape, owner: string, result: WalkthroughStepOutcome, allowAutoStage: boolean): { readonly outcome: Outcome; readonly detail?: string }!! {
   switch (result.kind) {
     case "Applied": return { outcome: "Applied" }
-    case "NeedsPerson": return { outcome: "NeedsPerson" }
+    case "NeedsPerson": return { outcome: "NeedsPerson", detail: result.reason }
     case "NotFound": return { outcome: "NotFound", detail: result.reason }
     case "BlockedOrigin": return { outcome: "BlockedOrigin" }
     case "NeedsCommitApproval": {

@@ -77,6 +77,7 @@ export interface RedactedPageSummary {
   readonly darkPatternWarnings: readonly string[]
   readonly hasPrivateInputs: boolean
   readonly hasAuthInputs: boolean
+  readonly hasUnfilledRequiredPrivateInputs: boolean
   readonly hasSavedPaymentMethod: boolean
 }
 
@@ -104,9 +105,11 @@ type PageElement = LinkObservation["result"]["elements"][number]
 const commitLabelPattern = /\b(?:submit(?:\s+[\w&]+\s+|\s+)(?:payment|order|application|request|claim|message|form|tax\s+payment|review)|submit|pay\s+(?:now|\$[\d,.]+)|schedule\s+payment|confirm(?:\s+(?:&|and)\s+pay|\s+(?:payment|order|booking|appointment|cancellation|enrollment|transfer|purchase|request))?|place(?:\s+your)?\s+order|complete\s+(?:payment|purchase|order|booking|enrollment)|buy\s+now|book(?:\s+(?:now|appointment|visit))|send\s+(?:message|reply|now|request|transfer|payment|money|wire|funds)|authorize(?:\s+(?:&|and)\s+submit|\s+payment|\s+debit|\s+transfer)?|cancel\s+(?:service|subscription|plan|membership|account|auto\s*-?\s*pay)|enroll\s+in\s+auto(?:matic\s+)?pay(?:ments)?|close\s+(?:account|card|policy|order)|delete\s+(?:account|forever)|save\s+(?:address|changes)|create\s+submission|post\s+(?:comment|reply|review|notice|question)|publish(?:\s+post)?)\b|^send$/iu
 const safeDismissPattern = /^(?:close(?:\s+(?:dialog|modal|popup|pop-up|banner|window|overlay|drawer|panel|menu|alert|notice|message|ad|offer))?|dismiss|no\s+thanks.*|skip|not\s+now|maybe\s+later|reject\s+all|decline\s+all|necessary\s+only|accept(?:\s+all)?\s+cookies|allow(?:\s+all)?\s+cookies)$/iu
 const consentAcceptPattern = /\b(?:accept(?:\s+all)?|allow(?:\s+all)?)\s+cookies\b|\b(?:accept|allow)\s+all\b/iu
-const routineProgressPattern = /^(?:pay\s+card|make\s+a\s+payment|pay\s+bill|continue(?:\s+to\s+(?:review|payment|checkout|next\s+step))?|next(?:\s+step)?|review(?:\s*(?:&|and)\s*confirm(?:\s+(?:payment|order|details|billing))?|\s+(?:payment|order|details|your\s+(?:payment|order|details)))?|add\s+to\s+cart|proceed\s+to\s+(?:checkout|review|payment)|view\s+cart|back|edit|see\s+details|view\s+(?:details|invoices?|bills?|accounts?|balance|statements?|orders?|history)|download.*|get\s+a\s+code|schedule\s+(?:a\s+visit|an?\s+appointment)|(?:search|find|look\s*up|locate)(?:\s+(?:for\s+)?(?:my\s+)?(?:invoices?|bills?|accounts?|parcels?|records?|payments?|orders?|products?|customers?|properties?|balance|statements?|details))?)$/iu
+const routineProgressPattern = /^(?:pay\s+card|make\s+a\s+payment|pay\s+bill|continue(?:\s+to\s+(?:review|payment|checkout|next\s+step|cancel(?:lation)?|final\s+confirmation))?|next(?:\s+step)?|review(?:\s*(?:&|and)\s*confirm(?:\s+(?:payment|order|details|billing))?|\s+(?:payment|order|details|your\s+(?:payment|order|details)))?|add\s+to\s+cart|proceed\s+to\s+(?:checkout|review|payment)|view\s+cart|back|edit|see\s+details|view\s+(?:details|invoices?|bills?|accounts?|balance|statements?|orders?|history)|download.*|get\s+a\s+code|schedule\s+(?:a\s+visit|an?\s+appointment)|(?:search|find|look\s*up|locate)(?:\s+(?:for\s+)?(?:my\s+)?(?:invoices?|bills?|accounts?|parcels?|records?|payments?|orders?|products?|customers?|properties?|balance|statements?|details))?|apply(?:\s+(?:sort|filters?|changes?))?|sort(?:\s+by)?|filter(?:\s+by)?|clear(?:\s+(?:price\s+)?filter)?|go|calculate|(?:get\s+)?directions|(?:find|show)\s+route)$/iu
+const pageCommandSafeButtonPattern = /^(?:next|continue|back|previous|search|find|go|filter|sort|apply|preview|calculate|estimate)$/iu
 const savedMethodOptionPattern = /\b(?:checking|savings|bank|visa|mastercard|amex|discover|debit|credit|card|account)\b.*(?:\bending\b|\*{2,}|\b\d{4}\b)/iu
 const paymentMethodControlPattern = /\b(?:pay(?:ment)?\s+method|funding|pay\s+(?:from|with)|bank\s+or\s+card)\b/iu
+const optionalPrivateFieldPattern = /\b(?:optional|only\s+if|if\s+paying\s+by|leave\s+blank\s+if)\b/iu
 const codeDeliveryPattern = /\b(?:get\s+(?:a|an)\s+(?:text|email|call|code)|send\s+(?:a|an|me)?\s*(?:\d[- ]?digit\s+|one[- ]time\s+|verification\s+|security\s+)?code|resend\s+(?:the\s+)?code)\b/iu
 const recurringPattern = /\b(?:auto\s*-?\s*pay|automatic\s+payments?|subscribe\s*(?:&|and)\s*save|recurring|monthly\s+plan|paperless|prime\s+(?:free\s+)?trial|protection\s+plan|roadside\s+assistance|umbrella|green\s+energy)\b/iu
 const sponsoredPattern = /\b(?:sponsored|promoted|advertisement|claim\s+your\s+\$|you\s+won|account\s+suspended)\b/iu
@@ -161,11 +164,69 @@ export function isRoutineProgressLabel(label: string): boolean {
   return routineProgressPattern.test(label.trim())
 }
 
+function normalizeOptionText(text: string): string {
+  return text
+    .normalize("NFC")
+    .toLowerCase()
+    .replace(/[’‘`]/gu, "'")
+    .replace(/[–—]/gu, "-")
+    .replace(/(\d),(?=\d{3}\b)/gu, "$1")
+    .replace(/\s+/gu, " ")
+    .trim()
+}
+
+function optionTokens(normalized: string): readonly string[] {
+  return normalized.match(/\$?\d+(?:\.\d+)?|[a-z0-9]{2,}/gu) ?? []
+}
+
+/** @throws {never} */
+export function resolveSelectOption(
+  requested: string,
+  element: PageElement | undefined,
+): { readonly kind: "matched"; readonly label: string } | { readonly kind: "none"; readonly available: readonly string[] } | undefined {
+  if (element === undefined || element.options === undefined || element.options.length === 0) return undefined
+  const enabled = element.options.filter((option) => !option.disabled)
+  const candidates = enabled.map((option) => ({
+    label: (option.label ?? option.value ?? "").trim(),
+    value: (option.value ?? "").trim(),
+  })).filter((entry) => entry.label !== "" || entry.value !== "")
+  if (candidates.length === 0) return undefined
+  const trimmed = requested.trim()
+  const lowerReq = trimmed.toLowerCase()
+  const exact = candidates.filter((entry) =>
+    entry.label.toLowerCase() === lowerReq || (entry.value !== "" && entry.value.toLowerCase() === lowerReq))
+  if (exact.length === 1) return { kind: "matched", label: exact[0].label || exact[0].value }
+  const normReq = normalizeOptionText(trimmed)
+  if (normReq !== "") {
+    const normExact = candidates.filter((entry) =>
+      normalizeOptionText(entry.label) === normReq || (entry.value !== "" && normalizeOptionText(entry.value) === normReq))
+    if (normExact.length === 1) return { kind: "matched", label: normExact[0].label || normExact[0].value }
+    const substring = candidates.filter((entry) => {
+      const normLabel = normalizeOptionText(entry.label)
+      return normLabel !== "" && (normLabel.startsWith(normReq) || normReq.startsWith(normLabel) || normLabel.includes(normReq) || normReq.includes(normLabel))
+    })
+    if (substring.length === 1) return { kind: "matched", label: substring[0].label || substring[0].value }
+    const reqTokens = optionTokens(normReq)
+    if (reqTokens.length > 0) {
+      const reqSet = new Set(reqTokens)
+      const tokenMatches = candidates.filter((entry) => {
+        const optTokens = optionTokens(normalizeOptionText(entry.label))
+        if (optTokens.length === 0) return false
+        const optSet = new Set(optTokens)
+        return optTokens.every((token) => reqSet.has(token)) || reqTokens.every((token) => optSet.has(token))
+      })
+      if (tokenMatches.length === 1) return { kind: "matched", label: tokenMatches[0].label || tokenMatches[0].value }
+    }
+  }
+  return { kind: "none", available: candidates.map((entry) => cleanText(entry.label || entry.value, 64)).filter(Boolean).slice(0, 10) }
+}
+
 /** @throws {never} */
 export function incompatibleOperationReason(
   operation: WalkthroughStepOperation,
   element: PageElement | undefined,
   targetId: string,
+  requestedValue?: string,
 ): string | undefined {
   if (element === undefined) return undefined
   const role = controlRoleLabel(element)
@@ -179,6 +240,13 @@ export function incompatibleOperationReason(
   if (operation === "fill" && !isEditableControl(element)) {
     const hint = element.tag === "select" ? "use select" : "use click or choose an editable input from Visible controls"
     return `Control [${targetId}] is a ${role}, not a text input — ${hint}.`
+  }
+  if (operation === "fill" && requestedValue !== undefined) {
+    const desired = requestedValue.trim()
+    const current = (element.value ?? "").trim()
+    if (desired !== "" && current === desired) {
+      return `Input [${targetId}] already contains “${cleanText(desired, 64)}” — do not fill it again; click the Search, Submit, or Next button instead.`
+    }
   }
   if (operation === "select" && !isSelectableControl(element)) {
     return `Control [${targetId}] is a ${role}, not a selectable dropdown — use click or choose a select control from Visible controls.`
@@ -214,6 +282,7 @@ export function detectDarkPatterns(element: PageElement): readonly DarkPatternKi
 type PrivateFormContext = {
   readonly hasPrivateInputs: boolean
   readonly hasAuthInputs: boolean
+  readonly hasUnfilledRequiredPrivateInputs: boolean
   readonly hasSavedPaymentMethod: boolean
   readonly privateFormKeys: ReadonlySet<string>
   readonly privateFrameKeys: ReadonlySet<string>
@@ -261,7 +330,13 @@ function isAuthOrOtpInput(element: PageElement): boolean {
     (isEditableControl(element) && authCodeInputPattern.test(label))
 }
 
+function isOptionalPrivateInput(element: PageElement): boolean {
+  const combined = [element.label, element.title, element.nearbyText, element.group].filter(Boolean).join(" ")
+  return optionalPrivateFieldPattern.test(combined)
+}
+
 function isUnfilledPrivateInput(element: PageElement): boolean {
+  if (isOptionalPrivateInput(element)) return false
   return isPrivateInputElement(element) &&
     element.hasInput !== true &&
     element.edited !== true &&
@@ -283,20 +358,23 @@ function collectPrivateFormContext(result: LinkObservation["result"]): PrivateFo
   }
   let hasAuthInputs = result.structuredRegions?.forms?.some((form) => form.hasPassword === true || form.hasOtp === true) ?? false
   let hasPrivateInputs = hasAuthInputs
+  let hasUnfilledRequiredPrivateInputs = false
   for (const element of result.elements) {
     if (!isPrivateInputElement(element)) continue
     hasPrivateInputs = true
     const authOrOtp = isAuthOrOtpInput(element)
     if (authOrOtp) hasAuthInputs = true
+    const unfilled = isUnfilledPrivateInput(element)
+    if (unfilled) hasUnfilledRequiredPrivateInputs = true
     const fKey = formScopeKey(element)
     const frKey = frameScopeKey(element)
     const savedMethodInScope = (fKey !== undefined && savedMethodFormKeys.has(fKey)) || savedMethodFrameKeys.has(frKey)
-    if (authOrOtp || (isUnfilledPrivateInput(element) && !savedMethodInScope)) {
+    if (authOrOtp || (unfilled && !savedMethodInScope)) {
       if (fKey !== undefined) privateFormKeys.add(fKey)
       privateFrameKeys.add(frKey)
     }
   }
-  return { hasPrivateInputs, hasAuthInputs, hasSavedPaymentMethod, privateFormKeys, privateFrameKeys }
+  return { hasPrivateInputs, hasAuthInputs, hasUnfilledRequiredPrivateInputs, hasSavedPaymentMethod, privateFormKeys, privateFrameKeys }
 }
 
 export function classifyControl(element: PageElement, context?: PrivateFormContext): {
@@ -343,6 +421,9 @@ export function classifyControl(element: PageElement, context?: PrivateFormConte
     return { consequence: "PersonOnly", inReach, darkPatterns }
   }
   if (upstreamTier === "commit" && isChoiceControl && !isDismiss) {
+    return { consequence: "PersonOnly", inReach, darkPatterns }
+  }
+  if (upstreamTier === "commit" && isButtonLike && isRoutineProgress && !isDismiss && !pageCommandSafeButtonPattern.test(label)) {
     return { consequence: "PersonOnly", inReach, darkPatterns }
   }
   if (upstreamTier === "commit" && !isEditable && !isChoiceControl && !isNavControl && !isDismiss && !isRoutineProgress) {
@@ -537,7 +618,7 @@ export function summarizeRedactedPage(observation: LinkObservation, fallbackUrl:
   const targets: PageTarget[] = []
   const warnings = new Set<string>(upstreamWarnings)
   const privateContext = collectPrivateFormContext(result)
-  const { hasPrivateInputs, hasAuthInputs, hasSavedPaymentMethod } = privateContext
+  const { hasPrivateInputs, hasAuthInputs, hasUnfilledRequiredPrivateInputs, hasSavedPaymentMethod } = privateContext
   for (const [index, element] of result.elements.entries()) {
     if (seenIds.has(element.id)) continue
     seenIds.add(element.id)
@@ -611,6 +692,7 @@ export function summarizeRedactedPage(observation: LinkObservation, fallbackUrl:
     darkPatternWarnings: [...warnings],
     hasPrivateInputs,
     hasAuthInputs,
+    hasUnfilledRequiredPrivateInputs,
     hasSavedPaymentMethod,
   }
 }
@@ -620,16 +702,16 @@ export function formatRedactedPageLines(summary: RedactedPageSummary): readonly 
   const lines: string[] = []
   const parsedUrl = URL.parse(summary.url)
   if (parsedUrl) {
-    const location = cleanText(`${parsedUrl.pathname}${parsedUrl.hash}`, 160)
+    const location = cleanText(`${parsedUrl.pathname}${parsedUrl.search}${parsedUrl.hash}`, 160)
     if (location !== "") lines.push(`Page location: ${location}.`)
   }
   const heading = summary.primaryHeading || summary.title
   if (heading !== "") lines.push(`Page heading: “${heading}”.`)
   if (summary.hasAuthInputs) {
     lines.push("Private fields on page: password or one-time verification code inputs are present (PERSON ONLY — do NOT emit walkthroughStep or stageCommitment for sign-in or verification; ask the person to enter their credentials or code and submit directly on the website, then let you know when done, with actions: []).")
-  } else if (summary.hasPrivateInputs && summary.hasSavedPaymentMethod) {
+  } else if (summary.hasUnfilledRequiredPrivateInputs && summary.hasSavedPaymentMethod) {
     lines.push("Private payment fields on page: new bank or card inputs are PERSON ONLY, but a saved payment method selector is available — select the requested saved payment method instead of entering new bank or card numbers, and do not re-fill fields whose visible value already matches.")
-  } else if (summary.hasPrivateInputs) {
+  } else if (summary.hasUnfilledRequiredPrivateInputs) {
     lines.push("Private payment fields on page: sensitive card, bank, or account inputs are PERSON ONLY — do NOT emit walkthroughStep for them; ask the person to enter them directly on the website and let you know when done.")
   }
   if (summary.blockers.length > 0) {

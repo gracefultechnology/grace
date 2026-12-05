@@ -33,7 +33,7 @@ import { sameLoadedSite, websiteAddress } from "./origin.ts"
 import { withhold } from "./private.ts"
 import { desktopHost } from "./surfacePlugin.ts"
 import {
-  incompatibleOperationReason, sameSiteOrigin, summarizeRedactedPage,
+  incompatibleOperationReason, resolveSelectOption, sameSiteOrigin, summarizeRedactedPage,
   type RedactedPageSummary, type WalkthroughStepOperation, type WalkthroughTaskKind, type WalkthroughTrajectoryEntry
 } from "./walkthrough.schema.ts"
 
@@ -906,7 +906,7 @@ effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughReque
       raw.result.elements.find((item) => item.scroll !== undefined)
     : undefined
   const element = scrollFallback ?? raw.result.elements.find((item) => item.id === resolvedId)
-  const mismatch = incompatibleOperationReason(request.operation, element, resolvedId)
+  const mismatch = incompatibleOperationReason(request.operation, element, resolvedId, request.value)
   if (mismatch !== undefined) {
     try recordTrace(deps, {
       ...baseTrace,
@@ -917,18 +917,37 @@ effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughReque
     })
     return { kind: "Refused", reason: mismatch }
   }
-  const dispatched = try prepareAndDispatchStep({ deps, workspace: w0, request, resolvedId, baseTrace, startedAt })
+  let normalizedRequest = request
+  if (request.operation === "select") {
+    const requestedChoice = request.option ?? request.value ?? ""
+    const optionMatch = resolveSelectOption(requestedChoice, element)
+    if (optionMatch?.kind === "none") {
+      const optionReason = `Option "${requestedChoice}" did not uniquely match [${resolvedId}]; choose one exact option from: ${optionMatch.available.join(", ")}.`
+      try recordTrace(deps, {
+        ...baseTrace,
+        gateVerdict: "refused",
+        readbackVerified: false,
+        reason: optionReason,
+        latencyMs: Math.max(0, (try Clock.currentTimeMillis) - startedAt),
+      })
+      return { kind: "Refused", reason: optionReason }
+    }
+    if (optionMatch?.kind === "matched") {
+      normalizedRequest = { ...request, option: optionMatch.label }
+    }
+  }
+  const dispatched = try prepareAndDispatchStep({ deps, workspace: w0, request: normalizedRequest, resolvedId, baseTrace, startedAt })
   if (dispatched.kind === "Blocked") return dispatched.outcome
   const effectiveTargetId = element?.id ?? resolvedId
   const expiresAt = (try Clock.currentTimeMillis) + 15000
   const allowedOrigins = [...new Set([w0.execution.origin, current.origin, ...extraOrigins].filter((item) => item.length > 0))]
   const followableAnchor = isFollowableTopFrameAnchor(element, current.url, allowedOrigins)
   const effectiveRequest: StepWalkthroughRequest =
-    request.operation === "click" &&
+    normalizedRequest.operation === "click" &&
     followableAnchor &&
     (element?.consequence === "commit" || element?.actionTier === "commit")
-      ? { ...request, operation: "follow" }
-      : request
+      ? { ...normalizedRequest, operation: "follow" }
+      : normalizedRequest
   const command = commandForStep(
     effectiveRequest,
     current.snapshotId,
@@ -1028,7 +1047,11 @@ effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughReque
     latencyMs: Math.max(0, (try Clock.currentTimeMillis) - startedAt),
   })
   if (policyBlocked) {
-    return { kind: "NeedsPerson", target: resolvedId, reason: handoffMessage }
+    return {
+      kind: "NeedsPerson",
+      target: resolvedId,
+      reason: `Browser policy requires the person to tap [${resolvedId}] “${targetLabel}” directly — emit guide targeting "${resolvedId}" and ask the person to tap “${targetLabel}” on the screen instead of retrying walkthroughStep.`,
+    }
   }
   if (!ok || after === undefined) {
     return { kind: "Refused", reason: effectiveErrText ?? "Could not verify the updated page." }
@@ -1040,6 +1063,9 @@ const failureOutcomePattern = /\b(?:payment\s+failed|card\s+declined|declined|co
 const scheduledOutcomePattern = /\b(?:scheduled|booked|appointment\s+confirmed)\b/iu
 const positiveOutcomePattern = /\b(?:confirmed|confirmation|thank\s+you|submitted|received|completed|paid|order\s+placed|payment\s+scheduled|payment\s+submitted|payment\s+received|payment\s+receipt|order\s+receipt|receipt\s*(?:#|no\.?|number|id)|enrolled|cancelled|canceled|sent|address\s+saved|changes\s+saved|successfully\s+(?:saved|posted|published|updated)|comment\s+posted|review\s+submitted|submission\s+created)\b/iu
 const reviewStepHeadingPattern = /^(?:review\b|confirm\s+(?:your\s+)?(?:payment|order|details|booking)\b)/iu
+const wizardStepPattern = /\bstep\s+(\d+)\s+of\s+(\d+)\b/iu
+const intermediateWizardTextPattern = /\b(?:before\s+you\s+go|need\s+a\s+break|pause\s+instead|are\s+you\s+sure\s+you\s+want\s+to\s+(?:cancel|close|delete))\b/iu
+const intermediateWizardControlPattern = /\b(?:continue\s+to\s+(?:cancel(?:lation)?|final\s+confirmation|review|checkout|payment|next\s+step)|proceed\s+to\s+(?:cancel(?:lation)?|final\s+confirmation|review|checkout))\b/iu
 const authRedirectHeadingPattern = /\b(?:sign\s+in|log\s+in|login|verify\s+(?:your\s+)?identity|two[- ]factor|2fa)\b/iu
 const authRedirectPathPattern = /\/(?:login|signin|sign-in|log-in|auth\/(?:login|verify))\b/iu
 const referencePattern = /(?:confirmation|reference|ref|receipt|order|booking|appointment|transaction|payment)\s*(?:#|no\.?|number|id|code)?\s*[:#-]?\s*(?=[A-Z0-9-]*\d)([A-Z0-9][A-Z0-9-]{3,24})\b/iu
@@ -1058,12 +1084,16 @@ function isPreSubmitQuestion(after: RedactedPageSummary, preHeading: string): bo
   return prior === "" || trimmed.toLowerCase() === prior.toLowerCase()
 }
 
-function isUnsubmittedIntermediatePage(after: RedactedPageSummary, hasRef: boolean, hasPositive: boolean): boolean {
+function isUnsubmittedIntermediatePage(after: RedactedPageSummary, visible: string, hasRef: boolean, hasPositive: boolean): boolean {
   if (hasRef) return false
   if (after.hasAuthInputs || authRedirectHeadingPattern.test(after.primaryHeading) || authRedirectPathPattern.test(after.url)) {
     return true
   }
   if (reviewStepHeadingPattern.test(after.primaryHeading.trim())) return true
+  const stepMatch = wizardStepPattern.exec(visible)
+  if (stepMatch !== null && Number(stepMatch[1]) < Number(stepMatch[2])) return true
+  if (intermediateWizardTextPattern.test(visible)) return true
+  if (after.controls.some((control) => control.inReach && intermediateWizardControlPattern.test(control.label))) return true
   return !hasPositive && after.controls.some((control) => control.consequence === "Commit" && control.inReach)
 }
 
@@ -1084,7 +1114,7 @@ function isCommitmentOutcomeSettled(
     (preHeading.trim() === "" || headingTrimmed.toLowerCase() !== preHeading.trim().toLowerCase())
   const urlChanged = preUrl !== "" && after.url !== preUrl
   const docChanged = after.documentId !== pending.documentId
-  if (isUnsubmittedIntermediatePage(after, hasRef, hasPositive)) {
+  if (isUnsubmittedIntermediatePage(after, visible, hasRef, hasPositive)) {
     return urlChanged || docChanged || headingChanged
   }
   if (headingChanged && (hasPositive || urlChanged || docChanged)) return true
@@ -1174,7 +1204,7 @@ function classifyObservedOutcome(
   if (isPreSubmitQuestion(after, pending?.heading ?? "") && !refMatch) return undefined
   const hasScheduled = scheduledOutcomePattern.test(visible)
   const hasPositive = hasScheduled || positiveOutcomePattern.test(visible)
-  if (isUnsubmittedIntermediatePage(after, refMatch !== undefined, hasPositive)) {
+  if (isUnsubmittedIntermediatePage(after, visible, refMatch !== undefined, hasPositive)) {
     const navigated = pending === undefined ||
       after.url !== pending.url ||
       after.documentId !== pending.documentId ||

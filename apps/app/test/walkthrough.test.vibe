@@ -932,19 +932,21 @@ it.live("STALE_REF from viewport resize retries once with fresh snapshotId on sa
 })
 
 it.live("Already-open beginTask stays on page, Review and Confirm is Routine, unconfirmed review page never falsely settles, and incompatible step ops refuse without pausing", () => effect {
-  let stage: "home" | "checkout" | "review" | "loginRedirect" | "confirmed" = "home"
+  let stage: "home" | "checkout" | "review" | "loginRedirect" | "wizardStep" | "confirmed" = "home"
   let domRevision = 1
   const executed: PageActionCommand[] = []
   const baseOrigin = "https://127.0.0.1:57314"
   const urlFor = () => stage === "home"
-    ? `${baseOrigin}/portal/#/home`
+    ? `${baseOrigin}/portal/?product_list_order=price#/home`
     : stage === "checkout"
       ? `${baseOrigin}/checkout`
       : stage === "review"
         ? `${baseOrigin}/checkout/review`
         : stage === "loginRedirect"
           ? `${baseOrigin}/customer/account/login/`
-          : `${baseOrigin}/checkout/confirmed`
+          : stage === "wizardStep"
+            ? `${baseOrigin}/membership/cancel/step-1`
+            : `${baseOrigin}/checkout/confirmed`
   const currentObservation = () => Schema.decodeUnknownSync(LinkObservation)({
     documentId: `doc-${stage}`,
     frameScope: "main",
@@ -953,7 +955,7 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
       url: urlFor(),
       complete: true,
       readyState: "complete",
-      title: stage === "confirmed" ? "Payment Confirmed" : stage === "loginRedirect" ? "Customer Login" : "Utility Portal",
+      title: stage === "confirmed" ? "Payment Confirmed" : stage === "loginRedirect" ? "Customer Login" : stage === "wizardStep" ? "Cancel Membership" : "Utility Portal",
       text: stage === "home"
         ? "HOME\nTotal due $84.32\nMake A Payment"
         : stage === "checkout"
@@ -962,7 +964,9 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
             ? "Review and Confirm\n2026-10-1048\nPayment: $84.32 · Fee: $0.00 · Total: $84.32\nReceipt Email: alex@example.test"
             : stage === "loginRedirect"
               ? "Customer Login\nRegistered Customers\nSign in to continue."
-              : "Payment Confirmed\nPayment receipt #CONF-2026-4410\nAmount: $84.32",
+              : stage === "wizardStep"
+                ? "Step 1 of 4 · Before You Go\nNeed a Break? Pause Instead of Losing Your Watchlist!"
+                : "Payment Confirmed\nPayment receipt #CONF-2026-4410\nAmount: $84.32",
       domRevision,
       blockers: stage === "home"
         ? [{ kind: "cookie-consent", covers: "partial", text: "We use cookies", ref: "e-accept-cookies" }]
@@ -977,7 +981,9 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
               ? "Review and Confirm"
               : stage === "loginRedirect"
                 ? "Customer Login"
-                : "Payment Confirmed",
+                : stage === "wizardStep"
+                  ? "Before You Go"
+                  : "Payment Confirmed",
         cards: stage === "confirmed"
           ? [{ regionId: "c-done", heading: "Payment Confirmed", textLines: ["Payment receipt #CONF-2026-4410"], badges: [], actionRefs: [] }]
           : [],
@@ -990,16 +996,25 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
             { id: "e-scroll", tag: "html", role: null, label: "Page", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "html", consequence: "observe", scroll: { x: 0, y: 0, minX: 0, maxX: 0, maxY: 400, width: 1280, height: 478, document: true }, scrollOnly: true },
             { id: "e-accept-cookies", tag: "button", role: "button", label: "Accept all cookies", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#accept-cookies", consequence: "commit" },
             { id: "e-search-inv", tag: "button", role: "button", label: "Search Invoices", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#search-inv", consequence: "commit" },
+            { id: "e-apply-sort", tag: "button", role: "button", label: "Apply Sort", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#apply-sort", consequence: "navigate" },
+            { id: "e-apply-sort-commit", tag: "button", role: "button", label: "Apply Sort", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#apply-sort-commit", consequence: "commit" },
             { id: "e-sms-opt", tag: "input", type: "checkbox", role: "checkbox", label: "Send SMS reminder", href: null, checked: false, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#sms-opt", consequence: "commit" },
+            { id: "e-search-box", tag: "input", type: "search", role: "searchbox", label: "Search store", value: "Tide PODS", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#search-box", consequence: "stage" },
             { id: "e-pay-link", tag: "a", role: null, label: "Make A Payment", href: `${baseOrigin}/checkout`, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "main a.pay", consequence: "navigate" },
           ]
         : stage === "checkout"
           ? [
               { id: "e-method", tag: "select", role: "combobox", label: "Payment Method", href: null, inViewport: true, disabled: false, sensitive: null, form: { index: 0, name: "pay" }, targetSelector: "#methodId", consequence: "stage", options: [{ label: "New checking account", value: "", disabled: false, selected: true }, { label: "Checking ending 1048", value: "m1", disabled: false, selected: false }] },
+              { id: "e-deductible", tag: "select", role: "combobox", label: "Deductible", href: null, inViewport: true, disabled: false, sensitive: null, form: { index: 0, name: "pay" }, targetSelector: "#deductible", consequence: "stage", options: [{ label: "$500 Deductible — $1620.00/yr", value: "500", disabled: false, selected: true }, { label: "$1,000 Deductible — $1380.00/yr", value: "1000", disabled: false, selected: false }] },
               { id: "e-routing", tag: "input", type: "text", role: "textbox", label: "Routing number", href: null, inViewport: true, disabled: false, sensitive: "bank-account", form: { index: 0, name: "pay" }, targetSelector: "#routing", consequence: "person_only" },
-              { id: "e-review-btn", tag: "button", type: "submit", submits: true, role: "button", label: "Review and Confirm", href: null, inViewport: true, disabled: false, sensitive: null, form: { index: 0, name: "pay" }, targetSelector: "#review-btn", consequence: "commit" },
+              { id: "e-opt-card", tag: "input", type: "text", role: "textbox", label: "Card Number (only if paying by Card)", href: null, inViewport: true, disabled: false, sensitive: "payment-card", form: { index: 1, name: "echeck" }, targetSelector: "#opt-card", consequence: "person_only" },
+              { id: "e-filled-routing", tag: "input", type: "text", role: "textbox", label: "Bank Routing Number", href: null, inViewport: true, disabled: false, sensitive: "bank-account", hasInput: true, edited: true, form: { index: 1, name: "echeck" }, targetSelector: "#filled-routing", consequence: "person_only" },
+              { id: "e-echeck-continue", tag: "button", type: "submit", submits: true, role: "button", label: "Continue to Review", href: null, inViewport: true, disabled: false, sensitive: null, form: { index: 1, name: "echeck" }, targetSelector: "#echeck-continue", consequence: "navigate" },
+              { id: "e-review-btn", tag: "button", type: "submit", submits: true, role: "button", label: "Review and Confirm", href: null, inViewport: true, disabled: false, sensitive: null, form: { index: 0, name: "pay" }, targetSelector: "#review-btn", consequence: "navigate" },
+              { id: "e-review-commit-btn", tag: "button", type: "submit", submits: true, role: "button", label: "Review and Confirm", href: null, inViewport: true, disabled: false, sensitive: null, form: { index: 0, name: "pay" }, targetSelector: "#review-commit-btn", consequence: "commit" },
               { id: "e-confirm-step", tag: "button", role: "button", label: "Confirm Step", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#confirm-step", consequence: "commit" },
               { id: "e-auth-gate", tag: "button", role: "button", label: "Confirm Wishlist", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#confirm-wish", consequence: "commit" },
+              { id: "e-cancel-membership", tag: "button", role: "button", label: "Cancel Membership", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#cancel-membership", consequence: "commit" },
             ]
           : stage === "review"
             ? [
@@ -1009,7 +1024,12 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
               ? [
                   { id: "e-login-pw", tag: "input", type: "password", label: "Password", href: null, inViewport: true, disabled: false, sensitive: "password", form: { index: 0, name: "login" }, targetSelector: "#login-pw", consequence: "person_only" },
                 ]
-              : [],
+              : stage === "wizardStep"
+                ? [
+                    { id: "e-continue-cancel", tag: "button", role: "button", label: "Continue to cancel", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#continue-cancel", consequence: "navigate" },
+                    { id: "e-continue-final", tag: "button", role: "button", label: "Continue to Final Confirmation", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#continue-final", consequence: "navigate" },
+                  ]
+                : [],
     },
   })
   const fakePage = stubNativePage(
@@ -1020,6 +1040,7 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
       if (command.nodeId === "e-pay-link") stage = "checkout"
       else if (command.nodeId === "e-review-btn" || command.nodeId === "e-confirm-step") stage = "review"
       else if (command.nodeId === "e-auth-gate") stage = "loginRedirect"
+      else if (command.nodeId === "e-cancel-membership") stage = "wizardStep"
       else if (command.nodeId === "e-submit-pay") stage = "confirmed"
       return { documentId: `doc-${stage}`, frameScope: "main", result: { dispatched: true, completed: true, requiresReadback: true, domRevision } }
     },
@@ -1062,15 +1083,24 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
   let finalAfterDraftRef = ""
   let loginRedirectStage = ""
   let loginRedirectResult = ""
+  let wizardStage = ""
+  let wizardResult = ""
+  let wizardContinueConsequence: string | undefined = undefined
+  let wizardFinalContinueConsequence: string | undefined = undefined
   let begunPortless = false
   let keptUrl = ""
   let idempotentBegin = false
   let formatsRoles = false
+  let includesQueryInLocation = false
   let cookieOverlayIgnoresAccept = false
   let searchInvoicesConsequence: string | undefined = undefined
+  let applySortConsequence: string | undefined = undefined
+  let applySortCommitConsequence: string | undefined = undefined
   let commitCheckboxConsequence: string | undefined = undefined
+  let reviewCommitBtnConsequence: string | undefined = undefined
   let dismissAcceptCookiesKind = ""
   let fillLinkKind = ""
+  let duplicateFillKind = ""
   let clickScrollKind = ""
   let selectLinkKind = ""
   let phaseAfterRefusals = ""
@@ -1082,6 +1112,12 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
   let toCheckoutKind = ""
   let checkoutSavedMethodHint = false
   let routingStaysPersonOnly = false
+  let optCardStaysPersonOnly = false
+  let echeckContinueConsequence: string | undefined = undefined
+  let fuzzySelectKind = ""
+  let fuzzySelectText: string | undefined = undefined
+  let invalidSelectKind = ""
+  let phaseAfterInvalidSelect = ""
   let reviewBtnConsequence: string | undefined = undefined
   let toReviewKind = ""
   let submitBtnConsequence: string | undefined = undefined
@@ -1092,7 +1128,7 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
   let finalRef = ""
 
   provide walkthroughLayer(fakePage) {
-    const { desk, guide } = try openWalkthroughTab(`${baseOrigin}/portal/#/home`, false, true)
+    const { desk, guide } = try openWalkthroughTab(`${baseOrigin}/portal/?product_list_order=price#/home`, false, true)
     const homeWs = try desk.get()
     blocksRemoteNav = isBlockedLoopbackNavigation("https://www.biller.example/pay", homeWs)
     blocksPortlessNav = isBlockedLoopbackNavigation("https://127.0.0.1/pay", homeWs)
@@ -1104,12 +1140,16 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
     const homeSummary = try guide.currentSummary()
     const homeLines = homeSummary ? formatRedactedPageLines(homeSummary).join("\n") : ""
     formatsRoles = homeLines.includes("[e-scroll] scroll-region “Page”") && homeLines.includes("[e-pay-link] link “Make A Payment”")
+    includesQueryInLocation = homeLines.includes("Page location: /portal/?product_list_order=price#/home.")
     cookieOverlayIgnoresAccept = !homeLines.includes("[dismiss: e-accept-cookies]") && homeLines.includes("non-blocking")
     searchInvoicesConsequence = homeSummary?.targets.find((item) => item.id === "e-search-inv")?.consequence
+    applySortConsequence = homeSummary?.targets.find((item) => item.id === "e-apply-sort")?.consequence
+    applySortCommitConsequence = homeSummary?.targets.find((item) => item.id === "e-apply-sort-commit")?.consequence
     commitCheckboxConsequence = homeSummary?.targets.find((item) => item.id === "e-sms-opt")?.consequence
 
     dismissAcceptCookiesKind = (try guide.dismissBlocker("e-accept-cookies")).kind
     fillLinkKind = (try guide.step({ operation: "fill", target: "e-pay-link", value: "84.32" })).kind
+    duplicateFillKind = (try guide.step({ operation: "fill", target: "e-search-box", value: "Tide PODS" })).kind
     clickScrollKind = (try guide.step({ operation: "click", target: "e-scroll" })).kind
     selectLinkKind = (try guide.step({ operation: "select", target: "e-pay-link", option: "Checking" })).kind
     phaseAfterRefusals = (try desk.get()).execution.phase
@@ -1135,7 +1175,16 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
       checkoutLines.includes("saved payment method selector is available") &&
       !checkoutLines.includes("password or one-time verification code")
     routingStaysPersonOnly = checkoutSummary?.targets.find((item) => item.id === "e-routing")?.consequence === "PersonOnly"
+    optCardStaysPersonOnly = checkoutSummary?.targets.find((item) => item.id === "e-opt-card")?.consequence === "PersonOnly"
+    echeckContinueConsequence = checkoutSummary?.targets.find((item) => item.id === "e-echeck-continue")?.consequence
     reviewBtnConsequence = checkoutSummary?.targets.find((item) => item.id === "e-review-btn")?.consequence
+    reviewCommitBtnConsequence = checkoutSummary?.targets.find((item) => item.id === "e-review-commit-btn")?.consequence
+    const fuzzySelect = try guide.step({ operation: "select", target: "e-deductible", option: "$1,000 Deductible — $1,380.00/yr (or $115.00/mo)" })
+    fuzzySelectKind = fuzzySelect.kind
+    const lastSelectCmd = executed.at(-1)
+    fuzzySelectText = lastSelectCmd && "text" in lastSelectCmd ? lastSelectCmd.text : undefined
+    invalidSelectKind = (try guide.step({ operation: "select", target: "e-deductible", option: "$9,999 Deductible" })).kind
+    phaseAfterInvalidSelect = (try desk.get()).execution.phase
     toReviewKind = (try guide.step({ operation: "click", target: "e-review-btn" })).kind
     const reviewSummary = try guide.currentSummary()
     submitBtnConsequence = reviewSummary?.targets.find((item) => item.id === "e-submit-pay")?.consequence
@@ -1217,6 +1266,29 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
     loginRedirectResult = afterAuthWs.commitment.result
   }
 
+  stage = "checkout"
+  domRevision += 1
+  provide walkthroughLayer(fakePage) {
+    const { desk: wizardDesk, guide: wizardGuide } = try openWalkthroughTab(`${baseOrigin}/checkout`, false, true)
+    try wizardGuide.begin({ kind: "WebWalkthrough", goal: "Cancel membership", owner: "owner-1", account: "acct-1" })
+    const cancelReview = buildWalkthroughReview({
+      workspace: try wizardDesk.get(),
+      summaryPage: try wizardGuide.currentSummary(),
+      owner: "owner-1",
+      summary: "Cancel Membership",
+      target: "e-cancel-membership",
+    })
+    if (cancelReview !== undefined && (try wizardGuide.stageCommitment(cancelReview))) {
+      try wizardGuide.approveCommitment()
+    }
+    const afterWizardWs = try wizardDesk.get()
+    const wizardSummary = try wizardGuide.currentSummary()
+    wizardStage = afterWizardWs.commitment.stage
+    wizardResult = afterWizardWs.commitment.result
+    wizardContinueConsequence = wizardSummary?.targets.find((item) => item.id === "e-continue-cancel")?.consequence
+    wizardFinalContinueConsequence = wizardSummary?.targets.find((item) => item.id === "e-continue-final")?.consequence
+  }
+
   try Effect.try(() => assert.deepStrictEqual({
     portlessOpens: portless.some(opensWebsite),
     portlessKeepsStep: portless.length === 2,
@@ -1232,11 +1304,15 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
     keptUrl,
     idempotentBegin,
     formatsRoles,
+    includesQueryInLocation,
     cookieOverlayIgnoresAccept,
     searchInvoicesConsequence,
+    applySortConsequence,
+    applySortCommitConsequence,
     commitCheckboxConsequence,
     dismissAcceptCookiesKind,
     fillLinkKind,
+    duplicateFillKind,
     clickScrollKind,
     selectLinkKind,
     phaseAfterRefusals,
@@ -1245,7 +1321,14 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
     toCheckoutKind,
     checkoutSavedMethodHint,
     routingStaysPersonOnly,
+    optCardStaysPersonOnly,
+    echeckContinueConsequence,
+    fuzzySelectKind,
+    fuzzySelectText,
+    invalidSelectKind,
+    phaseAfterInvalidSelect,
     reviewBtnConsequence,
+    reviewCommitBtnConsequence,
     premStaged,
     premApproved,
     premStageAfterReview,
@@ -1257,6 +1340,10 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
     finalAfterDraftRef,
     loginRedirectStage,
     loginRedirectResult,
+    wizardStage,
+    wizardResult,
+    wizardContinueConsequence,
+    wizardFinalContinueConsequence,
     toReviewKind,
     submitBtnConsequence,
     staged,
@@ -1276,14 +1363,18 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
     blocksPortlessNav: true,
     allowsOtherLocalPortNav: true,
     begunPortless: true,
-    keptUrl: `${baseOrigin}/portal/#/home`,
+    keptUrl: `${baseOrigin}/portal/?product_list_order=price#/home`,
     idempotentBegin: true,
     formatsRoles: true,
+    includesQueryInLocation: true,
     cookieOverlayIgnoresAccept: true,
-    searchInvoicesConsequence: "Routine",
+    searchInvoicesConsequence: "PersonOnly",
+    applySortConsequence: "Routine",
+    applySortCommitConsequence: "PersonOnly",
     commitCheckboxConsequence: "PersonOnly",
     dismissAcceptCookiesKind: "Refused",
     fillLinkKind: "Refused",
+    duplicateFillKind: "Refused",
     clickScrollKind: "Refused",
     selectLinkKind: "Refused",
     phaseAfterRefusals: "Observed",
@@ -1292,7 +1383,14 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
     toCheckoutKind: "Applied",
     checkoutSavedMethodHint: true,
     routingStaysPersonOnly: true,
+    optCardStaysPersonOnly: true,
+    echeckContinueConsequence: "Routine",
+    fuzzySelectKind: "Applied",
+    fuzzySelectText: "$1,000 Deductible — $1380.00/yr",
+    invalidSelectKind: "Refused",
+    phaseAfterInvalidSelect: "Observed",
     reviewBtnConsequence: "Routine",
+    reviewCommitBtnConsequence: "PersonOnly",
     premStaged: true,
     premApproved: true,
     premStageAfterReview: "Draft",
@@ -1304,6 +1402,10 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
     finalAfterDraftRef: "CONF-2026-4410",
     loginRedirectStage: "Draft",
     loginRedirectResult: "NotSubmitted",
+    wizardStage: "Draft",
+    wizardResult: "NotSubmitted",
+    wizardContinueConsequence: "Routine",
+    wizardFinalContinueConsequence: "Routine",
     toReviewKind: "Applied",
     submitBtnConsequence: "Commit",
     staged: true,
