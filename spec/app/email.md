@@ -1494,3 +1494,11 @@ pure val weight_closeEmptyComposer = 6
 pure val weight_attachAsset = 4
 pure val weight_removeAsset = 10
 ```
+
+### Grace's routed mail actions bind only admitted mailbox steps
+
+```quint
+import agentAction.* from "../kinds/agentAction"
+pure val assistMailAction: AgentAction = { name: "assistMail", machine: reflected, does: "assistMail", as: senderName(MailAssistant), irreversible: false }
+pure val chooseFolderAction: AgentAction = { name: "chooseFolder", machine: reflected, does: "chooseFolder", as: senderName(MailUser), irreversible: false }
+```

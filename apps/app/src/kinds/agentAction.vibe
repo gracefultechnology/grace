@@ -1,23 +1,39 @@
-// spec/app/workspace.md, "Workspace reply actions drive person-admitted workspace steps"
-import type { Bound } from "../../gen/_machine.ts"
+// spec/kinds/agentAction.md, "Every agent action's sender is admitted by its transition's guard"; spec/app/workspace.md, "Workspace reply actions drive person-admitted workspace steps"
+import type { Accepted, Bound, Sender } from "../../gen/_machine.ts"
 
-export interface AgentActionSpec {
+interface AgentActionInstance {
   readonly name: string
   readonly does: string
   readonly as: string
+  readonly irreversible: boolean
   readonly machine: { readonly spec: string }
 }
 
-type EventOf<I extends AgentActionSpec, Ev extends { readonly type: string }> = Extract<Ev, { readonly type: I["does"] }>
+type Sends<I extends AgentActionInstance, Ev extends { readonly type: string }> = Extract<Ev, { readonly type: I["does"] }>
+
+export function dispatchAgentAction<
+  I extends AgentActionInstance,
+  Ev extends { readonly type: string },
+  Proof extends Accepted<I["machine"]["spec"], Sends<I, Ev>>,
+  Failure,
+  Needs,
+>(
+  _bound: Bound<I, undefined, Ev, I["machine"]["spec"]>,
+  event: Sends<I, Ev>,
+  by: Sender<I["as"]>,
+  send: (event: Sends<I, Ev>, by: Sender<I["as"]>) => Proof!Failure!Needs,
+): Proof!Failure!Needs {
+  return send(event, by)
+}
 
 export function workspaceStep<
-  I extends AgentActionSpec,
+  I extends AgentActionInstance,
   In,
   Ev extends { readonly type: string },
 >(
   bound: Bound<I, In, Ev, I["machine"]["spec"]>,
-  build: (type: I["does"]) => EventOf<I, Ev>,
-): { readonly event: EventOf<I, Ev>; readonly by: I["as"] } {
+  build: (type: I["does"]) => Sends<I, Ev>,
+): { readonly event: Sends<I, Ev>; readonly by: I["as"] } {
   const { does, as: by } = bound.instance
   return { event: build(does), by }
 }

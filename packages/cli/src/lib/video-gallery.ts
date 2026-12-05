@@ -1,5 +1,6 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import type { WebArenaGradeFields } from "./app-sim-capture.ts";
 import { SHOWCASE_CATEGORY_ORDER, type ShowcaseCategory } from "./billworld-catalog.ts";
 
 export type ShowcaseGradeStatus = "pass" | "captcha_halt" | "fail";
@@ -28,7 +29,7 @@ export type ShowcaseTraceStep = {
   readonly totalTokens?: number;
 };
 
-export type ShowcaseVideoEntry = {
+export type ShowcaseVideoEntry = WebArenaGradeFields & {
   readonly id: string;
   readonly siteId: string;
   readonly siteName: string;

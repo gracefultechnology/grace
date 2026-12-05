@@ -1,9 +1,10 @@
 // spec/app/mailboxes.md, "Story: See all my email in one place"; spec/app/mailboxes.md, "Each account’s state is read from its own mailbox and never stored twice"; spec/app/accounts.md, "Story: Choose what each email brings and take it off the tablet"; spec/app/email.md, "Each search or content read needs current access and the user's choice"; spec/app/email.md, "Selected-message changes update the same canonical record and invalidate stale actions"; spec/app/email.md, "Sending or discarding retires the completed draft revision without hiding newer work"; spec/app/email.md, "Drafts shows the provider's count of saved drafts, whichever folder is open"; spec/app/mailboxes.md, "The Home Email card says No email added yet, Last updated only while it can’t update, or how many are new"
+import type { SentBy } from "../gen/_machine.ts"
 import { sentBy } from "./actors.auth.vibe"
 import { Machine as Accounts, type Account, type Accounts as Registry } from "../gen/app__accounts.effect.vibe"
 import { machine as calendarMachine, Machine as CalendarMachine, parseState as parseCalendar, stored as storedCalendar } from "../gen/app__calendarView.effect.vibe"
-import { encodeStoredState as encodeStoredMail, type Event as MailEvent, hasMessage, initial as initialMail, listingScope, machine as mailMachine, Machine as MailMachine, messageRecord, parseState as parseMail, parseStoredState as parseStoredMail, retainedOnly, stored as storedMail, type Mailbox, type ReadReceipt } from "../gen/app__email.effect.vibe"
-import type { ChangeReceipt } from "../gen/app__emailItem.effect.vibe"
+import { type admits as mailAdmits, encodeStoredState as encodeStoredMail, type Event as MailEvent, hasMessage, initial as initialMail, listingScope, machine as mailMachine, Machine as MailMachine, messageRecord, parseState as parseMail, parseStoredState as parseStoredMail, retainedOnly, stored as storedMail, type Mailbox, type ReadReceipt } from "../gen/app__email.effect.vibe"
+import { validIdentity as validMessageIdentity, validMessageRecord, type ChangeReceipt, type ValidMessageRecord } from "../gen/app__emailItem.effect.vibe"
 import type { SavedFile } from "../gen/app__files.effect.vibe"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { type Attached, Connector, type MailConnection, MailContent, NeedsSignIn, pruneCalendarJournals } from "./connector.vibe"
@@ -339,7 +340,7 @@ export const reading = Layer.effectDiscard(effect {
 
   effect function signedOut(box: MailMachine.Shape, m: Mailbox) {
     box.send({ type: "endConnection", resultStatus: "Expired" }, sentBy("MailConnector")) catch () => undefined
-    const again: MailEvent | undefined = match (m.readKind) {
+    const again: SentBy<MailEvent, typeof mailAdmits, "MailUser"> | undefined = match (m.readKind) {
       when "Search": { type: "readMail", kind: "Search", ref: m.query, approved: true };
       when "OpenMessage": { type: "readMail", kind: "OpenMessage", ref: m.requestedRef, approved: true };
       when "OpenAttachment": undefined;
@@ -424,11 +425,14 @@ export const reading = Layer.effectDiscard(effect {
       next.delete(key)
       return next
     })
-    for (const record of m.messages) {
-      const key = `${record.identity.ref}@${record.revision}`
+    for (const candidate of m.messages) {
+      if (!validMessageRecord(candidate) || !validMessageIdentity(candidate.identity)) continue
+      const record: ValidMessageRecord = candidate
+      const identity = candidate.identity
+      const key = `${identity.ref}@${record.revision}`
       if (record.status !== "ChangePending" || record.pending === "NoMessageChange" || (try Ref.get(sent)).has(key)) continue
       try Ref.update(sent, (all) => new Set(all).add(key))
-      const op = { identity: record.identity, change: record.pending, revision: record.revision, version: shelf.content(id, record.identity.ref)?.version ?? "" }
+      const op = { identity, change: record.pending, revision: record.revision, version: shelf.content(id, identity.ref)?.version ?? "" }
       let completed = false
       const expired = try ensuring(effect {
         const receipt: ChangeReceipt | undefined = mail.change(op) catch (e) => match (e) {

@@ -3371,15 +3371,15 @@ Each workspace action a reply can offer (`open`, `showSetting`, `setTextSize`,
 ```quint
 import agentAction.* from "../kinds/agentAction"
 
-pure val openSurfaceAction: AgentActionBinding = { name: "open", does: "visit", as: senderName(Person), machine: reflected }
-pure val showSettingAction: AgentActionBinding = { name: "showSetting", does: "chooseSettingsPage", as: senderName(Person), machine: reflected }
-pure val setTextSizeAction: AgentActionBinding = { name: "setTextSize", does: "changePreferences", as: senderName(Person), machine: reflected }
-pure val setPaceAction: AgentActionBinding = { name: "setPace", does: "changePreferences", as: senderName(Person), machine: reflected }
-pure val setVolumeAction: AgentActionBinding = { name: "setVolume", does: "changePreferences", as: senderName(Person), machine: reflected }
-pure val setMutedAction: AgentActionBinding = { name: "setMuted", does: "changePreferences", as: senderName(Person), machine: reflected }
-pure val setBrightnessAction: AgentActionBinding = { name: "setBrightness", does: "changePreferences", as: senderName(Person), machine: reflected }
-pure val setVoiceOutputAction: AgentActionBinding = { name: "setVoiceOutput", does: "changePreferences", as: senderName(Person), machine: reflected }
-pure val undoSettingAction: AgentActionBinding = { name: "undoSetting", does: "undoPreferences", as: senderName(Person), machine: reflected }
+pure val openSurfaceAction: AgentAction = { name: "open", machine: reflected, does: "visit", as: senderName(Person), irreversible: false }
+pure val showSettingAction: AgentAction = { name: "showSetting", machine: reflected, does: "chooseSettingsPage", as: senderName(Person), irreversible: false }
+pure val setTextSizeAction: AgentAction = { name: "setTextSize", machine: reflected, does: "changePreferences", as: senderName(Person), irreversible: false }
+pure val setPaceAction: AgentAction = { name: "setPace", machine: reflected, does: "changePreferences", as: senderName(Person), irreversible: false }
+pure val setVolumeAction: AgentAction = { name: "setVolume", machine: reflected, does: "changePreferences", as: senderName(Person), irreversible: false }
+pure val setMutedAction: AgentAction = { name: "setMuted", machine: reflected, does: "changePreferences", as: senderName(Person), irreversible: false }
+pure val setBrightnessAction: AgentAction = { name: "setBrightness", machine: reflected, does: "changePreferences", as: senderName(Person), irreversible: false }
+pure val setVoiceOutputAction: AgentAction = { name: "setVoiceOutput", machine: reflected, does: "changePreferences", as: senderName(Person), irreversible: false }
+pure val undoSettingAction: AgentAction = { name: "undoSetting", machine: reflected, does: "undoPreferences", as: senderName(Person), irreversible: false }
 ```
 
 ## Story: Wait for my answer to a website
@@ -3459,4 +3459,11 @@ pure val eval_witness_sometimesAHeldTaskGoesOnAfterHerAnswer = (
   ("observe", { ...observed, website: { ...X::goodObservation, generation: 2, task: "other", origin: "https://credit.example" } }, Host)
 )
 pure val weight_followWebsite = 8
+```
+
+### Grace's routed workspace actions bind only admitted host steps
+
+```quint
+pure val publishGuidanceAction: AgentAction = { name: "publishGuidance", machine: reflected, does: "publishGuidance", as: senderName(Host), irreversible: false }
+pure val offerReadReviewAction: AgentAction = { name: "offerReadReview", machine: reflected, does: "offerReadReview", as: senderName(Host), irreversible: false }
 ```

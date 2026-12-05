@@ -2,7 +2,7 @@
 import { sentBy } from "../src/actors.auth.vibe";
 import { Effect } from "effect";
 import { act } from "react";
-import { beforeEach, expect, inject, it } from "vitest";
+import { beforeEach, expect, inject, it, onTestFinished } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { type Event as AccountEvent, Machine as AccountsMachine } from "../gen/app__accounts.effect.vibe";
 import { addAccount, goBack, initial } from "../gen/app__accounts.ts";
@@ -11,10 +11,14 @@ import type { Origin } from "../gen/app__request.ts";
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
 import { Agent, type GraceAction } from "../src/agent.vibe";
 import { day, dayOf, midnight } from "../src/calendar.vibe";
+import { resolveApiOrigin } from "../src/graceAccount.vibe";
 import { Instances } from "../src/instances.vibe";
+import { createAppRuntime } from "../src/runtime.ts";
+import type { GraceDesktopHost, PasswordVaultClient, PrivateViewClient } from "../src/surfacePlugin.ts";
+import { askForPrivateSignIn, fakePlugin, foregroundVault } from "./appBrowserHelpers.tsx";
 import { client, otherPassword, script, signIn } from "./cloud.vibe";
 import { androidPagePluginAtItsBoundary, launch } from "./journey.tsx";
-import { actOnScreen, allowOutlook, captureSignedOutChat, connected, mountAccounts } from "./screen.tsx";
+import { actOnScreen, allowOutlook, captureSignedOutChat, connected, mount, mountAccounts } from "./screen.tsx";
 import "../src/main.css";
 
 actOnScreen();
@@ -454,7 +458,7 @@ it('Walkthrough UI approval (spec/app/workspace.md, "Tapping Approve on the revi
       isQuestion: false,
       answers: [],
       actions: [
-        { kind: "beginTask", task: "PayBill", goal: "Pay statement balance" },
+        { kind: "beginTask", task: "PayBill", goal: "Pay statement balance", site: "https://www.portal.example", name: "Portal" },
         { kind: "walkthroughStep", operation: "fill", target: "e-pass", value: "redacted" },
       ],
     }),
@@ -483,9 +487,12 @@ it('Walkthrough UI approval (spec/app/workspace.md, "Tapping Approve on the revi
     }),
   }]), client));
 
+  const navigatesBeforeBegin = surface.called("navigate").length;
   await act(() => ui.getByRole("textbox", { name: "Message to Grace" }).fill("Help me pay my statement balance."));
   await tap(ui.getByRole("button", { name: "Send", exact: true }));
   await expect.element(ui.getByRole("button", { name: "I'm done — continue", exact: true })).toBeVisible();
+  expect(surface.called("navigate").length).toBe(navigatesBeforeBegin);
+  expect(ui.getByText(/Okay, I’m opening/).query()).toBeNull();
 
   stage = "review";
   domRevision += 1;
@@ -593,4 +600,78 @@ it("Grace opens a company's website on her yes, as the prototype shows", async (
 
   await tap(ui.getByRole("button", { name: "Close Grace", exact: true }));
   expect(workspace().taskReading).toBe("");
+});
+
+// spec/app/index.md, "Story: Manage my saved passwords privately"; spec/app/browserControls.md, "Only the person can open a verification app from the current private tab"
+it("Desktop host adapters wire runtime apiOrigin, Passwords vault, and PrivateView email handoff", async () => {
+  const { secret } = await Effect.runPromise(Effect.provide(signIn(cloud), client));
+  const native = fakePlugin(undefined, true);
+  const protects: { view: string; active: boolean }[] = [];
+  const openedApps: string[] = [];
+  const vault: PasswordVaultClient = {
+    status: () => Promise.resolve(foregroundVault),
+    unlock: () => Promise.resolve({ unlockRemainingMs: null }),
+    lock: () => Promise.resolve(),
+    list: () => Promise.resolve([{
+      id: "water-login",
+      label: "Water Utility",
+      username: "pat@example.test",
+      bindings: [{ kind: "web", facet: "https://water.example", display: "water.example" }],
+      updatedAt: 1,
+      revision: 1,
+    }]),
+    anySaved: () => Promise.resolve(true),
+    openEditor: () => Promise.resolve({ status: "cancelled" }),
+    remove: () => Promise.resolve(),
+    reveal: () => Promise.resolve({ hidesAfterMs: 30_000 }),
+    copy: () => Promise.resolve({ clearsAfterMs: 30_000 }),
+    openAutofillSettings: () => Promise.resolve({ destination: "autofill-picker" }),
+  };
+  const privateView: PrivateViewClient = {
+    protect: (input) => {
+      protects.push(input);
+      return Promise.resolve();
+    },
+    openVerificationApp: ({ app }) => {
+      openedApps.push(app);
+      return Promise.resolve();
+    },
+  };
+  const host: GraceDesktopHost = {
+    surface: native.plugin,
+    cloud: { url: cloud, key: secret, apiOrigin: `${cloud}/` },
+    vault,
+    privateView,
+  };
+  Reflect.set(window, "__graceDesktopHost", host);
+  onTestFinished(() => { Reflect.deleteProperty(window, "__graceDesktopHost"); });
+
+  expect(resolveApiOrigin()).toBe(cloud.replace(/\/+$/u, ""));
+
+  const runtime = createAppRuntime(false);
+  await mount(runtime);
+
+  await tap(page.getByRole("button", { name: "More apps", exact: true }));
+  await tap(page.getByRole("button", { name: "More apps", exact: true }));
+  await tap(page.getByRole("button", { name: /^Passwords\b/ }));
+  await expect.element(page.getByRole("button", { name: /Water Utility/ })).toBeVisible();
+  expect(protects).toContainEqual({ view: "vault", active: true });
+
+  await tap(page.getByRole("button", { name: "Close Passwords", exact: true }));
+  await tap(page.getByRole("button", { name: "Internet", exact: true }));
+  await act(() => page.getByRole("textbox", { name: "Address" }).fill("https://water.example/account"));
+  await act(() => userEvent.keyboard("{Enter}"));
+  await expect.poll(() => native.calls("createSurface").length).toBe(1);
+  await native.started("tab-1");
+  await native.report("tab-1", "https://water.example/account", 100);
+  await askForPrivateSignIn(native, "fill my password");
+  await expect.poll(() => native.calls("createSurface").length).toBe(2);
+  await native.started("tab-2", "https://water.example");
+  await native.report("tab-2", "https://water.example", 100, { pageError: null, securityBlocked: false });
+  const signInHelp = page.getByRole("button", { name: "Sign-in help" });
+  await expect.element(signInHelp).toBeVisible();
+  await tap(signInHelp);
+  await tap(page.getByRole("button", { name: "Open email app", exact: true }));
+  await expect.poll(() => openedApps).toEqual(["email"]);
+  await expect.element(page.getByText(/Android received your request/)).toBeVisible();
 });

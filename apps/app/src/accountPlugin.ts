@@ -3,7 +3,7 @@ import { Capacitor, type PluginListenerHandle, registerPlugin } from "@capacitor
 import type { TabletMailAuthority } from "../gen/app__setup.ts";
 import type { TabletGoogleRead } from "./cloudRequests.vibe";
 
-type AccountStatus =
+export type AccountStatus =
   | { kind: "signedIn"; voiceDisclosureScope: string; mailLease?: TabletMailAuthority; mailLeaseUpgrade?: "required" | "signInPending" | "acknowledgmentPending" }
   | { kind: "signedOut"; legacySignInNeedsCleanup?: true };
 
@@ -50,6 +50,8 @@ interface AccountPlugin {
 }
 
 export type AccountBridge = Pick<AccountPlugin, "status" | "accountRequest" | "beginSignIn" | "signInMethods" | "sendSignInCode" | "verifySignInCode" | "cancelSignInCode" | "beginLeaseUpgrade" | "cancelLeaseUpgrade" | "connectGoogle" | "disconnectGoogle" | "readGoogle" | "signOut" | "cleanupLegacySignIn" | "addListener">;
+
+export type AccountClient = AccountBridge & Partial<Omit<AccountPlugin, keyof AccountBridge>>;
 
 export const accountPlugin = Capacitor.isPluginAvailable("GraceAccount") ? registerPlugin<AccountPlugin>("GraceAccount") : undefined;
 

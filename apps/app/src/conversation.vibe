@@ -18,14 +18,14 @@ import { Machine as Setup, webAccountId } from "../gen/app__setup.effect.vibe"
 import { allowsManagedGuidedReading, canConfirmGuidedNameCorrection, guidedDetails, guidedLinkObserved, hasNext, localPasswordCommands, Machine as Workspaces, mayGuideReadLink, needsRecoveredPublicTab, nextOutcome, priorGuidedMail, privateSurfaceActive, publicResultLoad, resumeAvailable, replyControlContext, replyControlsCurrent, usedSource, type Event, type GuidedEvidenceUse, type GuidedMail, type GuidedNameCorrection, type GuidedObservation, type GuidedStep } from "../gen/app__workspace.effect.vibe"
 import { Agent, type GraceAction } from "./agent.vibe"
 import { BrowserGuide } from "./browserGuide.vibe"
-import { accountFetch, apiOrigin, browserSessionScope, nativeBrowserGuideLease } from "./graceAccount.vibe"
+import { accountFetch, browserSessionScope, nativeBrowserGuideLease, resolveApiOrigin } from "./graceAccount.vibe"
 import { CalendarNews } from "./calendar.vibe"
 import { confidentialMail, type Help, helpWith, type Last, looker, privateMessageIndex, render, sendable, type Scene, toldOfAccounts, toldOfCalendar, toldOfMail, vocabulary } from "./context.vibe"
 import { followAccounts, Instances, tablet } from "./instances.vibe"
 import { webView } from "./surfacePlugin.ts"
 import { withhold } from "./private.ts"
 import { Reply, unreadable } from "./reply.schema.ts"
-import { answerOffer, offerOpening, opensWebsite, type HeldOffer, type OfferStep, type OpeningAction } from "./openOffer.ts"
+import { answerOffer, offerOpening, opensWebsite, resolveWorkspaceOpeningActions, type HeldOffer, type OfferStep, type OpeningAction } from "./openOffer.ts"
 import { GuidedRecovery } from "./guidedRecovery.vibe"
 import { ManagedReads, guidedAuthority, guidedOwner, type GuidedAuthority } from "./managedReads.vibe"
 import { comparableName, NativePage, guidedPageState } from "./nativePage.vibe"
@@ -121,7 +121,7 @@ function screened(text: string, answers: readonly string[], actions: readonly Gr
 
 effect function ask(access: ChatAccess, messages: readonly { role: string; content: string }[]) {
   const hosted = "accountId" in access
-  const origin = hosted ? apiOrigin || webView.window.location.origin : access.url
+  const origin = hosted ? resolveApiOrigin() || webView.window.location.origin : access.url
   const request = HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.post(`${origin}/api/v1/chat/completions`), {
     model: hosted ? policy.model : access.model ?? policy.model, messages, reasoning_effort: "none", stream: true, response_format: { type: "json_object" }
   })
@@ -707,6 +707,24 @@ effect function resumeReadPlanFor(
   return (workspace.send({ type: "resumePublicTab", tabRecovery }, sentBy("Person")) catch () => undefined) !== undefined
 }
 
+function withLiveBrowserScreen(
+  messages: readonly { readonly role: string; readonly content: string }[],
+  scene: Scene,
+  rendered: string,
+): readonly { readonly role: string; readonly content: string }[] {
+  if (scene.workspace.device.surface !== "Browser" || scene.pageSummary === undefined || messages.length < 3) {
+    return messages
+  }
+  const lastTurn = messages[messages.length - 1]
+  if (lastTurn.role !== "user") return messages
+  return [
+    ...messages.slice(0, -1),
+    { role: "user", content: `Live browser screen right now (ignore outdated pages or controls from earlier messages and act only on what is shown below):\n${rendered}` },
+    { role: "assistant", content: "Understood, I will act only on the current live browser screen above." },
+    lastTurn,
+  ]
+}
+
 export const conversation = (link: CloudLink | "browser" | undefined) => Layer.effect(Conversation, effect {
   const website = try WebsiteTask
   const workspace = try Workspaces
@@ -771,12 +789,14 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
     const snapshot = try Ref.get(told)
     const news = snapshot.items.map((item) => item.text)
     const help = source.origin === "AskedForHelp" || source.origin === "FromPage" ? "\n" + source.context : ""
-    const system = { role: "system", content: `${character.system}\n\n${noControls}\n\n${vocabulary}\n\n${render(scene, try Clock.currentTimeMillis, try Ref.get(last), news, try managed.guidedSelection()).text}${help}` }
+    const rendered = render(scene, try Clock.currentTimeMillis, try Ref.get(last), news, try managed.guidedSelection()).text
+    const system = { role: "system", content: `${character.system}\n\n${noControls}\n\n${vocabulary}\n\n${rendered}${help}` }
     const { origin } = w.assistant.conversation
     const started = origin === "HerRequest" ? [] : [{ role: "user", content: origin === "AskedForHelp" ? helpAsked : hostStarted }]
+    const messagesToSend = withLiveBrowserScreen([...outgoing, ...started], scene, rendered)
     if (privateSurfaceActive(try workspace.get())) return
     if ("accountId" in access && webAccountId((try setup.get()).graceAccount) !== access.accountId) return
-    const said = Effect.timeout(ask(access, [system, ...outgoing, ...started]), "60 seconds") catch () => undefined
+    const said = Effect.timeout(ask(access, [system, ...messagesToSend]), "60 seconds") catch () => undefined
     if ("accountId" in access && webAccountId((try setup.get()).graceAccount) !== access.accountId) return
     const reply = try decoded(said)
     if (said === undefined || reply === undefined) return try fail(token, w.assistant.workVersion)
@@ -791,29 +811,30 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
     if (privateSurfaceActive(before) || before.assistant.conversation.generation !== token ||
         before.assistant.conversation.turn !== "Thinking") return
     const requested = { ...try request(token, workVersion), authority }
-    const opening = actions.filter(opensWebsite)
+    const resolvedActions = resolveWorkspaceOpeningActions(actions, before)
+    const opening = resolvedActions.filter(opensWebsite)
     if (opening.length > 0 && fromPerson(requested.origin)) {
       try openingOffers.offer(opening[0], token, requested.origin, authority, audible(before.preferences.session))
       try Ref.update(told, ({ next, items }) => ({ next, items: items.filter((item) => item.seq > seen) }))
       return try Ref.set(last, { notDone: [], unread })
     }
-    const offeredRead = actions.some((action) => action.kind === "proposeReadPlan")
-    const unavailableSave = actions.some((action) => action.kind === "proposeReadPlan" && action.steps.includes("SaveMailAppointment")) &&
+    const offeredRead = resolvedActions.some((action) => action.kind === "proposeReadPlan")
+    const unavailableSave = resolvedActions.some((action) => action.kind === "proposeReadPlan" && action.steps.includes("SaveMailAppointment")) &&
       (try managed.ownsSurfaces())
-    const planned = offeredRead && !unavailableSave ? try agent.apply(actions, requested) : undefined
+    const planned = offeredRead && !unavailableSave ? try agent.apply(resolvedActions, requested) : undefined
     const current = try workspace.get()
     const { review } = current
     const offered = planned?.some((result) => result.outcome === "Applied") &&
       current.assistant.workVersion === workVersion && review.generation === token && review.workVersion === workVersion &&
       review.request.owner === guidedOwner(guidedAuthority(try setup.get(), webView.window.location.hash), review.request.steps)
-    const hasWalkthrough = actions.some((action) => walkthroughActionKinds.has(action.kind))
-    const stagesCommitment = actions.some((action) => action.kind === "stageCommitment")
+    const hasWalkthrough = resolvedActions.some((action) => walkthroughActionKinds.has(action.kind))
+    const stagesCommitment = resolvedActions.some((action) => action.kind === "stageCommitment")
     const response = conversationResponse(unavailableSave, offeredRead, offered, hasWalkthrough, text, isQuestion, answers)
     const responded = workspace.send({ type: "interact", input: { tag: "Respond", token, ...response, audible: offeredRead || unavailableSave || stagesCommitment ? false : audible(current.preferences.session) } }, sentBy("Host")) catch () => undefined
     if (responded === undefined) return
     try Ref.update(told, ({ next, items }) => ({ next, items: items.filter((item) => item.seq > seen) }))
     if (unavailableSave) return
-    const applied = planned ?? (try agent.apply(actions, requested))
+    const applied = planned ?? (try agent.apply(resolvedActions, requested))
     if (Option.isSome(walkthrough) && hasWalkthrough && (try workspace.get()).execution.phase === "NeedObservation") try walkthrough.value.observe()
     try Ref.set(last, { notDone: applied.filter((a) => a.outcome !== "Applied"), unread })
   }

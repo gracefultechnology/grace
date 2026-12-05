@@ -103,6 +103,9 @@ export async function createDnsAutoconfigEmulator(
       if (req.method === "GET" && req.pathname === "/resolve") {
         const name = (req.query.name ?? "").toLowerCase();
         const type = (req.query.type ?? "SRV").toUpperCase();
+        const qname = name.endsWith(".") ? name : `${name}.`;
+        const question = [{ name: qname, type: 33 }];
+        const base = { TC: false, RD: true, RA: true, AD: false, CD: false, Question: question };
         if (type === "SRV") {
           const imaps = /^_imaps\._tcp\.(.+)$/.exec(name);
           if (imaps) {
@@ -110,7 +113,8 @@ export async function createDnsAutoconfigEmulator(
             if (cfg) {
               sendJson(res, 200, {
                 Status: 0,
-                Answer: [{ name, type: 33, TTL: 300, data: `10 1 ${String(cfg.imapPort)} ${cfg.imapHost}.` }],
+                ...base,
+                Answer: [{ name: qname, type: 33, TTL: 300, data: `10 1 ${String(cfg.imapPort)} ${cfg.imapHost}.` }],
               });
               return;
             }
@@ -121,13 +125,14 @@ export async function createDnsAutoconfigEmulator(
             if (cfg) {
               sendJson(res, 200, {
                 Status: 0,
-                Answer: [{ name, type: 33, TTL: 300, data: `10 1 ${String(cfg.smtpPort)} ${cfg.smtpHost}.` }],
+                ...base,
+                Answer: [{ name: qname, type: 33, TTL: 300, data: `10 1 ${String(cfg.smtpPort)} ${cfg.smtpHost}.` }],
               });
               return;
             }
           }
         }
-        sendJson(res, 200, { Status: 3, Answer: [] });
+        sendJson(res, 200, { Status: 3, ...base, Answer: [] });
         return;
       }
 
@@ -139,7 +144,7 @@ export async function createDnsAutoconfigEmulator(
             sendJson(res, 404, { error: `No autoconfig for ${domain}` });
             return;
           }
-          sendBytes(res, 200, Buffer.from(buildAutoconfigXml(cfg), "utf8"), "application/xml; charset=utf-8");
+          sendBytes(res, 200, Buffer.from(buildAutoconfigXml(cfg), "utf8"), "text/xml; charset=utf-8");
           return;
         }
       }

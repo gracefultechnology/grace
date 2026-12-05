@@ -1,7 +1,13 @@
 // spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"; spec/app/setup.md, "Story: Read the Google mail and calendar I connected"; spec/app/conversation.md, "Story: Talk with Grace through her cloud voice"; spec/app/accounts.md, "Story: Connect the email I already use"; spec/app/network.md, "Story: Join the network I choose"; spec/app/mailboxes.md, "Story: See all my email in one place"
+import { createHash } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { createEmulatorControlClient, createWavFixture, NAMESPACE_HEADER } from "vibestack/emulate";
-import { computeStripeSignatureHeader, startDevelopEmulators, type DevelopEmulators } from "../index.ts";
+import {
+  computeStripeSignatureHeader,
+  startDevelopEmulators,
+  type DevelopEmulators,
+  type GraceCloudLlmAuditEvent,
+} from "../index.ts";
 
 async function wsRoundTrip(url: string, outbound: string | Uint8Array, expectedMessages = 1): Promise<string[]> {
   return new Promise((resolve, reject) => {
@@ -23,14 +29,71 @@ async function wsRoundTrip(url: string, outbound: string | Uint8Array, expectedM
   });
 }
 
+async function runGraceSpeechExchange(
+  wsUrl: string,
+  token: string,
+  contextId: string,
+  text: string,
+): Promise<{ readonly ready: Record<string, unknown>; readonly binaryFrames: readonly Uint8Array[]; readonly complete: Record<string, unknown> }> {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(wsUrl);
+    ws.binaryType = "arraybuffer";
+    let ready: Record<string, unknown> | undefined;
+    let settled = false;
+    const binaryFrames: Uint8Array[] = [];
+    const seen: Record<string, unknown>[] = [];
+    ws.addEventListener("open", () => {
+      ws.send(JSON.stringify({ t: "hello", token, errorReasons: true, extend: true }));
+    });
+    ws.addEventListener("message", (event) => {
+      if (event.data instanceof ArrayBuffer) {
+        binaryFrames.push(new Uint8Array(event.data));
+        return;
+      }
+      const parsed = JSON.parse(String(event.data)) as Record<string, unknown>;
+      seen.push(parsed);
+      if (parsed.t === "ready") {
+        ready = parsed;
+        ws.send(JSON.stringify({ t: "prepare", id: contextId }));
+        ws.send(JSON.stringify({ t: "tts", id: contextId, text, flush: true }));
+        ws.send(JSON.stringify({ t: "finish", id: contextId }));
+        return;
+      }
+      if (parsed.t === "complete") {
+        settled = true;
+        ws.close();
+        resolve({ ready: ready ?? {}, binaryFrames, complete: parsed });
+      }
+    });
+    ws.addEventListener("close", (event) => {
+      if (!settled) {
+        settled = true;
+        reject(new Error(`Speech WebSocket closed early (${String(event.code)} ${event.reason}); seen=${JSON.stringify(seen)}`));
+      }
+    });
+    ws.addEventListener("error", () => {
+      if (!settled) {
+        settled = true;
+        reject(new Error(`Speech WebSocket failed for ${wsUrl}`));
+      }
+    });
+  });
+}
+
 describe("develop external service and Grace Cloud emulators", () => {
+  const llmAudits: GraceCloudLlmAuditEvent[] = [];
   let emulators: DevelopEmulators;
 
   beforeAll(async () => {
-    emulators = await startDevelopEmulators();
+    emulators = await startDevelopEmulators({
+      onLlmAudit: (event) => {
+        llmAudits.push(event);
+      },
+    });
   });
 
   beforeEach(() => {
+    llmAudits.length = 0;
     emulators.resetAll();
   });
 
@@ -38,7 +101,216 @@ describe("develop external service and Grace Cloud emulators", () => {
     await emulators.stopAll();
   });
 
-  test("Grace Cloud emulator serves auth, OTP inbox, files scope, billing, chat, speech WS, Google proxy, and non-Google providers", async () => {
+  test("external Gmail injection flows over real HTTP through google.ts into grace-cloud.ts arrival, triage, read, attachment sha256, send, and operations", async () => {
+    const cloudBase = emulators.graceCloud.origin;
+    const googleBase = emulators.google.origin;
+    const ns = { [NAMESPACE_HEADER]: "real-gmail-proxy-journey" };
+    const authHeaders = {
+      ...ns,
+      authorization: `Bearer ${emulators.defaultSessionToken}`,
+      "content-type": "application/json",
+    };
+
+    const status = (await (await fetch(`${cloudBase}/api/v1/eliza/google/status`, { headers: authHeaders })).json()) as {
+      readonly accountId: string;
+      readonly connected: boolean;
+      readonly connectionId: string;
+      readonly grantedCapabilities: readonly string[];
+    };
+    expect(status.accountId).toBe(emulators.defaultAccountId);
+    expect(status.connected).toBe(true);
+    expect(status.connectionId).toMatch(/^[0-9a-f-]{36}$/i);
+    expect(status.grantedCapabilities).toEqual(
+      expect.arrayContaining([
+        "google.gmail.triage",
+        "google.gmail.send",
+        "google.gmail.trash",
+        "google.gmail.manage",
+        "google.calendar.read",
+        "google.calendar.write",
+      ]),
+    );
+
+    const accounts = (await (await fetch(`${cloudBase}/api/v1/eliza/google/accounts?side=owner`, { headers: authHeaders })).json()) as readonly {
+      readonly connectionId: string;
+      readonly connected: boolean;
+      readonly identity: { readonly email: string };
+    }[];
+    expect(Array.isArray(accounts)).toBe(true);
+    expect(accounts[0]?.connectionId).toBe(status.connectionId);
+
+    const baselineArrival = (await (
+      await fetch(`${cloudBase}/api/v1/eliza/google/gmail/inbox-v1/arrival?grantId=${encodeURIComponent(status.connectionId)}`, {
+        headers: authHeaders,
+      })
+    ).json()) as { readonly cursor: string; readonly arrived: boolean };
+    expect(baselineArrival.arrived).toBe(false);
+    expect(baselineArrival.cursor.length).toBeGreaterThan(10);
+
+    const pdfBytes = Buffer.from(
+      "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n%%EOF",
+      "utf8",
+    );
+    const injected = (await (
+      await fetch(`${googleBase}/__control/inject`, {
+        method: "POST",
+        headers: { ...ns, "content-type": "application/json" },
+        body: JSON.stringify({
+          to: "mholloway@billworld.test",
+          from: "Chase Bill Pay <alerts@chase-billpay.test>",
+          subject: "Your Chase Bill Pay verification code",
+          text: "Use verification code 842916 to finish signing in.",
+          portalUrl: "https://127.0.0.1:8443/chase-billpay/",
+          attachments: [
+            {
+              filename: "statement.pdf",
+              mimeType: "application/pdf",
+              dataBase64: pdfBytes.toString("base64"),
+            },
+          ],
+        }),
+      })
+    ).json()) as {
+      readonly ok: boolean;
+      readonly id: string;
+      readonly threadId: string;
+      readonly historyId: string;
+      readonly internalDate: string;
+    };
+    expect(injected.ok).toBe(true);
+    expect(injected.historyId).toMatch(/^[1-9]\d*$/);
+    expect(injected.internalDate).toMatch(/^\d+$/);
+
+    const afterArrival = (await (
+      await fetch(
+        `${cloudBase}/api/v1/eliza/google/gmail/inbox-v1/arrival?grantId=${encodeURIComponent(status.connectionId)}&cursor=${encodeURIComponent(baselineArrival.cursor)}`,
+        { headers: authHeaders },
+      )
+    ).json()) as { readonly cursor: string; readonly arrived: boolean };
+    expect(afterArrival.arrived).toBe(true);
+
+    const triage = (await (
+      await fetch(`${cloudBase}/api/v1/eliza/google/gmail/triage?folder=inbox&counts=1&grantId=${encodeURIComponent(status.connectionId)}`, {
+        headers: authHeaders,
+      })
+    ).json()) as {
+      readonly accountId: string;
+      readonly folder: string;
+      readonly counts: { readonly inboxUnread: number; readonly drafts: number };
+      readonly messages: readonly { readonly externalId: string; readonly subject: string; readonly metadata: { readonly historyId: string } }[];
+    };
+    expect(triage.accountId).toBe(emulators.defaultAccountId);
+    expect(triage.folder).toBe("inbox");
+    expect(triage.counts.inboxUnread).toBeGreaterThanOrEqual(2);
+    expect(triage.messages.some((m) => m.externalId === injected.id)).toBe(true);
+
+    const readRes = (await (
+      await fetch(`${cloudBase}/api/v1/eliza/google/gmail/read?messageId=${encodeURIComponent(injected.id)}&grantId=${encodeURIComponent(status.connectionId)}`, {
+        headers: authHeaders,
+      })
+    ).json()) as {
+      readonly accountId: string;
+      readonly historyId: string;
+      readonly bodyText: string;
+      readonly bodyTextAvailable: boolean;
+      readonly reply: { readonly recipient: string; readonly subject: string } | null;
+      readonly attachments: readonly { readonly partId: string; readonly name: string; readonly filename: string; readonly size: number; readonly supported: boolean }[];
+    };
+    expect(readRes.accountId).toBe(emulators.defaultAccountId);
+    expect(readRes.historyId).toBe(injected.historyId);
+    expect(readRes.bodyTextAvailable).toBe(true);
+    expect(readRes.bodyText).toContain("842916");
+    expect(readRes.bodyText).toContain("https://127.0.0.1:8443/chase-billpay/");
+    expect(readRes.reply?.recipient).toBe("alerts@chase-billpay.test");
+    expect(readRes.attachments[0]).toMatchObject({
+      partId: "2",
+      name: "statement.pdf",
+      filename: "statement.pdf",
+      size: pdfBytes.byteLength,
+      supported: true,
+    });
+
+    const attReceipt = (await (
+      await fetch(
+        `${cloudBase}/api/v1/eliza/google/gmail/attachment?messageId=${encodeURIComponent(injected.id)}&partId=2&historyId=${encodeURIComponent(injected.historyId)}&grantId=${encodeURIComponent(status.connectionId)}`,
+        { headers: authHeaders },
+      )
+    ).json()) as {
+      readonly version: number;
+      readonly accountId: string;
+      readonly size: number;
+      readonly supported: boolean;
+      readonly dataBase64: string;
+      readonly sha256: string;
+    };
+    expect(attReceipt.version).toBe(1);
+    expect(attReceipt.accountId).toBe(emulators.defaultAccountId);
+    expect(attReceipt.supported).toBe(true);
+    expect(attReceipt.size).toBe(pdfBytes.byteLength);
+    expect(Buffer.from(attReceipt.dataBase64, "base64").equals(pdfBytes)).toBe(true);
+    expect(attReceipt.sha256).toBe(createHash("sha256").update(pdfBytes).digest("hex"));
+
+    const sendRes = (await (
+      await fetch(`${cloudBase}/api/v1/eliza/google/gmail/send`, {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({
+          accountId: emulators.defaultAccountId,
+          grantId: status.connectionId,
+          operationId: "00000000-0000-4000-8000-000000000099",
+          recipient: "alerts@chase-billpay.test",
+          subject: "Re: Your Chase Bill Pay verification code",
+          text: "Thank you, confirmed.",
+          replyTo: injected.id,
+        }),
+      })
+    ).json()) as { readonly accountId: string; readonly operationId: string; readonly messageId: string; readonly threadId: string };
+    expect(sendRes.accountId).toBe(emulators.defaultAccountId);
+    expect(sendRes.threadId).toBe(injected.threadId);
+
+    const threadRes = (await (
+      await fetch(`${cloudBase}/api/v1/eliza/google/gmail/inbox-v1/thread?threadId=${encodeURIComponent(injected.threadId)}&grantId=${encodeURIComponent(status.connectionId)}`, {
+        headers: authHeaders,
+      })
+    ).json()) as { readonly total: number; readonly messages: readonly unknown[] };
+    expect(threadRes.total).toBe(2);
+
+    const prepOp = (await (
+      await fetch(`${cloudBase}/api/v1/eliza/google/gmail/inbox-v1/operations`, {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({
+          grantId: status.connectionId,
+          requestId: "00000000-0000-4000-8000-000000000111",
+          proposal: { kind: "mark-read", messageId: injected.id, expectedHistoryId: injected.historyId },
+        }),
+      })
+    ).json()) as { readonly receipt: { readonly reviewDigest: string; readonly state: string } };
+    expect(prepOp.receipt.state).toBe("prepared");
+
+    const dispOp = (await (
+      await fetch(`${cloudBase}/api/v1/eliza/google/gmail/inbox-v1/operations/00000000-0000-4000-8000-000000000111/dispatch`, {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({
+          grantId: status.connectionId,
+          reviewDigest: prepOp.receipt.reviewDigest,
+          proposal: { kind: "mark-read", messageId: injected.id, expectedHistoryId: injected.historyId },
+        }),
+      })
+    ).json()) as { readonly receipt: { readonly state: string; readonly providerResult: { readonly unread: boolean } } };
+    expect(dispOp.receipt.state).toBe("succeeded");
+    expect(dispOp.receipt.providerResult.unread).toBe(false);
+
+    const googleControl = createEmulatorControlClient(googleBase, "real-gmail-proxy-journey");
+    const googleRequests = await googleControl.requests();
+    expect(googleRequests.some((r) => r.path === "/gmail/v1/users/me/profile")).toBe(true);
+    expect(googleRequests.some((r) => r.path === "/gmail/v1/users/me/history")).toBe(true);
+    expect(googleRequests.some((r) => r.path === "/gmail/v1/users/me/messages/send")).toBe(true);
+    expect(googleRequests.some((r) => r.path.includes("/attachments/"))).toBe(true);
+  });
+
+  test("Grace Cloud emulator matches apps/app schemas for auth, billing, OAuth initiate, decisions, LLM SSE audit, binary speech relay, and non-Google providers", async () => {
     const base = emulators.graceCloud.origin;
     const ns = { [NAMESPACE_HEADER]: "grace-cloud-journey" };
 
@@ -46,9 +318,17 @@ describe("develop external service and Grace Cloud emulators", () => {
     expect(health.status).toBe(200);
     expect(await health.json()).toMatchObject({ ok: true });
 
-    const assetlinks = await fetch(`${base}/.well-known/assetlinks.json`, { headers: ns });
-    expect(assetlinks.status).toBe(200);
-    expect(Array.isArray(await assetlinks.json())).toBe(true);
+    const providers = (await (await fetch(`${base}/api/auth/providers`, { headers: ns })).json()) as {
+      readonly google: boolean;
+      readonly email: boolean;
+      readonly sms: boolean;
+    };
+    expect(providers).toEqual({ google: true, email: true, sms: false });
+
+    const signedOut = (await (await fetch(`${base}/api/auth/session`, { headers: ns })).json()) as {
+      readonly account: unknown;
+    };
+    expect(signedOut.account).toBeNull();
 
     const sendOtp = await fetch(`${base}/api/auth/email/send`, {
       method: "POST",
@@ -62,94 +342,183 @@ describe("develop external service and Grace Cloud emulators", () => {
     };
     expect(inbox.codes.length).toBeGreaterThan(0);
 
-    const verify = await fetch(`${base}/api/auth/email/verify`, {
+    const verifyRes = await fetch(`${base}/api/auth/email/verify`, {
       method: "POST",
       headers: { ...ns, "content-type": "application/json" },
       body: JSON.stringify({ email: "margaret@example.invalid", code: inbox.codes[0] }),
     });
-    expect(verify.status).toBe(200);
-    const verified = (await verify.json()) as { readonly token: string; readonly accountId: string };
+    expect(verifyRes.status).toBe(200);
+    const setCookie = verifyRes.headers.get("set-cookie") ?? "";
+    const verified = (await verifyRes.json()) as { readonly token: string; readonly accountId: string };
     expect(verified.token).toMatch(/^eliza_session_/);
+
+    const cookieHeader = setCookie.split(";")[0] ?? "";
+    const cookieSession = (await (
+      await fetch(`${base}/api/auth/session`, { headers: { ...ns, cookie: cookieHeader } })
+    ).json()) as { readonly account: { readonly id: string; readonly email: string; readonly name: string } | null };
+    expect(cookieSession.account).toMatchObject({ id: verified.accountId, email: "margaret@example.invalid" });
 
     const authHeaders = { ...ns, authorization: `Bearer ${verified.token}`, "content-type": "application/json" };
 
-    const userRes = await fetch(`${base}/api/v1/user`, { headers: authHeaders });
-    expect(userRes.status).toBe(200);
-    expect(await userRes.json()).toMatchObject({ accountId: verified.accountId, email: "margaret@example.invalid" });
-
-    const scopeRes = await fetch(`${base}/api/product/files/scope`, { headers: authHeaders });
-    expect(scopeRes.status).toBe(200);
-    expect(await scopeRes.json()).toMatchObject({ accountId: verified.accountId });
-
-    const checkout = await fetch(`${base}/api/v1/subscriptions/checkout`, { method: "POST", headers: authHeaders, body: "{}" });
-    expect(checkout.status).toBe(200);
-    const limits = (await (await fetch(`${base}/api/v1/billing/limits`, { headers: authHeaders })).json()) as { readonly plan: string };
-    expect(limits.plan).toBe("plus_monthly");
-
-    const chat = (await (
-      await fetch(`${base}/api/v1/chat/completions`, {
+    const deviceAuth = (await (
+      await fetch(`${base}/api/auth/device/authorize`, {
         method: "POST",
         headers: authHeaders,
-        body: JSON.stringify({ model: "qwen-3.8-27b", messages: [{ role: "user", content: "Check my inbox" }] }),
+        body: JSON.stringify({ challenge: "c".repeat(43), state: "s".repeat(43), expectedAccountId: verified.accountId }),
       })
-    ).json()) as { readonly choices: readonly { readonly message: { readonly content: string } }[] };
-    expect(chat.choices[0]?.message.content).toContain("Check my inbox");
+    ).json()) as { readonly redirectUrl: string };
+    const deviceUrl = new URL(deviceAuth.redirectUrl);
+    expect(deviceUrl.pathname).toBe("/android/auth/callback");
+    expect(deviceUrl.searchParams.get("code")).toMatch(/^[a-f0-9]{64}$/);
 
-    const consent = await fetch(`${base}/api/v1/voice/speech/consent`, {
+    const plans = (await (await fetch(`${base}/api/v1/subscriptions/plans`, { headers: authHeaders })).json()) as {
+      readonly plans: readonly { readonly key: string }[];
+    };
+    expect(plans.plans.some((p) => p.key === "plus_monthly")).toBe(true);
+
+    const checkout = (await (
+      await fetch(`${base}/api/v1/subscriptions/checkout`, { method: "POST", headers: authHeaders, body: "{}" })
+    ).json()) as { readonly status: string; readonly checkoutUrl: string };
+    expect(checkout.status).toBe("open");
+    expect(new URL(checkout.checkoutUrl).origin).toBe("https://checkout.stripe.com");
+
+    const limits = (await (await fetch(`${base}/api/v1/billing/limits`, { headers: authHeaders })).json()) as {
+      readonly plan: string;
+      readonly data: { readonly schemaVersion: number; readonly plan: { readonly key: string; readonly source: string } };
+    };
+    expect(limits.plan).toBe("plus_monthly");
+    expect(limits.data.schemaVersion).toBe(3);
+    expect(limits.data.plan).toMatchObject({ key: "plus_monthly", source: "subscription" });
+
+    const initiate = (await (
+      await fetch(`${base}/api/v1/eliza/google/connect/initiate`, {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({ expectedEmail: "member@gmail.example" }),
+      })
+    ).json()) as { readonly authorizeUrl: string };
+    const authUrl = new URL(initiate.authorizeUrl);
+    expect(authUrl.origin).toBe("https://accounts.google.com");
+    expect(authUrl.pathname).toBe("/o/oauth2/v2/auth");
+
+    const sseChat = await fetch(`${base}/api/v1/chat/completions`, {
       method: "POST",
       headers: authHeaders,
-      body: JSON.stringify({ granted: true }),
+      body: JSON.stringify({
+        model: "qwen-3.8-27b",
+        stream: true,
+        response_format: { type: "json_object" },
+        messages: [
+          { role: "system", content: "You are Grace." },
+          { role: "user", content: "Check my inbox" },
+        ],
+      }),
     });
-    expect(consent.status).toBe(200);
+    expect(sseChat.status).toBe(200);
+    const sseBody = await sseChat.text();
+    expect(sseBody).toContain("data: [DONE]");
+    expect(llmAudits.length).toBe(1);
+    const firstAudit = llmAudits[0];
+    expect(firstAudit).toMatchObject({ streamed: true, bypassed: false, httpStatus: 200 });
+    const parsedReply = JSON.parse(firstAudit?.rawAssistantText ?? "{}") as { readonly text: string; readonly actions: readonly unknown[] };
+    expect(parsedReply.text).toContain("Check my inbox");
+    expect(Array.isArray(parsedReply.actions)).toBe(true);
+
+    const decision = (await (
+      await fetch(`${base}/api/v1/decisions`, {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({
+          kind: "choice",
+          goal: "Open Billing Statement",
+          candidates: [
+            { id: "1", label: "Help Center" },
+            { id: "2", label: "Billing Statement" },
+          ],
+        }),
+      })
+    ).json()) as {
+      readonly status: string;
+      readonly kind: string;
+      readonly choice: string | null;
+      readonly confidence: number;
+      readonly probabilities: Record<string, number>;
+    };
+    expect(decision).toMatchObject({
+      status: "ok",
+      kind: "choice",
+      choice: "2",
+      confidence: 1,
+      probabilities: { "1": 0, "2": 1, none: 0 },
+    });
+
     const speechSession = (await (
-      await fetch(`${base}/api/v1/voice/speech/session`, { method: "POST", headers: authHeaders, body: "{}" })
-    ).json()) as { readonly sessionId: string; readonly wsUrl: string };
-    const wsReplies = await wsRoundTrip(speechSession.wsUrl, JSON.stringify({ type: "speak", text: "Good morning" }), 1);
-    expect(JSON.parse(wsReplies[0] ?? "{}")).toMatchObject({ type: "audio", done: true });
+      await fetch(`${base}/api/v1/voice/speech/session`, {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({ consent: true }),
+      })
+    ).json()) as { readonly version: number; readonly sessionId: string; readonly token: string; readonly wsUrl: string; readonly expiresAt: string };
+    expect(speechSession.version).toBe(1);
+    expect(speechSession.sessionId).toMatch(/^[0-9a-f-]{36}$/i);
+    expect(speechSession.token).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(new URL(speechSession.wsUrl).searchParams.get("sessionId")).toBe(speechSession.sessionId);
 
-    const revokeSpeech = await fetch(`${base}/api/v1/voice/speech/session/${speechSession.sessionId}/revoke`, {
-      method: "POST",
-      headers: authHeaders,
-      body: "{}",
-    });
-    expect(revokeSpeech.status).toBe(200);
+    const speechResult = await runGraceSpeechExchange(speechSession.wsUrl, speechSession.token, "42", "Good morning");
+    expect(speechResult.ready).toMatchObject({ t: "ready", version: 1, sampleRate: 16000, channels: 1 });
+    expect(speechResult.binaryFrames.length).toBeGreaterThan(0);
+    const firstFrame = speechResult.binaryFrames[0];
+    expect(firstFrame?.[0]).toBe(1);
+    expect(firstFrame?.[1]).toBe(2);
+    expect(Buffer.from(firstFrame.subarray(2, 4)).toString("utf8")).toBe("42");
+    expect((firstFrame.byteLength - 4) % 2).toBe(0);
+    expect(speechResult.complete).toMatchObject({ t: "complete", id: "42" });
 
-    const googleStatus = (await (await fetch(`${base}/api/v1/eliza/google/status`, { headers: authHeaders })).json()) as {
-      readonly connected: boolean;
-    };
-    expect(googleStatus.connected).toBe(true);
+    const connSess = (await (
+      await fetch(`${base}/api/v1/eliza/connections/outlook/sessions`, {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({ loginHint: "member@outlook.example" }),
+      })
+    ).json()) as { readonly sessionId: string; readonly pageUrl: string };
+    expect(connSess.pageUrl).toContain("/oauth/outlook");
+    const connOutcome = (await (
+      await fetch(`${base}/api/v1/eliza/connections/sessions/${encodeURIComponent(connSess.sessionId)}`, { headers: authHeaders })
+    ).json()) as { readonly status: string; readonly address: string };
+    expect(connOutcome).toMatchObject({ status: "allowed", address: "member@outlook.example" });
 
-    const gmailSend = await fetch(`${base}/api/v1/eliza/google/gmail/send`, {
-      method: "POST",
-      headers: authHeaders,
-      body: JSON.stringify({ to: "family@example.invalid", subject: "Hello", body: "Checking in" }),
-    });
-    expect(gmailSend.status).toBe(200);
+    const outlookMail = (await (
+      await fetch(`${base}/api/v1/eliza/mail/outlook/search?query=Sunday`, { headers: authHeaders })
+    ).json()) as { readonly messages: readonly { readonly externalId: string; readonly subject: string }[] };
+    expect(outlookMail.messages[0]?.subject).toContain("Sunday");
 
-    const outlookMail = (await (await fetch(`${base}/api/v1/eliza/mail/outlook`, { headers: authHeaders })).json()) as {
-      readonly messages: readonly unknown[];
-    };
-    expect(outlookMail.messages.length).toBeGreaterThan(0);
-
-    const connectOther = await fetch(`${base}/api/v1/eliza/connections/other`, {
-      method: "POST",
-      headers: authHeaders,
-      body: JSON.stringify({ name: "Riverview", address: "margaret@riverview.net" }),
-    });
-    expect(connectOther.status).toBe(200);
+    const connectOther = (await (
+      await fetch(`${base}/api/v1/eliza/connections/other`, {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({ name: "Riverview", address: "margaret@riverview.net", password: "ok" }),
+      })
+    ).json()) as { readonly outcome: string; readonly address: string };
+    expect(connectOther).toEqual({ outcome: "allowed", address: "margaret@riverview.net" });
   });
 
-  test("Cerebras, OpenAI, and Cloudflare Workers AI emulators serve JSON, SSE, and deterministic embeddings with fault injection", async () => {
+  test("Cerebras, OpenAI, and Cloudflare Workers AI emulators serve JSON, valid Grace Reply json_object, SSE, and deterministic embeddings with fault injection", async () => {
     const cerebrasBase = emulators.cerebras.origin;
     const control = createEmulatorControlClient(cerebrasBase);
 
     const jsonRes = await fetch(`${cerebrasBase}/v1/chat/completions`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ model: "qwen-3.8-27b", messages: [{ role: "user", content: "Hello Cerebras" }] }),
+      body: JSON.stringify({
+        model: "qwen-3.8-27b",
+        response_format: { type: "json_object" },
+        messages: [{ role: "user", content: "Hello Cerebras" }],
+      }),
     });
     expect(jsonRes.status).toBe(200);
-    expect(await jsonRes.json()).toMatchObject({ object: "chat.completion" });
+    const jsonPayload = (await jsonRes.json()) as { readonly object: string; readonly choices: readonly { readonly message: { readonly content: string } }[] };
+    expect(jsonPayload.object).toBe("chat.completion");
+    expect(JSON.parse(jsonPayload.choices[0]?.message.content ?? "{}")).toMatchObject({ actions: [] });
 
     const sseRes = await fetch(`${cerebrasBase}/v1/chat/completions`, {
       method: "POST",
@@ -174,6 +543,18 @@ describe("develop external service and Grace Cloud emulators", () => {
     });
     expect(openaiEmbed.status).toBe(200);
     expect(await openaiEmbed.json()).toMatchObject({ object: "list" });
+
+    const cfChat = await fetch(`${emulators.cloudflareAi.origin}/client/v4/accounts/cf-emu-account-001/ai/v1/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        response_format: { type: "json_object" },
+        messages: [{ role: "user", content: "Cloudflare test" }],
+      }),
+    });
+    expect(cfChat.status).toBe(200);
+    const cfJson = (await cfChat.json()) as { readonly choices: readonly { readonly message: { readonly content: string } }[] };
+    expect(JSON.parse(cfJson.choices[0]?.message.content ?? "{}")).toMatchObject({ actions: [] });
 
     const cfEmbed = await fetch(`${emulators.cloudflareAi.origin}/client/v4/accounts/cf-emu-account-001/ai/run/@cf/baai/bge-base-en-v1.5`, {
       method: "POST",
@@ -217,8 +598,11 @@ describe("develop external service and Grace Cloud emulators", () => {
     expect(JSON.parse(sttFrames[0] ?? "{}")).toMatchObject({ type: "transcript", text: "Open my calendar" });
   });
 
-  test("Google, Mail Providers, Stripe, DNS/Autoconfig, Connectivity, and Redis REST emulators enforce stateful behavior", async () => {
+  test("Google OAuth/Gmail/Calendar v1/v3, Mail Providers, Stripe, DNS/Autoconfig, Connectivity, and Redis REST emulators enforce stateful behavior", async () => {
     const gBase = emulators.google.origin;
+    const unauth = await fetch(`${gBase}/gmail/v1/users/me/messages`);
+    expect(unauth.status).toBe(401);
+
     const tokenRes = (await (
       await fetch(`${gBase}/token`, {
         method: "POST",
@@ -227,18 +611,50 @@ describe("develop external service and Grace Cloud emulators", () => {
       })
     ).json()) as { readonly access_token: string };
     expect(tokenRes.access_token).toMatch(/^ya29\.emu/);
+    const gAuth = { authorization: `Bearer ${tokenRes.access_token}`, "content-type": "application/json" };
 
-    const gmailList = (await (
-      await fetch(`${gBase}/gmail/v1/users/me/messages`, { headers: { authorization: `Bearer ${tokenRes.access_token}` } })
-    ).json()) as { readonly messages: readonly { readonly id: string }[] };
-    expect(gmailList.messages.length).toBeGreaterThan(0);
+    const userinfo = (await (await fetch(`${gBase}/v1/userinfo`, { headers: gAuth })).json()) as { readonly email: string };
+    expect(userinfo.email).toBe("member@gmail.example");
 
-    const calCreate = await fetch(`${gBase}/calendar/v3/calendars/primary/events`, {
+    const profile = (await (await fetch(`${gBase}/gmail/v1/users/me/profile`, { headers: gAuth })).json()) as { readonly historyId: string };
+    expect(profile.historyId).toMatch(/^[1-9]\d*$/);
+
+    const inserted = (await (
+      await fetch(`${gBase}/gmail/v1/users/me/messages`, {
+        method: "POST",
+        headers: gAuth,
+        body: JSON.stringify({
+          raw: Buffer.from("From: biller@water.test\r\nTo: member@gmail.example\r\nSubject: Water bill\r\n\r\nAmount due $42.50", "utf8").toString("base64url"),
+        }),
+      })
+    ).json()) as { readonly id: string; readonly internalDate: string; readonly historyId: string; readonly labelIds: readonly string[] };
+    expect(inserted.internalDate).toMatch(/^\d+$/);
+    expect(inserted.labelIds).toEqual(expect.arrayContaining(["INBOX", "UNREAD"]));
+
+    const draftCreated = (await (
+      await fetch(`${gBase}/gmail/v1/users/me/drafts`, {
+        method: "POST",
+        headers: gAuth,
+        body: JSON.stringify({ message: { to: "family@example.test", subject: "Draft test", body: "Hello draft" } }),
+      })
+    ).json()) as { readonly id: string };
+    expect((await fetch(`${gBase}/gmail/v1/users/me/drafts/${draftCreated.id}`, { headers: gAuth })).status).toBe(200);
+    expect((await fetch(`${gBase}/gmail/v1/users/me/drafts/${draftCreated.id}`, { method: "PUT", headers: gAuth, body: JSON.stringify({ message: { subject: "Updated draft", body: "Updated" } }) })).status).toBe(200);
+    expect((await fetch(`${gBase}/gmail/v1/users/me/drafts/${draftCreated.id}`, { method: "DELETE", headers: gAuth })).status).toBe(204);
+
+    const calCreateRes = await fetch(`${gBase}/calendar/v3/calendars/primary/events`, {
       method: "POST",
-      headers: { "content-type": "application/json", authorization: `Bearer ${tokenRes.access_token}` },
+      headers: gAuth,
       body: JSON.stringify({ summary: "Dentist visit" }),
     });
-    expect(calCreate.status).toBe(200);
+    expect(calCreateRes.status).toBe(200);
+    const calEvt = (await calCreateRes.json()) as { readonly id: string; readonly etag: string };
+    const badPatch = await fetch(`${gBase}/calendar/v3/calendars/primary/events/${calEvt.id}`, {
+      method: "PATCH",
+      headers: { ...gAuth, "if-match": '"stale"' },
+      body: JSON.stringify({ summary: "Conflict" }),
+    });
+    expect(badPatch.status).toBe(412);
 
     const mpBase = emulators.mailProviders.origin;
     const graphMail = (await (await fetch(`${mpBase}/v1.0/me/messages`)).json()) as { readonly value: readonly unknown[] };
@@ -296,5 +712,190 @@ describe("develop external service and Grace Cloud emulators", () => {
       })
     ).json()) as { readonly result: string | null };
     expect(got.result).toBe("valid");
+  });
+
+  test("OAuth2 PKCE callback, Gmail trash/undo/drafts, Calendar proxy If-Match, and Speech STT round-trip work end-to-end", async () => {
+    const cloudBase = emulators.graceCloud.origin;
+    const googleBase = emulators.google.origin;
+    const ns = { [NAMESPACE_HEADER]: "oauth-cal-draft-journey" };
+    const authHeaders = {
+      ...ns,
+      authorization: `Bearer ${emulators.defaultSessionToken}`,
+      "content-type": "application/json",
+    };
+
+    const verifier = "v".repeat(48);
+    const challenge = createHash("sha256").update(verifier, "ascii").digest("base64url");
+    const authRedirect = await fetch(
+      `${googleBase}/o/oauth2/v2/auth?response_type=code&client_id=test&redirect_uri=${encodeURIComponent(`${cloudBase}/api/v1/eliza/google/connect/callback`)}&scope=openid%20email&state=st-1&code_challenge=${challenge}&code_challenge_method=S256`,
+      { headers: ns, redirect: "manual" },
+    );
+    expect(authRedirect.status).toBe(302);
+    const loc = new URL(authRedirect.headers.get("location") ?? "");
+    const code = loc.searchParams.get("code") ?? "";
+    expect(code).not.toBe("");
+
+    const badPkce = await fetch(`${googleBase}/token`, {
+      method: "POST",
+      headers: { ...ns, "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ grant_type: "authorization_code", code, code_verifier: "wrong-verifier" }).toString(),
+    });
+    expect(badPkce.status).toBe(400);
+
+    const goodPkce = await fetch(`${googleBase}/token`, {
+      method: "POST",
+      headers: { ...ns, "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ grant_type: "authorization_code", code, code_verifier: verifier }).toString(),
+    });
+    expect(goodPkce.status).toBe(200);
+
+    const injected = (await (
+      await fetch(`${googleBase}/__control/inject`, {
+        method: "POST",
+        headers: { ...ns, "content-type": "application/json" },
+        body: JSON.stringify({
+          from: "billing@water.test",
+          subject: "Monthly water bill",
+          text: "Due Friday: $52.00",
+        }),
+      })
+    ).json()) as { readonly id: string; readonly historyId: string };
+
+    const trashed = (await (
+      await fetch(`${cloudBase}/api/v1/eliza/google/gmail/trash`, {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({
+          accountId: emulators.defaultAccountId,
+          grantId: emulators.defaultGoogleGrantId,
+          operationId: "00000000-0000-4000-8000-000000000201",
+          messageId: injected.id,
+          version: injected.historyId,
+        }),
+      })
+    ).json()) as { readonly itemId: string; readonly trashed: boolean; readonly version: string };
+    expect(trashed.itemId).toBe(injected.id);
+    expect(trashed.trashed).toBe(true);
+
+    const restored = (await (
+      await fetch(`${cloudBase}/api/v1/eliza/google/gmail/trash`, {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({
+          accountId: emulators.defaultAccountId,
+          grantId: emulators.defaultGoogleGrantId,
+          operationId: "00000000-0000-4000-8000-000000000202",
+          messageId: injected.id,
+          version: trashed.version,
+          undoOf: "00000000-0000-4000-8000-000000000201",
+        }),
+      })
+    ).json()) as { readonly trashed: boolean };
+    expect(restored.trashed).toBe(false);
+
+    const savedDraft = (await (
+      await fetch(`${cloudBase}/api/v1/eliza/google/gmail/drafts`, {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({
+          grantId: emulators.defaultGoogleGrantId,
+          to: ["susan@family.test"],
+          subject: "Dinner",
+          bodyText: "See you at 6",
+        }),
+      })
+    ).json()) as { readonly draftId: string };
+    expect(savedDraft.draftId).not.toBe("");
+
+    const draftList = (await (
+      await fetch(`${cloudBase}/api/v1/eliza/google/gmail/inbox-v1/drafts?grantId=${encodeURIComponent(emulators.defaultGoogleGrantId)}`, {
+        headers: authHeaders,
+      })
+    ).json()) as { readonly drafts: readonly { readonly draftId: string }[] };
+    expect(draftList.drafts.some((d) => d.draftId === savedDraft.draftId)).toBe(true);
+
+    const draftDetail = (await (
+      await fetch(`${cloudBase}/api/v1/eliza/google/gmail/inbox-v1/draft?draftId=${encodeURIComponent(savedDraft.draftId)}&grantId=${encodeURIComponent(emulators.defaultGoogleGrantId)}`, {
+        headers: authHeaders,
+      })
+    ).json()) as { readonly id: string; readonly content: { readonly subject: string; readonly bodyText: string } };
+    expect(draftDetail.id).toBe(savedDraft.draftId);
+    expect(draftDetail.content.bodyText).toBe("See you at 6");
+
+    const delDraft = await fetch(
+      `${cloudBase}/api/v1/eliza/google/gmail/drafts/${encodeURIComponent(savedDraft.draftId)}?grantId=${encodeURIComponent(emulators.defaultGoogleGrantId)}`,
+      { method: "DELETE", headers: authHeaders },
+    );
+    expect(delDraft.status).toBe(200);
+
+    const calCreate = (await (
+      await fetch(`${cloudBase}/api/v1/eliza/google/calendar/events`, {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({
+          title: "Pay water bill",
+          startAt: "2026-12-15T14:00:00Z",
+          endAt: "2026-12-15T14:30:00Z",
+          timeZone: "UTC",
+        }),
+      })
+    ).json()) as { readonly event: { readonly externalId: string; readonly etag: string } };
+    expect(calCreate.event.externalId).not.toBe("");
+
+    const calFeed = (await (
+      await fetch(
+        `${cloudBase}/api/v1/eliza/google/calendar/feed?timeMin=2026-12-01T00:00:00Z&timeMax=2026-12-31T23:59:59Z&grantId=${encodeURIComponent(emulators.defaultGoogleGrantId)}`,
+        { headers: authHeaders },
+      )
+    ).json()) as { readonly accountId: string; readonly events: readonly { readonly externalId: string }[] };
+    expect(calFeed.accountId).toBe(emulators.defaultAccountId);
+    expect(calFeed.events.some((e) => e.externalId === calCreate.event.externalId)).toBe(true);
+
+    const stalePatch = await fetch(
+      `${cloudBase}/api/v1/eliza/google/calendar/events/${encodeURIComponent(calCreate.event.externalId)}`,
+      {
+        method: "PATCH",
+        headers: { ...authHeaders, "if-match": '"wrong"' },
+        body: JSON.stringify({ title: "Should fail" }),
+      },
+    );
+    expect(stalePatch.status).toBe(412);
+
+    const speechSession = (await (
+      await fetch(`${cloudBase}/api/v1/voice/speech/session`, {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({ consent: true }),
+      })
+    ).json()) as { readonly token: string; readonly wsUrl: string };
+    const sttResult = await new Promise<Record<string, unknown>>((resolve, reject) => {
+      const ws = new WebSocket(speechSession.wsUrl);
+      ws.addEventListener("open", () => {
+        ws.send(JSON.stringify({ t: "hello", token: speechSession.token }));
+      });
+      let resolved = false;
+      ws.addEventListener("message", (event) => {
+        const parsed = JSON.parse(String(event.data)) as Record<string, unknown>;
+        if (parsed.t === "ready") {
+          ws.send(new Uint8Array(createWavFixture({ durationMs: 60, sampleRate: 16000, transcriptTag: "Pay my water bill" })));
+          return;
+        }
+        if (parsed.t === "stt") {
+          const inner = parsed.event as { readonly type?: string };
+          if (inner.type === "end-of-turn") {
+            resolved = true;
+            ws.close();
+            resolve(parsed);
+          }
+        }
+      });
+      ws.addEventListener("close", (event) => {
+        if (!resolved) {
+          reject(new Error(`STT websocket closed early: ${event.code} ${event.reason}`));
+        }
+      });
+      ws.addEventListener("error", () => reject(new Error("STT websocket error")));
+    });
+    expect(sttResult).toMatchObject({ t: "stt", event: { type: "end-of-turn", transcript: "Pay my water bill" } });
   });
 });
