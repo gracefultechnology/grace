@@ -1,5 +1,5 @@
 import { generateKeyPairSync, randomBytes, randomUUID, sign } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import http from "node:http";
 import https from "node:https";
 import type { AddressInfo } from "node:net";
@@ -394,7 +394,7 @@ export async function startLoopbackTlsProxy(
     for (const [k, v] of Object.entries(req.headers)) {
       if (v === undefined) continue;
       const lower = k.toLowerCase();
-      if (lower === "host") continue;
+      if (lower === "host" || lower === "connection") continue;
       if (lower === "accept-encoding" && (options?.originRewrites || options?.frameAncestorOrigin)) continue;
       if ((lower === "origin" || lower === "referer") && typeof v === "string") {
         rawHeaders[k] = rewriteIncomingOrigin(v);
@@ -403,12 +403,14 @@ export async function startLoopbackTlsProxy(
       rawHeaders[k] = v;
     }
     rawHeaders.host = upstream.host;
+    rawHeaders.connection = "close";
     const reqOpts = {
       hostname: upstream.hostname,
       port: upstream.port || (isUpstreamHttps ? 443 : 80),
       method: req.method ?? "GET",
       path: req.url ?? "/",
       headers: rawHeaders,
+      agent: false,
     };
     const onProxyRes = (proxyRes: http.IncomingMessage) => {
       const outHeaders: Record<string, string | string[]> = {};
@@ -425,7 +427,7 @@ export async function startLoopbackTlsProxy(
         if (typeof v === "string") headerEntries.push({ name: k, value: v });
         outHeaders[k] = v;
       }
-      if (options?.frameAncestorOrigin && !isDownloadOrPdfResponse(headerEntries)) {
+      if (options?.frameAncestorOrigin) {
         for (const k of Object.keys(outHeaders)) {
           const lower = k.toLowerCase();
           if (lower === "x-frame-options" || lower === "content-security-policy") {
@@ -1163,6 +1165,53 @@ async function dispatchSurfaceBridgeCall(
   return {};
 }
 
+function handlePageDownload(bridge: PageBridgeContext, rawDownload: unknown): void {
+  if (!isRecord(rawDownload) || typeof rawDownload.suggestedFilename !== "function" || typeof rawDownload.saveAs !== "function") {
+    return;
+  }
+  const { state } = bridge;
+  const download = rawDownload as unknown as PlaywrightDownloadLike;
+  const filename = download.suggestedFilename() || `download-${String(Date.now())}.pdf`;
+  const requestId = `dl-${randomUUID()}`;
+  const targetPath = path.join(state.downloadsDir, `${String(state.downloadedFiles.length + 1)}-${path.basename(filename)}`);
+  mkdirSync(state.downloadsDir, { recursive: true });
+  const saved = download
+    .saveAs(targetPath)
+    .then(() => {
+      const bytes = existsSync(targetPath) ? readFileSync(targetPath) : Buffer.alloc(0);
+      const validPdf = bytes.length >= 5 && bytes.subarray(0, 5).equals(Buffer.from("%PDF-"));
+      state.downloadedFiles.push({ filename, savedPath: targetPath, sizeBytes: bytes.length, validPdf });
+      state.filesStore.addDownloadedFile({ filename, bytes });
+      return true;
+    })
+    .catch((err: unknown) => {
+      const detail = err instanceof Error ? err.message : String(err);
+      state.trajectory.push({
+        timestamp: new Date().toISOString(),
+        runId: state.runId,
+        stepIndex: bridge.stepCounter,
+        phase: "blocked",
+        urlOriginPath: state.lastFrameUrl,
+        domRevision: 0,
+        candidateCount: 0,
+        blockerKinds: [],
+        darkPatternFlags: [],
+        plannerActionKind: "download",
+        targetLabel: filename,
+        narration: `download failed: ${filename}`,
+        consequenceClass: "stage",
+        gateVerdict: "refused",
+        handoffKind: null,
+        readbackVerified: false,
+        latencyMs: 0,
+        detail: redactPii(detail, state.secrets),
+      });
+      return false;
+    });
+  bridge.pendingDownloads.set(requestId, { surfaceId: bridge.activeSurfaceId, filename, saved });
+  bridge.pushToGrace("downloadRequested", { id: bridge.activeSurfaceId, requestId, fileName: filename });
+}
+
 async function attachSimPage(state: HostRuntimeState, page: PlaywrightPageHostLike): Promise<void> {
   const sources = await getHostSources(state);
   const ctx = page.context();
@@ -1352,25 +1401,7 @@ async function attachSimPage(state: HostRuntimeState, page: PlaywrightPageHostLi
   });
 
   page.on("download", (rawDownload: unknown) => {
-    if (!isRecord(rawDownload) || typeof rawDownload.suggestedFilename !== "function" || typeof rawDownload.saveAs !== "function") {
-      return;
-    }
-    const download = rawDownload as unknown as PlaywrightDownloadLike;
-    const filename = download.suggestedFilename() || `download-${String(Date.now())}.pdf`;
-    const requestId = `dl-${randomUUID()}`;
-    const targetPath = path.join(state.downloadsDir, `${String(state.downloadedFiles.length + 1)}-${path.basename(filename)}`);
-    const saved = download
-      .saveAs(targetPath)
-      .then(() => {
-        const bytes = existsSync(targetPath) ? readFileSync(targetPath) : Buffer.alloc(0);
-        const validPdf = bytes.length >= 5 && bytes.subarray(0, 5).equals(Buffer.from("%PDF-"));
-        state.downloadedFiles.push({ filename, savedPath: targetPath, sizeBytes: bytes.length, validPdf });
-        state.filesStore.addDownloadedFile({ filename, bytes });
-        return true;
-      })
-      .catch(() => false);
-    pendingDownloads.set(requestId, { surfaceId: bridge.activeSurfaceId, filename, saved });
-    pushToGrace("downloadRequested", { id: bridge.activeSurfaceId, requestId, fileName: filename });
+    handlePageDownload(bridge, rawDownload);
   });
 
   await page.exposeBinding("__graceSurfaceCall", async (source, methodRaw: unknown, payloadRaw: unknown) => {

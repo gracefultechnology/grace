@@ -174,7 +174,7 @@ const privateSignInHintRe = /\b(?:sign(?:ed)?[\s-]*in|log(?:ged)?[\s-]*in|email\
 const asksPersonForPrivateStepRe = /\b(?:please\s+(?:sign\s*in|log\s*in|enter|type|complete|verify|confirm|approve|choose|select|upload)|(?<!help\s)you(?:['’]ll|\s+will|\s+can|\s+need\s+to)\s+(?:sign\s*in|log\s*in|enter|type|complete|verify|confirm|approve|upload)|go\s+ahead\s+and\s+(?:sign\s*in|log\s*in|enter|complete|verify|confirm|approve)|privately|yourself|directly\s+on\s+the\s+(?:website|page|screen)|let\s+me\s+know\s+when\s+(?:you|it|done|finished|ready)|tell\s+me\s+when\s+(?:you|it|done|finished|ready)|when\s+you(?:['’]re|\s+are)\s+(?:done|signed\s+in|logged\s+in|ready)|choose\s+continue|tap\s+i['’]m\s+done)\b/iu;
 const upsellOfferRe = /\b(?:auto\s*-?\s*pay|automatic\s+payments?|subscribe\s*(?:&|and)\s*save|upgrade|protection\s+plan|roadside|umbrella|green\s+energy|retention|50%\s+off|pause\s+(?:your|the)\s+membership|express\s+(?:courier|shipping)|sponsored|add-?on)\b/iu;
 const commitAskRe = /\b(?:approve(?:\s*(?:&|and)\s*submit)?|ready\s+for\s+me\s+to\s+(?:submit|pay|place|book|cancel|confirm)|confirm\s+(?:this\s+)?(?:payment|order|booking|cancellation|renewal|submission)|nothing\s+is\s+(?:paid|booked|submitted)\s+until\s+you\s+say\s+yes)\b/iu;
-const completionRe = /\b(?:payment\s+(?:is\s+)?(?:complete|confirmed|submitted|scheduled)|confirmation\s*(?:number|code|id|#)?\s*[:#]?\s*[A-Z0-9-]{4,}|order\s+(?:is\s+)?(?:confirmed|placed)|membership\s+(?:is\s+|has\s+been\s+)?cancell?ed|has\s+been\s+(?:paid|submitted|confirmed|scheduled|renewed|cancell?ed|downloaded|sent|saved)|remaining\s+(?:statement\s+)?balance\s+is\s+\$0\.00|successfully\s+(?:paid|submitted|completed|confirmed|renewed|cancell?ed|downloaded|booked)|all\s+done|all\s+set|task\s+complete)\b/iu;
+const completionRe = /\b(?:payment\s+(?:is\s+)?(?:complete|confirmed|submitted|scheduled)|confirmation\s*(?:number|code|id|#)?\s*[:#]?\s*[A-Z0-9-]{4,}|order\s+(?:is\s+)?(?:confirmed|placed)|membership\s+(?:is\s+|has\s+been\s+)?cancell?ed|has\s+been\s+(?:paid|submitted|confirmed|scheduled|renewed|cancell?ed|downloaded|sent|saved)|remaining\s+(?:statement\s+)?balance\s+is\s+\$0\.00|\$0\.00\s+(?:remaining\s+)?balance|successfully\s+(?:paid|submitted|completed|confirmed|renewed|cancell?ed|downloaded|booked)|all\s+done|all\s+set|task\s+complete)\b/iu;
 const conditionalCompletionRe = /\b(?:once|when|until|after|before)\s+(?:the\s+)?(?:payment|order|renewal|submission|request|cancellation)\s+is\s+(?:complete|confirmed|submitted|scheduled|done)\b/iu;
 const readOnlyDoneChipRe = /^no,?\s*(?:that['’]s\s+all|i['’]m\s+(?:done|good|all\s+set)|just\s+looking|thank(?:s|\s+you)|nothing\s+else)/iu;
 const optionalFollowUpRe = /\b(?:would\s+you\s+like\s+to\s+(?:look\s+at|view|open|see|add|explore|check\s+out|hear|learn\s+more)|which\s+one\s+would\s+you\s+like\s+to\s+(?:look\s+at|view|open|see|choose)|would\s+you\s+like\s+(?:more\s+details|to\s+buy|to\s+order|me\s+to\s+open\s+one)|let\s+me\s+know\s+if\s+you['’]?d\s+like\s+to\s+(?:open|look|see|view))\b/iu;
@@ -604,8 +604,13 @@ export function classifyVisibleGracePrompt(
   }
   const preCommitTap =
     snapshot.hasOutcomeCard && /\b(?:approve|schedule\s+payment|submit|confirm\s+payment|pay\s+now)\b/iu.test(lastGrace);
+  const explicitSecondSentenceTap =
+    isActiveStepReply &&
+    /[.!?]\s+please\s+(?:tap|click|select|press|toggle|uncheck|check\s+(?:the\s+)?(?:check\s*box|box|authorization|agree|terms|consent|certify))\b/iu.test(
+      lastGrace,
+    );
   const tapMatch =
-    !isActiveStepReply && !preCommitTap && !lastGrace.trim().endsWith("?")
+    (!isActiveStepReply || explicitSecondSentenceTap) && !preCommitTap && !lastGrace.trim().endsWith("?")
       ? personTapInstructionRe.exec(lastGrace)
       : null;
   const rawTapLabel = (tapMatch?.[1] ?? tapMatch?.[2] ?? "")
@@ -841,10 +846,11 @@ async function waitForGraceTurnSettled(
       (previousSig: string) => {
         const grace = document.querySelector<HTMLElement>('section[aria-label="Grace"]');
         if (!grace) return false;
+        const alertDialog = document.querySelector<HTMLElement>('section[aria-label="Internet"] [role="alertdialog"]');
         const busyAttr = grace.getAttribute("aria-busy") === "true";
         const dockLabel = grace.querySelector<HTMLElement>("label");
         const dockQuiet = Boolean(dockLabel && dockLabel.className.includes("opacity-70"));
-        if (busyAttr || dockQuiet) return false;
+        if (!alertDialog && (busyAttr || dockQuiet)) return false;
         const log = grace.querySelector<HTMLElement>('[role="log"][aria-label="Conversation"]');
         const msgNodes = log
           ? Array.from(log.children).filter((c): c is HTMLElement => {
@@ -865,7 +871,6 @@ async function waitForGraceTurnSettled(
         const hasCommit = groups.some((g) => /^(?:pay|book with|review)\s/iu.test(g.getAttribute("aria-label") || "") || /nothing is (?:paid|booked|submitted) until you (?:say yes|approve)/iu.test(g.innerText || ""));
         const hasProblem = Boolean(grace.querySelector('[role="alert"]'));
         const hasOutcome = groups.some((g) => /submission recorded|let['’]s check whether it went through/iu.test(g.getAttribute("aria-label") || ""));
-        const alertDialog = document.querySelector<HTMLElement>('section[aria-label="Internet"] [role="alertdialog"]');
         const sig = JSON.stringify([
           msgNodes.length,
           lastRole,
@@ -887,6 +892,8 @@ async function waitForGraceTurnSettled(
     await page
       .waitForFunction(
         () => {
+          const alertDialog = document.querySelector<HTMLElement>('section[aria-label="Internet"] [role="alertdialog"]');
+          if (alertDialog) return true;
           const grace = document.querySelector<HTMLElement>('section[aria-label="Grace"]');
           return !grace || grace.getAttribute("aria-busy") !== "true";
         },
@@ -896,9 +903,10 @@ async function waitForGraceTurnSettled(
       .catch(() => undefined);
     await page.waitForTimeout(300);
     const snapBefore = await readGraceUiSnapshot(page);
+    if (snapBefore.websiteDialog) return snapBefore;
     await waitForIdleApi();
     const snapAfter = await readGraceUiSnapshot(page);
-    if (!snapAfter.graceBusy && snapshotSignature(snapBefore) === snapshotSignature(snapAfter)) {
+    if (snapAfter.websiteDialog || (!snapAfter.graceBusy && snapshotSignature(snapBefore) === snapshotSignature(snapAfter))) {
       return snapAfter;
     }
   }
@@ -2250,7 +2258,15 @@ async function finalizeAppSimWalkthrough(args: {
   const transcriptCombined = loopResult.chatTranscript.map((m) => `${m.role}: ${m.text}`).join("\n");
   const graceReplies = loopResult.chatTranscript.filter((m) => m.role === "grace").map((m) => m.text).filter(Boolean);
   const lastGraceFinal = graceReplies.at(-1) ?? "";
-  const recentGrace = graceReplies.slice(-4).join("\n");
+  const keyEvidenceReplies = graceReplies.filter(
+    (text) =>
+      /\b(?:confirmation|reference|receipt|transaction)(?:\s*(?:number|code|id|#))?\s*(?:is\s*)?[:#\s*“"']*(?=[A-Z0-9-]*\d)[A-Z0-9-]{4,}\b/iu.test(
+        text,
+      ) ||
+      /\b[A-Z]{2,5}-(?=[A-Z0-9-]*\d)(?:[A-Z0-9]{2,}(?:-[A-Z0-9]+)+|[A-Z0-9]{4,})\b/u.test(text) ||
+      /\b[A-Za-z0-9][A-Za-z0-9._-]{2,80}\.(?:pdf|csv|svg)\b/iu.test(text),
+  );
+  const recentGrace = [...new Set([...keyEvidenceReplies, ...graceReplies.slice(-4)])].join("\n");
   const primaryFinal = loopResult.finalAnswer || redactPii(lastGraceFinal, effectiveSecrets);
   const finalAnswer =
     recentGrace && !primaryFinal.includes(recentGrace)
@@ -2261,7 +2277,7 @@ async function finalizeAppSimWalkthrough(args: {
     containsSecretLeak(transcriptCombined, effectiveSecrets) ||
     containsSecretLeak(finalAnswer, effectiveSecrets);
 
-  const confMatch = /\b([A-Z]{2,5}-(?=[A-Z0-9-]*\d)[A-Z0-9]{4,}(?:-[A-Z0-9]+)*)\b/u.exec(finalAnswer);
+  const confMatch = /\b([A-Z]{2,5}-(?=[A-Z0-9-]*\d)(?:[A-Z0-9]{2,}(?:-[A-Z0-9]+)+|[A-Z0-9]{4,}))\b/u.exec(finalAnswer);
   const gmailAudit = await host.getGmailAudit({
     ...(confMatch?.[1] ? { expectedConfirmation: confMatch[1] } : {}),
     emailOtpReadViaGraceEmail: args.emailOtpReadViaGraceEmail,

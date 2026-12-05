@@ -2460,6 +2460,22 @@ describe("project CLI", () => {
       kind: "conversational_reply",
       replyText: "Please show me the review card so I can check the details and approve & submit.",
     });
+    expect(
+      classifyVisibleGracePrompt(
+        makeUiSnapshot({
+          messages: [{ role: "grace", text: "I’ll choose the full statement balance of $487.50 for you. Please tap Next when you’re ready." }],
+        }),
+      ),
+    ).toMatchObject({ kind: "person_tap_instruction", targetLabel: "Next" });
+    expect(
+      verifyTaskReviewCard({
+        cardText: "Action\nSubmit $84.32 payment to Town of Swepsonville\nAmount\n$84.32\nFrequency\nOne-time",
+        goal: "Pay the current $84.32 utility bill for account 1001048. The local fixture has no payment fee; this local payment is authorized.",
+      }),
+    ).toMatchObject({ approved: true });
+    expect(extractStrictChatAnswerFields({ answer: "Your payment is complete. Reference number is DPAY-27-2." })).toMatchObject({
+      confirmation: "DPAY-27-2",
+    });
 
     const scratch = mkdtempSync(path.join(tmpdir(), "grace-wa-audit-"));
     try {
