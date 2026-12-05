@@ -10,6 +10,9 @@ inputs:
   cache-verification:
     description: Restore prior verification results. Nightly checks run fresh.
     default: "true"
+  skip-prepare:
+    description: Skip the root prepare script during pnpm install so jobs run only their scoped Turbo tasks.
+    default: "false"
 outputs:
   spec-cache-path:
     description: What the spec cache holds, for the step that saves it at the end of a job.
@@ -268,6 +271,7 @@ runs:
       id: install-workspace
       shell: bash
       env:
+        VIBESTACK_SKIP_PREPARE: ${{ inputs.skip-prepare == 'true' && '1' || '' }}
         PUBLISH_GEN_SEED: ${{ steps.gen-seed.outputs.publish == 'true' }}
         REMEMBER_RESTORED_EVALUATORS: >-
           ${{ startsWith(inputs.job, 'selftest-') &&
