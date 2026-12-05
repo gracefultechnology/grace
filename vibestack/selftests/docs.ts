@@ -142,7 +142,7 @@ describe("the documents name what exists", () => {
     const lanes = [...ci.matchAll(/^ +(?:- )?lane: (.+)$/gm)].flatMap(([, lane]) => lane.startsWith("[") ? lane.slice(1, -1).split(", ") : [lane]);
     assert.match(ci, /pnpm all \/\/#check --only --continue .*-- --frozen/, "CI runs spec check with --frozen");
     assert.match(ci, /pnpm all vibestack-studio#check --only --continue .*-- --frozen/, "CI runs studio check with --frozen");
-    assert.deepEqual(lanes.sort(), ["product", "tools-core", "tools-examples", ...shards.map((task) => `selftest-${task.split(":")[2]}`)].sort(), "each hosted lane has its own runner");
+    assert.deepEqual(lanes.sort(), ["product", "tools-test", "tools-studio", "tools-examples", ...shards.map((task) => `selftest-${task.split(":")[2]}`)].sort(), "each hosted lane has its own runner");
     for (const required of ["build", "typecheck", "//#lint:js", "//#lint:css", "//#analyze", "//#selftest:docs", ...exampleTasks.map((task) => `//#${task}`), ...shards.map((task) => `//#${task}`)]) {
       assert.ok(ci.includes(required), `CI covers ${required}`);
     }

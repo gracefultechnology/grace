@@ -1282,8 +1282,10 @@ jobs:
           submodules: true
       - id: key
         run: |
-          h=$(printf '%s\n' "$(git rev-parse HEAD:vendor/eliza)" "$(git rev-parse HEAD:vibestack)" "$(sha256sum .nvmrc pnpm-workspace.yaml tsconfig.base.json turbo.json | sha256sum | cut -d' ' -f1)" | sha256sum | cut -c1-24)
-          echo "key=eliza-gen-turbo-v1-$RUNNER_OS-$RUNNER_ARCH-$h" >> "$GITHUB_OUTPUT"
+          eliza_h=$(printf '%s\n' "$(git rev-parse HEAD:vendor/eliza)" "$(git rev-parse HEAD:vibestack)" "$(sha256sum .nvmrc pnpm-workspace.yaml tsconfig.base.json turbo.json | sha256sum | cut -d' ' -f1)" | sha256sum | cut -c1-24)
+          root_h=$(printf '%s\n' "$eliza_h" "$(git ls-tree -r HEAD -- spec package.json pnpm-lock.yaml patches apps/*/package.json apps/*/spec packages/*/package.json packages/*/spec | sha256sum | cut -d' ' -f1)" | sha256sum | cut -c1-24)
+          echo "key=eliza-gen-turbo-v1-$RUNNER_OS-$RUNNER_ARCH-$eliza_h" >> "$GITHUB_OUTPUT"
+          echo "root-key=root-gen-turbo-v1-$RUNNER_OS-$RUNNER_ARCH-$root_h" >> "$GITHUB_OUTPUT"
       - id: lookup
         if: env.TURBO_TOKEN == ''
         continue-on-error: true
@@ -1292,31 +1294,64 @@ jobs:
           path: .turbo/eliza-gen-cache
           key: ${{ steps.key.outputs.key }}
           lookup-only: true
-      - if: env.TURBO_TOKEN == '' && steps.lookup.outputs.cache-hit != 'true'
+      - id: lookup-root
+        if: env.TURBO_TOKEN == ''
+        continue-on-error: true
+        uses: actions/cache/restore@v6
+        with:
+          path: .turbo/root-gen-cache
+          key: ${{ steps.key.outputs.root-key }}
+          lookup-only: true
+      - if: env.TURBO_TOKEN == '' && (steps.lookup.outputs.cache-hit != 'true' || steps.lookup-root.outputs.cache-hit != 'true')
         uses: ./.github/actions/setup
         with:
           job: prepare-eliza
           verification: "false"
           cache-verification: "false"
           skip-prepare: "true"
-      - name: Generate and cache //#gen:eliza once for all parallel jobs
+      - id: restore-eliza-for-root
+        if: env.TURBO_TOKEN == '' && steps.lookup.outputs.cache-hit == 'true' && steps.lookup-root.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/restore@v6
+        with:
+          path: .turbo/eliza-gen-cache
+          key: ${{ steps.key.outputs.key }}
+      - name: Generate and cache //#gen:eliza and //#gen once for all parallel jobs
         id: build-eliza-gen
-        if: env.TURBO_TOKEN == '' && steps.lookup.outputs.cache-hit != 'true'
+        if: env.TURBO_TOKEN == '' && (steps.lookup.outputs.cache-hit != 'true' || steps.lookup-root.outputs.cache-hit != 'true')
         run: |
-          pnpm all //#gen:eliza --only --summarize --log-order=stream
-          hash=$(jq -sr 'map(select(.version == "1" and .execution.exitCode == 0)) | [.[].tasks[] | select(.taskId == "//#gen:eliza" and .execution.exitCode == 0)] | .[0].hash // empty' .turbo/runs/*.json)
-          [[ $hash =~ ^[0-9a-f]{16}$ ]] || exit 0
-          if [[ -s ".turbo/cache/$hash.tar.zst" && -s ".turbo/cache/$hash-meta.json" ]]; then
+          if [[ -d .turbo/eliza-gen-cache ]]; then
+            mkdir -p .turbo/cache
+            shopt -s nullglob
+            for f in .turbo/eliza-gen-cache/*.tar.zst .turbo/eliza-gen-cache/*-meta.json; do
+              cp -f "$f" .turbo/cache/
+            done
+          fi
+          pnpm all //#gen --summarize --log-order=stream
+          eliza_hash=$(jq -sr 'map(select(.version == "1" and .execution.exitCode == 0)) | [.[].tasks[] | select(.taskId == "//#gen:eliza" and .execution.exitCode == 0)] | .[0].hash // empty' .turbo/runs/*.json)
+          if [[ $eliza_hash =~ ^[0-9a-f]{16}$ && -s ".turbo/cache/$eliza_hash.tar.zst" && -s ".turbo/cache/$eliza_hash-meta.json" ]]; then
             mkdir -p .turbo/eliza-gen-cache
-            cp ".turbo/cache/$hash.tar.zst" ".turbo/cache/$hash-meta.json" .turbo/eliza-gen-cache/
+            cp ".turbo/cache/$eliza_hash.tar.zst" ".turbo/cache/$eliza_hash-meta.json" .turbo/eliza-gen-cache/
             echo "ready=true" >> "$GITHUB_OUTPUT"
           fi
-      - if: steps.build-eliza-gen.outputs.ready == 'true'
+          root_hash=$(jq -sr 'map(select(.version == "1" and .execution.exitCode == 0)) | [.[].tasks[] | select(.taskId == "//#gen" and .execution.exitCode == 0)] | .[0].hash // empty' .turbo/runs/*.json)
+          if [[ $root_hash =~ ^[0-9a-f]{16}$ && -s ".turbo/cache/$root_hash.tar.zst" && -s ".turbo/cache/$root_hash-meta.json" ]]; then
+            mkdir -p .turbo/root-gen-cache
+            cp ".turbo/cache/$root_hash.tar.zst" ".turbo/cache/$root_hash-meta.json" .turbo/root-gen-cache/
+            echo "root-ready=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.lookup.outputs.cache-hit != 'true' && steps.build-eliza-gen.outputs.ready == 'true'
         continue-on-error: true
         uses: actions/cache/save@v6
         with:
           path: .turbo/eliza-gen-cache
           key: ${{ steps.key.outputs.key }}
+      - if: steps.lookup-root.outputs.cache-hit != 'true' && steps.build-eliza-gen.outputs.root-ready == 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v6
+        with:
+          path: .turbo/root-gen-cache
+          key: ${{ steps.key.outputs.root-key }}
   build-and-typecheck:
     name: build & typecheck
     needs: prepare-eliza
@@ -1797,7 +1832,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - lane: tools-core
+          - lane: tools-test
+          - lane: tools-studio
           - lane: tools-examples
     environment: *cache-environment
     env: *cache-env
@@ -1809,14 +1845,17 @@ jobs:
         uses: ./.github/actions/setup
         with:
           job: ${{ matrix.lane }}
-          verification: "true"
-          cache-verification: "true"
+          verification: ${{ matrix.lane == 'tools-test' && 'false' || 'true' }}
+          cache-verification: ${{ matrix.lane == 'tools-test' && 'false' || 'true' }}
           skip-prepare: "true"
-          install-eliza: ${{ matrix.lane == 'tools-core' && 'true' || 'false' }}
-      - name: Run Vibestack root and Studio checks
-        if: matrix.lane == 'tools-core'
+          install-eliza: ${{ matrix.lane == 'tools-test' && 'true' || 'false' }}
+      - name: Run Vibestack root build and tests
+        if: matrix.lane == 'tools-test'
+        run: pnpm all //#build //#test --concurrency=4 --continue=dependencies-successful --summarize --log-order=stream
+      - name: Run Vibestack Studio checks
+        if: matrix.lane == 'tools-studio'
         run: |
-          pnpm all //#build //#test vibestack-studio#build vibestack-studio#typecheck vibestack-studio#test vibestack-studio#test:browser --concurrency=4 --continue=dependencies-successful --summarize --log-order=stream
+          pnpm all //#build vibestack-studio#build vibestack-studio#typecheck vibestack-studio#test vibestack-studio#test:browser --concurrency=4 --continue=dependencies-successful --summarize --log-order=stream
           pnpm all vibestack-studio#check --only --continue --summarize --log-order=stream -- --frozen
       - name: Run Vibestack standalone example checks
         if: matrix.lane == 'tools-examples'
