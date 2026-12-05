@@ -282,7 +282,10 @@ export function Reminders({ onClose, ...cover }: Covered & { onClose: () => void
                             <Button
                               variant={low ? "prominent" : "tinted"}
                               size="compact"
-                              onClick={() => void run((care) => care.requestMedicationRefill(med.medId, "Delivery"))}
+                              onClick={() => void run((care) => care.requestMedicationRefill(
+                                med.medId,
+                                snapshot.medicines.pharmacyDelivers && !med.isControlledSubstance ? "Delivery" : "Pickup",
+                              ))}
                             >
                               Refill
                             </Button>

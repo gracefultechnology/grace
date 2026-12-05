@@ -376,7 +376,13 @@ export function conciergeHandlers(
       if (req.askCaregiver) {
         try grocery.requestCoSign(req.id, conciergeSentBy("SeniorOwner"))
       } else {
-        try grocery.submitGroceryCart({ id: req.id, by: conciergeSentBy("SeniorOwner") })
+        try grocery.submitGroceryCart({
+          id: req.id,
+          householdId: "tablet-household",
+          deliveryAddress: "Home address on file",
+          itemSkus: ["staple-items"],
+          by: conciergeSentBy("SeniorOwner"),
+        })
         try grocery.confirmGroceryOrder(req.id, `rcpt-${req.id}`, 180)
       }
     }, "Couldn’t place that delivery order"),
@@ -414,6 +420,7 @@ export function conciergeHandlers(
         summary: req.summary,
         by: conciergeSentBy("SeniorOwner"),
       })
+      try homeServices.checkTrustedPros(req.jobId)
       try homeServices.searchGooglePlaces({ jobId: req.jobId, categoryQuery: req.category })
       homeServices.placeVendorQuoteCall({
         jobId: req.jobId,

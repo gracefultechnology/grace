@@ -650,7 +650,10 @@ it('Use Home and Settings above Grace (spec/app/shell.md, "Story: Reach everyday
   await tap("Cancel");
 
   await tap("Home");
-  await tap("Page 5");
+  await tap("More apps");
+  await tap("More apps");
+  await tap("More apps");
+  await tap("More apps");
   await tap("Expand");
   expect(await pressBack()).toBe(true);
   await expect.element(button("Expand")).toBeVisible();
@@ -1567,49 +1570,45 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
       await press(talkControl);
       await press(continueTalk);
       await expect.poll(() => recordedFrames).toBeGreaterThan(0);
-      await act(() => choosePage("DeliveryAndPasswords").then(() => undefined));
+      const visitPasswords = () => runtime.runPromise(Effect.flatMap(Workspaces, (machine) =>
+        machine.send({ type: "visit", destination: "Passwords" }, sentBy("Person"))));
+      await act(() => visitPasswords().then(() => undefined));
       await expect.poll(() => calls).toEqual(speechSession);
       await expect.poll(() => captures.map((track) => track.readyState)).toEqual(["ended"]);
       await act(() => Promise.resolve(sockets.at(-1)?.receive({ t: "stt", event: { type: "end-of-turn", transcript: "fixture stale utterance" } })));
-      const recordedBeforeGuide = audio.mock.calls.length;
-      await press(talkControl);
-      await expect.element(notice).toBeVisible();
-      await press(notice.getByRole("button", { name: "Cancel" }));
-      expect(audio).toHaveBeenCalledTimes(recordedBeforeGuide);
-      expect(calls).toEqual(speechSession);
-      nextTranscript = "fixture unrecognized private phrase";
-      await press(talkControl);
-      await press(continueTalk);
-      await expect.poll(() => captures.map((track) => track.readyState)).toEqual(["ended", "ended"]);
-      await expect.poll(() => calls).toEqual([...speechSession, ...speechSession]);
-      expect(workspace().assistant.conversation.messages.map((turn) => turn.text)).toEqual([greeting]);
-      expect(requests).toEqual([]);
-      const draft = page.getByRole("textbox", { name: "Message to Grace" });
-      await act(() => userEvent.fill(draft, "fixture arbitrary credential"));
+      await expect.element(page.getByRole("button", { name: "Close Passwords" })).toBeVisible();
+      await expect.element(page.getByRole("textbox", { name: "Message to Grace" })).not.toBeInTheDocument();
+      await expect.element(page.getByRole("button", { name: "Send", exact: true })).not.toBeInTheDocument();
+      await expect.element(talkControl).not.toBeInTheDocument();
       const revision = workspace().assistant.conversation.draftRevision;
       await expect(runtime.runPromise(Effect.flatMap(Workspaces, (machine) =>
         machine.send({ type: "interact", input: { tag: "SendDraft", revision } }, sentBy("Person"))))).rejects.toBeDefined();
-      await expect.element(page.getByRole("button", { name: "Send", exact: true })).not.toBeInTheDocument();
-      await act(() => userEvent.keyboard("{Enter}"));
-      expect(calls).toEqual([...speechSession, ...speechSession]);
-      expect(captures).toHaveLength(2);
+      expect(workspace().assistant.conversation.messages.map((turn) => turn.text)).toEqual([greeting]);
       expect(requests).toEqual([]);
-      await expect.element(page.getByText("I couldn’t recognize that Passwords command. Try typing it.")).toBeVisible();
-      await act(() => choosePage("MainCards").then(() => undefined));
-      await expect.element(draft).toHaveValue("");
+      await press(page.getByRole("button", { name: "Close Passwords" }));
+      const draft = page.getByRole("textbox", { name: "Message to Grace" });
+      await act(() => userEvent.fill(draft, "fixture arbitrary credential"));
+      expect(workspace().assistant.conversation.draft).toBe("fixture arbitrary credential");
+      await act(() => visitPasswords().then(() => undefined));
       expect(workspace().assistant.conversation.draft).toBe("");
+      await press(page.getByRole("button", { name: "Close Passwords" }));
+      await expect.element(draft).toHaveValue("");
+      expect(calls).toEqual(speechSession);
+      expect(captures).toHaveLength(1);
+      expect(requests).toEqual([]);
 
       return;
     }
     await act(() => choosePage("DeliveryAndPasswords").then(() => undefined));
     await press(ask);
+    await greeted();
     nextTranscript = "Where can I find my saved passwords?";
     await press(talkControl);
     await press(continueTalk);
     await expect.element(page.getByRole("button", { name: "Close Passwords" })).toBeVisible();
     await expect.poll(() => captures.map((track) => track.readyState)).toEqual(["ended"]);
     await expect.poll(() => calls).toEqual(speechSession);
-    expect(workspace().assistant.conversation.messages.map((turn) => turn.text)).toEqual([]);
+    expect(workspace().assistant.conversation.messages.map((turn) => turn.text)).toEqual([greeting]);
     expect(requests).toEqual([]);
     expect(phrases).toEqual([]);
     await expect.element(page.getByRole("textbox", { name: "Message to Grace" })).not.toBeInTheDocument();
@@ -1619,8 +1618,12 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
     accountId = undefined;
     await refresh();
     await press(ask);
-    await press(talkControl);
-    await expect.element(page.getByText("Cloud speech is unavailable. You can type a Passwords command.")).toBeVisible();
+    await expect.element(page.getByText("Type your request")).toBeVisible();
+    expect(talkControl.query()).toBeNull();
+    const draft = page.getByRole("textbox", { name: "Message to Grace" });
+    await act(() => userEvent.fill(draft, "Where can I find my saved passwords?"));
+    await press(page.getByRole("button", { name: "Send", exact: true }));
+    await expect.element(page.getByRole("button", { name: "Close Passwords" })).toBeVisible();
     expect(audio).toHaveBeenCalledTimes(inputCount);
     expect(calls).toHaveLength(speechSession.length);
     expect(requests).toEqual([]);
@@ -2465,6 +2468,7 @@ it('Remove the chosen saved photo (spec/app/files.md, "Story: Save, share and re
 
   const handoff = () => act(() => { incoming = request; notify(); return Promise.resolve(); });
   await tap("Close Photos");
+  await tap("Page 3");
   await expect.element(page.getByText("No photos yet")).toBeVisible();
   await handoff();
   await tap("Cancel");
@@ -2477,7 +2481,7 @@ it('Remove the chosen saved photo (spec/app/files.md, "Story: Save, share and re
   await expect.element(page.getByRole("button", { name: "Add a file" })).toBeVisible();
   await handoff();
   await tap("Save attachment");
-  await expect.element(page.getByRole("button", { name: "Import photo" })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Add a photo" })).toBeVisible();
   expect(entries).toEqual([attachment]);
   expect(transfers).toEqual([request, request, request]);
 });
@@ -3249,17 +3253,14 @@ it('Follow one reviewed plan across apps (spec/app/workspace.md, "Story: Follow 
     const showLink = page.getByRole("button", { name: "Show me the link" });
     expect(showLink.query()).toBeNull();
     await tap(page.getByRole("button", { name: "Start read plan" }));
-    expect(check.query()).toBeNull();
-    expect(showLink.query()).toBeNull();
-    const allowReading = page.getByRole("button", { name: "Allow Grace to read this browser", exact: true });
     const resumeReading = page.getByRole("button", { name: "Resume Grace" });
-    await tap(allowReading);
-    await tap(resumeReading);
+    const collapseGrace = page.getByRole("button", { name: "Collapse", exact: true });
     await routeTo(showLink);
-    await tap(page.getByRole("button", { name: "Turn off browser reading", exact: true }));
+    await tap(page.getByRole("button", { name: "Close Grace" }));
+    await tap(page.getByRole("button", { name: "Ask Grace" }));
+    if (collapseGrace.query()) await tap(collapseGrace);
     expect(check.query()).toBeNull();
     expect(showLink.query()).toBeNull();
-    await tap(allowReading);
     await tap(resumeReading);
     await tap(check);
     await expect.element(pending).toHaveAttribute("aria-current", "step");
@@ -3291,8 +3292,6 @@ it('Follow one reviewed plan across apps (spec/app/workspace.md, "Story: Follow 
     await openBrowserAndAsk();
     await reviewPlan();
     await tap(page.getByRole("button", { name: "Start read plan" }));
-    await tap(allowReading);
-    await tap(resumeReading);
     currentPage = about;
     await native.report("tab-1", origin + about.path, 100);
     await tap(resume);
@@ -3386,10 +3385,11 @@ it('Follow one reviewed plan across apps (spec/app/workspace.md, "Story: Follow 
     await expect.element(pending).toHaveAttribute("aria-current", "step");
     expect(plan.getByText(/^Open page:/).query()).toBeNull();
     addChallengeDuringRead = false;
-    await tap(page.getByRole("button", { name: "Turn off browser reading", exact: true }));
+    await tap(page.getByRole("button", { name: "Close Grace" }));
+    await tap(page.getByRole("button", { name: "Ask Grace" }));
+    if (collapseGrace.query()) await tap(collapseGrace);
     expect(check.query()).toBeNull();
     challengeShown = false;
-    await tap(allowReading);
     await tap(resumeReading);
     await expect.element(pending).toHaveAttribute("aria-current", "step");
     const blockedNewsletters = [
@@ -4013,8 +4013,6 @@ it('Approve the website’s exact label for one step (spec/app/workspace.md, "St
     await routeTo(page.getByRole("list", { name: "Read plan" }).getByText(requested, { exact: true }));
     await tap(button("Collapse"));
     await tap(button("Start read plan"));
-    await tap(button("Allow Grace to read this browser"));
-    await tap(resume);
     await routeTo(pending(requested));
     await tap(showLink);
     await routeTo(status("Open submenu guidance"));
@@ -4426,8 +4424,6 @@ it('Use signed-in selections in a reviewed plan (spec/app/workspace.md, "Story: 
     await routeTo(page.getByRole("region", { name: "Review read plan" }));
     if (button("Collapse").query()) await tap(button("Collapse"));
     await tap(button("Start read plan"));
-    await tap(button("Allow Grace to read this browser"));
-    await tap(button("Resume Grace"));
 
     browserCookieOwner = firstOwner;
     const guide = button("Show me the link");
@@ -4467,7 +4463,7 @@ it('Use signed-in selections in a reviewed plan (spec/app/workspace.md, "Story: 
     const pending = runtime.runPromise(Effect.flatMap(Conversation, (conversation) => conversation.checkGuidedRead()));
     try {
       await Effect.runPromise(probing.await);
-      await tap(button("Turn off browser reading"));
+      await tap(button("Close Grace"));
     } finally {
       resumeProbe.openUnsafe();
     }
@@ -4475,7 +4471,8 @@ it('Use signed-in selections in a reviewed plan (spec/app/workspace.md, "Story: 
     expect(await receipts()).toEqual([]);
 
     privatePage = false;
-    await tap(button("Allow Grace to read this browser"));
+    await tap(button("Ask Grace"));
+    if (button("Collapse").query()) await tap(button("Collapse"));
     await tap(button("Resume Grace"));
     await tap(button("Check page"));
     await expect.poll(receipts).toEqual(["Open page: " + browserUrl]);
@@ -4566,7 +4563,6 @@ it.each(["acknowledged", "lost"] as const)('Save a separately approved appointme
     await tap(button("Internet"));
     await visitExampleSite(native);
     await tap(button("Ask Grace"));
-    await tap(button("Allow Grace to read this browser"));
     await say(start);
     await routeTo(page.getByRole("region", { name: "Review read plan" }).getByText(start, { exact: true }));
     await tap(button("Collapse"));

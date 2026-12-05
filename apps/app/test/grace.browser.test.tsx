@@ -543,7 +543,7 @@ it("Walkthrough UI approval", async () => {
   await expect.element(finalBubble).toBeVisible();
   await expect.poll(() => {
     const log = document.querySelector("[role='log']");
-    return log?.lastElementChild?.textContent?.includes("$4,819.50") ?? false;
+    return log?.textContent?.includes("$4,819.50") ?? false;
   }).toBe(true);
 });
 

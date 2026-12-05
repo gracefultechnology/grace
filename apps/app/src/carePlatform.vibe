@@ -236,6 +236,7 @@ effect function seedTabletDefaults(
     benefits.loadCatalog(firstBenefitsCatalog, sharedSentBy("BenefitsEnclave")) catch () => undefined
   }
   rides.setUpRideVendor("UberHealth", conciergeSentBy("PrimaryCaregiver")) catch () => undefined
+  rides.configureRides(5000, false, "Standard", "MobilePhone", conciergeSentBy("PrimaryCaregiver")) catch () => undefined
   grocery.setUpStore("Groceries", conciergeSentBy("PrimaryCaregiver")) catch () => undefined
   grocery.setUpStore("Meals", conciergeSentBy("PrimaryCaregiver")) catch () => undefined
   medications.addMedicine({

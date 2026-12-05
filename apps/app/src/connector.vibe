@@ -311,8 +311,16 @@ function details(e: ProviderEvent, startAt: number, endAt: number, timezone: str
   }
 }
 
+function sameReminder(a: EntryDetails["reminder"], b: EntryDetails["reminder"]) {
+  return a === b || (
+    a.planId === b.planId && a.category === b.category && a.tellFamily === b.tellFamily && a.photoRef === b.photoRef &&
+    a.days.length === b.days.length && a.days.every((d, i) => d === b.days[i]) &&
+    a.medIds.length === b.medIds.length && a.medIds.every((m, i) => m === b.medIds[i])
+  )
+}
+
 function sameDetails(a: EntryDetails, b: EntryDetails) {
-  return (Object.keys(a) as (keyof EntryDetails)[]).every((k) => a[k] === b[k])
+  return (Object.keys(a) as (keyof EntryDetails)[]).every((k) => k === "reminder" ? sameReminder(a.reminder, b.reminder) : a[k] === b[k])
 }
 
 const seriesVersionOf = (view: CalendarView, seriesId: string) => seriesId === "" ? 0 : Math.max(0, seriesAt(view, seriesId).version)
