@@ -88,7 +88,7 @@
     },
     "spec/app/shell.md": {
       "@document": [
-        "fb2e5d2db244"
+        "9583b68c43ad"
       ],
       "## Story: Reach everyday tasks from Home": [
         "f794afd59760"
@@ -118,7 +118,7 @@
         "5043f768b0c6"
       ],
       "## Story: Know why a Home card is empty": [
-        "9f9c8e48a15f"
+        "82bf23faee71"
       ],
       "Story: Know why a Home card is empty / Files says No photos yet, and how photos arrive while it holds nothing": [
         "89292882e0a5",
@@ -1831,8 +1831,8 @@
         "ea4140db9348"
       ],
       "Story: See all my email in one place / A signed-in tablet’s Home Email card says No email added yet until Google mail may be read, then how many are new": [
-        "7fb6c6139b07",
-        "f5e33ad88eb8",
+        "c58244cb6305",
+        "6f0c63cf6ca9",
         "b67f7053ad05"
       ],
       "Story: See all my email in one place / All inboxes is the union of the shown accounts’ inboxes": [
@@ -1970,8 +1970,8 @@
         "796efbad9edb"
       ],
       "Story: See every calendar together and know where each appointment lives / A signed-in tablet’s Home calendar card says what is planned from its Google calendar": [
-        "e5565f02993f",
-        "cda9adae910d",
+        "af8e6dd64662",
+        "19dae5b7acc4",
         "0507c5066a38"
       ],
       "Story: See every calendar together and know where each appointment lives / A switched-off account’s appointments and reminders show nowhere, to her or to Grace": [
@@ -2699,87 +2699,87 @@
       "Story: Set up my tablet / Set-up has an ordered list of steps and a current one": [
         "f5e59f1d6863",
         "924a72451836",
-        "809c127448ef"
+        "c9aa5eea31d5"
       ],
       "Story: Set up my tablet / A new tablet starts in set-up": [
         "f576d9ce3412",
         "d41f1dff6699",
-        "25e19be5990d"
+        "43b5c054c191"
       ],
       "Story: Set up my tablet / A step whose outcome is already true is passed": [
         "d8f5491ec586",
         "f930b120b01c",
-        "25e19be5990d"
+        "43b5c054c191"
       ],
       "Story: Set up my tablet / Once started, the current step is never one already true": [
         "27f0497d8b09",
         "ed3173e12630",
-        "7d66af39fa35"
+        "5642c353f341"
       ],
       "Story: Set up my tablet / The progress count fits the steps of this build": [
         "970067b0d9b0",
         "9208bc952fbe",
-        "25e19be5990d"
+        "43b5c054c191"
       ],
       "Story: Set up my tablet / The host's report starts set-up, and a restart keeps the step": [
         "95a81a481c3a",
         "15766baa7c46",
-        "7d66af39fa35"
+        "5642c353f341"
       ],
       "Story: Set up my tablet / Connectivity, the accounts, her name and speech are facts reported to set-up": [
         "dc08775eda7b",
         "3d5b650ef1ab",
-        "49363081e596"
+        "3306e2cf97ba"
       ],
       "Story: Set up my tablet / Within a run, a step advances only on its own answer, a skip, or its outcome coming true": [
         "123b8bface2e",
         "107611bc6ea1",
-        "3e1352d63c4e"
+        "4e5b173b6456"
       ],
       "Story: Set up my tablet / Each practice step rings at most one control": [
         "0e468a2dc3b8",
         "a51616ea4fd3",
-        "2d20c1ffb9be"
+        "e99ce150eaa6"
       ],
       "Story: Set up my tablet / Every step but the explanation can be put off, at a stated cost, and is offered again in one place": [
         "7d8fe934822c",
         "2813cadd4fb8",
-        "230afa8ad740"
+        "6f93ca1a3601"
       ],
       "Story: Set up my tablet / Set-up never passes the account step without an account": [
         "51034dccefba",
         "de2c85c76e05",
-        "d72a445478d9"
+        "aa7fcc800af9"
       ],
       "Story: Set up my tablet / Set-up ends only while Grace can think": [
         "098bedb83271",
         "35ace2cadd58",
-        "25e19be5990d"
+        "43b5c054c191"
       ],
       "Story: Set up my tablet / Set-up is written, and spoken only while cloud speech is available": [
         "1744819cda03",
         "29ba09e3f707",
-        "aef8b9a7b73b"
+        "3f69ef6e99c6"
       ],
       "Story: Set up my tablet / Every step before the current one is answered, put off or already true": [
         "9d35adfd0a19",
         "e9d5df55d45f",
-        "25e19be5990d"
+        "43b5c054c191"
       ],
       "Story: Set up my tablet / Leaving mid-way resumes at the same step": [
         "044618069d57",
         "c0490fe30b4a",
-        "230afa8ad740"
+        "6f93ca1a3601"
       ],
       "Story: Set up my tablet / Set-up ends while Grace can think and she keeps going": [
         "739a4a5f6faa",
         "8c55dbd61103",
-        "25e19be5990d"
+        "43b5c054c191"
       ],
       "Story: Set up my tablet / Each run of set-up ends exactly once, on the store's current acknowledgement": [
         "3d9f7a6470cd",
         "f3121ae9861c",
-        "7d66af39fa35"
+        "5642c353f341"
       ],
       "Story: Set up my tablet / Set-up answers for pace and text size are preference previews": [
         "1bf586a8b44b",
@@ -2789,7 +2789,7 @@
       "Story: Set up my tablet / Every way through set-up is reachable": [
         "4ee2bc17bdca",
         "3b608179f11f",
-        "d72a445478d9"
+        "aa7fcc800af9"
       ],
       "## Story: Sign in to Grace and manage my subscription": [
         "50d6a8c9e095"
@@ -2801,32 +2801,32 @@
       "Story: Sign in to Grace and manage my subscription / Subscription actions belong to the Grace account that is signed in": [
         "a5d3aea7fccf",
         "0bbc11bf15c1",
-        "9ee99486fa8f"
+        "e99b414ee68f"
       ],
       "Story: Sign in to Grace and manage my subscription / A signed-in account with an inactive subscription can redeem a membership code": [
         "f94eb9ba107e",
         "e6cdc93f0d23",
-        "25e19be5990d"
+        "43b5c054c191"
       ],
       "Story: Sign in to Grace and manage my subscription / Google sign-in stays with the surface that started it": [
         "ad666e20481d",
         "93ced859ec65",
-        "25e19be5990d"
+        "43b5c054c191"
       ],
       "Story: Sign in to Grace and manage my subscription / A supported email code can sign in on the tablet": [
         "de13b053fcca",
         "3336ce58266a",
-        "25e19be5990d"
+        "43b5c054c191"
       ],
       "Story: Sign in to Grace and manage my subscription / An enrolled tablet offers one sign-in to update mail and calendar access": [
         "42d3f450e612",
         "2d47eb3514de",
-        "25e19be5990d"
+        "43b5c054c191"
       ],
       "Story: Sign in to Grace and manage my subscription / Google mail and calendar access requires separate consent for the Grace account": [
-        "37808c31928d",
-        "d2e766b93df1",
-        "e2800932ea30"
+        "d91e0e76ec5c",
+        "452361232973",
+        "f6e6921e0c9e"
       ],
       "## Story: Read the Google mail and calendar I connected": [
         "6cadbae68f72"
@@ -2834,17 +2834,17 @@
       "Story: Read the Google mail and calendar I connected / Managed reads show only the matching signed-in account and the capability it granted": [
         "205783ede3df",
         "f69d00460e0b",
-        "25e19be5990d"
+        "5a453f0f4a5e"
       ],
       "Story: Read the Google mail and calendar I connected / A managed draft can be sent only through the current owner grant": [
         "d72715747a4b",
         "0be9cfc3d992",
-        "25e19be5990d"
+        "f060580a1feb"
       ],
       "Story: Read the Google mail and calendar I connected / Trash and Calendar changes use the exact selected version": [
         "566790938e6e",
         "d17530d030a5",
-        "50037e1aed6e"
+        "43b5c054c191"
       ],
       "## Story: Approve a password backup in my browser": [
         "ff43f9f58a3d"

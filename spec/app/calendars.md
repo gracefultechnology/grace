@@ -182,22 +182,39 @@ pure def lawLastUpdatedOnlyWhileItCantUpdate(registry: A::Accounts, calendars: L
 
 When Grace reads the calendar through the person’s Grace account instead of
 the tablet’s own accounts, the Home calendar card says what its upcoming
-appointments hold, as the tablet’s own card does: "Today" when one starts
-today, "Nothing today" when the next is on a later day, and "Nothing
+appointments hold: "Today" when one starts today or began earlier and is
+still going, "Nothing today" when the next is on a later day, and "Nothing
 planned", with faded rows and Grace’s offer "Ask Grace to add to your
 calendar.", when none is coming or that account may not read Google
-Calendar. It says nothing while the calendar is being read or could not be
-read, and never "Last updated".
+Calendar. It says nothing and has no offer while the calendar is being read,
+could not be read, or Grace cannot tell whether it may be read, and it never
+says "Last updated". An appointment read from Google has not ended.
 
 ```quint
-pure def managedHomeCalendarStatus(starts: List[int], dayStart: int, dayEnd: int): HomeCalendarStatus =
+type ManagedCalendar = CalendarNotAllowed | CalendarNotRead | CalendarRead({ starts: List[int] })
+type ManagedCalendarStatus = CalendarSaysNothing | CalendarSays({ status: HomeCalendarStatus })
+pure def plannedStatus(starts: List[int], dayEnd: int): HomeCalendarStatus =
   if (starts.length() == 0) NothingPlanned
-  else if (starts.select(t => t >= dayStart and t < dayEnd).length() > 0) CalendarToday
+  else if (starts.some(t => t < dayEnd)) CalendarToday
   else NothingToday
-pure def lawManagedCalendarSaysWhatIsPlanned(starts: List[int], dayStart: int, dayEnd: int): bool =
-  val status = managedHomeCalendarStatus(starts, dayStart, dayEnd)
-  status != CalendarLastUpdated and (homeCalendarHint(status) iff starts.length() == 0)
-pure val startsValues = Set(List(), List(10), List(30), List(10, 30))
+pure def managedHomeCalendarStatus(managedCalendar: ManagedCalendar, dayEnd: int): ManagedCalendarStatus = match managedCalendar {
+  | CalendarNotAllowed => CalendarSays({ status: NothingPlanned })
+  | CalendarRead(read) => CalendarSays({ status: plannedStatus(read.starts, dayEnd) })
+  | CalendarNotRead => CalendarSaysNothing
+}
+pure def noneToShow(managedCalendar: ManagedCalendar): bool = match managedCalendar {
+  | CalendarNotAllowed => true
+  | CalendarRead(read) => read.starts.length() == 0
+  | CalendarNotRead => false
+}
+pure def lawManagedCalendarSaysWhatIsPlanned(managedCalendar: ManagedCalendar, dayEnd: int): bool =
+  val status = managedHomeCalendarStatus(managedCalendar, dayEnd)
+  (status == CalendarSaysNothing iff managedCalendar == CalendarNotRead) and
+  (match status {
+    | CalendarSays(said) => said.status != CalendarLastUpdated and (homeCalendarHint(said.status) iff noneToShow(managedCalendar))
+    | CalendarSaysNothing => true
+  })
+pure val managedCalendarValues: Set[ManagedCalendar] = Set(CalendarNotAllowed, CalendarNotRead, CalendarRead({ starts: List() }), CalendarRead({ starts: List(-5) }), CalendarRead({ starts: List(10) }), CalendarRead({ starts: List(10, 30) }))
 ```
 
 ### A switched-off account’s appointments and reminders show nowhere, to her or to Grace
