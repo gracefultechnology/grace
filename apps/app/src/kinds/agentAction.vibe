@@ -1,0 +1,23 @@
+// spec/app/workspace.md, "Workspace reply actions drive person-admitted workspace steps"
+import type { Bound } from "../../gen/_machine.ts"
+
+export interface AgentActionSpec {
+  readonly name: string
+  readonly does: string
+  readonly as: string
+  readonly machine: { readonly spec: string }
+}
+
+type EventOf<I extends AgentActionSpec, Ev extends { readonly type: string }> = Extract<Ev, { readonly type: I["does"] }>
+
+export function workspaceStep<
+  I extends AgentActionSpec,
+  In,
+  Ev extends { readonly type: string },
+>(
+  bound: Bound<I, In, Ev, I["machine"]["spec"]>,
+  build: (type: I["does"]) => EventOf<I, Ev>,
+): { readonly event: EventOf<I, Ev>; readonly by: I["as"] } {
+  const { does, as: by } = bound.instance
+  return { event: build(does), by }
+}

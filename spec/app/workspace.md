@@ -3361,6 +3361,27 @@ pure def lawReplyOfferWaitsForItsResponse(w: Workspace, reply: ReplyControlConte
     w.assistant.conversation.messages.nthOr(messageIndex, C::emptyHumanMessage) == { author: C::GraceMessage, text: messageText }
 ```
 
+### Workspace reply actions drive person-admitted workspace steps
+
+Each workspace action a reply can offer (`open`, `showSetting`, `setTextSize`,
+`setPace`, `setVolume`, `setMuted`, `setBrightness`, `setVoiceOutput`, and
+`undoSetting`) declares the workspace transition it drives and runs as
+`Person`, verified against this machine's admitted senders.
+
+```quint
+import agentAction.* from "../kinds/agentAction"
+
+pure val openSurfaceAction: AgentActionBinding = { name: "open", does: "visit", as: senderName(Person), machine: reflected }
+pure val showSettingAction: AgentActionBinding = { name: "showSetting", does: "chooseSettingsPage", as: senderName(Person), machine: reflected }
+pure val setTextSizeAction: AgentActionBinding = { name: "setTextSize", does: "changePreferences", as: senderName(Person), machine: reflected }
+pure val setPaceAction: AgentActionBinding = { name: "setPace", does: "changePreferences", as: senderName(Person), machine: reflected }
+pure val setVolumeAction: AgentActionBinding = { name: "setVolume", does: "changePreferences", as: senderName(Person), machine: reflected }
+pure val setMutedAction: AgentActionBinding = { name: "setMuted", does: "changePreferences", as: senderName(Person), machine: reflected }
+pure val setBrightnessAction: AgentActionBinding = { name: "setBrightness", does: "changePreferences", as: senderName(Person), machine: reflected }
+pure val setVoiceOutputAction: AgentActionBinding = { name: "setVoiceOutput", does: "changePreferences", as: senderName(Person), machine: reflected }
+pure val undoSettingAction: AgentActionBinding = { name: "undoSetting", does: "undoPreferences", as: senderName(Person), machine: reflected }
+```
+
 ## Story: Wait for my answer to a website
 
 > As an older adult, when a website asks me something while Grace is working
