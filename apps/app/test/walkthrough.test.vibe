@@ -12,6 +12,7 @@ import { buildWalkthroughReview, Walkthrough, walkthrough } from "../src/walkthr
 import { formatRedactedPageLines, summarizeRedactedPage } from "../src/walkthrough.schema.ts"
 import { sameSiteOrigin } from "../src/origin.ts"
 import { isBlockedLoopbackNavigation, opensWebsite, resolveOpeningActions } from "../src/openOffer.ts"
+import { browserPointTargets } from "../src/context.vibe"
 import { apiOrigin, resolveApiOrigin } from "../src/graceAccount.vibe"
 import { activeAccountPlugin, activePrivateView, desktopHost, webView, type GraceDesktopHost } from "../src/surfacePlugin.ts"
 
@@ -1092,6 +1093,8 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
   let idempotentBegin = false
   let formatsRoles = false
   let includesQueryInLocation = false
+  let idleGuideTargetsIncludeRoutine = false
+  let activeGuideTargetsOnlyPersonOnly = false
   let cookieOverlayIgnoresAccept = false
   let searchInvoicesConsequence: string | undefined = undefined
   let applySortConsequence: string | undefined = undefined
@@ -1141,6 +1144,10 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
     const homeLines = homeSummary ? formatRedactedPageLines(homeSummary).join("\n") : ""
     formatsRoles = homeLines.includes("[e-scroll] scroll-region “Page”") && homeLines.includes("[e-pay-link] link “Make A Payment”")
     includesQueryInLocation = homeLines.includes("Page location: /portal/?product_list_order=price#/home.")
+    const idleTargets = browserPointTargets(homeWs, homeSummary)
+    const activeTargets = browserPointTargets(try desk.get(), homeSummary)
+    idleGuideTargetsIncludeRoutine = idleTargets.includes("e-search-box") && idleTargets.includes("e-pay-link")
+    activeGuideTargetsOnlyPersonOnly = !activeTargets.includes("e-search-box") && !activeTargets.includes("e-pay-link") && activeTargets.includes("e-sms-opt") && activeTargets.includes("e-search-inv")
     cookieOverlayIgnoresAccept = !homeLines.includes("[dismiss: e-accept-cookies]") && homeLines.includes("non-blocking")
     searchInvoicesConsequence = homeSummary?.targets.find((item) => item.id === "e-search-inv")?.consequence
     applySortConsequence = homeSummary?.targets.find((item) => item.id === "e-apply-sort")?.consequence
@@ -1305,6 +1312,8 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
     idempotentBegin,
     formatsRoles,
     includesQueryInLocation,
+    idleGuideTargetsIncludeRoutine,
+    activeGuideTargetsOnlyPersonOnly,
     cookieOverlayIgnoresAccept,
     searchInvoicesConsequence,
     applySortConsequence,
@@ -1367,6 +1376,8 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
     idempotentBegin: true,
     formatsRoles: true,
     includesQueryInLocation: true,
+    idleGuideTargetsIncludeRoutine: true,
+    activeGuideTargetsOnlyPersonOnly: true,
     cookieOverlayIgnoresAccept: true,
     searchInvoicesConsequence: "PersonOnly",
     applySortConsequence: "Routine",

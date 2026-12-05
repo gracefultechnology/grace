@@ -278,6 +278,17 @@ function parseSearchQuery(words: string): string | undefined {
   return (onSite?.[1] ?? onSite?.[2] ?? onSite?.[3] ?? onSite?.[4] ?? onSite?.[5])?.trim()
 }
 
+function refuseRoutineWalkthroughGuide(action: GraceAction, s: Scene, request: Request): Done | undefined {
+  if (action.kind !== "guide" || s.workspace.device.surface !== "Browser" || s.workspace.execution.phase === "Idle") return undefined
+  const normalized = action.target.trim().replace(/^\[(.+)\]$/u, "$1")
+  const matched = s.pageSummary?.controls.find((item) => item.id === normalized || item.label.toLowerCase() === normalized.toLowerCase())
+  if (matched === undefined || matched.consequence === "PersonOnly") return undefined
+  const detail = matched.consequence === "Commit"
+    ? `Control [${matched.id}] requires approval — emit stageCommitment instead of guide.`
+    : `Control [${matched.id}] is a routine webpage control during an active walkthrough — emit walkthroughStep (${matched.role === "textbox" || matched.role === "searchbox" ? "fill" : matched.role === "combobox" || matched.role === "listbox" ? "select" : "click"}) directly instead of guide.`
+  return { outcome: mayAct(request, momentOf(s)) ? "OwnerRefused" : "NotHerTurn", showsEmail: false, detail }
+}
+
 effect function performWalkthroughAction(
   workspace: Workspaces.Shape,
   setup: Setup.Shape,
@@ -502,6 +513,8 @@ export const agent = Layer.effect(Agent, effect {
     if (action.kind === "proposeReadPlan") return { outcome: try readPlan(action, s, request, `${stamp.toString(36)}-${(try Random.nextInt).toString(36)}`), showsEmail: false }
     const walked = try performWalkthroughAction(workspace, setup, walkthrough, action, s, request, hasExplicitStage)
     if (walked !== undefined) return { outcome: walked.outcome, showsEmail: false, ...(walked.detail ? { detail: walked.detail } : {}) }
+    const refusedGuide = refuseRoutineWalkthroughGuide(action, s, request)
+    if (refusedGuide !== undefined) return refusedGuide
     const planned = try plan(action, s, request, stamp, helper)
     if (planned === "NotFound" || planned === "NotYetAvailable") return { outcome: planned, showsEmail: false }
     if (planned === undefined) {
