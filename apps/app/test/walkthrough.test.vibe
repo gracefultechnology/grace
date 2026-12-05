@@ -989,7 +989,9 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
         cards: stage === "confirmed"
           ? [{ regionId: "c-done", heading: "Payment Confirmed", textLines: ["Payment receipt #CONF-2026-4410", "Confirmation number: 89346515", "Account number 2048106"], badges: [], actionRefs: [] }]
           : [],
-        landmarks: [],
+        landmarks: stage === "home"
+          ? [{ role: "region", label: "Cookie and security notice", heading: "Cookie and security notice", textPreview: "We use cookies to personalize banking." }]
+          : [],
         tables: [],
         darkPatterns: [],
       },
@@ -997,6 +999,7 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
         ? [
             { id: "e-scroll", tag: "html", role: null, label: "Page", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "html", consequence: "observe", scroll: { x: 0, y: 0, minX: 0, maxX: 0, maxY: 400, width: 1280, height: 478, document: true }, scrollOnly: true },
             { id: "e-accept-cookies", tag: "button", role: "button", label: "Accept all cookies", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#accept-cookies", consequence: "commit" },
+            { id: "e-manage-cookies", tag: "button", role: "button", label: "Manage preferences", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#manage-cookies", consequence: "navigate" },
             { id: "e-search-inv", tag: "button", role: "button", label: "Search Invoices", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#search-inv", consequence: "commit" },
             { id: "e-apply-sort", tag: "button", role: "button", label: "Apply Sort", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#apply-sort", consequence: "navigate" },
             { id: "e-apply-sort-commit", tag: "button", role: "button", label: "Apply Sort", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#apply-sort-commit", consequence: "commit" },
@@ -1109,6 +1112,7 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
   let commitCheckboxConsequence: string | undefined = undefined
   let reviewCommitBtnConsequence: string | undefined = undefined
   let dismissAcceptCookiesKind = ""
+  let dismissCookieKindNameKind = ""
   let fillLinkKind = ""
   let duplicateFillKind = ""
   let clickScrollKind = ""
@@ -1171,13 +1175,14 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
     const activeTargets = browserPointTargets(try desk.get(), homeSummary)
     idleGuideTargetsIncludeRoutine = idleTargets.includes("e-search-box") && idleTargets.includes("e-pay-link")
     activeGuideTargetsOnlyPersonOnly = !activeTargets.includes("e-search-box") && !activeTargets.includes("e-pay-link") && activeTargets.includes("e-sms-opt") && activeTargets.includes("e-search-inv")
-    cookieOverlayIgnoresAccept = !homeLines.includes("Accept all cookies") && !homeLines.includes("Page overlays:")
+    cookieOverlayIgnoresAccept = !homeLines.includes("Accept all cookies") && !homeLines.includes("Manage preferences") && !homeLines.includes("Cookie and security notice") && !homeLines.includes("Page overlays:")
     searchInvoicesConsequence = homeSummary?.targets.find((item) => item.id === "e-search-inv")?.consequence
     applySortConsequence = homeSummary?.targets.find((item) => item.id === "e-apply-sort")?.consequence
     applySortCommitConsequence = homeSummary?.targets.find((item) => item.id === "e-apply-sort-commit")?.consequence
     commitCheckboxConsequence = homeSummary?.targets.find((item) => item.id === "e-sms-opt")?.consequence
 
     dismissAcceptCookiesKind = (try guide.dismissBlocker("e-accept-cookies")).kind
+    dismissCookieKindNameKind = (try guide.dismissBlocker("cookie-consent")).kind
     fillLinkKind = (try guide.step({ operation: "fill", target: "e-pay-link", value: "84.32" })).kind
     duplicateFillKind = (try guide.step({ operation: "fill", target: "e-search-box", value: "Tide PODS" })).kind
     clickScrollKind = (try guide.step({ operation: "click", target: "e-scroll" })).kind
@@ -1400,6 +1405,7 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
     applySortCommitConsequence,
     commitCheckboxConsequence,
     dismissAcceptCookiesKind,
+    dismissCookieKindNameKind,
     fillLinkKind,
     duplicateFillKind,
     clickScrollKind,
@@ -1481,6 +1487,7 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
     applySortCommitConsequence: "PersonOnly",
     commitCheckboxConsequence: "PersonOnly",
     dismissAcceptCookiesKind: "Refused",
+    dismissCookieKindNameKind: "Refused",
     fillLinkKind: "Refused",
     duplicateFillKind: "Refused",
     clickScrollKind: "Refused",

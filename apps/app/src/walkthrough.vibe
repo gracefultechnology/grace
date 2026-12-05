@@ -844,6 +844,22 @@ effect function prepareAndDispatchStep(input: {
   return { kind: "Dispatched", state: dispatched.state }
 }
 
+function missingTargetOutcome(
+  request: StepWalkthroughRequest,
+  requestedTarget: string,
+  resolvedId: string,
+  current: RedactedPageSummary,
+): Extract<WalkthroughStepOutcome, { readonly kind: "NotFound" | "Refused" }> {
+  if (request.operation === "dismissBlocker" &&
+      (/cookie|consent/iu.test(requestedTarget) || !current.blockers.some((b) => b.dismissRef !== undefined))) {
+    return {
+      kind: "Refused",
+      reason: "There is no dismissible cookie overlay — ignore any non-blocking cookie notice footer and emit walkthroughStep for the next task control in Visible controls (do not call dismissBlocker or beginTask again).",
+    }
+  }
+  return { kind: "NotFound", target: resolvedId, reason: "Target not found on the current page; choose an exact id from Visible controls." }
+}
+
 effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughRequest): WalkthroughStepOutcome!! {
   const startedAt = try Clock.currentTimeMillis
   let w0 = try ensureCompactAndReady(deps)
@@ -894,15 +910,15 @@ effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughReque
     consequence,
   }
   if (targetInfo === undefined) {
-    const missingReason = "Target not found on the current page; choose an exact id from Visible controls."
+    const missing = missingTargetOutcome(request, requestedTarget, resolvedId, current)
     try recordTrace(deps, {
       ...baseTrace,
       gateVerdict: "refused",
       readbackVerified: false,
-      reason: missingReason,
+      reason: missing.reason,
       latencyMs: Math.max(0, (try Clock.currentTimeMillis) - startedAt),
     })
-    return { kind: "NotFound", target: resolvedId, reason: missingReason }
+    return missing
   }
   if (!targetInfo.inReach || consequence === "PersonOnly") {
     deps.workspace.send({

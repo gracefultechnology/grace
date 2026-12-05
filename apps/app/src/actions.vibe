@@ -568,7 +568,7 @@ export const agent = Layer.effect(Agent, effect {
       const applied: Applied[] = []
       const mixedReadPlan = actions.length > 1 && actions.some((action) => action.kind === "proposeReadPlan")
       const hasExplicitStage = actions.some((action) => action.kind === "stageCommitment")
-      const beginOnly = actions.length > 0 && actions.every((action) => action.kind === "beginTask")
+      const beginOnly = actions.length > 0 && !actions.some((action) => action.kind === "walkthroughStep" || action.kind === "fill" || action.kind === "stageCommitment")
       const initialWs = try workspace.get()
       const beforeMessages = initialWs.assistant.conversation.messages.length
       let currentUrl = tabUrl(activeTab(initialWs.browser))

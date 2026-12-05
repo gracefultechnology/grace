@@ -110,6 +110,8 @@ type PageElement = LinkObservation["result"]["elements"][number]
 const commitLabelPattern = /\b(?:submit(?:\s+[\w&]+\s+|\s+)(?:payment|order|application|request|claim|message|form|tax\s+payment|review)|submit|pay\s+(?:now|\$[\d,.]+)|schedule\s+payment|confirm(?:\s+(?:&|and)\s+pay|\s+(?:payment|order|booking|appointment|cancellation|enrollment|transfer|purchase|request))?|place(?:\s+your)?\s+order|complete\s+(?:payment|purchase|order|booking|enrollment)|buy\s+now|book(?:\s+(?:now|appointment|visit))|send\s+(?:message|reply|now|request|transfer|payment|money|wire|funds)|authorize(?:\s+(?:&|and)\s+submit|\s+payment|\s+debit|\s+transfer)?|cancel\s+(?:service|subscription|plan|membership|account|auto\s*-?\s*pay)|enroll\s+in\s+auto(?:matic\s+)?pay(?:ments)?|close\s+(?:account|card|policy|order)|delete\s+(?:account|forever)|save\s+(?:address|changes)|create\s+submission|post\s+(?:comment|reply|review|notice|question)|publish(?:\s+post)?)\b|^send$/iu
 const safeDismissPattern = /^(?:close(?:\s+(?:dialog|modal|popup|pop-up|banner|window|overlay|drawer|panel|menu|alert|notice|message|ad|offer))?|dismiss|no\s+thanks.*|skip|not\s+now|maybe\s+later|reject\s+all|decline\s+all|necessary\s+only|accept(?:\s+all)?\s+cookies|allow(?:\s+all)?\s+cookies)$/iu
 const consentAcceptPattern = /\b(?:accept(?:\s+all)?|allow(?:\s+all)?)\s+cookies\b|\b(?:accept|allow)\s+all\b/iu
+const cookieNoticeHeadingPattern = /\bcookie(?:\s+and\s+security)?\s+(?:notice|banner|consent|preferences|policy)\b/iu
+const cookiePreferencesButtonPattern = /^(?:manage\s+(?:cookie\s+)?preferences|cookie\s+(?:settings|preferences))$/iu
 const routineProgressPattern = /^(?:pay\s+card|make\s+a\s+payment|pay\s+bill|continue(?:\s+to\s+(?:review|payment|checkout|next\s+step|cancel(?:lation)?|final\s+confirmation))?|next(?:\s*[:—-]\s*(?:review|payment(?:\s+(?:details|method|info(?:rmation)?))?|billing|shipping|delivery|account|summary|details|options|step\s*\d+)|\s+step)?|review(?:\s*(?:&|and)\s*confirm(?:\s+(?:payment|order|details|billing))?|\s+(?:payment|order|details|your\s+(?:payment|order|details)))?|add\s+to\s+cart|proceed\s+to\s+(?:checkout|review|payment)|view\s+cart|back|edit|see\s+details|view\s+(?:details|invoices?|bills?|accounts?|balance|statements?|orders?|history)|download.*|get\s+a\s+code|schedule\s+(?:a\s+visit|an?\s+appointment)|(?:search|find|look\s*up|locate)(?:\s+(?:for\s+)?(?:my\s+)?(?:invoices?|bills?|accounts?|parcels?|records?|payments?|orders?|products?|customers?|properties?|balance|statements?|details))?|apply(?:\s+(?:sort|filters?|changes?))?|sort(?:\s+by)?|filter(?:\s+by)?|clear(?:\s+(?:price\s+)?filter)?|go|calculate|(?:get\s+)?directions|(?:find|show)\s+route)$/iu
 const pageCommandSafeButtonPattern = /^(?:next|continue|back|previous|search|find|go|filter|sort|apply|preview|calculate|estimate)$/iu
 const savedMethodOptionPattern = /\b(?:checking|savings|bank|visa|mastercard|amex|discover|debit|credit|card|account)\b.*(?:\bending\b|\*{2,}|\b\d{4}\b)/iu
@@ -567,7 +569,7 @@ function extractMissingPageDetails(
   return cleanText(picked.join("\n"), maxLength)
 }
 
-function collectStructuredRegions(result: LinkObservation["result"]): {
+function collectStructuredRegions(result: LinkObservation["result"], hideNonBlockingCookieFooter: boolean): {
   readonly regions: RedactedRegion[]
   readonly upstreamWarnings: string[]
 } {
@@ -609,6 +611,7 @@ function collectStructuredRegions(result: LinkObservation["result"]): {
     for (const landmark of (sr.landmarks ?? []).slice(0, 4)) {
       const text = cleanText(landmark.textPreview, 320)
       const heading = cleanText(landmark.heading ?? landmark.label ?? landmark.role, 80)
+      if (hideNonBlockingCookieFooter && (cookieNoticeHeadingPattern.test(heading) || /\bwe\s+use\s+cookies\b/iu.test(text))) continue
       if (text) addRegion(heading, text, toFlags(undefined, text))
     }
   }
@@ -649,7 +652,8 @@ export function summarizeRedactedPage(observation: LinkObservation, fallbackUrl:
     label: cleanText(blocker.text ?? blocker.label, 80),
     dismissRef: blocker.rejectRef ?? (isConsentAcceptRef(blocker.ref) ? undefined : blocker.ref) ?? undefined,
   }))
-  const { regions: collectedRegions, upstreamWarnings } = collectStructuredRegions(result)
+  const hasNonBlockingCookieBanner = blockers.some((b) => b.kind === "cookie-consent" && b.covers === "partial" && b.dismissRef === undefined)
+  const { regions: collectedRegions, upstreamWarnings } = collectStructuredRegions(result, hasNonBlockingCookieBanner)
   let regions = collectedRegions
   if (result.text) {
     const alertSnippet = extractMissingPageDetails(result.text, regions, (line) => alertDetailLinePattern.test(line), 320)
@@ -696,7 +700,9 @@ export function summarizeRedactedPage(observation: LinkObservation, fallbackUrl:
     if (darkPatterns.includes("sponsored-listing")) {
       warnings.add(`Sponsored or promotional content detected near: ${label || element.id}`)
     }
-    if ((label !== "" || element.role || isEditableControl(element)) && !consentAcceptPattern.test(label)) {
+    if ((label !== "" || element.role || isEditableControl(element)) &&
+        !consentAcceptPattern.test(label) &&
+        !(hasNonBlockingCookieBanner && cookiePreferencesButtonPattern.test(label))) {
       candidateControls.push({
         index,
         priority: controlPriority(element, consequence),
