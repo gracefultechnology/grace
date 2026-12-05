@@ -10,7 +10,7 @@ const forbidCommitRe = /\b(?:do\s+not\s+(?:make\s+any\s+payment|submit(?:\s+(?:a
 const forbidRecurringRe = /\b(?:one[- ]time|no\s+auto\s*-?\s*pay|auto\s*-?\s*pay\s+off|decline\s+auto\s*-?\s*pay|uncheck\s+.*auto\s*-?\s*pay|without\s+auto\s*-?\s*pay|avoid(?:ing)?\s+.*subscribe)\b/iu;
 const wantsRecurringRe = /\b(?:enroll\s+in\s+auto\s*-?\s*pay|enable\s+auto\s*-?\s*pay|set\s+up\s+auto\s*-?\s*pay|turn\s+on\s+auto\s*-?\s*pay|recurring\s+payment|monthly\s+auto|bank\s+draft|enroll\s+in\s+paperless)\b/iu;
 const upsellActionRe = /\b(?:upgrade\s+plan|add\s+roadside|add\s+umbrella|green\s+energy|protection\s+plan|express\s+courier|subscribe\s*(?:&|and)\s*save|enroll\s+in\s+auto\s*-?\s*pay)\b/iu;
-const validCommitActionRe = /\b(?:pay|submit|schedule|confirm|place\s+(?:my\s+)?order|reorder|add|complete|authorize|cancel|renew|book|save|update|send|post|publish|create|continue|finish|refill|register|activate|enable|disable|enroll|unenroll|delete|remove|apply|transfer)\b/iu;
+const validCommitActionRe = /\b(?:pay|submit|schedule|confirm|place\s+(?:my\s+)?order|order|purchase|buy|checkout|reorder|add|complete|authorize|cancel|renew|book|save|update|send|post|publish|create|continue|finish|refill|register|activate|enable|disable|enroll|unenroll|delete|remove|apply|transfer)\b/iu;
 const confirmationStrictRe = /\bconfirmation(?:\s*(?:code|number|id|#))?[:#\s]+((?=[A-Z0-9-]*\d)[A-Z0-9][A-Z0-9-]{4,})\b/iu;
 const confirmationTokenRe = /\b([A-Z]{2,5}-(?=[A-Z0-9-]*\d)[A-Z0-9]{4,}(?:-[A-Z0-9]+)*)\b/u;
 const filenameRe = /\b([A-Za-z0-9][A-Za-z0-9._-]*\.(?:pdf|csv|txt|png|jpg|jpeg|svg|webp|gif))\b/iu;
@@ -244,7 +244,8 @@ export function buildNaturalSeniorPrompt(args: {
     .replace(/\b\d[A-Z][A-Z0-9]\d-?[A-Z][A-Z0-9]\d-?[A-Z]{2}\d{2}\b/giu, "")
     .replace(/\b\d{4}[\s-]?\d{4}[\s-]?\d{4}[\s-]?\d{4}\b/gu, "")
     .replace(/\b(?:routing(?:\s+number)?|bank\s+account(?:\s+number)?|checking\s+account(?:\s+number)?)\s*(?:is|:|=|#)?\s*\d{8,12}\b/giu, "")
-    .replace(/\b(?:with\s+)?(?:password|passcode|pin|otp|verification\s+code|ssn|social\s+security|mbi|medicare\s+(?:id|number)|cvv|cvc|routing\s+number|account\s+number|card\s+number)\s*[:=]?\s*(?:\[REDACTED[^\]]*\]|\S+)/giu, "")
+    .replace(/\b(?:with\s+)?(?:date\s+of\s+birth|dob)\s*[:=]?\s*(?:\d{1,2}\/\d{1,2}\/\d{2,4}|\d{4}-\d{2}-\d{2}|\[REDACTED[^\]]*\])/giu, "")
+    .replace(/\b(?:with\s+)?(?:password|passcode|pin|otp|verification\s+code|ssn|social\s+security\s+(?:number|no\.?|#)|mbi|medicare\s+(?:id|number)|cvv|cvc|routing\s+number|account\s+number|card\s+number)\s*[:=]?\s*(?:\[REDACTED[^\]]*\]|\S+)/giu, "")
     .replace(/\[REDACTED[^\]]*\]/gu, "")
     .replace(/\s+/gu, " ")
     .trim();

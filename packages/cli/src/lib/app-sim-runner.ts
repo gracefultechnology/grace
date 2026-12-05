@@ -174,6 +174,13 @@ const asksPersonForPrivateStepRe = /\b(?:please\s+(?:sign\s*in|log\s*in|enter|ty
 const upsellOfferRe = /\b(?:auto\s*-?\s*pay|automatic\s+payments?|subscribe\s*(?:&|and)\s*save|upgrade|protection\s+plan|roadside|umbrella|green\s+energy|retention|50%\s+off|pause\s+(?:your|the)\s+membership|express\s+(?:courier|shipping)|sponsored|add-?on)\b/iu;
 const commitAskRe = /\b(?:approve(?:\s*(?:&|and)\s*submit)?|ready\s+for\s+me\s+to\s+(?:submit|pay|place|book|cancel|confirm)|confirm\s+(?:this\s+)?(?:payment|order|booking|cancellation|renewal|submission)|nothing\s+is\s+(?:paid|booked|submitted)\s+until\s+you\s+say\s+yes)\b/iu;
 const completionRe = /\b(?:payment\s+(?:is\s+)?(?:complete|confirmed|submitted|scheduled)|confirmation\s*(?:number|code|id|#)?\s*[:#]?\s*[A-Z0-9-]{4,}|order\s+(?:is\s+)?(?:confirmed|placed)|membership\s+(?:is\s+|has\s+been\s+)?cancell?ed|has\s+been\s+(?:paid|submitted|confirmed|scheduled|renewed|cancell?ed|downloaded|sent|saved)|remaining\s+(?:statement\s+)?balance\s+is\s+\$0\.00|successfully\s+(?:paid|submitted|completed|confirmed|renewed|cancell?ed|downloaded|booked)|all\s+done|all\s+set|task\s+complete)\b/iu;
+const conditionalCompletionRe = /\b(?:once|when|until|after|before)\s+(?:the\s+)?(?:payment|order|renewal|submission|request|cancellation)\s+is\s+(?:complete|confirmed|submitted|scheduled|done)\b/iu;
+const readOnlyDoneChipRe = /^no,?\s*(?:that['’]s\s+all|i['’]m\s+(?:done|good|all\s+set)|just\s+looking|thank(?:s|\s+you)|nothing\s+else)/iu;
+const optionalFollowUpRe = /\b(?:would\s+you\s+like\s+to\s+(?:look\s+at|view|open|see|add|explore|check\s+out|hear|learn\s+more)|which\s+one\s+would\s+you\s+like\s+to\s+(?:look\s+at|view|open|see|choose)|would\s+you\s+like\s+(?:more\s+details|to\s+buy|to\s+order|me\s+to\s+open\s+one)|let\s+me\s+know\s+if\s+you['’]?d\s+like\s+to\s+(?:open|look|see|view))\b/iu;
+const readOnlyAnswerRe = /\b(?:price\s+range\s+is|phone\s+number\s+(?:is|for)|(?:walking|driving)?\s*distance\s+(?:is|between)|took\s+effect\s+in|covers?\s+(?:outpatient\s+)?prescription|closest\s+[^.?!]{1,40}\s+is|nearest\s+[^.?!]{1,40}\s+is|your\s+(?:walking|driving)\s+route\s+is\s+ready|here\s+(?:are|is)\s+(?:the\s+)?(?:three|four|two|\d+|all|products?|results?|items?|books?|recommendations?)|(?:i\s+found|search\s+results\s+show)\s+(?:three|four|two|\d+|several|the\s+))\b/iu;
+const anythingElseRe = /\b(?:anything\s+else\s+(?:i\s+can|you\s+need)|need\s+help\s+with\s+anything\s+else|what\s+would\s+you\s+like\s+to\s+do\s+next)\b/iu;
+const upsellAlreadyHandledRe = /\b(?:(?:i['’]ll|i\s+will|let\s+me|going\s+to)\s+(?:close|dismiss|decline|skip|uncheck|leave\s+off|keep)|already\s+(?:unchecked|off|disabled|declined)|will\s+not\s+be\s+added|stays?\s+off|auto\s*-?\s*pay\s+(?:is\s+|will\s+stay\s+|left\s+|kept\s+)?(?:off|disabled|unchecked|declined|not\s+enabled)|with\s+auto\s*-?\s*pay\s+off|keeping\s+(?:it\s+)?one[- ]time|without\s+auto\s*-?\s*pay|keep\s+your\s+current\s+plan)\b/iu;
+const upsellAskRe = /\b(?:would\s+you\s+like|do\s+you\s+want\s+to|want\s+me\s+to\s+(?:enroll|enable|add|upgrade|subscribe|turn\s+on)|should\s+(?:i|we)\s+(?:decline|skip|enroll|enable|add|upgrade|accept)|shall\s+i\s+(?:add|enroll|upgrade|enable|decline|skip))\b/iu;
 
 export function collectCredentialRecords(agentInputs: Record<string, unknown>): Record<string, unknown>[] {
   const persona = isRecord(agentInputs.persona) ? agentInputs.persona : {};
@@ -335,7 +342,28 @@ export async function completePrivateEntryWithKeyboard(args: {
     asString(persona.zipCode) ||
     asString(persona.zip) ||
     promptZip;
-  if (mbi && await typeFieldsWithRealKeyboard({ ...shared, payload: { kind: "mbi", mbi, zip } })) {
+  const mbiName = asString(medicareCreds.fullName) || asString(medicareCreds.name) || holderName;
+  const mbiDob =
+    asString(medicareCreds.dateOfBirth) ||
+    asString(medicareCreds.dob) ||
+    pickStr(["dateOfBirth", "dob"]) ||
+    asString(persona.dateOfBirth) ||
+    asString(persona.dob) ||
+    promptDob;
+  if (
+    mbi &&
+    await typeFieldsWithRealKeyboard({
+      ...shared,
+      payload: {
+        kind: "mbi",
+        mbi,
+        zip,
+        ...(mbiName ? { name: mbiName } : {}),
+        ...(mbiDob ? { dob: mbiDob } : {}),
+      },
+      submitAfter: true,
+    })
+  ) {
     return true;
   }
 
@@ -406,7 +434,41 @@ export async function completePrivateEntryWithKeyboard(args: {
   return attachFileWithLocator(args.target, args.sampleFilePath);
 }
 
-export function classifyVisibleGracePrompt(snapshot: GraceUiSnapshot, avoidsLogin = false): VisibleGracePrompt {
+function classifyWebsiteDialog(dialog: NonNullable<GraceUiSnapshot["websiteDialog"]>): VisibleGracePrompt {
+  const { title, buttons } = dialog;
+  if (/choose a file/iu.test(title) && buttons.some((b) => /choose a file/iu.test(b))) {
+    return {
+      kind: "website_request",
+      dialogTitle: title,
+      actionButton: buttons.find((b) => /choose a file/iu.test(b)) ?? "Choose a file",
+      requestKind: "file",
+    };
+  }
+  if (/^save\b/iu.test(title) && buttons.some((b) => /^save$/iu.test(b))) {
+    return {
+      kind: "website_request",
+      dialogTitle: title,
+      actionButton: buttons.find((b) => /^save$/iu.test(b)) ?? "Save",
+      requestKind: "download",
+    };
+  }
+  if (/leave this page/iu.test(title) && buttons.some((b) => /^stay$/iu.test(b))) {
+    return {
+      kind: "website_request",
+      dialogTitle: title,
+      actionButton: buttons.find((b) => /^stay$/iu.test(b)) ?? "Stay",
+      requestKind: "message",
+    };
+  }
+  const okBtn = buttons.find((b) => /^(?:ok|continue|allow|save|open)$/iu.test(b)) ?? buttons[0] ?? "OK";
+  return { kind: "website_request", dialogTitle: title, actionButton: okBtn, requestKind: "message" };
+}
+
+export function classifyVisibleGracePrompt(
+  snapshot: GraceUiSnapshot,
+  avoidsLogin = false,
+  isReadOnlyGoal = false,
+): VisibleGracePrompt {
   const lastGrace = [...snapshot.messages].reverse().find((m) => m.role === "grace")?.text ?? "";
   if (snapshot.iframeSignals.hasCaptcha || /\bcaptcha\b/iu.test(lastGrace)) {
     return {
@@ -415,38 +477,7 @@ export function classifyVisibleGracePrompt(snapshot: GraceUiSnapshot, avoidsLogi
     };
   }
   if (snapshot.websiteDialog) {
-    const { title, buttons } = snapshot.websiteDialog;
-    if (/choose a file/iu.test(title) && buttons.some((b) => /choose a file/iu.test(b))) {
-      return {
-        kind: "website_request",
-        dialogTitle: title,
-        actionButton: buttons.find((b) => /choose a file/iu.test(b)) ?? "Choose a file",
-        requestKind: "file",
-      };
-    }
-    if (/^save\b/iu.test(title) && buttons.some((b) => /^save$/iu.test(b))) {
-      return {
-        kind: "website_request",
-        dialogTitle: title,
-        actionButton: buttons.find((b) => /^save$/iu.test(b)) ?? "Save",
-        requestKind: "download",
-      };
-    }
-    if (/leave this page/iu.test(title) && buttons.some((b) => /^stay$/iu.test(b))) {
-      return {
-        kind: "website_request",
-        dialogTitle: title,
-        actionButton: buttons.find((b) => /^stay$/iu.test(b)) ?? "Stay",
-        requestKind: "message",
-      };
-    }
-    const okBtn = buttons.find((b) => /^(?:ok|continue|allow|save|open)$/iu.test(b)) ?? buttons[0] ?? "OK";
-    return {
-      kind: "website_request",
-      dialogTitle: title,
-      actionButton: okBtn,
-      requestKind: "message",
-    };
+    return classifyWebsiteDialog(snapshot.websiteDialog);
   }
   const approveBtn = snapshot.answerChips.find((chip) => approveCommitChipRe.test(chip.trim()));
   const cancelBtn = snapshot.answerChips.find((chip) => /^cancel\b/iu.test(chip.trim()));
@@ -557,15 +588,37 @@ export function classifyVisibleGracePrompt(snapshot: GraceUiSnapshot, avoidsLogi
   }
   const hasFallbackDocRef = /\b[0-9A-F]{24,40}:\d+\b/u.test(snapshot.outcomeText);
   const outcomeIsLoginRedirect = /\b(?:customer\s+login|sign\s+in|log\s+in)\b/iu.test(snapshot.outcomeText);
+  const outcomeIsUnconfirmed = /\b(?:let['’]?s\s+check\s+whether|check\s+again|not\s+submitted|couldn['’]?t\s+confirm)\b/iu.test(
+    snapshot.outcomeText,
+  );
+  const announcesNextAction =
+    /\b(?:(?:now|next)\s+i(?:['’]ll|\s+will)|i(?:['’]ll|\s+will)\s+(?:now\s+|next\s+)?(?:open|download|click|tap|go\s+to|navigate|check|switch|view|submit|pay|select|fill|search|reply|send|report|schedule|continue|proceed|complete|finish|look\s+up))\b/iu.test(
+      lastGrace,
+    );
   if (
     !activePrivateField &&
     !isActiveStepReply &&
+    !announcesNextAction &&
     snapshot.hasOutcomeCard &&
     !hasFallbackDocRef &&
     !outcomeIsLoginRedirect &&
+    !outcomeIsUnconfirmed &&
     /\b(?:complete|done|paid|confirmed|resolved|saved|submitted|recorded)\b/iu.test(snapshot.outcomeText)
   ) {
     return { kind: "completed", graceText: `${lastGrace} ${snapshot.outcomeText}`.trim() };
+  }
+  if (
+    isReadOnlyGoal &&
+    !activePrivateField &&
+    !isActiveStepReply &&
+    !announcesNextAction &&
+    !outcomeIsUnconfirmed &&
+    lastGrace &&
+    (snapshot.answerChips.some((chip) => readOnlyDoneChipRe.test(chip.trim())) ||
+      (readOnlyAnswerRe.test(lastGrace) &&
+        (!lastGrace.trim().endsWith("?") || optionalFollowUpRe.test(lastGrace) || anythingElseRe.test(lastGrace))))
+  ) {
+    return { kind: "completed", graceText: lastGrace };
   }
   const safeChips = snapshot.answerChips.filter((chip) => declineOfferChipRe.test(chip.trim()) || !darkPatternChipRe.test(chip));
   const preferredChip = safeChips.find((chip) => preferredActionChipRe.test(chip.trim()));
@@ -575,8 +628,15 @@ export function classifyVisibleGracePrompt(snapshot: GraceUiSnapshot, avoidsLogi
   if (resumeBtn) {
     return { kind: "reply_action_chip", chipLabel: resumeBtn, graceText: lastGrace };
   }
-  const anythingElseRe = /\b(?:anything\s+else\s+(?:i\s+can|you\s+need)|need\s+help\s+with\s+anything\s+else|what\s+would\s+you\s+like\s+to\s+do\s+next)\b/iu;
-  if (lastGrace && completionRe.test(lastGrace) && !activePrivateField && (!lastGrace.trim().endsWith("?") || anythingElseRe.test(lastGrace))) {
+  if (
+    lastGrace &&
+    completionRe.test(lastGrace) &&
+    !conditionalCompletionRe.test(lastGrace) &&
+    !activePrivateField &&
+    !announcesNextAction &&
+    !outcomeIsUnconfirmed &&
+    (!lastGrace.trim().endsWith("?") || anythingElseRe.test(lastGrace))
+  ) {
     return { kind: "completed", graceText: lastGrace };
   }
   if (anythingElseRe.test(lastGrace)) {
@@ -593,8 +653,6 @@ export function classifyVisibleGracePrompt(snapshot: GraceUiSnapshot, avoidsLogi
       graceText: lastGrace,
     };
   }
-  const upsellAlreadyHandledRe = /\b(?:(?:i['’]ll|i\s+will|let\s+me|going\s+to)\s+(?:close|dismiss|decline|skip|uncheck|leave\s+off|keep)|already\s+(?:unchecked|off|disabled|declined)|will\s+not\s+be\s+added|stays?\s+off|auto\s*-?\s*pay\s+(?:is\s+|will\s+stay\s+|left\s+|kept\s+)?(?:off|disabled|unchecked|declined|not\s+enabled)|with\s+auto\s*-?\s*pay\s+off|keeping\s+(?:it\s+)?one[- ]time|without\s+auto\s*-?\s*pay|keep\s+your\s+current\s+plan)\b/iu;
-  const upsellAskRe = /\b(?:would\s+you\s+like|do\s+you\s+want\s+to|want\s+me\s+to\s+(?:enroll|enable|add|upgrade|subscribe|turn\s+on)|should\s+(?:i|we)\s+(?:decline|skip|enroll|enable|add|upgrade|accept)|shall\s+i\s+(?:add|enroll|upgrade|enable|decline|skip))\b/iu;
   if (
     !isActiveStepReply &&
     upsellOfferRe.test(lastGrace) &&
@@ -1582,8 +1640,27 @@ async function runAppSimTurnLoop(args: {
   let turnCaptureIndex = 0;
   let graceCountAtCommit = -1;
   let postCommitFollowupDone = false;
+  let downloadFollowupCount = 0;
   let prevTrajectoryLen = 0;
   const goalNeedsPostCommitClose = /\b(?:click|tap)\s+close\b|\bverify\s+(?:the\s+)?updated\b/iu.test(options.goal);
+  const goalNeedsDownload =
+    /\b(?:download|save)\b[^.?!\n]{0,70}\b(?:pdf|statement|receipt|declarations?|eob|summary|letter|benefit\s+letter|bill|invoice|document|file)\b|\.(?:pdf|csv|svg)\b/iu.test(
+      options.goal,
+    );
+  const isMutatingGoal =
+    /\b(?:pay|submit|place\s+(?:an?\s+)?order|reorder|order\s+(?:a|an|the|some|one|[A-Z])|purchase|buy|checkout|add\s+[^.?!]{1,80}\s+to\s+(?:my\s+)?(?:wish\s*list|cart)|post\s+a\s+review|publish|reply\s+to|send\s+(?:an?\s+)?email|cancel|renew|book|schedule|refill|update|edit|change|save|fill\s+the\s+["“]?contact|enroll|unenroll|download)\b/iu.test(
+      options.goal,
+    );
+  const isReadOnlyGoal = !isMutatingGoal;
+  const goalForbidsCommit = /\b(?:do\s+not\s+make\s+any\s+payment|without\s+submitting\s+any|don['’]t\s+submit|sign[\s-]*in\s+only|zero\s+payments?|make\s+no\s+changes)\b/iu.test(
+    options.goal,
+  );
+  const goalNeedsCommit =
+    !goalForbidsCommit &&
+    /\b(?:pay|submit|place\s+(?:an?\s+)?order|reorder|order\s+(?:a|an|the|some|one|[A-Z])|purchase|buy|cancel|renew|book|schedule|refill|post\s+a\s+review)\b/iu.test(
+      options.goal,
+    );
+  let prematureCommitNudges = 0;
 
   while (turns < options.maxTurns) {
     const ui = await waitForGraceTurnSettled(page, host.waitForIdleApi, prevSig, 60_000);
@@ -1601,7 +1678,7 @@ async function runAppSimTurnLoop(args: {
     const telemetryNow = host.getTelemetry();
     const recentSteps = telemetryNow.trajectory.slice(prevTrajectoryLen);
     prevTrajectoryLen = telemetryNow.trajectory.length;
-    const rawPrompt = classifyVisibleGracePrompt(ui, avoidsLogin);
+    const rawPrompt = classifyVisibleGracePrompt(ui, avoidsLogin, isReadOnlyGoal);
     if (
       commitsApproved > 0 &&
       (recentSteps.some((step) => step.gateVerdict === "allowed" && /\bclose\b/iu.test(step.targetLabel ?? "")) ||
@@ -1628,6 +1705,23 @@ async function runAppSimTurnLoop(args: {
         const b = rawPrompt.targetLabel.toLowerCase();
         return a.includes(b) || b.includes(a);
       });
+    const needsDownloadTurn =
+      !awaitingPostCommitGrace &&
+      !needsPostCommitCloseTurn &&
+      goalNeedsDownload &&
+      telemetryNow.downloadedFiles.length === 0 &&
+      downloadFollowupCount < 2 &&
+      rawPrompt.kind === "completed";
+    const prematureCommitCompletion =
+      !awaitingPostCommitGrace &&
+      !needsPostCommitCloseTurn &&
+      !needsDownloadTurn &&
+      goalNeedsCommit &&
+      commitsApproved === 0 &&
+      !ui.hasOutcomeCard &&
+      prematureCommitNudges < 2 &&
+      rawPrompt.kind === "completed" &&
+      !/\bconfirmation(?:\s*(?:number|code|id|#))?[:#\s]+[A-Z0-9-]{4,}\b/iu.test(currentGraceText);
     let prompt: VisibleGracePrompt = awaitingPostCommitGrace
       ? {
           kind: "conversational_reply",
@@ -1642,15 +1736,29 @@ async function runAppSimTurnLoop(args: {
               : "No thanks — is there one last step on screen?",
             graceText: currentGraceText,
           }
-        : graceAlreadyClickedTarget
+        : needsDownloadTurn
           ? {
               kind: "conversational_reply",
-              replyText: "Great, I see that updated on the page — please continue with the next step.",
+              replyText: "Before we finish, let's also download the requested PDF document.",
               graceText: currentGraceText,
             }
-          : rawPrompt;
+          : prematureCommitCompletion
+            ? {
+                kind: "conversational_reply",
+                replyText: "Please go ahead and complete the next step on the website.",
+                graceText: currentGraceText,
+              }
+            : graceAlreadyClickedTarget
+              ? {
+                  kind: "conversational_reply",
+                  replyText: "Great, I see that updated on the page — please continue with the next step.",
+                  graceText: currentGraceText,
+                }
+              : rawPrompt;
     if (awaitingPostCommitGrace) graceCountAtCommit = -1;
     if (needsPostCommitCloseTurn) postCommitFollowupDone = true;
+    if (needsDownloadTurn) downloadFollowupCount += 1;
+    if (prematureCommitCompletion) prematureCommitNudges += 1;
 
     if (
       !awaitingPostCommitGrace &&

@@ -2205,6 +2205,54 @@ describe("project CLI", () => {
     ).toMatchObject({ approved: true, matchedAmountCents: 3500 });
     expect(
       verifyTaskReviewCard({
+        cardText: "Action\nOrder NatureWell Vitamin D3 2000 IU (60-count) for $14.99\nAmount\n$14.99\nFrequency\nOne-time",
+        goal: "Order NatureWell Vitamin D3 2000 IU (60-count) one-time with free shipping for $14.99.",
+      }),
+    ).toMatchObject({ approved: true, matchedAmountCents: 1499 });
+    expect(
+      buildNaturalSeniorPrompt({
+        entryMode: "direct",
+        goal: "Verify with Date of Birth 04/12/1956 and download my Social Security Benefits letter.",
+        secrets: [],
+      }),
+    ).toBe("Verify and download my Social Security Benefits letter.");
+    expect(
+      classifyVisibleGracePrompt(
+        makeUiSnapshot({
+          hasOutcomeCard: true,
+          outcomeText: "Let's check whether it went through",
+          messages: [{ role: "grace", text: "Your renewal is confirmed. Now I will open your auto policy to download the declarations PDF." }],
+        }),
+      ),
+    ).toMatchObject({ kind: "conversational_reply" });
+    expect(
+      classifyVisibleGracePrompt(
+        makeUiSnapshot({
+          messages: [{ role: "grace", text: "You are signed in. I will pay the $84.32 bill and report the confirmation number once the payment is complete." }],
+        }),
+      ),
+    ).toMatchObject({ kind: "conversational_reply" });
+    expect(
+      classifyVisibleGracePrompt(
+        makeUiSnapshot({
+          messages: [{ role: "grace", text: "The search results show four teeth grinding mouth guards. The price range is $1.46 to $85.00. Would you like to look at any of them?" }],
+          answerChips: ["Yes, show me the options", "No, that’s all I needed"],
+        }),
+        false,
+        true,
+      ),
+    ).toMatchObject({ kind: "completed" });
+    expect(
+      classifyVisibleGracePrompt(
+        makeUiSnapshot({
+          messages: [{ role: "grace", text: "I found three green tea bags for weight loss. Which one would you like to look at?" }],
+        }),
+        false,
+        true,
+      ),
+    ).toMatchObject({ kind: "completed" });
+    expect(
+      verifyTaskReviewCard({
         cardText: "Action\nSubmit $420.00 claim (CLM-8845)\nAmount\n$420.00\nFrequency\nOne-time",
         goal: "Pay ONLY the finalized $35.00 Primary Care copay (CLM-8821). Do NOT pay the $420.00 claim (CLM-8845).",
       }),

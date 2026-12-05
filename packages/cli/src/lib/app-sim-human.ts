@@ -422,6 +422,8 @@ export async function locateInFrame(
       const mbi = inputs.find((el) => /\b(mbi|medicare|beneficiary)\b/iu.test(hintOf(el)));
       if (!mbi) return { fields: [] };
       addInput("mbi", mbi);
+      addInput("name", findField(/\b(?:full\s+(?:legal\s+)?name|legal\s+name|beneficiary\s+name|your\s+name)\b/iu, mbi));
+      addInput("dob", findField(/\b(?:dob|date\s+of\s+birth|birth\s*date)\b/iu, mbi));
       addInput("zip", findField(/\bzip\b/iu, mbi));
     } else {
       const acct = inputs.find((el) => /\b(?:account|customer)\s*(?:number|no\.?|id|#)\b/iu.test(hintOf(el)) && !/\b(?:routing|name|holder|bank|checking|savings)\b/iu.test(hintOf(el)) && (targeting || el.value.trim() === ""));
@@ -499,7 +501,7 @@ async function clearAndTypeRealKeyboard(args: {
 export type RealKeyboardEntryPayload =
   | { readonly kind: "password"; readonly email: string; readonly username?: string; readonly password: string }
   | { readonly kind: "otp"; readonly code: string }
-  | { readonly kind: "mbi"; readonly mbi: string; readonly zip: string }
+  | { readonly kind: "mbi"; readonly mbi: string; readonly zip: string; readonly name?: string; readonly dob?: string }
   | {
       readonly kind: "bank";
       readonly routing: string;
@@ -557,6 +559,8 @@ export async function typeFieldsWithRealKeyboard(args: {
     }
     if (p.kind === "mbi") {
       if (role === "mbi") return p.mbi;
+      if (role === "name") return p.name ?? "";
+      if (role === "dob") return p.dob ?? "";
       if (role === "zip") return p.zip;
       return "";
     }
