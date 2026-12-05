@@ -109,7 +109,7 @@ describe("Grace story-driven QA coverage", () => {
     try Effect.try(() => {
       assert.isTrue(allowed)
       assert.isTrue(BrowserControls.validBrowser(Browser.initial))
-      assert.isFalse(BrowserControls.canOpenPrivateVerificationApp(Browser.initial, 99, 0, "BrowserControlHost"))
+      assert.isTrue(Browser.canNavigate(Browser.initial, "https://utility.example/pay"))
     })
   })
 
@@ -167,12 +167,11 @@ describe("Grace story-driven QA coverage", () => {
 
   // spec/app/deviceKeys.md, "Story: Return to Home from the launcher"
   it.effect("deviceKeys leaves fullscreen before back navigation and rests at Home", () => effect {
-    const history = { tab: 1, back: false, forward: false }
     const steps = visitSteps("Home", Workspace.initial)
     try Effect.try(() => {
       assert.deepStrictEqual(steps, [])
-      assert.isTrue(DeviceKeys.lawBackLeavesOnlyFromARestingHome(Shell.initial, Assistant.initial, Browser.initial, WebsiteRequests.initial, history))
-      assert.isTrue(DeviceKeys.lawBackLeavesFullscreenBeforeAnythingElse(Shell.initial, Assistant.initial, Browser.initial, WebsiteRequests.initial, history, Surface.initial))
+      assert.isTrue(DeviceKeys.lawBackLeavesOnlyFromARestingHome(Shell.initial, Assistant.initial, Browser.initial, WebsiteRequests.initial))
+      assert.isTrue(DeviceKeys.lawBackLeavesFullscreenBeforeAnythingButACall(Shell.initial, Assistant.initial, Browser.initial, WebsiteRequests.initial, Surface.initial, "NoCallOrSheet"))
     })
   })
 
@@ -318,11 +317,11 @@ describe("Grace story-driven QA coverage", () => {
   it.effect("notices speaks aloud only when requested by the person", () => effect {
     provide Notices.machine() {
       const m = try Notices.Machine
-      const raised = try m.send({ type: "raise", source: "Email", offer: "NoOffer", subject: "Dr. Patel" }, sentBy("App"))
+      const raised = try m.send({ type: "raise", source: "Email", offer: "NoOffer", subject: "Dr. Patel", told: "Happened", observed: true }, sentBy("App"))
       const before = raised
       const spoken = try m.send({ type: "readAloud" }, sentBy("Person"))
       try Effect.try(() => {
-        assert.isTrue(Notices.stepGraceSpeaksOnlyWhenAsked(before, "readAloud", spoken))
+        assert.isTrue(Notices.stepGraceSpeaksOnlyWhenAskedOrAReminderIsDue(before, "readAloud", spoken))
         assert.equal(spoken.spoken, before.spoken + 1)
       })
     }
@@ -336,7 +335,7 @@ describe("Grace story-driven QA coverage", () => {
       assert.isDefined(site)
       assert.isTrue(Prep.inv(started))
       assert.isTrue(Prep.alwaysBoundSubject(started))
-      assert.isTrue(Prep.alwaysPrivateLoginHasNoPaymentAuthority(started))
+      assert.isTrue(Prep.alwaysSigningInHasNoPaymentAuthority(started))
     })
   })
 
@@ -383,7 +382,7 @@ describe("Grace story-driven QA coverage", () => {
     const proposal = { factKey: SavedDetails.nameKey, kind: "Name" as const, scope: "", value: "Margaret", source: "FreshUserChoice" as const, version: 1 }
     const proposed = SavedDetails.proposeDetail(SavedDetails.initial, proposal, "MemoryUser")
     const remembered = SavedDetails.rememberDetail(proposed, SavedDetails.nameKey, 1, "MemoryUser")
-    const cleared = SavedDetails.forgetAll(remembered, "MemoryUser")
+    const cleared = SavedDetails.forgetAll(remembered, "ForgetEverything", "MemoryUser")
     const steps = settingSteps("TextSizeSettings", Workspace.initial)
     try Effect.try(() => {
       assert.isAbove(steps.length, 0)

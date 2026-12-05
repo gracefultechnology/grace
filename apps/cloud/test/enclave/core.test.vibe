@@ -2427,7 +2427,7 @@ describe(`Pass 6 Enclave routes: CareCircle Pass 6, Calling, Benefits, all 6 Con
         try expectDeep(drugLookup.status, 200)
         try expectDeep((try callEnclave("GET", "/api/product/enclave/concierge/medications", undefined, { env: loopbackEnv })).status, 200)
 
-        try expectDeep((try callEnclave("POST", "/api/product/enclave/concierge/bill-pay", { action: "configureBillPolicy", autoLimitCents: 15000, askEveryTime: false, carePlan: "Independent" }, { account: "acc_alpha_senior", env: loopbackEnv })).status, 200)
+        try expectDeep((try callEnclave("POST", "/api/product/enclave/concierge/bill-pay", { action: "configureBillPolicy", autoLimitCents: 15000, askEveryTime: false, carePlan: "Independent" }, { env: loopbackEnv })).status, 200)
         try expectDeep((try callEnclave("POST", "/api/product/enclave/concierge/bill-pay", { action: "evaluateBill", payeeRef: "city-electric", amountCents: 9000, usePlaidRollingAvg: true, payeeVerified: true, portalSupported: true, preferDigitalCheck: false, fundingTokenRef: "tok_1" }, { account: "acc_alpha_senior", env: loopbackEnv })).status, 200)
         try expectDeep((try callEnclave("POST", "/api/product/enclave/concierge/bill-pay", { action: "seniorApproveBill" }, { account: "acc_alpha_senior", env: loopbackEnv })).status, 200)
         const paidBill = try callEnclave("POST", "/api/product/enclave/concierge/bill-pay", { action: "dispatchPayment" }, { account: "acc_alpha_senior", env: loopbackEnv })

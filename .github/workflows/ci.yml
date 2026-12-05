@@ -1424,7 +1424,7 @@ jobs:
           skip-prepare: "true"
           install-chromium: "true"
       - name: Prepare generated artifacts for browser tests
-        run: pnpm all //#gen @repo/design-system#build @repo/ui#build --concurrency=4 --continue=dependencies-successful --summarize --log-order=stream
+        run: pnpm all //#gen @repo/design-system#build @repo/shared#build @repo/platform#build @repo/concierge#build @repo/ui#build --concurrency=4 --continue=dependencies-successful --summarize --log-order=stream
       - name: Run @repo/app browser test shard ${{ matrix.shard }}/6
         run: pnpm --filter @repo/app exec vitest run --project browser --shard=${{ matrix.shard }}/6
       - *report-turbo-timings

@@ -22,6 +22,8 @@ import {
   maySetAccess,
   personOf,
   photoOf,
+  roleOf,
+  statusOf,
   tradeFixes,
   visitPaused,
   type Access,
@@ -64,6 +66,8 @@ export {
   maySetAccess,
   personOf,
   photoOf,
+  roleOf,
+  statusOf,
   tradeFixes,
   visitPaused,
 }
