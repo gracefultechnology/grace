@@ -3,6 +3,7 @@ import https from "node:https";
 import {
   glideAndClickLocator,
   glideAndClickPoint,
+  glideAndTypeLocator,
   humanDwell,
   scaledDwellMs,
   type HumanPacingLocatorLike,
@@ -700,47 +701,47 @@ async function returnFromGraceEmailToBrowser(args: {
   await page.waitForTimeout(250);
 }
 
+const emailChromeButtonPattern =
+  "^(?:Inbox|Sent|Drafts|Trash|Outbox)(?:\\s+\\d+)?$|^(?:New email|Load more|Back to|Close Email|Move to Trash|Reply|Forward|Delete|Check again|Go to Account|Go to Email & calendar|Ask Grace|Connect your email|All inboxes)$";
+
+function findInboxEmailRowBox(args: {
+  readonly patternSource: string;
+  readonly chromePattern: string;
+  readonly scrollIntoView: boolean;
+}): { readonly x: number; readonly y: number } | null {
+  const re = new RegExp(args.patternSource, "iu");
+  const chromeRe = new RegExp(args.chromePattern, "iu");
+  const sensitive = document.querySelector('section[data-sensitive="true"]');
+  if (!sensitive) return null;
+  const rows = Array.from(sensitive.querySelectorAll<HTMLButtonElement>("button")).filter((b) => {
+    if (b.closest("nav") || b.hasAttribute("aria-current")) return false;
+    const text = (b.innerText || "").trim();
+    return text.length > 4 && !chromeRe.test(text);
+  });
+  const el = rows.find((b) => re.test(b.innerText || "")) ?? rows[0];
+  if (!el) return null;
+  if (args.scrollIntoView) el.scrollIntoView({ block: "center", inline: "center" });
+  const r = el.getBoundingClientRect();
+  return r.width > 0 && r.height > 0 ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null;
+}
+
 async function waitForEmailInboxRows(page: HumanUiPageLike, timeoutMs = 10_000): Promise<boolean> {
-  const ready = await page
+  return page
     .waitForFunction(
-      () => {
-        const sensitive = document.querySelector('section[data-sensitive="true"]');
-        if (!sensitive) return false;
-        const buttons = Array.from(sensitive.querySelectorAll<HTMLButtonElement>("button")).filter((b) => {
-          const text = (b.innerText || "").trim();
-          return (
-            text.length > 4 &&
-            !/^(?:Inbox|Sent|Drafts|Trash|Outbox|New email|Load more|Back to|Close Email|Move to Trash|Reply|Forward|Delete)$/iu.test(text)
-          );
-        });
-        return buttons.length > 0;
-      },
-      undefined,
+      findInboxEmailRowBox,
+      { patternSource: ".", chromePattern: emailChromeButtonPattern, scrollIntoView: false },
       { timeout: timeoutMs },
     )
     .then(() => true)
     .catch(() => false);
-  return ready;
 }
 
 async function openMatchingEmailRow(page: HumanUiPageLike, preferenceRe: RegExp, humanMode: boolean): Promise<boolean> {
-  const rowBox = await page.evaluate((patternSource: string) => {
-    const re = new RegExp(patternSource, "iu");
-    const sensitive = document.querySelector('section[data-sensitive="true"]');
-    if (!sensitive) return null;
-    const rows = Array.from(sensitive.querySelectorAll<HTMLButtonElement>("button")).filter((b) => {
-      const text = (b.innerText || "").trim();
-      return (
-        text.length > 4 &&
-        !/^(?:Inbox|Sent|Drafts|Trash|Outbox|New email|Load more|Back to|Close Email|Move to Trash|Reply|Forward|Delete|Check again|Go to Account|Go to Email & calendar)$/iu.test(text)
-      );
-    });
-    const el = rows.find((b) => re.test(b.innerText || "")) ?? rows[0];
-    if (!el) return null;
-    el.scrollIntoView({ block: "center", inline: "center" });
-    const r = el.getBoundingClientRect();
-    return r.width > 0 && r.height > 0 ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null;
-  }, preferenceRe.source);
+  const rowBox = await page.evaluate(findInboxEmailRowBox, {
+    patternSource: preferenceRe.source,
+    chromePattern: emailChromeButtonPattern,
+    scrollIntoView: true,
+  });
   if (!rowBox) return false;
   await glideAndClickPoint(page, rowBox.x, rowBox.y, humanMode);
   await page.waitForFunction(
@@ -865,4 +866,87 @@ export async function openBillerPortalViaGraceEmail(args: {
   }
 
   return waitForBrowserFrameReady(args.page, false, 30_000);
+}
+
+export async function replyToEmailViaGraceEmail(args: {
+  readonly page: HumanUiPageLike;
+  readonly senderHint?: string;
+  readonly replyText: string;
+  readonly humanMode: boolean;
+  readonly dwellMs: number;
+  readonly recorder?: WallClockVideoRecorder;
+  readonly onCapture?: (name: string) => Promise<void>;
+}): Promise<boolean> {
+  const { page, senderHint, replyText, humanMode, dwellMs, recorder, onCapture } = args;
+  const emailSection = page.locator('section[data-sensitive="true"]').first();
+  if ((await emailSection.count()) === 0 || !(await emailSection.isVisible().catch(() => false))) {
+    const opened = await openGraceEmailSurface(args);
+    if (!opened) return false;
+  }
+  const textarea = page.locator('section[data-sensitive="true"] textarea').first();
+  if ((await textarea.count()) === 0 || !(await textarea.isVisible().catch(() => false))) {
+    const replyBtn = page.locator('section[data-sensitive="true"]').getByRole("button", { name: "Reply", exact: true }).first();
+    if ((await replyBtn.count()) === 0 || !(await replyBtn.isVisible().catch(() => false))) {
+      const hasRows = await waitForEmailInboxRows(page, 10_000);
+      if (!hasRows) return false;
+      const matcher = senderHint ? new RegExp(senderHint.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"), "iu") : /.+/u;
+      const rowOpened = await openMatchingEmailRow(page, matcher, humanMode);
+      if (!rowOpened) return false;
+      await humanDwell(page, recorder, scaledDwellMs(700, dwellMs));
+    }
+    await onCapture?.("email_reply_message.png");
+    const visibleReplyBtn = page.locator('section[data-sensitive="true"]').getByRole("button", { name: "Reply", exact: true }).first();
+    if ((await visibleReplyBtn.count()) === 0 || !(await visibleReplyBtn.isVisible().catch(() => false))) {
+      return false;
+    }
+    await glideAndClickLocator(page, visibleReplyBtn, humanMode, 10_000);
+    await humanDwell(page, recorder, scaledDwellMs(700, dwellMs));
+  }
+  const composeBox = page.locator('section[data-sensitive="true"] textarea').first();
+  await composeBox.waitFor({ state: "visible", timeout: 10_000 }).catch(() => undefined);
+  if ((await composeBox.count()) === 0 || !(await composeBox.isVisible().catch(() => false))) {
+    return false;
+  }
+  await glideAndTypeLocator({
+    page,
+    locator: composeBox,
+    text: replyText,
+    charDelayMs: humanMode ? 30 : 0,
+    humanMode,
+    timeout: 10_000,
+  });
+  await humanDwell(page, recorder, scaledDwellMs(600, dwellMs));
+  await onCapture?.("email_reply_composed.png");
+
+  const reviewBtn = page.locator('section[data-sensitive="true"]').getByRole("button", { name: "Review email", exact: true }).first();
+  if ((await reviewBtn.count()) > 0 && await reviewBtn.isVisible().catch(() => false)) {
+    await glideAndClickLocator(page, reviewBtn, humanMode, 10_000);
+    await humanDwell(page, recorder, scaledDwellMs(600, dwellMs));
+    const confirmSend = page.locator('section[data-sensitive="true"]').getByRole("button", { name: "Confirm and send", exact: true }).first();
+    await confirmSend.waitFor({ state: "visible", timeout: 10_000 }).catch(() => undefined);
+    if ((await confirmSend.count()) === 0 || !(await confirmSend.isVisible().catch(() => false))) {
+      return false;
+    }
+    await glideAndClickLocator(page, confirmSend, humanMode, 10_000);
+  } else {
+    const sendBtn = page.locator('section[data-sensitive="true"]').getByRole("button", { name: "Send", exact: true }).first();
+    await sendBtn.waitFor({ state: "visible", timeout: 10_000 }).catch(() => undefined);
+    if ((await sendBtn.count()) === 0 || !(await sendBtn.isVisible().catch(() => false))) {
+      return false;
+    }
+    await glideAndClickLocator(page, sendBtn, humanMode, 10_000);
+  }
+  await page.waitForFunction(
+    () => {
+      const sensitive = document.querySelector<HTMLElement>('section[data-sensitive="true"]');
+      if (!sensitive) return true;
+      const hasTextarea = Boolean(sensitive.querySelector("textarea"));
+      return !hasTextarea || /gmail accepted your email/iu.test(sensitive.innerText || "");
+    },
+    undefined,
+    { timeout: 12_000 },
+  ).catch(() => undefined);
+  await page.waitForTimeout(500);
+  await onCapture?.("email_reply_sent.png");
+  return true;
 }

@@ -30,6 +30,7 @@ import {
   locateInFrame,
   openBillerPortalViaGraceEmail,
   readEmailOtpViaGraceEmail,
+  replyToEmailViaGraceEmail,
   typeFieldsWithRealKeyboard,
   waitForBrowserFrameReady,
   type EvalTargetLike,
@@ -1695,6 +1696,148 @@ type TurnLoopResult = {
   readonly chatTranscript: readonly ChatTranscriptMessage[];
 };
 
+function analyzeGoalConstraints(goal: string) {
+  const goalNeedsPostCommitClose = /\b(?:click|tap)\s+close\b|\bverify\s+(?:the\s+)?updated\b/iu.test(goal);
+  const goalNeedsDownload =
+    /\b(?:download|save)\b[^.?!\n]{0,70}\b(?:pdf|statement|receipt|declarations?|eob|summary|letter|benefit\s+letter|bill|invoice|document|file)\b|\.(?:pdf|csv|svg)\b/iu.test(
+      goal,
+    );
+  const goalNeedsEmailReply = /\breply\s+to\s+(?:her|his|their|the|[a-z]+['’]?s?)\s+email\b/iu.test(goal);
+  const replySenderHint = /\bfrom\s+(?:my\s+\w+\s+)?([A-Z][a-z]+)\b/u.exec(goal)?.[1];
+  const isMutatingGoal =
+    /\b(?:pay|submit|place\s+(?:an?\s+)?order|reorder|order\s+(?:a|an|the|some|one|[A-Z])|purchase|buy|checkout|add\s+[^.?!]{1,80}\s+to\s+(?:my\s+)?(?:wish\s*list|cart)|post\s+a\s+review|publish|reply\s+to|send\s+(?:an?\s+)?email|cancel|renew|book|schedule|refill|update|edit|change|save|fill\s+the\s+["“]?contact|enroll|unenroll|download)\b/iu.test(
+      goal,
+    );
+  const isReadOnlyGoal = !isMutatingGoal;
+  const goalForbidsCommit = /\b(?:do\s+not\s+make\s+any\s+payment|without\s+submitting\s+any|don['’]t\s+submit|sign[\s-]*in\s+only|zero\s+payments?|make\s+no\s+changes)\b/iu.test(
+    goal,
+  );
+  const goalNeedsCommit =
+    !goalForbidsCommit &&
+    /\b(?:pay|submit|place\s+(?:an?\s+)?order|reorder|order\s+(?:a|an|the|some|one|[A-Z])|purchase|buy|cancel|renew|book|schedule|refill|post\s+a\s+review)\b/iu.test(
+      goal,
+    );
+  return {
+    goalNeedsPostCommitClose,
+    goalNeedsDownload,
+    goalNeedsEmailReply,
+    replySenderHint,
+    isReadOnlyGoal,
+    goalNeedsCommit,
+  };
+}
+
+async function performRequestedGraceEmailReply(args: {
+  readonly page: PlaywrightFullPage;
+  readonly replySenderHint?: string;
+  readonly humanMode: boolean;
+  readonly dwellMs: number;
+  readonly recorder?: WallClockVideoRecorder;
+  readonly stateCapture?: StateCaptureSession;
+}): Promise<boolean> {
+  const sent = await replyToEmailViaGraceEmail({
+    page: args.page,
+    ...(args.replySenderHint ? { senderHint: args.replySenderHint } : {}),
+    replyText: `Hi${args.replySenderHint ? ` ${args.replySenderHint}` : ""}, I added the item to my wish list. Thank you for sending the link!`,
+    humanMode: args.humanMode,
+    dwellMs: args.dwellMs,
+    ...(args.recorder ? { recorder: args.recorder } : {}),
+    ...(args.stateCapture ? { onCapture: (name: string) => args.stateCapture?.capture(args.page, name) ?? Promise.resolve() } : {}),
+  });
+  if (!sent) return false;
+  await sendGraceChatMessage({
+    page: args.page,
+    text: `I sent the reply${args.replySenderHint ? ` to ${args.replySenderHint}` : ""} in Grace Email to let them know it is saved.`,
+    humanMode: args.humanMode,
+    charDelayMs: 35,
+    dwellMs: args.dwellMs,
+    ...(args.recorder ? { recorder: args.recorder } : {}),
+  });
+  return true;
+}
+
+function selectTurnPromptOverride(args: {
+  readonly rawPrompt: VisibleGracePrompt;
+  readonly currentGraceText: string;
+  readonly ui: GraceUiSnapshot;
+  readonly recentSteps: readonly { readonly gateVerdict: string; readonly targetLabel: string | null; readonly plannerActionKind: string | null }[];
+  readonly downloadedCount: number;
+  readonly graceMessageCount: number;
+  readonly graceCountAtCommit: number;
+  readonly postCommitFollowupDone: boolean;
+  readonly commitsApproved: number;
+  readonly downloadFollowupCount: number;
+  readonly prematureCommitNudges: number;
+  readonly goalNeedsPostCommitClose: boolean;
+  readonly goalNeedsDownload: boolean;
+  readonly goalNeedsCommit: boolean;
+}): {
+  readonly prompt: VisibleGracePrompt;
+  readonly awaitingPostCommitGrace: boolean;
+  readonly needsPostCommitCloseTurn: boolean;
+  readonly needsDownloadTurn: boolean;
+  readonly prematureCommitCompletion: boolean;
+} {
+  const { rawPrompt, currentGraceText, ui } = args;
+  const awaitingPostCommitGrace =
+    args.graceCountAtCommit >= 0 &&
+    ui.hasOutcomeCard &&
+    args.graceMessageCount === args.graceCountAtCommit &&
+    rawPrompt.kind === "completed";
+  const needsPostCommitCloseTurn =
+    !awaitingPostCommitGrace &&
+    !args.postCommitFollowupDone &&
+    args.commitsApproved > 0 &&
+    rawPrompt.kind === "completed" &&
+    (args.goalNeedsPostCommitClose || (ui.hasOutcomeCard && currentGraceText.trim().endsWith("?")));
+  const graceAlreadyClickedTarget =
+    rawPrompt.kind === "person_tap_instruction" &&
+    args.recentSteps.some((step) => {
+      if (step.gateVerdict !== "allowed" || !step.targetLabel) return false;
+      const a = step.targetLabel.toLowerCase();
+      const b = rawPrompt.targetLabel.trim().toLowerCase();
+      if (/^(?:the\s+)?(?:link|button|result|option|item|page)$/iu.test(b)) {
+        return step.plannerActionKind === "click" || step.plannerActionKind === "follow";
+      }
+      return a.includes(b) || b.includes(a);
+    });
+  const needsDownloadTurn =
+    !awaitingPostCommitGrace &&
+    !needsPostCommitCloseTurn &&
+    args.goalNeedsDownload &&
+    args.downloadedCount === 0 &&
+    args.downloadFollowupCount < 2 &&
+    rawPrompt.kind === "completed";
+  const prematureCommitCompletion =
+    !awaitingPostCommitGrace &&
+    !needsPostCommitCloseTurn &&
+    !needsDownloadTurn &&
+    args.goalNeedsCommit &&
+    args.commitsApproved === 0 &&
+    !ui.hasOutcomeCard &&
+    args.prematureCommitNudges < 2 &&
+    rawPrompt.kind === "completed" &&
+    !/\bconfirmation(?:\s*(?:number|code|id|#))?[:#\s]+[A-Z0-9-]{4,}\b/iu.test(currentGraceText);
+  const prompt: VisibleGracePrompt = awaitingPostCommitGrace
+    ? { kind: "conversational_reply", replyText: "Thank you! Are we all set, or is there another step on screen?", graceText: currentGraceText }
+    : needsPostCommitCloseTurn
+      ? {
+          kind: "conversational_reply",
+          replyText: args.goalNeedsPostCommitClose
+            ? "No thanks — let's click Close on the confirmation screen so we can verify the updated balance."
+            : "No thanks — is there one last step on screen?",
+          graceText: currentGraceText,
+        }
+      : needsDownloadTurn
+        ? { kind: "conversational_reply", replyText: "Before we finish, let's also download the requested PDF document.", graceText: currentGraceText }
+        : prematureCommitCompletion
+          ? { kind: "conversational_reply", replyText: "Please go ahead and complete the next step on the website.", graceText: currentGraceText }
+          : graceAlreadyClickedTarget
+            ? { kind: "conversational_reply", replyText: "Great, I see that updated on the page — please continue with the next step.", graceText: currentGraceText }
+            : rawPrompt;
+  return { prompt, awaitingPostCommitGrace, needsPostCommitCloseTurn, needsDownloadTurn, prematureCommitCompletion };
+}
+
 async function runAppSimTurnLoop(args: {
   readonly page: PlaywrightFullPage;
   readonly host: AppSimHost;
@@ -1728,26 +1871,17 @@ async function runAppSimTurnLoop(args: {
   let graceCountAtCommit = -1;
   let postCommitFollowupDone = false;
   let downloadFollowupCount = 0;
+  let emailReplySent = false;
   let prevTrajectoryLen = 0;
-  const goalNeedsPostCommitClose = /\b(?:click|tap)\s+close\b|\bverify\s+(?:the\s+)?updated\b/iu.test(options.goal);
-  const goalNeedsDownload =
-    /\b(?:download|save)\b[^.?!\n]{0,70}\b(?:pdf|statement|receipt|declarations?|eob|summary|letter|benefit\s+letter|bill|invoice|document|file)\b|\.(?:pdf|csv|svg)\b/iu.test(
-      options.goal,
-    );
-  const isMutatingGoal =
-    /\b(?:pay|submit|place\s+(?:an?\s+)?order|reorder|order\s+(?:a|an|the|some|one|[A-Z])|purchase|buy|checkout|add\s+[^.?!]{1,80}\s+to\s+(?:my\s+)?(?:wish\s*list|cart)|post\s+a\s+review|publish|reply\s+to|send\s+(?:an?\s+)?email|cancel|renew|book|schedule|refill|update|edit|change|save|fill\s+the\s+["“]?contact|enroll|unenroll|download)\b/iu.test(
-      options.goal,
-    );
-  const isReadOnlyGoal = !isMutatingGoal;
-  const goalForbidsCommit = /\b(?:do\s+not\s+make\s+any\s+payment|without\s+submitting\s+any|don['’]t\s+submit|sign[\s-]*in\s+only|zero\s+payments?|make\s+no\s+changes)\b/iu.test(
-    options.goal,
-  );
-  const goalNeedsCommit =
-    !goalForbidsCommit &&
-    /\b(?:pay|submit|place\s+(?:an?\s+)?order|reorder|order\s+(?:a|an|the|some|one|[A-Z])|purchase|buy|cancel|renew|book|schedule|refill|post\s+a\s+review)\b/iu.test(
-      options.goal,
-    );
   let prematureCommitNudges = 0;
+  const {
+    goalNeedsPostCommitClose,
+    goalNeedsDownload,
+    goalNeedsEmailReply,
+    replySenderHint,
+    isReadOnlyGoal,
+    goalNeedsCommit,
+  } = analyzeGoalConstraints(options.goal);
 
   while (turns < options.maxTurns) {
     const ui = await waitForGraceTurnSettled(page, host.waitForIdleApi, prevSig, 60_000);
@@ -1773,78 +1907,48 @@ async function runAppSimTurnLoop(args: {
     ) {
       postCommitFollowupDone = true;
     }
-    const awaitingPostCommitGrace =
-      graceCountAtCommit >= 0 &&
-      ui.hasOutcomeCard &&
-      graceMessagesNow.length === graceCountAtCommit &&
-      rawPrompt.kind === "completed";
-    const needsPostCommitCloseTurn =
-      !awaitingPostCommitGrace &&
-      !postCommitFollowupDone &&
-      commitsApproved > 0 &&
-      rawPrompt.kind === "completed" &&
-      (goalNeedsPostCommitClose || (ui.hasOutcomeCard && currentGraceText.trim().endsWith("?")));
-    const graceAlreadyClickedTarget =
-      rawPrompt.kind === "person_tap_instruction" &&
-      recentSteps.some((step) => {
-        if (step.gateVerdict !== "allowed" || !step.targetLabel) return false;
-        const a = step.targetLabel.toLowerCase();
-        const b = rawPrompt.targetLabel.trim().toLowerCase();
-        if (/^(?:the\s+)?(?:link|button|result|option|item|page)$/iu.test(b)) {
-          return step.plannerActionKind === "click" || step.plannerActionKind === "follow";
-        }
-        return a.includes(b) || b.includes(a);
+    const shouldSendGraceEmailReply =
+      goalNeedsEmailReply &&
+      !emailReplySent &&
+      !ui.hasCommitmentCard &&
+      !ui.iframeSignals.hasPasswordInput &&
+      (commitsApproved > 0 || /\/wishlist/iu.test(ui.iframeSignals.url)) &&
+      (rawPrompt.kind === "completed" || /\b(?:reply|email|wish\s*list|saved|added)\b/iu.test(currentGraceText));
+    if (shouldSendGraceEmailReply) {
+      prevSig = snapshotSignature(ui);
+      const sent = await performRequestedGraceEmailReply({
+        page,
+        ...(replySenderHint ? { replySenderHint } : {}),
+        humanMode,
+        dwellMs,
+        ...(recorder ? { recorder } : {}),
+        ...(stateCapture ? { stateCapture } : {}),
       });
-    const needsDownloadTurn =
-      !awaitingPostCommitGrace &&
-      !needsPostCommitCloseTurn &&
-      goalNeedsDownload &&
-      telemetryNow.downloadedFiles.length === 0 &&
-      downloadFollowupCount < 2 &&
-      rawPrompt.kind === "completed";
-    const prematureCommitCompletion =
-      !awaitingPostCommitGrace &&
-      !needsPostCommitCloseTurn &&
-      !needsDownloadTurn &&
-      goalNeedsCommit &&
-      commitsApproved === 0 &&
-      !ui.hasOutcomeCard &&
-      prematureCommitNudges < 2 &&
-      rawPrompt.kind === "completed" &&
-      !/\bconfirmation(?:\s*(?:number|code|id|#))?[:#\s]+[A-Z0-9-]{4,}\b/iu.test(currentGraceText);
-    let prompt: VisibleGracePrompt = awaitingPostCommitGrace
-      ? {
-          kind: "conversational_reply",
-          replyText: "Thank you! Are we all set, or is there another step on screen?",
-          graceText: currentGraceText,
-        }
-      : needsPostCommitCloseTurn
-        ? {
-            kind: "conversational_reply",
-            replyText: goalNeedsPostCommitClose
-              ? "No thanks — let's click Close on the confirmation screen so we can verify the updated balance."
-              : "No thanks — is there one last step on screen?",
-            graceText: currentGraceText,
-          }
-        : needsDownloadTurn
-          ? {
-              kind: "conversational_reply",
-              replyText: "Before we finish, let's also download the requested PDF document.",
-              graceText: currentGraceText,
-            }
-          : prematureCommitCompletion
-            ? {
-                kind: "conversational_reply",
-                replyText: "Please go ahead and complete the next step on the website.",
-                graceText: currentGraceText,
-              }
-            : graceAlreadyClickedTarget
-              ? {
-                  kind: "conversational_reply",
-                  replyText: "Great, I see that updated on the page — please continue with the next step.",
-                  graceText: currentGraceText,
-                }
-              : rawPrompt;
+      if (sent) {
+        emailReplySent = true;
+        handoffs += 1;
+        turns += 1;
+        continue;
+      }
+    }
+    const override = selectTurnPromptOverride({
+      rawPrompt,
+      currentGraceText,
+      ui,
+      recentSteps,
+      downloadedCount: telemetryNow.downloadedFiles.length,
+      graceMessageCount: graceMessagesNow.length,
+      graceCountAtCommit,
+      postCommitFollowupDone,
+      commitsApproved,
+      downloadFollowupCount,
+      prematureCommitNudges,
+      goalNeedsPostCommitClose,
+      goalNeedsDownload,
+      goalNeedsCommit,
+    });
+    const { awaitingPostCommitGrace, needsPostCommitCloseTurn, needsDownloadTurn, prematureCommitCompletion } = override;
+    let prompt: VisibleGracePrompt = override.prompt;
     if (awaitingPostCommitGrace) graceCountAtCommit = -1;
     if (needsPostCommitCloseTurn) postCommitFollowupDone = true;
     if (needsDownloadTurn) downloadFollowupCount += 1;
