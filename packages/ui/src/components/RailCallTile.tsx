@@ -39,7 +39,7 @@ export function RailCallTile({
       <span className="sr-only">Return to call with </span>
       <span aria-hidden className="relative flex items-center justify-center">
         <Avatar name={name} src={photoSrc} size={44} />
-        <span aria-hidden className="absolute -right-0.5 -bottom-0.5 flex size-4 items-center justify-center rounded-full bg-ok text-ok-foreground ring-2 ring-card">
+        <span aria-hidden className="absolute -right-0.5 -bottom-0.5 flex size-4 items-center justify-center rounded-full bg-ok text-primary-foreground ring-2 ring-card">
           <Video size={10} strokeWidth={2.4} />
         </span>
       </span>

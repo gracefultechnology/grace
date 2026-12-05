@@ -421,16 +421,22 @@ export function conciergeHandlers(
         by: conciergeSentBy("SeniorOwner"),
       })
       try homeServices.checkTrustedPros(req.jobId)
-      try homeServices.searchGooglePlaces({ jobId: req.jobId, categoryQuery: req.category })
-      homeServices.placeVendorQuoteCall({
+      const isTrusted = (try homeServices.state()).trustedPros.includes(req.proId)
+      if (!isTrusted) {
+        try homeServices.searchGooglePlaces({ jobId: req.jobId, categoryQuery: req.category })
+      }
+      try homeServices.placeVendorQuoteCall({
         jobId: req.jobId,
         proId: req.proId,
-        source: "PlacesSearch",
+        source: isTrusted ? "TrustedPro" : "PlacesSearch",
         householdId: "tablet-household",
+        enclaveHouseholdId: 1,
+        kmsHouseholdId: 1,
+        baaExecuted: true,
         poolDid: "+15550100001",
         destinationRef: req.proId,
         by: conciergeSentBy("ConciergeAgent"),
-      }) catch () => undefined
+      })
       try homeServices.recordVendorQuote({
         jobId: req.jobId,
         proId: req.proId,

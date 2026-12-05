@@ -147,7 +147,8 @@ export function Services({ onClose, ...cover }: Covered & { onClose: () => void 
               {activeJobs.map((job) => {
                 const badge = jobBadge(job.phase);
                 const ask = snapshot.services.asks.find((a) => a.jobId === job.id);
-                const overCap = (ask?.priceCents ?? 0) > snapshot.services.serviceCapCents || snapshot.services.askEveryTime;
+                const askCeiling = ask ? (ask.priceKind === "PriceRange" ? ask.priceHiCents : ask.priceCents) : 0;
+                const overCap = askCeiling > snapshot.services.serviceCapCents || snapshot.services.askEveryTime || (ask !== undefined && !snapshot.services.trustedPros.includes(ask.proId));
                 return (
                   <Panel key={job.id} variant="white" className="flex flex-col gap-3 p-5 shadow-tile">
                     <div className="flex flex-wrap items-center justify-between gap-2">

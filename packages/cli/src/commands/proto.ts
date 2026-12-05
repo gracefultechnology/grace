@@ -549,30 +549,38 @@ async function medicineTimesCheck(browser: Browser, url: string): Promise<CheckO
 }
 
 async function nextStepsCheck(probe: ProbePage): Promise<CheckOutcome> {
-  const missing = await probe.page.evaluate(async () => {
-    type Layer = { nextStepViews: () => readonly string[]; nextStepHere: () => string; open: (id: string) => void };
-    const layer = (window as unknown as { LAYER: Layer }).LAYER;
-    const core = (window as unknown as { GraceCore: { S: { view: string }; render: () => void } }).GraceCore;
-    const found: string[] = [];
-    for (const id of layer.nextStepViews()) {
-      if (id === "Files") continue;
-      core.S.view = id;
+  const views = await probe.page.evaluate(() => {
+    const layer = (window as unknown as { LAYER: { nextStepViews: () => readonly string[] } }).LAYER;
+    return [...layer.nextStepViews()];
+  });
+  const missing: string[] = [];
+  for (const id of views) {
+    if (id === "Files") continue;
+    await probe.page.evaluate((viewId) => {
+      const layer = (window as unknown as { LAYER: { open: (id: string) => void } }).LAYER;
+      const core = (window as unknown as { GraceCore: { S: { view: string }; render: () => void } }).GraceCore;
+      core.S.view = viewId;
       core.render();
-      layer.open(id);
-      await new Promise((resolve) => setTimeout(resolve, 250));
-      const step = layer.nextStepHere();
-      const shown = [...document.querySelectorAll<HTMLElement>("#screen button, #screen [data-t], #screen [data-ax], #screen [data-b]")]
+      layer.open(viewId);
+    }, id);
+    await probe.page.waitForTimeout(250);
+    const { step, shown } = await probe.page.evaluate(() => {
+      const layer = (window as unknown as { LAYER: { nextStepHere: () => string } }).LAYER;
+      const visible = [...document.querySelectorAll<HTMLElement>("#screen button, #screen [data-t], #screen [data-ax], #screen [data-b]")]
         .filter((element) => element.getClientRects().length)
         .flatMap((element) => [element.textContent ?? "", element.getAttribute("aria-label") ?? ""])
         .map((label) => label.replace(/\s+/g, " ").trim())
         .filter((label) => label.length > 1);
-      for (const [, named] of step.matchAll(/\b[Tt]ap ([A-Z][^,.;]*)/g)) {
-        if (!shown.some((label) => named === label || named.startsWith(`${label} `))) found.push(`${id}: "Tap ${named}"`);
-      }
+      return { step: layer.nextStepHere(), shown: visible };
+    });
+    for (const [, named] of step.matchAll(/\b[Tt]ap ([A-Z][^,.;]*)/g)) {
+      if (!shown.some((label) => named === label || named.startsWith(`${label} `))) missing.push(`${id}: "Tap ${named}"`);
     }
+  }
+  await probe.page.evaluate(() => {
+    const core = (window as unknown as { GraceCore: { S: { view: string }; render: () => void } }).GraceCore;
     core.S.view = "home";
     core.render();
-    return found;
   });
   return { name: "nextSteps", ok: missing.length === 0, detail: missing.length === 0 ? "Every button Grace names in a next step is on that screen." : `Named but not on screen: ${missing.join("; ")}` };
 }
