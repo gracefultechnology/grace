@@ -511,6 +511,40 @@ lemma cancelService_ensures(s: Services, jobId: string, by_: HomeActor)
   }
 }
 
+lemma declineVendorQuote_ensures(s: Services, jobId: string, by_: HomeActor)
+  ensures (inv(s) ==> canDeclineVendorQuote(s, jobId, by_) ==> alwaysNoJobBeforeSetUp(declineVendorQuote(s, jobId, by_)))
+  ensures (inv(s) ==> canDeclineVendorQuote(s, jobId, by_) ==> alwaysTrustedProsCheckedBeforeGooglePlaces(declineVendorQuote(s, jobId, by_)))
+  ensures (inv(s) ==> canDeclineVendorQuote(s, jobId, by_) ==> alwaysAddressWithheldUntilVendorApproved(declineVendorQuote(s, jobId, by_)))
+  ensures (inv(s) ==> canDeclineVendorQuote(s, jobId, by_) ==> alwaysBookedHasEvidence(declineVendorQuote(s, jobId, by_)))
+  ensures (inv(s) ==> canDeclineVendorQuote(s, jobId, by_) ==> alwaysCancellingWaitsForTheCall(declineVendorQuote(s, jobId, by_)))
+  ensures (inv(s) ==> canDeclineVendorQuote(s, jobId, by_) ==> alwaysHazardKeepsTheFixingTradesJobUrgent(declineVendorQuote(s, jobId, by_)))
+  ensures (inv(s) ==> canDeclineVendorQuote(s, jobId, by_) ==> stepHomeProblemFollowsTheCareCircle(s, "declineVendorQuote", declineVendorQuote(s, jobId, by_)))
+{
+  if inv(s) && canDeclineVendorQuote(s, jobId, by_) {
+    var a := declineVendorQuote(s, jobId, by_);
+    forall y | y in a.jobs
+      ensures (!(y.searchedPlaces) || y.trustedChecked)
+      ensures (onlyATapHired(y) && addressOnlyAfterATap(y))
+      ensures bookedWasObserved(y)
+      ensures cancellingOnlyAHiredVisit(y)
+      ensures (!((isOpenJob(y.phase) && fixingTrade(a.openProblems, y.category))) || y.urgent)
+    {
+      var i :| 0 <= i < |a.jobs| && a.jobs[i] == y;
+      if i < |s.jobs| {
+        assert s.jobs[i] in s.jobs;
+      }
+    }
+    forall y | y in a.asks
+      ensures askIsSound(y)
+    {
+      var i :| 0 <= i < |a.asks| && a.asks[i] == y;
+      if i < |s.asks| {
+        assert s.asks[i] in s.asks;
+      }
+    }
+  }
+}
+
 lemma AskOfSound(s: Services, jobId: string, proId: string)
   requires alwaysTrustedProsCheckedBeforeGooglePlaces(s)
   ensures (proId != "" && askOf(s, jobId, proId).proId == proId) ==> (askIsSound(askOf(s, jobId, proId)) && askOf(s, jobId, proId).status.Priced? && askOf(s, jobId, proId).jobId == jobId)

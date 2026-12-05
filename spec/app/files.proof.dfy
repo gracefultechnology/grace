@@ -238,20 +238,21 @@ lemma undoDelete_ensures(f: Files, by_: FileActor)
   }
 }
 
-lemma PaperIdsFold(all: seq<SavedFile>, xs: seq<SavedFile>, acc: seq<string>)
+lemma PaperIdsFold(all: seq<SavedFile>, xs: seq<SavedFile>, acc: seq<string>, res: seq<string>)
+  requires res == Std.Collections.Seq.FoldLeft((ids: seq<string>, d: SavedFile) => (if (|ids| < documentsOnCard) then (ids + [d.id]) else ids), acc, xs)
   requires |acc| <= documentsOnCard
   requires forall x :: x in xs ==> x in all
   requires forall id :: id in acc ==> exists d :: d in all && d.id == id
-  ensures |Std.Collections.Seq.FoldLeft((ids: seq<string>, d: SavedFile) => (if (|ids| < documentsOnCard) then (ids + [d.id]) else ids), acc, xs)| <= documentsOnCard
-  ensures forall id :: id in Std.Collections.Seq.FoldLeft((ids: seq<string>, d: SavedFile) => (if (|ids| < documentsOnCard) then (ids + [d.id]) else ids), acc, xs) ==> exists d :: d in all && d.id == id
-  ensures |acc| > 0 ==> |Std.Collections.Seq.FoldLeft((ids: seq<string>, d: SavedFile) => (if (|ids| < documentsOnCard) then (ids + [d.id]) else ids), acc, xs)| > 0 && Std.Collections.Seq.FoldLeft((ids: seq<string>, d: SavedFile) => (if (|ids| < documentsOnCard) then (ids + [d.id]) else ids), acc, xs)[0] == acc[0]
-  ensures |acc| == 0 && |xs| > 0 ==> |Std.Collections.Seq.FoldLeft((ids: seq<string>, d: SavedFile) => (if (|ids| < documentsOnCard) then (ids + [d.id]) else ids), acc, xs)| > 0 && Std.Collections.Seq.FoldLeft((ids: seq<string>, d: SavedFile) => (if (|ids| < documentsOnCard) then (ids + [d.id]) else ids), acc, xs)[0] == xs[0].id
+  ensures |res| <= documentsOnCard
+  ensures forall id :: id in res ==> exists d :: d in all && d.id == id
+  ensures |acc| > 0 ==> |res| > 0 && res[0] == acc[0]
+  ensures |acc| == 0 && |xs| > 0 ==> |res| > 0 && res[0] == xs[0].id
   decreases |xs|
 {
   if |xs| > 0 {
     assert xs[0] in xs;
     var next := (if (|acc| < documentsOnCard) then (acc + [xs[0].id]) else acc);
-    PaperIdsFold(all, xs[1..], next);
+    PaperIdsFold(all, xs[1..], next, res);
   }
 }
 
@@ -259,6 +260,8 @@ lemma lawTheCardShowsTheTwoNewestPapers_ensures(f: Files)
   ensures (lawTheCardShowsTheTwoNewestPapers(f) == true)
 {
   if f.loaded && |documents(f)| > 0 {
-    PaperIdsFold(documents(f), documents(f), []);
+    var docs := documents(f);
+    var res := Std.Collections.Seq.FoldLeft((ids: seq<string>, d: SavedFile) => (if (|ids| < documentsOnCard) then (ids + [d.id]) else ids), [], docs);
+    PaperIdsFold(docs, docs, [], res);
   }
 }
