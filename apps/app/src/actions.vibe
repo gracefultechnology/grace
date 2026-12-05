@@ -34,7 +34,7 @@ type UserMailEvent = SentBy<MailEvent, typeof mailAdmits, "MailUser">
 
 type Planned = { readonly commands: readonly AgentAction[]; readonly showsEmail: boolean }
 type Plan = Planned | "NotFound" | "NotYetAvailable" | undefined
-type Done = { readonly outcome: Outcome; readonly showsEmail: boolean }
+type Done = { readonly outcome: Outcome; readonly showsEmail: boolean; readonly detail?: string }
 type Appointment = { readonly title: string; readonly day: string; readonly time: string; readonly until?: string; readonly place?: string; readonly who?: string; readonly remind?: typeof Remind.Type; readonly important?: boolean }
 
 const leads: Record<typeof Remind.Type, number> = { NoReminder: 0, HourBefore: hour, DayBefore: dayLength }
@@ -230,12 +230,12 @@ effect function ensureWalkthrough(guide: Walkthrough.Shape, s: Scene, owner: str
   try guide.begin({ kind: "WebWalkthrough", goal: words.trim() || "Website walkthrough", owner })
 }
 
-effect function walkthroughStepOutcome(workspace: Workspaces.Shape, guide: Walkthrough.Shape, owner: string, result: WalkthroughStepOutcome, allowAutoStage: boolean): Outcome!! {
+effect function walkthroughStepOutcome(workspace: Workspaces.Shape, guide: Walkthrough.Shape, owner: string, result: WalkthroughStepOutcome, allowAutoStage: boolean): { readonly outcome: Outcome; readonly detail?: string }!! {
   switch (result.kind) {
-    case "Applied": return "Applied"
-    case "NeedsPerson": return "NeedsPerson"
-    case "NotFound": return "NotFound"
-    case "BlockedOrigin": return "BlockedOrigin"
+    case "Applied": return { outcome: "Applied" }
+    case "NeedsPerson": return { outcome: "NeedsPerson" }
+    case "NotFound": return { outcome: "NotFound", detail: result.reason }
+    case "BlockedOrigin": return { outcome: "BlockedOrigin" }
     case "NeedsCommitApproval": {
       if (allowAutoStage) {
         const latest = try workspace.get()
@@ -255,9 +255,9 @@ effect function walkthroughStepOutcome(workspace: Workspaces.Shape, guide: Walkt
           if (review !== undefined) try guide.stageCommitment(review)
         }
       }
-      return "NeedsCommitApproval"
+      return { outcome: "NeedsCommitApproval" }
     }
-    case "Refused": return "OwnerRefused"
+    case "Refused": return { outcome: "OwnerRefused", detail: result.reason }
   }
 }
 
@@ -422,18 +422,18 @@ export const agent = Layer.effect(Agent, effect {
     return try sendHostWorkspace({ type: "offerReadReview", offer })
   }
 
-  effect function performWalkthrough(action: GraceAction, s: Scene, request: Request, hasExplicitStage: boolean): (Outcome | undefined)!! {
+  effect function performWalkthrough(action: GraceAction, s: Scene, request: Request, hasExplicitStage: boolean): ({ readonly outcome: Outcome; readonly detail?: string } | undefined)!! {
     if (action.kind !== "beginTask" && action.kind !== "walkthroughStep" && action.kind !== "dismissBlocker" &&
         action.kind !== "fill" && action.kind !== "stageCommitment" && action.kind !== "approveCommitment" && action.kind !== "declineCommitment") return undefined
-    if (!mayAct(request, momentOf(s))) return "NotHerTurn"
-    if (Option.isNone(walkthrough)) return "NotYetAvailable"
+    if (!mayAct(request, momentOf(s))) return { outcome: "NotHerTurn" }
+    if (Option.isNone(walkthrough)) return { outcome: "NotYetAvailable" }
     const guide = walkthrough.value
     const words = s.workspace.assistant.conversation.messages.findLast((message) => message.author === "HumanMessage")?.text ?? ""
     const owner = walkthroughOwner((try setup.get()).graceAccount)
     switch (action.kind) {
       case "beginTask": {
         const goal = action.goal?.trim() || words.trim() || action.task
-        return (try guide.begin({ kind: action.task, goal, owner, ...(action.site !== undefined ? { site: action.site } : {}), ...(action.watch !== undefined ? { watch: action.watch } : {}), ...(action.name !== undefined ? { name: action.name } : {}) })) ? "Applied" : "OwnerRefused"
+        return { outcome: (try guide.begin({ kind: action.task, goal, owner, ...(action.site !== undefined ? { site: action.site } : {}), ...(action.watch !== undefined ? { watch: action.watch } : {}), ...(action.name !== undefined ? { name: action.name } : {}) })) ? "Applied" : "OwnerRefused" }
       }
       case "walkthroughStep": {
         try ensureWalkthrough(guide, s, owner, words)
@@ -444,7 +444,7 @@ export const agent = Layer.effect(Agent, effect {
         return try walkthroughStepOutcome(workspace, guide, owner, try guide.dismissBlocker(action.target), !hasExplicitStage)
       }
       case "fill": {
-        if (!action.target || action.value === undefined) return "OwnerRefused"
+        if (!action.target || action.value === undefined) return { outcome: "OwnerRefused" }
         try ensureWalkthrough(guide, s, owner, words)
         return try walkthroughStepOutcome(workspace, guide, owner, try guide.step({ operation: "fill", target: action.target, value: action.value }), !hasExplicitStage)
       }
@@ -467,13 +467,13 @@ export const agent = Layer.effect(Agent, effect {
           currency: action.currency,
           recurring: action.recurring,
         })
-        if (review === undefined) return "OwnerRefused"
-        return (try guide.stageCommitment(review)) ? "Applied" : "OwnerRefused"
+        if (review === undefined) return { outcome: "OwnerRefused" }
+        return { outcome: (try guide.stageCommitment(review)) ? "Applied" : "OwnerRefused" }
       }
       case "approveCommitment":
-        return (try guide.approveCommitment(request.generation, words || "approve")) ? "Applied" : "OwnerRefused"
+        return { outcome: (try guide.approveCommitment(request.generation, words || "approve")) ? "Applied" : "OwnerRefused" }
       case "declineCommitment":
-        return (try guide.declineCommitment()) ? "Applied" : "OwnerRefused"
+        return { outcome: (try guide.declineCommitment()) ? "Applied" : "OwnerRefused" }
     }
   }
 
@@ -485,7 +485,7 @@ export const agent = Layer.effect(Agent, effect {
     const stamp = try Clock.currentTimeMillis
     if (action.kind === "proposeReadPlan") return { outcome: try readPlan(action, s, request, `${stamp.toString(36)}-${(try Random.nextInt).toString(36)}`), showsEmail: false }
     const walked = try performWalkthrough(action, s, request, hasExplicitStage)
-    if (walked !== undefined) return { outcome: walked, showsEmail: false }
+    if (walked !== undefined) return { outcome: walked.outcome, showsEmail: false, ...(walked.detail ? { detail: walked.detail } : {}) }
     const planned = try plan(action, s, request, stamp, helper)
     if (planned === "NotFound" || planned === "NotYetAvailable") return { outcome: planned, showsEmail: false }
     if (planned === undefined) {
@@ -519,7 +519,7 @@ export const agent = Layer.effect(Agent, effect {
       for (const action of actions) {
         const done: Done = mixedReadPlan ? { outcome: "OwnerRefused", showsEmail: false } : try perform(action, currentRequest, hasExplicitStage)
         try logInfo("Grace's action", { kind: action.kind, outcome: done.outcome })
-        applied.push({ action, outcome: done.outcome })
+        applied.push({ action, outcome: done.outcome, ...(done.detail ? { detail: done.detail } : {}) })
         showsEmail = showsEmail || done.showsEmail
         if (done.outcome === "Applied" && (action.kind === "beginTask" || action.kind === "walkthroughStep" || action.kind === "dismissBlocker" || action.kind === "fill" || action.kind === "stageCommitment")) {
           const after = try workspace.get()

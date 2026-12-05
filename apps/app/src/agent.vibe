@@ -10,7 +10,7 @@ export type GraceAction = typeof Action.Type
 import type { GuidedAuthority } from "./managedReads.vibe"
 
 export type Outcome = "Applied" | "NotYetAvailable" | "NotFound" | "NeedsPerson" | "NeedsCommitApproval" | "BlockedOrigin" | Refusal
-export type Applied = { readonly action: GraceAction; readonly outcome: Outcome }
+export type Applied = { readonly action: GraceAction; readonly outcome: Outcome; readonly detail?: string }
 
 export service Agent { apply(actions: readonly GraceAction[], request: Request & { authority?: GuidedAuthority }): readonly Applied[]!! }
 

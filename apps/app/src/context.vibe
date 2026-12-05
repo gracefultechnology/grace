@@ -411,7 +411,7 @@ function browserScreen(s: Scene): Part {
   const detailLines = summary ? formatRedactedPageLines(summary) : []
   const targets = summary ? summary.controls.slice(0, MAX_REDACTED_CONTROLS).map((control) => control.id) : []
   return {
-    lines: [`The person already has a website open in the selected tab on ${url.hostname}. The page is loaded.`, ...detailLines],
+    lines: [`The person already has a website open in the selected tab on ${url.hostname}. The page is loaded. Omit site when using beginTask on this already-open page.`, ...detailLines],
     targets,
   }
 }
@@ -505,7 +505,7 @@ export function render(s: Scene, now: number, { notDone, unread }: Last, told: r
     : selected.kind === "calendar" && device.surface === "Calendar" ? "Selected calendar appointment: " + selected.title : ""
   const part = legacy || (device.surface !== "Email" && device.surface !== "Calendar") ? screen(s)
     : { lines: visibleManaged === "" ? [] : [visibleManaged], targets: [] }
-  const reports = [...notDone.map(({ action, outcome }) => `${action.kind} ${outcomes[outcome]}`), ...unread.map(unreadReport)]
+  const reports = [...notDone.map(({ action, outcome, detail }) => `${action.kind} ${outcomes[outcome]}${detail ? ` (${detail})` : ""}`), ...unread.map(unreadReport)]
   const lines = [
     `It is ${today(now)}.`,
     `On the screen: ${surfaces[device.surface]}. The internet is ${device.connectivity === "Online" ? "connected" : "not connected"}. Your window is ${assistant.presentation === "Expanded" ? "expanded" : "compact"}.`,

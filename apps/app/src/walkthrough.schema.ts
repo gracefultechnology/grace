@@ -101,7 +101,7 @@ type PageElement = LinkObservation["result"]["elements"][number]
 
 const commitLabelPattern = /\b(?:submit(?:\s+[\w&]+\s+|\s+)(?:payment|order|application|request|claim|message|form|tax\s+payment|review)|submit|pay\s+(?:now|\$[\d,.]+)|schedule\s+payment|confirm(?:\s+(?:&|and)\s+pay|\s+(?:payment|order|booking|appointment|cancellation|enrollment|transfer|purchase|request))?|place(?:\s+your)?\s+order|complete\s+(?:payment|purchase|order|booking|enrollment)|buy\s+now|book(?:\s+(?:now|appointment|visit))|send\s+(?:message|reply|now|request|transfer|payment|money|wire|funds)|authorize(?:\s+(?:&|and)\s+submit|\s+payment|\s+debit|\s+transfer)?|cancel\s+(?:service|subscription|plan|membership|account|auto\s*-?\s*pay)|enroll\s+in\s+auto(?:matic\s+)?pay(?:ments)?|close\s+(?:account|card|policy|order)|delete\s+(?:account|forever)|save\s+(?:address|changes)|create\s+submission|post\s+(?:comment|reply|review|notice|question)|publish(?:\s+post)?)\b|^send$/iu
 const safeDismissPattern = /^(?:close(?:\s+(?:dialog|modal|popup|pop-up|banner|window|overlay|drawer|panel|menu|alert|notice|message|ad|offer))?|dismiss|no\s+thanks.*|skip|not\s+now|maybe\s+later|reject\s+all|decline\s+all|necessary\s+only|accept(?:\s+all)?\s+cookies|allow(?:\s+all)?\s+cookies)$/iu
-const routineProgressPattern = /^(?:pay\s+card|make\s+a\s+payment|pay\s+bill|continue(?:\s+to\s+(?:review|payment|checkout|next\s+step))?|next(?:\s+step)?|review|review\s+payment|review\s+order|add\s+to\s+cart|proceed\s+to\s+checkout|view\s+cart|back|edit|see\s+details|view\s+details|download.*|get\s+a\s+code|schedule\s+(?:a\s+visit|an?\s+appointment)|search|find(?:\s+(?:account|bill|invoice|balance))?|look\s*up|locate(?:\s+account)?)$/iu
+const routineProgressPattern = /^(?:pay\s+card|make\s+a\s+payment|pay\s+bill|continue(?:\s+to\s+(?:review|payment|checkout|next\s+step))?|next(?:\s+step)?|review(?:\s*(?:&|and)\s*confirm(?:\s+(?:payment|order|details|billing))?|\s+(?:payment|order|details|your\s+(?:payment|order|details)))?|add\s+to\s+cart|proceed\s+to\s+(?:checkout|review|payment)|view\s+cart|back|edit|see\s+details|view\s+details|download.*|get\s+a\s+code|schedule\s+(?:a\s+visit|an?\s+appointment)|search|find(?:\s+(?:account|bill|invoice|balance))?|look\s*up|locate(?:\s+account)?)$/iu
 const codeDeliveryPattern = /\b(?:get\s+(?:a|an)\s+(?:text|email|call|code)|send\s+(?:a|an|me)?\s*(?:\d[- ]?digit\s+|one[- ]time\s+|verification\s+|security\s+)?code|resend\s+(?:the\s+)?code)\b/iu
 const recurringPattern = /\b(?:auto\s*-?\s*pay|automatic\s+payments?|subscribe\s*(?:&|and)\s*save|recurring|monthly\s+plan|paperless|prime\s+(?:free\s+)?trial|protection\s+plan|roadside\s+assistance|umbrella|green\s+energy)\b/iu
 const sponsoredPattern = /\b(?:sponsored|promoted|advertisement|claim\s+your\s+\$|you\s+won|account\s+suspended)\b/iu
@@ -126,11 +126,53 @@ function cleanText(text: string | null | undefined, maxLength: number): string {
   return redacted.length > maxLength ? redacted.slice(0, maxLength - 1) + "…" : redacted
 }
 
-function isEditableControl(element: PageElement): boolean {
+/** @throws {never} */
+export function isEditableControl(element: PageElement): boolean {
+  if (element.scrollOnly === true) return false
   const type = (element.type ?? "").toLowerCase()
-  if (element.tag === "textarea" || element.role === "textbox" || element.role === "searchbox" || element.role === "combobox") return true
+  const role = (element.role ?? "").toLowerCase()
+  if (element.tag === "textarea" || role === "textbox" || role === "searchbox" || role === "combobox") return true
   if (element.tag === "input" && !["hidden", "submit", "button", "reset", "checkbox", "radio", "image", "file"].includes(type)) return true
   return false
+}
+
+/** @throws {never} */
+export function isSelectableControl(element: PageElement): boolean {
+  if (element.scrollOnly === true) return false
+  const type = (element.type ?? "").toLowerCase()
+  const role = (element.role ?? "").toLowerCase()
+  return element.tag === "select" || role === "combobox" || role === "listbox" || role === "option" ||
+    type === "date" || (element.options?.length ?? 0) > 0
+}
+
+/** @throws {never} */
+export function controlRoleLabel(element: PageElement): string {
+  if (element.scrollOnly === true) return "scroll-region"
+  return element.role ?? element.type ?? (element.tag === "a" ? "link" : element.tag)
+}
+
+/** @throws {never} */
+export function incompatibleOperationReason(
+  operation: WalkthroughStepOperation,
+  element: PageElement | undefined,
+  targetId: string,
+): string | undefined {
+  if (element === undefined) return undefined
+  const role = controlRoleLabel(element)
+  if (element.scrollOnly === true && operation !== "scroll") {
+    return `Control [${targetId}] is a scroll-region, not clickable or editable — use scroll or choose an interactive control from Visible controls.`
+  }
+  if (operation === "fill" && !isEditableControl(element)) {
+    const hint = element.tag === "select" ? "use select" : "use click or choose an editable input from Visible controls"
+    return `Control [${targetId}] is a ${role}, not a text input — ${hint}.`
+  }
+  if (operation === "select" && !isSelectableControl(element)) {
+    return `Control [${targetId}] is a ${role}, not a selectable dropdown — use click or choose a select control from Visible controls.`
+  }
+  if (operation === "follow" && (element.tag !== "a" || !element.href)) {
+    return `Control [${targetId}] is a ${role}, not a link — use click instead.`
+  }
+  return undefined
 }
 
 export function detectDarkPatterns(element: PageElement): readonly DarkPatternKind[] {
@@ -464,7 +506,7 @@ export function summarizeRedactedPage(observation: LinkObservation, fallbackUrl:
         control: {
           id: element.id,
           tag: element.tag,
-          role: element.role ?? element.type ?? element.tag,
+          role: controlRoleLabel(element),
           label: label || element.id,
           group: cleanText(element.group, 64),
           heading: cleanText(element.heading, 64),

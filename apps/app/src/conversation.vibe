@@ -25,7 +25,7 @@ import { followAccounts, Instances, tablet } from "./instances.vibe"
 import { webView } from "./surfacePlugin.ts"
 import { withhold } from "./private.ts"
 import { Reply, unreadable } from "./reply.schema.ts"
-import { answerOffer, offerOpening, opensWebsite, type HeldOffer, type OfferStep, type OpeningAction } from "./openOffer.ts"
+import { answerOffer, offerOpening, opensWebsite, resolveWorkspaceOpeningActions, type HeldOffer, type OfferStep, type OpeningAction } from "./openOffer.ts"
 import { GuidedRecovery } from "./guidedRecovery.vibe"
 import { ManagedReads, guidedAuthority, guidedOwner, type GuidedAuthority } from "./managedReads.vibe"
 import { comparableName, NativePage, guidedPageState } from "./nativePage.vibe"
@@ -791,29 +791,30 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
     if (privateSurfaceActive(before) || before.assistant.conversation.generation !== token ||
         before.assistant.conversation.turn !== "Thinking") return
     const requested = { ...try request(token, workVersion), authority }
-    const opening = actions.filter(opensWebsite)
+    const resolvedActions = resolveWorkspaceOpeningActions(actions, before)
+    const opening = resolvedActions.filter(opensWebsite)
     if (opening.length > 0 && fromPerson(requested.origin)) {
       try openingOffers.offer(opening[0], token, requested.origin, authority, audible(before.preferences.session))
       try Ref.update(told, ({ next, items }) => ({ next, items: items.filter((item) => item.seq > seen) }))
       return try Ref.set(last, { notDone: [], unread })
     }
-    const offeredRead = actions.some((action) => action.kind === "proposeReadPlan")
-    const unavailableSave = actions.some((action) => action.kind === "proposeReadPlan" && action.steps.includes("SaveMailAppointment")) &&
+    const offeredRead = resolvedActions.some((action) => action.kind === "proposeReadPlan")
+    const unavailableSave = resolvedActions.some((action) => action.kind === "proposeReadPlan" && action.steps.includes("SaveMailAppointment")) &&
       (try managed.ownsSurfaces())
-    const planned = offeredRead && !unavailableSave ? try agent.apply(actions, requested) : undefined
+    const planned = offeredRead && !unavailableSave ? try agent.apply(resolvedActions, requested) : undefined
     const current = try workspace.get()
     const { review } = current
     const offered = planned?.some((result) => result.outcome === "Applied") &&
       current.assistant.workVersion === workVersion && review.generation === token && review.workVersion === workVersion &&
       review.request.owner === guidedOwner(guidedAuthority(try setup.get(), webView.window.location.hash), review.request.steps)
-    const hasWalkthrough = actions.some((action) => walkthroughActionKinds.has(action.kind))
-    const stagesCommitment = actions.some((action) => action.kind === "stageCommitment")
+    const hasWalkthrough = resolvedActions.some((action) => walkthroughActionKinds.has(action.kind))
+    const stagesCommitment = resolvedActions.some((action) => action.kind === "stageCommitment")
     const response = conversationResponse(unavailableSave, offeredRead, offered, hasWalkthrough, text, isQuestion, answers)
     const responded = workspace.send({ type: "interact", input: { tag: "Respond", token, ...response, audible: offeredRead || unavailableSave || stagesCommitment ? false : audible(current.preferences.session) } }, sentBy("Host")) catch () => undefined
     if (responded === undefined) return
     try Ref.update(told, ({ next, items }) => ({ next, items: items.filter((item) => item.seq > seen) }))
     if (unavailableSave) return
-    const applied = planned ?? (try agent.apply(actions, requested))
+    const applied = planned ?? (try agent.apply(resolvedActions, requested))
     if (Option.isSome(walkthrough) && hasWalkthrough && (try workspace.get()).execution.phase === "NeedObservation") try walkthrough.value.observe()
     try Ref.set(last, { notDone: applied.filter((a) => a.outcome !== "Applied"), unread })
   }

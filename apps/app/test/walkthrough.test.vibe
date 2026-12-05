@@ -11,6 +11,7 @@ import { LinkObservation, Url, type PageActionCommand } from "../src/nativePage.
 import { buildWalkthroughReview, Walkthrough, walkthrough } from "../src/walkthrough.vibe"
 import { formatRedactedPageLines, summarizeRedactedPage } from "../src/walkthrough.schema.ts"
 import { sameSiteOrigin } from "../src/origin.ts"
+import { opensWebsite, resolveOpeningActions } from "../src/openOffer.ts"
 import { apiOrigin, resolveApiOrigin } from "../src/graceAccount.vibe"
 import { activeAccountPlugin, activePrivateView, desktopHost, webView, type GraceDesktopHost } from "../src/surfacePlugin.ts"
 
@@ -928,4 +929,257 @@ it.live("STALE_REF from viewport resize retries once with fresh snapshotId on sa
       finalRef: "STALE-2026-9001",
     }))
   }
+})
+
+it.live("Already-open beginTask stays on page, Review and Confirm is Routine, unconfirmed review page never falsely settles, and incompatible step ops refuse without pausing", () => effect {
+  let stage: "home" | "checkout" | "review" | "confirmed" = "home"
+  let domRevision = 1
+  const executed: PageActionCommand[] = []
+  const baseOrigin = "https://127.0.0.1:57314"
+  const urlFor = () => stage === "home"
+    ? `${baseOrigin}/portal/#/home`
+    : stage === "checkout"
+      ? `${baseOrigin}/checkout`
+      : stage === "review"
+        ? `${baseOrigin}/checkout/review`
+        : `${baseOrigin}/checkout/confirmed`
+  const currentObservation = () => Schema.decodeUnknownSync(LinkObservation)({
+    documentId: `doc-${stage}`,
+    frameScope: "main",
+    result: {
+      snapshotId: `snap-${stage}-${domRevision}`,
+      url: urlFor(),
+      complete: true,
+      readyState: "complete",
+      title: stage === "confirmed" ? "Payment Confirmed" : "Utility Portal",
+      text: stage === "home"
+        ? "HOME\nTotal due $84.32\nMake A Payment"
+        : stage === "checkout"
+          ? "Checkout\nPayment Amount: $84.32"
+          : stage === "review"
+            ? "Review and Confirm\n2026-10-1048\nPayment: $84.32 · Fee: $0.00 · Total: $84.32\nReceipt Email: alex@example.test"
+            : "Payment Confirmed\nPayment receipt #CONF-2026-4410\nAmount: $84.32",
+      domRevision,
+      blockers: [],
+      structuredRegions: {
+        complete: true,
+        pageHeading: stage === "home"
+          ? "HOME"
+          : stage === "checkout"
+            ? "Checkout"
+            : stage === "review"
+              ? "Review and Confirm"
+              : "Payment Confirmed",
+        cards: stage === "confirmed"
+          ? [{ regionId: "c-done", heading: "Payment Confirmed", textLines: ["Payment receipt #CONF-2026-4410"], badges: [], actionRefs: [] }]
+          : [],
+        landmarks: [],
+        tables: [],
+        darkPatterns: [],
+      },
+      elements: stage === "home"
+        ? [
+            { id: "e-scroll", tag: "html", role: null, label: "Page", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "html", consequence: "observe", scroll: { x: 0, y: 0, minX: 0, maxX: 0, maxY: 400, width: 1280, height: 478, document: true }, scrollOnly: true },
+            { id: "e-pay-link", tag: "a", role: null, label: "Make A Payment", href: `${baseOrigin}/checkout`, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "main a.pay", consequence: "navigate" },
+          ]
+        : stage === "checkout"
+          ? [
+              { id: "e-review-btn", tag: "button", role: "button", label: "Review and Confirm", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#review-btn", consequence: "commit" },
+              { id: "e-confirm-step", tag: "button", role: "button", label: "Confirm Step", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#confirm-step", consequence: "commit" },
+            ]
+          : stage === "review"
+            ? [
+                { id: "e-submit-pay", tag: "button", role: "button", label: "Submit Payment", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#submit-pay", consequence: "commit" },
+              ]
+            : [],
+    },
+  })
+  const fakePage = stubNativePage(
+    currentObservation,
+    (_id, _doc, command) => effect {
+      executed.push(command)
+      domRevision += 1
+      if (command.nodeId === "e-pay-link") stage = "checkout"
+      else if (command.nodeId === "e-review-btn" || command.nodeId === "e-confirm-step") stage = "review"
+      else if (command.nodeId === "e-submit-pay") stage = "confirmed"
+      return { documentId: `doc-${stage}`, frameScope: "main", result: { dispatched: true, completed: true, requiresReadback: true, domRevision } }
+    },
+    () => ({ url: Url.make(urlFor()), text: "$84.32", heading: "Utility Portal" }),
+  )
+
+  const portless = resolveOpeningActions(
+    [{ kind: "beginTask", task: "PayBill", goal: "Pay bill", site: "https://127.0.0.1", name: "Utility" }, { kind: "walkthroughStep", operation: "click", target: "e-pay-link" }],
+    `${baseOrigin}/portal/#/home`,
+  )
+  const guessedOnLoopback = resolveOpeningActions(
+    [{ kind: "beginTask", task: "PayBill", goal: "Pay bill", site: "https://www.biller.example", name: "Biller" }],
+    `${baseOrigin}/#/auth/verify`,
+  )
+  const guessedWithStep = resolveOpeningActions(
+    [{ kind: "beginTask", task: "PayBill", goal: "Pay bill", site: "https://www.biller.example", name: "Biller" }, { kind: "dismissBlocker", target: "e-close" }],
+    "https://portal.example/dashboard",
+  )
+  const openFromHome = resolveOpeningActions(
+    [{ kind: "beginTask", task: "PayBill", goal: "Pay bill", site: "https://www.biller.example", name: "Biller" }],
+    undefined,
+  )
+  const openOtherRemote = resolveOpeningActions(
+    [{ kind: "beginTask", task: "PayBill", goal: "Pay bill", site: "https://www.biller.example", name: "Biller" }],
+    "https://encyclopedia.example/article",
+  )
+  const openOtherLocalPort = resolveOpeningActions(
+    [{ kind: "beginTask", task: "WebWalkthrough", goal: "Open map", site: "https://127.0.0.1:5002", name: "Map" }],
+    "https://127.0.0.1:5001/wiki",
+  )
+
+  let premStaged = false
+  let premApproved = false
+  let premStageStillChecking = ""
+  let premResultStillUnknown = ""
+  let falseCheckOnReviewPage = true
+  let begunPortless = false
+  let keptUrl = ""
+  let idempotentBegin = false
+  let formatsRoles = false
+  let fillLinkKind = ""
+  let clickScrollKind = ""
+  let selectLinkKind = ""
+  let phaseAfterRefusals = ""
+  let executedBeforeClick = -1
+  let toCheckoutKind = ""
+  let reviewBtnConsequence: string | undefined = undefined
+  let toReviewKind = ""
+  let submitBtnConsequence: string | undefined = undefined
+  let staged = false
+  let approved = false
+  let finalStage = ""
+  let finalResult = ""
+  let finalRef = ""
+
+  provide walkthroughLayer(fakePage) {
+    const { desk, guide } = try openWalkthroughTab(`${baseOrigin}/portal/#/home`, false, true)
+    begunPortless = try guide.begin({ kind: "PayBill", goal: "Pay $84.32 bill", owner: "owner-1", account: "acct-1", site: "https://127.0.0.1" })
+    keptUrl = tabUrl(activeTab((try desk.get()).browser))
+    idempotentBegin = try guide.begin({ kind: "PayBill", goal: "Pay $84.32 bill", owner: "owner-1", account: "acct-1" })
+    const homeSummary = try guide.currentSummary()
+    const homeLines = homeSummary ? formatRedactedPageLines(homeSummary).join("\n") : ""
+    formatsRoles = homeLines.includes("[e-scroll] scroll-region “Page”") && homeLines.includes("[e-pay-link] link “Make A Payment”")
+
+    fillLinkKind = (try guide.step({ operation: "fill", target: "e-pay-link", value: "84.32" })).kind
+    clickScrollKind = (try guide.step({ operation: "click", target: "e-scroll" })).kind
+    selectLinkKind = (try guide.step({ operation: "select", target: "e-pay-link", option: "Checking" })).kind
+    phaseAfterRefusals = (try desk.get()).execution.phase
+    executedBeforeClick = executed.length
+
+    toCheckoutKind = (try guide.step({ operation: "click", target: "e-pay-link" })).kind
+    const checkoutSummary = try guide.currentSummary()
+    reviewBtnConsequence = checkoutSummary?.targets.find((item) => item.id === "e-review-btn")?.consequence
+    toReviewKind = (try guide.step({ operation: "click", target: "e-review-btn" })).kind
+    const reviewSummary = try guide.currentSummary()
+    submitBtnConsequence = reviewSummary?.targets.find((item) => item.id === "e-submit-pay")?.consequence
+
+    const review = buildWalkthroughReview({
+      workspace: try desk.get(),
+      summaryPage: reviewSummary,
+      owner: "owner-1",
+      summary: "Submit $84.32 payment",
+      target: "e-submit-pay",
+      amountCents: 8432,
+      currency: "USD",
+      recurring: false,
+    })
+    staged = review !== undefined && (try guide.stageCommitment(review))
+    approved = try guide.approveCommitment()
+    const final = try desk.get()
+    finalStage = final.commitment.stage
+    finalResult = final.commitment.result
+    finalRef = final.commitment.reference
+  }
+
+  stage = "checkout"
+  domRevision += 1
+  provide walkthroughLayer(fakePage) {
+    const { desk: premDesk, guide: premGuide } = try openWalkthroughTab(`${baseOrigin}/checkout`, false, true)
+    try premGuide.begin({ kind: "PayBill", goal: "Pay $84.32 bill", owner: "owner-1", account: "acct-1" })
+    const premReview = buildWalkthroughReview({
+      workspace: try premDesk.get(),
+      summaryPage: try premGuide.currentSummary(),
+      owner: "owner-1",
+      summary: "Confirm intermediate step",
+      target: "e-confirm-step",
+      amountCents: 8432,
+      currency: "USD",
+      recurring: false,
+    })
+    premStaged = premReview !== undefined && (try premGuide.stageCommitment(premReview))
+    premApproved = try premGuide.approveCommitment()
+    const afterPremCommit = (try premDesk.get()).commitment
+    premStageStillChecking = afterPremCommit.stage
+    premResultStillUnknown = afterPremCommit.result
+    falseCheckOnReviewPage = try premGuide.checkCommitmentOutcome()
+  }
+
+  try Effect.try(() => assert.deepStrictEqual({
+    portlessOpens: portless.some(opensWebsite),
+    portlessKeepsStep: portless.length === 2,
+    guessedOnLoopbackOpens: guessedOnLoopback.some(opensWebsite),
+    guessedWithStepOpens: guessedWithStep.some(opensWebsite),
+    openFromHomeOpens: openFromHome.some(opensWebsite),
+    openOtherRemoteOpens: openOtherRemote.some(opensWebsite),
+    openOtherLocalPortOpens: openOtherLocalPort.some(opensWebsite),
+    begunPortless,
+    keptUrl,
+    idempotentBegin,
+    formatsRoles,
+    fillLinkKind,
+    clickScrollKind,
+    selectLinkKind,
+    phaseAfterRefusals,
+    executedBeforeClick,
+    toCheckoutKind,
+    reviewBtnConsequence,
+    premStaged,
+    premApproved,
+    premStageStillChecking,
+    premResultStillUnknown,
+    falseCheckOnReviewPage,
+    toReviewKind,
+    submitBtnConsequence,
+    staged,
+    approved,
+    finalStage,
+    finalResult,
+    finalRef,
+  }, {
+    portlessOpens: false,
+    portlessKeepsStep: true,
+    guessedOnLoopbackOpens: false,
+    guessedWithStepOpens: false,
+    openFromHomeOpens: true,
+    openOtherRemoteOpens: true,
+    openOtherLocalPortOpens: true,
+    begunPortless: true,
+    keptUrl: `${baseOrigin}/portal/#/home`,
+    idempotentBegin: true,
+    formatsRoles: true,
+    fillLinkKind: "Refused",
+    clickScrollKind: "Refused",
+    selectLinkKind: "Refused",
+    phaseAfterRefusals: "Observed",
+    executedBeforeClick: 0,
+    toCheckoutKind: "Applied",
+    reviewBtnConsequence: "Routine",
+    premStaged: true,
+    premApproved: true,
+    premStageStillChecking: "Checking",
+    premResultStillUnknown: "Unknown",
+    falseCheckOnReviewPage: false,
+    toReviewKind: "Applied",
+    submitBtnConsequence: "Commit",
+    staged: true,
+    approved: true,
+    finalStage: "Resolved",
+    finalResult: "Completed",
+    finalRef: "CONF-2026-4410",
+  }))
 })

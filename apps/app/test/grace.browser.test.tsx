@@ -458,7 +458,7 @@ it('Walkthrough UI approval (spec/app/workspace.md, "Tapping Approve on the revi
       isQuestion: false,
       answers: [],
       actions: [
-        { kind: "beginTask", task: "PayBill", goal: "Pay statement balance" },
+        { kind: "beginTask", task: "PayBill", goal: "Pay statement balance", site: "https://www.portal.example", name: "Portal" },
         { kind: "walkthroughStep", operation: "fill", target: "e-pass", value: "redacted" },
       ],
     }),
@@ -487,9 +487,12 @@ it('Walkthrough UI approval (spec/app/workspace.md, "Tapping Approve on the revi
     }),
   }]), client));
 
+  const navigatesBeforeBegin = surface.called("navigate").length;
   await act(() => ui.getByRole("textbox", { name: "Message to Grace" }).fill("Help me pay my statement balance."));
   await tap(ui.getByRole("button", { name: "Send", exact: true }));
   await expect.element(ui.getByRole("button", { name: "I'm done — continue", exact: true })).toBeVisible();
+  expect(surface.called("navigate").length).toBe(navigatesBeforeBegin);
+  expect(ui.getByText(/Okay, I’m opening/).query()).toBeNull();
 
   stage = "review";
   domRevision += 1;
