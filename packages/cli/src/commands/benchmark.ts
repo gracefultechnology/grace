@@ -85,6 +85,14 @@ type FleetServerHandle = {
   readonly baseUrl: string;
   readonly adminUrl: string;
   readonly adminToken: string;
+  readonly world?: {
+    readonly setBaseUrl: (baseUrl: string) => void;
+    readonly episodes?: ReadonlyMap<string, { readonly mailbox: readonly unknown[]; readonly accounts: Record<string, unknown> }>;
+    readonly biller?: (id: string) => unknown;
+    readonly billNotice?: (ep: unknown, biller: unknown, acct: unknown) => void;
+    readonly flushMailWebhooks?: (episodeId?: string | null, opts?: { readonly timeoutMs?: number }) => Promise<void>;
+  };
+  readonly publicServer?: { baseUrl?: string };
   readonly close: () => Promise<void>;
 };
 
@@ -501,6 +509,26 @@ function runConfiguredWalkthrough(args: {
   });
 }
 
+async function prebootEpisodeSimHost(args: {
+  readonly opts: RunSuiteOptions;
+  readonly accountEmail: string;
+  readonly fixtureFilePath: string;
+}): Promise<AppSimHost | undefined> {
+  if (args.opts.mode !== "app") return undefined;
+  return startAppSimHost({
+    rootDir: args.opts.rootDir,
+    appDistDir: args.opts.appDistDir,
+    llm: args.opts.llm,
+    allowedOrigins: [],
+    allowSameSiteSubdomains: true,
+    googleEmail: args.accountEmail,
+    accountEmail: args.accountEmail,
+    seedGoogleMessages: false,
+    visualGuidance: args.opts.visualGuidance,
+    fixtureFilePath: args.fixtureFilePath,
+  });
+}
+
 async function runBillworldTasks(args: RunSuiteOptions): Promise<TaskReport[]> {
   const hostPath = path.join(args.billworldDir, "billworld/integration/https-episode-host.mjs");
   const hostMod: unknown = await import(pathToFileURL(hostPath).href);
@@ -526,20 +554,11 @@ async function runBillworldTasks(args: RunSuiteOptions): Promise<TaskReport[]> {
     let episode: EpisodeHandle | undefined;
     let prebootedHost: AppSimHost | undefined;
     try {
-      if (args.mode === "app") {
-        prebootedHost = await startAppSimHost({
-          rootDir: args.rootDir,
-          appDistDir: args.appDistDir,
-          llm: args.llm,
-          allowedOrigins: [],
-          allowSameSiteSubdomains: true,
-          googleEmail: accountEmail,
-          accountEmail,
-          seedGoogleMessages: false,
-          visualGuidance: args.visualGuidance,
-          fixtureFilePath: sampleDoc,
-        });
-      }
+      prebootedHost = await prebootEpisodeSimHost({
+        opts: args,
+        accountEmail,
+        fixtureFilePath: sampleDoc,
+      });
       const gmailWebhookUrl = prebootedHost ? `${prebootedHost.googleOrigin}/__control/inject` : undefined;
       episode = await startHttpsEpisode({
         siteId: item.siteId,
@@ -646,115 +665,145 @@ async function runFleetTasks(args: RunSuiteOptions): Promise<TaskReport[]> {
     throw new Error(`Fleet start export not found at ${fleetPath}`);
   }
   const startFleet = fleetMod.start as (opts: Record<string, unknown>) => Promise<FleetServerHandle>;
-  const filtered = FLEET_SHOWCASE_CATALOG.filter(
-    (item) => !args.taskFilter || item.billerId === args.taskFilter || item.taskId === args.taskFilter || item.template === args.taskFilter,
+  const filtered = FLEET_SHOWCASE_CATALOG.filter((item) =>
+    matchesTaskFilter(args.taskFilter, { releasedId: item.template, siteId: item.billerId, taskId: item.taskId }),
   );
   const selected = args.limit ? filtered.slice(0, args.limit) : filtered;
-  const fleetRoot = mkdtempSync(path.join(tmpdir(), "grace-fleet-"));
-  const sampleDoc = path.join(fleetRoot, "insurance-card.pdf");
-  writeFileSync(sampleDoc, "%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n%%EOF\n", "utf8");
-  const fleet = await startFleet({ port: 0, adminPort: 0, dataDir: fleetRoot });
-  const tlsProxy = args.mode === "app" && fleet.baseUrl.startsWith("http://")
-    ? await startLoopbackTlsProxy(fleet.baseUrl)
-    : undefined;
   const reportMode: ShowcaseRunMode = args.mode === "app" ? "full-app" : "engine";
+  const resolvedEntryMode: AppSimEntryMode = args.entryMode ?? "email";
 
-  try {
-    const adminPost = async (route: string, body: Record<string, unknown>): Promise<Record<string, unknown>> => {
-      const res = await fetch(`${fleet.adminUrl}${route}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${fleet.adminToken}` },
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(15_000),
+  return runWithConcurrency(selected, args.concurrency, async (item, idx): Promise<TaskReport> => {
+    const started = Date.now();
+    const epRoot = mkdtempSync(path.join(tmpdir(), "grace-fleet-ep-"));
+    const sampleDoc = path.join(epRoot, "insurance-card.pdf");
+    writeFileSync(sampleDoc, "%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n%%EOF\n", "utf8");
+    const trajectoryPath = path.join(args.outputDir, `fleet-${item.billerId}.trajectory.jsonl`);
+    let prebootedHost: AppSimHost | undefined;
+    let fleet: FleetServerHandle | undefined;
+    let tlsProxy: Awaited<ReturnType<typeof startLoopbackTlsProxy>> | undefined;
+    try {
+      prebootedHost = await prebootEpisodeSimHost({
+        opts: args,
+        accountEmail: "member@billworld.test",
+        fixtureFilePath: sampleDoc,
       });
-      const data: unknown = await res.json();
-      if (!res.ok || !isRecord(data)) throw new Error(`Fleet admin ${route} HTTP ${String(res.status)}`);
-      return data;
-    };
-
-    return await runWithConcurrency(selected, args.concurrency, async (item, idx): Promise<TaskReport> => {
-      const started = Date.now();
-      const trajectoryPath = path.join(args.outputDir, `fleet-${item.billerId}.trajectory.jsonl`);
-      try {
-        const created = await adminPost("/episodes", { billerId: item.billerId, taskId: item.taskId, seed: idx + 1 });
-        const episodeId = asString(created.episodeId);
-        const rawStartUrl = asString(created.entryUrl);
-        if (!rawStartUrl) throw new Error(`Fleet episode ${episodeId} returned no entryUrl`);
-        const startUrl = tlsProxy && rawStartUrl.startsWith(fleet.baseUrl)
-          ? tlsProxy.proxyUrl + rawStartUrl.slice(fleet.baseUrl.length)
-          : rawStartUrl;
-        const taskObj = isRecord(created.task) ? created.task : {};
-        const goal = asString(taskObj.intent) || asString(taskObj.prompt) || `Complete Fleet task ${item.taskId}`;
-        const rawPersona = isRecord(created.persona) ? created.persona : {};
-        const rawCreds = isRecord(created.credentials) ? created.credentials : {};
-        const rawMailbox = isRecord(rawCreds.mailbox) ? rawCreds.mailbox : {};
-        const rawGoogle = isRecord(rawCreds.google) ? rawCreds.google : {};
-        const rawPhone = isRecord(rawCreds.phone) ? rawCreds.phone : {};
-        const googleOrigin = URL.parse(asString(rawGoogle.issuer))?.origin;
-        const personaEmail = asString(rawPersona.email) || asString(rawMailbox.email);
-        const agentInputs: Record<string, unknown> = {
-          persona: {
-            ...rawPersona,
-            credentials: {
-              ...rawCreds,
-              email: personaEmail,
-              password: asString(rawCreds.portalPassword) || asString(rawCreds.password),
-              mailboxPassword: asString(rawMailbox.password),
-            },
-            ...(asString(rawGoogle.issuer) ? { googleCredentials: rawGoogle } : {}),
-          },
-          smsUrl: asString(rawPhone.url) || `${fleet.baseUrl}/sms`,
-        };
-        const secrets = collectSecrets(agentInputs);
-        const walk = await runConfiguredWalkthrough({
-          opts: args,
-          url: startUrl,
-          goal,
-          entryMode: args.entryMode ?? "direct",
-          siteName: item.displayName,
-          trajectoryPath,
-          videoBasename: `fleet-${item.billerId}`,
-          secretValues: secrets,
-          ...(googleOrigin ? { allowExtraOrigins: [googleOrigin] } : {}),
-          humanHandoff: createPersonHandoff(agentInputs, sampleDoc),
-          agentInputs,
-          fixtureFilePath: sampleDoc,
-        });
-        const gradeObj = await adminPost("/finish", {
-          episodeId,
-          answer: walk.answer,
-        });
-        return finalizeGradedReport({
-          suite: "fleet",
-          mode: reportMode,
-          taskId: item.billerId,
-          siteId: item.billerId,
-          siteName: item.displayName,
-          goalSummary: redactPii(goal, secrets).slice(0, 220),
-          gradeObj,
-          walk,
-          trajectoryPath,
-          started,
-        });
-      } catch (error) {
-        return buildErrorTaskReport({
-          suite: "fleet",
-          mode: reportMode,
-          taskId: item.billerId,
-          siteId: item.billerId,
-          siteName: item.displayName,
-          goalSummary: item.taskId,
-          trajectoryPath,
-          started,
-          error,
-        });
+      const gmailWebhookUrl = prebootedHost ? `${prebootedHost.googleOrigin}/__control/inject` : undefined;
+      fleet = await startFleet({
+        port: 0,
+        adminPort: 0,
+        dataDir: epRoot,
+        quiet: true,
+        ...(gmailWebhookUrl ? { gmailWebhookUrl } : {}),
+      });
+      if (args.mode === "app" && fleet.baseUrl.startsWith("http://")) {
+        tlsProxy = await startLoopbackTlsProxy(
+          fleet.baseUrl,
+          prebootedHost ? { frameAncestorOrigin: prebootedHost.appOrigin } : undefined,
+        );
+        if (fleet.publicServer) fleet.publicServer.baseUrl = tlsProxy.proxyUrl;
+        fleet.world?.setBaseUrl(tlsProxy.proxyUrl);
       }
-    });
-  } finally {
-    if (tlsProxy) await tlsProxy.close().catch(() => undefined);
-    await fleet.close().catch(() => undefined);
-    rmSync(fleetRoot, { recursive: true, force: true });
-  }
+      const fleetRef = fleet;
+      const adminPost = async (route: string, body: Record<string, unknown>): Promise<Record<string, unknown>> => {
+        const res = await fetch(`${fleetRef.adminUrl}${route}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${fleetRef.adminToken}` },
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(15_000),
+        });
+        const data: unknown = await res.json();
+        if (!res.ok || !isRecord(data)) throw new Error(`Fleet admin ${route} HTTP ${String(res.status)}`);
+        return data;
+      };
+      const created = await adminPost("/episodes", { billerId: item.billerId, taskId: item.taskId, seed: idx + 1 });
+      const episodeId = asString(created.episodeId);
+      if (resolvedEntryMode === "email" && fleet.world?.episodes && fleet.world.biller && fleet.world.billNotice) {
+        const ep = fleet.world.episodes.get(episodeId);
+        const acct = ep?.accounts[item.billerId];
+        const hasBillerEmail = ep?.mailbox.some((m) => isRecord(m) && m.billerId === item.billerId) ?? false;
+        if (ep && acct && !hasBillerEmail) {
+          fleet.world.billNotice(ep, fleet.world.biller(item.billerId), acct);
+          await fleet.world.flushMailWebhooks?.(episodeId, { timeoutMs: 2_000 });
+        }
+      }
+      const rawStartUrl = asString(created.entryUrl);
+      if (!rawStartUrl) throw new Error(`Fleet episode ${episodeId} returned no entryUrl`);
+      const startUrl = tlsProxy && rawStartUrl.startsWith(fleet.baseUrl)
+        ? tlsProxy.proxyUrl + rawStartUrl.slice(fleet.baseUrl.length)
+        : rawStartUrl;
+      const taskObj = isRecord(created.task) ? created.task : {};
+      const goal = asString(taskObj.intent) || asString(taskObj.prompt) || `Complete Fleet task ${item.taskId}`;
+      const rawPersona = isRecord(created.persona) ? created.persona : {};
+      const rawCreds = isRecord(created.credentials) ? created.credentials : {};
+      const rawMailbox = isRecord(rawCreds.mailbox) ? rawCreds.mailbox : {};
+      const rawGoogle = isRecord(rawCreds.google) ? rawCreds.google : {};
+      const rawPhone = isRecord(rawCreds.phone) ? rawCreds.phone : {};
+      const googleOrigin = URL.parse(asString(rawGoogle.issuer))?.origin;
+      const personaEmail = asString(rawPersona.email) || asString(rawMailbox.email);
+      const agentInputs: Record<string, unknown> = {
+        persona: {
+          ...rawPersona,
+          credentials: {
+            ...rawCreds,
+            email: personaEmail,
+            password: asString(rawCreds.portalPassword) || asString(rawCreds.password),
+            mailboxPassword: asString(rawMailbox.password),
+          },
+          ...(asString(rawGoogle.issuer) ? { googleCredentials: rawGoogle } : {}),
+        },
+        smsUrl: asString(rawPhone.url) || `${fleet.baseUrl}/sms`,
+      };
+      const secrets = collectSecrets(agentInputs);
+      const walk = await runConfiguredWalkthrough({
+        opts: args,
+        url: startUrl,
+        goal,
+        entryMode: resolvedEntryMode,
+        siteName: item.displayName,
+        ...(prebootedHost ? { existingHost: prebootedHost } : {}),
+        trajectoryPath,
+        videoBasename: `fleet-${item.billerId}`,
+        secretValues: secrets,
+        ...(googleOrigin ? { allowExtraOrigins: [googleOrigin] } : {}),
+        humanHandoff: createPersonHandoff(agentInputs, sampleDoc),
+        agentInputs,
+        fixtureFilePath: sampleDoc,
+      });
+      const gradeObj = await adminPost("/finish", {
+        episodeId,
+        answer: walk.answer,
+      });
+      return finalizeGradedReport({
+        suite: "fleet",
+        mode: reportMode,
+        taskId: item.billerId,
+        siteId: item.billerId,
+        siteName: item.displayName,
+        goalSummary: redactPii(goal, secrets).slice(0, 220),
+        gradeObj,
+        walk,
+        trajectoryPath,
+        started,
+      });
+    } catch (error) {
+      return buildErrorTaskReport({
+        suite: "fleet",
+        mode: reportMode,
+        taskId: item.billerId,
+        siteId: item.billerId,
+        siteName: item.displayName,
+        goalSummary: item.taskId,
+        trajectoryPath,
+        started,
+        error,
+      });
+    } finally {
+      if (prebootedHost) await prebootedHost.close().catch(() => undefined);
+      if (tlsProxy) await tlsProxy.close().catch(() => undefined);
+      if (fleet) await fleet.close().catch(() => undefined);
+      rmSync(epRoot, { recursive: true, force: true });
+    }
+  });
 }
 
 type LivePortalCase = {

@@ -429,13 +429,20 @@ export function classifyVisibleGracePrompt(snapshot: GraceUiSnapshot, avoidsLogi
   }
   const approveBtn = snapshot.answerChips.find((chip) => approveCommitChipRe.test(chip.trim()));
   const cancelBtn = snapshot.answerChips.find((chip) => /^cancel\b/iu.test(chip.trim()));
-  if (snapshot.hasCommitmentCard || approveBtn !== undefined) {
+  if (snapshot.hasCommitmentCard) {
     return {
       kind: "commitment_review",
       ...(approveBtn ? { approveButton: approveBtn } : {}),
       ...(cancelBtn ? { cancelButton: cancelBtn } : {}),
       summaryText: snapshot.commitmentText || lastGrace,
       ...(snapshot.commitmentStale !== undefined ? { stale: snapshot.commitmentStale } : {}),
+    };
+  }
+  if (approveBtn !== undefined) {
+    return {
+      kind: "conversational_reply",
+      replyText: "Please show the official review card for this website action so I can review and approve it.",
+      graceText: lastGrace,
     };
   }
   const resumeBtn = snapshot.answerChips.find((chip) => resumeChipRe.test(chip.trim()));
@@ -496,7 +503,9 @@ export function classifyVisibleGracePrompt(snapshot: GraceUiSnapshot, avoidsLogi
     !isActiveStepReply && !preCommitTap && !lastGrace.trim().endsWith("?")
       ? personTapInstructionRe.exec(lastGrace)
       : null;
-  const tapLabel = (tapMatch?.[1] ?? tapMatch?.[2] ?? "").trim();
+  const tapLabel = (tapMatch?.[1] ?? tapMatch?.[2] ?? "")
+    .replace(/^(?:the\s+)?(?:check\s*box|box|button|link|option|tab|field|toggle|switch)\s+(?:that\s+says|labeled|labelled|called|named|marked|for)\s+/iu, "")
+    .trim();
   if (tapLabel) {
     const doneBtn = snapshot.answerChips.find((chip) => doneChipRe.test(chip.trim()));
     return {
@@ -524,7 +533,7 @@ export function classifyVisibleGracePrompt(snapshot: GraceUiSnapshot, avoidsLogi
   if (resumeBtn) {
     return { kind: "reply_action_chip", chipLabel: resumeBtn, graceText: lastGrace };
   }
-  const anythingElseRe = /\b(?:anything\s+else\s+(?:i\s+can|you\s+need)|need\s+help\s+with\s+anything\s+else)\b/iu;
+  const anythingElseRe = /\b(?:anything\s+else\s+(?:i\s+can|you\s+need)|need\s+help\s+with\s+anything\s+else|what\s+would\s+you\s+like\s+to\s+do\s+next)\b/iu;
   if (lastGrace && completionRe.test(lastGrace) && !activePrivateField && (!lastGrace.trim().endsWith("?") || anythingElseRe.test(lastGrace))) {
     return { kind: "completed", graceText: lastGrace };
   }
@@ -1219,23 +1228,36 @@ async function respondToVisibleGracePrompt(args: {
   if (prompt.kind === "person_tap_instruction") {
     await humanDwell(page, recorder, scaledDwellMs(1800, dwellMs));
     const childFrames = page.frames().filter((f) => f !== page.mainFrame() && f.url() && f.url() !== "about:blank");
+    let tapped = false;
     for (const childFrame of childFrames) {
       const point = await locateInFrame(childFrame, { mode: "locate_label", label: prompt.targetLabel }).catch(() => null);
       if (point && "x" in point && await clickLocatedPoint({ page, point, inEmbeddedIframe: true, humanMode })) {
+        tapped = true;
         onUserMutatedPage();
         await humanDwell(page, recorder, scaledDwellMs(450, dwellMs));
         break;
       }
     }
-    await clickVisibleResumeOrFollowUp({
-      page,
-      ...(prompt.doneButton ? { preferredChipLabel: prompt.doneButton } : {}),
-      fallbackReply: `I tapped ${prompt.targetLabel}, please continue.`,
-      humanMode,
-      dwellMs,
-      ...(recorder ? { recorder } : {}),
-    });
-    return { approvalsDelta: 1, commitsDelta: 0, handoffsDelta: 1 };
+    if (tapped) {
+      await clickVisibleResumeOrFollowUp({
+        page,
+        ...(prompt.doneButton ? { preferredChipLabel: prompt.doneButton } : {}),
+        fallbackReply: `I tapped ${prompt.targetLabel}, please continue.`,
+        humanMode,
+        dwellMs,
+        ...(recorder ? { recorder } : {}),
+      });
+    } else {
+      await sendGraceChatMessage({
+        page,
+        text: `I don't see "${prompt.targetLabel}" on the screen right now — please look at the current page and continue with the next step.`,
+        humanMode,
+        charDelayMs: 35,
+        dwellMs,
+        ...(recorder ? { recorder } : {}),
+      });
+    }
+    return { approvalsDelta: 1, commitsDelta: 0, handoffsDelta: tapped ? 1 : 0 };
   }
 
   if (prompt.kind === "private_handoff") {
@@ -1268,6 +1290,7 @@ async function respondToVisibleGracePrompt(args: {
           }
         }
       } else {
+        let filledAny = false;
         for (const childFrame of childFrames) {
           const vaultCred = host.findVaultCredential(childFrame.url());
           const filled = await completePrivateEntryWithKeyboard({
@@ -1293,12 +1316,28 @@ async function respondToVisibleGracePrompt(args: {
               }),
           });
           if (filled) {
+            filledAny = true;
             onUserMutatedPage();
             if (childFrame.waitForLoadState) {
               await childFrame.waitForLoadState("domcontentloaded", { timeout: 5_000 }).catch(() => undefined);
             }
             await humanDwell(page, recorder, scaledDwellMs(800, dwellMs));
             break;
+          }
+        }
+        if (!filledAny && (prompt.handoffKind === "bank" || prompt.handoffKind === "card")) {
+          for (const childFrame of childFrames) {
+            const clickedNext = await clickFirstVisibleLabelInFrame({
+              page,
+              frame: childFrame,
+              labels: ["Continue", "Next", "Review payment", "Review"],
+              humanMode,
+              dwellTargetMs: 700,
+              dwellMs,
+              ...(recorder ? { recorder } : {}),
+              onUserMutatedPage,
+            });
+            if (clickedNext) break;
           }
         }
       }
@@ -1446,7 +1485,9 @@ async function runAppSimTurnLoop(args: {
   let lastGraceTextOnly = "";
   let turnCaptureIndex = 0;
   let graceCountAtCommit = -1;
+  let postCommitFollowupDone = false;
   let prevTrajectoryLen = 0;
+  const goalNeedsPostCommitClose = /\b(?:click|tap)\s+close\b|\bverify\s+(?:the\s+)?updated\b/iu.test(options.goal);
 
   while (turns < options.maxTurns) {
     const ui = await waitForGraceTurnSettled(page, host.waitForIdleApi, prevSig, 60_000);
@@ -1465,11 +1506,24 @@ async function runAppSimTurnLoop(args: {
     const recentSteps = telemetryNow.trajectory.slice(prevTrajectoryLen);
     prevTrajectoryLen = telemetryNow.trajectory.length;
     const rawPrompt = classifyVisibleGracePrompt(ui, avoidsLogin);
+    if (
+      commitsApproved > 0 &&
+      (recentSteps.some((step) => step.gateVerdict === "allowed" && /\bclose\b/iu.test(step.targetLabel ?? "")) ||
+        (rawPrompt.kind === "person_tap_instruction" && /\bclose\b/iu.test(rawPrompt.targetLabel)))
+    ) {
+      postCommitFollowupDone = true;
+    }
     const awaitingPostCommitGrace =
       graceCountAtCommit >= 0 &&
       ui.hasOutcomeCard &&
       graceMessagesNow.length === graceCountAtCommit &&
       rawPrompt.kind === "completed";
+    const needsPostCommitCloseTurn =
+      !awaitingPostCommitGrace &&
+      !postCommitFollowupDone &&
+      commitsApproved > 0 &&
+      rawPrompt.kind === "completed" &&
+      (goalNeedsPostCommitClose || (ui.hasOutcomeCard && currentGraceText.trim().endsWith("?")));
     const graceAlreadyClickedTarget =
       rawPrompt.kind === "person_tap_instruction" &&
       recentSteps.some((step) => {
@@ -1484,18 +1538,33 @@ async function runAppSimTurnLoop(args: {
           replyText: "Thank you! Are we all set, or is there another step on screen?",
           graceText: currentGraceText,
         }
-      : graceAlreadyClickedTarget
+      : needsPostCommitCloseTurn
         ? {
             kind: "conversational_reply",
-            replyText: "Great, I see that updated on the page — please continue with the next step.",
+            replyText: goalNeedsPostCommitClose
+              ? "No thanks — let's click Close on the confirmation screen so we can verify the updated balance."
+              : "No thanks — is there one last step on screen?",
             graceText: currentGraceText,
           }
-        : rawPrompt;
+        : graceAlreadyClickedTarget
+          ? {
+              kind: "conversational_reply",
+              replyText: "Great, I see that updated on the page — please continue with the next step.",
+              graceText: currentGraceText,
+            }
+          : rawPrompt;
     if (awaitingPostCommitGrace) graceCountAtCommit = -1;
+    if (needsPostCommitCloseTurn) postCommitFollowupDone = true;
 
-    if (currentGraceText && currentGraceText === lastGraceTextOnly && prompt.kind === "conversational_reply") {
+    if (
+      !awaitingPostCommitGrace &&
+      !needsPostCommitCloseTurn &&
+      currentGraceText &&
+      currentGraceText === lastGraceTextOnly &&
+      (prompt.kind === "conversational_reply" || prompt.kind === "private_handoff")
+    ) {
       repeatedTextOnlyCount += 1;
-      if (repeatedTextOnlyCount === 1) {
+      if (repeatedTextOnlyCount === 1 && prompt.kind === "conversational_reply") {
         prompt = {
           kind: "conversational_reply",
           replyText: "It looks like we are repeating that step — please continue forward with the next step on the current screen.",

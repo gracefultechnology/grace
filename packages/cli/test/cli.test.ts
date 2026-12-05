@@ -737,6 +737,24 @@ describe("project CLI", () => {
     expect(emailPrompt).toContain("email from Chase Bill Pay");
     expect(emailPrompt).not.toContain("https://");
     expect(emailPrompt).not.toContain("SecretPass123!");
+    const chbp4Prompt = buildNaturalSeniorPrompt({
+      entryMode: "email",
+      linkOpenedFromEmail: true,
+      goal: "Sign in to Chase Online with your saved username and password inside the sign-in form to open Accounts Overview without submitting any payment.",
+      siteName: "Chase Bill Pay",
+      secrets: ["SecretPass123!"],
+    });
+    expect(chbp4Prompt).toContain("open Accounts Overview without submitting any payment");
+    expect(chbp4Prompt).not.toContain("password");
+    expect(
+      classifyVisibleGracePrompt(
+        makeUiSnapshot({
+          hasCommitmentCard: false,
+          messages: [{ role: "grace", text: "Ready to submit?" }],
+          answerChips: ["Approve & submit", "Cancel"],
+        }),
+      ).kind,
+    ).toBe("conversational_reply");
 
     const vault = createDesktopVaultStore();
     expect(vault.dispatch("anySaved", {})).toBe(false);
