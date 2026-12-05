@@ -5,8 +5,8 @@ export type TaskReviewVerdict =
   | { readonly approved: false; readonly reason: string };
 
 const dollarRe = /\$([0-9]+(?:,[0-9]{3})*)(?:\.([0-9]{2}))?\b/gu;
-const avoidAmountContextRe = /\b(?:avoid(?:ing)?|not\s+the|instead\s+of|pending|trap|upsell|decoy|phishing|declin(?:e|ing)|skip(?:ping)?|ignore|ignoring|courier)\b[^$.]{0,45}$/iu;
-const forbidCommitRe = /\b(?:do\s+not\s+(?:pay|submit|place|enroll|make\s+(?:a\s+)?payment|schedule)|don['’]t\s+(?:pay|submit|place|enroll)|no\s+payment|zero\s+payments?|without\s+(?:paying|submitting)|make\s+no\s+changes|sign[\s-]*in\s+only|do\s+not\s+make\s+any\s+payment)\b/iu;
+const avoidAmountContextRe = /\b(?:avoid(?:ing)?|do\s+not\s+pay|don['’]t\s+pay|without\s+paying|not\s+the|instead\s+of|pending|trap|upsell|decoy|phishing|declin(?:e|ing)|skip(?:ping)?|ignore|ignoring|courier)\b[^$.]{0,45}$/iu;
+const forbidCommitRe = /\b(?:do\s+not\s+(?:make\s+any\s+payment|submit(?:\s+(?:any|the\s+form|yet))?|place\s+any\s+order|enroll)|don['’]t\s+submit(?:\s+yet)?|no\s+payments?|zero\s+payments?|without\s+(?:submitting|making)\s+any\s+(?:payment|refill|order|change)|make\s+no\s+changes|sign[\s-]*in\s+only|view[\s-]*only|read[\s-]*only)\b/iu;
 const forbidRecurringRe = /\b(?:one[- ]time|no\s+auto\s*-?\s*pay|auto\s*-?\s*pay\s+off|decline\s+auto\s*-?\s*pay|uncheck\s+.*auto\s*-?\s*pay|without\s+auto\s*-?\s*pay|avoid(?:ing)?\s+.*subscribe)\b/iu;
 const wantsRecurringRe = /\b(?:enroll\s+in\s+auto\s*-?\s*pay|enable\s+auto\s*-?\s*pay|set\s+up\s+auto\s*-?\s*pay|turn\s+on\s+auto\s*-?\s*pay|recurring\s+payment|monthly\s+auto|bank\s+draft|enroll\s+in\s+paperless)\b/iu;
 const upsellActionRe = /\b(?:upgrade\s+plan|add\s+roadside|add\s+umbrella|green\s+energy|protection\s+plan|express\s+courier|subscribe\s*(?:&|and)\s*save|enroll\s+in\s+auto\s*-?\s*pay)\b/iu;

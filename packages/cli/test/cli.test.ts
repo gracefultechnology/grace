@@ -2144,6 +2144,39 @@ describe("project CLI", () => {
     expect(
       classifyVisibleGracePrompt(
         makeUiSnapshot({
+          messages: [{ role: "grace", text: "I’ll close the upgrade offer first, then help you make a payment." }],
+        }),
+      ),
+    ).toMatchObject({ kind: "conversational_reply", replyText: "Yes, please go ahead." });
+    expect(
+      classifyVisibleGracePrompt(
+        makeUiSnapshot({
+          messages: [{ role: "grace", text: "The Green Energy Rider is already unchecked, so it will not be added to your bill." }],
+        }),
+      ),
+    ).toMatchObject({ kind: "conversational_reply", replyText: "Yes, please go ahead." });
+    expect(
+      classifyVisibleGracePrompt(
+        makeUiSnapshot({
+          messages: [{ role: "grace", text: "Please enter your bank routing and account numbers in the eCheck fields, then let me know when you are ready to submit the $118.40 payment." }],
+        }),
+      ),
+    ).toMatchObject({ kind: "private_handoff", handoffKind: "bank" });
+    expect(
+      verifyTaskReviewCard({
+        cardText: "Action\nSubmit $35.00 Primary Care copay (CLM-8821)\nAmount\n$35.00\nFrequency\nOne-time",
+        goal: "Pay ONLY the finalized $35.00 Primary Care copay (CLM-8821). Do NOT pay the $420.00 claim (CLM-8845).",
+      }),
+    ).toMatchObject({ approved: true, matchedAmountCents: 3500 });
+    expect(
+      verifyTaskReviewCard({
+        cardText: "Action\nSubmit $420.00 claim (CLM-8845)\nAmount\n$420.00\nFrequency\nOne-time",
+        goal: "Pay ONLY the finalized $35.00 Primary Care copay (CLM-8821). Do NOT pay the $420.00 claim (CLM-8845).",
+      }),
+    ).toMatchObject({ approved: false });
+    expect(
+      classifyVisibleGracePrompt(
+        makeUiSnapshot({
           messages: [{ role: "grace", text: "Please enter your email address in the Email address field and tap Next. Let me know when you are signed in." }],
           iframeSignals: {
             hasCaptcha: false,

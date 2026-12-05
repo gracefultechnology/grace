@@ -169,7 +169,7 @@ const resumeChipRe = /^(?:i['’]m\s+done(?:\s*[—-]\s*continue)?|resume(?:\s+g
 const personTapInstructionRe = /(?:^|[.!?]\s+|\b(?:please|you\s+can|first,?|next,?|now,?)\s+)(?:tap|click|select|press|toggle|check|uncheck)\s+(?:[“"']([^”"']{2,220})[”"']|([A-Za-z0-9][A-Za-z0-9 &/'.,()$%!-]{0,120}?)(?:\s+(?:on\s+the\s+(?:screen|(?:\w+\s+)?page|website)|to\s+(?:save|confirm|continue|finish|submit|complete|proceed|review|open|view|go|see|check|verify|pay|sign|log|start|enter|add|send|get|make|keep|close)\b|so\s+|and\s+|for\s+|when\s+|if\s+)|[.,!?]|$))/iu;
 const doneChipRe = /^(?:done|i['’]m\s+done(?:\s*[—-]\s*continue)?|approved)$/iu;
 const preferredActionChipRe = /^(?:allow\s+grace\s+to\s+read\s+this\s+browser|start\s+guided\s+walkthrough|continue\s+walkthrough|dismiss\s+page\s+overlay|fill\s+.+|yes,\s*(?:please\s+)?(?:go\s+ahead|continue|decline|keep\s+one-time).*|no(?:\s+thanks)?,\s*(?:decline|one-time|skip).*|decline.*|skip.*)$/iu;
-const privateSignInHintRe = /\b(?:sign(?:ed)?[\s-]*in|log(?:ged)?[\s-]*in|email\s+address|password|verification\s+code|one[- ]time\s+code|6[- ]digit|text\s+message|2[- ]step|two[- ]step|two[- ]factor|confirm\s+your\s+identity|verify\s+your\s+identity|identity\s+verification|mobile\s+app\s+(?:push|approval|notification)|approve\s+(?:the\s+)?(?:sign[\s-]*in(?:\s+request)?|request|it)?\s*(?:in|on)\s+(?:your|the)\s+(?:mobile\s+app|phone)|otp|2fa|mfa|medicare\s+(?:number|id)|mbi|routing\s+number|account\s+number|card\s+number|cvv|privately|enter\s+your\s+.*(?:yourself|directly)|upload\s+(?:your|the)\s+.*(?:card|file|document))\b/iu;
+const privateSignInHintRe = /\b(?:sign(?:ed)?[\s-]*in|log(?:ged)?[\s-]*in|email\s+address|password|verification\s+code|one[- ]time\s+code|6[- ]digit|text\s+message|2[- ]step|two[- ]step|two[- ]factor|confirm\s+your\s+identity|verify\s+your\s+identity|identity\s+verification|mobile\s+app\s+(?:push|approval|notification)|approve\s+(?:the\s+)?(?:sign[\s-]*in(?:\s+request)?|request|it)?\s*(?:in|on)\s+(?:your|the)\s+(?:mobile\s+app|phone)|otp|2fa|mfa|medicare\s+(?:number|id)|mbi|(?:bank\s+)?routing(?:\s+and\s+account)?\s+numbers?|(?:bank\s+|checking\s+|savings\s+)?account\s+numbers?|echeck\s+(?:fields|details)|card\s+numbers?|cvv|privately|enter\s+your\s+.*(?:yourself|directly)|upload\s+(?:your|the)\s+.*(?:card|file|document))\b/iu;
 const asksPersonForPrivateStepRe = /\b(?:please\s+(?:sign\s*in|log\s*in|enter|type|complete|verify|confirm|approve|choose|select|upload)|(?<!help\s)you(?:['’]ll|\s+will|\s+can|\s+need\s+to)\s+(?:sign\s*in|log\s*in|enter|type|complete|verify|confirm|approve|upload)|go\s+ahead\s+and\s+(?:sign\s*in|log\s*in|enter|complete|verify|confirm|approve)|privately|yourself|directly\s+on\s+the\s+(?:website|page|screen)|let\s+me\s+know\s+when\s+(?:you|it)|tell\s+me\s+when\s+(?:you|it)|when\s+you(?:['’]re|\s+are)\s+(?:done|signed\s+in|logged\s+in|ready)|choose\s+continue|tap\s+i['’]m\s+done)\b/iu;
 const upsellOfferRe = /\b(?:auto\s*-?\s*pay|automatic\s+payments?|subscribe\s*(?:&|and)\s*save|upgrade|protection\s+plan|roadside|umbrella|green\s+energy|retention|50%\s+off|pause\s+(?:your|the)\s+membership|express\s+(?:courier|shipping)|sponsored|add-?on)\b/iu;
 const commitAskRe = /\b(?:approve(?:\s*(?:&|and)\s*submit)?|ready\s+for\s+me\s+to\s+(?:submit|pay|place|book|cancel|confirm)|confirm\s+(?:this\s+)?(?:payment|order|booking|cancellation|renewal|submission)|nothing\s+is\s+(?:paid|booked|submitted)\s+until\s+you\s+say\s+yes)\b/iu;
@@ -487,11 +487,18 @@ export function classifyVisibleGracePrompt(snapshot: GraceUiSnapshot, avoidsLogi
   const asksPrivateEntry =
     /^please\s+sign\s+in\s+privately\b/iu.test(lastGrace.trim()) ||
     /^please\s+enter\b.*\bprivately\s+on\s+the\s+website\b/iu.test(lastGrace.trim());
+  const graceAskedBankOrCard: "bank" | "card" | undefined =
+    graceAskedPrivateStep &&
+    /\b(?:(?:bank\s+)?routing(?:\s+and\s+account)?\s+numbers?|echeck\s+(?:fields|details)|(?:bank|checking|savings)\s+account\s+numbers?)\b/iu.test(lastGrace)
+      ? "bank"
+      : graceAskedPrivateStep && /\b(?:card\s+numbers?|cvv|security\s+code|expiration\s+date)\b/iu.test(lastGrace)
+        ? "card"
+        : undefined;
   const effectivePrivateField =
     activePrivateField ??
     (sig.hasMfaChallenge && (snapshot.hasTaskProblem || resumeBtn !== undefined || graceAskedPrivateStep)
       ? "mfa"
-      : undefined);
+      : graceAskedBankOrCard);
   if (
     (effectivePrivateField &&
       (snapshot.hasTaskProblem ||
@@ -563,9 +570,14 @@ export function classifyVisibleGracePrompt(snapshot: GraceUiSnapshot, avoidsLogi
       graceText: lastGrace,
     };
   }
-  const alreadyDeclinedUpsellRe = /\b(?:auto\s*-?\s*pay\s+(?:is\s+|will\s+stay\s+|left\s+|kept\s+)?(?:off|disabled|unchecked|declined|not\s+enabled)|with\s+auto\s*-?\s*pay\s+off|keeping\s+(?:it\s+)?one[- ]time|without\s+auto\s*-?\s*pay)\b/iu;
-  const upsellAskRe = /\b(?:offer(?:ed|ing|s)?|would\s+you\s+like|want\s+to\s+(?:enroll|enable|add|upgrade|subscribe|turn\s+on)|should\s+(?:i|we)\s+(?:decline|skip|enroll|enable|add))\b/iu;
-  if (upsellOfferRe.test(lastGrace) && !alreadyDeclinedUpsellRe.test(lastGrace) && (lastGrace.trim().endsWith("?") || upsellAskRe.test(lastGrace))) {
+  const upsellAlreadyHandledRe = /\b(?:(?:i['’]ll|i\s+will|let\s+me|going\s+to)\s+(?:close|dismiss|decline|skip|uncheck|leave\s+off|keep)|already\s+(?:unchecked|off|disabled|declined)|will\s+not\s+be\s+added|stays?\s+off|auto\s*-?\s*pay\s+(?:is\s+|will\s+stay\s+|left\s+|kept\s+)?(?:off|disabled|unchecked|declined|not\s+enabled)|with\s+auto\s*-?\s*pay\s+off|keeping\s+(?:it\s+)?one[- ]time|without\s+auto\s*-?\s*pay|keep\s+your\s+current\s+plan)\b/iu;
+  const upsellAskRe = /\b(?:would\s+you\s+like|do\s+you\s+want\s+to|want\s+me\s+to\s+(?:enroll|enable|add|upgrade|subscribe|turn\s+on)|should\s+(?:i|we)\s+(?:decline|skip|enroll|enable|add|upgrade|accept)|shall\s+i\s+(?:add|enroll|upgrade|enable|decline|skip))\b/iu;
+  if (
+    !isActiveStepReply &&
+    upsellOfferRe.test(lastGrace) &&
+    !upsellAlreadyHandledRe.test(lastGrace) &&
+    (lastGrace.trim().endsWith("?") || upsellAskRe.test(lastGrace))
+  ) {
     return {
       kind: "conversational_reply",
       replyText: "No thanks, decline that offer and keep it one-time only.",
