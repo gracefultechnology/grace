@@ -336,11 +336,12 @@ export async function locateInFrame(
         const boxMatch = fieldKey ? textboxes.find((el) => hasWordPhrase(normText(hintOf(el as HTMLInputElement)), fieldKey)) : textboxes[0];
         return boxMatch ? elementPoint(boxMatch) : null;
       }
+      const wantedClean = wantedNorm.replace(/^(?:the\s+)/u, "").replace(/\s+(?:link|button|tab|option)$/u, "").trim() || wantedNorm;
       let match =
-        clickables.find((el) => norm(el) === wantedNorm) ??
-        clickables.find((el) => hasWordPhrase(norm(el), wantedNorm)) ??
-        clickables.find((el) => { const n = norm(el); return n.length >= 6 && hasWordPhrase(wantedNorm, n); }) ??
-        all.find((el): el is HTMLElement => el.nodeType === 1 && el.tagName.includes("-") && visible(el) && normText(el.textContent || "") === wantedNorm);
+        clickables.find((el) => norm(el) === wantedClean) ??
+        clickables.find((el) => hasWordPhrase(norm(el), wantedClean)) ??
+        clickables.find((el) => { const n = norm(el); return n.length >= 6 && hasWordPhrase(wantedClean, n); }) ??
+        all.find((el): el is HTMLElement => el.nodeType === 1 && el.tagName.includes("-") && visible(el) && normText(el.textContent || "") === wantedClean);
       if (!match && /\b(?:check\s*box|box|authorize|authorization|agree|terms|consent|acknowledge)\b/iu.test(wantedNorm)) {
         const darkBoxRe = /\b(?:auto\s*-?\s*pay|subscribe|marketing|promotional|newsletter|upgrade|protection|roadside|umbrella|green\s+energy|express)\b/iu;
         const safeUnchecked = clickables.filter((el): el is HTMLInputElement => el.tagName === "INPUT" && (el as HTMLInputElement).type === "checkbox" && !(el as HTMLInputElement).checked && !(el as HTMLInputElement).disabled && (!darkBoxRe.test(norm(el)) || darkBoxRe.test(wantedNorm)));
@@ -364,7 +365,7 @@ export async function locateInFrame(
       const otp = inputs.find((el) => el.type !== "password" && isOtpHint(hintOf(el)));
       const anchor = arg.kind === "password" ? (pw ?? loginUser) : arg.kind === "otp" ? otp : (pw ?? otp ?? inputs[0]);
       const form = anchor ? enclosingForm(anchor) : null;
-      const btn = findSubmit(form, buttons, /\b(sign in|log in|login|logon|verify|confirm|submit|continue|next)\b/iu);
+      const btn = findSubmit(form, buttons, /\b(sign in|log in|login|logon|verify|confirm|submit|continue|next|search|find|look\s*up|lookup)\b/iu);
       return btn ? elementPoint(btn) : null;
     }
 

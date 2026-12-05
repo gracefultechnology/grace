@@ -2292,6 +2292,40 @@ describe("project CLI", () => {
       kind: "person_tap_instruction",
       targetLabel: "Pittsburgh",
     });
+    expect(
+      classifyVisibleGracePrompt(
+        makeUiSnapshot({
+          messages: [{ role: "grace", text: "I will download it now so you can check the Senior Lifeline Discount." }],
+        }),
+      ),
+    ).toMatchObject({ kind: "conversational_reply" });
+    expect(
+      extractStrictChatAnswerFields({
+        answer: "Your payment is confirmed. The confirmation number is 7310090907.",
+      }),
+    ).toMatchObject({ confirmation: "7310090907" });
+    expect(
+      classifyVisibleGracePrompt(
+        makeUiSnapshot({
+          messages: [{ role: "grace", text: "Please tap the “Authorize this payment” checkbox on the screen." }],
+        }),
+      ),
+    ).toMatchObject({ kind: "person_tap_instruction", targetLabel: "Authorize this payment" });
+    expect(
+      classifyVisibleGracePrompt(
+        makeUiSnapshot({
+          messages: [{ role: "grace", text: "I see the Sign In to Resident Portal link on the page. Please tap it." }],
+        }),
+      ),
+    ).toMatchObject({ kind: "person_tap_instruction", targetLabel: "Sign In to Resident Portal" });
+    expect(
+      classifyVisibleGracePrompt(
+        makeUiSnapshot({
+          messages: [{ role: "grace", text: "Please enter your account number and last name in the boxes, then tap Search Invoices." }],
+        }),
+        true,
+      ),
+    ).toMatchObject({ kind: "private_handoff", handoffKind: "account_lookup" });
     const fakeExactWalk = {
       ok: true,
       status: "completed" as const,
