@@ -4,13 +4,23 @@ import {
   type Order,
   type Role,
   enabled,
-  instances,
+  initial,
   parseEvent,
-  parseSender,
   step,
 } from "../gen/index.ts";
 import { type Sent, balance, replay } from "../src/ledger.ts";
 import type { OrderWorkerEnv } from "../alchemy.run.ts";
+import {
+  CorruptStateError,
+  MAX_BODY_BYTES,
+  SAFE_ID,
+  authenticateOrderSender,
+  isJsonContentType,
+  isRecord,
+  parseOrderEventRowsStrict,
+  parseOrderPath,
+  parseStoredOrderLogStrict,
+} from "./lib.ts";
 
 interface OrderSnapshot {
   readonly id: string;
@@ -23,8 +33,7 @@ type DispatchResult =
   | { readonly ok: true; readonly snapshot: OrderSnapshot }
   | { readonly ok: false; readonly error: string; readonly snapshot: OrderSnapshot };
 
-const MAX_BODY_BYTES = 16_384;
-const SAFE_ID = /^[a-zA-Z0-9._-]{1,64}$/;
+const SMOKE_TTL_MS = 60_000;
 
 const securityHeaders = {
   "x-content-type-options": "nosniff",
@@ -44,8 +53,8 @@ const htmlHeaders = {
   ...securityHeaders,
 };
 
-const jsonResponse = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), { status, headers: jsonHeaders });
+const jsonResponse = (body: unknown, status = 200, extraHeaders?: Record<string, string>) =>
+  new Response(JSON.stringify(body), { status, headers: { ...jsonHeaders, ...extraHeaders } });
 
 const inspectorHtml = `<!doctype html>
 <html lang="en">
@@ -54,8 +63,8 @@ const inspectorHtml = `<!doctype html>
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Vibestack Order Example</title>
     <style>
+      :root { color-scheme: light dark; }
       body { font-family: system-ui, sans-serif; max-width: 720px; margin: 2rem auto; padding: 0 1rem; line-height: 1.5; }
-      pre { background: #111; color: #eee; padding: 1rem; border-radius: 8px; overflow: auto; }
       code { font-family: ui-monospace, monospace; }
     </style>
   </head>
@@ -69,21 +78,6 @@ const inspectorHtml = `<!doctype html>
     </ul>
   </body>
 </html>`;
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
-const parseStoredLog = (raw: unknown): Sent[] => {
-  if (!Array.isArray(raw)) return [];
-  const valid: Sent[] = [];
-  for (const item of raw) {
-    if (!isRecord(item)) continue;
-    const event = parseEvent(item.event);
-    const by = parseSender(item.by);
-    if (event !== undefined && by !== undefined) valid.push({ event, by });
-  }
-  return valid;
-};
 
 const readJsonBounded = async (
   request: Request,
@@ -133,6 +127,18 @@ export class OrderBookDO extends DurableObject {
   private cache?: { order: Order; log: Sent[] };
   private tableReady = false;
 
+  private hasEventsTable(): boolean {
+    if (this.tableReady) return true;
+    const found = this.ctx.storage.sql
+      .exec<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'order_events'")
+      .toArray();
+    if (found.length > 0) {
+      this.tableReady = true;
+      return true;
+    }
+    return false;
+  }
+
   private ensureTable(): void {
     if (this.tableReady) return;
     this.ctx.storage.sql.exec(
@@ -141,26 +147,31 @@ export class OrderBookDO extends DurableObject {
     this.tableReady = true;
   }
 
-  private ensureLoaded(): { order: Order; log: Sent[] } {
+  private ensureLoaded(createIfMissing: boolean): { order: Order; log: Sent[] } {
     if (this.cache) return this.cache;
-    this.ensureTable();
-    const rows = this.ctx.storage.sql
-      .exec<{ event: string; by_role: string }>("SELECT event, by_role FROM order_events ORDER BY seq ASC")
-      .toArray();
-    const log: Sent[] = [];
-    for (const row of rows) {
-      try {
-        const event = parseEvent(JSON.parse(row.event));
-        const by = parseSender(row.by_role);
-        if (event !== undefined && by !== undefined) log.push({ event, by });
-      } catch {
-        continue;
+    const tableExists = this.hasEventsTable();
+    const rawLegacy = this.ctx.storage.kv.get<unknown>("log");
+    if (!tableExists && rawLegacy === undefined) {
+      if (!createIfMissing) {
+        return { order: initial, log: [] };
       }
+      this.ensureTable();
+      this.cache = { order: initial, log: [] };
+      return this.cache;
     }
-    if (log.length === 0) {
-      const legacy = parseStoredLog(this.ctx.storage.kv.get<unknown>("log"));
-      if (legacy.length > 0) {
-        this.ctx.storage.transactionSync(() => {
+    if (createIfMissing || rawLegacy !== undefined) {
+      this.ensureTable();
+    }
+    const rows = tableExists
+      ? this.ctx.storage.sql
+          .exec<{ event: string; by_role: string }>("SELECT event, by_role FROM order_events ORDER BY seq ASC")
+          .toArray()
+      : [];
+    const log = parseOrderEventRowsStrict(rows);
+    if (rawLegacy !== undefined) {
+      const legacy = parseStoredOrderLogStrict(rawLegacy);
+      this.ctx.storage.transactionSync(() => {
+        if (log.length === 0) {
           for (const entry of legacy) {
             this.ctx.storage.sql.exec(
               "INSERT INTO order_events (event, by_role) VALUES (?, ?)",
@@ -168,7 +179,10 @@ export class OrderBookDO extends DurableObject {
               entry.by,
             );
           }
-        });
+        }
+        this.ctx.storage.kv.delete("log");
+      });
+      if (log.length === 0) {
         log.push(...legacy);
       }
     }
@@ -181,12 +195,24 @@ export class OrderBookDO extends DurableObject {
   }
 
   async getSnapshot(id: string): Promise<OrderSnapshot> {
-    const current = this.ensureLoaded();
+    const current = this.ensureLoaded(false);
     return this.snapshotOf(id, current.order, current.log);
   }
 
+  async purgeSmoke(): Promise<void> {
+    this.cache = undefined;
+    this.tableReady = false;
+    await this.ctx.storage.deleteAll();
+  }
+
+  async alarm(): Promise<void> {
+    this.cache = undefined;
+    this.tableReady = false;
+    await this.ctx.storage.deleteAll();
+  }
+
   async dispatch(id: string, event: Event, by: Role): Promise<DispatchResult> {
-    const current = this.ensureLoaded();
+    const current = this.ensureLoaded(true);
     if (!enabled(current.order, event, by)) {
       return {
         ok: false,
@@ -201,6 +227,9 @@ export class OrderBookDO extends DurableObject {
         JSON.stringify(event),
         by,
       );
+      if (id.startsWith("smoke-")) {
+        await this.ctx.storage.setAlarm(Date.now() + SMOKE_TTL_MS);
+      }
     } catch (error) {
       this.cache = undefined;
       throw error;
@@ -211,95 +240,82 @@ export class OrderBookDO extends DurableObject {
   }
 }
 
-type Endpoint = (typeof instances.Endpoint)[number];
-
-type OrderRoute =
-  | { readonly kind: "ok"; readonly id: string; readonly endpoint: Endpoint }
-  | { readonly kind: "invalid" }
-  | { readonly kind: "other method" }
-  | { readonly kind: "none" };
-
-/** The endpoint of the spec whose method and path the request's are, with the order it names (spec/index.md, "Story: Reach the shop over HTTP"). */
-const parseOrderPath = (method: string, pathname: string): OrderRoute => {
-  let found: OrderRoute = { kind: "none" };
-  for (const endpoint of instances.Endpoint) {
-    const [before, after] = endpoint.path.split(":id");
-    if (!pathname.startsWith(before) || !pathname.endsWith(after) || pathname.length <= before.length + after.length) continue;
-    const raw = pathname.slice(before.length, pathname.length - after.length);
-    if (raw.includes("/")) continue;
-    let id: string;
-    try {
-      id = decodeURIComponent(raw);
-    } catch {
-      return { kind: "invalid" };
-    }
-    if (!SAFE_ID.test(id)) return { kind: "invalid" };
-    if (endpoint.method.toUpperCase() === method) return { kind: "ok", id, endpoint };
-    found = { kind: "other method" };
-  }
-  return found;
-};
-
-let senders: ReadonlyMap<string, Role> | undefined;
-
-const senderOf = (request: Request, env: OrderWorkerEnv): Role | undefined => {
-  senders ??= new Map(
-    Object.entries(JSON.parse(env.SENDER_TOKENS) as Record<string, unknown>).flatMap(([token, name]) => {
-      const role = parseSender(name);
-      return role === undefined ? [] : [[token, role] as const];
-    }),
-  );
-  const token = /^Bearer (\S+)$/i.exec(request.headers.get("authorization") ?? "")?.[1];
-  return token === undefined ? undefined : senders.get(token);
-};
-
 export default {
   async fetch(request, env) {
-    const url = new URL(request.url);
-    if (request.method === "GET" && url.pathname === "/") {
-      return new Response(inspectorHtml, { headers: htmlHeaders });
+    try {
+      const url = new URL(request.url);
+      if (request.method === "GET" && url.pathname === "/") {
+        return new Response(inspectorHtml, { headers: htmlHeaders });
+      }
+      if (request.method === "GET" && url.pathname === "/api/health") {
+        return jsonResponse({ ok: true, example: "order" });
+      }
+      if (request.method === "DELETE" && url.pathname.startsWith("/api/orders/")) {
+        const raw = url.pathname.slice("/api/orders/".length);
+        if (raw.includes("/")) return jsonResponse({ error: "not found" }, 404);
+        let id: string;
+        try {
+          id = decodeURIComponent(raw);
+        } catch {
+          return jsonResponse({ ok: false, error: "invalid order id" }, 400);
+        }
+        if (!SAFE_ID.test(id) || !id.startsWith("smoke-")) {
+          return jsonResponse({ ok: false, error: "only smoke orders may be deleted" }, 403);
+        }
+        const auth = await authenticateOrderSender(env.SENDER_TOKENS, request.headers.get("authorization"));
+        if (!auth.ok) {
+          return jsonResponse({ ok: false, error: auth.error }, auth.status);
+        }
+        await env.ORDER_BOOK.getByName(id).purgeSmoke();
+        return jsonResponse({ ok: true, purged: id });
+      }
+      const route = parseOrderPath(request.method, url.pathname);
+      if (route.kind === "invalid") {
+        return jsonResponse({ ok: false, error: "invalid order id" }, 400);
+      }
+      if (route.kind === "other method") {
+        return jsonResponse({ error: "method not allowed" }, 405, { allow: route.allowed.join(", ") });
+      }
+      if (route.kind === "none") {
+        return jsonResponse({ error: "not found" }, 404);
+      }
+      const { id, endpoint } = route;
+      const stub = env.ORDER_BOOK.getByName(id);
+      if (endpoint.method === "Get") {
+        return jsonResponse(await stub.getSnapshot(id));
+      }
+      const auth = await authenticateOrderSender(env.SENDER_TOKENS, request.headers.get("authorization"));
+      if (!auth.ok) {
+        return jsonResponse({ ok: false, error: auth.error }, auth.status);
+      }
+      if (auth.role !== endpoint.as) {
+        return jsonResponse({ ok: false, error: `${endpoint.path} is sent as ${endpoint.as}` }, 403);
+      }
+      if (!isJsonContentType(request.headers.get("content-type"))) {
+        return jsonResponse({ ok: false, error: "send application/json" }, 415);
+      }
+      const parsed = await readJsonBounded(request, MAX_BODY_BYTES);
+      if (!parsed.ok) {
+        return jsonResponse({ ok: false, error: parsed.error }, parsed.status);
+      }
+      const body = parsed.data;
+      if (!isRecord(body)) {
+        return jsonResponse({ ok: false, error: "body must be a JSON object with what the step carries" }, 400);
+      }
+      if (Object.hasOwn(body, "by")) {
+        return jsonResponse({ ok: false, error: "the sender comes from sign-in, not from the body" }, 400);
+      }
+      const event = parseEvent({ ...body, type: endpoint.does });
+      if (event === undefined) {
+        return jsonResponse({ ok: false, error: `not what ${endpoint.does} carries` }, 400);
+      }
+      const { snapshot, ...outcome } = await stub.dispatch(id, event, auth.role);
+      return jsonResponse({ ...outcome, ...snapshot }, outcome.ok ? 200 : 409);
+    } catch (error) {
+      if (error instanceof CorruptStateError) {
+        return jsonResponse({ ok: false, error: "corrupt persisted state" }, 500);
+      }
+      return jsonResponse({ ok: false, error: "internal server error" }, 500);
     }
-    if (request.method === "GET" && url.pathname === "/api/health") {
-      return jsonResponse({ ok: true, example: "order" });
-    }
-    const route = parseOrderPath(request.method, url.pathname);
-    if (route.kind === "invalid") {
-      return jsonResponse({ ok: false, error: "invalid order id" }, 400);
-    }
-    if (route.kind === "other method") {
-      return jsonResponse({ error: "method not allowed" }, 405);
-    }
-    if (route.kind === "none") {
-      return jsonResponse({ error: "not found" }, 404);
-    }
-    const { id, endpoint } = route;
-    const stub = env.ORDER_BOOK.getByName(id);
-    if (endpoint.method === "Get") {
-      return jsonResponse(await stub.getSnapshot(id));
-    }
-    const by = senderOf(request, env);
-    if (by === undefined) {
-      return jsonResponse({ ok: false, error: "sign in: send Authorization: Bearer <token>" }, 401);
-    }
-    if (by !== endpoint.as) {
-      return jsonResponse({ ok: false, error: `${endpoint.path} is sent as ${endpoint.as}` }, 403);
-    }
-    const parsed = await readJsonBounded(request, MAX_BODY_BYTES);
-    if (!parsed.ok) {
-      return jsonResponse({ ok: false, error: parsed.error }, parsed.status);
-    }
-    const body = parsed.data;
-    if (!isRecord(body)) {
-      return jsonResponse({ ok: false, error: "body must be a JSON object with what the step carries" }, 400);
-    }
-    if ("by" in body) {
-      return jsonResponse({ ok: false, error: "the sender comes from sign-in, not from the body" }, 400);
-    }
-    const event = parseEvent({ ...body, type: endpoint.does });
-    if (event === undefined) {
-      return jsonResponse({ ok: false, error: `not what ${endpoint.does} carries` }, 400);
-    }
-    const { snapshot, ...outcome } = await stub.dispatch(id, event, by);
-    return jsonResponse({ ...outcome, ...snapshot }, outcome.ok ? 200 : 409);
   },
 } satisfies ExportedHandler<OrderWorkerEnv>;

@@ -71,7 +71,24 @@ export type TrajectoryEntry = {
   readonly detail?: string;
 };
 
-export type PlaywrightPage = {
+export type PlaywrightInputPageMethods = {
+  waitForTimeout(timeout: number): Promise<void>;
+  waitForFunction<A = unknown>(
+    fn: ((arg: A) => unknown) | string,
+    arg?: A,
+    options?: { timeout?: number; polling?: "raf" | "mutation" | number },
+  ): Promise<unknown>;
+  mouse: {
+    move?(x: number, y: number, options?: { steps?: number }): Promise<void>;
+    click(x: number, y: number): Promise<void>;
+  };
+  keyboard?: {
+    type(text: string, options?: { delay?: number }): Promise<void>;
+    press?(key: string): Promise<void>;
+  };
+};
+
+export type PlaywrightPage = PlaywrightInputPageMethods & {
   goto(url: string, options?: { waitUntil?: "load" | "domcontentloaded" | "networkidle" | "commit"; timeout?: number }): Promise<unknown>;
   goBack(options?: { waitUntil?: "load" | "domcontentloaded" | "networkidle" | "commit" }): Promise<unknown>;
   url(): string;
@@ -86,6 +103,7 @@ export type PlaywrightPage = {
       selectOption(value: string | { label: string }, options?: { timeout?: number }): Promise<void>;
       isVisible(): Promise<boolean>;
       count(): Promise<number>;
+      setInputFiles?(files: string): Promise<void>;
     };
   };
   getByLabel(text: string | RegExp, options?: { exact?: boolean }): { first(): { fill(value: string): Promise<void>; isVisible(): Promise<boolean> } };
@@ -124,6 +142,27 @@ export type WalkthroughOptions = {
   readonly onPageReady?: (page: PlaywrightPage) => Promise<void>;
 };
 
+export type BrowserStorageStateCookie = {
+  readonly name: string;
+  readonly value: string;
+  readonly domain: string;
+  readonly path: string;
+  readonly expires: number;
+  readonly httpOnly: boolean;
+  readonly secure: boolean;
+  readonly sameSite: "Strict" | "Lax" | "None";
+};
+
+export type BrowserStorageStateOrigin = {
+  readonly origin: string;
+  readonly localStorage: readonly { readonly name: string; readonly value: string }[];
+};
+
+export type BrowserStorageState = {
+  readonly cookies: readonly BrowserStorageStateCookie[];
+  readonly origins: readonly BrowserStorageStateOrigin[];
+};
+
 export type WalkthroughResult = {
   readonly ok: boolean;
   readonly status: WalkthroughStatus;
@@ -140,6 +179,7 @@ export type WalkthroughResult = {
   readonly piiLeakDetected: boolean;
   readonly usage: WalkthroughTokenUsage;
   readonly extractedFacts?: Record<string, unknown>;
+  readonly storageState?: BrowserStorageState;
   readonly video?: WalkthroughVideoResult;
   readonly trajectoryPath?: string;
   readonly trajectory: readonly TrajectoryEntry[];
@@ -149,6 +189,7 @@ export type WalkthroughResult = {
 
 export type PlaywrightBrowserContext<TPage = PlaywrightPage> = {
   newPage(): Promise<TPage>;
+  storageState?: () => Promise<BrowserStorageState>;
   close(): Promise<void>;
 };
 
@@ -322,7 +363,12 @@ export function resolveAllowedOrigins(startUrl: string, allowExtraOrigins?: read
 }
 
 export function sanitizeVideoBasename(raw: string, fallbackPrefix = "walkthrough"): string {
-  const cleaned = raw.replace(/[^a-zA-Z0-9._-]+/gu, "-").replace(/^-+|-+$/gu, "").slice(0, 72);
+  const dashed = raw.replace(/[^a-zA-Z0-9._-]+/gu, "-");
+  let start = 0;
+  let end = dashed.length;
+  while (start < end && dashed.charCodeAt(start) === 45) start += 1;
+  while (end > start && dashed.charCodeAt(end - 1) === 45) end -= 1;
+  const cleaned = dashed.slice(start, end).slice(0, 72);
   return cleaned || `${fallbackPrefix}-${String(Date.now())}`;
 }
 
@@ -717,6 +763,7 @@ export async function runWalkthrough(options: WalkthroughOptions): Promise<Walkt
       writeFileSync(options.trajectoryPath, safeJsonl.endsWith("\n") || safeJsonl === "" ? safeJsonl : `${safeJsonl}\n`, "utf8");
     }
 
+    const storageState = await context.storageState?.().catch(() => undefined);
     transport.dispose?.();
     transport = undefined;
     await context.close();
@@ -766,6 +813,7 @@ export async function runWalkthrough(options: WalkthroughOptions): Promise<Walkt
       piiLeakDetected,
       usage,
       ...(Object.keys(mergedFacts).length > 0 ? { extractedFacts: mergedFacts } : {}),
+      ...(storageState ? { storageState } : {}),
       ...(video ? { video } : {}),
       ...(options.trajectoryPath ? { trajectoryPath: options.trajectoryPath } : {}),
       trajectory: safeTrajectory,

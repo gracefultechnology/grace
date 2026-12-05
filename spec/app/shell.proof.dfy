@@ -16,7 +16,7 @@ lemma lawThePagesFollowTheOwnersOrder_ensures(card: HomeCard)
   ensures (lawThePagesFollowTheOwnersOrder(card) == true)
 {
   var f := (found: HomePage, c: HomeColumn) => (if (card in c.cards) then c.page else found);
-  var a0 := typed0_app__shell(HomePage.MainCards);
+  var a0 := HomePage.MainCards;
   assert homeColumns[0..] == homeColumns;
   assert Std.Collections.Seq.FoldLeft(f, a0, homeColumns[0..]) == Std.Collections.Seq.FoldLeft(f, f(a0, homeColumns[0]), homeColumns[1..]);
   var a1 := f(a0, homeColumns[0]);

@@ -10,7 +10,7 @@ import { addAccount, goBack, initial } from "../gen/app__accounts.ts";
 import { tabUrl } from "../gen/app__browser.ts";
 import { approveSave, create, initial as emptyOccurrence, noDetails, noIdentity, save } from "../gen/app__calendar.ts";
 import { bindCalendar, initial as emptyCalendar, publishOccurrence, type CalendarView } from "../gen/app__calendarView.ts";
-import { parseState as parseMail } from "../gen/app__email.ts";
+import { parseStoredState as parseMail } from "../gen/app__email.ts";
 import { Machine as Setup } from "../gen/app__setup.effect.vibe";
 import { type Event as WorkspaceEvent, Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
 import { Email } from "../src/Email.tsx";

@@ -33,7 +33,10 @@ function failure(ask: Ask): string {
     case "BlockedSignIn": return "Your browser didn't open.";
     case "FileChoice": return "Your files didn't open.";
     case "SitePermission": return `Android didn't allow your ${devices(ask.kinds)}.`;
-    default: return "That app didn't open.";
+    case "DownloadOffer":
+    case "OtherApp":
+    case "WebsiteMessage":
+      return "That app didn't open.";
   }
 }
 

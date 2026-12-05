@@ -273,6 +273,7 @@ describe("providers", () => {
   it("sizes boat sandboxes with headroom over the run limit", () => {
     expect(boatTypeFor(2 * 1024 ** 3, 2)).toBe("small");
     expect(boatTypeFor(8 * 1024 ** 3, 4)).toBe("large");
+    expect(boatTypeFor(14 * 1024 ** 3, 8)).toBe("large");
     expect(boatTypeFor(16 * 1024 ** 3, 4)).toBe("xlarge");
     expect(boatTypeFor(64 * 1024 ** 3, 4, "large")).toBe("large");
   });

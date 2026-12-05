@@ -6,12 +6,18 @@ import { Schema } from "effect"
 import { activeTab, tabUrl } from "../gen/app__browser.effect.vibe"
 import { validKey, validWalkthrough } from "../gen/app__task.effect.vibe"
 import { validWalkthroughFacts } from "../gen/app__taskKinds.effect.vibe"
-import { canConfirmCommitment, canReceiveProgress, machine as workspaceMachine, Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
+import { canConfirmCommitment, canReceiveProgress, machine as workspaceMachine, Machine as Workspaces, type Workspace } from "../gen/app__workspace.effect.vibe"
 import { NativePage } from "../src/nativePage.vibe"
 import { LinkObservation, Url, type PageActionCommand } from "../src/nativePage.schema.ts"
 import { buildWalkthroughReview, Walkthrough, walkthrough } from "../src/walkthrough.vibe"
-import { formatRedactedPageLines, summarizeRedactedPage } from "../src/walkthrough.schema.ts"
+import { findUncheckedAuthorizationCheckbox, formatAmbiguousTargetReason, formatRedactedPageLines, incompatibleOperationReason, resolveWalkthroughTarget, splitInlineFieldLabels, summarizeRedactedPage } from "../src/walkthrough.schema.ts"
 import { sameSiteOrigin } from "../src/origin.ts"
+import { isBlockedLoopbackNavigation, opensWebsite, resolveOpeningActions } from "../src/openOffer.ts"
+import { routineWalkthroughGuideDetail } from "../src/actions.vibe"
+import { browserPointTargets, formatEarlierWalkthroughDetails, hasPrivateMessageContent } from "../src/context.vibe"
+import { withhold } from "../src/private.ts"
+import { apiOrigin, resolveApiOrigin } from "../src/graceAccount.vibe"
+import { activeAccountPlugin, activePrivateView, desktopHost, webView, type GraceDesktopHost } from "../src/surfacePlugin.ts"
 
 function stubNativePage(
   observe: () => typeof LinkObservation.Type,
@@ -57,6 +63,25 @@ function stubNativePage(
   })
 }
 
+function decodeMainObservation(
+  documentId: string,
+  stage: string,
+  domRevision: number,
+  fields: Record<string, unknown>,
+) {
+  return Schema.decodeUnknownSync(LinkObservation)({
+    documentId,
+    frameScope: "main",
+    result: {
+      snapshotId: `snap-${stage}-${domRevision}`,
+      complete: true,
+      readyState: "complete",
+      domRevision,
+      ...fields,
+    },
+  })
+}
+
 function walkthroughLayer(fakePage: ReturnType<typeof stubNativePage>) {
   return Layer.provideMerge(walkthrough, Layer.merge(workspaceMachine(), fakePage))
 }
@@ -75,6 +100,16 @@ effect function openWalkthroughTab(url: string, microphone: boolean, collapse = 
   const preLoad = try desk.get()
   try desk.send({ type: "receiveLoad", loadReport: { id: preLoad.browser.tabs[0].id, version: preLoad.browser.revision, result: "Loaded", secure: true, endedAt: url } }, sentBy("Host"))
   return { desk, guide }
+}
+
+function tokensOf(w: Workspace) {
+  return {
+    deviceVersion: w.device.contextVersion,
+    browserRevision: w.browser.revision,
+    taskVersion: w.assistant.workVersion,
+    revision: w.commitment.revision,
+    attempt: w.commitment.attempt,
+  }
 }
 
 effect function reportCorrelatedLoad(desk: Workspaces.Shape, kind: "OrdinaryProgress" | "CommitmentProgress", destination: string) {
@@ -329,13 +364,6 @@ it.live("Starting on current page, correlated navigation progress, her yes and t
     })
     const staged = review !== undefined && (try guide.stageCommitment(review))
     const guarded = try desk.get()
-    const tokensOf = (w: typeof guarded) => ({
-      deviceVersion: w.device.contextVersion,
-      browserRevision: w.browser.revision,
-      taskVersion: w.assistant.workVersion,
-      revision: w.commitment.revision,
-      attempt: w.commitment.attempt,
-    })
     const yesAllowed = canConfirmCommitment(guarded, tokensOf(guarded), false, "Person")
     const approved = try guide.approveCommitment()
     const pointed = try desk.get()
@@ -436,24 +464,17 @@ it.live("Control prioritization, private-field notice, delayed SPA confirmation 
         domRevision += 1
       }
     }
-    return Schema.decodeUnknownSync(LinkObservation)({
-      documentId: "doc-spa",
-      frameScope: "main",
-      result: {
-        snapshotId: `snap-${stage}-${domRevision}`,
-        url: urlFor(),
-        complete: true,
-        readyState: "complete",
-        title: stage === "confirmed" ? "Scheduled payment summary" : "Portal",
-        text: stage === "confirmed"
-          ? "Scheduled payment summary\nWe scheduled a payment. Total amount: $1.00\nConfirmation #CHBP-20261202-4821\nAvailable balance $4,819.50"
-          : stage === "verify"
-            ? "Does everything look OK?\nTotal amount: $1.00"
-            : stage === "paybills"
-              ? "Pay bills\nSend on date can't be in the past."
-              : "Portal",
-        domRevision,
-        blockers: [],
+    return decodeMainObservation("doc-spa", stage, domRevision, {
+      url: urlFor(),
+      title: stage === "confirmed" ? "Scheduled payment summary" : "Portal",
+      text: stage === "confirmed"
+        ? "Scheduled payment summary\nWe scheduled a payment. Total amount: $1.00\nConfirmation #CHBP-20261202-4821\nAvailable balance $4,819.50"
+        : stage === "verify"
+          ? "Does everything look OK?\nTotal amount: $1.00"
+          : stage === "paybills"
+            ? "Pay bills\nSend on date can't be in the past."
+            : "Portal",
+      blockers: [],
         structuredRegions: {
           complete: true,
           pageHeading: stage === "frontpage"
@@ -496,7 +517,6 @@ it.live("Control prioritization, private-field notice, delayed SPA confirmation 
                     { id: "e-schedule", tag: "button", role: "button", label: "Schedule payment", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "main button#schedule", consequence: "commit" },
                   ]
                 : [],
-      },
     })
   }
   const fakePage = stubNativePage(
@@ -607,4 +627,1016 @@ it.live("Control prioritization, private-field notice, delayed SPA confirmation 
       confirmedSummaryPreservesDetails: true,
     }))
   }
+})
+
+it.live("Generic commit verbs, key detail preservation, allowExtraOrigins, and DesktopHost runtime seams", () => effect {
+  let currentUrl = "https://wiki.example/article"
+  let domRevision = 1
+  const executed: PageActionCommand[] = []
+  const currentObservation = () => Schema.decodeUnknownSync(LinkObservation)({
+    documentId: currentUrl.includes("maps.example") ? "doc-map" : "doc-wiki",
+    frameScope: "main",
+    result: {
+      snapshotId: `snap-${domRevision}`,
+      url: currentUrl,
+      complete: true,
+      readyState: "complete",
+      title: currentUrl.includes("maps.example") ? "Map Route" : "Community & Catalog",
+      text: [
+        "Order #000000180",
+        "SKU: B087QJN9W1",
+        "Replacement item B072XS3F6W",
+        "Phone: (412) 578-5000",
+        "Walking route: 1.7km (15 min walk)",
+        "Price range: $1.46 - $85.00",
+        "Rated 4.7 out of 5 across 128 reviews",
+      ].join("\n"),
+      domRevision,
+      blockers: [],
+      structuredRegions: {
+        complete: true,
+        pageHeading: currentUrl.includes("maps.example") ? "Walking directions" : "Product & Forum",
+        cards: Array.from({ length: 10 }, (_, idx) => ({
+          regionId: `card-${idx}`,
+          heading: `Section ${idx + 1}`,
+          textLines: [`Summary line ${idx + 1}`],
+          badges: [],
+          actionRefs: [],
+        })),
+        landmarks: [],
+        tables: [],
+        darkPatterns: [],
+      },
+      elements: currentUrl.includes("maps.example")
+        ? [{ id: "e-route", tag: "button", role: "button", label: "Show walking route", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#route-btn", consequence: "navigate" }]
+        : [
+            { id: "e-save-addr", tag: "button", role: "button", label: "Save Address", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#save-addr", consequence: "navigate" },
+            { id: "e-save-chg", tag: "button", role: "button", label: "Save Changes", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#save-chg", consequence: "navigate" },
+            { id: "e-submit-post", tag: "button", role: "button", label: "Create submission", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#create-sub", consequence: "navigate" },
+            { id: "e-submit-link", tag: "a", role: "link", label: "Create submission", href: "https://wiki.example/submit", inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "nav a#submit-link", consequence: "navigate" },
+            { id: "e-post-comment", tag: "button", role: "button", label: "Post comment", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#post-comment", consequence: "navigate" },
+            { id: "e-post-reply", tag: "button", role: "button", label: "Post reply", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#post-reply", consequence: "navigate" },
+            { id: "e-publish", tag: "button", role: "button", label: "Publish post", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#publish", consequence: "navigate" },
+            { id: "e-review", tag: "button", role: "button", label: "Submit review", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#submit-review", consequence: "navigate" },
+          ],
+    },
+  })
+  const fakePage = stubNativePage(
+    currentObservation,
+    (_id, _doc, command) => effect {
+      executed.push(command)
+      domRevision += 1
+      return { documentId: "doc-map", frameScope: "main", result: { dispatched: true, completed: true, requiresReadback: true, domRevision } }
+    },
+    () => ({ url: Url.make(currentUrl), text: "1.7km", heading: "Walking directions" }),
+  )
+  const stubSurface = {
+    addListener: () => Promise.resolve({ remove: () => Promise.resolve() }),
+    reconcileOwner: () => Promise.resolve({}),
+    createSurface: () => Promise.resolve({}),
+    setBounds: () => Promise.resolve({}),
+    setOcclusionRects: () => Promise.resolve({}),
+    presentSurface: () => Promise.resolve({}),
+    navigate: () => Promise.resolve({}),
+    destroySurface: () => Promise.resolve({}),
+    controlPage: () => Promise.resolve({}),
+    readPage: () => Promise.resolve({}),
+  } as unknown as GraceDesktopHost["surface"]
+  const stubVault: NonNullable<GraceDesktopHost["vault"]> = {
+    status: () => Promise.resolve({ available: true, locked: false, unlockRemainingMs: null, unlockSeconds: 0, biometric: false, custody: "device-unlocked", autofill: { supported: true, selected: "this-app" } }),
+    unlock: () => Promise.resolve({ unlockRemainingMs: null }),
+    lock: () => Promise.resolve(),
+    list: () => Promise.resolve([]),
+    anySaved: () => Promise.resolve(false),
+    openEditor: () => Promise.resolve({ status: "cancelled" }),
+    remove: () => Promise.resolve(),
+    reveal: () => Promise.resolve({ hidesAfterMs: 30_000 }),
+    copy: () => Promise.resolve({ clearsAfterMs: 30_000 }),
+    openAutofillSettings: () => Promise.resolve({ destination: "autofill-picker" }),
+  }
+  const stubFiles: NonNullable<GraceDesktopHost["files"]> = {
+    open: () => Promise.resolve({ lease: "00000000-0000-4000-8000-000000000001" }),
+    close: () => Promise.resolve(),
+    list: () => Promise.resolve({ entries: [] }),
+    preview: () => Promise.resolve({}),
+    content: () => Promise.resolve({}),
+    saveAttachments: () => Promise.resolve({ entries: [] }),
+    remove: () => Promise.resolve(),
+  }
+  const stubPrivateView: NonNullable<GraceDesktopHost["privateView"]> = {
+    protect: () => Promise.resolve(),
+    openVerificationApp: () => Promise.resolve(),
+  }
+  const stubAccount: NonNullable<GraceDesktopHost["account"]> = {
+    status: () => Promise.resolve({ kind: "signedOut" }),
+    beginSignIn: () => Promise.resolve(),
+    signOut: () => Promise.resolve(),
+    cleanupLegacySignIn: () => Promise.resolve(),
+    addListener: () => Promise.resolve({ remove: () => Promise.resolve() }),
+  }
+  try Effect.ensuring(effect {
+    const baselineOrigin = resolveApiOrigin()
+    const baselineHost = desktopHost()
+
+    const hostFromUrl: GraceDesktopHost = {
+      surface: stubSurface,
+      cloud: { url: "https://127.0.0.1:4100/", key: "test-key" },
+      vault: stubVault,
+      files: stubFiles,
+      privateView: stubPrivateView,
+      account: stubAccount,
+      allowExtraOrigins: ["https://extra.portal.example/path"],
+    }
+    try Effect.try(() => Reflect.set(webView.window, "__graceDesktopHost", hostFromUrl))
+    const resolvedFromUrl = resolveApiOrigin()
+    const parsedHost = desktopHost()
+    const resolvedPrivateView = activePrivateView()
+    const resolvedAccount = activeAccountPlugin()
+
+    try Effect.try(() => Reflect.set(webView.window, "__graceDesktopHost", { ...hostFromUrl, cloud: { ...hostFromUrl.cloud, apiOrigin: "https://127.0.0.1:4200/" } }))
+    const resolvedFromApiOrigin = resolveApiOrigin()
+
+    try Effect.try(() => Reflect.set(webView.window, "__graceDesktopHost", { ...hostFromUrl, cloud: { ...hostFromUrl.cloud, apiOrigin: "" } }))
+    const resolvedSameOrigin = resolveApiOrigin()
+
+    try Effect.try(() => Reflect.set(webView.window, "__graceDesktopHost", { ...hostFromUrl, vault: {} }))
+    const rejectedMalformedVault = desktopHost()
+
+    try Effect.try(() => Reflect.deleteProperty(webView.window, "__graceDesktopHost"))
+
+    provide walkthroughLayer(fakePage) {
+      const { guide } = try openWalkthroughTab("https://wiki.example/article", false, true)
+      const begun = try guide.begin({ kind: "WebWalkthrough", goal: "Check facts and navigate to map", owner: "owner-1", account: "acct-1" })
+      const wikiSummary = try guide.currentSummary()
+      const wikiLines = wikiSummary ? formatRedactedPageLines(wikiSummary).join("\n") : ""
+      const consequences = Object.fromEntries((wikiSummary?.targets ?? []).map((item) => [item.id, item.consequence]))
+
+      currentUrl = "https://maps.example/route"
+      domRevision += 1
+      try guide.observe()
+      const blockedStep = try guide.step({ operation: "click", target: "e-route" })
+
+      try guide.allowExtraOrigins(["https://maps.example/route"])
+      const allowedObserve = try guide.observe()
+      const allowedStep = try guide.step({ operation: "click", target: "e-route" })
+      const policyOrigins = executed.at(-1)?.taskPolicy?.allowedOrigins ?? []
+
+      try Effect.try(() => assert.deepStrictEqual({
+        baselineMatchesDefault: baselineOrigin === apiOrigin && baselineHost === undefined,
+        resolvedFromUrl,
+        resolvedFromApiOrigin,
+        resolvedSameOrigin,
+        hostAdaptersBound: parsedHost?.vault === stubVault && parsedHost?.files === stubFiles &&
+          resolvedPrivateView === stubPrivateView && resolvedAccount === stubAccount,
+        rejectedMalformedVault,
+        begun,
+        commitVerbs: [
+          consequences["e-save-addr"],
+          consequences["e-save-chg"],
+          consequences["e-submit-post"],
+          consequences["e-submit-link"],
+          consequences["e-post-comment"],
+          consequences["e-post-reply"],
+          consequences["e-publish"],
+          consequences["e-review"],
+        ],
+        detailsPreserved:
+          wikiLines.includes("Order #000000180") &&
+          wikiLines.includes("SKU: B087QJN9W1") &&
+          wikiLines.includes("B072XS3F6W") &&
+          wikiLines.includes("(412) 578-5000") &&
+          wikiLines.includes("1.7km") &&
+          wikiLines.includes("$1.46 - $85.00") &&
+          wikiLines.includes("4.7 out of 5"),
+        blockedKind: blockedStep.kind,
+        allowedObservedOrigin: allowedObserve?.origin,
+        allowedStepKind: allowedStep.kind,
+        policyIncludesBothOrigins: policyOrigins.includes("https://wiki.example") && policyOrigins.includes("https://maps.example"),
+      }, {
+        baselineMatchesDefault: true,
+        resolvedFromUrl: "https://127.0.0.1:4100",
+        resolvedFromApiOrigin: "https://127.0.0.1:4200",
+        resolvedSameOrigin: "",
+        hostAdaptersBound: true,
+        rejectedMalformedVault: undefined,
+        begun: true,
+        commitVerbs: ["Commit", "Commit", "Commit", "Routine", "Commit", "Commit", "Commit", "Commit"],
+        detailsPreserved: true,
+        blockedKind: "BlockedOrigin",
+        allowedObservedOrigin: "https://maps.example",
+        allowedStepKind: "Applied",
+        policyIncludesBothOrigins: true,
+      }))
+    }
+  }, Effect.sync(() => { Reflect.deleteProperty(webView.window, "__graceDesktopHost") }))
+})
+
+it.live("STALE_REF from viewport resize retries once with fresh snapshotId on same document in executeStep and approveCommitment, and refuses across document change", () => effect {
+  let stage: "pay" | "review" | "confirmed" = "pay"
+  let viewportEpoch = 1
+  let docId = "doc-billpay-1"
+  let failNextOnce = true
+  let failCommitOnce = true
+  let failCrossDocOnce = true
+  const executed: PageActionCommand[] = []
+  const urlFor = () => stage === "pay"
+    ? "https://secure.portal.example/bills"
+    : stage === "review"
+      ? "https://secure.portal.example/bills/review"
+      : "https://secure.portal.example/bills/confirmed"
+  const currentObservation = () => Schema.decodeUnknownSync(LinkObservation)({
+    documentId: docId,
+    frameScope: "main",
+    result: {
+      snapshotId: `snap-${stage}-v${viewportEpoch}`,
+      url: urlFor(),
+      complete: true,
+      readyState: "complete",
+      title: stage === "confirmed" ? "Payment scheduled" : "Pay bills",
+      text: stage === "confirmed"
+        ? "Payment scheduled\nConfirmation #STALE-2026-9001\nTotal amount: $1.00"
+        : stage === "review"
+          ? "Review payment\nTotal amount: $1.00"
+          : "Pay bills",
+      domRevision: viewportEpoch,
+      blockers: [],
+      structuredRegions: {
+        complete: true,
+        pageHeading: stage === "confirmed" ? "Payment scheduled" : stage === "review" ? "Review payment" : "Pay bills",
+        cards: stage === "confirmed"
+          ? [{ regionId: "c-0", heading: "Payment scheduled", textLines: ["Confirmation #STALE-2026-9001"], badges: [], actionRefs: [] }]
+          : [],
+        landmarks: [],
+        tables: [],
+        darkPatterns: [],
+      },
+      elements: stage === "pay"
+        ? [
+            { id: `e-next-v${viewportEpoch}`, tag: "button", role: "button", label: "Next", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "main button#next-step", consequence: "navigate" },
+            { id: `e-other-v${viewportEpoch}`, tag: "button", role: "button", label: "Edit memo", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "main button#edit-memo", consequence: "navigate" },
+          ]
+        : stage === "review"
+          ? [{ id: `e-schedule-v${viewportEpoch}`, tag: "button", role: "button", label: "Schedule payment", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "main button#schedule-pay", consequence: "commit" }]
+          : [],
+    },
+  })
+  const fakePage = stubNativePage(
+    currentObservation,
+    (_id, _doc, command) => effect {
+      executed.push(command)
+      if (command.taskPolicy?.expectedSelector === "main button#next-step" && failNextOnce) {
+        failNextOnce = false
+        viewportEpoch += 1
+        return { documentId: docId, frameScope: "main", result: { ok: false, error: { kind: "STALE_REF", message: "Viewport resized" } } }
+      }
+      if (command.taskPolicy?.expectedSelector === "main button#edit-memo" && failCrossDocOnce) {
+        failCrossDocOnce = false
+        docId = "doc-billpay-changed"
+        viewportEpoch += 1
+        return { documentId: "doc-billpay-1", frameScope: "main", result: { ok: false, error: { kind: "STALE_REF", message: "Document navigated" } } }
+      }
+      if (command.taskPolicy?.expectedSelector === "main button#schedule-pay" && failCommitOnce) {
+        failCommitOnce = false
+        viewportEpoch += 1
+        return { documentId: docId, frameScope: "main", result: { ok: false, error: { kind: "STALE_REF", message: "Review card resized viewport" } } }
+      }
+      viewportEpoch += 1
+      if (command.taskPolicy?.expectedSelector === "main button#next-step") stage = "review"
+      if (command.taskPolicy?.expectedSelector === "main button#schedule-pay") stage = "confirmed"
+      return { documentId: docId, frameScope: "main", result: { dispatched: true, completed: true, requiresReadback: true, domRevision: viewportEpoch } }
+    },
+    () => ({ url: Url.make(urlFor()), text: "$1.00", heading: "Pay bills" }),
+  )
+  provide walkthroughLayer(fakePage) {
+    const { desk, guide } = try openWalkthroughTab("https://secure.portal.example/bills", false, true)
+    try guide.begin({ kind: "PayBill", goal: "Pay $1.00 bill", owner: "owner-1", account: "acct-1" })
+
+    const crossDocStep = try guide.step({ operation: "click", target: "e-other-v1" })
+    const crossDocCommands = executed.filter((cmd) => cmd.taskPolicy?.expectedSelector === "main button#edit-memo")
+
+    try guide.observe()
+    const nextTargetId = (try guide.currentSummary())?.controls.find((c) => c.label === "Next")?.id ?? ""
+    const recoveredStep = try guide.step({ operation: "click", target: nextTargetId })
+    const nextCommands = executed.filter((cmd) => cmd.taskPolicy?.expectedSelector === "main button#next-step")
+
+    const reviewSummary = try guide.currentSummary()
+    const scheduleTargetId = reviewSummary?.controls.find((c) => c.label === "Schedule payment")?.id ?? ""
+    const review = buildWalkthroughReview({
+      workspace: try desk.get(),
+      summaryPage: reviewSummary,
+      owner: "owner-1",
+      summary: "Schedule $1.00 payment",
+      target: scheduleTargetId,
+      amountCents: 100,
+      currency: "USD",
+      recurring: false,
+    })
+    const staged = review !== undefined && (try guide.stageCommitment(review))
+    const approved = try guide.approveCommitment()
+    const guardedWs = try desk.get()
+    const guardedStage = guardedWs.commitment.stage
+    const commitCommands = executed.filter((cmd) => cmd.taskPolicy?.expectedSelector === "main button#schedule-pay")
+    try Effect.orDie(desk.send({ type: "observeCommitmentTap", commitmentTokens: tokensOf(guardedWs) }, sentBy("Host")))
+    stage = "confirmed"
+    viewportEpoch += 1
+    try reportCorrelatedLoad(desk, "CommitmentProgress", urlFor())
+    try guide.checkCommitmentOutcome()
+    const final = try desk.get()
+
+    try Effect.try(() => assert.deepStrictEqual({
+      crossDocKind: crossDocStep.kind,
+      crossDocAttempts: crossDocCommands.length,
+      recoveredStepKind: recoveredStep.kind,
+      nextAttemptCount: nextCommands.length,
+      nextUsedFreshSnapshot: nextCommands[0]?.snapshotId !== nextCommands[1]?.snapshotId && nextCommands[0]?.nodeId !== nextCommands[1]?.nodeId,
+      staged,
+      approved,
+      guardedStage,
+      commitAttemptCount: commitCommands.length,
+      finalStage: final.commitment.stage,
+      finalRef: final.commitment.reference,
+    }, {
+      crossDocKind: "Refused",
+      crossDocAttempts: 1,
+      recoveredStepKind: "Applied",
+      nextAttemptCount: 2,
+      nextUsedFreshSnapshot: true,
+      staged: true,
+      approved: true,
+      guardedStage: "Guarded",
+      commitAttemptCount: 0,
+      finalStage: "Resolved",
+      finalRef: "STALE-2026-9001",
+    }))
+  }
+})
+
+it.live("Already-open beginTask stays on page, Review and Confirm is Routine, unconfirmed review page never falsely settles, and incompatible step ops refuse without pausing", () => effect {
+  let stage: "home" | "checkout" | "review" | "loginRedirect" | "wizardStep" | "confirmed" = "home"
+  let domRevision = 1
+  const executed: PageActionCommand[] = []
+  const baseOrigin = "https://127.0.0.1:57314"
+  const urlFor = () => stage === "home"
+    ? `${baseOrigin}/portal/?product_list_order=price#/home`
+    : stage === "checkout"
+      ? `${baseOrigin}/checkout`
+      : stage === "review"
+        ? `${baseOrigin}/checkout/review`
+        : stage === "loginRedirect"
+          ? `${baseOrigin}/customer/account/login/`
+          : stage === "wizardStep"
+            ? `${baseOrigin}/membership/cancel/step-1`
+            : `${baseOrigin}/checkout/confirmed`
+  const currentObservation = () => decodeMainObservation(`doc-${stage}`, stage, domRevision, {
+    url: urlFor(),
+    title: stage === "confirmed" ? "Payment Confirmed" : stage === "loginRedirect" ? "Customer Login" : stage === "wizardStep" ? "Cancel Membership" : "Utility Portal",
+    text: stage === "home"
+      ? "HOME\nTotal due $84.32\nOrder #000000180 (SKU: B087QJN9W1)\nMake A Payment"
+      : stage === "checkout"
+        ? "Checkout\nPayment Amount: $84.32"
+        : stage === "review"
+          ? "Review and Confirm\n2026-10-1048\nPayment: $84.32 · Fee: $0.00 · Total: $84.32\nReceipt Email: alex@example.test"
+          : stage === "loginRedirect"
+            ? "Customer Login\nRegistered Customers\nSign in to continue."
+            : stage === "wizardStep"
+              ? "Step 1 of 4 · Before You Go\nNeed a Break? Pause Instead of Losing Your Watchlist!"
+              : "Payment Confirmed\nPayment receipt #CONF-2026-4410\nConfirmation number: 89346515\nAccount number 2048106\nAmount: $84.32",
+    blockers: stage === "home"
+      ? [{ kind: "cookie-consent", covers: "partial", text: "We use cookies", ref: "e-accept-cookies" }]
+      : [],
+      structuredRegions: {
+        complete: true,
+        pageHeading: stage === "home"
+          ? "HOME"
+          : stage === "checkout"
+            ? "Checkout"
+            : stage === "review"
+              ? "Review and Confirm"
+              : stage === "loginRedirect"
+                ? "Customer Login"
+                : stage === "wizardStep"
+                  ? "Before You Go"
+                  : "Payment Confirmed",
+        cards: stage === "confirmed"
+          ? [{ regionId: "c-done", heading: "Payment Confirmed", textLines: ["Payment receipt #CONF-2026-4410", "Confirmation number: 89346515", "Account number 2048106"], badges: [], actionRefs: [] }]
+          : [],
+        landmarks: stage === "home"
+          ? [{ role: "region", label: "Cookie and security notice", heading: "Cookie and security notice", textPreview: "We use cookies to personalize banking." }]
+          : [],
+        tables: [],
+        darkPatterns: [],
+      },
+      elements: stage === "home"
+        ? [
+            { id: "e-scroll", tag: "html", role: null, label: "Page", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "html", consequence: "observe", scroll: { x: 0, y: 0, minX: 0, maxX: 0, maxY: 400, width: 1280, height: 478, document: true }, scrollOnly: true },
+            { id: "e-accept-cookies", tag: "button", role: "button", label: "Accept all cookies", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#accept-cookies", consequence: "commit" },
+            { id: "e-manage-cookies", tag: "button", role: "button", label: "Manage preferences", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#manage-cookies", consequence: "navigate" },
+            { id: "e-search-inv", tag: "button", role: "button", label: "Search Invoices", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#search-inv", consequence: "commit" },
+            { id: "e-apply-sort", tag: "button", role: "button", label: "Apply Sort", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#apply-sort", consequence: "navigate" },
+            { id: "e-apply-sort-commit", tag: "button", role: "button", label: "Apply Sort", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#apply-sort-commit", consequence: "commit" },
+            { id: "e-sms-opt", tag: "input", type: "checkbox", role: "checkbox", label: "Send SMS reminder", href: null, checked: false, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#sms-opt", consequence: "commit" },
+            { id: "e-search-box", tag: "input", type: "search", role: "searchbox", label: "Search store", value: "Tide PODS", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#search-box", consequence: "stage" },
+            { id: "e-pay-link", tag: "a", role: null, label: "Make A Payment", href: `${baseOrigin}/checkout`, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "main a.pay", consequence: "navigate" },
+          ]
+        : stage === "checkout"
+          ? [
+              { id: "e-method", tag: "select", role: "combobox", label: "Payment Method", href: null, inViewport: true, disabled: false, sensitive: null, form: { index: 0, name: "pay" }, targetSelector: "#methodId", consequence: "stage", options: [{ label: "New checking account", value: "", disabled: false, selected: true }, { label: "Checking ending 1048", value: "m1", disabled: false, selected: false }] },
+              { id: "e-deductible", tag: "select", role: "combobox", label: "Deductible", href: null, inViewport: true, disabled: false, sensitive: null, form: { index: 0, name: "pay" }, targetSelector: "#deductible", consequence: "stage", options: [{ label: "$500 Deductible — $1620.00/yr", value: "500", disabled: false, selected: true }, { label: "$1,000 Deductible — $1380.00/yr", value: "1000", disabled: false, selected: false }] },
+              { id: "e-bal-radio", tag: "input", type: "radio", role: "radio", label: "Current Balance $1,670.32", href: null, checked: false, inViewport: true, disabled: false, sensitive: null, form: { index: 0, name: "pay" }, targetSelector: "#bal-radio", consequence: "stage" },
+              { id: "e-routing", tag: "input", type: "text", role: "textbox", label: "Routing number", href: null, inViewport: true, disabled: false, sensitive: "bank-account", form: { index: 0, name: "pay" }, targetSelector: "#routing", consequence: "person_only" },
+              { id: "e-opt-card", tag: "input", type: "text", role: "textbox", label: "Card Number (only if paying by Card)", href: null, inViewport: true, disabled: false, sensitive: "payment-card", form: { index: 1, name: "echeck" }, targetSelector: "#opt-card", consequence: "person_only" },
+              { id: "e-filled-routing", tag: "input", type: "text", role: "textbox", label: "Bank Routing Number", href: null, inViewport: true, disabled: false, sensitive: "bank-account", hasInput: true, edited: true, form: { index: 1, name: "echeck" }, targetSelector: "#filled-routing", consequence: "person_only" },
+              { id: "e-echeck-continue", tag: "button", type: "submit", submits: true, role: "button", label: "Continue to Review", href: null, inViewport: true, disabled: false, sensitive: null, form: { index: 1, name: "echeck" }, targetSelector: "#echeck-continue", consequence: "navigate" },
+              { id: "e-review-btn", tag: "button", type: "submit", submits: true, role: "button", label: "Review and Confirm", href: null, inViewport: true, disabled: false, sensitive: null, form: { index: 0, name: "pay" }, targetSelector: "#review-btn", consequence: "navigate" },
+              { id: "e-review-commit-btn", tag: "button", type: "submit", submits: true, role: "button", label: "Review and Confirm", href: null, inViewport: true, disabled: false, sensitive: null, form: { index: 0, name: "pay" }, targetSelector: "#review-commit-btn", consequence: "commit" },
+              { id: "e-next-review", tag: "button", type: "button", role: "button", label: "Next: Review", href: null, inViewport: true, disabled: false, sensitive: null, form: { index: 0, name: "pay" }, targetSelector: "#next-review", consequence: "navigate" },
+              { id: "e-next-review-commit", tag: "button", type: "submit", submits: true, role: "button", label: "Next: Review", href: null, inViewport: true, disabled: false, sensitive: null, form: { index: 0, name: "pay" }, targetSelector: "#next-review-commit", consequence: "commit" },
+              { id: "e-next-submit", tag: "button", type: "submit", submits: true, role: "button", label: "Next: Submit Payment", href: null, inViewport: true, disabled: false, sensitive: null, form: { index: 0, name: "pay" }, targetSelector: "#next-submit", consequence: "commit" },
+              { id: "e-private-next", tag: "button", type: "button", role: "button", label: "Next", href: null, inViewport: true, disabled: false, sensitive: null, form: { index: 0, name: "pay" }, targetSelector: "#private-next", consequence: "commit" },
+              { id: "e-confirm-step", tag: "button", role: "button", label: "Confirm Step", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#confirm-step", consequence: "commit" },
+              { id: "e-auth-gate", tag: "button", role: "button", label: "Confirm Wishlist", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#confirm-wish", consequence: "commit" },
+              { id: "e-cancel-membership", tag: "button", role: "button", label: "Cancel Membership", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#cancel-membership", consequence: "commit" },
+            ]
+          : stage === "review"
+            ? [
+                { id: "e-submit-pay", tag: "button", role: "button", label: "Submit Payment", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#submit-pay", consequence: "commit" },
+              ]
+            : stage === "loginRedirect"
+              ? [
+                  { id: "e-login-pw", tag: "input", type: "password", label: "Password", href: null, inViewport: true, disabled: false, sensitive: "password", form: { index: 0, name: "login" }, targetSelector: "#login-pw", consequence: "person_only" },
+                ]
+              : stage === "wizardStep"
+                ? [
+                    { id: "e-continue-cancel", tag: "button", role: "button", label: "Continue to cancel", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#continue-cancel", consequence: "navigate" },
+                    { id: "e-continue-final", tag: "button", role: "button", label: "Continue to Final Confirmation", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#continue-final", consequence: "navigate" },
+                  ]
+                : [],
+  })
+  const fakePage = stubNativePage(
+    currentObservation,
+    (_id, _doc, command) => effect {
+      executed.push(command)
+      domRevision += 1
+      if (command.nodeId === "e-pay-link") stage = "checkout"
+      else if (command.nodeId === "e-review-btn" || command.nodeId === "e-confirm-step") stage = "review"
+      else if (command.nodeId === "e-auth-gate") stage = "loginRedirect"
+      else if (command.nodeId === "e-cancel-membership") stage = "wizardStep"
+      else if (command.nodeId === "e-submit-pay") stage = "confirmed"
+      return { documentId: `doc-${stage}`, frameScope: "main", result: { dispatched: true, completed: true, requiresReadback: true, domRevision } }
+    },
+    () => ({ url: Url.make(urlFor()), text: "$84.32", heading: "Utility Portal" }),
+  )
+
+  const portless = resolveOpeningActions(
+    [{ kind: "beginTask", task: "PayBill", goal: "Pay bill", site: "https://127.0.0.1", name: "Utility" }, { kind: "walkthroughStep", operation: "click", target: "e-pay-link" }],
+    `${baseOrigin}/portal/#/home`,
+  )
+  const guessedOnLoopback = resolveOpeningActions(
+    [{ kind: "beginTask", task: "PayBill", goal: "Pay bill", site: "https://www.biller.example", name: "Biller" }],
+    `${baseOrigin}/#/auth/verify`,
+  )
+  const guessedWithStep = resolveOpeningActions(
+    [{ kind: "beginTask", task: "PayBill", goal: "Pay bill", site: "https://www.biller.example", name: "Biller" }, { kind: "dismissBlocker", target: "e-close" }],
+    "https://portal.example/dashboard",
+  )
+  const openFromHome = resolveOpeningActions(
+    [{ kind: "beginTask", task: "PayBill", goal: "Pay bill", site: "https://www.biller.example", name: "Biller" }],
+    undefined,
+  )
+  const openOtherRemote = resolveOpeningActions(
+    [{ kind: "beginTask", task: "PayBill", goal: "Pay bill", site: "https://www.biller.example", name: "Biller" }],
+    "https://encyclopedia.example/article",
+  )
+  const openOtherLocalPort = resolveOpeningActions(
+    [{ kind: "beginTask", task: "WebWalkthrough", goal: "Open map", site: "https://127.0.0.1:5002", name: "Map" }],
+    "https://127.0.0.1:5001/wiki",
+  )
+
+  let premStaged = false
+  let premApproved = false
+  let premStageAfterReview = ""
+  let premResultAfterReview = ""
+  let premActivityAfterReview = ""
+  let stagedAfterDraft = false
+  let approvedAfterDraft = false
+  let finalAfterDraftStage = ""
+  let finalAfterDraftRef = ""
+  let loginRedirectStage = ""
+  let loginRedirectResult = ""
+  let authPageHasGuestHint = false
+  let wizardStage = ""
+  let wizardResult = ""
+  let wizardContinueConsequence: string | undefined = undefined
+  let wizardFinalContinueConsequence: string | undefined = undefined
+  let begunPortless = false
+  let keptUrl = ""
+  let idempotentBegin = false
+  let formatsRoles = false
+  let includesQueryInLocation = false
+  let idleGuideTargetsIncludeRoutine = false
+  let activeGuideTargetsOnlyPersonOnly = false
+  let postCommitGuideTargetsOnlyPersonOnly = false
+  let routineGuideRefusedEvenWhenIdle = false
+  let cookieOverlayIgnoresAccept = false
+  let searchInvoicesConsequence: string | undefined = undefined
+  let applySortConsequence: string | undefined = undefined
+  let applySortCommitConsequence: string | undefined = undefined
+  let commitCheckboxConsequence: string | undefined = undefined
+  let reviewCommitBtnConsequence: string | undefined = undefined
+  let dismissAcceptCookiesKind = ""
+  let dismissCookieKindNameKind = ""
+  let fillLinkKind = ""
+  let duplicateFillKind = ""
+  let clickScrollKind = ""
+  let selectLinkKind = ""
+  let ambiguousLabelRefused = false
+  let ambiguousHeadingReason = false
+  let phaseAfterRefusals = ""
+  let executedBeforeClick = -1
+  let blocksRemoteNav = false
+  let blocksPortlessNav = false
+  let allowsOtherLocalPortNav = false
+  let phantomStageRejected = true
+  let toCheckoutKind = ""
+  let checkoutSavedMethodHint = false
+  let routingStaysPersonOnly = false
+  let optCardStaysPersonOnly = false
+  let echeckContinueConsequence: string | undefined = undefined
+  let fuzzySelectKind = ""
+  let fuzzySelectText: string | undefined = undefined
+  let radioSelectKind = ""
+  let radioSelectSubaction: string | undefined = undefined
+  let invalidSelectKind = ""
+  let phaseAfterInvalidSelect = ""
+  let earlierDetailsKeepSku = false
+  let filenameYearAllowed = false
+  let realCodeStillPrivate = false
+  let filenamePlusCodeStillPrivate = false
+  let ancestorNavRefused = false
+  let checkedRadioClickRefused = false
+  let inlineFieldSplitPreservesConfirmation = false
+  let trailingAccountLabelStillRedacted = false
+  let uncheckedAuthBoxDetected = false
+  let confirmationNotMaskedByAccountLine = false
+  let reviewBtnConsequence: string | undefined = undefined
+  let nextReviewConsequence: string | undefined = undefined
+  let nextReviewCommitConsequence: string | undefined = undefined
+  let nextSubmitConsequence: string | undefined = undefined
+  let privateNextConsequence: string | undefined = undefined
+  let toReviewKind = ""
+  let submitBtnConsequence: string | undefined = undefined
+  let staged = false
+  let approved = false
+  let finalStage = ""
+  let finalResult = ""
+  let finalRef = ""
+
+  provide walkthroughLayer(fakePage) {
+    const { desk, guide } = try openWalkthroughTab(`${baseOrigin}/portal/?product_list_order=price#/home`, false, true)
+    const homeWs = try desk.get()
+    blocksRemoteNav = isBlockedLoopbackNavigation("https://www.biller.example/pay", homeWs)
+    blocksPortlessNav = isBlockedLoopbackNavigation("https://127.0.0.1/pay", homeWs)
+    allowsOtherLocalPortNav = !isBlockedLoopbackNavigation("https://127.0.0.1:5002/map", homeWs)
+
+    begunPortless = try guide.begin({ kind: "PayBill", goal: "Pay $84.32 bill", owner: "owner-1", account: "acct-1", site: "https://127.0.0.1" })
+    keptUrl = tabUrl(activeTab((try desk.get()).browser))
+    idempotentBegin = try guide.begin({ kind: "PayBill", goal: "Pay $84.32 bill", owner: "owner-1", account: "acct-1" })
+    const homeSummary = try guide.currentSummary()
+    const homeLines = homeSummary ? formatRedactedPageLines(homeSummary).join("\n") : ""
+    formatsRoles = homeLines.includes("[e-scroll] scroll-region “Page”") && homeLines.includes("[e-pay-link] link “Make A Payment”")
+    includesQueryInLocation = homeLines.includes("Page location: /portal/?product_list_order=price#/home.")
+    const idleTargets = browserPointTargets(homeWs, homeSummary)
+    const activeTargets = browserPointTargets(try desk.get(), homeSummary)
+    idleGuideTargetsIncludeRoutine = idleTargets.includes("e-search-box") && idleTargets.includes("e-pay-link")
+    activeGuideTargetsOnlyPersonOnly = !activeTargets.includes("e-search-box") && !activeTargets.includes("e-pay-link") && activeTargets.includes("e-sms-opt") && activeTargets.includes("e-search-inv")
+    cookieOverlayIgnoresAccept = !homeLines.includes("Accept all cookies") && !homeLines.includes("Manage preferences") && !homeLines.includes("Cookie and security notice") && !homeLines.includes("Page overlays:")
+    searchInvoicesConsequence = homeSummary?.targets.find((item) => item.id === "e-search-inv")?.consequence
+    applySortConsequence = homeSummary?.targets.find((item) => item.id === "e-apply-sort")?.consequence
+    applySortCommitConsequence = homeSummary?.targets.find((item) => item.id === "e-apply-sort-commit")?.consequence
+    commitCheckboxConsequence = homeSummary?.targets.find((item) => item.id === "e-sms-opt")?.consequence
+
+    dismissAcceptCookiesKind = (try guide.dismissBlocker("e-accept-cookies")).kind
+    dismissCookieKindNameKind = (try guide.dismissBlocker("cookie-consent")).kind
+    fillLinkKind = (try guide.step({ operation: "fill", target: "e-pay-link", value: "84.32" })).kind
+    duplicateFillKind = (try guide.step({ operation: "fill", target: "e-search-box", value: "Tide PODS" })).kind
+    clickScrollKind = (try guide.step({ operation: "click", target: "e-scroll" })).kind
+    selectLinkKind = (try guide.step({ operation: "select", target: "e-pay-link", option: "Checking" })).kind
+    const ambiguousClick = try guide.step({ operation: "click", target: "Apply Sort" })
+    ambiguousLabelRefused = ambiguousClick.kind === "Refused" &&
+      ambiguousClick.reason.includes("[e-apply-sort]") &&
+      ambiguousClick.reason.includes("[e-apply-sort-commit]") &&
+      ambiguousClick.reason.includes("pass the exact numeric control id")
+    const dupControls = [
+      { id: "14", tag: "input", role: "textbox", label: "Payment amount", group: "", heading: "Utility A", state: "", consequence: "Routine" as const, inReach: true, darkPatterns: [], options: [] },
+      { id: "27", tag: "input", role: "textbox", label: "Payment amount", group: "", heading: "Utility B", state: "", consequence: "Routine" as const, inReach: true, darkPatterns: [], options: [] },
+    ]
+    const dupRes = resolveWalkthroughTarget(dupControls, "Payment amount")
+    const exactRes = resolveWalkthroughTarget(dupControls, "27")
+    ambiguousHeadingReason = dupRes.kind === "ambiguous" &&
+      exactRes.kind === "matched" &&
+      exactRes.control.id === "27" &&
+      formatAmbiguousTargetReason(dupRes.label, dupRes.candidates).includes("[14] (Utility A), [27] (Utility B)")
+    phaseAfterRefusals = (try desk.get()).execution.phase
+    executedBeforeClick = executed.length
+
+    const phantomReview = buildWalkthroughReview({
+      workspace: try desk.get(),
+      summaryPage: homeSummary,
+      owner: "owner-1",
+      summary: "Phantom submit",
+      target: "Approve & submit",
+      amountCents: 8432,
+      currency: "USD",
+      recurring: false,
+    })
+    phantomStageRejected = phantomReview !== undefined && !(try guide.stageCommitment(phantomReview))
+
+    toCheckoutKind = (try guide.step({ operation: "click", target: "e-pay-link" })).kind
+    const checkoutSummary = try guide.currentSummary()
+    const checkoutLines = checkoutSummary ? formatRedactedPageLines(checkoutSummary).join("\n") : ""
+    checkoutSavedMethodHint = checkoutSummary?.hasAuthInputs === false &&
+      checkoutSummary?.hasSavedPaymentMethod === true &&
+      checkoutLines.includes("saved payment method selector is available") &&
+      !checkoutLines.includes("password or one-time verification code")
+    routingStaysPersonOnly = checkoutSummary?.targets.find((item) => item.id === "e-routing")?.consequence === "PersonOnly"
+    optCardStaysPersonOnly = checkoutSummary?.targets.find((item) => item.id === "e-opt-card")?.consequence === "PersonOnly"
+    echeckContinueConsequence = checkoutSummary?.targets.find((item) => item.id === "e-echeck-continue")?.consequence
+    reviewBtnConsequence = checkoutSummary?.targets.find((item) => item.id === "e-review-btn")?.consequence
+    reviewCommitBtnConsequence = checkoutSummary?.targets.find((item) => item.id === "e-review-commit-btn")?.consequence
+    nextReviewConsequence = checkoutSummary?.targets.find((item) => item.id === "e-next-review")?.consequence
+    nextReviewCommitConsequence = checkoutSummary?.targets.find((item) => item.id === "e-next-review-commit")?.consequence
+    nextSubmitConsequence = checkoutSummary?.targets.find((item) => item.id === "e-next-submit")?.consequence
+    privateNextConsequence = checkoutSummary?.targets.find((item) => item.id === "e-private-next")?.consequence
+    const fuzzySelect = try guide.step({ operation: "select", target: "e-deductible", option: "$1,000 Deductible — $1,380.00/yr (or $115.00/mo)" })
+    fuzzySelectKind = fuzzySelect.kind
+    const lastSelectCmd = executed.at(-1)
+    fuzzySelectText = lastSelectCmd && "text" in lastSelectCmd ? lastSelectCmd.text : undefined
+    radioSelectKind = (try guide.step({ operation: "select", target: "e-bal-radio" })).kind
+    radioSelectSubaction = executed.at(-1)?.subaction
+    const earlierLine = formatEarlierWalkthroughDetails(checkoutSummary?.url ?? "", try guide.notedDetails()) ?? ""
+    earlierDetailsKeepSku = earlierLine.includes("B087QJN9W1")
+    filenameYearAllowed = !hasPrivateMessageContent("Download medicare-benefit-verification-2026.pdf for Alex Morgan.")
+    realCodeStillPrivate = hasPrivateMessageContent("My verification code is 482910.")
+    filenamePlusCodeStillPrivate = hasPrivateMessageContent("Download medicare-benefit-verification-2026.pdf and my verification code is 482910.")
+    ancestorNavRefused = incompatibleOperationReason(
+      "click",
+      { id: "e-top-cat", tag: "a", role: "link", label: "Clothing & Shoes", href: `${baseOrigin}/clothing.html`, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "header nav a.cat", consequence: "navigate" },
+      "e-top-cat",
+      undefined,
+      undefined,
+      {
+        currentUrl: `${baseOrigin}/clothing/women/shoes.html`,
+        priorSteps: [{ step: 1, timestamp: "2026-12-05T00:00:00Z", urlOriginPath: `${baseOrigin}/`, domRevision: 1, candidateCount: 1, blockerKinds: [], darkPatternFlags: [], action: "click", targetRef: "e-top-cat", targetLabel: "Clothing & Shoes", consequence: "Routine", gateVerdict: "allowed", readbackVerified: true, latencyMs: 1 }],
+      },
+    ) !== undefined
+    checkedRadioClickRefused = incompatibleOperationReason(
+      "click",
+      { id: "e-echeck-radio", tag: "input", type: "radio", role: "radio", label: "eCheck", checked: true, href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#echeck-radio", consequence: "stage" },
+      "e-echeck-radio",
+    ) !== undefined
+    const splitConfirmed = try Effect.orDie(Effect.try(() => withhold({ text: splitInlineFieldLabels("Confirmation number: 89346515 Account number 2048106"), passwords: [] })))
+    inlineFieldSplitPreservesConfirmation = splitConfirmed.includes("89346515") && !splitConfirmed.includes("2048106") && splitConfirmed.includes("*******")
+    const trailingAcct = try Effect.orDie(Effect.try(() => withhold({ text: splitInlineFieldLabels("12345678 Account number."), passwords: [] })))
+    trailingAccountLabelStillRedacted = !trailingAcct.includes("12345678") && trailingAcct.includes("********")
+    const authBoxSummary = summarizeRedactedPage(Schema.decodeUnknownSync(LinkObservation)({
+      documentId: "doc-authbox",
+      frameScope: "main",
+      result: {
+        snapshotId: "snap-authbox",
+        url: `${baseOrigin}/renewal`,
+        complete: true,
+        readyState: "complete",
+        title: "Renewal",
+        text: "Renewal",
+        domRevision: 1,
+        blockers: [],
+        elements: [
+          { id: "e-sms", tag: "input", type: "checkbox", role: "checkbox", label: "Send SMS reminder", checked: false, href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#sms", consequence: "commit" },
+          { id: "e-auth", tag: "input", type: "checkbox", role: "checkbox", label: "I authorize processing this payment", checked: false, href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#auth", consequence: "commit" },
+        ],
+      },
+    }), `${baseOrigin}/renewal`)
+    uncheckedAuthBoxDetected = findUncheckedAuthorizationCheckbox(authBoxSummary)?.id === "e-auth" && findUncheckedAuthorizationCheckbox(homeSummary) === undefined
+    invalidSelectKind = (try guide.step({ operation: "select", target: "e-deductible", option: "$9,999 Deductible" })).kind
+    phaseAfterInvalidSelect = (try desk.get()).execution.phase
+    toReviewKind = (try guide.step({ operation: "click", target: "e-review-btn" })).kind
+    const reviewSummary = try guide.currentSummary()
+    submitBtnConsequence = reviewSummary?.targets.find((item) => item.id === "e-submit-pay")?.consequence
+
+    const review = buildWalkthroughReview({
+      workspace: try desk.get(),
+      summaryPage: reviewSummary,
+      owner: "owner-1",
+      summary: "Submit $84.32 payment",
+      target: "e-submit-pay",
+      amountCents: 8432,
+      currency: "USD",
+      recurring: false,
+    })
+    staged = review !== undefined && (try guide.stageCommitment(review))
+    approved = try guide.approveCommitment()
+    try Effect.orDie(desk.send({ type: "observeCommitmentTap", commitmentTokens: tokensOf(try desk.get()) }, sentBy("Host")))
+    stage = "confirmed"
+    domRevision += 1
+    try reportCorrelatedLoad(desk, "CommitmentProgress", urlFor())
+    try guide.checkCommitmentOutcome()
+    const final = try desk.get()
+    finalStage = final.commitment.stage
+    finalResult = final.commitment.result
+    finalRef = final.commitment.reference
+    const postCommitTargets = browserPointTargets(final, homeSummary)
+    postCommitGuideTargetsOnlyPersonOnly = final.execution.phase === "Idle" &&
+      !postCommitTargets.includes("e-search-box") &&
+      !postCommitTargets.includes("e-pay-link") &&
+      postCommitTargets.includes("e-sms-opt") &&
+      postCommitTargets.includes("e-search-inv")
+    routineGuideRefusedEvenWhenIdle =
+      (routineWalkthroughGuideDetail({ kind: "guide", target: "e-pay-link", emphasis: "instruction", title: "Click Make A Payment" }, "Browser", homeSummary)?.includes("emit walkthroughStep (click)") ?? false) &&
+      routineWalkthroughGuideDetail({ kind: "guide", target: "e-sms-opt", emphasis: "instruction", title: "Check SMS" }, "Browser", homeSummary) === undefined &&
+      routineWalkthroughGuideDetail({ kind: "guide", target: "e-pay-link", emphasis: "instruction", title: "Click" }, "Email", homeSummary) === undefined &&
+      (routineWalkthroughGuideDetail({ kind: "guide", target: "e-submit-pay", emphasis: "instruction", title: "Submit" }, "Browser", reviewSummary)?.includes("emit stageCommitment") ?? false)
+    const confirmedSummary = try guide.currentSummary()
+    const confirmedRendered = confirmedSummary
+      ? try Effect.orDie(Effect.try(() => withhold({ text: formatRedactedPageLines(confirmedSummary).join("\n"), passwords: [] })))
+      : ""
+    confirmationNotMaskedByAccountLine = confirmedRendered.includes("89346515") && !confirmedRendered.includes("2048106") && confirmedRendered.includes("*******")
+  }
+
+  stage = "checkout"
+  domRevision += 1
+  provide walkthroughLayer(fakePage) {
+    const { desk: premDesk, guide: premGuide } = try openWalkthroughTab(`${baseOrigin}/checkout`, false, true)
+    try premGuide.begin({ kind: "PayBill", goal: "Pay $84.32 bill", owner: "owner-1", account: "acct-1" })
+    const premReview = buildWalkthroughReview({
+      workspace: try premDesk.get(),
+      summaryPage: try premGuide.currentSummary(),
+      owner: "owner-1",
+      summary: "Confirm intermediate step",
+      target: "e-confirm-step",
+      amountCents: 8432,
+      currency: "USD",
+      recurring: false,
+    })
+    premStaged = premReview !== undefined && (try premGuide.stageCommitment(premReview))
+    premApproved = try premGuide.approveCommitment()
+    try Effect.orDie(premDesk.send({ type: "observeCommitmentTap", commitmentTokens: tokensOf(try premDesk.get()) }, sentBy("Host")))
+    stage = "review"
+    domRevision += 1
+    try reportCorrelatedLoad(premDesk, "CommitmentProgress", urlFor())
+    try premGuide.checkCommitmentOutcome()
+    const afterPremWs = try premDesk.get()
+    premStageAfterReview = afterPremWs.commitment.stage
+    premResultAfterReview = afterPremWs.commitment.result
+    premActivityAfterReview = afterPremWs.assistant.activity
+
+    const finalReview = buildWalkthroughReview({
+      workspace: afterPremWs,
+      summaryPage: try premGuide.currentSummary(),
+      owner: "owner-1",
+      summary: "Submit $84.32 payment",
+      target: "e-submit-pay",
+      amountCents: 8432,
+      currency: "USD",
+      recurring: false,
+    })
+    stagedAfterDraft = finalReview !== undefined && (try premGuide.stageCommitment(finalReview))
+    approvedAfterDraft = try premGuide.approveCommitment()
+    try Effect.orDie(premDesk.send({ type: "observeCommitmentTap", commitmentTokens: tokensOf(try premDesk.get()) }, sentBy("Host")))
+    stage = "confirmed"
+    domRevision += 1
+    try reportCorrelatedLoad(premDesk, "CommitmentProgress", urlFor())
+    try premGuide.checkCommitmentOutcome()
+    const afterFinalWs = try premDesk.get()
+    finalAfterDraftStage = afterFinalWs.commitment.stage
+    finalAfterDraftRef = afterFinalWs.commitment.reference
+  }
+
+  stage = "checkout"
+  domRevision += 1
+  provide walkthroughLayer(fakePage) {
+    const { desk: authDesk, guide: authGuide } = try openWalkthroughTab(`${baseOrigin}/checkout`, false, true)
+    try authGuide.begin({ kind: "WebWalkthrough", goal: "Save wishlist item", owner: "owner-1", account: "acct-1" })
+    const authReview = buildWalkthroughReview({
+      workspace: try authDesk.get(),
+      summaryPage: try authGuide.currentSummary(),
+      owner: "owner-1",
+      summary: "Confirm Wishlist",
+      target: "e-auth-gate",
+    })
+    if (authReview !== undefined && (try authGuide.stageCommitment(authReview))) {
+      try authGuide.approveCommitment()
+      try Effect.orDie(authDesk.send({ type: "observeCommitmentTap", commitmentTokens: tokensOf(try authDesk.get()) }, sentBy("Host")))
+      stage = "loginRedirect"
+      domRevision += 1
+      try reportCorrelatedLoad(authDesk, "CommitmentProgress", urlFor())
+      try authGuide.checkCommitmentOutcome()
+    }
+    const afterAuthWs = try authDesk.get()
+    const authSummary = try authGuide.currentSummary()
+    authPageHasGuestHint = (authSummary ? formatRedactedPageLines(authSummary).join("\n") : "").includes("proceed without logging in")
+    loginRedirectStage = afterAuthWs.commitment.stage
+    loginRedirectResult = afterAuthWs.commitment.result
+  }
+
+  stage = "checkout"
+  domRevision += 1
+  provide walkthroughLayer(fakePage) {
+    const { desk: wizardDesk, guide: wizardGuide } = try openWalkthroughTab(`${baseOrigin}/checkout`, false, true)
+    try wizardGuide.begin({ kind: "WebWalkthrough", goal: "Cancel membership", owner: "owner-1", account: "acct-1" })
+    const cancelReview = buildWalkthroughReview({
+      workspace: try wizardDesk.get(),
+      summaryPage: try wizardGuide.currentSummary(),
+      owner: "owner-1",
+      summary: "Cancel Membership",
+      target: "e-cancel-membership",
+    })
+    if (cancelReview !== undefined && (try wizardGuide.stageCommitment(cancelReview))) {
+      try wizardGuide.approveCommitment()
+      try Effect.orDie(wizardDesk.send({ type: "observeCommitmentTap", commitmentTokens: tokensOf(try wizardDesk.get()) }, sentBy("Host")))
+      stage = "wizardStep"
+      domRevision += 1
+      try reportCorrelatedLoad(wizardDesk, "CommitmentProgress", urlFor())
+      try wizardGuide.checkCommitmentOutcome()
+    }
+    const afterWizardWs = try wizardDesk.get()
+    const wizardSummary = try wizardGuide.currentSummary()
+    wizardStage = afterWizardWs.commitment.stage
+    wizardResult = afterWizardWs.commitment.result
+    wizardContinueConsequence = wizardSummary?.targets.find((item) => item.id === "e-continue-cancel")?.consequence
+    wizardFinalContinueConsequence = wizardSummary?.targets.find((item) => item.id === "e-continue-final")?.consequence
+  }
+
+  try Effect.try(() => assert.deepStrictEqual({
+    portlessOpens: portless.some(opensWebsite),
+    portlessKeepsStep: portless.length === 2,
+    guessedOnLoopbackOpens: guessedOnLoopback.some(opensWebsite),
+    guessedWithStepOpens: guessedWithStep.some(opensWebsite),
+    openFromHomeOpens: openFromHome.some(opensWebsite),
+    openOtherRemoteOpens: openOtherRemote.some(opensWebsite),
+    openOtherLocalPortOpens: openOtherLocalPort.some(opensWebsite),
+    blocksRemoteNav,
+    blocksPortlessNav,
+    allowsOtherLocalPortNav,
+    begunPortless,
+    keptUrl,
+    idempotentBegin,
+    formatsRoles,
+    includesQueryInLocation,
+    idleGuideTargetsIncludeRoutine,
+    activeGuideTargetsOnlyPersonOnly,
+    postCommitGuideTargetsOnlyPersonOnly,
+    routineGuideRefusedEvenWhenIdle,
+    cookieOverlayIgnoresAccept,
+    searchInvoicesConsequence,
+    applySortConsequence,
+    applySortCommitConsequence,
+    commitCheckboxConsequence,
+    dismissAcceptCookiesKind,
+    dismissCookieKindNameKind,
+    fillLinkKind,
+    duplicateFillKind,
+    clickScrollKind,
+    selectLinkKind,
+    ambiguousLabelRefused,
+    ambiguousHeadingReason,
+    phaseAfterRefusals,
+    executedBeforeClick,
+    phantomStageRejected,
+    toCheckoutKind,
+    checkoutSavedMethodHint,
+    routingStaysPersonOnly,
+    optCardStaysPersonOnly,
+    echeckContinueConsequence,
+    fuzzySelectKind,
+    fuzzySelectText,
+    radioSelectKind,
+    radioSelectSubaction,
+    earlierDetailsKeepSku,
+    filenameYearAllowed,
+    realCodeStillPrivate,
+    filenamePlusCodeStillPrivate,
+    ancestorNavRefused,
+    checkedRadioClickRefused,
+    inlineFieldSplitPreservesConfirmation,
+    trailingAccountLabelStillRedacted,
+    uncheckedAuthBoxDetected,
+    confirmationNotMaskedByAccountLine,
+    invalidSelectKind,
+    phaseAfterInvalidSelect,
+    reviewBtnConsequence,
+    reviewCommitBtnConsequence,
+    nextReviewConsequence,
+    nextReviewCommitConsequence,
+    nextSubmitConsequence,
+    privateNextConsequence,
+    premStaged,
+    premApproved,
+    premStageAfterReview,
+    premResultAfterReview,
+    premActivityAfterReview,
+    stagedAfterDraft,
+    approvedAfterDraft,
+    finalAfterDraftStage,
+    finalAfterDraftRef,
+    loginRedirectStage,
+    loginRedirectResult,
+    authPageHasGuestHint,
+    wizardStage,
+    wizardResult,
+    wizardContinueConsequence,
+    wizardFinalContinueConsequence,
+    toReviewKind,
+    submitBtnConsequence,
+    staged,
+    approved,
+    finalStage,
+    finalResult,
+    finalRef,
+  }, {
+    portlessOpens: false,
+    portlessKeepsStep: true,
+    guessedOnLoopbackOpens: false,
+    guessedWithStepOpens: false,
+    openFromHomeOpens: true,
+    openOtherRemoteOpens: true,
+    openOtherLocalPortOpens: true,
+    blocksRemoteNav: true,
+    blocksPortlessNav: true,
+    allowsOtherLocalPortNav: true,
+    begunPortless: true,
+    keptUrl: `${baseOrigin}/portal/?product_list_order=price#/home`,
+    idempotentBegin: true,
+    formatsRoles: true,
+    includesQueryInLocation: true,
+    idleGuideTargetsIncludeRoutine: true,
+    activeGuideTargetsOnlyPersonOnly: true,
+    postCommitGuideTargetsOnlyPersonOnly: true,
+    routineGuideRefusedEvenWhenIdle: true,
+    cookieOverlayIgnoresAccept: true,
+    searchInvoicesConsequence: "PersonOnly",
+    applySortConsequence: "Routine",
+    applySortCommitConsequence: "PersonOnly",
+    commitCheckboxConsequence: "PersonOnly",
+    dismissAcceptCookiesKind: "Refused",
+    dismissCookieKindNameKind: "Refused",
+    fillLinkKind: "Refused",
+    duplicateFillKind: "Refused",
+    clickScrollKind: "Refused",
+    selectLinkKind: "Refused",
+    ambiguousLabelRefused: true,
+    ambiguousHeadingReason: true,
+    phaseAfterRefusals: "Observed",
+    executedBeforeClick: 0,
+    phantomStageRejected: true,
+    toCheckoutKind: "Applied",
+    checkoutSavedMethodHint: true,
+    routingStaysPersonOnly: true,
+    optCardStaysPersonOnly: true,
+    echeckContinueConsequence: "Routine",
+    fuzzySelectKind: "Applied",
+    fuzzySelectText: "$1,000 Deductible — $1380.00/yr",
+    radioSelectKind: "Applied",
+    radioSelectSubaction: "click",
+    earlierDetailsKeepSku: true,
+    filenameYearAllowed: true,
+    realCodeStillPrivate: true,
+    filenamePlusCodeStillPrivate: true,
+    ancestorNavRefused: true,
+    checkedRadioClickRefused: true,
+    inlineFieldSplitPreservesConfirmation: true,
+    trailingAccountLabelStillRedacted: true,
+    uncheckedAuthBoxDetected: true,
+    confirmationNotMaskedByAccountLine: true,
+    invalidSelectKind: "Refused",
+    phaseAfterInvalidSelect: "Observed",
+    reviewBtnConsequence: "Routine",
+    reviewCommitBtnConsequence: "PersonOnly",
+    nextReviewConsequence: "Routine",
+    nextReviewCommitConsequence: "PersonOnly",
+    nextSubmitConsequence: "Commit",
+    privateNextConsequence: "PersonOnly",
+    premStaged: true,
+    premApproved: true,
+    premStageAfterReview: "Draft",
+    premResultAfterReview: "NotSubmitted",
+    premActivityAfterReview: "ReadyForStep",
+    stagedAfterDraft: true,
+    approvedAfterDraft: true,
+    finalAfterDraftStage: "Resolved",
+    finalAfterDraftRef: "CONF-2026-4410",
+    loginRedirectStage: "Draft",
+    loginRedirectResult: "NotSubmitted",
+    authPageHasGuestHint: true,
+    wizardStage: "Draft",
+    wizardResult: "NotSubmitted",
+    wizardContinueConsequence: "Routine",
+    wizardFinalContinueConsequence: "Routine",
+    toReviewKind: "Applied",
+    submitBtnConsequence: "Commit",
+    staged: true,
+    approved: true,
+    finalStage: "Resolved",
+    finalResult: "Completed",
+    finalRef: "CONF-2026-4410",
+  }))
 })

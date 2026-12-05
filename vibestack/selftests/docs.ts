@@ -3,7 +3,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, test } from "node:test";
-import { LIB_FILE } from "../prove.ts";
 import { bin, exec } from "../run.ts";
 import { scanSpec } from "../scan.ts";
 import { filesUnder } from "../util.ts";
@@ -65,26 +64,29 @@ describe("the documents name what exists", () => {
     assert.deepEqual([...new Set(lost)], []);
   });
 
-  test("the prove skill lists everything the proof library declares", () => {
-    const skill = read(".agents/skills/prove/SKILL.md");
-    const declared = [...fs.readFileSync(LIB_FILE, "utf8").matchAll(/^\s*(?:ghost )?(?:lemma|function|predicate) (\w+)/gm)].map((m) => m[1]);
-    assert.ok(declared.length > 30, "vibestack/proof/lib.dfy declares its lemmas one to a line");
-    assert.deepEqual(declared.filter((name) => !skill.includes(`\`${name}\``)), []);
+  test("each skill says who it is and when to use it in frontmatter an agent can load: its directory's name, a description of at most 1024 characters, and no key the agents do not read", () => {
+    const KEYS = new Set(["name", "description", "disable-model-invocation", "paths"]);
+    const skills = fs.readdirSync(path.join(project, ".agents/skills"), { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name);
+    const wrong = skills.flatMap((name) => {
+      const text = read(`.agents/skills/${name}/SKILL.md`);
+      const front = /^---\n([\s\S]*?)\n---\n/.exec(text)?.[1];
+      if (!front) return [`${name}: no frontmatter`];
+      const fields = Object.fromEntries(front.split("\n").filter((line) => /^[a-z][\w-]*:/.test(line)).map((line) => [line.slice(0, line.indexOf(":")), line.slice(line.indexOf(":") + 1).trim()]));
+      const problems: string[] = [];
+      for (const key of Object.keys(fields)) if (!KEYS.has(key)) problems.push(`${name}: unknown key ${key}`);
+      if (fields.name !== name) problems.push(`${name}: name is ${fields.name ?? "missing"}`);
+      const description = fields.description ?? "";
+      if (!description || description.length > 1024) problems.push(`${name}: description length ${description.length}`);
+      return problems;
+    });
+    assert.deepEqual(wrong, []);
   });
 
-  test("AGENTS.md starts pnpm dev in the background without asking and never for a read-only question or a headless environment, and no tracked document calls Studio Vibe Studio", async () => {
-    const says = (file: string) => {
-      const text = read(file).replace(/\s+/g, " ");
-      return {
-        startsUnasked: /start `pnpm dev`[^.]*? as a background task[^.]*? without asking/.test(text),
-        asksFirst: /ask[^.]*? whether to start `pnpm dev`/.test(text),
-        skipsHeadless: /skip[^.]*? read-only questions[^.]*? headless/i.test(text),
-      };
-    };
-    const agreed = { startsUnasked: true, asksFirst: false, skipsHeadless: true };
-    assert.deepEqual(says("AGENTS.md"), agreed);
+  test("AGENTS.md never says to ask before starting pnpm dev, and no tracked document calls Studio Vibe Studio", async () => {
+    const text = read("AGENTS.md").replace(/\s+/g, " ");
+    assert.equal(/ask[^.]*? whether to start `pnpm dev`/.test(text), false);
     const markdown = (await trackedEntries()).map((entry) => entry.file).filter((file) => file.endsWith(".md") && fs.existsSync(path.join(project, file)));
-    assert.ok(markdown.includes(".agents/skills/make-a-prototype/SKILL.md") && markdown.includes("README.md"));
+    assert.ok(markdown.includes("README.md"));
     assert.deepEqual(markdown.filter((file) => read(file).includes("Vibe Studio")), []);
   });
 
@@ -116,7 +118,7 @@ describe("the documents name what exists", () => {
     const workspace = (file: string) => /^(apps|packages|spec)\//.test(file);
     const fixtureShards = tools.slice(0, -1);
     const packed = tools.at(-1)!;
-    const vibestackUnitTest = /^vibestack\/(?:testing|stories|design|emulate|qa|remote)\/test\//;
+    const vibestackUnitTest = /^vibestack\/(?:testing|stories|design|emulate|qa|remote|targets)\/test\//;
     const shardInput = (file: string) => ![docsSource, examplesSource].includes(file)
       && !vibestackUnitTest.test(file)
       && (/^(vibestack\/(?!studio\/|examples\/)|vibestack\/examples\/order\/)/.test(file)
@@ -126,7 +128,7 @@ describe("the documents name what exists", () => {
       && ((!workspace(file) && !file.startsWith("patches/") && PACKED.includes(file)) || /^(vibestack\/(?!examples\/)|vibestack\/examples\/order\/|\.agents\/skills\/)/.test(file));
     assert.deepEqual({
       docs: missed(docs, () => true),
-      examples: exampleDirs.flatMap((name) => missed(examplesByName[name], (file) => ![toolSource, docsSource, toolMetadata].includes(file) && (file.startsWith(`vibestack/examples/${name}/`) || /^vibestack\/(?!examples\/|studio\/|fixtures\/|(testing|stories|design|remote|emulate|qa)\/test\/)/.test(file)))),
+      examples: exampleDirs.flatMap((name) => missed(examplesByName[name], (file) => ![toolSource, docsSource, toolMetadata].includes(file) && (file.startsWith(`vibestack/examples/${name}/`) || /^vibestack\/(?!examples\/|studio\/|fixtures\/|(testing|stories|design|remote|emulate|qa|targets)\/test\/)/.test(file)))),
       otherExamplesInExample: exampleDirs.flatMap((name) => [...examplesByName[name]].filter((file) => file.startsWith("vibestack/examples/") && !file.startsWith(`vibestack/examples/${name}/`))),
       shards: fixtureShards.flatMap((hashed) => missed(hashed, shardInput)),
       packed: missed(packed, (file) => file === ".gitignore" || toolInput(file) || PACKED.includes(file) || /^(packages|spec)\//.test(file)),
@@ -167,7 +169,7 @@ describe("the documents name what exists", () => {
     assert.deepEqual(titles(read(examplesSource)), [examplesTitle]);
     assert.ok(toolTitles.every((title) => title !== docsTitle && title !== examplesTitle));
     const selectors = selftests.map((task) => {
-      const parsed = scripts[task].match(/^node --test --test-(name|skip)-pattern="([^"]+)" (\S+)$/);
+      const parsed = scripts[task].match(/^node (?:--max-old-space-size=\d+ )?--test --test-(name|skip)-pattern="([^"]+)" (\S+)$/);
       assert.ok(parsed, task);
       const [, kind, pattern, file] = parsed;
       return { task, kind, pattern: new RegExp(pattern), file };

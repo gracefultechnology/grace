@@ -22,6 +22,7 @@ export interface EmulatorOptions {
   readonly defaultNamespace?: string;
   readonly maxBodyBytes?: number;
   readonly maxRequestLog?: number;
+  readonly maxNamespaces?: number;
 }
 
 /** Running loopback HTTP+SSE emulator server handle with namespace-aware state access. */
@@ -163,7 +164,9 @@ export const CORS_HEADERS: Readonly<Record<string, string>> = {
 
 const DEFAULT_MAX_REQUEST_LOG = 500;
 const DEFAULT_MAX_BODY_BYTES = 1024 * 1024;
+const DEFAULT_MAX_NAMESPACES = 256;
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const CRLF_RE = /[\r\n]/;
 
 function sanitizeNamespace(candidate: string | undefined): string | undefined {
   if (!candidate) return undefined;
@@ -559,9 +562,19 @@ export function acceptWebSocket(
     "Connection: Upgrade",
     `Sec-WebSocket-Accept: ${accept}`,
   ];
-  if (options?.protocol) lines.push(`Sec-WebSocket-Protocol: ${options.protocol}`);
+  if (options?.protocol !== undefined) {
+    if (CRLF_RE.test(options.protocol)) {
+      if (!socket.destroyed) socket.destroy();
+      throw new Error("Invalid WebSocket protocol: CR/LF characters are not allowed");
+    }
+    if (options.protocol) lines.push(`Sec-WebSocket-Protocol: ${options.protocol}`);
+  }
   if (options?.extraHeaders) {
     for (const [hKey, hVal] of Object.entries(options.extraHeaders)) {
+      if (!hKey.trim() || hKey.includes(":") || CRLF_RE.test(hKey) || CRLF_RE.test(hVal)) {
+        if (!socket.destroyed) socket.destroy();
+        throw new Error("Invalid WebSocket extraHeaders: CR/LF or invalid header name is not allowed");
+      }
       lines.push(`${hKey}: ${hVal}`);
     }
   }
@@ -661,6 +674,10 @@ export function acceptWebSocket(
       }
       const opcode = first & 0x0f;
       const masked = (second & 0x80) !== 0;
+      if (!masked) {
+        failClose(1002, "unmasked_client_frame");
+        return;
+      }
       const lenCode = second & 0x7f;
 
       let offset = 2;
@@ -1126,6 +1143,26 @@ function stripForbiddenKeys(value: unknown): unknown {
   return clean;
 }
 
+/** Parse a JSON-like string payload heuristically, returning the original string on parse failure. */
+export function tryParseJsonHeuristic(
+  raw: string,
+  options?: { readonly forceJson?: boolean; readonly primitives?: boolean; readonly stripForbidden?: boolean },
+): unknown {
+  const trimmed = raw.trim();
+  const looksJson =
+    Boolean(options?.forceJson) ||
+    trimmed.startsWith("{") ||
+    trimmed.startsWith("[") ||
+    (Boolean(options?.primitives) && (trimmed === "null" || trimmed === "true" || trimmed === "false"));
+  if (!looksJson) return raw;
+  try {
+    const parsed = JSON.parse(trimmed) as unknown;
+    return options?.stripForbidden ? stripForbiddenKeys(parsed) : parsed;
+  } catch {
+    return raw;
+  }
+}
+
 function parseRawBody(rawBody: string, contentType: string): unknown {
   if (rawBody.trim() === "") return undefined;
   const lower = contentType.toLowerCase();
@@ -1137,14 +1174,10 @@ function parseRawBody(rawBody: string, contentType: string): unknown {
     }
     return form;
   }
-  if (lower.includes("application/json") || rawBody.trimStart().startsWith("{") || rawBody.trimStart().startsWith("[")) {
-    try {
-      return stripForbiddenKeys(JSON.parse(rawBody) as unknown);
-    } catch {
-      return rawBody;
-    }
-  }
-  return rawBody;
+  return tryParseJsonHeuristic(rawBody, {
+    forceJson: lower.includes("application/json"),
+    stripForbidden: true,
+  });
 }
 
 /** Read and parse an incoming Node HTTP request into query, body, namespace, cookies, and merged params. */
@@ -1329,6 +1362,7 @@ async function handleSharedControl<S>(
   res: ServerResponse,
   config: EmulatorServerConfig<S>,
   ctx: EmulatorContext<S>,
+  peekState: (ns?: string) => S,
   resetNamespaceNoSave: (ns?: string) => void,
   resetAllNoSave: () => void,
   snapshotAll: () => Record<string, unknown>,
@@ -1370,7 +1404,7 @@ async function handleSharedControl<S>(
       return true;
     }
     const targetNs = sanitizeNamespace(parsed.query.namespace) ?? ctx.namespace;
-    const state = ctx.getState(targetNs);
+    const state = peekState(targetNs);
     const snapshot = config.serializeState ? config.serializeState(state) : state;
     sendJson(res, 200, { ok: true, namespace: targetNs, state: snapshot });
     return true;
@@ -1423,6 +1457,7 @@ export async function createEmulatorServer<S>(config: EmulatorServerConfig<S>): 
   const defaultNamespace = safeNamespaceOrDefault(config.options?.defaultNamespace, DEFAULT_NAMESPACE);
   const stateFile = config.options?.stateFile;
   const maxBodyBytes = config.options?.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
+  const maxNamespaces = Math.max(1, Math.floor(config.options?.maxNamespaces ?? DEFAULT_MAX_NAMESPACES));
   const states = loadNamespacesFromFile(stateFile, defaultNamespace, config);
   const sse = new SseHub();
   const faults = new FaultArmory();
@@ -1455,18 +1490,45 @@ export async function createEmulatorServer<S>(config: EmulatorServerConfig<S>): 
       res.once("close", onClose);
     });
 
+  const putState = (safeNs: string, value: S): void => {
+    if (states.has(safeNs)) {
+      states.delete(safeNs);
+      states.set(safeNs, value);
+      return;
+    }
+    while (states.size >= maxNamespaces) {
+      let victim: string | undefined;
+      for (const key of states.keys()) {
+        if (key !== defaultNamespace) {
+          victim = key;
+          break;
+        }
+      }
+      if (victim === undefined) break;
+      states.delete(victim);
+    }
+    states.set(safeNs, value);
+  };
+
+  const peekState = (ns?: string): S => {
+    const safeNs = safeNamespaceOrDefault(ns, defaultNamespace);
+    const existing = states.get(safeNs);
+    if (existing !== undefined) return existing;
+    return config.createInitial(safeNs);
+  };
+
   const getState = (ns?: string): S => {
     const safeNs = safeNamespaceOrDefault(ns, defaultNamespace);
     const existing = states.get(safeNs);
     if (existing !== undefined) return existing;
     const fresh = config.createInitial(safeNs);
-    states.set(safeNs, fresh);
+    putState(safeNs, fresh);
     return fresh;
   };
 
   const setState = (next: S, ns?: string): void => {
     const safeNs = safeNamespaceOrDefault(ns, defaultNamespace);
-    states.set(safeNs, next);
+    putState(safeNs, next);
   };
 
   const save = (): void => {
@@ -1475,7 +1537,7 @@ export async function createEmulatorServer<S>(config: EmulatorServerConfig<S>): 
 
   const resetNamespaceNoSave = (ns?: string): void => {
     const safeNs = safeNamespaceOrDefault(ns, defaultNamespace);
-    states.set(safeNs, config.createInitial(safeNs));
+    putState(safeNs, config.createInitial(safeNs));
     faults.clear(safeNs, { includeUnscoped: true });
     requests.clear(safeNs);
   };
@@ -1542,6 +1604,7 @@ export async function createEmulatorServer<S>(config: EmulatorServerConfig<S>): 
           outgoing,
           config,
           ctx,
+          peekState,
           resetNamespaceNoSave,
           resetAllNoSave,
           snapshotAll,

@@ -68,6 +68,9 @@ export function resolvePrefix(configured?: string): string {
   const trimmed = configured?.trim();
   if (!trimmed) return DEFAULT_PREFIX;
   const normalized = trimmed.replace(/^\/+/, "");
+  if (!normalized || /[?#\s\\]/.test(normalized) || normalized.split("/").includes("..")) {
+    throw new RequestError(503, "Invalid CACHE_PREFIX configuration");
+  }
   return normalized.endsWith("/") ? normalized : `${normalized}/`;
 }
 const keyOf = (hash: string, prefix: string, namespace = "") => {
@@ -176,6 +179,21 @@ function artifactHeaders(artifact: Artifact, cacheControl = "private, no-store")
   return headers;
 }
 
+function createFixedLengthStream(expected: number): { readable: ReadableStream<Uint8Array>; writable: WritableStream<Uint8Array> } {
+  if (typeof FixedLengthStream === "function") return new FixedLengthStream(expected);
+  let seen = 0;
+  return new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, controller) {
+      seen += chunk.byteLength;
+      if (seen > expected) throw new TypeError(`Expected ${expected} bytes, received more`);
+      controller.enqueue(chunk);
+    },
+    flush() {
+      if (seen !== expected) throw new TypeError(`Expected ${expected} bytes, received ${seen}`);
+    },
+  });
+}
+
 async function upload(request: Request, env: CacheEnvironment, key: string): Promise<Response> {
   const header = request.headers.get("Content-Length");
   if (header === null) throw new RequestError(411, "Content-Length is required");
@@ -187,14 +205,17 @@ async function upload(request: Request, env: CacheEnvironment, key: string): Pro
     if (length !== 0) throw new RequestError(400, "Artifact body is missing");
     await env.CACHE_BUCKET.put(key, new Uint8Array(), options);
   } else {
-    const stream = new FixedLengthStream(length), abort = new AbortController();
+    const stream = createFixedLengthStream(length), abort = new AbortController();
     const stored = env.CACHE_BUCKET.put(key, stream.readable, options);
     const copied = request.body.pipeTo(stream.writable, { signal: abort.signal });
     try {
       await Promise.all([stored, copied]);
-    } catch {
+    } catch (error) {
       abort.abort();
       await Promise.allSettled([stored, copied]);
+      if (error instanceof TypeError) {
+        throw new RequestError(400, "Artifact body length did not match Content-Length");
+      }
       throw new RequestError(503, "Artifact upload did not complete");
     }
   }
@@ -336,7 +357,11 @@ export async function fetch(request: Request, env: CacheEnvironment, ctx?: Execu
   let response: Response;
   try { response = await handle(request, env, ctx); }
   catch (error) { response = error instanceof RequestError ? json({ error: error.message }, error.status) : json({ error: "Cache storage unavailable" }, 503); }
-  return request.method === "HEAD" ? new Response(null, response) : response;
+  if (request.method === "HEAD") {
+    await response.body?.cancel();
+    return new Response(null, { status: response.status, statusText: response.statusText, headers: response.headers });
+  }
+  return response;
 }
 
 export default { fetch };

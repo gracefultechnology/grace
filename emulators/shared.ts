@@ -24,17 +24,38 @@ interface ChatCompletionPayload {
   readonly created: number;
   readonly stream: boolean;
   readonly prompt: string;
-}
-
-export interface DraftRecord {
-  readonly id: string;
-  readonly to: string;
-  readonly subject: string;
-  readonly body: string;
+  readonly extraFields?: Readonly<Record<string, unknown>>;
+  readonly extraUsage?: Readonly<Record<string, unknown>>;
 }
 
 export function requestOrigin(req: ParsedRequest): string {
-  return req.headers.host ? `http://${req.headers.host}` : req.url.origin;
+  const proto = req.headers["x-forwarded-proto"]?.split(",")[0]?.trim() || "http";
+  return req.headers.host ? `${proto}://${req.headers.host}` : req.url.origin;
+}
+
+export function requestCorsHeaders(req: ParsedRequest): Record<string, string> {
+  const origin = req.headers.origin;
+  if (!origin) return {};
+  return {
+    "access-control-allow-origin": origin,
+    "access-control-allow-credentials": "true",
+    vary: "Origin",
+  };
+}
+
+export function formatEmulatedReply(reply: string, responseFormat: unknown): string {
+  const formatType = asString(asRecord(responseFormat)?.type);
+  if (formatType !== "json_object") return reply;
+  const trimmed = reply.trim();
+  if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+    try {
+      const parsed: unknown = JSON.parse(trimmed);
+      if (asRecord(parsed)) return trimmed;
+    } catch {
+      return JSON.stringify({ text: reply, isQuestion: trimmed.endsWith("?"), answers: [], actions: [] });
+    }
+  }
+  return JSON.stringify({ text: reply, isQuestion: trimmed.endsWith("?"), answers: [], actions: [] });
 }
 
 export function handleScriptControl(req: ParsedRequest, res: ServerResponse, state: ScriptableState): boolean {
@@ -64,12 +85,7 @@ export function handleOpenAiModelsList(
   res: ServerResponse,
   models: ReadonlyArray<{ readonly id: string; readonly owned_by: string }>,
 ): boolean {
-  if (req.method !== "GET" || (req.pathname !== "/v1/models" && req.pathname !== "/models")) return false;
-  sendJson(res, 200, {
-    object: "list",
-    data: models.map((m) => ({ id: m.id, object: "model", owned_by: m.owned_by })),
-  });
-  return true;
+  return handleModelsList(req, res, models.map((m) => ({ id: m.id, ownedBy: m.owned_by })));
 }
 
 export async function sendChatCompletionResponse(res: ServerResponse, payload: ChatCompletionPayload): Promise<void> {
@@ -117,7 +133,9 @@ export async function sendChatCompletionResponse(res: ServerResponse, payload: C
       prompt_tokens: Math.max(1, prompt.length),
       completion_tokens: Math.max(1, reply.length),
       total_tokens: Math.max(2, prompt.length + reply.length),
+      ...payload.extraUsage,
     },
+    ...payload.extraFields,
   });
 }
 
@@ -134,15 +152,6 @@ export function readFormOrJson(json: unknown, rawBody: string): Record<string, s
   const params = new URLSearchParams(rawBody);
   for (const [k, v] of params.entries()) out[k] = v;
   return out;
-}
-
-export function buildDraftRecord(seq: number, body: Record<string, unknown> | undefined): DraftRecord {
-  return {
-    id: `draft-${String(seq)}`,
-    to: asString(body?.to) ?? "",
-    subject: asString(body?.subject) ?? "",
-    body: asString(body?.body) ?? "",
-  };
 }
 
 export interface RideDispatchTrip {
@@ -182,6 +191,30 @@ export function replayIdempotentRecord<T extends object>(
   const existing = existingId ? records[existingId] : undefined;
   if (!existing) return false;
   sendJson(res, 200, { ...existing, idempotentReplay: true });
+  return true;
+}
+
+export function requireBearerAuth(
+  req: ParsedRequest,
+  res: ServerResponse,
+  required: boolean | undefined,
+  errorBody: unknown,
+): boolean {
+  if (!required || bearerToken(req.headers)) return false;
+  sendJson(res, 401, errorBody);
+  return true;
+}
+
+export function handleModelsList(
+  req: ParsedRequest,
+  res: ServerResponse,
+  models: readonly { readonly id: string; readonly ownedBy: string }[],
+): boolean {
+  if (req.method !== "GET" || (req.pathname !== "/v1/models" && req.pathname !== "/models")) return false;
+  sendJson(res, 200, {
+    object: "list",
+    data: models.map((m) => ({ id: m.id, object: "model", created: 0, owned_by: m.ownedBy })),
+  });
   return true;
 }
 

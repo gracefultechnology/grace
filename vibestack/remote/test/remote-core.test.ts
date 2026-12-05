@@ -5,7 +5,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { jobKey as jobKeyOf } from "../client.ts";
 import { findWorktree } from "../machine.ts";
-import { BOX_NODE, parseRemoteProject, requirementsFor, route, scriptOf, type Requirements } from "../project.ts";
+import { BOX_NODE, parseRemoteProject, requirementsFor, route, scriptOf, spareLimit, type Requirements } from "../project.ts";
 import { applyDelta, planDelta, safePath, snapshot } from "../tree.ts";
 import { decodeFromBox, decodeToBox, encode, lineReader, type RunRequest } from "../wire.ts";
 import { dirs, git, jobKey, opts, read, registerCleanup, repo, write } from "./helpers.ts";
@@ -172,6 +172,14 @@ describe("safePath", () => {
   it("never lets a sync write outside the worktree or into a .git directory", () => {
     expect([".gitignore", "a/.github/x.yml", "gen/out.ts"].every(safePath)).toBe(true);
     expect(["../x", "/etc/passwd", ".git/hooks/pre-commit", "sub/.git/config", "a//b"].some(safePath)).toBe(false);
+  });
+});
+
+describe("spareLimit", () => {
+  it("gives a run what the box can spare beside the other runs' reservations, never less than it asked for or more than the ceiling", () => {
+    const GB = 1024 ** 3;
+    expect([spareLimit(8 * GB, 14 * GB, 0), spareLimit(8 * GB, 28 * GB, 0), spareLimit(8 * GB, 14 * GB, 10 * GB), spareLimit(20 * GB, 14 * GB, 0), spareLimit(2 * GB, 14 * GB, 4 * GB)].map((b) => b / GB))
+      .toEqual([14, 28, 8, 14, 10]);
   });
 });
 
