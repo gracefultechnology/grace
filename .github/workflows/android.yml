@@ -37,8 +37,13 @@ permissions:
 jobs:
   android:
     runs-on: ubuntu-24.04
+    environment: ${{ github.event_name == 'push' && 'turbo-cache-publish' || 'turbo-cache-read' }}
     env:
-      TURBO_CACHE: local:rw
+      TURBO_TELEMETRY_DISABLED: "1"
+      TURBO_API: https://vibestack-turbo-cache.shawmakesmagic.workers.dev
+      TURBO_TEAM: vibestack
+      TURBO_TOKEN: ${{ secrets.TURBO_TOKEN || '' }}
+      TURBO_CACHE: ${{ secrets.TURBO_TOKEN != '' && (github.event_name == 'push' && 'local:rw,remote:rw' || 'local:rw,remote:r') || 'local:rw' }}
     strategy:
       fail-fast: false
       matrix:
@@ -56,6 +61,7 @@ jobs:
         with:
           job: android
           verification: "false"
+          skip-prepare: "true"
       - uses: actions/cache@v6
         with:
           path: |
@@ -77,7 +83,7 @@ jobs:
         with:
           packages: platform-tools platforms;android-36 build-tools;36.0.0
       # gen/ and @repo/ui's generated/ are git-ignored; the build imports both.
-      - run: pnpm exec turbo run gen --filter=@repo/ui
+      - run: pnpm all //#gen @repo/ui#gen --concurrency=4
       - id: agent-source
         run: |
           echo "pin=$(git rev-parse HEAD:vendor/eliza)" >> "$GITHUB_OUTPUT"
