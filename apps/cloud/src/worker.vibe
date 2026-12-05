@@ -7,7 +7,7 @@ import type { Sender } from "../gen/_machine.ts"
 import {
   type CloudActor, type Event, type SecretSessionToken, type admits,
   Machine, Schemas, androidCallbackRoute, assetLinksRoute, billingLimitsRoute, chatCompletionsRoute,
-  declassifySessionPresent, decodeEvent, filesScopeRoute, passwordApproveRoute, speechConsentRoute,
+  declassifySessionPresent, decodeEvent, filesScopeRoute, machine as cloudMachine, passwordApproveRoute, speechConsentRoute,
   speechRevokeRoute, speechSessionRoute, stripeWebhookRoute, subscriptionCheckoutRoute,
   subscriptionPortalRoute, subscriptionRedeemRoute,
 } from "../gen/cloud.effect.vibe"
@@ -61,6 +61,28 @@ export effect function admitGatewayRoute(method: string, pathname: string, actor
     }
   }
   throw new NoGatewayRoute({ method, path: pathname })
+}
+
+const sampleSessionId = "00000000-0000-4000-8000-000000000001"
+const routeForEvent = new Map<Event["type"], { readonly method: string; readonly path: string }>(
+  gatewayRoutes.map((candidate) => [
+    candidate.endpoint.does,
+    { method: candidate.endpoint.method, path: candidate.endpoint.path.replace(":id", sampleSessionId) },
+  ]),
+)
+
+export const gatewayMachineLayer = cloudMachine()
+
+export effect function readGateway() {
+  return try (try Machine).get()
+}
+
+export effect function receiveGateway(raw: unknown, actor: CloudActor) {
+  const event = try decodeEvent(raw)
+  const target = routeForEvent.get(event.type)
+  if (target === undefined) throw new NoGatewayRoute({ method: "POST", path: event.type })
+  const { proof, receipt } = try admitGatewayRoute(target.method, target.path, actor)
+  return { state: proof, receipts: [receipt] as const }
 }
 
 function browserSessionToken(request: Request, pattern: RegExp): SecretSessionToken | undefined {

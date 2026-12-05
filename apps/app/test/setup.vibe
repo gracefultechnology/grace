@@ -1,6 +1,7 @@
 import { ExperimentalNodeHttpServer } from "vibelang-runtime/experimental/platform-node"
 import type { TestProject } from "vitest/node"
 import { answered, cloud } from "./cloud.vibe"
+import { createCloudControlPlane } from "./emulators/cloud.ts"
 import { loopbackNames, secureListener } from "./tls.ts"
 
 const Amount = Schema.String.check(Schema.isPattern(/^\d+\.\d{2}$/))
@@ -64,7 +65,11 @@ export default async function setup(project: TestProject) {
     const served = try serve(site)
     const ground = Number(new URL(try serve(site, secureListener())).port)
     const names = try acquireRelease(tryPromise(() => loopbackNames(ground)), (opened) => promise(() => opened.close()))
-    return { site: served, cloud: try serve(cloud(served)), groundProxy: names.proxy }
+    return {
+      site: served,
+      cloud: try serve(cloud(served, (hooks) => Effect.try(() => createCloudControlPlane(hooks)))),
+      groundProxy: names.proxy,
+    }
   }, Scope.Scope, scope))
   project.provide("site", started.site)
   project.provide("cloud", started.cloud)

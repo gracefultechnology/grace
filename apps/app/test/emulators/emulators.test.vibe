@@ -1,0 +1,82 @@
+// spec/app/conversation.md, "Story: Talk or type without losing the conversation"
+import { assert, it } from "@effect/vitest"
+import { ExperimentalNodeLocks } from "vibelang-runtime/experimental/platform-node"
+import { inject } from "vitest"
+import { createEmulatorControlClient, NAMESPACE_HEADER } from "vibestack/emulate"
+import policy from "../../agent/policy.json" with { type: "json" }
+import { Connector, connector, SignInPage } from "../../src/connector.vibe"
+import { client, ownerName, visiting } from "../cloud.vibe"
+
+const cloud = inject("cloud")
+
+schema CloudState { accounts: number; googleRequests: string[]; speechSessions: number; turns: number }
+schema SignedInCredential { credentialId: string; secret: string; code: string }
+
+effect function controlClient(origin: string, namespace?: string) {
+  return try Effect.try(() => createEmulatorControlClient(origin, namespace))
+}
+
+effect function sendGet(url: string, headers: Readonly<Record<string, string>>) {
+  return try HttpClient.execute(HttpClientRequest.get(url, { headers }))
+}
+
+effect function sendPost(url: string, headers: Readonly<Record<string, string>>, body?: object) {
+  const base = HttpClientRequest.post(url, { headers })
+  return try HttpClient.execute(body === undefined ? base : HttpClientRequest.bodyJsonUnsafe(base, body))
+}
+
+it.live('Talk or type without losing the conversation: Grace Cloud control plane enforces namespace isolation, request logging, faults, and reset (spec/app/conversation.md, "Story: Talk or type without losing the conversation")', () => effect {
+  const nsA = "cloud-iso-a"
+  const nsB = "cloud-iso-b"
+  const controlA = try controlClient(cloud, nsA)
+  const controlB = try controlClient(cloud, nsB)
+  try tryPromise(() => controlA.reset())
+  try tryPromise(() => controlB.reset())
+
+  provide client {
+    const binding = { clientId: "grace-test", environment: "test", redirectUri: "grace://auth" }
+    const codeVerifier = "v".repeat(43)
+    const steward = { clientId: "steward-test", challengeId: "c".repeat(43), idToken: "t".repeat(20), codeVerifier }
+    const signedIn = try Schema.decodeUnknownEffect(SignedInCredential)(try (try sendPost(`${cloud}/api/v1/app-auth/mobile/google`, { [NAMESPACE_HEADER]: nsA }, { ...binding, state: "state", codeVerifier, steward, serverAuthCode: "server-auth-code" })).json)
+    try sendPost(`${cloud}/api/v1/app-auth/mobile/ack`, { [NAMESPACE_HEADER]: nsA }, { ...binding, state: "state", codeVerifier, ...signedIn })
+
+    const connectorLayer = Layer.provideMerge(
+      connector({ url: cloud, key: signedIn.secret }, Effect.provide(Experimental.Locks.Locks, ExperimentalNodeLocks.layer)),
+      Layer.effect(SignInPage, visiting([])),
+    )
+    let resolvedOwner = ""
+    provide connectorLayer {
+      resolvedOwner = try (try Connector).ownerName()
+    }
+
+    const crossNamespaceStatus = (try sendGet(`${cloud}/api/auth/session`, { authorization: `Bearer ${signedIn.secret}`, [NAMESPACE_HEADER]: nsB })).status
+    const stateBefore = try Schema.decodeUnknownEffect(CloudState)(try tryPromise(() => controlA.state()))
+
+    try tryPromise(() => controlA.armFault({ method: "POST", path: "/api/v1/chat/completions", status: 503, retryAfter: 2, remaining: 1 }))
+    const chatBody = { model: policy.model, messages: [{ role: "user", content: "Hello Grace." }], stream: false }
+    const chatHeaders = { authorization: `Bearer ${signedIn.secret}`, [NAMESPACE_HEADER]: nsA }
+    const faultedChat = try sendPost(`${cloud}/api/v1/chat/completions`, chatHeaders, chatBody)
+    const recoveredChat = (try sendPost(`${cloud}/api/v1/chat/completions`, chatHeaders, chatBody)).status
+    const recordedA = try tryPromise(() => controlA.requests({ path: "/api/v1/chat/completions" }))
+    try tryPromise(() => controlA.reset())
+    const stateAfter = try Schema.decodeUnknownEffect(CloudState)(try tryPromise(() => controlA.state()))
+
+    try Effect.try(() => assert.deepStrictEqual({
+      resolvedOwner,
+      crossNamespaceStatus,
+      accountsBefore: stateBefore.accounts,
+      faulted: { status: faultedChat.status, retryAfter: faultedChat.headers["retry-after"] },
+      recoveredChat,
+      recordedChatCalls: recordedA.length,
+      accountsAfterReset: stateAfter.accounts,
+    }, {
+      resolvedOwner: ownerName,
+      crossNamespaceStatus: 401,
+      accountsBefore: 1,
+      faulted: { status: 503, retryAfter: "2" },
+      recoveredChat: 200,
+      recordedChatCalls: 2,
+      accountsAfterReset: 0,
+    }))
+  }
+})

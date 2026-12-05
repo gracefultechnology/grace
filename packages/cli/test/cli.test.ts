@@ -1,11 +1,14 @@
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawn, type ChildProcessByStdio } from "node:child_process";
 import crypto, { X509Certificate } from "node:crypto";
+import { once } from "node:events";
 import fs, { closeSync, constants, cpSync, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import https from "node:https";
 import type { AddressInfo } from "node:net";
 import os, { tmpdir } from "node:os";
 import path from "node:path";
+import type { Readable } from "node:stream";
+import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { AuditLogService, auditLogLive, minRetentionDays, sentBy, type ChainedAuditRecord } from "@repo/shared";
 import { Effect } from "effect";
@@ -277,6 +280,7 @@ describe("project CLI", () => {
     const names = [
       "status",
       "deploy",
+      "device",
       "verify-live",
       "walkthrough",
       "benchmark",
@@ -3063,6 +3067,170 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
           });
         }),
       ]);
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+
+  test("device command exposes help manifest, validates flags, and serves and reuses a loopback app", async () => {
+    const helpRec = createRecorder();
+    expect(await runCli({ argv: ["device", "--help", "--json"], commands, rootDir: templateRoot, cwd: templateRoot, io: helpRec.io })).toBe(0);
+    expect(parseJson(helpRec.out())).toMatchObject({
+      ok: true,
+      command: "help",
+      data: {
+        name: "device",
+        flags: {
+          app: { kind: "string", short: "a" },
+          port: { kind: "string", short: "p" },
+          host: { kind: "string" },
+          ios: { kind: "boolean" },
+          android: { kind: "boolean" },
+          target: { kind: "string" },
+          https: { kind: "boolean" },
+        },
+      },
+    });
+
+    const invalidCases: readonly (readonly [readonly string[], string])[] = [
+      [["device", "--port", "99999", "--json"], "--port takes a port number"],
+      [["device", "--host", "not-an-ip", "--json"], "--host takes an IPv4 address"],
+      [["device", "--app", "apps/does-not-exist", "--json"], "No app package at apps/does-not-exist"],
+      [["device", "--target", "iPhone 16", "--json"], "--target names one device"],
+      [["device", "--ios", "--host", "10.0.0.1", "--json"], "--ios and --android open the app at localhost"],
+      [["device", "--ios", "--https", "--json"], "drop --https"],
+    ];
+
+    for (const [argv, expectedError] of invalidCases) {
+      const rec = createRecorder();
+      expect(await runCli({ argv, commands, rootDir: templateRoot, cwd: templateRoot, io: rec.io })).toBe(2);
+      const parsed = parseJson(rec.out()) as { readonly ok: boolean; readonly command: string; readonly error: string };
+      expect(parsed.ok).toBe(false);
+      expect(parsed.command).toBe("device");
+      expect(parsed.error).toContain(expectedError);
+    }
+
+    const probeServer = http.createServer();
+    await new Promise<void>((resolve) => {
+      probeServer.listen(0, "127.0.0.1", resolve);
+    });
+    const freePort = (probeServer.address() as AddressInfo).port;
+    await new Promise<void>((resolve) => {
+      probeServer.close(() => {
+        resolve();
+      });
+    });
+
+    const scratch = mkdtempSync(path.join(tmpdir(), "cli-device-loopback-"));
+    let child: ChildProcessByStdio<null, Readable, Readable> | undefined;
+    try {
+      mkdirSync(path.join(scratch, "apps/app"), { recursive: true });
+      writeFileSync(
+        path.join(scratch, "package.json"),
+        JSON.stringify({ name: "device-fixture", private: true, type: "module", packageManager: "pnpm@10.24.0" }),
+        "utf8",
+      );
+      writeFileSync(
+        path.join(scratch, "pnpm-workspace.yaml"),
+        "packages:\n  - apps/*\n",
+        "utf8",
+      );
+      writeFileSync(
+        path.join(scratch, "turbo.json"),
+        JSON.stringify({ tasks: { build: {} } }),
+        "utf8",
+      );
+      writeFileSync(
+        path.join(scratch, "apps/app/package.json"),
+        JSON.stringify({ name: "@fixture/app", private: true, type: "module" }),
+        "utf8",
+      );
+      writeFileSync(
+        path.join(scratch, "apps/app/index.html"),
+        "<!doctype html><html><body>device-fixture-ok</body></html>\n",
+        "utf8",
+      );
+      symlinkSync(path.join(templateRoot, "node_modules"), path.join(scratch, "node_modules"), "dir");
+      const entryUrl = pathToFileURL(path.resolve(import.meta.dirname, "../src/index.ts")).href;
+      const runnerPath = path.join(scratch, "run-device.ts");
+      writeFileSync(
+        runnerPath,
+        [
+          `import { commands, runCli } from ${JSON.stringify(entryUrl)};`,
+          `process.exitCode = await runCli({`,
+          `  argv: process.argv.slice(2),`,
+          `  commands,`,
+          `  rootDir: ${JSON.stringify(scratch)},`,
+          `  cwd: ${JSON.stringify(scratch)},`,
+          `  io: {`,
+          `    writeOut: (text) => { process.stdout.write(text); },`,
+          `    writeErr: (text) => { process.stderr.write(text); },`,
+          `  },`,
+          `});`,
+        ].join("\n"),
+        "utf8",
+      );
+
+      child = spawn(
+        process.execPath,
+        [runnerPath, "device", "--host", "127.0.0.1", "--port", String(freePort), "--json"],
+        { cwd: scratch, stdio: ["ignore", "pipe", "pipe"] },
+      );
+
+      let stderrText = "";
+      child.stderr.on("data", (chunk: Buffer) => {
+        stderrText += chunk.toString("utf8");
+      });
+      let rawReport = "";
+      for await (const chunk of child.stdout) {
+        rawReport += String(chunk);
+        if (rawReport.endsWith("}\n")) break;
+      }
+      expect(rawReport, stderrText).not.toBe("");
+      const started = parseJson(rawReport) as {
+        readonly ok: boolean;
+        readonly command: string;
+        readonly data: {
+          readonly app: string;
+          readonly reused: boolean;
+          readonly port: number;
+          readonly urls: readonly string[];
+        };
+      };
+      expect(started.ok).toBe(true);
+      expect(started.command).toBe("device");
+      expect(started.data.app).toBe("apps/app");
+      expect(started.data.reused).toBe(false);
+      expect(started.data.port).toBe(freePort);
+      expect(started.data.urls).toEqual([`http://127.0.0.1:${String(freePort)}/`]);
+
+      const pageResponse = await fetch(started.data.urls[0] ?? "");
+      expect(pageResponse.status).toBe(200);
+      expect(await pageResponse.text()).toContain("device-fixture-ok");
+
+      const reuseRec = createRecorder();
+      expect(
+        await runCli({
+          argv: ["device", "--host", "127.0.0.1", "--port", String(freePort), "--json"],
+          commands,
+          rootDir: scratch,
+          cwd: scratch,
+          io: reuseRec.io,
+        }),
+      ).toBe(0);
+      expect(parseJson(reuseRec.out())).toMatchObject({
+        ok: true,
+        command: "device",
+        data: {
+          app: "apps/app",
+          reused: true,
+          port: freePort,
+        },
+      });
+    } finally {
+      if (child && child.exitCode === null) {
+        child.kill("SIGTERM");
+        await once(child, "exit");
+      }
       rmSync(scratch, { recursive: true, force: true });
     }
   });
