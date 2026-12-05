@@ -12,7 +12,8 @@ import { buildWalkthroughReview, Walkthrough, walkthrough } from "../src/walkthr
 import { formatRedactedPageLines, summarizeRedactedPage } from "../src/walkthrough.schema.ts"
 import { sameSiteOrigin } from "../src/origin.ts"
 import { isBlockedLoopbackNavigation, opensWebsite, resolveOpeningActions } from "../src/openOffer.ts"
-import { browserPointTargets } from "../src/context.vibe"
+import { browserPointTargets, formatEarlierWalkthroughDetails, hasPrivateMessageContent } from "../src/context.vibe"
+import { withhold } from "../src/private.ts"
 import { apiOrigin, resolveApiOrigin } from "../src/graceAccount.vibe"
 import { activeAccountPlugin, activePrivateView, desktopHost, webView, type GraceDesktopHost } from "../src/surfacePlugin.ts"
 
@@ -958,7 +959,7 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
       readyState: "complete",
       title: stage === "confirmed" ? "Payment Confirmed" : stage === "loginRedirect" ? "Customer Login" : stage === "wizardStep" ? "Cancel Membership" : "Utility Portal",
       text: stage === "home"
-        ? "HOME\nTotal due $84.32\nMake A Payment"
+        ? "HOME\nTotal due $84.32\nOrder #000000180 (SKU: B087QJN9W1)\nMake A Payment"
         : stage === "checkout"
           ? "Checkout\nPayment Amount: $84.32"
           : stage === "review"
@@ -967,7 +968,7 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
               ? "Customer Login\nRegistered Customers\nSign in to continue."
               : stage === "wizardStep"
                 ? "Step 1 of 4 · Before You Go\nNeed a Break? Pause Instead of Losing Your Watchlist!"
-                : "Payment Confirmed\nPayment receipt #CONF-2026-4410\nAmount: $84.32",
+                : "Payment Confirmed\nPayment receipt #CONF-2026-4410\nConfirmation number: 89346515\nAccount number 2048106\nAmount: $84.32",
       domRevision,
       blockers: stage === "home"
         ? [{ kind: "cookie-consent", covers: "partial", text: "We use cookies", ref: "e-accept-cookies" }]
@@ -986,7 +987,7 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
                   ? "Before You Go"
                   : "Payment Confirmed",
         cards: stage === "confirmed"
-          ? [{ regionId: "c-done", heading: "Payment Confirmed", textLines: ["Payment receipt #CONF-2026-4410"], badges: [], actionRefs: [] }]
+          ? [{ regionId: "c-done", heading: "Payment Confirmed", textLines: ["Payment receipt #CONF-2026-4410", "Confirmation number: 89346515", "Account number 2048106"], badges: [], actionRefs: [] }]
           : [],
         landmarks: [],
         tables: [],
@@ -1007,6 +1008,7 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
           ? [
               { id: "e-method", tag: "select", role: "combobox", label: "Payment Method", href: null, inViewport: true, disabled: false, sensitive: null, form: { index: 0, name: "pay" }, targetSelector: "#methodId", consequence: "stage", options: [{ label: "New checking account", value: "", disabled: false, selected: true }, { label: "Checking ending 1048", value: "m1", disabled: false, selected: false }] },
               { id: "e-deductible", tag: "select", role: "combobox", label: "Deductible", href: null, inViewport: true, disabled: false, sensitive: null, form: { index: 0, name: "pay" }, targetSelector: "#deductible", consequence: "stage", options: [{ label: "$500 Deductible — $1620.00/yr", value: "500", disabled: false, selected: true }, { label: "$1,000 Deductible — $1380.00/yr", value: "1000", disabled: false, selected: false }] },
+              { id: "e-bal-radio", tag: "input", type: "radio", role: "radio", label: "Current Balance $1,670.32", href: null, checked: false, inViewport: true, disabled: false, sensitive: null, form: { index: 0, name: "pay" }, targetSelector: "#bal-radio", consequence: "stage" },
               { id: "e-routing", tag: "input", type: "text", role: "textbox", label: "Routing number", href: null, inViewport: true, disabled: false, sensitive: "bank-account", form: { index: 0, name: "pay" }, targetSelector: "#routing", consequence: "person_only" },
               { id: "e-opt-card", tag: "input", type: "text", role: "textbox", label: "Card Number (only if paying by Card)", href: null, inViewport: true, disabled: false, sensitive: "payment-card", form: { index: 1, name: "echeck" }, targetSelector: "#opt-card", consequence: "person_only" },
               { id: "e-filled-routing", tag: "input", type: "text", role: "textbox", label: "Bank Routing Number", href: null, inViewport: true, disabled: false, sensitive: "bank-account", hasInput: true, edited: true, form: { index: 1, name: "echeck" }, targetSelector: "#filled-routing", consequence: "person_only" },
@@ -1123,8 +1125,15 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
   let echeckContinueConsequence: string | undefined = undefined
   let fuzzySelectKind = ""
   let fuzzySelectText: string | undefined = undefined
+  let radioSelectKind = ""
+  let radioSelectSubaction: string | undefined = undefined
   let invalidSelectKind = ""
   let phaseAfterInvalidSelect = ""
+  let earlierDetailsKeepSku = false
+  let filenameYearAllowed = false
+  let realCodeStillPrivate = false
+  let filenamePlusCodeStillPrivate = false
+  let confirmationNotMaskedByAccountLine = false
   let reviewBtnConsequence: string | undefined = undefined
   let nextReviewConsequence: string | undefined = undefined
   let nextReviewCommitConsequence: string | undefined = undefined
@@ -1200,6 +1209,13 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
     fuzzySelectKind = fuzzySelect.kind
     const lastSelectCmd = executed.at(-1)
     fuzzySelectText = lastSelectCmd && "text" in lastSelectCmd ? lastSelectCmd.text : undefined
+    radioSelectKind = (try guide.step({ operation: "select", target: "e-bal-radio" })).kind
+    radioSelectSubaction = executed.at(-1)?.subaction
+    const earlierLine = formatEarlierWalkthroughDetails(checkoutSummary?.url ?? "", try guide.notedDetails()) ?? ""
+    earlierDetailsKeepSku = earlierLine.includes("B087QJN9W1")
+    filenameYearAllowed = !hasPrivateMessageContent("Download medicare-benefit-verification-2026.pdf for Alex Morgan.")
+    realCodeStillPrivate = hasPrivateMessageContent("My verification code is 482910.")
+    filenamePlusCodeStillPrivate = hasPrivateMessageContent("Download medicare-benefit-verification-2026.pdf and my verification code is 482910.")
     invalidSelectKind = (try guide.step({ operation: "select", target: "e-deductible", option: "$9,999 Deductible" })).kind
     phaseAfterInvalidSelect = (try desk.get()).execution.phase
     toReviewKind = (try guide.step({ operation: "click", target: "e-review-btn" })).kind
@@ -1222,6 +1238,11 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
     finalStage = final.commitment.stage
     finalResult = final.commitment.result
     finalRef = final.commitment.reference
+    const confirmedSummary = try guide.currentSummary()
+    const confirmedRendered = confirmedSummary
+      ? try Effect.orDie(Effect.try(() => withhold({ text: formatRedactedPageLines(confirmedSummary).join("\n"), passwords: [] })))
+      : ""
+    confirmationNotMaskedByAccountLine = confirmedRendered.includes("89346515") && !confirmedRendered.includes("2048106") && confirmedRendered.includes("*******")
   }
 
   stage = "checkout"
@@ -1346,6 +1367,13 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
     echeckContinueConsequence,
     fuzzySelectKind,
     fuzzySelectText,
+    radioSelectKind,
+    radioSelectSubaction,
+    earlierDetailsKeepSku,
+    filenameYearAllowed,
+    realCodeStillPrivate,
+    filenamePlusCodeStillPrivate,
+    confirmationNotMaskedByAccountLine,
     invalidSelectKind,
     phaseAfterInvalidSelect,
     reviewBtnConsequence,
@@ -1414,6 +1442,13 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
     echeckContinueConsequence: "Routine",
     fuzzySelectKind: "Applied",
     fuzzySelectText: "$1,000 Deductible — $1380.00/yr",
+    radioSelectKind: "Applied",
+    radioSelectSubaction: "click",
+    earlierDetailsKeepSku: true,
+    filenameYearAllowed: true,
+    realCodeStillPrivate: true,
+    filenamePlusCodeStillPrivate: true,
+    confirmationNotMaskedByAccountLine: true,
     invalidSelectKind: "Refused",
     phaseAfterInvalidSelect: "Observed",
     reviewBtnConsequence: "Routine",

@@ -61,6 +61,11 @@ export interface RedactedRegion {
   readonly darkPatterns: readonly DarkPatternKind[]
 }
 
+export interface NotedPageDetail {
+  readonly url: string
+  readonly text: string
+}
+
 export interface RedactedPageSummary {
   readonly url: string
   readonly origin: string
@@ -127,10 +132,21 @@ const alertDetailLinePattern = /\b(?:error|invalid|can['’]?t|cannot|must\s+be|
 const keyDetailLinePattern = /\$[\d,]+(?:\.\d{2})?(?:\s*[-–—]\s*\$?[\d,]+(?:\.\d{2})?)?|\b[A-Z]{2,6}(?:-[A-Z0-9]{2,})*-\d{3,}[A-Z0-9-]*\b|\b(?:scheduled|confirmed|confirmation|available\s+balance|present\s+balance|total\s+amount|price(?:\s+range)?|subtotal|grand\s+total|sku)\b|\border(?:\s*(?:#|no\.?|number|id))?\s*[:#-]?\s*[A-Z0-9-]*\d{3,}\b|#\d{5,}\b|(?:\+?1[-.\s]?)?(?:\(\d{3}\)|\b\d{3})[-.\s]?\d{3}[-.\s]?\d{4}\b|\b(?:phone|tel(?:ephone)?)\s*[:#]|\b\d+(?:\.\d+)?\s*(?:km|mi|miles?|m|ft|meters?|kilometers?)\b|\b\d+\s*(?:min(?:ute)?s?|hrs?|hours?)\s*(?:walk(?:ing)?|driv(?:e|ing)|away|transit)\b|\b\d(?:\.\d)?\s*(?:\/\s*5|out\s+of\s+5|stars?)\b|\b\d{1,3}%\s*(?:rating|positive)\b|\b\d+\s+reviews?\b/iu
 const productCodeLinePattern = /\b(?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z])[A-Z0-9]{6,16}\b/u
 
+function joinSentences(parts: readonly string[]): string {
+  return parts
+    .map((part) => part.trim())
+    .filter((part) => part !== "")
+    .reduce((acc, part) => (acc === "" ? part : /[.!?]$/u.test(acc) ? `${acc} ${part}` : `${acc}. ${part}`), "")
+}
+
 function cleanText(text: string | null | undefined, maxLength: number): string {
   if (!text) return ""
-  const collapsed = text.normalize("NFC").replace(/[\p{Cc}\p{Cf}]/gu, " ").replace(/\s+/gu, " ").trim()
-  const redacted = withhold({ text: collapsed, passwords: [] })
+  const lineSafe = text
+    .normalize("NFC")
+    .replace(/\r\n?/gu, "\n")
+    .replace(/[^\S\n]+/gu, " ")
+    .replace(/[\p{Cc}\p{Cf}]/gu, (ch) => (ch === "\n" ? "\n" : " "))
+  const redacted = joinSentences(withhold({ text: lineSafe, passwords: [] }).split("\n"))
   return redacted.length > maxLength ? redacted.slice(0, maxLength - 1) + "…" : redacted
 }
 
@@ -151,6 +167,12 @@ export function isSelectableControl(element: PageElement): boolean {
   const role = (element.role ?? "").toLowerCase()
   return element.tag === "select" || role === "combobox" || role === "listbox" || role === "option" ||
     type === "date" || (element.options?.length ?? 0) > 0
+}
+
+/** @throws {never} */
+export function isRadioControl(element: PageElement | undefined): boolean {
+  if (element === undefined || element.scrollOnly === true) return false
+  return (element.type ?? "").toLowerCase() === "radio" || (element.role ?? "").toLowerCase() === "radio"
 }
 
 /** @throws {never} */
@@ -227,6 +249,7 @@ export function incompatibleOperationReason(
   element: PageElement | undefined,
   targetId: string,
   requestedValue?: string,
+  requestedOption?: string,
 ): string | undefined {
   if (element === undefined) return undefined
   const role = controlRoleLabel(element)
@@ -247,6 +270,14 @@ export function incompatibleOperationReason(
     if (desired !== "" && current === desired) {
       return `Input [${targetId}] already contains “${cleanText(desired, 64)}” — do not fill it again; click the Search, Submit, or Next button instead.`
     }
+  }
+  if (operation === "select" && isRadioControl(element)) {
+    const req = normalizeOptionText(requestedOption ?? requestedValue ?? "")
+    const normLabel = normalizeOptionText(label)
+    if (req !== "" && normLabel !== "" && !normLabel.includes(req) && !req.includes(normLabel)) {
+      return `Control [${targetId}] is radio option “${label}”, not “${cleanText(requestedOption ?? requestedValue, 64)}” — click the matching radio button from Visible controls.`
+    }
+    return undefined
   }
   if (operation === "select" && !isSelectableControl(element)) {
     return `Control [${targetId}] is a ${role}, not a selectable dropdown — use click or choose a select control from Visible controls.`
@@ -500,9 +531,9 @@ function extractMissingPageDetails(
     if (seen.has(lower) || existing.includes(lower)) continue
     seen.add(lower)
     picked.push(cleaned)
-    if (picked.join(" · ").length >= maxLength) break
+    if (joinSentences(picked).length >= maxLength) break
   }
-  return cleanText(picked.join(" · "), maxLength)
+  return cleanText(picked.join("\n"), maxLength)
 }
 
 function collectStructuredRegions(result: LinkObservation["result"]): {
@@ -534,12 +565,12 @@ function collectStructuredRegions(result: LinkObservation["result"]): {
       upstreamWarnings.push(label ? `${dp.kind}: ${label}` : dp.kind)
     }
     for (const card of (sr.cards ?? []).slice(0, 8)) {
-      const text = cleanText((card.textLines ?? []).join(" · "), 320)
+      const text = cleanText((card.textLines ?? []).join("\n"), 320)
       const heading = cleanText(card.heading, 80)
       addRegion(heading, text, toFlags(card.darkPatterns, text))
     }
     for (const table of (sr.tables ?? []).slice(0, 4)) {
-      const rows = (table.rows ?? []).slice(0, 6).map((row) => row.cells.join(" | ")).join("; ")
+      const rows = (table.rows ?? []).slice(0, 6).map((row) => row.cells.join(" | ")).join("\n")
       const text = cleanText(rows || (table.columns ?? []).join(" | "), 320)
       const heading = cleanText(table.caption ?? table.heading, 80)
       addRegion(heading || "Table", text, toFlags(undefined, text))
@@ -558,7 +589,7 @@ function collectStructuredRegions(result: LinkObservation["result"]): {
   })) ?? []
   for (const region of fallbackRegions.slice(0, 12)) {
     if (regions.length >= 12) break
-    const text = cleanText(region.fragments.join(" · "), 320)
+    const text = cleanText(region.fragments.join("\n"), 320)
     const heading = cleanText(region.heading ?? region.label, 80)
     addRegion(heading, text, toFlags(region.darkPatternFlags, text))
   }
@@ -725,7 +756,7 @@ export function formatRedactedPageLines(summary: RedactedPageSummary): readonly 
     lines.push(`Caution flags: ${summary.darkPatternWarnings.slice(0, 6).join("; ")}.`)
   }
   if (summary.regions.length > 0) {
-    const regionText = summary.regions.slice(0, MAX_REDACTED_REGIONS).map((r) => `${r.heading ? `${r.heading}: ` : ""}${r.text}`).join(" | ")
+    const regionText = joinSentences(summary.regions.slice(0, MAX_REDACTED_REGIONS).map((r) => `${r.heading ? `${r.heading}: ` : ""}${r.text}`))
     lines.push(`Visible page summary: ${regionText}.`)
   }
   if (summary.controls.length > 0) {
@@ -738,6 +769,25 @@ export function formatRedactedPageLines(summary: RedactedPageSummary): readonly 
     lines.push(`Visible controls: ${listed.join("; ")}.`)
   }
   return lines
+}
+
+/** @throws {never} */
+export function extractKeyPageDetails(summary: RedactedPageSummary): readonly string[] {
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const region of summary.regions) {
+    for (const raw of region.text.split(/(?<=[.!?])\s+|[\r\n]+/u)) {
+      const piece = raw.trim()
+      if (piece.length < 4 || piece.length > 180) continue
+      if (!keyDetailLinePattern.test(piece) && !productCodeLinePattern.test(piece)) continue
+      const key = piece.toLowerCase()
+      if (seen.has(key)) continue
+      seen.add(key)
+      out.push(piece)
+      if (out.length >= 6) return out
+    }
+  }
+  return out
 }
 
 /** @throws {never} */

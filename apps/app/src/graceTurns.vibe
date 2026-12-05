@@ -158,7 +158,8 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
     // spec/app/workspace.md, "Her yes to Grace's help on a website lets Grace read it until that task ends or she closes Grace"
     if (try openingOffers.answer(words, token, source.origin, authority)) return
     const shown = render(try look(), try Clock.currentTimeMillis, { notDone: [], unread: [] }, [], try managed.guidedSelection())
-    const prompt = words !== undefined ? `${personSays} ${JSON.stringify([...earlier, words].join("\n"))}` : page !== undefined ? `${page}\n${hostStarted}` : `${help}\n${helpAsked}`
+    const safeWords = words === undefined ? undefined : (try Effect.orDie(Effect.try(() => withhold({ text: words, passwords: [] }))))
+    const prompt = safeWords !== undefined ? `${personSays} ${JSON.stringify([...earlier, safeWords].join("\n"))}` : page !== undefined ? `${page}\n${hostStarted}` : `${help}\n${helpAsked}`
     const { text } = try Effect.orDie(Effect.try(() => turnText([tabletShows, ...shown.text.split("\n")], prompt, agentTextLimit)))
     effect {
       const current = try Ref.get(opened)
