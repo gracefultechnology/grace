@@ -217,17 +217,26 @@ jobs:
     name: HIPAA Enclave Compliance Check
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    environment: turbo-cache-read
+    env:
+      TURBO_TELEMETRY_DISABLED: "1"
+      TURBO_API: https://vibestack-turbo-cache.shawmakesmagic.workers.dev
+      TURBO_TEAM: vibestack
+      TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
+      TURBO_CACHE: ${{ secrets.TURBO_TOKEN != '' && 'local:rw,remote:r' || 'local:rw' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
           submodules: true
 
-      - uses: ./.github/actions/setup
+      - id: setup
+        uses: ./.github/actions/setup
         with:
           job: enclave-check
           verification: "false"
           cache-verification: "false"
+          skip-prepare: "true"
 
       - name: Build enclave packages
         shell: bash
