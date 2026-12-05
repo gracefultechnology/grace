@@ -1700,7 +1700,11 @@ it('Follow one reviewed plan across apps (spec/app/workspace.md, "Story: Follow 
     .replace("</dl>", '</dl><p><a href="/archive">Previous statements</a></p></section>')
     .replace("<dt>New Balance</dt><dd>$1,284.56</dd>", '<dt>Current balance</dt><dd>$1,301.12</dd><dt>Last statement balance</dt><dd id="balance">$1,284<sup>56</sup></dd>')
     .replace("<dt>Previous Balance</dt><dd>$1,102.13</dd>", "<dt>Previous Balance</dt><dd>$1,102.13</dd><dt>Pending charges</dt><dd>$16.56</dd><dt>Available credit</dt><dd>$3,698.88</dd>")) };
-  const counting = { id: "countdown-statement", frame: await pinnedPage("countdown", origin + "/statement", (html) => html.replace(/<script>[\s\S]*<\/script>/u, "")) };
+  const counting = { id: "countdown-statement", frame: await pinnedPage("countdown", origin + "/statement", (html) => {
+    const parsed = new DOMParser().parseFromString(html, "text/html");
+    for (const node of parsed.querySelectorAll("script")) node.remove();
+    return `<!doctype html>${parsed.documentElement.outerHTML}`;
+  }) };
   const billing = { id: "account-app", frame: await pinnedPage("app", origin + "/account", (html) => html
     .replace('<main id="view"></main>', '<div id="root"><header><h1>Riverside Power</h1></header><div id="view"></div><main><p>Questions? Call us any time.</p></main></div>')
     .replace("<h1>Usage</h1>", "<h1>Today's usage</h1><p>Updated <span id='clock'>10:41:07</span></p>")) };
