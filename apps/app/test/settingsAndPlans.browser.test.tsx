@@ -1,4 +1,4 @@
-// spec/app/preferences.md, "Night dimming and sound samples use the current preference without rewriting it"; spec/app/files.md, "Story: Find and open something I saved"; spec/app/setup.md, "Story: Approve a password backup on my phone"; spec/app/workspace.md, "Story: Follow one reviewed plan across apps"
+// spec/app/preferences.md, "Night dimming and sound samples use the current preference without rewriting it"; spec/app/files.md, "Story: Find and open something I saved"; spec/app/setup.md, "Story: Approve a password backup in my browser"; spec/app/workspace.md, "Story: Follow one reviewed plan across apps"
 import { sentBy } from "../src/actors.auth.vibe";
 import { Effect, Latch, Layer, ManagedRuntime, Option, Schema } from "effect";
 import { TestClock } from "effect/testing";
