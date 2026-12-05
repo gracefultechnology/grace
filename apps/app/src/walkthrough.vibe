@@ -36,7 +36,7 @@ import { withhold } from "./private.ts"
 import { recordWorkspaceReceipt } from "./receipts.vibe"
 import { desktopHost } from "./surfacePlugin.ts"
 import {
-  extractKeyPageDetails, incompatibleOperationReason, isRadioControl, resolveSelectOption, sameSiteOrigin, splitInlineFieldLabels, summarizeRedactedPage,
+  extractKeyPageDetails, formatAmbiguousTargetReason, incompatibleOperationReason, isRadioControl, resolveSelectOption, resolveWalkthroughTarget, sameSiteOrigin, splitInlineFieldLabels, summarizeRedactedPage,
   type NotedPageDetail, type RedactedPageSummary, type WalkthroughStepOperation, type WalkthroughTaskKind, type WalkthroughTrajectoryEntry
 } from "./walkthrough.schema.ts"
 
@@ -873,6 +873,22 @@ function missingTargetOutcome(
   return { kind: "NotFound", target: resolvedId, reason: "Target not found on the current page; choose an exact id from Visible controls." }
 }
 
+effect function refuseStep(
+  deps: WalkthroughDeps,
+  baseTrace: StepTraceBase,
+  startedAt: number,
+  reason: string,
+): WalkthroughStepOutcome!! {
+  try recordTrace(deps, {
+    ...baseTrace,
+    gateVerdict: "refused",
+    readbackVerified: false,
+    reason,
+    latencyMs: Math.max(0, (try Clock.currentTimeMillis) - startedAt),
+  })
+  return { kind: "Refused", reason }
+}
+
 effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughRequest): WalkthroughStepOutcome!! {
   const startedAt = try Clock.currentTimeMillis
   let w0 = try ensureCompactAndReady(deps)
@@ -896,15 +912,14 @@ effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughReque
     return { kind: "BlockedOrigin", origin: current.origin }
   }
   const requestedTarget = normalizeTargetRef(request.target)
-  let targetControl = current.controls.find((item) => item.id === requestedTarget) ??
-    current.controls.find((item) => item.label.toLowerCase() === requestedTarget.toLowerCase())
-  let resolvedId = targetControl?.id ?? requestedTarget
+  const initialMatch = resolveWalkthroughTarget(current.controls, requestedTarget)
+  let resolvedId = initialMatch.kind === "matched" ? initialMatch.control.id : requestedTarget
   const synced = try resyncObservedExecution(deps, w0, current, resolvedId)
   w0 = synced.workspace
   current = synced.summary
   if (synced.raw !== undefined) raw = synced.raw
-  targetControl = current.controls.find((item) => item.id === requestedTarget) ??
-    current.controls.find((item) => item.label.toLowerCase() === requestedTarget.toLowerCase())
+  const finalMatch = resolveWalkthroughTarget(current.controls, requestedTarget)
+  const targetControl = finalMatch.kind === "matched" ? finalMatch.control : undefined
   resolvedId = targetControl?.id ?? requestedTarget
   const targetInfo = current.targets.find((item) => item.id === resolvedId)
   const consequence = targetInfo?.consequence ?? "Routine"
@@ -921,6 +936,9 @@ effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughReque
     targetRef: resolvedId,
     ...(targetControl?.label ? { targetLabel: targetControl.label } : {}),
     consequence,
+  }
+  if (finalMatch.kind === "ambiguous") {
+    return try refuseStep(deps, baseTrace, startedAt, formatAmbiguousTargetReason(finalMatch.label, finalMatch.candidates))
   }
   if (targetInfo === undefined) {
     const missing = missingTargetOutcome(request, requestedTarget, resolvedId, current)
@@ -967,14 +985,7 @@ effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughReque
   const element = scrollFallback ?? raw.result.elements.find((item) => item.id === resolvedId)
   const mismatch = incompatibleOperationReason(request.operation, element, resolvedId, request.value, request.option, { currentUrl: current.url, priorSteps: history })
   if (mismatch !== undefined) {
-    try recordTrace(deps, {
-      ...baseTrace,
-      gateVerdict: "refused",
-      readbackVerified: false,
-      reason: mismatch,
-      latencyMs: Math.max(0, (try Clock.currentTimeMillis) - startedAt),
-    })
-    return { kind: "Refused", reason: mismatch }
+    return try refuseStep(deps, baseTrace, startedAt, mismatch)
   }
   let normalizedRequest: StepWalkthroughRequest = request.operation === "select" && isRadioControl(element)
     ? { ...request, operation: "click" }
@@ -984,14 +995,7 @@ effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughReque
     const optionMatch = resolveSelectOption(requestedChoice, element)
     if (optionMatch?.kind === "none") {
       const optionReason = `Option "${requestedChoice}" did not uniquely match [${resolvedId}]; choose one exact option from: ${optionMatch.available.join(", ")}.`
-      try recordTrace(deps, {
-        ...baseTrace,
-        gateVerdict: "refused",
-        readbackVerified: false,
-        reason: optionReason,
-        latencyMs: Math.max(0, (try Clock.currentTimeMillis) - startedAt),
-      })
-      return { kind: "Refused", reason: optionReason }
+      return try refuseStep(deps, baseTrace, startedAt, optionReason)
     }
     if (optionMatch?.kind === "matched") {
       normalizedRequest = { ...request, option: optionMatch.label }

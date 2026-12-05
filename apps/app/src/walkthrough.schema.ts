@@ -844,6 +844,37 @@ export function extractKeyPageDetails(summary: RedactedPageSummary): readonly st
   return out
 }
 
+type ResolvedWalkthroughTarget =
+  | { readonly kind: "matched"; readonly control: RedactedControl }
+  | { readonly kind: "ambiguous"; readonly label: string; readonly candidates: readonly RedactedControl[] }
+  | { readonly kind: "missing"; readonly normalized: string }
+
+/** @throws {never} */
+export function resolveWalkthroughTarget(
+  controls: readonly RedactedControl[],
+  rawTarget: string,
+): ResolvedWalkthroughTarget {
+  const normalized = rawTarget.trim().replace(/^\[(.+)\]$/u, "$1")
+  const byId = controls.find((item) => item.id === normalized)
+  if (byId !== undefined) return { kind: "matched", control: byId }
+  const lowered = normalized.toLowerCase()
+  const labelMatches = controls.filter((item) => item.label.toLowerCase() === lowered)
+  if (labelMatches.length === 1) return { kind: "matched", control: labelMatches[0] }
+  if (labelMatches.length > 1) return { kind: "ambiguous", label: normalized, candidates: labelMatches }
+  return { kind: "missing", normalized }
+}
+
+/** @throws {never} */
+export function formatAmbiguousTargetReason(label: string, candidates: readonly RedactedControl[]): string {
+  const ids = candidates
+    .map((item) => {
+      const context = item.heading || item.group
+      return context ? `[${item.id}] (${context})` : `[${item.id}]`
+    })
+    .join(", ")
+  return `Multiple controls share the label “${label}” (${ids}); pass the exact numeric control id from Visible controls.`
+}
+
 /** @throws {never} */
 export function walkthroughStepPayload(action: {
   readonly operation: WalkthroughStepOperation

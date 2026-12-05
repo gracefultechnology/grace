@@ -26,7 +26,7 @@ import { Mail } from "./mail.vibe"
 import type { Remind } from "./reply.schema.ts"
 import { dayNumber } from "./schedule.ts"
 import { isBlockedLoopbackNavigation } from "./openOffer.ts"
-import { findUncheckedAuthorizationCheckbox, isRoutineProgressLabel, sameSiteOrigin, walkthroughStepPayload } from "./walkthrough.schema.ts"
+import { findUncheckedAuthorizationCheckbox, formatAmbiguousTargetReason, isRoutineProgressLabel, resolveWalkthroughTarget, sameSiteOrigin, walkthroughStepPayload } from "./walkthrough.schema.ts"
 import { buildWalkthroughReview, Walkthrough, type WalkthroughStepOutcome } from "./walkthrough.vibe"
 
 type Planned = { readonly commands: readonly AgentAction[]; readonly showsEmail: boolean }
@@ -340,10 +340,12 @@ effect function performWalkthroughAction(
       try ensureWalkthrough(guide, s, owner, words)
       const latest = try workspace.get()
       const summaryPage = (try guide.currentSummary()) ?? (try guide.observe())
-      const normalizedTarget = action.target.trim().replace(/^\[(.+)\]$/u, "$1")
-      const matchedControl = summaryPage?.controls.find((item) => item.id === normalizedTarget) ??
-        summaryPage?.controls.find((item) => item.label.toLowerCase() === normalizedTarget.toLowerCase())
-      const resolvedId = matchedControl?.id ?? normalizedTarget
+      const resolved = resolveWalkthroughTarget(summaryPage?.controls ?? [], action.target)
+      if (resolved.kind === "ambiguous") {
+        return { outcome: "OwnerRefused", detail: formatAmbiguousTargetReason(resolved.label, resolved.candidates) }
+      }
+      const matchedControl = resolved.kind === "matched" ? resolved.control : undefined
+      const resolvedId = resolved.kind === "matched" ? resolved.control.id : resolved.normalized
       const targetInfo = summaryPage?.targets.find((item) => item.id === resolvedId)
       if (targetInfo === undefined) {
         return { outcome: "NotFound", detail: "Target not found on the current page; choose an exact id from Visible controls before staging a commitment." }

@@ -10,7 +10,7 @@ import { canApproveCommitment, canReceiveProgress, machine as workspaceMachine, 
 import { NativePage } from "../src/nativePage.vibe"
 import { LinkObservation, Url, type PageActionCommand } from "../src/nativePage.schema.ts"
 import { buildWalkthroughReview, Walkthrough, walkthrough } from "../src/walkthrough.vibe"
-import { findUncheckedAuthorizationCheckbox, formatRedactedPageLines, incompatibleOperationReason, splitInlineFieldLabels, summarizeRedactedPage } from "../src/walkthrough.schema.ts"
+import { findUncheckedAuthorizationCheckbox, formatAmbiguousTargetReason, formatRedactedPageLines, incompatibleOperationReason, resolveWalkthroughTarget, splitInlineFieldLabels, summarizeRedactedPage } from "../src/walkthrough.schema.ts"
 import { sameSiteOrigin } from "../src/origin.ts"
 import { isBlockedLoopbackNavigation, opensWebsite, resolveOpeningActions } from "../src/openOffer.ts"
 import { routineWalkthroughGuideDetail } from "../src/actions.vibe"
@@ -1120,6 +1120,8 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
   let duplicateFillKind = ""
   let clickScrollKind = ""
   let selectLinkKind = ""
+  let ambiguousLabelRefused = false
+  let ambiguousHeadingReason = false
   let phaseAfterRefusals = ""
   let executedBeforeClick = -1
   let blocksRemoteNav = false
@@ -1190,6 +1192,21 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
     duplicateFillKind = (try guide.step({ operation: "fill", target: "e-search-box", value: "Tide PODS" })).kind
     clickScrollKind = (try guide.step({ operation: "click", target: "e-scroll" })).kind
     selectLinkKind = (try guide.step({ operation: "select", target: "e-pay-link", option: "Checking" })).kind
+    const ambiguousClick = try guide.step({ operation: "click", target: "Apply Sort" })
+    ambiguousLabelRefused = ambiguousClick.kind === "Refused" &&
+      ambiguousClick.reason.includes("[e-apply-sort]") &&
+      ambiguousClick.reason.includes("[e-apply-sort-commit]") &&
+      ambiguousClick.reason.includes("pass the exact numeric control id")
+    const dupControls = [
+      { id: "14", tag: "input", role: "textbox", label: "Payment amount", group: "", heading: "Utility A", state: "", consequence: "Routine" as const, inReach: true, darkPatterns: [], options: [] },
+      { id: "27", tag: "input", role: "textbox", label: "Payment amount", group: "", heading: "Utility B", state: "", consequence: "Routine" as const, inReach: true, darkPatterns: [], options: [] },
+    ]
+    const dupRes = resolveWalkthroughTarget(dupControls, "Payment amount")
+    const exactRes = resolveWalkthroughTarget(dupControls, "27")
+    ambiguousHeadingReason = dupRes.kind === "ambiguous" &&
+      exactRes.kind === "matched" &&
+      exactRes.control.id === "27" &&
+      formatAmbiguousTargetReason(dupRes.label, dupRes.candidates).includes("[14] (Utility A), [27] (Utility B)")
     phaseAfterRefusals = (try desk.get()).execution.phase
     executedBeforeClick = executed.length
 
@@ -1426,6 +1443,8 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
     duplicateFillKind,
     clickScrollKind,
     selectLinkKind,
+    ambiguousLabelRefused,
+    ambiguousHeadingReason,
     phaseAfterRefusals,
     executedBeforeClick,
     phantomStageRejected,
@@ -1510,6 +1529,8 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
     duplicateFillKind: "Refused",
     clickScrollKind: "Refused",
     selectLinkKind: "Refused",
+    ambiguousLabelRefused: true,
+    ambiguousHeadingReason: true,
     phaseAfterRefusals: "Observed",
     executedBeforeClick: 0,
     phantomStageRejected: true,
