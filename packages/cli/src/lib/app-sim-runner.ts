@@ -1046,7 +1046,7 @@ async function captureEmailOtpViaGraceEmail(args: {
   return code;
 }
 
-async function completeOAuthInFrame(args: {
+type FrameAuthHandoffArgs = {
   readonly page: PlaywrightFullPage;
   readonly frame: HumanFrameLike;
   readonly agentInputs: Record<string, unknown>;
@@ -1054,7 +1054,9 @@ async function completeOAuthInFrame(args: {
   readonly dwellMs: number;
   readonly recorder?: WallClockVideoRecorder;
   readonly onUserMutatedPage: () => void;
-}): Promise<boolean> {
+};
+
+async function completeOAuthInFrame(args: FrameAuthHandoffArgs): Promise<boolean> {
   const { page, frame, agentInputs, humanMode, dwellMs, recorder, onUserMutatedPage } = args;
   const persona = isRecord(agentInputs.persona) ? agentInputs.persona : {};
   const googleCreds = isRecord(persona.googleCredentials) ? persona.googleCredentials : {};
@@ -1268,10 +1270,38 @@ async function clickVisibleResumeOrFollowUp(args: {
   });
 }
 
-async function respondToVisibleGracePrompt(args: {
+async function tryGoogleOAuthSignIn(args: FrameAuthHandoffArgs): Promise<boolean> {
+  if (/\/(?:oauth|authorize|signin\/chooser|consent)\b/iu.test(args.frame.url())) return false;
+  const clicked = await clickFirstVisibleLabelInFrame({
+    page: args.page,
+    frame: args.frame,
+    labels: ["Continue with Google", "Sign in with Google", "Log in with Google"],
+    humanMode: args.humanMode,
+    dwellTargetMs: 900,
+    dwellMs: args.dwellMs,
+    ...(args.recorder ? { recorder: args.recorder } : {}),
+    onUserMutatedPage: args.onUserMutatedPage,
+  });
+  if (!clicked) return false;
+  if (args.frame.waitForLoadState) {
+    await args.frame.waitForLoadState("domcontentloaded", { timeout: 6_000 }).catch(() => undefined);
+  }
+  await args.page.waitForTimeout(500);
+  await completeOAuthInFrame({
+    page: args.page,
+    frame: args.frame,
+    agentInputs: args.agentInputs,
+    humanMode: args.humanMode,
+    dwellMs: args.dwellMs,
+    ...(args.recorder ? { recorder: args.recorder } : {}),
+    onUserMutatedPage: args.onUserMutatedPage,
+  });
+  return true;
+}
+
+type PromptResponseBaseArgs = {
   readonly page: PlaywrightFullPage;
   readonly host: AppSimHost;
-  readonly prompt: Exclude<VisibleGracePrompt, { readonly kind: "captcha_halt" } | { readonly kind: "completed" }>;
   readonly dwellMs: number;
   readonly humanMode: boolean;
   readonly goal: string;
@@ -1282,13 +1312,178 @@ async function respondToVisibleGracePrompt(args: {
   readonly onEmailOtpRead: () => void;
   readonly agentInputs?: Record<string, unknown>;
   readonly fixtureFilePath?: string;
-}): Promise<{
+};
+
+async function handlePrivateHandoffPrompt(
+  args: PromptResponseBaseArgs & {
+    readonly prompt: Extract<VisibleGracePrompt, { readonly kind: "private_handoff" }>;
+  },
+): Promise<{
+  readonly approvalsDelta: number;
+  readonly commitsDelta: number;
+  readonly handoffsDelta: number;
+}> {
+  const { page, host, prompt, dwellMs, humanMode, goal, recorder, stateCapture, onUserMutatedPage, onSecretUsed, onEmailOtpRead, agentInputs, fixtureFilePath } = args;
+  await humanDwell(page, recorder, scaledDwellMs(1800, dwellMs));
+  const childFrames = page.frames().filter((f) => f !== page.mainFrame() && f.url() && f.url() !== "about:blank");
+  let mfaActed = false;
+  if (agentInputs) {
+    if (prompt.handoffKind === "oauth") {
+      for (const childFrame of childFrames) {
+        if (await completeOAuthInFrame({ page, frame: childFrame, agentInputs, humanMode, dwellMs, ...(recorder ? { recorder } : {}), onUserMutatedPage })) break;
+      }
+    } else if (prompt.handoffKind === "mfa" || prompt.handoffKind === "otp") {
+      for (const childFrame of childFrames) {
+        if (
+          await completeMfaInFrame({
+            page,
+            frame: childFrame,
+            goal,
+            graceText: prompt.graceText,
+            agentInputs,
+            humanMode,
+            dwellMs,
+            ...(recorder ? { recorder } : {}),
+            ...(stateCapture ? { stateCapture } : {}),
+            onUserMutatedPage,
+            ...(onSecretUsed ? { onSecretUsed } : {}),
+            onEmailOtpRead,
+          })
+        ) {
+          mfaActed = true;
+          break;
+        }
+      }
+    } else {
+      let filledAny = false;
+      const prefersGoogleSignIn =
+        prompt.handoffKind === "password" && /\b(?:using|with|via)\s+google\b/iu.test(goal);
+      if (prefersGoogleSignIn) {
+        for (const childFrame of childFrames) {
+          if (
+            await tryGoogleOAuthSignIn({
+              page,
+              frame: childFrame,
+              agentInputs,
+              humanMode,
+              dwellMs,
+              ...(recorder ? { recorder } : {}),
+              onUserMutatedPage,
+            })
+          ) {
+            filledAny = true;
+            break;
+          }
+        }
+      }
+      for (const childFrame of filledAny ? [] : childFrames) {
+        const vaultCred = host.findVaultCredential(childFrame.url());
+        const filled = await completePrivateEntryWithKeyboard({
+          page,
+          target: childFrame,
+          url: childFrame.url(),
+          agentInputs,
+          inEmbeddedIframe: true,
+          humanMode,
+          dwellMs,
+          ...(vaultCred ? { vaultCred } : {}),
+          ...(fixtureFilePath ? { sampleFilePath: fixtureFilePath } : {}),
+          ...(recorder ? { recorder } : {}),
+          ...(onSecretUsed ? { onSecretUsed } : {}),
+          onReadEmailOtp: () =>
+            captureEmailOtpViaGraceEmail({
+              page,
+              humanMode,
+              dwellMs,
+              ...(recorder ? { recorder } : {}),
+              ...(stateCapture ? { stateCapture } : {}),
+              onEmailOtpRead,
+            }),
+        });
+        if (filled) {
+          filledAny = true;
+          onUserMutatedPage();
+          if (prompt.handoffKind === "card") {
+            await clickFirstVisibleLabelInFrame({
+              page,
+              frame: childFrame,
+              labels: [
+                "Add/Change payment method",
+                "Update payment method",
+                "Save payment method",
+                "Save card",
+                "Add payment method",
+              ],
+              humanMode,
+              dwellTargetMs: 700,
+              dwellMs,
+              ...(recorder ? { recorder } : {}),
+              onUserMutatedPage,
+            });
+          }
+          if (childFrame.waitForLoadState) {
+            await childFrame.waitForLoadState("domcontentloaded", { timeout: 5_000 }).catch(() => undefined);
+          }
+          await humanDwell(page, recorder, scaledDwellMs(800, dwellMs));
+          break;
+        }
+      }
+      if (!filledAny && (prompt.handoffKind === "bank" || prompt.handoffKind === "card")) {
+        for (const childFrame of childFrames) {
+          const clickedNext = await clickFirstVisibleLabelInFrame({
+            page,
+            frame: childFrame,
+            labels: ["Continue", "Next", "Review payment", "Review"],
+            humanMode,
+            dwellTargetMs: 700,
+            dwellMs,
+            ...(recorder ? { recorder } : {}),
+            onUserMutatedPage,
+          });
+          if (clickedNext) break;
+        }
+      }
+    }
+  }
+  if ((prompt.handoffKind === "mfa" || prompt.handoffKind === "otp") && !mfaActed) {
+    await sendGraceChatMessage({
+      page,
+      text: "I didn't see the verification control or code input on the screen yet — please check what is showing and tell me what to tap.",
+      humanMode,
+      charDelayMs: 35,
+      dwellMs,
+      ...(recorder ? { recorder } : {}),
+    });
+    return { approvalsDelta: 0, commitsDelta: 0, handoffsDelta: 0 };
+  }
+  const doneMsg =
+    prompt.handoffKind === "account_lookup" || prompt.handoffKind === "bank" || prompt.handoffKind === "card"
+      ? "I entered those details privately on the website, please continue."
+      : prompt.handoffKind === "mfa" || prompt.handoffKind === "otp"
+        ? "I completed the verification on the website, please continue."
+        : "I finished signing in, please continue.";
+  await clickVisibleResumeOrFollowUp({
+    page,
+    ...(prompt.resumeButton ? { preferredChipLabel: prompt.resumeButton } : {}),
+    fallbackReply: doneMsg,
+    humanMode,
+    dwellMs,
+    ...(recorder ? { recorder } : {}),
+  });
+  return { approvalsDelta: 0, commitsDelta: 0, handoffsDelta: 1 };
+}
+
+async function respondToVisibleGracePrompt(
+  args: PromptResponseBaseArgs & {
+    readonly prompt: Exclude<VisibleGracePrompt, { readonly kind: "captcha_halt" } | { readonly kind: "completed" }>;
+  },
+): Promise<{
   readonly approvalsDelta: number;
   readonly commitsDelta: number;
   readonly handoffsDelta: number;
   readonly rejectedReason?: string;
 }> {
-  const { page, host, prompt, dwellMs, humanMode, goal, recorder, stateCapture, onUserMutatedPage, onSecretUsed, onEmailOtpRead, agentInputs, fixtureFilePath } = args;
+  const { page, prompt, dwellMs, humanMode, goal, recorder, onUserMutatedPage } = args;
   if (prompt.kind === "website_request") {
     await humanDwell(page, recorder, scaledDwellMs(1800, dwellMs));
     const dialogBtn = page
@@ -1368,115 +1563,7 @@ async function respondToVisibleGracePrompt(args: {
   }
 
   if (prompt.kind === "private_handoff") {
-    await humanDwell(page, recorder, scaledDwellMs(1800, dwellMs));
-    const childFrames = page.frames().filter((f) => f !== page.mainFrame() && f.url() && f.url() !== "about:blank");
-    let mfaActed = false;
-    if (agentInputs) {
-      if (prompt.handoffKind === "oauth") {
-        for (const childFrame of childFrames) {
-          if (await completeOAuthInFrame({ page, frame: childFrame, agentInputs, humanMode, dwellMs, ...(recorder ? { recorder } : {}), onUserMutatedPage })) break;
-        }
-      } else if (prompt.handoffKind === "mfa" || prompt.handoffKind === "otp") {
-        for (const childFrame of childFrames) {
-          if (
-            await completeMfaInFrame({
-              page,
-              frame: childFrame,
-              goal,
-              graceText: prompt.graceText,
-              agentInputs,
-              humanMode,
-              dwellMs,
-              ...(recorder ? { recorder } : {}),
-              ...(stateCapture ? { stateCapture } : {}),
-              onUserMutatedPage,
-              ...(onSecretUsed ? { onSecretUsed } : {}),
-              onEmailOtpRead,
-            })
-          ) {
-            mfaActed = true;
-            break;
-          }
-        }
-      } else {
-        let filledAny = false;
-        for (const childFrame of childFrames) {
-          const vaultCred = host.findVaultCredential(childFrame.url());
-          const filled = await completePrivateEntryWithKeyboard({
-            page,
-            target: childFrame,
-            url: childFrame.url(),
-            agentInputs,
-            inEmbeddedIframe: true,
-            humanMode,
-            dwellMs,
-            ...(vaultCred ? { vaultCred } : {}),
-            ...(fixtureFilePath ? { sampleFilePath: fixtureFilePath } : {}),
-            ...(recorder ? { recorder } : {}),
-            ...(onSecretUsed ? { onSecretUsed } : {}),
-            onReadEmailOtp: () =>
-              captureEmailOtpViaGraceEmail({
-                page,
-                humanMode,
-                dwellMs,
-                ...(recorder ? { recorder } : {}),
-                ...(stateCapture ? { stateCapture } : {}),
-                onEmailOtpRead,
-              }),
-          });
-          if (filled) {
-            filledAny = true;
-            onUserMutatedPage();
-            if (childFrame.waitForLoadState) {
-              await childFrame.waitForLoadState("domcontentloaded", { timeout: 5_000 }).catch(() => undefined);
-            }
-            await humanDwell(page, recorder, scaledDwellMs(800, dwellMs));
-            break;
-          }
-        }
-        if (!filledAny && (prompt.handoffKind === "bank" || prompt.handoffKind === "card")) {
-          for (const childFrame of childFrames) {
-            const clickedNext = await clickFirstVisibleLabelInFrame({
-              page,
-              frame: childFrame,
-              labels: ["Continue", "Next", "Review payment", "Review"],
-              humanMode,
-              dwellTargetMs: 700,
-              dwellMs,
-              ...(recorder ? { recorder } : {}),
-              onUserMutatedPage,
-            });
-            if (clickedNext) break;
-          }
-        }
-      }
-    }
-    if ((prompt.handoffKind === "mfa" || prompt.handoffKind === "otp") && !mfaActed) {
-      await sendGraceChatMessage({
-        page,
-        text: "I didn't see the verification control or code input on the screen yet — please check what is showing and tell me what to tap.",
-        humanMode,
-        charDelayMs: 35,
-        dwellMs,
-        ...(recorder ? { recorder } : {}),
-      });
-      return { approvalsDelta: 0, commitsDelta: 0, handoffsDelta: 0 };
-    }
-    const doneMsg =
-      prompt.handoffKind === "account_lookup" || prompt.handoffKind === "bank" || prompt.handoffKind === "card"
-        ? "I entered those details privately on the website, please continue."
-        : prompt.handoffKind === "mfa" || prompt.handoffKind === "otp"
-          ? "I completed the verification on the website, please continue."
-          : "I finished signing in, please continue.";
-    await clickVisibleResumeOrFollowUp({
-      page,
-      ...(prompt.resumeButton ? { preferredChipLabel: prompt.resumeButton } : {}),
-      fallbackReply: doneMsg,
-      humanMode,
-      dwellMs,
-      ...(recorder ? { recorder } : {}),
-    });
-    return { approvalsDelta: 0, commitsDelta: 0, handoffsDelta: 1 };
+    return handlePrivateHandoffPrompt({ ...args, prompt });
   }
 
   if (prompt.kind === "reply_action_chip") {
