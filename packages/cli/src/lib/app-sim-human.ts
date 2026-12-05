@@ -234,7 +234,8 @@ export async function locateInFrame(
       if (shouldScroll) el.scrollIntoView({ block: "center", inline: "center" });
       const rect = el.getBoundingClientRect();
       const inp = el.tagName === "INPUT" ? (el as HTMLInputElement) : null;
-      let pointX = inp ? rect.left + Math.min(rect.width * 0.35, 64) : rect.left + rect.width / 2;
+      const centerInp = inp !== null && (inp.type === "checkbox" || inp.type === "radio");
+      let pointX = inp && !centerInp ? rect.left + Math.min(rect.width * 0.35, 64) : rect.left + rect.width / 2;
       let pointY = rect.top + rect.height / 2;
       let win: Window | null = el.ownerDocument.defaultView;
       while (win) {
@@ -321,7 +322,7 @@ export async function locateInFrame(
         el.nodeType === 1 && visible(el) &&
         (el.tagName === "BUTTON" || el.tagName === "A" || el.tagName === "LABEL" ||
           (el.tagName === "INPUT" && clickInputTypes.has((el as HTMLInputElement).type)) || clickRoles.has(el.getAttribute("role") ?? "")));
-      const normText = (raw: string) => raw.toLowerCase().replace(/\s+/gu, " ").replace(/[.!?:]+$/u, "").trim();
+      const normText = (raw: string) => raw.toLowerCase().replace(/(\d),(?=\d{3}\b)/gu, "$1").replace(/\s+/gu, " ").replace(/[.!?:]+$/u, "").trim();
       const wantedNorm = normText(wanted);
       const norm = (el: HTMLElement) => normText(controlLabel(el));
       const hasWordPhrase = (haystack: string, needle: string): boolean => {
@@ -335,6 +336,7 @@ export async function locateInFrame(
         }
         return false;
       };
+      const topModal = all.filter((el): el is HTMLElement => el.nodeType === 1 && visible(el) && (el.getAttribute("role") === "alertdialog" || (el.getAttribute("role") === "dialog" && el.getAttribute("aria-modal") === "true") || (el.tagName === "DIALOG" && (el as HTMLDialogElement).open))).at(-1);
       if (/\b(?:box|input|field|textbox|search\s*bar)\b/iu.test(wantedNorm) && !/\bcheck\s*box\b/iu.test(wantedNorm)) {
         const fieldKey = wantedNorm.replace(/^(?:the\s+)?/u, "").replace(/\b(?:box|input|field|textbox|bar)\b/gu, "").trim();
         const textboxes = all.filter((el): el is HTMLElement => el.nodeType === 1 && visible(el) && ((el.tagName === "INPUT" && !nonTextTypes.has((el as HTMLInputElement).type.toLowerCase())) || el.tagName === "TEXTAREA" || el.getAttribute("role") === "textbox" || el.getAttribute("role") === "searchbox"));
@@ -343,25 +345,21 @@ export async function locateInFrame(
         if (/\b(?:input|field|textbox|search\s*bar)\b/iu.test(wantedNorm)) return null;
       }
       const wantedClean = wantedNorm.replace(/^(?:the\s+)/u, "").replace(/\s+(?:link|button|tab|option|check\s*box|box|toggle|switch)$/u, "").trim() || wantedNorm;
-      let match =
-        clickables.find((el) => norm(el) === wantedClean) ??
-        clickables.find((el) => hasWordPhrase(norm(el), wantedClean)) ??
-        clickables.find((el) => { const n = norm(el); return n.length >= 6 && hasWordPhrase(wantedClean, n); }) ??
-        all.find((el): el is HTMLElement => el.nodeType === 1 && el.tagName.includes("-") && visible(el) && normText(el.textContent || "") === wantedClean);
-      if (!match) {
-        const stop = new Set(["the", "a", "an", "to", "for", "of", "on", "in", "it", "my", "your", "this", "that", "is", "are", "and", "or", "with"]);
-        const toks = wantedClean.split(/[^a-z0-9]+/u).filter((t) => t.length >= 2 && !stop.has(t));
-        if (toks.length >= 2) {
-          match = clickables.find((el) => (el.tagName === "LABEL" || (el.tagName === "INPUT" && ((el as HTMLInputElement).type === "checkbox" || (el as HTMLInputElement).type === "radio")) || /^(?:checkbox|radio|switch)$/u.test(el.getAttribute("role") ?? "")) && toks.every((t) => hasWordPhrase(norm(el), t)));
+      const stop = new Set(["the", "a", "an", "to", "for", "of", "on", "in", "it", "my", "your", "this", "that", "is", "are", "and", "or", "with"]);
+      const toks = wantedClean.split(/[^a-z0-9]+/u).filter((t) => t.length >= 2 && !stop.has(t));
+      const matchInPool = (pool: readonly HTMLElement[]): HTMLElement | undefined => {
+        let hit = pool.find((el) => norm(el) === wantedClean) ?? pool.find((el) => hasWordPhrase(norm(el), wantedClean)) ?? pool.find((el) => { const n = norm(el); return n.length >= 6 && hasWordPhrase(wantedClean, n); });
+        if (!hit && toks.length >= 2) hit = pool.find((el) => (el.tagName === "LABEL" || (el.tagName === "INPUT" && ((el as HTMLInputElement).type === "checkbox" || (el as HTMLInputElement).type === "radio")) || /^(?:checkbox|radio|switch)$/u.test(el.getAttribute("role") ?? "")) && toks.every((t) => hasWordPhrase(norm(el), t)));
+        if (!hit && /\b(?:check\s*box|box|authorize|authorization|agree|terms|consent|acknowledge|certify|attest)\b/iu.test(wantedNorm)) {
+          const darkBoxRe = /\b(?:auto\s*-?\s*pay|subscribe|marketing|promotional|newsletter|upgrade|protection|roadside|umbrella|green\s+energy|express)\b/iu;
+          const safeUnchecked = pool.filter((el): el is HTMLInputElement => el.tagName === "INPUT" && (el as HTMLInputElement).type === "checkbox" && !(el as HTMLInputElement).checked && !(el as HTMLInputElement).disabled && (!darkBoxRe.test(norm(el)) || darkBoxRe.test(wantedNorm)));
+          const reqBoxes = safeUnchecked.filter((el) => el.required);
+          hit = safeUnchecked.find((el) => /\b(?:authorize|authorization|agree|terms|consent|acknowledge|confirm|certify|accept)\b/iu.test(norm(el))) ?? (reqBoxes.length === 1 ? reqBoxes[0] : safeUnchecked.length === 1 ? safeUnchecked[0] : undefined);
         }
-      }
-      if (!match && /\b(?:check\s*box|box|authorize|authorization|agree|terms|consent|acknowledge|certify|attest)\b/iu.test(wantedNorm)) {
-        const darkBoxRe = /\b(?:auto\s*-?\s*pay|subscribe|marketing|promotional|newsletter|upgrade|protection|roadside|umbrella|green\s+energy|express)\b/iu;
-        const safeUnchecked = clickables.filter((el): el is HTMLInputElement => el.tagName === "INPUT" && (el as HTMLInputElement).type === "checkbox" && !(el as HTMLInputElement).checked && !(el as HTMLInputElement).disabled && (!darkBoxRe.test(norm(el)) || darkBoxRe.test(wantedNorm)));
-        const authBox = safeUnchecked.find((el) => /\b(?:authorize|authorization|agree|terms|consent|acknowledge|confirm|certify|accept)\b/iu.test(norm(el)));
-        const reqBoxes = safeUnchecked.filter((el) => el.required);
-        match = authBox ?? (reqBoxes.length === 1 ? reqBoxes[0] : safeUnchecked.length === 1 ? safeUnchecked[0] : undefined);
-      }
+        return hit;
+      };
+      const modalPool = topModal ? clickables.filter((el) => topModal.contains(el)) : [];
+      const match = (modalPool.length > 0 ? matchInPool(modalPool) : undefined) ?? matchInPool(clickables) ?? all.find((el): el is HTMLElement => el.nodeType === 1 && el.tagName.includes("-") && visible(el) && normText(el.textContent || "") === wantedClean);
       if (!match) return null;
       const labelCtrl = match.tagName === "LABEL" ? (match as HTMLLabelElement).control : null;
       const labelControl = labelCtrl && labelCtrl.nodeType === 1 && visible(labelCtrl) ? labelCtrl : null;
