@@ -284,7 +284,7 @@ function refuseRoutineWalkthroughGuide(action: GraceAction, s: Scene, request: R
   const matched = s.pageSummary?.controls.find((item) => item.id === normalized || item.label.toLowerCase() === normalized.toLowerCase())
   if (matched === undefined || matched.consequence === "PersonOnly") return undefined
   const detail = matched.consequence === "Commit"
-    ? `Control [${matched.id}] requires approval — emit stageCommitment instead of guide.`
+    ? `Control [${matched.id}] requires approval — emit stageCommitment instead of guide (or stop with actions: [] if the person asked not to submit yet).`
     : `Control [${matched.id}] is a routine webpage control during an active walkthrough — emit walkthroughStep (${matched.role === "textbox" || matched.role === "searchbox" ? "fill" : matched.role === "combobox" || matched.role === "listbox" ? "select" : "click"}) directly instead of guide.`
   return { outcome: mayAct(request, momentOf(s)) ? "OwnerRefused" : "NotHerTurn", showsEmail: false, detail }
 }
