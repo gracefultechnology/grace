@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { loadConfig } from "../config.ts";
 import { DEFAULT_MANIFEST_PATH } from "../emulate/registry.ts";
+import { stampsMatchRestored } from "../installed.ts";
 import { isStd, located, readSpecs, specFiles, type Spec } from "../parse.ts";
 import { dependencies } from "../review.ts";
 import { formatStamp, writeWhole } from "../run.ts";
@@ -585,7 +586,12 @@ function readCachedFileBuffer(
   }
   const disk = memo.disk;
   const existing = rel && disk ? disk.index.files[rel] : undefined;
-  if (existing && existing.settled && existing.stamp === stampInfo.stamp && existing.sha256) {
+  if (existing && existing.settled && existing.sha256 && stampsMatchRestored(existing.stamp, stampInfo.stamp)) {
+    if (existing.stamp !== stampInfo.stamp) {
+      existing.stamp = stampInfo.stamp;
+      existing.settled = stampInfo.settled;
+      disk!.dirty = true;
+    }
     memo.fileDigests.set(absPath, existing.sha256);
     return { sha256: existing.sha256, stampInfo, diskEntry: existing };
   }
@@ -1150,7 +1156,7 @@ function computeSpecSectionHash(
     const depMap = new Map<string, string>();
     for (const rule of sortedRules) {
       const canonicalRule = ownerRulesByKey.get(rule.key) ?? rule;
-      for (const dep of dependencies(ownerSpec, canonicalRule, [...specs])) {
+      for (const dep of dependencies(ownerSpec, canonicalRule, specs)) {
         const key = `${dep.spec.file}\0${dep.rule.key}`;
         if (!depMap.has(key)) depMap.set(key, dep.rule.code.replace(/\r\n/g, "\n").trim());
       }

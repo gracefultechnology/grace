@@ -10,7 +10,7 @@ effect function main() {
   const list = try path.fromFileUrl(new URL("../todos.json", import.meta.url))
   provide server(web, Layer.catchTag(listening(3000), "ServeError", () => listening(0)), list) {
     const { address } = try HttpServer.HttpServer
-    if ("port" in address) try Console.log(`http://localhost:${address.port}`)
+    if ("port" in address) try Console.log(`http://127.0.0.1:${address.port}`)
     try never
   }
 }

@@ -2,6 +2,7 @@ import { authenticated, type Sender } from "../gen/_machine.ts"
 import type { VaultActor } from "../gen/app.effect.vibe"
 import type { AccountActor } from "../gen/app__accounts.effect.vibe"
 import type { ViewActor } from "../gen/app__calendarView.effect.vibe"
+import type { ConversationActor } from "../gen/app__conversation.effect.vibe"
 import type { MailActor } from "../gen/app__email.effect.vibe"
 import type { FileActor } from "../gen/app__files.effect.vibe"
 import type { MemoryActor } from "../gen/app__memory.effect.vibe"
@@ -17,6 +18,7 @@ import type { WorkspaceActor } from "../gen/app__workspace.effect.vibe"
 
 type AppActor =
   | AccountActor
+  | ConversationActor
   | FileActor
   | MailActor
   | MemoryActor

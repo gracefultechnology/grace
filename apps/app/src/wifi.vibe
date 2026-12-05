@@ -1,10 +1,16 @@
 // spec/app/network.md, "Story: Join the network I choose"; spec/app/network.md, "Story: See why no networks are listed"; spec/app/network.md, "The password goes from Grace's field to Android only, and Show never shares it with Grace"; spec/app/network.md, "Wi-Fi sign-in opens in Grace's browser"; spec/app/network.md, "Forgetting the network takes the person's confirmation"
-import { type Authentication, type JoinResult, type Network, type NetworkJoin, type ScanResult, type SecretWifiPassword, Machine, canTurnOn, machine } from "../gen/app__network.effect.vibe"
+import type { Accepted, Bare, SentBy } from "../gen/_machine.ts"
+import { type admits as networkAdmits, type Authentication, type Event as NetworkEvent, type JoinResult, type Network, type NetworkJoin, type ScanResult, type SecretWifiPassword, Machine, canTurnOn, machine } from "../gen/app__network.effect.vibe"
 import type { JoinableWiFiSecurity } from "@elizaos/os-bridges"
 import type { GraceWifi } from "./preferencesPlugin.ts"
 import { type WiFiPlugin, webView } from "./surfacePlugin.ts"
 import { sentBy } from "./actors.auth.vibe"
+import { recordNetworkReceipt } from "./receipts.vibe"
 import { joinWifiWithPassword } from "./wifi.egress.vibe"
+
+type BarePersonNetworkAction = Bare<SentBy<NetworkEvent, typeof networkAdmits, "Person">>
+type OsNetworkEvent = SentBy<NetworkEvent, typeof networkAdmits, "OperatingSystem">
+type JoinNetworkProof = NetworkJoin & Accepted<"app__network", Extract<NetworkEvent, { type: "choose" | "join" | "retry" }>>
 
 export type Offer = { readonly network: Network; readonly name: string; readonly bssid: string; readonly signal: number; readonly security: JoinableWiFiSecurity }
 type ScanListing = { readonly nearby: readonly Offer[]; readonly connected?: { readonly name: string; readonly id?: string; readonly signal?: number } }
@@ -74,8 +80,16 @@ const host = (wifi: WiFiPlugin, device: GraceWifi) => Layer.effect(WifiPage, eff
     for (const listener of listeners) listener()
   }
 
+  effect function sendOs(event: OsNetworkEvent) {
+    return networks.send(event, sentBy("OperatingSystem")) catch () => undefined
+  }
+
+  effect function sendPersonBare(type: BarePersonNetworkAction) {
+    return networks.send({ type }, sentBy("Person")) catch () => undefined
+  }
+
   effect function report(found: ScanResult, listing: ScanListing = { nearby: [] }) {
-    const next = networks.send({ type: "reportScan", found }, sentBy("OperatingSystem")) catch () => undefined
+    const next = try sendOs({ type: "reportScan", found })
     if (next === undefined) return
     if (next.selected.id === "") requested = undefined
     show({ ...listing, signInRequired: shown.signInRequired, wifiValidated: shown.wifiValidated })
@@ -141,7 +155,7 @@ const host = (wifi: WiFiPlugin, device: GraceWifi) => Layer.effect(WifiPage, eff
     }))
     try report(named.length === 0 ? { tag: "NoneNearby" } : { tag: "Found", networks: named.map((offer) => offer.network) }, { nearby: named, connected })
     if (id === attempt.selected.id) {
-      networks.send({ type: "confirmConnection", networkId: attempt.selected.id, version: attempt.version }, sentBy("OperatingSystem")) catch () => undefined
+      try sendOs({ type: "confirmConnection", networkId: attempt.selected.id, version: attempt.version })
     }
   }
 
@@ -151,16 +165,17 @@ const host = (wifi: WiFiPlugin, device: GraceWifi) => Layer.effect(WifiPage, eff
     if (result === "Joined") try look
     const confirmed = result === "Joined" && shown.connected?.id !== n.selected.id ? "Unverified" : result
     const report = { network: n.selected.id, version: n.version, result: confirmed, explanation }
-    const next = networks.send({ type: "receive", report }, sentBy("OperatingSystem")) catch () => undefined
+    const next = try sendOs({ type: "receive", report })
     if (next?.phase === "PortalEntry") return try look
     if (result !== "Joined" && (next?.phase === "JoinUnconfirmed" || next?.phase === "JoinFailed")) try look
   }
 
-  effect function attempt(n: NetworkJoin | undefined, password: SecretWifiPassword | undefined) {
+  effect function attempt(n: JoinNetworkProof | undefined, password: SecretWifiPassword | undefined) {
     if (!n) return
     const offer = offerOf(n)
     requested = offer ? { version: n.version, offer } : undefined
     if (n.phase !== "Joining") return
+    try recordNetworkReceipt("join-wifi", n)
     if (offer === undefined) return try answer(n, "Unavailable", "The tablet can’t see this network now.")
     if (offer.network.remembered) return try answer(n, "Joined", "")
     const joined = ask(Schema.decodeUnknownEffect(Join), () => joinWifiWithPassword(device, { ssid: offer.name, security: offer.security }, password), "30 seconds") catch (refused) => refused.code
@@ -197,13 +212,14 @@ const host = (wifi: WiFiPlugin, device: GraceWifi) => Layer.effect(WifiPage, eff
       try attempt(networks.send({ type: "retry" }, sentBy("Person")) catch () => undefined, undefined)
     },
     effect openPanel() {
-      const opened = networks.send({ type: "openPanel" }, sentBy("Person")) catch () => undefined
+      const opened = try sendPersonBare("openPanel")
       if (opened !== undefined) try panel()
     },
     effect forget() {
       const name = shown.connected?.name
       const forgotten = networks.send({ type: "forget" }, sentBy("Person")) catch () => undefined
       if (forgotten === undefined || name === undefined) return
+      try recordNetworkReceipt("forget-wifi", forgotten)
       requested = undefined
       timeout(tryPromise(() => device.forgetWifi({ ssid: name })), "10 seconds") catch () => undefined
       try look
@@ -213,7 +229,7 @@ const host = (wifi: WiFiPlugin, device: GraceWifi) => Layer.effect(WifiPage, eff
         if (!canTurnOn(try networks.get(), "Person")) return
         const turned = timeout(tryPromise(() => device.turnOnWifi().then(() => true)), "10 seconds") catch () => false
         if (!turned) try panel()
-        networks.send({ type: "turnOn" }, sentBy("Person")) catch () => undefined
+        try sendPersonBare("turnOn")
       })
     },
   }

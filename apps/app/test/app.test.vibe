@@ -15,7 +15,7 @@ import { CarePlatform, carePlatform, type RemoteHelpRequest } from "../src/careP
 import { createEnclaveClient } from "../src/enclaveClient.vibe"
 import type { PrivateViewPlugin, RemoteKillSwitchEvent } from "../src/surfacePlugin.ts"
 import { instances, Instances, tablet } from "../src/instances.vibe"
-import type { Folder } from "../gen/app__emailItem.effect.vibe"
+import { Schemas as EmailItemSchemas, type Folder } from "../gen/app__emailItem.effect.vibe"
 import { accountRequests, googleChanges, googleReads, googleRoute } from "../src/cloudRequests.vibe"
 import { type AccountRef, Connector, connector, NeedsSignIn, secretPassword, SignInPage } from "../src/connector.vibe"
 import { Stored } from "../src/connector.schema.ts"
@@ -318,7 +318,7 @@ it.live("Delete a message and recover it safely: Trash, Restore, unread and Dele
     const { secret } = try signIn(cloud)
     provide connectorAt(secret) {
       const mail = (try Connector).mail(gmail)
-      const identity = { owner: gmail.address, provider: "Gmail", account: gmail.address, ref: "family" }
+      const identity = try Schema.decodeUnknownEffect(EmailItemSchemas.ValidIdentity)({ owner: gmail.address, provider: "Gmail", account: gmail.address, ref: "family" })
       const changed = effect (change: "TrashMessage" | "RestoreMessage" | "UnreadMessage" | "ReadMessage" | "PurgeMessage", folder: Folder) => {
         const receipt = try mail.change({ identity, change, revision: 3, version: try versionOf(gmail, folder, "family") })
         return [receipt.result, receipt.evidence.startsWith("history:") || receipt.evidence]

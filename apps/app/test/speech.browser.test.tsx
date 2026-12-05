@@ -1,0 +1,610 @@
+// spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/wake.md, "Story: Call Grace from any app or while the screen sleeps"
+import { sentBy } from "../src/actors.auth.vibe";
+import { Effect, Latch, Layer, ManagedRuntime } from "effect";
+import { TestClock } from "effect/testing";
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { expect, it, onTestFinished, vi } from "vitest";
+import { type Locator, page, userEvent } from "vitest/browser";
+import { speechFailureText, voiceDisclosure } from "../gen/app__conversation.ts";
+import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
+import { App } from "../src/App.tsx";
+import { application } from "../src/app.vibe";
+import { AccountActions } from "../src/graceAccount.vibe";
+import { actOnScreen, wakeBoundary } from "./screen.tsx";
+import { deviceAgent, hello, sentTurn } from "./appBrowserHelpers.tsx";
+import "../src/main.css";
+
+actOnScreen();
+
+const wakeJourney = "Wake using the phrase";
+const speechJourneys = ["Talk and hear a reply", "Answer a spoken question", "Keep private card inputs out of chat", "Open Passwords by voice"] as const;
+
+async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wakeJourney) {
+  const sessionId = "a0fe147c-3ee9-4e45-8104-e31cd1a2b6d7";
+  const token = "8".repeat(42) + "A";
+  const speechPath = "/api/v1/voice/speech";
+  const firstAccount = crypto.randomUUID();
+  const secondAccount = crypto.randomUUID();
+  let accountId: string | undefined = firstAccount;
+  let speechLeaseUnavailable = false;
+  const warming = new Map<string, number>();
+  let relayReady: Latch.Latch | undefined;
+  const calls: string[] = [];
+  const voiceInput = "What time is it?";
+  const voiceOutput = "It is noon.";
+  let nextTranscript = voiceInput;
+  let partial = "";
+  let holdTurn = false;
+  const replies: string[] = [];
+  let holdComplete = false;
+  let release = () => {};
+  let disconnect = () => {};
+  let finishes = 0;
+  let sendAudio = true;
+  const captures: MediaStreamTrack[] = [];
+  let heldWorklet: { requested: Latch.Latch; release: Latch.Latch } | undefined;
+  const phrases: string[] = [];
+  const microphones: AudioContext[] = [];
+  vi.stubGlobal("AudioContext", class extends AudioContext {
+    constructor(options?: AudioContextOptions) {
+      const silentOutput = { ...options, sinkId: { type: "none" } };
+      super(silentOutput);
+      const held = heldWorklet;
+      const worklet = this.audioWorklet;
+      if (held && worklet) {
+        const addModule = worklet.addModule.bind(worklet);
+        vi.spyOn(worklet, "addModule").mockImplementation(async (url, options) => {
+          held.requested.openUnsafe();
+          await Effect.runPromise(held.release.await);
+          return addModule(url, options);
+        });
+      }
+    }
+  });
+  onTestFinished(() => { vi.unstubAllGlobals(); });
+  const audio = vi.spyOn(navigator.mediaDevices, "getUserMedia").mockImplementation(async () => {
+    const microphone = new AudioContext({ sampleRate: 16_000 });
+    microphones.push(microphone);
+    const source = microphone.createOscillator();
+    const input = microphone.createMediaStreamDestination();
+    source.connect(input);
+    source.start();
+    await microphone.resume();
+    captures.push(...input.stream.getAudioTracks());
+    return input.stream;
+  });
+  onTestFinished(() => audio.mockRestore());
+  const originalFetch = window.fetch.bind(window);
+  const request = vi.spyOn(window, "fetch").mockImplementation(async (input, options) => {
+    const pathname = new URL(input instanceof Request ? input.url : input, location.href).pathname;
+    if (pathname === "/api/auth/session") return accountId ? Response.json({ account: { id: accountId, email: null } }) : new Response(null, { status: 401 });
+    if (pathname === "/api/v1/billing/limits" || pathname === "/api/v1/eliza/google/status") return new Response(null, { status: 404 });
+    if (!pathname.startsWith(speechPath)) return originalFetch(input, options);
+    calls.push(pathname);
+    const remaining = warming.get(pathname) ?? 0;
+    if (remaining > 0) {
+      warming.set(pathname, remaining - 1);
+      return new Response(null, { status: 503, headers: { "x-eliza-admission": "warming", "Retry-After": "1" } });
+    }
+    if (pathname.endsWith("/session")) {
+      expect(options?.body).toBe(JSON.stringify({ consent: true }));
+      if (speechLeaseUnavailable) return new Response(null, { status: 503 });
+      return Response.json({
+        version: 1,
+        sessionId,
+        token,
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+        wsUrl: `ws://localhost:8787${speechPath}/ws?sessionId=${sessionId}`,
+      });
+    }
+    return Response.json({ revoked: true });
+  });
+  onTestFinished(() => request.mockRestore());
+  const sockets: FixtureSocket[] = [];
+  let recordedFrames = 0;
+  class FixtureSocket extends EventTarget {
+    readyState = 0;
+    bufferedAmount = 0;
+    extendsWhileFunded = false;
+
+    finishWindow() {
+      if (this.extendsWhileFunded) this.receive({ t: "extended", expiresAt: new Date(Date.now() + 60_000).toISOString() });
+      else this.close();
+    }
+
+    constructor(url: string) {
+      super();
+      sockets.push(this);
+      expect(new URL(url).pathname).toBe(speechPath + "/ws");
+      queueMicrotask(() => {
+        this.readyState = 1;
+        this.dispatchEvent(new Event("open"));
+      });
+    }
+
+    receive(payload: object | ArrayBuffer) {
+      queueMicrotask(() => this.dispatchEvent(new MessageEvent("message", {
+        data: payload instanceof ArrayBuffer ? payload : JSON.stringify(payload),
+      })));
+    }
+
+    send(value: string | ArrayBuffer) {
+      if (value instanceof ArrayBuffer) {
+        recordedFrames++;
+        expect(value.byteLength % 2).toBe(0);
+        if (partial) {
+          this.receive({ t: "stt", event: { type: "start-of-turn", transcript: "" } });
+          this.receive({ t: "stt", event: { type: "transcript-update", transcript: partial } });
+          partial = "";
+          holdTurn = true;
+        }
+        if (holdTurn) return;
+        if (nextTranscript) {
+          this.receive({ t: "stt", event: { type: "start-of-turn", transcript: "" } });
+          this.receive({ t: "stt", event: { type: "end-of-turn", transcript: nextTranscript } });
+          nextTranscript = "";
+        }
+        return;
+      }
+      const command: unknown = JSON.parse(value);
+      if (typeof command !== "object" || command === null || !("t" in command)) return;
+      if (command.t === "hello" && "token" in command) {
+        expect(command.token).toBe(token);
+        this.extendsWhileFunded = "extend" in command && command.extend === true;
+        const ready = () => this.receive({ t: "ready", version: 1, sampleRate: 16000, channels: 1 });
+        if (relayReady) void Effect.runPromise(relayReady.await).then(ready);
+        else ready();
+      } else if (command.t === "tts" && "text" in command && typeof command.text === "string" && "id" in command && typeof command.id === "string") {
+        phrases.push(command.text);
+        const id = new TextEncoder().encode(command.id);
+        const output = new Uint8Array(2 + id.length + 3200);
+        output[0] = 1;
+        output[1] = id.length;
+        output.set(id, 2);
+        if (sendAudio) this.receive(output.buffer);
+      } else if (command.t === "finish" && "id" in command && typeof command.id === "string") {
+        const complete = { t: "complete", id: command.id };
+        finishes++;
+        release = () => this.receive(complete);
+        disconnect = () => this.close();
+        if (!holdComplete) release();
+      } else if (command.t === "stop") {
+        this.close();
+      }
+    }
+
+    close() {
+      if (this.readyState > 1) return;
+      this.readyState = 3;
+      queueMicrotask(() => this.dispatchEvent(new Event("close")));
+    }
+  }
+  vi.stubGlobal("WebSocket", FixtureSocket);
+  const wake = journey === wakeJourney ? wakeBoundary() : undefined;
+  const { agent, requests, answer, created, refused } = deviceAgent(wake ? undefined : () => Promise.resolve(replies.shift() ?? voiceOutput));
+  const app = application(undefined, undefined, { native: false, agent, wake: wake?.port });
+  const runtime = ManagedRuntime.make(app.pipe(Layer.provideMerge(wake ? TestClock.layer() : Layer.empty)));
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  try {
+    const workspace = () => runtime.runSync(Effect.flatMap(Workspaces, (machine) => machine.get()));
+    const greeting = hello();
+    const greeted = async () => {
+      await expect.poll(() => [workspace().assistant.conversation.turn, workspace().assistant.conversation.messages.map((turn) => turn.text)]).toEqual(["Ready", [greeting]]);
+      calls.splice(0);
+      phrases.splice(0);
+    };
+    await act(() => Promise.resolve(root.render(<App runtime={runtime} />)));
+    await expect.poll(() => workspace().device.reasoningAvailable).toBe(true);
+    const press = (control: Locator) => act(() => userEvent.click(control));
+    const stopMic = async (ended: number) => {
+      await press(page.getByRole("switch", { name: "Mic on" }));
+      await expect.poll(() => [workspace().assistant.conversation.turn, captures.map((track) => track.readyState)])
+        .toEqual(["Ready", Array(ended).fill("ended")]);
+    };
+    const notice = page.getByRole("dialog", { name: "Talk to Grace" });
+    const continueTalk = notice.getByRole("button", { name: "Continue to Talk" });
+    const talkControl = page.getByRole("button", { name: "Allow mic" }).or(page.getByRole("switch", { name: "Mic off" }));
+    const ask = page.getByRole("button", { name: "Ask Grace" });
+    const mint = speechPath + "/session";
+    const revoke = mint + "/" + sessionId + "/revoke";
+    const speechSession = [mint, revoke];
+    const choosePage = (page: "MainCards" | "DeliveryAndPasswords") => runtime.runPromise(Effect.flatMap(Workspaces, (machine) =>
+      machine.send({ type: "chooseHomePage", page }, sentBy("Person"))));
+    const refresh = () => act(async () => { await runtime.runPromise(Effect.flatMap(AccountActions, (account) => account.run({ kind: "refresh" }))); });
+    if (wake) {
+      const button = (name: string) => page.getByRole("button", { name, exact: true });
+      await press(button("Settings"));
+      await press(button("Grace’s voice"));
+      await press(button("Set up “Hey Grace”"));
+      await press(button("Continue"));
+      await expect.poll(wake.armed).not.toBeNull();
+      await act(() => runtime.runPromise(TestClock.adjust("3 seconds")));
+      const hearWake = async () => {
+        const earlier = wake.armed();
+        await press(button("Show sleep screen"));
+        await expect.element(button("Wake Grace")).toBeVisible();
+        await expect.poll(() => {
+          const generation = wake.armed();
+          return generation !== null && generation !== earlier;
+        }).toBe(true);
+        await wake.detect();
+        await expect.element(button("Wake Grace")).not.toBeInTheDocument();
+      };
+      expect([audio.mock.calls.length, calls, sockets]).toEqual([0, [], []]);
+      await hearWake();
+      await expect.poll(() => ({
+        input: sentTurn(requests[0]?.body).said,
+        turn: workspace().assistant.conversation.turn,
+        captured: recordedFrames > 0,
+        refused,
+      }), { timeout: 10_000 }).toEqual({ input: voiceInput, turn: "Thinking", captured: true, refused: [] });
+      await answer(0, { text: voiceOutput });
+      await act(async () => {
+        await expect.poll(() => ({
+          turn: workspace().assistant.conversation.turn,
+          messages: workspace().assistant.conversation.messages.map((turn) => turn.text),
+          tracks: captures.map((track) => track.readyState),
+        }), { timeout: 10_000 }).toEqual({ turn: "Listening", messages: [voiceInput, voiceOutput], tracks: ["live"] });
+      });
+      await stopMic(1);
+      await expect.poll(() => calls).toEqual(speechSession);
+      expect(wake.chimes()).toBe(1);
+      await press(button("Close Grace"));
+      const beforeSilence = recordedFrames;
+      relayReady = Latch.makeUnsafe();
+      warming.set(mint, 4);
+      await hearWake();
+      const bootstrapCalls = [...speechSession, mint];
+      for (let attempt = 0; attempt < 4; attempt++) {
+        await expect.poll(() => calls).toEqual(bootstrapCalls);
+        await act(() => runtime.runPromise(TestClock.adjust("1 second")));
+        bootstrapCalls.push(mint);
+      }
+      await expect.poll(() => sockets.length).toBe(2);
+      await act(() => runtime.runPromise(TestClock.adjust("9 seconds")));
+      expect([workspace().wake.phase, recordedFrames, captures.at(-1)?.readyState]).toEqual(["AwaitingSpeech", beforeSilence, "live"]);
+      relayReady.openUnsafe();
+      relayReady = undefined;
+      await expect.poll(() => recordedFrames).toBeGreaterThan(beforeSilence);
+      await act(() => runtime.runPromise(TestClock.adjust("7 seconds")));
+      expect([workspace().wake.phase, workspace().assistant.conversation.voice]).toEqual(["AwaitingSpeech", true]);
+      await act(() => runtime.runPromise(TestClock.adjust("1 second")));
+      await expect.poll(() => workspace().wake.phase).toBe("SilenceNotice");
+      await expect.poll(() => captures.map((track) => track.readyState)).toEqual(["ended", "ended"]);
+      await expect.element(button("Close Grace")).toBeVisible();
+      await act(() => runtime.runPromise(TestClock.adjust("8 seconds")));
+      await expect.element(button("Close Grace")).not.toBeInTheDocument();
+      await expect.poll(wake.armed).not.toBeNull();
+      expect(requests.map(({ body }) => sentTurn(body).said)).toEqual([voiceInput]);
+      const settledCalls = [...bootstrapCalls, revoke];
+      await expect.poll(() => calls).toEqual(settledCalls);
+      speechLeaseUnavailable = true;
+      await hearWake();
+      const unavailableCalls = [...settledCalls, mint];
+      await expect.poll(() => calls).toEqual(unavailableCalls);
+      await expect.element(page.getByText(/voice service.*type/i)).toBeVisible();
+      await expect.poll(() => ({
+        wake: workspace().wake.phase,
+        voice: workspace().assistant.conversation.voice,
+        liveTracks: captures.filter((track) => track.readyState === "live").length,
+      })).toEqual({ wake: "Dormant", voice: false, liveTracks: 0 });
+      await press(button("Close Grace"));
+      speechLeaseUnavailable = false;
+      const pendingWorklet = { requested: Latch.makeUnsafe(), release: Latch.makeUnsafe() };
+      heldWorklet = pendingWorklet;
+      await hearWake();
+      await Effect.runPromise(pendingWorklet.requested.await);
+      await act(() => runtime.runPromise(TestClock.adjust("4 seconds")));
+      await expect.poll(() => captures.map((track) => track.readyState)).toEqual(["ended", "ended", "ended", "ended"]);
+      expect(calls).toEqual(unavailableCalls);
+      heldWorklet = undefined;
+      pendingWorklet.release.openUnsafe();
+      await press(button("Close Grace"));
+      nextTranscript = voiceInput;
+      holdComplete = true;
+      await hearWake();
+      await expect.poll(() => requests.map(({ body }) => sentTurn(body).said)).toEqual([voiceInput, voiceInput]);
+      const priorFinishes = finishes;
+      const writtenReply = "It is just past noon.";
+      await answer(1, { text: writtenReply });
+      await expect.poll(() => [workspace().assistant.conversation.turn, finishes, captures.at(-1)?.readyState])
+        .toEqual(["Speaking", priorFinishes + 1, "live"]);
+      await act(() => runtime.runPromise(TestClock.adjust("61 seconds")));
+      await act(() => Promise.resolve(sockets.at(-1)?.finishWindow()));
+      await expect.poll(() => [workspace().assistant.conversation.turn, captures.at(-1)?.readyState]).toEqual(["Speaking", "live"]);
+      await act(() => Promise.resolve(disconnect()));
+      await expect.poll(() => [workspace().assistant.conversation.turn, workspace().assistant.conversation.voice, captures.at(-1)?.readyState])
+        .toEqual(["Ready", false, "ended"]);
+      await expect.element(page.getByText(writtenReply, { exact: true })).toBeVisible();
+      await expect.poll(() => calls).toEqual([...unavailableCalls, ...speechSession]);
+      return;
+    }
+    if (journey === "Talk and hear a reply" || journey === "Answer a spoken question") {
+      await press(page.getByRole("button", { name: "Settings", exact: true }));
+      await press(page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Grace’s voice" }));
+      await expect.element(page.getByText(voiceDisclosure, { exact: true })).toBeVisible();
+      await press(page.getByRole("button", { name: "Close Settings", exact: true }));
+      await press(ask);
+      await greeted();
+      await press(talkControl);
+      await expect.element(notice.getByText(voiceDisclosure)).toBeVisible();
+      await press(notice.getByRole("button", { name: "Cancel" }));
+      expect(audio).not.toHaveBeenCalled();
+      expect(calls).toEqual([]);
+      await press(talkControl);
+      await expect.element(notice).toBeVisible();
+      accountId = secondAccount;
+      await refresh();
+      await press(continueTalk);
+      await expect.element(notice).toBeVisible();
+      expect(audio).not.toHaveBeenCalled();
+      expect(calls).toEqual([]);
+      await press(continueTalk);
+      await expect.poll(() => sentTurn(requests[0]?.body).said, { timeout: 30000 }).toBe(voiceInput);
+      await act(async () => {
+        await expect.poll(() => recordedFrames).toBeGreaterThan(0);
+        await expect.poll(() => workspace().assistant.conversation.messages.map((turn) => turn.text)).toEqual([greeting, voiceInput, voiceOutput]);
+        await expect.poll(() => [workspace().assistant.conversation.turn, captures.map((track) => track.readyState)]).toEqual(["Listening", ["live"]]);
+      });
+      await stopMic(1);
+      await expect.poll(() => calls).toEqual(speechSession);
+
+      if (journey === "Talk and hear a reply") {
+        replies.push(JSON.stringify({ text: "Review the plan.", isQuestion: false, answers: [], actions: [{ kind: "proposeReadPlan", steps: ["ReadBrowser"] }] }));
+        nextTranscript = "Check the website I have open.";
+        partial = "Check the website";
+        await press(talkControl);
+        await expect.element(page.getByRole("textbox", { name: "Message to Grace" })).toHaveValue("Check the website");
+        holdTurn = false;
+        await expect.poll(() => [workspace().review.request.steps, workspace().assistant.conversation.messages.at(-1)?.text])
+          .toEqual([[{ tag: "ReadBrowser" }], "Review the selected-item checks before starting."]);
+        await expect.poll(() => [workspace().assistant.conversation.turn, captures.map((track) => track.readyState)]).toEqual(["Listening", ["ended", "live"]]);
+        await stopMic(2);
+        await expect.poll(() => calls).toEqual([...speechSession, ...speechSession]);
+        speechLeaseUnavailable = true;
+        await press(talkControl);
+        await expect.element(page.getByText(speechFailureText("ServiceBusy"), { exact: true })).toBeVisible();
+        await expect.poll(() => [workspace().assistant.conversation.voice, workspace().device.microphoneAllowed]).toEqual([false, true]);
+        speechLeaseUnavailable = false;
+        audio.mockRejectedValueOnce(new DOMException("Permission denied", "NotAllowedError"));
+        await press(talkControl);
+        await expect.poll(() => audio.mock.calls.length).toBe(4);
+        await expect.element(page.getByText(speechFailureText("MicrophoneProblem"), { exact: true })).toBeVisible();
+        await expect.element(notice).not.toBeInTheDocument();
+        accountId = firstAccount;
+        await refresh();
+        await press(talkControl);
+        await expect.element(notice).toBeVisible();
+        expect(audio).toHaveBeenCalledTimes(4);
+        await press(notice.getByRole("button", { name: "Cancel" }));
+        return;
+      }
+      const conversation = () => workspace().assistant.conversation;
+      const texts = () => conversation().messages.map((turn) => turn.text);
+      const tracks = () => captures.map((track) => track.readyState);
+      const question = "Shall I call Anne?";
+      const chips = ["Yes, call Anne now", "Not now"];
+      const asked = JSON.stringify({ text: question, isQuestion: true, answers: chips });
+      const said = ["Call Anne for me", "Yes, please", "Call Anne again", "Phone my sister", "Mute the next reply", "Read another question", "Read the last question"];
+      const done = "I’ll ring her now.";
+      const micOff = page.getByRole("switch", { name: "Mic off" });
+      const talk = async () => {
+        await expect.element(micOff).toBeVisible();
+        await expect.element(micOff).toBeEnabled();
+        await press(micOff);
+      };
+
+      replies.push(asked, done);
+      nextTranscript = said[0];
+      const before = conversation().generation;
+      await talk();
+      await expect.poll(() => [conversation().turn, conversation().voice, conversation().generation, texts().at(-1)]).toEqual(["Listening", true, before + 2, question]);
+      expect(tracks()).toEqual(["ended", "live"]);
+      expect(audio).toHaveBeenCalledTimes(2);
+      await expect.element(page.getByRole("button", { name: chips[0] })).toBeEnabled();
+      nextTranscript = said[1];
+      await expect.poll(() => texts()).toEqual([greeting, voiceInput, voiceOutput, said[0], question, said[1], done]);
+      // spec/app/conversation.md, "Grace never hears herself"; spec/app/conversation.md, "A spoken answer is a clear yes or no or the words of an offered answer"
+      const heard = async (words: string) => {
+        nextTranscript = words;
+        await expect.poll(() => nextTranscript).toBe("");
+      };
+      const pastEchoTail = () => Effect.runPromise(Effect.sleep("2 seconds"));
+      const unclear = "I didn't catch your answer. Could you say it again, or tap it?";
+      replies.push(asked, done);
+      await expect.poll(() => conversation().turn).toBe("Listening");
+      holdComplete = true;
+      await heard("Ring Anne for me");
+      await expect.poll(() => [conversation().turn, texts().at(-1)]).toEqual(["Speaking", question]);
+      await heard("Shall I call Anne");
+      await pastEchoTail();
+      expect([conversation().turn, texts().at(-1), conversation().interrupted.length]).toEqual(["Speaking", question, 0]);
+      holdComplete = false;
+      await act(() => Promise.resolve(release()));
+      await expect.poll(() => conversation().turn).toBe("Listening");
+      await pastEchoTail();
+      await heard("Call Anne");
+      await expect.poll(() => [texts().at(-1), conversation().answers]).toEqual([unclear, chips]);
+      await expect.element(page.getByRole("button", { name: chips[0] })).toBeEnabled();
+      await expect.poll(() => conversation().turn).toBe("Listening");
+      await pastEchoTail();
+      await heard("Yes");
+      await expect.poll(() => texts().slice(-5)).toEqual(["Ring Anne for me", question, unclear, "Yes", done]);
+      const story = "Anne called this morning to say she will visit on Sunday with the children.";
+      replies.push(JSON.stringify({ text: story, isQuestion: false, answers: [] }));
+      await expect.poll(() => conversation().turn).toBe("Listening");
+      holdComplete = true;
+      await pastEchoTail();
+      await heard("What did Anne say");
+      await expect.poll(() => [conversation().turn, texts().at(-1)]).toEqual(["Speaking", story]);
+      holdComplete = false;
+      await heard("Wait, when is that");
+      await expect.poll(() => [conversation().interrupted.length, texts().slice(-3)]).toEqual([1, [story, "Wait, when is that", voiceOutput]]);
+      await expect.poll(() => [conversation().turn, conversation().voice, tracks()]).toEqual(["Listening", true, ["ended", "live"]]);
+      await stopMic(2);
+      expect(conversation().voice).toBe(false);
+      await expect.poll(() => calls).toEqual([...speechSession, ...speechSession]);
+
+      replies.push(asked);
+      nextTranscript = said[2];
+      await talk();
+      await expect.poll(() => [conversation().turn, texts().at(-1)]).toEqual(["Listening", question]);
+      // spec/app/conversation.md, "Listening waits for her first word for as long as Grace is open"
+      await Effect.runPromise(Effect.sleep("9 seconds"));
+      expect([conversation().turn, conversation().voice, tracks()]).toEqual(["Listening", true, ["ended", "ended", "live"]]);
+      await stopMic(3);
+      expect([texts().slice(-2), conversation().question, conversation().answers]).toEqual([[said[2], question], true, chips]);
+      await expect.element(page.getByRole("button", { name: chips[1] })).toBeEnabled();
+
+      replies.push(asked);
+      holdComplete = true;
+      nextTranscript = said[3];
+      await talk();
+      await expect.poll(() => [conversation().turn, texts().at(-1)]).toEqual(["Speaking", question]);
+      await act(() => userEvent.click(page.getByRole("button", { name: "Pause Grace" })));
+      await expect.poll(() => [conversation().turn, conversation().voice, tracks()]).toEqual(["Paused", false, ["ended", "ended", "ended", "ended"]]);
+      await act(() => userEvent.click(page.getByRole("button", { name: "Resume Grace" })));
+      await expect.poll(() => [conversation().turn, conversation().voice]).toEqual(["Speaking", false]);
+      holdComplete = false;
+      release();
+      await expect.poll(() => [conversation().turn, conversation().voice]).toEqual(["Ready", false]);
+      expect(audio).toHaveBeenCalledTimes(4);
+      const preference = (muted: boolean) => act(() => runtime.runPromise(Effect.flatMap(Workspaces, (machine) =>
+        machine.send({ type: "changePreferences", settings: { ...workspace().preferences.session, muted } }, sentBy("Person")))).then(() => undefined));
+      for (const [offset, cause] of (["mute", "empty", "disconnect"] as const).entries()) {
+        const index = 4 + offset;
+        sendAudio = cause !== "empty";
+        const priorFinishes = finishes;
+        replies.push(asked);
+        nextTranscript = said[index];
+        holdComplete = true;
+        await talk();
+        await expect.poll(() => [conversation().turn, texts().at(-1), finishes]).toEqual(["Speaking", question, priorFinishes + 1]);
+        const delayedComplete = release;
+        if (cause === "mute") await preference(true);
+        else await act(() => Promise.resolve(cause === "empty" ? release() : disconnect()));
+        await expect.poll(() => [conversation().turn, conversation().voice, tracks().at(-1)]).toEqual(["Ready", false, "ended"]);
+        await act(() => Promise.resolve(delayedComplete()));
+        await expect.element(page.getByRole("button", { name: chips[0] })).toBeEnabled();
+        expect([conversation().turn, conversation().voice]).toEqual(["Ready", false]);
+        if (cause === "mute") await preference(false);
+      }
+      holdComplete = false;
+      const sessions = Array.from({ length: 7 }).flatMap(() => speechSession);
+      await expect.poll(() => calls).toEqual(sessions);
+      const welcome = "Welcome back. What else can I help with?";
+      const transcript = [...texts(), welcome];
+
+      // spec/app/workspace.md, "Home, native controls and Close have explicit interruption semantics"
+      await press(page.getByRole("button", { name: "Close Grace" }));
+      heldWorklet = { requested: Latch.makeUnsafe(), release: Latch.makeUnsafe() };
+      await press(ask);
+      await Effect.runPromise(heldWorklet.requested.await);
+      await expect.element(page.getByRole("region", { name: "Grace", exact: true }).getByText(welcome)).toBeVisible();
+      expect(conversation().answers).toEqual(chips);
+      await expect.poll(() => [phrases.at(-1), conversation().turn]).toEqual([welcome, "Speaking"]);
+      heldWorklet.release.openUnsafe();
+      heldWorklet = undefined;
+      await expect.poll(() => [conversation().turn, conversation().voice, tracks().at(-1)]).toEqual(["Listening", true, "live"]);
+      await stopMic(8);
+      await expect.poll(() => calls).toEqual([...sessions, ...speechSession]);
+      expect(texts()).toEqual(transcript);
+
+      nextTranscript = "Where can I find my saved passwords?";
+      await talk();
+      await expect.element(page.getByRole("button", { name: "Close Passwords" })).toBeVisible();
+      await expect.poll(() => tracks()).toEqual(Array(9).fill("ended"));
+      await expect.poll(() => calls).toEqual([...sessions, ...speechSession, ...speechSession]);
+      expect(texts()).toEqual(transcript);
+      expect(requests.map(({ body }) => sentTurn(body).said)).toEqual([voiceInput, ...said.slice(0, 2), "Ring Anne for me", "Yes", "What did Anne say", "Wait, when is that", ...said.slice(2)]);
+      expect(created).toHaveLength(1);
+      expect(refused).toEqual([]);
+      expect(phrases).toEqual([voiceOutput, question, done, question, unclear, done, story, voiceOutput, ...Array.from({ length: 5 }, () => question), welcome]);
+      return;
+    }
+    if (journey === "Keep private card inputs out of chat") {
+      nextTranscript = "";
+      await press(ask);
+      await greeted();
+      await press(talkControl);
+      await press(continueTalk);
+      await expect.poll(() => recordedFrames).toBeGreaterThan(0);
+      const visitPasswords = () => runtime.runPromise(Effect.flatMap(Workspaces, (machine) =>
+        machine.send({ type: "visit", destination: "Passwords" }, sentBy("Person"))));
+      await act(() => visitPasswords().then(() => undefined));
+      await expect.poll(() => calls).toEqual(speechSession);
+      await expect.poll(() => captures.map((track) => track.readyState)).toEqual(["ended"]);
+      await act(() => Promise.resolve(sockets.at(-1)?.receive({ t: "stt", event: { type: "end-of-turn", transcript: "fixture stale utterance" } })));
+      await expect.element(page.getByRole("button", { name: "Close Passwords" })).toBeVisible();
+      await expect.element(page.getByRole("textbox", { name: "Message to Grace" })).not.toBeInTheDocument();
+      await expect.element(page.getByRole("button", { name: "Send", exact: true })).not.toBeInTheDocument();
+      await expect.element(talkControl).not.toBeInTheDocument();
+      const revision = workspace().assistant.conversation.draftRevision;
+      await expect(runtime.runPromise(Effect.flatMap(Workspaces, (machine) =>
+        machine.send({ type: "interact", input: { tag: "SendDraft", revision } }, sentBy("Person"))))).rejects.toBeDefined();
+      expect(workspace().assistant.conversation.messages.map((turn) => turn.text)).toEqual([greeting]);
+      expect(requests).toEqual([]);
+      await press(page.getByRole("button", { name: "Close Passwords" }));
+      const draft = page.getByRole("textbox", { name: "Message to Grace" });
+      await act(() => userEvent.fill(draft, "fixture arbitrary credential"));
+      expect(workspace().assistant.conversation.draft).toBe("fixture arbitrary credential");
+      await act(() => visitPasswords().then(() => undefined));
+      expect(workspace().assistant.conversation.draft).toBe("");
+      await press(page.getByRole("button", { name: "Close Passwords" }));
+      await expect.element(draft).toHaveValue("");
+      expect(calls).toEqual(speechSession);
+      expect(captures).toHaveLength(1);
+      expect(requests).toEqual([]);
+
+      return;
+    }
+    await act(() => choosePage("DeliveryAndPasswords").then(() => undefined));
+    await press(ask);
+    await greeted();
+    nextTranscript = "Where can I find my saved passwords?";
+    await press(talkControl);
+    await press(continueTalk);
+    await expect.element(page.getByRole("button", { name: "Close Passwords" })).toBeVisible();
+    await expect.poll(() => captures.map((track) => track.readyState)).toEqual(["ended"]);
+    await expect.poll(() => calls).toEqual(speechSession);
+    expect(workspace().assistant.conversation.messages.map((turn) => turn.text)).toEqual([greeting]);
+    expect(requests).toEqual([]);
+    expect(phrases).toEqual([]);
+    await expect.element(page.getByRole("textbox", { name: "Message to Grace" })).not.toBeInTheDocument();
+    const inputCount = audio.mock.calls.length;
+    await press(page.getByRole("button", { name: "Close Passwords" }));
+    await act(() => choosePage("DeliveryAndPasswords").then(() => undefined));
+    accountId = undefined;
+    speechLeaseUnavailable = true;
+    await refresh();
+    await press(ask);
+    await expect.poll(() => workspace().assistant.conversation.turn).toBe("Ready");
+    const draft = page.getByRole("textbox", { name: "Message to Grace" });
+    await act(() => userEvent.fill(draft, "Where can I find my saved passwords?"));
+    await press(page.getByRole("button", { name: "Send", exact: true }));
+    await expect.element(page.getByRole("button", { name: "Close Passwords" })).toBeVisible();
+    expect(audio).toHaveBeenCalledTimes(inputCount);
+    expect(requests).toEqual([]);
+  } finally {
+    await act(() => Promise.resolve(root.unmount()));
+    await runtime.dispose();
+    for (const person of [firstAccount, secondAccount]) {
+      for (const suffix of ["", "/command"]) localStorage.removeItem("grace/voice-disclosure/web/" + person + suffix);
+    }
+    relayReady?.openUnsafe();
+    heldWorklet?.release.openUnsafe();
+    for (const track of captures) track.stop();
+    await Promise.all(microphones.map((microphone) => microphone.close()));
+    host.remove();
+    request.mockRestore();
+    audio.mockRestore();
+    vi.unstubAllGlobals();
+  }
+}
+
+it.each(speechJourneys)('%s via metered speech (spec/app/conversation.md, "Story: Talk or type without losing the conversation")', meteredSpeech);
+it('Wake by voice (spec/app/wake.md, "Story: Call Grace from any app or while the screen sleeps")', () => meteredSpeech(wakeJourney));
+
+

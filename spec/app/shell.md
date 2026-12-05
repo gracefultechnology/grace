@@ -317,8 +317,9 @@ pure def sometimesAskNoteShown(s: Shell): bool = s.railPopover == AskPopover
 > tell me something is happening now that nobody could confirm.
 
 Each card keeps its shape when empty: faded rows where rows would be, dashed
-frames where photos go. A status says what is true in a few words; a hint,
-under Grace’s sparkle, says what she can do. Email’s and Calendar’s statuses
+frames where photos go. A status says what is true in a few words. Grace’s
+offer, beside her sparkle, says what she can do; Files’ hint is not an
+offer, so it has no sparkle and says only how photos arrive. Email’s and Calendar’s statuses
 are [Email across accounts](./mailboxes.md)’s and
 [Calendars across accounts](./calendars.md)’s; the other cards' statuses are
 the glances of the apps they open. The one notice at a time, and its order,

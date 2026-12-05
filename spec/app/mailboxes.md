@@ -153,21 +153,35 @@ When Grace reads email through the person’s Grace account instead of the
 tablet’s own accounts, the Home Email card says "No email added yet", with
 faded rows, while that account may not read Google mail. Once it may, and
 the inbox has been read, it shows the inbox’s first two emails and says "N
-new", the inbox’s unread count, or "All caught up". It says nothing while
-the inbox is being read or could not be read, never "No email added yet" or
+new", the inbox’s unread count, or "All caught up". It says nothing and shows
+no email while the inbox is being read, could not be read, or Grace cannot
+tell whether it may be read, never "No email added yet" or
 "All caught up" for an inbox it has not read. While the card says "No email
-added yet", Home's banner says "Add your email", as it does for a tablet with
-no email of its own.
+added yet", the notice says "Add your email", as it does for a tablet with
+no email of its own. It never says "Last updated".
 
 ```quint
-pure def managedHomeStatus(readable: bool, unread: int): HomeMailStatus =
-  if (not(readable)) NoEmailAdded
-  else if (unread > 0) NewCount({ count: unread })
-  else AllCaughtUp
-pure def lawManagedHomeSaysNoEmailOnlyWhenUnreadable(readable: bool, unread: int): bool =
-  val status = managedHomeStatus(readable, unread)
-  (noEmailAdded(status) iff not(readable)) and not(lastUpdated(status))
-pure val unreadValues = Set(0, 3)
+type ManagedInbox = InboxNotAllowed | InboxNotRead | InboxRead({ emails: int, unread: int })
+type ManagedMailStatus = InboxSaysNothing | InboxSays({ status: HomeMailStatus })
+pure def managedHomeStatus(managedInbox: ManagedInbox): ManagedMailStatus = match managedInbox {
+  | InboxNotAllowed => InboxSays({ status: NoEmailAdded })
+  | InboxRead(read) => InboxSays({ status: if (read.unread > 0) NewCount({ count: read.unread }) else AllCaughtUp })
+  | InboxNotRead => InboxSaysNothing
+}
+pure def managedHomeEmails(managedInbox: ManagedInbox): int = match managedInbox {
+  | InboxRead(read) => if (read.emails > 2) 2 else read.emails
+  | _ => 0
+}
+pure def lawManagedHomeClaimsOnlyWhatItRead(managedInbox: ManagedInbox): bool =
+  val status = managedHomeStatus(managedInbox)
+  (status == InboxSaysNothing iff managedInbox == InboxNotRead) and
+  (managedInbox == InboxNotRead or managedInbox == InboxNotAllowed implies managedHomeEmails(managedInbox) == 0) and
+  managedHomeEmails(managedInbox) <= 2 and
+  (match status {
+    | InboxSays(said) => not(lastUpdated(said.status)) and (noEmailAdded(said.status) iff managedInbox == InboxNotAllowed)
+    | InboxSaysNothing => true
+  })
+pure val managedInboxValues: Set[ManagedInbox] = Set(InboxNotAllowed, InboxNotRead, InboxRead({ emails: 0, unread: 0 }), InboxRead({ emails: 1, unread: 1 }), InboxRead({ emails: 5, unread: 3 }))
 ```
 
 ### All inboxes is the union of the shown accounts’ inboxes

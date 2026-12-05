@@ -1,35 +1,95 @@
-// spec/app/email.md, "Only the current approved draft may dispatch and an unknown send cannot retry"; spec/app/files.md, "Saving one attachment or all selected photos is one acknowledged local transaction"; spec/app/preferences.md, "Only the current storage acknowledgement confirms persistence"; spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"
-import { fileReceipt, type Accepted, type Receipt } from "../gen/_machine.ts"
-import type { Event as CalendarEvent } from "../gen/app__calendarView.effect.vibe"
+// spec/app/email.md, "Only the current approved draft may dispatch and an unknown send cannot retry"; spec/app/files.md, "Saving one attachment or all selected photos is one acknowledged local transaction"; spec/app/preferences.md, "Only the current storage acknowledgement confirms persistence"; spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"; spec/app/network.md, "Story: Join the network I choose"; spec/app/accounts.md, "Story: Connect the email I already use"; spec/app/websiteRequests.md, "Story: Answer what a website asks of me"; spec/app/index.md, "Story: Manage my saved passwords privately"; spec/app/workspace.md, "Story: Leave and return without hidden work"; spec/app/notices.md, "Story: See one message at a time, in the order things happened"; spec/app/conversation.md, "Story: Talk or type without losing the conversation"
+import { fileDebt, fileReceipt, type Accepted, type Receipt } from "../gen/_machine.ts"
+import { decodeEvent as decodeVaultEvent, machine as vaultMachine, Machine as VaultMachine, type Event as VaultEvent, type VaultActor } from "../gen/app.effect.vibe"
+import { decodeEvent as decodeAccountsEvent, machine as accountsMachine, Machine as AccountsMachine, type AccountActor, type Event as AccountsEvent } from "../gen/app__accounts.effect.vibe"
+import { decodeEvent as decodeCalendarEvent, machine as calendarMachine, Machine as CalendarMachine, type CalendarView, type Event as CalendarEvent, type NotAnEvent as CalendarNotAnEvent, type Rejected as CalendarRejected, type ViewActor } from "../gen/app__calendarView.effect.vibe"
+import { decodeEvent as decodeConversationEvent, machine as conversationMachine, Machine as ConversationMachine, type ConversationActor, type Event as ConversationEvent } from "../gen/app__conversation.effect.vibe"
 import { decodeEvent as decodeMailEvent, machine as mailMachine, Machine as MailMachine, type Event as MailEvent, type MailActor, type Mailbox, type NotAnEvent as MailNotAnEvent, type Rejected as MailRejected } from "../gen/app__email.effect.vibe"
 import { decodeEvent as decodeFilesEvent, machine as filesMachine, Machine as FilesMachine, type Event as FileEvent, type FileActor } from "../gen/app__files.effect.vibe"
+import { decodeEvent as decodeNetworkEvent, machine as networkMachine, Machine as NetworkMachine, type Event as NetworkEvent, type NetworkActor } from "../gen/app__network.effect.vibe"
+import { decodeEvent as decodeNoticesEvent, machine as noticesMachine, Machine as NoticesMachine, type Event as NoticeEvent, type NoticeActor } from "../gen/app__notices.effect.vibe"
 import { decodeEvent as decodePreferenceEvent, machine as preferencesMachine, Machine as PreferencesMachine, type Event as PreferenceEvent, type PreferenceActor } from "../gen/app__preferences.effect.vibe"
 import { decodeEvent as decodeSetupEvent, machine as setupMachine, Machine as SetupMachine, type Event as SetupEvent } from "../gen/app__setup.effect.vibe"
+import { decodeEvent as decodeWebsiteEvent, machine as websiteMachine, Machine as WebsiteMachine, type Event as WebsiteEvent, type WebsiteActor } from "../gen/app__websiteRequests.effect.vibe"
+import { decodeEvent as decodeWorkspaceEvent, machine as workspaceMachine, Machine as WorkspaceMachine, type Event as WorkspaceEvent, type WorkspaceActor } from "../gen/app__workspace.effect.vibe"
 import { sentBy } from "./actors.auth.vibe"
 
 type MailSendReceipt = Receipt<"app__email", "send-mail", MailEvent["type"]>
+type CalendarReceipt = Receipt<"app__calendarView", "calendar-store" | "calendar-delete", CalendarEvent["type"]>
 type FilesReceipt = Receipt<"app__files", "save-files" | "delete-photo", FileEvent["type"]>
 type PreferenceReceipt = Receipt<"app__preferences", "save-preferences", PreferenceEvent["type"]>
 type SetupReceipt = Receipt<"app__setup", "confirm-tablet-sign-in", SetupEvent["type"]>
+type WorkspaceReceipt = Receipt<"app__workspace", "save-preferences" | "submit-commitment", WorkspaceEvent["type"]>
+type AccountsReceipt = Receipt<"app__accounts", "connect-account" | "remove-account", AccountsEvent["type"]>
+type NetworkReceipt = Receipt<"app__network", "join-wifi" | "forget-wifi", NetworkEvent["type"]>
+type WebsiteReceipt = Receipt<"app__websiteRequests", "answer-website-request" | "clear-browsing-data", WebsiteEvent["type"]>
+type VaultReceipt = Receipt<"app", "vault-unlock", VaultEvent["type"]>
+
+effect function record<Spec extends string, Name extends string, E extends { readonly type: string }>(
+  spec: Spec,
+  name: Name,
+  proof: Accepted<Spec, E>,
+): Receipt<Spec, Name, E["type"]>!! {
+  return try Effect.orDie(Effect.try({ try: () => fileReceipt(spec, name, proof), catch: (e) => e }))
+}
+
+effect function recordDebt<Spec extends string, Name extends string>(
+  spec: Spec,
+  name: Name,
+): Receipt<Spec, Name, null>!! {
+  return try Effect.orDie(Effect.try({ try: () => fileDebt(spec, name), catch: (e) => e }))
+}
 
 export effect function recordMailSendReceipt<E extends MailEvent>(proof: Accepted<"app__email", E>): Receipt<"app__email", "send-mail", E["type"]>!! {
-  return try Effect.orDie(Effect.try({ try: () => fileReceipt("app__email", "send-mail", proof), catch: (e) => e }))
+  return try record("app__email", "send-mail", proof)
 }
 
 export effect function recordCalendarReceipt<E extends CalendarEvent>(name: "calendar-store" | "calendar-delete", proof: Accepted<"app__calendarView", E>) {
-  return try Effect.orDie(Effect.try({ try: () => fileReceipt("app__calendarView", name, proof), catch: (e) => e }))
+  return try record("app__calendarView", name, proof)
 }
 
 export effect function recordFilesReceipt<E extends FileEvent>(name: "save-files" | "delete-photo", proof: Accepted<"app__files", E>): Receipt<"app__files", "save-files" | "delete-photo", E["type"]>!! {
-  return try Effect.orDie(Effect.try({ try: () => fileReceipt("app__files", name, proof), catch: (e) => e }))
+  return try record("app__files", name, proof)
 }
 
-effect function recordPreferenceReceipt(proof: Accepted<"app__preferences", PreferenceEvent>): PreferenceReceipt!! {
-  return try Effect.orDie(Effect.try({ try: () => fileReceipt("app__preferences", "save-preferences", proof), catch: (e) => e }))
+export effect function recordPreferenceReceipt<E extends PreferenceEvent>(proof: Accepted<"app__preferences", E>): Receipt<"app__preferences", "save-preferences", E["type"]>!! {
+  return try record("app__preferences", "save-preferences", proof)
 }
 
-effect function recordSetupReceipt(proof: Accepted<"app__setup", SetupEvent>): SetupReceipt!! {
-  return try Effect.orDie(Effect.try({ try: () => fileReceipt("app__setup", "confirm-tablet-sign-in", proof), catch: (e) => e }))
+export effect function recordSetupReceipt<E extends SetupEvent>(proof: Accepted<"app__setup", E>): Receipt<"app__setup", "confirm-tablet-sign-in", E["type"]>!! {
+  return try record("app__setup", "confirm-tablet-sign-in", proof)
+}
+
+export effect function recordSetupDebt(name: "password-backup-submit") {
+  return try recordDebt("app__setup", name)
+}
+
+export effect function recordWorkspaceReceipt<E extends WorkspaceEvent>(name: "save-preferences" | "submit-commitment", proof: Accepted<"app__workspace", E>): Receipt<"app__workspace", "save-preferences" | "submit-commitment", E["type"]>!! {
+  return try record("app__workspace", name, proof)
+}
+
+export effect function recordAccountsReceipt<E extends AccountsEvent>(name: "connect-account" | "remove-account", proof: Accepted<"app__accounts", E>): Receipt<"app__accounts", "connect-account" | "remove-account", E["type"]>!! {
+  return try record("app__accounts", name, proof)
+}
+
+export effect function recordNetworkReceipt<E extends NetworkEvent>(name: "join-wifi" | "forget-wifi", proof: Accepted<"app__network", E>): Receipt<"app__network", "join-wifi" | "forget-wifi", E["type"]>!! {
+  return try record("app__network", name, proof)
+}
+
+export effect function recordWebsiteReceipt<E extends WebsiteEvent>(name: "answer-website-request" | "clear-browsing-data", proof: Accepted<"app__websiteRequests", E>): Receipt<"app__websiteRequests", "answer-website-request" | "clear-browsing-data", E["type"]>!! {
+  return try record("app__websiteRequests", name, proof)
+}
+
+export effect function recordVaultReceipt<E extends VaultEvent>(name: "vault-unlock", proof: Accepted<"app", E>): Receipt<"app", "vault-unlock", E["type"]>!! {
+  return try record("app", name, proof)
+}
+
+export effect function recordVaultDebt(name: "vault-reveal" | "vault-copy" | "vault-delete") {
+  return try recordDebt("app", name)
+}
+
+export effect function recordConversationDebt(name: "speech-socket-open") {
+  return try recordDebt("app__conversation", name)
 }
 
 export service MailboxDriver {
@@ -55,6 +115,37 @@ export const mailboxDriver = Layer.effect(MailboxDriver, effect {
       const receipts: readonly MailSendReceipt[] = event.type === "sendDraft" || event.type === "dispatchQueued"
         ? [try recordMailSendReceipt(proven)]
         : []
+      return { state: proven, receipts }
+    },
+  }
+})
+
+export service CalendarDriver {
+  read(key: string): CalendarView!!
+  receive(key: string, raw: unknown, actor: ViewActor): { readonly state: CalendarView; readonly receipts: readonly CalendarReceipt[] }!(CalendarNotAnEvent | CalendarRejected)
+}
+
+export const calendarDriver = Layer.effect(CalendarDriver, effect {
+  const views = new Map<string, CalendarMachine.Shape>()
+  effect function viewFor(key: string) {
+    const existing = views.get(key)
+    if (existing !== undefined) return existing
+    const created = try Effect.provide(CalendarMachine, calendarMachine())
+    views.set(key, created)
+    return created
+  }
+  return {
+    read: effect (key) => try (try viewFor(key)).get(),
+    receive: effect (key, raw, actor) => {
+      const view = try viewFor(key)
+      const event = try decodeCalendarEvent(raw)
+      const proven = try view.receive(event, sentBy(actor))
+      const isStoreChange = event.type === "changeOccurrence" && (event.command.tag === "EntryStored" || event.command.tag === "EntryOutdated")
+      const receipts: readonly CalendarReceipt[] = event.type === "storeCreated" || event.type === "storeCreatedSeries" || event.type === "saveSeries" || isStoreChange
+        ? [try recordCalendarReceipt("calendar-store", proven)]
+        : event.type === "deletionResult"
+          ? [try recordCalendarReceipt("calendar-delete", proven)]
+          : []
       return { state: proven, receipts }
     },
   }
@@ -108,4 +199,120 @@ export effect function receiveSetup(raw: unknown) {
     ? [try recordSetupReceipt(proven)]
     : []
   return { state: proven.state, out: proven.out, receipts }
+}
+
+export const workspaceMachineLayer = workspaceMachine()
+
+export effect function readWorkspace() {
+  return try (try WorkspaceMachine).get()
+}
+
+export effect function receiveWorkspace(raw: unknown, actor: WorkspaceActor) {
+  const workspace = try WorkspaceMachine
+  const event = try decodeWorkspaceEvent(raw)
+  const proven = try workspace.receive(event, sentBy(actor))
+  const receipts: readonly WorkspaceReceipt[] = event.type === "savePreferences"
+    ? [try recordWorkspaceReceipt("save-preferences", proven)]
+    : event.type === "confirmCommitment"
+      ? [try recordWorkspaceReceipt("submit-commitment", proven)]
+      : []
+  return { state: proven.state, out: proven.out, receipts }
+}
+
+export const accountsMachineLayer = accountsMachine()
+
+export effect function readAccounts() {
+  return try (try AccountsMachine).get()
+}
+
+export effect function receiveAccounts(raw: unknown, actor: AccountActor) {
+  const accounts = try AccountsMachine
+  const event = try decodeAccountsEvent(raw)
+  const proven = try accounts.receive(event, sentBy(actor))
+  const receipts: readonly AccountsReceipt[] = event.type === "sheetResult" || event.type === "otherResult" || event.type === "serversResult"
+    ? [try recordAccountsReceipt("connect-account", proven)]
+    : event.type === "removeAccount" || event.type === "removeAnyway" || event.type === "discardAndRemove"
+      ? [try recordAccountsReceipt("remove-account", proven)]
+      : []
+  return { state: proven, receipts }
+}
+
+export const networkMachineLayer = networkMachine()
+
+export effect function readNetwork() {
+  return try (try NetworkMachine).get()
+}
+
+export effect function receiveNetwork(raw: unknown, actor: NetworkActor) {
+  const network = try NetworkMachine
+  const event = try decodeNetworkEvent(raw)
+  const proven = try network.receive(event, sentBy(actor))
+  const receipts: readonly NetworkReceipt[] = event.type === "join" || event.type === "retry" || (event.type === "choose" && proven.phase === "Joining")
+    ? [try recordNetworkReceipt("join-wifi", proven)]
+    : event.type === "forget"
+      ? [try recordNetworkReceipt("forget-wifi", proven)]
+      : []
+  return { state: proven, receipts }
+}
+
+export const noticesMachineLayer = noticesMachine()
+
+export effect function readNotices() {
+  return try (try NoticesMachine).get()
+}
+
+export effect function receiveNotices(raw: unknown, actor: NoticeActor) {
+  const notices = try NoticesMachine
+  const event = try decodeNoticesEvent(raw)
+  const proven = try notices.receive(event, sentBy(actor))
+  const receipts: readonly Receipt<"app__notices", never, NoticeEvent["type"]>[] = []
+  return { state: proven, receipts }
+}
+
+export const websiteRequestsMachineLayer = websiteMachine()
+
+export effect function readWebsiteRequests() {
+  return try (try WebsiteMachine).get()
+}
+
+export effect function receiveWebsiteRequests(raw: unknown, actor: WebsiteActor) {
+  const requests = try WebsiteMachine
+  const event = try decodeWebsiteEvent(raw)
+  const proven = try requests.receive(event, sentBy(actor))
+  const receipts: readonly WebsiteReceipt[] = event.type === "answer"
+    ? [try recordWebsiteReceipt("answer-website-request", proven)]
+    : event.type === "answerClearBrowsingData"
+      ? [try recordWebsiteReceipt("clear-browsing-data", proven)]
+      : []
+  return { state: proven.state, out: proven.out, receipts }
+}
+
+export const conversationMachineLayer = conversationMachine()
+
+export effect function readConversation() {
+  return try (try ConversationMachine).get()
+}
+
+export effect function receiveConversation(raw: unknown, actor: ConversationActor) {
+  const conversation = try ConversationMachine
+  const event = try decodeConversationEvent(raw)
+  const proven = try conversation.receive(event, sentBy(actor))
+  const receipts: readonly Receipt<"app__conversation", never, ConversationEvent["type"]>[] = []
+  return { state: proven, receipts }
+}
+
+export const vaultMachineLayer = vaultMachine()
+
+export effect function readVault() {
+  return try (try VaultMachine).get()
+}
+
+export effect function receiveVault(raw: unknown, actor: VaultActor) {
+  const vault = try VaultMachine
+  const event = try decodeVaultEvent(raw)
+  const proven = try vault.receive(event, sentBy(actor))
+  const receipts: readonly VaultReceipt[] = event.type === "unlockPasswords"
+    ? [try recordVaultReceipt("vault-unlock", proven)]
+    : []
+  return { state: proven, receipts }
 }

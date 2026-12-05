@@ -99,7 +99,7 @@ if (command === "stories" || command === "tokens") {
     const hit = parsed && parsed.flags.length <= 1 && (await import("./gen-fast.ts")).tryFastGen(parsed.root);
     if (!hit) await (await import("./pipeline.ts")).main();
   }
-} else if (command === "check" && !rest.includes("--nightly")) {
+} else if (command === "check" && !rest.includes("--nightly") && !rest.includes("--skip-tests")) {
   if (!needsNode26()) {
     const started = performance.now();
     const parsed = fastDir(rest, ["--json", "--timings", "--frozen"]);

@@ -10,3 +10,4 @@ One meaningful question and current instruction remain understandable through sp
 - [Cloud concierge, outbound voice pool and service fulfillment](./concierge/)
 - [Grace platform security, compliance and wellness boundaries](./platform/)
 - [Grace Cloud gateway](./cloud/)
+- [Agent action kind](./kinds/agentAction.md)

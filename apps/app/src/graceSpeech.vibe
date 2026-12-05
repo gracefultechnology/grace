@@ -11,6 +11,7 @@ import { echoes, spokenAnswer } from "./heard.ts"
 import { gracePlayback, openMicrophone, openSpeechSocket, releaseSpeechSocket, speechFrame, type Microphone, type WakePort } from "./graceSpeechPlatform.ts"
 import { Passwords } from "./passwords.vibe"
 import { CarePlatform, isRemoteSessionStoppable } from "./carePlatform.vibe"
+import { recordConversationDebt } from "./receipts.vibe"
 import { sendSpeechHello } from "./speech.egress.vibe"
 import { webView } from "./surfacePlugin.ts"
 import { sentBy } from "./actors.auth.vibe"
@@ -211,6 +212,7 @@ function speechEvents(socket: WebSocket) {
 
 effect function speechConnection(native: boolean) {
   const lease = try acquireRelease(checkedLease(native), (leased) => revoke(native, leased))
+  try recordConversationDebt("speech-socket-open")
   const socket = try acquireRelease(Effect.try(() => openSpeechSocket(lease.wsUrl)),
     (connected) => Effect.ignore(timeout(tryPromise((signal) => releaseSpeechSocket(connected, signal)), "2 seconds")))
   return { lease, socket }

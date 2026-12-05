@@ -2,13 +2,14 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import * as Redacted from "effect/Redacted";
 import { asString, isRecord } from "./guards.ts";
 
 export type CloudflareAuthSource = "env" | "wrangler";
 
 export type CloudflareCredentials = {
   readonly accountId: string;
-  readonly token: string;
+  readonly token: Redacted.Redacted<string>;
   readonly source: CloudflareAuthSource;
   readonly expiresAtMs?: number;
   readonly configPath?: string;
@@ -93,13 +94,15 @@ export function resolveCloudflareClefModel(raw?: string): CloudflareClefModelSpe
   );
 }
 
-export function parseWranglerOAuthToml(content: string): { readonly token: string; readonly expiresAtMs?: number } | null {
+export function parseWranglerOAuthToml(
+  content: string,
+): { readonly token: Redacted.Redacted<string>; readonly expiresAtMs?: number } | null {
   const tokenMatch = /^\s*oauth_token\s*=\s*"([^"]+)"/mu.exec(content);
   if (!tokenMatch?.[1]) return null;
   const expiryMatch = /^\s*expiration_time\s*=\s*"([^"]+)"/mu.exec(content);
   const parsedExpiry = expiryMatch?.[1] ? Date.parse(expiryMatch[1]) : Number.NaN;
   return {
-    token: tokenMatch[1].trim(),
+    token: Redacted.make(tokenMatch[1].trim()),
     ...(Number.isFinite(parsedExpiry) ? { expiresAtMs: parsedExpiry } : {}),
   };
 }
@@ -166,7 +169,7 @@ export function resolveCloudflareCredentials(options: {
     ""
   ).trim();
   if (envToken.length > 0) {
-    return { accountId, token: envToken, source: "env" };
+    return { accountId, token: Redacted.make(envToken), source: "env" };
   }
 
   if (options.forceRefreshWrangler) {
@@ -175,7 +178,7 @@ export function resolveCloudflareCredentials(options: {
   for (const configPath of defaultWranglerConfigPaths(options.wranglerConfigPath)) {
     if (!existsSync(configPath)) continue;
     const parsed = parseWranglerOAuthToml(readFileSync(configPath, "utf8"));
-    if (parsed && parsed.token.length > 0) {
+    if (parsed && Redacted.value(parsed.token).length > 0) {
       return {
         accountId,
         token: parsed.token,
@@ -235,7 +238,7 @@ export function createCloudflareClient(options: CloudflareClientOptions = {}): C
         const res = await fetchImpl(url, {
           method,
           headers: {
-            Authorization: `Bearer ${creds.token}`,
+            Authorization: `Bearer ${Redacted.value(creds.token)}`,
             ...(method === "POST" ? { "Content-Type": "application/json" } : {}),
           },
           ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
@@ -317,7 +320,7 @@ export function createCloudflareClient(options: CloudflareClientOptions = {}): C
       const creds = getCreds(refreshedAuth);
       refreshedAuth = false;
       const headers = new Headers(init?.headers);
-      headers.set("Authorization", `Bearer ${creds.token}`);
+      headers.set("Authorization", `Bearer ${Redacted.value(creds.token)}`);
       if (!headers.has("Content-Type")) headers.set("Content-Type", "application/json");
       const res = await fetchImpl(url, {
         ...init,

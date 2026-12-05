@@ -14,7 +14,7 @@
 //   ~/.vibestack/runs/<run>/             the job: its state and journal (job.ts)
 //   ~/.vibestack/stopped/<run>           why a job the box stopped and forgot is gone
 //   ~/.vibestack/box                     the name this box's client calls it (adopt.ts)
-import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { execFile, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import { flushCompileCache } from "node:module";
 import net from "node:net";
@@ -923,6 +923,8 @@ const readText = (file: string) => { try { return fs.readFileSync(file, "utf8");
 export const scopeMemory = (peak: string, events: string): ScopeMemory =>
   ({ peak: Number(peak.trim()) || 0, oomKills: Number(events.match(/^oom_kill (\d+)/m)?.[1] ?? 0) });
 
+const readScopeMemory = (dir: string) => scopeMemory(readText(path.join(dir, "memory.peak")), readText(path.join(dir, "memory.events")));
+
 function readAccounting(prefix: string): ScopeMemory {
   const measured = scopeMemory(readText(`${prefix}.peak`), readText(`${prefix}.events`));
   fs.rmSync(`${prefix}.peak`, { force: true });
@@ -1104,11 +1106,18 @@ async function runBoxMaintenance(bare: string, currentRunId: string) {
   } catch { /* best-effort maintenance */ }
 }
 
+let supportsLiteralScopeArgs: boolean | undefined;
+
 /** OOMPolicy=continue keeps systemd from SIGTERMing the rest of the scope when the kernel kills a process. */
-const inScope = (limit: number, argv: readonly string[], unit?: string) => [
-  "systemd-run", "--user", "--scope", "--quiet", "--collect", `--slice=${SLICE}`, ...(unit ? [`--unit=${unit}`] : []),
-  "-p", `MemoryMax=${limit}`, "-p", "MemorySwapMax=0", "-p", "OOMPolicy=continue", "--", ...argv,
-];
+function inScope(limit: number, argv: readonly string[], unit?: string): string[] {
+  supportsLiteralScopeArgs ??= spawnSync("systemd-run", ["--help"], { encoding: "utf8", timeout: 10_000 }).stdout?.includes("--expand-environment=") ?? false;
+  return [
+    "systemd-run", "--user", "--scope", "--quiet", "--collect", `--slice=${SLICE}`,
+    ...(supportsLiteralScopeArgs ? ["--expand-environment=no"] : []),
+    ...(unit ? [`--unit=${unit}`, "-p", "TimeoutStopSec=3s"] : []),
+    "-p", `MemoryMax=${limit}`, "-p", "MemorySwapMax=0", "-p", "OOMPolicy=continue", "--", ...argv,
+  ];
+}
 
 /** Keeps `current` and the newest refs under a prefix, `keep` in all: ref names lead with their run's time, and snapshot commits all share one date. */
 async function pruneRefs(bare: string, prefix: string, keep: number, current: string) {
@@ -1328,11 +1337,12 @@ async function serve(session: Session) {
   if (session.cancelled) { fs.rmSync(reservationFile, { force: true }); return stop(); }
 
   if (down()) { fs.rmSync(reservationFile, { force: true }); return; }
-  const scoped = canScope();
+  const scopeUnit = canScope() ? `vs-${runId}.scope` : null;
+  const scoped = scopeUnit !== null;
   // In a scope, a small wrapper outlives the command so it can read the scope's
   // exact peak and OOM count before the scope disappears.
   const accounting = path.join(stateDir, `run-${runId}`);
-  const argv = scoped ? inScope(limit, ["/bin/sh", "-c", SCOPE_WRAPPER, "vs-run", accounting, ...run.argv], `vs-${runId}`) : [...run.argv];
+  const argv = scopeUnit ? inScope(limit, ["/bin/sh", "-c", SCOPE_WRAPPER, "vs-run", accounting, ...run.argv], scopeUnit) : [...run.argv];
   const startedRun = Date.now();
   const missing = cannotStart(run.argv[0]!, path.join(wt, run.cwd), env.PATH ?? "");
   const child = missing ? null : session.spawnTracked(argv[0]!, argv.slice(1), { cwd: path.join(wt, run.cwd), env, stdin: true });
@@ -1403,7 +1413,7 @@ async function serve(session: Session) {
     const rss = sampled ? sampled.rss : group!.reduce((sum, [, p]) => sum + p.rss, 0);
     peak = Math.max(peak, rss);
     if (cachedCgDir) {
-      const now = scopeMemory(readText(path.join(cachedCgDir, "memory.peak")), readText(path.join(cachedCgDir, "memory.events")));
+      const now = readScopeMemory(cachedCgDir);
       if (now.oomKills > polled.oomKills) {
         say(`[remote] out of memory: the kernel killed a process of \`${run.argv.join(" ")}\` at the run's ${gb(limit)} GB limit (${now.oomKills} so far); what is left of it goes on. `
           + `A higher limit is ${settingOf(run, "memoryGb")} in vibestack.json\n`);
@@ -1433,6 +1443,14 @@ async function serve(session: Session) {
   flushStream("out");
   flushStream("err");
   clearInterval(monitor);
+  const cgDir = cachedCgDir || (scoped ? readTrimmed(`${accounting}.cg`) : "");
+  const atExit = cgDir ? readScopeMemory(cgDir) : polled;
+  if (scopeUnit) {
+    const failure = await new Promise<Error | null>((resolve) => {
+      execFile("systemctl", ["--user", "stop", scopeUnit], { timeout: 10_000 }, (error) => resolve(error));
+    });
+    if (failure && cgDir && /^populated 1$/m.test(readText(path.join(cgDir, "cgroup.events")))) say(`[remote] could not stop ${scopeUnit}: ${failure.message.trim()}\n`);
+  }
   // Whatever of the session ignored SIGTERM goes now, before its memory is released.
   for (let tries = 0; tries < 30 && members(pgid).size; tries++) await sleep(100);
   if (members(pgid).size) killGroup(pgid, "SIGKILL");
@@ -1444,7 +1462,7 @@ async function serve(session: Session) {
   // A box that went down between the last look and the spawn fails the scope at once: nothing ran, and the client wakes the box.
   if (scoped && exitCode !== 0 && !session.cancelled && Date.now() - startedRun < SCOPE_FAILS_MS && down()) return;
   const written = readAccounting(accounting);
-  const measured: ScopeMemory = { peak: Math.max(written.peak, polled.peak), oomKills: Math.max(written.oomKills, polled.oomKills) };
+  const measured: ScopeMemory = { peak: Math.max(written.peak, polled.peak, atExit.peak), oomKills: Math.max(written.oomKills, polled.oomKills, atExit.oomKills) };
   const outcome: Outcome = session.cancelled ? "cancelled" : measured.oomKills > 0 || (!scoped && exitCode === 137 && peak >= limit * 0.85) ? "oom" : "exited";
 
   // Outputs: what the box worktree now holds beyond the laptop state it was last moved to. That state is the

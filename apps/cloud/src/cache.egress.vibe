@@ -1,0 +1,28 @@
+// spec/cloud/index.md, "Story: Keep inference cache credentials secret at the cloud gateway"
+import { inferenceCacheFor, type CloudBindings } from "@elizaos/cloud-worker"
+import { declassifyToCacheHeader, type SecretCacheToken } from "../gen/cloud.effect.vibe"
+
+export function openInferenceCache(
+  bindings: Omit<CloudBindings, "INFERENCE_CACHE_URL" | "INFERENCE_CACHE_TOKEN">,
+  url: string,
+  token: SecretCacheToken,
+) {
+  return inferenceCacheFor({
+    ...bindings,
+    INFERENCE_CACHE_URL: url,
+    INFERENCE_CACHE_TOKEN: declassifyToCacheHeader(token),
+  })
+}
+
+export function bindInferenceCache<Env extends CloudBindings>(
+  env: Env,
+  profile: string,
+  url: string,
+  token: SecretCacheToken,
+): Env & { readonly CLOUD_PROFILE: string; readonly INFERENCE_CACHE_URL: string; readonly INFERENCE_CACHE_TOKEN: string } {
+  return Object.assign({}, env, {
+    CLOUD_PROFILE: profile,
+    INFERENCE_CACHE_URL: url,
+    INFERENCE_CACHE_TOKEN: declassifyToCacheHeader(token),
+  })
+}

@@ -2,7 +2,8 @@ import { assert, describe, it } from "@effect/vitest"
 import { NodeFileSystem } from "@effect/platform-node"
 import { Digest } from "effect/crypto"
 import { HttpClientRequest, HttpClientResponse, HttpServerResponse } from "effect/http"
-import { Machine, Schemas, instances, machine } from "../gen/cloud.effect.vibe"
+import { Machine, Schemas, declassifyCacheTokenPresent, instances, machine } from "../gen/cloud.effect.vibe"
+import { bindInferenceCache, openInferenceCache } from "../src/cache.egress.vibe"
 import { NotThisSender } from "../src/kinds/endpoint.vibe"
 import { sessionScopeDigest } from "../src/session.egress.vibe"
 import worker, { NoGatewayRoute, admitGatewayRoute, gatewayRoutes, hostedSessionRequest } from "../src/worker.vibe"
@@ -25,6 +26,30 @@ const association = (certificate: string) => [{
   relation: ["delegate_permission/common.handle_all_urls"],
   target: { namespace: "android_app", package_name: "technology.graceful.grace", sha256_cert_fingerprints: [certificate] }
 }]
+const gatewayFixtureEnv = {
+  PUBLIC_API_ORIGIN: "https://api.example.test",
+  WEB_ORIGIN: "https://app.example.test",
+  CLOUD_ENVIRONMENT: "staging" as const,
+  CLOUD_IDENTITY_DIGEST: "0".repeat(64),
+  CLOUD_PROFILE: "",
+}
+
+function parseQuotedStrings(source: string): readonly string[] {
+  return Array.from(source.matchAll(/"([^"]+)"/g), (match) => match[1] ?? "")
+}
+
+function parseAppCloudRoutes(source: string): readonly (readonly [string, string])[] {
+  const accountBlock = /accountRequests\s*=\s*\{([\s\S]*?)\}\s*as const/.exec(source)?.[1] ?? ""
+  const accountEntries = Array.from(accountBlock.matchAll(/"([^"]+)"\s*:\s*"(GET|POST)"/g), (match) => [match[2] ?? "", match[1] ?? ""] as const)
+  const prefix = /googleRoute\s*=\s*"([^"]+)"/.exec(source)?.[1] ?? ""
+  const inboxArrival = /inboxArrivalRoute\s*=\s*"([^"]+)"/.exec(source)?.[1] ?? ""
+  const tabletReads = parseQuotedStrings(/tabletGoogleReads\s*=\s*\[([^\]]+)\]/.exec(source)?.[1] ?? "")
+  const extraReads = parseQuotedStrings(/googleReads\s*=\s*\[([^\]]+)\]/.exec(source)?.[1] ?? "")
+  const googleChangePaths = parseQuotedStrings(/googleChanges\s*=\s*\[([^\]]+)\]/.exec(source)?.[1] ?? "")
+  const reads = [inboxArrival, ...tabletReads, ...extraReads].filter((item) => item.length > 0).map((item) => ["GET", prefix + item] as const)
+  const changes = googleChangePaths.map((item) => ["POST", prefix + item] as const)
+  return [...accountEntries, ...reads, ...changes]
+}
 
 effect function assetLinks(environment: "staging" | "production") {
   const fs = try FileSystem.FileSystem
@@ -110,12 +135,11 @@ it.effect('Keep the signed-in browser session for chat, voice and membership (sp
   ], [[bearer, "{}"], [bearer, "{}"], [bearer, "{}"], [null, ""], [null, ""], [null, "{}"], [null, "{}"], [null, "{}"], ["Bearer explicit", "{}"], [bearer, "{}"], [null, ""], [null, "{}"], [bearer, "{}"], [null, "{}"]])
 })
 
-
 describe('Route hosted browser sessions and Stripe webhooks through Grace Cloud (spec/cloud/index.md, "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud")', () => {
   it.effect("lowers all declared mutating Endpoint instances and enforces sender admission with receipts", () => effect {
     provide machine() {
-      assert.strictEqual(instances.Endpoint.length, 13)
-      assert.strictEqual(gatewayRoutes.length, 8)
+      assert.strictEqual(instances.Endpoint.length, 39)
+      assert.strictEqual(gatewayRoutes.length, 22)
       const chat = try admitGatewayRoute("POST", "/api/v1/chat/completions", "SignedInBrowser")
       assert.deepStrictEqual({ step: chat.receipt.step, effect: chat.receipt.effect, chatTurns: chat.proof.chatTurns }, {
         step: "forwardChat", effect: "/api/v1/chat/completions", chatTurns: 1,
@@ -124,15 +148,76 @@ describe('Route hosted browser sessions and Stripe webhooks through Grace Cloud 
       assert.strictEqual(opened.proof.speechSessions, 1)
       const revoked = try admitGatewayRoute("POST", "/api/v1/voice/speech/session/00000000-0000-4000-8000-000000000001/revoke", "SignedInBrowser")
       assert.strictEqual(revoked.proof.speechSessions, 0)
+      const refreshed = try admitGatewayRoute("POST", "/api/auth/refresh", "SignedInBrowser")
+      assert.deepStrictEqual({ step: refreshed.receipt.step, effect: refreshed.receipt.effect, sessionActions: refreshed.proof.sessionActions }, {
+        step: "refreshSession", effect: "/api/auth/refresh", sessionActions: 1,
+      })
+      const emailCode = try admitGatewayRoute("POST", "/api/auth/email/send", "PublicCaller")
+      assert.deepStrictEqual({ step: emailCode.receipt.step, effect: emailCode.receipt.effect, authChallenges: emailCode.proof.authChallenges }, {
+        step: "sendEmailCode", effect: "/api/auth/email/send", authChallenges: 1,
+      })
+      const googleSend = try admitGatewayRoute("POST", "/api/v1/eliza/google/gmail/send", "SignedInBrowser")
+      assert.deepStrictEqual({ step: googleSend.receipt.step, effect: googleSend.receipt.effect, googleActions: googleSend.proof.googleActions }, {
+        step: "sendGoogleMail", effect: "/api/v1/eliza/google/gmail/send", googleActions: 1,
+      })
+      const decision = try admitGatewayRoute("POST", "/api/v1/decisions", "SignedInBrowser")
+      assert.deepStrictEqual({ step: decision.receipt.step, effect: decision.receipt.effect, decisionCalls: decision.proof.decisionCalls }, {
+        step: "requestDecision", effect: "/api/v1/decisions", decisionCalls: 1,
+      })
       const webhook = try admitGatewayRoute("POST", "/api/v1/billing/webhook", "StripeWebhookSender")
       assert.strictEqual(webhook.proof.webhooksDelivered, 1)
       assert.isTrue(admitGatewayRoute("POST", "/api/v1/billing/webhook", "SignedInBrowser") catch (error) => error instanceof NotThisSender)
       assert.isTrue(admitGatewayRoute("POST", "/api/v1/chat/completions", "StripeWebhookSender") catch (error) => error instanceof NotThisSender)
+      assert.isTrue(admitGatewayRoute("POST", "/api/v1/decisions", "PublicCaller") catch (error) => error instanceof NotThisSender)
+      assert.isTrue(admitGatewayRoute("POST", "/api/auth/email/send", "SignedInBrowser") catch (error) => error instanceof NotThisSender)
       assert.isTrue(admitGatewayRoute("GET", "/api/v1/chat/completions", "SignedInBrowser") catch (error) => error instanceof NoGatewayRoute)
       const finalState = try (try Machine).get()
-      assert.deepStrictEqual({ chatTurns: finalState.chatTurns, speechSessions: finalState.speechSessions, webhooksDelivered: finalState.webhooksDelivered }, {
-        chatTurns: 1, speechSessions: 0, webhooksDelivered: 1,
+      assert.deepStrictEqual({
+        chatTurns: finalState.chatTurns,
+        speechSessions: finalState.speechSessions,
+        webhooksDelivered: finalState.webhooksDelivered,
+        authChallenges: finalState.authChallenges,
+        sessionActions: finalState.sessionActions,
+        googleActions: finalState.googleActions,
+        decisionCalls: finalState.decisionCalls,
+      }, {
+        chatTurns: 1,
+        speechSessions: 0,
+        webhooksDelivered: 1,
+        authChallenges: 1,
+        sessionActions: 1,
+        googleActions: 1,
+        decisionCalls: 1,
       })
+    }
+  })
+
+  it.effect("enforces sender admission inside live worker.fetch before forwarding", () => effect {
+    effect function post(path: string, headers: Readonly<Record<string, string>> = {}) {
+      const req = HttpClientRequest.post(gatewayFixtureEnv.PUBLIC_API_ORIGIN + path, { headers }).pipe(HttpClientRequest.bodyText("{}", "application/json"))
+      const web = try HttpClientRequest.toWeb(req)
+      const res = try promise(() => worker.fetch(web, gatewayFixtureEnv))
+      return { status: res.status, body: try promise(() => res.json()) }
+    }
+    assert.deepStrictEqual(try post("/api/v1/chat/completions"), { status: 401, body: { error: "authentication_required" } })
+    assert.deepStrictEqual(try post("/api/v1/decisions"), { status: 401, body: { error: "authentication_required" } })
+    assert.deepStrictEqual(try post("/api/v1/eliza/google/gmail/send"), { status: 401, body: { error: "authentication_required" } })
+    assert.deepStrictEqual(try post("/api/v1/billing/webhook"), { status: 403, body: { error: "forbidden" } })
+    assert.deepStrictEqual(try post("/api/v1/chat/completions", { "stripe-signature": "t=1,v1=sig" }), { status: 403, body: { error: "forbidden" } })
+  })
+
+  it.effect("keeps every app cloudRequests route aligned with spec/cloud/index.md Endpoint instances", () => effect {
+    provide NodeFileSystem.layer {
+      const fs = try FileSystem.FileSystem
+      const source = try fs.readFileString(`${import.meta.dirname}/../../app/src/cloudRequests.vibe`)
+      const appRoutes = parseAppCloudRoutes(source)
+      assert.isTrue(appRoutes.length >= 30)
+      const modeled = new Set(instances.Endpoint.map((endpoint) => `${endpoint.method.toUpperCase()} ${endpoint.path}`))
+      const missing = appRoutes
+        .map(([method, path]) => `${method} ${path}`)
+        .filter((entry) => !modeled.has(entry))
+      assert.deepStrictEqual(missing, [])
+      assert.isTrue(modeled.has("POST /api/v1/decisions"))
     }
   })
 })
@@ -149,6 +234,26 @@ describe('Keep browser session tokens secret at the cloud gateway (spec/cloud/in
       const expectedDigest = try (try Digest.Digest).digest(Digest.sha256, expectedBytes)
       const expected = Array.from(expectedDigest, (byte) => byte.toString(16).padStart(2, "0")).join("")
       assert.strictEqual(actual, expected)
+    }
+  })
+})
+
+describe('Keep inference cache credentials secret at the cloud gateway (spec/cloud/index.md, "Story: Keep inference cache credentials secret at the cloud gateway")', () => {
+  it.effect("binds and opens inference cache credentials only through cache.egress.vibe", () => effect {
+    provide NodeFileSystem.layer {
+      const fs = try FileSystem.FileSystem
+      const profile = try fs.readFileString(`${import.meta.dirname}/../profile.json`)
+      const raw = "cache_secret_token_fixture"
+      const token = try Schema.decodeUnknownEffect(Schemas.SecretCacheToken)(raw)
+      const empty = try Schema.decodeUnknownEffect(Schemas.SecretCacheToken)("")
+      assert.isTrue(declassifyCacheTokenPresent(token))
+      assert.isFalse(declassifyCacheTokenPresent(empty))
+      const bound = bindInferenceCache(gatewayFixtureEnv, profile, "http://127.0.0.1:8080", token)
+      assert.strictEqual(bound.CLOUD_PROFILE, profile)
+      assert.strictEqual(bound.INFERENCE_CACHE_URL, "http://127.0.0.1:8080")
+      assert.strictEqual(bound.INFERENCE_CACHE_TOKEN, raw)
+      const opened = openInferenceCache({ ...gatewayFixtureEnv, CLOUD_PROFILE: profile }, "http://127.0.0.1:8080", token)
+      assert.isDefined(opened)
     }
   })
 })

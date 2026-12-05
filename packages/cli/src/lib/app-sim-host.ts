@@ -15,7 +15,7 @@ import {
   type ObservedPageSummary,
 } from "./cloudflare-ai.ts";
 import { asString, isRecord } from "./guards.ts";
-import type { LlmConfig } from "./llm.ts";
+import { llmApiKey, type LlmConfig } from "./llm.ts";
 import {
   containsSecretLeak,
   redactPii,
@@ -1597,11 +1597,12 @@ async function handleDirectChatCompletions(
       }),
     });
   } else {
+    const apiKey = llmApiKey(state.options.llm);
     upstreamRes = await state.fetchImpl(endpoint, {
       method: "POST",
       headers: {
         "content-type": "application/json",
-        ...(state.options.llm.apiKey ? { authorization: `Bearer ${state.options.llm.apiKey}` } : {}),
+        ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}),
       },
       body: JSON.stringify(upstreamBody),
       signal: AbortSignal.timeout(60_000),
@@ -1724,12 +1725,12 @@ async function handleSimDecisions(
     return { status: 200, body: JSON.stringify({ kind: "choice", choiceId: chosenId, confidence }) };
   }
   const promptText = `Choose the best id from ${JSON.stringify(candidates)} for: ${redactPii(asString(parsed.prompt), state.secrets)}. Reply with JSON {"choiceId":"<id>","confidence":0.9}.`;
+  const apiKey = llmApiKey(state.options.llm);
+  const headers: Record<string, string> = { "content-type": "application/json" };
+  if (apiKey) headers.authorization = `Bearer ${apiKey}`;
   const upstreamRes = await state.fetchImpl(`${state.options.llm.baseUrl}/chat/completions`, {
     method: "POST",
-    headers: {
-      "content-type": "application/json",
-      ...(state.options.llm.apiKey ? { authorization: `Bearer ${state.options.llm.apiKey}` } : {}),
-    },
+    headers,
     body: JSON.stringify({
       model: state.options.llm.model,
       messages: [{ role: "user", content: promptText }],

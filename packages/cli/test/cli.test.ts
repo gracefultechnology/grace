@@ -12,6 +12,7 @@ import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { AuditLogService, auditLogLive, minRetentionDays, sentBy, type ChainedAuditRecord } from "@repo/shared";
 import { Effect } from "effect";
+import * as Redacted from "effect/Redacted";
 import { describe, expect, test } from "vitest";
 import { buildTokenProject } from "vibestack/design/project";
 import {
@@ -35,6 +36,7 @@ import {
   encodeFramesToMp4,
   findBillworldSite,
   generatePrototypeTokensCss,
+  llmApiKey,
   loadWorkspaceTokens,
   normalizeFrameHeaders,
   parseFontsourceFaces,
@@ -1784,8 +1786,21 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
     expect(await runCli({ argv: ["benchmark", "--suite", "showcase", "--perturb-seed", "0", "--json"], commands, rootDir: templateRoot, cwd: templateRoot, io: zeroPerturb.io })).toBe(1);
     expect(parseJson(zeroPerturb.out())).toMatchObject({ ok: false, command: "benchmark" });
 
-    const qwen = resolveLlmConfig({ provider: "cerebras", model: "qwen-3.8-27b" });
-    expect(qwen).toMatchObject({ provider: "cerebras", model: "qwen-3.8-27b", maxTokens: 2048, disableReasoning: true });
+    const previousCerebrasKey = process.env.CEREBRAS_API_KEY;
+    process.env.CEREBRAS_API_KEY = "csk_secret_redacted_test";
+    try {
+      const qwen = resolveLlmConfig({ provider: "cerebras", model: "qwen-3.8-27b" });
+      expect(qwen).toMatchObject({ provider: "cerebras", model: "qwen-3.8-27b", maxTokens: 2048, disableReasoning: true });
+      expect(Redacted.isRedacted(qwen.apiKey)).toBe(true);
+      expect(JSON.stringify(qwen)).not.toContain("csk_secret_redacted_test");
+      expect(llmApiKey(qwen)).toBe("csk_secret_redacted_test");
+    } finally {
+      if (previousCerebrasKey === undefined) {
+        delete process.env.CEREBRAS_API_KEY;
+      } else {
+        process.env.CEREBRAS_API_KEY = previousCerebrasKey;
+      }
+    }
     const gptOss = resolveLlmConfig({ provider: "cerebras", model: "gpt-oss-120b" });
     expect(gptOss).toMatchObject({ provider: "cerebras", model: "gpt-oss-120b", disableReasoning: false, reasoningEffort: "low" });
     const clef = resolveLlmConfig({ provider: "cloudflare-clef" });
@@ -1821,7 +1836,13 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
     expect(() => resolveCloudflareClefModel("unknown-model")).toThrow();
 
     const parsedToml = parseWranglerOAuthToml('oauth_token = "tok_test_123"\nexpiration_time = "2028-01-01T00:00:00Z"\n');
-    expect(parsedToml).toEqual({ token: "tok_test_123", expiresAtMs: Date.parse("2028-01-01T00:00:00Z") });
+    expect(parsedToml).not.toBeNull();
+    expect(Redacted.isRedacted(parsedToml?.token)).toBe(true);
+    expect(JSON.stringify(parsedToml)).not.toContain("tok_test_123");
+    expect(parsedToml ? { token: Redacted.value(parsedToml.token), expiresAtMs: parsedToml.expiresAtMs } : null).toEqual({
+      token: "tok_test_123",
+      expiresAtMs: Date.parse("2028-01-01T00:00:00Z"),
+    });
     expect(defaultWranglerConfigPaths("/tmp/custom.toml")[0]).toBe("/tmp/custom.toml");
 
     const scratch = mkdtempSync(path.join(tmpdir(), "grace-cli-r2-test-"));
@@ -1834,6 +1855,9 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
         wranglerConfigPath: tomlPath,
       });
       expect(credsFromToml).toMatchObject({ accountId: "0123456789abcdef0123456789abcdef", source: "wrangler" });
+      expect(Redacted.isRedacted(credsFromToml.token)).toBe(true);
+      expect(JSON.stringify(credsFromToml)).not.toContain("tok_from_toml");
+      expect(Redacted.value(credsFromToml.token)).toBe("tok_from_toml");
 
       const client = createCloudflareClient({
         accountId: "0123456789abcdef0123456789abcdef",
@@ -2210,7 +2234,7 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
         provider: "cerebras",
         model: "qwen-3.8-27b",
         baseUrl: "https://llm.invalid/v1",
-        apiKey: "test-key",
+        apiKey: Redacted.make("test-key"),
         maxTokens: 1024,
         disableReasoning: true,
       },
@@ -2442,7 +2466,7 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
           provider: "cerebras",
           model: "qwen-3.8-27b",
           baseUrl: "https://api.cerebras.invalid/v1",
-          apiKey: "test-cerebras-key",
+          apiKey: Redacted.make("test-cerebras-key"),
           maxTokens: 2048,
           disableReasoning: true,
         },

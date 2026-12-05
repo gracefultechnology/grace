@@ -27,6 +27,8 @@ export interface CacheEnvironment {
   CACHE_WRITE_TOKEN: string;
   /** Optional: boxes write only under box/ and read box/ before the main namespace. A value that is not a token, or is one of the other two, grants nothing. */
   CACHE_BOX_TOKEN?: string;
+  /** Optional R2 key prefix (e.g. "org/repo/"); defaults to "lalalune/vibestack/". */
+  CACHE_PREFIX?: string;
 }
 
 type Role = "read" | "write" | "box";
@@ -51,7 +53,7 @@ const MAX_ARTIFACT_BYTES = 64 * 1024 * 1024;
 const MAX_EDGE_CACHE_BYTES = 8 * 1024 * 1024;
 const EDGE_CACHE_TTL_SECONDS = 300;
 const MAX_JSON_BYTES = 64 * 1024;
-const PREFIX = "lalalune/vibestack/";
+const DEFAULT_PREFIX = "lalalune/vibestack/";
 const HASH = /^[a-fA-F0-9]{1,128}$/;
 const TOKEN = /^[!-~]{32,512}$/;
 const METADATA = ["x-artifact-duration", "x-artifact-tag", "x-artifact-sha", "x-artifact-dirty-hash"] as const;
@@ -62,12 +64,18 @@ class RequestError extends Error {
 }
 
 const json = (value: unknown, status = 200) => Response.json(value, { status, headers: { "Cache-Control": "no-store" } });
-const keyOf = (hash: string, namespace = "") => {
+export function resolvePrefix(configured?: string): string {
+  const trimmed = configured?.trim();
+  if (!trimmed) return DEFAULT_PREFIX;
+  const normalized = trimmed.replace(/^\/+/, "");
+  return normalized.endsWith("/") ? normalized : `${normalized}/`;
+}
+const keyOf = (hash: string, prefix: string, namespace = "") => {
   if (!HASH.test(hash)) throw new RequestError(400, "Invalid artifact hash");
-  return PREFIX + namespace + hash.toLowerCase();
+  return prefix + namespace + hash.toLowerCase();
 };
 /** Where a role looks for an artifact, in order; a role writes only to the first. */
-const keysOf = (hash: string, role: Role) => role === "box" ? [keyOf(hash, "box/"), keyOf(hash)] : [keyOf(hash)];
+const keysOf = (hash: string, role: Role, prefix: string) => role === "box" ? [keyOf(hash, prefix, "box/"), keyOf(hash, prefix)] : [keyOf(hash, prefix)];
 async function first<T>(keys: readonly string[], look: (key: string) => Promise<T | null>): Promise<T | null> {
   for (const key of keys) {
     const found = await look(key);
@@ -231,6 +239,7 @@ async function handle(request: Request, env: CacheEnvironment, ctx?: ExecutionCo
     await request.body?.cancel();
     return new Response(null, { status: 200, headers: { "Cache-Control": "no-store" } });
   }
+  const prefix = resolvePrefix(env.CACHE_PREFIX);
   const edge = edgeCacheOf();
   if (path === "/artifacts" && request.method === "POST") {
     const body = await readJson(request);
@@ -250,7 +259,7 @@ async function handle(request: Request, env: CacheEnvironment, ctx?: ExecutionCo
     const worker = async () => {
       while (next < entries.length) {
         const [normalized, matchingHashes] = entries[next++]!;
-        const info = await first(keysOf(normalized, role), async (key) => {
+        const info = await first(keysOf(normalized, role, prefix), async (key) => {
           if (edge) {
             try {
               const cached = await edge.match(edgeCacheKey(key));
@@ -275,7 +284,7 @@ async function handle(request: Request, env: CacheEnvironment, ctx?: ExecutionCo
   }
   const artifact = path.match(/^\/artifacts\/([^/]+)$/)?.[1];
   if (artifact === undefined) throw new RequestError(404, "Not found");
-  const keys = keysOf(artifact, role);
+  const keys = keysOf(artifact, role, prefix);
   if (request.method === "PUT") {
     if (role === "read") throw new RequestError(403, "Forbidden");
     return upload(request, env, keys[0]!);

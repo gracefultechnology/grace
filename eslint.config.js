@@ -18,7 +18,7 @@ const commented = {
   "apps/app/src/google.vibe": 1,
   "apps/app/src/providers.vibe": 1,
   "apps/app/src/surfacePlugin.ts": 6,
-  "apps/app/test/app.browser.test.tsx": 62,
+  "apps/app/test/app.browser.test.tsx": 50,
   "packages/ui/src/icons.tsx": 12,
   "packages/ui/src/lib/facts.tsx": 1,
   "packages/ui/vite.config.ts": 1,
@@ -27,7 +27,7 @@ const commented = {
 const scheduled = {
   "apps/app/scripts/android.ts": 1,
   "apps/app/src/page.vibe": 1,
-  "apps/app/test/app.browser.test.tsx": 3,
+  "apps/app/test/speech.browser.test.tsx": 3,
 }
 const loose = Object.fromEntries(["no-explicit-any", "no-unsafe-argument", "no-unsafe-assignment", "no-unsafe-call", "no-unsafe-member-access", "no-unsafe-return"].map((rule) => [`@typescript-eslint/${rule}`, "off"]))
 

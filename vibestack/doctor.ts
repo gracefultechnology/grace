@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { installChromium, resolveChromiumPath } from "./chromium.ts";
+import { checkChromiumReady, installChromium, resolveChromiumPath } from "./chromium.ts";
 import { evaluatorIdentity, type PinnedEvaluator, pinnedEvaluators } from "./installed.ts";
 import { cachedDafnyDir, exec, findBin, findDafny, onPath } from "./run.ts";
 import { GENERATED_AGENT_DIRECTORIES, vibestackCommand, worktreeHookStatus } from "./skill-links.ts";
@@ -261,7 +261,9 @@ async function checkChromium(root: string, install: boolean): Promise<DoctorChec
   }
   if (install) {
     try {
-      await installChromium("both", root);
+      if (!exe || !fs.existsSync(exe) || !(await checkChromiumReady("both", root))) {
+        await installChromium("both", root);
+      }
     } catch (error) {
       return { name: "chromium", status: "fail", detail: `install failed: ${(error as Error).message}` };
     }

@@ -11,8 +11,13 @@
         "emulators/dns-autoconfig.ts",
         "emulators/index.ts"
       ],
-      "status": "unverified",
-      "contractHash": "403d1b36ba97c11ee34001cc25ddcacba67de0dd4bddc0d237ee36fd49d08b3f",
+      "status": "verified",
+      "contractHash": "9786d47399def20a45d5c0facc69298afc8d8c21acc47989ed1bbc89a874bbcd",
+      "verifiedAt": "2026-12-05T10:02:13.544Z",
+      "verifiedEndpoints": [
+        "GET /v1.1/comcast.net"
+      ],
+      "capturesDir": "../../../../../../../var/folders/1g/77s889gx10n7mtl6z1nfrxzm0000gn/T/grace-emu-verify-DeSZ71",
       "notes": "Stateful Mozilla/Thunderbird and domain autoconfig XML emulator."
     },
     {
@@ -26,8 +31,8 @@
         "emulators/telnyx.ts"
       ],
       "status": "unverified",
-      "notes": "Carrier inbound webhook emulator (/__control/inbound-webhook with x-grace-carrier-secret).",
-      "contractHash": "9924fc98286125bfcca2e2486416610dda9024f0f2cd3c6068879f342c68d73a"
+      "contractHash": "9924fc98286125bfcca2e2486416610dda9024f0f2cd3c6068879f342c68d73a",
+      "notes": "Carrier inbound webhook emulator (/__control/inbound-webhook with x-grace-carrier-secret)."
     },
     {
       "service": "cartesia",
@@ -69,8 +74,8 @@
         "emulators/index.ts"
       ],
       "status": "unverified",
-      "notes": "Stateful Checkbook bill-pay emulator (/v3/payment/portal, /v3/check/digital, /v3/check/physical).",
-      "contractHash": "ab9fbd8e0ecd0ce844666da055b69b314f250a8e21ab86bfaa26ce9bad06fcf9"
+      "contractHash": "ab9fbd8e0ecd0ce844666da055b69b314f250a8e21ab86bfaa26ce9bad06fcf9",
+      "notes": "Stateful Checkbook bill-pay emulator (/v3/payment/portal, /v3/check/digital, /v3/check/physical)."
     },
     {
       "service": "cloudflare",
@@ -97,8 +102,13 @@
         "emulators/connectivity.ts",
         "emulators/index.ts"
       ],
-      "status": "unverified",
+      "status": "verified",
       "contractHash": "2ae800713427231a5f52517b52b4a0e4b911d8bdf58d3506a730b8cf620cd174",
+      "verifiedAt": "2026-12-05T10:02:13.104Z",
+      "verifiedEndpoints": [
+        "GET /generate_204"
+      ],
+      "capturesDir": "../../../../../../../var/folders/1g/77s889gx10n7mtl6z1nfrxzm0000gn/T/grace-emu-verify-DeSZ71",
       "notes": "Stateful captive-portal and /generate_204 connectivity probe emulator."
     },
     {
@@ -112,8 +122,8 @@
         "emulators/index.ts"
       ],
       "status": "unverified",
-      "notes": "Default Google Places base URL constant covered by google-places emulator.",
-      "contractHash": "5fb3e41f4656c92db5b2c201a718aaa24f79176e218e78dcfd2693b491bbabe5"
+      "contractHash": "5fb3e41f4656c92db5b2c201a718aaa24f79176e218e78dcfd2693b491bbabe5",
+      "notes": "Default Google Places base URL constant covered by google-places emulator."
     },
     {
       "service": "default-openfda",
@@ -126,8 +136,8 @@
         "emulators/rxnorm-openfda.ts"
       ],
       "status": "unverified",
-      "notes": "Default openFDA base URL constant covered by rxnorm-openfda emulator.",
-      "contractHash": "a5aa5497727001d6710aacae3f8633a592c310c48dc3a4788dd7bb709df1d08c"
+      "contractHash": "a5aa5497727001d6710aacae3f8633a592c310c48dc3a4788dd7bb709df1d08c",
+      "notes": "Default openFDA base URL constant covered by rxnorm-openfda emulator."
     },
     {
       "service": "default-rxnav",
@@ -140,8 +150,8 @@
         "emulators/rxnorm-openfda.ts"
       ],
       "status": "unverified",
-      "notes": "Default RxNav base URL constant covered by rxnorm-openfda emulator.",
-      "contractHash": "a5aa5497727001d6710aacae3f8633a592c310c48dc3a4788dd7bb709df1d08c"
+      "contractHash": "a5aa5497727001d6710aacae3f8633a592c310c48dc3a4788dd7bb709df1d08c",
+      "notes": "Default RxNav base URL constant covered by rxnorm-openfda emulator."
     },
     {
       "service": "dns",
@@ -153,8 +163,13 @@
         "emulators/dns-autoconfig.ts",
         "emulators/index.ts"
       ],
-      "status": "unverified",
-      "contractHash": "403d1b36ba97c11ee34001cc25ddcacba67de0dd4bddc0d237ee36fd49d08b3f",
+      "status": "verified",
+      "contractHash": "9786d47399def20a45d5c0facc69298afc8d8c21acc47989ed1bbc89a874bbcd",
+      "verifiedAt": "2026-12-05T10:02:28.026Z",
+      "verifiedEndpoints": [
+        "GET /resolve"
+      ],
+      "capturesDir": "../../../../../../../var/folders/1g/77s889gx10n7mtl6z1nfrxzm0000gn/T/grace-emu-verify-DeSZ71",
       "notes": "Stateful DNS-over-HTTPS SRV resolver emulator for email server discovery."
     },
     {
@@ -168,8 +183,8 @@
         "emulators/rxnorm-openfda.ts"
       ],
       "status": "unverified",
-      "notes": "Deterministic FDA host alias covered by rxnorm-openfda emulator.",
-      "contractHash": "a5aa5497727001d6710aacae3f8633a592c310c48dc3a4788dd7bb709df1d08c"
+      "contractHash": "a5aa5497727001d6710aacae3f8633a592c310c48dc3a4788dd7bb709df1d08c",
+      "notes": "Deterministic FDA host alias covered by rxnorm-openfda emulator."
     },
     {
       "service": "google",
@@ -197,8 +212,8 @@
         "emulators/index.ts"
       ],
       "status": "unverified",
-      "notes": "Stateful Google Places Text Search v1 emulator (/v1/places:searchText with X-Goog-Api-Key and X-Goog-FieldMask).",
-      "contractHash": "5fb3e41f4656c92db5b2c201a718aaa24f79176e218e78dcfd2693b491bbabe5"
+      "contractHash": "5fb3e41f4656c92db5b2c201a718aaa24f79176e218e78dcfd2693b491bbabe5",
+      "notes": "Stateful Google Places Text Search v1 emulator (/v1/places:searchText with X-Goog-Api-Key and X-Goog-FieldMask)."
     },
     {
       "service": "grace-enclave",
@@ -211,8 +226,8 @@
         "emulators/index.ts"
       ],
       "status": "unverified",
-      "notes": "Stateful Grace Cloud Zone-1 HIPAA Enclave emulator covering all /api/product/enclave/* routes, Grace Cloud auth, Cloudflare edge rejection, WORM audit chain, Pass 6 circle, calling, benefits, concierge verticals, companion sync, and KMS/S3 crypto-shredding.",
-      "contractHash": "56f22e92185bafe2c21baa1a70eded6dbca86c0133290eb6374f4d575604bfb7"
+      "contractHash": "56f22e92185bafe2c21baa1a70eded6dbca86c0133290eb6374f4d575604bfb7",
+      "notes": "Stateful Grace Cloud Zone-1 HIPAA Enclave emulator covering all /api/product/enclave/* routes, Grace Cloud auth, Cloudflare edge rejection, WORM audit chain, Pass 6 circle, calling, benefits, concierge verticals, companion sync, and KMS/S3 crypto-shredding."
     },
     {
       "service": "graceforseniors",
@@ -240,8 +255,8 @@
         "emulators/index.ts"
       ],
       "status": "unverified",
-      "notes": "Stateful grocery order emulator (/v1/orders with Bearer auth and Idempotency-Key replay).",
-      "contractHash": "135e4e7ed812125860187c117959132ae2c5355586db97e6ab9a793c06c20224"
+      "contractHash": "135e4e7ed812125860187c117959132ae2c5355586db97e6ab9a793c06c20224",
+      "notes": "Stateful grocery order emulator (/v1/orders with Bearer auth and Idempotency-Key replay)."
     },
     {
       "service": "kms",
@@ -254,8 +269,8 @@
         "emulators/index.ts"
       ],
       "status": "unverified",
-      "notes": "Stateful AWS KMS emulator (TrentService.ScheduleKeyDeletion, DescribeKey, CreateKey) for H-DEK crypto-shredding.",
-      "contractHash": "c19ae568b5c27045db987b752e96ced99eb2b9d0b3e2bc0d8929be3ecd60bd69"
+      "contractHash": "c19ae568b5c27045db987b752e96ced99eb2b9d0b3e2bc0d8929be3ecd60bd69",
+      "notes": "Stateful AWS KMS emulator (TrentService.ScheduleKeyDeletion, DescribeKey, CreateKey) for H-DEK crypto-shredding."
     },
     {
       "service": "livekit-baa",
@@ -268,8 +283,8 @@
         "emulators/livekit.ts"
       ],
       "status": "unverified",
-      "notes": "Stateful LiveKit BAA SFU HTTP RoomService + RFC 6455 WebSocket signaling emulator.",
-      "contractHash": "e95eefe03ed03a1f7e6a8036234be10b6875a8d0be75f08bf248dafe734be1eb"
+      "contractHash": "e95eefe03ed03a1f7e6a8036234be10b6875a8d0be75f08bf248dafe734be1eb",
+      "notes": "Stateful LiveKit BAA SFU HTTP RoomService + RFC 6455 WebSocket signaling emulator."
     },
     {
       "service": "lyft-healthcare",
@@ -283,8 +298,8 @@
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "notes": "Stateful Lyft Healthcare /v1/trips dispatch and cancellation emulator with Bearer auth.",
-      "contractHash": "03ee444f0a0b4f7fb39f8506871a2279ab631118782e50e99aed29fd70dc816a"
+      "contractHash": "03ee444f0a0b4f7fb39f8506871a2279ab631118782e50e99aed29fd70dc816a",
+      "notes": "Stateful Lyft Healthcare /v1/trips dispatch and cancellation emulator with Bearer auth."
     },
     {
       "service": "mail-providers",
@@ -311,8 +326,8 @@
         "emulators/rxnorm-openfda.ts"
       ],
       "status": "unverified",
-      "notes": "Deterministic NIH RxNav host alias covered by rxnorm-openfda emulator.",
-      "contractHash": "a5aa5497727001d6710aacae3f8633a592c310c48dc3a4788dd7bb709df1d08c"
+      "contractHash": "a5aa5497727001d6710aacae3f8633a592c310c48dc3a4788dd7bb709df1d08c",
+      "notes": "Deterministic NIH RxNav host alias covered by rxnorm-openfda emulator."
     },
     {
       "service": "ollama",
@@ -355,8 +370,8 @@
         "emulators/rxnorm-openfda.ts"
       ],
       "status": "unverified",
-      "notes": "Deterministic openFDA /drug/label.json monograph lookup emulator.",
-      "contractHash": "a5aa5497727001d6710aacae3f8633a592c310c48dc3a4788dd7bb709df1d08c"
+      "contractHash": "a5aa5497727001d6710aacae3f8633a592c310c48dc3a4788dd7bb709df1d08c",
+      "notes": "Deterministic openFDA /drug/label.json monograph lookup emulator."
     },
     {
       "service": "plaid",
@@ -369,8 +384,8 @@
         "emulators/index.ts"
       ],
       "status": "unverified",
-      "notes": "Stateful Plaid rolling-average baseline emulator (/v1/rolling-average).",
-      "contractHash": "ab9fbd8e0ecd0ce844666da055b69b314f250a8e21ab86bfaa26ce9bad06fcf9"
+      "contractHash": "ab9fbd8e0ecd0ce844666da055b69b314f250a8e21ab86bfaa26ce9bad06fcf9",
+      "notes": "Stateful Plaid rolling-average baseline emulator (/v1/rolling-average)."
     },
     {
       "service": "redis-rest",
@@ -397,8 +412,8 @@
         "emulators/rxnorm-openfda.ts"
       ],
       "status": "unverified",
-      "notes": "Deterministic NLM RxNav /REST/rxcui/:rxcui/properties.json drug lookup emulator.",
-      "contractHash": "a5aa5497727001d6710aacae3f8633a592c310c48dc3a4788dd7bb709df1d08c"
+      "contractHash": "a5aa5497727001d6710aacae3f8633a592c310c48dc3a4788dd7bb709df1d08c",
+      "notes": "Deterministic NLM RxNav /REST/rxcui/:rxcui/properties.json drug lookup emulator."
     },
     {
       "service": "s3",
@@ -411,8 +426,8 @@
         "emulators/index.ts"
       ],
       "status": "unverified",
-      "notes": "Stateful AWS S3 PHI bucket emulator (PUT/GET/DELETE objects and household prefix purge).",
-      "contractHash": "c19ae568b5c27045db987b752e96ced99eb2b9d0b3e2bc0d8929be3ecd60bd69"
+      "contractHash": "c19ae568b5c27045db987b752e96ced99eb2b9d0b3e2bc0d8929be3ecd60bd69",
+      "notes": "Stateful AWS S3 PHI bucket emulator (PUT/GET/DELETE objects and household prefix purge)."
     },
     {
       "service": "stripe",
@@ -440,8 +455,8 @@
         "emulators/telnyx.ts"
       ],
       "status": "unverified",
-      "notes": "Stateful Telnyx Call Control v2 emulator (/v2/calls, speak, transcription_stop/start, hold/unhold, bridge, hangup, inbound webhook).",
-      "contractHash": "9924fc98286125bfcca2e2486416610dda9024f0f2cd3c6068879f342c68d73a"
+      "contractHash": "9924fc98286125bfcca2e2486416610dda9024f0f2cd3c6068879f342c68d73a",
+      "notes": "Stateful Telnyx Call Control v2 emulator (/v2/calls, speak, transcription_stop/start, hold/unhold, bridge, hangup, inbound webhook)."
     },
     {
       "service": "uber-health",
@@ -455,8 +470,8 @@
         "emulators/uber-health.ts"
       ],
       "status": "unverified",
-      "notes": "Stateful Uber Health /v1/trips dispatch and cancellation emulator with Bearer auth.",
-      "contractHash": "688ae052aeb92fb4549ec0a11af40a296b4db1d909e5a4ef53c16d16d5f38570"
+      "contractHash": "688ae052aeb92fb4549ec0a11af40a296b4db1d909e5a4ef53c16d16d5f38570",
+      "notes": "Stateful Uber Health /v1/trips dispatch and cancellation emulator with Bearer auth."
     }
   ],
   "ignoreHosts": [

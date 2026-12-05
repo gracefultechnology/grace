@@ -4,7 +4,8 @@ import { sentBy } from "../src/actors.auth.vibe"
 import { assert, it } from "@effect/vitest"
 import { Schema } from "effect"
 import { activeTab, tabUrl } from "../gen/app__browser.effect.vibe"
-import { validKey } from "../gen/app__task.effect.vibe"
+import { validKey, validWalkthrough } from "../gen/app__task.effect.vibe"
+import { validWalkthroughFacts } from "../gen/app__taskKinds.effect.vibe"
 import { canConfirmCommitment, canReceiveProgress, machine as workspaceMachine, Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
 import { NativePage } from "../src/nativePage.vibe"
 import { LinkObservation, Url, type PageActionCommand } from "../src/nativePage.schema.ts"
@@ -162,36 +163,32 @@ it.live("Get help on the website I chose: walkthrough enforces consequence tiers
     const uncheckAutoPay = try guide.step({ operation: "click", target: "e-autopay" })
     const commitBlocked = try guide.step({ operation: "click", target: "e-submit" })
     const commitSubject = { kind: "WebWalkthrough" as const, owner: "owner-1", origin: "https://secure.portal.example", account: "acct-1", ref: "checkout-1" }
-    const staged = validKey(commitSubject) ? try guide.stageCommitment({
+    const commitFacts = {
+      goal: "Pay one-time bill without AutoPay",
+      summary: "Submit Utility Payment",
+      targetRef: "e-submit",
+      priced: true,
+      cost: 8412,
+      currency: "USD",
+      recurringOffered: true,
+      asks: ["name"],
+      alreadyCompleted: false,
+      actionAvailable: true,
+      blockedReason: "",
+    }
+    const commitTerms = {
+      summary: "Submit Utility Payment",
+      targetRef: "e-submit",
+      priced: true,
+      cost: 8412,
+      currency: "USD",
+      recurring: false,
+      shares: ["name"],
+    }
+    const staged = validKey(commitSubject) && validWalkthroughFacts(commitFacts) && validWalkthrough(commitTerms) ? try guide.stageCommitment({
       subject: commitSubject,
-      facts: {
-        tag: "WalkthroughRead",
-        walkthrough: {
-          goal: "Pay one-time bill without AutoPay",
-          summary: "Submit Utility Payment",
-          targetRef: "e-submit",
-          priced: true,
-          cost: 8412,
-          currency: "USD",
-          recurringOffered: true,
-          asks: ["name"],
-          alreadyCompleted: false,
-          actionAvailable: true,
-          blockedReason: "",
-        },
-      },
-      terms: {
-        tag: "WalkthroughTerms",
-        walkthrough: {
-          summary: "Submit Utility Payment",
-          targetRef: "e-submit",
-          priced: true,
-          cost: 8412,
-          currency: "USD",
-          recurring: false,
-          shares: ["name"],
-        },
-      },
+      facts: { tag: "WalkthroughRead", walkthrough: commitFacts },
+      terms: { tag: "WalkthroughTerms", walkthrough: commitTerms },
       evidence: "https://payments.portal.example/checkout",
     }) : false
     const approved = try guide.approveCommitment()

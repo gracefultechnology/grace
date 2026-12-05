@@ -50,8 +50,8 @@ import { PageHost } from "./page.vibe";
 import { type GraceHand, Walkthrough } from "./walkthrough.vibe";
 import type { NoticeServices } from "./notices.vibe";
 import type { EntryDetails } from "../gen/app__calendar.ts";
-import { type CalendarSource, type CalRow, homeCalendarHint, homeCalendarStatus, type HomeCalendarStatus, managedHomeCalendarStatus, shownReminders, tabletKey, upcoming } from "../gen/app__calendars.ts";
-import { type HomeMailStatus, type MailSource, type Row as MailRow, homeRows, homeStatus, managedHomeStatus, showsMail } from "../gen/app__mailboxes.ts";
+import { type CalendarSource, type CalRow, homeCalendarHint, homeCalendarStatus, type HomeCalendarStatus, type ManagedCalendar, managedHomeCalendarStatus, shownReminders, tabletKey, upcoming } from "../gen/app__calendars.ts";
+import { type HomeMailStatus, type MailSource, type Row as MailRow, homeRows, homeStatus, type ManagedInbox, managedHomeEmails, managedHomeStatus, showsMail } from "../gen/app__mailboxes.ts";
 
 export type Runtime = ManagedRuntime.ManagedRuntime<Workspaces | PageLayers | WebsiteRequests | PageHost | Keyboard | Setup | AccountActions | ManagedReads | FileLibrary | SpeechActions | PasswordView | Passwords | ReplyControls | Agent | Conversation | BrowserGuide | GuidedRecovery | Walkthrough | CalendarNews | Accounts | Proposal | Instances | SignIns | NoticeServices | Library | MailChoices | CarePlatform, never>;
 type RuntimeEnv = Runtime extends ManagedRuntime.ManagedRuntime<infer Env, never> ? Env : never;
@@ -1209,9 +1209,12 @@ export function homeMail(
 
 // spec/app/mailboxes.md, "A signed-in tablet’s Home Email card says No email added yet until Google mail may be read, then how many are new"
 export function managedHomeMail(cards: HomeCards | undefined, readable: boolean | undefined): Pick<HomeEmailCardProps, "messages" | "status" | "notConnected"> {
-  const messages: HomeMail[] = (cards?.mail ?? []).slice(0, 2).map((m) => ({ id: m.externalId, ...mailContact(senderName(m.from), mailAddressParts(m.from).address), subject: m.subject || "No subject", unread: m.isUnread }));
-  if (readable === undefined || (readable && cards?.mail === undefined)) return { messages };
-  const status = managedHomeStatus(readable, cards?.unread ?? 0);
+  const inbox: ManagedInbox = readable === false ? { tag: "InboxNotAllowed" }
+    : readable && cards?.mail ? { tag: "InboxRead", emails: cards.mail.length, unread: cards.unread } : { tag: "InboxNotRead" };
+  const messages: HomeMail[] = (cards?.mail ?? []).slice(0, managedHomeEmails(inbox)).map((m) => ({ id: m.externalId, ...mailContact(senderName(m.from), mailAddressParts(m.from).address), subject: m.subject || "No subject", unread: m.isUnread }));
+  const says = managedHomeStatus(inbox);
+  if (says.tag === "InboxSaysNothing") return { messages };
+  const { status } = says;
   switch (status.tag) {
     case "NoEmailAdded": return { messages, notConnected: true };
     case "NewCount": return { messages, status: `${status.count} new` };
@@ -1226,9 +1229,11 @@ export function managedHomeMail(cards: HomeCards | undefined, readable: boolean 
 
 // spec/app/calendars.md, "A signed-in tablet’s Home calendar card says what is planned from its Google calendar"
 export function managedHomeCalendar(starts: readonly number[] | undefined, readable: boolean | undefined, now: number): { status?: string; hint?: string } {
-  if (readable === undefined || (readable && starts === undefined)) return {};
-  const today = dayOf(now);
-  const status = managedHomeCalendarStatus(readable ? [...(starts ?? [])] : [], midnight(today), midnight(today + 1));
+  const calendar: ManagedCalendar = readable === false ? { tag: "CalendarNotAllowed" }
+    : readable && starts ? { tag: "CalendarRead", starts: [...starts] } : { tag: "CalendarNotRead" };
+  const says = managedHomeCalendarStatus(calendar, midnight(dayOf(now) + 1));
+  if (says.tag === "CalendarSaysNothing") return {};
+  const { status } = says;
   return {
     status: status === "CalendarLastUpdated" ? undefined : calendarStatusText[status],
     hint: homeCalendarHint(status) ? "Ask Grace to add to your calendar." : undefined,

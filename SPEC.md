@@ -884,8 +884,11 @@ under `src/`.
 
 - **Served by the package itself.** `check` runs its `start` script, or
   `dev` when that is not the studio, and explores the first
-  `http://localhost` or `127.0.0.1` address it prints within 300 s. A page
-  with neither script fails.
+  `http://localhost` or `127.0.0.1` address it prints within 300 s, once
+  that address answers over HTTP, which it must within 60 s. A `localhost`
+  address is explored at whichever of `127.0.0.1` and `[::1]` answers
+  first, so another process on the same port at the other address does not
+  take the page's place. A page with neither script fails.
 - **In Chromium.** Playwright's Chromium (`pnpm exec vibestack doctor
   --install` installs it), or the browser `CHROME` names. Bombadil runs on Linux x64 and
   arm64 and on Apple silicon; elsewhere the stage prints a `-` line and CI

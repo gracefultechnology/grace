@@ -220,7 +220,8 @@ describe.concurrent("Studio through its server, its files and a browser", () => 
     const green = try settled()
     const ledger = try fs.exists(`${root}/spec/lock.json`)
     // spec/index.md, "A change to the specs on disk makes the last verdict unknown"; spec/index.md, "A change to the specs on disk is checked when no job runs and nothing is unpublished"
-    try fs.writeFileString(`${root}/spec/door.md`, text)
+    try fs.writeFileString(`${root}/door.tmp`, text)
+    try fs.rename(`${root}/door.tmp`, `${root}/spec/door.md`)
     const touched = try until(project, (p) => p.session.job === "Checking", (p) => p.session)
     const rechecked = try settled()
     // A check already running when the specs change starts again on them, so its verdict is about what is on disk now:
