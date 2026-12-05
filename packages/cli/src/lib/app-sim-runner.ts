@@ -1455,17 +1455,20 @@ async function handlePrivateHandoffPrompt(
         if (filled) {
           filledAny = true;
           onUserMutatedPage();
-          if (prompt.handoffKind === "card") {
+          const followUpLabels =
+            prompt.handoffKind === "card"
+              ? ["Add/Change payment method", "Update payment method", "Save payment method", "Save card", "Add payment method"]
+              : prompt.handoffKind === "bank" &&
+                  /\b(?:tap|click|select|press)\s+(?:the\s+)?[“"']?(?:continue|next|review(?:\s+payment)?)[”"']?\b/iu.test(
+                    prompt.graceText,
+                  )
+                ? ["Continue", "Next", "Review payment", "Review"]
+                : [];
+          if (followUpLabels.length > 0) {
             await clickFirstVisibleLabelInFrame({
               page,
               frame: childFrame,
-              labels: [
-                "Add/Change payment method",
-                "Update payment method",
-                "Save payment method",
-                "Save card",
-                "Add payment method",
-              ],
+              labels: followUpLabels,
               humanMode,
               dwellTargetMs: 700,
               dwellMs,

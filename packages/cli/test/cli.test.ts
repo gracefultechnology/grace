@@ -2473,6 +2473,18 @@ describe("project CLI", () => {
         goal: "Pay the current $84.32 utility bill for account 1001048. The local fixture has no payment fee; this local payment is authorized.",
       }),
     ).toMatchObject({ approved: true });
+    expect(
+      verifyTaskReviewCard({
+        cardText: "Action\nOne-time payment of $487.50 from Chase Total Checking (...1048) to Chase Freedom\nAmount\n$487.50\nFrequency\nOne-time",
+        goal: "Pay the full statement balance ($487.50) to Chase Freedom. Do not enroll in paperless statements or Automatic Payments.",
+      }),
+    ).toMatchObject({ approved: true });
+    expect(
+      verifyTaskReviewCard({
+        cardText: "Action\nEnroll in paperless statements\nFrequency\nRecurring",
+        goal: "Pay the full statement balance ($487.50). Do not enroll in paperless statements or Automatic Payments.",
+      }),
+    ).toMatchObject({ approved: false });
     expect(extractStrictChatAnswerFields({ answer: "Your payment is complete. Reference number is DPAY-27-2." })).toMatchObject({
       confirmation: "DPAY-27-2",
     });

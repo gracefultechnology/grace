@@ -280,8 +280,8 @@ export async function locateInFrame(
         /\b(?:verify you are human|i am not a robot|complete the captcha|captcha verification|recaptcha|hcaptcha|turnstile)\b/iu.test(combinedText) ||
         all.some((el) => el.nodeType === 1 && visible(el) && /captcha|recaptcha|hcaptcha|turnstile/iu.test(`${el.id} ${el.className?.toString?.() ?? ""}`));
       const hasPasswordField = inputs.some((el) => el.type === "password" && !/\b(?:cvv|cvc|csc|security\s*code)\b/iu.test(hintOf(el)));
-      const isLoginScreen = /\/(?:identity|login|logon|signin|sign-in|auth)\b/iu.test(`${location.pathname}${location.hash}`) || /\b(?:sign\s+in|log\s+in|account\s+sign[- ]in)\b/iu.test(combinedText);
-      const hasLoginIdentifierInput = !hasPasswordField && isLoginScreen && inputs.some((el) => (el.type === "email" || el.type === "text") && /\b(?:email|user\s*name|user\s*id|login)\b/iu.test(hintOf(el)) && el.value.trim() === "") && buttons.some((b) => /^(?:next|continue|sign\s*in|log\s*in)$/iu.test(buttonText(b)));
+      const isLoginScreen = /\/(?:identity|login|logon|signin|sign-in|auth|authentication)\b/iu.test(`${location.pathname}${location.hash}`) || /\b(?:sign\s+in|log\s+in|account\s+sign[- ]in)\b/iu.test(combinedText);
+      const hasLoginIdentifierInput = !hasPasswordField && isLoginScreen && inputs.some((el) => (el.type === "email" || el.type === "text") && /\b(?:email|user\s*name|user\s*id|login)\b/iu.test(hintOf(el))) && buttons.some((b) => /^(?:next|continue|sign\s*in|log\s*in)$/iu.test(buttonText(b)));
       const hasPasswordInput = hasPasswordField || hasLoginIdentifierInput;
       const hasOtpInput = inputs.some((el) => el.type !== "password" && isOtpHint(hintOf(el)) && el.value.trim() === "");
       const hasRouting = inputs.some((el) => /\brouting\b/iu.test(hintOf(el)));
@@ -389,8 +389,8 @@ export async function locateInFrame(
         addInput("username", inputs.find((el) => el !== pw && (el.type === "email" || el.type === "text" || el.type === "tel") && (targeting || el.value.trim() === "")));
         if (targeting || pw.value.trim() === "") addInput("password", pw);
       } else {
-        const isLogin = /\/(?:identity|login|logon|signin|sign-in|auth)\b/iu.test(`${location.pathname}${location.hash}`) || /\b(?:sign\s+in|log\s+in)\b/iu.test((document.body?.innerText || "").slice(0, 2000));
-        if (isLogin) addInput("username", inputs.find((el) => (el.type === "email" || el.type === "text") && /\b(?:email|user\s*name|user\s*id|login)\b/iu.test(hintOf(el)) && (targeting || el.value.trim() === "")));
+        const isLogin = /\/(?:identity|login|logon|signin|sign-in|auth|authentication)\b/iu.test(`${location.pathname}${location.hash}`) || /\b(?:sign\s+in|log\s+in)\b/iu.test((document.body?.innerText || "").slice(0, 2000));
+        if (isLogin) addInput("username", inputs.find((el) => (el.type === "email" || el.type === "text") && /\b(?:email|user\s*name|user\s*id|login)\b/iu.test(hintOf(el))));
       }
     } else if (arg.kind === "otp") {
       const otp = inputs.find((el) => el.type !== "password" && isOtpHint(hintOf(el)));
