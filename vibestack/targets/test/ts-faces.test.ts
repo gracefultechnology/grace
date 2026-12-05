@@ -12,7 +12,7 @@ import { reactHook } from "../../gen/react.ts";
 import { generateTests } from "../../testing/generate.ts";
 import { isKind, readSpecs } from "../../parse.ts";
 
-const REPO_ROOT = path.resolve(import.meta.dirname, "../../../../..");
+const REPO_ROOT = path.resolve(import.meta.dirname, "../../..");
 const MACHINE_SRC = path.join(REPO_ROOT, "vibestack/machine.ts");
 const TSC_BIN = path.join(REPO_ROOT, "node_modules/.bin/tsc");
 const VIBELANG_BIN = path.join(REPO_ROOT, "node_modules/.bin/vibelang");

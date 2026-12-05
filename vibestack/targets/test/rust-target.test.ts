@@ -9,6 +9,7 @@ import { readSpecs, type Spec } from "../../parse.ts";
 import type { Step } from "../../simulate.ts";
 import { rustTarget } from "../rust.ts";
 import {
+  HAS_CARGO,
   compileSpecsWithQuint,
   createTempTracker,
   makeTestMemory,
@@ -215,7 +216,7 @@ pure def alwaysScoreNonNeg(v: Vault): bool = v.score >= 0
 \`\`\`
 `;
 
-describe("Mode-1 Rust native emitter & TargetBackend", () => {
+describe.skipIf(!HAS_CARGO)("Mode-1 Rust native emitter & TargetBackend", () => {
   it("emits a #![no_std] #![forbid(unsafe_code)] crate passing cargo check, clippy, replay + wire roundtrip, and security/numeric tests", async () => {
     const root = makeTempDir("vs-rust-order-");
     const specs = readSpecs(root, { "spec/order.md": ORDER_SPEC_MD });

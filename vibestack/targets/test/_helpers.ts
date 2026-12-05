@@ -224,3 +224,11 @@ export function emitAndRunPythonScript(
   }
   return r.stdout;
 }
+
+function hasTool(cmd: string, args: readonly string[] = ["--version"]): boolean {
+  return spawnSync(cmd, args, { stdio: "ignore" }).status === 0;
+}
+
+export const HAS_CARGO = hasTool("cargo") && hasTool("rustc");
+export const HAS_PYTHON_TOOLS = hasTool("python3") && hasTool("ruff") && hasTool("python3", ["-m", "pytest", "--version"]);
+export const HAS_FORGE = hasTool("forge");

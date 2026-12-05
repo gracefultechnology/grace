@@ -21,7 +21,7 @@ import { initProject, upgradeProject } from "../../upgrade.ts";
 
 const tempDirs: string[] = [];
 const VIBESTACK_PKG_DIR = path.resolve(import.meta.dirname, "../../..");
-const SPEC_CLI = path.join(VIBESTACK_PKG_DIR, "src", "spec.ts");
+const SPEC_CLI = path.join(VIBESTACK_PKG_DIR, "vibestack", "spec.ts");
 
 function makeTempDir(prefix: string): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));

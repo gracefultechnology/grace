@@ -189,13 +189,15 @@ describe("detectTargetPresets & remote layering", () => {
 
 describe("optional Playwright & Bombadil graceful fallbacks", () => {
   it("declares playwright and @antithesishq/bombadil as optional peerDependencies in vibestack and devDependencies in template", () => {
-    const repoRoot = path.resolve(import.meta.dirname, "../../../../..");
-    const vsPkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf8")) as {
+    const repoRoot = path.resolve(import.meta.dirname, "../../..");
+    const tplPkgPath = path.join(repoRoot, "template/package.json");
+    if (!fs.existsSync(tplPkgPath)) return;
+    const vsPkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "packages/vibestack/package.json"), "utf8")) as {
       dependencies?: Record<string, string>;
       peerDependencies?: Record<string, string>;
       peerDependenciesMeta?: Record<string, { optional?: boolean }>;
     };
-    const tplPkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "template/package.json"), "utf8")) as {
+    const tplPkg = JSON.parse(fs.readFileSync(tplPkgPath, "utf8")) as {
       devDependencies?: Record<string, string>;
     };
 

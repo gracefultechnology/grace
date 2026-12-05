@@ -241,7 +241,7 @@ function runPythonHarness(
   return JSON.parse(stdout) as Record<string, unknown>;
 }
 
-describe("Cross-language JSON wire roundtrip and negative rejection matrix", () => {
+describe.skipIf(!helpers.HAS_CARGO)("Cross-language JSON wire roundtrip and negative rejection matrix", () => {
   it("completes Quint ITF -> TS -> Rust -> Python -> TS roundtrip and negative rejection matrix across all 3 targets", async () => {
     const { specs, models, itfInitialWireJson } = await compileWireSpec();
     const tsMod = await loadTsWireModule(models);

@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -319,8 +320,8 @@ describe("qa/stories & qa/cache polyglot discovery and import closures", () => {
 
 describe("qa/runners live execution (pytest, cargo, forge) & injection safety", () => {
   const hasPytest = Boolean(onPath("pytest"));
-  const hasCargo = Boolean(onPath("cargo"));
-  const hasForge = Boolean(onPath("forge"));
+  const hasCargo = Boolean(onPath("cargo")) && spawnSync("cargo", ["--version"], { stdio: "ignore" }).status === 0;
+  const hasForge = Boolean(onPath("forge")) && spawnSync("forge", ["--version"], { stdio: "ignore" }).status === 0;
 
   it.skipIf(!hasPytest)("executes live pytest stories via runQaCommand with surgical filtering, caching, and injection safety", async () => {
     const markerFile = path.join(os.tmpdir(), `vibestack-inj-${process.pid}-${Date.now()}`);

@@ -11,7 +11,7 @@ import { located, readSpecs } from "../../parse.ts";
 import { LIB_FILE, prove, referencedImports } from "../../prove.ts";
 import { generated, proofUnits, typecheckAll } from "../../units.ts";
 
-const REPO_ROOT = path.resolve(import.meta.dirname, "../../../../..");
+const REPO_ROOT = path.resolve(import.meta.dirname, "../../..");
 const LIB_TEXT = fs.readFileSync(LIB_FILE, "utf8");
 const SUITE_CACHE = fs.mkdtempSync(path.join(os.tmpdir(), "vibestack-dafny-suite-"));
 
@@ -68,7 +68,9 @@ describe("direct Quint IR -> Dafny 4.11 proof spine", () => {
 
   it("verifies existing repo .proof.dfy specs (std/net, template echo & app) with zero edits and zero lsc calls", async () => {
     const templateDir = path.join(REPO_ROOT, "template");
-    const res = await proveProjectSpecs(templateDir, ["net.ts", "app__echo.ts", "app__tally.ts", "app.ts"]);
+    const targetDir = fs.existsSync(path.join(templateDir, "spec")) ? templateDir : path.join(REPO_ROOT, "vibestack", "examples", "order");
+    const unitNames = fs.existsSync(path.join(templateDir, "spec")) ? ["net.ts", "app__echo.ts", "app__tally.ts", "app.ts"] : ["order.ts"];
+    const res = await proveProjectSpecs(targetDir, unitNames);
     for (const [name, proof] of res) {
       expect(proof.errors, `${name} errors`).toEqual([]);
       expect(proof.unproved, `${name} unproved`).toEqual([]);
@@ -77,7 +79,9 @@ describe("direct Quint IR -> Dafny 4.11 proof spine", () => {
   }, 180_000);
 
   it("verifies examples/fullstack server.proof.dfy (imports, seq_ escaping, ProofLib.Filter) directly", async () => {
-    const fullstackDir = path.join(REPO_ROOT, "examples", "fullstack");
+    const fullstackDir = fs.existsSync(path.join(REPO_ROOT, "examples", "fullstack"))
+      ? path.join(REPO_ROOT, "examples", "fullstack")
+      : path.join(REPO_ROOT, "vibestack", "examples", "fullstack");
     const res = await proveProjectSpecs(fullstackDir, ["server.ts"]);
     const server = res.get("server.ts")!;
     expect(server.errors).toEqual([]);

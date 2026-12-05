@@ -12,6 +12,7 @@ import type { Json } from "../../gen/types.ts";
 import { readSpecs, type Spec } from "../../parse.ts";
 import { allTargets, getTarget, pythonTarget, requireTarget, rustTarget, tsTarget, vibelangTarget } from "../index.ts";
 import {
+  HAS_CARGO,
   canonicalWireJson,
   compileSpecsWithQuint,
   createTempTracker,
@@ -581,7 +582,7 @@ describe("TargetBackend registry registration", () => {
   });
 });
 
-describe("4-way differential equivalence (Quint == TS == Rust == Python)", () => {
+describe.skipIf(!HAS_CARGO)("4-way differential equivalence (Quint == TS == Rust == Python)", () => {
   it("matches identically across all 4 engines on truncating div/mod, std/num boundaries, adversarial maps, collections, records, and sums", async () => {
     const { specs, models, quintEvaluated } = await compileAndEvalQuint(
       { "spec/corner.md": CORNER_SPEC_MD },

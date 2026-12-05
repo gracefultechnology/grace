@@ -9,6 +9,7 @@ import type { Step } from "../../simulate.ts";
 import { pythonTarget } from "../python.ts";
 import type { EmitContext } from "../types.ts";
 import {
+  HAS_PYTHON_TOOLS,
   compileSpecsWithQuint,
   createTempTracker,
   makeTestMemory,
@@ -60,7 +61,7 @@ function runRuff(cwd: string, target = "gen"): void {
   }
 }
 
-describe("Mode-1 Python native emitter and TargetBackend", () => {
+describe.skipIf(!HAS_PYTHON_TOOLS)("Mode-1 Python native emitter and TargetBackend", () => {
   it("emits rich spec with numerics, maps, sets, lists, tagged sums, sender, output and passes ruff + replay + wire checks", async () => {
     const numSpec = parseSpec("", "spec/num.md", fs.readFileSync(STD_NUM_PATH, "utf8"));
     const ledgerMd = [
