@@ -447,6 +447,15 @@ export async function completePrivateEntryWithKeyboard(args: {
   return attachFileWithLocator(args.target, args.sampleFilePath);
 }
 
+const tapPrefixRe = /^(?:the\s+)?(?:check[ \t]*box|box|button|link|option|tab|field|toggle|switch)\s+(?:that\s+says|labeled|labelled|called|named|marked|for)\s+/iu;
+const tapPurposeRe = /\bto\s+(?:turn\s+it\s+(?:on|off)|enable\s+it|disable\s+it|continue|proceed|confirm|submit|finish)\b/iu;
+
+function cleanTapLabel(raw: string): string {
+  const candidate = raw.replace(tapPrefixRe, "");
+  const purposeIdx = candidate.search(tapPurposeRe);
+  return (purposeIdx > 0 && /\s/u.test(candidate.charAt(purposeIdx - 1)) ? candidate.slice(0, purposeIdx) : candidate).trim();
+}
+
 function classifyWebsiteDialog(dialog: NonNullable<GraceUiSnapshot["websiteDialog"]>): VisibleGracePrompt {
   const { title, buttons } = dialog;
   if (/choose a file/iu.test(title) && buttons.some((b) => /choose a file/iu.test(b))) {
@@ -614,14 +623,7 @@ export function classifyVisibleGracePrompt(
     (!isActiveStepReply || explicitSecondSentenceTap) && !preCommitTap && !lastGrace.trim().endsWith("?")
       ? personTapInstructionRe.exec(lastGrace)
       : null;
-  const rawTapCandidate = (tapMatch?.[1] ?? tapMatch?.[2] ?? "")
-    .replace(/^(?:the\s+)?(?:check[ \t]*box|box|button|link|option|tab|field|toggle|switch)\s+(?:that\s+says|labeled|labelled|called|named|marked|for)\s+/iu, "");
-  const tapPurposeIdx = rawTapCandidate.search(/\bto\s+(?:turn\s+it\s+(?:on|off)|enable\s+it|disable\s+it|continue|proceed|confirm|submit|finish)\b/iu);
-  const rawTapLabel = (
-    tapPurposeIdx > 0 && /\s/u.test(rawTapCandidate.charAt(tapPurposeIdx - 1))
-      ? rawTapCandidate.slice(0, tapPurposeIdx)
-      : rawTapCandidate
-  ).trim();
+  const rawTapLabel = cleanTapLabel(tapMatch?.[1] ?? tapMatch?.[2] ?? "");
   const pronounRef =
     /^(?:it|that|this|the\s+(?:link|button|option|tab|check\s*box|box))$/iu.test(rawTapLabel)
       ? /\b(?:see|tap|click|open|use|find)\s+(?:the\s+)?(?:[“"']([^”"']{2,120})[”"']|([A-Z][A-Za-z0-9 &/'.,:-]{1,80}?))\s+(?:link|button|tab|option|check\s*box|box)\b/u.exec(lastGrace)
