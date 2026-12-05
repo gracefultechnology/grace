@@ -10,7 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { gunzipSync, zstdDecompressSync } from "node:zlib";
 
-export interface PackRemote { readonly apiUrl: string; readonly token: string; readonly mode: "rw" | "r" }
+export interface PackRemote { readonly apiUrl: string; readonly token: string; readonly mode: "rw" | "r"; readonly slug?: string }
 /** A published pack: its key, size, entry count and when it was published. */
 export interface PackRef { readonly sha256: string; readonly bytes: number; readonly entries: number; readonly at: string }
 /**
@@ -99,7 +99,7 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const breathe = () => new Promise((resolve) => setImmediate(resolve));
 const u32 = (value: number) => { const out = Buffer.alloc(4); out.writeUInt32BE(value); return out; };
 const framed = (name: string, bytes: number) => 8 + Buffer.byteLength(name) + bytes;
-const endpoint = (apiUrl: string, target: string) => `${apiUrl.replace(/\/+$/, "")}/v8/artifacts${target}?slug=vibestack`;
+const endpoint = (apiUrl: string, target: string, slug = "vibestack") => `${apiUrl.replace(/\/+$/, "")}/v8/artifacts${target}?slug=${encodeURIComponent(slug)}`;
 
 /** The archive format: "vspack1", then per entry a u32 name length, the UTF-8 name, a u32 byte length and the bytes. */
 export function pack(entries: readonly PackEntry[]): Buffer {
@@ -282,7 +282,7 @@ async function send(round: Round, method: "GET" | "PUT" | "POST", target: string
     if (attempt > 0) await pause(round, BACKOFF_MS * 2 ** (attempt - 1));
     if (over(round)) return null;
     try {
-      const response = await fetch(endpoint(round.remote.apiUrl, target), {
+      const response = await fetch(endpoint(round.remote.apiUrl, target, round.remote.slug), {
         method, signal: AbortSignal.timeout(Math.max(1, Math.ceil(Math.min(REQUEST_MS, round.deadline - Date.now())))),
         headers: { Authorization: `Bearer ${round.remote.token}`, ...body === undefined ? {} : { "Content-Type": typeof body === "string" ? "application/json" : "application/octet-stream" } },
         ...body === undefined ? {} : { body: typeof body === "string" ? body : new Uint8Array(body) },

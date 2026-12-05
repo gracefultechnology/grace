@@ -896,11 +896,12 @@ function matchesPathPrefix(itemPath: string, filterPath: string): boolean {
 /** Fixed-capacity ring buffer capturing non-control wire requests. */
 export class RequestLog {
   #seq = 0;
-  readonly #items: RecordedRequest[] = [];
+  #items: RecordedRequest[] = [];
+  #oldest = 0;
   readonly #capacity: number;
 
   constructor(capacity = DEFAULT_MAX_REQUEST_LOG) {
-    this.#capacity = Math.max(1, capacity);
+    this.#capacity = Math.ceil(Math.max(1, capacity));
   }
 
   get size(): number {
@@ -918,18 +919,20 @@ export class RequestLog {
       headers: req.headers,
       body: req.body,
     };
-    this.#items.push(entry);
-    if (this.#items.length > this.#capacity) {
-      this.#items.splice(0, this.#items.length - this.#capacity);
+    if (this.#items.length >= this.#capacity) {
+      this.#items[this.#oldest] = entry;
+      this.#oldest = (this.#oldest + 1) % this.#items.length;
+    } else {
+      this.#items.push(entry);
     }
     return entry;
   }
 
   list(filter?: string | RequestLogFilter): readonly RecordedRequest[] {
-    if (!filter) return [...this.#items];
+    if (!filter) return this.#chronological();
     const normalized: RequestLogFilter = typeof filter === "string" ? { path: filter } : filter;
     const upperMethod = normalized.method?.toUpperCase();
-    return this.#items.filter((item) => {
+    return this.#chronological((item) => {
       if (normalized.namespace && item.namespace !== normalized.namespace) return false;
       if (upperMethod && item.method !== upperMethod) return false;
       if (normalized.path && !matchesPathPrefix(item.path, normalized.path)) return false;
@@ -938,13 +941,20 @@ export class RequestLog {
   }
 
   clear(namespace?: string): void {
-    if (!namespace) {
-      this.#items.length = 0;
-      return;
+    this.#items = namespace ? this.#chronological((item) => item.namespace !== namespace) : [];
+    this.#oldest = 0;
+  }
+
+  #chronological(accept?: (item: RecordedRequest) => boolean): RecordedRequest[] {
+    if (!accept && this.#oldest === 0) return this.#items.slice();
+    const chronological: RecordedRequest[] = [];
+    let index = this.#oldest;
+    for (let seen = 0; seen < this.#items.length; seen++) {
+      const item = this.#items[index]!;
+      if (!accept || accept(item)) chronological.push(item);
+      if (++index === this.#items.length) index = 0;
     }
-    for (let i = this.#items.length - 1; i >= 0; i -= 1) {
-      if (this.#items[i]!.namespace === namespace) this.#items.splice(i, 1);
-    }
+    return chronological;
   }
 }
 

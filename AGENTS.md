@@ -214,6 +214,7 @@ In an enabled repository, use `pnpm`, `npx` and `pnpx` exactly as usual:
 - `vibestack clean` never deletes sandboxes: after `vibestack clean --apply`, run
   `vibestack-remote gc`. The unrecorded sandboxes it lists may be another machine's
   live ones: show them to the user, and run `gc --yes` or `destroy` only when asked.
+  Sandboxes stopped over a week, or whose worktree is gone, are deleted by themselves (`gc` runs every 6 hours after a command).
 
 ## Loading skills
 
