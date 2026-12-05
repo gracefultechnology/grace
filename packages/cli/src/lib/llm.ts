@@ -1,3 +1,4 @@
+import * as Redacted from "effect/Redacted";
 import { resolveCloudflareClefModel } from "./cloudflare-ai.ts";
 
 export type LlmProvider = "cerebras" | "openai" | "ollama" | "cloudflare-clef" | "cloudflare-qwen";
@@ -5,13 +6,17 @@ export type LlmProvider = "cerebras" | "openai" | "ollama" | "cloudflare-clef" |
 export type LlmConfig = {
   readonly provider: LlmProvider;
   readonly baseUrl: string;
-  readonly apiKey: string;
+  readonly apiKey: Redacted.Redacted<string>;
   readonly model: string;
   readonly maxTokens: number;
   readonly disableReasoning: boolean;
   readonly reasoningEffort?: "low" | "medium" | "high";
   readonly clefSelector?: "clef" | "clef-flash" | "clef-omni";
 };
+
+export function llmApiKey(config: LlmConfig): string {
+  return Redacted.value(config.apiKey);
+}
 
 function parseLlmProvider(raw: string | undefined): LlmProvider {
   if (
@@ -47,7 +52,7 @@ export function resolveLlmConfig(options: {
     return {
       provider,
       baseUrl: (options.baseUrl ?? process.env.CEREBRAS_BASE_URL ?? "https://api.cerebras.ai/v1").replace(/\/+$/u, ""),
-      apiKey: process.env.CEREBRAS_API_KEY ?? "",
+      apiKey: Redacted.make(process.env.CEREBRAS_API_KEY ?? ""),
       model,
       maxTokens: options.maxTokens ?? 2048,
       disableReasoning: !isGptOss,
@@ -59,7 +64,7 @@ export function resolveLlmConfig(options: {
     return {
       provider,
       baseUrl: (options.baseUrl ?? "https://api.cloudflare.com/client/v4").replace(/\/+$/u, ""),
-      apiKey: "",
+      apiKey: Redacted.make(""),
       model: spec.modelId,
       maxTokens: options.maxTokens ?? 1024,
       disableReasoning: true,
@@ -71,7 +76,7 @@ export function resolveLlmConfig(options: {
     return {
       provider,
       baseUrl: (options.baseUrl ?? "https://api.cloudflare.com/client/v4").replace(/\/+$/u, ""),
-      apiKey: "",
+      apiKey: Redacted.make(""),
       model,
       maxTokens: options.maxTokens ?? 1024,
       disableReasoning: true,
@@ -82,7 +87,7 @@ export function resolveLlmConfig(options: {
     return {
       provider,
       baseUrl: (options.baseUrl ?? process.env.OPENAI_BASE_URL ?? "https://api.openai.com/v1").replace(/\/+$/u, ""),
-      apiKey: process.env.OPENAI_API_KEY ?? "",
+      apiKey: Redacted.make(process.env.OPENAI_API_KEY ?? ""),
       model,
       maxTokens: options.maxTokens ?? 2048,
       disableReasoning: false,
@@ -91,7 +96,7 @@ export function resolveLlmConfig(options: {
   return {
     provider,
     baseUrl: (options.baseUrl ?? process.env.OLLAMA_BASE_URL ?? "http://127.0.0.1:11434/v1").replace(/\/+$/u, ""),
-    apiKey: process.env.OLLAMA_API_KEY ?? "ollama",
+    apiKey: Redacted.make(process.env.OLLAMA_API_KEY ?? "ollama"),
     model: options.model ?? process.env.GRACE_LLM_MODEL ?? "qwen2.5:14b",
     maxTokens: options.maxTokens ?? 2048,
     disableReasoning: false,

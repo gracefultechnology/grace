@@ -2,9 +2,10 @@
 import type { Bare, SentBy } from "../gen/_machine.ts"
 import { sentBy } from "./actors.auth.vibe"
 import { initial, machine, Machine as Workspaces, canSavePreferences, type admits as workspaceAdmits, type Event as WorkspaceEvent, type Workspace } from "../gen/app__workspace.effect.vibe"
-import { Schemas, type DisplayPreferences, type ValidSettings, effectiveBrightness, muteChoice, restart, speechRatePercent, volumeChoice } from "../gen/app__preferences.effect.vibe"
+import { Schemas, apply as applyPreferences, type DisplayPreferences, type ValidSettings, effectiveBrightness, muteChoice, restart, speechRatePercent, volumeChoice } from "../gen/app__preferences.effect.vibe"
 import type { PreferenceDevice, PreferenceRecords } from "./preferencesPlugin.ts"
 import { NoticeHost } from "./notices.vibe"
+import { recordPreferenceReceipt, recordWorkspaceReceipt } from "./receipts.vibe"
 import { webView } from "./surfacePlugin.ts"
 
 const Revision = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
@@ -62,8 +63,13 @@ export effect function sampleVoice(name?: string) {
 
 export effect function retryPreferences() {
   const workspace = try Workspaces
+  const before = (try workspace.get()).preferences
   const type: BareHostWorkspaceAction = "savePreferences"
-  workspace.send({ type }, sentBy("Host")) catch () => undefined
+  const saved = workspace.send({ type }, sentBy("Host")) catch () => undefined
+  if (saved === undefined) return
+  try recordWorkspaceReceipt("save-preferences", saved)
+  const preferenceProof = applyPreferences(before, { type: "save" }, sentBy("PreferenceUser")) catch () => undefined
+  if (preferenceProof !== undefined) try recordPreferenceReceipt(preferenceProof)
 }
 
 const samePreferences = (a: Workspace["preferences"], b: Workspace["preferences"]) =>

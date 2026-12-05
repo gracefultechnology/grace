@@ -168,14 +168,18 @@ it runs:
   or control jobs.
 - **On the box** `VIBESTACK_REMOTE_SIDE=1` turns the shims off, the Turbo
   remote cache is shared, and the box's Chrome is passed as `CHROME` for
-  Bombadil.
+  Bombadil: a repository whose turbo.json is strict lists `CHROME` in
+  `globalPassThroughEnv`, or a page explore turbo starts there uses Playwright's
+  Chromium, which can time out loading the page (`doctor` says so).
 - **Inspect** with `status`, `shell` (a login shell in the worktree on its
   box) and `VIBESTACK_REMOTE_DEBUG=1`, which traces each phase.
 
 ## Memory
 
 Each run gets a systemd user scope capped at its limit, so one runaway proof
-cannot take down the others. A run is admitted when what is already reserved
+cannot take down the others. When its command exits, the runner stops that
+scope, including detached services, before releasing the memory reservation.
+A run is admitted when what is already reserved
 leaves room; a run alone always starts, and after 10 minutes of waiting it
 starts with what is left, at least 1 GB. A command asking for more than the
 box has runs with the box's limit. `stats` suggests each command's p95 peak
@@ -231,7 +235,10 @@ brief for other agents; it is for making the local install that `worktrees`, `cl
   worktree is gone, and lists as unrecorded the `vs …` sandboxes this machine
   has no record of. Those may be live sandboxes of the user's other machine,
   with a run in progress, so `gc --yes`, which deletes them, is the user's
-  call.
+  call. A `vs …` sandbox stopped longer than `deleteStoppedAfterHours` (the
+  boat provider's setting in `remote.json`, default 168: a week, as long as a result waits for `vsr attach`) is deleted by `gc`,
+  which also runs by itself every 6 hours after a command: a stopped sandbox
+  keeps its disk, and the worktree's next command makes a new one from the image.
 
 ## Where state lives
 

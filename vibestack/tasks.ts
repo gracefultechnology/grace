@@ -49,16 +49,27 @@ function bareTask(spec: string): string {
 
 function isFormalTask(spec: string): boolean {
   const name = bareTask(spec);
-  return name === "check" || name === "gen" || name === "verify" || name === "test:models"
-    || name === "test" || name === "test:browser"
+  return name === "check" || name === "verify" || name === "test:models"
     || (name.startsWith("selftest") && name !== "selftest:docs");
+}
+
+function isRuntimeToolchainTask(spec: string): boolean {
+  const name = bareTask(spec);
+  return name === "gen" || name === "test" || name === "test:browser";
 }
 
 function isEvaluatorTask(spec: string): boolean {
   const name = bareTask(spec);
   return name === "check" || name === "verify" || name === "test:models"
-    || name === "test" || name === "test:browser"
     || (name.startsWith("selftest") && name !== "selftest:docs");
+}
+
+function isFormalToolchainRef(value: string): boolean {
+  return value.includes("toolchain.json") && !value.includes("toolchain-runtime.json");
+}
+
+function isRuntimeToolchainRef(value: string): boolean {
+  return value.includes("toolchain-runtime.json");
 }
 
 function readJsonObject(file: string): Record<string, unknown> | undefined {
@@ -76,7 +87,8 @@ function isRecordObject(value: unknown): value is Record<string, unknown> {
 }
 
 interface TaskNeeds {
-  readonly toolchain: boolean;
+  readonly toolchainFormal: boolean;
+  readonly toolchainRuntime: boolean;
   readonly evaluator: boolean;
   readonly reachesGen: boolean;
 }
@@ -100,7 +112,7 @@ function matchingTaskKeys(taskMap: Record<string, unknown>, spec: string, contex
 }
 
 function resolveTaskNeeds(root: string, args: readonly string[], tasks: readonly string[], env: NodeJS.ProcessEnv, readJson = readJsonObject): TaskNeeds {
-  const conservative: TaskNeeds = { toolchain: true, evaluator: true, reachesGen: true };
+  const conservative: TaskNeeds = { toolchainFormal: true, toolchainRuntime: true, evaluator: true, reachesGen: true };
   const boundary = args.indexOf("--");
   const options = boundary < 0 ? args : args.slice(0, boundary);
   if (turboOption(options, "--cwd")) return conservative;
@@ -114,11 +126,14 @@ function resolveTaskNeeds(root: string, args: readonly string[], tasks: readonly
   const config = readJson(files[0]);
   if (!config || !isRecordObject(config.tasks)) return conservative;
   const taskMap = config.tasks;
-  const globalToolchain = Array.isArray(config.globalDependencies)
-    && config.globalDependencies.some((dep) => typeof dep === "string" && dep.includes("toolchain.json"));
+  const globalFormalToolchain = Array.isArray(config.globalDependencies)
+    && config.globalDependencies.some((dep) => typeof dep === "string" && isFormalToolchainRef(dep));
+  const globalRuntimeToolchain = Array.isArray(config.globalDependencies)
+    && config.globalDependencies.some((dep) => typeof dep === "string" && isRuntimeToolchainRef(dep));
   const globalEvaluator = Array.isArray(config.globalEnv)
     && config.globalEnv.includes("VIBESTACK_QUINT_EVALUATOR");
-  let toolchain = globalToolchain;
+  let toolchainFormal = globalFormalToolchain;
+  let toolchainRuntime = globalRuntimeToolchain;
   let evaluator = globalEvaluator;
   let reachesGen = false;
   const only = options.includes("--only");
@@ -130,7 +145,8 @@ function resolveTaskNeeds(root: string, args: readonly string[], tasks: readonly
     queue.push(key);
   };
   for (const spec of tasks) {
-    if (isFormalTask(spec)) toolchain = true;
+    if (isFormalTask(spec)) toolchainFormal = true;
+    if (isRuntimeToolchainTask(spec)) toolchainRuntime = true;
     if (isEvaluatorTask(spec)) evaluator = true;
     if (spec === "//#gen" || spec === "gen") reachesGen = true;
     for (const key of matchingTaskKeys(taskMap, spec)) enqueue(key);
@@ -138,12 +154,18 @@ function resolveTaskNeeds(root: string, args: readonly string[], tasks: readonly
   while (queue.length > 0) {
     const key = queue.pop()!;
     if (key === "//#gen") reachesGen = true;
-    if (isFormalTask(key)) toolchain = true;
+    if (isFormalTask(key)) toolchainFormal = true;
+    if (isRuntimeToolchainTask(key)) toolchainRuntime = true;
     if (isEvaluatorTask(key)) evaluator = true;
     const def = taskMap[key];
     if (!isRecordObject(def)) continue;
-    if (!toolchain && Array.isArray(def.inputs) && def.inputs.some((input) => typeof input === "string" && input.includes("toolchain.json"))) {
-      toolchain = true;
+    if (Array.isArray(def.inputs)) {
+      if (!toolchainFormal && def.inputs.some((input) => typeof input === "string" && isFormalToolchainRef(input))) {
+        toolchainFormal = true;
+      }
+      if (!toolchainRuntime && def.inputs.some((input) => typeof input === "string" && isRuntimeToolchainRef(input))) {
+        toolchainRuntime = true;
+      }
     }
     if (!evaluator && Array.isArray(def.env) && def.env.includes("VIBESTACK_QUINT_EVALUATOR")) {
       evaluator = true;
@@ -154,12 +176,14 @@ function resolveTaskNeeds(root: string, args: readonly string[], tasks: readonly
     for (const dep of def.dependsOn) {
       if (typeof dep !== "string") continue;
       if (dep === "//#gen") reachesGen = true;
-      if (isFormalTask(dep.startsWith("^") ? dep.slice(1) : dep)) toolchain = true;
-      if (isEvaluatorTask(dep.startsWith("^") ? dep.slice(1) : dep)) evaluator = true;
+      const target = dep.startsWith("^") ? dep.slice(1) : dep;
+      if (isFormalTask(target)) toolchainFormal = true;
+      if (isRuntimeToolchainTask(target)) toolchainRuntime = true;
+      if (isEvaluatorTask(target)) evaluator = true;
       for (const nextKey of matchingTaskKeys(taskMap, dep, contextPkg)) enqueue(nextKey);
     }
   }
-  return { toolchain, evaluator, reachesGen };
+  return { toolchainFormal, toolchainRuntime, evaluator, reachesGen };
 }
 
 async function generationLayout(root: string): Promise<GenerationLayout> {
@@ -461,19 +485,29 @@ export async function runTasks(root: string, args: string[]): Promise<number | n
     return turboJsonCache.get(file);
   };
   const needs = resolveTaskNeeds(root, args, tasks, env, cachedJson);
-  if (needs.toolchain || needs.evaluator) {
+  if (needs.toolchainFormal || needs.toolchainRuntime || needs.evaluator) {
     const [toolchainMod, installedMod] = await Promise.all([
-      needs.toolchain ? import("./toolchain.ts") : Promise.resolve(undefined),
+      needs.toolchainFormal || needs.toolchainRuntime ? import("./toolchain.ts") : Promise.resolve(undefined),
       needs.evaluator ? import("./installed.ts") : Promise.resolve(undefined),
     ]);
-    const toolchainPromise = toolchainMod ? toolchainMod.toolchainFingerprint() : undefined;
+    const toolchainPromise = toolchainMod
+      ? toolchainMod.toolchainFingerprint({ formal: needs.toolchainFormal })
+      : undefined;
     if (installedMod) {
       env.VIBESTACK_QUINT_EVALUATOR = installedMod.evaluatorIdentity(root) ?? randomUUID();
     }
-    if (toolchainPromise) {
-      const fingerprint = path.join(root, ".cache", "toolchain.json");
-      const text = JSON.stringify(await toolchainPromise) + "\n";
-      if (!fs.existsSync(fingerprint) || fs.readFileSync(fingerprint, "utf8") !== text) writeWhole(fingerprint, text);
+    if (toolchainPromise && toolchainMod) {
+      const computed = await toolchainPromise;
+      const writeIfChanged = (file: string, value: unknown) => {
+        const text = JSON.stringify(value) + "\n";
+        if (!fs.existsSync(file) || fs.readFileSync(file, "utf8") !== text) writeWhole(file, text);
+      };
+      if (needs.toolchainFormal) {
+        writeIfChanged(path.join(root, ".cache", "toolchain.json"), computed);
+      }
+      if (needs.toolchainRuntime || needs.toolchainFormal) {
+        writeIfChanged(path.join(root, ".cache", "toolchain-runtime.json"), toolchainMod.runtimeToolchainFrom(computed));
+      }
     }
   }
   const credentials = path.join(os.homedir(), ".config", "vibestack", "turbo-cache.json");

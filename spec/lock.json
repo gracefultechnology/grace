@@ -1,6 +1,44 @@
 {
   "version": 1,
   "specs": {
+    "spec/kinds/agentAction.md": {
+      "@document": [
+        "4604ad7cea31"
+      ],
+      "## An agent action": [
+        "e3b0c44298fc"
+      ],
+      "An agent action / An agent action names one transition, one sender and whether it is irreversible": [
+        "e3b0c44298fc",
+        "e5a24fe2051f",
+        "d7b24eda66f2"
+      ],
+      "An agent action / Every agent action has a non-empty name": [
+        "e3b0c44298fc",
+        "afc1578dc886",
+        "2becabe0999d"
+      ],
+      "An agent action / Every agent action drives a transition of its machine": [
+        "e3b0c44298fc",
+        "44e87e98e5d1",
+        "2becabe0999d"
+      ],
+      "An agent action / Every agent action's sender is admitted by its transition's guard": [
+        "e3b0c44298fc",
+        "d6da5fb5f273",
+        "2becabe0999d"
+      ],
+      "An agent action / Irreversible agent actions never run as an assistant-only sender": [
+        "e3b0c44298fc",
+        "a20829e38e48",
+        "2becabe0999d"
+      ],
+      "An agent action / No two agent actions in the project share a name": [
+        "e3b0c44298fc",
+        "d5ba426338c7",
+        "2becabe0999d"
+      ]
+    },
     "spec/app/accounts.md": {
       "@document": [
         "dc33d9cab45c"
@@ -84,6 +122,11 @@
         "e3b0c44298fc",
         "667664530f27",
         "307d8954bf5b"
+      ],
+      "Story: Choose what each email brings and take it off the tablet / Grace's routed inbox filter action binds an admitted accounts step": [
+        "e3b0c44298fc",
+        "f54e64aef61e",
+        "cd0ab51a4c6f"
       ]
     },
     "spec/concierge/ridePlanning.md": {
@@ -646,7 +689,7 @@
         "bda34989ef7c"
       ],
       "## Story: Know why a Home card is empty": [
-        "c56488423198"
+        "95dfcbe36fc7"
       ],
       "Story: Know why a Home card is empty / Photos says No photos yet, and how photos arrive, while it holds none": [
         "7fd9bbc34f95",
@@ -1796,6 +1839,11 @@
         "0e555d888045",
         "05f6ff80ef47",
         "8165b459046b"
+      ],
+      "Story: Write or reply and confirm before sending / Grace's routed mail actions bind only admitted mailbox steps": [
+        "e3b0c44298fc",
+        "246f11172b69",
+        "483fdb0b43db"
       ]
     },
     "spec/app/calendar.md": {
@@ -2459,6 +2507,11 @@
         "bc4d526933b7",
         "5527d2b93573"
       ],
+      "Story: Open an available control from Grace's reply / Workspace reply actions drive person-admitted workspace steps": [
+        "326f4f28574b",
+        "b11a758ebbd8",
+        "1860a7bf367d"
+      ],
       "## Story: Wait for my answer to a website": [
         "ca38fb613fc4"
       ],
@@ -2466,6 +2519,11 @@
         "15fa6f80ad86",
         "a1b757a4759e",
         "b90ed7ac01ac"
+      ],
+      "Story: Wait for my answer to a website / Grace's routed workspace actions bind only admitted host steps": [
+        "e3b0c44298fc",
+        "d02431d89c12",
+        "1860a7bf367d"
       ]
     },
     "spec/app/actuation.md": {
@@ -2543,8 +2601,8 @@
         "febf5faea83c"
       ],
       "Story: See all my email in one place / A signed-in tablet’s Home Email card says No email added yet until Google mail may be read, then how many are new": [
-        "caf08b0a6387",
-        "f5e33ad88eb8",
+        "c58244cb6305",
+        "6f0c63cf6ca9",
         "3d3e38a55bd0"
       ],
       "Story: See all my email in one place / All inboxes is the union of the shown accounts’ inboxes": [
@@ -2642,6 +2700,11 @@
         "e3b0c44298fc",
         "e4ff8f19e67d",
         "02329131a40e"
+      ],
+      "Story: Say yes to exactly what Grace proposes for my calendar / Grace's routed proposal actions bind only admitted proposal steps": [
+        "e3b0c44298fc",
+        "3f069a4f1149",
+        "250cf96b6db5"
       ]
     },
     "spec/app/calendars.md": {
@@ -2682,8 +2745,8 @@
         "4dce3892527d"
       ],
       "Story: See every calendar together and know where each appointment lives / A signed-in tablet’s Home calendar card says what is planned from its Google calendar": [
-        "f369ea6e0306",
-        "cda9adae910d",
+        "af8e6dd64662",
+        "19dae5b7acc4",
         "658d098b621d"
       ],
       "Story: See every calendar together and know where each appointment lives / A switched-off account’s appointments and reminders show nowhere, to her or to Grace": [
@@ -3500,92 +3563,92 @@
       "Story: Set up my tablet / Set-up has an ordered list of steps and a current one": [
         "d35e76bdcd15",
         "1187cba426f1",
-        "4fe9b41385cd"
+        "03f768188d49"
       ],
       "Story: Set up my tablet / A new tablet starts in set-up": [
         "f576d9ce3412",
         "d41f1dff6699",
-        "9fb3541d7bcd"
+        "cc9a1eecb68e"
       ],
       "Story: Set up my tablet / A step whose outcome is already true is passed": [
         "d8f5491ec586",
         "f930b120b01c",
-        "9fb3541d7bcd"
+        "cc9a1eecb68e"
       ],
       "Story: Set up my tablet / Once started, the current step is never one already true": [
         "9bc39653d847",
         "ed3173e12630",
-        "48ab8edfe6ed"
+        "9d4b5d491ec2"
       ],
       "Story: Set up my tablet / The progress count fits the steps of this build": [
         "970067b0d9b0",
         "9208bc952fbe",
-        "9fb3541d7bcd"
+        "cc9a1eecb68e"
       ],
       "Story: Set up my tablet / The host's report starts set-up, and a restart keeps the step": [
         "95a81a481c3a",
         "15766baa7c46",
-        "48ab8edfe6ed"
+        "9d4b5d491ec2"
       ],
       "Story: Set up my tablet / Connectivity, the accounts, her name and speech are facts reported to set-up": [
         "dc08775eda7b",
         "3d5b650ef1ab",
-        "49895fc69c88"
+        "78b33fffff49"
       ],
       "Story: Set up my tablet / Within a run, a step advances only on its own answer, a skip, or its outcome coming true": [
         "123b8bface2e",
         "107611bc6ea1",
-        "31d83c9ca6c0"
+        "4a1979cdb4ca"
       ],
       "Story: Set up my tablet / Each practice step rings at most one control": [
         "0e468a2dc3b8",
         "a51616ea4fd3",
-        "c44fcd5c0be5"
+        "4c5c8cf3796e"
       ],
       "Story: Set up my tablet / Every step but the explanation can be put off, at a stated cost, and is offered again in one place": [
         "86cb5e62a75d",
         "f98dd7534272",
-        "1ea543ad8617"
+        "f35e7a70dedb"
       ],
       "Story: Set up my tablet / Grace helps without an email account": [
         "4e075e5f2be9",
         "311d224a4586",
-        "9fb3541d7bcd"
+        "cc9a1eecb68e"
       ],
       "Story: Set up my tablet / A put-off email step is still missing, and the email step is done only with an account": [
         "1898246c8902",
         "baefeb9dde5b",
-        "2c5270d9d994"
+        "a7ce39a584b6"
       ],
       "Story: Set up my tablet / Set-up ends only while Grace can think": [
         "e8f87a560f5e",
         "35ace2cadd58",
-        "9fb3541d7bcd"
+        "cc9a1eecb68e"
       ],
       "Story: Set up my tablet / Set-up is written, and spoken only while cloud speech is available": [
         "9c1b2a5f885f",
         "29ba09e3f707",
-        "6ff62754d0e4"
+        "8dd4e6fb6cae"
       ],
       "Story: Set up my tablet / Every step before the current one is answered, put off or already true": [
         "9d35adfd0a19",
         "e9d5df55d45f",
-        "9fb3541d7bcd"
+        "cc9a1eecb68e"
       ],
       "Story: Set up my tablet / Leaving mid-way resumes at the same step": [
         "044618069d57",
         "c0490fe30b4a",
-        "1ea543ad8617"
+        "f35e7a70dedb"
       ],
       "Story: Set up my tablet / Set-up ends while Grace can think and she keeps going": [
         "739a4a5f6faa",
         "8c55dbd61103",
-        "9fb3541d7bcd"
+        "cc9a1eecb68e"
       ],
       "Story: Set up my tablet / Each run of set-up ends exactly once, on the store's current acknowledgement": [
         "3d9f7a6470cd",
         "f3121ae9861c",
-        "48ab8edfe6ed"
+        "9d4b5d491ec2"
       ],
       "Story: Set up my tablet / Set-up answers for pace and text size are preference previews": [
         "1bf586a8b44b",
@@ -3595,7 +3658,7 @@
       "Story: Set up my tablet / Every way through set-up is reachable": [
         "7cc03cf2bcf7",
         "1f37fb85c8c6",
-        "2c5270d9d994"
+        "a7ce39a584b6"
       ],
       "## Story: Sign in to Grace and manage my subscription": [
         "50d6a8c9e095"
@@ -3607,32 +3670,32 @@
       "Story: Sign in to Grace and manage my subscription / Subscription actions belong to the Grace account that is signed in": [
         "a5d3aea7fccf",
         "0bbc11bf15c1",
-        "17d56c1b8196"
+        "bc3010973af7"
       ],
       "Story: Sign in to Grace and manage my subscription / A signed-in account with an inactive subscription can redeem a membership code": [
         "f94eb9ba107e",
         "e6cdc93f0d23",
-        "9fb3541d7bcd"
+        "cc9a1eecb68e"
       ],
       "Story: Sign in to Grace and manage my subscription / Google sign-in stays with the surface that started it": [
         "ad666e20481d",
         "93ced859ec65",
-        "9fb3541d7bcd"
+        "cc9a1eecb68e"
       ],
       "Story: Sign in to Grace and manage my subscription / A supported email code can sign in on the tablet": [
         "de13b053fcca",
         "3336ce58266a",
-        "9fb3541d7bcd"
+        "cc9a1eecb68e"
       ],
       "Story: Sign in to Grace and manage my subscription / An enrolled tablet offers one sign-in to update mail and calendar access": [
         "42d3f450e612",
         "2d47eb3514de",
-        "9fb3541d7bcd"
+        "cc9a1eecb68e"
       ],
       "Story: Sign in to Grace and manage my subscription / Google mail and calendar access requires separate consent for the Grace account": [
-        "37808c31928d",
-        "d2e766b93df1",
-        "3115e52a83e8"
+        "d91e0e76ec5c",
+        "452361232973",
+        "d31db331a334"
       ],
       "## Story: Read the Google mail and calendar I connected": [
         "6cadbae68f72"
@@ -3640,17 +3703,17 @@
       "Story: Read the Google mail and calendar I connected / Managed reads show only the matching signed-in account and the capability it granted": [
         "205783ede3df",
         "f69d00460e0b",
-        "9fb3541d7bcd"
+        "b0b7a42ea8be"
       ],
       "Story: Read the Google mail and calendar I connected / A managed draft can be sent only through the current owner grant": [
         "d72715747a4b",
         "0be9cfc3d992",
-        "9fb3541d7bcd"
+        "a1a23b31d8c5"
       ],
       "Story: Read the Google mail and calendar I connected / Trash and Calendar changes use the exact selected version": [
         "566790938e6e",
         "d17530d030a5",
-        "7a86fc55d56f"
+        "cc9a1eecb68e"
       ],
       "## Story: Approve a password backup in my browser": [
         "ff43f9f58a3d"
@@ -3810,57 +3873,67 @@
     },
     "spec/cloud/index.md": {
       "@document": [
-        "1408c5dd6821"
+        "b4b14bf8f9bd"
       ],
       "## Domain": [
         "e3b0c44298fc"
       ],
       "Domain / Gateway actors and counters": [
-        "0280bcf7dfde",
-        "fea9680a14ce"
+        "05d29d7c8998",
+        "8120d7095eca"
       ],
       "Domain / Gateway counters never go negative and active speech always follows consent": [
         "e3b0c44298fc",
-        "9d5c15327aa9",
-        "72f81b8deba1"
+        "7aa64f049e4d",
+        "6869f8a74300"
       ],
       "## Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud": [
-        "59c228b307ca"
+        "cc23e7ccced6"
       ],
-      "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Signed-in browser mutations drive chat, billing, and cloud speech": [
+      "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Signed-in browser mutations drive chat, billing, cloud speech, session management, Google actions, and decisions": [
         "e3b0c44298fc",
-        "1fd6ea1357b4",
-        "72f81b8deba1"
+        "dc178d36fd92",
+        "6869f8a74300"
+      ],
+      "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Public callers request and verify email and SMS sign-in codes": [
+        "e3b0c44298fc",
+        "15a8c8123608",
+        "6869f8a74300"
       ],
       "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Stripe delivers billing webhooks at its registered route": [
         "e3b0c44298fc",
         "fdb415186f4a",
-        "72f81b8deba1"
+        "6869f8a74300"
       ],
-      "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Chat turns and webhooks only advance through their own routes": [
+      "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Chat turns, webhooks, and decisions only advance through their own routes": [
         "e3b0c44298fc",
-        "07c63b5f612f",
-        "72f81b8deba1"
+        "e1ea2368a43f",
+        "6869f8a74300"
       ],
-      "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Speech sessions, chat, billing, and webhooks are all reachable": [
+      "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Speech sessions, chat, billing, webhooks, auth challenges, session actions, Google actions, and decisions are all reachable": [
         "e3b0c44298fc",
-        "9ad90f0f5589",
-        "72f81b8deba1"
+        "1fb64776f708",
+        "6869f8a74300"
       ],
-      "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Read-only routes serve asset links, callbacks, approval pages, billing limits, and file scopes": [
+      "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Read-only routes serve asset links, callbacks, approval pages, auth metadata, billing, file scopes, and Google reads": [
         "e3b0c44298fc",
-        "54f44b428637",
+        "a74c88e3122a",
         "e5a159acca1d"
       ],
       "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Hosted browser mutation routes require a signed-in browser sender": [
         "e3b0c44298fc",
-        "c94402f2d3a5",
-        "47d069f77ab1"
+        "8dfca4db0cd0",
+        "cb94ebd993ca"
+      ],
+      "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Public sign-in challenge routes accept public callers": [
+        "e3b0c44298fc",
+        "1be3235af24d",
+        "cb94ebd993ca"
       ],
       "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Billing webhook delivery requires the Stripe webhook sender": [
         "e3b0c44298fc",
         "97ea97b3eaee",
-        "47d069f77ab1"
+        "cb94ebd993ca"
       ],
       "## Story: Keep browser session tokens secret at the cloud gateway": [
         "1a560bbcc410"
@@ -3868,6 +3941,13 @@
       "Story: Keep browser session tokens secret at the cloud gateway / Browser session tokens are secret and only leave through named egress sinks": [
         "e3b0c44298fc",
         "3b0d0cc11834"
+      ],
+      "## Story: Keep inference cache credentials secret at the cloud gateway": [
+        "c0a25f37ceb8"
+      ],
+      "Story: Keep inference cache credentials secret at the cloud gateway / Inference cache tokens are secret and only leave into cache bindings": [
+        "e3b0c44298fc",
+        "2605337e4d4c"
       ]
     },
     "spec/companion/index.md": {
@@ -4431,7 +4511,7 @@
     },
     "spec/index.md": {
       "@document": [
-        "6cc84ef6efba"
+        "a2dbef69f90c"
       ]
     },
     "spec/platform/deviceHardening.md": {

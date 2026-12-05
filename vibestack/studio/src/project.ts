@@ -118,6 +118,22 @@ function collectSpecDirs(specDir: string): string[] {
   return dirs;
 }
 
+function specFileId(file: string): string | undefined {
+  try {
+    const stat = fs.lstatSync(file, { bigint: true, throwIfNoEntry: false });
+    return stat?.isFile() ? `${stat.dev}:${stat.ino}` : undefined;
+  } catch { return undefined; }
+}
+
+function specDirVersion(dir: string): { id: string; version: string } | undefined {
+  try {
+    const stat = fs.statSync(dir, { bigint: true, throwIfNoEntry: false });
+    if (!stat?.isDirectory()) return undefined;
+    const id = `${stat.dev}:${stat.ino}`;
+    return { id, version: `${id}:${stat.mtimeNs}:${stat.ctimeNs}` };
+  } catch { return undefined; }
+}
+
 /**
  * Watch `spec/` without full-tree polling or Linux Node `recursive_watch`: combines per-directory
  * non-recursive `fs.watch` handles with per-file `fs.watch` handles (`kqueue` on macOS for instant
@@ -127,42 +143,46 @@ function collectSpecDirs(specDir: string): string[] {
 export function watchSpecTree(root: string, onChange: () => void): SpecTreeWatcher {
   const relSpecDir = specDirOf(root);
   const specDir = path.join(root, relSpecDir);
-  const dirWatchers = new Map<string, fs.FSWatcher>();
+  const dirWatchers = new Map<string, { id: string; version: string; watcher?: fs.FSWatcher }>();
   const fileWatchers = new Map<string, { id: string; watcher: fs.FSWatcher }>();
-  const dirMtimes = new Map<string, bigint>();
   let dirCheckTimer: ReturnType<typeof setInterval> | undefined;
   let closed = false;
 
-  const notify = () => {
+  const notify = (change?: { file: string; directory?: string }) => {
     if (closed) return;
-    sync();
+    const watched = change && fileWatchers.get(change.file);
+    if (!change || !watched || specFileId(change.file) !== watched.id ||
+      (change.directory && specDirVersion(change.directory)?.version !== dirWatchers.get(change.directory)?.version)) sync();
     onChange();
   };
 
   const syncDirs = () => {
     const presentDirs = new Set<string>();
-    dirMtimes.clear();
     for (const dir of collectSpecDirs(specDir)) {
-      const stat = fs.statSync(dir, { bigint: true, throwIfNoEntry: false });
-      if (!stat?.isDirectory()) continue;
+      const identity = specDirVersion(dir);
+      if (!identity) continue;
       presentDirs.add(dir);
-      dirMtimes.set(dir, stat.mtimeNs);
-      if (dirWatchers.has(dir)) continue;
+      const prior = dirWatchers.get(dir);
+      const entry = { ...identity, watcher: prior?.id === identity.id ? prior.watcher : undefined };
+      dirWatchers.set(dir, entry);
+      if (entry.watcher) continue;
+      prior?.watcher?.close();
       try {
-        const watcher = fs.watch(dir, { recursive: false, persistent: false }, notify);
+        const watcher = fs.watch(dir, { recursive: false, persistent: false }, (_, file) => {
+          notify(file && path.basename(file) === file ? { file: path.join(dir, file), directory: dir } : undefined);
+        });
         watcher.on("error", () => {
-          if (dirWatchers.get(dir) === watcher) dirWatchers.delete(dir);
+          const current = dirWatchers.get(dir);
+          if (current?.watcher === watcher) current.watcher = undefined;
           watcher.close();
         });
-        dirWatchers.set(dir, watcher);
-      } catch {
-        dirWatchers.delete(dir);
-      }
+        entry.watcher = watcher;
+      } catch { continue; }
     }
-    for (const [dir, watcher] of dirWatchers) {
+    for (const [dir, { watcher }] of dirWatchers) {
       if (!presentDirs.has(dir)) {
         dirWatchers.delete(dir);
-        watcher.close();
+        watcher?.close();
       }
     }
   };
@@ -179,15 +199,17 @@ export function watchSpecTree(root: string, onChange: () => void): SpecTreeWatch
     }
     for (const rel of relFiles) {
       const abs = path.join(root, rel);
-      const stat = fs.lstatSync(abs, { bigint: true, throwIfNoEntry: false });
-      if (!stat?.isFile()) continue;
+      const id = specFileId(abs);
+      if (!id) continue;
       present.add(abs);
-      const id = `${stat.dev}:${stat.ino}`;
       const prior = fileWatchers.get(abs);
       if (prior?.id === id) continue;
       prior?.watcher.close();
       try {
-        const watcher = fs.watch(abs, { persistent: false }, notify);
+        const name = path.basename(abs);
+        const watcher = fs.watch(abs, { persistent: false }, (event, file) => {
+          notify(event === "change" && file === name ? { file: abs } : undefined);
+        });
         watcher.on("error", () => {
           if (fileWatchers.get(abs)?.watcher === watcher) fileWatchers.delete(abs);
           watcher.close();
@@ -210,9 +232,8 @@ export function watchSpecTree(root: string, onChange: () => void): SpecTreeWatch
   if (process.platform === "darwin") {
     dirCheckTimer = setInterval(() => {
       if (closed) return;
-      for (const [dir, prevMtime] of dirMtimes) {
-        const stat = fs.statSync(dir, { bigint: true, throwIfNoEntry: false });
-        if (!stat?.isDirectory() || stat.mtimeNs !== prevMtime) {
+      for (const [dir, { version }] of dirWatchers) {
+        if (specDirVersion(dir)?.version !== version) {
           notify();
           return;
         }
@@ -228,11 +249,10 @@ export function watchSpecTree(root: string, onChange: () => void): SpecTreeWatch
         clearInterval(dirCheckTimer);
         dirCheckTimer = undefined;
       }
-      for (const watcher of dirWatchers.values()) watcher.close();
+      for (const { watcher } of dirWatchers.values()) watcher?.close();
       dirWatchers.clear();
       for (const entry of fileWatchers.values()) entry.watcher.close();
       fileWatchers.clear();
-      dirMtimes.clear();
     },
   };
 }

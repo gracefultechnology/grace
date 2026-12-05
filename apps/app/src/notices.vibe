@@ -1,6 +1,7 @@
 // spec/app/notices.md, "Story: See one message at a time, in the order things happened"; spec/app/notices.md, "Story: Never have a decision covered"; spec/app/notices.md, "No notice or sheet shows over a review or a website's question"; spec/app/notices.md, "Story: See what is waiting on me"; spec/app/notices.md, "A notice stays its whole lifetime unless the person closes it or acts"; spec/app/notices.md, "Coming back online is told once, in a notice"; spec/app/notices.md, "One waiting notice shows, for the first cause in Camilla's order, then what waits on her answer"; spec/app/notices.md, "A notice says something is done only when its source observed it"; spec/app/notices.md, "Only what is due reaches Android, and a new one only while Grace is in the background"
+import type { SentBy } from "../gen/_machine.ts"
 import { sentBy } from "./actors.auth.vibe"
-import { type Event, type Notice, type Place, Machine as Notices, type Rejected, initial, lifetimeMs, machine, queued } from "../gen/app__notices.effect.vibe"
+import { type admits as noticeAdmits, type Event, type Notice, type Place, Machine as Notices, type Rejected, initial, lifetimeMs, machine, queued } from "../gen/app__notices.effect.vibe"
 import { Machine as Proposals, asking } from "../gen/app__proposal.effect.vibe"
 import { Machine as WebsiteRequests, presented } from "../gen/app__websiteRequests.effect.vibe"
 import { Machine as Setup } from "../gen/app__setup.effect.vibe"
@@ -19,6 +20,8 @@ export data Reply {
   Dismiss { reminder: string }
   Closed { notice: Notice }
 }
+
+type PersonNoticeEvent = SentBy<Event, typeof noticeAdmits, "Person">
 
 export service NoticeHost {
   raise(notice: Omit<Notice, "id">, observed: boolean): (number | undefined)!Rejected
@@ -76,7 +79,7 @@ const host = (wifi: WiFiPlugin | undefined, reminderPort?: ReminderPlugin) => La
     }
   }
 
-  effect function ended(event: Extract<Event, { type: "act" | "closeToast" }>) {
+  effect function ended(event: Extract<PersonNoticeEvent, { type: "act" | "closeToast" }>) {
     const notice = (try notices.get()).shown.find((x) => x.id === event.id)
     const sent = notices.send(event, sentBy("Person")) catch () => undefined
     return sent === undefined ? undefined : notice

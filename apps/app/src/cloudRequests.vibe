@@ -1,4 +1,4 @@
-// spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"; spec/app/setup.md, "Story: Read the Google mail and calendar I connected"
+// spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"; spec/app/setup.md, "Story: Read the Google mail and calendar I connected"; spec/cloud/index.md, "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud"
 export const accountRequests = {
   "/api/product/files/scope": "GET",
   "/api/auth/providers": "GET",

@@ -1,6 +1,6 @@
 {
   "$schema": "https://turborepo.dev/schema.json",
-  "globalPassThroughEnv": ["QUINT_HOME"],
+  "globalPassThroughEnv": ["QUINT_HOME", "CHROME", "XDG_CACHE_HOME"],
   "globalDependencies": [
     ".nvmrc",
     "pnpm-workspace.yaml",
@@ -323,6 +323,7 @@
         "!vibestack/studio/**",
         "!vibestack/examples/{assistant,dashboard,fullstack}/**",
         "!vibestack/selftests/{docs,examples}.ts",
+        "!vibestack/{testing,stories,design,emulate,qa,remote}/test/**",
         "!**/{node_modules,dist,.vibe,.cache,.spec-cache,.turbo,.alchemy,.wrangler,generated,storybook-static,__traces__}/**",
         "!apps/companion/{ios,android}/**",
         "!**/.DS_Store",
@@ -347,6 +348,7 @@
         "!vibestack/studio/**",
         "!vibestack/examples/{assistant,dashboard,fullstack}/**",
         "!vibestack/selftests/{docs,examples}.ts",
+        "!vibestack/{testing,stories,design,emulate,qa,remote}/test/**",
         "!**/{node_modules,dist,.vibe,.cache,.spec-cache,.turbo,.alchemy,.wrangler,generated,storybook-static,__traces__}/**",
         "!apps/companion/{ios,android}/**",
         "!**/.DS_Store",
@@ -371,6 +373,79 @@
         "!vibestack/studio/**",
         "!vibestack/examples/{assistant,dashboard,fullstack}/**",
         "!vibestack/selftests/{docs,examples}.ts",
+        "!vibestack/{testing,stories,design,emulate,qa,remote}/test/**",
+        "!**/{node_modules,dist,.vibe,.cache,.spec-cache,.turbo,.alchemy,.wrangler,generated,storybook-static,__traces__}/**",
+        "!**/.DS_Store",
+        "!vibestack/examples/**/gen/**",
+        "package.json",
+        "pnpm-lock.yaml",
+        "turbo.json",
+        "tsconfig.json",
+        ".cache/toolchain.json"
+      ],
+      "outputs": [],
+      "env": [
+        "VIBESTACK_QUINT_EVALUATOR"
+      ]
+    },
+    "//#selftest:tools:d": {
+      "dependsOn": [
+        "//#build"
+      ],
+      "inputs": [
+        "vibestack/**",
+        "!vibestack/studio/**",
+        "!vibestack/examples/{assistant,dashboard,fullstack}/**",
+        "!vibestack/selftests/{docs,examples}.ts",
+        "!vibestack/{testing,stories,design,emulate,qa,remote}/test/**",
+        "!**/{node_modules,dist,.vibe,.cache,.spec-cache,.turbo,.alchemy,.wrangler,generated,storybook-static,__traces__}/**",
+        "!**/.DS_Store",
+        "!vibestack/examples/**/gen/**",
+        "package.json",
+        "pnpm-lock.yaml",
+        "turbo.json",
+        "tsconfig.json",
+        ".cache/toolchain.json"
+      ],
+      "outputs": [],
+      "env": [
+        "VIBESTACK_QUINT_EVALUATOR"
+      ]
+    },
+    "//#selftest:tools:e": {
+      "dependsOn": [
+        "//#build"
+      ],
+      "inputs": [
+        "vibestack/**",
+        "!vibestack/studio/**",
+        "!vibestack/examples/{assistant,dashboard,fullstack}/**",
+        "!vibestack/selftests/{docs,examples}.ts",
+        "!vibestack/{testing,stories,design,emulate,qa,remote}/test/**",
+        "!**/{node_modules,dist,.vibe,.cache,.spec-cache,.turbo,.alchemy,.wrangler,generated,storybook-static,__traces__}/**",
+        "!**/.DS_Store",
+        "!vibestack/examples/**/gen/**",
+        "package.json",
+        "pnpm-lock.yaml",
+        "turbo.json",
+        "tsconfig.json",
+        ".cache/toolchain.json"
+      ],
+      "outputs": [],
+      "env": [
+        "VIBESTACK_QUINT_EVALUATOR"
+      ]
+    },
+    "//#selftest:tools:f": {
+      "dependsOn": [
+        "//#build"
+      ],
+      "inputs": [
+        "vibestack/**",
+        "!vibestack/studio/**",
+        "!vibestack/examples/{assistant,dashboard,fullstack}/**",
+        "!vibestack/selftests/{docs,examples}.ts",
+        "!vibestack/{testing,stories,design,emulate,qa,remote}/test/**",
         "!**/{node_modules,dist,.vibe,.cache,.spec-cache,.turbo,.alchemy,.wrangler,generated,storybook-static,__traces__}/**",
         "!**/.DS_Store",
         "!vibestack/examples/**/gen/**",
@@ -395,6 +470,7 @@
         "vibestack/**",
         "!vibestack/examples/{assistant,dashboard,fullstack}/**",
         "!vibestack/selftests/{docs,examples}.ts",
+        "!vibestack/{testing,stories,design,emulate,qa,remote}/test/**",
         "!**/{node_modules,dist,.vibe,.cache,.spec-cache,.turbo,.alchemy,.wrangler,generated,storybook-static,__traces__}/**",
         "!apps/companion/{ios,android}/**",
         "!**/.DS_Store",

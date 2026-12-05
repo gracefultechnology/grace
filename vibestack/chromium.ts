@@ -13,8 +13,10 @@ type BrowserInstall = "both" | "full" | "shell";
 
 export function hostedCiWorkspace(): string | undefined {
   const { GITHUB_ACTIONS, GITHUB_REPOSITORY, GITHUB_WORKFLOW_REF, GITHUB_WORKSPACE } = process.env;
-  if (GITHUB_ACTIONS === "true" && GITHUB_REPOSITORY && GITHUB_WORKSPACE
-    && GITHUB_WORKFLOW_REF?.startsWith(`${GITHUB_REPOSITORY}/.github/workflows/ci.yml@`)) return GITHUB_WORKSPACE;
+  if (GITHUB_ACTIONS === "true" && GITHUB_WORKSPACE
+    && (!GITHUB_REPOSITORY || !GITHUB_WORKFLOW_REF || GITHUB_WORKFLOW_REF.startsWith(`${GITHUB_REPOSITORY}/.github/workflows/`))) {
+    return GITHUB_WORKSPACE;
+  }
 }
 
 function isWorkspaceChromium(workspace: string): boolean {
@@ -29,10 +31,10 @@ function isWorkspaceChromium(workspace: string): boolean {
   return !rel.startsWith("..") && !path.isAbsolute(rel);
 }
 
-function hostedVerify() {
+export function hostedVerify() {
   const workspace = hostedCiWorkspace();
-  const { GITHUB_JOB, GITHUB_RUN_ID, GITHUB_RUN_ATTEMPT, PLAYWRIGHT_BROWSERS_PATH: browserPath } = process.env;
-  if (process.platform !== "linux" || GITHUB_JOB !== "verify" || !workspace
+  const { GITHUB_RUN_ID, GITHUB_RUN_ATTEMPT, PLAYWRIGHT_BROWSERS_PATH: browserPath } = process.env;
+  if (process.platform !== "linux" || !workspace
     || (browserPath && !path.isAbsolute(browserPath))
     || !/^[1-9]\d*$/.test(GITHUB_RUN_ID ?? "") || !/^[1-9]\d*$/.test(GITHUB_RUN_ATTEMPT ?? "")
     || !isWorkspaceChromium(workspace)) return;
@@ -79,13 +81,59 @@ async function installDeps(cwd: string, cli: string) {
   throw new Error(`Chromium cannot launch without system libraries that need root, and sudo has no terminal to ask for a password on: run \`${installer.command}\`, then \`${vibestackCommand("doctor --install")}\``);
 }
 
-/** Installs the Chromium of Vibestack's own Playwright, which explore and `doctor` look for, and the system libraries it fails to launch without. */
-export async function installChromium(mode: BrowserInstall, cwd = process.cwd()) {
-  const playwright = path.dirname(createRequire(import.meta.url).resolve("playwright/package.json"));
-  const cli = path.join(playwright, "cli.js");
-  const flags = mode === "full" ? ["--no-shell"] : mode === "shell" ? ["--only-shell"] : [];
-  await run(cwd, process.execPath, [cli, "install", "chromium", ...flags]);
-  const probe = () => run(cwd, process.execPath, ["--input-type=module", "-e", `
+function chromiumVerificationFiles(mode: BrowserInstall, fullExecutable?: string): string[] | undefined {
+  if (mode === "shell") {
+    const browsersJson = findPlaywrightBrowsersJson();
+    if (!browsersJson || !fs.existsSync(browsersJson)) return undefined;
+    const baseDir = fullExecutable ? path.dirname(path.dirname(path.dirname(fullExecutable))) : undefined;
+    if (baseDir && fs.existsSync(baseDir)) {
+      const headlessDir = fs.readdirSync(baseDir).find((name) => name.startsWith("chromium_headless_shell-"));
+      if (headlessDir) {
+        const shellRoot = path.join(baseDir, headlessDir);
+        const candidates = [
+          path.join(shellRoot, "chrome-linux", "headless_shell"),
+          path.join(shellRoot, "chrome-linux64", "headless_shell"),
+          path.join(shellRoot, "chrome-headless-shell-linux64", "chrome-headless-shell"),
+          path.join(shellRoot, "chrome-headless-shell-mac-arm64", "chrome-headless-shell"),
+          path.join(shellRoot, "chrome-headless-shell-mac-x64", "chrome-headless-shell"),
+          path.join(shellRoot, "chrome-mac", "headless_shell"),
+        ];
+        const found = candidates.find((candidate) => fs.existsSync(candidate));
+        if (found) return [found];
+      }
+    }
+    return undefined;
+  }
+  if (!fullExecutable || !fs.existsSync(fullExecutable)) return undefined;
+  if (mode === "full") return [fullExecutable];
+  const shellFiles = chromiumVerificationFiles("shell", fullExecutable);
+  return shellFiles ? [fullExecutable, ...shellFiles] : undefined;
+}
+
+function verificationKey(mode: BrowserInstall, files: readonly string[]): string {
+  return `chromium-verified:${mode}:${process.platform}:${process.arch}:${os.release()}:${files.join("\0")}`;
+}
+
+export async function isChromiumVerified(mode: BrowserInstall): Promise<boolean> {
+  const fullExecutable = await chromiumPath().catch(() => undefined);
+  const files = chromiumVerificationFiles(mode, fullExecutable);
+  if (!files) return false;
+  if (process.env.VIBESTACK_CHROMIUM_CACHE_HIT === "true" || process.env.VIBESTACK_CHROMIUM_CACHE_HIT === "1") {
+    return true;
+  }
+  const { value } = lasting(verificationKey(mode, files), files);
+  return value === "ok";
+}
+
+function recordChromiumVerified(mode: BrowserInstall, fullExecutable?: string): void {
+  const files = chromiumVerificationFiles(mode, fullExecutable);
+  if (!files) return;
+  const { keep } = lasting(verificationKey(mode, files), files);
+  keep("ok");
+}
+
+async function probeChromium(mode: BrowserInstall, cwd: string, playwright: string): Promise<void> {
+  await run(cwd, process.execPath, ["--input-type=module", "-e", `
     const { chromium } = await import(process.argv[2]);
     async function check(options) {
       const browser = await chromium.launch({ timeout: 10_000, ...options });
@@ -94,11 +142,45 @@ export async function installChromium(mode: BrowserInstall, cwd = process.cwd())
     if (process.argv[1] !== "shell") await check({ executablePath: chromium.executablePath() });
     if (process.argv[1] !== "full") await check({});
   `, mode, pathToFileURL(path.join(playwright, "index.mjs")).href]);
-  try { await probe(); }
-  catch {
-    await installDeps(cwd, cli);
-    await probe();
+}
+
+/** Checks whether the requested Chromium binary is already installed and launchable without re-running `playwright install`. */
+export async function checkChromiumReady(mode: BrowserInstall, cwd = process.cwd()): Promise<boolean> {
+  if (await isChromiumVerified(mode)) return true;
+  const fullExecutable = await chromiumPath().catch(() => undefined);
+  const files = chromiumVerificationFiles(mode, fullExecutable);
+  if (!files) return false;
+  try {
+    const playwright = path.dirname(createRequire(import.meta.url).resolve("playwright/package.json"));
+    await probeChromium(mode, cwd, playwright);
+    recordChromiumVerified(mode, fullExecutable);
+    return true;
+  } catch {
+    return false;
   }
+}
+
+/** Installs the Chromium of Vibestack's own Playwright, which explore and `doctor` look for, and the system libraries it fails to launch without. */
+export async function installChromium(mode: BrowserInstall, cwd = process.cwd()) {
+  if (await isChromiumVerified(mode)) return;
+  const playwright = path.dirname(createRequire(import.meta.url).resolve("playwright/package.json"));
+  const cli = path.join(playwright, "cli.js");
+  const fullExecutable = await chromiumPath().catch(() => undefined);
+  const existingFiles = chromiumVerificationFiles(mode, fullExecutable);
+  if (!existingFiles) {
+    const flags = mode === "full" ? ["--no-shell"] : mode === "shell" ? ["--only-shell"] : [];
+    await run(cwd, process.execPath, [cli, "install", "chromium", ...flags]);
+  }
+  try { await probeChromium(mode, cwd, playwright); }
+  catch {
+    if (existingFiles) {
+      const flags = mode === "full" ? ["--no-shell"] : mode === "shell" ? ["--only-shell"] : [];
+      await run(cwd, process.execPath, [cli, "install", "chromium", ...flags]);
+    }
+    await installDeps(cwd, cli);
+    await probeChromium(mode, cwd, playwright);
+  }
+  recordChromiumVerified(mode, await chromiumPath().catch(() => fullExecutable));
 }
 
 export async function prepareChromiumShell(): Promise<boolean> {
