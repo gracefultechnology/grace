@@ -707,6 +707,24 @@ effect function resumeReadPlanFor(
   return (workspace.send({ type: "resumePublicTab", tabRecovery }, sentBy("Person")) catch () => undefined) !== undefined
 }
 
+function withLiveBrowserScreen(
+  messages: readonly { readonly role: string; readonly content: string }[],
+  scene: Scene,
+  rendered: string,
+): readonly { readonly role: string; readonly content: string }[] {
+  if (scene.workspace.device.surface !== "Browser" || scene.pageSummary === undefined || messages.length < 3) {
+    return messages
+  }
+  const lastTurn = messages[messages.length - 1]
+  if (lastTurn.role !== "user") return messages
+  return [
+    ...messages.slice(0, -1),
+    { role: "user", content: `Live browser screen right now (ignore outdated pages or controls from earlier messages and act only on what is shown below):\n${rendered}` },
+    { role: "assistant", content: "Understood, I will act only on the current live browser screen above." },
+    lastTurn,
+  ]
+}
+
 export const conversation = (link: CloudLink | "browser" | undefined) => Layer.effect(Conversation, effect {
   const website = try WebsiteTask
   const workspace = try Workspaces
@@ -771,12 +789,14 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
     const snapshot = try Ref.get(told)
     const news = snapshot.items.map((item) => item.text)
     const help = source.origin === "AskedForHelp" || source.origin === "FromPage" ? "\n" + source.context : ""
-    const system = { role: "system", content: `${character.system}\n\n${noControls}\n\n${vocabulary}\n\n${render(scene, try Clock.currentTimeMillis, try Ref.get(last), news, try managed.guidedSelection()).text}${help}` }
+    const rendered = render(scene, try Clock.currentTimeMillis, try Ref.get(last), news, try managed.guidedSelection()).text
+    const system = { role: "system", content: `${character.system}\n\n${noControls}\n\n${vocabulary}\n\n${rendered}${help}` }
     const { origin } = w.assistant.conversation
     const started = origin === "HerRequest" ? [] : [{ role: "user", content: origin === "AskedForHelp" ? helpAsked : hostStarted }]
+    const messagesToSend = withLiveBrowserScreen([...outgoing, ...started], scene, rendered)
     if (privateSurfaceActive(try workspace.get())) return
     if ("accountId" in access && webAccountId((try setup.get()).graceAccount) !== access.accountId) return
-    const said = Effect.timeout(ask(access, [system, ...outgoing, ...started]), "60 seconds") catch () => undefined
+    const said = Effect.timeout(ask(access, [system, ...messagesToSend]), "60 seconds") catch () => undefined
     if ("accountId" in access && webAccountId((try setup.get()).graceAccount) !== access.accountId) return
     const reply = try decoded(said)
     if (said === undefined || reply === undefined) return try fail(token, w.assistant.workVersion)

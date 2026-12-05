@@ -490,18 +490,26 @@ effect function waitForNavigationSettle(deps: WalkthroughDeps, mayNavigate: bool
 }
 
 effect function observeCurrent(deps: WalkthroughDeps): (RedactedPageSummary | undefined)!! {
-  const w = try deps.workspace.get()
-  if (privateSurfaceActive(w) || w.device.surface !== "Browser" || !mayReadBrowser(w)) {
+  const wStart = try deps.workspace.get()
+  if (privateSurfaceActive(wStart) || wStart.device.surface !== "Browser" || !mayReadBrowser(wStart)) {
     try Ref.set(deps.lastSummary, undefined)
     return undefined
   }
-  const tab = activeTab(w.browser)
+  const tab = activeTab(wStart.browser)
   const url = tabUrl(tab)
   if (tab.load !== "Loaded" || !URL.canParse(url)) return undefined
   const id = PageId.make(`tab-${tab.id}`)
   const raw = deps.page.observePage(id) catch () => undefined
   if (raw === undefined) return undefined
-  const summary = summarizeRedactedPage(raw, url)
+  const w = try deps.workspace.get()
+  if (privateSurfaceActive(w) || w.device.surface !== "Browser" || !mayReadBrowser(w)) {
+    try Ref.set(deps.lastSummary, undefined)
+    return undefined
+  }
+  const liveTab = activeTab(w.browser)
+  const liveUrl = tabUrl(liveTab)
+  if (liveTab.load !== "Loaded" || !URL.canParse(liveUrl)) return undefined
+  const summary = summarizeRedactedPage(raw, liveUrl)
   try Ref.set(deps.lastObservation, raw)
   try Ref.set(deps.lastSummary, summary)
   if (w.execution.phase !== "Idle") {
@@ -751,6 +759,8 @@ effect function resyncObservedExecution(
   const liveContextRef = `${current.documentId}:${current.domRevision}`
   const stale = w0.execution.privateInput ||
     w0.execution.contextRef !== liveContextRef ||
+    w0.observedDevice !== w0.device.contextVersion ||
+    w0.observedBrowser !== w0.browser.revision ||
     !w0.execution.targets.some((item) => item.id === resolvedId)
   if (!stale || w0.execution.phase !== "Observed" || w0.commitment.stage !== "Empty" ||
       w0.assistant.conversation.turn === "Thinking") {

@@ -778,9 +778,10 @@ export function formatRedactedPageLines(summary: RedactedPageSummary): readonly 
   }
   const visibleBlockers = summary.blockers.filter((b) => !(b.kind === "cookie-consent" && b.covers === "partial" && b.dismissRef === undefined))
   if (visibleBlockers.length > 0) {
+    const hasModal = visibleBlockers.some((b) => b.kind === "modal")
     lines.push(`Page overlays: ${visibleBlockers.map((b) => b.dismissRef
       ? `${b.kind} (${b.covers}) [dismiss: ${b.dismissRef}]`
-      : `${b.kind} (${b.covers})`).join("; ")}.`)
+      : `${b.kind} (${b.covers})`).join("; ")}.${hasModal ? " A modal dialog is open on top of the page — dismiss or choose the requested button inside the modal before clicking controls behind it." : ""}`)
   }
   if (summary.darkPatternWarnings.length > 0) {
     lines.push(`Caution flags: ${summary.darkPatternWarnings.slice(0, 6).join("; ")}.`)
